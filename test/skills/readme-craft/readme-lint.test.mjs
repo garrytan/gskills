@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
@@ -211,6 +211,56 @@ app check
       expect(report.errors).toHaveLength(0);
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("redacts query secrets from broken links, catches prefixed/unquoted creds, escaping symlinks, multiline links, and unclosed fences", () => {
+    const fakeTok = ["ghp", "AbCdEfGhIjKlMnOpQrStUvWxYz1234567890"].join("_");
+    const fakePass = ["prod", "Secret", "Pass", "99887766"].join("");
+    const outsideDir = mkdtempSync(join(tmpdir(), "readme-lint-outside-"));
+    const outsideFile = join(outsideDir, "secret.txt");
+    writeFileSync(outsideFile, "outside");
+    const md = [
+      "# demo",
+      "",
+      "demo checks links across lines and guards credentials.",
+      "",
+      "See [missing](docs/absent.md?token=" + fakeTok + "), [multi",
+      "line](docs/multiline-missing.md), and [escape](docs/link-out.txt).",
+      "",
+      "<img",
+      '  src="assets/multiline-missing.png">',
+      "",
+      "## Quickstart",
+      "",
+      "```bash",
+      'SERVICE_PASSWORD="' + fakePass + '"',
+      "DB_PASSWD=" + fakePass,
+      "```",
+      "",
+      "```bash",
+      "unclosed block",
+    ].join("\n");
+    const dir = makeRepo({ "README.md": md, "docs/.keep": "" });
+    symlinkSync(outsideFile, join(dir, "docs", "link-out.txt"));
+    try {
+      const report = lintReadme(md, { readmePath: join(dir, "README.md"), repoRoot: dir });
+      expect(report.ok).toBe(false);
+      const serialized = JSON.stringify(report);
+      expect(serialized).not.toContain(fakeTok);
+      expect(serialized).not.toContain(fakePass);
+      const broken = report.errors.filter((e) => e.rule === "broken-relative-link");
+      expect(broken.some((e) => e.message.includes("docs/absent.md"))).toBe(true);
+      expect(broken.some((e) => e.message.includes("docs/multiline-missing.md"))).toBe(true);
+      expect(broken.some((e) => e.message.includes("assets/multiline-missing.png"))).toBe(true);
+      expect(broken.some((e) => e.message.includes("symlink outside repository root"))).toBe(true);
+      const secrets = report.errors.filter((e) => e.rule === "secret-leak");
+      expect(secrets.length).toBeGreaterThanOrEqual(3);
+      expect(report.warnings.some((w) => w.rule === "unclosed-fence")).toBe(true);
+      expect(parseGitHubOriginUrl("https://gitlab.example.com/team/app.git")).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(outsideDir, { recursive: true, force: true });
     }
   });
 

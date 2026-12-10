@@ -19,7 +19,7 @@ Without GBrain, this installs 88 default standalone skills (leaving 17 opt-in-on
 Run a bundled standalone skill script directly, then verify your installation state:
 
 ```bash
-node ~/gskills/skills/qr-code/scripts/qr.mjs --svg ./proof.svg https://example.com
+node ~/gskills/skills/qr-code/scripts/qr.mjs --overwrite --svg ./proof.svg https://example.com
 # Output (stderr): {"version":2,"level":"M","size":25,"png":null,"svg":"./proof.svg"}
 
 gskills doctor           # confirms installed files and plugin bundles match the sealed receipt
@@ -45,7 +45,7 @@ In a new Claude Code or Codex session, asking *"Make a QR code SVG at ./proof.sv
 
 - **99.4% smaller per-turn skill prompt (`p50`):** on 85 suggested turns (of 218 active resolutions on a live 383-skill personal OpenClaw agent, Dec 4-7, 2026), `p50` skill context fell from `154,902 B` (~38,689 tokens) to `955 B` (~239 tokens). Amortized mean across 214 non-timeout turns was `352 B` (~88 tokens), with `4/218` hitting the `100 ms` deadline, `13 ms` `p50` hook latency, and 47.2% (`17/36`) read follow-through ([Real-world production receipts](docs/production-receipts.md)).
 - **7-harness idle-token and recall proof (520 controlled live trials):** routing via `@gskills/core` cut Hermes Agent idle overhead from `+2,561` to `+12` tokens (`-99.5%`, lifting recall from `8/10` to `10/10`), saved `6,700-7,700` startup tokens on Claude Code and Codex at `10/10` recall, and cut Capy idle overhead `98.2%` (`+4,917 -> +89` tokens) with `0` false loads ([Supported harnesses](docs/harnesses.md#7-harness-idle-token-and-resolver-recall-proof)).
-- **Zero-overwrite additive install and local verification:** Level-0 OpenClaw install left out 76 gskills copies that overlapped host skills, keeping host skills untouched. Run `node tools/harness-proof/run.mjs --offline --harness auto` to reproduce offline container proofs locally.
+- **Zero-overwrite additive install and local verification:** Level-0 OpenClaw install left out 76 gskills copies that overlapped host skills, keeping host skills untouched. Run `node tools/harness-proof/run.mjs --offline --harness auto` to reproduce offline host or container proofs locally (add `--docker` for containers).
 
 ## Levels, guardrails, and limits
 

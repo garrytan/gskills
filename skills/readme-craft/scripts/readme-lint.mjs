@@ -185,8 +185,13 @@ const SECRET_RULES = [
   },
   {
     label: "a hard-coded credential assignment",
-    re: /\b(?:api[_-]?key|secret|token|password|passwd|private[_-]?key)["']?\s*[:=]\s*["'][A-Za-z0-9+\/_=.-]{20,}["']/gi,
-    ok: (m) => /(x{6,}|0{8,}|your[_-]|example|placeholder|dummy|changeme|replace|<|\$\{)/i.test(m),
+    re: /(?:^|[^A-Za-z0-9_])(?:[A-Za-z0-9_]*_)?(?:api[_-]?key|api[_-]?secret|access[_-]?token|secret[_-]?key|private[_-]?key|auth[_-]?token|client[_-]?secret|bearer[_-]?token|password|passwd|secret|token)["']?\s*[:=]\s*(?:["']([^"'\s]{12,})["']|([^\s"'`<>$,;()]{12,}))/gi,
+    ok: (m) => {
+      const valMatch = /[:=]\s*["']?([^\s"'`]+)/.exec(m);
+      const val = valMatch ? valMatch[1] : m;
+      if (/^(?:https?:\/\/|\$|\{\{|<)/i.test(val)) return true;
+      return /(x{6,}|0{8,}|your[_-]|example|placeholder|dummy|changeme|replace|<|\$\{)/i.test(val);
+    },
   },
 ];
 
@@ -232,6 +237,22 @@ function escapeRe(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+const BANNED_SLOP_PATTERNS = Object.entries(BANNED_SLOP_WORDS).map(([word, fix]) => ({
+  word,
+  fix,
+  re: new RegExp("\\b" + escapeRe(word) + "\\b", "i"),
+}));
+
+const ADJECTIVE_SLOGAN_PATTERNS = ADJECTIVE_SLOGANS.map((slogan) => ({
+  slogan,
+  re: new RegExp("\\b" + escapeRe(slogan).replace(/\s+/g, "\\s+") + "\\b", "i"),
+}));
+
+const THROAT_CLEARING_PATTERNS = THROAT_CLEARING_PHRASES.map((phrase) => ({
+  phrase,
+  re: new RegExp("\\b" + escapeRe(phrase).replace(/\s+/g, "\\s+") + "\\b", "i"),
+}));
+
 /**
  * Replace inline code spans (`...` or ``...``) on a single line with spaces,
  * preserving line length and column positions.
@@ -272,9 +293,14 @@ export function stripInlineCode(line) {
   return out;
 }
 
+function isMarkdownTableSeparator(line) {
+  const trimmed = line.trim();
+  return trimmed.includes("|") && trimmed.includes("-") && /^[\s|:-]+$/.test(trimmed);
+}
+
 function cleanProseLine(noCodeLine) {
   if (/^\s{0,3}\[[^\]]+\]:\s*\S/.test(noCodeLine)) return "";
-  if (/^\s*\|?[\s:-]+\|[\s|:-]*$/.test(noCodeLine)) return "";
+  if (isMarkdownTableSeparator(noCodeLine)) return "";
   let s = noCodeLine;
   // Remove markdown images ![alt](dest) and ![alt][ref]
   s = s.replace(/!\[(?:[^\]\\]|\\.)*\]\([^)]*\)/g, " ");
@@ -355,17 +381,18 @@ export function stripCodeKeepLines(text) {
     lines.push({ line: lineNum, raw, inFrontmatter: false, inCode: false, noInlineCode, prose });
   }
 
+  const unclosedFenceLine = currentBlock ? currentBlock.startLine : null;
   if (currentBlock) {
     currentBlock.endLine = rawLines.length;
     codeBlocks.push(currentBlock);
   }
 
-  return { lines, codeBlocks };
+  return { lines, codeBlocks, unclosedFenceLine };
 }
 
 export function parseGitHubOriginUrl(url) {
   const s = String(url ?? "").trim();
-  const m = /^(?:https?:\/\/(?:[^/@]+@)?[A-Za-z0-9.-]+\/|ssh:\/\/[^/@]+@[A-Za-z0-9.-]+(?::\d+)?\/|[^/@:]+@[A-Za-z0-9.-]+:)([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/i.exec(s);
+  const m = /^(?:https?:\/\/(?:[^/@]+@)?(?:(?:www\.)?github\.com|git\.capy\.ai)\/|ssh:\/\/[^/@]+@(?:(?:www\.)?github\.com|git\.capy\.ai)(?::\d+)?\/|[^/@:]+@(?:(?:www\.)?github\.com|git\.capy\.ai):)([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/i.exec(s);
   if (!m) return null;
   return { owner: m[1].toLowerCase(), repo: m[2].toLowerCase(), slug: (m[1] + "/" + m[2]).toLowerCase() };
 }
@@ -478,8 +505,9 @@ function scanMarkdownInlineTargets(text, wantImage) {
       if (bracketDepth === 0 && text[j] === "(") {
         const parsed = readMarkdownDest(text, j);
         if (parsed) {
-          targets.push(parsed.dest);
-          rebuilt += wantImage ? "IMG" : text.slice(i, parsed.end);
+          targets.push({ dest: parsed.dest, offset: i });
+          const span = text.slice(i, parsed.end);
+          rebuilt += wantImage ? "IMG" + span.replace(/[^\n]/g, "").slice(0) : span;
           i = parsed.end;
           continue;
         }
@@ -490,30 +518,65 @@ function scanMarkdownInlineTargets(text, wantImage) {
   return { targets, rebuilt };
 }
 
-function extractRelativeTargets(noCodeLine) {
-  const targets = [];
+function lineForOffset(lineStarts, offset) {
+  let lo = 0;
+  let hi = lineStarts.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (lineStarts[mid].offset <= offset) lo = mid + 1;
+    else hi = mid - 1;
+  }
+  return lineStarts[Math.max(0, hi)].line;
+}
 
-  // 1. Markdown images ![alt](dest) — replace matched image spans so outer badge links [![alt](img)](dest) parse cleanly.
-  const imgPass = scanMarkdownInlineTargets(noCodeLine, true);
-  targets.push(...imgPass.targets);
+function extractRelativeTargetsFromBlock(blockRows) {
+  if (blockRows.length === 0) return [];
+  const lineStarts = [];
+  let text = "";
+  for (let idx = 0; idx < blockRows.length; idx++) {
+    lineStarts.push({ offset: text.length, line: blockRows[idx].line });
+    text += blockRows[idx].noInlineCode + (idx + 1 < blockRows.length ? "\n" : "");
+  }
+  const found = [];
 
-  // 2. Markdown inline links [text](dest)
+  // 1. Markdown images ![alt](dest) — preserve line breaks so offsets stay exact.
+  const imgPass = scanMarkdownInlineTargets(text, true);
+  for (const hit of imgPass.targets) {
+    found.push({ target: hit.dest, line: lineForOffset(lineStarts, hit.offset) });
+  }
+
+  // 2. Markdown inline links [text](dest) — supports multiline label and multiline destination.
   const linkPass = scanMarkdownInlineTargets(imgPass.rebuilt, false);
-  targets.push(...linkPass.targets);
-
-  // 3. Markdown reference link definitions [ref]: dest
-  const ref = /^\s{0,3}\[[^\]]+\]:\s*<?(\S+?)>?(?:\s|$)/.exec(noCodeLine);
-  if (ref) targets.push(ref[1]);
-
-  // 4. HTML img/media src and anchor href
-  for (const m of noCodeLine.matchAll(/<(?:img|source|video|audio)\b[^>]*\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)')/gi)) {
-    targets.push(m[1] || m[2]);
-  }
-  for (const m of noCodeLine.matchAll(/<a\b[^>]*\bhref\s*=\s*(?:"([^"]+)"|'([^']+)')/gi)) {
-    targets.push(m[1] || m[2]);
+  for (const hit of linkPass.targets) {
+    found.push({ target: hit.dest, line: lineForOffset(lineStarts, hit.offset) });
   }
 
-  return targets;
+  // 3. Markdown reference link definitions [ref]: dest (single-line or next-line destination).
+  for (const m of text.matchAll(/(?:^|\n)[ \t]{0,3}\[[^\]]+\]:[ \t]*(?:\n[ \t]*)?<?([^\s>]+)>?(?=\s|$)/g)) {
+    const startOffset = m.index + (m[0].startsWith("\n") ? 1 : 0);
+    found.push({ target: m[1], line: lineForOffset(lineStarts, startOffset) });
+  }
+
+  // 4. HTML img/media src and anchor href (supports multiline tags).
+  for (const m of text.matchAll(/<(?:img|source|video|audio)\b[^>]*?\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)')/gi)) {
+    found.push({ target: m[1] || m[2], line: lineForOffset(lineStarts, m.index) });
+  }
+  for (const m of text.matchAll(/<a\b[^>]*?\bhref\s*=\s*(?:"([^"]+)"|'([^']+)')/gi)) {
+    found.push({ target: m[1] || m[2], line: lineForOffset(lineStarts, m.index) });
+  }
+
+  return found;
+}
+
+function containsSecretShape(value) {
+  for (const rule of SECRET_RULES) {
+    rule.re.lastIndex = 0;
+    let m;
+    while ((m = rule.re.exec(value))) {
+      if (!rule.ok(m[0])) return true;
+    }
+  }
+  return false;
 }
 
 function extractBadgeGithubRepos(noCodeLine, origin) {
@@ -615,7 +678,7 @@ export function lintReadme(text, options = {}) {
       ? detectGitOriginRepo(repoRoot)
       : null;
 
-  const { lines, codeBlocks } = stripCodeKeepLines(text);
+  const { lines, codeBlocks, unclosedFenceLine } = stripCodeKeepLines(text);
   const errors = [];
   const warnings = [];
 
@@ -626,12 +689,15 @@ export function lintReadme(text, options = {}) {
 
   // 1. Secret & private-path leak scan across EVERY line (including code blocks).
   for (const row of lines) {
+    let flaggedSecretLine = false;
     for (const rule of SECRET_RULES) {
+      if (flaggedSecretLine) break;
       rule.re.lastIndex = 0;
       let m;
       while ((m = rule.re.exec(row.raw))) {
         if (!rule.ok(m[0])) {
           addError("secret-leak", row.line, "line contains " + rule.label + "; remove secrets and use placeholders or environment variables");
+          flaggedSecretLine = true;
           break;
         }
       }
@@ -651,24 +717,49 @@ export function lintReadme(text, options = {}) {
     }
   }
 
-  // 2. Broken relative local file/doc/image links (outside fenced code and inline code).
+  // 2. Broken relative local file/doc/image links (outside fenced code and inline code, multiline-safe, symlink-checked, query-redacted).
   if (repoRoot) {
     const readmeDir = readmePath ? dirname(readmePath) : repoRoot;
+    const canonicalRoot = existsSync(repoRoot) ? realpathSync(repoRoot) : resolve(repoRoot);
+    const proseBlocks = [];
+    let currentRows = [];
     for (const row of lines) {
-      if (row.inFrontmatter || row.inCode) continue;
-      for (const target of extractRelativeTargets(row.noInlineCode)) {
+      if (row.inFrontmatter || row.inCode) {
+        if (currentRows.length > 0) {
+          proseBlocks.push(currentRows);
+          currentRows = [];
+        }
+        continue;
+      }
+      currentRows.push(row);
+    }
+    if (currentRows.length > 0) proseBlocks.push(currentRows);
+
+    for (const block of proseBlocks) {
+      for (const { target, line } of extractRelativeTargetsFromBlock(block)) {
         if (/^[a-z][a-z0-9+.-]*:/i.test(target) || target.startsWith("#") || target.startsWith("//")) continue;
         let p = target.split("#")[0].split("?")[0];
         if (!p) continue;
         try { p = decodeURI(p); } catch {}
+        const safeDisplay = containsSecretShape(p) ? "[redacted path]" : p;
         const resolvedTarget = p.startsWith("/") ? resolve(repoRoot, p.slice(1)) : resolve(readmeDir, p);
         const relFromRoot = relative(repoRoot, resolvedTarget);
         if (relFromRoot === ".." || relFromRoot.startsWith(".." + sep) || isAbsolute(relFromRoot)) {
-          addError("broken-relative-link", row.line, "relative link leaves repository root: " + target);
+          addError("broken-relative-link", line, "relative link leaves repository root: " + safeDisplay);
           continue;
         }
         if (!existsSync(resolvedTarget)) {
-          addError("broken-relative-link", row.line, "relative link target does not exist: " + target);
+          addError("broken-relative-link", line, "relative link target does not exist: " + safeDisplay);
+          continue;
+        }
+        try {
+          const canonicalTarget = realpathSync(resolvedTarget);
+          const relCanonical = relative(canonicalRoot, canonicalTarget);
+          if (relCanonical === ".." || relCanonical.startsWith(".." + sep) || isAbsolute(relCanonical)) {
+            addError("broken-relative-link", line, "relative link resolves via symlink outside repository root: " + safeDisplay);
+          }
+        } catch {
+          addError("broken-relative-link", line, "relative link target is unreadable: " + safeDisplay);
         }
       }
     }
@@ -717,13 +808,18 @@ export function lintReadme(text, options = {}) {
 
   // --- Stage 1 Warnings (exit 0 unless --strict) ---
 
+  if (unclosedFenceLine !== null) {
+    addWarn("unclosed-fence", unclosedFenceLine, "unclosed fenced code block; remaining document was skipped by prose and link checks");
+  }
+
   // 4. Prose-only anti-AI-slop, slogan spam, throat-clearing, diary/TOC meta-narration, and em-dash overuse.
   const proseEmDashLines = [];
   let paragraphEmDashes = 0;
   let paragraphStartLine = 0;
   let flaggedParagraphEmDash = false;
+  const paragraphEmDashLimit = Math.max(3, maxEmDashes);
   const flushParagraphEmDash = () => {
-    if (paragraphEmDashes >= 3 && !flaggedParagraphEmDash) {
+    if (paragraphEmDashes >= paragraphEmDashLimit && !flaggedParagraphEmDash) {
       addWarn("em-dash-overuse", paragraphStartLine, paragraphEmDashes + " em-dashes in one paragraph; split into shorter sentences or commas");
       flaggedParagraphEmDash = true;
     }
@@ -745,20 +841,20 @@ export function lintReadme(text, options = {}) {
 
     const lower = prose.toLowerCase();
 
-    for (const [word, fix] of Object.entries(BANNED_SLOP_WORDS)) {
-      if (new RegExp("\\b" + escapeRe(word) + "\\b", "i").test(lower)) {
+    for (const { word, fix, re } of BANNED_SLOP_PATTERNS) {
+      if (re.test(lower)) {
         addWarn("ai-slop-word", row.line, 'banned filler word "' + word + '": ' + fix);
       }
     }
 
-    for (const slogan of ADJECTIVE_SLOGANS) {
-      if (new RegExp("\\b" + escapeRe(slogan).replace(/\s+/g, "\\s+") + "\\b", "i").test(lower)) {
+    for (const { slogan, re } of ADJECTIVE_SLOGAN_PATTERNS) {
+      if (re.test(lower)) {
         addWarn("adjective-slogan-spam", row.line, 'hype adjective/slogan "' + slogan + '": replace with concrete numbers, commands, or capabilities');
       }
     }
 
-    for (const phrase of THROAT_CLEARING_PHRASES) {
-      if (new RegExp("\\b" + escapeRe(phrase).replace(/\s+/g, "\\s+") + "\\b", "i").test(lower)) {
+    for (const { phrase, re } of THROAT_CLEARING_PATTERNS) {
+      if (re.test(lower)) {
         addWarn("throat-clearing", row.line, 'throat-clearing phrase "' + phrase + '": cut filler and state the fact directly');
       }
     }
@@ -984,5 +1080,5 @@ function main(argv) {
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  process.exit(main(process.argv.slice(2)));
+  process.exitCode = main(process.argv.slice(2));
 }
