@@ -243,4 +243,13 @@ describe("statistical-analysis skill", () => {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
+
+  test("rejects null, empty strings, booleans, and non-numeric values instead of coercing to zero", () => {
+    for (const badVal of [null, "", "   ", true, false, undefined, {}, []]) {
+      expect(() => welchTTest({ a: [10, badVal, 12], b: [1, 2, 3] })).toThrow(/finite number/i);
+      expect(() => mannWhitneyU({ a: [1, badVal, 3], b: [4, 5, 6] })).toThrow(/finite number/i);
+      expect(() => multipleTesting({ p_values: [badVal] })).toThrow(/p-value/i);
+      expect(() => multipleTesting({ p_values: [{ id: "H1", p_value: badVal }] })).toThrow(/p-value/i);
+    }
+  });
 });

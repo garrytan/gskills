@@ -130,19 +130,36 @@ export function detectPiiTypes(value) {
   return found;
 }
 
-export function redactValue(value) {
+export function redactValue(value, depth = 0) {
   if (value === null || value === undefined) return value;
-  if (typeof value !== "string") return value;
-  let out = value;
-  out = out.replace(EMAIL_RE, "[REDACTED_EMAIL]");
-  out = out.replace(SSN_RE, "[REDACTED_SSN]");
-  out = out.replace(PHONE_RE, "[REDACTED_PHONE]");
-  out = out.replace(CARD_CANDIDATE_RE, (m) => {
-    const digits = m.replace(/[^\d]/g, "");
-    return luhnValid(digits) ? "[REDACTED_CARD]" : m;
-  });
-  out = out.replace(IPV4_RE, "[REDACTED_IP]");
-  out = scrubSecrets(out, [], { redactShapes: true });
+  if (typeof value === "string") {
+    let out = value;
+    out = out.replace(EMAIL_RE, "[REDACTED_EMAIL]");
+    out = out.replace(SSN_RE, "[REDACTED_SSN]");
+    out = out.replace(PHONE_RE, "[REDACTED_PHONE]");
+    out = out.replace(CARD_CANDIDATE_RE, (m) => {
+      const digits = m.replace(/[^\d]/g, "");
+      return luhnValid(digits) ? "[REDACTED_CARD]" : m;
+    });
+    out = out.replace(IPV4_RE, "[REDACTED_IP]");
+    out = scrubSecrets(out, [], { redactShapes: true });
+    return out;
+  }
+  if (typeof value !== "object") return value;
+  if (depth >= 32) {
+    try {
+      return redactValue(JSON.stringify(value), 0);
+    } catch {
+      return "[REDACTED_OBJECT]";
+    }
+  }
+  if (Array.isArray(value)) {
+    return value.map((el) => redactValue(el, depth + 1));
+  }
+  const out = {};
+  for (const [k, v] of Object.entries(value)) {
+    out[k] = redactValue(v, depth + 1);
+  }
   return out;
 }
 
@@ -250,14 +267,14 @@ class ColumnAccumulator {
     if (!this.distinctExact) return;
     this.distinctExact = false;
     this.sketch = new KmvSketch(KMV_SKETCH_K);
-    // Seed sketch + heavy hitters from existing exact entries, then free exact map
     const entries = [...this.distinctMap.entries()];
     for (const [k] of entries) {
       this.sketch.addHash(hash32(k));
     }
-    entries.sort((a, b) => b[1] - a[1]);
+    entries.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
     for (const [k, cnt] of entries.slice(0, TOP_HEAVY_CAP)) {
-      this.heavyHitters.set(k, cnt);
+      const display = k.length > MAX_STORED_VALUE_CHARS ? k.slice(0, MAX_STORED_VALUE_CHARS) : k;
+      this.heavyHitters.set(hash64Hex(k), { display, count: cnt });
     }
     budget.used = Math.max(0, budget.used - this.distinctBytes);
     this.distinctMap.clear();
@@ -285,12 +302,10 @@ class ColumnAccumulator {
       if (x > this.numMax) this.numMax = x;
 
       // Algorithm R reservoir sampling for unbiased quantiles even on sorted files
-      if (this.numReservoir.length < this.quantileCap) {
-        if (budget.used + 8 <= budget.max) {
-          this.numReservoir.push(x);
-          budget.used += 8;
-        }
-      } else {
+      if (this.numReservoir.length < this.quantileCap && budget.used + 8 <= budget.max) {
+        this.numReservoir.push(x);
+        budget.used += 8;
+      } else if (this.numReservoir.length > 0) {
         const j = Math.floor(rng() * this.numCount);
         if (j < this.numReservoir.length) this.numReservoir[j] = x;
       }
@@ -306,36 +321,44 @@ class ColumnAccumulator {
       }
     }
 
-    const key = c.str.length > MAX_STORED_VALUE_CHARS ? c.str.slice(0, MAX_STORED_VALUE_CHARS) : c.str;
+    const fullVal = c.str;
+    const displayVal = fullVal.length > MAX_STORED_VALUE_CHARS ? fullVal.slice(0, MAX_STORED_VALUE_CHARS) : fullVal;
 
     if (this.distinctExact) {
       if (sampledMode) {
-        // Past --max-rows, switch exact distinct map to bounded sketch so memory never balloons
         this.switchToSketch(budget);
-        this.sketch.addHash(hash32(key));
-        if (this.heavyHitters.has(key)) this.heavyHitters.set(key, this.heavyHitters.get(key) + 1);
+        this.sketch.addHash(hash32(fullVal));
+        const hk = hash64Hex(fullVal);
+        const existing = this.heavyHitters.get(hk);
+        if (existing) existing.count += 1;
         return;
       }
-      const prev = this.distinctMap.get(key);
+      const prev = this.distinctMap.get(fullVal);
       if (prev !== undefined) {
-        this.distinctMap.set(key, prev + 1);
+        this.distinctMap.set(fullVal, prev + 1);
       } else {
-        const cost = key.length * 2 + 64;
+        const cost = fullVal.length * 2 + 64;
         if (this.distinctMap.size >= this.maxDistinct || budget.used + cost > budget.max) {
           this.switchToSketch(budget);
-          this.sketch.addHash(hash32(key));
+          this.sketch.addHash(hash32(fullVal));
+          const hk = hash64Hex(fullVal);
+          const existing = this.heavyHitters.get(hk);
+          if (existing) existing.count += 1;
+          else if (this.heavyHitters.size < TOP_HEAVY_CAP) this.heavyHitters.set(hk, { display: displayVal, count: 1 });
         } else {
-          this.distinctMap.set(key, 1);
+          this.distinctMap.set(fullVal, 1);
           this.distinctBytes += cost;
           budget.used += cost;
         }
       }
     } else {
-      this.sketch.addHash(hash32(key));
-      if (this.heavyHitters.has(key)) {
-        this.heavyHitters.set(key, this.heavyHitters.get(key) + 1);
+      this.sketch.addHash(hash32(fullVal));
+      const hk = hash64Hex(fullVal);
+      const existing = this.heavyHitters.get(hk);
+      if (existing) {
+        existing.count += 1;
       } else if (this.heavyHitters.size < TOP_HEAVY_CAP) {
-        this.heavyHitters.set(key, 1);
+        this.heavyHitters.set(hk, { display: displayVal, count: 1 });
       }
     }
   }
@@ -356,12 +379,24 @@ class ColumnAccumulator {
     }
 
     const distinctCount = this.distinctExact ? this.distinctMap.size : this.sketch.estimate();
-    const topSrc = this.distinctExact ? [...this.distinctMap.entries()] : [...this.heavyHitters.entries()];
-    topSrc.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-    const topValues = topSrc.slice(0, 5).map(([val, count]) => ({
-      value: redact ? redactValue(val) : val,
-      count,
-    }));
+    const topValues = this.distinctExact
+      ? [...this.distinctMap.entries()]
+          .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+          .slice(0, 5)
+          .map(([val, count]) => {
+            const outVal = redact ? redactValue(val) : val;
+            return {
+              value: outVal.length > MAX_STORED_VALUE_CHARS ? outVal.slice(0, MAX_STORED_VALUE_CHARS) : outVal,
+              count,
+            };
+          })
+      : [...this.heavyHitters.values()]
+          .sort((a, b) => b.count - a.count || a.display.localeCompare(b.display))
+          .slice(0, 5)
+          .map(({ display, count }) => ({
+            value: redact ? redactValue(display) : display,
+            count,
+          }));
 
     let numericStats = null;
     if (this.numCount > 0) {
@@ -379,10 +414,12 @@ class ColumnAccumulator {
       const p50 = q(0.5);
       const p75 = q(0.75);
       const p95 = q(0.95);
-      const iqr = p75 - p25;
-      const loFence = p25 - 1.5 * iqr;
-      const hiFence = p75 + 1.5 * iqr;
-      const sampleOutliers = sorted.filter((v) => v < loFence || v > hiFence).length;
+      const fmtQ = (v) => (v === null ? null : Number(v.toFixed(6)));
+      const hasQuantiles = sorted.length > 0;
+      const iqr = hasQuantiles ? p75 - p25 : 0;
+      const loFence = hasQuantiles ? p25 - 1.5 * iqr : 0;
+      const hiFence = hasQuantiles ? p75 + 1.5 * iqr : 0;
+      const sampleOutliers = hasQuantiles ? sorted.filter((v) => v < loFence || v > hiFence).length : 0;
       const variance = this.numCount > 1 ? this.numM2 / (this.numCount - 1) : 0;
       numericStats = {
         count: this.numCount,
@@ -393,14 +430,14 @@ class ColumnAccumulator {
         quantiles_sample_size: sorted.length,
         quantiles_exact: sorted.length === this.numCount,
         quantiles: {
-          p05: Number(p05.toFixed(6)),
-          p25: Number(p25.toFixed(6)),
-          p50: Number(p50.toFixed(6)),
-          p75: Number(p75.toFixed(6)),
-          p95: Number(p95.toFixed(6)),
+          p05: fmtQ(p05),
+          p25: fmtQ(p25),
+          p50: fmtQ(p50),
+          p75: fmtQ(p75),
+          p95: fmtQ(p95),
         },
         iqr_outlier_sample_count: sampleOutliers,
-        iqr_outlier_rate: sorted.length > 0 ? Number((sampleOutliers / sorted.length).toFixed(6)) : 0,
+        iqr_outlier_rate: hasQuantiles ? Number((sampleOutliers / sorted.length).toFixed(6)) : 0,
       };
     }
 
@@ -748,6 +785,17 @@ export function profileFile(filePath, {
         }
       );
     }
+    if (budget.used + 256 > budget.max) {
+      throw edaError(
+        "BUDGET_EXCEEDED",
+        "Column metadata exceeded --max-accumulator-bytes (" + budget.max + " bytes) while registering column '" + cleanName + "'.",
+        {
+          exitCode: EXIT_CODES.UNAVAILABLE,
+          fix: "Raise --max-accumulator-bytes or profile fewer columns before profiling.",
+          context: { max_accumulator_bytes: budget.max, columns: columns.length + 1, column: cleanName },
+        }
+      );
+    }
     const idx = columns.length;
     const acc = new ColumnAccumulator(cleanName, { quantileCap, maxDistinct });
     columns.push(acc);
@@ -820,8 +868,7 @@ export function profileFile(filePath, {
           }
           const preview = {};
           for (const k of keys) {
-            const v = obj[k];
-            preview[k] = typeof v === "string" && v.length > MAX_STORED_VALUE_CHARS ? v.slice(0, MAX_STORED_VALUE_CHARS) : v;
+            preview[k] = obj[k];
           }
           return trackRow(preview, JSON.stringify(obj));
         },
@@ -855,7 +902,7 @@ export function profileFile(filePath, {
           for (let c = 0; c < columns.length; c += 1) {
             const val = c < fields.length ? fields[c] : "";
             columns[c].observe(val, rng, budget, { sampledMode });
-            preview[columns[c].name] = val.length > MAX_STORED_VALUE_CHARS ? val.slice(0, MAX_STORED_VALUE_CHARS) : val;
+            preview[columns[c].name] = val;
           }
           return trackRow(preview, fields.join("\x1f"));
         },
@@ -865,11 +912,19 @@ export function profileFile(filePath, {
     closeSync(fd);
   }
 
+  const clipPreviewValue = (v, depth = 0) => {
+    if (typeof v === "string") return v.length > MAX_STORED_VALUE_CHARS ? v.slice(0, MAX_STORED_VALUE_CHARS) : v;
+    if (!v || typeof v !== "object" || depth >= 32) return v;
+    if (Array.isArray(v)) return v.map((el) => clipPreviewValue(el, depth + 1));
+    const clipped = {};
+    for (const [ck, cv] of Object.entries(v)) clipped[ck] = clipPreviewValue(cv, depth + 1);
+    return clipped;
+  };
   const finalCols = columns.map((c) => c.finalize({ totalRows, redact }));
   const finalSamples = previewReservoir.map((row) => {
     const out = {};
     for (const [k, v] of Object.entries(row)) {
-      out[k] = redact ? redactValue(v) : v;
+      out[k] = clipPreviewValue(redact ? redactValue(v) : v);
     }
     return out;
   });

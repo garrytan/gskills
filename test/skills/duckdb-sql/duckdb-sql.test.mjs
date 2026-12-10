@@ -197,16 +197,48 @@ describe("duckdb-sql skill", () => {
       expect(stage1Sql).toContain("SET lock_configuration = true;");
 
       const stage2 = calls[1];
-      expect(stage2).toContain("-safe");
       expect(stage2).toContain("-readonly");
       expect(stage2).toContain("-no-init");
       expect(stage2).toContain("-json");
       expect(stage2).toContain("-c");
-      const stage2Sql = stage2[stage2.indexOf("-c") + 1];
+      const initIdx = stage2.findIndex((a) => typeof a === "string" && a.includes("SET memory_limit = '512MB';"));
+      const safeIdx = stage2.indexOf(".safe_mode");
+      const cIdx = stage2.indexOf("-c");
+      expect(initIdx).toBeGreaterThan(-1);
+      expect(safeIdx).toBeGreaterThan(initIdx);
+      expect(cIdx).toBeGreaterThan(safeIdx);
+      const stage2Sql = stage2[cIdx + 1];
       expect(stage2Sql).toContain('FROM "sales"');
 
+      // Verify --memory-limit is applied in query subprocess for --db and input-free :memory: queries too
+      const dbFile = path.join(tmp, "existing.duckdb");
+      fs.writeFileSync(dbFile, "mock-db", "utf8");
+      const dbRun = spawnSync(
+        process.execPath,
+        [SCRIPT, "--duckdb-bin", mockBin, "--db", dbFile, "--memory-limit", "256MB", "--sql", "SELECT 1", "--json"],
+        { encoding: "utf8" }
+      );
+      expect(dbRun.status, dbRun.stderr).toBe(0);
+      const memRun = spawnSync(
+        process.execPath,
+        [SCRIPT, "--duckdb-bin", mockBin, "--memory-limit", "128MB", "--sql", "SELECT 1", "--json"],
+        { encoding: "utf8" }
+      );
+      expect(memRun.status, memRun.stderr).toBe(0);
+      const allCalls = fs.readFileSync(logFile, "utf8").trim().split("\n").map((l) => JSON.parse(l).args);
+      expect(allCalls.length).toBe(4);
+      expect(allCalls[2].some((a) => a.includes("SET memory_limit = '256MB';"))).toBe(true);
+      expect(allCalls[2]).toContain(".safe_mode");
+      expect(allCalls[2]).toContain("-readonly");
+      expect(allCalls[3].some((a) => a.includes("SET memory_limit = '128MB';"))).toBe(true);
+      expect(allCalls[3]).toContain(".safe_mode");
+
       // Direct unit checks for helpers
-      expect(buildSafeQueryArgs({ dbPath: ":memory:", sql: "SELECT 1" })).toEqual(["-safe", "-no-init", "-bail", "-json", ":memory:", "-c", "SELECT 1"]);
+      const safeArgs = buildSafeQueryArgs({ dbPath: ":memory:", sql: "SELECT 1", memoryLimit: "256MB" });
+      expect(safeArgs.slice(0, 4)).toEqual(["-no-init", "-bail", "-json", ":memory:"]);
+      expect(safeArgs[4]).toBe("-cmd");
+      expect(safeArgs[5]).toContain("SET memory_limit = '256MB';");
+      expect(safeArgs.slice(6)).toEqual(["-cmd", ".safe_mode", "-c", "SELECT 1"]);
       expect(buildTrustedIngestSql([{ alias: "t", realPath: "/data/a.csv", reader: "read_csv_auto" }], { memoryLimit: "256MB" })).toContain("SET lock_configuration = true;");
       expect(rewriteDeclaredInputRefs("SELECT * FROM 'sales.csv'", [{ alias: "sales", rawPath: "sales.csv", absPath: "/x/sales.csv", realPath: "/x/sales.csv", baseName: "sales.csv" }])).toBe('SELECT * FROM "sales"');
 

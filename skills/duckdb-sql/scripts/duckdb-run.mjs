@@ -612,11 +612,20 @@ export function rewriteDeclaredInputRefs(validatedSql, inputs) {
   return out;
 }
 
-// Build strict -safe CLI args for user SQL execution (always -safe, -c, -no-init, -bail, -json; never stdin).
-export function buildSafeQueryArgs({ dbPath = ":memory:", sql }) {
-  const args = ["-safe"];
+// Build strict safe-mode CLI args for user SQL execution: apply trusted memory/extension bounds
+// before activating .safe_mode (which sets enable_external_access=false and lock_configuration=true),
+// then execute validated user SQL strictly via -c with -no-init, -bail, -json (never stdin).
+export function buildSafeQueryArgs({ dbPath = ":memory:", sql, memoryLimit = DEFAULT_MEMORY_LIMIT, tempDir } = {}) {
+  const args = [];
   if (dbPath !== ":memory:") args.push("-readonly");
-  args.push("-no-init", "-bail", "-json", dbPath, "-c", sql);
+  const initStmts = [
+    "SET memory_limit = " + sqlQuoteString(memoryLimit) + ";",
+    ...(tempDir ? ["SET temp_directory = " + sqlQuoteString(tempDir) + ";"] : []),
+    "SET autoinstall_known_extensions = false;",
+    "SET autoload_known_extensions = false;",
+    "SET allow_community_extensions = false;",
+  ].join(" ");
+  args.push("-no-init", "-bail", "-json", dbPath, "-cmd", initStmts, "-cmd", ".safe_mode", "-c", sql);
   return args;
 }
 
@@ -772,7 +781,7 @@ export async function runDuckDbQuery({
       effectiveSql = rewriteDeclaredInputRefs(validated.sql, declaredInputs);
     }
 
-    const queryArgs = buildSafeQueryArgs({ dbPath: targetDb, sql: effectiveSql });
+    const queryArgs = buildSafeQueryArgs({ dbPath: targetDb, sql: effectiveSql, memoryLimit, tempDir });
     const runRes = await runSubprocess(duckdbBin, queryArgs, {
       timeoutMs,
       maxOutputBytes,
@@ -855,7 +864,7 @@ const USAGE = [
   "  --db <file.duckdb>       Existing DuckDB file (opened -safe -readonly)",
   "  --max-rows <n>           Row cap (default 1000, max 50000)",
   "  --timeout-ms <ms>        Timeout in ms (default 30000, max 300000)",
-  "  --memory-limit <size>    DuckDB memory cap for input load (default 512MB)",
+  "  --memory-limit <size>    DuckDB memory cap (default 512MB)",
   "  --duckdb-bin <path>      Override duckdb executable path",
   "  --out <file> [--force]   Write JSON result atomically (no-clobber default)",
   "  --json | --selftest",
@@ -920,9 +929,12 @@ function buildSelftestCases(duckdbBin = "duckdb") {
     {
       name: "argv-enforces-safe-mode-and-dash-c",
       run: async () => {
-        const args = buildSafeQueryArgs({ dbPath: "/tmp/demo.duckdb", sql: "SELECT 1" });
-        if (!args.includes("-safe") || !args.includes("-readonly") || !args.includes("-c") || !args.includes("-no-init")) {
-          return { ok: false, reason: "missing required safe-mode args: " + JSON.stringify(args) };
+        const args = buildSafeQueryArgs({ dbPath: "/tmp/demo.duckdb", sql: "SELECT 1", memoryLimit: "256MB" });
+        const initIdx = args.findIndex((a) => typeof a === "string" && a.includes("SET memory_limit = '256MB'"));
+        const safeIdx = args.indexOf(".safe_mode");
+        const cIdx = args.indexOf("-c");
+        if (initIdx < 0 || safeIdx < 0 || cIdx < 0 || !(initIdx < safeIdx && safeIdx < cIdx) || !args.includes("-readonly") || !args.includes("-no-init")) {
+          return { ok: false, reason: "missing required safe-mode/memory-limit args: " + JSON.stringify(args) };
         }
         return { ok: true };
       },

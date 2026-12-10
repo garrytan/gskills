@@ -194,6 +194,27 @@ describe("landing-page-cro", () => {
       const clobber = spawnSync(process.execPath, [sym, HELLO, "--out", outLink, "--json"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
       expect(clobber.status).toBe(EXIT_CODES.USAGE);
       expect(JSON.parse(clobber.stderr).error.code).toBe("GSKILLS_CRO_DEST_EXISTS");
+
+      // Relative CTA links sanitize secret query and fragment params across JSON stdout and --out reports
+      const relHtml = join(dir, "rel-cta.html");
+      writeFileSync(
+        relHtml,
+        '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><section class="hero"><h1>Ship faster today</h1><a class="btn primary" href="/signup?token=private-value&plan=pro">Start free trial</a><a class="btn" href="checkout?api_key=sk_rel_999#access_token=frag_secret_123&step=2">Buy now</a></section></body></html>',
+      );
+      const relOut = join(dir, "rel-report.json");
+      const relRun = spawnSync(process.execPath, [SCRIPT, relHtml, "--out", relOut, "--json"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+      expect(relRun.status, relRun.stderr).toBeLessThanOrEqual(EXIT_CODES.WARNINGS);
+      expect(relRun.stdout).not.toContain("private-value");
+      expect(relRun.stdout).not.toContain("sk_rel_999");
+      expect(relRun.stdout).not.toContain("frag_secret_123");
+      const savedReport = readFileSync(relOut, "utf8");
+      expect(savedReport).not.toContain("private-value");
+      expect(savedReport).not.toContain("sk_rel_999");
+      expect(savedReport).not.toContain("frag_secret_123");
+      const parsedRel = JSON.parse(relRun.stdout);
+      expect(parsedRel.metrics.hero_ctas[0].href.startsWith("/signup?")).toBe(true);
+      expect(parsedRel.metrics.hero_ctas[0].href).toContain("plan=pro");
+      expect(parsedRel.metrics.hero_ctas[1].href.startsWith("checkout?")).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

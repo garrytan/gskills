@@ -211,4 +211,67 @@ describe("local-eda skill", () => {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
+
+  test("recursively redacts nested JSONL PII, survives exhausted quantile budget, and preserves full-string distinct identity past 128 chars", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "eda-reg-"));
+    try {
+      // 1. Nested JSONL PII redaction across sample_rows, --json stdout, and --out file
+      const nestedEmail = "nested.user" + "@" + "example" + ".com";
+      const nestedPhone = "555" + "-" + "019" + "-" + "4321";
+      const jsonlPath = path.join(tmp, "nested.jsonl");
+      fs.writeFileSync(
+        jsonlPath,
+        JSON.stringify({ id: 1, profile: { email: nestedEmail, contacts: [{ phone: nestedPhone }] } }) + "\n",
+        "utf8",
+      );
+      const outPath = path.join(tmp, "nested-report.json");
+      const jsonlRun = spawnSync(process.execPath, [SCRIPT, jsonlPath, "--out", outPath, "--json"], { encoding: "utf8" });
+      expect(jsonlRun.status, jsonlRun.stderr).toBe(0);
+      expect(jsonlRun.stdout).not.toContain(nestedEmail);
+      expect(jsonlRun.stdout).not.toContain(nestedPhone);
+      const savedText = fs.readFileSync(outPath, "utf8");
+      expect(savedText).not.toContain(nestedEmail);
+      expect(savedText).not.toContain(nestedPhone);
+      const nestedParsed = JSON.parse(jsonlRun.stdout);
+      expect(nestedParsed.sample_rows[0].profile.email).toBe("[REDACTED_EMAIL]");
+      expect(nestedParsed.sample_rows[0].profile.contacts[0].phone).toBe("[REDACTED_PHONE]");
+
+      // 2. Exhausted accumulator budget: 4 cols x 256B == 1024B leaves 0B for quantile reservoir (no crash)
+      const tightCsv = path.join(tmp, "tight.csv");
+      fs.writeFileSync(tightCsv, "a,b,c,d\n1,2,3,4\n", "utf8");
+      const tightRun = spawnSync(process.execPath, [SCRIPT, tightCsv, "--max-accumulator-bytes", "1024", "--json"], { encoding: "utf8" });
+      expect(tightRun.status, tightRun.stderr).toBe(0);
+      const tightParsed = JSON.parse(tightRun.stdout);
+      expect(tightParsed.columns[0].numeric.quantiles_sample_size).toBe(0);
+      expect(tightParsed.columns[0].numeric.quantiles.p50).toBeNull();
+      expect(tightParsed.columns[0].numeric.mean).toBe(1);
+
+      // 5 cols x 256B > 1024B -> structured budget refusal exit 4
+      const tooTightCsv = path.join(tmp, "too-tight.csv");
+      fs.writeFileSync(tooTightCsv, "a,b,c,d,e\n1,2,3,4,5\n", "utf8");
+      const overRun = spawnSync(process.execPath, [SCRIPT, tooTightCsv, "--max-accumulator-bytes", "1024", "--json"], { encoding: "utf8" });
+      expect(overRun.status).toBe(4);
+      expect(JSON.parse(overRun.stderr).error.code).toBe("GSKILLS_EDA_BUDGET_EXCEEDED");
+
+      // 3. Long strings sharing the exact same 128-character prefix stay distinct in exact and sketch modes
+      const prefix = "p".repeat(130);
+      const longCsv = path.join(tmp, "long-prefix.csv");
+      fs.writeFileSync(longCsv, "tag\n" + prefix + "_alpha\n" + prefix + "_beta\n", "utf8");
+      const exactProf = profileFile(longCsv);
+      const tagCol = exactProf.columns.find((c) => c.name === "tag");
+      expect(tagCol.distinct_count).toBe(2);
+      expect(tagCol.distinct_exact).toBe(true);
+      expect(tagCol.warnings).not.toContain("constant_column");
+      expect(tagCol.top_values.length).toBe(2);
+      expect(tagCol.top_values[0].value.length).toBeLessThanOrEqual(128);
+
+      const sketchProf = profileFile(longCsv, { maxDistinct: 1 });
+      const sketchCol = sketchProf.columns.find((c) => c.name === "tag");
+      expect(sketchCol.distinct_exact).toBe(false);
+      expect(sketchCol.distinct_count).toBe(2);
+      expect(sketchCol.warnings).not.toContain("constant_column");
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
 });

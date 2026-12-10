@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { EventEmitter } from "node:events";
 import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,6 +11,7 @@ import { EXIT_CODES } from "../../../lib/skill-cli.mjs";
 import {
   canonicalizeUrl,
   parseFeedXml,
+  pinnedFormPost,
   processPulseItems,
   runPulse,
   runPulseCli,
@@ -380,5 +382,84 @@ describe("last30days-pulse", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  test("Reddit OAuth exchanges form-encoded token via DNS-pinned transport without postImpl and refuses private IPs", async () => {
+    // 1. Direct SSRF guard check on pinnedFormPost without postImpl
+    const blocked = await pinnedFormPost(
+      "https://www.reddit.com/api/v1/access_token",
+      { grant_type: "client_credentials" },
+      {},
+      { timeoutMs: 2000, maxBytes: 4096, lookup: async () => [{ address: "127.0.0.1", family: 4 }] },
+    );
+    expect(blocked.ok).toBe(false);
+    expect(blocked.blocked).toBe(true);
+    expect(blocked.reason).toBe("internal-address");
+
+    // 2. End-to-end Reddit OAuth path with postImpl omitted (normal CLI path), using in-process requestImpl
+    const oauthRequests = [];
+    const seenGets = [];
+    const fakeToken = ["oauth", "bearer", "synth", "9911"].join("_");
+    const requestImpl = (parsedUrl, opts, onRes) => {
+      const req = new EventEmitter();
+      let written = "";
+      req.write = (buf) => { written += Buffer.isBuffer(buf) ? buf.toString("utf8") : String(buf); };
+      req.end = () => {
+        oauthRequests.push({ href: parsedUrl.href, method: opts.method, headers: opts.headers, body: written, hasPinnedLookup: typeof opts.lookup === "function", agent: opts.agent });
+        const res = new EventEmitter();
+        res.statusCode = 200;
+        res.headers = {};
+        res.destroy = () => {};
+        onRes(res);
+        queueMicrotask(() => {
+          res.emit("data", Buffer.from(JSON.stringify({ access_token: fakeToken, token_type: "bearer" }), "utf8"));
+          res.emit("end");
+        });
+      };
+      return req;
+    };
+
+    const report = await runPulse({
+      topic: "WebAssembly",
+      now: "2026-12-07T00:00:00Z",
+      days: 30,
+      sources: ["reddit"],
+      minSources: 1,
+      env: {
+        REDDIT_CLIENT_ID: ["cid", "synth", "11"].join("_"),
+        REDDIT_CLIENT_SECRET: ["csec", "synth", "22"].join("_"),
+      },
+      lookup: publicLookup,
+      requestImpl,
+      sleep: noopSleep,
+      fetchImpl: async (url, init) => {
+        seenGets.push({ url: String(url), auth: init?.headers?.authorization || init?.headers?.Authorization });
+        return new Response(
+          JSON.stringify({
+            data: {
+              children: [
+                { data: { title: "OAuth Reddit item", url: "https://example.com/reddit-oauth", created_utc: 1796515200, author: "dev", score: 42, num_comments: 5, subreddit: "programming" } },
+              ],
+            },
+          }),
+          { status: 200 },
+        );
+      },
+    });
+
+    expect(oauthRequests.length).toBe(1);
+    expect(oauthRequests[0].href).toBe("https://www.reddit.com/api/v1/access_token");
+    expect(oauthRequests[0].method).toBe("POST");
+    expect(oauthRequests[0].headers["content-type"]).toBe("application/x-www-form-urlencoded");
+    expect(oauthRequests[0].headers.authorization).toMatch(/^Basic /);
+    expect(oauthRequests[0].body).toBe("grant_type=client_credentials");
+    expect(oauthRequests[0].hasPinnedLookup).toBe(true);
+    expect(oauthRequests[0].agent).toBe(false);
+
+    expect(seenGets.length).toBe(1);
+    expect(seenGets[0].url.startsWith("https://oauth.reddit.com/search?")).toBe(true);
+    expect(seenGets[0].auth).toBe("Bearer " + fakeToken);
+    expect(report.coverage.ok).toBe(1);
+    expect(report.items.length).toBe(1);
   });
 });

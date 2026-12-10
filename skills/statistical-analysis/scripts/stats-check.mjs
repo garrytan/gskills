@@ -247,17 +247,26 @@ export function chiSquarePValue(stat, df) {
 
 // ---------- Descriptive / Normality Helpers ----------
 
+function parseStrictFiniteNumber(raw, pointer, expected = "finite number") {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) {
+    throw schemaError({
+      skill: SKILL,
+      prefix: "STAT",
+      pointer,
+      expected,
+      received: raw === null ? "null" : (typeof raw === "string" ? JSON.stringify(raw) : String(raw)),
+    });
+  }
+  return raw;
+}
+
 function assertNumericArray(arr, pointer) {
   if (!Array.isArray(arr) || arr.length === 0) {
     throw schemaError({ skill: SKILL, prefix: "STAT", pointer, expected: "non-empty array of finite numbers", received: typeof arr });
   }
   const out = [];
   for (let i = 0; i < arr.length; i += 1) {
-    const v = Number(arr[i]);
-    if (!Number.isFinite(v)) {
-      throw schemaError({ skill: SKILL, prefix: "STAT", pointer: pointer + "/" + i, expected: "finite number", received: String(arr[i]) });
-    }
-    out.push(v);
+    out.push(parseStrictFiniteNumber(arr[i], pointer + "/" + i, "finite number"));
   }
   return out;
 }
@@ -779,10 +788,10 @@ export function multipleTesting(input = {}) {
   }
 
   const items = raw.map((item, idx) => {
-    const isObj = item && typeof item === "object";
+    const isObj = item !== null && typeof item === "object" && !Array.isArray(item);
     const id = isObj ? String(item.id ?? ("H" + (idx + 1))) : ("H" + (idx + 1));
-    const p = Number(isObj ? item.p_value : item);
-    if (!Number.isFinite(p) || p < 0 || p > 1) {
+    const p = parseStrictFiniteNumber(isObj ? item.p_value : item, "/p_values/" + idx, "p-value in [0, 1]");
+    if (p < 0 || p > 1) {
       throw schemaError({ skill: SKILL, prefix: "STAT", pointer: "/p_values/" + idx, expected: "p-value in [0, 1]", received: String(p) });
     }
     return { index: idx, id, p_value: p };

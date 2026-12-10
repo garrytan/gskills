@@ -21,10 +21,34 @@ function schemaError(pointer, expected, received, opts = {}) {
 
 const SENSITIVE_QUERY_PARAM_RE = /^(?:api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|id[_-]?token|token|auth|key|secret|password|passwd|sig|signature|client_secret|x-amz-signature|x-amz-credential|x-amz-security-token|session|jwt|bearer)$/i;
 
+function redactParamString(paramStr) {
+  if (!paramStr) return paramStr;
+  const params = new URLSearchParams(paramStr);
+  let changed = false;
+  for (const k of [...params.keys()]) {
+    if (SENSITIVE_QUERY_PARAM_RE.test(k)) {
+      params.set(k, "[REDACTED]");
+      changed = true;
+    }
+  }
+  return changed ? params.toString() : paramStr;
+}
+
 function sanitizeHrefForReport(raw) {
   const s = String(raw || "").trim();
   if (!s) return null;
-  if (!/^[a-z][a-z0-9+.-]*:/i.test(s) && !s.startsWith("//")) return s;
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(s) && !s.startsWith("//")) {
+    const hashIdx = s.indexOf("#");
+    const beforeHash = hashIdx >= 0 ? s.slice(0, hashIdx) : s;
+    const rawHash = hashIdx >= 0 ? s.slice(hashIdx + 1) : "";
+    const qIdx = beforeHash.indexOf("?");
+    const basePart = qIdx >= 0 ? beforeHash.slice(0, qIdx) : beforeHash;
+    const cleanQuery = qIdx >= 0 ? "?" + redactParamString(beforeHash.slice(qIdx + 1)) : "";
+    const cleanHash = hashIdx >= 0
+      ? "#" + (rawHash.includes("=") ? redactParamString(rawHash) : rawHash)
+      : "";
+    return basePart + cleanQuery + cleanHash;
+  }
   try {
     const u = new URL(s.startsWith("//") ? "https:" + s : s);
     if (u.protocol === "http:" || u.protocol === "https:") {
@@ -32,6 +56,9 @@ function sanitizeHrefForReport(raw) {
       u.password = "";
       for (const k of [...u.searchParams.keys()]) {
         if (SENSITIVE_QUERY_PARAM_RE.test(k)) u.searchParams.set(k, "[REDACTED]");
+      }
+      if (u.hash.length > 1 && u.hash.includes("=")) {
+        u.hash = "#" + redactParamString(u.hash.slice(1));
       }
       return u.href;
     }

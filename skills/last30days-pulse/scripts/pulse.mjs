@@ -293,10 +293,7 @@ export function parseFeedXml(xmlText, sourceName) {
 
 const defaultSleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function pinnedJsonPost(url, payload, headers, { timeoutMs, maxBytes, lookup, postImpl }) {
-  if (postImpl) {
-    return postImpl(url, payload, headers, { timeoutMs, maxBytes });
-  }
+async function pinnedPost(url, bodyBytes, contentType, headers, { timeoutMs, maxBytes, lookup, requestImpl }) {
   let parsed;
   try { parsed = new URL(url); } catch { return { ok: false, status: 0, error: "invalid URL" }; }
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
@@ -307,17 +304,17 @@ async function pinnedJsonPost(url, payload, headers, { timeoutMs, maxBytes, look
   if (target.error) return { ok: false, status: 0, error: target.error };
   if (!target.addresses) return { ok: false, blocked: true, status: 0, reason: "internal-address", error: "refused internal address" };
 
-  const bodyBytes = Buffer.from(JSON.stringify(payload), "utf8");
   const reqHeaders = {
-    "content-type": "application/json",
+    "content-type": contentType,
     accept: "application/json",
     "content-length": String(bodyBytes.length),
     "user-agent": "gskills-pulse/1.0 (official public API client)",
     ...headers,
   };
 
+  const doRequest = requestImpl || (parsed.protocol === "https:" ? https.request : http.request);
   return new Promise((resolvePromise) => {
-    const req = (parsed.protocol === "https:" ? https : http).request(
+    const req = doRequest(
       parsed,
       { method: "POST", headers: reqHeaders, signal, lookup: pinnedLookup(target.addresses), agent: false },
       (res) => {
@@ -346,6 +343,26 @@ async function pinnedJsonPost(url, payload, headers, { timeoutMs, maxBytes, look
     req.write(bodyBytes);
     req.end();
   });
+}
+
+async function pinnedJsonPost(url, payload, headers, { timeoutMs, maxBytes, lookup, postImpl, requestImpl }) {
+  if (postImpl) {
+    return postImpl(url, payload, headers, { timeoutMs, maxBytes });
+  }
+  const bodyBytes = Buffer.from(JSON.stringify(payload), "utf8");
+  return pinnedPost(url, bodyBytes, "application/json", headers, { timeoutMs, maxBytes, lookup, requestImpl });
+}
+
+export async function pinnedFormPost(url, payload, headers, { timeoutMs, maxBytes, lookup, postImpl, requestImpl }) {
+  if (postImpl) {
+    return postImpl(url, payload, headers, { timeoutMs, maxBytes, contentType: "application/x-www-form-urlencoded" });
+  }
+  const params = new URLSearchParams();
+  for (const [k, v] of Object.entries(payload || {})) {
+    if (v !== undefined && v !== null) params.append(k, String(v));
+  }
+  const bodyBytes = Buffer.from(params.toString(), "utf8");
+  return pinnedPost(url, bodyBytes, "application/x-www-form-urlencoded", headers, { timeoutMs, maxBytes, lookup, requestImpl });
 }
 
 async function fetchWith429Retry(fn, { maxRetries, backoffMs, sleep }) {
@@ -499,12 +516,15 @@ async function fetchReddit(topic, ctx) {
   const headers = { "user-agent": "gskills-pulse/1.0 (official public feed reader)" };
   let baseUrl = "https://www.reddit.com/search.json";
   let bearer = ctx.redditToken || null;
-  if (!bearer && clientId && clientSecret && ctx.postImpl) {
-    const authRes = await ctx.postImpl(
+  if (!bearer && clientId && clientSecret) {
+    const authRes = await pinnedFormPost(
       "https://www.reddit.com/api/v1/access_token",
       { grant_type: "client_credentials" },
-      { authorization: "Basic " + Buffer.from(clientId + ":" + clientSecret).toString("base64") },
-      { timeoutMs: ctx.cfg.timeout_ms, maxBytes: 65536 },
+      {
+        authorization: "Basic " + Buffer.from(clientId + ":" + clientSecret).toString("base64"),
+        "user-agent": headers["user-agent"],
+      },
+      { timeoutMs: ctx.cfg.timeout_ms, maxBytes: 65536, lookup: ctx.lookup, postImpl: ctx.postImpl, requestImpl: ctx.requestImpl },
     );
     if (authRes?.ok) {
       try { bearer = JSON.parse(authRes.body)?.access_token || null; } catch {}
@@ -868,6 +888,7 @@ export async function runPulse({
   lookup,
   fetchImpl,
   postImpl,
+  requestImpl,
   sleep = defaultSleep,
 } = {}) {
   if (typeof topic !== "string" || !topic.trim()) {
@@ -972,7 +993,7 @@ export async function runPulse({
       for (const it of list) rawItems.push({ ...it, source: it.source || src });
     }
   } else {
-    const ctx = { cfg, days, nowMs, windowStartMs, env, lookup, fetchImpl, postImpl, sleep };
+    const ctx = { cfg, days, nowMs, windowStartMs, env, lookup, fetchImpl, postImpl, requestImpl, sleep };
     const adapters = {
       hn: () => fetchHn(topic, ctx),
       github: () => fetchGithub(topic, ctx),
