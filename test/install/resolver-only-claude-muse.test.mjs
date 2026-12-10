@@ -545,6 +545,20 @@ describe('T17: Muse Code --resolver-only closed-schema validator, plugin detach,
     expect(stResumed.harnesses.muse.resolver_only).toBe(false);
     expect(readJson(path.join(env.XDG_DATA_HOME, 'muse', 'plugins', 'installed.json')).plugins.gsk).toBeTruthy();
 
+    // 1b. Scoped CLI override on --resume over a saved bare --no-resolver-only expands cleanly without throwing
+    const rBothRo = install(src, ['--harness', 'claude-code,muse', '--resolver-only', '--yes'], env);
+    expect(rBothRo.status, rBothRo.out).toBe(0);
+    const jDoc2 = readJson(paths.journal);
+    jDoc2.status = 'failed';
+    jDoc2.steps = [];
+    jDoc2.argv = ['--harness', 'claude-code,muse', '--no-resolver-only', '--yes'];
+    writeJson(paths.journal, jDoc2, 0o600);
+    const rScopedOverride = install(src, ['--resume', '--resolver-only=claude-code', '--yes'], env);
+    expect(rScopedOverride.status, rScopedOverride.out).toBe(0);
+    const stOverride = readJson(paths.state);
+    expect(stOverride.harnesses['claude-code'].resolver_only).toBe(true);
+    expect(stOverride.harnesses.muse.resolver_only).toBe(false);
+
     // 2. Switch Muse back to resolver-only, corrupt settings.json, and drop Muse via --harness claude-code
     const rMuseRo = install(src, ['--harness', 'claude-code,muse', '--resolver-only=claude-code,muse', '--yes'], env);
     expect(rMuseRo.status, rMuseRo.out).toBe(0);
