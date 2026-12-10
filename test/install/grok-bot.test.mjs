@@ -1206,5 +1206,44 @@ describe('Grok Bot Day-2 lifecycle: skills off/on, --take-upstream-skill, doctor
     expect(fs.existsSync(path.join(gskillsPaths(envM).skills, 'qr-code', 'SKILL.md'))).toBe(true);
     expect(fs.readFileSync(path.join(wfM, 'qr-code', 'SKILL.md'), 'utf8')).toBe('UNMANAGED_USER_WORKFLOW');
     expect(readJson(gskillsPaths(envM).state).harnesses['grok-bot'].skipped['qr-code']).toBe('preexisting_folder');
+
+    // 9. Reattaching Grok Bot (same dir or different dir) retains preserved edited workflow records through full uninstall
+    const reattachRoot = testDir('gb-reattach-preserved');
+    const reattachEnv = makeEnv(reattachRoot);
+    const reattachWf1 = path.join(reattachRoot, 'wf1');
+    const reattachWf2 = path.join(reattachRoot, 'wf2');
+    fs.mkdirSync(reattachWf1, { recursive: true });
+    fs.mkdirSync(reattachWf2, { recursive: true });
+    expect(install(src, ['--yes', '--harness', 'grok-bot', '--grok-bot-dir', reattachWf1], reattachEnv).status).toBe(0);
+    fs.appendFileSync(path.join(reattachWf1, 'qr-code', 'SKILL.md'), '\n<!-- edited before detach -->\n');
+    expect(gskills(['uninstall', '--harness', 'grok-bot', '--yes'], reattachEnv).status).toBe(0);
+    const rPaths = gskillsPaths(reattachEnv);
+    expect(readJson(rPaths.state).preserved_grok_bot?.installed?.['qr-code']).toBeTruthy();
+    // Reattach to SAME dir: adopts edited qr-code into installed (not unmanaged collision) and preserves local edit
+    const sameDirReattach = install(src, ['--yes', '--harness', 'grok-bot', '--grok-bot-dir', reattachWf1], reattachEnv);
+    expect(sameDirReattach.status, sameDirReattach.out).toBe(0);
+    const stSameReattach = readJson(rPaths.state);
+    expect(stSameReattach.harnesses?.['grok-bot']?.installed?.['qr-code']).toBeTruthy();
+    expect(stSameReattach.preserved_grok_bot).toBeUndefined();
+    expect(fs.readFileSync(path.join(reattachWf1, 'qr-code', 'SKILL.md'), 'utf8')).toContain('edited before detach');
+    // Detach wf1 again, then reattach to DIFFERENT dir wf2: wf1 preserved record survives
+    expect(gskills(['uninstall', '--harness', 'grok-bot', '--yes'], reattachEnv).status).toBe(0);
+    expect(readJson(rPaths.state).preserved_grok_bot?.workflows_dir).toBe(reattachWf1);
+    const diffDirReattach = install(src, ['--yes', '--harness', 'grok-bot', '--grok-bot-dir', reattachWf2], reattachEnv);
+    expect(diffDirReattach.status, diffDirReattach.out).toBe(0);
+    const stDiffReattach = readJson(rPaths.state);
+    expect(stDiffReattach.harnesses?.['grok-bot']?.workflows_dir).toBe(reattachWf2);
+    expect(stDiffReattach.preserved_grok_bot?.workflows_dir).toBe(reattachWf1);
+    expect(stDiffReattach.preserved_grok_bot?.installed?.['qr-code']).toBeTruthy();
+    // Full uninstall moves edited workflows from BOTH wf1 and wf2 into keepDir
+    fs.appendFileSync(path.join(reattachWf2, 'qr-code', 'SKILL.md'), '\n<!-- edited in wf2 -->\n');
+    const fullAfterReattach = gskills(['uninstall', '--yes'], reattachEnv);
+    expect(fullAfterReattach.status, fullAfterReattach.out).toBe(0);
+    expect(fs.existsSync(path.join(reattachWf1, 'qr-code'))).toBe(false);
+    expect(fs.existsSync(path.join(reattachWf2, 'qr-code'))).toBe(false);
+    const rKeptDirs = fs.readdirSync(reattachEnv.HOME).filter((d) => d.startsWith('gskills-kept-'));
+    expect(rKeptDirs.length).toBeGreaterThan(0);
+    const rKeptGbEntries = fs.readdirSync(path.join(reattachEnv.HOME, rKeptDirs[0], 'grok-bot'));
+    expect(rKeptGbEntries.length).toBe(2);
   });
 });
