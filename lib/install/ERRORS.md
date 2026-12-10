@@ -90,6 +90,7 @@ Every install writes a journal to `~/.gskills/install-journal.json` before it ch
 | GSKILLS_DOCTOR_MANIFEST_UNREADABLE | 3 | none | 0 |
 | GSKILLS_DOCTOR_WRONG_RELEASE | 3 | none | 0 |
 | GSKILLS_DOCTOR_MISMATCH | 1 | none | 0 |
+| GSKILLS_DOCTOR_CLAUDE_PLUGIN | 1 | none | 0 |
 | GSKILLS_DOCTOR_GUARD | 1 | none | 0 |
 | GSKILLS_MINE_NO_GIT | 1 | none | 0 |
 | GSKILLS_MINE_BUSY | 1 | none | 3 |
@@ -595,6 +596,10 @@ The receipt or the manifest on disk is not the one the current install recorded:
 ## gskills_doctor_mismatch
 
 At least one skill has `changed` (its files differ from what the install wrote, from your own edit or damaged files, in `~/.gskills/skills` or in the copy Claude Code loads, `~/.gskills/claude-marketplace/plugins/gsk/skills` (Claude Code's own plugin cache isn't checked, because Claude Code doesn't read skills from it); a file where the skill's folder should be is `changed` too, with an actual digest that starts `not-a-folder:`), is `missing`, or is a `mismatch` (the install wrote something other than the release's copy). A skill you edited on purpose is fine: upgrades keep it. To put back the release copy of one skill, move its folder out of `~/.gskills/skills` and run `install.mjs` again.
+
+## gskills_doctor_claude_plugin
+
+`gskills doctor` detected that the Claude Code plugin (`gsk@gsk-local`) is partly loaded (`"Path escapes plugin directory"`) according to `claude plugin list`, or contains symbolic links inside `~/.gskills/claude-marketplace/plugins/gsk` pointing outside the plugin directory. Nothing was changed. Run `gskills mine refresh` (or `gskills sync`) to materialize linked skill folders as plain copies inside the plugin directory and update the plugin.
 
 ## gskills_doctor_guard
 
