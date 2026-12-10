@@ -46,17 +46,94 @@ const SEVERITY_RANK = Object.freeze({ critical: 4, high: 3, medium: 2, low: 1, i
 const FORBIDDEN_FORMULA_RE = /(?:\b(?:WEBSERVICE|FILTERXML|RTD|REGISTER\.ID|CALL|SQL\.REQUEST)\s*\(|^\s*=\s*[A-Za-z0-9_.-]+\s*\|)/i;
 const EXTERNAL_WORKBOOK_REF_RE = /\[[^\]]+\.xlsx?m?\]/i;
 
-function stripQuotedStrings(expr) {
-  return String(expr || "").replace(/"(?:""|[^"])*"/g, '""');
+function stripDoubleQuotedStrings(expr) {
+  const s = String(expr || "");
+  let out = "";
+  let i = 0;
+  while (i < s.length) {
+    const ch = s[i];
+    if (ch === "'") {
+      out += ch;
+      i++;
+      while (i < s.length) {
+        if (s[i] === "'") {
+          if (s[i + 1] === "'") { out += "''"; i += 2; continue; }
+          out += "'";
+          i++;
+          break;
+        }
+        out += s[i++];
+      }
+    } else if (ch === '"') {
+      out += '""';
+      i++;
+      while (i < s.length) {
+        if (s[i] === '"') {
+          if (s[i + 1] === '"') { i += 2; continue; }
+          i++;
+          break;
+        }
+        i++;
+      }
+    } else {
+      out += ch;
+      i++;
+    }
+  }
+  return out;
 }
 
 function classifyForbiddenFormula(rawFormula) {
   const expr = String(rawFormula || "").trim().replace(/^=+/, "");
   if (!expr) return null;
-  const unquoted = stripQuotedStrings(expr);
+  const unquoted = stripDoubleQuotedStrings(expr);
   if (EXTERNAL_WORKBOOK_REF_RE.test(unquoted)) return "external_reference";
   if (FORBIDDEN_FORMULA_RE.test("=" + unquoted) || /\|/.test(unquoted)) return "forbidden_formula";
   return null;
+}
+
+function encodeOoxmlFormula(formula) {
+  const s = String(formula || "");
+  let out = "";
+  let i = 0;
+  while (i < s.length) {
+    const ch = s[i];
+    if (ch === '"' || ch === "'") {
+      const q = ch;
+      out += s[i++];
+      while (i < s.length) {
+        if (s[i] === q) {
+          if (s[i + 1] === q) { out += q + q; i += 2; continue; }
+          out += s[i++];
+          break;
+        }
+        out += s[i++];
+      }
+    } else if (/[A-Za-z0-9_.]/.test(ch)) {
+      const start = i;
+      while (i < s.length && /[A-Za-z0-9_.]/.test(s[i])) i++;
+      const tok = s.slice(start, i);
+      let j = i;
+      while (j < s.length && s[j] === " ") j++;
+      if (tok.toUpperCase() === "CONCAT" && s[j] === "(") out += "_xlfn." + tok;
+      else out += tok;
+    } else {
+      out += s[i++];
+    }
+  }
+  return out;
+}
+
+function escapeOoxmlString(s) {
+  return String(s).replace(/_x([0-9a-fA-F]{4})_/g, "_x005F_x$1_");
+}
+
+function unescapeOoxmlString(s) {
+  return String(s).replace(/_x([0-9a-fA-F]{4})_/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+}
+
+function normalizeSciExp(s) {
+  return String(s).replace(/([0-9])E([+-])0+([1-9][0-9]*)\b/gi, "$1E$2$3");
 }
 const MACRO_PART_RE = /(?:^|\/)(?:vbaProject\.bin|vbaData\.xml|.*\.bin)$/i;
 const PRINTER_SETTINGS_BIN_RE = /^xl\/printerSettings\/printerSettings[^/]*\.bin$/i;
@@ -519,6 +596,9 @@ function excelNumCmp(a, b) {
 
 function matchCriteria(val, criteria) {
   if (isErrVal(val) || isErrVal(criteria)) return false;
+  if (criteria === null || criteria === undefined) {
+    return typeof val === "number" && excelNumCmp(val, 0) === 0;
+  }
   if (typeof criteria === "number") {
     return typeof val === "number" && excelNumCmp(val, criteria) === 0;
   }
@@ -616,10 +696,12 @@ function collectAstDeps(ast, defaultSheet, outDeps, outIssues) {
       collectAstDeps(ast.left, defaultSheet, outDeps, outIssues);
       collectAstDeps(ast.right, defaultSheet, outDeps, outIssues);
       return;
-    case "call":
-      if (!SUPPORTED_FUNCTIONS.has(ast.fn)) outIssues.push("unsupported_function:" + ast.fn);
+    case "call": {
+      const normFn = ast.fn.startsWith("_XLFN.") ? ast.fn.slice(6) : ast.fn;
+      if (!SUPPORTED_FUNCTIONS.has(normFn)) outIssues.push("unsupported_function:" + ast.fn);
       for (const a of ast.args) collectAstDeps(a, defaultSheet, outDeps, outIssues);
       return;
+    }
     case "name":
       outIssues.push("unsupported_name:" + ast.value);
       return;
@@ -916,8 +998,9 @@ export function evaluateWorkbook(workbook) {
     return values;
   }
 
-  function evalCall(fn, args, currentSheet) {
-    if (!SUPPORTED_FUNCTIONS.has(fn)) return unverified("unsupported_function:" + fn);
+  function evalCall(rawFn, args, currentSheet) {
+    const fn = rawFn.startsWith("_XLFN.") ? rawFn.slice(6) : rawFn;
+    if (!SUPPORTED_FUNCTIONS.has(fn)) return unverified("unsupported_function:" + rawFn);
 
     if (fn === "IF") {
       if (args.length < 2 || args.length > 3) return errVal("#VALUE!");
@@ -960,11 +1043,15 @@ export function evaluateWorkbook(workbook) {
         }
         if (typeof item.value === "number") {
           nums.push(item.value);
-        } else if (!item.fromRef && item.value !== null && item.value !== "") {
+        } else if (!item.fromRef && item.value !== null && item.value !== undefined) {
           if (fn === "COUNT") {
-            const n = Number(item.value);
-            if (Number.isFinite(n)) nums.push(n);
+            const raw = typeof item.value === "string" ? item.value.trim() : item.value;
+            if (raw !== "") {
+              const n = Number(raw);
+              if (Number.isFinite(n)) nums.push(n);
+            }
           } else {
+            if (typeof item.value === "string" && item.value.trim() === "") return errVal("#VALUE!");
             const n = toNum(item.value);
             if (isErrVal(n)) return n;
             nums.push(n);
@@ -1224,22 +1311,25 @@ export function evaluateWorkbook(workbook) {
       evalArgs.push(v);
     }
 
-    if (fn === "ABS") { const n = toNum(evalArgs[0]); return isErrVal(n) ? n : Math.abs(n); }
-    if (fn === "SQRT") { const n = toNum(evalArgs[0]); return isErrVal(n) ? n : (n < 0 ? errVal("#NUM!") : Math.sqrt(n)); }
-    if (fn === "INT") { const n = toNum(evalArgs[0]); return isErrVal(n) ? n : Math.floor(n); }
+    if (fn === "ABS") { if (evalArgs.length !== 1) return errVal("#VALUE!"); const n = toNum(evalArgs[0]); return isErrVal(n) ? n : Math.abs(n); }
+    if (fn === "SQRT") { if (evalArgs.length !== 1) return errVal("#VALUE!"); const n = toNum(evalArgs[0]); return isErrVal(n) ? n : (n < 0 ? errVal("#NUM!") : Math.sqrt(n)); }
+    if (fn === "INT") { if (evalArgs.length !== 1) return errVal("#VALUE!"); const n = toNum(evalArgs[0]); return isErrVal(n) ? n : Math.floor(n); }
     if (fn === "POWER") {
+      if (evalArgs.length !== 2) return errVal("#VALUE!");
       const a = toNum(evalArgs[0]); const b = toNum(evalArgs[1]);
       if (isErrVal(a)) return a; if (isErrVal(b)) return b;
       const r = Math.pow(a, b); return Number.isFinite(r) ? r : errVal("#NUM!");
     }
     if (fn === "MOD") {
+      if (evalArgs.length !== 2) return errVal("#VALUE!");
       const a = toNum(evalArgs[0]); const b = toNum(evalArgs[1]);
       if (isErrVal(a)) return a; if (isErrVal(b)) return b;
       if (b === 0) return errVal("#DIV/0!");
       return a - b * Math.floor(a / b);
     }
     if (fn === "ROUND" || fn === "ROUNDUP" || fn === "ROUNDDOWN") {
-      const a = toNum(evalArgs[0]); const d = toNum(evalArgs[1] ?? 0);
+      if (evalArgs.length !== 2) return errVal("#VALUE!");
+      const a = toNum(evalArgs[0]); const d = toNum(evalArgs[1]);
       if (isErrVal(a)) return a; if (isErrVal(d)) return d;
       if (a === 0) return 0;
       const digits = Math.trunc(d);
@@ -1279,10 +1369,10 @@ export function evaluateWorkbook(workbook) {
       if (!Number.isFinite(mag)) return errVal("#NUM!");
       return neg ? -mag : mag;
     }
-    if (fn === "LEN") return toStr(evalArgs[0]).length;
-    if (fn === "UPPER") return toStr(evalArgs[0]).toUpperCase();
-    if (fn === "LOWER") return toStr(evalArgs[0]).toLowerCase();
-    if (fn === "TRIM") return toStr(evalArgs[0]).replace(/^ +| +$/g, "").replace(/ {2,}/g, " ");
+    if (fn === "LEN") { if (evalArgs.length !== 1) return errVal("#VALUE!"); return toStr(evalArgs[0]).length; }
+    if (fn === "UPPER") { if (evalArgs.length !== 1) return errVal("#VALUE!"); return toStr(evalArgs[0]).toUpperCase(); }
+    if (fn === "LOWER") { if (evalArgs.length !== 1) return errVal("#VALUE!"); return toStr(evalArgs[0]).toLowerCase(); }
+    if (fn === "TRIM") { if (evalArgs.length !== 1) return errVal("#VALUE!"); return toStr(evalArgs[0]).replace(/^ +| +$/g, "").replace(/ {2,}/g, " "); }
     if (fn === "CONCATENATE") return evalArgs.map(toStr).join("");
 
     return unverified("unsupported_function:" + fn);
@@ -1599,7 +1689,7 @@ export function buildWorkbookBuffer(spec) {
         const attrs = { r: ref, ...(sIdx > 0 ? { s: String(sIdx) } : {}) };
         if (cell.formula !== null) {
           const ev = evalOut.evalResults.get(cellKey(sh.name, ref));
-          const fXml = "<f>" + escapeXml(cell.formula) + "</f>";
+          const fXml = "<f>" + escapeXml(encodeOoxmlFormula(cell.formula)) + "</f>";
           if (ev && ev.evaluated && ev.value !== undefined && ev.value !== null) {
             if (isErrVal(ev.value)) {
               attrs.t = "e";
@@ -1744,7 +1834,7 @@ export function buildWorkbookBuffer(spec) {
   const siXml = sharedStrings
     .map((s) => {
       const preserve = /^\s|\s$/.test(s) ? ' xml:space="preserve"' : "";
-      return "<si><t" + preserve + ">" + escapeXml(s) + "</t></si>";
+      return "<si><t" + preserve + ">" + escapeXml(escapeOoxmlString(s)) + "</t></si>";
     })
     .join("");
   entries.set("xl/sharedStrings.xml",
@@ -1862,7 +1952,7 @@ function parseSharedStrings(xml) {
     },
     (tag) => {
       if (tag === "t") inT = false;
-      else if (tag === "si") { list.push(cur); inSi = false; }
+      else if (tag === "si") { list.push(unescapeOoxmlString(cur)); inSi = false; }
     },
     (text) => {
       if (inSi && inT) cur += text;
@@ -1915,7 +2005,7 @@ function parseWorksheetXml(xml, sharedStrings) {
           curCell.rawValue = buf;
           curCell.hasCachedValue = buf !== "" || curCell.type === "str";
         } else if (tag === "t") {
-          curCell.inlineText += buf;
+          curCell.inlineText += unescapeOoxmlString(buf);
         }
         curField = null;
         buf = "";
@@ -2529,7 +2619,7 @@ export async function auditWorkbookBuffer(buf, {
         } else if (typeof verifiedVal === "boolean" && typeof cell.value === "boolean") {
           stale = verifiedVal !== cell.value;
         } else if (typeof verifiedVal === "string" && typeof cell.value === "string") {
-          stale = verifiedVal !== cell.value;
+          stale = hostWorkbook ? normalizeSciExp(verifiedVal) !== normalizeSciExp(cell.value) : verifiedVal !== cell.value;
         } else if ((verifiedVal === null || verifiedVal === undefined) && (cell.value === null || cell.value === undefined || cell.value === 0 || cell.value === "")) {
           stale = false;
         } else {

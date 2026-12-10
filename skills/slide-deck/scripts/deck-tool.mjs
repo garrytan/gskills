@@ -542,9 +542,15 @@ async function runRender([file, outDir, ...rest], flags) {
       if (!r.ok || !produced) throw new SkillError("GSKILLS_DECK_RENDER_FAILED", "The office converter did not produce a PDF" + (r.timedOut ? " within 180 seconds." : "."), { skill: SKILL, exitCode: EXIT_CODES.RUNTIME, fix: "Open the .pptx by hand to see whether it opens; run `deck-tool.mjs check` on it.", retries_safe: 1 });
       renameSync(join(tmp, produced), pdf);
     } else {
-      const r = await printPdf(resolve(file), pdf, { noSandbox: Boolean(flags["no-sandbox"]), timeoutMs: 120000, denyAll: true });
+      const rawHtml = readFileSync(resolve(file), "utf8");
+      const extFindings = checkHtmlText(rawHtml, {}).findings.filter((f) => f.rule_id === "deck/external-url");
+      if (extFindings.length) throw new SkillError("GSKILLS_DECK_UNSAFE_PACKAGE", "The HTML deck references external resources (" + extFindings.length + " found).", { skill: SKILL, exitCode: EXIT_CODES.USAGE, fix: "Remove external scripts, stylesheets, images, and network URLs so the HTML deck is self-contained." });
+      const csp = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; font-src data:; style-src \'unsafe-inline\';">';
+      const stagedHtml = join(tmp, "deck.html");
+      const withCsp = /<head[^>]*>/i.test(rawHtml) ? rawHtml.replace(/<head[^>]*>/i, (m) => m + "\n" + csp) : csp + "\n" + rawHtml;
+      writeFileSync(stagedHtml, withCsp, "utf8");
+      const r = await printPdf(stagedHtml, pdf, { noSandbox: Boolean(flags["no-sandbox"]), timeoutMs: 120000, denyAll: true });
       if (!r.ok) throw new SkillError("GSKILLS_DECK_RENDER_FAILED", "The browser could not print the deck: " + r.error, { skill: SKILL, exitCode: EXIT_CODES.RUNTIME, fix: /sandbox/i.test(r.error ?? "") ? "Chrome's sandbox cannot start here (common in containers); run again with --no-sandbox." : "Open the HTML file in a browser by hand.", retries_safe: 1 });
-      if (r.blockedRequests?.length) throw new SkillError("GSKILLS_DECK_UNSAFE_PACKAGE", "The HTML deck attempted outbound network requests during rendering (" + r.blockedRequests.length + " blocked).", { skill: SKILL, exitCode: EXIT_CODES.USAGE, fix: "Remove external scripts, stylesheets, images, and network calls so the HTML deck is self-contained." });
     }
     const r = await runSubprocess(raster, ["-png", "-r", isPptx ? "110" : "96", pdf, join(tmp, "page")], { timeoutMs: 120000 });
     const pages = readdirSync(tmp).filter((f) => /^page-\d+\.png$/.test(f)).sort((a, b) => parseInt(a.slice(5), 10) - parseInt(b.slice(5), 10));

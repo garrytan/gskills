@@ -14,6 +14,7 @@ import { parseRows } from "../../../bench/lib/rows.ts";
 import { parseXml } from "../../../skills/diagram-design/scripts/svg-audit.mjs";
 import { CANVAS, KINDS, SCALE, layoutDeck, resolveTheme, validateSpec } from "../../../skills/slide-deck/scripts/deck-layout.mjs";
 import { writeHtml, writePptx } from "../../../skills/slide-deck/scripts/deck-write.mjs";
+import { findBrowser } from "../../../lib/browser.mjs";
 import { DEFAULT_CONFIG, RULES, checkFile, lintDeck, lintShape, loadImages, readPptx } from "../../../skills/slide-deck/scripts/deck-tool.mjs";
 
 const REPO = path.resolve(import.meta.dirname, "..", "..", "..");
@@ -779,7 +780,26 @@ describe("slide-deck: gskills checks", () => {
     const pptxChk = run(["check", editedPath, "--json"], { cwd: dir });
     expect(pptxChk.status).toBe(5);
     expect(pptxChk.json.findings.some((f) => f.rule_id === "deck/font-floor")).toBe(true);
-  });
+
+    // HTML render refuses decks with external URLs before launching the browser
+    const extOut = path.join(dir, "ext-pngs");
+    const extRender = run(["render", htmlPath, extOut, "--no-sandbox", "--json"], { cwd: dir });
+    expect(extRender.status).toBe(2);
+    expect(extRender.err?.code).toBe("GSKILLS_DECK_UNSAFE_PACKAGE");
+    expect(fs.existsSync(extOut)).toBe(false);
+
+    // Live Chromium + pdftoppm smoke: clean HTML deck built from hello-deck.json renders all 8 slides
+    const hasPdfToPpm = spawnSync("pdftoppm", ["-v"], { encoding: "utf8" }).error == null;
+    if (findBrowser() && hasPdfToPpm) {
+      const cleanHtml = path.join(dir, "hello.html");
+      const pngDir = path.join(dir, "hello-pngs");
+      expect(run(["html", HELLO, cleanHtml, "--force", "--json"], { cwd: dir }).status).toBe(0);
+      const rendered = run(["render", cleanHtml, pngDir, "--no-sandbox", "--json"], { cwd: dir });
+      expect(rendered.status, rendered.stderr).toBe(0);
+      expect(rendered.json?.images?.length).toBe(8);
+      for (const img of rendered.json.images) expect(fs.statSync(img).size).toBeGreaterThan(1000);
+    }
+  }, 60000);
 
   test("routing rows are strict: ten for the skill, ten against, both halves", () => {
     const text = fs.readFileSync(path.join(SKILL_DIR, "routing-eval.jsonl"), "utf8");

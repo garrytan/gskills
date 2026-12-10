@@ -633,20 +633,22 @@ describe("skills/spreadsheet-author", () => {
     expect(dnErr?.code).toBe("GSKILLS_XLSX_EXTERNAL_LINKS_REFUSED");
 
     // Embedded DDE is refused in build and audit, while quoted pipe literal is allowed
-    for (const badDde of ["=1+cmd|' /C calc'!A0", "=SUM(cmd|'/C calc'!A0)", "=+cmd|'x'!A0"]) {
+    for (const badDde of ["=1+cmd|' /C calc'!A0", "=SUM(cmd|'/C calc'!A0)", "=+cmd|'x'!A0", `='a"'!A1&cmd|'/C calc'!A0&"x"`]) {
       let bErr = null;
       try { buildWorkbookBuffer({ sheets: [{ name: "Bad", cells: { A1: badDde } }] }); } catch (e) { bErr = e; }
       expect(bErr?.code, badDde).toBe("GSKILLS_XLSX_FORBIDDEN_FORMULA");
     }
-    const ddeAuditEntries = [...baseZip.entries].map(([name, data]) => {
-      if (name === "xl/worksheets/sheet1.xml") {
-        return { name, data: Buffer.from(data.toString("utf8").replace("<f>A1*3</f>", "<f>1+cmd|' /C calc'!A0</f>"), "utf8") };
-      }
-      return { name, data };
-    });
-    let ddeAuditErr = null;
-    try { await auditWorkbookBuffer(writeZip(ddeAuditEntries), { recalc: "off" }); } catch (e) { ddeAuditErr = e; }
-    expect(ddeAuditErr?.code).toBe("GSKILLS_XLSX_EXTERNAL_LINKS_REFUSED");
+    for (const badXmlF of ["1+cmd|' /C calc'!A0", "'a&quot;'!A1&amp;cmd|'/C calc'!A0&amp;&quot;x&quot;"]) {
+      const ddeAuditEntries = [...baseZip.entries].map(([name, data]) => {
+        if (name === "xl/worksheets/sheet1.xml") {
+          return { name, data: Buffer.from(data.toString("utf8").replace("<f>A1*3</f>", "<f>" + badXmlF + "</f>"), "utf8") };
+        }
+        return { name, data };
+      });
+      let ddeAuditErr = null;
+      try { await auditWorkbookBuffer(writeZip(ddeAuditEntries), { recalc: "off" }); } catch (e) { ddeAuditErr = e; }
+      expect(ddeAuditErr?.code, badXmlF).toBe("GSKILLS_XLSX_EXTERNAL_LINKS_REFUSED");
+    }
 
     const pipeOk = buildWorkbookBuffer({ sheets: [{ name: "Pipe", cells: { A1: '="a|b"', A2: "=SUM(1E308,1E308)", A3: "=IFERROR(SUM(1E308,1E308),99)", B1: 5, B2: 6, C1: "=SUM(INDEX(B1:B2,0))" } }] });
     const pipeEv = evaluateWorkbook(parseWorkbookBuffer(pipeOk.buffer));
@@ -663,6 +665,49 @@ describe("skills/spreadsheet-author", () => {
       writeFileSync(tFile, rawJson);
       const r = await runCliCapture(auditMain, [wbTmp, "--tieouts", tFile, "--recalc", "off", "--json"]);
       expect(r.code, rawJson).toBe(2);
+    }
+
+    // LibreOffice round-trip parity: _xlfn.CONCAT, _x0041_ shared string, blank COUNTIF criteria ref, ABS arity, SUM(""), E+021 normalization
+    const loBuilt = buildWorkbookBuffer({
+      sheets: [
+        {
+          name: "Parity",
+          cells: {
+            A1: "cat",
+            A2: "dog",
+            A3: "=CONCAT(A1:A2)",
+            A6: '=IF(A3="catdog",1,0)',
+            A4: "_x0041_",
+            A5: "=LEN(A4)",
+            B1: 0,
+            B2: 1,
+            B3: 2,
+            B4: 3,
+            B5: "=COUNTIF(B1:B4,C1)",
+            D1: '=IFERROR(SUM(""),9)',
+            D3: '="a"&1E+21',
+          },
+        },
+      ],
+    });
+    const loTieouts = [
+      { id: "concat", cell: "Parity!A6", expected: 1 },
+      { id: "ooxml-esc", cell: "Parity!A5", expected: 7 },
+      { id: "countif-blank", cell: "Parity!B5", expected: 1 },
+      { id: "sum-empty", cell: "Parity!D1", expected: 9 },
+    ];
+    const loOff = await auditWorkbookBuffer(loBuilt.buffer, { recalc: "off", tieouts: loTieouts });
+    expect(loOff.ok, JSON.stringify(loOff.findings)).toBe(true);
+    expect(loOff.tieout_status).toBe("pass");
+    const absBad = buildWorkbookBuffer({ sheets: [{ name: "Arity", cells: { A1: "=ABS(1,2)" } }] });
+    const absAudit = await auditWorkbookBuffer(absBad.buffer, { recalc: "off", tieouts: [{ id: "bad-abs", cell: "Arity!A1", expected: 1 }] });
+    expect(absAudit.ok).toBe(false);
+    expect(absAudit.findings.some((f) => f.rule_id === "xlsx/formula-error")).toBe(true);
+    if (spawnSync("which", ["soffice"], { encoding: "utf8" }).status === 0) {
+      const loReq = await auditWorkbookBuffer(loBuilt.buffer, { recalc: "required", tieouts: loTieouts });
+      expect(loReq.ok, JSON.stringify(loReq.findings)).toBe(true);
+      expect(loReq.recalc_status).toBe("host_recalculated");
+      expect(loReq.tieout_status).toBe("pass");
     }
     const edgeAudit = await auditWorkbookBuffer(edgeBuilt.buffer, {
       recalc: "off",
