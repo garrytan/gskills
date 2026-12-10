@@ -239,13 +239,15 @@ function makeBaseMachine(label, { extraBins = {}, extraEnv = {} } = {}) {
 }
 
 describe('63-skill brain-modes.json remote matrix & capability probe', () => {
-  test('catalog invariants: exact 45 required (18 pass / 18 degraded / 9 host-only; 7 default host-only) and 18 optional (16 pass / 2 degraded / 0 host-only)', () => {
+  test('catalog invariants: exact 45 required (18 pass / 17 degraded / 10 host-only; 8 default host-only) and 18 optional (16 pass / 2 degraded / 0 host-only)', () => {
     expect(REQUIRED_SKILLS).toHaveLength(45);
     expect(OPTIONAL_SKILLS).toHaveLength(18);
     expect(REQUIRED_SKILLS.filter((n) => BRAIN_MODES[n].remote_status === 'pass')).toHaveLength(18);
-    expect(REQUIRED_SKILLS.filter((n) => BRAIN_MODES[n].remote_status === 'degraded')).toHaveLength(18);
-    expect(HOST_ONLY_SKILLS).toHaveLength(9);
-    expect(DEFAULT_HOST_ONLY).toHaveLength(7);
+    expect(REQUIRED_SKILLS.filter((n) => BRAIN_MODES[n].remote_status === 'degraded')).toHaveLength(17);
+    expect(HOST_ONLY_SKILLS).toHaveLength(10);
+    expect(DEFAULT_HOST_ONLY).toHaveLength(8);
+    expect(BRAIN_MODES['post-ingestion-enrichment'].remote_status).toBe('host-only');
+    expect(BRAIN_MODES['post-ingestion-enrichment'].remote_mcp.supported).toBe(false);
     expect(OPTIONAL_SKILLS.filter((n) => BRAIN_MODES[n].remote_status === 'pass')).toHaveLength(16);
     expect(OPTIONAL_SKILLS.filter((n) => BRAIN_MODES[n].remote_status === 'degraded')).toHaveLength(2);
     expect(OPTIONAL_SKILLS.filter((n) => BRAIN_MODES[n].remote_status === 'host-only')).toHaveLength(0);
@@ -504,7 +506,7 @@ describe('63-skill brain-modes.json remote matrix & capability probe', () => {
     // 2. gskills status (human & JSON)
     const statusHuman = gskills(['status'], env);
     expect(statusHuman.status, statusHuman.out).toBe(0);
-    expect(statusHuman.stdout).toContain('Profile: remote (oauth, ' + launcher.binPath + '; ' + Object.keys(st.skills).length + ' installed, 7 host-only skipped; probe verified)');
+    expect(statusHuman.stdout).toContain('Profile: remote (oauth, ' + launcher.binPath + '; ' + Object.keys(st.skills).length + ' installed, ' + DEFAULT_HOST_ONLY.length + ' host-only skipped; probe verified)');
     const statusJson = JSON.parse(gskills(['status', '--json'], env).stdout);
     expect(statusJson.install_profile).toBe('remote');
     expect(statusJson.remote.probe).toBe('verified');
@@ -1026,11 +1028,173 @@ describe('63-skill brain-modes.json remote matrix & capability probe', () => {
     });
     const rRbInit = install(rbOrigin, ['--yes', '--harness', 'codex', '--install-profile', 'remote', '--gbrain-bin', rbLauncher.binPath, '--sync-channel', 'main', '--no-schedule'], rbHome.env);
     expect(rRbInit.status, rRbInit.out).toBe(0);
-    // Same-commit sync re-probes and rewrites state.json under install.lock + restamp
-    const rRbSync = gskills(['sync', '--channel', 'main', '--origin', rbOrigin, '--json'], rbHome.env);
+    // Same-commit scheduled sync re-probes and rewrites state.json under install.lock + restamp
+    const rRbSync = gskills(['sync', '--scheduled', '--channel', 'main', '--origin', rbOrigin, '--json'], rbHome.env);
     expect([0, 4]).toContain(rRbSync.status);
+    const rbSyncDoc = JSON.parse(rRbSync.stdout);
+    expect(rbSyncDoc.data?.remote_sync?.reprobed).toBe(true);
     // Subsequent rollback without --force must NOT fail with GSKILLS_ROLLBACK_BLOCKED
     const rRbBack = gskills(['rollback'], rbHome.env);
     expect(rRbBack.status, rRbBack.out).toBe(0);
+  });
+
+  test('PR 2 installer corner cases: unverified reindex restamp, endpoint/missing-receipt cached-remote guard, --expected-url without gbrain, remote OpenClaw gateway upgrade & --config-plan --level > 0, OpenClaw workspace link-brain --install-profile gbrain, and Hermes gbrain-split uninstall', () => {
+    const { reprobeRemoteForSync } = require('../../lib/install/gbrain.mjs');
+    const { spawnSync } = require('node:child_process');
+    const gitBin = whichReal('git');
+
+    // 1. Same-commit unverified -> verified sync reindexes standalone catalogs and restamps them so rollback without --force succeeds
+    const unvHome = makeBaseMachine('remote-unv-restamp');
+    const unvOrigin = path.join(unvHome.root, 'origin');
+    fs.cpSync(REPO, unvOrigin, { recursive: true, filter: (s) => !s.includes(path.sep + '.git') && !s.includes(path.sep + 'node_modules') });
+    const gitUnv = (args) => {
+      const r = spawnSync(gitBin, args, { cwd: unvOrigin, encoding: 'utf8', env: { ...unvHome.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.test', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.test' } });
+      if (r.status !== 0) throw new Error(r.stderr || r.stdout);
+      return r.stdout.trim();
+    };
+    gitUnv(['init', '-b', 'main']);
+    gitUnv(['add', '.']);
+    gitUnv(['commit', '-m', 'seed']);
+    const unvLauncher = makeFakeLauncher(unvHome.root, 'unv-brain', {
+      whoamiError: { status: 1, stderr: 'fetch failed: ECONNREFUSED offline staging' },
+      connection: { status: 'installed', verified: false, mcp_url: 'https://brain.example.test/mcp', client_id: 'unv-1' },
+    });
+    const rUnvInit = install(unvOrigin, ['--yes', '--harness', 'codex', '--install-profile', 'remote', '--gbrain-bin', unvLauncher.binPath, '--sync-channel', 'main', '--no-schedule'], unvHome.env);
+    expect(rUnvInit.status, rUnvInit.out).toBe(0);
+    expect(readJson(unvHome.paths.state).remote_probe).toBe('unverified');
+    // Bring launcher online with full memoryWriterFull so skill set stays identical (no full reinstall) while rp.wasUnverified triggers reindexStandaloneCatalogs
+    fs.writeFileSync(unvLauncher.cfgFile, JSON.stringify({ whoami: ENVELOPES.memoryWriterFull }, null, 2));
+    const rUnvSync = gskills(['sync', '--channel', 'main', '--origin', unvOrigin, '--json'], unvHome.env);
+    expect([0, 4]).toContain(rUnvSync.status);
+    expect(readJson(unvHome.paths.state).remote_probe).toBe('verified');
+    const rUnvBack = gskills(['rollback'], unvHome.env);
+    expect(rUnvBack.status, rUnvBack.out).toBe(0);
+
+    // 2. --allow-cached-remote & reprobeRemoteForSync enforce fail-closed endpoint and missing-receipt rotation guards
+    const rotHome = makeBaseMachine('remote-endpoint-guard');
+    const rotLauncher = makeFakeLauncher(rotHome.root, 'rot-brain', {
+      whoami: ENVELOPES.memoryWriterFull,
+      connection: { status: 'installed', verified: true, endpoint: 'https://brain-a.example.test/mcp', client_id: 'p-1' },
+    });
+    const rRotInit = install(REPO, ['--yes', '--harness', 'codex', '--install-profile', 'remote', '--gbrain-bin', rotLauncher.binPath, '--no-schedule'], rotHome.env);
+    expect(rRotInit.status, rRotInit.out).toBe(0);
+    // Make launcher unreachable
+    fs.writeFileSync(rotLauncher.cfgFile, JSON.stringify({ whoamiError: { status: 1, stderr: 'fetch failed: ECONNREFUSED' } }, null, 2));
+    const rotState = readJson(rotHome.paths.state);
+    // Matching endpoint receipt -> reprobeRemoteForSync scheduled reuses cached caps
+    const okCached = reprobeRemoteForSync(rotHome.paths, rotState, rotHome.env, { srcDir: REPO, scheduled: true });
+    expect(okCached.reused_cached).toBe(true);
+    // Rotate endpoint field -> both reprobeRemoteForSync and --allow-cached-remote fail closed
+    const connPath = path.join(rotLauncher.launcherRoot, '.gbrain', 'harness-connection.json');
+    fs.writeFileSync(connPath, JSON.stringify({ status: 'installed', verified: true, endpoint: 'https://brain-b.example.test/mcp', client_id: 'p-1' }, null, 2));
+    expect(() => reprobeRemoteForSync(rotHome.paths, rotState, rotHome.env, { srcDir: REPO, scheduled: true })).toThrow(/unreachable/i);
+    const rRotEndpoint = install(REPO, ['--yes', '--harness', 'codex', '--install-profile', 'remote', '--gbrain-bin', rotLauncher.binPath, '--allow-cached-remote', '--json', '--no-schedule'], rotHome.env);
+    expect(rRotEndpoint.status).toBe(1);
+    expect(jsonError(rRotEndpoint).code).toBe('GSKILLS_REMOTE_UNREACHABLE');
+    // Delete receipt entirely -> missing receipt fails closed in both paths
+    fs.rmSync(connPath);
+    expect(() => reprobeRemoteForSync(rotHome.paths, rotState, rotHome.env, { srcDir: REPO, scheduled: true })).toThrow(/unreachable/i);
+    const rRotMissing = install(REPO, ['--yes', '--harness', 'codex', '--install-profile', 'remote', '--gbrain-bin', rotLauncher.binPath, '--allow-cached-remote', '--json', '--no-schedule'], rotHome.env);
+    expect(rRotMissing.status).toBe(1);
+    expect(jsonError(rRotMissing).code).toBe('GSKILLS_REMOTE_UNREACHABLE');
+    // Different ambient GBRAIN_BIN while unreachable -> fails closed in reprobeRemoteForSync
+    fs.writeFileSync(connPath, JSON.stringify({ status: 'installed', verified: true, endpoint: 'https://brain-a.example.test/mcp', client_id: 'p-1' }, null, 2));
+    const altLauncher = makeFakeLauncher(rotHome.root, 'alt-brain', {
+      whoamiError: { status: 1, stderr: 'fetch failed: ECONNREFUSED' },
+      connection: { status: 'installed', verified: true, endpoint: 'https://brain-a.example.test/mcp', client_id: 'p-1' },
+    });
+    expect(() => reprobeRemoteForSync(rotHome.paths, rotState, { ...rotHome.env, GBRAIN_BIN: altLauncher.binPath }, { srcDir: REPO, scheduled: true })).toThrow(/unreachable/i);
+
+    // 3. --expected-url without --install-profile remote when gbrain is missing fails closed (never silently installs standalone)
+    const expHome = makeBaseMachine('remote-expected-url-missing');
+    const rExpMissing = install(REPO, ['--yes', '--harness', 'codex', '--expected-url', 'https://brain.example.test/mcp', '--json', '--no-schedule'], expHome.env);
+    expect(rExpMissing.status).toBe(1);
+    expect(jsonError(rExpMissing).code).toBe('GSKILLS_REMOTE_NOT_CONFIGURED');
+    expect(fs.existsSync(expHome.paths.state)).toBe(false);
+
+    // 4. OpenClaw workspace: link-brain --install-profile gbrain is refused (never silently downgrades to standalone)
+    const ocWsHome = makeBaseMachine('remote-oc-ws-link');
+    const ocWsBinDir = path.join(ocWsHome.root, 'oc-bin');
+    const ocWsDir = path.join(ocWsHome.root, 'oc-ws');
+    fs.mkdirSync(ocWsBinDir, { recursive: true });
+    fs.mkdirSync(ocWsDir, { recursive: true });
+    fs.writeFileSync(path.join(ocWsBinDir, 'openclaw'), '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "openclaw 2026.5.1"; exit 0; fi\necho "{}"\n', { mode: 0o755 });
+    const ocWsEnv = { ...ocWsHome.env, PATH: ocWsBinDir + path.delimiter + ocWsHome.env.PATH, OPENCLAW_STATE_DIR: path.join(ocWsHome.root, 'oc-state') };
+    const ocWsLauncher = makeFakeLauncher(ocWsHome.root, 'oc-ws-brain', {
+      whoami: ENVELOPES.memoryWriterFull,
+      connection: { status: 'installed', verified: true, mcp_url: 'https://brain.example.test/mcp', client_id: 'oc-ws-1' },
+    });
+    const rOcWsInit = install(REPO, ['--yes', '--harness', 'openclaw', '--openclaw-workspace', ocWsDir, '--install-profile', 'remote', '--gbrain-bin', ocWsLauncher.binPath, '--no-schedule'], ocWsEnv);
+    expect(rOcWsInit.status, rOcWsInit.out).toBe(0);
+    const rOcWsBadLink = gskills(['link-brain', '--install-profile', 'gbrain', '--json'], ocWsEnv);
+    expect(rOcWsBadLink.status).not.toBe(0);
+    expect(jsonError(rOcWsBadLink).code).toBe('GSKILLS_USAGE');
+    expect(readJson(ocWsHome.paths.state).install_profile).toBe('remote');
+
+    // 5. Remote OpenClaw gateway: refuses --config-plan --level > 0, and upgrades without --gbrain-bin stay in remote gateway mode
+    const ocGwHome = makeBaseMachine('remote-oc-gw-upg');
+    const ocGwBinDir = path.join(ocGwHome.root, 'oc-bin');
+    const ocGwWsDir = path.join(ocGwHome.root, 'oc-ws');
+    const ocGwStateDir = path.join(ocGwHome.root, 'openclaw-state');
+    fs.mkdirSync(ocGwBinDir, { recursive: true });
+    fs.mkdirSync(ocGwWsDir, { recursive: true });
+    fs.mkdirSync(path.join(ocGwStateDir, 'gbrain', 'gbrain-skill-resolver'), { recursive: true });
+    fs.writeFileSync(path.join(ocGwStateDir, 'gbrain', 'gbrain-skill-resolver', 'index.js'), 'const HOME = ' + JSON.stringify(ocGwHome.paths.gbrainDir) + ';\nconst PLUGIN_VERSION = "2";\n');
+    fs.writeFileSync(path.join(ocGwStateDir, 'openclaw.json'), JSON.stringify({ plugins: { entries: { 'gbrain-skill-resolver': { enabled: true } } } }, null, 2));
+    const ocGwExtra = path.join(ocGwHome.root, 'oc-extra.json');
+    fs.writeFileSync(ocGwExtra, '[]');
+    const ocGwStub = path.join(ocGwHome.root, 'fake-oc.mjs');
+    fs.writeFileSync(ocGwStub, [
+      'import fs from "node:fs";',
+      'const args = process.argv.slice(2);',
+      'if (args[0] === "--version") { console.log("openclaw 2026.5.1"); process.exit(0); }',
+      'if (args[0] === "agents" && args[1] === "list") { console.log(JSON.stringify([{ id: "main" }])); process.exit(0); }',
+      'if (args[0] === "config" && args[1] === "get" && args[2] === "agents") { console.log(JSON.stringify({ defaults: { workspace: ' + JSON.stringify(ocGwWsDir) + ' } })); process.exit(0); }',
+      'if (args[0] === "config" && args[1] === "get" && args[2] === "skills.load.extraDirs") { console.log(fs.readFileSync(' + JSON.stringify(ocGwExtra) + ', "utf8")); process.exit(0); }',
+      'if (args[0] === "config" && args[1] === "set" && args[2] === "skills.load.extraDirs") { fs.writeFileSync(' + JSON.stringify(ocGwExtra) + ', args[3] || "[]"); process.exit(0); }',
+      'if (args[0] === "skills" && args[1] === "list") { console.log(JSON.stringify({ skills: [] })); process.exit(0); }',
+      'console.log("{}"); process.exit(0);',
+    ].join('\n') + '\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(ocGwBinDir, 'openclaw'), '#!/bin/sh\nexec ' + shellQuote(process.execPath) + ' ' + shellQuote(ocGwStub) + ' "$@"\n', { mode: 0o755 });
+    const ocGwEnv = { ...ocGwHome.env, PATH: ocGwBinDir + path.delimiter + ocGwHome.env.PATH, OPENCLAW_STATE_DIR: ocGwStateDir };
+    const ocGwLauncher = makeFakeLauncher(ocGwHome.root, 'oc-gw-brain', {
+      whoami: ENVELOPES.memoryWriterFull,
+      connection: { status: 'installed', verified: true, mcp_url: 'https://brain.example.test/mcp', client_id: 'oc-gw-1' },
+    });
+    // --config-plan --level 2 on remote OpenClaw must be refused before mutating disk
+    const rOcCfgPlan = install(REPO, ['--yes', '--harness', 'openclaw', '--install-profile', 'remote', '--gbrain-bin', ocGwLauncher.binPath, '--config-plan', '--level', '2', '--json', '--no-schedule'], ocGwEnv);
+    expect(rOcCfgPlan.status).not.toBe(0);
+    expect(fs.existsSync(ocGwHome.paths.state)).toBe(false);
+    // Initial remote gateway install, then upgrade WITHOUT repeating --gbrain-bin or --install-profile remote
+    const rOcGwInit = install(REPO, ['--yes', '--harness', 'openclaw', '--install-profile', 'remote', '--gbrain-bin', ocGwLauncher.binPath, '--no-schedule'], ocGwEnv);
+    expect(rOcGwInit.status, rOcGwInit.out).toBe(0);
+    const rOcGwUpg = install(REPO, ['--yes', '--harness', 'openclaw', '--no-schedule'], ocGwEnv);
+    expect(rOcGwUpg.status, rOcGwUpg.out).toBe(0);
+    const ocGwStAfter = readJson(ocGwHome.paths.state);
+    expect(ocGwStAfter.install_profile).toBe('remote');
+    expect(ocGwStAfter.harnesses.openclaw.standalone_workspace).toBeUndefined();
+
+    // 6. Hermes gbrain-split uninstall on remote profile completes cleanly without looping when no local GBrain artifacts exist
+    const hHome = makeBaseMachine('remote-hermes-split-uninst');
+    const hBinDir = path.join(hHome.root, 'h-bin');
+    const hDir = path.join(hHome.root, 'hermes-home');
+    fs.mkdirSync(hBinDir, { recursive: true });
+    fs.mkdirSync(hDir, { recursive: true });
+    fs.writeFileSync(path.join(hBinDir, 'hermes'), '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "hermes-agent 0.9.0"; exit 0; fi\nexit 0\n', { mode: 0o755 });
+    // Pre-existing GBrain marker in Hermes config.yaml causes gbrain_coexistence: 'gbrain-split'
+    fs.writeFileSync(path.join(hDir, 'config.yaml'), '# gbrain:turn-rule:begin\nhooks:\n  pre_llm_call: []\n# gbrain:turn-rule:end\n');
+    const hEnv = { ...hHome.env, PATH: hBinDir + path.delimiter + hHome.env.PATH, HERMES_HOME: hDir };
+    const hLauncher = makeFakeLauncher(hHome.root, 'h-brain', {
+      whoami: ENVELOPES.memoryWriterFull,
+      connection: { status: 'installed', verified: true, mcp_url: 'https://brain.example.test/mcp', client_id: 'h-1' },
+    });
+    const rHInit = install(REPO, ['--yes', '--harness', 'hermes', '--install-profile', 'remote', '--gbrain-bin', hLauncher.binPath, '--no-schedule'], hEnv);
+    expect(rHInit.status, rHInit.out).toBe(0);
+    const hState = readJson(hHome.paths.state);
+    expect(hState.install_profile).toBe('remote');
+    expect(hState.harnesses.hermes.gbrain_coexistence).toBe('gbrain-split');
+    const rHUn = gskills(['uninstall', '--yes'], hEnv);
+    expect(rHUn.status, rHUn.out).toBe(0);
+    expect(fs.existsSync(hHome.paths.state)).toBe(false);
   });
 });

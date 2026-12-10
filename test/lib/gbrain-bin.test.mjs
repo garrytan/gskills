@@ -251,5 +251,18 @@ describe('lib/gbrain-bin.mjs', () => {
     expect(classifyGbrainRefusal({ status: null, signal: 'SIGKILL' })).toMatchObject({ unavailable: true, exitCode: SKILL_EXIT_UNAVAILABLE, kind: 'launcher_broken', code: 'signal_sigkill' });
     // Bare numbers (counts/IDs/paths) do NOT false-positive as auth or unreachable
     expect(classifyGbrainRefusal({ status: 1, stderr: 'processed 401 items on port 502' }).unavailable).toBe(false);
+
+    // PR 2 hardening: bare JWTs and hyphenated secret tokens are redacted
+    const sampleJwt = 'eyJ' + 'hbGciOiJIUzI1NiJ9.' + 'eyJzdWIiOiJ1c2VyMSJ9.' + 'SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c';
+    const skProj = 'sk-' + 'proj-abcdef1234567890';
+    const skAnt = 'sk-' + 'ant-api03-abcdef123456';
+    const slackTok = 'xox' + 'b-' + '123456789012-abcdefghij';
+    const gitlabTok = 'glpat-' + 'abcdef1234567890';
+    const mixedOut = redactSecretText('failed auth: ' + sampleJwt + ' ' + skProj + ' ' + skAnt + ' ' + slackTok + ' ' + gitlabTok + ' ok-path=/home/user/skills');
+    expect(mixedOut).not.toContain('SflKxwRJSMeKKF2');
+    expect(mixedOut).not.toContain('abcdef1234567890');
+    expect(mixedOut).not.toContain('ant-api03-abcdef123456');
+    expect(mixedOut).not.toContain('123456789012-abcdefghij');
+    expect(mixedOut).toContain('ok-path=/home/user/skills');
   });
 });

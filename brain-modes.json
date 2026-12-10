@@ -1297,23 +1297,15 @@
         "write",
         "host"
       ],
-      "remote_status": "degraded",
+      "remote_status": "host-only",
       "remote_mcp": {
-        "supported": true,
+        "supported": false,
         "requires_gbrain_cli": false,
-        "required_ops": [
-          "search",
-          "get_page",
-          "edit_page",
-          "add_link"
-        ],
-        "optional_ops": [
-          "put_page",
-          "extract_entities"
-        ],
-        "requires_unconstrained_write": true,
+        "required_ops": [],
+        "optional_ops": [],
+        "requires_unconstrained_write": false,
         "expected_after": null,
-        "reason": null
+        "reason": "extract-signals.mjs reads and writes local markdown files in a local GBrain notes repo rather than remote MCP"
       }
     },
     "precap": {

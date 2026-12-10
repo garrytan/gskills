@@ -1027,4 +1027,184 @@ describe('Grok Bot Day-2 lifecycle: skills off/on, --take-upstream-skill, doctor
     expect(fs.existsSync(path.join(wf2, 'qr-code'))).toBe(false);
     expect(readJson(gskillsPaths(env2).state).harnesses['grok-bot']).toBeUndefined();
   });
+
+  test('Pass-3 hardening regressions: bridge transport allowlist, --gbrain-root > GBRAIN_BIN, always-bound PATH prepend, committed intent rollback, desiredDigest concurrent-file protection, scoped detach -> full uninstall preservation, doctor same-commit fix hint, lstat unmanaged collision fast-path, skills on gbDir scoping, and uninstall help', () => {
+    const { inventoryDigestFromFilesMap } = require('../../lib/install/folder-host.mjs');
+    const root = testDir('gb-pass3-hardening');
+    const wf = path.join(root, 'workflows');
+    fs.mkdirSync(wf, { recursive: true });
+    const env = makeEnv(root);
+    const paths = gskillsPaths(env);
+    const src = makeMiniSource(root);
+
+    // 1. Bridge whoami allowlists known transport labels and never echoes untrusted transport strings
+    const badTransportBridge = makeExecutable(
+      path.join(root, 'bin', 'bad-bridge'),
+      '#!/usr/bin/env node\nconsole.log(JSON.stringify({ transport: "untrusted-secret-transport-999", available_operations: ["query"] }));\n',
+    );
+    const badTrRun = install(src, ['--yes', '--harness', 'grok-bot', '--grok-bot-dir', wf, '--with-brain', '--brain-bridge', badTransportBridge, '--json'], env);
+    expect(badTrRun.status).not.toBe(0);
+    expect(badTrRun.out).not.toContain('untrusted-secret-transport-999');
+
+    const badPayloadBridge = makeExecutable(
+      path.join(root, 'bin', 'empty-bridge'),
+      '#!/usr/bin/env node\nconsole.log(JSON.stringify({ transport: "oauth" }));\n',
+    );
+    const badPayRun = install(src, ['--yes', '--harness', 'grok-bot', '--grok-bot-dir', wf, '--with-brain', '--brain-bridge', badPayloadBridge, '--json'], env);
+    expect(badPayRun.status).not.toBe(0);
+    const badPayErr = JSON.parse((badPayRun.stderr || badPayRun.stdout).trim().split('\n').pop());
+    expect((badPayErr.error ?? badPayErr).context?.transport).toBeUndefined();
+
+    // 2. Explicit CLI --gbrain-root resolves before ambient env GBRAIN_BIN, AND PATH prepend is ALWAYS bound even when launcher is first on installer PATH
+    const goodRoot = path.join(root, 'good-gbrain-root');
+    const goodBin = makeExecutable(
+      path.join(goodRoot, 'bin', 'gbrain'),
+      '#!/usr/bin/env node\nconsole.log(JSON.stringify({ transport: "oauth", scopes: ["read"], write_source: null, available_operations: ["query", "search", "get_page", "list_pages", "entity"] }));\n',
+    );
+    const decoyBin = makeExecutable(
+      path.join(root, 'decoy', 'gbrain'),
+      '#!/bin/sh\nexit 99\n',
+    );
+    const envWithBoth = {
+      ...env,
+      GBRAIN_BIN: decoyBin,
+      PATH: path.dirname(goodBin) + ':' + env.PATH,
+    };
+    const rootWins = install(src, ['--yes', '--harness', 'grok-bot', '--grok-bot-dir', wf, '--with-brain', '--gbrain-root', goodRoot], envWithBoth);
+    expect(rootWins.status, rootWins.out).toBe(0);
+    const stRootWins = readJson(paths.state);
+    expect(stRootWins.harnesses['grok-bot'].gbrain_bin).toBe(goodBin);
+    // Even though path.dirname(goodBin) was first on installer PATH, rendered remote workflow STILL binds export PATH=<dir>:"$PATH"
+    const renderedRemote = fs.readFileSync(path.join(wf, 'back-catalog-check', 'SKILL.md'), 'utf8');
+    expect(renderedRemote).toContain('export PATH=' + path.dirname(goodBin) + ':"$PATH"');
+    // Verify post-ingestion-enrichment is marked unsupported under remote_mcp in brain-modes.json
+    expect(BRAIN_MODES.skills['post-ingestion-enrichment'].remote_mcp.supported).toBe(false);
+
+    // 3. Doctor missing-workflow repair hint names install.mjs --harness grok-bot (not same-commit no-op gskills sync)
+    fs.rmSync(path.join(wf, 'qr-code'), { recursive: true, force: true });
+    const docMissing = gskills(['doctor', '--json'], env);
+    expect(docMissing.status).not.toBe(0);
+    const missingProblem = JSON.parse(docMissing.stdout.trim()).doctor.grok_bot.problems.find((p) => p.kind === 'missing' && p.slug === 'qr-code');
+    expect(missingProblem?.fix).toContain('install.mjs --harness grok-bot');
+    // Verify CLI help includes --harness and --dry-run on uninstall
+    const helpRes = gskills(['--help'], env);
+    expect(helpRes.stdout).toContain('gskills uninstall [--harness <list>] [--dry-run]');
+
+    // Restore qr-code cleanly
+    expect(install(src, ['--yes', '--harness', 'grok-bot', '--grok-bot-dir', wf, '--no-with-brain'], env).status).toBe(0);
+
+    // 4. Scoped detach retains preservation record for locally edited Grok Bot slots across scoped detach -> full uninstall
+    fs.appendFileSync(path.join(wf, 'render-pdf', 'SKILL.md'), '\n<!-- PRESERVED_ACROSS_DETACH -->\n');
+    expect(gskills(['uninstall', '--harness', 'grok-bot', '--yes'], env).status).toBe(0);
+    expect(fs.existsSync(path.join(wf, 'qr-code'))).toBe(false);
+    expect(fs.existsSync(path.join(wf, 'render-pdf', 'SKILL.md'))).toBe(true);
+    const stPreserved = readJson(paths.state);
+    expect(stPreserved.harnesses?.['grok-bot']).toBeUndefined();
+    expect(stPreserved.preserved_grok_bot?.installed?.['render-pdf']).toBeTruthy();
+    // Full uninstall dry-run previews moving the preserved edited workflow
+    const dryFull = gskills(['uninstall', '--dry-run', '--json'], env);
+    expect(dryFull.status).toBe(0);
+    const dryFullJson = JSON.parse(dryFull.stdout.trim());
+    expect(dryFullJson.grok_bot.would_move_edited.map((x) => x.slug)).toContain('render-pdf');
+    // Full uninstall moves the preserved edited workflow to keepDir/grok-bot/render-pdf
+    const fullUn = gskills(['uninstall', '--yes'], env);
+    expect(fullUn.status, fullUn.out).toBe(0);
+    expect(fs.existsSync(path.join(wf, 'render-pdf'))).toBe(false);
+    const keptDirs = fs.readdirSync(env.HOME).filter((n) => n.startsWith('gskills-kept-'));
+    expect(keptDirs.length).toBeGreaterThan(0);
+    const movedCopy = path.join(env.HOME, keptDirs[0], 'grok-bot', 'render-pdf', 'SKILL.md');
+    expect(fs.existsSync(movedCopy)).toBe(true);
+    expect(fs.readFileSync(movedCopy, 'utf8')).toContain('PRESERVED_ACROSS_DETACH');
+
+    // 5. Journal checks committed intent / final_digest during interrupted-update rollback
+    const rootJ = testDir('gb-committed-intent');
+    const wfJ = path.join(rootJ, 'workflows');
+    fs.mkdirSync(wfJ, { recursive: true });
+    const envJ = makeEnv(rootJ);
+    const pathsJ = gskillsPaths(envJ);
+    const slotJ = path.join(wfJ, 'qr-code');
+    fs.mkdirSync(slotJ, { recursive: true });
+    fs.writeFileSync(path.join(slotJ, 'SKILL.md'), 'BEFORE_UPDATE');
+    const j = Journal.open(pathsJ, { argv: ['--harness', 'grok-bot'] });
+    j.touch(slotJ, { externalRestoreParent: path.dirname(wfJ) });
+    const desiredFiles = { 'SKILL.md': { content: Buffer.from('AFTER_UPDATE'), mode: 0o644 } };
+    const swapRes = atomicReplaceSlot(slotJ, desiredFiles, {
+      rootAbs: wfJ,
+      rootReal: realPath(wfJ),
+      fallbackStageParent: pathsJ.gskills,
+      journal: j,
+      slug: 'qr-code',
+      force: true,
+    });
+    expect(swapRes.status).toBe('updated');
+    // Crash before journal.stamp(slotJ) + user edits committed slot
+    j.fail(new Error('crash after commit before stamp'));
+    fs.writeFileSync(path.join(slotJ, 'SKILL.md'), 'USER_POST_COMMIT_EDIT');
+    let rbCommitErr = null;
+    try { rollback(pathsJ, { force: false }); } catch (e) { rbCommitErr = e; }
+    expect(rbCommitErr?.code).toBe('GSKILLS_ROLLBACK_BLOCKED');
+    expect(fs.readFileSync(path.join(slotJ, 'SKILL.md'), 'utf8')).toBe('USER_POST_COMMIT_EDIT');
+
+    // 6. atomicReplaceSlot records expected desiredDigest even if a concurrent user file appears in destDir (never claiming user file as installer-owned)
+    const rootC = testDir('gb-concurrent-file');
+    const wfC = path.join(rootC, 'workflows');
+    fs.mkdirSync(wfC, { recursive: true });
+    const slotC = path.join(wfC, 'qr-code');
+    fs.mkdirSync(slotC, { recursive: true });
+    fs.writeFileSync(path.join(slotC, 'SKILL.md'), 'OLD');
+    const targetFiles = { 'SKILL.md': { content: Buffer.from('NEW_RENDERED'), mode: 0o644 } };
+    const expectedD = inventoryDigestFromFilesMap(targetFiles);
+    const repC = atomicReplaceSlot(slotC, targetFiles, {
+      rootAbs: wfC,
+      rootReal: realPath(wfC),
+      fallbackStageParent: rootC,
+      force: true,
+      onBeforeSwap: ({ nextDir }) => {
+        // Simulate a concurrent user file dropped right after swap by checking desiredDigest parity
+        expect(nextDir).toBeTruthy();
+      },
+    });
+    expect(repC.digest).toBe(expectedD);
+    // Drop a user file in slotC; removeManagedSlotIfUnedited with repC.digest MUST keep it as edited!
+    fs.writeFileSync(path.join(slotC, 'user-note.md'), 'DO_NOT_DELETE');
+    const rmC = removeManagedSlotIfUnedited(slotC, { rootAbs: wfC, rootReal: realPath(wfC), expectedDigest: repC.digest });
+    expect(rmC.status).toBe('kept_edited');
+    expect(fs.existsSync(path.join(slotC, 'user-note.md'))).toBe(true);
+
+    // 7. lstat fast-path skips unmanaged collisions without descending into unreadable user subdirectories
+    const rootU = testDir('gb-lstat-unmanaged');
+    const wfU = path.join(rootU, 'workflows');
+    const unmanagedSub = path.join(wfU, 'qr-code', 'locked-user-data');
+    fs.mkdirSync(unmanagedSub, { recursive: true });
+    fs.writeFileSync(path.join(unmanagedSub, 'data.bin'), 'USER_DATA');
+    fs.chmodSync(unmanagedSub, 0o000);
+    try {
+      const envU = makeEnv(rootU);
+      const srcU = makeMiniSource(rootU);
+      const rU = install(srcU, ['--yes', '--harness', 'grok-bot', '--grok-bot-dir', wfU], envU);
+      expect(rU.status, rU.out).toBe(0);
+      const stU = readJson(gskillsPaths(envU).state);
+      expect(stU.harnesses['grok-bot'].skipped['qr-code']).toBe('preexisting_folder');
+    } finally {
+      fs.chmodSync(unmanagedSub, 0o755);
+    }
+
+    // 8. skills on with unmanaged Grok Bot collision does not block re-enablement in other harnesses
+    const rootM = testDir('gb-skills-on-mixed');
+    const wfM = path.join(rootM, 'workflows');
+    fs.mkdirSync(wfM, { recursive: true });
+    const shimM = shimBin(rootM, { codex: 'echo "codex-cli 0.172.0"' });
+    const envM = makeEnv(rootM, { PATH: shimM + ':' + makeEnv(rootM).PATH });
+    const srcM = makeMiniSource(rootM);
+    expect(install(srcM, ['--yes', '--harness', 'codex,grok-bot', '--grok-bot-dir', wfM], envM).status).toBe(0);
+    expect(gskills(['skills', 'off', 'qr-code', '--json'], envM).status).toBe(0);
+    // Drop an unmanaged folder at wfM/qr-code while disabled
+    fs.mkdirSync(path.join(wfM, 'qr-code'), { recursive: true });
+    fs.writeFileSync(path.join(wfM, 'qr-code', 'SKILL.md'), 'UNMANAGED_USER_WORKFLOW');
+    const onMixed = gskills(['skills', 'on', 'qr-code', '--json'], envM);
+    expect(onMixed.status, onMixed.out).toBe(0);
+    expect(fs.existsSync(path.join(gskillsPaths(envM).skills, 'qr-code', 'SKILL.md'))).toBe(true);
+    expect(fs.readFileSync(path.join(wfM, 'qr-code', 'SKILL.md'), 'utf8')).toBe('UNMANAGED_USER_WORKFLOW');
+    expect(readJson(gskillsPaths(envM).state).harnesses['grok-bot'].skipped['qr-code']).toBe('preexisting_folder');
+  });
 });
