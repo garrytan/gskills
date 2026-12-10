@@ -54,7 +54,7 @@ GBRAIN_BIN=/workspace/gbrain/bin/gbrain \
 
 ### Skill eligibility and opt-in overrides
 
-- By default under `install_profile: "remote"`, `gskills` installs every remote-eligible skill permitted by the active grant (`available_operations`, `scopes`, `write_source`, and `direct_write.prefixes`) and skips host-only skills (9 across the full catalog; 7 in `sets.default`).
+- By default under `install_profile: "remote"`, `gskills` installs every remote-eligible skill permitted by the active grant (`available_operations`, `scopes`, `write_source`, and `direct_write.prefixes`) and skips host-only skills (10 across the full catalog; 8 in `sets.default`).
 - Pass `--include-host-only` on install (or `gskills link-brain --include-host-only`) to include host-only skills, or opt into a single skill with `gskills add <skill>`.
 - Check status at any time with `gskills status` (or `gskills status --json`), which prints `Profile: remote (<transport>, <bin>; N installed, M host-only skipped; probe verified|unverified)`.
 
