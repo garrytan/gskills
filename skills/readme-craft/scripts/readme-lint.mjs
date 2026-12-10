@@ -185,22 +185,21 @@ const SECRET_RULES = [
   },
   {
     label: "a hard-coded credential assignment",
-    re: /(?:^|[^A-Za-z0-9_])(?:[A-Za-z0-9_]*_)?(?:api[_-]?key|api[_-]?secret|access[_-]?token|secret[_-]?key|private[_-]?key|auth[_-]?token|client[_-]?secret|bearer[_-]?token|password|passwd|secret|token)["']?\s*[:=]\s*(?:["']([^"'\s]{12,})["']|([^\s"'`<>$,;()\[\]{}]{12,}))(\s*[(\[])?/gi,
-    ok: (m, rawMatch) => {
-      const quoted = /[:=]\s*["']([^"'\s]{12,})["']/.exec(m);
-      if (quoted) {
-        const val = quoted[1];
+    re: /(?:^|[^A-Za-z0-9_])(?:[A-Za-z0-9_]*_)?(?:api[_-]?key|api[_-]?secret|access[_-]?token|secret[_-]?key|private[_-]?key|auth[_-]?token|client[_-]?secret|bearer[_-]?token|password|passwd|secret|token)["']?\s*[:=]\s*(?:"([^"\r\n]{12,})"|'([^'\r\n]{12,})'|([^\s"'`<>$,;()\[\]{}]{12,})([(\[])?)/gi,
+    ok: (_m, match) => {
+      const quotedVal = match?.[1] ?? match?.[2];
+      if (quotedVal !== undefined) {
+        const val = quotedVal.trim();
+        if (val.length < 12) return true;
         if (/^(?:https?:\/\/|\$|\{\{|<)/i.test(val)) return true;
-        return /(x{6,}|0{8,}|your[_-]|example|placeholder|dummy|changeme|replace|<|\$\{)/i.test(val);
+        return /(x{6,}|0{8,}|your[_-\s]|example|placeholder|dummy|changeme|replace|<|\$\{)/i.test(val);
       }
-      // Unquoted value: allow function calls, indexing, dotted identifiers (process.env.X, config.secret), and pure alphabetic identifiers.
-      if (/[(\[]\s*$/.test(m)) return true;
-      const valMatch = /[:=]\s*([^\s"'`<>$,;()\[\]{}]+)/.exec(m);
-      const val = valMatch ? valMatch[1] : m;
+      const val = match?.[3] ?? "";
+      const callSuffix = match?.[4] ?? "";
+      if (callSuffix && /^[A-Za-z_$][\w$]*(?:\.[\w$]+)*$/.test(val)) return true;
       if (/^(?:https?:\/\/|\$|\{\{|<)/i.test(val)) return true;
       if (/(x{6,}|0{8,}|your[_-]|example|placeholder|dummy|changeme|replace|<|\$\{)/i.test(val)) return true;
       if (/^[A-Za-z_$][\w$]*(?:\.[\w$]+)+$/.test(val)) return true;
-      if (!/[0-9]/.test(val)) return true;
       return false;
     },
   },
@@ -584,7 +583,26 @@ function containsSecretShape(value) {
     rule.re.lastIndex = 0;
     let m;
     while ((m = rule.re.exec(value))) {
-      if (!rule.ok(m[0])) return true;
+      if (!rule.ok(m[0], m)) return true;
+    }
+  }
+  return false;
+}
+
+function containsPrivatePathShape(value) {
+  const candidates = [value];
+  if (/^(?:\.\.[\\/])+/.test(value)) {
+    candidates.push(value.replace(/^(?:\.\.[\\/])+/, "/"));
+  }
+  for (const candidate of candidates) {
+    const withoutUrls = candidate.replace(/https?:\/\/\S+/gi, " ");
+    for (const rule of PRIVATE_FS_PATH_RULES) {
+      rule.re.lastIndex = 0;
+      if (rule.re.test(withoutUrls)) return true;
+    }
+    for (const rule of PRIVATE_RAW_RULES) {
+      rule.re.lastIndex = 0;
+      if (rule.re.test(candidate)) return true;
     }
   }
   return false;
@@ -706,7 +724,7 @@ export function lintReadme(text, options = {}) {
       rule.re.lastIndex = 0;
       let m;
       while ((m = rule.re.exec(row.raw))) {
-        if (!rule.ok(m[0])) {
+        if (!rule.ok(m[0], m)) {
           addError("secret-leak", row.line, "line contains " + rule.label + "; remove secrets and use placeholders or environment variables");
           flaggedSecretLine = true;
           break;
@@ -752,7 +770,7 @@ export function lintReadme(text, options = {}) {
         let p = target.split("#")[0].split("?")[0];
         if (!p) continue;
         try { p = decodeURI(p); } catch {}
-        const safeDisplay = containsSecretShape(p) ? "[redacted path]" : p;
+        const safeDisplay = containsSecretShape(p) || containsPrivatePathShape(p) ? "[redacted path]" : p;
         const resolvedTarget = p.startsWith("/") ? resolve(repoRoot, p.slice(1)) : resolve(readmeDir, p);
         const relFromRoot = relative(repoRoot, resolvedTarget);
         if (relFromRoot === ".." || relFromRoot.startsWith(".." + sep) || isAbsolute(relFromRoot)) {

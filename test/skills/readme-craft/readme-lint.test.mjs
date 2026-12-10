@@ -293,6 +293,70 @@ app check
     }
   });
 
+  test("catches quoted multiword passphrases, letters-only unquoted passwords, and spaced parenthetical secrets while keeping placeholders clean", () => {
+    const md = [
+      "# demo",
+      "",
+      "demo runs locally.",
+      "",
+      "## Quickstart",
+      "",
+      "```yaml",
+      'password: "my secret multiword passphrase"',
+      "secret: 'correct horse battery staple'",
+      "DB_PASSWORD=correcthorsebatterystaple",
+      "api_key = supersecretvalue (dev only)",
+      'placeholder_password: "your secret passphrase here"',
+      "const token = generateAuthToken()",
+      "apiKey: process.env.OPENAI_API_KEY",
+      "password: getpass.getpass()",
+      "```",
+    ].join("\n");
+    const dir = makeRepo({ "README.md": md });
+    try {
+      const report = lintReadme(md, { readmePath: join(dir, "README.md"), repoRoot: dir });
+      const secrets = report.errors.filter((e) => e.rule === "secret-leak");
+      expect(secrets.map((e) => e.line)).toEqual([8, 9, 10, 11]);
+      for (const s of secrets) {
+        expect(s.message).not.toContain("passphrase");
+        expect(s.message).not.toContain("correcthorsebatterystaple");
+        expect(s.message).not.toContain("supersecretvalue");
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("redacts private machine paths in broken-relative-link diagnostics", () => {
+    const md = [
+      "# demo",
+      "",
+      "See [Notes](/" + "Users/" + "devbox/Desktop/secret-notes.md) and [Home](../../" + "home/" + "devbox/private.md) and [Missing](docs/missing.md).",
+      "",
+      "## Quickstart",
+      "",
+      "```bash",
+      "demo run",
+      "# -> ok",
+      "```",
+    ].join("\n");
+    const dir = makeRepo({ "README.md": md });
+    try {
+      const report = lintReadme(md, { readmePath: join(dir, "README.md"), repoRoot: dir });
+      const broken = report.errors.filter((e) => e.rule === "broken-relative-link");
+      expect(broken.length).toBe(3);
+      expect(broken.filter((e) => e.message.includes("[redacted path]")).length).toBe(2);
+      expect(broken.some((e) => e.message.includes("docs/missing.md"))).toBe(true);
+      for (const e of report.errors) {
+        expect(e.message).not.toContain("devbox");
+        expect(e.message).not.toContain("secret-notes.md");
+        expect(e.message).not.toContain("private.md");
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("hard-fails on secret tokens, PEM headers, and private machine paths (even inside code blocks)", () => {
     const fakeToken = ["ghp", "AbCdEfGhIjKlMnOpQrStUvWxYz1234567890"].join("_");
     const fakePem = ["-----BEGIN ", "RSA ", "PRIVATE KEY-----"].join("");

@@ -1,6 +1,6 @@
 # gskills
 
-gskills gives AI coding and personal agents 150 tested `SKILL.md` workflows (PDFs, diagrams, QR codes, repo and writing audits, web research, media, and briefings) with local per-turn routing, so the right skill loads on demand instead of filling the system prompt. 105 skills run standalone with no database across Claude Code, Codex, Hermes, Grok Build, Grok Bot, Muse, OpenClaw, QM, and any Agent Skills harness; 45 more unlock when you link [GBrain](https://github.com/garrytan/gbrain).
+gskills gives AI coding and personal agents 150 tested `SKILL.md` workflows (PDFs, diagrams, QR codes, repo and writing audits, web research, media, and briefings) with local per-turn routing, so the right skill loads on demand instead of filling the system prompt. 105 catalog skills need no database across Claude Code, Codex, Hermes, Grok Build, Grok Bot, Muse, OpenClaw, QM (self-contained skills on isolated imports), and any Agent Skills harness; 45 more unlock when you link [GBrain](https://github.com/garrytan/gbrain).
 
 ## Quickstart
 
@@ -19,7 +19,7 @@ Without GBrain, this installs 88 default standalone skills (leaving 17 opt-in-on
 Run a bundled standalone skill script directly, then verify your installation state:
 
 ```bash
-node ~/gskills/skills/qr-code/scripts/qr.mjs --overwrite --svg ./proof.svg https://example.com
+node ~/gskills/skills/qr-code/scripts/qr.mjs --svg ./proof.svg https://example.com
 # Output (stderr): {"version":2,"level":"M","size":25,"png":null,"svg":"./proof.svg"}
 
 gskills doctor           # confirms installed files and plugin bundles match the sealed receipt
@@ -61,7 +61,7 @@ Default level is `2`. Change anytime with `gskills level <0-3>` (`gskills level 
 
 **Honest limits:**
 
-- **Offline word-matching accuracy:** the free offline matcher scores below our 70% right-skill and 20% false-trigger bars (see archived benchmark below). Naming a skill directly ("use qr-code") remains fastest, and keeping installed sets focused reduces false triggers.
+- **Offline word-matching accuracy:** in the archived linked-GBrain baseline below, word matching scored below our 70% right-skill and 20% false-trigger bars. Naming a skill directly ("use qr-code") remains fastest, and keeping installed sets focused reduces false triggers.
 - **Shared helper scripts:** 43 scripts across 33 skills import `../../../lib/` and expect a full `~/gskills` clone (or symlinks pointing into it). Isolated single-skill copies (such as QM pack imports) run pure-instruction and self-contained skills only.
 - **Harness and feature boundaries:** Muse Code compacts skill metadata past 32 KB (narrow with `--set <name>`); Codex logs suggested skills (`skill-surfaced.json`) without verified activation hooks yet; built-in session briefs and read-only Gmail/Calendar sync require linking [GBrain](https://github.com/garrytan/gbrain) ([Connect your mail and calendar](docs/mail-and-calendar.md)).
 
