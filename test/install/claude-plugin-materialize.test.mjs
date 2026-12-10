@@ -12,6 +12,7 @@ import {
   pluginSkills,
 } from '../../lib/install/claude.mjs';
 import {
+  computePopulatedPluginVersion,
   findEscapingPluginSymlinks,
   findSymlinksInTree,
   materializeSkillDir,
@@ -499,5 +500,105 @@ describe('Claude Code 2.1.337 plugin materialization, lifecycle, and doctor chec
     expect(retryJson.data.linked_claude_sync.retried_refresh).toBe(true);
     expect(fs.readFileSync(path.join(installedInstallPath(paths), 'skills', 'temp-unavail', 'SKILL.md'), 'utf8')).toContain('Pending retry content.');
   });
+
+  test('red-team & specialist hardening: containment guards, CLI negative guards, read-only mine link, ANSI list parsing, collision safety, and cron claude-not-found retry', () => {
+    // 1. materializeSkillDir containment guards (outside pluginRoot, symlinked intermediate dir, overlapping src/dest)
+    const gRoot = testDir('claude-mat-guards');
+    const gPlugin = path.join(gRoot, 'plugin');
+    const gSrc = writeSkill(path.join(gRoot, 'src-skill'), 'src-skill');
+    expect(() => materializeSkillDir(gSrc, path.join(gRoot, 'outside'), { pluginRoot: gPlugin })).toThrow(/outside plugin directory/);
+    expect(() => materializeSkillDir(gSrc, gPlugin, { pluginRoot: gPlugin })).toThrow(/outside plugin directory/);
+    fs.mkdirSync(gPlugin, { recursive: true });
+    const symSkills = path.join(gPlugin, 'skills');
+    fs.symlinkSync(path.join(gRoot, 'elsewhere'), symSkills);
+    expect(() => materializeSkillDir(gSrc, path.join(symSkills, 'src-skill'), { pluginRoot: gPlugin })).toThrow(/symbolic link in plugin destination path/);
+    expect(() => materializeSkillDir(gSrc, path.join(gSrc, 'nested'), {})).toThrow(/overlapping source and destination/);
+
+    // 2. computePopulatedPluginVersion handles file symlinks in skillsDir without ENOTDIR
+    const vPlugin = path.join(gRoot, 'ver-plugin');
+    fs.mkdirSync(path.join(vPlugin, 'skills'), { recursive: true });
+    fs.mkdirSync(path.join(vPlugin, 'lib'), { recursive: true });
+    fs.mkdirSync(path.join(vPlugin, 'config'), { recursive: true });
+    const regFile = path.join(gRoot, 'plain.txt');
+    fs.writeFileSync(regFile, 'hello\n');
+    fs.symlinkSync(regFile, path.join(vPlugin, 'skills', 'stray-file-link'));
+    const ver = computePopulatedPluginVersion(vPlugin, { app: gRoot, lib: path.join(vPlugin, 'lib'), config: path.join(vPlugin, 'config'), skills: path.join(vPlugin, 'skills') }, '1.0.0');
+    expect(ver).toMatch(/^1\.0\.0-[0-9a-f]{12}$/);
+
+    // 3. parseClaudePluginList strips ANSI, handles icon prefixes + colons, and scopes fallback strictly
+    const ansiBroken = '\x1b[33m⚠ gsk@gsk-local:\x1b[0m\n  Status: \x1b[33mpartly loaded\x1b[0m\n  Error: Path escapes plugin directory: skills/x\n';
+    expect(parseClaudePluginList(ansiBroken)).toMatchObject({ found: true, partly_loaded: true, path_escapes: true });
+    const scopedOther = 'other@market: status=partly loaded\n  Error: Path escapes plugin directory\nPlugin: gsk@gsk-local\n  Status: enabled\n';
+    expect(parseClaudePluginList(scopedOther)).toMatchObject({ found: true, partly_loaded: false, path_escapes: false });
+
+    // 4. Negative CLI guards + read-only mine link + collision safety + symlink inside owned copy + claude-not-found retry
+    const root = testDir('claude-mat-cli-guards');
+    const env = makeClaudeEnv(root);
+    const { origin } = publish(root, 'v1.0.0', 'skills-v1', { edit: addStandaloneBrainModes });
+    git(origin, 'tag', '-f', 'stable', 'v1.0.0^{}');
+    expect(install(origin, ['--standalone', '--release', 'v1.0.0', '--origin', origin, '--harness', 'claude-code', '--yes'], env).status).toBe(0);
+    const paths = gskillsPaths(env);
+
+    // Read-only "gskills mine link" (no args) must NOT invoke claude plugin update (would fail under FAKE_CLAUDE_FAIL=gsk)
+    const roList = gskills(['mine', 'link', '--json'], { ...env, FAKE_CLAUDE_FAIL: 'gsk' });
+    expect(roList.status, roList.out).toBe(0);
+
+    // Negative CLI guards: mine unlink refuses tracked harness skill; mine refresh refuses unknown source id and bad flag
+    writeSkill(path.join(env.HOME, '.claude', 'skills', 'tracked-only'), 'tracked-only');
+    const unlinkTracked = gskills(['mine', 'unlink', 'tracked-only', '--json'], env);
+    expect(unlinkTracked.status).toBe(2);
+    expect(jsonError(unlinkTracked).code).toBe('GSKILLS_USAGE');
+
+    const badRefreshId = gskills(['mine', 'refresh', 'lnk-deadbeef0000', '--json'], env);
+    expect(badRefreshId.status).toBe(2);
+    expect(jsonError(badRefreshId).code).toBe('GSKILLS_USAGE');
+
+    const badRefreshFlag = gskills(['mine', 'refresh', '--bogus', '--json'], env);
+    expect(badRefreshFlag.status).toBe(2);
+    expect(jsonError(badRefreshFlag).code).toBe('GSKILLS_USAGE');
+
+    // Hand-created symlink inside an owned materialized copy (even with identical content!) is healed by gskills mine refresh
+    const extSkills = path.join(root, 'heal-repo', 'skills');
+    const sDir = writeSkill(path.join(extSkills, 'heal-me'), 'heal-me', 'Same text.\n');
+    const lnk = gskills(['mine', 'link', extSkills, '--load', '--json'], env);
+    expect(lnk.status, lnk.out).toBe(0);
+    const srcId = JSON.parse(lnk.stdout).source_id;
+    const matSkillMd = path.join(pluginSkills(paths), 'heal-me', 'SKILL.md');
+    fs.rmSync(matSkillMd);
+    fs.symlinkSync(path.join(sDir, 'SKILL.md'), matSkillMd);
+    expect(gskills(['doctor', '--json'], env).status).toBe(1);
+    const healed = gskills(['mine', 'refresh', '--json'], env);
+    expect(healed.status, healed.out).toBe(0);
+    expect(fs.lstatSync(matSkillMd).isSymbolicLink()).toBe(false);
+    expect(gskills(['doctor', '--json'], env).status).toBe(0);
+
+    // Stale loaded_copies entry naming a shipped skill must NEVER delete the shipped skill on mine unlink
+    const privPath = path.join(paths.gskills, 'private', 'sources.json');
+    const priv = readJson(privPath);
+    const shippedPluginDir = path.join(pluginSkills(paths), 'fixture-plain-helper');
+    priv.sources[srcId].loaded_copies[shippedPluginDir] = { skill: 'fixture-plain-helper', source_dir: extSkills, digest: 'fake' };
+    fs.writeFileSync(privPath, JSON.stringify(priv, null, 2) + '\n');
+    expect(gskills(['mine', 'unlink', srcId, '--json'], env).status).toBe(0);
+    expect(fs.existsSync(path.join(shippedPluginDir, 'SKILL.md'))).toBe(true);
+
+    // Cron sync with claude off PATH keeps claude_plugin_refresh_pending = true and heals once claude returns
+    const ext2 = path.join(root, 'cron-repo', 'skills');
+    const s2 = writeSkill(path.join(ext2, 'cron-skill'), 'cron-skill', 'Cron v1.\n');
+    expect(gskills(['mine', 'link', ext2, '--load', '--json'], env).status).toBe(0);
+    fs.writeFileSync(path.join(s2, 'SKILL.md'), '---\nname: cron-skill\ndescription: Test skill cron-skill.\n---\n\nCron v2.\n');
+    const noClaudeEnv = { ...env, PATH: '/usr/bin:/bin:' + path.dirname(bun()) };
+    const syncNoClaude = gskills(['sync', '--json'], noClaudeEnv);
+    expect(syncNoClaude.status, syncNoClaude.out).toBe(1);
+    const syncNoClaudeJson = JSON.parse(syncNoClaude.stdout);
+    expect(syncNoClaudeJson.data.claude_plugin_refresh_pending).toBe(true);
+    // Next sync with claude back on PATH retries and clears pending!
+    const syncWithClaude = gskills(['sync', '--json'], env);
+    expect(syncWithClaude.status, syncWithClaude.out).toBe(0);
+    const syncWithClaudeJson = JSON.parse(syncWithClaude.stdout);
+    expect(syncWithClaudeJson.data.claude_plugin_refresh_pending).toBe(false);
+    expect(syncWithClaudeJson.data.linked_claude_sync.retried_refresh).toBe(true);
+    expect(fs.readFileSync(path.join(installedInstallPath(paths), 'skills', 'cron-skill', 'SKILL.md'), 'utf8')).toContain('Cron v2.');
+  });
 });
+
 
