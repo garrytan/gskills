@@ -579,7 +579,7 @@ describe('remote GBrain helper scripts (8+1) — launcher binding, exit-4 refusa
     expect(calCalls).toBe(2);
     expect(calErr[0]).toContain('unreachable');
 
-    // 4. brain-librarian breaks on first unavailable lookup refusal and skips sync in --fix
+    // 4a. brain-librarian breaks on first unreachable lookup refusal and skips sync in --fix
     const rootLib = testDir('librarian-lookup-break');
     const notesDir = initTinyNotesRepo(rootLib);
     fs.writeFileSync(path.join(notesDir, 'concepts', 'beta.md'), '---\ntype: concept\ntitle: Beta\n---\nBody.\n');
@@ -595,13 +595,29 @@ describe('remote GBrain helper scripts (8+1) — launcher binding, exit-4 refusa
         if (args[0] === '--version') return { code: 0, out: 'gbrain 0.60.830.0', err: '' };
         if (args[0] === 'sync') { syncCalls++; return { code: 0, out: '', err: '' }; }
         getCalls++;
-        return { code: 1, out: '', err: 'HTTP 401 Unauthorized' };
+        return { code: 1, out: '', err: 'HTTP 503 Service Unavailable' };
       },
       writeErr: (s) => libErr.push(s),
     });
     expect(rcLib).toBe(SKILL_EXIT_UNAVAILABLE);
     expect(getCalls).toBe(1);
     expect(syncCalls).toBe(0);
-    expect(libErr.join('\n')).toContain('authentication failed');
+    expect(libErr.join('\n')).toContain('unreachable');
+
+    // 4b. brain-librarian exits 4 and skips sync when every sampled lookup fails auth (while per-page auth_failed continues)
+    let authSyncCalls = 0;
+    const authErr = [];
+    const rcAuth = librarianMain(['--brain', notesDir, '--fix', '--json'], {
+      run: (cmd, args, cwd) => {
+        if (cmd === 'git') { const r = spawnSync('git', args, { cwd, encoding: 'utf8' }); return { code: r.status ?? 1, out: r.stdout ?? '', err: r.stderr ?? '' }; }
+        if (args[0] === '--version') return { code: 0, out: 'gbrain 0.60.830.0', err: '' };
+        if (args[0] === 'sync') { authSyncCalls++; return { code: 0, out: '', err: '' }; }
+        return { code: 1, out: '', err: 'HTTP 401 Unauthorized' };
+      },
+      writeErr: (s) => authErr.push(s),
+    });
+    expect(rcAuth).toBe(SKILL_EXIT_UNAVAILABLE);
+    expect(authSyncCalls).toBe(0);
+    expect(authErr.join('\n')).toContain('authentication failed');
   });
 });

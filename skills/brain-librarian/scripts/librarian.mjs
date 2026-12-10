@@ -175,25 +175,30 @@ export function unindexed(brain, { sample = 20, seed = Date.now(), run = default
   }
   const missing = [], lookupErrors = [];
   let checked = 0;
+  let found = 0;
   let firstRefusal = null;
   for (const p of pick) {
     checked++;
     const res = lookup(brain, p, run);
-    if (res === "missing") missing.push(p);
+    if (res === "found") found++;
+    else if (res === "missing") missing.push(p);
     else if (res && typeof res === "object" && res.status === "unavailable") {
       lookupErrors.push(p);
-      firstRefusal = res.refusal;
-      break;
+      if (!firstRefusal) firstRefusal = res.refusal;
+      if (res.refusal.kind !== "auth") break;
     } else if (res === "error") lookupErrors.push(p);
   }
+  const globalRefusal = firstRefusal && (firstRefusal.kind !== "auth" || (found === 0 && missing.length === 0))
+    ? firstRefusal
+    : null;
   const out = {
     checked,
     total: all.length,
     missing,
     ...(lookupErrors.length ? { lookupErrors } : {}),
-    ...(firstRefusal ? { error: firstRefusal.message, ...(firstRefusal.fixLine ? { fix: firstRefusal.fixLine } : {}) } : {}),
+    ...(globalRefusal ? { error: globalRefusal.message, ...(globalRefusal.fixLine ? { fix: globalRefusal.fixLine } : {}) } : {}),
   };
-  if (firstRefusal) Object.defineProperty(out, "_refusal", { value: firstRefusal, enumerable: false });
+  if (globalRefusal) Object.defineProperty(out, "_refusal", { value: globalRefusal, enumerable: false });
   return out;
 }
 
