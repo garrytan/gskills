@@ -2,14 +2,26 @@
   "skills": {
     "academic-verify": {
       "brain_mode": "required",
+      "brain_ops": [
+        "read",
+        "write"
+      ],
+      "remote_status": "pass",
       "remote_mcp": {
         "supported": true,
         "requires_gbrain_cli": false,
         "required_ops": [
           "query",
           "search",
-          "write_request"
+          "get_page",
+          "put_page"
         ],
+        "optional_ops": [
+          "edit_page",
+          "add_link"
+        ],
+        "requires_unconstrained_write": true,
+        "expected_after": null,
         "reason": null
       }
     },
@@ -24,15 +36,25 @@
     },
     "article-enrichment": {
       "brain_mode": "required",
+      "brain_ops": [
+        "read",
+        "write"
+      ],
+      "remote_status": "pass",
       "remote_mcp": {
         "supported": true,
         "requires_gbrain_cli": false,
         "required_ops": [
-          "query",
           "search",
           "get_page",
           "put_page"
         ],
+        "optional_ops": [
+          "edit_page",
+          "add_link"
+        ],
+        "requires_unconstrained_write": true,
+        "expected_after": null,
         "reason": null
       }
     },
@@ -43,27 +65,76 @@
       "brain_mode": "none"
     },
     "atom-keep-delete": {
-      "brain_mode": "optional"
+      "brain_mode": "optional",
+      "brain_ops": [
+        "read",
+        "write"
+      ],
+      "remote_status": "pass",
+      "remote_mcp": {
+        "supported": true,
+        "requires_gbrain_cli": false,
+        "required_ops": [
+          "search",
+          "get_page",
+          "edit_page"
+        ],
+        "optional_ops": [
+          "append_page"
+        ],
+        "requires_unconstrained_write": true,
+        "expected_after": null,
+        "reason": null
+      }
     },
     "audience-track-planning": {
       "brain_mode": "none"
     },
     "audio-archive-to-clips": {
-      "brain_mode": "optional"
+      "brain_mode": "optional",
+      "brain_ops": [
+        "read",
+        "write"
+      ],
+      "remote_status": "pass",
+      "remote_mcp": {
+        "supported": true,
+        "requires_gbrain_cli": false,
+        "required_ops": [
+          "search",
+          "append_page"
+        ],
+        "optional_ops": [
+          "put_page",
+          "get_page"
+        ],
+        "requires_unconstrained_write": true,
+        "expected_after": null,
+        "reason": null
+      }
     },
     "automate-workflow": {
       "brain_mode": "none"
     },
     "back-catalog-check": {
       "brain_mode": "required",
+      "brain_ops": [
+        "read"
+      ],
+      "remote_status": "pass",
       "remote_mcp": {
         "supported": true,
         "requires_gbrain_cli": false,
         "required_ops": [
-          "query",
           "search",
+          "list_pages",
           "get_page"
         ],
+        "optional_ops": [
+          "query"
+        ],
+        "requires_unconstrained_write": false,
+        "expected_after": null,
         "reason": null
       }
     },
@@ -72,11 +143,26 @@
     },
     "blog-ingest": {
       "brain_mode": "required",
+      "brain_ops": [
+        "read",
+        "write"
+      ],
+      "remote_status": "pass",
       "remote_mcp": {
-        "supported": false,
+        "supported": true,
         "requires_gbrain_cli": false,
-        "required_ops": [],
-        "reason": "requires host gbrain sync"
+        "required_ops": [
+          "search",
+          "get_page",
+          "put_page",
+          "add_timeline_entry"
+        ],
+        "optional_ops": [
+          "add_link"
+        ],
+        "requires_unconstrained_write": true,
+        "expected_after": null,
+        "reason": null
       }
     },
     "bms-andrea": {
@@ -84,120 +170,269 @@
     },
     "book-mirror": {
       "brain_mode": "required",
-      "remote_mcp": {
-        "supported": false,
-        "requires_gbrain_cli": false,
-        "required_ops": [],
-        "reason": "requires host gbrain book-mirror"
-      }
-    },
-    "book-mirror-synthesis": {
-      "brain_mode": "required",
-      "remote_mcp": {
-        "supported": false,
-        "requires_gbrain_cli": false,
-        "required_ops": [],
-        "reason": "requires host book-mirror vault checkout"
-      }
-    },
-    "book-to-skills": {
-      "brain_mode": "optional"
-    },
-    "brain-enrichment-pipeline": {
-      "brain_mode": "required",
+      "brain_ops": [
+        "read",
+        "write",
+        "host"
+      ],
+      "remote_status": "degraded",
       "remote_mcp": {
         "supported": true,
         "requires_gbrain_cli": false,
         "required_ops": [
-          "query",
           "search",
           "get_page",
-          "append_page",
-          "capture"
+          "put_page",
+          "append_page"
         ],
+        "optional_ops": [
+          "add_link"
+        ],
+        "requires_unconstrained_write": true,
+        "expected_after": null,
+        "reason": null
+      }
+    },
+    "book-mirror-synthesis": {
+      "brain_mode": "required",
+      "brain_ops": [
+        "read",
+        "write",
+        "host"
+      ],
+      "remote_status": "degraded",
+      "remote_mcp": {
+        "supported": true,
+        "requires_gbrain_cli": false,
+        "required_ops": [
+          "search",
+          "get_page",
+          "put_page"
+        ],
+        "optional_ops": [
+          "append_page",
+          "add_link"
+        ],
+        "requires_unconstrained_write": true,
+        "expected_after": null,
+        "reason": null
+      }
+    },
+    "book-to-skills": {
+      "brain_mode": "optional",
+      "brain_ops": [
+        "read",
+        "write"
+      ],
+      "remote_status": "pass",
+      "remote_mcp": {
+        "supported": true,
+        "requires_gbrain_cli": false,
+        "required_ops": [
+          "search",
+          "put_page"
+        ],
+        "optional_ops": [
+          "get_page"
+        ],
+        "requires_unconstrained_write": true,
+        "expected_after": null,
+        "reason": null
+      }
+    },
+    "brain-enrichment-pipeline": {
+      "brain_mode": "required",
+      "brain_ops": [
+        "read",
+        "write",
+        "host"
+      ],
+      "remote_status": "degraded",
+      "remote_mcp": {
+        "supported": true,
+        "requires_gbrain_cli": false,
+        "required_ops": [
+          "search",
+          "get_page",
+          "edit_page"
+        ],
+        "optional_ops": [
+          "put_page",
+          "add_link",
+          "extract_entities"
+        ],
+        "requires_unconstrained_write": true,
+        "expected_after": null,
         "reason": null
       }
     },
     "brain-export": {
       "brain_mode": "required",
+      "brain_ops": [
+        "host"
+      ],
+      "remote_status": "host-only",
       "remote_mcp": {
         "supported": false,
         "requires_gbrain_cli": false,
         "required_ops": [],
+        "optional_ops": [],
+        "requires_unconstrained_write": false,
+        "expected_after": null,
         "reason": "requires host gbrain export"
       }
     },
     "brain-image-embed": {
       "brain_mode": "required",
+      "brain_ops": [
+        "read",
+        "write"
+      ],
+      "remote_status": "pass",
       "remote_mcp": {
-        "supported": false,
-        "required_ops": [],
+        "supported": true,
         "requires_gbrain_cli": false,
-        "reason": "requires local $BRAIN_DIR notes vault, attachment storage, and git commits"
+        "required_ops": [
+          "search",
+          "get_page",
+          "put_page",
+          "append_page"
+        ],
+        "optional_ops": [
+          "edit_page"
+        ],
+        "requires_unconstrained_write": true,
+        "expected_after": null,
+        "reason": null
       }
     },
     "brain-librarian": {
       "brain_mode": "required",
+      "brain_ops": [
+        "read",
+        "write",
+        "host"
+      ],
+      "remote_status": "host-only",
       "remote_mcp": {
         "supported": false,
-        "requires_gbrain_cli": false,
+        "requires_gbrain_cli": true,
         "required_ops": [],
+        "optional_ops": [],
+        "requires_unconstrained_write": false,
+        "expected_after": null,
         "reason": "requires host gbrain sync, embed, and repair"
       }
     },
     "brain-pdf": {
       "brain_mode": "required",
+      "brain_ops": [
+        "read"
+      ],
+      "remote_status": "pass",
       "remote_mcp": {
         "supported": true,
-        "requires_gbrain_cli": true,
+        "requires_gbrain_cli": false,
         "required_ops": [
-          "get_page",
-          "search"
+          "search",
+          "get_page"
         ],
+        "optional_ops": [
+          "query"
+        ],
+        "requires_unconstrained_write": false,
+        "expected_after": null,
         "reason": null
       }
     },
     "brain-plan": {
       "brain_mode": "required",
+      "brain_ops": [
+        "read",
+        "write"
+      ],
+      "remote_status": "pass",
       "remote_mcp": {
-        "supported": false,
+        "supported": true,
         "requires_gbrain_cli": false,
-        "required_ops": [],
-        "reason": "requires host gbrain sync"
+        "required_ops": [
+          "search",
+          "get_page",
+          "put_page",
+          "edit_page"
+        ],
+        "optional_ops": [
+          "add_link"
+        ],
+        "requires_unconstrained_write": true,
+        "expected_after": null,
+        "reason": null
       }
     },
     "brain-storage": {
       "brain_mode": "required",
+      "brain_ops": [
+        "host"
+      ],
+      "remote_status": "host-only",
       "remote_mcp": {
         "supported": false,
         "requires_gbrain_cli": false,
         "required_ops": [],
+        "optional_ops": [],
+        "requires_unconstrained_write": false,
+        "expected_after": null,
         "reason": "requires host gbrain storage, git, and sync"
       }
     },
     "brainstorm-lsd": {
       "brain_mode": "required",
-      "remote_mcp": {
-        "supported": false,
-        "requires_gbrain_cli": false,
-        "required_ops": [],
-        "reason": "requires host gbrain brainstorm, lsd, and dream"
-      }
-    },
-    "briefing": {
-      "brain_mode": "required",
+      "brain_ops": [
+        "read",
+        "write",
+        "host"
+      ],
+      "remote_status": "degraded",
       "remote_mcp": {
         "supported": true,
         "requires_gbrain_cli": false,
         "required_ops": [
-          "query",
           "search",
           "get_page",
-          "list_pages",
-          "recall",
-          "whois",
-          "open_loops"
+          "put_page"
         ],
+        "optional_ops": [
+          "takes_calibration",
+          "takes_list",
+          "takes_add"
+        ],
+        "requires_unconstrained_write": true,
+        "expected_after": null,
+        "reason": null
+      }
+    },
+    "briefing": {
+      "brain_mode": "required",
+      "brain_ops": [
+        "read",
+        "host"
+      ],
+      "remote_status": "degraded",
+      "remote_mcp": {
+        "supported": true,
+        "requires_gbrain_cli": false,
+        "required_ops": [
+          "search",
+          "query",
+          "get_page"
+        ],
+        "optional_ops": [
+          "open_loops",
+          "list_pages",
+          "delta"
+        ],
+        "requires_unconstrained_write": false,
+        "expected_after": null,
         "reason": null
       }
     },
@@ -206,10 +441,19 @@
     },
     "bulk-ingestion": {
       "brain_mode": "required",
+      "brain_ops": [
+        "read",
+        "write",
+        "host"
+      ],
+      "remote_status": "host-only",
       "remote_mcp": {
         "supported": false,
         "requires_gbrain_cli": false,
         "required_ops": [],
+        "optional_ops": [],
+        "requires_unconstrained_write": false,
+        "expected_after": null,
         "reason": "requires host gbrain sync, git, and agent"
       }
     },
@@ -218,15 +462,26 @@
     },
     "catch-up": {
       "brain_mode": "required",
+      "brain_ops": [
+        "read"
+      ],
+      "remote_status": "pass",
       "remote_mcp": {
         "supported": true,
         "requires_gbrain_cli": true,
         "required_ops": [
-          "query",
-          "search",
+          "find_pages",
           "get_page",
+          "list_pages",
           "open_loops"
         ],
+        "optional_ops": [
+          "loops_done",
+          "loops_mute",
+          "loops_drop"
+        ],
+        "requires_unconstrained_write": false,
+        "expected_after": "gbrain-pr-1a",
         "reason": null
       }
     },
@@ -235,16 +490,26 @@
     },
     "citation-graph-ingest": {
       "brain_mode": "required",
+      "brain_ops": [
+        "read",
+        "write"
+      ],
+      "remote_status": "pass",
       "remote_mcp": {
         "supported": true,
         "requires_gbrain_cli": false,
         "required_ops": [
-          "query",
           "search",
           "get_page",
-          "traverse_graph",
-          "add_link"
+          "put_page",
+          "add_link",
+          "traverse_graph"
         ],
+        "optional_ops": [
+          "edit_page"
+        ],
+        "requires_unconstrained_write": true,
+        "expected_after": null,
         "reason": null
       }
     },
@@ -253,19 +518,33 @@
     },
     "codex-gbrain-access": {
       "brain_mode": "required",
+      "brain_ops": [
+        "host"
+      ],
+      "remote_status": "host-only",
       "remote_mcp": {
         "supported": false,
         "requires_gbrain_cli": false,
         "required_ops": [],
+        "optional_ops": [],
+        "requires_unconstrained_write": false,
+        "expected_after": null,
         "reason": "requires host gbrain mcp, serve, and setup"
       }
     },
     "cold-start": {
       "brain_mode": "required",
+      "brain_ops": [
+        "host"
+      ],
+      "remote_status": "host-only",
       "remote_mcp": {
         "supported": false,
         "requires_gbrain_cli": false,
         "required_ops": [],
+        "optional_ops": [],
+        "requires_unconstrained_write": false,
+        "expected_after": null,
         "reason": "requires host gbrain sync, embed, extract, and import"
       }
     },
@@ -277,10 +556,17 @@
     },
     "company-brainify": {
       "brain_mode": "required",
+      "brain_ops": [
+        "host"
+      ],
+      "remote_status": "host-only",
       "remote_mcp": {
         "supported": false,
         "requires_gbrain_cli": false,
         "required_ops": [],
+        "optional_ops": [],
+        "requires_unconstrained_write": false,
+        "expected_after": null,
         "reason": "requires host gbrain init, sync, and git"
       }
     },
@@ -291,17 +577,63 @@
       "brain_mode": "none"
     },
     "content-atom-extractor": {
-      "brain_mode": "optional"
+      "brain_mode": "optional",
+      "brain_ops": [
+        "read",
+        "write"
+      ],
+      "remote_status": "pass",
+      "remote_mcp": {
+        "supported": true,
+        "requires_gbrain_cli": false,
+        "required_ops": [
+          "search",
+          "put_page"
+        ],
+        "optional_ops": [
+          "get_page",
+          "append_page"
+        ],
+        "requires_unconstrained_write": true,
+        "expected_after": null,
+        "reason": null
+      }
     },
     "context-now": {
-      "brain_mode": "optional"
+      "brain_mode": "optional",
+      "brain_ops": [
+        "read",
+        "host"
+      ],
+      "remote_status": "degraded",
+      "remote_mcp": {
+        "supported": true,
+        "requires_gbrain_cli": true,
+        "required_ops": [
+          "find_pages",
+          "get_page"
+        ],
+        "optional_ops": [
+          "search"
+        ],
+        "requires_unconstrained_write": false,
+        "expected_after": null,
+        "reason": null
+      }
     },
     "conversation-archive": {
       "brain_mode": "required",
+      "brain_ops": [
+        "host"
+      ],
+      "remote_status": "host-only",
       "remote_mcp": {
         "supported": false,
         "requires_gbrain_cli": false,
         "required_ops": [],
+        "optional_ops": [],
+        "requires_unconstrained_write": false,
+        "expected_after": null,
         "reason": "requires host gbrain import, sync, and transcripts"
       }
     },
@@ -318,13 +650,35 @@
       "brain_mode": "none"
     },
     "cronify": {
-      "brain_mode": "optional"
+      "brain_mode": "optional",
+      "brain_ops": [
+        "read",
+        "host"
+      ],
+      "remote_status": "degraded",
+      "remote_mcp": {
+        "supported": true,
+        "requires_gbrain_cli": false,
+        "required_ops": [
+          "search",
+          "get_page"
+        ],
+        "optional_ops": [],
+        "requires_unconstrained_write": false,
+        "expected_after": null,
+        "reason": null
+      }
     },
     "cross-modal-eval": {
       "brain_mode": "none"
     },
     "daily-task-manager": {
       "brain_mode": "required",
+      "brain_ops": [
+        "read",
+        "write"
+      ],
+      "remote_status": "pass",
       "remote_mcp": {
         "supported": true,
         "requires_gbrain_cli": false,
@@ -332,23 +686,37 @@
           "search",
           "get_page",
           "put_page",
+          "edit_page",
           "add_timeline_entry"
         ],
+        "optional_ops": [
+          "open_loops"
+        ],
+        "requires_unconstrained_write": true,
+        "expected_after": null,
         "reason": null
       }
     },
     "daily-task-prep": {
       "brain_mode": "required",
+      "brain_ops": [
+        "read",
+        "host"
+      ],
+      "remote_status": "degraded",
       "remote_mcp": {
         "supported": true,
         "requires_gbrain_cli": false,
         "required_ops": [
-          "query",
           "search",
-          "get_page",
-          "list_pages",
-          "open_loops"
+          "get_page"
         ],
+        "optional_ops": [
+          "open_loops",
+          "list_pages"
+        ],
+        "requires_unconstrained_write": false,
+        "expected_after": null,
         "reason": null
       }
     },
@@ -362,7 +730,27 @@
       "brain_mode": "none"
     },
     "eli5-compendium": {
-      "brain_mode": "optional"
+      "brain_mode": "optional",
+      "brain_ops": [
+        "read",
+        "write"
+      ],
+      "remote_status": "pass",
+      "remote_mcp": {
+        "supported": true,
+        "requires_gbrain_cli": false,
+        "required_ops": [
+          "search",
+          "get_page",
+          "put_page"
+        ],
+        "optional_ops": [
+          "append_page"
+        ],
+        "requires_unconstrained_write": true,
+        "expected_after": null,
+        "reason": null
+      }
     },
     "embedded-systems-white": {
       "brain_mode": "none"
@@ -377,7 +765,26 @@
       "brain_mode": "none"
     },
     "exa": {
-      "brain_mode": "optional"
+      "brain_mode": "optional",
+      "brain_ops": [
+        "read",
+        "write"
+      ],
+      "remote_status": "pass",
+      "remote_mcp": {
+        "supported": true,
+        "requires_gbrain_cli": false,
+        "required_ops": [
+          "search",
+          "put_page"
+        ],
+        "optional_ops": [
+          "get_page"
+        ],
+        "requires_unconstrained_write": true,
+        "expected_after": null,
+        "reason": null
+      }
     },
     "excalidraw": {
       "brain_mode": "none"
@@ -387,16 +794,25 @@
     },
     "fact-check": {
       "brain_mode": "required",
+      "brain_ops": [
+        "read",
+        "write"
+      ],
+      "remote_status": "pass",
       "remote_mcp": {
         "supported": true,
         "requires_gbrain_cli": false,
         "required_ops": [
-          "query",
           "search",
           "get_page",
-          "get_backlinks",
-          "traverse_graph"
+          "edit_page"
         ],
+        "optional_ops": [
+          "put_page",
+          "add_link"
+        ],
+        "requires_unconstrained_write": true,
+        "expected_after": null,
         "reason": null
       }
     },
@@ -408,15 +824,47 @@
     },
     "file-archive-ingestion": {
       "brain_mode": "required",
+      "brain_ops": [
+        "read",
+        "write",
+        "host"
+      ],
+      "remote_status": "degraded",
       "remote_mcp": {
-        "supported": false,
-        "required_ops": [],
+        "supported": true,
         "requires_gbrain_cli": false,
-        "reason": "requires local $BRAIN_DIR notes vault and git commits for archived pages"
+        "required_ops": [
+          "search",
+          "put_page",
+          "append_page"
+        ],
+        "optional_ops": [
+          "get_page",
+          "add_link"
+        ],
+        "requires_unconstrained_write": true,
+        "expected_after": null,
+        "reason": null
       }
     },
     "firecrawl": {
-      "brain_mode": "optional"
+      "brain_mode": "optional",
+      "brain_ops": [
+        "read"
+      ],
+      "remote_status": "pass",
+      "remote_mcp": {
+        "supported": true,
+        "requires_gbrain_cli": false,
+        "required_ops": [
+          "search",
+          "get_page"
+        ],
+        "optional_ops": [],
+        "requires_unconstrained_write": false,
+        "expected_after": null,
+        "reason": null
+      }
     },
     "git-history-scrub": {
       "brain_mode": "none"
@@ -435,25 +883,50 @@
     },
     "idea-miner": {
       "brain_mode": "required",
+      "brain_ops": [
+        "read",
+        "write"
+      ],
+      "remote_status": "pass",
       "remote_mcp": {
         "supported": true,
         "requires_gbrain_cli": false,
         "required_ops": [
-          "query",
           "search",
-          "append_page"
+          "query",
+          "get_page",
+          "put_page",
+          "add_link"
         ],
+        "optional_ops": [
+          "edit_page"
+        ],
+        "requires_unconstrained_write": true,
+        "expected_after": null,
         "reason": null
       }
     },
     "idea-registry": {
       "brain_mode": "required",
+      "brain_ops": [
+        "read",
+        "write"
+      ],
+      "remote_status": "pass",
       "remote_mcp": {
         "supported": true,
         "requires_gbrain_cli": false,
         "required_ops": [
-          "append_page"
+          "search",
+          "get_page",
+          "put_page",
+          "edit_page"
         ],
+        "optional_ops": [
+          "add_link"
+        ],
+        "requires_unconstrained_write": true,
+        "expected_after": null,
         "reason": null
       }
     },
@@ -464,7 +937,27 @@
       "brain_mode": "none"
     },
     "interview-prep": {
-      "brain_mode": "optional"
+      "brain_mode": "optional",
+      "brain_ops": [
+        "read",
+        "write"
+      ],
+      "remote_status": "pass",
+      "remote_mcp": {
+        "supported": true,
+        "requires_gbrain_cli": false,
+        "required_ops": [
+          "search",
+          "get_page",
+          "put_page"
+        ],
+        "optional_ops": [
+          "edit_page"
+        ],
+        "requires_unconstrained_write": true,
+        "expected_after": null,
+        "reason": null
+      }
     },
     "kicad-atopile-pcb": {
       "brain_mode": "none"
@@ -480,11 +973,25 @@
     },
     "lesson-extractor": {
       "brain_mode": "required",
+      "brain_ops": [
+        "read",
+        "host"
+      ],
+      "remote_status": "degraded",
       "remote_mcp": {
-        "supported": false,
+        "supported": true,
         "requires_gbrain_cli": false,
-        "required_ops": [],
-        "reason": "requires host local vault access"
+        "required_ops": [
+          "search",
+          "get_page",
+          "list_pages"
+        ],
+        "optional_ops": [
+          "query"
+        ],
+        "requires_unconstrained_write": false,
+        "expected_after": null,
+        "reason": null
       }
     },
     "live-state-check": {
@@ -501,20 +1008,61 @@
     },
     "media-enrichment": {
       "brain_mode": "required",
+      "brain_ops": [
+        "read",
+        "write",
+        "host"
+      ],
+      "remote_status": "degraded",
       "remote_mcp": {
         "supported": true,
         "requires_gbrain_cli": false,
         "required_ops": [
           "search",
           "get_page",
-          "append_page",
-          "capture"
+          "edit_page"
         ],
+        "optional_ops": [
+          "put_page",
+          "add_link"
+        ],
+        "requires_unconstrained_write": true,
+        "expected_after": null,
         "reason": null
       }
     },
     "meeting-feedback-loop": {
       "brain_mode": "required",
+      "brain_ops": [
+        "read",
+        "write"
+      ],
+      "remote_status": "pass",
+      "remote_mcp": {
+        "supported": true,
+        "requires_gbrain_cli": true,
+        "required_ops": [
+          "search",
+          "get_page",
+          "list_pages",
+          "put_page"
+        ],
+        "optional_ops": [
+          "edit_page",
+          "add_timeline_entry"
+        ],
+        "requires_unconstrained_write": true,
+        "expected_after": null,
+        "reason": null
+      }
+    },
+    "meeting-gold-standard": {
+      "brain_mode": "required",
+      "brain_ops": [
+        "read",
+        "write"
+      ],
+      "remote_status": "pass",
       "remote_mcp": {
         "supported": true,
         "requires_gbrain_cli": true,
@@ -523,71 +1071,110 @@
           "get_page",
           "put_page"
         ],
-        "reason": null
-      }
-    },
-    "meeting-gold-standard": {
-      "brain_mode": "required",
-      "remote_mcp": {
-        "supported": true,
-        "requires_gbrain_cli": true,
-        "required_ops": [
-          "search",
-          "get_page",
+        "optional_ops": [
           "edit_page"
         ],
+        "requires_unconstrained_write": true,
+        "expected_after": null,
         "reason": null
       }
     },
     "meeting-ingestion": {
       "brain_mode": "required",
+      "brain_ops": [
+        "read",
+        "write",
+        "host"
+      ],
+      "remote_status": "degraded",
       "remote_mcp": {
-        "supported": false,
+        "supported": true,
         "requires_gbrain_cli": false,
-        "required_ops": [],
-        "reason": "requires host gbrain init, sync, extract, and dream"
+        "required_ops": [
+          "search",
+          "get_page",
+          "put_page",
+          "add_link",
+          "add_timeline_entry"
+        ],
+        "optional_ops": [
+          "edit_page",
+          "extract_entities"
+        ],
+        "requires_unconstrained_write": true,
+        "expected_after": null,
+        "reason": null
       }
     },
     "meeting-signal-pass": {
       "brain_mode": "required",
+      "brain_ops": [
+        "read",
+        "write",
+        "host"
+      ],
+      "remote_status": "degraded",
       "remote_mcp": {
         "supported": true,
         "requires_gbrain_cli": true,
         "required_ops": [
-          "query",
-          "search",
+          "list_pages",
           "get_page",
-          "edit_page",
-          "append_page",
+          "edit_page"
+        ],
+        "optional_ops": [
+          "put_page",
           "add_timeline_entry"
         ],
+        "requires_unconstrained_write": true,
+        "expected_after": null,
         "reason": null
       }
     },
     "message-enrichment": {
       "brain_mode": "required",
+      "brain_ops": [
+        "read"
+      ],
+      "remote_status": "pass",
       "remote_mcp": {
         "supported": true,
         "requires_gbrain_cli": false,
         "required_ops": [
-          "query",
           "search",
+          "query",
           "get_page",
           "open_loops"
         ],
+        "optional_ops": [
+          "loops_mute",
+          "loops_drop"
+        ],
+        "requires_unconstrained_write": false,
+        "expected_after": "gbrain-pr-1a",
         "reason": null
       }
     },
     "missed-message-recovery": {
       "brain_mode": "required",
+      "brain_ops": [
+        "read",
+        "host"
+      ],
+      "remote_status": "degraded",
       "remote_mcp": {
         "supported": true,
         "requires_gbrain_cli": false,
         "required_ops": [
-          "query",
           "search",
-          "get_page"
+          "get_page",
+          "delta"
         ],
+        "optional_ops": [
+          "list_pages"
+        ],
+        "requires_unconstrained_write": false,
+        "expected_after": null,
         "reason": null
       }
     },
@@ -595,7 +1182,26 @@
       "brain_mode": "none"
     },
     "newsletter-crawler": {
-      "brain_mode": "optional"
+      "brain_mode": "optional",
+      "brain_ops": [
+        "read",
+        "write"
+      ],
+      "remote_status": "pass",
+      "remote_mcp": {
+        "supported": true,
+        "requires_gbrain_cli": false,
+        "required_ops": [
+          "search",
+          "put_page"
+        ],
+        "optional_ops": [
+          "get_page"
+        ],
+        "requires_unconstrained_write": true,
+        "expected_after": null,
+        "reason": null
+      }
     },
     "open-drafting-standard": {
       "brain_mode": "none"
@@ -613,38 +1219,100 @@
       "brain_mode": "none"
     },
     "pdf-ingest": {
-      "brain_mode": "optional"
-    },
-    "perplexity-research": {
-      "brain_mode": "required",
+      "brain_mode": "optional",
+      "brain_ops": [
+        "read",
+        "write"
+      ],
+      "remote_status": "pass",
       "remote_mcp": {
         "supported": true,
         "requires_gbrain_cli": false,
         "required_ops": [
-          "query",
           "search",
-          "get_page",
-          "put_page",
-          "delta"
+          "put_page"
         ],
+        "optional_ops": [
+          "get_page",
+          "append_page"
+        ],
+        "requires_unconstrained_write": true,
+        "expected_after": null,
+        "reason": null
+      }
+    },
+    "perplexity-research": {
+      "brain_mode": "required",
+      "brain_ops": [
+        "read",
+        "write",
+        "host"
+      ],
+      "remote_status": "degraded",
+      "remote_mcp": {
+        "supported": true,
+        "requires_gbrain_cli": false,
+        "required_ops": [
+          "search",
+          "put_page"
+        ],
+        "optional_ops": [
+          "get_page",
+          "perplexity_research",
+          "add_link"
+        ],
+        "requires_unconstrained_write": true,
+        "expected_after": null,
         "reason": null
       }
     },
     "phonetic-name-guard": {
-      "brain_mode": "optional"
+      "brain_mode": "optional",
+      "brain_ops": [
+        "read"
+      ],
+      "remote_status": "pass",
+      "remote_mcp": {
+        "supported": true,
+        "requires_gbrain_cli": false,
+        "required_ops": [
+          "search"
+        ],
+        "optional_ops": [
+          "whois",
+          "get_page"
+        ],
+        "requires_unconstrained_write": false,
+        "expected_after": null,
+        "reason": null
+      }
     },
     "pixel-match": {
       "brain_mode": "none"
     },
     "post-ingestion-enrichment": {
       "brain_mode": "required",
+      "brain_ops": [
+        "read",
+        "write",
+        "host"
+      ],
+      "remote_status": "degraded",
       "remote_mcp": {
         "supported": true,
         "requires_gbrain_cli": false,
         "required_ops": [
-          "append_page",
-          "entity"
+          "search",
+          "get_page",
+          "edit_page",
+          "add_link"
         ],
+        "optional_ops": [
+          "put_page",
+          "extract_entities"
+        ],
+        "requires_unconstrained_write": true,
+        "expected_after": null,
         "reason": null
       }
     },
@@ -667,10 +1335,45 @@
       "brain_mode": "none"
     },
     "recall": {
-      "brain_mode": "optional"
+      "brain_mode": "optional",
+      "brain_ops": [
+        "read"
+      ],
+      "remote_status": "pass",
+      "remote_mcp": {
+        "supported": true,
+        "requires_gbrain_cli": false,
+        "required_ops": [
+          "search"
+        ],
+        "optional_ops": [
+          "recall",
+          "get_page"
+        ],
+        "requires_unconstrained_write": false,
+        "expected_after": "gbrain-pr-1a",
+        "reason": null
+      }
     },
     "redline-diff": {
-      "brain_mode": "optional"
+      "brain_mode": "optional",
+      "brain_ops": [
+        "read"
+      ],
+      "remote_status": "pass",
+      "remote_mcp": {
+        "supported": true,
+        "requires_gbrain_cli": false,
+        "required_ops": [
+          "get_page"
+        ],
+        "optional_ops": [
+          "search"
+        ],
+        "requires_unconstrained_write": false,
+        "expected_after": null,
+        "reason": null
+      }
     },
     "refactor": {
       "brain_mode": "none"
@@ -692,11 +1395,27 @@
     },
     "research-compendium": {
       "brain_mode": "required",
+      "brain_ops": [
+        "read",
+        "write"
+      ],
+      "remote_status": "pass",
       "remote_mcp": {
-        "supported": false,
+        "supported": true,
         "requires_gbrain_cli": false,
-        "required_ops": [],
-        "reason": "requires host gbrain lsd and local publish pipeline"
+        "required_ops": [
+          "search",
+          "get_page",
+          "put_page",
+          "append_page",
+          "add_link"
+        ],
+        "optional_ops": [
+          "edit_page"
+        ],
+        "requires_unconstrained_write": true,
+        "expected_after": null,
+        "reason": null
       }
     },
     "resolve-dont-report-gaps": {
@@ -722,15 +1441,26 @@
     },
     "slack-scan": {
       "brain_mode": "required",
+      "brain_ops": [
+        "read",
+        "write",
+        "host"
+      ],
+      "remote_status": "degraded",
       "remote_mcp": {
         "supported": true,
         "requires_gbrain_cli": true,
         "required_ops": [
-          "search",
+          "list_pages",
           "get_page",
-          "put_page",
-          "list_pages"
+          "put_page"
         ],
+        "optional_ops": [
+          "edit_page",
+          "add_timeline_entry"
+        ],
+        "requires_unconstrained_write": true,
+        "expected_after": null,
         "reason": null
       }
     },
@@ -741,14 +1471,41 @@
       "brain_mode": "none"
     },
     "stage-interview-prep": {
-      "brain_mode": "optional"
+      "brain_mode": "optional",
+      "brain_ops": [
+        "read",
+        "write"
+      ],
+      "remote_status": "pass",
+      "remote_mcp": {
+        "supported": true,
+        "requires_gbrain_cli": false,
+        "required_ops": [
+          "search",
+          "get_page",
+          "put_page"
+        ],
+        "optional_ops": [
+          "edit_page"
+        ],
+        "requires_unconstrained_write": true,
+        "expected_after": null,
+        "reason": null
+      }
     },
     "supabase-hybrid-connections": {
       "brain_mode": "required",
+      "brain_ops": [
+        "host"
+      ],
+      "remote_status": "host-only",
       "remote_mcp": {
         "supported": false,
         "requires_gbrain_cli": false,
         "required_ops": [],
+        "optional_ops": [],
+        "requires_unconstrained_write": false,
+        "expected_after": null,
         "reason": "requires host gbrain sync, serve, and connection"
       }
     },
@@ -757,22 +1514,49 @@
     },
     "task-hygiene": {
       "brain_mode": "required",
+      "brain_ops": [
+        "read",
+        "write",
+        "host"
+      ],
+      "remote_status": "degraded",
       "remote_mcp": {
         "supported": true,
         "requires_gbrain_cli": true,
         "required_ops": [
-          "query",
-          "search",
+          "list_pages",
           "get_page",
-          "put_page",
-          "add_timeline_entry",
-          "open_loops"
+          "edit_page"
         ],
+        "optional_ops": [
+          "open_loops",
+          "loops_done",
+          "loops_drop"
+        ],
+        "requires_unconstrained_write": true,
+        "expected_after": null,
         "reason": null
       }
     },
     "techmeme": {
-      "brain_mode": "optional"
+      "brain_mode": "optional",
+      "brain_ops": [
+        "read"
+      ],
+      "remote_status": "pass",
+      "remote_mcp": {
+        "supported": true,
+        "requires_gbrain_cli": false,
+        "required_ops": [
+          "search"
+        ],
+        "optional_ops": [
+          "get_page"
+        ],
+        "requires_unconstrained_write": false,
+        "expected_after": null,
+        "reason": null
+      }
     },
     "technical-drawing-giesecke": {
       "brain_mode": "none"
@@ -791,11 +1575,29 @@
     },
     "two-tier-extraction": {
       "brain_mode": "required",
+      "brain_ops": [
+        "read",
+        "write",
+        "host"
+      ],
+      "remote_status": "degraded",
       "remote_mcp": {
-        "supported": false,
+        "supported": true,
         "requires_gbrain_cli": false,
-        "required_ops": [],
-        "reason": "requires host gbrain models and local extraction"
+        "required_ops": [
+          "search",
+          "put_page",
+          "add_link",
+          "add_timeline_entry"
+        ],
+        "optional_ops": [
+          "entity",
+          "extract_entities",
+          "extract_facts"
+        ],
+        "requires_unconstrained_write": true,
+        "expected_after": null,
+        "reason": null
       }
     },
     "upstream-skill-sync": {
@@ -812,29 +1614,77 @@
     },
     "voice-note-ingest": {
       "brain_mode": "required",
+      "brain_ops": [
+        "read",
+        "write"
+      ],
+      "remote_status": "pass",
       "remote_mcp": {
         "supported": true,
         "requires_gbrain_cli": false,
         "required_ops": [
-          "capture",
-          "write_request"
+          "search",
+          "get_page",
+          "put_page",
+          "add_timeline_entry"
         ],
+        "optional_ops": [
+          "capture",
+          "entity"
+        ],
+        "requires_unconstrained_write": true,
+        "expected_after": null,
         "reason": null
       }
     },
     "web-archive": {
-      "brain_mode": "optional"
+      "brain_mode": "optional",
+      "brain_ops": [
+        "read",
+        "write"
+      ],
+      "remote_status": "pass",
+      "remote_mcp": {
+        "supported": true,
+        "requires_gbrain_cli": false,
+        "required_ops": [
+          "search",
+          "append_page"
+        ],
+        "optional_ops": [
+          "capture",
+          "put_page"
+        ],
+        "requires_unconstrained_write": true,
+        "expected_after": null,
+        "reason": null
+      }
     },
     "web-screenshot": {
       "brain_mode": "none"
     },
     "webhook-transforms": {
       "brain_mode": "required",
+      "brain_ops": [
+        "read",
+        "host"
+      ],
+      "remote_status": "degraded",
       "remote_mcp": {
-        "supported": false,
+        "supported": true,
         "requires_gbrain_cli": false,
-        "required_ops": [],
-        "reason": "requires host gbrain sync and webhook pipeline"
+        "required_ops": [
+          "search",
+          "get_page"
+        ],
+        "optional_ops": [
+          "put_page",
+          "add_timeline_entry",
+          "entity"
+        ],
+        "requires_unconstrained_write": false,
+        "expected_after": null,
+        "reason": null
       }
     }
   }

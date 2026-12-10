@@ -1,0 +1,255 @@
+import { describe, expect, test } from 'bun:test';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  classifyGbrainRefusal,
+  computeRemoteConnectionId,
+  connectionIdFromState,
+  cursorKeyForConnection,
+  deriveGbrainRootFromBin,
+  formatUnavailableStderr,
+  redactSecretText,
+  resolveGbrainBin,
+  sanitizeLauncherValue,
+  SKILL_EXIT_UNAVAILABLE,
+} from '../../lib/gbrain-bin.mjs';
+import { testDir } from '../install/helpers.mjs';
+
+function makeExe(filePath, content = '#!/bin/sh\nexit 0\n') {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, content, { mode: 0o755 });
+  return filePath;
+}
+
+describe('lib/gbrain-bin.mjs', () => {
+  test('resolution precedence: --gbrain-bin > --gbrain-root > GBRAIN_BIN > state.gbrain_bin > GBRAIN_ROOT > PATH > bunBin', () => {
+    const root = testDir('gbrain-bin-order');
+    const flagBin = makeExe(path.join(root, 'flag-root', 'bin', 'gbrain'));
+    const rootFlagDir = path.join(root, 'root-flag');
+    const rootFlagBin = makeExe(path.join(rootFlagDir, 'bin', 'gbrain'));
+    const envBin = makeExe(path.join(root, 'env-root', 'bin', 'gbrain'));
+    const stateRoot = path.join(root, 'state-root');
+    const stateBin = makeExe(path.join(stateRoot, 'bin', 'gbrain'));
+    fs.mkdirSync(path.join(stateRoot, '.gbrain'), { recursive: true });
+    fs.writeFileSync(path.join(stateRoot, '.gbrain', 'harness-connection.json'), JSON.stringify({
+      status: 'installed',
+      mcp_url: 'https://brain.example.test/mcp',
+      client_id: 'client-a',
+    }));
+    const envRootDir = path.join(root, 'env-root-dir');
+    const envRootBin = makeExe(path.join(envRootDir, 'bin', 'gbrain'));
+    const pathDir = path.join(root, 'path-bin');
+    const pathBin = makeExe(path.join(pathDir, 'gbrain'));
+    const bunDir = path.join(root, 'bun-bin');
+    const bunBin = makeExe(path.join(bunDir, 'gbrain'));
+
+    const state = { install_profile: 'remote', gbrain_bin: stateBin, gbrain_root: stateRoot };
+    const env = { HOME: root, PATH: pathDir, GBRAIN_BIN: envBin, GBRAIN_ROOT: envRootDir };
+
+    expect(resolveGbrainBin({ gbrainBin: flagBin, gbrainRoot: rootFlagDir, state, env, bunBin: bunDir })).toMatchObject({ ok: true, bin: flagBin, source: 'flag' });
+    expect(resolveGbrainBin({ gbrainRoot: rootFlagDir, state, env, bunBin: bunDir })).toMatchObject({ ok: true, bin: rootFlagBin, source: 'root-flag' });
+    expect(resolveGbrainBin({ state, env, bunBin: bunDir })).toMatchObject({ ok: true, bin: envBin, source: 'env' });
+    expect(resolveGbrainBin({ state, env: { HOME: root, PATH: pathDir, GBRAIN_ROOT: envRootDir }, bunBin: bunDir })).toMatchObject({
+      ok: true,
+      bin: stateBin,
+      source: 'state',
+      gbrainRoot: stateRoot,
+    });
+    expect(resolveGbrainBin({ state: null, env: { HOME: root, PATH: pathDir, GBRAIN_ROOT: envRootDir }, bunBin: bunDir })).toMatchObject({
+      ok: true,
+      bin: envRootBin,
+      source: 'root-env',
+    });
+    expect(resolveGbrainBin({ state: null, env: { HOME: root, PATH: pathDir }, bunBin: bunDir })).toMatchObject({
+      ok: true,
+      bin: pathBin,
+      source: 'path',
+    });
+    expect(resolveGbrainBin({ state: null, env: { HOME: root, PATH: '' }, bunBin: bunDir })).toMatchObject({
+      ok: true,
+      bin: bunBin,
+      source: 'bun-bin',
+    });
+  });
+
+  test('fails closed on missing explicit override or missing persisted remote state.gbrain_bin even with decoy on PATH', () => {
+    const root = testDir('gbrain-bin-fail-closed');
+    const decoyDir = path.join(root, 'decoy');
+    makeExe(path.join(decoyDir, 'gbrain'));
+    const missing = path.join(root, 'vanished', 'bin', 'gbrain');
+
+    // Explicit --gbrain-bin missing -> fail closed
+    const rFlag = resolveGbrainBin({ gbrainBin: missing, env: { HOME: root, PATH: decoyDir } });
+    expect(rFlag.ok).toBe(false);
+    expect(rFlag.code).toBe('GSKILLS_USAGE');
+    expect(rFlag.exitCode).toBe(SKILL_EXIT_UNAVAILABLE);
+
+    // Explicit GBRAIN_BIN missing -> fail closed (never falls through to PATH decoy)
+    const rEnv = resolveGbrainBin({ env: { HOME: root, PATH: decoyDir, GBRAIN_BIN: missing } });
+    expect(rEnv.ok).toBe(false);
+    expect(rEnv.code).toBe('GSKILLS_USAGE');
+    expect(rEnv.exitCode).toBe(SKILL_EXIT_UNAVAILABLE);
+
+    // Persisted state.gbrain_bin vanished -> fail closed (never silently switches to PATH decoy)
+    const rState = resolveGbrainBin({
+      state: { install_profile: 'remote', gbrain_bin: missing, gbrain_root: path.join(root, 'vanished') },
+      env: { HOME: root, PATH: decoyDir },
+    });
+    expect(rState.ok).toBe(false);
+    expect(rState.code).toBe('GSKILLS_REMOTE_LAUNCHER_BROKEN');
+    expect(rState.missingPath).toBe(missing);
+    expect(rState.fix).toContain('gbrain connect');
+
+    // Explicit --gbrain-bin recovers cleanly when persisted state.gbrain_bin vanished (Round-2 Note #3)
+    const freshBin = makeExe(path.join(root, 'fresh', 'bin', 'gbrain'));
+    const rRecover = resolveGbrainBin({
+      gbrainBin: freshBin,
+      state: { install_profile: 'remote', gbrain_bin: missing, gbrain_root: path.join(root, 'vanished') },
+      env: { HOME: root, PATH: decoyDir },
+    });
+    expect(rRecover).toMatchObject({ ok: true, bin: freshBin, source: 'flag' });
+  });
+
+  test('derives gbrainRoot from <root>/bin/gbrain and namespaces cursors by remote connection identity', () => {
+    const root = testDir('gbrain-bin-cursor');
+    const brainRoot = path.join(root, 'managed-brain');
+    const bin = makeExe(path.join(brainRoot, 'bin', 'gbrain'));
+    fs.mkdirSync(path.join(brainRoot, '.gbrain'), { recursive: true });
+    fs.writeFileSync(path.join(brainRoot, '.gbrain', 'harness-connection.json'), JSON.stringify({
+      status: 'installed',
+      mcp_url: 'https://brain.example.test/mcp',
+      client_id: 'principal-1',
+    }));
+
+    expect(deriveGbrainRootFromBin(bin)).toBe(brainRoot);
+
+    const id1 = computeRemoteConnectionId({ mcpUrl: 'https://brain.example.test/mcp', clientId: 'principal-1' });
+    const idSamePrincipalRotatedSecret = computeRemoteConnectionId({ mcpUrl: 'https://brain.example.test/mcp', clientId: 'principal-1' });
+    const idReplacedPrincipal = computeRemoteConnectionId({ mcpUrl: 'https://brain.example.test/mcp', clientId: 'principal-2' });
+    expect(id1).toBe(idSamePrincipalRotatedSecret);
+    expect(id1).not.toBe(idReplacedPrincipal);
+
+    const st1 = { install_profile: 'remote', gbrain_bin: bin, gbrain_root: brainRoot };
+    expect(connectionIdFromState(st1, { HOME: root })).toBe(id1);
+    const key1 = cursorKeyForConnection('catch-up.json', st1, { HOME: root });
+    expect(key1).toBe('catch-up.' + id1.slice(0, 16) + '.json');
+
+    const st2 = { install_profile: 'remote', remote_connection_id: idReplacedPrincipal };
+    const key2 = cursorKeyForConnection('catch-up.json', st2, { HOME: root });
+    expect(key2).not.toBe(key1);
+    expect(cursorKeyForConnection('catch-up.json', { install_profile: 'gbrain' }, { HOME: root })).toBe('catch-up.json');
+  });
+
+  test('scrubs secrets and normalizes GBrain refusal envelopes to exit 4', () => {
+    const synthUrl = 'https://' + 'user' + ':' + 'supersecret' + '@localhost/mcp?' + 'token' + '=' + 'abc123def';
+    const synthJwt = 'eyJ' + 'hbGciOiJIUzI1NiJ9';
+    const scrubbed = sanitizeLauncherValue(synthUrl + '\nBearer ' + synthJwt);
+    expect(scrubbed).not.toContain('supersecret');
+    expect(scrubbed).not.toContain('abc123def');
+    expect(scrubbed).not.toContain(synthJwt);
+    expect(scrubbed).not.toContain('\n');
+    expect(redactSecretText('client_' + 'secret' + '=' + 'my_top_secret_val')).toContain('[REDACTED]');
+    // JSON-quoted credentials, Basic auth, and single-segment token@ URLs must all redact cleanly
+    const jsonCreds = redactSecretText(JSON.stringify({
+      ['access' + '_token']: 'eyJ_' + 'secret_access_123456',
+      ['refresh' + '_token']: 'rt_' + 'secret_refresh_123456',
+      ['client' + '_secret']: 'cs_' + 'secret_value_123456',
+    }));
+    expect(jsonCreds).not.toContain('eyJ_' + 'secret_access_123456');
+    expect(jsonCreds).not.toContain('rt_' + 'secret_refresh_123456');
+    expect(jsonCreds).not.toContain('cs_' + 'secret_value_123456');
+    const basicAuth = redactSecretText('Authorization: Basic ' + 'dXNlcjpwYXNzMTIzNDU=');
+    expect(basicAuth).not.toContain('dXNlcjpwYXNzMTIzNDU=');
+    const tokenUrl = redactSecretText('https://' + 'tok_secret_value_999' + '@localhost/mcp');
+    expect(tokenUrl).not.toContain('tok_secret_value_999');
+    // Query-string @ must NOT be misread as URL userinfo, and plain English auth-error words after Bearer/Basic/Token must remain intact & classify as auth
+    expect(redactSecretText('https://localhost?handle=@acct')).toBe('https://localhost?handle=@acct');
+    for (const msg of ['Bearer authentication failed', 'Basic authentication failed', 'Token unauthorized', 'Token invalid_token', 'Token token_expired']) {
+      expect(redactSecretText(msg)).toBe(msg);
+      const cls = classifyGbrainRefusal({ status: 1, stdout: '', stderr: msg });
+      expect(cls.unavailable, msg).toBe(true);
+      expect(cls.kind, msg).toBe('auth');
+    }
+    // Successful status 0 stdout mentioning error strings must NOT false-positive as unavailable
+    const okDoc = classifyGbrainRefusal({
+      status: 0,
+      stdout: JSON.stringify({ ok: true, content: 'Docs mention requires_local_engine and gbrain runtime is missing.' }),
+      stderr: '',
+    });
+    expect(okDoc.unavailable).toBe(false);
+
+    const localOnly = classifyGbrainRefusal({
+      status: 1,
+      stdout: JSON.stringify({
+        code: 'requires_local_engine',
+        message: 'gbrain sync requires a local host engine',
+        fix: { actor: 'host_admin', next: 'tell_user_to_run', argv: ['gbrain', 'sync'] },
+      }),
+    });
+    expect(localOnly).toMatchObject({
+      unavailable: true,
+      exitCode: SKILL_EXIT_UNAVAILABLE,
+      kind: 'requires_local_engine',
+      actor: 'host_admin',
+      next: 'tell_user_to_run',
+    });
+    expect(formatUnavailableStderr(localOnly)).toContain('gbrain sync');
+
+    const staleWaiting = classifyGbrainRefusal({
+      status: 0,
+      stdout: JSON.stringify({
+        ok: false,
+        status: 'stale',
+        text: 'open loops index is stale',
+        next_action: { command: 'gbrain sync' },
+      }),
+    });
+    expect(staleWaiting).toMatchObject({
+      unavailable: true,
+      exitCode: SKILL_EXIT_UNAVAILABLE,
+      kind: 'stale',
+      code: 'waiting_stale',
+    });
+
+    const authErr = classifyGbrainRefusal({ status: 1, stderr: 'HTTP 401 Unauthorized Bearer secret_token_value_12345' });
+    expect(authErr).toMatchObject({ unavailable: true, exitCode: SKILL_EXIT_UNAVAILABLE, kind: 'auth' });
+    expect(formatUnavailableStderr(authErr)).not.toContain('secret_token_value_12345');
+
+    const netErr = classifyGbrainRefusal({ status: 1, stderr: 'fetch failed: ECONNREFUSED 127.0.0.1:443' });
+    expect(netErr).toMatchObject({ unavailable: true, exitCode: SKILL_EXIT_UNAVAILABLE, kind: 'unreachable' });
+
+    const brokenRuntime = classifyGbrainRefusal({ status: 1, stderr: 'GBrain runtime is missing at /home/user/.bun/bin/gbrain' });
+    expect(brokenRuntime).toMatchObject({ unavailable: true, exitCode: SKILL_EXIT_UNAVAILABLE, kind: 'launcher_broken' });
+
+    // Fix 1: redactSecretText covers JSON token/id_token/secret, *_token/*_secret, non-HTTP URLs, and @ in passwords
+    const extraJson = redactSecretText(JSON.stringify({
+      ['tok' + 'en']: 'tok_' + 'raw_1234567890',
+      ['id' + '_token']: 'id_' + 'raw_1234567890',
+      ['sec' + 'ret']: 'sec_' + 'raw_1234567890',
+      ['session' + '_token']: 'sess_' + 'raw_1234567890',
+    }));
+    expect(extraJson).not.toContain('tok_' + 'raw_1234567890');
+    expect(extraJson).not.toContain('id_' + 'raw_1234567890');
+    expect(extraJson).not.toContain('sec_' + 'raw_1234567890');
+    expect(extraJson).not.toContain('sess_' + 'raw_1234567890');
+    expect(redactSecretText('postgres://' + 'dbuser' + ':' + 'supersecret' + '@' + 'db.example.test:5432/gbrain')).not.toContain('supersecret');
+    expect(redactSecretText('wss://' + 'wsuser' + ':' + 'wssecret' + '@' + 'brain.example.test/mcp')).not.toContain('wssecret');
+    expect(redactSecretText('https://' + 'user' + ':' + 'p@ssword123' + '@' + 'brain.example.test/mcp')).toBe('https://[REDACTED]@brain.example.test/mcp');
+
+    // Fix 1b: relinkFix preserves $& and $' in root path literally
+    const dollarRoot = resolveGbrainBin({ gbrainRoot: '/tmp/foo-$&-bar', env: {} });
+    expect(dollarRoot.ok).toBe(false);
+    expect(dollarRoot.fix).toContain('/tmp/foo-$&-bar');
+    expect(dollarRoot.fix).not.toContain('<GBRAIN_ROOT>');
+
+    // Fix 5: classifyGbrainRefusal classifies EACCES/ENOEXEC/EPERM/126, generic spawn error, and signals as unavailable (never exit 0)
+    for (const errCode of ['EACCES', 'ENOEXEC', 'EPERM']) {
+      const cls = classifyGbrainRefusal({ status: null, error: Object.assign(new Error(errCode), { code: errCode }) });
+      expect(cls).toMatchObject({ unavailable: true, exitCode: SKILL_EXIT_UNAVAILABLE, kind: 'launcher_broken' });
+    }
+    expect(classifyGbrainRefusal({ status: 126 })).toMatchObject({ unavailable: true, exitCode: SKILL_EXIT_UNAVAILABLE, kind: 'launcher_broken' });
+    expect(classifyGbrainRefusal({ status: null, signal: 'SIGKILL' })).toMatchObject({ unavailable: true, exitCode: SKILL_EXIT_UNAVAILABLE, kind: 'launcher_broken', code: 'signal_sigkill' });
+    // Bare numbers (counts/IDs/paths) do NOT false-positive as auth or unreachable
+    expect(classifyGbrainRefusal({ status: 1, stderr: 'processed 401 items on port 502' }).unavailable).toBe(false);
+  });
+});

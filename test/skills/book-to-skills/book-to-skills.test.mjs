@@ -28,9 +28,9 @@ describe('skills/book-to-skills — packaging, compose closure, research, demo, 
     const sets = JSON.parse(fs.readFileSync(path.join(REPO, 'sets.json'), 'utf8')).sets;
     const modes = JSON.parse(fs.readFileSync(path.join(REPO, 'brain-modes.json'), 'utf8')).skills;
     expect(sets.default.skills).toContain('book-to-skills');
-    expect(modes['book-to-skills']).toEqual({ brain_mode: 'optional' });
-    expect(modes['content-atom-extractor']).toEqual({ brain_mode: 'optional' });
-    expect(modes['atom-keep-delete']).toEqual({ brain_mode: 'optional' });
+    expect(modes['book-to-skills']?.brain_mode).toBe('optional');
+    expect(modes['content-atom-extractor']?.brain_mode).toBe('optional');
+    expect(modes['atom-keep-delete']?.brain_mode).toBe('optional');
 
     const composeRes = validateComposeDirs([SKILL_DIR, path.join(REPO, 'skills', 'skill-author')], {
       rootDir: REPO,
