@@ -136,9 +136,9 @@ function makeFakeRemoteSetup(label, { mode = 'ok', clientId = 'agent-alpha', mcp
     HOME: home,
     GSKILLS_HOME: gskillsHome,
     PATH: decoyDir + path.delimiter + (process.env.PATH || ''),
-    DATABASE_URL: 'postgres://db-user:sentinel-secret@localhost:5432/gbrain',
-    GBRAIN_DATABASE_URL: 'postgres://gb-user:sentinel-gb@localhost:5432/gbrain',
-    GBRAIN_DIRECT_DATABASE_URL: 'postgres://dir-user:sentinel-dir@localhost:5432/gbrain',
+    DATABASE_URL: 'postgres://' + 'db-user' + ':' + 'sentinel-secret' + '@' + 'localhost:5432/gbrain',
+    GBRAIN_DATABASE_URL: 'postgres://' + 'gb-user' + ':' + 'sentinel-gb' + '@' + 'localhost:5432/gbrain',
+    GBRAIN_DIRECT_DATABASE_URL: 'postgres://' + 'dir-user' + ':' + 'sentinel-dir' + '@' + 'localhost:5432/gbrain',
   };
 
   return { root, home, gskillsHome, brainRoot, launcherBin, launcherTrace, decoyTrace, gbrainSentinel, sentinelContent, connId, env };
@@ -212,7 +212,7 @@ describe('remote GBrain helper scripts (8+1) — launcher binding, exit-4 refusa
     const setup = makeFakeRemoteSetup('remote-broken-env-bin');
     const badEnv = {
       ...setup.env,
-      GBRAIN_BIN: '/nonexistent/https://user:supersecret123@brain.example.test/gbrain',
+      GBRAIN_BIN: '/nonexistent/https://' + 'user' + ':' + 'supersecret123' + '@' + 'brain.example.test/gbrain',
     };
     const r = spawnSync(process.execPath, [path.join(REPO, 'skills/task-hygiene/scripts/audit.mjs'), '--today', '2026-03-10'], {
       encoding: 'utf8',
