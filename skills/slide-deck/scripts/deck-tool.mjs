@@ -10,7 +10,7 @@ import { pathToFileURL } from "node:url";
 import { findBrowser, printPdf } from "../../../lib/browser.mjs";
 import { auditSources, contrastRatio, estimateTextWidth, parseColor, scanHtml, wrapText } from "../../../lib/css-audit.mjs";
 import { prepareLibreOfficeSandbox } from "../../../lib/libreoffice-safe.mjs";
-import { OoxmlZipError, readZip, unescapeXml, validateOoxmlPackage } from "../../../lib/ooxml-zip.mjs";
+import { OoxmlZipError, decodeXml, readZip, unescapeXml, validateOoxmlPackage } from "../../../lib/ooxml-zip.mjs";
 import { EXIT_CODES, SkillError, runCli, runSubprocess, schemaError, withTempDir, writeFileAtomic } from "../../../lib/skill-cli.mjs";
 import { CANVAS, KINDS, SKILL, familyOf, layoutDeck, paletteOf, validateSpec } from "./deck-layout.mjs";
 import { writeHtml, writePptx } from "./deck-write.mjs";
@@ -243,7 +243,7 @@ export function readPptx(buf) {
     broken(e.code + ": " + e.message, { code: e.code });
     if (!zip) return { shape: { canvas: CANVAS, slides: [] }, findings };
   }
-  const part = (name) => zip.entries.get(name)?.toString("utf8") ?? null;
+  const part = (name) => { const raw = zip.entries.get(name); return raw ? decodeXml(raw, name) : null; };
   const types = part("[Content_Types].xml") ?? "";
   const defaults = new Set([...types.matchAll(/<Default\b[^>]*>/g)].map((m) => (attrs(m[0]).Extension ?? "").toLowerCase()));
   const overrides = new Set([...types.matchAll(/<Override\b[^>]*>/g)].map((m) => attrs(m[0]).PartName));
@@ -337,7 +337,7 @@ export function readPptx(buf) {
 function checkHtmlText(text, opts) {
   const findings = [];
   const doc = scanHtml(text);
-  const outside = (v) => /^\s*(https?:)?\/\//i.test(v ?? "");
+  const outside = (v) => /^\s*(?:\/\/|[a-z][a-z0-9+.-]*:)/i.test(v ?? "") && !/^\s*data:/i.test(v ?? "");
   const redactHost = (raw) => {
     const s = String(raw ?? "").trim();
     try {
@@ -490,7 +490,8 @@ function assertSafePptxForRender(file) {
       external_rels: externalRels.map((r) => ({ part: r.rels, id: r.id, type: r.type })),
     });
   }
-  const contentTypes = zip.entries.get("[Content_Types].xml")?.toString("utf8") ?? "";
+  const ctRaw = zip.entries.get("[Content_Types].xml");
+  const contentTypes = ctRaw ? decodeXml(ctRaw, "[Content_Types].xml") : "";
   const macroParts = zip.names.filter((n) => PPTX_MACRO_PART_RE.test(n));
   if (macroParts.length > 0 || /macroEnabled|vbaProject/i.test(contentTypes)) {
     throw deckError("UNSAFE_PACKAGE", "Refusing to render macro-enabled .pptx package.", "Remove macros and save as a clean macro-free .pptx before rendering.", {
@@ -505,6 +506,12 @@ async function runRender([file, outDir, ...rest], flags) {
   if (!existsSync(file)) throw deckError("NOT_FOUND", "No such file: " + file, "Pass a deck that exists.");
   const isPptx = /\.pptx$/i.test(file);
   const validatedPptx = isPptx ? assertSafePptxForRender(file) : null;
+  const validatedHtml = !isPptx ? (() => {
+    const rawHtml = readFileSync(resolve(file), "utf8");
+    const extFindings = checkHtmlText(rawHtml, {}).findings.filter((f) => f.rule_id === "deck/external-url");
+    if (extFindings.length) throw new SkillError("GSKILLS_DECK_UNSAFE_PACKAGE", "The HTML deck references external resources (" + extFindings.length + " found).", { skill: SKILL, exitCode: EXIT_CODES.USAGE, fix: "Remove external scripts, stylesheets, images, and network URLs so the HTML deck is self-contained." });
+    return rawHtml;
+  })() : null;
   const office = onPath(["soffice", "libreoffice"]), raster = onPath(["pdftoppm"]), browser = findBrowser();
   const missing = [];
   if (isPptx && !office) missing.push("LibreOffice (soffice) to turn the .pptx into a PDF");
@@ -542,12 +549,11 @@ async function runRender([file, outDir, ...rest], flags) {
       if (!r.ok || !produced) throw new SkillError("GSKILLS_DECK_RENDER_FAILED", "The office converter did not produce a PDF" + (r.timedOut ? " within 180 seconds." : "."), { skill: SKILL, exitCode: EXIT_CODES.RUNTIME, fix: "Open the .pptx by hand to see whether it opens; run `deck-tool.mjs check` on it.", retries_safe: 1 });
       renameSync(join(tmp, produced), pdf);
     } else {
-      const rawHtml = readFileSync(resolve(file), "utf8");
-      const extFindings = checkHtmlText(rawHtml, {}).findings.filter((f) => f.rule_id === "deck/external-url");
-      if (extFindings.length) throw new SkillError("GSKILLS_DECK_UNSAFE_PACKAGE", "The HTML deck references external resources (" + extFindings.length + " found).", { skill: SKILL, exitCode: EXIT_CODES.USAGE, fix: "Remove external scripts, stylesheets, images, and network URLs so the HTML deck is self-contained." });
       const csp = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; font-src data:; style-src \'unsafe-inline\';">';
       const stagedHtml = join(tmp, "deck.html");
-      const withCsp = /<head[^>]*>/i.test(rawHtml) ? rawHtml.replace(/<head[^>]*>/i, (m) => m + "\n" + csp) : csp + "\n" + rawHtml;
+      const cleanHtml = validatedHtml.replace(/^\uFEFF/, "");
+      const dt = /^\s*<!doctype\b[^>]*>/i.exec(cleanHtml);
+      const withCsp = dt ? cleanHtml.slice(0, dt[0].length) + "\n" + csp + cleanHtml.slice(dt[0].length) : csp + "\n" + cleanHtml;
       writeFileSync(stagedHtml, withCsp, "utf8");
       const r = await printPdf(stagedHtml, pdf, { noSandbox: Boolean(flags["no-sandbox"]), timeoutMs: 120000, denyAll: true });
       if (!r.ok) throw new SkillError("GSKILLS_DECK_RENDER_FAILED", "The browser could not print the deck: " + r.error, { skill: SKILL, exitCode: EXIT_CODES.RUNTIME, fix: /sandbox/i.test(r.error ?? "") ? "Chrome's sandbox cannot start here (common in containers); run again with --no-sandbox." : "Open the HTML file in a browser by hand.", retries_safe: 1 });

@@ -781,12 +781,34 @@ describe("slide-deck: gskills checks", () => {
     expect(pptxChk.status).toBe(5);
     expect(pptxChk.json.findings.some((f) => f.rule_id === "deck/font-floor")).toBe(true);
 
-    // HTML render refuses decks with external URLs before launching the browser
+    // HTML render refuses decks with external URLs or file:// iframes BEFORE checking pdftoppm/browser
     const extOut = path.join(dir, "ext-pngs");
-    const extRender = run(["render", htmlPath, extOut, "--no-sandbox", "--json"], { cwd: dir });
+    const extRender = run(["render", htmlPath, extOut, "--no-sandbox", "--json"], { cwd: dir, env: { PATH: "" } });
     expect(extRender.status).toBe(2);
     expect(extRender.err?.code).toBe("GSKILLS_DECK_UNSAFE_PACKAGE");
     expect(fs.existsSync(extOut)).toBe(false);
+
+    for (const [idx, badHtml] of [
+      '<body><header>h</header><iframe src="file:///etc/hosts"></iframe></body>',
+      '<!-- <head> --><html><head></head><body><iframe src="file:///etc/hosts"></iframe></body></html>',
+    ].entries()) {
+      const fPath = path.join(dir, "file-ref-" + idx + ".html");
+      fs.writeFileSync(fPath, badHtml);
+      const r = run(["render", fPath, path.join(dir, "file-out-" + idx), "--no-sandbox", "--json"], { cwd: dir, env: { PATH: "" } });
+      expect(r.status, badHtml).toBe(2);
+      expect(r.err?.code, badHtml).toBe("GSKILLS_DECK_UNSAFE_PACKAGE");
+    }
+
+    // UTF-16LE BOM slide XML preserves full PPTX audit shape
+    const utf16Pptx = path.join(dir, "utf16-slide.pptx");
+    const u16Entries = [...zip.entries].map(([name, data]) => {
+      if (name === "ppt/slides/slide1.xml") {
+        return { name, data: Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(data.toString("utf8"), "utf16le")]) };
+      }
+      return { name, data };
+    });
+    fs.writeFileSync(utf16Pptx, writeZip(u16Entries));
+    expect(readPptx(fs.readFileSync(utf16Pptx)).shape).toEqual(readPptx(fs.readFileSync(builtPath)).shape);
 
     // Live Chromium + pdftoppm smoke: clean HTML deck built from hello-deck.json renders all 8 slides
     const hasPdfToPpm = spawnSync("pdftoppm", ["-v"], { encoding: "utf8" }).error == null;

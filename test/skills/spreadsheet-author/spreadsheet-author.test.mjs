@@ -686,6 +686,12 @@ describe("skills/spreadsheet-author", () => {
             B5: "=COUNTIF(B1:B4,C1)",
             D1: '=IFERROR(SUM(""),9)',
             D3: '="a"&1E+21',
+            E1: '=IF(1=1,"","x")',
+            E2: "=SUM(INDEX(E1:E1,1))",
+            E3: "=SUM(IF(TRUE,E1))",
+            E4: '=IFERROR(""+1,99)',
+            G1: "=NPV(0.1,TRUE,110)",
+            G2: "=PMT(1E-16,12,1200)",
           },
         },
       ],
@@ -695,6 +701,11 @@ describe("skills/spreadsheet-author", () => {
       { id: "ooxml-esc", cell: "Parity!A5", expected: 7 },
       { id: "countif-blank", cell: "Parity!B5", expected: 1 },
       { id: "sum-empty", cell: "Parity!D1", expected: 9 },
+      { id: "sum-index-empty", cell: "Parity!E2", expected: 0 },
+      { id: "sum-if-empty", cell: "Parity!E3", expected: 0 },
+      { id: "arith-empty", cell: "Parity!E4", expected: 99 },
+      { id: "npv-bool", cell: "Parity!G1", expected: 1 / 1.1 + 110 / 1.21 },
+      { id: "pmt-tiny", cell: "Parity!G2", expected: -100 },
     ];
     const loOff = await auditWorkbookBuffer(loBuilt.buffer, { recalc: "off", tieouts: loTieouts });
     expect(loOff.ok, JSON.stringify(loOff.findings)).toBe(true);
@@ -703,6 +714,9 @@ describe("skills/spreadsheet-author", () => {
     const absAudit = await auditWorkbookBuffer(absBad.buffer, { recalc: "off", tieouts: [{ id: "bad-abs", cell: "Arity!A1", expected: 1 }] });
     expect(absAudit.ok).toBe(false);
     expect(absAudit.findings.some((f) => f.rule_id === "xlsx/formula-error")).toBe(true);
+    const errCountWb = buildWorkbookBuffer({ sheets: [{ name: "Errs", cells: { B1: "=1/0", B2: '=COUNTIF(B1:B1,"#DIV/0!")' } }] });
+    const errCountEv = evaluateWorkbook(parseWorkbookBuffer(errCountWb.buffer));
+    expect(errCountEv.evalResults.get("errs!B2")?.value).toBe(1);
     if (spawnSync("which", ["soffice"], { encoding: "utf8" }).status === 0) {
       const loReq = await auditWorkbookBuffer(loBuilt.buffer, { recalc: "required", tieouts: loTieouts });
       expect(loReq.ok, JSON.stringify(loReq.findings)).toBe(true);

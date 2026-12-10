@@ -498,10 +498,12 @@ function errVal(code) {
 
 function toNum(v) {
   if (isErrVal(v)) return v;
-  if (v === null || v === undefined || v === "") return 0;
+  if (v === null || v === undefined) return 0;
   if (typeof v === "boolean") return v ? 1 : 0;
   if (typeof v === "number") return Number.isFinite(v) ? v : errVal("#NUM!");
-  const n = Number(String(v).trim());
+  const s = String(v).trim();
+  if (s === "") return errVal("#VALUE!");
+  const n = Number(s);
   return Number.isFinite(n) ? n : errVal("#VALUE!");
 }
 
@@ -595,7 +597,18 @@ function excelNumCmp(a, b) {
 }
 
 function matchCriteria(val, criteria) {
-  if (isErrVal(val) || isErrVal(criteria)) return false;
+  if (isErrVal(val)) {
+    if (isErrVal(criteria)) return val.code === criteria.code;
+    if (typeof criteria === "string") {
+      const m = /^(=|<>)(.*)$/.exec(criteria);
+      const op = m ? m[1] : "=";
+      const token = (m ? m[2] : criteria).trim().toUpperCase();
+      if (EXCEL_ERRORS.has(token)) return op === "=" ? val.code === token : val.code !== token;
+      if (op === "<>") return true;
+    }
+    return false;
+  }
+  if (isErrVal(criteria)) return false;
   if (criteria === null || criteria === undefined) {
     return typeof val === "number" && excelNumCmp(val, 0) === 0;
   }
@@ -977,6 +990,23 @@ export function evaluateWorkbook(workbook) {
     return rank(la) - rank(rb);
   }
 
+  function isRefLikeArg(node, currentSheet) {
+    if (!node) return false;
+    if (node.type === "cell" || node.type === "range") return true;
+    if (node.type === "call") {
+      const fn = node.fn.startsWith("_XLFN.") ? node.fn.slice(6) : node.fn;
+      if (fn === "INDEX") return true;
+      if (fn === "IF" && node.args.length >= 2) {
+        const cond = evalNode(node.args[0], currentSheet);
+        if (cond && !cond.__unverified && !isErrVal(cond)) {
+          const b = toBool(cond);
+          if (!isErrVal(b)) return b ? isRefLikeArg(node.args[1], currentSheet) : (node.args[2] ? isRefLikeArg(node.args[2], currentSheet) : false);
+        }
+      }
+    }
+    return false;
+  }
+
   function collectScalarOrRangeArgs(args, currentSheet) {
     const values = [];
     for (const a of args) {
@@ -985,14 +1015,10 @@ export function evaluateWorkbook(workbook) {
         if (rv && rv.__unverified) return rv;
         if (isErrVal(rv)) return rv;
         for (const v of rv.flat) values.push({ value: v, fromRef: true });
-      } else if (a.type === "cell") {
-        const v = evalNode(a, currentSheet);
-        if (v && v.__unverified) return v;
-        values.push({ value: v, fromRef: true });
       } else {
         const v = evalNode(a, currentSheet);
         if (v && v.__unverified) return v;
-        values.push({ value: v, fromRef: false });
+        values.push({ value: v, fromRef: isRefLikeArg(a, currentSheet) });
       }
     }
     return values;
@@ -1260,9 +1286,17 @@ export function evaluateWorkbook(workbook) {
       let t = 0;
       for (const item of items) {
         if (isErrVal(item.value)) return item.value;
-        if (typeof item.value !== "number") continue;
+        let num;
+        if (typeof item.value === "number") {
+          num = item.value;
+        } else if (!item.fromRef && item.value !== null && item.value !== undefined) {
+          num = toNum(item.value);
+          if (isErrVal(num)) return num;
+        } else {
+          continue;
+        }
         t++;
-        total += item.value / Math.pow(1 + rate, t);
+        total += num / Math.pow(1 + rate, t);
       }
       return Number.isFinite(total) ? total : errVal("#NUM!");
     }
@@ -1275,8 +1309,10 @@ export function evaluateWorkbook(workbook) {
       for (const x of [rate, nper, pv, fv, type]) if (isErrVal(x)) return x;
       if (nper === 0) return errVal("#NUM!");
       if (rate === 0) return -(pv + fv) / nper;
-      const pvif = Math.pow(1 + rate, nper);
-      let pmt = (rate / (pvif - 1)) * -(pv * pvif + fv);
+      if (1 + rate <= 0) return errVal("#NUM!");
+      const g = Math.expm1(nper * Math.log1p(rate));
+      if (!Number.isFinite(g)) return errVal("#NUM!");
+      let pmt = g === 0 ? -(pv + fv) / nper : (rate / g) * -(pv * (1 + g) + fv);
       if (type === 1) pmt /= (1 + rate);
       return Number.isFinite(pmt) ? pmt : errVal("#NUM!");
     }

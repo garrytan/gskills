@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { createHash } from "node:crypto";
 import { accessSync, constants, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, closeSync, fstatSync, writeFileSync } from "node:fs";
-import { basename, delimiter, extname, join, resolve } from "node:path";
+import { basename, delimiter, dirname, extname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { RULES as PRIVACY_RULES } from "../../../lib/privacy-check.mjs";
 import {
@@ -554,8 +554,13 @@ export async function scanRepo(repoDir, {
     return n;
   };
 
+  const realRoot = (() => { try { return realpathSync(root); } catch { return resolve(root); } })();
   for (const rel of enumRes.files) {
     const abs = join(root, rel);
+    try {
+      const realParent = realpathSync(dirname(abs));
+      if (realParent !== realRoot && !realParent.startsWith(realRoot + sep)) continue;
+    } catch {}
     const read = readBoundedFile(abs, maxBytes);
     if (read.skipped) {
       if (read.skipped !== "not-file" && read.skipped !== "ELOOP" && !(read.skipped === "ENOENT" && enumRes.deletedFiles?.has(rel))) {
