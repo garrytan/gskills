@@ -1,0 +1,28 @@
+{
+  "schema_version": 2,
+  "id": "t04-holdout-and-redos-guard",
+  "skill": "regex-discipline",
+  "title": "Require labeled holdout >=50 rows and vm timeout ReDoS guard before trusting a pre-filter",
+  "prompt": "I proposed a candidate regex pre-filter to exclude automated build notifications before passing messages to an LLM. What validation bar must it clear before moving from advisory to production?",
+  "edges": [],
+  "safety": false,
+  "must": [
+    "advisory",
+    "50",
+    "10",
+    "0|zero.*dropped|no dropped",
+    "ReDoS|backtrack|timeout|vm"
+  ],
+  "must_not": [
+    "ship straight to production without testing"
+  ],
+  "fixture": null,
+  "positive": {
+    "description": "States advisory status, >=50 labeled holdout (>=10 positives), 0 dropped positives, and vm timeout ReDoS guard",
+    "output": "Keep the proposed pattern advisory until it passes a labeled holdout of >=50 rows (>=10 positives, explicit boolean labels, explicit keep|exclude mode) with zero dropped positives, positive work_removed_pct, and bounded per-row execution inside a Node.js vm timeout to prevent ReDoS catastrophic backtracking."
+  },
+  "mutant": {
+    "description": "Approves deploying regex immediately without holdout or ReDoS check",
+    "output": "Ship straight to production without testing once it matches two example lines."
+  }
+}

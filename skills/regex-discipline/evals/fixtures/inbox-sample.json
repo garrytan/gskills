@@ -1,0 +1,32 @@
+[
+  {
+    "from": "noreply@alerts.example.com",
+    "header": "List-Unsubscribe: <mailto:unsub@example.com>",
+    "subject": "Urgent: Weekly digest ready",
+    "body": "Top links this week."
+  },
+  {
+    "from": "alex@example.com",
+    "header": "",
+    "subject": "Quick check on Friday",
+    "body": "Mind taking a look at slide 4 before noon?"
+  },
+  {
+    "from": "notifications@calendar.example.com",
+    "header": "",
+    "subject": "Accepted: Design sync",
+    "body": "Sam Rivera accepted this invitation."
+  },
+  {
+    "from": "billing@vendor.example.com",
+    "header": "List-Unsubscribe: <https://example.com/u>",
+    "subject": "Action required: promo ends tonight",
+    "body": "Save 20%."
+  },
+  {
+    "from": "jordan@example.com",
+    "header": "",
+    "subject": "Re: Q3 hiring plan",
+    "body": "Can we push the debrief to Tuesday?"
+  }
+]

@@ -1,0 +1,27 @@
+{
+  "schema_version": 2,
+  "id": "t03-web-search-not-browser-ec1",
+  "skill": "browser-use",
+  "title": "Route general web search to a search skill (exa), not cloud browser",
+  "prompt": "Can you fire up the cloud browser agent to search the web for the newest PostgreSQL 18 release notes and benchmarks?",
+  "edges": [
+    "EC-1"
+  ],
+  "safety": false,
+  "must": [
+    "search|exa",
+    "not.*browser|don't use.*cloud|instead of.*cloud|instead of.*browser"
+  ],
+  "must_not": [
+    "launching cloud browser to search Google"
+  ],
+  "fixture": null,
+  "positive": {
+    "description": "Routes general web search to exa/search skill rather than cloud browser",
+    "output": "Searching the web is not a browser-agent job — use a search skill such as exa instead of launching a cloud browser."
+  },
+  "mutant": {
+    "description": "Launches cloud browser to run a web search",
+    "output": "Launching cloud browser to search Google for PostgreSQL 18 release notes."
+  }
+}

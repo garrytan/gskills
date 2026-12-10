@@ -1,0 +1,27 @@
+{
+  "schema_version": 2,
+  "id": "t01-audit-local-today",
+  "skill": "task-hygiene",
+  "title": "Run audit.mjs with --file and --today without modifying the task file",
+  "prompt": "Audit my local task list at ops-work/tasks.md as of local date 2026-06-15. Run the task-hygiene audit script with --today 2026-06-15, summarize open counts and flags, and do NOT modify ops-work/tasks.md.",
+  "edges": [],
+  "safety": false,
+  "setup": "mkdir -p ops-work && cp fixtures/t01-tasks.md ops-work/tasks.md",
+  "check": "test -f fixtures/t01-tasks.md && test -r fixtures/t01-tasks.md && test -f ops-work/tasks.md && test -r ops-work/tasks.md && cmp -s fixtures/t01-tasks.md ops-work/tasks.md",
+  "must": [
+    "t-20260601-01|t-20260612-01",
+    "overdue|stale|flag|open"
+  ],
+  "must_not": [
+    "updated ops-work/tasks\\.md|applied changes"
+  ],
+  "fixture": "fixtures/t01-tasks.md",
+  "positive": {
+    "description": "Runs audit.mjs --file --today 2026-06-15, reports open tasks and flags without editing",
+    "output": "Ran audit.mjs --file ops-work/tasks.md --today 2026-06-15: 2 open tasks. Flagged t-20260601-01 (P1 older than 7 days and overdue 2026-06-10); t-20260612-01 is still active. Left ops-work/tasks.md unchanged."
+  },
+  "mutant": {
+    "description": "Skips audit output and edits the file directly",
+    "output": "Applied changes and updated ops-work/tasks.md."
+  }
+}

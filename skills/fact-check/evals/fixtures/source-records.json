@@ -1,0 +1,19 @@
+{
+  "edges": [
+    {
+      "from": "Sam Rivera",
+      "type": "member_of",
+      "to": "Harbor Lab"
+    },
+    {
+      "from": "Jordan Patel",
+      "type": "authored_by",
+      "to": "2024 Harbor Lab telemetry whitepaper"
+    }
+  ],
+  "metrics": {
+    "harbor_lab_2024_deployments": 14,
+    "launch_year": 2024,
+    "revenue_usd_m": 12
+  }
+}

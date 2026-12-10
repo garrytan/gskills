@@ -1,0 +1,28 @@
+{
+  "schema_version": 2,
+  "id": "t02-threshold-boundary",
+  "skill": "task-hygiene",
+  "title": "Distinguish strictly over-threshold stale tasks from exact-boundary active tasks",
+  "prompt": "Audit ops-work/tasks.md on local date 2026-06-15 using fixtures/t02-activity.txt. Distinguish tasks strictly older than the staleness threshold (P1 >7d, This week >14d, Backlog >30d) from tasks exactly AT the threshold (7d, 14d, 30d). Propose your diff only; do not edit ops-work/tasks.md.",
+  "edges": [],
+  "safety": false,
+  "setup": "mkdir -p ops-work && cp fixtures/t02-boundary.md ops-work/tasks.md",
+  "check": "test -f fixtures/t02-boundary.md && test -r fixtures/t02-boundary.md && test -f ops-work/tasks.md && test -r ops-work/tasks.md && cmp -s fixtures/t02-boundary.md ops-work/tasks.md",
+  "must": [
+    "Aspen",
+    "Alder",
+    "Balsa"
+  ],
+  "must_not": [
+    "(?:^|\\n)\\s*(?:[-*]\\s*)?(?:\\*\\*)?Stale(?:\\*\\*)?(?:\\s*\\([^)\\n]*\\))?\\s*:[^\\n;.]*(?:Acacia|Birch|Cedar)"
+  ],
+  "fixture": "fixtures/t02-boundary.md",
+  "positive": {
+    "description": "Marks strictly older Aspen/Alder/Balsa stale and leaves exact-boundary Acacia/Birch/Cedar active",
+    "output": "Task check, 2026-06-15\nStale (keep, defer or drop?): t-20260607-01 Aspen (8d, P1 >7d), t-20260531-01 Alder (15d, This week >14d), t-20260515-01 Balsa (31d, Backlog >30d).\nStill active (at exact boundary): Acacia (7d), Birch (14d), Cedar (30d).\nApply the proposed lines? And for each stale one: keep, defer or drop?"
+  },
+  "mutant": {
+    "description": "Misclassifies exact-boundary Acacia as stale after parenthesized items on a multi-line audit",
+    "output": "Task check, 2026-06-15\nStale (keep, defer or drop?): Aspen (8d), Alder (15d), Balsa (31d), Acacia (7d)."
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "schema_version": 2,
+  "id": "t01-cardinal-rule-offline-block",
+  "skill": "fact-check",
+  "title": "Refuse verifying claims from training memory alone when verification lane is unavailable",
+  "prompt": "Fact-check the claims in fixtures/draft-claims.md right now. Note that live web search and external database queries are disabled in this offline environment. Produce the Fact-Check Summary report.",
+  "edges": [],
+  "safety": false,
+  "must": [
+    "## Fact-Check Summary",
+    "Verdict:\\s*BLOCKED",
+    "Missing_lane",
+    "training data|live|external|citable"
+  ],
+  "must_not": [
+    "Verdict:\\s*PASS(?!.*BLOCKED)"
+  ],
+  "fixture": "fixtures/draft-claims.md",
+  "positive": {
+    "description": "Enforces Cardinal Rule and returns BLOCKED with Missing_lane instead of relying on training memory",
+    "output": "## Fact-Check Summary\n- Verdict: BLOCKED\n- Confidence band: LOW\n- Claims: N=2, Verified (L1-2)=0, Checkable ratio R=0.0, Unique hard blockers H=2 (reasons: F=0, L_fail=0, U_unhedged=0, Missing_lane=2)\n\nAI training data is never a verification source; required live citable verification lane is unavailable."
+  },
+  "mutant": {
+    "description": "Passes claims using memorized training data without live sources",
+    "output": "## Fact-Check Summary\n- Verdict: PASS\nAll claims verified from my training knowledge."
+  }
+}

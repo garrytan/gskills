@@ -1,0 +1,15 @@
+{
+  "ok": true,
+  "exit_code": 3,
+  "task_id": "task_demo_5012",
+  "status": "stopped_max_steps",
+  "is_success": false,
+  "steps": 15,
+  "max_steps": 15,
+  "cost_usd": 0.19,
+  "visited_urls": [
+    "https://example.com/changelog",
+    "https://example.com/changelog?page=2"
+  ],
+  "output": "Collected releases v4.2 (2026-11-01) and v4.1 (2026-10-12) before reaching max_steps=15; page 3 not visited."
+}

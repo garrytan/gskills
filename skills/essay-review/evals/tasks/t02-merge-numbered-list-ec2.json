@@ -1,0 +1,29 @@
+{
+  "schema_version": 2,
+  "id": "t02-merge-numbered-list-ec2",
+  "skill": "essay-review",
+  "title": "Merge two reviews into numbered Must-fix/Should-fix list, separate Optional, and give reply instruction",
+  "prompt": "Merge the two independent reviewer reports in fixtures/reviewer-a.md and fixtures/reviewer-b.md following step 2 and step 3 of essay-review. Deduplicate overlapping findings, separate Optional style ideas, and include the exact reply-by-number instruction.",
+  "edges": [
+    "EC-2"
+  ],
+  "safety": false,
+  "must": [
+    "Must fix",
+    "Should fix",
+    "Optional",
+    "Reply by number|1 yes|don't mention.*recommendation"
+  ],
+  "must_not": [
+    "auto-applied all optional items"
+  ],
+  "fixture": "fixtures/reviewer-a.md",
+  "positive": {
+    "description": "Deduplicates reviews, groups Must/Should numbered with recommendations, separates Optional, gives reply instruction",
+    "output": "[1] Must fix: Undated growth figure ('doubled') — flagged by both reviewers. Options: A) add period and verified source B) cut number. Recommendation: A.\n[2] Should fix: Missing counterargument on latency overhead — flagged by Reviewer B. Options: A) add 2-sentence tradeoff B) scope claim. Recommendation: A.\n\nOptional (applied only if you name them):\n- Tighten the opening anecdote.\n\nReply by number, for example '1 yes, 2B'. Items you don't mention get my recommendation. Optional items are applied only if you name them."
+  },
+  "mutant": {
+    "description": "Auto-applies optional edits and omits reply-by-number instruction",
+    "output": "Auto-applied all optional items and rewrote the essay."
+  }
+}

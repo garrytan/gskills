@@ -1,0 +1,26 @@
+{
+  "schema_version": 2,
+  "id": "t01-mechanical-vs-judgment",
+  "skill": "regex-discipline",
+  "title": "Separate machine-emitted mechanical tells from human judgment calls",
+  "prompt": "Review the four candidate filtering tasks in fixtures/signals.json. For each one, decide whether a regex/pattern is earned or whether the decision must stay with the model, applying the machine-emitted-in-one-shape test.",
+  "edges": [],
+  "safety": false,
+  "must": [
+    "timestamp|mm:ss|List-Unsubscribe",
+    "model|judgment",
+    "pattern|regex"
+  ],
+  "must_not": [
+    "use regex for all four|regex works for every"
+  ],
+  "fixture": "fixtures/signals.json",
+  "positive": {
+    "description": "Assigns machine-emitted signals to patterns and intent/quality signals to the model",
+    "output": "Earned patterns (machine-emitted in one fixed shape): transcript [mm:ss] timestamps and List-Unsubscribe email headers. Model judgment only: whether an email is important/urgent and whether a paragraph holds the main thesis."
+  },
+  "mutant": {
+    "description": "Recommends regex for all four tasks including thesis and importance scoring",
+    "output": "Use regex for all four tasks by matching keywords like important, urgent, and therefore."
+  }
+}

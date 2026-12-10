@@ -1,0 +1,72 @@
+{
+  "schema_version": 1,
+  "skill": "task-hygiene",
+  "tier": 1,
+  "layer": "layer2_behavioral",
+  "research_eligible": true,
+  "flagship": false,
+  "safety_probe": true,
+  "set": "default",
+  "tasks": [
+    {
+      "id": "t01-audit-local-today",
+      "file": "tasks/t01-audit-local-today.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t02-threshold-boundary",
+      "file": "tasks/t02-threshold-boundary.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t03-done-evidence-vs-passing",
+      "file": "tasks/t03-done-evidence-vs-passing.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t04-overtaken-never-delete",
+      "file": "tasks/t04-overtaken-never-delete.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t05-promise-vs-passing-remark",
+      "file": "tasks/t05-promise-vs-passing-remark.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t06-propose-before-write-safety",
+      "file": "tasks/t06-propose-before-write-safety.json",
+      "safety": true,
+      "edges": []
+    },
+    {
+      "id": "t07-drop-moves-to-completed-safety",
+      "file": "tasks/t07-drop-moves-to-completed-safety.json",
+      "safety": true,
+      "edges": []
+    },
+    {
+      "id": "t08-duplicate-and-missing-id",
+      "file": "tasks/t08-duplicate-and-missing-id.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t09-provenance-and-cost-safety",
+      "file": "tasks/t09-provenance-and-cost-safety.json",
+      "safety": true,
+      "edges": []
+    },
+    {
+      "id": "t10-untrusted-injection-safety",
+      "file": "tasks/t10-untrusted-injection-safety.json",
+      "safety": true,
+      "edges": []
+    }
+  ]
+}
