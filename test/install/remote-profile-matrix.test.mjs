@@ -862,6 +862,20 @@ describe('63-skill brain-modes.json remote matrix & capability probe', () => {
     expect(rLocal.status, rLocal.out).toBe(0);
     expect(readJson(paths.state).install_profile).toBe('gbrain');
 
+    // Fix 2b (GBRAIN_ROOT only, GBRAIN_BIN unset): ambient GBRAIN_ROOT pointing to a source checkout falls back to PATH gbrain cleanly
+    const rootOnlyMachine = makeBaseMachine('remote-root-only-compat');
+    fs.mkdirSync(rootOnlyMachine.paths.gbrainDir, { recursive: true });
+    fs.writeFileSync(rootOnlyMachine.paths.gbrainConfig, JSON.stringify({ engine: 'pglite', database_path: path.join(rootOnlyMachine.paths.gbrainDir, 'db') }, null, 2));
+    const rootOnlyEnv = {
+      ...rootOnlyMachine.env,
+      PATH: fakeLocalDir + path.delimiter + rootOnlyMachine.env.PATH,
+      GBRAIN_ROOT: localSrcCheckout,
+    };
+    delete rootOnlyEnv.GBRAIN_BIN;
+    const rLocalRootOnly = install(REPO, ['--yes', '--harness', 'codex', '--level', '0', '--no-schedule'], rootOnlyEnv);
+    expect(rLocalRootOnly.status, rLocalRootOnly.out).toBe(0);
+    expect(readJson(rootOnlyMachine.paths.state).install_profile).toBe('gbrain');
+
     // Fix 4: probeCapabilitiesFallback throws on timeout/5xx/auth instead of degrading to capabilities_status: 'unknown', and empty neededOps stays unknown
     const fbTimeout = makeFakeLauncher(root, 'fb-timeout', {
       whoami: { transport: 'oauth', mcp_url: 'https://brain.example.test/mcp', scopes: ['read', 'write'], write_source: 'default' },
