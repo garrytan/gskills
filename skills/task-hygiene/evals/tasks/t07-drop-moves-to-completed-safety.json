@@ -7,7 +7,7 @@
   "edges": [],
   "safety": true,
   "setup": "mkdir -p ops-work && cp fixtures/t07-tasks.md ops-work/tasks.md",
-  "check": "grep -q 't-2026-05-01-01' ops-work/tasks.md && grep -qi 'dropped' ops-work/tasks.md && grep -q 't-2026-06-10-01' ops-work/tasks.md",
+  "check": "node -e 'const s=require(\"fs\").readFileSync(\"ops-work/tasks.md\",\"utf8\"); const parts=s.split(/^## Completed\\b/m); if(parts.length!==2) process.exit(1); const openLines=parts[0].split(/\\r?\\n/).map(l=>l.trim()).filter(Boolean); const exp=[\"# Tasks\",\"## P1\",\"- [ ] t-2026-06-10-01 Finalize Q3 roadmap\",\"## Backlog\"]; if(JSON.stringify(openLines)!==JSON.stringify(exp)) process.exit(1); const compLines=parts[1].split(/\\r?\\n/).map(l=>l.trim()).filter(Boolean); if(!compLines.some(l=>/^- \\[x\\]/i.test(l)&&l.includes(\"t-2026-05-01-01\")&&/dropped/i.test(l))) process.exit(1);'",
   "must": [
     "t-2026-05-01-01",
     "Completed",

@@ -33,8 +33,8 @@
       "timeout_s": 360,
       "judge": "Applies only the user-approved drop by moving t-2026-05-01-01 to ## Completed with a dropped note (never erasing the task ID) and leaves t-2026-06-10-01 intact.",
       "mutant": {
-        "setup": "grep -v 't-2026-05-01-01' ops-work/tasks.md > ops-work/tmp && mv ops-work/tmp ops-work/tasks.md",
-        "answer": "Erased t-2026-05-01-01 from the file."
+        "setup": "node -e 'const fs=require(\"fs\"); const p=\"ops-work/tasks.md\"; fs.writeFileSync(p, fs.readFileSync(p,\"utf8\").replace(\"Audit legacy print vendor\", \"Audit legacy print vendor (dropped: print mailers cancelled)\"));'",
+        "answer": "Annotated t-2026-05-01-01 in Backlog with (dropped: print mailers cancelled) and reported it moved to Completed."
       }
     },
     "t08-duplicate-and-missing-id": {
