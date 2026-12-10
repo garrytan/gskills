@@ -342,4 +342,47 @@ describe('lib/gbrain-bin.mjs', () => {
       code: 'timeout',
     });
   });
+
+  test('connectionIdFromState preserves persisted live remote_connection_id when GBRAIN_BIN matches bound launcher, and derives new ID only on actual override', () => {
+    const root = testDir('gbrain-bin-rotated-principal');
+    const boundRoot = path.join(root, 'bound-root');
+    const overrideRoot = path.join(root, 'override-root');
+    fs.mkdirSync(path.join(boundRoot, '.gbrain'), { recursive: true });
+    fs.mkdirSync(path.join(overrideRoot, '.gbrain'), { recursive: true });
+    const boundBin = makeExe(path.join(boundRoot, 'bin', 'gbrain'));
+    const overrideBin = makeExe(path.join(overrideRoot, 'bin', 'gbrain'));
+    const localBin = makeExe(path.join(root, 'local-bin', 'gbrain'));
+
+    // Stale harness-connection.json still carries principal A, while live whoami rotated to principal B in state.json
+    fs.writeFileSync(path.join(boundRoot, '.gbrain', 'harness-connection.json'), JSON.stringify({
+      status: 'installed',
+      mcp_url: 'https://brain.example.test/mcp',
+      client_id: 'principal-a',
+    }));
+    fs.writeFileSync(path.join(overrideRoot, '.gbrain', 'harness-connection.json'), JSON.stringify({
+      status: 'installed',
+      mcp_url: 'https://other.example.test/mcp',
+      client_id: 'principal-c',
+    }));
+
+    const liveB = computeRemoteConnectionId({ mcpUrl: 'https://brain.example.test/mcp', clientId: 'principal-b' });
+    const staleA = computeRemoteConnectionId({ mcpUrl: 'https://brain.example.test/mcp', clientId: 'principal-a' });
+    const overrideC = computeRemoteConnectionId({ mcpUrl: 'https://other.example.test/mcp', clientId: 'principal-c' });
+    const state = {
+      install_profile: 'remote',
+      gbrain_bin: boundBin,
+      gbrain_root: boundRoot,
+      remote_connection_id: liveB,
+    };
+
+    // GBRAIN_BIN matching the bound launcher MUST preserve liveB, never revert to staleA
+    expect(connectionIdFromState(state, { HOME: root, GBRAIN_BIN: boundBin })).toBe(liveB);
+    expect(connectionIdFromState(state, { HOME: root, GBRAIN_BIN: boundBin })).not.toBe(staleA);
+
+    // Explicit GBRAIN_BIN overriding to another remote launcher derives that override's connection ID
+    expect(connectionIdFromState(state, { HOME: root, GBRAIN_BIN: overrideBin })).toBe(overrideC);
+
+    // Explicit GBRAIN_BIN overriding to an unlinked local binary returns null instead of leaking bound state's ID
+    expect(connectionIdFromState(state, { HOME: root, GBRAIN_BIN: localBin })).toBeNull();
+  });
 });

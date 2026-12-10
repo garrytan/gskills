@@ -14,8 +14,9 @@
           "why": "added script flags bullet under Hardening notes"
         },
         {
-          "lines": "151",
-          "why": "remote script runner bullet under Remote GBrain (connect mode)"
+          "line": 151,
+          "text": "`scripts/audit.mjs` resolves the bound `gbrain` launcher via `lib/gbrain-bin.mjs` and exits `4` with caller-safe stderr on auth, network, or `requires_local_engine` refusals; ",
+          "why": "the script-runner clause in Remote-ready steps (keeping the remote MCP clause for text-only)"
         }
       ],
       "kept_references": [
@@ -188,8 +189,9 @@
           "why": "added script flags bullet under Hardening notes"
         },
         {
-          "lines": "178",
-          "why": "remote script runner bullet under Remote GBrain (connect mode)"
+          "line": 178,
+          "text": " (`scripts/crawl.mjs`)",
+          "why": "the parenthetical script reference in Remote-ready steps (keeping the remote MCP filing guidance for text-only)"
         }
       ],
       "kept_references": [
