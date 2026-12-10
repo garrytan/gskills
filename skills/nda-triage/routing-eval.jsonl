@@ -1,0 +1,20 @@
+{"intent":"Triage this mutual NDA from Northwind against our standard playbook (mutual-nda-northwind.pdf) and flag the term length and any odd carve-outs.","expected_skill":"nda-triage","split":"dev"}
+{"intent":"vendor sent over their standard confidentiality agreement before our demo, flag anything sketchy in the residuals or non-solicit","expected_skill":"nda-triage","split":"dev"}
+{"intent":"Can you screen beacon-labs-nda.docx? It's one-way in their favor and I want to know if the governing law and the definition of Confidential Information are off-market.","expected_skill":"nda-triage","split":"dev"}
+{"intent":"Quick NDA check before I sign acme-mnda.txt: is a 7-year confidentiality term plus a non-compete rider normal for a mutual NDA?","expected_skill":"nda-triage","split":"dev"}
+{"intent":"Go through the confidentiality agreement in ./inbox/nda-v1.txt and quote the exact clauses that deviate from a standard commercial NDA.","expected_skill":"nda-triage","split":"dev"}
+{"intent":"Our sales team got a one-way NDA from a prospect, Contoso Retail. Before legal sees it, give me a red/yellow/green pass on residuals, carve-outs and term.","expected_skill":"nda-triage","split":"heldout"}
+{"intent":"Is there anything unusual in this non-disclosure agreement? Pasting it below. I'm mostly worried about the residual knowledge language.","expected_skill":"nda-triage","split":"heldout"}
+{"intent":"Flag missing definitions and the non-solicitation clause in partner-nda.pdf, with quotes from the doc so I can check them myself.","expected_skill":"nda-triage","split":"heldout"}
+{"intent":"Need a fast first pass on an NDA a startup sent us ahead of a partnership call. Governing law is some offshore jurisdiction, is that a problem?","expected_skill":"nda-triage","split":"heldout"}
+{"intent":"Review the Fabrikam mutual confidentiality agreement against our NDA playbook and list deviations with verbatim source quotes.","expected_skill":"nda-triage","split":"heldout"}
+{"intent":"Compare nda-v1.docx and nda-v2.docx and show me word-level redlines of what the counterparty changed.","expected_skill":"redline-diff","split":"dev"}
+{"intent":"Review the Northwind master services agreement clause by clause: liability cap, indemnity, auto-renewal.","expected_skill":"contract-review","split":"dev"}
+{"intent":"We have 40 NDAs and MSAs in the data room folder; build one matrix of governing law, term and assignment restrictions across all of them.","expected_skill":"diligence-table","split":"dev"}
+{"intent":"What's the difference between a mutual and a one-way NDA, in general terms?","expected_skill":null,"split":"dev"}
+{"intent":"Write a Python function that redacts email addresses from a text file.","expected_skill":null,"split":"dev"}
+{"intent":"Turn my NDA negotiation notes into an editable Word document I can send to the client.","expected_skill":"make-doc","split":"heldout"}
+{"intent":"Render our standard NDA template from Markdown into a clean printable PDF.","expected_skill":"render-pdf","split":"heldout"}
+{"intent":"How long do NDAs usually last? Just curious, there's no document.","expected_skill":null,"split":"heldout"}
+{"intent":"Set up a GitHub Actions workflow that runs eslint on every pull request.","expected_skill":null,"split":"heldout"}
+{"intent":"Explain what a residuals clause means in plain English.","expected_skill":null,"split":"heldout"}
