@@ -129,7 +129,8 @@
         "make-html",
         "page-layout",
         "qr-code",
-        "render-pdf"
+        "render-pdf",
+        "readme-craft"
       ]
     },
     "writing": {

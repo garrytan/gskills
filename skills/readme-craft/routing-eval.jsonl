@@ -1,0 +1,9 @@
+// Routing eval fixtures for skills/readme-craft. Positive intents target README workflows; null rows should load no skill.
+{"intent":"write a README for this repo","expected_skill":"readme-craft"}
+{"intent":"rewrite README.md so it is concise and accurate","expected_skill":"readme-craft"}
+{"intent":"audit README.md for broken links and filler","expected_skill":"readme-craft"}
+{"intent":"run readme-craft on our README","expected_skill":"readme-craft"}
+{"intent":"lint README before release","expected_skill":"readme-craft"}
+{"intent":"tighten README.md above the fold","expected_skill":"readme-craft"}
+{"intent":"what is 17 times 23","expected_skill":null}
+{"intent":"thanks that makes sense","expected_skill":null}

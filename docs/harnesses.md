@@ -221,7 +221,7 @@ Then verify in chat: `Try: make a QR code for https://example.com`.
 
 ## Related docs
 
-- [Use gskills with any agent](../README.md#use-gskills-with-any-agent) — quick setup for [OpenClaw](../README.md#openclaw), [QM](../README.md#qm), [any other Agent Skills harness](../README.md#any-other-agent), and [`@gskills/core`](../packages/core/README.md)
+- [Use gskills with any agent](../README.md#use-gskills-with-any-agent) — quick setup for [OpenClaw](install.md#openclaw), [QM](install.md#qm), [any other Agent Skills harness](install.md#any-other-agent), and [`@gskills/core`](../packages/core/README.md)
 - [Hermes Agent](hermes.md) — native Hermes installer, profile targeting, GBrain split ownership, and managed `--config-plan`
 - [Install and upgrade](install.md) — per-harness install details, upgrades, and conflict checks
 - [Levels](levels.md) — Level 0 vs. Levels 1–3 behavior

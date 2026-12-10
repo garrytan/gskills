@@ -48,7 +48,7 @@ Every gskills error prints what failed, a command to fix it, what the failure le
 
 **Muse Code launcher is cold (`Muse Code launcher found but not initialized`).** Muse Code's v4 launcher downloads its native binary on first use. gskills checks the launcher before invoking `muse` so installs and `gskills doctor` never trigger a surprise download; run `muse --version` once while online, then run `install.mjs --harness muse`.
 
-**Muse Code 32 KB `skills_catalog` warning.** Muse Code compacts loaded skill descriptions once total startup metadata exceeds 32 KB (the default 87-skill standalone pack — 104 across all sets — plus Muse's built-in skills exceeds 32 KB). Run `gskills sets` and narrow installed sets with `gskills remove <set>` (or reinstall selectively with `install.mjs --harness muse --set <name>`) to keep the skills you use most under 32 KB.
+**Muse Code 32 KB `skills_catalog` warning.** Muse Code compacts loaded skill descriptions once total startup metadata exceeds 32 KB (the default 88-skill standalone pack — 105 across all sets — plus Muse's built-in skills exceeds 32 KB). Run `gskills sets` and narrow installed sets with `gskills remove <set>` (or reinstall selectively with `install.mjs --harness muse --set <name>`) to keep the skills you use most under 32 KB.
 
 **Foreign `gsk` plugin conflict (`GSKILLS_PLUGIN_CONFLICT`).** Grok Build or Muse Code already has a `gsk` plugin whose source path is outside this gskills home. gskills refuses to overwrite or uninstall it. Remove or rename the conflicting `gsk` plugin first, or skip that harness with `--skip-harness grok` (or `muse`).
 
