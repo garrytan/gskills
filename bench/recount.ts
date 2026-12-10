@@ -241,4 +241,5 @@ reset('recopy-781', 'checkpoint-794', { heading: 'Amendment 22', filterCurrentRo
 reset('books-pr2-4', 'router-v4-bridge', { heading: 'Amendment 88', filterCurrentRows: false });
 reset('books-pr2-4', 'router-v4-bridge-2', { heading: 'Amendment 89', filterCurrentRows: false });
 reset('readme-craft-v4-2', 'v4-gate-bridge-2', { heading: 'Amendment 97', filterCurrentRows: false });
+reset('readme-craft-v4-2', 'v4-gate-bridge-3', { heading: 'Amendment 98', filterCurrentRows: false });
 process.exit(bad ? 1 : 0);

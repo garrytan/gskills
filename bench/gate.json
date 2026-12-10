@@ -1,9 +1,9 @@
 {
   "limit_points": 1,
   "baseline": {
-    "default": "bench/results/v4-gate-bridge-2",
-    "all_sets": "bench/results/v4-gate-bridge-2-all-sets",
-    "amendment": "Amendment 97, 2026-12-09"
+    "default": "bench/results/v4-gate-bridge-3",
+    "all_sets": "bench/results/v4-gate-bridge-3-all-sets",
+    "amendment": "Amendment 98, 2026-12-09"
   },
   "renames": {},
   "segments": [],
@@ -292,8 +292,8 @@
     },
     {
       "epoch": "core-1.1.0-r4-e6006dd9e42c",
-      "amendment": "Amendment 97, 2026-12-09",
-      "reason": "closed at main 7baf9e9 (counted runs readme-craft-v4-2 and readme-craft-v4-2-all-sets on @gskills/core@1.1.0+r4 e6006dd9e42c) against router-v4-bridge-2 and router-v4-bridge-2-all-sets, before the calibrated v4 lexical gate epoch reset (@gskills/core@1.1.0+r4 48b72bcd1250)",
+      "amendment": "Amendment 98, 2026-12-09",
+      "reason": "closed at main 7baf9e9 (counted runs readme-craft-v4-2 and readme-craft-v4-2-all-sets on @gskills/core@1.1.0+r4 e6006dd9e42c) against router-v4-bridge-2 and router-v4-bridge-2-all-sets, before the calibrated v4 lexical gate epoch reset (@gskills/core@1.1.0+r4 391a5fde0329)",
       "baseline": {
         "default": "bench/results/readme-craft-v4-2",
         "all_sets": "bench/results/readme-craft-v4-2-all-sets",
@@ -301,7 +301,7 @@
       },
       "segments": [
         {
-          "amendment": "Amendment 97, 2026-12-09",
+          "amendment": "Amendment 98, 2026-12-09",
           "reason": "closed at main 7baf9e9 (counted runs readme-craft-v4-2 and readme-craft-v4-2-all-sets on @gskills/core@1.1.0+r4 e6006dd9e42c) against router-v4-bridge-2 and router-v4-bridge-2-all-sets before the calibrated v4 lexical gate reset",
           "carry": {
             "default": {
