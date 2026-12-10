@@ -1222,5 +1222,44 @@ describe('63-skill brain-modes.json remote matrix & capability probe', () => {
     const rOcNoGb = install(REPO, ['--yes', '--harness', 'openclaw', '--install-profile', 'gbrain', '--json', '--no-schedule'], ocNoGbEnv);
     expect(rOcNoGb.status).toBe(1);
     expect(jsonError(rOcNoGb).code).toBe('GSKILLS_GBRAIN_MISSING');
+
+    // 9. Legacy pre-remote_receipt_id state preserves receipt identity across --allow-cached-remote upgrade
+    const legacyStatePath = rotHome.paths.state;
+    const legacyState = readJson(legacyStatePath);
+    legacyState.remote_connection_id = legacyState.remote_receipt_id;
+    delete legacyState.remote_receipt_id;
+    writeJson(legacyStatePath, legacyState);
+    fs.writeFileSync(connPath, JSON.stringify({ status: 'installed', verified: true, endpoint: 'https://brain-a.example.test/mcp', client_id: 'p-1' }, null, 2));
+    const rLegacyCached = install(REPO, ['--yes', '--harness', 'codex', '--install-profile', 'remote', '--gbrain-bin', rotLauncher.binPath, '--allow-cached-remote', '--json', '--no-schedule'], rotHome.env);
+    expect(rLegacyCached.status, rLegacyCached.out).toBe(0);
+    const legacyAfter = readJson(legacyStatePath);
+    expect(legacyAfter.remote_receipt_id).toBe(legacyState.remote_connection_id);
+    expect(canReuseCachedRemote(legacyAfter, { bin: rotLauncher.binPath, connection: { endpoint: 'https://brain-a.example.test/mcp', client_id: 'p-1' } })).toBe(true);
+    expect(canReuseCachedRemote(legacyAfter, { bin: rotLauncher.binPath, connection: null })).toBe(false);
+
+    // 10. Standalone/remote Hermes uninstall with leftover local GBrain artifacts and deleted ~/.gbrain/config.json recovers with --force
+    const fHome = makeBaseMachine('hermes-force-missing-gbrain');
+    const fBinDir = path.join(fHome.root, 'f-bin');
+    const fDir = path.join(fHome.root, 'hermes-home');
+    fs.mkdirSync(fBinDir, { recursive: true });
+    fs.mkdirSync(fDir, { recursive: true });
+    fs.writeFileSync(path.join(fBinDir, 'hermes'), '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "hermes-agent 0.9.0"; exit 0; fi\nexit 0\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(fDir, 'config.yaml'), '# gbrain:turn-rule:begin\nhooks:\n  pre_llm_call: []\n# gbrain:turn-rule:end\n');
+    const fEnv = { ...fHome.env, PATH: fBinDir + path.delimiter + fHome.env.PATH, HERMES_HOME: fDir };
+    expect(install(REPO, ['--yes', '--harness', 'hermes', '--standalone', '--no-schedule'], fEnv).status).toBe(0);
+    const fSt = readJson(fHome.paths.state);
+    fSt.gbrain_pins = { 'hermes-gskills': ['qr-code'] };
+    fSt.harnesses.hermes.gbrain_coexistence = 'gbrain-split';
+    fSt.harnesses.hermes.gbrain_reindex_pending = true;
+    fSt.harnesses.hermes.owned = { ...(fSt.harnesses.hermes.owned ?? {}), gbrain_resolver_dirs_added: ['/tmp/old-dir'] };
+    writeJson(fHome.paths.state, fSt);
+    // Without --force, keeps pending_detach (fail-closed)
+    const rFNoForce = gskills(['uninstall', '--yes'], fEnv);
+    expect(rFNoForce.status).not.toBe(0);
+    expect(fs.existsSync(fHome.paths.state)).toBe(true);
+    // With --force, recovers cleanly when local ~/.gbrain/config.json is absent
+    const rFForce = gskills(['uninstall', '--force', '--yes'], fEnv);
+    expect(rFForce.status, rFForce.out).toBe(0);
+    expect(fs.existsSync(fHome.paths.state)).toBe(false);
   });
 });
