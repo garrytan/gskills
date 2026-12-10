@@ -1,0 +1,185 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { chmodSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { checkSkill } from "../../../lib/load-check.mjs";
+import { EXIT_CODES } from "../../../lib/skill-cli.mjs";
+import { loadSkillDir } from "../../../lib/skill-threat-rules.mjs";
+import { formatScanHuman, formatScanMarkdown, main, probeHostScanners, scanRepo } from "../../../skills/code-security-audit/scripts/repo-sec-scan.mjs";
+
+const REPO = resolve(import.meta.dir, "..", "..", "..");
+const SKILL_DIR = join(REPO, "skills", "code-security-audit");
+
+async function runCliCapture(argv) {
+  let out = "";
+  let err = "";
+  const code = await main(argv, {
+    stdout: { write: (s) => { out += String(s); } },
+    stderr: { write: (s) => { err += String(s); } },
+  });
+  return { code, stdout: out, stderr: err };
+}
+
+const ip = (...parts) => parts.join(".");
+
+describe("skills/code-security-audit", () => {
+  let root;
+  beforeAll(() => {
+    root = join(tmpdir(), "gskills-code-sec-audit-test-" + process.pid + "-" + Date.now());
+    mkdirSync(root, { recursive: true });
+  });
+  afterAll(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  test("shipped skill passes checkSkill, stays <= 80 lines, and has no nested SKILL.md", () => {
+    const md = readFileSync(join(SKILL_DIR, "SKILL.md"), "utf8");
+    expect(md.trimEnd().split("\n").length).toBeLessThanOrEqual(80);
+    const loaded = loadSkillDir(SKILL_DIR, { name: "code-security-audit" });
+    const lc = checkSkill(loaded.skill, { bytes: loaded.bytes, lookup: loaded.lookup });
+    expect(lc.verdict).toBe("loads");
+    expect(lc.refusals).toEqual([]);
+    expect(loaded.skill.files.filter((f) => /(?:^|\/)SKILL\.md$/i.test(f.path)).map((f) => f.path)).toEqual(["SKILL.md"]);
+  });
+
+  test("--selftest passes via relative CLI invocation and hello-repo example is clean", async () => {
+    const r = spawnSync(process.execPath, ["skills/code-security-audit/scripts/repo-sec-scan.mjs", "--selftest", "--json"], {
+      cwd: REPO,
+      encoding: "utf8",
+    });
+    expect(r.status).toBe(EXIT_CODES.OK);
+    expect(r.stderr).toBe("");
+    const data = JSON.parse(r.stdout);
+    expect(data.ok).toBe(true);
+    expect(data.passed).toBeGreaterThanOrEqual(4);
+
+    const hello = await scanRepo(join(SKILL_DIR, "examples", "hello-repo"), { useGit: false, hostProbe: false });
+    expect(hello.ok).toBe(true);
+    expect(hello.exit_code).toBe(EXIT_CODES.OK);
+    expect(hello.findings).toEqual([]);
+  });
+
+  test("detects entry points, sinks, unpinned CI actions, and redacts synthetic secret canary across all formats", async () => {
+    const dir = join(root, "vuln-app");
+    mkdirSync(join(dir, "src"), { recursive: true });
+    mkdirSync(join(dir, ".github", "workflows"), { recursive: true });
+    const canary = ["sk", "-", "ant", "-", "api03", "-", "CodeAuditCanary", "0123456789abcdefXYZ789"].join("");
+
+    writeFileSync(join(dir, "src", "routes.mjs"), [
+      "app.post('/query', (req, res) => {",
+      '  const apiKey = "' + canary + '";',
+      "  const sql = `SELECT * FROM records WHERE id = ${req.body.id}`;",
+      "  execSync(`grep ${req.body.term} /var/log/app.log`);",
+      "  const fn = eval(req.body.expr);",
+      "  res.send(document.write(req.query.msg));",
+      "  fetch('http://" + ip(169, 254, 169, 254) + "/latest/meta-data/');",
+      "  const agent = { rejectUnauthorized: false };",
+      "});",
+    ].join("\n") + "\n");
+
+    writeFileSync(join(dir, ".github", "workflows", "ci.yml"), [
+      "on: pull_request_target",
+      "jobs:",
+      "  build:",
+      "    steps:",
+      "      - uses: example-org/setup@v4",
+      "      - run: echo ${{ github.event.pull_request.title }}",
+    ].join("\n") + "\n");
+
+    const res = await scanRepo(dir, { useGit: false, hostProbe: false });
+    expect(res.ok).toBe(false);
+    expect(res.exit_code).toBe(EXIT_CODES.FINDINGS);
+    expect(res.entry_points.some((e) => e.file === "src/routes.mjs" && e.kind === "http-route")).toBe(true);
+
+    const ids = new Set(res.findings.map((f) => f.rule_id));
+    expect(ids.has("code/secret/hardcoded")).toBe(true);
+    expect(ids.has("code/sink/sql-injection")).toBe(true);
+    expect(ids.has("code/sink/command-injection")).toBe(true);
+    expect(ids.has("code/sink/dynamic-eval")).toBe(true);
+    expect(ids.has("code/sink/cloud-metadata")).toBe(true);
+    expect(ids.has("code/sink/insecure-tls-crypto")).toBe(true);
+    expect(ids.has("code/ci/unpinned-action")).toBe(true);
+    expect(ids.has("code/ci/script-injection")).toBe(true);
+    expect(ids.has("code/ci/broad-permissions")).toBe(true);
+
+    const outPath = join(root, "vuln-report.json");
+    const cli = await runCliCapture([dir, "--json", "--no-git", "--no-host-probe", "--out", outPath]);
+    expect(cli.code).toBe(EXIT_CODES.FINDINGS);
+    expect(cli.stderr).toBe("");
+    const allOut = JSON.stringify(res) + formatScanHuman(res) + formatScanMarkdown(res) + cli.stdout + readFileSync(outPath, "utf8");
+    expect(allOut).not.toContain(canary);
+
+    // No-clobber check on --out
+    const clobber = await runCliCapture([dir, "--json", "--no-git", "--no-host-probe", "--out", outPath]);
+    expect(clobber.code).toBe(EXIT_CODES.USAGE);
+    expect(clobber.stdout).toBe("");
+    expect(JSON.parse(clobber.stderr).error.code).toBe("GSKILLS_SECSCAN_DEST_EXISTS");
+  });
+
+  test("git enumeration skips ignored files while reporting ignored local secret paths only (never content)", async () => {
+    const dir = join(root, "git-repo");
+    mkdirSync(dir, { recursive: true });
+    spawnSync("git", ["init", "-q"], { cwd: dir });
+    writeFileSync(join(dir, ".gitignore"), ".env\nignored-vendor/\n");
+    writeFileSync(join(dir, "index.mjs"), "export const ok = true;\n");
+    const envCanary = ["ghp", "_", "IgnoredEnvCanary", "0123456789abcdefghij88"].join("");
+    writeFileSync(join(dir, ".env"), "TOKEN=" + envCanary + "\n");
+    mkdirSync(join(dir, "ignored-vendor"), { recursive: true });
+    writeFileSync(join(dir, "ignored-vendor", "bad.js"), "eval(userInput);\n");
+
+    const res = await scanRepo(dir, { useGit: true, hostProbe: false });
+    expect(res.enumeration.method).toBe("git-ls-files");
+    expect(res.ok).toBe(true);
+    expect(res.exit_code).toBe(EXIT_CODES.OK);
+    expect(res.findings).toEqual([]);
+    expect(res.ignored_secret_files).toEqual([".env"]);
+    expect(JSON.stringify(res)).not.toContain(envCanary);
+  });
+
+  test("host scanner probe detects installed scanner binaries before fallback and handles incomplete file caps", async () => {
+    const binDir = join(root, "fake-bin");
+    mkdirSync(binDir, { recursive: true });
+    const fakeSemgrep = join(binDir, "semgrep");
+    writeFileSync(fakeSemgrep, "#!/bin/sh\necho 1.0.0\n");
+    chmodSync(fakeSemgrep, 0o755);
+
+    const hit = probeHostScanners({ pathEnv: binDir });
+    expect(hit.probed).toBe(true);
+    expect(hit.mode).toBe("host_detected_plus_builtin");
+    expect(hit.found.map((x) => x.name)).toEqual(["semgrep"]);
+
+    const miss = probeHostScanners({ pathEnv: "" });
+    expect(miss.mode).toBe("builtin_fallback");
+    expect(miss.found).toEqual([]);
+
+    const capDir = join(root, "cap-repo");
+    mkdirSync(capDir, { recursive: true });
+    writeFileSync(join(capDir, "a.js"), "export const a = 1;\n");
+    writeFileSync(join(capDir, "b.js"), "export const b = 2;\n");
+    const capped = await scanRepo(capDir, { useGit: false, hostProbe: false, maxFiles: 1 });
+    expect(capped.enumeration.incomplete_coverage).toBe(true);
+    expect(capped.exit_code).toBe(EXIT_CODES.UNAVAILABLE);
+    expect(capped.ok).toBe(false);
+  });
+
+  test("relocated coding-only install works outside repo checkout with zero lib/install files (strict copyLib)", () => {
+    const installRoot = join(root, "relocated-coding");
+    rmSync(installRoot, { recursive: true, force: true });
+    mkdirSync(join(installRoot, "skills"), { recursive: true });
+    cpSync(join(REPO, "lib"), join(installRoot, "lib"), {
+      recursive: true,
+      filter: (p) => !p.endsWith("/lib/install") && !p.includes("/lib/install/"),
+    });
+    cpSync(SKILL_DIR, join(installRoot, "skills", "code-security-audit"), { recursive: true });
+
+    const relScript = join(installRoot, "skills", "code-security-audit", "scripts", "repo-sec-scan.mjs");
+    const r = spawnSync("node", [relScript, "--selftest", "--json"], {
+      cwd: installRoot,
+      encoding: "utf8",
+    });
+    expect(r.status).toBe(EXIT_CODES.OK);
+    expect(r.stderr).toBe("");
+    expect(JSON.parse(r.stdout).ok).toBe(true);
+  });
+});

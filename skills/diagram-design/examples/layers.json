@@ -1,0 +1,12 @@
+{
+  "type": "layers",
+  "kicker": "Stack",
+  "title": "What sits between a tap and a stored record",
+  "caption": "Figure 3. Each layer talks only to the one directly below it.",
+  "layers": [
+    { "label": "Interface", "detail": "What people see and touch", "items": ["Web", "iOS", "Android"] },
+    { "label": "Application", "detail": "Rules and workflows", "items": ["Accounts", "Billing", "Search", "Notifications"], "emphasis": true },
+    { "label": "Data", "detail": "Where state lives", "items": ["Relational store", "Object store", "Cache"] },
+    { "label": "Infrastructure", "detail": "Compute, network and secrets" }
+  ]
+}

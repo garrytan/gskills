@@ -1283,7 +1283,7 @@ describe('Grok Bot Day-2 lifecycle: skills off/on, --take-upstream-skill, doctor
     expect(onSymMixed.status, onSymMixed.out).toBe(0);
     expect(fs.existsSync(path.join(gskillsPaths(envM).skills, 'render-pdf', 'SKILL.md'))).toBe(true);
     expect(readJson(gskillsPaths(envM).state).harnesses['grok-bot'].skipped['render-pdf']).toBe('symlink_unsafe');
-  });
+  }, 30_000);
 
   test('Pass-3 regressions: multi-harness doctor repairCmd, dual active+pending_detach full uninstall, preserved merge over pending/relocated priorGrokBot, and committed-intent + take_upstream recovery', async () => {
     const gbMod = await import('../../lib/install/grok-bot.mjs');

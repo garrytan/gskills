@@ -1,0 +1,13 @@
+{
+  "type": "cycle",
+  "kicker": "Method",
+  "title": "The review loop",
+  "caption": "Figure 5. A change goes round until the check finds nothing new.",
+  "center": "One change at a time",
+  "steps": [
+    { "label": "Draft", "detail": "Write the change" },
+    { "label": "Check", "detail": "Run the audit" },
+    { "label": "Read", "detail": "Look at the result" },
+    { "label": "Revise", "detail": "Fix what it found" }
+  ]
+}

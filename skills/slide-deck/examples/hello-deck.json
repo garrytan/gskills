@@ -1,0 +1,26 @@
+{
+  "title": "Quarterly review",
+  "author": "Operations team",
+  "date": "Third quarter",
+  "footer": "Quarterly review",
+  "theme": "paper",
+  "created": "2026-01-15T09:00:00Z",
+  "slides": [
+    { "kind": "title", "kicker": "Operations", "title": "Fewer late orders, at the same cost", "subtitle": "What changed in the warehouse this quarter, and what we will try next." },
+    { "kind": "metrics", "kicker": "The quarter in three numbers", "title": "Late orders fell by more than half", "metrics": [
+      { "value": "4.1%", "label": "of orders shipped late, down from 9.6%" },
+      { "value": "38 h", "label": "median time from order to dispatch" },
+      { "value": "±0", "label": "change in cost per order" }
+    ], "notes": "Lead with the late-order rate. Cost per order is flat because overtime fell as picking sped up." },
+    { "kind": "bullets", "kicker": "What we changed", "title": "Three changes did most of the work", "bullets": [
+      { "text": "**Picking by zone**, not by order", "sub": ["One walk covers several orders"] },
+      "Weight check at the packing bench catches wrong items before the box is sealed",
+      "Carrier cut-off moved from 3 pm to 5 pm"
+    ] },
+    { "kind": "two-column", "title": "Where the remaining late orders come from", "left": { "heading": "Inside our control", "bullets": ["Stock counts wrong after returns", "Monday backlog from the weekend"] }, "right": { "heading": "Outside it", "bullets": ["Supplier deliveries that slip", "Carrier capacity in peak weeks"] } },
+    { "kind": "table", "kicker": "By site", "title": "Every site improved; the north site most", "columns": ["Site", "Late last quarter", "Late this quarter", "Orders"], "rows": [["North", "12.4%", "4.0%", "18,200"], ["Central", "8.1%", "4.4%", "24,900"], ["South", "8.9%", "3.8%", "15,300"]] },
+    { "kind": "section", "kicker": "Next quarter", "title": "What we will try next" },
+    { "kind": "statement", "text": "Count returned stock the day it arrives, and the Monday backlog mostly goes away.", "attribution": "The test we will run in the north site first" },
+    { "kind": "closing", "title": "Decision needed: two extra shifts for the returns test", "text": "Four weeks, north site only. We report back with the late-order rate at the end." }
+  ]
+}

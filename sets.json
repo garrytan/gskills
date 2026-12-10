@@ -99,7 +99,7 @@
       ]
     },
     "agent-upkeep": {
-      "description": "Upkeep for the machine and the agent itself: load checks, a self-cleaning scratch folder, leaked-secret cleanup, turning model fallbacks into code, model bake-offs, composable skill authoring and skill doc audits.",
+      "description": "Upkeep for the machine and the agent itself: load checks, a self-cleaning scratch folder, leaked-secret cleanup, turning model fallbacks into code, model bake-offs, composable skill authoring, skill doc audits and skill security audits.",
       "skills": [
         "fail-improve-loop",
         "git-history-scrub",
@@ -107,6 +107,7 @@
         "scratch-space",
         "skill-author",
         "skill-promise-audit",
+        "skill-security-audit",
         "system-load"
       ]
     },
@@ -122,15 +123,20 @@
       ]
     },
     "documents": {
-      "description": "Make finished files from your notes: PDFs, designed print pages, Word documents, single-page HTML, diagrams and QR codes.",
+      "description": "Make finished files from your notes: PDFs, designed print pages, Word documents, Excel workbooks, PowerPoint and HTML slide decks, native Google Slides, Tufte slide and chart rules, single-page HTML, SVG and whiteboard diagrams, README lints and QR codes.",
       "skills": [
+        "diagram-design",
         "excalidraw",
+        "google-slides-native-build",
         "make-doc",
         "make-html",
         "page-layout",
         "qr-code",
+        "readme-craft",
         "render-pdf",
-        "readme-craft"
+        "slide-craft-tufte",
+        "slide-deck",
+        "spreadsheet-author"
       ]
     },
     "writing": {
@@ -173,15 +179,17 @@
       ]
     },
     "coding": {
-      "description": "For agents that also build software: tidy pull requests, open-source repo stewardship, auditing outside repos for ideas worth reusing, a worktree per task, refactors that ask first, pixel-matching a design, and a cloud browser for web tasks.",
+      "description": "For agents that also build software: tidy pull requests, open-source repo stewardship, auditing outside repos for ideas worth reusing, repository security audits, CSS and UI craft audits, a worktree per task, refactors that ask first, pixel-matching a design, and a cloud browser for web tasks.",
       "skills": [
         "asi-open-source",
         "browser-use",
         "code-pr",
+        "code-security-audit",
         "oss-radar-compendium",
         "pixel-match",
         "refactor",
-        "repo-dev"
+        "repo-dev",
+        "ui-craft"
       ]
     },
     "self-host": {

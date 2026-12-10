@@ -516,6 +516,9 @@
     "code-pr": {
       "brain_mode": "none"
     },
+    "code-security-audit": {
+      "brain_mode": "none"
+    },
     "codex-gbrain-access": {
       "brain_mode": "required",
       "brain_ops": [
@@ -726,6 +729,9 @@
     "dfm-bralla": {
       "brain_mode": "none"
     },
+    "diagram-design": {
+      "brain_mode": "none"
+    },
     "edit-reverse": {
       "brain_mode": "none"
     },
@@ -867,6 +873,9 @@
       }
     },
     "git-history-scrub": {
+      "brain_mode": "none"
+    },
+    "google-slides-native-build": {
       "brain_mode": "none"
     },
     "govuk-style": {
@@ -1431,6 +1440,9 @@
     "skill-promise-audit": {
       "brain_mode": "none"
     },
+    "skill-security-audit": {
+      "brain_mode": "none"
+    },
     "slack-scan": {
       "brain_mode": "required",
       "brain_ops": [
@@ -1456,10 +1468,19 @@
         "reason": null
       }
     },
+    "slide-craft-tufte": {
+      "brain_mode": "none"
+    },
+    "slide-deck": {
+      "brain_mode": "none"
+    },
     "spec-sheet-pdf-generator": {
       "brain_mode": "none"
     },
     "spi-bogatin": {
+      "brain_mode": "none"
+    },
+    "spreadsheet-author": {
       "brain_mode": "none"
     },
     "stage-interview-prep": {
@@ -1591,6 +1612,9 @@
         "expected_after": null,
         "reason": null
       }
+    },
+    "ui-craft": {
+      "brain_mode": "none"
     },
     "upstream-skill-sync": {
       "brain_mode": "none"

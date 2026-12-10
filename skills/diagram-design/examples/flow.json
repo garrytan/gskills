@@ -1,0 +1,12 @@
+{
+  "type": "flow",
+  "kicker": "Fulfilment",
+  "title": "How an order leaves the warehouse",
+  "caption": "Figure 1. Each step hands the order to the next only when its own check passes.",
+  "steps": [
+    { "label": "Order placed", "detail": "Payment is authorised and stock is reserved." },
+    { "label": "Picked", "detail": "A picker scans every item against the order." },
+    { "label": "Packed", "detail": "Weight is checked against the expected total.", "emphasis": true },
+    { "label": "Dispatched", "detail": "The carrier scans the label at the dock." }
+  ]
+}

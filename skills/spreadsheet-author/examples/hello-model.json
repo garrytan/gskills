@@ -1,0 +1,123 @@
+{
+  "title": "Operating Forecast Example",
+  "sheets": [
+    {
+      "name": "Assumptions",
+      "freeze": {
+        "row": 1,
+        "col": 1
+      },
+      "columnWidths": [
+        24,
+        14
+      ],
+      "rows": [
+        [
+          "Input",
+          "Value"
+        ],
+        [
+          "Base Revenue",
+          {
+            "value": 120000,
+            "format": "currency"
+          }
+        ],
+        [
+          "Annual Growth",
+          {
+            "value": 0.25,
+            "format": "percent"
+          }
+        ],
+        [
+          "Gross Margin",
+          {
+            "value": 0.72,
+            "format": "percent"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "Forecast",
+      "freeze": {
+        "row": 1,
+        "col": 1
+      },
+      "columnWidths": [
+        22,
+        16,
+        16,
+        16,
+        18
+      ],
+      "rows": [
+        [
+          "Line Item",
+          "Year 1",
+          "Year 2",
+          "Year 3",
+          "3Y Total"
+        ],
+        [
+          "Revenue",
+          {
+            "formula": "=Assumptions!B2",
+            "format": "currency"
+          },
+          {
+            "formula": "=B2*(1+Assumptions!$B$3)",
+            "format": "currency"
+          },
+          {
+            "formula": "=C2*(1+Assumptions!$B$3)",
+            "format": "currency"
+          },
+          {
+            "formula": "=SUM(B2:D2)",
+            "format": "total"
+          }
+        ],
+        [
+          "COGS",
+          {
+            "formula": "=B2*(1-Assumptions!$B$4)",
+            "format": "currency"
+          },
+          {
+            "formula": "=C2*(1-Assumptions!$B$4)",
+            "format": "currency"
+          },
+          {
+            "formula": "=D2*(1-Assumptions!$B$4)",
+            "format": "currency"
+          },
+          {
+            "formula": "=SUM(B3:D3)",
+            "format": "total"
+          }
+        ],
+        [
+          "Gross Profit",
+          {
+            "formula": "=B2-B3",
+            "format": "total"
+          },
+          {
+            "formula": "=C2-C3",
+            "format": "total"
+          },
+          {
+            "formula": "=D2-D3",
+            "format": "total"
+          },
+          {
+            "formula": "=SUM(B4:D4)",
+            "format": "total"
+          }
+        ]
+      ]
+    }
+  ]
+}

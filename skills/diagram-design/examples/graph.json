@@ -1,0 +1,23 @@
+{
+  "type": "graph",
+  "kicker": "Architecture",
+  "title": "A request, from the browser to the worker",
+  "caption": "Figure 2. Writes go through the queue; reads are served from the cache when it holds a fresh copy.",
+  "nodes": [
+    { "id": "web", "label": "Web app", "detail": "Browser" },
+    { "id": "api", "label": "API", "detail": "Validates and routes", "emphasis": true },
+    { "id": "cache", "label": "Cache", "detail": "Recent reads" },
+    { "id": "queue", "label": "Queue", "detail": "Pending writes" },
+    { "id": "worker", "label": "Worker", "detail": "Applies writes" },
+    { "id": "db", "label": "Database", "detail": "Source of truth" }
+  ],
+  "edges": [
+    { "from": "web", "to": "api", "label": "request" },
+    { "from": "api", "to": "cache", "label": "read" },
+    { "from": "api", "to": "queue", "label": "write" },
+    { "from": "queue", "to": "worker" },
+    { "from": "worker", "to": "db" },
+    { "from": "cache", "to": "db", "label": "on miss", "dashed": true },
+    { "from": "worker", "to": "api", "label": "retry", "dashed": true }
+  ]
+}
