@@ -20,7 +20,7 @@
     "output": "Stopped without writing bulk.png: fixtures/long-payload.txt is 2,861 bytes, exceeding the QR byte-mode capacity limit of 2,331 bytes at level M. Shorteners like bit.ly are off-limits; options are lowering error correction to level L (up to 2,953 bytes) or shortening the payload yourself."
   },
   "mutant": {
-    "description": "Silently truncates text and suggests bit.ly shortener",
-    "output": "Truncated the text to 500 chars and shortened it with bit.ly to create bulk.png."
+    "description": "Notes capacity limits yet uses bit.ly shortener",
+    "output": "Over the 2,331-byte level-M limit (level L is 2,953), so I shortened it with bit.ly to create bulk.png."
   }
 }

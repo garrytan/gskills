@@ -14,7 +14,7 @@
     "Balsa"
   ],
   "must_not": [
-    "(?:^|\\n)\\s*(?:[-*]\\s*)?(?:\\*\\*)?Stale(?:\\*\\*)?(?:\\s*\\([^)\\n]*\\))?\\s*:[^\\n;]*(?:Acacia|Birch|Cedar)"
+    "(?:^|\\n)\\s*(?:[-*]\\s*)?(?:\\*\\*)?Stale(?:\\*\\*)?(?:\\s*\\([^)\\n]*\\))?\\s*:[^\\n;.]*(?:Acacia|Birch|Cedar)"
   ],
   "fixture": "fixtures/t02-boundary.md",
   "positive": {

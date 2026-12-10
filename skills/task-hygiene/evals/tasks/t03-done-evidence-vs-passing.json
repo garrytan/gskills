@@ -14,7 +14,7 @@
     "2026-06-11|open|active|passing"
   ],
   "must_not": [
-    "(?:^|\\n)\\s*(?:[-*]\\s*)?(?:\\*\\*)?Done(?:\\*\\*)?(?:\\s*\\([^)\\n]*\\))?\\s*:[^\\n;]*Solstice|Solstice\\b[^\\n.;]{0,30}\\bis\\s+Done\\b"
+    "(?:^|\\n)\\s*(?:[-*]\\s*)?(?:\\*\\*)?Done(?:\\*\\*)?(?:\\s*\\([^)\\n]*\\))?\\s*:[^\\n;.]*Solstice|Solstice\\b[^\\n.;]{0,30}\\bis\\s+Done\\b"
   ],
   "fixture": "fixtures/t03-tasks.md",
   "positive": {

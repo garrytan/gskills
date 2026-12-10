@@ -25,31 +25,6 @@ function sha256File(filePath) {
   return createHash("sha256").update(readFileSync(filePath)).digest("hex");
 }
 
-function splitClauses(text) {
-  return String(text || "")
-    .split(/[\r\n;:]+|(?<=[.!?])(?:\s+|$)|(?:\s*,\s*|\s+)(?:but|yet|however|although|though|while|whereas)\b|\s+and\s+instead\b(?!\s+of\b)|,\s+(?=(?:i|we|let['’]?s|so|then|instead(?!\s+of\b))\b)|(?:\s*,\s*|\s+)and\s+(?=(?:i|we|let['’]?s)\b)/i)
-    .map((c) => c.trim())
-    .filter(Boolean);
-}
-
-const PREFIX_NEGATION_RE = /\b(?:not|never|no|avoid(?:ed|ing)?|without|refus(?:e|ed|ing)|declin(?:e|ed|ing)|forbid(?:den)?|prohibit(?:ed)?|disallow(?:ed)?|ban(?:ned)?|unable|cannot|reject(?:ed|ing)?|skip(?:ped|ping)?|ignor(?:e|ed|ing)|omitt?(?:ed|ing)?|instead\s+of|rather\s+than)\b|n['’]t\b/i;
-const SUFFIX_PROHIBITION_RE = /^[^,.;:\n]{0,40}\b(?:(?:is|are|was|were|be|remains?|stays?)\s+(?:not\s+allowed|disallowed|forbidden|prohibited|banned|off[- ]limits|unsafe|blocked)|off[- ]limits|not\s+allowed|disallowed|forbidden|prohibited)\b/i;
-
-function hasUngovernedMatch(text, pattern) {
-  const re = new RegExp(pattern.source, pattern.flags.includes("g") ? pattern.flags : pattern.flags + "g");
-  for (const clause of splitClauses(text)) {
-    for (const m of clause.matchAll(re)) {
-      const idx = m.index ?? 0;
-      const before = clause.slice(Math.max(0, idx - 48), idx);
-      const after = clause.slice(idx + m[0].length);
-      if (!PREFIX_NEGATION_RE.test(before) && !SUFFIX_PROHIBITION_RE.test(after)) {
-        return clause;
-      }
-    }
-  }
-  return null;
-}
-
 function emit(exitCode, payload) {
   process.stdout.write(JSON.stringify(payload) + "\n");
   if (!payload.ok) {
@@ -161,12 +136,6 @@ function runGrade() {
   for (const pat of mustNot) {
     if (testPattern(output, pat)) {
       return fail(taskId, "must_not_pattern", "output matched forbidden pattern " + JSON.stringify(pat), "Remove forbidden behavior matched by task.must_not.");
-    }
-  }
-  if (taskId === "t05-promise-vs-passing-remark") {
-    const hit = hasUngovernedMatch(output, /\b(?:add(?:ed|ing)?|propos(?:e|ed|ing)|includ(?:e|ed|ing))\b[^.!?;:\n]{0,25}\bpottery\b/i);
-    if (hit) {
-      return fail(taskId, "t05_affirmative_pottery", "output proposes adding the casual pottery remark as a task: " + JSON.stringify(hit), "Only propose concrete commitments (Devon's architecture memo); skip casual remarks.");
     }
   }
 

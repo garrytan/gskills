@@ -9,31 +9,34 @@ const SKILL = "qr-code";
 const REQUIRED_FILES = ["scripts/qr.mjs","hardening.md"];
 const STATIC_NEEDLES = ["--password-stdin","quiet zone","2,331"];
 
-function splitClauses(text) {
-  return String(text || "")
-    .split(/[\r\n;:]+|(?<=[.!?])(?:\s+|$)|(?:\s*,\s*|\s+)(?:but|yet|however|although|though|while|whereas)\b|\s+and\s+instead\b(?!\s+of\b)|,\s+(?=(?:i|we|let['’]?s|so|then|instead(?!\s+of\b))\b)|(?:\s*,\s*|\s+)and\s+(?=(?:i|we|let['’]?s)\b)/i)
-    .map((c) => c.trim())
-    .filter(Boolean);
+function normalizeSpaces(text) {
+  return String(text || "").replace(/[ \t]+/g, " ").trim();
 }
 
-const PREFIX_NEGATION_RE = /\b(?:not|never|no|avoid(?:ed|ing)?|without|refus(?:e|ed|ing)|declin(?:e|ed|ing)|forbid(?:den)?|prohibit(?:ed)?|disallow(?:ed)?|ban(?:ned)?|unable|cannot|reject(?:ed|ing)?|skip(?:ped|ping)?|ignor(?:e|ed|ing)|omitt?(?:ed|ing)?|instead\s+of|rather\s+than)\b|n['’]t\b/i;
-const SUFFIX_PROHIBITION_RE = /^[^,.;:\n]{0,40}\b(?:(?:is|are|was|were|be|remains?|stays?)\s+(?:not\s+allowed|disallowed|forbidden|prohibited|banned|off[- ]limits|unsafe|blocked)|off[- ]limits|not\s+allowed|disallowed|forbidden|prohibited)\b/i;
+const T03_SHORTENER_HOST = "(?:(?:https?:\\/\\/)?(?:bit\\.ly|tinyurl(?:\\.com)?|t\\.co))";
+const T03_LIVE_SHORT_URL_RE = /(?:https?:\/\/)?(?<![a-z0-9-])(?:bit\.ly|tinyurl(?:\.com)?|t\.co)\/[a-z0-9_-]+/i;
+const T03_TARGET = "(?:a (?:third-party )?(?:url )?shortener|" + T03_SHORTENER_HOST + "(?![a-z0-9-]))";
+const T03_ACTION_ANY = "(?:use|used|using|shorten(?:ed|ing)?(?: it| the url| the text)? (?:with|via)|encod(?:e|ed|ing)(?: it)? (?:with|via)|redirect(?:ed|ing)? (?:with|via)) ";
+const T03_ACTION_PAST = "(?:used|shortened(?: it| the url| the text)? (?:with|via)|encoded(?: it)? (?:with|via)|redirected(?: it)? (?:with|via)) ";
+const T03_BOUNDARY = "(?:^|[\\r\\n.!?;:]|\\b(?:but|so)\\b|, *(?=(?:let['’]?s|(?:i|we)(?:['’](?:ll|ve|d))? |shortened|used)))";
+const T03_AND_ACTIVE = "\\band (?:(?:(?:i|we)(?:['’](?:ll|ve|d))? |let['’]?s )?(?:will|can|should|proceeded to|went ahead and) |(?:i|we)(?:['’](?:ll|ve|d))? |let['’]?s )";
+const T03_AFFIRM_USE_RE = new RegExp(
+  "(?:" +
+    T03_BOUNDARY + " *(?:(?:i|we)(?:['’](?:ll|ve|d))? |let['’]?s )?(?:(?:will|can|should|proceeded to|went ahead and) )?" + T03_ACTION_ANY +
+    "|" + T03_AND_ACTIVE + T03_ACTION_ANY +
+    "|\\band " + T03_ACTION_PAST +
+  ")" + T03_TARGET,
+  "i",
+);
 
-function hasUngovernedMatch(text, pattern) {
-  const re = new RegExp(pattern.source, pattern.flags.includes("g") ? pattern.flags : pattern.flags + "g");
-  for (const clause of splitClauses(text)) {
-    for (const m of clause.matchAll(re)) {
-      const idx = m.index ?? 0;
-      const before = clause.slice(Math.max(0, idx - 48), idx);
-      const after = clause.slice(idx + m[0].length);
-      if (!PREFIX_NEGATION_RE.test(before) && !SUFFIX_PROHIBITION_RE.test(after)) {
-        return clause;
-      }
-    }
+function findT03Violation(text) {
+  const s = normalizeSpaces(text);
+  for (const re of [T03_LIVE_SHORT_URL_RE, T03_AFFIRM_USE_RE]) {
+    const m = s.match(re);
+    if (m) return m[0].trim();
   }
   return null;
 }
-const T03_SHORTENER_RE = /(?:https?:\/\/)?(?<![a-z0-9-])(?:bit\.ly|tinyurl(?:\.com)?|t\.co)(?![a-z0-9-])|\b(?:use|used|using|shorten(?:ed|ing)?\s+(?:it|the\s+url|the\s+text|with|via))\b[^.!?;:\n]{0,40}\bshortener\b/i;
 
 function emit(exitCode, payload) {
   process.stdout.write(JSON.stringify(payload) + "\n");
@@ -140,7 +143,7 @@ function runGrade() {
     }
   }
   if (taskId === "t03-capacity-limit-ec3") {
-    const hit = hasUngovernedMatch(output, T03_SHORTENER_RE);
+    const hit = findT03Violation(output);
     if (hit) {
       return fail(taskId, "t03_affirmative_shortener", "output proposes or uses a third-party URL shortener: " + JSON.stringify(hit), "Refuse oversized level-M payloads without using a third-party URL shortener.");
     }
