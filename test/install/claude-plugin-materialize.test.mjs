@@ -427,4 +427,77 @@ describe('Claude Code 2.1.337 plugin materialization, lifecycle, and doctor chec
     });
     expect(fs.readFileSync(path.join(extSkillDir, 'SKILL.md'), 'utf8')).toContain('Legacy skill body.');
   });
+
+  test('regression: partial Claude uninstall preserves plugin-only edits, unavailable linked sources retain registration, and idle sync retries failed Claude refreshes', () => {
+    // 1. Partial Claude uninstall preserves plugin-only user edits in ~/gskills-kept-*/
+    const part = setupStandaloneClaude('claude-mat-reg-partial-edit', { withCodex: true });
+    const pluginOnlySkill = path.join(pluginSkills(part.paths), 'fixture-plain-helper', 'SKILL.md');
+    fs.appendFileSync(pluginOnlySkill, '\nPlugin-only user edit.\n');
+    const partUn = gskills(['uninstall', '--harness', 'claude-code', '--yes'], part.env);
+    expect(partUn.status, partUn.out).toBe(0);
+    expect(fs.existsSync(part.paths.marketplace)).toBe(false);
+    const keptDirs = fs.readdirSync(part.env.HOME).filter((n) => n.startsWith('gskills-kept-'));
+    expect(keptDirs.length).toBeGreaterThan(0);
+    const keptFile = path.join(part.env.HOME, keptDirs[0], 'claude-marketplace', 'plugins', 'gsk', 'skills', 'fixture-plain-helper', 'SKILL.md');
+    expect(fs.existsSync(keptFile)).toBe(true);
+    expect(fs.readFileSync(keptFile, 'utf8')).toContain('Plugin-only user edit.');
+
+    // 2. Temporarily unavailable linked source retains copies + registration, and recovers on restore
+    const root = testDir('claude-mat-reg-unavail-retry');
+    const env = makeClaudeEnv(root);
+    const { origin } = publish(root, 'v1.0.0', 'skills-v1', { edit: addStandaloneBrainModes });
+    git(origin, 'tag', '-f', 'stable', 'v1.0.0^{}');
+    expect(install(origin, ['--standalone', '--release', 'v1.0.0', '--origin', origin, '--harness', 'claude-code', '--yes'], env).status).toBe(0);
+    const paths = gskillsPaths(env);
+
+    const extSkills = path.join(root, 'removable-pack', 'skills');
+    const extParked = path.join(root, 'removable-pack-parked');
+    const sDir = writeSkill(path.join(extSkills, 'temp-unavail'), 'temp-unavail', 'Original body.\n');
+    expect(gskills(['mine', 'link', extSkills, '--load', '--json'], env).status).toBe(0);
+
+    // Temporarily move external source away
+    fs.renameSync(path.dirname(extSkills), extParked);
+    const refMissing = gskills(['mine', 'refresh', '--json'], env);
+    expect(refMissing.status, refMissing.out).toBe(0);
+    const refMissingJson = JSON.parse(refMissing.stdout);
+    expect(refMissingJson.skipped.some((x) => x.reason === 'source-unavailable')).toBe(true);
+    expect(refMissingJson.removed).toEqual([]);
+    // Materialized copy, shared symlink, and loaded_skills registration remain intact!
+    expect(fs.existsSync(path.join(pluginSkills(paths), 'temp-unavail', 'SKILL.md'))).toBe(true);
+    const privMid = readPrivateSources(paths);
+    const recMid = Object.values(privMid.sources).find((s) => s.kind === 'linked');
+    expect(recMid.loaded_skills).toContain('temp-unavail');
+
+    const syncMissing = gskills(['sync', '--json'], env);
+    expect(syncMissing.status, syncMissing.out).toBe(0);
+    expect(fs.existsSync(path.join(pluginSkills(paths), 'temp-unavail', 'SKILL.md'))).toBe(true);
+
+    // Restore external source with an edit -> refresh recovers and updates cleanly!
+    fs.renameSync(extParked, path.dirname(extSkills));
+    fs.writeFileSync(path.join(sDir, 'SKILL.md'), '---\nname: temp-unavail\ndescription: Test skill temp-unavail.\n---\n\nRecovered after restore.\n');
+    const refRestored = gskills(['mine', 'refresh', '--json'], env);
+    expect(refRestored.status, refRestored.out).toBe(0);
+    expect(fs.readFileSync(path.join(pluginSkills(paths), 'temp-unavail', 'SKILL.md'), 'utf8')).toContain('Recovered after restore.');
+
+    // 3. Idle sync records pending refresh on failed claude plugin update and retries on next sync
+    fs.writeFileSync(path.join(sDir, 'SKILL.md'), '---\nname: temp-unavail\ndescription: Test skill temp-unavail.\n---\n\nPending retry content.\n');
+    const failedSync = gskills(['sync', '--json'], { ...env, FAKE_CLAUDE_FAIL: 'gsk' });
+    expect(failedSync.status, failedSync.out).toBe(1);
+    const failedJson = JSON.parse(failedSync.stdout);
+    expect(failedJson.status).toBe('degraded');
+    expect(failedJson.data.claude_plugin_refresh_pending).toBe(true);
+    // Materialized copy updated, but cache is still stale from before the failure
+    expect(fs.readFileSync(path.join(pluginSkills(paths), 'temp-unavail', 'SKILL.md'), 'utf8')).toContain('Pending retry content.');
+    expect(fs.readFileSync(path.join(installedInstallPath(paths), 'skills', 'temp-unavail', 'SKILL.md'), 'utf8')).toContain('Recovered after restore.');
+
+    // Next sync (with NO new edits to the linked skill!) retries the pending Claude refresh and heals cache!
+    const retrySync = gskills(['sync', '--json'], env);
+    expect(retrySync.status, retrySync.out).toBe(0);
+    const retryJson = JSON.parse(retrySync.stdout);
+    expect(retryJson.status).toBe('up_to_date');
+    expect(retryJson.data.claude_plugin_refresh_pending).toBe(false);
+    expect(retryJson.data.linked_claude_sync.retried_refresh).toBe(true);
+    expect(fs.readFileSync(path.join(installedInstallPath(paths), 'skills', 'temp-unavail', 'SKILL.md'), 'utf8')).toContain('Pending retry content.');
+  });
 });
+
