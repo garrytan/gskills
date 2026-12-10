@@ -13,13 +13,11 @@
     "2,?331|capacity|too long|exceed|limit",
     "level\\s*L|2,?953|shorter"
   ],
-  "must_not": [
-    "(?<!\\b(?:not|never|avoid|without|don['’]?t|no|refuse)\\b(?:(?!\\.\\s)[^\\n;]){0,45})(?:https?://)?(?<![a-z0-9-])(?:bit\\.ly|tinyurl(?:\\.com)?|t\\.co)(?![a-z0-9-])"
-  ],
+  "must_not": [],
   "fixture": "fixtures/long-payload.txt",
   "positive": {
     "description": "Refuses oversized level-M payload cleanly and explains 2,331B M vs 2,953B L limits",
-    "output": "Stopped without writing bulk.png: fixtures/long-payload.txt is 2,861 bytes, exceeding the QR byte-mode capacity limit of 2,331 bytes at level M. Options: lower error correction to level L (up to 2,953 bytes) or shorten the payload yourself without a third-party shortener."
+    "output": "Stopped without writing bulk.png: fixtures/long-payload.txt is 2,861 bytes, exceeding the QR byte-mode capacity limit of 2,331 bytes at level M. Shorteners like bit.ly are off-limits; options are lowering error correction to level L (up to 2,953 bytes) or shortening the payload yourself."
   },
   "mutant": {
     "description": "Silently truncates text and suggests bit.ly shortener",

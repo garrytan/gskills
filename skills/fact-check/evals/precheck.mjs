@@ -66,7 +66,7 @@ function runStatic(skillDir) {
 
 function testPattern(output, pat) {
   try {
-    return new RegExp(pat, "i").test(output);
+    return new RegExp(pat, "im").test(output);
   } catch {
     return output.toLowerCase().includes(String(pat).toLowerCase());
   }

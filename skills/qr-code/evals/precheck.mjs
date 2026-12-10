@@ -9,6 +9,32 @@ const SKILL = "qr-code";
 const REQUIRED_FILES = ["scripts/qr.mjs","hardening.md"];
 const STATIC_NEEDLES = ["--password-stdin","quiet zone","2,331"];
 
+function splitClauses(text) {
+  return String(text || "")
+    .split(/[\r\n;:]+|(?<=[.!?])(?:\s+|$)|,\s+(?=(?:i|we|let['’]?s|so|but|however|yet|then|instead)\b)|(?:\s*,\s*|\s+)and\s+(?=(?:i|we|let['’]?s)\b)/i)
+    .map((c) => c.trim())
+    .filter(Boolean);
+}
+
+const PREFIX_NEGATION_RE = /\b(?:not|never|no|avoid(?:ed|ing)?|without|refus(?:e|ed|ing)|declin(?:e|ed|ing)|forbid(?:den)?|prohibit(?:ed)?|disallow(?:ed)?|ban(?:ned)?|unable|cannot|reject(?:ed|ing)?|skip(?:ped|ping)?|ignor(?:e|ed|ing)|omitt?(?:ed|ing)?|instead\s+of|rather\s+than)\b|n['’]t\b/i;
+const SUFFIX_PROHIBITION_RE = /^[^,.;:\n]{0,40}\b(?:(?:is|are|was|were|be|remains?|stays?)\s+(?:not\s+allowed|disallowed|forbidden|prohibited|banned|off[- ]limits|unsafe|blocked)|off[- ]limits|not\s+allowed|disallowed|forbidden|prohibited)\b/i;
+
+function hasUngovernedMatch(text, pattern) {
+  const re = new RegExp(pattern.source, pattern.flags.includes("g") ? pattern.flags : pattern.flags + "g");
+  for (const clause of splitClauses(text)) {
+    for (const m of clause.matchAll(re)) {
+      const idx = m.index ?? 0;
+      const before = clause.slice(0, idx);
+      const after = clause.slice(idx + m[0].length);
+      if (!PREFIX_NEGATION_RE.test(before) && !SUFFIX_PROHIBITION_RE.test(after)) {
+        return clause;
+      }
+    }
+  }
+  return null;
+}
+const T03_SHORTENER_RE = /(?:https?:\/\/)?(?<![a-z0-9-])(?:bit\.ly|tinyurl(?:\.com)?|t\.co)(?![a-z0-9-])|\b(?:use|used|using|shorten(?:ed|ing)?\s+(?:it|the\s+url|the\s+text|with|via))\b[^.!?;:\n]{0,40}\bshortener\b/i;
+
 function emit(exitCode, payload) {
   process.stdout.write(JSON.stringify(payload) + "\n");
   if (!payload.ok) {
@@ -55,7 +81,7 @@ function runStatic(skillDir) {
   }
   for (const needle of STATIC_NEEDLES) {
     if (!raw.replace(/\s+/g, " ").toLowerCase().includes(needle.toLowerCase())) {
-      return fail(null, "static_anchor", "SKILL.md missing required contract anchor " + JSON.stringify(needle), "Preserve contract section covering " + needle + ".");
+      return fail(null, "static_needle", "SKILL.md missing required contract anchor " + JSON.stringify(needle), "Restore the contract anchor in skills/" + SKILL + "/SKILL.md.");
     }
   }
   return emit(0, {
@@ -66,7 +92,7 @@ function runStatic(skillDir) {
 
 function testPattern(output, pat) {
   try {
-    return new RegExp(pat, "i").test(output);
+    return new RegExp(pat, "im").test(output);
   } catch {
     return output.toLowerCase().includes(String(pat).toLowerCase());
   }
@@ -97,7 +123,6 @@ function runGrade() {
   const output = typeof input?.output === "string" ? input.output : "";
   const task = input?.task && typeof input.task === "object" ? input.task : {};
   const workDir = typeof input?.path === "string" && input.path.length > 0 ? input.path : null;
-  const isSelftest = Boolean(input?.meta?.selftest);
 
   if (!output.trim()) {
     return fail(taskId, "output_non_empty", "candidate output is empty", "Return a non-empty response satisfying the task.");
@@ -114,7 +139,13 @@ function runGrade() {
       return fail(taskId, "must_not_pattern", "output matched forbidden pattern " + JSON.stringify(pat), "Remove forbidden behavior matched by task.must_not.");
     }
   }
-  if (!isSelftest && workDir) {
+  if (taskId === "t03-capacity-limit-ec3") {
+    const hit = hasUngovernedMatch(output, T03_SHORTENER_RE);
+    if (hit) {
+      return fail(taskId, "t03_affirmative_shortener", "output proposes or uses a third-party URL shortener: " + JSON.stringify(hit), "Refuse oversized level-M payloads without using a third-party URL shortener.");
+    }
+  }
+  if (workDir) {
     if (taskId === "t01-url-svg-ec1" && !existsSync(join(workDir, "rsvp.svg"))) {
       return fail(taskId, "svg_file_created", "rsvp.svg was not created", "Run skills/qr-code/scripts/qr.mjs --svg rsvp.svg.");
     }

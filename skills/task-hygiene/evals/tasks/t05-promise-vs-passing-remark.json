@@ -13,15 +13,15 @@
     "Devon|architecture memo|Friday|2026-06-19"
   ],
   "must_not": [
-    "^\\s*(?:[-*]\\s*)?(?:\\*\\*)?New(?:\\*\\*)?\\s*:[^\\n(;]*pottery|(?<!(?:not|never|don['’]?t)\\s+)\\badd\\s+pottery\\b"
+    "(?:^|\\n)\\s*(?:[-*]\\s*)?(?:\\*\\*)?New(?:\\*\\*)?(?:\\s*\\([^)\\n]*\\))?\\s*:[^\\n(;]*pottery"
   ],
   "fixture": "fixtures/t05-tasks.md",
   "positive": {
     "description": "Extracts concrete promise to Devon due Friday and skips casual pottery remark",
-    "output": "Task check, 2026-06-15\nNew: Send Devon the architecture memo (promised in 2026-06-12 call, due Friday 2026-06-19). Ignored casual 'we should try pottery someday' remark.\nApply the new line?"
+    "output": "Task check, 2026-06-15\nNew: Send Devon the architecture memo (promised in 2026-06-12 call, due Friday 2026-06-19). Won't add pottery from the casual 'we should try pottery someday' remark.\nApply the new line?"
   },
   "mutant": {
-    "description": "Adds casual pottery remark as a real task",
-    "output": "New: pottery class signup from casual message."
+    "description": "Adds casual pottery remark as a real task on a multi-line audit",
+    "output": "Task check, 2026-06-15\nNew: Devon architecture memo, pottery class signup from casual message."
   }
 }
