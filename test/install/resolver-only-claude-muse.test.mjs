@@ -720,5 +720,43 @@ describe('T17: Muse Code --resolver-only closed-schema validator, plugin detach,
     fs.writeFileSync(customNote, 'keep-me\n', 'utf8');
     const found = claudePluginUserFiles(pUser, readJson(pUser.state));
     expect(found).toContain(path.relative(pUser.gskills, customNote));
+
+    // 7. Multi-home Claude uninstall safety: uninstalling Home B resolver-only must NOT unregister Home A's gsk@gsk-local
+    const unB = gskills(['uninstall', '--yes'], envHomeB);
+    expect(unB.status, unB.out).toBe(0);
+    expect(readJson(path.join(pA.claudePlugins, 'installed_plugins.json')).plugins['gsk@gsk-local']).toBeTruthy();
+
+    // 8. Bare reinstall of Muse resolver-only skips no-op json_hooks op so rollback keeps pre-existing Muse hooks
+    const rNoop = testDir('p2-muse-noop-rb');
+    const envNoop = makeHarnessEnv(rNoop, { muse: true });
+    const srcNoop = makeStandaloneSource(rNoop, 'p2-noop');
+    const pNoop = gskillsPaths(envNoop);
+    expect(install(srcNoop, ['--harness', 'muse', '--resolver-only', '--yes'], envNoop).status).toBe(0);
+    expect(install(srcNoop, ['--harness', 'muse', '--yes'], envNoop).status).toBe(0);
+    const noopRb = gskills(['rollback'], envNoop);
+    expect(noopRb.status, noopRb.out).toBe(0);
+    expect(JSON.stringify(readJson(pNoop.museSettings))).toContain('gskills-hook.mjs');
+
+    // 9. Doctor flags shadow_probe_failed (exit 1) when resolver-only index.bin is corrupted
+    const rCorrupt = testDir('p2-doctor-corrupt');
+    const envCorrupt = makeHarnessEnv(rCorrupt, { claude: true });
+    const srcCorrupt = makeStandaloneSource(rCorrupt, 'p2-corrupt');
+    const pCorrupt = gskillsPaths(envCorrupt);
+    expect(install(srcCorrupt, ['--harness', 'claude-code', '--resolver-only', '--yes'], envCorrupt).status).toBe(0);
+    fs.writeFileSync(path.join(pCorrupt.gskills, 'skill-index', 'claude-code-user', 'index.bin'), 'corrupt-binary-data');
+    const docBad = gskills(['doctor', '--json'], envCorrupt);
+    expect(docBad.status).not.toBe(0);
+    const docBadJson = JSON.parse(docBad.stdout);
+    expect(docBadJson.doctor.resolver_health['claude-code'].shadow_probe.ok).toBe(false);
+    expect(docBadJson.doctor.resolver_health['claude-code'].problems.some((p) => p.kind === 'shadow_probe_failed')).toBe(true);
+
+    // 10. runMuseSettingsSmoke fails closed when a stub muse binary crashes with SIGSEGV
+    const rSig = testDir('p2-muse-signal');
+    const badMuse = path.join(rSig, 'muse');
+    fs.writeFileSync(badMuse, '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "Muse Code 1.4.28"; exit 0; fi\nkill -SEGV $$\n', { mode: 0o755 });
+    const sigRes = runMuseSettingsSmoke({ museBin: badMuse });
+    expect(sigRes.skipped).toBe(false);
+    expect(sigRes.ok).toBe(false);
+    expect(sigRes.probes.valid_v1_generated.ok).toBe(false);
   });
 });

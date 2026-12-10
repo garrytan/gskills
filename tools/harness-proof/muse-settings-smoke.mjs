@@ -60,10 +60,11 @@ function runMuse(museBin, args, env, cwd, timeoutMs) {
     timeout: timeoutMs,
   });
   return {
-    status: r.status ?? (r.error ? -1 : 0),
+    status: r.signal ? -1 : (r.status ?? (r.error ? -1 : 0)),
+    signal: r.signal ?? null,
     stdout: r.stdout ?? '',
     stderr: r.stderr ?? '',
-    error: r.error ? String(r.error.message ?? r.error) : null,
+    error: r.error ? String(r.error.message ?? r.error) : (r.signal ? 'terminated by signal ' + r.signal : null),
   };
 }
 
