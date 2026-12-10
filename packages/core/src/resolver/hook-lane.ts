@@ -2,7 +2,7 @@ import {readJsonFile,readLaneSettings,scanRouterCarriers,LANE_PAYLOAD_CHARS_MAX}
 export {readLaneSettings,skillResolverOwner,type LaneSettings,LANE_PAYLOAD_CHARS_MAX,LANE_PAYLOAD_CHARS_MIN,LANE_PAYLOAD_CHARS_DEFAULT} from '../util/carriers.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, unlinkSync } from 'node:fs';
-import { mkdir, readFile, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, rename, stat, unlink, utimes, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative } from 'node:path';
 import type { Worker } from 'node:worker_threads';
@@ -249,6 +249,42 @@ async function scheduleBuild(
   return shouldSpawn;
 }
 
+/** Reset exhausted/accumulated fallback rebuild attempts after a healthy turn while preserving the stamp's cooldown mtime. */
+async function resetFallbackRebuildBudgets(home: string, catalogs: readonly string[]): Promise<void> {
+  const dir = logsDir(home);
+  for (const catalog of catalogs) {
+    let safeName: string;
+    try { safeName = assertCatalogName(catalog); } catch { continue; }
+    const stamp = join(dir, `spawn-${safeName}.stamp`);
+    const lock = join(dir, `spawn-${safeName}.lock`);
+    let raw: string;
+    try { raw = (await readFile(stamp, 'utf8')).trim(); } catch { continue; }
+    if (!raw) continue;
+    let parsed: { generation?: unknown; attempts?: unknown };
+    try { parsed = JSON.parse(raw); } catch { continue; }
+    if (typeof parsed.generation !== 'string' || !parsed.generation.endsWith(':fallback')) continue;
+    const lockToken = `${process.pid}:${randomBytes(8).toString('hex')}`;
+    try {
+      await writeFile(lock, lockToken, { flag: 'wx', mode: 0o600 });
+    } catch { continue; }
+    try {
+      const st = await stat(stamp);
+      const curRaw = (await readFile(stamp, 'utf8')).trim();
+      const cur = JSON.parse(curRaw) as { generation?: unknown };
+      if (typeof cur.generation === 'string' && cur.generation.endsWith(':fallback')) {
+        const tmp = join(dir, `spawn-${safeName}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
+        await writeFile(tmp, JSON.stringify({ generation: 'recovered', attempts: 0 }), { mode: 0o600 });
+        await utimes(tmp, st.atime, st.mtime);
+        await rename(tmp, stamp);
+      }
+    } catch { /* best effort */ } finally {
+      try {
+        if ((await readFile(lock, 'utf8')) === lockToken) await unlink(lock);
+      } catch { /* lock already gone */ }
+    }
+  }
+}
+
 export interface LaneIo {
   stdin?: NodeJS.ReadableStream & { isTTY?: boolean };
   /** Pre-parsed hook event for single-pass dispatchers (avoids re-reading or re-serializing stdin). */
@@ -439,6 +475,7 @@ async function laneTurn(event: 'user-prompt' | 'session-start', harness: LaneHar
     const gc = { files: LANE_GC_FILES, until: performance.now() + turnLeft() - GC_RESERVE_MS };
     await commitSessionAsync(home, posted.pending.key, { ...posted.pending.delta, ...(hookEvent.history !== undefined ? { history: hookEvent.history } : {}) }, ctl.commit, gc);
   }
+  if (!ctl.expired) await resetFallbackRebuildBudgets(home, catalogs).catch(() => { /* best-effort recovery bookkeeping */ });
   if (out.block && !ctl.expired) await (io.adapters?.dormancy?.noteSurfaced ?? noteSurfaced)(home, out.suggestions.flatMap(s => [s.name, ...(s.path ? [basename(dirname(s.path))] : [])]), harness, undefined, harness === 'hermes' && io.runtime.hermesActivationObservable !== undefined ? { observable: io.runtime.hermesActivationObservable } : undefined).catch(() => { /* the surfaced record never fails a turn, and runs after the session commit */ });
   return { outcome, catalogs, router: routerLog, vectors };
 }

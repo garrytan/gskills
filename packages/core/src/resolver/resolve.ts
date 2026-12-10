@@ -551,9 +551,20 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       let l: Loaded = { ...source.open(home, n, opts.runtime.rebuildCommandPrefix), stale: null };
       loaded.push(l);
       if (mustVerifyDigest) {
-        verifyOpenedCatalogDigest(home, l, opts.runtime.rebuildCommandPrefix, check);
-        if (opts.verifyDigest && l.publishing && input.expected_catalog_hash === undefined) {
-          // Concurrent publish may have landed between opening index.bin and reading receipt.json; reopen once cleanly.
+        const allowReopenRetry = Boolean(opts.verifyDigest && input.expected_catalog_hash === undefined);
+        let needsReopen = false;
+        try {
+          verifyOpenedCatalogDigest(home, l, opts.runtime.rebuildCommandPrefix, check);
+          if (allowReopenRetry && l.publishing) needsReopen = true;
+        } catch (err) {
+          if (allowReopenRetry && err instanceof ResolverError && err.code === 'skill_index_incompatible' && err.context?.reason === 'corrupt') {
+            needsReopen = true;
+          } else {
+            throw err;
+          }
+        }
+        if (needsReopen) {
+          // Concurrent publish (same-size or different-size) may have landed between opening index.bin and reading receipt.json; reopen once cleanly.
           loaded.pop();
           source.done([l]);
           check();

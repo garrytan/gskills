@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -1166,16 +1166,28 @@ test('pre-v1.1.0 hardening: no-op rebuild generations reset retry cap, digest ve
   );
   assert.equal(stricterV4.output.block, '', 'higher top_gate must tighten the calibrated v4 gate monotonically');
 
-  // Verify fileDigest honors check() deadline callback and caches immutable digest
+  // Verify fileDigest honors check() deadline callback, caches immutable in-memory snapshots, and revalidates live fd-backed readers
   const rdr = IndexReader.open(binPath, undefined, ['gskills'], undefined, 'codex-user');
   try {
     assert.throws(() => rdr.fileDigest(() => { throw new Error('deadline_hit'); }), /deadline_hit/);
     const d1 = rdr.fileDigest();
-    const d2 = rdr.fileDigest(() => { throw new Error('should_not_rehash_cached'); });
+    const d2 = rdr.fileDigest();
     assert.equal(d1.sha256, d2.sha256);
     assert.equal(d1.size, d2.size);
   } finally {
     rdr.close();
+  }
+  const metaRdr = IndexReader.openMeta(binPath, undefined, ['gskills'], undefined, 'codex-user');
+  try {
+    const m1 = metaRdr.fileDigest();
+    const flipped = Buffer.from(origBin);
+    flipped[flipped.length - 1] ^= 0x01;
+    writeFileSync(binPath, flipped);
+    const m2 = metaRdr.fileDigest();
+    assert.notEqual(m1.sha256, m2.sha256, 'fd-backed reader must revalidate live inode bytes instead of returning a stale cached digest');
+  } finally {
+    writeFileSync(binPath, origBin);
+    metaRdr.close();
   }
 
   // Verify corrupted secondary catalog targets only the corrupt catalog in failOpen output and lane rebuilds (never healthy sibling)
@@ -1186,7 +1198,7 @@ test('pre-v1.1.0 hardening: no-op rebuild generations reset retry cap, digest ve
     join(projSkills, 'proj-only', 'SKILL.md'),
     ['---', 'name: proj-only', 'description: Project helper', 'triggers:', '  - run project helper', '---', 'Helper body.', ''].join('\n'),
   );
-  const projCat = 'codex-project-' + createHash('sha256').update(projSkills).digest('hex').slice(0, 16);
+  const projCat = 'codex-project-' + createHash('sha256').update(realpathSync(projSkills)).digest('hex').slice(0, 16);
   await buildSkillIndex({ catalog: projCat, dirs: [projSkills], scope: 'project', harness: 'codex' }, { runtime: host, env: {} });
   const badBinPath = join(host.paths.stateRoot, 'skill-index', projCat, 'index.bin');
   const badBytes = Buffer.from(readFileSync(badBinPath));
@@ -1212,6 +1224,39 @@ test('pre-v1.1.0 hardening: no-op rebuild generations reset retry cap, digest ve
   });
   assert.equal(siblingSpawns.length, 1, 'corrupt secondary catalog must trigger exactly one rebuild');
   assert.ok(siblingSpawns[0].includes(projCat) && !siblingSpawns[0].includes('codex-user'), 'healthy sibling catalog must not be rebuilt when only project catalog is corrupt');
+
+  // Verify fallback retry budget resets after healthy recovery across 4 separate incidents with the same receipt checksum
+  const projStampPath = join(host.paths.stateRoot, 'skill-index', 'logs', 'spawn-' + projCat + '.stamp');
+  const origProjBin = readFileSync(badBinPath);
+  // Restore clean projCat, then simulate 3 more recover -> healthy -> age-cooldown -> corrupt cycles (4 total incidents)
+  for (let incident = 2; incident <= 4; incident++) {
+    await buildSkillIndex({ catalog: projCat, dirs: [projSkills], scope: 'project', harness: 'codex' }, { runtime: host, env: {} });
+    // Healthy turn clears fallback retry budget while preserving cooldown mtime
+    await runSkillResolverLane('user-prompt', 'codex', {
+      event: { prompt: 'generate a qr code', cwd: projRoot },
+      cwd: projRoot,
+      runtime: host,
+      env: { HOME: root, GBRAIN_TEST_SKILL_LANE_START_MS: '5000' },
+      deadlineMs: 5_000,
+      write: async () => {},
+      exit: () => {},
+      adapters: { spawn: { spawnDetached(argv) { siblingSpawns.push(argv); return true; } } },
+    });
+    const agedProj = new Date(Date.now() - 120_000);
+    utimesSync(projStampPath, agedProj, agedProj);
+    writeFileSync(badBinPath, origProjBin);
+    await runSkillResolverLane('user-prompt', 'codex', {
+      event: { prompt: 'generate a qr code', cwd: projRoot },
+      cwd: projRoot,
+      runtime: host,
+      env: { HOME: root, GBRAIN_TEST_SKILL_LANE_START_MS: '5000' },
+      deadlineMs: 5_000,
+      write: async () => {},
+      exit: () => {},
+      adapters: { spawn: { spawnDetached(argv) { siblingSpawns.push(argv); return true; } } },
+    });
+    assert.equal(siblingSpawns.length, incident, 'recovered catalog must allow fallback rebuild on incident ' + incident);
+  }
 
   // Verify legacy v3 catalog keeps raw ratio >= top_gate behavior verbatim
   convertCatalogToV3(host.paths.stateRoot, 'codex-user', { ownerPrefix: 'gskills' });

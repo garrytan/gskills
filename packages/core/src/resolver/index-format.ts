@@ -881,14 +881,14 @@ export class IndexReader {
     return IndexReader.openInternal(path, false, fixArgv, prefix, 0, catalog);
   }
 
-  /** Authenticate the index bytes against its receipt without TOCTOU (cached per immutable snapshot; honors optional deadline check callback). */
+  /** Authenticate the index bytes against its receipt without TOCTOU (caches immutable in-memory buffer snapshots only; revalidates live fd-backed readers; honors optional deadline check callback). */
   fileDigest(check?: () => void): { size: number; sha256: string } {
-    if (this._digest !== null) return this._digest;
     check?.();
     if (this.buf !== null) {
-      const out = { size: this.buf.byteLength, sha256: createHash('sha256').update(this.buf).digest('hex') };
-      this._digest = out;
-      return out;
+      if (this._digest === null) {
+        this._digest = { size: this.buf.byteLength, sha256: createHash('sha256').update(this.buf).digest('hex') };
+      }
+      return this._digest;
     }
     const size = fstatSync(this.fd).size;
     const hash = createHash('sha256');
@@ -902,9 +902,7 @@ export class IndexReader {
       hash.update(chunk.subarray(0, n));
       pos += n;
     }
-    const out = { size, sha256: hash.digest('hex') };
-    this._digest = out;
-    return out;
+    return { size, sha256: hash.digest('hex') };
   }
 
   private static openInternal(

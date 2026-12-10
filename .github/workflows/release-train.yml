@@ -69,10 +69,12 @@ jobs:
           REPO: ${{ github.repository }}
           REPAIR_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.repair_tag || '' }}
         run: |
+          MAIN_SHA="$(git rev-parse HEAD)"
           if [ -n "$REPAIR_TAG" ]; then
             printf '%s' "$REPAIR_TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::Invalid repair_tag '$REPAIR_TAG' (expected vX.Y.Z)"; exit 1; }
             git rev-parse --verify --quiet "refs/tags/$REPAIR_TAG^{commit}" >/dev/null || { echo "::error::repair_tag $REPAIR_TAG does not exist"; exit 1; }
             git rev-parse --verify --quiet "refs/tags/manifest/$REPAIR_TAG^{blob}" >/dev/null || { echo "::error::manifest/$REPAIR_TAG blob tag does not exist"; exit 1; }
+            git merge-base --is-ancestor "refs/tags/$REPAIR_TAG^{commit}" "$MAIN_SHA" || { echo "::error::repair_tag $REPAIR_TAG is not an ancestor of main ($MAIN_SHA)"; exit 1; }
             git checkout --detach "refs/tags/$REPAIR_TAG^{commit}"
           fi
           HEAD_SHA="$(git rev-parse HEAD)"
@@ -153,6 +155,9 @@ jobs:
           WANT_PROMOTE="$PROMOTE_DUE"
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             WANT_PROMOTE="${{ inputs.promote_stable }}"
+          fi
+          if [ -n "$STABLE_SHA" ] && [ "$HEAD_SHA" = "$STABLE_SHA" ]; then
+            WANT_PROMOTE="false"
           fi
           RELEASE_ASSETS_MISSING="false"
           if [ "$TAG_EXISTS" = "true" ] && { [ "$RUNTIME_CHANGED" = "true" ] || [ -n "$REPAIR_TAG" ]; }; then
@@ -433,6 +438,11 @@ jobs:
             CUR_STABLE_REF="$(git ls-remote origin refs/tags/stable | awk '{print $1}' | head -n1)"
             if [ -n "$CUR_STABLE_REF" ]; then
               git fetch --quiet origin +refs/tags/stable:refs/remotes/origin/stable-live
+              CUR_STABLE_COMMIT="$(git rev-parse 'refs/remotes/origin/stable-live^{commit}')"
+              if [ "$CUR_STABLE_COMMIT" = "$HEAD_SHA" ]; then
+                echo "stable already points to $HEAD_SHA; skipping tag rewrite to preserve dwell timestamp."
+                exit 0
+              fi
               if ! git merge-base --is-ancestor 'refs/remotes/origin/stable-live^{commit}' "$HEAD_SHA"; then
                 echo "::warning::Skipping stable promotion: current stable ($CUR_STABLE_REF) is not an ancestor of $HEAD_SHA (preventing rollback)."
                 exit 0
@@ -518,8 +528,8 @@ jobs:
           EXPECTED_SUM_LINE="$(printf '%s  %s' "$EXPECTED_TGZ_SHA" "$TGZ_NAME")"
           ACTUAL_SUM_LINE="$(tr -d '\r\n' < "$SUM")"
           [ "$ACTUAL_SUM_LINE" = "$EXPECTED_SUM_LINE" ] || { echo "::error::Checksum file content mismatch"; exit 1; }
-          if gh release view "$NEXT_TAG" >/dev/null 2>&1; then
-            EXISTING_ASSETS="$(gh release view "$NEXT_TAG" --json assets --jq '.assets[].name')"
+          PUB_ERR_FILE="$RUNNER_TEMP/gh-release-publish-view.err"
+          if EXISTING_ASSETS="$(gh release view "$NEXT_TAG" --json assets --jq '.assets[].name' 2>"$PUB_ERR_FILE")"; then
             VERIFY_DIR="$RUNNER_TEMP/verify-release-assets"
             rm -rf "$VERIFY_DIR" && mkdir -p "$VERIFY_DIR"
             for FILE in "$TGZ" "$SUM"; do
@@ -538,7 +548,13 @@ jobs:
               fi
             done
           else
-            gh release create "$NEXT_TAG" "$TGZ" "$SUM" --title "$NEXT_TAG" --generate-notes
+            PUB_ERR="$(cat "$PUB_ERR_FILE" 2>/dev/null || true)"
+            if printf '%s' "$PUB_ERR" | grep -Eqi 'release not found|HTTP 404'; then
+              gh release create "$NEXT_TAG" "$TGZ" "$SUM" --title "$NEXT_TAG" --generate-notes
+            else
+              echo "::error::Failed to inspect GitHub Release $NEXT_TAG before publish: $PUB_ERR"
+              exit 1
+            fi
           fi
           FINAL_ASSETS="$(gh release view "$NEXT_TAG" --json assets --jq '.assets[].name')"
           printf '%s\n' "$FINAL_ASSETS" | grep -Fxq "$TGZ_NAME" || { echo "::error::Release asset $TGZ_NAME missing after publish"; exit 1; }
@@ -565,6 +581,11 @@ jobs:
           CUR_STABLE_REF="$(git ls-remote origin refs/tags/stable | awk '{print $1}' | head -n1)"
           if [ -n "$CUR_STABLE_REF" ]; then
             git fetch --quiet origin +refs/tags/stable:refs/remotes/origin/stable-live
+            CUR_STABLE_COMMIT="$(git rev-parse 'refs/remotes/origin/stable-live^{commit}')"
+            if [ "$CUR_STABLE_COMMIT" = "$HEAD_SHA" ]; then
+              echo "stable already points to $HEAD_SHA; skipping tag rewrite to preserve dwell timestamp."
+              exit 0
+            fi
             if ! git merge-base --is-ancestor 'refs/remotes/origin/stable-live^{commit}' "$HEAD_SHA"; then
               echo "::warning::Skipping stable promotion: current stable ($CUR_STABLE_REF) is not an ancestor of $HEAD_SHA (preventing rollback)."
               exit 0
