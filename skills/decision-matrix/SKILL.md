@@ -1,7 +1,7 @@
 ---
 name: decision-matrix
 version: 1.0.0
-description: "Deterministic weighted multi-criteria decision matrix evaluation: normalizes criterion weights across maximize/minimize polarities, ranks candidates with per-criterion contributions, flags Pareto-dominated candidates, and runs +/-20% weight sensitivity perturbations plus exact analytical rank-reversal thresholds."
+description: "Evaluate a weighted multi-criteria decision matrix deterministically. Normalizes criterion weights, handles maximize and minimize criterion polarities, ranks candidates with per-criterion contributions, identifies Pareto-dominated candidates, and runs +/-20% weight sensitivity perturbations plus exact analytical rank-reversal crossover thresholds."
 triggers:
   - "weighted decision matrix"
   - "weighted scoring grid robustness"

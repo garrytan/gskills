@@ -1,14 +1,14 @@
 ---
 name: technical-seo-audit
 version: 1.0.0
-description: "Audit technical SEO crawlability and indexability for live public URLs or offline HTML, robots.txt, and sitemap.xml files: checks title/metadata directives, rel=canonical, BCP-47 hreflang clusters, JSON-LD schemas, heading/alt structure, nofollow links, crawl directives, and SSRF-safe fetching."
+description: "Audit technical SEO hygiene for a live public URL or offline HTML, robots.txt, and sitemap.xml files. Checks title and meta tags, indexability and canonical URLs, BCP-47 hreflang clusters, JSON-LD structured data schemas, heading and image alt structure, internal nofollow links, robots.txt crawl directives, and XML sitemap validity using DNS-pinned SSRF-safe page fetching."
 triggers:
   - "technical SEO audit"
-  - "check rel=canonical and hreflang"
+  - "check canonical tags and hreflang"
   - "validate robots.txt and sitemap.xml"
   - "audit JSON-LD structured data"
-  - "diagnose search crawlability and noindex directives"
-  - "check SEO metadata and crawlability"
+  - "why isn't this page indexed in search"
+  - "check meta tags and crawlability"
   - "inspect HTML SEO hygiene"
 tools:
   - exec
@@ -32,7 +32,7 @@ files or live public URLs. Live fetches always use DNS-pinned, SSRF-safe
 ```bash
 node skills/technical-seo-audit/scripts/seo-audit.mjs --selftest --json
 node skills/technical-seo-audit/scripts/seo-audit.mjs skills/technical-seo-audit/examples/hello-site.html \
-  --base-url https://acme.test/docs/getting-started \
+  --base-url https://example.com/docs/getting-started \
   --robots skills/technical-seo-audit/examples/hello-robots.txt \
   --sitemap skills/technical-seo-audit/examples/hello-sitemap.xml --json
 ```
@@ -48,7 +48,7 @@ node skills/technical-seo-audit/scripts/seo-audit.mjs skills/technical-seo-audit
 - **Meta & indexability:** `<title>` and meta description length, viewport, charset, `html[lang]`, accidental `noindex`, Open Graph, and Twitter card completeness.
 - **Canonicals & hreflang:** single absolute canonical, HTTPS-to-HTTP downgrade, canonical/noindex conflict, BCP-47 locale validation, self-reference, duplicate locales, and `x-default`.
 - **Structured data:** JSON-LD syntax, `schema.org` `@context`, `@type`, `@graph` traversal, and required fields for Article, Product, FAQPage, BreadcrumbList, Organization, and WebSite.
-- **Crawl files & content:** `robots.txt` wildcard or path-specific `Disallow` (including sitemap URL cross-check), XXE-safe `sitemap.xml` validation, heading hierarchy, missing `alt`, thin content, and internal `rel="nofollow"`.
+- **Crawl files & content:** `robots.txt` blanket or path-specific `Disallow` (including sitemap URL cross-check), XXE-safe `sitemap.xml` validation, heading hierarchy, missing `alt`, thin content, and internal `rel="nofollow"`.
 
 ## Errors
 

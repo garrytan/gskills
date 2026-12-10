@@ -1,7 +1,7 @@
 ---
 name: data-viz-audit
 version: 1.0.0
-description: "Audit charts, plots, and visualization specs (Vega-Lite JSON, SVG, HTML chart embeds) for visual integrity and perceptual distortions: truncated y-axes, dual-axis traps, missing titles, axis labels, or units, overplotting, text-label collision, WCAG contrast, and colorblind-unsafe palettes."
+description: "Audit charts, plots, and visualization specifications (Vega-Lite JSON, SVG charts, and HTML chart embeds) for visual integrity and perceptual flaws: truncated y-axis distortion, dual-axis traps, missing titles, axis labels, or units, scatter overplotting, text label overlap, low contrast, and colorblind-unsafe palettes."
 triggers:
   - "audit this chart for misleading axes"
   - "check Vega-Lite spec or SVG chart"
