@@ -287,6 +287,22 @@ describe("skills/code-security-audit", () => {
         chmodSync(locked, 0o644);
       }
     }
+
+    const gitDelDir = join(root, "git-deleted-tracked");
+    rmSync(gitDelDir, { recursive: true, force: true });
+    mkdirSync(gitDelDir, { recursive: true });
+    writeFileSync(join(gitDelDir, "keep.js"), "export const ok = 1;\n");
+    writeFileSync(join(gitDelDir, "gone.js"), "export const gone = 2;\n");
+    spawnSync("git", ["init", "-q"], { cwd: gitDelDir });
+    spawnSync("git", ["config", "user.email", "test@example.com"], { cwd: gitDelDir });
+    spawnSync("git", ["config", "user.name", "Test"], { cwd: gitDelDir });
+    spawnSync("git", ["add", "."], { cwd: gitDelDir });
+    spawnSync("git", ["commit", "-q", "-m", "init"], { cwd: gitDelDir });
+    rmSync(join(gitDelDir, "gone.js"));
+    const delRes = await scanRepo(gitDelDir, { useGit: true, hostProbe: false });
+    expect(delRes.enumeration.unreadable_files).toBe(0);
+    expect(delRes.enumeration.incomplete_coverage).toBe(false);
+    expect(delRes.exit_code).toBe(EXIT_CODES.OK);
   });
 
   test("relocated coding-only install works outside repo checkout with zero lib/install files (strict copyLib)", () => {

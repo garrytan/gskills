@@ -2,6 +2,7 @@
 // and body placeholders, so the outline and the slide master work) and one
 // self-contained HTML file. Both draw the positioned model from
 // deck-layout.mjs.
+import { createHash } from "node:crypto";
 import { escapeXml, writeZip } from "../../../lib/ooxml-zip.mjs";
 import { CANVAS, paletteOf, runsOf } from "./deck-layout.mjs";
 
@@ -200,8 +201,7 @@ export function writeHtml(model, { images = new Map() } = {}) {
     }).join("\n");
     return '<section class="slide' + (slide.inverse ? " inv" : "") + '" id="s' + slide.index + '" aria-label="Slide ' + slide.index + (slide.title ? ": " + h(slide.title) : "") + '">\n' + body + (slide.notes ? '\n<aside class="notes">' + h(slide.notes) + "</aside>" : "") + "\n</section>";
   });
-  const embed = JSON.stringify({ format: "gskills-deck-model", version: 1, canvas: model.canvas, theme: model.theme, meta: model.meta, slides: model.slides }).replace(/</g, "\\u003c");
-  return '<!doctype html>\n<html lang="' + h(model.meta.lang) + '">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>' + h(model.meta.title) + "</title>\n<style>\n"
+  const prefix = '<!doctype html>\n<html lang="' + h(model.meta.lang) + '">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>' + h(model.meta.title) + "</title>\n<style>\n"
     + ":root{" + vars(t.normal) + ";--frame:#0e0e0d;--frame-ink:#e9e6df;--stage-w:" + CANVAS.w + "px;--stage-h:" + CANVAS.h + "px;--heading:" + stack(t.heading, t.headingFamily) + ";--body:" + stack(t.body, t.bodyFamily) + "}\n"
     + "*{box-sizing:border-box}\nhtml,body{height:100%;margin:0}\nbody{background:var(--frame);color:var(--frame-ink);font-family:var(--body);line-height:1.4;overflow:hidden}\n"
     + ".deck{position:fixed;inset:0}\n.stage{position:absolute;left:50%;top:50%;width:var(--stage-w);height:var(--stage-h);margin:calc(var(--stage-h) / -2) 0 0 calc(var(--stage-w) / -2);transform-origin:center;transform:scale(var(--fit,1))}\n"
@@ -217,9 +217,8 @@ export function writeHtml(model, { images = new Map() } = {}) {
     + "@media print{@page{size:" + CANVAS.w + "px " + CANVAS.h + "px;margin:0}html,body{height:auto;overflow:visible;background:none}body{-webkit-print-color-adjust:exact;print-color-adjust:exact}.deck{position:static}.stage{position:static;height:auto;margin:0;transform:none}.slide{position:relative;visibility:visible;opacity:1;height:var(--stage-h);break-after:page}.chrome,.bar,.notes-panel{display:none}}\n"
     + "</style>\n<noscript><style>body{overflow:auto}.deck{position:static}.stage{position:static;height:auto;margin:0 auto;max-width:100%}.slide{position:relative;visibility:visible;opacity:1;height:var(--stage-h);margin-bottom:1rem}</style></noscript>\n</head>\n<body>\n"
     + '<div class="bar" aria-hidden="true"><i></i></div>\n<main class="deck"><div class="stage">\n' + sections.join("\n") + "\n</div></main>\n"
-    + '<pre class="notes-panel" hidden></pre>\n<nav class="chrome" aria-label="Slides"><button type="button" data-go="-1" aria-label="Previous slide">\u2190</button><span class="count" aria-live="polite"></span><button type="button" data-go="1" aria-label="Next slide">\u2192</button><button type="button" data-notes aria-label="Show or hide speaker notes">N</button></nav>\n'
-    + '<script type="application/json" id="deck-model">' + embed + "</script>\n"
-    + "<script>\n(function(){var d=document,S=[].slice.call(d.querySelectorAll('.slide')),stage=d.querySelector('.stage'),bar=d.querySelector('.bar i'),count=d.querySelector('.count'),panel=d.querySelector('.notes-panel'),i=0,x0=null;\n"
+    + '<pre class="notes-panel" hidden></pre>\n<nav class="chrome" aria-label="Slides"><button type="button" data-go="-1" aria-label="Previous slide">\u2190</button><span class="count" aria-live="polite"></span><button type="button" data-go="1" aria-label="Next slide">\u2192</button><button type="button" data-notes aria-label="Show or hide speaker notes">N</button></nav>\n';
+  const suffix = "\n<script>\n(function(){var d=document,S=[].slice.call(d.querySelectorAll('.slide')),stage=d.querySelector('.stage'),bar=d.querySelector('.bar i'),count=d.querySelector('.count'),panel=d.querySelector('.notes-panel'),i=0,x0=null;\n"
     + "function fit(){stage.style.setProperty('--fit',Math.min(innerWidth/" + CANVAS.w + ",innerHeight/" + CANVAS.h + "));}\n"
     + "function show(n){i=Math.max(0,Math.min(S.length-1,n));S.forEach(function(s,k){s.classList.toggle('is-current',k===i);s.setAttribute('aria-hidden',k===i?'false':'true');});bar.style.setProperty('--p',(i+1)/S.length);count.textContent=(i+1)+' / '+S.length;var a=S[i].querySelector('.notes');panel.textContent=a?a.textContent:'No notes for this slide.';try{history.replaceState(null,'','#'+(i+1));}catch(e){}}\n"
     + "d.addEventListener('keydown',function(e){if(e.metaKey||e.ctrlKey||e.altKey)return;var k=e.key;if(k==='ArrowRight'||k==='PageDown'||k===' '||k==='Enter'){if(e.target.tagName==='BUTTON'&&(k===' '||k==='Enter'))return;show(i+1);e.preventDefault();}else if(k==='ArrowLeft'||k==='PageUp'||k==='Backspace'){show(i-1);e.preventDefault();}else if(k==='Home')show(0);else if(k==='End')show(S.length-1);else if(k==='n'||k==='N')panel.hidden=!panel.hidden;else if(k==='f'||k==='F'){if(d.fullscreenElement)d.exitFullscreen();else if(d.documentElement.requestFullscreen)d.documentElement.requestFullscreen();}});\n"
@@ -227,4 +226,7 @@ export function writeHtml(model, { images = new Map() } = {}) {
     + "stage.addEventListener('click',function(e){var r=stage.getBoundingClientRect();show(i+(e.clientX-r.left<r.width/3?-1:1));});\n"
     + "d.addEventListener('touchstart',function(e){x0=e.changedTouches[0].clientX;},{passive:true});d.addEventListener('touchend',function(e){if(x0===null)return;var dx=e.changedTouches[0].clientX-x0;x0=null;if(Math.abs(dx)>40)show(i+(dx<0?1:-1));},{passive:true});\n"
     + "addEventListener('resize',fit);addEventListener('hashchange',function(){show((parseInt(location.hash.slice(1),10)||1)-1);});fit();show((parseInt(location.hash.slice(1),10)||1)-1);})();\n</script>\n</body>\n</html>\n";
+  const renderHash = createHash("sha256").update(prefix + "\0" + suffix).digest("hex");
+  const embed = JSON.stringify({ format: "gskills-deck-model", version: 1, renderHash, canvas: model.canvas, theme: model.theme, meta: model.meta, slides: model.slides }).replace(/</g, "\\u003c");
+  return prefix + '<script type="application/json" id="deck-model">' + embed + "</script>" + suffix;
 }

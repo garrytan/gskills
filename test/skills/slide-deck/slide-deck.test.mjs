@@ -260,6 +260,10 @@ describe("slide-deck: the HTML file", () => {
     expect(edited.rep.summary.layout).toBe("stale");
     expect(edited.rep.verdict).toBe("not_measured");
     expect(edited.rep.summary.text_boxes_unmeasured).toBeGreaterThan(0);
+    const cssEdited = checkFile(write(dir, "css-edited.html", html.replace("</style>", "\n.slide .el{left:2000px}\n</style>")));
+    expect(cssEdited.rep.summary.layout).toBe("stale");
+    expect(cssEdited.rep.verdict).toBe("not_measured");
+    expect(cssEdited.rep.summary.text_boxes_unmeasured).toBeGreaterThan(0);
     const outside = checkFile(write(dir, "cdn.html", html.replace("</head>", '<link rel="stylesheet" href="https://example.com/a.css"><script src="//example.com/a.js"></script></head>')));
     expect(outside.rep.findings.filter((f) => f.rule_id === "deck/external-url").length).toBe(2);
     expect(outside.rep.verdict).toBe("fail");
@@ -676,6 +680,26 @@ describe("slide-deck: command line", () => {
     expect(logged).toContain("-env:UserInstallation=file://");
     expect(logged).toContain("PROXY=http://127.0.0.1:1");
     expect(logged).toContain("VCL=svp");
+
+    const raceDir = path.join(dir, "png-race");
+    fs.mkdirSync(raceDir, { recursive: true });
+    const raceBin = path.join(dir, "race-bin");
+    fs.mkdirSync(raceBin, { recursive: true });
+    fs.writeFileSync(path.join(raceBin, "soffice"), fs.readFileSync(path.join(fakeBin, "soffice")), { mode: 0o755 });
+    fs.writeFileSync(path.join(raceBin, "pdftoppm"), [
+      "#!/bin/sh",
+      "prefix=''",
+      'for arg in "$@"; do prefix="$arg"; done',
+      'printf "EXISTING" > ' + JSON.stringify(path.join(raceDir, "slide-01.png")),
+      'printf "PNG1" > "${prefix}-1.png"',
+    ].join("\n") + "\n", { mode: 0o755 });
+    const raced = run(["render", "deck.pptx", "png-race", "--json"], {
+      cwd: dir,
+      env: { PATH: raceBin + path.delimiter + (process.env.PATH || "") },
+    });
+    expect(raced.status).toBe(2);
+    expect(raced.err.code).toBe("GSKILLS_DECK_DEST_EXISTS");
+    expect(fs.readFileSync(path.join(raceDir, "slide-01.png"), "utf8")).toBe("EXISTING");
   });
 
   test("kinds lists every slide kind, and the selftest passes", () => {

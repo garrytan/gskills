@@ -34,7 +34,7 @@ const MAX_COL = 16384;
 const MAX_ROW = 1048576;
 const MAX_RANGE_CELLS = 100_000;
 const MAX_EVAL_STEPS = 100_000;
-const MAX_RANGE_CELL_VISITS = 500_000;
+const MAX_RANGE_CELL_VISITS = 2_000_000;
 const DEFAULT_TOLERANCE = 1e-6;
 const DEFAULT_RECALC_TIMEOUT_MS = 30_000;
 
@@ -495,10 +495,17 @@ function matchWildcard(text, pattern) {
   return pi === toks.length;
 }
 
+function excelNumCmp(a, b) {
+  if (a === b) return 0;
+  const na = a === 0 ? 0 : Number(a.toPrecision(15));
+  const nb = b === 0 ? 0 : Number(b.toPrecision(15));
+  return na === nb ? 0 : na < nb ? -1 : 1;
+}
+
 function matchCriteria(val, criteria) {
   if (isErrVal(val) || isErrVal(criteria)) return false;
   if (typeof criteria === "number") {
-    return typeof val === "number" && Math.abs(val - criteria) < 1e-12;
+    return typeof val === "number" && excelNumCmp(val, criteria) === 0;
   }
   if (typeof criteria === "boolean") {
     return typeof val === "boolean" && val === criteria;
@@ -659,6 +666,7 @@ export function evaluateWorkbook(workbook) {
   const cycles = new Set();
   let steps = 0;
   let rangeCellVisits = 0;
+  const rangeCache = new Map();
 
   function evalCell(sheet, ref) {
     const s = sheetMap.get(sheetKey(sheet));
@@ -669,7 +677,7 @@ export function evaluateWorkbook(workbook) {
     const cell = s.cells.get(normRef);
     if (!cell) return { evaluated: true, value: null };
     if (!cell.formula) {
-      if (cell.type === "e" || (typeof cell.value === "string" && EXCEL_ERRORS.has(cell.value))) {
+      if (cell.type === "e") {
         return { evaluated: true, value: errVal(String(cell.value)) };
       }
       return { evaluated: true, value: cell.value ?? null };
@@ -733,27 +741,52 @@ export function evaluateWorkbook(workbook) {
   function evalRangeValues(node, currentSheet) {
     const rngNode = asRangeNode(node);
     if (!rngNode) return errVal("#VALUE!");
+    const sheet = rngNode.sheet || currentSheet;
+    const sk = sheetKey(sheet);
+    const c1 = Math.min(rngNode.start.col, rngNode.end.col);
+    const c2 = Math.max(rngNode.start.col, rngNode.end.col);
+    const r1 = Math.min(rngNode.start.row, rngNode.end.row);
+    const r2 = Math.max(rngNode.start.row, rngNode.end.row);
+    const cacheKey = sk + "!" + c1 + ":" + r1 + ":" + c2 + ":" + r2;
+    let overlapsVisiting = false;
+    for (const vk of visiting) {
+      const bang = vk.indexOf("!");
+      if (bang > 0 && vk.slice(0, bang) === sk) {
+        const vp = parseA1(vk.slice(bang + 1));
+        if (vp && vp.col >= c1 && vp.col <= c2 && vp.row >= r1 && vp.row <= r2) {
+          overlapsVisiting = true;
+          break;
+        }
+      }
+    }
+    if (!overlapsVisiting && rangeCache.has(cacheKey)) return rangeCache.get(cacheKey);
     const exp = expandRange(rngNode, currentSheet);
     if (exp.error) return unverified(exp.error);
-    rangeCellVisits += exp.cells.length;
-    if (rangeCellVisits > MAX_RANGE_CELL_VISITS) {
-      return unverified("eval_range_budget_exceeded");
+    if (!rangeCache.has(cacheKey)) {
+      rangeCellVisits += exp.cells.length;
+      if (rangeCellVisits > MAX_RANGE_CELL_VISITS) {
+        return unverified("eval_range_budget_exceeded");
+      }
     }
     const targetSheet = sheetMap.get(sheetKey(exp.sheet));
     if (!targetSheet) return errVal("#REF!");
     const flat = [];
     const matrix = [];
+    let hasCircular = false;
     for (const row of exp.rows) {
       const rowVals = [];
       for (const c of row) {
         const r = evalCell(targetSheet.name, c.ref);
         if (!r.evaluated) return unverified(r.reason);
+        if (r.circular) hasCircular = true;
         flat.push(r.value);
         rowVals.push(r.value);
       }
       matrix.push(rowVals);
     }
-    return { flat, matrix, width: exp.width, height: exp.height };
+    const out = { flat, matrix, width: exp.width, height: exp.height };
+    if (!hasCircular && !overlapsVisiting) rangeCache.set(cacheKey, out);
+    return out;
   }
 
   function evalNode(node, currentSheet) {
@@ -826,8 +859,7 @@ export function evaluateWorkbook(workbook) {
     const la = norm(a);
     const rb = norm(b);
     if (typeof la === "number" && typeof rb === "number") {
-      if (Math.abs(la - rb) < 1e-12) return 0;
-      return la < rb ? -1 : 1;
+      return excelNumCmp(la, rb);
     }
     if (typeof la === "string" && typeof rb === "string") {
       const s1 = la.toLowerCase();
@@ -1026,12 +1058,17 @@ export function evaluateWorkbook(workbook) {
         }
         return errVal("#N/A");
       }
+      let matched = false;
       let best = null;
       for (const row of table.matrix) {
-        if (compareExcel(row[0], needle) <= 0) best = row[ci - 1] ?? null;
-        else break;
+        if (compareExcel(row[0], needle) <= 0) {
+          matched = true;
+          best = row[ci - 1] ?? null;
+        } else {
+          break;
+        }
       }
-      return best === null ? errVal("#N/A") : best;
+      return matched ? best : errVal("#N/A");
     }
 
     if (fn === "INDEX") {
@@ -2343,7 +2380,7 @@ export async function auditWorkbookBuffer(buf, {
       const hCell = hSheet?.cells.get(ref);
 
       // Cached literal error token
-      if (cell.type === "e" || (typeof cell.value === "string" && EXCEL_ERRORS.has(cell.value))) {
+      if (cell.type === "e") {
         findings.push({
           rule_id: "xlsx/formula-error",
           severity: "critical",

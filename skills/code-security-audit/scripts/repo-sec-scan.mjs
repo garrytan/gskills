@@ -546,7 +546,9 @@ export async function scanRepo(repoDir, {
     const abs = join(root, rel);
     const read = readBoundedFile(abs, maxBytes);
     if (read.skipped) {
-      if (read.skipped !== "not-file" && read.skipped !== "ELOOP") unreadableFiles++;
+      if (read.skipped !== "not-file" && read.skipped !== "ELOOP" && !(enumRes.method === "git-ls-files" && read.skipped === "ENOENT")) {
+        unreadableFiles++;
+      }
       continue;
     }
     if (!isLikelyText(rel, read.buf)) {

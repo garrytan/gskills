@@ -3,6 +3,7 @@
 // offline HTML file, and checks any deck (.pptx, .html or the description)
 // for text that overflows, type that is too small, crowded slides, weak
 // contrast, soft images, outside resources and a broken package.
+import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -355,7 +356,9 @@ function checkHtmlText(text, opts) {
     try {
       const model = JSON.parse(text.slice(from + mark.length, to));
       if (model.format === "gskills-deck-model") {
-        const same = model.slides.length === sections.length && model.slides.every((sl, i) => squash(sl.elements.flatMap((el) => (el.kind === "text" ? el.paras.map((p) => p.text) : el.kind === "table" ? [...el.columns, ...el.rows.flat()] : []))) === squash(shown(sections[i]).map((t) => t.text)));
+        const actualHash = createHash("sha256").update(text.slice(0, from) + "\0" + text.slice(to + "</script>".length)).digest("hex");
+        const hashOk = typeof model.renderHash === "string" && model.renderHash === actualHash;
+        const same = hashOk && model.slides.length === sections.length && model.slides.every((sl, i) => squash(sl.elements.flatMap((el) => (el.kind === "text" ? el.paras.map((p) => p.text) : el.kind === "table" ? [...el.columns, ...el.rows.flat()] : []))) === squash(shown(sections[i]).map((t) => t.text)));
         if (same) { shape = lintShape(model); lint = lintDeck(shape, opts); layout = "embedded"; } else layout = "stale";
       }
     } catch { shape = null; lint = null; layout = "unreadable"; }
@@ -531,7 +534,7 @@ async function runRender([file, outDir, ...rest], flags) {
     mkdirSync(dest, { recursive: true });
     const outFiles = pages.map((p, i) => {
       const out = join(dest, slideName(i + 1));
-      writeFileAtomic(out, readFileSync(join(tmp, p)), { force: true, skill: SKILL });
+      writeFileAtomic(out, readFileSync(join(tmp, p)), { force: Boolean(flags.force), skill: SKILL });
       return out;
     });
     if (flags.force) {

@@ -511,6 +511,38 @@ describe("skills/spreadsheet-author", () => {
     expect(v("D6")).toBe(100);
     expect(v("D7")).toBe(10);
     expect(v("E2")).toBe("4.12345678901235E+15");
+
+    const edgeBuilt = buildWorkbookBuffer({
+      sheets: [
+        {
+          name: "Edge",
+          cells: {
+            A1: 1,
+            A2: 2,
+            C1: '=IFERROR(VLOOKUP(1,A1:B2,2,TRUE),99)',
+            C2: "=IF(0=0.0000000000001,10,20)",
+            C3: "#N/A",
+            C4: "=ISERROR(C3)",
+            C5: "=IF(0.1+0.2=0.3,1,0)",
+          },
+        },
+      ],
+    });
+    const edgeEv = evaluateWorkbook(parseWorkbookBuffer(edgeBuilt.buffer));
+    const ev2 = (r) => edgeEv.evalResults.get("edge!" + r)?.value;
+    expect(ev2("C1")).toBe(0);
+    expect(ev2("C2")).toBe(20);
+    expect(ev2("C4")).toBe(false);
+    expect(ev2("C5")).toBe(1);
+    const edgeAudit = await auditWorkbookBuffer(edgeBuilt.buffer, {
+      recalc: "off",
+      tieouts: [
+        { id: "vlookup-blank", cell: "Edge!C1", expected: 0 },
+        { id: "small-diff", cell: "Edge!C2", expected: 20 },
+      ],
+    });
+    expect(edgeAudit.ok).toBe(true);
+    expect(edgeAudit.findings).toEqual([]);
     const audited = await auditWorkbookBuffer(built.buffer, { recalc: "off" });
     expect(audited.ok).toBe(true);
     expect(audited.findings).toEqual([]);

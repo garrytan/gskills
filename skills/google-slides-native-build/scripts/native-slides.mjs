@@ -4,7 +4,7 @@
 // Google Drive converts it. Node built-ins only; the same layout always gives
 // the same bytes.
 import { randomBytes } from "node:crypto";
-import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { linkSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -334,12 +334,15 @@ export function main(argv, io = { out: (s) => process.stdout.write(s + "\n"), er
   let created = false;
   try {
     mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(temp, bytes, { flag: "wx" });
+    created = true;
     if (!force) {
-      writeFileSync(target, bytes, { flag: "wx" });
+      linkSync(temp, target);
+      rmSync(temp, { force: true });
+      created = false;
     } else {
-      writeFileSync(temp, bytes, { flag: "wx" });
-      created = true;
       renameSync(temp, target);
+      created = false;
     }
   } catch (e) {
     if (created) rmSync(temp, { force: true });
