@@ -1,14 +1,14 @@
 ---
 name: slide-deck
 version: 1.0.0
-description: "Build a presentation from notes or an outline as a real, editable PowerPoint file (.pptx) that opens in PowerPoint, Keynote and Google Slides, or as one offline HTML file to click through on a projector. Refuses to write a deck whose text will not fit, and checks any .pptx or HTML deck for wording cut off at a box edge, type too small to read, crowded slides and weak contrast."
+description: "Build editable PowerPoint (.pptx) and offline HTML projector decks from outlines via scripts/deck-tool.mjs with deterministic layout geometry, typography floors, speaker notes, overflow refusal, and .pptx/HTML deck linting for text clipping, undersized type, layout crowding, and contrast defects."
 triggers:
   - "make a powerpoint"
   - "build a slide deck"
-  - "turn these notes into slides"
+  - "turn this outline into slides"
   - "pptx from this outline"
-  - "presentation I can click through offline"
-  - "check my slides for cut-off text"
+  - "offline html presentation deck"
+  - "lint pptx slides for text overflow"
 tools:
   - exec
   - read

@@ -1,7 +1,7 @@
 ---
 name: google-slides-native-build
 version: 1.0.0
-description: "Build slides that stay fully editable in Google Slides: real shapes, text boxes, bars, cards and tables placed at exact coordinates on Google's own 720 x 405 pt page, never a flat picture of a slide. Checks a JSON layout for type below the floor, broken margins and copy that talks about the slide, writes it as a small .pptx with no dependencies, stages it in Google Drive for conversion, and has two vision models from different families score the converted deck before anything touches a live one. Also covers safe edits inside the Google Slides editor in a browser."
+description: "Generate native editable Google Slides presentations via scripts/native-slides.mjs from JSON layouts on the 720 x 405 pt widescreen canvas: validates typography minimums, margins, and anti-placeholder copy, emits deterministic .pptx packages for Google Drive Slides conversion, runs dual-critic rendered-PNG verification, and documents safe browser edits."
 triggers:
   - "native google slides"
   - "editable google slides, not screenshots"
@@ -55,7 +55,7 @@ composes:
 
 # Native Google Slides build
 
-Pasted slide images cannot be edited, blur when scaled, and hide text from search. This skill builds editable native Google Slides parts (text boxes, vector shapes, real tables) and owns geometry, conversion, live-editor guards, and promotion; `slide-craft-tufte` owns copy and type craft.
+Rasterized slide screenshots cannot be edited, blur when scaled, and hide text from search. This skill builds editable native Google Slides primitives (text elements, vector shapes, native tables) and owns geometry, Drive conversion, browser-editor guards, and promotion; `slide-craft-tufte` owns Assertion-Evidence copy and typography craft.
 
 ## Composed Skills
 

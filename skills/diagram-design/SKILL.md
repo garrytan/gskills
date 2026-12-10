@@ -1,7 +1,7 @@
 ---
 name: diagram-design
 version: 1.0.0
-description: "Make a clean vector diagram as a standalone SVG file (or one HTML file): a flow, a boxes-and-arrows graph, a layer stack, a timeline, a cycle or a side-by-side comparison, on a grid with one type scale, in light and dark. Also audits any SVG figure for labels that overlap or spill out of their boxes, text too small at the size it is shown, faint lines and no title."
+description: "Generate clean standalone SVG and offline HTML technical diagrams (flow, graph, layers, timeline, cycle, compare) via scripts/diagram.mjs on a light/dark typographic grid, and audit SVG figures via scripts/svg-audit.mjs for label collisions, bounding-box overflow, undersized text, low-contrast strokes, and missing accessible titles."
 triggers:
   - "svg diagram"
   - "draw this as an svg"

@@ -1,7 +1,7 @@
 ---
 name: ui-craft
 version: 1.0.0
-description: "Read the source of a web interface (CSS, HTML, JSX, Vue or Svelte files) and report, with file and line, what makes it hard to use or look generic: text and background colours that fail contrast, focus outlines removed, motion with no reduced-motion rule, sluggish or abrupt timings, spacing and type sizes that follow no scale, and stock template styling. Reads files only; it does not open a browser or change the code."
+description: "Static source audit for web UI stylesheets and components (CSS, HTML, JSX, Vue, Svelte) via scripts/ui-audit.mjs: flags WCAG colour contrast failures, stripped focus outlines, animations missing prefers-reduced-motion, timing anomalies, inconsistent spacing/typography scales, and boilerplate styling with file:line findings. Read-only; defers live-browser review to gstack design skills."
 triggers:
   - "audit this css"
   - "review the stylesheet"

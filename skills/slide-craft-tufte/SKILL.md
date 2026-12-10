@@ -1,13 +1,13 @@
 ---
 name: slide-craft-tufte
 version: 1.0.0
-description: "Write, restructure and audit slides and data charts so they read from the back of a room: every title states a claim, one exhibit proves it, and every chart is held to Edward Tufte's integrity rules (true proportions, ink spent on data, no chartjunk, small multiples). Gives one table of type-size floors in points with pixel equivalents for rendered canvases, a strict grid, and a two-stage check that ends in a ten-point rubric scored on rendered images. Use when planning or upgrading a presentation or a chart in any tool. This skill is the rule book; other skills build the files."
+description: "Author, restructure, and audit presentation slides and quantitative data charts using Assertion-Evidence claim titles, Edward Tufte chart integrity (proportional scaling, data-ink minimalism, zero chartjunk, small-multiple plots), point-to-pixel typography floors, layout grids, and a two-stage rendered-PNG QA audit. Methodology specification only; companion skills build deck files."
 triggers:
   - "apply tufte rules to this chart"
   - "assertion-evidence slides"
   - "rewrite my slide titles as claims"
   - "slide craft rules"
-  - "score my slides against the ten-point rubric"
+  - "score my slides on the visual QA checklist"
   - "declutter this chart for a slide"
 tools:
   - exec
@@ -19,7 +19,7 @@ proactive: on-request
 
 # Slide craft and chart integrity
 
-A slide works when someone at the back of the room grasps its point in three seconds: a claim in the title, one exhibit that proves it, a truthful chart, and type legible from the last row. This skill is the rule book and checks; `google-slides-native-build` builds native Google Slides to these rules, and `visual-design-eval` grades rendered decks.
+A slide succeeds when an audience across an auditorium grasps its claim in three seconds: an Assertion-Evidence title, one dominant exhibit, a proportional chart, and legible typography. This skill is the craft specification; `google-slides-native-build` emits native Google Slides to these specifications, and `visual-design-eval` grades rendered decks.
 
 ## 1. Pick the artifact and the engine first
 
@@ -42,7 +42,7 @@ A slide works when someone at the back of the room grasps its point in three sec
 
 Distilled from Tufte's *The Visual Display of Quantitative Information* and Knaflic's *Storytelling with Data*:
 
-- **Lie factor 0.95 to 1.05.** Drawn effect divided by data effect stays near 1. Bars start at zero. No 3D, dual y-axes, gauges, crowded pies/donuts, or 2D areas encoding 1D values. Adjust multi-year money for inflation or a common base with full context.
+- **Proportional distortion ratio 0.95 to 1.05.** Drawn effect divided by data effect stays near 1. Bars start at zero. No 3D, dual y-axes, gauges, crowded pies/donuts, or 2D areas encoding 1D values. Adjust multi-year money for inflation or a common base with full context.
 - **Data-ink only.** Strip non-data marks without thinning data: remove hatched/striped fills, heavy grids (erase or cut thin white gridlines through bars), and decorative frames/shadows.
 - **Prefer lean forms:** bars with internal white grid and no axis box/ticks; range-frame scatterplots (axes spanning min to max observed values with marginal dashes); quartile plots cut to midpoint dot + range lines; small-multiple plots sharing one scale.
 - **Proportion and lettering.** Time series and scatterplots sit 1.4–1.6x wider than tall. Reference lines 0.5–1 px under 2–3 px data lines. Horizontal sentence-case labels directly on data (no separate legend). Never red vs. green; use muted grey context + one focal accent (e.g. `#D94E1F`).
