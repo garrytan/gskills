@@ -12,7 +12,7 @@ tools:
   - exec
   - read
   - write
-mutating: false
+mutating: true
 proactive: on-request
 ---
 

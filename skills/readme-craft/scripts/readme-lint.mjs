@@ -389,22 +389,117 @@ export function detectGitOriginRepo(repoRoot) {
   return parseGitHubOriginUrl(res.stdout);
 }
 
+function readMarkdownDest(text, openParenIndex) {
+  let i = openParenIndex + 1;
+  while (i < text.length && /\s/.test(text[i])) i++;
+  if (i >= text.length) return null;
+
+  let dest = "";
+  if (text[i] === "<") {
+    i++;
+    while (i < text.length && text[i] !== ">" && text[i] !== "\n") {
+      if (text[i] === "\\" && i + 1 < text.length) {
+        dest += text[i + 1];
+        i += 2;
+      } else {
+        dest += text[i++];
+      }
+    }
+    if (text[i] !== ">") return null;
+    i++;
+  } else {
+    let depth = 0;
+    while (i < text.length) {
+      const ch = text[i];
+      if (ch === "\\" && i + 1 < text.length) {
+        dest += text[i + 1];
+        i += 2;
+        continue;
+      }
+      if (ch === "(") {
+        depth++;
+        dest += ch;
+        i++;
+        continue;
+      }
+      if (ch === ")") {
+        if (depth === 0) break;
+        depth--;
+        dest += ch;
+        i++;
+        continue;
+      }
+      if (/\s/.test(ch)) break;
+      dest += ch;
+      i++;
+    }
+  }
+
+  while (i < text.length && /\s/.test(text[i])) i++;
+  if (i < text.length && (text[i] === '"' || text[i] === "'" || text[i] === "(")) {
+    const closeChar = text[i] === "(" ? ")" : text[i];
+    i++;
+    while (i < text.length && text[i] !== closeChar) {
+      if (text[i] === "\\" && i + 1 < text.length) i += 2;
+      else i++;
+    }
+    if (text[i] !== closeChar) return null;
+    i++;
+    while (i < text.length && /\s/.test(text[i])) i++;
+  }
+  if (text[i] !== ")" || !dest) return null;
+  return { dest, end: i + 1 };
+}
+
+function scanMarkdownInlineTargets(text, wantImage) {
+  const targets = [];
+  let rebuilt = "";
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] === "\\" && i + 1 < text.length) {
+      rebuilt += text.slice(i, i + 2);
+      i += 2;
+      continue;
+    }
+    const isImgStart = text[i] === "!" && text[i + 1] === "[";
+    const isLinkStart = text[i] === "[";
+    if ((wantImage && isImgStart) || (!wantImage && isLinkStart)) {
+      let j = i + (wantImage ? 2 : 1);
+      let bracketDepth = 1;
+      while (j < text.length && bracketDepth > 0) {
+        if (text[j] === "\\" && j + 1 < text.length) {
+          j += 2;
+          continue;
+        }
+        if (text[j] === "[") bracketDepth++;
+        else if (text[j] === "]") bracketDepth--;
+        j++;
+      }
+      if (bracketDepth === 0 && text[j] === "(") {
+        const parsed = readMarkdownDest(text, j);
+        if (parsed) {
+          targets.push(parsed.dest);
+          rebuilt += wantImage ? "IMG" : text.slice(i, parsed.end);
+          i = parsed.end;
+          continue;
+        }
+      }
+    }
+    rebuilt += text[i++];
+  }
+  return { targets, rebuilt };
+}
+
 function extractRelativeTargets(noCodeLine) {
   const targets = [];
 
   // 1. Markdown images ![alt](dest) — replace matched image spans so outer badge links [![alt](img)](dest) parse cleanly.
-  const withoutImages = noCodeLine.replace(
-    /!\[(?:[^\]\\]|\\.)*\]\(\s*<?([^)\s>]+)>?(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)/g,
-    (_m, dest) => {
-      targets.push(dest);
-      return "IMG";
-    }
-  );
+  const imgPass = scanMarkdownInlineTargets(noCodeLine, true);
+  targets.push(...imgPass.targets);
 
   // 2. Markdown inline links [text](dest)
-  for (const m of withoutImages.matchAll(/\[(?:[^\]\\]|\\.)*\]\(\s*<?([^)\s>]+)>?(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)/g)) {
-    targets.push(m[1]);
-  }
+  const linkPass = scanMarkdownInlineTargets(imgPass.rebuilt, false);
+  targets.push(...linkPass.targets);
 
   // 3. Markdown reference link definitions [ref]: dest
   const ref = /^\s{0,3}\[[^\]]+\]:\s*<?(\S+?)>?(?:\s|$)/.exec(noCodeLine);
@@ -421,24 +516,27 @@ function extractRelativeTargets(noCodeLine) {
   return targets;
 }
 
-function extractBadgeGithubRepos(noCodeLine) {
+function extractBadgeGithubRepos(noCodeLine, origin) {
   const found = [];
   const patterns = [
-    { re: /https?:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/(?:actions\/workflows|workflows)\/[^\s)"']*badge\.svg/gi, kind: "workflow badge" },
-    { re: /https?:\/\/img\.shields\.io\/github\/(?:actions\/workflow\/status|v\/(?:release|tag)|workflow\/status|license|stars|forks|issues|last-commit|contributors|downloads|package-json\/v|release-date|tag)\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)/gi, kind: "shields.io badge" },
-    { re: /https?:\/\/codecov\.io\/gh\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)/gi, kind: "codecov badge" },
-    { re: /https?:\/\/coveralls\.io\/repos\/github\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)/gi, kind: "coveralls badge" },
-    { re: /https?:\/\/badge\.fury\.io\/gh\/([A-Za-z0-9_.-]+)%2F([A-Za-z0-9_.-]+)/gi, kind: "badge.fury badge" },
-    { re: /\[!\[[^\]]*\]\([^)]+\)\]\(\s*https?:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)(?:\/[^\s)"']*)?\s*\)/gi, kind: "badge link" },
+    { re: /https?:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/(?:actions\/workflows|workflows)\/[^\s)"']*badge\.svg/gi, kind: "workflow badge", forkOnly: false },
+    { re: /https?:\/\/img\.shields\.io\/github\/(?:actions\/workflow\/status|v\/(?:release|tag)|workflow\/status|license|stars|forks|issues|last-commit|contributors|downloads|package-json\/v|release-date|tag)\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)/gi, kind: "shields.io badge", forkOnly: false },
+    { re: /https?:\/\/codecov\.io\/gh\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)/gi, kind: "codecov badge", forkOnly: false },
+    { re: /https?:\/\/coveralls\.io\/repos\/github\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)/gi, kind: "coveralls badge", forkOnly: false },
+    { re: /https?:\/\/badge\.fury\.io\/gh\/([A-Za-z0-9_.-]+)%2F([A-Za-z0-9_.-]+)/gi, kind: "badge.fury badge", forkOnly: false },
+    { re: /\[!\[[^\]]*\]\([^)]+\)\]\(\s*https?:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)(?:\/[^\s)"']*)?\s*\)/gi, kind: "badge link", forkOnly: true },
   ];
-  for (const { re, kind } of patterns) {
+  for (const { re, kind, forkOnly } of patterns) {
     re.lastIndex = 0;
     let m;
     while ((m = re.exec(noCodeLine))) {
+      const owner = m[1].toLowerCase();
+      const repo = m[2].replace(/\.git$/i, "").toLowerCase();
+      if (forkOnly && origin && repo !== origin.repo) continue;
       found.push({
-        owner: m[1].toLowerCase(),
-        repo: m[2].replace(/\.git$/i, "").toLowerCase(),
-        slug: (m[1] + "/" + m[2].replace(/\.git$/i, "")).toLowerCase(),
+        owner,
+        repo,
+        slug: owner + "/" + repo,
         kind,
       });
     }
@@ -581,7 +679,7 @@ export function lintReadme(text, options = {}) {
     const seenStale = new Set();
     for (const row of lines) {
       if (!row.inFrontmatter && !row.inCode) {
-        for (const badge of extractBadgeGithubRepos(row.noInlineCode)) {
+        for (const badge of extractBadgeGithubRepos(row.noInlineCode, origin)) {
           if (badge.slug !== origin.slug) {
             const key = row.line + ":" + badge.slug + ":" + badge.kind;
             if (!seenStale.has(key)) {

@@ -178,6 +178,41 @@ git clone https://github.com/upstream-org/myfork.git ~/myfork
     }
   });
 
+  test("accepts valid parenthesized link/image paths and legitimate third-party dependency badges", () => {
+    const md = `# app
+
+[![Node.js](https://img.shields.io/badge/Node.js-20-green)](https://github.com/nodejs/node)
+[![Build](https://github.com/acme-org/app/actions/workflows/ci.yml/badge.svg)](https://github.com/acme-org/app/actions)
+
+app validates local configs with [API docs](docs/api(v1).md) and [escaped docs](docs/guide\\(2\\).md "Guide").
+
+![Diagram](assets/shot(1).png)
+
+## Quickstart
+
+\`\`\`bash
+app check
+# -> ok
+\`\`\`
+`;
+    const dir = makeRepo(
+      {
+        "README.md": md,
+        "docs/api(v1).md": "# API\n",
+        "docs/guide(2).md": "# Guide\n",
+        "assets/shot(1).png": "png",
+      },
+      ["git", "github.com:acme-org/app.git"].join("@")
+    );
+    try {
+      const report = lintReadme(md, { readmePath: join(dir, "README.md"), repoRoot: dir });
+      expect(report.ok, JSON.stringify(report.errors)).toBe(true);
+      expect(report.errors).toHaveLength(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("hard-fails on secret tokens, PEM headers, and private machine paths (even inside code blocks)", () => {
     const fakeToken = ["ghp", "AbCdEfGhIjKlMnOpQrStUvWxYz1234567890"].join("_");
     const fakePem = ["-----BEGIN ", "RSA ", "PRIVATE KEY-----"].join("");

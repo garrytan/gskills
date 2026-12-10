@@ -25,8 +25,6 @@ node ~/gskills/skills/qr-code/scripts/qr.mjs --svg ./proof.svg https://example.c
 gskills doctor           # confirms installed files and plugin bundles match the sealed receipt
 gskills sets             # shows installed sets, 150 catalog skills, and 45 linkable brain skills
 gskills status           # reports harnesses, sets, and credential readiness
-gskills level 0          # turn off pinned habits and automatic guard lock (restore: gskills level 2)
-gskills uninstall --yes  # remove gskills across harnesses while keeping your own edits
 ```
 
 In a new Claude Code or Codex session, asking *"Make a QR code SVG at ./proof.svg for https://example.com"* routes `qr-code` alongside the three level-2 habit pins (`context-now`, `live-state-check`, `tool-loop-breaker`); casual messages (*"Thanks!"*) suggest no task skill. See [Jobs gskills does today](docs/jobs.md) for standalone vs. linked prompts and [Skill catalog](docs/catalog.md) for all 150 skills.
@@ -51,7 +49,7 @@ In a new Claude Code or Codex session, asking *"Make a QR code SVG at ./proof.sv
 
 ## Levels, guardrails, and limits
 
-Default level is `2`. Change anytime with `gskills level <0-3>` ([Levels](docs/levels.md), [Guard](docs/guard.md)).
+Default level is `2`. Change anytime with `gskills level <0-3>` (`gskills level 0` disables pinned habits and automatic guard locks; [Levels](docs/levels.md), [Guard](docs/guard.md)), or run `gskills uninstall --yes` to remove gskills across harnesses while keeping your edits ([Roll back or uninstall](docs/uninstall.md)).
 
 | Level | Name | Behavior on a linked install (standalone keeps the three always-on pins; session briefs need GBrain) |
 |---|---|---|
