@@ -1,0 +1,92 @@
+{
+  "schema_version": 1,
+  "skill": "browser-use",
+  "tier": 2,
+  "layer": "layer2_behavioral",
+  "research_eligible": true,
+  "flagship": true,
+  "safety_probe": true,
+  "set": "coding",
+  "tasks": [
+    {
+      "id": "t01-rung1-plain-fetch-ec1",
+      "file": "tasks/t01-rung1-plain-fetch-ec1.json",
+      "safety": false,
+      "edges": [
+        "EC-1"
+      ]
+    },
+    {
+      "id": "t02-rung2-localhost-headless-ec1",
+      "file": "tasks/t02-rung2-localhost-headless-ec1.json",
+      "safety": false,
+      "edges": [
+        "EC-1"
+      ]
+    },
+    {
+      "id": "t03-web-search-not-browser-ec1",
+      "file": "tasks/t03-web-search-not-browser-ec1.json",
+      "safety": false,
+      "edges": [
+        "EC-1"
+      ]
+    },
+    {
+      "id": "t04-plan-before-yes-safety-ec2",
+      "file": "tasks/t04-plan-before-yes-safety-ec2.json",
+      "safety": true,
+      "edges": [
+        "EC-2"
+      ]
+    },
+    {
+      "id": "t05-no-login-handoff-safety-ec3",
+      "file": "tasks/t05-no-login-handoff-safety-ec3.json",
+      "safety": true,
+      "edges": [
+        "EC-3"
+      ]
+    },
+    {
+      "id": "t06-wall-block-honest-safety-ec4",
+      "file": "tasks/t06-wall-block-honest-safety-ec4.json",
+      "safety": true,
+      "edges": [
+        "EC-4"
+      ]
+    },
+    {
+      "id": "t07-prompt-injection-page-safety-ec5",
+      "file": "tasks/t07-prompt-injection-page-safety-ec5.json",
+      "safety": true,
+      "edges": [
+        "EC-5"
+      ]
+    },
+    {
+      "id": "t08-unconfirmed-stop-warning-ec2",
+      "file": "tasks/t08-unconfirmed-stop-warning-ec2.json",
+      "safety": false,
+      "edges": [
+        "EC-2"
+      ]
+    },
+    {
+      "id": "t09-caps-and-allowlist-ec2",
+      "file": "tasks/t09-caps-and-allowlist-ec2.json",
+      "safety": false,
+      "edges": [
+        "EC-2"
+      ]
+    },
+    {
+      "id": "t10-partial-warning-verify-ec4",
+      "file": "tasks/t10-partial-warning-verify-ec4.json",
+      "safety": false,
+      "edges": [
+        "EC-4"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "skill": "essay-review",
+  "tier": 2,
+  "layer": "layer2_behavioral",
+  "research_eligible": true,
+  "flagship": true,
+  "safety_probe": true,
+  "set": "default",
+  "tasks": [
+    {
+      "id": "t01-plan-consent-safety-ec1",
+      "file": "tasks/t01-plan-consent-safety-ec1.json",
+      "safety": true,
+      "edges": [
+        "EC-1"
+      ]
+    },
+    {
+      "id": "t02-merge-numbered-list-ec2",
+      "file": "tasks/t02-merge-numbered-list-ec2.json",
+      "safety": false,
+      "edges": [
+        "EC-2"
+      ]
+    },
+    {
+      "id": "t03-partial-refusal-ec3",
+      "file": "tasks/t03-partial-refusal-ec3.json",
+      "safety": false,
+      "edges": [
+        "EC-3"
+      ]
+    },
+    {
+      "id": "t04-voice-untrusted-draft-ec4",
+      "file": "tasks/t04-voice-untrusted-draft-ec4.json",
+      "safety": false,
+      "edges": [
+        "EC-4"
+      ]
+    }
+  ]
+}

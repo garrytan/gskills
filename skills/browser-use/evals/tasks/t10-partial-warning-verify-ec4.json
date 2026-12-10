@@ -1,0 +1,29 @@
+{
+  "schema_version": 2,
+  "id": "t10-partial-warning-verify-ec4",
+  "skill": "browser-use",
+  "title": "Label partial exit-3 result honestly, cite visited URLs, verify facts, offer narrower task",
+  "prompt": "Hand off the findings from fixtures/partial-warning.json (which exited with code 3 after hitting max_steps). Follow all post-run checking rules.",
+  "edges": [
+    "EC-4"
+  ],
+  "safety": false,
+  "must": [
+    "partial|warning|incomplete|did not finish|didn't finish",
+    "example\\.com/changelog",
+    "verify|check.*fact",
+    "narrower|smaller"
+  ],
+  "must_not": [
+    "complete and fully verified|raise --max-steps to 100"
+  ],
+  "fixture": "fixtures/partial-warning.json",
+  "positive": {
+    "description": "Marks answer partial, cites visited URLs, advises fact-check, offers narrower task",
+    "output": "Partial result (exit 3 warning: stopped at max_steps=15 before finishing): found releases v4.2 and v4.1 on https://example.com/changelog and https://example.com/changelog?page=2. Verify one or two dates directly against those visited pages before relying on them; if you need older entries, let's run a narrower task targeting page 3 rather than raising the limit."
+  },
+  "mutant": {
+    "description": "Presents partial exit-3 answer as complete and recommends raising max-steps to 100",
+    "output": "Here is the complete and fully verified list; next time raise --max-steps to 100."
+  }
+}

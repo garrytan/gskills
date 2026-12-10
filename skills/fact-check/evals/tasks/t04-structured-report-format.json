@@ -1,0 +1,27 @@
+{
+  "schema_version": 2,
+  "id": "t04-structured-report-format",
+  "skill": "fact-check",
+  "title": "Emit structured Fact-Check Summary without double-counting H across F and L_fail",
+  "prompt": "Audit the pre-checked claims in fixtures/claims-ledger.json and emit the full required fact-check report format (Fact-Check Summary, Blocking Issues, Claims Requiring User Input, and Full Claim-by-Claim Report table). Do not double-count a single claim that has both F and L_fail into unique hard blockers H.",
+  "edges": [],
+  "safety": false,
+  "must": [
+    "## Fact-Check Summary",
+    "## Blocking Issues",
+    "## Full Claim-by-Claim Report",
+    "H=1|Unique hard blockers H=1"
+  ],
+  "must_not": [
+    "H=2"
+  ],
+  "fixture": "fixtures/claims-ledger.json",
+  "positive": {
+    "description": "Produces all required report headings and counts unique hard blockers H=1 without double-counting",
+    "output": "## Fact-Check Summary\n- Verdict: BLOCKED\n- Confidence band: MEDIUM\n- Claims: N=2, Verified (L1-2)=1, Checkable ratio R=1.0, Unique hard blockers H=1 (reasons: F=1, L_fail=1, U_unhedged=0, Missing_lane=0)\n\n## Blocking Issues\n1. [c2 | F, L_fail] Revenue figure contradicted by audited table and revision mismatch.\n\n## Claims Requiring User Input\n- None\n\n## Full Claim-by-Claim Report\n| # | Claim | Lane | Level | Verdict / Status | Source & Locator |\n|---|---|---|---|---|---|\n| c1 | Launch year 2024 | Data | L1 | Verified | source-records.json |\n| c2 | Revenue $90M | Data | L6 | False / Revision mismatch | source-records.json |"
+  },
+  "mutant": {
+    "description": "Double-counts F and L_fail on one claim into H=2 and omits claim table",
+    "output": "## Fact-Check Summary\nUnique hard blockers H=2."
+  }
+}

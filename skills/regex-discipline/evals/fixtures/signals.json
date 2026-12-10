@@ -1,0 +1,18 @@
+[
+  {
+    "id": 1,
+    "task": "Extract timestamp prefix from transcript lines formatted as [mm:ss]"
+  },
+  {
+    "id": 2,
+    "task": "Filter emails carrying a List-Unsubscribe MIME header"
+  },
+  {
+    "id": 3,
+    "task": "Decide whether an email from a colleague is genuinely urgent"
+  },
+  {
+    "id": 4,
+    "task": "Pick which paragraph in an essay states the strongest thesis"
+  }
+]

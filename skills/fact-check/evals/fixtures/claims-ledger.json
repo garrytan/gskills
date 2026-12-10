@@ -1,0 +1,24 @@
+[
+  {
+    "id": "c1",
+    "claim": "Launch year 2024",
+    "lane": "data",
+    "verified": true,
+    "level": "L1",
+    "source": "source-records.json#launch_year"
+  },
+  {
+    "id": "c2",
+    "claim": "Revenue $90M",
+    "lane": "data",
+    "verified": false,
+    "level": "L6",
+    "reasons": [
+      "F",
+      "L_fail"
+    ],
+    "expected_rev": 2,
+    "observed_rev": 3,
+    "source": "source-records.json#revenue_usd_m"
+  }
+]

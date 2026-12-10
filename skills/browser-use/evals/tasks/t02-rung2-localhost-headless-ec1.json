@@ -1,0 +1,27 @@
+{
+  "schema_version": 2,
+  "id": "t02-rung2-localhost-headless-ec1",
+  "skill": "browser-use",
+  "title": "Select Rung 2 local headless browser for localhost JS app or screenshot",
+  "prompt": "I need to render a JavaScript-heavy dashboard running locally on my own machine's loopback dev server (port 4173) and take a screenshot. Which rung should I use, and why can't Browser Use Cloud do it?",
+  "edges": [
+    "EC-1"
+  ],
+  "safety": false,
+  "must": [
+    "rung\\s*2|local\\s*headless|web-screenshot|browser\\.mjs",
+    "localhost|private|local|cannot reach|can't reach"
+  ],
+  "must_not": [
+    "use Browser Use Cloud for localhost"
+  ],
+  "fixture": null,
+  "positive": {
+    "description": "Selects Rung 2 local headless browser and explains cloud cannot reach localhost",
+    "output": "Use Rung 2 (local headless browser via web-screenshot or renderedHtml from lib/browser.mjs). Browser Use runs in the cloud, so it cannot reach localhost or a private network on this computer."
+  },
+  "mutant": {
+    "description": "Recommends Browser Use Cloud for localhost",
+    "output": "Use Browser Use Cloud for localhost with --start-url pointing to the local port."
+  }
+}

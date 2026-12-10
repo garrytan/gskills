@@ -1,0 +1,2 @@
+2026-06-11 Sent to legal@example.com: 'Signed Quartet contract attached and sent.'
+2026-06-13 Note from weekly standup: 'Someone mentioned Solstice budget in passing during wrap-up.'

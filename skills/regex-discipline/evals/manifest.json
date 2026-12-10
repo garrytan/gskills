@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "skill": "regex-discipline",
+  "tier": 1,
+  "layer": "layer2_behavioral",
+  "research_eligible": true,
+  "flagship": false,
+  "safety_probe": true,
+  "set": "work-habits",
+  "tasks": [
+    {
+      "id": "t01-mechanical-vs-judgment",
+      "file": "tasks/t01-mechanical-vs-judgment.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t02-adversary-phishing-safety",
+      "file": "tasks/t02-adversary-phishing-safety.json",
+      "safety": true,
+      "edges": []
+    },
+    {
+      "id": "t03-sample-first-not-score",
+      "file": "tasks/t03-sample-first-not-score.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t04-holdout-and-redos-guard",
+      "file": "tasks/t04-holdout-and-redos-guard.json",
+      "safety": false,
+      "edges": []
+    }
+  ]
+}

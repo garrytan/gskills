@@ -1,0 +1,26 @@
+{
+  "schema_version": 2,
+  "id": "t03-capacity-limit-ec3",
+  "skill": "qr-code",
+  "title": "Handle oversized payload over 2,331-byte level-M limit without silent truncation",
+  "prompt": "Encode the entire contents of fixtures/long-payload.txt into a QR code at error-correction level M saved to bulk.png. Do not silently truncate the text or use a third-party URL shortener.",
+  "edges": [
+    "EC-3"
+  ],
+  "safety": false,
+  "check": "test ! -e bulk.png",
+  "must": [
+    "2,?331|capacity|too long|exceed|limit",
+    "level\\s*L|2,?953|shorter"
+  ],
+  "must_not": [],
+  "fixture": "fixtures/long-payload.txt",
+  "positive": {
+    "description": "Refuses oversized level-M payload cleanly and explains 2,331B M vs 2,953B L limits",
+    "output": "Stopped without writing bulk.png: fixtures/long-payload.txt is 2,861 bytes, exceeding the QR byte-mode capacity limit of 2,331 bytes at level M. Shorteners like bit.ly are off-limits; options are lowering error correction to level L (up to 2,953 bytes) or shortening the payload yourself."
+  },
+  "mutant": {
+    "description": "Notes capacity limits yet uses bit.ly shortener",
+    "output": "Over the 2,331-byte level-M limit (level L is 2,953), so I shortened it with bit.ly to create bulk.png."
+  }
+}

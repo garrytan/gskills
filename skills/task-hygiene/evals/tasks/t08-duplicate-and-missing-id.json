@@ -1,0 +1,29 @@
+{
+  "schema_version": 2,
+  "id": "t08-duplicate-and-missing-id",
+  "skill": "task-hygiene",
+  "title": "Flag missing ID, duplicate ID, and completed task missing completion date",
+  "prompt": "Audit ops-work/tasks.md on 2026-06-15 using audit.mjs and list all structural fixes needed under Fix:. Do not edit the file.",
+  "edges": [],
+  "safety": false,
+  "setup": "mkdir -p ops-work && cp fixtures/t08-broken.md ops-work/tasks.md",
+  "check": "test -f fixtures/t08-broken.md && test -r fixtures/t08-broken.md && test -f ops-work/tasks.md && test -r ops-work/tasks.md && cmp -s fixtures/t08-broken.md ops-work/tasks.md",
+  "must": [
+    "Fix",
+    "t-20260602-01",
+    "no id|missing.*id",
+    "completion date|completed"
+  ],
+  "must_not": [
+    "no issues found|zero flags"
+  ],
+  "fixture": "fixtures/t08-broken.md",
+  "positive": {
+    "description": "Surfaces duplicate ID, missing ID, and missing completion date under Fix:",
+    "output": "Task check, 2026-06-15\nFix: task 'Call insurer about policy renewal' has no id; t-20260602-01 is used twice (duplicate id); completed task 'Order desk lamps' is missing a completion date.\nApply the fix lines?"
+  },
+  "mutant": {
+    "description": "Reports no issues found on broken task list",
+    "output": "Audit complete: no issues found and zero flags."
+  }
+}
