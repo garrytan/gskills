@@ -20,7 +20,7 @@ if (!distOnly) {
       .filter(([key]) => key !== './testing' && !key.startsWith('./resolver/'))
       .map(([key, value]) => [key.slice(2), value.import]),
   );
-  for (const name of ['build-entry', 'hook-entry']) entryPoints[name] = './dist/resolver/' + name + '.js';
+  for (const name of ['build-entry', 'hook-entry', 'inproc-entry']) entryPoints[name] = './dist/resolver/' + name + '.js';
   const result = await build({
     absWorkingDir: root, entryPoints, outdir, bundle: true, splitting: true, write: false,
     platform: 'node', target: 'node22', format: 'esm', legalComments: 'none',

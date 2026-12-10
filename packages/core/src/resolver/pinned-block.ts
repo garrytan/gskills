@@ -13,7 +13,7 @@
  * lines to PIN_BLOCK_TOKEN_CAP. The same pins always render the same bytes,
  * which keeps the host's prompt cache warm.
  */
-import { estimateTokens, loadLine, quoted } from './block.js';
+import { estimateTokens, loadLine, quoted, type Harness } from './block.js';
 import { realpathSync } from 'node:fs';
 import { sep } from 'node:path';
 import { IndexReader } from './index-format.js';
@@ -87,7 +87,7 @@ export function catalogSkills(home: string, catalog: string): { paths: Map<strin
  * that loads a skill by reading its file. With brief, it renders OpenClaw's
  * once-per-session list (<session_brief>) instead of the every-turn block.
  */
-export function renderPinnedBlock(pins: readonly Pin[], opts: { harness?: string; known: Set<string> | null; cap?: number; paths?: ReadonlyMap<string, string>; readRoot?: string; brief?: boolean; pinClass?: PinClass; ownerOnly?: ReadonlySet<string>; composes?: ReadonlyMap<string, readonly string[]> }): PinnedBlock {
+export function renderPinnedBlock(pins: readonly Pin[], opts: { harness?: string; known: Set<string> | null; cap?: number; paths?: ReadonlyMap<string, string>; readRoot?: string; pathRouted?: boolean; brief?: boolean; pinClass?: PinClass; ownerOnly?: ReadonlySet<string>; composes?: ReadonlyMap<string, readonly string[]> }): PinnedBlock {
   const cap = opts.cap ?? PIN_BLOCK_TOKEN_CAP;
   if (!opts.known) return { block: '', tokens: 0, ids: [], unknown: pins.map((p) => p.name), cut: [] };
   const nonOwner = opts.pinClass === 'conversation';
@@ -120,8 +120,8 @@ export function renderPinnedBlock(pins: readonly Pin[], opts: { harness?: string
     const depPart = safeDeps.length ? ` composes: [${safeDeps.map(quoted).join(',')}]` : '';
     return `- id: ${quoted(p.name)}${p.line ? ` when: ${quoted(p.line)}` : ''}${opts.paths?.get(p.name) ? ` path: ${quoted(opts.paths.get(p.name)!)}` : ''}${depPart}`;
   });
-  const pathed = opts.harness === 'claude-code' && valid.some((p) => opts.paths?.get(p.name));
-  const head = `${opts.brief ? 'Skills for this session, chosen by this agent\'s operator, whether or not a skill list shows them.' : 'Always-available skills, chosen by this agent\'s operator, whether or not a skill list shows them.'} ${loadLine(opts.harness, undefined, { readRoot: opts.readRoot, paths: valid.map((p) => opts.paths?.get(p.name)) })}${pathed ? ' A skill listed with a path is outside Claude Code\'s skills folder: read the SKILL.md at its path instead.' : ''}`;
+  const pathed = opts.harness === 'claude-code' && !opts.pathRouted && valid.some((p) => opts.paths?.get(p.name));
+  const head = `${opts.brief ? 'Skills for this session, chosen by this agent\'s operator, whether or not a skill list shows them.' : 'Always-available skills, chosen by this agent\'s operator, whether or not a skill list shows them.'} ${loadLine(opts.harness, undefined, { readRoot: opts.readRoot, paths: valid.map((p) => opts.paths?.get(p.name)), pathRouted: opts.pathRouted })}${pathed ? ' A skill listed with a path is outside Claude Code\'s skills folder: read the SKILL.md at its path instead.' : ''}`;
   const tag = opts.brief ? 'session_brief' : 'pinned_skills';
   const wrap = (body: string[]) => [`<${tag}>`, head, ...body, `</${tag}>`].join('\n');
   const kept: number[] = [];
@@ -136,13 +136,24 @@ export function renderPinnedBlock(pins: readonly Pin[], opts: { harness?: string
  * also name each SKILL.md, as its load line opens the file. A Claude Code pin from a configured extra directory names its
  * SKILL.md too, because the Skill tool loads only skills in Claude Code's own skills folder.
  */
-export function sessionStartPinnedBlock(home: string, harness: 'claude-code' | 'codex', pins: readonly Pin[], dir: string): PinnedBlock {
-  const catalog = `${harness}-user`;
+export function sessionStartPinnedBlock(
+  home: string,
+  harness: Harness,
+  pins: readonly Pin[],
+  dir: string,
+  opts: { pathRouted?: boolean; catalog?: string } = {},
+): PinnedBlock {
+  const catalog = opts.catalog ?? (harness === 'pi' ? 'gskills-pi-user' : `${harness}-user`);
   const paths = catalogSkillPaths(home, catalog);
-  if (harness === 'claude-code') {
+  if (harness === 'claude-code' && !opts.pathRouted) {
     const native = (() => { try { return realpathSync(dir); } catch { return dir; } })() + sep;
     const outside = paths ? new Map([...paths].filter(([, path]) => path && !path.startsWith(native))) : null;
     return renderPinnedBlock(pins, { harness, known: paths ? new Set(paths.keys()) : null, ...(outside?.size ? { paths: outside } : {}) });
   }
-  return renderPinnedBlock(pins, { harness, known: paths ? new Set(paths.keys()) : null, ...(paths ? { paths } : {}) });
+  return renderPinnedBlock(pins, {
+    harness,
+    known: paths ? new Set(paths.keys()) : null,
+    ...(paths ? { paths } : {}),
+    ...(opts.pathRouted ? { pathRouted: true } : {}),
+  });
 }

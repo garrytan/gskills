@@ -5,7 +5,8 @@ import { MATCH_STRENGTHS, type MatchStrength } from './limits.js';
 import { parsePins, sessionStartPinnedBlock } from './pinned-block.js';
 import { resolveSkills } from './resolve.js';
 
-import type { HostAdapters, HostRuntimeData } from '../host.js';
+import { effectivePathRouted, type HostAdapters, type HostRuntimeData } from '../host.js';
+import type { LaneHarness } from './hook-lane.js';
 
 export interface LaneWorkerData { stall?: string }
 export interface LaneWorkerTurn {
@@ -14,10 +15,11 @@ export interface LaneWorkerTurn {
   catalogs: string[];
   deadlineMs: number;
   router: boolean;
+  offline?: boolean;
   preloaded?: readonly string[];
   bookSurfacing?: BookSurfacingContext;
 }
-export interface LaneWorkerPins { pins: unknown; harness: 'claude-code' | 'codex'; runtime: HostRuntimeData }
+export interface LaneWorkerPins { pins: unknown; harness: LaneHarness; runtime: HostRuntimeData }
 export interface HookWorkerOptions { bookIndexSurfacing?: boolean }
 
 export async function startHookWorker(adapters: HostAdapters = {}, opts: HookWorkerOptions = {}): Promise<void> {
@@ -35,10 +37,27 @@ export async function startHookWorker(adapters: HostAdapters = {}, opts: HookWor
 
   try {
     if ('pins' in message) {
-      parentPort!.postMessage({ pinned: sessionStartPinnedBlock(message.runtime.paths.stateRoot, message.harness, parsePins(message.pins), message.runtime.paths.claudeUserSkillsDir).block });
+      parentPort!.postMessage({
+        pinned: sessionStartPinnedBlock(
+          message.runtime.paths.stateRoot,
+          message.harness,
+          parsePins(message.pins),
+          message.runtime.paths.claudeUserSkillsDir,
+          { pathRouted: effectivePathRouted(message.harness, message.runtime) },
+        ).block,
+      });
     } else {
       const turnT0 = performance.now();
-      const r = await resolveSkills(message.input, { runtime: message.runtime, adapters, catalogs: message.catalogs, deadlineMs: message.deadlineMs, failOpen: true, router: message.router, ...(message.preloaded?.length ? { preloaded: message.preloaded } : {}) });
+      const r = await resolveSkills(message.input, {
+        runtime: message.runtime,
+        adapters,
+        catalogs: message.catalogs,
+        deadlineMs: message.deadlineMs,
+        failOpen: true,
+        router: message.offline ? false : message.router,
+        ...(message.offline ? { offline: true } : {}),
+        ...(message.preloaded?.length ? { preloaded: message.preloaded } : {}),
+      });
       let output = r.output;
       let pending = r.pending ?? null;
       if (opts.bookIndexSurfacing !== false && message.bookSurfacing?.enabled) {
@@ -48,7 +67,7 @@ export async function startHookWorker(adapters: HostAdapters = {}, opts: HookWor
             const turnInput = message.input as { message?: unknown; harness?: unknown; exclude?: unknown; min_match_strength?: unknown } | null;
             const prompt = typeof turnInput?.message === 'string' ? turnInput.message : '';
             const harness = (typeof turnInput?.harness === 'string' ? turnInput.harness : 'claude-code') as Harness;
-            const pathRouted = harness === 'hermes' && message.runtime.hermesPathRouted === true;
+            const pathRouted = effectivePathRouted(harness, message.runtime);
             const exclude = Array.isArray(turnInput?.exclude)
               ? turnInput.exclude.filter((x): x is string => typeof x === 'string')
               : undefined;

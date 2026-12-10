@@ -16,6 +16,12 @@ export interface HostPathsData {
   readonly hermesAllowlistFile?: string;
   readonly hermesSkillsDir?: string;
   readonly hermesManagedDirs?: readonly string[];
+  readonly geminiSettingsFile?: string;
+  readonly geminiSkillsDir?: string;
+  readonly museSettingsFile?: string;
+  readonly museSkillsDir?: string;
+  readonly piExtensionsDir?: string;
+  readonly piSkillsDir?: string;
 }
 
 export interface HostRuntimeData {
@@ -23,6 +29,7 @@ export interface HostRuntimeData {
   readonly hostId: string;
   readonly hermesActivationObservable?: boolean;
   readonly hermesPathRouted?: boolean;
+  readonly pathRouted?: boolean;
   readonly hiddenSkills?: readonly string[];
   readonly hostVersion: string;
   readonly hostCommit?: string | null;
@@ -74,4 +81,18 @@ export function gbrainStateRoot(env: NodeJS.ProcessEnv, userHome: string): strin
 
 export function gskillsStateRoot(env: NodeJS.ProcessEnv, userHome: string): string {
   return absoluteRoot(env.GSKILLS_STATE_ROOT?.trim() || env.GSKILLS_HOME?.trim() || join(userHome, '.gskills'));
+}
+
+/** Whether a harness turn renders path-routed load instructions, preserving hermesPathRouted compatibility. */
+const INHERENTLY_PATH_ROUTED = new Set(['pi', 'cursor', 'gemini', 'muse']);
+
+export function effectivePathRouted(
+  harness: string | undefined,
+  runtime?: Pick<HostRuntimeData, 'pathRouted' | 'hermesPathRouted'> | null,
+): boolean {
+  if (harness && INHERENTLY_PATH_ROUTED.has(harness)) return true;
+  if (!runtime) return false;
+  if (runtime.pathRouted === true) return true;
+  if (harness === 'hermes' && runtime.hermesPathRouted === true) return true;
+  return false;
 }

@@ -123,6 +123,8 @@ import { buildSkillIndexOffThread, parseComposes, PickerHttpError, RESOLVER_FEAT
 import { startLaneWorker } from ${spec('lane-worker')};
 import { startLaneWorker as hookLaneStartWorker } from ${spec('hook-lane')};
 import { startHookWorker } from ${spec('hook-worker')};
+import { createInprocResolverWorker } from ${spec('inproc-worker')};
+import { HOOK_FIELD_CAP, readHookFields } from ${spec('hook-input')};
 import { gbrainStateRoot, gskillsStateRoot, skillIndexRoot } from ${spec('paths')};
 import { isSkillResolverCommand } from ${spec('hooks')};
 import { assessSkillSafetyDiff, serializeOptMemoryRecord } from ${spec('safety')};
@@ -150,6 +152,11 @@ assert.ok(!serializeOptMemoryRecord({
 assert.ok(isSkillResolverCommand('GSKILLS_HOOK_LANE=skill-resolver gskills hook user-prompt'));
 assert.equal(readJsonSource(JSON.stringify(skills)).skills.length, skills.length);
 assert.equal(RESOLVER_FEATURES.includes('composes'), true);
+assert.equal(RESOLVER_FEATURES.includes('path_routed'), true);
+assert.equal(RESOLVER_FEATURES.includes('inproc_worker'), true);
+assert.equal(typeof createInprocResolverWorker, 'function');
+assert.equal(typeof readHookFields, 'function');
+assert.equal(HOOK_FIELD_CAP, 8192);
 assert.equal(parseComposes(['open-drafting-standard']).composes[0].mode, 'required');
 const parsedDoc = parseSkillDoc(['---', 'name: cred-smoke', 'description: Standalone credential check.', 'mutating: false', 'env:', '  - EXA_API_KEY', 'credentials:', '  - provider: exa', '    kind: api_key', '    scopes: [search:read]', '    mutating: false', '    offline_capable: true', '    via: direct', '    env_fallback: EXA_API_KEY', '---', 'Body'].join(String.fromCharCode(10)));
 assert.equal(parsedDoc.credentials?.length, 1);
@@ -242,6 +249,26 @@ try {
   worker.postMessage({ input, runtime, catalogs: ['books'], deadlineMs: 2000, router:false });
   assert.equal((await wait())[0].output.suggestions[0].id, 'catalog');
 } finally { await worker.terminate(); }
+if (!compiled) {
+  const inproc = createInprocResolverWorker({
+    runtime: { ...runtime, pathRouted: true },
+    catalogs: ['books'],
+    harness: 'openclaw',
+    deadlineMs: 2000,
+  });
+  try {
+    const res = await inproc.resolve({ message: '/catalog books' });
+    assert.equal(res.failedOpen, false);
+    assert.equal(res.suggestions[0].id, 'catalog');
+    assert.ok(res.block.includes('gskills_read({id})'), 'expected OpenClaw path-routed load line, got: ' + res.block);
+    await inproc.flushCommits();
+    assert.equal(readSurfaced(runtime.paths.stateRoot)?.skills?.catalog?.days, 1);
+  } finally {
+    await inproc.close();
+    const { rmSync: rmFile } = await import('node:fs');
+    rmFile(join(runtime.paths.stateRoot, 'skill-surfaced.json'), { force: true });
+  }
+}
 `);
     writeFileSync(join(cwd, 'worker.mjs'), `import { startHookWorker } from ${spec('hook-worker')}; await startHookWorker({});\n`);
     run(cwd, process.execPath, ['consumer.mjs']);

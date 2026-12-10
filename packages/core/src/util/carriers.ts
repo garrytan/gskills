@@ -99,6 +99,33 @@ export async function scanRouterCarriers(
         continue;
       }
     }
+  } else if (harness === 'gemini') {
+    const geminiEventKey = event === 'user-prompt' ? 'BeforeAgent' : 'SessionStart';
+    if (runtime.paths.geminiSettingsFile) {
+      try {
+        const doc = (await readJsonFile(runtime.paths.geminiSettingsFile)) as {
+          hooksConfig?: { enabled?: unknown };
+          hooks?: Record<string, { hooks?: unknown[] }[]>;
+        };
+        if (doc.hooksConfig?.enabled !== false) {
+          for (const group of doc.hooks?.[geminiEventKey] ?? [])
+            for (const entry of group?.hooks ?? []) if (entry && typeof entry === 'object') entries.push(entry);
+        }
+      } catch { /* absent or unreadable Gemini settings */ }
+    }
+  } else if (harness === 'muse') {
+    if (runtime.paths.museSettingsFile) {
+      try {
+        const doc = (await readJsonFile(runtime.paths.museSettingsFile)) as {
+          schema_version?: unknown;
+          hooks?: Record<string, { hooks?: unknown[] }[]>;
+        };
+        if (doc.schema_version === undefined || doc.schema_version === 1) {
+          for (const group of doc.hooks?.[eventKey] ?? [])
+            for (const entry of group?.hooks ?? []) if (entry && typeof entry === 'object') entries.push(entry);
+        }
+      } catch { /* absent or unreadable Muse settings */ }
+    }
   } else if (harness === 'hermes' && event === 'user-prompt') {
     if (!isTruthyEnv(env.HERMES_SAFE_MODE) && runtime.paths.hermesConfigFile) {
       try {
@@ -146,7 +173,11 @@ export async function scanRouterCarriers(
     const dispatcher =
       harness === 'hermes'
         ? (dispatcherScript(words, 'pre-llm-call', 'hermes') ?? dispatcherScript(words, 'user-prompt', 'hermes'))
-        : dispatcherScript(words, event === 'user-prompt' ? 'user-prompt' : 'session-start', harness);
+        : harness === 'gemini'
+          ? (event === 'user-prompt'
+              ? (dispatcherScript(words, 'before-agent', 'gemini') ?? dispatcherScript(words, 'user-prompt', 'gemini'))
+              : dispatcherScript(words, 'session-start', 'gemini'))
+          : dispatcherScript(words, event === 'user-prompt' ? 'user-prompt' : 'session-start', harness);
     if (!dispatcher && !((harness === 'codex' || harness === 'hermes') ? isSkillResolverCommand(entry.command) : isSkillResolverEntry(entry)))
       return [];
     const vars: Record<string, string> = {};

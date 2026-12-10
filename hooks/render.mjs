@@ -13,10 +13,23 @@ const LOAD_LINES = {
   'claude-code': 'To use one, load it with the Skill tool (by its id) before acting.',
   codex: 'To use one, open the SKILL.md at its path and follow it.',
   hermes: 'To use one, load it with skill_view(name) using its id before acting.',
+  gemini: 'To use one, open the SKILL.md at its path with read_file and follow it.',
+  muse: 'To use one, open the SKILL.md at its path with read_file and follow it.',
+  pi: 'To use one, read the SKILL.md at its path and follow it.',
 };
+const CLAUDE_PATH_LOAD_LINE = 'To use one, open the SKILL.md at its path with the Read tool and follow it.';
 const HERMES_PATH_LOAD_LINE = 'To use one, open the SKILL.md at its path with read_file and follow it.';
 
+export function isPathRouted(state, harness) {
+  if (harness === 'codex' || harness === 'gemini' || harness === 'muse' || harness === 'pi') return true;
+  if (harness === 'hermes' || harness === 'claude-code' || harness === 'openclaw') {
+    return Boolean(state?.harnesses?.[harness]?.resolver_only);
+  }
+  return false;
+}
+
 export function loadLine(harness, { pathRouted = false } = {}) {
+  if (harness === 'claude-code' && pathRouted) return CLAUDE_PATH_LOAD_LINE;
   if (harness === 'hermes' && pathRouted) return HERMES_PATH_LOAD_LINE;
   return LOAD_LINES[harness] ?? LOAD_LINES['claude-code'];
 }
@@ -55,7 +68,7 @@ export function renderPinned(state, harness, levels, opts = null) {
   const rule = 'gskills level ' + state.level + ': ' + (levels?.rule ?? 'Ask the user before you send, spend, delete or publish anything.');
   const ruleOnly = state.level >= 2 ? ['<pinned_skills>', rule, '</pinned_skills>'].join('\n') : '';
   if (!pins.length) return ruleOnly;
-  const pathRouted = harness === 'hermes' && Boolean(state?.harnesses?.hermes?.resolver_only);
+  const pathRouted = isPathRouted(state, harness);
   const head = 'Always-available skills, chosen by this agent\'s operator, whether or not a skill list shows them. ' + loadLine(harness, { pathRouted });
   const lineOpts = { skillsDir: state.skills_dir, includePath: pathRouted };
   for (let kept = pins.length; kept > 0; kept--) {
@@ -69,7 +82,7 @@ export function renderSessionStart(state, harness, levels, opts = null) {
   const skills = sessionStartSkills(state, harness, opts);
   if (!skills.length) return '';
   const name = levels?.levels?.[String(state.level)]?.name;
-  const pathRouted = harness === 'hermes' && Boolean(state?.harnesses?.hermes?.resolver_only);
+  const pathRouted = isPathRouted(state, harness);
   const lineOpts = { skillsDir: state.skills_dir, includePath: pathRouted };
   const intro = opts?.alreadyNotified
     ? alreadyNotifiedIntro(opts.alreadyNotified)
