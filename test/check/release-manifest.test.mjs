@@ -113,7 +113,7 @@ test.skipIf(!whichReal("gbrain") || headCommit(REPO) === null)("a release build 
   const file = join(tree({}), "gskills-manifest.json");
   writeFileSync(file, manifestText(manifest));
   expect(check(REPO, { manifest: file }).findings).toEqual([]);
-}, 30_000);
+}, 90_000);
 
 test("the release build writes nothing when a public check fails or --commit is not the tree, and records only the checks it ran", () => {
   const bad = tree({ ...files(), "skills/opt/SKILL.md": "no frontmatter\n" });

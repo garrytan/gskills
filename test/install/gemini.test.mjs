@@ -367,5 +367,37 @@ describe('T18: Native Gemini CLI (--resolver-only) installer', () => {
     const localCfg = readJson(path.join(paths2.gskills, 'config.json'));
     expect(localCfg.skills.resolver.harnesses).toContain('gemini');
     expect(localCfg.skills.resolver.harnesses).toContain('hermes');
+
+    // Relative GEMINI_CLI_HOME normalizes to absolute path
+    const relPaths = gskillsPaths({ ...env, GEMINI_CLI_HOME: 'rel/gem-home' });
+    expect(path.isAbsolute(relPaths.geminiHome)).toBe(true);
+    expect(path.isAbsolute(relPaths.geminiSettings)).toBe(true);
+
+    // Relocating active Gemini target refuses with GSKILLS_PLUGIN_CONFLICT until detached
+    const otherGemHome = path.join(root, 'other-gem-home');
+    fs.mkdirSync(path.join(otherGemHome, '.gemini'), { recursive: true });
+    const reloc = install(src, ['--harness', 'gemini', '--gemini-home', otherGemHome, '--standalone', '--yes', '--json', '--no-schedule'], env);
+    expect(reloc.status).not.toBe(0);
+    expect(reloc.stderr).toContain('GSKILLS_PLUGIN_CONFLICT');
+
+    // Malformed context / context.includeDirectories fails atomically without mutating settings.json
+    const badRoot = testDir('t18-gemini-bad-context');
+    const badGem = path.join(badRoot, 'gem');
+    fs.mkdirSync(path.join(badGem, '.gemini'), { recursive: true });
+    const badSf = path.join(badGem, '.gemini', 'settings.json');
+    writeJson(badSf, { context: 'not-an-object' });
+    const badPaths = gskillsPaths(makeEnv(badRoot, { GEMINI_CLI_HOME: badGem }));
+    expect(() => installGemini(badPaths, { version: '0.68.0', bun: process.execPath })).toThrow(/not a JSON object/);
+    expect(readJson(badSf)).toEqual({ context: 'not-an-object' });
+
+    writeJson(badSf, { context: { includeDirectories: 'not-an-array' } });
+    expect(() => installGemini(badPaths, { version: '0.68.0', bun: process.execPath })).toThrow(/not an array/);
+    expect(readJson(badSf)).toEqual({ context: { includeDirectories: 'not-an-array' } });
+
+    // Corrupting gemini-user index triggers shadow_probe_failed and nonzero exit in gskills doctor --json
+    fs.writeFileSync(path.join(paths.gskills, 'skill-index', 'gemini-user', 'index.bin'), 'corrupted-bytes');
+    const docBad = gskills(['doctor', '--json'], env);
+    expect(docBad.status).not.toBe(0);
+    expect(JSON.parse(docBad.stdout).doctor.resolver_health.gemini.problems.some((p) => p.kind === 'shadow_probe_failed')).toBe(true);
   });
 });

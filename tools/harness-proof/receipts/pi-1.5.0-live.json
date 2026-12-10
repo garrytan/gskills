@@ -1,5 +1,7 @@
 {
   "schema_version": 1,
+  "kind": "manual_operator_live_receipt",
+  "gskills_base_commit": "2206d1f9a47b12cb086530ca63fdc98aa6613353",
   "harness": "pi",
   "package": "@earendil-works/pi-coding-agent",
   "cli_version": "1.5.0",

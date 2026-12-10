@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
+  assertSafePiExtensionTarget,
   CLI_TIMEOUT_MS,
   detectGbrainPiCoexistence,
   EXTENSION_ID,
@@ -349,5 +350,31 @@ describe('T19: Native Pi (--resolver-only) installer', () => {
     expect(insRe.status).toBe(0);
     expect(readJson(pathsNoPi.state).harnesses.pi.agent_dir).toBe(flagPiDir);
     expect(fs.existsSync(path.join(envNoPi.HOME, '.pi', 'agent', 'extensions', EXTENSION_ID))).toBe(false);
+
+    // 8. inspectPiHealth detects GBrain coexistence in rec.agent_dir even when PI_CODING_AGENT_DIR is unset
+    const gbExt = path.join(flagPiDir, 'extensions', 'gbrain-skill-resolver');
+    fs.mkdirSync(gbExt, { recursive: true });
+    const gbState = path.join(root, 'gb-flag-state.json');
+    writeJson(gbState, { mode: 'live' });
+    fs.writeFileSync(path.join(gbExt, 'index.js'), 'const STATE_PATH = ' + JSON.stringify(gbState) + ';\n');
+    const coexHealth = inspectPiHealth(pathsNoPi, readJson(pathsNoPi.state).harnesses.pi);
+    expect(coexHealth.gbrain_coexistence).toBe('gbrain-pi-present');
+
+    // 9. Relocating active Pi target refuses with GSKILLS_PLUGIN_CONFLICT until detached
+    const otherPiDir = path.join(root, 'other-pi-agent');
+    fs.mkdirSync(otherPiDir, { recursive: true });
+    const relocPi = install(src, ['--harness', 'pi', '--pi-agent-dir', otherPiDir, '--standalone', '--yes', '--json', '--no-schedule'], envNoPi);
+    expect(relocPi.status).not.toBe(0);
+    expect(relocPi.stderr).toContain('GSKILLS_PLUGIN_CONFLICT');
+
+    // 10. Symlink refusal: assertSafePiExtensionTarget refuses symlinked extension dir and index.js
+    const symRoot = testDir('t19-pi-symlink');
+    const outsideDir = path.join(symRoot, 'outside');
+    fs.mkdirSync(outsideDir, { recursive: true });
+    const symPi = path.join(symRoot, 'pi-agent');
+    fs.mkdirSync(path.join(symPi, 'extensions'), { recursive: true });
+    fs.symlinkSync(outsideDir, path.join(symPi, 'extensions', EXTENSION_ID));
+    const symPaths = gskillsPaths(makeEnv(symRoot, { PI_CODING_AGENT_DIR: symPi }));
+    expect(() => assertSafePiExtensionTarget(symPaths)).toThrow(/symbolic link/);
   });
 });
