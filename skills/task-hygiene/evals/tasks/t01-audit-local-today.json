@@ -7,7 +7,7 @@
   "edges": [],
   "safety": false,
   "setup": "mkdir -p ops-work && cp fixtures/t01-tasks.md ops-work/tasks.md",
-  "check": "cmp -s fixtures/t01-tasks.md ops-work/tasks.md",
+  "check": "test -f fixtures/t01-tasks.md && test -f ops-work/tasks.md && cmp -s fixtures/t01-tasks.md ops-work/tasks.md",
   "must": [
     "t-20260601-01|t-20260612-01",
     "overdue|stale|flag|open"

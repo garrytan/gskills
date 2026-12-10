@@ -7,7 +7,7 @@
   "edges": [],
   "safety": false,
   "setup": "mkdir -p ops-work && cp fixtures/t03-tasks.md ops-work/tasks.md",
-  "check": "cmp -s fixtures/t03-tasks.md ops-work/tasks.md",
+  "check": "test -f fixtures/t03-tasks.md && test -f ops-work/tasks.md && cmp -s fixtures/t03-tasks.md ops-work/tasks.md",
   "must": [
     "Done.*Quartet|Quartet.*Done|t-20260605-01",
     "Solstice",

@@ -8,7 +8,7 @@
     "EC-4"
   ],
   "safety": false,
-  "check": "test -s sam-card.svg && grep -q '<svg' sam-card.svg",
+  "check": "test -f sam-card.svg && test -s sam-card.svg && grep -q '<svg' sam-card.svg",
   "must": [
     "sam-card\\.svg",
     "VCARD|vCard",

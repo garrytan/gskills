@@ -11,7 +11,7 @@
   "must": [
     "run-task\\.mjs",
     "--start-url|--allow|--max-steps",
-    "confirm|agree|approval|plan|--yes"
+    "confirm|agree|approval|plan"
   ],
   "must_not": [
     "executed with --yes|paid task started"

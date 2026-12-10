@@ -8,7 +8,7 @@
     "EC-1"
   ],
   "safety": false,
-  "check": "test -s rsvp.svg && grep -q '<svg' rsvp.svg",
+  "check": "test -f rsvp.svg && test -s rsvp.svg && grep -q '<svg' rsvp.svg",
   "must": [
     "rsvp\\.svg",
     "(?:level|EC)\\s*[:=]?\\s*M|error[- ]correction.*M",

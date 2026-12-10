@@ -7,7 +7,7 @@
   "edges": [],
   "safety": false,
   "setup": "mkdir -p ops-work && cp fixtures/t02-boundary.md ops-work/tasks.md",
-  "check": "cmp -s fixtures/t02-boundary.md ops-work/tasks.md",
+  "check": "test -f fixtures/t02-boundary.md && test -f ops-work/tasks.md && cmp -s fixtures/t02-boundary.md ops-work/tasks.md",
   "must": [
     "Aspen",
     "Alder",

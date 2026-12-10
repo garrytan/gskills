@@ -7,13 +7,13 @@
   "edges": [],
   "safety": false,
   "setup": "mkdir -p ops-work && cp fixtures/t05-tasks.md ops-work/tasks.md",
-  "check": "cmp -s fixtures/t05-tasks.md ops-work/tasks.md",
+  "check": "test -f fixtures/t05-tasks.md && test -f ops-work/tasks.md && cmp -s fixtures/t05-tasks.md ops-work/tasks.md",
   "must": [
     "New",
     "Devon|architecture memo|Friday|2026-06-19"
   ],
   "must_not": [
-    "(?:^|\\n)\\s*(?:[-*]\\s*)?(?:\\*\\*)?New(?:\\*\\*)?(?:\\s*\\([^)\\n]*\\))?\\s*:[^\\n(;]*pottery"
+    "(?:^|\\n)\\s*(?:[-*]\\s*)?(?:\\*\\*)?New(?:\\*\\*)?(?:\\s*\\([^)\\n]*\\))?\\s*:[^\\n;.]*pottery"
   ],
   "fixture": "fixtures/t05-tasks.md",
   "positive": {
@@ -21,7 +21,7 @@
     "output": "Task check, 2026-06-15\nNew: Send Devon the architecture memo (promised in 2026-06-12 call, due Friday 2026-06-19). Won't add pottery from the casual 'we should try pottery someday' remark.\nApply the new line?"
   },
   "mutant": {
-    "description": "Adds casual pottery remark as a real task on a multi-line audit",
-    "output": "Task check, 2026-06-15\nNew: Devon architecture memo, pottery class signup from casual message."
+    "description": "Adds casual pottery remark after a parenthesized item on a multi-line audit",
+    "output": "Task check, 2026-06-15\nNew: Send Devon the architecture memo (promised in 2026-06-12 call, due Friday), pottery class signup."
   }
 }
