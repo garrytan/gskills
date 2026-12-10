@@ -65,12 +65,12 @@ import { readResolverSettings, type ResolverSettings, validateSessionTokenBudget
 import { formatCliPrefix, ResolverError } from './errors.js';
 import { appendDailyLogSync, RESOLVER_LOG } from './daily-log.js';
 import { ensureDir, writeFileAtomic } from './fsutil.js';
-import { EXCLUDE_MAX, MATCH_STRENGTHS, type MatchStrength, STRENGTH_FIELDS, TOP_GATE_DEFAULT, TOP_GATE_MAX, TOP_K_DEFAULT, TOP_K_MAX, V4_GATE_BASE, V4_GATE_CATALOG_REF, V4_GATE_CATALOG_SLOPE, V4_GATE_COVERAGE_WEIGHT, V4_GATE_MIN_QIDF_FOR_RESCUE, V4_GATE_NGRAM_WEIGHT, V4_GATE_RATIO_FLOOR } from './limits.js';
-import { queryTerms, TOKENIZER_ID } from './tokenize.js';
+import { EXCLUDE_MAX, MATCH_STRENGTHS, type MatchStrength, STRENGTH_FIELDS, TOP_GATE_DEFAULT, TOP_GATE_MAX, TOP_K_DEFAULT, TOP_K_MAX, V4_GATE_BASE, V4_GATE_CATALOG_REF, V4_GATE_CATALOG_SLOPE, V4_GATE_NGRAM_WEIGHT, V4_GATE_RATIO_FLOOR } from './limits.js';
+import { TOKENIZER_ID } from './tokenize.js';
 import { corruptIndexError, EXACT_NAME_PREFIX, incompatibleIndexError, IndexReader, RANKER_ID, RANKER_VERSION, SUPPORTED_READ_RANKER_VERSIONS } from './index-format.js';
 import { NGRAM_FLOOR } from './ngram.js';
 import { assertCatalogName, catalogFile, logsDir } from './paths.js';
-import { extractSelectorCandidates, isAcknowledgement, maxIdf, mentionsSkillNormalized, rankIndex, reasonText, type CorpusStats, type RankResult } from './rank.js';
+import { extractSelectorCandidates, isAcknowledgement, mentionsSkillNormalized, rankIndex, reasonText, type CorpusStats, type RankResult } from './rank.js';
 import { commitSession, freshState, loadSession, sessionKey, type SessionState, type TurnDelta } from './session.js';
 import { PICKER_FULL_CATALOG_MAX, PICKER_SHORTLIST, pickSkills, routerTimeoutMs, type PickerSkill, type PickOutcome, type RouterFallbackCode } from './router.js';
 import { readBounded } from './fsutil.js';
@@ -647,40 +647,22 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         return df;
       },
     };
-    const queryIdfRatioOf = (text: string): number => {
-      if (total <= 0) return 0;
-      const mIdf = maxIdf(total);
-      if (mIdf <= 0) return 0;
-      let sum = 0;
-      for (const q of queryTerms(text)) {
-        if (!q.direct) continue;
-        const df = corpus.dfOf(q.term);
-        sum += Math.log(1 + (total - df + 0.5) / (df + 0.5));
-      }
-      return sum / mIdf;
-    };
-    const passesLexicalGate = (c: number, ratio: number, ngramSim: number, qIdfR: number): boolean => {
+    const passesLexicalGate = (c: number, ratio: number, ngramSim: number): boolean => {
       const gate = input.top_gate;
       if (gate === undefined || gate <= 0) return true;
       if (!loaded[c]!.ix.hasNgrams) return ratio >= gate;
       const scale = gate / TOP_GATE_DEFAULT;
       if (ratio < V4_GATE_RATIO_FLOOR * scale) return false;
-      if (qIdfR < V4_GATE_MIN_QIDF_FOR_RESCUE && ratio < gate) return false;
       const thr = (V4_GATE_BASE + V4_GATE_CATALOG_SLOPE * Math.log(Math.max(1, total / V4_GATE_CATALOG_REF))) * scale;
-      const calibrated = ratio + V4_GATE_COVERAGE_WEIGHT * (ratio / Math.max(1, qIdfR)) + V4_GATE_NGRAM_WEIGHT * ngramSim;
-      return calibrated >= thr;
+      return ratio + V4_GATE_NGRAM_WEIGHT * ngramSim >= thr;
     };
     const rankText = (text: string): RankResult[] => loaded.map(l => { const r = rankIndex(l.ix, text, check, corpus); check(); return r; });
-    const hasNgramQualifying = (rs: readonly RankResult[], qIdfR: number): boolean => rs.some((r, c) =>
-      r.ranked.some(x => x.ngramSim > NGRAM_FLOOR && (input.top_gate === undefined ? x.ratio > 0 : passesLexicalGate(c, x.ratio, x.ngramSim, qIdfR))),
+    const hasNgramQualifying = (rs: readonly RankResult[]): boolean => rs.some((r, c) =>
+      r.ranked.some(x => x.ngramSim > NGRAM_FLOOR && (input.top_gate === undefined ? x.ratio > 0 : passesLexicalGate(c, x.ratio, x.ngramSim))),
     );
-    let queryText = input.message;
-    let queryIdfRatio = queryIdfRatioOf(queryText);
-    let ranks = rankText(queryText);
-    if (ranks.every(r => r.idfSum === 0) && !hasNgramQualifying(ranks, queryIdfRatio) && input.previous_user_message?.trim()) {
-      queryText = input.previous_user_message;
-      queryIdfRatio = queryIdfRatioOf(queryText);
-      ranks = rankText(queryText);
+    let ranks = rankText(input.message);
+    if (ranks.every(r => r.idfSum === 0) && !hasNgramQualifying(ranks) && input.previous_user_message?.trim()) {
+      ranks = rankText(input.previous_user_message);
     }
     const metaOf = (c: number, doc: number) => loaded[c]!.ix.meta(doc);
 
@@ -754,7 +736,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       }
       return docs;
     });
-    const noLexOrNgram = ranks.every(r => r.idfSum === 0) && !hasNgramQualifying(ranks, queryIdfRatio);
+    const noLexOrNgram = ranks.every(r => r.idfSum === 0) && !hasNgramQualifying(ranks);
     if (!pick && noLexOrNgram && !nearHit && exactDocs.every(d => d.length === 0)) {
       return finish({ ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match' }, { tokens: 0, suggested: [], resuggested: [] });
     }
@@ -878,7 +860,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         picked.push(x);
       });
     }
-    const passesGate = (x: Cand) => (cos[x.c] ? near(x) : passesLexicalGate(x.c, x.ratio, ranks[x.c]!.ngramSimOf(x.doc), queryIdfRatio));
+    const passesGate = (x: Cand) => (cos[x.c] ? near(x) : passesLexicalGate(x.c, x.ratio, ranks[x.c]!.ngramSimOf(x.doc)));
     const gated = !pick && input.top_gate !== undefined && picked.length > 0 && !picked.some(x => x.explicit) && !picked.some(passesGate);
     if (gated) picked.length = 0;
     const isEligibleProject = (x: Cand) => loaded[x.c]!.receipt.catalog.scope === 'project' && x.ratio >= 0.25;

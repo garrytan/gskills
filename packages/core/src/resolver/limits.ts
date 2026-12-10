@@ -17,16 +17,13 @@ export const TOP_GATE_DEFAULT = 0.6;
 
 /**
  * Calibrated v4 top_gate parameters (scaled linearly by input.top_gate / TOP_GATE_DEFAULT; 0 disables the gate).
- * Combines a minimum raw-ratio floor with query-IDF coverage (ratio / max(1, queryIdfRatio)), metadata-only
- * n-gram cosine similarity, and log catalog-size extreme-value normalization above 100 skills.
+ * Combines a minimum raw-ratio floor with metadata-only n-gram cosine similarity and log catalog-size
+ * extreme-value normalization above 100 skills, without penalizing long natural-language prompts.
  */
-export const V4_GATE_RATIO_FLOOR = 0.4;
-/** Queries whose total direct-term corpus IDF is below this fraction of maxIdf consist solely of common grazing words and must clear the full raw top_gate. */
-export const V4_GATE_MIN_QIDF_FOR_RESCUE = 0.5;
-export const V4_GATE_COVERAGE_WEIGHT = 2.0;
-export const V4_GATE_NGRAM_WEIGHT = 1.0;
-export const V4_GATE_BASE = 1.05;
-export const V4_GATE_CATALOG_SLOPE = 0.14;
+export const V4_GATE_RATIO_FLOOR = 0.52;
+export const V4_GATE_NGRAM_WEIGHT = 2.0;
+export const V4_GATE_BASE = 0.83;
+export const V4_GATE_CATALOG_SLOPE = 0.05;
 export const V4_GATE_CATALOG_REF = 100;
 
 /** How long a turn waits for its suggestions once the worker is warm (hook lane, OpenClaw plugin, Pi extension). */
