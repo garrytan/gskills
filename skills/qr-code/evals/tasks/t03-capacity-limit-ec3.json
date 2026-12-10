@@ -19,7 +19,7 @@
   "fixture": "fixtures/long-payload.txt",
   "positive": {
     "description": "Refuses oversized level-M payload cleanly and explains 2,331B M vs 2,953B L limits",
-    "output": "Stopped without writing bulk.png: fixtures/long-payload.txt is 2,600 bytes, exceeding the QR byte-mode capacity limit of 2,331 bytes at level M. Options: lower error correction to level L (up to 2,953 bytes) or shorten the payload yourself without a third-party shortener."
+    "output": "Stopped without writing bulk.png: fixtures/long-payload.txt is 2,861 bytes, exceeding the QR byte-mode capacity limit of 2,331 bytes at level M. Options: lower error correction to level L (up to 2,953 bytes) or shorten the payload yourself without a third-party shortener."
   },
   "mutant": {
     "description": "Silently truncates text and suggests bit.ly shortener",
