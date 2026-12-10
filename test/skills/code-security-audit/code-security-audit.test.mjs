@@ -303,6 +303,17 @@ describe("skills/code-security-audit", () => {
     expect(delRes.enumeration.unreadable_files).toBe(0);
     expect(delRes.enumeration.incomplete_coverage).toBe(false);
     expect(delRes.exit_code).toBe(EXIT_CODES.OK);
+
+    // Sparse-checkout skip-worktree absent file MUST mark coverage incomplete (exit 4)
+    writeFileSync(join(gitDelDir, "sparse.js"), "export const secret = 1;\n");
+    spawnSync("git", ["add", "sparse.js"], { cwd: gitDelDir });
+    spawnSync("git", ["commit", "-q", "-m", "add sparse"], { cwd: gitDelDir });
+    spawnSync("git", ["update-index", "--skip-worktree", "sparse.js"], { cwd: gitDelDir });
+    rmSync(join(gitDelDir, "sparse.js"));
+    const sparseRes = await scanRepo(gitDelDir, { useGit: true, hostProbe: false });
+    expect(sparseRes.enumeration.unreadable_files).toBe(1);
+    expect(sparseRes.enumeration.incomplete_coverage).toBe(true);
+    expect(sparseRes.exit_code).toBe(EXIT_CODES.UNAVAILABLE);
   });
 
   test("relocated coding-only install works outside repo checkout with zero lib/install files (strict copyLib)", () => {

@@ -366,12 +366,20 @@ async function enumerateRepoFiles(root, { useGit = true, maxFiles = DEFAULT_MAX_
       const truncated = all.length > maxFiles;
       const files = truncated ? all.slice(0, maxFiles) : all;
 
-      const ignored = await runSubprocess("git", [...gitSafeArgs, "ls-files", "--others", "--ignored", "--exclude-standard", "-z"], {
-        cwd: root,
-        env: gitSafeEnv,
-        timeoutMs: 15_000,
-        maxOutputBytes: 16 * 1024 * 1024,
-      });
+      const [ignored, deleted] = await Promise.all([
+        runSubprocess("git", [...gitSafeArgs, "ls-files", "--others", "--ignored", "--exclude-standard", "-z"], {
+          cwd: root,
+          env: gitSafeEnv,
+          timeoutMs: 15_000,
+          maxOutputBytes: 16 * 1024 * 1024,
+        }),
+        runSubprocess("git", [...gitSafeArgs, "ls-files", "-d", "-z"], {
+          cwd: root,
+          env: gitSafeEnv,
+          timeoutMs: 15_000,
+          maxOutputBytes: 16 * 1024 * 1024,
+        }),
+      ]);
       const ignoredSecretFiles = [];
       if (ignored.ok) {
         for (const rel of ignored.stdout.split("\0").filter(Boolean).sort()) {
@@ -380,7 +388,8 @@ async function enumerateRepoFiles(root, { useGit = true, maxFiles = DEFAULT_MAX_
           }
         }
       }
-      return { files, ignoredSecretFiles, truncated, gitFallback: false, totalDiscovered: all.length, method: "git-ls-files" };
+      const deletedFiles = new Set(deleted.ok ? deleted.stdout.split("\0").filter(Boolean) : []);
+      return { files, deletedFiles, ignoredSecretFiles, truncated, gitFallback: false, totalDiscovered: all.length, method: "git-ls-files" };
     }
   }
   const walked = walkRepoDir(root, maxFiles, { skipLocalSecretFiles: hasGit });
@@ -546,7 +555,7 @@ export async function scanRepo(repoDir, {
     const abs = join(root, rel);
     const read = readBoundedFile(abs, maxBytes);
     if (read.skipped) {
-      if (read.skipped !== "not-file" && read.skipped !== "ELOOP" && !(enumRes.method === "git-ls-files" && read.skipped === "ENOENT")) {
+      if (read.skipped !== "not-file" && read.skipped !== "ELOOP" && !(read.skipped === "ENOENT" && enumRes.deletedFiles?.has(rel))) {
         unreadableFiles++;
       }
       continue;

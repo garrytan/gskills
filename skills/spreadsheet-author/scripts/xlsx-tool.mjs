@@ -519,12 +519,13 @@ function matchCriteria(val, criteria) {
     const isNum = rhsRaw.trim() !== "" && Number.isFinite(rhsNum);
     if (isNum) {
       if (typeof val !== "number") return op === "<>";
-      if (op === "=") return Math.abs(val - rhsNum) < 1e-12;
-      if (op === "<>") return Math.abs(val - rhsNum) >= 1e-12;
-      if (op === "<") return val < rhsNum;
-      if (op === "<=") return val <= rhsNum;
-      if (op === ">") return val > rhsNum;
-      if (op === ">=") return val >= rhsNum;
+      const c = excelNumCmp(val, rhsNum);
+      if (op === "=") return c === 0;
+      if (op === "<>") return c !== 0;
+      if (op === "<") return c < 0;
+      if (op === "<=") return c <= 0;
+      if (op === ">") return c > 0;
+      if (op === ">=") return c >= 0;
     }
     if ((op === "=" || op === "<>") && hasWildcardSyntax(rhsRaw)) {
       const matched = typeof val === "string" && matchWildcard(val, rhsRaw);
@@ -543,7 +544,7 @@ function matchCriteria(val, criteria) {
     return typeof val === "string" && matchWildcard(val, s);
   }
   if (typeof val === "number" && s.trim() !== "" && Number.isFinite(Number(s))) {
-    return Math.abs(val - Number(s)) < 1e-12;
+    return excelNumCmp(val, Number(s)) === 0;
   }
   return String(val ?? "").toLowerCase() === s.toLowerCase();
 }
@@ -759,15 +760,15 @@ export function evaluateWorkbook(workbook) {
         }
       }
     }
+    const cellCount = (c2 - c1 + 1) * (r2 - r1 + 1);
+    if (cellCount > MAX_RANGE_CELLS) return unverified("range_too_large");
+    rangeCellVisits += cellCount;
+    if (rangeCellVisits > MAX_RANGE_CELL_VISITS) {
+      return unverified("eval_range_budget_exceeded");
+    }
     if (!overlapsVisiting && rangeCache.has(cacheKey)) return rangeCache.get(cacheKey);
     const exp = expandRange(rngNode, currentSheet);
     if (exp.error) return unverified(exp.error);
-    if (!rangeCache.has(cacheKey)) {
-      rangeCellVisits += exp.cells.length;
-      if (rangeCellVisits > MAX_RANGE_CELL_VISITS) {
-        return unverified("eval_range_budget_exceeded");
-      }
-    }
     const targetSheet = sheetMap.get(sheetKey(exp.sheet));
     if (!targetSheet) return errVal("#REF!");
     const flat = [];

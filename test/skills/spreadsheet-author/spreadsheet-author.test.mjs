@@ -524,6 +524,11 @@ describe("skills/spreadsheet-author", () => {
             C3: "#N/A",
             C4: "=ISERROR(C3)",
             C5: "=IF(0.1+0.2=0.3,1,0)",
+            D1: 1e-13,
+            D2: "=COUNTIF(D1,0)",
+            D3: '=COUNTIF(D1,"0")',
+            D4: '=COUNTIF(D1,"=0")',
+            D5: '=COUNTIF(D1,"<>0")',
           },
         },
       ],
@@ -534,6 +539,18 @@ describe("skills/spreadsheet-author", () => {
     expect(ev2("C2")).toBe(20);
     expect(ev2("C4")).toBe(false);
     expect(ev2("C5")).toBe(1);
+    expect(ev2("D2")).toBe(0);
+    expect(ev2("D3")).toBe(0);
+    expect(ev2("D4")).toBe(0);
+    expect(ev2("D5")).toBe(1);
+
+    // Repeated range aggregates still respect cumulative MAX_RANGE_CELL_VISITS (2,000,000)
+    const bigCells = {};
+    for (let r = 1; r <= 100; r++) bigCells["A" + r] = r;
+    for (let i = 1; i <= 250; i++) bigCells["B" + i] = "=SUM(A1:A10000)";
+    const bigEv = evaluateWorkbook(parseWorkbookBuffer(buildWorkbookBuffer({ sheets: [{ name: "Big", cells: bigCells }] }).buffer));
+    const budgetHit = [...bigEv.evalResults.values()].some((r) => !r.evaluated && r.reason === "eval_range_budget_exceeded");
+    expect(budgetHit).toBe(true);
     const edgeAudit = await auditWorkbookBuffer(edgeBuilt.buffer, {
       recalc: "off",
       tieouts: [

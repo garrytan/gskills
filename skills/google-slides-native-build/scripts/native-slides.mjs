@@ -337,7 +337,17 @@ export function main(argv, io = { out: (s) => process.stdout.write(s + "\n"), er
     writeFileSync(temp, bytes, { flag: "wx" });
     created = true;
     if (!force) {
-      linkSync(temp, target);
+      try {
+        linkSync(temp, target);
+      } catch (le) {
+        if (!["EXDEV", "EPERM", "ENOTSUP", "ENOSYS"].includes(le?.code)) throw le;
+        try {
+          writeFileSync(target, bytes, { flag: "wx" });
+        } catch (we) {
+          if (we?.code !== "EEXIST") rmSync(target, { force: true });
+          throw we;
+        }
+      }
       rmSync(temp, { force: true });
       created = false;
     } else {
