@@ -22,7 +22,7 @@ To go back further than one change, to an earlier release, install that release 
 gskills uninstall
 ```
 
-This removes the installed skills and gskills hooks. It keeps GBrain, your brain and GBrain's own hooks. It first lists what it will remove and asks once; `--yes` skips the question, and with no terminal to ask in it stops unless you pass `--yes`.
+This removes the installed skills and gskills hooks. It keeps GBrain, your brain and GBrain's own hooks. It first lists what it will remove and asks once; `--yes` skips the question, and with no terminal to ask in it stops unless you pass `--yes`. `--dry-run` prints whether it would run a full uninstall or a scoped `--harness` detach, and for Grok Bot which workflows it would remove, keep or move, without changing anything (add `--json` for one JSON line).
 
 It removes:
 
