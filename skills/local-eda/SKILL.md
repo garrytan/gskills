@@ -1,7 +1,7 @@
 ---
 name: local-eda
 version: 1.0.0
-description: "Profile local CSV, TSV, and JSONL/NDJSON datasets via bounded-memory EDA: type inference, missingness, distinct cardinalities, quantiles, IQR outliers, duplicates, reservoir sampling, and PII-redacted previews."
+description: "Automated exploratory data analysis (EDA) and structured data-quality profiling on local CSV, TSV, and JSONL/NDJSON files without SQL: field type inference, missingness rates, distinct cardinalities, numeric quantiles, IQR outliers, duplicates, reservoir sampling, and PII-redacted previews."
 triggers:
   - "profile this CSV or TSV file"
   - "run local EDA on tabular data"
@@ -23,7 +23,7 @@ env:
 
 Use this skill to inspect an unfamiliar CSV, TSV, or JSONL file for schema, missingness,
 cardinality, numeric quantiles, outliers, duplicates, and potential PII without writing SQL.
-For ad-hoc joins or aggregations, use `duckdb-sql`; for hypothesis tests, use
+For ad-hoc SQL queries or aggregations, use `duckdb-sql`; for hypothesis tests, use
 `statistical-analysis`.
 
 ## Profile a tabular file
@@ -36,7 +36,7 @@ Key options:
 - `--format auto|csv|tsv|jsonl` — override extension auto-detection.
 - `--max-rows <n>` (default `200000`) — past this row count, switches to deterministic
   Algorithm R reservoir sampling (`--seed`, default `42`) so quantiles and previews have
-  zero prefix bias even on sorted files.
+  zero prefix bias across sorted files.
 - `--max-distinct <n>` (default `50000`) — switches high-cardinality columns to a bounded
   KMV sketch (`distinct_exact: false`).
 - `--max-record-bytes <bytes>` (default `1 MiB`), `--max-columns <n>` (default `500`), and

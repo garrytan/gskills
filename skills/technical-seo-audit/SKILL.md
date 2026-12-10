@@ -1,7 +1,7 @@
 ---
 name: technical-seo-audit
 version: 1.0.0
-description: "Audit SEO crawlability and indexability for public URLs or local HTML, robots.txt, and sitemap.xml: metadata directives, rel=canonical, BCP-47 hreflang, JSON-LD schemas, and SSRF-safe fetching."
+description: "Deterministic SEO crawlability and indexability audit for live public URLs or offline HTML, robots.txt, and sitemap.xml files: checks metadata directives, rel=canonical, BCP-47 hreflang clusters, JSON-LD structured data schemas, heading hierarchy, and SSRF-safe fetching."
 triggers:
   - "technical SEO audit"
   - "check rel=canonical and hreflang"
@@ -27,7 +27,7 @@ structured data, `robots.txt`, and `sitemap.xml` deterministically on local
 files or live public URLs. Live fetches always use DNS-pinned, SSRF-safe
 `lib/fetch-page.mjs`.
 
-## Quick Start
+## Usage
 
 ```bash
 node skills/technical-seo-audit/scripts/seo-audit.mjs --selftest --json
@@ -45,7 +45,7 @@ node skills/technical-seo-audit/scripts/seo-audit.mjs skills/technical-seo-audit
 
 ## Core Checks
 
-- **Meta & indexability:** `<title>` and meta description length, viewport, charset, `html[lang]`, accidental `noindex`, Open Graph, and Twitter card completeness.
+- **Meta & indexability:** `<title>` and meta description bounds, viewport, charset, `html[lang]`, accidental `noindex`, Open Graph, and Twitter card completeness.
 - **Canonicals & hreflang:** single absolute canonical, HTTPS-to-HTTP downgrade, canonical/noindex conflict, BCP-47 locale validation, self-reference, duplicate locales, and `x-default`.
 - **Structured data:** JSON-LD syntax, `schema.org` `@context`, `@type`, `@graph` traversal, and required fields for Article, Product, FAQPage, BreadcrumbList, Organization, and WebSite.
 - **Crawl files & content:** `robots.txt` wildcard or path-specific `Disallow` (including sitemap URL cross-check), XXE-safe `sitemap.xml` validation, heading hierarchy, missing `alt`, thin content, and internal `rel="nofollow"`.

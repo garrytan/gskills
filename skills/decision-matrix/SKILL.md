@@ -1,14 +1,14 @@
 ---
 name: decision-matrix
 version: 1.0.0
-description: "Evaluate a weighted multi-criteria decision matrix: normalize weights, rank candidates with maximize/minimize polarities, flag Pareto dominance, and compute +/-20% weight sensitivity and analytical rank-reversal thresholds."
+description: "Deterministic weighted multi-criteria decision matrix analysis: normalizes criterion weights, ranks candidates across maximize/minimize polarities with per-criterion contributions, detects Pareto dominance, and runs weight sensitivity stress tests plus exact analytical rank-reversal thresholds."
 triggers:
   - "weighted decision matrix"
   - "weighted scoring grid robustness"
   - "score and rank candidates by weighted criteria"
   - "check decision matrix sensitivity for rank reversals"
   - "find Pareto-dominated candidates in this scoring grid"
-  - "perturb criterion weights by 20 percent"
+  - "run weight sensitivity perturbation on scoring matrix"
   - "multi-criteria vendor scoring matrix"
   - "normalize decision weights and check stability"
 tools:
@@ -28,7 +28,7 @@ table, detect strictly Pareto-dominated candidates, and test whether the top
 pick holds under `+/-20%` single-criterion and simultaneous weight perturbations
 plus exact analytical reversal thresholds.
 
-## Quick Start
+## Usage
 
 ```bash
 node skills/decision-matrix/scripts/matrix-eval.mjs --selftest --json
@@ -49,7 +49,7 @@ and `options[]` (`>= 2` items with `id`, `name`, and numeric `scores` map).
 
 ## Stability Checks
 
-- Flags unnormalized raw weight sums, zero-weight criteria, zero-variance criteria, and single criteria holding `> 50%` of total weight.
+- Flags unnormalized raw weight sums, zero-weight criteria, zero-variance criteria, and single-criterion dominance past half the aggregate weight.
 - Identifies strictly Pareto-dominated candidates across all active criteria.
 - Reports exact single-criterion percentage shift needed to flip `#1` to each challenger, plus simultaneous worst-case `+/-20%` stress tests.
 
