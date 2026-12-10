@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-import { lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import {
   EXIT_CODES,
   SkillError,
@@ -460,7 +460,8 @@ export async function main(argv = process.argv.slice(2), io = {}) {
   });
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+const invoked = (() => { try { return Boolean(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } })();
+if (invoked) {
   const code = await main(process.argv.slice(2));
   process.exit(code);
 }

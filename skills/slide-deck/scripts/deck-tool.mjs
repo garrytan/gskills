@@ -413,6 +413,8 @@ function runBuild(kind, [specPath, outPath, ...rest], flags) {
   const rep = report(kind === "build" ? "pptx" : "html", outPath, lint.findings, { slides: model.slides.length });
   if (rep.summary.high && !flags["allow-findings"]) throw new SkillError("GSKILLS_DECK_BUILD_FAILED_LINT", "The deck was not written: " + rep.summary.high + " slide fault(s) must be fixed first.\n" + formatReport(rep).trimEnd(), { skill: SKILL, exitCode: EXIT_CODES.FINDINGS, fix: "Fix the slides named above in the description and build again. --allow-findings writes the file anyway.", context: { slides: [...new Set(rep.findings.filter((f) => f.severity === "high").map((f) => f.slide))].join(", "), rules: [...new Set(rep.findings.filter((f) => f.severity === "high").map((f) => f.rule_id))].join(", ") } });
   const bytes = kind === "build" ? writePptx(model, { images }) : writeHtml(model, { images });
+  const byteLen = Buffer.isBuffer(bytes) ? bytes.length : Buffer.byteLength(bytes, "utf8");
+  if (byteLen > MAX_DECK_BYTES) throw deckError("TOO_LARGE", "The built deck exceeds the 64 MiB limit (" + byteLen + " bytes).", "Resize or compress embedded images so the deck stays within 64 MiB.");
   const wrote = writeFileAtomic(resolve(outPath), bytes, { force: flags.force, skill: SKILL });
   const exitCode = rep.summary.high ? EXIT_CODES.FINDINGS : rep.findings.length ? EXIT_CODES.WARNINGS : EXIT_CODES.OK;
   return { data: { ok: !rep.summary.high, skill: SKILL, path: wrote.path, bytes: wrote.bytes, slides: model.slides.length, theme: model.theme.name, lint: rep, per_slide: lint.perSlide }, text: "Wrote " + wrote.path + " (" + model.slides.length + " slides, " + wrote.bytes + " bytes)\n" + formatReport(rep), exitCode };

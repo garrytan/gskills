@@ -551,6 +551,86 @@ describe("skills/spreadsheet-author", () => {
     const bigEv = evaluateWorkbook(parseWorkbookBuffer(buildWorkbookBuffer({ sheets: [{ name: "Big", cells: bigCells }] }).buffer));
     const budgetHit = [...bigEv.evalResults.values()].some((r) => !r.evaluated && r.reason === "eval_range_budget_exceeded");
     expect(budgetHit).toBe(true);
+
+    // Additional Excel semantics: ""!=0, 1E308*10 overflow -> #NUM!, 2D MATCH -> #N/A, NBSP TRIM, 3-arg COUNTIF, CONCAT range, 4000-row chain
+    const semBuilt = buildWorkbookBuffer({
+      sheets: [
+        {
+          name: "Sem",
+          cells: {
+            A1: 1,
+            B1: 3,
+            A2: 2,
+            B2: 4,
+            C1: '=IF(""=0,100,200)',
+            C2: "=IFERROR(1E308*10,77)",
+            C3: "=IFERROR(MATCH(2,A1:B2,0),99)",
+            C4: '=LEN(TRIM("a\u00a0\u00a0b"))',
+            C5: "=IFERROR(COUNTIF(A1:A2,1,6),77)",
+            C6: "=CONCAT(A1:B1)",
+          },
+        },
+      ],
+    });
+    const semEv = evaluateWorkbook(parseWorkbookBuffer(semBuilt.buffer));
+    const sv = (r) => semEv.evalResults.get("sem!" + r)?.value;
+    expect(sv("C1")).toBe(200);
+    expect(sv("C2")).toBe(77);
+    expect(sv("C3")).toBe(99);
+    expect(sv("C4")).toBe(4);
+    expect(sv("C5")).toBe(77);
+    expect(sv("C6")).toBe("13");
+
+    // 4000-row forward chain must not throw RangeError
+    const chainCells = { A4001: 1 };
+    for (let i = 1; i <= 4000; i++) chainCells["A" + i] = "=A" + (i + 1) + "+1";
+    expect(() => buildWorkbookBuffer({ sheets: [{ name: "Chain", cells: chainCells }] })).not.toThrow();
+
+    // UTF-16LE BOM workbook XML decodes cleanly, 0-sheet workbook fails audit, printerSettings.bin is allowed, definedName WEBSERVICE is refused
+    const baseWb = buildWorkbookBuffer({ sheets: [{ name: "Data", cells: { A1: 4, B1: "=A1*3" } }] });
+    const baseZip = readZip(baseWb.buffer);
+
+    const utf16Entries = [...baseZip.entries].map(([name, data]) => {
+      if (name === "xl/workbook.xml") {
+        const bom = Buffer.from([0xff, 0xfe]);
+        return { name, data: Buffer.concat([bom, Buffer.from(data.toString("utf8"), "utf16le")]) };
+      }
+      return { name, data };
+    });
+    const utf16Audit = await auditWorkbookBuffer(writeZip(utf16Entries), { recalc: "off", tieouts: [{ id: "u16", cell: "Data!B1", expected: 12 }] });
+    expect(utf16Audit.ok).toBe(true);
+    expect(utf16Audit.tieout_status).toBe("pass");
+
+    const zeroSheetEntries = [...baseZip.entries].map(([name, data]) => {
+      if (name === "xl/workbook.xml") {
+        return { name, data: Buffer.from(data.toString("utf8").replace(/<sheets>[\s\S]*?<\/sheets>/, "<sheets/>"), "utf8") };
+      }
+      return { name, data };
+    });
+    const zeroAudit = await auditWorkbookBuffer(writeZip(zeroSheetEntries), { recalc: "off" });
+    expect(zeroAudit.ok).toBe(false);
+    expect(zeroAudit.findings.some((f) => f.rule_id === "xlsx/no-sheets")).toBe(true);
+
+    const printerEntries = [...baseZip.entries].map(([name, data]) => ({ name, data }));
+    printerEntries.push({ name: "xl/printerSettings/printerSettings1.bin", data: Buffer.from([1, 2, 3, 4]) });
+    const printerAudit = await auditWorkbookBuffer(writeZip(printerEntries), { recalc: "off" });
+    expect(printerAudit.ok).toBe(true);
+
+    const dnEntries = [...baseZip.entries].map(([name, data]) => {
+      if (name === "xl/workbook.xml") {
+        return {
+          name,
+          data: Buffer.from(
+            data.toString("utf8").replace("</sheets>", '</sheets><definedNames><definedName name="ws">WEBSERVICE("http://127.0.0.1:9/")</definedName></definedNames>'),
+            "utf8",
+          ),
+        };
+      }
+      return { name, data };
+    });
+    let dnErr = null;
+    try { await auditWorkbookBuffer(writeZip(dnEntries), { recalc: "off" }); } catch (e) { dnErr = e; }
+    expect(dnErr?.code).toBe("GSKILLS_XLSX_EXTERNAL_LINKS_REFUSED");
     const edgeAudit = await auditWorkbookBuffer(edgeBuilt.buffer, {
       recalc: "off",
       tieouts: [

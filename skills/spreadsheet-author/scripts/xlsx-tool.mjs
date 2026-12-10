@@ -1,11 +1,12 @@
 #!/usr/bin/env node
-import { accessSync, constants, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { accessSync, constants, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join, posix, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { prepareLibreOfficeSandbox } from "../../../lib/libreoffice-safe.mjs";
 import {
   OoxmlZipError,
   assertSafeXml,
+  decodeXml,
   escapeXml,
   parseXmlAttrs,
   readZip,
@@ -45,6 +46,7 @@ const SEVERITY_RANK = Object.freeze({ critical: 4, high: 3, medium: 2, low: 1, i
 const FORBIDDEN_FORMULA_RE = /(?:\b(?:WEBSERVICE|FILTERXML|RTD|REGISTER\.ID|CALL|SQL\.REQUEST)\s*\(|^\s*=\s*[A-Za-z0-9_.-]+\s*\|)/i;
 const EXTERNAL_WORKBOOK_REF_RE = /\[[^\]]+\.xlsx?m?\]/i;
 const MACRO_PART_RE = /(?:^|\/)(?:vbaProject\.bin|vbaData\.xml|.*\.bin)$/i;
+const PRINTER_SETTINGS_BIN_RE = /^xl\/printerSettings\/printerSettings[^/]*\.bin$/i;
 const EXTERNAL_PART_RE = /(?:^|\/)(?:xl\/externalLinks\/|xl\/connections\.xml$|xl\/queryTables\/)/i;
 const SHEET_NAME_BAD_RE = /[\\/?*\[\]:]/;
 
@@ -688,6 +690,9 @@ export function evaluateWorkbook(workbook) {
       cycles.add(displayKey);
       return { evaluated: true, value: errVal("#REF!"), circular: true };
     }
+    if (visiting.size > 512) {
+      return { evaluated: false, value: undefined, reason: "eval_depth_limit_exceeded" };
+    }
     if (++steps > MAX_EVAL_STEPS) {
       const res = { evaluated: false, value: undefined, reason: "eval_step_limit_exceeded" };
       evalResults.set(key, res);
@@ -835,12 +840,13 @@ export function evaluateWorkbook(workbook) {
         if (isErrVal(ln)) return ln;
         const rn = toNum(rv);
         if (isErrVal(rn)) return rn;
-        if (node.op === "+") return ln + rn;
-        if (node.op === "-") return ln - rn;
-        if (node.op === "*") return ln * rn;
+        if (node.op === "+") { const r = ln + rn; return Number.isFinite(r) ? r : errVal("#NUM!"); }
+        if (node.op === "-") { const r = ln - rn; return Number.isFinite(r) ? r : errVal("#NUM!"); }
+        if (node.op === "*") { const r = ln * rn; return Number.isFinite(r) ? r : errVal("#NUM!"); }
         if (node.op === "/") {
           if (rn === 0) return errVal("#DIV/0!");
-          return ln / rn;
+          const r = ln / rn;
+          return Number.isFinite(r) ? r : errVal("#NUM!");
         }
         if (node.op === "^") {
           const p = Math.pow(ln, rn);
@@ -856,9 +862,11 @@ export function evaluateWorkbook(workbook) {
   }
 
   function compareExcel(a, b) {
-    const norm = (x) => (x === null || x === undefined ? "" : x);
-    const la = norm(a);
-    const rb = norm(b);
+    const aBlank = a === null || a === undefined;
+    const bBlank = b === null || b === undefined;
+    if (aBlank && bBlank) return 0;
+    const la = aBlank ? (typeof b === "number" ? 0 : typeof b === "boolean" ? false : "") : a;
+    const rb = bBlank ? (typeof a === "number" ? 0 : typeof a === "boolean" ? false : "") : b;
     if (typeof la === "number" && typeof rb === "number") {
       return excelNumCmp(la, rb);
     }
@@ -870,8 +878,6 @@ export function evaluateWorkbook(workbook) {
     if (typeof la === "boolean" && typeof rb === "boolean") {
       return la === rb ? 0 : la ? 1 : -1;
     }
-    if (la === "" && typeof rb === "number") return 0 < rb ? -1 : 0 > rb ? 1 : 0;
-    if (rb === "" && typeof la === "number") return la < 0 ? -1 : la > 0 ? 1 : 0;
     const rank = (x) => (typeof x === "number" ? 0 : typeof x === "string" ? 1 : 2);
     return rank(la) - rank(rb);
   }
@@ -984,7 +990,7 @@ export function evaluateWorkbook(workbook) {
     }
 
     if (fn === "SUMIF" || fn === "COUNTIF") {
-      if (args.length < 2 || args.length > 3) return errVal("#VALUE!");
+      if (fn === "COUNTIF" ? args.length !== 2 : (args.length < 2 || args.length > 3)) return errVal("#VALUE!");
       const critNode = asRangeNode(args[0]);
       if (!critNode) return errVal("#VALUE!");
       const critRange = evalRangeValues(critNode, currentSheet);
@@ -1110,6 +1116,7 @@ export function evaluateWorkbook(workbook) {
       const rng = evalRangeValues(mNode, currentSheet);
       if (rng.__unverified) return rng;
       if (isErrVal(rng)) return rng;
+      if (rng.width > 1 && rng.height > 1) return errVal("#N/A");
       const rawMode = args[2] ? evalNode(args[2], currentSheet) : 1;
       if (rawMode && rawMode.__unverified) return rawMode;
       const mode = toNum(rawMode);
@@ -1164,6 +1171,27 @@ export function evaluateWorkbook(workbook) {
       let pmt = (rate / (pvif - 1)) * -(pv * pvif + fv);
       if (type === 1) pmt /= (1 + rate);
       return Number.isFinite(pmt) ? pmt : errVal("#NUM!");
+    }
+
+    if (fn === "CONCAT") {
+      const parts = [];
+      for (const a of args) {
+        if (a.type === "range") {
+          const rv = evalRangeValues(a, currentSheet);
+          if (rv && rv.__unverified) return rv;
+          if (isErrVal(rv)) return rv;
+          for (const item of rv.flat) {
+            if (isErrVal(item)) return item;
+            parts.push(item === null || item === undefined ? "" : toStr(item));
+          }
+        } else {
+          const v = evalNode(a, currentSheet);
+          if (v && v.__unverified) return v;
+          if (isErrVal(v)) return v;
+          parts.push(v === null || v === undefined ? "" : toStr(v));
+        }
+      }
+      return parts.join("");
     }
 
     // Scalar math & string functions
@@ -1233,8 +1261,8 @@ export function evaluateWorkbook(workbook) {
     if (fn === "LEN") return toStr(evalArgs[0]).length;
     if (fn === "UPPER") return toStr(evalArgs[0]).toUpperCase();
     if (fn === "LOWER") return toStr(evalArgs[0]).toLowerCase();
-    if (fn === "TRIM") return toStr(evalArgs[0]).trim().replace(/\s+/g, " ");
-    if (fn === "CONCAT" || fn === "CONCATENATE") return evalArgs.map(toStr).join("");
+    if (fn === "TRIM") return toStr(evalArgs[0]).replace(/^ +| +$/g, "").replace(/ {2,}/g, " ");
+    if (fn === "CONCATENATE") return evalArgs.map(toStr).join("");
 
     return unverified("unsupported_function:" + fn);
   }
@@ -1932,15 +1960,15 @@ export function parseWorkbookBuffer(buf) {
     throw err;
   }
 
-  const contentTypesXml = archive.entries.get("[Content_Types].xml").toString("utf8");
-  const macroParts = archive.names.filter((n) => MACRO_PART_RE.test(n));
+  const contentTypesXml = decodeXml(archive.entries.get("[Content_Types].xml"), "[Content_Types].xml");
+  const macroParts = archive.names.filter((n) => MACRO_PART_RE.test(n) && !PRINTER_SETTINGS_BIN_RE.test(n));
   const hasMacros = macroParts.length > 0 || /macroEnabled|vbaProject/i.test(contentTypesXml);
 
   const externalParts = archive.names.filter((n) => EXTERNAL_PART_RE.test(n));
   const externalRels = pkg.externalRels || [];
 
-  const wbXml = archive.entries.get("xl/workbook.xml").toString("utf8");
-  const wbRelsXml = archive.entries.get("xl/_rels/workbook.xml.rels").toString("utf8");
+  const wbXml = decodeXml(archive.entries.get("xl/workbook.xml"), "xl/workbook.xml");
+  const wbRelsXml = decodeXml(archive.entries.get("xl/_rels/workbook.xml.rels"), "xl/_rels/workbook.xml.rels");
 
   const relMap = new Map();
   walkXmlTokens(wbRelsXml, (tag, attrs) => {
@@ -1952,21 +1980,41 @@ export function parseWorkbookBuffer(buf) {
   });
 
   const sheetDefs = [];
+  const forbiddenFormulas = [];
   let fullCalcOnLoad = false;
-  walkXmlTokens(wbXml, (tag, attrs) => {
-    if (tag === "sheet") {
-      const name = getAttr(attrs, "name");
-      const rId = getAttr(attrs, "id");
-      if (name && rId) sheetDefs.push({ name, rId });
-    } else if (tag === "calcPr") {
-      const fcol = getAttr(attrs, "fullCalcOnLoad");
-      fullCalcOnLoad = fcol === "1" || String(fcol).toLowerCase() === "true";
-    }
-  });
+  let activeDefinedName = null;
+  let definedNameBuf = "";
+  walkXmlTokens(
+    wbXml,
+    (tag, attrs) => {
+      if (tag === "sheet") {
+        const name = getAttr(attrs, "name");
+        const rId = getAttr(attrs, "id");
+        if (name && rId) sheetDefs.push({ name, rId });
+      } else if (tag === "calcPr") {
+        const fcol = getAttr(attrs, "fullCalcOnLoad");
+        fullCalcOnLoad = fcol === "1" || String(fcol).toLowerCase() === "true";
+      } else if (tag === "definedName") {
+        activeDefinedName = getAttr(attrs, "name") || "definedName";
+        definedNameBuf = "";
+      }
+    },
+    (tag) => {
+      if (tag === "definedName" && activeDefinedName !== null) {
+        const expr = definedNameBuf.trim().replace(/^=+/, "");
+        if (expr && (EXTERNAL_WORKBOOK_REF_RE.test(expr) || FORBIDDEN_FORMULA_RE.test("=" + expr))) {
+          forbiddenFormulas.push({ sheet: "workbook", cell: "definedName:" + activeDefinedName });
+        }
+        activeDefinedName = null;
+        definedNameBuf = "";
+      }
+    },
+    (t) => { if (activeDefinedName !== null) definedNameBuf += t; }
+  );
 
   let calcEngine = null;
   if (archive.entries.has("docProps/app.xml")) {
-    const appXml = archive.entries.get("docProps/app.xml").toString("utf8");
+    const appXml = decodeXml(archive.entries.get("docProps/app.xml"), "docProps/app.xml");
     let inApp = false;
     let txt = "";
     walkXmlTokens(
@@ -1978,12 +2026,11 @@ export function parseWorkbookBuffer(buf) {
   }
 
   const sharedStrings = archive.entries.has("xl/sharedStrings.xml")
-    ? parseSharedStrings(archive.entries.get("xl/sharedStrings.xml").toString("utf8"))
+    ? parseSharedStrings(decodeXml(archive.entries.get("xl/sharedStrings.xml"), "xl/sharedStrings.xml"))
     : [];
 
   const sheets = [];
   const missingSheets = [];
-  const forbiddenFormulas = [];
   for (const def of sheetDefs) {
     const rawTarget = relMap.get(def.rId);
     if (!rawTarget) {
@@ -1999,12 +2046,36 @@ export function parseWorkbookBuffer(buf) {
       missingSheets.push({ name: def.name, rId: def.rId, target: partPath, reason: "missing_part" });
       continue;
     }
-    const cells = parseWorksheetXml(data.toString("utf8"), sharedStrings);
+    const wsXml = decodeXml(data, partPath);
+    const cells = parseWorksheetXml(wsXml, sharedStrings);
     for (const [ref, cell] of cells.entries()) {
-      if (cell.formula && (EXTERNAL_WORKBOOK_REF_RE.test(cell.formula) || FORBIDDEN_FORMULA_RE.test("=" + cell.formula))) {
+      const fExpr = cell.formula ? cell.formula.trim().replace(/^=+/, "") : "";
+      if (fExpr && (EXTERNAL_WORKBOOK_REF_RE.test(fExpr) || FORBIDDEN_FORMULA_RE.test("=" + fExpr))) {
         forbiddenFormulas.push({ sheet: def.name, cell: ref });
       }
     }
+    let auxFormulaTag = null;
+    let auxFormulaBuf = "";
+    walkXmlTokens(
+      wsXml,
+      (tag) => {
+        if (tag === "formula" || tag === "formula1" || tag === "formula2") {
+          auxFormulaTag = tag;
+          auxFormulaBuf = "";
+        }
+      },
+      (tag) => {
+        if (auxFormulaTag && tag === auxFormulaTag) {
+          const expr = auxFormulaBuf.trim().replace(/^=+/, "");
+          if (expr && (EXTERNAL_WORKBOOK_REF_RE.test(expr) || FORBIDDEN_FORMULA_RE.test("=" + expr))) {
+            forbiddenFormulas.push({ sheet: def.name, cell: auxFormulaTag });
+          }
+          auxFormulaTag = null;
+          auxFormulaBuf = "";
+        }
+      },
+      (t) => { if (auxFormulaTag) auxFormulaBuf += t; }
+    );
     sheets.push({ name: def.name, part: partPath, cells });
   }
 
@@ -2338,7 +2409,16 @@ export async function auditWorkbookBuffer(buf, {
 
   const findings = [];
 
-  // 0. Declared sheets missing relationships or worksheet parts
+  // 0. Declared sheets missing relationships or worksheet parts, or empty workbook
+  if (parsed.sheets.length === 0 && (parsed.missingSheets || []).length === 0) {
+    findings.push({
+      rule_id: "xlsx/no-sheets",
+      severity: "critical",
+      sheet: "",
+      cell: "",
+      message: "Workbook declares no worksheets.",
+    });
+  }
   for (const ms of parsed.missingSheets || []) {
     findings.push({
       rule_id: "xlsx/missing-sheet",
@@ -2954,7 +3034,8 @@ export async function main(argv = process.argv.slice(2), io = {}) {
   });
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+const invoked = (() => { try { return Boolean(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } })();
+if (invoked) {
   const code = await main(process.argv.slice(2));
   process.exit(code);
 }

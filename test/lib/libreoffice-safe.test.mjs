@@ -9,7 +9,7 @@ describe("lib/libreoffice-safe", () => {
     expect(LO_SAFE_REGISTRY_XCU).toContain('<prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>3</value></prop>');
     expect(LO_SAFE_REGISTRY_XCU).toContain('<prop oor:name="DisableMacrosExecution" oor:op="fuse"><value>true</value></prop>');
     expect(LO_SAFE_REGISTRY_XCU).toContain('<prop oor:name="BlockUntrustedRefererLinks" oor:op="fuse"><value>true</value></prop>');
-    expect(LO_SAFE_REGISTRY_XCU).toContain('<prop oor:name="Link" oor:op="fuse"><value>2</value></prop>');
+    expect(LO_SAFE_REGISTRY_XCU).toContain('<prop oor:name="Link" oor:op="fuse"><value>1</value></prop>');
     expect(LO_SAFE_REGISTRY_XCU).toContain('<prop oor:name="OOXMLRecalcMode" oor:op="fuse"><value>0</value></prop>');
   });
 

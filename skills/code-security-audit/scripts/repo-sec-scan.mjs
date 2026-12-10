@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { createHash } from "node:crypto";
-import { accessSync, constants, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, closeSync, fstatSync, writeFileSync } from "node:fs";
+import { accessSync, constants, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, closeSync, fstatSync, writeFileSync } from "node:fs";
 import { basename, delimiter, extname, join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { RULES as PRIVACY_RULES } from "../../../lib/privacy-check.mjs";
 import {
   EXIT_CODES,
@@ -287,6 +287,7 @@ function walkRepoDir(root, maxFiles, { skipLocalSecretFiles = false } = {}) {
   const files = [];
   const ignoredSecretFiles = [];
   let truncated = false;
+  let unreadableEntries = 0;
 
   function visit(absDir, relPrefix) {
     if (truncated) return;
@@ -294,6 +295,7 @@ function walkRepoDir(root, maxFiles, { skipLocalSecretFiles = false } = {}) {
     try {
       dirents = readdirSync(absDir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     } catch {
+      unreadableEntries++;
       return;
     }
     for (const d of dirents) {
@@ -304,6 +306,7 @@ function walkRepoDir(root, maxFiles, { skipLocalSecretFiles = false } = {}) {
       try {
         st = lstatSync(absPath);
       } catch {
+        unreadableEntries++;
         continue;
       }
       if (st.isSymbolicLink()) continue;
@@ -326,7 +329,7 @@ function walkRepoDir(root, maxFiles, { skipLocalSecretFiles = false } = {}) {
     }
   }
   visit(root, "");
-  return { files, ignoredSecretFiles, truncated, method: "fs-walk" };
+  return { files, ignoredSecretFiles, truncated, unreadableEntries, method: "fs-walk" };
 }
 
 async function enumerateRepoFiles(root, { useGit = true, maxFiles = DEFAULT_MAX_FILES } = {}) {
@@ -542,7 +545,7 @@ export async function scanRepo(repoDir, {
   let truncatedFiles = 0;
   let skippedBinary = 0;
   let skippedLongLines = 0;
-  let unreadableFiles = 0;
+  let unreadableFiles = enumRes.unreadableEntries || 0;
 
   const nextOcc = (ruleId, file, normLine) => {
     const k = ruleId + "\0" + file + "\0" + sha256(String(normLine).trim().replace(/\s+/g, " "));
@@ -895,7 +898,8 @@ export async function main(argv = process.argv.slice(2), io = {}) {
   });
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+const invoked = (() => { try { return Boolean(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } })();
+if (invoked) {
   const code = await main(process.argv.slice(2));
   process.exit(code);
 }

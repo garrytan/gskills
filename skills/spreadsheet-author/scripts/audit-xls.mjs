@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-import { resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { EXIT_CODES, SkillError, makeErrorCode, runCli } from "../../../lib/skill-cli.mjs";
 import { buildSelftestCases, runAuditCommand } from "./xlsx-tool.mjs";
 
@@ -53,7 +53,8 @@ export async function main(argv = process.argv.slice(2), io = {}) {
   });
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+const invoked = (() => { try { return Boolean(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } })();
+if (invoked) {
   const code = await main(process.argv.slice(2));
   process.exit(code);
 }

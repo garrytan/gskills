@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -314,6 +314,46 @@ describe("skills/code-security-audit", () => {
     expect(sparseRes.enumeration.unreadable_files).toBe(1);
     expect(sparseRes.enumeration.incomplete_coverage).toBe(true);
     expect(sparseRes.exit_code).toBe(EXIT_CODES.UNAVAILABLE);
+
+    // Non-git unreadable subdirectory MUST mark coverage incomplete (exit 4)
+    if (process.getuid && process.getuid() !== 0) {
+      const subDirRoot = join(root, "non-git-unreadable-subdir");
+      rmSync(subDirRoot, { recursive: true, force: true });
+      mkdirSync(join(subDirRoot, "locked-sub"), { recursive: true });
+      writeFileSync(join(subDirRoot, "ok.js"), "export const x = 1;\n");
+      writeFileSync(join(subDirRoot, "locked-sub", "hidden.js"), "eval(x);\n");
+      chmodSync(join(subDirRoot, "locked-sub"), 0o000);
+      try {
+        const subRes = await scanRepo(subDirRoot, { useGit: false, hostProbe: false });
+        expect(subRes.enumeration.unreadable_files).toBeGreaterThanOrEqual(1);
+        expect(subRes.enumeration.incomplete_coverage).toBe(true);
+        expect(subRes.exit_code).toBe(EXIT_CODES.UNAVAILABLE);
+      } finally {
+        chmodSync(join(subDirRoot, "locked-sub"), 0o755);
+      }
+    }
+  });
+
+  test("CLI entry guards execute (never silently exit 0) when invoked through a symlinked install path", () => {
+    const linkParent = join(root, "symlink-install");
+    rmSync(linkParent, { recursive: true, force: true });
+    mkdirSync(linkParent, { recursive: true });
+    const appLink = join(linkParent, "app");
+    symlinkSync(REPO, appLink);
+    const badPath = join(linkParent, "does-not-exist-anywhere");
+
+    const cases = [
+      ["skills/google-slides-native-build/scripts/native-slides.mjs", ["check", badPath]],
+      ["skills/code-security-audit/scripts/repo-sec-scan.mjs", [badPath, "--json"]],
+      ["skills/skill-security-audit/scripts/audit-skill.mjs", [badPath, "--json"]],
+      ["skills/spreadsheet-author/scripts/audit-xls.mjs", [badPath, "--json"]],
+      ["skills/spreadsheet-author/scripts/xlsx-tool.mjs", ["audit", badPath, "--json"]],
+    ];
+    for (const [rel, args] of cases) {
+      const r = spawnSync("node", [join(appLink, rel), ...args], { encoding: "utf8" });
+      expect(r.status, rel).toBe(2);
+      expect((r.stdout + r.stderr).length, rel).toBeGreaterThan(0);
+    }
   });
 
   test("relocated coding-only install works outside repo checkout with zero lib/install files (strict copyLib)", () => {
