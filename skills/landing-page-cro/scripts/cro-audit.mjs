@@ -38,7 +38,11 @@ function redactFragment(rawHash) {
   if (!rawHash) return rawHash;
   const qIdx = rawHash.indexOf("?");
   if (qIdx >= 0) {
-    return rawHash.slice(0, qIdx + 1) + redactParamString(rawHash.slice(qIdx + 1));
+    const before = rawHash.slice(0, qIdx);
+    if (!before.includes("=") && !before.includes("&")) {
+      return before + "?" + redactParamString(rawHash.slice(qIdx + 1));
+    }
+    return redactParamString(rawHash);
   }
   if (rawHash.includes("=")) {
     return redactParamString(rawHash);

@@ -199,16 +199,16 @@ describe("landing-page-cro", () => {
       const relHtml = join(dir, "rel-cta.html");
       writeFileSync(
         relHtml,
-        '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><section class="hero"><h1>Ship faster today</h1><a class="btn primary" href="/signup?token=private-value&plan=pro">Start free trial</a><a class="btn" href="checkout?api_key=sk_rel_999#access_token=frag_secret_123&step=2">Buy now</a><a class="btn" href="/#/signup?token=hash_route_secret_1&plan=team">Hash signup</a><a class="btn" href="https://example.com/#/signup?token=abs_hash_secret_2&plan=ent">Abs hash signup</a></section></body></html>',
+        '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><section class="hero"><h1>Ship faster today</h1><a class="btn primary" href="/signup?token=private-value&plan=pro">Start free trial</a><a class="btn" href="checkout?api_key=sk_rel_999#access_token=frag_secret_123&step=2">Buy now</a><a class="btn" href="/#/signup?token=hash_route_secret_1&plan=team">Hash signup</a><a class="btn" href="https://example.com/#/signup?token=abs_hash_secret_2&plan=ent">Abs hash signup</a><a class="btn" href="/signup#access_token=rel_oauth_secret_3&redirect=/dashboard?tab=1">Rel oauth</a><a class="btn" href="https://example.com/pricing#access_token=abs_oauth_secret_4&redirect=/x?y=1">Abs oauth</a></section></body></html>',
       );
       const relOut = join(dir, "rel-report.json");
       const relRun = spawnSync(process.execPath, [SCRIPT, relHtml, "--out", relOut, "--json"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
       expect(relRun.status, relRun.stderr).toBeLessThanOrEqual(EXIT_CODES.WARNINGS);
-      for (const secret of ["private-value", "sk_rel_999", "frag_secret_123", "hash_route_secret_1", "abs_hash_secret_2"]) {
+      for (const secret of ["private-value", "sk_rel_999", "frag_secret_123", "hash_route_secret_1", "abs_hash_secret_2", "rel_oauth_secret_3", "abs_oauth_secret_4"]) {
         expect(relRun.stdout).not.toContain(secret);
       }
       const savedReport = readFileSync(relOut, "utf8");
-      for (const secret of ["private-value", "sk_rel_999", "frag_secret_123", "hash_route_secret_1", "abs_hash_secret_2"]) {
+      for (const secret of ["private-value", "sk_rel_999", "frag_secret_123", "hash_route_secret_1", "abs_hash_secret_2", "rel_oauth_secret_3", "abs_oauth_secret_4"]) {
         expect(savedReport).not.toContain(secret);
       }
       const parsedRel = JSON.parse(relRun.stdout);
