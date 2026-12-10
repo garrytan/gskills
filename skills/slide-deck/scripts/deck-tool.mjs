@@ -169,9 +169,10 @@ export function lintDeck(shape, { config = {}, disable = [] } = {}) {
       el.paras.forEach((p) => {
         if (!p.text.trim()) return;
         if (p.bullet && (p.indent ?? 0) <= 30) { boxBullets++; if (words(p.text) > T.maxBulletWords || (p.lines ?? 0) > 3) add("deck/long-bullet", s.index, "\"" + clip(p.text) + "\" runs to " + words(p.text) + " words.", { words: words(p.text) }); }
-        if (p.size) {
-          if (p.size < T.minSmallPt) add("deck/font-floor", s.index, "\"" + clip(p.text) + "\" is set at " + p.size + "pt; the floor is " + T.minSmallPt + "pt.", { pt: p.size });
-          else if (!small && el.role === "body" && (p.indent ?? 0) <= 30 && p.size < T.minBodyPt) add("deck/body-small", s.index, "\"" + clip(p.text) + "\" is set at " + p.size + "pt; body text needs " + T.minBodyPt + "pt.", { pt: p.size });
+        const floorPt = p.minSize ?? p.size;
+        if (floorPt) {
+          if (floorPt < T.minSmallPt) add("deck/font-floor", s.index, "\"" + clip(p.text) + "\" is set at " + floorPt + "pt; the floor is " + T.minSmallPt + "pt.", { pt: floorPt });
+          else if (!small && el.role === "body" && (p.indent ?? 0) <= 30 && floorPt < T.minBodyPt) add("deck/body-small", s.index, "\"" + clip(p.text) + "\" is set at " + floorPt + "pt; body text needs " + T.minBodyPt + "pt.", { pt: floorPt });
         }
         const fg = p.hex ? parseColor(p.hex) : null;
         if (fg && bg) { const ratio = contrastRatio(fg, bg), need = p.size >= 24 || (p.size >= 18.66 && p.bold) ? T.contrastLarge : T.contrastNormal; if (ratio < need) add("deck/contrast", s.index, "\"" + clip(p.text) + "\" is " + p.hex + " on " + s.bg + ": " + ratio.toFixed(2) + ":1, needs " + need + ":1.", { ratio: Number(ratio.toFixed(2)) }); }
@@ -297,24 +298,29 @@ export function readPptx(buf) {
       let footer = role === "small";
       const paras = [...blocks(body, ["a:p"])].map(({ inner }) => {
         const pPr = attrs(/<a:pPr\b[^>]*>/.exec(inner)?.[0] ?? "");
-        let text = "", size = null, runs = 0, boldRuns = 0, color = null, caps = false, tracking = 0, face = null;
+        let text = "", size = null, minSize = null, runs = 0, boldRuns = 0, color = null, caps = false, tracking = 0, face = null;
         for (const r of blocks(inner, ["a:r", "a:fld", "a:br"])) {
           if (r.name === "a:br") { text += " "; continue; }
           if (r.name === "a:fld" && /type="slidenum"/.test(r.open)) footer = true;
           const rp = first(r.inner, "a:rPr");
           const ra = attrs(rp?.open ?? "");
-          if (ra.sz) size = Math.max(size ?? 0, Number(ra.sz) / 100);
+          const runText = textOf(r.inner);
+          if (ra.sz) {
+            const ptSz = Number(ra.sz) / 100;
+            size = Math.max(size ?? 0, ptSz);
+            if (runText.trim()) minSize = minSize === null ? ptSz : Math.min(minSize, ptSz);
+          }
           runs++;
           if (ra.b === "1") boldRuns++;
           if (ra.cap === "all") caps = true;
           if (ra.spc) tracking = Math.max(tracking, Number(ra.spc) / 100 || 0);
           face ??= attrs(/<a:latin\b[^>]*>/.exec(rp?.inner ?? "")?.[0] ?? "").typeface ?? null;
           color ??= /<a:solidFill>\s*<a:srgbClr val="([0-9A-Fa-f]{6})"/.exec(rp?.inner ?? "")?.[1] ?? null;
-          text += textOf(r.inner);
+          text += runText;
         }
         const ptsLh = /<a:lnSpc>\s*<a:spcPts val="(\d+)"/.exec(inner)?.[1], pctLh = /<a:lnSpc>\s*<a:spcPct val="(\d+)"/.exec(inner)?.[1];
         const lh = ptsLh ? Number(ptsLh) / 100 : size ? size * 1.2 * (pctLh ? Number(pctLh) / 100000 : 1) : null;
-        return { text, size, lh, before: Number(/<a:spcBef>\s*<a:spcPts val="(\d+)"/.exec(inner)?.[1] ?? 0) / 100, indent: pt(pPr.marL ?? 0), bullet: /<a:bu(Char|AutoNum)\b/.test(inner) || (role === "body" && !inner.includes("<a:buNone") && !inner.includes("<a:pPr")), bold: runs > 0 && boldRuns === runs, heavy: boldRuns > 0, caps, tracking, family: familyOf(face === "+mj-lt" || (!face && role === "title") ? fonts.major : !face || face === "+mn-lt" ? fonts.minor : face), hex: color ? "#" + color.toLowerCase() : null };
+        return { text, size, minSize, lh, before: Number(/<a:spcBef>\s*<a:spcPts val="(\d+)"/.exec(inner)?.[1] ?? 0) / 100, indent: pt(pPr.marL ?? 0), bullet: /<a:bu(Char|AutoNum)\b/.test(inner) || (role === "body" && !inner.includes("<a:buNone") && !inner.includes("<a:pPr")), bold: runs > 0 && boldRuns === runs, heavy: boldRuns > 0, caps, tracking, family: familyOf(face === "+mj-lt" || (!face && role === "title") ? fonts.major : !face || face === "+mn-lt" ? fonts.minor : face), hex: color ? "#" + color.toLowerCase() : null };
       });
       if (!paras.some((p) => p.text.trim())) continue;
       const inner = box.w == null ? box : { x: box.x, y: box.y, w: box.w - ins.l - ins.r, h: box.h - ins.t - ins.b };
@@ -332,6 +338,15 @@ function checkHtmlText(text, opts) {
   const findings = [];
   const doc = scanHtml(text);
   const outside = (v) => /^\s*(https?:)?\/\//i.test(v ?? "");
+  const redactHost = (raw) => {
+    const s = String(raw ?? "").trim();
+    try {
+      const u = new URL(s.startsWith("//") ? "https:" + s : s);
+      return u.hostname || "an external host";
+    } catch {
+      return "an external host";
+    }
+  };
   for (const el of doc.elements) {
     const a = el.attrs;
     const refs = [];
@@ -339,9 +354,9 @@ function checkHtmlText(text, opts) {
     if (el.tag === "link" && !/^(canonical|author|license|help|alternate|me)$/i.test(a.rel ?? "")) refs.push(a.href);
     if (el.tag === "object") refs.push(a.data);
     if (a.style) refs.push(...[...a.style.matchAll(/url\(\s*["']?([^)"']+)/g)].map((m) => m[1]));
-    for (const ref of refs) if (outside(ref)) findings.push({ rule_id: "deck/external-url", severity: "high", line: el.line, message: "<" + el.tag + "> loads " + String(ref).slice(0, 80) + ".", fix: RULE.get("deck/external-url").fix });
+    for (const ref of refs) if (outside(ref)) findings.push({ rule_id: "deck/external-url", severity: "high", line: el.line, message: "<" + el.tag + "> loads external resource from " + redactHost(ref) + ".", fix: RULE.get("deck/external-url").fix });
   }
-  for (const s of doc.styles) for (const m of s.css.matchAll(/@import\s+(?:url\(\s*)?["']?([^"');\s]+)|url\(\s*["']?([^)"'\s]+)/g)) if (outside(m[1] ?? m[2])) findings.push({ rule_id: "deck/external-url", severity: "high", line: s.line, message: "The stylesheet loads " + String(m[1] ?? m[2]).slice(0, 80) + ".", fix: RULE.get("deck/external-url").fix });
+  for (const s of doc.styles) for (const m of s.css.matchAll(/@import\s+(?:url\(\s*)?["']?([^"');\s]+)|url\(\s*["']?([^)"'\s]+)/g)) if (outside(m[1] ?? m[2])) findings.push({ rule_id: "deck/external-url", severity: "high", line: s.line, message: "The stylesheet loads external resource from " + redactHost(m[1] ?? m[2]) + ".", fix: RULE.get("deck/external-url").fix });
   // A deck this tool built carries its layout, so its boxes can be measured.
   // The layout is used only while it still matches the words on the slides.
   const sections = doc.elements.filter((e) => e.tag === "section");
@@ -527,8 +542,9 @@ async function runRender([file, outDir, ...rest], flags) {
       if (!r.ok || !produced) throw new SkillError("GSKILLS_DECK_RENDER_FAILED", "The office converter did not produce a PDF" + (r.timedOut ? " within 180 seconds." : "."), { skill: SKILL, exitCode: EXIT_CODES.RUNTIME, fix: "Open the .pptx by hand to see whether it opens; run `deck-tool.mjs check` on it.", retries_safe: 1 });
       renameSync(join(tmp, produced), pdf);
     } else {
-      const r = await printPdf(resolve(file), pdf, { noSandbox: Boolean(flags["no-sandbox"]), timeoutMs: 120000 });
+      const r = await printPdf(resolve(file), pdf, { noSandbox: Boolean(flags["no-sandbox"]), timeoutMs: 120000, denyAll: true });
       if (!r.ok) throw new SkillError("GSKILLS_DECK_RENDER_FAILED", "The browser could not print the deck: " + r.error, { skill: SKILL, exitCode: EXIT_CODES.RUNTIME, fix: /sandbox/i.test(r.error ?? "") ? "Chrome's sandbox cannot start here (common in containers); run again with --no-sandbox." : "Open the HTML file in a browser by hand.", retries_safe: 1 });
+      if (r.blockedRequests?.length) throw new SkillError("GSKILLS_DECK_UNSAFE_PACKAGE", "The HTML deck attempted outbound network requests during rendering (" + r.blockedRequests.length + " blocked).", { skill: SKILL, exitCode: EXIT_CODES.USAGE, fix: "Remove external scripts, stylesheets, images, and network calls so the HTML deck is self-contained." });
     }
     const r = await runSubprocess(raster, ["-png", "-r", isPptx ? "110" : "96", pdf, join(tmp, "page")], { timeoutMs: 120000 });
     const pages = readdirSync(tmp).filter((f) => /^page-\d+\.png$/.test(f)).sort((a, b) => parseInt(a.slice(5), 10) - parseInt(b.slice(5), 10));

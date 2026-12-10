@@ -745,6 +745,42 @@ describe("slide-deck: gskills checks", () => {
     expect(validateSpec(hello()).slides.length).toBe(8);
   });
 
+  test("external URL findings redact credentials/query strings and mixed 20pt+6pt PPTX runs trigger deck/font-floor", () => {
+    const dir = testDir("slide-deck-sec-");
+    const html = '<!doctype html><html><head><style>@import url("https://user:pass@fonts.example.com/css?key=SYNTHETIC_CSS_SECRET");</style></head><body><section><h1>Hi</h1><img src="https://cdn.example.com/p.png?token=SYNTHETIC_IMG_SECRET"></section></body></html>';
+    const htmlPath = path.join(dir, "cred-redact.html");
+    fs.writeFileSync(htmlPath, html);
+    const chk = run(["check", htmlPath, "--json"], { cwd: dir });
+    expect(chk.status).toBe(5);
+    const out = chk.stdout + chk.stderr;
+    expect(out).not.toContain("SYNTHETIC_CSS_SECRET");
+    expect(out).not.toContain("SYNTHETIC_IMG_SECRET");
+    expect(out).not.toContain("user:pass");
+    expect(out).toContain("cdn.example.com");
+    expect(out).toContain("fonts.example.com");
+
+    // Mixed 20pt and 6pt runs in one paragraph must still trigger deck/font-floor
+    const builtPath = path.join(dir, "mixed-run-src.pptx");
+    const editedPath = path.join(dir, "mixed-run-edit.pptx");
+    const bRes = run(["build", HELLO, builtPath, "--force", "--json"], { cwd: dir });
+    expect(bRes.status).toBe(0);
+    const zip = readZip(fs.readFileSync(builtPath));
+    const entries = [...zip.entries].map(([name, data]) => {
+      if (name === "ppt/slides/slide2.xml") {
+        const xml = data.toString("utf8").replace(
+          new RegExp('(<a:r><a:rPr[^>]*sz=")(\\d+)("[^>]*>[\\s\\S]*?</a:r>)'),
+          '$12000$3<a:r><a:rPr lang="en-US" sz="600"/><a:t> tiny</a:t></a:r>',
+        );
+        return { name, data: Buffer.from(xml, "utf8") };
+      }
+      return { name, data };
+    });
+    fs.writeFileSync(editedPath, writeZip(entries));
+    const pptxChk = run(["check", editedPath, "--json"], { cwd: dir });
+    expect(pptxChk.status).toBe(5);
+    expect(pptxChk.json.findings.some((f) => f.rule_id === "deck/font-floor")).toBe(true);
+  });
+
   test("routing rows are strict: ten for the skill, ten against, both halves", () => {
     const text = fs.readFileSync(path.join(SKILL_DIR, "routing-eval.jsonl"), "utf8");
     expect(text.startsWith("{")).toBe(true);

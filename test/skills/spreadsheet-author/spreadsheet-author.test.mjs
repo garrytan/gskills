@@ -631,6 +631,39 @@ describe("skills/spreadsheet-author", () => {
     let dnErr = null;
     try { await auditWorkbookBuffer(writeZip(dnEntries), { recalc: "off" }); } catch (e) { dnErr = e; }
     expect(dnErr?.code).toBe("GSKILLS_XLSX_EXTERNAL_LINKS_REFUSED");
+
+    // Embedded DDE is refused in build and audit, while quoted pipe literal is allowed
+    for (const badDde of ["=1+cmd|' /C calc'!A0", "=SUM(cmd|'/C calc'!A0)", "=+cmd|'x'!A0"]) {
+      let bErr = null;
+      try { buildWorkbookBuffer({ sheets: [{ name: "Bad", cells: { A1: badDde } }] }); } catch (e) { bErr = e; }
+      expect(bErr?.code, badDde).toBe("GSKILLS_XLSX_FORBIDDEN_FORMULA");
+    }
+    const ddeAuditEntries = [...baseZip.entries].map(([name, data]) => {
+      if (name === "xl/worksheets/sheet1.xml") {
+        return { name, data: Buffer.from(data.toString("utf8").replace("<f>A1*3</f>", "<f>1+cmd|' /C calc'!A0</f>"), "utf8") };
+      }
+      return { name, data };
+    });
+    let ddeAuditErr = null;
+    try { await auditWorkbookBuffer(writeZip(ddeAuditEntries), { recalc: "off" }); } catch (e) { ddeAuditErr = e; }
+    expect(ddeAuditErr?.code).toBe("GSKILLS_XLSX_EXTERNAL_LINKS_REFUSED");
+
+    const pipeOk = buildWorkbookBuffer({ sheets: [{ name: "Pipe", cells: { A1: '="a|b"', A2: "=SUM(1E308,1E308)", A3: "=IFERROR(SUM(1E308,1E308),99)", B1: 5, B2: 6, C1: "=SUM(INDEX(B1:B2,0))" } }] });
+    const pipeEv = evaluateWorkbook(parseWorkbookBuffer(pipeOk.buffer));
+    expect(pipeEv.evalResults.get("pipe!A1")?.value).toBe("a|b");
+    expect(pipeEv.evalResults.get("pipe!A2")?.value?.code).toBe("#NUM!");
+    expect(pipeEv.evalResults.get("pipe!A3")?.value).toBe(99);
+    expect(pipeEv.evalResults.get("pipe!C1")?.evaluated).toBe(false);
+
+    // Falsy --tieouts JSON files (false, 0, "", null) must fail schema validation (exit 2), never silently skip
+    const wbTmp = join(root, "falsy-tieouts.xlsx");
+    writeFileSync(wbTmp, baseWb.buffer);
+    for (const [idx, rawJson] of ["false", "0", '""', "null"].entries()) {
+      const tFile = join(root, "bad-tieout-" + idx + ".json");
+      writeFileSync(tFile, rawJson);
+      const r = await runCliCapture(auditMain, [wbTmp, "--tieouts", tFile, "--recalc", "off", "--json"]);
+      expect(r.code, rawJson).toBe(2);
+    }
     const edgeAudit = await auditWorkbookBuffer(edgeBuilt.buffer, {
       recalc: "off",
       tieouts: [

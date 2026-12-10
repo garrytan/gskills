@@ -45,6 +45,19 @@ const SEVERITY_RANK = Object.freeze({ critical: 4, high: 3, medium: 2, low: 1, i
 
 const FORBIDDEN_FORMULA_RE = /(?:\b(?:WEBSERVICE|FILTERXML|RTD|REGISTER\.ID|CALL|SQL\.REQUEST)\s*\(|^\s*=\s*[A-Za-z0-9_.-]+\s*\|)/i;
 const EXTERNAL_WORKBOOK_REF_RE = /\[[^\]]+\.xlsx?m?\]/i;
+
+function stripQuotedStrings(expr) {
+  return String(expr || "").replace(/"(?:""|[^"])*"/g, '""');
+}
+
+function classifyForbiddenFormula(rawFormula) {
+  const expr = String(rawFormula || "").trim().replace(/^=+/, "");
+  if (!expr) return null;
+  const unquoted = stripQuotedStrings(expr);
+  if (EXTERNAL_WORKBOOK_REF_RE.test(unquoted)) return "external_reference";
+  if (FORBIDDEN_FORMULA_RE.test("=" + unquoted) || /\|/.test(unquoted)) return "forbidden_formula";
+  return null;
+}
 const MACRO_PART_RE = /(?:^|\/)(?:vbaProject\.bin|vbaData\.xml|.*\.bin)$/i;
 const PRINTER_SETTINGS_BIN_RE = /^xl\/printerSettings\/printerSettings[^/]*\.bin$/i;
 const EXTERNAL_PART_RE = /(?:^|\/)(?:xl\/externalLinks\/|xl\/connections\.xml$|xl\/queryTables\/)/i;
@@ -258,8 +271,8 @@ function tokenizeFormula(formula) {
 export function parseFormulaAst(formula) {
   const cleaned = String(formula || "").trim().replace(/^=/, "");
   if (!cleaned) return { ok: false, error: "empty_formula" };
-  if (EXTERNAL_WORKBOOK_REF_RE.test(cleaned)) return { ok: false, error: "external_reference" };
-  if (FORBIDDEN_FORMULA_RE.test("=" + cleaned)) return { ok: false, error: "forbidden_formula" };
+  const bad = classifyForbiddenFormula(cleaned);
+  if (bad) return { ok: false, error: bad };
 
   const lex = tokenizeFormula(cleaned);
   if (lex.error) return { ok: false, error: lex.error };
@@ -959,8 +972,15 @@ export function evaluateWorkbook(workbook) {
         }
       }
       if (fn === "COUNT") return nums.length;
-      if (fn === "SUM") return nums.reduce((a, b) => a + b, 0);
-      if (fn === "AVERAGE") return nums.length === 0 ? errVal("#DIV/0!") : nums.reduce((a, b) => a + b, 0) / nums.length;
+      if (fn === "SUM") {
+        const total = nums.reduce((a, b) => a + b, 0);
+        return Number.isFinite(total) ? total : errVal("#NUM!");
+      }
+      if (fn === "AVERAGE") {
+        if (nums.length === 0) return errVal("#DIV/0!");
+        const avg = nums.reduce((a, b) => a + b, 0) / nums.length;
+        return Number.isFinite(avg) ? avg : errVal("#NUM!");
+      }
       if (fn === "MIN") return nums.length === 0 ? 0 : Math.min(...nums);
       if (fn === "MAX") return nums.length === 0 ? 0 : Math.max(...nums);
     }
@@ -1031,7 +1051,7 @@ export function evaluateWorkbook(workbook) {
           if (typeof sv === "number") total += sv;
         }
       }
-      return total;
+      return Number.isFinite(total) ? total : errVal("#NUM!");
     }
 
     if (fn === "VLOOKUP") {
@@ -1102,6 +1122,7 @@ export function evaluateWorkbook(workbook) {
         ri = Math.trunc(r);
         ci = Math.trunc(c);
       }
+      if (ri === 0 || ci === 0) return unverified("index_slice_not_evaluated");
       if (ri < 1 || ri > tbl.height || ci < 1 || ci > tbl.width) return errVal("#REF!");
       return tbl.matrix[ri - 1][ci - 1] ?? null;
     }
@@ -1421,7 +1442,7 @@ function normalizeCellSpec(raw, isHeaderRow = false) {
 }
 
 function assertSafeBuildFormula(rawFormula) {
-  if (EXTERNAL_WORKBOOK_REF_RE.test(rawFormula) || FORBIDDEN_FORMULA_RE.test(rawFormula)) {
+  if (classifyForbiddenFormula(rawFormula)) {
     throw new SkillError(
       makeErrorCode(PREFIX, "FORBIDDEN_FORMULA"),
       "External workbook references, network/DDE calls, and macro formulas are refused: " + rawFormula.slice(0, 60),
@@ -2001,8 +2022,7 @@ export function parseWorkbookBuffer(buf) {
     },
     (tag) => {
       if (tag === "definedName" && activeDefinedName !== null) {
-        const expr = definedNameBuf.trim().replace(/^=+/, "");
-        if (expr && (EXTERNAL_WORKBOOK_REF_RE.test(expr) || FORBIDDEN_FORMULA_RE.test("=" + expr))) {
+        if (classifyForbiddenFormula(definedNameBuf)) {
           forbiddenFormulas.push({ sheet: "workbook", cell: "definedName:" + activeDefinedName });
         }
         activeDefinedName = null;
@@ -2049,8 +2069,7 @@ export function parseWorkbookBuffer(buf) {
     const wsXml = decodeXml(data, partPath);
     const cells = parseWorksheetXml(wsXml, sharedStrings);
     for (const [ref, cell] of cells.entries()) {
-      const fExpr = cell.formula ? cell.formula.trim().replace(/^=+/, "") : "";
-      if (fExpr && (EXTERNAL_WORKBOOK_REF_RE.test(fExpr) || FORBIDDEN_FORMULA_RE.test("=" + fExpr))) {
+      if (cell.formula && classifyForbiddenFormula(cell.formula)) {
         forbiddenFormulas.push({ sheet: def.name, cell: ref });
       }
     }
@@ -2066,8 +2085,7 @@ export function parseWorkbookBuffer(buf) {
       },
       (tag) => {
         if (auxFormulaTag && tag === auxFormulaTag) {
-          const expr = auxFormulaBuf.trim().replace(/^=+/, "");
-          if (expr && (EXTERNAL_WORKBOOK_REF_RE.test(expr) || FORBIDDEN_FORMULA_RE.test("=" + expr))) {
+          if (classifyForbiddenFormula(auxFormulaBuf)) {
             forbiddenFormulas.push({ sheet: def.name, cell: auxFormulaTag });
           }
           auxFormulaTag = null;
@@ -2300,7 +2318,7 @@ function parseTieoutRules(raw) {
 }
 
 export async function auditWorkbookBuffer(buf, {
-  tieouts = null,
+  tieouts = undefined,
   recalc = "auto",
   allowUncached = false,
   failOn = "high",
@@ -2372,7 +2390,7 @@ export async function auditWorkbookBuffer(buf, {
     );
   }
 
-  const parsedTieouts = tieouts ? parseTieoutRules(tieouts) : [];
+  const parsedTieouts = tieouts !== undefined ? parseTieoutRules(tieouts) : [];
   const evalOut = evaluateWorkbook(parsed);
 
   // Determine recalc mode & optionally invoke isolated host office converter
@@ -2935,9 +2953,9 @@ export async function runAuditCommand({ file, flags }) {
     );
   }
   const buf = readFileOrThrow(file, "FILE_UNREADABLE", "workbook file");
-  const tieouts = flags.tieouts
+  const tieouts = flags.tieouts !== undefined
     ? parseJsonOrThrow(readFileOrThrow(flags.tieouts, "TIEOUTS_UNREADABLE", "tieouts file"), "tieouts file")
-    : null;
+    : undefined;
   const timeoutMs = flags["timeout-ms"] !== undefined ? Number(flags["timeout-ms"]) : DEFAULT_RECALC_TIMEOUT_MS;
   if (!Number.isFinite(timeoutMs) || timeoutMs < 1000) {
     throw new SkillError(
