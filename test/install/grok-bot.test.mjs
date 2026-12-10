@@ -25,6 +25,14 @@ import { parseArgs, resolveHarnesses } from '../../lib/install/main.mjs';
 import { gskillsPaths, parseFrontmatter, readJson, writeJson } from '../../lib/install/util.mjs';
 import { gskills, install, jsonError, makeEnv, REPO, run, shimBin, testDir } from './helpers.mjs';
 
+const BRAIN_MODES = readJson(path.join(REPO, 'brain-modes.json'));
+const EXPECTED_STANDALONE = Object.values(BRAIN_MODES.skills).filter(
+  (e) => e.brain_mode === 'none' || e.brain_mode === 'optional',
+).length;
+const EXPECTED_REQUIRED = Object.values(BRAIN_MODES.skills).filter(
+  (e) => e.brain_mode === 'required',
+).length;
+
 function makeExecutable(filePath, scriptBody) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   fs.writeFileSync(filePath, scriptBody, { mode: 0o755 });
@@ -166,8 +174,8 @@ describe('Grok Bot full 89-skill catalog projection, space paths, lint, and real
     expect(dryJson.schema_version).toBe(1);
     expect(dryJson.harness).toBe('grok-bot');
     expect(dryJson.with_brain).toBe(false);
-    expect(dryJson.counts.install).toBe(89);
-    expect(dryJson.counts.skip).toBe(45);
+    expect(dryJson.counts.install).toBe(EXPECTED_STANDALONE);
+    expect(dryJson.counts.skip).toBe(EXPECTED_REQUIRED);
     expect(dryJson.counts.error).toBe(0);
     expect(fs.existsSync(wf)).toBe(false);
     expect(fs.existsSync(spaceHome)).toBe(false);
@@ -180,19 +188,19 @@ describe('Grok Bot full 89-skill catalog projection, space paths, lint, and real
     const paths = gskillsPaths(env);
     const st = readJson(paths.state);
     expect(st.install_profile).toBe('standalone');
-    expect(Object.keys(st.harnesses['grok-bot'].installed).length).toBe(89);
-    expect(Object.keys(st.harnesses['grok-bot'].skipped).length).toBe(45);
+    expect(Object.keys(st.harnesses['grok-bot'].installed).length).toBe(EXPECTED_STANDALONE);
+    expect(Object.keys(st.harnesses['grok-bot'].skipped).length).toBe(EXPECTED_REQUIRED);
     expect(st.harnesses['grok-bot'].workflows_dir).toBe(wf);
     expect(st.harnesses['grok-bot'].rendered_for).toBe(spaceHome);
 
     // Verify receipt seals grok_bot rendered_digests
     const receipt = readJson(paths.receipt);
-    expect(receipt.grok_bot.installed_count).toBe(89);
-    expect(Object.keys(receipt.grok_bot.rendered_digests).length).toBe(89);
+    expect(receipt.grok_bot.installed_count).toBe(EXPECTED_STANDALONE);
+    expect(Object.keys(receipt.grok_bot.rendered_digests).length).toBe(EXPECTED_STANDALONE);
 
     // Verify all 89 projected folders: no scripts/, evals/, routing-eval.jsonl; single-line description round-trips; 0 reverse lint issues
     const entries = fs.readdirSync(wf).sort();
-    expect(entries.length).toBe(89);
+    expect(entries.length).toBe(EXPECTED_STANDALONE);
     for (const slug of entries) {
       const dir = path.join(wf, slug);
       expect(fs.existsSync(path.join(dir, 'SKILL.md'))).toBe(true);
@@ -272,13 +280,13 @@ describe('Grok Bot full 89-skill catalog projection, space paths, lint, and real
     const docJson = JSON.parse(docRes.stdout.trim()).doctor;
     expect(docJson.status).toBe('ok');
     expect(docJson.grok_bot.status).toBe('ok');
-    expect(docJson.grok_bot.installed_count).toBe(89);
+    expect(docJson.grok_bot.installed_count).toBe(EXPECTED_STANDALONE);
 
     const stRes = gskills(['status', '--json'], env);
     expect(stRes.status).toBe(0);
     const stJson = JSON.parse(stRes.stdout.trim());
-    expect(stJson.harnesses['grok-bot'].installed_count).toBe(89);
-    expect(stJson.effective_load['grok-bot'].available).toBe(89);
+    expect(stJson.harnesses['grok-bot'].installed_count).toBe(EXPECTED_STANDALONE);
+    expect(stJson.effective_load['grok-bot'].available).toBe(EXPECTED_STANDALONE);
 
     // Verify gskills check --installed scans managed Grok Bot workflows and marks them bundled: true with 0 refusals!
     const unmanagedDir = path.join(wf, 'my-custom-workflow');
@@ -286,7 +294,7 @@ describe('Grok Bot full 89-skill catalog projection, space paths, lint, and real
     fs.writeFileSync(path.join(unmanagedDir, 'SKILL.md'), '---\nname: my-custom-workflow\ndescription: Custom workflow\n---\n# Custom\n');
     const rev = await reviewInstalled(env);
     const gbReviewed = rev.skills.filter((s) => s.harness === 'grok-bot');
-    expect(gbReviewed.length).toBe(89);
+    expect(gbReviewed.length).toBe(EXPECTED_STANDALONE);
     expect(gbReviewed.some((s) => s.name === 'my-custom-workflow')).toBe(false);
     expect(gbReviewed.filter((s) => s.verdict === 'refused')).toEqual([]);
     expect(gbReviewed.every((s) => s.bundled === true)).toBe(true);
@@ -304,12 +312,12 @@ describe('Grok Bot full 89-skill catalog projection, space paths, lint, and real
     const st1 = readJson(paths.state);
     const narrowedCount = Object.keys(st1.harnesses['grok-bot'].installed).length;
     expect(narrowedCount).toBeGreaterThan(10);
-    expect(narrowedCount).toBeLessThan(89);
+    expect(narrowedCount).toBeLessThan(EXPECTED_STANDALONE);
 
     const r2 = install(REPO, ['--yes', '--harness', 'grok-bot', '--all'], env);
     expect(r2.status).toBe(0);
     const st2 = readJson(paths.state);
-    expect(Object.keys(st2.harnesses['grok-bot'].installed).length).toBe(89);
+    expect(Object.keys(st2.harnesses['grok-bot'].installed).length).toBe(EXPECTED_STANDALONE);
 
     // Removing one optional set from an --all / default Grok Bot install removes only that set, keeping default intact!
     const r3 = install(REPO, ['--yes', '--harness', 'grok-bot', '--remove-set', 'writing'], env);
@@ -317,7 +325,7 @@ describe('Grok Bot full 89-skill catalog projection, space paths, lint, and real
     const st3 = readJson(paths.state);
     const afterRemove = Object.keys(st3.harnesses['grok-bot'].installed).length;
     expect(afterRemove).toBeGreaterThan(20);
-    expect(afterRemove).toBeLessThan(89);
+    expect(afterRemove).toBeLessThan(EXPECTED_STANDALONE);
     expect('qr-code' in st3.harnesses['grok-bot'].installed).toBe(true);
   });
 });
@@ -773,10 +781,10 @@ describe('Grok Bot Day-2 lifecycle: skills off/on, --take-upstream-skill, doctor
     const paths = gskillsPaths(env);
     const st = readJson(paths.state);
     expect(Object.keys(st.harnesses).sort()).toEqual(['codex', 'grok-bot']);
-    expect(Object.keys(st.harnesses['grok-bot'].installed).length).toBe(89);
+    expect(Object.keys(st.harnesses['grok-bot'].installed).length).toBe(EXPECTED_STANDALONE);
     // Codex paths.skills holds only default set (< 89), while Grok Bot holds all 89 and resolves non-default skills via paths.app/skills/<slug>!
     const codexCount = Object.keys(st.skills).length;
-    expect(codexCount).toBeLessThan(89);
+    expect(codexCount).toBeLessThan(EXPECTED_STANDALONE);
     const appBackedSlug = Object.keys(st.harnesses['grok-bot'].installed).find((s) => !(s in st.skills) && fs.existsSync(path.join(REPO, 'skills', s, 'scripts')));
     expect(appBackedSlug).toBeTruthy();
     const renderedMd = fs.readFileSync(path.join(wf, appBackedSlug, 'SKILL.md'), 'utf8');
