@@ -373,19 +373,48 @@ describe('lib/gbrain-bin.mjs', () => {
       gbrain_bin: boundBin,
       gbrain_root: boundRoot,
       remote_connection_id: liveB,
+      remote_receipt_id: staleA,
     };
 
-    // GBRAIN_BIN matching the bound launcher MUST preserve liveB, never revert to staleA
+    // GBRAIN_BIN matching the bound launcher preserves liveB while disk receipt still equals remote_receipt_id
     expect(connectionIdFromState(state, { HOME: root, GBRAIN_BIN: boundBin })).toBe(liveB);
     expect(connectionIdFromState(state, { HOME: root, GBRAIN_BIN: boundBin })).not.toBe(staleA);
 
     // Explicit GBRAIN_BIN overriding to another remote launcher derives that override's connection ID
     expect(connectionIdFromState(state, { HOME: root, GBRAIN_BIN: overrideBin })).toBe(overrideC);
 
+    // Explicit GBRAIN_BIN + GBRAIN_ROOT overriding to another root matches resolveGbrainBin precedence (GBRAIN_ROOT wins)
+    expect(connectionIdFromState(state, { HOME: root, GBRAIN_BIN: boundBin, GBRAIN_ROOT: overrideRoot })).toBe(overrideC);
+
     // Explicit GBRAIN_BIN overriding to an unlinked local binary without GBRAIN_ROOT returns null instead of leaking bound state's ID
     expect(connectionIdFromState(state, { HOME: root, GBRAIN_BIN: localBin })).toBeNull();
 
     // Wrapper script GBRAIN_BIN paired with GBRAIN_ROOT matching the bound root preserves persisted liveB
     expect(connectionIdFromState(state, { HOME: root, GBRAIN_BIN: localBin, GBRAIN_ROOT: boundRoot })).toBe(liveB);
+
+    // Unbound PATH remote launcher derives its harness-connection.json ID (parity with resolveGbrainBin)
+    expect(connectionIdFromState({}, { HOME: root, PATH: path.dirname(overrideBin) })).toBe(overrideC);
+
+    // In-place principal rotation on disk (harness-connection.json diverges from state.remote_receipt_id) switches cursor ID immediately
+    const rotatedD = computeRemoteConnectionId({ mcpUrl: 'https://brain.example.test/mcp', clientId: 'principal-d' });
+    fs.writeFileSync(path.join(boundRoot, '.gbrain', 'harness-connection.json'), JSON.stringify({
+      status: 'installed',
+      mcp_url: 'https://brain.example.test/mcp',
+      client_id: 'principal-d',
+    }));
+    expect(connectionIdFromState(state, { HOME: root })).toBe(rotatedD);
+    expect(connectionIdFromState(state, { HOME: root, GBRAIN_BIN: boundBin })).toBe(rotatedD);
+
+    // Explicit local GBRAIN_BIN override over a remote state.json preserves DATABASE_URL (not treated as remote)
+    const dbProbeBin = makeExe(
+      path.join(root, 'local-probe', 'gbrain'),
+      '#!/usr/bin/env node\nconsole.log(JSON.stringify({ hasDb: Object.hasOwn(process.env, "DATABASE_URL") }));\n',
+    );
+    const localOverrideRun = runGbrainCommand(['status'], {
+      state,
+      env: { HOME: root, PATH: process.env.PATH, GBRAIN_BIN: dbProbeBin, DATABASE_URL: 'postgres://' + 'local' + ':' + 'pass' + '@' + 'localhost/db' },
+    });
+    expect(localOverrideRun.code).toBe(0);
+    expect(JSON.parse(localOverrideRun.out).hasDb).toBe(true);
   });
 });

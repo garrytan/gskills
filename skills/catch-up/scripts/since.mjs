@@ -106,14 +106,26 @@ function calendar(today, tomorrow, fromMs, toMs, nowMs, timeZone, run) {
   const daysToScan = [];
   for (let delta = -7; delta <= 2; delta++) daysToScan.push(addDays(today, delta));
   for (const d of daysToScan) {
-    const found = read(run("gbrain", ["find", "calendar/" + d.slice(0, 4) + "/" + d.slice(5, 7) + "/" + d, "--type", "meeting", "--source-id", "__all__", "--limit", "200", "--json"]));
-    if (!found || !Array.isArray(found.pages)) { partial = true; continue; }
+    const foundRes = run("gbrain", ["find", "calendar/" + d.slice(0, 4) + "/" + d.slice(5, 7) + "/" + d, "--type", "meeting", "--source-id", "__all__", "--limit", "200", "--json"]);
+    const found = read(foundRes);
+    if (!found || !Array.isArray(found.pages)) {
+      const refusal = classifyRunResult(foundRes);
+      if (refusal.unavailable) return { status: "unreadable", code: foundRes.code, _refusal: refusal, events: [] };
+      partial = true;
+      continue;
+    }
     if (found.complete === false) partial = true;
     for (const p of found.pages) {
       if (!p || typeof p.slug !== "string" || seen.has(p.slug)) continue;
       seen.add(p.slug);
-      const page = read(run("gbrain", ["get", p.slug, "--json"]));
-      if (!page) { partial = true; continue; }
+      const pageRes = run("gbrain", ["get", p.slug, "--json"]);
+      const page = read(pageRes);
+      if (!page) {
+        const refusal = classifyRunResult(pageRes);
+        if (refusal.unavailable) return { status: "unreadable", code: pageRes.code, _refusal: refusal, events: [] };
+        partial = true;
+        continue;
+      }
       const fm = page.frontmatter ?? {};
       const allDay = fm.all_day === true || fm.all_day === "true";
       const start = Date.parse(fm.start), end = Date.parse(fm.end || fm.start);
@@ -270,11 +282,15 @@ export function since({ nowMs = Date.now(), timeZone = Intl.DateTimeFormat().res
     waiting: stripInternal(w),
     calendar: {
       status: cal.status,
+      ...(cal._refusal?.unavailable ? { problem: cal._refusal.message, ...(cal._refusal.fixLine ? { fix: cal._refusal.fixLine } : {}) } : {}),
       carry_in_lookback_days: 7,
       today: cal.events.filter((e) => onLocalDay(e, today)).map(({ day, end_day, ...e }) => ({ ...e, minutes_until: e.all_day ? null : Math.round((Date.parse(e.start) - nowMs) / 60_000) })),
       tomorrow: cal.events.filter((e) => onLocalDay(e, tomorrow)).map(({ day, end_day, ...e }) => e),
     },
-    changed: stripInternal(ch),
+    changed: {
+      ...stripInternal(ch),
+      ...(ch._refusal?.unavailable ? { problem: ch._refusal.message, ...(ch._refusal.fixLine ? { fix: ch._refusal.fixLine } : {}) } : {}),
+    },
     // Hold the seen watermark back when GBrain is missing, all sources failed, or the change list failed (advance on "read" and "more" to prevent permanent >=500-row deadlocks).
     mark_seen_at: !missingCli && !allFailed && !isFailedStatus(ch.status) ? nowIso : null,
     weekly_due: prev.last_weekly_week !== weekNow,

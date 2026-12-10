@@ -76,14 +76,30 @@ export function readCalendar(fromMs, toMs, run, { env = process.env } = {}) {
   const scanStartDay = addDays(utcDay(fromMs), -CARRY_IN_DAYS);
   let partial = false;
   for (let d = scanStartDay; d <= maxDay; d = addDays(d, 1)) {
-    const found = json(exec("gbrain", ["find", "calendar/" + d.slice(0, 4) + "/" + d.slice(5, 7) + "/" + d, "--type", "meeting", "--source-id", "__all__", "--limit", "200", "--json"]));
-    if (!found || !Array.isArray(found.pages)) { partial = true; continue; }
+    const foundRes = exec("gbrain", ["find", "calendar/" + d.slice(0, 4) + "/" + d.slice(5, 7) + "/" + d, "--type", "meeting", "--source-id", "__all__", "--limit", "200", "--json"]);
+    const found = json(foundRes);
+    if (!found || !Array.isArray(found.pages)) {
+      const refusal = classifyRunResult(foundRes);
+      if (refusal.unavailable) {
+        return { status: "unreadable", reason: refusal.message, ...(refusal.fixLine ? { fix: refusal.fixLine } : {}), refusal, events: [] };
+      }
+      partial = true;
+      continue;
+    }
     if (found.complete === false) partial = true;
     for (const p of found.pages ?? []) {
       if (!p || typeof p.slug !== "string" || seenSlugs.has(p.slug)) continue;
       seenSlugs.add(p.slug);
-      const page = json(exec("gbrain", ["get", p.slug, "--json"]));
-      if (!page) { partial = true; continue; }
+      const pageRes = exec("gbrain", ["get", p.slug, "--json"]);
+      const page = json(pageRes);
+      if (!page) {
+        const refusal = classifyRunResult(pageRes);
+        if (refusal.unavailable) {
+          return { status: "unreadable", reason: refusal.message, ...(refusal.fixLine ? { fix: refusal.fixLine } : {}), refusal, events: [] };
+        }
+        partial = true;
+        continue;
+      }
       const fm = page.frontmatter ?? {};
       const allDay = fm.all_day === true || fm.all_day === "true";
       const start = Date.parse(fm.start), end = Date.parse(fm.end || fm.start);

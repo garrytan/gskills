@@ -16,7 +16,13 @@ const SKIP_DIRS = ["daily/", "inbox/", "imports/", "templates/", "archive/", "at
 const TYPE_DIRS = { person: ["people/"], company: ["companies/"], project: ["projects/"], concept: ["concepts/", "originals/", "ideas/"], meeting: ["meetings/"] };
 const ENTITY_TYPES = new Set(["person", "company", "project", "concept", "meeting"]);
 
-const defaultRun = (cmd, args, cwd) => makeScriptRunner({ maxBuffer: 64 * 1024 * 1024 })(cmd, args, cwd);
+function makeLibrarianRunner(env = process.env) {
+  const timed = makeScriptRunner({ env, maxBuffer: 64 * 1024 * 1024 });
+  const untimed = makeScriptRunner({ env, timeoutMs: 0, maxBuffer: 64 * 1024 * 1024 });
+  return (cmd, args, cwd) => (cmd === "gbrain" && args?.[0] === "sync" ? untimed(cmd, args, cwd) : timed(cmd, args, cwd));
+}
+
+const defaultRun = (cmd, args, cwd) => makeLibrarianRunner(process.env)(cmd, args, cwd);
 
 export function frontmatter(text) {
   const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(text);
@@ -168,16 +174,25 @@ export function unindexed(brain, { sample = 20, seed = Date.now(), run = default
     }
   }
   const missing = [], lookupErrors = [];
+  let checked = 0;
   let firstRefusal = null;
   for (const p of pick) {
+    checked++;
     const res = lookup(brain, p, run);
     if (res === "missing") missing.push(p);
     else if (res && typeof res === "object" && res.status === "unavailable") {
       lookupErrors.push(p);
-      if (!firstRefusal) firstRefusal = res.refusal;
+      firstRefusal = res.refusal;
+      break;
     } else if (res === "error") lookupErrors.push(p);
   }
-  const out = { checked: pick.length, total: all.length, missing, ...(lookupErrors.length ? { lookupErrors } : {}) };
+  const out = {
+    checked,
+    total: all.length,
+    missing,
+    ...(lookupErrors.length ? { lookupErrors } : {}),
+    ...(firstRefusal ? { error: firstRefusal.message, ...(firstRefusal.fixLine ? { fix: firstRefusal.fixLine } : {}) } : {}),
+  };
   if (firstRefusal) Object.defineProperty(out, "_refusal", { value: firstRefusal, enumerable: false });
   return out;
 }
@@ -280,7 +295,7 @@ export function fix(brain, report, run = defaultRun, { allowFiles = null, seenFi
     if (commit.code === 0) committedFiles = files;
   }
   const toVerify = [...new Set([...(report.unindexed?.missing || []), ...(report.unindexed ? committedFiles : [])])];
-  if (toVerify.length) {
+  if (toVerify.length && !report.unindexed?._refusal?.unavailable) {
     const sync = run("gbrain", ["sync", "--no-pull", "--no-embed"], brain);
     const syncRefusal = classifyRunResult(sync);
     const stillMissing = sync.code === 0 ? toVerify.filter((p) => lookup(brain, p, run) !== "found") : toVerify;
@@ -333,7 +348,7 @@ export function parseArgs(argv) {
 }
 
 export function main(argv = process.argv.slice(2), { env = process.env, run, writeErr = (s) => console.error(s) } = {}) {
-  const exec = run ?? makeScriptRunner({ env, maxBuffer: 64 * 1024 * 1024 });
+  const exec = run ?? makeLibrarianRunner(env);
   let a;
   try { a = parseArgs(argv); } catch (e) { console.error(e.message); return 2; }
   if (a.help) { console.log(USAGE); return 0; }

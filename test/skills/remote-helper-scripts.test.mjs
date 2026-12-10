@@ -521,4 +521,87 @@ describe('remote GBrain helper scripts (8+1) — launcher binding, exit-4 refusa
       }
     }
   });
+
+  test('catch-up --mark-seen refusal, partial catch-up refusal diagnostics, mid-loop calendar refusal, and librarian lookup refusal break cleanly', () => {
+    const NOW = Date.parse('2026-03-10T14:00:00Z');
+
+    // 1. Tokenless catch-up --mark-seen exits 4 on remote list refusal without writing state
+    const dir1 = testDir('catchup-mark-seen-refusal');
+    const err1 = [];
+    const rc1 = catchUpMain(['--mark-seen'], {
+      env: { GSKILLS_HOME: dir1 },
+      nowMs: NOW,
+      run: () => ({ code: 1, out: '', err: 'fetch failed: ECONNREFUSED' }),
+      write: () => {},
+      writeErr: (s) => err1.push(s),
+    });
+    expect(rc1).toBe(SKILL_EXIT_UNAVAILABLE);
+    expect(err1[0]).toContain('unreachable');
+    expect(fs.existsSync(catchUpStatePath({ GSKILLS_HOME: dir1 }))).toBe(false);
+
+    // 2. Partial catch-up remote refusal surfaces redacted problem/fix diagnostics on changed/calendar
+    const dir2 = testDir('catchup-partial-diag');
+    const out2 = [];
+    const rc2 = catchUpMain(['--peek'], {
+      env: { GSKILLS_HOME: dir2 },
+      nowMs: NOW,
+      run: (_cmd, args) => {
+        if (args[0] === 'waiting') return { code: 0, out: JSON.stringify({ ok: true, groups: [], count: 0, no_google_sources: true }), err: '' };
+        if (args[0] === 'find') return { code: 0, out: JSON.stringify({ pages: [], complete: true }), err: '' };
+        return { code: 1, out: '', err: 'HTTP 401 Unauthorized' };
+      },
+      write: (s) => out2.push(s),
+      writeErr: () => {},
+    });
+    expect(rc2).toBe(0);
+    const parsed2 = JSON.parse(out2[0]);
+    expect(parsed2.changed.status).toBe('unreadable');
+    expect(parsed2.changed.problem).toContain('authentication failed');
+    expect(parsed2.changed.fix).toContain('gbrain connect');
+    expect(parsed2.mark_seen_at).toBeNull();
+
+    // 3. context-now readCalendar breaks out of multi-day loop immediately on unavailable refusal
+    let calCalls = 0;
+    const calOut = [];
+    const calErr = [];
+    const rcCal = contextNowMain(['--tz', 'UTC'], {
+      env: { GSKILLS_HOME: testDir('context-midloop') },
+      nowMs: NOW,
+      run: (_cmd, args) => {
+        calCalls++;
+        if (args[0] === 'find' && args[1] === 'calendar/') return { code: 0, out: JSON.stringify({ pages: [{ slug: 'calendar/2026/03/2026-03-10-a' }], complete: true }), err: '' };
+        return { code: 1, out: '', err: 'HTTP 503 Service Unavailable' };
+      },
+      write: (s) => calOut.push(s),
+      writeErr: (s) => calErr.push(s),
+    });
+    expect(rcCal).toBe(SKILL_EXIT_UNAVAILABLE);
+    expect(calCalls).toBe(2);
+    expect(calErr[0]).toContain('unreachable');
+
+    // 4. brain-librarian breaks on first unavailable lookup refusal and skips sync in --fix
+    const rootLib = testDir('librarian-lookup-break');
+    const notesDir = initTinyNotesRepo(rootLib);
+    fs.writeFileSync(path.join(notesDir, 'concepts', 'beta.md'), '---\ntype: concept\ntitle: Beta\n---\nBody.\n');
+    spawnSync('git', ['-C', notesDir, 'add', '.']);
+    spawnSync('git', ['-C', notesDir, 'commit', '-q', '-m', 'add beta']);
+    fs.writeFileSync(path.join(notesDir, 'concepts', 'unshelved.md'), '---\ntype: concept\ntitle: New\n---\nNew.\n');
+    let getCalls = 0;
+    let syncCalls = 0;
+    const libErr = [];
+    const rcLib = librarianMain(['--brain', notesDir, '--fix', '--json'], {
+      run: (cmd, args, cwd) => {
+        if (cmd === 'git') { const r = spawnSync('git', args, { cwd, encoding: 'utf8' }); return { code: r.status ?? 1, out: r.stdout ?? '', err: r.stderr ?? '' }; }
+        if (args[0] === '--version') return { code: 0, out: 'gbrain 0.60.830.0', err: '' };
+        if (args[0] === 'sync') { syncCalls++; return { code: 0, out: '', err: '' }; }
+        getCalls++;
+        return { code: 1, out: '', err: 'HTTP 401 Unauthorized' };
+      },
+      writeErr: (s) => libErr.push(s),
+    });
+    expect(rcLib).toBe(SKILL_EXIT_UNAVAILABLE);
+    expect(getCalls).toBe(1);
+    expect(syncCalls).toBe(0);
+    expect(libErr.join('\n')).toContain('authentication failed');
+  });
 });
