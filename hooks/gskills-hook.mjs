@@ -302,7 +302,7 @@ async function restoreFollowNotices(home, notices) {
   } catch {}
 }
 
-async function handleHermes(event, home, state) {
+async function handleHermes(event, home, state, resolverKillSwitch = false) {
   try {
     if (event === 'post-tool-call') {
       const { HERMES_POST_TOOL_FIELDS, HOOK_FIELD_CAP, inspectHermesConfig, readHookFields, recordHermesActivation } = await import('../lib/core/hooks.js');
@@ -459,9 +459,9 @@ async function handleHermes(event, home, state) {
     }
     const hiddenSkills = hiddenSet.size ? [...hiddenSet] : null;
 
-    // 1. Lexical routing (zero-LLM, single-pass event)
+    // 1. Lexical routing (zero-LLM, single-pass event; suppressed when GSKILLS_RESOLVER=off while keeping level rule & maintenance intact)
     let relevant = '';
-    if (!suppressRouting && state.install_profile) {
+    if (!suppressRouting && !resolverKillSwitch && state.install_profile) {
       try {
         const { routeTurn } = await import('../lib/install/router-hook.mjs');
         relevant = await routeTurn(home, state, 'hermes', null, { event: laneEvent, hiddenSkills });
@@ -827,8 +827,7 @@ async function main() {
   if (!state.harnesses?.[harness]) return;
 
   if (harness === 'hermes') {
-    if (resolverKillSwitch && (event === 'pre-llm-call' || event === 'user-prompt')) return;
-    await handleHermes(event, home, state);
+    await handleHermes(event, home, state, resolverKillSwitch);
     return;
   }
 

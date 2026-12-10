@@ -240,7 +240,7 @@ describe('mine add --local-only, automatic standalone reindex, skills off/on, do
       OPENCLAW_STATE_DIR: ocState1,
     });
 
-    const ins1 = install(REPO, ['--harness', 'openclaw', '--yes'], env1);
+    const ins1 = install(REPO, ['--harness', 'openclaw', '--no-resolver-only', '--yes'], env1);
     expect(ins1.status, ins1.out).toBe(0);
     expect(fs.readFileSync(ocConfigPath1, 'utf8')).toBe(ocConfigBefore);
     expect(fs.existsSync(path.join(ws1, 'skills', 'quote-card', 'SKILL.md'))).toBe(true);
@@ -270,7 +270,7 @@ describe('mine add --local-only, automatic standalone reindex, skills off/on, do
       PATH: shim2,
       GSKILLS_HOME: path.join(root2, 'gskills-oc2'),
     });
-    const ins2 = install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', wsB, '--yes'], env2);
+    const ins2 = install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', wsB, '--no-resolver-only', '--yes'], env2);
     expect(ins2.status, ins2.out).toBe(0);
     expect(fs.existsSync(path.join(wsB, 'skills', 'quote-card', 'SKILL.md'))).toBe(true);
     expect(fs.existsSync(path.join(wsB, 'lib', 'books', 'ingest.mjs'))).toBe(true);
@@ -327,7 +327,7 @@ describe('mine add --local-only, automatic standalone reindex, skills off/on, do
     const paths = gskillsPaths(env);
 
     // 1. Initial install preserves unrelated lib/ & config/ files AND skips pre-existing quote-card skill
-    const ins1 = install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', ws, '--yes'], env);
+    const ins1 = install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', ws, '--no-resolver-only', '--yes'], env);
     expect(ins1.status, ins1.out).toBe(0);
     expect(fs.readFileSync(path.join(ws, 'lib', 'user-helper.mjs'), 'utf8')).toBe('export const keepMe = true;\n');
     expect(fs.readFileSync(path.join(ws, 'config', 'user-settings.json'), 'utf8')).toBe('{"owner":"custom"}\n');
@@ -423,7 +423,7 @@ describe('mine add --local-only, automatic standalone reindex, skills off/on, do
     fs.writeFileSync(path.join(ws2, 'lib', 'skill-cli.mjs'), '// custom unmanaged file in ws2\n');
 
     // 1. Install into ws1 succeeds
-    const ins1 = install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', ws1, '--yes'], env);
+    const ins1 = install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', ws1, '--no-resolver-only', '--yes'], env);
     expect(ins1.status, ins1.out).toBe(0);
     expect(fs.existsSync(path.join(ws1, 'skills', 'quote-card', 'SKILL.md'))).toBe(true);
 
@@ -461,7 +461,7 @@ describe('mine add --local-only, automatic standalone reindex, skills off/on, do
     const wsSym = path.join(tmp, 'ws-sym');
     fs.mkdirSync(wsSym, { recursive: true });
     fs.symlinkSync(outside, path.join(wsSym, 'lib'));
-    const insSym = install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', wsSym, '--yes'], env);
+    const insSym = install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', wsSym, '--no-resolver-only', '--yes'], env);
     expect(insSym.status).not.toBe(0);
     expect(insSym.out).toMatch(/symlink/i);
 

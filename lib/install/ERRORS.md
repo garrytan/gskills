@@ -190,6 +190,8 @@ Every install writes a journal to `~/.gskills/install-journal.json` before it ch
 | GSKILLS_REMOTE_NOT_CONFIGURED | 1 | none | 0 |
 | GSKILLS_REMOTE_LAUNCHER_BROKEN | 1 | none | 0 |
 | GSKILLS_REMOTE_HOST_ONLY_DEPENDENCY | 1 | none | 0 |
+| GSKILLS_OPENCLAW_PLUGIN_INSTALL_FAILED | 1 | partial | 1 |
+| GSKILLS_OPENCLAW_PLUGIN_DENIED | 1 | none | 0 |
 | GSKILLS_UNEXPECTED | 1 | unknown | 0 |
 
 ## gskills_bun_missing
@@ -224,6 +226,14 @@ A Codex symlink migration stopped partway while moving symlinks or running the i
 ## gskills_openclaw_not_found
 
 Fix: run the installer as the user the OpenClaw gateway runs as, with its `openclaw` command on PATH and the same `OPENCLAW_STATE_DIR` (or `OPENCLAW_HOME`, `OPENCLAW_PROFILE`) the gateway uses. `--harness openclaw` stops here, changing nothing, when `openclaw --version` doesn't answer or when OpenClaw's state folder (`OPENCLAW_STATE_DIR`, else `~/.openclaw`) doesn't exist, because then this is not the gateway's OpenClaw setup. On an OpenClaw home, `gskills uninstall` and `gskills rollback --force` also stop here, changing nothing, when `openclaw config get agents --json` doesn't answer, because they need OpenClaw to say where its agents' workspaces are; a plain `gskills rollback` checks the folders recorded at install and the workspaces OpenClaw's config file names instead, and stops here too when that file isn't plain JSON.
+
+## gskills_openclaw_plugin_install_failed
+
+Staging, linking, enabling, inspecting, or self-testing the `gskills-skill-resolver` OpenClaw plugin failed (including CLI timeout, non-zero exit, `plugins.load.paths` drift, or self-test failure). On a timeout, the side effect is marked `unknown` and you can re-run `install.mjs --resume` to reconcile or `install.mjs --rollback` to restore.
+
+## gskills_openclaw_plugin_denied
+
+OpenClaw's `plugins.deny` lists `gskills-skill-resolver`, so the installer will not register or enable the plugin. Remove `gskills-skill-resolver` from `plugins.deny` to install the linked plugin, or pass `--openclaw-workspace <dir>` to install the standalone stdin meta-skill without modifying `openclaw.json`.
 
 ## gskills_openclaw_skills_list_failed
 

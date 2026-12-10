@@ -73,6 +73,7 @@
     "claude-code": true,
     "codex": true,
     "hermes": true,
-    "openclaw": true
+    "openclaw": true,
+    "openclaw_plugin": true
   }
 }

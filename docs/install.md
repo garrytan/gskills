@@ -211,6 +211,12 @@ If a release install stops part way, `./install.mjs --resume` fetches the same r
 
 `--harness openclaw` installs gskills for an OpenClaw host. It runs on its own, not together with Claude Code or Codex, and needs a gskills home of its own, so set `GSKILLS_HOME` to a new folder outside OpenClaw's state folder and every agent's workspace. Run it as the user the gateway runs as, with the gateway's OpenClaw settings (`OPENCLAW_STATE_DIR`, `OPENCLAW_CONFIG_PATH`), and after it finishes set the same `GSKILLS_HOME` in the gateway's environment.
 
+Standalone OpenClaw installs (no GBrain on PATH, or `--standalone`) support three modes:
+
+- **Linked resolver plugin (default on fresh standalone OpenClaw, or explicit `--resolver-only`)**: stages `$GSKILLS_HOME/plugins/openclaw/gskills-skill-resolver` (linked via `openclaw plugins install --link`, enabled with `allowConversationAccess: true`, never creating `plugins.allow` when absent), builds the local `openclaw-user` catalog with `compose_max_children = 4`, and runs `before_prompt_build` + `gskills_read` so sandboxed or `tools.fs.workspaceOnly: true` agents load authorized skills and composed helpers without copying every skill into a workspace. If GBrain's own OpenClaw resolver is active for an agent, `gskills-skill-resolver` yields at runtime. Migrating an existing legacy bulk workspace install with `--resolver-only` removes unedited managed copies while preserving user-edited skills and retaining `<workspace>/lib/` and `<workspace>/config/` whenever any user-edited skill survives.
+- **Stdin meta-skill (`--openclaw-workspace <dir>`)**: writes only a compact ~87-token meta-skill at `<dir>/skills/gskills/SKILL.md` that pipes prompts via stdin to `gskills skills resolve --stdin --catalog openclaw-user --harness openclaw`, with zero `openclaw.json` edits and zero bulk workspace copies.
+- **Legacy bulk workspace (`--no-resolver-only`)**: copies managed skills, `lib/`, and `config/` into the standalone workspace. Existing legacy bulk installs stay in legacy bulk mode across upgrades and `gskills sync` unless you explicitly pass `--resolver-only`.
+
 ```bash
 git -C ~/gskills fetch --tags origin
 git -C ~/gskills checkout --detach <commit>

@@ -4,7 +4,7 @@ import type { PathActivationEvent } from '../hooks.js';
 import type { HostRuntimeData } from '../host.js';
 import type { Harness } from './block.js';
 import type { BookSurfacingContext } from './book-index.js';
-import type { InprocPendingCommit, InprocWorkerData, InprocWorkerRequest, InprocWorkerResponse } from './inproc-worker-host.js';
+import type { InprocPendingCommit, InprocSkillReadError, InprocSkillReadResult, InprocWorkerData, InprocWorkerRequest, InprocWorkerResponse } from './inproc-worker-host.js';
 import type { PinnedBlock } from './pinned-block.js';
 import type { Suggestion, TurnInput, TurnOutput } from './resolve.js';
 
@@ -55,6 +55,7 @@ export interface InprocResolveResult {
   suggestions: Suggestion[];
   meta: TurnOutput['meta'] | null;
   output: TurnOutput | null;
+  shadowOutput?: TurnOutput | null;
   generation: number;
   turnId: string;
   failedOpen: boolean;
@@ -102,6 +103,11 @@ export interface InprocResolverWorker {
       turnId?: string;
       deadlineMs?: number;
       shadow?: boolean;
+      readRoot?: string;
+      audience?: 'owner' | 'others';
+      hidden?: readonly string[];
+      pathRouted?: boolean;
+      loadHint?: string;
       awaitCommit?: boolean;
       preloaded?: readonly string[];
       bookSurfacing?: BookSurfacingContext;
@@ -114,6 +120,20 @@ export interface InprocResolverWorker {
     event: PathActivationEvent,
     opts?: { deadlineMs?: number; catalogs?: string[]; runtime?: HostRuntimeData; authorizedIds?: readonly string[]; hiddenIds?: readonly string[] },
   ): Promise<{ activated: boolean; id: string | null; failedOpen: boolean }>;
+  readSkill(
+    req: {
+      id: string;
+      allowedRoot: string;
+      audience?: 'owner' | 'others';
+      hidden?: readonly string[];
+      authorizedIds?: readonly string[];
+      maxBytes?: number;
+      sessionId?: string;
+    },
+    opts?: { deadlineMs?: number; catalogs?: string[]; runtime?: HostRuntimeData },
+  ): Promise<InprocSkillReadResult | InprocSkillReadError>;
+  resetSession(sessionId: string, opts?: { deadlineMs?: number; runtime?: HostRuntimeData }): Promise<boolean>;
+  logEvent(row: Record<string, unknown>, opts?: { runtime?: HostRuntimeData }): Promise<void>;
   selfTest(sampleMessage?: string, opts?: { deadlineMs?: number }): Promise<InprocSelfTestResult>;
   reload(next?: InprocReloadOptions): Promise<{ generation: number; retiredDrained: boolean; ready: boolean }>;
   flushCommits(): Promise<void>;
@@ -549,6 +569,11 @@ export function createInprocResolverWorker(opts: InprocResolverWorkerOptions): I
           input: payload,
           deadlineMs: deadline,
           ...(shadow ? { shadow: true } : {}),
+          ...(callOpts.readRoot !== undefined ? { readRoot: callOpts.readRoot } : {}),
+          ...(callOpts.audience ? { audience: callOpts.audience } : {}),
+          ...(callOpts.hidden ? { hidden: callOpts.hidden } : {}),
+          ...(callOpts.pathRouted !== undefined ? { pathRouted: callOpts.pathRouted } : {}),
+          ...(callOpts.loadHint !== undefined ? { loadHint: callOpts.loadHint } : {}),
           ...(callOpts.preloaded ? { preloaded: callOpts.preloaded } : {}),
           ...(callOpts.bookSurfacing ? { bookSurfacing: callOpts.bookSurfacing } : {}),
           ...(callOpts.catalogs ? { catalogs: callOpts.catalogs } : {}),
@@ -638,6 +663,7 @@ export function createInprocResolverWorker(opts: InprocResolverWorkerOptions): I
         suggestions: out.suggestions,
         meta: out.meta,
         output: out,
+        ...(response.shadowOutput ? { shadowOutput: response.shadowOutput } : {}),
         generation: reqGen,
         turnId,
         failedOpen: false,
@@ -689,6 +715,80 @@ export function createInprocResolverWorker(opts: InprocResolverWorkerOptions): I
       return { ...response.activated, failedOpen: false };
     },
 
+    async readSkill(req, callOpts = {}) {
+      const deadline = Math.max(50, Math.floor(callOpts.deadlineMs ?? Math.max(defaultDeadlineMs, 500)));
+      const { response, blockedBy, timedOut } = await sendRequest(
+        `read-${nextSeq}`,
+        (gen, seq, tid) => ({
+          generation: gen,
+          seq,
+          turnId: tid,
+          type: 'read_skill',
+          id: req.id,
+          allowedRoot: req.allowedRoot,
+          ...(req.audience ? { audience: req.audience } : {}),
+          ...(req.hidden ? { hidden: req.hidden } : {}),
+          ...(req.authorizedIds ? { authorizedIds: [...req.authorizedIds] } : {}),
+          ...(req.maxBytes !== undefined ? { maxBytes: req.maxBytes } : {}),
+          ...(req.sessionId ? { sessionId: req.sessionId } : {}),
+          harness: opts.harness,
+          ...(callOpts.catalogs ? { catalogs: callOpts.catalogs } : {}),
+          ...(callOpts.runtime ? { runtime: callOpts.runtime } : {}),
+        }),
+        deadline,
+      );
+      if (blockedBy === 'kill_switch') {
+        return {
+          ok: false,
+          code: 'GSKILLS_READ_DISABLED',
+          error: 'gskills resolver is disabled via GSKILLS_RESOLVER=off.',
+          hint: 'Unset GSKILLS_RESOLVER=off to re-enable gskills_read.',
+        };
+      }
+      if (timedOut) {
+        return {
+          ok: false,
+          code: 'GSKILLS_READ_TIMEOUT',
+          error: 'Reading SKILL.md timed out inside the resolver worker.',
+          hint: 'Retry gskills_read({ id }) once, or run gskills doctor if the catalog is unhealthy.',
+        };
+      }
+      if (!response || !response.ok || !response.skillRead) {
+        return {
+          ok: false,
+          code: 'GSKILLS_READ_UNAVAILABLE',
+          error: 'gskills resolver worker could not complete gskills_read.',
+          hint: 'Run gskills doctor to verify the OpenClaw plugin and openclaw-user catalog.',
+        };
+      }
+      return response.skillRead;
+    },
+
+    async resetSession(sessionId, callOpts = {}) {
+      const deadline = Math.max(50, Math.floor(callOpts.deadlineMs ?? defaultDeadlineMs));
+      const { response } = await sendRequest(
+        `reset-${nextSeq}`,
+        (gen, seq, tid) => ({
+          generation: gen,
+          seq,
+          turnId: tid,
+          type: 'reset_session',
+          sessionId,
+          harness: opts.harness,
+          ...(callOpts.runtime ? { runtime: callOpts.runtime } : {}),
+        }),
+        deadline,
+      );
+      return Boolean(response && response.ok && response.reset);
+    },
+
+    async logEvent(row, callOpts = {}) {
+      if (closed || isKillSwitchOn(getEnv())) return;
+      const slot = ensureSlot();
+      if (!slot || slot.exited) return;
+      await dispatchCommit(slot, `log-${nextSeq}`, null, undefined, callOpts.runtime ?? currentRuntime, row);
+    },
+
     async selfTest(sampleMessage = 'make a QR code', callOpts = {}) {
       const t0 = performance.now();
       const deadline = Math.max(100, Math.floor(callOpts.deadlineMs ?? Math.max(defaultDeadlineMs, 1000)));
@@ -697,15 +797,16 @@ export function createInprocResolverWorker(opts: InprocResolverWorkerOptions): I
         { deadlineMs: deadline, shadow: true, awaitCommit: false, turnId: 'selftest' },
       );
       const timingMs = Math.round((performance.now() - t0) * 100) / 100;
-      if (res.failedOpen || !res.output || res.output.error) {
+      const shadowOut = res.shadowOutput ?? res.output ?? null;
+      if (res.failedOpen || !shadowOut || shadowOut.error) {
         return {
           ok: false,
-          shadowOutput: res.output ?? null,
+          shadowOutput: shadowOut,
           timingMs,
-          error: res.output?.error?.code ?? res.reason ?? 'self_test_failed',
+          error: shadowOut?.error?.code ?? res.reason ?? 'self_test_failed',
         };
       }
-      return { ok: true, shadowOutput: res.output, timingMs };
+      return { ok: true, shadowOutput: shadowOut, timingMs };
     },
 
     async reload(next = {}) {

@@ -141,7 +141,7 @@ Hook-capable harnesses (**Claude Code**, **Codex**, and **Hermes Agent**) also r
 
 - Surfaces a valid `BlockLine` whose `id` is either the matching distilled `gskills mine` skill or `book-to-skills` (never a raw file path), scoped by active store and `visibility === "public"`.
 - Runs at initiative levels `1–3` (off at level `0`), honors `gskills skills off book-to-skills`, and enforces authenticated `audience: owner` (requiring `owner_sender_ids` on multi-sender Hermes setups).
-- On **OpenClaw** without GBrain, `install.mjs --harness openclaw --openclaw-workspace <dir>` installs standalone skills (including `book-to-skills`, `content-atom-extractor`, and `atom-keep-delete`) with intact local `lib/` helper closure and without mutating gateway config.
+- On **OpenClaw** without GBrain, fresh standalone installs default to the linked `gskills-skill-resolver` plugin (`before_prompt_build` + `gskills_read` over the local `openclaw-user` catalog with `compose_max_children = 4`, verified live on `openclaw@2026.12.7` under `tools.fs.workspaceOnly: true`); passing `--openclaw-workspace <dir>` writes only the ~87-token stdin meta-skill with zero `openclaw.json` edits, and `--no-resolver-only` opts into legacy bulk workspace copies (with intact local `lib/` helper closure).
 
 ## Reproduce it yourself
 

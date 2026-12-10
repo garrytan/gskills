@@ -914,9 +914,17 @@ export async function recordPathSkillActivation(
   if (!matchedId) return { activated: false, id: null };
   if (opts.authorizedIds && !opts.authorizedIds.has(matchedId)) return { activated: false, id: null };
   if (opts.hiddenIds?.has(matchedId)) return { activated: false, id: null };
-  const dedupeKey = `${event.sessionId ?? '_'}\0${matchedId}`;
-  if (opts.sessionSeen?.has(dedupeKey)) return { activated: false, id: matchedId };
-  const activated = await noteActivated(stateRoot, matchedId, harness, opts.now ?? new Date());
-  opts.sessionSeen?.add(dedupeKey);
+  const now = opts.now ?? new Date();
+  const sessionId = typeof event.sessionId === 'string' && event.sessionId.trim() ? event.sessionId.trim() : null;
+  const dedupeKey = sessionId ? `${now.toISOString().slice(0, 10)}\0${sessionId}\0${matchedId}` : null;
+  if (dedupeKey && opts.sessionSeen?.has(dedupeKey)) return { activated: false, id: matchedId };
+  const activated = await noteActivated(stateRoot, matchedId, harness, now);
+  if (activated === true && dedupeKey && opts.sessionSeen) {
+    if (opts.sessionSeen.size >= 4096) {
+      const oldest = opts.sessionSeen.values().next().value;
+      if (oldest !== undefined) opts.sessionSeen.delete(oldest);
+    }
+    opts.sessionSeen.add(dedupeKey);
+  }
   return { activated, id: matchedId };
 }
