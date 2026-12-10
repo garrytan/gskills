@@ -98,8 +98,13 @@ gskills mine add trk-a1b2c3d4e5f6
 
 # Link an existing skills repository read-only (its own git history stays the record; never written to)
 gskills mine link ~/src/my-skills-repo
-# Pass --load only if you want gskills to wire symlinks into your harnesses
+# Pass --load to wire skills into your harnesses (materialized as plain copies inside Claude Code's plugin folder; no symlinks escape the plugin root)
 gskills mine link ~/src/my-skills-repo --load
+# Refresh materialized Claude Code copies after editing or removing skills in a linked repository
+# (locally edited plugin copies are kept intact unless you pass --force, which backs them up under ~/.gskills/set-aside/claude-linked-edits/)
+gskills mine refresh
+# Unlink a linked repository (removes loaded links and materialized copies; keeps the source repository untouched)
+gskills mine unlink ~/src/my-skills-repo
 # List linked repositories
 gskills mine link
 ```

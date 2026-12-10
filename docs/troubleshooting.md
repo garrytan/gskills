@@ -30,6 +30,8 @@ Every gskills error prints what failed, a command to fix it, what the failure le
 
 **`GSKILLS_ROLLBACK_BLOCKED` after an upgrade that merged.** You saved a new version of a skill the upgrade merged into, so a rollback would put the older one over it. The message names those versions. `gskills rollback --force` rolls back anyway; the later versions stay in `gskills mine log <skill>`.
 
+**`GSKILLS_DOCTOR_CLAUDE_PLUGIN` (`gsk@gsk-local ⚠ partly loaded` / `Path escapes plugin directory`).** Claude Code rejects symbolic links inside `~/.gskills/claude-marketplace/plugins/gsk` that point outside the plugin directory. Run `gskills mine refresh` (or `gskills sync`) to materialize linked skill folders as plain copies inside the plugin directory and update `gsk@gsk-local`. Remove any hand-created symlinks inside `~/.gskills/claude-marketplace/plugins/gsk`.
+
 **`GSKILLS_PLUGIN_EDIT_CONFLICT`.** You edited a skill in two places, `~/.gskills/skills/<skill>` and the copy Claude Code loads in `~/.gskills/claude-marketplace/plugins/gsk/skills/<skill>`, and the two differ. Nothing was changed. Copy the version you want over the other, then run the same command again.
 
 **Another gskills command is running.** Install, add, remove, rollback, level, `gskills guard sync`, and background local index refreshes share `~/.gskills/install.lock` so only one changes the install at a time. Wait a few seconds for the running process to finish, then retry the command. Never delete `~/.gskills/install.lock` while its process is still running—gskills automatically clears stale locks once a dead process has exited.
