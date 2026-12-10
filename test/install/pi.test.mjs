@@ -15,6 +15,7 @@ import {
   piExtensionDir,
   verifyPiFlagHelp,
 } from '../../lib/install/pi.mjs';
+import { installedRoots } from '../../lib/follow/review.mjs';
 import { gskillsPaths, readJson, writeJson } from '../../lib/install/util.mjs';
 import { gskills, install, makeEnv, makeSource, shimBin, testDir } from './helpers.mjs';
 
@@ -64,6 +65,7 @@ describe('T19: Native Pi (--resolver-only) installer', () => {
     expect(planRes.status).toBe(0);
     expect(planRes.stdout).toContain('Pi (--harness pi, resolver-only):');
     expect(fs.existsSync(path.join(piAgentDir, 'extensions', EXTENSION_ID))).toBe(false);
+    expect(readJson(paths.state).harnesses?.pi).toBeUndefined();
 
     // 3. Explicit --harness pi install
     const ins = install(src, ['--harness', 'pi', '--standalone', '--yes', '--no-schedule'], env);
@@ -376,5 +378,94 @@ describe('T19: Native Pi (--resolver-only) installer', () => {
     fs.symlinkSync(outsideDir, path.join(symPi, 'extensions', EXTENSION_ID));
     const symPaths = gskillsPaths(makeEnv(symRoot, { PI_CODING_AGENT_DIR: symPi }));
     expect(() => assertSafePiExtensionTarget(symPaths)).toThrow(/symbolic link/);
+  });
+
+  test('regression: separate GSKILLS_STATE_ROOT works end-to-end, resume preserves fresh rollback baseline, inspectPiHealth checks hooks.js & digest, --config-plan preserves active Pi target, and installedRoots includes Pi skills', async () => {
+    const root = testDir('t19-pi-regressions');
+    const src = makeStandaloneSource(root);
+    const piA = path.join(root, 'pi-a');
+    const piB = path.join(root, 'pi-b');
+    const customStateRoot = path.join(root, 'custom-resolver-root');
+    fs.mkdirSync(path.join(piA, 'skills'), { recursive: true });
+    fs.mkdirSync(piB, { recursive: true });
+
+    // 1. Separate GSKILLS_STATE_ROOT != GSKILLS_HOME works end-to-end
+    const binOk = makePiBin(path.join(root, 'bin-ok'));
+    const envSep = makeEnv(root, {
+      PATH: binOk + ':' + path.dirname(process.execPath) + ':/usr/local/bin:/usr/bin:/bin',
+      GSKILLS_STATE_ROOT: customStateRoot,
+    });
+    const pathsSep = gskillsPaths(envSep);
+    const insSep = install(src, ['--harness', 'pi', '--pi-agent-dir', piA, '--standalone', '--yes', '--no-schedule'], envSep);
+    expect(insSep.status, insSep.stderr + '\n' + insSep.stdout).toBe(0);
+    const extPath = path.join(piA, 'extensions', EXTENSION_ID, 'index.js');
+    expect(fs.readFileSync(extPath, 'utf8')).toContain('RESOLVER_STATE_ROOT = ' + JSON.stringify(path.resolve(customStateRoot)));
+    expect(fs.existsSync(path.join(customStateRoot, 'skill-index', 'gskills-pi-user'))).toBe(true);
+    const docSep = gskills(['doctor', '--json'], envSep);
+    expect(docSep.status, docSep.stdout + '\n' + docSep.stderr).toBe(0);
+
+    // Verify extension actually resolves against customStateRoot in-process
+    const mod = await import(pathToFileURL(extPath).href + '?sep=' + Date.now());
+    const handlers = {};
+    mod.default({
+      registerFlag() {},
+      getFlag: () => true,
+      on(ev, fn) { handlers[ev] = fn; },
+    });
+    const installedSkill = fs.readdirSync(pathsSep.skills).find((d) => fs.existsSync(path.join(pathsSep.skills, d, 'SKILL.md')));
+    const skillText = fs.readFileSync(path.join(pathsSep.skills, installedSkill, 'SKILL.md'), 'utf8');
+    const descLine = (skillText.match(/^description:\s*(.+)$/m)?.[1] ?? installedSkill).replace(/['"]/g, '');
+    const out = await handlers.before_agent_start({ prompt: descLine, messageType: 'user' }, { cwd: root, sessionManager: { getSessionId: () => 'pi-sep-sess' } });
+    expect(out?.message?.customType).toBe('gskills-suggestions');
+    expect(out?.message?.content).toContain('<relevant_skills>');
+
+    // 2. --config-plan against piB preserves active piA state record untouched
+    const planB = install(src, ['--harness', 'pi', '--pi-agent-dir', piB, '--config-plan', '--standalone', '--yes', '--no-schedule'], envSep);
+    expect(planB.status).toBe(0);
+    expect(readJson(pathsSep.state).harnesses.pi.agent_dir).toBe(piA);
+
+    // 3. installedRoots includes recorded piA/skills even when PI_CODING_AGENT_DIR is unset
+    const { roots } = installedRoots(envSep);
+    expect(roots.some((r) => r.harness === 'pi' && path.resolve(r.dir) === path.resolve(path.join(piA, 'skills')))).toBe(true);
+
+    // 4. inspectPiHealth verifies hooks.js and bundle digest (fails if hooks.js missing)
+    const stSep = readJson(pathsSep.state);
+    expect(inspectPiHealth(pathsSep, stSep.harnesses.pi).bundle_present).toBe(true);
+    const hooksBundleFile = path.join(pathsSep.libBundles, stSep.harnesses.pi.bundle_sha256, 'hooks.js');
+    const savedHooks = fs.readFileSync(hooksBundleFile);
+    fs.rmSync(hooksBundleFile);
+    expect(inspectPiHealth(pathsSep, stSep.harnesses.pi).bundle_present).toBe(false);
+    fs.writeFileSync(hooksBundleFile, savedHooks);
+    expect(inspectPiHealth(pathsSep, stSep.harnesses.pi).bundle_present).toBe(true);
+
+    // 5. Resuming a failed Pi install (after pi --help fails post-staging) preserves fresh before=null baseline for rollback
+    const rootRes = testDir('t19-pi-resume-baseline');
+    const srcRes = makeStandaloneSource(rootRes);
+    const piResDir = path.join(rootRes, 'pi-agent');
+    fs.mkdirSync(piResDir, { recursive: true });
+    const binBad = makePiBin(path.join(rootRes, 'bin-bad'), { helpExtra: '' });
+    const envFail = makeEnv(rootRes, {
+      PATH: binBad + ':' + path.dirname(process.execPath) + ':/usr/local/bin:/usr/bin:/bin',
+    });
+    const failRun = install(srcRes, ['--harness', 'pi', '--pi-agent-dir', piResDir, '--standalone', '--yes', '--no-schedule'], envFail);
+    expect(failRun.status).not.toBe(0);
+    const stagedIdx = path.join(piResDir, 'extensions', EXTENSION_ID, 'index.js');
+    expect(fs.existsSync(stagedIdx)).toBe(true);
+    // Resuming into a DIFFERENT --pi-agent-dir must refuse with GSKILLS_PARTIAL_INSTALL
+    const otherResDir = path.join(rootRes, 'pi-other');
+    fs.mkdirSync(otherResDir, { recursive: true });
+    const envResumeOk = { ...envFail, PATH: binOk + ':' + path.dirname(process.execPath) + ':/usr/local/bin:/usr/bin:/bin' };
+    const wrongResume = install(srcRes, ['--resume', '--pi-agent-dir', otherResDir, '--json'], envResumeOk);
+    expect(wrongResume.status).not.toBe(0);
+    expect(wrongResume.stderr).toContain('GSKILLS_PARTIAL_INSTALL');
+
+    // Resume with fixed pi binary (passing NO --pi-agent-dir; restored from journal argv!)
+    const resumed = install(srcRes, ['--resume'], envResumeOk);
+    expect(resumed.status, resumed.stderr + '\n' + resumed.stdout).toBe(0);
+    expect(fs.existsSync(stagedIdx)).toBe(true);
+    // Subsequent rollback MUST remove index.js cleanly (original before was null, NOT the staged file!)
+    const rbRes = install(srcRes, ['--rollback'], envResumeOk);
+    expect(rbRes.status, rbRes.stderr + '\n' + rbRes.stdout).toBe(0);
+    expect(fs.existsSync(stagedIdx)).toBe(false);
   });
 });

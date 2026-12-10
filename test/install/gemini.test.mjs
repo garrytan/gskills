@@ -8,6 +8,7 @@ import {
   installGemini,
 } from '../../lib/install/gemini.mjs';
 import { editGeminiHooks } from '../../lib/core/hooks.js';
+import { installedRoots } from '../../lib/follow/review.mjs';
 import { inspectResolverOnlyHealth } from '../../lib/install/receipt.mjs';
 import { gskillsPaths, readJson, writeJson } from '../../lib/install/util.mjs';
 import { gskills, install, makeEnv, makeSource, REPO, run, shimBin, testDir } from './helpers.mjs';
@@ -72,6 +73,7 @@ describe('T18: Native Gemini CLI (--resolver-only) installer', () => {
     const afterPlan = readJson(path.join(gemHome, '.gemini', 'settings.json'));
     expect(afterPlan.hooks.BeforeAgent.length).toBe(1);
     expect(afterPlan.context.includeDirectories).toEqual([userInclude]);
+    expect(readJson(paths.state).harnesses?.gemini).toBeUndefined();
 
     // 2. Real standalone install
     const ins = install(src, ['--harness', 'gemini', '--standalone', '--yes', '--no-schedule'], env);
@@ -304,6 +306,12 @@ describe('T18: Native Gemini CLI (--resolver-only) installer', () => {
     editGeminiHooks(paths.geminiSettings, { home: paths.gskills, app: paths.app, bun: process.execPath }, true);
     editGeminiIncludeDir(paths.geminiSettings, paths.skills, true);
     expect(inspectResolverOnlyHealth(paths, readJson(paths.state), env, []).gemini.status).toBe('mismatch');
+
+    // Full uninstall on mixed-profile (GBrain + Gemini) cleans local gemini-user catalog & config.json
+    const unMix = gskills(['uninstall', '--yes'], env);
+    expect(unMix.status, unMix.out).toBe(0);
+    expect(fs.existsSync(path.join(paths.gskills, 'skill-index', 'gemini-user'))).toBe(false);
+    expect(fs.existsSync(path.join(paths.gskills, 'config.json'))).toBe(false);
   });
 
   test('explicit --gemini-home works, preserves recorded gemini_home across env-free re-runs, and coexists with Hermes fallback in config.json', () => {
@@ -399,5 +407,62 @@ describe('T18: Native Gemini CLI (--resolver-only) installer', () => {
     const docBad = gskills(['doctor', '--json'], env);
     expect(docBad.status).not.toBe(0);
     expect(JSON.parse(docBad.stdout).doctor.resolver_health.gemini.problems.some((p) => p.kind === 'shadow_probe_failed')).toBe(true);
+
+  });
+
+  test('regression: --config-plan preserves active record, literal includeDir removal keeps user symlink alias, surgical reinstall rollback preserves prior hooks, and installedRoots uses recorded gemini_home', () => {
+    const root = testDir('t18-gemini-regressions');
+    const src = makeStandaloneSource(root);
+    const gemA = path.join(root, 'gem-a');
+    const gemB = path.join(root, 'gem-b');
+    fs.mkdirSync(path.join(gemA, '.gemini', 'skills'), { recursive: true });
+    fs.mkdirSync(path.join(gemB, '.gemini'), { recursive: true });
+    const bin = shimBin(path.join(root, 'bin'), {
+      gemini: 'if [ "$1" = "--version" ]; then echo "0.68.0"; exit 0; fi; exit 0',
+    });
+    const env = makeEnv(root, {
+      PATH: bin + ':' + path.dirname(process.execPath) + ':/usr/local/bin:/usr/bin:/bin',
+    });
+    const paths = gskillsPaths(env);
+
+    // 1. Install into gemA via --gemini-home (no GEMINI_CLI_HOME in env)
+    const insA = install(src, ['--harness', 'gemini', '--gemini-home', gemA, '--standalone', '--yes', '--no-schedule'], env);
+    expect(insA.status, insA.stderr + '\n' + insA.stdout).toBe(0);
+    expect(readJson(paths.state).harnesses.gemini.gemini_home).toBe(gemA);
+
+    // 2. --config-plan against gemB MUST preserve active gemA record untouched
+    const planB = install(src, ['--harness', 'gemini', '--gemini-home', gemB, '--config-plan', '--standalone', '--yes', '--no-schedule'], env);
+    expect(planB.status, planB.stderr + '\n' + planB.stdout).toBe(0);
+    expect(readJson(paths.state).harnesses.gemini.gemini_home).toBe(gemA);
+    expect(readJson(paths.state).harnesses.gemini.settings_file).toBe(path.join(gemA, '.gemini', 'settings.json'));
+
+    // 3. installedRoots includes recorded gemA/.gemini/skills even when GEMINI_CLI_HOME is unset
+    const { roots } = installedRoots(env);
+    expect(roots.some((r) => r.harness === 'gemini' && path.resolve(r.dir) === path.resolve(path.join(gemA, '.gemini', 'skills')))).toBe(true);
+
+    // 4. Surgical rollback after reinstall + concurrent settings edit preserves both user edit and prior hooks/includeDir
+    const reIns = install(src, ['--harness', 'gemini', '--gemini-home', gemA, '--standalone', '--yes', '--no-schedule'], env);
+    expect(reIns.status).toBe(0);
+    const sfA = path.join(gemA, '.gemini', 'settings.json');
+    const docAfterRe = readJson(sfA);
+    docAfterRe.userPref = 'keep-me';
+    writeJson(sfA, docAfterRe);
+    const rbRe = install(src, ['--rollback'], env);
+    expect(rbRe.status, rbRe.stderr + '\n' + rbRe.stdout).toBe(0);
+    const docAfterRb = readJson(sfA);
+    expect(docAfterRb.userPref).toBe('keep-me');
+    expect(inspectGeminiHealth(gskillsPaths({ ...env, GEMINI_CLI_HOME: gemA }), readJson(paths.state).harnesses.gemini).wired).toBe(true);
+    expect(inspectGeminiIncludeDir(sfA, paths.skills, gemA).present).toBe(true);
+
+    // 5. Literal-only includeDirectories removal preserves user-authored symlink alias to paths.skills
+    const aliasLink = path.join(root, 'my-skills-alias');
+    fs.symlinkSync(paths.skills, aliasLink);
+    const docAlias = readJson(sfA);
+    docAlias.context.includeDirectories.push(aliasLink);
+    writeJson(sfA, docAlias);
+    const un = gskills(['uninstall', '--harness', 'gemini', '--yes'], env);
+    expect(un.status, un.out).toBe(0);
+    const docAfterUn = readJson(sfA);
+    expect(docAfterUn.context?.includeDirectories).toEqual([aliasLink]);
   });
 });
