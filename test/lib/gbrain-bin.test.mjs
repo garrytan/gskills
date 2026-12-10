@@ -382,7 +382,10 @@ describe('lib/gbrain-bin.mjs', () => {
     // Explicit GBRAIN_BIN overriding to another remote launcher derives that override's connection ID
     expect(connectionIdFromState(state, { HOME: root, GBRAIN_BIN: overrideBin })).toBe(overrideC);
 
-    // Explicit GBRAIN_BIN overriding to an unlinked local binary returns null instead of leaking bound state's ID
+    // Explicit GBRAIN_BIN overriding to an unlinked local binary without GBRAIN_ROOT returns null instead of leaking bound state's ID
     expect(connectionIdFromState(state, { HOME: root, GBRAIN_BIN: localBin })).toBeNull();
+
+    // Wrapper script GBRAIN_BIN paired with GBRAIN_ROOT matching the bound root preserves persisted liveB
+    expect(connectionIdFromState(state, { HOME: root, GBRAIN_BIN: localBin, GBRAIN_ROOT: boundRoot })).toBe(liveB);
   });
 });
