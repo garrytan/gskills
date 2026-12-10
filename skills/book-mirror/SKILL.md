@@ -123,3 +123,9 @@ Saving to the brain can cost money. GBrain's fact extraction is on by default: w
 - **Added flags and env:** `scripts/workspace.py` supports `--help`, `--work-dir`, `--slug`, and `--resume` for idempotent phase recovery; the sandboxed PDF renderer documented in [sections/01-trust-contract.md](sections/01-trust-contract.md) reads optional `GSKILLS_PDF_ENGINE` and checks the chosen renderer before running.
 - **Symlink and workspace guards:** Workspace helpers enforce realpath confinement inside the workspace root, reject symlink escapes or path traversal in slugs and chapter paths, and write phase outputs atomically so interrupted runs resume cleanly.
 - **Trust and quality references:** Follow [sections/01-trust-contract.md](sections/01-trust-contract.md) and [sections/02-quality-bar.md](sections/02-quality-bar.md) for verified-receipt citation discipline and PDF visual verification before handoff.
+
+## Remote GBrain (`connect` mode)
+
+- **Remote-ready steps:** Reading source notes and filing finished chapters or back-links work over remote MCP (`search`, `get_page`, `put_page`, `append_page`, `edit_page`); pass absolute paths to any CLI `--file` flags and prefer revision-aware `edit_page` for existing pages.
+- **Host-only boundary:** `gbrain book-mirror` bulk mirror builds and local index sync require a local GBrain host engine; if the thin client refuses with `requires_local_engine`, hand the printed host command to the host admin instead of reading `~/.gbrain`.
+- **Write discipline:** Keep local PDF and workspace artifacts under the chosen `--work-dir` and reconcile any pending remote write receipt before reporting completion.

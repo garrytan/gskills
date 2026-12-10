@@ -4,11 +4,17 @@
 // dismissed message is not raised again. Reads the Slack pages GBrain's slack
 // source writes; it never talks to Slack.
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  classifyRunResult,
+  cursorKeyForConnection,
+  formatUnavailableStderr,
+  makeScriptRunner,
+  SKILL_EXIT_UNAVAILABLE,
+} from "../../../lib/gbrain-bin.mjs";
 
 const DAY = 86_400_000;
 const CLOCK_SKEW_MS = 60_000;
@@ -17,22 +23,18 @@ const KEEP_DISMISSED_DAYS = 60;
 const KEEP_SHOWN_DAYS = 14;
 const HEX16 = /^[a-f0-9]{16}$/;
 
-function defaultRun(cmd, args) {
-  try { return { code: 0, out: execFileSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 32 * 1024 * 1024 }) }; }
-  catch (e) { return { code: e.code === "ENOENT" ? 127 : typeof e.status === "number" ? e.status : 1, out: String(e.stdout || "") }; }
-}
-
 export const statePath = (env = process.env, scope = null) => {
   const home = (env === process.env ? process.env.GSKILLS_HOME : env?.GSKILLS_HOME)?.trim() || join(homedir(), ".gskills");
+  let baseName = "slack-scan.json";
   if (scope != null) {
     const raw = String(scope).trim();
     if (!raw) throw new Error("--scope cannot be empty");
     const slug = raw.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 32);
     const hash = createHash("sha256").update(raw).digest("hex").slice(0, 12);
     const suffix = slug ? slug + "-" + hash : hash;
-    return join(home, "skill-state", "slack-scan-" + suffix + ".json");
+    baseName = "slack-scan-" + suffix + ".json";
   }
-  return join(home, "skill-state", "slack-scan.json");
+  return join(home, "skill-state", cursorKeyForConnection(baseName, null, env));
 };
 
 export function itemKey(channel, text, { id = null, anchor = null } = {}) {
@@ -161,7 +163,8 @@ function locked(path, write, fn) {
 
 const USAGE = "usage: scan-state.mjs [--scope <id>] pages [--pages-file <json>] | key <channel-id> [--id <native-id> | --id <slot> --file <file> | --file <file>] [--anchor <anchor>] [--with-legacy] | check <key[,legacy]>... | shown <key>... | dismiss <key>... [--why <reason>] | done --until <time> [--after-slug <slug>]";
 
-export function main(argv = process.argv.slice(2), { run = defaultRun, env = process.env, nowMs = Date.now(), write = (s) => process.stdout.write(s + "\n"), readStdin = () => readFileSync(0, "utf8") } = {}) {
+export function main(argv = process.argv.slice(2), { run, env = process.env, nowMs = Date.now(), write = (s) => process.stdout.write(s + "\n"), writeErr = (s) => process.stderr.write(s + "\n"), readStdin = () => readFileSync(0, "utf8") } = {}) {
+  const exec = run ?? makeScriptRunner({ env });
   if (argv.includes("-h") || argv.includes("--help")) {
     write(USAGE);
     return 0;
@@ -216,11 +219,11 @@ export function main(argv = process.argv.slice(2), { run = defaultRun, env = pro
   }
   let path;
   try { path = statePath(env, scope); } catch (e) { write(e.message); return 2; }
-  const step = () => withState(cmd, rest, path, { run, nowMs, write, scope });
+  const step = () => withState(cmd, rest, path, { exec, nowMs, write, writeErr, scope });
   return ["dismiss", "shown", "done"].includes(cmd) ? locked(path, write, step) : step();
 }
 
-function withState(cmd, rest, path, { run, nowMs, write, scope }) {
+function withState(cmd, rest, path, { exec, nowMs, write, writeErr, scope }) {
   let state;
   try { state = load(path); } catch { write(JSON.stringify({ ok: false, problem: "the state file exists but can't be read or has an invalid schema; fix or move it, nothing was changed", path })); return 1; }
   const live = state.dismissed.filter((d) => nowMs - Date.parse(d.at) < KEEP_DISMISSED_DAYS * DAY);
@@ -280,9 +283,21 @@ function withState(cmd, rest, path, { run, nowMs, write, scope }) {
           .slice(0, 100);
       }
     } else {
-      const r = run("gbrain", ["list", "--type", "slack", "--updated-after", since, ...(state.last_slug ? ["--updated-after-slug", state.last_slug] : []), "--sort", "updated_asc", "--limit", "100", "--json"]);
+      const r = exec("gbrain", ["list", "--type", "slack", "--updated-after", since, ...(state.last_slug ? ["--updated-after-slug", state.last_slug] : []), "--sort", "updated_asc", "--limit", "100", "--json"]);
       try { rows = r.code === 0 ? JSON.parse(r.out) : null; } catch {}
-      if (!Array.isArray(rows)) { write(JSON.stringify({ ok: false, problem: r.code === 127 ? "GBrain is not installed" : "GBrain could not list Slack pages" })); return 1; }
+      if (!Array.isArray(rows)) {
+        const refusal = classifyRunResult(r);
+        if (refusal.unavailable) {
+          const problem = r.code === 127 && (refusal.code === "launcher_missing" || refusal.code === "GSKILLS_GBRAIN_MISSING")
+            ? "GBrain is not installed"
+            : refusal.message;
+          write(JSON.stringify({ ok: false, problem, code: refusal.code, kind: refusal.kind, ...(refusal.fixLine ? { fix: refusal.fixLine } : {}) }));
+          writeErr(formatUnavailableStderr(refusal));
+          return SKILL_EXIT_UNAVAILABLE;
+        }
+        write(JSON.stringify({ ok: false, problem: "GBrain could not list Slack pages" }));
+        return 1;
+      }
     }
     if (!Array.isArray(rows)) { write(JSON.stringify({ ok: false, problem: "pages list must be a JSON array" })); return 1; }
     const last = rows[rows.length - 1];

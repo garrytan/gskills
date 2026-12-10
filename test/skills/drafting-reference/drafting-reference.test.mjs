@@ -667,4 +667,37 @@ describe('skills/spec-sheet-pdf-generator/scripts/spec-sheet.mjs — offline lin
     expect(lockedBuild.error).toMatch(/lock/i);
     fs.unlinkSync(lockFile);
   });
+  test('renderPdf draws stacked dimension callout lines and labels directly on Page 1 schematic for both ANSI and ISO projections', () => {
+    const spec = sampleSpec();
+    spec.envelope = { width: 140, height: 80, depth: 50 };
+    spec.dimensions = [
+      { id: 'D1', axis: 'x', view: 'front', nominal: 140, tol_plus: 0.2, tol_minus: 0.2, span: 'overall', reference: false, label_offset_mm: 12 },
+      { id: 'D2', axis: 'x', view: 'front', nominal: 42, tol_plus: 0.1, tol_minus: 0.1, span: 'segment', reference: false, label_offset_mm: 20 },
+      { id: 'D3', axis: 'x', view: 'front', nominal: 98, span: 'segment', reference: true, label_offset_mm: 28 },
+      { id: 'D4', axis: 'y', view: 'front', nominal: 80, tol_plus: 0.15, tol_minus: 0.15, span: 'overall', reference: false, label_offset_mm: 12 },
+    ];
+    for (const projection of ['THIRD-ANGLE-ANSI', 'FIRST-ANGLE-ISO']) {
+      const s = structuredClone(spec);
+      s.sheet.projection = projection;
+      const lint = lintSpec(s);
+      expect(lint.ok, projection + ' ' + JSON.stringify(lint.errors)).toBe(true);
+      const pdfText = renderPdf(s, lint.layout, lint).toString('utf8');
+      // Dimension callout block sets lighter stroke gray (0.25 G 0.15 g) and draws labels inside left-side schematic box (x < 434)
+      expect(pdfText).toContain('0.25 G 0.15 g');
+      const dimMatches = [...pdfText.matchAll(/BT \/F1 [0-9.]+ Tf ([0-9.]+) ([0-9.]+) Td \(((?:\\.|[^)\\])+)\) Tj ET/g)]
+        .map((m) => ({ x: Number(m[1]), y: Number(m[2]), text: m[3].replace(/\\([()\\])/g, '$1') }))
+        .filter((t) => t.x < 434 && t.y >= 170 && t.y <= 500);
+      const d1 = dimMatches.find((t) => t.text.includes('140 +0.2/-0.2'));
+      const d2 = dimMatches.find((t) => t.text.includes('42 +0.1/-0.1'));
+      const d3 = dimMatches.find((t) => t.text.includes('(98 mm)'));
+      expect(d1, projection + ' D1 schematic label').toBeDefined();
+      expect(d2, projection + ' D2 schematic label').toBeDefined();
+      expect(d3, projection + ' D3 schematic label').toBeDefined();
+      // Stacked X offsets (12, 20, 28 mm) must render at strictly descending PDF Y coordinates with >= 6 pt separation
+      expect(d1.y - d2.y).toBeGreaterThanOrEqual(6);
+      expect(d2.y - d3.y).toBeGreaterThanOrEqual(6);
+      // Vertical Y dimension is drawn rotated 90 degrees inside the schematic box
+      expect(pdfText).toMatch(/0 1 -1 0 [0-9.]+ [0-9.]+ Tm \(80 \+0\.15\/-0\.15 mm\) Tj ET/);
+    }
+  });
 });

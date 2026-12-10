@@ -62,8 +62,10 @@ describe("task-hygiene audit", () => {
 
   test("a missing page or GBrain is a clear problem, and bad dates are refused", () => {
     const out = [];
-    expect(main(["--today", "2026-03-10"], { run: () => ({ code: 127, out: "" }), write: (s) => out.push(s) })).toBe(1);
+    const err = [];
+    expect(main(["--today", "2026-03-10"], { run: () => ({ code: 127, out: "" }), write: (s) => out.push(s), writeErr: (s) => err.push(s) })).toBe(4);
     expect(JSON.parse(out[0]).problem).toBe("GBrain is not installed");
+    expect(err[0]).toContain("gbrain connect");
     expect(main(["--today", "March 10"], { run: () => ({ code: 0, out: PAGE }), write: (s) => out.push(s) })).toBe(2);
   });
 });
@@ -157,9 +159,11 @@ describe("task-hygiene Loop 3 regression guards", () => {
     expect(parsed.source_locator).toBe("stdin");
     expect(parsed.source).toBe("ops/tasks");
 
-    // Auth/network error stderr on gbrain get is distinguished from "not found"
+    // Auth/network error stderr on gbrain get is distinguished from "not found" and normalized to exit 4
     const errOut = [];
-    expect(main(["--today", "2026-03-10"], { run: () => ({ code: 1, out: "", err: "Error: 401 unauthorized token" }), write: (s) => errOut.push(s) })).toBe(1);
+    const errStderr = [];
+    expect(main(["--today", "2026-03-10"], { run: () => ({ code: 1, out: "", err: "Error: 401 unauthorized token" }), write: (s) => errOut.push(s), writeErr: (s) => errStderr.push(s) })).toBe(4);
     expect(JSON.parse(errOut[0]).problem).toContain("401 unauthorized");
+    expect(errStderr[0]).toContain("authentication failed");
   });
 });

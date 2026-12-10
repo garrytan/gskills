@@ -124,5 +124,11 @@
     "file": "SKILL.md",
     "text": "Safety and bounds: Rejects symlink escapes outside the source archive root, skips binary or oversized files beyond configured caps with explicit manifest entries, writes manifest checkpoints atomically, and pauses for user consent before sending archive text to any hosted model.",
     "text_sha256": "8f53f76c47b94f02d50b300144f98a280811b5c24617d57f91623422baf89fe7"
+  },
+  {
+    "id": "B:SKILL:0180",
+    "file": "SKILL.md",
+    "text": "Write discipline: Keep crawl manifests in the local workspace, avoid touching ~/.gbrain, and reconcile any pending remote write receipt before advancing the manifest.",
+    "text_sha256": "e376ea95001de4b1dc0412c84b4ac68f5ed2a39df9ef1126dbfba9b2ba77d90e"
   }
 ]

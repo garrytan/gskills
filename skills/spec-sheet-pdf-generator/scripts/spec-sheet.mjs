@@ -1133,6 +1133,58 @@ function renderDatumSymbolSvg(p) {
   return out;
 }
 
+export function collectDimensionGeometry(spec, layout, { draftWatermark = false } = {}) {
+  const s = spec?.sheet ?? {};
+  const units = s.units || 'mm';
+  const views = layout?.views ?? {};
+  const unitFactor = layout?.unitFactor ?? (units === 'in' ? 25.4 : 1);
+  const scaleRatio = layout?.scaleRatio || parseScaleRatio(s.scale) || 1;
+  const dims = Array.isArray(spec?.dimensions) ? spec.dimensions : [];
+  let maxFrontBottomOffset = 12;
+  let maxSideBottomOffset = 12;
+  let maxTopBottomOffset = 12;
+  const items = [];
+  const segCursors = new Map();
+
+  for (let i = 0; i < dims.length; i++) {
+    const d = dims[i];
+    if (!d || typeof d.nominal !== 'number' || !Number.isFinite(d.nominal) || d.nominal <= 0) continue;
+    const vn = normalizeViewName(d.view);
+    const v = views[vn];
+    if (!v) continue;
+    const ax = String(d.axis || 'x').trim().toLowerCase();
+    const offset = Number(d.label_offset_mm) > 0 ? Number(d.label_offset_mm) : 12;
+    const lenMm = d.nominal * unitFactor * scaleRatio;
+    const label = formatDimensionLabel(d, units);
+    const dimId = String(d.id || ('D' + (i + 1)));
+    const cursorKey = vn + ':' + ax;
+    const isHorizontal = (ax === 'x') || (vn === 'side' && ax === 'z');
+    const maxSpan = isHorizontal ? v.w : v.h;
+    const startOff = d.span === 'overall' ? 0 : (segCursors.get(cursorKey) ?? 0);
+    const drawLen = draftWatermark
+      ? Math.min(lenMm, Math.max(0, maxSpan - startOff))
+      : lenMm;
+    if (d.span !== 'overall') segCursors.set(cursorKey, startOff + drawLen);
+
+    if (isHorizontal) {
+      if (vn === 'front') maxFrontBottomOffset = Math.max(maxFrontBottomOffset, offset);
+      else if (vn === 'side') maxSideBottomOffset = Math.max(maxSideBottomOffset, offset);
+      else if (vn === 'top') maxTopBottomOffset = Math.max(maxTopBottomOffset, offset);
+      const x1 = v.x + startOff;
+      const x2 = x1 + drawLen;
+      const dimY = v.y + v.h + offset;
+      items.push({ id: dimId, view: vn, axis: ax, offset, reference: Boolean(d.reference), label, isHorizontal: true, v, x1, x2, dimY });
+    } else {
+      const y1 = v.y + startOff;
+      const y2 = y1 + drawLen;
+      const dimX = v.x + v.w + offset;
+      const midY = (y1 + y2) / 2;
+      items.push({ id: dimId, view: vn, axis: ax, offset, reference: Boolean(d.reference), label, isHorizontal: false, v, y1, y2, dimX, midY });
+    }
+  }
+  return { items, maxFrontBottomOffset, maxSideBottomOffset, maxTopBottomOffset };
+}
+
 export function renderSvg(spec, layout, { draftWatermark = false } = {}) {
   const { format: fmt, drawable, titleBlock, views, scaleRatio, unitFactor, projection } = layout;
   const p = spec.part ?? {};
@@ -1178,18 +1230,9 @@ export function renderSvg(spec, layout, { draftWatermark = false } = {}) {
   }
 
   const datumPlacements = resolveDatumPlacements(spec, layout);
-
-  // Track max horizontal dimension offset below front/side for view titles
-  const dims = Array.isArray(spec.dimensions) ? spec.dimensions : [];
-  let maxFrontBottomOffset = 12;
-  let maxSideBottomOffset = 12;
-  for (const d of dims) {
-    const vn = normalizeViewName(d?.view);
-    const ax = String(d?.axis || 'x').trim().toLowerCase();
-    const off = Number(d?.label_offset_mm) > 0 ? Number(d.label_offset_mm) : 12;
-    if (vn === 'front' && ax === 'x') maxFrontBottomOffset = Math.max(maxFrontBottomOffset, off);
-    if (vn === 'side' && ax === 'z') maxSideBottomOffset = Math.max(maxSideBottomOffset, off);
-  }
+  const dimGeom = collectDimensionGeometry(spec, layout, { draftWatermark });
+  const maxFrontBottomOffset = dimGeom.maxFrontBottomOffset;
+  const maxSideBottomOffset = dimGeom.maxSideBottomOffset;
 
   // Front view
   const f = views.front;
@@ -1261,47 +1304,20 @@ export function renderSvg(spec, layout, { draftWatermark = false } = {}) {
   out.push('  </g>');
 
   // Render every supplied dimension record from spec.dimensions[] respecting view, axis, tolerance, reference flag, and label_offset_mm (§5, §6)
-  if (dims.length > 0) {
+  if (dimGeom.items.length > 0) {
     out.push('  <g id="dimensions">');
-    const segCursors = new Map();
-    for (let i = 0; i < dims.length; i++) {
-      const d = dims[i];
-      if (!d || typeof d.nominal !== 'number' || !Number.isFinite(d.nominal) || d.nominal <= 0) continue;
-      const vn = normalizeViewName(d.view);
-      const v = views[vn];
-      if (!v) continue;
-      const ax = String(d.axis || 'x').trim().toLowerCase();
-      const offset = Number(d.label_offset_mm) > 0 ? Number(d.label_offset_mm) : 12;
-      const lenMm = d.nominal * unitFactor * scaleRatio;
-      const label = formatDimensionLabel(d, units);
-      const dimId = String(d.id || ('D' + (i + 1)));
-      const cursorKey = vn + ':' + ax;
-      const isHorizontal = (ax === 'x') || (vn === 'side' && ax === 'z');
-      const maxSpan = isHorizontal ? v.w : v.h;
-      const startOff = d.span === 'overall' ? 0 : (segCursors.get(cursorKey) ?? 0);
-      const drawLen = draftWatermark
-        ? Math.min(lenMm, Math.max(0, maxSpan - startOff))
-        : lenMm;
-      if (d.span !== 'overall') segCursors.set(cursorKey, startOff + drawLen);
-
-      out.push('    <g class="dimension" data-dim-id="' + escapeXml(dimId) + '" data-view="' + escapeXml(vn) + '" data-axis="' + escapeXml(ax) + '" data-label-offset-mm="' + offset.toFixed(2) + '" data-reference="' + (d.reference ? 'true' : 'false') + '">');
-      if (isHorizontal) {
-        const x1 = v.x + startOff;
-        const x2 = x1 + drawLen;
-        const dimY = v.y + v.h + offset;
-        out.push('      <line class="dim" x1="' + x1.toFixed(2) + '" y1="' + (v.y + v.h + 1.5).toFixed(2) + '" x2="' + x1.toFixed(2) + '" y2="' + (dimY + 2).toFixed(2) + '" />');
-        out.push('      <line class="dim" x1="' + x2.toFixed(2) + '" y1="' + (v.y + v.h + 1.5).toFixed(2) + '" x2="' + x2.toFixed(2) + '" y2="' + (dimY + 2).toFixed(2) + '" />');
-        out.push('      <line class="dim" x1="' + x1.toFixed(2) + '" y1="' + dimY.toFixed(2) + '" x2="' + x2.toFixed(2) + '" y2="' + dimY.toFixed(2) + '" />');
-        out.push('      <text x="' + ((x1 + x2) / 2).toFixed(2) + '" y="' + (dimY - 1.2).toFixed(2) + '" font-size="' + fontH.toFixed(1) + '" text-anchor="middle">' + escapeXml(label) + '</text>');
+    for (const item of dimGeom.items) {
+      out.push('    <g class="dimension" data-dim-id="' + escapeXml(item.id) + '" data-view="' + escapeXml(item.view) + '" data-axis="' + escapeXml(item.axis) + '" data-label-offset-mm="' + item.offset.toFixed(2) + '" data-reference="' + (item.reference ? 'true' : 'false') + '">');
+      if (item.isHorizontal) {
+        out.push('      <line class="dim" x1="' + item.x1.toFixed(2) + '" y1="' + (item.v.y + item.v.h + 1.5).toFixed(2) + '" x2="' + item.x1.toFixed(2) + '" y2="' + (item.dimY + 2).toFixed(2) + '" />');
+        out.push('      <line class="dim" x1="' + item.x2.toFixed(2) + '" y1="' + (item.v.y + item.v.h + 1.5).toFixed(2) + '" x2="' + item.x2.toFixed(2) + '" y2="' + (item.dimY + 2).toFixed(2) + '" />');
+        out.push('      <line class="dim" x1="' + item.x1.toFixed(2) + '" y1="' + item.dimY.toFixed(2) + '" x2="' + item.x2.toFixed(2) + '" y2="' + item.dimY.toFixed(2) + '" />');
+        out.push('      <text x="' + ((item.x1 + item.x2) / 2).toFixed(2) + '" y="' + (item.dimY - 1.2).toFixed(2) + '" font-size="' + fontH.toFixed(1) + '" text-anchor="middle">' + escapeXml(item.label) + '</text>');
       } else {
-        const y1 = v.y + startOff;
-        const y2 = y1 + drawLen;
-        const dimX = v.x + v.w + offset;
-        const midY = (y1 + y2) / 2;
-        out.push('      <line class="dim" x1="' + (v.x + v.w + 1.5).toFixed(2) + '" y1="' + y1.toFixed(2) + '" x2="' + (dimX + 2).toFixed(2) + '" y2="' + y1.toFixed(2) + '" />');
-        out.push('      <line class="dim" x1="' + (v.x + v.w + 1.5).toFixed(2) + '" y1="' + y2.toFixed(2) + '" x2="' + (dimX + 2).toFixed(2) + '" y2="' + y2.toFixed(2) + '" />');
-        out.push('      <line class="dim" x1="' + dimX.toFixed(2) + '" y1="' + y1.toFixed(2) + '" x2="' + dimX.toFixed(2) + '" y2="' + y2.toFixed(2) + '" />');
-        out.push('      <text x="' + (dimX - 1.2).toFixed(2) + '" y="' + midY.toFixed(2) + '" font-size="' + fontH.toFixed(1) + '" text-anchor="middle" transform="rotate(-90 ' + (dimX - 1.2).toFixed(2) + ' ' + midY.toFixed(2) + ')">' + escapeXml(label) + '</text>');
+        out.push('      <line class="dim" x1="' + (item.v.x + item.v.w + 1.5).toFixed(2) + '" y1="' + item.y1.toFixed(2) + '" x2="' + (item.dimX + 2).toFixed(2) + '" y2="' + item.y1.toFixed(2) + '" />');
+        out.push('      <line class="dim" x1="' + (item.v.x + item.v.w + 1.5).toFixed(2) + '" y1="' + item.y2.toFixed(2) + '" x2="' + (item.dimX + 2).toFixed(2) + '" y2="' + item.y2.toFixed(2) + '" />');
+        out.push('      <line class="dim" x1="' + item.dimX.toFixed(2) + '" y1="' + item.y1.toFixed(2) + '" x2="' + item.dimX.toFixed(2) + '" y2="' + item.y2.toFixed(2) + '" />');
+        out.push('      <text x="' + (item.dimX - 1.2).toFixed(2) + '" y="' + item.midY.toFixed(2) + '" font-size="' + fontH.toFixed(1) + '" text-anchor="middle" transform="rotate(-90 ' + (item.dimX - 1.2).toFixed(2) + ' ' + item.midY.toFixed(2) + ')">' + escapeXml(item.label) + '</text>');
       }
       out.push('    </g>');
     }
@@ -1524,11 +1540,60 @@ export function renderPdf(spec, layout, lintResult, { draftWatermark = false } =
   rectOn(0, boxX, boxY, boxW, boxH, 0.6);
   txtOn(0, boxX + 8, boxY + boxH - 16, 8, 'F2', 'ORTHOGRAPHIC SCHEMATIC PREVIEW - FITTED (NOT TO SCALE; SVG SCALE ' + s.scale + ', ' + s.units + ')');
 
-  const fmt = layout.format;
-  const fitScale = Math.min((boxW - 24) / fmt.width, (boxH - 36) / fmt.height);
-  const toPdfX = (mmX) => boxX + 12 + mmX * fitScale;
-  const toPdfY = (mmY, mmH = 0) => boxY + 12 + (fmt.height - mmY - mmH) * fitScale;
+  const dimGeom = collectDimensionGeometry(spec, layout, { draftWatermark });
+  const fv = layout.views.front;
+  const tv = layout.views.top;
+  const sv = layout.views.side;
+  const isFirstAngle = layout.projection === 'FIRST-ANGLE-ISO';
 
+  // Compute tight orthographic + dimension callout bounding box so views and stacked callouts center cleanly with balanced whitespace on all sheet sizes
+  let minX = Math.min(fv.x, tv.x, sv.x);
+  let maxX = Math.max(fv.x + fv.w, tv.x + tv.w, sv.x + sv.w);
+  let minY = Math.min(fv.y, tv.y, sv.y) - 9;
+  let maxY = Math.max(
+    fv.y + fv.h + (isFirstAngle ? 4 : dimGeom.maxFrontBottomOffset + 12),
+    sv.y + sv.h + (isFirstAngle ? 4 : dimGeom.maxSideBottomOffset + 12),
+    tv.y + tv.h + (isFirstAngle ? dimGeom.maxTopBottomOffset + 12 : 4),
+  );
+  for (const item of dimGeom.items) {
+    if (item.isHorizontal) {
+      minX = Math.min(minX, item.x1, item.x2);
+      maxX = Math.max(maxX, item.x1, item.x2);
+      maxY = Math.max(maxY, item.dimY + 10);
+    } else {
+      minY = Math.min(minY, item.y1, item.y2);
+      maxY = Math.max(maxY, item.y1, item.y2);
+      maxX = Math.max(maxX, item.dimX + 8);
+    }
+  }
+  minX -= 4;
+  maxX += 4;
+  const innerX = boxX + 14;
+  const innerW = boxW - 28;
+  const innerY = boxY + 12;
+  const innerH = boxH - 36;
+  const contentW = Math.max(1, maxX - minX);
+  const contentH = Math.max(1, maxY - minY);
+  const fitScale = Math.min(2.2, innerW / contentW, innerH / contentH);
+  const padX = (innerW - contentW * fitScale) / 2;
+  const padY = (innerH - contentH * fitScale) / 2;
+  const toPdfX = (mmX) => innerX + padX + (mmX - minX) * fitScale;
+  const toPdfY = (mmY, mmH = 0) => innerY + padY + (maxY - mmY - mmH) * fitScale;
+
+  const centeredTxtOn = (pageIdx, cx, y, size, font, str) => {
+    const escaped = escapePdfString(str);
+    const approxW = escaped.length * size * 0.50;
+    const minLeft = boxX + 6;
+    const maxLeft = Math.max(minLeft, boxX + boxW - 6 - approxW);
+    const x = Math.min(maxLeft, Math.max(minLeft, cx - approxW / 2));
+    pages[pageIdx].push('BT /' + font + ' ' + size.toFixed(1) + ' Tf ' + x.toFixed(1) + ' ' + y.toFixed(1) + ' Td (' + escaped + ') Tj ET');
+  };
+  const rotatedTxtOn = (pageIdx, x, cy, size, font, str) => {
+    const escaped = escapePdfString(str);
+    const approxW = escaped.length * size * 0.50;
+    const startY = Math.max(boxY + 6, Math.min(boxY + boxH - 22 - approxW, cy - approxW / 2));
+    pages[pageIdx].push('BT /' + font + ' ' + size.toFixed(1) + ' Tf 0 1 -1 0 ' + x.toFixed(1) + ' ' + startY.toFixed(1) + ' Tm (' + escaped + ') Tj ET');
+  };
   const circleOn = (pageIdx, cx, cy, r, lw = 0.7) => {
     const k = r * 0.5522847498;
     pages[pageIdx].push(
@@ -1547,23 +1612,27 @@ export function renderPdf(spec, layout, lintResult, { draftWatermark = false } =
       (dashed ? ' [] 0 d' : ''),
     );
   };
+  const dimTickOn = (pageIdx, x, y) => {
+    lineOn(pageIdx, x - 2.0, y - 2.0, x + 2.0, y + 2.0, 0.65, false);
+  };
 
-  for (const [label, v] of [['FRONT', layout.views.front], ['TOP', layout.views.top], ['SIDE', layout.views.side]]) {
-    const vx = toPdfX(v.x);
-    const vy = toPdfY(v.y, v.h);
-    const vw = v.w * fitScale;
-    const vh = v.h * fitScale;
-    rectOn(0, vx, vy, vw, vh, 1.0);
-    txtOn(0, vx + 2, vy - 9, 7, 'F2', label);
+  for (const v of [fv, tv, sv]) {
+    rectOn(0, toPdfX(v.x), toPdfY(v.y, v.h), v.w * fitScale, v.h * fitScale, 1.0);
+  }
+  if (!isFirstAngle) {
+    centeredTxtOn(0, toPdfX(tv.x + tv.w / 2), toPdfY(tv.y) + 4, 7, 'F2', 'TOP VIEW');
+    centeredTxtOn(0, toPdfX(fv.x + fv.w / 2), toPdfY(fv.y + fv.h + dimGeom.maxFrontBottomOffset) - 10, 7, 'F2', 'FRONT VIEW');
+    centeredTxtOn(0, toPdfX(sv.x + sv.w / 2), toPdfY(sv.y + sv.h + dimGeom.maxSideBottomOffset) - 10, 7, 'F2', 'RIGHT VIEW');
+  } else {
+    centeredTxtOn(0, toPdfX(sv.x + sv.w / 2), toPdfY(sv.y) + 4, 7, 'F2', 'RIGHT VIEW');
+    centeredTxtOn(0, toPdfX(fv.x + fv.w / 2), toPdfY(fv.y) + 4, 7, 'F2', 'FRONT VIEW');
+    centeredTxtOn(0, toPdfX(tv.x + tv.w / 2), toPdfY(tv.y + tv.h + dimGeom.maxTopBottomOffset) - 10, 7, 'F2', 'TOP VIEW');
   }
 
   // Draw features onto PDF orthographic schematic (front view geometry + top/side hidden projections)
   const pdfUnitFactor = s.units === 'in' ? 25.4 : 1;
   const pdfScaleRatio = layout.scaleRatio || parseScaleRatio(s.scale) || 1;
   const pdfFeatures = (Array.isArray(spec.features) ? spec.features : []).filter((ft) => ft && typeof ft === 'object');
-  const fv = layout.views.front;
-  const tv = layout.views.top;
-  const sv = layout.views.side;
   for (const feat of pdfFeatures) {
     const fxMm = fv.x + (Number(feat.x) || 0) * pdfUnitFactor * pdfScaleRatio;
     const fyMm = fv.y + fv.h - (Number(feat.y) || 0) * pdfUnitFactor * pdfScaleRatio;
@@ -1586,6 +1655,40 @@ export function renderPdf(spec, layout, lintResult, { draftWatermark = false } =
       const shMm = feat.height * pdfUnitFactor * pdfScaleRatio;
       rectOn(0, toPdfX(fxMm - swMm / 2), toPdfY(fyMm - shMm / 2, shMm), swMm * fitScale, shMm * fitScale, 0.7);
     }
+  }
+
+  // Draw stacked dimension callout lines (extension lines, dimension lines, end ticks, and labels) on Page 1 schematic
+  if (dimGeom.items.length > 0) {
+    const dimFontSize = Math.max(5.5, Math.min(6.8, 4.8 * fitScale));
+    pages[0].push('0.25 G 0.15 g');
+    for (const item of dimGeom.items) {
+      if (item.isHorizontal) {
+        const px1 = toPdfX(item.x1);
+        const px2 = toPdfX(item.x2);
+        const extStartY = toPdfY(item.v.y + item.v.h + 1.5);
+        const extEndY = toPdfY(item.dimY + 2.0);
+        const dimY = toPdfY(item.dimY);
+        lineOn(0, px1, extStartY, px1, extEndY, 0.4, false);
+        lineOn(0, px2, extStartY, px2, extEndY, 0.4, false);
+        lineOn(0, px1, dimY, px2, dimY, 0.5, false);
+        dimTickOn(0, px1, dimY);
+        dimTickOn(0, px2, dimY);
+        centeredTxtOn(0, (px1 + px2) / 2, dimY + 2.2, dimFontSize, 'F1', item.label);
+      } else {
+        const py1 = toPdfY(item.y1);
+        const py2 = toPdfY(item.y2);
+        const extStartX = toPdfX(item.v.x + item.v.w + 1.5);
+        const extEndX = toPdfX(item.dimX + 2.0);
+        const dimX = toPdfX(item.dimX);
+        lineOn(0, extStartX, py1, extEndX, py1, 0.4, false);
+        lineOn(0, extStartX, py2, extEndX, py2, 0.4, false);
+        lineOn(0, dimX, py1, dimX, py2, 0.5, false);
+        dimTickOn(0, dimX, py1);
+        dimTickOn(0, dimX, py2);
+        rotatedTxtOn(0, dimX - 2.2, (py1 + py2) / 2, dimFontSize, 'F1', item.label);
+      }
+    }
+    pages[0].push('0 G 0 g');
   }
 
   // Lower-right Title Block + Lint Status on Page 1

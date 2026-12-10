@@ -150,3 +150,9 @@ brain; do not quote it anywhere else.
 - **Added flags:** `scripts/check.mjs` supports `--require-footers` (enforces every pattern section ends with its grounded receipt footer) and `--overwrite` (refuses to clobber an existing synthesis output without explicit consent).
 - **Deterministic checks:** Keep all ten required sections in order, verify every cited book and pattern against the input mirror files before saving, and stage writes via a temp file in the destination folder before atomic rename.
 - **Recovery:** If `scripts/check.mjs` exits non-zero, fix every reported missing section or ungrounded citation before re-running; do not bypass the checker.
+
+## Remote GBrain (`connect` mode)
+
+- **Remote-ready steps:** Reading existing book mirror pages and saving the finished synthesis work over remote MCP (`search`, `get_page`, `put_page`, `edit_page`); keep local PDF generation and `scripts/check.mjs` validation in the local workspace.
+- **Host-only boundary:** Rebuilding underlying book mirrors via `gbrain book-mirror` requires a local GBrain host engine; if refused with `requires_local_engine`, report the host-admin command cleanly instead of touching `~/.gbrain`.
+- **Write discipline:** Prefer revision-aware `edit_page` when updating an existing synthesis page and pass absolute paths to any CLI `--file` arguments.

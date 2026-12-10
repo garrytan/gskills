@@ -90,3 +90,9 @@ When asked, at the end of a working session, or two or three times a day as a GB
 - **Added flags:** `scripts/backlog.mjs` supports `--passive`, `--ref <id>`, `--query <text>`, and `--skip-reason <text>` with bounded atomic lockfile handling so concurrent capture and enrichment runs never corrupt the backlog JSONL.
 - **Failure and lock recovery:** Malformed JSONL lines are quarantined and reported rather than silently dropped; stale lockfiles are detected and reported cleanly with recovery instructions instead of blindly overwritten.
 - **Verification:** Confirm every enriched page links back to its captured source before marking the backlog item done, and keep Phase 1 capture non-blocking.
+
+## Remote GBrain (`connect` mode)
+
+- **Remote-ready steps:** Interactive enrichment reads and page updates work over remote MCP (`search`, `get_page`, `edit_page`, `put_page`, `add_link`) alongside local `scripts/backlog.mjs` queue tracking.
+- **Host-only boundary:** Batch host-side `gbrain extract`, `gbrain embed`, and `gbrain sync` jobs require a local GBrain host engine; when refused with `requires_local_engine`, hand the printed command to the host admin.
+- **Write discipline:** Read each target page before updating, use revision-aware `edit_page` with absolute file paths when invoking the thin client, and never inspect `~/.gbrain` directly.

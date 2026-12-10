@@ -172,3 +172,9 @@ End each session with: files crawled, by tier; files written; pages created and 
 
 - **Added flags:** `scripts/crawl.mjs` supports `--exclude <glob>`, `--manifest <path>`, `--tier <name>`, `--limit <n>`, and `--status` for resumable, bounded crawling.
 - **Safety and bounds:** Rejects symlink escapes outside the source archive root, skips binary or oversized files beyond configured caps with explicit manifest entries, writes manifest checkpoints atomically, and pauses for user consent before sending archive text to any hosted model.
+
+## Remote GBrain (`connect` mode)
+
+- **Remote-ready steps:** Local archive crawling (`scripts/crawl.mjs`) and page filing work over remote MCP (`search`, `get_page`, `put_page`, `append_page`, `add_link`) with absolute file paths for any CLI uploads.
+- **Host-only boundary:** Bulk host-side `gbrain import`, `gbrain embed`, and `gbrain sync` require a local GBrain host engine; when the thin client returns `requires_local_engine`, hand the host command to the host admin.
+- **Write discipline:** Keep crawl manifests in the local workspace, avoid touching `~/.gbrain`, and reconcile any pending remote write receipt before advancing the manifest.

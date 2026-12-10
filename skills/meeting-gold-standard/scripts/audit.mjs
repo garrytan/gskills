@@ -3,14 +3,14 @@
 // links to the people who were there, decisions and action items with owners,
 // quotes that really appear in the transcript, and speakers who were really
 // in the meeting. Prints a score, what blocks, and where; changes nothing.
-import { execFileSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-
-function defaultRun(cmd, args) {
-  try { return { code: 0, out: execFileSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 32 * 1024 * 1024 }) }; }
-  catch (e) { return { code: e.code === "ENOENT" ? 127 : typeof e.status === "number" ? e.status : 1, out: String(e.stdout || "") }; }
-}
+import {
+  classifyRunResult,
+  formatUnavailableStderr,
+  makeScriptRunner,
+  SKILL_EXIT_UNAVAILABLE,
+} from "../../../lib/gbrain-bin.mjs";
 
 const squash = (s) => s.toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/[^a-z0-9']+/g, " ").trim();
 const clean = (s) => s.replace(/\*\*/g, "").replace(/:$/, "").trim();
@@ -378,7 +378,8 @@ export function audit(md, { transcriptText = null } = {}) {
   return { score: Math.min(100, score), passed: blocking.length === 0 && score >= 80, blocking, warnings, ...(unchecked.length ? { unchecked } : {}) };
 }
 
-export function main(argv = process.argv.slice(2), { run = defaultRun, write = (s) => process.stdout.write(s + "\n") } = {}) {
+export function main(argv = process.argv.slice(2), { run, env = process.env, write = (s) => process.stdout.write(s + "\n"), writeErr = (s) => process.stderr.write(s + "\n") } = {}) {
+  const exec = run ?? makeScriptRunner({ env });
   let file = null, slug = null, tfile = null;
   const takeVal = (flag, idx) => {
     const val = argv[idx];
@@ -395,7 +396,23 @@ export function main(argv = process.argv.slice(2), { run = defaultRun, write = (
   if (file && slug) { write("pass either a meeting slug or --file, not both"); return 2; }
   let md;
   if (file) { try { md = readFileSync(file, "utf8"); } catch { write(JSON.stringify({ ok: false, problem: "could not read the file" })); return 1; } }
-  else if (slug) { const r = run("gbrain", ["get", slug]); if (r.code !== 0) { write(JSON.stringify({ ok: false, problem: r.code === 127 ? "GBrain is not installed" : "that page could not be read" })); return 1; } md = r.out; }
+  else if (slug) {
+    const r = exec("gbrain", ["get", slug]);
+    if (r.code !== 0) {
+      const refusal = classifyRunResult(r);
+      if (refusal.unavailable) {
+        const problem = r.code === 127 && (refusal.code === "launcher_missing" || refusal.code === "GSKILLS_GBRAIN_MISSING")
+          ? "GBrain is not installed"
+          : refusal.message;
+        write(JSON.stringify({ ok: false, problem, code: refusal.code, kind: refusal.kind, ...(refusal.fixLine ? { fix: refusal.fixLine } : {}) }));
+        writeErr(formatUnavailableStderr(refusal));
+        return SKILL_EXIT_UNAVAILABLE;
+      }
+      write(JSON.stringify({ ok: false, problem: "that page could not be read" }));
+      return 1;
+    }
+    md = r.out;
+  }
   else { write("give a meeting page slug or --file"); return 2; }
   let transcriptText = null;
   if (tfile) { try { transcriptText = readFileSync(tfile, "utf8"); } catch { write(JSON.stringify({ ok: false, problem: "could not read the transcript file" })); return 1; } }
@@ -405,7 +422,21 @@ export function main(argv = process.argv.slice(2), { run = defaultRun, write = (
     const hasInlineTurns = Boolean(tSec && tSec.lines.some((l) => extractSpeakerFromLine(l.text) !== null));
     if (!hasInlineTurns) {
       const sidecar = SIDECAR.exec(md)?.[0];
-      if (sidecar) { const t = run("gbrain", ["get", sidecar]); if (t.code === 0) transcriptText = t.out.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, ""); }
+      if (sidecar) {
+        const t = exec("gbrain", ["get", sidecar]);
+        if (t.code === 0) transcriptText = t.out.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "");
+        else {
+          const sideRefusal = classifyRunResult(t);
+          if (sideRefusal.unavailable) {
+            const problem = t.code === 127 && (sideRefusal.code === "launcher_missing" || sideRefusal.code === "GSKILLS_GBRAIN_MISSING")
+              ? "GBrain is not installed"
+              : sideRefusal.message;
+            write(JSON.stringify({ ok: false, problem, code: sideRefusal.code, kind: sideRefusal.kind, ...(sideRefusal.fixLine ? { fix: sideRefusal.fixLine } : {}) }));
+            writeErr(formatUnavailableStderr(sideRefusal));
+            return SKILL_EXIT_UNAVAILABLE;
+          }
+        }
+      }
     }
   }
   const r = audit(md, { transcriptText });
