@@ -291,15 +291,81 @@ describe('T18: Native Gemini CLI (--resolver-only) installer', () => {
     expect(fs.existsSync(path.join(paths.gskills, 'skill-index', 'gemini-user', 'index.bin'))).toBe(true);
     expect(fs.existsSync(path.join(gbrainHome, '.gbrain', 'skill-index', 'gemini-user'))).toBe(false);
 
+    // Mixed-profile gskills skills index build --catalog gemini-user MUST succeed (doctor repair command)
+    const rebuild = gskills(['skills', 'index', 'build', '--catalog', 'gemini-user', '--json'], env);
+    expect(rebuild.status).toBe(0);
+    expect(JSON.parse(rebuild.stdout).fresh).toBe(true);
+
     // Direct inspectGeminiHealth reports healthy with hooks wired and include dir present
     const health = inspectGeminiHealth(paths, readJson(paths.state).harnesses.gemini);
     expect(health.wired).toBe(true);
     expect(health.hooks_disabled).toBe(false);
     expect(health.include_dir_present).toBe(true);
-    expect(health.hooks_disabled).toBe(false);
-    expect(health.include_dir_present).toBe(true);
     editGeminiHooks(paths.geminiSettings, { home: paths.gskills, app: paths.app, bun: process.execPath }, true);
     editGeminiIncludeDir(paths.geminiSettings, paths.skills, true);
     expect(inspectResolverOnlyHealth(paths, readJson(paths.state), env, []).gemini.status).toBe('mismatch');
+  });
+
+  test('explicit --gemini-home works, preserves recorded gemini_home across env-free re-runs, and coexists with Hermes fallback in config.json', () => {
+    const root = testDir('t18-gemini-flag-and-hermes-union');
+    const src = makeStandaloneSource(root, 'skills-v1');
+    const customGemHome = path.join(root, 'flag-gem-home');
+    fs.mkdirSync(path.join(customGemHome, '.gemini'), { recursive: true });
+    const bin = makeGeminiBin(root, '0.68.0');
+    const env = makeEnv(root, {
+      PATH: bin + ':' + path.dirname(process.execPath) + ':/usr/local/bin:/usr/bin:/bin',
+    });
+    const paths = gskillsPaths(env);
+
+    // Install using --gemini-home (NO GEMINI_CLI_HOME in env!)
+    const ins1 = install(src, ['--harness', 'gemini', '--gemini-home', customGemHome, '--standalone', '--yes', '--no-schedule'], env);
+    expect(ins1.status).toBe(0);
+    expect(fs.existsSync(path.join(customGemHome, '.gemini', 'settings.json'))).toBe(true);
+    expect(fs.existsSync(path.join(env.HOME, '.gemini', 'settings.json'))).toBe(false);
+    expect(readJson(paths.state).harnesses.gemini.gemini_home).toBe(customGemHome);
+
+    // Upgrade without --gemini-home and without GEMINI_CLI_HOME MUST keep targeting customGemHome
+    const ins2 = install(src, ['--harness', 'gemini', '--standalone', '--yes', '--no-schedule'], env);
+    expect(ins2.status).toBe(0);
+    expect(readJson(paths.state).harnesses.gemini.gemini_home).toBe(customGemHome);
+    expect(fs.existsSync(path.join(env.HOME, '.gemini', 'settings.json'))).toBe(false);
+
+    // Mixed-profile GBrain + Gemini + Hermes fallback preserves BOTH gemini and hermes in <GSKILLS_HOME>/config.json
+    const root2 = testDir('t18-gemini-hermes-union');
+    const src2 = makeStandaloneSource(root2, 'skills-v1');
+    const gem2 = path.join(root2, 'gem2');
+    const herm2 = path.join(root2, 'herm2');
+    const gb2 = path.join(root2, 'gb2');
+    fs.mkdirSync(path.join(gem2, '.gemini'), { recursive: true });
+    fs.mkdirSync(herm2, { recursive: true });
+    fs.mkdirSync(path.join(gb2, '.gbrain'), { recursive: true });
+    writeJson(path.join(gb2, '.gbrain', 'config.json'), { engine: 'pglite' });
+    const hermesStandin = path.join(REPO, 'test', 'install', 'stand-ins', 'hermes.mjs');
+    const gbrainStandin = path.join(REPO, 'test', 'install', 'stand-ins', 'gbrain.mjs');
+    const bin2 = shimBin(path.join(root2, 'bin2'), {
+      gemini: 'if [ "$1" = "--version" ]; then echo "0.68.0"; exit 0; fi; exit 0',
+      hermes: 'exec ' + JSON.stringify(process.execPath) + ' ' + JSON.stringify(hermesStandin) + ' "$@"',
+      gbrain: [
+        'if [ "$1" = "--version" ]; then echo "gbrain 0.60.900.0"; exit 0; fi',
+        'if [ "$1" = "config" ] && [ "$2" = "set" ] && [ "$3" = "skills.resolver.per_harness.hermes.dirs" ]; then echo "unknown key skills.resolver.per_harness.hermes.dirs" >&2; exit 1; fi',
+        'if [ "$1" = "setup" ] && [ "$2" = "hermes" ]; then cat <<EOF',
+        '{"skill_resolver":{"mode":"off","error":{"code":"skill_resolver_setup_incomplete","message":"no user-level skill directory exists"}}}',
+        'EOF',
+        'exit 1; fi',
+        'exec ' + JSON.stringify(process.execPath) + ' ' + JSON.stringify(gbrainStandin) + ' "$@"',
+      ].join('\n'),
+    });
+    const env2 = makeEnv(root2, {
+      PATH: bin2 + ':' + path.dirname(process.execPath) + ':/usr/local/bin:/usr/bin:/bin',
+      GEMINI_CLI_HOME: gem2,
+      HERMES_HOME: herm2,
+      GBRAIN_HOME: gb2,
+    });
+    const paths2 = gskillsPaths(env2);
+    const insMix = install(src2, ['--harness', 'gemini,hermes', '--yes', '--no-schedule'], env2);
+    expect(insMix.status, insMix.stderr + '\n' + insMix.stdout).toBe(0);
+    const localCfg = readJson(path.join(paths2.gskills, 'config.json'));
+    expect(localCfg.skills.resolver.harnesses).toContain('gemini');
+    expect(localCfg.skills.resolver.harnesses).toContain('hermes');
   });
 });

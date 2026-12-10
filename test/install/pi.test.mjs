@@ -236,6 +236,11 @@ describe('T19: Native Pi (--resolver-only) installer', () => {
     expect(fs.existsSync(path.join(gbrainHome, '.gbrain', 'skill-index', 'pi-user'))).toBe(false);
     expect(fs.existsSync(path.join(gbrainHome, '.gbrain', 'skill-index', 'gskills-pi-user'))).toBe(false);
 
+    // Mixed-profile gskills skills index build --catalog gskills-pi-user MUST succeed (doctor repair command)
+    const rebuild = gskills(['skills', 'index', 'build', '--catalog', 'gskills-pi-user', '--json'], env);
+    expect(rebuild.status).toBe(0);
+    expect(JSON.parse(rebuild.stdout).fresh).toBe(true);
+
     // status --json reports gbrain_coexistence: 'gbrain-pi-present'
     const stJson = JSON.parse(gskills(['status', '--json'], env).stdout);
     expect(stJson.harnesses.pi.gbrain_coexistence).toBe('gbrain-pi-present');
@@ -328,5 +333,21 @@ describe('T19: Native Pi (--resolver-only) installer', () => {
     const rb = install(src, ['--rollback'], env);
     expect(rb.status).toBe(0);
     expect(fs.existsSync(path.join(foreignDir, 'index.js'))).toBe(false);
+
+    // 7. Explicit --pi-agent-dir works without PI_CODING_AGENT_DIR in env and persists across re-runs
+    const flagPiDir = path.join(root, 'flag-pi-agent');
+    fs.mkdirSync(flagPiDir, { recursive: true });
+    const envNoPi = makeEnv(root + '-flagpi', {
+      PATH: bin + ':' + path.dirname(process.execPath) + ':/usr/local/bin:/usr/bin:/bin',
+    });
+    const pathsNoPi = gskillsPaths(envNoPi);
+    const insFlag = install(src, ['--harness', 'pi', '--pi-agent-dir', flagPiDir, '--standalone', '--yes', '--no-schedule'], envNoPi);
+    expect(insFlag.status).toBe(0);
+    expect(fs.existsSync(path.join(flagPiDir, 'extensions', EXTENSION_ID, 'index.js'))).toBe(true);
+    expect(readJson(pathsNoPi.state).harnesses.pi.agent_dir).toBe(flagPiDir);
+    const insRe = install(src, ['--harness', 'pi', '--standalone', '--yes', '--no-schedule'], envNoPi);
+    expect(insRe.status).toBe(0);
+    expect(readJson(pathsNoPi.state).harnesses.pi.agent_dir).toBe(flagPiDir);
+    expect(fs.existsSync(path.join(envNoPi.HOME, '.pi', 'agent', 'extensions', EXTENSION_ID))).toBe(false);
   });
 });
