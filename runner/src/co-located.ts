@@ -1,12 +1,13 @@
 // Offline co-located skills/<slug>/evals/ scaffold, deterministic verification, keyless planted-bug
 // selftest, and public eval pack loader. Runs with zero network, zero Docker, zero API keys, and
 // works cleanly BEFORE gskills-eval fetch.
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { setsForSkill } from "./arms.ts";
-import { DEFAULT_PRECHECK_TIMEOUT_MS, runPrecheck, type PrecheckRunResult } from "./precheck.ts";
+import { DEFAULT_PRECHECK_TIMEOUT_MS, precheckEnv, redactDiagnosticText, runPrecheck, type PrecheckRunResult } from "./precheck.ts";
 import { REPO } from "./runner.ts";
 
 export const MAX_SKILL_FIXTURE_BYTES = 256 * 1024;
@@ -846,16 +847,24 @@ export async function checkSkillEvals(
     }
   }
 
-  // Optional routing-eval.jsonl syntax verification
+  // Optional routing-eval.jsonl syntax verification (skips blank lines and // comment lines)
   let routingRows: number | null = null;
   const routingFile = join(skillDir, "routing-eval.jsonl");
   if (existsSync(routingFile)) {
-    const lines = readFileSync(routingFile, "utf8").split(/\r?\n/).filter((l) => l.trim().length > 0);
+    const raw = readFileSync(routingFile, "utf8");
+    const rawLines = (raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw).split(/\r?\n/);
     let badLine = -1;
-    for (let i = 0; i < lines.length; i++) {
+    let validRows = 0;
+    for (let i = 0; i < rawLines.length; i++) {
+      const trimmed = rawLines[i]!.trim();
+      if (!trimmed || trimmed.startsWith("//")) continue;
       try {
-        const obj = JSON.parse(lines[i]!);
-        if (!obj || typeof obj !== "object") { badLine = i + 1; break; }
+        const obj = JSON.parse(trimmed);
+        if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
+          badLine = i + 1;
+          break;
+        }
+        validRows++;
       } catch {
         badLine = i + 1;
         break;
@@ -863,9 +872,11 @@ export async function checkSkillEvals(
     }
     if (badLine > 0) {
       findings.push({ code: "E_EVAL_ROUTING_INVALID", stage: "routing", message: routingFile + ":" + badLine + " is not valid JSON" });
+    } else if (validRows === 0) {
+      findings.push({ code: "E_EVAL_ROUTING_INVALID", stage: "routing", message: routingFile + " contains no valid JSON routing rows" });
     } else {
-      routingRows = lines.length;
-      passed.push("routing-eval.jsonl: " + lines.length + " valid row(s)");
+      routingRows = validRows;
+      passed.push("routing-eval.jsonl: " + validRows + " valid row(s)");
     }
   }
 
@@ -1290,17 +1301,173 @@ export interface StagedPublicEvalPack {
  * - Emits gstack-evals-compatible compiled tasks.json (always supplying a check hook so tasks graded
  *   solely by precheck.mjs pass contract validation before host-side precheck.mjs grade executes).
  */
+function collectWithheldSpecData(evalsDir: string): { names: Set<string>; hashes: Set<string> } {
+  const names = new Set<string>();
+  const hashes = new Set<string>();
+  const specDataDir = join(evalsDir, "spec-data");
+  const st = lstatSync(specDataDir, { throwIfNoEntry: false });
+  if (!st || st.isSymbolicLink() || !st.isDirectory()) return { names, hashes };
+  const walk = (abs: string) => {
+    for (const entry of readdirSync(abs, { withFileTypes: true })) {
+      const child = join(abs, entry.name);
+      const cst = lstatSync(child, { throwIfNoEntry: false });
+      if (!cst || cst.isSymbolicLink()) continue;
+      if (cst.isDirectory()) walk(child);
+      else if (cst.isFile()) {
+        names.add(entry.name.toLowerCase());
+        const buf = readFileSync(child);
+        if (buf.length > 0) hashes.add(createHash("sha256").update(buf).digest("hex"));
+      }
+    }
+  };
+  walk(specDataDir);
+  return { names, hashes };
+}
+
+function auditStagedFixturesTree(
+  fixturesDir: string,
+  withheld: { names: ReadonlySet<string>; hashes: ReadonlySet<string> },
+  committedFixtures: ReadonlySet<string>,
+): string[] {
+  const files: string[] = [];
+  const rootStat = lstatSync(fixturesDir, { throwIfNoEntry: false });
+  if (!rootStat) return files;
+  if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+    const err = new Error("E_EVAL_HYGIENE: staged fixtures root must be a regular directory: " + basename(fixturesDir));
+    (err as Error & { code?: string }).code = "E_EVAL_HYGIENE";
+    throw err;
+  }
+  const visit = (abs: string, rel: string) => {
+    const st = lstatSync(abs, { throwIfNoEntry: false });
+    if (!st) return;
+    if (st.isSymbolicLink()) {
+      const err = new Error("E_EVAL_HYGIENE: staged fixture must not be a symlink: " + (rel || basename(abs)));
+      (err as Error & { code?: string }).code = "E_EVAL_HYGIENE";
+      throw err;
+    }
+    const baseLower = basename(abs).toLowerCase();
+    if (rel && baseLower === "spec-data") {
+      const err = new Error("E_EVAL_HYGIENE: withheld spec-data directory must never be staged into fixtures/: " + rel);
+      (err as Error & { code?: string }).code = "E_EVAL_HYGIENE";
+      throw err;
+    }
+    if (st.isDirectory()) {
+      for (const entry of readdirSync(abs, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+        const childRel = rel ? rel + "/" + entry.name : entry.name;
+        visit(join(abs, entry.name), childRel);
+      }
+      return;
+    }
+    if (!st.isFile()) {
+      const err = new Error("E_EVAL_HYGIENE: staged fixture must be a regular file or directory: " + (rel || basename(abs)));
+      (err as Error & { code?: string }).code = "E_EVAL_HYGIENE";
+      throw err;
+    }
+    if (st.nlink > 1) {
+      const err = new Error("E_EVAL_HYGIENE: staged fixture must not be a hard link: " + rel);
+      (err as Error & { code?: string }).code = "E_EVAL_HYGIENE";
+      throw err;
+    }
+    if (baseLower === "skill.md") {
+      const err = new Error("E_EVAL_HYGIENE: staged fixture must never be named SKILL.md: " + rel);
+      (err as Error & { code?: string }).code = "E_EVAL_HYGIENE";
+      throw err;
+    }
+    const isCommitted = committedFixtures.has(rel);
+    if (!isCommitted && withheld.names.has(baseLower)) {
+      const err = new Error("E_EVAL_HYGIENE: withheld spec-data file must never be staged into fixtures/: " + rel);
+      (err as Error & { code?: string }).code = "E_EVAL_HYGIENE";
+      throw err;
+    }
+    if (withheld.hashes.size > 0) {
+      const buf = readFileSync(abs);
+      if (buf.length > 0 && withheld.hashes.has(createHash("sha256").update(buf).digest("hex"))) {
+        const err = new Error("E_EVAL_HYGIENE: staged fixture matches withheld spec-data content: " + rel);
+        (err as Error & { code?: string }).code = "E_EVAL_HYGIENE";
+        throw err;
+      }
+    }
+    files.push(rel);
+  };
+  visit(fixturesDir, "");
+  return files;
+}
+
+export interface StagePublicEvalPackOptions {
+  parentEnv?: Record<string, string | undefined>;
+  stageTimeoutMs?: number;
+  nodeBin?: string;
+}
+
 export function stagePublicEvalPack(
   pack: { evalsDir: string; manifest: CoLocatedManifest; tasks: CoLocatedTask[]; precheckPath: string },
   compiledDir: string,
+  options: StagePublicEvalPackOptions = {},
 ): StagedPublicEvalPack {
   const dir = resolve(compiledDir);
+  const graderDir = join(dirname(dir), basename(dir) + "-grader");
   rmSync(dir, { recursive: true, force: true });
+  rmSync(graderDir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
 
-  const fixtures = copyNonSymlinkTree(join(pack.evalsDir, "fixtures"), join(dir, "fixtures"));
-  const graderDir = join(dirname(dir), basename(dir) + "-grader");
-  rmSync(graderDir, { recursive: true, force: true });
+  const fixturesDst = join(dir, "fixtures");
+  let fixtures = copyNonSymlinkTree(join(pack.evalsDir, "fixtures"), fixturesDst);
+  const committedFixtures = new Set(fixtures);
+
+  // Optional host-side fixture staging hook (evals/stage-fixtures.mjs): generates clean-room runtime
+  // fixtures on the host without committing large binaries or exposing withheld evals/spec-data/ goldens.
+  const stageScript = join(pack.evalsDir, "stage-fixtures.mjs");
+  const stageStat = lstatSync(stageScript, { throwIfNoEntry: false });
+  if (stageStat) {
+    if (stageStat.isSymbolicLink() || !stageStat.isFile()) {
+      rmSync(dir, { recursive: true, force: true });
+      const err = new Error("E_EVAL_HYGIENE: " + stageScript + " must be a regular non-symlink file");
+      (err as Error & { code?: string }).code = "E_EVAL_HYGIENE";
+      throw err;
+    }
+    mkdirSync(fixturesDst, { recursive: true });
+    const canonicalStageScript = realpathSync(stageScript);
+    const stageRes = spawnSync(options.nodeBin ?? "node", [canonicalStageScript, "--out", fixturesDst], {
+      cwd: pack.evalsDir,
+      env: precheckEnv(options.parentEnv ?? process.env),
+      encoding: "utf8",
+      timeout: options.stageTimeoutMs ?? 60_000,
+      maxBuffer: 2 * 1024 * 1024,
+    });
+    if (stageRes.error || stageRes.signal || stageRes.status !== 0) {
+      rmSync(dir, { recursive: true, force: true });
+      const parts = [
+        String(stageRes.error?.message ?? "").trim(),
+        String(stageRes.stderr ?? "").trim(),
+        String(stageRes.stdout ?? "").trim(),
+      ].filter(Boolean);
+      const rawDetail = parts.length > 0 ? parts.join(" | ") : ("exit " + String(stageRes.status) + " signal " + String(stageRes.signal));
+      const detail = redactDiagnosticText(rawDetail).slice(0, 1000);
+      const err = new Error(
+        "E_EVAL_STAGE_FAILED: fixture staging script failed (" + stageScript + "): " + detail +
+          "\nE_EVAL_STAGE_FAILED fix: fix or verify host dependencies for " + stageScript + ".",
+      );
+      (err as Error & { code?: string }).code = "E_EVAL_STAGE_FAILED";
+      throw err;
+    }
+    const unexpectedSiblings = readdirSync(dir).filter((name) => name !== "fixtures");
+    if (unexpectedSiblings.length > 0) {
+      rmSync(dir, { recursive: true, force: true });
+      const err = new Error(
+        "E_EVAL_HYGIENE: fixture staging script wrote unexpected sibling entries outside fixtures/: " +
+          unexpectedSiblings.sort().join(", "),
+      );
+      (err as Error & { code?: string }).code = "E_EVAL_HYGIENE";
+      throw err;
+    }
+  }
+  const withheld = collectWithheldSpecData(pack.evalsDir);
+  try {
+    fixtures = auditStagedFixturesTree(fixturesDst, withheld, committedFixtures);
+  } catch (err) {
+    rmSync(dir, { recursive: true, force: true });
+    throw err;
+  }
   mkdirSync(graderDir, { recursive: true });
   if (existsSync(pack.evalsDir)) {
     for (const entry of readdirSync(pack.evalsDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {

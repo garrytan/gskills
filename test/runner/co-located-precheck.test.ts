@@ -587,4 +587,293 @@ describe("co-located evals offline init/check and precheck.mjs contract", () => 
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test("checkSkillEvals skips // comment headers and blank lines in routing-eval.jsonl, reports exact 1-based bad line numbers, and passes real repo skills", async () => {
+    const root = makeTempSkillRepo("qr-code");
+    try {
+      initSkillEvals("qr-code", { root, force: true });
+      const routingPath = join(root, "skills", "qr-code", "routing-eval.jsonl");
+
+      // Leading // header, blank line, valid rows, mid-file // section comment, and UTF-8 BOM all pass.
+      writeFileSync(
+        routingPath,
+        [
+          "\uFEFF// Routing eval fixtures for qr-code.",
+          "// Second header line.",
+          "",
+          JSON.stringify({ intent: "generate a QR code PNG", expected_skill: "qr-code" }),
+          "   // Mid-file section comment",
+          JSON.stringify({ intent: "sort a CSV file", expected_skill: null }),
+          "",
+        ].join("\n"),
+      );
+      const okCheck = await checkSkillEvals("qr-code", { root });
+      expect(okCheck.ok, JSON.stringify(okCheck.findings)).toBe(true);
+      expect(okCheck.routing_rows).toBe(2);
+      expect(okCheck.passed.some((p) => p.includes("routing-eval.jsonl: 2 valid row(s)"))).toBe(true);
+
+      // Malformed JSON after // headers reports the true 1-based file line number (line 5, not filtered index 2).
+      writeFileSync(
+        routingPath,
+        [
+          "// Header comment line 1",
+          "// Header comment line 2",
+          "",
+          JSON.stringify({ intent: "valid row on line 4", expected_skill: "qr-code" }),
+          "{not valid json on line 5",
+        ].join("\n"),
+      );
+      const badJsonCheck = await checkSkillEvals("qr-code", { root });
+      expect(badJsonCheck.ok).toBe(false);
+      const badFinding = badJsonCheck.findings.find((f) => f.code === "E_EVAL_ROUTING_INVALID");
+      expect(badFinding).toBeDefined();
+      expect(badFinding!.message).toContain(routingPath + ":5 is not valid JSON");
+
+      // JSON array row fails closed at its exact 1-based line number.
+      writeFileSync(routingPath, "// Header\n\n[1, 2, 3]\n");
+      const arrayCheck = await checkSkillEvals("qr-code", { root });
+      expect(arrayCheck.ok).toBe(false);
+      expect(arrayCheck.findings.some((f) => f.code === "E_EVAL_ROUTING_INVALID" && f.message.includes(":3 is not valid JSON"))).toBe(true);
+
+      // Comment-only / empty routing-eval.jsonl fails closed.
+      writeFileSync(routingPath, "// Only comments\n\n   // Still no rows\n");
+      const emptyCheck = await checkSkillEvals("qr-code", { root });
+      expect(emptyCheck.ok).toBe(false);
+      expect(emptyCheck.findings.some((f) => f.code === "E_EVAL_ROUTING_INVALID" && f.message.includes("no valid JSON routing rows"))).toBe(true);
+
+      // Real repo co-located skills with // headers in routing-eval.jsonl all pass cleanly.
+      const repoChecks = await Promise.all(
+        ["book-to-skills", "open-drafting-standard", "spec-sheet-pdf-generator", "skill-author"].map(async (slug) => ({
+          slug,
+          res: await checkSkillEvals(slug, { root: REPO }),
+        })),
+      );
+      for (const { slug, res } of repoChecks) {
+        expect(res.ok, slug + ": " + JSON.stringify(res.findings)).toBe(true);
+        expect(res.exitCode).toBe(0);
+        expect((res.routing_rows ?? 0) > 0, slug + " should report positive routing_rows").toBe(true);
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  test("stagePublicEvalPack runs host-side stage-fixtures.mjs with stripped env and blocks spec-data/ or symlink leakage", () => {
+    const root = makeTempSkillRepo("qr-code");
+    try {
+      initSkillEvals("qr-code", { root, force: true });
+      const evalsDir = join(root, "skills", "qr-code", "evals");
+      // Remove committed fixtures so setup wiring proves generated fixtures alone activate fixtureCopy.
+      rmSync(join(evalsDir, "fixtures"), { recursive: true, force: true });
+      mkdirSync(join(evalsDir, "spec-data"), { recursive: true });
+      writeFileSync(join(evalsDir, "spec-data", "secret-golden.json"), JSON.stringify({ answer: "withheld" }));
+
+      const stageScript = join(evalsDir, "stage-fixtures.mjs");
+      writeFileSync(
+        stageScript,
+        [
+          'import { mkdirSync, writeFileSync } from "node:fs";',
+          'import { join } from "node:path";',
+          'const idx = process.argv.indexOf("--out");',
+          'const out = process.argv[idx + 1];',
+          'mkdirSync(join(out, "manuals"), { recursive: true });',
+          'writeFileSync(join(out, "manuals", "clean-manual.md"), "# Clean Manual\\nenv=" + String(process.env.ANTHROPIC_API_KEY ?? "none") + "\\n");',
+        ].join("\n") + "\n",
+      );
+
+      const pack = loadPublicEvalPack("qr-code", { root });
+      expect(pack.ok).toBe(true);
+      if (!pack.ok) return;
+
+      const fakeSecret = synth("sk", "ant", "test", "secretvalue12345");
+      const staged = stagePublicEvalPack(pack, join(root, "staged-ok"), {
+        parentEnv: { PATH: process.env.PATH, ANTHROPIC_API_KEY: fakeSecret },
+      });
+      expect(staged.fixtures).toEqual(["manuals/clean-manual.md"]);
+      const stagedText = readFileSync(join(staged.dir, "fixtures", "manuals", "clean-manual.md"), "utf8");
+      expect(stagedText).toContain("env=none");
+      expect(stagedText).not.toContain(fakeSecret);
+      expect(staged.tasks[0]!.setup).toContain("SKILL_EVAL_FIXTURES/fixtures");
+      expect(existsSync(join(staged.dir, "spec-data"))).toBe(false);
+
+      // Leaking a withheld spec-data filename into fixtures/ fails closed with E_EVAL_HYGIENE.
+      writeFileSync(
+        stageScript,
+        [
+          'import { writeFileSync } from "node:fs";',
+          'import { join } from "node:path";',
+          'const out = process.argv[process.argv.indexOf("--out") + 1];',
+          'writeFileSync(join(out, "secret-golden.json"), "leaked");',
+        ].join("\n") + "\n",
+      );
+      expect(() => stagePublicEvalPack(pack, join(root, "staged-leak"))).toThrow(/E_EVAL_HYGIENE/);
+
+      // Copying withheld spec-data content under a different filename also fails closed with E_EVAL_HYGIENE.
+      writeFileSync(
+        stageScript,
+        [
+          'import { copyFileSync } from "node:fs";',
+          'import { join } from "node:path";',
+          'const out = process.argv[process.argv.indexOf("--out") + 1];',
+          'copyFileSync(join(process.cwd(), "spec-data", "secret-golden.json"), join(out, "innocent-name.json"));',
+        ].join("\n") + "\n",
+      );
+      expect(() => stagePublicEvalPack(pack, join(root, "staged-renamed-leak"))).toThrow(/E_EVAL_HYGIENE/);
+
+      // Writing SKILL.md into fixtures/ fails closed with E_EVAL_HYGIENE.
+      writeFileSync(
+        stageScript,
+        [
+          'import { writeFileSync } from "node:fs";',
+          'import { join } from "node:path";',
+          'const out = process.argv[process.argv.indexOf("--out") + 1];',
+          'writeFileSync(join(out, "SKILL.md"), "---\\nname: evil\\n---\\n");',
+        ].join("\n") + "\n",
+      );
+      expect(() => stagePublicEvalPack(pack, join(root, "staged-skillmd"))).toThrow(/E_EVAL_HYGIENE/);
+
+      // Non-zero exit from stage-fixtures.mjs fails closed with E_EVAL_STAGE_FAILED and redacted stderr.
+      writeFileSync(
+        stageScript,
+        'console.error("Authorization: Bearer " + ' + JSON.stringify(fakeSecret) + '); process.exit(1);\n',
+      );
+      let caught = "";
+      try {
+        stagePublicEvalPack(pack, join(root, "staged-fail"));
+      } catch (err) {
+        caught = String((err as Error).message);
+      }
+      expect(caught).toContain("E_EVAL_STAGE_FAILED");
+      expect(caught).toContain("[REDACTED]");
+      expect(caught).not.toContain(fakeSecret);
+
+      // Symlink created inside staged fixtures/ fails closed with E_EVAL_HYGIENE and removes staged dir + stale graderDir.
+      const symTarget = join(root, "staged-fixture-sym");
+      const symGrader = symTarget + "-grader";
+      mkdirSync(symGrader, { recursive: true });
+      writeFileSync(join(symGrader, "stale.txt"), "stale");
+      writeFileSync(
+        stageScript,
+        [
+          'import { symlinkSync } from "node:fs";',
+          'import { join } from "node:path";',
+          'const out = process.argv[process.argv.indexOf("--out") + 1];',
+          'symlinkSync(join(process.cwd(), "spec-data", "secret-golden.json"), join(out, "link.json"));',
+        ].join("\n") + "\n",
+      );
+      expect(() => stagePublicEvalPack(pack, symTarget)).toThrow(/E_EVAL_HYGIENE/);
+      expect(existsSync(symTarget)).toBe(false);
+      expect(existsSync(symGrader)).toBe(false);
+
+      // Staging a spec-data/ subdirectory inside fixtures/ fails closed with E_EVAL_HYGIENE and cleans up.
+      const specDirTarget = join(root, "staged-specdir");
+      writeFileSync(
+        stageScript,
+        [
+          'import { mkdirSync, writeFileSync } from "node:fs";',
+          'import { join } from "node:path";',
+          'const out = process.argv[process.argv.indexOf("--out") + 1];',
+          'mkdirSync(join(out, "spec-data"), { recursive: true });',
+          'writeFileSync(join(out, "spec-data", "note.txt"), "hi");',
+        ].join("\n") + "\n",
+      );
+      expect(() => stagePublicEvalPack(pack, specDirTarget)).toThrow(/E_EVAL_HYGIENE/);
+      expect(existsSync(specDirTarget)).toBe(false);
+
+      // Replacing fixtures/ with a dangling symlink fails closed with E_EVAL_HYGIENE instead of returning [].
+      const danglingTarget = join(root, "staged-dangling");
+      writeFileSync(
+        stageScript,
+        [
+          'import { rmSync, symlinkSync } from "node:fs";',
+          'const out = process.argv[process.argv.indexOf("--out") + 1];',
+          'rmSync(out, { recursive: true, force: true });',
+          'symlinkSync("/nonexistent-target-12345", out);',
+        ].join("\n") + "\n",
+      );
+      expect(() => stagePublicEvalPack(pack, danglingTarget)).toThrow(/E_EVAL_HYGIENE/);
+      expect(existsSync(danglingTarget)).toBe(false);
+
+      // Hard-linking a file inside fixtures/ fails closed with E_EVAL_HYGIENE.
+      const hardlinkTarget = join(root, "staged-hardlink");
+      writeFileSync(
+        stageScript,
+        [
+          'import { linkSync } from "node:fs";',
+          'import { join } from "node:path";',
+          'const out = process.argv[process.argv.indexOf("--out") + 1];',
+          'linkSync(join(process.cwd(), "spec-data", "secret-golden.json"), join(out, "hardlinked.json"));',
+        ].join("\n") + "\n",
+      );
+      expect(() => stagePublicEvalPack(pack, hardlinkTarget)).toThrow(/E_EVAL_HYGIENE/);
+      expect(existsSync(hardlinkTarget)).toBe(false);
+
+      // Writing an unexpected sibling file in compiledDir (outside fixtures/) fails closed with E_EVAL_HYGIENE.
+      const siblingTarget = join(root, "staged-sibling");
+      writeFileSync(
+        stageScript,
+        [
+          'import { writeFileSync } from "node:fs";',
+          'import { dirname, join } from "node:path";',
+          'const out = process.argv[process.argv.indexOf("--out") + 1];',
+          'writeFileSync(join(dirname(out), "tasks.ext.json"), "{}");',
+        ].join("\n") + "\n",
+      );
+      expect(() => stagePublicEvalPack(pack, siblingTarget)).toThrow(/E_EVAL_HYGIENE/);
+      expect(existsSync(siblingTarget)).toBe(false);
+
+      // Whitespace-only stderr falls back to stdout, and secrets spanning byte 1000 are redacted before truncation.
+      const padding = "x".repeat(965);
+      writeFileSync(
+        stageScript,
+        'console.error(' + JSON.stringify("   \n\t  ") + '); console.log(' + JSON.stringify(padding + " Authorization: Bearer ") + ' + ' + JSON.stringify(fakeSecret) + '); process.exit(1);\n',
+      );
+      let caughtBoundary = "";
+      try {
+        stagePublicEvalPack(pack, join(root, "staged-redact-boundary"));
+      } catch (err) {
+        caughtBoundary = String((err as Error).message);
+      }
+      expect(caughtBoundary).toContain("E_EVAL_STAGE_FAILED");
+      expect(caughtBoundary).toContain("[REDACTED]");
+      expect(caughtBoundary).not.toContain(fakeSecret);
+      expect(caughtBoundary).not.toContain(synth("sk", "ant", ""));
+
+      // Invoking stagePublicEvalPack through a symlinked repo ancestor still passes canonical argv[1] to stage-fixtures.mjs.
+      writeFileSync(
+        stageScript,
+        [
+          'import { realpathSync, writeFileSync } from "node:fs";',
+          'import { join, resolve } from "node:path";',
+          'import { fileURLToPath } from "node:url";',
+          'if (resolve(process.argv[1]) !== realpathSync(fileURLToPath(import.meta.url))) process.exit(0);',
+          'const out = process.argv[process.argv.indexOf("--out") + 1];',
+          'writeFileSync(join(out, "canonical-ran.txt"), "ok");',
+        ].join("\n") + "\n",
+      );
+      const repoAlias = join(root, "repo-alias");
+      symlinkSync(root, repoAlias);
+      const aliasPack = loadPublicEvalPack("qr-code", { root: repoAlias });
+      expect(aliasPack.ok).toBe(true);
+      if (aliasPack.ok) {
+        const aliasStaged = stagePublicEvalPack(aliasPack, join(root, "staged-alias"));
+        expect(aliasStaged.fixtures).toContain("canonical-ran.txt");
+      }
+
+      // Symlinked stage-fixtures.mjs fails closed with E_EVAL_HYGIENE without running.
+      const externalScript = join(root, "outside-stage.mjs");
+      writeFileSync(externalScript, 'process.exit(0);\n');
+      rmSync(stageScript);
+      symlinkSync(externalScript, stageScript);
+      expect(() => stagePublicEvalPack(pack, join(root, "staged-sym"))).toThrow(/E_EVAL_HYGIENE/);
+
+      // Even without stage-fixtures.mjs, committed fixtures matching withheld spec-data/ fail closed.
+      rmSync(stageScript);
+      mkdirSync(join(evalsDir, "fixtures"), { recursive: true });
+      writeFileSync(join(evalsDir, "fixtures", "copied-secret.json"), JSON.stringify({ answer: "withheld" }));
+      expect(() => stagePublicEvalPack(pack, join(root, "staged-unconditional-audit"))).toThrow(/E_EVAL_HYGIENE/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });
