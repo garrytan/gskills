@@ -1,7 +1,7 @@
 ---
 name: nda-triage
 version: 1.0.0
-description: "Triage a mutual or one-way non-disclosure agreement (NDA or confidentiality agreement) against a commercial playbook: confidentiality definition, standard exclusions and carve-outs, term length and survival, residual knowledge, non-solicit or non-compete riders, governing law, and undefined terms. Backed by a deterministic citation-span verifier that checks every quoted clause verbatim against the source file. Structured review aid only; not legal advice."
+description: "Triage a mutual or one-way non-disclosure agreement (NDA or confidentiality agreement) against a commercial playbook: confidential-information scope, standard exclusions and carve-outs, survival duration, residual knowledge, non-solicit or non-compete riders, governing law, and undefined capitalized terms. Backed by a deterministic citation-span verifier that checks every quoted excerpt verbatim against the source file. Informational review aid only; consult qualified counsel."
 triggers:
   - "triage this NDA"
   - "screen a confidentiality agreement"
@@ -21,7 +21,7 @@ env:
 
 # NDA Triage
 
-Structured review aid only; not legal advice. Have qualified counsel review before signing.
+Informational review aid only; consult qualified counsel before signing.
 Use this skill to screen a single NDA or confidentiality agreement. For full commercial
 MSAs/SaaS/DPA/SOW agreements use `contract-review`; for multi-contract batches use
 `diligence-table`; for comparing two revisions side by side use `redline-diff`.
@@ -44,9 +44,9 @@ non-solicit/non-compete riders. Absent clauses emit `status: "not_found"` with
 ## 2. Draft the triage table and verify citations
 
 Write your structured triage report JSON with:
-- `mode: "nda"`, `doc_id`, and `disclaimer` (stating `not legal advice`).
+- `mode: "nda"`, `doc_id`, and `disclaimer` (non-counsel legal disclaimer).
 - `findings[]`: each item has `clause_category`, `status` (`found`|`not_found`),
-  `severity` (`high`|`medium`|`low`|`info`), `classification` (`standard`|`yellow`|`red`|`missing`),
+  `severity` (`high`|`medium`|`low`|`info`), `classification` (playbook triage tier),
   and `rationale`.
 - Every `found` item carries `section_id`, `span: [start, end]`, and exact verbatim `quote`.
 - Every `not_found` item omits `quote`/`span` and lists valid `searched_sections`.
