@@ -1,13 +1,13 @@
 ---
 name: decision-matrix
 version: 1.0.0
-description: "Evaluate a weighted multi-criteria decision matrix deterministically. Normalizes criterion weights, handles higher-is-better and lower-is-better directions, ranks options with per-criterion contributions, identifies Pareto-dominated choices, and runs +/-20% weight sensitivity perturbations plus exact analytical rank-reversal tipping points."
+description: "Evaluate a weighted multi-criteria decision matrix deterministically. Normalizes criterion weights, handles maximize and minimize criterion polarities, ranks candidates with per-criterion contributions, identifies Pareto-dominated candidates, and runs +/-20% weight sensitivity perturbations plus exact analytical rank-reversal crossover thresholds."
 triggers:
   - "weighted decision matrix"
   - "weighted scoring grid robustness"
-  - "score and rank these options by criteria"
+  - "score and rank candidates by weighted criteria"
   - "check decision matrix sensitivity for rank reversals"
-  - "find Pareto-dominated options in this table"
+  - "find Pareto-dominated candidates in this scoring grid"
   - "perturb criterion weights by 20 percent"
   - "multi-criteria vendor scoring matrix"
   - "normalize decision weights and check stability"
@@ -24,7 +24,7 @@ env:
 # Weighted Decision Matrix & Sensitivity Analysis
 
 Compute transparent multi-criteria rankings from a structured weighted scoring
-table, detect strictly Pareto-dominated alternatives, and test whether the top
+table, detect strictly Pareto-dominated candidates, and test whether the top
 pick holds under `+/-20%` single-criterion and simultaneous weight perturbations
 plus exact analytical reversal thresholds.
 
@@ -50,7 +50,7 @@ and `options[]` (`>= 2` items with `id`, `name`, and numeric `scores` map).
 ## Stability Checks
 
 - Flags unnormalized raw weight sums, zero-weight criteria, zero-variance criteria, and single criteria holding `> 50%` of total weight.
-- Identifies strictly Pareto-dominated alternatives across all active criteria.
+- Identifies strictly Pareto-dominated candidates across all active criteria.
 - Reports exact single-criterion percentage shift needed to flip `#1` to each challenger, plus simultaneous worst-case `+/-20%` stress tests.
 
 ## Errors

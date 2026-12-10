@@ -1,12 +1,12 @@
 ---
 name: pricing-model
 version: 1.0.0
-description: "Audit SaaS and product pricing models deterministically from a JSON tier and cohort specification. Computes gross margin, LTV, LTV:CAC, CAC payback months, break-even volume, cohort retention payback, and price-by-churn or price-by-CAC sensitivity grids, while flagging math mismatches against deck figures and tier cannibalization across Good-Better-Best plans."
+description: "Audit SaaS unit-economics pricing models deterministically from a JSON tier and cohort specification. Computes contribution margin, LTV, LTV:CAC, CAC payback months, breakeven customer volume, cohort retention payback, and price-by-churn or price-by-CAC sensitivity grids, while flagging arithmetic mismatches against deck figures and tier cannibalization across multi-tier SaaS packaging."
 triggers:
-  - "audit this pricing model"
+  - "audit this SaaS pricing model"
   - "check unit economics and LTV:CAC"
   - "pricing tier table and cannibalization check"
-  - "CAC payback and break-even sensitivity"
+  - "CAC payback and breakeven sensitivity"
   - "reconcile SaaS pricing math"
   - "cohort LTV and payback calculation"
   - "price by churn sensitivity grid"
@@ -35,25 +35,23 @@ node skills/pricing-model/scripts/pricing-check.mjs skills/pricing-model/example
 
 ## Input and CLI Flags
 
-Pass a JSON model path (or `-` for stdin) containing `currency`, optional
-`fixed_monthly_cost`, `tiers[]` (`id`, `name`, `price_monthly`, optional
-`price_annual`, `variable_cost_monthly`, `cac`, `monthly_churn_rate`, optional
-`expansion_rate_monthly`, `included_units`, `overage_unit_price`,
-`active_customers`, `claimed`), and optional `cohorts[]` (`id`, `cac`,
-`arpu_monthly`, `gross_margin_pct`, `monthly_retention[]`).
+Pass a JSON model path (or `-` for stdin) matching `examples/hello-pricing.json`
+(`currency`, optional fixed cost, `tiers[]` with tier pricing, variable cost, CAC,
+churn, expansion, unit quotas, overage rate, active customers, and `claimed` deck
+figures, plus optional `cohorts[]` with CAC, ARPU, unit-margin %, and retention curve).
 
 - `--sensitivity`: include price-by-churn and price-by-CAC sensitivity grids and threshold breach counts.
 - `--json`: emit structured JSON (`tiers`, `portfolio`, `cohorts`, `sensitivity`, `findings`, `effective_config`).
 - `--fail-on <critical|high|medium|low|none>`: exit `5` when findings meet or exceed threshold (default `high`).
 - `--disable <rule-id>` / `--config <json|file>`: customize rule thresholds or suppress specific rule IDs.
-- `--out <path> [--force]`: atomically save the report; refuses existing paths unless `--force` is passed.
+- `--out <path> [--force]`: atomically save the output; refuses existing paths unless `--force` is passed.
 
 ## Core Checks
 
-- Unit economics: gross profit, gross margin %, gross/net LTV, LTV:CAC, CAC payback months, break-even customers, blended portfolio MRR/ARR.
+- Unit economics: contribution profit, contribution margin %, net LTV, LTV:CAC, CAC payback, breakeven customers, blended MRR/ARR.
 - Math consistency: verifies `claimed` deck metrics against recomputed values (`pricing/math-mismatch`).
-- Tier structure: detects per-unit price inversions (`pricing/tier-cannibalization`), narrow tier spacing, margin inversions, annual price premiums, and overage undercutting.
-- Cohort retention: computes empirical cumulative gross-profit payback and flags non-monotonic retention curves.
+- Tier structure: detects per-unit inversions (`pricing/tier-cannibalization`), narrow tier spacing, margin inversions, billing-cycle premiums, and overage undercutting.
+- Cohort retention: computes empirical cumulative contribution-profit payback and flags non-monotonic retention curves.
 
 ## Errors
 

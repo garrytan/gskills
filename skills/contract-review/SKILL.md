@@ -1,14 +1,14 @@
 ---
 name: contract-review
 version: 1.0.0
-description: "Review a commercial contract (MSA, SaaS subscription, DPA, vendor agreement, consulting agreement, or SOW) clause by clause for commercial risk and playbook deviations: liability caps, indemnification, IP ownership, auto-renewal, termination for convenience, SLA credits, assignment, and audit rights. Backed by a deterministic citation-span verifier checking every quoted clause verbatim. Structured review aid only; not legal advice."
+description: "Audit a commercial agreement (MSA, SaaS subscription, DPA, vendor contract, consulting agreement, or SOW) section by section for commercial risk and playbook deviations: liability ceilings, indemnification, IP ownership, auto-renewal, unilateral at-will termination, SLA credits, contract-transfer consent, and audit rights. Backed by a deterministic citation-span verifier checking every quoted excerpt verbatim. Informational review aid only; consult qualified counsel."
 triggers:
   - "review this commercial contract"
-  - "clause-by-clause MSA risk review"
+  - "section-by-section MSA risk review"
   - "SaaS agreement playbook deviations"
-  - "check DPA liability cap and indemnity"
-  - "vendor contract risk table"
-  - "review SOW or consulting agreement"
+  - "check DPA liability ceiling and indemnity"
+  - "vendor contract risk matrix"
+  - "audit SOW or consulting agreement"
 tools:
   - exec
   - read
@@ -21,8 +21,8 @@ env:
 
 # Commercial Contract Review
 
-Structured review aid only; not legal advice. Have qualified counsel review before signing.
-Use this skill for clause-by-clause review of a single commercial agreement (MSA, SaaS,
+Informational review aid only; consult qualified counsel before signing.
+Use this skill for section-by-section audit of a single commercial agreement (MSA, SaaS,
 DPA, SOW, vendor, or consulting contract). For single NDAs use `nda-triage`; for
 multi-contract data-room extraction use `diligence-table`; for diffing two versions side
 by side use `redline-diff`.
@@ -44,7 +44,7 @@ and undefined capitalized terms. Absent clauses emit `status: "not_found"` with
 ## 2. Produce risk/deviation table and verify citations
 
 Build a structured review JSON containing:
-- `mode: "contract"`, `doc_id`, and `disclaimer` (stating `not legal advice`).
+- `mode: "contract"`, `doc_id`, and `disclaimer` (non-counsel legal disclaimer).
 - `findings[]`: each entry has `clause_category`, `status` (`found`|`not_found`),
   `severity` (`high`|`medium`|`low`|`info`), `deviation` (`standard`|`moderate`|`material`|`missing`),
   `rationale`, and optional `playbook_position` / `fallback_suggestion`.

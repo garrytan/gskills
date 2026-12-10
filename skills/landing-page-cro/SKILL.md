@@ -1,15 +1,15 @@
 ---
 name: landing-page-cro
 version: 1.0.0
-description: "Audit a landing page HTML file offline for conversion rate optimization friction. Checks above-the-fold headline and call-to-action clarity, signup and demo form friction and label accessibility, social proof and risk-reversal trust cues, mobile viewport and render-blocking hygiene, and copy readability."
+description: "Audit a landing page HTML file offline for conversion rate optimization (CRO) friction. Checks hero-viewport H1 value-proposition and call-to-action clarity, signup/demo checkout field friction and ARIA input binding, social proof and risk-reversal trust cues, mobile viewport and render-blocking hygiene, and copy readability."
 triggers:
   - "landing page CRO audit"
   - "conversion friction audit on this HTML"
-  - "audit signup form friction and CTA clarity"
-  - "above-the-fold landing page review"
+  - "audit signup friction and CTA clarity"
+  - "hero-viewport landing page CRO review"
   - "check landing page conversion blockers"
   - "score landing page copy and social proof"
-  - "audit hero headline viewport and form fields"
+  - "audit hero H1 viewport and signup fields"
 tools:
   - exec
   - read
@@ -44,8 +44,8 @@ Pass a local HTML path (or `-` for stdin):
 
 ## Audit Dimensions
 
-- **Hero and CTA clarity:** single concise `<h1>`, presence of an above-the-fold primary CTA, concrete action copy (flags vague `Submit`/`Click here`/`Learn more`), and CTA count ceiling.
-- **Form friction:** visible field counts, `<label>` / `aria-label` association, `autocomplete` attributes, and high-friction fields (phone, address, company size) requested upfront.
+- **Hero and CTA clarity:** single concise `<h1>`, presence of an initial-viewport primary CTA, concrete action copy (flags vague `Submit`/`Click here`/`Learn more`), and CTA count ceiling.
+- **Signup friction:** visible field counts, accessible HTML/ARIA input association, `autocomplete` attributes, and high-friction fields (phone, address, company size) requested upfront.
 - **Social proof and trust:** testimonials, customer metrics, logo strips, star ratings, and risk-reversal cues (free trial, cancel anytime, no credit card, security badges).
 - **Mobile and meta hygiene:** responsive viewport tag, zoom lockout (`user-scalable=no`), render-blocking `<head>` scripts, fixed wide inline widths, and hero image `alt` text.
 - **Readability:** Flesch-Kincaid grade level, wall-of-text paragraphs, and marketing buzzword density.
