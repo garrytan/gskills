@@ -24,4 +24,4 @@ gbrain google setup --consent-state production
 
 If you already connected, use `gbrain google connect --reauth <your email> --consent-state production` instead.
 
-The README's section [Connect your own Gmail, Calendar and Contacts](../README.md#connect-your-own-gmail-calendar-and-contacts) explains each app type and Google's rules for your own app. GBrain's [Google connect guide](https://github.com/garrytan/gbrain/blob/master/docs/guides/google-connect.md) has every step, headless machines and more than one account.
+Summary of Google OAuth app types: **Internal** (Google Workspace orgs) and **Personal** (personal Gmail) keep refresh tokens alive without 7-day expiry, while **External (Testing)** expires refresh tokens after 7 days unless published. GBrain's [Google connect guide](https://github.com/garrytan/gbrain/blob/master/docs/guides/google-connect.md) has every step, headless machines and more than one account.

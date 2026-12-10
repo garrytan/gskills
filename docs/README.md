@@ -1,6 +1,6 @@
 # gskills docs
 
-Short pages for someone using gskills with Claude Code, Codex, Hermes Agent, Grok Build, Muse Code, OpenClaw, [QM](../README.md#qm), or [any other Agent Skills-compatible harness](../README.md#any-other-agent) (see [Use gskills with any agent](../README.md#use-gskills-with-any-agent) and [`@gskills/core`](../packages/core/README.md)).
+Short pages for someone using gskills with Claude Code, Codex, Hermes Agent, Grok Build, Muse Code, OpenClaw, [QM](install.md#qm), or [any other Agent Skills-compatible harness](install.md#any-other-agent) (see [Use gskills with any agent](../README.md#use-gskills-with-any-agent) and [`@gskills/core`](../packages/core/README.md)).
 
 - [Jobs gskills does today](jobs.md): what to ask for, which skill does it and the command that installs it
 - [Supported harnesses and reproducible proof matrix](harnesses.md): Claude Code, Codex, Hermes Agent, Grok Build, and Muse Code support levels, measured proof receipts, and how to reproduce locally

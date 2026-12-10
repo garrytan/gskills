@@ -333,6 +333,9 @@
     "quote-card": {
       "brain_mode": "none"
     },
+    "readme-craft": {
+      "brain_mode": "none"
+    },
     "recall": {
       "brain_mode": "optional"
     },

@@ -15,7 +15,7 @@ git clone https://github.com/garrytan/gskills.git ~/gskills
 ~/gskills/install.mjs --yes
 ```
 
-On a fresh install, the installer uses every supported harness it finds on PATH (`claude`, `codex`, `hermes`, `grok`, and initialized `muse`); pass `--skip-harness <name>` to leave one out, or `--harness claude-code,codex,hermes,grok,muse` to pick specific harnesses. For Hermes profile targeting, low-idle `--resolver-only` / `--no-resolver-only`, `--no-hooks`, `--config-plan`, and GBrain split coexistence, see [Hermes Agent](hermes.md). For OpenClaw see [OpenClaw](#openclaw) below; for [QM](../README.md#qm) Skill Pack import or [any other Agent Skills-compatible harness](../README.md#any-other-agent) (including [`@gskills/core`](../packages/core/README.md)), see the README quick-start. On reruns and upgrades without `--harness`, it keeps the harnesses you already installed and prints the union command if another harness is now on PATH. Without a configured GBrain, it installs the 87 default standalone-eligible skills (69 with no GBrain dependency and 18 brain-optional; 104 standalone-eligible across all sets, including 17 opt-in-only). To start smaller, pass `--set <name>` for the standalone skills in the default and requested sets. With a configured brain it starts with the normal 55-skill default set. `--yes` keeps your edits when upgrading; it does not install a database.
+On a fresh install, the installer uses every supported harness it finds on PATH (`claude`, `codex`, `hermes`, `grok`, and initialized `muse`); pass `--skip-harness <name>` to leave one out, or `--harness claude-code,codex,hermes,grok,muse` to pick specific harnesses. For Hermes profile targeting, low-idle `--resolver-only` / `--no-resolver-only`, `--no-hooks`, `--config-plan`, and GBrain split coexistence, see [Hermes Agent](hermes.md). For OpenClaw see [OpenClaw](#openclaw) below; for [QM](#qm) Skill Pack import or [any other Agent Skills-compatible harness](#any-other-agent) (including [`@gskills/core`](../packages/core/README.md)), see the README quick-start. On reruns and upgrades without `--harness`, it keeps the harnesses you already installed and prints the union command if another harness is now on PATH. Without a configured GBrain, it installs the 88 default standalone-eligible skills (70 with no GBrain dependency and 18 brain-optional; 105 standalone-eligible across all sets, including 17 opt-in-only). To start smaller, pass `--set <name>` for the standalone skills in the default and requested sets. With a configured brain it starts with the normal 55-skill default set. `--yes` keeps your edits when upgrading; it does not install a database.
 
 **Explicit standalone mode (`--standalone` / `--no-brain`).** To install or sync strictly without GBrain—even if `~/.gbrain` exists or GBrain is broken or outdated—pass `--standalone` (alias `--no-brain`) to `install.mjs` or `gskills sync`. Standalone mode records `standalone_explicit: true` in `~/.gskills/state.json`, so subsequent upgrades, `gskills sync`, `gskills doctor`, and `gskills status` keep running standalone without needing `GBRAIN_HOME` workarounds.
 
@@ -283,3 +283,21 @@ bun install -g github:garrytan/gbrain#stable
 ```
 
 Then run `./install.mjs` again from `~/gskills`, so GBrain's catalogs are rebuilt.
+
+## Muse Code
+
+Verify Muse Code is on `PATH` and install a focused set so startup skill metadata stays under Muse Code's 32 KB compaction cap:
+
+```bash
+muse --version && ~/gskills/install.mjs --yes --harness muse --set <name>
+```
+
+Run `gskills sets` to inspect available sets and narrow with `gskills remove <set>` if Muse prints a 32 KB catalog warning (see [Troubleshooting](troubleshooting.md)).
+
+## QM
+
+In [QM](https://github.com/yc-software/qm), open **Admin UI -> Skills -> Skill packs** and register `https://github.com/garrytan/gskills` (no deploy token needed for the public repository). QM imports individual skill directories directly; pure-instruction and self-contained skills work standalone, while helper scripts importing `../../../lib/` require a full `~/gskills` checkout.
+
+## Any other agent
+
+Every directory under `skills/<name>/` is a standard Agent Skills folder (`SKILL.md` plus optional `scripts/` and `references/`). Symlink individual folders from a `~/gskills` checkout into Cursor, Windsurf, Cline, Goose, Pi, or a local LLM harness, or embed [`@gskills/core`](../packages/core/README.md) (Node.js 22+ or Bun) for offline per-turn routing. Check [`brain-modes.json`](../brain-modes.json) for the 105 standalone skills (`"none"` or `"optional"`).
