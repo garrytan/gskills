@@ -255,7 +255,8 @@ test('dual-read v3|v4 + linked-profile safety + standalone auto-upgrade + bounde
     stdin: Readable.from([JSON.stringify({ prompt: 'make a pdf document', cwd: root, session_id: 'linked-s1' })]),
     write: async (chunk) => { linkedOut += String(chunk); },
     exit: () => {},
-    env: {},
+    env: { GBRAIN_TEST_SKILL_LANE_START_MS: '5000' },
+    deadlineMs: 5_000,
   });
   assert.ok(linkedOut.includes('pdf-maker'), 'linked hook-lane must serve v3 immediately, got: ' + linkedOut);
   assert.equal(existsSync(join(linkedRoot, 'skill-index', 'codex-user', 'stale.stamp')), false);
@@ -280,7 +281,8 @@ test('dual-read v3|v4 + linked-profile safety + standalone auto-upgrade + bounde
     stdin: Readable.from([JSON.stringify({ prompt: 'make a pdf document', cwd: root, session_id: 'stand-off' })]),
     write: async (chunk) => { outOff += String(chunk); },
     exit: () => {},
-    env: {},
+    env: { GBRAIN_TEST_SKILL_LANE_START_MS: '5000' },
+    deadlineMs: 5_000,
     adapters: { spawn: { spawnDetached(argv) { spawnedOff.push(argv); return true; } } },
   });
   assert.ok(outOff.includes('pdf-maker'), 'auto_rebuild=false must still serve v3');
@@ -299,9 +301,11 @@ test('dual-read v3|v4 + linked-profile safety + standalone auto-upgrade + bounde
       stdin: Readable.from([JSON.stringify({ prompt: 'make a pdf document', cwd: root, session_id: 'stand-s' + seq })]),
       write: async (chunk) => { out += String(chunk); },
       exit: () => {},
-      env: {},
+      env: { GBRAIN_TEST_SKILL_LANE_START_MS: '5000' },
+      deadlineMs: 5_000,
       adapters: { spawn: { spawnDetached(argv) { spawned.push(argv); return true; } } },
     });
+    assert.ok(out.includes('pdf-maker'), 'standalone turn ' + seq + ' must complete without timing out');
     return out;
   };
   const turn1 = await runStandaloneTurn();
@@ -1048,9 +1052,11 @@ test('pre-v1.1.0 hardening: no-op rebuild generations reset retry cap, digest ve
       stdin: Readable.from([JSON.stringify({ prompt: 'generate a qr code', cwd: root, session_id: 's-gen-' + seq })]),
       write: async (s) => { out.push(s); },
       exit: () => {},
-      env: {},
+      env: { GBRAIN_TEST_SKILL_LANE_START_MS: '5000' },
+      deadlineMs: 5_000,
       adapters: { spawn: { spawnDetached(argv) { spawned.push(argv); return true; } } },
     });
+    assert.ok(out.join('').includes('qr-maker'), 'stale turn ' + seq + ' must complete without timing out');
     return out;
   };
   const touchQr = (bumpMs) => {

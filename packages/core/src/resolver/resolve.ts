@@ -65,7 +65,7 @@ import { readResolverSettings, type ResolverSettings, validateSessionTokenBudget
 import { formatCliPrefix, ResolverError } from './errors.js';
 import { appendDailyLogSync, RESOLVER_LOG } from './daily-log.js';
 import { ensureDir, writeFileAtomic } from './fsutil.js';
-import { EXCLUDE_MAX, MATCH_STRENGTHS, type MatchStrength, STRENGTH_FIELDS, TOP_GATE_DEFAULT, TOP_GATE_MAX, TOP_K_DEFAULT, TOP_K_MAX, V4_GATE_BASE, V4_GATE_CATALOG_REF, V4_GATE_CATALOG_SLOPE, V4_GATE_NGRAM_WEIGHT, V4_GATE_RATIO_FLOOR } from './limits.js';
+import { EXCLUDE_MAX, MATCH_STRENGTHS, type MatchStrength, STRENGTH_FIELDS, TOP_GATE_DEFAULT, TOP_GATE_MAX, TOP_K_DEFAULT, TOP_K_MAX, V4_GATE_BASE, V4_GATE_CATALOG_REF, V4_GATE_CATALOG_SLOPE, V4_GATE_NGRAM_WEIGHT } from './limits.js';
 import { TOKENIZER_ID } from './tokenize.js';
 import { corruptIndexError, EXACT_NAME_PREFIX, incompatibleIndexError, IndexReader, RANKER_ID, RANKER_VERSION, SUPPORTED_READ_RANKER_VERSIONS } from './index-format.js';
 import { NGRAM_FLOOR } from './ngram.js';
@@ -650,9 +650,9 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     const passesLexicalGate = (c: number, ratio: number, ngramSim: number): boolean => {
       const gate = input.top_gate;
       if (gate === undefined || gate <= 0) return true;
-      if (!loaded[c]!.ix.hasNgrams) return ratio >= gate;
+      if (ratio < gate) return false;
+      if (!loaded[c]!.ix.hasNgrams) return true;
       const scale = gate / TOP_GATE_DEFAULT;
-      if (ratio < V4_GATE_RATIO_FLOOR * scale) return false;
       const thr = (V4_GATE_BASE + V4_GATE_CATALOG_SLOPE * Math.log(Math.max(1, total / V4_GATE_CATALOG_REF))) * scale;
       return ratio + V4_GATE_NGRAM_WEIGHT * ngramSim >= thr;
     };

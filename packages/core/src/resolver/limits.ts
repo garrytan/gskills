@@ -17,13 +17,13 @@ export const TOP_GATE_DEFAULT = 0.6;
 
 /**
  * Calibrated v4 top_gate parameters (scaled linearly by input.top_gate / TOP_GATE_DEFAULT; 0 disables the gate).
- * Combines a minimum raw-ratio floor with metadata-only n-gram cosine similarity and log catalog-size
- * extreme-value normalization above 100 skills, without penalizing long natural-language prompts.
+ * Enforces the base raw-ratio floor (ratio >= top_gate) plus a compound threshold combining raw ratio with
+ * metadata-only n-gram cosine similarity and log catalog-size extreme-value normalization above 100 skills,
+ * without penalizing long natural-language prompts or weakening legacy ratio gating.
  */
-export const V4_GATE_RATIO_FLOOR = 0.52;
-export const V4_GATE_NGRAM_WEIGHT = 2.0;
-export const V4_GATE_BASE = 0.83;
-export const V4_GATE_CATALOG_SLOPE = 0.05;
+export const V4_GATE_NGRAM_WEIGHT = 2.5;
+export const V4_GATE_BASE = 0.78;
+export const V4_GATE_CATALOG_SLOPE = 0.1;
 export const V4_GATE_CATALOG_REF = 100;
 
 /** How long a turn waits for its suggestions once the worker is warm (hook lane, OpenClaw plugin, Pi extension). */
