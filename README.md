@@ -4,7 +4,7 @@ gskills gives AI coding and personal agents 150 tested `SKILL.md` workflows (PDF
 
 ## Quickstart
 
-**Prerequisites:** Git, [Bun](https://bun.sh), [Node.js](https://nodejs.org) 20.11+ (Node.js 22+ or Bun to embed `@gskills/core`), and at least one supported harness on `PATH` (`claude`, `codex`, `hermes`, `grok`, or initialized `muse`). Optional: [GBrain](https://github.com/garrytan/gbrain) 0.60.781.0+ for the 45 brain-required skills. No API keys are needed for standalone install or offline routing.
+**Prerequisites:** Git, [Bun](https://bun.sh), [Node.js](https://nodejs.org) 20.11+ (Node.js 22+ or Bun to embed `@gskills/core`), and at least one supported harness on `PATH` (`claude`, `codex`, `hermes`, `grok`, or initialized `muse`). Optional: [GBrain](https://github.com/garrytan/gbrain) 0.60.830.0+ for the 45 brain-required skills. No API keys are needed for standalone install or offline routing.
 
 Clone and install into every supported harness found on `PATH`:
 

@@ -1241,7 +1241,7 @@ describe('Codex install/upgrade symlink migration and setup status', () => {
     fs.chmodSync(path.join(goodBunDir, 'bun'), 0o755);
     const ocProbeLog = path.join(oc.root, 'gbrain-openclaw-env.log');
     const gbBin = path.join(oc.shim, 'gbrain');
-    fs.writeFileSync(gbBin, '#!/bin/sh\nif [ "$1" = "--version" ]; then\n  bun -e "1" >/dev/null 2>&1 || exit 134\n  echo "gbrain 0.60.826.0"\n  exit 0\nfi\nif [ "$1" = "setup" ] && [ "$2" = "openclaw" ]; then\n  echo "$PATH" > ' + JSON.stringify(ocProbeLog) + '\n  bun -e "1" >/dev/null 2>&1 || exit 134\n  echo "{\"ok\":true}"\n  exit 0\nfi\necho "{}"\nexit 0\n');
+    fs.writeFileSync(gbBin, '#!/bin/sh\nif [ "$1" = "--version" ]; then\n  bun -e "1" >/dev/null 2>&1 || exit 134\n  echo "gbrain 0.60.830.0"\n  exit 0\nfi\nif [ "$1" = "setup" ] && [ "$2" = "openclaw" ]; then\n  echo "$PATH" > ' + JSON.stringify(ocProbeLog) + '\n  bun -e "1" >/dev/null 2>&1 || exit 134\n  echo "{\"ok\":true}"\n  exit 0\nfi\necho "{}"\nexit 0\n');
     fs.chmodSync(gbBin, 0o755);
     const ocState = path.join(oc.root, '.openclaw');
     const ocPluginDir = path.join(ocState, 'gbrain', 'gbrain-skill-resolver');

@@ -81,11 +81,6 @@
   },
   {
     "rule": "helper-closure",
-    "path": "skills/bulk-ingestion/MANIFEST-PATTERN.md",
-    "reason": "refers to GBrain's shared conventions folder and to a commit script that lives in the user's own brain repository; a byte-identical copy of GBrain's skill, which gskills cannot edit"
-  },
-  {
-    "rule": "helper-closure",
     "path": "skills/bulk-ingestion/SKILL.md",
     "reason": "refers to GBrain's shared conventions folder and to skills GBrain keeps or still bundles on linked installs; a byte-identical copy of GBrain's skill maintained upstream"
   },
@@ -113,11 +108,6 @@
     "rule": "link-closure",
     "path": "skills/company-brainify/SKILL.md",
     "reason": "links to GBrain's shared conventions folder and to skills GBrain keeps or still bundles on linked installs; a byte-identical copy of GBrain's skill maintained upstream"
-  },
-  {
-    "rule": "dated-incident",
-    "path": "skills/conversation-archive/SKILL.md",
-    "reason": "a command example with a placeholder date (look up what else happened on a day), not an incident story; a byte-identical copy of GBrain's skill, which gskills cannot edit"
   },
   {
     "rule": "helper-closure",
@@ -208,16 +198,6 @@
     "rule": "link-closure",
     "path": "skills/webhook-transforms/SKILL.md",
     "reason": "links to GBrain's shared conventions folder and to skills GBrain keeps or still bundles on linked installs; a byte-identical copy of GBrain's skill maintained upstream"
-  },
-  {
-    "rule": "helper-closure",
-    "path": "skills/company-brainify/HISTORY-PURGE.md",
-    "reason": "links to a skill GBrain keeps on linked installs; a byte-identical copy of GBrain's skill maintained upstream"
-  },
-  {
-    "rule": "link-closure",
-    "path": "skills/company-brainify/HISTORY-PURGE.md",
-    "reason": "links to a skill GBrain keeps on linked installs; a byte-identical copy of GBrain's skill maintained upstream"
   },
   {
     "rule": "helper-closure",
@@ -230,13 +210,133 @@
     "reason": "min_gstack_version is a four-part gstack version number, not a network address"
   },
   {
-    "rule": "sensitive-data/email",
-    "path": "skills/conventions/brain-first.md",
-    "reason": "example email addresses on an invented domain (acme-example.com) in a byte-identical copy of GBrain's conventions file, which gskills cannot edit"
+    "rule": "helper-closure",
+    "path": "skills/citation-graph-ingest/hardening.md",
+    "reason": "refers to GBrain's shared conventions folder and to skills GBrain keeps or still bundles on linked installs; a byte-identical copy of GBrain's skill maintained upstream"
   },
   {
-    "rule": "sensitive-data/email",
-    "path": "skills/conventions/regex-discipline.md",
-    "reason": "example email addresses on an invented domain (acme-example.com) in a byte-identical copy of GBrain's conventions file, which gskills cannot edit"
+    "rule": "link-closure",
+    "path": "skills/citation-graph-ingest/hardening.md",
+    "reason": "links to GBrain's shared conventions folder and to skills GBrain keeps or still bundles on linked installs; a byte-identical copy of GBrain's skill maintained upstream"
+  },
+  {
+    "rule": "helper-closure",
+    "path": "skills/cold-start/hardening.md",
+    "reason": "links to GBrain's shared conventions folder, which GBrain provides on linked installs; a byte-identical copy of GBrain's skill maintained upstream"
+  },
+  {
+    "rule": "link-closure",
+    "path": "skills/cold-start/hardening.md",
+    "reason": "links to GBrain's shared conventions folder, which GBrain provides on linked installs; a byte-identical copy of GBrain's skill maintained upstream"
+  },
+  {
+    "rule": "helper-closure",
+    "path": "skills/conversation-archive/hardening.md",
+    "reason": "links to GBrain's shared conventions folder, which GBrain provides on linked installs; a byte-identical copy of GBrain's skill maintained upstream"
+  },
+  {
+    "rule": "link-closure",
+    "path": "skills/conversation-archive/hardening.md",
+    "reason": "links to GBrain's shared conventions folder, which GBrain provides on linked installs; a byte-identical copy of GBrain's skill maintained upstream"
+  },
+  {
+    "rule": "helper-closure",
+    "path": "skills/daily-task-manager/hardening.md",
+    "reason": "links to GBrain's shared conventions folder, which GBrain provides on linked installs; a byte-identical copy of GBrain's skill maintained upstream"
+  },
+  {
+    "rule": "link-closure",
+    "path": "skills/daily-task-manager/hardening.md",
+    "reason": "links to GBrain's shared conventions folder, which GBrain provides on linked installs; a byte-identical copy of GBrain's skill maintained upstream"
+  },
+  {
+    "rule": "helper-closure",
+    "path": "skills/daily-task-prep/hardening.md",
+    "reason": "links to GBrain's shared conventions folder, which GBrain provides on linked installs; a byte-identical copy of GBrain's skill maintained upstream"
+  },
+  {
+    "rule": "link-closure",
+    "path": "skills/daily-task-prep/hardening.md",
+    "reason": "links to GBrain's shared conventions folder, which GBrain provides on linked installs; a byte-identical copy of GBrain's skill maintained upstream"
+  },
+  {
+    "rule": "helper-closure",
+    "path": "skills/fact-check/hardening.md",
+    "reason": "refers to GBrain's shared conventions folder and to skills GBrain keeps or still bundles on linked installs; a byte-identical copy of GBrain's skill maintained upstream"
+  },
+  {
+    "rule": "link-closure",
+    "path": "skills/fact-check/hardening.md",
+    "reason": "links to GBrain's shared conventions folder and to skills GBrain keeps or still bundles on linked installs; a byte-identical copy of GBrain's skill maintained upstream"
+  },
+  {
+    "rule": "helper-closure",
+    "path": "skills/meeting-ingestion/hardening.md",
+    "reason": "links to GBrain's shared conventions folder, which GBrain provides on linked installs; a byte-identical copy of GBrain's skill maintained upstream"
+  },
+  {
+    "rule": "link-closure",
+    "path": "skills/meeting-ingestion/hardening.md",
+    "reason": "links to GBrain's shared conventions folder, which GBrain provides on linked installs; a byte-identical copy of GBrain's skill maintained upstream"
+  },
+  {
+    "rule": "helper-closure",
+    "path": "skills/perplexity-research/hardening.md",
+    "reason": "refers to GBrain's shared conventions folder and to skills GBrain keeps or still bundles on linked installs; a byte-identical copy of GBrain's skill maintained upstream"
+  },
+  {
+    "rule": "link-closure",
+    "path": "skills/perplexity-research/hardening.md",
+    "reason": "links to GBrain's shared conventions folder and to skills GBrain keeps or still bundles on linked installs; a byte-identical copy of GBrain's skill maintained upstream"
+  },
+  {
+    "rule": "helper-closure",
+    "path": "skills/research-compendium/hardening.md",
+    "reason": "refers to GBrain's shared conventions folder and to skills GBrain keeps or still bundles on linked installs; a byte-identical copy of GBrain's skill maintained upstream"
+  },
+  {
+    "rule": "link-closure",
+    "path": "skills/research-compendium/hardening.md",
+    "reason": "links to GBrain's shared conventions folder and to skills GBrain keeps or still bundles on linked installs; a byte-identical copy of GBrain's skill maintained upstream"
+  },
+  {
+    "rule": "helper-closure",
+    "path": "skills/two-tier-extraction/hardening.md",
+    "reason": "links to GBrain's shared conventions folder, which GBrain provides on linked installs; a byte-identical copy of GBrain's skill maintained upstream"
+  },
+  {
+    "rule": "link-closure",
+    "path": "skills/two-tier-extraction/hardening.md",
+    "reason": "links to GBrain's shared conventions folder, which GBrain provides on linked installs; a byte-identical copy of GBrain's skill maintained upstream"
+  },
+  {
+    "rule": "helper-closure",
+    "path": "skills/voice-note-ingest/hardening.md",
+    "reason": "links to GBrain's shared conventions folder, which GBrain provides on linked installs; a byte-identical copy of GBrain's skill maintained upstream"
+  },
+  {
+    "rule": "link-closure",
+    "path": "skills/voice-note-ingest/hardening.md",
+    "reason": "links to GBrain's shared conventions folder, which GBrain provides on linked installs; a byte-identical copy of GBrain's skill maintained upstream"
+  },
+  {
+    "rule": "helper-closure",
+    "path": "skills/webhook-transforms/hardening.md",
+    "reason": "links to GBrain's shared conventions folder, which GBrain provides on linked installs; a byte-identical copy of GBrain's skill maintained upstream"
+  },
+  {
+    "rule": "link-closure",
+    "path": "skills/webhook-transforms/hardening.md",
+    "reason": "links to GBrain's shared conventions folder, which GBrain provides on linked installs; a byte-identical copy of GBrain's skill maintained upstream"
+  },
+  {
+    "rule": "helper-closure",
+    "path": "skills/webhook-transforms/RUNNER.md",
+    "reason": "example runner template imports ./transforms/core.mjs from the user's scaffolded webhook directory; a byte-identical copy of GBrain's skill maintained upstream"
+  },
+  {
+    "rule": "sensitive-data/secret",
+    "path": "skills/webhook-transforms/hardening.md",
+    "reason": "synthetic local smoke-test placeholder string (test-only-local-secret) in HMAC verification example; a byte-identical copy of GBrain's skill maintained upstream"
   }
 ]
