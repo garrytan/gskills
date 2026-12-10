@@ -1,7 +1,7 @@
 ---
 name: data-viz-audit
 version: 1.0.0
-description: "Deterministic data visualization integrity audit for Vega-Lite JSON, SVG, and HTML chart files: checks truncated y-axis distortion, dual-axis traps, missing axis titles or units, scatter overplotting, text-label collision, WCAG contrast, and colorblind-unsafe palettes."
+description: "Audit charts, plots, and visualization specs (Vega-Lite JSON, SVG, HTML chart embeds) for visual integrity and perceptual distortions: truncated y-axes, dual-axis traps, missing titles, axis labels, or units, overplotting, text-label collision, WCAG contrast, and colorblind-unsafe palettes."
 triggers:
   - "audit this chart for misleading axes"
   - "check Vega-Lite spec or SVG chart"
@@ -23,7 +23,7 @@ env:
 
 Use this skill to audit charts and visualization specs (Vega-Lite JSON, SVG, or HTML chart
 embeds) for deceptive axes, missing labels/units, clutter, and color-vision accessibility.
-For web/PDF typography and layout polish use `visual-design-eval` or `page-layout`;
+For general web/PDF typography and layout polish use `visual-design-eval` or `page-layout`;
 for drawing editable diagrams use `excalidraw` or `tldraw-diagram`.
 
 ## Audit a chart artifact
@@ -36,7 +36,7 @@ node skills/data-viz-audit/scripts/viz-audit.mjs figures/latency.svg --fail-on m
 Key options:
 - `--format auto|vegalite|svg|html` — override extension auto-detection.
 - `--config <thresholds.json>` — tune `max_points` (`500`), `max_categories` (`30`),
-  `max_series`, `min_cb_delta_e`, `min_text_contrast`, and `require_units`.
+  `max_series` (`8`), `min_cb_delta_e` (`12`), `min_text_contrast` (`4.5`), `require_units`.
 - `--disable <rule-id>` — suppress specific rules (repeatable or comma-separated).
 - `--fail-on high|medium|low|any|none` — threshold for exit `5` (default `high`).
 - `--out <file>` — atomic JSON report write (refuses overwrite unless `--force`).

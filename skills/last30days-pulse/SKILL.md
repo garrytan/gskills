@@ -1,15 +1,15 @@
 ---
 name: last30days-pulse
 version: 1.0.0
-description: "Gather, deduplicate, cluster, and score 30-day community discussions via official public APIs with deterministic recency bounds: zero-key feeds (HN Algolia, GitHub Search, Bluesky, arXiv, Dev.to, Reddit, RSS/Atom) plus optional keyed Exa, X, YouTube, and Perplexity adapters."
+description: "Gather, deduplicate, cluster, and score recent community discussions via official public APIs within a strict 30-day lookback: zero-key feeds (HN Algolia, GitHub Search, Bluesky, arXiv, Dev.to, Reddit, RSS/Atom) plus optional keyed Exa, X, YouTube, and Perplexity adapters with normalized scoring."
 triggers:
   - "last 30 days pulse on this topic"
-  - "30-day community buzz digest"
-  - "what have HN and GitHub discussed in the last 30 days"
+  - "community buzz over the past month"
+  - "what have HN and GitHub discussed this month"
   - "ranked digest from the last 30 days"
-  - "recent developer discussions over the last 30 days"
+  - "recent developer discussions from the past four weeks"
   - "cross-source 30-day topic pulse"
-  - "recent posts and repos from the last 30 days"
+  - "recent posts and repos from the last month"
 tools:
   - exec
   - read
@@ -89,12 +89,12 @@ last 30 days across multiple official public APIs with strict two-sided date
 bounds, URL deduplication, and engagement-normalized scoring. All fetches use
 DNS-pinned `lib/fetch-page.mjs` and `lib/x-read.mjs` (official APIs only).
 
-## Usage
+## Quick Start
 
 ```bash
 node skills/last30days-pulse/scripts/pulse.mjs --selftest --json
 node skills/last30days-pulse/scripts/pulse.mjs "local sql analytics" \
-  --now 2026-11-15T00:00:00Z \
+  --now 2026-12-07T00:00:00Z \
   --fixtures skills/last30days-pulse/examples/hello-pulse-fixtures.json --json
 ```
 
@@ -102,12 +102,12 @@ node skills/last30days-pulse/scripts/pulse.mjs "local sql analytics" \
 
 - Zero-key default sources: `hn`, `github`, `bluesky`, `arxiv`, `devto` (plus `--rss-url <url>` for RSS/Atom feeds and opt-in `reddit` official public feed or OAuth).
 - Optional keyed adapters auto-enable when set: `exa` (`EXA_API_KEY`), `x` (`X_BEARER_TOKEN`), `youtube` (`YOUTUBE_API_KEY`), `perplexity` (`PERPLEXITY_API_KEY`).
-- `--days <1..365>` (default `30`), `--now <ISO-8601>`, `--sources <csv>`, `--min-sources <n>` (default `1`), `--top <n>`, `--fixtures <json>`, `--markdown`, `--json`, `--out <path> [--force]`.
+- `--days <1..365>` (default `30`), `--now <ISO-8601>`, `--sources <csv>`, `--min-sources <n>` (default `1`), `--top <n>` (default `25`), `--fixtures <json>`, `--markdown`, `--json`, `--out <path> [--force]`.
 
 ## Scoring and Guardrails
 
-- Strictly enforces `[now - days, now]` timestamps on every item, reporting filtered `undated`, `stale`, and `future` counts.
-- Canonicalizes URLs (removing tracking params), merges cross-source duplicates, clusters near-duplicate titles by token-Jaccard similarity, and normalizes per-source log-engagement + recency + corroboration into a 0-100 score.
+- Strictly enforces `[now - days, now]` timestamps on every item, reporting excluded `undated`, `stale`, and `future` counts.
+- Canonicalizes URLs (stripping tracking params), merges cross-source duplicates, clusters near-duplicate headlines by token-Jaccard similarity, and normalizes per-source log-engagement + recency + corroboration into a 0-100 score.
 - Scrubs configured API secrets from stdout, stderr, JSON, Markdown, and error traces; fails closed with exit `4` (`GSKILLS_PULSE_NO_COVERAGE`) below `--min-sources`.
 
 ## Errors

@@ -1,7 +1,7 @@
 ---
 name: contract-review
 version: 1.0.0
-description: "Deterministic commercial contract review for an MSA, SaaS subscription, DPA, vendor agreement, or SOW: checks playbook risk deviations across liability ceilings, indemnification, IP ownership, SLA credits, and audit rights with verbatim source excerpt verification."
+description: "Audit commercial agreements (MSA, SaaS subscription, DPA, vendor contract, consulting agreement, SOW) section by section for risk and playbook deviations: liability ceilings, indemnification, IP ownership, auto-renewal, termination, SLA credits, transfer consent, and audit rights, with deterministic verbatim excerpt verification."
 triggers:
   - "review this commercial contract"
   - "section-by-section MSA risk review"
@@ -21,11 +21,11 @@ env:
 
 # Commercial Contract Review
 
-Informational review aid only; consult qualified counsel before execution.
+Informational review aid only; consult qualified counsel before signing.
 Use this skill for section-by-section audit of a single commercial agreement (MSA, SaaS,
 DPA, SOW, vendor, or consulting contract). For single NDAs use `nda-triage`; for
-multi-contract dataroom extraction use `diligence-table`; for diffing contract revisions
-use `redline-diff`.
+multi-contract data-room extraction use `diligence-table`; for diffing two versions side
+by side use `redline-diff`.
 
 ## 1. Scan clauses, spans, and risk signals
 
@@ -35,8 +35,8 @@ Run the deterministic scanner on plain-text or Markdown contract text:
 node skills/contract-review/scripts/legal-check.mjs scan --source vendor-msa.txt --mode contract --json
 ```
 
-This emits parsed `sections[]`, exact `span: [start, end]` quotes across commercial
-contract categories, risk signals (uncapped liability, broad indemnity, IP assignment,
+This emits parsed `sections[]`, exact `span: [start, end]` quotes across 12 commercial
+clause categories, risk signals (uncapped liability, broad indemnity, IP assignment,
 auto-renewal, unilateral termination, change-of-control consent, unilateral fee increases),
 and undefined capitalized terms. Absent clauses emit `status: "not_found"` with
 `searched_sections`.

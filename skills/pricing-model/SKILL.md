@@ -1,7 +1,7 @@
 ---
 name: pricing-model
 version: 1.0.0
-description: "Deterministic SaaS unit-economics pricing model audit from JSON tier and cohort specifications: computes contribution margin, LTV, LTV:CAC, CAC payback months, breakeven volume, churn/CAC sensitivity grids, arithmetic deck mismatches, and tier cannibalization."
+description: "Deterministic SaaS unit-economics pricing model audit from JSON tier and cohort specs: computes contribution margin, LTV, LTV:CAC, CAC payback months, breakeven volume, cohort retention payback, churn/CAC sensitivity grids, deck arithmetic mismatches, and tier cannibalization."
 triggers:
   - "audit this SaaS pricing model"
   - "check unit economics and LTV:CAC"
@@ -24,9 +24,9 @@ env:
 
 Run deterministic unit-economics verification on SaaS or product pricing tables,
 tier structures, and retention cohorts. Requires structured numeric inputs
-(tier pricing, variable costs, CAC, churn, or cohort retention curves).
+(tier prices, variable costs, CAC, churn, or cohort retention curves).
 
-## Usage
+## Quick Start
 
 ```bash
 node skills/pricing-model/scripts/pricing-check.mjs --selftest --json

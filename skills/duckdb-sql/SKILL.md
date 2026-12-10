@@ -1,11 +1,11 @@
 ---
 name: duckdb-sql
 version: 1.0.0
-description: "Run sandboxed read-only DuckDB CLI analytical SQL queries locally against CSV, TSV, Parquet, JSON/JSONL, or .duckdb data files: aggregations, schema inspection, and large dataset slicing with safe-mode enforcement and strict SQL validation."
+description: "Run read-only analytical SQL queries locally via host DuckDB CLI on CSV, TSV, Parquet, JSON/JSONL, or .duckdb files: relational SQL, aggregations, OVER() partitioning, schema inspection, and large dataset slicing with safe-mode, version check, and strict SQL validation."
 triggers:
   - "run a DuckDB SQL query"
   - "query local parquet or CSV with SQL"
-  - "merge local CSV and Parquet datasets with SQL"
+  - "combine local CSV and Parquet files with SQL"
   - "inspect schema of a .duckdb file"
   - "SQL aggregation or OVER analytic query on local file"
   - "slice large local parquet without a server"
@@ -30,7 +30,7 @@ use `local-eda`; for hypothesis tests and confidence intervals, use `statistical
 ```bash
 node skills/duckdb-sql/scripts/duckdb-run.mjs \
   --input orders=orders.parquet --input customers=customers.csv \
-  --sql "SELECT o.segment, SUM(o.amount) AS revenue FROM orders o WHERE o.customer_id IN (SELECT customer_id FROM customers) GROUP BY 1 ORDER BY 2 DESC" \
+  --sql "SELECT c.segment, SUM(o.amount) AS revenue FROM orders o JOIN customers c USING (customer_id) GROUP BY 1 ORDER BY 2 DESC" \
   --json
 ```
 
@@ -44,7 +44,7 @@ node skills/duckdb-sql/scripts/duckdb-run.mjs --db events.duckdb --sql "DESCRIBE
 
 - **Strictly read-only:** no write mode exists. Before spawning `duckdb`, the script rejects
   any line starting with `.` (CLI dot-commands like `.shell`, `.system`, `.output`),
-  multi-statement SQL, mutating DDL/DML/COPY/EXPORT/extension/pragma statements, host
+  multi-statement SQL, DDL/DML/COPY/EXPORT/ATTACH/INSTALL/LOAD/SET/PRAGMA/CALL, host
   functions (`getenv`, `read_text`, `glob`), and remote URLs.
 - **Safe CLI invocation:** requires host DuckDB `>= 1.2.0` (`-safe`, `allowed_paths`,
   `lock_configuration`), passes SQL strictly via `-c` with stdin closed (never stdin),

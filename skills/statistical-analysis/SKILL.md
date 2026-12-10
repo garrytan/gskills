@@ -1,7 +1,7 @@
 ---
 name: statistical-analysis
 version: 1.0.0
-description: "Deterministic statistical hypothesis testing, confidence intervals, and MDE power analysis on A/B test metrics: Welch t-test, Mann-Whitney U, Wilson binomial CI, two-proportion z-test, Pearson chi2, 2x2 Fisher exact, Cohen's d, and Benjamini-Hochberg FDR/Holm/Bonferroni adjustments."
+description: "Compute and verify statistical hypothesis tests, confidence intervals, Cohen's d, multiple-testing corrections, and power calculations on A/B test metrics: Welch t-test, Mann-Whitney U, Wilson binomial CI, two-proportion z-test, Pearson chi2, 2x2 Fisher exact, BH-FDR, Holm, Bonferroni, and MDE checks."
 triggers:
   - "run a Welch t-test or Mann-Whitney U test"
   - "check A/B test statistical significance"
@@ -31,14 +31,14 @@ Pass parameters via `--input <params.json>` or inline `--params '<json>'`:
 
 ```bash
 node skills/statistical-analysis/scripts/stats-check.mjs welch-t \
-  --params '{"a":[101,103,105,107,109],"b":[201,203,205,207,209]}' --json
+  --params '{"a":[10,12,14,16,18],"b":[20,22,24,26,28]}' --json
 ```
 
 Supported subcommands:
 - `welch-t` — two-sample Welch t-test (raw `a,b` arrays or `n1,mean1,sd1,n2,mean2,sd2`), Welch-Satterthwaite `df`, CI, `cohens_d`, `hedges_g`, and small-sample skewness/kurtosis warning.
-- `mann-whitney` — exact permutation p-value (small untied) or tie-adjusted Gaussian approximation + `rank_biserial`.
+- `mann-whitney` — exact permutation p-value (small untied) or tie-corrected normal approximation + `rank_biserial`.
 - `wilson-ci` — exact Wilson score binomial CI (`successes`, `trials`, `confidence`).
-- `two-prop-z` — two-proportion z-test (`k1,n1,k2,n2`), delta CI, and `relative_lift`.
+- `two-prop-z` — two-proportion z-test (`k1,n1,k2,n2`), difference CI, and `relative_lift`.
 - `chi-square` — `r x c` Pearson contingency test, optional `yates: true`, Cramér's V, and Cochran expected-count warning.
 - `fisher` — exact `2x2` Fisher test (`table: [[a,b],[c,d]]`) and odds ratio.
 - `fdr` — Benjamini-Hochberg `bh_q_value`, `holm_p_value`, and `bonferroni_p_value`.

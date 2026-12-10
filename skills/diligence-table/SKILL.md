@@ -1,7 +1,7 @@
 ---
 name: diligence-table
 version: 1.0.0
-description: "Deterministic due-diligence contract extraction across M&A dataroom and vendor agreement batches: normalizes structured matrix rows for CoC consent, liability ceilings, termination notice lead-times, governing law, and absent DPA flags with verbatim source excerpt verification."
+description: "Extract and normalize commercial provisions across executed contract batches (M&A dataroom, vendor audit, contract repository) into a structured due-diligence matrix tracking ownership-transfer consent, renewal deadlines, liability ceilings, termination notice lead-times, absent DPA/audit flags, and governing law, verifying every excerpt verbatim against its source file."
 triggers:
   - "build a due-diligence contract matrix"
   - "extract provisions across an M&A dataroom"
@@ -21,14 +21,14 @@ env:
 
 # Contract Diligence Table
 
-Informational review aid only; consult qualified counsel before execution.
+Informational review aid only; consult qualified counsel before signing.
 Use this skill when normalizing commercial provisions across multiple contracts in a dataroom directory.
 For a single NDA use `nda-triage`; for deep section-by-section audit of one contract use
-`contract-review`; for comparing two draft revisions use `redline-diff`.
+`contract-review`; for comparing two drafts side by side use `redline-diff`.
 
 ## 1. Batch-scan the contract directory
 
-Convert contracts to `.txt` or `.md` inside one directory (bounded file count and byte budget per
+Convert contracts to `.txt` or `.md` inside one directory (up to 200 files / 50 MiB per
 batch) and run the deterministic batch scanner:
 
 ```bash

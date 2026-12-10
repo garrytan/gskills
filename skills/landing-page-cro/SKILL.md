@@ -1,7 +1,7 @@
 ---
 name: landing-page-cro
 version: 1.0.0
-description: "Deterministic offline landing-page HTML conversion (CRO) friction audit: checks hero-viewport H1 and CTA clarity, signup field friction and ARIA input binding, social proof trust cues, mobile viewport hygiene, render-blocking scripts, and copy readability."
+description: "Audit landing-page HTML files offline for conversion rate optimization (CRO) friction: checks hero-viewport H1 and CTA clarity, signup/demo field friction, ARIA input binding, social proof trust cues, mobile viewport, render-blocking scripts, and copy readability."
 triggers:
   - "landing page CRO audit"
   - "conversion friction audit on this HTML"
@@ -24,9 +24,9 @@ env:
 
 Run a deterministic offline conversion-friction audit on local landing-page HTML
 before launch or redesign. Operates purely on saved HTML with zero network
-requests and scores 5 concrete conversion dimensions.
+requests and scores five concrete conversion dimensions.
 
-## Usage
+## Quick Start
 
 ```bash
 node skills/landing-page-cro/scripts/cro-audit.mjs --selftest --json
@@ -39,15 +39,15 @@ Pass a local HTML path (or `-` for stdin):
 
 - `--json`: emit structured JSON (`score` 0-100, 5 `dimensions`, `metrics`, `findings`, `effective_config`).
 - `--fail-on <critical|high|medium|low|none>`: exit `5` when findings meet or exceed threshold (default `high`).
-- `--disable <rule-id>` / `--config <json|file>`: override hero-H1, input-field, reading-grade, or buzzword thresholds.
+- `--disable <rule-id>` / `--config <json|file>`: override headline, form-field, reading-grade, or buzzword thresholds.
 - `--out <path> [--force]`: write report atomically; refuses existing files unless `--force` is passed.
 
 ## Audit Dimensions
 
 - **Hero and CTA clarity:** single concise `<h1>`, presence of an initial-viewport primary CTA, concrete action copy (flags vague `Submit`/`Click here`/`Learn more`), and CTA count ceiling.
 - **Signup friction:** visible field counts, accessible HTML/ARIA input association, `autocomplete` attributes, and high-friction fields (phone, address, company size) requested upfront.
-- **Social proof and trust:** testimonials, customer metrics, customer logos, star ratings, and risk-reversal cues (free trial, no-obligation cancellation, security badges).
-- **Mobile and meta hygiene:** responsive viewport meta, zoom lockout (`user-scalable=no`), render-blocking document-head scripts, fixed wide inline widths, and hero image `alt` text.
+- **Social proof and trust:** testimonials, customer metrics, logo strips, star ratings, and risk-reversal cues (free trial, cancel anytime, no credit card, security badges).
+- **Mobile and meta hygiene:** responsive viewport tag, zoom lockout (`user-scalable=no`), render-blocking `<head>` scripts, fixed wide inline widths, and hero image `alt` text.
 - **Readability:** Flesch-Kincaid grade level, wall-of-text paragraphs, and marketing buzzword density.
 
 ## Errors

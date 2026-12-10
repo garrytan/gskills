@@ -1,14 +1,14 @@
 ---
 name: nda-triage
 version: 1.0.0
-description: "Deterministic mutual or one-way NDA playbook triage: checks confidentiality scope, standard exclusions and carve-outs, survival duration, residual knowledge, non-solicit/non-compete riders, governing law, and undefined capitalized expressions with verbatim source excerpt verification."
+description: "Triage mutual or one-way NDAs and confidentiality agreements against a commercial playbook: confidentiality scope, exclusions and carve-outs, survival duration, residual knowledge, non-solicit/non-compete riders, governing law, and undefined terms, with deterministic verbatim excerpt verification against the source file."
 triggers:
   - "triage this NDA"
   - "screen a confidentiality agreement"
   - "mutual NDA playbook check"
   - "one-way NDA risk screen"
   - "check NDA residuals and carve-outs"
-  - "review NDA before execution"
+  - "review NDA before signing"
 tools:
   - exec
   - read
@@ -21,10 +21,10 @@ env:
 
 # NDA Triage
 
-Informational review aid only; consult qualified counsel before execution.
+Informational review aid only; consult qualified counsel before signing.
 Use this skill to screen a single NDA or confidentiality agreement. For full commercial
 MSAs/SaaS/DPA/SOW agreements use `contract-review`; for multi-contract batches use
-`diligence-table`; for comparing two NDA revisions use `redline-diff`.
+`diligence-table`; for comparing two revisions side by side use `redline-diff`.
 
 ## 1. Run deterministic clause scan
 
