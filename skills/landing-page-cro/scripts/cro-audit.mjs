@@ -34,6 +34,18 @@ function redactParamString(paramStr) {
   return changed ? params.toString() : paramStr;
 }
 
+function redactFragment(rawHash) {
+  if (!rawHash) return rawHash;
+  const qIdx = rawHash.indexOf("?");
+  if (qIdx >= 0) {
+    return rawHash.slice(0, qIdx + 1) + redactParamString(rawHash.slice(qIdx + 1));
+  }
+  if (rawHash.includes("=")) {
+    return redactParamString(rawHash);
+  }
+  return rawHash;
+}
+
 function sanitizeHrefForReport(raw) {
   const s = String(raw || "").trim();
   if (!s) return null;
@@ -44,9 +56,7 @@ function sanitizeHrefForReport(raw) {
     const qIdx = beforeHash.indexOf("?");
     const basePart = qIdx >= 0 ? beforeHash.slice(0, qIdx) : beforeHash;
     const cleanQuery = qIdx >= 0 ? "?" + redactParamString(beforeHash.slice(qIdx + 1)) : "";
-    const cleanHash = hashIdx >= 0
-      ? "#" + (rawHash.includes("=") ? redactParamString(rawHash) : rawHash)
-      : "";
+    const cleanHash = hashIdx >= 0 ? "#" + redactFragment(rawHash) : "";
     return basePart + cleanQuery + cleanHash;
   }
   try {
@@ -57,8 +67,8 @@ function sanitizeHrefForReport(raw) {
       for (const k of [...u.searchParams.keys()]) {
         if (SENSITIVE_QUERY_PARAM_RE.test(k)) u.searchParams.set(k, "[REDACTED]");
       }
-      if (u.hash.length > 1 && u.hash.includes("=")) {
-        u.hash = "#" + redactParamString(u.hash.slice(1));
+      if (u.hash.length > 1) {
+        u.hash = "#" + redactFragment(u.hash.slice(1));
       }
       return u.href;
     }
