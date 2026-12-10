@@ -7,6 +7,7 @@ import {
   SkillError,
   makeErrorCode,
   runCli,
+  sanitizeUrlForReport,
   schemaError as makeSchemaError,
   writeFileAtomic,
   writeJsonAtomic,
@@ -19,53 +20,10 @@ function schemaError(pointer, expected, received, opts = {}) {
   return makeSchemaError({ ...opts, pointer, expected, received });
 }
 
-const SENSITIVE_KEY_PATTERN =
-  "api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|id[_-]?token|token|auth|key|secret|password|passwd|sig|signature|client_secret|x-amz-signature|x-amz-credential|x-amz-security-token|session|jwt|bearer";
-const SENSITIVE_INLINE_PARAM_RE = new RegExp(
-  "(^|[?&#;])(" + SENSITIVE_KEY_PATTERN + ")=([^&#]*)",
-  "gi",
-);
-const SENSITIVE_ENCODED_PARAM_RE = new RegExp(
-  "(%3f|%26|%23|%3b)(" + SENSITIVE_KEY_PATTERN + ")(%3d)([^&%#]*(?:%(?!26|23|3b|3f)[0-9a-f]{2}[^&%#]*)*)",
-  "gi",
-);
-
-function redactParamSegment(segment) {
-  if (!segment) return segment;
-  let prev;
-  let cur = segment;
-  let passes = 0;
-  do {
-    prev = cur;
-    cur = cur
-      .replace(SENSITIVE_INLINE_PARAM_RE, "$1$2=[REDACTED]")
-      .replace(SENSITIVE_ENCODED_PARAM_RE, "$1$2$3[REDACTED]");
-    passes += 1;
-  } while (cur !== prev && passes < 4);
-  return cur;
-}
-
 function sanitizeHrefForReport(raw) {
   const s = String(raw || "").trim();
   if (!s) return null;
-  if (!/^[a-z][a-z0-9+.-]*:/i.test(s) && !s.startsWith("//")) {
-    const qIdx = s.indexOf("?");
-    const hIdx = s.indexOf("#");
-    const splitIdx = qIdx >= 0 && hIdx >= 0 ? Math.min(qIdx, hIdx) : Math.max(qIdx, hIdx);
-    if (splitIdx < 0) return s;
-    return s.slice(0, splitIdx) + redactParamSegment(s.slice(splitIdx));
-  }
-  try {
-    const u = new URL(s.startsWith("//") ? "https:" + s : s);
-    if (u.protocol === "http:" || u.protocol === "https:") {
-      u.username = "";
-      u.password = "";
-      const cleanSearch = u.search ? "?" + redactParamSegment(u.search.slice(1)) : "";
-      const cleanHash = u.hash ? "#" + redactParamSegment(u.hash.slice(1)) : "";
-      return u.origin + u.pathname + cleanSearch + cleanHash;
-    }
-  } catch {}
-  return s.replace(/([a-z][a-z0-9+.-]*:\/\/)([^/@\s]+@)/gi, "$1[REDACTED]@");
+  return sanitizeUrlForReport(s);
 }
 
 

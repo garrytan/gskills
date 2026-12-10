@@ -8,6 +8,7 @@ import {
   SkillError,
   makeErrorCode,
   runCli,
+  sanitizeUrlForReport as sharedSanitizeUrlForReport,
   schemaError as makeSchemaError,
   scrubSecrets,
   writeFileAtomic,
@@ -110,28 +111,12 @@ function isAbsoluteHttpUrl(raw) {
   }
 }
 
-const SENSITIVE_QUERY_PARAM_RE = /^(?:api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|id[_-]?token|token|auth|key|secret|password|passwd|sig|signature|client_secret|x-amz-signature|x-amz-credential|x-amz-security-token|session|jwt|bearer)$/i;
-
 function scrubUserinfoText(raw) {
   return scrubSecrets(String(raw ?? "").replace(/([a-z][a-z0-9+.-]*:\/\/)([^/@\s]+@)/gi, "$1[REDACTED]@"));
 }
 
 export function sanitizeUrlForReport(raw) {
-  if (raw === null || raw === undefined) return raw;
-  const s = String(raw).trim();
-  if (!s) return s;
-  try {
-    const u = new URL(s);
-    if (u.protocol === "http:" || u.protocol === "https:") {
-      u.username = "";
-      u.password = "";
-      for (const k of [...u.searchParams.keys()]) {
-        if (SENSITIVE_QUERY_PARAM_RE.test(k)) u.searchParams.set(k, "[REDACTED]");
-      }
-      return u.href;
-    }
-  } catch {}
-  return scrubUserinfoText(s);
+  return sharedSanitizeUrlForReport(raw);
 }
 
 function normalizeUrlForCompare(raw) {
@@ -298,9 +283,27 @@ export function lintRobotsTxt(robotsText, { targetPath = null, disabled = new Se
   }
 
   const starGroups = groups.filter((g) => g.agents.includes("*"));
-  const blocksAll = starGroups.some(
-    (g) => g.rules.some((r) => r.type === "disallow" && r.pattern === "/") && !g.rules.some((r) => r.type === "allow" && r.pattern === "/"),
-  );
+  const starRules = starGroups.flatMap((g) => g.rules);
+  const pickWinningRule = (candidatePath) => {
+    let best = null;
+    for (const r of starRules) {
+      if (!r.pattern) continue;
+      if (!robotsRuleMatches(candidatePath, r.pattern)) continue;
+      if (!best || r.pattern.length > best.pattern.length || (r.pattern.length === best.pattern.length && r.type === "allow")) {
+        best = r;
+      }
+    }
+    return best;
+  };
+  const hasRootDisallow = starRules.some((r) => r.type === "disallow" && (r.pattern === "/" || r.pattern === "/*"));
+  const hasEffectiveAllow = starRules.some((r) => {
+    if (r.type !== "allow" || !r.pattern) return false;
+    const probe = r.pattern.replace(/\$$/, "").replace(/\*/g, "");
+    if (!probe) return false;
+    const winner = pickWinningRule(probe);
+    return winner?.type === "allow";
+  });
+  const blocksAll = hasRootDisallow && !hasEffectiveAllow;
   if (blocksAll) {
     add("seo/robots-disallow-all", "critical", "robots.txt blocks all crawlers (User-agent: * with Disallow: /).");
   }
@@ -309,20 +312,13 @@ export function lintRobotsTxt(robotsText, { targetPath = null, disabled = new Se
   }
 
   let targetBlocked = false;
-  if (targetPath && starGroups.length > 0) {
-    let best = null;
-    for (const g of starGroups) {
-      for (const r of g.rules) {
-        if (!r.pattern) continue;
-        if (!robotsRuleMatches(targetPath, r.pattern)) continue;
-        if (!best || r.pattern.length > best.pattern.length || (r.pattern.length === best.pattern.length && r.type === "allow")) {
-          best = r;
-        }
-      }
-    }
+  if (targetPath && starRules.length > 0) {
+    const best = pickWinningRule(targetPath);
     if (best && best.type === "disallow") {
       targetBlocked = true;
-      add("seo/robots-target-blocked", "high", "Target path '" + targetPath + "' is blocked by robots.txt rule Disallow: " + best.pattern + ".", { path: targetPath, rule: best.pattern });
+      const safePath = sanitizeUrlForReport(targetPath);
+      const safeRule = sanitizeUrlForReport(best.pattern);
+      add("seo/robots-target-blocked", "high", "Target path '" + safePath + "' is blocked by robots.txt rule Disallow: " + safeRule + ".", { path: safePath, rule: safeRule });
     }
   }
 

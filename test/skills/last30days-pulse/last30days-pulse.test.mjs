@@ -15,6 +15,7 @@ import {
   processPulseItems,
   runPulse,
   runPulseCli,
+  sanitizeUrlForReport,
 } from "../../../skills/last30days-pulse/scripts/pulse.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("../../..", import.meta.url)));
@@ -461,5 +462,16 @@ describe("last30days-pulse", () => {
     expect(seenGets[0].auth).toBe("Bearer " + fakeToken);
     expect(report.coverage.ok).toBe(1);
     expect(report.items.length).toBe(1);
+  });
+
+  test("sanitizeUrlForReport redacts fragment, hash-route, percent-encoded, and mixed-encoded secrets", () => {
+    const cleaned = sanitizeUrlForReport(
+      "https://user:pass@example.com/cb?%74oken=pct_1&next=%2Fapp%3Fapi_key=mixed_2&token=a%3Fb_tail&ok=1#access_token=frag_3&/oauth?code=oauth_4&tab=2",
+    );
+    for (const secret of ["user", "pass", "pct_1", "mixed_2", "b_tail", "frag_3", "oauth_4"]) {
+      expect(cleaned).not.toContain(secret);
+    }
+    expect(cleaned).toContain("ok=1");
+    expect(cleaned).toContain("tab=2");
   });
 });

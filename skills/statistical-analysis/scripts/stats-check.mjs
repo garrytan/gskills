@@ -395,17 +395,45 @@ export function welchTTest(input = {}) {
 
 // ---------- 2. Mann-Whitney U Test (Exact DP for small untied + Tie-Corrected Normal) ----------
 
+const MAX_EXACT_MW_CELLS = 2_000_000;
+const MAX_EXACT_MW_OPS = 50_000_000;
+
 function exactMannWhitneyCdf(u, n1, n2) {
   // Count number of ways to achieve sum <= u in an n1 x n2 lattice (exact Mann-Whitney U distribution)
   const maxU = n1 * n2;
-  const target = Math.min(Math.floor(u), maxU);
-  if (target < 0) return 0;
-  // dp[i][s] = number of combinations of i items from n1+n2 giving U-sum = s
-  const dp = Array.from({ length: n1 + 1 }, () => new Float64Array(target + 1));
+  const rawTarget = Math.min(Math.floor(u), maxU);
+  if (rawTarget < 0) return 0;
+  if (rawTarget >= maxU) return 1;
+  const useComplement = rawTarget > maxU / 2;
+  const target = useComplement ? (maxU - rawTarget - 1) : rawTarget;
+  const small = Math.min(n1, n2);
+  const large = Math.max(n1, n2);
+  const dpCells = (small + 1) * (target + 1);
+  const dpOps = (small + large) * small * (target + 1);
+  if (dpCells > MAX_EXACT_MW_CELLS || dpOps > MAX_EXACT_MW_OPS) {
+    throw statError(
+      "LIMIT_EXCEEDED",
+      "Exact Mann-Whitney DP exceeds safe memory/work cap for n1=" + n1 + ", n2=" + n2 + "; use method='asymptotic' or 'auto'.",
+      {
+        exitCode: EXIT_CODES.UNAVAILABLE,
+        fix: "Pass method='asymptotic' or method='auto' for large samples.",
+        context: {
+          n1,
+          n2,
+          estimated_dp_cells: dpCells,
+          max_dp_cells: MAX_EXACT_MW_CELLS,
+          estimated_dp_ops: dpOps,
+          max_dp_ops: MAX_EXACT_MW_OPS,
+        },
+      },
+    );
+  }
+  // dp[i][s] = number of combinations of i items from small+large giving U-sum = s
+  const dp = Array.from({ length: small + 1 }, () => new Float64Array(target + 1));
   dp[0][0] = 1;
-  for (let step = 0; step < n1 + n2; step += 1) {
-    const iMax = Math.min(n1, step + 1);
-    const iMin = Math.max(1, step + 1 - n2);
+  for (let step = 0; step < small + large; step += 1) {
+    const iMax = Math.min(small, step + 1);
+    const iMin = Math.max(1, step + 1 - large);
     for (let i = iMax; i >= iMin; i -= 1) {
       const zerosSoFar = step + 1 - i;
       for (let s = zerosSoFar; s <= target; s += 1) {
@@ -414,9 +442,10 @@ function exactMannWhitneyCdf(u, n1, n2) {
     }
   }
   let ways = 0;
-  for (let s = 0; s <= target; s += 1) ways += dp[n1][s];
-  const total = Math.exp(logChoose(n1 + n2, n1));
-  return Math.min(1, ways / total);
+  for (let s = 0; s <= target; s += 1) ways += dp[small][s];
+  const total = Math.exp(logChoose(small + large, small));
+  const cdf = Math.min(1, Math.max(0, ways / total));
+  return useComplement ? Math.min(1, Math.max(0, 1 - cdf)) : cdf;
 }
 
 export function mannWhitneyU(input = {}) {
@@ -953,8 +982,10 @@ export function powerAnalysis(input = {}) {
       const pb = (p1 + rActual * p2) / (1 + rActual);
       const seNull = Math.sqrt(pb * (1 - pb) * (1 / n1 + 1 / n2));
       const seAlt = Math.sqrt((p1 * (1 - p1)) / n1 + (p2 * (1 - p2)) / n2);
-      const zStat = (diff - zAlpha * seNull) / seAlt;
-      const achieved = normalCdf(zStat);
+      const upperTail = normalCdf((diff - zAlpha * seNull) / seAlt);
+      const achieved = alternative === "two-sided"
+        ? Math.min(1, upperTail + normalCdf((-diff - zAlpha * seNull) / seAlt))
+        : upperTail;
       const z80 = normalQuantile(0.8);
       const mde80 = (zAlpha + z80) * Math.sqrt(p1 * (1 - p1) * (1 / n1 + 1 / n2));
       return {

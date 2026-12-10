@@ -10,7 +10,9 @@ import {
   EXIT_CODES,
   SkillError,
   makeErrorCode,
+  SENSITIVE_URL_PARAM_RE,
   runCli,
+  sanitizeUrlForReport as sharedSanitizeUrlForReport,
   schemaError as makeSchemaError,
   scrubObject,
   scrubSecrets,
@@ -56,8 +58,6 @@ export const DEFAULT_CONFIG = Object.freeze({
   weight_corroboration: 0.2,
 });
 
-const SENSITIVE_QUERY_PARAM_RE = /^(?:api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|id[_-]?token|token|auth|key|secret|password|passwd|sig|signature|client_secret|x-amz-signature|x-amz-credential|x-amz-security-token|session|jwt|bearer)$/i;
-
 function scrubUserinfoAndSecrets(text, secretValues = []) {
   const noUserinfo = String(text ?? "").replace(/([a-z][a-z0-9+.-]*:\/\/)([^/@\s]+@)/gi, "$1[REDACTED]@");
   return scrubSecrets(noUserinfo, secretValues, { redactShapes: true });
@@ -65,18 +65,7 @@ function scrubUserinfoAndSecrets(text, secretValues = []) {
 
 export function sanitizeUrlForReport(raw, secretValues = []) {
   if (!raw || typeof raw !== "string") return "";
-  try {
-    const u = new URL(raw.trim());
-    if (u.protocol === "http:" || u.protocol === "https:") {
-      u.username = "";
-      u.password = "";
-      for (const k of [...u.searchParams.keys()]) {
-        if (SENSITIVE_QUERY_PARAM_RE.test(k)) u.searchParams.set(k, "[REDACTED]");
-      }
-      return scrubUserinfoAndSecrets(u.href, secretValues);
-    }
-  } catch {}
-  return scrubUserinfoAndSecrets(raw, secretValues);
+  return sharedSanitizeUrlForReport(raw, { secretValues });
 }
 
 const TRACKING_PARAMS = new Set([
@@ -191,7 +180,7 @@ export function canonicalizeUrl(raw) {
     const kept = [];
     for (const [k, v] of u.searchParams.entries()) {
       const lk = k.toLowerCase();
-      if (lk.startsWith("utm_") || TRACKING_PARAMS.has(lk) || SENSITIVE_QUERY_PARAM_RE.test(lk)) continue;
+      if (lk.startsWith("utm_") || TRACKING_PARAMS.has(lk) || SENSITIVE_URL_PARAM_RE.test(lk)) continue;
       kept.push([k, v]);
     }
     kept.sort((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]));

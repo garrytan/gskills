@@ -252,4 +252,48 @@ describe("statistical-analysis skill", () => {
       expect(() => multipleTesting({ p_values: [{ id: "H1", p_value: badVal }] })).toThrow(/p-value/i);
     }
   });
+
+  test("two-sided proportion power includes both rejection tails and exact Mann-Whitney bounds DP work", () => {
+    const nearNull = powerAnalysis({
+      mode: "proportions",
+      baseline_rate: 0.5,
+      treatment_rate: 0.500001,
+      n1: 100,
+      n2: 100,
+      alpha: 0.05,
+      alternative: "two-sided",
+    });
+    expect(Math.abs(nearNull.achieved_power - 0.05)).toBeLessThan(1e-4);
+
+    const oneSided = powerAnalysis({
+      mode: "proportions",
+      baseline_rate: 0.5,
+      treatment_rate: 0.500001,
+      n1: 100,
+      n2: 100,
+      alpha: 0.05,
+      alternative: "greater",
+    });
+    expect(Math.abs(oneSided.achieved_power - 0.05)).toBeLessThan(1e-4);
+
+    // Exact Mann-Whitney complement symmetry when U > maxU/2
+    const mwLow = mannWhitneyU({ a: [1, 2, 3, 4], b: [10, 11, 12, 13], method: "exact", alternative: "less" });
+    const mwHigh = mannWhitneyU({ a: [10, 11, 12, 13], b: [1, 2, 3, 4], method: "exact", alternative: "greater" });
+    expect(Math.abs(mwLow.p_value - mwHigh.p_value)).toBeLessThan(1e-12);
+    const mwMidA = mannWhitneyU({ a: [1, 3, 5, 7], b: [2, 4, 6, 8], method: "exact", alternative: "less" });
+    const mwMidB = mannWhitneyU({ a: [2, 4, 6, 8], b: [1, 3, 5, 7], method: "exact", alternative: "greater" });
+    expect(Math.abs(mwMidA.p_value - mwMidB.p_value)).toBeLessThan(1e-12);
+
+    // Exact Mann-Whitney refuses oversized DP allocations cleanly instead of OOMing
+    const bigA = Array.from({ length: 150 }, (_, i) => i * 2);
+    const bigB = Array.from({ length: 150 }, (_, i) => i * 2 + 1);
+    let caught = null;
+    try {
+      mannWhitneyU({ a: bigA, b: bigB, method: "exact" });
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).not.toBeNull();
+    expect(caught.code).toBe("GSKILLS_STAT_LIMIT_EXCEEDED");
+  });
 });

@@ -282,4 +282,20 @@ describe("duckdb-sql skill", () => {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
+
+  test("rewriteDeclaredInputRefs only rewrites parsed relation refs and never mutates dollar-quoted strings, string literals, or comments", () => {
+    const inputs = [{ alias: "sales", rawPath: "sales.csv", absPath: "/x/sales.csv", realPath: "/x/sales.csv", baseName: "sales.csv" }];
+    const dollarSql = "SELECT $$FROM 'sales.csv' read_csv('sales.csv')$$ AS note, * FROM 'sales.csv'";
+    expect(rewriteDeclaredInputRefs(dollarSql, inputs)).toBe(
+      "SELECT $$FROM 'sales.csv' read_csv('sales.csv')$$ AS note, * FROM \"sales\"",
+    );
+    const literalSql = "SELECT 'FROM ''sales.csv'' read_csv(''sales.csv'')' AS s FROM read_csv('sales.csv')";
+    expect(rewriteDeclaredInputRefs(literalSql, inputs)).toBe(
+      "SELECT 'FROM ''sales.csv'' read_csv(''sales.csv'')' AS s FROM \"sales\"",
+    );
+    const commentSql = "SELECT /* FROM 'sales.csv' */ 1 FROM 'sales.csv' JOIN read_parquet('sales.csv')";
+    expect(rewriteDeclaredInputRefs(commentSql, inputs)).toBe(
+      "SELECT /* FROM 'sales.csv' */ 1 FROM \"sales\" JOIN \"sales\"",
+    );
+  });
 });

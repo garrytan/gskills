@@ -593,22 +593,67 @@ export function buildTrustedIngestSql(inputs, { memoryLimit = DEFAULT_MEMORY_LIM
   return stmts.join(" ");
 }
 
-// Rewrite exact quoted references to declared --input paths in validated user SQL so queries
-// written as read_csv('sales.csv') or FROM 'sales.csv' run cleanly inside strict -safe mode.
+const DECLARED_READER_NAMES = new Set([
+  "read_csv_auto",
+  "read_csv",
+  "read_parquet",
+  "read_json_auto",
+  "read_json",
+  "read_ndjson_auto",
+  "read_ndjson",
+]);
+
+// Rewrite exact parsed relation references to declared --input paths in validated user SQL so queries
+// written as read_csv('sales.csv') or FROM 'sales.csv' run cleanly inside strict safe mode without
+// altering string literals, dollar-quoted strings, quoted identifiers, or comments.
 export function rewriteDeclaredInputRefs(validatedSql, inputs) {
   if (!inputs.length) return validatedSql;
-  let out = validatedSql;
-  const readerNames = "(?:read_csv_auto|read_csv|read_parquet|read_json_auto|read_json|read_ndjson_auto|read_ndjson)";
+  const aliasByPath = new Map();
   for (const inp of inputs) {
-    const candidates = new Set([inp.rawPath, inp.absPath, inp.realPath, inp.baseName]);
-    for (const cand of candidates) {
-      const esc = cand.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      const fnRe = new RegExp("\\b" + readerNames + "\\s*\\(\\s*'" + esc + "'\\s*\\)", "gi");
-      out = out.replace(fnRe, sqlQuoteIdent(inp.alias));
-      const fromRe = new RegExp("(\\b(?:FROM|JOIN)\\s+)'" + esc + "'", "gi");
-      out = out.replace(fromRe, "$1" + sqlQuoteIdent(inp.alias));
+    const quotedAlias = sqlQuoteIdent(inp.alias);
+    for (const cand of [inp.rawPath, inp.absPath, inp.realPath, inp.baseName]) {
+      if (cand && !aliasByPath.has(cand)) aliasByPath.set(cand, quotedAlias);
     }
   }
+  if (aliasByPath.size === 0) return validatedSql;
+  const tokens = tokenizeSql(validatedSql);
+  const edits = [];
+  for (let i = 0; i < tokens.length; i += 1) {
+    const tok = tokens[i];
+    if (tok.type !== "word") continue;
+    const low = tok.value.toLowerCase();
+    if (
+      DECLARED_READER_NAMES.has(low)
+      && tokens[i + 1]?.type === "punct" && tokens[i + 1].value === "("
+      && tokens[i + 2]?.type === "string" && validatedSql[tokens[i + 2].start] === "'"
+      && tokens[i + 3]?.type === "punct" && tokens[i + 3].value === ")"
+    ) {
+      const replacement = aliasByPath.get(tokens[i + 2].value);
+      if (replacement) {
+        edits.push({ start: tok.start, end: tokens[i + 3].end, text: replacement });
+        i += 3;
+        continue;
+      }
+    }
+    if (
+      (low === "from" || low === "join")
+      && tokens[i + 1]?.type === "string" && validatedSql[tokens[i + 1].start] === "'"
+    ) {
+      const replacement = aliasByPath.get(tokens[i + 1].value);
+      if (replacement) {
+        edits.push({ start: tokens[i + 1].start, end: tokens[i + 1].end, text: replacement });
+        i += 1;
+      }
+    }
+  }
+  if (edits.length === 0) return validatedSql;
+  let out = "";
+  let cursor = 0;
+  for (const e of edits) {
+    out += validatedSql.slice(cursor, e.start) + e.text;
+    cursor = e.end;
+  }
+  out += validatedSql.slice(cursor);
   return out;
 }
 

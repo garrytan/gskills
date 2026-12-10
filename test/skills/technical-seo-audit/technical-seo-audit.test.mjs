@@ -261,4 +261,33 @@ describe("technical-seo-audit", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test("redacts fragment/encoded URL secrets, respects Disallow:/ + Allow:/public, and scrubs blocked targetPath", () => {
+    const fragClean = sanitizeUrlForReport("https://example.com/cb#access_token=frag_tok_1&/oauth?code=auth_code_2&step=1");
+    expect(fragClean).not.toContain("frag_tok_1");
+    expect(fragClean).not.toContain("auth_code_2");
+    expect(fragClean).toContain("step=1");
+
+    const encClean = sanitizeUrlForReport("https://example.com/login?%74oken=pct_secret&next=/cb%3Fapi_key=mixed_secret&token=head%3Ftail_secret&ok=1");
+    expect(encClean).not.toContain("pct_secret");
+    expect(encClean).not.toContain("mixed_secret");
+    expect(encClean).not.toContain("tail_secret");
+    expect(encClean).toContain("ok=1");
+
+    const selectiveRobots = lintRobotsTxt("User-agent: *\nDisallow: /\nAllow: /public/\nSitemap: https://example.com/sitemap.xml\n", {
+      targetPath: "/private/dashboard?token=super_secret_q&page=2",
+    });
+    expect(selectiveRobots.blocks_all).toBe(false);
+    expect(selectiveRobots.findings.some((f) => f.rule_id === "seo/robots-disallow-all")).toBe(false);
+    expect(selectiveRobots.target_blocked).toBe(true);
+    const blockedFinding = selectiveRobots.findings.find((f) => f.rule_id === "seo/robots-target-blocked");
+    expect(blockedFinding).toBeDefined();
+    expect(blockedFinding.path).not.toContain("super_secret_q");
+    expect(blockedFinding.message).not.toContain("super_secret_q");
+    expect(blockedFinding.path).toContain("page=2");
+
+    const fullBlock = lintRobotsTxt("User-agent: *\nDisallow: /\n");
+    expect(fullBlock.blocks_all).toBe(true);
+    expect(fullBlock.findings.some((f) => f.rule_id === "seo/robots-disallow-all")).toBe(true);
+  });
 });
