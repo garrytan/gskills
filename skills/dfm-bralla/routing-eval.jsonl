@@ -1,0 +1,20 @@
+{"id":"dfm-bralla-d01","intent":"The mill quote for bracket.step is high. Which pocket depths and inside corner radii force extra tools or setups?","expected_skill":"dfm-bralla","source":"skill-text","half":"dev"}
+{"id":"dfm-bralla-d02","intent":"Review this molded housing for sink marks where thick bosses meet the outer wall. What geometry can we change before tooling?","expected_skill":"dfm-bralla","source":"skill-text","half":"dev"}
+{"id":"dfm-bralla-d03","intent":"The lid uses four different screws and must be flipped twice. Can you audit the assembly sequence for avoidable handling?","expected_skill":"dfm-bralla","source":"skill-text","half":"dev"}
+{"id":"dfm-bralla-d04","intent":"Check the pilot holes and surrounding plastic on these heat-set insert bosses before we print another enclosure.","expected_skill":"dfm-bralla","source":"skill-text","half":"dev"}
+{"id":"dfm-bralla-d05","intent":"Our machined cover specifies a tight tolerance even on cosmetic faces. Which features can we relax without losing function?","expected_skill":"dfm-bralla","source":"skill-text","half":"dev"}
+{"id":"dfm-bralla-d06","intent":"How should we orient this printed latch so normal use doesn't pull the layers apart? Review its print manufacturability.","expected_skill":"dfm-bralla","source":"skill-text","half":"dev"}
+{"id":"dfm-bralla-d07","intent":"The operator can assemble the spacer backwards and still close the cover. Suggest a mistake-proof feature that adds no loose parts.","expected_skill":"dfm-bralla","source":"skill-text","half":"dev"}
+{"id":"dfm-bralla-d08","intent":"A cutter can't reach the back of this deep slot. Can we redesign it to keep the part machinable in a single setup?","expected_skill":"dfm-bralla","source":"skill-text","half":"dev"}
+{"id":"dfm-bralla-d09","intent":"Look at the draft and parting direction on this injection-molded tray and flag undercuts that would require slides.","expected_skill":"dfm-bralla","source":"skill-text","half":"dev"}
+{"id":"dfm-bralla-d10","intent":"The enclosure takes too long to put together. Compare captive hardware and self-locating tabs for a one-direction assembly.","expected_skill":"dfm-bralla","source":"skill-text","half":"dev"}
+{"id":"dfm-bralla-d11","intent":"The bracket geometry is frozen. Compare verified lead times and minimum order quantities for the off-the-shelf alternatives.","expected_skill":"hardware-supply-chain","source":"skill-text","half":"dev"}
+{"id":"dfm-bralla-d12","intent":"Review the third-angle view placement and hidden-line precedence on this existing bracket drawing.","expected_skill":"technical-drawing-giesecke","source":"skill-text","half":"dev"}
+{"id":"dfm-bralla-d13","intent":"Generate the release drawing PDF for this machined carrier from carrier.step and its parameter sheet.","expected_skill":"engineering-blueprint-pdf","source":"skill-text","half":"dev"}
+{"id":"dfm-bralla-d14","intent":"The circuit board vendor wants a new drill table. Check the board's via aspect ratios and minimum annular ring.","expected_skill":"printed-circuits-coombs","source":"skill-text","half":"dev"}
+{"id":"dfm-bralla-d15","intent":"Typeset a print-ready trifold brochure for the workshop using the approved text and photos.","expected_skill":"page-layout","source":"skill-text","half":"dev"}
+{"id":"dfm-bralla-d16","intent":"Open a pull request for the committed quoting script fix and summarize the change and tests.","expected_skill":"code-pr","source":"skill-text","half":"dev"}
+{"id":"dfm-bralla-d17","intent":"Grade the typography and spacing in this finished catalog spread; I want a design critique, not new copy.","expected_skill":"visual-design-eval","source":"skill-text","half":"dev"}
+{"id":"dfm-bralla-d18","intent":"How many sides does a hexagon have?","expected_skill":null,"source":"skill-text","half":"dev"}
+{"id":"dfm-bralla-d19","intent":"What is the difference between mass and weight?","expected_skill":null,"source":"skill-text","half":"dev"}
+{"id":"dfm-bralla-d20","intent":"Can a leap year have fifty-three Mondays?","expected_skill":null,"source":"skill-text","half":"dev"}
