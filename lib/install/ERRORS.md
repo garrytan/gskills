@@ -152,6 +152,11 @@ Every install writes a journal to `~/.gskills/install-journal.json` before it ch
 | GSKILLS_HERMES_ALLOWLIST_REFUSED | 1 | none | 0 |
 | GSKILLS_HERMES_GBRAIN_HOOK_CONFLICT | 1 | partial | 0 |
 | GSKILLS_DOCTOR_HERMES | 1 | none | 0 |
+| GSKILLS_GROK_BOT_DIR_MISSING | 1 | none | 3 |
+| GSKILLS_GROK_BOT_PATH_UNSAFE | 1 | none | 0 |
+| GSKILLS_GROK_BOT_BRAIN_UNAVAILABLE | 1 | none | 0 |
+| GSKILLS_GROK_BOT_RENDER_FAILED | 1 | partial | 0 |
+| GSKILLS_DOCTOR_GROK_BOT | 1 | none | 0 |
 | GSKILLS_FOLLOW_SAFETY_BLOCKED | 5 | none | 0 |
 | GSKILLS_FOLLOW_SAFETY_AUDIT_FAILED | 8 | none | 1 |
 | GSKILLS_COMPOSE_NOT_FOUND | 1 | none | 0 |
@@ -782,6 +787,26 @@ The remote GBrain launcher failed to start, vanished after being recorded in `st
 ## gskills_remote_host_only_dependency
 
 A selected skill declares a required `composes:` dependency on a host-only skill that is skipped by default under `install_profile: "remote"`. Either opt in with `--include-host-only` (or `gskills add <skill>`) or drop the composing skill.
+
+## gskills_grok_bot_dir_missing
+
+The target Grok Bot workflows directory (or its parent when auto-creating from a default or stored path) does not exist. Nothing was changed. Pass `--grok-bot-dir <dir>`, set `GSKILLS_GROK_BOT_DIR`, pass `--skip-harness grok-bot`, or detach with `gskills uninstall --harness grok-bot`.
+
+## gskills_grok_bot_path_unsafe
+
+The requested Grok Bot workflows directory is a symbolic link, is not a directory, overlaps `$GSKILLS_HOME` or the source checkout, contains a symlink escape below the root, or attempts to relocate an active Grok Bot root while managed workflows exist. Nothing was changed. Point to a real non-overlapping directory (or detach first with `gskills uninstall --harness grok-bot --yes`).
+
+## gskills_grok_bot_brain_unavailable
+
+`--with-brain` was requested for Grok Bot, but neither a working remote `gbrain` launcher (`whoami --json` with `transport: "oauth" | "legacy"`) nor a probe-validated `--brain-bridge <executable>` was available. Nothing was changed. Pass a valid `--brain-bridge <executable>`, configure a remote `gbrain` launcher (`--gbrain-root` / `--gbrain-bin`), or omit `--with-brain` to install the 89 standalone skills.
+
+## gskills_grok_bot_render_failed
+
+One or more Grok Bot workflow folders failed frontmatter YAML verification or absolute-path rewriting (missing backing script or residual relative reference). Inspect the named skill and repair with `gskills sync`.
+
+## gskills_doctor_grok_bot
+
+`gskills doctor` detected drift or an integrity issue in Grok Bot workflows (missing managed workflow, unrecorded local edit, dangling or stale `$GSKILLS_HOME` backing scripts, symlink planted inside a workflow folder, or unavailable remote brain adapter). Nothing was changed; follow the printed fix (such as `gskills sync` or `--take-upstream-skill <slug>`).
 
 ## Composable skill diagnostics and fixes
 

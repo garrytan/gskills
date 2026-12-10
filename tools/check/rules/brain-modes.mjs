@@ -57,17 +57,24 @@ function validateRemoteMetadata(file, name, entry, fmData, spawnsGbrainScript, o
   if (typeof rm.requires_gbrain_cli !== "boolean") {
     out.push(finding(id, file, 0, name + " remote_mcp.requires_gbrain_cli must be a boolean"));
   }
-  if (!isUniqueStringArray(rm.required_ops)) {
-    out.push(finding(id, file, 0, name + " remote_mcp.required_ops must be a unique array of operation names"));
+  if (!isUniqueStringArray(rm.required_ops) || rm.required_ops.some((op) => !/^[a-z][a-z0-9_]*$/.test(op))) {
+    out.push(finding(id, file, 0, name + " remote_mcp.required_ops must be a unique array of lowercase snake_case operation names"));
+  } else if (rm.supported === true && entry.brain_mode === "required" && rm.required_ops.length === 0) {
+    out.push(finding(id, file, 0, name + " remote_mcp.required_ops must list at least one operation when supported is true"));
   }
-  if (!isUniqueStringArray(rm.optional_ops)) {
-    out.push(finding(id, file, 0, name + " remote_mcp.optional_ops must be a unique array of operation names"));
+  if (!isUniqueStringArray(rm.optional_ops) || rm.optional_ops.some((op) => !/^[a-z][a-z0-9_]*$/.test(op))) {
+    out.push(finding(id, file, 0, name + " remote_mcp.optional_ops must be a unique array of lowercase snake_case operation names"));
   }
   if (typeof rm.requires_unconstrained_write !== "boolean") {
     out.push(finding(id, file, 0, name + " remote_mcp.requires_unconstrained_write must be a boolean"));
   }
   if (rm.expected_after !== null && (typeof rm.expected_after !== "string" || !rm.expected_after.trim())) {
     out.push(finding(id, file, 0, name + " remote_mcp.expected_after must be null or a non-empty string"));
+  }
+  if (rm.reason !== undefined && rm.reason !== null && (typeof rm.reason !== "string" || !rm.reason.trim())) {
+    out.push(finding(id, file, 0, name + " remote_mcp.reason must be null or a non-empty string"));
+  } else if (rm.supported === false && (typeof rm.reason !== "string" || !rm.reason.trim())) {
+    out.push(finding(id, file, 0, name + " remote_mcp.reason must explain why supported is false"));
   }
 
   // Cross-field invariants
@@ -130,7 +137,10 @@ export function run(ctx) {
       continue;
     }
     if (declared === "none") {
-      if (entry.brain_ops !== undefined || entry.remote_status !== undefined || entry.remote_mcp !== undefined) {
+      if (entry.remote_mcp !== undefined) {
+        out.push(finding(id, file, 0, name + " declares remote_mcp, which is not valid on brain_mode: none skills"));
+      }
+      if (entry.brain_ops !== undefined || entry.remote_status !== undefined) {
         out.push(finding(id, file, 0, name + " has brain_mode: none and must not declare remote metadata"));
       }
       continue;

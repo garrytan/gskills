@@ -21,7 +21,8 @@
           "add_link"
         ],
         "requires_unconstrained_write": true,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "analysis-pdf-replication-appendix": {
@@ -53,7 +54,8 @@
           "add_link"
         ],
         "requires_unconstrained_write": true,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "asi-open-source": {
@@ -81,7 +83,8 @@
           "append_page"
         ],
         "requires_unconstrained_write": true,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "audience-track-planning": {
@@ -106,7 +109,8 @@
           "get_page"
         ],
         "requires_unconstrained_write": true,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "automate-workflow": {
@@ -130,7 +134,8 @@
           "query"
         ],
         "requires_unconstrained_write": false,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "blender-cad-render": {
@@ -156,7 +161,8 @@
           "add_link"
         ],
         "requires_unconstrained_write": true,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "bms-andrea": {
@@ -183,7 +189,8 @@
           "add_link"
         ],
         "requires_unconstrained_write": true,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "book-mirror-synthesis": {
@@ -207,7 +214,8 @@
           "add_link"
         ],
         "requires_unconstrained_write": true,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "book-to-skills": {
@@ -228,7 +236,8 @@
           "get_page"
         ],
         "requires_unconstrained_write": true,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "brain-enrichment-pipeline": {
@@ -253,7 +262,8 @@
           "extract_entities"
         ],
         "requires_unconstrained_write": true,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "brain-export": {
@@ -268,7 +278,8 @@
         "required_ops": [],
         "optional_ops": [],
         "requires_unconstrained_write": false,
-        "expected_after": null
+        "expected_after": null,
+        "reason": "requires host gbrain export"
       }
     },
     "brain-image-embed": {
@@ -291,7 +302,8 @@
           "edit_page"
         ],
         "requires_unconstrained_write": true,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "brain-librarian": {
@@ -308,7 +320,8 @@
         "required_ops": [],
         "optional_ops": [],
         "requires_unconstrained_write": false,
-        "expected_after": null
+        "expected_after": null,
+        "reason": "requires host gbrain sync, embed, and repair"
       }
     },
     "brain-pdf": {
@@ -328,7 +341,8 @@
           "query"
         ],
         "requires_unconstrained_write": false,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "brain-plan": {
@@ -351,7 +365,8 @@
           "add_link"
         ],
         "requires_unconstrained_write": true,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "brain-storage": {
@@ -366,7 +381,8 @@
         "required_ops": [],
         "optional_ops": [],
         "requires_unconstrained_write": false,
-        "expected_after": null
+        "expected_after": null,
+        "reason": "requires host gbrain storage, git, and sync"
       }
     },
     "brainstorm-lsd": {
@@ -391,7 +407,8 @@
           "takes_add"
         ],
         "requires_unconstrained_write": true,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "briefing": {
@@ -415,7 +432,8 @@
           "delta"
         ],
         "requires_unconstrained_write": false,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "browser-use": {
@@ -435,7 +453,8 @@
         "required_ops": [],
         "optional_ops": [],
         "requires_unconstrained_write": false,
-        "expected_after": null
+        "expected_after": null,
+        "reason": "requires host gbrain sync, git, and agent"
       }
     },
     "business-hours-lookup": {
@@ -462,7 +481,8 @@
           "loops_drop"
         ],
         "requires_unconstrained_write": false,
-        "expected_after": "gbrain-pr-1a"
+        "expected_after": "gbrain-pr-1a",
+        "reason": null
       }
     },
     "citation-gate": {
@@ -489,7 +509,8 @@
           "edit_page"
         ],
         "requires_unconstrained_write": true,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "code-pr": {
@@ -507,7 +528,8 @@
         "required_ops": [],
         "optional_ops": [],
         "requires_unconstrained_write": false,
-        "expected_after": null
+        "expected_after": null,
+        "reason": "requires host gbrain mcp, serve, and setup"
       }
     },
     "cold-start": {
@@ -522,7 +544,8 @@
         "required_ops": [],
         "optional_ops": [],
         "requires_unconstrained_write": false,
-        "expected_after": null
+        "expected_after": null,
+        "reason": "requires host gbrain sync, embed, extract, and import"
       }
     },
     "comedy-punch-up": {
@@ -543,7 +566,8 @@
         "required_ops": [],
         "optional_ops": [],
         "requires_unconstrained_write": false,
-        "expected_after": null
+        "expected_after": null,
+        "reason": "requires host gbrain init, sync, and git"
       }
     },
     "compendium-export": {
@@ -571,7 +595,8 @@
           "append_page"
         ],
         "requires_unconstrained_write": true,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "context-now": {
@@ -592,7 +617,8 @@
           "search"
         ],
         "requires_unconstrained_write": false,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "conversation-archive": {
@@ -607,7 +633,8 @@
         "required_ops": [],
         "optional_ops": [],
         "requires_unconstrained_write": false,
-        "expected_after": null
+        "expected_after": null,
+        "reason": "requires host gbrain import, sync, and transcripts"
       }
     },
     "cron-doctor": {
@@ -638,7 +665,8 @@
         ],
         "optional_ops": [],
         "requires_unconstrained_write": false,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "cross-modal-eval": {
@@ -665,7 +693,8 @@
           "open_loops"
         ],
         "requires_unconstrained_write": true,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "daily-task-prep": {
@@ -687,7 +716,8 @@
           "list_pages"
         ],
         "requires_unconstrained_write": false,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "declarative-document-voice": {
@@ -718,7 +748,8 @@
           "append_page"
         ],
         "requires_unconstrained_write": true,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "embedded-systems-white": {
@@ -751,7 +782,8 @@
           "get_page"
         ],
         "requires_unconstrained_write": true,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "excalidraw": {
@@ -780,7 +812,8 @@
           "add_link"
         ],
         "requires_unconstrained_write": true,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "fail-improve-loop": {
@@ -810,7 +843,8 @@
           "add_link"
         ],
         "requires_unconstrained_write": true,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "firecrawl": {
@@ -828,7 +862,8 @@
         ],
         "optional_ops": [],
         "requires_unconstrained_write": false,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "git-history-scrub": {
@@ -867,7 +902,8 @@
           "edit_page"
         ],
         "requires_unconstrained_write": true,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "idea-registry": {
@@ -890,7 +926,8 @@
           "add_link"
         ],
         "requires_unconstrained_write": true,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "image-sensors-nakamura": {
@@ -918,7 +955,8 @@
           "edit_page"
         ],
         "requires_unconstrained_write": true,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "kicad-atopile-pcb": {
@@ -952,7 +990,8 @@
           "query"
         ],
         "requires_unconstrained_write": false,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "live-state-check": {
@@ -988,7 +1027,8 @@
           "add_link"
         ],
         "requires_unconstrained_write": true,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "meeting-feedback-loop": {
@@ -1012,7 +1052,8 @@
           "add_timeline_entry"
         ],
         "requires_unconstrained_write": true,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "meeting-gold-standard": {
@@ -1034,7 +1075,8 @@
           "edit_page"
         ],
         "requires_unconstrained_write": true,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "meeting-ingestion": {
@@ -1060,7 +1102,8 @@
           "extract_entities"
         ],
         "requires_unconstrained_write": true,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "meeting-signal-pass": {
@@ -1084,7 +1127,8 @@
           "add_timeline_entry"
         ],
         "requires_unconstrained_write": true,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "message-enrichment": {
@@ -1107,7 +1151,8 @@
           "loops_drop"
         ],
         "requires_unconstrained_write": false,
-        "expected_after": "gbrain-pr-1a"
+        "expected_after": "gbrain-pr-1a",
+        "reason": null
       }
     },
     "missed-message-recovery": {
@@ -1129,7 +1174,8 @@
           "list_pages"
         ],
         "requires_unconstrained_write": false,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "model-bakeoff": {
@@ -1153,7 +1199,8 @@
           "get_page"
         ],
         "requires_unconstrained_write": true,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "open-drafting-standard": {
@@ -1190,7 +1237,8 @@
           "append_page"
         ],
         "requires_unconstrained_write": true,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "perplexity-research": {
@@ -1214,7 +1262,8 @@
           "add_link"
         ],
         "requires_unconstrained_write": true,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "phonetic-name-guard": {
@@ -1234,7 +1283,8 @@
           "get_page"
         ],
         "requires_unconstrained_write": false,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "pixel-match": {
@@ -1262,7 +1312,8 @@
           "extract_entities"
         ],
         "requires_unconstrained_write": true,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "precap": {
@@ -1297,7 +1348,8 @@
           "get_page"
         ],
         "requires_unconstrained_write": false,
-        "expected_after": "gbrain-pr-1a"
+        "expected_after": "gbrain-pr-1a",
+        "reason": null
       }
     },
     "redline-diff": {
@@ -1316,7 +1368,8 @@
           "search"
         ],
         "requires_unconstrained_write": false,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "refactor": {
@@ -1358,7 +1411,8 @@
           "edit_page"
         ],
         "requires_unconstrained_write": true,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "resolve-dont-report-gaps": {
@@ -1403,7 +1457,8 @@
           "add_timeline_entry"
         ],
         "requires_unconstrained_write": true,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "spec-sheet-pdf-generator": {
@@ -1431,7 +1486,8 @@
           "edit_page"
         ],
         "requires_unconstrained_write": true,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "supabase-hybrid-connections": {
@@ -1446,7 +1502,8 @@
         "required_ops": [],
         "optional_ops": [],
         "requires_unconstrained_write": false,
-        "expected_after": null
+        "expected_after": null,
+        "reason": "requires host gbrain sync, serve, and connection"
       }
     },
     "system-load": {
@@ -1474,7 +1531,8 @@
           "loops_drop"
         ],
         "requires_unconstrained_write": true,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "techmeme": {
@@ -1493,7 +1551,8 @@
           "get_page"
         ],
         "requires_unconstrained_write": false,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "technical-drawing-giesecke": {
@@ -1534,7 +1593,8 @@
           "extract_facts"
         ],
         "requires_unconstrained_write": true,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "upstream-skill-sync": {
@@ -1570,7 +1630,8 @@
           "entity"
         ],
         "requires_unconstrained_write": true,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "web-archive": {
@@ -1592,7 +1653,8 @@
           "put_page"
         ],
         "requires_unconstrained_write": true,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     },
     "web-screenshot": {
@@ -1618,7 +1680,8 @@
           "entity"
         ],
         "requires_unconstrained_write": false,
-        "expected_after": null
+        "expected_after": null,
+        "reason": null
       }
     }
   }
