@@ -51,3 +51,6 @@ Every EMI problem has three elements: **source, coupling path, receptor** — br
 7. **Optional Filters & Common-Mode Chokes:** USB 3.0 / MIPI common-mode chokes, analog ferrite beads, and power-entry pi-filters are evidence-selected components (NOT universal mandates). Always verify insertion loss, common-mode conversion, LC resonance damping, DC bias derating, and eye-diagram margin before adding them.
 8. **Flex Cable Shielding (Dynamic vs. Static):** On a dynamic 1-layer rolling-loop flex (1M-cycle target), do NOT add a bonded shield film that ruins flex life — use coplanar G-S-S-G ground traces, keep length < 50 mm, and evaluate a connector-side CM choke. Use 360-deg both-ends grounded shield films on static flex cables only.
 9. **Pre-Compliance Diagnostic Triage:** Probe with near-field H/E probes across SMPS (100 kHz-30 MHz), clock harmonics (50 MHz-1 GHz), and high-speed serial lanes (> 500 MHz).
+
+## Reference Tables
+- [Ferrite EMI Suppression & Public Sources](references/ferrite-suppression-and-public-sources.md) — Fair-Rite Type 31/43 selection, resistive crossover, DC-bias derating, multi-turn SRF, and cable placement (see also [Near-Field EMI & Shielding](references/near-field-emi-and-shielding.md)).

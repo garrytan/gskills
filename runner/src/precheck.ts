@@ -25,6 +25,15 @@ export interface PrecheckGradeInput {
   meta?: Record<string, unknown>;
 }
 
+export interface PrecheckCheckDetail {
+  id: string;
+  passed: boolean;
+  measured?: unknown;
+  limit?: unknown;
+  message?: string;
+  trace?: string | null;
+}
+
 export interface PrecheckRecord {
   ok: boolean;
   code: string;
@@ -35,6 +44,12 @@ export interface PrecheckRecord {
   assertion: string;
   message: string;
   fix: string | null;
+  checks?: PrecheckCheckDetail[];
+  build_ok?: boolean;
+  submission_exists?: boolean;
+  overall_score?: number;
+  measured?: unknown;
+  limit?: unknown;
   deadline_ms?: number;
   timed_out?: boolean;
   observed_exit?: number | null;
@@ -271,6 +286,18 @@ function interpretPrecheckOutcome(
       stderr: outcome.stderr,
     });
   }
+  const parsedChecks: PrecheckCheckDetail[] | undefined = Array.isArray(parsed.checks)
+    ? parsed.checks
+        .filter((c): c is Record<string, unknown> => Boolean(c) && typeof c === "object" && !Array.isArray(c))
+        .map((c, idx) => ({
+          id: typeof c.id === "string" && c.id.trim() ? c.id.trim() : "check_" + idx,
+          passed: c.passed === true,
+          ...(c.measured !== undefined ? { measured: c.measured } : {}),
+          ...(c.limit !== undefined ? { limit: c.limit } : {}),
+          ...(typeof c.message === "string" ? { message: c.message } : {}),
+          ...(typeof c.trace === "string" || c.trace === null ? { trace: c.trace } : {}),
+        }))
+    : undefined;
   const record: PrecheckRecord = {
     ok: expectedOk,
     code: typeof parsed.code === "string" && parsed.code.trim() ? parsed.code.trim() : expectedOk ? "OK" : "E_PRECHECK_ASSERT",
@@ -281,6 +308,12 @@ function interpretPrecheckOutcome(
     assertion: typeof parsed.assertion === "string" && parsed.assertion.trim() ? parsed.assertion.trim() : ctx.mode,
     message: typeof parsed.message === "string" ? parsed.message : expectedOk ? "passed" : "assertion failed",
     fix: typeof parsed.fix === "string" ? parsed.fix : null,
+    ...(parsedChecks && parsedChecks.length ? { checks: parsedChecks } : {}),
+    ...(typeof parsed.build_ok === "boolean" ? { build_ok: parsed.build_ok } : {}),
+    ...(typeof parsed.submission_exists === "boolean" ? { submission_exists: parsed.submission_exists } : {}),
+    ...(typeof parsed.overall_score === "number" && Number.isFinite(parsed.overall_score) ? { overall_score: parsed.overall_score } : {}),
+    ...(parsed.measured !== undefined ? { measured: parsed.measured } : {}),
+    ...(parsed.limit !== undefined ? { limit: parsed.limit } : {}),
   };
   return {
     ok: expectedOk,
