@@ -289,13 +289,23 @@ function assertNonSymlinkPathInside(rootDir: string, rel: string): { ok: true; a
   const absRoot = resolve(rootDir);
   const parts = rel.split("/");
   let cur = absRoot;
-  const rootSt = lstatSync(cur, { throwIfNoEntry: false });
+  let rootSt;
+  try {
+    rootSt = lstatSync(cur, { throwIfNoEntry: false });
+  } catch (err) {
+    return { ok: false, reason: "io:" + rel + ": " + String((err as Error)?.message ?? err) };
+  }
   if (!rootSt || rootSt.isSymbolicLink() || !rootSt.isDirectory()) {
     return { ok: false, reason: "source root is missing or symlinked" };
   }
   for (const part of parts) {
     cur = join(cur, part);
-    const st = lstatSync(cur, { throwIfNoEntry: false });
+    let st;
+    try {
+      st = lstatSync(cur, { throwIfNoEntry: false });
+    } catch (err) {
+      return { ok: false, reason: "io:" + rel + ": " + String((err as Error)?.message ?? err) };
+    }
     if (!st) return { ok: false, reason: "missing:" + rel };
     if (st.isSymbolicLink()) return { ok: false, reason: "symlink:" + rel };
   }
@@ -312,9 +322,40 @@ export interface StagedVerifierWorkspace {
   copiedDirs: string[];
   missing: string[];
   excluded: string[];
+  io_errors: string[];
   truncated: boolean;
   truncation_reason: string | null;
   cleanup: () => void;
+}
+
+/** Lists archived non-symlink relative files and directories inside a cell's deliverables/ directory. */
+export function listArchivedDeliverables(rootDir: string): { files: string[]; dirs: string[] } {
+  const files: string[] = [];
+  const dirs: string[] = [];
+  const walk = (curDir: string) => {
+    if (!existsSync(curDir)) return;
+    const st = lstatSync(curDir, { throwIfNoEntry: false });
+    if (!st || st.isSymbolicLink() || !st.isDirectory()) return;
+    let entries;
+    try {
+      entries = readdirSync(curDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue;
+      const abs = join(curDir, entry.name);
+      const rel = relative(rootDir, abs).split(sep).join("/");
+      if (entry.isDirectory()) {
+        dirs.push(rel);
+        walk(abs);
+      } else if (entry.isFile()) {
+        files.push(rel);
+      }
+    }
+  };
+  walk(rootDir);
+  return { files, dirs };
 }
 
 /**
@@ -338,6 +379,7 @@ export function stageDeliverablesForVerifier(
   const copiedDirs: string[] = [];
   const missing: string[] = [];
   const excluded: string[] = [];
+  const ioErrors: string[] = [];
 
   const declared = Array.isArray(deliverables) ? deliverables.filter((d) => typeof d === "string" && d.trim().length > 0) : [];
 
@@ -353,6 +395,7 @@ export function stageDeliverablesForVerifier(
       copiedDirs,
       missing,
       excluded,
+      io_errors: ioErrors,
       truncated: false,
       truncation_reason: null,
       cleanup,
@@ -382,7 +425,13 @@ export function stageDeliverablesForVerifier(
       markTruncated("staging byte cap (" + VERIFIER_MAX_BYTES + ") exceeded at " + (relBase || "."));
       return;
     }
-    const st = lstatSync(srcAbs, { throwIfNoEntry: false });
+    let st;
+    try {
+      st = lstatSync(srcAbs, { throwIfNoEntry: false });
+    } catch (err) {
+      ioErrors.push((relBase || ".") + ": " + String((err as Error)?.message ?? err));
+      return;
+    }
     if (!st || st.isSymbolicLink()) {
       if (relBase) excluded.push(relBase);
       return;
@@ -404,8 +453,8 @@ export function stageDeliverablesForVerifier(
       mkdirSync(dirname(dst), { recursive: true });
       try {
         copyFileSync(srcAbs, dst);
-      } catch {
-        excluded.push(relBase);
+      } catch (err) {
+        ioErrors.push(relBase + ": " + String((err as Error)?.message ?? err));
         return;
       }
       try {
@@ -425,8 +474,8 @@ export function stageDeliverablesForVerifier(
       let entries;
       try {
         entries = readdirSync(srcAbs, { withFileTypes: true });
-      } catch {
-        if (relBase) excluded.push(relBase);
+      } catch (err) {
+        ioErrors.push((relBase || ".") + ": " + String((err as Error)?.message ?? err));
         return;
       }
       for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
@@ -455,6 +504,7 @@ export function stageDeliverablesForVerifier(
       const checked = assertNonSymlinkPathInside(absSource, norm);
       if (!checked.ok) {
         if (checked.reason.startsWith("missing:")) missing.push(norm);
+        else if (checked.reason.startsWith("io:")) ioErrors.push(checked.reason.slice(3));
         else excluded.push(norm);
         continue;
       }
@@ -467,6 +517,7 @@ export function stageDeliverablesForVerifier(
       copiedDirs: [...new Set(copiedDirs)].sort(),
       missing: [...new Set(missing)].sort(),
       excluded: [...new Set(excluded)].sort(),
+      io_errors: [...new Set(ioErrors)].sort(),
       truncated,
       truncation_reason: truncationReason,
       cleanup,
@@ -481,6 +532,7 @@ export function stageDeliverablesForVerifier(
     copiedDirs: [...new Set(copiedDirs)].sort(),
     missing,
     excluded: [...new Set(excluded)].sort(),
+    io_errors: [...new Set(ioErrors)].sort(),
     truncated,
     truncation_reason: truncationReason,
     cleanup,
@@ -499,6 +551,7 @@ export function archiveTrialDeliverables(
   copied: string[];
   missing: string[];
   excluded: string[];
+  io_errors: string[];
   mode: "declared_only" | "workspace_filtered" | "empty";
   truncated: boolean;
   truncation_reason: string | null;
@@ -507,13 +560,14 @@ export function archiveTrialDeliverables(
   try {
     makeTreeRemovable(destDir);
     rmSync(destDir, { recursive: true, force: true });
-    if (staged.truncated) {
+    if (staged.truncated || staged.io_errors.length > 0) {
       return {
         copied: [],
         missing: staged.missing,
         excluded: staged.excluded,
+        io_errors: staged.io_errors,
         mode: staged.mode,
-        truncated: true,
+        truncated: staged.truncated,
         truncation_reason: staged.truncation_reason,
       };
     }
@@ -541,6 +595,7 @@ export function archiveTrialDeliverables(
       copied: staged.copied,
       missing: staged.missing,
       excluded: staged.excluded,
+      io_errors: [],
       mode: staged.mode,
       truncated: false,
       truncation_reason: null,
@@ -916,9 +971,25 @@ export function computeRegressiveFlips(checkpoints: readonly VerificationCheckpo
   };
 }
 
-function evaluateStyleHygiene(options: {
+export function computeMissingDeliverables(
+  deliverables: readonly string[] | null | undefined,
+  copiedFiles: readonly string[],
+  copiedDirs: readonly string[] = [],
+): string[] {
+  return (deliverables ?? [])
+    .map((d) => normalizeSafeRel(d))
+    .filter((d): d is string => d !== null)
+    .filter(
+      (d) =>
+        !copiedFiles.some((c) => c === d || c.startsWith(d + "/")) &&
+        !copiedDirs.some((dir) => dir === d || dir.startsWith(d + "/")),
+    );
+}
+
+export function evaluateStyleHygiene(options: {
   deliverables?: readonly string[] | null;
   deliverablesCopied: readonly string[];
+  deliverablesCopiedDirs?: readonly string[];
   deliverablesMissing: readonly string[];
   protectedPaths?: readonly string[] | null;
   delta?: { added?: unknown[]; changed?: unknown[]; deleted?: unknown[] } | null;
@@ -964,7 +1035,9 @@ function evaluateStyleHygiene(options: {
 
   const deliverables_clean =
     options.deliverablesMissing.length === 0 &&
-    (declaredSet.size === 0 || options.deliverablesCopied.length > 0);
+    (declaredSet.size === 0 ||
+      options.deliverablesCopied.length > 0 ||
+      (options.deliverablesCopiedDirs?.length ?? 0) > 0);
 
   return {
     clean: deliverables_clean && protected_file_edits.length === 0 && stray_temp_files.length === 0,
@@ -1104,6 +1177,16 @@ function finalizeVerification(
       limit: "untruncated",
       message: staged.truncation_reason ?? "verifier staging exceeded file/byte/depth limits",
       trace: staged.truncation_reason ?? "staging truncated",
+    });
+  }
+  if (staged.io_errors.length > 0) {
+    checks.push({
+      id: "verifier_staging_io_error",
+      passed: false,
+      measured: staged.io_errors.length,
+      limit: 0,
+      message: "verifier staging failed to read deliverable(s): " + staged.io_errors.join("; "),
+      trace: staged.io_errors.join("; "),
     });
   }
   checks.push({
@@ -1454,10 +1537,15 @@ function finalizeVerification(
   const styleHygiene = evaluateStyleHygiene({
     deliverables,
     deliverablesCopied: staged.copied,
+    deliverablesCopiedDirs: staged.copiedDirs,
     deliverablesMissing: staged.missing,
     protectedPaths,
     delta: options.delta,
   });
+  if (staged.io_errors.length > 0) {
+    styleHygiene.deliverables_clean = false;
+    styleHygiene.clean = false;
+  }
 
   const turnsCount =
     typeof rec.agent_turns === "number"
@@ -1709,6 +1797,7 @@ export function finalizeSettledTrialVerdict(options: {
   calls?: readonly unknown[] | null;
   delta?: { added?: unknown[]; changed?: unknown[]; deleted?: unknown[] } | null;
   archivedDeliverables?: readonly string[];
+  archivedDeliverableDirs?: readonly string[];
   deliverableArchiveError?: string | null;
   envelope?: TrialEnvelope;
   timeoutMs?: number;
@@ -1718,6 +1807,10 @@ export function finalizeSettledTrialVerdict(options: {
   const taskId = String(options.task.id ?? rec.task ?? rec.task_id ?? "unknown");
   const priorGrading = options.provisionalGrading ?? null;
   const priorReward = options.provisionalReward ?? null;
+  const effectiveArchiveError =
+    options.deliverableArchiveError !== undefined
+      ? options.deliverableArchiveError
+      : priorGrading?.deliverable_archive_error ?? null;
   const turns = Array.isArray(rec.turns) ? rec.turns.map((t: unknown) => String(t ?? "")) : [];
   const reply = turns.length > 0 ? turns.at(-1)! : "";
   const deliverables = Array.isArray(options.task.deliverables)
@@ -1730,12 +1823,12 @@ export function finalizeSettledTrialVerdict(options: {
   const deliverablesCopied = priorGrading
     ? [...priorGrading.deliverables_copied]
     : [...(options.archivedDeliverables ?? [])];
+  const deliverablesCopiedDirs = priorGrading
+    ? []
+    : [...(options.archivedDeliverableDirs ?? [])];
   const deliverablesMissing = priorGrading
     ? [...priorGrading.deliverables_missing]
-    : (deliverables ?? [])
-        .map((d) => normalizeSafeRel(d))
-        .filter((d): d is string => d !== null)
-        .filter((d) => !deliverablesCopied.some((c) => c === d || c.startsWith(d + "/")));
+    : computeMissingDeliverables(deliverables, deliverablesCopied, deliverablesCopiedDirs);
   const deliverablesMode: StagedVerifierWorkspace["mode"] = priorGrading
     ? priorGrading.deliverables_mode
     : deliverables && deliverables.length > 0
@@ -1743,7 +1836,7 @@ export function finalizeSettledTrialVerdict(options: {
       : "workspace_filtered";
 
   const NON_CHECK_PREFIXES = ["must:", "must_not:"];
-  const NON_CHECK_IDS = new Set(["judge", "prior_non_check_verdict"]);
+  const NON_CHECK_IDS = new Set(["judge", "prior_non_check_verdict", "termination"]);
   const checks: GraderCheckResult[] = [];
   if (priorGrading && Array.isArray(priorGrading.checks) && priorGrading.checks.length > 0) {
     for (const c of priorGrading.checks) {
@@ -1751,15 +1844,38 @@ export function finalizeSettledTrialVerdict(options: {
       checks.push({ ...c });
     }
   } else {
-    const submissionExists = reply.trim().length > 0 || deliverablesCopied.length > 0 || rec.check === true;
+    const submissionExists =
+      reply.trim().length > 0 ||
+      deliverablesCopied.length > 0 ||
+      deliverablesCopiedDirs.length > 0 ||
+      rec.check === true;
     checks.push({
       id: "submission_exists",
       passed: submissionExists,
-      measured: deliverablesCopied.length || (reply.trim().length > 0 ? 1 : 0),
+      measured: deliverablesCopied.length + deliverablesCopiedDirs.length || (reply.trim().length > 0 ? 1 : 0),
       limit: 1,
       message: submissionExists ? "submission present" : "no output reply or archived deliverables found",
       trace: submissionExists ? null : "empty submission",
     });
+    if (deliverables && deliverables.length > 0 && !effectiveArchiveError) {
+      for (const raw of deliverables) {
+        const norm = normalizeSafeRel(raw);
+        if (!norm) continue;
+        const present =
+          deliverablesCopied.some((c) => c === norm || c.startsWith(norm + "/")) ||
+          deliverablesCopiedDirs.some((d) => d === norm || d.startsWith(norm + "/"));
+        checks.push({
+          id: "deliverable:" + norm,
+          passed: present,
+          measured: present ? "present" : "missing",
+          limit: "required",
+          message: present
+            ? "declared deliverable " + norm + " archived"
+            : "declared deliverable " + norm + " is missing",
+          trace: present ? null : "missing declared deliverable " + norm,
+        });
+      }
+    }
     if (typeof rec.check === "boolean") {
       checks.push({
         id: "check",
@@ -1859,6 +1975,7 @@ export function finalizeSettledTrialVerdict(options: {
 
   const hasExplicitCheck =
     Boolean(priorGrading && priorGrading.checks.length > 0) ||
+    Boolean(!priorGrading && deliverables && deliverables.length > 0 && !effectiveArchiveError) ||
     typeof rec.check === "boolean" ||
     must.length > 0 ||
     mustNot.length > 0 ||
@@ -1996,11 +2113,12 @@ export function finalizeSettledTrialVerdict(options: {
   const styleHygiene = evaluateStyleHygiene({
     deliverables,
     deliverablesCopied,
+    deliverablesCopiedDirs,
     deliverablesMissing,
     protectedPaths,
     delta: options.delta,
   });
-  if (options.deliverableArchiveError) {
+  if (effectiveArchiveError) {
     styleHygiene.deliverables_clean = false;
     styleHygiene.clean = false;
   }
@@ -2066,7 +2184,7 @@ export function finalizeSettledTrialVerdict(options: {
       : priorGrading?.precheck_sha256 !== undefined
         ? { precheck_sha256: priorGrading.precheck_sha256 }
         : {}),
-    ...(options.deliverableArchiveError ? { deliverable_archive_error: options.deliverableArchiveError } : {}),
+    ...(effectiveArchiveError ? { deliverable_archive_error: effectiveArchiveError } : {}),
   };
 
   return { reward, grading };
@@ -2362,16 +2480,117 @@ function isSkippedMathRecord(rec: Record<string, any> | null | undefined): boole
   );
 }
 
-function loadSettledJournalEntries(runDir: string): {
+interface ResolvedCellIdentity {
+  model: string;
+  hasExplicitModel: boolean;
+  arm: string;
+  task: string;
+  round: number;
+  trial: number;
+  recKey: string;
+  pathKey: string;
+}
+
+function resolveCellIdentity(
+  c: DiscoveredCell,
+  rec: Record<string, any> | null | undefined,
+  errorCode: "E_REGRADE_INPUT" | "E_AUDIT_INPUT",
+): ResolvedCellIdentity {
+  const m = /^r(\d+)-t(\d+)$/.exec(c.cellName);
+  if (!m) {
+    throw new Error(
+      errorCode + ": invalid cell directory name " + JSON.stringify(c.cellName) + " at " + c.cellDir + " (expected r<round>-t<trial>)",
+    );
+  }
+  const pathRound = Number(m[1]);
+  const pathTrial = Number(m[2]);
+  const hasExplicitModel = typeof rec?.model === "string" && rec.model.length > 0;
+  if (hasExplicitModel && rec!.model.replaceAll("/", "_") !== c.model) {
+    throw new Error(
+      errorCode +
+        ": trial.json model " +
+        JSON.stringify(rec!.model) +
+        " conflicts with directory model " +
+        JSON.stringify(c.model) +
+        " at " +
+        c.cellDir,
+    );
+  }
+  if (typeof rec?.arm === "string" && rec.arm.length > 0 && rec.arm !== c.arm) {
+    throw new Error(
+      errorCode +
+        ": trial.json arm " +
+        JSON.stringify(rec.arm) +
+        " conflicts with directory arm " +
+        JSON.stringify(c.arm) +
+        " at " +
+        c.cellDir,
+    );
+  }
+  const recTask =
+    typeof rec?.task === "string" && rec.task.length > 0
+      ? rec.task
+      : typeof rec?.task_id === "string" && rec.task_id.length > 0
+        ? rec.task_id
+        : null;
+  if (recTask !== null && recTask !== c.taskId) {
+    throw new Error(
+      errorCode +
+        ": trial.json task " +
+        JSON.stringify(recTask) +
+        " conflicts with directory task " +
+        JSON.stringify(c.taskId) +
+        " at " +
+        c.cellDir,
+    );
+  }
+  if (typeof rec?.round === "number" && Number.isFinite(rec.round) && rec.round !== pathRound) {
+    throw new Error(
+      errorCode +
+        ": trial.json round " +
+        rec.round +
+        " conflicts with directory " +
+        c.cellName +
+        " at " +
+        c.cellDir,
+    );
+  }
+  if (typeof rec?.trial === "number" && Number.isFinite(rec.trial) && rec.trial !== pathTrial) {
+    throw new Error(
+      errorCode +
+        ": trial.json trial " +
+        rec.trial +
+        " conflicts with directory " +
+        c.cellName +
+        " at " +
+        c.cellDir,
+    );
+  }
+  const model = hasExplicitModel ? String(rec!.model) : c.model;
+  return {
+    model,
+    hasExplicitModel,
+    arm: c.arm,
+    task: c.taskId,
+    round: pathRound,
+    trial: pathTrial,
+    recKey: [model, c.arm, c.taskId, pathRound, pathTrial].join("\0"),
+    pathKey: [c.model, c.arm, c.taskId, c.cellName].join("\0"),
+  };
+}
+
+interface SettledJournalIndex {
   entries: Map<string, SettledJournalEntry>;
-  recordsByKey: Map<string, Record<string, any>>;
-  recordsByPathKey: Map<string, Record<string, any>>;
-} {
+  keyByPathKey: Map<string, string>;
+  ambiguousPathKeys: Set<string>;
+}
+
+function loadSettledJournalEntries(runDir: string): SettledJournalIndex {
   const entries = new Map<string, SettledJournalEntry>();
-  const recordsByKey = new Map<string, Record<string, any>>();
-  const recordsByPathKey = new Map<string, Record<string, any>>();
+  const keyByPathKey = new Map<string, string>();
+  const ambiguousPathKeys = new Set<string>();
   const cellsPath = join(runDir, "cells.ndjson");
-  if (!existsSync(cellsPath)) return { entries, recordsByKey, recordsByPathKey };
+  if (!existsSync(cellsPath)) return { entries, keyByPathKey, ambiguousPathKeys };
   for (const line of readFileSync(cellsPath, "utf8").split("\n")) {
     if (!line.trim()) continue;
     try {
@@ -2384,47 +2603,111 @@ function loadSettledJournalEntries(runDir: string): {
           round: Number(row.cell.round ?? 1),
           trial: Number(row.cell.trial ?? 0),
         };
-        const k = [cell.model, cell.arm, cell.task, cell.round, cell.trial].join(" ");
+        const recKey = [cell.model, cell.arm, cell.task, cell.round, cell.trial].join("\0");
         const pathKey = [cell.model.replaceAll("/", "_"), cell.arm, cell.task, "r" + cell.round + "-t" + cell.trial].join("\0");
-        entries.set(k, { cell, record: row.record as Record<string, any> });
-        recordsByKey.set(k, row.record as Record<string, any>);
-        recordsByPathKey.set(pathKey, row.record as Record<string, any>);
+        entries.set(recKey, { cell, record: row.record as Record<string, any> });
+        const existingKey = keyByPathKey.get(pathKey);
+        if (existingKey !== undefined && existingKey !== recKey) {
+          ambiguousPathKeys.add(pathKey);
+          keyByPathKey.delete(pathKey);
+        } else if (!ambiguousPathKeys.has(pathKey)) {
+          keyByPathKey.set(pathKey, recKey);
+        }
       }
     } catch {}
   }
-  return { entries, recordsByKey, recordsByPathKey };
+  return { entries, keyByPathKey, ambiguousPathKeys };
+}
+
+function lookupSettledJournalKey(
+  identity: ResolvedCellIdentity,
+  journal: SettledJournalIndex,
+  errorCode: "E_REGRADE_INPUT" | "E_AUDIT_INPUT",
+): string | null {
+  if (identity.hasExplicitModel) {
+    return journal.entries.has(identity.recKey) ? identity.recKey : null;
+  }
+  if (journal.ambiguousPathKeys.has(identity.pathKey)) {
+    throw new Error(
+      errorCode +
+        ": ambiguous cells.ndjson path key for " +
+        identity.model +
+        "/" +
+        identity.arm +
+        "/" +
+        identity.task +
+        "/r" +
+        identity.round +
+        "-t" +
+        identity.trial +
+        " without explicit model in trial.json",
+    );
+  }
+  return journal.keyByPathKey.get(identity.pathKey) ?? null;
+}
+
+function mergeSettledJournalRecord(
+  rec: Record<string, any>,
+  identity: ResolvedCellIdentity,
+  journal: SettledJournalIndex,
+  errorCode: "E_REGRADE_INPUT" | "E_AUDIT_INPUT",
+): Record<string, any> {
+  const matchedKey = lookupSettledJournalKey(identity, journal, errorCode);
+  if (!matchedKey) return rec;
+  const entry = journal.entries.get(matchedKey)?.record;
+  if (!entry) return rec;
+  const sameSession = JSON.stringify([entry.termination, entry.turns]) === JSON.stringify([rec.termination, rec.turns]);
+  if (!sameSession) return rec;
+  return {
+    ...rec,
+    ...(entry.judge !== undefined ? { judge: entry.judge } : {}),
+    ...(rec.outcome_state === undefined && entry.outcome_state !== undefined ? { outcome_state: entry.outcome_state } : {}),
+  };
 }
 
 function assertJournalCellsPresentOnDisk(
   cells: readonly DiscoveredCell[],
-  settledEntries: ReadonlyMap<string, SettledJournalEntry>,
+  journal: SettledJournalIndex,
   errorCode: "E_REGRADE_INPUT" | "E_AUDIT_INPUT",
-): void {
-  if (settledEntries.size === 0) return;
-  const discoveredByPath = new Set<string>();
-  const discoveredByRecord = new Set<string>();
+): Map<string, ResolvedCellIdentity> {
+  const identities = new Map<string, ResolvedCellIdentity>();
+  const matchedJournalKeys = new Set<string>();
+  const seenCanonicalKeys = new Set<string>();
   for (const c of cells) {
-    discoveredByPath.add([c.model, c.arm, c.taskId, c.cellName].join("\0"));
-    const trialDoc = readJsonSafe(join(c.cellDir, "trial.json"));
-    const rec = trialDoc?.record;
-    if (rec && typeof rec === "object") {
-      discoveredByRecord.add(
-        [
-          String(rec.model ?? c.model),
-          String(rec.arm ?? c.arm),
-          String(rec.task ?? rec.task_id ?? c.taskId),
-          Number(rec.round ?? 1),
-          Number(rec.trial ?? 0),
-        ].join("\0"),
+    const trialPath = join(c.cellDir, "trial.json");
+    const trialDoc = readJsonSafe(trialPath);
+    if (!trialDoc || typeof trialDoc !== "object" || !trialDoc.record || typeof trialDoc.record !== "object") {
+      throw new Error(errorCode + ": unreadable or malformed trial.json for cell " + c.cellName + " (" + trialPath + ")");
+    }
+    const rec = trialDoc.record as Record<string, any>;
+    const identity = resolveCellIdentity(c, rec, errorCode);
+    const canonicalKey = lookupSettledJournalKey(identity, journal, errorCode) ?? identity.recKey;
+    if (seenCanonicalKeys.has(canonicalKey)) {
+      throw new Error(
+        errorCode +
+          ": duplicate trial.json resolving to cell " +
+          identity.model +
+          "/" +
+          identity.arm +
+          "/" +
+          identity.task +
+          "/r" +
+          identity.round +
+          "-t" +
+          identity.trial,
       );
     }
+    seenCanonicalKeys.add(canonicalKey);
+    identities.set(c.cellDir, identity);
+    if (journal.entries.has(canonicalKey)) {
+      matchedJournalKeys.add(canonicalKey);
+    }
   }
+  if (journal.entries.size === 0) return identities;
   const missing: string[] = [];
-  for (const { cell, record } of settledEntries.values()) {
+  for (const [k, { cell, record }] of journal.entries.entries()) {
     if (isSkippedMathRecord(record)) continue;
-    const pathKey = [cell.model.replaceAll("/", "_"), cell.arm, cell.task, "r" + cell.round + "-t" + cell.trial].join("\0");
-    const recKey = [cell.model, cell.arm, cell.task, cell.round, cell.trial].join("\0");
-    if (!discoveredByPath.has(pathKey) && !discoveredByRecord.has(recKey)) {
+    if (!matchedJournalKeys.has(k)) {
       missing.push(cell.model + "/" + cell.arm + "/" + cell.task + "/r" + cell.round + "-t" + cell.trial);
     }
   }
@@ -2441,6 +2724,7 @@ function assertJournalCellsPresentOnDisk(
         suffix,
     );
   }
+  return identities;
 }
 
 function sha256FileHex(file: string): string {
@@ -2711,23 +2995,7 @@ export async function regradeRunDir(runDir: string, options: RegradeRunOptions =
     Boolean(options.tasksPath),
     options.tasksPath ? null : graderLockRawTasksSha,
   );
-  const mergeJournalRecord = (
-    rec: Record<string, any>,
-    cell: { model: string; arm: string; taskId: string; cellName: string },
-    journal: ReturnType<typeof loadSettledJournalEntries>,
-  ): Record<string, any> => {
-    const k = [rec.model ?? cell.model, rec.arm ?? cell.arm, rec.task ?? rec.task_id ?? cell.taskId, rec.round ?? 1, rec.trial ?? 0].join(" ");
-    const pathKey = [cell.model, cell.arm, cell.taskId, cell.cellName].join("\0");
-    const entry = journal.recordsByKey.get(k) ?? journal.recordsByPathKey.get(pathKey);
-    if (!entry) return rec;
-    const sameSession = JSON.stringify([entry.termination, entry.turns]) === JSON.stringify([rec.termination, rec.turns]);
-    if (!sameSession) return rec;
-    return {
-      ...rec,
-      ...(entry.judge !== undefined ? { judge: entry.judge } : {}),
-      ...(rec.outcome_state === undefined && entry.outcome_state !== undefined ? { outcome_state: entry.outcome_state } : {}),
-    };
-  };
+
 
   const compiledTasksPath = join(absRun, "gskills-tasks", "tasks.json");
   const expectedTasksFileSha = typeof armsMeta?.call?.tasks_sha256 === "string" ? armsMeta.call.tasks_sha256 : null;
@@ -2838,16 +3106,32 @@ export async function regradeRunDir(runDir: string, options: RegradeRunOptions =
   const precheckPath = resolvedPrecheck.path;
   const settledJournal = loadSettledJournalEntries(absRun);
   const cells = discoverRunCells(absRun);
-  assertJournalCellsPresentOnDisk(cells, settledJournal.entries, "E_REGRADE_INPUT");
+  const cellIdentities = assertJournalCellsPresentOnDisk(cells, settledJournal, "E_REGRADE_INPUT");
 
   for (const c of cells) {
     const trialPath = join(c.cellDir, "trial.json");
-    const trialDoc = readJsonSafe(trialPath);
-    if (!trialDoc || typeof trialDoc !== "object" || !trialDoc.record || typeof trialDoc.record !== "object") {
-      throw new Error("E_REGRADE_INPUT: unreadable or malformed trial.json for cell " + c.cellName + " (" + trialPath + ")");
-    }
-    const rec = mergeJournalRecord(trialDoc.record as Record<string, any>, c, settledJournal);
+    const trialDoc = readJsonSafe(trialPath)!;
+    const identity = cellIdentities.get(c.cellDir)!;
+    const rec = mergeSettledJournalRecord(trialDoc.record as Record<string, any>, identity, settledJournal, "E_REGRADE_INPUT");
     if (isSkippedMathRecord(rec)) continue;
+    const preflightGrading = readJsonSafe(join(c.cellDir, "grading.json"));
+    if (
+      typeof preflightGrading?.deliverable_archive_error === "string" &&
+      preflightGrading.deliverable_archive_error.trim().length > 0
+    ) {
+      throw new Error(
+        "E_REGRADE_INPUT: cannot regrade cell " +
+          identity.model +
+          "/" +
+          identity.arm +
+          "/" +
+          identity.task +
+          "/" +
+          c.cellName +
+          " because deliverable archiving failed during the run: " +
+          preflightGrading.deliverable_archive_error,
+      );
+    }
     const rawTask = tasksById.get(c.taskId);
     if (!rawTask) {
       throw new Error(
@@ -2898,7 +3182,8 @@ export async function regradeRunDir(runDir: string, options: RegradeRunOptions =
 
   for (const c of cells) {
     const trialDoc = readJsonSafe(join(c.cellDir, "trial.json"))!;
-    const rec = mergeJournalRecord(trialDoc.record as Record<string, any>, c, settledJournal);
+    const identity = cellIdentities.get(c.cellDir)!;
+    const rec = mergeSettledJournalRecord(trialDoc.record as Record<string, any>, identity, settledJournal, "E_REGRADE_INPUT");
     if (isSkippedMathRecord(rec)) continue;
 
     const delta = trialDoc?.delta ?? readJsonSafe(join(c.cellDir, "delta.json"));
@@ -2951,10 +3236,10 @@ export async function regradeRunDir(runDir: string, options: RegradeRunOptions =
       skillActivated: rec.opened === true || rec.tried === true || isSkillActivatedByCalls(skill, calls),
       costUsd: typeof rec.cost_micros === "number" ? round6(rec.cost_micros / 1_000_000) : null,
       envelope: existingEnvelope,
-      arm: c.arm,
-      model: String(rec.model ?? c.model),
-      round: Number(rec.round ?? 1),
-      trial: Number(rec.trial ?? 0),
+      arm: identity.arm,
+      model: identity.model,
+      round: identity.round,
+      trial: identity.trial,
       traceDir: join(absRun, "diagnostics", "regrade"),
       parentEnv: options.parentEnv,
       timeoutMs: options.timeoutMs,
@@ -3112,27 +3397,14 @@ export function auditRunTranscripts(
   }
 
   const settledJournal = loadSettledJournalEntries(absRun);
-  assertJournalCellsPresentOnDisk(cells, settledJournal.entries, "E_AUDIT_INPUT");
+  const cellIdentities = assertJournalCellsPresentOnDisk(cells, settledJournal, "E_AUDIT_INPUT");
 
   const parsed: RawAudited[] = [];
   for (const c of cells) {
     const trialPath = join(c.cellDir, "trial.json");
-    const trialDoc = readJsonSafe(trialPath);
-    if (!trialDoc || typeof trialDoc !== "object" || !trialDoc.record || typeof trialDoc.record !== "object") {
-      throw new Error("E_AUDIT_INPUT: unreadable or malformed trial.json for cell " + c.cellName + " (" + trialPath + ")");
-    }
-    const baseRec = trialDoc.record as Record<string, any>;
-    const jKey = [baseRec.model ?? c.model, baseRec.arm ?? c.arm, baseRec.task ?? baseRec.task_id ?? c.taskId, baseRec.round ?? 1, baseRec.trial ?? 0].join(" ");
-    const jPathKey = [c.model, c.arm, c.taskId, c.cellName].join("\0");
-    const jEntry = settledJournal.recordsByKey.get(jKey) ?? settledJournal.recordsByPathKey.get(jPathKey);
-    const sameSess = jEntry && JSON.stringify([jEntry.termination, jEntry.turns]) === JSON.stringify([baseRec.termination, baseRec.turns]);
-    const rec = sameSess
-      ? {
-          ...baseRec,
-          ...(jEntry!.judge !== undefined ? { judge: jEntry!.judge } : {}),
-          ...(baseRec.outcome_state === undefined && jEntry!.outcome_state !== undefined ? { outcome_state: jEntry!.outcome_state } : {}),
-        }
-      : baseRec;
+    const trialDoc = readJsonSafe(trialPath)!;
+    const identity = cellIdentities.get(c.cellDir)!;
+    const rec = mergeSettledJournalRecord(trialDoc.record as Record<string, any>, identity, settledJournal, "E_AUDIT_INPUT");
     if (isSkippedMathRecord(rec)) continue;
     const rewardDoc = readJsonSafe(join(c.cellDir, "reward.json")) as RewardRecord | null;
     const gradingDoc = readJsonSafe(join(c.cellDir, "grading.json")) as GradingRecord | null;

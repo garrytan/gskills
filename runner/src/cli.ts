@@ -337,12 +337,15 @@ export function normalizeRunnerModelFlags(
   const loadedPolicy = loadPolicyForFlags(rest, options.policy);
   if (!loadedPolicy.ok) return loadedPolicy;
   const activePolicy = loadedPolicy.policy;
-  const out = [...rest];
+  const out: string[] = [];
   let models: string[] = [];
-  for (let i = 0; i < out.length; i++) {
-    const a = out[i]!;
+  let firstModelIdx = -1;
+  let firstModelEq = false;
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i]!;
     if (a === "--model" || a.startsWith("--model=")) {
-      const raw = a.includes("=") ? a.slice("--model=".length) : out[i + 1];
+      const hasEq = a.includes("=");
+      const raw = hasEq ? a.slice("--model=".length) : rest[i + 1];
       if (raw !== undefined) {
         const parts = raw.split(",").map((s) => s.trim()).filter(Boolean);
         for (const p of parts) {
@@ -355,10 +358,23 @@ export function normalizeRunnerModelFlags(
         for (const resolved of resolvedSubjects.models) {
           if (!models.includes(resolved)) models.push(resolved);
         }
-        if (a.includes("=")) out[i] = "--model=" + resolvedSubjects.models.join(",");
-        else if (i + 1 < out.length) out[i + 1] = resolvedSubjects.models.join(",");
+        if (firstModelIdx === -1) {
+          firstModelIdx = out.length;
+          firstModelEq = hasEq;
+          if (hasEq) out.push("--model=");
+          else out.push("--model", "");
+        }
+        if (!hasEq) i++;
+      } else {
+        out.push(a);
       }
+      continue;
     }
+    out.push(a);
+  }
+  if (firstModelIdx !== -1) {
+    if (firstModelEq) out[firstModelIdx] = "--model=" + models.join(",");
+    else out[firstModelIdx + 1] = models.join(",");
   }
   let explicitJudge: string | null = null;
   for (let i = 0; i < out.length; i++) {
@@ -1133,6 +1149,7 @@ async function evalCall(split: Split, env: Env, mode: "run" | "preflight", seen:
     ? new Map<string, Record<string, unknown>>()
     : loadTaskMapForVerdicts({ tasksSource: p.tasks.tasks, reportTasks: report.tasks });
   const deliverableArchiveErrors = new Map<string, string>();
+  const deliverableArchiveSucceeded = new Set<string>();
   const archiveWrappedRig = needsManagedHost
     ? rig
     : ((...args: Parameters<typeof rig>) =>
@@ -1140,6 +1157,7 @@ async function evalCall(split: Split, env: Env, mode: "run" | "preflight", seen:
           tasksById: verdictTasksById,
           onWarning: (line) => io.err(line),
           archiveErrors: deliverableArchiveErrors,
+          archiveSucceeded: deliverableArchiveSucceeded,
         }).rig);
   const exit = needsManagedHost
     ? await runManagedRealHost({
@@ -1173,6 +1191,7 @@ async function evalCall(split: Split, env: Env, mode: "run" | "preflight", seen:
         tasksById: verdictTasksById,
         sidecarTasks: sidecarTaskMap,
         deliverableArchiveErrors,
+        deliverableArchiveSucceeded,
         timeoutMs: call.timeoutS * 1000,
       });
     } catch (err) {

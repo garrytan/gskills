@@ -38,9 +38,12 @@ import { pinProblems, runnerDir } from "./runner.ts";
 import {
   aggregateScorecards,
   buildTrialScorecard,
+  computeMissingDeliverables,
   computeRegressiveFlips,
   decodeHostCalls,
+  evaluateStyleHygiene,
   extractVerificationCheckpoints,
+  listArchivedDeliverables,
   readCellTranscript,
   type GradingRecord,
   type RewardRecord,
@@ -675,16 +678,43 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
                 regraded_at: rewardDoc?.regraded_at ?? null,
                 ...(rewardDoc?.precheck_sha256 !== undefined ? { precheck_sha256: rewardDoc.precheck_sha256 } : {}),
               };
+          let styleHygiene = gradingDoc?.scorecard?.style_hygiene ?? null;
+          if (!styleHygiene) {
+            const rawDelta =
+              (trial?.delta && typeof trial.delta === "object" ? trial.delta : null) ??
+              readJson(join(dir, "delta.json"));
+            const deliverablesDir = join(dir, "deliverables");
+            const archived = existsSync(deliverablesDir)
+              ? listArchivedDeliverables(deliverablesDir)
+              : { files: [], dirs: [] };
+            const declaredDeliverables = Array.isArray(rawTaskObj.deliverables)
+              ? (rawTaskObj.deliverables as unknown[]).filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+              : null;
+            const protectedPaths = Array.isArray(rawTaskObj.protected_paths)
+              ? (rawTaskObj.protected_paths as unknown[]).filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+              : null;
+            const deliverablesMissing = computeMissingDeliverables(declaredDeliverables, archived.files, archived.dirs);
+            styleHygiene = evaluateStyleHygiene({
+              deliverables: declaredDeliverables,
+              deliverablesCopied: archived.files,
+              deliverablesCopiedDirs: archived.dirs,
+              deliverablesMissing,
+              protectedPaths,
+              delta: rawDelta && typeof rawDelta === "object" ? rawDelta : null,
+            });
+            if (
+              typeof rawGradingDoc?.deliverable_archive_error === "string" &&
+              rawGradingDoc.deliverable_archive_error.trim().length > 0
+            ) {
+              styleHygiene.deliverables_clean = false;
+              styleHygiene.clean = false;
+            }
+          }
           const scorecard = buildTrialScorecard({
             reward: effectiveReward,
             task: rawTaskObj,
             trajectory,
-            styleHygiene: gradingDoc?.scorecard?.style_hygiene ?? {
-              clean: true,
-              deliverables_clean: true,
-              protected_file_edits: [],
-              stray_temp_files: [],
-            },
+            styleHygiene,
             skillActivated: openedFinal || triedFinal,
             skillLoaded: openedFinal,
             turns: typeof r.agent_turns === "number" ? r.agent_turns : Array.isArray(r.turns) ? r.turns.length : 0,
