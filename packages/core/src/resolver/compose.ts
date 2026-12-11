@@ -27,7 +27,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 import type { BlockGroup, BlockLine, ComposeGroupStatus, IncompleteAnnotation } from './block.js';
 import { BLOCK_TOKEN_CAP, estimateTokens, quoted } from './block.js';
 import type { BuildReceipt } from './build.js';
-import { readResolverSettings, type ComposeSettings, UNKNOWN_SKILL_TOKENS_CONSERVATIVE } from './config.js';
+import { COMPOSE_MAX_CHILDREN_DEFAULT, COMPOSE_MAX_DEPTH_DEFAULT, COMPOSE_SKILL_TOKEN_BUDGET_DEFAULT, readResolverSettings, type ComposeSettings, UNKNOWN_SKILL_TOKENS_CONSERVATIVE } from './config.js';
 import { COMPOSE_PARENT_PROMOTE_MIN_RATIO_FRAC } from './limits.js';
 import { formatCliPrefix, ResolverError, shellQuote } from './errors.js';
 import { COMPOSE_SKILL_ID_RE, parseSkillDoc, SKILL_COMPOSES_MAX } from './frontmatter.js';
@@ -35,7 +35,7 @@ import { readHeadRegular, writeFileAtomic } from './fsutil.js';
 import { IndexReader, type SkillMeta } from './index-format.js';
 import { catalogFile, CLAUDE_PLUGINS_CATALOG } from './paths.js';
 import { readReceipt } from './catalog-files.js';
-import { claudePluginRoots } from './sources.js';
+import { claudePluginRoots, createDisabledClaudePluginChecker, findLiveDocInCatalog, isShadowedByLivePluginSibling, readDisabledClaudePlugins } from './sources.js';
 import { commitSession, freshState, loadSession, reserveActivationSession, sessionKey, type SessionState } from './session.js';
 import { readLaneSettings } from '../util/carriers.js';
 
@@ -338,10 +338,13 @@ function findExactInLoaded(
   id: string,
   check: () => void,
   filter?: (t: BoundTarget) => boolean,
+  isDisabledPluginDoc?: (c: number, doc: number) => boolean,
 ): BoundTarget | null {
   for (let c = 0; c < loaded.length; c++) {
     const catalog = loaded[c]!;
-    const doc = catalog.ix.docOfId(id, check);
+    const doc = isDisabledPluginDoc
+      ? findLiveDocInCatalog(catalog, c, id, isDisabledPluginDoc, check)
+      : catalog.ix.docOfId(id, check);
     if (doc >= 0) {
       const target: BoundTarget = { c, doc, meta: catalog.ix.meta(doc), catalog };
       if (!filter || filter(target)) return target;
@@ -376,13 +379,27 @@ export function bindComposeTarget(
   check: () => void,
   parentCatalog?: ComposeCatalogView,
   hidden?: ReadonlySet<string>,
+  isDisabledPluginDoc?: (c: number, doc: number) => boolean,
 ): BindResult {
   if (!COMPOSE_SKILL_ID_RE.test(ref)) return { ok: false, reason: 'compose_invalid' };
   const parentNs = namespaceOf(parentMeta);
   const parentTrust = parentCatalog ? classifySkillTrust(parentMeta, parentCatalog) : null;
   const trustedOnly = (t: BoundTarget) => classifySkillTrust(t.meta, t.catalog).trusted;
+  const checkDisabledOnly = (id: string): boolean => {
+    if (!isDisabledPluginDoc) return false;
+    let sawDisabled = false;
+    for (let c = 0; c < loaded.length; c++) {
+      const catalog = loaded[c]!;
+      const doc = catalog.ix.docOfId(id, check);
+      if (doc >= 0) {
+        if (!isDisabledPluginDoc(c, doc)) return false;
+        sawDisabled = true;
+      }
+    }
+    return sawDisabled;
+  };
   const verifyShadowLoadable = (target: BoundTarget): BindResult => {
-    const first = findExactInLoaded(loaded, target.meta.id, check);
+    const first = findExactInLoaded(loaded, target.meta.id, check, undefined, isDisabledPluginDoc);
     if (first && (first.c !== target.c || first.doc !== target.doc)) {
       const canLoadByPath = Boolean(target.meta.path) && harness !== undefined && PATH_LOAD_HARNESSES.has(harness);
       if (!canLoadByPath) {
@@ -401,20 +418,21 @@ export function bindComposeTarget(
 
   if (colon > 0) {
     if (parentTrust?.trusted) {
-      const exactTrusted = findExactInLoaded(loaded, ref, check, trustedOnly);
+      const exactTrusted = findExactInLoaded(loaded, ref, check, trustedOnly, isDisabledPluginDoc);
       if (exactTrusted) return verifyShadowLoadable(exactTrusted);
     }
-    const exact = findExactInLoaded(loaded, ref, check);
+    const exact = findExactInLoaded(loaded, ref, check, undefined, isDisabledPluginDoc);
     if (exact) return { ok: true, target: exact };
     // Cross-harness portable spelling: gsk:slug -> bare slug on namespace-less catalogs (e.g. Codex).
     if (ref.startsWith('gsk:') && (harness === 'codex' || (!parentNs && !loaded.some(l => l.name === CLAUDE_PLUGINS_CATALOG)))) {
       if (parentTrust?.trusted) {
-        const bareTrusted = findExactInLoaded(loaded, ref.slice(4), check, trustedOnly);
+        const bareTrusted = findExactInLoaded(loaded, ref.slice(4), check, trustedOnly, isDisabledPluginDoc);
         if (bareTrusted) return verifyShadowLoadable(bareTrusted);
       }
-      const bare = findExactInLoaded(loaded, ref.slice(4), check);
+      const bare = findExactInLoaded(loaded, ref.slice(4), check, undefined, isDisabledPluginDoc);
       if (bare) return { ok: true, target: bare };
     }
+    if (checkDisabledOnly(ref)) return { ok: false, reason: 'compose_excluded', hidden: true };
     return { ok: false, reason: 'compose_missing' };
   }
 
@@ -422,31 +440,34 @@ export function bindComposeTarget(
   // falling back to untrusted project/followed catalogs, preventing repo-level bare hijacking.
   if (parentTrust?.trusted) {
     if (parentNs) {
-      const sameNs = findExactInLoaded(loaded, `${parentNs}:${ref}`, check, trustedOnly);
+      const sameNs = findExactInLoaded(loaded, `${parentNs}:${ref}`, check, trustedOnly, isDisabledPluginDoc);
       if (sameNs) return verifyShadowLoadable(sameNs);
     }
-    const bareTrusted = findExactInLoaded(loaded, ref, check, trustedOnly);
+    const bareTrusted = findExactInLoaded(loaded, ref, check, trustedOnly, isDisabledPluginDoc);
     if (bareTrusted) return verifyShadowLoadable(bareTrusted);
     if (!parentNs) {
-      const gskTrusted = findExactInLoaded(loaded, `gsk:${ref}`, check, trustedOnly);
+      const gskTrusted = findExactInLoaded(loaded, `gsk:${ref}`, check, trustedOnly, isDisabledPluginDoc);
       if (gskTrusted) return verifyShadowLoadable(gskTrusted);
     }
   }
 
   // (a) Same-namespace binding when parent is namespaced
   if (parentNs) {
-    const sameNs = findExactInLoaded(loaded, `${parentNs}:${ref}`, check);
+    const sameNs = findExactInLoaded(loaded, `${parentNs}:${ref}`, check, undefined, isDisabledPluginDoc);
     if (sameNs) return { ok: true, target: sameNs };
   }
 
   // (b) Exact bare slug across loaded catalogs
-  const bare = findExactInLoaded(loaded, ref, check);
+  const bare = findExactInLoaded(loaded, ref, check, undefined, isDisabledPluginDoc);
   if (bare) return { ok: true, target: bare };
 
   // (c) Unnamespaced personal/mine parent targeting bundled gskills (gsk:<slug>)
   if (!parentNs) {
-    const gsk = findExactInLoaded(loaded, `gsk:${ref}`, check);
+    const gsk = findExactInLoaded(loaded, `gsk:${ref}`, check, undefined, isDisabledPluginDoc);
     if (gsk) return { ok: true, target: gsk };
+  }
+  if ((parentNs && checkDisabledOnly(`${parentNs}:${ref}`)) || (!parentNs && checkDisabledOnly(`gsk:${ref}`))) {
+    return { ok: false, reason: 'compose_excluded', hidden: true };
   }
 
   // Check for ambiguous matches across distinct non-shadowed namespaces (never disclosing owner-only skills on non-owner turns)
@@ -521,7 +542,6 @@ function expandSinglePrimary(
   cand: ComposeCandidate,
   opts: ExpandComposeOptions,
   loadedBodyIds: ReadonlySet<string>,
-  turnBodyTokensUsed: number,
   boundRecordById: ReadonlyMap<string, string>,
 ): SingleGroupExpansion {
   const { loaded, config, harness, others, excluded, hidden, preloaded, namesOnly, depLast, check } = opts;
@@ -630,7 +650,7 @@ function expandSinglePrimary(
       const rawEdge = cmp[ei]!;
       let edgeReq = rawEdge.req === 1;
 
-      const bound = bindComposeTarget(loaded, uNode.meta, rawEdge.id, harness, others, check, uNode.catalog, hidden);
+      const bound = bindComposeTarget(loaded, uNode.meta, rawEdge.id, harness, others, check, uNode.catalog, hidden, opts.isDisabledPluginDoc);
       if (!bound.ok) {
         const effUntrusted = !uNode.trust.trusted || !uNode.governingTrust.trusted;
         if (bound.hidden) {
@@ -1144,7 +1164,7 @@ export function expandComposedSkills(opts: ExpandComposeOptions): ExpandComposeR
       continue;
     }
     try {
-      const res = expandSinglePrimary(cand, opts, loadedBodyIds, bodyTokensEstimated, boundRecordById);
+      const res = expandSinglePrimary(cand, opts, loadedBodyIds, boundRecordById);
       if (res.hadActivity) hadComposeActivity = true;
       if (res.group) groups.push(res.group);
       groupReports.push(res.report);
@@ -1190,14 +1210,27 @@ export function expandComposedSkills(opts: ExpandComposeOptions): ExpandComposeR
 export interface PromoteComposingParentsOptions<T extends { c: number; doc: number; ratio: number; explicit: boolean }> {
   loaded: readonly ComposeCatalogView[];
   picked: T[];
+  config?: ComposeSettings;
   harness?: string;
   others: boolean;
   excluded: ReadonlySet<string>;
   hidden: ReadonlySet<string>;
+  preloaded?: ReadonlySet<string>;
+  namesOnly?: boolean;
+  depLast?: Readonly<Record<string, number>>;
   check: () => void;
   isDisabledPluginDoc?: (c: number, doc: number) => boolean;
   minRatioFrac?: number;
 }
+
+const DEFAULT_PROMOTE_COMPOSE_CONFIG: ComposeSettings = {
+  maxDepth: COMPOSE_MAX_DEPTH_DEFAULT,
+  maxChildren: COMPOSE_MAX_CHILDREN_DEFAULT,
+  skillTokenBudget: COMPOSE_SKILL_TOKEN_BUDGET_DEFAULT,
+  disabled: false,
+  explicitlyDisabled: false,
+  invalid: null,
+};
 
 /**
  * Promote a matched composing parent above a matched required leaf helper when
@@ -1205,23 +1238,49 @@ export interface PromoteComposingParentsOptions<T extends { c: number; doc: numb
  * - Never demotes an explicitly named child (`child.explicit === true`).
  * - Never lets an untrusted (project/followed) parent promote above a trusted child.
  * - Requires parent ratio >= minRatioFrac * child ratio (default 0.6) unless parent is explicit.
- * - Requires all of the parent's direct required edges to resolve cleanly (so an incomplete
- *   parent never displaces a healthy standalone helper).
- * - Preserves relative score order among competing parents and leaves unrelated candidates intact.
+ * - Uses `expandSinglePrimary` directly so depth, child-count, body-token budget, trust,
+ *   audience, and disabled-plugin rules match `expandComposedSkills` exactly — a deferred
+ *   or incomplete parent never displaces a healthy runnable helper.
+ * - Drops all cycles (including 3+-node cycles) so ordering stays strictly acyclic and deterministic.
  */
 export function promoteComposingParents<T extends { c: number; doc: number; ratio: number; explicit: boolean }>(
   opts: PromoteComposingParentsOptions<T>,
 ): void {
   const { loaded, picked, harness, others, excluded, hidden, check, isDisabledPluginDoc } = opts;
+  const config = opts.config ?? DEFAULT_PROMOTE_COMPOSE_CONFIG;
+  if (config.disabled) return;
   const minRatioFrac = opts.minRatioFrac ?? COMPOSE_PARENT_PROMOTE_MIN_RATIO_FRAC;
   const n = picked.length;
   if (n < 2) return;
 
   const keyOf = (c: number, doc: number) => `${c}:${doc}`;
   const indexByKey = new Map<string, number>();
-  for (let i = 0; i < n; i++) indexByKey.set(keyOf(picked[i]!.c, picked[i]!.doc), i);
+  const boundRecordById = new Map<string, string>();
+  for (let i = 0; i < n; i++) {
+    const cand = picked[i]!;
+    const k = keyOf(cand.c, cand.doc);
+    indexByKey.set(k, i);
+    const m = loaded[cand.c]!.ix.meta(cand.doc);
+    if (!boundRecordById.has(m.id)) boundRecordById.set(m.id, k);
+  }
 
-  // rawPrecedes[p] holds indices h where parent p qualifies to precede helper h.
+  const expandOpts: ExpandComposeOptions = {
+    loaded,
+    picked: picked.map(p => ({ c: p.c, doc: p.doc, id: loaded[p.c]!.ix.meta(p.doc).id, explicit: p.explicit })),
+    config,
+    harness,
+    others,
+    excluded,
+    hidden,
+    preloaded: opts.preloaded,
+    namesOnly: Boolean(opts.namesOnly),
+    depLast: opts.depLast,
+    check,
+    isDisabledPluginDoc,
+  };
+  const emptyBodyIds = new Set<string>();
+
+  // rawPrecedes[p] holds indices h where runnable parent p qualifies to precede helper h.
   const rawPrecedes: Set<number>[] = Array.from({ length: n }, () => new Set<number>());
   let anyEdge = false;
 
@@ -1231,48 +1290,29 @@ export function promoteComposingParents<T extends { c: number; doc: number; rati
     const metaP = catP.ix.meta(candP.doc);
     if (!metaP.cmp?.some(e => e.req === 1)) continue;
 
-    const rootTrust = classifySkillTrust(metaP, catP);
-    const matchedHelpers: number[] = [];
-    const visited = new Set<string>([keyOf(candP.c, candP.doc)]);
-    const queue: Array<{ c: number; doc: number; meta: SkillMeta; cat: ComposeCatalogView; depth: number }> = [
-      { c: candP.c, doc: candP.doc, meta: metaP, cat: catP, depth: 0 },
-    ];
-    let parentRunnable = true;
-
-    while (queue.length > 0 && parentRunnable) {
-      const cur = queue.shift()!;
-      if (cur.depth >= 3) continue;
-      const curTrust = classifySkillTrust(cur.meta, cur.cat);
-      for (const edge of cur.meta.cmp ?? []) {
-        if (edge.req !== 1) continue;
-        const bound = bindComposeTarget(loaded, cur.meta, edge.id, harness, others, check, cur.cat, hidden);
-        if (!bound.ok) { parentRunnable = false; break; }
-        const { c: tc, doc: tdoc, meta: tmeta, catalog: tcat } = bound.target;
-        if (isDisabledPluginDoc?.(tc, tdoc)) { parentRunnable = false; break; }
-        if (others && tmeta.aud === 1) { parentRunnable = false; break; }
-        if (hidden.has(tmeta.id) || excluded.has(tmeta.id) || tmeta.dep === 1) { parentRunnable = false; break; }
-        const childTrust = classifySkillTrust(tmeta, tcat);
-        if (curTrust.provider !== childTrust.provider && isTargetMutatingOrUnknown(bound.target)) {
-          parentRunnable = false;
-          break;
-        }
-        const tkey = keyOf(tc, tdoc);
-        if (!visited.has(tkey)) {
-          visited.add(tkey);
-          queue.push({ c: tc, doc: tdoc, meta: tmeta, cat: tcat, depth: cur.depth + 1 });
-        }
-        const h = indexByKey.get(tkey);
-        if (h === undefined || h === p) continue;
-        const candH = picked[h]!;
-        if (candH.explicit) continue;
-        if (!rootTrust.trusted && childTrust.trusted) continue;
-        if (!candP.explicit && !(candH.ratio > 0 && candP.ratio >= minRatioFrac * candH.ratio)) continue;
-        matchedHelpers.push(h);
-      }
+    let single: SingleGroupExpansion;
+    try {
+      single = expandSinglePrimary(
+        { c: candP.c, doc: candP.doc, id: metaP.id, explicit: candP.explicit },
+        expandOpts,
+        emptyBodyIds,
+        boundRecordById,
+      );
+    } catch {
+      continue;
     }
+    if (!single.group || (single.group.status !== 'runnable' && single.group.status !== 'optional_omitted')) continue;
 
-    if (!parentRunnable || matchedHelpers.length === 0) continue;
-    for (const h of matchedHelpers) {
+    const rootTrust = classifySkillTrust(metaP, catP);
+    for (const ch of single.children) {
+      if (ch.mode !== 'required') continue;
+      const h = indexByKey.get(keyOf(ch.c, ch.doc));
+      if (h === undefined || h === p) continue;
+      const candH = picked[h]!;
+      if (candH.explicit) continue;
+      const childTrust = classifySkillTrust(ch.meta, loaded[ch.c]!);
+      if (!rootTrust.trusted && childTrust.trusted) continue;
+      if (!candP.explicit && !(candH.ratio > 0 && candP.ratio >= minRatioFrac * candH.ratio)) continue;
       rawPrecedes[p]!.add(h);
       anyEdge = true;
     }
@@ -1280,14 +1320,29 @@ export function promoteComposingParents<T extends { c: number; doc: number; rati
 
   if (!anyEdge) return;
 
-  // Drop mutual pairs (cycle) so ordering stays acyclic and deterministic.
+  // Build strictly acyclic precedence map, dropping mutual pairs and any edge that would close a longer cycle.
   const precedes = new Map<T, Set<T>>();
+  const canReach = (from: T, target: T): boolean => {
+    const stack: T[] = [from];
+    const seen = new Set<T>([from]);
+    while (stack.length > 0) {
+      const cur = stack.pop()!;
+      if (cur === target) return true;
+      for (const nxt of precedes.get(cur) ?? []) {
+        if (!seen.has(nxt)) { seen.add(nxt); stack.push(nxt); }
+      }
+    }
+    return false;
+  };
   for (let p = 0; p < n; p++) {
     for (const h of rawPrecedes[p]!) {
       if (rawPrecedes[h]!.has(p)) continue;
-      let s = precedes.get(picked[p]!);
-      if (!s) { s = new Set<T>(); precedes.set(picked[p]!, s); }
-      s.add(picked[h]!);
+      const from = picked[p]!;
+      const to = picked[h]!;
+      if (canReach(to, from)) continue;
+      let s = precedes.get(from);
+      if (!s) { s = new Set<T>(); precedes.set(from, s); }
+      s.add(to);
     }
   }
   if (precedes.size === 0) return;
@@ -1386,6 +1441,8 @@ export interface ClaudeActivationOptions {
   deadlineMs?: number;
   /** Atomically reserve session budget under the session lock before returning a deliverable block. */
   reserve?: boolean;
+  /** Claude Code plugins disabled in effective user/project/local/managed settings. */
+  disabledClaudePlugins?: readonly string[];
   /** Test/fault-injection hook invoked before expansion. */
   beforeExpand?: (skillId: string) => void;
 }
@@ -1543,6 +1600,18 @@ export async function resolveClaudeSkillActivation(
       return `rec:${createHash('sha256').update(key).digest('hex')}`;
     };
 
+    // Enforce effective Claude Code disabled-plugin settings on both activated parents
+    // and expanded composed prerequisites.
+    const claudePluginCat = opened.find(c => c.receipt.catalog.source.kind === 'claude_plugins');
+    const effectiveDisabledPlugins = opts.disabledClaudePlugins
+      ?? (claudePluginCat
+        ? readDisabledClaudePlugins(projectRoot ?? '', {
+            claudeDir: claudePluginCat.receipt.catalog.source.claude_dir ?? join(env.HOME || env.USERPROFILE || homedir(), '.claude'),
+            userHome: env.HOME || env.USERPROFILE || homedir(),
+          })
+        : []);
+    const isDisabledPluginDoc = createDisabledClaudePluginChecker(opened, effectiveDisabledPlugins);
+
     // Locate activated skill by exact id, else gsk:<id> when invoked with bare slug.
     // If multiple catalogs hold event.id without exact path identity (e.g. untrusted shadowing trusted),
     // fail closed rather than binding or crediting a shadowed record.
@@ -1550,7 +1619,7 @@ export async function resolveClaudeSkillActivation(
       const hits: BoundTarget[] = [];
       for (let c = 0; c < opened.length; c++) {
         const catalog = opened[c]!;
-        const doc = catalog.ix.docOfId(id, check);
+        const doc = findLiveDocInCatalog(catalog, c, id, isDisabledPluginDoc, check);
         if (doc >= 0) hits.push({ c, doc, meta: catalog.ix.meta(doc), catalog });
       }
       return hits;
@@ -1577,6 +1646,8 @@ export async function resolveClaudeSkillActivation(
         const catalog = opened[c]!;
         for (let doc = 0; doc < catalog.ix.n; doc++) {
           if ((doc & 63) === 0) check();
+          if (isDisabledPluginDoc?.(c, doc)) continue;
+          if (isShadowedByLivePluginSibling(catalog, c, doc, isDisabledPluginDoc, check)) continue;
           const meta = catalog.ix.meta(doc);
           if (!meta.path) continue;
           try {
@@ -1636,6 +1707,7 @@ export async function resolveClaudeSkillActivation(
       preloadedMatch: (target) => alreadyActivated.has(activationRecordToken(target)),
       namesOnly: found.catalog.receipt.catalog.hints === 'names_only',
       check,
+      ...(isDisabledPluginDoc ? { isDisabledPluginDoc } : {}),
       beforeExpandPrimary: opts.beforeExpand,
     });
 

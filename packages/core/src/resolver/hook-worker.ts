@@ -88,6 +88,7 @@ export async function startHookWorker(adapters: HostAdapters = {}, opts: HookWor
               exclude,
               hidden: message.runtime.hiddenSkills,
               preloaded: message.preloaded,
+              ...(message.disabledClaudePlugins?.length ? { disabledClaudePlugins: message.disabledClaudePlugins } : {}),
               minMatchStrength,
               deadlineMs: Math.max(1, remainingMs - 2),
               bookSurfacing: message.bookSurfacing,

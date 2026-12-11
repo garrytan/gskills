@@ -68,7 +68,14 @@ export function listingKey(dir: string, entries: readonly Dirent[]): string {
 export function fingerprintChanged(fp: DirFingerprint, routing?: [string, number, number]): boolean {
   try {
     for (const [d, m, key] of fp.dirs) if (statSync(d).mtimeMs !== m && (key === undefined || listingKey(d, readdirSync(d, { withFileTypes: true })) !== key)) return true;
-    for (const [f, size, m] of fp.files) { const st = statSync(f); if (st.size !== size || st.mtimeMs !== m) return true; }
+    for (const [f, size, m] of fp.files) {
+      if (size === -2 && m === -2) {
+        if (existsSync(f)) return true;
+        continue;
+      }
+      const st = statSync(f);
+      if (st.size !== size || st.mtimeMs !== m) return true;
+    }
     if (routing) { const st = statSync(routing[0]); if (st.size !== routing[1] || st.mtimeMs !== routing[2]) return true; }
     return false;
   } catch {

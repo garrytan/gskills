@@ -148,8 +148,16 @@ const NEGATION_FAST_RE = /\b(?:do\s+not|don['’]t|never|avoid|without|no\s+need
 const SUBJECT_BEFORE_NEG: ReadonlySet<string> = new Set([
   'i', 'we', 'you', 'they', 'he', 'she', 'it', 'who', 'that', 'which',
 ]);
-const IMPERATIVE_NEG_RE = /([A-Za-z]+\s+)?\b(?:do\s+not|don['’]t|never|no\s+need\s+to)\s+(?:(?:ever|also|automatically|silently|directly)\s+)?(?:(?:modif(?:y|ying)|touch(?:ing)?|edit(?:ing)?|chang(?:e|ing)|updat(?:e|ing)|rewrit(?:e|ing)|writ(?:e|ing)|creat(?:e|ing)|generat(?:e|ing)|render(?:ing)?|build(?:ing)?|export(?:ing)?|produc(?:e|ing)|mak(?:e|ing)|us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?|open(?:ing)?|send(?:ing)?|publish(?:ing)?|install(?:ing)?|commit(?:ting)?|alter(?:ing)?|refactor(?:ing)?|format(?:ting)?|redraw(?:ing)?|add(?:ing)?|delet(?:e|ing)|remov(?:e|ing)|convert(?:ing)?|compil(?:e|ing)|deploy(?:ing)?|push(?:ing)?|print(?:ing)?|draw(?:ing)?|patch(?:ing)?|rebuild(?:ing)?|migrat(?:e|ing)|regenerat(?:e|ing)|overwrit(?:e|ing)|mutat(?:e|ing)|apply(?:ing)?|enable|activate|suggest|recommend|mention)\b|[$\/][a-z0-9][a-z0-9:_-]*)(?:[^!?;—–\n,.]+|,(?!\s*(?:and|but|just|only|instead|so|please|then|build|fix|write|create|generate|render|make|use|run|add|update|check|return|show|keep|draft|help)\b)|\.(?!\s|$))*/gi;
-const GERUND_NEG_RE = /\b(?:without|avoid|skip)\s+(?:(?:modifying|touching|editing|changing|updating|rewriting|creating|generating|rendering|building|exporting|producing|using|running|invoking|loading|calling|triggering|opening|sending|publishing|installing|committing|altering|refactoring|formatting|redrawing|deleting|removing|converting|compiling|deploying|pushing|printing|drawing|patching|rebuilding|migrating|regenerating|applying)\b|[$\/][a-z0-9][a-z0-9:_-]*)(?:[^!?;—–\n,.]+|,(?!\s*(?:and|but|just|only|instead|so|please|then|build|fix|write|create|generate|render|make|use|run|add|update|check|return|show|keep|draft|help)\b)|\.(?!\s|$))*/gi;
+const NEG_POS_ACTION = 'use|run|invoke|load|build|fix|write|create|generate|render|make|add|update|check|return|show|keep|draft|help|leave|just|only|instead|please';
+const NEG_CLAUSE_TAIL = `(?:[^!?;—–\\n,.\\s]+|\\s+(?!(?:but|instead|however|just)\\b|(?:and|then)\\s+(?:(?:${NEG_POS_ACTION})\\b|[$\\/][a-z0-9]))|,(?!\\s*(?:and|but|so|then|${NEG_POS_ACTION})\\b)|\\.(?!\\s|$))*`;
+const IMPERATIVE_NEG_RE = new RegExp(
+  `(?<![A-Za-z])([A-Za-z]+\\s+)?\\b(?:do\\s+not|don['’]t|never|no\\s+need\\s+to)\\s+(?:(?:ever|also|automatically|silently|directly)\\s+)?(?:(?:modif(?:y|ying)|touch(?:ing)?|edit(?:ing)?|chang(?:e|ing)|updat(?:e|ing)|rewrit(?:e|ing)|writ(?:e|ing)|creat(?:e|ing)|generat(?:e|ing)|render(?:ing)?|build(?:ing)?|export(?:ing)?|produc(?:e|ing)|mak(?:e|ing)|us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?|open(?:ing)?|send(?:ing)?|publish(?:ing)?|install(?:ing)?|commit(?:ting)?|alter(?:ing)?|refactor(?:ing)?|format(?:ting)?|redraw(?:ing)?|add(?:ing)?|delet(?:e|ing)|remov(?:e|ing)|convert(?:ing)?|compil(?:e|ing)|deploy(?:ing)?|push(?:ing)?|print(?:ing)?|draw(?:ing)?|patch(?:ing)?|rebuild(?:ing)?|migrat(?:e|ing)|regenerat(?:e|ing)|overwrit(?:e|ing)|mutat(?:e|ing)|apply(?:ing)?|enable|activate|suggest|recommend|mention)\\b|[$\\/][a-z0-9][a-z0-9:_-]*)${NEG_CLAUSE_TAIL}`,
+  'gi',
+);
+const GERUND_NEG_RE = new RegExp(
+  `\\b(?:without|avoid|skip)\\s+(?:(?:modifying|touching|editing|changing|updating|rewriting|creating|generating|rendering|building|exporting|producing|using|running|invoking|loading|calling|triggering|opening|sending|publishing|installing|committing|altering|refactoring|formatting|redrawing|deleting|removing|converting|compiling|deploying|pushing|printing|drawing|patching|rebuilding|migrating|regenerating|applying)\\b|[$\\/][a-z0-9][a-z0-9:_-]*)${NEG_CLAUSE_TAIL}`,
+  'gi',
+);
 const PRESERVE_NEG_RE = /\b(?:leave|keep)\s+(?:[^!?;—–\n,.]|,(?!\s*(?:and|but|just|only|instead|so|please|then)\b)|\.(?!\s|$)){1,120}?\s+(?:untouched|unchanged|alone|as\s+is)\b/gi;
 
 /**
@@ -174,8 +182,10 @@ export function stripNegatedClauses(text: string): string {
 }
 
 const CONTEXT_PREAMBLE_CUE = /\b(?:workspace\s+context|working\s+directory|open\s+files?|active\s+file|current\s+directory|files?\s+in\s+workspace|before\s+touching|project\s+sync|unit\s+test\s+suite|linter\s+warnings?|git\s+history|local\s+edits?)\b/i;
-const PATH_TOKEN_RE = /(?:^|[\s(,;'"`])((?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+(?:\.[A-Za-z0-9]{1,8})?)(?=$|[\s),;:'"`])/g;
-const CODE_FILENAME_RE = /(?:^|[\s(,;'"`])([A-Za-z0-9_.-]+\.(?:ts|tsx|js|jsx|mjs|cjs|json|toml|ya?ml|lock|py|go|rs|rb|java|c|cpp|h|hpp|css|scss|sh|bash|zsh|env|sql|xml|ini|cfg))(?=$|[\s),;:'"`])/gi;
+// Match workspace paths while avoiding uppercase format/concept pairs like PDF/A, CI/CD, I/O, TCP/IP.
+const PATH_TOKEN_RE = /(?:^|[\s(,;'"`])((?:\.\.?(?:\/[A-Za-z0-9_.-]+)+|(?:[A-Za-z0-9_.-]+\/){2,}[A-Za-z0-9_.-]+(?:\.[A-Za-z0-9]{1,8})?|[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\.[A-Za-z0-9]{1,8}|[a-z][a-z0-9_.-]+\/[A-Za-z0-9_.-]+))(?=$|[\s),;:'"`])/g;
+// Match code filenames without demoting capitalized framework/library brand names (Next.js, Chart.js, Vue.js, Node.js).
+const CODE_FILENAME_RE = /(?:^|[\s(,;'"`])([A-Za-z0-9_.-]+\.(?:tsx|jsx|mjs|cjs|json|toml|ya?ml|lock|py|go|rs|rb|java|c|cpp|h|hpp|css|scss|sh|bash|zsh|env|sql|xml|ini|cfg)|[A-Za-z0-9_.-]+\.(?:test|spec|config)\.(?:ts|js)|[a-z0-9_][A-Za-z0-9_.-]*\.(?:ts|js))(?=$|[\s),;:'"`])/g;
 const MD_FILENAME_RE = /(?:^|[\s(,;'"`])([A-Za-z0-9_.-]+\.md)(?=$|[\s),;:'"`])/gi;
 const TRAILING_CONSTRAINT_RE = /\n[ \t]*(?:constraints?|notes?|rules?)[ \t]*:[ \t]*[^\n]+$/i;
 const TASK_MARKER_RE = /(?:^|\n|[.;—–-][ \t]+)(?:request|main[ \t]+task|task|goal|please[ \t]+handle[ \t]+this|focus[ \t]+only[ \t]+on[ \t]+this[ \t]+task)[ \t]*:[ \t]*/gi;

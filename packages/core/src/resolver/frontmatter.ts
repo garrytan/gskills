@@ -93,8 +93,8 @@ export function parseHardeningDocs(raw: unknown): string[] {
     if (trimmed.includes('\\') || trimmed.startsWith('/') || trimmed.startsWith('~') || /^[A-Za-z]:/.test(trimmed)) continue;
     if (!HARDENING_DOC_PATH_RE.test(trimmed)) continue;
     const segs = trimmed.split('/');
-    if (segs.some(s => !s || s === '.' || s === '..')) continue;
-    if (segs.length === 1 && segs[0]!.toLowerCase() === 'skill.md') continue;
+    if (segs.some(s => !s || s.startsWith('.') || s === 'node_modules')) continue;
+    if (segs[segs.length - 1]!.toLowerCase() === 'skill.md') continue;
     if (seen.has(trimmed)) continue;
     seen.add(trimmed);
     out.push(trimmed);

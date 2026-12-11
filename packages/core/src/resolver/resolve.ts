@@ -54,7 +54,7 @@
  * ranking, so the output is not byte-identical across runs either; `vectors`
  * reports whether they were used and why not.
  */
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { effectivePathRouted, type HostAdapters, type HostRuntimeData } from '../host.js';
 import { BLOCK_TOKEN_CAP, BLOCK_TOKENIZER, estimateTokens, HARNESSES, renderBlock, renderBlockGroups, suggestionLine, type BlockLine } from './block.js';
@@ -66,9 +66,9 @@ import { formatCliPrefix, ResolverError, shellQuote } from './errors.js';
 import { appendDailyLogSync, RESOLVER_LOG } from './daily-log.js';
 import { ensureDir, writeFileAtomic } from './fsutil.js';
 import { EXCLUDE_MAX, MATCH_STRENGTHS, type MatchStrength, STRENGTH_FIELDS, TOP_GATE_DEFAULT, TOP_GATE_MAX, TOP_K_DEFAULT, TOP_K_MAX, V4_GATE_BASE, V4_GATE_BODY_ONLY_FLOOR, V4_GATE_CATALOG_REF, V4_GATE_CATALOG_SLOPE, V4_GATE_LEN_REF, V4_GATE_LEN_SLOPE, V4_GATE_NGRAM_WEIGHT, V4_GATE_SINGLE_TERM_FLOOR, V4_GATE_SINGLE_TERM_LONG_FLOOR, V4_GATE_SINGLE_TERM_LONG_LEN } from './limits.js';
-import { stripNegatedClauses, TOKENIZER_ID } from './tokenize.js';
-import { corruptIndexError, EXACT_NAME_PREFIX, incompatibleIndexError, IndexReader, RANKER_ID, RANKER_VERSION, SUPPORTED_READ_RANKER_VERSIONS, type SkillMeta } from './index-format.js';
-import { claudePluginInstallRoots } from './sources.js';
+import { queryTermsWithIntent, stripNegatedClauses, TOKENIZER_ID, type QueryTerm } from './tokenize.js';
+import { corruptIndexError, EXACT_NAME_PREFIX, incompatibleIndexError, IndexReader, RANKER_ID, RANKER_VERSION, SUPPORTED_READ_RANKER_VERSIONS } from './index-format.js';
+import { canonicalPluginSkillId, createDisabledClaudePluginChecker, findLiveDocInCatalog, isShadowedByLivePluginSibling } from './sources.js';
 import { NGRAM_FLOOR } from './ngram.js';
 import { assertCatalogName, catalogFile, logsDir } from './paths.js';
 import { extractSelectorCandidates, isAcknowledgement, mentionsSkillNormalized, rankIndex, reasonText, type CorpusStats, type RankResult } from './rank.js';
@@ -647,6 +647,15 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       return finish({ ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match' }, { tokens: 0, suggested: [], resuggested: [] });
     }
 
+    // Strip prohibitive negation clauses ONCE up front before starting vector retrieval
+    // or lexical ranking so pure/polite prohibitions (e.g. "Please do not run the PDF builder.")
+    // never embed negated phrasing or fall back to resurrecting the cancelled prior task.
+    const positiveMessage = stripNegatedClauses(input.message);
+    const positiveQuery = queryTermsWithIntent(positiveMessage);
+    const negatedAll = positiveMessage !== input.message
+      && positiveQuery.terms.length === 0
+      && !/[$@\/][A-Za-z0-9]/.test(positiveMessage);
+
     const pickerOn = Boolean(!opts.offline && opts.router && settings.router.on);
     const total = loaded.reduce((n, l) => n + l.ix.n, 0);
     const waitStart = performance.now();
@@ -654,7 +663,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     let vecs: (CatalogVectors | null)[] = [];
     let query: Promise<QueryOutcome> | null = null;
     const cancelQuery = new AbortController();
-    if (!opts.offline && loaded.some(l => l.receipt.vectors && 'model' in l.receipt.vectors)) {
+    if (!negatedAll && !opts.offline && loaded.some(l => l.receipt.vectors && 'model' in l.receipt.vectors)) {
       const found = turnEmbedder(opts.runtime.paths.configFile, env);
       const t = 'skip' in found || vectorFloor(found.embedder.model) !== null ? found : { skip: 'unmeasured_model' as const };
       const report: VectorsReport = { used: false, model: 'skip' in t ? null : t.embedder.model, ms: 0, fallback: 'skip' in t ? { code: t.skip } : null };
@@ -662,7 +671,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       if (!('skip' in t)) {
         vecs = loaded.map(l => (l.receipt.vectors && 'model' in l.receipt.vectors ? readCatalogVectors(catalogFile(home, l.name, 'vectors.bin'), l.receipt.catalog.catalog_hash, t.embedder.model) : null));
         if (!vecs.some(Boolean)) report.fallback = { code: 'stale_vectors' };
-        else query = embedQuery(t.embedder, t.key, input.message, Math.min(pickerOn ? routerTimeoutMs(input.harness, settings.router) / (total > PICKER_FULL_CATALOG_MAX ? 2 : 1) : VECTOR_WAIT_MS, leftNow() - VECTOR_DEADLINE_RESERVE_MS), cancelQuery.signal);
+        else query = embedQuery(t.embedder, t.key, positiveMessage, Math.min(pickerOn ? routerTimeoutMs(input.harness, settings.router) / (total > PICKER_FULL_CATALOG_MAX ? 2 : 1) : VECTOR_WAIT_MS, leftNow() - VECTOR_DEADLINE_RESERVE_MS), cancelQuery.signal);
       }
       check();
     }
@@ -711,7 +720,8 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       const thr = (V4_GATE_BASE + V4_GATE_CATALOG_SLOPE * Math.log(Math.max(1, total / V4_GATE_CATALOG_REF)) + lenTerm) * scale;
       return ratio + V4_GATE_NGRAM_WEIGHT * ngramSim >= thr;
     };
-    const rankText = (text: string): RankResult[] => loaded.map(l => { const r = rankIndex(l.ix, text, check, corpus); check(); return r; });
+    const rankText = (text: string, precomputed?: { terms: QueryTerm[]; intentText: string }): RankResult[] =>
+      loaded.map(l => { const r = rankIndex(l.ix, text, check, corpus, precomputed); check(); return r; });
     const hasNgramQualifying = (rs: readonly RankResult[]): boolean => rs.some((r, c) =>
       r.ranked.some(x => {
         if (!(x.ngramSim > NGRAM_FLOOR)) return false;
@@ -720,11 +730,16 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         return passesLexicalGate(c, x.ratio, x.ngramSim, r.nDirect, gs.directMatches, gs.bodyOnly);
       }),
     );
-    const positiveMessage = stripNegatedClauses(input.message);
-    const negatedAll = positiveMessage !== input.message && !/[\p{L}\p{N}]/u.test(positiveMessage);
-    let ranks = rankText(positiveMessage);
+    let ranks = negatedAll
+      ? rankText('', { terms: [], intentText: '' })
+      : rankText(positiveMessage, positiveQuery);
     if (!negatedAll && ranks.every(r => r.idfSum === 0) && !hasNgramQualifying(ranks) && input.previous_user_message?.trim()) {
-      ranks = rankText(stripNegatedClauses(input.previous_user_message));
+      const prevPositive = stripNegatedClauses(input.previous_user_message);
+      const prevQuery = queryTermsWithIntent(prevPositive);
+      const prevNegatedAll = prevPositive !== input.previous_user_message
+        && prevQuery.terms.length === 0
+        && !/[$@\/][A-Za-z0-9]/.test(prevPositive);
+      if (!prevNegatedAll) ranks = rankText(prevPositive, prevQuery);
     }
     const metaOf = (c: number, doc: number) => loaded[c]!.ix.meta(doc);
 
@@ -750,47 +765,16 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     };
     const floorFor = (base.vectors?.model ? vectorFloor(base.vectors.model) : null) ?? Infinity;
 
-    const disabledPluginSet = new Set(opts.disabledClaudePlugins ?? []);
-    const disabledPluginBare = new Set<string>();
-    for (const id of disabledPluginSet) {
-      const at = id.indexOf('@');
-      disabledPluginBare.add(at > 0 ? id.slice(0, at) : id);
-    }
-    const resolvePluginInstallId = (l: Loaded, meta: SkillMeta): string | null => {
-      if (meta.prov === 'bundled:gsk') return 'gsk@gsk-local';
-      if (meta.prov?.startsWith('plugin:')) return meta.prov.slice('plugin:'.length);
-      const claudeDir = l.receipt.catalog.source.claude_dir;
-      if (claudeDir && meta.path) {
-        if (l.ix.claudePluginInstallRootsCache === undefined) {
-          try { l.ix.claudePluginInstallRootsCache = claudePluginInstallRoots(claudeDir); } catch { l.ix.claudePluginInstallRootsCache = null; }
-        }
-        if (l.ix.claudePluginInstallRootsCache?.length) {
-          let normPath = meta.path;
-          try { normPath = realpathSync(normPath); } catch { /* keep indexed path */ }
-          normPath = normPath.replace(/\\/g, '/');
-          for (const entry of l.ix.claudePluginInstallRootsCache) {
-            if (normPath === entry.realRoot || normPath.startsWith(`${entry.realRoot}/`) ) return entry.installId;
-          }
-        }
-      }
-      return null;
-    };
-    const isDisabledPluginDoc = (c: number, doc: number): boolean => {
-      if (disabledPluginSet.size === 0) return false;
-      const l = loaded[c]!;
-      if (l.receipt.catalog.source.kind !== 'claude_plugins') return false;
-      const meta = metaOf(c, doc);
-      const installId = resolvePluginInstallId(l, meta);
-      if (installId !== null) return disabledPluginSet.has(installId);
-      const ns = meta.ns ?? (meta.id.includes(':') ? meta.id.slice(0, meta.id.indexOf(':')) : undefined);
-      return ns ? disabledPluginBare.has(ns) : false;
-    };
+    const disabledPluginChecker = createDisabledClaudePluginChecker(loaded, opts.disabledClaudePlugins);
+    const isDisabledPluginDoc = (c: number, doc: number): boolean =>
+      (disabledPluginChecker?.(c, doc) ?? false)
+      || isShadowedByLivePluginSibling(loaded[c]!, c, doc, disabledPluginChecker, check);
     const hiddenAll = [...(opts.hidden ?? []), ...(opts.runtime.hiddenSkills ?? [])];
     const excluded = new Set([...input.exclude, ...hiddenAll, ...(opts.preloaded ?? [])]);
     const isShadowed = (id: string, c: number): boolean => {
+      const mId = id;
       for (let k = 0; k < c; k++) {
-        const d = loaded[k]!.ix.docOfId(id, check);
-        if (d >= 0 && !isDisabledPluginDoc(k, d)) return true;
+        if (findLiveDocInCatalog(loaded[k]!, k, mId, disabledPluginChecker, check) >= 0) return true;
       }
       return false;
     };
@@ -858,8 +842,12 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     const seen = new Set<string>();
     const admit = (x: Cand) => {
       if (isDisabledPluginDoc(x.c, x.doc)) return;
+      const m = metaOf(x.c, x.doc);
+      const canon = canonicalPluginSkillId(m);
+      if (canon && seen.has(canon)) return;
       seen.add(x.id);
-      if (window.length < kEff && !excluded.has(x.id) && (x.explicit || !metaOf(x.c, x.doc).dep) && !(others && metaOf(x.c, x.doc).aud) && MATCH_STRENGTHS.indexOf(strengthOf(x)) <= floor) window.push(x);
+      if (canon) seen.add(canon);
+      if (window.length < kEff && !excluded.has(x.id) && (!canon || !excluded.has(canon)) && (x.explicit || !m.dep) && !(others && m.aud) && MATCH_STRENGTHS.indexOf(strengthOf(x)) <= floor) window.push(x);
     };
     loaded.forEach((_, c) => {
       let checked = 0;
@@ -869,14 +857,14 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         if ((++checked & 63) === 0) check();
         if (isDisabledPluginDoc(c, r.doc)) continue;
         const m = metaOf(c, r.doc);
-        if (!seen.has(m.id) && !isShadowed(m.id, c) && mentionsSkillNormalized(normMsg, m.id, m.name)) admit({ c, doc: r.doc, score: r.score, ratio: r.ratio, id: m.id, explicit: true });
+        if (!seen.has(m.id) && !isShadowed(m.id, c) && mentionsSkillNormalized(normMsg, m.id, m.name, m.ns)) admit({ c, doc: r.doc, score: r.score, ratio: r.ratio, id: m.id, explicit: true });
       }
       for (const d of exactDocs[c]!) {
         if (window.length >= kEff) break;
         if ((++checked & 63) === 0) check();
         if (isDisabledPluginDoc(c, d)) continue;
         const m = metaOf(c, d);
-        if (!seen.has(m.id) && !isShadowed(m.id, c) && mentionsSkillNormalized(normMsg, m.id, m.name)) admit({ c, doc: d, score: 0, ratio: 0, id: m.id, explicit: true });
+        if (!seen.has(m.id) && !isShadowed(m.id, c) && mentionsSkillNormalized(normMsg, m.id, m.name, m.ns)) admit({ c, doc: d, score: 0, ratio: 0, id: m.id, explicit: true });
       }
     });
     if (!pick && noLexOrNgram && !nearHit && window.length === 0) {
@@ -1015,12 +1003,16 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       promoteComposingParents({
         loaded,
         picked,
+        config: settings.compose,
         harness: input.harness,
         others,
         excluded: new Set(input.exclude),
         hidden: new Set(hiddenAll),
+        preloaded: new Set(opts.preloaded ?? []),
+        namesOnly: Boolean(opts.namesOnly),
+        depLast: state.dep_last,
         check,
-        ...(disabledPluginSet.size > 0 ? { isDisabledPluginDoc } : {}),
+        ...(disabledPluginChecker ? { isDisabledPluginDoc: disabledPluginChecker } : {}),
       });
     }
 
@@ -1067,7 +1059,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         depLast: state.dep_last,
         check,
         onInternalError: (e) => logUnexpected(home, opts.runtime.hostVersion, e),
-        ...(disabledPluginSet.size > 0 ? { isDisabledPluginDoc } : {}),
+        ...(disabledPluginChecker ? { isDisabledPluginDoc: disabledPluginChecker } : {}),
         beforeExpandPrimary: opts.beforeExpandCompose,
       });
       skipCommit = exp.timedOut;

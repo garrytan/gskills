@@ -16,7 +16,7 @@
  */
 import { FIELDS, type IndexReader } from './index-format.js';
 import { emitNgramBuckets, NGRAM_BETA, NGRAM_BUCKETS, NGRAM_FLOOR, ngramBucketIdf } from './ngram.js';
-import { queryTermsWithIntent } from './tokenize.js';
+import { queryTermsWithIntent, type QueryTerm } from './tokenize.js';
 
 /** Per-field b multipliers for core fields (name, description, body) and child reference docs (description, body). */
 const CORE_B_SCALE = [1.0, 0.75, 0.85] as const;
@@ -126,7 +126,7 @@ export function isAcknowledgement(message: string): boolean {
  * one-word name written as $name, @name, a leading /name (a slash command,
  * not a path such as "look at /reports") or next to the word "skill".
  */
-export function mentionsSkillNormalized(text: string, id: string, name: string): boolean {
+export function mentionsSkillNormalized(text: string, id: string, name: string, ns?: string): boolean {
   const isWordCp = (cp: number | undefined) => cp !== undefined && /[\p{L}\p{N}_-]/u.test(String.fromCodePoint(cp));
   const isAlphaNumCp = (cp: number | undefined) => cp !== undefined && /[\p{L}\p{N}]/u.test(String.fromCodePoint(cp));
   const isDelim = (c: string | undefined) => c !== undefined && (c === ':' || c === "'" || c === '"' || c === '`' || /\s/.test(c));
@@ -160,7 +160,9 @@ export function mentionsSkillNormalized(text: string, id: string, name: string):
     }
     return end > start ? text.slice(start, end) : '';
   };
-  for (const form of new Set([id.normalize('NFKC').toLowerCase(), name.normalize('NFKC').toLowerCase()])) {
+  const forms = new Set([id.normalize('NFKC').toLowerCase(), name.normalize('NFKC').toLowerCase()]);
+  if (ns && id.includes('@')) forms.add(`${ns}:${name}`.normalize('NFKC').toLowerCase());
+  for (const form of forms) {
     if (form.length < 2) continue;
     const compound = /[-_:]/.test(form);
     for (let at = text.indexOf(form); at >= 0; at = text.indexOf(form, at + 1)) {
@@ -281,11 +283,17 @@ interface QueryHitIndex {
   docRefs: Map<number, Array<{ c: number; entries: RefHitEntry[] }>>;
 }
 
-function collectQueryHits(ix: IndexReader, message: string, check: () => void, corpus?: CorpusStats): QueryHitIndex {
+function collectQueryHits(
+  ix: IndexReader,
+  message: string,
+  check: () => void,
+  corpus?: CorpusStats,
+  precomputed?: { terms: QueryTerm[]; intentText: string },
+): QueryHitIndex {
   const p = ix.header.ranker.params;
   const wCore = [p.w.name, p.w.description, p.w.body] as const;
   const bCore = [p.b * CORE_B_SCALE[0], p.b * CORE_B_SCALE[1], p.b * CORE_B_SCALE[2]] as const;
-  const { terms: qAll, intentText } = queryTermsWithIntent(message);
+  const { terms: qAll, intentText } = precomputed ?? queryTermsWithIntent(message);
   let nDirect = 0;
   for (const q of qAll) if (q.direct) nDirect++;
 
@@ -743,12 +751,18 @@ export function hubNgramBonus(sim: number, phraseCount: number): number {
 }
 
 /** Rank every skill in one index against a message. `check` is called between posting batches (the deadline). */
-export function rankIndex(ix: IndexReader, message: string, check: () => void = () => {}, corpus?: CorpusStats): RankResult {
+export function rankIndex(
+  ix: IndexReader,
+  message: string,
+  check: () => void = () => {},
+  corpus?: CorpusStats,
+  precomputed?: { terms: QueryTerm[]; intentText: string },
+): RankResult {
   const p = ix.header.ranker.params;
   const bCore = [p.b * CORE_B_SCALE[0], p.b * CORE_B_SCALE[1], p.b * CORE_B_SCALE[2]] as const;
   const totalN = corpus ? corpus.totalN : ix.n;
   const denom = totalN > 0 ? maxIdf(totalN) : 0;
-  const hits = collectQueryHits(ix, message, check, corpus);
+  const hits = collectQueryHits(ix, message, check, corpus, precomputed);
   const { qIx, expChildren, nDirect, intentText, idfSum, nameHits, touchedDocs, docCore, docPhrases, docRefs } = hits;
   const ngramRes = ix.hasNgrams ? scoreNgrams(ix, intentText, check, corpus) : null;
   if ((qIx.length === 0 || idfSum <= 0) && (!ngramRes || ngramRes.boostedDocs.length === 0)) {

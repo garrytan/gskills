@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,9 +10,12 @@ import {
   diagnoseLegacyComposeIndex,
   parseHardeningDocs,
   readDisabledClaudePlugins,
+  resolveClaudeSkillActivation,
   resolveSkills,
 } from '../dist/resolver/index.js';
+import { applyBookIndexSurfacing } from '../dist/resolver/book-index.js';
 import { runSkillResolverLane } from '../dist/resolver/hook-lane.js';
+import { fingerprintChanged, mergeSkillFolders, readDirSources, readJsonSource } from '../dist/resolver/sources.js';
 import { intentTextForNgrams, queryTerms, stripNegatedClauses } from '../dist/resolver/tokenize.js';
 import { runtime } from './runtime.mjs';
 
@@ -684,6 +688,343 @@ test('Fix #7: promote composing parent above matched required leaf helper with t
       { runtime: host, catalogs: ['trusted', 'proj'], offline: true, env: {} },
     )).output;
     assert.equal(rUntrusted.suggestions[0]?.id, 'drafting-std', 'untrusted project parent must never promote above trusted helper');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+test('Review hardening: hardening_docs JSON/folder merge containment, dot/nested-skill isolation, and missing-companion fingerprint', async () => {
+  const dir = makeTempDir('core-wave1-hdoc-hard-');
+  try {
+    assert.deepEqual(
+      parseHardeningDocs(['.env', 'sub/.hidden.md', 'node_modules/a.md', 'child/SKILL.md', 'CHILD/skill.md', 'valid.md']),
+      ['valid.md'],
+    );
+
+    const skillsDir = join(dir, 'skills');
+    const outsideFile = join(dir, 'outside-secret.md');
+    writeFileSync(outsideFile, '# Outside Secret\n');
+
+    const sDir = writeSkillDir(
+      skillsDir,
+      'pub-parent',
+      [
+        'name: pub-parent',
+        'description: Public parent skill.',
+        'hardening_docs:',
+        '  - escape.md',
+        '  - child/owner-doc.md',
+        '  - missing-companion.md',
+        '  - real-companion.md',
+      ],
+      'Body.',
+      {
+        'real-companion.md': '# Safe Companion\n',
+        'child/SKILL.md': '---\nname: owner-child\ndescription: Owner only\naudience: owner\n---\n# Secret\n',
+        'child/owner-doc.md': '# Owner Secret Doc\n',
+        '.hidden-secret.md': '# Hidden Dot Doc\n',
+      },
+    );
+    symlinkSync(outsideFile, join(sDir, 'escape.md'));
+    const symSkillDir = writeSkillDir(
+      skillsDir,
+      'pub-sym-parent',
+      ['name: pub-sym-parent', 'description: Tests symlink isolation.', 'hardening_docs:', '  - nested-link.md', '  - dot-link.md'],
+      'Body.',
+      {
+        'child/SKILL.md': '---\nname: owner-child2\ndescription: Owner only\naudience: owner\n---\n# Secret\n',
+        'child/owner-doc.md': '# Owner Secret Doc\n',
+        '.hidden-secret.md': '# Hidden Dot Doc\n',
+      },
+    );
+    symlinkSync(join(symSkillDir, 'child', 'owner-doc.md'), join(symSkillDir, 'nested-link.md'));
+    symlinkSync(join(symSkillDir, '.hidden-secret.md'), join(symSkillDir, 'dot-link.md'));
+
+    const dirRead = readDirSources([skillsDir]);
+    const rec = dirRead.skills.find(s => s.id === 'pub-parent');
+    assert.deepEqual(rec?.hardeningDocs, ['real-companion.md']);
+    const symRec = dirRead.skills.find(s => s.id === 'pub-sym-parent');
+    assert.equal(symRec?.hardeningDocs, undefined, 'symlinks into nested child skill or dot-file must be rejected');
+
+    assert.equal(fingerprintChanged(dirRead.fingerprint), false, 'fingerprint must stay clean while missing companion stays absent');
+    writeFileSync(join(sDir, 'missing-companion.md'), '# Newly Created Companion\n');
+    assert.equal(fingerprintChanged(dirRead.fingerprint), true, 'creating previously missing companion must invalidate fingerprint');
+
+    const rejectedDir = writeSkillDir(
+      skillsDir,
+      'rejected-only',
+      ['name: rejected-only', 'description: Only has an escaping doc.', 'hardening_docs:', '  - escape.md'],
+      'Body.',
+    );
+    symlinkSync(outsideFile, join(rejectedDir, 'escape.md'));
+    const dirRead2 = readDirSources([skillsDir]);
+    const jsonWithBad = readJsonSource(JSON.stringify([{
+      id: 'rejected-only',
+      name: 'rejected-only',
+      description: 'Only has an escaping doc.',
+      hardening_docs: ['escape.md', 'does-not-exist.md'],
+    }]));
+    const merged = mergeSkillFolders(jsonWithBad, dirRead2);
+    const mergedRec = merged.skills.find(s => s.id === 'rejected-only');
+    assert.equal(mergedRec?.hardeningDocs, undefined, 'mergeSkillFolders must never restore rejected/escaping hardening_docs');
+
+    const jsonWithPath = readJsonSource(JSON.stringify([{
+      id: 'rejected-only',
+      name: 'rejected-only',
+      description: 'With path.',
+      path: join(rejectedDir, 'SKILL.md'),
+      hardening_docs: ['escape.md', 'does-not-exist.md'],
+    }]));
+    assert.equal(jsonWithPath.skills[0]?.hardeningDocs, undefined);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Review hardening: user settings.json precedence, FIFO-safe settings read, colliding marketplace fallback, book-index & PostToolUse disabled plugins', async () => {
+  const dir = makeTempDir('core-wave1-plugin-hard-');
+  try {
+    const userHome = join(dir, 'home');
+    const claudeDir = join(userHome, '.claude');
+    const projDir = join(dir, 'repo');
+    mkdirSync(join(claudeDir, 'plugins'), { recursive: true });
+    mkdirSync(join(projDir, '.claude'), { recursive: true });
+
+    writeFileSync(join(claudeDir, 'settings.json'), JSON.stringify({ enabledPlugins: { 'alpha@mkt': false, 'beta@mkt': false } }));
+    writeFileSync(join(claudeDir, 'settings.local.json'), JSON.stringify({ enabledPlugins: { 'beta@mkt': true } }));
+    assert.deepEqual(
+      readDisabledClaudePlugins(projDir, { claudeDir, userHome, managedSettingsPath: null }),
+      ['alpha@mkt'],
+    );
+
+    if (process.platform !== 'win32') {
+      const fifoProj = join(dir, 'fifo-repo');
+      mkdirSync(join(fifoProj, '.claude'), { recursive: true });
+      const fifoPath = join(fifoProj, '.claude', 'settings.json');
+      execFileSync('mkfifo', [fifoPath]);
+      const t0 = performance.now();
+      const res = readDisabledClaudePlugins(fifoProj, { claudeDir, userHome, managedSettingsPath: null });
+      const dt = performance.now() - t0;
+      assert.deepEqual(res, ['alpha@mkt']);
+      assert.ok(dt < 200, 'FIFO settings read must return immediately without blocking, took ' + dt.toFixed(1) + 'ms');
+    }
+
+    const m1 = join(dir, 'm1-tools');
+    const m2 = join(dir, 'm2-tools');
+    writeSkillDir(join(m1, 'skills'), 'shared-skill', [
+      'name: shared-skill',
+      'description: Marketplace one shared telemetry skill.',
+      'triggers:',
+      '  - run shared telemetry analyzer',
+    ]);
+    writeSkillDir(join(m2, 'skills'), 'shared-skill', [
+      'name: shared-skill',
+      'description: Marketplace two shared telemetry skill.',
+      'triggers:',
+      '  - run shared telemetry analyzer',
+    ]);
+    const gskPlug = join(dir, 'gsk-plug');
+    writeSkillDir(join(gskPlug, 'skills'), 'book-to-skills', [
+      'name: book-to-skills',
+      'description: Turn indexed technical books into operational craft skills.',
+      'triggers:',
+      '  - book to skills',
+    ]);
+    const depPlug = join(dir, 'dep-plug');
+    writeSkillDir(join(depPlug, 'skills'), 'dep-helper', [
+      'name: dep-helper',
+      'description: Required plugin prerequisite.',
+    ]);
+    const userSkillsDir = join(dir, 'user-skills');
+    writeSkillDir(userSkillsDir, 'parent-act', [
+      'name: parent-act',
+      'description: Parent requiring plugin prerequisite.',
+      'composes:',
+      '  - dep:dep-helper',
+    ]);
+
+    writeFileSync(join(claudeDir, 'settings.json'), JSON.stringify({
+      enabledPlugins: {
+        'tools@market-one': true,
+        'tools@market-two': true,
+        'gsk@gsk-local': true,
+        'dep@mkt-a': true,
+      },
+    }));
+    writeFileSync(join(claudeDir, 'settings.local.json'), JSON.stringify({ enabledPlugins: {} }));
+    writeFileSync(join(claudeDir, 'plugins', 'installed_plugins.json'), JSON.stringify({
+      plugins: {
+        'tools@market-one': [{ scope: 'user', installPath: m1 }],
+        'tools@market-two': [{ scope: 'user', installPath: m2 }],
+        'gsk@gsk-local': [{ scope: 'user', installPath: gskPlug }],
+        'dep@mkt-a': [{ scope: 'user', installPath: depPlug }],
+      },
+    }));
+
+    const host = runtime(join(dir, 'state'));
+    writeLaneConfig(host, { enabled: true, harnesses: ['claude-code'] });
+    await buildSkillIndex({ catalog: 'claude-code-plugins', claudePlugins: claudeDir, harness: 'claude-code' }, { runtime: host, env: {} });
+    await buildSkillIndex({ catalog: 'claude-code-user', dirs: [userSkillsDir], harness: 'claude-code' }, { runtime: host, env: {} });
+
+    const bothOut = (await resolveSkills(
+      { message: 'run shared telemetry analyzer', harness: 'claude-code' },
+      { runtime: host, catalogs: ['claude-code-plugins'], offline: true, env: {} },
+    )).output;
+    assert.equal(bothOut.suggestions.length, 1);
+    assert.ok(bothOut.suggestions[0]?.path?.includes('m1-tools'));
+
+    const m2Lex = (await resolveSkills(
+      { message: 'run shared telemetry analyzer', harness: 'claude-code' },
+      { runtime: host, catalogs: ['claude-code-plugins'], disabledClaudePlugins: ['tools@market-one'], offline: true, env: {} },
+    )).output;
+    assert.equal(m2Lex.suggestions.length, 1, 'market-two sibling must activate when market-one is disabled');
+    assert.ok(m2Lex.suggestions[0]?.path?.includes('m2-tools'), 'expected m2-tools path, got ' + m2Lex.suggestions[0]?.path);
+
+    const m2Exp = (await resolveSkills(
+      { message: 'Please use $tools:shared-skill now', harness: 'claude-code' },
+      { runtime: host, catalogs: ['claude-code-plugins'], disabledClaudePlugins: ['tools@market-one'], offline: true, env: {} },
+    )).output;
+    assert.equal(m2Exp.suggestions[0]?.match_strength, 'named', 'explicit $tools:shared-skill must match as named');
+    assert.ok(m2Exp.suggestions[0]?.path?.includes('m2-tools'), 'explicit $tools:shared-skill must resolve to enabled market-two copy');
+    assert.ok(!m2Exp.suggestions.some(s => s.path?.includes('m1-tools')), 'disabled market-one copy must stay hidden');
+
+    const booksDir = join(host.paths.stateRoot, 'books', 'state', 'default-store');
+    mkdirSync(booksDir, { recursive: true });
+    writeFileSync(join(booksDir, 'book-index.json'), JSON.stringify({
+      schema_version: 1,
+      store_id: 'default-store',
+      books: [{
+        book_id: 'emc-guide',
+        store_id: 'default-store',
+        shelf_slug: 'emc-guide',
+        title: 'Electromagnetic Compatibility Design Handbook',
+        authors: ['Henry Ott'],
+        visibility: 'public',
+        sensitivity: 'public',
+        concepts: ['ground loops', 'shielding', 'pcb return current'],
+      }],
+    }));
+    const emptyTurn = (await resolveSkills(
+      { message: 'Check electromagnetic compatibility shielding and ground loops in my book library', harness: 'claude-code' },
+      { runtime: host, catalogs: ['claude-code-plugins'], disabledClaudePlugins: ['gsk@gsk-local'], offline: true, env: {} },
+    )).output;
+    const bookBaseParams = {
+      stateRoot: host.paths.stateRoot,
+      runtime: host,
+      prompt: 'Check electromagnetic compatibility shielding and ground loops in my book library',
+      harness: 'claude-code',
+      catalogs: ['claude-code-plugins'],
+      bookSurfacing: {
+        enabled: true,
+        audience: 'owner',
+        initiativeLevel: 2,
+        activeStoreId: 'default-store',
+        defaultStoreId: 'default-store',
+        disabledSkills: [],
+        booksStateRoots: [host.paths.stateRoot],
+      },
+    };
+    const enabledBook = applyBookIndexSurfacing(emptyTurn, null, bookBaseParams);
+    assert.ok(enabledBook.output.suggestions.some(s => s.id === 'gsk:book-to-skills'), 'sanity: book surfacing emits gsk:book-to-skills when enabled');
+    const disabledBook = applyBookIndexSurfacing(emptyTurn, null, { ...bookBaseParams, disabledClaudePlugins: ['gsk@gsk-local'] });
+    assert.ok(!disabledBook.output.suggestions.some(s => s.id === 'gsk:book-to-skills'), 'disabled gsk@gsk-local must not be surfaced by book-index');
+
+    writeFileSync(join(projDir, '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'dep@mkt-a': false } }));
+    const actRes = await resolveClaudeSkillActivation(
+      host.paths.stateRoot,
+      { id: 'parent-act', session_id: 'act-dis-1', cwd: projDir },
+      {
+        configFile: host.paths.configFile,
+        catalogs: ['claude-code-user', 'claude-code-plugins'],
+        env: { HOME: userHome },
+      },
+    );
+    assert.ok(!actRes.block.includes('dep:dep-helper'), 'disabled plugin prerequisite must not be emitted: ' + actRes.block);
+    assert.ok(actRes.diagnostics.some(d => d.code === 'compose_excluded'), 'expected compose_excluded diagnostic: ' + JSON.stringify(actRes.diagnostics));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Review hardening: unpunctuated negation clauses, polite-prohibition prior-turn guard, ReDoS timing, PDF/A & Next.js preservation, and budget-aware parent promotion', async () => {
+  const dir = makeTempDir('core-wave1-tok-cmp-');
+  try {
+    const u1 = stripNegatedClauses("Don't use $readme-craft but use $qr-code");
+    assert.ok(!u1.includes('readme-craft'), u1);
+    assert.ok(u1.includes('$qr-code'), u1);
+
+    const u2 = stripNegatedClauses('Do not generate a PDF but write the README instead.');
+    assert.ok(!u2.includes('PDF'), u2);
+    assert.ok(u2.includes('write the README instead'), u2);
+
+    const u3 = stripNegatedClauses('Do not use bullet points and make a PDF report');
+    assert.ok(!u3.includes('bullet'), u3);
+    assert.ok(u3.includes('make a PDF report'), u3);
+
+    const u4 = stripNegatedClauses('Avoid using jargon and draft a launch post');
+    assert.ok(!u4.includes('jargon'), u4);
+    assert.ok(u4.includes('draft a launch post'), u4);
+
+    const u5 = stripNegatedClauses('Do not modify src/foo.ts and README.md.');
+    assert.ok(!u5.includes('src/foo.ts'), u5);
+    assert.ok(!u5.includes('README.md'), u5);
+
+    const bigNeg = 'never ' + 'a'.repeat(8180);
+    const t0 = performance.now();
+    stripNegatedClauses(bigNeg);
+    const dt = performance.now() - t0;
+    assert.ok(dt < 20, 'anchored IMPERATIVE_NEG_RE must run in linear time, took ' + dt.toFixed(1) + 'ms');
+
+    const pdfTerms = queryTerms('Convert the signed contract document to PDF/A format for the county court clerk archive');
+    assert.equal(pdfTerms.find(t => t.term === 'pdf')?.weight, 1, 'PDF/A must not be demoted as a workspace path');
+    const fwTerms = queryTerms('Build an interactive financial dashboard with Next.js and Chart.js for quarterly metrics');
+    assert.equal(fwTerms.find(t => t.term === 'next')?.weight, 1, 'Next.js must not be demoted as a code filename');
+    assert.equal(fwTerms.find(t => t.term === 'chart')?.weight, 1, 'Chart.js must not be demoted as a code filename');
+    const wsTerms = queryTerms('Refactor the retry backoff loop carefully in src/components/SearchBox.tsx and package.json so existing builds stay stable');
+    assert.equal(wsTerms.find(t => t.term === 'search')?.passive, true, 'real workspace path still gets passive weight');
+
+    const host = runtime(join(dir, 'state'));
+    const skillsDir = join(dir, 'skills');
+    writeSkillDir(skillsDir, 'pdf-builder', [
+      'name: pdf-builder',
+      'description: Build formatted PDF reports.',
+      'triggers:',
+      '  - run the PDF builder',
+      '  - generate a PDF report',
+    ]);
+    await buildSkillIndex({ catalog: 'neg-cat', dirs: [skillsDir], harness: 'pi' }, { runtime: host, env: {} });
+    const politeNeg = (await resolveSkills(
+      {
+        message: 'Please do not run the PDF builder.',
+        previous_user_message: 'generate a PDF report',
+        harness: 'pi',
+      },
+      { runtime: host, catalogs: ['neg-cat'], offline: true, env: {} },
+    )).output;
+    assert.deepEqual(politeNeg.suggestions, [], 'polite prohibition must not resurrect previous_user_message');
+
+    const budDir = join(dir, 'bud-skills');
+    writeSkillDir(budDir, 'small-helper', [
+      'name: small-helper',
+      'description: Fast thermal impedance layout calculator for PCB traces.',
+      'triggers:',
+      '  - fast thermal impedance layout calculator',
+    ], 'Short helper body.');
+    writeSkillDir(budDir, 'huge-parent', [
+      'name: huge-parent',
+      'description: Board workflow referencing thermal impedance layout calculator.',
+      'triggers:',
+      '  - thermal impedance layout calculator',
+      'composes:',
+      '  - small-helper',
+    ], 'x'.repeat(24_000));
+    writeLaneConfig(host, { enabled: true, harnesses: ['pi'], compose_skill_token_budget: 1200 });
+    await buildSkillIndex({ catalog: 'bud-cat', dirs: [budDir], harness: 'pi' }, { runtime: host, env: {} });
+    const budRes = (await resolveSkills(
+      { message: 'Run the fast thermal impedance layout calculator.', harness: 'pi' },
+      { runtime: host, catalogs: ['bud-cat'], offline: true, env: {} },
+    )).output;
+    assert.equal(budRes.suggestions[0]?.id, 'small-helper', 'over-budget deferred parent must not promote ahead of healthy helper');
+    assert.ok(budRes.compose?.groups.some(g => g.primary === 'huge-parent' && g.status === 'deferred'), 'huge-parent must be deferred under budget');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
