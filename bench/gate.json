@@ -1,9 +1,9 @@
 {
   "limit_points": 1,
   "baseline": {
-    "default": "bench/results/v4-gate-bridge-7",
-    "all_sets": "bench/results/v4-gate-bridge-7-all-sets",
-    "amendment": "Amendment 133, 2026-12-10"
+    "default": "bench/results/v4-gate-bridge-10",
+    "all_sets": "bench/results/v4-gate-bridge-10-all-sets",
+    "amendment": "Amendment 136, 2026-12-10"
   },
   "renames": {},
   "segments": [
@@ -695,6 +695,312 @@
         "default": "bench/results/v4-gate-bridge-6",
         "all_sets": "bench/results/v4-gate-bridge-6-all-sets",
         "amendment": "Amendment 132, 2026-12-10"
+      },
+      "segments": [
+        {
+          "amendment": "Amendment 131, 2026-12-10",
+          "reason": "closed at main 254ba0ca7571 (counted runs wave2-optional-skills-v4-15 and wave2-optional-skills-v4-15-all-sets on @gskills/core@1.1.0+r4 5f3e7d608725) against v4-gate-bridge-4 and v4-gate-bridge-4-all-sets before the score-invariant resolver-only foundation build reset (@gskills/core@1.1.0+r4 5db912ee6a7c)",
+          "carry": {
+            "default": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            },
+            "all-sets": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 5,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 1,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": -3,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 4,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 5,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 1,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": -5,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 4,
+                  "rows": 456
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "epoch": "core-1.1.0-r4-625d48b66cb2",
+      "amendment": "Amendment 134, 2026-12-10",
+      "reason": "closed at main 21da07285747 (counted runs v4-gate-bridge-7 and v4-gate-bridge-7-all-sets on @gskills/core@1.1.0+r4 625d48b66cb2) before the giant-hub n-gram multiple-testing dampening build reset (@gskills/core@1.1.1+r4 4c5b9f291a0f)",
+      "baseline": {
+        "default": "bench/results/v4-gate-bridge-7",
+        "all_sets": "bench/results/v4-gate-bridge-7-all-sets",
+        "amendment": "Amendment 133, 2026-12-10"
+      },
+      "segments": [
+        {
+          "amendment": "Amendment 131, 2026-12-10",
+          "reason": "closed at main 254ba0ca7571 (counted runs wave2-optional-skills-v4-15 and wave2-optional-skills-v4-15-all-sets on @gskills/core@1.1.0+r4 5f3e7d608725) against v4-gate-bridge-4 and v4-gate-bridge-4-all-sets before the score-invariant resolver-only foundation build reset (@gskills/core@1.1.0+r4 5db912ee6a7c)",
+          "carry": {
+            "default": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            },
+            "all-sets": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 5,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 1,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": -3,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 4,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 5,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 1,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": -5,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 4,
+                  "rows": 456
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "epoch": "core-1.1.1-r4-4c5b9f291a0f",
+      "amendment": "Amendment 135, 2026-12-10",
+      "reason": "closed before Amendment 135 phrase-only n-gram dampening fix (@gskills/core@1.1.1+r4 39041d56d7d0); 0 rows moved across all 16 cells against v4-gate-bridge-8 (@gskills/core@1.1.1+r4 4c5b9f291a0f)",
+      "baseline": {
+        "default": "bench/results/v4-gate-bridge-8",
+        "all_sets": "bench/results/v4-gate-bridge-8-all-sets",
+        "amendment": "Amendment 134, 2026-12-10"
+      },
+      "segments": [
+        {
+          "amendment": "Amendment 131, 2026-12-10",
+          "reason": "closed at main 254ba0ca7571 (counted runs wave2-optional-skills-v4-15 and wave2-optional-skills-v4-15-all-sets on @gskills/core@1.1.0+r4 5f3e7d608725) against v4-gate-bridge-4 and v4-gate-bridge-4-all-sets before the score-invariant resolver-only foundation build reset (@gskills/core@1.1.0+r4 5db912ee6a7c)",
+          "carry": {
+            "default": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            },
+            "all-sets": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 5,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 1,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": -3,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 4,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 5,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 1,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": -5,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 4,
+                  "rows": 456
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "epoch": "core-1.1.1-r4-39041d56d7d0",
+      "amendment": "Amendment 136, 2026-12-10",
+      "reason": "closed before Amendment 136 parent-only phrase count fix (@gskills/core@1.1.1+r4 53814a28240f); 0 rows moved across all 16 cells against v4-gate-bridge-9 (@gskills/core@1.1.1+r4 39041d56d7d0)",
+      "baseline": {
+        "default": "bench/results/v4-gate-bridge-9",
+        "all_sets": "bench/results/v4-gate-bridge-9-all-sets",
+        "amendment": "Amendment 135, 2026-12-10"
       },
       "segments": [
         {
