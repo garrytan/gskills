@@ -58,7 +58,7 @@ test('every committed full run can be the --previous run of a later counted run'
       checked++;
     }
   }
-  expect(checked).toBe(1502);
+  expect(checked).toBe(1514);
 });
 
 test('gate-excluded picker runs are rejected as --previous runs while plain checkpoint and router-v4 bridge runs are accepted', () => {
@@ -76,6 +76,8 @@ test('gate-excluded picker runs are rejected as --previous runs while plain chec
   expect(previousWasCounted(join(ROOT, 'bench', 'results', 'v4-gate-bridge-4-all-sets'))).toBe(true);
   expect(previousWasCounted(join(ROOT, 'bench', 'results', 'v4-gate-bridge-5'))).toBe(true);
   expect(previousWasCounted(join(ROOT, 'bench', 'results', 'v4-gate-bridge-5-all-sets'))).toBe(true);
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'v4-gate-bridge-6'))).toBe(true);
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'v4-gate-bridge-6-all-sets'))).toBe(true);
   expect(previousWasCounted(join(ROOT, 'bench', 'results', 'checkpoint-794-picker'))).toBe(false);
   expect(previousWasCounted(join(ROOT, 'bench', 'results', 'checkpoint-794-picker-all-sets'))).toBe(false);
 });

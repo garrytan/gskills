@@ -311,13 +311,42 @@ test('T3 + Guardrail #6: dormancy observable(), false->true span migration, and 
   assert.equal(ok1.activated, true);
   assert.equal(ok1.id, 'qr-code');
 
-  // Second read in same session is deduplicated even on a later day
-  const ok2 = await recordPathSkillActivation(stateRoot, 'pi', ['gskills-pi-user'], {
+  // Second read in same session on the SAME UTC day is deduplicated
+  const ok2SameDay = await recordPathSkillActivation(stateRoot, 'pi', ['gskills-pi-user'], {
+    filePath: qrFile,
+    sessionId: 's1',
+  }, { sessionSeen: seen, now: new Date('2026-12-11T23:00:00Z') });
+  assert.equal(ok2SameDay.activated, false);
+  assert.equal(ok2SameDay.id, 'qr-code');
+
+  // Read in same long-lived session on a NEW UTC day records activation (keyed by day + sessionId)
+  const ok2NextDay = await recordPathSkillActivation(stateRoot, 'pi', ['gskills-pi-user'], {
     filePath: qrFile,
     sessionId: 's1',
   }, { sessionSeen: seen, now: new Date('2026-12-12T12:00:00Z') });
-  assert.equal(ok2.activated, false);
-  assert.equal(ok2.id, 'qr-code');
+  assert.equal(ok2NextDay.activated, true);
+  assert.equal(ok2NextDay.id, 'qr-code');
+
+  // Absent sessionId skips sessionSeen dedupe completely
+  const noSess1 = await recordPathSkillActivation(stateRoot, 'pi', ['gskills-pi-user'], {
+    filePath: qrFile,
+  }, { sessionSeen: seen, now: new Date('2026-12-13T12:00:00Z') });
+  assert.equal(noSess1.activated, true);
+  const noSess2 = await recordPathSkillActivation(stateRoot, 'pi', ['gskills-pi-user'], {
+    filePath: qrFile,
+  }, { sessionSeen: seen, now: new Date('2026-12-14T12:00:00Z') });
+  assert.equal(noSess2.activated, true);
+
+  // Bounded sessionSeen cache stays <= 4096 entries
+  const bigSeen = new Set();
+  for (let i = 0; i < 4096; i++) bigSeen.add('2026-12-01\0sess-' + i + '\0qr-code');
+  const boundedRes = await recordPathSkillActivation(stateRoot, 'pi', ['gskills-pi-user'], {
+    filePath: qrFile,
+    sessionId: 'overflow-sess',
+  }, { sessionSeen: bigSeen, now: new Date('2026-12-15T12:00:00Z') });
+  assert.equal(boundedRes.activated, true);
+  assert.equal(bigSeen.size, 4096);
+  assert.equal(bigSeen.has('2026-12-01\0sess-0\0qr-code'), false);
 
   // Muse path activation + Claude composable Read activation
   const museOk = await recordPathSkillActivation(stateRoot, 'muse', ['muse-user'], {
@@ -640,4 +669,114 @@ test('Pass 1 regressions: dormancy dual-file migration, worker override isolatio
     "await w.selfTest('/alpha-only');";
   execFileSync(process.execPath, ['--input-type=module', '-e', script], { timeout: 5000, stdio: 'pipe' });
   assert.ok(performance.now() - tExit0 < 4000, 'worker kept event loop alive after selfTest without close()');
+});
+
+test('PR 2 core handoff #5 + OpenClaw worker readSkill, audience/readRoot forwarding, resetSession, and commitSessionAsync failure propagation', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'core-pr2-oc-'));
+  const closers = [];
+  t.after(async () => {
+    for (const close of closers.reverse()) await close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const skillsDir = join(dir, 'skills');
+  const wsDir = join(dir, 'workspace');
+  mkdirSync(wsDir, { recursive: true });
+  makeSkillFixture(skillsDir, 'public-qr', { description: 'Generate QR codes from text or URLs.', body: 'Run qr generator.' });
+  // Owner-only skill
+  const ownerDir = join(skillsDir, 'owner-secret');
+  mkdirSync(ownerDir, { recursive: true });
+  writeFileSync(join(ownerDir, 'SKILL.md'), '---\nname: owner-secret\ndescription: Owner-only private workflow.\naudience: owner\n---\n\n# owner-secret\nOwner instructions.\n');
+  // Oversized >64KB skill
+  const hugeDir = join(skillsDir, 'huge-skill');
+  mkdirSync(hugeDir, { recursive: true });
+  writeFileSync(join(hugeDir, 'SKILL.md'), '---\nname: huge-skill\ndescription: Huge skill exceeding 64 KB cap.\n---\n\n' + 'x'.repeat(70_000) + '\n');
+
+  const rt = { ...runtime(join(dir, 'state')), pathRouted: true };
+  await buildSkillIndex({ catalog: 'openclaw-user', harness: 'openclaw', dirs: [skillsDir] }, { runtime: rt });
+
+  const w = createInprocResolverWorker({
+    runtime: rt,
+    catalogs: ['openclaw-user'],
+    harness: 'openclaw',
+    deadlineMs: 2000,
+  });
+  closers.push(() => w.close());
+
+  // 1. readRoot forwarding: unrestricted -> Load: read(path); else gskills_read({id}).
+  const rAny = await w.resolve({ message: '/public-qr', session_id: 'oc-s1' }, { pathRouted: true, audience: 'owner' });
+  assert.equal(rAny.failedOpen, false);
+  assert.ok(rAny.block.includes(OPENCLAW_PATH_GSKILLS_READ_LINE));
+
+  // Restricted workspace readRoot -> Load: gskills_read({id}).
+  const rWs = await w.resolve({ message: '/public-qr', session_id: 'oc-s2' }, { pathRouted: true, readRoot: wsDir, audience: 'owner' });
+  assert.equal(rWs.failedOpen, false);
+  assert.ok(rWs.block.includes(OPENCLAW_GSKILLS_READ_LINE));
+
+  // Sandboxed readRoot '' -> Load: gskills_read({id}).
+  const rNone = await w.resolve({ message: '/public-qr', session_id: 'oc-s3' }, { pathRouted: true, readRoot: '', audience: 'owner' });
+  assert.equal(rNone.failedOpen, false);
+  assert.ok(rNone.block.includes(OPENCLAW_GSKILLS_READ_LINE));
+
+  // 2. Audience isolation on resolve() and readSkill()
+  const rOther = await w.resolve({ message: '/owner-secret', session_id: 'oc-other-1' }, { pathRouted: true, audience: 'others' });
+  assert.equal(rOther.suggestions.some((s) => s.id === 'owner-secret'), false);
+
+  const readOwnerDenied = await w.readSkill({ id: 'owner-secret', allowedRoot: skillsDir, audience: 'others', sessionId: 'oc-other-1' });
+  assert.equal(readOwnerDenied.ok, false);
+  assert.equal(readOwnerDenied.code, 'GSKILLS_READ_UNAUTHORIZED_AUDIENCE');
+  assert.ok(readOwnerDenied.hint.length > 0);
+
+  const readOwnerOk = await w.readSkill({ id: 'owner-secret', allowedRoot: skillsDir, audience: 'owner', sessionId: 'oc-owner-1' });
+  assert.equal(readOwnerOk.ok, true);
+  assert.ok(readOwnerOk.content.includes('Owner instructions.'));
+  assert.equal(readOwnerOk.activated, true);
+
+  // 3. Structured errors: unknown ID, hidden ID, unauthorized allowlist, >64 KB cap, outside root
+  const readMissing = await w.readSkill({ id: 'no-such-skill', allowedRoot: skillsDir, audience: 'owner' });
+  assert.equal(readMissing.ok, false);
+  assert.equal(readMissing.code, 'GSKILLS_READ_NOT_FOUND');
+  assert.ok(readMissing.hint.length > 0);
+
+  const readHidden = await w.readSkill({ id: 'public-qr', allowedRoot: skillsDir, audience: 'owner', hidden: ['public-qr'] });
+  assert.equal(readHidden.ok, false);
+  assert.equal(readHidden.code, 'GSKILLS_READ_HIDDEN');
+
+  const readAllowlist = await w.readSkill({ id: 'public-qr', allowedRoot: skillsDir, audience: 'owner', authorizedIds: ['owner-secret'] });
+  assert.equal(readAllowlist.ok, false);
+  assert.equal(readAllowlist.code, 'GSKILLS_READ_NOT_AUTHORIZED');
+
+  const readHuge = await w.readSkill({ id: 'huge-skill', allowedRoot: skillsDir, audience: 'owner' });
+  assert.equal(readHuge.ok, false);
+  assert.equal(readHuge.code, 'GSKILLS_READ_TOO_LARGE');
+
+  const readWrongRoot = await w.readSkill({ id: 'public-qr', allowedRoot: wsDir, audience: 'owner' });
+  assert.equal(readWrongRoot.ok, false);
+  assert.equal(readWrongRoot.code, 'GSKILLS_READ_OUTSIDE_ROOT');
+
+  // 4. resetSession resets session dedupe so a previously suggested skill can be suggested again
+  await w.flushCommits();
+  const rBeforeReset = await w.resolve({ message: '/public-qr', session_id: 'oc-reset-1' }, { pathRouted: true, audience: 'owner', awaitCommit: true });
+  assert.ok(rBeforeReset.suggestions.some((s) => s.id === 'public-qr'));
+  const resetOk = await w.resetSession('oc-reset-1');
+  assert.equal(resetOk, true);
+
+  // 5. Handoff #5: when commitSessionAsync fails (sessions path blocked by a regular file), committedTurns does NOT increment!
+  const blockedRoot = join(dir, 'blocked-state');
+  mkdirSync(join(blockedRoot, 'skill-index'), { recursive: true });
+  writeFileSync(join(blockedRoot, 'skill-index', 'sessions'), 'not-a-directory');
+  const blockedRt = { ...runtime(blockedRoot), pathRouted: true };
+  // Copy openclaw-user catalog into blockedRoot
+  const { cpSync } = await import('node:fs');
+  cpSync(join(dir, 'state', 'skill-index', 'openclaw-user'), join(blockedRoot, 'skill-index', 'openclaw-user'), { recursive: true });
+  const wBlocked = createInprocResolverWorker({
+    runtime: blockedRt,
+    catalogs: ['openclaw-user'],
+    harness: 'openclaw',
+    deadlineMs: 2000,
+  });
+  closers.push(() => wBlocked.close());
+  await wBlocked.resolve({ message: '/public-qr', session_id: 'blocked-s1' }, { awaitCommit: true });
+  await wBlocked.flushCommits();
+  assert.equal(wBlocked.stats().committedTurns, 0, 'failed commitSessionAsync must not report committed: true');
 });

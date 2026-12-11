@@ -75,6 +75,7 @@
     "gemini": true,
     "hermes": true,
     "openclaw": true,
+    "openclaw_plugin": true,
     "pi": true
   }
 }

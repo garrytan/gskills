@@ -1,18 +1,19 @@
-import { mkdirSync } from 'node:fs';
-import { basename, dirname } from 'node:path';
+import { closeSync, constants as fsConstants, fstatSync, mkdirSync, openSync, readSync, realpathSync } from 'node:fs';
+import { basename, dirname, isAbsolute, relative, sep } from 'node:path';
 import { parentPort, workerData } from 'node:worker_threads';
-import { noteSurfaced } from '../dormancy.js';
+import { noteActivated, noteSurfaced } from '../dormancy.js';
 import { recordPathSkillActivation, type PathActivationEvent } from '../hooks.js';
 import { effectivePathRouted, type HostAdapters, type HostRuntimeData } from '../host.js';
 import type { Harness } from './block.js';
 import { applyBookIndexSurfacing, type BookSurfacingContext } from './book-index.js';
+import { readReceipt } from './build.js';
 import { appendDailyLog } from './daily-log.js';
 import { logsDir } from './paths.js';
 import { openCatalog, type CatalogHandle } from './handle.js';
 import { MATCH_STRENGTHS, type MatchStrength } from './limits.js';
-import { parsePins, sessionStartPinnedBlock, type PinnedBlock } from './pinned-block.js';
+import { catalogSkills, parsePins, sessionStartPinnedBlock, type PinnedBlock } from './pinned-block.js';
 import type { TurnOutput } from './resolve.js';
-import { commitSessionAsync, type TurnDelta } from './session.js';
+import { commitSessionAsync, resetSession, sessionKey, type TurnDelta } from './session.js';
 
 export interface InprocWorkerData {
   generation: number;
@@ -28,6 +29,22 @@ export interface InprocPendingCommit {
   delta: TurnDelta;
 }
 
+export interface InprocSkillReadResult {
+  ok: true;
+  id: string;
+  path: string;
+  content: string;
+  bytes: number;
+  activated: boolean;
+}
+
+export interface InprocSkillReadError {
+  ok: false;
+  error: string;
+  code: string;
+  hint: string;
+}
+
 export type InprocWorkerRequest =
   | {
       generation: number;
@@ -37,6 +54,11 @@ export type InprocWorkerRequest =
       input: unknown;
       deadlineMs: number;
       shadow?: boolean;
+      readRoot?: string;
+      audience?: 'owner' | 'others';
+      hidden?: readonly string[];
+      pathRouted?: boolean;
+      loadHint?: string;
       preloaded?: readonly string[];
       bookSurfacing?: BookSurfacingContext;
       catalogs?: string[];
@@ -78,6 +100,31 @@ export type InprocWorkerRequest =
       generation: number;
       seq: number;
       turnId: string;
+      type: 'read_skill';
+      id: string;
+      allowedRoot: string;
+      audience?: 'owner' | 'others';
+      hidden?: readonly string[];
+      authorizedIds?: readonly string[];
+      maxBytes?: number;
+      sessionId?: string;
+      catalogs?: string[];
+      harness?: Harness;
+      runtime?: HostRuntimeData;
+    }
+  | {
+      generation: number;
+      seq: number;
+      turnId: string;
+      type: 'reset_session';
+      sessionId: string;
+      harness?: Harness;
+      runtime?: HostRuntimeData;
+    }
+  | {
+      generation: number;
+      seq: number;
+      turnId: string;
       type: 'retire';
     }
   | {
@@ -94,10 +141,13 @@ export type InprocWorkerResponse =
       turnId: string;
       ok: true;
       output?: TurnOutput;
+      shadowOutput?: TurnOutput;
       pending?: InprocPendingCommit | null;
       committed?: boolean;
       pinned?: PinnedBlock;
       activated?: { activated: boolean; id: string | null };
+      skillRead?: InprocSkillReadResult | InprocSkillReadError;
+      reset?: boolean;
       drained?: boolean;
     }
   | {
@@ -105,8 +155,69 @@ export type InprocWorkerResponse =
       seq: number;
       turnId: string;
       ok: false;
+      committed?: boolean;
       error: { code: string; message: string };
     };
+
+const SKILL_READ_DEFAULT_MAX_BYTES = 65_536;
+const MAX_WORKER_SESSION_SEEN = 4096;
+
+function isWithinRoot(targetPath: string, rootPath: string): boolean {
+  const rel = relative(rootPath, targetPath);
+  return rel !== '' && rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel);
+}
+
+function readSkillBounded(realSkillPath: string, maxBytes: number): { ok: true; content: string; bytes: number } | { ok: false; code: string; error: string; hint: string } {
+  let fd: number;
+  try {
+    const flags = fsConstants.O_RDONLY | (typeof fsConstants.O_NOFOLLOW === 'number' ? fsConstants.O_NOFOLLOW : 0);
+    fd = openSync(realSkillPath, flags);
+  } catch (err) {
+    return {
+      ok: false,
+      code: 'GSKILLS_READ_UNAVAILABLE',
+      error: 'Could not open SKILL.md: ' + (err instanceof Error ? err.message : String(err)),
+      hint: 'Run gskills doctor or reinstall gskills if the skill file was moved or removed.',
+    };
+  }
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile()) {
+      return {
+        ok: false,
+        code: 'GSKILLS_READ_OUTSIDE_ROOT',
+        error: 'Target SKILL.md path is not a regular file.',
+        hint: 'Only regular SKILL.md files inside GSKILLS_HOME/skills may be read.',
+      };
+    }
+    if (st.size > maxBytes) {
+      return {
+        ok: false,
+        code: 'GSKILLS_READ_TOO_LARGE',
+        error: `Skill file exceeds the ${maxBytes}-byte read cap (${st.size} bytes).`,
+        hint: 'Trim or split the SKILL.md file so it stays within 64 KB, then rebuild the catalog.',
+      };
+    }
+    const buf = Buffer.allocUnsafe(maxBytes + 1);
+    let total = 0;
+    while (total <= maxBytes) {
+      const n = readSync(fd, buf, total, maxBytes + 1 - total, null);
+      if (n <= 0) break;
+      total += n;
+    }
+    if (total > maxBytes) {
+      return {
+        ok: false,
+        code: 'GSKILLS_READ_TOO_LARGE',
+        error: `Skill file exceeds the ${maxBytes}-byte read cap.`,
+        hint: 'Trim or split the SKILL.md file so it stays within 64 KB, then rebuild the catalog.',
+      };
+    }
+    return { ok: true, content: buf.subarray(0, total).toString('utf8'), bytes: total };
+  } finally {
+    try { closeSync(fd); } catch {}
+  }
+}
 
 function handleKey(catalogs: readonly string[], runtime: HostRuntimeData): string {
   return JSON.stringify([catalogs, runtime.paths.stateRoot, runtime.paths.configFile, runtime.pathRouted ?? null, runtime.hiddenSkills ?? null]);
@@ -166,22 +277,42 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
       try {
         const rt = req.runtime ?? defaultRuntime;
         const h = req.harness ?? defaultHarness;
+        let sessionCommitted = false;
+        let surfacedCommitted = false;
+        let commitErr: unknown = null;
         if (req.pending) {
-          await commitSessionAsync(rt.paths.stateRoot, req.pending.key, req.pending.delta).catch(() => {});
+          try {
+            sessionCommitted = Boolean(await commitSessionAsync(rt.paths.stateRoot, req.pending.key, req.pending.delta));
+          } catch (err) {
+            commitErr = err;
+            sessionCommitted = false;
+          }
         }
         if (req.surfacedNames?.length) {
-          await noteSurfaced(rt.paths.stateRoot, req.surfacedNames, h).catch(() => {});
+          try {
+            await noteSurfaced(rt.paths.stateRoot, req.surfacedNames, h);
+            surfacedCommitted = true;
+          } catch (err) {
+            if (!commitErr) commitErr = err;
+          }
         }
         if (req.logRow) {
           const dir = logsDir(rt.paths.stateRoot);
           mkdirSync(dir, { recursive: true, mode: 0o700 });
           await appendDailyLog(dir, { prefix: h, ext: '.jsonl' }, JSON.stringify(req.logRow) + '\n').catch(() => {});
         }
-        port.postMessage({ ...base, ok: true, committed: Boolean(req.pending || req.surfacedNames?.length) } satisfies InprocWorkerResponse);
+        if (commitErr) {
+          const code = typeof (commitErr as { code?: unknown })?.code === 'string' ? (commitErr as { code: string }).code : 'skill_resolver_commit_failed';
+          const message = commitErr instanceof Error ? commitErr.message : String(commitErr);
+          port.postMessage({ ...base, ok: false, committed: sessionCommitted || surfacedCommitted, error: { code, message } } satisfies InprocWorkerResponse);
+        } else {
+          const committed = req.pending ? sessionCommitted : surfacedCommitted;
+          port.postMessage({ ...base, ok: true, committed } satisfies InprocWorkerResponse);
+        }
       } catch (err) {
         const code = typeof (err as { code?: unknown })?.code === 'string' ? (err as { code: string }).code : 'skill_resolver_internal';
         const message = err instanceof Error ? err.message : String(err);
-        port.postMessage({ ...base, ok: false, error: { code, message } } satisfies InprocWorkerResponse);
+        port.postMessage({ ...base, ok: false, committed: false, error: { code, message } } satisfies InprocWorkerResponse);
       }
       return;
     }
@@ -215,6 +346,191 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
         return;
       }
 
+      if (req.type === 'reset_session') {
+        const rt = req.runtime ?? defaultRuntime;
+        const h = req.harness ?? defaultHarness;
+        const sid = typeof req.sessionId === 'string' ? req.sessionId.trim() : '';
+        if (sid) {
+          await resetSession(rt.paths.stateRoot, sessionKey('on', h, sid));
+          for (const k of [...sessionSeen]) {
+            const parts = k.split('\0');
+            if (parts[1] === sid) sessionSeen.delete(k);
+          }
+        }
+        port.postMessage({ ...base, ok: true, reset: Boolean(sid) } satisfies InprocWorkerResponse);
+        return;
+      }
+
+      if (req.type === 'read_skill') {
+        const rt = req.runtime ?? defaultRuntime;
+        const h = req.harness ?? defaultHarness;
+        const cats = req.catalogs ?? defaultCatalogs;
+        const rawId = typeof req.id === 'string' ? req.id.trim() : '';
+        if (!rawId || rawId.includes('/') || rawId.includes('\\') || rawId.includes('..') || rawId.includes('\0')) {
+          port.postMessage({
+            ...base,
+            ok: true,
+            skillRead: {
+              ok: false,
+              code: 'GSKILLS_READ_INVALID_ID',
+              error: 'Skill id must be a non-empty catalog identifier without path separators.',
+              hint: 'Pass an exact skill id listed in <relevant_skills>, such as "qr-code".',
+            },
+          } satisfies InprocWorkerResponse);
+          return;
+        }
+        const hiddenSet = new Set([...(req.hidden ?? []), ...(rt.hiddenSkills ?? [])]);
+        if (hiddenSet.has(rawId)) {
+          port.postMessage({
+            ...base,
+            ok: true,
+            skillRead: {
+              ok: false,
+              code: 'GSKILLS_READ_HIDDEN',
+              error: `Skill "${rawId}" is disabled or hidden for this agent.`,
+              hint: 'Use only skills listed in <relevant_skills> for this turn, or re-enable the skill with gskills skills on.',
+            },
+          } satisfies InprocWorkerResponse);
+          return;
+        }
+        if (req.authorizedIds && !req.authorizedIds.includes(rawId)) {
+          port.postMessage({
+            ...base,
+            ok: true,
+            skillRead: {
+              ok: false,
+              code: 'GSKILLS_READ_NOT_AUTHORIZED',
+              error: `Skill "${rawId}" is not in this agent's allowed skill list.`,
+              hint: 'Choose an allowed skill from <relevant_skills>, or add this skill to the agent allowlist.',
+            },
+          } satisfies InprocWorkerResponse);
+          return;
+        }
+        const others = req.audience === 'others';
+        let foundPath: string | null = null;
+        let isOwnerOnly = false;
+        let audiencesMissing = false;
+        for (const cat of cats) {
+          if (others) {
+            const rc = readReceipt(rt.paths.stateRoot, cat);
+            if (!rc || rc.catalog.audiences !== 1) {
+              audiencesMissing = true;
+              continue;
+            }
+          }
+          const catData = catalogSkills(rt.paths.stateRoot, cat);
+          if (!catData) continue;
+          if (catData.paths.has(rawId)) {
+            foundPath = catData.paths.get(rawId) || '';
+            isOwnerOnly = catData.ownerOnly.has(rawId);
+            break;
+          }
+        }
+        if (foundPath === null && audiencesMissing) {
+          port.postMessage({
+            ...base,
+            ok: true,
+            skillRead: {
+              ok: false,
+              code: 'GSKILLS_READ_AUDIENCES_MISSING',
+              error: 'Cannot verify skill audience for non-owner session because the catalog predates audience tracking.',
+              hint: 'Rebuild the catalog with gskills skills index (or install.mjs --harness openclaw) and retry.',
+            },
+          } satisfies InprocWorkerResponse);
+          return;
+        }
+        if (foundPath === null) {
+          port.postMessage({
+            ...base,
+            ok: true,
+            skillRead: {
+              ok: false,
+              code: 'GSKILLS_READ_NOT_FOUND',
+              error: `Skill "${rawId}" was not found in the active OpenClaw gskills catalog.`,
+              hint: 'Pass an exact id from <relevant_skills> or run gskills skills list to verify installed skill ids.',
+            },
+          } satisfies InprocWorkerResponse);
+          return;
+        }
+        if (others && isOwnerOnly) {
+          port.postMessage({
+            ...base,
+            ok: true,
+            skillRead: {
+              ok: false,
+              code: 'GSKILLS_READ_UNAUTHORIZED_AUDIENCE',
+              error: `Skill "${rawId}" is restricted to owner sessions and cannot be read in this session.`,
+              hint: 'Continue without this owner-only skill, or run the task in a verified owner-private session.',
+            },
+          } satisfies InprocWorkerResponse);
+          return;
+        }
+        let realRoot: string;
+        let realSkill: string;
+        try {
+          realRoot = realpathSync(req.allowedRoot);
+          realSkill = realpathSync(foundPath);
+        } catch {
+          port.postMessage({
+            ...base,
+            ok: true,
+            skillRead: {
+              ok: false,
+              code: 'GSKILLS_READ_UNAVAILABLE',
+              error: `Skill file for "${rawId}" could not be resolved on disk.`,
+              hint: 'Run gskills doctor to verify GSKILLS_HOME/skills and rebuild the openclaw-user catalog.',
+            },
+          } satisfies InprocWorkerResponse);
+          return;
+        }
+        if (!isWithinRoot(realSkill, realRoot)) {
+          port.postMessage({
+            ...base,
+            ok: true,
+            skillRead: {
+              ok: false,
+              code: 'GSKILLS_READ_OUTSIDE_ROOT',
+              error: `Skill "${rawId}" resolves outside the allowed gskills skills directory.`,
+              hint: 'Refused for safety: replace symlinks escaping GSKILLS_HOME/skills with regular skill files.',
+            },
+          } satisfies InprocWorkerResponse);
+          return;
+        }
+        const maxBytes = typeof req.maxBytes === 'number' && req.maxBytes > 0 ? Math.min(req.maxBytes, SKILL_READ_DEFAULT_MAX_BYTES) : SKILL_READ_DEFAULT_MAX_BYTES;
+        const readRes = readSkillBounded(realSkill, maxBytes);
+        if (!readRes.ok) {
+          port.postMessage({ ...base, ok: true, skillRead: readRes } satisfies InprocWorkerResponse);
+          return;
+        }
+        const now = new Date();
+        const sid = typeof req.sessionId === 'string' && req.sessionId.trim() ? req.sessionId.trim() : null;
+        const dedupeKey = sid ? `${now.toISOString().slice(0, 10)}\0${sid}\0${rawId}` : null;
+        let activated = false;
+        if (!dedupeKey || !sessionSeen.has(dedupeKey)) {
+          activated = await noteActivated(rt.paths.stateRoot, rawId, h, now).catch(() => false);
+          if (activated === true && dedupeKey) {
+            if (sessionSeen.size >= MAX_WORKER_SESSION_SEEN) {
+              const oldest = sessionSeen.values().next().value;
+              if (oldest !== undefined) sessionSeen.delete(oldest);
+            }
+            sessionSeen.add(dedupeKey);
+          }
+        }
+        port.postMessage({
+          ...base,
+          ok: true,
+          skillRead: {
+            ok: true,
+            id: rawId,
+            path: realSkill,
+            content: readRes.content,
+            bytes: readRes.bytes,
+            activated,
+          },
+        } satisfies InprocWorkerResponse);
+        return;
+      }
+
       if (req.type === 'activate') {
         const rt = req.runtime ?? defaultRuntime;
         const h = req.harness ?? defaultHarness;
@@ -239,9 +555,15 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
         offline: true,
         router: false,
         ...(req.shadow ? { shadow: true } : {}),
+        ...(req.readRoot !== undefined ? { readRoot: req.readRoot } : {}),
+        ...(req.audience ? { audience: req.audience } : {}),
+        ...(req.hidden ? { hidden: req.hidden } : {}),
+        ...(req.pathRouted !== undefined ? { pathRouted: req.pathRouted } : {}),
+        ...(req.loadHint !== undefined ? { loadHint: req.loadHint } : {}),
         ...(req.preloaded?.length ? { preloaded: req.preloaded } : {}),
       });
       let output = r.output;
+      const shadowOutput = r.shadowOutput;
       let pending = req.shadow ? null : (r.pending ?? null);
 
       if (req.bookSurfacing?.enabled) {
@@ -287,7 +609,7 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
         ? output.suggestions.flatMap((s) => [s.name, ...(s.path ? [basename(dirname(s.path))] : [])])
         : undefined;
       void surfaced;
-      port.postMessage({ ...base, ok: true, output, pending } satisfies InprocWorkerResponse);
+      port.postMessage({ ...base, ok: true, output, ...(shadowOutput ? { shadowOutput } : {}), pending } satisfies InprocWorkerResponse);
     } catch (err) {
       const code = typeof (err as { code?: unknown })?.code === 'string' ? (err as { code: string }).code : 'skill_resolver_internal';
       const message = err instanceof Error ? err.message : String(err);

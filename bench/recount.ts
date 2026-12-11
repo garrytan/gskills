@@ -244,4 +244,5 @@ reset('readme-craft-v4-2', 'v4-gate-bridge-2', { heading: 'Amendment 97', filter
 reset('readme-craft-v4-2', 'v4-gate-bridge-3', { heading: 'Amendment 98', filterCurrentRows: false });
 reset('readme-craft-v4-2', 'v4-gate-bridge-4', { heading: 'Amendment 99', filterCurrentRows: false });
 reset('wave2-optional-skills-v4-15', 'v4-gate-bridge-5', { heading: 'Amendment 131', filterCurrentRows: false });
+reset('v4-gate-bridge-5', 'v4-gate-bridge-6', { heading: 'Amendment 132', filterCurrentRows: false });
 process.exit(bad ? 1 : 0);
