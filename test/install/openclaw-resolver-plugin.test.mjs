@@ -5,10 +5,12 @@ import { pathToFileURL } from 'node:url';
 import {
   OPENCLAW_PLUGIN_FILES,
   OPENCLAW_PLUGIN_ID,
+  detachOpenclawMetaSkill,
   detachOpenclawPlugin,
   installOpenclawPlugin,
   migrateLegacyBulkWorkspace,
   renderOpenclawMetaSkill,
+  stageOpenclawPlugin,
 } from '../../lib/install/openclaw-plugin.mjs';
 import { Journal, rollback } from '../../lib/install/journal.mjs';
 import { ensureResolverBundle, pruneResolverBundles } from '../../lib/install/resolver.mjs';
@@ -590,6 +592,8 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     // then run a second install (upgrade) and roll it back.
     const markerIndex = beforeIndex + '\n// prior-v1-marker\n';
     fs.writeFileSync(path.join(pDir2, 'index.js'), markerIndex);
+    beforeState.harnesses.openclaw.plugin_file_digests['index.js'] = sha256(markerIndex);
+    writeJson(o2.paths.state, beforeState, 0o600);
     const upRes = install(REPO, ['--harness', 'openclaw', '--resolver-only', '--yes', '--no-schedule'], o2.env);
     expect(upRes.status, upRes.out).toBe(0);
     expect(fs.readFileSync(path.join(pDir2, 'index.js'), 'utf8')).not.toContain('prior-v1-marker');
@@ -829,5 +833,133 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     expect(rbMetaBlock.status).not.toBe(0);
     expect(rbMetaBlock.out).toContain('GSKILLS_ROLLBACK_BLOCKED');
     expect(fs.readFileSync(metaP2b, 'utf8')).toBe('user replacement skill');
+  });
+
+  test('Pass 3 R51 regressions: worker recordActivation, symlinked openclaw.json detach/rollback, bundle retention on rollback, sibling plugin preservation, staging ownership, foreign registration guard, plan-only meta-skill, and fail-closed legacy file prune', async () => {
+    // 1. P0 crash regression: real generated worker.js createResolverClient() exposes recordActivation and after_tool_call succeeds on native read
+    const rtAct = makeFakeOpenclawEnv('oc-r51-act');
+    expect(install(REPO, ['--harness', 'openclaw', '--resolver-only', '--yes', '--no-schedule'], rtAct.env).status).toBe(0);
+    const pluginDirAct = path.join(rtAct.paths.plugins, 'openclaw', OPENCLAW_PLUGIN_ID);
+    const workerMod = await import(pathToFileURL(path.join(pluginDirAct, 'worker.js')).href + '?r51=' + Date.now());
+    const realClient = workerMod.createResolverClient({ preWarm: false, deadlineMs: 2500 });
+    expect(typeof realClient.recordActivation).toBe('function');
+    const indexMod = await import(pathToFileURL(path.join(pluginDirAct, 'index.js')).href + '?r51=' + Date.now());
+    const handlersAct = indexMod.createPluginHandlers({ client: realClient, openclawConfig: readJson(rtAct.cfgPath), preWarm: false });
+    const qrSkillFile = path.join(rtAct.paths.skills, 'qr-code', 'SKILL.md');
+    expect(fs.existsSync(qrSkillFile)).toBe(true);
+    await handlersAct.afterToolCall(
+      { toolName: 'read', params: { file_path: qrSkillFile } },
+      { agentId: 'main', sessionId: 'r51-act-s1', workspaceDir: rtAct.ws },
+    );
+    await handlersAct.close();
+
+    // 2. Capy confirmed bug 01M9H5KRTKBTKJZ6NNNPKM87RF: symlinked openclaw.json supports plugin detach + detach rollback
+    const rtSym = makeFakeOpenclawEnv('oc-r51-symcfg');
+    const realCfgTarget = path.join(rtSym.root, 'real-openclaw-config.json');
+    fs.renameSync(rtSym.cfgPath, realCfgTarget);
+    fs.symlinkSync(realCfgTarget, rtSym.cfgPath);
+    expect(fs.lstatSync(rtSym.cfgPath).isSymbolicLink()).toBe(true);
+    const instSym = install(REPO, ['--harness', 'openclaw', '--resolver-only', '--yes', '--no-schedule'], rtSym.env);
+    expect(instSym.status, instSym.out).toBe(0);
+    const swSym = install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', rtSym.ws, '--yes', '--no-schedule'], rtSym.env);
+    expect(swSym.status, swSym.out).toBe(0);
+    expect(readJson(realCfgTarget).plugins?.installs?.[OPENCLAW_PLUGIN_ID]).toBeUndefined();
+    const rbSym = install(REPO, ['--rollback', '--yes'], rtSym.env);
+    expect(rbSym.status, rbSym.out).toBe(0);
+    expect(readJson(realCfgTarget).plugins?.entries?.[OPENCLAW_PLUGIN_ID]?.enabled).toBe(true);
+
+    // 3. Bundle retention across plugin -> meta-skill -> rollback: restored worker.js actually serves selfTest()!
+    const stAfterRb = readJson(rtSym.paths.state);
+    const restoredBundleDir = path.join(rtSym.paths.libBundles, stAfterRb.harnesses.openclaw.bundle_sha256);
+    expect(fs.existsSync(restoredBundleDir)).toBe(true);
+    const restoredWorkerMod = await import(pathToFileURL(path.join(rtSym.paths.plugins, 'openclaw', OPENCLAW_PLUGIN_ID, 'worker.js')).href + '?rb=' + Date.now());
+    const rbSelfTest = await restoredWorkerMod.selfTest('make a QR code', { deadlineMs: 2500, env: rtSym.env });
+    expect(rbSelfTest.ok).toBe(true);
+    expect(rbSelfTest.shadowOutput).toBeTruthy();
+
+    // 4. Full uninstall preserves unrelated sibling files under $GSKILLS_HOME/plugins/ (uninstall.mjs:159)
+    const siblingPluginFile = path.join(rtSym.paths.plugins, 'custom-sibling', 'README.txt');
+    fs.mkdirSync(path.dirname(siblingPluginFile), { recursive: true });
+    fs.writeFileSync(siblingPluginFile, 'do not delete sibling plugin');
+    const unSym = run(bun(), [CLI, 'uninstall', '--yes'], rtSym.env);
+    expect(unSym.status, unSym.out).toBe(0);
+    expect(fs.existsSync(siblingPluginFile)).toBe(true);
+    expect(fs.readFileSync(siblingPluginFile, 'utf8')).toBe('do not delete sibling plugin');
+    expect(fs.existsSync(path.join(rtSym.paths.plugins, 'openclaw', OPENCLAW_PLUGIN_ID))).toBe(false);
+
+    // 5. Foreign registration path guard on detach (openclaw-plugin.mjs:1596) + staging ownership check (openclaw-plugin.mjs:1080)
+    const rtOwn = makeFakeOpenclawEnv('oc-r51-own');
+    expect(install(REPO, ['--harness', 'openclaw', '--resolver-only', '--yes', '--no-schedule'], rtOwn.env).status).toBe(0);
+    const stOwn = readJson(rtOwn.paths.state);
+    const pDirOwn = path.join(rtOwn.paths.plugins, 'openclaw', OPENCLAW_PLUGIN_ID);
+    const idxOwn = path.join(pDirOwn, 'index.js');
+    const origIdx = fs.readFileSync(idxOwn, 'utf8');
+    // Edit index.js locally -> reinstall and stageOpenclawPlugin MUST refuse without --force and leave all 4 files untouched
+    fs.writeFileSync(idxOwn, origIdx + '\n// local edit\n');
+    const reinstallBlocked = install(REPO, ['--harness', 'openclaw', '--resolver-only', '--yes', '--no-schedule'], rtOwn.env);
+    expect(reinstallBlocked.status).not.toBe(0);
+    expect(reinstallBlocked.out).toContain('GSKILLS_PLUGIN_CONFLICT');
+    expect(fs.readFileSync(idxOwn, 'utf8')).toContain('// local edit');
+    // Restore original index.js, then point openclaw.json registration at a foreign directory -> detach MUST refuse without --force
+    fs.writeFileSync(idxOwn, origIdx);
+    const foreignDir = path.join(rtOwn.root, 'foreign-plugin-copy');
+    fs.mkdirSync(foreignDir, { recursive: true });
+    const cfgForeign = readJson(rtOwn.cfgPath);
+    cfgForeign.plugins.installs[OPENCLAW_PLUGIN_ID].installPath = foreignDir;
+    cfgForeign.plugins.installs[OPENCLAW_PLUGIN_ID].sourcePath = foreignDir;
+    writeJson(rtOwn.cfgPath, cfgForeign);
+    const detForeign = detachOpenclawPlugin(rtOwn.paths, rtOwn.env, stOwn.harnesses.openclaw, { force: false });
+    expect(detForeign.ok).toBe(false);
+    expect(detForeign.reason).toContain(foreignDir);
+    expect(readJson(rtOwn.cfgPath).plugins?.installs?.[OPENCLAW_PLUGIN_ID]?.installPath).toBe(foreignDir);
+
+    // 6. Fresh --openclaw-workspace --config-plan does NOT mark meta_skill_only installed, and detachOpenclawMetaSkill requires digest without --force
+    const rtPlanMeta = makeFakeOpenclawEnv('oc-r51-plan-meta');
+    const pmRes = install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', rtPlanMeta.ws, '--config-plan', '--yes', '--no-schedule'], rtPlanMeta.env);
+    expect(pmRes.status, pmRes.out).toBe(0);
+    const stPm = readJson(rtPlanMeta.paths.state);
+    expect(stPm.harnesses?.openclaw?.meta_skill_only).toBe(false);
+    const userSkill = path.join(rtPlanMeta.ws, 'skills', 'gskills', 'SKILL.md');
+    fs.mkdirSync(path.dirname(userSkill), { recursive: true });
+    fs.writeFileSync(userSkill, '---\nname: gskills\n---\nUser custom skill\n');
+    const detNoDigest = detachOpenclawMetaSkill(rtPlanMeta.ws, { meta_skill_file: userSkill }, { force: false });
+    expect(detNoDigest.ok).toBe(false);
+    expect(fs.existsSync(userSkill)).toBe(true);
+    const unPm = run(bun(), [CLI, 'uninstall', '--yes'], rtPlanMeta.env);
+    expect(unPm.status, unPm.out).toBe(0);
+    expect(fs.existsSync(userSkill)).toBe(true);
+    expect(fs.readFileSync(userSkill, 'utf8')).toContain('User custom skill');
+
+    // 7. Fail-closed migrateLegacyBulkWorkspace.pruneFileIfUnedited when expectedDigest is missing (openclaw-plugin.mjs:2198)
+    const legWs = path.join(rtPlanMeta.root, 'legacy-missing-digest-ws');
+    fs.mkdirSync(path.join(legWs, 'lib'), { recursive: true });
+    fs.mkdirSync(path.join(legWs, 'config'), { recursive: true });
+    fs.writeFileSync(path.join(legWs, 'lib', 'custom.mjs'), 'export const keep = true;\n');
+    fs.writeFileSync(path.join(legWs, 'config', 'settings.json'), '{"keep":true}\n');
+    const migRes = migrateLegacyBulkWorkspace(legWs, {
+      workspace_skills: [],
+      workspace_lib_files: ['custom.mjs'],
+      workspace_lib_digests: {},
+      workspace_config_files: ['settings.json'],
+      workspace_config_digests: {},
+    });
+    expect(migRes.removedLibFiles).toEqual([]);
+    expect(migRes.removedConfigFiles).toEqual([]);
+    expect(migRes.keptEditedFiles.length).toBe(2);
+    expect(fs.existsSync(path.join(legWs, 'lib', 'custom.mjs'))).toBe(true);
+    expect(fs.existsSync(path.join(legWs, 'config', 'settings.json'))).toBe(true);
+
+    // 8. Moving meta-skill from workspace A to workspace B detaches workspace A cleanly (main.mjs:3681)
+    const rtMove = makeFakeOpenclawEnv('oc-r51-move-ws');
+    const wsB = path.join(rtMove.root, 'oc-ws-b');
+    fs.mkdirSync(wsB, { recursive: true });
+    expect(install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', rtMove.ws, '--yes', '--no-schedule'], rtMove.env).status).toBe(0);
+    const metaA = path.join(rtMove.ws, 'skills', 'gskills', 'SKILL.md');
+    const metaB = path.join(wsB, 'skills', 'gskills', 'SKILL.md');
+    expect(fs.existsSync(metaA)).toBe(true);
+    const moveRes = install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', wsB, '--yes', '--no-schedule'], rtMove.env);
+    expect(moveRes.status, moveRes.out).toBe(0);
+    expect(fs.existsSync(metaA)).toBe(false);
+    expect(fs.existsSync(metaB)).toBe(true);
   });
 });
