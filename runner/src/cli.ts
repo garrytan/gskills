@@ -9,7 +9,18 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { ARM_KINDS, armImage, armMismatchProblems, build, hostImage, loadoutFor, type ArmBuild, type ArmKind, type Host } from "./arms.ts";
 import { checkSkillEvals, initSkillEvals, listSkillsWithCoLocatedEvals, loadPublicEvalPack, stagePublicEvalPack, type StagedPublicEvalPack } from "./co-located.ts";
-import { runManagedRealHost, validateResolverMode } from "./host-exec.ts";
+import {
+  ANTHROPIC_CACHE_COOLDOWN_SECONDS,
+  GEMINI_4_REASONING_MAX_OUTPUT_TOKENS,
+  checkAnthropicCacheTtlGuard,
+  fingerprintApiKey,
+  hashPromptPrefix,
+  isGemini4ReasoningModel,
+  resolveReasoningModelGuards,
+  type PairedArmSpec,
+  type ResourceSpec,
+} from "./frontier.ts";
+import { finalizeRunVerdictFiles, runManagedRealHost, validateResolverMode } from "./host-exec.ts";
 import { runPrecheck } from "./precheck.ts";
 import { controlCacheDir, purgeControlCache, resolveControlCacheMode, type ControlCacheMode } from "./control-cache.ts";
 import { alive, ambiguousTaskIds, custodyRefusal, daemonId, DOCKER_LOCK, dockerCleanup, dockerCli, dockerSnapshot, journalLines, KNOWN_CODES, holdPlain, linksOutside, lockDocker, lockOwner, plainHolders, releasePlain, unlockDocker, type Leftover, outsideRoot, plannedSends, replaceFile, runnerBusy, quietLine, readCustody, sentSessions, STATE_SKIP, stopOf, total, writeStatus, type Custody } from "./custody.ts";
@@ -19,6 +30,7 @@ import { gbrainRig } from "./rig.ts";
 import { safetyStops } from "./safety.ts";
 import { openRun, runFiles, sameTasks, snapshotTasks, writeRecord } from "./record.ts";
 import { baseDir, dockerBin, fetchRunner, HERE, load, pinProblems, PIN, REPO, runnerDir } from "./runner.ts";
+import { auditRunTranscripts, formatTranscriptAuditReport, regradeRunDir, runFrontierSelftest } from "./verifier.ts";
 
 type Env = Record<string, string | undefined>;
 /** In custody mode only each line's code is printed; stop holds the first stop code printed on stderr. */
@@ -39,8 +51,12 @@ export const USAGE = `Usage: gskills-eval <command> [options]
 
   init [skill]              Scaffold offline skills/<skill>/evals/ (manifest, precheck.mjs, smoke task, fixture).
                             Works offline before fetch with zero API keys (--skill <name>, --tier 1|2, --flagship, --force).
-  check [skill]             Run offline Layer-1 checks and keyless planted-bug selftest on skills/<skill>/evals/
-                            (--skill <name> or --all, --timeout-ms <ms>, --json). Works offline before fetch.
+  check [skill]             Run offline Layer-1 checks and keyless two-sided artifact-only selftest on skills/<skill>/evals/
+                            (--skill <name>, --all, --selftest, --timeout-ms <ms>, --json). Works offline before fetch.
+  regrade <run dir>         Re-run deterministic artifact-only prechecks/verifiers offline at $0 LLM cost against archived
+                            deliverables + transcripts without mutating original transcripts (--precheck, --tasks, --json).
+  audit-transcripts <dir>   Surface top failed, infra-error, regressive-flip, negative-control, and unexpected-pass trials
+                            for mandatory Stage-0 transcript audit (--limit <n>, --json). Works offline before fetch.
   check-keys                Fail closed with E_EVAL_KEYS_MISSING if required provider env vars for --tier/--model are unset.
   cache purge               Delete cached public control-arm receipts (--cache-dir <dir>). Works offline before fetch.
   fetch                     Fetch the pinned skill-eval runner (runner/pin.json) and install its locked dependencies.
@@ -60,6 +76,8 @@ Arm options: --skill <name> --host claude|codex [--arms untouched,full,told,targ
 --mask-gbrain masks GBrain's own copy of the skill in full and told, as a call with an edited arm does, so a skill new to
 gskills that shares a name with one GBrain ships is measured from gskills' copy alone.
 7-lever options: --tier 1|2|all, --models <csv>, --full-k (default), --early-stop, --no-control-cache, --refresh-control, --require-keys.
+Frontier eval-loop options: --cost-eval (enforces fail-closed Anthropic 5m prompt-cache TTL guard), --sequential-cost-arms,
+--cache-cooldown-s <n> (default 310, measured from session end), --cpu-floor <n>, --mem-floor-mb <n>, --cpu-ceiling <n>, --mem-ceiling-mb <n>.
 Upstream runner options forwarded directly: --stage <name>, --max-output-tokens <n>, --session-output-cap <n>,
 --resolver-mode static|keyword|none (vector/hybrid require an embedding provider), --max-tool-output-bytes <n>, --artifact-max-bytes <n>.
 Custody mode: --custody <root> --max-sends <file> --budget <usd> keeps every state path under <root>, unconditionally
@@ -88,7 +106,25 @@ export interface ArmOptions {
 const GSKILLS_REQUIRES = () => JSON.parse(readFileSync(join(REPO, "gskills.json"), "utf8")).requires.gbrain.tag as string;
 const DEFAULT_SEED = join(HERE, "proof", "seed");
 
-const VALUE_FLAGS = ["--skill", "--host", "--arms", "--gbrain", "--gskills", "--seed", "--edited", "--custody", "--max-sends", "--budget", "--tier", "--models"];
+const VALUE_FLAGS = [
+  "--skill",
+  "--host",
+  "--arms",
+  "--gbrain",
+  "--gskills",
+  "--seed",
+  "--edited",
+  "--custody",
+  "--max-sends",
+  "--budget",
+  "--tier",
+  "--models",
+  "--cache-cooldown-s",
+  "--cpu-floor",
+  "--mem-floor-mb",
+  "--cpu-ceiling",
+  "--mem-ceiling-mb",
+];
 
 /** Whether argv asks for custody mode, read the way splitArgs reads it, so a value such as --seed --custody is not the flag. */
 export function custodyRequested(argv: string[]): boolean {
@@ -113,6 +149,12 @@ export function splitArgs(
   fullK: boolean;
   requireKeys: boolean;
   tier: "1" | "2" | "all" | null;
+  costEvalMode: boolean;
+  sequentialCostArms: boolean;
+  cacheCooldownS: number | undefined;
+  armPrefixIsolation: boolean;
+  resourceFloor: ResourceSpec | null;
+  resourceCeiling: ResourceSpec | null;
 } | string {
   const ours = new Map<string, string>();
   const rest: string[] = [];
@@ -122,6 +164,9 @@ export function splitArgs(
   let refreshControl = false;
   let fullK = true;
   let requireKeys = false;
+  let costEvalMode = false;
+  let sequentialCostArms = false;
+  let armPrefixIsolation = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     const key = a.split("=")[0]!;
@@ -133,6 +178,9 @@ export function splitArgs(
     else if (a === "--early-stop") fullK = false;
     else if (a === "--full-k") fullK = true;
     else if (a === "--require-keys") requireKeys = true;
+    else if (a === "--cost-eval") costEvalMode = true;
+    else if (a === "--sequential-cost-arms") sequentialCostArms = true;
+    else if (a === "--arm-prefix-isolation") armPrefixIsolation = true;
     else if (VALUE_FLAGS.includes(key)) {
       const value = a.includes("=") ? a.slice(a.indexOf("=") + 1) : argv[++i];
       if (value === undefined) return a + " needs a value";
@@ -169,7 +217,34 @@ export function splitArgs(
     if (!resolved.ok) return resolved.code + ": " + resolved.message + " (" + resolved.fix + ")";
     rest.push("--model", resolved.models.join(","));
   }
-  const controlCache = resolveControlCacheMode({ custody: custody !== null, noControlCache, refreshControl });
+  const parsePositiveInt = (flag: string): number | undefined | string => {
+    const raw = ours.get(flag);
+    if (raw === undefined) return undefined;
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n <= 0) return flag + " must be a positive integer";
+    return n;
+  };
+  const cacheCooldownS = parsePositiveInt("--cache-cooldown-s");
+  if (typeof cacheCooldownS === "string") return cacheCooldownS;
+  const cpuFloor = parsePositiveInt("--cpu-floor");
+  if (typeof cpuFloor === "string") return cpuFloor;
+  const memFloorMb = parsePositiveInt("--mem-floor-mb");
+  if (typeof memFloorMb === "string") return memFloorMb;
+  const cpuCeiling = parsePositiveInt("--cpu-ceiling");
+  if (typeof cpuCeiling === "string") return cpuCeiling;
+  const memCeilingMb = parsePositiveInt("--mem-ceiling-mb");
+  if (typeof memCeilingMb === "string") return memCeilingMb;
+
+  const resourceFloor: ResourceSpec | null =
+    cpuFloor !== undefined || memFloorMb !== undefined
+      ? { ...(cpuFloor !== undefined ? { cpu_count: cpuFloor } : {}), ...(memFloorMb !== undefined ? { mem_mb: memFloorMb } : {}) }
+      : null;
+  const resourceCeiling: ResourceSpec | null =
+    cpuCeiling !== undefined || memCeilingMb !== undefined
+      ? { ...(cpuCeiling !== undefined ? { cpu_count: cpuCeiling } : {}), ...(memCeilingMb !== undefined ? { mem_mb: memCeilingMb } : {}) }
+      : null;
+
+  const controlCache = resolveControlCacheMode({ custody: custody !== null, noControlCache: noControlCache || costEvalMode, refreshControl });
   return {
     arms: { skill, host, arms: arms as ArmKind[], gbrain: ours.get("--gbrain") ?? GSKILLS_REQUIRES(), gskills: commit, seed: resolve(ours.get("--seed") ?? DEFAULT_SEED), edited: edited ? resolve(edited) : null, maskGbrain },
     rest,
@@ -179,6 +254,12 @@ export function splitArgs(
     fullK,
     requireKeys,
     tier: rawTier as "1" | "2" | "all" | null,
+    costEvalMode,
+    sequentialCostArms,
+    cacheCooldownS,
+    armPrefixIsolation,
+    resourceFloor,
+    resourceCeiling,
   };
 }
 
@@ -308,6 +389,82 @@ export function normalizeRunnerModelFlags(
   return { ok: true, rest: out, policy: activePolicy };
 }
 
+/**
+ * Applies reasoning-model reliability defaults & bounds to forwarded runner flags:
+ * - Enforces --timeout >= 300s for reasoning models (clamping unset/low defaults safely).
+ * - Enforces explicit --max-output-tokens 24576 for Gemini 4 Carbon / Gemini 4 Neon when omitted,
+ *   and fails closed with E_REASONING_GUARD if caller explicitly requests <= 16384 on Gemini 4.
+ */
+export function applyReasoningGuardsToRunnerArgs(
+  rest: readonly string[],
+  models: readonly string[],
+): { ok: true; rest: string[]; warnings: string[] } | { ok: false; code: "E_REASONING_GUARD"; message: string; fix: string } {
+  const out = [...rest];
+  const warnings: string[] = [];
+  if (!models.length) return { ok: true, rest: out, warnings };
+
+  const rawTimeout = flagValue(out, "--timeout");
+  const parsedTimeoutMs = rawTimeout !== undefined && Number.isFinite(Number(rawTimeout)) ? Number(rawTimeout) * 1000 : null;
+  const rawMaxOut = flagValue(out, "--max-output-tokens");
+  const parsedMaxOut = rawMaxOut !== undefined && Number.isFinite(Number(rawMaxOut)) ? Number(rawMaxOut) : null;
+
+  let requiredTimeoutMs: number | null = null;
+  let requiredGeminiMaxOut: number | null = null;
+
+  for (const m of models) {
+    const decision = resolveReasoningModelGuards(m, {
+      role: "subject",
+      timeoutMs: parsedTimeoutMs,
+      maxOutputTokens: parsedMaxOut,
+      strict: isGemini4ReasoningModel(m) && parsedMaxOut !== null && parsedMaxOut <= 16_384,
+    });
+    if (!decision.ok) {
+      return { ok: false, code: decision.code, message: decision.message, fix: decision.fix };
+    }
+    warnings.push(...decision.warnings);
+    if (decision.is_reasoning && parsedTimeoutMs !== null) {
+      requiredTimeoutMs = Math.max(requiredTimeoutMs ?? 0, decision.timeout_ms);
+    }
+    if (
+      decision.is_gemini_4 &&
+      parsedMaxOut !== null &&
+      parsedMaxOut < GEMINI_4_REASONING_MAX_OUTPUT_TOKENS
+    ) {
+      requiredGeminiMaxOut = GEMINI_4_REASONING_MAX_OUTPUT_TOKENS;
+      warnings.push(
+        "raised explicit --max-output-tokens from " +
+          parsedMaxOut +
+          " to " +
+          GEMINI_4_REASONING_MAX_OUTPUT_TOKENS +
+          " for " +
+          decision.model,
+      );
+    }
+  }
+
+  // Only raise an explicitly passed --timeout < 300s; leave unset --timeout untouched so upstream's 600s default stands.
+  if (requiredTimeoutMs !== null && parsedTimeoutMs !== null && parsedTimeoutMs < requiredTimeoutMs) {
+    const sec = String(Math.ceil(requiredTimeoutMs / 1000));
+    const idx = out.findIndex((a) => a === "--timeout" || a.startsWith("--timeout="));
+    if (idx >= 0) {
+      if (out[idx]!.includes("=")) out[idx] = "--timeout=" + sec;
+      else if (idx + 1 < out.length) out[idx + 1] = sec;
+    }
+  }
+
+  // Only raise an explicitly passed --max-output-tokens < 24576 on Gemini 4; leave unset untouched so Neon's 28,672 default stands.
+  if (requiredGeminiMaxOut !== null && parsedMaxOut !== null && parsedMaxOut < requiredGeminiMaxOut) {
+    const capStr = String(requiredGeminiMaxOut);
+    const idx = out.findIndex((a) => a === "--max-output-tokens" || a.startsWith("--max-output-tokens="));
+    if (idx >= 0) {
+      if (out[idx]!.includes("=")) out[idx] = "--max-output-tokens=" + capStr;
+      else if (idx + 1 < out.length) out[idx + 1] = capStr;
+    }
+  }
+
+  return { ok: true, rest: out, warnings };
+}
+
 async function prepare(split: Split, env: Env, mode: "run" | "preflight", built: (b: ArmBuild) => void = () => {}) {
   const normalized = normalizeRunnerModelFlags(split.rest);
   if (!normalized.ok) {
@@ -315,7 +472,46 @@ async function prepare(split: Split, env: Env, mode: "run" | "preflight", built:
     return { exit: 2 };
   }
   const activePolicy = normalized.policy;
-  const runnerRest = [...normalized.rest];
+  const rawModelsForGuards = (flagValue(normalized.rest, "--model") ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const guarded = applyReasoningGuardsToRunnerArgs(normalized.rest, rawModelsForGuards);
+  if (!guarded.ok) {
+    io.err(guarded.code + " " + guarded.message + "\n" + guarded.code + " fix: " + guarded.fix);
+    return { exit: 2 };
+  }
+  const runnerRest = [...guarded.rest];
+  if (split.armPrefixIsolation) {
+    io.err(
+      "E_ANTHROPIC_CACHE_TTL_CONTAMINATION --arm-prefix-isolation is refused because the pinned host runner cannot inject distinct per-arm Anthropic system-prompt prefixes; concurrent arms would still share prompt cache\n" +
+        "E_ANTHROPIC_CACHE_TTL_CONTAMINATION fix: pass --sequential-cost-arms (default 310s cooldown measured from session end) instead of --arm-prefix-isolation.",
+    );
+    return { exit: 2 };
+  }
+  if (split.costEvalMode && rawModelsForGuards.length > 0) {
+    const parallelVal = Number(flagValue(runnerRest, "--parallel") ?? "2");
+    const keyId = fingerprintApiKey(env.ANTHROPIC_API_KEY);
+    const sharedPrefix = hashPromptPrefix("shared-system-prefix:" + split.arms.skill);
+    const armSpecs: PairedArmSpec[] = Object.entries(runnerNames(split.arms.arms)).map(([name, kind]) => ({
+      name,
+      kind,
+      promptPrefixSha256: sharedPrefix,
+      apiKeyId: keyId,
+    }));
+    const ttlCheck = checkAnthropicCacheTtlGuard({
+      models: rawModelsForGuards,
+      arms: armSpecs,
+      costEvalMode: true,
+      parallel: Number.isFinite(parallelVal) && parallelVal > 0 ? parallelVal : 2,
+      sequentialCooldown: split.sequentialCostArms,
+      cooldownSeconds: split.cacheCooldownS,
+    });
+    if (!ttlCheck.ok) {
+      io.err(ttlCheck.code + " " + ttlCheck.message + "\n" + ttlCheck.code + " fix: " + ttlCheck.fix);
+      return { exit: 2 };
+    }
+  }
   const resolverCheck = validateResolverMode(flagValue(runnerRest, "--resolver-mode"));
   if (!resolverCheck.ok) {
     io.err(resolverCheck.code + " " + resolverCheck.message + "\n" + resolverCheck.code + " fix: " + resolverCheck.fix);
@@ -868,7 +1064,14 @@ async function evalCall(split: Split, env: Env, mode: "run" | "preflight", seen:
   const { runOnRealHost } = await load("src/skill-eval/cli/skill-eval.ts", env);
   const rig = await gbrainRig(builds);
   const out = seen.out;
-  const manifest = { runner: { repo: PIN.repo, commit: PIN.commit }, call: { skill: split.arms.skill, host: split.arms.host, tasks: resolve(call.tasks), models: call.models, tasks_only: call.tasksOnly, judge_model: call.judgeModel, ...(call.stage ? { stage: call.stage } : {}), ...(call.maxOutputTokens !== null && call.maxOutputTokens !== undefined ? { max_output_tokens: call.maxOutputTokens } : {}), ...(call.sessionOutputCap !== null && call.sessionOutputCap !== undefined ? { session_output_cap: call.sessionOutputCap } : {}), ...(call.resolverMode && call.resolverMode !== "static" ? { resolver_mode: call.resolverMode } : {}), ...(split.controlCache.mode !== "enabled" ? { control_cache_mode: split.controlCache.mode } : {}), ...(p.stagedPack ? { grader_lock: p.stagedPack.graderLock } : {}) }, arms: Object.fromEntries(Object.entries(names).map(([n, k]) => [n, { kind: k, key: builds[n]!.key, loadout: { ...builds[n]!.loadout, seed: null, replace: builds[n]!.loadout.replace ? { skill: builds[n]!.loadout.replace!.skill } : null }, gbrain_version: builds[n]!.gbrain_version, gbrain_tree_sha256: builds[n]!.gbrain_tree_sha256, home_tree_sha256: builds[n]!.home_tree_sha256, copies: builds[n]!.copies }])) };
+  const costEvalPolicy = split.costEvalMode
+    ? {
+        cost_eval: true,
+        sequential_cost_arms: split.sequentialCostArms,
+        cache_cooldown_s: split.cacheCooldownS ?? ANTHROPIC_CACHE_COOLDOWN_SECONDS,
+      }
+    : undefined;
+  const manifest = { runner: { repo: PIN.repo, commit: PIN.commit }, call: { skill: split.arms.skill, host: split.arms.host, tasks: resolve(call.tasks), models: call.models, tasks_only: call.tasksOnly, judge_model: call.judgeModel, ...(call.stage ? { stage: call.stage } : {}), ...(call.maxOutputTokens !== null && call.maxOutputTokens !== undefined ? { max_output_tokens: call.maxOutputTokens } : {}), ...(call.sessionOutputCap !== null && call.sessionOutputCap !== undefined ? { session_output_cap: call.sessionOutputCap } : {}), ...(call.resolverMode && call.resolverMode !== "static" ? { resolver_mode: call.resolverMode } : {}), ...(split.controlCache.mode !== "enabled" ? { control_cache_mode: split.controlCache.mode } : {}), ...(costEvalPolicy ? { cost_eval_policy: costEvalPolicy } : {}), ...(p.stagedPack ? { grader_lock: p.stagedPack.graderLock } : {}) }, arms: Object.fromEntries(Object.entries(names).map(([n, k]) => [n, { kind: k, key: builds[n]!.key, loadout: { ...builds[n]!.loadout, seed: null, replace: builds[n]!.loadout.replace ? { skill: builds[n]!.loadout.replace!.skill } : null }, gbrain_version: builds[n]!.gbrain_version, gbrain_tree_sha256: builds[n]!.gbrain_tree_sha256, home_tree_sha256: builds[n]!.home_tree_sha256, copies: builds[n]!.copies }])) };
   const opened = openRun(out, { resume: !!call.resume, snap: p.tasks, skill: full.skill ? readFileSync(full.skill.file) : null, copies: Object.fromEntries(Object.keys(names).filter((n) => builds[n]!.skill).map((n) => [n, readFileSync(builds[n]!.skill!.file)])), manifest });
   if (opened) return io.err(opened), 2;
   seen.owned = true;
@@ -876,7 +1079,10 @@ async function evalCall(split: Split, env: Env, mode: "run" | "preflight", seen:
     p.stagedPack !== null ||
     call.resolverMode === "keyword" ||
     (!split.custody && (split.controlCache.read || split.controlCache.write)) ||
-    (call.trials > 1 && !split.fullK);
+    (call.trials > 1 && !split.fullK) ||
+    split.costEvalMode ||
+    split.resourceFloor !== null ||
+    split.resourceCeiling !== null;
   const exit = needsManagedHost
     ? await runManagedRealHost({
         call,
@@ -890,10 +1096,34 @@ async function evalCall(split: Split, env: Env, mode: "run" | "preflight", seen:
         controlCache: split.controlCache,
         fullK: split.fullK,
         stagedPack: p.stagedPack,
+        costEvalMode: split.costEvalMode,
+        sequentialCostArms: split.sequentialCostArms,
+        cacheCooldownS: split.cacheCooldownS,
+        armPrefixIsolation: split.armPrefixIsolation,
+        resourceFloor: split.resourceFloor,
+        resourceCeiling: split.resourceCeiling,
       })
     : await runOnRealHost(call, report, io, env, false, rig);
   if (!unchanged()) return io.err("E_TASKS_CHANGED: " + tasksFile + ", its lock or its sidecar changed while the run read it; the record uses the copy saved when the call started (" + join(out, "gskills-tasks") + ")"), Math.max(exit, 2);
   if (call.calibrate) return io.out("RECORD: none (--calibrate runs no trial)"), exit;
+  if (!needsManagedHost) {
+    try {
+      const verdictTasksById = new Map<string, Record<string, unknown>>();
+      for (const t of report.tasks ?? []) {
+        if (t && typeof t.id === "string") verdictTasksById.set(t.id, t as Record<string, unknown>);
+      }
+      const sidecarTaskMap = (report.contract?.ext?.sidecar?.tasks ?? {}) as Record<string, Record<string, unknown>>;
+      finalizeRunVerdictFiles({
+        out,
+        skill: split.arms.skill,
+        tasksById: verdictTasksById,
+        sidecarTasks: sidecarTaskMap,
+        timeoutMs: call.timeoutS * 1000,
+      });
+    } catch (err) {
+      io.err("WARN verdict reconciliation skipped: " + String((err as Error)?.message ?? err));
+    }
+  }
   const record = await writeRecord(out, env);
   for (const f of record.findings) io.err(f);
   if (record.exit) quiet.stop ??= record.classification[0] ?? null;
@@ -1086,6 +1316,7 @@ function offlineInit(argv: string[]): number {
 async function offlineCheck(argv: string[], env: Env): Promise<number> {
   let skill: string | null = null;
   let all = false;
+  let selftest = false;
   let root: string | undefined;
   let timeoutMs: number | undefined;
   let json = false;
@@ -1094,6 +1325,7 @@ async function offlineCheck(argv: string[], env: Env): Promise<number> {
     if (a === "--skill") skill = argv[++i] ?? null;
     else if (a.startsWith("--skill=")) skill = a.slice("--skill=".length);
     else if (a === "--all") all = true;
+    else if (a === "--selftest") selftest = true;
     else if (a === "--root") root = argv[++i];
     else if (a.startsWith("--root=")) root = a.slice("--root=".length);
     else if (a === "--timeout-ms" || a.startsWith("--timeout-ms=")) {
@@ -1108,13 +1340,24 @@ async function offlineCheck(argv: string[], env: Env): Promise<number> {
     else return usage("unexpected check argument " + a);
   }
   const targets = all ? listSkillsWithCoLocatedEvals(root) : skill ? [skill] : [];
+  if (!targets.length && selftest) {
+    const report = await runFrontierSelftest(env);
+    if (json) console.log(JSON.stringify(report, null, 2));
+    else {
+      for (const c of report.checks) {
+        (c.ok ? io.out : io.err)((c.ok ? "ok " : "fail ") + "selftest " + c.id + ": " + c.detail);
+      }
+      io.out("SELFTEST: " + (report.ok ? "pass" : "fail") + " (" + report.checks.filter((c) => c.ok).length + "/" + report.checks.length + " checks, $0 API cost)");
+    }
+    return report.ok ? 0 : 1;
+  }
   if (!targets.length) {
     if (all) {
       if (json) console.log(JSON.stringify({ ok: true, checked: 0, results: [] }, null, 2));
       else io.out("ok check --all: 0 skills currently have co-located evals/manifest.json");
       return 0;
     }
-    return usage("check needs <skill>, --skill <name>, or --all (for example: gskills-eval check --skill qr-code)");
+    return usage("check needs <skill>, --skill <name>, --all, or --selftest (for example: gskills-eval check --skill qr-code)");
   }
   const results = [];
   let maxExit = 0;
@@ -1123,8 +1366,11 @@ async function offlineCheck(argv: string[], env: Env): Promise<number> {
     results.push(res);
     if (res.exitCode > maxExit) maxExit = res.exitCode;
   }
+  const frontierReport = selftest ? await runFrontierSelftest(env) : null;
+  if (frontierReport && !frontierReport.ok && maxExit === 0) maxExit = 1;
   if (json) {
-    console.log(JSON.stringify(targets.length === 1 && !all ? results[0] : { ok: maxExit === 0, checked: results.length, results }, null, 2));
+    const baseOut = targets.length === 1 && !all ? results[0] : { ok: maxExit === 0, checked: results.length, results };
+    console.log(JSON.stringify(frontierReport ? { ...baseOut, frontier_selftest: frontierReport } : baseOut, null, 2));
     return maxExit;
   }
   for (const r of results) {
@@ -1132,7 +1378,97 @@ async function offlineCheck(argv: string[], env: Env): Promise<number> {
     for (const f of r.findings) io.err(f.code + " " + r.skill + " (" + f.stage + "): " + f.message + (f.fix ? "\n" + f.code + " fix: " + f.fix : ""));
     if (r.ok) io.out("CHECK: pass " + r.skill + " (" + r.passed.length + " checks, 0 API calls)");
   }
+  if (frontierReport) {
+    for (const c of frontierReport.checks) {
+      (c.ok ? io.out : io.err)((c.ok ? "ok " : "fail ") + "selftest " + c.id + ": " + c.detail);
+    }
+    io.out("SELFTEST: " + (frontierReport.ok ? "pass" : "fail") + " (" + frontierReport.checks.filter((c) => c.ok).length + "/" + frontierReport.checks.length + " checks, $0 API cost)");
+  }
   return maxExit;
+}
+
+async function offlineRegrade(argv: string[], env: Env): Promise<number> {
+  let runDir: string | null = null;
+  let precheckPath: string | null = null;
+  let tasksPath: string | null = null;
+  let timeoutMs: number | undefined;
+  let json = false;
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!;
+    if (a === "--precheck") precheckPath = argv[++i] ?? null;
+    else if (a.startsWith("--precheck=")) precheckPath = a.slice("--precheck=".length);
+    else if (a === "--tasks") tasksPath = argv[++i] ?? null;
+    else if (a.startsWith("--tasks=")) tasksPath = a.slice("--tasks=".length);
+    else if (a === "--timeout-ms" || a.startsWith("--timeout-ms=")) {
+      const raw = a.includes("=") ? a.slice("--timeout-ms=".length) : argv[++i];
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n <= 0) return usage("regrade --timeout-ms must be a positive integer");
+      timeoutMs = n;
+    } else if (a === "--json") json = true;
+    else if (a === "--help" || a === "-h") return io.out(USAGE), 0;
+    else if (a.startsWith("-")) return usage("unknown regrade option " + a);
+    else if (!runDir) runDir = a;
+    else return usage("unexpected regrade argument " + a);
+  }
+  if (!runDir) return usage("regrade needs <run-dir> (for example: gskills-eval regrade ./out)");
+  try {
+    const summary = await regradeRunDir(resolve(runDir), { precheckPath, tasksPath, timeoutMs, parentEnv: env });
+    if (json) console.log(JSON.stringify(summary, null, 2));
+    else {
+      const passPct = summary.summary.model_pass_rate === null ? "n/a" : Math.round(summary.summary.model_pass_rate * 1000) / 10 + "%";
+      io.out(
+        "REGRADE: " +
+          summary.trials_regraded +
+          " trial(s) regraded offline at $0 LLM cost (" +
+          summary.summary.scored_trials +
+          " scored, model_pass_rate=" +
+          passPct +
+          ", infra_errors=" +
+          summary.summary.infra_error_count +
+          ", regressive_flips=" +
+          summary.summary.efficiency.total_regressive_flips +
+          ") -> " +
+          join(summary.run_dir, "regrade-summary.json"),
+      );
+    }
+    return 0;
+  } catch (err) {
+    const message = String((err as Error)?.message ?? err);
+    if (json) console.log(JSON.stringify({ ok: false, code: "E_REGRADE_INPUT", message }, null, 2));
+    else io.err(message);
+    return 2;
+  }
+}
+
+function offlineAuditTranscripts(argv: string[]): number {
+  let runDir: string | null = null;
+  let limit = 10;
+  let json = false;
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!;
+    if (a === "--limit" || a.startsWith("--limit=")) {
+      const raw = a.includes("=") ? a.slice("--limit=".length) : argv[++i];
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n <= 0) return usage("audit-transcripts --limit must be a positive integer");
+      limit = n;
+    } else if (a === "--json") json = true;
+    else if (a === "--help" || a === "-h") return io.out(USAGE), 0;
+    else if (a.startsWith("-")) return usage("unknown audit-transcripts option " + a);
+    else if (!runDir) runDir = a;
+    else return usage("unexpected audit-transcripts argument " + a);
+  }
+  if (!runDir) return usage("audit-transcripts needs <run-dir> [--limit 10]");
+  try {
+    const report = auditRunTranscripts(resolve(runDir), { limit });
+    if (json) console.log(JSON.stringify(report, null, 2));
+    else io.out(formatTranscriptAuditReport(report));
+    return 0;
+  } catch (err) {
+    const message = String((err as Error)?.message ?? err);
+    if (json) console.log(JSON.stringify({ ok: false, code: "E_AUDIT_INPUT", message }, null, 2));
+    else io.err(message);
+    return 2;
+  }
 }
 
 function offlineCheckKeys(argv: string[], env: Env): number {
@@ -1245,6 +1581,8 @@ export async function main(argv: string[], env: Env = process.env): Promise<numb
     if (!command || command === "--help" || command === "-h") return io.out(USAGE), 0;
     if (command === "init") return offlineInit(rest);
     if (command === "check") return await offlineCheck(rest, env);
+    if (command === "regrade") return await offlineRegrade(rest, env);
+    if (command === "audit-transcripts") return offlineAuditTranscripts(rest);
     if (command === "check-keys") return offlineCheckKeys(rest, env);
     if (command === "cache") return offlineCache(rest, env);
     if (["fetch", "build", "clean", "custody-clean"].includes(command ?? "")) release = lockState(env);

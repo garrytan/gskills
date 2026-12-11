@@ -80,6 +80,16 @@ export const NEON_DEFAULT_OUTPUT_CAPS = {
   session_output_cap: 80_000,
 } as const;
 
+export {
+  GEMINI_4_MAX_SAFE_OUTPUT_TOKENS,
+  GEMINI_4_MIN_SAFE_OUTPUT_TOKENS,
+  GEMINI_4_REASONING_MAX_OUTPUT_TOKENS,
+  REASONING_MIN_TIMEOUT_MS,
+  isGemini4ReasoningModel,
+  isReasoningModel,
+  resolveReasoningModelGuards,
+} from "./frontier.ts";
+
 /** Retired models refused across every eval role (subjects, judges, adjudicators, usersim). */
 export const RETIRED_MODELS: ReadonlySet<string> = new Set([
   "sol",
