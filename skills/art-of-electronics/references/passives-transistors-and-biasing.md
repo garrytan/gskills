@@ -6,7 +6,7 @@ Quantitative lookup tables, small-signal equations, and failure thresholds for l
 
 | Quantity | Formula | Practical Design Rule |
 |---|---|---|
-| Thévenin voltage divider | `V_th = V_in * R2 / (R1 + R2)`, `R_th = R1 || R2` | Keep `R_th <= R_load / 10` (<10% droop) or `<= R_load / 100` (<1% error) |
+| Thévenin voltage divider | `V_th = V_in * R2 / (R1 + R2)`, `R_th = (R1 * R2) / (R1 + R2)` | Keep `R_th <= R_load / 10` (<10% droop) or `<= R_load / 100` (<1% error) |
 | Power / voltage decibels | `dB_P = 10 log10(P2/P1)`, `dB_V = 20 log10(V2/V1)` | `+3 dB = 2x P` (`1.414x V`); `+6 dB = 2x V`; `0 dBm = 1 mW` (`0.224 V_rms` in `50 ohm`) |
 | Sinusoid RMS | `V_rms = V_pk / sqrt(2) = V_pp / (2*sqrt(2))` | Always check peak swing against rail headroom, not RMS |
 | RC step & 10-90% rise | `tau = R * C`, `t_r = 2.2 * R * C` | Single-pole corner `f_3dB = 1 / (2*pi*R*C)`, `-20 dB/dec`, `+/-45 deg` |
@@ -34,8 +34,8 @@ Quantitative lookup tables, small-signal equations, and failure thresholds for l
 | Forced-beta BJT switch | `I_B >= I_C / 10` to `I_C / 20` | Guarantees `V_CE(sat) ≈ 0.05–0.2 V`; add Schottky Baker clamp above 50 kHz |
 | Current mirror mismatch | `I_C2 / I_C1 = exp(dV_BE / V_T)` | `18 mV` `V_BE` offset causes a 2x current error; use monolithic duals + `0.2–0.5 V` `R_E` |
 | Differential pair | `G_v = R_C / (2 * (r_e + R_E))`, `CMRR ≈ g_m * r_tail` | High-impedance tail current source drives CMRR |
-| Miller input capacitance | `C_in,Miller = C_ob * (1 + |G_v|)` | Breaks high-frequency pole `1 / (2*pi*R_src*C_in)`; defeat with a **cascode** |
-| JFET quadratic law | `I_D = I_DSS * (1 - V_GS/V_P)^2`, `g_m = 2*sqrt(I_D*I_DSS)/|V_P|` | `I_DSS` varies 3–10x and `V_P` 2–4x; self-bias with `R_S` or current tail, never fixed `V_GS` |
+| Miller input capacitance | `C_in,Miller = C_ob * (1 + abs(G_v))` | Breaks high-frequency pole `1 / (2*pi*R_src*C_in)`; defeat with a **cascode** |
+| JFET quadratic law | `I_D = I_DSS * (1 - V_GS/V_P)^2`, `g_m = 2*sqrt(I_D*I_DSS)/abs(V_P)` | `I_DSS` varies 3–10x and `V_P` 2–4x; self-bias with `R_S` or current tail, never fixed `V_GS` |
 | CMOS analog switch error | `dV_err = Q_inj / C_hold` | `Q_inj = 1–50 pC` creates sample-and-hold pedestals; `R_on` varies with signal voltage |
 
 ## Power MOSFET Switching & Linear-Mode SOA
@@ -46,7 +46,7 @@ Quantitative lookup tables, small-signal equations, and failure thresholds for l
 | Switching transition & overlap loss | `t_sw ≈ Q_g / I_gate`, `P_sw ≈ 0.5 * V_DS * I_D * (t_r + t_f) * f_sw` | Driven by total gate charge `Q_g` (especially Miller plateau `Q_gd`), not `C_iss` |
 | Gate driver power | `P_gate = Q_g * V_GS * f_sw` | Dedicated driver needed above ~20 kHz or `Q_g > 15 nC` |
 | Logic-level drive gate | Datasheet `R_DS(on)` guaranteed at `V_GS <= 2.5 V` (for 3.3 V MCU) | Never size from `V_GS(th)` (specified at 250 uA only!) |
-| Gate protection & damping | Series `R_G = 10–47 ohm` at pin + `10–100 kohm` `R_GS` pulldown | Keep `|V_GS| < 15 V` (oxide ruptures near 20 V); low `R_G,off` blocks `dV/dt` Miller turn-on |
+| Gate protection & damping | Series `R_G = 10–47 ohm` at pin + `10–100 kohm` `R_GS` pulldown | Keep `V_GS` (including switching transients) inside the selected MOSFET's datasheet `+V_GS,max` / `-V_GS,max` (often `+/-8 V` or `+/-12 V` on low-V parts, `+/-20 V` on standard FETs); low `R_G,off` blocks `dV/dt` Miller turn-on |
 | Linear-mode Spirito SOA | Below Zero-Temperature-Coefficient (ZTC), `dV_GS(th)/dT = -2 to -6 mV/°C` | Hot trench cells hog current and short below DC thermal rating; require verified DC/10 ms linear SOA curve |
 
 #### Worked Check — Power MOSFET Switching Budget

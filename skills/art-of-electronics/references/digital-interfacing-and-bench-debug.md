@@ -39,7 +39,7 @@ Cross-family logic thresholds, metastability MTBF, CMOS power/pathology diagnost
 | **Bare LCD segment drive** | Drive with **25–200 Hz AC squarewave** (XOR in-phase = OFF, 180 deg out-of-phase = ON) | DC bias permanently degrades liquid-crystal electrochemistry |
 | **Nonvolatile config memory** | Hide behind a **serial bus** (I2C/SPI) rather than parallel address/data buses | Runaway CPU bus writes corrupting stored calibration/config tables |
 | **Actuator & motor drive** | PWM H-bridge (never resistive linear throttling) with four-quadrant recirculation / snubber / bidirectional TVS and isolated power ground return | Thermal waste, reverse-diode shorting on reversing motors, motor-current ground bounce into logic |
-| **Individual hot-wire fusing** | Size dedicated fuse **~50% above nominal current** in the **hot (line)** lead — never neutral; never rely on a 15 A wall breaker | A 0.1 A -> 10 A fault multiplies `I^2 R` heating by **10,000x** before a branch breaker trips |
+| **Individual hot-wire fusing** | Put dedicated fuse in the **hot (line)** lead — never neutral; match **AC line-voltage and breaking-capacity (interrupting) ratings** to prospective fault current, then size from time-current curve for inrush & conductor protection (~1.25–1.5x nominal steady) | Undersized breaking capacity sustains an arc on mains faults; relying on a 15 A wall breaker lets a 0.1 A -> 10 A fault multiply `I^2 R` heating **10,000x** |
 | **AC inductive snubbers** | Clamp DC coils with reverse flyback diode; clamp **AC coils** with series **RC snubber** (e.g., `100 ohm + 0.05 uF`) | Anti-parallel diode shorts every alternate AC half-cycle |
 
 ## Instrument Loading, Probing & Bench Safety

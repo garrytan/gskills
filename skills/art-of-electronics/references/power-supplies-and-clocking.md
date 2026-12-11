@@ -6,8 +6,8 @@ Quantitative design equations, stability criteria, thermal/SOA checks, and jitte
 
 | Topic | Equation / Window | Practical Rule |
 |---|---|---|
-| Adjustable 3-terminal (LM317 class) | `V_out = 1.25*(1 + R2/R1) + I_adj*R2` (`I_adj ≈ 50 uA`) | Size `R1 = 120–240 ohm` to meet `3.5–10 mA` min load; bypass ADJ with **10 uF** to boost 120 Hz PSRR from ~65 dB to ~80 dB |
-| Reverse-bias turn-off diode | Rectifier (1N4004/1N5400) anode to `V_out`, cathode to `V_in` | Protects pass transistor when output bulk caps or `C_adj` discharge faster than `V_in` collapses |
+| Adjustable 3-terminal (LM317 class) | `V_out = 1.25*(1 + R2/R1) + I_adj*R2` (`I_adj ≈ 50 uA`) | Size `R1` for the part's guaranteed `I_min` (`<= 120 ohm` for LM317 `10 mA` max, `<= 240 ohm` for LM117 `5 mA` max, or add a dedicated load); bypass ADJ with **10 uF** for ~80 dB 120 Hz PSRR |
+| Linear protection diodes | `D1` (1N4004, OUT->IN) for `C_out >= 25 uF`; `D2` (1N4004, ADJ->OUT) with `C_adj` | `D1` discharges `C_out` when **`V_in` falls/shorts faster than `V_out`**; `D2` discharges `C_adj` when **`V_out` is shorted** |
 | Dropout classes | NPN Darlington (78xx/317): `1.5–2.5 V`; quasi-LDO: `~1 V`; PNP/PMOS LDO: `0.05–0.5 V` | Always verify dropout at the **input ripple valley** or battery end-of-discharge voltage |
 | LDO output-cap ESR stability | Legacy PNP LDOs need ESR inside window (e.g., `0.1–10 ohm`); ceramic-stable LDOs need min effective `C` | Low-ESR MLCC (~5 mohm) makes legacy LDOs oscillate at 100 kHz–1 MHz; account for DC-bias derating on ceramic-stable LDOs |
 | PSRR roll-off vs. frequency | 60–80 dB at 120 Hz, falling `~20 dB/dec` past loop BW -> only **20–40 dB at 1–2 MHz** | Pre-filter switcher rails with ferrite/LC or capacitance multiplier ahead of quiet analog LDOs; current-reference LDOs (LT3042 class) prevent output noise scaling with `V_out` |
@@ -21,7 +21,7 @@ Quantitative design equations, stability criteria, thermal/SOA checks, and jitte
 |---|---|---|---|
 | **Buck** | `V_out = D * V_in` | `dI_L = (V_in - V_out)*D / (f*L)`; pulsed input, continuous output | Tight input-cap + high/low FET hot loop; place low-ESR MLCCs right at `V_in`/GND |
 | **Boost** | `V_out = V_in / (1 - D)` | Continuous input, pulsed output (high output-cap RMS stress) | Right-half-plane (RHP) zero limits loop bandwidth; output diode + cap form the hot loop |
-| **Inverting buck-boost** | `V_out = -V_in * D / (1 - D)` | Pulsed input and pulsed output | High switch voltage stress `V_in + |V_out|`; RHP zero present in CCM |
+| **Inverting buck-boost** | `V_out = -V_in * D / (1 - D)` | Pulsed input and pulsed output | High switch voltage stress `V_in + abs(V_out)`; RHP zero present in CCM |
 | **Flyback (isolated)** | `V_out = V_in * (N_s/N_p) * D / (1 - D)` | Coupled-inductor air gap stores `0.5 * L_p * I_pk^2` per cycle | Requires RCD/TVS clamp snubber for leakage-inductance spike; optoisolated feedback for offline galvanic safety |
 | **Charge pump** | `+2x`, `-1x`, `+1.5x` (tens of mA) | Inductorless; `R_out ∝ 1 / (f * C)` | Injects switching ripple into quiet rails if unfiltered |
 
@@ -50,9 +50,9 @@ Quantitative design equations, stability criteria, thermal/SOA checks, and jitte
 | Circuit / Metric | Formula | Engineering Guardrail |
 |---|---|---|
 | 555 astable / monostable | `t_hi = 0.693*(R_A+R_B)*C`, `t_lo = 0.693*R_B*C`, `f = 1.44/((R_A+2*R_B)*C)`, `t_w = 1.1*R*C` | Classic bipolar NE555 pulls **100–400 mA** shoot-through spikes per edge; use CMOS (LMC/TLC/ICM7555) for quiet or battery boards |
-| Wien-bridge sine oscillator | `f_0 = 1 / (2*pi*R*C)`, required gain `G = 1 + R_f/R_g = 3` | Barkhausen `|A*beta| = 1`, `0 deg`; use soft AGC (JFET/thermistor/soft diode) for <0.01% THD |
+| Wien-bridge sine oscillator | `f_0 = 1 / (2*pi*R*C)`, required gain `G = 1 + R_f/R_g = 3` | Barkhausen `abs(A*beta) = 1`, `0 deg`; use soft AGC (JFET/thermistor/soft diode) for <0.01% THD |
 | Pierce crystal load capacitors | `C_L = (C1*C2)/(C1+C2) + C_stray` (`C_stray ≈ 2–5 pF`) | Symmetric caps: `C1 = C2 = 2*(C_L - C_stray)` using C0G/NP0; always use **unbuffered** inverter (`74HCU04`), never buffered `74HC04` |
-| Crystal startup & drive | Negative resistance `|R_neg| >= 5 * ESR`; `P_xtal = I_rms^2 * ESR` | Keep `P_xtal` below rating (10–100 uW for small SMD crystals) with series `R_s` to avoid aging/fracture |
+| Crystal startup & drive | Negative resistance `abs(R_neg) >= 5 * ESR`; `P_xtal = I_rms^2 * ESR` | Keep `P_xtal` below rating (10–100 uW for small SMD crystals) with series `R_s` to avoid aging/fracture |
 | Type-II PFD/CP 2nd-order PLL | `omega_n = sqrt((I_cp * K_VCO) / (2*pi * N * C1))`, `zeta = omega_n * R1 * C1 / 2` | Target `zeta = 0.7–1.0` (45–60 deg PM), `C2 ≈ C1/10` ripple cap, loop BW `f_BW <= f_ref / 10` |
 | PLL phase-noise transfer | Inside `f_BW`: reference noise scaled by `+20 log10(N)` dB; outside `f_BW`: VCO noise | Set `f_BW` near crossover of scaled reference noise and free-running VCO noise |
 | Jitter-limited ADC SNR | `SNR_jitter = -20 log10(2*pi * f_in * t_j,rms)` | Supply ripple on clock/VCO rails converts directly into phase jitter — feed clocks from dedicated LDO |

@@ -44,7 +44,7 @@ Apply **before** automating or optimizing individual components (avoiding the "m
 | **Laser welding** | Up to **10:1 depth-to-width**; prefer **butt joints** over lap joints | Low heat input minimizes distortion on thin stainless shields and hermetic housings |
 | **Furnace brazing / soldering** | Capillary gap **0.025–0.20 mm (0.001–0.008 in)**; overlap `L_ov >= 3 * t_min` | Use **self-jigging** (press fits, tabs, gravity seating, swaging) instead of heat-soaking external furnace fixtures |
 | **Structural adhesives** | Load strictly in **shear, tension, or compression** — never peel/cleavage; **widen bond width `b`** rather than lengthening overlap `L` | Peak shear stress concentrates at the two ends of a lap joint (`F ∝ b`, diminishing returns in `L`); epoxies reach >40 MPa shear but fail easily in peel |
-| **Dissimilar-CTE bonding** | Compute `Delta_L = L * |CTE_1 - CTE_2| * Delta_T` | Bonding glass (~9 ppm/°C) to PC/ABS (~65 ppm/°C) across 80 °C shifts `0.31 mm` over 70 mm; use compliant acrylic/silicone VHB, never rigid epoxy |
+| **Dissimilar-CTE bonding** | Compute `Delta_L = L * abs(CTE_1 - CTE_2) * Delta_T` | Bonding glass (~9 ppm/°C) to PC/ABS (~65 ppm/°C) across 80 °C shifts `0.31 mm` over 70 mm; use compliant acrylic/silicone VHB, never rigid epoxy |
 
 ## Troubleshooting
 - **Deep machining on die castings (>0.50 mm):** Breaches the dense chilled skin into gas porosity, causing thread pull-out and pressure leaks.

@@ -6,7 +6,7 @@ Quantitative electromagnetic shielding equations, skin-depth tables, aperture/sl
 
 The near-field / far-field boundary lies at `r = lambda / (2 * pi) ≈ 0.159 * lambda` (`47.7 mm` at `1 GHz`, `477 mm` at `100 MHz`, `4.77 m` at `10 MHz`).
 
-| Regime & Source | Wave Impedance `Z_w = |E|/|H|` | Falloff | Shielding Strategy |
+| Regime & Source | Wave Impedance `Z_w = abs(E)/abs(H)` | Falloff | Shielding Strategy |
 |---|---|---|---|
 | **Far field** (`r > lambda/(2*pi)`) | **`377 ohm`** (`sqrt(mu_0/eps_0)`) | `1/r` (-20 dB/dec) | Balanced reflection + absorption; aperture control dominates >30 MHz |
 | **Near-field E-field** (high-V / low-I: CMOS nodes, stubs, switch drains) | **`Z_w >> 377 ohm`** (`1/(2*pi*f*eps_0*r)`) | `1/r^3` to `1/r^2` | High reflection `R_E` with thin Cu/Al foil; **must ground shield** or it radiates as a floating patch |
@@ -20,10 +20,10 @@ Solid-barrier shielding in dB: `SE = R + A + B` (`B` is negative for thin low-Z 
 |---|---|---|
 | **Skin depth `delta`** | `delta = 1 / sqrt(pi*f*mu_0*mu_r*sigma)` (`Cu: 66.1 mm / sqrt(f_Hz)`) | Each skin depth adds `8.686 dB` absorption |
 | **Absorption `A`** | `A_dB = 8.686*(t/delta) = 131.4 * t_mm * sqrt(f_MHz * mu_r * sigma_r)` | Wave-impedance independent; grows with `sqrt(f)`, `t`, and `sqrt(mu_r)` |
-| **Plane-wave `R_p`** | `R_p ≈ 168 + 10 log10(sigma_r / (mu_r * f_MHz))` dB | High conductivity (Cu/Al) wins; falls 10 dB/dec with `f` |
+| **Plane-wave `R_p`** | `R_p ≈ 168 + 10 log10(sigma_r / (mu_r * f_Hz))` dB | High conductivity (Cu/Al) wins; falls 10 dB/dec with `f` |
 | **Near-field E `R_E`** | `R_E ≈ 322 + 10 log10(sigma_r / (mu_r * f_Hz^3 * r_m^2))` dB | Thin grounded metal reflects low-`f` E-fields strongly |
 | **Near-field H `R_H`** | `R_H ≈ 14.6 + 10 log10(f_Hz * r_m^2 * sigma_r / mu_r)` dB | Often <10 dB below 100 kHz; low-`f` H-fields pass right through thin Al |
-| **Multi-reflection `B`** | `B_dB = 20 log10|1 - exp(-2*t/delta)|` | Include only when `t < 1.7*delta` (`A < 15 dB`) |
+| **Multi-reflection `B`** | `B_dB = 20 log10(abs(1 - exp(-2*t/delta)))` | Include only when `t < 1.7*delta` (`A < 15 dB`) |
 
 | Material | `sigma_r` | `mu_r` (1 kHz) | `delta` 10 kHz | `delta` 1 MHz | `delta` 100 MHz | `delta` 1 GHz | Primary Role |
 |---|---:|---:|---:|---:|---:|---:|---|
@@ -45,7 +45,7 @@ Above ~10 MHz, **slots, seams, and cutouts** — not wall thickness — govern s
 | **Single slot / seam** | `SE_slot ≈ 20 log10(lambda / (2 * L_max))` (`L_max < lambda/2`) | Governed by **longest dimension `L_max`**, NOT area! A 150 mm painted seam is a `0 dB` slot antenna at 1 GHz |
 | **`lambda/20` seam pitch** | `L_max <= lambda/20` -> `SE >= 20 dB`; `lambda/50` -> `28 dB` | At 1 GHz (`lambda = 300 mm`), space fasteners/fingers **`<= 15 mm`** (or continuous conductive elastomer / BeCu fingers) |
 | **`N` equal apertures** | `SE_N ≈ SE_1 - 10 log10(N)` (worst-case in-phase `-20 log10(N)`) | Many small holes beat one wide slot of equal airflow area |
-| **Honeycomb vent** | Cutoff `f_c = c/(2*w)` (rect) or `c/(1.706*d)` (circ); below `f_c/3`: `SE_wg ≈ 27.3*(t/w)` or `32*(t/d)` dB | Depth-to-width `t/w = 3` achieves **>80 dB** below `f_c/3` with open airflow |
+| **Honeycomb vent** | Cutoff `f_c = c/(2*w)` (rect) or `c/(1.706*d)` (circ); `SE_wg = 27.3*(t/w)*sqrt(1-(f/f_c)^2)` or `32*(t/d)*sqrt(1-(f/f_c)^2)` dB | Size `t/w` at max `f` (at `f_c/3`, rect `t/w=3` gives ~77 dB ideal before seams; `t/w>=3.2` >80 dB) |
 | **Board shield can** | Continuous solder perimeter + GND via fence at **`<= lambda_g/20`** (`<= 5–7 mm` @ 1 GHz FR-4, `<= 2–3 mm` @ 3–5 GHz) | Check cavity resonance `f_110 = (c/2)*sqrt((1/a)^2 + (1/b)^2)` (50x50 mm -> 4.24 GHz); line with RF absorber if harmonics overlap |
 
 - **Insulating finish trap:** Type II/III anodize and powder coat are insulators; mask mating flanges and specify bare Al or conductive chromate conversion (MIL-DTL-5541 Class 3) under EMI gaskets and ground screws.
@@ -54,7 +54,7 @@ Above ~10 MHz, **slots, seams, and cutouts** — not wall thickness — govern s
 
 | Control | Mandatory Engineering Rule | Invalid / Failing Practice |
 |---|---|---|
-| Ferrite `|Z|` citation | Always quote ferrite bead impedance **`|Z|` at the actual noise frequency** | Citing the 100 MHz datasheet headline impedance for kHz–low-MHz noise |
+| Ferrite `abs(Z)` citation | Always quote ferrite bead impedance **`abs(Z)` at actual noise frequency** | Citing 100 MHz datasheet headline impedance for kHz–low-MHz noise |
 | Single-turn Type 43 | Grant **zero attenuation credit below `10 MHz`** for single-turn Type 43 beads | Counting a single-turn Type 43 clip/bead toward SMPS fundamental (<5 MHz) suppression |
 | Sub-5 MHz suppression | Require **multi-turn Type 31** ferrites or a **common-mode choke** below **`5 MHz`** | Relying on single-pass HF ferrites in the 150 kHz–5 MHz conducted/H-field band |
 | Seam & shell bonding | Bond **foil seams** and **360-degree connector shells** continuously to chassis | Pigtailing shield drains to star GND (kills HF shielding >10 MHz) |

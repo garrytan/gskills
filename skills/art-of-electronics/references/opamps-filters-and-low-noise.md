@@ -25,11 +25,11 @@ Precision op-amp error budgets, capacitive-load stability, Sallen-Key active fil
 
 | Filter Technology | Useful Frequency Range | Key Design Rules |
 |---|---|---|
-| Active RC (op-amp) | **DC (0 Hz) to ~100 kHz** | Unity-gain equal-R Sallen-Key: `f_c = 1 / (2*pi*R*sqrt(C1*C2))`, `Q = 0.5*sqrt(C1/C2)` (equal C gives `Q = 0.5`, NOT Butterworth! Butterworth `Q = 0.707` needs `C1/C2 = 2`) |
+| Active RC (op-amp) | **DC (0 Hz) to ~100 kHz** | Unity-gain equal-R Sallen-Key: pole frequency `f_0 = 1 / (2*pi*R*sqrt(C1*C2))`, `Q = 0.5*sqrt(C1/C2)` (`f_-3dB = f_0` at Butterworth `Q = 0.707` with `C1/C2 = 2`; equal-C gives `Q = 0.5`, `-6.02 dB` at `f_0`, `f_-3dB = 0.644*f_0`) |
 | Passive LC | **~100 Hz to ~300 MHz** | Too bulky below ~100 Hz; winding/stray parasitics dominate above ~300 MHz |
 | Switched-capacitor IC | Audio / sub-100 kHz tunable | Always follow with a passive RC lowpass to strip **10–25 mV** of clock feedthrough |
 
-- **GBW margin for active filters:** Require op-amp `GBW >= 100 * Q * f_c` to hold accurate pole locations on high-Q stages.
+- **GBW margin for active filters:** Require op-amp `GBW >= 100 * Q * f_0` to hold accurate pole locations on high-Q stages.
 - **Sallen-Key HF feedthrough:** Stopband attenuation leaks back up at high frequency because op-amp `Z_out` rises past `f_T`; add a passive RC pole ahead of an ADC.
 - **Anti-aliasing response choice:** Use **Bessel** (linear phase, minimal overshoot) or **Butterworth** (maximally flat) for step/pulse/encoder signals; avoid Chebyshev ripple on step-like waveforms.
 
@@ -59,7 +59,7 @@ Let `C_tot = C_pd + C_in,diff + C_in,cm + C_stray`. Without feedback capacitance
 
 | TIA Design Quantity | Equation | Mitigation / Sizing Rule |
 |---|---|---|
-| Optimal `C_f` (`Q = 0.707`, ~65 deg PM) | `C_f = sqrt(C_tot / (2*pi*R_f*f_T))` (for `C_f << C_tot`) | Accounts for 0603 resistor stray `C_p ≈ 0.15–0.3 pF` (`10 Mohm` self-rolls off at 50–100 kHz) |
+| Optimal `C_f` (`Q = 0.707`, ~65 deg PM) | `C_f = sqrt(C_tot / (pi*R_f*f_T))` (for `C_f << C_tot`) | Accounts for 0603 resistor stray `C_p ≈ 0.15–0.3 pF` (`10 Mohm` self-rolls off at 50–100 kHz) |
 | Closed-loop `-3 dB` bandwidth | `f_-3dB ≈ sqrt(f_T / (2*pi*R_f*C_tot))` | Clear ground copper under summing node and add driven guard ring to cut `C_stray` |
 | Equivalent input current noise | `i_eq(f) = sqrt(4kT/R_f + i_n^2 + 2q*I_dark + (e_n/R_f)^2 + (2*pi*f*e_n*C_tot)^2)` | `e_n*C` noise rises `+20 dB/dec` above `f_z`; integrated noise scales as **`f_BW^(3/2)`**! |
 | Large-`C_pd` neutralization | Reverse-bias photodiode (cuts `C_pd` 3–10x; raises `I_dark`, doubling every 7–10 °C) | Add discrete JFET cascode or active bootstrap so `dV_pd ≈ 0` and `C_pd` draws negligible AC current |
