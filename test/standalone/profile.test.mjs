@@ -241,9 +241,9 @@ test('standalone sets, follow --help, standalone follow --dry-run wording, and d
 
   // Item #4: gskills sets separates catalog, installed, and available-after-link counts.
   const setsJson = JSON.parse(gskills(['sets', '--json'], env).stdout);
-  expect(setsJson).toMatchObject({ profile: 'standalone', catalog_skills: 170, installed_skills: 108, available_after_link: 45 });
+  expect(setsJson).toMatchObject({ profile: 'standalone', catalog_skills: 174, installed_skills: 108, available_after_link: 45 });
   expect(setsJson.sets.find((s) => s.name === 'drafting-reference')).toMatchObject({ skills: 2, selected: false, installed_skills: 0, available_after_link: 0, installed: false });
-  expect(setsJson.sets.find((s) => s.name === 'hardware')).toMatchObject({ skills: 15, selected: false, installed_skills: 0, available_after_link: 0, installed: false });
+  expect(setsJson.sets.find((s) => s.name === 'hardware')).toMatchObject({ skills: 19, selected: false, installed_skills: 0, available_after_link: 0, installed: false });
   expect(setsJson.sets.find((s) => s.name === 'default')).toMatchObject({ skills: 55, selected: true, installed_skills: 18, available_after_link: 37, installed: true });
   expect(setsJson.sets.find((s) => s.name === 'comms')).toMatchObject({ skills: 2, selected: true, installed_skills: 0, available_after_link: 2, installed: false });
   expect(setsJson.sets.find((s) => s.name === 'meetings')).toMatchObject({ skills: 1, selected: true, installed_skills: 0, available_after_link: 1, installed: false });

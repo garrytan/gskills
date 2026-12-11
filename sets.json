@@ -256,7 +256,7 @@
       ]
     },
     "hardware": {
-      "description": "Hardware engineering standards and workflows: ASME Y14.5 drawings, DFM/DFA, injection molding, parametric CadQuery CAD, headless Blender CAD renders, practical electronics, PCB stack-ups, high-speed SI/PI, EMC/EMI, Li-Ion BMS, CMOS image sensors and ISP, embedded firmware, live BOM sourcing, atopile/KiCad PCBs, and blueprint PDFs.",
+      "description": "Hardware engineering standards and workflows: ASME Y14.5 drawings, DFM/DFA, injection molding, precision machine design, structural FEA, thermal design, reliability and DFMEA, parametric CadQuery CAD, headless Blender CAD renders, practical electronics, PCB stack-ups, high-speed SI/PI, EMC/EMI, Li-Ion BMS, CMOS image sensors and ISP, embedded firmware, live BOM sourcing, atopile/KiCad PCBs, and blueprint PDFs.",
       "opt_in_only": true,
       "skills": [
         "art-of-electronics",
@@ -268,10 +268,14 @@
         "engineering-blueprint-pdf",
         "hardware-supply-chain",
         "image-sensors-nakamura",
+        "incropera-thermal-design",
         "injection-molding-malloy",
         "kicad-atopile-pcb",
         "parametric-cad-prototype",
+        "precision-machine-design",
         "printed-circuits-coombs",
+        "reliability-dfmea",
+        "shigley-structural-fea",
         "spi-bogatin",
         "technical-drawing-giesecke"
       ]
