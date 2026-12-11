@@ -90,8 +90,8 @@ describe('Round-2 ENG F1 non-routing proof on a real composed catalog near the 6
     const tmp = makeTmpDir();
     const nowUtc = Date.parse('2026-12-11T12:00:00Z');
     try {
-      const baseSkills = path.join(tmp, 'base-skills');
-      const stampedSkills = path.join(tmp, 'stamped-skills');
+      const baseSkills = path.join(tmp, 'cat-a');
+      const stampedSkills = path.join(tmp, 'cat-b');
       copyRealSubset(baseSkills);
       copyRealSubset(stampedSkills);
 
@@ -157,8 +157,8 @@ describe('Round-2 ENG F1 non-routing proof on a real composed catalog near the 6
         expect(vecText.toLowerCase()).not.toContain(UNIQUE_NEGATIVE_SENTINEL);
       }
 
-      const base = await buildRealCatalog(baseSkills, path.join(tmp, 'base-state'));
-      const stamped = await buildRealCatalog(stampedSkills, path.join(tmp, 'stamped-state'));
+      const base = await buildRealCatalog(baseSkills, path.join(tmp, 'state-a'));
+      const stamped = await buildRealCatalog(stampedSkills, path.join(tmp, 'state-b'));
 
       try {
         // (a) Byte-identical BM25F term postings, phrase weights, ref sections, and n-gram sections
@@ -185,11 +185,11 @@ describe('Round-2 ENG F1 non-routing proof on a real composed catalog near the 6
         for (let idx = 0; idx < prompts.length; idx++) {
           const prompt = prompts[idx];
           const { output: bRes } = await resolveSkills(
-            { message: prompt, harness: 'codex', top_gate: 0 },
+            { message: prompt, harness: 'codex' },
             { runtime: base.runtime, catalogs: ['proof'], router: false, env: { ...process.env, HOME: base.runtime.paths.stateRoot } },
           );
           const { output: sRes } = await resolveSkills(
-            { message: prompt, harness: 'codex', top_gate: 0 },
+            { message: prompt, harness: 'codex' },
             { runtime: stamped.runtime, catalogs: ['proof'], router: false, env: { ...process.env, HOME: stamped.runtime.paths.stateRoot } },
           );
           const summarize = (r) => ({
