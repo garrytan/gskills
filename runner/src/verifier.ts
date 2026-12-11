@@ -15,6 +15,7 @@ import {
   readFileSync,
   readSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -557,10 +558,11 @@ export function archiveTrialDeliverables(
   truncation_reason: string | null;
 } {
   const staged = stageDeliverablesForVerifier(sourceDir, deliverables);
+  let tmpDest: string | null = null;
   try {
-    makeTreeRemovable(destDir);
-    rmSync(destDir, { recursive: true, force: true });
     if (staged.truncated || staged.io_errors.length > 0) {
+      makeTreeRemovable(destDir);
+      rmSync(destDir, { recursive: true, force: true });
       return {
         copied: [],
         missing: staged.missing,
@@ -571,13 +573,16 @@ export function archiveTrialDeliverables(
         truncation_reason: staged.truncation_reason,
       };
     }
-    mkdirSync(destDir, { recursive: true });
+    const absDest = resolve(destDir);
+    const parentDir = dirname(absDest);
+    mkdirSync(parentDir, { recursive: true });
+    tmpDest = mkdtempSync(join(parentDir, ".gskills-deliverables-tmp-"));
     for (const dirRel of staged.copiedDirs) {
-      mkdirSync(join(destDir, dirRel), { recursive: true });
+      mkdirSync(join(tmpDest, dirRel), { recursive: true });
     }
     for (const rel of staged.copied) {
       const src = join(staged.verifierDir, rel);
-      const dst = join(destDir, rel);
+      const dst = join(tmpDest, rel);
       mkdirSync(dirname(dst), { recursive: true });
       copyFileSync(src, dst);
       try {
@@ -588,9 +593,13 @@ export function archiveTrialDeliverables(
     for (const dirRel of [...staged.copiedDirs].sort((a, b) => b.split("/").length - a.split("/").length)) {
       try {
         const st = statSync(join(staged.verifierDir, dirRel));
-        chmodSync(join(destDir, dirRel), st.mode & 0o777);
+        chmodSync(join(tmpDest, dirRel), st.mode & 0o777);
       } catch {}
     }
+    makeTreeRemovable(absDest);
+    rmSync(absDest, { recursive: true, force: true });
+    renameSync(tmpDest, absDest);
+    tmpDest = null;
     return {
       copied: staged.copied,
       missing: staged.missing,
@@ -601,6 +610,12 @@ export function archiveTrialDeliverables(
       truncation_reason: null,
     };
   } finally {
+    if (tmpDest) {
+      try {
+        makeTreeRemovable(tmpDest);
+        rmSync(tmpDest, { recursive: true, force: true });
+      } catch {}
+    }
     staged.cleanup();
   }
 }
@@ -734,6 +749,7 @@ export interface GradingRecord {
   verifier_boundary: "separate_artifact_only";
   deliverables_mode: "declared_only" | "workspace_filtered" | "empty";
   deliverables_copied: string[];
+  deliverables_copied_dirs?: string[];
   deliverables_missing: string[];
   grader_files_excluded: boolean;
   excluded_paths: string[];
@@ -1609,6 +1625,7 @@ function finalizeVerification(
     verifier_boundary: "separate_artifact_only",
     deliverables_mode: staged.mode,
     deliverables_copied: staged.copied,
+    ...(staged.copiedDirs.length > 0 ? { deliverables_copied_dirs: staged.copiedDirs } : {}),
     deliverables_missing: staged.missing,
     grader_files_excluded: true,
     excluded_paths: staged.excluded,
@@ -1824,7 +1841,7 @@ export function finalizeSettledTrialVerdict(options: {
     ? [...priorGrading.deliverables_copied]
     : [...(options.archivedDeliverables ?? [])];
   const deliverablesCopiedDirs = priorGrading
-    ? []
+    ? [...(priorGrading.deliverables_copied_dirs ?? [])]
     : [...(options.archivedDeliverableDirs ?? [])];
   const deliverablesMissing = priorGrading
     ? [...priorGrading.deliverables_missing]
@@ -2169,6 +2186,7 @@ export function finalizeSettledTrialVerdict(options: {
     verifier_boundary: "separate_artifact_only",
     deliverables_mode: deliverablesMode,
     deliverables_copied: deliverablesCopied,
+    ...(deliverablesCopiedDirs.length > 0 ? { deliverables_copied_dirs: deliverablesCopiedDirs } : {}),
     deliverables_missing: deliverablesMissing,
     grader_files_excluded: true,
     excluded_paths: priorGrading ? [...priorGrading.excluded_paths] : [],
@@ -2585,36 +2603,64 @@ interface SettledJournalIndex {
   ambiguousPathKeys: Set<string>;
 }
 
-function loadSettledJournalEntries(runDir: string): SettledJournalIndex {
+function loadSettledJournalEntries(
+  runDir: string,
+  errorCode: "E_REGRADE_INPUT" | "E_AUDIT_INPUT",
+): SettledJournalIndex {
   const entries = new Map<string, SettledJournalEntry>();
   const keyByPathKey = new Map<string, string>();
   const ambiguousPathKeys = new Set<string>();
   const cellsPath = join(runDir, "cells.ndjson");
   if (!existsSync(cellsPath)) return { entries, keyByPathKey, ambiguousPathKeys };
-  for (const line of readFileSync(cellsPath, "utf8").split("\n")) {
-    if (!line.trim()) continue;
+  const rawLines = readFileSync(cellsPath, "utf8").split("\n");
+  const nonEmpty: Array<{ lineNo: number; text: string }> = [];
+  for (let i = 0; i < rawLines.length; i++) {
+    if (rawLines[i]!.trim().length > 0) nonEmpty.push({ lineNo: i + 1, text: rawLines[i]! });
+  }
+  for (let idx = 0; idx < nonEmpty.length; idx++) {
+    const { lineNo, text } = nonEmpty[idx]!;
+    const isLast = idx === nonEmpty.length - 1;
+    let row: any;
     try {
-      const row = JSON.parse(line);
-      if (row?.cell && row.record && typeof row.record === "object") {
-        const cell = {
-          model: String(row.cell.model),
-          arm: String(row.cell.arm),
-          task: String(row.cell.task),
-          round: Number(row.cell.round ?? 1),
-          trial: Number(row.cell.trial ?? 0),
-        };
-        const recKey = [cell.model, cell.arm, cell.task, cell.round, cell.trial].join("\0");
-        const pathKey = [cell.model.replaceAll("/", "_"), cell.arm, cell.task, "r" + cell.round + "-t" + cell.trial].join("\0");
-        entries.set(recKey, { cell, record: row.record as Record<string, any> });
-        const existingKey = keyByPathKey.get(pathKey);
-        if (existingKey !== undefined && existingKey !== recKey) {
-          ambiguousPathKeys.add(pathKey);
-          keyByPathKey.delete(pathKey);
-        } else if (!ambiguousPathKeys.has(pathKey)) {
-          keyByPathKey.set(pathKey, recKey);
-        }
-      }
-    } catch {}
+      row = JSON.parse(text);
+    } catch {
+      if (isLast) continue;
+      throw new Error(errorCode + ": malformed JSON in cells.ndjson at line " + lineNo);
+    }
+    if (
+      !row ||
+      typeof row !== "object" ||
+      !row.cell ||
+      typeof row.cell !== "object" ||
+      typeof row.cell.model !== "string" ||
+      !row.cell.model.trim() ||
+      typeof row.cell.arm !== "string" ||
+      !row.cell.arm.trim() ||
+      typeof row.cell.task !== "string" ||
+      !row.cell.task.trim() ||
+      !row.record ||
+      typeof row.record !== "object" ||
+      Array.isArray(row.record)
+    ) {
+      throw new Error(errorCode + ": malformed settled cell row in cells.ndjson at line " + lineNo);
+    }
+    const cell = {
+      model: String(row.cell.model),
+      arm: String(row.cell.arm),
+      task: String(row.cell.task),
+      round: Number(row.cell.round ?? 1),
+      trial: Number(row.cell.trial ?? 0),
+    };
+    const recKey = [cell.model, cell.arm, cell.task, cell.round, cell.trial].join("\0");
+    const pathKey = [cell.model.replaceAll("/", "_"), cell.arm, cell.task, "r" + cell.round + "-t" + cell.trial].join("\0");
+    entries.set(recKey, { cell, record: row.record as Record<string, any> });
+    const existingKey = keyByPathKey.get(pathKey);
+    if (existingKey !== undefined && existingKey !== recKey) {
+      ambiguousPathKeys.add(pathKey);
+      keyByPathKey.delete(pathKey);
+    } else if (!ambiguousPathKeys.has(pathKey)) {
+      keyByPathKey.set(pathKey, recKey);
+    }
   }
   return { entries, keyByPathKey, ambiguousPathKeys };
 }
@@ -3104,7 +3150,7 @@ export async function regradeRunDir(runDir: string, options: RegradeRunOptions =
     compiledHasPrecheckPlaceholder,
   });
   const precheckPath = resolvedPrecheck.path;
-  const settledJournal = loadSettledJournalEntries(absRun);
+  const settledJournal = loadSettledJournalEntries(absRun, "E_REGRADE_INPUT");
   const cells = discoverRunCells(absRun);
   const cellIdentities = assertJournalCellsPresentOnDisk(cells, settledJournal, "E_REGRADE_INPUT");
 
@@ -3344,6 +3390,8 @@ export interface AuditedTrialEntry {
   first_failure_check_id: string | null;
   first_failure_message: string | null;
   transcript_path: string | null;
+  grader_override?: boolean;
+  tasks_override?: boolean;
 }
 
 export interface TranscriptAuditReport {
@@ -3360,6 +3408,7 @@ export interface TranscriptAuditReport {
     regressive_flip_trials: number;
     negative_control_overtriggers: number;
     unexpected_control_passes: number;
+    diagnostic_override_trials: number;
   };
   surfaced: AuditedTrialEntry[];
 }
@@ -3396,7 +3445,7 @@ export function auditRunTranscripts(
     scorecard: TrialScorecard;
   }
 
-  const settledJournal = loadSettledJournalEntries(absRun);
+  const settledJournal = loadSettledJournalEntries(absRun, "E_AUDIT_INPUT");
   const cellIdentities = assertJournalCellsPresentOnDisk(cells, settledJournal, "E_AUDIT_INPUT");
 
   const parsed: RawAudited[] = [];
@@ -3408,6 +3457,8 @@ export function auditRunTranscripts(
     if (isSkippedMathRecord(rec)) continue;
     const rewardDoc = readJsonSafe(join(c.cellDir, "reward.json")) as RewardRecord | null;
     const gradingDoc = readJsonSafe(join(c.cellDir, "grading.json")) as GradingRecord | null;
+    const graderOverride = rewardDoc?.grader_override === true || gradingDoc?.grader_override === true;
+    const tasksOverride = rewardDoc?.tasks_override === true || gradingDoc?.tasks_override === true;
     const calls = decodeHostCalls(readJsonSafe(join(c.cellDir, "host", "calls.json")));
     const transcript = readCellTranscript(c.cellDir);
     const task = tasksById.get(c.taskId) ?? { id: c.taskId };
@@ -3554,6 +3605,8 @@ export function auditRunTranscripts(
         first_failure_check_id: firstFailedCheck?.id ?? (effectiveFailure.infra_error ? "infra:" + effectiveFailure.infra_error : null),
         first_failure_message: firstFailedCheck?.message ?? effectiveFailure.reason ?? null,
         transcript_path: transcript.path ? relative(absRun, transcript.path).split(sep).join("/") : null,
+        ...(graderOverride ? { grader_override: true } : {}),
+        ...(tasksOverride ? { tasks_override: true } : {}),
       },
     });
   }
@@ -3633,6 +3686,7 @@ export function auditRunTranscripts(
       regressive_flip_trials: flipCount,
       negative_control_overtriggers: negOvertriggerCount,
       unexpected_control_passes: unexpectedControlPassCount,
+      diagnostic_override_trials: parsed.filter((p) => p.entry.grader_override || p.entry.tasks_override).length,
     },
     surfaced: flagged.slice(0, limit),
   };
@@ -3658,7 +3712,10 @@ export function formatTranscriptAuditReport(report: TranscriptAuditReport): stri
       " | neg_ctrl_overtriggers=" +
       report.totals.negative_control_overtriggers +
       " | unexpected_control_passes=" +
-      report.totals.unexpected_control_passes,
+      report.totals.unexpected_control_passes +
+      (report.totals.diagnostic_override_trials > 0
+        ? " | diagnostic_overrides=" + report.totals.diagnostic_override_trials
+        : ""),
   ];
   if (report.surfaced.length === 0) {
     lines.push("No failed, infra-error, regressive-flip, or surprising negative-control/control-pass trajectories found.");

@@ -3553,5 +3553,55 @@ describe("hardening regressions: calls decoding, override isolation, journal rec
     expect(missingDeliverableSettled.reward.pass).toBe(false);
     expect(missingDeliverableSettled.reward.model_failure).toBe(true);
     expect(missingDeliverableSettled.grading.checks.some((c) => c.id === "deliverable:required.txt" && !c.passed)).toBe(true);
+
+    // (h) Empty-dir deliverables_copied_dirs survives settlement when priorGrading is passed
+    const settledFromPrior = finalizeSettledTrialVerdict({
+      skill: "demo-skill",
+      task: { id: "t-dir", deliverables: ["empty-dir"] },
+      trialRecord: { termination: { kind: "completed" }, check: true, turns: ["done"] },
+      provisionalGrading: dirDeliverableSettled.grading,
+      provisionalReward: dirDeliverableSettled.reward,
+    });
+    expect(settledFromPrior.grading.deliverables_copied_dirs).toEqual(["empty-dir"]);
+    expect(settledFromPrior.grading.scorecard.style_hygiene.deliverables_clean).toBe(true);
+    expect(settledFromPrior.grading.scorecard.style_hygiene.clean).toBe(true);
+
+    // (i) auditRunTranscripts surfaces explicit diagnostic_override provenance when override verdicts are present
+    const ovAuditRun = join(root, "ov-audit-run");
+    mkdirSync(join(ovAuditRun, "gskills-tasks"), { recursive: true });
+    writeFileSync(join(ovAuditRun, "gskills-tasks", "tasks.json"), JSON.stringify([{ id: "t-aud", prompt: "aud", must: ["OK"] }]));
+    writeFileSync(join(ovAuditRun, "gskills-arms.json"), JSON.stringify({ schema_version: 1, call: { skill: "demo-skill", host: "claude", models: ["claude-opus-5-5"], tasks_only: null }, arms: { full: { kind: "full" } } }));
+    const audCell = join(ovAuditRun, "runs", "claude-opus-5-5", "full", "t-aud", "r1-t0");
+    mkdirSync(audCell, { recursive: true });
+    writeFileSync(join(audCell, "trial.json"), JSON.stringify({ record: { model: "claude-opus-5-5", arm: "full", task: "t-aud", round: 1, trial: 0, termination: { kind: "completed" }, check: false, outcome_state: "fail", turns: ["NO"] } }));
+    const ovAudReward = { schema_version: 1 as const, reward: 1, pass: true, submission_exists: true, build_ok: true, checks_passed: 1, checks_total: 1, overall_score: 1, infra_error: null, model_failure: false, excluded_from_model_pass_rate: false, regraded_at: "2026-12-11T00:00:00Z", tasks_override: true };
+    const ovAudCard = buildTrialScorecard({ reward: ovAudReward, task: { id: "t-aud" }, trajectory: computeRegressiveFlips([]), styleHygiene: { clean: true, deliverables_clean: true, protected_file_edits: [], stray_temp_files: [] }, skillActivated: false, skillLoaded: false, turns: 1, toolCalls: 0, wallMs: null, usage: null, costUsd: null });
+    writeFileSync(join(audCell, "reward.json"), JSON.stringify(ovAudReward));
+    writeFileSync(join(audCell, "grading.json"), JSON.stringify({ schema_version: 1, tasks_override: true, evidence_complete: true, regraded_at: "2026-12-11T00:00:00Z", failure: { infra_error: null, model_failure: false, excluded_from_model_pass_rate: false, reason: null }, trajectory: computeRegressiveFlips([]), scorecard: ovAudCard }));
+    const auditedOv = auditRunTranscripts(ovAuditRun);
+    expect(auditedOv.totals.diagnostic_override_trials).toBe(1);
+    expect(formatTranscriptAuditReport(auditedOv)).toContain("diagnostic_overrides=1");
+
+    // (j) materializeCachedCellEvidence deletes stale delta.json when cached control has delta: null
+    const staleDeltaCell = join(root, "stale-delta-cell");
+    mkdirSync(staleDeltaCell, { recursive: true });
+    writeFileSync(join(staleDeltaCell, "delta.json"), JSON.stringify({ changed: ["config/locked.json"] }));
+    materializeCachedCellEvidence(staleDeltaCell, { model: "claude-opus-5-5", arm: "none", task: "t1", round: 1, trial: 0, termination: { kind: "completed" }, turns: ["OK"] }, null, null, null, null);
+    expect(existsSync(join(staleDeltaCell, "delta.json"))).toBe(false);
+
+    // (k) Malformed non-trailing cells.ndjson line fails closed while trailing truncated JSON is tolerated
+    const badJournalRun = join(root, "bad-journal-run");
+    mkdirSync(join(badJournalRun, "gskills-tasks"), { recursive: true });
+    writeFileSync(join(badJournalRun, "gskills-tasks", "tasks.json"), JSON.stringify([{ id: "t-bj", prompt: "bj", must: ["OK"] }]));
+    writeFileSync(join(badJournalRun, "gskills-arms.json"), JSON.stringify({ schema_version: 1, call: { skill: "demo-skill", host: "claude", models: ["claude-opus-5-5"], tasks_only: null }, arms: { full: { kind: "full" } } }));
+    const bjCell = join(badJournalRun, "runs", "claude-opus-5-5", "full", "t-bj", "r1-t0");
+    mkdirSync(bjCell, { recursive: true });
+    const bjRec = { model: "claude-opus-5-5", arm: "full", task: "t-bj", round: 1, trial: 0, termination: { kind: "completed" }, check: true, outcome_state: "pass", turns: ["OK"] };
+    writeFileSync(join(bjCell, "trial.json"), JSON.stringify({ record: bjRec }));
+    writeFileSync(join(badJournalRun, "cells.ndjson"), "{corrupt\n" + JSON.stringify({ cell: { model: "claude-opus-5-5", arm: "full", task: "t-bj", round: 1, trial: 0 }, record: bjRec }) + "\n");
+    await expect(regradeRunDir(badJournalRun)).rejects.toThrow(/E_REGRADE_INPUT.*malformed JSON in cells\.ndjson at line 1/);
+    expect(() => auditRunTranscripts(badJournalRun)).toThrow(/E_AUDIT_INPUT.*malformed JSON in cells\.ndjson at line 1/);
+    writeFileSync(join(badJournalRun, "cells.ndjson"), JSON.stringify({ cell: { model: "claude-opus-5-5", arm: "full", task: "t-bj", round: 1, trial: 0 }, record: bjRec }) + "\n{\"cell\":{\"model\":\"truncated\n");
+    expect((await regradeRunDir(badJournalRun)).trials).toHaveLength(1);
   });
 });

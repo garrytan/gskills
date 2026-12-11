@@ -596,6 +596,8 @@ export function materializeCachedCellEvidence(
   replaceFile(join(absCell, "trial.json"), JSON.stringify({ schema_version: 1, reused_from_control_cache: true, record }, null, 2) + "\n");
   if (delta && typeof delta === "object") {
     replaceFile(join(absCell, "delta.json"), JSON.stringify(delta, null, 2) + "\n");
+  } else {
+    rmSync(join(absCell, "delta.json"), { force: true });
   }
   if (hostEvidence?.files) {
     for (const [rel, b64] of Object.entries(hostEvidence.files)) {
@@ -1559,6 +1561,7 @@ export function loadTaskMapForVerdicts(options: {
   tasksSource?: string | Buffer | null;
   reportTasks?: readonly any[];
   stagedRawTasks?: readonly any[];
+  onWarning?: (msg: string) => void;
 }): Map<string, Record<string, unknown>> {
   const out = new Map<string, Record<string, unknown>>();
   if (options.tasksSource) {
@@ -1578,7 +1581,11 @@ export function loadTaskMapForVerdicts(options: {
           }
         }
       }
-    } catch {}
+    } catch (err) {
+      options.onWarning?.(
+        "WARN failed to parse tasks source for verdict metadata: " + String((err as Error)?.message ?? err),
+      );
+    }
   }
   for (const t of options.reportTasks ?? []) {
     if (t && typeof t.id === "string") {
@@ -2660,6 +2667,7 @@ export async function runManagedRealHost(options: {
     tasksSource: typeof call.tasks === "string" ? call.tasks : null,
     reportTasks: report.tasks,
     stagedRawTasks: options.stagedPack?.rawTasks,
+    onWarning: (line) => io.err(line),
   });
   let cacheCtx!: ControlCacheContext;
   let hydrated!: ReturnType<typeof hydrateControlCacheReuse>;

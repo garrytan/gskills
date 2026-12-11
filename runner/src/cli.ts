@@ -1147,7 +1147,7 @@ async function evalCall(split: Split, env: Env, mode: "run" | "preflight", seen:
     split.resourceCeiling !== null;
   const verdictTasksById = needsManagedHost
     ? new Map<string, Record<string, unknown>>()
-    : loadTaskMapForVerdicts({ tasksSource: p.tasks.tasks, reportTasks: report.tasks });
+    : loadTaskMapForVerdicts({ tasksSource: p.tasks.tasks, reportTasks: report.tasks, onWarning: (line) => io.err(line) });
   const deliverableArchiveErrors = new Map<string, string>();
   const deliverableArchiveSucceeded = new Set<string>();
   const archiveWrappedRig = needsManagedHost
