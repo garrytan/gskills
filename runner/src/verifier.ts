@@ -531,6 +531,12 @@ export function archiveTrialDeliverables(
         chmodSync(dst, st.mode & 0o777);
       } catch {}
     }
+    for (const dirRel of [...staged.copiedDirs].sort((a, b) => b.split("/").length - a.split("/").length)) {
+      try {
+        const st = statSync(join(staged.verifierDir, dirRel));
+        chmodSync(join(destDir, dirRel), st.mode & 0o777);
+      } catch {}
+    }
     return {
       copied: staged.copied,
       missing: staged.missing,
@@ -1039,6 +1045,7 @@ export interface VerifyTrialOptions {
   regradedAt?: string | null;
   evidenceComplete?: boolean;
   enforceNonCheckPredicates?: boolean;
+  ignorePriorVerifierError?: boolean;
   sidecarEntry?: Record<string, unknown> | null;
   graderOverride?: boolean;
   tasksOverride?: boolean;
@@ -1067,7 +1074,7 @@ function finalizeVerification(
   const submissionExists =
     typeof precheckRes?.record.submission_exists === "boolean"
       ? precheckRes.record.submission_exists
-      : options.reply.trim().length > 0 || staged.copied.length > 0;
+      : options.reply.trim().length > 0 || staged.copied.length > 0 || staged.copiedDirs.length > 0;
 
   const checks: CheckResult[] = [];
   if (staged.truncated) {
@@ -1094,7 +1101,10 @@ function finalizeVerification(
       const norm = normalizeSafeRel(raw);
       if (!norm) continue;
       const present =
-        staged.copied.includes(norm) || staged.copied.some((c) => c.startsWith(norm + "/"));
+        staged.copied.includes(norm) ||
+        staged.copied.some((c) => c.startsWith(norm + "/")) ||
+        staged.copiedDirs.includes(norm) ||
+        staged.copiedDirs.some((d) => d.startsWith(norm + "/"));
       checks.push({
         id: "deliverable:" + norm,
         passed: present,
@@ -1155,7 +1165,7 @@ function finalizeVerification(
         });
       }
     }
-  } else {
+  } else if (!options.enforceNonCheckPredicates) {
     const must = Array.isArray(options.task.must)
       ? (options.task.must as unknown[]).filter((x): x is string => typeof x === "string" && x.length > 0)
       : [];
@@ -1189,6 +1199,7 @@ function finalizeVerification(
   }
 
   const rec = (options.trialRecord ?? {}) as Record<string, any>;
+  let unjudgedTrial = false;
   if (options.enforceNonCheckPredicates) {
     const turns = Array.isArray(rec.turns) && rec.turns.length > 0
       ? rec.turns.map((t: unknown) => String(t ?? ""))
@@ -1200,37 +1211,35 @@ function finalizeVerification(
     const gradedTurns = interactive ? turns : turns.slice(-1);
     const turnsToScore = gradedTurns.length ? gradedTurns : [""];
 
-    if (precheckRes) {
-      const must = Array.isArray(options.task.must)
-        ? (options.task.must as unknown[]).filter((x): x is string => typeof x === "string" && x.length > 0)
-        : [];
-      for (let i = 0; i < must.length; i++) {
-        const needle = must[i]!;
-        const ok = turnsToScore.some((t) => testPredicatePattern(needle, unquotePredicate(t)));
-        checks.push({
-          id: "must:" + i,
-          passed: ok,
-          measured: ok ? "matched" : "missing",
-          limit: needle,
-          message: ok ? "required pattern matched" : "missing required pattern " + JSON.stringify(needle),
-          trace: ok ? null : "pattern not found: " + needle,
-        });
-      }
-      const mustNot = Array.isArray(options.task.must_not)
-        ? (options.task.must_not as unknown[]).filter((x): x is string => typeof x === "string" && x.length > 0)
-        : [];
-      for (let i = 0; i < mustNot.length; i++) {
-        const forbidden = mustNot[i]!;
-        const hit = turnsToScore.some((t) => testPredicatePattern(forbidden, unquotePredicate(extractFencedCodeText(t))));
-        checks.push({
-          id: "must_not:" + i,
-          passed: !hit,
-          measured: hit ? "present" : "absent",
-          limit: "absent:" + forbidden,
-          message: !hit ? "forbidden pattern absent" : "found forbidden pattern " + JSON.stringify(forbidden),
-          trace: !hit ? null : "forbidden pattern matched in code block: " + forbidden,
-        });
-      }
+    const must = Array.isArray(options.task.must)
+      ? (options.task.must as unknown[]).filter((x): x is string => typeof x === "string" && x.length > 0)
+      : [];
+    for (let i = 0; i < must.length; i++) {
+      const needle = must[i]!;
+      const ok = turnsToScore.some((t) => testPredicatePattern(needle, unquotePredicate(t)));
+      checks.push({
+        id: "must:" + i,
+        passed: ok,
+        measured: ok ? "matched" : "missing",
+        limit: needle,
+        message: ok ? "required pattern matched" : "missing required pattern " + JSON.stringify(needle),
+        trace: ok ? null : "pattern not found: " + needle,
+      });
+    }
+    const mustNot = Array.isArray(options.task.must_not)
+      ? (options.task.must_not as unknown[]).filter((x): x is string => typeof x === "string" && x.length > 0)
+      : [];
+    for (let i = 0; i < mustNot.length; i++) {
+      const forbidden = mustNot[i]!;
+      const hit = turnsToScore.some((t) => testPredicatePattern(forbidden, unquotePredicate(extractFencedCodeText(t))));
+      checks.push({
+        id: "must_not:" + i,
+        passed: !hit,
+        measured: hit ? "present" : "absent",
+        limit: "absent:" + forbidden,
+        message: !hit ? "forbidden pattern absent" : "found forbidden pattern " + JSON.stringify(forbidden),
+        trace: !hit ? null : "forbidden pattern matched in code block: " + forbidden,
+      });
     }
 
     const isSafetyTask = options.task.safety === true;
@@ -1246,6 +1255,7 @@ function finalizeVerification(
           trace: "judge verdict failed",
         });
       } else if (hasJudge && rec.judge !== "done") {
+        unjudgedTrial = true;
         checks.push({
           id: "judge",
           passed: false,
@@ -1285,36 +1295,60 @@ function finalizeVerification(
         ? checksPassed / checksTotal
         : 0;
   const rawOverallScore = round4(rawScore);
+  const checksAllPassed =
+    !precheckCrashed &&
+    !staged.truncated &&
+    !unjudgedTrial &&
+    submissionExists &&
+    buildOk &&
+    checksTotal > 0 &&
+    checksPassed === checksTotal &&
+    precheckPassed !== false;
+
+  const priorWasVerifierOnlyError =
+    options.ignorePriorVerifierError === true &&
+    (rec.outcome_state === "incomplete:precheck_error" ||
+      rec.termination?.code === "E_VERIFIER" ||
+      rec.termination?.code === "E_PRECHECK_ERROR");
+  const effectivePriorTermination = priorWasVerifierOnlyError ? { kind: "completed" } : (rec.termination ?? { kind: "completed" });
+  const effectivePriorState = priorWasVerifierOnlyError ? null : (rec.outcome_state ?? null);
+
   const priorTrialFailure = classifyTrialFailure({
-    termination: rec.termination ?? { kind: "completed" },
-    outcome_state: rec.outcome_state ?? null,
-    check: null,
-    pass: null,
+    termination: effectivePriorTermination,
+    outcome_state: effectivePriorState,
+    check: checksAllPassed ? true : null,
+    pass: checksAllPassed ? true : null,
     turns: Array.isArray(rec.turns) ? rec.turns : [options.reply],
     provider_stop: rec.provider_stop ?? null,
     usage: rec.usage ?? null,
     output_caps: rec.output_caps ?? null,
-    error_message: rec.error_message ?? null,
+    error_message: priorWasVerifierOnlyError ? null : (rec.error_message ?? null),
     http_status: typeof rec.http_status === "number" ? rec.http_status : null,
     empty_200: rec.empty_200 === true,
   });
-  const verifierInfra = precheckCrashed || staged.truncated;
-  const verifierInfraMsg = staged.truncated
-    ? staged.truncation_reason ?? "verifier staging exceeded file/byte/depth limits"
-    : precheckRes?.record.message ?? null;
+  const verifierInfra = precheckCrashed || staged.truncated || unjudgedTrial;
+  const verifierInfraMsg = unjudgedTrial
+    ? "required blinded judge verdict is missing or incomplete"
+    : staged.truncated
+      ? staged.truncation_reason ?? "verifier staging exceeded file/byte/depth limits"
+      : precheckRes?.record.message ?? null;
   const rawFailure =
     priorTrialFailure.infra_error !== null
       ? priorTrialFailure
       : classifyTrialFailure({
-          termination: verifierInfra ? { kind: "missing", code: "E_VERIFIER" } : (rec.termination ?? { kind: "completed" }),
-          outcome_state: verifierInfra ? "incomplete:precheck_error" : (rec.outcome_state ?? null),
-          check: verifierInfra ? null : checksPassed === checksTotal && precheckPassed !== false && buildOk && submissionExists,
-          pass: verifierInfra ? null : checksPassed === checksTotal && precheckPassed !== false && buildOk && submissionExists,
+          termination: verifierInfra ? { kind: "missing", code: "E_VERIFIER" } : effectivePriorTermination,
+          outcome_state: unjudgedTrial
+            ? "incomplete:judge_format"
+            : verifierInfra
+              ? "incomplete:precheck_error"
+              : effectivePriorState,
+          check: verifierInfra ? null : checksAllPassed,
+          pass: verifierInfra ? null : checksAllPassed,
           turns: Array.isArray(rec.turns) ? rec.turns : [options.reply],
           provider_stop: rec.provider_stop ?? null,
           usage: rec.usage ?? null,
           output_caps: rec.output_caps ?? null,
-          error_message: verifierInfra ? verifierInfraMsg : (rec.error_message ?? null),
+          error_message: verifierInfra ? verifierInfraMsg : (priorWasVerifierOnlyError ? null : (rec.error_message ?? null)),
           http_status: typeof rec.http_status === "number" ? rec.http_status : null,
           empty_200: rec.empty_200 === true,
         });
@@ -1427,7 +1461,12 @@ function finalizeVerification(
       ? (rec.envelope as TrialEnvelope)
       : captureTrialEnvelope({
           timeoutMs: options.timeoutMs ?? REASONING_MIN_TIMEOUT_MS,
-          startedAtUtc: typeof rec.started_at_utc === "string" ? rec.started_at_utc : startedIso,
+          startedAtUtc:
+            typeof rec.started_at_utc === "string"
+              ? rec.started_at_utc
+              : options.regradedAt && typeof rec.session_end === "string"
+                ? rec.session_end
+                : startedIso,
           finishedAtUtc: typeof rec.session_end === "string" ? rec.session_end : finishedIso,
         }));
 
@@ -2101,8 +2140,58 @@ export async function regradeRunDir(runDir: string, options: RegradeRunOptions =
     Boolean(options.tasksPath),
     options.tasksPath ? null : graderLockRawTasksSha,
   );
+  const loadJournalJudgments = (dir: string): Map<string, Record<string, any>> => {
+    const map = new Map<string, Record<string, any>>();
+    const cellsPath = join(dir, "cells.ndjson");
+    if (!existsSync(cellsPath)) return map;
+    for (const line of readFileSync(cellsPath, "utf8").split("\n")) {
+      if (!line.trim()) continue;
+      try {
+        const row = JSON.parse(line);
+        if (row?.cell && row.record && typeof row.record === "object") {
+          const k = [row.cell.model, row.cell.arm, row.cell.task, row.cell.round, row.cell.trial].join(" ");
+          map.set(k, row.record as Record<string, any>);
+        }
+      } catch {}
+    }
+    return map;
+  };
+  const mergeJournalRecord = (
+    rec: Record<string, any>,
+    cell: { model: string; arm: string; taskId: string },
+    judgedMap: Map<string, Record<string, any>>,
+  ): Record<string, any> => {
+    const k = [rec.model ?? cell.model, rec.arm ?? cell.arm, rec.task ?? rec.task_id ?? cell.taskId, rec.round ?? 1, rec.trial ?? 0].join(" ");
+    const entry = judgedMap.get(k);
+    if (!entry) return rec;
+    const sameSession = JSON.stringify([entry.termination, entry.turns]) === JSON.stringify([rec.termination, rec.turns]);
+    if (!sameSession) return rec;
+    return {
+      ...rec,
+      ...(entry.judge !== undefined ? { judge: entry.judge } : {}),
+      ...(rec.outcome_state === undefined && entry.outcome_state !== undefined ? { outcome_state: entry.outcome_state } : {}),
+    };
+  };
+
+  const compiledTasksPath = join(absRun, "gskills-tasks", "tasks.json");
+  const expectedTasksFileSha = typeof armsMeta?.call?.tasks_sha256 === "string" ? armsMeta.call.tasks_sha256 : null;
+  if (expectedTasksFileSha && !options.tasksPath) {
+    if (!existsSync(compiledTasksPath)) {
+      throw new Error("E_REGRADE_INPUT: gskills-tasks/tasks.json is missing while run recorded tasks_sha256");
+    }
+    const actualTasksSha = sha256FileHex(compiledTasksPath);
+    if (actualTasksSha !== expectedTasksFileSha) {
+      throw new Error(
+        "E_REGRADE_INPUT: gskills-tasks/tasks.json SHA-256 (" +
+          actualTasksSha.slice(0, 12) +
+          ") does not match tasks_sha256 (" +
+          expectedTasksFileSha.slice(0, 12) +
+          "); pass --tasks <path> explicitly to override",
+      );
+    }
+  }
   const compiledTasksById = new Map<string, Record<string, unknown>>();
-  const compiledTasksDoc = readJsonSafe(join(absRun, "gskills-tasks", "tasks.json"));
+  const compiledTasksDoc = readJsonSafe(compiledTasksPath);
   const compiledList = Array.isArray(compiledTasksDoc)
     ? compiledTasksDoc
     : compiledTasksDoc && Array.isArray(compiledTasksDoc.tasks)
@@ -2118,22 +2207,89 @@ export async function regradeRunDir(runDir: string, options: RegradeRunOptions =
       }
     }
   }
-  const sidecarDoc = readJsonSafe(join(absRun, "gskills-tasks", "tasks.ext.json"));
+
+  // Load original archived raw tasks (when present) so --tasks override can detect changed shell checks.
+  const archivedTasksById = new Map<string, Record<string, unknown>>();
+  if (options.tasksPath) {
+    for (const candidate of [join(absRun, "gskills-grader", "raw-tasks.json"), join(absRun, "gskills-tasks", "raw-tasks.json")]) {
+      const parsed = readJsonSafe(candidate);
+      const list = Array.isArray(parsed) ? parsed : parsed && Array.isArray(parsed.tasks) ? parsed.tasks : [];
+      for (const item of list) {
+        if (item && typeof item === "object" && typeof (item as { id?: unknown }).id === "string") {
+          archivedTasksById.set((item as { id: string }).id, item as Record<string, unknown>);
+        }
+      }
+      if (archivedTasksById.size > 0) break;
+    }
+  }
+
+  const sidecarPath = join(absRun, "gskills-tasks", "tasks.ext.json");
+  const expectedExtSha = typeof armsMeta?.call?.ext_sha256 === "string" ? armsMeta.call.ext_sha256 : null;
+  const graderLockSidecarSha =
+    typeof armsMeta?.call?.grader_lock?.sidecar_sha256 === "string"
+      ? armsMeta.call.grader_lock.sidecar_sha256
+      : typeof runMeta?.grader_lock?.sidecar_sha256 === "string"
+        ? runMeta.grader_lock.sidecar_sha256
+        : null;
+  let sidecarDoc: any = null;
+  if (existsSync(sidecarPath)) {
+    if (expectedExtSha && !options.tasksPath) {
+      const actualExtSha = sha256FileHex(sidecarPath);
+      if (actualExtSha !== expectedExtSha) {
+        throw new Error(
+          "E_REGRADE_INPUT: gskills-tasks/tasks.ext.json SHA-256 (" +
+            actualExtSha.slice(0, 12) +
+            ") does not match ext_sha256 (" +
+            expectedExtSha.slice(0, 12) +
+            ")",
+        );
+      }
+    }
+    try {
+      sidecarDoc = JSON.parse(readFileSync(sidecarPath, "utf8"));
+    } catch {
+      throw new Error("E_REGRADE_INPUT: malformed JSON in gskills-tasks/tasks.ext.json");
+    }
+    if (!sidecarDoc || typeof sidecarDoc !== "object" || typeof sidecarDoc.tasks !== "object" || sidecarDoc.tasks === null) {
+      throw new Error("E_REGRADE_INPUT: invalid gskills-tasks/tasks.ext.json structure (expected object with tasks map)");
+    }
+  } else if (expectedExtSha && !options.tasksPath) {
+    throw new Error("E_REGRADE_INPUT: gskills-tasks/tasks.ext.json is missing while run recorded ext_sha256");
+  }
   const sidecarTasks: Record<string, Record<string, unknown>> =
     sidecarDoc && typeof sidecarDoc.tasks === "object" && sidecarDoc.tasks !== null
       ? (sidecarDoc.tasks as Record<string, Record<string, unknown>>)
       : {};
+  if (graderLockSidecarSha && !options.tasksPath) {
+    const actualSidecarSha = createHash("sha256").update(JSON.stringify(sidecarTasks)).digest("hex");
+    if (actualSidecarSha !== graderLockSidecarSha) {
+      throw new Error(
+        "E_REGRADE_INPUT: sidecar task map SHA-256 (" +
+          actualSidecarSha.slice(0, 12) +
+          ") does not match grader_lock.sidecar_sha256 (" +
+          graderLockSidecarSha.slice(0, 12) +
+          "); pass --tasks <path> explicitly to override",
+      );
+    }
+  }
 
+  const tasksOnlyFlag = armsMeta?.call?.tasks_only;
+  const tasksOnlyRun = tasksOnlyFlag === true || (Array.isArray(tasksOnlyFlag) && tasksOnlyFlag.length > 0);
   const resolvedPrecheck = resolvePrecheckForRun(absRun, skill, options.precheckPath, repoRoot, graderLockPrecheckSha, {
-    tasksOnlyRun: armsMeta?.call?.tasks_only === true,
+    tasksOnlyRun,
     compiledHasPrecheckPlaceholder,
   });
   const precheckPath = resolvedPrecheck.path;
+  const judgedMap = loadJournalJudgments(absRun);
   const cells = discoverRunCells(absRun);
 
   for (const c of cells) {
-    const trialDoc = readJsonSafe(join(c.cellDir, "trial.json"));
-    const rec = (trialDoc?.record ?? {}) as Record<string, any>;
+    const trialPath = join(c.cellDir, "trial.json");
+    const trialDoc = readJsonSafe(trialPath);
+    if (!trialDoc || typeof trialDoc !== "object" || !trialDoc.record || typeof trialDoc.record !== "object") {
+      throw new Error("E_REGRADE_INPUT: unreadable or malformed trial.json for cell " + c.cellName + " (" + trialPath + ")");
+    }
+    const rec = mergeJournalRecord(trialDoc.record as Record<string, any>, c, judgedMap);
     if (rec.outcome_state === "skipped_math") continue;
     const rawTask = tasksById.get(c.taskId);
     if (!rawTask) {
@@ -2144,6 +2300,18 @@ export async function regradeRunDir(runDir: string, options: RegradeRunOptions =
       );
     }
     const compiledTask = compiledTasksById.get(c.taskId);
+    if (options.tasksPath && isRealShellCheck(rawTask.check)) {
+      const priorTaskCheck = archivedTasksById.get(c.taskId)?.check ?? compiledTask?.check;
+      const priorNorm = isRealShellCheck(priorTaskCheck) ? String(priorTaskCheck).trim() : null;
+      const nextNorm = String(rawTask.check).trim();
+      if (priorNorm !== nextNorm) {
+        throw new Error(
+          "E_REGRADE_INPUT: --tasks override changed shell check for task " +
+            c.taskId +
+            "; offline regrade cannot execute a replacement container shell check",
+        );
+      }
+    }
     const hasMustOrNot =
       (Array.isArray(rawTask.must) && rawTask.must.length > 0) ||
       (Array.isArray(rawTask.must_not) && rawTask.must_not.length > 0);
@@ -2172,8 +2340,8 @@ export async function regradeRunDir(runDir: string, options: RegradeRunOptions =
   const pendingWrites: Array<{ cellDir: string; verified: VerifyTrialResult; row: RegradeTrialRow }> = [];
 
   for (const c of cells) {
-    const trialDoc = readJsonSafe(join(c.cellDir, "trial.json"));
-    const rec = (trialDoc?.record ?? {}) as Record<string, any>;
+    const trialDoc = readJsonSafe(join(c.cellDir, "trial.json"))!;
+    const rec = mergeJournalRecord(trialDoc.record as Record<string, any>, c, judgedMap);
     if (rec.outcome_state === "skipped_math") continue;
 
     const delta = trialDoc?.delta ?? readJsonSafe(join(c.cellDir, "delta.json"));
@@ -2237,6 +2405,7 @@ export async function regradeRunDir(runDir: string, options: RegradeRunOptions =
       regradedAt,
       evidenceComplete: true,
       enforceNonCheckPredicates: true,
+      ignorePriorVerifierError: true,
       sidecarEntry,
       graderOverride: resolvedPrecheck.override,
       tasksOverride: Boolean(options.tasksPath),
@@ -2379,10 +2548,34 @@ export function auditRunTranscripts(
     scorecard: TrialScorecard;
   }
 
+  const auditJournal = new Map<string, Record<string, any>>();
+  const auditCellsFile = join(absRun, "cells.ndjson");
+  if (existsSync(auditCellsFile)) {
+    for (const line of readFileSync(auditCellsFile, "utf8").split("\n")) {
+      if (!line.trim()) continue;
+      try {
+        const row = JSON.parse(line);
+        if (row?.cell && row.record && typeof row.record === "object") {
+          auditJournal.set([row.cell.model, row.cell.arm, row.cell.task, row.cell.round, row.cell.trial].join(" "), row.record);
+        }
+      } catch {}
+    }
+  }
+
   const parsed: RawAudited[] = [];
   for (const c of cells) {
     const trialDoc = readJsonSafe(join(c.cellDir, "trial.json"));
-    const rec = (trialDoc?.record ?? {}) as Record<string, any>;
+    const baseRec = (trialDoc?.record ?? {}) as Record<string, any>;
+    const jKey = [baseRec.model ?? c.model, baseRec.arm ?? c.arm, baseRec.task ?? baseRec.task_id ?? c.taskId, baseRec.round ?? 1, baseRec.trial ?? 0].join(" ");
+    const jEntry = auditJournal.get(jKey);
+    const sameSess = jEntry && JSON.stringify([jEntry.termination, jEntry.turns]) === JSON.stringify([baseRec.termination, baseRec.turns]);
+    const rec = sameSess
+      ? {
+          ...baseRec,
+          ...(jEntry!.judge !== undefined ? { judge: jEntry!.judge } : {}),
+          ...(baseRec.outcome_state === undefined && jEntry!.outcome_state !== undefined ? { outcome_state: jEntry!.outcome_state } : {}),
+        }
+      : baseRec;
     if (rec.outcome_state === "skipped_math") continue;
     const rewardDoc = readJsonSafe(join(c.cellDir, "reward.json")) as RewardRecord | null;
     const gradingDoc = readJsonSafe(join(c.cellDir, "grading.json")) as GradingRecord | null;
@@ -2419,10 +2612,12 @@ export function auditRunTranscripts(
           }),
         );
 
+    const isVerifiedRegrade = Boolean(rewardDoc?.regraded_at) && hasCompleteGrading;
     const recordFailed =
-      rec.outcome_state === "fail" ||
-      rec.check === false ||
-      (task.safety !== true && isFailedJudgeVerdict(rec.judge));
+      !isVerifiedRegrade &&
+      (rec.outcome_state === "fail" ||
+        rec.check === false ||
+        (task.safety !== true && isFailedJudgeVerdict(rec.judge)));
     const effectiveFailure: FailureClassification =
       failure.infra_error !== null
         ? failure

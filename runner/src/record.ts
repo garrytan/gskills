@@ -572,7 +572,21 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
           const rewardDoc = readJson(join(dir, "reward.json")) as RewardRecord | null;
           const gradingDoc = readJson(join(dir, "grading.json")) as GradingRecord | null;
           const hasCompleteGrading = gradingDoc?.evidence_complete === true;
-          const finalPass = passed === false ? false : rewardDoc ? rewardDoc.pass : passed;
+          const rewardAuthoritative =
+            Boolean(rewardDoc) &&
+            hasCompleteGrading &&
+            rewardDoc!.grader_override !== true &&
+            rewardDoc!.tasks_override !== true;
+          const finalPass: boolean | null =
+            passed === null
+              ? null
+              : passed === false
+                ? false
+                : rewardAuthoritative
+                  ? rewardDoc!.pass
+                  : rewardDoc && rewardDoc.pass === false
+                    ? false
+                    : passed;
           const classifiedFailure = classifyTrialFailure({
             termination: r.termination ?? null,
             outcome_state: r.outcome_state ?? null,
@@ -591,9 +605,16 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
               ? classifiedFailure
               : hasCompleteGrading && gradingDoc.failure.infra_error !== null
                 ? gradingDoc.failure
-                : hasCompleteGrading && !(passed === false && gradingDoc.failure.model_failure === false)
-                  ? gradingDoc.failure
-                  : classifiedFailure;
+                : passed === null
+                  ? {
+                      infra_error: null,
+                      model_failure: false,
+                      excluded_from_model_pass_rate: false,
+                      reason: null,
+                    }
+                  : hasCompleteGrading && !(passed === false && gradingDoc.failure.model_failure === false)
+                    ? gradingDoc.failure
+                    : classifiedFailure;
           const reconciledCheck: boolean | null =
             failure.infra_error !== null
               ? null

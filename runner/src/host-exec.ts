@@ -726,7 +726,19 @@ async function gradeSingleRecordWithPrecheck(options: {
       rec.outcome_state = "incomplete:precheck_error";
     } else if (!rec.outcome_state || rec.outcome_state === "pass" || rec.outcome_state === "fail") {
       rec.check = null;
-      rec.outcome_state = "incomplete:" + verified.reward.infra_error;
+      const infraKind = verified.reward.infra_error;
+      rec.outcome_state =
+        infraKind === "timeout"
+          ? "incomplete:timeout"
+          : infraKind === "rate_limit_429" || infraKind === "provider_5xx"
+            ? "incomplete:provider_error"
+            : infraKind === "empty_200_or_thinking_cap"
+              ? "incomplete:output_cap"
+              : infraKind === "sandbox_or_verifier_error"
+                ? "incomplete:precheck_error"
+                : infraKind === "budget_or_ambiguous"
+                  ? "budget_exhausted"
+                  : "incomplete:sandbox_error";
     }
     if (options.saveRecord && existsSync(cellDir)) options.saveRecord(cellDir, rec);
     return "error";
@@ -1498,10 +1510,6 @@ export function wrapRigForEarlyStop(
   const observedDispatches: ObservedDispatchRow[] = [...(options.initialObservedDispatches ?? [])];
   const earlyStopEnabled = !options.fullK && options.plannedTrials > 1;
   const inlinePrecheckEnabled = Boolean(options.stagedPack && options.skill);
-  const cooldownEnabled = Boolean(options.cacheCooldownTracker);
-  if (!earlyStopEnabled && !inlinePrecheckEnabled && !cooldownEnabled) {
-    return { rig, skippedCells, archivedControlWorkspaces, shellCheckPassedCells, observedDispatches };
-  }
   const capturedStartedAt = new Map<string, string>();
   const skippedMeterIds = new Set<string>();
   const skippedTokens = new Set<string>();
@@ -1675,12 +1683,19 @@ export function wrapRigForEarlyStop(
     );
   };
   const persistObservedDispatches = () => {
+    if (!existsSync(schedulePath)) return;
     try {
-      if (!existsSync(schedulePath)) return;
       const existingSched = JSON.parse(readFileSync(schedulePath, "utf8"));
       existingSched.observed_dispatches = observedDispatches;
       replaceFile(schedulePath, JSON.stringify(existingSched, null, 2) + "\n");
-    } catch {}
+    } catch (err) {
+      throw new Error(
+        "E_SCHEDULE_STATE_IO: failed to persist observed_dispatches to " +
+          schedulePath +
+          ": " +
+          String((err as Error)?.message ?? err),
+      );
+    }
   };
   const wrappedRig = {
     ...rig,
@@ -1736,7 +1751,22 @@ export function wrapRigForEarlyStop(
           };
           observedDispatches.push(row);
           activeDispatchRows.set(meterKey, row);
-          persistObservedDispatches();
+          try {
+            persistObservedDispatches();
+          } catch (err) {
+            observedDispatches.pop();
+            activeDispatchRows.delete(meterKey);
+            if (cooldownEntry) {
+              activeCooldownEntries.delete(meterKey);
+              try {
+                persistCooldownState();
+              } catch {}
+            }
+            try {
+              await rig.finalize(meterKey);
+            } catch {}
+            throw err;
+          }
         }
       }
       return bound;
@@ -1755,10 +1785,15 @@ export function wrapRigForEarlyStop(
         hasRigError = true;
       }
       const row = activeDispatchRows.get(meterId);
+      let scheduleErr: unknown = null;
       if (row) {
         row.finished_at_utc = new Date().toISOString();
         activeDispatchRows.delete(meterId);
-        persistObservedDispatches();
+        try {
+          persistObservedDispatches();
+        } catch (err) {
+          scheduleErr = err;
+        }
       }
       const entry = activeCooldownEntries.get(meterId);
       if (entry && options.cacheCooldownTracker) {
@@ -1776,9 +1811,13 @@ export function wrapRigForEarlyStop(
         }
       }
       if (hasRigError) throw rigError;
+      if (scheduleErr) throw scheduleErr;
       return result;
     },
     sandbox(arm: string, calibration: boolean, model?: string) {
+      if (!earlyStopEnabled && !inlinePrecheckEnabled) {
+        return rig.sandbox(arm, calibration, model);
+      }
       return wrapSandbox(rig.sandbox(arm, calibration, model), { arm, calibration, model });
     },
     driver(driverOpts: any) {
@@ -2116,10 +2155,19 @@ export async function runManagedRealHost(options: {
     if (existsSync(priorSchedulePath)) {
       try {
         const priorSched = JSON.parse(readFileSync(priorSchedulePath, "utf8"));
-        if (Array.isArray(priorSched?.observed_dispatches)) {
-          initialObservedDispatches = priorSched.observed_dispatches;
+        if (!priorSched || typeof priorSched !== "object" || !Array.isArray(priorSched.observed_dispatches)) {
+          throw new Error("missing observed_dispatches array");
         }
-      } catch {}
+        initialObservedDispatches = priorSched.observed_dispatches;
+      } catch (err) {
+        io.err(
+          "E_SCHEDULE_STATE_IO corrupt gskills-schedule.json on resume (" +
+            priorSchedulePath +
+            "): " +
+            String((err as Error)?.message ?? err),
+        );
+        return 2;
+      }
     }
   }
   let observedDispatches: ObservedDispatchRow[] = [...initialObservedDispatches];
@@ -2417,14 +2465,18 @@ export async function runManagedRealHost(options: {
   // Inline step("check") grading already wrote authoritative precheck verdicts into round-1/round-2
   // records, cells.ndjson, and trial.json before rerunPlan ran; reused control cells keep their cached
   // or archive-regraded verdicts without missing-workspace degradation.
-  try {
+  {
     const schedPath = join(out, "gskills-schedule.json");
     if (existsSync(schedPath)) {
-      const existingSched = JSON.parse(readFileSync(schedPath, "utf8"));
-      existingSched.observed_dispatches = observedDispatches;
-      replaceFile(schedPath, JSON.stringify(existingSched, null, 2) + "\n");
+      try {
+        const existingSched = JSON.parse(readFileSync(schedPath, "utf8"));
+        existingSched.observed_dispatches = observedDispatches;
+        replaceFile(schedPath, JSON.stringify(existingSched, null, 2) + "\n");
+      } catch (err) {
+        io.err("WARN E_SCHEDULE_STATE_IO failed to finalize " + schedPath + ": " + String((err as Error)?.message ?? err));
+      }
     }
-  } catch {}
+  }
   finalizeEarlyStopRecords({ run, skippedCells, out, plannedTrials: call.trials, fullK: options.fullK, countStopSubcodes });
   let executedControlHits = 0;
   let executedControlMisses = 0;
