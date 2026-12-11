@@ -24,8 +24,25 @@ import {
 } from "./control-cache.ts";
 import { replaceFile } from "./custody.ts";
 import { evaluateEarlyStop, isTrialOutcomeState, type TrialOutcomeState } from "./escalation.ts";
+import {
+  AnthropicCacheCooldownTracker,
+  captureTrialEnvelope,
+  checkAnthropicCacheTtlGuard,
+  fingerprintApiKey,
+  hashPromptPrefix,
+  planInterleavedPairedSchedule,
+  resolveReasoningModelGuards,
+  type PairedArmSpec,
+  type ResourceSpec,
+} from "./frontier.ts";
 import { runPrecheck, runPrecheckSync } from "./precheck.ts";
 import { load, PIN, REPO } from "./runner.ts";
+import {
+  archiveTrialDeliverables,
+  verifyTrialArtifacts,
+  verifyTrialArtifactsSync,
+  writeTrialVerdictFiles,
+} from "./verifier.ts";
 
 type Env = Record<string, string | undefined>;
 const sha256Hex = (data: string | Buffer): string => createHash("sha256").update(data).digest("hex");
@@ -647,22 +664,28 @@ async function gradeSingleRecordWithPrecheck(options: {
   );
   const taskId = String(rawTask.id ?? rec.task_id);
   const ws = readWorkspaceFilesOutput(cellDir, taskId);
+  const deliverables = Array.isArray(rawTask.deliverables) ? (rawTask.deliverables as string[]) : null;
+  if (ws.workDir && existsSync(cellDir)) {
+    archiveTrialDeliverables(ws.workDir, join(cellDir, "deliverables"), deliverables);
+  }
   const reply = Array.isArray(rec.turns) && rec.turns.length ? String(rec.turns.at(-1) ?? "") : "";
-  const output = [reply.trim(), ws.output.trim()].filter(Boolean).join("\n\n");
-  const res = await runPrecheck({
-    precheckPath: options.precheckPath,
+  const verified = await verifyTrialArtifacts({
     skill: options.skill,
-    mode: "grade",
-    gradeInput: {
-      id: String(rawTask.id ?? rec.task_id),
-      path: ws.workDir,
-      output,
-      task: rawTask,
-      meta: { arm: rec.arm, model: rec.model, trial: rec.trial, delta: ws.delta },
-    },
+    task: rawTask,
+    reply,
+    sourceDir: ws.workDir,
+    precheckPath: options.precheckPath,
+    delta: ws.delta as any,
+    trialRecord: rec,
+    arm: String(rec.arm ?? ""),
+    model: String(rec.model ?? ""),
+    round: Number(rec.round ?? 1),
+    trial: Number(rec.trial ?? 0),
     traceDir,
     parentEnv: options.parentEnv,
   });
+  const res = verified.precheckResult!;
+  if (existsSync(cellDir)) writeTrialVerdictFiles(cellDir, verified);
   if (res.exitCode === 0) {
     if (rec.check !== false) rec.check = true;
     if (options.saveRecord && existsSync(cellDir)) options.saveRecord(cellDir, rec);
@@ -1417,6 +1440,12 @@ export function wrapRigForEarlyStop(
     skill?: string;
     parentEnv?: Env;
     controlArms?: ReadonlySet<string>;
+    timeoutMs?: number;
+    resourceFloor?: ResourceSpec | null;
+    resourceCeiling?: ResourceSpec | null;
+    cacheCooldownTracker?: AnthropicCacheCooldownTracker | null;
+    armPromptPrefixes?: ReadonlyMap<string, string>;
+    anthropicKeyId?: string;
   },
 ): { rig: any; skippedCells: SkippedCellKey[]; archivedControlWorkspaces: Map<string, WorkspaceArchive>; shellCheckPassedCells: Map<string, boolean> } {
   const skippedCells: SkippedCellKey[] = [];
@@ -1424,9 +1453,11 @@ export function wrapRigForEarlyStop(
   const shellCheckPassedCells = new Map<string, boolean>();
   const earlyStopEnabled = !options.fullK && options.plannedTrials > 1;
   const inlinePrecheckEnabled = Boolean(options.stagedPack && options.skill);
-  if (!earlyStopEnabled && !inlinePrecheckEnabled) {
+  const cooldownEnabled = Boolean(options.cacheCooldownTracker);
+  if (!earlyStopEnabled && !inlinePrecheckEnabled && !cooldownEnabled) {
     return { rig, skippedCells, archivedControlWorkspaces, shellCheckPassedCells };
   }
+  const capturedStartedAt = new Map<string, string>();
   const skippedMeterIds = new Set<string>();
   const skippedTokens = new Set<string>();
   const skippedDirs = new Set<string>();
@@ -1470,13 +1501,6 @@ export function wrapRigForEarlyStop(
             const gradeDir = String(stepOpts?.work ?? "");
             const cellDir = gradeDir ? dirname(gradeDir) : "";
             const trimmedCmd = cmd.trim();
-            if (trimmedCmd !== "true" && trimmedCmd !== PRECHECK_PLACEHOLDER_CHECK) {
-              const baseRes = sb.step(kind, cmd, taskId, stepOpts);
-              if (options.controlArms?.has(meta.arm) && cellDir) {
-                shellCheckPassedCells.set(cellDir, baseRes.exitCode === 0);
-              }
-              if (baseRes.exitCode !== 0) return baseRes;
-            }
             const deltaPath = cellDir ? join(cellDir, "delta.json") : "";
             let delta: any = null;
             if (deltaPath && existsSync(deltaPath)) {
@@ -1484,26 +1508,66 @@ export function wrapRigForEarlyStop(
                 delta = JSON.parse(readFileSync(deltaPath, "utf8"));
               } catch {}
             }
+            const deliverables = Array.isArray((rawTask as Record<string, unknown>).deliverables)
+              ? ((rawTask as Record<string, unknown>).deliverables as string[])
+              : null;
+            if (cellDir && gradeDir && existsSync(gradeDir)) {
+              archiveTrialDeliverables(gradeDir, join(cellDir, "deliverables"), deliverables);
+            }
+            const envelope = captureTrialEnvelope({
+              timeoutMs: options.timeoutMs ?? Number(stepOpts?.timeoutMs ?? 300_000),
+              startedAtUtc: cellDir ? capturedStartedAt.get(cellDir) : undefined,
+              floor: options.resourceFloor ?? null,
+              ceiling: options.resourceCeiling ?? null,
+            });
+            let shellCheckPassed: boolean | undefined;
+            if (trimmedCmd !== "true" && trimmedCmd !== PRECHECK_PLACEHOLDER_CHECK) {
+              const baseRes = sb.step(kind, cmd, taskId, stepOpts);
+              shellCheckPassed = baseRes.exitCode === 0;
+              if (options.controlArms?.has(meta.arm) && cellDir) {
+                shellCheckPassedCells.set(cellDir, baseRes.exitCode === 0);
+              }
+              if (baseRes.exitCode !== 0) {
+                if (cellDir) {
+                  const failedVerify = verifyTrialArtifactsSync({
+                    skill: options.skill,
+                    task: rawTask as unknown as Record<string, unknown>,
+                    reply: capturedReplies.get(cellDir) ?? "",
+                    sourceDir: gradeDir && existsSync(gradeDir) ? gradeDir : null,
+                    precheckPath: null,
+                    shellCheckPassed: false,
+                    delta,
+                    envelope,
+                    arm: meta.arm,
+                    model: meta.model ?? undefined,
+                    traceDir: join(options.out, "diagnostics", "precheck"),
+                    parentEnv: options.parentEnv ?? process.env,
+                  });
+                  writeTrialVerdictFiles(cellDir, failedVerify);
+                }
+                return baseRes;
+              }
+            }
             if (options.controlArms?.has(meta.arm) && cellDir && gradeDir && basename(gradeDir) === "grade") {
               archivedControlWorkspaces.set(cellDir, archiveWorkspaceDir(gradeDir, delta));
             }
-            const wsOutput = gradeDir && existsSync(gradeDir) ? readWorkspaceOutputFromDir(gradeDir, delta) : "";
             const reply = cellDir ? (capturedReplies.get(cellDir) ?? "") : "";
-            const output = [reply.trim(), wsOutput.trim()].filter(Boolean).join("\n\n");
-            const res = runPrecheckSync({
-              precheckPath: options.stagedPack.precheckPath,
+            const verified = verifyTrialArtifactsSync({
               skill: options.skill,
-              mode: "grade",
-              gradeInput: {
-                id: String(rawTask.id ?? taskId),
-                path: gradeDir && existsSync(gradeDir) ? gradeDir : null,
-                output,
-                task: rawTask as unknown as Record<string, unknown>,
-                meta: { arm: meta.arm, model: meta.model ?? null, delta },
-              },
+              task: rawTask as unknown as Record<string, unknown>,
+              reply,
+              sourceDir: gradeDir && existsSync(gradeDir) ? gradeDir : null,
+              precheckPath: options.stagedPack.precheckPath,
+              shellCheckPassed,
+              delta,
+              envelope,
+              arm: meta.arm,
+              model: meta.model ?? undefined,
               traceDir: join(options.out, "diagnostics", "precheck"),
               parentEnv: options.parentEnv ?? process.env,
             });
+            if (cellDir) writeTrialVerdictFiles(cellDir, verified);
+            const res = verified.precheckResult!;
             if (res.exitCode === 0) return { exitCode: 0, stdout: "", stderr: "", timedOut: false };
             if (res.exitCode === 1) return { exitCode: 1, stdout: "", stderr: res.record.message || res.stderr, timedOut: false };
             // Exit 2 maps via upstream judgeCheck to { kind: "error" } -> termination { kind: "missing", code: "E_VERIFIER" } -> incomplete:precheck_error.
@@ -1540,6 +1604,18 @@ export function wrapRigForEarlyStop(
         skippedTokens.add(token);
         skippedCells.push({ model: c.model, arm: c.arm, task: c.task, round: c.attempt ?? 1, trial: c.trial });
         return { slot: "skipped-math", token, meter_id: meterId };
+      }
+      if (options.cacheCooldownTracker && request?.cell?.model && request?.cell?.arm) {
+        const arm = String(request.cell.arm);
+        if (arm !== "judge" && arm !== "usersim") {
+          const prefixSha = options.armPromptPrefixes?.get(arm) ?? hashPromptPrefix("default-shared-prefix");
+          await options.cacheCooldownTracker.waitBeforeDispatch({
+            model: String(request.cell.model),
+            arm,
+            promptPrefixSha256: prefixSha,
+            apiKeyId: options.anthropicKeyId ?? "shared:ANTHROPIC_API_KEY",
+          });
+        }
       }
       return await rig.bind(request);
     },
@@ -1584,6 +1660,7 @@ export function wrapRigForEarlyStop(
       return {
         ...baseDriver,
         async run(session: any, task: any, timeoutMs: number) {
+          capturedStartedAt.set(cellDir, new Date().toISOString());
           const outcome = await baseDriver.run(session, task, timeoutMs);
           if (outcome?.termination?.kind === "completed") {
             const reply = Array.isArray(outcome.turns) && outcome.turns.length ? String(outcome.turns.at(-1) ?? "") : "";
@@ -1703,6 +1780,12 @@ export async function runManagedRealHost(options: {
   controlCache: ControlCacheMode;
   fullK: boolean;
   stagedPack: StagedPublicEvalPack | null;
+  costEvalMode?: boolean;
+  sequentialCostArms?: boolean;
+  cacheCooldownS?: number;
+  armPrefixIsolation?: boolean;
+  resourceFloor?: ResourceSpec | null;
+  resourceCeiling?: ResourceSpec | null;
 }): Promise<number> {
   const [
     { REPO_ROOT },
@@ -1766,6 +1849,39 @@ export async function runManagedRealHost(options: {
     io.err(resolvedMode.code + " " + resolvedMode.message + "\n" + resolvedMode.code + " fix: " + resolvedMode.fix);
     return 2;
   }
+
+  const armNamesList = Object.keys(options.names);
+  const anthropicKeyId = fingerprintApiKey(env.ANTHROPIC_API_KEY);
+  const armPromptPrefixes = new Map<string, string>();
+  const pairedArmSpecs: PairedArmSpec[] = armNamesList.map((armName) => {
+    const prefix = options.armPrefixIsolation
+      ? hashPromptPrefix("arm-isolated:" + armName + ":" + options.names[armName])
+      : hashPromptPrefix("shared-system-prefix:" + options.skill);
+    armPromptPrefixes.set(armName, prefix);
+    return {
+      name: armName,
+      kind: options.names[armName],
+      promptPrefixSha256: prefix,
+      apiKeyId: anthropicKeyId,
+    };
+  });
+  const cacheGuard = checkAnthropicCacheTtlGuard({
+    models: call.models,
+    arms: pairedArmSpecs,
+    costEvalMode: options.costEvalMode === true,
+    parallel: call.parallel,
+    sequentialCooldown: options.sequentialCostArms === true,
+    cooldownSeconds: options.cacheCooldownS,
+  });
+  if (!cacheGuard.ok) {
+    io.err(cacheGuard.code + " " + cacheGuard.message + "\n" + cacheGuard.code + " fix: " + cacheGuard.fix);
+    return 2;
+  }
+  const effectiveParallel = cacheGuard.effective_parallel;
+  const cacheCooldownTracker =
+    cacheGuard.mode === "sequential_with_cooldown"
+      ? new AnthropicCacheCooldownTracker({ cooldownSeconds: cacheGuard.cooldown_seconds })
+      : null;
 
   const out = resume?.dir ?? call.out.path;
   const runFile = join(out, "run.json");
@@ -1850,6 +1966,12 @@ export async function runManagedRealHost(options: {
       skill: options.skill,
       parentEnv: env,
       controlArms,
+      timeoutMs: call.timeoutS * 1000,
+      resourceFloor: options.resourceFloor ?? null,
+      resourceCeiling: options.resourceCeiling ?? null,
+      cacheCooldownTracker,
+      armPromptPrefixes,
+      anthropicKeyId,
     });
     rig = wrapped.rig;
     skippedCells = wrapped.skippedCells;
@@ -1869,6 +1991,62 @@ export async function runManagedRealHost(options: {
     };
     mkdirSync(out, { recursive: true });
     writeFileSync(runFile, JSON.stringify(record, null, 2) + "\n");
+    // Persist host-side grader pack (outside agent sandbox) for standalone $0 offline regrade.
+    if (options.stagedPack && existsSync(options.stagedPack.precheckPath)) {
+      const graderOut = join(out, "gskills-grader");
+      const srcGraderDir = dirname(options.stagedPack.precheckPath);
+      mkdirSync(graderOut, { recursive: true });
+      const copyGraderTree = (src: string, dst: string) => {
+        for (const entry of readdirSync(src, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+          if (entry.isSymbolicLink()) continue;
+          const s = join(src, entry.name);
+          const d = join(dst, entry.name);
+          if (entry.isDirectory()) {
+            mkdirSync(d, { recursive: true });
+            copyGraderTree(s, d);
+          } else if (entry.isFile()) {
+            copyFileSync(s, d);
+          }
+        }
+      };
+      copyGraderTree(srcGraderDir, graderOut);
+      replaceFile(join(graderOut, "raw-tasks.json"), JSON.stringify(options.stagedPack.rawTasks, null, 2) + "\n");
+    }
+    const schedulePlan = planInterleavedPairedSchedule({
+      models: call.models,
+      tasks: report.tasks.map((t: { id: string }) => t.id),
+      arms: call.arms.arms.map((a: { name: string }) => a.name),
+      trials: call.trials,
+    });
+    const reasoningGuards = Object.fromEntries(
+      call.models.map((m: string) => [
+        m,
+        resolveReasoningModelGuards(m, {
+          timeoutMs: call.timeoutS * 1000,
+          maxOutputTokens: outputCaps[m]?.max_output_tokens ?? null,
+        }),
+      ]),
+    );
+    replaceFile(
+      join(out, "gskills-schedule.json"),
+      JSON.stringify(
+        {
+          schema_version: 1,
+          schedule: schedulePlan,
+          anthropic_cache_guard: cacheGuard,
+          effective_parallel: effectiveParallel,
+          envelope: captureTrialEnvelope({
+            timeoutMs: call.timeoutS * 1000,
+            startedAtUtc: new Date(started).toISOString(),
+            floor: options.resourceFloor ?? null,
+            ceiling: options.resourceCeiling ?? null,
+          }),
+          reasoning_guards: reasoningGuards,
+        },
+        null,
+        2,
+      ) + "\n",
+    );
 
     pins = JSON.parse(readFileSync(join(REPO_ROOT, "docker", "host-cli.json"), "utf8")) as Record<string, string | null>;
     const tasksDir = dirname(resolve(call.tasks));
@@ -2010,7 +2188,7 @@ export async function runManagedRealHost(options: {
         host: call.host,
         models: call.models,
         trials: call.trials,
-        parallel: call.parallel,
+        parallel: effectiveParallel,
         timeoutS: call.timeoutS,
         cap,
         runId,

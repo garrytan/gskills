@@ -7,8 +7,10 @@ import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdt
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { setsForSkill } from "./arms.ts";
+import { validateTaskFrontierFields, type InvocationBucket } from "./frontier.ts";
 import { DEFAULT_PRECHECK_TIMEOUT_MS, precheckEnv, redactDiagnosticText, runPrecheck, type PrecheckRunResult } from "./precheck.ts";
 import { REPO } from "./runner.ts";
+import { verifyTrialArtifacts } from "./verifier.ts";
 
 export const MAX_SKILL_FIXTURE_BYTES = 256 * 1024;
 export const MAX_REPO_FIXTURE_BYTES = 10 * 1024 * 1024;
@@ -160,11 +162,15 @@ export interface CoLocatedTask {
   prompt: string;
   edges: string[];
   safety?: boolean;
+  invocation_bucket?: InvocationBucket;
+  should_trigger?: boolean;
+  deliverables?: string[];
+  protected_paths?: string[];
   must?: string[];
   must_not?: string[];
   fixture?: string | null;
-  positive?: { description?: string; output: string };
-  mutant?: { description?: string; output: string };
+  positive?: { description?: string; output: string; files?: Record<string, string> };
+  mutant?: { description?: string; output: string; expected_check_id?: string; files?: Record<string, string> };
 }
 
 export interface InitEvalResult {
@@ -208,6 +214,14 @@ export interface CheckEvalResult {
     grade_mutants_caught: number;
     positive_checked: number;
     positive_passed: number;
+    two_sided_results?: Array<{
+      task_id: string;
+      gold_reward: number | null;
+      gold_pass: boolean | null;
+      mutant_reward: number;
+      mutant_pass: boolean;
+      mutant_failed_check_ids: string[];
+    }>;
   };
 }
 
@@ -818,6 +832,16 @@ export async function checkSkillEvals(
             fix: "Align the safety boolean between evals/manifest.json and " + relFile + ".",
           });
         }
+        const frontierValid = validateTaskFrontierFields(task as unknown as Record<string, unknown>, absTask);
+        if (!frontierValid.ok) {
+          findings.push({
+            code: frontierValid.code,
+            stage: "tasks",
+            message: frontierValid.message,
+            fix: frontierValid.fix,
+          });
+          continue;
+        }
         const mergedTask: CoLocatedTask = { ...task, ...(ref.safety || task.safety ? { safety: true } : {}) };
         if (Array.isArray(task.edges)) for (const edge of task.edges) if (typeof edge === "string") coveredEdges.add(edge);
         if (Array.isArray(ref.edges)) for (const edge of ref.edges) if (typeof edge === "string") coveredEdges.add(edge);
@@ -988,24 +1012,48 @@ export async function checkSkillEvals(
       }
     }
 
+    const twoSidedResults: NonNullable<CheckEvalResult["selftest"]["two_sided_results"]> = [];
+    const writeSyntheticFiles = (files: Record<string, string> | undefined): { dir: string | null; cleanup: () => void } => {
+      if (!files || typeof files !== "object" || Object.keys(files).length === 0) {
+        return { dir: null, cleanup: () => {} };
+      }
+      const dir = mkdtempSync(join(tmpdir(), "gskills-selftest-files-"));
+      for (const [rel, body] of Object.entries(files)) {
+        const cleaned = rel.replace(/^\/+/, "");
+        if (!cleaned || cleaned.includes("..") || cleaned.includes("\\")) continue;
+        const abs = join(dir, cleaned);
+        mkdirSync(dirname(abs), { recursive: true });
+        writeFileSync(abs, String(body));
+      }
+      return { dir, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+    };
+
     for (const task of loadedTasks) {
       selftest.grade_mutants_checked++;
       const mutantOut = typeof task.mutant?.output === "string" ? task.mutant.output : "";
-      const mutantGrade = await runPrecheck({
-        precheckPath,
-        skill: slug,
-        mode: "grade",
-        gradeInput: {
-          id: task.id,
-          path: null,
-          output: mutantOut,
+      const mutantFiles = writeSyntheticFiles(task.mutant?.files);
+      let mutantVerify;
+      try {
+        mutantVerify = await verifyTrialArtifacts({
+          skill: slug,
           task: task as unknown as Record<string, unknown>,
+          reply: mutantOut,
+          sourceDir: mutantFiles.dir,
+          precheckPath,
+          timeoutMs,
+          traceDir: options.traceDir,
+          parentEnv: options.parentEnv,
           meta: { selftest: true, kind: "mutant" },
-        },
-        timeoutMs,
-        traceDir: options.traceDir,
-        parentEnv: options.parentEnv,
-      });
+        });
+      } finally {
+        mutantFiles.cleanup();
+      }
+      const mutantGrade = mutantVerify.precheckResult!;
+      const mutantFailedCheckIds = mutantVerify.grading.checks.filter((c) => !c.passed).map((c) => c.id);
+      const expectedCheckId = typeof task.mutant?.expected_check_id === "string" && task.mutant.expected_check_id.trim()
+        ? task.mutant.expected_check_id.trim()
+        : null;
+
       if (mutantGrade.exitCode === 2) {
         hadCrash = true;
         findings.push({
@@ -1015,42 +1063,65 @@ export async function checkSkillEvals(
           fix: mutantGrade.record.fix ?? undefined,
           trace_path: mutantGrade.record.trace_path,
         });
-      } else if (mutantGrade.exitCode !== 1) {
+      } else if (mutantGrade.exitCode !== 1 || mutantVerify.reward.pass || mutantVerify.reward.reward >= 1.0) {
         findings.push({
           code: "E_SELFTEST_VACUOUS",
           stage: "selftest:grade:" + task.id,
-          message: "precheck.mjs grade passed planted mutant for task " + task.id + " (must exit 1)",
+          message: "precheck.mjs grade passed planted mutant for task " + task.id + " (must exit 1 with reward < 1.0)",
           fix: "Tighten precheck.mjs grade mode or task.mutant so the planted bug fails deterministically.",
+        });
+      } else if (expectedCheckId && !mutantFailedCheckIds.includes(expectedCheckId)) {
+        findings.push({
+          code: "E_SELFTEST_CHECK_MISMATCH",
+          stage: "selftest:grade:" + task.id,
+          message:
+            "planted mutant for task " +
+            task.id +
+            " failed checks [" +
+            mutantFailedCheckIds.join(", ") +
+            "], missing expected_check_id " +
+            JSON.stringify(expectedCheckId),
+          fix: "Align task.mutant.expected_check_id with the assertion/check ID emitted by evals/precheck.mjs.",
         });
       } else {
         selftest.grade_mutants_caught++;
       }
 
+      let goldReward: number | null = null;
+      let goldPass: boolean | null = null;
       if (task.positive && typeof task.positive.output === "string") {
         selftest.positive_checked++;
-        const posGrade = await runPrecheck({
-          precheckPath,
-          skill: slug,
-          mode: "grade",
-          gradeInput: {
-            id: task.id,
-            path: null,
-            output: task.positive.output,
+        const posFiles = writeSyntheticFiles(task.positive.files);
+        let posVerify;
+        try {
+          posVerify = await verifyTrialArtifacts({
+            skill: slug,
             task: task as unknown as Record<string, unknown>,
+            reply: task.positive.output,
+            sourceDir: posFiles.dir,
+            precheckPath,
+            timeoutMs,
+            traceDir: options.traceDir,
+            parentEnv: options.parentEnv,
             meta: { selftest: true, kind: "positive" },
-          },
-          timeoutMs,
-          traceDir: options.traceDir,
-          parentEnv: options.parentEnv,
-        });
-        if (posGrade.exitCode === 0) {
+          });
+        } finally {
+          posFiles.cleanup();
+        }
+        const posGrade = posVerify.precheckResult!;
+        goldReward = posVerify.reward.reward;
+        goldPass = posVerify.reward.pass;
+        if (posGrade.exitCode === 0 && posVerify.reward.pass && posVerify.reward.reward === 1.0) {
           selftest.positive_passed++;
         } else {
           if (posGrade.exitCode === 2) hadCrash = true;
           findings.push({
-            code: posGrade.record.code,
+            code: posGrade.exitCode === 0 ? "E_SELFTEST_POSITIVE" : posGrade.record.code,
             stage: "selftest:positive:" + task.id,
-            message: "precheck.mjs grade failed positive control for task " + task.id + ": " + posGrade.record.message,
+            message:
+              posGrade.exitCode === 0
+                ? "positive control for task " + task.id + " did not achieve reward=1.0, pass=true (got reward=" + posVerify.reward.reward + ", missing deliverables=" + posVerify.grading.deliverables_missing.join(",") + ")"
+                : "precheck.mjs grade failed positive control for task " + task.id + ": " + posGrade.record.message,
             fix: posGrade.record.fix ?? undefined,
             trace_path: posGrade.record.trace_path,
           });
@@ -1063,6 +1134,18 @@ export async function checkSkillEvals(
           fix: "Add a positive: { description, output } control to task " + task.id + " that precheck.mjs grade passes with exit 0.",
         });
       }
+
+      twoSidedResults.push({
+        task_id: task.id,
+        gold_reward: goldReward,
+        gold_pass: goldPass,
+        mutant_reward: mutantVerify.reward.reward,
+        mutant_pass: mutantVerify.reward.pass,
+        mutant_failed_check_ids: mutantFailedCheckIds,
+      });
+    }
+    if (twoSidedResults.length > 0) {
+      selftest.two_sided_results = twoSidedResults;
     }
     if (selftest.grade_mutants_checked > 0 && selftest.grade_mutants_caught === selftest.grade_mutants_checked) {
       passed.push("selftest grade: " + selftest.grade_mutants_caught + "/" + selftest.grade_mutants_checked + " planted mutant(s) rejected");
@@ -1244,6 +1327,16 @@ export function loadPublicEvalPack(
         exitCode: 2,
         message: file + " disagrees with manifest safety flag (manifest=" + String(ref.safety) + ", task=" + String(parsed.safety) + ")",
         fix: "Align the safety boolean between evals/manifest.json and " + relFile + ".",
+      };
+    }
+    const frontierValid = validateTaskFrontierFields(parsed as unknown as Record<string, unknown>, file);
+    if (!frontierValid.ok) {
+      return {
+        ok: false,
+        code: frontierValid.code,
+        exitCode: 2,
+        message: frontierValid.message,
+        fix: frontierValid.fix,
       };
     }
     tasks.push({ ...parsed, ...(ref.safety || parsed.safety ? { safety: true } : {}) });

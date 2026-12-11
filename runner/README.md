@@ -2,9 +2,10 @@
 
 `gskills-eval` runs two workflows for gskills skills:
 
-1. **Offline Layer-1 authoring and checks (`$0`, zero API keys, works before `fetch`):** `init`, `check`, `check-keys`, and
-   `cache purge` scaffold and validate co-located `skills/<skill>/evals/` suites, including a deterministic planted-bug
-   `selftest` on `evals/precheck.mjs` inside a strict allowlist-only child environment.
+1. **Offline Layer-1 authoring, grading, and audit (`$0`, zero API keys, works before `fetch`):** `init`, `check`,
+   `regrade`, `audit-transcripts`, `check-keys`, and `cache purge` scaffold, validate, regrade, and audit co-located
+   `skills/<skill>/evals/` suites — including a keyless two-sided artifact-only verifier `--selftest`, `$0` offline
+   regrading of archived deliverables + transcripts without mutating generation logs, and Stage-0 transcript triage.
 2. **Real-agent behavioral evaluation (Layers 2–3):** runs one gskills skill through
    [gstack-evals](https://github.com/garrytan/gstack-evals)' `skill-eval` on a real Claude Code or Codex CLI session. Each
    arm is a real install: a named GBrain release and a named gskills commit put into a throwaway home folder with a small
@@ -36,8 +37,11 @@ Try the co-located eval scaffold and keyless planted-bug check on a real skill s
 
 ```bash
 ./runner/bin/gskills-eval init --skill qr-code       # scaffold skills/qr-code/evals/ (manifest, precheck.mjs, smoke task, fixture)
-./runner/bin/gskills-eval check --skill qr-code      # validate schema, hygiene, static/grade modes, and planted-bug selftest ($0)
+./runner/bin/gskills-eval check --skill qr-code      # validate schema, hygiene, static/grade modes, and two-sided selftest ($0)
 ./runner/bin/gskills-eval check --all                # run offline checks across every skill with skills/<skill>/evals/
+./runner/bin/gskills-eval check --selftest           # run keyless 7-invariant frontier eval-loop selftest ($0 API cost)
+./runner/bin/gskills-eval regrade <run-dir>          # re-run artifact-only verifier offline at $0 LLM cost (transcripts immutable)
+./runner/bin/gskills-eval audit-transcripts <dir>    # surface top failed, infra-error, regressive-flip, and unexpected-pass trials
 ./runner/bin/gskills-eval check-keys --tier 1        # fail closed (E_EVAL_KEYS_MISSING) if required provider keys are unset
 ./runner/bin/gskills-eval cache purge                # clear cached public control-arm receipts
 ```
@@ -93,6 +97,15 @@ Seven cost-engineering levers and forwarded runner flags:
 - `--no-control-cache` / `--refresh-control`: bypass or refresh the durable public control-arm cache (`GSKILLS_CONTROL_CACHE_DIR`, default `<state>/cache/control`, keyed on full arm/catalog/policy/task closure). Under `--custody`, control caching is unconditionally disabled.
 - `--resolver-mode static|keyword|none`, `--max-tool-output-bytes <n>`, `--artifact-max-bytes <n>`: `keyword` builds arm-scoped `LocalSkillIndex` configs (with `forbiddenSlugs` on masked controls) for resolver offering telemetry; `vector` and `hybrid` fail closed before arm builds until an embedding provider is configured. Artifact bounds compress transcripts to `.jsonl.zst`, which `record` reads transparently. Managed runs also emit `gskills-control-cache.json` and `gskills-early-stop.json`.
 - `--require-keys`: fail closed at preflight with `E_EVAL_KEYS_MISSING` before Docker builds or trials when any required API key is unset.
+
+### Frontier eval-loop reliability controls
+
+- **Artifact-only verifier boundary & multi-channel `reward.json` / `grading.json`:** after each trial finishes, only declared `deliverables` (or filtered non-grader workspace artifacts with symlinks, traversal, `.git`, tests, graders, and transcripts stripped) are staged into a clean verifier directory and archived under `deliverables/`. Each trial emits `reward.json` (`{ reward, pass, submission_exists, build_ok, checks_passed, checks_total, overall_score }`, plus `infra_error` and `model_failure`) and `grading.json` (checks, 4-axis scorecard, trajectory checkpoints, verifier provenance, and host resource envelope).
+- **`$0` offline regrade:** `gskills-eval regrade <run-dir> [--precheck <path>] [--tasks <path>] [--json]` re-runs deterministic artifact-only prechecks against archived `deliverables/` and transcripts (`.ndjson`, `.jsonl`, and `.zst`) without calling any model API or mutating original generation transcripts, writing updated `reward.json`, `grading.json`, and `regrade-summary.json`.
+- **4-bucket invocation tags & 4-axis trial scorecard:** tasks may optionally declare `invocation_bucket` (`explicit | implicit | contextual | negative_control`), `should_trigger` (defaults to `false` for `negative_control`, `true` otherwise), `deliverables`, `protected_paths`, `positive.files`, and `mutant.files` / `mutant.expected_check_id`. Every trial records a 4-axis scorecard (`outcome`, `process`, `style_hygiene`, `efficiency`) including trajectory `regressive_flips` (pass-to-fail regressions across verification checkpoints).
+- **Infra-error vs model-failure separation & host envelope:** timeouts, rate limits, harness crashes, verifier crashes, and silent empty-200 / thinking-cap completions (`infra_error: "empty_200_or_thinking_cap"`) are recorded separately from `model_failure` and excluded from `model_pass_rate` denominators. Every trial stamps its host resource envelope (CPU count, RAM, timeout, UTC timestamps, optional `--cpu-floor` / `--mem-floor-mb` / `--cpu-ceiling` / `--mem-ceiling-mb`).
+- **Interleaved paired-arm scheduling & Anthropic 5m prompt-cache TTL guard:** managed runs record task-by-task interleaved paired schedules (`gskills-schedule.json`) to neutralize time-of-day drift. Under `--cost-eval`, runs with Anthropic models fail closed (`E_ANTHROPIC_CACHE_TTL_CONTAMINATION`) when paired arms would share a prompt cache within Anthropic's 5-minute (300s) TTL window unless isolated via separate keys, `--arm-prefix-isolation`, or `--sequential-cost-arms` with `--cache-cooldown-s` (default `310`).
+- **Reasoning-model guards & Stage-0 transcript audit:** reasoning models automatically receive a `>= 300s` timeout floor, and Gemini 4 Neon / Carbon default to explicit `--max-output-tokens 24576` when unset (failing closed with `E_REASONING_GUARD` if explicitly set `<= 16384`). `gskills-eval audit-transcripts <run-dir> [--limit 10] [--json]` surfaces top infra errors, negative-control overtriggers, unexpected control passes, regressive flips, and model failures for Stage-0 inspection.
 
 Every other runner flag goes through unchanged (`--tasks-only`, `--calibrate`, `--smoke`, `--out`, `--judge-model`, and so on).
 
@@ -248,7 +261,10 @@ reservation. Plan budgets for both.
 | `E_EVAL_HYGIENE` / `E_EVAL_FIXTURE_CAP` / `E_EVAL_EDGE_UNCOVERED` | Symlink, `SKILL.md` fixture, fixture byte-cap breach, or uncovered `RESEARCH.md` `EC-*` edge under `skills/<skill>/evals/`. |
 | `E_EVAL_SKILL_NOT_FOUND` / `E_EVAL_EXISTS` / `E_EVAL_ROUTING_INVALID` | `init` or `check` named a skill with no `skills/<skill>/SKILL.md`, `init` would overwrite existing eval files without `--force`, or a `routing-eval.jsonl` line is not valid JSON. |
 | `E_PRECHECK_ASSERT` | The scaffolded `evals/precheck.mjs` found a failed assertion (exit 1), as opposed to a could-not-run error (`E_PRECHECK_ERROR`, exit 2). |
-| `E_SELFTEST_VACUOUS` | `evals/precheck.mjs` passed a planted-bug mutant (vacuous grader). |
+| `E_SELFTEST_VACUOUS` / `E_SELFTEST_POSITIVE` / `E_SELFTEST_CHECK_MISMATCH` | Two-sided selftest failed: grader passed a planted-bug mutant (vacuous), rejected a declared gold-oracle fixture, or missed the mutant's `expected_check_id`. |
+| `E_ANTHROPIC_CACHE_TTL_CONTAMINATION` | `--cost-eval` with Anthropic models would share a prompt cache across paired arms inside the 5-minute (300s) TTL window without key/prefix isolation or `--sequential-cost-arms` cooldown (`>= 300s`). |
+| `E_REASONING_GUARD` | A Gemini 4 reasoning model was explicitly configured with an unsafe `--max-output-tokens <= 16384` budget (risking empty-200 thinking-cap truncation). |
+| `E_REGRADE_INPUT` / `E_AUDIT_INPUT` / `E_VERIFIER` | Invalid or missing `regrade` / `audit-transcripts` run directory, or verifier isolation error. |
 | `E_PRECHECK_ERROR` | `evals/precheck.mjs` crashed, was killed by a signal, exceeded its process-group timeout, or emitted invalid JSON (parent always synthesizes structured exit-2 JSON with `outcome_state: "incomplete:precheck_error"` and a redacted `trace_path`). |
 | `E_CONTROL_CACHE_CORRUPT` | Cached control-arm receipt failed JSON or SHA-256 content-digest verification and was rejected as corrupt. |
 | `E_EVAL_KEYS_MISSING` | Required API key env vars for the selected models/judges are unset (`check-keys` or `--require-keys`). |

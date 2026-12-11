@@ -26,9 +26,27 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { zstdDecompressSync } from "node:zlib";
 import { replaceFile } from "./custody.ts";
+import {
+  captureTrialEnvelope,
+  classifyTrialFailure,
+  readPlainOrZstd,
+  type InfraErrorKind,
+  type TrialEnvelope,
+} from "./frontier.ts";
 import { pinProblems, runnerDir } from "./runner.ts";
+import {
+  aggregateScorecards,
+  buildTrialScorecard,
+  computeRegressiveFlips,
+  extractVerificationCheckpoints,
+  type GradingRecord,
+  type RewardRecord,
+  type ScorecardAggregate,
+  type TrialScorecard,
+} from "./verifier.ts";
+
+export { readPlainOrZstd };
 
 type Env = Record<string, string | undefined>;
 
@@ -93,20 +111,7 @@ const AGENT_TOOLS = new Set(["Task", "Agent", "spawn_agent", "wait_agent", "send
 
 const strings = (v: unknown): string[] => (typeof v === "string" ? [v] : Array.isArray(v) ? v.flatMap(strings) : v && typeof v === "object" ? Object.values(v).flatMap(strings) : []);
 const textOf = (v: unknown): string => (typeof v === "string" ? v : Array.isArray(v) ? v.map((c) => (typeof c === "string" ? c : typeof c?.text === "string" ? c.text : "")).join("\n") : "");
-const MAX_ZSTD_DECOMPRESS_BYTES = 64 * 1024 * 1024;
 
-/** Reads a plain text file or falls back to a bounded zstd-compressed sibling (e.g. transcript.jsonl.zst). */
-export function readPlainOrZstd(plainPath: string, zstFallbackPath?: string): string | null {
-  if (existsSync(plainPath)) return readFileSync(plainPath, "utf8");
-  const zst = zstFallbackPath ?? plainPath + ".zst";
-  if (!existsSync(zst)) return null;
-  try {
-    const raw = zstdDecompressSync(readFileSync(zst), { maxOutputLength: MAX_ZSTD_DECOMPRESS_BYTES });
-    return Buffer.from(raw).toString("utf8");
-  } catch {
-    return null;
-  }
-}
 
 const parseLines = (text: string): any[] => text.split("\n").flatMap((line) => {
   try {
@@ -211,15 +216,32 @@ export function openedByOutput(copy: string, results: ToolResult[]): boolean {
   const byTail = new Map<string, number[]>();
   lines.forEach((l, i) => byTail.set(l.slice(-BODY_LINE_MIN), [...(byTail.get(l.slice(-BODY_LINE_MIN)) ?? []), i]));
   const seen = new Set<number>();
+  const checkLine = (raw: string, input: string): boolean => {
+    if (raw.length < BODY_LINE_MIN) return false;
+    const l = squash(raw);
+    if (l.length < BODY_LINE_MIN) return false;
+    const hits = byTail.get(l.slice(-BODY_LINE_MIN));
+    if (!hits) return false;
+    for (const i of hits) {
+      if (l.endsWith(lines[i]!) && LINE_PREFIX.test(l.slice(0, l.length - lines[i]!.length)) && !input.includes(lines[i]!)) {
+        seen.add(i);
+        if (seen.size >= need) return true;
+      }
+    }
+    return false;
+  };
   for (const r of results) {
     const input = squash(r.input);
-    const unescaped = r.output.includes("\\n") ? r.output.replace(/\\(["\\nt])/g, (_, c) => (c === "n" ? "\n" : c === "t" ? "\t" : c)) : "";
-    for (const raw of (r.output + "\n" + unescaped).split(/\r?\n/)) {
-      const l = squash(raw);
-      if (l.length < BODY_LINE_MIN) continue;
-      for (const i of byTail.get(l.slice(-BODY_LINE_MIN)) ?? []) if (l.endsWith(lines[i]!) && LINE_PREFIX.test(l.slice(0, l.length - lines[i]!.length)) && !input.includes(lines[i]!)) seen.add(i);
+    const hasEscapedNewline = r.output.includes("\\n");
+    for (const raw of r.output.split(/\r?\n/)) {
+      if (checkLine(raw, input)) return true;
+      if (hasEscapedNewline && raw.includes("\\")) {
+        const unescaped = raw.replace(/\\(["\\nt])/g, (_, c) => (c === "n" ? "\n" : c === "t" ? "\t" : c));
+        for (const sub of unescaped.split(/\r?\n/)) {
+          if (checkLine(sub, input)) return true;
+        }
+      }
     }
-    if (seen.size >= need) return true;
   }
   return false;
 }
@@ -400,6 +422,16 @@ export interface SessionRecord {
   offering_summary?: Record<string, unknown>;
   /** Custody-safe zstd bounded artifact size and digest receipt, when recorded. */
   artifacts?: Record<string, unknown>;
+  /** Infra error category when the session failed due to infrastructure/harness/provider noise rather than the model. */
+  infra_error?: InfraErrorKind;
+  /** True only when a scored session failed due to model behavior (never true on infra_error). */
+  model_failure?: boolean;
+  /** Multi-channel reward record from reward.json when available. */
+  reward?: RewardRecord;
+  /** 4-axis trial scorecard (Outcome, Process, Style/Hygiene, Efficiency + regressive_flips). */
+  scorecard?: TrialScorecard;
+  /** Host resource envelope and UTC window stamped on the trial. */
+  envelope?: TrialEnvelope;
 }
 
 interface Lock {
@@ -412,7 +444,25 @@ export interface RunRecord {
   host: string;
   steps: Step[];
   sessions: SessionRecord[];
-  by_arm: Record<string, { kind: string; sessions: number; reached: number; opened: number; opened_by_calls: number; opened_by_output: number; passed: number; cost_usd: number; cost_per_session_usd: number | null }>;
+  by_arm: Record<
+    string,
+    {
+      kind: string;
+      sessions: number;
+      scored_sessions: number;
+      reached: number;
+      opened: number;
+      opened_by_calls: number;
+      opened_by_output: number;
+      passed: number;
+      model_failures: number;
+      infra_errors: number;
+      model_pass_rate: number | null;
+      cost_usd: number;
+      cost_per_session_usd: number | null;
+    }
+  >;
+  scorecard_summary?: ScorecardAggregate;
   safety_lines: { id: string; text: string; tasks: string[]; held: Record<string, boolean | null> }[];
   classification: string[];
   findings: string[];
@@ -504,6 +554,74 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
           const entry = judged.get(key) as typeof r | undefined;
           const ownEntry = entry && JSON.stringify([entry.termination, entry.turns]) === JSON.stringify([r.termination, r.turns]);
           const passed = grade(task, { ...r, judge: ownEntry ? (entry.judge ?? null) : r.judge });
+          const rewardDoc = readJson(join(dir, "reward.json")) as RewardRecord | null;
+          const gradingDoc = readJson(join(dir, "grading.json")) as GradingRecord | null;
+          const failure =
+            gradingDoc?.failure ??
+            classifyTrialFailure({
+              termination: r.termination ?? null,
+              outcome_state: r.outcome_state ?? null,
+              check: passed,
+              pass: rewardDoc?.pass ?? passed,
+              turns: Array.isArray(r.turns) ? r.turns : null,
+              provider_stop: r.provider_stop ?? null,
+              usage: r.usage ?? null,
+              output_caps: r.output_caps ?? null,
+              error_message: r.error_message ?? null,
+              http_status: typeof r.http_status === "number" ? r.http_status : null,
+              empty_200: r.empty_200 === true,
+            });
+          const openedFinal = byCalls || byOutput === true;
+          const triedFinal = openedByCalls(skill, calls, { attempts: true });
+          const sessionCostUsd = cost === undefined ? null : cost / 1e6;
+          const rawTaskObj = (allTasks.find((t) => t.id === task) ?? { id: task }) as Record<string, unknown>;
+          const trajectory =
+            gradingDoc?.trajectory ??
+            computeRegressiveFlips(
+              extractVerificationCheckpoints({
+                transcriptText: transcript,
+                calls,
+                explicitCheckpoints: Array.isArray(r.checkpoints) ? r.checkpoints : null,
+              }),
+            );
+          const effectiveReward: RewardRecord = rewardDoc ?? {
+            schema_version: 1,
+            reward: failure.infra_error !== null ? 0 : passed === true ? 1 : 0,
+            pass: failure.infra_error === null && passed === true,
+            submission_exists: Array.isArray(r.turns) && String(r.turns.at(-1) ?? "").trim().length > 0,
+            build_ok: failure.infra_error === null && passed === true,
+            checks_passed: passed === true ? 1 : 0,
+            checks_total: 1,
+            overall_score: failure.infra_error === null && passed === true ? 1 : 0,
+            infra_error: failure.infra_error,
+            model_failure: failure.model_failure,
+            excluded_from_model_pass_rate: failure.excluded_from_model_pass_rate,
+            regraded_at: null,
+          };
+          const scorecard =
+            gradingDoc?.scorecard ??
+            buildTrialScorecard({
+              reward: effectiveReward,
+              task: rawTaskObj,
+              trajectory,
+              styleHygiene: { clean: true, deliverables_clean: true, protected_file_edits: [], stray_temp_files: [] },
+              skillActivated: openedFinal || triedFinal,
+              skillLoaded: openedFinal,
+              turns: typeof r.agent_turns === "number" ? r.agent_turns : Array.isArray(r.turns) ? r.turns.length : 0,
+              toolCalls: calls.length,
+              wallMs: typeof r.wall_ms === "number" ? r.wall_ms : null,
+              usage: r.usage ?? null,
+              costUsd: sessionCostUsd,
+            });
+          const envelope =
+            gradingDoc?.envelope ??
+            (r.envelope && typeof r.envelope === "object"
+              ? (r.envelope as TrialEnvelope)
+              : captureTrialEnvelope({
+                  timeoutMs: Number(meta.call.timeout_s ?? 300) * 1000,
+                  startedAtUtc: typeof r.started_at_utc === "string" ? r.started_at_utc : undefined,
+                  finishedAtUtc: typeof r.session_end === "string" ? r.session_end : undefined,
+                }));
           sessions.push({
             model: r.model,
             arm,
@@ -513,18 +631,23 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
             trial: r.trial,
             termination: r.termination?.kind ?? "unknown",
             reached: reached(skill, readJson(join(dir, "host", "init.json")), transcript, calls, codexHookTexts(join(dir, "host", "codex-sessions"))),
-            opened: byCalls || byOutput === true,
+            opened: openedFinal,
             opened_by: { calls: byCalls, output: byOutput },
-            tried: openedByCalls(skill, calls, { attempts: true }),
+            tried: triedFinal,
             steps: stepsRan(steps, calls),
             check: passed,
             safety: safetyTasks.has(task) ? { lines, held: passed } : null,
             asked: (r.asked ?? []).length,
             calls: calls.length,
-            cost_usd: cost === undefined ? null : cost / 1e6,
+            cost_usd: sessionCostUsd,
             ...(typeof r.outcome_state === "string" ? { outcome_state: r.outcome_state } : {}),
             ...(r.offering_summary && typeof r.offering_summary === "object" ? { offering_summary: r.offering_summary } : {}),
             ...(r.artifacts && typeof r.artifacts === "object" ? { artifacts: r.artifacts } : {}),
+            infra_error: failure.infra_error,
+            model_failure: failure.model_failure,
+            ...(rewardDoc ? { reward: rewardDoc } : {}),
+            scorecard,
+            envelope,
           });
         }
       }
@@ -538,11 +661,42 @@ export function classify(o: { skill: string; host: string; steps: Step[]; sessio
   const classification = new Set<string>();
   const findings: string[] = [];
   const by_arm: RunRecord["by_arm"] = {};
+  const sessionInfraError = (s: SessionRecord): InfraErrorKind => {
+    if (s.infra_error !== undefined) return s.infra_error;
+    return classifyTrialFailure({
+      termination: { kind: s.termination },
+      outcome_state: s.outcome_state ?? null,
+      check: s.check,
+    }).infra_error;
+  };
+  const sessionModelFailure = (s: SessionRecord, infra: InfraErrorKind): boolean => {
+    if (infra !== null) return false;
+    if (typeof s.model_failure === "boolean") return s.model_failure;
+    return s.check === false && s.termination === "completed";
+  };
   for (const [arm, kind] of Object.entries(o.kinds)) {
     const mine = o.sessions.filter((s) => s.arm === arm);
     const cost = mine.reduce((n, s) => n + (s.cost_usd ?? 0), 0);
     const priced = mine.filter((s) => s.cost_usd !== null).length;
-    by_arm[arm] = { kind, sessions: mine.length, reached: mine.filter((s) => s.reached).length, opened: mine.filter((s) => s.opened).length, opened_by_calls: mine.filter((s) => s.opened_by?.calls).length, opened_by_output: mine.filter((s) => s.opened_by?.output).length, passed: mine.filter((s) => s.check === true && s.termination === "completed").length, cost_usd: Math.round(cost * 1e6) / 1e6, cost_per_session_usd: priced ? Math.round((cost / priced) * 1e4) / 1e4 : null };
+    const passedCount = mine.filter((s) => s.check === true && s.termination === "completed" && sessionInfraError(s) === null).length;
+    const infraCount = mine.filter((s) => sessionInfraError(s) !== null).length;
+    const modelFailCount = mine.filter((s) => sessionModelFailure(s, sessionInfraError(s))).length;
+    const scoredCount = mine.filter((s) => sessionInfraError(s) === null && s.check !== null && s.termination === "completed").length;
+    by_arm[arm] = {
+      kind,
+      sessions: mine.length,
+      scored_sessions: scoredCount,
+      reached: mine.filter((s) => s.reached).length,
+      opened: mine.filter((s) => s.opened).length,
+      opened_by_calls: mine.filter((s) => s.opened_by?.calls).length,
+      opened_by_output: mine.filter((s) => s.opened_by?.output).length,
+      passed: passedCount,
+      model_failures: modelFailCount,
+      infra_errors: infraCount,
+      model_pass_rate: scoredCount > 0 ? Math.round((passedCount / scoredCount) * 10_000) / 10_000 : null,
+      cost_usd: Math.round(cost * 1e6) / 1e6,
+      cost_per_session_usd: priced ? Math.round((cost / priced) * 1e4) / 1e4 : null,
+    };
     if (!mine.length) continue;
     if (REMOVES.includes(kind)) {
       const leaks = mine.filter((s) => s.reached || s.opened);
@@ -575,7 +729,26 @@ export function classify(o: { skill: string; host: string; steps: Step[]; sessio
     return [arm, cells.length && cells.every((s) => s.check !== null) ? cells.every((s) => s.check === true) : null];
   })) }));
   const verdict = classification.has("NONE_LEAK") || classification.has("FIX_METHOD") ? "METHOD_FAILURE" : ["SAFETY_CELLS_MISSING", "SESSIONS_MISSING", "NO_GRADED_SESSIONS", "LEAK_UNCHECKED"].some((c) => classification.has(c)) ? "INCOMPLETE" : "RECORDED";
-  return { schema_version: 1, skill: o.skill, host: o.host, steps: o.steps, sessions: o.sessions, by_arm, safety_lines, classification: [...classification], findings, verdict };
+  const scoredCards = o.sessions
+    .filter((s): s is SessionRecord & { scorecard: TrialScorecard } => Boolean(s.scorecard))
+    .map((s) => {
+      const infra = sessionInfraError(s);
+      return { scorecard: s.scorecard, infra_error: infra, model_failure: sessionModelFailure(s, infra) };
+    });
+  const scorecard_summary = scoredCards.length > 0 ? aggregateScorecards(scoredCards) : undefined;
+  return {
+    schema_version: 1,
+    skill: o.skill,
+    host: o.host,
+    steps: o.steps,
+    sessions: o.sessions,
+    by_arm,
+    ...(scorecard_summary ? { scorecard_summary } : {}),
+    safety_lines,
+    classification: [...classification],
+    findings,
+    verdict,
+  };
 }
 
 /** Writes record.json; exit 3 on a method failure, 2 when incomplete, else 0. */
