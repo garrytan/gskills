@@ -29,7 +29,8 @@ import {
   type Harness,
 } from './block.js';
 import { readReceipt } from './catalog-files.js';
-import { createDisabledClaudePluginChecker, findLiveDocInCatalog } from './sources.js';
+import { createDisabledClaudePluginChecker, displayPluginSkillId, findLiveDocInCatalog } from './sources.js';
+import { queryTermsWithIntent, stripNegatedClauses } from './tokenize.js';
 import {
   composeFixFor,
   expandComposedSkills,
@@ -796,29 +797,34 @@ function openCatalogsAndLookupSkills(
     for (const entry of openedEntries) {
       const { catalog, reader, receipt, viewIndex, namesOnly } = entry;
       const singleView = viewIndex >= 0 ? views[viewIndex]! : null;
-      for (const probeId of idsToProbe) {
-        if (found.has(probeId)) continue;
-        const doc = singleView && isDisabledPluginDoc
-          ? findLiveDocInCatalog(singleView, viewIndex, probeId, isDisabledPluginDoc, checkDeadline)
-          : reader.docOfId(probeId);
-        if (doc < 0) continue;
-        if (!receipt && catalog === CLAUDE_PLUGINS_CATALOG && disabledClaudePlugins?.length) continue;
-        const m = reader.meta(doc);
-        if (m.dep) continue;
-        if (audience === 'others' && m.aud) continue;
-        if (!found.has(m.id)) {
-          found.set(m.id, {
-            id: m.id,
-            name: m.name,
-            summary: m.summary,
-            ...(m.path ? { path: m.path } : {}),
-            catalog,
-            namesOnly,
-            ...(m.aud ? { aud: m.aud } : {}),
-            ...(m.cmp?.length ? { hasComposes: true } : {}),
-            ...(viewIndex >= 0 ? { catalogIndex: viewIndex, docIndex: doc } : {}),
-          });
+      try {
+        for (const probeId of idsToProbe) {
+          if (found.has(probeId)) continue;
+          const doc = singleView && isDisabledPluginDoc
+            ? findLiveDocInCatalog(singleView, viewIndex, probeId, isDisabledPluginDoc, checkDeadline)
+            : reader.docOfId(probeId);
+          if (doc < 0) continue;
+          if (!receipt && catalog === CLAUDE_PLUGINS_CATALOG && disabledClaudePlugins?.length) continue;
+          const m = reader.meta(doc);
+          if (m.dep) continue;
+          if (audience === 'others' && m.aud) continue;
+          const displayId = displayPluginSkillId(m);
+          if (!found.has(probeId)) {
+            found.set(probeId, {
+              id: displayId,
+              name: m.name,
+              summary: m.summary,
+              ...(m.path ? { path: m.path } : {}),
+              catalog,
+              namesOnly,
+              ...(m.aud ? { aud: m.aud } : {}),
+              ...(m.cmp?.length ? { hasComposes: true } : {}),
+              ...(viewIndex >= 0 ? { catalogIndex: viewIndex, docIndex: doc } : {}),
+            });
+          }
         }
+      } catch {
+        // Isolate a damaged catalog's metadata errors so healthy catalogs still surface books.
       }
     }
     return { views, readers, found, isDisabledPluginDoc };
@@ -949,11 +955,18 @@ export function applyBookIndexSurfacing(
       }
     }
 
+    // Mirror resolveSkills negation stripping: never surface a book for a pure prohibition.
+    const positivePrompt = stripNegatedClauses(params.prompt);
+    const positiveTerms = queryTermsWithIntent(positivePrompt).terms;
+    if (positivePrompt !== params.prompt && positiveTerms.length === 0 && !/[$@\/][A-Za-z0-9]/.test(positivePrompt)) {
+      return { output: out, pending };
+    }
+
     // Mirror resolveSkills 50% pacing:
     // past 50% session spend with no skill suggestions, only strong title/slug matches qualify.
     const requireStrong =
       sessionTokenBudget > 0 && spentFrac >= 0.5 && out.suggestions.length === 0;
-    const match = matchBookIndex(params.prompt, index, {
+    const match = matchBookIndex(positivePrompt, index, {
       defaultStoreId: bookSurfacing.defaultStoreId,
       disabledSkills: bookSurfacing.disabledSkills,
       availableSkills: opened.found,

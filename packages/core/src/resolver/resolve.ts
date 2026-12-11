@@ -68,7 +68,7 @@ import { ensureDir, writeFileAtomic } from './fsutil.js';
 import { EXCLUDE_MAX, MATCH_STRENGTHS, type MatchStrength, STRENGTH_FIELDS, TOP_GATE_DEFAULT, TOP_GATE_MAX, TOP_K_DEFAULT, TOP_K_MAX, V4_GATE_BASE, V4_GATE_BODY_ONLY_FLOOR, V4_GATE_CATALOG_REF, V4_GATE_CATALOG_SLOPE, V4_GATE_LEN_REF, V4_GATE_LEN_SLOPE, V4_GATE_NGRAM_WEIGHT, V4_GATE_SINGLE_TERM_FLOOR, V4_GATE_SINGLE_TERM_LONG_FLOOR, V4_GATE_SINGLE_TERM_LONG_LEN } from './limits.js';
 import { queryTermsWithIntent, stripNegatedClauses, TOKENIZER_ID, type QueryTerm } from './tokenize.js';
 import { corruptIndexError, EXACT_NAME_PREFIX, incompatibleIndexError, IndexReader, RANKER_ID, RANKER_VERSION, SUPPORTED_READ_RANKER_VERSIONS } from './index-format.js';
-import { canonicalPluginSkillId, createDisabledClaudePluginChecker, findLiveDocInCatalog, isShadowedByLivePluginSibling } from './sources.js';
+import { canonicalPluginSkillId, createDisabledClaudePluginChecker, displayPluginSkillId, findLiveDocInCatalog, isShadowedByLivePluginSibling } from './sources.js';
 import { NGRAM_FLOOR } from './ngram.js';
 import { assertCatalogName, catalogFile, logsDir } from './paths.js';
 import { extractSelectorCandidates, isAcknowledgement, mentionsSkillNormalized, rankIndex, reasonText, type CorpusStats, type RankResult } from './rank.js';
@@ -782,14 +782,24 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     let pick: Extract<PickOutcome, { ok: true }> | null = null;
     if (pickerOn) {
       const descriptions = loaded.map(l => readPickerDescriptions(home, l));
-      const offer = (c: number, doc: number) => { if (isDisabledPluginDoc(c, doc)) return; const m = metaOf(c, doc); if (!m.dep && !(others && m.aud) && !excluded.has(m.id) && !isShadowed(m.id, c) && !offered.has(m.id)) offered.set(m.id, { c, doc }); };
+      const offer = (c: number, doc: number) => {
+        if (isDisabledPluginDoc(c, doc)) return;
+        const m = metaOf(c, doc);
+        const dispId = displayPluginSkillId(m);
+        if (!m.dep && !(others && m.aud) && !excluded.has(m.id) && !excluded.has(dispId) && !isShadowed(dispId, c) && !offered.has(dispId)) {
+          offered.set(dispId, { c, doc });
+        }
+      };
       const fullCatalog = total <= PICKER_FULL_CATALOG_MAX;
       if (fullCatalog) loaded.forEach((l, c) => { for (let d = 0; d < l.ix.n; d++) offer(c, d); });
       else {
         await awaitVectors();
         selectPickerShortlist(loaded, ranks, cos, others, excluded, isShadowed, offer, () => offered.size, check);
       }
-      const skills: PickerSkill[] = [...offered].map(([id, { c, doc }]) => ({ id, description: loaded[c]!.receipt.catalog.hints === 'names_only' ? '' : descriptions[c]?.get(id) ?? metaOf(c, doc).summary }));
+      const skills: PickerSkill[] = [...offered].map(([id, { c, doc }]) => {
+        const m = metaOf(c, doc);
+        return { id, description: loaded[c]!.receipt.catalog.hints === 'names_only' ? '' : descriptions[c]?.get(m.id) ?? descriptions[c]?.get(id) ?? m.summary };
+      });
       const r0 = performance.now();
       const left = Math.max(0, (opts.deadlineMs ?? Infinity) - (performance.now() - t0) - PICKER_RENDER_RESERVE_MS);
       const wait = routerTimeoutMs(input.harness, settings.router) - (r0 - waitStart);
@@ -857,14 +867,14 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         if ((++checked & 63) === 0) check();
         if (isDisabledPluginDoc(c, r.doc)) continue;
         const m = metaOf(c, r.doc);
-        if (!seen.has(m.id) && !isShadowed(m.id, c) && mentionsSkillNormalized(normMsg, m.id, m.name, m.ns)) admit({ c, doc: r.doc, score: r.score, ratio: r.ratio, id: m.id, explicit: true });
+        if (!seen.has(m.id) && !isShadowed(displayPluginSkillId(m), c) && mentionsSkillNormalized(normMsg, m.id, m.name, m.ns)) admit({ c, doc: r.doc, score: r.score, ratio: r.ratio, id: m.id, explicit: true });
       }
       for (const d of exactDocs[c]!) {
         if (window.length >= kEff) break;
         if ((++checked & 63) === 0) check();
         if (isDisabledPluginDoc(c, d)) continue;
         const m = metaOf(c, d);
-        if (!seen.has(m.id) && !isShadowed(m.id, c) && mentionsSkillNormalized(normMsg, m.id, m.name, m.ns)) admit({ c, doc: d, score: 0, ratio: 0, id: m.id, explicit: true });
+        if (!seen.has(m.id) && !isShadowed(displayPluginSkillId(m), c) && mentionsSkillNormalized(normMsg, m.id, m.name, m.ns)) admit({ c, doc: d, score: 0, ratio: 0, id: m.id, explicit: true });
       }
     });
     if (!pick && noLexOrNgram && !nearHit && window.length === 0) {
@@ -872,9 +882,10 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     }
     for (const id of pick?.ids ?? []) {
       const at = offered.get(id)!;
-      if (!seen.has(id)) {
+      const m = metaOf(at.c, at.doc);
+      if (!seen.has(id) && !seen.has(m.id)) {
         const hit = ranks[at.c]!.ranked.find(r => r.doc === at.doc);
-        admit({ ...at, score: hit?.score ?? 0, ratio: hit?.ratio ?? 0, id, explicit: false, picked: true });
+        admit({ ...at, score: hit?.score ?? 0, ratio: hit?.ratio ?? 0, id: m.id, explicit: false, picked: true });
       }
     }
     if (pick && window.length === 0 && pick.ids.length === 0) return finish({ ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match' }, { tokens: 0, suggested: [], resuggested: [] });
@@ -888,7 +899,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           if ((++mergeChecked & 255) === 0) check();
           if (isDisabledPluginDoc(c, r.doc)) continue;
           const m = metaOf(c, r.doc);
-          if (isShadowed(m.id, c)) continue;
+          if (isShadowed(displayPluginSkillId(m), c)) continue;
           lexEntries.push({ c, doc: r.doc, score: r.score, ratio: r.ratio, id: m.id, name: m.name });
         }
       });
@@ -986,7 +997,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         near(x) ? `meaning: cosine ${cos[x.c]![x.doc]!.toFixed(3)}` : '',
       ].filter(Boolean).join('; ');
       return {
-        id: m.id,
+        id: displayPluginSkillId(m),
         name: m.name,
         score: round4(x.score),
         summary: namesOnly ? '' : m.summary,
@@ -1012,6 +1023,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         namesOnly: Boolean(opts.namesOnly),
         depLast: state.dep_last,
         check,
+        onInternalError: (e) => logUnexpected(home, opts.runtime.hostVersion, e),
         ...(disabledPluginChecker ? { isDisabledPluginDoc: disabledPluginChecker } : {}),
       });
     }
@@ -1123,15 +1135,17 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       suggestions = rg.keptLines.map(line => {
         const primary = line.recordKey ? pickedByKey.get(line.recordKey) : pickedById.get(line.id);
         if (primary) {
-          keptPrimaryIds.push(primary.id);
+          keptPrimaryIds.push(displayPluginSkillId(metaOf(primary.c, primary.doc)));
           return buildPrimarySuggestion(primary, line.namesOnly, line.composedBy);
         }
-        keptDepOnlyIds.push(line.id);
-        const cm = exp.childMetaById.get(line.id)!;
+        const cm = exp.childMetaById.get(line.id)
+          ?? [...exp.childMetaById.values()].find(v => line.recordKey === `${v.c}:${v.doc}`)!;
+        const dispChildId = displayPluginSkillId(cm.meta);
+        keptDepOnlyIds.push(dispChildId);
         const parents = line.composedBy ?? cm.composedFor;
         const mode = line.composeMode ?? cm.mode;
         return {
-          id: cm.meta.id,
+          id: dispChildId,
           name: cm.meta.name,
           score: 0,
           summary: line.namesOnly ? '' : cm.meta.summary,
@@ -1164,7 +1178,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       const lines: BlockLine[] = picked.map(x => {
         const m = metaOf(x.c, x.doc);
         const namesOnly = Boolean(opts.namesOnly) || loaded[x.c]!.receipt.catalog.hints === 'names_only';
-        return { id: m.id, name: m.name, summary: m.summary, ...(m.path ? { path: m.path } : {}), namesOnly, ...(!namesOnly && m.hdocs?.length ? { hardeningDocs: m.hdocs } : {}) };
+        return { id: displayPluginSkillId(m), name: m.name, summary: m.summary, ...(m.path ? { path: m.path } : {}), namesOnly, ...(!namesOnly && m.hdocs?.length ? { hardeningDocs: m.hdocs } : {}), recordKey: `${x.c}:${x.doc}` };
       });
       const pathRouted = opts.pathRouted ?? effectivePathRouted(input.harness, opts.runtime);
       let r = renderBlock(lines, { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, pathRouted, cap: Math.min(BLOCK_TOKEN_CAP, remaining) });
@@ -1174,12 +1188,8 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       const kept = picked.slice(0, r.kept);
       block = r.block;
       blockTokens = r.tokens;
-      keptPrimaryIds = kept.map(x => x.id);
-      suggestions = kept.map(x => {
-        const m = metaOf(x.c, x.doc);
-        const namesOnly = lines.find(l => l.id === m.id)!.namesOnly;
-        return buildPrimarySuggestion(x, namesOnly);
-      });
+      keptPrimaryIds = kept.map(x => displayPluginSkillId(metaOf(x.c, x.doc)));
+      suggestions = kept.map((x, idx) => buildPrimarySuggestion(x, lines[idx]!.namesOnly));
       if (settings.compose.explicitlyDisabled || settings.compose.invalid !== null) {
         composeReport = {
           disabled: true,

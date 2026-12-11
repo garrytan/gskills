@@ -149,7 +149,8 @@ const SUBJECT_BEFORE_NEG: ReadonlySet<string> = new Set([
   'i', 'we', 'you', 'they', 'he', 'she', 'it', 'who', 'that', 'which',
 ]);
 const NEG_POS_ACTION = 'use|run|invoke|load|build|fix|write|create|generate|render|make|add|update|check|return|show|keep|draft|help|leave|just|only|instead|please';
-const NEG_CLAUSE_TAIL = `(?:[^!?;—–\\n,.\\s]+|\\s+(?!(?:but|instead|however|just)\\b|(?:and|then)\\s+(?:(?:${NEG_POS_ACTION})\\b|[$\\/][a-z0-9]))|,(?!\\s*(?:and|but|so|then|${NEG_POS_ACTION})\\b)|\\.(?!\\s|$))*`;
+// Never consume \r or \n inside a prohibition clause: a line break always terminates the clause.
+const NEG_CLAUSE_TAIL = `(?:[^!?;—–\\r\\n,.\\s]+|[ \\t]+(?!(?:but|instead|however|just|when|while)\\b|(?:and|then)[ \\t]+(?:(?:${NEG_POS_ACTION})\\b|[$\\/][a-z0-9]))|,(?![ \\t]*(?:and|but|so|then|${NEG_POS_ACTION})\\b)|\\.(?!\\s|$))*`;
 const IMPERATIVE_NEG_RE = new RegExp(
   `(?<![A-Za-z])([A-Za-z]+\\s+)?\\b(?:do\\s+not|don['’]t|never|no\\s+need\\s+to)\\s+(?:(?:ever|also|automatically|silently|directly)\\s+)?(?:(?:modif(?:y|ying)|touch(?:ing)?|edit(?:ing)?|chang(?:e|ing)|updat(?:e|ing)|rewrit(?:e|ing)|writ(?:e|ing)|creat(?:e|ing)|generat(?:e|ing)|render(?:ing)?|build(?:ing)?|export(?:ing)?|produc(?:e|ing)|mak(?:e|ing)|us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?|open(?:ing)?|send(?:ing)?|publish(?:ing)?|install(?:ing)?|commit(?:ting)?|alter(?:ing)?|refactor(?:ing)?|format(?:ting)?|redraw(?:ing)?|add(?:ing)?|delet(?:e|ing)|remov(?:e|ing)|convert(?:ing)?|compil(?:e|ing)|deploy(?:ing)?|push(?:ing)?|print(?:ing)?|draw(?:ing)?|patch(?:ing)?|rebuild(?:ing)?|migrat(?:e|ing)|regenerat(?:e|ing)|overwrit(?:e|ing)|mutat(?:e|ing)|apply(?:ing)?|enable|activate|suggest|recommend|mention)\\b|[$\\/][a-z0-9][a-z0-9:_-]*)${NEG_CLAUSE_TAIL}`,
   'gi',

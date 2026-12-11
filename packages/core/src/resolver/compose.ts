@@ -35,7 +35,7 @@ import { readHeadRegular, writeFileAtomic } from './fsutil.js';
 import { IndexReader, type SkillMeta } from './index-format.js';
 import { catalogFile, CLAUDE_PLUGINS_CATALOG } from './paths.js';
 import { readReceipt } from './catalog-files.js';
-import { claudePluginRoots, createDisabledClaudePluginChecker, findLiveDocInCatalog, isShadowedByLivePluginSibling, readDisabledClaudePlugins } from './sources.js';
+import { canonicalPluginSkillId, claudePluginRoots, createDisabledClaudePluginChecker, displayPluginSkillId, findLiveDocInCatalog, isShadowedByLivePluginSibling, readDisabledClaudePlugins } from './sources.js';
 import { commitSession, freshState, loadSession, reserveActivationSession, sessionKey, type SessionState } from './session.js';
 import { readLaneSettings } from '../util/carriers.js';
 
@@ -550,7 +550,7 @@ function expandSinglePrimary(
   const rootId = rootMeta.id;
   const rootNamesOnly = namesOnly || rootCatalog.receipt.catalog.hints === 'names_only';
   const basePrimaryLine: BlockLine = {
-    id: rootMeta.id,
+    id: displayPluginSkillId(rootMeta),
     name: rootMeta.name,
     summary: rootMeta.summary,
     ...(rootMeta.path ? { path: rootMeta.path } : {}),
@@ -686,7 +686,8 @@ function expandSinglePrimary(
         unresolved.push({ from: u, rawRef: '', req: untrustedCallerCross ? false : edgeReq, reason: 'compose_audience_blocked', hidden: true });
         continue;
       }
-      if (hidden?.has(vId) || opts.isDisabledPluginDoc?.(target.c, target.doc)) {
+      const vCanon = canonicalPluginSkillId(vMeta);
+      if (hidden?.has(vId) || (vCanon !== null && hidden?.has(vCanon)) || opts.isDisabledPluginDoc?.(target.c, target.doc)) {
         unresolved.push({ from: u, rawRef: '', req: untrustedCallerCross ? false : edgeReq, reason: 'compose_excluded', hidden: true });
         continue;
       }
@@ -738,10 +739,12 @@ function expandSinglePrimary(
         }
         return count === 1;
       };
-      const isPreloaded = opts.preloadedMatch ? opts.preloadedMatch(target) : Boolean(preloaded?.has(vId) && isIdUniqueInLoaded(vId));
+      const isPreloaded = opts.preloadedMatch
+        ? opts.preloadedMatch(target)
+        : Boolean((preloaded?.has(vId) && isIdUniqueInLoaded(vId)) || (vCanon !== null && preloaded?.has(vCanon) && isIdUniqueInLoaded(vId)));
       // Explicit caller exclusion (excluding already-preloaded SessionStart pins).
-      if (!isPreloaded && excluded.has(vId)) {
-        unresolved.push({ from: u, rawRef: vId, req: edgeReq, reason: 'compose_excluded' });
+      if (!isPreloaded && (excluded.has(vId) || (vCanon !== null && excluded.has(vCanon)))) {
+        unresolved.push({ from: u, rawRef: vCanon ?? vId, req: edgeReq, reason: 'compose_excluded' });
         continue;
       }
 
@@ -1081,12 +1084,16 @@ function expandSinglePrimary(
 
   const toChildLine = (cm: ExpandedChildMeta): BlockLine => {
     const childNamesOnly = rootNamesOnly || loaded[cm.c]!.receipt.catalog.hints === 'names_only';
-    const compactDep = Boolean(depLast && depLast[cm.meta.id] !== undefined);
+    const dispChildId = displayPluginSkillId(cm.meta);
+    const compactDep = Boolean(depLast && (depLast[cm.meta.id] !== undefined || depLast[dispChildId] !== undefined));
     const optReqParents = cm.mode === 'optional' ? admittedReqParents.get(cm.meta.id) : undefined;
     const renderMode: 'required' | 'optional' = optReqParents?.length ? 'required' : cm.mode;
-    const renderBy: string[] = optReqParents?.length ? optReqParents : [rootId];
+    const renderBy: string[] = (optReqParents?.length ? optReqParents : [rootId]).map(pid => {
+      const n = nodes.get(pid);
+      return n ? displayPluginSkillId(n.meta) : pid;
+    });
     return {
-      id: cm.meta.id,
+      id: dispChildId,
       name: cm.meta.name,
       summary: cm.meta.summary,
       ...(cm.meta.path ? { path: cm.meta.path } : {}),
@@ -1219,6 +1226,7 @@ export interface PromoteComposingParentsOptions<T extends { c: number; doc: numb
   namesOnly?: boolean;
   depLast?: Readonly<Record<string, number>>;
   check: () => void;
+  onInternalError?: (err: unknown) => void;
   isDisabledPluginDoc?: (c: number, doc: number) => boolean;
   minRatioFrac?: number;
 }
@@ -1298,7 +1306,9 @@ export function promoteComposingParents<T extends { c: number; doc: number; rati
         emptyBodyIds,
         boundRecordById,
       );
-    } catch {
+    } catch (e) {
+      if (e instanceof ResolverError && e.code === 'skill_resolve_timeout') throw e;
+      opts.onInternalError?.(e);
       continue;
     }
     if (!single.group || (single.group.status !== 'runnable' && single.group.status !== 'optional_omitted')) continue;
@@ -1608,6 +1618,7 @@ export async function resolveClaudeSkillActivation(
         ? readDisabledClaudePlugins(projectRoot ?? '', {
             claudeDir: claudePluginCat.receipt.catalog.source.claude_dir ?? join(env.HOME || env.USERPROFILE || homedir(), '.claude'),
             userHome: env.HOME || env.USERPROFILE || homedir(),
+            managedSettingsPath: env.CLAUDE_MANAGED_SETTINGS_PATH === '' ? null : env.CLAUDE_MANAGED_SETTINGS_PATH,
           })
         : []);
     const isDisabledPluginDoc = createDisabledClaudePluginChecker(opened, effectiveDisabledPlugins);

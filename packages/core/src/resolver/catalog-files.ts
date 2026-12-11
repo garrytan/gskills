@@ -115,6 +115,7 @@ export function bundledContentHash(skills: readonly SkillRecord[]): string {
   const rows = validSkills.map((s, idx) => [s.name, createHash('sha256').update(JSON.stringify([
     s.id,s.description,s.whenToUse,s.triggers,s.body,s.refs,s.refTriggers,s.refDescription,s.refBody,s.deprecated,s.replacedBy,s.audience,s.jobs,s.routing,
     ...(hasComposes ? [normalized[idx], s.tok ?? null, s.tokTrunc ?? null, s.mutating ?? null, s.provider ?? null] : s.mutating === true || s.provider ? [s.mutating ?? null, s.provider ?? null] : []),
+    ...(s.hardeningDocs?.length ? [{ hardeningDocs: s.hardeningDocs }] : []),
   ])).digest('hex')]);
   rows.sort(([a,h],[b,j]) => a<b?-1:a>b?1:h<j?-1:h>j?1:0);
   return createHash('sha256').update(JSON.stringify(rows)).digest('hex');

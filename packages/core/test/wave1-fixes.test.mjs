@@ -15,6 +15,7 @@ import {
 } from '../dist/resolver/index.js';
 import { applyBookIndexSurfacing } from '../dist/resolver/book-index.js';
 import { runSkillResolverLane } from '../dist/resolver/hook-lane.js';
+import { bundledContentHash } from '../dist/resolver/catalog-files.js';
 import { fingerprintChanged, mergeSkillFolders, readDirSources, readJsonSource } from '../dist/resolver/sources.js';
 import { intentTextForNgrams, queryTerms, stripNegatedClauses } from '../dist/resolver/tokenize.js';
 import { runtime } from './runtime.mjs';
@@ -1025,6 +1026,177 @@ test('Review hardening: unpunctuated negation clauses, polite-prohibition prior-
     )).output;
     assert.equal(budRes.suggestions[0]?.id, 'small-helper', 'over-budget deferred parent must not promote ahead of healthy helper');
     assert.ok(budRes.compose?.groups.some(g => g.primary === 'huge-parent' && g.status === 'deferred'), 'huge-parent must be deferred under budget');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+test('Round-2 hardening: newline negation boundary, native fallback selector, manifest-renamed fallback, CLAUDE_MANAGED_SETTINGS_PATH PostToolUse, book-index negation, symlink companion dir, and bundledContentHash', async () => {
+  const dir = makeTempDir('core-wave1-r2-');
+  try {
+    // 1. Line break ALWAYS ends prohibition clause
+    const nl = stripNegatedClauses('Do not edit README.md\nGenerate a QR code');
+    assert.ok(!nl.includes('README.md'), nl);
+    assert.ok(nl.includes('Generate a QR code'), 'newline must terminate prohibition clause: ' + nl);
+    const whenClause = stripNegatedClauses('never use passive voice when you write my cover letter');
+    assert.ok(whenClause.includes('write my cover letter'), whenClause);
+
+    // 2. bundledContentHash changes when hardeningDocs changes
+    const baseBundled = [{ id: 'b1', name: 'b1', description: 'd', triggers: [], routing: [], body: 'body' }];
+    const withHdoc = [{ id: 'b1', name: 'b1', description: 'd', triggers: [], routing: [], body: 'body', hardeningDocs: ['hardening.md'] }];
+    assert.notEqual(bundledContentHash(baseBundled), bundledContentHash(withHdoc), 'bundledContentHash must include hardeningDocs');
+
+    // 3. External file symlink to SKILL.md validates companions beside dirname(real), NOT the link dir
+    const realSkillRoot = join(dir, 'real-ext-skill');
+    mkdirSync(realSkillRoot, { recursive: true });
+    writeFileSync(join(realSkillRoot, 'SKILL.md'), '---\nname: ext-sym\ndescription: External symlinked skill.\nhardening_docs:\n  - real-guide.md\n  - link-dir-only.md\n---\nBody.\n');
+    writeFileSync(join(realSkillRoot, 'real-guide.md'), '# Real Companion\n');
+    const linkSkillsDir = join(dir, 'link-skills');
+    mkdirSync(join(linkSkillsDir, 'ext-sym'), { recursive: true });
+    writeFileSync(join(linkSkillsDir, 'ext-sym', 'link-dir-only.md'), '# Wrong Dir Companion\n');
+    symlinkSync(join(realSkillRoot, 'SKILL.md'), join(linkSkillsDir, 'ext-sym', 'SKILL.md'));
+    const symRead = readDirSources([linkSkillsDir]);
+    const symRec = symRead.skills.find(s => s.id === 'ext-sym');
+    assert.deepEqual(symRec?.hardeningDocs, ['real-guide.md'], 'companions must validate against dirname(real) matching stored path');
+
+    // 4. Manifest-renamed marketplace fallback + bundled:gsk collision + native selector rendering + CLAUDE_MANAGED_SETTINGS_PATH PostToolUse + book-index negation
+    const userHome = join(dir, 'home');
+    const claudeDir = join(userHome, '.claude');
+    const projDir = join(dir, 'proj');
+    mkdirSync(join(claudeDir, 'plugins'), { recursive: true });
+    mkdirSync(join(projDir, '.claude'), { recursive: true });
+
+    const alphaM1 = join(dir, 'alpha-m1');
+    const alphaM2 = join(dir, 'alpha-m2');
+    mkdirSync(join(alphaM1, '.claude-plugin'), { recursive: true });
+    mkdirSync(join(alphaM2, '.claude-plugin'), { recursive: true });
+    writeFileSync(join(alphaM1, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'display' }));
+    writeFileSync(join(alphaM2, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'display' }));
+    writeSkillDir(join(alphaM1, 'skills'), 'deploy-check', ['name: deploy-check', 'description: Deploy check from m1.', 'triggers:', '  - verify deployment checklist']);
+    writeSkillDir(join(alphaM2, 'skills'), 'deploy-check', ['name: deploy-check', 'description: Deploy check from m2.', 'triggers:', '  - verify deployment checklist']);
+
+    // Another gsk marketplace sorting alphabetically BEFORE gsk@gsk-local (gsk@aaa-other < gsk@gsk-local)
+    const gskOther = join(dir, 'gsk-other');
+    const gskLocal = join(dir, 'gsk-local');
+    writeSkillDir(join(gskOther, 'skills'), 'book-to-skills', ['name: book-to-skills', 'description: Other marketplace book skill.']);
+    writeSkillDir(join(gskLocal, 'skills'), 'book-to-skills', ['name: book-to-skills', 'description: Local gsk book skill.']);
+
+    const userSkillsDir = join(dir, 'user-skills');
+    writeSkillDir(userSkillsDir, 'parent-display', ['name: parent-display', 'description: Composes display:deploy-check.', 'triggers:', '  - run display release gate', 'composes:', '  - display:deploy-check']);
+
+    writeFileSync(join(claudeDir, 'settings.json'), JSON.stringify({
+      enabledPlugins: {
+        'alpha@mkt-one': true,
+        'alpha@mkt-two': true,
+        'gsk@aaa-other': true,
+        'gsk@gsk-local': true,
+      },
+    }));
+    writeFileSync(join(claudeDir, 'plugins', 'installed_plugins.json'), JSON.stringify({
+      plugins: {
+        'alpha@mkt-one': [{ scope: 'user', installPath: alphaM1 }],
+        'alpha@mkt-two': [{ scope: 'user', installPath: alphaM2 }],
+        'gsk@aaa-other': [{ scope: 'user', installPath: gskOther }],
+        'gsk@gsk-local': [{ scope: 'user', installPath: gskLocal }],
+      },
+    }));
+
+    const host = runtime(join(dir, 'state'));
+    writeLaneConfig(host, { enabled: true, harnesses: ['claude-code'] });
+    await buildSkillIndex({ catalog: 'claude-code-plugins', claudePlugins: claudeDir, harness: 'claude-code' }, { runtime: host, env: {} });
+    await buildSkillIndex({ catalog: 'claude-code-user', dirs: [userSkillsDir], harness: 'claude-code' }, { runtime: host, env: {} });
+
+    // 4a. Disabling alpha@mkt-one surfaces alpha@mkt-two with NATIVE selector display:deploy-check (NOT alpha@mkt-two:deploy-check)
+    const fbOut = (await resolveSkills(
+      { message: 'verify deployment checklist', harness: 'claude-code' },
+      { runtime: host, catalogs: ['claude-code-plugins'], disabledClaudePlugins: ['alpha@mkt-one'], offline: true, env: {} },
+    )).output;
+    assert.equal(fbOut.suggestions[0]?.id, 'display:deploy-check', 'fallback must render native selector display:deploy-check');
+    assert.ok(fbOut.suggestions[0]?.path?.includes('alpha-m2'));
+    assert.ok(fbOut.block.includes('display:deploy-check') && !fbOut.block.includes('alpha@mkt-two:'), 'block must emit native selector: ' + fbOut.block);
+
+    // 4b. Compose binding finds manifest-renamed fallback sibling alpha@mkt-two when alpha@mkt-one is disabled
+    const cmpFb = (await resolveSkills(
+      { message: 'run display release gate', harness: 'claude-code' },
+      { runtime: host, catalogs: ['claude-code-user', 'claude-code-plugins'], disabledClaudePlugins: ['alpha@mkt-one'], offline: true, env: {} },
+    )).output;
+    const depSug = cmpFb.suggestions.find(s => s.id === 'display:deploy-check');
+    assert.ok(depSug && depSug.path?.includes('alpha-m2'), 'compose must bind manifest-renamed live sibling alpha-m2');
+
+    // 4c. Canonical hiddenSkills opt-out suppresses fallback sibling in compose too
+    const cmpHidden = (await resolveSkills(
+      { message: 'run display release gate', harness: 'claude-code' },
+      { runtime: host, catalogs: ['claude-code-user', 'claude-code-plugins'], disabledClaudePlugins: ['alpha@mkt-one'], hidden: ['display:deploy-check'], offline: true, env: {} },
+    )).output;
+    assert.ok(!cmpHidden.suggestions.some(s => s.id === 'display:deploy-check'), 'canonical hidden id must exclude fallback sibling in compose');
+
+    // 4d. PostToolUse resolveClaudeSkillActivation honors CLAUDE_MANAGED_SETTINGS_PATH
+    const managedPath = join(dir, 'managed-settings.json');
+    writeFileSync(managedPath, JSON.stringify({ enabledPlugins: { 'alpha@mkt-one': false, 'alpha@mkt-two': false } }));
+    const actManaged = await resolveClaudeSkillActivation(
+      host.paths.stateRoot,
+      { id: 'parent-display', session_id: 'act-mgd-1', cwd: projDir },
+      {
+        configFile: host.paths.configFile,
+        catalogs: ['claude-code-user', 'claude-code-plugins'],
+        env: { HOME: userHome, CLAUDE_MANAGED_SETTINGS_PATH: managedPath },
+      },
+    );
+    assert.ok(!actManaged.block.includes('display:deploy-check'), 'CLAUDE_MANAGED_SETTINGS_PATH must block prerequisite in PostToolUse');
+    assert.ok(actManaged.diagnostics.some(d => d.code === 'compose_excluded'));
+
+    // 4e. bundled:gsk survives collision behind gsk@aaa-other and surfaces in book-index when gsk@aaa-other is disabled;
+    //     pure prohibition suppresses book-index surfacing
+    const booksDir = join(host.paths.stateRoot, 'books', 'state', 'default-store');
+    mkdirSync(booksDir, { recursive: true });
+    writeFileSync(join(booksDir, 'book-index.json'), JSON.stringify({
+      schema_version: 1,
+      store_id: 'default-store',
+      books: [{
+        book_id: 'si-guide',
+        store_id: 'default-store',
+        shelf_slug: 'si-guide',
+        title: 'Signal Integrity Handbook',
+        authors: ['Eric Bogatin'],
+        visibility: 'public',
+        sensitivity: 'public',
+        concepts: ['signal integrity', 'characteristic impedance', 'transmission lines'],
+      }],
+    }));
+    const baseTurn = (await resolveSkills(
+      { message: 'Check Signal Integrity Handbook characteristic impedance', harness: 'claude-code' },
+      { runtime: host, catalogs: ['claude-code-plugins'], disabledClaudePlugins: ['gsk@aaa-other'], offline: true, env: {} },
+    )).output;
+    const bookCtx = {
+      enabled: true,
+      audience: 'owner',
+      initiativeLevel: 2,
+      activeStoreId: 'default-store',
+      defaultStoreId: 'default-store',
+      disabledSkills: [],
+      booksStateRoots: [host.paths.stateRoot],
+    };
+    const bookFallback = applyBookIndexSurfacing(baseTurn, null, {
+      stateRoot: host.paths.stateRoot,
+      runtime: host,
+      prompt: 'Check Signal Integrity Handbook characteristic impedance',
+      harness: 'claude-code',
+      catalogs: ['claude-code-plugins'],
+      disabledClaudePlugins: ['gsk@aaa-other'],
+      bookSurfacing: bookCtx,
+    });
+    const bookSug = bookFallback.output.suggestions.find(s => s.id === 'gsk:book-to-skills');
+    assert.ok(bookSug && bookSug.path?.includes('gsk-local'), 'bundled:gsk fallback must surface gsk:book-to-skills from gsk-local');
+
+    const bookNeg = applyBookIndexSurfacing(baseTurn, null, {
+      stateRoot: host.paths.stateRoot,
+      runtime: host,
+      prompt: 'Do not use the Signal Integrity Handbook.',
+      harness: 'claude-code',
+      catalogs: ['claude-code-plugins'],
+      disabledClaudePlugins: ['gsk@aaa-other'],
+      bookSurfacing: bookCtx,
+    });
+    assert.equal(bookNeg.output.suggestions.length, 0, 'pure prohibition must suppress book-index surfacing');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

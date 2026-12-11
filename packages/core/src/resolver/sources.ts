@@ -558,7 +558,11 @@ export function readDirSources(dirs: readonly string[], rootNamespaces: readonly
             // retain the competing install under a marketplace-qualified id so disabling the
             // primary install in project settings can cleanly fall back to the enabled sibling.
             const wonProv = seenProviders.get(effectiveId);
-            const altInstall = provider?.startsWith('plugin:') ? provider.slice('plugin:'.length) : undefined;
+            const altInstall = provider === 'bundled:gsk'
+              ? 'gsk@gsk-local'
+              : provider?.startsWith('plugin:')
+                ? provider.slice('plugin:'.length)
+                : undefined;
             const altId = altInstall && provider !== wonProv ? cut(`${altInstall}:${name0}`, MAX_ID) : undefined;
             if (altId && !seen.has(altId)) {
               effectiveId = altId;
@@ -570,8 +574,12 @@ export function readDirSources(dirs: readonly string[], rootNamespaces: readonly
           seen.set(effectiveId, real);
           seenProviders.set(effectiveId, provider);
           const refs = readSkillReferences(skillDir, inside, fp, fpDirsSeen, budget);
+          // Validate companion docs against dirname(real), matching the stored skill path
+          // (including supported external file symlinks to SKILL.md).
+          const realSkillDir = dirname(real);
+          const insideForHdocs = (p: string) => inside(p) || p === realSkillDir || p.startsWith(realSkillDir + sep);
           const hardeningDocs = doc.hardeningDocs?.length
-            ? validateHardeningDocsOnDisk(skillDir, inside, doc.hardeningDocs, fp)
+            ? validateHardeningDocsOnDisk(realSkillDir, insideForHdocs, doc.hardeningDocs, fp)
             : [];
           const tok = doc.body.trim() ? estimateTokens(text) : undefined;
           const tokTrunc = tok !== undefined && head.size > SKILL_FILE_CAP_BYTES ? (true as const) : undefined;
@@ -1193,7 +1201,7 @@ export function createDisabledClaudePluginChecker(
   };
 }
 
-/** Canonical bare-namespace skill id (`ns:slug`) for a marketplace-disambiguated id (`ns@mkt:slug`), else null. */
+/** Canonical bare-namespace skill id (`ns:slug`) for a marketplace-disambiguated id (`install@mkt:slug`), else null. */
 export function canonicalPluginSkillId(meta: DisabledPluginMetaView): string | null {
   const at = meta.id.indexOf('@');
   const col = meta.id.indexOf(':');
@@ -1202,6 +1210,11 @@ export function canonicalPluginSkillId(meta: DisabledPluginMetaView): string | n
     return `${ns}:${meta.id.slice(col + 1)}`;
   }
   return null;
+}
+
+/** Native host-facing load selector (`ns:slug`) for a skill record, keeping marketplace disambiguation internal. */
+export function displayPluginSkillId(meta: DisabledPluginMetaView): string {
+  return canonicalPluginSkillId(meta) ?? meta.id;
 }
 
 /** True when a marketplace-disambiguated plugin sibling is shadowed by an enabled earlier sibling of the same canonical `ns:slug`. */
@@ -1218,14 +1231,12 @@ export function isShadowedByLivePluginSibling(
   if (!canon) return false;
   const primaryDoc = catalog.ix.docOfId(canon, check);
   if (primaryDoc >= 0 && primaryDoc !== doc && !isDisabled?.(c, primaryDoc)) return true;
-  // If multiple disambiguated alternates exist for the same canonical id, keep only the earliest live doc.
-  const col = canon.indexOf(':');
-  const nsPrefix = `${canon.slice(0, col)}@`;
-  const suffix = canon.slice(col);
+  // If multiple disambiguated alternates exist for the same canonical id (including manifest-renamed namespaces),
+  // keep only the earliest live doc.
   for (let d = 0; d < doc; d++) {
     if (d === primaryDoc) continue;
     const m = catalog.ix.meta(d);
-    if (m.id.startsWith(nsPrefix) && m.id.endsWith(suffix) && !isDisabled?.(c, d)) return true;
+    if (canonicalPluginSkillId(m) === canon && !isDisabled?.(c, d)) return true;
   }
   return false;
 }
@@ -1243,12 +1254,10 @@ export function findLiveDocInCatalog(
   if (isDisabled && catalog.receipt.catalog.source.kind === 'claude_plugins') {
     const col = id.indexOf(':');
     if (col > 0 && !id.slice(0, col).includes('@')) {
-      const nsPrefix = `${id.slice(0, col)}@`;
-      const suffix = id.slice(col);
       for (let d = 0; d < catalog.ix.n; d++) {
         if ((d & 63) === 0) check?.();
         const m = catalog.ix.meta(d);
-        if (m.id.startsWith(nsPrefix) && m.id.endsWith(suffix) && !isDisabled(c, d)) return d;
+        if (canonicalPluginSkillId(m) === id && !isDisabled(c, d)) return d;
       }
     }
   }

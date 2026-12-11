@@ -2983,3 +2983,32 @@ On the clean commit containing this amendment (preserving all prior runs verbati
 
 Require both runs to pass the 3-point wave gate (exit code `!= 4`), `40/40` canonical `scoreRow` parity (`0` mismatches, `0` errors) across all 8 setups, qualification of both runs (`unqualified(...) === []`), exit `0` from `bun bench/gate.ts bench/results/v4-gate-bridge-12 --sets-dir bench/results/v4-gate-bridge-12-all-sets --bridge-base bench/results/v4-gate-bridge-11 --bridge-all-sets bench/results/v4-gate-bridge-11-all-sets` (`16/16` cells pass cumulative `<= 1.00`-point carry limit against `bench/gate.json`'s active `v4-gate-bridge-11` / `v4-gate-bridge-11-all-sets` baseline), and exit `0` from `bun bench/recount.ts`. Upon passing, advance `bench/gate.json`'s baseline to `bench/results/v4-gate-bridge-12` and `bench/results/v4-gate-bridge-12-all-sets` (appending the closed `v4-gate-bridge-11 -> v4-gate-bridge-12` bridge carry segment), add `reset('v4-gate-bridge-11', 'v4-gate-bridge-12', { heading: 'Amendment 155', filterCurrentRows: false })` to `bench/recount.ts`, update `bench/README.md` and `test/bench/{gate,prereg,recount}.test.ts`, and commit the two receipts, summaries, and slimmed held-out per-row files under `bench/results/v4-gate-bridge-12` and `bench/results/v4-gate-bridge-12-all-sets`. Held-out rows, labels, release bars, and the archived `pub-7` table in `README.md` remain unchanged.
 
+## Amendment 156 — 2026-12-11 (Wave 1 `@gskills/core@1.2.0` Round-2 review hardening & bridge verification)
+
+### Reason
+
+Round-2 cross-family review of Amendment 155 (`v4-gate-bridge-12`, `813dcbdc0ca7`) surfaced a line-break boundary bug in `stripNegatedClauses`, missing `CLAUDE_MANAGED_SETTINGS_PATH` parity in PostToolUse activation, synthetic marketplace fallback IDs leaking into native selectors and picker requests, and companion/freshness edge cases. Rebuilding `packages/core/` into `lib/core/` advances `engine_sha256` (`813dcbdc0ca7 -> 8d53e37bedc8`), so this amendment locks the updated engine before running a counted dual bridge pair (`v4-gate-bridge-13` and `v4-gate-bridge-13-all-sets`) against Amendment 155's active `v4-gate-bridge-12` baseline.
+
+### Scope of changes
+
+Rebuild `lib/core/` from `packages/core/` (`@gskills/core@1.2.0+r4`, `engine_sha256` `8d53e37bedc8c74e4187aa836dbcd7e79687fd8e07e913e280651043dc40efa4`) while leaving `skills/`, `sets.json`, `coverage/gbrain-skills.json`, held-out rows, labels, and release bars untouched:
+
+1. **Line-break negation boundary & book-index negation parity (`packages/core/src/resolver/{tokenize,book-index}.ts`):**
+   - Replace `\s+` with `[ \t]+` inside `NEG_CLAUSE_TAIL` so `\r`/`\n` line breaks always terminate a prohibition clause (e.g. `Do not edit README.md\nGenerate a QR code` preserves `Generate a QR code`), and stop at `when`/`while` transitions.
+   - Strip prohibitive clauses in `applyBookIndexSurfacing` before calling `matchBookIndex`, skipping book surfacing when positive intent is empty.
+2. **Native selector separation, canonical exclusions & manifest-renamed marketplace fallback (`packages/core/src/resolver/{sources,resolve,compose,book-index}.ts`):**
+   - Keep marketplace disambiguation IDs (`<install>@<marketplace>:<slug>`) internal to the index and render the native host selector (`displayPluginSkillId`, `<ns>:<slug>`) across picker requests, `<relevant_skills>` lines, suggestions, and composed children.
+   - Apply canonical ID exclusions before building outbound picker requests (`resolve.ts`) and across compose `hidden`/`excluded`/`preloaded` checks (`compose.ts`).
+   - Preserve local `bundled:gsk` (`gsk@gsk-local`) installs during same-ID marketplace collisions, match fallback siblings by `canonicalPluginSkillId(meta)` (handling manifest-renamed namespaces), key book-index lookups by probe selector, and wrap per-catalog book-index probes in per-catalog `try/catch`.
+3. **PostToolUse managed-settings parity, symlink companion dir & bundled freshness (`packages/core/src/resolver/{compose,sources,catalog-files}.ts`):**
+   - Forward `CLAUDE_MANAGED_SETTINGS_PATH` to `readDisabledClaudePlugins` in `resolveClaudeSkillActivation` (matching `hook-lane.ts`).
+   - Propagate deadline throws and `onInternalError` from `promoteComposingParents`.
+   - Validate `hardening_docs` against `dirname(real)` (matching stored `path`) for supported external `SKILL.md` file symlinks, and include `hardeningDocs` in `bundledContentHash`.
+
+### Counted bridge runs and decision rule
+
+On the clean commit containing this amendment (preserving all prior runs verbatim), run both `--counted --engine core` installations on rebuilt `@gskills/core@1.2.0+r4` (`engine_sha256` `8d53e37bedc8`) paired against Amendment 155 (`--previous bench/results/v4-gate-bridge-12` and `--previous bench/results/v4-gate-bridge-12-all-sets`) with the pinned `gbrain@54bee78af91a/skills` (subtree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`) and pinned `gstack` `50cc29670097`, `--gskills skills`, unchanged `coverage/gbrain-skills.json`, all 3,008 rows, all four setups, `--parity 40`, `--replay`, and no model router (`$0` external API spend). Write default to `bench/results/v4-gate-bridge-13` (`--label v4-gate-bridge-13`) and all-sets to `bench/results/v4-gate-bridge-13-all-sets` (`--label v4-gate-bridge-13-all-sets --sets all`).
+
+Require both runs to pass the 3-point wave gate (exit code `!= 4`), `40/40` canonical `scoreRow` parity (`0` mismatches, `0` errors) across all 8 setups, qualification (`unqualified(...) === []`), exit `0` from `bun bench/gate.ts bench/results/v4-gate-bridge-13 --sets-dir bench/results/v4-gate-bridge-13-all-sets --bridge-base bench/results/v4-gate-bridge-12 --bridge-all-sets bench/results/v4-gate-bridge-12-all-sets` (`16/16` cells pass cumulative `<= 1.00`-point carry limit), and exit `0` from `bun bench/recount.ts`. Upon passing, advance `bench/gate.json` baseline to `bench/results/v4-gate-bridge-13` and `bench/results/v4-gate-bridge-13-all-sets`, add `reset('v4-gate-bridge-12', 'v4-gate-bridge-13', { heading: 'Amendment 156', filterCurrentRows: false })` to `bench/recount.ts`, update `bench/README.md` and `test/bench/{gate,prereg,recount}.test.ts`, and commit the receipts, summaries, and slimmed held-out rows.
+
+
