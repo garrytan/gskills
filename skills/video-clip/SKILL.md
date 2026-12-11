@@ -1,7 +1,7 @@
 ---
 name: video-clip
 version: 1.0.0
-description: "Cut frame-accurate clips from a local video file with ffmpeg for social posting, re-encoding cleanly with breath room before the opening cue, optional 9:16 vertical framing, social-compatible codecs, and start/end cue verification."
+description: "Cut frame-accurate clips from a local video or screen recording with ffmpeg for social posting, re-encoding cleanly with breath room before the opening cue, optional 9:16 vertical framing, social-compatible codecs, and start/end cue verification."
 triggers:
   - "cut a clip from this video"
   - "extract a timestamped video clip"

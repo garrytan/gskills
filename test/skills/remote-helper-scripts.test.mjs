@@ -466,7 +466,7 @@ describe('remote GBrain helper scripts (8+1) — launcher binding, exit-4 refusa
         nonSaving: true,
       },
       'media-enrichment': {
-        raw4k: 'bcf05cc0185b2039320376fff72fd6468e9c5adba37139ef5fdd8df45e23055f',
+        raw4k: 'cd7b75b7238acc7737f29894acb4d106781b14557cffdda6b4e6620c68c4becc',
         body4k: '9c1d68753a34eb8107c0c80f2b1f3b1b58dc0ac1cadd6cd86dc3b9938c56566d',
         nonSaving: false,
       },
@@ -496,7 +496,7 @@ describe('remote GBrain helper scripts (8+1) — launcher binding, exit-4 refusa
         nonSaving: false,
       },
       cronify: {
-        raw4k: 'a4d1a32a56906e1400d0a638a5168e49371920fcc761751225d3202ab09ff297',
+        raw4k: '10b0dfcad956e1346e45ebca46a5553e0e836274fafa2c7672639b2f7f2ffa5e',
         body4k: '618c2794071a8a0d1c353f8f66856c86572ab6a482e4630ee81046d82f4ffb6b',
         nonSaving: true,
       },
