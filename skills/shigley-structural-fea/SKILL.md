@@ -78,12 +78,12 @@ Run closed-form checks before 3D FEA as an independent sanity baseline.
 ## Section 3. Load Regimes, Shock Factors & Marin/Goodman Fatigue
 1. **1G static alignment:** Deflection/tilt inside alignment window (e.g., `<= 10 um`), `SF >= 2.0` metal / `>= 3.0` polymer.
 2. **3G–5G handling shock:** Zero yield, joint slip, or insert pull-out (`SF >= 2.0` metal / `>= 3.0` Z-layer).
-3. **10G–50G drop shock:** Survive without fracture/tear-out (include `DAF <= 2` near `1/(2*f_n)`; `SF >= 1.5–2.0` metal, `>= 3.0` Z-layer).
-4. **High-Cycle Fatigue:** Steel `S_e' ~= 0.5*S_ut` (`<= 700 MPa`); Marin `S_e = k_a*k_b*k_c*k_d*k_e*S_e'` (load `1.0/0.85/0.59`; reliability `0.897` @ 90%, `0.814` @ 99%); notch `K_f = 1 + q*(K_t - 1)` on `sigma_a`. Pass **Modified Goodman** `sigma_a/S_e + sigma_m/S_ut <= 1/n_f` (`sigma_m >= 0`, `n_f >= 1.5–2.0`) and check **both cycle extremes** against first-cycle yielding: tensile `sigma_m + sigma_a <= S_yt/n_y` and compressive `|sigma_m - sigma_a| <= S_yc/n_y` (`|sigma_m| + sigma_a <= S_y/n_y` for symmetric metals).
+3. **10G–50G drop shock:** Survive without fracture/tear-out (unidirectional pulse `DAF <= 2` near `1/(2*f_n)`; use shock-response spectrum (SRS) for reversing pulses where `DAF > 2`; `SF >= 1.5–2.0` metal, `>= 3.0` Z-layer).
+4. **High-Cycle Fatigue:** Steel `S_e' ~= 0.5*S_ut` (`<= 700 MPa`); Marin `S_e = k_a*k_b*k_c*k_d*k_e*S_e'` (load `1.0/0.85/0.59`; rel. `0.897` @ 90%, `0.814` @ 99%); apply `K_f = 1 + q*(K_t - 1)` to both `sigma_a` and `sigma_m` (`K_fm` per Shigley on notch yielding). Pass **Modified Goodman** `sigma_a/S_e + sigma_m/S_ut <= 1/n_f` (`sigma_m >= 0`, `n_f >= 1.5–2.0`) and check **both extremes** for first-cycle yield: tensile `sigma_m + sigma_a <= S_yt/n_y`, compressive `|sigma_m - sigma_a| <= S_yc/n_y` (`|sigma_m| + sigma_a <= S_y/n_y` symmetric).
 
 ## Section 4. Bolted Joints, Preload & Heat-Set Insert Pull-Out
-- **Preload, Bolt Proof & Separation:** `F_i = 0.75*F_p` (reusable) or `0.90*F_p` (permanent), `F_p = A_t*S_p` (select `S_p` by diameter & ISO 898-1 class—e.g., 8.8: 580 MPa `<= M16` / 600 MPa `> M16`, 10.9: 830, 12.9: 970 MPa). `T = K*F_i*d` (`K ~= 0.20` dry, `0.15` lubed); stiffness fraction `C = k_b/(k_b+k_m)`. Pass **both** separation `n_0 = F_i/[P*(1-C)] >= 1.2–1.5` **and** bolt proof-load `F_b = F_i + C*P <= F_p` (`n_p = (F_p - F_i)/(C*P) >= 1.1–1.2`); engagement `>= 1.0*d` steel, `>= 1.5–2.0*d` Al 6061.
-- **Conical Head Washer Rule:** **Never place wave or Belleville spring washers under conical countersunk FHCS heads**—conical seats defeat flat spring geometry and induce eccentric bending, preload loss, and head unseating. Use flat-seated SHCS/BHCS with spring washers, or threadlocker/locking inserts with FHCS.
+- **Preload, Bolt Proof & Separation:** Cap installed `F_i,max <= 0.75*F_p` (reusable) or `0.90*F_p` (permanent, calibrated preload—derate nominal `F_i` for `K`/tightening scatter), `F_p = A_t*S_p` (ISO 898-1—8.8: 580 `<= M16` / 600 `> M16`, 10.9: 830, 12.9: 970 MPa); `T = K*F_i*d` (`K ~= 0.20` dry, `0.15` lubed), `C = k_b/(k_b+k_m)`. Proof at **max installed** `F_i,max`: `F_i,max + C*P <= F_p` (`n_p = (F_p - F_i,max)/(C*P) >= 1.1–1.2`); separation at **min retained** `F_i,min` (post-relaxation): `n_0 = F_i,min/[P*(1-C)] >= 1.2–1.5`; engage `>= 1.0*d` steel, `>= 1.5–2.0*d` Al 6061-T6 (verify thread stripping on softer/other alloys).
+- **Conical Head Washer Rule:** **Never place wave or Belleville spring washers under conical countersunk FHCS heads**—conical seats defeat flat springs, causing bending, preload loss, and unseating. Use flat-seated SHCS/BHCS with spring washers, or threadlocker/inserts with FHCS.
 - **FDM/FFF Heat-Set Inserts:** Pull loads against the boss flange (never out of the open mouth). Surround every printed insert with a **100%-solid modifier cylinder (`OD >= 2.0 * OD_ins`)** and **`>= 0.8 mm` flash pocket**. Check shock moment `F_pull = M_shock/d_lever` at `SF >= 3.0`:
 
 | Thread | Length (mm) | PETG-CF or ABS (N) | PC-GF20 or PA-GF (N) | Min Boss Wall (mm) |
@@ -95,13 +95,13 @@ Run closed-form checks before 3D FEA as an independent sanity baseline.
 | 1/4-20 UNC | 9.5–12.7 | 1,300–1,400 | 2,200–2,800 | 3.0 |
 
 ## Section 5. Solver-Agnostic 3D Mesh FEA Verification Protocol
-Escalate to any 3D structural FEA solver supporting quadratic solids for ribbed, eccentric, or coupled load paths:
+Escalate to 3D quadratic-solid FEA for ribbed, eccentric, or coupled load paths:
 1. **B-Rep & Quadratic Elements:** Import solid `STEP`/`IGES`; mesh with **2nd-order (10-node quadratic) tetrahedral elements** (never 1st-order linear tets in bending—shear locking artificially stiffens parts). Enforce **`>= 2` elements across minimum wall thickness** (`element_size <= wall_thickness/2`) and refine fillets/bosses.
 2. **BCs & Singularities:** Constrain strictly at washer/datum bearing pads; couple remote payloads at CG via kinematic/distributing couplings (no single-node point loads or oversized rigid clamps). Model real fillets or exclude sharp-corner singularities.
-3. **Verification Gates:** (a) order-of-magnitude match to Section 2 hand calcs; (b) **mesh convergence** (`<= 5%` stress & displacement delta after halving local element size); (c) reaction balance `< 1%`; (d) inspect through-layer `sigma_zz` against `sigma_y,z` (`K_t >= 1.6`) on FDM/FFF parts.
+3. **Verification Gates:** (a) match Sec 2 hand calcs; (b) **mesh convergence** (`<= 5%` stress/disp delta on halved local element); (c) reaction balance `< 1%`; (d) on FDM/FFF parts, check `sigma_zz` vs `sigma_y,z` (`K_t >= 1.6`) **and** resultant interlayer shear `sqrt(tau_xz^2 + tau_yz^2)` (or directional criterion) vs interlayer shear strength.
 
 ## Section 6. Pre-Release Structural Sign-Off Checklist
-- [ ] Orientation-true properties applied (Z-layer `sigma_y,z` with `K_t >= 1.6`, creep derating/upgrade triggered if `T_op >= HDT - 20 C`, conditioned modulus).
+- [ ] Orientation-true properties applied (Z-layer `sigma_y,z` with `K_t >= 1.6` + interlayer shear, creep derating/upgrade if `T_op >= HDT - 20 C`, conditioned modulus).
 - [ ] 1G alignment, 3G–5G handling, 10G+ drop shock, and Marin/Goodman fatigue margins verified.
-- [ ] Bolt preload, proof-load (`F_i + C*P <= F_p`), and separation (`n_0`) verified; zero wave/Belleville washers under FHCS heads; inserts backed by 100%-solid `OD >= 2.0 * OD_ins` cylinders + `>= 0.8 mm` flash pockets (`SF >= 3.0`).
+- [ ] Bolt proof-load (`F_i,max + C*P <= F_p`) and separation (`n_0` at `F_i,min`) verified; zero wave/Belleville washers under FHCS heads; inserts backed by 100%-solid `OD >= 2.0 * OD_ins` cylinders + `>= 0.8 mm` flash pockets (`SF >= 3.0`).
 - [ ] Converged 2nd-order tetrahedral 3D FEA (`<= 5%`, `< 1%` equilibrium) separated from hand calcs and bench pull-test proof.

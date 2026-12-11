@@ -29,7 +29,7 @@ E_err = [  eps_z  1      -eps_x   delta_y ]
 | Orthogonality | — | — | Squareness `S_xy`, `S_xz`, `S_yz` | 3 |
 | **Total** | **9 linear** | **9 angular** | **3 squareness** | **21** |
 
-- **Numerical sensitivity gains:** Perturb each error source independently by `0.1%` of characteristic machine span to compute partial derivatives cleanly without floating-point cancellation.
+- **Numerical sensitivity gains:** Perturb translational errors independently with a small length step (e.g., `~0.1%` of axis travel or characteristic span) and rotational errors with an independent small angular step in radians (`1e-5` to `1e-4 rad`, never a length value), verifying partial-derivative convergence by halving each step.
 - **Small-angle linearization cliff:** Bound the omitted second-order displacement `L * (1 - cos(theta)) ~= L * theta^2 / 2` directly against the error budget: at `0.5 deg (8.73 mrad)`, cosine error is `38.1 ppm` (`3.81 um` over a `100 mm` span—already fatal to a submicron budget), and at `1 deg (17.5 mrad)` it reaches `152 ppm` (`15.2 um` per `100 mm`). Use exact trigonometric rotation matrices whenever `L * theta^2 / 2` is non-negligible.
 
 ---
@@ -52,7 +52,7 @@ Separate every contributor into its physical statistical class before summing:
 | Error Class | Physical Examples | Compensable? | Combination Rule |
 |---|---|---|---|
 | **Systematic (`e_sys`)** | Leadscrew pitch bias, gravity sag, uniform thermal soak, bimetallic warp | Yes (shimming, calibration map) | Signed linear sum: `sum(e_i,sys)` |
-| **Hysteresis (`e_hyst`)** | Backlash, bearing friction reversal, micro-slip, ferroelectric piezo lag | Partially (approach from one side) | Unsigned linear sum: `sum(|e_i,hyst|)` |
+| **Hysteresis (`e_hyst`)** | Backlash, bearing friction reversal, micro-slip, ferroelectric piezo lag | Partially (approach from one side) | Unsigned linear sum: `sum(abs(e_i,hyst))` |
 | **Random (`e_rand`, 1-sigma)** | Spindle asynchronous runout, bearing roughness noise, floor vibration, ADC jitter | Only via real-time closed-loop | `4 * sum(e_rand)` (conservative 4-sigma) vs `4 * sqrt(sum(e_rand^2))` (RSS 4-sigma) |
 
 ### Peak-to-Valley to 1-Sigma Conversion & Probabilistic vs. Physical Bounds

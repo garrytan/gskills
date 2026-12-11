@@ -41,7 +41,7 @@ An off-axis drive force applied at lateral offset `d` from the bearing friction 
 | Parameter | Governing Relation / Spec | Engineering Trap |
 |---|---|---|
 | **Preload sizing** | Operating load variation `<= 10%` of preload stress | Over-preload triggers thermal runaway; under-preload causes unloading/backlash. |
-| **Fatigue life scaling** | Ball: `L_10 ~ (C / F)^3`; Roller: `L_10 ~ (C / F)^(10/3)` to `(C / F)^4` | Doubling radial/axial load slashes ball life by **8x** and roller life by **10–16x**. |
+| **Fatigue life scaling** | Ball: `L_10 ~ (C / F)^3`; Roller: ISO 281 default `L_10 ~ (C / F)^(10/3)` (`p = 4` only with matched vendor model) | Doubling radial/axial load slashes ball life by **8x** and ISO 281 roller life by **~10x** (16x if matched `p = 4`). |
 | **Ball count vs. size** | Deflection `delta ~ N^(-2/3) * D^(-1/3)` | More smaller balls raise stiffness at the expense of higher peak Hertzian stress. |
 | **Spindle cone fit cliff** | **`0.010 mm (10 um)` loose cone fit** | Destroys **~48% of radial spindle stiffness**; never use loose slip/adhesive fits on precision spindles. |
 | **Hybrid ceramic balls** | Si3N4 balls in steel races | Cuts heat generation 30–50%, eliminates fretting under shipping vibration, raises DN speed ~3x. |
