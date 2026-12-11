@@ -209,3 +209,76 @@ test("HTML blocks immediately after a table cleanly close the table without fals
 
   expect(checkMarkdownTables(doc)).toEqual([]);
 });
+
+test("HTML declarations (<!DOCTYPE>) close tables while #! lines stay body rows, and multiline HTML blocks are skipped until their terminator", () => {
+  const doctypeAndComment = [
+    "| A | B |",
+    "|---|---|",
+    "| 1 | 2 |",
+    "<!DOCTYPE html>",
+    "",
+    "<!--",
+    "| X | Y |",
+    "|---|---|",
+    "| 1 | 2 | 3 |",
+    "-->",
+    "",
+    "<script>",
+    "| P | Q |",
+    "|---|---|",
+    "| 1 | 2 | 3 |",
+    "",
+    "| R | S |",
+    "|---|---|",
+    "| 4 | 5 | 6 |",
+    "</script>",
+    "",
+    "<div>",
+    "| D | E |",
+    "|---|---|",
+    "| 1 | 2 | 3 |",
+    "</div>",
+  ].join("\n") + "\n";
+  expect(checkMarkdownTables(doctypeAndComment)).toEqual([]);
+
+  const shebangAndPostBlank = [
+    "| A | B |",
+    "|---|---|",
+    "| 1 | 2 |",
+    "#!Title",
+    "",
+    "<div>",
+    "hi",
+    "",
+    "| C | D |",
+    "|---|---|",
+    "| 3 | 4 | 5 |",
+  ].join("\n") + "\n";
+  expect(checkMarkdownTables(shebangAndPostBlank).map((x) => x.line + " " + x.message)).toEqual([
+    "4 GFM table row has 1 column(s), expected 2",
+    "11 GFM table row has 3 column(s), expected 2",
+  ]);
+});
+
+test("blockquoted tables with tab after > and deeply nested blockquotes work iteratively", () => {
+  const tabQuoted = [
+    ">\t| A | B |",
+    ">\t|---|---|",
+    ">\t| 1 | 2 | 3 |",
+    "",
+    "   >\t| C | D |",
+    "   >\t|---|---|",
+    "   >\t| 4 | 5 | 6 |",
+    "",
+    ">\t\t| E | F |",
+    ">\t\t|---|---|",
+    ">\t\t| 7 | 8 | 9 |",
+  ].join("\n") + "\n";
+  expect(checkMarkdownTables(tabQuoted).map((x) => x.line + " " + x.message)).toEqual([
+    "3 GFM table row has 3 column(s), expected 2",
+    "7 GFM table row has 3 column(s), expected 2",
+  ]);
+
+  const deepQuote = ">".repeat(5000) + " plain text\n";
+  expect(checkMarkdownTables(deepQuote)).toEqual([]);
+});

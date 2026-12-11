@@ -4,9 +4,18 @@ import { lockedUpstreamSkills } from "./page-types.mjs";
 export const id = "gfm-tables";
 export const description = "GFM tables in maintained skill Markdown files have matching header, delimiter, and body column counts and no unescaped pipe characters inside inline code spans";
 
-const HTML_BLOCK_TAG_RE = /^ {0,3}<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|pre|script|search|section|style|summary|table|tbody|td|textarea|tfoot|th|thead|title|tr|track|ul)(?:[\s/>]|$)/i;
-const HTML_SPECIAL_BLOCK_RE = /^ {0,3}(?:<!--|<\?|#![A-Za-z]|<!\[CDATA\[)/;
-const HTML_STANDALONE_TAG_RE = /^ {0,3}(?:<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][A-Za-z0-9_.:-]*(?:\s*=\s*(?:[^\s"'=<>\x60]+|'[^']*'|"[^"]*"))?)*\s*\/?>|<\/[A-Za-z][A-Za-z0-9-]*\s*>)[ \t]*$/;
+const HTML_TYPE1_START_RE = /^ {0,3}<(?:pre|script|style|textarea)(?:[\s>]|$)/i;
+const HTML_TYPE1_END_RE = /<\/(?:pre|script|style|textarea)>/i;
+const HTML_TYPE2_START_RE = /^ {0,3}<!--/;
+const HTML_TYPE2_END_RE = /-->/;
+const HTML_TYPE3_START_RE = /^ {0,3}<\?/;
+const HTML_TYPE3_END_RE = /\?>/;
+const HTML_TYPE4_START_RE = /^ {0,3}<![A-Za-z]/;
+const HTML_TYPE4_END_RE = />/;
+const HTML_TYPE5_START_RE = /^ {0,3}<!\[CDATA\[/;
+const HTML_TYPE5_END_RE = /\]\]>/;
+const HTML_TYPE6_START_RE = /^ {0,3}<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|textarea|tfoot|th|thead|title|tr|track|ul)(?:[\s/>]|$)/i;
+const HTML_TYPE7_START_RE = /^ {0,3}(?:<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][A-Za-z0-9_.:-]*(?:\s*=\s*(?:[^\s"'=<>\x60]+|'[^']*'|"[^"]*"))?)*\s*\/?>|<\/[A-Za-z][A-Za-z0-9-]*\s*>)[ \t]*$/;
 
 function isEscaped(str, index) {
   let backslashes = 0;
@@ -14,8 +23,31 @@ function isEscaped(str, index) {
   return backslashes % 2 === 1;
 }
 
+function leadingIndentColumns(line) {
+  let col = 0;
+  for (let i = 0; i < line.length; i++) {
+    if (line[i] === " ") col++;
+    else if (line[i] === "\t") col += 4 - (col % 4);
+    else break;
+  }
+  return col;
+}
+
 function isIndentedCode(line) {
-  return /^(?: {4}|\t)/.test(line);
+  return leadingIndentColumns(line) >= 4;
+}
+
+function stripBlockquotePrefix(line) {
+  const m = /^( {0,3})>(.*)$/.exec(line);
+  if (!m) return null;
+  const afterCol = m[1].length + 1;
+  const rest = m[2];
+  if (rest.startsWith(" ")) return rest.slice(1);
+  if (rest.startsWith("\t")) {
+    const expanded = 4 - (afterCol % 4);
+    return " ".repeat(expanded - 1) + rest.slice(1);
+  }
+  return rest;
 }
 
 function openingFence(line) {
@@ -30,8 +62,15 @@ function isClosingFence(line, fence) {
   return Boolean(m && m[1][0] === fence.ch && m[1].length >= fence.len);
 }
 
-function isHtmlBlockStart(line) {
-  return HTML_SPECIAL_BLOCK_RE.test(line) || HTML_BLOCK_TAG_RE.test(line) || HTML_STANDALONE_TAG_RE.test(line);
+function matchHtmlBlockStart(line) {
+  if (HTML_TYPE1_START_RE.test(line)) return { kind: "regex", end: HTML_TYPE1_END_RE };
+  if (HTML_TYPE2_START_RE.test(line)) return { kind: "regex", end: HTML_TYPE2_END_RE };
+  if (HTML_TYPE3_START_RE.test(line)) return { kind: "regex", end: HTML_TYPE3_END_RE };
+  if (HTML_TYPE4_START_RE.test(line)) return { kind: "regex", end: HTML_TYPE4_END_RE };
+  if (HTML_TYPE5_START_RE.test(line)) return { kind: "regex", end: HTML_TYPE5_END_RE };
+  if (HTML_TYPE6_START_RE.test(line)) return { kind: "blank" };
+  if (HTML_TYPE7_START_RE.test(line)) return { kind: "blank" };
+  return null;
 }
 
 export function delimiterColumnCount(line) {
@@ -57,7 +96,7 @@ function isBlockStop(line) {
   if (/^ {0,3}(?:[-*_][ \t]*){3,}$/.test(line)) return true;
   if (/^ {0,3}>/.test(line)) return true;
   if (/^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]/.test(line)) return true;
-  if (isHtmlBlockStart(line)) return true;
+  if (matchHtmlBlockStart(line)) return true;
   return false;
 }
 
@@ -163,51 +202,82 @@ function checkRow(out, lineNo, role, line, expectedCols) {
   }
 }
 
-function scanEntries(entries, out) {
-  let fence = null;
-  let i = 0;
-  while (i < entries.length) {
-    const { lineNo, text: line } = entries[i];
-    if (fence) {
-      if (isClosingFence(line, fence)) fence = null;
-      i++;
+function scanEntries(rootEntries, out) {
+  const stack = [{ entries: rootEntries, idx: 0, fence: null, htmlBlock: null }];
+
+  while (stack.length > 0) {
+    const frame = stack[stack.length - 1];
+    if (frame.idx >= frame.entries.length) {
+      stack.pop();
       continue;
     }
-    const open = openingFence(line);
-    if (open) {
-      fence = open;
-      i++;
+
+    const { lineNo, text: line } = frame.entries[frame.idx];
+
+    if (frame.fence) {
+      if (isClosingFence(line, frame.fence)) frame.fence = null;
+      frame.idx++;
+      continue;
+    }
+
+    if (frame.htmlBlock) {
+      if (frame.htmlBlock.kind === "blank") {
+        if (!/\S/.test(line)) frame.htmlBlock = null;
+      } else if (frame.htmlBlock.end.test(line)) {
+        frame.htmlBlock = null;
+      }
+      frame.idx++;
+      continue;
+    }
+
+    const openFence = openingFence(line);
+    if (openFence) {
+      frame.fence = openFence;
+      frame.idx++;
+      continue;
+    }
+
+    const htmlStart = matchHtmlBlockStart(line);
+    if (htmlStart) {
+      if (htmlStart.kind === "blank" || !htmlStart.end.test(line)) {
+        frame.htmlBlock = htmlStart;
+      }
+      frame.idx++;
       continue;
     }
 
     if (/^ {0,3}>/.test(line)) {
       const quoted = [];
-      let q = i;
-      while (q < entries.length && /^ {0,3}>/.test(entries[q].text)) {
-        quoted.push({ lineNo: entries[q].lineNo, text: entries[q].text.replace(/^ {0,3}> ?/, "") });
+      let q = frame.idx;
+      while (q < frame.entries.length && /^ {0,3}>/.test(frame.entries[q].text)) {
+        quoted.push({
+          lineNo: frame.entries[q].lineNo,
+          text: stripBlockquotePrefix(frame.entries[q].text),
+        });
         q++;
       }
-      scanEntries(quoted, out);
-      i = q;
+      frame.idx = q;
+      stack.push({ entries: quoted, idx: 0, fence: null, htmlBlock: null });
       continue;
     }
 
-    if (i + 1 < entries.length && isCandidateHeaderLine(line)) {
-      const expectedCols = delimiterColumnCount(entries[i + 1].text);
+    if (frame.idx + 1 < frame.entries.length && isCandidateHeaderLine(line)) {
+      const expectedCols = delimiterColumnCount(frame.entries[frame.idx + 1].text);
       if (expectedCols > 0) {
         checkRow(out, lineNo, "header", line, expectedCols);
-        let r = i + 2;
-        while (r < entries.length) {
-          const rl = entries[r].text;
+        let r = frame.idx + 2;
+        while (r < frame.entries.length) {
+          const rl = frame.entries[r].text;
           if (isBlockStop(rl)) break;
-          checkRow(out, entries[r].lineNo, "row", rl, expectedCols);
+          checkRow(out, frame.entries[r].lineNo, "row", rl, expectedCols);
           r++;
         }
-        i = r;
+        frame.idx = r;
         continue;
       }
     }
-    i++;
+
+    frame.idx++;
   }
 }
 
