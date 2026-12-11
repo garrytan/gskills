@@ -730,6 +730,7 @@ export function triageOneProposal(proposal, {
   // Privacy scan over id, metadata, prose, and diff regardless of diff parse status.
   const privacyRaw = [
     { label: 'proposal-id', data: Buffer.from(id, 'utf8') },
+    ...(submitter ? [{ label: 'proposal-submitter', data: Buffer.from(submitter, 'utf8') }] : []),
     { label: 'proposal-title', data: Buffer.from(title, 'utf8') },
     { label: 'proposal-body', data: Buffer.from(body, 'utf8') },
     { label: 'patch.diff', data: Buffer.from(rawDiff, 'utf8') },

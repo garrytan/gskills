@@ -31,6 +31,12 @@ function makeReconcileEnv(root) {
   const skillDigests = {};
   for (const s of manifestObj.skills) skillDigests[s.name] = s.distribution_digest;
   fs.writeFileSync(paths.state, JSON.stringify({ schema_version: 1, skills: skillDigests, harnesses: {} }, null, 2) + '\n');
+  fs.writeFileSync(paths.receipt, JSON.stringify({
+    schema_version: 1,
+    id: 'reconcile-test-1',
+    source: { kind: 'checkout', origin: srcDir, tag: 'v1.0.0', commit: manifestObj.commit, manifest_sha256: sha256(manifestRaw) },
+    skills: skillDigests,
+  }, null, 2) + '\n');
   return { env, paths, manifest: manifestObj, skillDigests };
 }
 

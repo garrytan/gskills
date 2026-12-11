@@ -148,6 +148,60 @@ describe('gskills propose: Root 3 base verification, repair, locked-upstream, an
     }
   });
 
+  test('refuses a symlink at the deterministic draft path without writing or chmodding its target', async () => {
+    const root = testDir('propose-draft-symlink');
+    const { paths, env } = makeProposeEnv(root);
+    const slug = 'fixture-plain-helper';
+    const draft = await proposeSkill(slug, { paths, env });
+    fs.renameSync(draft.bundle_dir, path.join(root, 'original-draft'));
+    const target = path.join(root, 'unrelated');
+    fs.mkdirSync(target);
+    fs.chmodSync(target, 0o755);
+    fs.writeFileSync(path.join(target, 'proposal.md'), 'untouched');
+    fs.symlinkSync(target, draft.bundle_dir, 'dir');
+    await expect(proposeSkill(slug, { paths, env })).rejects.toMatchObject({ code: 'GSKILLS_PROPOSE_PRIVACY_BLOCKED' });
+    expect(fs.statSync(target).mode & 0o777).toBe(0o755);
+    expect(fs.readdirSync(target)).toEqual(['proposal.md']);
+    expect(fs.readFileSync(path.join(target, 'proposal.md'), 'utf8')).toBe('untouched');
+  });
+
+  test('rejects content edits with unrepresentable line endings before writing a draft', async () => {
+    const { paths, env } = makeProposeEnv(testDir('propose-line-endings'), { editSkill: null });
+    const slug = 'fixture-plain-helper';
+    const liveDir = path.join(paths.skills, slug);
+    expect(fs.readFileSync(path.join(liveDir, 'notes.txt'), 'utf8').endsWith('\n')).toBe(true);
+    for (const [file, content] of [['notes.txt', 'new'], ['notes.txt', 'new\r\n'], ['added.txt', 'new']]) {
+      fs.writeFileSync(path.join(liveDir, file), content);
+      await expect(proposeSkill(slug, { paths, env, files: [file] })).rejects.toMatchObject({ code: 'GSKILLS_USAGE' });
+      expect(fs.existsSync(proposePaths(paths).proposals)).toBe(false);
+    }
+  });
+
+  test('missing or corrupt receipt pins prevent verification and offline backup repair', () => {
+    const root = testDir('propose-unverified-receipt');
+    const { paths, env } = makeProposeEnv(root);
+    const slug = 'fixture-plain-helper';
+    const baseDir = path.join(paths.app, 'skills', slug);
+    const backup = path.join(paths.gskills, 'app-generations', 'backup', 'skills', slug);
+    fs.mkdirSync(path.dirname(backup), { recursive: true });
+    const receipt = JSON.parse(fs.readFileSync(paths.receipt, 'utf8'));
+    const invalid = [null, '{', '{}', JSON.stringify({ source: { manifest_sha256: 'z'.repeat(64) } })];
+    for (const raw of invalid) {
+      if (raw === null) fs.unlinkSync(paths.receipt);
+      else fs.writeFileSync(paths.receipt, raw);
+      expect(verifyRoot3Base(paths, slug)).toMatchObject({ ok: false, reason: 'receipt_unverified', entry: null });
+      fs.renameSync(baseDir, backup);
+      expect(() => repairRoot3Base(paths, slug, { env, origin: path.join(root, 'offline') })).toThrow();
+      expect(fs.existsSync(baseDir)).toBe(false);
+      fs.renameSync(backup, baseDir);
+    }
+    receipt.source.manifest_sha256 = receipt.source.manifest_sha256.toUpperCase();
+    fs.writeFileSync(paths.receipt, JSON.stringify(receipt));
+    fs.renameSync(baseDir, backup);
+    expect(repairRoot3Base(paths, slug, { env }).method).toBe('local-verified-backup');
+    expect(verifyRoot3Base(paths, slug).ok).toBe(true);
+  });
+
   test('refuses missing/tampered Root 3 base with GSKILLS_PROPOSE_BASE_UNVERIFIED and repairs via --repair-base preserving live edits', async () => {
     const root = testDir('propose-repair');
     const { env, paths, released } = makeProposeEnv(root, { withRelease: true });
@@ -273,6 +327,24 @@ describe('gskills propose: Root 3 base verification, repair, locked-upstream, an
 });
 
 describe('gskills propose: human terminal gate, --via issue-url, --via private-drop, label-free gh, idempotency & shipped lookup', () => {
+  test('projects issue pages to digest markers and skips projected pull requests', () => {
+    const contentDigest = sha256('synthetic issue');
+    const marker = formatDigestMarker(contentDigest);
+    const calls = [];
+    const ghRunner = makeFakeGh({ calls, issues: [
+      { number: 1, pull_request: true, body: marker },
+      { number: 2, pull_request: false, body: '' },
+      { number: 3, pull_request: false, body: marker, state: 'closed' },
+    ] });
+    const opts = { repo: 'demo/skills', login: 'contributor', since: '2026-12-01T00:00:00Z', contentDigest, ghRunner };
+    const result = lookupIssueByDigest(opts);
+    expect(result).toMatchObject({ ok: true, found: true, issue: { number: 3, state: 'closed' } });
+    expect(calls[0].slice(0, 3)).toEqual(['api', result.endpoint, '--jq']);
+    expect(calls[0][3]).toContain('contains("' + marker + '")');
+    expect(lookupIssueByDigest({ ...opts, contentDigest: 'not-a-digest' })).toMatchObject({ ok: false, conclusive: false });
+    expect(calls).toHaveLength(1);
+  });
+
   test('agent harness / non-TTY refuses --submit with GSKILLS_MINE_NEEDS_PERSON (exit 6) naming --via issue-url, while --via issue-url succeeds zero-network (including >7500 paste fallback)', async () => {
     const root = testDir('propose-headless');
     const { env, paths } = makeProposeEnv(root);
@@ -568,9 +640,10 @@ describe('gskills propose: human terminal gate, --via issue-url, --via private-d
   test('wraps unexpected propose errors in GSKILLS_PROPOSE_UNEXPECTED (never GSKILLS_UNEXPECTED install rollback)', async () => {
     const root = testDir('propose-unexpected');
     const { env, paths } = makeProposeEnv(root);
-    // Point $GSKILLS_HOME/proposals at a regular file so mkdirSync throws ENOTDIR (unexpected runtime error)
-    fs.writeFileSync(path.join(paths.gskills, 'proposals'), 'blocking-file');
-    const r = run(process.execPath, [path.join(REPO, 'lib', 'install', 'cli.mjs'), 'propose', 'fixture-plain-helper', '--json'], env);
+    const blocker = path.join(paths.gskills, 'proposals');
+    fs.writeFileSync(blocker, 'blocking-file');
+    await expect(proposeSkill('fixture-plain-helper', { paths, env })).rejects.toMatchObject({ code: 'GSKILLS_PROPOSE_PRIVACY_BLOCKED' });
+    const r = run(process.execPath, [path.join(REPO, 'lib', 'install', 'cli.mjs'), 'propose', 'fixture-plain-helper', '--from', path.join(blocker, 'child'), '--json'], env);
     expect(r.status).toBe(1);
     const parsed = JSON.parse(r.stderr.trim().split('\n').pop());
     expect(parsed.error.code).toBe('GSKILLS_PROPOSE_UNEXPECTED');
@@ -993,6 +1066,7 @@ describe('gskills propose: human terminal gate, --via issue-url, --via private-d
     for (let i = 1; i <= 51; i++) {
       fs.writeFileSync(path.join(liveDir, 'extra-' + String(i).padStart(2, '0') + '.txt'), 'line ' + i + '\n');
     }
+    fs.writeFileSync(path.join(liveDir, 'extra-01.txt'), Buffer.from([0]));
     let tooManyFilesErr = null;
     try {
       await proposeSkill(skillName, { paths, env });

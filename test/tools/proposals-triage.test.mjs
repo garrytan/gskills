@@ -82,6 +82,23 @@ describe('tools/proposals/triage.mjs bounded in-memory diff audit', () => {
     expect(fs.readFileSync(path.join(repoDir, 'skills', 'sample-skill', 'SKILL.md'), 'utf8')).toBe(baseMd);
   });
 
+  test('redacts a private submitter from the item, envelope, and batch even when the diff is clean', () => {
+    const { repoDir, baseMd } = makeFakeRepo(testDir('triage-submitter'));
+    const rel = 'skills/sample-skill/SKILL.md';
+    const diff = unifiedDiff({ [rel]: baseMd }, { [rel]: baseMd + 'Handle blank input.\n' }).text;
+    const submitter = ['fixture-author', 'mail.synthetic'].join('@');
+    const proposal = { id: 'local-1', submitter, diff };
+    const item = triageOneProposal(proposal, { repoRoot: repoDir });
+    expect(item.disposition).toBe('blocked_privacy');
+    expect(item.submitter).toBeNull();
+    expect(item.id).toMatch(/^redacted-/);
+    expect(item.untrusted_envelope.omitted).toBe(true);
+    expect(JSON.stringify(item)).not.toContain(submitter);
+    const batch = triageBatch([proposal], { repoRoot: repoDir });
+    expect(batch.proposals_per_skill['sample-skill'].submitters).toEqual([]);
+    expect(JSON.stringify(batch)).not.toContain(submitter);
+  });
+
   test('refuses path traversal, binary patches, symlink patches, incomplete hunks, and hunk mismatches as unverified', () => {
     const root = testDir('triage-unverified');
     const { repoDir } = makeFakeRepo(root);
