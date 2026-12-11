@@ -703,6 +703,7 @@ export class IndexReader {
   readonly avg: Float64Array;
   readonly lens: Uint32Array;
   readonly docPhraseCount: Uint32Array;
+  readonly docParentPhraseCount: Uint32Array;
   readonly phraseDoc: Uint32Array;
   readonly phraseRef: Uint32Array;
   readonly phraseKind: Uint8Array;
@@ -763,6 +764,7 @@ export class IndexReader {
       this.avg = new Float64Array(0);
       this.lens = EMPTY_U32;
       this.docPhraseCount = EMPTY_U32;
+      this.docParentPhraseCount = EMPTY_U32;
       this.phraseDoc = EMPTY_U32;
       this.phraseRef = EMPTY_U32;
       this.phraseKind = new Uint8Array(0);
@@ -811,13 +813,19 @@ export class IndexReader {
       for (let c = 0; c < header.n_refs; c++) {
         if (this.refDoc[c]! >= this.n) throw corruptIndexError(`damaged refDoc[${c}]=${this.refDoc[c]} >= n_skills=${this.n}`, this.errOpts);
       }
+      const parentPhraseCount = new Uint32Array(this.n);
       for (let u = 0; u < header.n_phrases; u++) {
         const doc = this.phraseDoc[u]!;
         const rp = this.phraseRef[u]!;
         if (doc >= this.n || rp > header.n_refs || this.phraseKind[u]! > 1 || (rp > 0 && this.refDoc[rp - 1]! !== doc)) {
           throw corruptIndexError(`damaged phrase metadata at unit ${u}`, this.errOpts);
         }
+        if (rp === 0) parentPhraseCount[doc] = parentPhraseCount[doc]! + 1;
       }
+      for (let d = 0; d < this.n; d++) {
+        if (parentPhraseCount[d]! > this.docPhraseCount[d]!) parentPhraseCount[d] = this.docPhraseCount[d]!;
+      }
+      this.docParentPhraseCount = parentPhraseCount;
       if (this.hasNgrams) {
         this.ngramOff = this.viewU32(...s.ngramOff!);
         this.ngramNorm = this.viewF32(...s.ngramNorm!);

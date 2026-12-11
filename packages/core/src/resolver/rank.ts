@@ -729,6 +729,14 @@ function scoreNgrams(ix: IndexReader, message: string, check: () => void, corpus
   return { sims, boostedDocs };
 }
 
+/** Apply logarithmic multiple-testing dampening to n-gram bonus on giant phrase hubs; exact identity for normal skills. */
+export function hubNgramBonus(sim: number, phraseCount: number): number {
+  if (!(sim > NGRAM_FLOOR)) return 0;
+  const raw = NGRAM_BETA * (sim - NGRAM_FLOOR);
+  if (phraseCount <= HUB_PHRASE_BASE) return raw;
+  return raw / (1 + HUB_PHRASE_LAM1 * Math.log(phraseCount / HUB_PHRASE_BASE));
+}
+
 /** Rank every skill in one index against a message. `check` is called between posting batches (the deadline). */
 export function rankIndex(ix: IndexReader, message: string, check: () => void = () => {}, corpus?: CorpusStats): RankResult {
   const p = ix.header.ranker.params;
@@ -888,7 +896,7 @@ export function rankIndex(ix: IndexReader, message: string, check: () => void = 
 
     if (bestScore > 0 && win) {
       const sim = ngramRes ? ngramRes.sims[d]! : 0;
-      const ngramBonus = sim > NGRAM_FLOOR ? NGRAM_BETA * (sim - NGRAM_FLOOR) : 0;
+      const ngramBonus = hubNgramBonus(sim, ix.docParentPhraseCount[d]!);
       const bm25Ratio = denom > 0 ? bestScore / denom : 0;
       const ratio = bm25Ratio + ngramBonus;
       const fusedScore = denom > 0 ? ratio * denom : bestScore;
@@ -905,7 +913,8 @@ export function rankIndex(ix: IndexReader, message: string, check: () => void = 
       const d = ngramRes.boostedDocs[i]!;
       if (scoredDocs.has(d)) continue;
       const sim = ngramRes.sims[d]!;
-      const ngramBonus = NGRAM_BETA * (sim - NGRAM_FLOOR);
+      const ngramBonus = hubNgramBonus(sim, ix.docParentPhraseCount[d]!);
+      if (!(ngramBonus > 0)) continue;
       const ratio = ngramBonus;
       const fusedScore = denom > 0 ? ratio * denom : ratio;
       const norm = idfSum > 0 ? fusedScore / idfSum : ratio;
