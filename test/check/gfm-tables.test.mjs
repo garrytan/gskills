@@ -64,6 +64,24 @@ test("unescaped pipes inside inline code spans fire on both body and header rows
   expect(findings[2].message).toContain('unescaped "|" inside code span in GFM table row');
 });
 
+test("pipe-free body rows inside a GFM table do not terminate validation prematurely", () => {
+  const doc = [
+    "| A | B |",
+    "|---|---|",
+    "only-one-cell",
+    "| " + BT + "a|b" + BT + " | ok |",
+  ].join("\n") + "\n";
+
+  const findings = run({
+    "skills/demo/references/pipe-free.md": doc,
+  }, "gfm-tables");
+
+  expect(findings.map((f) => f.line + " " + f.message)).toEqual([
+    "3 GFM table row has 1 column(s), expected 2",
+    '4 unescaped "|" inside code span in GFM table row (' + BT + "a|b" + BT + '; parses as 3 columns, expected 2); escape as "\\|" or rewrite without "|"',
+  ]);
+});
+
 test("inconsistent column counts fire on header and body rows even without code-span pipes", () => {
   const doc = [
     "| A | B | C |",

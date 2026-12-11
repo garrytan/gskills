@@ -190,7 +190,7 @@ export function checkMarkdownTables(text) {
         let r = i + 2;
         while (r < lines.length) {
           const rl = lines[r];
-          if (isBlockStop(rl) || !rl.includes("|")) break;
+          if (isBlockStop(rl)) break;
           if (r + 1 < lines.length && isCandidateHeaderLine(rl) && delimiterColumnCount(lines[r + 1]) > 0) break;
           checkRow(out, r + 1, "row", rl, expectedCols);
           r++;
