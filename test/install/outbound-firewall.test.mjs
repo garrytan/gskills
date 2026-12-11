@@ -15,6 +15,7 @@ import {
   SECURITY_DOC_URL,
 } from '../../lib/outbound-firewall.mjs';
 import { INSTALLER_PARTS } from '../../lib/install/release.mjs';
+import { GskillsError, reportError } from '../../lib/install/errors.mjs';
 import {
   isPrivateHostname as hygieneIsPrivateHostname,
   safeDecodeUrlComponent as hygieneSafeDecode,
@@ -358,5 +359,34 @@ describe('Layer-1 safety audit and security report redirect', () => {
     expect(detectSecurityReport({ title: 'Report CVE-2026-12345 in skill parser' }).is_security_report).toBe(true);
     expect(detectSecurityReport({ summary: 'Found a zero-day sandbox escape vulnerability' }).is_security_report).toBe(true);
     expect(detectSecurityReport({ title: 'Fix markdown table alignment in skill guide', summary: 'Includes a security checklist reminder.' }).is_security_report).toBe(false);
+  });
+
+  test('catches triple-slash loopback URLs, allows bracketed doc placeholders, and reportError scrubs nested object leaves safely', () => {
+    const tripleLoop = 'see https:///' + ['127', '0', '0', '1'].join('.') + '/x and https:///' + 'localhost' + '/admin';
+    expect(scanOutboundText(tripleLoop).findings.map((f) => f.kind)).toContain('private-host-url');
+    expect(hygieneScanOutboundText(tripleLoop).findings.map((f) => f.kind)).toContain('private-host-url');
+
+    const placeholder = 'See https://[your-org].github.io/docs for setup';
+    expect(scanOutboundText(placeholder).ok).toBe(true);
+    expect(hygieneScanOutboundText(placeholder).ok).toBe(true);
+
+    const origWrite = process.stderr.write;
+    let captured = '';
+    process.stderr.write = (chunk) => { captured += String(chunk); return true; };
+    try {
+      const code = reportError(
+        new GskillsError('GSKILLS_PROPOSE_UNEXPECTED', 'msg', {
+          context: { detail: [{ msg: 'see "http://' + ['10', '0', '0', '1'].join('.') + '/a"' }, { pem: syntheticPemHeader + '\nabc' }] },
+        }),
+        { json: true, scrub: scrubText },
+      );
+      expect(code).toBe(1);
+    } finally {
+      process.stderr.write = origWrite;
+    }
+    const parsed = JSON.parse(captured.trim());
+    expect(parsed.error.code).toBe('GSKILLS_PROPOSE_UNEXPECTED');
+    expect(captured).not.toContain(['10', '0', '0', '1'].join('.'));
+    expect(captured).not.toContain(syntheticPemHeader);
   });
 });

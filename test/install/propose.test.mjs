@@ -18,7 +18,8 @@ import {
 import { cli } from '../../lib/install/cli.mjs';
 import { loadLockedUpstreamSkills, LOCKED_UPSTREAM_FALLBACK } from '../../lib/install/merge-core.mjs';
 import { buildManifest, dirSource, manifestText } from '../../lib/install/manifest.mjs';
-import { gskillsPaths, sha256, treeDigest, hashTree } from '../../lib/install/util.mjs';
+import { EXCLUDED_REPO_SKILL_DIRS, gskillsPaths, sha256, treeDigest, hashTree } from '../../lib/install/util.mjs';
+import { triageOneProposal } from '../../tools/proposals/triage.mjs';
 import { makeSource, publish, REPO, run, shimBin, testDir } from './helpers.mjs';
 
 const syntheticGhToken = ['ghp', '_'].join('') + 'QwErTyUiOpAsDfGhJkLzXcVbNm1234567890';
@@ -654,5 +655,124 @@ describe('gskills propose: human terminal gate, --via issue-url, --via private-d
     } catch (e) { noChg = e; }
     expect(noChg?.code).toBe('GSKILLS_PROPOSE_NO_CHANGES');
     expect(noChg?.exit).toBe(2);
+  });
+
+  test('round-trips blank-context diffs into triage, excludes evals/, handles untouched binary assets, supports --bundle, pins GH_HOST, and enforces limits', async () => {
+    const root = testDir('propose-r1-hardening');
+    const { paths, env, src } = makeProposeEnv(root, { editSkill: null, editText: null });
+    const skillName = 'fixture-plain-helper';
+    const baseDir = path.join(paths.app, 'skills', skillName);
+    const liveDir = path.join(paths.skills, skillName);
+    const repoRoot = path.join(root, 'triage-repo');
+    const repoSkillDir = path.join(repoRoot, 'skills', skillName);
+    fs.mkdirSync(repoSkillDir, { recursive: true });
+    fs.mkdirSync(path.join(repoRoot, 'config'), { recursive: true });
+    fs.writeFileSync(path.join(repoRoot, 'config', 'locked-upstream-skills.json'), JSON.stringify({ skills: [] }));
+    const baseSkillMd = [
+      '---',
+      'name: ' + skillName,
+      'description: Plain helper',
+      '---',
+      '',
+      '# Plain Helper',
+      '',
+      'Line A',
+      'Line B',
+      'Line C',
+      '',
+      'Line D',
+      '',
+    ].join('\n');
+    const editedSkillMd = baseSkillMd.replace('Line A', 'Line A improved');
+    fs.writeFileSync(path.join(baseDir, 'SKILL.md'), baseSkillMd);
+    fs.writeFileSync(path.join(liveDir, 'SKILL.md'), editedSkillMd);
+    fs.writeFileSync(path.join(repoSkillDir, 'SKILL.md'), baseSkillMd);
+    fs.mkdirSync(path.join(baseDir, 'assets'), { recursive: true });
+    fs.mkdirSync(path.join(liveDir, 'assets'), { recursive: true });
+    const fontBytes = Buffer.from([0x00, 0x01, 0x00, 0x00, 0xff, 0xfe]);
+    fs.writeFileSync(path.join(baseDir, 'assets', 'font.bin'), fontBytes);
+    fs.writeFileSync(path.join(liveDir, 'assets', 'font.bin'), fontBytes);
+    fs.mkdirSync(path.join(liveDir, 'evals'), { recursive: true });
+    fs.writeFileSync(path.join(liveDir, 'evals', 'case.md'), '# local eval note\n');
+    const baseDigest = treeDigest(hashTree(baseDir, { markLinks: true, excludeTopDirs: EXCLUDED_REPO_SKILL_DIRS }));
+    const manifest = JSON.parse(fs.readFileSync(paths.manifest, 'utf8'));
+    manifest.skills.find((s) => s.name === skillName).distribution_digest = baseDigest;
+    fs.writeFileSync(paths.manifest, JSON.stringify(manifest, null, 2));
+
+    const draft = await proposeSkill(skillName, {
+      paths,
+      env,
+      title: 'Custom fixture title',
+      summary: 'Custom fixture summary',
+      repro: { prompt: 'Run plain helper', expected: 'Improved output', actual: 'Old output' },
+    });
+    expect(draft.status).toBe('draft');
+    expect(draft.submit_command).toContain('--bundle ' + draft.bundle_id);
+    expect(draft.issue_url_command).toContain('--bundle ' + draft.bundle_id);
+
+    const triaged = triageOneProposal({ id: 'e2e-1', submitter: 'alice', title: draft.title, body: draft.body }, { repoRoot });
+    expect(triaged.verification_status).toBe('verified');
+    expect(triaged.disposition).toBe('clean_for_rebuild');
+
+    const seenHosts = [];
+    const stubGh = (args, opts) => {
+      seenHosts.push(opts?.env?.GH_HOST);
+      if (args[0] === 'api' && args[1] === 'user') return { status: 0, stdout: 'alice\n', stderr: '' };
+      if (args[0] === 'api' && String(args[1]).startsWith('repos/')) {
+        return { status: 0, stdout: '[]', stderr: '' };
+      }
+      if (args[0] === 'issue' && args[1] === 'create') {
+        return { status: 0, stdout: 'https://github.com/garrytan/gskills/issues/501\n', stderr: '' };
+      }
+      return { status: 1, stdout: '', stderr: 'unexpected' };
+    };
+    const submitted = await proposeSkill(null, {
+      paths,
+      env: { ...env, GH_HOST: ['ghe', 'example', 'com'].join('.') },
+      bundleId: draft.bundle_id,
+      submit: true,
+      confirm: draft.consent_token,
+      terminal: { isTTY: true, ask: async () => '' },
+      ghRunner: stubGh,
+    });
+    expect(submitted.status).toBe('submitted');
+    expect(submitted.issue_number).toBe(501);
+    expect(seenHosts.length).toBeGreaterThanOrEqual(3);
+    expect(seenHosts.every((h) => h === 'github.com')).toBe(true);
+
+    const lookupRes = lookupIssueByDigest({
+      repo: 'garrytan/gskills',
+      login: 'alice',
+      since: '2026-12-11T12:00:00Z',
+      contentDigest: draft.content_digest,
+      ghRunner: stubGh,
+      env: { ...env, GH_HOST: ['ghe', 'example', 'com'].join('.') },
+    });
+    expect(lookupRes.ok).toBe(true);
+    expect(lookupRes.endpoint).toContain(encodeURIComponent('2026-12-10T12:00:00Z'));
+
+    const dropRoot = path.join(root, 'private-drop-clean');
+    const dropped = await proposeSkill(null, {
+      paths,
+      env,
+      bundleId: draft.bundle_id,
+      via: 'private-drop',
+      privateDropDir: dropRoot,
+    });
+    const droppedBundle = JSON.parse(fs.readFileSync(path.join(dropped.drop_path, 'bundle.json'), 'utf8'));
+    expect(droppedBundle.drop_path).toBeUndefined();
+    expect(JSON.stringify(droppedBundle)).not.toContain(root);
+
+    let emptyFilesErr = null;
+    try {
+      await proposeSkill(skillName, { paths, env, files: [], filesExplicit: true });
+    } catch (e) { emptyFilesErr = e; }
+    expect(emptyFilesErr?.code).toBe('GSKILLS_USAGE');
+
+    let hugeBodyErr = null;
+    try {
+      await proposeSkill(skillName, { paths, env, via: 'issue-url', summary: 'x'.repeat(70000) });
+    } catch (e) { hugeBodyErr = e; }
+    expect(hugeBodyErr?.code).toBe('GSKILLS_PROPOSE_TOO_LARGE');
   });
 });

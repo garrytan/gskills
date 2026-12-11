@@ -5,6 +5,7 @@ import { classifyCopies } from '../../lib/install/merge-core.mjs';
 import { buildManifest, dirSource, manifestText } from '../../lib/install/manifest.mjs';
 import { reconcileStatus } from '../../lib/install/reconcile-status.mjs';
 import { proposeSkill } from '../../lib/install/propose.mjs';
+import { hashTree, treeDigest } from '../../lib/install/util.mjs';
 import { gskillsPaths, sha256 } from '../../lib/install/util.mjs';
 import { makeSource, REPO, run, testDir } from './helpers.mjs';
 
@@ -204,5 +205,33 @@ describe('classifyCopies & gskills reconcile status (write-free 3-root divergenc
     } finally {
       chmodTree(paths.gskills, 0o755, 0o644);
     }
+  });
+
+  test('reads real installer object-shaped state.skills[name].digest to classify upstream_ahead accurately', () => {
+    const root = testDir('reconcile-state-obj');
+    const gskills = path.join(root, '.gskills');
+    const env = { ...process.env, HOME: root, GSKILLS_HOME: gskills, PATH: process.env.PATH };
+    const paths = gskillsPaths(env);
+    const oldBody = '---\nname: fixture-plain-helper\ndescription: old\n---\n# Old\n';
+    const newBody = '---\nname: fixture-plain-helper\ndescription: new\n---\n# New upstream\n';
+    fs.mkdirSync(path.join(paths.skills, 'fixture-plain-helper'), { recursive: true });
+    fs.writeFileSync(path.join(paths.skills, 'fixture-plain-helper', 'SKILL.md'), oldBody);
+    fs.mkdirSync(path.join(paths.app, 'skills', 'fixture-plain-helper'), { recursive: true });
+    fs.writeFileSync(path.join(paths.app, 'skills', 'fixture-plain-helper', 'SKILL.md'), newBody);
+    const oldDigest = treeDigest(hashTree(path.join(paths.skills, 'fixture-plain-helper'), { markLinks: true }));
+    const newDigest = treeDigest(hashTree(path.join(paths.app, 'skills', 'fixture-plain-helper'), { markLinks: true }));
+    fs.writeFileSync(paths.manifest, JSON.stringify({
+      schema_version: 1,
+      skills: [{ name: 'fixture-plain-helper', distribution_digest: newDigest }],
+    }));
+    fs.writeFileSync(paths.state, JSON.stringify({
+      skills: { 'fixture-plain-helper': { digest: oldDigest, proactive: false, line: 'old' } },
+    }));
+    const rep = reconcileStatus({ paths, env, hostDirs: [] });
+    const entry = rep.skills.find((s) => s.skill === 'fixture-plain-helper');
+    expect(entry?.base_source).toBe('state');
+    expect(entry?.copies[0]?.state).toBe('upstream_ahead');
+    expect(entry?.copies[0]?.proposable).toBe(false);
+    expect(rep.proposable).toHaveLength(0);
   });
 });

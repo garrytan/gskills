@@ -319,7 +319,8 @@ function checkParsedUrlSafety(parsed) {
   return { ok: true };
 }
 
-const EMBEDDED_URL_RE = /https?:\/\/(?:\[[^\s<>"'\x60\]]+\](?::\d+)?|[^\s<>"'\x60\]/]+)[^\s<>"'\x60\]]*/gi;
+const EMBEDDED_URL_RE = /https?:[\/\\]{2,}(?:\[[^\s<>"'\x60\]]+\](?::\d+)?|[^\s<>"'\x60\]\/\\]+)[^\s<>"'\x60\]]*/gi;
+const IPV6_BRACKET_URL_RE = /^https?:[\/\\]{2,}\[[0-9a-f:.]*:[0-9a-f:.]*(?:%[^\]]*)?\]/i;
 
 function scanTextAgainstRules(line, lineNum, findings) {
   for (const rule of OUTBOUND_RULES) {
@@ -386,7 +387,7 @@ export function scanOutboundText(text) {
                 findings.push({ kind: nestedSafety.kind, label: nestedSafety.label, line: lineNum });
               }
             } catch {
-              if (/^https?:\/\/\[/i.test(nestedCandidate)) {
+              if (IPV6_BRACKET_URL_RE.test(nestedCandidate)) {
                 findings.push({
                   kind: 'private-host-url',
                   label: 'a URL targeting a loopback, private-network, or local host',
@@ -397,13 +398,13 @@ export function scanOutboundText(text) {
           }
         }
       } catch {
-        if (/^https?:\/\/\[/i.test(candidate)) {
+        if (IPV6_BRACKET_URL_RE.test(candidate)) {
           findings.push({
             kind: 'private-host-url',
             label: 'a URL targeting a loopback, private-network, or local host',
             line: lineNum,
           });
-          const stripped = candidate.replace(/^(https?:\/\/\[[^\]%]+)%[^\]]+(\])/i, '$1$2');
+          const stripped = candidate.replace(/^(https?:[\/\\]{2,}\[[^\]%]+)%[^\]]+(\])/i, '$1$2');
           if (stripped !== candidate) {
             try {
               const parsed = new URL(stripped);

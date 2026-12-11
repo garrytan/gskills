@@ -4,8 +4,10 @@ import path from 'node:path';
 import { unifiedDiff } from '../../lib/gate/safety-diff.mjs';
 import {
   applyParsedDiffInMemory,
+  buildCountsExport,
   checkLicenseHygiene,
   fetchProposalFromGitHubApi,
+  loadProposalsFromPath,
   parseUnifiedDiffBounded,
   triageBatch,
   triageOneProposal,
@@ -303,5 +305,71 @@ describe('tools/proposals/triage.mjs bounded in-memory diff audit', () => {
     expect(prProp.submitter).toBe('contrib');
     expect(calls.every((c) => c[0] === 'api')).toBe(true);
     expect(calls.some((c) => c.join(' ').includes('checkout') || c.join(' ').includes('fetch'))).toBe(false);
+  });
+
+  test('omits privacy-blocked payloads from envelopes & counts export, refuses symlink bundle children and mode-change sections, and avoids false unverified dedupe/rate-limit', () => {
+    const root = testDir('triage-r1-hardening');
+    const { repoDir: repoRoot, skillBody } = makeFakeRepo(root, 'fixture-plain-helper');
+    const privDiff = unifiedDiff(
+      { 'skills/fixture-plain-helper/SKILL.md': skillBody },
+      { 'skills/fixture-plain-helper/SKILL.md': skillBody + '\ntoken = ' + syntheticGhToken + '\n' },
+    ).text;
+    const privItem = triageOneProposal({ id: 'priv-omit', submitter: 'eve', title: 'Leak ' + syntheticGhToken, body: privDiff, diff: privDiff }, { repoRoot });
+    expect(privItem.disposition).toBe('blocked_privacy');
+    expect(privItem.untrusted_envelope.omitted).toBe(true);
+    expect(privItem.untrusted_envelope.prose).toBeNull();
+    expect(privItem.untrusted_envelope.diff).toBeNull();
+    expect(JSON.stringify(privItem)).not.toContain(syntheticGhToken);
+
+    const counts = buildCountsExport(triageBatch([{ id: 'priv-omit', submitter: 'eve', title: 'Leak ' + syntheticGhToken, body: privDiff, diff: privDiff }], { repoRoot }));
+    expect(counts.items).toBeUndefined();
+    expect(JSON.stringify(counts)).not.toContain(syntheticGhToken);
+    expect(counts.counts_by_disposition.blocked_privacy).toBe(1);
+
+    const modeDiff = [
+      'diff --git a/skills/fixture-plain-helper/SKILL.md b/skills/fixture-plain-helper/SKILL.md',
+      '--- a/skills/fixture-plain-helper/SKILL.md',
+      '+++ b/skills/fixture-plain-helper/SKILL.md',
+      '@@ -6,2 +6,3 @@',
+      ' ',
+      ' ## Steps',
+      '+Extra line.',
+      'diff --git a/install.mjs b/install.mjs',
+      'old mode 100644',
+      'new mode 100755',
+      '',
+    ].join('\n');
+    const modeItem = triageOneProposal({ id: 'mode-1', submitter: 'mallory', title: 'Mode', diff: modeDiff }, { repoRoot });
+    expect(modeItem.verification_status).toBe('unverified');
+
+    const unvBatch = triageBatch([
+      { id: 'u1', submitter: 'a', skill: 'fixture-plain-helper', diff: 'garbage' },
+      { id: 'u2', submitter: 'b', skill: 'fixture-plain-helper', diff: '--- /etc/passwd\n+++ /etc/passwd\n@@ -1,1 +1,1 @@\n-x\n+y\n' },
+    ], { repoRoot });
+    expect(unvBatch.items[0].duplicate_of).toBeNull();
+    expect(unvBatch.items[1].duplicate_of).toBeNull();
+    expect(unvBatch.duplicate_groups).toHaveLength(0);
+
+    const bundlesRoot = path.join(root, 'bundles');
+    fs.mkdirSync(bundlesRoot, { recursive: true });
+    for (let i = 1; i <= 4; i++) {
+      const bdir = path.join(bundlesRoot, 'b' + i);
+      fs.mkdirSync(bdir, { recursive: true });
+      fs.writeFileSync(path.join(bdir, 'bundle.json'), JSON.stringify({ bundle_id: 'b' + i, skill: 'fixture-plain-helper', title: 'B' + i }));
+      fs.writeFileSync(path.join(bdir, 'patch.diff'), 'garbage-' + i);
+      fs.writeFileSync(path.join(bdir, 'proposal.md'), '# B' + i + '\n');
+    }
+    const loaded = loadProposalsFromPath(bundlesRoot);
+    expect(loaded).toHaveLength(4);
+    const localBatch = triageBatch(loaded, { repoRoot });
+    expect(localBatch.rate_limited_submitters).toEqual([]);
+
+    const symBundle = path.join(root, 'sym-bundle');
+    fs.mkdirSync(symBundle, { recursive: true });
+    const outsideTarget = path.join(root, 'secret-outside.txt');
+    fs.writeFileSync(outsideTarget, 'sensitive local file');
+    fs.writeFileSync(path.join(symBundle, 'bundle.json'), JSON.stringify({ bundle_id: 'sym', skill: 'fixture-plain-helper', title: 'Sym' }));
+    fs.symlinkSync(outsideTarget, path.join(symBundle, 'patch.diff'));
+    expect(() => loadProposalsFromPath(symBundle)).toThrow(/symbolic link/i);
   });
 });
