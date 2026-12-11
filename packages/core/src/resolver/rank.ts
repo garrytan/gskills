@@ -896,7 +896,7 @@ export function rankIndex(ix: IndexReader, message: string, check: () => void = 
 
     if (bestScore > 0 && win) {
       const sim = ngramRes ? ngramRes.sims[d]! : 0;
-      const ngramBonus = hubNgramBonus(sim, M);
+      const ngramBonus = hubNgramBonus(sim, ix.docParentPhraseCount[d]!);
       const bm25Ratio = denom > 0 ? bestScore / denom : 0;
       const ratio = bm25Ratio + ngramBonus;
       const fusedScore = denom > 0 ? ratio * denom : bestScore;
@@ -913,7 +913,8 @@ export function rankIndex(ix: IndexReader, message: string, check: () => void = 
       const d = ngramRes.boostedDocs[i]!;
       if (scoredDocs.has(d)) continue;
       const sim = ngramRes.sims[d]!;
-      const ngramBonus = hubNgramBonus(sim, ix.docPhraseCount[d]!);
+      const ngramBonus = hubNgramBonus(sim, ix.docParentPhraseCount[d]!);
+      if (!(ngramBonus > 0)) continue;
       const ratio = ngramBonus;
       const fusedScore = denom > 0 ? ratio * denom : ratio;
       const norm = idfSum > 0 ? fusedScore / idfSum : ratio;

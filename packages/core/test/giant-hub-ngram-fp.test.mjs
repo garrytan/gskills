@@ -415,11 +415,11 @@ test('rankIndex: normal skills (M<=16, even with >4 references) keep exact ngram
     '---\nname: webhook-leaf\ndescription: Inspect webhook delivery signatures\ntriggers:\n  - webhook signature check\n  - webhook retry inspector\n---\n# webhook-leaf\n',
   );
 
-  // 2. Boundary normal skill (M=16, C=4): 12 distinct parent triggers + 4 reference files contributing 1 phrase each
+  // 2. Boundary normal skill (M_parent=16, C=4): 16 distinct parent triggers + 4 reference files
   mkdirSync(join(skillsDir, 'boundary-normal', 'references'), { recursive: true });
   const bTrigs = [
     'webhook boundary check',
-    ...Array.from({ length: 11 }, (_, i) => 'webhook ' + PAD_NOUNS[i] + ' check'),
+    ...Array.from({ length: 15 }, (_, i) => 'webhook ' + PAD_NOUNS[i] + ' check'),
   ];
   writeFileSync(
     join(skillsDir, 'boundary-normal', 'SKILL.md'),
@@ -472,13 +472,13 @@ test('rankIndex: normal skills (M<=16, even with >4 references) keep exact ngram
   const dBound = findDoc('boundary-normal');
   const dPhraseHub = findDoc('giant-phrase-hub');
   const dAppendices = findDoc('webhook-appendices');
-  assert.equal(ix.docPhraseCount[dLeaf], 2);
+  assert.equal(ix.docParentPhraseCount[dLeaf], 2);
   assert.equal(ix.docRefCount[dLeaf], 0);
-  assert.equal(ix.docPhraseCount[dBound], 16);
+  assert.equal(ix.docParentPhraseCount[dBound], 16);
   assert.equal(ix.docRefCount[dBound], 4);
-  assert.equal(ix.docPhraseCount[dPhraseHub], 256);
+  assert.equal(ix.docParentPhraseCount[dPhraseHub], 256);
   assert.equal(ix.docRefCount[dPhraseHub], 0);
-  assert.ok(ix.docPhraseCount[dAppendices] <= 16, 'expected M<=16 for webhook-appendices, got ' + ix.docPhraseCount[dAppendices]);
+  assert.equal(ix.docParentPhraseCount[dAppendices], 2);
   assert.equal(ix.docRefCount[dAppendices], 8);
 
   const denom = maxIdf(ix.n);
@@ -488,7 +488,7 @@ test('rankIndex: normal skills (M<=16, even with >4 references) keep exact ngram
   for (const d of [dLeaf, dBound, dPhraseHub, dAppendices]) {
     const row = bmRes.ranked.find((r) => r.doc === d);
     assert.ok(row && row.bm25 > 0, 'expected BM25 hit for ' + ix.meta(d).id);
-    const M = ix.docPhraseCount[d];
+    const M = ix.docParentPhraseCount[d];
     const expectedBonus = hubNgramBonus(row.ngramSim, M);
     assert.ok(Math.abs((row.ratio - row.bm25 / denom) - expectedBonus) < 1e-12);
     if (M <= 16 && row.ngramSim > NGRAM_FLOOR) {
@@ -505,7 +505,7 @@ test('rankIndex: normal skills (M<=16, even with >4 references) keep exact ngram
     assert.ok(row, 'expected boostedDocs hit for ' + ix.meta(d).id);
     assert.equal(row.bm25, 0, ix.meta(d).id + ' should enter via boostedDocs fallback with bm25=0');
     assert.ok(row.ngramSim > NGRAM_FLOOR, ix.meta(d).id + ' must have ngramSim > NGRAM_FLOOR');
-    const M = ix.docPhraseCount[d];
+    const M = ix.docParentPhraseCount[d];
     const raw = NGRAM_BETA * (row.ngramSim - NGRAM_FLOOR);
     const expected = hubNgramBonus(row.ngramSim, M);
     assert.equal(row.ratio, expected, 'boostedDocs ratio must match hubNgramBonus for ' + ix.meta(d).id);
@@ -516,7 +516,8 @@ test('rankIndex: normal skills (M<=16, even with >4 references) keep exact ngram
     }
   }
 
-  // Compound-spacing recall regression: isolated catalog with webhook + 8 unrelated appendices still clears default top_gate 0.60
+  // Compound-spacing recall regression: isolated catalog with webhook (1 parent trigger) + 8 unrelated appendices
+  // carrying 24 child-only triggers (docPhraseCount=25 > 16, docParentPhraseCount=1 <= 16) must stay >= top_gate 0.60
   const isoDir = join(root, 'iso-webhook');
   mkdirSync(join(isoDir, 'webhook', 'references'), { recursive: true });
   writeFileSync(
@@ -524,7 +525,11 @@ test('rankIndex: normal skills (M<=16, even with >4 references) keep exact ngram
     '---\nname: webhook\ndescription: Configure webhook signing secrets\ntriggers:\n  - webhook\n---\n# webhook\n',
   );
   for (let i = 0; i < 8; i++) {
-    writeFileSync(join(isoDir, 'webhook', 'references', 'appendix-' + i + '.md'), '# Appendix ' + i + '\n\nUnrelated archival appendix ' + i + '.\n');
+    const childTrigs = [0, 1, 2].map((j) => '- archive compliance appendix ' + i + ' topic ' + PAD_NOUNS[(i * 3 + j) % PAD_NOUNS.length]).join('\n');
+    writeFileSync(
+      join(isoDir, 'webhook', 'references', 'appendix-' + i + '.md'),
+      '# Appendix ' + i + '\n\n## When to use\n\n' + childTrigs + '\n\n## Notes\n\nUnrelated archival appendix ' + i + '.\n',
+    );
   }
   for (let i = 0; i < 40; i++) {
     const id = 'iso-pad-' + String(i).padStart(2, '0');
@@ -539,7 +544,10 @@ test('rankIndex: normal skills (M<=16, even with >4 references) keep exact ngram
   assert.ok(isoTop && isoIx.meta(isoTop.doc).id === 'webhook');
   assert.equal(isoTop.bm25, 0);
   assert.equal(isoIx.docRefCount[isoTop.doc], 8);
-  assert.ok(isoTop.ratio >= 0.6, 'webhook with 8 unrelated appendices must stay >= top_gate 0.60 for "web hook", got ' + isoTop.ratio);
+  assert.ok(isoIx.docPhraseCount[isoTop.doc] >= 25, 'expected >=25 total phrases including 24 child-only triggers, got ' + isoIx.docPhraseCount[isoTop.doc]);
+  assert.equal(isoIx.docParentPhraseCount[isoTop.doc], 1);
+  assert.equal(isoTop.ratio, NGRAM_BETA * (isoTop.ngramSim - NGRAM_FLOOR));
+  assert.ok(isoTop.ratio >= 0.6, 'webhook with 24 unrelated child-ref triggers must stay >= top_gate 0.60 for "web hook", got ' + isoTop.ratio);
   const isoRes = await isoHandle.resolve({ message: 'web hook', harness: 'openclaw', top_k: 3 });
   assert.equal(isoRes.output.suggestions[0]?.id, 'webhook');
   assert.equal(isoRes.output.block_reason, null);
@@ -574,7 +582,7 @@ test('fm256 frontmatter-only giant hubs (256 hoisted triggers, 0 refs): curbs gr
   const topHub = scatterRank.ranked.find((r) => ix.docPhraseCount[r.doc] > 16);
   assert.ok(topHub && topHub.ngramSim > NGRAM_FLOOR, 'scatter turn must exercise giant-hub n-gram bonus');
   assert.ok(topHub.ratio < 0.6, 'dampened scatter hub ratio must stay below top_gate 0.60, got ' + topHub.ratio);
-  const rawUndampenedRatio = (topHub.ratio - hubNgramBonus(topHub.ngramSim, ix.docPhraseCount[topHub.doc])) + NGRAM_BETA * (topHub.ngramSim - NGRAM_FLOOR);
+  const rawUndampenedRatio = (topHub.ratio - hubNgramBonus(topHub.ngramSim, ix.docParentPhraseCount[topHub.doc])) + NGRAM_BETA * (topHub.ngramSim - NGRAM_FLOOR);
   assert.ok(rawUndampenedRatio >= 0.6, 'test must be non-vacuous: undampened ratio ' + rawUndampenedRatio + ' should cross 0.60');
 
   let directFp = 0;
@@ -624,7 +632,7 @@ test('hubbed334-style giant hubs (220 hoisted triggers + references/*.md): curbs
   assert.equal(scatter.output.block_reason, 'weak_top_match');
   const scatterTop = rankIndex(ix, scatterMsg).ranked[0];
   assert.ok(scatterTop && scatterTop.ratio < 0.585, 'hubbed334 scatter top ratio must hold clear headroom below 0.60, got ' + scatterTop?.ratio);
-  const rawUndampened = (scatterTop.ratio - hubNgramBonus(scatterTop.ngramSim, ix.docPhraseCount[scatterTop.doc])) + NGRAM_BETA * (scatterTop.ngramSim - NGRAM_FLOOR);
+  const rawUndampened = (scatterTop.ratio - hubNgramBonus(scatterTop.ngramSim, ix.docParentPhraseCount[scatterTop.doc])) + NGRAM_BETA * (scatterTop.ngramSim - NGRAM_FLOOR);
   assert.ok(rawUndampened >= 0.6, 'hubbed334 scatter test must be non-vacuous: undampened ratio ' + rawUndampened + ' should cross 0.60');
 
   let directFp = 0;
