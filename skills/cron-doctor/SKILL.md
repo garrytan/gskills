@@ -1,11 +1,11 @@
 ---
 name: cron-doctor
 version: 1.0.0
-description: "Read-only health audit of scheduled jobs, crontabs, and data freshness: inspects crontab entries for DST traps, missing flock locking, PATH issues, and log redirection, checks run logs for failure streaks, silent or unfinished jobs, and verifies output freshness against your limits without changing anything."
+description: "Read-only health audit of scheduled jobs, crontabs, and data freshness: runs doctor.mjs on run logs and output freshness for failure streaks or silent jobs, and reviews crontab entries for DST traps, missing flock locking, PATH gaps, and silent log redirection without changing anything."
 triggers:
   - "cron doctor"
   - "crontab audit"
-  - "fix crontab"
+  - "diagnose broken crontab"
   - "cron DST"
   - "cron flock"
   - "audit crontab for DST flock PATH and logging"
@@ -101,9 +101,22 @@ ignoring hidden files.
 
 ## Reading the scheduler too
 
-The logs say what the job did; the scheduler says what it was asked to do.
-When the harness or crontab is reachable, also look for:
+`doctor.mjs` only reads `jobs.json`, `sources.json`, and JSONL run logs; it
+does not parse crontabs. The logs say what the job did; the scheduler says what
+it was asked to do. When the user supplies a crontab or `crontab -l` is
+reachable, inspect the entries read-only (never edit the crontab) and flag:
 
+- **DST / timezone traps**: schedules in the `02:00–02:59` local wall-clock
+  window without `CRON_TZ=UTC` (skipped on spring-forward, double-fired on
+  fall-back);
+- **Missing overlap locking (`flock`)**: frequent or long-running jobs without
+  `flock -n` (or an equivalent lockfile) that can pile up concurrent runs;
+- **Minimal `PATH` and environment**: bare commands (`node`, `bun`, `python3`,
+  `psql`, `uv`) without an explicit `PATH=` header or absolute binary paths;
+- **Log redirection and syntax hazards**: missing `>> /path/to/log 2>&1` or
+  `>/dev/null 2>&1` discarding errors, unescaped `%` characters in commands
+  (cron turns bare `%` into a newline unless escaped as `\%`), and unchecked
+  exit status;
 - a job whose model was retired or renamed by its provider (compare with the
   provider's current model list, or [config/models.json](../../config/models.json));
 - a user-facing job whose delivery is switched off;

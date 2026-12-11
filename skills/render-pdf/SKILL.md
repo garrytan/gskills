@@ -1,13 +1,13 @@
 ---
 name: render-pdf
 version: 1.0.0
-description: "Render a Markdown file, HTML document, or write-up into a print-ready PDF via pandoc and typst without a browser, stripping YAML frontmatter, embedding relative images and diagrams, replacing unsupported emoji, and checking rendered previews for missing glyphs or unrendered Markdown."
+description: "Render a Markdown file or write-up into a print-ready PDF via pandoc and typst without a browser, stripping YAML frontmatter, embedding relative images and diagrams, replacing unsupported emoji, and checking rendered previews for missing glyphs or unrendered Markdown."
 triggers:
   - "render pdf"
   - "make a pdf from this markdown file"
   - "turn this markdown or write-up into a clean pdf"
   - "markdown to pdf"
-  - "convert html to print-ready pdf"
+  - "typeset markdown report to print-ready pdf"
   - "export markdown notes as pdf"
 tools:
   - exec
