@@ -1842,7 +1842,7 @@ test('pass-2 hardening: repo-hijack guard, A->B->mutating A, dual marketplace pr
   assert.ok(obOut.block.includes('required_by: "optional-branch"'), 'required child of optional branch must render required_by: "<branch>"');
   assert.ok(obOut.block.includes('Load required composed skills'));
 
-  // 8. Standalone primary body tokens count against turn-wide compose_skill_token_budget
+  // 8. Per-primary-group required closure budget: higher-ranked standalone sibling never starves composable primary
   const stHost = runtime(join(dir, 'st-budget'));
   writeConfig(stHost, { enabled: true, compose_skill_token_budget: 1000 });
   const stJson = join(dir, 'st-budget.json');
@@ -1857,8 +1857,73 @@ test('pass-2 hardening: repo-hijack guard, A->B->mutating A, dual marketplace pr
     { runtime: stHost, catalogs: ['st-cat'], offline: true, env: {} },
   )).output;
   const stParentGrp = stOut.compose.groups.find(g => g.primary === 'st-parent');
-  assert.equal(stParentGrp?.status, 'deferred', 'standalone primary tokens must count against turn-wide compose_skill_token_budget');
-  assert.equal(stParentGrp?.reason, 'compose_required_budget_exceeded');
+  assert.equal(stParentGrp?.status, 'runnable', 'higher-ranked standalone primary must not starve a composable primary whose own required closure fits in budget');
+  assert.deepEqual(stParentGrp?.required_children, ['st-child']);
+  assert.equal(stOut.compose.body_tokens_estimated, 1600, 'turn-wide body_tokens_estimated still sums deduplicated admitted skills');
+
+  // 8b. Sibling-primary required closure at 5881/6000 activates cleanly while optional child drops; own over-budget still defers
+  const bpHost = runtime(join(dir, 'bp-budget'));
+  writeConfig(bpHost, { enabled: true, compose_skill_token_budget: 6000 });
+  const bpJson = join(dir, 'bp-budget.json');
+  writeFileSync(bpJson, JSON.stringify([
+    { id: 'spec-sheet-sibling', name: 'spec-sheet-sibling', description: 'Dimensioned datasheet PDF generator.', triggers: ['dimensioned manufacturing pdf spec'], body: 'Spec sheet PDF', tok: 1200 },
+    { id: 'bp-req-a', name: 'bp-req-a', description: 'Drafting standard A.', body: 'Drafting standard A', tok: 1900 },
+    { id: 'bp-req-b', name: 'bp-req-b', description: 'Manufacturing review B.', body: 'Manufacturing review B', tok: 1981 },
+    { id: 'bp-opt-c', name: 'bp-opt-c', description: 'Optional finish guide C.', body: 'Optional guide C', tok: 1500 },
+    {
+      id: 'blueprint-pdf',
+      name: 'blueprint-pdf',
+      description: 'Dimensioned manufacturing PDF blueprint.',
+      triggers: ['dimensioned manufacturing pdf'],
+      body: 'Blueprint PDF',
+      tok: 2000,
+      composes: [
+        { skill: 'bp-req-a', mode: 'required' },
+        { skill: 'bp-req-b', mode: 'required' },
+        { skill: 'bp-opt-c', mode: 'optional' },
+      ],
+    },
+    { id: 'over-req', name: 'over-req', description: 'Huge required dep.', body: 'Huge', tok: 3500 },
+    {
+      id: 'over-parent',
+      name: 'over-parent',
+      description: 'Over-budget parent.',
+      triggers: ['over budget blueprint workflow'],
+      body: 'Over',
+      tok: 3000,
+      composes: [{ skill: 'over-req', mode: 'required' }],
+    },
+  ]));
+  await buildSkillIndex({ catalog: 'bp-cat', fromJson: bpJson, harness: 'claude-code' }, { runtime: bpHost, env: {} });
+  const bpOut = (await resolveSkills(
+    { message: 'dimensioned manufacturing pdf spec', harness: 'claude-code' },
+    { runtime: bpHost, catalogs: ['bp-cat'], offline: true, env: {} },
+  )).output;
+  const bpGrp = bpOut.compose.groups.find(g => g.primary === 'blueprint-pdf');
+  assert.equal(bpGrp?.status, 'optional_omitted', '5881/6000 required closure must not defer when sibling primary ranks above it');
+  assert.deepEqual(bpGrp?.required_children, ['bp-req-a', 'bp-req-b']);
+  assert.deepEqual(bpGrp?.optional_children, []);
+  assert.ok(!bpOut.compose.diagnostics.some(d => d.code === 'compose_required_budget_exceeded'));
+  const overOut = (await resolveSkills(
+    { message: 'over budget blueprint workflow', harness: 'claude-code' },
+    { runtime: bpHost, catalogs: ['bp-cat'], offline: true, env: {} },
+  )).output;
+  const overGrp = overOut.compose.groups.find(g => g.primary === 'over-parent');
+  assert.equal(overGrp?.status, 'deferred', 'primary whose own required closure exceeds budget must still defer');
+  assert.equal(overGrp?.reason, 'compose_required_budget_exceeded');
+
+  // 8c. Bodyless SKILL.md on disk omits tok (parity with static compose-check unknown-token handling)
+  const blDir = join(dir, 'bodyless-tok');
+  writeSkill(blDir, 'bodyless-child', ['name: bodyless-child', 'description: Bodyless child skill.'], '');
+  writeSkill(blDir, 'bodyless-parent', ['name: bodyless-parent', 'description: Parent of bodyless child.', 'triggers:', '  - bodyless parity trigger', 'composes:', '  - bodyless-child']);
+  const blHost = runtime(join(dir, 'bl-tok'));
+  writeConfig(blHost, { enabled: true, compose_skill_token_budget: 6000 });
+  await buildSkillIndex({ catalog: 'bl-cat', dirs: [blDir], harness: 'codex' }, { runtime: blHost, env: {} });
+  const blOut = (await resolveSkills(
+    { message: 'bodyless parity trigger', harness: 'codex' },
+    { runtime: blHost, catalogs: ['bl-cat'], offline: true, env: {} },
+  )).output;
+  assert.ok(blOut.compose.diagnostics.some(d => d.code === 'compose_tok_unknown' && d.child === 'bodyless-child'));
 
   // 9. preloaded alone excludes standalone primaries without also passing input.exclude
   const plDir = join(dir, 'pl-only');

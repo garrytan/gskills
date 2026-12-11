@@ -1939,7 +1939,7 @@ export async function evaluateInstall({
             visibility_gap_skills: hardeningGapSkills,
             undeclared_hardening_md_count: undeclaredHardeningMdSkills.length,
             undeclared_hardening_md_skills: undeclaredHardeningMdSkills,
-            resolver_renders_hardening_docs: false,
+            resolver_renders_hardening_docs: hardeningObservedBySkill.size > 0 ? [...hardeningObservedBySkill.values()].some((h) => h.surfaced) : false,
           },
         },
         style_hygiene: {
@@ -2026,7 +2026,7 @@ export function renderMarkdownReport(report) {
     lines.push(`- **Parent vs \`references/*.md\` hit share (skills with references, n=${pvrRef.total}):** parent ${pct(pvrRef.parent_share)}, reference ${pct(pvrRef.reference_share)}, hybrid ${pct(pvrRef.hybrid_share)}, ambiguous ${pct(pvrRef.ambiguous_share)}`);
     const compSkillWord = cc.composable_skills_installed === 1 ? 'composable skill' : 'composable skills';
     lines.push(`- **Compose-closure activation rate:** ${pct(cc.activation_rate)} (${cc.activated_turns}/${cc.triggered_turns} triggered turns across ${cc.composable_skills_installed} ${compSkillWord})`);
-    lines.push(`- **\`hardening_docs\` unrendered surface (resolver currently ignores this field):** ${hd.visibility_gap_count}/${hd.declared_skills_count} declared skills unsurfaced in resolver block${hd.visibility_gap_skills.length ? ` (${hd.visibility_gap_skills.map((h) => `${h.slug}: [${h.missing_in_block.join(', ')}]`).join('; ')})` : ''}; plus ${hd.undeclared_hardening_md_count} skills with companion \`hardening.md\` on disk lacking \`hardening_docs:\` frontmatter`);
+    lines.push(`- **\`hardening_docs\` visibility (${hd.resolver_renders_hardening_docs ? 'resolver renders declared docs' : 'resolver does not render declared docs'}):** ${hd.visibility_gap_count}/${hd.declared_skills_count} declared skills unsurfaced in resolver block${hd.visibility_gap_skills.length ? ` (${hd.visibility_gap_skills.map((h) => `${h.slug}: [${h.missing_in_block.join(', ')}]`).join('; ')})` : ''}; plus ${hd.undeclared_hardening_md_count} skills with companion \`hardening.md\` on disk lacking \`hardening_docs:\` frontmatter`);
     lines.push('');
 
     lines.push('### Axis 3: Style / Hygiene');

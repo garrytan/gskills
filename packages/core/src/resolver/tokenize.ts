@@ -139,9 +139,157 @@ export function lexTerms(text: string): string[] {
   return lexWithWhole(text);
 }
 
-export interface QueryTerm { term: string; weight: number; direct: boolean; expandedFrom?: readonly string[] }
+export interface QueryTerm { term: string; weight: number; direct: boolean; passive?: boolean; expandedFrom?: readonly string[] }
 
 export const EXPANSION_WEIGHT = 0.55;
+export const PASSIVE_CONTEXT_WEIGHT = 0.05;
+
+const NEGATION_FAST_RE = /\b(?:do\s+not|don['’]t|never|avoid|without|no\s+need\s+to|leave|keep|skip)\b/i;
+const SUBJECT_BEFORE_NEG: ReadonlySet<string> = new Set([
+  'i', 'we', 'you', 'they', 'he', 'she', 'it', 'who', 'that', 'which',
+]);
+const NEG_POS_ACTION = 'use|run|invoke|load|build|fix|write|create|generate|render|make|add|update|check|return|show|keep|draft|help|leave|just|only|instead|please';
+// Never consume \r or \n inside a prohibition clause: a line break always terminates the clause.
+const NEG_CLAUSE_TAIL = `(?:[^!?;—–\\r\\n,.\\s]+|[ \\t]+(?!(?:but|instead|however|just|when|while)\\b|(?:and|then)[ \\t]+(?:(?:${NEG_POS_ACTION})\\b|[$\\/][a-z0-9]))|,(?![ \\t]*(?:and|but|so|then|${NEG_POS_ACTION})\\b)|\\.(?!\\s|$))*`;
+const IMPERATIVE_NEG_RE = new RegExp(
+  `(?<![A-Za-z])([A-Za-z]+\\s+)?\\b(?:do\\s+not|don['’]t|never|no\\s+need\\s+to)\\s+(?:(?:ever|also|automatically|silently|directly)\\s+)?(?:(?:modif(?:y|ying)|touch(?:ing)?|edit(?:ing)?|chang(?:e|ing)|updat(?:e|ing)|rewrit(?:e|ing)|writ(?:e|ing)|creat(?:e|ing)|generat(?:e|ing)|render(?:ing)?|build(?:ing)?|export(?:ing)?|produc(?:e|ing)|mak(?:e|ing)|us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?|open(?:ing)?|send(?:ing)?|publish(?:ing)?|install(?:ing)?|commit(?:ting)?|alter(?:ing)?|refactor(?:ing)?|format(?:ting)?|redraw(?:ing)?|add(?:ing)?|delet(?:e|ing)|remov(?:e|ing)|convert(?:ing)?|compil(?:e|ing)|deploy(?:ing)?|push(?:ing)?|print(?:ing)?|draw(?:ing)?|patch(?:ing)?|rebuild(?:ing)?|migrat(?:e|ing)|regenerat(?:e|ing)|overwrit(?:e|ing)|mutat(?:e|ing)|apply(?:ing)?|enable|activate|suggest|recommend|mention)\\b|[$\\/][a-z0-9][a-z0-9:_-]*)${NEG_CLAUSE_TAIL}`,
+  'gi',
+);
+const GERUND_NEG_RE = new RegExp(
+  `\\b(?:without|avoid|skip)\\s+(?:(?:modifying|touching|editing|changing|updating|rewriting|creating|generating|rendering|building|exporting|producing|using|running|invoking|loading|calling|triggering|opening|sending|publishing|installing|committing|altering|refactoring|formatting|redrawing|deleting|removing|converting|compiling|deploying|pushing|printing|drawing|patching|rebuilding|migrating|regenerating|applying)\\b|[$\\/][a-z0-9][a-z0-9:_-]*)${NEG_CLAUSE_TAIL}`,
+  'gi',
+);
+const PRESERVE_NEG_RE = /\b(?:leave|keep)\s+(?:[^!?;—–\n,.]|,(?!\s*(?:and|but|just|only|instead|so|please|then)\b)|\.(?!\s|$)){1,120}?\s+(?:untouched|unchanged|alone|as\s+is)\b/gi;
+
+/**
+ * Strip clause-scoped prohibitive negations (e.g. "Do not modify README.md",
+ * "Do not render or generate a PDF", "Don't use $readme-craft", "without
+ * generating a PDF", "Leave README.md untouched") while preserving positive
+ * sibling clauses and non-prohibitive domain phrasing.
+ */
+export function stripNegatedClauses(text: string): string {
+  if (!NEGATION_FAST_RE.test(text)) return text;
+  let out = text.replace(IMPERATIVE_NEG_RE, (match, prevWord?: string) => {
+    if (prevWord) {
+      const w = prevWord.trim().toLowerCase();
+      if (SUBJECT_BEFORE_NEG.has(w)) return match;
+      return prevWord;
+    }
+    return ' ';
+  });
+  out = out.replace(GERUND_NEG_RE, ' ');
+  out = out.replace(PRESERVE_NEG_RE, ' ');
+  return out;
+}
+
+const CONTEXT_PREAMBLE_CUE = /\b(?:workspace\s+context|working\s+directory|open\s+files?|active\s+file|current\s+directory|files?\s+in\s+workspace|before\s+touching|project\s+sync|unit\s+test\s+suite|linter\s+warnings?|git\s+history|local\s+edits?)\b/i;
+// Match workspace paths while avoiding uppercase format/concept pairs like PDF/A, CI/CD, I/O, TCP/IP.
+const PATH_TOKEN_RE = /(?:^|[\s(,;'"`])((?:\.\.?(?:\/[A-Za-z0-9_.-]+)+|(?:[A-Za-z0-9_.-]+\/){2,}[A-Za-z0-9_.-]+(?:\.[A-Za-z0-9]{1,8})?|[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\.[A-Za-z0-9]{1,8}|[a-z][a-z0-9_.-]+\/[A-Za-z0-9_.-]+))(?=$|[\s),;:'"`])/g;
+// Match code filenames without demoting capitalized framework/library brand names (Next.js, Chart.js, Vue.js, Node.js).
+const CODE_FILENAME_RE = /(?:^|[\s(,;'"`])([A-Za-z0-9_.-]+\.(?:tsx|jsx|mjs|cjs|json|toml|ya?ml|lock|py|go|rs|rb|java|c|cpp|h|hpp|css|scss|sh|bash|zsh|env|sql|xml|ini|cfg)|[A-Za-z0-9_.-]+\.(?:test|spec|config)\.(?:ts|js)|[a-z0-9_][A-Za-z0-9_.-]*\.(?:ts|js))(?=$|[\s),;:'"`])/g;
+const MD_FILENAME_RE = /(?:^|[\s(,;'"`])([A-Za-z0-9_.-]+\.md)(?=$|[\s),;:'"`])/gi;
+const TRAILING_CONSTRAINT_RE = /\n[ \t]*(?:constraints?|notes?|rules?)[ \t]*:[ \t]*[^\n]+$/i;
+const TASK_MARKER_RE = /(?:^|\n|[.;—–-][ \t]+)(?:request|main[ \t]+task|task|goal|please[ \t]+handle[ \t]+this|focus[ \t]+only[ \t]+on[ \t]+this[ \t]+task)[ \t]*:[ \t]*/gi;
+
+interface PartitionedQuery {
+  intent: string;
+  context: string;
+  passiveSpans: string[];
+}
+
+function extractInlinePassiveSpans(text: string): { cleaned: string; spans: string[] } {
+  const ranges: Array<[number, number, string]> = [];
+  const collect = (re: RegExp) => {
+    re.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(text)) !== null) {
+      const tok = m[1]!;
+      const start = m.index + m[0].length - tok.length;
+      ranges.push([start, start + tok.length, tok]);
+    }
+  };
+  collect(PATH_TOKEN_RE);
+  collect(CODE_FILENAME_RE);
+  if (ranges.length >= 1) {
+    collect(MD_FILENAME_RE);
+  }
+  if (ranges.length === 0) return { cleaned: text, spans: [] };
+  ranges.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+  const merged: Array<[number, number, string]> = [];
+  for (const r of ranges) {
+    const prev = merged[merged.length - 1];
+    if (prev && r[0] < prev[1]) continue;
+    merged.push(r);
+  }
+  let cleaned = '';
+  let cursor = 0;
+  const spans: string[] = [];
+  for (const [s, e, tok] of merged) {
+    cleaned += text.slice(cursor, s) + ' ';
+    spans.push(tok);
+    cursor = e;
+  }
+  cleaned += text.slice(cursor);
+  const proseTerms = new Set(lexWithWhole(cleaned));
+  if (proseTerms.size < 6) return { cleaned: text, spans: [] };
+  return { cleaned, spans };
+}
+
+function partitionWorkspaceNoise(text: string): PartitionedQuery {
+  if (!text.includes(':') && !text.includes('/') && !text.includes('.')) {
+    return { intent: text, context: '', passiveSpans: [] };
+  }
+  let working = text;
+  const contextParts: string[] = [];
+  for (let i = 0; i < 3; i++) {
+    const m = TRAILING_CONSTRAINT_RE.exec(working);
+    if (!m || m.index < 20) break;
+    const before = working.slice(0, m.index).trimEnd();
+    if (lexWithWhole(before).length < 4) break;
+    contextParts.push(m[0]);
+    working = before;
+  }
+
+  let bestSplit: { before: string; after: string } | null = null;
+  TASK_MARKER_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = TASK_MARKER_RE.exec(working)) !== null) {
+    const before = working.slice(0, m.index);
+    const after = working.slice(m.index + m[0].length).trim();
+    if (!before.trim() || !after) continue;
+    PATH_TOKEN_RE.lastIndex = 0;
+    CODE_FILENAME_RE.lastIndex = 0;
+    const beforeLooksPassive =
+      CONTEXT_PREAMBLE_CUE.test(before)
+      || PATH_TOKEN_RE.test(before)
+      || CODE_FILENAME_RE.test(before);
+    if (!beforeLooksPassive) continue;
+    if (lexWithWhole(before).length < 4) continue;
+    if (new Set(lexWithWhole(after)).size < 2) continue;
+    bestSplit = { before, after };
+  }
+
+  let intent = working;
+  if (bestSplit) {
+    contextParts.push(bestSplit.before);
+    intent = bestSplit.after;
+  }
+  const inline = extractInlinePassiveSpans(intent);
+  return {
+    intent: inline.cleaned,
+    context: contextParts.join(' '),
+    passiveSpans: inline.spans,
+  };
+}
+
+/** Return the primary intent text for character n-gram scoring, excluding negated clauses, passive workspace-context preambles, and file-list spans. */
+export function intentTextForNgrams(text: string): string {
+  const cleaned = stripNegatedClauses(text);
+  if (cleaned !== text && !/[\p{L}\p{N}]/u.test(cleaned)) return '';
+  const { intent, context, passiveSpans } = partitionWorkspaceNoise(cleaned);
+  if (!context && passiveSpans.length === 0) return cleaned;
+  return intent.trim() || cleaned;
+}
 
 /** One-way colloquial/abbreviation to canonical skill-vocabulary intent expansions (zero network, deterministic). */
 const QUERY_EXPANSIONS: ReadonlyArray<{ triggers: readonly string[]; rawTriggers?: readonly string[]; add: readonly string[] }> = [
@@ -170,15 +318,29 @@ const STEMMED_EXPANSIONS = QUERY_EXPANSIONS.map(g => ({
   add: [...new Set(g.add.map(stem))],
 }));
 
-/** Unique query terms in first-occurrence order: direct terms at weight 1, intent expansions (matched on whole direct tokens only) at EXPANSION_WEIGHT. */
-export function queryTerms(text: string): QueryTerm[] {
+/** Parse query terms alongside the cleaned intent text in a single pass (avoids reparsing for n-gram scoring). */
+export function queryTermsWithIntent(text: string): { terms: QueryTerm[]; intentText: string } {
+  const cleaned = stripNegatedClauses(text);
+  const { intent, context, passiveSpans } = partitionWorkspaceNoise(cleaned);
+  const intentText = !context && passiveSpans.length === 0 ? cleaned : (intent.trim() || cleaned);
   const byTerm = new Map<string, QueryTerm>();
   const wholeTerms: string[] = [];
   const rawWholeTerms: string[] = [];
-  for (const t of lexWithWhole(text, wholeTerms, rawWholeTerms)) {
+  for (const t of lexWithWhole(intent, wholeTerms, rawWholeTerms)) {
     if (!byTerm.has(t)) byTerm.set(t, { term: t, weight: 1, direct: true });
   }
-  if (byTerm.size === 0) return [];
+  const passiveText = passiveSpans.length ? `${context} ${passiveSpans.join(' ')}` : context;
+  if (byTerm.size === 0) {
+    if (!passiveText.trim()) return { terms: [], intentText };
+    for (const t of lexWithWhole(cleaned, wholeTerms, rawWholeTerms)) {
+      if (!byTerm.has(t)) byTerm.set(t, { term: t, weight: 1, direct: true });
+    }
+    if (byTerm.size === 0) return { terms: [], intentText };
+  } else if (passiveText.trim()) {
+    for (const t of lexWithWhole(passiveText)) {
+      if (!byTerm.has(t)) byTerm.set(t, { term: t, weight: PASSIVE_CONTEXT_WEIGHT, direct: false, passive: true });
+    }
+  }
   const wholeSet = new Set(wholeTerms);
   const rawWholeSet = new Set(rawWholeTerms);
   const expFrom = new Map<string, Set<string>>();
@@ -194,11 +356,22 @@ export function queryTerms(text: string): QueryTerm[] {
         expFrom.set(a, set);
         byTerm.set(a, { term: a, weight: EXPANSION_WEIGHT, direct: false });
       } else if (!prev.direct) {
-        const set = expFrom.get(a)!;
-        for (const p of parents) set.add(p);
+        if (prev.passive) {
+          prev.weight = EXPANSION_WEIGHT;
+          delete prev.passive;
+          expFrom.set(a, new Set(parents));
+        } else {
+          const set = expFrom.get(a);
+          if (set) for (const p of parents) set.add(p);
+        }
       }
     }
   }
   for (const [a, set] of expFrom) byTerm.get(a)!.expandedFrom = [...set];
-  return [...byTerm.values()];
+  return { terms: [...byTerm.values()], intentText };
+}
+
+/** Unique query terms in first-occurrence order: direct terms at weight 1, intent expansions (matched on whole direct tokens only) at EXPANSION_WEIGHT, and passive workspace-context/path terms at PASSIVE_CONTEXT_WEIGHT. */
+export function queryTerms(text: string): QueryTerm[] {
+  return queryTermsWithIntent(text).terms;
 }

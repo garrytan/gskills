@@ -58,16 +58,17 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { effectivePathRouted, type HostAdapters, type HostRuntimeData } from '../host.js';
 import { BLOCK_TOKEN_CAP, BLOCK_TOKENIZER, estimateTokens, HARNESSES, renderBlock, renderBlockGroups, suggestionLine, type BlockLine } from './block.js';
-import { catalogRebuildCommand, composeFixFor, expandComposedSkills, hasDiskComposesOnLegacyIndex, type ComposeDiagnostic, type ComposeTurnReport } from './compose.js';
+import { catalogRebuildCommand, composeFixFor, expandComposedSkills, hasDiskComposesOnLegacyIndex, promoteComposingParents, type ComposeDiagnostic, type ComposeTurnReport } from './compose.js';
 import type { BuildReceipt } from './build.js';
 import { bundledContentHash, bundledStaleness, canHostRebuild, hostVersionStale, pickerVersionMatches, dirFingerprintSlice, listCatalogs, readReceipt } from './catalog-files.js';
 import { readResolverSettings, type ResolverSettings, validateSessionTokenBudget } from './config.js';
-import { formatCliPrefix, ResolverError } from './errors.js';
+import { formatCliPrefix, ResolverError, shellQuote } from './errors.js';
 import { appendDailyLogSync, RESOLVER_LOG } from './daily-log.js';
 import { ensureDir, writeFileAtomic } from './fsutil.js';
-import { EXCLUDE_MAX, MATCH_STRENGTHS, type MatchStrength, STRENGTH_FIELDS, TOP_GATE_DEFAULT, TOP_GATE_MAX, TOP_K_DEFAULT, TOP_K_MAX, V4_GATE_BASE, V4_GATE_CATALOG_REF, V4_GATE_CATALOG_SLOPE, V4_GATE_NGRAM_WEIGHT } from './limits.js';
-import { TOKENIZER_ID } from './tokenize.js';
+import { EXCLUDE_MAX, MATCH_STRENGTHS, type MatchStrength, STRENGTH_FIELDS, TOP_GATE_DEFAULT, TOP_GATE_MAX, TOP_K_DEFAULT, TOP_K_MAX, V4_GATE_BASE, V4_GATE_BODY_ONLY_FLOOR, V4_GATE_CATALOG_REF, V4_GATE_CATALOG_SLOPE, V4_GATE_LEN_REF, V4_GATE_LEN_SLOPE, V4_GATE_NGRAM_WEIGHT, V4_GATE_SINGLE_TERM_FLOOR, V4_GATE_SINGLE_TERM_LONG_FLOOR, V4_GATE_SINGLE_TERM_LONG_LEN } from './limits.js';
+import { queryTermsWithIntent, stripNegatedClauses, TOKENIZER_ID, type QueryTerm } from './tokenize.js';
 import { corruptIndexError, EXACT_NAME_PREFIX, incompatibleIndexError, IndexReader, RANKER_ID, RANKER_VERSION, SUPPORTED_READ_RANKER_VERSIONS } from './index-format.js';
+import { canonicalPluginSkillId, createDisabledClaudePluginChecker, displayPluginSkillId, findLiveDocInCatalog, isShadowedByLivePluginSibling } from './sources.js';
 import { NGRAM_FLOOR } from './ngram.js';
 import { assertCatalogName, catalogFile, logsDir } from './paths.js';
 import { extractSelectorCandidates, isAcknowledgement, mentionsSkillNormalized, rankIndex, reasonText, type CorpusStats, type RankResult } from './rank.js';
@@ -111,6 +112,7 @@ export interface Suggestion {
   compose_mode?: 'required' | 'optional';
   sections?: string[];
   role?: string;
+  hardening_docs?: string[];
 }
 export interface TurnError { code: string; message: string; fix: { suggestion: string; command?: string } }
 /** Why a block is empty; null when it has a suggestion. */
@@ -161,6 +163,8 @@ export interface ResolveOptions {
   hidden?: readonly string[];
   /** Skill ids already loaded by the host (e.g. SessionStart pins); excluded as standalone primaries but satisfied as composed prerequisites. */
   preloaded?: readonly string[];
+  /** Claude Code plugin install ids (`plugin@marketplace`) disabled via project/local/managed settings for this turn. */
+  disabledClaudePlugins?: readonly string[];
   namesOnly?: boolean;
   explainTarget?: string;
   /** Let the turn call the model picker. Pass true for global skills.resolver.router (CLI and Claude Code/Codex hook lanes) or 'openclaw' for the separate skills.resolver.per_harness.openclaw.router opt-in (OpenClaw plugin worker only). */
@@ -283,6 +287,11 @@ export function openCatalogIndex(home: string, name: string, prefix?: readonly s
     throw new ResolverError('skill_index_missing', `The catalog "${name}" has not been built.`, { suggestion: `Build it: ${cli}skills index build --catalog ${name} --dir <skills dir> (or --bundled, or --from-json <file>).` }, { catalog: name });
   }
   const fix = receipt.build?.rebuild_argv ?? undefined;
+  const hintCmd = !fix && receipt.catalog?.source?.kind === 'json' && receipt.catalog.source.stdin === true
+    ? (receipt.build?.args?.length && receipt.build.args.includes('--from-json')
+        ? receipt.build.args.map(shellQuote).join(' ')
+        : `${cli}skills index build --catalog ${shellQuote(name)} --from-json -`)
+    : undefined;
   if (
     receipt.schema_version !== 1
     || receipt.ranker?.id !== RANKER_ID
@@ -297,10 +306,11 @@ export function openCatalogIndex(home: string, name: string, prefix?: readonly s
       catalog: name,
       foundVersion: typeof receipt.ranker?.version === 'number' ? receipt.ranker.version : 'unknown',
       fixArgv: fix,
+      ...(hintCmd ? { hintCmd } : {}),
       prefix,
     });
   }
-  const ix = IndexReader.open(catalogFile(home, name, 'index.bin'), fix, prefix, undefined, name);
+  const ix = IndexReader.open(catalogFile(home, name, 'index.bin'), fix, prefix, undefined, name, hintCmd);
   let publishing = false;
   try {
     const size = ix.fileSize;
@@ -572,9 +582,16 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           loaded.push(l);
           verifyOpenedCatalogDigest(home, l, opts.runtime.rebuildCommandPrefix, check);
           if (l.publishing) {
+            const lFix = l.receipt.build?.rebuild_argv ?? undefined;
+            const lHint = !lFix && l.receipt.catalog?.source?.kind === 'json' && l.receipt.catalog.source.stdin === true
+              ? (l.receipt.build?.args?.length && l.receipt.build.args.includes('--from-json')
+                  ? l.receipt.build.args.map(shellQuote).join(' ')
+                  : `${cli}skills index build --catalog ${shellQuote(l.name)} --from-json -`)
+              : undefined;
             throw corruptIndexError('index.bin and receipt.json disagree (mid-publish or tampered)', {
               catalog: l.name,
-              fixArgv: l.receipt.build?.rebuild_argv ?? undefined,
+              fixArgv: lFix,
+              ...(lHint ? { hintCmd: lHint } : {}),
               prefix: opts.runtime.rebuildCommandPrefix,
             });
           }
@@ -630,6 +647,15 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       return finish({ ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match' }, { tokens: 0, suggested: [], resuggested: [] });
     }
 
+    // Strip prohibitive negation clauses ONCE up front before starting vector retrieval
+    // or lexical ranking so pure/polite prohibitions (e.g. "Please do not run the PDF builder.")
+    // never embed negated phrasing or fall back to resurrecting the cancelled prior task.
+    const positiveMessage = stripNegatedClauses(input.message);
+    const positiveQuery = queryTermsWithIntent(positiveMessage);
+    const negatedAll = positiveMessage !== input.message
+      && positiveQuery.terms.length === 0
+      && !/[$@\/][A-Za-z0-9]/.test(positiveMessage);
+
     const pickerOn = Boolean(!opts.offline && opts.router && settings.router.on);
     const total = loaded.reduce((n, l) => n + l.ix.n, 0);
     const waitStart = performance.now();
@@ -637,7 +663,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     let vecs: (CatalogVectors | null)[] = [];
     let query: Promise<QueryOutcome> | null = null;
     const cancelQuery = new AbortController();
-    if (!opts.offline && loaded.some(l => l.receipt.vectors && 'model' in l.receipt.vectors)) {
+    if (!negatedAll && !opts.offline && loaded.some(l => l.receipt.vectors && 'model' in l.receipt.vectors)) {
       const found = turnEmbedder(opts.runtime.paths.configFile, env);
       const t = 'skip' in found || vectorFloor(found.embedder.model) !== null ? found : { skip: 'unmeasured_model' as const };
       const report: VectorsReport = { used: false, model: 'skip' in t ? null : t.embedder.model, ms: 0, fallback: 'skip' in t ? { code: t.skip } : null };
@@ -645,7 +671,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       if (!('skip' in t)) {
         vecs = loaded.map(l => (l.receipt.vectors && 'model' in l.receipt.vectors ? readCatalogVectors(catalogFile(home, l.name, 'vectors.bin'), l.receipt.catalog.catalog_hash, t.embedder.model) : null));
         if (!vecs.some(Boolean)) report.fallback = { code: 'stale_vectors' };
-        else query = embedQuery(t.embedder, t.key, input.message, Math.min(pickerOn ? routerTimeoutMs(input.harness, settings.router) / (total > PICKER_FULL_CATALOG_MAX ? 2 : 1) : VECTOR_WAIT_MS, leftNow() - VECTOR_DEADLINE_RESERVE_MS), cancelQuery.signal);
+        else query = embedQuery(t.embedder, t.key, positiveMessage, Math.min(pickerOn ? routerTimeoutMs(input.harness, settings.router) / (total > PICKER_FULL_CATALOG_MAX ? 2 : 1) : VECTOR_WAIT_MS, leftNow() - VECTOR_DEADLINE_RESERVE_MS), cancelQuery.signal);
       }
       check();
     }
@@ -668,22 +694,52 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         return df;
       },
     };
-    const passesLexicalGate = (c: number, ratio: number, ngramSim: number): boolean => {
+    const passesLexicalGate = (
+      c: number,
+      ratio: number,
+      ngramSim: number,
+      nDirect: number,
+      directMatches: number,
+      bodyOnly: boolean,
+    ): boolean => {
       const gate = input.top_gate;
       if (gate === undefined || gate <= 0) return true;
       if (ratio < gate) return false;
       if (!loaded[c]!.ix.hasNgrams) return true;
       const scale = gate / TOP_GATE_DEFAULT;
-      const thr = (V4_GATE_BASE + V4_GATE_CATALOG_SLOPE * Math.log(Math.max(1, total / V4_GATE_CATALOG_REF))) * scale;
+      if (bodyOnly && ratio < V4_GATE_BODY_ONLY_FLOOR * scale) return false;
+      if (directMatches === 1) {
+        const singleFloor = nDirect >= V4_GATE_SINGLE_TERM_LONG_LEN
+          ? V4_GATE_SINGLE_TERM_LONG_FLOOR
+          : V4_GATE_SINGLE_TERM_FLOOR;
+        if (ratio < singleFloor * scale) return false;
+      }
+      const lenTerm = nDirect > V4_GATE_LEN_REF
+        ? V4_GATE_LEN_SLOPE * Math.log(nDirect / V4_GATE_LEN_REF)
+        : 0;
+      const thr = (V4_GATE_BASE + V4_GATE_CATALOG_SLOPE * Math.log(Math.max(1, total / V4_GATE_CATALOG_REF)) + lenTerm) * scale;
       return ratio + V4_GATE_NGRAM_WEIGHT * ngramSim >= thr;
     };
-    const rankText = (text: string): RankResult[] => loaded.map(l => { const r = rankIndex(l.ix, text, check, corpus); check(); return r; });
+    const rankText = (text: string, precomputed?: { terms: QueryTerm[]; intentText: string }): RankResult[] =>
+      loaded.map(l => { const r = rankIndex(l.ix, text, check, corpus, precomputed); check(); return r; });
     const hasNgramQualifying = (rs: readonly RankResult[]): boolean => rs.some((r, c) =>
-      r.ranked.some(x => x.ngramSim > NGRAM_FLOOR && (input.top_gate === undefined ? x.ratio > 0 : passesLexicalGate(c, x.ratio, x.ngramSim))),
+      r.ranked.some(x => {
+        if (!(x.ngramSim > NGRAM_FLOOR)) return false;
+        if (input.top_gate === undefined) return x.ratio > 0;
+        const gs = r.gateStats(x.doc);
+        return passesLexicalGate(c, x.ratio, x.ngramSim, r.nDirect, gs.directMatches, gs.bodyOnly);
+      }),
     );
-    let ranks = rankText(input.message);
-    if (ranks.every(r => r.idfSum === 0) && !hasNgramQualifying(ranks) && input.previous_user_message?.trim()) {
-      ranks = rankText(input.previous_user_message);
+    let ranks = negatedAll
+      ? rankText('', { terms: [], intentText: '' })
+      : rankText(positiveMessage, positiveQuery);
+    if (!negatedAll && ranks.every(r => r.idfSum === 0) && !hasNgramQualifying(ranks) && input.previous_user_message?.trim()) {
+      const prevPositive = stripNegatedClauses(input.previous_user_message);
+      const prevQuery = queryTermsWithIntent(prevPositive);
+      const prevNegatedAll = prevPositive !== input.previous_user_message
+        && prevQuery.terms.length === 0
+        && !/[$@\/][A-Za-z0-9]/.test(prevPositive);
+      if (!prevNegatedAll) ranks = rankText(prevPositive, prevQuery);
     }
     const metaOf = (c: number, doc: number) => loaded[c]!.ix.meta(doc);
 
@@ -709,24 +765,41 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     };
     const floorFor = (base.vectors?.model ? vectorFloor(base.vectors.model) : null) ?? Infinity;
 
+    const disabledPluginChecker = createDisabledClaudePluginChecker(loaded, opts.disabledClaudePlugins);
+    const isDisabledPluginDoc = (c: number, doc: number): boolean =>
+      (disabledPluginChecker?.(c, doc) ?? false)
+      || isShadowedByLivePluginSibling(loaded[c]!, c, doc, disabledPluginChecker, check);
     const hiddenAll = [...(opts.hidden ?? []), ...(opts.runtime.hiddenSkills ?? [])];
     const excluded = new Set([...input.exclude, ...hiddenAll, ...(opts.preloaded ?? [])]);
     const isShadowed = (id: string, c: number): boolean => {
-      for (let k = 0; k < c; k++) if (loaded[k]!.ix.hasId(id, check)) return true;
+      const mId = id;
+      for (let k = 0; k < c; k++) {
+        if (findLiveDocInCatalog(loaded[k]!, k, mId, disabledPluginChecker, check) >= 0) return true;
+      }
       return false;
     };
     const offered = new Map<string, { c: number; doc: number }>();
     let pick: Extract<PickOutcome, { ok: true }> | null = null;
     if (pickerOn) {
       const descriptions = loaded.map(l => readPickerDescriptions(home, l));
-      const offer = (c: number, doc: number) => { const m = metaOf(c, doc); if (!m.dep && !(others && m.aud) && !excluded.has(m.id) && !isShadowed(m.id, c) && !offered.has(m.id)) offered.set(m.id, { c, doc }); };
+      const offer = (c: number, doc: number) => {
+        if (isDisabledPluginDoc(c, doc)) return;
+        const m = metaOf(c, doc);
+        const dispId = displayPluginSkillId(m);
+        if (!m.dep && !(others && m.aud) && !excluded.has(m.id) && !excluded.has(dispId) && !isShadowed(dispId, c) && !offered.has(dispId)) {
+          offered.set(dispId, { c, doc });
+        }
+      };
       const fullCatalog = total <= PICKER_FULL_CATALOG_MAX;
       if (fullCatalog) loaded.forEach((l, c) => { for (let d = 0; d < l.ix.n; d++) offer(c, d); });
       else {
         await awaitVectors();
         selectPickerShortlist(loaded, ranks, cos, others, excluded, isShadowed, offer, () => offered.size, check);
       }
-      const skills: PickerSkill[] = [...offered].map(([id, { c, doc }]) => ({ id, description: loaded[c]!.receipt.catalog.hints === 'names_only' ? '' : descriptions[c]?.get(id) ?? metaOf(c, doc).summary }));
+      const skills: PickerSkill[] = [...offered].map(([id, { c, doc }]) => {
+        const m = metaOf(c, doc);
+        return { id, description: loaded[c]!.receipt.catalog.hints === 'names_only' ? '' : descriptions[c]?.get(m.id) ?? descriptions[c]?.get(id) ?? m.summary };
+      });
       const r0 = performance.now();
       const left = Math.max(0, (opts.deadlineMs ?? Infinity) - (performance.now() - t0) - PICKER_RENDER_RESERVE_MS);
       const wait = routerTimeoutMs(input.harness, settings.router) - (r0 - waitStart);
@@ -744,7 +817,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     }
     await awaitVectors();
     const nearHit = cos.some(a => a?.some(x => x >= floorFor));
-    const normMsg = input.message.normalize('NFKC').toLowerCase();
+    const normMsg = positiveMessage.normalize('NFKC').toLowerCase();
     const selectorCands = extractSelectorCandidates(normMsg);
     const exactDocs: number[][] = loaded.map(l => {
       if (selectorCands.length === 0) return [];
@@ -778,8 +851,13 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     const window: Cand[] = [];
     const seen = new Set<string>();
     const admit = (x: Cand) => {
+      if (isDisabledPluginDoc(x.c, x.doc)) return;
+      const m = metaOf(x.c, x.doc);
+      const canon = canonicalPluginSkillId(m);
+      if (canon && seen.has(canon)) return;
       seen.add(x.id);
-      if (window.length < kEff && !excluded.has(x.id) && (x.explicit || !metaOf(x.c, x.doc).dep) && !(others && metaOf(x.c, x.doc).aud) && MATCH_STRENGTHS.indexOf(strengthOf(x)) <= floor) window.push(x);
+      if (canon) seen.add(canon);
+      if (window.length < kEff && !excluded.has(x.id) && (!canon || !excluded.has(canon)) && (x.explicit || !m.dep) && !(others && m.aud) && MATCH_STRENGTHS.indexOf(strengthOf(x)) <= floor) window.push(x);
     };
     loaded.forEach((_, c) => {
       let checked = 0;
@@ -787,14 +865,16 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         if (window.length >= kEff) break;
         if (!ranks[c]!.nameHits.has(r.doc)) continue;
         if ((++checked & 63) === 0) check();
+        if (isDisabledPluginDoc(c, r.doc)) continue;
         const m = metaOf(c, r.doc);
-        if (!seen.has(m.id) && !isShadowed(m.id, c) && mentionsSkillNormalized(normMsg, m.id, m.name)) admit({ c, doc: r.doc, score: r.score, ratio: r.ratio, id: m.id, explicit: true });
+        if (!seen.has(m.id) && !isShadowed(displayPluginSkillId(m), c) && mentionsSkillNormalized(normMsg, m.id, m.name, m.ns)) admit({ c, doc: r.doc, score: r.score, ratio: r.ratio, id: m.id, explicit: true });
       }
       for (const d of exactDocs[c]!) {
         if (window.length >= kEff) break;
         if ((++checked & 63) === 0) check();
+        if (isDisabledPluginDoc(c, d)) continue;
         const m = metaOf(c, d);
-        if (!seen.has(m.id) && !isShadowed(m.id, c) && mentionsSkillNormalized(normMsg, m.id, m.name)) admit({ c, doc: d, score: 0, ratio: 0, id: m.id, explicit: true });
+        if (!seen.has(m.id) && !isShadowed(displayPluginSkillId(m), c) && mentionsSkillNormalized(normMsg, m.id, m.name, m.ns)) admit({ c, doc: d, score: 0, ratio: 0, id: m.id, explicit: true });
       }
     });
     if (!pick && noLexOrNgram && !nearHit && window.length === 0) {
@@ -802,9 +882,10 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     }
     for (const id of pick?.ids ?? []) {
       const at = offered.get(id)!;
-      if (!seen.has(id)) {
+      const m = metaOf(at.c, at.doc);
+      if (!seen.has(id) && !seen.has(m.id)) {
         const hit = ranks[at.c]!.ranked.find(r => r.doc === at.doc);
-        admit({ ...at, score: hit?.score ?? 0, ratio: hit?.ratio ?? 0, id, explicit: false, picked: true });
+        admit({ ...at, score: hit?.score ?? 0, ratio: hit?.ratio ?? 0, id: m.id, explicit: false, picked: true });
       }
     }
     if (pick && window.length === 0 && pick.ids.length === 0) return finish({ ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match' }, { tokens: 0, suggested: [], resuggested: [] });
@@ -816,8 +897,9 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       loaded.forEach((_, c) => {
         for (const r of ranks[c]!.ranked) {
           if ((++mergeChecked & 255) === 0) check();
+          if (isDisabledPluginDoc(c, r.doc)) continue;
           const m = metaOf(c, r.doc);
-          if (isShadowed(m.id, c)) continue;
+          if (isShadowed(displayPluginSkillId(m), c)) continue;
           lexEntries.push({ c, doc: r.doc, score: r.score, ratio: r.ratio, id: m.id, name: m.name });
         }
       });
@@ -839,6 +921,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           for (let d = 0; d < l.ix.n; d++) {
             if ((++mergeChecked & 255) === 0) check();
             if (a[d]! < floorFor) continue;
+            if (isDisabledPluginDoc(c, d)) continue;
             const m = metaOf(c, d);
             if (isShadowed(m.id, c)) continue;
             vecEntries.push({ c, doc: d, cosVal: a[d]!, id: m.id, name: m.name });
@@ -881,7 +964,12 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         picked.push(x);
       });
     }
-    const passesGate = (x: Cand) => (cos[x.c] ? near(x) : passesLexicalGate(x.c, x.ratio, ranks[x.c]!.ngramSimOf(x.doc)));
+    const passesGate = (x: Cand) => {
+      if (cos[x.c]) return near(x);
+      const r = ranks[x.c]!;
+      const gs = r.gateStats(x.doc);
+      return passesLexicalGate(x.c, x.ratio, r.ngramSimOf(x.doc), r.nDirect, gs.directMatches, gs.bodyOnly);
+    };
     const gated = !pick && input.top_gate !== undefined && picked.length > 0 && !picked.some(x => x.explicit) && !picked.some(passesGate);
     if (gated) picked.length = 0;
     const isEligibleProject = (x: Cand) => loaded[x.c]!.receipt.catalog.scope === 'project' && x.ratio >= 0.25;
@@ -909,7 +997,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         near(x) ? `meaning: cosine ${cos[x.c]![x.doc]!.toFixed(3)}` : '',
       ].filter(Boolean).join('; ');
       return {
-        id: m.id,
+        id: displayPluginSkillId(m),
         name: m.name,
         score: round4(x.score),
         summary: namesOnly ? '' : m.summary,
@@ -918,8 +1006,27 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         ...(m.path ? { path: m.path } : {}),
         catalog: loaded[x.c]!.name,
         ...(extraComposedFor?.length ? { composed_for: extraComposedFor } : {}),
+        ...(!namesOnly && m.hdocs?.length ? { hardening_docs: m.hdocs } : {}),
       };
     };
+
+    if (!gated && !pick && !settings.compose.disabled && picked.length >= 2) {
+      promoteComposingParents({
+        loaded,
+        picked,
+        config: settings.compose,
+        harness: input.harness,
+        others,
+        excluded: new Set(input.exclude),
+        hidden: new Set(hiddenAll),
+        preloaded: new Set(opts.preloaded ?? []),
+        namesOnly: Boolean(opts.namesOnly),
+        depLast: state.dep_last,
+        check,
+        onInternalError: (e) => logUnexpected(home, opts.runtime.hostVersion, e),
+        ...(disabledPluginChecker ? { isDisabledPluginDoc: disabledPluginChecker } : {}),
+      });
+    }
 
     const legacyDiagnostics: ComposeDiagnostic[] = [];
     if (!settings.compose.disabled && picked.length > 0) {
@@ -964,6 +1071,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         depLast: state.dep_last,
         check,
         onInternalError: (e) => logUnexpected(home, opts.runtime.hostVersion, e),
+        ...(disabledPluginChecker ? { isDisabledPluginDoc: disabledPluginChecker } : {}),
         beforeExpandPrimary: opts.beforeExpandCompose,
       });
       skipCommit = exp.timedOut;
@@ -1027,15 +1135,17 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       suggestions = rg.keptLines.map(line => {
         const primary = line.recordKey ? pickedByKey.get(line.recordKey) : pickedById.get(line.id);
         if (primary) {
-          keptPrimaryIds.push(primary.id);
+          keptPrimaryIds.push(displayPluginSkillId(metaOf(primary.c, primary.doc)));
           return buildPrimarySuggestion(primary, line.namesOnly, line.composedBy);
         }
-        keptDepOnlyIds.push(line.id);
-        const cm = exp.childMetaById.get(line.id)!;
+        const cm = exp.childMetaById.get(line.id)
+          ?? [...exp.childMetaById.values()].find(v => line.recordKey === `${v.c}:${v.doc}`)!;
+        const dispChildId = displayPluginSkillId(cm.meta);
+        keptDepOnlyIds.push(dispChildId);
         const parents = line.composedBy ?? cm.composedFor;
         const mode = line.composeMode ?? cm.mode;
         return {
-          id: cm.meta.id,
+          id: dispChildId,
           name: cm.meta.name,
           score: 0,
           summary: line.namesOnly ? '' : cm.meta.summary,
@@ -1047,6 +1157,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           compose_mode: mode,
           ...(!line.namesOnly && line.sections?.length ? { sections: line.sections } : {}),
           ...(!line.namesOnly && line.role ? { role: line.role } : {}),
+          ...(!line.namesOnly && cm.meta.hdocs?.length ? { hardening_docs: cm.meta.hdocs } : {}),
         };
       });
 
@@ -1066,7 +1177,8 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     } else {
       const lines: BlockLine[] = picked.map(x => {
         const m = metaOf(x.c, x.doc);
-        return { id: m.id, name: m.name, summary: m.summary, ...(m.path ? { path: m.path } : {}), namesOnly: Boolean(opts.namesOnly) || loaded[x.c]!.receipt.catalog.hints === 'names_only' };
+        const namesOnly = Boolean(opts.namesOnly) || loaded[x.c]!.receipt.catalog.hints === 'names_only';
+        return { id: displayPluginSkillId(m), name: m.name, summary: m.summary, ...(m.path ? { path: m.path } : {}), namesOnly, ...(!namesOnly && m.hdocs?.length ? { hardeningDocs: m.hdocs } : {}), recordKey: `${x.c}:${x.doc}` };
       });
       const pathRouted = opts.pathRouted ?? effectivePathRouted(input.harness, opts.runtime);
       let r = renderBlock(lines, { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, pathRouted, cap: Math.min(BLOCK_TOKEN_CAP, remaining) });
@@ -1076,12 +1188,8 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       const kept = picked.slice(0, r.kept);
       block = r.block;
       blockTokens = r.tokens;
-      keptPrimaryIds = kept.map(x => x.id);
-      suggestions = kept.map(x => {
-        const m = metaOf(x.c, x.doc);
-        const namesOnly = lines.find(l => l.id === m.id)!.namesOnly;
-        return buildPrimarySuggestion(x, namesOnly);
-      });
+      keptPrimaryIds = kept.map(x => displayPluginSkillId(metaOf(x.c, x.doc)));
+      suggestions = kept.map((x, idx) => buildPrimarySuggestion(x, lines[idx]!.namesOnly));
       if (settings.compose.explicitlyDisabled || settings.compose.invalid !== null) {
         composeReport = {
           disabled: true,
