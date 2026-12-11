@@ -356,7 +356,7 @@ export function openRun(out: string, o: { resume: boolean; snap: TaskSnapshot; s
     const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
     const callIdentityKeys = [...new Set([
       ...Object.keys(o.manifest.call),
-      ...(["grader_lock", "control_cache_mode", "cost_eval_policy", "resolver_mode", "stage", "max_output_tokens", "session_output_cap"].filter((k) => saved.call[k] !== undefined)),
+      ...(["grader_lock", "evaluated_identities", "control_cache_mode", "cost_eval_policy", "resolver_mode", "stage", "max_output_tokens", "session_output_cap"].filter((k) => saved.call[k] !== undefined)),
     ])].filter((k) => k !== "tasks");
     const run = [...(same(saved.runner, o.manifest.runner) ? [] : ["runner"]), ...callIdentityKeys.filter((k) => !same(saved.call[k], o.manifest.call[k])), ...(same(armIds(saved.arms), armIds(o.manifest.arms)) ? [] : ["arms"])];
     const [was, now] = [armIds(saved.arms), armIds(o.manifest.arms)];
@@ -470,6 +470,7 @@ export interface RunRecord {
     }
   >;
   scorecard_summary?: ScorecardAggregate;
+  evaluated_identities?: { skill_sha256: string; closure_sha256: string; suite_sha256: string };
   safety_lines: { id: string; text: string; tasks: string[]; held: Record<string, boolean | null> }[];
   classification: string[];
   findings: string[];
@@ -765,7 +766,11 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
     }
   }
   const copied = Object.fromEntries(Object.entries(copies).map(([n, c]) => [n, c !== null]));
-  return classify({ skill, host, steps, sessions, kinds, held, copied, tasks, safetyTasks, safetyLines, models });
+  const rec = classify({ skill, host, steps, sessions, kinds, held, copied, tasks, safetyTasks, safetyLines, models });
+  if (meta.call.evaluated_identities && typeof meta.call.evaluated_identities === "object") {
+    rec.evaluated_identities = meta.call.evaluated_identities;
+  }
+  return rec;
 }
 
 export function classify(o: { skill: string; host: string; steps: Step[]; sessions: SessionRecord[]; kinds: Record<string, string>; held?: Record<string, boolean>; copied?: Record<string, boolean>; tasks: { id: string }[]; safetyTasks: Set<string>; safetyLines: Lock["lines"]; models: string[] }): RunRecord {

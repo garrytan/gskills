@@ -364,9 +364,34 @@ describe('5-reader YAML round-trip across all repo frontmatter parsers', () => {
         'name: roundtrip-skill\ndescription: Generate deterministic PDFs for engineering reviews.\nwhen_to_use: When compiling final engineering PDF packets.\ncomposes:\n  - skill: dep-a\n    mode: required',
         '\n# Roundtrip Skill\n\nConcrete workflow body.\n',
       );
-      const digest = computeSkillContentDigest(dir);
+      // First stamp boundary field, then compute digest and stamp eval so eval.skill_sha256 matches rendered bytes!
+      const nowUtc = Date.parse('2026-12-11T12:00:00Z');
+      const stalePreBoundaryDigest = computeSkillContentDigest(dir);
       const closure = computeClosureDigest(dir, { skillsRoots: [tmp] }).digest;
       const suite = computeSuiteDigest(dir).digest ?? '0'.repeat(64);
+      // Combining evalData (from pre-edit bytes) with content-changing doNotUseWhen MUST be refused cleanly!
+      expect(() =>
+        stampSkillFrontmatter(dir, {
+          model: 'anthropic/claude-opus-5-5',
+          updatedAt: '2026-12-11',
+          doNotUseWhen: ['Do not use for slide decks (use google-slides-native-build).'],
+          evalData: {
+            score: 0.95,
+            panel: ['anthropic/claude-opus-5-5'],
+            date: '2026-12-11',
+            pass: true,
+            skill_sha256: stalePreBoundaryDigest,
+            closure_sha256: closure,
+            suite_sha256: suite,
+            run_id: 'run-stale-boundary',
+            source: 'external',
+          },
+          evalImportMode: true,
+          skillsRoots: [tmp],
+          nowUtc,
+        }),
+      ).toThrow(/resulting skill content digest/i);
+
       stampSkillFrontmatter(dir, {
         model: 'anthropic/claude-opus-5-5',
         updatedAt: '2026-12-11',
@@ -374,6 +399,11 @@ describe('5-reader YAML round-trip across all repo frontmatter parsers', () => {
           'Do not use for slide decks (use google-slides-native-build).',
           'Do not use for raw CAD editing.',
         ],
+        skillsRoots: [tmp],
+        nowUtc,
+      });
+      const digest = computeSkillContentDigest(dir);
+      stampSkillFrontmatter(dir, {
         evalData: {
           score: 0.95,
           panel: ['anthropic/claude-opus-5-5'],
@@ -386,8 +416,12 @@ describe('5-reader YAML round-trip across all repo frontmatter parsers', () => {
           source: 'gskills-eval',
         },
         skillsRoots: [tmp],
-        nowUtc: Date.parse('2026-12-11T12:00:00Z'),
+        nowUtc,
       });
+      // Resulting stamped file MUST be completely fresh (0 errors, 0 stale warnings)
+      const freshCheck = validateSkillProvenance(dir, { skillsRoots: [tmp], nowUtc });
+      expect(freshCheck.errors).toEqual([]);
+      expect(freshCheck.warnings.filter((w) => w.code === 'EVAL_STALE')).toEqual([]);
       const raw = fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8');
 
       // 1. tools/check/lib.mjs

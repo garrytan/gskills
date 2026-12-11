@@ -243,7 +243,7 @@ describe('gskills mine stamp CLI', () => {
       );
       const before = fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8');
 
-      // Declined incomplete run -> exit 4, SKILL.md untouched, eval-stamp.json written
+      // Declined incomplete run with --dry-run on a READ-ONLY run directory -> exit 4, ZERO writes (no eval-stamp.json)!
       const badRun = path.join(tmp, 'bad-run');
       fs.mkdirSync(badRun, { recursive: true });
       fs.writeFileSync(path.join(badRun, 'record.json'), JSON.stringify({
@@ -255,14 +255,43 @@ describe('gskills mine stamp CLI', () => {
         by_arm: { full: { scored_sessions: 2, model_pass_rate: 1 } },
         sessions: [{ arm: 'full', model: 'claude-opus-5-5', safety: false, check: true }],
       }));
+      fs.chmodSync(badRun, 0o555);
+      try {
+        const rDryBad = runCli(['mine', 'stamp', dir, '--eval-run', badRun, '--dry-run', '--json'], { GSKILLS_HOME: gskillsHome });
+        expect(rDryBad.status).toBe(4);
+        const dryErr = JSON.parse(rDryBad.stderr.trim().split('\n').reverse().find((l) => l.startsWith('{"error"'))).error;
+        expect(dryErr.code).toBe('GSKILLS_STAMP_DECLINED');
+        expect(dryErr.side_effects).toBe('none');
+        expect(fs.existsSync(path.join(badRun, 'eval-stamp.json'))).toBe(false);
+        expect(fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8')).toBe(before);
+      } finally {
+        fs.chmodSync(badRun, 0o755);
+      }
+
+      // Live declined incomplete run -> exit 4, SKILL.md untouched, eval-stamp.json written
       const rBad = runCli(['mine', 'stamp', dir, '--eval-run', badRun, '--json'], { GSKILLS_HOME: gskillsHome });
       expect(rBad.status).toBe(4);
       expect(fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8')).toBe(before);
       expect(fs.existsSync(path.join(badRun, 'eval-stamp.json'))).toBe(true);
 
-      // Valid terminal run -> exit 0, SKILL.md stamped with source: "gskills-eval"
+      // Valid terminal run with gskills-arms.json (evaluated_identities + judge_model) -> exit 0, judge included in panel
       const goodRun = path.join(tmp, 'good-run');
       fs.mkdirSync(goodRun, { recursive: true });
+      const liveSkillSha = computeSkillContentDigest(dir);
+      const liveSuiteSha = computeSuiteDigest(dir).digest;
+      fs.writeFileSync(path.join(goodRun, 'gskills-arms.json'), JSON.stringify({
+        schema_version: 1,
+        call: {
+          skill: 'run-skill',
+          judge_model: 'gpt-6.2-astra',
+          evaluated_identities: {
+            skill_sha256: liveSkillSha,
+            closure_sha256: EMPTY_CLOSURE_SHA256,
+            suite_sha256: liveSuiteSha,
+          },
+        },
+        arms: {},
+      }));
       fs.writeFileSync(path.join(goodRun, 'record.json'), JSON.stringify({
         schema_version: 3,
         run_id: 'run-ok-cli',
@@ -277,7 +306,17 @@ describe('gskills mine stamp CLI', () => {
       const md = fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8');
       expect(md).toContain('source: "gskills-eval"');
       expect(md).toContain('run_id: "run-ok-cli"');
+      expect(md).toContain('openai/gpt-6.2-astra');
       expect(fs.existsSync(path.join(goodRun, 'eval-stamp.json'))).toBe(true);
+
+      // Editing SKILL.md AFTER the run started MUST cause --eval-run to decline with exit 4 (EVAL_CONTENT_MISMATCH)
+      fs.appendFileSync(path.join(dir, 'SKILL.md'), '\nUnevaluated edit.\n');
+      const editedMd = fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8');
+      const rDrifted = runCli(['mine', 'stamp', dir, '--eval-run', goodRun, '--json'], { GSKILLS_HOME: gskillsHome });
+      expect(rDrifted.status).toBe(4);
+      const driftErr = JSON.parse(rDrifted.stderr.trim().split('\n').reverse().find((l) => l.startsWith('{"error"'))).error;
+      expect(driftErr.context.defects).toContain('EVAL_CONTENT_MISMATCH');
+      expect(fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8')).toBe(editedMd);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

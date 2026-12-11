@@ -115,9 +115,6 @@ describe('Round-2 ENG F1 non-routing proof on a real composed catalog near the 6
       ];
       for (const slug of fullFourFieldSlugs) {
         const dir = path.join(stampedSkills, slug);
-        const digest = computeSkillContentDigest(dir);
-        const closure = computeClosureDigest(dir, { skillsRoots: [stampedSkills] }).digest;
-        const suite = computeSuiteDigest(dir).digest ?? '0'.repeat(64);
         stampSkillFrontmatter(dir, {
           model: 'anthropic/claude-opus-5-5',
           updatedAt: '2026-12-11',
@@ -125,6 +122,13 @@ describe('Round-2 ENG F1 non-routing proof on a real composed catalog near the 6
             'Do not use for ' + UNIQUE_NEGATIVE_SENTINEL + ' tasks.',
             'Do not use when an upstream reference-only lookup suffices.',
           ],
+          skillsRoots: [stampedSkills],
+          nowUtc,
+        });
+        const digest = computeSkillContentDigest(dir);
+        const closure = computeClosureDigest(dir, { skillsRoots: [stampedSkills] }).digest;
+        const suite = computeSuiteDigest(dir).digest ?? '0'.repeat(64);
+        stampSkillFrontmatter(dir, {
           evalData: {
             score: 0.95,
             panel: ['anthropic/claude-opus-5-5'],

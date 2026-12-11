@@ -14,10 +14,13 @@ import {
   computeSuiteDigest,
   DEFAULT_PASS_THRESHOLD,
   formatUtcDate,
+  isLockedUpstreamSkill,
   normalizeAuthorModel,
   ProvenanceError,
   stampSkillFrontmatter,
 } from "../../lib/skill-provenance.mjs";
+
+const HEX64_RE = /^[0-9a-f]{64}$/;
 
 const INVALID_RUN_DEFECTS = new Set([
   "INCOMPLETE",
@@ -94,6 +97,12 @@ export function repairCommandForDefects(defects: readonly string[], skill: strin
   if (defects.includes("SAFETY_CELLS_MISSING")) {
     return "Complete all missing safety task cells with gskills-eval skill-eval --resume " + qOut + " --stamp-eval";
   }
+  if (defects.includes("EVAL_CONTENT_MISMATCH")) {
+    return "Target skill, required dependency, or eval suite changed after the run started; rerun gskills-eval skill-eval --skill " + skill + " --stamp-eval against the current bytes";
+  }
+  if (defects.includes("EVAL_IDENTITIES_MISSING")) {
+    return "Run output lacks recorded evaluated_identities in gskills-arms.json / record.json; rerun gskills-eval skill-eval --skill " + skill + " --stamp-eval";
+  }
   return "Resume or rerun incomplete cells until all planned sessions are graded: gskills-eval skill-eval --resume " + qOut + " --stamp-eval";
 }
 
@@ -116,21 +125,57 @@ export function stampEvalFromRun(options: StampEvalOptions): StampEvalResult {
 
   const recordPath = join(outDir, "record.json");
   const record = readJsonIfRegular(recordPath);
-  const runManifest = readJsonIfRegular(join(outDir, "gskills-manifest.json"));
+  const runArms = readJsonIfRegular(join(outDir, "gskills-arms.json"));
   const statusDoc = readJsonIfRegular(join(outDir, "gskills-status.json"));
 
   const skillFromRecord = typeof record?.skill === "string" ? record.skill : null;
-  const skillFromManifest =
-    runManifest?.call && typeof runManifest.call === "object" && typeof (runManifest.call as Record<string, unknown>).skill === "string"
-      ? ((runManifest.call as Record<string, unknown>).skill as string)
+  const skillFromArms =
+    runArms?.call && typeof runArms.call === "object" && typeof (runArms.call as Record<string, unknown>).skill === "string"
+      ? ((runArms.call as Record<string, unknown>).skill as string)
       : null;
-  const skill = skillFromRecord ?? skillFromManifest ?? (options.skillDir ? basename(resolve(options.skillDir)) : "unknown");
+  const skill = skillFromRecord ?? skillFromArms ?? (options.skillDir ? basename(resolve(options.skillDir)) : "unknown");
   const skillDir = options.skillDir ? resolve(options.skillDir) : join(repoRoot, "skills", skill);
 
   const runId =
     (typeof record?.run_id === "string" && record.run_id.trim()) ||
-    (typeof runManifest?.run_id === "string" && runManifest.run_id.trim()) ||
+    (typeof runArms?.run_id === "string" && runArms.run_id.trim()) ||
     ("eval-" + basename(outDir).replace(/[^A-Za-z0-9._:-]/g, "-"));
+
+  // Fail closed for upstream-locked GBrain skills before touching eval-stamp.json or SKILL.md.
+  const lockedRegistryRoot = options.lockedRegistryRoot ?? (existsSync(join(repoRoot, "config", "locked-upstream-skills.json")) ? repoRoot : null);
+  try {
+    if (isLockedUpstreamSkill(skill, lockedRegistryRoot ? { root: lockedRegistryRoot } : {})) {
+      return {
+        ok: false,
+        exit: 5,
+        code: "GSKILLS_STAMP_LOCKED_UPSTREAM",
+        side: "none",
+        message: "Refused to stamp upstream-locked GBrain skill: " + skill + ".",
+        run_id: runId,
+        skill,
+        eval_stamp_path: evalStampPath,
+        defects: [],
+        repair_command: "Stamp provenance upstream in garrytan/gbrain and pull via a gskills.json floor bump.",
+        skill_md_untouched: true,
+      };
+    }
+  } catch (err) {
+    const code = err instanceof ProvenanceError ? err.code : "GSKILLS_LOCKED_REGISTRY_INVALID";
+    const msg = err instanceof Error ? err.message : String(err);
+    return {
+      ok: false,
+      exit: err instanceof ProvenanceError ? err.exit : 1,
+      code,
+      side: "none",
+      message: msg,
+      run_id: runId,
+      skill,
+      eval_stamp_path: evalStampPath,
+      defects: [],
+      repair_command: err instanceof ProvenanceError && err.fix ? err.fix : "Restore config/locked-upstream-skills.json.",
+      skill_md_untouched: true,
+    };
+  }
 
   const writeDeclined = (defects: string[], message: string, verdict: string): StampEvalFailure => {
     const repair = repairCommandForDefects(defects, skill, outDir);
@@ -212,7 +257,7 @@ export function stampEvalFromRun(options: StampEvalOptions): StampEvalResult {
   for (const s of sessions) {
     if (typeof s.model === "string" && s.model.trim()) rawModels.add(s.model.trim());
   }
-  const callObj = runManifest?.call && typeof runManifest.call === "object" ? (runManifest.call as Record<string, unknown>) : null;
+  const callObj = runArms?.call && typeof runArms.call === "object" ? (runArms.call as Record<string, unknown>) : null;
   if (typeof callObj?.judge_model === "string" && callObj.judge_model.trim()) rawModels.add(callObj.judge_model.trim());
   const panel: string[] = [];
   for (const m of rawModels) {
@@ -262,7 +307,38 @@ export function stampEvalFromRun(options: StampEvalOptions): StampEvalResult {
   if (!suiteSha) {
     return writeDeclined(
       ["INCOMPLETE"],
-      "Refused to stamp SKILL.md: live evals/ suite is unavailable (" + (suite.reason ?? "missing") + ") and run manifest has no grader_lock.",
+      "Refused to stamp SKILL.md: live evals/ suite is unavailable (" + (suite.reason ?? "missing") + ") and gskills-arms.json has no grader_lock.",
+      verdict,
+    );
+  }
+
+  // Require recorded evaluated_identities from run start (record.json or gskills-arms.json)
+  // and refuse to bind an old run's score to unevaluated current content, dependencies, or suite.
+  const rawIdentities =
+    (record.evaluated_identities && typeof record.evaluated_identities === "object"
+      ? (record.evaluated_identities as Record<string, unknown>)
+      : null) ??
+    (callObj?.evaluated_identities && typeof callObj.evaluated_identities === "object"
+      ? (callObj.evaluated_identities as Record<string, unknown>)
+      : null);
+  const evalSkillSha = typeof rawIdentities?.skill_sha256 === "string" && HEX64_RE.test(rawIdentities.skill_sha256) ? rawIdentities.skill_sha256 : null;
+  const evalClosureSha = typeof rawIdentities?.closure_sha256 === "string" && HEX64_RE.test(rawIdentities.closure_sha256) ? rawIdentities.closure_sha256 : null;
+  const evalSuiteSha = typeof rawIdentities?.suite_sha256 === "string" && HEX64_RE.test(rawIdentities.suite_sha256) ? rawIdentities.suite_sha256 : null;
+  if (!evalSkillSha || !evalClosureSha || !evalSuiteSha) {
+    return writeDeclined(
+      ["EVAL_IDENTITIES_MISSING"],
+      "Refused to stamp SKILL.md for " + skill + " (run_id=" + runId + "): evaluated_identities (skill_sha256, closure_sha256, suite_sha256) were not recorded when the run started.",
+      verdict,
+    );
+  }
+  const drifted: string[] = [];
+  if (evalSkillSha !== skillSha) drifted.push("skill_sha256");
+  if (evalClosureSha !== closure.digest) drifted.push("closure_sha256");
+  if (evalSuiteSha !== suiteSha) drifted.push("suite_sha256");
+  if (drifted.length > 0) {
+    return writeDeclined(
+      ["EVAL_CONTENT_MISMATCH"],
+      "Refused to stamp SKILL.md for " + skill + " (run_id=" + runId + "): target differs from evaluated run snapshot (" + drifted.join(", ") + ").",
       verdict,
     );
   }

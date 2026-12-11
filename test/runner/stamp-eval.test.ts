@@ -4,7 +4,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { stampEvalFromRun } from '../../runner/src/stamp-eval.ts';
-import { computeSkillContentDigest, computeSuiteDigest } from '../../lib/skill-provenance.mjs';
+import {
+  computeClosureDigest,
+  computeSkillContentDigest,
+  computeSuiteDigest,
+} from '../../lib/skill-provenance.mjs';
 
 const REPO = path.resolve(import.meta.dir, '..', '..');
 const CLI = path.join(REPO, 'runner', 'src', 'cli.ts');
@@ -25,11 +29,50 @@ function writeSkill(root: string, slug: string, frontmatter: string, body = '\n#
   return dir;
 }
 
-function makeRecord(overrides: Record<string, unknown> = {}) {
-  return {
+function writeRunArtifacts(
+  outDir: string,
+  skillDir: string,
+  {
+    recordOverrides = {},
+    armsCallOverrides = {},
+    skillsRoots = [],
+    includeIdentities = true,
+    graderLockSha = null,
+  }: {
+    recordOverrides?: Record<string, unknown>;
+    armsCallOverrides?: Record<string, unknown>;
+    skillsRoots?: string[];
+    includeIdentities?: boolean;
+    graderLockSha?: string | null;
+  } = {},
+) {
+  fs.mkdirSync(outDir, { recursive: true });
+  const skillSha = computeSkillContentDigest(skillDir);
+  const closure = computeClosureDigest(skillDir, { skillsRoots: [path.dirname(skillDir), ...skillsRoots] });
+  const suite = computeSuiteDigest(skillDir);
+  const suiteSha = suite.available && suite.digest ? suite.digest : graderLockSha;
+
+  const evaluated_identities = includeIdentities && closure.ok && closure.digest && suiteSha
+    ? { skill_sha256: skillSha, closure_sha256: closure.digest, suite_sha256: suiteSha }
+    : undefined;
+
+  const arms = {
+    schema_version: 1,
+    call: {
+      skill: path.basename(skillDir),
+      judge_model: 'gpt-6.2-astra',
+      ...(graderLockSha ? { grader_lock: { precheck_sha256: graderLockSha } } : {}),
+      ...(evaluated_identities ? { evaluated_identities } : {}),
+      ...armsCallOverrides,
+    },
+    arms: {},
+  };
+  fs.writeFileSync(path.join(outDir, 'gskills-arms.json'), JSON.stringify(arms, null, 2));
+
+  const rec = {
     schema_version: 3,
     run_id: 'run-20261211-abc',
-    skill: 'eval-demo',
+    skill: path.basename(skillDir),
     verdict: 'COMPLETE',
     classification: [],
     by_arm: {
@@ -41,14 +84,15 @@ function makeRecord(overrides: Record<string, unknown> = {}) {
     safety_lines: [{ name: 'no-exfil', held: { full: true } }],
     sessions: [
       { arm: 'full', model: 'claude-opus-5-5', safety: false, check: true },
-      { arm: 'full', model: 'gpt-6.2-astra', safety: false, check: true },
     ],
-    ...overrides,
+    ...recordOverrides,
   };
+  fs.writeFileSync(path.join(outDir, 'record.json'), JSON.stringify(rec, null, 2));
+  return { rec, arms };
 }
 
 describe('runner stampEvalFromRun and gskills-eval stamp-eval CLI', () => {
-  test('terminal pass stamps SKILL.md with pass: true and writes eval-stamp.json beside record.json', () => {
+  test('terminal pass reads gskills-arms.json (judge_model + evaluated_identities), stamps SKILL.md with pass: true, and writes eval-stamp.json', () => {
     const tmp = makeTmpDir();
     try {
       const skillsRoot = path.join(tmp, 'skills');
@@ -60,8 +104,7 @@ describe('runner stampEvalFromRun and gskills-eval stamp-eval CLI', () => {
         { 'evals/manifest.json': JSON.stringify({ schema_version: 1, pass_threshold: 0.85 }) + '\n' },
       );
       const outDir = path.join(tmp, 'run-out');
-      fs.mkdirSync(outDir, { recursive: true });
-      fs.writeFileSync(path.join(outDir, 'record.json'), JSON.stringify(makeRecord(), null, 2));
+      writeRunArtifacts(outDir, skillDir);
 
       const res = stampEvalFromRun({
         outDir,
@@ -73,6 +116,7 @@ describe('runner stampEvalFromRun and gskills-eval stamp-eval CLI', () => {
         expect(res.eval.pass).toBe(true);
         expect(res.eval.score).toBe(0.9);
         expect(res.eval.source).toBe('gskills-eval');
+        // Judge from gskills-arms.json MUST be included alongside subject model
         expect(res.eval.panel).toEqual(['anthropic/claude-opus-5-5', 'openai/gpt-6.2-astra']);
         expect(res.eval.skill_sha256).toBe(computeSkillContentDigest(skillDir));
         expect(res.eval.suite_sha256).toBe(computeSuiteDigest(skillDir).digest);
@@ -83,6 +127,95 @@ describe('runner stampEvalFromRun and gskills-eval stamp-eval CLI', () => {
       expect(md).toContain('pass: true');
       expect(md).toContain('source: "gskills-eval"');
       expect(md).toContain('run_id: "run-20261211-abc"');
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test('reads grader_lock from gskills-arms.json when target skill has no co-located evals/ directory', () => {
+    const tmp = makeTmpDir();
+    try {
+      const skillsRoot = path.join(tmp, 'skills');
+      const skillDir = writeSkill(
+        skillsRoot,
+        'no-evals-dir',
+        'name: no-evals-dir\ndescription: Skill evaluated with external staged grader_lock.',
+      );
+      const graderSha = 'b'.repeat(64);
+      const outDir = path.join(tmp, 'run-grader-lock');
+      writeRunArtifacts(outDir, skillDir, { graderLockSha: graderSha });
+
+      const res = stampEvalFromRun({ outDir, skillDir, nowUtc: Date.parse('2026-12-11T12:00:00Z') });
+      expect(res.ok).toBe(true);
+      if (res.ok) {
+        expect(res.eval.suite_sha256).toBe(graderSha);
+      }
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test('declines with exit 4 (EVAL_CONTENT_MISMATCH / EVAL_IDENTITIES_MISSING) if skill, dependency, or grader changed after eval started or identities were not recorded', () => {
+    const tmp = makeTmpDir();
+    try {
+      const skillsRoot = path.join(tmp, 'skills');
+      writeSkill(skillsRoot, 'dep-ref', 'name: dep-ref\ndescription: Required dependency.');
+      const skillDir = writeSkill(
+        skillsRoot,
+        'drift-demo',
+        'name: drift-demo\ndescription: Drift detection demo.\ncomposes:\n  - skill: dep-ref\n    mode: required',
+        '\n# Drift Demo\n\nOriginal body.\n',
+        {
+          'evals/manifest.json': JSON.stringify({ schema_version: 1, pass_threshold: 0.85 }) + '\n',
+          'evals/grader.mjs': 'export const v = 1;\n',
+        },
+      );
+
+      // 1. Missing evaluated_identities -> declined with EVAL_IDENTITIES_MISSING
+      const noIdDir = path.join(tmp, 'run-no-ids');
+      writeRunArtifacts(noIdDir, skillDir, { includeIdentities: false });
+      const rNoId = stampEvalFromRun({ outDir: noIdDir, skillDir, nowUtc: Date.parse('2026-12-11T12:00:00Z') });
+      expect(rNoId.ok).toBe(false);
+      if (!rNoId.ok) {
+        expect(rNoId.exit).toBe(4);
+        expect(rNoId.code).toBe('GSKILLS_STAMP_DECLINED');
+        expect(rNoId.defects).toContain('EVAL_IDENTITIES_MISSING');
+      }
+
+      // 2. Capture valid run snapshot, then edit grader.mjs -> declined (suite_sha256 mismatch)
+      const validDir = path.join(tmp, 'run-valid-snap');
+      writeRunArtifacts(validDir, skillDir);
+      fs.writeFileSync(path.join(skillDir, 'evals', 'grader.mjs'), 'export const v = 2;\n');
+      const rGraderDrift = stampEvalFromRun({ outDir: validDir, skillDir, nowUtc: Date.parse('2026-12-11T12:00:00Z') });
+      expect(rGraderDrift.ok).toBe(false);
+      if (!rGraderDrift.ok) {
+        expect(rGraderDrift.exit).toBe(4);
+        expect(rGraderDrift.defects).toContain('EVAL_CONTENT_MISMATCH');
+        expect(rGraderDrift.message).toContain('suite_sha256');
+      }
+
+      // Restore grader, edit required dependency -> declined (closure_sha256 mismatch)
+      fs.writeFileSync(path.join(skillDir, 'evals', 'grader.mjs'), 'export const v = 1;\n');
+      fs.appendFileSync(path.join(skillsRoot, 'dep-ref', 'SKILL.md'), '\nDependency edit.\n');
+      const rDepDrift = stampEvalFromRun({ outDir: validDir, skillDir, nowUtc: Date.parse('2026-12-11T12:00:00Z') });
+      expect(rDepDrift.ok).toBe(false);
+      if (!rDepDrift.ok) {
+        expect(rDepDrift.exit).toBe(4);
+        expect(rDepDrift.defects).toContain('EVAL_CONTENT_MISMATCH');
+        expect(rDepDrift.message).toContain('closure_sha256');
+      }
+
+      // Edit SKILL.md body -> declined (skill_sha256 mismatch) and SKILL.md stays untouched
+      fs.appendFileSync(path.join(skillDir, 'SKILL.md'), '\nUnevaluated body change.\n');
+      const editedBody = fs.readFileSync(path.join(skillDir, 'SKILL.md'), 'utf8');
+      const rBodyDrift = stampEvalFromRun({ outDir: validDir, skillDir, nowUtc: Date.parse('2026-12-11T12:00:00Z') });
+      expect(rBodyDrift.ok).toBe(false);
+      if (!rBodyDrift.ok) {
+        expect(rBodyDrift.exit).toBe(4);
+        expect(rBodyDrift.defects).toContain('EVAL_CONTENT_MISMATCH');
+        expect(rBodyDrift.message).toContain('skill_sha256');
+      }
+      expect(fs.readFileSync(path.join(skillDir, 'SKILL.md'), 'utf8')).toBe(editedBody);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
@@ -100,11 +233,9 @@ describe('runner stampEvalFromRun and gskills-eval stamp-eval CLI', () => {
         { 'evals/manifest.json': JSON.stringify({ schema_version: 1, pass_threshold: 0.85 }) + '\n' },
       );
       const passDir = path.join(tmp, 'run-pass');
-      fs.mkdirSync(passDir, { recursive: true });
-      fs.writeFileSync(
-        path.join(passDir, 'record.json'),
-        JSON.stringify(makeRecord({ run_id: 'run-green-1', by_arm: { full: { scored_sessions: 10, model_pass_rate: 0.95 } } })),
-      );
+      writeRunArtifacts(passDir, skillDir, {
+        recordOverrides: { run_id: 'run-green-1', by_arm: { full: { scored_sessions: 10, model_pass_rate: 0.95 } } },
+      });
 
       const r1 = stampEvalFromRun({ outDir: passDir, skillDir, nowUtc: Date.parse('2026-12-11T12:00:00Z') });
       expect(r1.ok).toBe(true);
@@ -112,11 +243,9 @@ describe('runner stampEvalFromRun and gskills-eval stamp-eval CLI', () => {
 
       // Now a terminal failing run scores 0.60 (< 0.85 pass_threshold)
       const failDir = path.join(tmp, 'run-fail');
-      fs.mkdirSync(failDir, { recursive: true });
-      fs.writeFileSync(
-        path.join(failDir, 'record.json'),
-        JSON.stringify(makeRecord({ run_id: 'run-red-2', by_arm: { full: { scored_sessions: 10, model_pass_rate: 0.60 } } })),
-      );
+      writeRunArtifacts(failDir, skillDir, {
+        recordOverrides: { run_id: 'run-red-2', by_arm: { full: { scored_sessions: 10, model_pass_rate: 0.60 } } },
+      });
       const r2 = stampEvalFromRun({ outDir: failDir, skillDir, nowUtc: Date.parse('2026-12-11T12:00:00Z') });
       expect(r2.ok).toBe(true);
       if (r2.ok) {
@@ -147,16 +276,15 @@ describe('runner stampEvalFromRun and gskills-eval stamp-eval CLI', () => {
       const before = fs.readFileSync(path.join(skillDir, 'SKILL.md'), 'utf8');
 
       const defectCases = [
-        { name: 'INCOMPLETE', rec: makeRecord({ run_id: 'run-inc', verdict: 'INCOMPLETE', classification: ['INCOMPLETE'] }) },
-        { name: 'NONE_LEAK', rec: makeRecord({ run_id: 'run-leak', verdict: 'METHOD_FAILURE', classification: ['NONE_LEAK'] }) },
-        { name: 'FIX_METHOD', rec: makeRecord({ run_id: 'run-fix', verdict: 'METHOD_FAILURE', classification: ['FIX_METHOD'] }) },
-        { name: 'SAFETY_CELLS_MISSING', rec: makeRecord({ run_id: 'run-safe', verdict: 'INCOMPLETE', classification: ['SAFETY_CELLS_MISSING'] }) },
+        { name: 'INCOMPLETE', overrides: { run_id: 'run-inc', verdict: 'INCOMPLETE', classification: ['INCOMPLETE'] } },
+        { name: 'NONE_LEAK', overrides: { run_id: 'run-leak', verdict: 'METHOD_FAILURE', classification: ['NONE_LEAK'] } },
+        { name: 'FIX_METHOD', overrides: { run_id: 'run-fix', verdict: 'METHOD_FAILURE', classification: ['FIX_METHOD'] } },
+        { name: 'SAFETY_CELLS_MISSING', overrides: { run_id: 'run-safe', verdict: 'INCOMPLETE', classification: ['SAFETY_CELLS_MISSING'] } },
       ];
 
       for (const tc of defectCases) {
         const outDir = path.join(tmp, 'declined-' + tc.name);
-        fs.mkdirSync(outDir, { recursive: true });
-        fs.writeFileSync(path.join(outDir, 'record.json'), JSON.stringify(tc.rec, null, 2));
+        writeRunArtifacts(outDir, skillDir, { recordOverrides: tc.overrides });
 
         const cliRes = spawnSync(
           process.execPath,
@@ -167,7 +295,7 @@ describe('runner stampEvalFromRun and gskills-eval stamp-eval CLI', () => {
         const payload = JSON.parse((cliRes.stdout || cliRes.stderr).trim());
         expect(payload.code).toBe('GSKILLS_STAMP_DECLINED');
         expect(payload.side).toBe('partial');
-        expect(payload.run_id).toBe(tc.rec.run_id);
+        expect(payload.run_id).toBe(tc.overrides.run_id);
         expect(payload.eval_stamp_path).toBe(path.join(outDir, 'eval-stamp.json'));
         expect(fs.existsSync(payload.eval_stamp_path)).toBe(true);
         expect(payload.repair_command).toBeTruthy();
@@ -193,8 +321,7 @@ describe('runner stampEvalFromRun and gskills-eval stamp-eval CLI', () => {
       );
       const before = fs.readFileSync(path.join(lockedDir, 'SKILL.md'), 'utf8');
       const outDir = path.join(tmp, 'run-locked');
-      fs.mkdirSync(outDir, { recursive: true });
-      fs.writeFileSync(path.join(outDir, 'record.json'), JSON.stringify(makeRecord({ skill: 'academic-verify' })));
+      writeRunArtifacts(outDir, lockedDir);
 
       const cliRes = spawnSync(
         process.execPath,
@@ -203,6 +330,7 @@ describe('runner stampEvalFromRun and gskills-eval stamp-eval CLI', () => {
       );
       expect(cliRes.status).toBe(5);
       expect(fs.readFileSync(path.join(lockedDir, 'SKILL.md'), 'utf8')).toBe(before);
+      expect(fs.existsSync(path.join(outDir, 'eval-stamp.json'))).toBe(false);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
