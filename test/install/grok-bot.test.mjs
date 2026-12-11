@@ -805,7 +805,7 @@ describe('Grok Bot Day-2 lifecycle: skills off/on, --take-upstream-skill, doctor
       const shim = shimBin(root, {
         [h]: 'echo "' + h + ' 1.0.0"',
         gbrain: [
-          'if [ "$1" = "--version" ]; then echo "gbrain 0.60.830.0"; exit 0; fi',
+          'if [ "$1" = "--version" ]; then echo "gbrain 0.60.833.0"; exit 0; fi',
           'if [ "$1" = "skills" ] && [ "$2" = "index" ]; then exit 0; fi',
           'echo "{}"',
         ].join('\n'),
