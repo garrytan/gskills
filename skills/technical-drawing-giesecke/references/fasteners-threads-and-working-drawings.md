@@ -26,7 +26,7 @@ Every blind tapped hole MUST specify **both** tap-drill diameter + cylindrical d
 | `M5 x 0.8-6H` | 0.80 | 4.20 | 5.30 / 5.50 | +3.2 mm | 1.26 mm |
 | `1/4-20 UNC-2B` | 1.27 | 5.10 (#7) | 6.60 / 7.00 | +5.0 mm | 1.53 mm |
 
-- **Quick 75% tap-drill approximation & 65–75% cut-tap check:** `D_drill ≈ D_major - P` (metric) or `D_major - 1/TPI` (Unified) gives ~75% thread height. Keep standard cut-tapped 6H/2B holes within the **65–75%** minor-diameter thread-engagement window (targeting ~65% in tough/deep alloys reduces tapping torque substantially with minimal pull-out loss; verify the tap drill stays `<= D1_max` minor diameter before going below 65%, matching `dfm-bralla` Section 5).
+- **Quick 75% tap-drill approximation & 65–75% cut-tap check:** `D_drill ≈ D_major - P` (metric) or `D_major - 1/TPI` (Unified) gives ~75% thread height. Target **65–75%** nominal thread engagement on cut-tapped 6H/2B holes (toward 65% in tough/deep alloys reduces tapping torque substantially with minimal pull-out loss), and **always** verify the finished drilled-hole diameter (including drill oversize/tolerance) stays inside the thread class's `D1_min..D1_max` minor-diameter limits at every target percentage—even 65% can exceed 6H `D1_max` on larger pitches (e.g., M10x1.5), matching `dfm-bralla` Section 5.
 - **Minimum full-thread engagement:** **`>= 1.0 x D`** in steel, **`>= 1.5 x D`** in cast iron, **`>= 1.5–2.0 x D`** in aluminum (6061-T6), and **`>= 2.5–3.0 x D`** in thermoplastics (prefer brass heat-set inserts for serviceable plastic joints).
 
 #### Worked Check — Blind 1/4-20 Tapped Boss

@@ -146,4 +146,66 @@ test("helper edge cases: delimiter detection, escaped trailing pipes, and YAML f
   expect(findUnescapedCodeSpanPipes("| " + BT + "a \\| b" + BT + " |").count).toBe(0);
   expect(findUnescapedCodeSpanPipes("| " + BT + "a | b" + BT + " |").count).toBe(1);
   expect(checkMarkdownTables("---\nname: demo\ndescription: |\n  a | b\n  ---|---\n  x | y | z\n---\n\n| Ok | Table |\n|---|---|\n| 1 | 2 |\n")).toEqual([]);
+  expect(checkMarkdownTables("\uFEFF---\nname: demo\ndescription: |\n  a | b\n  ---|---\n  x | y | z\n---\n\n| Ok | Table |\n|---|---|\n| 1 | 2 |\n")).toEqual([]);
+});
+
+test("adjacent tables without a blank line keep validating against the first table delimiter", () => {
+  const doc = [
+    "| A | B |",
+    "|---|---|",
+    "| 1 | 2 |",
+    "| X | Y | Z |",
+    "|---|---|---|",
+    "| 4 | 5 | 6 |",
+  ].join("\n") + "\n";
+
+  const issues = checkMarkdownTables(doc);
+  expect(issues.map((x) => x.line + " " + x.message)).toEqual([
+    "4 GFM table row has 3 column(s), expected 2",
+    "5 GFM table row has 3 column(s), expected 2",
+    "6 GFM table row has 3 column(s), expected 2",
+  ]);
+});
+
+test("tables inside blockquotes (single and nested) are validated with accurate file line numbers", () => {
+  const doc = [
+    "# Quoted",
+    "",
+    "> | A | B |",
+    "> |---|---|",
+    "> | 1 | 2 | 3 |",
+    "",
+    "> > | K | V |",
+    "> > |---|---|",
+    "> > | " + BT + "x|y" + BT + " | ok |",
+  ].join("\n") + "\n";
+
+  const issues = checkMarkdownTables(doc);
+  expect(issues.map((x) => x.line + " " + x.message)).toEqual([
+    "5 GFM table row has 3 column(s), expected 2",
+    '9 unescaped "|" inside code span in GFM table row (' + BT + "x|y" + BT + '; parses as 3 columns, expected 2); escape as "\\|" or rewrite without "|"',
+  ]);
+});
+
+test("HTML blocks immediately after a table cleanly close the table without false positives", () => {
+  const doc = [
+    "| A | B |",
+    "|---|---|",
+    "| 1 | 2 |",
+    "<div>Notes</div>",
+    "",
+    "| C | D |",
+    "|---|---|",
+    "| 3 | 4 |",
+    "<!-- comment -->",
+    "",
+    "<details>",
+    "",
+    "| E | F |",
+    "|---|---|",
+    "| 5 | 6 |",
+    "</details>",
+  ].join("\n") + "\n";
+
+  expect(checkMarkdownTables(doc)).toEqual([]);
 });

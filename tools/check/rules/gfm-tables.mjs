@@ -4,6 +4,10 @@ import { lockedUpstreamSkills } from "./page-types.mjs";
 export const id = "gfm-tables";
 export const description = "GFM tables in maintained skill Markdown files have matching header, delimiter, and body column counts and no unescaped pipe characters inside inline code spans";
 
+const HTML_BLOCK_TAG_RE = /^ {0,3}<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|pre|script|search|section|style|summary|table|tbody|td|textarea|tfoot|th|thead|title|tr|track|ul)(?:[\s/>]|$)/i;
+const HTML_SPECIAL_BLOCK_RE = /^ {0,3}(?:<!--|<\?|#![A-Za-z]|<!\[CDATA\[)/;
+const HTML_STANDALONE_TAG_RE = /^ {0,3}(?:<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][A-Za-z0-9_.:-]*(?:\s*=\s*(?:[^\s"'=<>\x60]+|'[^']*'|"[^"]*"))?)*\s*\/?>|<\/[A-Za-z][A-Za-z0-9-]*\s*>)[ \t]*$/;
+
 function isEscaped(str, index) {
   let backslashes = 0;
   for (let i = index - 1; i >= 0 && str[i] === "\\"; i--) backslashes++;
@@ -24,6 +28,10 @@ function openingFence(line) {
 function isClosingFence(line, fence) {
   const m = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
   return Boolean(m && m[1][0] === fence.ch && m[1].length >= fence.len);
+}
+
+function isHtmlBlockStart(line) {
+  return HTML_SPECIAL_BLOCK_RE.test(line) || HTML_BLOCK_TAG_RE.test(line) || HTML_STANDALONE_TAG_RE.test(line);
 }
 
 export function delimiterColumnCount(line) {
@@ -49,6 +57,7 @@ function isBlockStop(line) {
   if (/^ {0,3}(?:[-*_][ \t]*){3,}$/.test(line)) return true;
   if (/^ {0,3}>/.test(line)) return true;
   if (/^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]/.test(line)) return true;
+  if (isHtmlBlockStart(line)) return true;
   return false;
 }
 
@@ -154,23 +163,11 @@ function checkRow(out, lineNo, role, line, expectedCols) {
   }
 }
 
-export function checkMarkdownTables(text) {
-  const lines = text.split(/\r?\n/);
-  const out = [];
-  let i = 0;
-
-  if (lines.length > 0 && /^---[ \t]*$/.test(lines[0])) {
-    for (let j = 1; j < lines.length; j++) {
-      if (/^(?:---|\.\.\.)[ \t]*$/.test(lines[j])) {
-        i = j + 1;
-        break;
-      }
-    }
-  }
-
+function scanEntries(entries, out) {
   let fence = null;
-  while (i < lines.length) {
-    const line = lines[i];
+  let i = 0;
+  while (i < entries.length) {
+    const { lineNo, text: line } = entries[i];
     if (fence) {
       if (isClosingFence(line, fence)) fence = null;
       i++;
@@ -183,16 +180,27 @@ export function checkMarkdownTables(text) {
       continue;
     }
 
-    if (i + 1 < lines.length && isCandidateHeaderLine(line)) {
-      const expectedCols = delimiterColumnCount(lines[i + 1]);
+    if (/^ {0,3}>/.test(line)) {
+      const quoted = [];
+      let q = i;
+      while (q < entries.length && /^ {0,3}>/.test(entries[q].text)) {
+        quoted.push({ lineNo: entries[q].lineNo, text: entries[q].text.replace(/^ {0,3}> ?/, "") });
+        q++;
+      }
+      scanEntries(quoted, out);
+      i = q;
+      continue;
+    }
+
+    if (i + 1 < entries.length && isCandidateHeaderLine(line)) {
+      const expectedCols = delimiterColumnCount(entries[i + 1].text);
       if (expectedCols > 0) {
-        checkRow(out, i + 1, "header", line, expectedCols);
+        checkRow(out, lineNo, "header", line, expectedCols);
         let r = i + 2;
-        while (r < lines.length) {
-          const rl = lines[r];
+        while (r < entries.length) {
+          const rl = entries[r].text;
           if (isBlockStop(rl)) break;
-          if (r + 1 < lines.length && isCandidateHeaderLine(rl) && delimiterColumnCount(lines[r + 1]) > 0) break;
-          checkRow(out, r + 1, "row", rl, expectedCols);
+          checkRow(out, entries[r].lineNo, "row", rl, expectedCols);
           r++;
         }
         i = r;
@@ -201,6 +209,27 @@ export function checkMarkdownTables(text) {
     }
     i++;
   }
+}
+
+export function checkMarkdownTables(text) {
+  const lines = text.split(/\r?\n/);
+  const out = [];
+  let start = 0;
+
+  if (lines.length > 0 && /^---[ \t]*$/.test(lines[0].replace(/^\uFEFF/, ""))) {
+    for (let j = 1; j < lines.length; j++) {
+      if (/^(?:---|\.\.\.)[ \t]*$/.test(lines[j])) {
+        start = j + 1;
+        break;
+      }
+    }
+  }
+
+  const entries = [];
+  for (let i = start; i < lines.length; i++) {
+    entries.push({ lineNo: i + 1, text: lines[i] });
+  }
+  scanEntries(entries, out);
   return out;
 }
 
