@@ -30,7 +30,7 @@ const FENCE_STR = '```';
 const REPO_ROOT_DEFAULT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const ALLOWED_PERMISSIVE_UPPER = new Set([...ALLOWED_PERMISSIVE_SPDX_SET].map((s) => s.toUpperCase()));
 
-const LICENSE_DECL_RE = /(?:^|\n)\s*(?:license|spdx-license-identifier|license_spdx)\s*:\s*([^\n#]+)/gi;
+const LICENSE_DECL_RE = /(?:^|\n)[ \t]*(?:(?:#+|\/\/+|\/\*+|\*+|<!--+|--+)[ \t]*)*(?:license|spdx-license-identifier|license_spdx)[ \t]*:[ \t]*([^\n]+)/gi;
 const RESTRICTED_PROSE_RE = /\b(?:all\s+rights\s+reserved|proprietary\s+license|non[- ]commercial\s+only|source[- ]available\s+only|restricted\s+license|do\s+not\s+redistribute)\b/i;
 
 function splitLinesPreserve(text) {
@@ -41,18 +41,107 @@ function splitLinesPreserve(text) {
   return arr;
 }
 
-// Extracts the first diff fenced block from a proposal Markdown body, or returns
-// raw text when it already starts with unified diff headers.
-export function extractDiffFromText(text) {
-  const raw = String(text ?? '');
-  if (!raw.trim()) return '';
-  if (/^(?:diff --git |diff -u |--- )/m.test(raw) && !raw.includes(FENCE_STR + 'diff')) {
-    return raw;
+function scanFencedDiffBlocks(lines) {
+  const blocks = [];
+  let i = 0;
+  while (i < lines.length) {
+    const openM = /^ {0,3}(`{3,}|~{3,})[ \t]*([^\s`~]*)/.exec(lines[i]);
+    if (!openM) {
+      i++;
+      continue;
+    }
+    const ch = openM[1][0];
+    const len = openM[1].length;
+    const lang = (openM[2] ?? '').toLowerCase();
+    const closeRe = new RegExp('^ {0,3}' + (ch === '`' ? '`' : '~') + '{' + len + ',}[ \t]*$');
+    const content = [];
+    i++;
+    let closed = false;
+    while (i < lines.length) {
+      if (closeRe.test(lines[i])) {
+        closed = true;
+        i++;
+        break;
+      }
+      content.push(lines[i]);
+      i++;
+    }
+    if (closed && (lang === 'diff' || lang === 'patch')) {
+      blocks.push(content.join('\n'));
+    }
   }
-  const fenceRe = new RegExp(FENCE_STR + '(?:diff|patch)\\r?\\n([\\s\\S]*?)\\r?\\n' + FENCE_STR, 'i');
-  const m = fenceRe.exec(raw);
-  if (m) return m[1];
-  return '';
+  return blocks;
+}
+
+// Extracts the unified diff strictly from the ## Unified Diff section (rejecting
+// ambiguous multiple diff fences or decoy diffs so a Summary decoy can never
+// bypass triage), or accepts a single fenced diff block / raw unified diff.
+export function extractDiffSection(text) {
+  const raw = String(text ?? '').replace(/\r\n/g, '\n');
+  if (!raw.trim()) return { ok: false, reason: 'empty_diff', diff: '' };
+  const lines = raw.split('\n');
+
+  const unifiedSectionIndices = [];
+  let inOuterFence = null;
+  for (let idx = 0; idx < lines.length; idx++) {
+    const line = lines[idx];
+    if (!inOuterFence) {
+      const om = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+      if (om) {
+        inOuterFence = { ch: om[1][0], len: om[1].length };
+        continue;
+      }
+      if (/^##\s+Unified\s+Diff\s*$/i.test(line)) {
+        unifiedSectionIndices.push(idx);
+      }
+    } else {
+      const closeRe = new RegExp('^ {0,3}' + (inOuterFence.ch === '`' ? '`' : '~') + '{' + inOuterFence.len + ',}[ \t]*$');
+      if (closeRe.test(line)) inOuterFence = null;
+    }
+  }
+
+  if (unifiedSectionIndices.length > 1) {
+    return { ok: false, reason: 'ambiguous_diff', diff: '' };
+  }
+  if (unifiedSectionIndices.length === 1) {
+    const start = unifiedSectionIndices[0] + 1;
+    let end = lines.length;
+    let inFence = null;
+    for (let idx = start; idx < lines.length; idx++) {
+      const line = lines[idx];
+      if (!inFence) {
+        const om = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+        if (om) {
+          inFence = { ch: om[1][0], len: om[1].length };
+          continue;
+        }
+        if (/^##\s+/.test(line)) {
+          end = idx;
+          break;
+        }
+      } else {
+        const closeRe = new RegExp('^ {0,3}' + (inFence.ch === '`' ? '`' : '~') + '{' + inFence.len + ',}[ \t]*$');
+        if (closeRe.test(line)) inFence = null;
+      }
+    }
+    const sectionBlocks = scanFencedDiffBlocks(lines.slice(start, end));
+    if (sectionBlocks.length === 1) return { ok: true, diff: sectionBlocks[0] };
+    if (sectionBlocks.length > 1) return { ok: false, reason: 'ambiguous_diff', diff: '' };
+    return { ok: false, reason: 'empty_diff', diff: '' };
+  }
+
+  const allBlocks = scanFencedDiffBlocks(lines);
+  if (allBlocks.length === 1) return { ok: true, diff: allBlocks[0] };
+  if (allBlocks.length > 1) return { ok: false, reason: 'ambiguous_diff', diff: '' };
+  if (/^(?:diff --git |diff -u |--- )/m.test(raw)) {
+    return { ok: true, diff: raw };
+  }
+  return { ok: false, reason: 'empty_diff', diff: '' };
+}
+
+export function extractDiffFromText(text) {
+  const res = extractDiffSection(text);
+  return res.ok ? res.diff : '';
 }
 
 function normalizeDiffPath(rawPath, defaultSkill = null) {
@@ -308,13 +397,23 @@ export function applyParsedDiffInMemory(baseFiles, parsedFiles) {
     let cursor = 0; // 0-based index into srcLines
 
     for (const h of fd.hunks) {
-      const targetIdx = h.oldCount === 0 ? Math.min(srcLines.length, h.oldStart) : h.oldStart - 1;
-      if (targetIdx < cursor || targetIdx > srcLines.length) {
+      if (h.oldCount === 0 && (h.oldStart < 0 || h.oldStart > srcLines.length)) {
+        return { ok: false, reason: 'hunk_mismatch', detail: 'hunk insertion start line out of range for ' + fd.rel };
+      }
+      if (h.oldCount > 0 && h.oldStart < 1) {
+        return { ok: false, reason: 'hunk_mismatch', detail: 'hunk start line invalid for ' + fd.rel };
+      }
+      const targetIdx = h.oldCount === 0 ? h.oldStart : h.oldStart - 1;
+      if (targetIdx < cursor || targetIdx > srcLines.length || targetIdx + h.oldCount > srcLines.length) {
         return { ok: false, reason: 'hunk_mismatch', detail: 'hunk start line out of range for ' + fd.rel };
       }
       while (cursor < targetIdx) {
         outLines.push(srcLines[cursor]);
         cursor++;
+      }
+      const expectedNewStart = h.newCount === 0 ? outLines.length : outLines.length + 1;
+      if (h.newStart !== expectedNewStart) {
+        return { ok: false, reason: 'hunk_mismatch', detail: 'hunk destination start line mismatch for ' + fd.rel };
       }
       for (const hl of h.lines) {
         if (hl.op === ' ') {
@@ -411,7 +510,11 @@ export function checkLicenseHygiene(texts) {
     LICENSE_DECL_RE.lastIndex = 0;
     let m;
     while ((m = LICENSE_DECL_RE.exec(raw))) {
-      const val = m[1].trim().replace(/^["']|["']$/g, '').trim();
+      const val = m[1]
+        .replace(/\s*(?:\*\/|-->|#.*)\s*$/, '')
+        .trim()
+        .replace(/^["']|["']$/g, '')
+        .trim();
       if (!val) continue;
       // Handle simple SPDX expressions joined by AND / OR.
       const tokens = val.split(/\s+(?:AND|OR)\s+/i).map((t) => t.replace(/[()]/g, '').trim()).filter(Boolean);
@@ -484,7 +587,8 @@ export function triageOneProposal(proposal, {
     : null;
   const title = String(proposal.title ?? '');
   const body = String(proposal.body ?? '');
-  const rawDiff = proposal.diff ? String(proposal.diff) : extractDiffFromText(body);
+  const extracted = proposal.diff ? { ok: true, diff: String(proposal.diff), reason: null } : extractDiffSection(body);
+  const rawDiff = extracted.ok ? extracted.diff : '';
   const contentDigest = proposal.content_digest ?? extractDigestMarker(body);
 
   let lockedSet = lockedSkills;
@@ -496,7 +600,9 @@ export function triageOneProposal(proposal, {
     lockedSet = loaded.skills;
   }
 
-  const parsed = parseUnifiedDiffBounded(rawDiff, { defaultSkill: proposal.skill ?? null });
+  const parsed = (!proposal.diff && !extracted.ok && extracted.reason === 'ambiguous_diff')
+    ? { ok: false, reason: 'ambiguous_diff', detail: 'proposal contains multiple diff blocks or ## Unified Diff sections' }
+    : parseUnifiedDiffBounded(rawDiff, { defaultSkill: proposal.skill ?? null });
   const inferredSkill = parsed.ok ? parsed.skill : (validSkillName(proposal.skill) ? proposal.skill : null);
   const isLocked = Boolean(inferredSkill && lockedSet.has(inferredSkill));
   const hasRepro = detectReproPresent(proposal);
@@ -562,9 +668,10 @@ export function triageOneProposal(proposal, {
 
   if (!parsed.ok) {
     const ukey = (inferredSkill ?? 'unknown') + '::unverified::' + unverifiedIdentityHash;
+    const unverifiedPrivacy = privacyFindings.length > 0;
     return {
       id,
-      submitter,
+      submitter: unverifiedPrivacy ? null : submitter,
       skill: inferredSkill,
       content_digest: contentDigest,
       verification_status: 'unverified',
@@ -578,23 +685,36 @@ export function triageOneProposal(proposal, {
       dedupe_signature: sha256(ukey).slice(0, 16),
       checks: {
         diff_parse: { ok: false, reason: parsed.reason, detail: scrubText(parsed.detail) },
-        privacy: { ok: privacyFindings.length === 0, findings: privacyFindings.map(formatMaskedFinding) },
+        privacy: { ok: !unverifiedPrivacy, findings: privacyFindings.map(formatMaskedFinding) },
         safety_layer1: { ok: false, skipped: true, reason: 'diff_unverified', findings: [] },
         locked_upstream: { ok: !isLocked, locked: isLocked },
         license_hygiene: checkLicenseHygiene([{ label: 'prose', text: title + '\n' + body }, { label: 'diff', text: rawDiff }]),
       },
-      untrusted_envelope: buildEnvelope(privacyFindings.length > 0),
+      untrusted_envelope: buildEnvelope(unverifiedPrivacy),
     };
   }
+
+  // Scan parsed file paths before any unverified early return so flagged
+  // filenames are always redacted across every return path.
+  const redactedPathSet = new Set();
+  for (let fIdx = 0; fIdx < parsed.files.length; fIdx++) {
+    const fd = parsed.files[fIdx];
+    const nameScan = scanOutboundItem(fd.rel, Buffer.alloc(0), { fileIndex: privacyRaw.length + fIdx + 1 });
+    if (nameScan.name_redacted) redactedPathSet.add(fd.rel);
+    for (const f of nameScan.findings) privacyFindings.push(f);
+  }
+  const redactParsedFiles = (isPrivacy) =>
+    parsed.files.map((f, idx) => (isPrivacy || redactedPathSet.has(f.rel) ? '[redacted-file-#' + (idx + 1) + ']' : f.rel));
 
   const skill = parsed.skill;
   const trustedSkillDir = path.join(path.resolve(repoRoot), 'skills', skill);
   const triageAllowRels = new Set([...parsed.files.map((f) => f.rel), 'SKILL.md']);
   const baseRead = readSkillTextFilesStrict(trustedSkillDir, { excludeTopDirs: EXCLUDED_REPO_SKILL_DIRS, allowFilter: triageAllowRels });
   if (!baseRead.ok) {
+    const earlyPrivacy = privacyFindings.length > 0;
     return {
       id,
-      submitter,
+      submitter: earlyPrivacy ? null : submitter,
       skill,
       content_digest: contentDigest,
       verification_status: 'unverified',
@@ -607,42 +727,46 @@ export function triageOneProposal(proposal, {
       dedupe_key: skill + '::unverified::' + unverifiedIdentityHash,
       dedupe_signature: sha256(skill + '::unverified::' + unverifiedIdentityHash).slice(0, 16),
       checks: {
-        diff_parse: { ok: true, files: parsed.files.map((f) => f.rel) },
+        diff_parse: { ok: true, files: redactParsedFiles(earlyPrivacy) },
         diff_apply: { ok: false, reason: 'trusted_base_missing' },
-        privacy: { ok: privacyFindings.length === 0, findings: privacyFindings.map(formatMaskedFinding) },
+        privacy: { ok: !earlyPrivacy, findings: privacyFindings.map(formatMaskedFinding) },
         safety_layer1: { ok: false, skipped: true, reason: 'trusted_base_missing', findings: [] },
         locked_upstream: { ok: !isLocked, locked: isLocked },
         license_hygiene: checkLicenseHygiene([{ label: 'prose', text: title + '\n' + body }, { label: 'diff', text: rawDiff }]),
       },
-      untrusted_envelope: buildEnvelope(privacyFindings.length > 0),
+      untrusted_envelope: buildEnvelope(earlyPrivacy),
     };
   }
 
   const applied = applyParsedDiffInMemory(baseRead.files, parsed.files);
   if (!applied.ok) {
+    const earlyPrivacy = privacyFindings.length > 0;
+    const safeDetail = earlyPrivacy
+      ? 'diff failed verification (' + applied.reason + ')'
+      : scrubText(applied.detail);
     return {
       id,
-      submitter,
+      submitter: earlyPrivacy ? null : submitter,
       skill,
       content_digest: contentDigest,
       verification_status: 'unverified',
       disposition: 'unverified',
       reason: applied.reason,
-      detail: scrubText(applied.detail),
+      detail: safeDetail,
       locked_upstream: isLocked,
       has_repro: hasRepro,
       changed_sections: [],
       dedupe_key: skill + '::unverified::' + unverifiedIdentityHash,
       dedupe_signature: sha256(skill + '::unverified::' + unverifiedIdentityHash).slice(0, 16),
       checks: {
-        diff_parse: { ok: true, files: parsed.files.map((f) => f.rel) },
-        diff_apply: { ok: false, reason: applied.reason, detail: scrubText(applied.detail) },
-        privacy: { ok: privacyFindings.length === 0, findings: privacyFindings.map(formatMaskedFinding) },
+        diff_parse: { ok: true, files: redactParsedFiles(earlyPrivacy) },
+        diff_apply: { ok: false, reason: applied.reason, detail: safeDetail },
+        privacy: { ok: !earlyPrivacy, findings: privacyFindings.map(formatMaskedFinding) },
         safety_layer1: { ok: false, skipped: true, reason: applied.reason, findings: [] },
         locked_upstream: { ok: !isLocked, locked: isLocked },
         license_hygiene: checkLicenseHygiene([{ label: 'prose', text: title + '\n' + body }, { label: 'diff', text: rawDiff }]),
       },
-      untrusted_envelope: buildEnvelope(privacyFindings.length > 0),
+      untrusted_envelope: buildEnvelope(earlyPrivacy),
     };
   }
 
@@ -658,15 +782,27 @@ export function triageOneProposal(proposal, {
       : fd.hunks.flatMap((h) => h.lines.filter((l) => l.op === '+').map((l) => l.text)).join('\n');
     if (!text) continue;
     const res = scanOutboundItem(fd.rel, Buffer.from(text, 'utf8'), { fileIndex: candIdx });
-    for (const f of res.findings) privacyFindings.push(f);
+    if (res.name_redacted) redactedPathSet.add(fd.rel);
+    for (const f of res.findings) {
+      if (!privacyFindings.some((p) => p.rule === f.rule && p.file_index === f.file_index && p.line === f.line)) {
+        privacyFindings.push(f);
+      }
+    }
   }
+
+  const fileIndexByRel = new Map(parsed.files.map((f, idx) => [f.rel, idx + 1]));
+  const privacyBlockedNow = privacyFindings.length > 0;
+  const safeLabelForRel = (rel) =>
+    (privacyBlockedNow || redactedPathSet.has(rel))
+      ? '[redacted-file-#' + (fileIndexByRel.get(rel) ?? 0) + ']'
+      : rel;
 
   const layer1 = auditLayer1(baseRead.files, applied.candidateFiles);
   const scrubbedSafetyFindings = (layer1.findings ?? []).map((f) => ({
     category: f.category,
     kind: f.kind,
     rule: f.rule,
-    file: f.file,
+    file: f.file ? safeLabelForRel(f.file) : f.file,
     lines: f.lines,
     detail: scrubText(f.detail ?? ''),
   }));
@@ -676,7 +812,7 @@ export function triageOneProposal(proposal, {
     { label: 'diff', text: rawDiff },
     ...parsed.files
       .filter((f) => f.status !== 'removed')
-      .map((f) => ({ label: f.rel, text: applied.candidateFiles[f.rel] ?? '' })),
+      .map((f) => ({ label: safeLabelForRel(f.rel), text: applied.candidateFiles[f.rel] ?? '' })),
   ];
   const licenseCheck = checkLicenseHygiene(licenseTexts);
   const dedupe = extractChangedSections(skill, baseRead.files, applied.candidateFiles, applied.changedLinesByFile);

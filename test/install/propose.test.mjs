@@ -13,6 +13,7 @@ import {
   proposePaths,
   proposeSkill,
   proposeStatus,
+  repairRoot3Base,
   verifyRoot3Base,
 } from '../../lib/install/propose.mjs';
 import { cli } from '../../lib/install/cli.mjs';
@@ -699,7 +700,11 @@ describe('gskills propose: human terminal gate, --via issue-url, --via private-d
     const baseDigest = treeDigest(hashTree(baseDir, { markLinks: true, excludeTopDirs: EXCLUDED_REPO_SKILL_DIRS }));
     const manifest = JSON.parse(fs.readFileSync(paths.manifest, 'utf8'));
     manifest.skills.find((s) => s.name === skillName).distribution_digest = baseDigest;
-    fs.writeFileSync(paths.manifest, JSON.stringify(manifest, null, 2));
+    const updatedManifestRaw = JSON.stringify(manifest, null, 2);
+    fs.writeFileSync(paths.manifest, updatedManifestRaw);
+    const receiptObj = JSON.parse(fs.readFileSync(paths.receipt, 'utf8'));
+    receiptObj.source.manifest_sha256 = sha256(updatedManifestRaw);
+    fs.writeFileSync(paths.receipt, JSON.stringify(receiptObj, null, 2));
 
     const draft = await proposeSkill(skillName, {
       paths,
@@ -819,5 +824,149 @@ describe('gskills propose: human terminal gate, --via issue-url, --via private-d
       await proposeSkill(skillName, { paths, env, via: 'issue-url', summary: 'x'.repeat(70000) });
     } catch (e) { hugeBodyErr = e; }
     expect(hugeBodyErr?.code).toBe('GSKILLS_PROPOSE_TOO_LARGE');
+  });
+
+  test('hardens --repair-base origin/symlink checks, stale reclaim guard recovery, adaptive diff fences, body-only paste fallback, security context separation, and idempotency window', async () => {
+    const root = testDir('propose-pass3-hardening');
+    const skillName = 'fixture-plain-helper';
+    const { env, paths } = makeProposeEnv(root);
+
+    // 1. --repair-base --origin validates URL via releaseOrigin() before any fetch/logging
+    const credUrl = ['https://', 'user', ':', 'synthetic-pass', '@example.com/org/repo.git'].join('');
+    let originLogs = [];
+    let originErr = null;
+    try {
+      repairRoot3Base(paths, skillName, { env, origin: credUrl, log: (l) => originLogs.push(l) });
+    } catch (e) {
+      originErr = e;
+    }
+    expect(originErr?.code).toBe('GSKILLS_USAGE');
+    expect(originLogs.join('\n')).not.toContain('synthetic-pass');
+
+    // 2. --repair-base refuses symlinked app/skills pointing at live skills directory without touching live edits
+    const symRoot = testDir('propose-repair-sym-skills');
+    const symEnv = makeProposeEnv(symRoot);
+    const liveSkillPath = path.join(symEnv.paths.skills, skillName, 'SKILL.md');
+    const liveBefore = fs.readFileSync(liveSkillPath, 'utf8');
+    fs.rmSync(path.join(symEnv.paths.app, 'skills'), { recursive: true, force: true });
+    fs.symlinkSync(symEnv.paths.skills, path.join(symEnv.paths.app, 'skills'));
+    let symRepairErr = null;
+    try {
+      repairRoot3Base(symEnv.paths, skillName, { env: symEnv.env });
+    } catch (e) {
+      symRepairErr = e;
+    }
+    expect(symRepairErr?.code).toBe('GSKILLS_PROPOSE_BASE_UNVERIFIED');
+    expect(fs.readFileSync(liveSkillPath, 'utf8')).toBe(liveBefore);
+
+    // 3. Stale .reclaim-<digest12>.lock left by a dead PID recovers cleanly instead of permanently wedging BUSY
+    const baseDir = path.join(paths.app, 'skills', skillName);
+    const liveDir = path.join(paths.skills, skillName);
+    const fencedBase = [
+      '---',
+      'name: fixture-plain-helper',
+      'description: Plain helper with code blocks and security notes',
+      '---',
+      '',
+      '# Fixture Plain Helper',
+      '',
+      'Report any security vulnerability or zero-day exploit via SECURITY.md.',
+      '',
+      '```bash',
+      'echo "before"',
+      '```',
+      '',
+    ].join('\n');
+    const fencedLive = fencedBase.replace('echo "before"', 'echo "after"');
+    fs.writeFileSync(path.join(baseDir, 'SKILL.md'), fencedBase);
+    fs.writeFileSync(path.join(liveDir, 'SKILL.md'), fencedLive);
+    const newDigest = treeDigest(hashTree(baseDir, { markLinks: true, excludeTopDirs: EXCLUDED_REPO_SKILL_DIRS }));
+    const mObj = JSON.parse(fs.readFileSync(paths.manifest, 'utf8'));
+    mObj.skills.find((s) => s.name === skillName).distribution_digest = newDigest;
+    const mRaw = JSON.stringify(mObj, null, 2);
+    fs.writeFileSync(paths.manifest, mRaw);
+    const rObj = JSON.parse(fs.readFileSync(paths.receipt, 'utf8'));
+    rObj.source.manifest_sha256 = sha256(mRaw);
+    fs.writeFileSync(paths.receipt, JSON.stringify(rObj, null, 2));
+
+    // 4 & 6. Adaptive 4-backtick fence when diff contains bare triple-backticks, AND unchanged security prose does NOT false-redirect
+    const draft = await proposeSkill(skillName, {
+      paths,
+      env,
+      via: 'issue-url',
+      summary: 'Update echo sample wording',
+      now: () => Date.parse('2026-12-01T12:00:00Z'),
+    });
+    expect(draft.status).toBe('url_prepared');
+    expect(draft.body).toContain('````diff\n');
+    expect(draft.body).toContain('\n````\n');
+
+    // 5. Body-only proposal-body.md matches exact consent_token bytes (no "# title" prefix)
+    expect(draft.body_path).toBeTruthy();
+    expect(fs.existsSync(draft.body_path)).toBe(true);
+    const bodyFileBytes = fs.readFileSync(draft.body_path, 'utf8');
+    expect(bodyFileBytes).toBe(draft.body);
+    expect(bodyFileBytes.startsWith('# ')).toBe(false);
+    expect(computeConsentToken(draft.destination, draft.title, bodyFileBytes)).toBe(draft.consent_token);
+
+    // Round-trip adaptive 4-backtick fenced body through triageOneProposal
+    const triRepo = path.join(root, 'tri-repo');
+    fs.mkdirSync(path.join(triRepo, 'skills', skillName), { recursive: true });
+    fs.writeFileSync(path.join(triRepo, 'skills', skillName, 'SKILL.md'), fencedBase);
+    const triRes = triageOneProposal({ id: 'adapt-1', submitter: 'alice', title: draft.title, body: draft.body }, { repoRoot: triRepo });
+    expect(triRes.verification_status).toBe('verified');
+    expect(triRes.disposition).toBe('clean_for_rebuild');
+
+    // Plant both a stale digest lock AND a stale dead-PID .reclaim-<digest12>.lock
+    const locksDir = path.join(paths.gskills, 'proposals', 'locks');
+    fs.mkdirSync(locksDir, { recursive: true });
+    const lockFile = path.join(locksDir, draft.content_digest + '.lock');
+    const reclaimGuard = path.join(locksDir, '.reclaim-' + draft.content_digest.slice(0, 12) + '.lock');
+    fs.writeFileSync(lockFile, JSON.stringify({ pid: 9999999, created_at: '2020-01-01T00:00:00Z', nonce: 'dead1' }));
+    fs.writeFileSync(reclaimGuard, JSON.stringify({ pid: 9999998, created_at: '2020-01-01T00:00:00Z', nonce: 'dead2' }));
+
+    // 3 & 10a. Reclaims dead-PID guard + stale lock AND uses bundle.created_at (2026-12-01) as idempotency since floor
+    let seenSince = null;
+    const submitRes = await proposeSkill(null, {
+      paths,
+      env,
+      bundleId: draft.bundle_id,
+      submit: true,
+      confirm: draft.consent_token,
+      now: () => Date.parse('2026-12-10T12:00:00Z'),
+      terminal: { isTTY: true, ask: async () => '' },
+      ghRunner: (args) => {
+        if (args[0] === 'api' && args[1] === 'user') return { status: 0, stdout: 'alice\n', stderr: '' };
+        if (args[0] === 'api' && String(args[1]).startsWith('repos/')) {
+          const m = /since=([^&]+)/.exec(String(args[1]));
+          if (m) seenSince = decodeURIComponent(m[1]);
+          return { status: 0, stdout: JSON.stringify([{ number: 77, html_url: 'https://github.com/garrytan/gskills/issues/77', body: draft.body }]), stderr: '' };
+        }
+        return { status: 1, stdout: '', stderr: 'unexpected' };
+      },
+    });
+    expect(submitRes.status).toBe('submitted');
+    expect(submitRes.deduped).toBe(true);
+    expect(submitRes.issue_number).toBe(77);
+    expect(seenSince).toBe('2026-11-30T12:00:00Z');
+    expect(fs.existsSync(reclaimGuard)).toBe(false);
+
+    // 10c. Mismatched manifest vs install-receipt.json manifest_sha256 fails closed
+    fs.writeFileSync(paths.manifest, mRaw + ' ');
+    const checkMismatch = verifyRoot3Base(paths, skillName);
+    expect(checkMismatch.ok).toBe(false);
+    expect(checkMismatch.reason).toBe('manifest_digest_mismatch');
+    fs.writeFileSync(paths.manifest, mRaw);
+
+    // 10d. Empty added file (hunkless diff) is refused cleanly before writing bundle
+    fs.writeFileSync(path.join(liveDir, 'empty.txt'), '');
+    let emptyFileErr = null;
+    try {
+      await proposeSkill(skillName, { paths, env, files: ['empty.txt'], filesExplicit: true });
+    } catch (e) {
+      emptyFileErr = e;
+    }
+    expect(emptyFileErr?.code).toBe('GSKILLS_USAGE');
+    fs.rmSync(path.join(liveDir, 'empty.txt'), { force: true });
   });
 });

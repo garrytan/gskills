@@ -401,4 +401,53 @@ describe('Layer-1 safety audit and security report redirect', () => {
     expect(captured).not.toContain(syntheticPemHeader);
     expect(captured).not.toContain(['opaque', 'plaintext', 'val'].join('-'));
   });
+
+  test('detectSecurityReport ignores unchanged security prose inside embedded ## Unified Diff context', () => {
+    const diffWithSecurityContext = [
+      '--- a/skills/fixture-plain-helper/SKILL.md',
+      '+++ b/skills/fixture-plain-helper/SKILL.md',
+      '@@ -1,5 +1,5 @@',
+      ' # Security Policy Notes',
+      ' Report any security vulnerability or zero-day exploit via SECURITY.md.',
+      '-Old typo line',
+      '+Fixed typo line',
+      ' End of notes.',
+    ].join('\n');
+    const renderedBody = [
+      '## Summary',
+      '',
+      'Fix a small typo in documentation.',
+      '',
+      '## Unified Diff',
+      '',
+      '```diff',
+      diffWithSecurityContext,
+      '```',
+      '',
+    ].join('\n');
+
+    const safeCheck = detectSecurityReport({
+      title: 'Fix doc typo',
+      summary: 'Small wording fix',
+      body: renderedBody,
+      diffText: diffWithSecurityContext,
+    });
+    expect(safeCheck.is_security_report).toBe(false);
+
+    const addedVulnDiff = [
+      '--- a/skills/fixture-plain-helper/SKILL.md',
+      '+++ b/skills/fixture-plain-helper/SKILL.md',
+      '@@ -1,2 +1,3 @@',
+      ' # Notes',
+      '+Disclosing CVE-2026-99999 remote code execution advisory',
+      ' End.',
+    ].join('\n');
+    const addedCheck = detectSecurityReport({
+      title: 'Update notes',
+      summary: 'Notes update',
+      body: renderedBody,
+      diffText: addedVulnDiff,
+    });
+    expect(addedCheck.is_security_report).toBe(true);
+  });
 });
