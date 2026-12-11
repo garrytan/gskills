@@ -29,8 +29,8 @@ jobs:
       fail-fast: ${{ github.event_name == 'pull_request' }}
       matrix:
         include:
-          - name: floor (v0.60.830.0)
-            ref: v0.60.830.0
+          - name: floor (v0.60.833.0)
+            ref: v0.60.833.0
             floor: true
             advisory: false
           - name: stable
@@ -43,7 +43,7 @@ jobs:
             advisory: true
     env:
       GBRAIN_REF: ${{ matrix.ref }}
-      FLOOR_TAG: v0.60.830.0
+      FLOOR_TAG: v0.60.833.0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -3,8 +3,8 @@
   "requires": {
     "gbrain": {
       "floor": "Test fixture: stands in for the repository's gskills.json.",
-      "version": "0.60.830.0",
-      "tag": "v0.60.830.0",
+      "version": "0.60.833.0",
+      "tag": "v0.60.833.0",
       "channel": "stable"
     }
   }

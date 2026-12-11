@@ -116,7 +116,7 @@ function makeFakeRemoteSetup(label, { mode = 'ok', clientId = 'agent-alpha', mcp
     '  console.error("fetch failed: ECONNREFUSED 127.0.0.1:443");\n' +
     '  process.exit(1);\n' +
     '}\n' +
-    'if (args[0] === "--version") { console.log("gbrain 0.60.830.0"); process.exit(0); }\n' +
+    'if (args[0] === "--version") { console.log("gbrain 0.60.833.0"); process.exit(0); }\n' +
     'if (args[0] === "waiting") { console.log(JSON.stringify({ ok: true, groups: [], count: 0, no_google_sources: true })); process.exit(0); }\n' +
     'if (args[0] === "find") { console.log(JSON.stringify({ pages: [], complete: true })); process.exit(0); }\n' +
     'if (args[0] === "list") { console.log(JSON.stringify([])); process.exit(0); }\n' +
@@ -594,7 +594,7 @@ describe('remote GBrain helper scripts (8+1) — launcher binding, exit-4 refusa
     const rcLib = librarianMain(['--brain', notesDir, '--fix', '--json'], {
       run: (cmd, args, cwd) => {
         if (cmd === 'git') { const r = spawnSync('git', args, { cwd, encoding: 'utf8' }); return { code: r.status ?? 1, out: r.stdout ?? '', err: r.stderr ?? '' }; }
-        if (args[0] === '--version') return { code: 0, out: 'gbrain 0.60.830.0', err: '' };
+        if (args[0] === '--version') return { code: 0, out: 'gbrain 0.60.833.0', err: '' };
         if (args[0] === 'sync') { syncCalls++; return { code: 0, out: '', err: '' }; }
         getCalls++;
         return { code: 1, out: '', err: 'HTTP 503 Service Unavailable' };
@@ -612,7 +612,7 @@ describe('remote GBrain helper scripts (8+1) — launcher binding, exit-4 refusa
     const rcAuth = librarianMain(['--brain', notesDir, '--fix', '--json'], {
       run: (cmd, args, cwd) => {
         if (cmd === 'git') { const r = spawnSync('git', args, { cwd, encoding: 'utf8' }); return { code: r.status ?? 1, out: r.stdout ?? '', err: r.stderr ?? '' }; }
-        if (args[0] === '--version') return { code: 0, out: 'gbrain 0.60.830.0', err: '' };
+        if (args[0] === '--version') return { code: 0, out: 'gbrain 0.60.833.0', err: '' };
         if (args[0] === 'sync') { authSyncCalls++; return { code: 0, out: '', err: '' }; }
         return { code: 1, out: '', err: 'HTTP 401 Unauthorized' };
       },
@@ -633,7 +633,7 @@ describe('remote GBrain helper scripts (8+1) — launcher binding, exit-4 refusa
     const mixedRun = (cmd, args) => {
       if (cmd === 'git' && args[0] === 'ls-files') return { code: 0, out: 'people/a.md\npeople/b.md\npeople/c.md\npeople/d.md\n' };
       if (cmd === 'git') return { code: 0, out: '' };
-      if (args[0] === '--version') return { code: 0, out: 'gbrain 0.60.830.0' };
+      if (args[0] === '--version') return { code: 0, out: 'gbrain 0.60.833.0' };
       if (args[0] === 'sync') { mixedSyncCalls++; return { code: 0, out: '' }; }
       mixedCalls++;
       if (mixedCalls === 1) return { code: 1, out: JSON.stringify({ code: 'forbidden', message: 'restricted page' }), err: '' };
