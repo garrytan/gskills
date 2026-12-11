@@ -202,8 +202,15 @@ describe('hardware composable skill set (19 skills, full registration & offline 
     }
 
     const shigleyText = skills.find((s) => s.slug === 'shigley-structural-fea').text;
+    const shigleyBody = extractFrontmatter(shigleyText).body;
+    expect(Buffer.byteLength(shigleyBody), 'shigley-structural-fea body <= 8 KB').toBeLessThanOrEqual(8 * 1024);
     expect(shigleyText).toContain('2nd-order (10-node quadratic) tetrahedral elements');
     expect(shigleyText).toContain('mesh convergence');
+    expect(shigleyText).toContain('wave or Belleville spring washers under conical countersunk FHCS heads');
+    expect(shigleyText).toContain('K_t >= 1.6');
+    expect(shigleyText).toContain('100%-solid modifier cylinder');
+    expect(shigleyText).toContain('0.8 mm');
+    expect(shigleyText).toContain('T_op >= HDT - 20 C');
     const incroperaText = skills.find((s) => s.slug === 'incropera-thermal-design').text;
     expect(incroperaText).toContain('40–60%');
     expect(incroperaText).toContain('T_j <= T_j_max - 15 C');

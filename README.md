@@ -1,6 +1,6 @@
 # gskills
 
-gskills gives AI coding and personal agents 170 tested `SKILL.md` workflows (PDFs, diagrams, QR codes, spreadsheets, slide decks, security and UI audits, legal review, local data and stats, GTM and SEO audits, web research, media, and briefings) with local per-turn routing, so the right skill loads on demand instead of filling the system prompt. 125 catalog skills need no database across Claude Code, Codex, Hermes, Gemini CLI, Pi, Grok Build, Grok Bot, Muse, OpenClaw, QM (self-contained skills on isolated imports), and any Agent Skills harness; 45 more unlock when you link [GBrain](https://github.com/garrytan/gbrain).
+gskills gives AI coding and personal agents 174 tested `SKILL.md` workflows (PDFs, diagrams, QR codes, spreadsheets, slide decks, security and UI audits, legal review, local data and stats, GTM and SEO audits, web research, media, and briefings) with local per-turn routing, so the right skill loads on demand instead of filling the system prompt. 129 catalog skills need no database across Claude Code, Codex, Hermes, Gemini CLI, Pi, Grok Build, Grok Bot, Muse, OpenClaw, QM (self-contained skills on isolated imports), and any Agent Skills harness; 45 more unlock when you link [GBrain](https://github.com/garrytan/gbrain).
 
 ## Quickstart
 
@@ -12,7 +12,7 @@ Clone and install into every supported harness found on `PATH`:
 git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes
 ```
 
-Without GBrain, this installs 108 default standalone skills (leaving 17 opt-in-only skills off unless selected) and builds a local offline index. The installer writes `gskills` to `~/.bun/bin` (add it to `PATH` if prompted) and registers a 6-hour background sync schedule unless you pass `--no-schedule` ([Automatic sync](docs/sync.md)). In Codex, approve new hooks via `/hooks` before starting a session. Pass `--harness <name>` to target one harness, `--set <name>` to narrow a standalone install, or `--release <tag> --expect-commit <commit> --expect-manifest <sha256>` for a pinned release ([Install and upgrade](docs/install.md)).
+Without GBrain, this installs 108 default standalone skills (leaving 21 opt-in-only skills off unless selected) and builds a local offline index. The installer writes `gskills` to `~/.bun/bin` (add it to `PATH` if prompted) and registers a 6-hour background sync schedule unless you pass `--no-schedule` ([Automatic sync](docs/sync.md)). In Codex, approve new hooks via `/hooks` before starting a session. Pass `--harness <name>` to target one harness, `--set <name>` to narrow a standalone install, or `--release <tag> --expect-commit <commit> --expect-manifest <sha256>` for a pinned release ([Install and upgrade](docs/install.md)).
 
 ### Worked example (standalone)
 
@@ -23,11 +23,11 @@ node ~/gskills/skills/qr-code/scripts/qr.mjs --svg ./proof.svg https://example.c
 # Output (stderr): {"version":2,"level":"M","size":25,"png":null,"svg":"./proof.svg"}
 
 gskills doctor           # confirms installed files and plugin bundles match the sealed receipt
-gskills sets             # shows installed sets, 170 catalog skills, and 45 linkable brain skills
+gskills sets             # shows installed sets, 174 catalog skills, and 45 linkable brain skills
 gskills status           # reports harnesses, sets, and credential readiness
 ```
 
-In a new Claude Code or Codex session, asking *"Make a QR code SVG at ./proof.svg for https://example.com"* routes `qr-code` alongside the three level-2 habit pins (`context-now`, `live-state-check`, `tool-loop-breaker`); casual messages (*"Thanks!"*) suggest no task skill. See [Jobs gskills does today](docs/jobs.md) for standalone vs. linked prompts and [Skill catalog](docs/catalog.md) for all 170 skills.
+In a new Claude Code or Codex session, asking *"Make a QR code SVG at ./proof.svg for https://example.com"* routes `qr-code` alongside the three level-2 habit pins (`context-now`, `live-state-check`, `tool-loop-breaker`); casual messages (*"Thanks!"*) suggest no task skill. See [Jobs gskills does today](docs/jobs.md) for standalone vs. linked prompts and [Skill catalog](docs/catalog.md) for all 174 skills.
 
 ## Use gskills with any agent
 
@@ -42,7 +42,7 @@ In a new Claude Code or Codex session, asking *"Make a QR code SVG at ./proof.sv
 | **Muse Code** | `muse --version && ~/gskills/install.mjs --yes --harness muse --set <name>` *(or opt-in `--resolver-only`)* | Level 0: native local `gsk` plugin (`--set` under 32 KB cap) or opt-in v1 hooks via `--resolver-only` ([Muse Code](docs/install.md#muse-code)) |
 | **OpenClaw** | `GSKILLS_HOME=~/.gskills-openclaw ~/gskills/install.mjs --harness openclaw --yes` *(or `--openclaw-workspace <dir>`, or pinned `--release`)* | Standalone linked `gskills-skill-resolver` plugin (`before_prompt_build` + `gskills_read`), stdin meta-skill, or GBrain `skills.load.extraDirs` ([OpenClaw](docs/install.md#openclaw)) |
 | **[QM](https://github.com/yc-software/qm)** | Admin UI -> Skills -> Skill packs: register `https://github.com/garrytan/gskills` | Governed org/team/project skill pack import, no deploy token ([QM](docs/install.md#qm)) |
-| **Any other agent** *(Cursor, Windsurf, Cline, Goose, local LLM)* | Symlink `~/gskills/skills/<name>` or embed [`@gskills/core`](packages/core/README.md) (Node.js 22+ or Bun) | Standard `SKILL.md` folders (125 standalone in [`brain-modes.json`](brain-modes.json)) ([Any other agent](docs/install.md#any-other-agent)) |
+| **Any other agent** *(Cursor, Windsurf, Cline, Goose, local LLM)* | Symlink `~/gskills/skills/<name>` or embed [`@gskills/core`](packages/core/README.md) (Node.js 22+ or Bun) | Standard `SKILL.md` folders (129 standalone in [`brain-modes.json`](brain-modes.json)) ([Any other agent](docs/install.md#any-other-agent)) |
 
 ## Production receipts
 
@@ -71,7 +71,7 @@ Default level is `2`. Change anytime with `gskills level <0-3>` (`gskills level 
 
 The tables below are a **historical linked-GBrain baseline** of word-matching skill routing, not a measurement of the 108-skill default standalone install. On requests the matcher was not tuned on, word matching showed the right skill 46.9% to 53.0% of the time and showed a skill on 44.3% to 59.0% of requests that needed none, below our target bars of at least 70% and at most 20% (upper 95% bound).
 
-**Historical measurement boundary:** measured with the [resolver bench](bench/README.md) on **linked GBrain 0.60.769.0** (up to 5 skills per message, gate 0.6) at pre-export commit `c3b76aa` (54 gskills default skills beside 50 GBrain skills; 664 held-out skill requests and 456 held-out no-skill requests). The live catalog now holds 170 skills across all sets (125 standalone, 108 default standalone). Archived files stay in [bench/results/](bench/results/) (`pub-7` and `pub-7-all-sets`), and `bun bench/recount.ts` reproduces every number below directly.
+**Historical measurement boundary:** measured with the [resolver bench](bench/README.md) on **linked GBrain 0.60.769.0** (up to 5 skills per message, gate 0.6) at pre-export commit `c3b76aa` (54 gskills default skills beside 50 GBrain skills; 664 held-out skill requests and 456 held-out no-skill requests). The live catalog now holds 174 skills across all sets (129 standalone, 108 default standalone). Archived files stay in [bench/results/](bench/results/) (`pub-7` and `pub-7-all-sets`), and `bun bench/recount.ts` reproduces every number below directly.
 
 | Setup | Right skill shown | A skill shown when none was needed |
 |---|---|---|
@@ -114,7 +114,7 @@ This public repository starts at `v1.0.0` as a single clean export from a privat
 
 ## Docs
 
-- [Skill catalog](docs/catalog.md) (all 170 skills, sets, and unasked behavior)
+- [Skill catalog](docs/catalog.md) (all 174 skills, sets, and unasked behavior)
 - [Jobs gskills does today](docs/jobs.md) (standalone vs. linked example prompts)
 - [Install and upgrade](docs/install.md) (all harnesses, QM, OpenClaw, pinned releases)
 - [Supported harnesses and proof matrix](docs/harnesses.md) and [Real-world production receipts](docs/production-receipts.md)
