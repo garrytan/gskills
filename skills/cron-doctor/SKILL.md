@@ -114,7 +114,7 @@ reachable, inspect the entries read-only (never edit the crontab) and flag:
   windows). Behavior is daemon-dependent: Vixie/Debian cron and cronie run
   skipped fixed-time jobs soon after spring-forward and avoid re-running the
   repeated fall-back hour, whereas other schedulers can skip or double-fire.
-  `CRON_TZ=UTC` is honored by cronie (and fcron), whereas Debian/Ubuntu Vixie
+  `CRON_TZ=UTC` is honored by cronie, whereas Debian/Ubuntu Vixie
   cron (`cron` 3.0pl1), macOS BSD cron, and BusyBox cron silently ignore
   `CRON_TZ=`—on those daemons, run the host/daemon in UTC (`TZ=UTC`) or move
   jobs outside local transition windows;
