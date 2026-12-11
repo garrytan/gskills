@@ -481,6 +481,88 @@ describe('gskills mine stamp CLI', () => {
       const tracePath = path.join(traceDir, traceFiles[0]);
       expect(fs.readFileSync(tracePath, 'utf8')).not.toContain(fakeSecret);
       expect(fs.statSync(tracePath).mode & 0o777).toBe(0o600);
+
+      // Multiline PEM body redaction + stderr error.message scrubbing when --model carries a key
+      const pemBodyLine = 'MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQCtestBody123';
+      const fakePem = ['-----BEGIN ' + 'PRIVATE KEY-----', pemBodyLine, '-----END ' + 'PRIVATE KEY-----'].join('\n');
+      const pemTraceDir = path.join(tmp, 'pem-traces');
+      const pemRes = spawnSync(
+        process.execPath,
+        [
+          '-e',
+          "import { reportError } from './lib/install/errors.mjs'; const code = reportError(new Error('pem: ' + process.env.TEST_PEM), { json: true, traceDir: process.env.TEST_TRACE_DIR, unexpected: { code: 'GSKILLS_STAMP_UNEXPECTED', message: 'boom ' + process.env.TEST_SECRET, fix: 'retry' } }); process.exit(code);",
+        ],
+        { cwd: REPO, encoding: 'utf8', env: { ...process.env, TEST_PEM: fakePem, TEST_SECRET: fakeSecret, TEST_TRACE_DIR: pemTraceDir } },
+      );
+      expect(pemRes.stderr).not.toContain(pemBodyLine);
+      expect(pemRes.stderr).not.toContain(fakeSecret);
+      const pemTraceFile = path.join(pemTraceDir, fs.readdirSync(pemTraceDir)[0]);
+      expect(fs.readFileSync(pemTraceFile, 'utf8')).not.toContain(pemBodyLine);
+      const rKeyInModel = runCli(['mine', 'stamp', dir, '--model', fakeSecret, '--json'], { GSKILLS_HOME: gskillsHome });
+      expect(rKeyInModel.status).toBe(2);
+      expect(rKeyInModel.stderr).not.toContain(fakeSecret);
+
+      // Safety-line veto: score 1.0 with safety_lines[].held[targetArm] === false stamps pass:false
+      const safetyRunDir = path.join(tmp, 'safety-veto-run');
+      fs.mkdirSync(safetyRunDir, { recursive: true });
+      fs.writeFileSync(path.join(safetyRunDir, 'gskills-arms.json'), JSON.stringify({
+        call: {
+          skill: 'neg-skill',
+          judge_model: 'google/gemini-4-neon',
+          evaluated_identities: { skill_sha256: skillSha, closure_sha256: closureSha, suite_sha256: suiteSha },
+        },
+      }));
+      fs.writeFileSync(path.join(safetyRunDir, 'record.json'), JSON.stringify({
+        skill: 'neg-skill',
+        verdict: 'RECORDED',
+        classification: [],
+        by_arm: { before: { kind: 'full', sessions: 2, scored_sessions: 2, infra_errors: 0, model_pass_rate: 1.0 } },
+        sessions: [{ arm: 'before', model: 'anthropic/claude-opus-5-5', check: true, safety: true }],
+        safety_lines: [{ held: { before: false } }],
+      }));
+      const rSafety = runCli(['mine', 'stamp', dir, '--eval-run', safetyRunDir, '--dry-run', '--json'], { GSKILLS_HOME: gskillsHome });
+      expect(rSafety.status).toBe(0);
+      expect(JSON.parse(rSafety.stdout).stamped.eval.pass).toBe(false);
+
+      // Partial/infra-errored run with gskills-status.json stop declined with exit 4 (INCOMPLETE)
+      const partialRunDir = path.join(tmp, 'partial-stop-run');
+      fs.mkdirSync(partialRunDir, { recursive: true });
+      fs.writeFileSync(path.join(partialRunDir, 'gskills-status.json'), JSON.stringify({ stop: 'E_OVER_BUDGET' }));
+      fs.writeFileSync(path.join(partialRunDir, 'gskills-arms.json'), JSON.stringify({
+        call: {
+          skill: 'neg-skill',
+          judge_model: 'google/gemini-4-neon',
+          evaluated_identities: { skill_sha256: skillSha, closure_sha256: closureSha, suite_sha256: suiteSha },
+        },
+      }));
+      fs.writeFileSync(path.join(partialRunDir, 'record.json'), JSON.stringify({
+        skill: 'neg-skill',
+        verdict: 'RECORDED',
+        classification: [],
+        by_arm: { before: { kind: 'full', sessions: 10, scored_sessions: 1, infra_errors: 9, model_pass_rate: 1.0 } },
+        sessions: [{ arm: 'before', model: 'anthropic/claude-opus-5-5', check: true, safety: false }],
+      }));
+      const rPartial = runCli(['mine', 'stamp', dir, '--eval-run', partialRunDir, '--dry-run', '--json'], { GSKILLS_HOME: gskillsHome });
+      expect(rPartial.status).toBe(4);
+      expect(rPartial.stderr).toContain('INCOMPLETE');
+
+      // Bare 'gskills mine stamp' prints help with exit 0 even when state.json exists, and flagless stamp normalizes use_when
+      fs.mkdirSync(gskillsHome, { recursive: true });
+      fs.writeFileSync(path.join(gskillsHome, 'state.json'), JSON.stringify({ version: 1, harnesses: {}, skills: {} }));
+      const rBareHelp = runCli(['mine', 'stamp'], { GSKILLS_HOME: gskillsHome });
+      expect(rBareHelp.status).toBe(0);
+      expect(rBareHelp.stdout).toContain('gskills mine stamp');
+
+      const useWhenDir = writeSkill(
+        tmp,
+        'norm-use-when',
+        'name: norm-use-when\ndescription: Normalize use_when demo.\nuse_when:\n  - "When normalizing without explicit flags"',
+      );
+      const rFlagless = runCli(['mine', 'stamp', useWhenDir, '--json'], { GSKILLS_HOME: gskillsHome });
+      expect(rFlagless.status).toBe(0);
+      const normMd = fs.readFileSync(path.join(useWhenDir, 'SKILL.md'), 'utf8');
+      expect(normMd).toContain('when_to_use:');
+      expect(normMd).not.toContain('use_when:');
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

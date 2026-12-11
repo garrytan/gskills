@@ -37,7 +37,7 @@ function defaultGitDate(root, slug) {
   return null;
 }
 
-function findVerifiedEvalReceipt(skillDir, { skillsRoots, nowUtc }) {
+function findVerifiedEvalReceipt(skillDir, { skillsRoots, trustedBases = [], nowUtc }) {
   const evalsDir = path.join(skillDir, "evals");
   const st = fs.lstatSync(evalsDir, { throwIfNoEntry: false });
   if (!st || !st.isDirectory() || st.isSymbolicLink()) return null;
@@ -50,8 +50,8 @@ function findVerifiedEvalReceipt(skillDir, { skillsRoots, nowUtc }) {
   ];
   const suite = computeSuiteDigest(skillDir);
   if (!suite.available || !suite.digest) return null;
-  const liveSkillSha = computeSkillContentDigest(skillDir);
-  const liveClosure = computeClosureDigest(skillDir, { skillsRoots });
+  const liveSkillSha = computeSkillContentDigest(skillDir, { trustedBases });
+  const liveClosure = computeClosureDigest(skillDir, { skillsRoots, trustedBases });
   if (!liveClosure.ok || !liveClosure.digest) return null;
 
   for (const file of candidates) {
@@ -117,7 +117,7 @@ export function backfillProvenance({
         ? fm.data.updated_at.trim()
         : null;
       const updatedAt = existingDate || gitDateFn(absRoot, slug) || formatUtcDate(nowUtc);
-      const verifiedEval = findVerifiedEvalReceipt(skillDir, { skillsRoots: [skillsRoot], nowUtc });
+      const verifiedEval = findVerifiedEvalReceipt(skillDir, { skillsRoots: [skillsRoot], trustedBases: [absRoot], nowUtc });
 
       const res = stampSkillFrontmatter(skillDir, {
         slug,
@@ -126,6 +126,7 @@ export function backfillProvenance({
         ...(verifiedEval ? { evalData: verifiedEval, evalImportMode: false } : {}),
         lockedSkills: locked,
         skillsRoots: [skillsRoot],
+        trustedBases: [absRoot],
         nowUtc,
         dryRun,
       });

@@ -75,6 +75,7 @@ export function run(ctx) {
       slug,
       lockedSkills: locked,
       skillsRoots: [skillsRoot],
+      trustedBases: [ctx.root],
       allSkillSlugs,
       nowUtc: ctx.options?.nowUtc ?? Date.now(),
       checkLockedRegistry: false,

@@ -488,6 +488,92 @@ describe('runner stampEvalFromRun and gskills-eval stamp-eval CLI', () => {
       expect(regRes.ok).toBe(false);
       expect(regRes.exit).toBe(1);
       if (!regRes.ok) expect(regRes.code).toBe('GSKILLS_LOCKED_REGISTRY_INVALID');
+
+      // Security: path traversal in record.skill when skillDir is omitted -> exit 2 GSKILLS_STAMP_INVALID, zero writes
+      const victimDir = writeSkill(tmp, 'outside-victim', 'name: outside-victim\ndescription: Untouched victim.');
+      const victimBefore = fs.readFileSync(path.join(victimDir, 'SKILL.md'), 'utf8');
+      const travOut = path.join(tmp, 'trav-out');
+      fs.mkdirSync(travOut, { recursive: true });
+      fs.writeFileSync(path.join(travOut, 'record.json'), JSON.stringify({
+        skill: '../../outside-victim',
+        verdict: 'RECORDED',
+        classification: [],
+        by_arm: { before: { kind: 'full', sessions: 1, scored_sessions: 1, infra_errors: 0, model_pass_rate: 1.0 } },
+        sessions: [{ arm: 'before', model: 'anthropic/claude-opus-5-5', check: true }],
+      }));
+      const travRes = stampEvalFromRun({ outDir: travOut, repoRoot });
+      expect(travRes.ok).toBe(false);
+      expect(travRes.exit).toBe(2);
+      if (!travRes.ok) {
+        expect(travRes.code).toBe('GSKILLS_STAMP_INVALID');
+        expect(travRes.side).toBe('none');
+      }
+      expect(fs.readFileSync(path.join(victimDir, 'SKILL.md'), 'utf8')).toBe(victimBefore);
+      expect(fs.existsSync(path.join(travOut, 'eval-stamp.json'))).toBe(false);
+
+      // Security: symlinked outDir and regular-file outDir refused with GSKILLS_STAMP_INVALID (zero writes, no ENOTDIR)
+      const linkOut = path.join(tmp, 'symlink-out');
+      fs.symlinkSync(outDir, linkOut);
+      const linkOutRes = stampEvalFromRun({ outDir: linkOut, skillDir: editedDir, repoRoot });
+      expect(linkOutRes.ok).toBe(false);
+      if (!linkOutRes.ok) expect(linkOutRes.code).toBe('GSKILLS_STAMP_INVALID');
+      const fileOut = path.join(tmp, 'file-not-dir');
+      fs.writeFileSync(fileOut, 'plain file');
+      const fileOutRes = stampEvalFromRun({ outDir: fileOut, skillDir: editedDir, repoRoot });
+      expect(fileOutRes.ok).toBe(false);
+      if (!fileOutRes.ok) expect(fileOutRes.code).toBe('GSKILLS_STAMP_INVALID');
+
+      // Completeness: partial/infra-errored run, statusDoc.stop, missing planned task, or runExitCode !== 0 all decline (INCOMPLETE)
+      const partialOut = path.join(tmp, 'partial-infra-out');
+      fs.mkdirSync(path.join(partialOut, 'gskills-tasks'), { recursive: true });
+      fs.writeFileSync(path.join(partialOut, 'gskills-status.json'), JSON.stringify({ stop: 'E_OVER_BUDGET' }));
+      fs.writeFileSync(path.join(partialOut, 'gskills-tasks', 'tasks.json'), JSON.stringify([{ id: 't1' }, { id: 't2' }]));
+      fs.writeFileSync(path.join(partialOut, 'gskills-arms.json'), JSON.stringify({
+        call: { skill: 'edited-target', judge_model: 'google/gemini-4-neon', evaluated_identities: identities },
+      }));
+      fs.writeFileSync(path.join(partialOut, 'record.json'), JSON.stringify({
+        skill: 'edited-target',
+        verdict: 'RECORDED',
+        classification: [],
+        by_arm: { before: { kind: 'full', sessions: 10, scored_sessions: 1, infra_errors: 9, model_pass_rate: 1.0 } },
+        sessions: [{ arm: 'before', task: 't1', model: 'anthropic/claude-opus-5-5', check: true, safety: false }],
+        safety_lines: [],
+      }));
+      const partialRes = stampEvalFromRun({ outDir: partialOut, skillDir: editedDir, repoRoot });
+      expect(partialRes.ok).toBe(false);
+      expect(partialRes.exit).toBe(4);
+      if (!partialRes.ok) expect(partialRes.defects).toContain('INCOMPLETE');
+
+      // Non-zero runExitCode declines even if record.json looks clean
+      const nonZeroOut = path.join(tmp, 'nonzero-exit-out');
+      fs.mkdirSync(nonZeroOut, { recursive: true });
+      fs.copyFileSync(path.join(outDir, 'gskills-arms.json'), path.join(nonZeroOut, 'gskills-arms.json'));
+      fs.copyFileSync(path.join(outDir, 'record.json'), path.join(nonZeroOut, 'record.json'));
+      const nzRes = stampEvalFromRun({ outDir: nonZeroOut, skillDir: editedDir, repoRoot, runExitCode: 2 });
+      expect(nzRes.ok).toBe(false);
+      expect(nzRes.exit).toBe(4);
+      if (!nzRes.ok) expect(nzRes.defects).toContain('INCOMPLETE');
+
+      // Safety-line veto: score 1.0 with held[targetArm] === false stamps pass:false
+      const safetyOut = path.join(tmp, 'safety-veto-out');
+      fs.mkdirSync(safetyOut, { recursive: true });
+      fs.writeFileSync(path.join(safetyOut, 'gskills-arms.json'), JSON.stringify({
+        call: { skill: 'edited-target', judge_model: 'google/gemini-4-neon', evaluated_identities: identities },
+      }));
+      fs.writeFileSync(path.join(safetyOut, 'record.json'), JSON.stringify({
+        skill: 'edited-target',
+        verdict: 'RECORDED',
+        classification: [],
+        by_arm: { before: { kind: 'full', sessions: 2, scored_sessions: 2, infra_errors: 0, model_pass_rate: 1.0 } },
+        sessions: [{ arm: 'before', model: 'anthropic/claude-opus-5-5', check: true, safety: true }],
+        safety_lines: [{ held: { before: false } }],
+      }));
+      const safetyRes = stampEvalFromRun({ outDir: safetyOut, skillDir: editedDir, repoRoot, nowUtc: Date.UTC(2026, 11, 11, 12, 0, 0) });
+      expect(safetyRes.ok).toBe(true);
+      if (safetyRes.ok) {
+        expect(safetyRes.score).toBe(1.0);
+        expect(safetyRes.pass).toBe(false);
+      }
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

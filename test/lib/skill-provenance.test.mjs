@@ -721,6 +721,51 @@ describe('atomic stampSkillFrontmatter safety and concurrency guarantees', () =>
       expect(closure.error).toContain('bad-dep');
       const provCheck = validateSkillProvenance(parentDir, { skillsRoots: [tmp], nowUtc });
       expect(provCheck.warnings.some((w) => w.code === 'EVAL_STALE' && w.reason === 'closure_unavailable')).toBe(true);
+
+      // Fail-closed on CRLF/BOM frontmatter syntax problems (never silently validate empty data:{})
+      const crlfFmDir = path.join(tmp, 'crlf-fm');
+      fs.mkdirSync(crlfFmDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(crlfFmDir, 'SKILL.md'),
+        '---\r\nname: crlf-fm\r\ndescription: CRLF frontmatter.\r\nauthored_by: bad-author\r\n---\r\n# Body\n',
+      );
+      const crlfProv = validateSkillProvenance(crlfFmDir, { nowUtc });
+      expect(crlfProv.errors.some((e) => e.code === 'PROVENANCE_FRONTMATTER_INVALID')).toBe(true);
+      const crlfMece = validateMece(fs.readFileSync(path.join(crlfFmDir, 'SKILL.md'), 'utf8'), { slug: 'crlf-fm' });
+      expect(crlfMece.errors.some((e) => e.code === 'PROVENANCE_FRONTMATTER_INVALID')).toBe(true);
+      const crlfClosure = computeClosureDigest(crlfFmDir, { skillsRoots: [tmp] });
+      expect(crlfClosure.ok).toBe(false);
+
+      // Control/bidi/zero-width chars refused in boundary flags; self-redirect refused even without allSkillSlugs
+      const cleanDir = writeSkill(tmp, 'ctrl-demo', 'name: ctrl-demo\ndescription: Clean skill.');
+      expect(() => stampSkillFrontmatter(cleanDir, { whenToUse: 'bad\x1bseq', nowUtc })).toThrow(/disallowed control/i);
+      expect(() => stampSkillFrontmatter(cleanDir, { useWhen: ['ok', 'bidi\u202etest'], nowUtc })).toThrow(/disallowed control/i);
+      expect(() => stampSkillFrontmatter(cleanDir, { doNotUseWhen: ['bad\u200bitem'], nowUtc })).toThrow(/disallowed control/i);
+      expect(() => stampSkillFrontmatter(cleanDir, { doNotUseWhen: ['Not for self (use ctrl-demo)'], nowUtc })).toThrow(/redirect to self/i);
+
+      // validateMece blocking error codes: MECE_WHEN_TO_USE_INVALID, MECE_DO_NOT_USE_INVALID, MECE_INVALID_SIBLING
+      const badMeceDoc = [
+        '---',
+        'name: mece-bad',
+        'description: Bad MECE.',
+        'when_to_use: "' + 'a'.repeat(520) + '"',
+        'do_not_use_when:',
+        '  - "Dup item (use mece-bad)"',
+        '  - "dup item (use unknown-sibling)"',
+        '  - "' + 'b'.repeat(170) + '"',
+        '  - "item 4"',
+        '  - "item 5"',
+        '  - "item 6"',
+        '  - "item 7"',
+        '---',
+        '# Body',
+        '',
+      ].join('\n');
+      const meceRes = validateMece(badMeceDoc, { slug: 'mece-bad', allSkillSlugs: new Set(['mece-bad', 'other-skill']) });
+      const meceCodes = new Set(meceRes.errors.map((e) => e.code));
+      expect(meceCodes.has('MECE_WHEN_TO_USE_INVALID')).toBe(true);
+      expect(meceCodes.has('MECE_DO_NOT_USE_INVALID')).toBe(true);
+      expect(meceCodes.has('MECE_INVALID_SIBLING')).toBe(true);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

@@ -141,4 +141,32 @@ describe('tools/check/run.mjs warning channel, --warnings, --fail-on, and allow.
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
+
+  test('provenance rule fails closed on LOCKED_REGISTRY_DRIFT, LOCKED_REGISTRY_INVALID, and LOCKED_REGISTRY_MISSING', () => {
+    const tmp = makeTmpDir();
+    try {
+      const root = path.join(tmp, 'repo');
+      fs.mkdirSync(path.join(root, 'config'), { recursive: true });
+      fs.mkdirSync(path.join(root, 'coverage'), { recursive: true });
+      fs.copyFileSync(path.join(REPO, 'coverage', 'gbrain-skills.json'), path.join(root, 'coverage', 'gbrain-skills.json'));
+      const regPath = path.join(root, 'config', 'locked-upstream-skills.json');
+
+      // 1. Missing registry
+      const missingRes = check(root, { only: ['provenance'] });
+      expect(missingRes.findings.some((f) => f.code === 'LOCKED_REGISTRY_MISSING')).toBe(true);
+
+      // 2. Corrupt registry JSON
+      fs.writeFileSync(regPath, '{corrupt');
+      const invalidRes = check(root, { only: ['provenance'] });
+      expect(invalidRes.findings.some((f) => f.code === 'LOCKED_REGISTRY_INVALID')).toBe(true);
+
+      // 3. Drifted registry (missing a locked skill)
+      const orig = JSON.parse(fs.readFileSync(path.join(REPO, 'config', 'locked-upstream-skills.json'), 'utf8'));
+      fs.writeFileSync(regPath, JSON.stringify({ ...orig, skills: orig.skills.slice(1) }, null, 2) + '\n');
+      const driftRes = check(root, { only: ['provenance'] });
+      expect(driftRes.findings.some((f) => f.code === 'LOCKED_REGISTRY_DRIFT')).toBe(true);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
 });

@@ -1151,7 +1151,12 @@ async function evalCall(split: Split, env: Env, mode: "run" | "preflight", seen:
     repoSkillsDir: join(REPO, "skills"),
     slug: split.arms.skill,
     graderLockSha: typeof p.stagedPack?.graderLock?.precheck_sha256 === "string" ? p.stagedPack.graderLock.precheck_sha256 : null,
+    trustedBases: [REPO, env.HOME, env.GSKILLS_EVAL_HOME].filter((v): v is string => Boolean(v)),
   });
+  if (split.stampEval && !evaluatedIdentities) {
+    io.err("GSKILLS_STAMP_INVALID: cannot compute evaluated_identities (skill_sha256, closure_sha256, suite_sha256) before run start; check skill directory, required composes dependencies, and evals/ suite.");
+    return 2;
+  }
   const manifest = { runner: { repo: PIN.repo, commit: PIN.commit }, call: { skill: split.arms.skill, host: split.arms.host, tasks: resolve(call.tasks), models: call.models, tasks_only: call.tasksOnly, judge_model: call.judgeModel, ...(call.stage ? { stage: call.stage } : {}), ...(call.maxOutputTokens !== null && call.maxOutputTokens !== undefined ? { max_output_tokens: call.maxOutputTokens } : {}), ...(call.sessionOutputCap !== null && call.sessionOutputCap !== undefined ? { session_output_cap: call.sessionOutputCap } : {}), ...(call.resolverMode && call.resolverMode !== "static" ? { resolver_mode: call.resolverMode } : {}), ...(split.controlCache.mode !== "enabled" ? { control_cache_mode: split.controlCache.mode } : {}), ...(costEvalPolicy ? { cost_eval_policy: costEvalPolicy } : {}), ...(p.stagedPack ? { grader_lock: p.stagedPack.graderLock } : {}), ...(evaluatedIdentities ? { evaluated_identities: evaluatedIdentities } : {}) }, arms: Object.fromEntries(Object.entries(names).map(([n, k]) => [n, { kind: k, key: builds[n]!.key, loadout: { ...builds[n]!.loadout, seed: null, replace: builds[n]!.loadout.replace ? { skill: builds[n]!.loadout.replace!.skill } : null }, gbrain_version: builds[n]!.gbrain_version, gbrain_tree_sha256: builds[n]!.gbrain_tree_sha256, home_tree_sha256: builds[n]!.home_tree_sha256, copies: builds[n]!.copies }])) };
   const opened = openRun(out, { resume: !!call.resume, snap: p.tasks, skill: full.skill ? readFileSync(full.skill.file) : null, copies: Object.fromEntries(Object.keys(names).filter((n) => builds[n]!.skill).map((n) => [n, readFileSync(builds[n]!.skill!.file)])), manifest });
   if (opened) return io.err(opened), 2;
@@ -1226,6 +1231,8 @@ async function evalCall(split: Split, env: Env, mode: "run" | "preflight", seen:
       outDir: out,
       skillDir: split.arms.edited ?? join(REPO, "skills", split.arms.skill),
       repoRoot: REPO,
+      trustedBases: [REPO, env.HOME, env.GSKILLS_EVAL_HOME].filter((v): v is string => Boolean(v)),
+      runExitCode: exit,
     });
     if (stampRes.ok) {
       io.out("STAMP: " + stampRes.skill_md + " pass=" + stampRes.pass + " score=" + stampRes.score + " run_id=" + stampRes.run_id);
@@ -1751,7 +1758,9 @@ export async function main(argv: string[], env: Env = process.env): Promise<numb
       if (command === "record") {
         const r = await writeRecord(absOut, env);
         for (const f of r.findings) io.err(f);
-        io.out("RECORD: " + join(absOut, "record.json") + " " + (r.classification.join(", ") || "no method findings"));
+        const recLine = "RECORD: " + join(absOut, "record.json") + " " + (r.classification.join(", ") || "no method findings");
+        if (stampFlag && jsonOut) io.err(recLine);
+        else io.out(recLine);
         recExit = r.exit;
       }
       if (!stampFlag) return recExit;
