@@ -392,7 +392,7 @@ describe('runner stampEvalFromRun and gskills-eval stamp-eval CLI', () => {
     }
   });
 
-  test('resolves real before/after runner arm names, --edited folders without local evals/, run.json run_id, >128-char outDir clamp, and aliased locked skills', () => {
+  test('resolves real before/after runner arm names, --edited folders without local evals/, run.json run_id, >128-char outDir clamp, and aliased locked skills', async () => {
     const tmp = makeTmpDir();
     try {
       const repoRoot = path.join(tmp, 'repo');
@@ -574,6 +574,90 @@ describe('runner stampEvalFromRun and gskills-eval stamp-eval CLI', () => {
         expect(safetyRes.score).toBe(1.0);
         expect(safetyRes.pass).toBe(false);
       }
+
+      // Security: record.skill path traversal refused EVEN when options.skillDir is supplied
+      const travWithSkillDirOut = path.join(tmp, 'trav-with-skilldir');
+      fs.mkdirSync(travWithSkillDirOut, { recursive: true });
+      fs.writeFileSync(path.join(travWithSkillDirOut, 'record.json'), JSON.stringify({
+        skill: '../../evil-suite',
+        verdict: 'RECORDED',
+        classification: [],
+        by_arm: { before: { kind: 'full', sessions: 1, scored_sessions: 1, infra_errors: 0, model_pass_rate: 0.5 } },
+        sessions: [{ arm: 'before', model: 'anthropic/claude-opus-5-5', check: true }],
+      }));
+      const travWithDirRes = stampEvalFromRun({ outDir: travWithSkillDirOut, skillDir: editedDir, repoRoot });
+      expect(travWithDirRes.ok).toBe(false);
+      expect(travWithDirRes.exit).toBe(2);
+      if (!travWithDirRes.ok) expect(travWithDirRes.code).toBe('GSKILLS_STAMP_INVALID');
+
+      // --resume recovery: stale gskills-status.json stop from prior attempt is ignored when in-process run completes (runExitCode: 0, stopCode: null)
+      const resumeOut = path.join(tmp, 'resume-recovered-out');
+      fs.mkdirSync(resumeOut, { recursive: true });
+      fs.writeFileSync(path.join(resumeOut, 'gskills-status.json'), JSON.stringify({ stop: 'E_OVER_BUDGET', stage: 'after-session' }));
+      fs.copyFileSync(path.join(outDir, 'gskills-arms.json'), path.join(resumeOut, 'gskills-arms.json'));
+      fs.copyFileSync(path.join(outDir, 'record.json'), path.join(resumeOut, 'record.json'));
+      const resumeRes = stampEvalFromRun({ outDir: resumeOut, skillDir: editedDir, repoRoot, runExitCode: 0, stopCode: null, nowUtc: Date.UTC(2026, 11, 11, 12, 0, 0) });
+      expect(resumeRes.ok).toBe(true);
+
+      // Honest failing run: in-process runExitCode: 1 with stopCode: null AND post-hoc E_EXIT_1 (stage: after-session) BOTH stamp pass:false, including arm_failure scored session
+      const failHonestOut = path.join(tmp, 'honest-fail-exit1');
+      fs.mkdirSync(path.join(failHonestOut, 'gskills-tasks'), { recursive: true });
+      const taskBytes = JSON.stringify([{ id: 't1' }, { id: 't2' }]);
+      fs.writeFileSync(path.join(failHonestOut, 'gskills-tasks', 'tasks.json'), taskBytes);
+      const taskSha = (await import('node:crypto')).createHash('sha256').update(taskBytes).digest('hex');
+      fs.writeFileSync(path.join(failHonestOut, 'gskills-status.json'), JSON.stringify({ stop: 'E_EXIT_1', stage: 'after-session' }));
+      fs.writeFileSync(path.join(failHonestOut, 'gskills-arms.json'), JSON.stringify({
+        call: { skill: 'edited-target', models: ['anthropic/claude-opus-5-5'], tasks_sha256: taskSha, judge_model: 'google/gemini-4-neon', evaluated_identities: identities },
+      }));
+      fs.writeFileSync(path.join(failHonestOut, 'record.json'), JSON.stringify({
+        skill: 'edited-target',
+        verdict: 'RECORDED',
+        classification: [],
+        by_arm: { before: { kind: 'full', sessions: 2, scored_sessions: 2, infra_errors: 0, model_pass_rate: 0.5 } },
+        sessions: [
+          { arm: 'before', task: 't1', model: 'anthropic/claude-opus-5-5', check: true, safety: false },
+          { arm: 'before', task: 't2', model: 'anthropic/claude-opus-5-5', check: null, termination: 'arm_failure', infra_error: null, model_failure: true, safety: false },
+        ],
+        safety_lines: [],
+      }));
+      const failInProc = stampEvalFromRun({ outDir: failHonestOut, skillDir: editedDir, repoRoot, runExitCode: 1, stopCode: null, nowUtc: Date.UTC(2026, 11, 11, 12, 0, 0) });
+      expect(failInProc.ok).toBe(true);
+      if (failInProc.ok) expect(failInProc.pass).toBe(false);
+      const failPostHoc = stampEvalFromRun({ outDir: failHonestOut, skillDir: editedDir, repoRoot, nowUtc: Date.UTC(2026, 11, 11, 12, 0, 0) });
+      expect(failPostHoc.ok).toBe(true);
+      if (failPostHoc.ok) expect(failPostHoc.pass).toBe(false);
+
+      // Isolated single-fault completeness tests: corrupt gskills-status.json, symlinked gskills-tasks/, infra_errors>0, unscored session, missing task
+      const makeCleanFaultDir = (name: string) => {
+        const d = path.join(tmp, name);
+        fs.mkdirSync(path.join(d, 'gskills-tasks'), { recursive: true });
+        fs.writeFileSync(path.join(d, 'gskills-tasks', 'tasks.json'), taskBytes);
+        fs.copyFileSync(path.join(failHonestOut, 'gskills-arms.json'), path.join(d, 'gskills-arms.json'));
+        fs.copyFileSync(path.join(failHonestOut, 'record.json'), path.join(d, 'record.json'));
+        return d;
+      };
+      const corruptStatusDir = makeCleanFaultDir('fault-corrupt-status');
+      fs.writeFileSync(path.join(corruptStatusDir, 'gskills-status.json'), '{broken');
+      expect(stampEvalFromRun({ outDir: corruptStatusDir, skillDir: editedDir, repoRoot }).exit).toBe(4);
+
+      const symTasksDir = makeCleanFaultDir('fault-sym-tasks');
+      fs.rmSync(path.join(symTasksDir, 'gskills-tasks'), { recursive: true, force: true });
+      fs.symlinkSync(path.join(failHonestOut, 'gskills-tasks'), path.join(symTasksDir, 'gskills-tasks'));
+      expect(stampEvalFromRun({ outDir: symTasksDir, skillDir: editedDir, repoRoot }).exit).toBe(4);
+
+      const infraOnlyDir = makeCleanFaultDir('fault-infra-only');
+      const recInfra = JSON.parse(fs.readFileSync(path.join(infraOnlyDir, 'record.json'), 'utf8'));
+      recInfra.by_arm.before.infra_errors = 1;
+      fs.writeFileSync(path.join(infraOnlyDir, 'record.json'), JSON.stringify(recInfra));
+      expect(stampEvalFromRun({ outDir: infraOnlyDir, skillDir: editedDir, repoRoot }).exit).toBe(4);
+
+      const missingTaskDir = makeCleanFaultDir('fault-missing-task');
+      const recMiss = JSON.parse(fs.readFileSync(path.join(missingTaskDir, 'record.json'), 'utf8'));
+      recMiss.sessions = [recMiss.sessions[0]];
+      recMiss.by_arm.before.sessions = 1;
+      recMiss.by_arm.before.scored_sessions = 1;
+      fs.writeFileSync(path.join(missingTaskDir, 'record.json'), JSON.stringify(recMiss));
+      expect(stampEvalFromRun({ outDir: missingTaskDir, skillDir: editedDir, repoRoot }).exit).toBe(4);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

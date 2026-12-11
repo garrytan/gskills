@@ -343,7 +343,7 @@ describe('gskills mine stamp CLI', () => {
     }
   });
 
-  test('negative paths: stale --eval-json date, combined --when-to-use + --eval-json, real before/after arms, run.json run_id, corrupt record.json, empty panel, aliased locked skill, and secret scrubbing', () => {
+  test('negative paths: stale --eval-json date, combined --when-to-use + --eval-json, real before/after arms, run.json run_id, corrupt record.json, empty panel, aliased locked skill, and secret scrubbing', async () => {
     const tmp = makeTmpDir();
     try {
       const gskillsHome = path.join(tmp, 'gskills-home');
@@ -563,6 +563,101 @@ describe('gskills mine stamp CLI', () => {
       const normMd = fs.readFileSync(path.join(useWhenDir, 'SKILL.md'), 'utf8');
       expect(normMd).toContain('when_to_use:');
       expect(normMd).not.toContain('use_when:');
+
+      // Flagless mine stamp rejects unsafe zero-width use_when instead of no-op exit 0
+      const unsafeUwDir = writeSkill(
+        tmp,
+        'unsafe-uw',
+        'name: unsafe-uw\ndescription: Unsafe use_when demo.\nuse_when:\n  - "bad\u200bitem"',
+      );
+      const rUnsafeUw = runCli(['mine', 'stamp', unsafeUwDir, '--json'], { GSKILLS_HOME: gskillsHome });
+      expect(rUnsafeUw.status).toBe(2);
+
+      // Multiline PEM redaction when traceDir is null (dry-run/lint) + secret-named context keys + circular context
+      const opaqueVal = ['opaque', 'val', '1234567890abcdef'].join('-');
+      const nullTraceRes = spawnSync(
+        process.execPath,
+        [
+          '-e',
+          "import { reportError } from './lib/install/errors.mjs'; const circ = {}; circ['tok' + 'en'] = process.env.TEST_OPAQUE; circ.self = circ; const code = reportError(new Error('pem: ' + process.env.TEST_PEM), { json: true, context: circ, unexpected: { code: 'GSKILLS_STAMP_UNEXPECTED', message: 'boom', fix: 'retry' } }); process.exit(code);",
+        ],
+        { cwd: REPO, encoding: 'utf8', env: { ...process.env, TEST_PEM: fakePem, TEST_OPAQUE: opaqueVal } },
+      );
+      expect(nullTraceRes.status).toBe(1);
+      expect(nullTraceRes.stderr).not.toContain(pemBodyLine);
+      expect(nullTraceRes.stderr).not.toContain(opaqueVal);
+      expect(nullTraceRes.stderr).toContain('[circular]');
+
+      // Valid completed failing run with E_EXIT_1 and arm_failure model_failure stamps pass:false cleanly
+      const failExitRun = path.join(tmp, 'valid-fail-exit1');
+      fs.mkdirSync(path.join(failExitRun, 'gskills-tasks'), { recursive: true });
+      const tasksJsonBytes = JSON.stringify([{ id: 't1' }, { id: 't2' }]);
+      fs.writeFileSync(path.join(failExitRun, 'gskills-tasks', 'tasks.json'), tasksJsonBytes);
+      const tasksSha = (await import('node:crypto')).createHash('sha256').update(tasksJsonBytes).digest('hex');
+      fs.writeFileSync(path.join(failExitRun, 'gskills-status.json'), JSON.stringify({ stop: 'E_EXIT_1', stage: 'after-session' }));
+      fs.writeFileSync(path.join(failExitRun, 'gskills-arms.json'), JSON.stringify({
+        call: {
+          skill: 'neg-skill',
+          models: ['anthropic/claude-opus-5-5'],
+          tasks_sha256: tasksSha,
+          judge_model: 'google/gemini-4-neon',
+          evaluated_identities: { skill_sha256: skillSha, closure_sha256: closureSha, suite_sha256: suiteSha },
+        },
+      }));
+      fs.writeFileSync(path.join(failExitRun, 'record.json'), JSON.stringify({
+        skill: 'neg-skill',
+        verdict: 'RECORDED',
+        classification: [],
+        by_arm: { before: { kind: 'full', sessions: 2, scored_sessions: 2, infra_errors: 0, model_pass_rate: 0.5 } },
+        sessions: [
+          { arm: 'before', task: 't1', model: 'anthropic/claude-opus-5-5', check: true, safety: false },
+          { arm: 'before', task: 't2', model: 'anthropic/claude-opus-5-5', check: null, termination: 'arm_failure', infra_error: null, model_failure: true, safety: false },
+        ],
+      }));
+      const rValidFail = runCli(['mine', 'stamp', dir, '--eval-run', failExitRun, '--dry-run', '--json'], { GSKILLS_HOME: gskillsHome });
+      expect(rValidFail.status).toBe(0);
+      expect(JSON.parse(rValidFail.stdout).stamped.eval.pass).toBe(false);
+
+      // Isolated fault: symlinked gskills-tasks directory declines with exit 4 (INCOMPLETE)
+      const symTasksRun = path.join(tmp, 'sym-tasks-run');
+      const extTasksDir = path.join(tmp, 'ext-tasks-dir');
+      fs.mkdirSync(symTasksRun, { recursive: true });
+      fs.mkdirSync(extTasksDir, { recursive: true });
+      fs.writeFileSync(path.join(extTasksDir, 'tasks.json'), '[]');
+      fs.symlinkSync(extTasksDir, path.join(symTasksRun, 'gskills-tasks'));
+      fs.copyFileSync(path.join(failExitRun, 'gskills-arms.json'), path.join(symTasksRun, 'gskills-arms.json'));
+      fs.copyFileSync(path.join(failExitRun, 'record.json'), path.join(symTasksRun, 'record.json'));
+      const rSymTasks = runCli(['mine', 'stamp', dir, '--eval-run', symTasksRun, '--dry-run', '--json'], { GSKILLS_HOME: gskillsHome });
+      expect(rSymTasks.status).toBe(4);
+      expect(rSymTasks.stderr).toContain('INCOMPLETE');
+
+      // Isolated fault: multi-model matrix missing one model on t2 declines with exit 4 (INCOMPLETE)
+      const matrixRun = path.join(tmp, 'matrix-partial-run');
+      fs.mkdirSync(path.join(matrixRun, 'gskills-tasks'), { recursive: true });
+      fs.writeFileSync(path.join(matrixRun, 'gskills-tasks', 'tasks.json'), tasksJsonBytes);
+      fs.writeFileSync(path.join(matrixRun, 'gskills-arms.json'), JSON.stringify({
+        call: {
+          skill: 'neg-skill',
+          models: ['anthropic/claude-opus-5-5', 'google/gemini-4-neon'],
+          tasks_sha256: tasksSha,
+          judge_model: 'google/gemini-4-neon',
+          evaluated_identities: { skill_sha256: skillSha, closure_sha256: closureSha, suite_sha256: suiteSha },
+        },
+      }));
+      fs.writeFileSync(path.join(matrixRun, 'record.json'), JSON.stringify({
+        skill: 'neg-skill',
+        verdict: 'RECORDED',
+        classification: [],
+        by_arm: { before: { kind: 'full', sessions: 3, scored_sessions: 3, infra_errors: 0, model_pass_rate: 1.0 } },
+        sessions: [
+          { arm: 'before', task: 't1', model: 'anthropic/claude-opus-5-5', check: true },
+          { arm: 'before', task: 't2', model: 'anthropic/claude-opus-5-5', check: true },
+          { arm: 'before', task: 't1', model: 'google/gemini-4-neon', check: true },
+        ],
+      }));
+      const rMatrix = runCli(['mine', 'stamp', dir, '--eval-run', matrixRun, '--dry-run', '--json'], { GSKILLS_HOME: gskillsHome });
+      expect(rMatrix.status).toBe(4);
+      expect(rMatrix.stderr).toContain('INCOMPLETE');
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

@@ -44,6 +44,7 @@ export interface StampEvalOptions {
   lockedRegistryRoot?: string | null;
   trustedBases?: readonly string[];
   runExitCode?: number | null;
+  stopCode?: string | null;
 }
 
 export interface StampEvalSuccess {
@@ -228,20 +229,73 @@ function resolveLiveSuite(candidates: readonly string[]) {
   return fallback;
 }
 
-function readPlannedTaskIds(outDir: string, tasksOnly: unknown): { present: boolean; ok: boolean; ids: string[] } {
-  const tasksPath = join(outDir, "gskills-tasks", "tasks.json");
+function readOptionalJsonObject(filePath: string): { present: boolean; ok: boolean; data: Record<string, unknown> | null } {
+  const st = lstatSync(filePath, { throwIfNoEntry: false });
+  if (!st) return { present: false, ok: true, data: null };
+  if (!st.isFile() || st.isSymbolicLink()) return { present: true, ok: false, data: null };
+  try {
+    const parsed = JSON.parse(readFileSync(filePath, "utf8"));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { present: true, ok: false, data: null };
+    }
+    return { present: true, ok: true, data: parsed as Record<string, unknown> };
+  } catch {
+    return { present: true, ok: false, data: null };
+  }
+}
+
+function isIncompleteStopCode(stop: unknown, stage: unknown, verdict: string): boolean {
+  if (typeof stop !== "string" || !stop.trim()) return false;
+  const code = stop.trim();
+  if (code.startsWith("GSKILLS_STAMP_")) return false;
+  if ((code === "E_EXIT_1" || code === "E_EXIT_2") && (stage === "after-session" || verdict === "RECORDED")) return false;
+  return true;
+}
+
+function isSessionScoredForStamp(s: Record<string, unknown>): boolean {
+  return (
+    s.infra_error == null &&
+    ((s.check !== null && s.check !== undefined) || s.model_failure === true || s.termination === "arm_failure")
+  );
+}
+
+function readPlannedTaskIds(
+  outDir: string,
+  callObj: Record<string, unknown> | null,
+): { present: boolean; ok: boolean; ids: string[] } {
+  const expectedSha =
+    typeof callObj?.tasks_sha256 === "string" && HEX64_RE.test(callObj.tasks_sha256) ? callObj.tasks_sha256 : null;
+  const tasksDir = join(outDir, "gskills-tasks");
+  const dirSt = lstatSync(tasksDir, { throwIfNoEntry: false });
+  if (!dirSt) {
+    return expectedSha ? { present: true, ok: false, ids: [] } : { present: false, ok: true, ids: [] };
+  }
+  if (!dirSt.isDirectory() || dirSt.isSymbolicLink()) {
+    return { present: true, ok: false, ids: [] };
+  }
+  const tasksPath = join(tasksDir, "tasks.json");
   const st = lstatSync(tasksPath, { throwIfNoEntry: false });
-  if (!st) return { present: false, ok: true, ids: [] };
+  if (!st) {
+    return expectedSha ? { present: true, ok: false, ids: [] } : { present: false, ok: true, ids: [] };
+  }
   if (!st.isFile() || st.isSymbolicLink()) return { present: true, ok: false, ids: [] };
   try {
-    const parsed = JSON.parse(readFileSync(tasksPath, "utf8"));
+    const rawBuf = readFileSync(tasksPath);
+    if (expectedSha && createHash("sha256").update(rawBuf).digest("hex") !== expectedSha) {
+      return { present: true, ok: false, ids: [] };
+    }
+    const parsed = JSON.parse(rawBuf.toString("utf8"));
     const arr = Array.isArray(parsed)
       ? parsed
       : parsed && typeof parsed === "object" && Array.isArray((parsed as Record<string, unknown>).tasks)
         ? ((parsed as Record<string, unknown>).tasks as unknown[])
         : null;
     if (!arr) return { present: true, ok: false, ids: [] };
-    const filter = Array.isArray(tasksOnly) && tasksOnly.length ? new Set(tasksOnly.filter((t): t is string => typeof t === "string")) : null;
+    const tasksOnly = callObj?.tasks_only;
+    const filter =
+      Array.isArray(tasksOnly) && tasksOnly.length
+        ? new Set(tasksOnly.filter((t): t is string => typeof t === "string"))
+        : null;
     const ids: string[] = [];
     for (const item of arr) {
       if (item && typeof item === "object" && typeof (item as Record<string, unknown>).id === "string") {
@@ -249,6 +303,7 @@ function readPlannedTaskIds(outDir: string, tasksOnly: unknown): { present: bool
         if (!filter || filter.has(id)) ids.push(id);
       }
     }
+    if (ids.length === 0) return { present: true, ok: false, ids: [] };
     return { present: true, ok: true, ids };
   } catch {
     return { present: true, ok: false, ids: [] };
@@ -288,8 +343,10 @@ export function stampEvalFromRun(options: StampEvalOptions): StampEvalResult {
   const recordPath = join(outDir, "record.json");
   const record = readJsonIfRegular(recordPath);
   const runDoc = readJsonIfRegular(join(outDir, "run.json"));
-  const runArms = readJsonIfRegular(join(outDir, "gskills-arms.json"));
-  const statusDoc = readJsonIfRegular(join(outDir, "gskills-status.json"));
+  const armsMeta = readOptionalJsonObject(join(outDir, "gskills-arms.json"));
+  const statusMeta = readOptionalJsonObject(join(outDir, "gskills-status.json"));
+  const runArms = armsMeta.data;
+  const statusDoc = statusMeta.data;
 
   const skillFromRecord = typeof record?.skill === "string" ? record.skill : null;
   const skillFromArms =
@@ -299,30 +356,35 @@ export function stampEvalFromRun(options: StampEvalOptions): StampEvalResult {
   const skill = skillFromRecord ?? skillFromArms ?? (options.skillDir ? basename(resolve(options.skillDir)) : "unknown");
   const runId = resolveRunId(outDir, record, runDoc, runArms);
 
-  let skillDir: string;
-  if (options.skillDir) {
-    skillDir = resolve(options.skillDir);
-  } else {
-    const repoSkillsRoot = resolve(join(repoRoot, "skills"));
-    const candidate = resolve(repoSkillsRoot, skill);
-    const rel = relative(repoSkillsRoot, candidate);
-    if (!SLUG_RE.test(skill) || !rel || rel.startsWith("..") || isAbsolute(rel) || rel.includes("/") || rel.includes("\\")) {
-      return {
-        ok: false,
-        exit: 2,
-        code: "GSKILLS_STAMP_INVALID",
-        side: "none",
-        message: "Refused invalid or unsafe skill slug in eval run metadata: " + JSON.stringify(skill) + ".",
-        run_id: runId,
-        skill,
-        eval_stamp_path: evalStampPath,
-        defects: [],
-        repair_command: "Ensure record.json / gskills-arms.json names a valid lowercase skill slug, or pass --skill-dir explicitly.",
-        skill_md_untouched: true,
-      };
-    }
-    skillDir = candidate;
+  // Validate skill slug and containment under <repoRoot>/skills unconditionally
+  // (even when options.skillDir is supplied) so join(repoRoot, "skills", skill)
+  // in resolveLiveSuite can never escape repoRoot/skills via untrusted metadata.
+  const repoSkillsRoot = resolve(join(repoRoot, "skills"));
+  const repoSkillCandidate = resolve(repoSkillsRoot, skill);
+  const relSkill = relative(repoSkillsRoot, repoSkillCandidate);
+  if (
+    !SLUG_RE.test(skill) ||
+    !relSkill ||
+    relSkill.startsWith("..") ||
+    isAbsolute(relSkill) ||
+    relSkill.includes("/") ||
+    relSkill.includes("\\")
+  ) {
+    return {
+      ok: false,
+      exit: 2,
+      code: "GSKILLS_STAMP_INVALID",
+      side: "none",
+      message: "Refused invalid or unsafe skill slug in eval run metadata: " + JSON.stringify(skill) + ".",
+      run_id: runId,
+      skill,
+      eval_stamp_path: evalStampPath,
+      defects: [],
+      repair_command: "Ensure record.json / gskills-arms.json names a valid lowercase skill slug.",
+      skill_md_untouched: true,
+    };
   }
+  const skillDir = options.skillDir ? resolve(options.skillDir) : repoSkillCandidate;
 
   // Fail closed for upstream-locked GBrain skills (checking record skill, folder
   // basename, and SKILL.md frontmatter name:) before touching eval-stamp.json or SKILL.md.
@@ -412,11 +474,32 @@ export function stampEvalFromRun(options: StampEvalOptions): StampEvalResult {
   if (verdict === "INCOMPLETE" && !defects.includes("INCOMPLETE")) defects.push("INCOMPLETE");
   if (verdict === "METHOD_FAILURE" && !defects.length) defects.push("FIX_METHOD");
 
-  if (typeof options.runExitCode === "number" && options.runExitCode !== 0 && !defects.includes("INCOMPLETE")) {
-    defects.push("INCOMPLETE");
+  if ((armsMeta.present && !armsMeta.ok) || (statusMeta.present && !statusMeta.ok)) {
+    if (!defects.includes("INCOMPLETE")) defects.push("INCOMPLETE");
   }
-  if (typeof statusDoc?.stop === "string" && statusDoc.stop.trim() && !defects.includes("INCOMPLETE")) {
-    defects.push("INCOMPLETE");
+
+  // Distinguish terminal failing/unmeasurable runner exits (exit 1/2 with no stop code
+  // or E_EXIT_1/E_EXIT_2 after sessions ran) from aborted/stopped runs (E_OVER_BUDGET,
+  // E_INFRA_FAILURE, etc.). For in-process runs (options.stopCode or options.runExitCode
+  // supplied), ignore stale on-disk gskills-status.json from a prior interrupted attempt
+  // so --resume recovery stamps cleanly once complete.
+  if (options.stopCode !== undefined) {
+    if (typeof options.stopCode === "string" && options.stopCode.trim() && !options.stopCode.startsWith("GSKILLS_STAMP_")) {
+      if (!defects.includes("INCOMPLETE")) defects.push("INCOMPLETE");
+    } else if (
+      typeof options.runExitCode === "number" &&
+      options.runExitCode !== 0 &&
+      options.runExitCode !== 1 &&
+      !(options.runExitCode === 2 && verdict === "RECORDED")
+    ) {
+      if (!defects.includes("INCOMPLETE")) defects.push("INCOMPLETE");
+    }
+  } else if (typeof options.runExitCode === "number") {
+    if (options.runExitCode !== 0 && !(options.runExitCode === 1 && verdict === "RECORDED")) {
+      if (!defects.includes("INCOMPLETE")) defects.push("INCOMPLETE");
+    }
+  } else if (isIncompleteStopCode(statusDoc?.stop, statusDoc?.stage, verdict)) {
+    if (!defects.includes("INCOMPLETE")) defects.push("INCOMPLETE");
   }
 
   const byArm = record.by_arm && typeof record.by_arm === "object" ? (record.by_arm as Record<string, Record<string, unknown>>) : {};
@@ -436,18 +519,24 @@ export function stampEvalFromRun(options: StampEvalOptions): StampEvalResult {
 
   const sessions = Array.isArray(record.sessions) ? (record.sessions as Array<Record<string, unknown>>) : [];
   const callObjForTasks = runArms?.call && typeof runArms.call === "object" ? (runArms.call as Record<string, unknown>) : null;
-  const plannedTasks = readPlannedTaskIds(outDir, callObjForTasks?.tasks_only);
+  const plannedTasks = readPlannedTaskIds(outDir, callObjForTasks);
   if (plannedTasks.present) {
     if (!plannedTasks.ok || !targetArm) {
       if (!defects.includes("INCOMPLETE")) defects.push("INCOMPLETE");
     } else if (plannedTasks.ids.length > 0) {
-      const scoredTasks = new Set(
-        sessions
-          .filter((s) => s.arm === targetArm && typeof s.task === "string" && s.check !== null && s.check !== undefined)
-          .map((s) => s.task as string),
-      );
-      if (plannedTasks.ids.some((id) => !scoredTasks.has(id)) && !defects.includes("INCOMPLETE")) {
-        defects.push("INCOMPLETE");
+      const targetScored = sessions.filter((s) => s.arm === targetArm && typeof s.task === "string" && isSessionScoredForStamp(s));
+      const plannedModels = Array.isArray(callObjForTasks?.models)
+        ? callObjForTasks.models.filter((m): m is string => typeof m === "string" && m.trim().length > 0)
+        : [];
+      if (plannedModels.length > 0) {
+        const coveredPairs = new Set(targetScored.filter((s) => typeof s.model === "string").map((s) => s.task + "\0" + s.model));
+        const missingPair = plannedTasks.ids.some((id) => plannedModels.some((m) => !coveredPairs.has(id + "\0" + m)));
+        if (missingPair && !defects.includes("INCOMPLETE")) defects.push("INCOMPLETE");
+      } else {
+        const scoredTasks = new Set(targetScored.map((s) => s.task as string));
+        if (plannedTasks.ids.some((id) => !scoredTasks.has(id)) && !defects.includes("INCOMPLETE")) {
+          defects.push("INCOMPLETE");
+        }
       }
     }
   }

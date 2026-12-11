@@ -1233,6 +1233,7 @@ async function evalCall(split: Split, env: Env, mode: "run" | "preflight", seen:
       repoRoot: REPO,
       trustedBases: [REPO, env.HOME, env.GSKILLS_EVAL_HOME].filter((v): v is string => Boolean(v)),
       runExitCode: exit,
+      stopCode: quiet.stop,
     });
     if (stampRes.ok) {
       io.out("STAMP: " + stampRes.skill_md + " pass=" + stampRes.pass + " score=" + stampRes.score + " run_id=" + stampRes.run_id);
@@ -1768,6 +1769,7 @@ export async function main(argv: string[], env: Env = process.env): Promise<numb
         outDir: absOut,
         skillDir: skillDirArg ? resolve(skillDirArg) : null,
         repoRoot: REPO,
+        trustedBases: [REPO, env.HOME, env.GSKILLS_EVAL_HOME].filter((v): v is string => Boolean(v)),
       });
       if (jsonOut) console.log(JSON.stringify(stampRes, null, 2));
       else if (stampRes.ok) {

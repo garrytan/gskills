@@ -766,6 +766,40 @@ describe('atomic stampSkillFrontmatter safety and concurrency guarantees', () =>
       expect(meceCodes.has('MECE_WHEN_TO_USE_INVALID')).toBe(true);
       expect(meceCodes.has('MECE_DO_NOT_USE_INVALID')).toBe(true);
       expect(meceCodes.has('MECE_INVALID_SIBLING')).toBe(true);
+
+      // Unclosed and '...'-closed frontmatter fail closed with PROVENANCE_FRONTMATTER_INVALID
+      const unclosedDoc = '---\nname: unclosed\nauthored_by: bad\n';
+      expect(validateMece(unclosedDoc, { slug: 'unclosed' }).errors.some((e) => e.code === 'PROVENANCE_FRONTMATTER_INVALID')).toBe(true);
+      expect(validateSkillProvenance(null, { text: unclosedDoc, slug: 'unclosed', nowUtc }).errors.some((e) => e.code === 'PROVENANCE_FRONTMATTER_INVALID')).toBe(true);
+      const dotClosedDoc = '---\nname: dot-closed\nauthored_by: bad\n...\n# Body\n';
+      expect(validateMece(dotClosedDoc, { slug: 'dot-closed' }).errors.some((e) => e.code === 'PROVENANCE_FRONTMATTER_INVALID')).toBe(true);
+      expect(validateSkillProvenance(null, { text: dotClosedDoc, slug: 'dot-closed', nowUtc }).errors.some((e) => e.code === 'PROVENANCE_FRONTMATTER_INVALID')).toBe(true);
+
+      // Eval-only stampSkillFrontmatter skips implicit use_when auto-normalization so skill_sha256 stays valid
+      const uwEvalDir = writeSkill(
+        tmp,
+        'uw-eval-only',
+        'name: uw-eval-only\ndescription: Eval-only stamp with existing use_when.\nuse_when:\n  - "When running eval-only stamp"',
+        '\n# Body\n',
+        { 'evals/manifest.json': JSON.stringify({ schema_version: 1, pass_threshold: 0.85 }) + '\n' },
+      );
+      const uwSkillSha = computeSkillContentDigest(uwEvalDir);
+      const uwSuiteSha = computeSuiteDigest(uwEvalDir).digest;
+      const uwRes = stampSkillFrontmatter(uwEvalDir, {
+        evalData: {
+          score: 0.9,
+          panel: ['anthropic/claude-opus-5-5'],
+          date: '2026-12-11',
+          pass: true,
+          skill_sha256: uwSkillSha,
+          closure_sha256: EMPTY_CLOSURE_SHA256,
+          suite_sha256: uwSuiteSha,
+          run_id: 'run-uw-eval',
+          source: 'gskills-eval',
+        },
+        nowUtc,
+      });
+      expect(uwRes.ok).toBe(true);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
