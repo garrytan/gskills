@@ -1,9 +1,9 @@
 {
   "limit_points": 1,
   "baseline": {
-    "default": "bench/results/v4-gate-bridge-6",
-    "all_sets": "bench/results/v4-gate-bridge-6-all-sets",
-    "amendment": "Amendment 132, 2026-12-10"
+    "default": "bench/results/v4-gate-bridge-7",
+    "all_sets": "bench/results/v4-gate-bridge-7-all-sets",
+    "amendment": "Amendment 133, 2026-12-10"
   },
   "renames": {},
   "segments": [
@@ -593,6 +593,108 @@
         "default": "bench/results/v4-gate-bridge-5",
         "all_sets": "bench/results/v4-gate-bridge-5-all-sets",
         "amendment": "Amendment 131, 2026-12-10"
+      },
+      "segments": [
+        {
+          "amendment": "Amendment 131, 2026-12-10",
+          "reason": "closed at main 254ba0ca7571 (counted runs wave2-optional-skills-v4-15 and wave2-optional-skills-v4-15-all-sets on @gskills/core@1.1.0+r4 5f3e7d608725) against v4-gate-bridge-4 and v4-gate-bridge-4-all-sets before the score-invariant resolver-only foundation build reset (@gskills/core@1.1.0+r4 5db912ee6a7c)",
+          "carry": {
+            "default": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            },
+            "all-sets": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 5,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 1,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": -3,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 4,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 5,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 1,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": -5,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 4,
+                  "rows": 456
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "epoch": "core-1.1.0-r4-922e9085898a",
+      "amendment": "Amendment 133, 2026-12-10",
+      "reason": "closed at main 8a9e13143bc8 (counted runs v4-gate-bridge-6 and v4-gate-bridge-6-all-sets on @gskills/core@1.1.0+r4 922e9085898a) before the score-invariant read_skill audience guard and OpenClaw/config-plan hardening build reset (@gskills/core@1.1.0+r4 625d48b66cb2)",
+      "baseline": {
+        "default": "bench/results/v4-gate-bridge-6",
+        "all_sets": "bench/results/v4-gate-bridge-6-all-sets",
+        "amendment": "Amendment 132, 2026-12-10"
       },
       "segments": [
         {
