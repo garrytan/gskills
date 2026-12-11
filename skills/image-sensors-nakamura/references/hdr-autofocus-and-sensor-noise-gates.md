@@ -32,15 +32,15 @@ T(z) = (1 / N_roi) * sum_{(x,y) in ROI} max(0, G_x(x,y)^2 + G_y(x,y)^2 - k * 24 
 | --- | --- | --- |
 | Input plane | Linear RAW green (Gr/Gb) or linear luma | Never score gamma-encoded or sharpened ISP frames (non-linear lift amplifies shadow noise) |
 | Impulse filter | `3x3` median prefilter | Mandatory prior to Sobel gradients to reject single-pixel thermal/RTS defects |
-| Noise variance (`sigma^2`) | Measured from Optical Black (OB) / dark frames or flat patch at active gain | Match DN units to the focus ROI; re-measure at every analog gain step |
+| Noise variance (`sigma^2`) | Measured from Optical Black (OB) / dark frames or flat patch at active gain | Match DN units to the focus ROI; pre-median `sigma` gives a conservative upper-bound floor (or re-measure post-median) |
 | Coring floor (`k * 24 * sigma^2`) | `k = 1` removes mean noise energy; `k = 2-3` cuts random tail spikes | Minimum `24 * sigma^2` coring keeps defocused dark frames near zero |
 
 ## Parabolic Peak Fit, Contrast Gate & Low-Light SNR Regression
 
 | Acceptance Gate | Formula / Threshold | Reject Condition & Diagnostic Meaning |
 | --- | --- | --- |
-| 3-point parabolic peak fit | Around discrete peak `(z_0, y_0)` with uniform neighbors `(z_0 - h, y_-)`, `(z_0 + h, y_+)`: `delta_z = 0.5 * h * (y_- - y_+) / (y_- - 2*y_0 + y_+)`, `z_best = z_0 + delta_z` | Reject if peak is on sweep boundary, `(y_- - 2*y_0 + y_+) >= 0` (non-concave), or `|delta_z| > 0.5 * h` |
-| Peak-to-tail contrast gate | **`T_peak / T_tail >= 2.0`** (peak vs defocused bracket tail after `3x3` median + `24 * sigma^2` coring) | Reject AF lock if `< 2.0x` — indicates flat ROI, clipping/underexposure, sweep too narrow to hit defocus tail, or vibration |
+| 3-point parabolic peak fit | Around discrete peak `(z_0, y_0)` with uniform neighbors `(z_0 - h, y_-)`, `(z_0 + h, y_+)`: `delta_z = 0.5 * h * (y_- - y_+) / (y_- - 2*y_0 + y_+)`, `z_best = z_0 + delta_z` | Reject if peak is on sweep boundary, `(y_- - 2*y_0 + y_+) >= 0` (non-concave), or `abs(delta_z) > 0.5 * h` |
+| Peak-to-tail contrast gate | **`T_peak / max(T_tail, eps_floor) >= 2.0`** (peak vs defocused bracket tail after `3x3` median + `24 * sigma^2` coring) | Reject AF lock if `< 2.0x` — indicates flat ROI, clipping/underexposure, sweep too narrow to hit defocus tail, or vibration |
 | `4x` low-light noise/SNR regression check | Compare baseline irradiance vs `4x` lower light (`-2 EV`) or `4x` shorter exposure, input-referred to electrons via PTC: `SNR = N_sig / sqrt(n_read^2 + N_sig + (PRNU * N_sig)^2)` | Shot-limited SNR drops `2x` (`-6 dB`) per `4x` light drop; read-noise-limited SNR drops up to `4x` (`-12 dB`). Fail build if read noise, temporal variance, HDR dual-gain crossover knee, or low-light SNR regresses beyond budget |
 
 ## TEC Cooling Budget & Dark-Current Doubling Collapse Guard
@@ -52,7 +52,7 @@ Thermoelectric cooling couples hot and cold sides (**`T_amb -> T_hot -> T_die`**
 ```text
 Q_hot = Q_cold + P_tec = Q_sensor + Q_parasitic + V_tec * I_tec
 T_hot = T_amb + Q_hot * R_th,hs-amb
-T_die = T_hot - Delta_T_tec(I_tec, Q_cold) + Q_cold * R_th,die-cold
+T_die = T_hot - Delta_T_tec(I_tec, Q_cold) + Q_sensor * R_th,die-cold
 ```
 
 | Thermal Parameter | Safe Operating Bound | Collapse Mode if Violated |

@@ -20,7 +20,7 @@ Bus  -> Host: OK POS=1250 MOVING=0 ERR=0x00   # Stopped & |1250 - 1250| <= tol
 
 #### Exhaustive State x Event Transition Table
 
-| State | `CMD_MOVE` | `TX_ACK` | `POLL_TICK` / `BUSY` | `READBACK_IN_BAND` (`MOVING=0`, `|err|<=tol`) | `SETTLE_DROPPED` (`>= N_settle`) | `TIMEOUT` / `ERR` | `CMD_RESET_FAULT` |
+| State | `CMD_MOVE` | `TX_ACK` | `POLL_TICK` / `BUSY` | `READBACK_IN_BAND` (`MOVING=0`, `abs(err) <= tol`) | `SETTLE_DROPPED` (`>= N_settle`) | `TIMEOUT` / `ERR` | `CMD_RESET_FAULT` |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `IDLE` | Save `target`, `t0`, send `MOVE` -> `COMMANDING` | Log spurious | No-op | Ignore | Ignore | Latch -> `FAULT` | No-op (`OK`) |
 | `COMMANDING` | `ERR_BUSY` | Arm poll -> `MOVING_POLL` | Check `(uint32_t)(now-t0)` | Wait ACK/poll | Ignore | Send `STOP` -> `FAULT` | `ERR_BUSY` |
@@ -30,7 +30,7 @@ Bus  -> Host: OK POS=1250 MOVING=0 ERR=0x00   # Stopped & |1250 - 1250| <= tol
 | `HOMING` | `ERR_BUSY` | Poll home | Check home reply | Home OK -> `IDLE` | Ignore | Send `STOP` -> `FAULT` | `ERR_BUSY` |
 
 - **Post-move settle frame discard (`N_settle >= 1`):** Residual mechanical ring-down, rolling-shutter overlap, and queued DMA/pipeline frames corrupt the first post-move readout. Discard `>= 1` complete post-move frame/sample (more if step-response ring-down exceeds 1 frame period) before signaling capture readiness.
-- **Rollover-safe timing & watchdog honesty:** Compute deadlines via `(uint32_t)(now_ms - move_start_ms) >= move_timeout_ms`. Advance the FSM via non-blocking main-loop ticks so the single main-loop watchdog choke point proves liveness—never block in `delay_ms()`.
+- **Rollover-safe timing, homing & watchdog honesty:** Require verified `HOMING` after cold boot on incremental encoders before absolute moves. Compute deadlines via `(uint32_t)(now_ms - move_start_ms) >= move_timeout_ms` and advance the FSM via non-blocking main-loop ticks so the watchdog stays honest—never block in `delay_ms()`.
 
 ## Timeout, Retry & Fault-Recovery Transition Rules
 
@@ -38,7 +38,7 @@ Bus  -> Host: OK POS=1250 MOVING=0 ERR=0x00   # Stopped & |1250 - 1250| <= tol
 | --- | --- | --- | --- |
 | Transient bus framing / CRC / short read | Truncated line, bad checksum, missing token, or invalid int | Reject reply (never default `pos` to `0`); retry `STAT?` up to `max_retries` (2-3) within `move_timeout_ms` | Escalate to `FAULT` when retries or deadline expire |
 | Move timeout (jam / stall / unplugged) | `(uint32_t)(now_ms - move_start_ms) >= move_timeout_ms` while `MOVING=1` or silent | Immediately transmit `STOP`, log `target` vs last valid `pos`, enter `FAULT` | Forbid silent retry; require `CMD_RESET_FAULT` + `HOMING` |
-| Stopped out of deadband (slip) | `MOVING=0` with `|pos_actual - pos_target| > tol_deadband` | Never coerce to success; latch `ERR_FOLLOWING` -> `FAULT` | Require re-home before trusting absolute position |
+| Stopped out of deadband (slip) | `MOVING=0` with `abs(pos_actual - pos_target) > tol_deadband` | Never coerce to success; latch `ERR_FOLLOWING` -> `FAULT` | Require re-home before trusting absolute position |
 | Controller fault / hard limit | Non-zero `ERR` bitmask or limit flag in `STAT?` | Transmit `STOP`, latch error code -> `FAULT` | Clear only via `CMD_RESET_FAULT` + verified homing |
 | Command while busy | `CMD_MOVE` arrives outside `IDLE` | Return `ERR_BUSY` without mutating `target` or `move_start_ms` | Caller waits for completion or sends explicit abort |
 
@@ -64,7 +64,7 @@ Line coverage alone cannot prove safety gates execute. Run automated mutation te
 | Skip `STAT?` read-back (complete on `TX_ACK`) | Nominal move & timeout tests fail | Suite passes open-loop blind moves |
 | Set `N_settle = 0` (drop settle discard) | Settle-frame discard test fails | Stale mid-motion / ring-down frames leak into capture |
 | Invert or delete `move_timeout_ms` guard | Virtual-clock timeout & wrap tests fail | Stalled actuator hangs firmware forever |
-| Bypass deadband (`|pos - target| <= tol` -> `true`) | Stopped-short / slip test fails | Slipped steps report false `MOVE_COMPLETE` |
+| Bypass deadband (`abs(pos - target) <= tol` -> `true`) | Stopped-short / slip test fails | Slipped steps report false `MOVE_COMPLETE` |
 | Default bad parse to `pos = 0` / ignore CRC | Malformed-reply test fails | Bus corruption spoofs home position `0` |
 | Drop `STOP` on `FAULT` transition | Fault wire-transcript test fails | Actuator stays energized driving into hard stop |
 
@@ -74,5 +74,5 @@ Line coverage alone cannot prove safety gates execute. Run automated mutation te
 | --- | --- | --- |
 | First post-move frame blurred | Missing `>= 1` settle discard or mid-move buffered frame | Enforce `SETTLING` discarding `>= 1` complete post-move frame |
 | CI tests flake on busy runners | Wall-clock `sleep()` or OS timer jitter | Replace with injected `Clock` + scripted `Transport` fake |
-| Reports success on stalled axis | Completed on `ACK`/timer instead of `STAT?` + deadband | Gate strictly on parsed `MOVING=0` and `|pos - target| <= tol` |
+| Reports success on stalled axis | Completed on `ACK`/timer instead of `STAT?` + deadband | Gate strictly on parsed `MOVING=0` and `abs(pos - target) <= tol` |
 | High coverage yet protocol bugs slip | Tests check "no crash" instead of transcripts/guards | Enforce CI mutation-kill matrix on read-back, settle, timeout, deadband, and `STOP` |
