@@ -1,10 +1,10 @@
 # gskills
 
-gskills gives AI coding and personal agents 170 tested `SKILL.md` workflows (PDFs, diagrams, QR codes, spreadsheets, slide decks, security and UI audits, legal review, local data and stats, GTM and SEO audits, web research, media, and briefings) with local per-turn routing, so the right skill loads on demand instead of filling the system prompt. 125 catalog skills need no database across Claude Code, Codex, Hermes, Grok Build, Grok Bot, Muse, OpenClaw, QM (self-contained skills on isolated imports), and any Agent Skills harness; 45 more unlock when you link [GBrain](https://github.com/garrytan/gbrain).
+gskills gives AI coding and personal agents 170 tested `SKILL.md` workflows (PDFs, diagrams, QR codes, spreadsheets, slide decks, security and UI audits, legal review, local data and stats, GTM and SEO audits, web research, media, and briefings) with local per-turn routing, so the right skill loads on demand instead of filling the system prompt. 125 catalog skills need no database across Claude Code, Codex, Hermes, Gemini CLI, Pi, Grok Build, Grok Bot, Muse, OpenClaw, QM (self-contained skills on isolated imports), and any Agent Skills harness; 45 more unlock when you link [GBrain](https://github.com/garrytan/gbrain).
 
 ## Quickstart
 
-**Prerequisites:** Git, [Bun](https://bun.sh), [Node.js](https://nodejs.org) 20.11+ (Node.js 22+ or Bun to embed `@gskills/core`), and at least one supported harness on `PATH` (`claude`, `codex`, `hermes`, `grok`, or initialized `muse`). Optional: [GBrain](https://github.com/garrytan/gbrain) 0.60.830.0+ for the 45 brain-required skills. No API keys are needed for standalone install or offline routing.
+**Prerequisites:** Git, [Bun](https://bun.sh), [Node.js](https://nodejs.org) 20.11+ (Node.js 22+ or Bun to embed `@gskills/core`), and at least one supported harness on `PATH` (`claude`, `codex`, `hermes`, `gemini`, `grok`, initialized `muse`, or `pi` via `--harness pi`). Optional: [GBrain](https://github.com/garrytan/gbrain) 0.60.830.0+ for the 45 brain-required skills. No API keys are needed for standalone install or offline routing.
 
 Clone and install into every supported harness found on `PATH`:
 
@@ -33,14 +33,16 @@ In a new Claude Code or Codex session, asking *"Make a QR code SVG at ./proof.sv
 
 | Agent / Harness | Quick setup | Integration & docs |
 |---|---|---|
-| **Claude Code** / **Codex** | `~/gskills/install.mjs --yes --harness claude-code` *(or `codex`)* | Levels 0-3: local per-turn routing, pinned habits, MCP guard lock ([Install](docs/install.md)) |
+| **Claude Code** / **Codex** | `~/gskills/install.mjs --yes --harness claude-code` *(or `codex`; opt-in `--resolver-only` on Claude Code)* | Levels 0-3: local per-turn routing, pinned habits, MCP guard lock, opt-in zero-startup-token hooks ([Install](docs/install.md), [Resolver-only](docs/install.md#resolver-only-mode---resolver-only----no-resolver-only)) |
 | **Hermes Agent** | `~/gskills/install.mjs --yes --harness hermes --resolver-only` | Levels 0-3: `skills.external_dirs` or low-idle path-routed hooks ([Hermes Agent](docs/hermes.md)) |
+| **Gemini CLI** | `~/gskills/install.mjs --yes --harness gemini --standalone` | Native resolver-only: `BeforeAgent`/`SessionStart`/`AfterTool` hooks + `context.includeDirectories` ([Gemini CLI](docs/install.md#gemini-cli)) |
+| **Pi** | `~/gskills/install.mjs --yes --harness pi --standalone` | Native resolver-only: in-process `gskills-resolver` extension with GBrain yield ([Pi](docs/install.md#pi)) |
 | **Grok Build** | `~/gskills/install.mjs --yes --harness grok` | Level 0: native local `gsk` plugin with 0 Claude collisions ([Harnesses](docs/harnesses.md)) |
 | **Grok Bot** | `~/gskills/install.mjs --yes --harness grok-bot` | Level 0: projects standalone skills into workflow directories with absolute helper paths ([Grok Bot](docs/harnesses.md#grok-bot)) |
-| **Muse Code** | `muse --version && ~/gskills/install.mjs --yes --harness muse --set <name>` | Level 0: native local `gsk` plugin; use `--set` under 32 KB cap ([Muse Code](docs/install.md#muse-code)) |
-| **OpenClaw** | `git -C ~/gskills checkout --detach <commit> && GSKILLS_HOME=~/.gskills-openclaw ~/gskills/install.mjs --harness openclaw --release <tag> --expect-commit <commit>` | Level 0 additive `skills.load.extraDirs` or standalone workspace ([OpenClaw](docs/install.md#openclaw)) |
+| **Muse Code** | `muse --version && ~/gskills/install.mjs --yes --harness muse --set <name>` *(or opt-in `--resolver-only`)* | Level 0: native local `gsk` plugin (`--set` under 32 KB cap) or opt-in v1 hooks via `--resolver-only` ([Muse Code](docs/install.md#muse-code)) |
+| **OpenClaw** | `GSKILLS_HOME=~/.gskills-openclaw ~/gskills/install.mjs --harness openclaw --yes` *(or `--openclaw-workspace <dir>`, or pinned `--release`)* | Standalone linked `gskills-skill-resolver` plugin (`before_prompt_build` + `gskills_read`), stdin meta-skill, or GBrain `skills.load.extraDirs` ([OpenClaw](docs/install.md#openclaw)) |
 | **[QM](https://github.com/yc-software/qm)** | Admin UI -> Skills -> Skill packs: register `https://github.com/garrytan/gskills` | Governed org/team/project skill pack import, no deploy token ([QM](docs/install.md#qm)) |
-| **Any other agent** *(Cursor, Windsurf, Cline, Goose, Pi, local LLM)* | Symlink `~/gskills/skills/<name>` or embed [`@gskills/core`](packages/core/README.md) (Node.js 22+ or Bun) | Standard `SKILL.md` folders (125 standalone in [`brain-modes.json`](brain-modes.json)) ([Any other agent](docs/install.md#any-other-agent)) |
+| **Any other agent** *(Cursor, Windsurf, Cline, Goose, local LLM)* | Symlink `~/gskills/skills/<name>` or embed [`@gskills/core`](packages/core/README.md) (Node.js 22+ or Bun) | Standard `SKILL.md` folders (125 standalone in [`brain-modes.json`](brain-modes.json)) ([Any other agent](docs/install.md#any-other-agent)) |
 
 ## Production receipts
 
