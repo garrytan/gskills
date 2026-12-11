@@ -171,8 +171,8 @@ function makeFakeOpenclawEnv(label, {
     '    },',
     '    policy: { allowConversationAccess: entry?.hooks?.allowConversationAccess === true },',
     '    diagnostics: hasContracts ? [] : [{ level: "error", message: "plugin must declare contracts.tools before registering agent tools" }],',
-    '    gatewayRuntime: gatewayRunning ? { state: "stale" } : null,',
-    '    restartRequired: gatewayRunning,',
+    '    gatewayRuntime: process.env.FAKE_OC_GATEWAY_STATE ? { state: process.env.FAKE_OC_GATEWAY_STATE } : (gatewayRunning ? { state: "stale" } : null),',
+    '    restartRequired: gatewayRunning && !process.env.FAKE_OC_GATEWAY_STATE,',
     '  }));',
     '  process.exit(0);',
     '}',
@@ -961,5 +961,53 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     expect(moveRes.status, moveRes.out).toBe(0);
     expect(fs.existsSync(metaA)).toBe(false);
     expect(fs.existsSync(metaB)).toBe(true);
+
+    // 9. Custom GSKILLS_STATE_ROOT propagates into staged worker.js STATE_ROOT and serves selfTest()
+    const rtRoot = makeFakeOpenclawEnv('oc-reg-stateroot');
+    const customStateRoot = path.join(rtRoot.root, 'custom-state-root');
+    fs.mkdirSync(customStateRoot, { recursive: true });
+    const envCustomRoot = { ...rtRoot.env, GSKILLS_STATE_ROOT: customStateRoot };
+    const instCustomRoot = install(REPO, ['--harness', 'openclaw', '--resolver-only', '--yes', '--no-schedule'], envCustomRoot);
+    expect(instCustomRoot.status, instCustomRoot.out).toBe(0);
+    const workerCustom = fs.readFileSync(path.join(rtRoot.paths.plugins, 'openclaw', OPENCLAW_PLUGIN_ID, 'worker.js'), 'utf8');
+    expect(workerCustom).toContain(fs.realpathSync(customStateRoot));
+
+    // 10. Same-bundle reinstall while pending_restart is set preserves live_bundle_sha256 and pending_restart=true
+    const rtSame = makeFakeOpenclawEnv('oc-reg-samebundle');
+    expect(install(REPO, ['--harness', 'openclaw', '--resolver-only', '--yes', '--no-schedule'], rtSame.env).status).toBe(0);
+    const stSame1 = readJson(rtSame.paths.state);
+    const oldLiveHash = 'b'.repeat(64);
+    const oldLiveDir = path.join(rtSame.paths.libBundles, oldLiveHash);
+    fs.mkdirSync(oldLiveDir, { recursive: true });
+    fs.writeFileSync(path.join(oldLiveDir, 'marker.txt'), 'live-old');
+    stSame1.harnesses.openclaw.live_bundle_sha256 = oldLiveHash;
+    stSame1.harnesses.openclaw.pending_restart = true;
+    writeJson(rtSame.paths.state, stSame1, 0o600);
+    const reinstSame = install(REPO, ['--harness', 'openclaw', '--resolver-only', '--yes', '--no-schedule'], { ...rtSame.env, FAKE_OC_GATEWAY_STATE: 'loaded' });
+    expect(reinstSame.status, reinstSame.out).toBe(0);
+    const stSame2 = readJson(rtSame.paths.state);
+    expect(stSame2.harnesses.openclaw.pending_restart).toBe(true);
+    expect(stSame2.harnesses.openclaw.live_bundle_sha256).toBe(oldLiveHash);
+    expect(fs.existsSync(oldLiveDir)).toBe(true);
+
+    // 11. Upgrade rollback refuses silently succeeding when openclaw CLI is missing and config restoration is required
+    const rtRbCli = makeFakeOpenclawEnv('oc-reg-rb-nocli');
+    expect(install(REPO, ['--harness', 'openclaw', '--resolver-only', '--yes', '--no-schedule'], rtRbCli.env).status).toBe(0);
+    const cfgRbCli = readJson(rtRbCli.cfgPath);
+    cfgRbCli.plugins.entries[OPENCLAW_PLUGIN_ID].hooks = { allowConversationAccess: false };
+    writeJson(rtRbCli.cfgPath, cfgRbCli);
+    expect(install(REPO, ['--harness', 'openclaw', '--resolver-only', '--yes', '--no-schedule'], rtRbCli.env).status).toBe(0);
+    const noOcPathDir = path.join(rtRbCli.root, 'no-oc-bin');
+    fs.mkdirSync(noOcPathDir, { recursive: true });
+    fs.symlinkSync(process.execPath, path.join(noOcPathDir, 'bun'));
+    const nodeBin = whichReal('node');
+    if (nodeBin) fs.symlinkSync(nodeBin, path.join(noOcPathDir, 'node'));
+    const rbNoCli = install(REPO, ['--rollback', '--yes'], { ...rtRbCli.env, PATH: noOcPathDir + ':/usr/bin:/bin' });
+    expect(rbNoCli.status).not.toBe(0);
+    expect(rbNoCli.out).toContain('GSKILLS_ROLLBACK_BLOCKED');
+    // Once openclaw CLI is restored on PATH, rollback completes cleanly and restores allowConversationAccess=false
+    const rbWithCli = install(REPO, ['--rollback', '--yes'], rtRbCli.env);
+    expect(rbWithCli.status, rbWithCli.out).toBe(0);
+    expect(readJson(rtRbCli.cfgPath).plugins?.entries?.[OPENCLAW_PLUGIN_ID]?.hooks?.allowConversationAccess).toBe(false);
   });
 });
