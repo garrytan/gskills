@@ -100,6 +100,7 @@ describe('lib/outbound-firewall.mjs self-containment & alignment with tools/rese
       'Signed https://storage.example.com/file?X-Amz-Signature=deadbeef',
       'Fragment https://share.example.com/doc#access_token=abcdef123456',
       'Private URL https://' + syntheticPrivateIp + '/api',
+      'Private IPv6 URL https://[' + ['fd7a', '115c', 'a1e0', '', '1234'].join(':') + ']/api?sig=abc',
       'Encoded https://example.com/?q=' + encodeURIComponent(encodeURIComponent(syntheticEmail)),
       'Nested https://example.com/?next=' + encodeURIComponent('http://localhost:8080/admin'),
       'Over-encoded https://example.com/?x=' + '%25'.repeat(12) + '41',

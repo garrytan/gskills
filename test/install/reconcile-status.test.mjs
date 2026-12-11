@@ -4,6 +4,7 @@ import path from 'node:path';
 import { classifyCopies } from '../../lib/install/merge-core.mjs';
 import { buildManifest, dirSource, manifestText } from '../../lib/install/manifest.mjs';
 import { reconcileStatus } from '../../lib/install/reconcile-status.mjs';
+import { proposeSkill } from '../../lib/install/propose.mjs';
 import { gskillsPaths, sha256 } from '../../lib/install/util.mjs';
 import { makeSource, REPO, run, testDir } from './helpers.mjs';
 
@@ -57,7 +58,7 @@ describe('classifyCopies & gskills reconcile status (write-free 3-root divergenc
     expect(report.proposable).toEqual([]);
   });
 
-  test('classifies all 6 divergence states across Root 1, Root 2, and Root 3 and feeds local_ahead into gskills propose', () => {
+  test('classifies all 6 divergence states across Root 1, Root 2, and Root 3 and feeds local_ahead into gskills propose', async () => {
     const root = testDir('reconcile-6states');
     const { env, paths } = makeReconcileEnv(root);
 
@@ -131,7 +132,14 @@ describe('classifyCopies & gskills reconcile status (write-free 3-root divergenc
     expect(symEntry).toBeDefined();
     expect(symEntry?.root_kind).toBe('claude-code');
     expect(symEntry?.state).toBe('local_ahead');
-    expect(reportWithSymlink.proposable.some((p) => p.dir === symlinkCopy)).toBe(true);
+    const symProp = reportWithSymlink.proposable.find((p) => p.dir === symlinkCopy);
+    expect(symProp).toBeDefined();
+    expect(symProp?.resolved_dir).toBe(fs.realpathSync(externalTarget));
+    expect(symProp?.suggested_command).toContain(fs.realpathSync(externalTarget));
+    // Verify the suggested --from resolved_dir actually works in proposeSkill (never a symlink dead-end)!
+    const draftFromSym = await proposeSkill('fixture-plain-helper', { paths, env, from: symProp.resolved_dir });
+    expect(draftFromSym.ok).toBe(true);
+    expect(draftFromSym.status).toBe('draft');
 
     // Direct classifyCopies check: primary installed copy is NEVER identical_shadow
     const cls = classifyCopies('fixture-plain-helper', { gskills: paths.gskills });

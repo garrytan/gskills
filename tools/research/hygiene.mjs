@@ -319,7 +319,7 @@ function checkParsedUrlSafety(parsed) {
   return { ok: true };
 }
 
-const EMBEDDED_URL_RE = /https?:\/\/[^\s<>"'\x60\]]+/gi;
+const EMBEDDED_URL_RE = /https?:\/\/(?:\[[0-9a-fA-F:.%]+\](?::\d+)?|[^\s<>"'\x60\]/]+)[^\s<>"'\x60\]]*/gi;
 
 function scanTextAgainstRules(line, lineNum, findings) {
   for (const rule of OUTBOUND_RULES) {
