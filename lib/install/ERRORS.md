@@ -194,6 +194,21 @@ Every install writes a journal to `~/.gskills/install-journal.json` before it ch
 | GSKILLS_REMOTE_HOST_ONLY_DEPENDENCY | 1 | none | 0 |
 | GSKILLS_OPENCLAW_PLUGIN_INSTALL_FAILED | 1 | partial | 1 |
 | GSKILLS_OPENCLAW_PLUGIN_DENIED | 1 | none | 0 |
+| GSKILLS_PROPOSE_PRIVACY_BLOCKED | 5 | none | 0 |
+| GSKILLS_PROPOSE_SAFETY_BLOCKED | 5 | none | 0 |
+| GSKILLS_PROPOSE_SECURITY_REDIRECT | 5 | none | 0 |
+| GSKILLS_PROPOSE_LOCKED_UPSTREAM | 5 | none | 0 |
+| GSKILLS_PROPOSE_BASE_UNVERIFIED | 5 | none | 0 |
+| GSKILLS_PROPOSE_TOO_LARGE | 5 | none | 0 |
+| GSKILLS_PROPOSE_NO_CHANGES | 2 | none | 0 |
+| GSKILLS_PROPOSE_UNAUTH | 5 | none | 0 |
+| GSKILLS_PROPOSE_CONSENT_MISMATCH | 7 | none | 0 |
+| GSKILLS_PROPOSE_DECLINED | 5 | none | 0 |
+| GSKILLS_PROPOSE_SUBMIT_UNKNOWN | 8 | unknown | 0 |
+| GSKILLS_PROPOSE_PRIVATE_DROP_UNCONFIGURED | 5 | none | 0 |
+| GSKILLS_PROPOSE_BUSY | 1 | none | 3 |
+| GSKILLS_PROPOSE_UNEXPECTED | 1 | unknown | 0 |
+| GSKILLS_RECONCILE_UNEXPECTED | 1 | none | 1 |
 | GSKILLS_UNEXPECTED | 1 | unknown | 0 |
 
 ## gskills_bun_missing
@@ -880,4 +895,65 @@ A harness settings file (such as Gemini CLI's `settings.json`) could not be pars
 ## gskills_doctor_resolver_health
 
 A resolver-only harness has an unhealthy carrier state reported by `gskills doctor`: a pending gateway restart (`pending_restart`), missing hooks or extension registration, a missing or corrupt catalog index, a failed keyless offline shadow resolve probe, or persistent runtime errors over the last 24 hours. Nothing was changed. Follow the printed fix line (restart the gateway, rebuild the catalog index, or re-run the installer).
+
+## gskills_propose_privacy_blocked
+
+The local fail-closed outbound firewall blocked `gskills propose` before writing a bundle or contacting GitHub because the diff, candidate files, title, body, filenames, or repro fields matched a secret, private/tailnet hostname or IP, URL credential, personal path, or user denylist term, or because `$GSKILLS_HOME/private/redaction-terms.txt` failed regular-file/mode-`0600` verification. Flagged secret excerpts and filenames are masked so no raw secret bytes are printed.
+
+## gskills_propose_safety_blocked
+
+Layer-1 deterministic safety-diff audit blocked `gskills propose` because the local edit removed a safety guard, escalated permissions/initiative level, added hidden instructions, introduced a structural/symlink/binary violation, or added unannotated network/exec helper capabilities. Nothing was written or sent.
+
+## gskills_propose_security_redirect
+
+`gskills propose` refused public issue drafting or filing because `--security` was passed or the submission contains security-vulnerability or advisory report markers. Report security vulnerabilities privately using `SECURITY.md`.
+
+## gskills_propose_locked_upstream
+
+The target skill is locked to its upstream GBrain release copy and cannot be proposed directly to `garrytan/gskills`. Submit the fix to the upstream GBrain repository instead.
+
+## gskills_propose_base_unverified
+
+The Root 3 upstream baseline at `$GSKILLS_HOME/app/skills/<slug>` is missing, tampered with, or does not match `release-manifest.json`'s `distribution_digest`. Nothing was written or sent. Run `gskills propose <slug> --repair-base` to restore the verified same-release reference copy without modifying your live edits in `$GSKILLS_HOME/skills/<slug>`.
+
+## gskills_propose_too_large
+
+The candidate skill or unified diff exceeds the proposal publication caps (`<= 128 KB` unified diff, `<= 256 KB` per file), contains symlinks, or includes binary/non-UTF-8 files. Nothing was written or sent.
+
+## gskills_propose_no_changes
+
+The selected local copy has no differences from the verified Root 3 release reference at `$GSKILLS_HOME/app/skills/<slug>`. Nothing was written or sent.
+
+## gskills_propose_unauth
+
+`gh` is missing or not authenticated when submitting via `--via gh`. Nothing was sent. Run `gh auth login` or pass `--via issue-url` for a zero-network browser handoff.
+
+## gskills_propose_consent_mismatch
+
+The supplied `--confirm` consent token does not match the current exact outbound destination, title, and body bytes. Nothing was sent. Re-run `gskills propose <slug>` to review the fresh bytes and obtain a matching consent token.
+
+## gskills_propose_declined
+
+The person declined confirmation at the terminal prompt. Nothing was sent; the local scrubbed bundle remains on disk for inspection.
+
+## gskills_propose_submit_unknown
+
+The remote `gh issue create` call exited with a network or transport error after recording a pending digest intent, so remote state is unknown (exit `8`, `retries_safe: 0`). Run `gskills propose status <bundle-id>` to check GitHub by body digest marker before retrying.
+
+## gskills_propose_private_drop_unconfigured
+
+`--via private-drop` was requested without a configured private drop directory. Pass `--private-drop-dir <dir>`, set `GSKILLS_PRIVATE_DROP_DIR`, or configure `private_drop_dir` in `$GSKILLS_HOME/propose/config.json`.
+
+## gskills_propose_busy
+
+Another `gskills propose` submission for the same content digest currently holds the per-digest lock. Wait for it to finish and inspect `gskills propose status`.
+
+## gskills_propose_unexpected
+
+`gskills propose` hit an unexpected runtime error. Installed skills and the install journal were not touched, so no `install.mjs --rollback` is needed. Inspect the scrubbed trace or run `gskills propose status`.
+
+## gskills_reconcile_unexpected
+
+`gskills reconcile status` hit an unexpected runtime error. Because `reconcile status` is strictly write-free, nothing on disk was changed and only a compact scrubbed trace summary is emitted to stderr/JSON.
+
 

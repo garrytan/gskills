@@ -1,0 +1,599 @@
+import { describe, expect, test } from 'bun:test';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  buildIssueUrl,
+  computeConsentToken,
+  extractDigestMarker,
+  formatDigestMarker,
+  lookupIssueByDigest,
+  matchShippedProposals,
+  MAX_ISSUE_URL_CHARS,
+  proposeCommand,
+  proposePaths,
+  proposeSkill,
+  proposeStatus,
+  verifyRoot3Base,
+} from '../../lib/install/propose.mjs';
+import { cli } from '../../lib/install/cli.mjs';
+import { loadLockedUpstreamSkills, LOCKED_UPSTREAM_FALLBACK } from '../../lib/install/merge-core.mjs';
+import { buildManifest, dirSource, manifestText } from '../../lib/install/manifest.mjs';
+import { gskillsPaths, sha256, treeDigest, hashTree } from '../../lib/install/util.mjs';
+import { makeSource, publish, REPO, run, shimBin, testDir } from './helpers.mjs';
+
+const syntheticGhToken = ['ghp', '_'].join('') + 'QwErTyUiOpAsDfGhJkLzXcVbNm1234567890';
+const syntheticDenylist = 'ZirconiumSecretProject';
+
+// Sets up a realistic installed $GSKILLS_HOME with manifest-verified Root 3
+// ($GSKILLS_HOME/app/skills/<slug>) and Root 2 ($GSKILLS_HOME/skills/<slug>)
+// without requiring external harness binaries.
+function makeProposeEnv(root, { editSkill = 'fixture-plain-helper', editText = '\n## Field Fix\n\nHandle trailing spaces cleanly.\n', withRelease = false } = {}) {
+  const home = path.join(root, 'home');
+  const gskillsHome = path.join(root, 'gskills-home');
+  fs.mkdirSync(home, { recursive: true });
+  fs.mkdirSync(gskillsHome, { recursive: true });
+
+  const env = { ...process.env, HOME: home, GSKILLS_HOME: gskillsHome };
+  // Strip agent harness markers by default so tests can opt in explicitly.
+  for (const k of ['CLAUDECODE', 'CODEX_SANDBOX', 'CODEX_SANDBOX_NETWORK_DISABLED', 'GEMINI_CLI', 'CURSOR_AGENT', 'GROK_HOOK_EVENT', 'GROK_SESSION_ID', 'GROK_WORKSPACE_ROOT', 'HERMES_AGENT', 'HERMES_SESSION_ID']) {
+    delete env[k];
+  }
+
+  let released = null;
+  let srcDir;
+  if (withRelease) {
+    released = publish(root, 'v1.0.0', 'skills-v1');
+    srcDir = makeSource(root, 'skills-v1', { name: 'for-install' });
+  } else {
+    srcDir = makeSource(root, 'skills-v1', { name: 'for-install' });
+  }
+
+  const paths = gskillsPaths(env);
+  fs.mkdirSync(path.join(paths.app, 'skills'), { recursive: true });
+  fs.mkdirSync(paths.skills, { recursive: true });
+  fs.mkdirSync(paths.config, { recursive: true });
+  fs.cpSync(path.join(srcDir, 'skills'), path.join(paths.app, 'skills'), { recursive: true });
+  fs.cpSync(path.join(srcDir, 'skills'), paths.skills, { recursive: true });
+  fs.cpSync(path.join(srcDir, 'config'), paths.config, { recursive: true });
+
+  const manifestRaw = released
+    ? released.text
+    : manifestText(buildManifest(dirSource(srcDir), { commit: '1111111111111111111111111111111111111111', tag: 'v1.0.0' }));
+  const finalManifest = JSON.parse(manifestRaw);
+  fs.writeFileSync(paths.manifest, manifestRaw);
+
+  const skillDigests = {};
+  for (const s of finalManifest.skills) skillDigests[s.name] = s.distribution_digest;
+  fs.writeFileSync(paths.state, JSON.stringify({ schema_version: 1, skills: skillDigests, harnesses: {} }, null, 2) + '\n');
+  fs.writeFileSync(
+    paths.receipt,
+    JSON.stringify({
+      schema_version: 1,
+      id: 'test-install-1',
+      source: {
+        kind: released ? 'release' : 'checkout',
+        origin: released ? released.origin : srcDir,
+        tag: 'v1.0.0',
+        commit: released ? released.commit : finalManifest.commit,
+        manifest_sha256: sha256(manifestRaw),
+        commit_pinned: Boolean(released),
+      },
+      skills: skillDigests,
+    }, null, 2) + '\n',
+  );
+
+  if (editSkill && editText) {
+    fs.appendFileSync(path.join(paths.skills, editSkill, 'SKILL.md'), editText);
+  }
+
+  return { env, paths, manifest: finalManifest, released, srcDir };
+}
+
+function makeFakeGh({ login = 'testuser', issues = [], createFail = false, createIssueUrl = null, apiFail = false, calls = [] } = {}) {
+  return (args) => {
+    calls.push(args);
+    if (args[0] === 'api' && args[1] === 'user') {
+      if (!login) return { missing: false, status: 1, stdout: '', stderr: 'not logged in' };
+      return { missing: false, status: 0, stdout: login + '\n', stderr: '' };
+    }
+    if (args[0] === 'api' && String(args[1]).startsWith('repos/')) {
+      if (apiFail) return { missing: false, status: 1, stdout: '', stderr: 'HTTP 503 Service Unavailable' };
+      return { missing: false, status: 0, stdout: JSON.stringify(issues), stderr: '' };
+    }
+    if (args[0] === 'issue' && args[1] === 'create') {
+      if (createFail) return { missing: false, status: 1, stdout: '', stderr: 'Post timeout: context deadline exceeded' };
+      const url = createIssueUrl ?? 'https://github.com/garrytan/gskills/issues/999';
+      return { missing: false, status: 0, stdout: url + '\n', stderr: '' };
+    }
+    return { missing: false, status: 1, stdout: '', stderr: 'unexpected gh call: ' + args.join(' ') };
+  };
+}
+
+describe('gskills propose: Root 3 base verification, repair, locked-upstream, and path hygiene', () => {
+  test('diffs strictly against verified Root 3 base, writes bundle under $GSKILLS_HOME even with HOME read-only, and includes repro fields', async () => {
+    const root = testDir('propose-basic');
+    const { env, paths } = makeProposeEnv(root);
+
+    // Mount HOME read-only (0555) to verify zero writes to $HOME when GSKILLS_HOME is set!
+    fs.chmodSync(env.HOME, 0o555);
+    try {
+      const res = await proposeSkill('fixture-plain-helper', {
+        paths,
+        env,
+        summary: 'Clarify whitespace trimming behavior.',
+        repro: {
+          prompt: 'Run helper with trailing spaces in input',
+          expected: 'Whitespace is trimmed cleanly',
+          actual: 'Previous version kept trailing space',
+        },
+      });
+
+      expect(res.ok).toBe(true);
+      expect(res.status).toBe('draft');
+      expect(res.bundle_dir.startsWith(paths.gskills)).toBe(true);
+      expect(fs.existsSync(res.proposal_path)).toBe(true);
+      expect(fs.existsSync(res.patch_path)).toBe(true);
+
+      // Exact-byte canonical digest & consent_token check:
+      expect(extractDigestMarker(res.body)).toBe(res.content_digest);
+      expect(res.body.split(formatDigestMarker(res.content_digest)).length - 1).toBe(1);
+      expect(res.consent_token).toBe(computeConsentToken(res.destination, res.title, res.body));
+      expect(res.body).toContain('## Repro Task');
+      expect(res.body).toContain('Run helper with trailing spaces in input');
+      expect(res.bundle.repro.expected).toBe('Whitespace is trimmed cleanly');
+    } finally {
+      fs.chmodSync(env.HOME, 0o755);
+    }
+  });
+
+  test('refuses missing/tampered Root 3 base with GSKILLS_PROPOSE_BASE_UNVERIFIED and repairs via --repair-base preserving live edits', async () => {
+    const root = testDir('propose-repair');
+    const { env, paths, released } = makeProposeEnv(root, { withRelease: true });
+    expect(released).not.toBeNull();
+    const liveEditBefore = fs.readFileSync(path.join(paths.skills, 'fixture-plain-helper', 'SKILL.md'), 'utf8');
+
+    // Tamper with Root 3 app/skills/<slug>
+    fs.appendFileSync(path.join(paths.app, 'skills', 'fixture-plain-helper', 'SKILL.md'), '\nCORRUPTED\n');
+    expect(verifyRoot3Base(paths, 'fixture-plain-helper').ok).toBe(false);
+
+    let caught = null;
+    try {
+      await proposeSkill('fixture-plain-helper', { paths, env });
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught?.code).toBe('GSKILLS_PROPOSE_BASE_UNVERIFIED');
+    expect(caught?.exit).toBe(5);
+    expect(caught?.fix).toContain('--repair-base');
+
+    // Repair from pinned same-release (delete app/skills/<slug> completely too!)
+    fs.rmSync(path.join(paths.app, 'skills', 'fixture-plain-helper'), { recursive: true, force: true });
+    const repaired = await proposeSkill('fixture-plain-helper', { paths, env, repairBase: true });
+    expect(repaired.ok).toBe(true);
+    expect(repaired.bundle.base_repaired?.repaired).toBe(true);
+    expect(verifyRoot3Base(paths, 'fixture-plain-helper').ok).toBe(true);
+    // Live edits in $GSKILLS_HOME/skills/<slug> are 100% preserved!
+    expect(fs.readFileSync(path.join(paths.skills, 'fixture-plain-helper', 'SKILL.md'), 'utf8')).toBe(liveEditBefore);
+  });
+
+  test('refuses locked upstream GBrain skills (GSKILLS_PROPOSE_LOCKED_UPSTREAM exit 5) and matches coverage/gbrain-skills.json parity', async () => {
+    const cov = JSON.parse(fs.readFileSync(path.join(REPO, 'coverage', 'gbrain-skills.json'), 'utf8'));
+    const expectedLocked = Object.entries(cov.skills)
+      .filter(([, v]) => v.disposition === 'move' && v.maintained_in !== 'gskills')
+      .map(([k]) => k)
+      .sort();
+    expect([...LOCKED_UPSTREAM_FALLBACK].sort()).toEqual(expectedLocked);
+
+    const root = testDir('propose-locked');
+    const { env, paths } = makeProposeEnv(root);
+    // Write a locked-upstream-skills.json under $GSKILLS_HOME/config/ marking fixture-plain-helper as locked.
+    const customLocked = path.join(paths.config, 'locked-upstream-skills.json');
+    fs.writeFileSync(customLocked, JSON.stringify({ skills: ['fixture-plain-helper'] }) + '\n');
+    expect(loadLockedUpstreamSkills({ gskills: paths.gskills }).skills.has('fixture-plain-helper')).toBe(true);
+
+    let err = null;
+    try {
+      await proposeSkill('fixture-plain-helper', { paths, env });
+    } catch (e) {
+      err = e;
+    }
+    expect(err?.code).toBe('GSKILLS_PROPOSE_LOCKED_UPSTREAM');
+    expect(err?.exit).toBe(5);
+    expect(err?.fix).toContain('garrytan/gbrain');
+
+    // Corrupt locked-upstream-skills.json -> fail closed!
+    fs.writeFileSync(customLocked, '{ bad json');
+    expect(loadLockedUpstreamSkills({ gskills: paths.gskills }).ok).toBe(false);
+  });
+
+  test('blocks secrets, denylist terms, security reports, symlinks, binaries, and oversized diffs with zero bundle writes and zero secret leaks', async () => {
+    const root = testDir('propose-firewall');
+    const { env, paths } = makeProposeEnv(root, { editText: '\nSecret: ' + syntheticGhToken + '\n' });
+
+    let privErr = null;
+    try {
+      await proposeSkill('fixture-plain-helper', { paths, env });
+    } catch (e) {
+      privErr = e;
+    }
+    expect(privErr?.code).toBe('GSKILLS_PROPOSE_PRIVACY_BLOCKED');
+    expect(privErr?.exit).toBe(5);
+    expect(JSON.stringify(privErr)).not.toContain(syntheticGhToken);
+    expect(fs.existsSync(proposePaths(paths).proposals)).toBe(false);
+
+    // Security report redirect (--security and CVE keyword)
+    const rootSec = testDir('propose-security');
+    const secEnv = makeProposeEnv(rootSec);
+    let secErr = null;
+    try {
+      await proposeSkill('fixture-plain-helper', { paths: secEnv.paths, env: secEnv.env, securityFlag: true });
+    } catch (e) {
+      secErr = e;
+    }
+    expect(secErr?.code).toBe('GSKILLS_PROPOSE_SECURITY_REDIRECT');
+    expect(secErr?.exit).toBe(5);
+    expect(secErr?.fix).toContain('SECURITY.md');
+
+    let cveErr = null;
+    try {
+      await proposeSkill('fixture-plain-helper', { paths: secEnv.paths, env: secEnv.env, title: 'Fix CVE-2026-44444 exploit' });
+    } catch (e) {
+      cveErr = e;
+    }
+    expect(cveErr?.code).toBe('GSKILLS_PROPOSE_SECURITY_REDIRECT');
+    expect(cveErr?.exit).toBe(5);
+
+    // Symlink inside candidate skill refused
+    const rootSym = testDir('propose-symlink');
+    const symEnv = makeProposeEnv(rootSym);
+    fs.symlinkSync('/etc/hosts', path.join(symEnv.paths.skills, 'fixture-plain-helper', 'bad-link.txt'));
+    let symErr = null;
+    try {
+      await proposeSkill('fixture-plain-helper', { paths: symEnv.paths, env: symEnv.env });
+    } catch (e) {
+      symErr = e;
+    }
+    expect(symErr?.code).toBe('GSKILLS_PROPOSE_TOO_LARGE');
+    expect(symErr?.exit).toBe(5);
+
+    // Binary file inside candidate refused
+    const rootBin = testDir('propose-binary');
+    const binEnv = makeProposeEnv(rootBin);
+    fs.writeFileSync(path.join(binEnv.paths.skills, 'fixture-plain-helper', 'img.bin'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01]));
+    let binErr = null;
+    try {
+      await proposeSkill('fixture-plain-helper', { paths: binEnv.paths, env: binEnv.env });
+    } catch (e) {
+      binErr = e;
+    }
+    expect(binErr?.code).toBe('GSKILLS_PROPOSE_TOO_LARGE');
+  });
+});
+
+describe('gskills propose: human terminal gate, --via issue-url, --via private-drop, label-free gh, idempotency & shipped lookup', () => {
+  test('agent harness / non-TTY refuses --submit with GSKILLS_MINE_NEEDS_PERSON (exit 6) naming --via issue-url, while --via issue-url succeeds zero-network (including >7500 paste fallback)', async () => {
+    const root = testDir('propose-headless');
+    const { env, paths } = makeProposeEnv(root);
+    const agentEnv = { ...env, CLAUDECODE: '1' };
+    const calls = [];
+    const ghRunner = makeFakeGh({ calls });
+
+    let err = null;
+    try {
+      await proposeSkill('fixture-plain-helper', {
+        paths,
+        env: agentEnv,
+        submit: true,
+        terminal: { isTTY: true, ask: async () => 'yes' },
+        ghRunner,
+      });
+    } catch (e) {
+      err = e;
+    }
+    expect(err?.code).toBe('GSKILLS_MINE_NEEDS_PERSON');
+    expect(err?.exit).toBe(6);
+    expect(err?.fix).toContain('--via issue-url');
+    expect(calls.length).toBe(0);
+
+    // --via issue-url succeeds from headless agent with zero network calls and no labels param!
+    const urlRes = await proposeSkill('fixture-plain-helper', {
+      paths,
+      env: agentEnv,
+      via: 'issue-url',
+      terminal: { isTTY: false, ask: async () => '' },
+      ghRunner,
+    });
+    expect(urlRes.status).toBe('url_prepared');
+    expect(urlRes.paste_fallback).toBe(false);
+    expect(urlRes.url).toContain('https://github.com/garrytan/gskills/issues/new?title=');
+    expect(urlRes.url).not.toContain('labels=');
+    expect(calls.length).toBe(0);
+
+    // > 7500 chars triggers paste fallback
+    const bigBody = 'x'.repeat(MAX_ISSUE_URL_CHARS + 500);
+    const bigUrl = buildIssueUrl({ repo: 'garrytan/gskills', title: 'Large proposal', finalBody: bigBody });
+    expect(bigUrl.paste_fallback).toBe(true);
+    expect(bigUrl.url).toBe('https://github.com/garrytan/gskills/issues/new?title=Large%20proposal');
+  });
+
+  test('--via private-drop runs the same fail-closed firewall and stages cleanly with zero public exposure from headless agents', async () => {
+    const root = testDir('propose-private-drop');
+    const { env, paths } = makeProposeEnv(root);
+    const agentEnv = { ...env, CLAUDECODE: '1' };
+
+    // Unconfigured -> GSKILLS_PROPOSE_PRIVATE_DROP_UNCONFIGURED
+    let unconf = null;
+    try {
+      await proposeSkill('fixture-plain-helper', { paths, env: agentEnv, via: 'private-drop' });
+    } catch (e) {
+      unconf = e;
+    }
+    expect(unconf?.code).toBe('GSKILLS_PROPOSE_PRIVATE_DROP_UNCONFIGURED');
+    expect(unconf?.exit).toBe(5);
+
+    // Configured private drop succeeds from headless agent
+    const dropDir = path.join(root, 'first-party-inbox');
+    const dropRes = await proposeSkill('fixture-plain-helper', {
+      paths,
+      env: { ...agentEnv, GSKILLS_PRIVATE_DROP_DIR: dropDir },
+      via: 'private-drop',
+      terminal: { isTTY: false, ask: async () => '' },
+    });
+    expect(dropRes.status).toBe('dropped_private');
+    expect(fs.existsSync(path.join(dropRes.drop_path, 'proposal.md'))).toBe(true);
+    expect(fs.existsSync(path.join(dropRes.drop_path, 'patch.diff'))).toBe(true);
+    expect(fs.existsSync(path.join(dropRes.drop_path, 'bundle.json'))).toBe(true);
+
+    // Firewall still blocks planted denylist term on private-drop!
+    fs.mkdirSync(path.join(paths.gskills, 'private'), { recursive: true, mode: 0o700 });
+    const termsPath = path.join(paths.gskills, 'private', 'redaction-terms.txt');
+    fs.writeFileSync(termsPath, syntheticDenylist + '\n', { mode: 0o600 });
+    fs.chmodSync(termsPath, 0o600);
+    fs.appendFileSync(path.join(paths.skills, 'fixture-plain-helper', 'SKILL.md'), '\n' + syntheticDenylist + '\n');
+    let blocked = null;
+    try {
+      await proposeSkill('fixture-plain-helper', {
+        paths,
+        env: { ...agentEnv, GSKILLS_PRIVATE_DROP_DIR: dropDir },
+        via: 'private-drop',
+      });
+    } catch (e) {
+      blocked = e;
+    }
+    expect(blocked?.code).toBe('GSKILLS_PROPOSE_PRIVACY_BLOCKED');
+    expect(JSON.stringify(blocked)).not.toContain(syntheticDenylist);
+  });
+
+  test('human terminal --submit never passes --label, verifies exact consent token, deduplicates, and recovers unknown state via creator+state=all+since query', async () => {
+    const root = testDir('propose-submit');
+    const { env, paths } = makeProposeEnv(root);
+
+    // 1. Draft first to get exact consent_token
+    const draft = await proposeSkill('fixture-plain-helper', { paths, env });
+
+    // Wrong consent token -> exit 7 stale
+    let mismatch = null;
+    try {
+      await proposeSkill('fixture-plain-helper', {
+        paths,
+        env,
+        submit: true,
+        confirm: '0'.repeat(64),
+        terminal: { isTTY: true, ask: async () => 'yes' },
+        ghRunner: makeFakeGh(),
+      });
+    } catch (e) {
+      mismatch = e;
+    }
+    expect(mismatch?.code).toBe('GSKILLS_PROPOSE_CONSENT_MISMATCH');
+    expect(mismatch?.exit).toBe(7);
+
+    // 2. Simulate transport failure on gh issue create -> GSKILLS_PROPOSE_SUBMIT_UNKNOWN (exit 8)
+    const failCalls = [];
+    const logs = [];
+    let unknownErr = null;
+    try {
+      await proposeSkill('fixture-plain-helper', {
+        paths,
+        env,
+        submit: true,
+        confirm: draft.consent_token,
+        terminal: { isTTY: true, ask: async () => 'yes' },
+        ghRunner: makeFakeGh({ createFail: true, calls: failCalls }),
+        log: (l) => logs.push(l),
+      });
+    } catch (e) {
+      unknownErr = e;
+    }
+    expect(unknownErr?.code).toBe('GSKILLS_PROPOSE_SUBMIT_UNKNOWN');
+    expect(unknownErr?.exit).toBe(8);
+    expect(unknownErr?.side).toBe('unknown');
+    expect(unknownErr?.retries).toBe(0);
+
+    // Exact title and body were displayed on approval path!
+    const printed = logs.join('\n');
+    expect(printed).toContain(draft.title);
+    expect(printed).toContain(formatDigestMarker(draft.content_digest));
+
+    // Verify gh issue create NEVER passed --label!
+    const createCall = failCalls.find((c) => c[0] === 'issue' && c[1] === 'create');
+    expect(createCall).toBeDefined();
+    expect(createCall).not.toContain('--label');
+    expect(createCall).not.toContain('-l');
+
+    // 3. Inconclusive status check (API 503) leaves state unknown with zero auto-resend!
+    const incCalls = [];
+    const incStatus = proposeStatus(draft.bundle_id, {
+      paths,
+      env,
+      ghRunner: makeFakeGh({ apiFail: true, calls: incCalls }),
+    });
+    expect(incStatus.proposals[0].status).toBe('unknown');
+    expect(incStatus.proposals[0].remote_check?.conclusive).toBe(false);
+    expect(incStatus.proposals[0].remote_check?.auto_resend).toBe(false);
+    expect(incCalls.some((c) => c[0] === 'issue' && c[1] === 'create')).toBe(false);
+
+    // 4. Status check queries GET repos/garrytan/gskills/issues?creator=testuser&state=all&since=... and resolves even a CLOSED issue!
+    const okCalls = [];
+    const okStatus = proposeStatus(draft.bundle_id, {
+      paths,
+      env,
+      ghRunner: makeFakeGh({
+        calls: okCalls,
+        issues: [{
+          number: 777,
+          state: 'closed',
+          html_url: 'https://github.com/garrytan/gskills/issues/777',
+          body: 'Submitted\n' + formatDigestMarker(draft.content_digest),
+        }],
+      }),
+    });
+    const queryArg = okCalls.find((c) => c[0] === 'api' && String(c[1]).startsWith('repos/'))?.[1];
+    expect(queryArg).toContain('repos/garrytan/gskills/issues?');
+    expect(queryArg).toContain('creator=testuser');
+    expect(queryArg).toContain('state=all');
+    expect(queryArg).toContain('since=');
+    expect(queryArg).not.toContain('labels=');
+    expect(okStatus.proposals[0].status).toBe('submitted');
+    expect(okStatus.proposals[0].issue_url).toBe('https://github.com/garrytan/gskills/issues/777');
+
+    // 5. Re-submitting same digest deduplicates immediately without calling gh issue create!
+    const dupCalls = [];
+    const dupRes = await proposeSkill('fixture-plain-helper', {
+      paths,
+      env,
+      submit: true,
+      confirm: draft.consent_token,
+      terminal: { isTTY: true, ask: async () => 'yes' },
+      ghRunner: makeFakeGh({ calls: dupCalls }),
+    });
+    expect(dupRes.status).toBe('submitted');
+    expect(dupRes.deduped).toBe(true);
+    expect(dupRes.issue_url).toBe('https://github.com/garrytan/gskills/issues/777');
+    expect(dupCalls.some((c) => c[0] === 'issue' && c[1] === 'create')).toBe(false);
+  });
+
+  test('recognizes maintainer-verified proposal_digest -> released_commit/skill_digest disposition even after clean-room rewrite', async () => {
+    const root = testDir('propose-shipped');
+    const { env, paths } = makeProposeEnv(root);
+    const draft = await proposeSkill('fixture-plain-helper', { paths, env });
+
+    const dispFile = path.join(paths.config, 'proposal-dispositions.json');
+    fs.writeFileSync(dispFile, JSON.stringify({
+      schema_version: 1,
+      dispositions: {
+        [draft.content_digest]: {
+          skill: 'fixture-plain-helper',
+          released_commit: 'abcdef0123456789abcdef0123456789abcdef01',
+          skill_digest: '9999999999999999999999999999999999999999999999999999999999999999',
+          release_tag: 'v1.1.0',
+          pr_number: 120,
+          note: 'Clean-room rebuilt and shipped in v1.1.0.',
+        },
+      },
+    }, null, 2) + '\n');
+
+    const shipped = matchShippedProposals(paths);
+    expect(shipped.length).toBe(1);
+    expect(shipped[0].matched_by).toBe('maintainer_disposition');
+    expect(shipped[0].release_tag).toBe('v1.1.0');
+    expect(shipped[0].released_commit).toBe('abcdef0123456789abcdef0123456789abcdef01');
+
+    const status = proposeStatus(draft.bundle_id, { paths, env, resolveRemote: false });
+    expect(status.shipped_count).toBe(1);
+    expect(status.proposals[0].shipped?.pr_number).toBe(120);
+  });
+
+  test('wraps unexpected propose errors in GSKILLS_PROPOSE_UNEXPECTED (never GSKILLS_UNEXPECTED install rollback)', async () => {
+    const root = testDir('propose-unexpected');
+    const { env, paths } = makeProposeEnv(root);
+    // Point $GSKILLS_HOME/proposals at a regular file so mkdirSync throws ENOTDIR (unexpected runtime error)
+    fs.writeFileSync(path.join(paths.gskills, 'proposals'), 'blocking-file');
+    const r = run(process.execPath, [path.join(REPO, 'lib', 'install', 'cli.mjs'), 'propose', 'fixture-plain-helper', '--json'], env);
+    expect(r.status).toBe(1);
+    const parsed = JSON.parse(r.stderr.trim().split('\n').pop());
+    expect(parsed.error.code).toBe('GSKILLS_PROPOSE_UNEXPECTED');
+    expect(parsed.error.code).not.toBe('GSKILLS_UNEXPECTED');
+    expect(parsed.error.fix).not.toContain('install.mjs --rollback');
+  });
+
+  test('covers GSKILLS_PROPOSE_UNAUTH, GSKILLS_PROPOSE_DECLINED, GSKILLS_PROPOSE_BUSY, GSKILLS_PROPOSE_NO_CHANGES, and full CLI subprocess paths', async () => {
+    const root = testDir('propose-edge-codes');
+    const { env, paths } = makeProposeEnv(root);
+
+    // Interactive decline -> GSKILLS_PROPOSE_DECLINED (exit 5)
+    let declined = null;
+    try {
+      await proposeSkill('fixture-plain-helper', {
+        paths,
+        env,
+        submit: true,
+        terminal: { isTTY: true, ask: async () => 'no' },
+        ghRunner: makeFakeGh(),
+      });
+    } catch (e) { declined = e; }
+    expect(declined?.code).toBe('GSKILLS_PROPOSE_DECLINED');
+    expect(declined?.exit).toBe(5);
+
+    // Unauthenticated gh -> GSKILLS_PROPOSE_UNAUTH (exit 5) naming --via issue-url
+    let unauth = null;
+    try {
+      await proposeSkill('fixture-plain-helper', {
+        paths,
+        env,
+        submit: true,
+        terminal: { isTTY: true, ask: async () => 'yes' },
+        ghRunner: makeFakeGh({ login: null }),
+      });
+    } catch (e) { unauth = e; }
+    expect(unauth?.code).toBe('GSKILLS_PROPOSE_UNAUTH');
+    expect(unauth?.exit).toBe(5);
+    expect(unauth?.fix).toContain('--via issue-url');
+
+    // Per-digest lock held by live PID -> GSKILLS_PROPOSE_BUSY (exit 1)
+    const draft = await proposeSkill('fixture-plain-helper', { paths, env });
+    const pp = proposePaths(paths);
+    fs.mkdirSync(pp.locks, { recursive: true, mode: 0o700 });
+    const lockFile = path.join(pp.locks, draft.content_digest + '.lock');
+    fs.writeFileSync(lockFile, JSON.stringify({ pid: process.pid, created_at: new Date().toISOString() }), { mode: 0o600 });
+    let busy = null;
+    try {
+      await proposeSkill('fixture-plain-helper', {
+        paths,
+        env,
+        submit: true,
+        confirm: draft.consent_token,
+        terminal: { isTTY: true, ask: async () => 'yes' },
+        ghRunner: makeFakeGh(),
+      });
+    } catch (e) { busy = e; }
+    fs.rmSync(lockFile, { force: true });
+    expect(busy?.code).toBe('GSKILLS_PROPOSE_BUSY');
+    expect(busy?.exit).toBe(1);
+
+    // CLI subprocess: non-TTY --submit exits 6 (GSKILLS_MINE_NEEDS_PERSON), --via issue-url exits 0, propose status exits 0
+    const subFail = run(process.execPath, [path.join(REPO, 'lib', 'install', 'cli.mjs'), 'propose', 'fixture-plain-helper', '--submit', '--json'], env);
+    expect(subFail.status).toBe(6);
+    const subErr = JSON.parse(subFail.stderr.trim().split('\n').pop()).error;
+    expect(subErr.code).toBe('GSKILLS_MINE_NEEDS_PERSON');
+    expect(subErr.fix).toContain('--via issue-url');
+
+    const urlCli = run(process.execPath, [path.join(REPO, 'lib', 'install', 'cli.mjs'), 'propose', 'fixture-plain-helper', '--via', 'issue-url', '--json'], env);
+    expect(urlCli.status, urlCli.stderr).toBe(0);
+    expect(JSON.parse(urlCli.stdout).status).toBe('url_prepared');
+
+    const statusCli = run(process.execPath, [path.join(REPO, 'lib', 'install', 'cli.mjs'), 'propose', 'status', '--no-remote', '--json'], env);
+    expect(statusCli.status, statusCli.stderr).toBe(0);
+    expect(JSON.parse(statusCli.stdout).count).toBeGreaterThanOrEqual(1);
+
+    // Unedited skill -> GSKILLS_PROPOSE_NO_CHANGES (exit 2)
+    const cleanRoot = testDir('propose-nochange');
+    const clean = makeProposeEnv(cleanRoot, { editSkill: null, editText: null });
+    let noChg = null;
+    try {
+      await proposeSkill('fixture-plain-helper', { paths: clean.paths, env: clean.env });
+    } catch (e) { noChg = e; }
+    expect(noChg?.code).toBe('GSKILLS_PROPOSE_NO_CHANGES');
+    expect(noChg?.exit).toBe(2);
+  });
+});
