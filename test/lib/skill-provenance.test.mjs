@@ -18,7 +18,9 @@ import {
   isLockedUpstreamSkill,
   loadLockedUpstreamSkills,
   normalizeAuthorModel,
+  splitSkillDocument,
   stampSkillFrontmatter,
+  stripProvenanceFrontmatter,
   validateCanonicalAuthoredBy,
   validateCanonicalPanelModel,
   validateEvalBlock,
@@ -412,7 +414,7 @@ describe('5-reader YAML round-trip across all repo frontmatter parsers', () => {
           skill_sha256: digest,
           closure_sha256: closure,
           suite_sha256: suite,
-          run_id: 'run-20261211-001',
+          run_id: 'run-roundtrip-a',
           source: 'gskills-eval',
         },
         skillsRoots: [tmp],
@@ -585,9 +587,10 @@ describe('atomic stampSkillFrontmatter safety and concurrency guarantees', () =>
           updatedAt: '2026-12-11',
           stagedPatchDir: stagedDir,
           nowUtc,
-          beforeCommitHook: () => {
+          lockFn: () => {
             modifiedRaw = fs.readFileSync(path.join(raceDir, 'SKILL.md'), 'utf8') + '\nConcurrent user edit.\n';
             fs.writeFileSync(path.join(raceDir, 'SKILL.md'), modifiedRaw);
+            return () => {};
           },
         });
       } catch (e) {
@@ -601,6 +604,123 @@ describe('atomic stampSkillFrontmatter safety and concurrency guarantees', () =>
       expect(fs.existsSync(patchPath)).toBe(true);
       expect(fs.readFileSync(patchPath, 'utf8')).toContain('authored_by: human/maintainer');
       expect(fs.readFileSync(patchPath, 'utf8')).toContain('expected_sha256');
+
+      // Staged patch filename traversal blocked even when frontmatter name contains ../
+      const travDir = writeSkill(tmp, 'trav-skill', 'name: "../../outside-escape"\ndescription: Traversal test.');
+      const travStagedDir = path.join(tmp, 'trav-staged');
+      let travErr = null;
+      try {
+        stampSkillFrontmatter(travDir, {
+          model: 'human/maintainer',
+          updatedAt: '2026-12-11',
+          nowUtc,
+          stagedPatchDir: travStagedDir,
+          lockFn: () => {
+            fs.appendFileSync(path.join(travDir, 'SKILL.md'), '\nConcurrent edit.\n');
+            return () => {};
+          },
+        });
+      } catch (e) {
+        travErr = e;
+      }
+      expect(travErr?.code).toBe('GSKILLS_STAMP_STALE');
+      const travPatch = travErr?.context?.staged_patch;
+      expect(travPatch).toBeTruthy();
+      expect(path.dirname(path.resolve(travPatch))).toBe(path.resolve(travStagedDir));
+      expect(fs.existsSync(travPatch)).toBe(true);
+
+      // Symlinked parent directory rejected by both computeSkillContentDigest and stampSkillFrontmatter
+      const realParent = path.join(tmp, 'real-parent');
+      writeSkill(realParent, 'inner-skill', 'name: inner-skill\ndescription: Inner skill.');
+      const linkParent = path.join(tmp, 'link-parent');
+      fs.symlinkSync(realParent, linkParent);
+      const viaLinkParent = path.join(linkParent, 'inner-skill');
+      expect(() => computeSkillContentDigest(viaLinkParent)).toThrow(/symbolic link/i);
+      expect(() => stampSkillFrontmatter(viaLinkParent, { model: 'human/maintainer', updatedAt: '2026-12-11', nowUtc })).toThrow(/symbolic link/i);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test('parseTopLevelBlocks preserves column-0 YAML sequences and internal comments; splitSkillDocument isolates LF frontmatter from CRLF body and empty frontmatter', () => {
+    const tmp = makeTmpDir();
+    try {
+      const nowUtc = Date.UTC(2026, 11, 11, 12, 0, 0);
+
+      // Column-0 list items under triggers: and do_not_use_when: must never merge on replacement
+      const col0Dir = writeSkill(
+        tmp,
+        'col0-list',
+        'name: col0-list\ndescription: Column zero sequence skill.\ntriggers:\n- positive trigger one\ndo_not_use_when:\n- old negative boundary\n- second old boundary\nuse_when:\n- old shorthand',
+      );
+      stampSkillFrontmatter(col0Dir, {
+        model: 'human/maintainer',
+        updatedAt: '2026-12-11',
+        whenToUse: 'Use for column-zero YAML tests.',
+        doNotUseWhen: ['Do not use for unrelated tasks.'],
+        nowUtc,
+      });
+      const updated = fs.readFileSync(path.join(col0Dir, 'SKILL.md'), 'utf8');
+      expect(updated).not.toContain('old negative boundary');
+      expect(updated).not.toContain('second old boundary');
+      expect(updated).not.toContain('old shorthand');
+      expect(updated).toContain('positive trigger one');
+      expect(updated).toContain('Do not use for unrelated tasks.');
+
+      // Column-0 comment inside eval: block is stripped cleanly when stripping provenance
+      const commentedDoc = [
+        '---',
+        'name: comment-demo',
+        'description: Comment inside eval.',
+        'eval:',
+        '  score: 0.9',
+        '# comment inside eval block',
+        '  pass: true',
+        '# comment before next key',
+        'triggers:',
+        '  - alpha',
+        '---',
+        '# Body',
+        '',
+      ].join('\n');
+      const stripped = stripProvenanceFrontmatter(commentedDoc);
+      expect(stripped).not.toContain('score: 0.9');
+      expect(stripped).not.toContain('pass: true');
+      expect(stripped).toContain('# comment before next key');
+      expect(stripped).toContain('triggers:');
+
+      // LF frontmatter + CRLF body must keep LF frontmatter and pass round-trip
+      const crlfDir = path.join(tmp, 'crlf-body');
+      fs.mkdirSync(crlfDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(crlfDir, 'SKILL.md'),
+        '---\nname: crlf-body\ndescription: LF frontmatter with CRLF body.\n---\n# Body\r\nLine two\r\n',
+      );
+      const crlfRes = stampSkillFrontmatter(crlfDir, { model: 'human/maintainer', updatedAt: '2026-12-11', nowUtc });
+      expect(crlfRes.ok).toBe(true);
+      const crlfAfter = fs.readFileSync(path.join(crlfDir, 'SKILL.md'), 'utf8');
+      expect(crlfAfter.startsWith('---\n')).toBe(true);
+      expect(crlfAfter).toContain('# Body\r\nLine two\r\n');
+
+      // Empty frontmatter must not scan into body horizontal rules
+      const emptySplit = splitSkillDocument('---\n---\n# Heading\n---\nAfter rule\n');
+      expect(emptySplit.hasFrontmatter).toBe(true);
+      expect(emptySplit.fmLines).toEqual([]);
+      expect(emptySplit.body).toBe('# Heading\n---\nAfter rule\n');
+
+      // Broken/symlinked required composes dependency returns ok:false -> EVAL_STALE instead of throwing
+      const depDir = writeSkill(tmp, 'bad-dep', 'name: bad-dep\ndescription: Dep with symlink.');
+      fs.symlinkSync('/etc/hosts', path.join(depDir, 'evil.txt'));
+      const parentDir = writeSkill(
+        tmp,
+        'parent-skill',
+        'name: parent-skill\ndescription: Composes bad dep.\nauthored_by: human/maintainer\nupdated_at: "2026-12-11"\ncomposes:\n  - skill: bad-dep\n    mode: required\neval:\n  score: 0.9\n  panel:\n    - anthropic/claude-opus-5-5\n  date: "2026-12-11"\n  pass: true\n  skill_sha256: "' + 'a'.repeat(64) + '"\n  closure_sha256: "' + 'b'.repeat(64) + '"\n  suite_sha256: "' + 'c'.repeat(64) + '"\n  run_id: "run-bad-dep"\n  source: "gskills-eval"',
+      );
+      const closure = computeClosureDigest(parentDir, { skillsRoots: [tmp] });
+      expect(closure.ok).toBe(false);
+      expect(closure.error).toContain('bad-dep');
+      const provCheck = validateSkillProvenance(parentDir, { skillsRoots: [tmp], nowUtc });
+      expect(provCheck.warnings.some((w) => w.code === 'EVAL_STALE' && w.reason === 'closure_unavailable')).toBe(true);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

@@ -4,6 +4,7 @@
 // exit 4, side: "partial", eval-stamp.json written, SKILL.md untouched) from
 // measured outcome (valid passing AND valid failing runs stamp real pass/score
 // so regressions overwrite stale green stamps).
+import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { replaceFile } from "./custody.ts";
@@ -13,10 +14,11 @@ import {
   computeSkillContentDigest,
   computeSuiteDigest,
   DEFAULT_PASS_THRESHOLD,
+  detectLockedUpstreamSkill,
   formatUtcDate,
-  isLockedUpstreamSkill,
   normalizeAuthorModel,
   ProvenanceError,
+  RUN_ID_RE,
   stampSkillFrontmatter,
 } from "../../lib/skill-provenance.mjs";
 
@@ -67,8 +69,8 @@ export interface StampEvalSuccess {
 
 export interface StampEvalFailure {
   ok: false;
-  exit: 4 | 5 | 7 | 2;
-  code: "GSKILLS_STAMP_DECLINED" | "GSKILLS_STAMP_LOCKED_UPSTREAM" | "GSKILLS_STAMP_STALE" | "GSKILLS_STAMP_INVALID";
+  exit: 1 | 2 | 4 | 5 | 7;
+  code: "GSKILLS_STAMP_DECLINED" | "GSKILLS_STAMP_LOCKED_UPSTREAM" | "GSKILLS_STAMP_STALE" | "GSKILLS_STAMP_INVALID" | "GSKILLS_LOCKED_REGISTRY_INVALID";
   side: "partial" | "none";
   message: string;
   run_id: string;
@@ -168,6 +170,53 @@ function readJsonIfRegular(filePath: string): Record<string, unknown> | null {
   }
 }
 
+function resolveTargetArm(byArm: Record<string, Record<string, unknown>>): string | null {
+  const entries = Object.entries(byArm);
+  const editedByKind = entries.find(([, v]) => v && typeof v === "object" && v.kind === "edited");
+  if (editedByKind) return editedByKind[0];
+  const fullByKind = entries.find(([, v]) => v && typeof v === "object" && v.kind === "full");
+  if (fullByKind) return fullByKind[0];
+  if (byArm.edited && typeof byArm.edited === "object") return "edited";
+  if (byArm.full && typeof byArm.full === "object") return "full";
+  return null;
+}
+
+function resolveRunId(
+  outDir: string,
+  record: Record<string, unknown> | null,
+  runDoc: Record<string, unknown> | null,
+  runArms: Record<string, unknown> | null,
+): string {
+  const explicit =
+    (typeof record?.run_id === "string" && record.run_id.trim()) ||
+    (typeof runDoc?.run_id === "string" && runDoc.run_id.trim()) ||
+    (typeof runArms?.run_id === "string" && runArms.run_id.trim()) ||
+    null;
+  if (explicit) return explicit;
+  const rawBase = basename(outDir);
+  const cleaned = rawBase.replace(/[^A-Za-z0-9._:-]/g, "-");
+  const candidate = "eval-" + (cleaned || "run");
+  if (candidate.length <= 128 && RUN_ID_RE.test(candidate)) return candidate;
+  const hash = createHash("sha256").update(rawBase).digest("hex").slice(0, 12);
+  const head = (cleaned || "run").slice(0, 110).replace(/-+$/, "") || "run";
+  return "eval-" + head + "-" + hash;
+}
+
+function resolveLiveSuite(candidates: readonly string[]) {
+  const seen = new Set<string>();
+  let fallback = computeSuiteDigest(candidates[0] ?? ".");
+  for (const dir of candidates) {
+    if (!dir) continue;
+    const abs = resolve(dir);
+    if (seen.has(abs)) continue;
+    seen.add(abs);
+    const suite = computeSuiteDigest(abs);
+    if (suite.available && suite.digest) return suite;
+    fallback = suite;
+  }
+  return fallback;
+}
+
 export function stampEvalFromRun(options: StampEvalOptions): StampEvalResult {
   const outDir = resolve(options.outDir);
   const repoRoot = resolve(options.repoRoot ?? REPO);
@@ -176,6 +225,7 @@ export function stampEvalFromRun(options: StampEvalOptions): StampEvalResult {
 
   const recordPath = join(outDir, "record.json");
   const record = readJsonIfRegular(recordPath);
+  const runDoc = readJsonIfRegular(join(outDir, "run.json"));
   const runArms = readJsonIfRegular(join(outDir, "gskills-arms.json"));
   const statusDoc = readJsonIfRegular(join(outDir, "gskills-status.json"));
 
@@ -187,23 +237,22 @@ export function stampEvalFromRun(options: StampEvalOptions): StampEvalResult {
   const skill = skillFromRecord ?? skillFromArms ?? (options.skillDir ? basename(resolve(options.skillDir)) : "unknown");
   const skillDir = options.skillDir ? resolve(options.skillDir) : join(repoRoot, "skills", skill);
 
-  const runId =
-    (typeof record?.run_id === "string" && record.run_id.trim()) ||
-    (typeof runArms?.run_id === "string" && runArms.run_id.trim()) ||
-    ("eval-" + basename(outDir).replace(/[^A-Za-z0-9._:-]/g, "-"));
+  const runId = resolveRunId(outDir, record, runDoc, runArms);
 
-  // Fail closed for upstream-locked GBrain skills before touching eval-stamp.json or SKILL.md.
+  // Fail closed for upstream-locked GBrain skills (checking record skill, folder
+  // basename, and SKILL.md frontmatter name:) before touching eval-stamp.json or SKILL.md.
   const lockedRegistryRoot = options.lockedRegistryRoot ?? (existsSync(join(repoRoot, "config", "locked-upstream-skills.json")) ? repoRoot : null);
   try {
-    if (isLockedUpstreamSkill(skill, lockedRegistryRoot ? { root: lockedRegistryRoot } : {})) {
+    const lockedMatch = detectLockedUpstreamSkill(skillDir, [skill], lockedRegistryRoot ? { root: lockedRegistryRoot } : {});
+    if (lockedMatch) {
       return {
         ok: false,
         exit: 5,
         code: "GSKILLS_STAMP_LOCKED_UPSTREAM",
         side: "none",
-        message: "Refused to stamp upstream-locked GBrain skill: " + skill + ".",
+        message: "Refused to stamp upstream-locked GBrain skill: " + lockedMatch + ".",
         run_id: runId,
-        skill,
+        skill: lockedMatch,
         eval_stamp_path: evalStampPath,
         defects: [],
         repair_command: "Stamp provenance upstream in garrytan/gbrain and pull via a gskills.json floor bump.",
@@ -211,11 +260,14 @@ export function stampEvalFromRun(options: StampEvalOptions): StampEvalResult {
       };
     }
   } catch (err) {
-    const code = err instanceof ProvenanceError ? err.code : "GSKILLS_LOCKED_REGISTRY_INVALID";
+    const code =
+      err instanceof ProvenanceError && err.code === "GSKILLS_LOCKED_REGISTRY_INVALID"
+        ? "GSKILLS_LOCKED_REGISTRY_INVALID"
+        : "GSKILLS_LOCKED_REGISTRY_INVALID";
     const msg = err instanceof Error ? err.message : String(err);
     return {
       ok: false,
-      exit: err instanceof ProvenanceError ? err.exit : 1,
+      exit: err instanceof ProvenanceError && err.exit === 1 ? 1 : 1,
       code,
       side: "none",
       message: msg,
@@ -277,7 +329,7 @@ export function stampEvalFromRun(options: StampEvalOptions): StampEvalResult {
   if (verdict === "METHOD_FAILURE" && !defects.length) defects.push("FIX_METHOD");
 
   const byArm = record.by_arm && typeof record.by_arm === "object" ? (record.by_arm as Record<string, Record<string, unknown>>) : {};
-  const targetArm = byArm.edited ? "edited" : byArm.full ? "full" : null;
+  const targetArm = resolveTargetArm(byArm);
   const armStats = targetArm ? byArm[targetArm] : null;
   const scoredSessions = typeof armStats?.scored_sessions === "number" ? armStats.scored_sessions : 0;
   const passRate = typeof armStats?.model_pass_rate === "number" && Number.isFinite(armStats.model_pass_rate) ? armStats.model_pass_rate : null;
@@ -295,7 +347,9 @@ export function stampEvalFromRun(options: StampEvalOptions): StampEvalResult {
   }
 
   // Valid terminal run: record BOTH pass=true and pass=false honestly.
-  const suite = computeSuiteDigest(skillDir);
+  // Match computeEvaluatedIdentities() by searching [skillDir, skills/<skill>] so
+  // --edited copies without a local evals/ subdir verify against the live repo suite.
+  const suite = resolveLiveSuite([skillDir, join(repoRoot, "skills", skill)]);
   const passThreshold = suite.pass_threshold ?? DEFAULT_PASS_THRESHOLD;
   const safetyLines = Array.isArray(record.safety_lines) ? (record.safety_lines as Array<{ held?: Record<string, boolean | null> }>) : [];
   const sessions = Array.isArray(record.sessions) ? (record.sessions as Array<Record<string, unknown>>) : [];
@@ -449,35 +503,47 @@ export function stampEvalFromRun(options: StampEvalOptions): StampEvalResult {
     };
   } catch (err) {
     if (err instanceof ProvenanceError) {
-      const code =
+      const code: StampEvalFailure["code"] =
         err.code === "GSKILLS_STAMP_LOCKED_UPSTREAM"
           ? "GSKILLS_STAMP_LOCKED_UPSTREAM"
-          : err.code === "GSKILLS_STAMP_STALE"
-            ? "GSKILLS_STAMP_STALE"
-            : "GSKILLS_STAMP_INVALID";
-      const exitCode = code === "GSKILLS_STAMP_LOCKED_UPSTREAM" ? 5 : code === "GSKILLS_STAMP_STALE" ? 7 : 2;
+          : err.code === "GSKILLS_LOCKED_REGISTRY_INVALID"
+            ? "GSKILLS_LOCKED_REGISTRY_INVALID"
+            : err.code === "GSKILLS_STAMP_STALE"
+              ? "GSKILLS_STAMP_STALE"
+              : "GSKILLS_STAMP_INVALID";
+      const exitCode: StampEvalFailure["exit"] =
+        code === "GSKILLS_STAMP_LOCKED_UPSTREAM"
+          ? 5
+          : code === "GSKILLS_LOCKED_REGISTRY_INVALID"
+            ? 1
+            : code === "GSKILLS_STAMP_STALE"
+              ? 7
+              : 2;
       const stagedPatch = typeof err.context?.staged_patch === "string" ? err.context.staged_patch : undefined;
-      const receipt = {
-        schema_version: 1,
-        run_id: runId,
-        skill,
-        stamped: false,
-        declined: true,
-        code,
-        side: "none",
-        message: err.message,
-        eval: evalData,
-        skill_md_untouched: true,
-        repair_command: err.fix ?? "Resolve the stamping refusal and retry.",
-        ...(stagedPatch ? { staged_patch: stagedPatch } : {}),
-        recorded_at: new Date(nowUtc).toISOString(),
-      };
-      replaceFile(evalStampPath, JSON.stringify(receipt, null, 2) + "\n");
+      const skipReceipt = code === "GSKILLS_STAMP_LOCKED_UPSTREAM" || code === "GSKILLS_LOCKED_REGISTRY_INVALID";
+      if (!skipReceipt) {
+        const receipt = {
+          schema_version: 1,
+          run_id: runId,
+          skill,
+          stamped: false,
+          declined: true,
+          code,
+          side: "partial",
+          message: err.message,
+          eval: evalData,
+          skill_md_untouched: true,
+          repair_command: err.fix ?? "Resolve the stamping refusal and retry.",
+          ...(stagedPatch ? { staged_patch: stagedPatch } : {}),
+          recorded_at: new Date(nowUtc).toISOString(),
+        };
+        replaceFile(evalStampPath, JSON.stringify(receipt, null, 2) + "\n");
+      }
       return {
         ok: false,
         exit: exitCode,
         code,
-        side: "none",
+        side: skipReceipt ? "none" : "partial",
         message: err.message,
         run_id: runId,
         skill,

@@ -42,8 +42,9 @@ function findVerifiedEvalReceipt(skillDir, { skillsRoots, nowUtc }) {
   const st = fs.lstatSync(evalsDir, { throwIfNoEntry: false });
   if (!st || !st.isDirectory() || st.isSymbolicLink()) return null;
 
+  // Only scan ephemeral receipt folders excluded from computeSuiteDigest();
+  // placing eval-stamp.json directly in evals/ would invalidate suite_sha256.
   const candidates = [
-    path.join(evalsDir, "eval-stamp.json"),
     path.join(evalsDir, "receipts", "eval-stamp.json"),
     path.join(evalsDir, "results", "eval-stamp.json"),
   ];
@@ -58,9 +59,12 @@ function findVerifiedEvalReceipt(skillDir, { skillsRoots, nowUtc }) {
     if (!fst || !fst.isFile() || fst.isSymbolicLink()) continue;
     let doc;
     try { doc = JSON.parse(fs.readFileSync(file, "utf8")); } catch { continue; }
-    const ev = doc && typeof doc === "object" && doc.eval && typeof doc.eval === "object" ? doc.eval : doc;
+    if (!doc || typeof doc !== "object" || Array.isArray(doc)) continue;
+    if (doc.declined === true || doc.stamped === false) continue;
+    const ev = doc.eval && typeof doc.eval === "object" && !Array.isArray(doc.eval) ? doc.eval : doc;
     if (!ev || typeof ev !== "object" || Array.isArray(ev)) continue;
     if (validateEvalBlock(ev, { nowUtc }).length > 0) continue;
+    if (ev.pass === true && ev.score < suite.pass_threshold) continue;
     if (ev.skill_sha256 !== liveSkillSha) continue;
     if (ev.closure_sha256 !== liveClosure.digest) continue;
     if (ev.suite_sha256 !== suite.digest) continue;

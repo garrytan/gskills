@@ -76,4 +76,52 @@ describe('tools/check/backfill-provenance.mjs (isolated temp copy)', () => {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
+
+  test('ignores declined: true / stamped: false receipts and threshold-violating eval-stamp.json receipts', async () => {
+    const tmp = makeTmpDir();
+    try {
+      const { computeClosureDigest, computeSkillContentDigest, computeSuiteDigest } = await import('../../lib/skill-provenance.mjs');
+      const root = path.join(tmp, 'repo');
+      fs.mkdirSync(path.join(root, 'config'), { recursive: true });
+      fs.mkdirSync(path.join(root, 'coverage'), { recursive: true });
+      fs.copyFileSync(path.join(REPO, 'config', 'locked-upstream-skills.json'), path.join(root, 'config', 'locked-upstream-skills.json'));
+      fs.copyFileSync(path.join(REPO, 'coverage', 'gbrain-skills.json'), path.join(root, 'coverage', 'gbrain-skills.json'));
+
+      const dirDeclined = writeSkill(root, 'declined-receipt', 'name: declined-receipt\ndescription: Declined receipt test.');
+      fs.mkdirSync(path.join(dirDeclined, 'evals', 'receipts'), { recursive: true });
+      fs.writeFileSync(path.join(dirDeclined, 'evals', 'manifest.json'), JSON.stringify({ schema_version: 1, pass_threshold: 0.90 }) + '\n');
+      const baseEval = (dir) => ({
+        score: 0.95,
+        panel: ['anthropic/claude-opus-5-5'],
+        date: '2026-12-10',
+        pass: true,
+        skill_sha256: computeSkillContentDigest(dir),
+        closure_sha256: computeClosureDigest(dir, { skillsRoots: [path.join(root, 'skills')] }).digest,
+        suite_sha256: computeSuiteDigest(dir).digest,
+        run_id: 'run-declined-test',
+        source: 'gskills-eval',
+      });
+      fs.writeFileSync(
+        path.join(dirDeclined, 'evals', 'receipts', 'eval-stamp.json'),
+        JSON.stringify({ stamped: false, declined: true, eval: baseEval(dirDeclined) }),
+      );
+
+      const dirThreshold = writeSkill(root, 'threshold-receipt', 'name: threshold-receipt\ndescription: Below threshold test.');
+      fs.mkdirSync(path.join(dirThreshold, 'evals', 'results'), { recursive: true });
+      fs.writeFileSync(path.join(dirThreshold, 'evals', 'manifest.json'), JSON.stringify({ schema_version: 1, pass_threshold: 0.90 }) + '\n');
+      fs.writeFileSync(
+        path.join(dirThreshold, 'evals', 'results', 'eval-stamp.json'),
+        JSON.stringify({ stamped: true, declined: false, eval: { ...baseEval(dirThreshold), score: 0.82, pass: true } }),
+      );
+
+      const res = spawnSync(process.execPath, [BACKFILL, '--root', root, '--json'], { cwd: REPO, encoding: 'utf8' });
+      expect(res.status).toBe(0);
+      const report = JSON.parse(res.stdout);
+      expect(report.stamped.every((s) => s.eval_stamped === false)).toBe(true);
+      expect(fs.readFileSync(path.join(dirDeclined, 'SKILL.md'), 'utf8')).not.toContain('run-declined-test');
+      expect(fs.readFileSync(path.join(dirThreshold, 'SKILL.md'), 'utf8')).not.toContain('run-declined-test');
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
 });

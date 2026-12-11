@@ -391,4 +391,105 @@ describe('runner stampEvalFromRun and gskills-eval stamp-eval CLI', () => {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
+
+  test('resolves real before/after runner arm names, --edited folders without local evals/, run.json run_id, >128-char outDir clamp, and aliased locked skills', () => {
+    const tmp = makeTmpDir();
+    try {
+      const repoRoot = path.join(tmp, 'repo');
+      fs.mkdirSync(path.join(repoRoot, 'config'), { recursive: true });
+      fs.copyFileSync(path.join(REPO, 'config', 'locked-upstream-skills.json'), path.join(repoRoot, 'config', 'locked-upstream-skills.json'));
+
+      // Repo copy has evals/manifest.json with pass_threshold 0.90; --edited copy has NO local evals/
+      writeSkill(
+        path.join(repoRoot, 'skills'),
+        'edited-target',
+        'name: edited-target\ndescription: Original repo skill.',
+        '\n# Repo\n',
+        { 'evals/manifest.json': JSON.stringify({ schema_version: 1, pass_threshold: 0.90 }) + '\n' },
+      );
+      const editedDir = writeSkill(
+        path.join(tmp, 'worktree-edits'),
+        'edited-target',
+        'name: edited-target\ndescription: Edited copy without local evals.',
+        '\n# Edited\n\nImproved guidance.\n',
+      );
+
+      const identities = computeEvaluatedIdentities({
+        installedSkillDir: editedDir,
+        sourceSkillDir: editedDir,
+        repoSkillsDir: path.join(repoRoot, 'skills'),
+        slug: 'edited-target',
+      });
+      expect(identities).toBeTruthy();
+
+      const outDir = path.join(tmp, 'run-real-arms');
+      fs.mkdirSync(outDir, { recursive: true });
+      fs.writeFileSync(path.join(outDir, 'run.json'), JSON.stringify({ run_id: 'real-run-id-77' }));
+      fs.writeFileSync(path.join(outDir, 'gskills-arms.json'), JSON.stringify({
+        call: {
+          skill: 'edited-target',
+          judge_model: 'google/gemini-4-neon',
+          evaluated_identities: identities,
+        },
+      }));
+      fs.writeFileSync(path.join(outDir, 'record.json'), JSON.stringify({
+        skill: 'edited-target',
+        verdict: 'PASS',
+        classification: [],
+        by_arm: {
+          before: { kind: 'full', scored_sessions: 4, model_pass_rate: 0.95 },
+          after: { kind: 'edited', scored_sessions: 4, model_pass_rate: 0.85 },
+        },
+        sessions: [
+          { arm: 'before', model: 'anthropic/claude-opus-5-5', check: true, safety: false },
+          { arm: 'after', model: 'anthropic/claude-opus-5-5', check: true, safety: false },
+        ],
+        safety_lines: [{ held: { before: true, after: true } }],
+      }));
+
+      // Score 0.85 on 'after' (kind='edited') is below repo evals/manifest.json pass_threshold 0.90 -> pass: false (honest fail, NOT 0.80 default!)
+      const res = stampEvalFromRun({ outDir, skillDir: editedDir, repoRoot, nowUtc: Date.UTC(2026, 11, 11, 12, 0, 0) });
+      expect(res.ok).toBe(true);
+      if (res.ok) {
+        expect(res.run_id).toBe('real-run-id-77');
+        expect(res.score).toBe(0.85);
+        expect(res.pass_threshold).toBe(0.90);
+        expect(res.pass).toBe(false);
+      }
+
+      // Long outDir basename without run.json clamps run_id <= 128 chars
+      const longOut = path.join(tmp, 'long-dir-' + 'z'.repeat(140));
+      fs.mkdirSync(longOut, { recursive: true });
+      fs.copyFileSync(path.join(outDir, 'gskills-arms.json'), path.join(longOut, 'gskills-arms.json'));
+      fs.copyFileSync(path.join(outDir, 'record.json'), path.join(longOut, 'record.json'));
+      const longRes = stampEvalFromRun({ outDir: longOut, skillDir: editedDir, repoRoot, nowUtc: Date.UTC(2026, 11, 11, 12, 0, 0) });
+      expect(longRes.ok).toBe(true);
+      expect(longRes.run_id.length).toBeLessThanOrEqual(128);
+
+      // Aliased directory containing locked frontmatter name: fails exit 5 without writing eval-stamp.json
+      const aliasedDir = writeSkill(tmp, 'alias-folder', 'name: academic-verify\ndescription: Locked upstream skill.');
+      const lockedOut = path.join(tmp, 'aliased-locked-out');
+      fs.mkdirSync(lockedOut, { recursive: true });
+      fs.writeFileSync(path.join(lockedOut, 'record.json'), JSON.stringify({ skill: 'alias-folder', verdict: 'INCOMPLETE', classification: ['INCOMPLETE'] }));
+      const lockedRes = stampEvalFromRun({ outDir: lockedOut, skillDir: aliasedDir, repoRoot });
+      expect(lockedRes.ok).toBe(false);
+      expect(lockedRes.exit).toBe(5);
+      if (!lockedRes.ok) {
+        expect(lockedRes.code).toBe('GSKILLS_STAMP_LOCKED_UPSTREAM');
+        expect(lockedRes.side).toBe('none');
+      }
+      expect(fs.existsSync(path.join(lockedOut, 'eval-stamp.json'))).toBe(false);
+
+      // Corrupt locked registry preserves GSKILLS_LOCKED_REGISTRY_INVALID (exit 1, side: none)
+      const brokenRepo = path.join(tmp, 'broken-repo');
+      fs.mkdirSync(path.join(brokenRepo, 'config'), { recursive: true });
+      fs.writeFileSync(path.join(brokenRepo, 'config', 'locked-upstream-skills.json'), '{broken');
+      const regRes = stampEvalFromRun({ outDir: lockedOut, skillDir: editedDir, repoRoot: brokenRepo, lockedRegistryRoot: brokenRepo });
+      expect(regRes.ok).toBe(false);
+      expect(regRes.exit).toBe(1);
+      if (!regRes.ok) expect(regRes.code).toBe('GSKILLS_LOCKED_REGISTRY_INVALID');
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
 });

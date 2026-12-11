@@ -1141,7 +1141,8 @@ async function evalCall(split: Split, env: Env, mode: "run" | "preflight", seen:
         cache_cooldown_s: split.cacheCooldownS ?? ANTHROPIC_CACHE_COOLDOWN_SECONDS,
       }
     : undefined;
-  const evalTargetSkillFile = builds.edited?.skill?.file ?? full.skill?.file ?? null;
+  const editedArmName = Object.entries(names).find(([, kind]) => kind === "edited")?.[0] ?? null;
+  const evalTargetSkillFile = (editedArmName ? builds[editedArmName]?.skill?.file : null) ?? full.skill?.file ?? null;
   const evalTargetSkillDir = evalTargetSkillFile ? dirname(evalTargetSkillFile) : join(REPO, "skills", split.arms.skill);
   const evalSourceSkillDir = split.arms.edited ? resolve(split.arms.edited) : join(REPO, "skills", split.arms.skill);
   const evaluatedIdentities = computeEvaluatedIdentities({

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { GskillsError, reportError } from '../../lib/install/errors.mjs';
 import {
+  computeClosureDigest,
   computeSkillContentDigest,
   computeSuiteDigest,
   EMPTY_CLOSURE_SHA256,
@@ -333,8 +334,153 @@ describe('gskills mine stamp CLI', () => {
         '\n# Lint MECE\n\n## When NOT to use\n\nDo not use this skill when editing YAML.\n',
       );
       const res = runCli(['mine', 'lint', dir, '--json'], { GSKILLS_HOME: gskillsHome });
+      expect(res.status).toBe(0);
       const rawOut = (res.stdout || '') + '\n' + (res.stderr || '');
       expect(rawOut).toContain('BODY_NEGATIVE_POLLUTION');
+      expect(rawOut).toContain('MECE_USE_WHEN_ALIAS');
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test('negative paths: stale --eval-json date, combined --when-to-use + --eval-json, real before/after arms, run.json run_id, corrupt record.json, empty panel, aliased locked skill, and secret scrubbing', () => {
+    const tmp = makeTmpDir();
+    try {
+      const gskillsHome = path.join(tmp, 'gskills-home');
+      const skillsRoot = path.join(tmp, 'skills');
+      const dir = writeSkill(
+        skillsRoot,
+        'neg-skill',
+        'name: neg-skill\ndescription: Negative path coverage skill.',
+        '\n# Neg Skill\n\nConcrete steps.\n',
+        { 'evals/manifest.json': JSON.stringify({ schema_version: 1, pass_threshold: 0.85 }) + '\n' },
+      );
+
+      // 1. Combined --when-to-use + --eval-json refused because boundary update changes post-render skill_sha256
+      const skillSha = computeSkillContentDigest(dir);
+      const closureSha = computeClosureDigest(dir, { skillsRoots: [skillsRoot] }).digest;
+      const suiteSha = computeSuiteDigest(dir).digest;
+      const freshEvalPath = path.join(tmp, 'fresh-eval.json');
+      fs.writeFileSync(freshEvalPath, JSON.stringify({
+        score: 0.92,
+        panel: ['anthropic/claude-opus-5-5'],
+        date: new Date().toISOString().slice(0, 10),
+        pass: true,
+        skill_sha256: skillSha,
+        closure_sha256: closureSha,
+        suite_sha256: suiteSha,
+        run_id: 'run-combined-boundary',
+        source: 'cross-modal',
+      }));
+      const rCombined = runCli(['mine', 'stamp', dir, '--when-to-use', 'Updated trigger scope.', '--eval-json', freshEvalPath, '--json'], { GSKILLS_HOME: gskillsHome });
+      expect(rCombined.status).toBe(2);
+      expect(rCombined.stderr).toContain('does not match resulting skill content digest');
+
+      // 2. Stale eval.date replay (incoming eval.date < existing eval.date) refused in --eval-json import mode
+      const rFresh = runCli(['mine', 'stamp', dir, '--eval-json', freshEvalPath, '--json'], { GSKILLS_HOME: gskillsHome });
+      expect(rFresh.status).toBe(0);
+      const staleEvalPath = path.join(tmp, 'stale-eval.json');
+      fs.writeFileSync(staleEvalPath, JSON.stringify({
+        score: 0.92,
+        panel: ['anthropic/claude-opus-5-5'],
+        date: '2025-01-01',
+        pass: true,
+        skill_sha256: skillSha,
+        closure_sha256: closureSha,
+        suite_sha256: suiteSha,
+        run_id: 'run-stale-date',
+        source: 'cross-modal',
+      }));
+      const rStaleDate = runCli(['mine', 'stamp', dir, '--eval-json', staleEvalPath, '--json'], { GSKILLS_HOME: gskillsHome });
+      expect(rStaleDate.status).toBe(2);
+      expect(rStaleDate.stderr).toContain('older than existing eval.date');
+
+      // 3. Real runner before/after arms + run.json run_id
+      const realRunDir = path.join(tmp, 'x'.repeat(140));
+      fs.mkdirSync(realRunDir, { recursive: true });
+      fs.writeFileSync(path.join(realRunDir, 'run.json'), JSON.stringify({ run_id: 'run-from-run-json-42' }));
+      fs.writeFileSync(path.join(realRunDir, 'gskills-arms.json'), JSON.stringify({
+        call: {
+          skill: 'neg-skill',
+          judge_model: 'google/gemini-4-neon',
+          evaluated_identities: { skill_sha256: skillSha, closure_sha256: closureSha, suite_sha256: suiteSha },
+        },
+      }));
+      fs.writeFileSync(path.join(realRunDir, 'record.json'), JSON.stringify({
+        skill: 'neg-skill',
+        verdict: 'PASS',
+        classification: [],
+        by_arm: {
+          before: { kind: 'full', scored_sessions: 4, model_pass_rate: 0.5 },
+          after: { kind: 'edited', scored_sessions: 4, model_pass_rate: 0.9 },
+        },
+        sessions: [{ arm: 'after', model: 'anthropic/claude-opus-5-5', check: true, safety: false }],
+        safety_lines: [{ held: { before: false, after: true } }],
+      }));
+      const rReal = runCli(['mine', 'stamp', dir, '--eval-run', realRunDir, '--json'], { GSKILLS_HOME: gskillsHome });
+      expect(rReal.status).toBe(0);
+      const stampedMd = fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8');
+      expect(stampedMd).toContain('run_id: "run-from-run-json-42"');
+      expect(stampedMd).toContain('score: 0.9');
+      expect(stampedMd).toContain('pass: true');
+
+      // Without run.json and >128 char outDir basename, fallback run_id is clamped <=128 chars
+      fs.rmSync(path.join(realRunDir, 'run.json'));
+      const rLongBase = runCli(['mine', 'stamp', dir, '--eval-run', realRunDir, '--dry-run', '--json'], { GSKILLS_HOME: gskillsHome });
+      expect(rLongBase.status).toBe(0);
+      const longOut = JSON.parse(rLongBase.stdout);
+      expect(longOut.stamped.eval.run_id.length).toBeLessThanOrEqual(128);
+
+      // Corrupt record.json -> exit 2 GSKILLS_STAMP_INVALID (not unexpected exit 1)
+      const corruptRun = path.join(tmp, 'corrupt-run');
+      fs.mkdirSync(corruptRun, { recursive: true });
+      fs.writeFileSync(path.join(corruptRun, 'record.json'), '{not-valid-json');
+      const rCorrupt = runCli(['mine', 'stamp', dir, '--eval-run', corruptRun, '--json'], { GSKILLS_HOME: gskillsHome });
+      expect(rCorrupt.status).toBe(2);
+      expect(rCorrupt.stderr).toContain('GSKILLS_STAMP_INVALID');
+
+      // Empty canonical panel -> exit 4 GSKILLS_STAMP_DECLINED with INCOMPLETE
+      const emptyPanelRun = path.join(tmp, 'empty-panel');
+      fs.mkdirSync(emptyPanelRun, { recursive: true });
+      fs.writeFileSync(path.join(emptyPanelRun, 'record.json'), JSON.stringify({
+        skill: 'neg-skill',
+        verdict: 'PASS',
+        classification: [],
+        by_arm: { before: { kind: 'full', scored_sessions: 2, model_pass_rate: 0.9 } },
+        sessions: [{ arm: 'before', model: 'not-a-model', check: true }],
+      }));
+      const rEmptyPanel = runCli(['mine', 'stamp', dir, '--eval-run', emptyPanelRun, '--json'], { GSKILLS_HOME: gskillsHome });
+      expect(rEmptyPanel.status).toBe(4);
+      expect(rEmptyPanel.stderr).toContain('GSKILLS_STAMP_DECLINED');
+
+      // Aliased folder holding a locked upstream skill name: refuses exit 5 before writing eval-stamp.json
+      const aliasedLocked = writeSkill(tmp, 'totally-aliased-dir', 'name: academic-verify\ndescription: Locked upstream skill.');
+      const aliasedRun = path.join(tmp, 'aliased-run');
+      fs.mkdirSync(aliasedRun, { recursive: true });
+      fs.writeFileSync(path.join(aliasedRun, 'record.json'), JSON.stringify({ verdict: 'INCOMPLETE', classification: ['INCOMPLETE'] }));
+      const rAliased = runCli(['mine', 'stamp', aliasedLocked, '--eval-run', aliasedRun, '--json'], { GSKILLS_HOME: gskillsHome });
+      expect(rAliased.status).toBe(5);
+      expect(fs.existsSync(path.join(aliasedRun, 'eval-stamp.json'))).toBe(false);
+
+      // Secret scrubbing in reportError() covers ctx.cause AND on-disk trace files (0o600)
+      const traceDir = path.join(tmp, 'traces');
+      const fakeSecret = ['sk', 'ant', 'api03', 'abcdefghijklmnopqrstuvwxyz123456'].join('-');
+      const scrubRes = spawnSync(
+        process.execPath,
+        [
+          '-e',
+          "import { reportError } from './lib/install/errors.mjs'; const code = reportError(new Error('leaked ' + process.env.TEST_SECRET), { json: true, traceDir: process.env.TEST_TRACE_DIR, unexpected: { code: 'GSKILLS_STAMP_UNEXPECTED', message: 'boom', fix: 'retry' } }); process.exit(code);",
+        ],
+        { cwd: REPO, encoding: 'utf8', env: { ...process.env, TEST_SECRET: fakeSecret, TEST_TRACE_DIR: traceDir } },
+      );
+      expect(scrubRes.status).toBe(1);
+      expect(scrubRes.stderr).not.toContain(fakeSecret);
+      expect(scrubRes.stderr).toContain('[redacted]');
+      const traceFiles = fs.readdirSync(traceDir);
+      expect(traceFiles.length).toBe(1);
+      const tracePath = path.join(traceDir, traceFiles[0]);
+      expect(fs.readFileSync(tracePath, 'utf8')).not.toContain(fakeSecret);
+      expect(fs.statSync(tracePath).mode & 0o777).toBe(0o600);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
