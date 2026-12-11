@@ -143,10 +143,21 @@ export function parseUnifiedDiffBounded(diffText, { defaultSkill = null } = {}) 
       if (pendingGitSection) {
         return { ok: false, reason: 'unsupported_git_section', detail: 'diff section "' + pendingGitSection + '" had no verified text hunks' };
       }
-      const gm = /^diff\s+--git\s+(\S+)\s+(\S+)/.exec(line);
+      const parseGitHeaderPair = (hdr) => {
+        const rest = hdr.replace(/^diff\s+--git\s+/, '');
+        const mQuoted = /^"((?:[^"\\]|\\.)+)"\s+"((?:[^"\\]|\\.)+)"$/.exec(rest);
+        if (mQuoted) return [mQuoted[1], mQuoted[2]];
+        const splitIdx = rest.indexOf(' b/');
+        if (splitIdx > 0 && rest.startsWith('a/')) {
+          return [rest.slice(0, splitIdx), rest.slice(splitIdx + 1)];
+        }
+        const mPlain = /^(\S+)\s+(\S+)$/.exec(rest);
+        return mPlain ? [mPlain[1], mPlain[2]] : null;
+      };
+      const gm = parseGitHeaderPair(line);
       if (gm) {
-        const normA = normalizeDiffPath(gm[1], defaultSkill);
-        const normB = normalizeDiffPath(gm[2], defaultSkill);
+        const normA = normalizeDiffPath(gm[0], defaultSkill);
+        const normB = normalizeDiffPath(gm[1], defaultSkill);
         if (!normA.ok) return normA;
         if (!normB.ok) return normB;
         pendingGitSection = normB.full;
@@ -578,7 +589,8 @@ export function triageOneProposal(proposal, {
 
   const skill = parsed.skill;
   const trustedSkillDir = path.join(path.resolve(repoRoot), 'skills', skill);
-  const baseRead = readSkillTextFilesStrict(trustedSkillDir, { excludeTopDirs: EXCLUDED_REPO_SKILL_DIRS });
+  const triageAllowRels = new Set([...parsed.files.map((f) => f.rel), 'SKILL.md']);
+  const baseRead = readSkillTextFilesStrict(trustedSkillDir, { excludeTopDirs: EXCLUDED_REPO_SKILL_DIRS, allowFilter: triageAllowRels });
   if (!baseRead.ok) {
     return {
       id,
@@ -675,28 +687,37 @@ export function triageOneProposal(proposal, {
   else if (!layer1.safe) disposition = 'blocked_safety';
   else if (!licenseCheck.ok) disposition = 'blocked_license';
 
+  const privacyBlocked = privacyFindings.length > 0;
+  const safeFilesChanged = privacyBlocked
+    ? parsed.files.map((_, idx) => '[redacted-file-#' + (idx + 1) + ']')
+    : parsed.files.map((f) => f.rel);
+  const dkey = privacyBlocked
+    ? (skill + '::blocked_privacy::' + sha256(dedupe.dedupe_key).slice(0, 12))
+    : dedupe.dedupe_key;
+  const safeChangedSections = privacyBlocked ? [] : dedupe.changed_sections;
+
   return {
     id,
-    submitter,
+    submitter: privacyBlocked ? null : submitter,
     skill,
     content_digest: contentDigest,
     verification_status: 'verified',
     disposition,
     locked_upstream: isLocked,
     has_repro: hasRepro,
-    files_changed: parsed.files.map((f) => f.rel),
-    changed_sections: dedupe.changed_sections,
-    dedupe_key: dedupe.dedupe_key,
-    dedupe_signature: dedupe.dedupe_signature,
+    files_changed: safeFilesChanged,
+    changed_sections: safeChangedSections,
+    dedupe_key: dkey,
+    dedupe_signature: privacyBlocked ? sha256(dkey).slice(0, 16) : dedupe.dedupe_signature,
     checks: {
-      diff_parse: { ok: true, files: parsed.files.map((f) => f.rel) },
+      diff_parse: { ok: true, files: safeFilesChanged },
       diff_apply: { ok: true },
-      privacy: { ok: privacyFindings.length === 0, findings: privacyFindings.map(formatMaskedFinding) },
+      privacy: { ok: !privacyBlocked, findings: privacyFindings.map(formatMaskedFinding) },
       safety_layer1: { ok: layer1.safe, findings: scrubbedSafetyFindings },
       locked_upstream: { ok: !isLocked, locked: isLocked },
       license_hygiene: licenseCheck,
     },
-    untrusted_envelope: buildEnvelope(privacyFindings.length > 0),
+    untrusted_envelope: buildEnvelope(privacyBlocked),
   };
 }
 
@@ -897,14 +918,22 @@ export function buildCountsExport(report) {
   for (const item of report.items ?? []) {
     countsByDisposition[item.disposition] = (countsByDisposition[item.disposition] ?? 0) + 1;
   }
+  const safePerSkill = {};
+  for (const [slug, stat] of Object.entries(report.proposals_per_skill ?? {})) {
+    const { submitters, ...rest } = stat;
+    safePerSkill[slug] = {
+      ...rest,
+      unique_submitters: Array.isArray(submitters) ? submitters.length : 0,
+    };
+  }
   return {
     schema_version: report.schema_version,
     generated_at: report.generated_at,
     total_proposals: report.total_proposals,
     counts_by_disposition: countsByDisposition,
-    proposals_per_skill: report.proposals_per_skill,
+    proposals_per_skill: safePerSkill,
     duplicate_groups_count: (report.duplicate_groups ?? []).length,
-    rate_limited_submitters: report.rate_limited_submitters ?? [],
+    rate_limited_submitter_count: (report.rate_limited_submitters ?? []).length,
   };
 }
 

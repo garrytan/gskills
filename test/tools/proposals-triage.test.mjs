@@ -321,10 +321,27 @@ describe('tools/proposals/triage.mjs bounded in-memory diff audit', () => {
     expect(privItem.untrusted_envelope.diff).toBeNull();
     expect(JSON.stringify(privItem)).not.toContain(syntheticGhToken);
 
-    const counts = buildCountsExport(triageBatch([{ id: 'priv-omit', submitter: 'eve', title: 'Leak ' + syntheticGhToken, body: privDiff, diff: privDiff }], { repoRoot }));
+    const syntheticSub = ['eve', 'private.example'].join('@');
+    const counts = buildCountsExport(triageBatch([{ id: 'priv-omit', submitter: syntheticSub, title: 'Leak ' + syntheticGhToken, body: privDiff, diff: privDiff }], { repoRoot }));
     expect(counts.items).toBeUndefined();
     expect(JSON.stringify(counts)).not.toContain(syntheticGhToken);
+    expect(JSON.stringify(counts)).not.toContain(syntheticSub);
     expect(counts.counts_by_disposition.blocked_privacy).toBe(1);
+    expect(counts.rate_limited_submitter_count).toBe(0);
+
+    // Git diff header with spaces in filename parses cleanly!
+    const spacedDiff = [
+      'diff --git a/skills/fixture-plain-helper/release notes.md b/skills/fixture-plain-helper/release notes.md',
+      '--- /dev/null',
+      '+++ b/skills/fixture-plain-helper/release notes.md',
+      '@@ -0,0 +1,2 @@',
+      '+# Notes',
+      '+Clean release note.',
+      '',
+    ].join('\n');
+    const spacedItem = triageOneProposal({ id: 'spaced-1', submitter: 'alice', title: 'Spaced', diff: spacedDiff }, { repoRoot });
+    expect(spacedItem.verification_status).toBe('verified');
+    expect(spacedItem.disposition).toBe('clean_for_rebuild');
 
     const modeDiff = [
       'diff --git a/skills/fixture-plain-helper/SKILL.md b/skills/fixture-plain-helper/SKILL.md',

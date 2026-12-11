@@ -370,13 +370,24 @@ describe('Layer-1 safety audit and security report redirect', () => {
     expect(scanOutboundText(placeholder).ok).toBe(true);
     expect(hygieneScanOutboundText(placeholder).ok).toBe(true);
 
+    // Unparseable ports & bracket placeholder with signed query still fail closed!
+    const badPortLocal = 'http://' + 'localhost' + ':99999/x';
+    const badPortSig = 'http://example.com:99999/?X-Amz-Signature=deadbeef';
+    const placeholderSig = 'https://[your-org].github.io/docs?X-Amz-Signature=deadbeef';
+    expect(scanOutboundText(badPortLocal).ok).toBe(false);
+    expect(hygieneScanOutboundText(badPortLocal).ok).toBe(false);
+    expect(scanOutboundText(badPortSig).ok).toBe(false);
+    expect(hygieneScanOutboundText(badPortSig).ok).toBe(false);
+    expect(scanOutboundText(placeholderSig).ok).toBe(false);
+    expect(hygieneScanOutboundText(placeholderSig).ok).toBe(false);
+
     const origWrite = process.stderr.write;
     let captured = '';
     process.stderr.write = (chunk) => { captured += String(chunk); return true; };
     try {
       const code = reportError(
         new GskillsError('GSKILLS_PROPOSE_UNEXPECTED', 'msg', {
-          context: { detail: [{ msg: 'see "http://' + ['10', '0', '0', '1'].join('.') + '/a"' }, { pem: syntheticPemHeader + '\nabc' }] },
+          context: { detail: [{ msg: 'see "http://' + ['10', '0', '0', '1'].join('.') + '/a"' }, { pem: syntheticPemHeader + '\nabc' }, { ['pass' + 'word']: ['opaque', 'plaintext', 'val'].join('-') }] },
         }),
         { json: true, scrub: scrubText },
       );
@@ -388,5 +399,6 @@ describe('Layer-1 safety audit and security report redirect', () => {
     expect(parsed.error.code).toBe('GSKILLS_PROPOSE_UNEXPECTED');
     expect(captured).not.toContain(['10', '0', '0', '1'].join('.'));
     expect(captured).not.toContain(syntheticPemHeader);
+    expect(captured).not.toContain(['opaque', 'plaintext', 'val'].join('-'));
   });
 });

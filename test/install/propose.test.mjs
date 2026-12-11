@@ -689,9 +689,11 @@ describe('gskills propose: human terminal gate, --via issue-url, --via private-d
     fs.writeFileSync(path.join(repoSkillDir, 'SKILL.md'), baseSkillMd);
     fs.mkdirSync(path.join(baseDir, 'assets'), { recursive: true });
     fs.mkdirSync(path.join(liveDir, 'assets'), { recursive: true });
+    fs.mkdirSync(path.join(repoSkillDir, 'assets'), { recursive: true });
     const fontBytes = Buffer.from([0x00, 0x01, 0x00, 0x00, 0xff, 0xfe]);
     fs.writeFileSync(path.join(baseDir, 'assets', 'font.bin'), fontBytes);
     fs.writeFileSync(path.join(liveDir, 'assets', 'font.bin'), fontBytes);
+    fs.writeFileSync(path.join(repoSkillDir, 'assets', 'font.bin'), fontBytes);
     fs.mkdirSync(path.join(liveDir, 'evals'), { recursive: true });
     fs.writeFileSync(path.join(liveDir, 'evals', 'case.md'), '# local eval note\n');
     const baseDigest = treeDigest(hashTree(baseDir, { markLinks: true, excludeTopDirs: EXCLUDED_REPO_SKILL_DIRS }));
@@ -751,17 +753,60 @@ describe('gskills propose: human terminal gate, --via issue-url, --via private-d
     expect(lookupRes.ok).toBe(true);
     expect(lookupRes.endpoint).toContain(encodeURIComponent('2026-12-10T12:00:00Z'));
 
+    // Verify candidate_digest matches actual effective tree digest (NOT constant Map digest) & fires skill_digest shipped match!
+    const expectedCandDigest = treeDigest(hashTree(liveDir, { markLinks: true, excludeTopDirs: EXCLUDED_REPO_SKILL_DIRS }));
+    expect(draft.bundle.candidate_digest).toBe(expectedCandDigest);
+    expect(draft.bundle.candidate_digest).not.toBe(sha256('[]'));
+    const shippedByDigest = matchShippedProposals(paths, {
+      manifest: { tag: 'v9.9.9', commit: 'deadbeef', skills: [{ name: skillName, distribution_digest: expectedCandDigest }] },
+    });
+    expect(shippedByDigest.some((s) => s.bundle_id === draft.bundle_id && s.matched_by === 'skill_digest')).toBe(true);
+
+    // Switching a GitHub draft to private-drop via --bundle is refused (immutable destination binding)!
     const dropRoot = path.join(root, 'private-drop-clean');
-    const dropped = await proposeSkill(null, {
+    let destSwitchErr = null;
+    try {
+      await proposeSkill(null, { paths, env, bundleId: draft.bundle_id, via: 'private-drop', privateDropDir: dropRoot });
+    } catch (e) { destSwitchErr = e; }
+    expect(destSwitchErr?.code).toBe('GSKILLS_USAGE');
+
+    // Draft-only flags combined with --bundle are refused!
+    let mixedFlagErr = null;
+    try {
+      await proposeSkill(skillName, { paths, env, bundleId: draft.bundle_id, via: 'issue-url' });
+    } catch (e) { mixedFlagErr = e; }
+    expect(mixedFlagErr?.code).toBe('GSKILLS_USAGE');
+
+    // Direct --via private-drop strips drop_path and local machine paths from transferred bundle.json!
+    const dropped = await proposeSkill(skillName, {
       paths,
       env,
-      bundleId: draft.bundle_id,
       via: 'private-drop',
       privateDropDir: dropRoot,
     });
     const droppedBundle = JSON.parse(fs.readFileSync(path.join(dropped.drop_path, 'bundle.json'), 'utf8'));
     expect(droppedBundle.drop_path).toBeUndefined();
     expect(JSON.stringify(droppedBundle)).not.toContain(root);
+
+    // --bundle resume refuses when skill becomes locked upstream!
+    const lockedTmp = path.join(root, 'now-locked.json');
+    fs.writeFileSync(lockedTmp, JSON.stringify({ skills: [skillName] }));
+    let lockedResumeErr = null;
+    try {
+      await proposeSkill(null, { paths, env, bundleId: draft.bundle_id, via: 'issue-url', lockedSkillsFile: lockedTmp });
+    } catch (e) { lockedResumeErr = e; }
+    expect(lockedResumeErr?.code).toBe('GSKILLS_PROPOSE_LOCKED_UPSTREAM');
+
+    // --bundle resume refuses tampered patch.diff before sending!
+    const patchPath = path.join(paths.gskills, 'proposals', draft.bundle_id, 'patch.diff');
+    const origPatch = fs.readFileSync(patchPath, 'utf8');
+    fs.writeFileSync(patchPath, origPatch + '# tampered\n');
+    let tamperErr = null;
+    try {
+      await proposeSkill(null, { paths, env, bundleId: draft.bundle_id, via: 'issue-url' });
+    } catch (e) { tamperErr = e; }
+    expect(tamperErr?.code).toBe('GSKILLS_USAGE');
+    fs.writeFileSync(patchPath, origPatch);
 
     let emptyFilesErr = null;
     try {
