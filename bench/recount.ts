@@ -247,4 +247,5 @@ reset('wave2-optional-skills-v4-15', 'v4-gate-bridge-5', { heading: 'Amendment 1
 reset('v4-gate-bridge-5', 'v4-gate-bridge-6', { heading: 'Amendment 132', filterCurrentRows: false });
 reset('v4-gate-bridge-6', 'v4-gate-bridge-7', { heading: 'Amendment 133', filterCurrentRows: false });
 reset('v4-gate-bridge-7', 'v4-gate-bridge-8', { heading: 'Amendment 134', filterCurrentRows: false });
+reset('v4-gate-bridge-8', 'v4-gate-bridge-9', { heading: 'Amendment 135', filterCurrentRows: false });
 process.exit(bad ? 1 : 0);
