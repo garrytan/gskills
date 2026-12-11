@@ -407,6 +407,8 @@ describe('hardware composable skill set (19 skills, full registration & offline 
       expect((await catalogStatus('full-hw', { runtime })).receipt.skill_count).toBe(Object.keys(modes).length);
 
       const hwSet = new Set(HARDWARE_SLUGS);
+      const perSkillPos = new Map(HARDWARE_SLUGS.map((s) => [s, 0]));
+      const perSkillUngated = new Map(HARDWARE_SLUGS.map((s) => [s, 0]));
       let posHits = 0;
       let ungatedPosHits = 0;
       let posTop1 = 0;
@@ -420,19 +422,29 @@ describe('hardware composable skill set (19 skills, full registration & offline 
         );
         const ids = (output.suggestions ?? []).map((s) => s.id);
         if (row.expected_skill === slug) {
-          if (ids.includes(slug)) posHits++;
+          if (ids.includes(slug)) {
+            posHits++;
+            perSkillPos.set(slug, perSkillPos.get(slug) + 1);
+          }
           if (ids[0] === slug) posTop1++;
           const { output: ungated } = await resolveSkills(
             { message: row.intent, harness: 'codex', top_gate: 0 },
             { runtime, catalogs: ['full-hw'], router: false },
           );
-          if ((ungated.suggestions ?? []).some((s) => s.id === slug)) ungatedPosHits++;
+          if ((ungated.suggestions ?? []).some((s) => s.id === slug)) {
+            ungatedPosHits++;
+            perSkillUngated.set(slug, perSkillUngated.get(slug) + 1);
+          }
         } else if (row.expected_skill !== null) {
           if (ids.includes(row.expected_skill)) nbHits++;
         } else {
           if (ids.length === 0) nullEmpty++;
           if (ids[0] && hwSet.has(ids[0])) nullHardwareTop1++;
         }
+      }
+      for (const slug of HARDWARE_SLUGS) {
+        expect(perSkillUngated.get(slug), slug + ' ungated positive hits').toBeGreaterThanOrEqual(7);
+        expect(perSkillPos.get(slug), slug + ' gated positive hits').toBeGreaterThanOrEqual(6);
       }
       expect(ungatedPosHits).toBeGreaterThanOrEqual(175);
       expect(posHits).toBeGreaterThanOrEqual(165);

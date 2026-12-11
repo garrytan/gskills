@@ -56,7 +56,7 @@ Account for **every** internal and external dissipation source across three stat
 
 | Dissipation Source | Power-Loss Formula | Common Omission Trap |
 |---|---|---|
-| **Compute SoC / FPGA / ASIC** | `Q_soc = P_TDP` (steady) or `P_burst` (transient) | Omitting memory, PHY, and auxiliary rail loads co-located on the module |
+| **Compute SoC / FPGA / ASIC** | `Q_soc = P_sustained` (enforced PL1 / configured cTDP ceiling or measured steady worst case) and `P_burst` (short bounded transient `<< tau_th`) | Treating bare nameplate TDP as steady dissipation when sustained package-power limits exceed nominal TDP, or omitting co-located memory/PHY/auxiliary rails |
 | **Switching DC-DC Converter** | `Q_conv = P_out * (1 / eta - 1)` | Evaluating at datasheet peak efficiency instead of actual light-load or full-load efficiency |
 | **Linear Regulator / LDO** | `Q_ldo = (V_in - V_out) * I_load` | Ignoring worst-case high-line input voltage `V_in,max` |
 | **Thermoelectric Cooler (TEC)** | `Q_hot = Q_cold + P_elec` (`P_elec = V * I`) | Forgetting that at low COP (`0.3–0.6`), hot-side rejection is **2.5–4x** the pumped cold-side load |
@@ -125,7 +125,7 @@ Model steady-state thermal paths with thermal Ohm's law (`Delta_T = Q * R_th`), 
 
 ### Polymer Enclosure Continuous Thermal Ceilings
 
-Maintain at least **`15 C` margin below Heat Deflection Temperature (HDT)** (and below glass transition `T_g` for amorphous resins) so threaded inserts, snap-fits, and precision datums do not creep under load.
+Maintain at least **`15 C` margin below Heat Deflection Temperature (HDT)** (and below glass transition `T_g` for amorphous resins) as an **initial thermal screening limit**. Because HDT is a short-duration deflection test—not a multi-year preload-retention proof—verify sustained-load threaded inserts, snap-fits, and precision datums against grade-specific **creep / stress-relaxation data** at actual stress, temperature, and service life (or upgrade to metal backing / creep-resistant resin).
 
 | Enclosure Material | Typical HDT (0.45 / 1.8 MPa) | Continuous Internal Ceiling `T_int,max` | Thermal Failure Cliff |
 |---|---|---|---|
@@ -139,7 +139,7 @@ Maintain at least **`15 C` margin below Heat Deflection Temperature (HDT)** (and
 - **Uncapped fault gate:** Flag any operating mode (such as an uncapped TEC or stalled fan) that drives internal air or mount `T_int` past the polymer ceiling; require either unobstructed direct exhaust ducting or a hardware/firmware thermal power cap.
 
 ### Semiconductor Junction & Touch-Surface Gates
-- **Junction margin:** Verify `T_j = T_local_amb + Q_part * R_theta_JA` (board-cooled), `T_j = T_case + Q_part * Psi_JT` (direct case probe), or `T_j = T_amb + Q_part * (R_theta_JC + R_TIM + R_hs)` (heatsink-mounted). Enforce **`T_j <= T_j_max - 15 C`** (and `<= T_j_max - 25 C` for high-reliability industrial gear). Never rely blindly on JEDEC 1-inch-square still-air `R_theta_JA` when multiple dissipating devices share a compact PCB.
+- **Junction margin:** Verify `T_j = T_local_amb + Q_part * R_theta_JA` (board-cooled), `T_j = T_case + Q_part * Psi_JT` (direct case probe), or for heatsink-mounted parts **`T_hs = T_amb + Q_total * R_hs`** and **`T_j,i = T_hs + Q_i * (R_theta_JC,i + R_TIM,i)`** (using **total shared heatsink heat `Q_total = sum(Q_k)`**, reducing to `T_amb + Q_part*(R_theta_JC + R_TIM + R_hs)` only for a single isolated device on a dedicated sink). Enforce **`T_j <= T_j_max - 15 C`** (and `<= T_j_max - 25 C` for high-reliability industrial gear). Never rely blindly on JEDEC 1-inch-square still-air `R_theta_JA` when multiple dissipating devices share a compact PCB.
 - **Touch-surface ergonomics (IEC 62368-1 / ASTM C1055):** For sustained handheld or touchable external surfaces, cap outer wall `T_surf` around **`<= 43–48 C`** on bare/anodized metal and **`<= 48–55 C`** on low-conductivity plastic (tighter for prolonged skin grip).
 
 ---

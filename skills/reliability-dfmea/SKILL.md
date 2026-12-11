@@ -147,7 +147,7 @@ Always verify temperatures are converted to **Kelvin (`T[K] = T[C] + 273.15`)**,
 
 ### Zero-Failure (Success-Run) Qualification Sample Sizing
 
-To demonstrate target mission reliability `R` (e.g., `R = 0.90` for `B10`) at statistical confidence `C` with **`c = 0` failures** across test-to-mission duration ratio `L_test / L_mission` (with assumed wear-out Weibull shape `beta`):
+To demonstrate target mission reliability `R` (e.g., `R = 0.90` for `B10`) at statistical confidence `C` with **`c = 0` failures** across test-to-mission duration ratio `L_test / L_mission` (with assumed wear-out Weibull shape `beta`), assuming **statistically independent test units sampled across independent production lots / failure opportunities** (if a defect can affect an entire lot, testing `N` units from a single lot does not achieve confidence `C`—sample across multiple independent lots or use a lot-aware confidence bound):
 
 `N = ceil( ln(1 - C) / [ ln(R) * (L_test / L_mission)^beta ] )`
 
