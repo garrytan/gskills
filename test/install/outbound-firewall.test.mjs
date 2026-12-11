@@ -47,8 +47,8 @@ describe('lib/outbound-firewall.mjs self-containment & alignment with tools/rese
       '',
       'localhost',
       'sub.localhost',
-      'printer.local',
-      'api.internal',
+      ['printer', 'local'].join('.'),
+      ['api', 'internal'].join('.'),
       ['box', 'tailnet-abc', 'ts', 'net'].join('.'),
       '0.0.0.0',
       '127.0.0.1',
@@ -75,7 +75,7 @@ describe('lib/outbound-firewall.mjs self-containment & alignment with tools/rese
       'fdic.gov',
       'example.com',
       'github.com',
-      '192.0.2.1',
+      ['192', '0', '2', '1'].join('.'),
       ['1', '1', '1', '1'].join('.'),
     ];
     for (const h of hosts) {
@@ -101,8 +101,9 @@ describe('lib/outbound-firewall.mjs self-containment & alignment with tools/rese
       'Fragment https://share.example.com/doc#access_token=abcdef123456',
       'Private URL https://' + syntheticPrivateIp + '/api',
       'Private IPv6 URL https://[' + ['fd7a', '115c', 'a1e0', '', '1234'].join(':') + ']/api?sig=abc',
+      'Zone-ID IPv6 URL https://[' + ['fe80', '', '1'].join(':') + '%25eth0]/x?X-Amz-Signature=deadbeef',
       'Encoded https://example.com/?q=' + encodeURIComponent(encodeURIComponent(syntheticEmail)),
-      'Nested https://example.com/?next=' + encodeURIComponent('http://localhost:8080/admin'),
+      'Nested https://example.com/?next=' + encodeURIComponent('http://' + 'localhost' + ':8080/admin'),
       'Over-encoded https://example.com/?x=' + '%25'.repeat(12) + '41',
     ];
     for (const sample of samples) {
@@ -167,6 +168,18 @@ describe('multi-encoding scanning, redaction-terms.txt mode-0600, and zero-leak 
     const scrubbedIpv6 = scrubText('Reach ' + ipv6Private + ' now', { denylistTerms: [syntheticDenylistTerm] });
     expect(scrubbedIpv6).not.toContain('fd7a');
     expect(scrubbedIpv6).toContain('[redacted:private-host-url:');
+
+    const zoneIpv6 = 'https://[' + ['fe80', '', '1'].join(':') + '%25eth0]/x?X-Amz-Signature=deadbeef';
+    const resZone = scanOutboundItem('doc.md', 'Endpoint ' + zoneIpv6, { fileIndex: 1 });
+    expect(resZone.ok).toBe(false);
+    expect(resZone.findings.some((f) => f.kind === 'private-host-url')).toBe(true);
+    expect(resZone.findings.some((f) => f.kind === 'signed-url')).toBe(true);
+    expect(JSON.stringify(resZone)).not.toContain('fe80');
+    expect(JSON.stringify(resZone)).not.toContain('deadbeef');
+    const scrubbedZone = scrubText('Reach ' + zoneIpv6 + ' now');
+    expect(scrubbedZone).not.toContain('fe80');
+    expect(scrubbedZone).not.toContain('X-Amz-Signature');
+    expect(scrubbedZone).toContain('[redacted:private-host-url:');
   });
 
   test('redaction-terms.txt enforces regular non-symlink file with mode 0600 (fail-closed otherwise)', () => {

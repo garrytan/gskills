@@ -319,7 +319,7 @@ function checkParsedUrlSafety(parsed) {
   return { ok: true };
 }
 
-const EMBEDDED_URL_RE = /https?:\/\/(?:\[[0-9a-fA-F:.%]+\](?::\d+)?|[^\s<>"'\x60\]/]+)[^\s<>"'\x60\]]*/gi;
+const EMBEDDED_URL_RE = /https?:\/\/(?:\[[^\s<>"'\x60\]]+\](?::\d+)?|[^\s<>"'\x60\]/]+)[^\s<>"'\x60\]]*/gi;
 
 function scanTextAgainstRules(line, lineNum, findings) {
   for (const rule of OUTBOUND_RULES) {
@@ -386,12 +386,39 @@ export function scanOutboundText(text) {
                 findings.push({ kind: nestedSafety.kind, label: nestedSafety.label, line: lineNum });
               }
             } catch {
-              // Non-URL decoded slice
+              if (/^https?:\/\/\[/i.test(nestedCandidate)) {
+                findings.push({
+                  kind: 'private-host-url',
+                  label: 'a URL targeting a loopback, private-network, or local host',
+                  line: lineNum,
+                });
+              }
             }
           }
         }
       } catch {
-        // Non-URL prose token
+        if (/^https?:\/\/\[/i.test(candidate)) {
+          findings.push({
+            kind: 'private-host-url',
+            label: 'a URL targeting a loopback, private-network, or local host',
+            line: lineNum,
+          });
+          const stripped = candidate.replace(/^(https?:\/\/\[[^\]%]+)%[^\]]+(\])/i, '$1$2');
+          if (stripped !== candidate) {
+            try {
+              const parsed = new URL(stripped);
+              const safety = checkParsedUrlSafety(parsed);
+              if (!safety.ok && safety.kind !== 'private-host-url') {
+                findings.push({ kind: safety.kind, label: safety.label, line: lineNum });
+              }
+              for (const decodedSlice of collectDecodedUrlSlices(parsed)) {
+                scanTextAgainstRules(decodedSlice, lineNum, findings);
+              }
+            } catch {
+              // Already recorded fail-closed private_url finding above
+            }
+          }
+        }
       }
     }
   });

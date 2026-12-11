@@ -498,6 +498,7 @@ export function triageOneProposal(proposal, {
   });
 
   if (!parsed.ok) {
+    const ukey = (inferredSkill ?? 'unknown') + '::unverified';
     return {
       id,
       submitter,
@@ -510,8 +511,8 @@ export function triageOneProposal(proposal, {
       locked_upstream: isLocked,
       has_repro: hasRepro,
       changed_sections: [],
-      dedupe_key: (inferredSkill ?? 'unknown') + '::unverified',
-      dedupe_signature: sha256((inferredSkill ?? 'unknown') + '::unverified').slice(0, 16),
+      dedupe_key: ukey,
+      dedupe_signature: sha256(ukey).slice(0, 16),
       checks: {
         diff_parse: { ok: false, reason: parsed.reason, detail: scrubText(parsed.detail) },
         privacy: { ok: privacyFindings.length === 0, findings: privacyFindings.map(formatMaskedFinding) },
@@ -702,9 +703,10 @@ export function triageBatch(proposals, {
     if (item.skill) {
       const sig = item.dedupe_signature;
       if (!clusters.has(sig)) {
+        const dk = item.dedupe_key;
         clusters.set(sig, {
           dedupe_signature: sig,
-          dedupe_key: item.dedupe_key,
+          dedupe_key: dk,
           skill: item.skill,
           changed_sections: item.changed_sections,
           primary_id: item.id,
