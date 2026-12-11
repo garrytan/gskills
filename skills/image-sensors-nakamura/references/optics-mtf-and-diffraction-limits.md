@@ -53,7 +53,7 @@ For an ideal aberration-free circular aperture at wavelength `lambda` and workin
 | Test Parameter | Valid Operating Window | Pitfall / Failure Mode |
 |---|---|---|
 | **Edge tilt angle** | **`4–7 deg`** (nominal `5 deg`) | `0 / 45 / 90 deg` locks phase sampling and fails super-resolved ESF binning |
-| **Target contrast ratio** | Moderate **`4:1` to `10:1`** (ISO 12233:2014+) | High-contrast `100:1` edges clip linear ADC/OECF or trigger ISP edge sharpening |
+| **Target contrast ratio** | Moderate **`4:1` to `8:1`** (ISO 12233:2014+ nominal `4:1`) | `> 9:1` breaches the `10–90%` linear window; `100:1` clips ADC/OECF or triggers sharpening |
 | **Linearity & ISP state** | Raw linear / OECF-linearized; **sharpening & NR OFF** | Gamma encoding or unsharp masking inflates MTF above `1.0` (invalid) |
 | **ROI size & uniformity** | `>= 60–100 px` across x `>= 80–120 px` along edge; `< 5%` light gradient | Narrow ROI truncates PSF tails; uneven lighting tilts ESF baseline |
 | **Exposure & SNR floor** | Dark/light levels inside **`10–90%`** linear full scale; **SNR `>= 30–40 dB`** | Low SNR adds a white-noise floor that artificially inflates high-`f` MTF (average frames if needed) |

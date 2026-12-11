@@ -1,17 +1,17 @@
 # Enclosure Thermal Budget, Heatsinks & Semiconductor Thermal Metrics Reference
 
-Clean-room lookup tables, airflow and heatsink sizing equations, polymer HDT margins, and board-level semiconductor junction metrics (`Psi_JT` / `Psi_JB` vs. JEDEC `R_theta_JA`).
+Clean-room tables for enclosure heat budgets, airflow/heatsink sizing, polymer HDT margins, and `Psi_JT`/`Psi_JB` vs. `R_theta_JA`.
 
 ## 1. Enclosure Thermal Budget & Altitude Derating
 
-Sum every internal and external heat source across **nominal continuous**, **peak burst**, and **fault / uncapped** states: `Q_total = sum(Q_i)`.
+Sum power dissipated inside or crossing into the enclosure across **nominal**, **peak**, and **fault** states (`Q_total = sum(Q_i)`; count each electrical input once—never double-count internal heat transfer):
 
 | Heat Source | Steady-State Loss Relation | Common Budgeting Trap |
 |---|---|---|
-| **Compute SoC / FPGA / ASIC** | `Q_soc = P_sustained` (configured PL1/cTDP + memory/PHY rails) | Using bare nameplate TDP when sustained power limits run higher |
-| **Switching DC-DC Converter** | `Q_conv = P_out * (1/eta - 1)` | Evaluating at datasheet peak `eta` instead of actual load/line `eta` |
+| **Compute SoC / FPGA / ASIC** | `Q_soc = P_sustained` (PL1/cTDP + memory/PHY rails) | Using nameplate TDP when sustained limits run higher |
+| **Switching DC-DC Converter** | `Q_conv = P_out * (1/eta - 1)` | Evaluating at peak `eta` instead of actual load/line `eta` |
 | **Linear Regulator / LDO** | `Q_ldo = (V_in - V_out) * I_load + V_in * I_q` | Ignoring worst-case high-line `V_in,max` |
-| **Thermoelectric Cooler (TEC)** | `Q_hot = Q_cold + V * I` | Forgetting hot-side rejection is `2.5–4x` cold-side load at low COP |
+| **Thermoelectric Cooler (TEC)** | Hot sink: `Q_hot = Q_cold + V*I`; box air: add `V*I` only if cold load is already counted | Sizing hot sink without `Q_cold + V*I`, or double-counting `Q_cold` in box CFM |
 | **Motor / Coil / Actuator** | `Q_coil = I_rms^2 * R_20 * [1 + 0.00393 * (T - 20)]` | Omitting copper resistance rise (+16% at +40 C) |
 | **Li-Ion Battery & Solar** | `Q_bat = I_rms^2 * R_int + Q_bal`; `Q_sol = alpha_s * G * A_proj` | Ignoring 2x EOL cell `R_int` or `600–1,000 W/m^2` outdoor solar load |
 
@@ -22,8 +22,8 @@ Sum every internal and external heat source across **nominal continuous**, **pea
 | Bench / lab ambient (sea level) | `T_amb = 25 C`, `rho = 1.18 kg/m^3` | `1.00x` baseline CFM |
 | Indoor enclosed / rack ambient | `T_amb = 40 C` | Size `Delta_T_air` from `40 C`, not `25 C` |
 | Industrial / sunlit enclosure | `T_amb = 50–60 C` | Add solar absorption on exposed dark walls |
-| Altitude `1,500 m` (25 C air) | `rho ~= 0.98–0.99 kg/m^3` (-17%, constant-T pressure-altitude) | Scale required CFM by **`1.20x`** |
-| Altitude `3,000 m` (25 C air) | `rho ~= 0.82–0.84 kg/m^3` (-29 to -31%, constant-T pressure-altitude) | Scale required CFM by **`1.40–1.44x`** |
+| Altitude `1,500 m` (25 C air) | `rho ~= 0.98–0.99 kg/m^3` (-17%, const-T pressure-alt.) | Scale CFM by **`1.20x`** |
+| Altitude `3,000 m` (25 C air) | `rho ~= 0.82–0.84 kg/m^3` (-29 to -31%, const-T pressure-alt.) | Scale CFM by **`1.40–1.44x`** |
 
 ## 2. Forced-Convection Airflow (`CFM`) & Fan Impedance Derating
 
@@ -40,7 +40,7 @@ V_dot [CFM]   = 1.787 * Q_total [W] / Delta_T_air [C]   (scale by 1.18 / rho_alt
 | Filtered / grilled electronics box | **`0.40–0.60`** of catalog free-air CFM | Standard initial screening factor for compact boxes |
 | Dense fin stack / loaded dust filter | **`< 0.40`** of catalog free-air CFM | Must intersect fan P-Q curve with loaded-filter impedance or measure flow |
 
-- **Vent & recirculation rules:** Maintain net **free open area** `>= 1.2–1.5x` fan swept area (slotted/hex grilles offer ~50–70% open fraction), physically separate exhaust from intake, and align heatsink fins parallel to airflow.
+- **Vents:** Keep net **free open area** `>= 1.2–1.5x` fan swept area (grilles ~50–70% open), separate exhaust from intake, align fins with airflow.
 
 ## 3. Polymer HDT vs. Continuous Ceiling (`>= 15 C` Safety Margin)
 
@@ -72,7 +72,7 @@ Distinguish **true 1D thermal resistances (`R_theta`)** from **board-level chara
 
 | Metric | Governing Relation | Physical Scope & Pitfall |
 |---|---|---|
-| **`R_theta_JA`** | `(T_j - T_a) / P` on JEDEC 1s0p/2s2p coupon | Relative package comparison only; **do NOT predict real system `T_j`** on compact multi-device PCBs from JEDEC coupon `R_theta_JA` |
+| **`R_theta_JA`** | `(T_j - T_a) / P` on JEDEC 1s0p/2s2p coupon | Relative package comparison only; **do NOT predict system `T_j`** on compact multi-device PCBs from JEDEC `R_theta_JA` |
 | **`R_theta_JC,top/bot`** | `T_j = T_case + Q_face * R_theta_JC` | True 1D resistance when a heatsink or cold plate extracts nearly all heat through that single face |
 | **`R_theta_JB`** | JEDEC ring cold plate (`JESD51-8`) | True 1D junction-to-board path when board dominates cooling |
 | **`Psi_JT`** | **`T_j = T_top + P_total * Psi_JT`** | Best on-board `T_j` estimate from top-center case temperature (`36–40 AWG` TC, wire dia. `<= 0.13 mm` / `>= 36 AWG`, or calibrated matte IR); far less board-dependent than `R_theta_JA` |
