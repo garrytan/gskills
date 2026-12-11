@@ -1,0 +1,82 @@
+{
+  "schema_version": 1,
+  "skipped": false,
+  "ok": true,
+  "muse_version": "Muse Code 1.4.28 (1.4.28-R10562.1)",
+  "probes": {
+    "valid_v1_generated": {
+      "ok": true,
+      "structural_issues": [],
+      "plugins_list_exit": 0,
+      "skills_list_exit": 0,
+      "exec_echo_exit": 0,
+      "session_start_hook_fired": true,
+      "user_prompt_hook_fired": true,
+      "forbidden_warnings": [],
+      "stderr_sample": "muse: workspace root: <SANDBOX>/work (cwd default)\nmuse: Agent delegation: auto unavailable: workspace is untrusted.\nmuse: warning: project MCP servers from .mcp.json, if any, are not loaded because the workspace is untrusted; restart with --trust-workspace to load them",
+      "settings_sample": {
+        "schema_version": 1,
+        "hooks": {
+          "UserPromptSubmit": [
+            {
+              "hooks": [
+                {
+                  "type": "command",
+                  "command": "env 'GSKILLS_HOME=<SANDBOX>/home/.gskills' '<BUN_BIN>' '--no-env-file' '--config=/dev/null' '<SANDBOX>/home/.gskills/app/hooks/gskills-hook.mjs' 'user-prompt' '--harness' 'muse'",
+                  "timeout": 10
+                }
+              ]
+            }
+          ],
+          "SessionStart": [
+            {
+              "hooks": [
+                {
+                  "type": "command",
+                  "command": "env 'GSKILLS_HOME=<SANDBOX>/home/.gskills' '<BUN_BIN>' '--no-env-file' '--config=/dev/null' '<SANDBOX>/home/.gskills/app/hooks/gskills-hook.mjs' 'session-start' '--harness' 'muse'",
+                  "timeout": 10
+                }
+              ]
+            }
+          ],
+          "PostToolUse": [
+            {
+              "matcher": "Read|read_file",
+              "hooks": [
+                {
+                  "type": "command",
+                  "command": "env 'GSKILLS_HOME=<SANDBOX>/home/.gskills' '<BUN_BIN>' '--no-env-file' '--config=/dev/null' '<SANDBOX>/home/.gskills/app/hooks/gskills-hook.mjs' 'post-tool-use' '--harness' 'muse'",
+                  "timeout": 10
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "unknown_handler_field_rejected": {
+      "ok": true,
+      "exit": 0,
+      "matched_warning": true,
+      "stderr": "muse: workspace root: <SANDBOX>/work (cwd default)\nmuse: Hooks: 2 runnable · 1 warning\nmuse:   settings.json: UnsupportedHandler: D66: unknown handler field `_gskills` may narrow execution, so this handler is skipped\nmuse: Agent delegation: auto unavailable: workspace is untrusted.\nmuse: warning: project MCP servers from .mcp.json, if any, are not loaded because the workspace is untrusted; restart with --trust-workspace to load them"
+    },
+    "unknown_top_level_key_warned": {
+      "ok": true,
+      "exit": 0,
+      "matched_warning": true,
+      "stderr": "tbh: ignoring unknown top-level member in settings file at <SANDBOX>/home/.config/muse/settings.json: reason=unknown_member location=unrecognized_extra_field\nmuse: workspace root: <SANDBOX>/work (cwd default)\nmuse: Agent delegation: auto unavailable: workspace is untrusted.\nmuse: warning: project MCP servers from .mcp.json, if any, are not loaded because the workspace is untrusted; restart with --trust-workspace to load them"
+    },
+    "schema_version_2_rejected": {
+      "ok": true,
+      "exit": 1,
+      "matched_error": true,
+      "stderr": "unsupported settings schema version 2 at <SANDBOX>/home/.config/muse/settings.json"
+    },
+    "malformed_json_rejected": {
+      "ok": true,
+      "exit": 1,
+      "matched_error": true,
+      "stderr": "malformed settings file at <SANDBOX>/home/.config/muse/settings.json: key must be a string at line 1 column 2"
+    }
+  }
+}
