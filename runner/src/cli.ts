@@ -29,8 +29,7 @@ import { reachProblems } from "./reach.ts";
 import { gbrainRig } from "./rig.ts";
 import { safetyStops } from "./safety.ts";
 import { openRun, runFiles, sameTasks, snapshotTasks, writeRecord } from "./record.ts";
-import { stampEvalFromRun } from "./stamp-eval.ts";
-import { computeClosureDigest, computeSkillContentDigest, computeSuiteDigest } from "../../lib/skill-provenance.mjs";
+import { computeEvaluatedIdentities, stampEvalFromRun } from "./stamp-eval.ts";
 import { baseDir, dockerBin, fetchRunner, HERE, load, pinProblems, PIN, REPO, runnerDir } from "./runner.ts";
 import { auditRunTranscripts, formatTranscriptAuditReport, regradeRunDir, runFrontierSelftest } from "./verifier.ts";
 
@@ -1144,20 +1143,14 @@ async function evalCall(split: Split, env: Env, mode: "run" | "preflight", seen:
     : undefined;
   const evalTargetSkillFile = builds.edited?.skill?.file ?? full.skill?.file ?? null;
   const evalTargetSkillDir = evalTargetSkillFile ? dirname(evalTargetSkillFile) : join(REPO, "skills", split.arms.skill);
-  let evaluatedIdentities: { skill_sha256: string; closure_sha256: string; suite_sha256: string } | undefined;
-  try {
-    const skillSha = computeSkillContentDigest(evalTargetSkillDir);
-    const closure = computeClosureDigest(evalTargetSkillDir, { skillsRoots: [dirname(evalTargetSkillDir), join(REPO, "skills")] });
-    const suite = computeSuiteDigest(evalTargetSkillDir);
-    const suiteSha = suite.available && suite.digest
-      ? suite.digest
-      : typeof p.stagedPack?.graderLock?.precheck_sha256 === "string"
-        ? p.stagedPack.graderLock.precheck_sha256
-        : null;
-    if (closure.ok && closure.digest && suiteSha) {
-      evaluatedIdentities = { skill_sha256: skillSha, closure_sha256: closure.digest, suite_sha256: suiteSha };
-    }
-  } catch {}
+  const evalSourceSkillDir = split.arms.edited ? resolve(split.arms.edited) : join(REPO, "skills", split.arms.skill);
+  const evaluatedIdentities = computeEvaluatedIdentities({
+    installedSkillDir: evalTargetSkillDir,
+    sourceSkillDir: evalSourceSkillDir,
+    repoSkillsDir: join(REPO, "skills"),
+    slug: split.arms.skill,
+    graderLockSha: typeof p.stagedPack?.graderLock?.precheck_sha256 === "string" ? p.stagedPack.graderLock.precheck_sha256 : null,
+  });
   const manifest = { runner: { repo: PIN.repo, commit: PIN.commit }, call: { skill: split.arms.skill, host: split.arms.host, tasks: resolve(call.tasks), models: call.models, tasks_only: call.tasksOnly, judge_model: call.judgeModel, ...(call.stage ? { stage: call.stage } : {}), ...(call.maxOutputTokens !== null && call.maxOutputTokens !== undefined ? { max_output_tokens: call.maxOutputTokens } : {}), ...(call.sessionOutputCap !== null && call.sessionOutputCap !== undefined ? { session_output_cap: call.sessionOutputCap } : {}), ...(call.resolverMode && call.resolverMode !== "static" ? { resolver_mode: call.resolverMode } : {}), ...(split.controlCache.mode !== "enabled" ? { control_cache_mode: split.controlCache.mode } : {}), ...(costEvalPolicy ? { cost_eval_policy: costEvalPolicy } : {}), ...(p.stagedPack ? { grader_lock: p.stagedPack.graderLock } : {}), ...(evaluatedIdentities ? { evaluated_identities: evaluatedIdentities } : {}) }, arms: Object.fromEntries(Object.entries(names).map(([n, k]) => [n, { kind: k, key: builds[n]!.key, loadout: { ...builds[n]!.loadout, seed: null, replace: builds[n]!.loadout.replace ? { skill: builds[n]!.loadout.replace!.skill } : null }, gbrain_version: builds[n]!.gbrain_version, gbrain_tree_sha256: builds[n]!.gbrain_tree_sha256, home_tree_sha256: builds[n]!.home_tree_sha256, copies: builds[n]!.copies }])) };
   const opened = openRun(out, { resume: !!call.resume, snap: p.tasks, skill: full.skill ? readFileSync(full.skill.file) : null, copies: Object.fromEntries(Object.keys(names).filter((n) => builds[n]!.skill).map((n) => [n, readFileSync(builds[n]!.skill!.file)])), manifest });
   if (opened) return io.err(opened), 2;

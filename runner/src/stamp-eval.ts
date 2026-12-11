@@ -82,6 +82,57 @@ export interface StampEvalFailure {
 
 export type StampEvalResult = StampEvalSuccess | StampEvalFailure;
 
+export interface EvaluatedIdentities {
+  skill_sha256: string;
+  closure_sha256: string;
+  suite_sha256: string;
+}
+
+/**
+ * Computes the run-start evaluated identities for gskills-arms.json using the
+ * exact same digest functions the stamper runs at stamp time. Because installed
+ * arm copies strip evals/ via repoSkillCopyFilter, suite_sha256 is resolved from
+ * the live source skill directory (--edited or skills/<slug>) before falling back
+ * to staged graderLock.precheck_sha256.
+ */
+export function computeEvaluatedIdentities(options: {
+  installedSkillDir: string;
+  sourceSkillDir?: string | null;
+  repoSkillsDir?: string | null;
+  slug?: string | null;
+  graderLockSha?: string | null;
+}): EvaluatedIdentities | undefined {
+  const installedDir = resolve(options.installedSkillDir);
+  const sourceDir = options.sourceSkillDir ? resolve(options.sourceSkillDir) : null;
+  const repoSkillDir = options.repoSkillsDir && options.slug ? join(resolve(options.repoSkillsDir), options.slug) : null;
+  const skillsRoots = [dirname(installedDir), sourceDir ? dirname(sourceDir) : null, options.repoSkillsDir ? resolve(options.repoSkillsDir) : null].filter(
+    (v): v is string => Boolean(v),
+  );
+
+  try {
+    const skillSha = computeSkillContentDigest(installedDir);
+    const closure = computeClosureDigest(installedDir, { skillsRoots });
+    if (!closure.ok || !closure.digest) return undefined;
+
+    const suiteCandidates = [installedDir, sourceDir, repoSkillDir].filter((v): v is string => Boolean(v));
+    let suiteSha: string | null = null;
+    for (const candidate of suiteCandidates) {
+      const suite = computeSuiteDigest(candidate);
+      if (suite.available && suite.digest) {
+        suiteSha = suite.digest;
+        break;
+      }
+    }
+    if (!suiteSha && typeof options.graderLockSha === "string" && HEX64_RE.test(options.graderLockSha)) {
+      suiteSha = options.graderLockSha;
+    }
+    if (!suiteSha) return undefined;
+    return { skill_sha256: skillSha, closure_sha256: closure.digest, suite_sha256: suiteSha };
+  } catch {
+    return undefined;
+  }
+}
+
 function quoteArg(s: string): string {
   return /^[\w./@:=+-]+$/.test(s) ? s : "'" + s.replace(/'/g, "'\\''") + "'";
 }

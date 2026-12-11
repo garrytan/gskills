@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { stampEvalFromRun } from '../../runner/src/stamp-eval.ts';
+import { computeEvaluatedIdentities, stampEvalFromRun } from '../../runner/src/stamp-eval.ts';
 import {
   computeClosureDigest,
   computeSkillContentDigest,
@@ -127,6 +127,62 @@ describe('runner stampEvalFromRun and gskills-eval stamp-eval CLI', () => {
       expect(md).toContain('pass: true');
       expect(md).toContain('source: "gskills-eval"');
       expect(md).toContain('run_id: "run-20261211-abc"');
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test('computeEvaluatedIdentities uses live source evals/ suite_sha256 even when installed arm copy strips evals/', () => {
+    const tmp = makeTmpDir();
+    try {
+      const sourceSkills = path.join(tmp, 'repo-skills');
+      const sourceDir = writeSkill(
+        sourceSkills,
+        'colocated-skill',
+        'name: colocated-skill\ndescription: Co-located skill with evals/.',
+        '\n# Co-located\n\nConcrete instructions.\n',
+        {
+          'evals/manifest.json': JSON.stringify({ schema_version: 1, pass_threshold: 0.85 }) + '\n',
+          'evals/grader.mjs': 'export const ok = true;\n',
+        },
+      );
+      // Simulate installed arm copy where repoSkillCopyFilter stripped evals/
+      const armSkills = path.join(tmp, 'arm-skills');
+      const installedDir = path.join(armSkills, 'colocated-skill');
+      fs.mkdirSync(installedDir, { recursive: true });
+      fs.copyFileSync(path.join(sourceDir, 'SKILL.md'), path.join(installedDir, 'SKILL.md'));
+      expect(fs.existsSync(path.join(installedDir, 'evals'))).toBe(false);
+
+      const ids = computeEvaluatedIdentities({
+        installedSkillDir: installedDir,
+        sourceSkillDir: sourceDir,
+        repoSkillsDir: sourceSkills,
+        slug: 'colocated-skill',
+        graderLockSha: 'f'.repeat(64), // distinct graderLock hash MUST NOT override live source suite digest
+      });
+      expect(ids).toBeDefined();
+      expect(ids!.suite_sha256).toBe(computeSuiteDigest(sourceDir).digest);
+      expect(ids!.suite_sha256).not.toBe('f'.repeat(64));
+
+      // Verify stampEvalFromRun accepts the recorded identities against sourceDir cleanly!
+      const outDir = path.join(tmp, 'run-colocated');
+      fs.mkdirSync(outDir, { recursive: true });
+      fs.writeFileSync(path.join(outDir, 'gskills-arms.json'), JSON.stringify({
+        schema_version: 1,
+        call: { skill: 'colocated-skill', judge_model: 'gpt-6.2-astra', grader_lock: { precheck_sha256: 'f'.repeat(64) }, evaluated_identities: ids },
+        arms: {},
+      }));
+      fs.writeFileSync(path.join(outDir, 'record.json'), JSON.stringify({
+        schema_version: 3,
+        run_id: 'run-coloc-1',
+        skill: 'colocated-skill',
+        verdict: 'COMPLETE',
+        classification: [],
+        by_arm: { full: { scored_sessions: 10, model_pass_rate: 0.9 } },
+        sessions: [{ arm: 'full', model: 'claude-opus-5-5', safety: false, check: true }],
+      }));
+      const res = stampEvalFromRun({ outDir, skillDir: sourceDir, nowUtc: Date.parse('2026-12-11T12:00:00Z') });
+      expect(res.ok).toBe(true);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
