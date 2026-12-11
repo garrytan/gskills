@@ -251,4 +251,5 @@ reset('v4-gate-bridge-8', 'v4-gate-bridge-9', { heading: 'Amendment 135', filter
 reset('v4-gate-bridge-9', 'v4-gate-bridge-10', { heading: 'Amendment 136', filterCurrentRows: false });
 reset('hardware-public-sources-v4-r3', 'v4-gate-bridge-11', { heading: 'Amendment 154', filterCurrentRows: false });
 reset('v4-gate-bridge-11', 'v4-gate-bridge-12', { heading: 'Amendment 155', filterCurrentRows: false });
+reset('v4-gate-bridge-12', 'v4-gate-bridge-13', { heading: 'Amendment 156', filterCurrentRows: false });
 process.exit(bad ? 1 : 0);

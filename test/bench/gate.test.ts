@@ -148,14 +148,14 @@ describe('targets that leave the gated catalog stay counted', () => {
 describe('bun bench/gate.ts on the committed runs', () => {
   const tree = fixtureTree();
   test('the baseline named in bench/gate.json is qualified, and gating it against itself passes with nothing away', () => {
-    const r = gate(runAt('v4-gate-bridge-12-all-sets', tree.head, undefined, tree.engineSha), undefined, CONFIG, ROOT, tree.dir);
+    const r = gate(runAt('v4-gate-bridge-13-all-sets', tree.head, undefined, tree.engineSha), undefined, CONFIG, ROOT, tree.dir);
     expect(r.notes).toEqual([]);
     expect(r.pass).toBe(true);
     for (const install of ['default', 'all-sets']) for (const g of Object.values(r.report[install]!)) expect([g.rightSkill.awayRows, g.shownWhenNone.awayRows, g.errors]).toEqual([0, 0, []]);
     expect(r.report.default!['claude-code']!.rightSkill.n).toBe(633);
   });
   test('a run that misses one more request than the baseline is one request away on right skill in Claude Code', () => {
-    const dir = runAt('v4-gate-bridge-12-all-sets', tree.head, undefined, tree.engineSha);
+    const dir = runAt('v4-gate-bridge-13-all-sets', tree.head, undefined, tree.engineSha);
     const file = join(dir, 'rows-claude-code.jsonl');
     const rows = readFileSync(file, 'utf8').trim().split('\n').map(l => JSON.parse(l));
     const missed = rows.find(x => x.half === 'heldout' && x.kind === 'skill' && x.hit);
@@ -179,7 +179,7 @@ describe('bun bench/gate.ts on the committed runs', () => {
       expect(r.pass).toBe(false);
       expect(r.notes.length).toBe(1);
     }
-    const coreUncounted = gate(runAt('v4-gate-bridge-12-all-sets', tree.head, (x: any) => { x.receipt.counted = false; }, tree.engineSha), undefined, CONFIG, ROOT, tree.dir);
+    const coreUncounted = gate(runAt('v4-gate-bridge-13-all-sets', tree.head, (x: any) => { x.receipt.counted = false; }, tree.engineSha), undefined, CONFIG, ROOT, tree.dir);
     expect(coreUncounted.pass).toBe(false);
     expect(coreUncounted.notes.length).toBe(1);
   });
@@ -227,9 +227,9 @@ describe('the gate checks what it is given before it counts', () => {
   });
   test('a run measured before a change to skills, sets.json or the coverage file, or at a commit outside the tree, cannot judge the tree', () => {
     const t = fixtureTree();
-    const at = (head: string) => gate(runAt('v4-gate-bridge-12-all-sets', head, undefined, t.engineSha), undefined, CONFIG, ROOT, t.dir);
+    const at = (head: string) => gate(runAt('v4-gate-bridge-13-all-sets', head, undefined, t.engineSha), undefined, CONFIG, ROOT, t.dir);
     expect(at(t.head).notes).toEqual([]);
-    const outside = JSON.parse(readFileSync(join(ROOT, 'bench', 'results', 'v4-gate-bridge-12-all-sets', 'results.json'), 'utf8')).receipt.prereg.head;
+    const outside = JSON.parse(readFileSync(join(ROOT, 'bench', 'results', 'v4-gate-bridge-13-all-sets', 'results.json'), 'utf8')).receipt.prereg.head;
     expect(at(outside).notes.join(' ')).toMatch(/GATE_RUN_COMMIT_UNKNOWN/);
     writeFileSync(join(t.dir, 'skills', 'a', 'SKILL.md'), '---\nname: a\n---\nOne more line.\n');
     const dirty = at(t.head);
@@ -252,30 +252,30 @@ describe('the gate checks what it is given before it counts', () => {
     const side = t.git('rev-parse', 'HEAD').stdout.trim();
     t.git('checkout', '-q', branch);
     expect(at(side).notes.join(' ')).toMatch(/GATE_RUN_NOT_ANCESTOR/);
-    expect(gate(runAt('v4-gate-bridge-12-all-sets', 'not-a-commit', undefined, t.engineSha), undefined, CONFIG, ROOT, t.dir).notes.join(' ')).toMatch(/GATE_RUN_NO_COMMIT/);
+    expect(gate(runAt('v4-gate-bridge-13-all-sets', 'not-a-commit', undefined, t.engineSha), undefined, CONFIG, ROOT, t.dir).notes.join(' ')).toMatch(/GATE_RUN_NO_COMMIT/);
   });
   test('a candidate counted with --first is refused, though a --first run can still be the baseline bench/gate.json names', () => {
     const first = (x: any) => { x.receipt.first = true; };
-    const own = gate(runAt('v4-gate-bridge-12-all-sets', tree.head, first, tree.engineSha), undefined, CONFIG, ROOT, tree.dir);
+    const own = gate(runAt('v4-gate-bridge-13-all-sets', tree.head, first, tree.engineSha), undefined, CONFIG, ROOT, tree.dir);
     expect([own.pass, own.notes.join(' ')]).toEqual([false, expect.stringMatching(/GATE_RUN_FIRST/)]);
-    const viaDir = gate(runAt('v4-gate-bridge-12', tree.head, undefined, tree.engineSha), runAt('v4-gate-bridge-12-all-sets', tree.head, first, tree.engineSha), CONFIG, ROOT, tree.dir);
+    const viaDir = gate(runAt('v4-gate-bridge-13', tree.head, undefined, tree.engineSha), runAt('v4-gate-bridge-13-all-sets', tree.head, first, tree.engineSha), CONFIG, ROOT, tree.dir);
     expect(viaDir.notes.join(' ')).toMatch(/GATE_RUN_FIRST: the --sets-dir run/);
-    const bridge = JSON.parse(readFileSync(join(ROOT, 'bench', 'results', 'v4-gate-bridge-12', 'results.json'), 'utf8'));
+    const bridge = JSON.parse(readFileSync(join(ROOT, 'bench', 'results', 'v4-gate-bridge-13', 'results.json'), 'utf8'));
     expect(unqualified({ ...bridge, receipt: { ...bridge.receipt, first: true } }, 'a bridge run')).toEqual([]);
   });
   test('a table with every optional set must hold every optional set sets.json names', () => {
     const partial = (x: any) => { x.receipt.sets.with_sets = x.receipt.sets.with_sets.filter((s: string) => s !== 'meetings'); };
-    const own = gate(runAt('v4-gate-bridge-12-all-sets', tree.head, partial, tree.engineSha), undefined, CONFIG, ROOT, tree.dir);
+    const own = gate(runAt('v4-gate-bridge-13-all-sets', tree.head, partial, tree.engineSha), undefined, CONFIG, ROOT, tree.dir);
     expect([own.pass, own.notes.join(' ')]).toEqual([false, expect.stringMatching(/GATE_SETS_PARTIAL: .*left out meetings/)]);
-    const viaDir = gate(runAt('v4-gate-bridge-12', tree.head, undefined, tree.engineSha), runAt('v4-gate-bridge-12-all-sets', tree.head, partial, tree.engineSha), CONFIG, ROOT, tree.dir);
+    const viaDir = gate(runAt('v4-gate-bridge-13', tree.head, undefined, tree.engineSha), runAt('v4-gate-bridge-13-all-sets', tree.head, partial, tree.engineSha), CONFIG, ROOT, tree.dir);
     expect([viaDir.pass, viaDir.notes.join(' ')]).toEqual([false, expect.stringMatching(/GATE_SETS_PARTIAL/)]);
-    expect(gate(runAt('v4-gate-bridge-12', tree.head, undefined, tree.engineSha), runAt('v4-gate-bridge-12-all-sets', tree.head, undefined, tree.engineSha), CONFIG, ROOT, tree.dir).notes).toEqual([]);
+    expect(gate(runAt('v4-gate-bridge-13', tree.head, undefined, tree.engineSha), runAt('v4-gate-bridge-13-all-sets', tree.head, undefined, tree.engineSha), CONFIG, ROOT, tree.dir).notes).toEqual([]);
   });
   test('a --sets-dir table from another run cannot stand in for the candidate', () => {
-    const r = gate(runAt('v4-gate-bridge-12', tree.head, undefined, tree.engineSha), runAt('v4-gate-bridge-12-all-sets', tree.head, x => { x.receipt.engine_sha256 = '0'.repeat(64); }, tree.engineSha), CONFIG, ROOT, tree.dir);
+    const r = gate(runAt('v4-gate-bridge-13', tree.head, undefined, tree.engineSha), runAt('v4-gate-bridge-13-all-sets', tree.head, x => { x.receipt.engine_sha256 = '0'.repeat(64); }, tree.engineSha), CONFIG, ROOT, tree.dir);
     expect(r.pass).toBe(false);
     expect(r.notes.join(' ')).toMatch(/--sets-dir run comes from another commit/);
-    expect(gate(runAt('v4-gate-bridge-12', tree.head, undefined, tree.engineSha), runAt('v4-gate-bridge-12-all-sets', tree.head, undefined, tree.engineSha), CONFIG, ROOT, tree.dir).notes).toEqual([]);
+    expect(gate(runAt('v4-gate-bridge-13', tree.head, undefined, tree.engineSha), runAt('v4-gate-bridge-13-all-sets', tree.head, undefined, tree.engineSha), CONFIG, ROOT, tree.dir).notes).toEqual([]);
   });
   test('bench/gate.json is refused when a carry key is mistyped, a combination is missing or a count is impossible', () => {
     const cfg = JSON.parse(readFileSync(CONFIG, 'utf8'));
