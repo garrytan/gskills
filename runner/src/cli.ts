@@ -20,7 +20,7 @@ import {
   type PairedArmSpec,
   type ResourceSpec,
 } from "./frontier.ts";
-import { finalizeRunVerdictFiles, runManagedRealHost, validateResolverMode } from "./host-exec.ts";
+import { finalizeRunVerdictFiles, loadTaskMapForVerdicts, runManagedRealHost, validateResolverMode, wrapRigForDeliverableArchiving } from "./host-exec.ts";
 import { runPrecheck } from "./precheck.ts";
 import { controlCacheDir, purgeControlCache, resolveControlCacheMode, type ControlCacheMode } from "./control-cache.ts";
 import { alive, ambiguousTaskIds, custodyRefusal, daemonId, DOCKER_LOCK, dockerCleanup, dockerCli, dockerSnapshot, journalLines, KNOWN_CODES, holdPlain, linksOutside, lockDocker, lockOwner, plainHolders, releasePlain, unlockDocker, type Leftover, outsideRoot, plannedSends, replaceFile, runnerBusy, quietLine, readCustody, sentSessions, STATE_SKIP, stopOf, total, writeStatus, type Custody } from "./custody.ts";
@@ -352,9 +352,11 @@ export function normalizeRunnerModelFlags(
         }
         const resolvedSubjects = resolveSubjectModels({ models: parts }, activePolicy);
         if (!resolvedSubjects.ok) return resolvedSubjects;
-        models = resolvedSubjects.models;
-        if (a.includes("=")) out[i] = "--model=" + models.join(",");
-        else if (i + 1 < out.length) out[i + 1] = models.join(",");
+        for (const resolved of resolvedSubjects.models) {
+          if (!models.includes(resolved)) models.push(resolved);
+        }
+        if (a.includes("=")) out[i] = "--model=" + resolvedSubjects.models.join(",");
+        else if (i + 1 < out.length) out[i + 1] = resolvedSubjects.models.join(",");
       }
     }
   }
@@ -390,10 +392,12 @@ export function normalizeRunnerModelFlags(
 }
 
 /**
- * Applies reasoning-model reliability defaults & bounds to forwarded runner flags:
- * - Enforces --timeout >= 300s for reasoning models (clamping unset/low defaults safely).
- * - Enforces explicit --max-output-tokens 24576 for Gemini 4 Carbon / Gemini 4 Neon when omitted,
- *   and fails closed with E_REASONING_GUARD if caller explicitly requests <= 16384 on Gemini 4.
+ * Applies reasoning-model reliability bounds to forwarded runner flags:
+ * - Raises an explicitly passed --timeout < 300s for reasoning models (leaving unset --timeout to upstream's 600s default).
+ * - Fails closed with E_REASONING_GUARD if caller explicitly requests <= 16384 on Gemini 4, or requests < 24576 in a
+ *   mixed-model run where rewriting the shared --max-output-tokens flag would silently alter non-Gemini subjects.
+ * - Raises an explicitly passed --max-output-tokens in (16384, 24576) to 24576 only when every subject is Gemini 4
+ *   (leaving unset --max-output-tokens untouched so per-model defaults stand).
  */
 export function applyReasoningGuardsToRunnerArgs(
   rest: readonly string[],
@@ -407,6 +411,8 @@ export function applyReasoningGuardsToRunnerArgs(
   const parsedTimeoutMs = rawTimeout !== undefined && Number.isFinite(Number(rawTimeout)) ? Number(rawTimeout) * 1000 : null;
   const rawMaxOut = flagValue(out, "--max-output-tokens");
   const parsedMaxOut = rawMaxOut !== undefined && Number.isFinite(Number(rawMaxOut)) ? Number(rawMaxOut) : null;
+  const hasGemini4 = models.some((m) => isGemini4ReasoningModel(m));
+  const allModelsAreGemini4 = models.every((m) => isGemini4ReasoningModel(m));
 
   let requiredTimeoutMs: number | null = null;
   let requiredGeminiMaxOut: number | null = null;
@@ -427,6 +433,7 @@ export function applyReasoningGuardsToRunnerArgs(
     }
     if (
       decision.is_gemini_4 &&
+      allModelsAreGemini4 &&
       parsedMaxOut !== null &&
       parsedMaxOut < GEMINI_4_REASONING_MAX_OUTPUT_TOKENS
     ) {
@@ -442,6 +449,30 @@ export function applyReasoningGuardsToRunnerArgs(
     }
   }
 
+  if (
+    hasGemini4 &&
+    !allModelsAreGemini4 &&
+    parsedMaxOut !== null &&
+    parsedMaxOut < GEMINI_4_REASONING_MAX_OUTPUT_TOKENS
+  ) {
+    return {
+      ok: false,
+      code: "E_REASONING_GUARD",
+      message:
+        "explicit --max-output-tokens=" +
+        parsedMaxOut +
+        " is below Gemini 4's " +
+        GEMINI_4_REASONING_MAX_OUTPUT_TOKENS +
+        " floor in a mixed-model run (" +
+        models.join(", ") +
+        "); rewriting the shared flag would silently alter non-Gemini subjects",
+      fix:
+        "Raise --max-output-tokens to >= " +
+        GEMINI_4_REASONING_MAX_OUTPUT_TOKENS +
+        ", omit --max-output-tokens to use per-model defaults, or split Gemini 4 and non-Gemini subjects into separate calls.",
+    };
+  }
+
   // Only raise an explicitly passed --timeout < 300s; leave unset --timeout untouched so upstream's 600s default stands.
   if (requiredTimeoutMs !== null && parsedTimeoutMs !== null && parsedTimeoutMs < requiredTimeoutMs) {
     const sec = String(Math.ceil(requiredTimeoutMs / 1000));
@@ -452,8 +483,8 @@ export function applyReasoningGuardsToRunnerArgs(
     }
   }
 
-  // Only raise an explicitly passed --max-output-tokens < 24576 on Gemini 4; leave unset untouched so Neon's 28,672 default stands.
-  if (requiredGeminiMaxOut !== null && parsedMaxOut !== null && parsedMaxOut < requiredGeminiMaxOut) {
+  // Only raise an explicitly passed --max-output-tokens < 24576 when every subject is Gemini 4; leave unset untouched.
+  if (allModelsAreGemini4 && requiredGeminiMaxOut !== null && parsedMaxOut !== null && parsedMaxOut < requiredGeminiMaxOut) {
     const capStr = String(requiredGeminiMaxOut);
     const idx = out.findIndex((a) => a === "--max-output-tokens" || a.startsWith("--max-output-tokens="));
     if (idx >= 0) {
@@ -472,10 +503,14 @@ async function prepare(split: Split, env: Env, mode: "run" | "preflight", built:
     return { exit: 2 };
   }
   const activePolicy = normalized.policy;
-  const rawModelsForGuards = (flagValue(normalized.rest, "--model") ?? "")
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
+  const rawModelsForGuards = Array.from(
+    new Set(
+      allFlagValues(normalized.rest, "--model")
+        .flatMap((v) => v.split(","))
+        .map((s) => s.trim())
+        .filter(Boolean),
+    ),
+  );
   const guarded = applyReasoningGuardsToRunnerArgs(normalized.rest, rawModelsForGuards);
   if (!guarded.ok) {
     io.err(guarded.code + " " + guarded.message + "\n" + guarded.code + " fix: " + guarded.fix);
@@ -518,9 +553,9 @@ async function prepare(split: Split, env: Env, mode: "run" | "preflight", built:
     return { exit: 2 };
   }
   if (split.requireKeys) {
-    const rawModelFlag = flagValue(runnerRest, "--model");
-    const preModels = rawModelFlag
-      ? rawModelFlag.split(",").map((s) => s.trim()).filter(Boolean)
+    const rawModelFlags = allFlagValues(runnerRest, "--model");
+    const preModels = rawModelFlags.length
+      ? Array.from(new Set(rawModelFlags.flatMap((v) => v.split(",")).map((s) => s.trim()).filter(Boolean)))
       : (() => {
           const defaults = (activePolicy as unknown as { defaults?: { model?: string; models?: string[] } }).defaults;
           if (Array.isArray(defaults?.models) && defaults.models.length) return defaults.models;
@@ -784,6 +819,17 @@ function printStops(stops: { code: string; message: string; fix?: string }[]): v
 const flagValue = (rest: string[], flag: string): string | undefined => {
   const i = rest.findIndex((a) => a === flag || a.startsWith(flag + "="));
   return i < 0 ? undefined : rest[i]!.includes("=") ? rest[i]!.slice(flag.length + 1) : rest[i + 1];
+};
+
+/** Every value of a repeatable runner flag, as --flag v or --flag=v. */
+const allFlagValues = (rest: readonly string[], flag: string): string[] => {
+  const vals: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i]!;
+    if (a === flag && i + 1 < rest.length) vals.push(rest[++i]!);
+    else if (a.startsWith(flag + "=")) vals.push(a.slice(flag.length + 1));
+  }
+  return vals;
 };
 
 type Seen = { planned: Custody["maxSends"] | null; out: string | null; resume: boolean; owned: boolean; from: number | null; started: number; keep: string[]; drop: string[] };
@@ -1083,6 +1129,18 @@ async function evalCall(split: Split, env: Env, mode: "run" | "preflight", seen:
     split.costEvalMode ||
     split.resourceFloor !== null ||
     split.resourceCeiling !== null;
+  const verdictTasksById = needsManagedHost
+    ? new Map<string, Record<string, unknown>>()
+    : loadTaskMapForVerdicts({ tasksSource: p.tasks.tasks, reportTasks: report.tasks });
+  const deliverableArchiveErrors = new Map<string, string>();
+  const archiveWrappedRig = needsManagedHost
+    ? rig
+    : ((...args: Parameters<typeof rig>) =>
+        wrapRigForDeliverableArchiving(rig(...args), {
+          tasksById: verdictTasksById,
+          onWarning: (line) => io.err(line),
+          archiveErrors: deliverableArchiveErrors,
+        }).rig);
   const exit = needsManagedHost
     ? await runManagedRealHost({
         call,
@@ -1103,21 +1161,18 @@ async function evalCall(split: Split, env: Env, mode: "run" | "preflight", seen:
         resourceFloor: split.resourceFloor,
         resourceCeiling: split.resourceCeiling,
       })
-    : await runOnRealHost(call, report, io, env, false, rig);
+    : await runOnRealHost(call, report, io, env, false, archiveWrappedRig);
   if (!unchanged()) return io.err("E_TASKS_CHANGED: " + tasksFile + ", its lock or its sidecar changed while the run read it; the record uses the copy saved when the call started (" + join(out, "gskills-tasks") + ")"), Math.max(exit, 2);
   if (call.calibrate) return io.out("RECORD: none (--calibrate runs no trial)"), exit;
   if (!needsManagedHost) {
     try {
-      const verdictTasksById = new Map<string, Record<string, unknown>>();
-      for (const t of report.tasks ?? []) {
-        if (t && typeof t.id === "string") verdictTasksById.set(t.id, t as Record<string, unknown>);
-      }
       const sidecarTaskMap = (report.contract?.ext?.sidecar?.tasks ?? {}) as Record<string, Record<string, unknown>>;
       finalizeRunVerdictFiles({
         out,
         skill: split.arms.skill,
         tasksById: verdictTasksById,
         sidecarTasks: sidecarTaskMap,
+        deliverableArchiveErrors,
         timeoutMs: call.timeoutS * 1000,
       });
     } catch (err) {

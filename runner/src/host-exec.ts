@@ -39,6 +39,7 @@ import { runPrecheck, runPrecheckSync } from "./precheck.ts";
 import { load, PIN, REPO } from "./runner.ts";
 import {
   archiveTrialDeliverables,
+  decodeHostCalls,
   evaluateNonCheckPredicates,
   finalizeSettledTrialVerdict,
   readCellTranscript,
@@ -587,10 +588,14 @@ export function materializeCachedCellEvidence(
   hostEvidence: HostEvidenceArchive | null,
   workspaceArchive: WorkspaceArchive | null = null,
   deliverables?: readonly string[] | null,
+  delta: unknown = null,
 ): void {
   const absCell = resolve(cellDir);
   mkdirSync(absCell, { recursive: true });
   replaceFile(join(absCell, "trial.json"), JSON.stringify({ schema_version: 1, reused_from_control_cache: true, record }, null, 2) + "\n");
+  if (delta && typeof delta === "object") {
+    replaceFile(join(absCell, "delta.json"), JSON.stringify(delta, null, 2) + "\n");
+  }
   if (hostEvidence?.files) {
     for (const [rel, b64] of Object.entries(hostEvidence.files)) {
       const dst = validateArchiveRelativePath(rel, absCell);
@@ -1109,6 +1114,7 @@ export interface HydratedControlCell<R extends number = 1 | 2> {
   cell: { model: string; arm: string; task: string; round: R; trial: number };
   hostEvidence: HostEvidenceArchive | null;
   workspaceArchive?: WorkspaceArchive | null;
+  delta?: unknown;
 }
 
 /**
@@ -1247,6 +1253,7 @@ export function hydrateControlCacheReuse<R extends number = 1 | 2>(options: {
               }
               const hostEvidence = read.entry.payload.host_evidence ?? null;
               const workspaceArchive = read.entry.payload.workspace_archive ?? null;
+              const cachedDelta = read.entry.payload.delta ?? null;
               if (options.out && !options.deferMaterialize) {
                 const cellDir = join(
                   options.out,
@@ -1258,10 +1265,10 @@ export function hydrateControlCacheReuse<R extends number = 1 | 2>(options: {
                 );
                 const rawForTask = effectiveCtx.rawTasksById?.get(task.id);
                 const taskDeliverables = Array.isArray(rawForTask?.deliverables) ? (rawForTask.deliverables as string[]) : null;
-                materializeCachedCellEvidence(cellDir, clonedRecord, hostEvidence, workspaceArchive, taskDeliverables);
+                materializeCachedCellEvidence(cellDir, clonedRecord, hostEvidence, workspaceArchive, taskDeliverables, cachedDelta);
               }
               hits++;
-              hydratedCells.set(id, { cell, hostEvidence, workspaceArchive });
+              hydratedCells.set(id, { cell, hostEvidence, workspaceArchive, delta: cachedDelta });
               reuse.set(id, {
                 cell,
                 key: currentUpstreamKey,
@@ -1482,6 +1489,185 @@ export function loadResumedCooldownState(options: {
   return { mode: "restored", seededModels: [] };
 }
 
+function archiveDeliverablesChecked(options: {
+  sourceDir: string;
+  cellDir: string;
+  taskId: string;
+  deliverables?: readonly string[] | null;
+  archiveErrors: Map<string, string>;
+  onWarning?: (msg: string) => void;
+}): void {
+  const cellKey = resolve(options.cellDir);
+  try {
+    const res = archiveTrialDeliverables(options.sourceDir, join(options.cellDir, "deliverables"), options.deliverables);
+    if (res.truncated) {
+      const reason = res.truncation_reason ?? "deliverable archive exceeded staging limits";
+      options.archiveErrors.set(cellKey, reason);
+      options.onWarning?.(
+        "WARN E_DELIVERABLE_ARCHIVE truncated deliverables for " +
+          options.taskId +
+          " (" +
+          options.cellDir +
+          "): " +
+          reason,
+      );
+    } else {
+      options.archiveErrors.delete(cellKey);
+    }
+  } catch (err) {
+    const reason = String((err as Error)?.message ?? err);
+    options.archiveErrors.set(cellKey, reason);
+    options.onWarning?.(
+      "WARN E_DELIVERABLE_ARCHIVE failed to archive deliverables for " +
+        options.taskId +
+        " (" +
+        options.cellDir +
+        "): " +
+        reason,
+    );
+  }
+}
+
+function taskDeliverablesFor(
+  taskId: string,
+  primary?: ReadonlyMap<string, Record<string, unknown>>,
+  fallback?: ReadonlyMap<string, Record<string, unknown>>,
+): string[] | null {
+  const t = primary?.get(taskId) ?? fallback?.get(taskId);
+  return Array.isArray(t?.deliverables) ? (t.deliverables as string[]) : null;
+}
+
+/** Merges raw tasks JSON (preserving deliverables/protected_paths), compiled report.tasks, and staged rawTasks. */
+export function loadTaskMapForVerdicts(options: {
+  tasksSource?: string | Buffer | null;
+  reportTasks?: readonly any[];
+  stagedRawTasks?: readonly any[];
+}): Map<string, Record<string, unknown>> {
+  const out = new Map<string, Record<string, unknown>>();
+  if (options.tasksSource) {
+    try {
+      const rawText =
+        Buffer.isBuffer(options.tasksSource)
+          ? options.tasksSource.toString("utf8")
+          : existsSync(options.tasksSource)
+            ? readFileSync(options.tasksSource, "utf8")
+            : null;
+      if (rawText) {
+        const parsedRaw = JSON.parse(rawText);
+        const rawList = Array.isArray(parsedRaw) ? parsedRaw : Array.isArray(parsedRaw?.tasks) ? parsedRaw.tasks : [];
+        for (const t of rawList) {
+          if (t && typeof t === "object" && typeof (t as { id?: unknown }).id === "string") {
+            out.set((t as { id: string }).id, t as Record<string, unknown>);
+          }
+        }
+      }
+    } catch {}
+  }
+  for (const t of options.reportTasks ?? []) {
+    if (t && typeof t.id === "string") {
+      out.set(t.id, { ...(out.get(t.id) ?? {}), ...(t as Record<string, unknown>) });
+    }
+  }
+  for (const t of options.stagedRawTasks ?? []) {
+    if (t && typeof t.id === "string") out.set(t.id, t as unknown as Record<string, unknown>);
+  }
+  return out;
+}
+
+function wrapAgentSessionForDeliverables(
+  session: any,
+  options: {
+    taskId: string;
+    agentOpts: any;
+    deliverables: string[] | null;
+    archiveErrors: Map<string, string>;
+    onWarning?: (msg: string) => void;
+  },
+): any {
+  if (!session || typeof session.stop !== "function") return session;
+  const workDir = String(options.agentOpts?.work ?? "");
+  // Real trial layout is <cellDir>/work/<taskId>; only archive when workDir sits inside a work/ dir.
+  const cellDir = workDir && basename(dirname(workDir)) === "work" ? dirname(dirname(workDir)) : "";
+  if (!cellDir) return session;
+  const origStop = session.stop.bind(session);
+  return {
+    ...session,
+    stop() {
+      try {
+        return origStop();
+      } finally {
+        if (existsSync(workDir) && !existsSync(join(cellDir, "deliverables"))) {
+          archiveDeliverablesChecked({
+            sourceDir: workDir,
+            cellDir,
+            taskId: options.taskId,
+            deliverables: options.deliverables,
+            archiveErrors: options.archiveErrors,
+            onWarning: options.onWarning,
+          });
+        }
+      }
+    },
+  };
+}
+
+/**
+ * Lightweight rig wrapper for unmanaged explicit --tasks runs (single-trial, --full-k, or --custody)
+ * that archives deliverables on check/stop without running public prechecks or touching global caches.
+ */
+export function wrapRigForDeliverableArchiving(
+  rig: any,
+  options: {
+    tasksById?: ReadonlyMap<string, Record<string, unknown>>;
+    onWarning?: (msg: string) => void;
+    archiveErrors?: Map<string, string>;
+  } = {},
+): { rig: any; deliverableArchiveErrors: Map<string, string> } {
+  const deliverableArchiveErrors = options.archiveErrors ?? new Map<string, string>();
+  const wrapSb = (sb: any, calibration: boolean) => {
+    if (!sb || calibration) return sb;
+    return {
+      ...sb,
+      step(kind: string, cmd: string, taskId: string, stepOpts: any) {
+        const stepRes = sb.step(kind, cmd, taskId, stepOpts);
+        if (kind === "check") {
+          const gradeDir = String(stepOpts?.work ?? "");
+          const cellDir = gradeDir ? dirname(gradeDir) : "";
+          if (cellDir && gradeDir && existsSync(gradeDir)) {
+            archiveDeliverablesChecked({
+              sourceDir: gradeDir,
+              cellDir,
+              taskId,
+              deliverables: taskDeliverablesFor(taskId, options.tasksById),
+              archiveErrors: deliverableArchiveErrors,
+              onWarning: options.onWarning,
+            });
+          }
+        }
+        return stepRes;
+      },
+      agent(taskId: string, agentOpts: any) {
+        return wrapAgentSessionForDeliverables(sb.agent(taskId, agentOpts), {
+          taskId,
+          agentOpts,
+          deliverables: taskDeliverablesFor(taskId, options.tasksById),
+          archiveErrors: deliverableArchiveErrors,
+          onWarning: options.onWarning,
+        });
+      },
+    };
+  };
+  return {
+    deliverableArchiveErrors,
+    rig: {
+      ...rig,
+      sandbox(arm: string, calibration: boolean, model?: string) {
+        return wrapSb(rig.sandbox(arm, calibration, model), calibration);
+      },
+    },
+  };
+}
+
 export function wrapRigForEarlyStop(
   rig: any,
   options: {
@@ -1489,6 +1675,7 @@ export function wrapRigForEarlyStop(
     plannedTrials: number;
     fullK: boolean;
     stagedPack?: StagedPublicEvalPack | null;
+    tasksById?: ReadonlyMap<string, Record<string, unknown>>;
     skill?: string;
     parentEnv?: Env;
     controlArms?: ReadonlySet<string>;
@@ -1500,6 +1687,7 @@ export function wrapRigForEarlyStop(
     anthropicKeyId?: string;
     initialObservedDispatches?: ObservedDispatchRow[];
     schedulePath?: string;
+    onWarning?: (msg: string) => void;
   },
 ): {
   rig: any;
@@ -1507,11 +1695,13 @@ export function wrapRigForEarlyStop(
   archivedControlWorkspaces: Map<string, WorkspaceArchive>;
   shellCheckPassedCells: Map<string, boolean>;
   observedDispatches: ObservedDispatchRow[];
+  deliverableArchiveErrors: Map<string, string>;
 } {
   const skippedCells: SkippedCellKey[] = [];
   const archivedControlWorkspaces = new Map<string, WorkspaceArchive>();
   const shellCheckPassedCells = new Map<string, boolean>();
   const observedDispatches: ObservedDispatchRow[] = [...(options.initialObservedDispatches ?? [])];
+  const deliverableArchiveErrors = new Map<string, string>();
   const earlyStopEnabled = !options.fullK && options.plannedTrials > 1;
   const inlinePrecheckEnabled = Boolean(options.stagedPack && options.skill);
   const capturedStartedAt = new Map<string, string>();
@@ -1651,13 +1841,18 @@ export function wrapRigForEarlyStop(
           const gradeDir = String(stepOpts?.work ?? "");
           const cellDir = gradeDir ? dirname(gradeDir) : "";
           if (cellDir && gradeDir && existsSync(gradeDir)) {
-            try {
-              const rawTask = rawTaskById.get(taskId);
-              const deliverables = Array.isArray((rawTask as Record<string, unknown> | undefined)?.deliverables)
-                ? ((rawTask as Record<string, unknown>).deliverables as string[])
-                : null;
-              archiveTrialDeliverables(gradeDir, join(cellDir, "deliverables"), deliverables);
-            } catch {}
+            archiveDeliverablesChecked({
+              sourceDir: gradeDir,
+              cellDir,
+              taskId,
+              deliverables: taskDeliverablesFor(
+                taskId,
+                rawTaskById as unknown as ReadonlyMap<string, Record<string, unknown>>,
+                options.tasksById,
+              ),
+              archiveErrors: deliverableArchiveErrors,
+              onWarning: options.onWarning,
+            });
           }
         }
         return stepRes;
@@ -1674,7 +1869,19 @@ export function wrapRigForEarlyStop(
             stop() {},
           };
         }
-        return sb.agent(taskId, agentOpts);
+        const session = sb.agent(taskId, agentOpts);
+        if (inlinePrecheckEnabled || meta.calibration) return session;
+        return wrapAgentSessionForDeliverables(session, {
+          taskId,
+          agentOpts,
+          deliverables: taskDeliverablesFor(
+            taskId,
+            rawTaskById as unknown as ReadonlyMap<string, Record<string, unknown>>,
+            options.tasksById,
+          ),
+          archiveErrors: deliverableArchiveErrors,
+          onWarning: options.onWarning,
+        });
       },
     };
   };
@@ -1833,7 +2040,7 @@ export function wrapRigForEarlyStop(
       return result;
     },
     sandbox(arm: string, calibration: boolean, model?: string) {
-      if (!earlyStopEnabled && !inlinePrecheckEnabled) {
+      if (calibration && !earlyStopEnabled && !inlinePrecheckEnabled) {
         return rig.sandbox(arm, calibration, model);
       }
       return wrapSandbox(rig.sandbox(arm, calibration, model), { arm, calibration, model });
@@ -1882,7 +2089,14 @@ export function wrapRigForEarlyStop(
     },
   };
 
-  return { rig: wrappedRig, skippedCells, archivedControlWorkspaces, shellCheckPassedCells, observedDispatches };
+  return {
+    rig: wrappedRig,
+    skippedCells,
+    archivedControlWorkspaces,
+    shellCheckPassedCells,
+    observedDispatches,
+    deliverableArchiveErrors,
+  };
 }
 
 /**
@@ -2002,6 +2216,7 @@ export function finalizeRunVerdictFiles(options: {
   journalEntries?: ReadonlyArray<any>;
   tasksById: ReadonlyMap<string, Record<string, unknown>>;
   sidecarTasks?: Record<string, Record<string, unknown>>;
+  deliverableArchiveErrors?: ReadonlyMap<string, string>;
   timeoutMs?: number;
   precheckSha256?: string | null;
 }): { finalized: number; skipped: number } {
@@ -2114,8 +2329,7 @@ export function finalizeRunVerdictFiles(options: {
     const callsFile = join(cellDir, "host", "calls.json");
     if (existsSync(callsFile)) {
       try {
-        const parsedCalls = JSON.parse(readFileSync(callsFile, "utf8"));
-        if (Array.isArray(parsedCalls)) calls = parsedCalls;
+        calls = decodeHostCalls(JSON.parse(readFileSync(callsFile, "utf8")));
       } catch {}
     }
 
@@ -2133,6 +2347,7 @@ export function finalizeRunVerdictFiles(options: {
     const taskObj = options.tasksById.get(cell.task) ?? { id: cell.task };
     const sidecarEntry = options.sidecarTasks?.[cell.task] ?? null;
 
+    const deliverableArchiveError = options.deliverableArchiveErrors?.get(resolve(cellDir)) ?? null;
     const verdict = finalizeSettledTrialVerdict({
       skill: options.skill,
       task: taskObj,
@@ -2144,6 +2359,7 @@ export function finalizeRunVerdictFiles(options: {
       calls,
       delta,
       archivedDeliverables,
+      deliverableArchiveError,
       timeoutMs: options.timeoutMs,
       precheckSha256: options.precheckSha256,
     });
@@ -2380,6 +2596,12 @@ export async function runManagedRealHost(options: {
   let archivedControlWorkspaces = new Map<string, WorkspaceArchive>();
   let shellCheckPassedCells = new Map<string, boolean>();
   let observedDispatches: ObservedDispatchRow[] = [...initialObservedDispatches];
+  let deliverableArchiveErrors = new Map<string, string>();
+  const verdictTasksById = loadTaskMapForVerdicts({
+    tasksSource: typeof call.tasks === "string" ? call.tasks : null,
+    reportTasks: report.tasks,
+    stagedRawTasks: options.stagedPack?.rawTasks,
+  });
   let cacheCtx!: ControlCacheContext;
   let hydrated!: ReturnType<typeof hydrateControlCacheReuse>;
   let controlArms = new Set<string>();
@@ -2399,6 +2621,7 @@ export async function runManagedRealHost(options: {
       plannedTrials: call.trials,
       fullK: options.fullK,
       stagedPack: options.stagedPack,
+      tasksById: verdictTasksById,
       skill: options.skill,
       parentEnv: env,
       controlArms,
@@ -2410,12 +2633,14 @@ export async function runManagedRealHost(options: {
       anthropicKeyId,
       initialObservedDispatches,
       schedulePath: join(out, "gskills-schedule.json"),
+      onWarning: (line) => io.err(line),
     });
     rig = wrapped.rig;
     skippedCells = wrapped.skippedCells;
     archivedControlWorkspaces = wrapped.archivedControlWorkspaces;
     shellCheckPassedCells = wrapped.shellCheckPassedCells;
     observedDispatches = wrapped.observedDispatches;
+    deliverableArchiveErrors = wrapped.deliverableArchiveErrors;
 
     record = {
       schema_version: 1,
@@ -2708,9 +2933,16 @@ export async function runManagedRealHost(options: {
         "r" + recRound + "-t" + recTrial,
       );
       try {
-        const rawForTask = options.stagedPack?.rawTasks?.find((t) => t.id === recTask);
+        const rawForTask = options.stagedPack?.rawTasks?.find((t) => t.id === recTask) ?? verdictTasksById.get(recTask);
         const taskDeliverables = Array.isArray(rawForTask?.deliverables) ? (rawForTask.deliverables as string[]) : null;
-        materializeCachedCellEvidence(cellDir, rec, cachedHit.hostEvidence, cachedHit.workspaceArchive ?? null, taskDeliverables);
+        materializeCachedCellEvidence(
+          cellDir,
+          rec,
+          cachedHit.hostEvidence,
+          cachedHit.workspaceArchive ?? null,
+          taskDeliverables,
+          cachedHit.delta ?? null,
+        );
       } catch (err) {
         // Best-effort after spend settled: never abort gskills-control-cache.json, verdict.json, or record.json.
         materializeErrors++;
@@ -2723,13 +2955,6 @@ export async function runManagedRealHost(options: {
   }
   const freshJournal = [...readJournal(out).values()];
   try {
-    const verdictTasksById = new Map<string, Record<string, unknown>>();
-    for (const t of report.tasks ?? []) {
-      if (t && typeof t.id === "string") verdictTasksById.set(t.id, t as Record<string, unknown>);
-    }
-    for (const t of options.stagedPack?.rawTasks ?? []) {
-      if (t && typeof t.id === "string") verdictTasksById.set(t.id, t as unknown as Record<string, unknown>);
-    }
     const sidecarTaskMap = (report.contract?.ext?.sidecar?.tasks ?? {}) as Record<string, Record<string, unknown>>;
     finalizeRunVerdictFiles({
       out,
@@ -2737,6 +2962,7 @@ export async function runManagedRealHost(options: {
       journalEntries: freshJournal,
       tasksById: verdictTasksById,
       sidecarTasks: sidecarTaskMap,
+      deliverableArchiveErrors,
       timeoutMs: call.timeoutS * 1000,
       precheckSha256: options.stagedPack?.graderLock?.precheck_sha256 ?? null,
     });

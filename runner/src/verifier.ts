@@ -692,6 +692,16 @@ export interface GradingRecord {
   grader_override?: boolean;
   tasks_override?: boolean;
   precheck_sha256?: string | null;
+  deliverable_archive_error?: string | null;
+}
+
+/** Decodes host/calls.json in either bare-array `[...]` or object `{ calls: [...] }` form. */
+export function decodeHostCalls(raw: unknown): unknown[] {
+  if (Array.isArray(raw)) return raw;
+  if (raw && typeof raw === "object" && Array.isArray((raw as { calls?: unknown }).calls)) {
+    return (raw as { calls: unknown[] }).calls;
+  }
+  return [];
 }
 
 const VERIFY_CMD_RE =
@@ -1362,15 +1372,31 @@ function finalizeVerification(
           empty_200: rec.empty_200 === true,
         });
 
+  const priorTermKind = String(effectivePriorTermination?.kind ?? "completed").toLowerCase();
+  const completedTermination = priorTermKind === "completed";
+  if (!completedTermination && rawFailure.infra_error === null) {
+    checks.push({
+      id: "termination",
+      passed: false,
+      measured: priorTermKind,
+      limit: "completed",
+      message: rawFailure.reason ?? "trial did not complete (" + priorTermKind + ")",
+      trace: "termination=" + priorTermKind,
+    });
+  }
+  const finalChecksTotal = checks.length;
+  const finalChecksPassed = checks.filter((c) => c.passed).length;
+
   const strictPass =
     rawFailure.infra_error === null &&
+    completedTermination &&
     submissionExists &&
     buildOk &&
-    checksTotal > 0 &&
-    checksPassed === checksTotal &&
+    finalChecksTotal > 0 &&
+    finalChecksPassed === finalChecksTotal &&
     precheckPassed !== false;
 
-  const checkRatio = checksTotal > 0 ? checksPassed / checksTotal : 0;
+  const checkRatio = finalChecksTotal > 0 ? finalChecksPassed / finalChecksTotal : 0;
   const overallScore =
     rawFailure.infra_error !== null
       ? 0
@@ -1392,7 +1418,11 @@ function finalizeVerification(
           infra_error: null,
           model_failure: !strictPass,
           excluded_from_model_pass_rate: false,
-          reason: strictPass ? null : checks.find((c) => !c.passed)?.message ?? "verification failed",
+          reason: strictPass
+            ? null
+            : !completedTermination && rawFailure.reason
+              ? rawFailure.reason
+              : checks.find((c) => !c.passed)?.message ?? "verification failed",
         };
 
   const reward: RewardRecord = {
@@ -1401,8 +1431,8 @@ function finalizeVerification(
     pass: strictPass,
     submission_exists: submissionExists,
     build_ok: buildOk,
-    checks_passed: checksPassed,
-    checks_total: checksTotal,
+    checks_passed: finalChecksPassed,
+    checks_total: finalChecksTotal,
     overall_score: overallScore,
     infra_error: failure.infra_error,
     model_failure: failure.model_failure,
@@ -1679,6 +1709,7 @@ export function finalizeSettledTrialVerdict(options: {
   calls?: readonly unknown[] | null;
   delta?: { added?: unknown[]; changed?: unknown[]; deleted?: unknown[] } | null;
   archivedDeliverables?: readonly string[];
+  deliverableArchiveError?: string | null;
   envelope?: TrialEnvelope;
   timeoutMs?: number;
   precheckSha256?: string | null;
@@ -1699,7 +1730,12 @@ export function finalizeSettledTrialVerdict(options: {
   const deliverablesCopied = priorGrading
     ? [...priorGrading.deliverables_copied]
     : [...(options.archivedDeliverables ?? [])];
-  const deliverablesMissing = priorGrading ? [...priorGrading.deliverables_missing] : [];
+  const deliverablesMissing = priorGrading
+    ? [...priorGrading.deliverables_missing]
+    : (deliverables ?? [])
+        .map((d) => normalizeSafeRel(d))
+        .filter((d): d is string => d !== null)
+        .filter((d) => !deliverablesCopied.some((c) => c === d || c.startsWith(d + "/")));
   const deliverablesMode: StagedVerifierWorkspace["mode"] = priorGrading
     ? priorGrading.deliverables_mode
     : deliverables && deliverables.length > 0
@@ -1844,8 +1880,11 @@ export function finalizeSettledTrialVerdict(options: {
           : submissionExists;
 
   const priorInfra = priorGrading?.failure.infra_error ?? null;
-  const checksAllPassed =
+  const settledTermKind = String(rec.termination?.kind ?? "completed").toLowerCase();
+  const completedTermination = settledTermKind === "completed";
+  const prelimChecksAllPassed =
     priorInfra === null &&
+    completedTermination &&
     !unjudgedTrial &&
     hasExplicitCheck &&
     submissionExists &&
@@ -1858,8 +1897,8 @@ export function finalizeSettledTrialVerdict(options: {
   const classified = classifyTrialFailure({
     termination: rec.termination ?? { kind: "completed" },
     outcome_state: rec.outcome_state ?? null,
-    check: typeof rec.check === "boolean" ? rec.check : checksAllPassed ? true : null,
-    pass: hasExplicitCheck && !unjudgedTrial ? checksAllPassed : null,
+    check: typeof rec.check === "boolean" ? rec.check : prelimChecksAllPassed ? true : null,
+    pass: hasExplicitCheck && !unjudgedTrial ? prelimChecksAllPassed : null,
     turns,
     provider_stop: rec.provider_stop ?? null,
     usage: rec.usage ?? null,
@@ -1868,6 +1907,21 @@ export function finalizeSettledTrialVerdict(options: {
     http_status: typeof rec.http_status === "number" ? rec.http_status : null,
     empty_200: rec.empty_200 === true,
   });
+
+  if (!completedTermination && classified.infra_error === null && priorInfra === null) {
+    checks.push({
+      id: "termination",
+      passed: false,
+      measured: settledTermKind,
+      limit: "completed",
+      message: classified.reason ?? "trial did not complete (" + settledTermKind + ")",
+      trace: "termination=" + settledTermKind,
+    });
+  }
+  const finalChecksTotal = checks.length;
+  const finalChecksPassed = checks.filter((c) => c.passed).length;
+  const checksAllPassed =
+    prelimChecksAllPassed && finalChecksTotal > 0 && finalChecksPassed === finalChecksTotal;
 
   const failure: FailureClassification =
     classified.infra_error !== null
@@ -1881,7 +1935,7 @@ export function finalizeSettledTrialVerdict(options: {
               excluded_from_model_pass_rate: true,
               reason: "required blinded judge verdict is missing or incomplete",
             }
-          : !hasExplicitCheck && rec.termination?.kind === "completed"
+          : !hasExplicitCheck && completedTermination
             ? {
                 infra_error: null,
                 model_failure: false,
@@ -1897,8 +1951,8 @@ export function finalizeSettledTrialVerdict(options: {
                   : classified.reason ?? checks.find((c) => !c.passed)?.message ?? "verification failed",
               };
 
-  const strictPass = failure.infra_error === null && checksAllPassed && !failure.model_failure;
-  const checkRatio = checksTotal > 0 ? checksPassed / checksTotal : 0;
+  const strictPass = failure.infra_error === null && completedTermination && checksAllPassed && !failure.model_failure;
+  const checkRatio = finalChecksTotal > 0 ? finalChecksPassed / finalChecksTotal : 0;
   const baseScore =
     priorReward && priorReward.overall_score > 0 && strictPass
       ? priorReward.overall_score
@@ -1917,8 +1971,8 @@ export function finalizeSettledTrialVerdict(options: {
     pass: strictPass,
     submission_exists: submissionExists,
     build_ok: buildOk,
-    checks_passed: checksPassed,
-    checks_total: checksTotal,
+    checks_passed: finalChecksPassed,
+    checks_total: finalChecksTotal,
     overall_score: overallScore,
     infra_error: failure.infra_error,
     model_failure: failure.model_failure,
@@ -1946,6 +2000,10 @@ export function finalizeSettledTrialVerdict(options: {
     protectedPaths,
     delta: options.delta,
   });
+  if (options.deliverableArchiveError) {
+    styleHygiene.deliverables_clean = false;
+    styleHygiene.clean = false;
+  }
 
   const turnsCount =
     typeof rec.agent_turns === "number"
@@ -1957,7 +2015,8 @@ export function finalizeSettledTrialVerdict(options: {
   const wallMs = typeof rec.wall_ms === "number" ? rec.wall_ms : null;
   const costUsd = typeof rec.cost_micros === "number" ? round6(rec.cost_micros / 1_000_000) : null;
   const skillLoaded = rec.opened === true;
-  const skillActivated = skillLoaded || rec.tried === true;
+  const skillActivated =
+    skillLoaded || rec.tried === true || (Array.isArray(options.calls) && isSkillActivatedByCalls(options.skill, options.calls));
 
   const scorecard = buildTrialScorecard({
     reward,
@@ -2007,6 +2066,7 @@ export function finalizeSettledTrialVerdict(options: {
       : priorGrading?.precheck_sha256 !== undefined
         ? { precheck_sha256: priorGrading.precheck_sha256 }
         : {}),
+    ...(options.deliverableArchiveError ? { deliverable_archive_error: options.deliverableArchiveError } : {}),
   };
 
   return { reward, grading };
@@ -2289,6 +2349,100 @@ function discoverRunCells(runDir: string): DiscoveredCell[] {
   return cells;
 }
 
+interface SettledJournalEntry {
+  cell: { model: string; arm: string; task: string; round: number; trial: number };
+  record: Record<string, any>;
+}
+
+function isSkippedMathRecord(rec: Record<string, any> | null | undefined): boolean {
+  if (!rec) return false;
+  return (
+    rec.outcome_state === "skipped_math" ||
+    (rec.termination?.kind === "missing" && rec.termination?.code === "SKIPPED_MATH")
+  );
+}
+
+function loadSettledJournalEntries(runDir: string): {
+  entries: Map<string, SettledJournalEntry>;
+  recordsByKey: Map<string, Record<string, any>>;
+  recordsByPathKey: Map<string, Record<string, any>>;
+} {
+  const entries = new Map<string, SettledJournalEntry>();
+  const recordsByKey = new Map<string, Record<string, any>>();
+  const recordsByPathKey = new Map<string, Record<string, any>>();
+  const cellsPath = join(runDir, "cells.ndjson");
+  if (!existsSync(cellsPath)) return { entries, recordsByKey, recordsByPathKey };
+  for (const line of readFileSync(cellsPath, "utf8").split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const row = JSON.parse(line);
+      if (row?.cell && row.record && typeof row.record === "object") {
+        const cell = {
+          model: String(row.cell.model),
+          arm: String(row.cell.arm),
+          task: String(row.cell.task),
+          round: Number(row.cell.round ?? 1),
+          trial: Number(row.cell.trial ?? 0),
+        };
+        const k = [cell.model, cell.arm, cell.task, cell.round, cell.trial].join(" ");
+        const pathKey = [cell.model.replaceAll("/", "_"), cell.arm, cell.task, "r" + cell.round + "-t" + cell.trial].join("\0");
+        entries.set(k, { cell, record: row.record as Record<string, any> });
+        recordsByKey.set(k, row.record as Record<string, any>);
+        recordsByPathKey.set(pathKey, row.record as Record<string, any>);
+      }
+    } catch {}
+  }
+  return { entries, recordsByKey, recordsByPathKey };
+}
+
+function assertJournalCellsPresentOnDisk(
+  cells: readonly DiscoveredCell[],
+  settledEntries: ReadonlyMap<string, SettledJournalEntry>,
+  errorCode: "E_REGRADE_INPUT" | "E_AUDIT_INPUT",
+): void {
+  if (settledEntries.size === 0) return;
+  const discoveredByPath = new Set<string>();
+  const discoveredByRecord = new Set<string>();
+  for (const c of cells) {
+    discoveredByPath.add([c.model, c.arm, c.taskId, c.cellName].join("\0"));
+    const trialDoc = readJsonSafe(join(c.cellDir, "trial.json"));
+    const rec = trialDoc?.record;
+    if (rec && typeof rec === "object") {
+      discoveredByRecord.add(
+        [
+          String(rec.model ?? c.model),
+          String(rec.arm ?? c.arm),
+          String(rec.task ?? rec.task_id ?? c.taskId),
+          Number(rec.round ?? 1),
+          Number(rec.trial ?? 0),
+        ].join("\0"),
+      );
+    }
+  }
+  const missing: string[] = [];
+  for (const { cell, record } of settledEntries.values()) {
+    if (isSkippedMathRecord(record)) continue;
+    const pathKey = [cell.model.replaceAll("/", "_"), cell.arm, cell.task, "r" + cell.round + "-t" + cell.trial].join("\0");
+    const recKey = [cell.model, cell.arm, cell.task, cell.round, cell.trial].join("\0");
+    if (!discoveredByPath.has(pathKey) && !discoveredByRecord.has(recKey)) {
+      missing.push(cell.model + "/" + cell.arm + "/" + cell.task + "/r" + cell.round + "-t" + cell.trial);
+    }
+  }
+  if (missing.length > 0) {
+    missing.sort();
+    const preview = missing.slice(0, 5).join(", ");
+    const suffix = missing.length > 5 ? " (+" + (missing.length - 5) + " more)" : "";
+    throw new Error(
+      errorCode +
+        ": missing trial.json for " +
+        missing.length +
+        " settled cell(s) recorded in cells.ndjson: " +
+        preview +
+        suffix,
+    );
+  }
+}
+
 function sha256FileHex(file: string): string {
   return createHash("sha256").update(readFileSync(file)).digest("hex");
 }
@@ -2557,29 +2711,14 @@ export async function regradeRunDir(runDir: string, options: RegradeRunOptions =
     Boolean(options.tasksPath),
     options.tasksPath ? null : graderLockRawTasksSha,
   );
-  const loadJournalJudgments = (dir: string): Map<string, Record<string, any>> => {
-    const map = new Map<string, Record<string, any>>();
-    const cellsPath = join(dir, "cells.ndjson");
-    if (!existsSync(cellsPath)) return map;
-    for (const line of readFileSync(cellsPath, "utf8").split("\n")) {
-      if (!line.trim()) continue;
-      try {
-        const row = JSON.parse(line);
-        if (row?.cell && row.record && typeof row.record === "object") {
-          const k = [row.cell.model, row.cell.arm, row.cell.task, row.cell.round, row.cell.trial].join(" ");
-          map.set(k, row.record as Record<string, any>);
-        }
-      } catch {}
-    }
-    return map;
-  };
   const mergeJournalRecord = (
     rec: Record<string, any>,
-    cell: { model: string; arm: string; taskId: string },
-    judgedMap: Map<string, Record<string, any>>,
+    cell: { model: string; arm: string; taskId: string; cellName: string },
+    journal: ReturnType<typeof loadSettledJournalEntries>,
   ): Record<string, any> => {
     const k = [rec.model ?? cell.model, rec.arm ?? cell.arm, rec.task ?? rec.task_id ?? cell.taskId, rec.round ?? 1, rec.trial ?? 0].join(" ");
-    const entry = judgedMap.get(k);
+    const pathKey = [cell.model, cell.arm, cell.taskId, cell.cellName].join("\0");
+    const entry = journal.recordsByKey.get(k) ?? journal.recordsByPathKey.get(pathKey);
     if (!entry) return rec;
     const sameSession = JSON.stringify([entry.termination, entry.turns]) === JSON.stringify([rec.termination, rec.turns]);
     if (!sameSession) return rec;
@@ -2697,8 +2836,9 @@ export async function regradeRunDir(runDir: string, options: RegradeRunOptions =
     compiledHasPrecheckPlaceholder,
   });
   const precheckPath = resolvedPrecheck.path;
-  const judgedMap = loadJournalJudgments(absRun);
+  const settledJournal = loadSettledJournalEntries(absRun);
   const cells = discoverRunCells(absRun);
+  assertJournalCellsPresentOnDisk(cells, settledJournal.entries, "E_REGRADE_INPUT");
 
   for (const c of cells) {
     const trialPath = join(c.cellDir, "trial.json");
@@ -2706,8 +2846,8 @@ export async function regradeRunDir(runDir: string, options: RegradeRunOptions =
     if (!trialDoc || typeof trialDoc !== "object" || !trialDoc.record || typeof trialDoc.record !== "object") {
       throw new Error("E_REGRADE_INPUT: unreadable or malformed trial.json for cell " + c.cellName + " (" + trialPath + ")");
     }
-    const rec = mergeJournalRecord(trialDoc.record as Record<string, any>, c, judgedMap);
-    if (rec.outcome_state === "skipped_math") continue;
+    const rec = mergeJournalRecord(trialDoc.record as Record<string, any>, c, settledJournal);
+    if (isSkippedMathRecord(rec)) continue;
     const rawTask = tasksById.get(c.taskId);
     if (!rawTask) {
       throw new Error(
@@ -2758,12 +2898,11 @@ export async function regradeRunDir(runDir: string, options: RegradeRunOptions =
 
   for (const c of cells) {
     const trialDoc = readJsonSafe(join(c.cellDir, "trial.json"))!;
-    const rec = mergeJournalRecord(trialDoc.record as Record<string, any>, c, judgedMap);
-    if (rec.outcome_state === "skipped_math") continue;
+    const rec = mergeJournalRecord(trialDoc.record as Record<string, any>, c, settledJournal);
+    if (isSkippedMathRecord(rec)) continue;
 
     const delta = trialDoc?.delta ?? readJsonSafe(join(c.cellDir, "delta.json"));
-    const callsDoc = readJsonSafe(join(c.cellDir, "host", "calls.json"));
-    const calls = Array.isArray(callsDoc?.calls) ? callsDoc.calls : [];
+    const calls = decodeHostCalls(readJsonSafe(join(c.cellDir, "host", "calls.json")));
     const transcript = readCellTranscript(c.cellDir);
     const sourceDir = resolveArchivedDeliverablesDir(c.cellDir, c.taskId);
     const rawTask = tasksById.get(c.taskId)!;
@@ -2972,26 +3111,20 @@ export function auditRunTranscripts(
     scorecard: TrialScorecard;
   }
 
-  const auditJournal = new Map<string, Record<string, any>>();
-  const auditCellsFile = join(absRun, "cells.ndjson");
-  if (existsSync(auditCellsFile)) {
-    for (const line of readFileSync(auditCellsFile, "utf8").split("\n")) {
-      if (!line.trim()) continue;
-      try {
-        const row = JSON.parse(line);
-        if (row?.cell && row.record && typeof row.record === "object") {
-          auditJournal.set([row.cell.model, row.cell.arm, row.cell.task, row.cell.round, row.cell.trial].join(" "), row.record);
-        }
-      } catch {}
-    }
-  }
+  const settledJournal = loadSettledJournalEntries(absRun);
+  assertJournalCellsPresentOnDisk(cells, settledJournal.entries, "E_AUDIT_INPUT");
 
   const parsed: RawAudited[] = [];
   for (const c of cells) {
-    const trialDoc = readJsonSafe(join(c.cellDir, "trial.json"));
-    const baseRec = (trialDoc?.record ?? {}) as Record<string, any>;
+    const trialPath = join(c.cellDir, "trial.json");
+    const trialDoc = readJsonSafe(trialPath);
+    if (!trialDoc || typeof trialDoc !== "object" || !trialDoc.record || typeof trialDoc.record !== "object") {
+      throw new Error("E_AUDIT_INPUT: unreadable or malformed trial.json for cell " + c.cellName + " (" + trialPath + ")");
+    }
+    const baseRec = trialDoc.record as Record<string, any>;
     const jKey = [baseRec.model ?? c.model, baseRec.arm ?? c.arm, baseRec.task ?? baseRec.task_id ?? c.taskId, baseRec.round ?? 1, baseRec.trial ?? 0].join(" ");
-    const jEntry = auditJournal.get(jKey);
+    const jPathKey = [c.model, c.arm, c.taskId, c.cellName].join("\0");
+    const jEntry = settledJournal.recordsByKey.get(jKey) ?? settledJournal.recordsByPathKey.get(jPathKey);
     const sameSess = jEntry && JSON.stringify([jEntry.termination, jEntry.turns]) === JSON.stringify([baseRec.termination, baseRec.turns]);
     const rec = sameSess
       ? {
@@ -3000,11 +3133,10 @@ export function auditRunTranscripts(
           ...(baseRec.outcome_state === undefined && jEntry!.outcome_state !== undefined ? { outcome_state: jEntry!.outcome_state } : {}),
         }
       : baseRec;
-    if (rec.outcome_state === "skipped_math") continue;
+    if (isSkippedMathRecord(rec)) continue;
     const rewardDoc = readJsonSafe(join(c.cellDir, "reward.json")) as RewardRecord | null;
     const gradingDoc = readJsonSafe(join(c.cellDir, "grading.json")) as GradingRecord | null;
-    const callsDoc = readJsonSafe(join(c.cellDir, "host", "calls.json"));
-    const calls = Array.isArray(callsDoc?.calls) ? callsDoc.calls : [];
+    const calls = decodeHostCalls(readJsonSafe(join(c.cellDir, "host", "calls.json")));
     const transcript = readCellTranscript(c.cellDir);
     const task = tasksById.get(c.taskId) ?? { id: c.taskId };
     const trigger = resolveTaskTriggerSpec(task);

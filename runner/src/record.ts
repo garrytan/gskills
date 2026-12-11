@@ -39,6 +39,7 @@ import {
   aggregateScorecards,
   buildTrialScorecard,
   computeRegressiveFlips,
+  decodeHostCalls,
   extractVerificationCheckpoints,
   readCellTranscript,
   type GradingRecord,
@@ -555,7 +556,7 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
           if (!trial?.record) continue;
           const r = trial.record;
           if (r.outcome_state === "skipped_math" || (r.termination?.kind === "missing" && r.termination?.code === "SKIPPED_MATH")) continue;
-          const calls: Call[] = readJson(join(dir, "host", "calls.json"))?.calls ?? [];
+          const calls = decodeHostCalls(readJson(join(dir, "host", "calls.json"))) as Call[];
           const transcript =
             readPlainOrZstd(join(dir, "host", "transcript.ndjson"), join(dir, "host", "transcript.jsonl.zst")) ??
             readPlainOrZstd(join(dir, "host", "transcript.ndjson"), join(dir, "transcript.jsonl.zst")) ??
@@ -569,14 +570,17 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
           const entry = judged.get(key) as typeof r | undefined;
           const ownEntry = entry && JSON.stringify([entry.termination, entry.turns]) === JSON.stringify([r.termination, r.turns]);
           const passed = grade(task, { ...r, judge: ownEntry ? (entry.judge ?? null) : r.judge });
-          const rewardDoc = readJson(join(dir, "reward.json")) as RewardRecord | null;
-          const gradingDoc = readJson(join(dir, "grading.json")) as GradingRecord | null;
+          const rawRewardDoc = readJson(join(dir, "reward.json")) as RewardRecord | null;
+          const rawGradingDoc = readJson(join(dir, "grading.json")) as GradingRecord | null;
+          const verdictIsOverride =
+            rawRewardDoc?.grader_override === true ||
+            rawRewardDoc?.tasks_override === true ||
+            rawGradingDoc?.grader_override === true ||
+            rawGradingDoc?.tasks_override === true;
+          const rewardDoc = verdictIsOverride ? null : rawRewardDoc;
+          const gradingDoc = verdictIsOverride ? null : rawGradingDoc;
           const hasCompleteGrading = gradingDoc?.evidence_complete === true;
-          const rewardAuthoritative =
-            Boolean(rewardDoc) &&
-            hasCompleteGrading &&
-            rewardDoc!.grader_override !== true &&
-            rewardDoc!.tasks_override !== true;
+          const rewardAuthoritative = Boolean(rewardDoc) && hasCompleteGrading;
           const finalPass: boolean | null =
             passed === null
               ? null
@@ -600,15 +604,12 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
             http_status: typeof r.http_status === "number" ? r.http_status : null,
             empty_200: r.empty_200 === true,
           });
-          const gradingAuthoritative =
-            hasCompleteGrading &&
-            gradingDoc.grader_override !== true &&
-            gradingDoc.tasks_override !== true;
+          const gradingAuthoritative = hasCompleteGrading;
           const failure =
             classifiedFailure.infra_error !== null
               ? classifiedFailure
-              : gradingAuthoritative && gradingDoc.failure.infra_error !== null
-                ? gradingDoc.failure
+              : gradingAuthoritative && gradingDoc!.failure.infra_error !== null
+                ? gradingDoc!.failure
                 : passed === null && r.termination?.kind === "completed"
                   ? {
                       infra_error: null,
@@ -616,8 +617,8 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
                       excluded_from_model_pass_rate: false,
                       reason: null,
                     }
-                  : gradingAuthoritative && !(passed === false && gradingDoc.failure.model_failure === false)
-                    ? gradingDoc.failure
+                  : gradingAuthoritative && !(passed === false && gradingDoc!.failure.model_failure === false)
+                    ? gradingDoc!.failure
                     : classifiedFailure;
           const reconciledCheck: boolean | null =
             failure.infra_error !== null
@@ -631,7 +632,7 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
             ((allTasks.find((t) => t.id === task) ?? { id: task }) as Record<string, unknown>);
           const cellTranscriptText = transcript || readCellTranscript(dir).text;
           const trajectory = hasCompleteGrading
-            ? gradingDoc.trajectory
+            ? gradingDoc!.trajectory
             : computeRegressiveFlips(
                 extractVerificationCheckpoints({
                   transcriptText: cellTranscriptText,
@@ -672,8 +673,6 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
                 model_failure: failure.model_failure,
                 excluded_from_model_pass_rate: failure.excluded_from_model_pass_rate,
                 regraded_at: rewardDoc?.regraded_at ?? null,
-                ...(rewardDoc?.grader_override ? { grader_override: true } : {}),
-                ...(rewardDoc?.tasks_override ? { tasks_override: true } : {}),
                 ...(rewardDoc?.precheck_sha256 !== undefined ? { precheck_sha256: rewardDoc.precheck_sha256 } : {}),
               };
           const scorecard = buildTrialScorecard({
