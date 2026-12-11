@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -13,6 +13,7 @@ import {
   proposePaths,
   proposeSkill,
   proposeStatus,
+  readSkillTextFilesStrict,
   repairRoot3Base,
   verifyRoot3Base,
 } from '../../lib/install/propose.mjs';
@@ -159,7 +160,9 @@ describe('gskills propose: Root 3 base verification, repair, locked-upstream, an
     fs.chmodSync(target, 0o755);
     fs.writeFileSync(path.join(target, 'proposal.md'), 'untouched');
     fs.symlinkSync(target, draft.bundle_dir, 'dir');
-    await expect(proposeSkill(slug, { paths, env })).rejects.toMatchObject({ code: 'GSKILLS_PROPOSE_PRIVACY_BLOCKED' });
+    await expect(proposeSkill(slug, { paths, env })).rejects.toMatchObject({
+      code: 'GSKILLS_USAGE', fix: expect.stringContaining(draft.bundle_dir),
+    });
     expect(fs.statSync(target).mode & 0o777).toBe(0o755);
     expect(fs.readdirSync(target)).toEqual(['proposal.md']);
     expect(fs.readFileSync(path.join(target, 'proposal.md'), 'utf8')).toBe('untouched');
@@ -175,6 +178,73 @@ describe('gskills propose: Root 3 base verification, repair, locked-upstream, an
       await expect(proposeSkill(slug, { paths, env, files: [file] })).rejects.toMatchObject({ code: 'GSKILLS_USAGE' });
       expect(fs.existsSync(proposePaths(paths).proposals)).toBe(false);
     }
+  });
+
+  test('rejects executable mode changes and new executable files before writing a draft', async () => {
+    const { paths, env } = makeProposeEnv(testDir('propose-exec'), { editSkill: null });
+    const slug = 'fixture-plain-helper';
+    const liveDir = path.join(paths.skills, slug);
+    for (const [file, edit] of [['notes.txt', false], ['notes.txt', true], ['added.txt', true]]) {
+      const full = path.join(liveDir, file);
+      if (edit) fs.writeFileSync(full, 'New text.\n');
+      fs.chmodSync(full, 0o755);
+      await expect(proposeSkill(slug, { paths, env, files: [file] })).rejects.toMatchObject({
+        code: 'GSKILLS_USAGE', message: expect.stringContaining('executable file mode bits on ' + file),
+      });
+      expect(fs.existsSync(proposePaths(paths).proposals)).toBe(false);
+    }
+  });
+
+  test('preserves BOM bytes in strict reads and refuses BOM-only edits before drafting', async () => {
+    const { paths, env } = makeProposeEnv(testDir('propose-bom'), { editSkill: null });
+    const slug = 'fixture-plain-helper';
+    const liveDir = path.join(paths.skills, slug);
+    const file = path.join(liveDir, 'notes.txt');
+    const text = '\uFEFF' + fs.readFileSync(file, 'utf8');
+    fs.writeFileSync(file, text);
+    const read = readSkillTextFilesStrict(liveDir, { allowFilter: new Set(['notes.txt']) });
+    expect(read.files['notes.txt']).toBe(text);
+    expect(read.hashes['notes.txt']).toBe(sha256(text));
+    expect(read.hashes['notes.txt']).toBe(sha256(read.rawBuffers[0].data));
+    await expect(proposeSkill(slug, { paths, env })).rejects.toMatchObject({
+      code: 'GSKILLS_USAGE', message: expect.stringContaining('UTF-8 BOM'),
+    });
+    expect(fs.existsSync(proposePaths(paths).proposals)).toBe(false);
+  });
+
+  test('uses the exact audited text for the candidate digest when a file changes after indexing', async () => {
+    const { paths, env } = makeProposeEnv(testDir('propose-read-digest'));
+    const slug = 'fixture-plain-helper';
+    const liveDir = path.join(paths.skills, slug);
+    const file = path.join(liveDir, 'SKILL.md');
+    const open = fs.openSync;
+    const spy = spyOn(fs, 'openSync').mockImplementation((target, flags, ...args) => {
+      if (target === file && typeof flags === 'number' && (flags & fs.constants.O_NOFOLLOW)) {
+        fs.appendFileSync(file, 'Final revision.\n');
+      }
+      return open(target, flags, ...args);
+    });
+    try {
+      const draft = await proposeSkill(slug, { paths, env });
+      expect(draft.body).toContain('+Final revision.');
+      expect(draft.bundle.candidate_digest).toBe(treeDigest(hashTree(liveDir, { excludeTopDirs: EXCLUDED_REPO_SKILL_DIRS })));
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test('repair skips generation checksum files and non-directory backups before fetching the pinned release', () => {
+    const { paths, env } = makeProposeEnv(testDir('propose-repair-checksum'), { withRelease: true });
+    const slug = 'fixture-plain-helper';
+    const generations = path.join(paths.gskills, 'app-generations');
+    const backup = path.join(paths.journalDir, 'entry', 'backup');
+    fs.mkdirSync(generations, { recursive: true });
+    fs.mkdirSync(backup, { recursive: true });
+    fs.writeFileSync(path.join(generations, '.v1.0.0.sha256'), sha256('generation'));
+    fs.writeFileSync(path.join(backup, 'metadata'), 'metadata');
+    fs.rmSync(path.join(paths.app, 'skills', slug), { recursive: true });
+    expect(repairRoot3Base(paths, slug, { env })).toMatchObject({ repaired: true, method: 'pinned-release-fetch' });
+    expect(verifyRoot3Base(paths, slug).ok).toBe(true);
   });
 
   test('missing or corrupt receipt pins prevent verification and offline backup repair', () => {
@@ -333,16 +403,30 @@ describe('gskills propose: human terminal gate, --via issue-url, --via private-d
     const calls = [];
     const ghRunner = makeFakeGh({ calls, issues: [
       { number: 1, pull_request: true, body: marker },
-      { number: 2, pull_request: false, body: '' },
-      { number: 3, pull_request: false, body: marker, state: 'closed' },
+      { number: 2, pull_request: false, body: 'A quoted proposal:\n' + marker + '\nNot a submission.' },
+      { number: 4, pull_request: false, body: 'A quoted marker: ' + marker },
+      { number: 3, pull_request: false, body: 'Submitted\r\n' + marker + '\r\n \n', state: 'closed' },
     ] });
     const opts = { repo: 'demo/skills', login: 'contributor', since: '2026-12-01T00:00:00Z', contentDigest, ghRunner };
     const result = lookupIssueByDigest(opts);
     expect(result).toMatchObject({ ok: true, found: true, issue: { number: 3, state: 'closed' } });
     expect(calls[0].slice(0, 3)).toEqual(['api', result.endpoint, '--jq']);
-    expect(calls[0][3]).toContain('contains("' + marker + '")');
+    expect(calls[0][3]).toContain('"' + marker + '" as $marker');
+    expect(calls[0][3]).toContain('$b == $marker or ($b | endswith("\\n" + $marker))');
+    expect(extractDigestMarker(marker + '\nNot a submission.')).toBeNull();
+    expect(extractDigestMarker('A quoted marker: ' + marker)).toBeNull();
+    expect(extractDigestMarker(marker + '\n\n' + formatDigestMarker(sha256('second')))).toBe(sha256('second'));
     expect(lookupIssueByDigest({ ...opts, contentDigest: 'not-a-digest' })).toMatchObject({ ok: false, conclusive: false });
     expect(calls).toHaveLength(1);
+  });
+
+  test('rejects reserved digest markers in user-supplied draft text', async () => {
+    const { paths, env } = makeProposeEnv(testDir('propose-reserved-marker'));
+    const marker = formatDigestMarker(sha256('quoted draft'));
+    for (const fields of [{ title: marker }, { summary: marker }, { repro: marker }, { repro: { notes: marker } }]) {
+      await expect(proposeSkill('fixture-plain-helper', { paths, env, ...fields })).rejects.toMatchObject({ code: 'GSKILLS_USAGE' });
+    }
+    expect(fs.existsSync(proposePaths(paths).proposals)).toBe(false);
   });
 
   test('agent harness / non-TTY refuses --submit with GSKILLS_MINE_NEEDS_PERSON (exit 6) naming --via issue-url, while --via issue-url succeeds zero-network (including >7500 paste fallback)', async () => {
@@ -642,7 +726,9 @@ describe('gskills propose: human terminal gate, --via issue-url, --via private-d
     const { env, paths } = makeProposeEnv(root);
     const blocker = path.join(paths.gskills, 'proposals');
     fs.writeFileSync(blocker, 'blocking-file');
-    await expect(proposeSkill('fixture-plain-helper', { paths, env })).rejects.toMatchObject({ code: 'GSKILLS_PROPOSE_PRIVACY_BLOCKED' });
+    await expect(proposeSkill('fixture-plain-helper', { paths, env })).rejects.toMatchObject({
+      code: 'GSKILLS_USAGE', fix: expect.stringContaining(blocker),
+    });
     const r = run(process.execPath, [path.join(REPO, 'lib', 'install', 'cli.mjs'), 'propose', 'fixture-plain-helper', '--from', path.join(blocker, 'child'), '--json'], env);
     expect(r.status).toBe(1);
     const parsed = JSON.parse(r.stderr.trim().split('\n').pop());

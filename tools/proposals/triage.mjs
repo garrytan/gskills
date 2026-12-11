@@ -725,11 +725,17 @@ export function triageOneProposal(proposal, {
         : parseUnifiedDiffBounded(rawDiff, { defaultSkill: proposal.skill ?? null }));
   const inferredSkill = parsed.ok ? parsed.skill : (validSkillName(proposal.skill) ? proposal.skill : null);
   const isLocked = Boolean(inferredSkill && lockedSet.has(inferredSkill));
+  const trustedSkillDir = inferredSkill && path.join(path.resolve(repoRoot), 'skills', inferredSkill);
+  const isTrustedSkill = isLocked || (trustedSkillDir && fs.lstatSync(trustedSkillDir, { throwIfNoEntry: false })?.isDirectory());
+  const safeSkillFor = (blocked) => blocked && inferredSkill && !isTrustedSkill
+    ? 'redacted-skill-' + sha256(inferredSkill).slice(0, 12)
+    : inferredSkill;
   const hasRepro = detectReproPresent(proposal);
 
   // Privacy scan over id, metadata, prose, and diff regardless of diff parse status.
   const privacyRaw = [
     { label: 'proposal-id', data: Buffer.from(id, 'utf8') },
+    ...(inferredSkill && !isTrustedSkill ? [{ label: 'proposal-skill', data: Buffer.from(inferredSkill, 'utf8') }] : []),
     ...(submitter ? [{ label: 'proposal-submitter', data: Buffer.from(submitter, 'utf8') }] : []),
     { label: 'proposal-title', data: Buffer.from(title, 'utf8') },
     { label: 'proposal-body', data: Buffer.from(body, 'utf8') },
@@ -790,24 +796,26 @@ export function triageOneProposal(proposal, {
   const unverifiedIdentityHash = sha256(String(contentDigest || '') + '\0' + rawDiff + '\0' + body + '\0' + id).slice(0, 12);
 
   if (!parsed.ok) {
-    const ukey = (inferredSkill ?? 'unknown') + '::unverified::' + unverifiedIdentityHash;
     const unverifiedPrivacy = privacyFindings.length > 0;
+    const skill = safeSkillFor(unverifiedPrivacy);
+    const ukey = (skill ?? 'unknown') + '::unverified::' + unverifiedIdentityHash;
+    const safeDetail = unverifiedPrivacy ? 'diff failed verification (' + parsed.reason + ')' : scrubText(parsed.detail);
     return {
       id: safeIdFor(unverifiedPrivacy),
       submitter: unverifiedPrivacy ? null : submitter,
-      skill: inferredSkill,
+      skill,
       content_digest: contentDigest,
       verification_status: 'unverified',
       disposition: 'unverified',
       reason: parsed.reason,
-      detail: scrubText(parsed.detail),
+      detail: safeDetail,
       locked_upstream: isLocked,
       has_repro: hasRepro,
       changed_sections: [],
       dedupe_key: ukey,
       dedupe_signature: sha256(ukey).slice(0, 16),
       checks: {
-        diff_parse: { ok: false, reason: parsed.reason, detail: scrubText(parsed.detail) },
+        diff_parse: { ok: false, reason: parsed.reason, detail: safeDetail },
         privacy: { ok: !unverifiedPrivacy, findings: privacyFindings.map(formatMaskedFinding) },
         safety_layer1: { ok: false, skipped: true, reason: 'diff_unverified', findings: [] },
         locked_upstream: { ok: !isLocked, locked: isLocked },
@@ -829,26 +837,26 @@ export function triageOneProposal(proposal, {
   const redactParsedFiles = (isPrivacy) =>
     parsed.files.map((f, idx) => (isPrivacy || redactedPathSet.has(f.rel) ? '[redacted-file-#' + (idx + 1) + ']' : f.rel));
 
-  const skill = parsed.skill;
-  const trustedSkillDir = path.join(path.resolve(repoRoot), 'skills', skill);
+  const earlyPrivacy = privacyFindings.length > 0;
+  const earlySkill = safeSkillFor(earlyPrivacy);
+  const earlyKey = earlySkill + '::unverified::' + unverifiedIdentityHash;
   const triageAllowRels = new Set([...parsed.files.map((f) => f.rel), 'SKILL.md']);
   const baseRead = readSkillTextFilesStrict(trustedSkillDir, { excludeTopDirs: EXCLUDED_REPO_SKILL_DIRS, allowFilter: triageAllowRels });
   if (!baseRead.ok) {
-    const earlyPrivacy = privacyFindings.length > 0;
     return {
       id: safeIdFor(earlyPrivacy),
       submitter: earlyPrivacy ? null : submitter,
-      skill,
+      skill: earlySkill,
       content_digest: contentDigest,
       verification_status: 'unverified',
       disposition: 'unverified',
       reason: 'trusted_base_missing',
-      detail: 'trusted local skills/' + skill + ' base could not be read (' + baseRead.reason + ')',
+      detail: 'trusted local skills/' + earlySkill + ' base could not be read (' + baseRead.reason + ')',
       locked_upstream: isLocked,
       has_repro: hasRepro,
       changed_sections: [],
-      dedupe_key: skill + '::unverified::' + unverifiedIdentityHash,
-      dedupe_signature: sha256(skill + '::unverified::' + unverifiedIdentityHash).slice(0, 16),
+      dedupe_key: earlyKey,
+      dedupe_signature: sha256(earlyKey).slice(0, 16),
       checks: {
         diff_parse: { ok: true, files: redactParsedFiles(earlyPrivacy) },
         diff_apply: { ok: false, reason: 'trusted_base_missing' },
@@ -863,14 +871,13 @@ export function triageOneProposal(proposal, {
 
   const applied = applyParsedDiffInMemory(baseRead.files, parsed.files);
   if (!applied.ok) {
-    const earlyPrivacy = privacyFindings.length > 0;
     const safeDetail = earlyPrivacy
       ? 'diff failed verification (' + applied.reason + ')'
       : scrubText(applied.detail);
     return {
       id: safeIdFor(earlyPrivacy),
       submitter: earlyPrivacy ? null : submitter,
-      skill,
+      skill: earlySkill,
       content_digest: contentDigest,
       verification_status: 'unverified',
       disposition: 'unverified',
@@ -879,8 +886,8 @@ export function triageOneProposal(proposal, {
       locked_upstream: isLocked,
       has_repro: hasRepro,
       changed_sections: [],
-      dedupe_key: skill + '::unverified::' + unverifiedIdentityHash,
-      dedupe_signature: sha256(skill + '::unverified::' + unverifiedIdentityHash).slice(0, 16),
+      dedupe_key: earlyKey,
+      dedupe_signature: sha256(earlyKey).slice(0, 16),
       checks: {
         diff_parse: { ok: true, files: redactParsedFiles(earlyPrivacy) },
         diff_apply: { ok: false, reason: applied.reason, detail: safeDetail },
@@ -914,9 +921,10 @@ export function triageOneProposal(proposal, {
   }
 
   const fileIndexByRel = new Map(parsed.files.map((f, idx) => [f.rel, idx + 1]));
-  const privacyBlockedNow = privacyFindings.length > 0;
+  const privacyBlocked = privacyFindings.length > 0;
+  const skill = safeSkillFor(privacyBlocked);
   const safeLabelForRel = (rel) =>
-    (privacyBlockedNow || redactedPathSet.has(rel))
+    (privacyBlocked || redactedPathSet.has(rel))
       ? '[redacted-file-#' + (fileIndexByRel.get(rel) ?? 0) + ']'
       : rel;
 
@@ -946,7 +954,6 @@ export function triageOneProposal(proposal, {
   else if (!layer1.safe) disposition = 'blocked_safety';
   else if (!licenseCheck.ok) disposition = 'blocked_license';
 
-  const privacyBlocked = privacyFindings.length > 0;
   const safeFilesChanged = privacyBlocked
     ? parsed.files.map((_, idx) => '[redacted-file-#' + (idx + 1) + ']')
     : parsed.files.map((f) => f.rel);

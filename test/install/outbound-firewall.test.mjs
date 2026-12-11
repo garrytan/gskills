@@ -453,14 +453,22 @@ describe('Layer-1 safety audit and security report redirect', () => {
 
   test('blocks opaque Authorization/Cookie/.env secrets in linear time while allowing safe placeholders and code refs', () => {
     const mk = (...parts) => parts.join('');
+    const webhook = mk('SLACK_WEBHOOK_', 'SECRET', '=', 'https://', 'hooks.example.com', '/services/', 'T000/B000/', 'secret', '123456');
+    expect(scrubText(webhook)).toBe('[redacted:secret:' + webhook.length + ']');
     const blockedSamples = [
+      webhook,
+      mk('TOKEN', '=', 'https://', 'example.org/', 'abcdef', '123456'),
       mk('Authorization', ': ', 'Bearer ', 'opaque_val_', '9f8e7d6c5b4a'),
       mk('X-Api-', 'Key', ': ', 'header_val_', '9f8e7d6c5b4a'),
       mk('Cookie', ': ', 'session', '=', 'cookie_val_', '9f8e7d6c5b4a; theme=dark'),
       mk('Set-Cookie', ': ', 'auth_token', '=', '9f8e7d6c5b4a3210; HttpOnly'),
       mk('Cookie', ': ', 'opaque_', '9f8e7d6c'),
+      mk('Cookie', ': ', '9f8e7d6c5b4a3210', 'abcdef0123', ' # copied from devtools'),
       ...['API_KEY', 'TOKEN', 'PASSWORD', 'SECRET', 'SECRET_KEY', 'ACCESS_KEY'].map((key) => mk(key, '=', 'abcdef', '123456')),
       mk('token', ': ', 'abcdef', '123456'),
+      mk('api_key', ': ', 'live_', '9f8e7d6c'),
+      mk('PASSWORD', '=', 'hunter', '22xyz'),
+      mk('token_field', ': ', 'abcdef', '123456'),
       mk('DB_PASSWORD', '=', 'my_prod_db_pass_', '2026'),
       mk('API_TOKEN', '=', 'test-', '9f8e7d6c5b4a3210'),
       mk('TOKEN', '=', 'config.', '9f8e7d6c5b4a3210'),
@@ -487,6 +495,11 @@ describe('Layer-1 safety audit and security report redirect', () => {
       mk('Cookie', ': ', 'session', '=<YOUR_SESSION>'),
       'cookie: { secure: true, maxAge: 3600000 }',
       'Cookie: stores preferences in localStorage',
+      'tokenizer: "bert-base-uncased"',
+      'Access token: stored in keychain',
+      'password_policy: strict-mode-enabled',
+      mk('TOKEN', '=', 'https://', 'example.com/path'),
+      mk('WEBHOOK_', 'SECRET', '=', 'https://', 'example.org/<placeholder>'),
       mk('TOKEN', '=', 'test-token'),
       mk('TOKEN', '=', '${API_TOKEN}'),
       mk('API_KEY', '=', 'YOUR_API_KEY'),
@@ -503,6 +516,7 @@ describe('Layer-1 safety audit and security report redirect', () => {
     for (const sample of allowedSamples) {
       const scan = scanOutboundText(sample, { includeExtra: true });
       expect(scan.ok).toBe(true);
+      expect(scrubText(sample)).toBe(sample);
     }
 
     const t0 = performance.now();

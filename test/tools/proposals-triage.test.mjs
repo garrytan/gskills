@@ -99,6 +99,30 @@ describe('tools/proposals/triage.mjs bounded in-memory diff audit', () => {
     expect(JSON.stringify(batch)).not.toContain(submitter);
   });
 
+  test('redacts untrusted skill names from privacy-blocked items, dedupe keys, and counts', () => {
+    const { repoDir: repoRoot } = makeFakeRepo(testDir('triage-private-skill'));
+    const skill = ['acme', 'secret', 'project', 'slug'].join('-');
+    const masked = 'redacted-skill-' + sha256(skill).slice(0, 12);
+    const submitter = ['fixture-author', 'mail.synthetic'].join('@');
+    const rel = 'skills/' + skill + '/notes.txt';
+    const proposals = [
+      { id: 'invalid', skill, submitter, diff: 'invalid diff' },
+      { id: 'missing', skill, submitter, diff: unifiedDiff({}, { [rel]: 'New notes.\n' }).text },
+    ];
+    for (const proposal of proposals) {
+      const item = triageOneProposal(proposal, { repoRoot });
+      expect(item.checks.privacy.ok).toBe(false);
+      expect(item.skill).toBe(masked);
+      expect(item.dedupe_key.startsWith(masked + '::')).toBe(true);
+      expect(item.untrusted_envelope.omitted).toBe(true);
+      expect(JSON.stringify(item)).not.toContain(skill);
+    }
+    const batch = triageBatch(proposals, { repoRoot });
+    expect(batch.proposals_per_skill[masked].total).toBe(2);
+    expect(JSON.stringify(batch)).not.toContain(skill);
+    expect(JSON.stringify(buildCountsExport(batch))).not.toContain(skill);
+  });
+
   test('refuses path traversal, binary patches, symlink patches, incomplete hunks, and hunk mismatches as unverified', () => {
     const root = testDir('triage-unverified');
     const { repoDir } = makeFakeRepo(root);

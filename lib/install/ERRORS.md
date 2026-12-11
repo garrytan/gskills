@@ -918,7 +918,7 @@ The Root 3 upstream baseline at `$GSKILLS_HOME/app/skills/<slug>` is missing, ta
 
 ## gskills_propose_too_large
 
-The candidate skill or unified diff exceeds the proposal publication caps (`<= 128 KB` unified diff, `<= 256 KB` per file), contains symlinks, or includes binary/non-UTF-8 files. Nothing was written or sent.
+Proposals must stay within these limits: `<= 128 KB` unified diff, `<= 256 KB` per file, `<= 50` changed files, `<= 5,000` diff lines, and `<= 65,536` characters in a GitHub issue body. Symlinks and binary or non-UTF-8 changes are also refused. Nothing was written or sent.
 
 ## gskills_propose_no_changes
 
@@ -955,5 +955,4 @@ Another `gskills propose` submission for the same content digest currently holds
 ## gskills_reconcile_unexpected
 
 `gskills reconcile status` hit an unexpected runtime error. Because `reconcile status` is strictly write-free, nothing on disk was changed and only a compact scrubbed trace summary is emitted to stderr/JSON.
-
 
