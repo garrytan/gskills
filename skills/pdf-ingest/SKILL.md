@@ -22,8 +22,6 @@ writes_to:
   - people/
   - companies/
 proactive: on-request
-hardening_docs:
-  - hardening.md
 ---
 
 # PDF ingest

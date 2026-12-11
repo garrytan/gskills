@@ -1,7 +1,7 @@
 ---
 name: open-drafting-standard
 version: 1.0.0
-description: "Clean-room open drafting reference standard covering ISO 2768 general tolerance classes, over-constrained dimension chains, GD&T datum frame rules and MMC flatness validity, extension line gaps and stacked dimension spacing, and ANSI B / ISO A4-A3 sheet layouts and title blocks."
+description: "Clean-room open drafting reference standard covering general linear and angular tolerance classes, over-constrained dimension chains, GD&T datum frame rules and MMC flatness validity, extension line gaps and stacked dimension spacing, and ANSI B / ISO A4-A3 sheet layouts and title blocks."
 triggers:
   - "open drafting standard"
   - "check engineering drawing tolerances"

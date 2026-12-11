@@ -13,8 +13,6 @@ tools:
   - read
 mutating: false
 proactive: on-request
-hardening_docs:
-  - hardening.md
 ---
 
 # Comedy video skit

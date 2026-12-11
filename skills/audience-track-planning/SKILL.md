@@ -13,8 +13,6 @@ tools:
   - read
   - write
 mutating: true
-hardening_docs:
-  - hardening.md
 ---
 
 # Audience track planning

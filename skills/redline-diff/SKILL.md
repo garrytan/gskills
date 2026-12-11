@@ -17,8 +17,6 @@ mutating: false
 proactive: on-request
 env:
   - GSKILLS_BROWSER
-hardening_docs:
-  - hardening.md
 ---
 
 # Document diff: side by side, paragraph by paragraph

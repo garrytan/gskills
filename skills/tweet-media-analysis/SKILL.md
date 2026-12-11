@@ -25,8 +25,6 @@ credentials:
     offline_capable: true
     via: direct
     env_fallback: X_BEARER_TOKEN
-hardening_docs:
-  - hardening.md
 ---
 
 # Look at a post's media first

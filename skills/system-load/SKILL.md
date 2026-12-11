@@ -16,8 +16,6 @@ tools:
   - exec
 mutating: false
 proactive: event
-hardening_docs:
-  - hardening.md
 ---
 
 # System load: real numbers, and waiting while the machine is busy
