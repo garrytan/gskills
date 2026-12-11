@@ -336,9 +336,20 @@ function buildGiantHubCatalog(root, { triggersPerHub, includeRefs }) {
           '---\ndescription: ' + JSON.stringify(ch.desc) + '\n---\n# ' + ch.title + '\n\n## When to use\n\n' + refTrigs + '\n\n## Procedure\n\n' + ch.body + '\n',
         );
       }
+      const refOnlyPhrases = [
+        'postmaster quarantine bounce audit for stalled relay queues past SLA',
+        'treasury wire reversal audit for stalled clearinghouse batches past SLA',
+        'canary rollback circuit breaker for stalled region cutovers past SLA',
+        'warehouse backfill lineage audit for stalled partition snapshots past SLA',
+        'incident warroom scribe handoff for stalled sev1 bridges past SLA',
+        'design token contrast audit for stalled accessibility reviews past SLA',
+        'contract redline indemnity audit for stalled vendor renewals past SLA',
+        'payroll withholding reconciliation for stalled quarter close batches past SLA',
+      ];
+      const refOnlyPhrase = refOnlyPhrases[hi];
       writeFileSync(
         join(refDir, 'escalation-playbook.md'),
-        '---\ndescription: ' + JSON.stringify('Secondary pager escalation for stalled ' + hub.id + ' approvals past SLA') + '\n---\n# Escalation Playbook\n\n## Procedure\n\nPage secondary oncall when stalled ' + hub.id + ' approvals breach SLA.\n',
+        '---\ndescription: ' + JSON.stringify(refOnlyPhrase) + '\n---\n# Escalation Playbook\n\n## Procedure\n\nRun ' + refOnlyPhrase + '.\n',
       );
     }
   }
@@ -364,52 +375,34 @@ function buildGiantHubCatalog(root, { triggersPerHub, includeRefs }) {
   }
 }
 
-test('hubNgramBonus: identity for normal skills (M<=16, C<=4) and logarithmic multiple-testing dampening for giant hubs', () => {
+test('hubNgramBonus: identity for normal skills (M<=16) and logarithmic multiple-testing dampening for giant phrase hubs', () => {
   const sim = 0.25;
   const raw = NGRAM_BETA * (sim - NGRAM_FLOOR);
 
   // Below/at floor and NaN always yield 0
-  assert.equal(hubNgramBonus(0, 2, 0), 0);
-  assert.equal(hubNgramBonus(NGRAM_FLOOR, 2, 0), 0);
-  assert.equal(hubNgramBonus(-0.1, 256, 0), 0);
-  assert.equal(hubNgramBonus(Number.NaN, 2, 0), 0);
+  assert.equal(hubNgramBonus(0, 2), 0);
+  assert.equal(hubNgramBonus(NGRAM_FLOOR, 2), 0);
+  assert.equal(hubNgramBonus(-0.1, 256), 0);
+  assert.equal(hubNgramBonus(Number.NaN, 2), 0);
 
-  // Normal skills up to and including (M=16, C=4) are bit-identical to raw bonus
-  for (const [m, c] of [[0, 0], [1, 0], [2, 0], [16, 0], [0, 4], [16, 4]]) {
-    assert.equal(hubNgramBonus(sim, m, c), raw, 'expected exact identity for M=' + m + ', C=' + c);
+  // Normal skills up to and including M=16 are bit-identical to raw bonus
+  for (const m of [0, 1, 2, 8, 16]) {
+    assert.equal(hubNgramBonus(sim, m), raw, 'expected exact identity for M=' + m);
   }
 
   // Phrase-count dampening (M > 16) is strictly monotonic and matches 1 / (1 + ln(M/16))
   const mValues = [17, 32, 64, 128, 256];
   let prev = raw;
   for (const m of mValues) {
-    const got = hubNgramBonus(sim, m, 0);
+    const got = hubNgramBonus(sim, m);
     const expected = raw / (1 + Math.log(m / 16));
     assert.ok(Math.abs(got - expected) < 1e-12, 'unexpected phrase dampening for M=' + m);
     assert.ok(got < prev && got > 0, 'phrase dampening must decrease strictly at M=' + m);
     prev = got;
   }
-
-  // Child-ref dampening (C > 4) is strictly monotonic and matches 1 / (1 + ln(C/4))
-  const cValues = [5, 8, 16, 32];
-  prev = raw;
-  for (const c of cValues) {
-    const got = hubNgramBonus(sim, 0, c);
-    const expected = raw / (1 + Math.log(c / 4));
-    assert.ok(Math.abs(got - expected) < 1e-12, 'unexpected ref dampening for C=' + c);
-    assert.ok(got < prev && got > 0, 'ref dampening must decrease strictly at C=' + c);
-    prev = got;
-  }
-
-  // Combined phrase + ref hub applies both terms
-  const combined = hubNgramBonus(sim, 256, 16);
-  const expectedCombined = raw / (1 + Math.log(256 / 16) + Math.log(16 / 4));
-  assert.ok(Math.abs(combined - expectedCombined) < 1e-12);
-  assert.ok(combined < hubNgramBonus(sim, 256, 0));
-  assert.ok(combined < hubNgramBonus(sim, 0, 16));
 });
 
-test('rankIndex: normal skills (M<=16, C<=4) keep exact ngramBonus while giant hubs dampen both BM25 and boostedDocs fallback paths', async (t) => {
+test('rankIndex: normal skills (M<=16, even with >4 references) keep exact ngramBonus while giant phrase hubs dampen both BM25 and boostedDocs fallback paths', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'core-hub-ng-inv-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const host = makeHost(join(root, 'state'));
@@ -449,14 +442,15 @@ test('rankIndex: normal skills (M<=16, C<=4) keep exact ngramBonus while giant h
     '---\nname: giant-phrase-hub\ndescription: Giant webhook hub\ntriggers:\n' + hubTrigs.map((x) => '  - ' + JSON.stringify(x)).join('\n') + '\n---\n# giant-phrase-hub\n',
   );
 
-  // 4. Giant ref hub (M<=16, C=10) with webhook in metadata so only C > REF_CHILD_BASE triggers dampening
-  mkdirSync(join(skillsDir, 'giant-ref-hub', 'references'), { recursive: true });
+  // 4. Normal skill with 8 unrelated reference appendices (M<=16, C=8): child references are NOT indexed in ngramSkillText,
+  //    so adding appendices must NOT dampen its compound-spacing match ("web hook" -> webhook) below top_gate 0.60.
+  mkdirSync(join(skillsDir, 'webhook-appendices', 'references'), { recursive: true });
   writeFileSync(
-    join(skillsDir, 'giant-ref-hub', 'SKILL.md'),
-    '---\nname: giant-ref-hub\ndescription: Webhook reference archive\ntriggers:\n  - webhook archive guide\n---\n# giant-ref-hub\n',
+    join(skillsDir, 'webhook-appendices', 'SKILL.md'),
+    '---\nname: webhook-appendices\ndescription: Inspect webhook delivery signatures\ntriggers:\n  - webhook signature check\n  - webhook retry inspector\n---\n# webhook-appendices\n',
   );
-  for (let i = 0; i < 10; i++) {
-    writeFileSync(join(skillsDir, 'giant-ref-hub', 'references', 'doc-' + String(i).padStart(2, '0') + '.md'), '# Archive\n\nArchival section ' + PAD_NOUNS[i] + '.\n');
+  for (let i = 0; i < 8; i++) {
+    writeFileSync(join(skillsDir, 'webhook-appendices', 'references', 'appendix-' + String(i).padStart(2, '0') + '.md'), '# Appendix\n\nArchival compliance appendix ' + PAD_NOUNS[i] + '.\n');
   }
 
   // Pad catalog for realistic IDF
@@ -477,28 +471,27 @@ test('rankIndex: normal skills (M<=16, C<=4) keep exact ngramBonus while giant h
   const dLeaf = findDoc('webhook-leaf');
   const dBound = findDoc('boundary-normal');
   const dPhraseHub = findDoc('giant-phrase-hub');
-  const dRefHub = findDoc('giant-ref-hub');
+  const dAppendices = findDoc('webhook-appendices');
   assert.equal(ix.docPhraseCount[dLeaf], 2);
   assert.equal(ix.docRefCount[dLeaf], 0);
   assert.equal(ix.docPhraseCount[dBound], 16);
   assert.equal(ix.docRefCount[dBound], 4);
   assert.equal(ix.docPhraseCount[dPhraseHub], 256);
   assert.equal(ix.docRefCount[dPhraseHub], 0);
-  assert.ok(ix.docPhraseCount[dRefHub] <= 16, 'expected M<=16 for giant-ref-hub, got ' + ix.docPhraseCount[dRefHub]);
-  assert.equal(ix.docRefCount[dRefHub], 10);
+  assert.ok(ix.docPhraseCount[dAppendices] <= 16, 'expected M<=16 for webhook-appendices, got ' + ix.docPhraseCount[dAppendices]);
+  assert.equal(ix.docRefCount[dAppendices], 8);
 
   const denom = maxIdf(ix.n);
 
   // Path A: BM25 + n-gram match ("webhook signature check")
   const bmRes = rankIndex(ix, 'webhook signature check');
-  for (const d of [dLeaf, dBound, dPhraseHub, dRefHub]) {
+  for (const d of [dLeaf, dBound, dPhraseHub, dAppendices]) {
     const row = bmRes.ranked.find((r) => r.doc === d);
     assert.ok(row && row.bm25 > 0, 'expected BM25 hit for ' + ix.meta(d).id);
     const M = ix.docPhraseCount[d];
-    const C = ix.docRefCount[d];
-    const expectedBonus = hubNgramBonus(row.ngramSim, M, C);
+    const expectedBonus = hubNgramBonus(row.ngramSim, M);
     assert.ok(Math.abs((row.ratio - row.bm25 / denom) - expectedBonus) < 1e-12);
-    if (M <= 16 && C <= 4 && row.ngramSim > NGRAM_FLOOR) {
+    if (M <= 16 && row.ngramSim > NGRAM_FLOOR) {
       assert.equal(expectedBonus, NGRAM_BETA * (row.ngramSim - NGRAM_FLOOR));
     }
   }
@@ -507,22 +500,49 @@ test('rankIndex: normal skills (M<=16, C<=4) keep exact ngramBonus while giant h
 
   // Path B: boostedDocs n-gram-only fallback ("web hook" has zero exact BM25 token hits against "webhook")
   const ngRes = rankIndex(ix, 'web hook');
-  for (const d of [dLeaf, dBound, dPhraseHub, dRefHub]) {
+  for (const d of [dLeaf, dBound, dPhraseHub, dAppendices]) {
     const row = ngRes.ranked.find((r) => r.doc === d);
     assert.ok(row, 'expected boostedDocs hit for ' + ix.meta(d).id);
     assert.equal(row.bm25, 0, ix.meta(d).id + ' should enter via boostedDocs fallback with bm25=0');
     assert.ok(row.ngramSim > NGRAM_FLOOR, ix.meta(d).id + ' must have ngramSim > NGRAM_FLOOR');
     const M = ix.docPhraseCount[d];
-    const C = ix.docRefCount[d];
     const raw = NGRAM_BETA * (row.ngramSim - NGRAM_FLOOR);
-    const expected = hubNgramBonus(row.ngramSim, M, C);
+    const expected = hubNgramBonus(row.ngramSim, M);
     assert.equal(row.ratio, expected, 'boostedDocs ratio must match hubNgramBonus for ' + ix.meta(d).id);
-    if (M <= 16 && C <= 4) {
-      assert.equal(row.ratio, raw, 'normal skill boostedDocs ratio must be byte-identical to raw');
+    if (M <= 16) {
+      assert.equal(row.ratio, raw, 'normal skill boostedDocs ratio must be byte-identical to raw even with >4 refs');
     } else {
-      assert.ok(row.ratio < raw * 0.6, 'giant hub boostedDocs ratio must be dampened for ' + ix.meta(d).id);
+      assert.ok(row.ratio < raw * 0.6, 'giant phrase hub boostedDocs ratio must be dampened for ' + ix.meta(d).id);
     }
   }
+
+  // Compound-spacing recall regression: isolated catalog with webhook + 8 unrelated appendices still clears default top_gate 0.60
+  const isoDir = join(root, 'iso-webhook');
+  mkdirSync(join(isoDir, 'webhook', 'references'), { recursive: true });
+  writeFileSync(
+    join(isoDir, 'webhook', 'SKILL.md'),
+    '---\nname: webhook\ndescription: Configure webhook signing secrets\ntriggers:\n  - webhook\n---\n# webhook\n',
+  );
+  for (let i = 0; i < 8; i++) {
+    writeFileSync(join(isoDir, 'webhook', 'references', 'appendix-' + i + '.md'), '# Appendix ' + i + '\n\nUnrelated archival appendix ' + i + '.\n');
+  }
+  for (let i = 0; i < 40; i++) {
+    const id = 'iso-pad-' + String(i).padStart(2, '0');
+    mkdirSync(join(isoDir, id), { recursive: true });
+    writeFileSync(join(isoDir, id, 'SKILL.md'), '---\nname: ' + id + '\ndescription: Unrelated helper ' + i + '\n---\n');
+  }
+  await buildSkillIndex({ catalog: 'iso', dirs: [isoDir], harness: 'openclaw' }, { runtime: host, env: {} });
+  const isoIx = IndexReader.open(catalogFile(host.paths.stateRoot, 'iso', 'index.bin'));
+  const isoHandle = openCatalog(['iso'], { runtime: host, env: {} });
+  t.after(() => { isoHandle.close(); isoIx.close(); });
+  const isoTop = rankIndex(isoIx, 'web hook').ranked[0];
+  assert.ok(isoTop && isoIx.meta(isoTop.doc).id === 'webhook');
+  assert.equal(isoTop.bm25, 0);
+  assert.equal(isoIx.docRefCount[isoTop.doc], 8);
+  assert.ok(isoTop.ratio >= 0.6, 'webhook with 8 unrelated appendices must stay >= top_gate 0.60 for "web hook", got ' + isoTop.ratio);
+  const isoRes = await isoHandle.resolve({ message: 'web hook', harness: 'openclaw', top_k: 3 });
+  assert.equal(isoRes.output.suggestions[0]?.id, 'webhook');
+  assert.equal(isoRes.output.block_reason, null);
 });
 
 test('fm256 frontmatter-only giant hubs (256 hoisted triggers, 0 refs): curbs group-chat FP and scatter while keeping targeted hub and leaf recall', async (t) => {
@@ -554,7 +574,7 @@ test('fm256 frontmatter-only giant hubs (256 hoisted triggers, 0 refs): curbs gr
   const topHub = scatterRank.ranked.find((r) => ix.docPhraseCount[r.doc] > 16);
   assert.ok(topHub && topHub.ngramSim > NGRAM_FLOOR, 'scatter turn must exercise giant-hub n-gram bonus');
   assert.ok(topHub.ratio < 0.6, 'dampened scatter hub ratio must stay below top_gate 0.60, got ' + topHub.ratio);
-  const rawUndampenedRatio = (topHub.ratio - hubNgramBonus(topHub.ngramSim, ix.docPhraseCount[topHub.doc], ix.docRefCount[topHub.doc])) + NGRAM_BETA * (topHub.ngramSim - NGRAM_FLOOR);
+  const rawUndampenedRatio = (topHub.ratio - hubNgramBonus(topHub.ngramSim, ix.docPhraseCount[topHub.doc])) + NGRAM_BETA * (topHub.ngramSim - NGRAM_FLOOR);
   assert.ok(rawUndampenedRatio >= 0.6, 'test must be non-vacuous: undampened ratio ' + rawUndampenedRatio + ' should cross 0.60');
 
   let directFp = 0;
@@ -604,7 +624,7 @@ test('hubbed334-style giant hubs (220 hoisted triggers + references/*.md): curbs
   assert.equal(scatter.output.block_reason, 'weak_top_match');
   const scatterTop = rankIndex(ix, scatterMsg).ranked[0];
   assert.ok(scatterTop && scatterTop.ratio < 0.585, 'hubbed334 scatter top ratio must hold clear headroom below 0.60, got ' + scatterTop?.ratio);
-  const rawUndampened = (scatterTop.ratio - hubNgramBonus(scatterTop.ngramSim, ix.docPhraseCount[scatterTop.doc], ix.docRefCount[scatterTop.doc])) + NGRAM_BETA * (scatterTop.ngramSim - NGRAM_FLOOR);
+  const rawUndampened = (scatterTop.ratio - hubNgramBonus(scatterTop.ngramSim, ix.docPhraseCount[scatterTop.doc])) + NGRAM_BETA * (scatterTop.ngramSim - NGRAM_FLOOR);
   assert.ok(rawUndampened >= 0.6, 'hubbed334 scatter test must be non-vacuous: undampened ratio ' + rawUndampened + ' should cross 0.60');
 
   let directFp = 0;
@@ -628,15 +648,22 @@ test('hubbed334-style giant hubs (220 hoisted triggers + references/*.md): curbs
   }
   assert.ok(hubTop1 / HUB_TARGET_QUERIES.length >= 0.95, 'hubbed334 targeted hub recall must stay >= 95%, got ' + hubTop1 + '/' + HUB_TARGET_QUERIES.length);
 
-  // Reference-only child queries (not in parent frontmatter) must recall their owning hub
-  for (const hub of HUB_DOMAINS.slice(0, 4)) {
+  // Reference-only child queries (absent from parent frontmatter and never naming hub.id) must recall their owning hub
+  const refOnlyQueries = [
+    ['postmaster quarantine bounce audit for stalled relay queues', HUB_DOMAINS[0].id],
+    ['treasury wire reversal audit for stalled clearinghouse batches', HUB_DOMAINS[1].id],
+    ['canary rollback circuit breaker for stalled region cutovers', HUB_DOMAINS[2].id],
+    ['warehouse backfill lineage audit for stalled partition snapshots', HUB_DOMAINS[3].id],
+  ];
+  for (const [msg, want] of refOnlyQueries) {
+    assert.ok(!msg.includes(want), 'reference-only query must not contain explicit hub id ' + want);
     const r = await handle.resolve({
-      message: 'page secondary oncall for stalled ' + hub.id + ' approvals past SLA',
+      message: msg,
       harness: 'openclaw',
       top_k: 3,
       min_match_strength: 'description',
     });
-    assert.equal(r.output.suggestions[0]?.id, hub.id);
+    assert.equal(r.output.suggestions[0]?.id, want);
     assert.equal(r.output.block_reason, null);
   }
 
