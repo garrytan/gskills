@@ -59,7 +59,7 @@ Never apply isotropic filament datasheet strength across FDM/FFF layers, nor sho
 | PETG-CF (FFF XY/**Z**) | 4.2/2.2 | 55/**35** | 60/38 | 0.36 | Use **`sigma_y,z = 35 MPa`**, `K_t >= 1.6`; HDT ~80 C |
 | PA-CF (cond. XY/**Z**) | 5.0/2.4 | 60/**32** | 70/35 | 0.38 | Moisture softens ~40%; print loads in XY |
 
-- **FDM/FFF Creep & Z-Layer Gate:** Evaluate through-layer normal stress against conservative Z-layer tensile yield `sigma_y,z` with **`K_t >= 1.6`** at layer steps/boss roots, and enforce the unit-invariant **`T_op >= HDT - 20 C`** creep derating gate (within `20 C` of HDT, derate stress/modulus for creep or upgrade resin).
+- **FDM/FFF Creep & Z-Layer Gate:** Evaluate through-layer normal stress against conservative Z-layer tensile yield `sigma_y,z` with **`K_t >= 1.6`** at layer steps/boss roots. Trigger creep derating (or resin upgrade) whenever **`T_op >= HDT - 20 C`**, and never exceed the continuous enclosure ceiling of `HDT - 15 C` (`incropera-thermal-design`).
 
 ## Section 2. Analytical Beams, Plates, Buckling & Stress Concentration
 Run closed-form checks before 3D FEA as an independent sanity baseline.
@@ -69,7 +69,7 @@ Run closed-form checks before 3D FEA as an independent sanity baseline.
 | Cantilever, tip `F` | `F*L` | `F*L^3/(3*E*I)` | `F*L^2/(2*E*I)` |
 | Cantilever, UDL `W` | `W*L/2` | `W*L^3/(8*E*I)` | `W*L^2/(6*E*I)` |
 | Simply supported, center `F` | `F*L/4` | `F*L^3/(48*E*I)` | `F*L^2/(16*E*I)` |
-| Fixed-fixed, center `F` | `F*L/8` | `F*L^3/(192*E*I)` | `0` at ends |
+| Fixed-fixed, center `F` | `F*L/8` | `F*L^3/(192*E*I)` | `F*L^2/(64*E*I)` at `L/4, 3L/4` (`0` at ends) |
 
 - **Stresses & Plates:** `sigma = M*c/I`; rectangular shear `tau_max = 1.5*V/A`; shaft torsion `tau = T*r/J`, `phi = T*L/(G*J)`. Thin-plate stress scales as `1/t^2`, deflection as `1/t^3`; keep molded ribs `<= 60%` wall thickness.
 - **Buckling:** Compare `S_r = L/sqrt(I/A)` to `(S_r)_D = sqrt(2*pi^2*C*E/S_y)` (`C = 0.25` fixed-free, `1.0` pinned-pinned, `2.0` fixed-pinned, `4.0` fixed-fixed). Use Euler `P_cr = C*pi^2*E*I/L^2` when `S_r > (S_r)_D`, else Johnson `P_cr = A*[S_y - (S_y/(2*pi))^2 * S_r^2/(C*E)]`.
@@ -79,17 +79,19 @@ Run closed-form checks before 3D FEA as an independent sanity baseline.
 1. **1G static alignment:** Deflection/tilt inside alignment window (e.g., `<= 10 um`), `SF >= 2.0` metal / `>= 3.0` polymer.
 2. **3G–5G handling shock:** Zero yield, joint slip, or insert pull-out (`SF >= 2.0` metal / `>= 3.0` Z-layer).
 3. **10G–50G drop shock:** Survive without fracture/tear-out (include `DAF <= 2` near `1/(2*f_n)`; `SF >= 1.5–2.0` metal, `>= 3.0` Z-layer).
-4. **High-Cycle Fatigue:** Steel `S_e' ~= 0.5*S_ut` (`<= 700 MPa`); Marin `S_e = k_a*k_b*k_c*k_d*k_e*S_e'` (load `1.0/0.85/0.59`; reliability `0.897` @ 90%, `0.814` @ 99%); notch `K_f = 1 + q*(K_t - 1)` on `sigma_a`. Pass **Modified Goodman** `sigma_a/S_e + sigma_m/S_ut <= 1/n_f` (`n_f >= 1.5–2.0`) and **Langer yield** `sigma_a + sigma_m <= S_y/n_y`.
+4. **High-Cycle Fatigue:** Steel `S_e' ~= 0.5*S_ut` (`<= 700 MPa`); Marin `S_e = k_a*k_b*k_c*k_d*k_e*S_e'` (load `1.0/0.85/0.59`; reliability `0.897` @ 90%, `0.814` @ 99%); notch `K_f = 1 + q*(K_t - 1)` on `sigma_a`. Pass **Modified Goodman** `sigma_a/S_e + sigma_m/S_ut <= 1/n_f` (`sigma_m >= 0`, `n_f >= 1.5–2.0`) and check **both cycle extremes** against first-cycle yielding: tensile `sigma_m + sigma_a <= S_yt/n_y` and compressive `|sigma_m - sigma_a| <= S_yc/n_y` (`|sigma_m| + sigma_a <= S_y/n_y` for symmetric metals).
 
 ## Section 4. Bolted Joints, Preload & Heat-Set Insert Pull-Out
 - **Preload & Separation:** `F_i = 0.75*F_p` (reusable) or `0.90*F_p` (permanent), `F_p = A_t*S_p` (8.8: 600, 10.9: 830, 12.9: 970 MPa). `T = K*F_i*d` (`K ~= 0.20` dry, `0.15` lubed); stiffness fraction `C = k_b/(k_b+k_m)`; separation `n_0 = F_i/[P*(1-C)] >= 1.2–1.5`; engagement `>= 1.0*d` steel, `>= 1.5–2.0*d` Al 6061.
 - **Conical Head Washer Rule:** **Never place wave or Belleville spring washers under conical countersunk FHCS heads**—conical seats defeat flat spring geometry and induce eccentric bending, preload loss, and head unseating. Use flat-seated SHCS/BHCS with spring washers, or threadlocker/locking inserts with FHCS.
 - **FDM/FFF Heat-Set Inserts:** Pull loads against the boss flange (never out of the open mouth). Surround every printed insert with a **100%-solid modifier cylinder (`OD >= 2.0 * OD_ins`)** and **`>= 0.8 mm` flash pocket**. Check shock moment `F_pull = M_shock/d_lever` at `SF >= 3.0`:
 
-| Thread | Length (mm) | PETG-CF / ABS (N) | PC-GF20 / PA-GF (N) | Min Boss Wall (mm) |
+| Thread | Length (mm) | PETG-CF or ABS (N) | PC-GF20 or PA-GF (N) | Min Boss Wall (mm) |
 |---|---:|---:|---:|---:|
-| M2 / M2.5 | 3.5–5.0 | 250–300 / 400–450 | 450–550 / 650–800 | 1.4 / 1.6 |
-| M3 / M4 | 4.5–8.1 | 650–700 / 1,000–1,200 | 1,000–1,200 / 1,600–2,000 | 1.8 / 2.2 |
+| M2 | 3.5–4.0 | 250–300 | 450–550 | 1.4 |
+| M2.5 | 4.0–5.0 | 400–450 | 650–800 | 1.6 |
+| M3 | 4.5–5.7 | 650–700 | 1,000–1,200 | 1.8 |
+| M4 | 6.4–8.1 | 1,000–1,200 | 1,600–2,000 | 2.2 |
 | 1/4-20 UNC | 9.5–12.7 | 1,300–1,400 | 2,200–2,800 | 3.0 |
 
 ## Section 5. Solver-Agnostic 3D Mesh FEA Verification Protocol
@@ -99,7 +101,7 @@ Escalate to any 3D structural FEA solver supporting quadratic solids for ribbed,
 3. **Verification Gates:** (a) order-of-magnitude match to Section 2 hand calcs; (b) **mesh convergence** (`<= 5%` stress & displacement delta after halving local element size); (c) reaction balance `< 1%`; (d) inspect through-layer `sigma_zz` against `sigma_y,z` (`K_t >= 1.6`) on FDM/FFF parts.
 
 ## Section 6. Pre-Release Structural Sign-Off Checklist
-- [ ] Orientation-true properties applied (Z-layer `sigma_y,z` with `K_t >= 1.6`, `T_op >= HDT - 20 C` creep gate, conditioned modulus).
+- [ ] Orientation-true properties applied (Z-layer `sigma_y,z` with `K_t >= 1.6`, creep derating/upgrade triggered if `T_op >= HDT - 20 C`, conditioned modulus).
 - [ ] 1G alignment, 3G–5G handling, 10G+ drop shock, and Marin/Goodman fatigue margins verified.
 - [ ] Preload/separation verified, zero wave/Belleville washers under FHCS heads, and inserts backed by 100%-solid `OD >= 2.0 * OD_ins` cylinders + `>= 0.8 mm` flash pockets (`SF >= 3.0`).
 - [ ] Converged 2nd-order tetrahedral 3D FEA (`<= 5%`, `< 1%` equilibrium) separated from hand calcs and bench pull-test proof.

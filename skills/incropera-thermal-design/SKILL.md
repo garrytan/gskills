@@ -72,7 +72,7 @@ Account for **every** internal and external dissipation source across three stat
 
 Model steady-state thermal paths with thermal Ohm's law (`Delta_T = Q * R_th`), combining series layers by addition and parallel paths (convection + radiation from an outer housing) via `1 / R_par = 1 / R_conv + 1 / R_rad`:
 
-- **1D Conduction:** `R_cond = L / (k * A)`. When a small die/package sits on a larger thin metal spreader, add **spreading resistance** (`R_spread ~= (1 - sqrt(A_source/A_plate)) / (sqrt(pi) * k * sqrt(A_source))` first-order check)—thin sheet metal spreads poorly over long lateral spans.
+- **1D Conduction & Spreading:** `R_cond = L / (k * A)`. When a small source (`r_in`) spreads into a larger plate (`r_out`, thickness `t`): use semi-infinite constriction `R_spread,thick ~= (1 - r_in/r_out) / (sqrt(pi) * k * sqrt(A_source))` **only for thick plates (`t >= r_out`)**; for thin sheets/brackets conducting laterally to a cooled perimeter (`t << r_out`), radial resistance scales inversely with thickness as **`R_radial = ln(r_out / r_in) / (2 * pi * k * t)`** (and for finite-thickness convective spreaders, use Lee/Song/Yovanovich spreading with Biot number `Bi = h*t/k`).
 - **Convection:** `R_conv = 1 / (h * A_s)`.
 - **Linearized Radiation:** `R_rad = 1 / (h_rad * A_s)`, with `h_rad = epsilon * sigma * (T_s + T_surr) * (T_s^2 + T_surr^2)` (`sigma = 5.67e-8 W/(m^2*K^4)`, Kelvin; near 50 C with `epsilon = 0.9`, `h_rad ~= 6–7 W/(m^2*K)`—often **equal to or greater than** natural convection).
 
@@ -85,7 +85,7 @@ Model steady-state thermal paths with thermal Ohm's law (`Delta_T = Q * R_th`), 
 | **Convection `h`** | Liquid cold plate (glycol/coolant) | `500 – 5,000 W/(m^2*K)` | Required when flux exceeds `> 50–100 W/cm^2` or airflow volume is unavailable |
 | **Conductivity `k`** | Copper / Al 6063 / Al 6061 | `390 / 200 / 167 W/(m*K)` | Al 6063 extrusions conduct 20% better than 6061 machined blocks |
 | **Conductivity `k`** | Magnesium AZ91 / 304 Stainless | `51–72 / 15–16 W/(m*K)` | Stainless is a poor spreader—never rely on SS brackets as thermal shunts |
-| **Conductivity `k`** | FR-4 PCB (through-plane / in-plane) | `0.3 / 15–35 W/(m*K)` | FR-4 resin insulates Z-axis; stitch thermal vias under power pads to inner Cu planes |
+| **Conductivity `k`** | FR-4 PCB (through-plane / in-plane) | `0.3 / 15–35 W/(m*K)` | `15–35 W/(m*K)` requires **continuous multi-layer Cu planes** (2–4+ oz total); plane cutouts revert locally to `~0.3–0.5 W/(m*K)` laminate—compute `k_eff` from actual stackup copper coverage and stitch thermal vias |
 | **Conductivity `k`** | Silicone gap pads / thermal grease | `1–12 / 1–8 W/(m*K)` | Thin bond-line grease beats thick high-`k` gap pad in total `R_TIM` |
 | **Conductivity `k`** | Polymers (ABS, PETG-CF, PC-GF) | `0.20 – 0.50 W/(m*K)` | Polymer enclosures insulate; route dissipation out via metal plates or ducted airflow |
 | **Emissivity `epsilon`** | Bare polished Al / Anodized or painted | `0.05–0.10 / 0.80–0.95` | **Bare shiny metal kills radiative rejection** in natural-convection boxes; anodize or coat matte (any color works in IR) |
@@ -98,9 +98,9 @@ Model steady-state thermal paths with thermal Ohm's law (`Delta_T = Q * R_th`), 
    `Delta_T_air = Q_total / (rho * c_p * V_dot)`
    Using standard dry air at 25 C (`rho = 1.18 kg/m^3`, `c_p = 1,005 J/(kg*K)`):
    `V_dot [m^3/s] = Q_total [W] / (1,186 * Delta_T_air [K])`
-   Sea-level shortcut: **`V_dot [CFM] ~= 1.76 * Q_total [W] / Delta_T_air [C]`** (scale required CFM upward by `1.18 / rho_alt` at elevation).
-2. **Mandatory Fan CFM Derating (40–60% Rule):**
-   Never size cooling on free-air catalog CFM. Grilles, dust filters, finger guards, fin stacks, and 90-degree plenum turns impose quadratic flow impedance (`Delta_P ~ V_dot^2`). **Always derate free-air catalog CFM by 40–60%** (use 40–60% of free-air rating as effective flow) unless unobstructed direct exhaust ducting and intersecting fan P-Q vs. system impedance curves prove a higher operating point.
+   Sea-level shortcut (25 C dry air, `rho*c_p = 1,186 W/(m^3/s*K)`): **`V_dot [CFM] ~= 1.79 * Q_total [W] / Delta_T_air [C]`** (exact `1.787`; scale required CFM upward by `1.18 / rho_alt` at elevation).
+2. **Fan Impedance Derating & P-Q Verification:**
+   Never size cooling on free-air catalog CFM. Grilles, dust filters, finger guards, fin stacks, and plenum turns impose quadratic flow impedance (`Delta_P ~ V_dot^2`). Use **40–60% of free-air CFM only as an initial screening estimate**—restrictive ducts or dust-loaded filters can push actual operating flow **below 40%** (even near stall). Before sign-off, intersect the fan P-Q curve with worst-case (loaded-filter) system impedance or verify delivered airflow experimentally.
 3. **Intake, Exhaust & Bypass Hygiene:**
    - Size intake and exhaust **free open area** `>= 1.2–1.5x` fan swept area (slotted/hex grilles typically give 50–70% open area—verify net open area, not gross outline).
    - Separate intake and exhaust ports so hot exhaust cannot recirculate into the intake; place highest-TDP parts downstream or on parallel airflow branches, and align heatsink fins parallel to flow.
@@ -116,8 +116,8 @@ Model steady-state thermal paths with thermal Ohm's law (`Delta_T = Q * R_th`), 
    - Verify fin efficiency `eta_f = tanh(m*L_c) / (m*L_c)` where `m = sqrt(2*h / (k*t_fin))`; thick bases prevent lateral spreading bottlenecks, and excessively tall thin fins yield diminishing returns.
 2. **Thermal Interface Materials (TIM):**
    `R_TIM = BLT / (k_TIM * A) + R_contact`. Bond-line thickness (BLT) dominates: `0.1 mm` of `3 W/(m*K)` grease beats `2.0 mm` of `10 W/(m*K)` pad. When using compliant gap pads to bridge PCB tolerances, calculate compression force (`20–30%` deflection) and verify it does not bow the PCB or overstress BGA solder joints.
-3. **Transient Lumped Capacitance (Burst-Mode Duty Cycles):**
-   When Biot number `Bi = h * L_c / k < 0.1`, internal gradients stay small and thermal time constant `tau_th = m * c_p * R_th` governs rise: `T(t) = T_inf + (Q*R_th) * [1 - exp(-t / tau_th)]`. Short high-power bursts (`t_burst << tau_th`) can be absorbed by a modest aluminum/copper thermal slug (`c_p,Al = 900 J/(kg*K)`, `c_p,Cu = 385 J/(kg*K)`) without sizing the heatsink for continuous peak power.
+3. **Transient Lumped Capacitance (Single-Pulse vs. Periodic Bursts):**
+   When Biot number `Bi = h * L_c / k < 0.1`, internal gradients stay small and thermal time constant `tau_th = m * c_p * R_th` governs evolution from initial state `T_0`: `T(t) = T_inf + (T_0 - T_inf)*exp(-t / tau_th) + (Q*R_th)*[1 - exp(-t / tau_th)]`. Never apply a cold-start (`T_0 = T_inf`) step to repeated pulses; for periodic bursts (`t_on`, `t_off`), carry residual rise across cycles using the periodic steady-state peak `Delta_T_peak = (Q*R_th) * [1 - exp(-t_on / tau_th)] / [1 - exp(-(t_on + t_off) / tau_th)]` (an aluminum/copper thermal slug, `c_p,Al = 900`, `c_p,Cu = 385 J/(kg*K)`, buffers single bursts only when cool-down time is sufficient).
 
 ---
 
@@ -146,7 +146,7 @@ Maintain at least **`15 C` margin below Heat Deflection Temperature (HDT)** (and
 
 ## Section 6. Pre-Freeze Thermal Verification & Test Protocol
 - [ ] Full dissipation summed across nominal, peak burst, and fault/uncapped modes (including TEC hot-side `Q_cold + P_elec`, converter losses, and motor `I^2*R` thermal coefficient).
-- [ ] Forced-convection airflow sized with **40–60% free-air fan CFM derating** and altitude air-density factor, with net vent open area `>= 1.2–1.5x` fan area.
+- [ ] Forced-convection airflow screened with 40–60% fan CFM derating and altitude air-density factor, verified by fan P-Q vs. worst-case (loaded-filter) impedance curve or measured flow, with net vent open area `>= 1.2–1.5x` fan area.
 - [ ] Heatsink fin orientation (vertical for natural convection), fin spacing, shrouding, surface emissivity (`epsilon >= 0.8`), and TIM bond-line/PCB compression force checked.
 - [ ] Polymer internal ceiling maintains `>= 15 C` margin below HDT (e.g., `<= 65 C` for PETG-CF) and every power/compute semiconductor satisfies `T_j <= T_j_max - 15 C`.
 - [ ] Thermal report explicitly separates 1D resistance-network calculations, 3D CFD simulations, and steady-state thermocouple / IR-thermography soak measurements (emissivity-calibrated on matte tape targets, never bare shiny metal).

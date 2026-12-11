@@ -76,25 +76,26 @@ Execute DFMEA (design physics) and PFMEA (manufacturing process) in seven linked
 3. **Function Analysis:** Bind every element to measurable functions with quantitative tolerance windows (not vague labels like "works reliably").
 4. **Failure Analysis:** Construct strict three-link **Failure Chains**: `Failure Effect (FE)` (system/user impact) <- `Failure Mode (FM)` (how the function fails) <- `Failure Cause (FC)` (root physical mechanism or design flaw—never write a symptom as a cause).
 5. **Risk Analysis:** Score **Severity (`S`, 1–10)** on the worst FE, **Occurrence (`O`, 1–10)** against existing *Prevention* controls, and **Detection (`D`, 1–10)** against existing *Detection* controls prior to release/shipment.
-6. **Optimization:** Assign **Action Priority (`H / M / L`)**—**never** rank solely by legacy `RPN = S * O * D` multiplication, which dangerously buries safety hazards (e.g., `S=10, O=2, D=2 -> RPN 40` looks safer than a cosmetic nuisance `S=4, O=5, D=5 -> RPN 100`). Prioritize in strict order: (a) eliminate failure physics by redesign, (b) lower Occurrence via stronger prevention/margin, (c) improve Detection only when redesign is infeasible.
+6. **Optimization:** Assign **Action Priority (`H / M / L`)**—**never** rank solely by legacy `RPN = S * O * D` multiplication, which dangerously buries safety hazards (e.g., `S=10, O=6, D=1 -> RPN 60` is **High AP**, while a cosmetic nuisance `S=4, O=5, D=5 -> RPN 100` is **Low AP**). Prioritize in strict order: (a) eliminate failure physics by redesign, (b) lower Occurrence via stronger prevention/margin, (c) improve Detection only when redesign is infeasible.
 7. **Results Documentation & Closure:** Record revised `S/O/D`, target completion dates, objective verification evidence (test report or converged analysis), and residual risk sign-off.
 
 ### Severity, Occurrence & Detection Anchors + Action Priority (AP) Matrix
 
 | Rating | Severity (`S`) — Effect | Occurrence (`O`) — Cause Likelihood | Detection (`D`) — Pre-Release Catch |
 |---|---|---|---|
-| **9–10** | Safety hazard / regulatory non-compliance (10 = no warning; 9 = with warning) | Extremely high / near-certain (`>= 1 in 20`); unproven new tech | No test or incapable test; cannot detect before field |
-| **7–8** | Loss of primary function (8 = total loss; 7 = severely degraded) | High (`~1 in 100` to `1 in 50`); recurring historical failure | Late system build test only; low detection confidence |
-| **5–6** | Loss/degradation of secondary function; repair required | Moderate (`~1 in 1,000` to `1 in 400`); known occasional cause | Post-freeze validation testing on prototypes (moderate catch) |
-| **2–4** | Minor nuisance, cosmetic defect, or slight performance drift | Low (`~1 in 100,000` to `1 in 10,000`); strong margin/derating | Validated analytical simulation + bench qualification early |
+| **9–10** | Safety hazard / regulatory non-compliance (10 = safety; 9 = regulatory) | Extremely high / near-certain (`>= 1 in 20`); unproven new tech | No test or incapable test; cannot detect before field |
+| **7–8** | Loss or degradation of primary function (8 = total loss; 7 = degraded) | High (`~1 in 100` to `1 in 50`); recurring historical failure | Late system build test only; low detection confidence |
+| **4–6** | Secondary function loss/degradation (5–6) or very objectionable NVH/appearance (4) | Moderate (`~1 in 1,000` to `1 in 400`); known occasional cause | Post-freeze validation testing on prototypes (moderate catch) |
+| **2–3** | Moderately or slightly objectionable nuisance / cosmetic defect | Low (`~1 in 100,000` to `1 in 10,000`); strong margin/derating | Validated analytical simulation + bench qualification early |
 | **1** | No discernible effect | Eliminated by physical design impossibility | Failure prevented outright by design (poka-yoke / physics) |
 
-| Severity Band | High AP (**Mandatory redesign/mitigation**) | Medium AP (**Mitigate or justify formally**) | Low AP (**Monitor; acceptable**) |
+| Severity Band | High AP (**Mandatory action or formal justification**) | Medium AP (**Action recommended or justify**) | Low AP (**Optional action / monitor**) |
 |---|---|---|---|
-| **`S = 9–10`** | All `O >= 4`; `O = 2–3` with `D >= 2` | `O = 2–3` with `D = 1` (or tightly controlled) | `O = 1` (physically eliminated) |
-| **`S = 7–8`** | All `O >= 6`; `O = 4–5` with `D >= 2`; `O = 2–3` with `D >= 7` | `O = 4–5` with `D = 1`; `O = 2–3` with `D = 2–6` | `O = 1`, or `O = 2–3` with `D = 1` |
-| **`S = 5–6`** | `O >= 8`; `O = 6–7` with `D >= 5` | `O = 6–7` with `D <= 4`; `O = 4–5` with `D >= 5` | `O <= 3`, or `O = 4–5` with `D <= 4` |
-| **`S = 2–4`** | `O >= 8` with `D >= 5` | `O = 6–7` with `D >= 7`; `O >= 8` with `D <= 4` | All remaining low-severity combinations |
+| **`S = 9–10`** | `O = 6–10` (all `D`); `O = 4–5` with `D = 2–10`; `O = 2–3` with `D = 7–10` | `O = 4–5` with `D = 1`; `O = 2–3` with `D = 5–6` | `O = 2–3` with `D = 1–4`; `O = 1` (all `D`) |
+| **`S = 7–8`** | `O = 8–10` (all `D`); `O = 6–7` with `D = 2–10`; `O = 4–5` with `D = 7–10` | `O = 6–7` with `D = 1`; `O = 4–5` with `D = 1–6`; `O = 2–3` with `D = 5–10` | `O = 2–3` with `D = 1–4`; `O = 1` (all `D`) |
+| **`S = 4–6`** | `O = 8–10` with `D = 5–10` | `O = 8–10` with `D = 1–4`; `O = 6–7` with `D = 2–10`; `O = 4–5` with `D = 7–10` | `O = 6–7` with `D = 1`; `O = 4–5` with `D = 1–6`; `O = 1–3` (all `D`) |
+| **`S = 2–3`** | *(none)* | `O = 8–10` with `D = 5–10` | `O = 8–10` with `D = 1–4`; `O = 1–7` (all `D`) |
+| **`S = 1`** | *(none)* | *(none)* | All `O` and `D` |
 
 ---
 
@@ -106,11 +107,11 @@ Execute DFMEA (design physics) and PFMEA (manufacturing process) in seven linked
    - **Minimal Cut Sets:** Extract the smallest combinations of basic events that cause the top event. Any **order-1 cut set is a Single-Point Failure (SPF)**—eliminate all SPFs on safety-critical (`S = 9–10`) fault trees.
 2. **Reliability Block Diagrams (RBD):**
    - **Series (`n` non-redundant blocks):** `R_sys(t) = prod(R_i(t))`; for constant hazard rates, `lambda_sys = sum(lambda_i)` and `MTBF_sys = 1 / lambda_sys`.
-   - **Active parallel redundancy:** `R_sys(t) = 1 - prod(1 - R_i(t))`.
-   - **`k`-out-of-`n` identical voting blocks:** `R_sys(t) = sum_{i=k}^{n} C(n, i) * R^i * (1 - R)^(n - i)`.
+   - **Active parallel redundancy (independent paths only):** `R_sys(t) = 1 - prod(1 - R_i(t))` holds **only when parallel paths are statistically independent**. Never credit redundant modules for shared infrastructure (common power rail, clock, bus, heatsink, or firmware)—factor every shared dependency out as a **series block** (`R_total = R_shared * [1 - prod(1 - R_branch,i)]`) or apply a common-cause beta-factor.
+   - **`k`-out-of-`n` identical independent voting blocks:** `R_sys(t) = sum_{i=k}^{n} C(n, i) * R^i * (1 - R)^(n - i)` (also factor out shared voters/rails in series).
    - **Standby redundancy:** Always multiply backup reliability by the **switchover / fault-detection circuit reliability** (`R_switch`); silent dormant failures in standby hardware negate redundancy unless periodically self-tested.
 3. **MTBF vs. MTTF vs. `B10` Wear-Out Trap:**
-   - **MTBF** (repairable) and **MTTF** (non-repairable) assume a flat constant failure rate (`beta = 1`, exponential `R(t) = exp(-t / MTBF)`). Even at `t = MTBF`, **63.2% of units have already failed**!
+   - **MTBF** (repairable) and **MTTF** (non-repairable) are mean-time metrics (`E[T]`). Under the **exponential (constant-hazard, `beta = 1`)** model `R(t) = exp(-t / MTTF)`, **63.2% (`1 - 1/e`) of units have already failed by `t = MTTF`**! For non-exponential wear-out distributions such as 2-parameter Weibull (`MTTF = eta * Gamma(1 + 1/beta)`), the failure fraction at `t = MTTF` differs (e.g., `54.4%` at `beta = 2`), yet the mean still hides the early tail.
    - **Never quote a 100,000-hour random-failure MTBF to claim a 10-year service life** on wear-out components (cooling fans, aluminum electrolytic capacitors, Li-Ion cells, dynamic flex cables, switches, bearings). Specify **`B10` wear-out life** (time when 10% of population fails) instead.
 
 ---
@@ -155,7 +156,7 @@ To demonstrate target mission reliability `R` (e.g., `R = 0.90` for `B10`) at st
 | **90% (`B10`)** | 90% | **22** | 10 | 6 | 3 |
 | **90% (`B10`)** | 95% | **29** | 13 | 8 | 4 |
 | **95% (`B5`)** | 90% | **45** | 20 | 12 | 6 |
-| **95% (`B5`)** | 95% | **59** | 27 | 15 | 8 |
+| **95% (`B5`)** | 95% | **59** | 26 | 15 | 8 |
 | **99% (`B1`)** | 90% | **230** | 102 | 58 | 29 |
 
 *If `c = 1` failure occurs, zero-failure sizing is invalidated: root-cause the failure, fix the design/process, and restart qualification—or switch to chi-squared / binomial multi-failure bounds requiring dramatically larger `N`.*
@@ -179,7 +180,7 @@ To demonstrate target mission reliability `R` (e.g., `R = 0.90` for `B10`) at st
 | **Resistors (chip/film)** | Power / Voltage / Temp | `<= 60%` rated P; `<= 80%` V | `<= 50%` rated P; `<= 75%` V | Hot-spot drift and sulfurization in open air |
 | **MLCC Ceramic Capacitors** | DC Voltage | `<= 50%` rated V (Class II) | `<= 50%` rated V | Voltage accelerates dielectric breakdown (`V^3`) and collapses X7R/X5R effective capacitance |
 | **Aluminum Electrolytic Caps** | Voltage / Ripple / Temp | `<= 80%` V; `<= 80%` `I_rms`; `T <= T_max - 20 C` | `<= 75%` V; `<= 75%` `I_rms`; `T <= T_max - 25 C` | Electrolyte dry-out: every **10 C drop roughly doubles lifetime** |
-| **Tantalum Caps (MnO2 / Polymer)** | DC Voltage | **MnO2 `<= 50%` V**; Polymer `<= 80%` V | **MnO2 `<= 33–50%` V**; Polymer `<= 75%` V | MnO2 solid tantalum ignites violently on surge if under-derated; limit inrush impedance |
+| **Tantalum Caps (MnO2 / Polymer)** | DC Voltage | **MnO2 `<= 50%` V**; Polymer `<= 80%` V | **MnO2 `<= 33–50%` V**; Polymer `<= 75%` V | MnO2 solid tantalum ignites violently on surge if under-derated; limit **inrush current** by enforcing **minimum series impedance** (e.g., `>= 1–3 ohm/V` per vendor surge rating) |
 | **Power MOSFETs / IGBTs** | `V_DS` / `I_D` / `T_j` | `<= 80%` `V_DS`; `<= 75%` `I_D`; `T_j <= T_j,max - 20 C` | `<= 75%` `V_DS`; `<= 70%` `I_D`; `T_j <= T_j,max - 25 C` | Avalanche spikes, hot-spot SOA Spirito instability, and bond-wire fatigue |
 | **Logic / Analog / SoC ICs** | Junction Temp `T_j` | `<= T_j,max - 15 C` | `<= T_j,max - 25 C` | Electromigration, TDDB, and thermal runaway |
 | **Connectors & Relays** | Current / Mating Cycles | `<= 75%` rated I; `>= 2x` cycle margin | `<= 70%` rated I; `>= 3x` cycle margin | Contact fretting oxidation and spring relaxation |

@@ -22,15 +22,15 @@ Distilled clean-room tables for precision feedback bandwidth, servo dynamic matc
 
 ## 2. Dynamic Matching & Digital Servo Tick Budget
 
-Size stage mass `M`, loop stiffness `K`, actuator peak force `F_max`, DAC bits `N`, and servo loop period `tau_servo` jointly:
+Size stage mass `M`, loop stiffness `K`, actuator peak force `F_max`, DAC bits `N`, allowable quantization displacement `delta_K` (`[m]`), and servo loop period `tau_servo = 1 / f_servo` jointly:
 
 | Parameter | Governing Equation | Design Gate |
 |---|---|---|
-| Mechanical period | `tau_mech = 2 * pi * sqrt(M / K)` | Sets natural mechanical response timescale |
-| Servo sample period | `tau_servo <= tau_mech / 2` | Prevents aliasing and phase-margin collapse |
-| Quantized force step | `delta_F = F_max / [2^N * sqrt(tau_mech / (2 * tau_servo))]` | Scales inversely with DAC resolution `2^N` |
-| Open-loop per-tick drift | `delta_M = 0.5 * (delta_F / M) * tau_servo^2` | Keep `delta_M` well below target repeatability |
-| Required actuator stiffness | `K >= [F_max * tau_servo / (2^N * pi^(1/2) * M^(1/4) * delta_K)]^(1/2)` | Links stiffness floor directly to loop rate and DAC bits |
+| Mechanical period | `tau_mech = 2 * pi * sqrt(M / K)` | Sets natural mechanical response timescale (`f_n = 1 / tau_mech`) |
+| Servo sample rate | `f_servo >= 10–20 * f_bw` (with anti-aliasing filter) | Never sample at bare Nyquist (`tau_mech / 2` can sample zero-crossings); check phase margin including ZOH `tau_servo/2` + compute latency and structural modes |
+| Physical DAC LSB force step | `delta_F_LSB = F_max / 2^N` | Actual constant-command output jump between adjacent DAC codes; keep separate from bandwidth-limited dither averaging (`delta_F_eff = delta_F_LSB / sqrt(N_avg)` only with verified active dither >= 1 LSB) |
+| Open-loop per-tick drift | `delta_M = 0.5 * (delta_F_LSB / M) * tau_servo^2` | Keep `delta_M` well below target repeatability |
+| Static stiffness floor | `K >= delta_F_LSB / delta_K = F_max / (2^N * delta_K)` (`[N/m]`) | Holds constant-command quantization step within `delta_K`; with verified dither averaging over `tau_mech / (2*tau_servo)` ticks, `K >= [F_max * sqrt(tau_servo) / (2^N * sqrt(pi) * M^(1/4) * delta_K)]^(4/3)` (`[N/m]`) |
 | Optimal gear/screw ratio | `n_opt = sqrt(J_load / J_motor)` | Maximizes acceleration efficiency; 1/3-1/3-1/3 trapezoidal profile reaches 89% of ideal parabolic efficiency |
 | Motor power & power rate | `P_motor >= 2 * P_load`; `PR_motor = T^2 / J_motor >= 4 * PR_load` | Guarantees torque margin without thermal saturation |
 
@@ -44,7 +44,7 @@ Size stage mass `M`, loop stiffness `K`, actuator peak force `F_max`, DAC bits `
 | **Voice-coil actuator (VCM)** | `+/-0.5 – 10 mm` stroke, zero cogging/friction | Force `F = B * L * i`; use **NdFeB magnets** to slash coil `I^2*R` thermal drift into nearby flexures. |
 | **Piezoelectric / ferroelectric stack** | Sub-nm resolution, high axial stiffness, short stroke | Commercial high-stroke stacks (`d > 50 pC/N`, `K > 100`) have **10–15% hysteresis & creep**—always run closed-loop and preload strictly in **compression** (tension shatters ceramic). |
 | **Flexible shaft couplings** | Rotary motor-to-screw / encoder isolation | Locate pivot at rotor **center of percussion** `L = I_cr / (M * l)` to block radial motor vibration while keeping torsional stiffness. |
-| **Hydraulic servovalves** | Ultra-high force / heavy machine axes | Choose **jet-pipe** over nozzle-flapper on safety-critical axes: contamination clogging holds position rather than driving hard-over runaway. |
+| **Hydraulic servovalves** | Ultra-high force / heavy machine axes | **Jet-pipe** pilots resist particulate clogging better than nozzle-flapper pilots, but pilot type alone does **not** establish main-spool fault position or stop leakage under suspended loads—always add an independently verified load-holding mechanism (pilot check/counterbalance valve or fail-safe mechanical brake) for safety-critical axes. |
 | **Dual-sensor PIDPID control** | Compliant transmissions / wire flexures | Inner motor-side velocity loop damps resonance; outer load-side encoder loop holds nanometer DC stiffness. |
 
 ---
@@ -58,7 +58,7 @@ For a sphere of radius `R` pressed with force `F` onto a flat plate (equivalent 
 | Contact half-width / radius | `a = (3 * F * R / (4 * E_e))^(1/3)` | `b = sqrt(4 * F * R / (pi * L * E_e))` |
 | Peak contact pressure | `q_max = 3 * F / (2 * pi * a^2)` | `q_max = 2 * F / (pi * b * L)` |
 | Elastic approach | `delta = a^2 / R` | Depends on finite body geometry |
-| **Max subsurface shear (`nu = 0.3`)** | **`tau_max = 0.333 * q_max` at depth `z = 0.637 * a`** | **`tau_max = 0.304 * q_max` at depth `z = 0.786 * b`** |
+| **Max subsurface shear (`nu = 0.3`)** | **`tau_max ~= 0.310 * q_max` at depth `z ~= 0.481 * a`** | **`tau_max ~= 0.300 * q_max` at depth `z ~= 0.786 * b`** |
 
 - **Eggshell spalling trap:** Peak shear sits *beneath* the surface, and worst stress develops in the flatter body. Case-hardening or coating depth must exceed **`2–3x z`**; thin hard anodize or plating (`< 20 um`) over soft aluminum cracks under contact loads.
 
