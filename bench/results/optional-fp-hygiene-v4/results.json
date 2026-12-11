@@ -1,6 +1,6 @@
 {
   "receipt": {
-    "label": "hardware-batch1-v4-2",
+    "label": "optional-fp-hygiene-v4",
     "engine_kind": "core",
     "engine_version": "@gskills/core@1.1.1+r4",
     "engine_sha256": "53814a28240f4460221340a76d9c2cb60ea1b9c200babece5aae840ed61b70ad",
@@ -8,7 +8,7 @@
     "gbrain_cli_version": null,
     "engine": "core",
     "gbrain_skills": {
-      "path": "/tmp/bench-pins/gbrain/skills",
+      "path": "/home/user/.capy/work/bench-pins/gbrain/skills",
       "rel": "skills",
       "commit": "54bee78af91a07f14aee87af707d9a72a7592f32",
       "tree": "b018ddb3bbef6c9522c19d3b5d90496a1d443808",
@@ -18,9 +18,9 @@
     "not_counted_reason": null,
     "first": false,
     "prereg": {
-      "sha256": "acafb712de2165c6c0906123397b6dc701d856d149566bcdf1444b6bfd255e1c",
-      "committed_in": "9693c78ca91293a6717b03be20aef38675c5ded2",
-      "head": "9693c78ca91293a6717b03be20aef38675c5ded2",
+      "sha256": "8ceb43b8220ed123adbb6fbfc8de6b2c18467d5527565097a8ddabad0b63486b",
+      "committed_in": "0739821f0d11f2940c27239a31ed8c806aec6b84",
+      "head": "0739821f0d11f2940c27239a31ed8c806aec6b84",
       "bench_clean": true
     },
     "rows": {
@@ -462,18 +462,18 @@
       ]
     },
     "keep": {
-      "path": "/workspace/gskills/coverage/gbrain-skills.json",
+      "path": "coverage/gbrain-skills.json",
       "sha256": "c40d1876d92dd8898154b4c5d419870e6e05a6e1f2d1c207bdf7b5f2b90da868",
       "names": 50
     },
     "gskills": [
       "/workspace/gskills/skills"
     ],
-    "previous": "/workspace/gskills/bench/results/hardware-batch1-v4",
+    "previous": "/workspace/gskills/bench/results/v4-gate-bridge-10",
     "setups_left_out": [],
     "sets": {
       "path": "/workspace/gskills/sets.json",
-      "sha256": "c258894a82277b92ae2e5bdf3fa59ccfeea922d9952a4c60a8db0edb375b35a4",
+      "sha256": "f2d5f6f0495d1db0fd1b3039642a4b5c322a2f8ca476250973100faa62fe0189",
       "default_size": 55,
       "with_sets": null
     },
@@ -490,7 +490,7 @@
         "claude-code-plugins",
         "claude-code-project-bench"
       ],
-      "catalog_hash": "1ba65eda7c0de1d6086d01a2a95b2b0258399f607f7dafa609db85aa26c1490d",
+      "catalog_hash": "d1011d6b7bafcb121f2b5c6d26d869bfef63d342f77b06c18e7c1249150cd9d6",
       "present": {
         "gbrain": 50,
         "gskills": 55,
@@ -1791,7 +1791,7 @@
         "claude-code-plugins",
         "claude-code-project-bench"
       ],
-      "catalog_hash": "2e05a5d6a267ea834cac6cca1d72082cc9099c2916e9a6e1d149a7499aea7c44",
+      "catalog_hash": "1df4762c0aef2ef14ab89cac5e2ddded5d45488235c1d5d524395c8f3f210785",
       "present": {
         "gbrain": 50,
         "gskills": 55,
@@ -3097,7 +3097,7 @@
         "codex-user",
         "codex-project-bench"
       ],
-      "catalog_hash": "faf0ea3a0b09006ba8035034cd0c915f42d9e0b726e83844a6dd78a4e7f296de",
+      "catalog_hash": "76ccd409fd07065d773939befb6b2933d3c7749ecdabbdd3e24cb7533c8d9ed8",
       "present": {
         "gbrain": 50,
         "gskills": 55,
@@ -4377,7 +4377,7 @@
         "codex-user",
         "codex-project-bench"
       ],
-      "catalog_hash": "c53a5906255db878303fd92abb27ac7a542085e0d1148648384e11ce0af65769",
+      "catalog_hash": "a5cd70d399914dabfa3ada07596de32c65e16f03b54193cc1330018f9c24581c",
       "present": {
         "gbrain": 50,
         "gskills": 55,

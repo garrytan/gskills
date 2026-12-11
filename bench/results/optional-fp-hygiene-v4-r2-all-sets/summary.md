@@ -1,4 +1,4 @@
-# Resolver bench: hardware-batch1-v4-all-sets
+# Resolver bench: optional-fp-hygiene-v4-r2-all-sets
 
 @gskills/core@1.1.1+r4 (53814a28240f), top_k 5, top_gate 0.6, engine core.
 
@@ -15,12 +15,12 @@ The default set plus these sets. Its release-bar verdict is the launch gate's al
 
 | Setup | Skills present (GBrain, gskills) | Rows left out (skill absent) | Right skill in block (held-out) | 95% CI | Block on no-skill rows | 95% CI | Release bars (launch gate, all sets) |
 |---|---|---|---|---|---|---|---|
-| claude-code | 50, 174 | 32 | 697/1076 (64.7%) | 61.8% to 67.6% | 155/456 (34.0%) | 29.7% to 38.5% | fail: right skill in block on 697/1076 held-out skill rows, under 70%; block on 155/456 held-out no-skill rows; 95% upper bound above 20% |
-| claude-code+gstack | 50, 174 | 32 | 695/1076 (64.5%) | 61.6% to 67.4% | 150/456 (32.9%) | 28.7% to 37.4% | fail: right skill in block on 695/1076 held-out skill rows, under 70%; block on 150/456 held-out no-skill rows; 95% upper bound above 20% |
-| codex | 50, 174 | 32 | 697/1076 (64.7%) | 61.8% to 67.6% | 155/456 (34.0%) | 29.7% to 38.5% | fail: right skill in block on 697/1076 held-out skill rows, under 70%; block on 155/456 held-out no-skill rows; 95% upper bound above 20% |
-| codex+gstack | 50, 174 | 32 | 693/1076 (64.4%) | 61.4% to 67.3% | 153/456 (33.6%) | 29.3% to 38.1% | fail: right skill in block on 693/1076 held-out skill rows, under 70%; block on 153/456 held-out no-skill rows; 95% upper bound above 20% |
+| claude-code | 50, 170 | 32 | 695/1076 (64.5%) | 61.6% to 67.4% | 143/456 (31.4%) | 27.2% to 35.8% | fail: right skill in block on 695/1076 held-out skill rows, under 70%; block on 143/456 held-out no-skill rows; 95% upper bound above 20% |
+| claude-code+gstack | 50, 170 | 32 | 694/1076 (64.4%) | 61.5% to 67.4% | 131/456 (28.8%) | 24.7% to 33.1% | fail: right skill in block on 694/1076 held-out skill rows, under 70%; block on 131/456 held-out no-skill rows; 95% upper bound above 20% |
+| codex | 50, 170 | 32 | 695/1076 (64.5%) | 61.6% to 67.4% | 143/456 (31.4%) | 27.2% to 35.8% | fail: right skill in block on 695/1076 held-out skill rows, under 70%; block on 143/456 held-out no-skill rows; 95% upper bound above 20% |
+| codex+gstack | 50, 170 | 32 | 689/1076 (64.0%) | 61.1% to 66.9% | 139/456 (30.5%) | 26.4% to 34.9% | fail: right skill in block on 689/1076 held-out skill rows, under 70%; block on 139/456 held-out no-skill rows; 95% upper bound above 20% |
 
-Counted: yes. Previous run: /workspace/gskills/bench/results/v4-gate-bridge-10-all-sets.
+Counted: yes. Previous run: /workspace/gskills/bench/results/optional-fp-hygiene-v4-all-sets.
 Setups left out: none.
 Rows: bench/rows/gbrain.jsonl (sha256 c01e8009fa0b)
 Rows: bench/rows/no-skill.jsonl (sha256 c064b17d5fa9)
@@ -131,4 +131,4 @@ Rows: bench/routing/w4c/transcribe.jsonl (sha256 604b191580d8)
 Rows: bench/routing/w4c/tweet-media-analysis.jsonl (sha256 127481020cbe)
 Rows: bench/routing/w4c/visual-design-eval.jsonl (sha256 3e7dcc93db7c)
 Kept GBrain skills: /workspace/gskills/coverage/gbrain-skills.json (sha256 c40d1876d92d, 50 names)
-Sets: /workspace/gskills/sets.json (sha256 c258894a8227, default set 55 skills); the gated table is the default set
+Sets: /workspace/gskills/sets.json (sha256 f2d5f6f0495d, default set 55 skills); the gated table is the default set

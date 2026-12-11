@@ -1,21 +1,14 @@
 ---
 name: hackathon-eval
 version: 1.0.0
-description: |
-  Judge hackathon projects from their code and demo videos, fairly and on the
-  record. Each team's repository is read at the commit the organiser
-  accepted, a fixed rule picks the files, and judges see packets with every
-  name and link removed from the text. Two models from different labs score
-  technical, design and usefulness on an anchored 1-5 rubric, citing a file,
-  frame or transcript line for every score. Splits go to a third model or a
-  person, and the ranking refuses to publish while any check fails.
+description: "Evaluate hackathon project submissions from pinned repository commits and demo videos using blinded team packets, two cross-lab model judges scoring technical execution, design, and usefulness on an anchored 1-5 scale with file/frame citations, and tie-breaking on splits."
 triggers:
   - "judge a hackathon"
   - "score the hackathon submissions"
   - "rank the hackathon teams"
-  - "evaluate the demos"
+  - "evaluate the hackathon demos"
   - "hackathon judging"
-  - "build a judging rubric"
+  - "create a hackathon scoring guide"
 tools:
   - exec
   - read

@@ -1,21 +1,14 @@
 ---
 name: stage-interview-prep
 version: 1.0.0
-description: |
-  Prepare the user to interview a public figure on stage, as the host: a
-  fireside, keynote conversation or panel they are moderating. Builds a
-  sourced brief from what the guest has said on the record (talks,
-  interviews, podcasts, their own writing): where they are now, which of
-  their stories are worn and which are fresh, how they tend to answer, and
-  questions grounded in recent remarks with follow-ups for each likely
-  answer. For people who appear in public by their own choice only.
+description: "Prepare a host to moderate a public fireside chat, keynote dialogue, or conference panel with a public figure by building a sourced guest brief from recent talks, podcasts, and essays with fresh talking points and follow-up prompts."
 triggers:
-  - "I'm interviewing them on stage"
+  - "I'm interviewing a guest on stage"
   - "prep me to host a fireside with"
-  - "questions for my on-stage interview with"
+  - "host questions for my on-stage fireside"
   - "I'm moderating a conversation with"
   - "guest prep for the fireside I'm hosting"
-  - "what has the guest said recently"
+  - "what has the fireside guest said recently"
 tools:
   - exec
   - search

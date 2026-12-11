@@ -1,4 +1,4 @@
-# Resolver bench: hardware-batch1-v4-2
+# Resolver bench: optional-fp-hygiene-v4-r2
 
 @gskills/core@1.1.1+r4 (53814a28240f), top_k 5, top_gate 0.6, engine core.
 
@@ -9,7 +9,7 @@
 | codex | 50, 55 | 475 | 340/633 (53.7%) | 49.8% to 57.6% | 130/456 (28.6%) | 24.5% to 32.9% | right skill 0.0 pts (-0.1 pts to 0.1 pts, n=633); no-skill blocks 0.0 pts (-0.4 pts to 0.4 pts, n=456); within 3 points; no rows left out for label changes | fail: right skill in block on 340/633 held-out skill rows, under 70%; block on 130/456 held-out no-skill rows; 95% upper bound above 20% |
 | codex+gstack | 50, 55 | 475 | 331/633 (52.2%) | 48.3% to 56.2% | 138/456 (30.3%) | 26.2% to 34.7% | right skill 0.0 pts (-0.1 pts to 0.1 pts, n=633); no-skill blocks 0.0 pts (-0.4 pts to 0.4 pts, n=456); within 3 points; no rows left out for label changes | fail: right skill in block on 331/633 held-out skill rows, under 70%; block on 138/456 held-out no-skill rows; 95% upper bound above 20% |
 
-Counted: yes. Previous run: /workspace/gskills/bench/results/hardware-batch1-v4.
+Counted: yes. Previous run: /workspace/gskills/bench/results/optional-fp-hygiene-v4.
 Setups left out: none.
 Rows: bench/rows/gbrain.jsonl (sha256 c01e8009fa0b)
 Rows: bench/rows/no-skill.jsonl (sha256 c064b17d5fa9)
@@ -120,4 +120,4 @@ Rows: bench/routing/w4c/transcribe.jsonl (sha256 604b191580d8)
 Rows: bench/routing/w4c/tweet-media-analysis.jsonl (sha256 127481020cbe)
 Rows: bench/routing/w4c/visual-design-eval.jsonl (sha256 3e7dcc93db7c)
 Kept GBrain skills: /workspace/gskills/coverage/gbrain-skills.json (sha256 c40d1876d92d, 50 names)
-Sets: /workspace/gskills/sets.json (sha256 c258894a8227, default set 55 skills); the gated table is the default set
+Sets: /workspace/gskills/sets.json (sha256 f2d5f6f0495d, default set 55 skills); the gated table is the default set
