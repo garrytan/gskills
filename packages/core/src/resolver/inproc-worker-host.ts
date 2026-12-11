@@ -7,6 +7,7 @@ import { effectivePathRouted, type HostAdapters, type HostRuntimeData } from '..
 import type { Harness } from './block.js';
 import { applyBookIndexSurfacing, type BookSurfacingContext } from './book-index.js';
 import { readReceipt } from './build.js';
+import { parseSkillDoc } from './frontmatter.js';
 import { appendDailyLog } from './daily-log.js';
 import { logsDir } from './paths.js';
 import { openCatalog, type CatalogHandle } from './handle.js';
@@ -406,7 +407,7 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
           } satisfies InprocWorkerResponse);
           return;
         }
-        const others = req.audience === 'others';
+        const others = req.audience !== 'owner';
         let foundPath: string | null = null;
         let isOwnerOnly = false;
         let audiencesMissing = false;
@@ -501,6 +502,41 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
         if (!readRes.ok) {
           port.postMessage({ ...base, ok: true, skillRead: readRes } satisfies InprocWorkerResponse);
           return;
+        }
+        if (others) {
+          let liveDoc: ReturnType<typeof parseSkillDoc> | null = null;
+          let parseFailed = false;
+          try {
+            liveDoc = parseSkillDoc(readRes.content);
+          } catch {
+            parseFailed = true;
+          }
+          if (liveDoc?.audience === 'owner') {
+            port.postMessage({
+              ...base,
+              ok: true,
+              skillRead: {
+                ok: false,
+                code: 'GSKILLS_READ_UNAUTHORIZED_AUDIENCE',
+                error: `Skill "${rawId}" is restricted to owner sessions and cannot be read in this session.`,
+                hint: 'Continue without this owner-only skill, or run the task in a verified owner-private session.',
+              },
+            } satisfies InprocWorkerResponse);
+            return;
+          }
+          if (parseFailed || !liveDoc || liveDoc.frontmatterInvalid) {
+            port.postMessage({
+              ...base,
+              ok: true,
+              skillRead: {
+                ok: false,
+                code: 'GSKILLS_READ_UNSAFE_FRONTMATTER',
+                error: `Skill "${rawId}" has invalid or unverified SKILL.md frontmatter and cannot be read in a non-owner session.`,
+                hint: 'Repair the YAML frontmatter in SKILL.md and rebuild the catalog, or run the task in a verified owner-private session.',
+              },
+            } satisfies InprocWorkerResponse);
+            return;
+          }
         }
         const now = new Date();
         const sid = typeof req.sessionId === 'string' && req.sessionId.trim() ? req.sessionId.trim() : null;

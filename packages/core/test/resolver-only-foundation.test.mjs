@@ -780,3 +780,91 @@ test('PR 2 core handoff #5 + OpenClaw worker readSkill, audience/readRoot forwar
   await wBlocked.flushCommits();
   assert.equal(wBlocked.stats().committedTurns, 0, 'failed commitSessionAsync must not report committed: true');
 });
+
+test('readSkill fails closed on stale index when on-disk SKILL.md switches to audience: owner or invalid frontmatter', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'gskills-stale-audience-read-'));
+  const closers = [];
+  t.after(async () => {
+    for (const c of closers) await c().catch(() => {});
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const skillsDir = join(dir, 'skills');
+  const stateRoot = join(dir, 'state');
+  makeSkillFixture(skillsDir, 'shared-to-owner', {
+    description: 'Shared skill later restricted to owner.',
+    body: '# Shared To Owner\nInitial public instructions.\n',
+  });
+  const rt = { ...runtime(stateRoot), pathRouted: true };
+  await buildSkillIndex({ catalog: 'openclaw-user', harness: 'openclaw', dirs: [skillsDir] }, { runtime: rt });
+
+  const w = createInprocResolverWorker({
+    runtime: rt,
+    catalogs: ['openclaw-user'],
+    harness: 'openclaw',
+    deadlineMs: 2000,
+  });
+  closers.push(() => w.close());
+
+  // Baseline: public skill is readable by non-owner before disk edit
+  const rBefore = await w.readSkill({ id: 'shared-to-owner', allowedRoot: skillsDir, audience: 'others', sessionId: 'stale-s0' });
+  assert.equal(rBefore.ok, true);
+  assert.ok(rBefore.content.includes('Initial public instructions.'));
+
+  // Edit SKILL.md on disk to audience: owner WITHOUT rebuilding the catalog index
+  const skillFile = join(skillsDir, 'shared-to-owner', 'SKILL.md');
+  writeFileSync(skillFile, [
+    '---',
+    'name: shared-to-owner',
+    'description: Shared skill later restricted to owner.',
+    'audience: owner',
+    '---',
+    '',
+    '# Shared To Owner',
+    'TOP_SECRET_OWNER_PAYLOAD',
+    '',
+  ].join('\n'));
+
+  // Non-owner read MUST fail closed with structured error and never leak body or record activation
+  const rStaleOthers = await w.readSkill({ id: 'shared-to-owner', allowedRoot: skillsDir, audience: 'others', sessionId: 'stale-s1' });
+  assert.equal(rStaleOthers.ok, false);
+  assert.equal(rStaleOthers.code, 'GSKILLS_READ_UNAUTHORIZED_AUDIENCE');
+  assert.ok(rStaleOthers.error.length > 0 && rStaleOthers.hint.length > 0);
+  assert.equal(JSON.stringify(rStaleOthers).includes('TOP_SECRET_OWNER_PAYLOAD'), false);
+
+  // Omitted audience also fails closed as non-owner
+  const rStaleOmitted = await w.readSkill({ id: 'shared-to-owner', allowedRoot: skillsDir, sessionId: 'stale-s2' });
+  assert.equal(rStaleOmitted.ok, false);
+  assert.equal(rStaleOmitted.code, 'GSKILLS_READ_UNAUTHORIZED_AUDIENCE');
+
+  // Owner session can still read the updated body
+  const rStaleOwner = await w.readSkill({ id: 'shared-to-owner', allowedRoot: skillsDir, audience: 'owner', sessionId: 'stale-owner' });
+  assert.equal(rStaleOwner.ok, true);
+  assert.ok(rStaleOwner.content.includes('TOP_SECRET_OWNER_PAYLOAD'));
+
+  // Malformed YAML frontmatter (without rebuilding index) fails closed for non-owners
+  writeFileSync(skillFile, '---\nname: shared-to-owner\nbroken: [unclosed\n---\nMALFORMED_BODY\n');
+  const rMalformed = await w.readSkill({ id: 'shared-to-owner', allowedRoot: skillsDir, audience: 'others', sessionId: 'stale-s3' });
+  assert.equal(rMalformed.ok, false);
+  assert.equal(rMalformed.code, 'GSKILLS_READ_UNSAFE_FRONTMATTER');
+  assert.ok(rMalformed.error.length > 0 && rMalformed.hint.length > 0);
+  assert.equal(JSON.stringify(rMalformed).includes('MALFORMED_BODY'), false);
+
+  // Unclosed frontmatter fence containing audience: owner fails closed as unauthorized audience
+  writeFileSync(skillFile, '---\nname: shared-to-owner\naudience: owner\nUNCLOSED_OWNER_BODY\n');
+  const rUnclosedOwner = await w.readSkill({ id: 'shared-to-owner', allowedRoot: skillsDir, audience: 'others', sessionId: 'stale-s4' });
+  assert.equal(rUnclosedOwner.ok, false);
+  assert.equal(rUnclosedOwner.code, 'GSKILLS_READ_UNAUTHORIZED_AUDIENCE');
+  assert.equal(JSON.stringify(rUnclosedOwner).includes('UNCLOSED_OWNER_BODY'), false);
+
+  // Unclosed frontmatter fence without audience line still fails closed as unsafe frontmatter
+  writeFileSync(skillFile, '---\nname: shared-to-owner\nUNCLOSED_NO_AUDIENCE_BODY\n');
+  const rUnclosed = await w.readSkill({ id: 'shared-to-owner', allowedRoot: skillsDir, audience: 'others', sessionId: 'stale-s5' });
+  assert.equal(rUnclosed.ok, false);
+  assert.equal(rUnclosed.code, 'GSKILLS_READ_UNSAFE_FRONTMATTER');
+  assert.equal(JSON.stringify(rUnclosed).includes('UNCLOSED_NO_AUDIENCE_BODY'), false);
+
+  // Owner session can still inspect malformed on-disk SKILL.md
+  const rMalformedOwner = await w.readSkill({ id: 'shared-to-owner', allowedRoot: skillsDir, audience: 'owner', sessionId: 'stale-owner-2' });
+  assert.equal(rMalformedOwner.ok, true);
+  assert.ok(rMalformedOwner.content.includes('UNCLOSED_NO_AUDIENCE_BODY'));
+});

@@ -1,19 +1,12 @@
 ---
 name: edit-reverse
 version: 1.0.0
-description: |
-  Learn the pacing of a video edit the user likes and use it on their own
-  footage. Measures a reference video file the user has (every cut, shot
-  lengths, cuts per minute, where it speeds up and where it holds, silences
-  and caption timing) as numbers, writes those down as a recipe, then
-  builds a new video cut from the user's own clips and checks it against
-  the recipe. Takes technique only; nothing from the reference ends up in
-  the new video.
+description: "Measure a reference video file's cut rhythm (cut timestamps, shot durations, cut cadence, silent beats, and caption timing) as a structural recipe, then assemble a new video cut from your own footage matching that rhythm."
 triggers:
-  - "match the pacing of this edit"
-  - "analyze the cuts in this video"
-  - "make my footage cut like this reference"
-  - "shot length breakdown of a video"
+  - "match the pacing of this reference video edit"
+  - "analyze the cuts in this reference video"
+  - "make my video footage cut like this reference"
+  - "video shot cadence and cut breakdown"
   - "edit my video clips with this reference's cuts and pacing"
 tools:
   - exec

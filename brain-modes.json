@@ -957,6 +957,9 @@
     "image-sensors-nakamura": {
       "brain_mode": "none"
     },
+    "incropera-thermal-design": {
+      "brain_mode": "none"
+    },
     "injection-molding-malloy": {
       "brain_mode": "none"
     },
@@ -1347,6 +1350,9 @@
     "precap": {
       "brain_mode": "none"
     },
+    "precision-machine-design": {
+      "brain_mode": "none"
+    },
     "pricing-model": {
       "brain_mode": "none"
     },
@@ -1415,6 +1421,9 @@
     "regex-discipline": {
       "brain_mode": "none"
     },
+    "reliability-dfmea": {
+      "brain_mode": "none"
+    },
     "render-pdf": {
       "brain_mode": "none"
     },
@@ -1459,6 +1468,9 @@
       "brain_mode": "none"
     },
     "screenshot-eval": {
+      "brain_mode": "none"
+    },
+    "shigley-structural-fea": {
       "brain_mode": "none"
     },
     "single-page-html": {

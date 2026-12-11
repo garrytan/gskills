@@ -543,7 +543,7 @@ describe('shipping v3 --engine core 40/40 cold-vs-warm parity, replay parity, an
     expect([0, 3]).toContain(r.status);
     const res = JSON.parse(readFileSync(join(out, 'results.json'), 'utf8'));
     expect(res.receipt.engine_kind).toBe('core');
-    expect(res.receipt.engine_version).toBe('@gskills/core@1.1.0+r4');
+    expect(res.receipt.engine_version).toBe('@gskills/core@1.1.1+r4');
     expect(res.receipt.engine_sha256).toBe(computeCoreEngineSha256(ROOT));
     expect(res.receipt.gbrain_version).toBeNull();
     expect(res.receipt.gbrain_cli_version).toBeNull();
@@ -554,7 +554,7 @@ describe('shipping v3 --engine core 40/40 cold-vs-warm parity, replay parity, an
       expect(s.replay).toHaveLength(2);
     }
     const md = readFileSync(join(out, 'summary.md'), 'utf8');
-    expect(md).toContain('@gskills/core@1.1.0+r4');
+    expect(md).toContain('@gskills/core@1.1.1+r4');
     expect(md).not.toContain('GBrain null');
   }, 120_000);
 

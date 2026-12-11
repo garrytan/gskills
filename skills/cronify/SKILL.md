@@ -1,25 +1,16 @@
 ---
 name: cronify
 version: 1.0.0
-description: |
-  Plan and tidy the jobs that run on their own on a timer (cron jobs,
-  scheduled agent tasks, timed scripts, automatic reminders and checks).
-  Before something goes on autopilot, decide whether it should be automatic
-  at all, which machine or scheduler should run it and how often, after
-  checking nothing existing already does it. Audit everything that fires on
-  its own for duplicates (two jobs doing one thing, a reminder firing twice),
-  abandoned jobs, gaps and intervals that no longer fit; recommend keep,
-  retire or reschedule. Registration and quiet hours go to GBrain's
-  cron-scheduler.
+description: "Plan and audit scheduled background jobs (crontab entries, agent cron jobs, and recurring scripts): decide whether a task belongs on a standing schedule or autopilot, pick the right host and cadence, detect duplicate or overlapping and abandoned jobs, and recommend keep, retire, or reschedule."
 triggers:
   - "cronify"
   - "should this be a cron job"
-  - "put this on autopilot"
-  - "add a recurring job"
-  - "audit my cron jobs"
-  - "what's set to run on its own"
-  - "how often should this job run"
-  - "why is this running twice"
+  - "put this recurring job on autopilot"
+  - "add a recurring cron job"
+  - "audit my scheduled cron jobs"
+  - "what's set to fire on its own"
+  - "how often should this cron job run"
+  - "why is this scheduled job running twice"
 tools:
   - exec
   - read

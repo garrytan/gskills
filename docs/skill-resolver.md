@@ -1,6 +1,6 @@
 # Which skills the agent sees, and why
 
-gskills doesn't dump all 170 skills from the catalog into every turn. On each message, the agent sees your message plus up to three short blocks:
+gskills doesn't dump all 174 skills from the catalog into every turn. On each message, the agent sees your message plus up to three short blocks:
 
 1. **Skill suggestions.** On a standalone install, gskills' local offline matcher (or GBrain's resolver on linked installs) compares the words of your message with each installed skill's name, trigger phrases and description, and shows the agent up to five skills that fit. When even the best match is weak, it shows none. A skill already suggested in this session isn't suggested again, and all suggestions in a session share a token budget (8,000 tokens after a gskills install, unless you set your own); once half is spent, it shows fewer skills.
 2. **The pinned block**, at [level](levels.md) 1 and up: short always-on habits (**pins**—`live-state-check` and `tool-loop-breaker` on standalone installs, plus clock/calendar on linked installs) and the rule to ask before sending, spending, deleting or publishing.
@@ -152,9 +152,9 @@ gskills skills resolve --text "generate a component spec sheet" [--catalog <name
 gskills skills tree [slug] [--json]
 ```
 
-**Score and explain semantics (`@gskills/core@1.1.0`, ranker v4):**
+**Score and explain semantics (`@gskills/core@1.1.1`, ranker v4):**
 
-- **`Suggestion.score`:** On v4 catalogs, each candidate's dimensionless match ratio combines corpus-wide BM25F (`w.body = 0.20`) with stopword-filtered 4096-bucket FNV-1a 3/4-character n-gram sublinear (`sqrt(tf)`) bucket-IDF cosine (with corpus-wide bucket-DF attenuation across multi-catalog turns) over skill metadata (`name`, `triggers`, `routing`, `description`, `whenToUse` — never `body`): `ratio = bm25 / maxIdf(totalN) + 2.0 * max(0, sim - 0.15)`, scaled back by `maxIdf(totalN)` on `Suggestion.score`. Multi-catalog turns merge globally by `ratio` (with deterministic tie-breaking) rather than round-robin, and apply a strictly post-gate, lexical-only `+0.25` rerank boost to eligible project-scope skills (`ratio >= 0.25`) without altering gate membership or vector-RRF ordering.
+- **`Suggestion.score`:** On v4 catalogs, each candidate's dimensionless match ratio combines corpus-wide BM25F (`w.body = 0.20`) with stopword-filtered 4096-bucket FNV-1a 3/4-character n-gram sublinear (`sqrt(tf)`) bucket-IDF cosine (with corpus-wide bucket-DF attenuation across multi-catalog turns) over parent skill metadata (`name`, `triggers`, `routing`, `description`, `whenToUse` — never `body` or child `references/*.md`): `ratio = bm25 / maxIdf(totalN) + 2.0 * max(0, sim - 0.15) / (M_parent > 16 ? 1 + ln(M_parent / 16) : 1)` (where `M_parent` is the skill's parent phrase count, giving exact identity for normal skills with `M_parent <= 16` and logarithmic multiple-testing dampening for giant phrase hubs), scaled back by `maxIdf(totalN)` on `Suggestion.score`. Multi-catalog turns merge globally by `ratio` (with deterministic tie-breaking) rather than round-robin, and apply a strictly post-gate, lexical-only `+0.25` rerank boost to eligible project-scope skills (`ratio >= 0.25`) without altering gate membership or vector-RRF ordering.
 - **`explain.rank` vs. global merge:** When you pass `--explain-target <id>`, `explain.rank` reports the skill's catalog-local rank inside its own catalog; the final `suggestions[]` array reflects the global cross-catalog merge order (including post-gate project rerank or additive global vector RRF when vectors are active).
 
 See [installer errors](../lib/install/ERRORS.md#composable-skill-diagnostics-and-fixes) for the complete `reason -> fix` table covering runtime diagnostics, static validator sub-codes, and install-time closure warnings.
