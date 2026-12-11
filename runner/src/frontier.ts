@@ -615,9 +615,9 @@ export function checkAnthropicCacheTtlGuard(input: AnthropicCacheGuardInput): An
           "s prompt-cache TTL: " +
           pairSummary,
         fix:
-          "Give each arm a distinct prompt prefix (--arm-prefix-isolation), isolate per-arm ANTHROPIC_API_KEY credentials, or pass --sequential-cost-arms with --cache-cooldown-s " +
+          "Pass --sequential-cost-arms with --cache-cooldown-s " +
           ANTHROPIC_CACHE_COOLDOWN_SECONDS +
-          ".",
+          " (or supply distinct verified prompt prefixes / separate per-arm ANTHROPIC_API_KEY credentials).",
       };
     }
     return {
@@ -708,6 +708,16 @@ export class AnthropicCacheCooldownTracker {
     }
     this.lastDispatchByKey.set(key, { arm: entry.arm, atMs: this.nowMs() });
     return waited;
+  }
+
+  /**
+   * Stamps session completion (the last point a trial could have refreshed Anthropic's 5m prompt cache),
+   * so the next arm's full cooldown is conservatively measured from the end of the preceding session.
+   */
+  recordCompletion(entry: { model: string; arm: string; promptPrefixSha256: string; apiKeyId: string }): void {
+    if (modelFamily(entry.model) !== "anthropic") return;
+    const key = canonicalModelId(entry.model) + "|" + entry.promptPrefixSha256 + "|" + entry.apiKeyId;
+    this.lastDispatchByKey.set(key, { arm: entry.arm, atMs: this.nowMs() });
   }
 }
 

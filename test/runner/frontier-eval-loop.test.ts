@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { zstdCompressSync } from "node:zlib";
 import { applyReasoningGuardsToRunnerArgs, main, splitArgs } from "../../runner/src/cli.ts";
+import { applyPublicPrecheckGrading } from "../../runner/src/host-exec.ts";
 import { checkSkillEvals } from "../../runner/src/co-located.ts";
 import {
   ANTHROPIC_CACHE_COOLDOWN_SECONDS,
@@ -1123,5 +1124,204 @@ describe("frontier eval-loop (g): reasoning-model timeout floor & Gemini 4 outpu
       expect(opusApplied.rest).toContain("300");
       expect(opusApplied.rest).not.toContain("--max-output-tokens");
     }
+  });
+});
+
+describe("frontier eval-loop regression tests: verifier parity, delta filtering, shell-check regrade, cooldown end-time, and session evidence", () => {
+  test("unchanged setup fixtures are excluded from candidate text output when delta is present, while kept on disk for path checks", async () => {
+    const root = mkTemp("gskills-reg-delta-");
+    const work = join(root, "work");
+    mkdirSync(work, { recursive: true });
+    writeFileSync(join(work, "fixture.txt"), "SECRET_FIXTURE_TOKEN_12345");
+    writeFileSync(join(work, "touched.txt"), "AGENT_OUTPUT_ONLY");
+
+    const resUnchanged = await verifyTrialArtifacts({
+      skill: "demo-skill",
+      task: { id: "t-legacy", prompt: "Answer the prompt", must: ["SECRET_FIXTURE_TOKEN_12345"] },
+      reply: "Short reply without token",
+      sourceDir: work,
+      precheckPath: null,
+      delta: { added: [], changed: [], deleted: [] },
+    });
+    expect(resUnchanged.reward.pass).toBe(false);
+
+    const resTouched = await verifyTrialArtifacts({
+      skill: "demo-skill",
+      task: { id: "t-legacy", prompt: "Answer the prompt", must: ["AGENT_OUTPUT_ONLY"] },
+      reply: "Short reply",
+      sourceDir: work,
+      precheckPath: null,
+      delta: { added: ["touched.txt"], changed: [], deleted: [] },
+    });
+    expect(resTouched.reward.pass).toBe(true);
+  });
+
+  test("offline regrade preserves failed shell checks and fails closed when required shell-check proof is missing", async () => {
+    const root = mkTemp("gskills-reg-shell-");
+    const runDir = join(root, "run");
+    const precheckPath = writeStrictGrader(root);
+    mkdirSync(join(runDir, "gskills-tasks"), { recursive: true });
+    writeFileSync(
+      join(runDir, "gskills-arms.json"),
+      JSON.stringify({ call: { skill: "demo-skill" }, arms: { before: { kind: "full" } } }),
+    );
+    writeFileSync(
+      join(runDir, "gskills-tasks", "tasks.json"),
+      JSON.stringify([
+        {
+          id: "t-shell",
+          skill: "demo-skill",
+          prompt: "Generate report and valid SVG",
+          check: "grep -q '<svg' out/icon.svg",
+          deliverables: ["out/report.json"],
+        },
+      ]),
+    );
+    const cell = join(runDir, "runs", "claude-opus-5-5", "before", "t-shell", "r1-t0");
+    mkdirSync(join(cell, "deliverables", "out"), { recursive: true });
+    writeFileSync(join(cell, "deliverables", "out", "report.json"), JSON.stringify({ status: "ok", count: 5 }));
+    writeFileSync(
+      join(cell, "trial.json"),
+      JSON.stringify({
+        record: {
+          model: "claude-opus-5-5",
+          arm: "before",
+          task: "t-shell",
+          check: false,
+          outcome_state: "fail",
+          turns: ["Wrote report"],
+          termination: { kind: "completed" },
+        },
+      }),
+    );
+
+    const summary = await regradeRunDir(runDir, { precheckPath });
+    expect(summary.trials).toHaveLength(1);
+    expect(summary.trials[0]!.reward.pass).toBe(false);
+    expect(summary.trials[0]!.reward.build_ok).toBe(false);
+  });
+
+  test("host precheck grading fails when artifact verifier rejects missing declared deliverable even if precheck exits 0", async () => {
+    const root = mkTemp("gskills-reg-deliv-");
+    const precheckPath = writeStrictGrader(root);
+    const out = join(root, "out");
+    const cell = join(out, "runs", "claude-opus-5-5", "before", "t-multi", "r1-t0");
+    mkdirSync(join(cell, "work", "t-multi", "out"), { recursive: true });
+    writeFileSync(join(cell, "work", "t-multi", "out", "report.json"), JSON.stringify({ status: "ok", count: 4 }));
+    const rec: any = {
+      model: "claude-opus-5-5",
+      arm: "before",
+      task_id: "t-multi",
+      round: 1,
+      trial: 0,
+      termination: { kind: "completed" },
+      turns: ["Wrote out/report.json only"],
+      check: true,
+      outcome_state: "pass",
+    };
+    const graded = await applyPublicPrecheckGrading({
+      records: [rec],
+      stagedPack: {
+        precheckPath,
+        rawTasks: [
+          {
+            id: "t-multi",
+            prompt: "Produce both out/report.json and out/extra.md",
+            deliverables: ["out/report.json", "out/extra.md"],
+          },
+        ],
+      } as any,
+      skill: "demo-skill",
+      out,
+      parentEnv: { PATH: process.env.PATH },
+    });
+    expect(graded.failed).toBe(1);
+    expect(graded.passed).toBe(0);
+    expect(rec.check).toBe(false);
+    expect(rec.outcome_state).toBe("fail");
+  });
+
+  test("AnthropicCacheCooldownTracker measures cooldown from session completion, and inline incomplete grading.json does not hide real transcript regressions", async () => {
+    // 1. Cooldown from completion (not session start)
+    let nowMs = 1_000_000;
+    const sleeps: number[] = [];
+    const tracker = new AnthropicCacheCooldownTracker({
+      cooldownSeconds: 310,
+      nowMs: () => nowMs,
+      sleepMs: async (ms) => {
+        sleeps.push(ms);
+        nowMs += ms;
+      },
+    });
+    const entryA = {
+      arm: "before",
+      model: "claude-opus-5-5",
+      promptPrefixSha256: hashPromptPrefix("shared"),
+      apiKeyId: fingerprintApiKey("key-1"),
+    };
+    const entryB = { ...entryA, arm: "none" };
+    await tracker.waitBeforeDispatch(entryA);
+    // Simulate Arm A running for 200 seconds before finishing
+    nowMs += 200_000;
+    tracker.recordCompletion(entryA);
+    // Arm B dispatches 10 seconds after Arm A finished -> must wait 300s (not 100s!)
+    nowMs += 10_000;
+    const waited = await tracker.waitBeforeDispatch(entryB);
+    expect(waited).toBe(300_000);
+    expect(sleeps).toEqual([300_000]);
+
+    // 2. Inline incomplete grading.json (evidence_complete: false) does not hide real skill load or regressive flip in auditRunTranscripts
+    const root = mkTemp("gskills-reg-inline-");
+    const runDir = join(root, "run");
+    mkdirSync(join(runDir, "gskills-tasks"), { recursive: true });
+    writeFileSync(
+      join(runDir, "gskills-arms.json"),
+      JSON.stringify({ call: { skill: "demo-skill" }, arms: { before: { kind: "full" } } }),
+    );
+    writeFileSync(
+      join(runDir, "gskills-tasks", "tasks.json"),
+      JSON.stringify([{ id: "t-neg", invocation_bucket: "negative_control", should_trigger: false }]),
+    );
+    const cell = join(runDir, "runs", "claude-opus-5-5", "before", "t-neg", "r1-t0");
+    mkdirSync(join(cell, "host"), { recursive: true });
+    // Inline placeholder grading.json has evidence_complete: false, skill_activated: false, regressive_flips: 0
+    const inlineRes = await verifyTrialArtifacts({
+      skill: "demo-skill",
+      task: { id: "t-neg", invocation_bucket: "negative_control", should_trigger: false },
+      reply: "done",
+      sourceDir: null,
+      precheckPath: null,
+      evidenceComplete: false,
+    });
+    writeTrialVerdictFiles(cell, inlineRes);
+    // Real completed trial.json + transcript show negative-control overtrigger AND a regressive flip
+    writeFileSync(
+      join(cell, "trial.json"),
+      JSON.stringify({
+        record: {
+          model: "claude-opus-5-5",
+          arm: "before",
+          task: "t-neg",
+          opened: true,
+          turns: ["overtriggered"],
+          termination: { kind: "completed" },
+        },
+      }),
+    );
+    writeFileSync(
+      join(cell, "host", "transcript.ndjson"),
+      [
+        JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "v1", name: "Bash", input: { command: "bun test" } }] } }),
+        JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "v1", content: "2 pass 0 fail", is_error: false }] } }),
+        JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "v2", name: "Bash", input: { command: "bun test" } }] } }),
+        JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "v2", content: "1 fail\nexit code 1", is_error: true }] } }),
+      ].join("\n") + "\n",
+    );
+
+    const audited = auditRunTranscripts(runDir);
+    expect(audited.surfaced).toHaveLength(1);
+    expect(audited.surfaced[0]!.flags).toContain("negative_control_overtrigger");
+    expect(audited.surfaced[0]!.flags).toContain("regressive_flip");
+    expect(audited.surfaced[0]!.regressive_flips).toBe(1);
   });
 });

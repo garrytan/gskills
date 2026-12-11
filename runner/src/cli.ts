@@ -75,7 +75,7 @@ Arm options: --skill <name> --host claude|codex [--arms untouched,full,told,targ
 gskills that shares a name with one GBrain ships is measured from gskills' copy alone.
 7-lever options: --tier 1|2|all, --models <csv>, --full-k (default), --early-stop, --no-control-cache, --refresh-control, --require-keys.
 Frontier eval-loop options: --cost-eval (enforces fail-closed Anthropic 5m prompt-cache TTL guard), --sequential-cost-arms,
---cache-cooldown-s <n> (default 310), --arm-prefix-isolation, --cpu-floor <n>, --mem-floor-mb <n>, --cpu-ceiling <n>, --mem-ceiling-mb <n>.
+--cache-cooldown-s <n> (default 310, measured from session end), --cpu-floor <n>, --mem-floor-mb <n>, --cpu-ceiling <n>, --mem-ceiling-mb <n>.
 Upstream runner options forwarded directly: --stage <name>, --max-output-tokens <n>, --session-output-cap <n>,
 --resolver-mode static|keyword|none (vector/hybrid require an embedding provider), --max-tool-output-bytes <n>, --artifact-max-bytes <n>.
 Custody mode: --custody <root> --max-sends <file> --budget <usd> keeps every state path under <root>, unconditionally
@@ -460,15 +460,21 @@ async function prepare(split: Split, env: Env, mode: "run" | "preflight", built:
     return { exit: 2 };
   }
   const runnerRest = [...guarded.rest];
+  if (split.armPrefixIsolation) {
+    io.err(
+      "E_ANTHROPIC_CACHE_TTL_CONTAMINATION --arm-prefix-isolation is refused because the pinned host runner cannot inject distinct per-arm Anthropic system-prompt prefixes; concurrent arms would still share prompt cache\n" +
+        "E_ANTHROPIC_CACHE_TTL_CONTAMINATION fix: pass --sequential-cost-arms (default 310s cooldown measured from session end) instead of --arm-prefix-isolation.",
+    );
+    return { exit: 2 };
+  }
   if (split.costEvalMode && rawModelsForGuards.length > 0) {
     const parallelVal = Number(flagValue(runnerRest, "--parallel") ?? "2");
     const keyId = fingerprintApiKey(env.ANTHROPIC_API_KEY);
+    const sharedPrefix = hashPromptPrefix("shared-system-prefix:" + split.arms.skill);
     const armSpecs: PairedArmSpec[] = Object.entries(runnerNames(split.arms.arms)).map(([name, kind]) => ({
       name,
       kind,
-      promptPrefixSha256: split.armPrefixIsolation
-        ? hashPromptPrefix("arm-isolated:" + name + ":" + kind)
-        : hashPromptPrefix("shared-system-prefix:" + split.arms.skill),
+      promptPrefixSha256: sharedPrefix,
       apiKeyId: keyId,
     }));
     const ttlCheck = checkAnthropicCacheTtlGuard({

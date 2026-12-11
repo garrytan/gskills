@@ -575,15 +575,13 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
           const triedFinal = openedByCalls(skill, calls, { attempts: true });
           const sessionCostUsd = cost === undefined ? null : cost / 1e6;
           const rawTaskObj = (allTasks.find((t) => t.id === task) ?? { id: task }) as Record<string, unknown>;
-          const trajectory =
-            gradingDoc?.trajectory ??
-            computeRegressiveFlips(
-              extractVerificationCheckpoints({
-                transcriptText: transcript,
-                calls,
-                explicitCheckpoints: Array.isArray(r.checkpoints) ? r.checkpoints : null,
-              }),
-            );
+          const trajectory = computeRegressiveFlips(
+            extractVerificationCheckpoints({
+              transcriptText: transcript,
+              calls,
+              explicitCheckpoints: Array.isArray(r.checkpoints) ? r.checkpoints : null,
+            }),
+          );
           const effectiveReward: RewardRecord = rewardDoc ?? {
             schema_version: 1,
             reward: failure.infra_error !== null ? 0 : passed === true ? 1 : 0,
@@ -598,21 +596,24 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
             excluded_from_model_pass_rate: failure.excluded_from_model_pass_rate,
             regraded_at: null,
           };
-          const scorecard =
-            gradingDoc?.scorecard ??
-            buildTrialScorecard({
-              reward: effectiveReward,
-              task: rawTaskObj,
-              trajectory,
-              styleHygiene: { clean: true, deliverables_clean: true, protected_file_edits: [], stray_temp_files: [] },
-              skillActivated: openedFinal || triedFinal,
-              skillLoaded: openedFinal,
-              turns: typeof r.agent_turns === "number" ? r.agent_turns : Array.isArray(r.turns) ? r.turns.length : 0,
-              toolCalls: calls.length,
-              wallMs: typeof r.wall_ms === "number" ? r.wall_ms : null,
-              usage: r.usage ?? null,
-              costUsd: sessionCostUsd,
-            });
+          const scorecard = buildTrialScorecard({
+            reward: effectiveReward,
+            task: rawTaskObj,
+            trajectory,
+            styleHygiene: gradingDoc?.scorecard?.style_hygiene ?? {
+              clean: true,
+              deliverables_clean: true,
+              protected_file_edits: [],
+              stray_temp_files: [],
+            },
+            skillActivated: openedFinal || triedFinal,
+            skillLoaded: openedFinal,
+            turns: typeof r.agent_turns === "number" ? r.agent_turns : Array.isArray(r.turns) ? r.turns.length : 0,
+            toolCalls: calls.length,
+            wallMs: typeof r.wall_ms === "number" ? r.wall_ms : null,
+            usage: r.usage ?? null,
+            costUsd: sessionCostUsd,
+          });
           const envelope =
             gradingDoc?.envelope ??
             (r.envelope && typeof r.envelope === "object"

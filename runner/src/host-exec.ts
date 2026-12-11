@@ -686,22 +686,22 @@ async function gradeSingleRecordWithPrecheck(options: {
   });
   const res = verified.precheckResult!;
   if (existsSync(cellDir)) writeTrialVerdictFiles(cellDir, verified);
-  if (res.exitCode === 0) {
+  if (res.exitCode === 2 || verified.reward.infra_error === "precheck_error") {
+    rec.check = null;
+    rec.termination = { kind: "missing", code: "E_VERIFIER" };
+    rec.outcome_state = "incomplete:precheck_error";
+    if (options.saveRecord && existsSync(cellDir)) options.saveRecord(cellDir, rec);
+    return "error";
+  }
+  if (res.exitCode === 0 && verified.reward.pass) {
     if (rec.check !== false) rec.check = true;
     if (options.saveRecord && existsSync(cellDir)) options.saveRecord(cellDir, rec);
     return "pass";
   }
-  if (res.exitCode === 1) {
-    rec.check = false;
-    rec.outcome_state = "fail";
-    if (options.saveRecord && existsSync(cellDir)) options.saveRecord(cellDir, rec);
-    return "fail";
-  }
-  rec.check = null;
-  rec.termination = { kind: "missing", code: "E_VERIFIER" };
-  rec.outcome_state = "incomplete:precheck_error";
+  rec.check = false;
+  rec.outcome_state = "fail";
   if (options.saveRecord && existsSync(cellDir)) options.saveRecord(cellDir, rec);
-  return "error";
+  return "fail";
 }
 
 /**
@@ -1542,6 +1542,7 @@ export function wrapRigForEarlyStop(
                     model: meta.model ?? undefined,
                     traceDir: join(options.out, "diagnostics", "precheck"),
                     parentEnv: options.parentEnv ?? process.env,
+                    evidenceComplete: false,
                   });
                   writeTrialVerdictFiles(cellDir, failedVerify);
                 }
@@ -1565,13 +1566,24 @@ export function wrapRigForEarlyStop(
               model: meta.model ?? undefined,
               traceDir: join(options.out, "diagnostics", "precheck"),
               parentEnv: options.parentEnv ?? process.env,
+              evidenceComplete: false,
             });
             if (cellDir) writeTrialVerdictFiles(cellDir, verified);
             const res = verified.precheckResult!;
-            if (res.exitCode === 0) return { exitCode: 0, stdout: "", stderr: "", timedOut: false };
-            if (res.exitCode === 1) return { exitCode: 1, stdout: "", stderr: res.record.message || res.stderr, timedOut: false };
-            // Exit 2 maps via upstream judgeCheck to { kind: "error" } -> termination { kind: "missing", code: "E_VERIFIER" } -> incomplete:precheck_error.
-            return { exitCode: 2, stdout: "", stderr: res.stderr || res.record.message || "precheck error", timedOut: false };
+            if (res.exitCode === 2 || verified.reward.infra_error === "precheck_error") {
+              // Exit 2 maps via upstream judgeCheck to { kind: "error" } -> termination { kind: "missing", code: "E_VERIFIER" } -> incomplete:precheck_error.
+              return { exitCode: 2, stdout: "", stderr: res.stderr || res.record.message || "precheck error", timedOut: false };
+            }
+            if (res.exitCode === 0 && verified.reward.pass) {
+              return { exitCode: 0, stdout: "", stderr: "", timedOut: false };
+            }
+            const firstFail = verified.grading.checks.find((c) => !c.passed);
+            return {
+              exitCode: 1,
+              stdout: "",
+              stderr: firstFail?.message || res.record.message || res.stderr || "artifact verifier failed",
+              timedOut: false,
+            };
           }
         }
         return sb.step(kind, cmd, taskId, stepOpts);
@@ -1593,6 +1605,7 @@ export function wrapRigForEarlyStop(
     };
   };
 
+  const activeCooldownEntries = new Map<string, { model: string; arm: string; promptPrefixSha256: string; apiKeyId: string }>();
   const wrappedRig = {
     ...rig,
     async bind(request: any) {
@@ -1605,25 +1618,39 @@ export function wrapRigForEarlyStop(
         skippedCells.push({ model: c.model, arm: c.arm, task: c.task, round: c.attempt ?? 1, trial: c.trial });
         return { slot: "skipped-math", token, meter_id: meterId };
       }
+      let cooldownEntry: { model: string; arm: string; promptPrefixSha256: string; apiKeyId: string } | null = null;
       if (options.cacheCooldownTracker && request?.cell?.model && request?.cell?.arm) {
         const arm = String(request.cell.arm);
         if (arm !== "judge" && arm !== "usersim") {
           const prefixSha = options.armPromptPrefixes?.get(arm) ?? hashPromptPrefix("default-shared-prefix");
-          await options.cacheCooldownTracker.waitBeforeDispatch({
+          cooldownEntry = {
             model: String(request.cell.model),
             arm,
             promptPrefixSha256: prefixSha,
             apiKeyId: options.anthropicKeyId ?? "shared:ANTHROPIC_API_KEY",
-          });
+          };
+          await options.cacheCooldownTracker.waitBeforeDispatch(cooldownEntry);
         }
       }
-      return await rig.bind(request);
+      const bound = await rig.bind(request);
+      if (cooldownEntry && bound?.meter_id) {
+        activeCooldownEntries.set(String(bound.meter_id), cooldownEntry);
+      }
+      return bound;
     },
     async finalize(meterId: string) {
       if (skippedMeterIds.has(meterId)) {
         return { micros: 0, allowance_stops: 0, lost_answers: 0 };
       }
-      return await rig.finalize(meterId);
+      try {
+        return await rig.finalize(meterId);
+      } finally {
+        const entry = activeCooldownEntries.get(meterId);
+        if (entry && options.cacheCooldownTracker) {
+          activeCooldownEntries.delete(meterId);
+          options.cacheCooldownTracker.recordCompletion(entry);
+        }
+      }
     },
     sandbox(arm: string, calibration: boolean, model?: string) {
       return wrapSandbox(rig.sandbox(arm, calibration, model), { arm, calibration, model });
@@ -1851,17 +1878,22 @@ export async function runManagedRealHost(options: {
   }
 
   const armNamesList = Object.keys(options.names);
+  if (options.armPrefixIsolation) {
+    io.err(
+      "E_ANTHROPIC_CACHE_TTL_CONTAMINATION --arm-prefix-isolation is refused because the pinned host runner cannot inject distinct per-arm Anthropic system-prompt prefixes; concurrent arms would still share prompt cache\n" +
+        "E_ANTHROPIC_CACHE_TTL_CONTAMINATION fix: pass --sequential-cost-arms (default 310s cooldown measured from session end) instead of --arm-prefix-isolation.",
+    );
+    return 2;
+  }
   const anthropicKeyId = fingerprintApiKey(env.ANTHROPIC_API_KEY);
   const armPromptPrefixes = new Map<string, string>();
+  const sharedPrefix = hashPromptPrefix("shared-system-prefix:" + options.skill);
   const pairedArmSpecs: PairedArmSpec[] = armNamesList.map((armName) => {
-    const prefix = options.armPrefixIsolation
-      ? hashPromptPrefix("arm-isolated:" + armName + ":" + options.names[armName])
-      : hashPromptPrefix("shared-system-prefix:" + options.skill);
-    armPromptPrefixes.set(armName, prefix);
+    armPromptPrefixes.set(armName, sharedPrefix);
     return {
       name: armName,
       kind: options.names[armName],
-      promptPrefixSha256: prefix,
+      promptPrefixSha256: sharedPrefix,
       apiKeyId: anthropicKeyId,
     };
   });
