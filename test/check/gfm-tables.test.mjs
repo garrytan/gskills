@@ -1,0 +1,131 @@
+import { test, expect } from "bun:test";
+import { run, skill } from "./_import.mjs";
+import { checkMarkdownTables, delimiterColumnCount, findUnescapedCodeSpanPipes, splitGfmRow } from "../../tools/check/rules/gfm-tables.mjs";
+
+const BT = String.fromCharCode(96);
+
+test("well-formed GFM tables (including escaped pipes in code spans and pipe-less outer borders) pass cleanly", () => {
+  const ref = [
+    "# Reference",
+    "",
+    "| Class | Expression | Notes |",
+    "|---|---|---|",
+    "| Hysteresis | " + BT + "sum(abs(e_i,hyst))" + BT + " | Safe expression |",
+    "| Enum | " + BT + '"public" \\| "private"' + BT + " | Escaped pipe inside code span |",
+    "| Double ticks | " + BT + BT + "a " + BT + " b \\| c" + BT + BT + " | Escaped pipe inside double backticks |",
+    "| Escaped tick | literal \\" + BT + " | " + BT + "ok" + BT + " |",
+    "",
+    "Col A | Col B",
+    "--- | ---:",
+    "val 1 | " + BT + "x \\| y" + BT,
+    "",
+    BT.repeat(3) + "md",
+    "| Fenced | Table |",
+    "|---|---|",
+    "| " + BT + "sum(|x|)" + BT + " | ignored in code fence |",
+    "| too | many | columns |",
+    BT.repeat(3),
+  ].join("\n") + "\n";
+
+  const findings = run({
+    "skills/demo/SKILL.md": skill("demo", "", "| Key | Value |\n|---|---|\n| Mode | " + BT + "fast \\| safe" + BT + " |\n"),
+    "skills/demo/references/tables.md": ref,
+  }, "gfm-tables");
+
+  expect(findings).toEqual([]);
+});
+
+test("unescaped pipes inside inline code spans fire on both body and header rows", () => {
+  const ref = [
+    "# Error Budgets",
+    "",
+    "| Error Class | Rule |",
+    "|---|---|",
+    "| Hysteresis | " + BT + "sum(|e_i,hyst|)" + BT + " |",
+    "",
+    "| State | " + BT + "READBACK" + BT + " (" + BT + "|err|<=tol" + BT + ") |",
+    "|---|---|",
+    "| IDLE | No-op |",
+    "",
+    "| Expr | Notes |",
+    "|---|---|",
+    "| " + BT + BT + "a " + BT + " | b" + BT + BT + " | Double-backtick unescaped pipe |",
+  ].join("\n") + "\n";
+
+  const findings = run({
+    "skills/demo/references/error-budgets.md": ref,
+  }, "gfm-tables");
+
+  expect(findings.map((f) => f.line)).toEqual([5, 7, 13]);
+  expect(findings[0].message).toContain('unescaped "|" inside code span in GFM table row');
+  expect(findings[0].message).toContain("parses as 4 columns, expected 2");
+  expect(findings[1].message).toContain('unescaped "|" inside code span in GFM table header');
+  expect(findings[1].message).toContain("parses as 4 columns, delimiter has 2");
+  expect(findings[2].message).toContain('unescaped "|" inside code span in GFM table row');
+});
+
+test("inconsistent column counts fire on header and body rows even without code-span pipes", () => {
+  const doc = [
+    "| A | B | C |",
+    "|---|---|",
+    "| 1 | 2 |",
+    "| 1 | 2 | 3 |",
+    "| 1 |",
+  ].join("\n") + "\n";
+
+  const findings = run({
+    "skills/demo/SKILL.md": skill("demo", "", doc),
+  }, "gfm-tables");
+
+  expect(findings.map((f) => f.line + " " + f.message)).toEqual([
+    "8 GFM table header has 3 column(s), delimiter row has 2",
+    "11 GFM table row has 3 column(s), expected 2",
+    "12 GFM table row has 1 column(s), expected 2",
+  ]);
+});
+
+test("unescaped code-span pipe that coincidentally matches expected column count still fires", () => {
+  const issues = checkMarkdownTables([
+    "| A | B |",
+    "|---|---|",
+    "| " + BT + "a | b" + BT + " |",
+  ].join("\n") + "\n");
+
+  expect(issues.length).toBe(2);
+  expect(issues[0].line).toBe(3);
+  expect(issues[0].message).toContain("splits cell in GFM");
+  expect(issues[1].line).toBe(3);
+  expect(issues[1].message).toContain("1 column(s) excluding code-span pipes, expected 2");
+});
+
+test("locked upstream GBrain skills and skills/*/evals/ fixtures are skipped", () => {
+  const brokenTable = "| A | B |\n|---|---|\n| x | " + BT + "|y|" + BT + " |\n";
+  const coverage = JSON.stringify({
+    skills: {
+      "locked-skill": { disposition: "move", maintained_in: "gbrain" },
+      "owned-skill": { disposition: "move", maintained_in: "gskills" },
+    },
+  });
+
+  const findings = run({
+    "coverage/gbrain-skills.json": coverage,
+    "skills/locked-skill/SKILL.md": skill("locked-skill", "", brokenTable),
+    "skills/locked-skill/references/doc.md": brokenTable,
+    "skills/owned-skill/SKILL.md": skill("owned-skill", "", brokenTable),
+    "skills/owned-skill/evals/fixtures/broken.md": brokenTable,
+  }, "gfm-tables");
+
+  expect(findings.map((f) => f.path)).toEqual(["skills/owned-skill/SKILL.md"]);
+});
+
+test("helper edge cases: delimiter detection, escaped trailing pipes, and YAML frontmatter", () => {
+  expect(delimiterColumnCount("---")).toBe(0);
+  expect(delimiterColumnCount("|---|---|")).toBe(2);
+  expect(delimiterColumnCount("    |---|---|")).toBe(0);
+  expect(delimiterColumnCount("| :--- | :---: | ---: |")).toBe(3);
+  expect(splitGfmRow("| a | b \\|")).toEqual([" a ", " b \\|"]);
+  expect(splitGfmRow("| a | b \\\\|")).toEqual([" a ", " b \\\\"]);
+  expect(findUnescapedCodeSpanPipes("| " + BT + "a \\| b" + BT + " |").count).toBe(0);
+  expect(findUnescapedCodeSpanPipes("| " + BT + "a | b" + BT + " |").count).toBe(1);
+  expect(checkMarkdownTables("---\nname: demo\ndescription: |\n  a | b\n  ---|---\n  x | y | z\n---\n\n| Ok | Table |\n|---|---|\n| 1 | 2 |\n")).toEqual([]);
+});

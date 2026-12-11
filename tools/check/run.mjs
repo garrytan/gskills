@@ -8,6 +8,7 @@ import * as frontmatter from "./rules/frontmatter.mjs";
 import * as helperClosure from "./rules/helper-closure.mjs";
 import * as linkClosure from "./rules/link-closure.mjs";
 import * as skillLocalRefs from "./rules/skill-local-refs.mjs";
+import * as gfmTables from "./rules/gfm-tables.mjs";
 import * as envKeys from "./rules/env-keys.mjs";
 import * as sensitiveData from "./rules/sensitive-data.mjs";
 import * as ownerPhrasing from "./rules/owner-phrasing.mjs";
@@ -28,7 +29,7 @@ import * as guard from "../guard/rule.mjs";
 import * as jobs from "../jobs/rule.mjs";
 import * as issueForm from "../issue-form/rule.mjs";
 
-export const RULES = [contract, frontmatter, composes, helperClosure, linkClosure, skillLocalRefs, envKeys, sensitiveData, ownerPhrasing, datedIncident, contentPolicy, installSets, brainModes, actionPins, catalog, guard, jobs, issueForm, contractLines, releaseManifest, harnessTernary, installProfile, pageTypes, evalAndResearchHygiene];
+export const RULES = [contract, frontmatter, composes, helperClosure, linkClosure, skillLocalRefs, gfmTables, envKeys, sensitiveData, ownerPhrasing, datedIncident, contentPolicy, installSets, brainModes, actionPins, catalog, guard, jobs, issueForm, contractLines, releaseManifest, harnessTernary, installProfile, pageTypes, evalAndResearchHygiene];
 
 const USAGE = "usage: node tools/check/run.mjs [--root DIR] [--only rule,rule] [--release] [--require-gbrain] [--gbrain PATH] [--manifest FILE] [--list-keys] [--json] [--list-rules]";
 
