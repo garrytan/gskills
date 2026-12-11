@@ -11,8 +11,10 @@ import {
   evaluateInstall,
   isHeldoutRow,
   loadCatalogMetadata,
+  classifyParentVsReferenceHit,
   loadTriggerMatrixProbes,
   renderMarkdownReport,
+  resolveInstallSlugs,
   runTriggerMatrix,
 } from '../../tools/eval/trigger-matrix.mjs';
 
@@ -378,7 +380,10 @@ describe('4-bucket matrix evaluation and 4-axis diagnostic scorecard', () => {
     expect(proc.hardening_docs_visibility.visibility_gap_skills[0].slug).toBe('pdf-builder');
     expect(proc.compose_closure.composable_skills_installed).toBe(1);
     expect(proc.compose_closure.activation_rate).toBe(1);
-    expect(proc.parent_vs_reference_hit_share.skills_with_references.reference).toBeGreaterThanOrEqual(1);
+    expect(
+      proc.parent_vs_reference_hit_share.skills_with_references.reference
+      + proc.parent_vs_reference_hit_share.skills_with_references.hybrid,
+    ).toBeGreaterThanOrEqual(1);
 
     // Style / hygiene: single-line YAML check and prefix density
     const hy = allInst.scorecard.style_hygiene;
@@ -491,6 +496,207 @@ describe('4-bucket matrix evaluation and 4-axis diagnostic scorecard', () => {
     expect(cf.baseline_neg_fp).toBeGreaterThan(0);
     expect(cf.candidates.length).toBeGreaterThanOrEqual(6);
     expect(cf.candidates.every((c) => c.neg_fp_after + c.neg_fp_removed === c.neg_fp_before)).toBe(true);
+  });
+
+  test('excludes conflicting dev+heldout bench rows and cross-source heldout intent collisions', () => {
+    const fx = buildSyntheticFixture();
+    const benchFile = path.join(fx.benchRowsDir, 'collision.jsonl');
+    writeFile(
+      benchFile,
+      [
+        JSON.stringify({ id: 'b-conflict-1', half: 'dev', split: 'heldout', intent: 'CONFLICT_SPLIT_HELDOUT_TOKEN', expected_skill: 'qr-studio' }),
+        JSON.stringify({ id: 'b-conflict-2', half: 'dev', split: 'test', intent: 'CONFLICT_SPLIT_TEST_TOKEN', expected_skill: 'qr-studio' }),
+        JSON.stringify({ id: 'b-heldout-dup', half: 'heldout', intent: 'Shared heldout prompt text!', expected_skill: null }),
+      ].join('\n') + '\n',
+    );
+    const colocFile = path.join(fx.skillsDir, 'qr-studio', 'routing-eval.jsonl');
+    const existing = fs.readFileSync(colocFile, 'utf8');
+    writeFile(
+      colocFile,
+      existing + JSON.stringify({ id: 'qr-dup-dev', half: 'dev', intent: '  shared heldout prompt text  ', expected_skill: null }) + '\n',
+    );
+
+    const meta = loadCatalogMetadata({ skillsDir: fx.skillsDir, setsFile: fx.setsFile, coverageFile: null });
+    const { probes, counts } = loadTriggerMatrixProbes({
+      catalogMeta: meta,
+      installedSlugs: meta.diskSlugs,
+      benchRowsDir: fx.benchRowsDir,
+    });
+
+    const intents = probes.map((p) => p.intent);
+    expect(intents.some((t) => t.includes('CONFLICT_SPLIT_HELDOUT_TOKEN'))).toBe(false);
+    expect(intents.some((t) => t.includes('CONFLICT_SPLIT_TEST_TOKEN'))).toBe(false);
+    expect(intents.some((t) => t.toLowerCase().includes('shared heldout prompt text'))).toBe(false);
+    expect(counts.excluded_heldout_intent_collisions).toBeGreaterThanOrEqual(1);
+  });
+
+  test('rejects missing expected_skill instead of coercing undefined to negative_control', () => {
+    const fx = buildSyntheticFixture();
+    const colocFile = path.join(fx.skillsDir, 'qr-studio', 'routing-eval.jsonl');
+    const existing = fs.readFileSync(colocFile, 'utf8');
+    writeFile(
+      colocFile,
+      existing + JSON.stringify({ id: 'bad-row', half: 'dev', intent: 'Create a vector barcode' }) + '\n',
+    );
+
+    const meta = loadCatalogMetadata({ skillsDir: fx.skillsDir, setsFile: fx.setsFile, coverageFile: null });
+    expect(() => loadTriggerMatrixProbes({
+      catalogMeta: meta,
+      installedSlugs: meta.diskSlugs,
+      benchRowsDir: fx.benchRowsDir,
+    })).toThrow(/Missing required expected_skill/);
+  });
+
+  test('named install profiles include default set unless isolatedSets is set, keep subset hashes deterministic, handle long multi-set profiles, and report N/A for 0-denominator compose', async () => {
+    const fx = buildSyntheticFixture();
+    const longSets = {
+      default: { description: 'Default set.', skills: ['qr-studio', 'doc-helper', 'invoice-audit'] },
+      'alpha-long-workflow-set': { description: 'Set A.', skills: ['chart-maker'] },
+      'bravo-long-workflow-set': { description: 'Set B.', skills: ['pdf-builder'] },
+      'charlie-long-workflow-set': { description: 'Set C.', skills: ['qr-studio'] },
+      'delta-long-workflow-set': { description: 'Set D.', skills: ['doc-helper'] },
+      'echo-long-workflow-set': { description: 'Set E.', skills: ['invoice-audit'] },
+    };
+    writeFile(fx.setsFile, JSON.stringify({ sets: longSets }, null, 2));
+    const meta = loadCatalogMetadata({ skillsDir: fx.skillsDir, setsFile: fx.setsFile, coverageFile: null });
+
+    const withDefault = resolveInstallSlugs(meta, 'alpha-long-workflow-set');
+    expect(withDefault).toContain('qr-studio');
+    expect(withDefault).toContain('doc-helper');
+    expect(withDefault).toContain('chart-maker');
+
+    const isolated = resolveInstallSlugs(meta, 'alpha-long-workflow-set', { isolatedSets: true });
+    expect(isolated).toEqual(['chart-maker']);
+
+    const subRun1 = await evaluateInstall({
+      catalogMeta: meta,
+      profile: 'alpha-long-workflow-set',
+      isolatedSets: true,
+      benchRowsDir: fx.benchRowsDir,
+    });
+    const subRun2 = await evaluateInstall({
+      catalogMeta: meta,
+      profile: 'alpha-long-workflow-set',
+      isolatedSets: true,
+      benchRowsDir: fx.benchRowsDir,
+    });
+    expect(subRun1.catalog.catalog_hash).toBe(subRun2.catalog.catalog_hash);
+    expect(subRun1.catalog.index_hash).toBe(subRun2.catalog.index_hash);
+
+    expect(subRun1.scorecard.process.compose_closure.triggered_turns).toBe(0);
+    expect(subRun1.scorecard.process.compose_closure.activation_rate).toBeNull();
+    const md = renderMarkdownReport({
+      schema_version: 1,
+      generated_at: '2026-12-11T00:00:00.000Z',
+      ranker_id: subRun1.ranker.id,
+      ranker_version: subRun1.ranker.version,
+      installs: [subRun1],
+    });
+    expect(md).toContain('Compose-closure activation rate:** N/A (0/0');
+
+    const longProfile = 'alpha-long-workflow-set,bravo-long-workflow-set,charlie-long-workflow-set,delta-long-workflow-set,echo-long-workflow-set';
+    expect(longProfile.length).toBeGreaterThan(64);
+    const longRes = await evaluateInstall({
+      catalogMeta: meta,
+      profile: longProfile,
+      benchRowsDir: fx.benchRowsDir,
+    });
+    expect(longRes.catalog.indexed_skills).toBe(5);
+    expect(longRes.profile).toBe(longProfile);
+  });
+
+  test('winning-scope hit attribution does not miscount shared vocabulary as hybrid and avoids self-overlap pairs', async () => {
+    const fx = buildSyntheticFixture();
+    writeFile(
+      path.join(fx.skillsDir, 'chart-maker', 'SKILL.md'),
+      [
+        '---',
+        'name: chart-maker',
+        'description: Build SVG and PNG charts from tabular CSV metrics.',
+        'triggers:',
+        '  - "Chart Builder"',
+        '  - "chart builder"',
+        '  - "plot scatter chart"',
+        '---',
+        '',
+        '# Chart Maker',
+        '',
+        'Use this skill to plot CSV data as charts.',
+      ].join('\n') + '\n',
+    );
+    writeFile(
+      path.join(fx.skillsDir, 'doc-helper', 'SKILL.md'),
+      [
+        '---',
+        'name: doc-helper',
+        'description: Draft concise executive summary briefs.',
+        'triggers:',
+        '  - "summary brief"',
+        '---',
+        '',
+        '# Doc Helper',
+        '',
+        'Draft clean summary briefs.',
+      ].join('\n') + '\n',
+    );
+    writeFile(
+      path.join(fx.skillsDir, 'doc-helper', 'references', 'extended.md'),
+      [
+        '---',
+        'name: extended-brief-guide',
+        'description: Extended guidance for quarterly board summary brief decks and appendices.',
+        'triggers:',
+        '  - "quarterly board summary brief deck appendix"',
+        '  - "board appendix checklist"',
+        '---',
+        '',
+        '# Extended Brief Guide',
+        '',
+        'Use this reference for quarterly board appendix formatting and checklist steps.',
+      ].join('\n') + '\n',
+    );
+    writeFile(
+      path.join(fx.skillsDir, 'doc-helper', 'routing-eval.jsonl'),
+      [
+        JSON.stringify({ id: 'dh-parent-exact', half: 'dev', intent: 'summary brief', expected_skill: 'doc-helper' }),
+        JSON.stringify({ id: 'dh-ref-only', half: 'dev', intent: 'board appendix checklist formatting', expected_skill: 'doc-helper' }),
+      ].join('\n') + '\n',
+    );
+
+    const meta = loadCatalogMetadata({ skillsDir: fx.skillsDir, setsFile: fx.setsFile, coverageFile: null });
+    const hygiene = analyzeStyleHygiene(meta, meta.diskSlugs);
+    expect(hygiene.static_trigger_overlap_pairs.some((p) => p.skill_a === p.skill_b)).toBe(false);
+
+    const res = await evaluateInstall({
+      catalogMeta: meta,
+      profile: 'all',
+      benchRowsDir: fx.benchRowsDir,
+      includeContextWrappers: false,
+    });
+    const dhHits = res.scorecard.process.parent_vs_reference_hit_share.skills_with_references.by_skill['doc-helper'];
+    expect(dhHits).toBeDefined();
+    expect(dhHits.reference + dhHits.hybrid).toBeGreaterThanOrEqual(1);
+    expect(dhHits.parent + dhHits.ambiguous).toBeGreaterThanOrEqual(1);
+
+    const mockIx = {
+      docRefCount: [1],
+      docPhraseCount: [2],
+      phraseDoc: [0, 0],
+      phraseRef: [0, 1],
+      phraseKind: [0, 0],
+      termIndex: (t) => (t === 'summary' ? 0 : t === 'brief' ? 1 : -1),
+      phrasePostings: () => [0, 1],
+      postings: () => ({ docs: [0], tfs: [0, 1, 0] }),
+      refPostings: () => ({ refs: [0], tfs: [1, 0] }),
+      refDoc: [0],
+    };
+    expect(
+      classifyParentVsReferenceHit(mockIx, new Map([['doc-helper', 0]]), {
+        id: 'doc-helper',
+        match_strength: 'strong',
+        reason: 'triggers: summary, brief; description: summary',
+      }),
+    ).toBe('ambiguous');
   });
 });
 

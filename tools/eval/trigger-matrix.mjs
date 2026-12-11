@@ -170,6 +170,66 @@ export function isHeldoutRow(row) {
   return half === 'heldout' || half === 'test' || split === 'heldout' || split === 'test';
 }
 
+function sha256Hex(str) {
+  return createHash('sha256').update(str).digest('hex');
+}
+
+function heldoutIntentFingerprint(text) {
+  const canonical = normalizeIntentKey(text)
+    .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return canonical ? sha256Hex(canonical) : '';
+}
+
+function walkJsonlFiles(dir, acc = []) {
+  if (!dir || !fs.existsSync(dir)) return acc;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) walkJsonlFiles(full, acc);
+    else if (entry.name.endsWith('.jsonl')) acc.push(full);
+  }
+  return acc;
+}
+
+/**
+ * Collect one-way SHA-256 digests of normalized intents from every held-out row across
+ * co-located routing-eval files, bench/rows, and bench/routing. Never retains or emits
+ * held-out intent text; only guards against duplicate prompts leaking via dev sources.
+ */
+function collectHeldoutIntentHashes({ catalogMeta, benchRowsDir, benchRoutingDir }) {
+  const hashes = new Set();
+  const scanFile = (filePath) => {
+    const parsed = parseJsonlLines(fs.readFileSync(filePath, 'utf8'), filePath);
+    for (const { row } of parsed) {
+      if (!isHeldoutRow(row)) continue;
+      if (typeof row.intent !== 'string' || !row.intent.trim()) continue;
+      const fp = heldoutIntentFingerprint(row.intent);
+      if (fp) hashes.add(fp);
+    }
+  };
+  for (const slug of catalogMeta.diskSlugs) {
+    const meta = catalogMeta.skills.get(slug);
+    if (!meta) continue;
+    const rePath = path.join(meta.skillDir, 'routing-eval.jsonl');
+    if (fs.existsSync(rePath)) scanFile(rePath);
+  }
+  for (const file of walkJsonlFiles(benchRowsDir)) scanFile(file);
+  for (const file of walkJsonlFiles(benchRoutingDir)) scanFile(file);
+  return hashes;
+}
+
+function validateExpectedSkill(row, filePath, line) {
+  if (!Object.prototype.hasOwnProperty.call(row, 'expected_skill')) {
+    throw new Error(`Missing required expected_skill field at ${filePath}:${line}`);
+  }
+  if (row.expected_skill === null) return null;
+  if (typeof row.expected_skill !== 'string' || !row.expected_skill.trim()) {
+    throw new Error(`Invalid expected_skill at ${filePath}:${line} (expected non-empty string or null)`);
+  }
+  return row.expected_skill.trim();
+}
+
 /** Check whether the raw YAML frontmatter declares description: as a single-line scalar. */
 export function checkSingleLineYamlDescription(rawFrontmatter) {
   if (typeof rawFrontmatter !== 'string' || !rawFrontmatter) {
@@ -314,20 +374,27 @@ export function loadCatalogMetadata({
 
   let sets = null;
   const setBySkill = new Map();
+  const setsBySkill = new Map();
   if (setsFile && fs.existsSync(setsFile)) {
     const setsDoc = JSON.parse(fs.readFileSync(setsFile, 'utf8'));
     if (setsDoc?.sets && typeof setsDoc.sets === 'object') {
       sets = setsDoc.sets;
       for (const [setName, info] of Object.entries(sets)) {
         for (const slug of info?.skills ?? []) {
-          setBySkill.set(slug, setName);
+          if (!setBySkill.has(slug)) setBySkill.set(slug, setName);
+          const list = setsBySkill.get(slug) ?? [];
+          if (!list.includes(setName)) list.push(setName);
+          setsBySkill.set(slug, list);
         }
       }
     }
   }
   if (!sets) {
     sets = { default: { description: 'All skills in directory.', skills: [...diskSlugs] } };
-    for (const slug of diskSlugs) setBySkill.set(slug, 'default');
+    for (const slug of diskSlugs) {
+      setBySkill.set(slug, 'default');
+      setsBySkill.set(slug, ['default']);
+    }
   }
 
   const lockedUpstream = new Set();
@@ -363,6 +430,7 @@ export function loadCatalogMetadata({
       slug,
       name: doc.name ?? slug,
       set: setBySkill.get(slug) ?? 'unassigned',
+      sets: setsBySkill.get(slug) ?? ['unassigned'],
       origin: lockedUpstream.has(slug) ? 'locked_upstream' : 'editable',
       path: path.relative(REPO_ROOT, mdPath).startsWith('..') ? mdPath : path.relative(REPO_ROOT, mdPath).replace(/\\/g, '/'),
       absPath: mdPath,
@@ -393,8 +461,12 @@ export function loadCatalogMetadata({
   };
 }
 
-/** Resolve which skill slugs belong to an install profile ("default", "all", or comma-separated set names). */
-export function resolveInstallSlugs(catalogMeta, profile) {
+/**
+ * Resolve which skill slugs belong to an install profile ("default", "all", or comma-separated set names).
+ * Matches installer semantics by including the "default" set and transitive required composes closure
+ * unless `isolatedSets: true` is explicitly requested.
+ */
+export function resolveInstallSlugs(catalogMeta, profile, { isolatedSets = false } = {}) {
   const diskSet = new Set(catalogMeta.diskSlugs);
   if (profile === 'all') {
     const listed = [];
@@ -421,13 +493,37 @@ export function resolveInstallSlugs(catalogMeta, profile) {
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
-  const out = new Set();
+  if (requestedSets.length === 0) throw new Error('Install profile must name at least one set');
+  const effectiveSets = [];
+  if (!isolatedSets && catalogMeta.sets.default && !requestedSets.includes('default')) {
+    effectiveSets.push('default');
+  }
   for (const name of requestedSets) {
     if (name === 'all') return resolveInstallSlugs(catalogMeta, 'all');
+    if (!catalogMeta.sets[name]) throw new Error(`Unknown install set: ${name}`);
+    if (!effectiveSets.includes(name)) effectiveSets.push(name);
+  }
+  const out = new Set();
+  for (const name of effectiveSets) {
     const entry = catalogMeta.sets[name];
-    if (!entry) throw new Error(`Unknown install set: ${name}`);
     for (const s of entry.skills ?? []) {
       if (diskSet.has(s)) out.add(s);
+    }
+  }
+  if (!isolatedSets) {
+    const queue = [...out];
+    while (queue.length > 0) {
+      const slug = queue.shift();
+      const meta = catalogMeta.skills.get(slug);
+      if (!meta?.composes?.length) continue;
+      for (const dep of meta.composes) {
+        if (dep?.mode !== 'required') continue;
+        const bare = typeof dep.skill === 'string' && dep.skill.startsWith('gsk:') ? dep.skill.slice(4) : dep.skill;
+        if (typeof bare === 'string' && diskSet.has(bare) && !out.has(bare)) {
+          out.add(bare);
+          queue.push(bare);
+        }
+      }
     }
   }
   return [...out].sort();
@@ -441,9 +537,19 @@ export function loadTriggerMatrixProbes({
   catalogMeta,
   installedSlugs,
   benchRowsDir = path.join(REPO_ROOT, 'bench', 'rows'),
+  benchRoutingDir = undefined,
   includeBenchRows = true,
   includeContextWrappers = true,
 } = {}) {
+  const resolvedBenchRoutingDir = benchRoutingDir !== undefined
+    ? benchRoutingDir
+    : (benchRowsDir ? path.join(path.dirname(benchRowsDir), 'routing') : null);
+  const heldoutIntentHashes = collectHeldoutIntentHashes({
+    catalogMeta,
+    benchRowsDir,
+    benchRoutingDir: resolvedBenchRoutingDir,
+  });
+
   const installedSet = new Set(installedSlugs);
   const explicit = [];
   const implicit = [];
@@ -454,6 +560,7 @@ export function loadTriggerMatrixProbes({
   const seenContextual = new Set();
   const seenNegative = new Set();
   let excludedHeldoutCount = 0;
+  let excludedHeldoutIntentCollisions = 0;
 
   // Bucket 1: Explicit (direct skill selector + explicit workflow phrasing)
   for (const slug of installedSlugs) {
@@ -496,7 +603,13 @@ export function loadTriggerMatrixProbes({
       if (typeof row.intent !== 'string' || !row.intent.trim()) continue;
       const intent = row.intent.trim();
       const normKey = normalizeIntentKey(intent);
-      const expected = row.expected_skill === undefined ? null : row.expected_skill;
+      const fp = heldoutIntentFingerprint(intent);
+      if (fp && heldoutIntentHashes.has(fp)) {
+        excludedHeldoutCount++;
+        excludedHeldoutIntentCollisions++;
+        continue;
+      }
+      const expected = validateExpectedSkill(row, rePath, line);
       const ambiguous = Array.isArray(row.ambiguous_with)
         ? row.ambiguous_with.filter((s) => typeof s === 'string' && installedSet.has(s))
         : [];
@@ -567,14 +680,19 @@ export function loadTriggerMatrixProbes({
       const fullPath = path.join(benchRowsDir, file);
       const parsed = parseJsonlLines(fs.readFileSync(fullPath, 'utf8'), fullPath);
       for (const { row, line } of parsed) {
-        if (row.half !== 'dev') {
+        if (isHeldoutRow(row) || row.half !== 'dev') {
           if (isHeldoutRow(row)) excludedHeldoutCount++;
           continue;
         }
         if (typeof row.intent !== 'string' || !row.intent.trim()) continue;
         const intent = row.intent.trim();
         const normKey = normalizeIntentKey(intent);
-        const expected = row.expected_skill === undefined ? null : row.expected_skill;
+        if (normKey && heldoutIntentHashes.has(sha256Hex(normKey))) {
+          excludedHeldoutCount++;
+          excludedHeldoutIntentCollisions++;
+          continue;
+        }
+        const expected = validateExpectedSkill(row, fullPath, line);
         const ambiguous = Array.isArray(row.ambiguous_with)
           ? row.ambiguous_with.filter((s) => typeof s === 'string' && installedSet.has(s))
           : [];
@@ -672,6 +790,7 @@ export function loadTriggerMatrixProbes({
       negative_control: negativeControl.length,
       total: explicit.length + implicit.length + contextual.length + negativeControl.length,
       excluded_heldout_rows: excludedHeldoutCount,
+      excluded_heldout_intent_collisions: excludedHeldoutIntentCollisions,
     },
   };
 }
@@ -714,72 +833,131 @@ function parseReasonFields(reason) {
 
 /**
  * Classify whether a hit for a skill came from parent SKILL.md, child references/*.md,
- * or both, directly against the opened IndexReader postings.
+ * both (hybrid), or is ambiguous from postings alone (never miscounting shared vocabulary
+ * as reference contribution when parent and child candidates compete in rank.ts).
  */
-function classifyParentVsReferenceHit(ix, docById, suggestion) {
+export function classifyParentVsReferenceHit(ix, docById, suggestion) {
   if (!suggestion || !ix) return 'unknown';
   const doc = docById.get(suggestion.id);
   if (doc === undefined) return 'unknown';
   if (suggestion.match_strength === 'named') return 'parent';
-  if ((ix.docRefCount[doc] ?? 0) === 0) return 'parent';
+  const refCount = ix.docRefCount[doc] ?? 0;
+  if (refCount === 0) return 'parent';
 
+  const phraseCount = ix.docPhraseCount[doc] ?? 0;
+  // Matches HUB_PHRASE_BASE (16) and REF_CHILD_BASE (4) in packages/core/src/resolver/rank.ts.
+  const isHub = phraseCount > 16 || refCount > 4;
   const fields = parseReasonFields(suggestion.reason);
-  let parentOnlyHits = 0;
-  let refOnlyHits = 0;
-  let sharedHits = 0;
 
-  const inspectTerms = (fieldName, terms) => {
+  // Inspect per-phrase candidate coverage for triggers/routing (rank.ts picks one winning phrase u:
+  // phraseRef[u] === 0 is a parent phrase; phraseRef[u] > 0 is a child reference phrase).
+  const checkPhraseField = (terms, expectedKind) => {
+    if (!terms.length) return { active: false, parentCoversAll: false, childCoversAll: false, anyRef: false };
+    let parentCand = null;
+    let childCand = null;
+    let anyRef = false;
+    let resolvedTerms = 0;
+    for (const term of terms) {
+      const ti = ix.termIndex(term);
+      if (ti < 0) continue;
+      resolvedTerms++;
+      const pIds = ix.phrasePostings(ti);
+      const pSet = new Set();
+      const cSet = new Set();
+      for (let i = 0; i < pIds.length; i++) {
+        const u = pIds[i];
+        if (ix.phraseDoc[u] !== doc) continue;
+        if (ix.phraseKind && ix.phraseKind[u] !== expectedKind) continue;
+        if (ix.phraseRef[u] === 0) pSet.add(u);
+        else {
+          cSet.add(u);
+          anyRef = true;
+        }
+      }
+      if (parentCand === null) parentCand = pSet;
+      else parentCand = new Set([...parentCand].filter((u) => pSet.has(u)));
+      if (childCand === null) childCand = cSet;
+      else childCand = new Set([...childCand].filter((u) => cSet.has(u)));
+    }
+    if (resolvedTerms === 0) return { active: false, parentCoversAll: false, childCoversAll: false, anyRef: false };
+    return {
+      active: true,
+      parentCoversAll: Boolean(parentCand && parentCand.size > 0),
+      childCoversAll: Boolean(childCand && childCand.size > 0),
+      anyRef,
+    };
+  };
+
+  const trigInfo = checkPhraseField(fields.triggers, 0);
+  const routeInfo = checkPhraseField(fields.routing, 1);
+
+  let descBodyParentOnly = 0;
+  let descBodyRefOnly = 0;
+  let descBodyShared = 0;
+
+  const inspectCoreVsRef = (fieldName, terms) => {
+    const col = fieldName === 'description' ? 1 : 2;
+    const rCol = fieldName === 'description' ? 0 : 1;
     for (const term of terms) {
       const ti = ix.termIndex(term);
       if (ti < 0) continue;
       let inParent = false;
       let inRef = false;
 
-      if (fieldName === 'triggers' || fieldName === 'routing') {
-        const pIds = ix.phrasePostings(ti);
-        for (let i = 0; i < pIds.length; i++) {
-          const u = pIds[i];
-          if (ix.phraseDoc[u] !== doc) continue;
-          if (ix.phraseRef[u] === 0) inParent = true;
-          else inRef = true;
+      const { docs, tfs } = ix.postings(ti);
+      for (let i = 0; i < docs.length; i++) {
+        if (docs[i] === doc && tfs[i * 3 + col] > 0) {
+          inParent = true;
+          break;
         }
-      } else {
-        const { docs, tfs } = ix.postings(ti);
-        const col = fieldName === 'name' ? 0 : fieldName === 'description' ? 1 : 2;
-        for (let i = 0; i < docs.length; i++) {
-          if (docs[i] === doc && tfs[i * 3 + col] > 0) {
-            inParent = true;
-            break;
-          }
-        }
-        if (fieldName === 'description' || fieldName === 'body') {
-          const { refs, tfs: rtfs } = ix.refPostings(ti);
-          const rCol = fieldName === 'description' ? 0 : 1;
-          for (let i = 0; i < refs.length; i++) {
-            if (ix.refDoc[refs[i]] === doc && rtfs[i * 2 + rCol] > 0) {
-              inRef = true;
-              break;
-            }
-          }
+      }
+      const { refs, tfs: rtfs } = ix.refPostings(ti);
+      for (let i = 0; i < refs.length; i++) {
+        if (ix.refDoc[refs[i]] === doc && rtfs[i * 2 + rCol] > 0) {
+          inRef = true;
+          break;
         }
       }
 
-      if (inRef && !inParent) refOnlyHits++;
-      else if (inParent && !inRef) parentOnlyHits++;
-      else if (inParent && inRef) sharedHits++;
+      if (inRef && !inParent) descBodyRefOnly++;
+      else if (inParent && !inRef) descBodyParentOnly++;
+      else if (inParent && inRef) descBodyShared++;
     }
   };
 
-  inspectTerms('triggers', fields.triggers);
-  inspectTerms('routing', fields.routing);
-  inspectTerms('description', fields.description);
-  inspectTerms('body', fields.body);
+  inspectCoreVsRef('description', fields.description);
+  inspectCoreVsRef('body', fields.body);
 
-  if (refOnlyHits > 0 && parentOnlyHits === 0) return 'reference';
-  if (refOnlyHits > 0 && parentOnlyHits > 0) return 'hybrid';
-  if (parentOnlyHits > 0) return 'parent';
-  if (sharedHits > 0) return 'hybrid';
-  return 'parent';
+  const hasNameHit = fields.name.length > 0;
+  const anyPhraseActive = trigInfo.active || routeInfo.active;
+  const phraseParentOnly =
+    (trigInfo.active && trigInfo.parentCoversAll && !trigInfo.childCoversAll)
+    || (routeInfo.active && routeInfo.parentCoversAll && !routeInfo.childCoversAll);
+  const phraseChildOnly =
+    (trigInfo.active && trigInfo.childCoversAll && !trigInfo.parentCoversAll)
+    || (routeInfo.active && routeInfo.childCoversAll && !routeInfo.parentCoversAll);
+  const anyRefSignal = descBodyRefOnly > 0 || descBodyShared > 0 || trigInfo.anyRef || routeInfo.anyRef;
+
+  if (!anyRefSignal) return 'parent';
+
+  // Winning parent phrase proves Candidate 1 won unless a ref-only description/body term appeared.
+  if (phraseParentOnly && descBodyRefOnly === 0) return 'parent';
+
+  // Ref-exclusive terms or a child-only winning phrase prove a child reference candidate won.
+  if (descBodyRefOnly > 0 || phraseChildOnly) {
+    if (hasNameHit || descBodyParentOnly > 0) return 'hybrid';
+    if (!isHub && descBodyShared > 0) return 'hybrid';
+    return 'reference';
+  }
+
+  // On a hub, child candidates use scoreStandalone (name + child only) and never emit parent desc/body terms.
+  if (isHub && descBodyParentOnly > 0) return 'parent';
+
+  // Non-hub parent-only desc/body with no shared desc/body and no child phrase coverage proves parent won.
+  if (descBodyParentOnly > 0 && descBodyShared === 0 && !anyPhraseActive) return 'parent';
+
+  // Every reported term exists in both parent and reference postings; winning scope is not provable from postings alone.
+  return 'ambiguous';
 }
 
 function computeStaticTriggerOverlaps(catalogMeta, installedSlugs) {
@@ -790,10 +968,12 @@ function computeStaticTriggerOverlaps(catalogMeta, installedSlugs) {
     const meta = catalogMeta.skills.get(slug);
     if (!meta) continue;
     const allTokens = new Set();
+    const seenPhrases = new Set();
     const normalizedPhrases = [];
     for (const trig of meta.triggers) {
       const norm = normalizeIntentKey(trig);
-      if (norm) {
+      if (norm && !seenPhrases.has(norm)) {
+        seenPhrases.add(norm);
         normalizedPhrases.push(norm);
         if (!exactTriggers.has(norm)) exactTriggers.set(norm, []);
         exactTriggers.get(norm).push(slug);
@@ -1221,7 +1401,9 @@ export function evaluateCounterfactualGates(records, catalogSize = 174) {
 export async function evaluateInstall({
   catalogMeta,
   profile = 'all',
+  isolatedSets = false,
   benchRowsDir = path.join(REPO_ROOT, 'bench', 'rows'),
+  benchRoutingDir = undefined,
   includeBenchRows = true,
   includeContextWrappers = true,
   harness = DEFAULT_HARNESS,
@@ -1230,47 +1412,50 @@ export async function evaluateInstall({
   includeCounterfactual = false,
   includeFailureSamples = true,
 } = {}) {
-  const installedSlugs = resolveInstallSlugs(catalogMeta, profile);
+  const installedSlugs = resolveInstallSlugs(catalogMeta, profile, { isolatedSets });
   const { probes, counts: probeCounts } = loadTriggerMatrixProbes({
     catalogMeta,
     installedSlugs,
     benchRowsDir,
+    benchRoutingDir,
     includeBenchRows,
     includeContextWrappers,
   });
 
   const styleHygiene = analyzeStyleHygiene(catalogMeta, installedSlugs);
 
-  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'gskills-trigger-matrix-'));
-  const homeDir = path.join(tmpRoot, 'home');
-  fs.mkdirSync(homeDir, { recursive: true });
-
   const useDirectDir =
     installedSlugs.length === catalogMeta.diskSlugs.length
     && installedSlugs.every((s, i) => s === catalogMeta.diskSlugs[i]);
 
-  let sourceDir = catalogMeta.skillsDir;
-  if (!useDirectDir) {
-    const stageDir = path.join(tmpRoot, 'skills');
-    fs.mkdirSync(stageDir, { recursive: true });
-    for (const slug of installedSlugs) {
-      const meta = catalogMeta.skills.get(slug);
-      fs.symlinkSync(meta.skillDir, path.join(stageDir, slug));
-    }
-    sourceDir = stageDir;
-  }
-
-  const runtime = makeRuntime(homeDir);
-  const catalogName = `matrix-${profile.replace(/[^a-z0-9_-]/gi, '-')}`;
+  // Fixed short internal catalog name avoids @gskills/core's 64-char limit on multi-set profiles;
+  // full profile name stays in report metadata.
+  const catalogName = 'trigger-matrix';
+  let tmpRoot = null;
   let handle = null;
   let ix = null;
 
   try {
+    tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'gskills-trigger-matrix-'));
+    const homeDir = path.join(tmpRoot, 'home');
+    fs.mkdirSync(homeDir, { recursive: true });
+
+    // Build directly from catalogMeta.skillsDir for full installs, or via fromJson + dirs
+    // (mergeSkillFolders) for subset installs so every indexed skill keeps its real on-disk
+    // path and subset runs produce byte-identical catalog_hash / index_hash with zero symlinks.
+    const buildInput = { catalog: catalogName, dirs: [catalogMeta.skillsDir], harness };
+    if (!useDirectDir) {
+      const subsetEntries = installedSlugs
+        .map((slug) => catalogMeta.skills.get(slug))
+        .filter((m) => m && m.modelInvocable !== false && m.eligible !== false)
+        .map((m) => ({ id: m.name, name: m.name, description: '', path: m.absPath }));
+      buildInput.fromJson = JSON.stringify(subsetEntries);
+      buildInput.fromJsonStdin = true;
+    }
+
+    const runtime = makeRuntime(homeDir);
     const buildStart = performance.now();
-    const receipt = await buildSkillIndex(
-      { catalog: catalogName, dirs: [sourceDir], harness },
-      { runtime, offline: true },
-    );
+    const receipt = await buildSkillIndex(buildInput, { runtime, offline: true });
     const indexBuildMs = round4(performance.now() - buildStart);
 
     const indexPath = path.join(runtime.paths.stateRoot, 'skill-index', catalogName, 'index.bin');
@@ -1300,8 +1485,8 @@ export async function evaluateInstall({
     const blockTokensByBucket = Object.fromEntries(BUCKETS.map((b) => [b, []]));
     const blockTokensTriggeredByBucket = Object.fromEntries(BUCKETS.map((b) => [b, []]));
 
-    const hitSourceAll = { parent: 0, reference: 0, hybrid: 0, unknown: 0 };
-    const hitSourceRefSkills = { parent: 0, reference: 0, hybrid: 0, unknown: 0 };
+    const hitSourceAll = { parent: 0, reference: 0, hybrid: 0, ambiguous: 0, unknown: 0 };
+    const hitSourceRefSkills = { parent: 0, reference: 0, hybrid: 0, ambiguous: 0, unknown: 0 };
     const refHitsBySkill = new Map();
 
     let composeTriggeredTurns = 0;
@@ -1357,7 +1542,7 @@ export async function evaluateInstall({
           const skillMeta = catalogMeta.skills.get(probe.expected_skill);
           if (skillMeta?.refFiles.length) {
             hitSourceRefSkills[hitSource] = (hitSourceRefSkills[hitSource] ?? 0) + 1;
-            const cur = refHitsBySkill.get(probe.expected_skill) ?? { parent: 0, reference: 0, hybrid: 0, unknown: 0 };
+            const cur = refHitsBySkill.get(probe.expected_skill) ?? { parent: 0, reference: 0, hybrid: 0, ambiguous: 0, unknown: 0 };
             cur[hitSource] = (cur[hitSource] ?? 0) + 1;
             refHitsBySkill.set(probe.expected_skill, cur);
           }
@@ -1641,8 +1826,8 @@ export async function evaluateInstall({
     const nonExpPosRecords = records.filter((r) => r.bucket === 'implicit' || r.bucket === 'contextual');
     const negRecords = records.filter((r) => !r.should_trigger);
 
-    const refTotalHits = hitSourceRefSkills.parent + hitSourceRefSkills.reference + hitSourceRefSkills.hybrid;
-    const allClassifiedHits = hitSourceAll.parent + hitSourceAll.reference + hitSourceAll.hybrid;
+    const refTotalHits = hitSourceRefSkills.parent + hitSourceRefSkills.reference + hitSourceRefSkills.hybrid + hitSourceRefSkills.ambiguous;
+    const allClassifiedHits = hitSourceAll.parent + hitSourceAll.reference + hitSourceAll.hybrid + hitSourceAll.ambiguous;
 
     const hardeningGapSkills = [...hardeningObservedBySkill.values()].filter((h) => !h.surfaced);
     const undeclaredHardeningMdSkills = installedSlugs
@@ -1679,6 +1864,7 @@ export async function evaluateInstall({
 
     return {
       profile,
+      isolated_sets: Boolean(isolatedSets),
       harness,
       ranker: {
         id: RANKER_ID,
@@ -1712,16 +1898,18 @@ export async function evaluateInstall({
             all_hits: {
               ...hitSourceAll,
               total: allClassifiedHits,
-              parent_share: allClassifiedHits ? round4(hitSourceAll.parent / allClassifiedHits) : 0,
-              reference_share: allClassifiedHits ? round4(hitSourceAll.reference / allClassifiedHits) : 0,
-              hybrid_share: allClassifiedHits ? round4(hitSourceAll.hybrid / allClassifiedHits) : 0,
+              parent_share: allClassifiedHits ? round4(hitSourceAll.parent / allClassifiedHits) : null,
+              reference_share: allClassifiedHits ? round4(hitSourceAll.reference / allClassifiedHits) : null,
+              hybrid_share: allClassifiedHits ? round4(hitSourceAll.hybrid / allClassifiedHits) : null,
+              ambiguous_share: allClassifiedHits ? round4(hitSourceAll.ambiguous / allClassifiedHits) : null,
             },
             skills_with_references: {
               ...hitSourceRefSkills,
               total: refTotalHits,
-              parent_share: refTotalHits ? round4(hitSourceRefSkills.parent / refTotalHits) : 0,
-              reference_share: refTotalHits ? round4(hitSourceRefSkills.reference / refTotalHits) : 0,
-              hybrid_share: refTotalHits ? round4(hitSourceRefSkills.hybrid / refTotalHits) : 0,
+              parent_share: refTotalHits ? round4(hitSourceRefSkills.parent / refTotalHits) : null,
+              reference_share: refTotalHits ? round4(hitSourceRefSkills.reference / refTotalHits) : null,
+              hybrid_share: refTotalHits ? round4(hitSourceRefSkills.hybrid / refTotalHits) : null,
+              ambiguous_share: refTotalHits ? round4(hitSourceRefSkills.ambiguous / refTotalHits) : null,
               by_skill: Object.fromEntries([...refHitsBySkill.entries()].sort((a, b) => a[0].localeCompare(b[0]))),
             },
           },
@@ -1729,7 +1917,7 @@ export async function evaluateInstall({
             composable_skills_installed: styleHygiene.closure_token_headroom.composable_skills_count,
             triggered_turns: composeTriggeredTurns,
             activated_turns: composeActivatedTurns,
-            activation_rate: composeTriggeredTurns ? round4(composeActivatedTurns / composeTriggeredTurns) : 1,
+            activation_rate: composeTriggeredTurns > 0 ? round4(composeActivatedTurns / composeTriggeredTurns) : null,
             diagnostics: composeDiagnosticCounts,
             by_skill: Object.fromEntries([...composeBySkill.entries()].sort((a, b) => a[0].localeCompare(b[0]))),
           },
@@ -1739,6 +1927,7 @@ export async function evaluateInstall({
             visibility_gap_skills: hardeningGapSkills,
             undeclared_hardening_md_count: undeclaredHardeningMdSkills.length,
             undeclared_hardening_md_skills: undeclaredHardeningMdSkills,
+            resolver_renders_hardening_docs: false,
           },
         },
         style_hygiene: {
@@ -1766,12 +1955,13 @@ export async function evaluateInstall({
   } finally {
     if (handle) handle.close();
     if (ix) ix.close();
-    fs.rmSync(tmpRoot, { recursive: true, force: true });
+    if (tmpRoot) fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 }
 
 function pct(x) {
-  return `${round2((x ?? 0) * 100)}%`;
+  if (x === null || x === undefined || !Number.isFinite(x)) return 'N/A';
+  return `${round2(x * 100)}%`;
 }
 
 /** Render one or more install evaluations as a concise, scannable Markdown scorecard. */
@@ -1789,7 +1979,8 @@ export function renderMarkdownReport(report) {
     const setWord = inst.catalog.sets_count === 1 ? 'set' : 'sets';
     lines.push(`## Install Profile: \`${inst.profile}\` (${inst.catalog.installed_skills} skills, ${inst.catalog.sets_count} ${setWord})`);
     lines.push('');
-    lines.push(`- **Probes:** ${inst.probe_counts.total} total (${inst.probe_counts.explicit} explicit, ${inst.probe_counts.implicit} implicit, ${inst.probe_counts.contextual} contextual, ${inst.probe_counts.negative_control} negative_control; ${inst.probe_counts.excluded_heldout_rows} held-out rows excluded)`);
+    lines.push(`- **Probes:** ${inst.probe_counts.total} total (${inst.probe_counts.explicit} explicit, ${inst.probe_counts.implicit} implicit, ${inst.probe_counts.contextual} contextual, ${inst.probe_counts.negative_control} negative_control; ${inst.probe_counts.excluded_heldout_rows} held-out rows excluded, ${inst.probe_counts.excluded_heldout_intent_collisions ?? 0} cross-source held-out intent collisions dropped)`);
+    lines.push('- **Bucket note:** `ambiguous_with` filters to neighbors present in the evaluated install, so a co-located row can classify as `implicit` in a subset install and `contextual` when its neighbor is also installed.');
     lines.push(`- **Index:** build ${sc.efficiency.index_build_ms} ms, variant \`${inst.ranker.variant}\`, \`top_k=${inst.ranker.top_k}\`, \`top_gate=${inst.ranker.top_gate}\`, skipped=${inst.catalog.skipped_skills.length}`);
     lines.push('');
 
@@ -1819,11 +2010,11 @@ export function renderMarkdownReport(report) {
     const pvrRef = sc.process.parent_vs_reference_hit_share.skills_with_references;
     const cc = sc.process.compose_closure;
     const hd = sc.process.hardening_docs_visibility;
-    lines.push(`- **Parent vs \`references/*.md\` hit share (all matched hits, n=${pvrAll.total}):** parent ${pct(pvrAll.parent_share)}, reference ${pct(pvrAll.reference_share)}, hybrid ${pct(pvrAll.hybrid_share)}`);
-    lines.push(`- **Parent vs \`references/*.md\` hit share (skills with references, n=${pvrRef.total}):** parent ${pct(pvrRef.parent_share)}, reference ${pct(pvrRef.reference_share)}, hybrid ${pct(pvrRef.hybrid_share)}`);
+    lines.push(`- **Parent vs \`references/*.md\` hit share (all matched hits, n=${pvrAll.total}):** parent ${pct(pvrAll.parent_share)}, reference ${pct(pvrAll.reference_share)}, hybrid ${pct(pvrAll.hybrid_share)}, ambiguous ${pct(pvrAll.ambiguous_share)}`);
+    lines.push(`- **Parent vs \`references/*.md\` hit share (skills with references, n=${pvrRef.total}):** parent ${pct(pvrRef.parent_share)}, reference ${pct(pvrRef.reference_share)}, hybrid ${pct(pvrRef.hybrid_share)}, ambiguous ${pct(pvrRef.ambiguous_share)}`);
     const compSkillWord = cc.composable_skills_installed === 1 ? 'composable skill' : 'composable skills';
     lines.push(`- **Compose-closure activation rate:** ${pct(cc.activation_rate)} (${cc.activated_turns}/${cc.triggered_turns} triggered turns across ${cc.composable_skills_installed} ${compSkillWord})`);
-    lines.push(`- **\`hardening_docs\` visibility gap count:** ${hd.visibility_gap_count}/${hd.declared_skills_count} declared skills unsurfaced in resolver block${hd.visibility_gap_skills.length ? ` (${hd.visibility_gap_skills.map((h) => `${h.slug}: [${h.missing_in_block.join(', ')}]`).join('; ')})` : ''}; plus ${hd.undeclared_hardening_md_count} skills with companion \`hardening.md\` on disk lacking \`hardening_docs:\` frontmatter`);
+    lines.push(`- **\`hardening_docs\` unrendered surface (resolver currently ignores this field):** ${hd.visibility_gap_count}/${hd.declared_skills_count} declared skills unsurfaced in resolver block${hd.visibility_gap_skills.length ? ` (${hd.visibility_gap_skills.map((h) => `${h.slug}: [${h.missing_in_block.join(', ')}]`).join('; ')})` : ''}; plus ${hd.undeclared_hardening_md_count} skills with companion \`hardening.md\` on disk lacking \`hardening_docs:\` frontmatter`);
     lines.push('');
 
     lines.push('### Axis 3: Style / Hygiene');
@@ -1895,6 +2086,7 @@ export function renderMarkdownReport(report) {
 function parseCliArgs(argv) {
   const opts = {
     install: 'both',
+    isolatedSets: false,
     format: 'markdown',
     out: null,
     skillsDir: path.join(REPO_ROOT, 'skills'),
@@ -1919,6 +2111,7 @@ function parseCliArgs(argv) {
     if (a === '--json') opts.format = 'json';
     else if (a === '--markdown' || a === '--md') opts.format = 'markdown';
     else if (a === '--install' || a === '--sets') opts.install = next();
+    else if (a === '--isolated-sets') opts.isolatedSets = true;
     else if (a === '--out') opts.out = next();
     else if (a === '--skills-dir') opts.skillsDir = next();
     else if (a === '--sets-file') opts.setsFile = next();
@@ -1946,8 +2139,9 @@ function parseCliArgs(argv) {
 const USAGE = `Usage: node tools/eval/trigger-matrix.mjs [options]
 
 Options:
-  --install <default|all|both|set1,set2>  Install profile(s) to evaluate (default: both)
+  --install <default|all|both|set1,set2>  Install profile(s) to evaluate (default: both; named sets include default + required composes)
   --sets <profile>                        Alias for --install
+  --isolated-sets                         Evaluate named sets alone without auto-including default or required composes
   --json                                  Emit structured JSON scorecard
   --markdown                              Emit Markdown scorecard (default)
   --out <path>                            Write output to a file instead of stdout
@@ -1977,7 +2171,9 @@ export async function runTriggerMatrix(opts = {}) {
       await evaluateInstall({
         catalogMeta,
         profile,
+        isolatedSets: Boolean(opts.isolatedSets),
         benchRowsDir: opts.benchRowsDir ?? path.join(REPO_ROOT, 'bench', 'rows'),
+        benchRoutingDir: opts.benchRoutingDir,
         includeBenchRows: opts.includeBenchRows !== false,
         includeContextWrappers: opts.includeContextWrappers !== false,
         harness: opts.harness ?? DEFAULT_HARNESS,
@@ -2026,9 +2222,11 @@ async function main(argv) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   main(process.argv.slice(2))
-    .then((code) => process.exit(code))
+    .then((code) => {
+      process.exitCode = code;
+    })
     .catch((err) => {
       console.error(`trigger-matrix: ${err instanceof Error ? err.message : String(err)}`);
-      process.exit(1);
+      process.exitCode = 1;
     });
 }
