@@ -36,7 +36,7 @@ import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { ResolverError } from './errors.js';
 import { readBounded, readHeadRegular } from './fsutil.js';
 import { estimateTokens } from './block.js';
-import { boundBody, cleanText, parseComposes, parseReferenceDoc, parseSkillDoc, parseSkillJobs, REF_FILE_CAP_BYTES, restricted, SKILL_FILE_CAP_BYTES, type ReferenceDoc, type SkillCompose, type SkillJob } from './frontmatter.js';
+import { boundBody, cleanText, parseComposes, parseHardeningDocs, parseReferenceDoc, parseSkillDoc, parseSkillJobs, REF_FILE_CAP_BYTES, restricted, SKILL_FILE_CAP_BYTES, type ReferenceDoc, type SkillCompose, type SkillJob } from './frontmatter.js';
 import { parseRoutingTable } from './routing.js';
 import { listingKey, skippedEntry } from './catalog-files.js';
 export { fingerprintChanged } from './catalog-files.js';
@@ -94,6 +94,8 @@ export interface SkillRecord {
   tokTrunc?: true;
   /** `mutating: true|false` frontmatter flag when explicitly declared. */
   mutating?: boolean;
+  /** Validated skill-relative companion hardening docs declared via `hardening_docs:`. */
+  hardeningDocs?: string[];
   /** Provider/trust identity (e.g. followed source identity on namespace-less catalogs). */
   provider?: string;
 }
@@ -551,18 +553,47 @@ export function readDirSources(dirs: readonly string[], rootNamespaces: readonly
           if (won !== undefined) { skipped.push({ reason: 'duplicate_id', id, path: real, kept: won }); continue; }
           seen.set(id, real);
           const refs = readSkillReferences(skillDir, inside, fp, fpDirsSeen, budget);
-          const tok = estimateTokens(text);
-          const tokTrunc = head.size > SKILL_FILE_CAP_BYTES ? (true as const) : undefined;
+          const hardeningDocs = doc.hardeningDocs?.length
+            ? validateHardeningDocsOnDisk(skillDir, inside, doc.hardeningDocs, fp)
+            : [];
+          const tok = doc.body.trim() ? estimateTokens(text) : undefined;
+          const tokTrunc = tok !== undefined && head.size > SKILL_FILE_CAP_BYTES ? (true as const) : undefined;
           const provider = detectFollowedProvider(real, name0, ns, followCache) ?? rootProviders[di];
           skills.push({ id, name: name0, description: cut(doc.description, MAX_DESCRIPTION), ...(doc.whenToUse ? { whenToUse: cut(doc.whenToUse, MAX_DESCRIPTION) } : {}),
             triggers: boundTriggers(doc.triggers), routing: [], body: doc.body, ...refs, path: real, ...(ns ? { namespace: ns } : {}), ...deprecation(doc.deprecated, doc.replacedBy), ...(doc.audience ? { audience: doc.audience } : {}), ...(doc.jobs ? { jobs: doc.jobs } : {}),
-            ...(doc.composes?.length ? { composes: doc.composes } : {}), tok, ...(tokTrunc ? { tokTrunc } : {}), ...(doc.mutating !== undefined ? { mutating: doc.mutating } : {}), ...(provider ? { provider } : {}) });
+            ...(doc.composes?.length ? { composes: doc.composes } : {}), ...(tok !== undefined ? { tok } : {}), ...(tokTrunc ? { tokTrunc } : {}), ...(doc.mutating !== undefined ? { mutating: doc.mutating } : {}), ...(hardeningDocs.length ? { hardeningDocs } : {}), ...(provider ? { provider } : {}) });
         }
       }
       level = next.sort();
     }
   }
   return { kind: 'dir', skills, skipped, fingerprint: fp };
+}
+
+function validateHardeningDocsOnDisk(
+  skillDir: string,
+  inside: (p: string) => boolean,
+  declared: readonly string[],
+  fp: DirFingerprint,
+): string[] {
+  let skillReal: string;
+  try { skillReal = realpathSync(skillDir); } catch { return []; }
+  const valid: string[] = [];
+  for (const rel of declared) {
+    const full = join(skillDir, ...rel.split('/'));
+    try {
+      lstatSync(full);
+      const real = realpathSync(full);
+      if (!inside(real) || !real.startsWith(skillReal + sep)) continue;
+      const st = statSync(real);
+      if (!st.isFile()) continue;
+      fp.files.push([real, st.size, st.mtimeMs]);
+      valid.push(rel);
+    } catch {
+      // Missing, unreadable, or broken symlink: skip fail-closed.
+    }
+  }
+  return valid;
 }
 
 const deprecation = (deprecated: boolean | undefined, replacedBy: string | undefined): Pick<SkillRecord, 'deprecated' | 'replacedBy'> =>
@@ -655,12 +686,13 @@ export function readJsonSource(text: string): SourceRead {
     // JSON records can only declare untrusted provenance restrictions; never trusted provider authority.
     const provider = /^(?:followed|untrusted|project|plugin):/.test(rawProv) ? cut(rawProv, MAX_ID) : undefined;
     const ns = typeof o.namespace === 'string' && o.namespace.trim() ? cut(o.namespace.trim(), 64) : undefined;
+    const hardeningDocs = Object.hasOwn(o, 'hardening_docs') ? parseHardeningDocs(o.hardening_docs) : [];
     skills.push({ id, name: cut(cleanText(o.name), MAX_NAME), description: cut(cleanText(o.description ?? ''), MAX_DESCRIPTION), ...(whenToUse ? { whenToUse } : {}),
       triggers: boundTriggers(((o.triggers as string[] | undefined) ?? []).map(cleanText).filter(Boolean)),
       routing: ((o.routing as string[] | undefined) ?? []).map(cleanText).filter(Boolean).slice(0, MAX_ROUTING_ROWS),
       body: typeof o.body === 'string' ? bodyOf(o.body) : '', ...at, ...(ns ? { namespace: ns } : {}), ...deprecation(o.deprecated === true, typeof o.replaced_by === 'string' ? cleanText(o.replaced_by) : undefined),
       ...(restricted(o.audience) ? { audience: 'owner' as const } : {}), ...(jobs.length ? { jobs } : {}),
-      ...(composes.length ? { composes } : {}), ...(tok !== undefined ? { tok } : {}), ...(tokTrunc ? { tokTrunc } : {}), ...(mutating !== undefined ? { mutating } : {}), ...(provider ? { provider } : {}) });
+      ...(composes.length ? { composes } : {}), ...(tok !== undefined ? { tok } : {}), ...(tokTrunc ? { tokTrunc } : {}), ...(mutating !== undefined ? { mutating } : {}), ...(hardeningDocs.length ? { hardeningDocs } : {}), ...(provider ? { provider } : {}) });
   });
   if (bytes <= JSON_SOURCE_CAP_BYTES) return { kind: 'json', skills, skipped, snapshot: text };
   const skillById = new Map(skills.map(s => [s.id, s]));
@@ -806,6 +838,7 @@ export function mergeSkillFolders(json: SourceRead, folders: SourceRead): Source
       ...(tok !== undefined ? { tok } : {}),
       ...(tokTrunc ? { tokTrunc } : {}),
       ...((s.mutating === true || f.mutating === true) ? { mutating: true } : (s.mutating ?? f.mutating) !== undefined ? { mutating: s.mutating ?? f.mutating } : {}),
+      ...(f.hardeningDocs?.length ? { hardeningDocs: f.hardeningDocs } : s.hardeningDocs?.length ? { hardeningDocs: s.hardeningDocs } : {}),
       ...(s.provider ?? f.provider ? { provider: s.provider ?? f.provider } : {}),
     });
   }
@@ -896,6 +929,92 @@ export function claudePluginRoots(claudeDir: string): { roots: string[]; namespa
     providers.push(id === 'gsk@gsk-local' ? 'bundled:gsk' : `plugin:${id}`);
   }
   return { roots, namespaces, providers, files };
+}
+
+/** Map every installed Claude Code plugin's real installPath to its exact install id (`plugin@marketplace`), sorted longest-root-first. */
+export function claudePluginInstallRoots(claudeDir: string): Array<{ realRoot: string; installId: string }> {
+  const installedPath = join(claudeDir, 'plugins', 'installed_plugins.json');
+  const installed = (readSmallJson(installedPath) as { plugins?: Record<string, unknown> } | null)?.plugins;
+  if (!installed || typeof installed !== 'object') return [];
+  const entries: Array<{ realRoot: string; installId: string }> = [];
+  for (const id of Object.keys(installed).sort()) {
+    const raw = installed[id];
+    const installs = (Array.isArray(raw) ? raw : [raw]) as { scope?: unknown; installPath?: unknown }[];
+    for (const inst of installs) {
+      if (!inst || typeof inst !== 'object' || typeof inst.installPath !== 'string' || !isAbsolute(inst.installPath)) continue;
+      let realRoot = inst.installPath;
+      try { realRoot = realpathSync(realRoot); } catch { /* keep given path */ }
+      entries.push({ realRoot: realRoot.replace(/\\/g, '/').replace(/\/+$/, ''), installId: id });
+    }
+  }
+  entries.sort((a, b) => b.realRoot.length - a.realRoot.length || (a.installId < b.installId ? -1 : a.installId > b.installId ? 1 : 0));
+  return entries;
+}
+
+function defaultManagedClaudeSettingsPath(): string | null {
+  if (process.platform === 'darwin') return '/Library/Application Support/ClaudeCode/managed-settings.json';
+  if (process.platform === 'linux') return '/etc/claude-code/managed-settings.json';
+  return null;
+}
+
+function nearestGitRootSync(startDir: string): string | null {
+  let cur = startDir;
+  for (let depth = 0; depth < 64; depth++) {
+    if (existsSync(join(cur, '.git'))) return cur;
+    const parent = dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  return null;
+}
+
+/**
+ * Read Claude Code project/local/managed `enabledPlugins` overrides for `projectDir`,
+ * merging boolean entries key-by-key in Claude Code precedence order:
+ *   user settings.local.json < git-root .claude/settings.json < git-root .claude/settings.local.json
+ *   < projectDir .claude/settings.json < projectDir .claude/settings.local.json < managed-settings.json.
+ * Returns the sorted plugin ids whose effective override is `false`.
+ */
+export function readDisabledClaudePlugins(
+  projectDir: string,
+  opts: { claudeDir?: string; userHome?: string; managedSettingsPath?: string | null } = {},
+): string[] {
+  const realOrRaw = (p: string): string => {
+    try { return realpathSync(p); } catch { return p; }
+  };
+  const proj = projectDir ? realOrRaw(projectDir) : '';
+  const home = opts.userHome ? realOrRaw(opts.userHome) : '';
+  const files: string[] = [];
+  if (opts.claudeDir) files.push(join(opts.claudeDir, 'settings.local.json'));
+  if (proj && proj !== home) {
+    const gitRoot = nearestGitRootSync(proj);
+    if (gitRoot && gitRoot !== proj && gitRoot !== home) {
+      files.push(join(gitRoot, '.claude', 'settings.json'));
+      files.push(join(gitRoot, '.claude', 'settings.local.json'));
+    }
+    files.push(join(proj, '.claude', 'settings.json'));
+    files.push(join(proj, '.claude', 'settings.local.json'));
+  }
+  const managed = opts.managedSettingsPath === undefined ? defaultManagedClaudeSettingsPath() : opts.managedSettingsPath;
+  if (managed) files.push(managed);
+
+  const merged = new Map<string, boolean>();
+  const seenFiles = new Set<string>();
+  for (const f of files) {
+    if (!f || seenFiles.has(f)) continue;
+    seenFiles.add(f);
+    if (!existsSync(f)) continue;
+    const parsed = readSmallJson(f) as { enabledPlugins?: unknown } | null;
+    const ep = parsed?.enabledPlugins;
+    if (!ep || typeof ep !== 'object' || Array.isArray(ep)) continue;
+    for (const [k, v] of Object.entries(ep as Record<string, unknown>)) {
+      if (typeof v === 'boolean') merged.set(k, v);
+    }
+  }
+  const disabled: string[] = [];
+  for (const [k, v] of merged) if (v === false) disabled.push(k);
+  disabled.sort();
+  return disabled;
 }
 
 /** The skills of Claude Code's enabled user-scope plugins; the fingerprint also covers the two plugin records. */

@@ -73,7 +73,34 @@ export interface SkillDoc {
   credentialsProblems?: string[];
   composes?: SkillCompose[];
   composesProblems?: string[];
+  hardeningDocs?: string[];
   body: string;
+}
+
+export const HARDENING_DOCS_MAX = 4;
+export const HARDENING_DOC_CHARS_MAX = 128;
+const HARDENING_DOC_PATH_RE = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/;
+
+/** Parse and strictly validate skill-relative `hardening_docs` entries (bounded, no traversal, no absolute paths, no control/markup chars). */
+export function parseHardeningDocs(raw: unknown): string[] {
+  const list = typeof raw === 'string' ? [raw] : Array.isArray(raw) ? raw : [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of list) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!trimmed || trimmed.length > HARDENING_DOC_CHARS_MAX) continue;
+    if (trimmed.includes('\\') || trimmed.startsWith('/') || trimmed.startsWith('~') || /^[A-Za-z]:/.test(trimmed)) continue;
+    if (!HARDENING_DOC_PATH_RE.test(trimmed)) continue;
+    const segs = trimmed.split('/');
+    if (segs.some(s => !s || s === '.' || s === '..')) continue;
+    if (segs.length === 1 && segs[0]!.toLowerCase() === 'skill.md') continue;
+    if (seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+    if (out.length >= HARDENING_DOCS_MAX) break;
+  }
+  return out;
 }
 
 export interface ExtractedFrontmatter {
@@ -282,6 +309,7 @@ export function parseSkillDoc(input: string): SkillDoc {
   const pinLine = fm && typeof fm['pin-line'] === 'string' ? cleanText(fm['pin-line']) : '';
   const proactive = fm && typeof fm.proactive === 'string' ? cleanText(fm.proactive) : '';
   const env = fm && Array.isArray(fm.env) ? stringList(fm.env) : [];
+  const hardeningDocs = fm && Object.hasOwn(fm, 'hardening_docs') ? parseHardeningDocs(fm.hardening_docs) : [];
   const parsedCreds =
     fm && fm.credentials !== undefined && fm.credentials !== null
       ? parseCredentialRequirements(fm.credentials, { skillEnv: env })
@@ -329,6 +357,7 @@ export function parseSkillDoc(input: string): SkillDoc {
     ...(credentialsProblems.length ? { credentialsProblems } : {}),
     ...(composes.length ? { composes } : {}),
     ...(composesProblems.length ? { composesProblems } : {}),
+    ...(hardeningDocs.length ? { hardeningDocs } : {}),
     body: boundBody(text),
   };
 }

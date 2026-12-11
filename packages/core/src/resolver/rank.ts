@@ -16,7 +16,7 @@
  */
 import { FIELDS, type IndexReader } from './index-format.js';
 import { emitNgramBuckets, NGRAM_BETA, NGRAM_BUCKETS, NGRAM_FLOOR, ngramBucketIdf } from './ngram.js';
-import { queryTerms } from './tokenize.js';
+import { queryTermsWithIntent } from './tokenize.js';
 
 /** Per-field b multipliers for core fields (name, description, body) and child reference docs (description, body). */
 const CORE_B_SCALE = [1.0, 0.75, 0.85] as const;
@@ -58,9 +58,13 @@ export interface RankResult {
   ranked: Ranked[];
   /** Summed idf of the query terms found in the index (0 = no_match). */
   idfSum: number;
+  /** Count of full-weight direct query terms (excluding expansions and passive workspace context). */
+  nDirect: number;
   /** Docs with a name-field match, the candidates for an explicit mention. */
   nameHits: Set<number>;
   matchedFields(doc: number): { fields: Record<string, string[]>; strong: boolean };
+  /** Lazy per-doc gate stats computed only for top candidates (avoids per-doc Set allocations in hot ranking loop). */
+  gateStats(doc: number): { directMatches: number; bodyOnly: boolean };
   /** Materialized n-gram cosine similarity for doc (0 on v3 or non-matching doc). */
   ngramSimOf(doc: number): number;
 }
@@ -268,6 +272,7 @@ interface QueryHitIndex {
   qIx: ActiveQueryTerm[];
   expChildren: number[][];
   nDirect: number;
+  intentText: string;
   idfSum: number;
   nameHits: Set<number>;
   touchedDocs: Set<number>;
@@ -280,7 +285,7 @@ function collectQueryHits(ix: IndexReader, message: string, check: () => void, c
   const p = ix.header.ranker.params;
   const wCore = [p.w.name, p.w.description, p.w.body] as const;
   const bCore = [p.b * CORE_B_SCALE[0], p.b * CORE_B_SCALE[1], p.b * CORE_B_SCALE[2]] as const;
-  const qAll = queryTerms(message);
+  const { terms: qAll, intentText } = queryTermsWithIntent(message);
   let nDirect = 0;
   for (const q of qAll) if (q.direct) nDirect++;
 
@@ -310,7 +315,7 @@ function collectQueryHits(ix: IndexReader, message: string, check: () => void, c
   const docPhrases = new Map<number, Array<{ u: number; qis: number[] }>>();
   const docRefs = new Map<number, Array<{ c: number; entries: RefHitEntry[] }>>();
   if (nq === 0 || idfSum <= 0) {
-    return { qIx, expChildren, nDirect, idfSum: 0, nameHits, touchedDocs, docCore, docPhrases, docRefs };
+    return { qIx, expChildren, nDirect, intentText, idfSum: 0, nameHits, touchedDocs, docCore, docPhrases, docRefs };
   }
 
   for (let i = 0; i < nq; i++) {
@@ -393,7 +398,7 @@ function collectQueryHits(ix: IndexReader, message: string, check: () => void, c
     if (!arr) { arr = []; docRefs.set(d, arr); }
     arr.push({ c, entries });
   }
-  return { qIx, expChildren, nDirect, idfSum, nameHits, touchedDocs, docCore, docPhrases, docRefs };
+  return { qIx, expChildren, nDirect, intentText, idfSum, nameHits, touchedDocs, docCore, docPhrases, docRefs };
 }
 
 function buildMatchedFields(
@@ -744,12 +749,13 @@ export function rankIndex(ix: IndexReader, message: string, check: () => void = 
   const totalN = corpus ? corpus.totalN : ix.n;
   const denom = totalN > 0 ? maxIdf(totalN) : 0;
   const hits = collectQueryHits(ix, message, check, corpus);
-  const { qIx, expChildren, nDirect, idfSum, nameHits, touchedDocs, docCore, docPhrases, docRefs } = hits;
-  const ngramRes = ix.hasNgrams ? scoreNgrams(ix, message, check, corpus) : null;
+  const { qIx, expChildren, nDirect, intentText, idfSum, nameHits, touchedDocs, docCore, docPhrases, docRefs } = hits;
+  const ngramRes = ix.hasNgrams ? scoreNgrams(ix, intentText, check, corpus) : null;
   if ((qIx.length === 0 || idfSum <= 0) && (!ngramRes || ngramRes.boostedDocs.length === 0)) {
     return {
-      ranked: [], idfSum: 0, nameHits,
+      ranked: [], idfSum: 0, nDirect, nameHits,
       matchedFields: () => ({ fields: {}, strong: false }),
+      gateStats: () => ({ directMatches: 0, bodyOnly: false }),
       ngramSimOf: () => 0,
     };
   }
@@ -925,14 +931,62 @@ export function rankIndex(ix: IndexReader, message: string, check: () => void = 
   const tie = byName(ix);
   ranked.sort(ix.hasNgrams ? (a, b) => b.ratio - a.ratio || tie(a, b) : (a, b) => b.norm - a.norm || tie(a, b));
   const fieldCache = new Map<number, { fields: Record<string, string[]>; strong: boolean }>();
+  const gateCache = new Map<number, { directMatches: number; bodyOnly: boolean }>();
   return {
-    ranked, idfSum, nameHits,
+    ranked, idfSum, nDirect, nameHits,
     matchedFields(doc: number) {
       let res = fieldCache.get(doc);
       if (!res) {
         res = buildMatchedFields(qIx, docCore.get(doc), winByDoc.get(doc));
         fieldCache.set(doc, res);
       }
+      return res;
+    },
+    gateStats(doc: number) {
+      let res = gateCache.get(doc);
+      if (res) return res;
+      const win = winByDoc.get(doc);
+      if (!win) {
+        res = { directMatches: 0, bodyOnly: false };
+        gateCache.set(doc, res);
+        return res;
+      }
+      const coreEntries = docCore.get(doc);
+      const present = new Set<number>();
+      const phSet = win.mode === 'hub_phrase' ? new Set(win.trigQis.length ? win.trigQis : win.routeQis) : null;
+      if (coreEntries) {
+        for (const e of coreEntries) {
+          if (e.nameT > 0 || win.useCore || (phSet && phSet.has(e.qi))) present.add(e.qi);
+        }
+      }
+      for (const qi of win.trigQis) present.add(qi);
+      for (const qi of win.routeQis) present.add(qi);
+      for (const qi of win.rdQis) present.add(qi);
+      for (const qi of win.rbQis) present.add(qi);
+      const isActive = (qi: number): boolean => {
+        if (!present.has(qi)) return false;
+        const ps = qIx[qi]!.parents;
+        return !ps || !ps.some(pi => present.has(pi));
+      };
+      let directMatches = 0;
+      for (const qi of present) if (qIx[qi]!.direct && isActive(qi)) directMatches++;
+      let hasNonBody = false;
+      if (coreEntries) {
+        for (const e of coreEntries) {
+          if (!isActive(e.qi)) continue;
+          if (e.mask & 1) { hasNonBody = true; break; }
+          if (win.mode === 'hub_phrase') {
+            if (phSet!.has(e.qi) && (e.mask & 2)) { hasNonBody = true; break; }
+          } else if (win.useCore && (e.mask & 2)) {
+            hasNonBody = true; break;
+          }
+        }
+      }
+      if (!hasNonBody) for (const qi of win.rdQis) if (isActive(qi)) { hasNonBody = true; break; }
+      if (!hasNonBody) for (const qi of win.trigQis) if (isActive(qi)) { hasNonBody = true; break; }
+      if (!hasNonBody) for (const qi of win.routeQis) if (isActive(qi)) { hasNonBody = true; break; }
+      res = { directMatches, bodyOnly: !hasNonBody };
+      gateCache.set(doc, res);
       return res;
     },
     ngramSimOf(doc: number) {

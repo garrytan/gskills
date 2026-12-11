@@ -17,6 +17,7 @@ export interface LaneWorkerTurn {
   router: boolean;
   offline?: boolean;
   preloaded?: readonly string[];
+  disabledClaudePlugins?: readonly string[];
   bookSurfacing?: BookSurfacingContext;
 }
 export interface LaneWorkerPins { pins: unknown; harness: LaneHarness; runtime: HostRuntimeData }
@@ -57,6 +58,7 @@ export async function startHookWorker(adapters: HostAdapters = {}, opts: HookWor
         router: message.offline ? false : message.router,
         ...(message.offline ? { offline: true } : {}),
         ...(message.preloaded?.length ? { preloaded: message.preloaded } : {}),
+        ...(message.disabledClaudePlugins?.length ? { disabledClaudePlugins: message.disabledClaudePlugins } : {}),
       });
       let output = r.output;
       let pending = r.pending ?? null;

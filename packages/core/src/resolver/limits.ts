@@ -25,6 +25,14 @@ export const V4_GATE_NGRAM_WEIGHT = 2.5;
 export const V4_GATE_BASE = 0.78;
 export const V4_GATE_CATALOG_SLOPE = 0.1;
 export const V4_GATE_CATALOG_REF = 100;
+export const V4_GATE_LEN_SLOPE = 0.04;
+export const V4_GATE_LEN_REF = 5;
+export const V4_GATE_SINGLE_TERM_FLOOR = 0.9;
+export const V4_GATE_SINGLE_TERM_LONG_LEN = 5;
+export const V4_GATE_SINGLE_TERM_LONG_FLOOR = 1.4;
+export const V4_GATE_BODY_ONLY_FLOOR = 1.15;
+/** Minimum parent/child score ratio for promoting a matched composing parent above its matched required helper. */
+export const COMPOSE_PARENT_PROMOTE_MIN_RATIO_FRAC = 0.6;
 
 /** How long a turn waits for its suggestions once the worker is warm (hook lane, OpenClaw plugin, Pi extension). */
 export const WARM_DEADLINE_MS = 50;

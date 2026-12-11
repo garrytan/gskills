@@ -28,6 +28,7 @@ import type { BlockGroup, BlockLine, ComposeGroupStatus, IncompleteAnnotation } 
 import { BLOCK_TOKEN_CAP, estimateTokens, quoted } from './block.js';
 import type { BuildReceipt } from './build.js';
 import { readResolverSettings, type ComposeSettings, UNKNOWN_SKILL_TOKENS_CONSERVATIVE } from './config.js';
+import { COMPOSE_PARENT_PROMOTE_MIN_RATIO_FRAC } from './limits.js';
 import { formatCliPrefix, ResolverError, shellQuote } from './errors.js';
 import { COMPOSE_SKILL_ID_RE, parseSkillDoc, SKILL_COMPOSES_MAX } from './frontmatter.js';
 import { readHeadRegular, writeFileAtomic } from './fsutil.js';
@@ -186,6 +187,8 @@ export interface ExpandComposeOptions {
   depLast?: Readonly<Record<string, number>>;
   check: () => void;
   onInternalError?: (err: unknown) => void;
+  /** Optional predicate identifying (catalogIndex, doc) records belonging to disabled Claude Code plugins. */
+  isDisabledPluginDoc?: (c: number, doc: number) => boolean;
   /** Test/fault-injection hook invoked per primary expansion. */
   beforeExpandPrimary?: (primaryId: string) => void;
 }
@@ -532,6 +535,7 @@ function expandSinglePrimary(
     summary: rootMeta.summary,
     ...(rootMeta.path ? { path: rootMeta.path } : {}),
     namesOnly: rootNamesOnly,
+    ...(!rootNamesOnly && rootMeta.hdocs?.length ? { hardeningDocs: rootMeta.hdocs } : {}),
     recordKey: `${cand.c}:${cand.doc}`,
   };
 
@@ -662,7 +666,7 @@ function expandSinglePrimary(
         unresolved.push({ from: u, rawRef: '', req: untrustedCallerCross ? false : edgeReq, reason: 'compose_audience_blocked', hidden: true });
         continue;
       }
-      if (hidden?.has(vId)) {
+      if (hidden?.has(vId) || opts.isDisabledPluginDoc?.(target.c, target.doc)) {
         unresolved.push({ from: u, rawRef: '', req: untrustedCallerCross ? false : edgeReq, reason: 'compose_excluded', hidden: true });
         continue;
       }
@@ -901,31 +905,42 @@ function expandSinglePrimary(
     return makeBlockedResult('deferred', { code: 'compose_children_capped', childLabel: excess, fix });
   }
 
-  // Turn-wide unique body token check for { root, ...reqNodes }.
+  // Per-primary-group unique body token check for { root, ...reqNodes }.
+  // Evaluating required closure budget per primary group prevents a higher-ranked sibling primary
+  // candidate from starving another composable primary whose own required closure fits within budget.
   // Only defer the parent when it actually has required dependencies; a large standalone skill
   // with only optional dependencies remains runnable with its optional children omitted if over budget.
-  let reqDelta = 0;
-  const reqNewIds: string[] = [];
-  const localCharged = new Set<string>(loadedBodyIds);
-  for (const node of [nodes.get(rootId)!, ...reqNodes]) {
+  const reqNodesWithRoot = [nodes.get(rootId)!, ...reqNodes];
+  let groupReqTokens = 0;
+  const groupCharged = new Set<string>();
+  for (const node of reqNodesWithRoot) {
     const id = node.meta.id;
-    if (localCharged.has(id)) continue;
-    localCharged.add(id);
+    if (groupCharged.has(id)) continue;
+    groupCharged.add(id);
     const { tokens, unknown } = skillTokenCost(node.meta);
     if (unknown) diagnostics.push({ code: 'compose_tok_unknown', parent: rootId, child: id });
-    reqDelta += tokens;
-    reqNewIds.push(id);
+    groupReqTokens += tokens;
   }
 
-  if (reqNodes.length > 0 && turnBodyTokensUsed + reqDelta > config.skillTokenBudget) {
+  if (reqNodes.length > 0 && groupReqTokens > config.skillTokenBudget) {
     const overChild = reqNodes[0]!.meta.id;
     const fix = composeFixFor('compose_required_budget_exceeded');
     diagnostics.push({ code: 'compose_required_budget_exceeded', parent: rootId, child: overChild, fix });
     return makeBlockedResult('deferred', { code: 'compose_required_budget_exceeded', childLabel: overChild, fix });
   }
 
-  let runningBody = turnBodyTokensUsed + reqDelta;
-  const admittedBodyIds = [...reqNewIds];
+  let groupRunningBody = groupReqTokens;
+  // Track turn-wide deduplicated unique body tokens for compose.body_tokens_estimated reporting.
+  let turnBodyDelta = 0;
+  const turnCharged = new Set<string>(loadedBodyIds);
+  const admittedBodyIds: string[] = [];
+  for (const node of reqNodesWithRoot) {
+    const id = node.meta.id;
+    if (turnCharged.has(id)) continue;
+    turnCharged.add(id);
+    turnBodyDelta += skillTokenCost(node.meta).tokens;
+    admittedBodyIds.push(id);
+  }
   const admittedOpt: GraphNode[] = [];
   const admittedOptIds = new Set<string>();
   const admittedParents = new Set<string>([rootId, ...reqNodes.map(n => n.meta.id)]);
@@ -981,31 +996,34 @@ function expandSinglePrimary(
       continue;
     }
     let branchDelta = 0;
-    const branchNewIds: string[] = [];
+    const branchNewGroupIds: string[] = [];
     const branchUnknowns: string[] = [];
     for (const bn of branchNodes) {
       const bid = bn.meta.id;
-      if (localCharged.has(bid)) continue;
+      if (groupCharged.has(bid)) continue;
       const { tokens, unknown } = skillTokenCost(bn.meta);
       if (unknown) branchUnknowns.push(bid);
       branchDelta += tokens;
-      branchNewIds.push(bid);
+      branchNewGroupIds.push(bid);
     }
-    if (runningBody + branchDelta > config.skillTokenBudget) {
+    if (groupRunningBody + branchDelta > config.skillTokenBudget) {
       hadOptionalOmitted = true;
       diagnostics.push({ code: 'compose_optional_dropped', parent: rootId, child: id, detail: 'budget' });
       continue;
     }
     for (const uid of branchUnknowns) diagnostics.push({ code: 'compose_tok_unknown', parent: rootId, child: uid });
-    for (const nid of branchNewIds) {
-      localCharged.add(nid);
-      admittedBodyIds.push(nid);
-    }
-    runningBody += branchDelta;
+    for (const nid of branchNewGroupIds) groupCharged.add(nid);
+    groupRunningBody += branchDelta;
     for (const bn of branchNodes) {
+      const bid = bn.meta.id;
+      if (!turnCharged.has(bid)) {
+        turnCharged.add(bid);
+        turnBodyDelta += skillTokenCost(bn.meta).tokens;
+        admittedBodyIds.push(bid);
+      }
       admittedOpt.push(bn);
-      admittedOptIds.add(bn.meta.id);
-      admittedParents.add(bn.meta.id);
+      admittedOptIds.add(bid);
+      admittedParents.add(bid);
     }
   }
 
@@ -1057,6 +1075,7 @@ function expandSinglePrimary(
       composeMode: renderMode,
       ...(cm.sections && !childNamesOnly ? { sections: cm.sections } : {}),
       ...(cm.role && !childNamesOnly ? { role: cm.role } : {}),
+      ...(!childNamesOnly && cm.meta.hdocs?.length ? { hardeningDocs: cm.meta.hdocs } : {}),
       ...(compactDep ? { compactDep: true } : {}),
       recordKey: `${cm.c}:${cm.doc}`,
     };
@@ -1085,7 +1104,7 @@ function expandSinglePrimary(
     diagnostics,
     children: [...reqChildrenMeta, ...optChildrenMeta],
     legacyChildren,
-    bodyTokensDelta: runningBody - turnBodyTokensUsed,
+    bodyTokensDelta: turnBodyDelta,
     admittedBodyIds,
     hadActivity: true,
   };
@@ -1168,6 +1187,138 @@ export function expandComposedSkills(opts: ExpandComposeOptions): ExpandComposeR
   return { groups, groupReports, diagnostics, childMetaById, legacyChildren, bodyTokensEstimated, hadComposeActivity, timedOut, ...(error ? { error } : {}) };
 }
 
+export interface PromoteComposingParentsOptions<T extends { c: number; doc: number; ratio: number; explicit: boolean }> {
+  loaded: readonly ComposeCatalogView[];
+  picked: T[];
+  harness?: string;
+  others: boolean;
+  excluded: ReadonlySet<string>;
+  hidden: ReadonlySet<string>;
+  check: () => void;
+  isDisabledPluginDoc?: (c: number, doc: number) => boolean;
+  minRatioFrac?: number;
+}
+
+/**
+ * Promote a matched composing parent above a matched required leaf helper when
+ * both appear in `picked`, keeping the parent-led composed group first:
+ * - Never demotes an explicitly named child (`child.explicit === true`).
+ * - Never lets an untrusted (project/followed) parent promote above a trusted child.
+ * - Requires parent ratio >= minRatioFrac * child ratio (default 0.6) unless parent is explicit.
+ * - Requires all of the parent's direct required edges to resolve cleanly (so an incomplete
+ *   parent never displaces a healthy standalone helper).
+ * - Preserves relative score order among competing parents and leaves unrelated candidates intact.
+ */
+export function promoteComposingParents<T extends { c: number; doc: number; ratio: number; explicit: boolean }>(
+  opts: PromoteComposingParentsOptions<T>,
+): void {
+  const { loaded, picked, harness, others, excluded, hidden, check, isDisabledPluginDoc } = opts;
+  const minRatioFrac = opts.minRatioFrac ?? COMPOSE_PARENT_PROMOTE_MIN_RATIO_FRAC;
+  const n = picked.length;
+  if (n < 2) return;
+
+  const keyOf = (c: number, doc: number) => `${c}:${doc}`;
+  const indexByKey = new Map<string, number>();
+  for (let i = 0; i < n; i++) indexByKey.set(keyOf(picked[i]!.c, picked[i]!.doc), i);
+
+  // rawPrecedes[p] holds indices h where parent p qualifies to precede helper h.
+  const rawPrecedes: Set<number>[] = Array.from({ length: n }, () => new Set<number>());
+  let anyEdge = false;
+
+  for (let p = 0; p < n; p++) {
+    const candP = picked[p]!;
+    const catP = loaded[candP.c]!;
+    const metaP = catP.ix.meta(candP.doc);
+    if (!metaP.cmp?.some(e => e.req === 1)) continue;
+
+    const rootTrust = classifySkillTrust(metaP, catP);
+    const matchedHelpers: number[] = [];
+    const visited = new Set<string>([keyOf(candP.c, candP.doc)]);
+    const queue: Array<{ c: number; doc: number; meta: SkillMeta; cat: ComposeCatalogView; depth: number }> = [
+      { c: candP.c, doc: candP.doc, meta: metaP, cat: catP, depth: 0 },
+    ];
+    let parentRunnable = true;
+
+    while (queue.length > 0 && parentRunnable) {
+      const cur = queue.shift()!;
+      if (cur.depth >= 3) continue;
+      const curTrust = classifySkillTrust(cur.meta, cur.cat);
+      for (const edge of cur.meta.cmp ?? []) {
+        if (edge.req !== 1) continue;
+        const bound = bindComposeTarget(loaded, cur.meta, edge.id, harness, others, check, cur.cat, hidden);
+        if (!bound.ok) { parentRunnable = false; break; }
+        const { c: tc, doc: tdoc, meta: tmeta, catalog: tcat } = bound.target;
+        if (isDisabledPluginDoc?.(tc, tdoc)) { parentRunnable = false; break; }
+        if (others && tmeta.aud === 1) { parentRunnable = false; break; }
+        if (hidden.has(tmeta.id) || excluded.has(tmeta.id) || tmeta.dep === 1) { parentRunnable = false; break; }
+        const childTrust = classifySkillTrust(tmeta, tcat);
+        if (curTrust.provider !== childTrust.provider && isTargetMutatingOrUnknown(bound.target)) {
+          parentRunnable = false;
+          break;
+        }
+        const tkey = keyOf(tc, tdoc);
+        if (!visited.has(tkey)) {
+          visited.add(tkey);
+          queue.push({ c: tc, doc: tdoc, meta: tmeta, cat: tcat, depth: cur.depth + 1 });
+        }
+        const h = indexByKey.get(tkey);
+        if (h === undefined || h === p) continue;
+        const candH = picked[h]!;
+        if (candH.explicit) continue;
+        if (!rootTrust.trusted && childTrust.trusted) continue;
+        if (!candP.explicit && !(candH.ratio > 0 && candP.ratio >= minRatioFrac * candH.ratio)) continue;
+        matchedHelpers.push(h);
+      }
+    }
+
+    if (!parentRunnable || matchedHelpers.length === 0) continue;
+    for (const h of matchedHelpers) {
+      rawPrecedes[p]!.add(h);
+      anyEdge = true;
+    }
+  }
+
+  if (!anyEdge) return;
+
+  // Drop mutual pairs (cycle) so ordering stays acyclic and deterministic.
+  const precedes = new Map<T, Set<T>>();
+  for (let p = 0; p < n; p++) {
+    for (const h of rawPrecedes[p]!) {
+      if (rawPrecedes[h]!.has(p)) continue;
+      let s = precedes.get(picked[p]!);
+      if (!s) { s = new Set<T>(); precedes.set(picked[p]!, s); }
+      s.add(picked[h]!);
+    }
+  }
+  if (precedes.size === 0) return;
+
+  // Stable bounded promotion passes: pull later promoting parents immediately before
+  // the earliest helper they must precede, preserving relative score order among parents.
+  for (let pass = 0; pass < n; pass++) {
+    let moved = false;
+    for (let i = 0; i < picked.length; i++) {
+      const target = picked[i]!;
+      const promoters: T[] = [];
+      for (let j = i + 1; j < picked.length; j++) {
+        const cand = picked[j]!;
+        if (precedes.get(cand)?.has(target)) promoters.push(cand);
+      }
+      if (promoters.length === 0) continue;
+      const promoSet = new Set(promoters);
+      const next: T[] = [];
+      for (let k = 0; k < i; k++) next.push(picked[k]!);
+      for (const pr of promoters) next.push(pr);
+      for (let k = i; k < picked.length; k++) {
+        if (!promoSet.has(picked[k]!)) next.push(picked[k]!);
+      }
+      picked.splice(0, picked.length, ...next);
+      moved = true;
+      break;
+    }
+    if (!moved) break;
+  }
+}
+
 /**
  * Check if a skill's on-disk SKILL.md frontmatter declares `composes:` while
  * its built catalog lacks `receipt.catalog.composes === 1` (cached per IndexReader doc).
@@ -1193,23 +1344,27 @@ export function hasDiskComposesOnLegacyIndex(catalog: ComposeCatalogView, doc: n
   return found;
 }
 
+/** Format rebuild command for a catalog receipt (includes `--from-json -` hint for stdin JSON catalogs). */
+export function catalogRebuildCommand(receipt: BuildReceipt, prefix?: readonly string[]): string {
+  if (receipt.build.rebuild_argv?.length) return receipt.build.rebuild_argv.map(shellQuote).join(' ');
+  if (receipt.catalog.source?.kind === 'json' && receipt.catalog.source.stdin === true) {
+    if (receipt.build.args?.length && receipt.build.args.includes('--from-json')) {
+      return receipt.build.args.map(shellQuote).join(' ');
+    }
+    return `${formatCliPrefix(prefix)}skills index build --catalog ${shellQuote(receipt.catalog.name)} --from-json -`;
+  }
+  return `${formatCliPrefix(prefix)}skills index build --catalog ${shellQuote(receipt.catalog.name)}`;
+}
+
 /** Diagnostic helper for CLI tools inspecting a legacy index built without composition metadata. */
 export function diagnoseLegacyComposeIndex(receipt: BuildReceipt, prefix?: readonly string[]): ComposeDiagnostic | null {
   if (receipt.catalog.composes === 1) return null;
-  const cmd = receipt.build.rebuild_argv?.length
-    ? receipt.build.rebuild_argv.map(shellQuote).join(' ')
-    : `${formatCliPrefix(prefix)}skills index build --catalog ${shellQuote(receipt.catalog.name)}`;
+  const cmd = catalogRebuildCommand(receipt, prefix);
   return {
     code: 'composes_unsupported_by_index',
     catalog: receipt.catalog.name,
     fix: composeFixFor('composes_unsupported_by_index', undefined, cmd),
   };
-}
-
-/** Format rebuild command for a catalog receipt. */
-export function catalogRebuildCommand(receipt: BuildReceipt, prefix?: readonly string[]): string {
-  if (receipt.build.rebuild_argv?.length) return receipt.build.rebuild_argv.map(shellQuote).join(' ');
-  return `${formatCliPrefix(prefix)}skills index build --catalog ${shellQuote(receipt.catalog.name)}`;
 }
 
 export interface ClaudeActivationEvent {

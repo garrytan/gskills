@@ -5,14 +5,15 @@ export { openCatalog, type CatalogHandle, type CatalogHandleOptions, type Catalo
 export { buildSkillIndexOffThread, startBuildWorker, type WorkerBuildJob } from './build-thread.js';
 export { readDeclaredJobs, type DeclaredJob } from './declared-jobs.js';
 export * from '../host.js';
-export type { SourceRead } from './sources.js';
+export { readDisabledClaudePlugins, type SourceRead } from './sources.js';
 export { ResolverError, type ResolverContext, type ResolverContextValue, type ResolverErrorCode } from './errors.js';
 export { IndexReader, RANKER_ID, RANKER_VERSION, SUPPORTED_READ_RANKER_VERSIONS, INDEX_COMPATIBILITY_DOCS } from './index-format.js';
 export { HARNESSES, BLOCK_TOKEN_CAP, CLAUDE_PATH_LOAD_LINE, HERMES_PATH_LOAD_LINE, OPENCLAW_GSKILLS_READ_LINE, OPENCLAW_PATH_GSKILLS_READ_LINE, LOAD_LINES, loadLine, renderBlockGroups, type BlockGroup, type BlockLine, type ComposeGroupStatus, type Harness } from './block.js';
 export { createInprocResolverWorker, RETIRE_GRACE_MS, STUCK_AFTER, type InprocReloadOptions, type InprocResolveResult, type InprocResolverStats, type InprocResolverWorker, type InprocResolverWorkerOptions, type InprocSelfTestResult } from './inproc-worker.js';
-export { parseComposes, SKILL_COMPOSES_MAX, SKILL_COMPOSES_SECTIONS_MAX, SKILL_COMPOSES_SECTION_CHARS_MAX, SKILL_COMPOSES_ROLE_CHARS_MAX, COMPOSE_SKILL_ID_RE, type ComposeMode, type SkillCompose, type ParseComposesResult } from './frontmatter.js';
+export { parseComposes, parseHardeningDocs, HARDENING_DOCS_MAX, HARDENING_DOC_CHARS_MAX, SKILL_COMPOSES_MAX, SKILL_COMPOSES_SECTIONS_MAX, SKILL_COMPOSES_SECTION_CHARS_MAX, SKILL_COMPOSES_ROLE_CHARS_MAX, COMPOSE_SKILL_ID_RE, type ComposeMode, type SkillCompose, type ParseComposesResult } from './frontmatter.js';
 export { composeSettings, COMPOSE_MAX_DEPTH_DEFAULT, COMPOSE_MAX_DEPTH_OPENCLAW_DEFAULT, COMPOSE_MAX_DEPTH_MAX, COMPOSE_MAX_CHILDREN_DEFAULT, COMPOSE_MAX_CHILDREN_OPENCLAW_DEFAULT, COMPOSE_MAX_CHILDREN_MIN, COMPOSE_MAX_CHILDREN_MAX, COMPOSE_SKILL_TOKEN_BUDGET_DEFAULT, COMPOSE_SKILL_TOKEN_BUDGET_MIN, COMPOSE_SKILL_TOKEN_BUDGET_MAX, UNKNOWN_SKILL_TOKENS_CONSERVATIVE, type ComposeSettings } from './config.js';
-export { bindComposeTarget, classifySkillTrust, composeFixFor, diagnoseLegacyComposeIndex, expandComposedSkills, resolveClaudeSkillActivation, PERMANENT_COMPOSE_DEFECTS, type ClaudeActivationEvent, type ClaudeActivationOptions, type ClaudeActivationResult, type ComposeDiagnostic, type ComposeDiagnosticCode, type ComposeGroupReport, type ComposeTurnReport } from './compose.js';
+export { bindComposeTarget, catalogRebuildCommand, classifySkillTrust, composeFixFor, diagnoseLegacyComposeIndex, expandComposedSkills, promoteComposingParents, resolveClaudeSkillActivation, PERMANENT_COMPOSE_DEFECTS, type ClaudeActivationEvent, type ClaudeActivationOptions, type ClaudeActivationResult, type ComposeDiagnostic, type ComposeDiagnosticCode, type ComposeGroupReport, type ComposeTurnReport, type PromoteComposingParentsOptions } from './compose.js';
+export { stripNegatedClauses } from './tokenize.js';
 import type { HostRuntimeData } from '../host.js';
 import { gcSessionsAsync, resetSession, sessionKey } from './session.js';
 
