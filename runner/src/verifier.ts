@@ -15,6 +15,7 @@ import {
   readFileSync,
   readSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -289,13 +290,23 @@ function assertNonSymlinkPathInside(rootDir: string, rel: string): { ok: true; a
   const absRoot = resolve(rootDir);
   const parts = rel.split("/");
   let cur = absRoot;
-  const rootSt = lstatSync(cur, { throwIfNoEntry: false });
+  let rootSt;
+  try {
+    rootSt = lstatSync(cur, { throwIfNoEntry: false });
+  } catch (err) {
+    return { ok: false, reason: "io:" + rel + ": " + String((err as Error)?.message ?? err) };
+  }
   if (!rootSt || rootSt.isSymbolicLink() || !rootSt.isDirectory()) {
     return { ok: false, reason: "source root is missing or symlinked" };
   }
   for (const part of parts) {
     cur = join(cur, part);
-    const st = lstatSync(cur, { throwIfNoEntry: false });
+    let st;
+    try {
+      st = lstatSync(cur, { throwIfNoEntry: false });
+    } catch (err) {
+      return { ok: false, reason: "io:" + rel + ": " + String((err as Error)?.message ?? err) };
+    }
     if (!st) return { ok: false, reason: "missing:" + rel };
     if (st.isSymbolicLink()) return { ok: false, reason: "symlink:" + rel };
   }
@@ -312,9 +323,40 @@ export interface StagedVerifierWorkspace {
   copiedDirs: string[];
   missing: string[];
   excluded: string[];
+  io_errors: string[];
   truncated: boolean;
   truncation_reason: string | null;
   cleanup: () => void;
+}
+
+/** Lists archived non-symlink relative files and directories inside a cell's deliverables/ directory. */
+export function listArchivedDeliverables(rootDir: string): { files: string[]; dirs: string[] } {
+  const files: string[] = [];
+  const dirs: string[] = [];
+  const walk = (curDir: string) => {
+    if (!existsSync(curDir)) return;
+    const st = lstatSync(curDir, { throwIfNoEntry: false });
+    if (!st || st.isSymbolicLink() || !st.isDirectory()) return;
+    let entries;
+    try {
+      entries = readdirSync(curDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue;
+      const abs = join(curDir, entry.name);
+      const rel = relative(rootDir, abs).split(sep).join("/");
+      if (entry.isDirectory()) {
+        dirs.push(rel);
+        walk(abs);
+      } else if (entry.isFile()) {
+        files.push(rel);
+      }
+    }
+  };
+  walk(rootDir);
+  return { files, dirs };
 }
 
 /**
@@ -338,6 +380,7 @@ export function stageDeliverablesForVerifier(
   const copiedDirs: string[] = [];
   const missing: string[] = [];
   const excluded: string[] = [];
+  const ioErrors: string[] = [];
 
   const declared = Array.isArray(deliverables) ? deliverables.filter((d) => typeof d === "string" && d.trim().length > 0) : [];
 
@@ -353,6 +396,7 @@ export function stageDeliverablesForVerifier(
       copiedDirs,
       missing,
       excluded,
+      io_errors: ioErrors,
       truncated: false,
       truncation_reason: null,
       cleanup,
@@ -382,7 +426,13 @@ export function stageDeliverablesForVerifier(
       markTruncated("staging byte cap (" + VERIFIER_MAX_BYTES + ") exceeded at " + (relBase || "."));
       return;
     }
-    const st = lstatSync(srcAbs, { throwIfNoEntry: false });
+    let st;
+    try {
+      st = lstatSync(srcAbs, { throwIfNoEntry: false });
+    } catch (err) {
+      ioErrors.push((relBase || ".") + ": " + String((err as Error)?.message ?? err));
+      return;
+    }
     if (!st || st.isSymbolicLink()) {
       if (relBase) excluded.push(relBase);
       return;
@@ -404,8 +454,8 @@ export function stageDeliverablesForVerifier(
       mkdirSync(dirname(dst), { recursive: true });
       try {
         copyFileSync(srcAbs, dst);
-      } catch {
-        excluded.push(relBase);
+      } catch (err) {
+        ioErrors.push(relBase + ": " + String((err as Error)?.message ?? err));
         return;
       }
       try {
@@ -425,8 +475,8 @@ export function stageDeliverablesForVerifier(
       let entries;
       try {
         entries = readdirSync(srcAbs, { withFileTypes: true });
-      } catch {
-        if (relBase) excluded.push(relBase);
+      } catch (err) {
+        ioErrors.push((relBase || ".") + ": " + String((err as Error)?.message ?? err));
         return;
       }
       for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
@@ -455,6 +505,7 @@ export function stageDeliverablesForVerifier(
       const checked = assertNonSymlinkPathInside(absSource, norm);
       if (!checked.ok) {
         if (checked.reason.startsWith("missing:")) missing.push(norm);
+        else if (checked.reason.startsWith("io:")) ioErrors.push(checked.reason.slice(3));
         else excluded.push(norm);
         continue;
       }
@@ -467,6 +518,7 @@ export function stageDeliverablesForVerifier(
       copiedDirs: [...new Set(copiedDirs)].sort(),
       missing: [...new Set(missing)].sort(),
       excluded: [...new Set(excluded)].sort(),
+      io_errors: [...new Set(ioErrors)].sort(),
       truncated,
       truncation_reason: truncationReason,
       cleanup,
@@ -481,6 +533,7 @@ export function stageDeliverablesForVerifier(
     copiedDirs: [...new Set(copiedDirs)].sort(),
     missing,
     excluded: [...new Set(excluded)].sort(),
+    io_errors: [...new Set(ioErrors)].sort(),
     truncated,
     truncation_reason: truncationReason,
     cleanup,
@@ -499,31 +552,37 @@ export function archiveTrialDeliverables(
   copied: string[];
   missing: string[];
   excluded: string[];
+  io_errors: string[];
   mode: "declared_only" | "workspace_filtered" | "empty";
   truncated: boolean;
   truncation_reason: string | null;
 } {
   const staged = stageDeliverablesForVerifier(sourceDir, deliverables);
+  let tmpDest: string | null = null;
   try {
-    makeTreeRemovable(destDir);
-    rmSync(destDir, { recursive: true, force: true });
-    if (staged.truncated) {
+    if (staged.truncated || staged.io_errors.length > 0) {
+      makeTreeRemovable(destDir);
+      rmSync(destDir, { recursive: true, force: true });
       return {
         copied: [],
         missing: staged.missing,
         excluded: staged.excluded,
+        io_errors: staged.io_errors,
         mode: staged.mode,
-        truncated: true,
+        truncated: staged.truncated,
         truncation_reason: staged.truncation_reason,
       };
     }
-    mkdirSync(destDir, { recursive: true });
+    const absDest = resolve(destDir);
+    const parentDir = dirname(absDest);
+    mkdirSync(parentDir, { recursive: true });
+    tmpDest = mkdtempSync(join(parentDir, ".gskills-deliverables-tmp-"));
     for (const dirRel of staged.copiedDirs) {
-      mkdirSync(join(destDir, dirRel), { recursive: true });
+      mkdirSync(join(tmpDest, dirRel), { recursive: true });
     }
     for (const rel of staged.copied) {
       const src = join(staged.verifierDir, rel);
-      const dst = join(destDir, rel);
+      const dst = join(tmpDest, rel);
       mkdirSync(dirname(dst), { recursive: true });
       copyFileSync(src, dst);
       try {
@@ -534,18 +593,29 @@ export function archiveTrialDeliverables(
     for (const dirRel of [...staged.copiedDirs].sort((a, b) => b.split("/").length - a.split("/").length)) {
       try {
         const st = statSync(join(staged.verifierDir, dirRel));
-        chmodSync(join(destDir, dirRel), st.mode & 0o777);
+        chmodSync(join(tmpDest, dirRel), st.mode & 0o777);
       } catch {}
     }
+    makeTreeRemovable(absDest);
+    rmSync(absDest, { recursive: true, force: true });
+    renameSync(tmpDest, absDest);
+    tmpDest = null;
     return {
       copied: staged.copied,
       missing: staged.missing,
       excluded: staged.excluded,
+      io_errors: [],
       mode: staged.mode,
       truncated: false,
       truncation_reason: null,
     };
   } finally {
+    if (tmpDest) {
+      try {
+        makeTreeRemovable(tmpDest);
+        rmSync(tmpDest, { recursive: true, force: true });
+      } catch {}
+    }
     staged.cleanup();
   }
 }
@@ -679,6 +749,7 @@ export interface GradingRecord {
   verifier_boundary: "separate_artifact_only";
   deliverables_mode: "declared_only" | "workspace_filtered" | "empty";
   deliverables_copied: string[];
+  deliverables_copied_dirs?: string[];
   deliverables_missing: string[];
   grader_files_excluded: boolean;
   excluded_paths: string[];
@@ -692,6 +763,16 @@ export interface GradingRecord {
   grader_override?: boolean;
   tasks_override?: boolean;
   precheck_sha256?: string | null;
+  deliverable_archive_error?: string | null;
+}
+
+/** Decodes host/calls.json in either bare-array `[...]` or object `{ calls: [...] }` form. */
+export function decodeHostCalls(raw: unknown): unknown[] {
+  if (Array.isArray(raw)) return raw;
+  if (raw && typeof raw === "object" && Array.isArray((raw as { calls?: unknown }).calls)) {
+    return (raw as { calls: unknown[] }).calls;
+  }
+  return [];
 }
 
 const VERIFY_CMD_RE =
@@ -906,9 +987,25 @@ export function computeRegressiveFlips(checkpoints: readonly VerificationCheckpo
   };
 }
 
-function evaluateStyleHygiene(options: {
+export function computeMissingDeliverables(
+  deliverables: readonly string[] | null | undefined,
+  copiedFiles: readonly string[],
+  copiedDirs: readonly string[] = [],
+): string[] {
+  return (deliverables ?? [])
+    .map((d) => normalizeSafeRel(d))
+    .filter((d): d is string => d !== null)
+    .filter(
+      (d) =>
+        !copiedFiles.some((c) => c === d || c.startsWith(d + "/")) &&
+        !copiedDirs.some((dir) => dir === d || dir.startsWith(d + "/")),
+    );
+}
+
+export function evaluateStyleHygiene(options: {
   deliverables?: readonly string[] | null;
   deliverablesCopied: readonly string[];
+  deliverablesCopiedDirs?: readonly string[];
   deliverablesMissing: readonly string[];
   protectedPaths?: readonly string[] | null;
   delta?: { added?: unknown[]; changed?: unknown[]; deleted?: unknown[] } | null;
@@ -954,7 +1051,9 @@ function evaluateStyleHygiene(options: {
 
   const deliverables_clean =
     options.deliverablesMissing.length === 0 &&
-    (declaredSet.size === 0 || options.deliverablesCopied.length > 0);
+    (declaredSet.size === 0 ||
+      options.deliverablesCopied.length > 0 ||
+      (options.deliverablesCopiedDirs?.length ?? 0) > 0);
 
   return {
     clean: deliverables_clean && protected_file_edits.length === 0 && stray_temp_files.length === 0,
@@ -1094,6 +1193,16 @@ function finalizeVerification(
       limit: "untruncated",
       message: staged.truncation_reason ?? "verifier staging exceeded file/byte/depth limits",
       trace: staged.truncation_reason ?? "staging truncated",
+    });
+  }
+  if (staged.io_errors.length > 0) {
+    checks.push({
+      id: "verifier_staging_io_error",
+      passed: false,
+      measured: staged.io_errors.length,
+      limit: 0,
+      message: "verifier staging failed to read deliverable(s): " + staged.io_errors.join("; "),
+      trace: staged.io_errors.join("; "),
     });
   }
   checks.push({
@@ -1362,15 +1471,31 @@ function finalizeVerification(
           empty_200: rec.empty_200 === true,
         });
 
+  const priorTermKind = String(effectivePriorTermination?.kind ?? "completed").toLowerCase();
+  const completedTermination = priorTermKind === "completed";
+  if (!completedTermination && rawFailure.infra_error === null) {
+    checks.push({
+      id: "termination",
+      passed: false,
+      measured: priorTermKind,
+      limit: "completed",
+      message: rawFailure.reason ?? "trial did not complete (" + priorTermKind + ")",
+      trace: "termination=" + priorTermKind,
+    });
+  }
+  const finalChecksTotal = checks.length;
+  const finalChecksPassed = checks.filter((c) => c.passed).length;
+
   const strictPass =
     rawFailure.infra_error === null &&
+    completedTermination &&
     submissionExists &&
     buildOk &&
-    checksTotal > 0 &&
-    checksPassed === checksTotal &&
+    finalChecksTotal > 0 &&
+    finalChecksPassed === finalChecksTotal &&
     precheckPassed !== false;
 
-  const checkRatio = checksTotal > 0 ? checksPassed / checksTotal : 0;
+  const checkRatio = finalChecksTotal > 0 ? finalChecksPassed / finalChecksTotal : 0;
   const overallScore =
     rawFailure.infra_error !== null
       ? 0
@@ -1392,7 +1517,11 @@ function finalizeVerification(
           infra_error: null,
           model_failure: !strictPass,
           excluded_from_model_pass_rate: false,
-          reason: strictPass ? null : checks.find((c) => !c.passed)?.message ?? "verification failed",
+          reason: strictPass
+            ? null
+            : !completedTermination && rawFailure.reason
+              ? rawFailure.reason
+              : checks.find((c) => !c.passed)?.message ?? "verification failed",
         };
 
   const reward: RewardRecord = {
@@ -1401,8 +1530,8 @@ function finalizeVerification(
     pass: strictPass,
     submission_exists: submissionExists,
     build_ok: buildOk,
-    checks_passed: checksPassed,
-    checks_total: checksTotal,
+    checks_passed: finalChecksPassed,
+    checks_total: finalChecksTotal,
     overall_score: overallScore,
     infra_error: failure.infra_error,
     model_failure: failure.model_failure,
@@ -1424,10 +1553,15 @@ function finalizeVerification(
   const styleHygiene = evaluateStyleHygiene({
     deliverables,
     deliverablesCopied: staged.copied,
+    deliverablesCopiedDirs: staged.copiedDirs,
     deliverablesMissing: staged.missing,
     protectedPaths,
     delta: options.delta,
   });
+  if (staged.io_errors.length > 0) {
+    styleHygiene.deliverables_clean = false;
+    styleHygiene.clean = false;
+  }
 
   const turnsCount =
     typeof rec.agent_turns === "number"
@@ -1491,6 +1625,7 @@ function finalizeVerification(
     verifier_boundary: "separate_artifact_only",
     deliverables_mode: staged.mode,
     deliverables_copied: staged.copied,
+    ...(staged.copiedDirs.length > 0 ? { deliverables_copied_dirs: staged.copiedDirs } : {}),
     deliverables_missing: staged.missing,
     grader_files_excluded: true,
     excluded_paths: staged.excluded,
@@ -1679,6 +1814,8 @@ export function finalizeSettledTrialVerdict(options: {
   calls?: readonly unknown[] | null;
   delta?: { added?: unknown[]; changed?: unknown[]; deleted?: unknown[] } | null;
   archivedDeliverables?: readonly string[];
+  archivedDeliverableDirs?: readonly string[];
+  deliverableArchiveError?: string | null;
   envelope?: TrialEnvelope;
   timeoutMs?: number;
   precheckSha256?: string | null;
@@ -1687,6 +1824,10 @@ export function finalizeSettledTrialVerdict(options: {
   const taskId = String(options.task.id ?? rec.task ?? rec.task_id ?? "unknown");
   const priorGrading = options.provisionalGrading ?? null;
   const priorReward = options.provisionalReward ?? null;
+  const effectiveArchiveError =
+    options.deliverableArchiveError !== undefined
+      ? options.deliverableArchiveError
+      : priorGrading?.deliverable_archive_error ?? null;
   const turns = Array.isArray(rec.turns) ? rec.turns.map((t: unknown) => String(t ?? "")) : [];
   const reply = turns.length > 0 ? turns.at(-1)! : "";
   const deliverables = Array.isArray(options.task.deliverables)
@@ -1699,7 +1840,12 @@ export function finalizeSettledTrialVerdict(options: {
   const deliverablesCopied = priorGrading
     ? [...priorGrading.deliverables_copied]
     : [...(options.archivedDeliverables ?? [])];
-  const deliverablesMissing = priorGrading ? [...priorGrading.deliverables_missing] : [];
+  const deliverablesCopiedDirs = priorGrading
+    ? [...(priorGrading.deliverables_copied_dirs ?? [])]
+    : [...(options.archivedDeliverableDirs ?? [])];
+  const deliverablesMissing = priorGrading
+    ? [...priorGrading.deliverables_missing]
+    : computeMissingDeliverables(deliverables, deliverablesCopied, deliverablesCopiedDirs);
   const deliverablesMode: StagedVerifierWorkspace["mode"] = priorGrading
     ? priorGrading.deliverables_mode
     : deliverables && deliverables.length > 0
@@ -1707,7 +1853,7 @@ export function finalizeSettledTrialVerdict(options: {
       : "workspace_filtered";
 
   const NON_CHECK_PREFIXES = ["must:", "must_not:"];
-  const NON_CHECK_IDS = new Set(["judge", "prior_non_check_verdict"]);
+  const NON_CHECK_IDS = new Set(["judge", "prior_non_check_verdict", "termination"]);
   const checks: GraderCheckResult[] = [];
   if (priorGrading && Array.isArray(priorGrading.checks) && priorGrading.checks.length > 0) {
     for (const c of priorGrading.checks) {
@@ -1715,15 +1861,38 @@ export function finalizeSettledTrialVerdict(options: {
       checks.push({ ...c });
     }
   } else {
-    const submissionExists = reply.trim().length > 0 || deliverablesCopied.length > 0 || rec.check === true;
+    const submissionExists =
+      reply.trim().length > 0 ||
+      deliverablesCopied.length > 0 ||
+      deliverablesCopiedDirs.length > 0 ||
+      rec.check === true;
     checks.push({
       id: "submission_exists",
       passed: submissionExists,
-      measured: deliverablesCopied.length || (reply.trim().length > 0 ? 1 : 0),
+      measured: deliverablesCopied.length + deliverablesCopiedDirs.length || (reply.trim().length > 0 ? 1 : 0),
       limit: 1,
       message: submissionExists ? "submission present" : "no output reply or archived deliverables found",
       trace: submissionExists ? null : "empty submission",
     });
+    if (deliverables && deliverables.length > 0 && !effectiveArchiveError) {
+      for (const raw of deliverables) {
+        const norm = normalizeSafeRel(raw);
+        if (!norm) continue;
+        const present =
+          deliverablesCopied.some((c) => c === norm || c.startsWith(norm + "/")) ||
+          deliverablesCopiedDirs.some((d) => d === norm || d.startsWith(norm + "/"));
+        checks.push({
+          id: "deliverable:" + norm,
+          passed: present,
+          measured: present ? "present" : "missing",
+          limit: "required",
+          message: present
+            ? "declared deliverable " + norm + " archived"
+            : "declared deliverable " + norm + " is missing",
+          trace: present ? null : "missing declared deliverable " + norm,
+        });
+      }
+    }
     if (typeof rec.check === "boolean") {
       checks.push({
         id: "check",
@@ -1823,6 +1992,7 @@ export function finalizeSettledTrialVerdict(options: {
 
   const hasExplicitCheck =
     Boolean(priorGrading && priorGrading.checks.length > 0) ||
+    Boolean(!priorGrading && deliverables && deliverables.length > 0 && !effectiveArchiveError) ||
     typeof rec.check === "boolean" ||
     must.length > 0 ||
     mustNot.length > 0 ||
@@ -1844,8 +2014,11 @@ export function finalizeSettledTrialVerdict(options: {
           : submissionExists;
 
   const priorInfra = priorGrading?.failure.infra_error ?? null;
-  const checksAllPassed =
+  const settledTermKind = String(rec.termination?.kind ?? "completed").toLowerCase();
+  const completedTermination = settledTermKind === "completed";
+  const prelimChecksAllPassed =
     priorInfra === null &&
+    completedTermination &&
     !unjudgedTrial &&
     hasExplicitCheck &&
     submissionExists &&
@@ -1858,8 +2031,8 @@ export function finalizeSettledTrialVerdict(options: {
   const classified = classifyTrialFailure({
     termination: rec.termination ?? { kind: "completed" },
     outcome_state: rec.outcome_state ?? null,
-    check: typeof rec.check === "boolean" ? rec.check : checksAllPassed ? true : null,
-    pass: hasExplicitCheck && !unjudgedTrial ? checksAllPassed : null,
+    check: typeof rec.check === "boolean" ? rec.check : prelimChecksAllPassed ? true : null,
+    pass: hasExplicitCheck && !unjudgedTrial ? prelimChecksAllPassed : null,
     turns,
     provider_stop: rec.provider_stop ?? null,
     usage: rec.usage ?? null,
@@ -1868,6 +2041,21 @@ export function finalizeSettledTrialVerdict(options: {
     http_status: typeof rec.http_status === "number" ? rec.http_status : null,
     empty_200: rec.empty_200 === true,
   });
+
+  if (!completedTermination && classified.infra_error === null && priorInfra === null) {
+    checks.push({
+      id: "termination",
+      passed: false,
+      measured: settledTermKind,
+      limit: "completed",
+      message: classified.reason ?? "trial did not complete (" + settledTermKind + ")",
+      trace: "termination=" + settledTermKind,
+    });
+  }
+  const finalChecksTotal = checks.length;
+  const finalChecksPassed = checks.filter((c) => c.passed).length;
+  const checksAllPassed =
+    prelimChecksAllPassed && finalChecksTotal > 0 && finalChecksPassed === finalChecksTotal;
 
   const failure: FailureClassification =
     classified.infra_error !== null
@@ -1881,7 +2069,7 @@ export function finalizeSettledTrialVerdict(options: {
               excluded_from_model_pass_rate: true,
               reason: "required blinded judge verdict is missing or incomplete",
             }
-          : !hasExplicitCheck && rec.termination?.kind === "completed"
+          : !hasExplicitCheck && completedTermination
             ? {
                 infra_error: null,
                 model_failure: false,
@@ -1897,8 +2085,8 @@ export function finalizeSettledTrialVerdict(options: {
                   : classified.reason ?? checks.find((c) => !c.passed)?.message ?? "verification failed",
               };
 
-  const strictPass = failure.infra_error === null && checksAllPassed && !failure.model_failure;
-  const checkRatio = checksTotal > 0 ? checksPassed / checksTotal : 0;
+  const strictPass = failure.infra_error === null && completedTermination && checksAllPassed && !failure.model_failure;
+  const checkRatio = finalChecksTotal > 0 ? finalChecksPassed / finalChecksTotal : 0;
   const baseScore =
     priorReward && priorReward.overall_score > 0 && strictPass
       ? priorReward.overall_score
@@ -1917,8 +2105,8 @@ export function finalizeSettledTrialVerdict(options: {
     pass: strictPass,
     submission_exists: submissionExists,
     build_ok: buildOk,
-    checks_passed: checksPassed,
-    checks_total: checksTotal,
+    checks_passed: finalChecksPassed,
+    checks_total: finalChecksTotal,
     overall_score: overallScore,
     infra_error: failure.infra_error,
     model_failure: failure.model_failure,
@@ -1942,10 +2130,15 @@ export function finalizeSettledTrialVerdict(options: {
   const styleHygiene = evaluateStyleHygiene({
     deliverables,
     deliverablesCopied,
+    deliverablesCopiedDirs,
     deliverablesMissing,
     protectedPaths,
     delta: options.delta,
   });
+  if (effectiveArchiveError) {
+    styleHygiene.deliverables_clean = false;
+    styleHygiene.clean = false;
+  }
 
   const turnsCount =
     typeof rec.agent_turns === "number"
@@ -1957,7 +2150,8 @@ export function finalizeSettledTrialVerdict(options: {
   const wallMs = typeof rec.wall_ms === "number" ? rec.wall_ms : null;
   const costUsd = typeof rec.cost_micros === "number" ? round6(rec.cost_micros / 1_000_000) : null;
   const skillLoaded = rec.opened === true;
-  const skillActivated = skillLoaded || rec.tried === true;
+  const skillActivated =
+    skillLoaded || rec.tried === true || (Array.isArray(options.calls) && isSkillActivatedByCalls(options.skill, options.calls));
 
   const scorecard = buildTrialScorecard({
     reward,
@@ -1992,6 +2186,7 @@ export function finalizeSettledTrialVerdict(options: {
     verifier_boundary: "separate_artifact_only",
     deliverables_mode: deliverablesMode,
     deliverables_copied: deliverablesCopied,
+    ...(deliverablesCopiedDirs.length > 0 ? { deliverables_copied_dirs: deliverablesCopiedDirs } : {}),
     deliverables_missing: deliverablesMissing,
     grader_files_excluded: true,
     excluded_paths: priorGrading ? [...priorGrading.excluded_paths] : [],
@@ -2007,6 +2202,7 @@ export function finalizeSettledTrialVerdict(options: {
       : priorGrading?.precheck_sha256 !== undefined
         ? { precheck_sha256: priorGrading.precheck_sha256 }
         : {}),
+    ...(effectiveArchiveError ? { deliverable_archive_error: effectiveArchiveError } : {}),
   };
 
   return { reward, grading };
@@ -2289,6 +2485,294 @@ function discoverRunCells(runDir: string): DiscoveredCell[] {
   return cells;
 }
 
+interface SettledJournalEntry {
+  cell: { model: string; arm: string; task: string; round: number; trial: number };
+  record: Record<string, any>;
+}
+
+function isSkippedMathRecord(rec: Record<string, any> | null | undefined): boolean {
+  if (!rec) return false;
+  return (
+    rec.outcome_state === "skipped_math" ||
+    (rec.termination?.kind === "missing" && rec.termination?.code === "SKIPPED_MATH")
+  );
+}
+
+interface ResolvedCellIdentity {
+  model: string;
+  hasExplicitModel: boolean;
+  arm: string;
+  task: string;
+  round: number;
+  trial: number;
+  recKey: string;
+  pathKey: string;
+}
+
+function resolveCellIdentity(
+  c: DiscoveredCell,
+  rec: Record<string, any> | null | undefined,
+  errorCode: "E_REGRADE_INPUT" | "E_AUDIT_INPUT",
+): ResolvedCellIdentity {
+  const m = /^r(\d+)-t(\d+)$/.exec(c.cellName);
+  if (!m) {
+    throw new Error(
+      errorCode + ": invalid cell directory name " + JSON.stringify(c.cellName) + " at " + c.cellDir + " (expected r<round>-t<trial>)",
+    );
+  }
+  const pathRound = Number(m[1]);
+  const pathTrial = Number(m[2]);
+  const hasExplicitModel = typeof rec?.model === "string" && rec.model.length > 0;
+  if (hasExplicitModel && rec!.model.replaceAll("/", "_") !== c.model) {
+    throw new Error(
+      errorCode +
+        ": trial.json model " +
+        JSON.stringify(rec!.model) +
+        " conflicts with directory model " +
+        JSON.stringify(c.model) +
+        " at " +
+        c.cellDir,
+    );
+  }
+  if (typeof rec?.arm === "string" && rec.arm.length > 0 && rec.arm !== c.arm) {
+    throw new Error(
+      errorCode +
+        ": trial.json arm " +
+        JSON.stringify(rec.arm) +
+        " conflicts with directory arm " +
+        JSON.stringify(c.arm) +
+        " at " +
+        c.cellDir,
+    );
+  }
+  const recTask =
+    typeof rec?.task === "string" && rec.task.length > 0
+      ? rec.task
+      : typeof rec?.task_id === "string" && rec.task_id.length > 0
+        ? rec.task_id
+        : null;
+  if (recTask !== null && recTask !== c.taskId) {
+    throw new Error(
+      errorCode +
+        ": trial.json task " +
+        JSON.stringify(recTask) +
+        " conflicts with directory task " +
+        JSON.stringify(c.taskId) +
+        " at " +
+        c.cellDir,
+    );
+  }
+  if (typeof rec?.round === "number" && Number.isFinite(rec.round) && rec.round !== pathRound) {
+    throw new Error(
+      errorCode +
+        ": trial.json round " +
+        rec.round +
+        " conflicts with directory " +
+        c.cellName +
+        " at " +
+        c.cellDir,
+    );
+  }
+  if (typeof rec?.trial === "number" && Number.isFinite(rec.trial) && rec.trial !== pathTrial) {
+    throw new Error(
+      errorCode +
+        ": trial.json trial " +
+        rec.trial +
+        " conflicts with directory " +
+        c.cellName +
+        " at " +
+        c.cellDir,
+    );
+  }
+  const model = hasExplicitModel ? String(rec!.model) : c.model;
+  return {
+    model,
+    hasExplicitModel,
+    arm: c.arm,
+    task: c.taskId,
+    round: pathRound,
+    trial: pathTrial,
+    recKey: [model, c.arm, c.taskId, pathRound, pathTrial].join("\0"),
+    pathKey: [c.model, c.arm, c.taskId, c.cellName].join("\0"),
+  };
+}
+
+interface SettledJournalIndex {
+  entries: Map<string, SettledJournalEntry>;
+  keyByPathKey: Map<string, string>;
+  ambiguousPathKeys: Set<string>;
+}
+
+function loadSettledJournalEntries(
+  runDir: string,
+  errorCode: "E_REGRADE_INPUT" | "E_AUDIT_INPUT",
+): SettledJournalIndex {
+  const entries = new Map<string, SettledJournalEntry>();
+  const keyByPathKey = new Map<string, string>();
+  const ambiguousPathKeys = new Set<string>();
+  const cellsPath = join(runDir, "cells.ndjson");
+  if (!existsSync(cellsPath)) return { entries, keyByPathKey, ambiguousPathKeys };
+  const rawLines = readFileSync(cellsPath, "utf8").split("\n");
+  const nonEmpty: Array<{ lineNo: number; text: string }> = [];
+  for (let i = 0; i < rawLines.length; i++) {
+    if (rawLines[i]!.trim().length > 0) nonEmpty.push({ lineNo: i + 1, text: rawLines[i]! });
+  }
+  for (let idx = 0; idx < nonEmpty.length; idx++) {
+    const { lineNo, text } = nonEmpty[idx]!;
+    const isLast = idx === nonEmpty.length - 1;
+    let row: any;
+    try {
+      row = JSON.parse(text);
+    } catch {
+      if (isLast) continue;
+      throw new Error(errorCode + ": malformed JSON in cells.ndjson at line " + lineNo);
+    }
+    if (
+      !row ||
+      typeof row !== "object" ||
+      !row.cell ||
+      typeof row.cell !== "object" ||
+      typeof row.cell.model !== "string" ||
+      !row.cell.model.trim() ||
+      typeof row.cell.arm !== "string" ||
+      !row.cell.arm.trim() ||
+      typeof row.cell.task !== "string" ||
+      !row.cell.task.trim() ||
+      !row.record ||
+      typeof row.record !== "object" ||
+      Array.isArray(row.record)
+    ) {
+      throw new Error(errorCode + ": malformed settled cell row in cells.ndjson at line " + lineNo);
+    }
+    const cell = {
+      model: String(row.cell.model),
+      arm: String(row.cell.arm),
+      task: String(row.cell.task),
+      round: Number(row.cell.round ?? 1),
+      trial: Number(row.cell.trial ?? 0),
+    };
+    const recKey = [cell.model, cell.arm, cell.task, cell.round, cell.trial].join("\0");
+    const pathKey = [cell.model.replaceAll("/", "_"), cell.arm, cell.task, "r" + cell.round + "-t" + cell.trial].join("\0");
+    entries.set(recKey, { cell, record: row.record as Record<string, any> });
+    const existingKey = keyByPathKey.get(pathKey);
+    if (existingKey !== undefined && existingKey !== recKey) {
+      ambiguousPathKeys.add(pathKey);
+      keyByPathKey.delete(pathKey);
+    } else if (!ambiguousPathKeys.has(pathKey)) {
+      keyByPathKey.set(pathKey, recKey);
+    }
+  }
+  return { entries, keyByPathKey, ambiguousPathKeys };
+}
+
+function lookupSettledJournalKey(
+  identity: ResolvedCellIdentity,
+  journal: SettledJournalIndex,
+  errorCode: "E_REGRADE_INPUT" | "E_AUDIT_INPUT",
+): string | null {
+  if (identity.hasExplicitModel) {
+    return journal.entries.has(identity.recKey) ? identity.recKey : null;
+  }
+  if (journal.ambiguousPathKeys.has(identity.pathKey)) {
+    throw new Error(
+      errorCode +
+        ": ambiguous cells.ndjson path key for " +
+        identity.model +
+        "/" +
+        identity.arm +
+        "/" +
+        identity.task +
+        "/r" +
+        identity.round +
+        "-t" +
+        identity.trial +
+        " without explicit model in trial.json",
+    );
+  }
+  return journal.keyByPathKey.get(identity.pathKey) ?? null;
+}
+
+function mergeSettledJournalRecord(
+  rec: Record<string, any>,
+  identity: ResolvedCellIdentity,
+  journal: SettledJournalIndex,
+  errorCode: "E_REGRADE_INPUT" | "E_AUDIT_INPUT",
+): Record<string, any> {
+  const matchedKey = lookupSettledJournalKey(identity, journal, errorCode);
+  if (!matchedKey) return rec;
+  const entry = journal.entries.get(matchedKey)?.record;
+  if (!entry) return rec;
+  const sameSession = JSON.stringify([entry.termination, entry.turns]) === JSON.stringify([rec.termination, rec.turns]);
+  if (!sameSession) return rec;
+  return {
+    ...rec,
+    ...(entry.judge !== undefined ? { judge: entry.judge } : {}),
+    ...(rec.outcome_state === undefined && entry.outcome_state !== undefined ? { outcome_state: entry.outcome_state } : {}),
+  };
+}
+
+function assertJournalCellsPresentOnDisk(
+  cells: readonly DiscoveredCell[],
+  journal: SettledJournalIndex,
+  errorCode: "E_REGRADE_INPUT" | "E_AUDIT_INPUT",
+): Map<string, ResolvedCellIdentity> {
+  const identities = new Map<string, ResolvedCellIdentity>();
+  const matchedJournalKeys = new Set<string>();
+  const seenCanonicalKeys = new Set<string>();
+  for (const c of cells) {
+    const trialPath = join(c.cellDir, "trial.json");
+    const trialDoc = readJsonSafe(trialPath);
+    if (!trialDoc || typeof trialDoc !== "object" || !trialDoc.record || typeof trialDoc.record !== "object") {
+      throw new Error(errorCode + ": unreadable or malformed trial.json for cell " + c.cellName + " (" + trialPath + ")");
+    }
+    const rec = trialDoc.record as Record<string, any>;
+    const identity = resolveCellIdentity(c, rec, errorCode);
+    const canonicalKey = lookupSettledJournalKey(identity, journal, errorCode) ?? identity.recKey;
+    if (seenCanonicalKeys.has(canonicalKey)) {
+      throw new Error(
+        errorCode +
+          ": duplicate trial.json resolving to cell " +
+          identity.model +
+          "/" +
+          identity.arm +
+          "/" +
+          identity.task +
+          "/r" +
+          identity.round +
+          "-t" +
+          identity.trial,
+      );
+    }
+    seenCanonicalKeys.add(canonicalKey);
+    identities.set(c.cellDir, identity);
+    if (journal.entries.has(canonicalKey)) {
+      matchedJournalKeys.add(canonicalKey);
+    }
+  }
+  if (journal.entries.size === 0) return identities;
+  const missing: string[] = [];
+  for (const [k, { cell, record }] of journal.entries.entries()) {
+    if (isSkippedMathRecord(record)) continue;
+    if (!matchedJournalKeys.has(k)) {
+      missing.push(cell.model + "/" + cell.arm + "/" + cell.task + "/r" + cell.round + "-t" + cell.trial);
+    }
+  }
+  if (missing.length > 0) {
+    missing.sort();
+    const preview = missing.slice(0, 5).join(", ");
+    const suffix = missing.length > 5 ? " (+" + (missing.length - 5) + " more)" : "";
+    throw new Error(
+      errorCode +
+        ": missing trial.json for " +
+        missing.length +
+        " settled cell(s) recorded in cells.ndjson: " +
+        preview +
+        suffix,
+    );
+  }
+  return identities;
+}
+
 function sha256FileHex(file: string): string {
   return createHash("sha256").update(readFileSync(file)).digest("hex");
 }
@@ -2557,38 +3041,7 @@ export async function regradeRunDir(runDir: string, options: RegradeRunOptions =
     Boolean(options.tasksPath),
     options.tasksPath ? null : graderLockRawTasksSha,
   );
-  const loadJournalJudgments = (dir: string): Map<string, Record<string, any>> => {
-    const map = new Map<string, Record<string, any>>();
-    const cellsPath = join(dir, "cells.ndjson");
-    if (!existsSync(cellsPath)) return map;
-    for (const line of readFileSync(cellsPath, "utf8").split("\n")) {
-      if (!line.trim()) continue;
-      try {
-        const row = JSON.parse(line);
-        if (row?.cell && row.record && typeof row.record === "object") {
-          const k = [row.cell.model, row.cell.arm, row.cell.task, row.cell.round, row.cell.trial].join(" ");
-          map.set(k, row.record as Record<string, any>);
-        }
-      } catch {}
-    }
-    return map;
-  };
-  const mergeJournalRecord = (
-    rec: Record<string, any>,
-    cell: { model: string; arm: string; taskId: string },
-    judgedMap: Map<string, Record<string, any>>,
-  ): Record<string, any> => {
-    const k = [rec.model ?? cell.model, rec.arm ?? cell.arm, rec.task ?? rec.task_id ?? cell.taskId, rec.round ?? 1, rec.trial ?? 0].join(" ");
-    const entry = judgedMap.get(k);
-    if (!entry) return rec;
-    const sameSession = JSON.stringify([entry.termination, entry.turns]) === JSON.stringify([rec.termination, rec.turns]);
-    if (!sameSession) return rec;
-    return {
-      ...rec,
-      ...(entry.judge !== undefined ? { judge: entry.judge } : {}),
-      ...(rec.outcome_state === undefined && entry.outcome_state !== undefined ? { outcome_state: entry.outcome_state } : {}),
-    };
-  };
+
 
   const compiledTasksPath = join(absRun, "gskills-tasks", "tasks.json");
   const expectedTasksFileSha = typeof armsMeta?.call?.tasks_sha256 === "string" ? armsMeta.call.tasks_sha256 : null;
@@ -2697,17 +3150,34 @@ export async function regradeRunDir(runDir: string, options: RegradeRunOptions =
     compiledHasPrecheckPlaceholder,
   });
   const precheckPath = resolvedPrecheck.path;
-  const judgedMap = loadJournalJudgments(absRun);
+  const settledJournal = loadSettledJournalEntries(absRun, "E_REGRADE_INPUT");
   const cells = discoverRunCells(absRun);
+  const cellIdentities = assertJournalCellsPresentOnDisk(cells, settledJournal, "E_REGRADE_INPUT");
 
   for (const c of cells) {
     const trialPath = join(c.cellDir, "trial.json");
-    const trialDoc = readJsonSafe(trialPath);
-    if (!trialDoc || typeof trialDoc !== "object" || !trialDoc.record || typeof trialDoc.record !== "object") {
-      throw new Error("E_REGRADE_INPUT: unreadable or malformed trial.json for cell " + c.cellName + " (" + trialPath + ")");
+    const trialDoc = readJsonSafe(trialPath)!;
+    const identity = cellIdentities.get(c.cellDir)!;
+    const rec = mergeSettledJournalRecord(trialDoc.record as Record<string, any>, identity, settledJournal, "E_REGRADE_INPUT");
+    if (isSkippedMathRecord(rec)) continue;
+    const preflightGrading = readJsonSafe(join(c.cellDir, "grading.json"));
+    if (
+      typeof preflightGrading?.deliverable_archive_error === "string" &&
+      preflightGrading.deliverable_archive_error.trim().length > 0
+    ) {
+      throw new Error(
+        "E_REGRADE_INPUT: cannot regrade cell " +
+          identity.model +
+          "/" +
+          identity.arm +
+          "/" +
+          identity.task +
+          "/" +
+          c.cellName +
+          " because deliverable archiving failed during the run: " +
+          preflightGrading.deliverable_archive_error,
+      );
     }
-    const rec = mergeJournalRecord(trialDoc.record as Record<string, any>, c, judgedMap);
-    if (rec.outcome_state === "skipped_math") continue;
     const rawTask = tasksById.get(c.taskId);
     if (!rawTask) {
       throw new Error(
@@ -2758,12 +3228,12 @@ export async function regradeRunDir(runDir: string, options: RegradeRunOptions =
 
   for (const c of cells) {
     const trialDoc = readJsonSafe(join(c.cellDir, "trial.json"))!;
-    const rec = mergeJournalRecord(trialDoc.record as Record<string, any>, c, judgedMap);
-    if (rec.outcome_state === "skipped_math") continue;
+    const identity = cellIdentities.get(c.cellDir)!;
+    const rec = mergeSettledJournalRecord(trialDoc.record as Record<string, any>, identity, settledJournal, "E_REGRADE_INPUT");
+    if (isSkippedMathRecord(rec)) continue;
 
     const delta = trialDoc?.delta ?? readJsonSafe(join(c.cellDir, "delta.json"));
-    const callsDoc = readJsonSafe(join(c.cellDir, "host", "calls.json"));
-    const calls = Array.isArray(callsDoc?.calls) ? callsDoc.calls : [];
+    const calls = decodeHostCalls(readJsonSafe(join(c.cellDir, "host", "calls.json")));
     const transcript = readCellTranscript(c.cellDir);
     const sourceDir = resolveArchivedDeliverablesDir(c.cellDir, c.taskId);
     const rawTask = tasksById.get(c.taskId)!;
@@ -2812,10 +3282,10 @@ export async function regradeRunDir(runDir: string, options: RegradeRunOptions =
       skillActivated: rec.opened === true || rec.tried === true || isSkillActivatedByCalls(skill, calls),
       costUsd: typeof rec.cost_micros === "number" ? round6(rec.cost_micros / 1_000_000) : null,
       envelope: existingEnvelope,
-      arm: c.arm,
-      model: String(rec.model ?? c.model),
-      round: Number(rec.round ?? 1),
-      trial: Number(rec.trial ?? 0),
+      arm: identity.arm,
+      model: identity.model,
+      round: identity.round,
+      trial: identity.trial,
       traceDir: join(absRun, "diagnostics", "regrade"),
       parentEnv: options.parentEnv,
       timeoutMs: options.timeoutMs,
@@ -2920,6 +3390,8 @@ export interface AuditedTrialEntry {
   first_failure_check_id: string | null;
   first_failure_message: string | null;
   transcript_path: string | null;
+  grader_override?: boolean;
+  tasks_override?: boolean;
 }
 
 export interface TranscriptAuditReport {
@@ -2936,6 +3408,7 @@ export interface TranscriptAuditReport {
     regressive_flip_trials: number;
     negative_control_overtriggers: number;
     unexpected_control_passes: number;
+    diagnostic_override_trials: number;
   };
   surfaced: AuditedTrialEntry[];
 }
@@ -2972,39 +3445,21 @@ export function auditRunTranscripts(
     scorecard: TrialScorecard;
   }
 
-  const auditJournal = new Map<string, Record<string, any>>();
-  const auditCellsFile = join(absRun, "cells.ndjson");
-  if (existsSync(auditCellsFile)) {
-    for (const line of readFileSync(auditCellsFile, "utf8").split("\n")) {
-      if (!line.trim()) continue;
-      try {
-        const row = JSON.parse(line);
-        if (row?.cell && row.record && typeof row.record === "object") {
-          auditJournal.set([row.cell.model, row.cell.arm, row.cell.task, row.cell.round, row.cell.trial].join(" "), row.record);
-        }
-      } catch {}
-    }
-  }
+  const settledJournal = loadSettledJournalEntries(absRun, "E_AUDIT_INPUT");
+  const cellIdentities = assertJournalCellsPresentOnDisk(cells, settledJournal, "E_AUDIT_INPUT");
 
   const parsed: RawAudited[] = [];
   for (const c of cells) {
-    const trialDoc = readJsonSafe(join(c.cellDir, "trial.json"));
-    const baseRec = (trialDoc?.record ?? {}) as Record<string, any>;
-    const jKey = [baseRec.model ?? c.model, baseRec.arm ?? c.arm, baseRec.task ?? baseRec.task_id ?? c.taskId, baseRec.round ?? 1, baseRec.trial ?? 0].join(" ");
-    const jEntry = auditJournal.get(jKey);
-    const sameSess = jEntry && JSON.stringify([jEntry.termination, jEntry.turns]) === JSON.stringify([baseRec.termination, baseRec.turns]);
-    const rec = sameSess
-      ? {
-          ...baseRec,
-          ...(jEntry!.judge !== undefined ? { judge: jEntry!.judge } : {}),
-          ...(baseRec.outcome_state === undefined && jEntry!.outcome_state !== undefined ? { outcome_state: jEntry!.outcome_state } : {}),
-        }
-      : baseRec;
-    if (rec.outcome_state === "skipped_math") continue;
+    const trialPath = join(c.cellDir, "trial.json");
+    const trialDoc = readJsonSafe(trialPath)!;
+    const identity = cellIdentities.get(c.cellDir)!;
+    const rec = mergeSettledJournalRecord(trialDoc.record as Record<string, any>, identity, settledJournal, "E_AUDIT_INPUT");
+    if (isSkippedMathRecord(rec)) continue;
     const rewardDoc = readJsonSafe(join(c.cellDir, "reward.json")) as RewardRecord | null;
     const gradingDoc = readJsonSafe(join(c.cellDir, "grading.json")) as GradingRecord | null;
-    const callsDoc = readJsonSafe(join(c.cellDir, "host", "calls.json"));
-    const calls = Array.isArray(callsDoc?.calls) ? callsDoc.calls : [];
+    const graderOverride = rewardDoc?.grader_override === true || gradingDoc?.grader_override === true;
+    const tasksOverride = rewardDoc?.tasks_override === true || gradingDoc?.tasks_override === true;
+    const calls = decodeHostCalls(readJsonSafe(join(c.cellDir, "host", "calls.json")));
     const transcript = readCellTranscript(c.cellDir);
     const task = tasksById.get(c.taskId) ?? { id: c.taskId };
     const trigger = resolveTaskTriggerSpec(task);
@@ -3150,6 +3605,8 @@ export function auditRunTranscripts(
         first_failure_check_id: firstFailedCheck?.id ?? (effectiveFailure.infra_error ? "infra:" + effectiveFailure.infra_error : null),
         first_failure_message: firstFailedCheck?.message ?? effectiveFailure.reason ?? null,
         transcript_path: transcript.path ? relative(absRun, transcript.path).split(sep).join("/") : null,
+        ...(graderOverride ? { grader_override: true } : {}),
+        ...(tasksOverride ? { tasks_override: true } : {}),
       },
     });
   }
@@ -3229,6 +3686,7 @@ export function auditRunTranscripts(
       regressive_flip_trials: flipCount,
       negative_control_overtriggers: negOvertriggerCount,
       unexpected_control_passes: unexpectedControlPassCount,
+      diagnostic_override_trials: parsed.filter((p) => p.entry.grader_override || p.entry.tasks_override).length,
     },
     surfaced: flagged.slice(0, limit),
   };
@@ -3254,7 +3712,10 @@ export function formatTranscriptAuditReport(report: TranscriptAuditReport): stri
       " | neg_ctrl_overtriggers=" +
       report.totals.negative_control_overtriggers +
       " | unexpected_control_passes=" +
-      report.totals.unexpected_control_passes,
+      report.totals.unexpected_control_passes +
+      (report.totals.diagnostic_override_trials > 0
+        ? " | diagnostic_overrides=" + report.totals.diagnostic_override_trials
+        : ""),
   ];
   if (report.surfaced.length === 0) {
     lines.push("No failed, infra-error, regressive-flip, or surprising negative-control/control-pass trajectories found.");

@@ -38,8 +38,12 @@ import { pinProblems, runnerDir } from "./runner.ts";
 import {
   aggregateScorecards,
   buildTrialScorecard,
+  computeMissingDeliverables,
   computeRegressiveFlips,
+  decodeHostCalls,
+  evaluateStyleHygiene,
   extractVerificationCheckpoints,
+  listArchivedDeliverables,
   readCellTranscript,
   type GradingRecord,
   type RewardRecord,
@@ -555,7 +559,7 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
           if (!trial?.record) continue;
           const r = trial.record;
           if (r.outcome_state === "skipped_math" || (r.termination?.kind === "missing" && r.termination?.code === "SKIPPED_MATH")) continue;
-          const calls: Call[] = readJson(join(dir, "host", "calls.json"))?.calls ?? [];
+          const calls = decodeHostCalls(readJson(join(dir, "host", "calls.json"))) as Call[];
           const transcript =
             readPlainOrZstd(join(dir, "host", "transcript.ndjson"), join(dir, "host", "transcript.jsonl.zst")) ??
             readPlainOrZstd(join(dir, "host", "transcript.ndjson"), join(dir, "transcript.jsonl.zst")) ??
@@ -569,14 +573,17 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
           const entry = judged.get(key) as typeof r | undefined;
           const ownEntry = entry && JSON.stringify([entry.termination, entry.turns]) === JSON.stringify([r.termination, r.turns]);
           const passed = grade(task, { ...r, judge: ownEntry ? (entry.judge ?? null) : r.judge });
-          const rewardDoc = readJson(join(dir, "reward.json")) as RewardRecord | null;
-          const gradingDoc = readJson(join(dir, "grading.json")) as GradingRecord | null;
+          const rawRewardDoc = readJson(join(dir, "reward.json")) as RewardRecord | null;
+          const rawGradingDoc = readJson(join(dir, "grading.json")) as GradingRecord | null;
+          const verdictIsOverride =
+            rawRewardDoc?.grader_override === true ||
+            rawRewardDoc?.tasks_override === true ||
+            rawGradingDoc?.grader_override === true ||
+            rawGradingDoc?.tasks_override === true;
+          const rewardDoc = verdictIsOverride ? null : rawRewardDoc;
+          const gradingDoc = verdictIsOverride ? null : rawGradingDoc;
           const hasCompleteGrading = gradingDoc?.evidence_complete === true;
-          const rewardAuthoritative =
-            Boolean(rewardDoc) &&
-            hasCompleteGrading &&
-            rewardDoc!.grader_override !== true &&
-            rewardDoc!.tasks_override !== true;
+          const rewardAuthoritative = Boolean(rewardDoc) && hasCompleteGrading;
           const finalPass: boolean | null =
             passed === null
               ? null
@@ -600,15 +607,12 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
             http_status: typeof r.http_status === "number" ? r.http_status : null,
             empty_200: r.empty_200 === true,
           });
-          const gradingAuthoritative =
-            hasCompleteGrading &&
-            gradingDoc.grader_override !== true &&
-            gradingDoc.tasks_override !== true;
+          const gradingAuthoritative = hasCompleteGrading;
           const failure =
             classifiedFailure.infra_error !== null
               ? classifiedFailure
-              : gradingAuthoritative && gradingDoc.failure.infra_error !== null
-                ? gradingDoc.failure
+              : gradingAuthoritative && gradingDoc!.failure.infra_error !== null
+                ? gradingDoc!.failure
                 : passed === null && r.termination?.kind === "completed"
                   ? {
                       infra_error: null,
@@ -616,8 +620,8 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
                       excluded_from_model_pass_rate: false,
                       reason: null,
                     }
-                  : gradingAuthoritative && !(passed === false && gradingDoc.failure.model_failure === false)
-                    ? gradingDoc.failure
+                  : gradingAuthoritative && !(passed === false && gradingDoc!.failure.model_failure === false)
+                    ? gradingDoc!.failure
                     : classifiedFailure;
           const reconciledCheck: boolean | null =
             failure.infra_error !== null
@@ -631,7 +635,7 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
             ((allTasks.find((t) => t.id === task) ?? { id: task }) as Record<string, unknown>);
           const cellTranscriptText = transcript || readCellTranscript(dir).text;
           const trajectory = hasCompleteGrading
-            ? gradingDoc.trajectory
+            ? gradingDoc!.trajectory
             : computeRegressiveFlips(
                 extractVerificationCheckpoints({
                   transcriptText: cellTranscriptText,
@@ -672,20 +676,45 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
                 model_failure: failure.model_failure,
                 excluded_from_model_pass_rate: failure.excluded_from_model_pass_rate,
                 regraded_at: rewardDoc?.regraded_at ?? null,
-                ...(rewardDoc?.grader_override ? { grader_override: true } : {}),
-                ...(rewardDoc?.tasks_override ? { tasks_override: true } : {}),
                 ...(rewardDoc?.precheck_sha256 !== undefined ? { precheck_sha256: rewardDoc.precheck_sha256 } : {}),
               };
+          let styleHygiene = gradingDoc?.scorecard?.style_hygiene ?? null;
+          if (!styleHygiene) {
+            const rawDelta =
+              (trial?.delta && typeof trial.delta === "object" ? trial.delta : null) ??
+              readJson(join(dir, "delta.json"));
+            const deliverablesDir = join(dir, "deliverables");
+            const archived = existsSync(deliverablesDir)
+              ? listArchivedDeliverables(deliverablesDir)
+              : { files: [], dirs: [] };
+            const declaredDeliverables = Array.isArray(rawTaskObj.deliverables)
+              ? (rawTaskObj.deliverables as unknown[]).filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+              : null;
+            const protectedPaths = Array.isArray(rawTaskObj.protected_paths)
+              ? (rawTaskObj.protected_paths as unknown[]).filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+              : null;
+            const deliverablesMissing = computeMissingDeliverables(declaredDeliverables, archived.files, archived.dirs);
+            styleHygiene = evaluateStyleHygiene({
+              deliverables: declaredDeliverables,
+              deliverablesCopied: archived.files,
+              deliverablesCopiedDirs: archived.dirs,
+              deliverablesMissing,
+              protectedPaths,
+              delta: rawDelta && typeof rawDelta === "object" ? rawDelta : null,
+            });
+            if (
+              typeof rawGradingDoc?.deliverable_archive_error === "string" &&
+              rawGradingDoc.deliverable_archive_error.trim().length > 0
+            ) {
+              styleHygiene.deliverables_clean = false;
+              styleHygiene.clean = false;
+            }
+          }
           const scorecard = buildTrialScorecard({
             reward: effectiveReward,
             task: rawTaskObj,
             trajectory,
-            styleHygiene: gradingDoc?.scorecard?.style_hygiene ?? {
-              clean: true,
-              deliverables_clean: true,
-              protected_file_edits: [],
-              stray_temp_files: [],
-            },
+            styleHygiene,
             skillActivated: openedFinal || triedFinal,
             skillLoaded: openedFinal,
             turns: typeof r.agent_turns === "number" ? r.agent_turns : Array.isArray(r.turns) ? r.turns.length : 0,

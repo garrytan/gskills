@@ -4,13 +4,16 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { zstdCompressSync } from "node:zlib";
-import { applyReasoningGuardsToRunnerArgs, main, splitArgs } from "../../runner/src/cli.ts";
+import { applyReasoningGuardsToRunnerArgs, main, normalizeRunnerModelFlags, splitArgs } from "../../runner/src/cli.ts";
 import {
   applyPublicPrecheckGrading,
   finalizeRunVerdictFiles,
+  hydrateControlCacheReuse,
   loadResumedCooldownState,
   materializeCachedCellEvidence,
+  persistControlCacheEntries,
   runManagedRealHost,
+  wrapRigForDeliverableArchiving,
   wrapRigForEarlyStop,
 } from "../../runner/src/host-exec.ts";
 import { checkSkillEvals, loadPublicEvalPack, stagePublicEvalPack } from "../../runner/src/co-located.ts";
@@ -41,7 +44,9 @@ import {
   auditRunTranscripts,
   buildTrialScorecard,
   computeRegressiveFlips,
+  decodeHostCalls,
   extractVerificationCheckpoints,
+  finalizeSettledTrialVerdict,
   formatTranscriptAuditReport,
   hashGraderTree,
   isRealShellCheck,
@@ -2676,5 +2681,927 @@ describe("frontier eval-loop regression tests: verifier parity, delta filtering,
     const settledRec = buildRecord(settleRun);
     expect(settledRec.sessions.find((s) => s.task === "t-coloc")!.check).toBe(false);
     expect(settledRec.sessions.find((s) => s.task === "t-explicit")!.check).toBe(true);
+  });
+});
+
+describe("hardening regressions: calls decoding, override isolation, journal reconciliation, arm_failure, cached delta, mixed-model cap, and deliverable archiving", () => {
+  test("1. decodeHostCalls decodes both { calls: [...] } and bare arrays consistently across finalizeRunVerdictFiles and buildRecord", () => {
+    expect(decodeHostCalls([{ tool: "Bash", ok: true }])).toEqual([{ tool: "Bash", ok: true }]);
+    expect(decodeHostCalls({ calls: [{ tool: "Skill", ok: true }] })).toEqual([{ tool: "Skill", ok: true }]);
+    expect(decodeHostCalls({ other: 1 })).toEqual([]);
+    expect(decodeHostCalls(null)).toEqual([]);
+
+    const root = mkTemp("gskills-harden-calls-");
+    const runDir = join(root, "run");
+    const tasks = [{ id: "t-calls", prompt: "test calls", must: ["OK"] }];
+    const tasksJson = JSON.stringify(tasks);
+    mkdirSync(join(runDir, "gskills-tasks"), { recursive: true });
+    writeFileSync(join(runDir, "gskills-tasks", "tasks.json"), tasksJson);
+    writeFileSync(
+      join(runDir, "gskills-arms.json"),
+      JSON.stringify({
+        schema_version: 1,
+        call: {
+          skill: "citation-gate",
+          host: "claude",
+          models: ["claude-opus-5-5"],
+          tasks_only: false,
+          tasks_sha256: createHash("sha256").update(tasksJson).digest("hex"),
+          lock_sha256: null,
+          ext_sha256: null,
+        },
+        arms: { full: { kind: "full" } },
+      }),
+    );
+
+    const cellDir = join(runDir, "runs", "claude-opus-5-5", "full", "t-calls", "r1-t0");
+    mkdirSync(join(cellDir, "host"), { recursive: true });
+    const rec = {
+      model: "claude-opus-5-5",
+      arm: "full",
+      task: "t-calls",
+      round: 1,
+      trial: 0,
+      termination: { kind: "completed" },
+      check: true,
+      outcome_state: "pass",
+      turns: ["OK"],
+    };
+    writeFileSync(join(cellDir, "trial.json"), JSON.stringify({ record: rec }));
+    // Upstream format: { calls: [...] } with Skill activation + pass -> fail verification regression
+    writeFileSync(
+      join(cellDir, "host", "calls.json"),
+      JSON.stringify({
+        calls: [
+          { tool: "Skill", input: { skill: "gsk:citation-gate" }, ok: true },
+          { tool: "Bash", input: { command: "bun test" }, ok: true },
+          { tool: "Bash", input: { command: "bun test" }, ok: false },
+        ],
+      }),
+    );
+    writeFileSync(
+      join(runDir, "cells.ndjson"),
+      JSON.stringify({
+        cell: { model: "claude-opus-5-5", arm: "full", task: "t-calls", round: 1, trial: 0 },
+        record: rec,
+      }) + "\n",
+    );
+
+    const res = finalizeRunVerdictFiles({
+      out: runDir,
+      skill: "citation-gate",
+      tasksById: new Map(tasks.map((t) => [t.id, t as Record<string, unknown>])),
+      timeoutMs: 300_000,
+    });
+    expect(res.finalized).toBe(1);
+
+    const grading = JSON.parse(readFileSync(join(cellDir, "grading.json"), "utf8"));
+    expect(grading.scorecard.efficiency.tool_calls).toBe(3);
+    expect(grading.scorecard.process.skill_activated).toBe(true);
+    expect(grading.trajectory.regressive_flips).toBe(1);
+
+    // Also verify buildRecord handles bare-array calls.json identically
+    writeFileSync(
+      join(cellDir, "host", "calls.json"),
+      JSON.stringify([
+        { tool: "Skill", input: { skill: "gsk:citation-gate" }, ok: true },
+        { tool: "Bash", input: { command: "bun test" }, ok: true },
+      ]),
+    );
+    const built = buildRecord(runDir);
+    expect(built.sessions[0]!.calls).toBe(2);
+  });
+
+  test("2. buildRecord ignores grader_override and tasks_override verdicts in BOTH directions (pass=false and pass=true)", () => {
+    const root = mkTemp("gskills-harden-override-");
+    const runDir = join(root, "run");
+    const tasks = [
+      { id: "t-pass-grader-ov", prompt: "p1", must: ["OK"] },
+      { id: "t-pass-tasks-ov", prompt: "p2", must: ["OK"] },
+      { id: "t-fail-grader-ov", prompt: "p3", must: ["MUST_MATCH"] },
+    ];
+    const tasksJson = JSON.stringify(tasks);
+    mkdirSync(join(runDir, "gskills-tasks"), { recursive: true });
+    writeFileSync(join(runDir, "gskills-tasks", "tasks.json"), tasksJson);
+    writeFileSync(
+      join(runDir, "gskills-arms.json"),
+      JSON.stringify({
+        schema_version: 1,
+        call: {
+          skill: "citation-gate",
+          host: "claude",
+          models: ["claude-opus-5-5"],
+          tasks_only: false,
+          tasks_sha256: createHash("sha256").update(tasksJson).digest("hex"),
+          lock_sha256: null,
+          ext_sha256: null,
+        },
+        arms: { full: { kind: "full" } },
+      }),
+    );
+
+    const writeCell = (taskId: string, rec: Record<string, unknown>, reward: Record<string, unknown>, grading: Record<string, unknown>) => {
+      const dir = join(runDir, "runs", "claude-opus-5-5", "full", taskId, "r1-t0");
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "trial.json"), JSON.stringify({ record: { model: "claude-opus-5-5", arm: "full", task: taskId, round: 1, trial: 0, ...rec } }));
+      writeFileSync(join(dir, "reward.json"), JSON.stringify(reward));
+      writeFileSync(join(dir, "grading.json"), JSON.stringify(grading));
+    };
+
+    const dummyCard = buildTrialScorecard({
+      reward: {
+        schema_version: 1, reward: 0, pass: false, submission_exists: true, build_ok: false, checks_passed: 0, checks_total: 1,
+        overall_score: 0, infra_error: null, model_failure: true, excluded_from_model_pass_rate: false, regraded_at: "2026-12-11T00:00:00Z",
+      },
+      task: { id: "t" },
+      trajectory: computeRegressiveFlips([]),
+      styleHygiene: { clean: false, deliverables_clean: false, protected_file_edits: [], stray_temp_files: [] },
+      skillActivated: false,
+      skillLoaded: false,
+      turns: 1,
+      toolCalls: 0,
+      wallMs: 100,
+    });
+
+    // Canonical PASS overwritten by stricter experimental --precheck override (pass=false)
+    writeCell(
+      "t-pass-grader-ov",
+      { termination: { kind: "completed" }, check: true, turns: ["OK"] },
+      {
+        schema_version: 1, reward: 0, pass: false, submission_exists: true, build_ok: false, checks_passed: 0, checks_total: 1,
+        overall_score: 0, infra_error: null, model_failure: true, excluded_from_model_pass_rate: false,
+        regraded_at: "2026-12-11T00:00:00Z", grader_override: true,
+      },
+      {
+        schema_version: 1, task_id: "t-pass-grader-ov", skill: "citation-gate", verifier_boundary: "separate_artifact_only",
+        deliverables_mode: "workspace_filtered", deliverables_copied: [], deliverables_missing: [], grader_files_excluded: true,
+        excluded_paths: [], checks: [], evidence_complete: true, regraded_at: "2026-12-11T00:00:00Z", grader_override: true,
+        failure: { infra_error: null, model_failure: true, excluded_from_model_pass_rate: false, reason: "stricter experimental precheck" },
+        trajectory: computeRegressiveFlips([]), scorecard: dummyCard, envelope: captureTrialEnvelope({ timeoutMs: 300_000 }),
+      },
+    );
+
+    // Canonical PASS overwritten by stricter experimental --tasks override (pass=false)
+    writeCell(
+      "t-pass-tasks-ov",
+      { termination: { kind: "completed" }, check: true, turns: ["OK"] },
+      {
+        schema_version: 1, reward: 0, pass: false, submission_exists: true, build_ok: false, checks_passed: 0, checks_total: 1,
+        overall_score: 0, infra_error: null, model_failure: true, excluded_from_model_pass_rate: false,
+        regraded_at: "2026-12-11T00:00:00Z", tasks_override: true,
+      },
+      {
+        schema_version: 1, task_id: "t-pass-tasks-ov", skill: "citation-gate", verifier_boundary: "separate_artifact_only",
+        deliverables_mode: "workspace_filtered", deliverables_copied: [], deliverables_missing: [], grader_files_excluded: true,
+        excluded_paths: [], checks: [], evidence_complete: true, regraded_at: "2026-12-11T00:00:00Z", tasks_override: true,
+        failure: { infra_error: null, model_failure: true, excluded_from_model_pass_rate: false, reason: "stricter experimental tasks" },
+        trajectory: computeRegressiveFlips([]), scorecard: dummyCard, envelope: captureTrialEnvelope({ timeoutMs: 300_000 }),
+      },
+    );
+
+    // Canonical FAIL overwritten by looser experimental --precheck override (pass=true)
+    writeCell(
+      "t-fail-grader-ov",
+      { termination: { kind: "completed" }, check: false, turns: ["NOPE"] },
+      {
+        schema_version: 1, reward: 1, pass: true, submission_exists: true, build_ok: true, checks_passed: 1, checks_total: 1,
+        overall_score: 1, infra_error: null, model_failure: false, excluded_from_model_pass_rate: false,
+        regraded_at: "2026-12-11T00:00:00Z", grader_override: true,
+      },
+      {
+        schema_version: 1, task_id: "t-fail-grader-ov", skill: "citation-gate", verifier_boundary: "separate_artifact_only",
+        deliverables_mode: "workspace_filtered", deliverables_copied: [], deliverables_missing: [], grader_files_excluded: true,
+        excluded_paths: [], checks: [], evidence_complete: true, regraded_at: "2026-12-11T00:00:00Z", grader_override: true,
+        failure: { infra_error: null, model_failure: false, excluded_from_model_pass_rate: false, reason: null },
+        trajectory: computeRegressiveFlips([]), scorecard: dummyCard, envelope: captureTrialEnvelope({ timeoutMs: 300_000 }),
+      },
+    );
+
+    const record = buildRecord(runDir);
+    const passGrader = record.sessions.find((s) => s.task === "t-pass-grader-ov")!;
+    const passTasks = record.sessions.find((s) => s.task === "t-pass-tasks-ov")!;
+    const failGrader = record.sessions.find((s) => s.task === "t-fail-grader-ov")!;
+
+    expect(passGrader.check).toBe(true);
+    expect(passGrader.model_failure).toBe(false);
+    expect(passGrader.scorecard!.outcome.pass).toBe(true);
+    expect(passGrader.scorecard!.outcome.overall_score).toBe(1);
+    expect(passGrader.reward).toBeUndefined();
+
+    expect(passTasks.check).toBe(true);
+    expect(passTasks.model_failure).toBe(false);
+    expect(passTasks.scorecard!.outcome.pass).toBe(true);
+
+    expect(failGrader.check).toBe(false);
+    expect(failGrader.model_failure).toBe(true);
+    expect(failGrader.scorecard!.outcome.pass).toBe(false);
+
+    expect(record.by_arm.full!.passed).toBe(2);
+    expect(record.by_arm.full!.model_failures).toBe(1);
+  });
+
+  test("3. regradeRunDir and auditRunTranscripts fail loudly when a settled non-skipped cells.ndjson entry lacks trial.json on disk", async () => {
+    const root = mkTemp("gskills-harden-journal-");
+    const runDir = join(root, "run");
+    const tasks = [
+      { id: "t-present", prompt: "p1", must: ["OK"] },
+      { id: "t-missing", prompt: "p2", must: ["OK"] },
+      { id: "t-skipped", prompt: "p3", must: ["OK"] },
+    ];
+    mkdirSync(join(runDir, "gskills-tasks"), { recursive: true });
+    writeFileSync(join(runDir, "gskills-tasks", "raw-tasks.json"), JSON.stringify(tasks));
+    writeFileSync(
+      join(runDir, "gskills-arms.json"),
+      JSON.stringify({
+        call: { skill: "demo-skill", models: ["google/gemini-4-neon"], tasks_only: true },
+        arms: { full: { kind: "full" } },
+      }),
+    );
+
+    const presentDir = join(runDir, "runs", "google_gemini-4-neon", "full", "t-present", "r1-t0");
+    mkdirSync(presentDir, { recursive: true });
+    const presentRec = { model: "google/gemini-4-neon", arm: "full", task: "t-present", round: 1, trial: 0, termination: { kind: "completed" }, check: true, outcome_state: "pass", turns: ["OK"] };
+    const missingRec = { model: "google/gemini-4-neon", arm: "full", task: "t-missing", round: 1, trial: 0, termination: { kind: "completed" }, check: false, outcome_state: "fail", turns: ["BAD"] };
+    const skippedRec = { model: "google/gemini-4-neon", arm: "full", task: "t-skipped", round: 1, trial: 1, termination: { kind: "missing", code: "SKIPPED_MATH" }, outcome_state: "skipped_math", turns: [] };
+
+    writeFileSync(join(presentDir, "trial.json"), JSON.stringify({ record: presentRec }));
+    // Intentionally leave t-missing's directory without trial.json
+    mkdirSync(join(runDir, "runs", "google_gemini-4-neon", "full", "t-missing", "r1-t0"), { recursive: true });
+
+    writeFileSync(
+      join(runDir, "cells.ndjson"),
+      [
+        JSON.stringify({ cell: { model: "google/gemini-4-neon", arm: "full", task: "t-present", round: 1, trial: 0 }, record: presentRec }),
+        JSON.stringify({ cell: { model: "google/gemini-4-neon", arm: "full", task: "t-missing", round: 1, trial: 0 }, record: missingRec }),
+        JSON.stringify({ cell: { model: "google/gemini-4-neon", arm: "full", task: "t-skipped", round: 1, trial: 1 }, record: skippedRec }),
+      ].join("\n") + "\n",
+    );
+
+    await expect(regradeRunDir(runDir)).rejects.toThrow(/E_REGRADE_INPUT.*missing trial\.json.*t-missing/);
+    expect(existsSync(join(runDir, "regrade-summary.json"))).toBe(false);
+    expect(() => auditRunTranscripts(runDir)).toThrow(/E_AUDIT_INPUT.*missing trial\.json.*t-missing/);
+
+    // Restoring t-missing's trial.json while keeping skipped_math absent succeeds for both commands
+    writeFileSync(join(runDir, "runs", "google_gemini-4-neon", "full", "t-missing", "r1-t0", "trial.json"), JSON.stringify({ record: missingRec }));
+    const regraded = await regradeRunDir(runDir);
+    expect(regraded.trials_regraded).toBe(2);
+    const audited = auditRunTranscripts(runDir);
+    expect(audited.totals.trials).toBe(2);
+  });
+
+  test("4. offline regrade strictPass never promotes a non-completed arm_failure to pass", async () => {
+    const root = mkTemp("gskills-harden-armfail-");
+    const runDir = join(root, "run");
+    const passPrecheck = join(root, "always-pass.mjs");
+    writeFileSync(
+      passPrecheck,
+      'import { readFileSync } from "node:fs"; readFileSync(0, "utf8"); console.log(JSON.stringify({ ok: true, code: "OK", assertion: "pass", message: "ok", overall_score: 1 })); process.exit(0);\n',
+    );
+    mkdirSync(join(runDir, "gskills-tasks"), { recursive: true });
+    writeFileSync(
+      join(runDir, "gskills-tasks", "raw-tasks.json"),
+      JSON.stringify([
+        { id: "t-arm-refusal", prompt: "p", must: ["OK"] },
+        { id: "t-arm-crash", prompt: "p", must: ["OK"] },
+      ]),
+    );
+    writeFileSync(
+      join(runDir, "gskills-arms.json"),
+      JSON.stringify({ call: { skill: "demo-skill", models: ["claude-opus-5-5"] }, arms: { full: { kind: "full" } } }),
+    );
+
+    const refusalDir = join(runDir, "runs", "claude-opus-5-5", "full", "t-arm-refusal", "r1-t0");
+    mkdirSync(join(refusalDir, "deliverables"), { recursive: true });
+    writeFileSync(join(refusalDir, "deliverables", "out.txt"), "OK");
+    writeFileSync(
+      join(refusalDir, "trial.json"),
+      JSON.stringify({
+        record: {
+          model: "claude-opus-5-5",
+          arm: "full",
+          task: "t-arm-refusal",
+          round: 1,
+          trial: 0,
+          termination: { kind: "arm_failure", failure: "refusal" },
+          turns: ["OK"],
+        },
+      }),
+    );
+
+    const crashDir = join(runDir, "runs", "claude-opus-5-5", "full", "t-arm-crash", "r1-t0");
+    mkdirSync(join(crashDir, "deliverables"), { recursive: true });
+    writeFileSync(join(crashDir, "deliverables", "out.txt"), "OK");
+    writeFileSync(
+      join(crashDir, "trial.json"),
+      JSON.stringify({
+        record: {
+          model: "claude-opus-5-5",
+          arm: "full",
+          task: "t-arm-crash",
+          round: 1,
+          trial: 0,
+          termination: { kind: "arm_failure", failure: "harness_crash" },
+          turns: ["OK"],
+        },
+      }),
+    );
+
+    const regraded = await regradeRunDir(runDir, { precheckPath: passPrecheck });
+    const refusalRow = regraded.trials.find((t) => t.task_id === "t-arm-refusal")!;
+    expect(refusalRow.reward.pass).toBe(false);
+    expect(refusalRow.reward.model_failure).toBe(true);
+    expect(refusalRow.reward.infra_error).toBeNull();
+    expect(refusalRow.reward.overall_score).toBeLessThan(1);
+    const refusalGrading = JSON.parse(readFileSync(join(refusalDir, "grading.json"), "utf8"));
+    expect(refusalGrading.checks.some((c: any) => c.id === "termination" && c.passed === false)).toBe(true);
+
+    const crashRow = regraded.trials.find((t) => t.task_id === "t-arm-crash")!;
+    expect(crashRow.reward.pass).toBe(false);
+    expect(crashRow.reward.infra_error).toBe("oom_or_spawn_crash");
+    expect(crashRow.reward.model_failure).toBe(false);
+
+    // finalizeSettledTrialVerdict also refuses to promote arm_failure even when must matches
+    const settled = finalizeSettledTrialVerdict({
+      skill: "demo-skill",
+      task: { id: "t-arm-refusal", must: ["OK"] },
+      trialRecord: { termination: { kind: "arm_failure", failure: "refusal" }, turns: ["OK"] },
+    });
+    expect(settled.reward.pass).toBe(false);
+    expect(settled.reward.model_failure).toBe(true);
+  });
+
+  test("5. materializeCachedCellEvidence and hydrateControlCacheReuse persist payload.delta to delta.json for offline regrade parity", async () => {
+    const root = mkTemp("gskills-harden-delta-");
+    const runDir = join(root, "run");
+    mkdirSync(join(runDir, "gskills-tasks"), { recursive: true });
+    writeFileSync(
+      join(runDir, "gskills-tasks", "raw-tasks.json"),
+      JSON.stringify([{ id: "t-cached", prompt: "produce answer" }]),
+    );
+    writeFileSync(
+      join(runDir, "gskills-arms.json"),
+      JSON.stringify({ call: { skill: "demo-skill", models: ["claude-opus-5-5"] }, arms: { none: { kind: "target-absent" } } }),
+    );
+
+    const cellDir = join(runDir, "runs", "claude-opus-5-5", "none", "t-cached", "r1-t0");
+    const cachedDelta = { added: ["agent-out.txt"], changed: [], deleted: [] };
+    materializeCachedCellEvidence(
+      cellDir,
+      { model: "claude-opus-5-5", arm: "none", task: "t-cached", round: 1, trial: 0, termination: { kind: "completed" }, check: false, turns: ["done"] },
+      null,
+      {
+        files: {
+          "fixture.txt": Buffer.from("SECRET_FIXTURE_TOKEN").toString("base64"),
+          "agent-out.txt": Buffer.from("ordinary output").toString("base64"),
+        },
+        dirs: [],
+        truncated: false,
+        dropped: 0,
+      },
+      null,
+      cachedDelta,
+    );
+
+    expect(existsSync(join(cellDir, "delta.json"))).toBe(true);
+    expect(JSON.parse(readFileSync(join(cellDir, "delta.json"), "utf8"))).toEqual(cachedDelta);
+
+    // Precheck inspects gradeInput.output (which must exclude unchanged fixture.txt because delta.json was persisted!)
+    const precheck = join(root, "check-output.mjs");
+    writeFileSync(
+      precheck,
+      'import { readFileSync } from "node:fs"; const inp = JSON.parse(readFileSync(0, "utf8")); const hasSecret = String(inp.output || "").includes("SECRET_FIXTURE_TOKEN"); console.log(JSON.stringify({ ok: !hasSecret, code: hasSecret ? "E_FIXTURE_LEAK" : "OK", assertion: "delta_filter", message: hasSecret ? "unchanged fixture leaked into output" : "delta filter active" })); process.exit(hasSecret ? 1 : 0);\n',
+    );
+    const regraded = await regradeRunDir(runDir, { precheckPath: precheck });
+    expect(regraded.trials[0]!.reward.pass).toBe(true);
+
+    // Also verify hydrateControlCacheReuse carries delta into hydratedCells (deferMaterialize) and writes delta.json (immediate)
+    const cacheDir = join(root, "cache");
+    const fakeRepo = join(root, "repo");
+    mkdirSync(join(fakeRepo, "skills", "demo-skill"), { recursive: true });
+    writeFileSync(join(fakeRepo, "skills", "demo-skill", "SKILL.md"), "# demo\n");
+    const keyForCell = () => ({ kind: "session-v1", parts: { task: "t-cached" } });
+    const ctx = {
+      cacheDir,
+      mode: { mode: "enabled" as const, read: true, write: true, reason: "test" },
+      names: { none: "target-absent" as const },
+      builds: {
+        none: {
+          key: "arm-k1",
+          home: root,
+          image: "img:1",
+          home_tree_sha256: "h1",
+          gbrain_version: "0.10.0",
+          gbrain_tree_sha256: "g1",
+          skill: null,
+          copies: [],
+          plugins: [],
+          loadout: { sets: [], seed: null, replace: null },
+        },
+      },
+      skill: "demo-skill",
+      policySha: "p".repeat(64),
+      usersimModel: "claude-opus-5-5",
+      harnessVersion: "claude@1.0",
+      resolverMode: "static",
+      outputCaps: { "claude-opus-5-5": { max_output_tokens: null, session_output_cap: null } },
+      judgeModel: "gpt-6.2-astra",
+      precheckSha: null,
+      repoDir: fakeRepo,
+    };
+    const task = { id: "t-cached", prompt: "produce answer" };
+    // Persist via persistControlCacheEntries so cache keys match hydrateControlCacheReuse
+    const persisted = persistControlCacheEntries({
+      ctx,
+      journalEntries: [
+        {
+          cell: { model: "claude-opus-5-5", arm: "none", task: "t-cached", round: 1, trial: 0 },
+          key: keyForCell(),
+          record: { model: "claude-opus-5-5", arm: "none", task: "t-cached", round: 1, trial: 0, termination: { kind: "completed" }, check: true, outcome_state: "pass", turns: ["ok"] },
+          delta: cachedDelta,
+          judge_key: null,
+        },
+      ],
+      taskById: new Map([["t-cached", task]]),
+    });
+    expect(persisted.writes).toBe(1);
+
+    const outImmediate = join(root, "out-imm");
+    const hyd = hydrateControlCacheReuse({
+      ctx,
+      models: ["claude-opus-5-5"],
+      tasks: [task],
+      trials: 1,
+      rounds: [1],
+      existingReuse: new Map(),
+      keyForCell,
+      cellIdOf: (c) => [c.model, c.arm, c.task, c.round, c.trial].join(":"),
+      out: outImmediate,
+      deferMaterialize: false,
+      requireHostEvidence: false,
+    });
+    expect(hyd.hits).toBe(1);
+    const hitId = "claude-opus-5-5:none:t-cached:1:0";
+    expect(hyd.hydratedCells.get(hitId)?.delta).toEqual(cachedDelta);
+    expect(
+      JSON.parse(readFileSync(join(outImmediate, "runs", "claude-opus-5-5", "none", "t-cached", "r1-t0", "delta.json"), "utf8")),
+    ).toEqual(cachedDelta);
+  });
+
+  test("6. mixed-model Gemini-4 + non-Gemini --max-output-tokens < 24576 fails closed instead of rewriting shared flag, and repeated --model flags are preserved", () => {
+    // Mixed-model with explicit cap < 24576 fails closed cleanly with actionable fix
+    const mixedLow = applyReasoningGuardsToRunnerArgs(
+      ["--max-output-tokens", "20000", "--trials", "1"],
+      ["google/gemini-4-neon", "claude-opus-5-5"],
+    );
+    expect(mixedLow.ok).toBe(false);
+    if (!mixedLow.ok) {
+      expect(mixedLow.code).toBe("E_REASONING_GUARD");
+      expect(mixedLow.message).toContain("mixed-model");
+      expect(mixedLow.fix).toContain("24576");
+      expect(mixedLow.fix).toContain("separate calls");
+    }
+
+    // Mixed-model with >= 24576 passes untouched
+    const mixedSafe = applyReasoningGuardsToRunnerArgs(
+      ["--max-output-tokens", "24576", "--trials", "1"],
+      ["google/gemini-4-neon", "claude-opus-5-5"],
+    );
+    expect(mixedSafe.ok).toBe(true);
+    if (mixedSafe.ok) {
+      expect(mixedSafe.rest).toEqual(["--max-output-tokens", "24576", "--trials", "1"]);
+    }
+
+    // All-Gemini-4 still raises explicit cap in (16384, 24576) to 24576
+    const allGemini = applyReasoningGuardsToRunnerArgs(
+      ["--max-output-tokens=20000", "--trials", "1"],
+      ["google/gemini-4-neon", "google/gemini-4-carbon"],
+    );
+    expect(allGemini.ok).toBe(true);
+    if (allGemini.ok) {
+      expect(allGemini.rest).toEqual(["--max-output-tokens=24576", "--trials", "1"]);
+    }
+
+    // Repeated --model flags collapse into a single comma-separated --model arg accepted by upstream parseFlags
+    const normMulti = normalizeRunnerModelFlags([
+      "--model",
+      "google/gemini-4-neon",
+      "--model",
+      "claude-opus-5-5",
+    ]);
+    expect(normMulti.ok).toBe(true);
+    if (normMulti.ok) {
+      const modelFlags = normMulti.rest.filter((a) => a === "--model" || a.startsWith("--model="));
+      expect(modelFlags).toEqual(["--model"]);
+      const mIdx = normMulti.rest.indexOf("--model");
+      expect(normMulti.rest[mIdx + 1]).toBe("google/gemini-4-neon,claude-opus-5-5");
+      expect(normMulti.rest).toContain("--judge-model");
+      const jIdx = normMulti.rest.indexOf("--judge-model");
+      // Cross-family judge must not be Anthropic or Google when both are subjects
+      expect(normMulti.rest[jIdx + 1]).toBe("gpt-6.2-astra");
+    }
+  });
+
+  test("7. single-trial / full-k explicit --tasks runs archive deliverables without public prechecks and surface archive copy errors", () => {
+    const root = mkTemp("gskills-harden-archive-");
+    const runDir = join(root, "run");
+    const tasks = [
+      { id: "t-check", prompt: "with check", check: "true", deliverables: ["report.md"] },
+      { id: "t-nocheck", prompt: "must only", must: ["DONE"], deliverables: ["summary.txt"] },
+      { id: "t-err", prompt: "copy fails", check: "true", deliverables: ["out.md"] },
+    ];
+    const tasksById = new Map(tasks.map((t) => [t.id, t as Record<string, unknown>]));
+
+    const warnings: string[] = [];
+    const baseRig = {
+      sandbox: () => ({
+        step: () => ({ exitCode: 0, stdout: "", stderr: "", timedOut: false }),
+        agent: () => ({ exec: () => ({ exitCode: 0, stdout: "", stderr: "", timedOut: false }), stop: () => {} }),
+      }),
+    };
+
+    // Unmanaged single-trial / --full-k / custody path via wrapRigForDeliverableArchiving
+    const { rig: wrappedUnmanaged, deliverableArchiveErrors } = wrapRigForDeliverableArchiving(baseRig, {
+      tasksById,
+      onWarning: (m) => warnings.push(m),
+    });
+    const sb = wrappedUnmanaged.sandbox("before", false, "claude-opus-5-5");
+
+    // (a) Task with check: archives declared deliverable from grade/
+    const checkCell = join(runDir, "runs", "claude-opus-5-5", "before", "t-check", "r1-t0");
+    const checkGrade = join(checkCell, "grade");
+    mkdirSync(checkGrade, { recursive: true });
+    writeFileSync(join(checkGrade, "report.md"), "# Report\n");
+    writeFileSync(join(checkGrade, "stray.log"), "ignored\n");
+    sb.step("check", "true", "t-check", { work: checkGrade });
+    expect(existsSync(join(checkCell, "deliverables", "report.md"))).toBe(true);
+    expect(existsSync(join(checkCell, "deliverables", "stray.log"))).toBe(false);
+
+    // (b) Task without check: archives declared deliverable on agent.stop() from <cellDir>/work/<taskId>
+    const noCheckCell = join(runDir, "runs", "claude-opus-5-5", "before", "t-nocheck", "r1-t0");
+    const noCheckWork = join(noCheckCell, "work", "t-nocheck");
+    mkdirSync(noCheckWork, { recursive: true });
+    writeFileSync(join(noCheckWork, "summary.txt"), "Summary body\n");
+    const agentSess = sb.agent("t-nocheck", { work: noCheckWork });
+    agentSess.stop();
+    expect(existsSync(join(noCheckCell, "deliverables", "summary.txt"))).toBe(true);
+
+    // (c) Calibration sandbox never archives deliverables
+    const calSb = wrappedUnmanaged.sandbox("before", true, "claude-opus-5-5");
+    const calCell = join(runDir, "calibration", "c0");
+    const calGrade = join(calCell, "grade");
+    mkdirSync(calGrade, { recursive: true });
+    writeFileSync(join(calGrade, "report.md"), "cal\n");
+    calSb.step("check", "true", "t-check", { work: calGrade });
+    expect(existsSync(join(calCell, "deliverables"))).toBe(false);
+
+    // (d) Archive copy failure is surfaced via warning, archiveErrors map, and finalized grading.json
+    const errCell = join(runDir, "runs", "claude-opus-5-5", "before", "t-err", "r1-t0");
+    const errGrade = join(errCell, "grade");
+    mkdirSync(errGrade, { recursive: true });
+    writeFileSync(join(errGrade, "out.md"), "ok\n");
+    // Place an unremovable read-only parent with a nested file so rmSync/mkdirSync fails with EACCES
+    const errDeliv = join(errCell, "deliverables");
+    mkdirSync(join(errDeliv, "locked"), { recursive: true });
+    writeFileSync(join(errDeliv, "locked", "keep"), "x");
+    chmodSync(errCell, 0o500);
+    try {
+      sb.step("check", "true", "t-err", { work: errGrade });
+    } finally {
+      chmodSync(errCell, 0o755);
+    }
+    expect(warnings.some((w) => w.includes("WARN E_DELIVERABLE_ARCHIVE") && w.includes("t-err"))).toBe(true);
+    expect(deliverableArchiveErrors.has(errCell)).toBe(true);
+
+    // Finalize settled verdicts: t-check gets deliverables_clean=true, t-nocheck gets summary.txt, t-err surfaces deliverable_archive_error
+    for (const [taskId, cell] of [["t-check", checkCell], ["t-nocheck", noCheckCell], ["t-err", errCell]] as const) {
+      writeFileSync(
+        join(cell, "trial.json"),
+        JSON.stringify({ record: { model: "claude-opus-5-5", arm: "before", task: taskId, round: 1, trial: 0, termination: { kind: "completed" }, check: true, outcome_state: "pass", turns: ["DONE"] } }),
+      );
+    }
+    writeFileSync(
+      join(runDir, "cells.ndjson"),
+      ["t-check", "t-nocheck", "t-err"]
+        .map((taskId) =>
+          JSON.stringify({
+            cell: { model: "claude-opus-5-5", arm: "before", task: taskId, round: 1, trial: 0 },
+            record: { model: "claude-opus-5-5", arm: "before", task: taskId, round: 1, trial: 0, termination: { kind: "completed" }, check: true, outcome_state: "pass", turns: ["DONE"] },
+          }),
+        )
+        .join("\n") + "\n",
+    );
+    const fin = finalizeRunVerdictFiles({
+      out: runDir,
+      skill: "demo-skill",
+      tasksById,
+      deliverableArchiveErrors,
+      timeoutMs: 300_000,
+    });
+    expect(fin.finalized).toBe(3);
+
+    const checkGrading = JSON.parse(readFileSync(join(checkCell, "grading.json"), "utf8"));
+    expect(checkGrading.deliverables_copied).toEqual(["report.md"]);
+    expect(checkGrading.scorecard.style_hygiene.deliverables_clean).toBe(true);
+
+    const noCheckGrading = JSON.parse(readFileSync(join(noCheckCell, "grading.json"), "utf8"));
+    expect(noCheckGrading.deliverables_copied).toEqual(["summary.txt"]);
+    expect(noCheckGrading.scorecard.style_hygiene.deliverables_clean).toBe(true);
+
+    const errGrading = JSON.parse(readFileSync(join(errCell, "grading.json"), "utf8"));
+    expect(typeof errGrading.deliverable_archive_error).toBe("string");
+    expect(errGrading.scorecard.style_hygiene.deliverables_clean).toBe(false);
+    expect(errGrading.scorecard.style_hygiene.clean).toBe(false);
+
+    // Also verify wrapRigForEarlyStop archives deliverables on full-k explicit --tasks (stagedPack=null) and surfaces errors
+    const managedWarnings: string[] = [];
+    const managedWrap = wrapRigForEarlyStop(
+      { ...baseRig, bind: async () => ({}), finalize: async () => ({}), driver: () => ({}) },
+      { out: join(root, "managed"), plannedTrials: 1, fullK: true, stagedPack: null, tasksById, onWarning: (m) => managedWarnings.push(m) },
+    );
+    const mSb = managedWrap.rig.sandbox("before", false, "claude-opus-5-5");
+    const mCell = join(root, "managed", "runs", "claude-opus-5-5", "before", "t-check", "r1-t0");
+    const mGrade = join(mCell, "grade");
+    mkdirSync(mGrade, { recursive: true });
+    writeFileSync(join(mGrade, "report.md"), "managed full-k\n");
+    mSb.step("check", "true", "t-check", { work: mGrade });
+    expect(existsSync(join(mCell, "deliverables", "report.md"))).toBe(true);
+    expect(managedWarnings).toEqual([]);
+  });
+
+  test("8. round-1 hardening: resume replaces stale deliverables, settlement is idempotent on termination, io_errors surface, archive error persists & blocks regrade, override recomputes hygiene, 1-to-1 journal identity & dir deliverables", async () => {
+    const root = mkTemp("gskills-harden-r1-");
+
+    // (a) Stale deliverables/ on --resume is overwritten by wrapRigForDeliverableArchiving on stop()
+    const resumeRun = join(root, "resume-run");
+    const rCell = join(resumeRun, "runs", "claude-opus-5-5", "before", "t-nocheck", "r1-t0");
+    mkdirSync(join(rCell, "deliverables"), { recursive: true });
+    writeFileSync(join(rCell, "deliverables", "summary.txt"), "stale-attempt-1\n");
+    const rWork = join(rCell, "work", "t-nocheck");
+    mkdirSync(rWork, { recursive: true });
+    writeFileSync(join(rWork, "summary.txt"), "fresh-attempt-2\n");
+    const baseRig = {
+      sandbox: () => ({
+        step: () => ({ exitCode: 0, stdout: "", stderr: "", timedOut: false }),
+        agent: () => ({ stop: () => {} }),
+      }),
+    };
+    const rTasks = new Map([["t-nocheck", { id: "t-nocheck", prompt: "p", must: ["OK"], deliverables: ["summary.txt"] }]]);
+    const wrappedResume = wrapRigForDeliverableArchiving(baseRig, { tasksById: rTasks });
+    const rSession = wrappedResume.rig.sandbox("before", false, "claude-opus-5-5").agent("t-nocheck", { work: rWork });
+    rSession.stop();
+    expect(readFileSync(join(rCell, "deliverables", "summary.txt"), "utf8")).toBe("fresh-attempt-2\n");
+    expect(wrappedResume.deliverableArchiveSucceeded.has(rCell)).toBe(true);
+
+    // (b) Repeated finalizeSettledTrialVerdict on non-completed arm_failure does not duplicate termination check
+    const firstSettled = finalizeSettledTrialVerdict({
+      skill: "demo-skill",
+      task: { id: "t-arm", must: ["OK"] },
+      trialRecord: { termination: { kind: "arm_failure", failure: "refusal" }, turns: ["OK"] },
+    });
+    const secondSettled = finalizeSettledTrialVerdict({
+      skill: "demo-skill",
+      task: { id: "t-arm", must: ["OK"] },
+      trialRecord: { termination: { kind: "arm_failure", failure: "refusal" }, turns: ["OK"] },
+      provisionalGrading: firstSettled.grading,
+      provisionalReward: firstSettled.reward,
+    });
+    expect(secondSettled.grading.checks.filter((c) => c.id === "termination")).toHaveLength(1);
+    expect(secondSettled.reward.pass).toBe(false);
+    expect(secondSettled.reward.model_failure).toBe(true);
+
+    // (c) Unreadable deliverable file reports io_errors instead of silent excluded
+    const unreadableSrc = join(root, "unreadable-src");
+    const unreadableDst = join(root, "unreadable-dst");
+    mkdirSync(unreadableSrc, { recursive: true });
+    const secretFile = join(unreadableSrc, "report.md");
+    writeFileSync(secretFile, "locked\n");
+    chmodSync(secretFile, 0o000);
+    try {
+      const staged = stageDeliverablesForVerifier(unreadableSrc, ["report.md"]);
+      try {
+        expect(staged.io_errors.length).toBeGreaterThan(0);
+        expect(staged.excluded).not.toContain("report.md");
+      } finally {
+        staged.cleanup();
+      }
+      const archived = archiveTrialDeliverables(unreadableSrc, unreadableDst, ["report.md"]);
+      expect(archived.io_errors.length).toBeGreaterThan(0);
+      expect(archived.copied).toEqual([]);
+      expect(existsSync(unreadableDst)).toBe(false);
+    } finally {
+      chmodSync(secretFile, 0o644);
+    }
+
+    // (d) deliverable_archive_error persists across resume when cell is skipped, clears when superseded, and blocks regradeRunDir
+    const archErrRun = join(root, "arch-err-run");
+    const aeCell = join(archErrRun, "runs", "claude-opus-5-5", "full", "t-ae", "r1-t0");
+    mkdirSync(aeCell, { recursive: true });
+    mkdirSync(join(archErrRun, "gskills-tasks"), { recursive: true });
+    const aeTasks = [{ id: "t-ae", prompt: "ae", must: ["OK"], deliverables: ["out.md"] }];
+    writeFileSync(join(archErrRun, "gskills-tasks", "tasks.json"), JSON.stringify(aeTasks));
+    writeFileSync(
+      join(archErrRun, "gskills-arms.json"),
+      JSON.stringify({
+        schema_version: 1,
+        call: { skill: "demo-skill", host: "claude", models: ["claude-opus-5-5"], tasks_only: true },
+        arms: { full: { kind: "full" } },
+      }),
+    );
+    const aeRec = { model: "claude-opus-5-5", arm: "full", task: "t-ae", round: 1, trial: 0, termination: { kind: "completed" }, check: true, outcome_state: "pass", turns: ["OK"] };
+    writeFileSync(join(aeCell, "trial.json"), JSON.stringify({ record: aeRec }));
+    writeFileSync(
+      join(archErrRun, "cells.ndjson"),
+      JSON.stringify({ cell: { model: "claude-opus-5-5", arm: "full", task: "t-ae", round: 1, trial: 0 }, record: aeRec }) + "\n",
+    );
+    const aeTaskMap = new Map(aeTasks.map((t) => [t.id, t as Record<string, unknown>]));
+    finalizeRunVerdictFiles({
+      out: archErrRun,
+      skill: "demo-skill",
+      tasksById: aeTaskMap,
+      deliverableArchiveErrors: new Map([[aeCell, "EACCES: copy failed"]]),
+      timeoutMs: 300_000,
+    });
+    finalizeRunVerdictFiles({
+      out: archErrRun,
+      skill: "demo-skill",
+      tasksById: aeTaskMap,
+      timeoutMs: 300_000,
+    });
+    const persistedAeGrading = JSON.parse(readFileSync(join(aeCell, "grading.json"), "utf8"));
+    expect(persistedAeGrading.deliverable_archive_error).toBe("EACCES: copy failed");
+    await expect(regradeRunDir(archErrRun)).rejects.toThrow(/E_REGRADE_INPUT.*deliverable archiving failed/);
+    mkdirSync(join(aeCell, "deliverables"), { recursive: true });
+    writeFileSync(join(aeCell, "deliverables", "out.md"), "recovered\n");
+    finalizeRunVerdictFiles({
+      out: archErrRun,
+      skill: "demo-skill",
+      tasksById: aeTaskMap,
+      deliverableArchiveSucceeded: new Set([aeCell]),
+      timeoutMs: 300_000,
+    });
+    const clearedAeGrading = JSON.parse(readFileSync(join(aeCell, "grading.json"), "utf8"));
+    expect(clearedAeGrading.deliverable_archive_error).toBeUndefined();
+    expect(clearedAeGrading.scorecard.style_hygiene.deliverables_clean).toBe(true);
+
+    // (e) buildRecord recomputes canonical style_hygiene from original task + delta.json when ignoring override grading.json
+    const ovRun = join(root, "override-hygiene-run");
+    mkdirSync(join(ovRun, "gskills-tasks"), { recursive: true });
+    mkdirSync(join(ovRun, "skill"), { recursive: true });
+    const skillMd = "---\nname: demo-skill\ndescription: demo\n---\n\n1. Do the thing.\n";
+    writeFileSync(join(ovRun, "skill", "SKILL.md"), skillMd);
+    const ovRawTasks = [{ id: "t-ov", prompt: "ov", must: ["OK"], deliverables: ["out.md"], protected_paths: ["config/locked.json"] }];
+    const ovTasksJson = JSON.stringify([{ id: "t-ov", prompt: "ov", must: ["OK"] }]);
+    writeFileSync(join(ovRun, "gskills-tasks", "raw-tasks.json"), JSON.stringify(ovRawTasks));
+    writeFileSync(join(ovRun, "gskills-tasks", "tasks.json"), ovTasksJson);
+    writeFileSync(
+      join(ovRun, "gskills-arms.json"),
+      JSON.stringify({
+        schema_version: 1,
+        call: {
+          skill: "demo-skill",
+          host: "claude",
+          models: ["claude-opus-5-5"],
+          tasks_only: null,
+          tasks_sha256: createHash("sha256").update(ovTasksJson).digest("hex"),
+          lock_sha256: null,
+          ext_sha256: null,
+        },
+        arms: { before: { kind: "full" } },
+      }),
+    );
+    const ovCell = join(ovRun, "runs", "claude-opus-5-5", "before", "t-ov", "r1-t0");
+    mkdirSync(join(ovCell, "deliverables"), { recursive: true });
+    writeFileSync(join(ovCell, "deliverables", "out.md"), "ok\n");
+    writeFileSync(join(ovCell, "delta.json"), JSON.stringify({ added: ["out.md", "scratch.tmp"], changed: ["config/locked.json"], deleted: [] }));
+    writeFileSync(
+      join(ovCell, "trial.json"),
+      JSON.stringify({ record: { model: "claude-opus-5-5", arm: "before", task: "t-ov", round: 1, trial: 0, termination: { kind: "completed" }, check: true, turns: ["OK"], opened: true } }),
+    );
+    writeFileSync(
+      join(ovCell, "grading.json"),
+      JSON.stringify({
+        schema_version: 1,
+        tasks_override: true,
+        evidence_complete: true,
+        failure: { infra_error: null, model_failure: false, excluded_from_model_pass_rate: false, reason: null },
+        trajectory: computeRegressiveFlips([]),
+        scorecard: { style_hygiene: { clean: true, deliverables_clean: true, protected_file_edits: [], stray_temp_files: [] } },
+      }),
+    );
+    const ovRecord = buildRecord(ovRun);
+    const ovSession = ovRecord.sessions.find((s) => s.task === "t-ov")!;
+    expect(ovSession.scorecard?.style_hygiene.clean).toBe(false);
+    expect(ovSession.scorecard?.style_hygiene.protected_file_edits).toEqual(["config/locked.json"]);
+    expect(ovSession.scorecard?.style_hygiene.stray_temp_files).toEqual(["scratch.tmp"]);
+
+    // (f) Strict 1-to-1 journal reconciliation: rejects conflicting coordinates & uses parsed r2-t1 path coords
+    const idRun = join(root, "identity-run");
+    mkdirSync(join(idRun, "gskills-tasks"), { recursive: true });
+    writeFileSync(join(idRun, "gskills-tasks", "tasks.json"), JSON.stringify([{ id: "t-id", prompt: "id", must: ["OK"] }]));
+    writeFileSync(join(idRun, "gskills-tasks", "tasks.ext.json"), JSON.stringify({ tasks: { "t-id": { judge: "check" } } }));
+    writeFileSync(
+      join(idRun, "gskills-arms.json"),
+      JSON.stringify({
+        schema_version: 1,
+        call: { skill: "demo-skill", host: "claude", models: ["google/gemini-4-neon"], tasks_only: true },
+        arms: { full: { kind: "full" } },
+      }),
+    );
+    const r2t1Cell = join(idRun, "runs", "google_gemini-4-neon", "full", "t-id", "r2-t1");
+    mkdirSync(r2t1Cell, { recursive: true });
+    writeFileSync(
+      join(r2t1Cell, "trial.json"),
+      JSON.stringify({ record: { model: "google/gemini-4-neon", arm: "full", task: "t-id", termination: { kind: "completed" }, turns: ["OK"] } }),
+    );
+    writeFileSync(
+      join(idRun, "cells.ndjson"),
+      JSON.stringify({
+        cell: { model: "google/gemini-4-neon", arm: "full", task: "t-id", round: 2, trial: 1 },
+        record: { model: "google/gemini-4-neon", arm: "full", task: "t-id", round: 2, trial: 1, termination: { kind: "completed" }, judge: "done", outcome_state: "pass", turns: ["OK"] },
+      }) + "\n",
+    );
+    const regradedR2T1 = await regradeRunDir(idRun);
+    expect(regradedR2T1.trials).toHaveLength(1);
+    expect(regradedR2T1.trials[0]!.reward.pass).toBe(true);
+    writeFileSync(
+      join(r2t1Cell, "trial.json"),
+      JSON.stringify({ record: { model: "google/gemini-4-neon", arm: "full", task: "t-id", round: 1, trial: 0, termination: { kind: "completed" }, turns: ["OK"] } }),
+    );
+    await expect(regradeRunDir(idRun)).rejects.toThrow(/E_REGRADE_INPUT.*conflicts with directory r2-t1/);
+    expect(() => auditRunTranscripts(idRun)).toThrow(/E_AUDIT_INPUT.*conflicts with directory r2-t1/);
+
+    // (g) Directory deliverables pass settlement AND missing declared deliverables emit failing deliverable:<norm> check
+    const dirDeliverableSettled = finalizeSettledTrialVerdict({
+      skill: "demo-skill",
+      task: { id: "t-dir", deliverables: ["empty-dir"] },
+      trialRecord: { termination: { kind: "completed" }, check: true, turns: ["done"] },
+      archivedDeliverables: [],
+      archivedDeliverableDirs: ["empty-dir"],
+    });
+    expect(dirDeliverableSettled.reward.pass).toBe(true);
+    expect(dirDeliverableSettled.grading.deliverables_missing).toEqual([]);
+    expect(dirDeliverableSettled.grading.scorecard.style_hygiene.deliverables_clean).toBe(true);
+    expect(dirDeliverableSettled.grading.checks.some((c) => c.id === "deliverable:empty-dir" && c.passed)).toBe(true);
+
+    const missingDeliverableSettled = finalizeSettledTrialVerdict({
+      skill: "demo-skill",
+      task: { id: "t-miss-deliv", deliverables: ["required.txt"] },
+      trialRecord: { termination: { kind: "completed" }, check: true, turns: ["done"] },
+      archivedDeliverables: [],
+      archivedDeliverableDirs: [],
+    });
+    expect(missingDeliverableSettled.reward.pass).toBe(false);
+    expect(missingDeliverableSettled.reward.model_failure).toBe(true);
+    expect(missingDeliverableSettled.grading.checks.some((c) => c.id === "deliverable:required.txt" && !c.passed)).toBe(true);
+
+    // (h) Empty-dir deliverables_copied_dirs survives settlement when priorGrading is passed
+    const settledFromPrior = finalizeSettledTrialVerdict({
+      skill: "demo-skill",
+      task: { id: "t-dir", deliverables: ["empty-dir"] },
+      trialRecord: { termination: { kind: "completed" }, check: true, turns: ["done"] },
+      provisionalGrading: dirDeliverableSettled.grading,
+      provisionalReward: dirDeliverableSettled.reward,
+    });
+    expect(settledFromPrior.grading.deliverables_copied_dirs).toEqual(["empty-dir"]);
+    expect(settledFromPrior.grading.scorecard.style_hygiene.deliverables_clean).toBe(true);
+    expect(settledFromPrior.grading.scorecard.style_hygiene.clean).toBe(true);
+
+    // (i) auditRunTranscripts surfaces explicit diagnostic_override provenance when override verdicts are present
+    const ovAuditRun = join(root, "ov-audit-run");
+    mkdirSync(join(ovAuditRun, "gskills-tasks"), { recursive: true });
+    writeFileSync(join(ovAuditRun, "gskills-tasks", "tasks.json"), JSON.stringify([{ id: "t-aud", prompt: "aud", must: ["OK"] }]));
+    writeFileSync(join(ovAuditRun, "gskills-arms.json"), JSON.stringify({ schema_version: 1, call: { skill: "demo-skill", host: "claude", models: ["claude-opus-5-5"], tasks_only: null }, arms: { full: { kind: "full" } } }));
+    const audCell = join(ovAuditRun, "runs", "claude-opus-5-5", "full", "t-aud", "r1-t0");
+    mkdirSync(audCell, { recursive: true });
+    writeFileSync(join(audCell, "trial.json"), JSON.stringify({ record: { model: "claude-opus-5-5", arm: "full", task: "t-aud", round: 1, trial: 0, termination: { kind: "completed" }, check: false, outcome_state: "fail", turns: ["NO"] } }));
+    const ovAudReward = { schema_version: 1 as const, reward: 1, pass: true, submission_exists: true, build_ok: true, checks_passed: 1, checks_total: 1, overall_score: 1, infra_error: null, model_failure: false, excluded_from_model_pass_rate: false, regraded_at: "2026-12-11T00:00:00Z", tasks_override: true };
+    const ovAudCard = buildTrialScorecard({ reward: ovAudReward, task: { id: "t-aud" }, trajectory: computeRegressiveFlips([]), styleHygiene: { clean: true, deliverables_clean: true, protected_file_edits: [], stray_temp_files: [] }, skillActivated: false, skillLoaded: false, turns: 1, toolCalls: 0, wallMs: null, usage: null, costUsd: null });
+    writeFileSync(join(audCell, "reward.json"), JSON.stringify(ovAudReward));
+    writeFileSync(join(audCell, "grading.json"), JSON.stringify({ schema_version: 1, tasks_override: true, evidence_complete: true, regraded_at: "2026-12-11T00:00:00Z", failure: { infra_error: null, model_failure: false, excluded_from_model_pass_rate: false, reason: null }, trajectory: computeRegressiveFlips([]), scorecard: ovAudCard }));
+    const auditedOv = auditRunTranscripts(ovAuditRun);
+    expect(auditedOv.totals.diagnostic_override_trials).toBe(1);
+    expect(formatTranscriptAuditReport(auditedOv)).toContain("diagnostic_overrides=1");
+
+    // (j) materializeCachedCellEvidence deletes stale delta.json when cached control has delta: null
+    const staleDeltaCell = join(root, "stale-delta-cell");
+    mkdirSync(staleDeltaCell, { recursive: true });
+    writeFileSync(join(staleDeltaCell, "delta.json"), JSON.stringify({ changed: ["config/locked.json"] }));
+    materializeCachedCellEvidence(staleDeltaCell, { model: "claude-opus-5-5", arm: "none", task: "t1", round: 1, trial: 0, termination: { kind: "completed" }, turns: ["OK"] }, null, null, null, null);
+    expect(existsSync(join(staleDeltaCell, "delta.json"))).toBe(false);
+
+    // (k) Malformed non-trailing cells.ndjson line fails closed while trailing truncated JSON is tolerated
+    const badJournalRun = join(root, "bad-journal-run");
+    mkdirSync(join(badJournalRun, "gskills-tasks"), { recursive: true });
+    writeFileSync(join(badJournalRun, "gskills-tasks", "tasks.json"), JSON.stringify([{ id: "t-bj", prompt: "bj", must: ["OK"] }]));
+    writeFileSync(join(badJournalRun, "gskills-arms.json"), JSON.stringify({ schema_version: 1, call: { skill: "demo-skill", host: "claude", models: ["claude-opus-5-5"], tasks_only: null }, arms: { full: { kind: "full" } } }));
+    const bjCell = join(badJournalRun, "runs", "claude-opus-5-5", "full", "t-bj", "r1-t0");
+    mkdirSync(bjCell, { recursive: true });
+    const bjRec = { model: "claude-opus-5-5", arm: "full", task: "t-bj", round: 1, trial: 0, termination: { kind: "completed" }, check: true, outcome_state: "pass", turns: ["OK"] };
+    writeFileSync(join(bjCell, "trial.json"), JSON.stringify({ record: bjRec }));
+    writeFileSync(join(badJournalRun, "cells.ndjson"), "{corrupt\n" + JSON.stringify({ cell: { model: "claude-opus-5-5", arm: "full", task: "t-bj", round: 1, trial: 0 }, record: bjRec }) + "\n");
+    await expect(regradeRunDir(badJournalRun)).rejects.toThrow(/E_REGRADE_INPUT.*malformed JSON in cells\.ndjson at line 1/);
+    expect(() => auditRunTranscripts(badJournalRun)).toThrow(/E_AUDIT_INPUT.*malformed JSON in cells\.ndjson at line 1/);
+    writeFileSync(join(badJournalRun, "cells.ndjson"), JSON.stringify({ cell: { model: "claude-opus-5-5", arm: "full", task: "t-bj", round: 1, trial: 0 }, record: bjRec }) + "\n{\"cell\":{\"model\":\"truncated\n");
+    expect((await regradeRunDir(badJournalRun)).trials).toHaveLength(1);
   });
 });
