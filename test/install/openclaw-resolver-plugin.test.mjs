@@ -1423,5 +1423,25 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     expect(rbLegacyDry.status, rbLegacyDry.out).toBe(0);
     const rbLegacyOk = install(REPO, ['--rollback', '--yes'], hLegacyPlan.env);
     expect(rbLegacyOk.status, rbLegacyOk.out).toBe(0);
+
+    // 8b. Existing working linked plugin -> unapplied --config-plan -> --rollback restores prior files and preserves existing registration
+    const hUpgradePlan = makeFakeOpenclawEnv('oc-hs-upgrade-plan-rb');
+    const rInitial = install(REPO, ['--harness', 'openclaw', '--standalone', '--resolver-only', '--yes', '--no-schedule'], hUpgradePlan.env);
+    expect(rInitial.status, rInitial.out).toBe(0);
+    const upgPluginDir = readJson(hUpgradePlan.paths.state).harnesses.openclaw.plugin_dir;
+    const beforePkg = fs.readFileSync(path.join(upgPluginDir, 'package.json'), 'utf8');
+    const beforeCfg = readJson(hUpgradePlan.cfgPath);
+    const rUpgPlan = install(REPO, ['--harness', 'openclaw', '--standalone', '--resolver-only', '--config-plan', '--yes', '--no-schedule'], hUpgradePlan.env);
+    expect(rUpgPlan.status, rUpgPlan.out).toBe(0);
+    const upgPlanJournal = readJson(hUpgradePlan.paths.journal);
+    expect(upgPlanJournal.openclaw_plugin_plan?.prior_registered).toBe(true);
+    expect(upgPlanJournal.openclaw_plugin_plan?.prior_files_present).toBe(true);
+    const rbUpgDry = install(REPO, ['--rollback', '--dry-run'], hUpgradePlan.env);
+    expect(rbUpgDry.status, rbUpgDry.out).toBe(0);
+    expect(rbUpgDry.out).toContain('keeping the existing OpenClaw registration');
+    const rbUpgOk = install(REPO, ['--rollback', '--yes'], hUpgradePlan.env);
+    expect(rbUpgOk.status, rbUpgOk.out).toBe(0);
+    expect(fs.readFileSync(path.join(upgPluginDir, 'package.json'), 'utf8')).toBe(beforePkg);
+    expect(readJson(hUpgradePlan.cfgPath)).toEqual(beforeCfg);
   });
 });
