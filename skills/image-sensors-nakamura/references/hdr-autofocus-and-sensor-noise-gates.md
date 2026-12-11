@@ -14,7 +14,7 @@ Using circle of least confusion `delta ~= 2.0 * p` for pixel pitch `p`, total im
 | `f/4.0` | `7.40 um` | `9.60 um` | `15.00 um` | `35.20 um` | `<= 7.4 um` (or `<= F * p`) |
 | `f/5.6` | `10.36 um` | `13.44 um` | `21.00 um` | `68.99 um` | `<= 10.4 um` (or `<= F * p`) |
 
-- **Coarse-to-fine unidirectional sweep:** Bracket the peak coarsely at `1.0-1.5 x DOF_img`, then sweep unidirectionally at `step_z <= DOF_img / 4` across `>= +- 2 x DOF_img` (9-17 samples) to eliminate actuator backlash.
+- **Coarse-to-fine unidirectional sweep:** Bracket the peak coarsely at `1.0-1.5 x DOF_img`, then sweep unidirectionally at `step_z <= DOF_img / 4` across `>= +- 2 x DOF_img` (`N = ceil(span / step_z) + 1 >= 17` samples; more for smaller steps or wider spans) to eliminate actuator backlash.
 - **Exposure lock:** Freeze shutter time, analog/digital gain, and illumination across the entire Z-sweep; AE/AGC drift distorts gradient magnitude and biases the focus peak.
 
 ## Noise-Floored Tenengrad Sharpness Metric & Hot-Pixel Prefilter
@@ -61,7 +61,7 @@ T_die = T_hot - Delta_T_tec(I_tec, Q_cold) + Q_sensor * R_th,die-cold
 | Hot-side heatsink (`R_th,hs-amb`) | Size for worst-case `Q_hot` at peak `T_amb` (e.g. `40 C`) keeping `T_hot` below TEC limit | Undersized sink drives positive `T_hot -> T_die` runaway and dark-current doubling collapse |
 | Closed-loop thermal guard | Log `T_hot`, `T_die`, `I_tec`, and `dT_die / dI_tec`; fold back current if `T_hot > T_hot_max` or `dT_die / dI_tec >= 0` | Uncapped PID winds up to 100% duty during saturation and overheats the die |
 | Dew-point floor | Hold `T_die` strictly above cavity dew point unless hermetically sealed with dry purge/desiccant | Condensation fogs cover glass/microlenses and corrodes wire bonds |
-| Soak verification gate | 30-min steady-state soak at peak ambient logging `T_hot`, `T_die`, dark current (`e-/s`), and hot-pixel count | Fail if `T_die` drifts upward post-soak or dark current breaks `2^(Delta_T / 7 C)` budget |
+| Soak verification gate | 30-min steady-state soak at peak ambient logging `T_hot`, `T_die`, dark current (`e-/s`), and hot-pixel count | Fail if `T_die` climbs post-soak, or dark current exceeds characterized `2^(Delta_T / T_d)` + tolerance (track stricter product caps separately) |
 
 ## Troubleshooting
 
