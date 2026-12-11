@@ -68,3 +68,6 @@ composes:
    7. RGB → YCbCr, chroma/luma NR, luminance-only Unsharp Masking, distortion correction, and compression / RAW bypass
 4. **ADC Bit-Depth Headroom (>10× Digital Gamma Lift):** Because digital gamma amplifies shadows by `>10×` relative to highlights, matching a linear ADC to sensor DR (e.g., 10-bit for 60 dB) causes shadow banding and color blotches (and `-2 EV` underexposure in 8-bit Exif collapses to 6-bit). Require **12-bit minimum** for consumer stills and **14–16-bit linear ADC** (with `DNL ≤ ±0.5 LSB`, `INL ≤ ±1 LSB`) for pro shadow recovery and HDR.
 5. **Hardware Partitioning & MIPI Bandwidth:** Hardwired pixel-rate ASIC pipelines (27–100 MHz) beat 500 MHz–GHz DSPs in energy per picture; use a hybrid SoC (hardwired front-end ISP + programmable DSP/NPU + clean RAW12/RAW14 bypass). Size MIPI CSI-2 links by `Bitrate = W × H × B × fps × (1.10–1.20)`.
+
+## Reference Tables
+- [Optics MTF, Diffraction Limits & Slanted-Edge Testing](references/optics-mtf-and-diffraction-limits.md) — system MTF cascading, Airy/Rayleigh diffraction cutoff, pixel Nyquist matching, and ISO 12233 slanted-edge gates (see also [Autofocus & Dark-Noise Gates](references/hdr-autofocus-and-sensor-noise-gates.md)).
