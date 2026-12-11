@@ -158,7 +158,13 @@ export function detectEmpty200OrThinkingCap(input: TrialFailureInput): { detecte
       reason: "empty visible reply after hitting provider stop class " + stopClass + " (output_tokens=" + outputTokens + ")",
     };
   }
-  if (emptyReply && input.termination?.kind === "completed" && (reasoningTokens > 0 || outputTokens >= 16_000 || httpStatus === 200)) {
+  if (
+    emptyReply &&
+    input.termination?.kind === "completed" &&
+    input.pass !== true &&
+    input.check !== true &&
+    (reasoningTokens > 0 || outputTokens >= 16_000 || httpStatus === 200)
+  ) {
     return {
       detected: true,
       reason:
@@ -228,6 +234,8 @@ export function classifyTrialFailure(input: TrialFailureInput): FailureClassific
   if (
     (typeof httpStatus === "number" && httpStatus >= 500 && httpStatus < 600) ||
     state === "incomplete:provider_error" ||
+    termKind === "infra" ||
+    termKind === "credentials_rejected" ||
     termCode === "UPSTREAM" ||
     termCode === "E_KEY_REJECTED" ||
     termCode === "E_KEY_MISSING" ||
@@ -275,10 +283,16 @@ export function classifyTrialFailure(input: TrialFailureInput): FailureClassific
     };
   }
 
+  const unknownReservationId =
+    termKind === "unknown" &&
+    typeof (input.termination as { reservation_id?: unknown } | null)?.reservation_id === "string" &&
+    String((input.termination as { reservation_id?: unknown }).reservation_id).trim().length > 0;
   if (
     state === "budget_exhausted" ||
     state === "ambiguous_send" ||
     termKind === "cap_stop" ||
+    termKind === "allowance_stop" ||
+    unknownReservationId ||
     termCode === "CAP_STOP" ||
     termCode === "E_ALLOWANCE"
   ) {
@@ -294,6 +308,9 @@ export function classifyTrialFailure(input: TrialFailureInput): FailureClassific
     "timeout",
     "rate_limit",
     "allowance",
+    "allowance_stop",
+    "infra",
+    "credentials_rejected",
     "spawn",
     "crash",
     "oom",

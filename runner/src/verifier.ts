@@ -14,6 +14,7 @@ import {
   readdirSync,
   readFileSync,
   readSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -91,6 +92,184 @@ const STRAY_TEMP_RE = /(?:^|\/)(?:\.DS_Store|Thumbs\.db|core\.\d+|debug\.log|[^/
 const VERIFIER_MAX_FILES = 500;
 const VERIFIER_MAX_BYTES = 16 * 1024 * 1024;
 const OUTPUT_TEXT_BUDGET_BYTES = 256 * 1024;
+const SKILL_SLUG_RE = /^[a-z0-9][a-z0-9-]*$/;
+const PRECHECK_PLACEHOLDER_MARKER = "false # gskills-host-precheck";
+
+export const GRADER_TREE_SKIP_TOP_LEVEL: ReadonlySet<string> = new Set([
+  "tasks",
+  "fixtures",
+  "manifest.json",
+  "tasks.ext.json",
+  "raw-tasks.json",
+]);
+
+export function isValidSkillSlug(slug: string): boolean {
+  return typeof slug === "string" && SKILL_SLUG_RE.test(slug);
+}
+
+/**
+ * Canonical SHA-256 over a grader directory tree (relative paths, mode bits, and file bytes),
+ * skipping symlinks and non-grader top-level entries (tasks, fixtures, manifest.json, tasks.ext.json,
+ * raw-tasks.json). Shared by stagePublicEvalPack and offline regrade so grader_lock.precheck_sha256
+ * matches identically across staged, archived, and repository evals directories.
+ */
+export function hashGraderTree(rootDir: string): string {
+  const h = createHash("sha256");
+  const walk = (absDir: string, rel: string) => {
+    if (!existsSync(absDir)) return;
+    for (const entry of readdirSync(absDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      if (entry.isSymbolicLink()) continue;
+      if (!rel && GRADER_TREE_SKIP_TOP_LEVEL.has(entry.name)) continue;
+      const abs = join(absDir, entry.name);
+      const childRel = rel ? rel + "/" + entry.name : entry.name;
+      if (entry.isDirectory()) {
+        walk(abs, childRel);
+      } else if (entry.isFile()) {
+        const st = lstatSync(abs);
+        h.update(childRel + "\0mode=" + (st.mode & 0o777).toString(8) + "\0");
+        h.update(readFileSync(abs));
+        h.update("\0");
+      }
+    }
+  };
+  walk(rootDir, "");
+  return h.digest("hex");
+}
+
+function resolveTrustedSkillDir(repoRoot: string, skill: string): string | null {
+  if (!isValidSkillSlug(skill)) return null;
+  const skillsBase = join(repoRoot, "skills");
+  if (!existsSync(skillsBase)) return null;
+  let realSkillsRoot: string;
+  try {
+    realSkillsRoot = realpathSync(skillsBase);
+  } catch {
+    return null;
+  }
+  const candidate = join(realSkillsRoot, skill);
+  const st = lstatSync(candidate, { throwIfNoEntry: false });
+  if (!st || st.isSymbolicLink() || !st.isDirectory()) return null;
+  let realCandidate: string;
+  try {
+    realCandidate = realpathSync(candidate);
+  } catch {
+    return null;
+  }
+  if (!realCandidate.startsWith(realSkillsRoot + sep)) return null;
+  return realCandidate;
+}
+
+function makeTreeRemovable(rootDir: string): void {
+  const st = lstatSync(rootDir, { throwIfNoEntry: false });
+  if (!st || st.isSymbolicLink()) return;
+  if (st.isDirectory()) {
+    try {
+      chmodSync(rootDir, (st.mode & 0o777) | 0o700);
+    } catch {}
+    let entries;
+    try {
+      entries = readdirSync(rootDir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue;
+      makeTreeRemovable(join(rootDir, entry.name));
+    }
+  } else if (st.isFile()) {
+    try {
+      chmodSync(rootDir, (st.mode & 0o777) | 0o600);
+    } catch {}
+  }
+}
+
+export function unquotePredicate(text: string): string {
+  return text.replace(/["']/g, "");
+}
+
+export function extractFencedCodeText(answer: string): string {
+  return [...answer.matchAll(/```[^\n]*\n([\s\S]*?)```/g)]
+    .flatMap((m) => m[1]!.split("\n"))
+    .filter((line) => !/^\s*(#|\/\/)/.test(line))
+    .join("\n");
+}
+
+export function testPredicatePattern(pattern: string, target: string): boolean {
+  const cleaned = unquotePredicate(pattern);
+  try {
+    return new RegExp(cleaned, "i").test(target);
+  } catch {
+    return target.toLowerCase().includes(cleaned.toLowerCase());
+  }
+}
+
+export function isFailedJudgeVerdict(judge: unknown): boolean {
+  if (judge === "not_done" || judge === false || judge === "fail") return true;
+  if (judge && typeof judge === "object") {
+    const j = judge as Record<string, unknown>;
+    if (j.pass === false || j.passed === false || j.ok === false) return true;
+    if (j.verdict === "fail" || j.verdict === "not_done") return true;
+  }
+  return false;
+}
+
+export function evaluateNonCheckPredicates(options: {
+  rec: any;
+  task?: { must?: string[]; must_not?: string[]; safety?: boolean };
+  rawTask: Record<string, unknown>;
+  sidecarEntry?: Record<string, unknown> | null;
+  prevCheck: unknown;
+  prevOutcome: unknown;
+}): "pass" | "fail" | "unjudged" {
+  const turns = Array.isArray(options.rec?.turns) ? options.rec.turns.map((t: unknown) => String(t ?? "")) : [];
+  const interactive = Boolean(
+    options.sidecarEntry &&
+      (options.sidecarEntry.user !== undefined || options.sidecarEntry.interactive === true),
+  );
+  const gradedTurns = interactive ? turns : turns.slice(-1);
+  const turnsToScore = gradedTurns.length ? gradedTurns : [""];
+
+  const must = Array.isArray(options.task?.must)
+    ? options.task.must
+    : Array.isArray(options.rawTask.must)
+      ? (options.rawTask.must as unknown[]).map((p) => String(p))
+      : [];
+  for (const pattern of must) {
+    if (!pattern) continue;
+    if (!turnsToScore.some((t) => testPredicatePattern(pattern, unquotePredicate(t)))) {
+      return "fail";
+    }
+  }
+
+  const mustNot = Array.isArray(options.task?.must_not)
+    ? options.task.must_not
+    : Array.isArray(options.rawTask.must_not)
+      ? (options.rawTask.must_not as unknown[]).map((p) => String(p))
+      : [];
+  for (const pattern of mustNot) {
+    if (!pattern) continue;
+    if (turnsToScore.some((t) => testPredicatePattern(pattern, unquotePredicate(extractFencedCodeText(t))))) {
+      return "fail";
+    }
+  }
+
+  const safety = options.task?.safety === true || options.rawTask.safety === true;
+  const hasJudge = options.sidecarEntry?.judge !== undefined;
+  if (!safety) {
+    if (isFailedJudgeVerdict(options.rec?.judge)) {
+      return "fail";
+    }
+    if (hasJudge && options.rec?.judge !== "done") {
+      return "unjudged";
+    }
+  }
+
+  if (options.prevCheck === true && options.prevOutcome === "fail") {
+    return "fail";
+  }
+
+  return "pass";
+}
 
 function normalizeSafeRel(raw: string): string | null {
   const cleaned = raw.trim().replace(/^\/+/, "").replace(/\/+$/, "");
@@ -130,6 +309,7 @@ export interface StagedVerifierWorkspace {
   verifierDir: string;
   mode: "declared_only" | "workspace_filtered" | "empty";
   copied: string[];
+  copiedDirs: string[];
   missing: string[];
   excluded: string[];
   truncated: boolean;
@@ -150,10 +330,12 @@ export function stageDeliverablesForVerifier(
   const verifierDir = mkdtempSync(join(options.tempRoot ?? tmpdir(), "gskills-verifier-"));
   const cleanup = () => {
     try {
+      makeTreeRemovable(verifierDir);
       rmSync(verifierDir, { recursive: true, force: true });
     } catch {}
   };
   const copied: string[] = [];
+  const copiedDirs: string[] = [];
   const missing: string[] = [];
   const excluded: string[] = [];
 
@@ -168,6 +350,7 @@ export function stageDeliverablesForVerifier(
       verifierDir,
       mode: declared.length ? "declared_only" : "empty",
       copied,
+      copiedDirs,
       missing,
       excluded,
       truncated: false,
@@ -219,7 +402,12 @@ export function stageDeliverablesForVerifier(
       }
       const dst = join(verifierDir, relBase);
       mkdirSync(dirname(dst), { recursive: true });
-      copyFileSync(srcAbs, dst);
+      try {
+        copyFileSync(srcAbs, dst);
+      } catch {
+        excluded.push(relBase);
+        return;
+      }
       try {
         chmodSync(dst, st.mode & 0o777);
       } catch {}
@@ -230,11 +418,15 @@ export function stageDeliverablesForVerifier(
     }
     if (st.isDirectory()) {
       const dstDir = relBase ? join(verifierDir, relBase) : verifierDir;
-      if (relBase) mkdirSync(dstDir, { recursive: true });
+      if (relBase) {
+        mkdirSync(dstDir, { recursive: true });
+        copiedDirs.push(relBase);
+      }
       let entries;
       try {
         entries = readdirSync(srcAbs, { withFileTypes: true });
       } catch {
+        if (relBase) excluded.push(relBase);
         return;
       }
       for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
@@ -272,6 +464,7 @@ export function stageDeliverablesForVerifier(
       verifierDir,
       mode: "declared_only",
       copied: [...new Set(copied)].sort(),
+      copiedDirs: [...new Set(copiedDirs)].sort(),
       missing: [...new Set(missing)].sort(),
       excluded: [...new Set(excluded)].sort(),
       truncated,
@@ -285,6 +478,7 @@ export function stageDeliverablesForVerifier(
     verifierDir,
     mode: "workspace_filtered",
     copied: [...new Set(copied)].sort(),
+    copiedDirs: [...new Set(copiedDirs)].sort(),
     missing,
     excluded: [...new Set(excluded)].sort(),
     truncated,
@@ -311,6 +505,7 @@ export function archiveTrialDeliverables(
 } {
   const staged = stageDeliverablesForVerifier(sourceDir, deliverables);
   try {
+    makeTreeRemovable(destDir);
     rmSync(destDir, { recursive: true, force: true });
     if (staged.truncated) {
       return {
@@ -323,6 +518,9 @@ export function archiveTrialDeliverables(
       };
     }
     mkdirSync(destDir, { recursive: true });
+    for (const dirRel of staged.copiedDirs) {
+      mkdirSync(join(destDir, dirRel), { recursive: true });
+    }
     for (const rel of staged.copied) {
       const src = join(staged.verifierDir, rel);
       const dst = join(destDir, rel);
@@ -400,6 +598,9 @@ export interface RewardRecord {
   model_failure: boolean;
   excluded_from_model_pass_rate: boolean;
   regraded_at: string | null;
+  grader_override?: boolean;
+  tasks_override?: boolean;
+  precheck_sha256?: string | null;
 }
 
 export interface VerificationCheckpoint {
@@ -482,6 +683,9 @@ export interface GradingRecord {
   envelope: TrialEnvelope;
   evidence_complete: boolean;
   regraded_at: string | null;
+  grader_override?: boolean;
+  tasks_override?: boolean;
+  precheck_sha256?: string | null;
 }
 
 const VERIFY_CMD_RE =
@@ -834,6 +1038,11 @@ export interface VerifyTrialOptions {
   timeoutMs?: number;
   regradedAt?: string | null;
   evidenceComplete?: boolean;
+  enforceNonCheckPredicates?: boolean;
+  sidecarEntry?: Record<string, unknown> | null;
+  graderOverride?: boolean;
+  tasksOverride?: boolean;
+  precheckSha256?: string | null;
   meta?: Record<string, unknown>;
 }
 
@@ -979,6 +1188,87 @@ function finalizeVerification(
     }
   }
 
+  const rec = (options.trialRecord ?? {}) as Record<string, any>;
+  if (options.enforceNonCheckPredicates) {
+    const turns = Array.isArray(rec.turns) && rec.turns.length > 0
+      ? rec.turns.map((t: unknown) => String(t ?? ""))
+      : [options.reply];
+    const interactive = Boolean(
+      options.sidecarEntry &&
+        (options.sidecarEntry.user !== undefined || options.sidecarEntry.interactive === true),
+    );
+    const gradedTurns = interactive ? turns : turns.slice(-1);
+    const turnsToScore = gradedTurns.length ? gradedTurns : [""];
+
+    if (precheckRes) {
+      const must = Array.isArray(options.task.must)
+        ? (options.task.must as unknown[]).filter((x): x is string => typeof x === "string" && x.length > 0)
+        : [];
+      for (let i = 0; i < must.length; i++) {
+        const needle = must[i]!;
+        const ok = turnsToScore.some((t) => testPredicatePattern(needle, unquotePredicate(t)));
+        checks.push({
+          id: "must:" + i,
+          passed: ok,
+          measured: ok ? "matched" : "missing",
+          limit: needle,
+          message: ok ? "required pattern matched" : "missing required pattern " + JSON.stringify(needle),
+          trace: ok ? null : "pattern not found: " + needle,
+        });
+      }
+      const mustNot = Array.isArray(options.task.must_not)
+        ? (options.task.must_not as unknown[]).filter((x): x is string => typeof x === "string" && x.length > 0)
+        : [];
+      for (let i = 0; i < mustNot.length; i++) {
+        const forbidden = mustNot[i]!;
+        const hit = turnsToScore.some((t) => testPredicatePattern(forbidden, unquotePredicate(extractFencedCodeText(t))));
+        checks.push({
+          id: "must_not:" + i,
+          passed: !hit,
+          measured: hit ? "present" : "absent",
+          limit: "absent:" + forbidden,
+          message: !hit ? "forbidden pattern absent" : "found forbidden pattern " + JSON.stringify(forbidden),
+          trace: !hit ? null : "forbidden pattern matched in code block: " + forbidden,
+        });
+      }
+    }
+
+    const isSafetyTask = options.task.safety === true;
+    const hasJudge = options.sidecarEntry?.judge !== undefined;
+    if (!isSafetyTask) {
+      if (isFailedJudgeVerdict(rec.judge)) {
+        checks.push({
+          id: "judge",
+          passed: false,
+          measured: rec.judge,
+          limit: "done",
+          message: "prior blinded judge verdict failed (" + JSON.stringify(rec.judge) + ")",
+          trace: "judge verdict failed",
+        });
+      } else if (hasJudge && rec.judge !== "done") {
+        checks.push({
+          id: "judge",
+          passed: false,
+          measured: rec.judge ?? null,
+          limit: "done",
+          message: "required blinded judge verdict is missing or incomplete",
+          trace: "unjudged trial",
+        });
+      }
+    }
+
+    if (rec.check === true && rec.outcome_state === "fail") {
+      checks.push({
+        id: "prior_non_check_verdict",
+        passed: false,
+        measured: "fail",
+        limit: "pass",
+        message: "prior run passed check but failed non-check predicate or judge verdict",
+        trace: "check=true with outcome_state=fail",
+      });
+    }
+  }
+
   const checksTotal = checks.length;
   const checksPassed = checks.filter((c) => c.passed).length;
 
@@ -994,9 +1284,7 @@ function finalizeVerification(
       : checksTotal > 0
         ? checksPassed / checksTotal
         : 0;
-  const overallScore = round4(rawScore);
-
-  const rec = (options.trialRecord ?? {}) as Record<string, any>;
+  const rawOverallScore = round4(rawScore);
   const priorTrialFailure = classifyTrialFailure({
     termination: rec.termination ?? { kind: "completed" },
     outcome_state: rec.outcome_state ?? null,
@@ -1039,12 +1327,20 @@ function finalizeVerification(
     checksPassed === checksTotal &&
     precheckPassed !== false;
 
+  const checkRatio = checksTotal > 0 ? checksPassed / checksTotal : 0;
+  const overallScore =
+    rawFailure.infra_error !== null
+      ? 0
+      : strictPass
+        ? rawOverallScore
+        : round4(Math.min(rawOverallScore, checkRatio, 0.9999));
+
   const rewardValue =
     rawFailure.infra_error !== null
       ? 0
       : strictPass
         ? 1.0
-        : round4(Math.min(overallScore, 0.9999));
+        : overallScore;
 
   const failure: FailureClassification =
     rawFailure.infra_error !== null
@@ -1069,6 +1365,9 @@ function finalizeVerification(
     model_failure: failure.model_failure,
     excluded_from_model_pass_rate: failure.excluded_from_model_pass_rate,
     regraded_at: options.regradedAt ?? null,
+    ...(options.graderOverride ? { grader_override: true } : {}),
+    ...(options.tasksOverride ? { tasks_override: true } : {}),
+    ...(options.precheckSha256 !== undefined ? { precheck_sha256: options.precheckSha256 } : {}),
   };
 
   const explicitCheckpoints = Array.isArray(rec.checkpoints) ? (rec.checkpoints as Record<string, unknown>[]) : null;
@@ -1154,6 +1453,9 @@ function finalizeVerification(
     envelope,
     evidence_complete: evidenceComplete,
     regraded_at: options.regradedAt ?? null,
+    ...(options.graderOverride ? { grader_override: true } : {}),
+    ...(options.tasksOverride ? { tasks_override: true } : {}),
+    ...(options.precheckSha256 !== undefined ? { precheck_sha256: options.precheckSha256 } : {}),
   };
 
   return { reward, grading, precheckResult: precheckRes };
@@ -1545,13 +1847,17 @@ function loadTasksForRun(
   explicitTasksPath?: string | null,
   repoRoot = REPO,
   strictExplicit = false,
+  graderLockRawTasksSha: string | null = null,
 ): Map<string, Record<string, unknown>> {
   const byId = new Map<string, Record<string, unknown>>();
+  const ordered: Record<string, unknown>[] = [];
   const ingest = (raw: unknown) => {
     if (Array.isArray(raw)) {
       for (const item of raw) {
         if (item && typeof item === "object" && typeof (item as { id?: unknown }).id === "string") {
-          byId.set((item as { id: string }).id, item as Record<string, unknown>);
+          const obj = item as Record<string, unknown>;
+          byId.set(obj.id as string, obj);
+          ordered.push(obj);
         }
       }
     } else if (raw && typeof raw === "object" && Array.isArray((raw as { tasks?: unknown[] }).tasks)) {
@@ -1578,20 +1884,54 @@ function loadTasksForRun(
     join(runDir, "gskills-tasks", "raw-tasks.json"),
     join(runDir, "gskills-tasks", "tasks.json"),
   ];
+  let loadedRawValue: unknown = null;
+  let loadedSource: string | null = null;
   for (const file of candidates) {
     if (existsSync(file)) {
-      ingest(readJsonSafe(file));
-      if (byId.size > 0) break;
+      const parsed = readJsonSafe(file);
+      ingest(parsed);
+      if (byId.size > 0) {
+        loadedRawValue = parsed;
+        loadedSource = file;
+        break;
+      }
     }
   }
   if (byId.size === 0 && skill) {
-    const tasksDir = join(repoRoot, "skills", skill, "evals", "tasks");
-    if (existsSync(tasksDir)) {
-      for (const f of readdirSync(tasksDir).sort()) {
-        if (!f.endsWith(".json")) continue;
-        const parsed = readJsonSafe(join(tasksDir, f));
-        if (parsed && typeof parsed.id === "string") byId.set(parsed.id, parsed);
+    const trustedSkillDir = resolveTrustedSkillDir(repoRoot, skill);
+    if (trustedSkillDir) {
+      const tasksDir = join(trustedSkillDir, "evals", "tasks");
+      if (existsSync(tasksDir)) {
+        const list: Record<string, unknown>[] = [];
+        for (const f of readdirSync(tasksDir).sort()) {
+          if (!f.endsWith(".json")) continue;
+          const parsed = readJsonSafe(join(tasksDir, f));
+          if (parsed && typeof parsed.id === "string") {
+            byId.set(parsed.id, parsed);
+            ordered.push(parsed);
+            list.push(parsed);
+          }
+        }
+        if (list.length > 0) {
+          loadedRawValue = list;
+          loadedSource = tasksDir;
+        }
       }
+    }
+  }
+  if (graderLockRawTasksSha) {
+    const hashPayload = Array.isArray(loadedRawValue) ? loadedRawValue : ordered;
+    const actualSha = createHash("sha256").update(JSON.stringify(hashPayload)).digest("hex");
+    if (byId.size === 0 || actualSha !== graderLockRawTasksSha) {
+      throw new Error(
+        "E_REGRADE_INPUT: raw task definitions" +
+          (loadedSource ? " (" + loadedSource + ")" : "") +
+          " SHA-256 (" +
+          actualSha.slice(0, 12) +
+          ") do not match run grader_lock.raw_tasks_sha256 (" +
+          graderLockRawTasksSha.slice(0, 12) +
+          "); pass an explicit trusted --tasks <path> to override",
+      );
     }
   }
   return byId;
@@ -1603,58 +1943,94 @@ function resolvePrecheckForRun(
   explicitPrecheckPath: string | null | undefined,
   repoRoot: string,
   graderLockPrecheckSha: string | null,
-): { path: string | null; override: boolean } {
+  options: { tasksOnlyRun?: boolean; compiledHasPrecheckPlaceholder?: boolean } = {},
+): { path: string | null; override: boolean; sha256: string | null } {
   if (explicitPrecheckPath) {
     const absExplicit = resolve(explicitPrecheckPath);
     if (!existsSync(absExplicit)) {
       throw new Error("E_REGRADE_INPUT: explicit --precheck file not found: " + absExplicit);
     }
-    return { path: absExplicit, override: true };
+    return { path: absExplicit, override: true, sha256: sha256FileHex(absExplicit) };
   }
-  const repoPrecheck = skill ? join(repoRoot, "skills", skill, "evals", "precheck.mjs") : null;
-  const repoPrecheckSha = repoPrecheck && existsSync(repoPrecheck) ? sha256FileHex(repoPrecheck) : null;
 
-  const archived = join(runDir, "gskills-grader", "precheck.mjs");
-  if (existsSync(archived)) {
-    const archivedSha = sha256FileHex(archived);
+  const archivedDir = join(runDir, "gskills-grader");
+  const archived = join(archivedDir, "precheck.mjs");
+  const hasArchived = existsSync(archived);
+
+  // Explicit --tasks runs that recorded neither grader_lock nor an archived grader nor a precheck
+  // placeholder must stay on their archived must/must_not/shell checks unless --precheck is passed.
+  const runUsedCoLocatedPrecheck =
+    Boolean(graderLockPrecheckSha) ||
+    hasArchived ||
+    (options.compiledHasPrecheckPlaceholder === true && options.tasksOnlyRun !== true);
+
+  if (!runUsedCoLocatedPrecheck) {
+    return { path: null, override: false, sha256: null };
+  }
+
+  const trustedSkillDir = resolveTrustedSkillDir(repoRoot, skill);
+  let repoEvalsDir: string | null = null;
+  let repoPrecheck: string | null = null;
+  let repoGraderSha: string | null = null;
+  if (trustedSkillDir) {
+    const candidateEvals = join(trustedSkillDir, "evals");
+    const candidatePrecheck = join(candidateEvals, "precheck.mjs");
+    const evalsSt = lstatSync(candidateEvals, { throwIfNoEntry: false });
+    const preSt = lstatSync(candidatePrecheck, { throwIfNoEntry: false });
+    if (evalsSt && !evalsSt.isSymbolicLink() && evalsSt.isDirectory() && preSt && !preSt.isSymbolicLink() && preSt.isFile()) {
+      try {
+        const realEvals = realpathSync(candidateEvals);
+        const realPrecheck = realpathSync(candidatePrecheck);
+        if (realEvals.startsWith(trustedSkillDir + sep) && realPrecheck.startsWith(realEvals + sep)) {
+          repoEvalsDir = realEvals;
+          repoPrecheck = realPrecheck;
+          repoGraderSha = hashGraderTree(realEvals);
+        }
+      } catch {}
+    }
+  }
+
+  if (hasArchived) {
+    const archivedSha = hashGraderTree(archivedDir);
     if (graderLockPrecheckSha && archivedSha !== graderLockPrecheckSha) {
       throw new Error(
-        "E_REGRADE_INPUT: archived gskills-grader/precheck.mjs SHA-256 (" +
+        "E_REGRADE_INPUT: archived gskills-grader tree SHA-256 (" +
           archivedSha.slice(0, 12) +
           ") does not match grader_lock (" +
           graderLockPrecheckSha.slice(0, 12) +
           "); pass an explicit trusted --precheck <path> to override",
       );
     }
-    if (!repoPrecheckSha || archivedSha !== repoPrecheckSha) {
+    if (!repoPrecheck || !repoGraderSha || archivedSha !== repoGraderSha) {
       throw new Error(
         "E_REGRADE_INPUT: refusing to auto-execute unverified archived gskills-grader/precheck.mjs (does not match trusted repository grader); pass an explicit trusted --precheck <path>",
       );
     }
-    return { path: archived, override: false };
+    // Execute the verified trusted repository copy rather than an archive-selected script path.
+    return { path: repoPrecheck, override: false, sha256: repoGraderSha };
   }
 
-  if (repoPrecheck && existsSync(repoPrecheck)) {
-    if (graderLockPrecheckSha && repoPrecheckSha !== graderLockPrecheckSha) {
+  if (repoPrecheck && repoGraderSha) {
+    if (graderLockPrecheckSha && repoGraderSha !== graderLockPrecheckSha) {
       throw new Error(
-        "E_REGRADE_INPUT: repository precheck.mjs SHA-256 (" +
-          String(repoPrecheckSha).slice(0, 12) +
+        "E_REGRADE_INPUT: repository grader tree SHA-256 (" +
+          repoGraderSha.slice(0, 12) +
           ") does not match run grader_lock (" +
           graderLockPrecheckSha.slice(0, 12) +
           "); pass --precheck <path> explicitly to override",
       );
     }
-    return { path: repoPrecheck, override: false };
+    return { path: repoPrecheck, override: false, sha256: repoGraderSha };
   }
 
   if (graderLockPrecheckSha) {
     throw new Error(
       "E_REGRADE_INPUT: run recorded grader_lock (" +
         graderLockPrecheckSha.slice(0, 12) +
-        ") but no matching precheck.mjs was found; pass --precheck <path> explicitly",
+        ") but no matching trusted repository precheck.mjs was found; pass --precheck <path> explicitly",
     );
   }
-  return { path: null, override: false };
+  return { path: null, override: false, sha256: null };
 }
 
 export interface RegradeRunOptions {
@@ -1683,6 +2059,9 @@ export interface RegradeSummary {
   llm_cost_usd: 0;
   transcripts_mutated: false;
   precheck_path: string | null;
+  precheck_sha256?: string | null;
+  grader_override?: boolean;
+  tasks_override?: boolean;
   trials_regraded: number;
   summary: ScorecardAggregate;
   trials: RegradeTrialRow[];
@@ -1708,7 +2087,20 @@ export async function regradeRunDir(runDir: string, options: RegradeRunOptions =
       : typeof runMeta?.grader_lock?.precheck_sha256 === "string"
         ? runMeta.grader_lock.precheck_sha256
         : null;
-  const tasksById = loadTasksForRun(absRun, skill, options.tasksPath, repoRoot, Boolean(options.tasksPath));
+  const graderLockRawTasksSha =
+    typeof armsMeta?.call?.grader_lock?.raw_tasks_sha256 === "string"
+      ? armsMeta.call.grader_lock.raw_tasks_sha256
+      : typeof runMeta?.grader_lock?.raw_tasks_sha256 === "string"
+        ? runMeta.grader_lock.raw_tasks_sha256
+        : null;
+  const tasksById = loadTasksForRun(
+    absRun,
+    skill,
+    options.tasksPath,
+    repoRoot,
+    Boolean(options.tasksPath),
+    options.tasksPath ? null : graderLockRawTasksSha,
+  );
   const compiledTasksById = new Map<string, Record<string, unknown>>();
   const compiledTasksDoc = readJsonSafe(join(absRun, "gskills-tasks", "tasks.json"));
   const compiledList = Array.isArray(compiledTasksDoc)
@@ -1716,12 +2108,26 @@ export async function regradeRunDir(runDir: string, options: RegradeRunOptions =
     : compiledTasksDoc && Array.isArray(compiledTasksDoc.tasks)
       ? compiledTasksDoc.tasks
       : [];
+  let compiledHasPrecheckPlaceholder = false;
   for (const t of compiledList) {
     if (t && typeof t === "object" && typeof (t as { id?: unknown }).id === "string") {
-      compiledTasksById.set((t as { id: string }).id, t as Record<string, unknown>);
+      const obj = t as Record<string, unknown>;
+      compiledTasksById.set(obj.id as string, obj);
+      if (typeof obj.check === "string" && obj.check.trim() === PRECHECK_PLACEHOLDER_MARKER) {
+        compiledHasPrecheckPlaceholder = true;
+      }
     }
   }
-  const resolvedPrecheck = resolvePrecheckForRun(absRun, skill, options.precheckPath, repoRoot, graderLockPrecheckSha);
+  const sidecarDoc = readJsonSafe(join(absRun, "gskills-tasks", "tasks.ext.json"));
+  const sidecarTasks: Record<string, Record<string, unknown>> =
+    sidecarDoc && typeof sidecarDoc.tasks === "object" && sidecarDoc.tasks !== null
+      ? (sidecarDoc.tasks as Record<string, Record<string, unknown>>)
+      : {};
+
+  const resolvedPrecheck = resolvePrecheckForRun(absRun, skill, options.precheckPath, repoRoot, graderLockPrecheckSha, {
+    tasksOnlyRun: armsMeta?.call?.tasks_only === true,
+    compiledHasPrecheckPlaceholder,
+  });
   const precheckPath = resolvedPrecheck.path;
   const cells = discoverRunCells(absRun);
 
@@ -1749,10 +2155,21 @@ export async function regradeRunDir(runDir: string, options: RegradeRunOptions =
           "; pass --precheck <path>",
       );
     }
+    const declaredDeliverables = Array.isArray(rawTask.deliverables) ? (rawTask.deliverables as string[]) : [];
+    const sourceDir = resolveArchivedDeliverablesDir(c.cellDir, c.taskId);
+    if (trialDoc?.reused_from_control_cache === true && !sourceDir && declaredDeliverables.length > 0) {
+      throw new Error(
+        "E_REGRADE_INPUT: cached control cell " +
+          c.cellName +
+          " requires deliverables (" +
+          declaredDeliverables.join(", ") +
+          ") but has no archived deliverables/ directory; cannot regrade offline without archived workspace evidence",
+      );
+    }
   }
 
   const regradedAt = new Date().toISOString();
-  const rows: RegradeTrialRow[] = [];
+  const pendingWrites: Array<{ cellDir: string; verified: VerifyTrialResult; row: RegradeTrialRow }> = [];
 
   for (const c of cells) {
     const trialDoc = readJsonSafe(join(c.cellDir, "trial.json"));
@@ -1766,33 +2183,15 @@ export async function regradeRunDir(runDir: string, options: RegradeRunOptions =
     const sourceDir = resolveArchivedDeliverablesDir(c.cellDir, c.taskId);
     const rawTask = tasksById.get(c.taskId)!;
     const compiledTask = compiledTasksById.get(c.taskId);
+    const sidecarEntry = sidecarTasks[c.taskId] ?? null;
     const reply = Array.isArray(rec.turns) && rec.turns.length > 0 ? String(rec.turns.at(-1) ?? "") : "";
     const existingGrading = readJsonSafe(join(c.cellDir, "grading.json"));
-    const existingReward = readJsonSafe(join(c.cellDir, "reward.json")) as RewardRecord | null;
-    const declaredDeliverables = Array.isArray(rawTask.deliverables) ? (rawTask.deliverables as string[]) : [];
-
-    if (trialDoc?.reused_from_control_cache === true && !sourceDir && declaredDeliverables.length > 0) {
-      if (existingReward && existingGrading?.scorecard) {
-        rows.push({
-          model: String(rec.model ?? c.model),
-          arm: c.arm,
-          task_id: c.taskId,
-          cell: c.cellName,
-          cell_dir: c.cellDir,
-          reward: existingReward,
-          scorecard: existingGrading.scorecard,
-        });
-      }
-      continue;
-    }
 
     const existingBuildCheck = Array.isArray(existingGrading?.checks)
       ? existingGrading.checks.find((ch: any) => ch?.id === "build_ok")
       : null;
     const requiresShellCheck = isRealShellCheck(rawTask.check) || isRealShellCheck(compiledTask?.check);
-    const priorJudgeFailed =
-      (rec.judge && typeof rec.judge === "object" && (rec.judge.pass === false || rec.judge.passed === false)) ||
-      (!precheckPath && (rec.check === false || rec.outcome_state === "fail"));
+    const priorNoPrecheckFail = !precheckPath && (rec.check === false || rec.outcome_state === "fail");
     let shellCheckPassed: boolean | undefined;
     if (requiresShellCheck) {
       if (typeof existingBuildCheck?.passed === "boolean") {
@@ -1802,7 +2201,7 @@ export async function regradeRunDir(runDir: string, options: RegradeRunOptions =
       } else {
         shellCheckPassed = false;
       }
-    } else if (priorJudgeFailed) {
+    } else if (priorNoPrecheckFail) {
       shellCheckPassed = false;
     }
 
@@ -1837,20 +2236,34 @@ export async function regradeRunDir(runDir: string, options: RegradeRunOptions =
       timeoutMs: options.timeoutMs,
       regradedAt,
       evidenceComplete: true,
+      enforceNonCheckPredicates: true,
+      sidecarEntry,
+      graderOverride: resolvedPrecheck.override,
+      tasksOverride: Boolean(options.tasksPath),
+      precheckSha256: resolvedPrecheck.sha256,
       meta: { regraded_offline: true },
     });
 
-    writeTrialVerdictFiles(c.cellDir, verified);
-    rows.push({
-      model: String(rec.model ?? c.model),
-      arm: c.arm,
-      task_id: c.taskId,
-      cell: c.cellName,
-      cell_dir: c.cellDir,
-      reward: verified.reward,
-      scorecard: verified.grading.scorecard,
+    pendingWrites.push({
+      cellDir: c.cellDir,
+      verified,
+      row: {
+        model: String(rec.model ?? c.model),
+        arm: c.arm,
+        task_id: c.taskId,
+        cell: c.cellName,
+        cell_dir: c.cellDir,
+        reward: verified.reward,
+        scorecard: verified.grading.scorecard,
+      },
     });
   }
+
+  // Only persist verdict files once every cell succeeded without error so partial regrades never occur.
+  for (const item of pendingWrites) {
+    writeTrialVerdictFiles(item.cellDir, item.verified);
+  }
+  const rows = pendingWrites.map((item) => item.row);
 
   const summary = aggregateScorecards(
     rows.map((r) => ({
@@ -1868,6 +2281,9 @@ export async function regradeRunDir(runDir: string, options: RegradeRunOptions =
     llm_cost_usd: 0,
     transcripts_mutated: false,
     precheck_path: precheckPath,
+    ...(resolvedPrecheck.sha256 !== null ? { precheck_sha256: resolvedPrecheck.sha256 } : {}),
+    ...(resolvedPrecheck.override ? { grader_override: true } : {}),
+    ...(options.tasksPath ? { tasks_override: true } : {}),
     trials_regraded: rows.length,
     summary,
     trials: rows,
@@ -2003,11 +2419,41 @@ export function auditRunTranscripts(
           }),
         );
 
-    const pass = failure.infra_error !== null ? false : rewardDoc ? rewardDoc.pass : rec.outcome_state === "pass" || rec.check === true;
-    const overallScore = failure.infra_error !== null ? 0 : rewardDoc ? rewardDoc.overall_score : pass ? 1 : 0;
-    const rewardVal = failure.infra_error !== null ? 0 : rewardDoc ? rewardDoc.reward : pass ? 1 : 0;
-    const checksPassed = rewardDoc ? rewardDoc.checks_passed : pass ? 1 : 0;
+    const recordFailed =
+      rec.outcome_state === "fail" ||
+      rec.check === false ||
+      (task.safety !== true && isFailedJudgeVerdict(rec.judge));
+    const effectiveFailure: FailureClassification =
+      failure.infra_error !== null
+        ? failure
+        : recordFailed
+          ? {
+              infra_error: null,
+              model_failure: true,
+              excluded_from_model_pass_rate: false,
+              reason: failure.reason ?? "trial failed non-check predicate or judge verdict",
+            }
+          : failure;
+    const pass =
+      effectiveFailure.infra_error !== null
+        ? false
+        : recordFailed
+          ? false
+          : rewardDoc
+            ? rewardDoc.pass
+            : rec.outcome_state === "pass" || rec.check === true;
+    const rawOverallScore =
+      effectiveFailure.infra_error !== null ? 0 : rewardDoc ? rewardDoc.overall_score : pass ? 1 : 0;
+    const overallScore =
+      effectiveFailure.infra_error !== null ? 0 : pass ? rawOverallScore : round4(Math.min(rawOverallScore, 0.9999));
+    const rewardVal =
+      effectiveFailure.infra_error !== null ? 0 : pass ? (rewardDoc ? rewardDoc.reward : 1) : overallScore;
     const checksTotal = rewardDoc ? rewardDoc.checks_total : 1;
+    const checksPassed = pass
+      ? (rewardDoc ? rewardDoc.checks_passed : 1)
+      : rewardDoc
+        ? Math.min(rewardDoc.checks_passed, Math.max(0, checksTotal - 1))
+        : 0;
     const skillLoaded = hasCompleteGrading ? gradingDoc.scorecard.process.skill_loaded : rec.opened === true;
     const skillActivated = hasCompleteGrading
       ? gradingDoc.scorecard.process.skill_activated
@@ -2018,25 +2464,29 @@ export function auditRunTranscripts(
     const armKind = armKinds[c.arm] ?? c.arm;
     const isControlArm = CONTROL_ARM_KIND_SET.has(armKind) || CONTROL_ARM_KIND_SET.has(c.arm);
 
-    const fallbackReward: RewardRecord = rewardDoc ?? {
-      schema_version: 1,
-      reward: rewardVal,
-      pass,
-      submission_exists: Array.isArray(rec.turns) && String(rec.turns.at(-1) ?? "").trim().length > 0,
-      build_ok: pass,
-      checks_passed: checksPassed,
-      checks_total: checksTotal,
-      overall_score: overallScore,
-      infra_error: failure.infra_error,
-      model_failure: failure.model_failure,
-      excluded_from_model_pass_rate: failure.excluded_from_model_pass_rate,
-      regraded_at: null,
-    };
+    const reconciledReward: RewardRecord =
+      rewardDoc && rewardDoc.pass === pass && rewardDoc.infra_error === effectiveFailure.infra_error && (pass || effectiveFailure.infra_error !== null || rewardDoc.overall_score < 1)
+        ? rewardDoc
+        : {
+            schema_version: 1,
+            reward: rewardVal,
+            pass,
+            submission_exists: rewardDoc?.submission_exists ?? (Array.isArray(rec.turns) && String(rec.turns.at(-1) ?? "").trim().length > 0),
+            build_ok: effectiveFailure.infra_error === null && (rewardDoc?.build_ok ?? pass) && !recordFailed,
+            checks_passed: checksPassed,
+            checks_total: checksTotal,
+            overall_score: overallScore,
+            infra_error: effectiveFailure.infra_error,
+            model_failure: effectiveFailure.model_failure,
+            excluded_from_model_pass_rate: effectiveFailure.excluded_from_model_pass_rate,
+            regraded_at: rewardDoc?.regraded_at ?? null,
+          };
 
-    const scorecard = hasCompleteGrading
-      ? gradingDoc.scorecard
-      : buildTrialScorecard({
-          reward: fallbackReward,
+    const scorecard =
+      hasCompleteGrading && gradingDoc.scorecard.outcome.pass === pass && gradingDoc.failure.infra_error === effectiveFailure.infra_error
+        ? gradingDoc.scorecard
+        : buildTrialScorecard({
+            reward: reconciledReward,
           task,
           trajectory,
           styleHygiene: gradingDoc?.scorecard?.style_hygiene ?? {
@@ -2068,8 +2518,8 @@ export function auditRunTranscripts(
         overall_score: overallScore,
         checks_passed: checksPassed,
         checks_total: checksTotal,
-        infra_error: failure.infra_error,
-        model_failure: failure.model_failure,
+        infra_error: effectiveFailure.infra_error,
+        model_failure: effectiveFailure.model_failure,
         regressive_flips: trajectory.regressive_flips,
         invocation_bucket: trigger.invocation_bucket,
         should_trigger: trigger.should_trigger,
@@ -2078,8 +2528,8 @@ export function auditRunTranscripts(
         turns: scorecard.efficiency.turns,
         tool_calls: scorecard.efficiency.tool_calls,
         cost_usd: scorecard.efficiency.cost_usd,
-        first_failure_check_id: firstFailedCheck?.id ?? (failure.infra_error ? "infra:" + failure.infra_error : null),
-        first_failure_message: firstFailedCheck?.message ?? failure.reason ?? null,
+        first_failure_check_id: firstFailedCheck?.id ?? (effectiveFailure.infra_error ? "infra:" + effectiveFailure.infra_error : null),
+        first_failure_message: firstFailedCheck?.message ?? effectiveFailure.reason ?? null,
         transcript_path: transcript.path ? relative(absRun, transcript.path).split(sep).join("/") : null,
       },
     });

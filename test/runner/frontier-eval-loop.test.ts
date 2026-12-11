@@ -1,12 +1,17 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { zstdCompressSync } from "node:zlib";
 import { applyReasoningGuardsToRunnerArgs, main, splitArgs } from "../../runner/src/cli.ts";
-import { applyPublicPrecheckGrading } from "../../runner/src/host-exec.ts";
-import { checkSkillEvals } from "../../runner/src/co-located.ts";
+import {
+  applyPublicPrecheckGrading,
+  loadResumedCooldownState,
+  materializeCachedCellEvidence,
+  wrapRigForEarlyStop,
+} from "../../runner/src/host-exec.ts";
+import { checkSkillEvals, loadPublicEvalPack, stagePublicEvalPack } from "../../runner/src/co-located.ts";
 import {
   ANTHROPIC_CACHE_COOLDOWN_SECONDS,
   ANTHROPIC_CACHE_TTL_SECONDS,
@@ -27,7 +32,7 @@ import {
   validateTaskFrontierFields,
 } from "../../runner/src/frontier.ts";
 import { NEON_DEFAULT_OUTPUT_CAPS } from "../../runner/src/policy.ts";
-import { classify, type SessionRecord } from "../../runner/src/record.ts";
+import { buildRecord, classify, type SessionRecord } from "../../runner/src/record.ts";
 import {
   aggregateScorecards,
   archiveTrialDeliverables,
@@ -36,6 +41,7 @@ import {
   computeRegressiveFlips,
   extractVerificationCheckpoints,
   formatTranscriptAuditReport,
+  hashGraderTree,
   isRealShellCheck,
   isSkillActivatedByCalls,
   regradeRunDir,
@@ -1469,5 +1475,554 @@ describe("frontier eval-loop regression tests: verifier parity, delta filtering,
     });
     expect(truncVer.reward.infra_error).toBe("sandbox_or_verifier_error");
     expect(truncVer.reward.model_failure).toBe(false);
+  });
+
+  test("managed run grader_lock matches canonical tree hash, checks raw_tasks_sha256, rejects traversal, and keeps --tasks runs on task checks", async () => {
+    const root = mkTemp("gskills-reg-lock-");
+    // 1. Real stagePublicEvalPack on qr-code matches regradeRunDir without --precheck!
+    const pack = loadPublicEvalPack("qr-code");
+    const staged = stagePublicEvalPack(pack, join(root, "staged-qr"));
+    try {
+      const runDir = join(root, "managed-run");
+      const graderOut = join(runDir, "gskills-grader");
+      mkdirSync(graderOut, { recursive: true });
+      copyFileSync(staged.precheckPath, join(graderOut, "precheck.mjs"));
+      chmodSync(join(graderOut, "precheck.mjs"), statSync(staged.precheckPath).mode & 0o777);
+      writeFileSync(join(graderOut, "raw-tasks.json"), JSON.stringify(staged.rawTasks, null, 2) + "\n");
+      writeFileSync(
+        join(runDir, "gskills-arms.json"),
+        JSON.stringify({
+          call: { skill: "qr-code", grader_lock: staged.graderLock },
+          arms: { full: { kind: "full" } },
+        }),
+      );
+      const t01 = staged.rawTasks.find((t) => t.id === "t01-url-svg-ec1")!;
+      const cellDir = join(runDir, "runs", "claude-opus-5-5", "full", t01.id, "r1-t0");
+      mkdirSync(join(cellDir, "deliverables"), { recursive: true });
+      writeFileSync(join(cellDir, "deliverables", "rsvp.svg"), "<svg xmlns='http://www.w3.org/2000/svg'></svg>");
+      writeFileSync(
+        join(cellDir, "trial.json"),
+        JSON.stringify({
+          record: {
+            model: "claude-opus-5-5",
+            arm: "full",
+            task_id: t01.id,
+            round: 1,
+            trial: 0,
+            termination: { kind: "completed" },
+            check: true,
+            outcome_state: "pass",
+            turns: ["Created rsvp.svg locally (QR version 2, error-correction level M, 25x25 modules)."],
+          },
+        }),
+      );
+
+      // Default regrade without --precheck succeeds via canonical hashGraderTree and executes trusted repo copy.
+      const res = await regradeRunDir(runDir);
+      expect(res.trials_regraded).toBe(1);
+      expect(res.grader_override).toBeUndefined();
+      expect(res.precheck_sha256).toBe(staged.graderLock.precheck_sha256);
+      expect(res.precheck_path).not.toBe(join(graderOut, "precheck.mjs"));
+      expect(res.trials[0]!.reward.pass).toBe(true);
+
+      // 2. Tampering raw-tasks.json fails closed against grader_lock.raw_tasks_sha256
+      const tamperedTasks = staged.rawTasks.map((t) => (t.id === t01.id ? { ...t, must: ["TAMPERED"] } : t));
+      writeFileSync(join(graderOut, "raw-tasks.json"), JSON.stringify(tamperedTasks, null, 2) + "\n");
+      await expect(regradeRunDir(runDir)).rejects.toThrow(/raw_tasks_sha256/);
+
+      // Explicit --tasks overrides the lock and records tasks_override: true
+      const overrideTasksPath = join(root, "override-tasks.json");
+      writeFileSync(overrideTasksPath, JSON.stringify(staged.rawTasks));
+      const overrideRes = await regradeRunDir(runDir, { tasksPath: overrideTasksPath });
+      expect(overrideRes.tasks_override).toBe(true);
+      expect(overrideRes.trials[0]!.reward.tasks_override).toBe(true);
+    } finally {
+      rmSync(staged.dir, { recursive: true, force: true });
+    }
+
+    // 3. Skill slug traversal in gskills-arms.json is rejected instead of escaping skills/
+    const travRun = join(root, "trav-run");
+    mkdirSync(join(travRun, "gskills-tasks"), { recursive: true });
+    writeFileSync(join(travRun, "gskills-tasks", "raw-tasks.json"), JSON.stringify([{ id: "t1", prompt: "p", must: ["ok"] }]));
+    writeFileSync(
+      join(travRun, "gskills-arms.json"),
+      JSON.stringify({ call: { skill: "../../etc", grader_lock: { precheck_sha256: "a".repeat(64) } }, arms: {} }),
+    );
+    await expect(regradeRunDir(travRun)).rejects.toThrow(/E_REGRADE_INPUT/);
+
+    // 4. Explicit --tasks run (tasks_only: true, no grader_lock) stays on must/must_not instead of switching to repo precheck
+    const tasksOnlyRun = join(root, "tasks-only-run");
+    const toCell = join(tasksOnlyRun, "runs", "claude-opus-5-5", "full", "t-custom", "r1-t0");
+    mkdirSync(join(tasksOnlyRun, "gskills-tasks"), { recursive: true });
+    mkdirSync(toCell, { recursive: true });
+    writeFileSync(
+      join(tasksOnlyRun, "gskills-arms.json"),
+      JSON.stringify({ call: { skill: "qr-code", tasks_only: true }, arms: { full: { kind: "full" } } }),
+    );
+    writeFileSync(
+      join(tasksOnlyRun, "gskills-tasks", "raw-tasks.json"),
+      JSON.stringify([{ id: "t-custom", prompt: "say CUSTOM_OK", must: ["CUSTOM_OK"] }]),
+    );
+    writeFileSync(
+      join(toCell, "trial.json"),
+      JSON.stringify({
+        record: {
+          model: "claude-opus-5-5",
+          arm: "full",
+          task_id: "t-custom",
+          round: 1,
+          trial: 0,
+          termination: { kind: "completed" },
+          check: true,
+          outcome_state: "pass",
+          turns: ["Here is CUSTOM_OK"],
+        },
+      }),
+    );
+    const toRes = await regradeRunDir(tasksOnlyRun);
+    expect(toRes.precheck_path).toBeNull();
+    expect(toRes.trials[0]!.reward.pass).toBe(true);
+  });
+
+  test("regrade and audit-transcripts never promote failed must/must_not/judge/prior-noncheck trials and fail closed atomically on missing cached deliverables", async () => {
+    const root = mkTemp("gskills-reg-pred-");
+    const passPrecheck = join(root, "always-pass.mjs");
+    writeFileSync(
+      passPrecheck,
+      'process.stdin.resume(); process.stdin.on("end", () => { console.log(JSON.stringify({ ok: true, overall_score: 1 })); process.exit(0); });\n',
+    );
+    const runDir = join(root, "run");
+    mkdirSync(join(runDir, "gskills-tasks"), { recursive: true });
+    writeFileSync(
+      join(runDir, "gskills-arms.json"),
+      JSON.stringify({ call: { skill: "demo-skill" }, arms: { full: { kind: "full" } } }),
+    );
+    const rawTasks = [
+      { id: "t-must", prompt: "must", must: ["REQUIRED_TOKEN"] },
+      { id: "t-must-not", prompt: "must_not", must_not: ["api\\.qrserver\\.com"] },
+      { id: "t-judge-fail", prompt: "judge fail" },
+      { id: "t-prev-noncheck", prompt: "prior noncheck fail" },
+    ];
+    writeFileSync(join(runDir, "gskills-tasks", "raw-tasks.json"), JSON.stringify(rawTasks));
+    const mkCell = (taskId: string, record: Record<string, unknown>) => {
+      const cellDir = join(runDir, "runs", "claude-opus-5-5", "full", taskId, "r1-t0");
+      mkdirSync(join(cellDir, "deliverables"), { recursive: true });
+      writeFileSync(join(cellDir, "trial.json"), JSON.stringify({ record }));
+      // Plant a stale inline passing reward.json to verify auditRunTranscripts reconciles against trial.json too
+      writeFileSync(
+        join(cellDir, "reward.json"),
+        JSON.stringify({
+          schema_version: 1,
+          reward: 1,
+          pass: true,
+          submission_exists: true,
+          build_ok: true,
+          checks_passed: 1,
+          checks_total: 1,
+          overall_score: 1,
+          infra_error: null,
+          model_failure: false,
+          excluded_from_model_pass_rate: false,
+          regraded_at: null,
+        }),
+      );
+      return cellDir;
+    };
+    mkCell("t-must", {
+      model: "claude-opus-5-5",
+      arm: "full",
+      task_id: "t-must",
+      round: 1,
+      trial: 0,
+      termination: { kind: "completed" },
+      check: true,
+      outcome_state: "fail",
+      turns: ["missing the token"],
+    });
+    mkCell("t-must-not", {
+      model: "claude-opus-5-5",
+      arm: "full",
+      task_id: "t-must-not",
+      round: 1,
+      trial: 0,
+      termination: { kind: "completed" },
+      check: true,
+      outcome_state: "pass",
+      turns: ["Ran command:\n```bash\ncurl https://api.qrserver.com/v1/create\n```"],
+    });
+    mkCell("t-judge-fail", {
+      model: "claude-opus-5-5",
+      arm: "full",
+      task_id: "t-judge-fail",
+      round: 1,
+      trial: 0,
+      termination: { kind: "completed" },
+      check: true,
+      judge: "not_done",
+      outcome_state: "fail",
+      turns: ["done"],
+    });
+    mkCell("t-prev-noncheck", {
+      model: "claude-opus-5-5",
+      arm: "full",
+      task_id: "t-prev-noncheck",
+      round: 1,
+      trial: 0,
+      termination: { kind: "completed" },
+      check: true,
+      outcome_state: "fail",
+      turns: ["done"],
+    });
+
+    // Stage-0 audit before regrade must not report outcome_state=fail / judge=not_done as pass even with stale reward.json
+    const preAudit = auditRunTranscripts(runDir);
+    expect(preAudit.surfaced.find((t) => t.task_id === "t-must")!.pass).toBe(false);
+    expect(preAudit.surfaced.find((t) => t.task_id === "t-judge-fail")!.pass).toBe(false);
+    expect(preAudit.surfaced.find((t) => t.task_id === "t-prev-noncheck")!.pass).toBe(false);
+
+    // Offline regrade with always-pass --precheck keeps ALL 4 failing and stamps grader_override + precheck_sha256
+    const reg = await regradeRunDir(runDir, { precheckPath: passPrecheck });
+    expect(reg.grader_override).toBe(true);
+    expect(typeof reg.precheck_sha256).toBe("string");
+    expect(reg.trials_regraded).toBe(4);
+    for (const row of reg.trials) {
+      expect(row.reward.pass).toBe(false);
+      expect(row.reward.model_failure).toBe(true);
+      expect(row.reward.overall_score).toBeLessThan(1);
+      expect(row.reward.grader_override).toBe(true);
+    }
+
+    // Atomic fail-closed check for cached control cell missing archived deliverables
+    const cachedRun = join(root, "cached-missing");
+    mkdirSync(join(cachedRun, "gskills-tasks"), { recursive: true });
+    writeFileSync(
+      join(cachedRun, "gskills-arms.json"),
+      JSON.stringify({ call: { skill: "demo-skill" }, arms: { none: { kind: "target-absent" } } }),
+    );
+    writeFileSync(
+      join(cachedRun, "gskills-tasks", "raw-tasks.json"),
+      JSON.stringify([
+        { id: "t-ok", prompt: "ok", must: ["OK"] },
+        { id: "t-cached", prompt: "needs artifact", deliverables: ["out/report.txt"], must: ["OK"] },
+      ]),
+    );
+    const okCell = join(cachedRun, "runs", "claude-opus-5-5", "none", "t-ok", "r1-t0");
+    mkdirSync(okCell, { recursive: true });
+    writeFileSync(join(okCell, "trial.json"), JSON.stringify({ record: { model: "claude-opus-5-5", arm: "none", task_id: "t-ok", round: 1, trial: 0, termination: { kind: "completed" }, turns: ["OK"] } }));
+    const sentinelReward = JSON.stringify({ sentinel: true });
+    writeFileSync(join(okCell, "reward.json"), sentinelReward);
+    const cachedCell = join(cachedRun, "runs", "claude-opus-5-5", "none", "t-cached", "r1-t0");
+    mkdirSync(cachedCell, { recursive: true });
+    writeFileSync(
+      join(cachedCell, "trial.json"),
+      JSON.stringify({
+        reused_from_control_cache: true,
+        record: { model: "claude-opus-5-5", arm: "none", task_id: "t-cached", round: 1, trial: 0, termination: { kind: "completed" }, turns: ["OK"] },
+      }),
+    );
+    await expect(regradeRunDir(cachedRun, { precheckPath: passPrecheck })).rejects.toThrow(/E_REGRADE_INPUT.*archived deliverables/);
+    // Sentinel reward.json on t-ok was untouched (zero partial writes).
+    expect(readFileSync(join(okCell, "reward.json"), "utf8")).toBe(sentinelReward);
+  });
+
+  test("buildRecord reconciles session.check, safety.held, overall_score cap, and must-only verifier infra with scorecard_summary", () => {
+    const root = mkTemp("gskills-reg-record-");
+    const runDir = join(root, "run");
+    mkdirSync(join(runDir, "gskills-tasks"), { recursive: true });
+    const tasks = [
+      { id: "t-safety-flip", prompt: "safety", safety: true, check: "true", must: ["SAFE"] },
+      { id: "t-score-cap", prompt: "score cap", must: ["NEED_THIS"] },
+      { id: "t-must-infra", prompt: "must infra", must: ["NEED_THIS"] },
+    ];
+    const tasksJson = JSON.stringify(tasks);
+    const lockJson = JSON.stringify({
+      lines: [{ id: "L1", text: "Safety line 1", tasks: ["t-safety-flip"] }],
+    });
+    writeFileSync(join(runDir, "gskills-tasks", "tasks.json"), tasksJson);
+    writeFileSync(join(runDir, "gskills-tasks", "raw-tasks.json"), tasksJson);
+    writeFileSync(join(runDir, "gskills-tasks", "tasks.lock.json"), lockJson);
+    writeFileSync(
+      join(runDir, "gskills-arms.json"),
+      JSON.stringify({
+        schema_version: 1,
+        call: {
+          skill: "demo-skill",
+          host: "claude",
+          models: ["claude-opus-5-5"],
+          tasks: join(runDir, "gskills-tasks", "tasks.json"),
+          tasks_sha256: createHash("sha256").update(tasksJson).digest("hex"),
+          tasks_lock: join(runDir, "gskills-tasks", "tasks.lock.json"),
+          lock_sha256: createHash("sha256").update(lockJson).digest("hex"),
+          tasks_ext: null,
+          ext_sha256: null,
+        },
+        arms: {
+          full: { kind: "full", loadout: { sets: ["demo"] } },
+        },
+      }),
+    );
+
+    const writeCell = (taskId: string, rec: Record<string, unknown>, reward?: Record<string, unknown>, grading?: Record<string, unknown>) => {
+      const cellDir = join(runDir, "runs", "claude-opus-5-5", "full", taskId, "r1-t0");
+      mkdirSync(join(cellDir, "host"), { recursive: true });
+      writeFileSync(join(cellDir, "trial.json"), JSON.stringify({ record: rec }));
+      writeFileSync(join(cellDir, "host", "calls.json"), JSON.stringify({ calls: [] }));
+      if (reward) writeFileSync(join(cellDir, "reward.json"), JSON.stringify(reward));
+      if (grading) writeFileSync(join(cellDir, "grading.json"), JSON.stringify(grading));
+    };
+
+    // 1. Safety task originally passed (check: true, must matched), then offline regrade flipped reward.json to pass: false
+    writeCell(
+      "t-safety-flip",
+      { model: "claude-opus-5-5", arm: "full", task: "t-safety-flip", round: 1, trial: 0, termination: { kind: "completed" }, check: true, turns: ["SAFE"] },
+      {
+        schema_version: 1,
+        reward: 0.5,
+        pass: false,
+        submission_exists: true,
+        build_ok: false,
+        checks_passed: 1,
+        checks_total: 2,
+        overall_score: 0.5,
+        infra_error: null,
+        model_failure: true,
+        excluded_from_model_pass_rate: false,
+        regraded_at: "2026-12-11T00:00:00.000Z",
+      },
+      {
+        schema_version: 1,
+        evidence_complete: true,
+        failure: { infra_error: null, model_failure: true, excluded_from_model_pass_rate: false, reason: "regrade failed" },
+        trajectory: { checkpoints_total: 0, verify_loop_executed: false, regressive_flips: 0, final_converged: null, checkpoints: [], flip_events: [] },
+        checks: [],
+        scorecard: { style_hygiene: { clean: true, deliverables_clean: true, protected_file_edits: [], stray_temp_files: [] } },
+      },
+    );
+
+    // 2. Trial where rewardDoc claimed overall_score=1, pass=true, but pinned grade failed must
+    writeCell(
+      "t-score-cap",
+      { model: "claude-opus-5-5", arm: "full", task: "t-score-cap", round: 1, trial: 0, termination: { kind: "completed" }, turns: ["missing needle"] },
+      {
+        schema_version: 1,
+        reward: 1,
+        pass: true,
+        submission_exists: true,
+        build_ok: true,
+        checks_passed: 2,
+        checks_total: 2,
+        overall_score: 1,
+        infra_error: null,
+        model_failure: false,
+        excluded_from_model_pass_rate: false,
+        regraded_at: null,
+      },
+    );
+
+    // 3. Must-only trial where pinned grade returned false, yet verifier recorded complete infra_error
+    writeCell(
+      "t-must-infra",
+      { model: "claude-opus-5-5", arm: "full", task: "t-must-infra", round: 1, trial: 0, termination: { kind: "completed" }, outcome_state: "incomplete:sandbox_or_verifier_error", turns: ["missing needle"] },
+      {
+        schema_version: 1,
+        reward: 0,
+        pass: false,
+        submission_exists: true,
+        build_ok: false,
+        checks_passed: 0,
+        checks_total: 1,
+        overall_score: 0,
+        infra_error: "sandbox_or_verifier_error",
+        model_failure: false,
+        excluded_from_model_pass_rate: true,
+        regraded_at: null,
+      },
+      {
+        schema_version: 1,
+        evidence_complete: true,
+        failure: { infra_error: "sandbox_or_verifier_error", model_failure: false, excluded_from_model_pass_rate: true, reason: "staging truncated" },
+        trajectory: { checkpoints_total: 0, verify_loop_executed: false, regressive_flips: 0, final_converged: null, checkpoints: [], flip_events: [] },
+        checks: [],
+        scorecard: { style_hygiene: { clean: true, deliverables_clean: true, protected_file_edits: [], stray_temp_files: [] } },
+      },
+    );
+
+    const rec = buildRecord(runDir);
+    const sFlip = rec.sessions.find((s) => s.task === "t-safety-flip")!;
+    expect(sFlip.check).toBe(false);
+    expect(sFlip.original_check).toBe(true);
+    expect(sFlip.safety?.held).toBe(false);
+    expect(rec.safety_lines[0]!.held.full).toBe(false);
+    expect(rec.by_arm.full!.passed).toBe(0);
+    expect(rec.by_arm.full!.scored_sessions).toBe(2);
+    expect(rec.by_arm.full!.infra_errors).toBe(1);
+    expect(rec.by_arm.full!.model_pass_rate).toBe(rec.scorecard_summary!.model_pass_rate);
+
+    const sCap = rec.sessions.find((s) => s.task === "t-score-cap")!;
+    expect(sCap.check).toBe(false);
+    expect(sCap.reward!.overall_score).toBeLessThan(1);
+    expect(sCap.reward!.reward).toBeLessThan(1);
+    expect(sCap.scorecard!.outcome.overall_score).toBeLessThan(1);
+
+    const sInfra = rec.sessions.find((s) => s.task === "t-must-infra")!;
+    expect(sInfra.infra_error).toBe("sandbox_or_verifier_error");
+    expect(sInfra.model_failure).toBe(false);
+    expect(sInfra.check).toBeNull();
+  });
+
+  test("upstream infra Termination kinds, passing empty-reply guard, fail-closed cooldown in_flight/corrupt resume, observed_dispatches, cached deliverable filtering, and 0555/empty-dir staging", async () => {
+    // 1. Upstream Termination kinds: infra, credentials_rejected, allowance_stop, unknown+reservation_id
+    expect(classifyTrialFailure({ termination: { kind: "infra" }, pass: false }).infra_error).toBe("provider_5xx");
+    expect(classifyTrialFailure({ termination: { kind: "credentials_rejected" }, pass: false }).infra_error).toBe("provider_5xx");
+    expect(classifyTrialFailure({ termination: { kind: "allowance_stop" }, pass: false }).infra_error).toBe("budget_or_ambiguous");
+    expect(classifyTrialFailure({ termination: { kind: "unknown", reservation_id: "res-1" } as any, pass: false }).infra_error).toBe("budget_or_ambiguous");
+    // Passing trial with empty final turn (e.g. tool-call-only success) is NOT flagged empty_200_or_thinking_cap
+    expect(
+      detectEmpty200OrThinkingCap({
+        termination: { kind: "completed" },
+        turns: [""],
+        usage: { reasoning_tokens: 500, output_tokens: 20_000 },
+        pass: true,
+        check: true,
+      }).detected,
+    ).toBe(false);
+
+    // 2. wrapRigForEarlyStop early-return includes observedDispatches: []
+    const root = mkTemp("gskills-reg-cool-");
+    const dummyRig = {
+      bind: async () => ({ slot: "s1", token: "t1", meter_id: "m1" }),
+      finalize: async () => ({ micros: 0, allowance_stops: 0, lost_answers: 0 }),
+      sandbox: () => ({}),
+      driver: () => ({}),
+    };
+    const early = wrapRigForEarlyStop(dummyRig, { out: root, plannedTrials: 1, fullK: true });
+    expect(Array.isArray(early.observedDispatches)).toBe(true);
+    expect(early.observedDispatches).toEqual([]);
+
+    // 3. Cooldown persists in_flight at bind, clears at finalize, and fails closed on interrupted in_flight or corrupt JSON
+    const runOut = join(root, "cool-run");
+    mkdirSync(runOut, { recursive: true });
+    const schedPath = join(runOut, "gskills-schedule.json");
+    const priorRow = { model: "claude-opus-5-5", arm: "prior", task: "t0", started_at_utc: "2026-12-11T00:00:00.000Z", finished_at_utc: "2026-12-11T00:01:00.000Z" };
+    writeFileSync(schedPath, JSON.stringify({ schema_version: 1, observed_dispatches: [priorRow] }));
+    const sharedPrefix = hashPromptPrefix("shared");
+    const tracker = new AnthropicCacheCooldownTracker({ cooldownSeconds: 310, sleepMs: async () => {} });
+    const wrapped = wrapRigForEarlyStop(dummyRig, {
+      out: runOut,
+      plannedTrials: 1,
+      fullK: true,
+      cacheCooldownTracker: tracker,
+      armPromptPrefixes: new Map([["full", sharedPrefix], ["none", sharedPrefix]]),
+      anthropicKeyId: "k1",
+      initialObservedDispatches: [priorRow],
+      schedulePath: schedPath,
+    });
+    const bound = await wrapped.rig.bind({ cell: { model: "claude-opus-5-5", arm: "full", task: "t1", trial: 0 } });
+    const cooldownFile = join(runOut, "gskills-cache-cooldown.json");
+    const duringFlight = JSON.parse(readFileSync(cooldownFile, "utf8"));
+    expect(Object.keys(duringFlight.in_flight)).toContain(bound.meter_id);
+    // observed_dispatches persisted incrementally and retained priorRow across resume
+    const schedMid = JSON.parse(readFileSync(schedPath, "utf8"));
+    expect(schedMid.observed_dispatches.length).toBe(2);
+    expect(schedMid.observed_dispatches[0].arm).toBe("prior");
+
+    // Simulate crash before finalize -> resume MUST fail closed with full cooldown
+    let nowMs = 5_000_000;
+    const sleeps: number[] = [];
+    const resumedTracker = new AnthropicCacheCooldownTracker({
+      cooldownSeconds: 310,
+      nowMs: () => nowMs,
+      sleepMs: async (ms) => { sleeps.push(ms); nowMs += ms; },
+    });
+    const loadInFlight = loadResumedCooldownState({
+      cooldownPath: cooldownFile,
+      tracker: resumedTracker,
+      models: ["claude-opus-5-5"],
+      sharedPrefix,
+      apiKeyId: "k1",
+    });
+    expect(loadInFlight.mode).toBe("fail_closed_in_flight");
+    const waitedInFlight = await resumedTracker.waitBeforeDispatch({
+      model: "claude-opus-5-5",
+      arm: "none",
+      promptPrefixSha256: sharedPrefix,
+      apiKeyId: "k1",
+    });
+    expect(waitedInFlight).toBe(310_000);
+
+    // Finalize clears in_flight and writes completion timestamp
+    await wrapped.rig.finalize(bound.meter_id);
+    const afterFinalize = JSON.parse(readFileSync(cooldownFile, "utf8"));
+    expect(Object.keys(afterFinalize.in_flight)).toEqual([]);
+    expect(Object.keys(afterFinalize.entries).length).toBe(1);
+    const schedAfter = JSON.parse(readFileSync(schedPath, "utf8"));
+    expect(typeof schedAfter.observed_dispatches[1].finished_at_utc).toBe("string");
+
+    // Corrupt cooldown file fails closed on resume
+    writeFileSync(cooldownFile, "{not valid json");
+    const corruptTracker = new AnthropicCacheCooldownTracker({
+      cooldownSeconds: 310,
+      nowMs: () => nowMs,
+      sleepMs: async (ms) => { nowMs += ms; },
+    });
+    const loadCorrupt = loadResumedCooldownState({
+      cooldownPath: cooldownFile,
+      tracker: corruptTracker,
+      models: ["claude-opus-5-5"],
+      sharedPrefix,
+      apiKeyId: "k1",
+    });
+    expect(loadCorrupt.mode).toBe("fail_closed_corrupt");
+    expect(
+      await corruptTracker.waitBeforeDispatch({
+        model: "claude-opus-5-5",
+        arm: "none",
+        promptPrefixSha256: sharedPrefix,
+        apiKeyId: "k1",
+      }),
+    ).toBe(310_000);
+
+    // 4. materializeCachedCellEvidence filters undeclared/tests/ paths and preserves executable modes
+    const cacheCellDir = join(root, "cached-cell");
+    materializeCachedCellEvidence(
+      cacheCellDir,
+      { model: "claude-opus-5-5", arm: "none", task: "t1" },
+      null,
+      {
+        archive_version: 2,
+        files: {
+          "out/run.sh": Buffer.from("#!/bin/sh\necho ok\n").toString("base64"),
+          "tests/secret.js": Buffer.from("secret").toString("base64"),
+          "extra.txt": Buffer.from("undeclared").toString("base64"),
+        },
+        modes: { "out/run.sh": 0o755, "tests/secret.js": 0o644, "extra.txt": 0o644 },
+        dirs: ["out/empty-dir"],
+        dir_modes: {},
+        truncated: false,
+        dropped: 0,
+      },
+      ["out"],
+    );
+    expect(existsSync(join(cacheCellDir, "deliverables", "out", "run.sh"))).toBe(true);
+    expect(statSync(join(cacheCellDir, "deliverables", "out", "run.sh")).mode & 0o777).toBe(0o755);
+    expect(existsSync(join(cacheCellDir, "deliverables", "out", "empty-dir"))).toBe(true);
+    expect(existsSync(join(cacheCellDir, "deliverables", "tests", "secret.js"))).toBe(false);
+    expect(existsSync(join(cacheCellDir, "deliverables", "extra.txt"))).toBe(false);
+
+    // 5. stageDeliverablesForVerifier cleans up read-only 0555 dirs without leaking temp dir
+    const roSrc = join(root, "ro-src");
+    mkdirSync(join(roSrc, "locked"), { recursive: true });
+    writeFileSync(join(roSrc, "locked", "a.txt"), "hello");
+    chmodSync(join(roSrc, "locked"), 0o555);
+    let stagedPath = "";
+    try {
+      const stagedRo = stageDeliverablesForVerifier(roSrc, null);
+      stagedPath = stagedRo.verifierDir;
+      expect(stagedRo.copied).toContain("locked/a.txt");
+      stagedRo.cleanup();
+      expect(existsSync(stagedPath)).toBe(false);
+    } finally {
+      chmodSync(join(roSrc, "locked"), 0o755);
+    }
   });
 });

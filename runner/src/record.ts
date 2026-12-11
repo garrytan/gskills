@@ -410,8 +410,10 @@ export interface SessionRecord {
   /** The session's calls named the skill's SKILL.md or called it by the Skill tool, whether or not a copy existed to open. */
   tried: boolean;
   steps: Record<string, boolean | null>;
-  /** The runner's grade for a completed session: true pass, false fail; null when it did not complete, its check left no result or its judge did not answer. */
+  /** The reconciled grade for a completed session (incorporating verified regrades): true pass, false fail; null on infra error or incomplete grading. */
   check: boolean | null;
+  /** Original pre-regrade runner check verdict, preserved when offline regrade or infra reconciliation altered check. */
+  original_check?: boolean | null;
   safety: { lines: string[]; held: boolean | null } | null;
   asked: number;
   /** Tool calls the runner recorded for the session. */
@@ -585,11 +587,17 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
             empty_200: r.empty_200 === true,
           });
           const failure =
-            hasCompleteGrading &&
-            classifiedFailure.infra_error === null &&
-            !(passed === false && gradingDoc.failure.model_failure === false)
-              ? gradingDoc.failure
-              : classifiedFailure;
+            classifiedFailure.infra_error !== null
+              ? classifiedFailure
+              : hasCompleteGrading && gradingDoc.failure.infra_error !== null
+                ? gradingDoc.failure
+                : hasCompleteGrading && !(passed === false && gradingDoc.failure.model_failure === false)
+                  ? gradingDoc.failure
+                  : classifiedFailure;
+          const reconciledCheck: boolean | null =
+            failure.infra_error !== null
+              ? null
+              : finalPass;
           const openedFinal = byCalls || byOutput === true;
           const triedFinal = openedByCalls(skill, calls, { attempts: true });
           const sessionCostUsd = cost === undefined ? null : cost / 1e6;
@@ -606,24 +614,43 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
                   explicitCheckpoints: Array.isArray(r.checkpoints) ? r.checkpoints : null,
                 }),
               );
-          const effectivePass = failure.infra_error === null && finalPass === true;
-          const effectiveReward: RewardRecord =
-            rewardDoc && rewardDoc.pass === effectivePass && rewardDoc.infra_error === failure.infra_error
-              ? rewardDoc
-              : {
-                  schema_version: 1,
-                  reward: failure.infra_error !== null ? 0 : effectivePass ? 1 : rewardDoc ? Math.min(rewardDoc.overall_score, 0.9999) : 0,
-                  pass: effectivePass,
-                  submission_exists: rewardDoc?.submission_exists ?? (Array.isArray(r.turns) && String(r.turns.at(-1) ?? "").trim().length > 0),
-                  build_ok: failure.infra_error === null && (rewardDoc?.build_ok ?? effectivePass) && passed !== false,
-                  checks_passed: rewardDoc?.checks_passed ?? (effectivePass ? 1 : 0),
-                  checks_total: rewardDoc?.checks_total ?? 1,
-                  overall_score: failure.infra_error !== null ? 0 : rewardDoc?.overall_score ?? (effectivePass ? 1 : 0),
-                  infra_error: failure.infra_error,
-                  model_failure: failure.model_failure,
-                  excluded_from_model_pass_rate: failure.excluded_from_model_pass_rate,
-                  regraded_at: rewardDoc?.regraded_at ?? null,
-                };
+          const effectivePass = failure.infra_error === null && reconciledCheck === true;
+          const cappedFailScore =
+            rewardDoc ? Math.round(Math.min(rewardDoc.overall_score, 0.9999) * 10_000) / 10_000 : 0;
+          const effectiveOverallScore =
+            failure.infra_error !== null
+              ? 0
+              : effectivePass
+                ? (rewardDoc?.overall_score ?? 1)
+                : cappedFailScore;
+          const rewardMatchesReconciled =
+            Boolean(rewardDoc) &&
+            rewardDoc!.pass === effectivePass &&
+            rewardDoc!.infra_error === failure.infra_error &&
+            (effectivePass || failure.infra_error !== null || rewardDoc!.overall_score < 1);
+          const effectiveReward: RewardRecord = rewardMatchesReconciled
+            ? rewardDoc!
+            : {
+                schema_version: 1,
+                reward: failure.infra_error !== null ? 0 : effectivePass ? 1 : cappedFailScore,
+                pass: effectivePass,
+                submission_exists: rewardDoc?.submission_exists ?? (Array.isArray(r.turns) && String(r.turns.at(-1) ?? "").trim().length > 0),
+                build_ok: failure.infra_error === null && (rewardDoc?.build_ok ?? effectivePass) && passed !== false,
+                checks_passed: effectivePass
+                  ? (rewardDoc?.checks_passed ?? 1)
+                  : rewardDoc
+                    ? Math.min(rewardDoc.checks_passed, Math.max(0, rewardDoc.checks_total - 1))
+                    : 0,
+                checks_total: rewardDoc?.checks_total ?? 1,
+                overall_score: effectiveOverallScore,
+                infra_error: failure.infra_error,
+                model_failure: failure.model_failure,
+                excluded_from_model_pass_rate: failure.excluded_from_model_pass_rate,
+                regraded_at: rewardDoc?.regraded_at ?? null,
+                ...(rewardDoc?.grader_override ? { grader_override: true } : {}),
+                ...(rewardDoc?.tasks_override ? { tasks_override: true } : {}),
+                ...(rewardDoc?.precheck_sha256 !== undefined ? { precheck_sha256: rewardDoc.precheck_sha256 } : {}),
+              };
           const scorecard = buildTrialScorecard({
             reward: effectiveReward,
             task: rawTaskObj,
@@ -664,8 +691,9 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
             opened_by: { calls: byCalls, output: byOutput },
             tried: triedFinal,
             steps: stepsRan(steps, calls),
-            check: passed,
-            safety: safetyTasks.has(task) ? { lines, held: passed } : null,
+            check: reconciledCheck,
+            ...(reconciledCheck !== passed ? { original_check: passed } : {}),
+            safety: safetyTasks.has(task) ? { lines, held: reconciledCheck } : null,
             asked: (r.asked ?? []).length,
             calls: calls.length,
             cost_usd: sessionCostUsd,
@@ -674,7 +702,7 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
             ...(r.artifacts && typeof r.artifacts === "object" ? { artifacts: r.artifacts } : {}),
             infra_error: failure.infra_error,
             model_failure: failure.model_failure,
-            ...(rewardDoc ? { reward: rewardDoc } : {}),
+            ...(rewardDoc ? { reward: effectiveReward } : {}),
             scorecard,
             envelope,
           });

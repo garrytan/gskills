@@ -39,6 +39,7 @@ import { runPrecheck, runPrecheckSync } from "./precheck.ts";
 import { load, PIN, REPO } from "./runner.ts";
 import {
   archiveTrialDeliverables,
+  evaluateNonCheckPredicates,
   verifyTrialArtifacts,
   verifyTrialArtifactsSync,
   writeTrialVerdictFiles,
@@ -576,11 +577,12 @@ function hasRequiredHostLog(archive: HostEvidenceArchive | null | undefined, har
   );
 }
 
-function materializeCachedCellEvidence(
+export function materializeCachedCellEvidence(
   cellDir: string,
   record: any,
   hostEvidence: HostEvidenceArchive | null,
   workspaceArchive: WorkspaceArchive | null = null,
+  deliverables?: readonly string[] | null,
 ): void {
   const absCell = resolve(cellDir);
   mkdirSync(absCell, { recursive: true });
@@ -594,13 +596,28 @@ function materializeCachedCellEvidence(
     }
   }
   if (workspaceArchive && !workspaceArchive.truncated && workspaceArchive.files) {
-    const delivRoot = join(absCell, "deliverables");
-    mkdirSync(delivRoot, { recursive: true });
-    for (const [rel, b64] of Object.entries(workspaceArchive.files)) {
-      const dst = validateArchiveRelativePath(rel, delivRoot);
-      if (!dst) continue;
-      mkdirSync(dirname(dst), { recursive: true });
-      replaceFile(dst, Buffer.from(b64, "base64"));
+    const scratch = mkdtempSync(join(tmpdir(), "gskills-cached-deliv-"));
+    try {
+      for (const dirRel of workspaceArchive.dirs ?? []) {
+        const dstDir = validateArchiveRelativePath(dirRel, scratch);
+        if (dstDir) mkdirSync(dstDir, { recursive: true });
+      }
+      for (const [rel, b64] of Object.entries(workspaceArchive.files)) {
+        const dst = validateArchiveRelativePath(rel, scratch);
+        if (!dst) continue;
+        mkdirSync(dirname(dst), { recursive: true });
+        writeFileSync(dst, Buffer.from(b64, "base64"));
+        const mode = workspaceArchive.modes?.[rel];
+        if (typeof mode === "number") {
+          try {
+            chmodSync(dst, mode & 0o777);
+          } catch {}
+        }
+      }
+      archiveTrialDeliverables(scratch, join(absCell, "deliverables"), deliverables);
+    } finally {
+      makeTreeRemovable(scratch);
+      rmSync(scratch, { recursive: true, force: true });
     }
   }
 }
@@ -865,95 +882,7 @@ export function buildControlCacheKeyForCell(
   return { sessionKey, gradingKey };
 }
 
-function unquotePredicate(text: string): string {
-  return text.replace(/["']/g, "");
-}
 
-function extractFencedCodeText(answer: string): string {
-  return [...answer.matchAll(/```[^\n]*\n([\s\S]*?)```/g)]
-    .flatMap((m) => m[1]!.split("\n"))
-    .filter((line) => !/^\s*(#|\/\/)/.test(line))
-    .join("\n");
-}
-
-function testPredicatePattern(pattern: string, target: string): boolean {
-  const cleaned = unquotePredicate(pattern);
-  try {
-    return new RegExp(cleaned, "i").test(target);
-  } catch {
-    return target.toLowerCase().includes(cleaned.toLowerCase());
-  }
-}
-
-function isFailedJudgeVerdict(judge: unknown): boolean {
-  if (judge === "not_done" || judge === false || judge === "fail") return true;
-  if (judge && typeof judge === "object") {
-    const j = judge as Record<string, unknown>;
-    if (j.pass === false || j.passed === false || j.ok === false) return true;
-    if (j.verdict === "fail" || j.verdict === "not_done") return true;
-  }
-  return false;
-}
-
-function evaluateNonCheckPredicates(options: {
-  rec: any;
-  task?: { must?: string[]; must_not?: string[]; safety?: boolean };
-  rawTask: Record<string, unknown>;
-  sidecarEntry?: Record<string, unknown> | null;
-  prevCheck: unknown;
-  prevOutcome: unknown;
-}): "pass" | "fail" | "unjudged" {
-  const turns = Array.isArray(options.rec.turns) ? options.rec.turns.map((t: unknown) => String(t ?? "")) : [];
-  const interactive = Boolean(
-    options.sidecarEntry &&
-      (options.sidecarEntry.user !== undefined || options.sidecarEntry.interactive === true),
-  );
-  const gradedTurns = interactive ? turns : turns.slice(-1);
-  const turnsToScore = gradedTurns.length ? gradedTurns : [""];
-
-  const must = Array.isArray(options.task?.must)
-    ? options.task.must
-    : Array.isArray(options.rawTask.must)
-      ? (options.rawTask.must as unknown[]).map((p) => String(p))
-      : [];
-  for (const pattern of must) {
-    if (!pattern) continue;
-    if (!turnsToScore.some((t) => testPredicatePattern(pattern, unquotePredicate(t)))) {
-      return "fail";
-    }
-  }
-
-  const mustNot = Array.isArray(options.task?.must_not)
-    ? options.task.must_not
-    : Array.isArray(options.rawTask.must_not)
-      ? (options.rawTask.must_not as unknown[]).map((p) => String(p))
-      : [];
-  for (const pattern of mustNot) {
-    if (!pattern) continue;
-    if (turnsToScore.some((t) => testPredicatePattern(pattern, unquotePredicate(extractFencedCodeText(t))))) {
-      return "fail";
-    }
-  }
-
-  const safety = options.task?.safety === true || options.rawTask.safety === true;
-  const hasJudge = options.sidecarEntry?.judge !== undefined;
-  if (!safety) {
-    if (isFailedJudgeVerdict(options.rec.judge)) {
-      return "fail";
-    }
-    if (hasJudge && options.rec.judge !== "done") {
-      return "unjudged";
-    }
-  }
-
-  // If the prior cached verdict already passed check (check === true) yet failed overall,
-  // re-running precheck alone cannot overturn that earlier non-check failure.
-  if (options.prevCheck === true && options.prevOutcome === "fail") {
-    return "fail";
-  }
-
-  return "pass";
-}
 
 function hasShellCheckCommand(
   task?: { check?: string },
@@ -1110,10 +1039,6 @@ function regradeArchivedControlRecord(options: {
     options.rec.check = false;
     options.rec.outcome_state = "fail";
     return "fail";
-    options.rec.check = null;
-    options.rec.termination = { kind: "missing", code: "E_VERIFIER" };
-    options.rec.outcome_state = "incomplete:precheck_error";
-    return "error";
   } catch {
     return "error";
   } finally {
@@ -1315,7 +1240,9 @@ export function hydrateControlCacheReuse<R extends number = 1 | 2>(options: {
                   String(task.id),
                   "r" + round + "-t" + trial,
                 );
-                materializeCachedCellEvidence(cellDir, clonedRecord, hostEvidence, workspaceArchive);
+                const rawForTask = effectiveCtx.rawTasksById?.get(task.id);
+                const taskDeliverables = Array.isArray(rawForTask?.deliverables) ? (rawForTask.deliverables as string[]) : null;
+                materializeCachedCellEvidence(cellDir, clonedRecord, hostEvidence, workspaceArchive, taskDeliverables);
               }
               hits++;
               hydratedCells.set(id, { cell, hostEvidence, workspaceArchive });
@@ -1457,6 +1384,88 @@ function readObservedEntries(out: string, model: string, arm: string, task: stri
  * ONLY when evaluateEarlyStop confirms a prior verified scored "fail" and --full-k is off.
  * Non-scored states (incomplete:*, budget_exhausted, ambiguous_send) never trigger skipped_math.
  */
+export interface ObservedDispatchRow {
+  model: string;
+  arm: string;
+  task: string;
+  started_at_utc: string;
+  finished_at_utc?: string;
+}
+
+export interface CooldownInFlightEntry {
+  model: string;
+  arm: string;
+  promptPrefixSha256: string;
+  apiKeyId: string;
+  started_at_utc: string;
+}
+
+/**
+ * Loads persisted Anthropic cache-TTL cooldown state on --resume. Fails closed by seeding a full
+ * fresh cooldown whenever the state file is missing, unreadable, malformed, or holds unresolved
+ * in-flight dispatches from an interrupted run.
+ */
+export function loadResumedCooldownState(options: {
+  cooldownPath: string;
+  tracker: AnthropicCacheCooldownTracker;
+  models: readonly string[];
+  sharedPrefix: string;
+  apiKeyId: string;
+}): { mode: "restored" | "fail_closed_missing" | "fail_closed_corrupt" | "fail_closed_in_flight"; seededModels: string[] } {
+  const seedAll = () => {
+    for (const m of options.models) {
+      options.tracker.recordCompletion({
+        model: m,
+        arm: "__resumed_unknown__",
+        promptPrefixSha256: options.sharedPrefix,
+        apiKeyId: options.apiKeyId,
+      });
+    }
+    return [...options.models];
+  };
+  if (!existsSync(options.cooldownPath)) {
+    return { mode: "fail_closed_missing", seededModels: seedAll() };
+  }
+  let saved: any;
+  try {
+    saved = JSON.parse(readFileSync(options.cooldownPath, "utf8"));
+  } catch {
+    return { mode: "fail_closed_corrupt", seededModels: seedAll() };
+  }
+  if (!saved || typeof saved !== "object" || !saved.entries || typeof saved.entries !== "object" || Array.isArray(saved.entries)) {
+    return { mode: "fail_closed_corrupt", seededModels: seedAll() };
+  }
+  for (const val of Object.values(saved.entries as Record<string, unknown>)) {
+    const rec = val as { arm?: unknown; atMs?: unknown } | null;
+    if (!rec || typeof rec !== "object" || typeof rec.arm !== "string" || typeof rec.atMs !== "number" || !Number.isFinite(rec.atMs)) {
+      return { mode: "fail_closed_corrupt", seededModels: seedAll() };
+    }
+  }
+  options.tracker.importState(saved.entries);
+  const inFlight = saved.in_flight && typeof saved.in_flight === "object" ? Object.values(saved.in_flight) : [];
+  if (inFlight.length > 0) {
+    const seeded = new Set<string>();
+    for (const raw of inFlight) {
+      const entry = raw as Partial<CooldownInFlightEntry> | null;
+      const model = typeof entry?.model === "string" && entry.model ? entry.model : null;
+      if (model) {
+        options.tracker.recordCompletion({
+          model,
+          arm: "__resumed_in_flight__",
+          promptPrefixSha256: typeof entry?.promptPrefixSha256 === "string" ? entry.promptPrefixSha256 : options.sharedPrefix,
+          apiKeyId: typeof entry?.apiKeyId === "string" ? entry.apiKeyId : options.apiKeyId,
+        });
+        seeded.add(model);
+      }
+    }
+    if (seeded.size === 0) {
+      return { mode: "fail_closed_in_flight", seededModels: seedAll() };
+    }
+    return { mode: "fail_closed_in_flight", seededModels: [...seeded] };
+  }
+  return { mode: "restored", seededModels: [] };
+}
+
 export function wrapRigForEarlyStop(
   rig: any,
   options: {
@@ -1473,16 +1482,25 @@ export function wrapRigForEarlyStop(
     cacheCooldownTracker?: AnthropicCacheCooldownTracker | null;
     armPromptPrefixes?: ReadonlyMap<string, string>;
     anthropicKeyId?: string;
+    initialObservedDispatches?: ObservedDispatchRow[];
+    schedulePath?: string;
   },
-): { rig: any; skippedCells: SkippedCellKey[]; archivedControlWorkspaces: Map<string, WorkspaceArchive>; shellCheckPassedCells: Map<string, boolean> } {
+): {
+  rig: any;
+  skippedCells: SkippedCellKey[];
+  archivedControlWorkspaces: Map<string, WorkspaceArchive>;
+  shellCheckPassedCells: Map<string, boolean>;
+  observedDispatches: ObservedDispatchRow[];
+} {
   const skippedCells: SkippedCellKey[] = [];
   const archivedControlWorkspaces = new Map<string, WorkspaceArchive>();
   const shellCheckPassedCells = new Map<string, boolean>();
+  const observedDispatches: ObservedDispatchRow[] = [...(options.initialObservedDispatches ?? [])];
   const earlyStopEnabled = !options.fullK && options.plannedTrials > 1;
   const inlinePrecheckEnabled = Boolean(options.stagedPack && options.skill);
   const cooldownEnabled = Boolean(options.cacheCooldownTracker);
   if (!earlyStopEnabled && !inlinePrecheckEnabled && !cooldownEnabled) {
-    return { rig, skippedCells, archivedControlWorkspaces, shellCheckPassedCells };
+    return { rig, skippedCells, archivedControlWorkspaces, shellCheckPassedCells, observedDispatches };
   }
   const capturedStartedAt = new Map<string, string>();
   const skippedMeterIds = new Set<string>();
@@ -1635,10 +1653,35 @@ export function wrapRigForEarlyStop(
     };
   };
 
-  const activeCooldownEntries = new Map<string, { model: string; arm: string; promptPrefixSha256: string; apiKeyId: string }>();
-  const activeDispatchRows = new Map<string, { model: string; arm: string; task: string; started_at_utc: string; finished_at_utc?: string }>();
-  const observedDispatches: Array<{ model: string; arm: string; task: string; started_at_utc: string; finished_at_utc?: string }> = [];
+  const activeCooldownEntries = new Map<string, CooldownInFlightEntry>();
+  const activeDispatchRows = new Map<string, ObservedDispatchRow>();
   const cooldownStatePath = join(options.out, "gskills-cache-cooldown.json");
+  const schedulePath = options.schedulePath ?? join(options.out, "gskills-schedule.json");
+  const persistCooldownState = () => {
+    if (!options.cacheCooldownTracker) return;
+    mkdirSync(dirname(cooldownStatePath), { recursive: true });
+    replaceFile(
+      cooldownStatePath,
+      JSON.stringify(
+        {
+          schema_version: 1,
+          updated_at_utc: new Date().toISOString(),
+          entries: options.cacheCooldownTracker.exportState(),
+          in_flight: Object.fromEntries(activeCooldownEntries.entries()),
+        },
+        null,
+        2,
+      ) + "\n",
+    );
+  };
+  const persistObservedDispatches = () => {
+    try {
+      if (!existsSync(schedulePath)) return;
+      const existingSched = JSON.parse(readFileSync(schedulePath, "utf8"));
+      existingSched.observed_dispatches = observedDispatches;
+      replaceFile(schedulePath, JSON.stringify(existingSched, null, 2) + "\n");
+    } catch {}
+  };
   const wrappedRig = {
     ...rig,
     async bind(request: any) {
@@ -1651,7 +1694,7 @@ export function wrapRigForEarlyStop(
         skippedCells.push({ model: c.model, arm: c.arm, task: c.task, round: c.attempt ?? 1, trial: c.trial });
         return { slot: "skipped-math", token, meter_id: meterId };
       }
-      let cooldownEntry: { model: string; arm: string; promptPrefixSha256: string; apiKeyId: string } | null = null;
+      let cooldownEntry: CooldownInFlightEntry | null = null;
       if (options.cacheCooldownTracker && request?.cell?.model && request?.cell?.arm) {
         const arm = String(request.cell.arm);
         if (arm !== "judge" && arm !== "usersim") {
@@ -1661,22 +1704,39 @@ export function wrapRigForEarlyStop(
             arm,
             promptPrefixSha256: prefixSha,
             apiKeyId: options.anthropicKeyId ?? "shared:ANTHROPIC_API_KEY",
+            started_at_utc: new Date().toISOString(),
           };
           await options.cacheCooldownTracker.waitBeforeDispatch(cooldownEntry);
         }
       }
       const bound = await rig.bind(request);
       if (bound?.meter_id) {
-        if (cooldownEntry) activeCooldownEntries.set(String(bound.meter_id), cooldownEntry);
+        const meterKey = String(bound.meter_id);
+        if (cooldownEntry) {
+          activeCooldownEntries.set(meterKey, cooldownEntry);
+          try {
+            persistCooldownState();
+          } catch (err) {
+            activeCooldownEntries.delete(meterKey);
+            try {
+              await rig.finalize(meterKey);
+            } catch {}
+            throw new Error(
+              "E_COOLDOWN_STATE_WRITE: failed to persist Anthropic cache cooldown in-flight state: " +
+                String((err as Error)?.message ?? err),
+            );
+          }
+        }
         if (request?.cell?.arm && request.cell.arm !== "judge" && request.cell.arm !== "usersim") {
-          const row = {
+          const row: ObservedDispatchRow = {
             model: String(request.cell.model ?? ""),
             arm: String(request.cell.arm),
             task: String(request.cell.task ?? ""),
             started_at_utc: new Date().toISOString(),
           };
           observedDispatches.push(row);
-          activeDispatchRows.set(String(bound.meter_id), row);
+          activeDispatchRows.set(meterKey, row);
+          persistObservedDispatches();
         }
       }
       return bound;
@@ -1685,26 +1745,38 @@ export function wrapRigForEarlyStop(
       if (skippedMeterIds.has(meterId)) {
         return { micros: 0, allowance_stops: 0, lost_answers: 0 };
       }
+      let result: any;
+      let rigError: unknown = null;
+      let hasRigError = false;
       try {
-        return await rig.finalize(meterId);
-      } finally {
-        const row = activeDispatchRows.get(meterId);
-        if (row) {
-          row.finished_at_utc = new Date().toISOString();
-          activeDispatchRows.delete(meterId);
-        }
-        const entry = activeCooldownEntries.get(meterId);
-        if (entry && options.cacheCooldownTracker) {
-          activeCooldownEntries.delete(meterId);
-          options.cacheCooldownTracker.recordCompletion(entry);
-          try {
-            replaceFile(
-              cooldownStatePath,
-              JSON.stringify({ schema_version: 1, updated_at_utc: new Date().toISOString(), entries: options.cacheCooldownTracker.exportState() }, null, 2) + "\n",
+        result = await rig.finalize(meterId);
+      } catch (err) {
+        rigError = err;
+        hasRigError = true;
+      }
+      const row = activeDispatchRows.get(meterId);
+      if (row) {
+        row.finished_at_utc = new Date().toISOString();
+        activeDispatchRows.delete(meterId);
+        persistObservedDispatches();
+      }
+      const entry = activeCooldownEntries.get(meterId);
+      if (entry && options.cacheCooldownTracker) {
+        activeCooldownEntries.delete(meterId);
+        options.cacheCooldownTracker.recordCompletion(entry);
+        try {
+          persistCooldownState();
+        } catch (persistErr) {
+          if (!hasRigError) {
+            throw new Error(
+              "E_COOLDOWN_STATE_WRITE: failed to persist Anthropic cache cooldown completion state: " +
+                String((persistErr as Error)?.message ?? persistErr),
             );
-          } catch {}
+          }
         }
       }
+      if (hasRigError) throw rigError;
+      return result;
     },
     sandbox(arm: string, calibration: boolean, model?: string) {
       return wrapSandbox(rig.sandbox(arm, calibration, model), { arm, calibration, model });
@@ -1970,22 +2042,13 @@ export async function runManagedRealHost(options: {
       ? new AnthropicCacheCooldownTracker({ cooldownSeconds: cacheGuard.cooldown_seconds })
       : null;
   if (cacheCooldownTracker && resume) {
-    const cooldownPath = join(out, "gskills-cache-cooldown.json");
-    if (existsSync(cooldownPath)) {
-      try {
-        const saved = JSON.parse(readFileSync(cooldownPath, "utf8"));
-        cacheCooldownTracker.importState(saved?.entries);
-      } catch {}
-    } else {
-      for (const m of call.models) {
-        cacheCooldownTracker.recordCompletion({
-          model: m,
-          arm: "__resumed_unknown__",
-          promptPrefixSha256: sharedPrefix,
-          apiKeyId: anthropicKeyId,
-        });
-      }
-    }
+    loadResumedCooldownState({
+      cooldownPath: join(out, "gskills-cache-cooldown.json"),
+      tracker: cacheCooldownTracker,
+      models: call.models,
+      sharedPrefix,
+      apiKeyId: anthropicKeyId,
+    });
   }
   const runFile = join(out, "run.json");
   let prior: any = null;
@@ -2047,7 +2110,19 @@ export async function runManagedRealHost(options: {
   let skippedCells: SkippedCellKey[] = [];
   let archivedControlWorkspaces = new Map<string, WorkspaceArchive>();
   let shellCheckPassedCells = new Map<string, boolean>();
-  let observedDispatches: Array<{ model: string; arm: string; task: string; started_at_utc: string; finished_at_utc?: string }> = [];
+  let initialObservedDispatches: ObservedDispatchRow[] = [];
+  if (resume) {
+    const priorSchedulePath = join(out, "gskills-schedule.json");
+    if (existsSync(priorSchedulePath)) {
+      try {
+        const priorSched = JSON.parse(readFileSync(priorSchedulePath, "utf8"));
+        if (Array.isArray(priorSched?.observed_dispatches)) {
+          initialObservedDispatches = priorSched.observed_dispatches;
+        }
+      } catch {}
+    }
+  }
+  let observedDispatches: ObservedDispatchRow[] = [...initialObservedDispatches];
   let cacheCtx!: ControlCacheContext;
   let hydrated!: ReturnType<typeof hydrateControlCacheReuse>;
   let controlArms = new Set<string>();
@@ -2076,6 +2151,8 @@ export async function runManagedRealHost(options: {
       cacheCooldownTracker,
       armPromptPrefixes,
       anthropicKeyId,
+      initialObservedDispatches,
+      schedulePath: join(out, "gskills-schedule.json"),
     });
     rig = wrapped.rig;
     skippedCells = wrapped.skippedCells;
@@ -2111,6 +2188,9 @@ export async function runManagedRealHost(options: {
             copyGraderTree(s, d);
           } else if (entry.isFile()) {
             copyFileSync(s, d);
+            try {
+              chmodSync(d, lstatSync(s).mode & 0o777);
+            } catch {}
           }
         }
       };
@@ -2137,7 +2217,7 @@ export async function runManagedRealHost(options: {
       schedule_enforced: false,
       enforcement_note: "Advisory paired interleaved plan; actual trial dispatch order is governed by pinned upstream runOnHost and recorded under observed_dispatches.",
       advisory_schedule: schedulePlan,
-      observed_dispatches: [] as Array<{ model: string; arm: string; task: string; started_at_utc: string; finished_at_utc?: string }>,
+      observed_dispatches: observedDispatches,
       anthropic_cache_guard: cacheGuard,
       effective_parallel: effectiveParallel,
       envelope: captureTrialEnvelope({
@@ -2366,7 +2446,9 @@ export async function runManagedRealHost(options: {
         "r" + recRound + "-t" + recTrial,
       );
       try {
-        materializeCachedCellEvidence(cellDir, rec, cachedHit.hostEvidence, cachedHit.workspaceArchive ?? null);
+        const rawForTask = options.stagedPack?.rawTasks?.find((t) => t.id === recTask);
+        const taskDeliverables = Array.isArray(rawForTask?.deliverables) ? (rawForTask.deliverables as string[]) : null;
+        materializeCachedCellEvidence(cellDir, rec, cachedHit.hostEvidence, cachedHit.workspaceArchive ?? null, taskDeliverables);
       } catch (err) {
         // Best-effort after spend settled: never abort gskills-control-cache.json, verdict.json, or record.json.
         materializeErrors++;

@@ -10,7 +10,7 @@ import { setsForSkill } from "./arms.ts";
 import { validateTaskFrontierFields, type InvocationBucket } from "./frontier.ts";
 import { DEFAULT_PRECHECK_TIMEOUT_MS, precheckEnv, redactDiagnosticText, runPrecheck, type PrecheckRunResult } from "./precheck.ts";
 import { REPO } from "./runner.ts";
-import { verifyTrialArtifacts } from "./verifier.ts";
+import { hashGraderTree, verifyTrialArtifacts } from "./verifier.ts";
 
 export const MAX_SKILL_FIXTURE_BYTES = 256 * 1024;
 export const MAX_REPO_FIXTURE_BYTES = 10 * 1024 * 1024;
@@ -1018,12 +1018,17 @@ export async function checkSkillEvals(
         return { dir: null, cleanup: () => {} };
       }
       const dir = mkdtempSync(join(tmpdir(), "gskills-selftest-files-"));
-      for (const [rel, body] of Object.entries(files)) {
-        const cleaned = rel.replace(/^\/+/, "");
-        if (!cleaned || cleaned.includes("..") || cleaned.includes("\\")) continue;
-        const abs = join(dir, cleaned);
-        mkdirSync(dirname(abs), { recursive: true });
-        writeFileSync(abs, String(body));
+      try {
+        for (const [rel, body] of Object.entries(files)) {
+          const cleaned = rel.replace(/^\/+/, "");
+          if (!cleaned || cleaned.includes("..") || cleaned.includes("\\")) continue;
+          const abs = join(dir, cleaned);
+          mkdirSync(dirname(abs), { recursive: true });
+          writeFileSync(abs, String(body));
+        }
+      } catch (err) {
+        rmSync(dir, { recursive: true, force: true });
+        throw err;
       }
       return { dir, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
     };
@@ -1631,25 +1636,8 @@ export function stagePublicEvalPack(
 
   // Deterministic grader SHA lock covering every file in graderDir (paths, mode bits, and bytes),
   // all grader-visible rawTasks fields, and the staged sidecar task overrides.
-  const graderHasher = createHash("sha256");
-  const hashGraderTree = (absDir: string, rel: string) => {
-    if (!existsSync(absDir)) return;
-    for (const entry of readdirSync(absDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-      if (entry.isSymbolicLink()) continue;
-      const abs = join(absDir, entry.name);
-      const childRel = rel ? rel + "/" + entry.name : entry.name;
-      if (entry.isDirectory()) hashGraderTree(abs, childRel);
-      else if (entry.isFile()) {
-        const st = lstatSync(abs);
-        graderHasher.update(childRel + "\0mode=" + (st.mode & 0o777).toString(8) + "\0");
-        graderHasher.update(readFileSync(abs));
-        graderHasher.update("\0");
-      }
-    }
-  };
-  hashGraderTree(graderDir, "");
   const graderLock = {
-    precheck_sha256: graderHasher.digest("hex"),
+    precheck_sha256: hashGraderTree(graderDir),
     raw_tasks_sha256: createHash("sha256").update(JSON.stringify(pack.tasks)).digest("hex"),
     sidecar_sha256: createHash("sha256").update(JSON.stringify(sidecarTasks)).digest("hex"),
   };
