@@ -25,9 +25,16 @@ Quantitative design equations, stability criteria, thermal/SOA checks, and jitte
 | **Flyback (isolated)** | `V_out = V_in * (N_s/N_p) * D / (1 - D)` | Coupled-inductor air gap stores `0.5 * L_p * I_pk^2` per cycle | Requires RCD/TVS clamp snubber for leakage-inductance spike; optoisolated feedback for offline galvanic safety |
 | **Charge pump** | `+2x`, `-1x`, `+1.5x` (tens of mA) | Inductorless; `R_out ∝ 1 / (f * C)` | Injects switching ripple into quiet rails if unfiltered |
 
-- **Current-mode vs. voltage-mode control:** Current-mode sensing yields inherent cycle-by-cycle current limiting and single-pole loop behavior, but **requires slope compensation above `D = 50%`** to stop subharmonic period-doubling oscillation.
-- **DCM / pulse-skipping trap:** Light-load burst/PFM modes shift ripple down into the audio band (kHz), polluting sensitive analog, sensor, and microphone rails — force PWM/CCM or post-regulate with an LDO.
-- **Two-stage architecture:** Run a high-frequency switcher (>85% efficiency) for pre-regulation and bulk digital rails, followed by low-noise high-PSRR LDOs for analog front ends.
+- **Control & DCM:** Current-mode control gives cycle-by-cycle limiting and single-pole response, but **needs slope compensation above `D = 50%`** against subharmonic oscillation. Light-load PFM/burst shifts ripple into audio bands — force PWM/CCM or follow with a low-noise LDO (two-stage switcher >85% eff + analog LDO).
+
+#### Hot-Plug & Inrush Verification (Non-Tautological)
+
+| Check / Gate | Quantitative Rule | Automatic FAIL Trap |
+|---|---|---|
+| Stimulus injection | Apply a **`<= 100 ns`** step at the input connector **upstream of `L_cable`** | Any SPICE/bench test masking ringing behind a DC-divider peak or slow supply (**automatic FAIL**) |
+| Unloaded ringing window | Hold downstream eFuse / load switch **OFF during `0..200 us`** | Any SPICE/bench test masking cable ringing behind a pre-connected load (**automatic FAIL**) |
+| Input RC snubber damper | Add parallel damping branch with **`C_d >= 4 * C_in`** and **`R_d ≈ sqrt(L / C_in)`** (e.g., high-ESR electrolytic/tantalum or discrete `R_d + C_d`) | Bare low-ESR MLCCs ring to ~2x `V_in` on hot-plug |
+| Boundary TVS clamp | Place a **connector-side TVS** directly at the cable/board boundary ahead of the input stage | Relying on downstream regulator abs-max without a boundary clamp fails cable-disconnect/hot-plug surges |
 
 #### Voltage References
 

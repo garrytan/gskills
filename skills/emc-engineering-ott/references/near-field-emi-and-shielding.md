@@ -34,7 +34,7 @@ Solid-barrier shielding in dB: `SE = R + A + B` (`B` is negative for thin low-Z 
 | **304 Stainless** | 0.024 | ~1 | 4.3 mm | 430 um | 43 um | 13.5 um | Poor low-`f` H-shield; HF seams if low contact Z |
 | **Mu-Metal (80% Ni)** | 0.03 | 20k–50k | ~0.02 mm | Drops | Not RF | Not RF | 50/60 Hz–10 kHz H-shunt; shock/saturation sensitive |
 
-**Steel `mu_r` drops toward 1 at MHz–GHz and saturates under high flux.*
+*Steel `mu_r` drops toward 1 at MHz–GHz and saturates under high flux.*
 
 ## Aperture Slot Leakage, Honeycomb Vents & Shield Cans
 
@@ -49,6 +49,16 @@ Above ~10 MHz, **slots, seams, and cutouts** — not wall thickness — govern s
 | **Board shield can** | Continuous solder perimeter + GND via fence at **`<= lambda_g/20`** (`<= 5–7 mm` @ 1 GHz FR-4, `<= 2–3 mm` @ 3–5 GHz) | Check cavity resonance `f_110 = (c/2)*sqrt((1/a)^2 + (1/b)^2)` (50x50 mm -> 4.24 GHz); line with RF absorber if harmonics overlap |
 
 - **Insulating finish trap:** Type II/III anodize and powder coat are insulators; mask mating flanges and specify bare Al or conductive chromate conversion (MIL-DTL-5541 Class 3) under EMI gaskets and ground screws.
+
+#### Frequency-Specific Ferrite & Shield Seam Bonding
+
+| Control | Mandatory Engineering Rule | Invalid / Failing Practice |
+|---|---|---|
+| Ferrite `|Z|` citation | Always quote ferrite bead impedance **`|Z|` at the actual noise frequency** | Citing the 100 MHz datasheet headline impedance for kHz–low-MHz noise |
+| Single-turn Type 43 | Grant **zero attenuation credit below `10 MHz`** for single-turn Type 43 beads | Counting a single-turn Type 43 clip/bead toward SMPS fundamental (<5 MHz) suppression |
+| Sub-5 MHz suppression | Require **multi-turn Type 31** ferrites or a **common-mode choke** below **`5 MHz`** | Relying on single-pass HF ferrites in the 150 kHz–5 MHz conducted/H-field band |
+| Seam & shell bonding | Bond **foil seams** and **360-degree connector shells** continuously to chassis | Pigtailing shield drains to star GND (kills HF shielding >10 MHz) |
+| Practical SE derating | Derate real enclosure/foil shielding effectiveness to **`35–50 dB`** | Claiming theoretical solid-metal 100+ dB without verified seam/aperture closure |
 
 ## H-Loop, E-Stub & Common-Mode Clamp EMI Triage
 
