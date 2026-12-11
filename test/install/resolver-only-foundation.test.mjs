@@ -500,6 +500,9 @@ describe('Upgrade precedence, scoped --resolver-only flags, mode-gated plugin-ho
     expect(claudeStats.timeouts).toBe(1);
     expect(readResolverLogStats24h(paths.gskills, 'pi').errors).toBe(0); // symlinked log skipped
 
+    const piExtDir = path.join(paths.piExtensionsDir, 'gskills-resolver');
+    fs.mkdirSync(piExtDir, { recursive: true });
+    fs.writeFileSync(path.join(piExtDir, 'index.js'), '// managed by gskills\nexport default function () {}\n');
     const health = inspectResolverOnlyHealth(paths, roState, env, [
       { catalog: 'gemini-user', status: 'stale_ranker', code: 'GSKILLS_INDEX_STALE', message: 'advisory', fix: 'rebuild' },
       { catalog: 'gskills-pi-user', status: 'linked_compatible', code: 'GSKILLS_INDEX_LINKED', message: 'advisory', fix: 'none' },

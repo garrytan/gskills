@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "kind": "manual_operator_live_receipt",
+  "gskills_base_commit": "2206d1f9a47b12cb086530ca63fdc98aa6613353",
+  "harness": "gemini",
+  "package": "@google/gemini-cli",
+  "cli_version": "0.68.0",
+  "recorded_at": "2026-12-10",
+  "isolation": {
+    "process_group": "detached",
+    "timeout_signal": "SIGKILL -pid",
+    "approval_mode": "default",
+    "home_override": "GEMINI_CLI_HOME"
+  },
+  "pre_pr_probe": {
+    "hooks_auto_execute_without_prompt": true,
+    "hooks_fired": [
+      "SessionStart",
+      "BeforeAgent",
+      "AfterTool"
+    ],
+    "hooks_disabled_suppresses_all_hooks": true,
+    "without_include_directories": {
+      "read_file_error": "Path not in workspace",
+      "run_shell_command_available_in_default_mode": false
+    },
+    "with_include_directories": {
+      "read_file_succeeded": true,
+      "interactive_prompt_required": false,
+      "after_tool_matcher_verified": "read_file"
+    },
+    "auto_detect_preserved": true
+  },
+  "live_acceptance": {
+    "model": "google/gemini-3.8-flash",
+    "prompt_domain": "https://example.com",
+    "target_skill": "qr-code",
+    "install_exit": 0,
+    "doctor_exit": 0,
+    "doctor_status": "ok",
+    "catalog": "gemini-user",
+    "catalog_skills": 108,
+    "include_dir_wired": true,
+    "live_exit": 0,
+    "saw_relevant_skills": true,
+    "read_file_invoked_for_target_skill": true,
+    "activated_observable": true,
+    "activated_skills": [
+      "qr-code"
+    ],
+    "uninstall_exit": 0,
+    "hooks_removed_on_uninstall": true,
+    "include_dir_removed_on_uninstall": true,
+    "fresh_rollback_exit": 0,
+    "hooks_removed_on_rollback": true,
+    "include_dir_removed_on_rollback": true,
+    "turns": 2,
+    "prompt_tokens": 18796,
+    "completion_tokens": 304,
+    "cost_usd": 0.0099
+  },
+  "delivery_verified": true
+}

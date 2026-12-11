@@ -64,6 +64,7 @@ Every install writes a journal to `~/.gskills/install-journal.json` before it ch
 | GSKILLS_RESOLVER_SETUP_FAILED | 1 | partial | 2 |
 | GSKILLS_PINS_FAILED | 1 | partial | 2 |
 | GSKILLS_HOOKS_FAILED | 1 | partial | 2 |
+| GSKILLS_SETTINGS_CORRUPT | 1 | none | 0 |
 | GSKILLS_LEVEL_INVALID | 2 | none | 0 |
 | GSKILLS_PARTIAL_INSTALL | 1 | partial | 1 |
 | GSKILLS_UPGRADE_CONFLICT | 3 | none | 0 |
@@ -161,6 +162,7 @@ Every install writes a journal to `~/.gskills/install-journal.json` before it ch
 | GSKILLS_GROK_BOT_BRAIN_UNAVAILABLE | 1 | none | 0 |
 | GSKILLS_GROK_BOT_RENDER_FAILED | 1 | partial | 0 |
 | GSKILLS_DOCTOR_GROK_BOT | 1 | none | 0 |
+| GSKILLS_GEMINI_HOOKS_DISABLED | 1 | none | 0 |
 | GSKILLS_FOLLOW_SAFETY_BLOCKED | 5 | none | 0 |
 | GSKILLS_FOLLOW_SAFETY_AUDIT_FAILED | 8 | none | 1 |
 | GSKILLS_COMPOSE_NOT_FOUND | 1 | none | 0 |
@@ -816,6 +818,10 @@ One or more Grok Bot workflow folders failed frontmatter YAML verification or ab
 
 `gskills doctor` detected drift or an integrity issue in Grok Bot workflows (missing managed workflow, unrecorded local edit, dangling or stale `$GSKILLS_HOME` backing scripts, symlink planted inside a workflow folder, or unavailable remote brain adapter). Nothing was changed; follow the printed fix (such as `gskills sync` or `--take-upstream-skill <slug>`).
 
+## gskills_gemini_hooks_disabled
+
+Gemini CLI's `settings.json` has `"hooksConfig": { "enabled": false }` (also reported during install as warning `GEMINI_HOOKS_DISABLED`), so Gemini CLI suppresses `SessionStart`, `BeforeAgent`, and `AfterTool` hooks at runtime even when gskills hooks are registered. Nothing was changed. Edit your Gemini CLI `settings.json` to set `"hooksConfig": { "enabled": true }` (or remove `"enabled": false`), then start a new Gemini CLI session and run `gskills doctor` again.
+
 ## Composable skill diagnostics and fixes
 
 Runtime resolution (`@gskills/core`), static checks (`lib/compose-check.mjs`, `node tools/check/run.mjs --only composes`, `gskills mine lint`), and install-time closure (`install.mjs`, `gskills add`, `gskills remove`, `gskills status`, `gskills doctor`) emit explicit codes and actionable fixes:
@@ -856,6 +862,10 @@ Muse Code's `settings.json` is malformed JSON, has a non-object root or non-obje
 ## gskills_doctor_claude_gbrain_conflict
 
 Claude Code is configured in `--resolver-only` mode (with its plugin removed), and GBrain's Claude Code hook is also active and taking precedence, so gskills yielded with no plugin fallback (`yielded_no_plugin`). Nothing was changed. Restore the Claude Code plugin carrier with `install.mjs --harness claude-code --no-resolver-only` so GBrain can index and serve gskills' plugin catalog.
+
+## gskills_settings_corrupt
+
+A harness settings file (such as Gemini CLI's `settings.json`) could not be parsed as strict JSON, is not a regular file (for example, a symbolic link or non-plain directory), or has a malformed `context` / `context.includeDirectories` field. Nothing was changed. Fix or replace the settings file with valid JSON (without comments), or re-run with `--skip-harness gemini`.
 
 ## gskills_doctor_resolver_health
 
