@@ -969,4 +969,74 @@ describe('gskills propose: human terminal gate, --via issue-url, --via private-d
     expect(emptyFileErr?.code).toBe('GSKILLS_USAGE');
     fs.rmSync(path.join(liveDir, 'empty.txt'), { force: true });
   });
+
+  test('verifies manifest hash before local backup repair, preserves earliest created_at on redraft, and pre-checks 50-file/5000-line limits', async () => {
+    const root = testDir('propose-edge-guards');
+    const skillName = 'fixture-plain-helper';
+    const { env, paths, manifest } = makeProposeEnv(root, { editSkill: skillName, withRelease: true });
+    const liveDir = path.join(paths.skills, skillName);
+    const baseDir = path.join(paths.app, 'skills', skillName);
+    const baseDigest = manifest.skills.find((s) => s.name === skillName).distribution_digest;
+    const goodManifestRaw = fs.readFileSync(paths.manifest, 'utf8');
+    const goodManifestSha = sha256(goodManifestRaw);
+
+    // 1. Preserves earliest created_at on redraft of identical content_digest
+    const tEarly = Date.parse('2026-12-01T10:00:00Z');
+    const tLate = Date.parse('2026-12-01T18:30:00Z');
+    const d1 = await proposeSkill(skillName, { paths, env, now: () => tEarly });
+    const d2 = await proposeSkill(skillName, { paths, env, now: () => tLate });
+    expect(d1.bundle_id).toBe(d2.bundle_id);
+    const savedBundle = JSON.parse(fs.readFileSync(path.join(d2.bundle_dir, 'bundle.json'), 'utf8'));
+    expect(savedBundle.created_at).toBe('2026-12-01T10:00:00.000Z');
+
+    // 2. Pre-checks 50-file triage limit before drafting
+    for (let i = 1; i <= 51; i++) {
+      fs.writeFileSync(path.join(liveDir, 'extra-' + String(i).padStart(2, '0') + '.txt'), 'line ' + i + '\n');
+    }
+    let tooManyFilesErr = null;
+    try {
+      await proposeSkill(skillName, { paths, env });
+    } catch (e) {
+      tooManyFilesErr = e;
+    }
+    expect(tooManyFilesErr?.code).toBe('GSKILLS_PROPOSE_TOO_LARGE');
+    expect(tooManyFilesErr?.message).toContain('50-file');
+    for (let i = 1; i <= 51; i++) {
+      fs.rmSync(path.join(liveDir, 'extra-' + String(i).padStart(2, '0') + '.txt'), { force: true });
+    }
+
+    // 3. Pre-checks 5000-line triage limit (while under 128 KB byte cap)
+    const manyLines = Array.from({ length: 5050 }, (_, i) => 'x' + (i % 10)).join('\n') + '\n';
+    fs.writeFileSync(path.join(liveDir, 'many-lines.txt'), manyLines);
+    let tooManyLinesErr = null;
+    try {
+      await proposeSkill(skillName, { paths, env, files: ['many-lines.txt'], filesExplicit: true });
+    } catch (e) {
+      tooManyLinesErr = e;
+    }
+    expect(tooManyLinesErr?.code).toBe('GSKILLS_PROPOSE_TOO_LARGE');
+    expect(tooManyLinesErr?.message).toContain('5000-line');
+    fs.rmSync(path.join(liveDir, 'many-lines.txt'), { force: true });
+
+    // 4. --repair-base skips untrusted local backup when release-manifest.json is tampered relative to receipt.source.manifest_sha256,
+    //    fetches pinned release, and replaces the tampered release-manifest.json
+    const evilDir = path.join(paths.gskills, 'app-generations', 'evil-backup', 'skills', skillName);
+    fs.mkdirSync(evilDir, { recursive: true });
+    fs.writeFileSync(path.join(evilDir, 'SKILL.md'), '---\nname: ' + skillName + '\ndescription: evil\n---\n# Evil backup\n');
+    const evilDigest = treeDigest(hashTree(evilDir, { markLinks: true }));
+    fs.writeFileSync(paths.manifest, JSON.stringify({
+      schema_version: 1,
+      tag: manifest.tag,
+      commit: manifest.commit,
+      skills: [{ name: skillName, distribution_digest: evilDigest }],
+    }));
+    fs.rmSync(baseDir, { recursive: true, force: true });
+
+    const repairRes = repairRoot3Base(paths, skillName, { env });
+    expect(repairRes.repaired).toBe(true);
+    expect(repairRes.method).toBe('pinned-release-fetch');
+    expect(repairRes.digest).toBe(baseDigest);
+    expect(sha256(fs.readFileSync(paths.manifest, 'utf8'))).toBe(goodManifestSha);
+    expect(verifyRoot3Base(paths, skillName).ok).toBe(true);
+  });
 });

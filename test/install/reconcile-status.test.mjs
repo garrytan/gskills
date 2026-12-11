@@ -234,4 +234,45 @@ describe('classifyCopies & gskills reconcile status (write-free 3-root divergenc
     expect(entry?.copies[0]?.proposable).toBe(false);
     expect(rep.proposable).toHaveLength(0);
   });
+
+  test('honors state.skills[name].base (including explicitly unknown null base) matching mine.mjs baseOf', () => {
+    const root = testDir('reconcile-state-base');
+    const gskills = path.join(root, '.gskills');
+    const env = { ...process.env, HOME: root, GSKILLS_HOME: gskills, PATH: process.env.PATH };
+    const paths = gskillsPaths(env);
+    const v1 = '---\nname: fixture-plain-helper\ndescription: v1\n---\n# V1\n';
+    const v2Upstream = '---\nname: fixture-plain-helper\ndescription: v2\n---\n# V2 upstream\n';
+    const v1LocalEdit = '---\nname: fixture-plain-helper\ndescription: v1\n---\n# V1 local edit\n';
+    const tmpV1 = path.join(root, 'v1-ref');
+    fs.mkdirSync(tmpV1, { recursive: true });
+    fs.writeFileSync(path.join(tmpV1, 'SKILL.md'), v1);
+    const dV1 = treeDigest(hashTree(tmpV1, { markLinks: true }));
+
+    fs.mkdirSync(path.join(paths.skills, 'fixture-plain-helper'), { recursive: true });
+    fs.writeFileSync(path.join(paths.skills, 'fixture-plain-helper', 'SKILL.md'), v1LocalEdit);
+    fs.mkdirSync(path.join(paths.app, 'skills', 'fixture-plain-helper'), { recursive: true });
+    fs.writeFileSync(path.join(paths.app, 'skills', 'fixture-plain-helper', 'SKILL.md'), v2Upstream);
+    const dUp = treeDigest(hashTree(path.join(paths.app, 'skills', 'fixture-plain-helper'), { markLinks: true }));
+    fs.writeFileSync(paths.manifest, JSON.stringify({
+      schema_version: 1,
+      skills: [{ name: 'fixture-plain-helper', distribution_digest: dUp }],
+    }));
+
+    fs.writeFileSync(paths.state, JSON.stringify({
+      skills: { 'fixture-plain-helper': { digest: dUp, base: dV1, proactive: false, line: 'v2' } },
+    }));
+    const repExplicit = reconcileStatus({ paths, env, hostDirs: [] });
+    const e1 = repExplicit.skills.find((s) => s.skill === 'fixture-plain-helper');
+    expect(e1?.base_digest).toBe(dV1);
+    expect(e1?.base_source).toBe('state-base');
+    expect(e1?.copies[0]?.state).toBe('diverged');
+
+    fs.writeFileSync(paths.state, JSON.stringify({
+      skills: { 'fixture-plain-helper': { digest: dUp, base: null, proactive: false, line: 'v2' } },
+    }));
+    const repNull = reconcileStatus({ paths, env, hostDirs: [] });
+    const e2 = repNull.skills.find((s) => s.skill === 'fixture-plain-helper');
+    expect(e2?.base_digest).toBeNull();
+    expect(e2?.base_source).toBeNull();
+  });
 });

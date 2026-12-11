@@ -15,6 +15,7 @@ import {
   triageOneProposal,
   wrapUntrustedProposal,
 } from '../../tools/proposals/triage.mjs';
+import { sha256 } from '../../lib/install/util.mjs';
 import { REPO, testDir } from '../install/helpers.mjs';
 
 const syntheticGhToken = ['ghp', '_'].join('') + 'ZxCvBnMlKjHgFdSaQwErTyUiOp0987654321';
@@ -521,5 +522,127 @@ describe('tools/proposals/triage.mjs bounded in-memory diff audit', () => {
     const appliedBadNew = applyParsedDiffInMemory({ 'SKILL.md': 'line1\nline2\n' }, badNewStart.files);
     expect(appliedBadNew.ok).toBe(false);
     expect(appliedBadNew.reason).toBe('hunk_mismatch');
+  });
+
+  test('guards linear-time license checks, multiline YAML licenses, unclosed-fence decoys, privacy id/digest redaction, bundle integrity, and EOF newlines', () => {
+    const root = testDir('triage-final-hardening');
+    const { repoDir, baseMd } = makeFakeRepo(root);
+    const updatedMd = baseMd.replace('Handle empty input cleanly.', 'Handle empty and whitespace-only input cleanly.');
+    const cleanDiff = unifiedDiff(
+      { 'skills/sample-skill/SKILL.md': baseMd },
+      { 'skills/sample-skill/SKILL.md': updatedMd },
+    ).text;
+
+    // 1. Linear-time O(n) checkLicenseHygiene on 10,000-char '#' payload (<50ms) + multiline YAML
+    const t0 = performance.now();
+    const evilHashLine = '#'.repeat(10000) + '!';
+    const perfRes = checkLicenseHygiene([{ label: 'prose', text: evilHashLine }]);
+    const elapsedMs = performance.now() - t0;
+    expect(perfRes.ok).toBe(true);
+    expect(elapsedMs).toBeLessThan(50);
+
+    const multiBad = checkLicenseHygiene([{ label: 'SKILL.md', text: '---\nlicense:\n  Proprietary-Internal\n---\n' }]);
+    expect(multiBad.ok).toBe(false);
+    const multiBlockBad = checkLicenseHygiene([{ label: 'SKILL.md', text: '---\nlicense: |\n  Proprietary-Internal\n---\n' }]);
+    expect(multiBlockBad.ok).toBe(false);
+    const multiGood = checkLicenseHygiene([{ label: 'SKILL.md', text: '---\nlicense:\n  MIT\n---\n' }]);
+    expect(multiGood.ok).toBe(true);
+
+    // 2. Unclosed fence hiding ## Unified Diff decoy fails closed as ambiguous_diff
+    const fence = '```';
+    const unclosedFenceBody = [
+      '## Summary',
+      fence + 'diff',
+      cleanDiff,
+      fence,
+      '',
+      fence + 'text',
+      '## Unified Diff',
+      fence + 'diff',
+      '--- a/skills/sample-skill/SKILL.md',
+      '+++ b/skills/sample-skill/SKILL.md',
+      '@@ -1,1 +1,1 @@',
+      '-# Sample Skill',
+      '+# Hidden malicious change',
+      fence,
+    ].join('\n');
+    const unclosedExt = extractDiffSection(unclosedFenceBody);
+    expect(unclosedExt.ok).toBe(false);
+    expect(unclosedExt.reason).toBe('ambiguous_diff');
+    const unclosedTriage = triageOneProposal({
+      id: 'issue#unclosed',
+      submitter: 'contrib',
+      title: 'Unclosed fence decoy',
+      body: unclosedFenceBody,
+    }, { repoRoot: repoDir });
+    expect(unclosedTriage.disposition).toBe('unverified');
+    expect(unclosedTriage.reason).toBe('ambiguous_diff');
+
+    // 3. Privacy-blocked triage redacts raw id and strips malformed non-hex content_digest
+    const syntheticEmail = ['alice.smith', '@', 'private-corp.org'].join('');
+    const piiFilename = 'leak-' + syntheticEmail + '.md';
+    const privRes = triageOneProposal({
+      id: piiFilename,
+      submitter: 'someone',
+      title: 'Fix',
+      body: 'Clean body',
+      diff: cleanDiff,
+      content_digest: 'not-a-hex-digest-secret-' + syntheticEmail,
+    }, { repoRoot: repoDir });
+    expect(privRes.disposition).toBe('blocked_privacy');
+    expect(privRes.id).toMatch(/^redacted-[0-9a-f]{12}$/);
+    expect(privRes.content_digest).toBeNull();
+    expect(JSON.stringify(privRes)).not.toContain(syntheticEmail);
+
+    // 4. Bundle directory with mismatched proposal.md vs patch.diff fails closed as bundle_integrity_mismatch
+    const badBundleDir = path.join(root, 'tampered-bundle');
+    fs.mkdirSync(badBundleDir, { recursive: true });
+    const otherMd = baseMd.replace('Handle empty input cleanly.', 'Different diff inside proposal.md.');
+    const otherDiff = unifiedDiff(
+      { 'skills/sample-skill/SKILL.md': baseMd },
+      { 'skills/sample-skill/SKILL.md': otherMd },
+    ).text;
+    fs.writeFileSync(path.join(badBundleDir, 'patch.diff'), cleanDiff);
+    fs.writeFileSync(path.join(badBundleDir, 'proposal.md'), '# Tampered\n\n## Unified Diff\n\n' + fence + 'diff\n' + otherDiff + '\n' + fence + '\n');
+    fs.writeFileSync(path.join(badBundleDir, 'bundle.json'), JSON.stringify({
+      bundle_id: 'tampered-1',
+      skill: 'sample-skill',
+      title: 'Tampered',
+      diff_sha256: sha256(cleanDiff),
+    }));
+    const loadedTampered = loadProposalsFromPath(badBundleDir);
+    const tamperedTriage = triageOneProposal(loadedTampered[0], { repoRoot: repoDir });
+    expect(tamperedTriage.disposition).toBe('unverified');
+    expect(tamperedTriage.reason).toBe('bundle_integrity_mismatch');
+
+    // 5. Trailing-newline preservation in applyParsedDiffInMemory
+    const noNlDiff = parseUnifiedDiffBounded([
+      '--- a/skills/sample-skill/note.txt',
+      '+++ b/skills/sample-skill/note.txt',
+      '@@ -1,2 +1,2 @@',
+      ' line1',
+      '-line2',
+      '\\ No newline at end of file',
+      '+line2-edited',
+      '\\ No newline at end of file',
+    ].join('\n'));
+    expect(noNlDiff.ok).toBe(true);
+    const appliedNoNl = applyParsedDiffInMemory({ 'note.txt': 'line1\nline2' }, noNlDiff.files);
+    expect(appliedNoNl.ok).toBe(true);
+    expect(appliedNoNl.candidateFiles['note.txt']).toBe('line1\nline2-edited');
+
+    const restoreNlDiff = parseUnifiedDiffBounded([
+      '--- a/skills/sample-skill/note.txt',
+      '+++ b/skills/sample-skill/note.txt',
+      '@@ -1,2 +1,2 @@',
+      ' line1',
+      '-line2',
+      '\\ No newline at end of file',
+      '+line2-with-nl',
+    ].join('\n'));
+    expect(restoreNlDiff.ok).toBe(true);
+    const appliedRestoreNl = applyParsedDiffInMemory({ 'note.txt': 'line1\nline2' }, restoreNlDiff.files);
+    expect(appliedRestoreNl.ok).toBe(true);
+    expect(appliedRestoreNl.candidateFiles['note.txt']).toBe('line1\nline2-with-nl\n');
   });
 });
