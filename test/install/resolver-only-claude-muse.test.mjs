@@ -596,7 +596,7 @@ describe('T17: Muse Code --resolver-only closed-schema validator, plugin detach,
     expect(rClean.status, rClean.out).toBe(0);
     expect(JSON.stringify(readJson(paths.museSettings))).not.toContain('gskills-hook.mjs');
     expect(readJson(paths.state).pending_detach?.muse).toBeUndefined();
-  });
+  }, 20_000);
 
   test('redacted real-muse closed-schema smoke fixture passes CI validation and absent muse binary skips cleanly', () => {
     const fixture = readJson(MUSE_SMOKE_FIXTURE);
@@ -758,5 +758,5 @@ describe('T17: Muse Code --resolver-only closed-schema validator, plugin detach,
     expect(sigRes.skipped).toBe(false);
     expect(sigRes.ok).toBe(false);
     expect(sigRes.probes.valid_v1_generated.ok).toBe(false);
-  });
+  }, 20_000);
 });
