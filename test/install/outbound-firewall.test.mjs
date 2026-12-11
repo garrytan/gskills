@@ -527,4 +527,62 @@ describe('Layer-1 safety audit and security report redirect', () => {
     // gstack-timing-ok: linear-time O(n) hostname regex backtracking guard is the contract
     expect(elapsedMs).toBeLessThan(100);
   });
+
+  test('blocks camelCase/run-together secret keys, JSON Authorization/Cookie headers, and letters-only leaks while allowing benign endpoint URLs', () => {
+    const mk = (...parts) => parts.join('');
+    const syn21 = mk('ab', 'cd', 'ef', '12', '34', '56', '78', '90', '12', '34', '5');
+    const camelAndRunTogether = [
+      'clientSecret',
+      'authToken',
+      'accessToken',
+      'dbPassword',
+      'apiSecret',
+      'refreshToken',
+      'secretKey',
+      'APITOKEN',
+      'mytoken',
+    ];
+    const blocked = [
+      ...camelAndRunTogether.map((k) => mk(k, '=', syn21)),
+      ...camelAndRunTogether.map((k) => JSON.stringify({ [k]: syn21 })),
+      JSON.stringify({ headers: { Authorization: mk('Bearer ', syn21) } }),
+      JSON.stringify({ headers: { Cookie: mk('session=', syn21) } }),
+      JSON.stringify({ headers: { ['X-Api-' + 'Key']: mk('hdr_', syn21) } }),
+      JSON.stringify({ headers: { Cookie: mk('session=', syn21), Accept: 'application/json' } }),
+      mk('pass', 'word', ': ', 'hunter', 'pass', ' for admin'),
+      mk('tok', 'en', ': ', 'abcd', 'efgh', ' and more'),
+      mk('API_KEY_', 'FILE', '=', 'sk_', 'live_', 'abcd', 'efgh', 'ijkl', 'mnop'),
+      mk('Cookie', ': ', 'abcd', 'efgh', 'ijkl', 'mnop', 'qrst', 'uvwx', 'yz note'),
+      mk('TOKEN', '=', 'https://', 'api.example.com/hook?k=', 'abcdef', '123456'),
+    ];
+    for (const sample of blocked) {
+      const scan = scanOutboundText(sample, { includeExtra: true });
+      expect(scan.ok).toBe(false);
+      expect(scan.findings.some((f) => f.kind === 'secret')).toBe(true);
+      const scrubbed = scrubText(sample);
+      expect(scrubbed).toContain('[redacted:secret:');
+      expect(scrubbed).not.toContain(syn21);
+      expect(scrubbed).not.toContain('hunter' + 'pass');
+      expect(scrubbed).not.toContain('sk_' + 'live_');
+    }
+
+    const allowed = [
+      mk('TOKEN_', 'URL', '=', 'https://', 'oauth2.googleapis.com/token'),
+      mk('PASSWORD_RESET_', 'URL', '=', 'https://', 'app.acme.io/reset'),
+      mk('TOKEN', '=', 'https://', 'auth.accounts.example.org/token'),
+      mk('SECRET', '=', 'https://', 'vault.example.com/v1/secret/data/app'),
+      mk('TOKEN_', 'FILE', '=', '/etc/app/token.txt'),
+      'passwordPolicy: strict-mode-enabled',
+      'hf_tokenizer: "bert-base-uncased"',
+      'passwordless: "magic-link-enabled"',
+      JSON.stringify({ headers: { Authorization: 'Bearer <YOUR_TOKEN>' } }),
+      JSON.stringify({ headers: { Cookie: 'session=<YOUR_SESSION>' } }),
+      JSON.stringify({ headers: { Cookie: 'a=1', Accept: 'application/json' } }),
+    ];
+    for (const sample of allowed) {
+      const scan = scanOutboundText(sample, { includeExtra: true });
+      expect(scan.ok).toBe(true);
+      expect(scrubText(sample)).toBe(sample);
+    }
+  });
 });

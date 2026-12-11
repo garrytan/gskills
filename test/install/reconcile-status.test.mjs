@@ -281,4 +281,46 @@ describe('classifyCopies & gskills reconcile status (write-free 3-root divergenc
     expect(e2?.base_digest).toBeNull();
     expect(e2?.base_source).toBeNull();
   });
+
+  test('excludes .git directory and worktree pointer files in external checkouts to align reconcile status with propose', async () => {
+    const root = testDir('reconcile-external-git-exclusion');
+    const { env, paths } = makeReconcileEnv(root);
+    const upstreamDir = path.join(paths.app, 'skills', 'fixture-plain-helper');
+
+    // 1. Unmodified external checkout with .git/ directory must classify as identical_shadow (not false local_ahead)
+    const extGitRoot = path.join(root, 'ext-git-checkout');
+    const extGitSkill = path.join(extGitRoot, 'fixture-plain-helper');
+    fs.mkdirSync(extGitSkill, { recursive: true });
+    fs.cpSync(upstreamDir, extGitSkill, { recursive: true });
+    fs.mkdirSync(path.join(extGitSkill, '.git', 'objects'), { recursive: true });
+    fs.writeFileSync(path.join(extGitSkill, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+    fs.writeFileSync(path.join(extGitSkill, '.git', 'config'), '[core]\n\trepositoryformatversion = 0\n');
+
+    // 2. Unmodified external git worktree with a regular .git file also classifies as identical_shadow
+    const extWorktreeRoot = path.join(root, 'ext-git-worktree');
+    const extWorktreeSkill = path.join(extWorktreeRoot, 'fixture-plain-helper');
+    fs.mkdirSync(extWorktreeSkill, { recursive: true });
+    fs.cpSync(upstreamDir, extWorktreeSkill, { recursive: true });
+    fs.writeFileSync(path.join(extWorktreeSkill, '.git'), 'gitdir: /tmp/fake-repo/.git/worktrees/wt1\n');
+
+    const repClean = reconcileStatus({ paths, env, hostDirs: [], extraRoots: [extGitRoot, extWorktreeRoot] });
+    const skillRep = repClean.skills.find((s) => s.skill === 'fixture-plain-helper');
+    const gitCopy = skillRep?.copies.find((c) => c.dir === extGitSkill);
+    const wtCopy = skillRep?.copies.find((c) => c.dir === extWorktreeSkill);
+    expect(gitCopy?.state).toBe('identical_shadow');
+    expect(gitCopy?.proposable).toBe(false);
+    expect(wtCopy?.state).toBe('identical_shadow');
+    expect(wtCopy?.proposable).toBe(false);
+    expect(repClean.proposable.some((p) => p.dir === extGitSkill || p.dir === extWorktreeSkill)).toBe(false);
+
+    // 3. Edited external git checkout classifies as local_ahead and proposes cleanly (never GSKILLS_PROPOSE_NO_CHANGES)
+    fs.appendFileSync(path.join(extGitSkill, 'SKILL.md'), '\nAdded git-checkout improvement.\n');
+    const repEdited = reconcileStatus({ paths, env, hostDirs: [], extraRoots: [extGitRoot] });
+    const editedCopy = repEdited.skills.find((s) => s.skill === 'fixture-plain-helper')?.copies.find((c) => c.dir === extGitSkill);
+    expect(editedCopy?.state).toBe('local_ahead');
+    expect(editedCopy?.proposable).toBe(true);
+    const draft = await proposeSkill('fixture-plain-helper', { paths, env, from: extGitSkill });
+    expect(draft.ok).toBe(true);
+    expect(draft.status).toBe('draft');
+  });
 });

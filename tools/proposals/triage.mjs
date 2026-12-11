@@ -30,7 +30,8 @@ const FENCE_STR = '```';
 const REPO_ROOT_DEFAULT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const ALLOWED_PERMISSIVE_UPPER = new Set([...ALLOWED_PERMISSIVE_SPDX_SET].map((s) => s.toUpperCase()));
 
-const LICENSE_KEY_RE = /^(?:license|spdx-license-identifier|license_spdx)[ \t]*:[ \t]*(.*)$/i;
+const LICENSE_KEY_RE = /^["']?(?:license|spdx-license-identifier|license_spdx)["']?[ \t]*:[ \t]*(.*)$/i;
+const QUOTED_JSON_LICENSE_RE = /(?:^|[{,\s])["'](?:license|spdx-license-identifier|license_spdx)["'][ \t]*:[ \t]*(?:"((?:\\.|[^"\\\r\n])*)"|'((?:\\.|[^'\\\r\n])*)')/gi;
 const RESTRICTED_PROSE_RE = /\b(?:all\s+rights\s+reserved|proprietary\s+license|non[- ]commercial\s+only|source[- ]available\s+only|restricted\s+license|do\s+not\s+redistribute)\b/i;
 const VALID_DIGEST_RE = /^[0-9a-f]{64}$/i;
 
@@ -72,8 +73,38 @@ function stripLeadingCommentMarkers(line) {
   return { indent: i, rest: line.slice(i) };
 }
 
+function decodeQuotedScalar(inner, quote) {
+  if (quote === '"') {
+    try { return String(JSON.parse('"' + inner + '"')).trim(); } catch {}
+  }
+  return String(inner ?? '').trim();
+}
+
 function stripTrailingCommentAndQuotes(val) {
-  let s = String(val ?? '');
+  let s = String(val ?? '').trim();
+  if (s.startsWith('"') || s.startsWith("'")) {
+    const q = s[0];
+    let end = -1;
+    for (let idx = 1; idx < s.length; idx++) {
+      if (s[idx] === '\\' && idx + 1 < s.length) { idx++; continue; }
+      if (s[idx] === q) { end = idx; break; }
+    }
+    if (end > 0) {
+      const after = s.slice(end + 1).trim();
+      if (
+        !after ||
+        after.startsWith(',') ||
+        after.startsWith('}') ||
+        after.startsWith(']') ||
+        after.startsWith('#') ||
+        after.startsWith('//') ||
+        after.startsWith('/*') ||
+        after.startsWith('-->')
+      ) {
+        return decodeQuotedScalar(s.slice(1, end), q);
+      }
+    }
+  }
   const hashIdx = s.indexOf('#');
   if (hashIdx >= 0) s = s.slice(0, hashIdx);
   s = s.trim();
@@ -81,10 +112,49 @@ function stripTrailingCommentAndQuotes(val) {
     if (s.endsWith('*/')) s = s.slice(0, -2).trim();
     else if (s.endsWith('-->')) s = s.slice(0, -3).trim();
   }
+  if (s.endsWith(',')) s = s.slice(0, -1).trim();
   if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
     s = s.slice(1, -1).trim();
   }
   return s;
+}
+
+function isPermissiveLicenseValue(val) {
+  const tokens = String(val ?? '')
+    .split(/\s+(?:AND|OR)\s+/i)
+    .map((t) => t.replace(/[()]/g, '').trim())
+    .filter(Boolean);
+  return tokens.length > 0 && tokens.every((t) => ALLOWED_PERMISSIVE_UPPER.has(t.toUpperCase()));
+}
+
+function collectJsonLicenseValues(node, out, depth = 0) {
+  if (!node || typeof node !== 'object' || depth > 12) return;
+  if (Array.isArray(node)) {
+    for (const item of node) collectJsonLicenseValues(item, out, depth + 1);
+    return;
+  }
+  for (const [k, v] of Object.entries(node)) {
+    const lk = k.toLowerCase();
+    if (lk === 'license' || lk === 'spdx-license-identifier' || lk === 'license_spdx') {
+      if (typeof v === 'string' && v.trim()) out.push(v.trim());
+      else if (Array.isArray(v)) {
+        for (const entry of v) {
+          if (typeof entry === 'string' && entry.trim()) out.push(entry.trim());
+          else if (entry && typeof entry === 'object' && typeof entry.type === 'string' && entry.type.trim()) out.push(entry.type.trim());
+        }
+      } else if (v && typeof v === 'object' && typeof v.type === 'string' && v.type.trim()) {
+        out.push(v.type.trim());
+      }
+    } else if (lk === 'licenses' && Array.isArray(v)) {
+      for (const entry of v) {
+        if (typeof entry === 'string' && entry.trim()) out.push(entry.trim());
+        else if (entry && typeof entry === 'object' && typeof entry.type === 'string' && entry.type.trim()) {
+          out.push(entry.type.trim());
+        }
+      }
+    }
+    if (v && typeof v === 'object') collectJsonLicenseValues(v, out, depth + 1);
+  }
 }
 
 function splitLinesPreserve(text) {
@@ -600,6 +670,29 @@ export function checkLicenseHygiene(texts) {
   for (const { label, text } of texts) {
     const raw = String(text ?? '');
     const lines = raw.replace(/\r\n/g, '\n').split('\n');
+    let foundNonPermissiveForLabel = false;
+    const recordNonPermissive = () => {
+      if (foundNonPermissiveForLabel) return;
+      foundNonPermissiveForLabel = true;
+      findings.push({
+        rule: 'license/non-permissive-declaration',
+        label,
+        detail: 'declared license is outside the permissive SPDX allowlist',
+      });
+    };
+
+    const trimmedRaw = raw.trim();
+    if (label !== 'diff' && (trimmedRaw.startsWith('{') || trimmedRaw.startsWith('['))) {
+      try {
+        const parsedJson = JSON.parse(trimmedRaw);
+        const jsonLicenses = [];
+        collectJsonLicenseValues(parsedJson, jsonLicenses);
+        for (const lv of jsonLicenses) {
+          if (!isPermissiveLicenseValue(lv)) recordNonPermissive();
+        }
+      } catch {}
+    }
+
     for (let i = 0; i < lines.length; i++) {
       let line = lines[i];
       if (label === 'diff') {
@@ -609,36 +702,75 @@ export function checkLicenseHygiene(texts) {
       }
       const stripped = stripLeadingCommentMarkers(line);
       const m = LICENSE_KEY_RE.exec(stripped.rest);
-      if (!m) continue;
-      let val = stripTrailingCommentAndQuotes(m[1]);
-      if (!val || /^[|>][+-]?\d*$/.test(val)) {
-        // Check multiline YAML scalar on the next non-empty indented line.
-        let j = i + 1;
-        while (j < lines.length) {
-          let nextRaw = lines[j];
-          if (label === 'diff') {
-            if (nextRaw.startsWith('-') && !nextRaw.startsWith('---')) { j++; continue; }
-            if (nextRaw.startsWith('+') && !nextRaw.startsWith('+++')) nextRaw = nextRaw.slice(1);
-            else if (nextRaw.startsWith(' ')) nextRaw = nextRaw.slice(1);
+      let checkedLineStart = false;
+      if (m) {
+        const rawAfterColon = m[1].trim();
+        if (rawAfterColon.startsWith('{')) {
+          const inlineType = /["']?type["']?[ \t]*:[ \t]*(?:"((?:\\.|[^"\\\r\n])*)"|'((?:\\.|[^'\\\r\n])*)')/i.exec(rawAfterColon);
+          if (inlineType) {
+            const tv = inlineType[1] !== undefined ? decodeQuotedScalar(inlineType[1], '"') : decodeQuotedScalar(inlineType[2], "'");
+            if (tv && !isPermissiveLicenseValue(tv)) recordNonPermissive();
+          } else if (!rawAfterColon.includes('}')) {
+            for (let j = i + 1; j < Math.min(lines.length, i + 10); j++) {
+              let nextRaw = lines[j];
+              if (label === 'diff') {
+                if (nextRaw.startsWith('-') && !nextRaw.startsWith('---')) continue;
+                if (nextRaw.startsWith('+') && !nextRaw.startsWith('+++')) nextRaw = nextRaw.slice(1);
+                else if (nextRaw.startsWith(' ')) nextRaw = nextRaw.slice(1);
+              }
+              const nt = /["']?type["']?[ \t]*:[ \t]*(?:"((?:\\.|[^"\\\r\n])*)"|'((?:\\.|[^'\\\r\n])*)')/i.exec(nextRaw);
+              if (nt) {
+                const tv = nt[1] !== undefined ? decodeQuotedScalar(nt[1], '"') : decodeQuotedScalar(nt[2], "'");
+                if (tv && !isPermissiveLicenseValue(tv)) recordNonPermissive();
+                break;
+              }
+              if (nextRaw.includes('}')) break;
+            }
           }
-          if (!nextRaw.trim()) { j++; continue; }
-          const nextStripped = stripLeadingCommentMarkers(nextRaw);
-          if (nextStripped.indent > stripped.indent && nextStripped.rest && !/^[A-Za-z0-9_-]+\s*:/.test(nextStripped.rest)) {
-            val = stripTrailingCommentAndQuotes(nextStripped.rest);
+          checkedLineStart = true;
+        } else {
+          let val = stripTrailingCommentAndQuotes(m[1]);
+          if (!val || /^[|>][+-]?\d*$/.test(val)) {
+            let j = i + 1;
+            while (j < lines.length) {
+              let nextRaw = lines[j];
+              if (label === 'diff') {
+                if (nextRaw.startsWith('-') && !nextRaw.startsWith('---')) { j++; continue; }
+                if (nextRaw.startsWith('+') && !nextRaw.startsWith('+++')) nextRaw = nextRaw.slice(1);
+                else if (nextRaw.startsWith(' ')) nextRaw = nextRaw.slice(1);
+              }
+              if (!nextRaw.trim()) { j++; continue; }
+              const nextStripped = stripLeadingCommentMarkers(nextRaw);
+              if (nextStripped.indent > stripped.indent && nextStripped.rest && !/^["']?[A-Za-z0-9_-]+["']?\s*:/.test(nextStripped.rest)) {
+                val = stripTrailingCommentAndQuotes(nextStripped.rest);
+              }
+              break;
+            }
           }
-          break;
+          if (val) {
+            checkedLineStart = true;
+            if (!isPermissiveLicenseValue(val)) recordNonPermissive();
+          }
         }
       }
-      if (!val) continue;
-      // Handle simple SPDX expressions joined by AND / OR.
-      const tokens = val.split(/\s+(?:AND|OR)\s+/i).map((t) => t.replace(/[()]/g, '').trim()).filter(Boolean);
-      const allPermissive = tokens.length > 0 && tokens.every((t) => ALLOWED_PERMISSIVE_UPPER.has(t.toUpperCase()));
-      if (!allPermissive) {
-        findings.push({
-          rule: 'license/non-permissive-declaration',
-          label,
-          detail: 'declared license is outside the permissive SPDX allowlist',
-        });
+
+      if (!checkedLineStart || stripped.rest.includes('{')) {
+        QUOTED_JSON_LICENSE_RE.lastIndex = 0;
+        let jm;
+        while ((jm = QUOTED_JSON_LICENSE_RE.exec(stripped.rest))) {
+          const val = jm[1] !== undefined ? decodeQuotedScalar(jm[1], '"') : decodeQuotedScalar(jm[2], "'");
+          if (val && !isPermissiveLicenseValue(val)) recordNonPermissive();
+        }
+        if (stripped.rest.startsWith('{') && stripped.rest.endsWith('}')) {
+          try {
+            const lineJson = JSON.parse(stripped.rest);
+            const lineLicenses = [];
+            collectJsonLicenseValues(lineJson, lineLicenses);
+            for (const lv of lineLicenses) {
+              if (!isPermissiveLicenseValue(lv)) recordNonPermissive();
+            }
+          } catch {}
+        }
       }
     }
     if (RESTRICTED_PROSE_RE.test(raw)) {
@@ -694,6 +826,40 @@ export function triageOneProposal(proposal, {
   nonce = null,
 } = {}) {
   const useNonce = nonce ?? randomBytes(12).toString('hex');
+  if (!proposal || typeof proposal !== 'object' || Array.isArray(proposal)) {
+    const id = 'proposal-' + randomBytes(4).toString('hex');
+    const ukey = 'unknown::unverified::' + sha256('invalid_proposal_shape\0' + id).slice(0, 12);
+    const detail = 'proposal entry must be a plain object';
+    return {
+      id,
+      submitter: null,
+      skill: null,
+      content_digest: null,
+      verification_status: 'unverified',
+      disposition: 'unverified',
+      reason: 'invalid_proposal_shape',
+      detail,
+      locked_upstream: false,
+      has_repro: false,
+      changed_sections: [],
+      dedupe_key: ukey,
+      dedupe_signature: sha256(ukey).slice(0, 16),
+      checks: {
+        diff_parse: { ok: false, reason: 'invalid_proposal_shape', detail },
+        privacy: { ok: true, findings: [] },
+        safety_layer1: { ok: false, skipped: true, reason: 'diff_unverified', findings: [] },
+        locked_upstream: { ok: true, locked: false },
+        license_hygiene: { ok: true, findings: [] },
+      },
+      untrusted_envelope: {
+        nonce: useNonce,
+        omitted: true,
+        reason: 'invalid_proposal_shape',
+        prose: null,
+        diff: null,
+      },
+    };
+  }
   const id = String(proposal.id ?? proposal.issue_number ?? proposal.bundle_id ?? 'proposal-' + randomBytes(4).toString('hex'));
   const rawSubmitter = proposal.submitter ?? proposal.author ?? proposal.user?.login ?? null;
   const submitter = rawSubmitter !== null && rawSubmitter !== undefined && String(rawSubmitter).trim()
@@ -1211,7 +1377,7 @@ export function loadProposalsFromPath(inputPath) {
     const raw = readRegularNoFollowBounded(abs);
     if (abs.endsWith('.json')) {
       const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? parsed : (Array.isArray(parsed.proposals) ? parsed.proposals : [parsed]);
+      return Array.isArray(parsed) ? parsed : (parsed && typeof parsed === 'object' && Array.isArray(parsed.proposals) ? parsed.proposals : [parsed]);
     }
     return [{ id: path.basename(abs), submitter: null, title: path.basename(abs), body: raw, diff: null }];
   }
@@ -1220,6 +1386,7 @@ export function loadProposalsFromPath(inputPath) {
     const bundleLst = fs.lstatSync(directBundle, { throwIfNoEntry: false });
     if (bundleLst) {
       const b = JSON.parse(readRegularNoFollowBounded(directBundle));
+      if (!b || typeof b !== 'object' || Array.isArray(b)) return [b];
       const diffPath = path.join(abs, 'patch.diff');
       const bodyPath = path.join(abs, 'proposal.md');
       const diff = fs.lstatSync(diffPath, { throwIfNoEntry: false }) ? readRegularNoFollowBounded(diffPath) : '';

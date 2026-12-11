@@ -687,4 +687,89 @@ describe('tools/proposals/triage.mjs bounded in-memory diff audit', () => {
     expect(appliedRestoreNl.ok).toBe(true);
     expect(appliedRestoreNl.candidateFiles['note.txt']).toBe('line1\nline2-with-nl\n');
   });
+
+  test('catches quoted JSON license declarations in package.json and handles non-object batch rows as unverified without throwing', () => {
+    const root = testDir('triage-json-license-and-nonobj');
+    const { repoDir, baseMd } = makeFakeRepo(root);
+
+    // 1. Quoted JSON "license" fields (pretty, trailing comma, single-line, legacy object, unicode escape)
+    const prettyBad = JSON.stringify({ name: 'helper', license: 'UNLICENSED', version: '1.0.0' }, null, 2) + '\n';
+    const oneLineBad = JSON.stringify({ name: 'helper', license: 'Proprietary-Internal', private: true });
+    const legacyObjBad = JSON.stringify({ name: 'helper', license: { type: 'BUSL-1.1' } }, null, 2) + '\n';
+    const unicodeEscBad = '{"name":"helper","license":"\\u0055NLICENSED"}\n';
+    const prettyGood = JSON.stringify({ name: 'helper', license: 'MIT', version: '1.0.0' }, null, 2) + '\n';
+    const oneLineGood = JSON.stringify({ name: 'helper', license: 'MIT OR Apache-2.0' });
+
+    expect(checkLicenseHygiene([{ label: 'package.json', text: prettyBad }]).ok).toBe(false);
+    expect(checkLicenseHygiene([{ label: 'package.json', text: oneLineBad }]).ok).toBe(false);
+    expect(checkLicenseHygiene([{ label: 'package.json', text: legacyObjBad }]).ok).toBe(false);
+    expect(checkLicenseHygiene([{ label: 'package.json', text: unicodeEscBad }]).ok).toBe(false);
+    expect(checkLicenseHygiene([{ label: 'package.json', text: prettyGood }]).ok).toBe(true);
+    expect(checkLicenseHygiene([{ label: 'package.json', text: oneLineGood }]).ok).toBe(true);
+
+    // Diff adding package.json with non-permissive JSON license is blocked_license in triageOneProposal
+    const pkgDiff = unifiedDiff(
+      {},
+      { 'skills/sample-skill/package.json': prettyBad },
+    ).text;
+    const pkgTriage = triageOneProposal({
+      id: 'pkg-bad-1',
+      submitter: 'contrib',
+      title: 'Add helper package',
+      body: 'Adds helper manifest.',
+      diff: pkgDiff,
+    }, { repoRoot: repoDir });
+    expect(pkgTriage.verification_status).toBe('verified');
+    expect(pkgTriage.disposition).toBe('blocked_license');
+    expect(pkgTriage.checks.license_hygiene.ok).toBe(false);
+
+    // Diff adding package.json with permissive MIT license stays clean_for_rebuild
+    const pkgGoodDiff = unifiedDiff(
+      {},
+      { 'skills/sample-skill/package.json': prettyGood },
+    ).text;
+    const pkgGoodTriage = triageOneProposal({
+      id: 'pkg-good-1',
+      submitter: 'contrib',
+      title: 'Add permissive helper package',
+      body: 'Adds MIT helper manifest.',
+      diff: pkgGoodDiff,
+    }, { repoRoot: repoDir });
+    expect(pkgGoodTriage.verification_status).toBe('verified');
+    expect(pkgGoodTriage.disposition).toBe('clean_for_rebuild');
+
+    // 2. Non-object rows in triageBatch / triageOneProposal never throw and preserve valid rows in the same batch
+    const updatedMd = baseMd.replace('Handle empty input cleanly.', 'Handle empty and null input cleanly.');
+    const cleanDiff = unifiedDiff(
+      { 'skills/sample-skill/SKILL.md': baseMd },
+      { 'skills/sample-skill/SKILL.md': updatedMd },
+    ).text;
+    const sensitiveRaw = ['Bearer ', 'synth_secret_', '9f8e7d6c5b4a'].join('');
+    const batch = triageBatch(
+      [
+        null,
+        { id: 'valid-row', submitter: 'alice', title: 'Valid fix', body: 'Clean', diff: cleanDiff },
+        undefined,
+        42,
+        sensitiveRaw,
+        ['nested-array'],
+      ],
+      { repoRoot: repoDir },
+    );
+    expect(batch.total_proposals).toBe(6);
+    expect(batch.items[0]).toMatchObject({ verification_status: 'unverified', disposition: 'unverified', reason: 'invalid_proposal_shape' });
+    expect(batch.items[1]).toMatchObject({ id: 'valid-row', verification_status: 'verified', disposition: 'clean_for_rebuild' });
+    for (const idx of [2, 3, 4, 5]) {
+      expect(batch.items[idx]).toMatchObject({ verification_status: 'unverified', disposition: 'unverified', reason: 'invalid_proposal_shape' });
+    }
+    expect(JSON.stringify(batch)).not.toContain('synth_secret_');
+    expect(buildCountsExport(batch).proposals_per_skill['sample-skill'].clean).toBe(1);
+
+    // JSON file containing null loads and triages cleanly without throwing
+    const nullJsonPath = path.join(root, 'null-proposal.json');
+    fs.writeFileSync(nullJsonPath, 'null\n');
+    const loadedNull = loadProposalsFromPath(nullJsonPath);
+    const nullBatch = triageBatch(loadedNull, { repoRoot: repoDir });
+    expect(nullBatch.items[0]).toMatchObject({ verification_status: 'unverified', disposition: 'unverified', reason: 'invalid_proposal_shape' });
+  });
 });

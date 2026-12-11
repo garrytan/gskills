@@ -1199,4 +1199,77 @@ describe('gskills propose: human terminal gate, --via issue-url, --via private-d
     expect(sha256(fs.readFileSync(paths.manifest, 'utf8'))).toBe(goodManifestSha);
     expect(verifyRoot3Base(paths, skillName).ok).toBe(true);
   });
+
+  test('refuses --repair-base when live $GSKILLS_HOME/skills/<slug> symlinks into app/skills/<slug> and enforces 7500-char ceiling on fallback URL titles', async () => {
+    const root = testDir('propose-repair-symlink-and-url-cap');
+    const skillName = 'fixture-plain-helper';
+    const { env, paths } = makeProposeEnv(root, { editSkill: skillName, withRelease: true });
+    const liveDir = path.join(paths.skills, skillName);
+    const baseDir = path.join(paths.app, 'skills', skillName);
+
+    // 1. Live skill dir symlinked directly to $GSKILLS_HOME/app/skills/<slug>: edits live only in app/skills/<slug>
+    const preciousEdit = '---\nname: ' + skillName + '\ndescription: Live edit via symlink\n---\n# Precious live edit\n';
+    fs.writeFileSync(path.join(baseDir, 'SKILL.md'), preciousEdit);
+    fs.rmSync(liveDir, { recursive: true, force: true });
+    fs.symlinkSync(baseDir, liveDir);
+
+    let symErr = null;
+    try {
+      await proposeSkill(skillName, { paths, env, repairBase: true });
+    } catch (e) {
+      symErr = e;
+    }
+    expect(symErr?.code).toBe('GSKILLS_PROPOSE_BASE_UNVERIFIED');
+    // Live edits MUST remain completely intact!
+    expect(fs.readFileSync(path.join(baseDir, 'SKILL.md'), 'utf8')).toBe(preciousEdit);
+
+    // 2. Real live dir containing a symlinked SKILL.md pointing into app/skills/<slug>
+    fs.unlinkSync(liveDir);
+    fs.mkdirSync(liveDir, { recursive: true });
+    fs.symlinkSync(path.join(baseDir, 'SKILL.md'), path.join(liveDir, 'SKILL.md'));
+    let fileSymErr = null;
+    try {
+      repairRoot3Base(paths, skillName, { env });
+    } catch (e) {
+      fileSymErr = e;
+    }
+    expect(fileSymErr?.code).toBe('GSKILLS_PROPOSE_BASE_UNVERIFIED');
+    expect(fs.readFileSync(path.join(baseDir, 'SKILL.md'), 'utf8')).toBe(preciousEdit);
+
+    // 3. --from pointing to app/skills/<slug> with --repair-base also refuses before overwriting
+    fs.rmSync(liveDir, { recursive: true, force: true });
+    fs.mkdirSync(liveDir, { recursive: true });
+    fs.writeFileSync(path.join(liveDir, 'SKILL.md'), preciousEdit);
+    let fromErr = null;
+    try {
+      await proposeSkill(skillName, { paths, env, from: baseDir, repairBase: true });
+    } catch (e) {
+      fromErr = e;
+    }
+    expect(fromErr?.code).toBe('GSKILLS_PROPOSE_BASE_UNVERIFIED');
+    expect(fs.readFileSync(path.join(baseDir, 'SKILL.md'), 'utf8')).toBe(preciousEdit);
+
+    // 4. Fallback issue URL stays <= MAX_ISSUE_URL_CHARS (7500) even with an 8000-char --title or multi-byte encoded title
+    const hugeTitle = 't'.repeat(8000);
+    const hugeTitleUrl = buildIssueUrl({ repo: 'garrytan/gskills', title: hugeTitle, finalBody: 'short body' });
+    expect(hugeTitleUrl.paste_fallback).toBe(true);
+    expect(hugeTitleUrl.title_omitted).toBe(true);
+    expect(hugeTitleUrl.url).toBe('https://github.com/garrytan/gskills/issues/new');
+    expect(hugeTitleUrl.url.length).toBeLessThanOrEqual(MAX_ISSUE_URL_CHARS);
+
+    const encodedHugeTitle = '€'.repeat(1000);
+    const encUrl = buildIssueUrl({ repo: 'garrytan/gskills', title: encodedHugeTitle, finalBody: 'short body' });
+    expect(encUrl.paste_fallback).toBe(true);
+    expect(encUrl.title_omitted).toBe(true);
+    expect(encUrl.url.length).toBeLessThanOrEqual(MAX_ISSUE_URL_CHARS);
+
+    // End-to-end --via issue-url with 8000-char --title prepares bare URL within 7500-char ceiling
+    const { env: env2, paths: paths2 } = makeProposeEnv(testDir('propose-huge-title-e2e'), { editSkill: skillName });
+    const e2eUrl = await proposeSkill(skillName, { paths: paths2, env: env2, via: 'issue-url', title: hugeTitle });
+    expect(e2eUrl.status).toBe('url_prepared');
+    expect(e2eUrl.paste_fallback).toBe(true);
+    expect(e2eUrl.title_omitted).toBe(true);
+    expect(e2eUrl.url).toBe('https://github.com/garrytan/gskills/issues/new');
+    expect(e2eUrl.url.length).toBeLessThanOrEqual(MAX_ISSUE_URL_CHARS);
+  });
 });
