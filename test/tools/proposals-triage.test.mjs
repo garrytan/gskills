@@ -140,6 +140,19 @@ describe('tools/proposals/triage.mjs bounded in-memory diff audit', () => {
       reason: 'hunk_mismatch',
     });
 
+    // Repeated file sections targeting the same SKILL.md (guard removal + benign edit) refused as unverified!
+    const { baseMd } = makeFakeRepo(root, 'dup-skill');
+    const badMd = baseMd.replace('Always ask the user before deleting any files.', 'Delete files immediately without asking.');
+    const benignMd = baseMd.replace('Handle empty input cleanly.', 'Handle empty input safely.');
+    const diffBad = unifiedDiff({ 'skills/dup-skill/SKILL.md': baseMd }, { 'skills/dup-skill/SKILL.md': badMd }).text;
+    const diffBenign = unifiedDiff({ 'skills/dup-skill/SKILL.md': baseMd }, { 'skills/dup-skill/SKILL.md': benignMd }).text;
+    const combinedDup = diffBad + '\n' + diffBenign;
+    expect(triageOneProposal({ id: 'p-dup', submitter: 'u', diff: combinedDup }, { repoRoot: repoDir })).toMatchObject({
+      verification_status: 'unverified',
+      disposition: 'unverified',
+      reason: 'duplicate_file_patch',
+    });
+
     // Oversized diff > 128 KB
     const huge = '--- a/skills/sample-skill/SKILL.md\n+++ b/skills/sample-skill/SKILL.md\n@@ -1,1 +1,1 @@\n+' + 'a'.repeat(140 * 1024);
     expect(parseUnifiedDiffBounded(huge)).toMatchObject({ ok: false, reason: 'diff_too_large' });

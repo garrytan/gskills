@@ -117,6 +117,22 @@ describe('classifyCopies & gskills reconcile status (write-free 3-root divergenc
     expect(report.proposable.some((p) => p.skill === 'fixture-plain-helper' && p.suggested_command.includes('--from workshop'))).toBe(true);
     expect(report.proposable.some((p) => p.skill === lockedSlug)).toBe(false);
 
+    // Symlinked external skill pointing OUTSIDE managed roots MUST be detected & classified (not dropped)!
+    const externalTarget = path.join(root, 'external-real-skill');
+    fs.cpSync(path.join(paths.app, 'skills', 'fixture-plain-helper'), externalTarget, { recursive: true });
+    fs.appendFileSync(path.join(externalTarget, 'SKILL.md'), '\nIndependent edit via external symlink.\n');
+    const claudeSkills = path.join(paths.claude, 'skills');
+    fs.mkdirSync(claudeSkills, { recursive: true });
+    const symlinkCopy = path.join(claudeSkills, 'fixture-plain-helper');
+    fs.symlinkSync(externalTarget, symlinkCopy);
+    const reportWithSymlink = reconcileStatus({ paths, env });
+    const symSkill = reportWithSymlink.skills.find((s) => s.skill === 'fixture-plain-helper');
+    const symEntry = symSkill?.copies.find((c) => c.dir === symlinkCopy);
+    expect(symEntry).toBeDefined();
+    expect(symEntry?.root_kind).toBe('claude-code');
+    expect(symEntry?.state).toBe('local_ahead');
+    expect(reportWithSymlink.proposable.some((p) => p.dir === symlinkCopy)).toBe(true);
+
     // Direct classifyCopies check: primary installed copy is NEVER identical_shadow
     const cls = classifyCopies('fixture-plain-helper', { gskills: paths.gskills });
     expect(cls.ok).toBe(true);

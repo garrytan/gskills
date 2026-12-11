@@ -148,6 +148,24 @@ describe('multi-encoding scanning, redaction-terms.txt mode-0600, and zero-leak 
     const res3 = scanOutboundItem('doc.md', 'Copy ~/.ssh/id_ed25519 to server', { fileIndex: 1 });
     expect(res3.ok).toBe(false);
     expect(res3.findings.some((f) => f.kind === 'credential-path')).toBe(true);
+
+    // Bracketed IPv6 private URLs, signed queries, and decoded denylist terms are caught & scrubbed!
+    const ipv6Private = 'https://[' + ['fd7a', '115c', 'a1e0', '', '1234'].join(':') + ']/api';
+    const ipv6LoopbackSigned = 'https://[::1]:8080/hook?token=opaque123456&q=' + encodeURIComponent(syntheticDenylistTerm);
+    const resIpv6 = scanOutboundItem('doc.md', 'Endpoint ' + ipv6Private + ' and [link](' + ipv6LoopbackSigned + ')', {
+      fileIndex: 1,
+      denylistTerms: [syntheticDenylistTerm],
+    });
+    expect(resIpv6.ok).toBe(false);
+    expect(resIpv6.findings.some((f) => f.kind === 'private-host-url')).toBe(true);
+    expect(resIpv6.findings.some((f) => f.kind === 'signed-url')).toBe(true);
+    expect(resIpv6.findings.some((f) => f.kind === 'denylist')).toBe(true);
+    expect(JSON.stringify(resIpv6)).not.toContain('fd7a');
+    expect(JSON.stringify(resIpv6)).not.toContain(syntheticDenylistTerm);
+
+    const scrubbedIpv6 = scrubText('Reach ' + ipv6Private + ' now', { denylistTerms: [syntheticDenylistTerm] });
+    expect(scrubbedIpv6).not.toContain('fd7a');
+    expect(scrubbedIpv6).toContain('[redacted:private-host-url:');
   });
 
   test('redaction-terms.txt enforces regular non-symlink file with mode 0600 (fail-closed otherwise)', () => {

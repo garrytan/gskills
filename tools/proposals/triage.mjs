@@ -117,6 +117,7 @@ export function parseUnifiedDiffBounded(diffText, { defaultSkill = null } = {}) 
   }
 
   const files = [];
+  const seenFiles = new Set();
   let i = 0;
 
   while (i < lines.length) {
@@ -225,6 +226,10 @@ export function parseUnifiedDiffBounded(diffText, { defaultSkill = null } = {}) 
     if (!hunks.length) {
       return { ok: false, reason: 'incomplete_hunk', detail: 'file header for ' + target.rel + ' has zero hunks' };
     }
+    if (seenFiles.has(target.full)) {
+      return { ok: false, reason: 'duplicate_file_patch', detail: 'diff contains repeated sections for the same file: ' + target.rel };
+    }
+    seenFiles.add(target.full);
     files.push({ skill: target.skill, rel: target.rel, full: target.full, status, hunks });
     if (files.length > MAX_TRIAGE_FILES) {
       return { ok: false, reason: 'diff_too_large', detail: 'diff modifies more than ' + MAX_TRIAGE_FILES + ' files' };

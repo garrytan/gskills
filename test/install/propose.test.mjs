@@ -457,6 +457,65 @@ describe('gskills propose: human terminal gate, --via issue-url, --via private-d
     expect(okStatus.proposals[0].status).toBe('submitted');
     expect(okStatus.proposals[0].issue_url).toBe('https://github.com/garrytan/gskills/issues/777');
 
+    // 4b. Account-switch safety on unknown pending record:
+    //     Create a second unknown pending state under accountA, then retry as accountB.
+    const rootAcct = testDir('propose-account-switch');
+    const acct = makeProposeEnv(rootAcct);
+    const acctDraft = await proposeSkill('fixture-plain-helper', { paths: acct.paths, env: acct.env });
+    let acctErr = null;
+    try {
+      await proposeSkill('fixture-plain-helper', {
+        paths: acct.paths,
+        env: acct.env,
+        submit: true,
+        confirm: acctDraft.consent_token,
+        terminal: { isTTY: true, ask: async () => 'yes' },
+        ghRunner: makeFakeGh({ login: 'accountA', createFail: true }),
+      });
+    } catch (e) { acctErr = e; }
+    expect(acctErr?.code).toBe('GSKILLS_PROPOSE_SUBMIT_UNKNOWN');
+
+    // Retry as accountB while API fails -> MUST preserve original creator 'accountA' in pending file!
+    let acctBInconclusive = null;
+    try {
+      await proposeSkill('fixture-plain-helper', {
+        paths: acct.paths,
+        env: acct.env,
+        submit: true,
+        confirm: acctDraft.consent_token,
+        terminal: { isTTY: true, ask: async () => 'yes' },
+        ghRunner: makeFakeGh({ login: 'accountB', apiFail: true }),
+      });
+    } catch (e) { acctBInconclusive = e; }
+    expect(acctBInconclusive?.code).toBe('GSKILLS_PROPOSE_SUBMIT_UNKNOWN');
+    const savedPending = JSON.parse(fs.readFileSync(path.join(proposePaths(acct.paths).pending, acctDraft.content_digest + '.json'), 'utf8'));
+    expect(savedPending.creator).toBe('accountA');
+
+    // Retry as accountB when accountA's issue exists -> queries creator=accountA and deduplicates without creating a second issue!
+    const switchCalls = [];
+    const switched = await proposeSkill('fixture-plain-helper', {
+      paths: acct.paths,
+      env: acct.env,
+      submit: true,
+      confirm: acctDraft.consent_token,
+      terminal: { isTTY: true, ask: async () => 'yes' },
+      ghRunner: makeFakeGh({
+        login: 'accountB',
+        calls: switchCalls,
+        issues: [{
+          number: 888,
+          state: 'open',
+          html_url: 'https://github.com/garrytan/gskills/issues/888',
+          body: 'Created by A\n' + formatDigestMarker(acctDraft.content_digest),
+        }],
+      }),
+    });
+    expect(switched.status).toBe('submitted');
+    expect(switched.deduped).toBe(true);
+    expect(switched.issue_url).toBe('https://github.com/garrytan/gskills/issues/888');
+    expect(switchCalls.some((c) => c[0] === 'api' && String(c[1]).includes('creator=accountA'))).toBe(true);
+    expect(switchCalls.some((c) => c[0] === 'issue' && c[1] === 'create')).toBe(false);
+
     // 5. Re-submitting same digest deduplicates immediately without calling gh issue create!
     const dupCalls = [];
     const dupRes = await proposeSkill('fixture-plain-helper', {
