@@ -1,11 +1,11 @@
 ---
 name: shigley-structural-fea
 version: 1.0.0
-description: "Mechanical structural sizing, durability, and solver-agnostic 3D FEA verification grounded in Shigley's Mechanical Engineering Design and Roark's Formulas: anisotropic 3D-printed polymer (Z-layer) vs. CNC metal properties, beam and plate deflection, buckling, stress concentration, static/handling/drop shock safety factors, Marin/Goodman fatigue life, bolted-joint preload, heat-set insert pull-out tables, and 2nd-order tetrahedral mesh convergence."
+description: "Mechanical structural sizing, durability, and solver-agnostic 3D FEA verification grounded in Shigley's Mechanical Engineering Design and Roark's Formulas: anisotropic 3D-printed polymer (Z-layer) vs. CNC alloy properties, beam and plate deflection, buckling, stress concentration, static/handling/drop shock safety factors, Marin/Goodman fatigue life, bolted-joint preload, threaded brass insert pull-out tables, and 2nd-order tetrahedral mesh convergence."
 triggers:
   - "structural fea check"
   - "beam deflection and bending stress"
-  - "heat-set insert pull-out strength"
+  - "threaded brass insert pull-out strength"
   - "drop shock safety factor"
   - "marin goodman fatigue calculation"
   - "bolted joint preload and separation"
