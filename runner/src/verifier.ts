@@ -132,6 +132,8 @@ export interface StagedVerifierWorkspace {
   copied: string[];
   missing: string[];
   excluded: string[];
+  truncated: boolean;
+  truncation_reason: string | null;
   cleanup: () => void;
 }
 
@@ -168,6 +170,8 @@ export function stageDeliverablesForVerifier(
       copied,
       missing,
       excluded,
+      truncated: false,
+      truncation_reason: null,
       cleanup,
     };
   }
@@ -175,9 +179,26 @@ export function stageDeliverablesForVerifier(
   const absSource = resolve(sourceDir);
   let filesCount = 0;
   let bytesCount = 0;
+  let truncated = false;
+  let truncationReason: string | null = null;
+  const markTruncated = (reason: string) => {
+    truncated = true;
+    if (!truncationReason) truncationReason = reason;
+  };
 
   const copyTree = (srcAbs: string, relBase: string, depth: number) => {
-    if (depth > 12 || filesCount >= VERIFIER_MAX_FILES || bytesCount >= VERIFIER_MAX_BYTES) return;
+    if (depth > 12) {
+      markTruncated("staging depth cap (>12) exceeded at " + (relBase || "."));
+      return;
+    }
+    if (filesCount >= VERIFIER_MAX_FILES) {
+      markTruncated("staging file cap (" + VERIFIER_MAX_FILES + ") exceeded at " + (relBase || "."));
+      return;
+    }
+    if (bytesCount >= VERIFIER_MAX_BYTES) {
+      markTruncated("staging byte cap (" + VERIFIER_MAX_BYTES + ") exceeded at " + (relBase || "."));
+      return;
+    }
     const st = lstatSync(srcAbs, { throwIfNoEntry: false });
     if (!st || st.isSymbolicLink()) {
       if (relBase) excluded.push(relBase);
@@ -188,7 +209,14 @@ export function stageDeliverablesForVerifier(
       return;
     }
     if (st.isFile()) {
-      if (filesCount >= VERIFIER_MAX_FILES || bytesCount + st.size > VERIFIER_MAX_BYTES) return;
+      if (filesCount >= VERIFIER_MAX_FILES) {
+        markTruncated("staging file cap (" + VERIFIER_MAX_FILES + ") exceeded at " + relBase);
+        return;
+      }
+      if (bytesCount + st.size > VERIFIER_MAX_BYTES) {
+        markTruncated("staging byte cap (" + VERIFIER_MAX_BYTES + ") exceeded at " + relBase + " (" + st.size + " bytes)");
+        return;
+      }
       const dst = join(verifierDir, relBase);
       mkdirSync(dirname(dst), { recursive: true });
       copyFileSync(srcAbs, dst);
@@ -201,6 +229,8 @@ export function stageDeliverablesForVerifier(
       return;
     }
     if (st.isDirectory()) {
+      const dstDir = relBase ? join(verifierDir, relBase) : verifierDir;
+      if (relBase) mkdirSync(dstDir, { recursive: true });
       let entries;
       try {
         entries = readdirSync(srcAbs, { withFileTypes: true });
@@ -214,6 +244,11 @@ export function stageDeliverablesForVerifier(
           continue;
         }
         copyTree(join(srcAbs, entry.name), childRel, depth + 1);
+      }
+      if (relBase) {
+        try {
+          chmodSync(dstDir, st.mode & 0o777);
+        } catch {}
       }
     }
   };
@@ -239,6 +274,8 @@ export function stageDeliverablesForVerifier(
       copied: [...new Set(copied)].sort(),
       missing: [...new Set(missing)].sort(),
       excluded: [...new Set(excluded)].sort(),
+      truncated,
+      truncation_reason: truncationReason,
       cleanup,
     };
   }
@@ -250,6 +287,8 @@ export function stageDeliverablesForVerifier(
     copied: [...new Set(copied)].sort(),
     missing,
     excluded: [...new Set(excluded)].sort(),
+    truncated,
+    truncation_reason: truncationReason,
     cleanup,
   };
 }
@@ -262,10 +301,27 @@ export function archiveTrialDeliverables(
   sourceDir: string | null | undefined,
   destDir: string,
   deliverables?: readonly string[] | null,
-): { copied: string[]; missing: string[]; excluded: string[]; mode: "declared_only" | "workspace_filtered" | "empty" } {
+): {
+  copied: string[];
+  missing: string[];
+  excluded: string[];
+  mode: "declared_only" | "workspace_filtered" | "empty";
+  truncated: boolean;
+  truncation_reason: string | null;
+} {
   const staged = stageDeliverablesForVerifier(sourceDir, deliverables);
   try {
     rmSync(destDir, { recursive: true, force: true });
+    if (staged.truncated) {
+      return {
+        copied: [],
+        missing: staged.missing,
+        excluded: staged.excluded,
+        mode: staged.mode,
+        truncated: true,
+        truncation_reason: staged.truncation_reason,
+      };
+    }
     mkdirSync(destDir, { recursive: true });
     for (const rel of staged.copied) {
       const src = join(staged.verifierDir, rel);
@@ -277,7 +333,14 @@ export function archiveTrialDeliverables(
         chmodSync(dst, st.mode & 0o777);
       } catch {}
     }
-    return { copied: staged.copied, missing: staged.missing, excluded: staged.excluded, mode: staged.mode };
+    return {
+      copied: staged.copied,
+      missing: staged.missing,
+      excluded: staged.excluded,
+      mode: staged.mode,
+      truncated: false,
+      truncation_reason: null,
+    };
   } finally {
     staged.cleanup();
   }
@@ -798,6 +861,16 @@ function finalizeVerification(
       : options.reply.trim().length > 0 || staged.copied.length > 0;
 
   const checks: CheckResult[] = [];
+  if (staged.truncated) {
+    checks.push({
+      id: "verifier_staging_truncated",
+      passed: false,
+      measured: staged.copied.length,
+      limit: "untruncated",
+      message: staged.truncation_reason ?? "verifier staging exceeded file/byte/depth limits",
+      trace: staged.truncation_reason ?? "staging truncated",
+    });
+  }
   checks.push({
     id: "submission_exists",
     passed: submissionExists,
@@ -937,19 +1010,23 @@ function finalizeVerification(
     http_status: typeof rec.http_status === "number" ? rec.http_status : null,
     empty_200: rec.empty_200 === true,
   });
+  const verifierInfra = precheckCrashed || staged.truncated;
+  const verifierInfraMsg = staged.truncated
+    ? staged.truncation_reason ?? "verifier staging exceeded file/byte/depth limits"
+    : precheckRes?.record.message ?? null;
   const rawFailure =
     priorTrialFailure.infra_error !== null
       ? priorTrialFailure
       : classifyTrialFailure({
-          termination: precheckCrashed ? { kind: "missing", code: "E_VERIFIER" } : (rec.termination ?? { kind: "completed" }),
-          outcome_state: precheckCrashed ? "incomplete:precheck_error" : (rec.outcome_state ?? null),
-          check: precheckCrashed ? null : checksPassed === checksTotal && precheckPassed !== false && buildOk && submissionExists,
-          pass: precheckCrashed ? null : checksPassed === checksTotal && precheckPassed !== false && buildOk && submissionExists,
+          termination: verifierInfra ? { kind: "missing", code: "E_VERIFIER" } : (rec.termination ?? { kind: "completed" }),
+          outcome_state: verifierInfra ? "incomplete:precheck_error" : (rec.outcome_state ?? null),
+          check: verifierInfra ? null : checksPassed === checksTotal && precheckPassed !== false && buildOk && submissionExists,
+          pass: verifierInfra ? null : checksPassed === checksTotal && precheckPassed !== false && buildOk && submissionExists,
           turns: Array.isArray(rec.turns) ? rec.turns : [options.reply],
           provider_stop: rec.provider_stop ?? null,
           usage: rec.usage ?? null,
           output_caps: rec.output_caps ?? null,
-          error_message: precheckCrashed ? precheckRes?.record.message ?? null : (rec.error_message ?? null),
+          error_message: verifierInfra ? verifierInfraMsg : (rec.error_message ?? null),
           http_status: typeof rec.http_status === "number" ? rec.http_status : null,
           empty_200: rec.empty_200 === true,
         });
@@ -1110,9 +1187,28 @@ export async function verifyTrialArtifacts(options: VerifyTrialOptions): Promise
     const wsText = readTextFromVerifierDir(staged.verifierDir, selectCandidateTextFiles(staged, options.delta));
     const output = [options.reply.trim(), wsText.trim()].filter(Boolean).join("\n\n");
     let precheckRes: PrecheckRunResult | null = null;
-    if (options.precheckPath && existsSync(options.precheckPath)) {
-      const hasWorkspacePath = options.sourceDir != null && existsSync(options.sourceDir);
-      precheckRes = await runPrecheck({
+    if (options.precheckPath) {
+      if (!existsSync(options.precheckPath)) {
+        precheckRes = {
+          ok: false,
+          exitCode: 2,
+          outcomeState: "incomplete:precheck_error",
+          stderr: "missing precheck file: " + options.precheckPath,
+          record: {
+            ok: false,
+            code: "E_PRECHECK_ERROR",
+            outcome_state: "incomplete:precheck_error",
+            skill: options.skill,
+            task_id: String(options.task.id ?? "unknown"),
+            mode: "grade",
+            assertion: "precheck_missing",
+            message: "precheck.mjs file not found: " + options.precheckPath,
+            fix: "Restore evals/precheck.mjs or pass a valid --precheck path.",
+          },
+        };
+      } else {
+        const hasWorkspacePath = options.sourceDir != null && existsSync(options.sourceDir);
+        precheckRes = await runPrecheck({
         precheckPath: options.precheckPath,
         skill: options.skill,
         mode: "grade",
@@ -1133,9 +1229,10 @@ export async function verifyTrialArtifacts(options: VerifyTrialOptions): Promise
           },
         },
         timeoutMs: options.timeoutMs,
-        traceDir: options.traceDir,
-        parentEnv: options.parentEnv,
-      });
+          traceDir: options.traceDir,
+          parentEnv: options.parentEnv,
+        });
+      }
     }
     return finalizeVerification(options, staged, precheckRes, wsText, startedIso);
   } finally {
@@ -1155,9 +1252,28 @@ export function verifyTrialArtifactsSync(options: VerifyTrialOptions): VerifyTri
     const wsText = readTextFromVerifierDir(staged.verifierDir, selectCandidateTextFiles(staged, options.delta));
     const output = [options.reply.trim(), wsText.trim()].filter(Boolean).join("\n\n");
     let precheckRes: PrecheckRunResult | null = null;
-    if (options.precheckPath && existsSync(options.precheckPath)) {
-      const hasWorkspacePath = options.sourceDir != null && existsSync(options.sourceDir);
-      precheckRes = runPrecheckSync({
+    if (options.precheckPath) {
+      if (!existsSync(options.precheckPath)) {
+        precheckRes = {
+          ok: false,
+          exitCode: 2,
+          outcomeState: "incomplete:precheck_error",
+          stderr: "missing precheck file: " + options.precheckPath,
+          record: {
+            ok: false,
+            code: "E_PRECHECK_ERROR",
+            outcome_state: "incomplete:precheck_error",
+            skill: options.skill,
+            task_id: String(options.task.id ?? "unknown"),
+            mode: "grade",
+            assertion: "precheck_missing",
+            message: "precheck.mjs file not found: " + options.precheckPath,
+            fix: "Restore evals/precheck.mjs or pass a valid --precheck path.",
+          },
+        };
+      } else {
+        const hasWorkspacePath = options.sourceDir != null && existsSync(options.sourceDir);
+        precheckRes = runPrecheckSync({
         precheckPath: options.precheckPath,
         skill: options.skill,
         mode: "grade",
@@ -1177,10 +1293,11 @@ export function verifyTrialArtifactsSync(options: VerifyTrialOptions): VerifyTri
             ...(options.meta ?? {}),
           },
         },
-        timeoutMs: options.timeoutMs,
-        traceDir: options.traceDir,
-        parentEnv: options.parentEnv,
-      });
+          timeoutMs: options.timeoutMs,
+          traceDir: options.traceDir,
+          parentEnv: options.parentEnv,
+        });
+      }
     }
     return finalizeVerification(options, staged, precheckRes, wsText, startedIso);
   } finally {
@@ -1305,7 +1422,43 @@ function readJsonSafe(file: string): any {
   }
 }
 
-function readCellTranscript(cellDir: string): { path: string | null; text: string } {
+/** Returns true if a task's shell check string is a real authored command (not a no-op or precheck placeholder). */
+export function isRealShellCheck(cmd: unknown): boolean {
+  if (typeof cmd !== "string") return false;
+  const trimmed = cmd.trim();
+  return trimmed.length > 0 && trimmed !== "true" && trimmed !== ":" && !trimmed.includes("gskills-host-precheck");
+}
+
+/** Target-aware Skill tool activation check (matches exact slug or <ns>:<slug>, never unrelated skills). */
+export function isSkillActivatedByCalls(skill: string, calls: readonly any[]): boolean {
+  const target = skill.trim();
+  if (!target || !Array.isArray(calls)) return false;
+  const escaped = target.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const skillNameRe = new RegExp("^(?:[a-z0-9._-]+:)?" + escaped + "$", "i");
+  const skillPathRe = new RegExp("(?:^|/)" + escaped + "/SKILL\\.md(?:\\b|$)");
+  for (const c of calls) {
+    if (!c || typeof c !== "object" || c.ok === false) continue;
+    const tool = String(c.tool ?? "");
+    const inp = c.input && typeof c.input === "object" ? (c.input as Record<string, unknown>) : null;
+    if (tool === "Skill") {
+      const named = typeof inp?.skill === "string" ? inp.skill : typeof inp?.name === "string" ? inp.name : "";
+      if (named && skillNameRe.test(named.trim())) return true;
+    } else if (inp) {
+      const pathVal =
+        typeof inp.file_path === "string"
+          ? inp.file_path
+          : typeof inp.path === "string"
+            ? inp.path
+            : typeof inp.command === "string"
+              ? inp.command
+              : "";
+      if (pathVal && skillPathRe.test(pathVal)) return true;
+    }
+  }
+  return false;
+}
+
+export function readCellTranscript(cellDir: string): { path: string | null; text: string } {
   const directJsonl = join(cellDir, "transcript.jsonl");
   if (existsSync(directJsonl)) return { path: directJsonl, text: readFileSync(directJsonl, "utf8") };
   const hostNdjson = join(cellDir, "host", "transcript.ndjson");
@@ -1382,7 +1535,17 @@ function discoverRunCells(runDir: string): DiscoveredCell[] {
   return cells;
 }
 
-function loadTasksForRun(runDir: string, skill: string, explicitTasksPath?: string | null, repoRoot = REPO): Map<string, Record<string, unknown>> {
+function sha256FileHex(file: string): string {
+  return createHash("sha256").update(readFileSync(file)).digest("hex");
+}
+
+function loadTasksForRun(
+  runDir: string,
+  skill: string,
+  explicitTasksPath?: string | null,
+  repoRoot = REPO,
+  strictExplicit = false,
+): Map<string, Record<string, unknown>> {
   const byId = new Map<string, Record<string, unknown>>();
   const ingest = (raw: unknown) => {
     if (Array.isArray(raw)) {
@@ -1395,12 +1558,26 @@ function loadTasksForRun(runDir: string, skill: string, explicitTasksPath?: stri
       ingest((raw as { tasks: unknown[] }).tasks);
     }
   };
+  if (explicitTasksPath) {
+    const absExplicit = resolve(explicitTasksPath);
+    if (!existsSync(absExplicit)) {
+      throw new Error("E_REGRADE_INPUT: explicit --tasks file not found: " + absExplicit);
+    }
+    const parsed = readJsonSafe(absExplicit);
+    if (!parsed) {
+      throw new Error("E_REGRADE_INPUT: explicit --tasks file is not valid JSON: " + absExplicit);
+    }
+    ingest(parsed);
+    if (strictExplicit && byId.size === 0) {
+      throw new Error("E_REGRADE_INPUT: explicit --tasks file contains no task objects with an id: " + absExplicit);
+    }
+    return byId;
+  }
   const candidates = [
-    explicitTasksPath ? resolve(explicitTasksPath) : null,
     join(runDir, "gskills-grader", "raw-tasks.json"),
     join(runDir, "gskills-tasks", "raw-tasks.json"),
     join(runDir, "gskills-tasks", "tasks.json"),
-  ].filter((p): p is string => Boolean(p));
+  ];
   for (const file of candidates) {
     if (existsSync(file)) {
       ingest(readJsonSafe(file));
@@ -1420,16 +1597,64 @@ function loadTasksForRun(runDir: string, skill: string, explicitTasksPath?: stri
   return byId;
 }
 
-function resolvePrecheckForRun(runDir: string, skill: string, explicitPrecheckPath?: string | null, repoRoot = REPO): string | null {
-  const candidates = [
-    explicitPrecheckPath ? resolve(explicitPrecheckPath) : null,
-    join(runDir, "gskills-grader", "precheck.mjs"),
-    skill ? join(repoRoot, "skills", skill, "evals", "precheck.mjs") : null,
-  ].filter((p): p is string => Boolean(p));
-  for (const c of candidates) {
-    if (existsSync(c)) return c;
+function resolvePrecheckForRun(
+  runDir: string,
+  skill: string,
+  explicitPrecheckPath: string | null | undefined,
+  repoRoot: string,
+  graderLockPrecheckSha: string | null,
+): { path: string | null; override: boolean } {
+  if (explicitPrecheckPath) {
+    const absExplicit = resolve(explicitPrecheckPath);
+    if (!existsSync(absExplicit)) {
+      throw new Error("E_REGRADE_INPUT: explicit --precheck file not found: " + absExplicit);
+    }
+    return { path: absExplicit, override: true };
   }
-  return null;
+  const repoPrecheck = skill ? join(repoRoot, "skills", skill, "evals", "precheck.mjs") : null;
+  const repoPrecheckSha = repoPrecheck && existsSync(repoPrecheck) ? sha256FileHex(repoPrecheck) : null;
+
+  const archived = join(runDir, "gskills-grader", "precheck.mjs");
+  if (existsSync(archived)) {
+    const archivedSha = sha256FileHex(archived);
+    if (graderLockPrecheckSha && archivedSha !== graderLockPrecheckSha) {
+      throw new Error(
+        "E_REGRADE_INPUT: archived gskills-grader/precheck.mjs SHA-256 (" +
+          archivedSha.slice(0, 12) +
+          ") does not match grader_lock (" +
+          graderLockPrecheckSha.slice(0, 12) +
+          "); pass an explicit trusted --precheck <path> to override",
+      );
+    }
+    if (!repoPrecheckSha || archivedSha !== repoPrecheckSha) {
+      throw new Error(
+        "E_REGRADE_INPUT: refusing to auto-execute unverified archived gskills-grader/precheck.mjs (does not match trusted repository grader); pass an explicit trusted --precheck <path>",
+      );
+    }
+    return { path: archived, override: false };
+  }
+
+  if (repoPrecheck && existsSync(repoPrecheck)) {
+    if (graderLockPrecheckSha && repoPrecheckSha !== graderLockPrecheckSha) {
+      throw new Error(
+        "E_REGRADE_INPUT: repository precheck.mjs SHA-256 (" +
+          String(repoPrecheckSha).slice(0, 12) +
+          ") does not match run grader_lock (" +
+          graderLockPrecheckSha.slice(0, 12) +
+          "); pass --precheck <path> explicitly to override",
+      );
+    }
+    return { path: repoPrecheck, override: false };
+  }
+
+  if (graderLockPrecheckSha) {
+    throw new Error(
+      "E_REGRADE_INPUT: run recorded grader_lock (" +
+        graderLockPrecheckSha.slice(0, 12) +
+        ") but no matching precheck.mjs was found; pass --precheck <path> explicitly",
+    );
+  }
+  return { path: null, override: false };
 }
 
 export interface RegradeRunOptions {
@@ -1474,9 +1699,16 @@ export async function regradeRunDir(runDir: string, options: RegradeRunOptions =
     throw new Error("E_REGRADE_INPUT: run directory not found: " + absRun);
   }
   const armsMeta = readJsonSafe(join(absRun, "gskills-arms.json"));
+  const runMeta = readJsonSafe(join(absRun, "run.json"));
   const skill = String(armsMeta?.call?.skill ?? "unknown");
   const repoRoot = options.repoRoot ?? REPO;
-  const tasksById = loadTasksForRun(absRun, skill, options.tasksPath, repoRoot);
+  const graderLockPrecheckSha =
+    typeof armsMeta?.call?.grader_lock?.precheck_sha256 === "string"
+      ? armsMeta.call.grader_lock.precheck_sha256
+      : typeof runMeta?.grader_lock?.precheck_sha256 === "string"
+        ? runMeta.grader_lock.precheck_sha256
+        : null;
+  const tasksById = loadTasksForRun(absRun, skill, options.tasksPath, repoRoot, Boolean(options.tasksPath));
   const compiledTasksById = new Map<string, Record<string, unknown>>();
   const compiledTasksDoc = readJsonSafe(join(absRun, "gskills-tasks", "tasks.json"));
   const compiledList = Array.isArray(compiledTasksDoc)
@@ -1489,12 +1721,36 @@ export async function regradeRunDir(runDir: string, options: RegradeRunOptions =
       compiledTasksById.set((t as { id: string }).id, t as Record<string, unknown>);
     }
   }
-  const hasRealShellCheck = (taskObj: Record<string, unknown> | undefined): boolean => {
-    const raw = typeof taskObj?.check === "string" ? taskObj.check.trim() : "";
-    return raw.length > 0 && raw !== "true" && raw !== ":";
-  };
-  const precheckPath = resolvePrecheckForRun(absRun, skill, options.precheckPath, repoRoot);
+  const resolvedPrecheck = resolvePrecheckForRun(absRun, skill, options.precheckPath, repoRoot, graderLockPrecheckSha);
+  const precheckPath = resolvedPrecheck.path;
   const cells = discoverRunCells(absRun);
+
+  for (const c of cells) {
+    const trialDoc = readJsonSafe(join(c.cellDir, "trial.json"));
+    const rec = (trialDoc?.record ?? {}) as Record<string, any>;
+    if (rec.outcome_state === "skipped_math") continue;
+    const rawTask = tasksById.get(c.taskId);
+    if (!rawTask) {
+      throw new Error(
+        "E_REGRADE_INPUT: missing task definition for task_id " +
+          c.taskId +
+          "; pass --tasks <path> with the run's task definitions",
+      );
+    }
+    const compiledTask = compiledTasksById.get(c.taskId);
+    const hasMustOrNot =
+      (Array.isArray(rawTask.must) && rawTask.must.length > 0) ||
+      (Array.isArray(rawTask.must_not) && rawTask.must_not.length > 0);
+    const hasShell = isRealShellCheck(rawTask.check) || isRealShellCheck(compiledTask?.check);
+    if (!precheckPath && !hasMustOrNot && !hasShell) {
+      throw new Error(
+        "E_REGRADE_INPUT: no deterministic grader (precheck.mjs, must/must_not, or shell check) available to regrade task " +
+          c.taskId +
+          "; pass --precheck <path>",
+      );
+    }
+  }
+
   const regradedAt = new Date().toISOString();
   const rows: RegradeTrialRow[] = [];
 
@@ -1508,14 +1764,35 @@ export async function regradeRunDir(runDir: string, options: RegradeRunOptions =
     const calls = Array.isArray(callsDoc?.calls) ? callsDoc.calls : [];
     const transcript = readCellTranscript(c.cellDir);
     const sourceDir = resolveArchivedDeliverablesDir(c.cellDir, c.taskId);
-    const rawTask = tasksById.get(c.taskId) ?? { id: c.taskId, skill, prompt: "" };
+    const rawTask = tasksById.get(c.taskId)!;
     const compiledTask = compiledTasksById.get(c.taskId);
     const reply = Array.isArray(rec.turns) && rec.turns.length > 0 ? String(rec.turns.at(-1) ?? "") : "";
     const existingGrading = readJsonSafe(join(c.cellDir, "grading.json"));
+    const existingReward = readJsonSafe(join(c.cellDir, "reward.json")) as RewardRecord | null;
+    const declaredDeliverables = Array.isArray(rawTask.deliverables) ? (rawTask.deliverables as string[]) : [];
+
+    if (trialDoc?.reused_from_control_cache === true && !sourceDir && declaredDeliverables.length > 0) {
+      if (existingReward && existingGrading?.scorecard) {
+        rows.push({
+          model: String(rec.model ?? c.model),
+          arm: c.arm,
+          task_id: c.taskId,
+          cell: c.cellName,
+          cell_dir: c.cellDir,
+          reward: existingReward,
+          scorecard: existingGrading.scorecard,
+        });
+      }
+      continue;
+    }
+
     const existingBuildCheck = Array.isArray(existingGrading?.checks)
       ? existingGrading.checks.find((ch: any) => ch?.id === "build_ok")
       : null;
-    const requiresShellCheck = hasRealShellCheck(rawTask) || hasRealShellCheck(compiledTask);
+    const requiresShellCheck = isRealShellCheck(rawTask.check) || isRealShellCheck(compiledTask?.check);
+    const priorJudgeFailed =
+      (rec.judge && typeof rec.judge === "object" && (rec.judge.pass === false || rec.judge.passed === false)) ||
+      (!precheckPath && (rec.check === false || rec.outcome_state === "fail"));
     let shellCheckPassed: boolean | undefined;
     if (requiresShellCheck) {
       if (typeof existingBuildCheck?.passed === "boolean") {
@@ -1523,10 +1800,9 @@ export async function regradeRunDir(runDir: string, options: RegradeRunOptions =
       } else if (typeof rec.check === "boolean") {
         shellCheckPassed = rec.check;
       } else {
-        // Fail closed: task requires a shell check, and no passing shell-check proof was recorded.
         shellCheckPassed = false;
       }
-    } else if (existingBuildCheck?.passed === false) {
+    } else if (priorJudgeFailed) {
       shellCheckPassed = false;
     }
 
@@ -1549,7 +1825,7 @@ export async function regradeRunDir(runDir: string, options: RegradeRunOptions =
       transcriptText: transcript.text,
       calls,
       skillLoaded: rec.opened === true,
-      skillActivated: rec.opened === true || rec.tried === true || calls.some((x: any) => x?.tool === "Skill" && x?.ok !== false),
+      skillActivated: rec.opened === true || rec.tried === true || isSkillActivatedByCalls(skill, calls),
       costUsd: typeof rec.cost_micros === "number" ? round6(rec.cost_micros / 1_000_000) : null,
       envelope: existingEnvelope,
       arm: c.arm,
@@ -1700,23 +1976,23 @@ export function auditRunTranscripts(
     const task = tasksById.get(c.taskId) ?? { id: c.taskId };
     const trigger = resolveTaskTriggerSpec(task);
 
-    const failure =
-      gradingDoc?.failure ??
-      classifyTrialFailure({
-        termination: rec.termination ?? null,
-        outcome_state: rec.outcome_state ?? null,
-        check: rec.check ?? null,
-        pass: rewardDoc?.pass ?? null,
-        turns: Array.isArray(rec.turns) ? rec.turns : null,
-        provider_stop: rec.provider_stop ?? null,
-        usage: rec.usage ?? null,
-        output_caps: rec.output_caps ?? null,
-        error_message: rec.error_message ?? null,
-        http_status: typeof rec.http_status === "number" ? rec.http_status : null,
-        empty_200: rec.empty_200 === true,
-      });
-
     const hasCompleteGrading = gradingDoc?.evidence_complete === true;
+    const failure = hasCompleteGrading
+      ? gradingDoc.failure
+      : classifyTrialFailure({
+          termination: rec.termination ?? null,
+          outcome_state: rec.outcome_state ?? null,
+          check: rec.check ?? null,
+          pass: rewardDoc?.pass ?? null,
+          turns: Array.isArray(rec.turns) ? rec.turns : null,
+          provider_stop: rec.provider_stop ?? null,
+          usage: rec.usage ?? null,
+          output_caps: rec.output_caps ?? null,
+          error_message: rec.error_message ?? null,
+          http_status: typeof rec.http_status === "number" ? rec.http_status : null,
+          empty_200: rec.empty_200 === true,
+        });
+
     const trajectory = hasCompleteGrading
       ? gradingDoc.trajectory
       : computeRegressiveFlips(
@@ -1727,15 +2003,15 @@ export function auditRunTranscripts(
           }),
         );
 
-    const pass = rewardDoc ? rewardDoc.pass : failure.infra_error === null && (rec.outcome_state === "pass" || rec.check === true);
-    const overallScore = rewardDoc ? rewardDoc.overall_score : pass ? 1 : 0;
-    const rewardVal = rewardDoc ? rewardDoc.reward : pass ? 1 : 0;
+    const pass = failure.infra_error !== null ? false : rewardDoc ? rewardDoc.pass : rec.outcome_state === "pass" || rec.check === true;
+    const overallScore = failure.infra_error !== null ? 0 : rewardDoc ? rewardDoc.overall_score : pass ? 1 : 0;
+    const rewardVal = failure.infra_error !== null ? 0 : rewardDoc ? rewardDoc.reward : pass ? 1 : 0;
     const checksPassed = rewardDoc ? rewardDoc.checks_passed : pass ? 1 : 0;
     const checksTotal = rewardDoc ? rewardDoc.checks_total : 1;
     const skillLoaded = hasCompleteGrading ? gradingDoc.scorecard.process.skill_loaded : rec.opened === true;
     const skillActivated = hasCompleteGrading
       ? gradingDoc.scorecard.process.skill_activated
-      : skillLoaded || rec.tried === true || calls.some((x: any) => x?.tool === "Skill" && x?.ok !== false);
+      : skillLoaded || rec.tried === true || isSkillActivatedByCalls(skill, calls);
     const triggerAligned = trigger.should_trigger ? skillActivated : !skillActivated;
 
     const firstFailedCheck = gradingDoc?.checks?.find((ch) => !ch.passed) ?? null;
@@ -2092,9 +2368,10 @@ export async function runFrontierSelftest(parentEnv: Env = process.env): Promise
     const beforeHash = createHash("sha256").update(readFileSync(transcriptFile)).digest("hex");
     writeFileSync(join(cellDir, "trial.json"), JSON.stringify({ record: { model: "claude-opus-5-5", arm: "before", task_id: "t01-selftest", round: 1, trial: 0, termination: { kind: "completed" }, turns: ["Built out/result.json cleanly."], opened: true, cost_micros: 12000, usage: { input_tokens: 100, output_tokens: 50, cached_tokens: 20 } } }));
 
-    const regrade1 = await regradeRunDir(runDir, { parentEnv });
+    const selftestGrader = join(runDir, "gskills-grader", "precheck.mjs");
+    const regrade1 = await regradeRunDir(runDir, { precheckPath: selftestGrader, parentEnv });
     const reward1 = JSON.parse(readFileSync(join(cellDir, "reward.json"), "utf8"));
-    const regrade2 = await regradeRunDir(runDir, { parentEnv });
+    const regrade2 = await regradeRunDir(runDir, { precheckPath: selftestGrader, parentEnv });
     const reward2 = JSON.parse(readFileSync(join(cellDir, "reward.json"), "utf8"));
     const afterHash = createHash("sha256").update(readFileSync(transcriptFile)).digest("hex");
     const stripTs = (r: RewardRecord) => ({ ...r, regraded_at: null });

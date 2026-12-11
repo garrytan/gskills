@@ -436,7 +436,8 @@ export function applyReasoningGuardsToRunnerArgs(
     else if (idx + 1 < out.length) out[idx + 1] = sec;
   }
 
-  if (requiredGeminiMaxOut !== null && parsedMaxOut === null) {
+  const allModelsAreGemini4 = models.length > 0 && models.every((m) => isGemini4ReasoningModel(m));
+  if (requiredGeminiMaxOut !== null && parsedMaxOut === null && allModelsAreGemini4) {
     out.push("--max-output-tokens", String(requiredGeminiMaxOut));
   }
 

@@ -576,16 +576,32 @@ function hasRequiredHostLog(archive: HostEvidenceArchive | null | undefined, har
   );
 }
 
-function materializeCachedCellEvidence(cellDir: string, record: any, hostEvidence: HostEvidenceArchive | null): void {
+function materializeCachedCellEvidence(
+  cellDir: string,
+  record: any,
+  hostEvidence: HostEvidenceArchive | null,
+  workspaceArchive: WorkspaceArchive | null = null,
+): void {
   const absCell = resolve(cellDir);
   mkdirSync(absCell, { recursive: true });
   replaceFile(join(absCell, "trial.json"), JSON.stringify({ schema_version: 1, reused_from_control_cache: true, record }, null, 2) + "\n");
-  if (!hostEvidence?.files) return;
-  for (const [rel, b64] of Object.entries(hostEvidence.files)) {
-    const dst = validateArchiveRelativePath(rel, absCell);
-    if (!dst) continue;
-    mkdirSync(dirname(dst), { recursive: true });
-    replaceFile(dst, Buffer.from(b64, "base64"));
+  if (hostEvidence?.files) {
+    for (const [rel, b64] of Object.entries(hostEvidence.files)) {
+      const dst = validateArchiveRelativePath(rel, absCell);
+      if (!dst) continue;
+      mkdirSync(dirname(dst), { recursive: true });
+      replaceFile(dst, Buffer.from(b64, "base64"));
+    }
+  }
+  if (workspaceArchive && !workspaceArchive.truncated && workspaceArchive.files) {
+    const delivRoot = join(absCell, "deliverables");
+    mkdirSync(delivRoot, { recursive: true });
+    for (const [rel, b64] of Object.entries(workspaceArchive.files)) {
+      const dst = validateArchiveRelativePath(rel, delivRoot);
+      if (!dst) continue;
+      mkdirSync(dirname(dst), { recursive: true });
+      replaceFile(dst, Buffer.from(b64, "base64"));
+    }
   }
 }
 
@@ -686,10 +702,15 @@ async function gradeSingleRecordWithPrecheck(options: {
   });
   const res = verified.precheckResult!;
   if (existsSync(cellDir)) writeTrialVerdictFiles(cellDir, verified);
-  if (res.exitCode === 2 || verified.reward.infra_error === "precheck_error") {
-    rec.check = null;
-    rec.termination = { kind: "missing", code: "E_VERIFIER" };
-    rec.outcome_state = "incomplete:precheck_error";
+  if (res.exitCode === 2 || verified.reward.infra_error !== null) {
+    if (res.exitCode === 2) {
+      rec.check = null;
+      rec.termination = { kind: "missing", code: "E_VERIFIER" };
+      rec.outcome_state = "incomplete:precheck_error";
+    } else if (!rec.outcome_state || rec.outcome_state === "pass" || rec.outcome_state === "fail") {
+      rec.check = null;
+      rec.outcome_state = "incomplete:" + verified.reward.infra_error;
+    }
     if (options.saveRecord && existsSync(cellDir)) options.saveRecord(cellDir, rec);
     return "error";
   }
@@ -1043,24 +1064,30 @@ function regradeArchivedControlRecord(options: {
     if (typeof options.archive.root_mode === "number") {
       chmodSync(scratchRoot, options.archive.root_mode);
     }
-    const wsOutput = readWorkspaceOutputFromDir(scratch, options.delta);
     const reply = Array.isArray(options.rec.turns) && options.rec.turns.length ? String(options.rec.turns.at(-1) ?? "") : "";
-    const output = [reply.trim(), wsOutput.trim()].filter(Boolean).join("\n\n");
-    const res = runPrecheckSync({
-      precheckPath: options.stagedPack.precheckPath,
+    const verified = verifyTrialArtifactsSync({
       skill: options.skill,
-      mode: "grade",
-      gradeInput: {
-        id: String(options.rawTask.id ?? options.rec.task_id),
-        path: scratch,
-        output,
-        task: options.rawTask,
-        meta: { arm: options.rec.arm, model: options.rec.model, trial: options.rec.trial, delta: options.delta, regraded_from_cache: true },
-      },
+      task: options.rawTask as Record<string, unknown>,
+      reply,
+      sourceDir: scratch,
+      precheckPath: options.stagedPack.precheckPath,
+      shellCheckPassed: options.shellCheckPassed,
+      delta: options.delta,
+      arm: String(options.rec.arm ?? ""),
+      model: String(options.rec.model ?? ""),
+      trial: Number(options.rec.trial ?? 0),
       traceDir: join(options.out, "diagnostics", "precheck"),
       parentEnv: options.parentEnv,
+      meta: { regraded_from_cache: true },
     });
-    if (res.exitCode === 0) {
+    const res = verified.precheckResult!;
+    if (res.exitCode === 2 || verified.reward.infra_error !== null) {
+      options.rec.check = null;
+      options.rec.termination = { kind: "missing", code: "E_VERIFIER" };
+      options.rec.outcome_state = "incomplete:precheck_error";
+      return "error";
+    }
+    if (res.exitCode === 0 && verified.reward.pass) {
       const nonCheck = evaluateNonCheckPredicates({
         rec: options.rec,
         task: options.task,
@@ -1079,12 +1106,10 @@ function regradeArchivedControlRecord(options: {
       options.rec.outcome_state = nonCheck;
       return nonCheck;
     }
-    if (res.exitCode === 1) {
-      options.rec.termination = { kind: "completed" };
-      options.rec.check = false;
-      options.rec.outcome_state = "fail";
-      return "fail";
-    }
+    options.rec.termination = { kind: "completed" };
+    options.rec.check = false;
+    options.rec.outcome_state = "fail";
+    return "fail";
     options.rec.check = null;
     options.rec.termination = { kind: "missing", code: "E_VERIFIER" };
     options.rec.outcome_state = "incomplete:precheck_error";
@@ -1142,6 +1167,7 @@ export function upstreamSessionKeysCompatible(
 export interface HydratedControlCell<R extends number = 1 | 2> {
   cell: { model: string; arm: string; task: string; round: R; trial: number };
   hostEvidence: HostEvidenceArchive | null;
+  workspaceArchive?: WorkspaceArchive | null;
 }
 
 /**
@@ -1279,6 +1305,7 @@ export function hydrateControlCacheReuse<R extends number = 1 | 2>(options: {
                 regraded++;
               }
               const hostEvidence = read.entry.payload.host_evidence ?? null;
+              const workspaceArchive = read.entry.payload.workspace_archive ?? null;
               if (options.out && !options.deferMaterialize) {
                 const cellDir = join(
                   options.out,
@@ -1288,10 +1315,10 @@ export function hydrateControlCacheReuse<R extends number = 1 | 2>(options: {
                   String(task.id),
                   "r" + round + "-t" + trial,
                 );
-                materializeCachedCellEvidence(cellDir, clonedRecord, hostEvidence);
+                materializeCachedCellEvidence(cellDir, clonedRecord, hostEvidence, workspaceArchive);
               }
               hits++;
-              hydratedCells.set(id, { cell, hostEvidence });
+              hydratedCells.set(id, { cell, hostEvidence, workspaceArchive });
               reuse.set(id, {
                 cell,
                 key: currentUpstreamKey,
@@ -1511,9 +1538,6 @@ export function wrapRigForEarlyStop(
             const deliverables = Array.isArray((rawTask as Record<string, unknown>).deliverables)
               ? ((rawTask as Record<string, unknown>).deliverables as string[])
               : null;
-            if (cellDir && gradeDir && existsSync(gradeDir)) {
-              archiveTrialDeliverables(gradeDir, join(cellDir, "deliverables"), deliverables);
-            }
             const envelope = captureTrialEnvelope({
               timeoutMs: options.timeoutMs ?? Number(stepOpts?.timeoutMs ?? 300_000),
               startedAtUtc: cellDir ? capturedStartedAt.get(cellDir) : undefined,
@@ -1528,6 +1552,9 @@ export function wrapRigForEarlyStop(
                 shellCheckPassedCells.set(cellDir, baseRes.exitCode === 0);
               }
               if (baseRes.exitCode !== 0) {
+                if (cellDir && gradeDir && existsSync(gradeDir)) {
+                  archiveTrialDeliverables(gradeDir, join(cellDir, "deliverables"), deliverables);
+                }
                 if (cellDir) {
                   const failedVerify = verifyTrialArtifactsSync({
                     skill: options.skill,
@@ -1548,6 +1575,9 @@ export function wrapRigForEarlyStop(
                 }
                 return baseRes;
               }
+            }
+            if (cellDir && gradeDir && existsSync(gradeDir)) {
+              archiveTrialDeliverables(gradeDir, join(cellDir, "deliverables"), deliverables);
             }
             if (options.controlArms?.has(meta.arm) && cellDir && gradeDir && basename(gradeDir) === "grade") {
               archivedControlWorkspaces.set(cellDir, archiveWorkspaceDir(gradeDir, delta));
@@ -1570,7 +1600,7 @@ export function wrapRigForEarlyStop(
             });
             if (cellDir) writeTrialVerdictFiles(cellDir, verified);
             const res = verified.precheckResult!;
-            if (res.exitCode === 2 || verified.reward.infra_error === "precheck_error") {
+            if (res.exitCode === 2 || verified.reward.infra_error !== null) {
               // Exit 2 maps via upstream judgeCheck to { kind: "error" } -> termination { kind: "missing", code: "E_VERIFIER" } -> incomplete:precheck_error.
               return { exitCode: 2, stdout: "", stderr: res.stderr || res.record.message || "precheck error", timedOut: false };
             }
@@ -1606,6 +1636,9 @@ export function wrapRigForEarlyStop(
   };
 
   const activeCooldownEntries = new Map<string, { model: string; arm: string; promptPrefixSha256: string; apiKeyId: string }>();
+  const activeDispatchRows = new Map<string, { model: string; arm: string; task: string; started_at_utc: string; finished_at_utc?: string }>();
+  const observedDispatches: Array<{ model: string; arm: string; task: string; started_at_utc: string; finished_at_utc?: string }> = [];
+  const cooldownStatePath = join(options.out, "gskills-cache-cooldown.json");
   const wrappedRig = {
     ...rig,
     async bind(request: any) {
@@ -1633,8 +1666,18 @@ export function wrapRigForEarlyStop(
         }
       }
       const bound = await rig.bind(request);
-      if (cooldownEntry && bound?.meter_id) {
-        activeCooldownEntries.set(String(bound.meter_id), cooldownEntry);
+      if (bound?.meter_id) {
+        if (cooldownEntry) activeCooldownEntries.set(String(bound.meter_id), cooldownEntry);
+        if (request?.cell?.arm && request.cell.arm !== "judge" && request.cell.arm !== "usersim") {
+          const row = {
+            model: String(request.cell.model ?? ""),
+            arm: String(request.cell.arm),
+            task: String(request.cell.task ?? ""),
+            started_at_utc: new Date().toISOString(),
+          };
+          observedDispatches.push(row);
+          activeDispatchRows.set(String(bound.meter_id), row);
+        }
       }
       return bound;
     },
@@ -1645,10 +1688,21 @@ export function wrapRigForEarlyStop(
       try {
         return await rig.finalize(meterId);
       } finally {
+        const row = activeDispatchRows.get(meterId);
+        if (row) {
+          row.finished_at_utc = new Date().toISOString();
+          activeDispatchRows.delete(meterId);
+        }
         const entry = activeCooldownEntries.get(meterId);
         if (entry && options.cacheCooldownTracker) {
           activeCooldownEntries.delete(meterId);
           options.cacheCooldownTracker.recordCompletion(entry);
+          try {
+            replaceFile(
+              cooldownStatePath,
+              JSON.stringify({ schema_version: 1, updated_at_utc: new Date().toISOString(), entries: options.cacheCooldownTracker.exportState() }, null, 2) + "\n",
+            );
+          } catch {}
         }
       }
     },
@@ -1699,7 +1753,7 @@ export function wrapRigForEarlyStop(
     },
   };
 
-  return { rig: wrappedRig, skippedCells, archivedControlWorkspaces, shellCheckPassedCells };
+  return { rig: wrappedRig, skippedCells, archivedControlWorkspaces, shellCheckPassedCells, observedDispatches };
 }
 
 /**
@@ -1910,12 +1964,29 @@ export async function runManagedRealHost(options: {
     return 2;
   }
   const effectiveParallel = cacheGuard.effective_parallel;
+  const out = resume?.dir ?? call.out.path;
   const cacheCooldownTracker =
     cacheGuard.mode === "sequential_with_cooldown"
       ? new AnthropicCacheCooldownTracker({ cooldownSeconds: cacheGuard.cooldown_seconds })
       : null;
-
-  const out = resume?.dir ?? call.out.path;
+  if (cacheCooldownTracker && resume) {
+    const cooldownPath = join(out, "gskills-cache-cooldown.json");
+    if (existsSync(cooldownPath)) {
+      try {
+        const saved = JSON.parse(readFileSync(cooldownPath, "utf8"));
+        cacheCooldownTracker.importState(saved?.entries);
+      } catch {}
+    } else {
+      for (const m of call.models) {
+        cacheCooldownTracker.recordCompletion({
+          model: m,
+          arm: "__resumed_unknown__",
+          promptPrefixSha256: sharedPrefix,
+          apiKeyId: anthropicKeyId,
+        });
+      }
+    }
+  }
   const runFile = join(out, "run.json");
   let prior: any = null;
   if (resume) {
@@ -1976,6 +2047,7 @@ export async function runManagedRealHost(options: {
   let skippedCells: SkippedCellKey[] = [];
   let archivedControlWorkspaces = new Map<string, WorkspaceArchive>();
   let shellCheckPassedCells = new Map<string, boolean>();
+  let observedDispatches: Array<{ model: string; arm: string; task: string; started_at_utc: string; finished_at_utc?: string }> = [];
   let cacheCtx!: ControlCacheContext;
   let hydrated!: ReturnType<typeof hydrateControlCacheReuse>;
   let controlArms = new Set<string>();
@@ -2009,6 +2081,7 @@ export async function runManagedRealHost(options: {
     skippedCells = wrapped.skippedCells;
     archivedControlWorkspaces = wrapped.archivedControlWorkspaces;
     shellCheckPassedCells = wrapped.shellCheckPassedCells;
+    observedDispatches = wrapped.observedDispatches;
 
     record = {
       schema_version: 1,
@@ -2059,26 +2132,23 @@ export async function runManagedRealHost(options: {
         }),
       ]),
     );
-    replaceFile(
-      join(out, "gskills-schedule.json"),
-      JSON.stringify(
-        {
-          schema_version: 1,
-          schedule: schedulePlan,
-          anthropic_cache_guard: cacheGuard,
-          effective_parallel: effectiveParallel,
-          envelope: captureTrialEnvelope({
-            timeoutMs: call.timeoutS * 1000,
-            startedAtUtc: new Date(started).toISOString(),
-            floor: options.resourceFloor ?? null,
-            ceiling: options.resourceCeiling ?? null,
-          }),
-          reasoning_guards: reasoningGuards,
-        },
-        null,
-        2,
-      ) + "\n",
-    );
+    const scheduleDoc = {
+      schema_version: 1,
+      schedule_enforced: false,
+      enforcement_note: "Advisory paired interleaved plan; actual trial dispatch order is governed by pinned upstream runOnHost and recorded under observed_dispatches.",
+      advisory_schedule: schedulePlan,
+      observed_dispatches: [] as Array<{ model: string; arm: string; task: string; started_at_utc: string; finished_at_utc?: string }>,
+      anthropic_cache_guard: cacheGuard,
+      effective_parallel: effectiveParallel,
+      envelope: captureTrialEnvelope({
+        timeoutMs: call.timeoutS * 1000,
+        startedAtUtc: new Date(started).toISOString(),
+        floor: options.resourceFloor ?? null,
+        ceiling: options.resourceCeiling ?? null,
+      }),
+      reasoning_guards: reasoningGuards,
+    };
+    replaceFile(join(out, "gskills-schedule.json"), JSON.stringify(scheduleDoc, null, 2) + "\n");
 
     pins = JSON.parse(readFileSync(join(REPO_ROOT, "docker", "host-cli.json"), "utf8")) as Record<string, string | null>;
     const tasksDir = dirname(resolve(call.tasks));
@@ -2267,6 +2337,14 @@ export async function runManagedRealHost(options: {
   // Inline step("check") grading already wrote authoritative precheck verdicts into round-1/round-2
   // records, cells.ndjson, and trial.json before rerunPlan ran; reused control cells keep their cached
   // or archive-regraded verdicts without missing-workspace degradation.
+  try {
+    const schedPath = join(out, "gskills-schedule.json");
+    if (existsSync(schedPath)) {
+      const existingSched = JSON.parse(readFileSync(schedPath, "utf8"));
+      existingSched.observed_dispatches = observedDispatches;
+      replaceFile(schedPath, JSON.stringify(existingSched, null, 2) + "\n");
+    }
+  } catch {}
   finalizeEarlyStopRecords({ run, skippedCells, out, plannedTrials: call.trials, fullK: options.fullK, countStopSubcodes });
   let executedControlHits = 0;
   let executedControlMisses = 0;
@@ -2288,7 +2366,7 @@ export async function runManagedRealHost(options: {
         "r" + recRound + "-t" + recTrial,
       );
       try {
-        materializeCachedCellEvidence(cellDir, rec, cachedHit.hostEvidence);
+        materializeCachedCellEvidence(cellDir, rec, cachedHit.hostEvidence, cachedHit.workspaceArchive ?? null);
       } catch (err) {
         // Best-effort after spend settled: never abort gskills-control-cache.json, verdict.json, or record.json.
         materializeErrors++;

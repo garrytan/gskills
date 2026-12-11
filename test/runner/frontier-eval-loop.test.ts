@@ -36,6 +36,8 @@ import {
   computeRegressiveFlips,
   extractVerificationCheckpoints,
   formatTranscriptAuditReport,
+  isRealShellCheck,
+  isSkillActivatedByCalls,
   regradeRunDir,
   runFrontierSelftest,
   stageDeliverablesForVerifier,
@@ -1323,5 +1325,149 @@ describe("frontier eval-loop regression tests: verifier parity, delta filtering,
     expect(audited.surfaced[0]!.flags).toContain("negative_control_overtrigger");
     expect(audited.surfaced[0]!.flags).toContain("regressive_flip");
     expect(audited.surfaced[0]!.regressive_flips).toBe(1);
+  });
+
+  test("regrade fails closed on missing overrides, unverified archive grader, unknown task, and judge-only tasks, while allowing precheck placeholder regrades", async () => {
+    const root = mkTemp("gskills-reg-regrade-hard-");
+    const runDir = join(root, "run");
+    const precheckPath = writeStrictGrader(root);
+    mkdirSync(join(runDir, "gskills-tasks"), { recursive: true });
+    writeFileSync(
+      join(runDir, "gskills-arms.json"),
+      JSON.stringify({ call: { skill: "nonexistent-demo-skill" }, arms: { before: { kind: "full" } } }),
+    );
+    writeFileSync(
+      join(runDir, "gskills-tasks", "tasks.json"),
+      JSON.stringify([
+        {
+          id: "t-placeholder",
+          skill: "nonexistent-demo-skill",
+          prompt: "Generate out/report.json",
+          check: "false # gskills-host-precheck",
+          deliverables: ["out/report.json"],
+        },
+      ]),
+    );
+    const cell = join(runDir, "runs", "claude-opus-5-5", "before", "t-placeholder", "r1-t0");
+    mkdirSync(join(cell, "deliverables", "out"), { recursive: true });
+    writeFileSync(join(cell, "deliverables", "out", "report.json"), JSON.stringify({ status: "ok", count: 5 }));
+    writeFileSync(
+      join(cell, "trial.json"),
+      JSON.stringify({
+        record: {
+          model: "claude-opus-5-5",
+          arm: "before",
+          task: "t-placeholder",
+          check: false,
+          outcome_state: "fail",
+          turns: ["Wrote report"],
+          termination: { kind: "completed" },
+        },
+      }),
+    );
+
+    // 1. Missing explicit --precheck or --tasks fails closed (never falls back)
+    await expect(regradeRunDir(runDir, { precheckPath: join(root, "missing.mjs") })).rejects.toThrow(/E_REGRADE_INPUT/);
+    await expect(regradeRunDir(runDir, { tasksPath: join(root, "missing.json") })).rejects.toThrow(/E_REGRADE_INPUT/);
+
+    // 2. Judge-only / no deterministic grader fails closed instead of overwriting with pass=true
+    await expect(regradeRunDir(runDir, { repoRoot: root })).rejects.toThrow(/E_REGRADE_INPUT/);
+
+    // 3. Unverified archive gskills-grader/precheck.mjs refused without matching repo copy or explicit --precheck
+    mkdirSync(join(runDir, "gskills-grader"), { recursive: true });
+    writeFileSync(join(runDir, "gskills-grader", "precheck.mjs"), "console.log('{}'); process.exit(0);\n");
+    await expect(regradeRunDir(runDir, { repoRoot: root })).rejects.toThrow(/E_REGRADE_INPUT/);
+
+    // 4. With explicit trusted --precheck, PRECHECK_PLACEHOLDER_CHECK is NOT treated as a failed shell check
+    expect(isRealShellCheck("false # gskills-host-precheck")).toBe(false);
+    expect(isRealShellCheck("grep -q svg out.svg")).toBe(true);
+    const regraded = await regradeRunDir(runDir, { precheckPath, repoRoot: root });
+    expect(regraded.trials[0]!.reward.pass).toBe(true);
+  });
+
+  test("target-aware skill activation, narrow infra classification, staging truncation, missing precheck, mixed-model cap isolation, and cooldown state persistence", async () => {
+    // 1. Unrelated Skill call does not count as target activation
+    expect(isSkillActivatedByCalls("qr-code", [{ tool: "Skill", input: { skill: "gsk:other-skill" }, ok: true }])).toBe(false);
+    expect(isSkillActivatedByCalls("qr-code", [{ tool: "Skill", input: { skill: "gsk:qr-code" }, ok: true }])).toBe(true);
+
+    // 2. max_turns and normal "500 rows" error text are NOT misclassified as infra errors
+    const maxTurns = classifyTrialFailure({ termination: { kind: "max_turns" }, check: false, pass: false });
+    expect(maxTurns.infra_error).toBeNull();
+    expect(maxTurns.model_failure).toBe(true);
+
+    const rows500 = classifyTrialFailure({
+      termination: { kind: "completed" },
+      error_message: "expected 500 rows in output CSV",
+      check: false,
+      pass: false,
+    });
+    expect(rows500.infra_error).toBeNull();
+    expect(rows500.model_failure).toBe(true);
+
+    // 3. Missing precheckPath yields structured exit-2 precheckResult instead of null crash
+    const missingPre = await verifyTrialArtifacts({
+      skill: "demo-skill",
+      task: { id: "t-miss-pre", prompt: "test" },
+      reply: "done",
+      sourceDir: null,
+      precheckPath: "/nonexistent/precheck.mjs",
+    });
+    expect(missingPre.precheckResult).not.toBeNull();
+    expect(missingPre.precheckResult!.exitCode).toBe(2);
+    expect(missingPre.reward.infra_error).toBe("sandbox_or_verifier_error");
+
+    // 4. Mixed-model run does NOT inject global --max-output-tokens 24576 onto non-Gemini subjects
+    const mixed = applyReasoningGuardsToRunnerArgs(["--trials", "1"], ["google/gemini-4-neon", "claude-opus-5-5"]);
+    expect(mixed.ok).toBe(true);
+    if (mixed.ok) {
+      expect(mixed.rest).toContain("--timeout");
+      expect(mixed.rest).not.toContain("--max-output-tokens");
+    }
+
+    // 5. Cooldown tracker state round-trips across resume
+    let t = 500_000;
+    const sleeps: number[] = [];
+    const t1 = new AnthropicCacheCooldownTracker({ cooldownSeconds: 310, nowMs: () => t });
+    const eA = { model: "claude-opus-5-5", arm: "before", promptPrefixSha256: "abc", apiKeyId: "k1" };
+    t1.recordCompletion(eA);
+    const saved = t1.exportState();
+
+    t += 50_000;
+    const t2 = new AnthropicCacheCooldownTracker({
+      cooldownSeconds: 310,
+      nowMs: () => t,
+      sleepMs: async (ms) => {
+        sleeps.push(ms);
+        t += ms;
+      },
+    });
+    t2.importState(saved);
+    const waited = await t2.waitBeforeDispatch({ ...eA, arm: "none" });
+    expect(waited).toBe(260_000);
+    expect(sleeps).toEqual([260_000]);
+
+    // 6. Staging truncation over 500 files sets truncated: true and classifies as infra_error
+    const root = mkTemp("gskills-reg-trunc-");
+    const bigWork = join(root, "big");
+    mkdirSync(bigWork, { recursive: true });
+    for (let i = 0; i < 505; i++) {
+      writeFileSync(join(bigWork, "f" + String(i).padStart(4, "0") + ".txt"), "x");
+    }
+    const staged = stageDeliverablesForVerifier(bigWork, null);
+    try {
+      expect(staged.truncated).toBe(true);
+      expect(staged.truncation_reason).toContain("500");
+    } finally {
+      staged.cleanup();
+    }
+    const truncVer = await verifyTrialArtifacts({
+      skill: "demo-skill",
+      task: { id: "t-trunc", prompt: "generate files" },
+      reply: "done",
+      sourceDir: bigWork,
+      precheckPath: null,
+    });
+    expect(truncVer.reward.infra_error).toBe("sandbox_or_verifier_error");
+    expect(truncVer.reward.model_failure).toBe(false);
   });
 });

@@ -40,6 +40,7 @@ import {
   buildTrialScorecard,
   computeRegressiveFlips,
   extractVerificationCheckpoints,
+  readCellTranscript,
   type GradingRecord,
   type RewardRecord,
   type ScorecardAggregate,
@@ -529,6 +530,18 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
     }
     if (c?.cell && c.record) judged.set([c.cell.model, c.cell.arm, c.cell.task, c.cell.round, c.cell.trial].join(" "), c.record);
   }
+  const rawTasksById = new Map<string, Record<string, unknown>>();
+  for (const candidate of [join(out, "gskills-grader", "raw-tasks.json"), join(out, "gskills-tasks", "raw-tasks.json")]) {
+    const parsed = readJson(candidate);
+    if (Array.isArray(parsed)) {
+      for (const item of parsed) {
+        if (item && typeof item === "object" && typeof (item as { id?: unknown }).id === "string") {
+          rawTasksById.set((item as { id: string }).id, item as Record<string, unknown>);
+        }
+      }
+      if (rawTasksById.size > 0) break;
+    }
+  }
   const sessions: SessionRecord[] = [];
   const runs = join(out, "runs");
   for (const model of existsSync(runs) ? readdirSync(runs).sort() : []) {
@@ -556,46 +569,61 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
           const passed = grade(task, { ...r, judge: ownEntry ? (entry.judge ?? null) : r.judge });
           const rewardDoc = readJson(join(dir, "reward.json")) as RewardRecord | null;
           const gradingDoc = readJson(join(dir, "grading.json")) as GradingRecord | null;
+          const hasCompleteGrading = gradingDoc?.evidence_complete === true;
+          const finalPass = passed === false ? false : rewardDoc ? rewardDoc.pass : passed;
+          const classifiedFailure = classifyTrialFailure({
+            termination: r.termination ?? null,
+            outcome_state: r.outcome_state ?? null,
+            check: passed,
+            pass: finalPass,
+            turns: Array.isArray(r.turns) ? r.turns : null,
+            provider_stop: r.provider_stop ?? null,
+            usage: r.usage ?? null,
+            output_caps: r.output_caps ?? null,
+            error_message: r.error_message ?? null,
+            http_status: typeof r.http_status === "number" ? r.http_status : null,
+            empty_200: r.empty_200 === true,
+          });
           const failure =
-            gradingDoc?.failure ??
-            classifyTrialFailure({
-              termination: r.termination ?? null,
-              outcome_state: r.outcome_state ?? null,
-              check: passed,
-              pass: rewardDoc?.pass ?? passed,
-              turns: Array.isArray(r.turns) ? r.turns : null,
-              provider_stop: r.provider_stop ?? null,
-              usage: r.usage ?? null,
-              output_caps: r.output_caps ?? null,
-              error_message: r.error_message ?? null,
-              http_status: typeof r.http_status === "number" ? r.http_status : null,
-              empty_200: r.empty_200 === true,
-            });
+            hasCompleteGrading &&
+            classifiedFailure.infra_error === null &&
+            !(passed === false && gradingDoc.failure.model_failure === false)
+              ? gradingDoc.failure
+              : classifiedFailure;
           const openedFinal = byCalls || byOutput === true;
           const triedFinal = openedByCalls(skill, calls, { attempts: true });
           const sessionCostUsd = cost === undefined ? null : cost / 1e6;
-          const rawTaskObj = (allTasks.find((t) => t.id === task) ?? { id: task }) as Record<string, unknown>;
-          const trajectory = computeRegressiveFlips(
-            extractVerificationCheckpoints({
-              transcriptText: transcript,
-              calls,
-              explicitCheckpoints: Array.isArray(r.checkpoints) ? r.checkpoints : null,
-            }),
-          );
-          const effectiveReward: RewardRecord = rewardDoc ?? {
-            schema_version: 1,
-            reward: failure.infra_error !== null ? 0 : passed === true ? 1 : 0,
-            pass: failure.infra_error === null && passed === true,
-            submission_exists: Array.isArray(r.turns) && String(r.turns.at(-1) ?? "").trim().length > 0,
-            build_ok: failure.infra_error === null && passed === true,
-            checks_passed: passed === true ? 1 : 0,
-            checks_total: 1,
-            overall_score: failure.infra_error === null && passed === true ? 1 : 0,
-            infra_error: failure.infra_error,
-            model_failure: failure.model_failure,
-            excluded_from_model_pass_rate: failure.excluded_from_model_pass_rate,
-            regraded_at: null,
-          };
+          const rawTaskObj =
+            rawTasksById.get(task) ??
+            ((allTasks.find((t) => t.id === task) ?? { id: task }) as Record<string, unknown>);
+          const cellTranscriptText = transcript || readCellTranscript(dir).text;
+          const trajectory = hasCompleteGrading
+            ? gradingDoc.trajectory
+            : computeRegressiveFlips(
+                extractVerificationCheckpoints({
+                  transcriptText: cellTranscriptText,
+                  calls,
+                  explicitCheckpoints: Array.isArray(r.checkpoints) ? r.checkpoints : null,
+                }),
+              );
+          const effectivePass = failure.infra_error === null && finalPass === true;
+          const effectiveReward: RewardRecord =
+            rewardDoc && rewardDoc.pass === effectivePass && rewardDoc.infra_error === failure.infra_error
+              ? rewardDoc
+              : {
+                  schema_version: 1,
+                  reward: failure.infra_error !== null ? 0 : effectivePass ? 1 : rewardDoc ? Math.min(rewardDoc.overall_score, 0.9999) : 0,
+                  pass: effectivePass,
+                  submission_exists: rewardDoc?.submission_exists ?? (Array.isArray(r.turns) && String(r.turns.at(-1) ?? "").trim().length > 0),
+                  build_ok: failure.infra_error === null && (rewardDoc?.build_ok ?? effectivePass) && passed !== false,
+                  checks_passed: rewardDoc?.checks_passed ?? (effectivePass ? 1 : 0),
+                  checks_total: rewardDoc?.checks_total ?? 1,
+                  overall_score: failure.infra_error !== null ? 0 : rewardDoc?.overall_score ?? (effectivePass ? 1 : 0),
+                  infra_error: failure.infra_error,
+                  model_failure: failure.model_failure,
+                  excluded_from_model_pass_rate: failure.excluded_from_model_pass_rate,
+                  regraded_at: rewardDoc?.regraded_at ?? null,
+                };
           const scorecard = buildTrialScorecard({
             reward: effectiveReward,
             task: rawTaskObj,

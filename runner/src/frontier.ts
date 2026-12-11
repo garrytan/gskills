@@ -231,7 +231,9 @@ export function classifyTrialFailure(input: TrialFailureInput): FailureClassific
     termCode === "UPSTREAM" ||
     termCode === "E_KEY_REJECTED" ||
     termCode === "E_KEY_MISSING" ||
-    /\b(50[0234]|52[0-9]|bad gateway|service unavailable|overloaded|internal server error)\b/i.test(detailText)
+    /\b(?:http\s*5(?:0[0234]|2[0-9])|status(?:\s*code)?\s*[:=]?\s*5(?:0[0234]|2[0-9])|5(?:0[0234]|2[0-9])\s+(?:internal\s+server|bad\s+gateway|service\s+unavailable|gateway\s+timeout)|bad\s+gateway|service\s+unavailable|gateway\s+timeout|overloaded(?:_error)?|internal\s+server\s+error)\b/i.test(
+      detailText,
+    )
   ) {
     return {
       infra_error: "provider_5xx",
@@ -288,12 +290,29 @@ export function classifyTrialFailure(input: TrialFailureInput): FailureClassific
     };
   }
 
-  if (termKind && termKind !== "completed" && termKind !== "unknown") {
+  const KNOWN_INFRA_TERM_KINDS = new Set([
+    "timeout",
+    "rate_limit",
+    "allowance",
+    "spawn",
+    "crash",
+    "oom",
+    "error",
+    "missing",
+    "aborted",
+    "interrupted",
+    "verifier_error",
+    "network_error",
+    "provider_error",
+    "api_error",
+    "arm_failure",
+  ]);
+  if (termKind && KNOWN_INFRA_TERM_KINDS.has(termKind)) {
     return {
       infra_error: "oom_or_spawn_crash",
       model_failure: false,
       excluded_from_model_pass_rate: true,
-      reason: detailText || "non-completed termination (" + termKind + (termCode ? ":" + termCode : "") + ")",
+      reason: detailText || "non-completed infra termination (" + termKind + (termCode ? ":" + termCode : "") + ")",
     };
   }
 
@@ -617,7 +636,7 @@ export function checkAnthropicCacheTtlGuard(input: AnthropicCacheGuardInput): An
         fix:
           "Pass --sequential-cost-arms with --cache-cooldown-s " +
           ANTHROPIC_CACHE_COOLDOWN_SECONDS +
-          " (or supply distinct verified prompt prefixes / separate per-arm ANTHROPIC_API_KEY credentials).",
+          " (or isolate separate per-arm ANTHROPIC_API_KEY credentials).",
       };
     }
     return {
@@ -632,9 +651,9 @@ export function checkAnthropicCacheTtlGuard(input: AnthropicCacheGuardInput): An
         "s cooldown: " +
         pairSummary,
       fix:
-        "Pass --arm-prefix-isolation, isolate per-arm ANTHROPIC_API_KEY credentials, or enable --sequential-cost-arms (--cache-cooldown-s " +
+        "Pass --sequential-cost-arms with --cache-cooldown-s " +
         ANTHROPIC_CACHE_COOLDOWN_SECONDS +
-        ").",
+        " (or isolate separate per-arm ANTHROPIC_API_KEY credentials).",
     };
   }
 
@@ -718,6 +737,19 @@ export class AnthropicCacheCooldownTracker {
     if (modelFamily(entry.model) !== "anthropic") return;
     const key = canonicalModelId(entry.model) + "|" + entry.promptPrefixSha256 + "|" + entry.apiKeyId;
     this.lastDispatchByKey.set(key, { arm: entry.arm, atMs: this.nowMs() });
+  }
+
+  exportState(): Record<string, { arm: string; atMs: number }> {
+    return Object.fromEntries(this.lastDispatchByKey.entries());
+  }
+
+  importState(state: Record<string, { arm?: string; atMs?: number }> | null | undefined): void {
+    if (!state || typeof state !== "object") return;
+    for (const [key, val] of Object.entries(state)) {
+      if (val && typeof val.arm === "string" && typeof val.atMs === "number" && Number.isFinite(val.atMs)) {
+        this.lastDispatchByKey.set(key, { arm: val.arm, atMs: val.atMs });
+      }
+    }
   }
 }
 
