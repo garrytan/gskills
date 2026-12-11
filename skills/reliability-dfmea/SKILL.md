@@ -86,8 +86,10 @@ Execute DFMEA (design physics) and PFMEA (manufacturing process) in seven linked
 | **9–10** | Safety hazard / regulatory non-compliance (10 = safety; 9 = regulatory) | Extremely high / near-certain (`>= 1 in 20`); unproven new tech | No test or incapable test; cannot detect before field |
 | **7–8** | Loss or degradation of primary function (8 = total loss; 7 = degraded) | High (`~1 in 100` to `1 in 50`); recurring historical failure | Late system build test only; low detection confidence |
 | **4–6** | Secondary function loss/degradation (5–6) or very objectionable NVH/appearance (4) | Moderate (`~1 in 1,000` to `1 in 400`); known occasional cause | Post-freeze validation testing on prototypes (moderate catch) |
-| **2–3** | Moderately or slightly objectionable nuisance / cosmetic defect | Low (`~1 in 100,000` to `1 in 10,000`); strong margin/derating | Validated analytical simulation + bench qualification early |
-| **1** | No discernible effect | Eliminated by physical design impossibility | Failure prevented outright by design (poka-yoke / physics) |
+| **2–3** | Moderately or slightly objectionable nuisance / cosmetic defect | Low (`~1 in 100,000` to `1 in 10,000`); strong margin/derating | DFMEA: validated analytical simulation + early bench qualification; PFMEA: automated in-station / end-of-line production inspection or interception only (never prototype bench/simulation) |
+| **1** | No discernible effect | Eliminated by physical design impossibility | Failure prevented outright by design/process (poka-yoke / physics) |
+
+*PFMEA Detection rule: the Detection anchors above reflect DFMEA design-verification controls; in PFMEA, Detection (`D`) credits **only production inspection/interception controls** (in-station sensors, SPC/go-no-go gaging, end-of-line screening)—never prototype bench qualification or pre-production simulation.*
 
 | Severity Band | High AP (**Mandatory action or formal justification**) | Medium AP (**Action recommended or justify**) | Low AP (**Optional action / monitor**) |
 |---|---|---|---|
