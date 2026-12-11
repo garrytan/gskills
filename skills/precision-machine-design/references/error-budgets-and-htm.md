@@ -79,3 +79,7 @@ Separate every contributor into its physical statistical class before summing:
   `theta = 23.6e-6 * 2.0 * (45 / 5) = 424.8 urad (1.46 arc-min)`.
 - Across a `36 mm` optical aperture/field span, that gradient introduces `+/-7.6 um` edge-to-edge defocus.
 - Yet under identical heat flux `q"`, granite (`alpha = 6.0`, `K = 1.6`) exhibits `(6.0/1.6) / (23.6/167) = 26.5x` higher curvature ratio `alpha / K` than solid aluminum, demonstrating why conductivity dominates under localized heat sources.
+
+## Public Sources
+- MIT OpenCourseWare `2.75` (*Precision Machine Design*, Fall 2001): https://ocw.mit.edu/courses/2-75-precision-machine-design-fall-2001/
+- MIT OpenCourseWare `2.75` Topic 4 (*Understanding and Modeling Errors in Precision Machines*): https://ocw.mit.edu/courses/2-75-precision-machine-design-fall-2001/6587342c5f6ffe66f4da3e4e634891a2_topic4errorsinprecisionmachines.pdf

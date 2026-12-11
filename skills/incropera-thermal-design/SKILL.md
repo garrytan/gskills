@@ -150,3 +150,10 @@ Maintain at least **`15 C` margin below Heat Deflection Temperature (HDT)** (and
 - [ ] Heatsink fin orientation (vertical for natural convection), fin spacing, shrouding, surface emissivity (`epsilon >= 0.8`), and TIM bond-line/PCB compression force checked.
 - [ ] Polymer internal ceiling maintains `>= 15 C` margin below HDT (e.g., `<= 65 C` for PETG-CF) and semiconductor junctions satisfy derating (`T_j <= T_j_max - 15 C` commercial logic/compute ICs; `T_j <= T_j_max - 20 C` commercial power MOSFETs/IGBTs; `-25 C` high-reliability, per `reliability-dfmea` Section 5).
 - [ ] Thermal report explicitly separates 1D resistance-network calculations, 3D CFD simulations, and steady-state thermocouple / IR-thermography soak measurements (emissivity-calibrated on matte tape targets, never bare shiny metal).
+
+## Reference Tables
+- [Enclosure Thermal Budget, Heatsinks & Package Metrics](references/enclosure-thermal-budget-and-heatsinks.md) — dissipation summing, forced-air CFM & fan impedance derating (`0.50–0.75` open / `0.40–0.60` filtered), polymer HDT ceilings (`>= 15 C` margin), heatsink `R_theta_sa` & fin spacing, and `Psi_JT` / `Psi_JB` vs. JEDEC `R_theta_JA`.
+
+## Public Sources
+- Texas Instruments `SLVA462` (*Understanding Thermal Dissipation and Design of a Heatsink*): https://www.ti.com/lit/an/slva462/slva462.pdf
+- Texas Instruments `SPRA953D` (*Semiconductor and IC Package Thermal Metrics*): https://www.ti.com/lit/an/spra953d/spra953d.pdf

@@ -31,10 +31,10 @@ Quantitative design equations, stability criteria, thermal/SOA checks, and jitte
 
 | Check / Gate | Quantitative Rule | Automatic FAIL Trap |
 |---|---|---|
-| Stimulus injection | Apply a **`<= 100 ns`** step at the input connector **upstream of `L_cable`** | Any SPICE/bench test masking ringing behind a DC-divider peak or slow supply (**automatic FAIL**) |
-| Unloaded ringing window | Hold downstream eFuse / load switch **OFF during `0..200 us`** | Any SPICE/bench test masking cable ringing behind a pre-connected load (**automatic FAIL**) |
-| Input RC snubber damper | Add parallel damping branch with **`C_d >= 4 * C_in`** and **`R_d ≈ sqrt(L / C_in)`** (e.g., high-ESR electrolytic/tantalum or discrete `R_d + C_d`) | Bare low-ESR MLCCs ring to ~2x `V_in` on hot-plug |
-| Boundary TVS clamp | Place a **connector-side TVS** directly at the cable/board boundary ahead of the input stage | Relying on downstream regulator abs-max without a boundary clamp fails cable-disconnect/hot-plug surges |
+| Stimulus injection | Apply **`<= 100 ns`** step at input connector **upstream of `L_cable`** | Masking ringing behind a DC-divider peak or slow supply (**automatic FAIL**) |
+| Unloaded ringing window | Hold downstream eFuse/load switch **OFF during `0..200 us`** | Masking cable ringing behind a pre-connected load (**automatic FAIL**) |
+| Input RC snubber damper | Parallel damper **`C_d >= 4 * C_in`**, **`R_d ≈ sqrt(L / C_in)`** (high-ESR bulk or discrete `R_d + C_d`) | Bare low-ESR MLCCs ring to ~2x `V_in` on hot-plug (see AN-88) |
+| Boundary TVS clamp | Place **connector-side TVS** at cable/board entry ahead of input stage | Relying on regulator abs-max alone fails hot-plug/disconnect surges |
 
 #### Voltage References
 
@@ -59,11 +59,14 @@ Quantitative design equations, stability criteria, thermal/SOA checks, and jitte
 | DDS output frequency | `f_out = (M / 2^N) * f_clk` | N-bit phase accumulator; follow DAC with reconstruction lowpass |
 
 #### Worked Check — Pierce Crystal & ADC Jitter
-1. Crystal spec `C_L = 12 pF` with `C_stray = 3 pF` -> `C1 = C2 = 2*(12 - 3) = 18 pF` C0G caps.
-2. Sampling a `100 MHz` IF sinusoid with `t_j,rms = 1 ps` limits SNR to `-20 log10(2*pi * 1e8 * 1e-12) = 64.0 dB` (~10.3 ENOB regardless of ADC bit depth).
+1. `C_L = 12 pF`, `C_stray = 3 pF` -> `C1 = C2 = 2*(12 - 3) = 18 pF` C0G.
+2. `100 MHz` IF with `t_j,rms = 1 ps` caps SNR at `-20 log10(2*pi * 1e8 * 1e-12) = 64.0 dB` (~10.3 ENOB).
 
 ## Troubleshooting
-- **Probing crystal pins with 10x passive probe (~12 pF):** Detunes or stalls oscillation; measure on a buffered clock output or use a `< 1 pF` active FET probe.
-- **RC monostables (555/74HC123) on noisy signals:** Drift with cap tolerance and retrigger on EMI glitches; use a crystal + synchronous digital counter whenever a system clock exists.
-- **Buffered inverter in Pierce oscillator:** 3-stage gain excites 3rd/5th overtone oscillation or overdrives the quartz blank.
-- **Battery check unloaded:** Open-circuit voltage hides internal resistance `R_bat`; measure terminal voltage under real peak pulse load to verify `V_oc - I_peak*R_bat > UVLO`.
+- **10x passive probe (~12 pF) on crystal pins:** Detunes/stalls oscillation; probe buffered output or use `< 1 pF` active FET probe.
+- **RC monostables (555/74HC123):** Drift and false-trigger on EMI; prefer crystal + synchronous counter when a clock exists.
+- **Buffered inverter in Pierce oscillator:** 3-stage gain excites 3rd/5th overtones or overdrives the quartz blank.
+- **Unloaded battery check:** Hides `R_bat`; measure under peak pulse load to confirm `V_oc - I_peak*R_bat > UVLO`.
+
+## Public Sources
+- Analog Devices `AN-88` (*Ceramic Input Capacitors Can Cause Overvoltage Transients*): https://www.analog.com/media/en/technical-documentation/application-notes/an88f.pdf
