@@ -376,8 +376,8 @@ describe('4-bucket matrix evaluation and 4-axis diagnostic scorecard', () => {
     // Process: hardening_docs gap, compose closure activation, and reference-doc hit attribution
     const proc = allInst.scorecard.process;
     expect(proc.hardening_docs_visibility.declared_skills_count).toBe(1);
-    expect(proc.hardening_docs_visibility.visibility_gap_count).toBe(1);
-    expect(proc.hardening_docs_visibility.visibility_gap_skills[0].slug).toBe('pdf-builder');
+    expect(proc.hardening_docs_visibility.visibility_gap_count).toBe(0);
+    expect(proc.hardening_docs_visibility.resolver_renders_hardening_docs).toBe(true);
     expect(proc.compose_closure.composable_skills_installed).toBe(1);
     expect(proc.compose_closure.activation_rate).toBe(1);
     expect(
