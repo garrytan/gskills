@@ -72,8 +72,10 @@
   "delivery_verified": {
     "claude-code": true,
     "codex": true,
+    "gemini": true,
     "hermes": true,
     "openclaw": true,
-    "openclaw_plugin": true
+    "openclaw_plugin": true,
+    "pi": true
   }
 }
