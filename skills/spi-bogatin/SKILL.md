@@ -5,8 +5,8 @@ description: "High-speed PCB signal and power integrity rules from Eric Bogatin'
 triggers:
   - "signal integrity review"
   - "bogatin rules of thumb"
-  - "dielectric loss vs copper loss insertion-loss budget"
-  - "source series termination from line impedance and driver resistance"
+  - "dielectric vs copper insertion loss"
+  - "source series termination and ringing"
   - "via stub backdrill ceiling"
   - "pdn anti-resonance decoupling"
   - "next and fext crosstalk"

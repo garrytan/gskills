@@ -1,11 +1,11 @@
 ---
 name: catch-up
 version: 1.0.0
-description: "Build the 'since you were last here' catch-up brief at session start: who is waiting on the user across inbox and open loops, today's priorities and schedule, due promises, and brain changes since yesterday, offering draft replies without sending."
+description: "Build the 'since you were last here' catch-up brief at session start: who is waiting on the user across inbox and open loops, calendar today and tomorrow, due promises, and brain changes since the last visit, offering draft replies without sending."
 triggers:
   - "catch me up"
   - "catch me up before my first call"
-  - "what did I miss since yesterday"
+  - "what did I miss since my last visit"
   - "since I was last here"
   - "what's waiting on me across inbox and priorities this morning"
   - "start of day brief"

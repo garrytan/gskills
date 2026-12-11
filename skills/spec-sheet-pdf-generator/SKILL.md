@@ -1,12 +1,12 @@
 ---
 name: spec-sheet-pdf-generator
 version: 1.0.0
-description: "Generate a single-component or product technical datasheet and specification sheet PDF package (HTML/PDF, multi-view vector SVG, environmental ratings table, and lint.json) from a structured JSON part payload via scripts/spec-sheet.mjs with offline parameter linting and visual inspection."
+description: "Generate a single-component mechanical specification sheet PDF, multi-view vector SVG, and lint.json report from a structured JSON part payload via scripts/spec-sheet.mjs with offline parameter linting and rendered-page visual inspection."
 triggers:
   - "generate component spec sheet"
-  - "product spec sheet PDF with environmental ratings table"
   - "create a spec sheet PDF from JSON payload"
-  - "build a print-ready component datasheet and ECO spec sheet"
+  - "render component SVG and PDF spec sheet from JSON"
+  - "build a mechanical part spec sheet PDF"
   - "lint and emit a part specification package from JSON"
   - "single-component spec sheet generator"
 composes:

@@ -106,9 +106,15 @@ does not parse crontabs. The logs say what the job did; the scheduler says what
 it was asked to do. When the user supplies a crontab or `crontab -l` is
 reachable, inspect the entries read-only (never edit the crontab) and flag:
 
-- **DST / timezone traps**: schedules in the `02:00–02:59` local wall-clock
-  window without `CRON_TZ=UTC` (skipped on spring-forward, double-fired on
-  fall-back);
+- **DST / timezone traps**: fixed-time schedules in local DST transition hours
+  (`01:00–02:59` in North American/UK zones, where spring-forward skips
+  `02:00–02:59` and fall-back repeats `01:00–01:59`; wider windows in other
+  zones). Behavior is daemon-dependent: Vixie/Debian cron and cronie run
+  skipped fixed-time jobs soon after spring-forward and avoid re-running the
+  repeated fall-back hour, whereas other schedulers can skip or double-fire.
+  `CRON_TZ=UTC` controls scheduling on cronie and Debian cron, but is silently
+  ignored by macOS BSD cron and BusyBox cron—verify daemon support, run the
+  host/daemon in UTC, or move jobs outside local transition windows;
 - **Missing overlap locking (`flock`)**: frequent or long-running jobs without
   `flock -n` (or an equivalent lockfile) that can pile up concurrent runs;
 - **Minimal `PATH` and environment**: bare commands (`node`, `bun`, `python3`,

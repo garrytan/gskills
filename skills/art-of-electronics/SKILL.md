@@ -1,15 +1,15 @@
 ---
 name: art-of-electronics
 version: 1.0.0
-description: "Practical electronics and circuit schematic audit rules from Horowitz & Hill's The Art of Electronics (3rd Ed.): rail peak current power budgets and regulator headroom, IC bypass and bulk decoupling, reverse-polarity input protection, shared ground return drop, 5V-to-3.3V back-powering and SPI contention, high-impedance analog bias return and ADC sampling buffers, I2C pull-ups, and pushbutton debounce circuits."
+description: "Practical electronics and circuit schematic audit rules from Horowitz & Hill's The Art of Electronics (3rd Ed.): rail power budgets and regulator headroom, IC bypass and bulk decoupling, reverse-polarity protection, ground return drop, mixed-voltage level shifting and back-powering, analog bias return and ADC buffers, I2C pull-ups, and switch debounce."
 triggers:
   - "art of electronics"
-  - "art of electronics workflow"
-  - "circuit schematic rail power budget and regulator headroom"
-  - "5V to 3.3V back-powering interface and SPI contention"
-  - "IC bypass capacitor decoupling and reverse-polarity protection"
-  - "high-impedance analog bias return and ADC divider buffer"
-  - "pushbutton switch debounce circuit and i2c pull-up"
+  - "circuit schematic audit"
+  - "rail power budget and regulator headroom"
+  - "voltage level shifter and back-powering check"
+  - "ic bypass decoupling and reverse-polarity protection"
+  - "analog input bias return and adc buffer"
+  - "switch debounce circuit and i2c pull-up"
 tools:
   - read
 mutating: false

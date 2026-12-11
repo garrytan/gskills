@@ -1,10 +1,10 @@
 ---
 name: automate-workflow
 version: 1.0.0
-description: "Turn a repeated work or personal workflow into a deterministic automation script, structured workflow spec, or verified reusable agent skill with tacit decision rules, destination done checks, claim-before-act idempotency, untrusted-input isolation, and dry-run to draft-first to unattended promotion."
+description: "Turn a repeated work or personal workflow into a structured automation spec and verified event-driven agent skill (with optional deterministic precheck and claim helper scripts, tacit decision rules, destination done checks, untrusted-input isolation, and dry-run to draft-first to unattended promotion)."
 triggers:
   - "automate this workflow"
-  - "write a deterministic workflow automation script"
+  - "turn this repeated workflow into an automated agent skill and spec"
   - "turn this process into a skill"
   - "build an automation skill for"
   - "compile this workflow into a skill"

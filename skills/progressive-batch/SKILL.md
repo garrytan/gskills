@@ -3,9 +3,9 @@ name: progressive-batch
 version: 1.0.0
 description: "Run any large batch job (a backfill, a bulk import, processing thousands of files or photos, or per-item paid API runs) on a rising 1-10-100 ladder: verify output counts, sample quality, and error rate at each rung, get one cost/time yes before scaling, and finish unattended."
 triggers:
-  - "run it on all 20,000 photos or items"
-  - "backfill everything in the folder"
   - "progressive batch ramp"
+  - "run a large batch safely"
+  - "backfill thousands of files on a ladder"
   - "process the whole archive safely"
   - "batch this on a 1 10 100 ladder"
   - "ramp up the batch"

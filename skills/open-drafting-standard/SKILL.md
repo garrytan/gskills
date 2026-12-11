@@ -4,12 +4,12 @@ version: 1.0.0
 description: "Clean-room open drafting reference standard covering ISO 2768 general tolerance classes, over-constrained dimension chains, GD&T datum frame rules and MMC flatness validity, extension line gaps and stacked dimension spacing, and ANSI B / ISO A4-A3 sheet layouts and title blocks."
 triggers:
   - "open drafting standard"
-  - "check engineering drawing tolerances and audit GD&T datum frame rules"
-  - "check engineering drawing tolerances under medium tolerance class"
-  - "flag over-constrained dimension chains against drafting standards"
-  - "verify MMC modifier validity on a flatness control"
-  - "drafting rules for extension line gaps and stacked dimension spacing"
-  - "check sheet layout and tolerance stackup conventions for an ANSI B title block"
+  - "check engineering drawing tolerances"
+  - "audit gd&t datum frame and callouts"
+  - "flag over-constrained dimension chains"
+  - "mmc modifier validity on geometric tolerances"
+  - "extension line gaps and dimension spacing"
+  - "ansi b and iso sheet layout title block"
 tools:
   - read
 mutating: false

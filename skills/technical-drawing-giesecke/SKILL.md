@@ -4,11 +4,11 @@ version: 1.0.0
 description: "Canonical ASME Y14.5 / Y14.3 / Y14.2 / ISO 128 engineering drawing audit standard (Giesecke 16th Ed.): review existing shop drawings for orthographic projection view placement vs symbol mismatches, hole-pattern datum order and position GD&T frames, section hatching, ISO 286 metric fit clearance limits, fasteners, and ELI10 callouts."
 triggers:
   - "asme y14.5 drawing review"
-  - "check shop drawing projection view placement and symbol"
-  - "audit hole-pattern datum references and position tolerance frame"
-  - "verify ISO 286 metric fit clearance limits on vendor drawing"
-  - "gd&t datum scheme on existing orthographic drawing"
+  - "third-angle projection view placement"
+  - "gd&t datum scheme and position tolerance"
+  - "iso 286 metric fit clearance limits"
   - "section view hatching rules"
+  - "engineering drawing checklist"
 tools:
   - read
 mutating: false

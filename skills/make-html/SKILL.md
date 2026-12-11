@@ -3,10 +3,10 @@ name: make-html
 version: 1.0.0
 description: "Build or audit a self-contained single-file HTML page from Markdown, research notes, speaking notes, or pricing tables with inline CSS, data-URI images, print rules, and zero external network dependencies via scripts/build.mjs and scripts/check.mjs."
 triggers:
-  - "make an html page from research or speaking notes"
-  - "standalone html of this pricing comparison offline"
-  - "check my single-file html report for external network loads"
-  - "turn this into a scrolling web page in one file"
+  - "make an html page"
+  - "standalone offline html page"
+  - "check single-file html for external network loads"
+  - "turn markdown notes into a single-file web page"
   - "make-html build and check"
 tools:
   - exec

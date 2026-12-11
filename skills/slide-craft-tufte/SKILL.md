@@ -1,15 +1,15 @@
 ---
 name: slide-craft-tufte
 version: 1.0.0
-description: "Author and audit presentation claim titles and quantitative charts using Assertion-Evidence structure, Edward Tufte chart integrity (proportional area scaling, coin/circle area lie factor, zero-baseline bar charts, data-ink minimalism, small-multiple plots across trial sites), pixel-to-point chart label legibility floors, and what belongs on screen vs speaker notes."
+description: "Author and audit presentation claim titles and quantitative charts using Assertion-Evidence structure, Edward Tufte chart integrity (proportional area scaling and lie factor, zero-baseline bars, data-ink minimalism, small-multiple plots), pixel-to-point typography floors, and screen vs speaker-notes split."
 triggers:
   - "slide craft tufte"
   - "apply tufte rules to this chart"
-  - "proportional area distortion coin twice as wide lie factor"
-  - "fix truncated bar chart y-axis starting above zero"
-  - "arrange multi-site trial readings as small multiples on one screen"
-  - "chart pixels wide to points legible station label size on a slide"
-  - "what belongs on screen versus speaker notes in an assertion-evidence slide"
+  - "assertion-evidence slides"
+  - "rewrite my slide titles as claims"
+  - "chart proportional area distortion and lie factor"
+  - "small multiples chart layout and truncated y-axis"
+  - "chart typography legibility and speaker notes"
 tools:
   - exec
   - read

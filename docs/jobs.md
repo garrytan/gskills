@@ -62,7 +62,7 @@ Flagship workflows you can try right away.
 
 Say something like: "Turn my weekly client-intake routine into a verified, reusable automation skill."
 
-- **Skill:** [automate-workflow](../skills/automate-workflow/SKILL.md), in the scheduled-jobs set. Turn a repeated work or personal workflow into a deterministic automation script, structured workflow spec, or verified reusable agent skill with tacit decision rules, destination...
+- **Skill:** [automate-workflow](../skills/automate-workflow/SKILL.md), in the scheduled-jobs set. Turn a repeated work or personal workflow into a structured automation spec and verified event-driven agent skill (with optional deterministic precheck and claim helper scripts,...
 - **Works:** standalone (no GBrain needed; included in a default 108-skill standalone install).
 - **It needs:** Your goal and a plain-English walkthrough of how you do the task today (plus Node.js 20.11+ to run the spec and skill validator). Works standalone on Claude Code and Codex; on OpenClaw, install via linked GBrain or copy into your workspace skills folder.
 - **Saves to your brain:** no.
@@ -144,7 +144,7 @@ git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install
 
 Say something like: "What did I miss?"
 
-- **Skill:** [catch-up](../skills/catch-up/SKILL.md), in the default set. Build the 'since you were last here' catch-up brief at session start: who is waiting on the user across inbox and open loops, today's priorities and schedule, due promises, and...
+- **Skill:** [catch-up](../skills/catch-up/SKILL.md), in the default set. Build the 'since you were last here' catch-up brief at session start: who is waiting on the user across inbox and open loops, calendar today and tomorrow, due promises, and brain...
 - **Works:** requires a linked [GBrain](install.md#install) (not installed by a standalone install until you configure GBrain and run `gskills link-brain`).
 - **It needs:** Your mail and calendar in your brain. [Connect your mail and calendar](mail-and-calendar.md) shows how, and how to keep imported mail out of GBrain's extraction before the first sync.
 - **Saves to your brain:** only after you say yes to a sync or to full meeting prep ([why](#before-your-first-save)).

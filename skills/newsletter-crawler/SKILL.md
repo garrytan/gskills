@@ -4,7 +4,7 @@ version: 1.0.0
 description: "Crawl a received newsletter issue (.eml, HTML email, or web roundup URL), extract its linked articles while skipping opt-out, social, sponsor, and tracking links, read each linked piece, and save concise brain summaries ranked by relevance to the user."
 triggers:
   - "crawl this newsletter email"
-  - "extract links from newsletter.eml"
+  - "extract linked articles from a newsletter email"
   - "read the linked articles in this newsletter issue"
   - "read this newsletter roundup issue and rank the best pieces"
   - "process forwarded newsletter issues"

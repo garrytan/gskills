@@ -1,12 +1,12 @@
 ---
 name: google-slides-native-build
 version: 1.0.0
-description: "Generate or edit native Google Slides presentations via scripts/native-slides.mjs on the 720 x 405 pt widescreen canvas: build editable vector shapes and tables, duplicate standup pages, convert .pptx into Google Drive Slides, and verify rendered PNGs."
+description: "Generate and edit native Google Slides presentations on the 720 x 405 pt widescreen canvas: validate and build deterministic .pptx packages via scripts/native-slides.mjs, convert to Google Drive Slides, edit live decks safely, and verify rendered PNGs."
 triggers:
   - "native google slides"
   - "editable google slides shapes instead of screenshots"
-  - "add an editable page to our shared Google Slides presentation"
-  - "duplicate a page in our Google Slides standup file"
+  - "build this slide in google slides with native shapes"
+  - "duplicate and edit a slide in Google Slides"
   - "convert this pptx into Google Drive Slides and inspect"
   - "edit the live google slides deck"
 tools:
