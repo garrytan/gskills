@@ -102,11 +102,11 @@ Execute DFMEA (design physics) and PFMEA (manufacturing process) in seven linked
 ## Section 2. Fault Tree Analysis (FTA) & Reliability Block Diagrams (RBD)
 
 1. **Top-Down Deductive FTA (IEC 61025):** Start from one undesirable top-level hazard (e.g., thermal runaway, uncommanded actuation, loss of containment) and decompose via Boolean logic gates:
-   - **OR gate:** `P_out = 1 - prod(1 - P_i) ~= sum(P_i)` (rare-event bound). Any single input triggers the hazard.
+   - **OR gate:** Any single input triggers the hazard. `P_out = 1 - prod(1 - P_i)` holds **only when inputs are statistically independent** (with `~= sum(P_i)` in the rare-event regime); when inputs can be mutually exclusive or dependence is unknown, evaluate the exact joint union probability or use the conservative Boole/union bound `P_out <= sum(P_i)`.
    - **AND gate:** `P_out = prod(P_i)`—valid **only when inputs are truly independent**. Audit every AND gate for **Common-Cause Failures (CCF)**: shared power rail, shared MCU/clock, shared PCB thermal hotspot, shared connector, or same manufacturing lot.
    - **Minimal Cut Sets:** Extract the smallest combinations of basic events that cause the top event. Any **order-1 cut set is a Single-Point Failure (SPF)**—eliminate all SPFs on safety-critical (`S = 9–10`) fault trees.
 2. **Reliability Block Diagrams (RBD):**
-   - **Series (`n` non-redundant blocks):** `R_sys(t) = prod(R_i(t))`; for constant hazard rates, `lambda_sys = sum(lambda_i)` and `MTBF_sys = 1 / lambda_sys`.
+   - **Series (`n` non-redundant blocks):** `R_sys(t) = prod(R_i(t))` holds **only when block failure events are statistically independent** (giving `lambda_sys = sum(lambda_i)` and `MTBF_sys = 1 / lambda_sys` for constant hazard rates); when dependence is unknown or blocks are negatively correlated, evaluate the joint survival probability or use the conservative union bound `R_sys(t) >= max(0, 1 - sum(1 - R_i(t)))`.
    - **Active parallel redundancy (independent paths only):** `R_sys(t) = 1 - prod(1 - R_i(t))` holds **only when parallel paths are statistically independent**. Never credit redundant modules for shared infrastructure (common power rail, clock, bus, heatsink, or firmware)—factor every shared dependency out as a **series block** (`R_total = R_shared * [1 - prod(1 - R_branch,i)]`) or apply a common-cause beta-factor.
    - **`k`-out-of-`n` identical independent voting blocks:** `R_sys(t) = sum_{i=k}^{n} C(n, i) * R^i * (1 - R)^(n - i)` (also factor out shared voters/rails in series).
    - **Standby redundancy:** Always multiply backup reliability by the **switchover / fault-detection circuit reliability** (`R_switch`); silent dormant failures in standby hardware negate redundancy unless periodically self-tested.

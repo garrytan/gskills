@@ -53,12 +53,13 @@ Separate every contributor into its physical statistical class before summing:
 |---|---|---|---|
 | **Systematic (`e_sys`)** | Leadscrew pitch bias, gravity sag, uniform thermal soak, bimetallic warp | Yes (shimming, calibration map) | Signed linear sum: `sum(e_i,sys)` |
 | **Hysteresis (`e_hyst`)** | Backlash, bearing friction reversal, micro-slip, ferroelectric piezo lag | Partially (approach from one side) | Unsigned linear sum: `sum(|e_i,hyst|)` |
-| **Random (`e_rand`, 1-sigma)** | Spindle asynchronous runout, bearing roughness noise, floor vibration, ADC jitter | Only via real-time closed-loop | `4 * sum(e_rand)` (worst) vs `4 * sqrt(sum(e_rand^2))` (best RSS) |
+| **Random (`e_rand`, 1-sigma)** | Spindle asynchronous runout, bearing roughness noise, floor vibration, ADC jitter | Only via real-time closed-loop | `4 * sum(e_rand)` (conservative 4-sigma) vs `4 * sqrt(sum(e_rand^2))` (RSS 4-sigma) |
 
-### Peak-to-Valley to 1-Sigma Conversion & Design Bounds
+### Peak-to-Valley to 1-Sigma Conversion & Probabilistic vs. Physical Bounds
 
 - **Catalog P-V conversion:** Convert full-width peak-to-valley error `e_PV` to 1-sigma random error as `e_rand = e_PV / K_PV`: use `K_PV = sqrt(12) ~= 3.464` for uniform (rectangular) distributions, `K_PV = 4` for `+/-2 sigma` (95.45%) Gaussian specs, and `K_PV = 6` for `+/-3 sigma` (99.73%) Gaussian specs.
-- **Interval propagation (signed bias + unsigned uncertainty):** Let `E_sys = sum(e_sys)` (signed), `E_unc,worst = sum(|e_hyst|) + 4 * sum(e_rand)`, and `E_unc,RSS = sum(|e_hyst|) + 4 * sqrt(sum(e_rand^2))`. Propagate **both interval endpoints** `[E_sys - E_unc, E_sys + E_unc]` so a negative bias never cancels unsigned uncertainty: worst-case magnitude is `|E_sys| + E_unc,worst`, best-case RSS magnitude is `|E_sys| + E_unc,RSS`, and nominal design magnitude is `|E_sys| + 0.5 * (E_unc,worst + E_unc,RSS)`.
+- **Interval propagation (signed bias + unsigned uncertainty):** Let `E_sys = sum(e_sys)` (signed), `E_unc,cons = sum(|e_hyst|) + 4 * sum(e_rand)`, and `E_unc,RSS = sum(|e_hyst|) + 4 * sqrt(sum(e_rand^2))`. Propagate **both interval endpoints** `[E_sys - E_unc, E_sys + E_unc]` so a negative bias never cancels unsigned uncertainty: conservative `4-sigma` magnitude is `|E_sys| + E_unc,cons`, RSS `4-sigma` magnitude is `|E_sys| + E_unc,RSS`, and nominal sizing magnitude is `|E_sys| + 0.5 * (E_unc,cons + E_unc,RSS)`.
+- **Probabilistic coverage vs. hard physical bounds:** A Gaussian `+/-4 sigma` interval is **probabilistic** (~63 ppm tail exceedance per contributor), **not** an absolute physical worst-case bound. For hard physical limits (travel stops, mechanical clearances, collision envelopes, optical apertures), use true bounded physical limits (or specify an explicit allowable tail-risk ppm budget).
 - **Critical trap:** Never place correlated errors (ambient temperature soak, shared power-supply heating, bimetallic frame bow) inside the RSS square root—correlated sources add linearly as systematic terms.
 
 ---

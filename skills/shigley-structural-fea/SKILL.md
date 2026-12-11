@@ -82,7 +82,7 @@ Run closed-form checks before 3D FEA as an independent sanity baseline.
 4. **High-Cycle Fatigue:** Steel `S_e' ~= 0.5*S_ut` (`<= 700 MPa`); Marin `S_e = k_a*k_b*k_c*k_d*k_e*S_e'` (load `1.0/0.85/0.59`; reliability `0.897` @ 90%, `0.814` @ 99%); notch `K_f = 1 + q*(K_t - 1)` on `sigma_a`. Pass **Modified Goodman** `sigma_a/S_e + sigma_m/S_ut <= 1/n_f` (`sigma_m >= 0`, `n_f >= 1.5–2.0`) and check **both cycle extremes** against first-cycle yielding: tensile `sigma_m + sigma_a <= S_yt/n_y` and compressive `|sigma_m - sigma_a| <= S_yc/n_y` (`|sigma_m| + sigma_a <= S_y/n_y` for symmetric metals).
 
 ## Section 4. Bolted Joints, Preload & Heat-Set Insert Pull-Out
-- **Preload & Separation:** `F_i = 0.75*F_p` (reusable) or `0.90*F_p` (permanent), `F_p = A_t*S_p` (8.8: 600, 10.9: 830, 12.9: 970 MPa). `T = K*F_i*d` (`K ~= 0.20` dry, `0.15` lubed); stiffness fraction `C = k_b/(k_b+k_m)`; separation `n_0 = F_i/[P*(1-C)] >= 1.2–1.5`; engagement `>= 1.0*d` steel, `>= 1.5–2.0*d` Al 6061.
+- **Preload, Bolt Proof & Separation:** `F_i = 0.75*F_p` (reusable) or `0.90*F_p` (permanent), `F_p = A_t*S_p` (8.8: 600, 10.9: 830, 12.9: 970 MPa). `T = K*F_i*d` (`K ~= 0.20` dry, `0.15` lubed); stiffness fraction `C = k_b/(k_b+k_m)`. Pass **both** separation `n_0 = F_i/[P*(1-C)] >= 1.2–1.5` **and** bolt proof-load `F_b = F_i + C*P <= F_p` (`n_p = (F_p - F_i)/(C*P) >= 1.1–1.2`); engagement `>= 1.0*d` steel, `>= 1.5–2.0*d` Al 6061.
 - **Conical Head Washer Rule:** **Never place wave or Belleville spring washers under conical countersunk FHCS heads**—conical seats defeat flat spring geometry and induce eccentric bending, preload loss, and head unseating. Use flat-seated SHCS/BHCS with spring washers, or threadlocker/locking inserts with FHCS.
 - **FDM/FFF Heat-Set Inserts:** Pull loads against the boss flange (never out of the open mouth). Surround every printed insert with a **100%-solid modifier cylinder (`OD >= 2.0 * OD_ins`)** and **`>= 0.8 mm` flash pocket**. Check shock moment `F_pull = M_shock/d_lever` at `SF >= 3.0`:
 
@@ -103,5 +103,5 @@ Escalate to any 3D structural FEA solver supporting quadratic solids for ribbed,
 ## Section 6. Pre-Release Structural Sign-Off Checklist
 - [ ] Orientation-true properties applied (Z-layer `sigma_y,z` with `K_t >= 1.6`, creep derating/upgrade triggered if `T_op >= HDT - 20 C`, conditioned modulus).
 - [ ] 1G alignment, 3G–5G handling, 10G+ drop shock, and Marin/Goodman fatigue margins verified.
-- [ ] Preload/separation verified, zero wave/Belleville washers under FHCS heads, and inserts backed by 100%-solid `OD >= 2.0 * OD_ins` cylinders + `>= 0.8 mm` flash pockets (`SF >= 3.0`).
+- [ ] Bolt preload, proof-load (`F_i + C*P <= F_p`), and separation (`n_0`) verified; zero wave/Belleville washers under FHCS heads; inserts backed by 100%-solid `OD >= 2.0 * OD_ins` cylinders + `>= 0.8 mm` flash pockets (`SF >= 3.0`).
 - [ ] Converged 2nd-order tetrahedral 3D FEA (`<= 5%`, `< 1%` equilibrium) separated from hand calcs and bench pull-test proof.

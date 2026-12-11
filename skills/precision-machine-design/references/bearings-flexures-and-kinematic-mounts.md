@@ -57,7 +57,7 @@ Ideal for strokes `<= +/-1 to 2 mm` where friction, backlash, and wear are unacc
 | Metric (Symmetric 2-Blade Parallel Flexure: `L, b, t, E`) | Formula | Design Constraint |
 |---|---|---|
 | **Lateral stiffness** | `K_x = 2 * E * b * t^3 / L^3` | Cubic sensitivity to `t` and `L`—verify sheet-thickness tolerance. |
-| **Peak bending stress** | `sigma_max = 3 * E * t * delta_x / L^2` | Keep `sigma_max <= 20–30%` of yield for infinite fatigue life. |
+| **Peak bending stress** | `sigma_max = 3 * E * t * delta_x / L^2` | Use `<= 20–30% S_y` as an initial screening bound only; verify actual alternating and mean stresses (Marin/Goodman) against the alloy's S-N curve at target cycles `N_req` (Al alloys such as 6061-T6 have no flat endurance knee, unlike steels/Ti). |
 | **Parasitic arc shortening** | `delta_y ~= 3 * delta_x^2 / (5 * L)` | Causes axial focus/height drop; cancel with **compound folded parallel flexures**. |
 | **Thermal gradient sensitivity** | High surface-to-volume ratio, low lateral conduction | Even `0.5 C` gradient tilts thin blades (`~6 urad/C`); isolate voice coils/heaters from flexures. |
 
