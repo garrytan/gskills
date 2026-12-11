@@ -1,18 +1,13 @@
 ---
 name: phonetic-name-guard
 version: 1.0.0
-description: |
-  Before creating a new person page, check the name against the people pages
-  you already have, so a name a transcript misheard ("Eksample" for "Example",
-  "Sampull" for "Sample") doesn't become a second page for the same person.
-  A small local script compares sound-alike keys, spelling distance and first
-  names, and exits 3 when an existing page is probably the same person.
+description: "Check a candidate name against existing people pages before creating a duplicate person page from a misheard transcript name (Eksample vs Example, Sampull vs Sample) using phonetic codes, edit distance, and first-name matching."
 triggers:
   - "check for a duplicate person page"
-  - "is this the same person"
+  - "is this the same person in my people pages"
   - "before creating a person page"
   - "misheard name in the transcript"
-  - "name spelled differently"
+  - "person name spelled differently"
 tools:
   - exec
   - read
@@ -23,15 +18,15 @@ proactive: event
 
 # Phonetic name guard
 
-Speech-to-text gets names wrong in predictable ways: it keeps the sound and
-changes the spelling. A page made from the misheard spelling splits one person
+Speech-to-text gets names wrong in predictable ways: it keeps the pronunciation
+and changes the spelling. A page made from the misheard spelling splits one person
 across two pages, and every later note goes to the wrong one. Run this check
 before creating any person page from a transcript, a meeting, a voice note or
 anything else that came through speech recognition.
 
 ## Run the script, don't eyeball it
 
-Two names that look different on screen can sound the same, and the script
+Two names that look different on screen can be homophones, and the script
 catches what a glance misses.
 
 ```bash
@@ -50,7 +45,7 @@ Exit codes:
 
 | Exit | Meaning | What to do |
 |---|---|---|
-| 0 | no existing page sounds like this name | create the page |
+| 0 | no existing page matches this name phonetically | create the page |
 | 3 | one or more pages probably name the same person | stop; read them and decide |
 | 2 | usage error | fix the command |
 
@@ -70,7 +65,7 @@ Exit codes:
 
 Sometimes the surname matches an existing page exactly and only the first name
 is off ("Jordyn" for "Jordan"). Don't rename the page and don't make a new one.
-Check whether the first names sound alike (the script reports this as
+Check whether the first names match phonetically (the script reports this as
 `first-name-sound-alike`); if they do and the context fits, it's the same
 person and the transcript misheard.
 
@@ -78,19 +73,19 @@ person and the transcript misheard.
 
 For each existing name the script compares:
 
-- the surnames' sound-alike keys (a Soundex variant tuned for surnames);
+- the surnames' phonetic codes (a Soundex variant tuned for surnames);
 - the spelling distance between surnames, allowing swapped letters;
 - the first names: equal, one a short form of the other ("Rob" and
-  "Robert"), close in spelling, or sound-alike.
+  "Robert"), close in spelling, or phonetically equivalent.
 
-A match needs the surname to sound alike or be within two edits, and the first
+A match needs the surname to match phonetically or be within two edits, and the first
 names to agree (or one of them to be missing). It reports each match with the
 reasons, strongest first. It never edits a page.
 
 ## Limits
 
-- It knows sounds in English spelling; names from other languages can sound
-  alike in ways it misses. When in doubt, search the brain for the surname.
+- It knows English phonetic rules; names from other languages can match
+  phonetically in ways it misses. When in doubt, search the brain for the surname.
 - It cannot tell two different people with the same name apart. That takes
   context, which is your job on exit 3.
 

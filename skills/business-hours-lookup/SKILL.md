@@ -1,20 +1,14 @@
 ---
 name: business-hours-lookup
 version: 1.0.0
-description: |
-  Find when a business, venue or attraction is actually open before the user
-  plans around it: read the full week's hours live from the operator's own
-  website or booking page, never from a search snippet, an answer box or a
-  directory site. Reports every day of the week, closed days, last entry and
-  exceptions, and flags promotional lines ("open 7 days a week") that
-  contradict the hours table.
+description: "Verify live venue, museum, store, or attraction operating schedules directly from the operator's official website or reservation page rather than search snippets or directories, reporting daily schedules, closed weekdays, last admission, and holiday exceptions."
 triggers:
-  - "is it open"
-  - "what are their hours"
-  - "when does it close"
-  - "opening hours this week"
   - "is the museum open on monday"
-  - "check the real hours before we go"
+  - "what are the venue opening hours this week"
+  - "when does this gym or store close"
+  - "check the real venue hours before we drive there"
+  - "verify live business opening hours"
+  - "check official attraction operating hours"
 tools:
   - exec
   - web_search
