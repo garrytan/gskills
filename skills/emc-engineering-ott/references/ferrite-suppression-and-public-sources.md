@@ -20,7 +20,7 @@ Total ferrite impedance is `Z(f) = sqrt(R(f)^2 + X_L(f)^2)`, with `X_L(f) = 2*pi
 | Operating Region | Impedance Character | Circuit Effect & Design Rule |
 |---|---|---|
 | **Below `R = X_L` crossover** | Inductive (`X_L > R`) | Energy is stored/reflected rather than dissipated; **can resonate with low-ESR MLCCs** (`f_res = 1/(2*pi*sqrt(L*C))`), causing 10–20 dB PDN or EMI gain peaking |
-| **Above `R = X_L` crossover** | Resistive (`R > X_L`) | Core loss converts RF noise cleanly into negligible heat with **no resonant overshoot**; target this band for offending EMI harmonics |
+| **Above `R = X_L` crossover** | Resistive (`R > X_L`) | Core loss dissipates RF noise as heat (lower `Q` than below crossover, though moderate peaking can still occur near crossover with low-ESR MLCCs—verify network-level damping across the full band) |
 | **Above self-resonant freq (SRF)** | Capacitive (`X_C` dominates) | Inter-winding / stray capacitance shunts RF around the core; impedance falls monotonically with frequency |
 
 - **Board-bead damping check:** When placing a ferrite bead in series with a power rail feeding low-ESR MLCCs, model `L_bead(I_dc)`, `R_bead(f)`, and load `C_eff` in SPICE (or measure with a VNA) and add bulk ESR damping if low-frequency peaking exceeds `2–3 dB`.
@@ -53,7 +53,7 @@ Increasing turns `N` through a ferrite core raises low-frequency impedance appro
 - **Signal integrity verification:** Verify rise time, insertion loss, mode conversion (`S_cd21`), and eye-diagram margin before freezing any ferrite on high-speed interfaces.
 
 ### Worked Check (Cable CM Suppression & Single-Wire Bias)
-- A `1 m` power/sensor harness radiates at `3.2 MHz` (SMPS harmonic) and `96 MHz` (clock harmonic): a **Type 31** solid sleeve/toroid covers both `1–500 MHz` in one broadband core (`2` separated turns for the `3.2 MHz` band, verifying SRF stays above `96 MHz`; or a 1-turn **Type 43** sleeve dedicated near the connector for `96 MHz`).
+- A `1 m` power/sensor harness radiates at `3.2 MHz` (SMPS harmonic) and `96 MHz` (clock harmonic): a **Type 31** solid toroid/sleeve covers `1–500 MHz` (`3` separated turns per the 1–30 MHz rule if measured SRF stays above `96 MHz`; otherwise compromise to `2` separated turns, or pair a `3`-turn Type 31 core with a `1`-turn **Type 43** sleeve at the connector for `96 MHz`).
 - Passing a `3 A` DC power lead *alone* through a `l_e = 30 mm` core generates `H = 1 * 3 / 0.030 = 100 A/m ~= 1.26 Oe` (significant saturation derating); routing **both `+V` and `GND` return together** cancels DC flux to zero while preserving full CM impedance.
 
 ## Public Sources

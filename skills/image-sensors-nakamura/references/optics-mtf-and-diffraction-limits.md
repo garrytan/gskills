@@ -21,7 +21,7 @@ For an ideal aberration-free circular aperture at wavelength `lambda` and workin
 - **Ideal diffraction MTF:** `MTF_diff(nu) = (2/pi) * [arccos(nu) - nu * sqrt(1 - nu^2)]` for normalized frequency `nu = f / f_c` (`0 <= nu <= 1`).
 - **Rayleigh resolution limit:** `f_R = 1 / (1.22 * lambda * f/#)` (`nu = 0.820`), where `MTF_diff ~= 0.0894` (`8.94%` contrast).
 
-| Working `f/#` | `d_Airy` at `550 nm` (`um`) | Cutoff `f_c` (`lp/mm`) | `50%` Cutoff `0.5*f_c` (`MTF = 39.1%`) | Rayleigh `f_R` (`MTF = 8.94%`) |
+| Working `f/#` | `d_Airy` at `550 nm` (`um`) | Cutoff `f_c` (`lp/mm`) | Half Cutoff `0.5*f_c` (`MTF = 39.1%`) | Rayleigh `f_R` (`MTF = 8.94%`) |
 |---|---:|---:|---:|---:|
 | `f/1.4` | `1.88 um` | `1,299 lp/mm` | `649 lp/mm` | `1,065 lp/mm` |
 | `f/2.0` | `2.68 um` | `909 lp/mm` | `455 lp/mm` | `745 lp/mm` |

@@ -22,8 +22,8 @@ Sum every internal and external heat source across **nominal continuous**, **pea
 | Bench / lab ambient (sea level) | `T_amb = 25 C`, `rho = 1.18 kg/m^3` | `1.00x` baseline CFM |
 | Indoor enclosed / rack ambient | `T_amb = 40 C` | Size `Delta_T_air` from `40 C`, not `25 C` |
 | Industrial / sunlit enclosure | `T_amb = 50–60 C` | Add solar absorption on exposed dark walls |
-| Altitude `1,500 m` (5,000 ft) | `rho ~= 0.98 kg/m^3` (-17%) | Scale required volumetric CFM by **`1.20x`** |
-| Altitude `3,000 m` (10,000 ft) | `rho ~= 0.84 kg/m^3` (-29%) | Scale required volumetric CFM by **`1.40x`** |
+| Altitude `1,500 m` (25 C air) | `rho ~= 0.98–0.99 kg/m^3` (-17%, constant-T pressure-altitude) | Scale required CFM by **`1.20x`** |
+| Altitude `3,000 m` (25 C air) | `rho ~= 0.82–0.84 kg/m^3` (-29 to -31%, constant-T pressure-altitude) | Scale required CFM by **`1.40–1.44x`** |
 
 ## 2. Forced-Convection Airflow (`CFM`) & Fan Impedance Derating
 
@@ -75,7 +75,7 @@ Distinguish **true 1D thermal resistances (`R_theta`)** from **board-level chara
 | **`R_theta_JA`** | `(T_j - T_a) / P` on JEDEC 1s0p/2s2p coupon | Relative package comparison only; **do NOT predict real system `T_j`** on compact multi-device PCBs from JEDEC coupon `R_theta_JA` |
 | **`R_theta_JC,top/bot`** | `T_j = T_case + Q_face * R_theta_JC` | True 1D resistance when a heatsink or cold plate extracts nearly all heat through that single face |
 | **`R_theta_JB`** | JEDEC ring cold plate (`JESD51-8`) | True 1D junction-to-board path when board dominates cooling |
-| **`Psi_JT`** | **`T_j = T_top + P_total * Psi_JT`** | Best on-board `T_j` estimate from top-center case temperature (`<= 36–40 AWG` TC or calibrated matte IR); far less board-dependent than `R_theta_JA` |
+| **`Psi_JT`** | **`T_j = T_top + P_total * Psi_JT`** | Best on-board `T_j` estimate from top-center case temperature (`36–40 AWG` TC, wire dia. `<= 0.13 mm` / `>= 36 AWG`, or calibrated matte IR); far less board-dependent than `R_theta_JA` |
 | **`Psi_JB`** | **`T_j = T_board + P_total * Psi_JB`** | Best on-board `T_j` estimate when package top is obstructed; measure `T_board` on copper/solder `<= 1 mm` from package edge |
 
 - **Junction derating gates:** `T_j <= T_j_max - 15 C` (commercial logic/analog/compute ICs), `<= T_j_max - 20 C` (commercial power MOSFETs/IGBTs), and `<= T_j_max - 25 C` (high-reliability industrial).
