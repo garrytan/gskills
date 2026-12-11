@@ -199,8 +199,12 @@ function walkJsonlFiles(dir, acc = []) {
  */
 function collectHeldoutIntentHashes({ catalogMeta, benchRowsDir, benchRoutingDir }) {
   const hashes = new Set();
+  const scannedFiles = new Set();
   const scanFile = (filePath) => {
-    const parsed = parseJsonlLines(fs.readFileSync(filePath, 'utf8'), filePath);
+    const resolved = path.resolve(filePath);
+    if (scannedFiles.has(resolved)) return;
+    scannedFiles.add(resolved);
+    const parsed = parseJsonlLines(fs.readFileSync(resolved, 'utf8'), resolved);
     for (const { row } of parsed) {
       if (!isHeldoutRow(row)) continue;
       if (typeof row.intent !== 'string' || !row.intent.trim()) continue;
@@ -214,8 +218,17 @@ function collectHeldoutIntentHashes({ catalogMeta, benchRowsDir, benchRoutingDir
     const rePath = path.join(meta.skillDir, 'routing-eval.jsonl');
     if (fs.existsSync(rePath)) scanFile(rePath);
   }
-  for (const file of walkJsonlFiles(benchRowsDir)) scanFile(file);
-  for (const file of walkJsonlFiles(benchRoutingDir)) scanFile(file);
+  // Always guard against the repository's canonical held-out benchmark corpora, plus any
+  // caller-supplied bench override directories, so CLI overrides cannot bypass held-out isolation.
+  const scanDirs = [
+    path.join(REPO_ROOT, 'bench', 'rows'),
+    path.join(REPO_ROOT, 'bench', 'routing'),
+    benchRowsDir,
+    benchRoutingDir,
+  ].filter(Boolean);
+  for (const dir of scanDirs) {
+    for (const file of walkJsonlFiles(dir)) scanFile(file);
+  }
   return hashes;
 }
 
@@ -605,7 +618,6 @@ export function loadTriggerMatrixProbes({
       const normKey = normalizeIntentKey(intent);
       const fp = heldoutIntentFingerprint(intent);
       if (fp && heldoutIntentHashes.has(fp)) {
-        excludedHeldoutCount++;
         excludedHeldoutIntentCollisions++;
         continue;
       }
@@ -687,8 +699,8 @@ export function loadTriggerMatrixProbes({
         if (typeof row.intent !== 'string' || !row.intent.trim()) continue;
         const intent = row.intent.trim();
         const normKey = normalizeIntentKey(intent);
-        if (normKey && heldoutIntentHashes.has(sha256Hex(normKey))) {
-          excludedHeldoutCount++;
+        const fp = heldoutIntentFingerprint(intent);
+        if (fp && heldoutIntentHashes.has(fp)) {
           excludedHeldoutIntentCollisions++;
           continue;
         }
@@ -2117,6 +2129,7 @@ function parseCliArgs(argv) {
     else if (a === '--sets-file') opts.setsFile = next();
     else if (a === '--coverage-file') opts.coverageFile = next();
     else if (a === '--bench-rows-dir') opts.benchRowsDir = next();
+    else if (a === '--bench-routing-dir') opts.benchRoutingDir = next();
     else if (a === '--no-bench-rows') opts.includeBenchRows = false;
     else if (a === '--no-context-wrappers') opts.includeContextWrappers = false;
     else if (a === '--harness') opts.harness = next();
@@ -2151,6 +2164,7 @@ Options:
   --skills-dir <dir>                      Override skills directory
   --sets-file <path>                      Override sets.json path
   --bench-rows-dir <dir>                  Override bench/rows directory (dev half only)
+  --bench-routing-dir <dir>               Additional bench/routing directory to scan for held-out fingerprints
   --no-bench-rows                         Skip bench/rows dev-half probes
   --no-context-wrappers                   Skip contextual workspace-noise wrapper probes
   --counterfactual                        Include offline dev counterfactual gate sweep

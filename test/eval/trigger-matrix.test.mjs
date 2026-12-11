@@ -523,11 +523,37 @@ describe('4-bucket matrix evaluation and 4-axis diagnostic scorecard', () => {
       benchRowsDir: fx.benchRowsDir,
     });
 
-    const intents = probes.map((p) => p.intent);
+    const punctuatedBenchFile = path.join(fx.benchRowsDir, 'punctuated-dup.jsonl');
+    writeFile(
+      punctuatedBenchFile,
+      [
+        JSON.stringify({ id: 'b-punc-heldout', half: 'heldout', intent: 'Punctuated held-out bench prompt!', expected_skill: null }),
+        JSON.stringify({ id: 'b-punc-dev-exact', half: 'dev', intent: 'Punctuated held-out bench prompt!', expected_skill: null }),
+        JSON.stringify({ id: 'b-punc-dev-variant', half: 'dev', intent: '  punctuated held-out bench prompt? ', expected_skill: null }),
+      ].join('\n') + '\n',
+    );
+    const meta2 = loadCatalogMetadata({ skillsDir: fx.skillsDir, setsFile: fx.setsFile, coverageFile: null });
+    const { probes: probes2, counts: counts2 } = loadTriggerMatrixProbes({
+      catalogMeta: meta2,
+      installedSlugs: meta2.diskSlugs,
+      benchRowsDir: fx.benchRowsDir,
+    });
+
+    const intents = probes2.map((p) => p.intent);
     expect(intents.some((t) => t.includes('CONFLICT_SPLIT_HELDOUT_TOKEN'))).toBe(false);
     expect(intents.some((t) => t.includes('CONFLICT_SPLIT_TEST_TOKEN'))).toBe(false);
     expect(intents.some((t) => t.toLowerCase().includes('shared heldout prompt text'))).toBe(false);
-    expect(counts.excluded_heldout_intent_collisions).toBeGreaterThanOrEqual(1);
+    expect(intents.some((t) => t.toLowerCase().includes('punctuated held-out bench prompt'))).toBe(false);
+    expect(counts2.excluded_heldout_intent_collisions).toBe(3);
+
+    const emptyBenchDir = makeTempDir('gskills-tm-empty-bench-');
+    const repoMeta = loadCatalogMetadata({});
+    const repoGuard = loadTriggerMatrixProbes({
+      catalogMeta: repoMeta,
+      installedSlugs: repoMeta.diskSlugs,
+      benchRowsDir: emptyBenchDir,
+    });
+    expect(repoGuard.counts.excluded_heldout_intent_collisions).toBeGreaterThanOrEqual(1);
   });
 
   test('rejects missing expected_skill instead of coercing undefined to negative_control', () => {
