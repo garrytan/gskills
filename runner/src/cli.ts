@@ -29,6 +29,7 @@ import { reachProblems } from "./reach.ts";
 import { gbrainRig } from "./rig.ts";
 import { safetyStops } from "./safety.ts";
 import { openRun, runFiles, sameTasks, snapshotTasks, writeRecord } from "./record.ts";
+import { stampEvalFromRun } from "./stamp-eval.ts";
 import { baseDir, dockerBin, fetchRunner, HERE, load, pinProblems, PIN, REPO, runnerDir } from "./runner.ts";
 import { auditRunTranscripts, formatTranscriptAuditReport, regradeRunDir, runFrontierSelftest } from "./verifier.ts";
 
@@ -66,6 +67,9 @@ export const USAGE = `Usage: gskills-eval <command> [options]
   skill-eval <call>         Run the call (--dry-run prints the matrix and worst case, spending nothing).
   record <out dir>          Write record.json for a finished run from the tasks saved with it: the per-run record and its
                             classification. Exits 2 when the run is incomplete, 3 on a method failure.
+                            Pass --stamp-eval [--skill-dir <dir>] [--json] to stamp SKILL.md and write eval-stamp.json
+                            (exits 4 GSKILLS_STAMP_DECLINED on invalid runs, 5 on locked upstream skills).
+  stamp-eval <out dir>      Stamp SKILL.md from an existing record.json in <out dir> (offline; --skill-dir <dir>, --json).
   custody-clean <out dir>   Remove the Docker objects a custody call made when it was killed before its own cleanup.
   clean [--all]             Delete this state folder's built arms (homes and images) the last call did not use; --all
                             deletes every one of them. Other state folders' arms are left alone.
@@ -153,6 +157,7 @@ export function splitArgs(
   sequentialCostArms: boolean;
   cacheCooldownS: number | undefined;
   armPrefixIsolation: boolean;
+  stampEval: boolean;
   resourceFloor: ResourceSpec | null;
   resourceCeiling: ResourceSpec | null;
 } | string {
@@ -167,6 +172,7 @@ export function splitArgs(
   let costEvalMode = false;
   let sequentialCostArms = false;
   let armPrefixIsolation = false;
+  let stampEval = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     const key = a.split("=")[0]!;
@@ -181,6 +187,7 @@ export function splitArgs(
     else if (a === "--cost-eval") costEvalMode = true;
     else if (a === "--sequential-cost-arms") sequentialCostArms = true;
     else if (a === "--arm-prefix-isolation") armPrefixIsolation = true;
+    else if (a === "--stamp-eval") stampEval = true;
     else if (VALUE_FLAGS.includes(key)) {
       const value = a.includes("=") ? a.slice(a.indexOf("=") + 1) : argv[++i];
       if (value === undefined) return a + " needs a value";
@@ -258,6 +265,7 @@ export function splitArgs(
     sequentialCostArms,
     cacheCooldownS,
     armPrefixIsolation,
+    stampEval,
     resourceFloor,
     resourceCeiling,
   };
@@ -1202,6 +1210,34 @@ async function evalCall(split: Split, env: Env, mode: "run" | "preflight", seen:
   for (const f of record.findings) io.err(f);
   if (record.exit) quiet.stop ??= record.classification[0] ?? null;
   io.out("RECORD: " + join(out, "record.json") + " " + (record.classification.join(", ") || "no method findings"));
+  if (split.stampEval) {
+    const stampRes = stampEvalFromRun({
+      outDir: out,
+      skillDir: split.arms.edited ?? join(REPO, "skills", split.arms.skill),
+      repoRoot: REPO,
+    });
+    if (stampRes.ok) {
+      io.out("STAMP: " + stampRes.skill_md + " pass=" + stampRes.pass + " score=" + stampRes.score + " run_id=" + stampRes.run_id);
+      return exit;
+    }
+    quiet.stop ??= stampRes.code;
+    io.err(
+      stampRes.code +
+        ": " +
+        stampRes.message +
+        " (side=" +
+        stampRes.side +
+        ", eval_stamp=" +
+        stampRes.eval_stamp_path +
+        ", run_id=" +
+        stampRes.run_id +
+        ", skill_md_untouched=" +
+        stampRes.skill_md_untouched +
+        ") fix: " +
+        stampRes.repair_command,
+    );
+    return stampRes.exit;
+  }
   return Math.max(exit, record.exit);
 }
 
@@ -1680,12 +1716,60 @@ export async function main(argv: string[], env: Env = process.env): Promise<numb
     if (command === "custody-clean") return custodyClean(rest[0], env);
     if (command === "preflight") return await skillEval(rest, env, "preflight");
     if (command === "skill-eval") return await skillEval(rest, env, "run");
-    if (command === "record") {
-      if (!rest[0] || !existsSync(rest[0])) return usage("record needs a run's out directory");
-      const r = await writeRecord(resolve(rest[0]), env);
-      for (const f of r.findings) io.err(f);
-      io.out("RECORD: " + join(resolve(rest[0]), "record.json") + " " + (r.classification.join(", ") || "no method findings"));
-      return r.exit;
+    if (command === "record" || command === "stamp-eval") {
+      let outDirArg: string | null = null;
+      let skillDirArg: string | null = null;
+      let stampFlag = command === "stamp-eval";
+      let jsonOut = false;
+      for (let i = 0; i < rest.length; i++) {
+        const a = rest[i]!;
+        if (a === "--stamp-eval") stampFlag = true;
+        else if (a === "--json") jsonOut = true;
+        else if (a === "--skill-dir") {
+          const v = rest[++i];
+          if (!v) return usage(command + " --skill-dir needs a directory path");
+          skillDirArg = v;
+        } else if (a.startsWith("--skill-dir=")) skillDirArg = a.slice("--skill-dir=".length);
+        else if (a.startsWith("-")) return usage("unknown " + command + " option " + a);
+        else if (!outDirArg) outDirArg = a;
+        else return usage("unexpected extra argument " + a);
+      }
+      if (!outDirArg || !existsSync(outDirArg)) return usage(command + " needs a run's out directory");
+      const absOut = resolve(outDirArg);
+      let recExit = 0;
+      if (command === "record") {
+        const r = await writeRecord(absOut, env);
+        for (const f of r.findings) io.err(f);
+        io.out("RECORD: " + join(absOut, "record.json") + " " + (r.classification.join(", ") || "no method findings"));
+        recExit = r.exit;
+      }
+      if (!stampFlag) return recExit;
+      const stampRes = stampEvalFromRun({
+        outDir: absOut,
+        skillDir: skillDirArg ? resolve(skillDirArg) : null,
+        repoRoot: REPO,
+      });
+      if (jsonOut) console.log(JSON.stringify(stampRes, null, 2));
+      else if (stampRes.ok) {
+        io.out("STAMP: " + stampRes.skill_md + " pass=" + stampRes.pass + " score=" + stampRes.score + " run_id=" + stampRes.run_id);
+      } else {
+        io.err(
+          stampRes.code +
+            ": " +
+            stampRes.message +
+            " (side=" +
+            stampRes.side +
+            ", eval_stamp=" +
+            stampRes.eval_stamp_path +
+            ", run_id=" +
+            stampRes.run_id +
+            ", skill_md_untouched=" +
+            stampRes.skill_md_untouched +
+            ") fix: " +
+            stampRes.repair_command,
+        );
+      }
+      return stampRes.exit;
     }
     return usage("unknown command " + command);
   } catch (error) {
