@@ -1,19 +1,13 @@
 ---
 name: media-enrichment
 version: 1.0.0
-description: |
-  Turn a transcript, podcast, talk, video or long article the user has into a
-  brain page worth rereading: the lines worth quoting, word for word, the
-  claims that surprise, where it agrees or disagrees with what the user already
-  thinks, and the people and companies worth knowing, each linked both ways.
-  A local check confirms every quote appears verbatim in the source and every
-  link has its backlink.
+description: "Distill a saved podcast, keynote talk, video, or long-form article into a durable GBrain media page with verified verbatim quotes, surprising claims, agreements or disagreements with existing notes, and bidirectional people/company wikilinks."
 triggers:
-  - "make a page for this podcast"
-  - "enrich this transcript"
-  - "pull the best quotes from this talk"
-  - "what's worth remembering from this video"
-  - "write up this interview for the brain"
+  - "make a brain page for this podcast"
+  - "enrich this podcast transcript for the brain"
+  - "pull verbatim quotes from this talk"
+  - "what's worth saving from this podcast video"
+  - "write up this podcast interview for the brain"
 tools:
   - exec
   - read

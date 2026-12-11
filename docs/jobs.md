@@ -245,7 +245,7 @@ git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install
 
 Say something like: "Is the Example Museum open on Monday afternoon?"
 
-- **Skill:** [business-hours-lookup](../skills/business-hours-lookup/SKILL.md), in the work-habits set. Find when a business, venue or attraction is actually open before the user plans around it: read the full week's hours live from the operator's own website or booking page, never...
+- **Skill:** [business-hours-lookup](../skills/business-hours-lookup/SKILL.md), in the work-habits set. Verify live venue, museum, store, or attraction operating schedules directly from the operator's official website or reservation page rather than search snippets or directories,...
 - **Works:** standalone (no GBrain needed; included in a default 108-skill standalone install).
 - **It needs:** The place's name and town, and Chrome, Chromium or Edge on this machine. It reads the hours from the place's own website.
 - **Saves to your brain:** no.

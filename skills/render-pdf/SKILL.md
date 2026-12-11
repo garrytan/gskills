@@ -1,19 +1,13 @@
 ---
 name: render-pdf
 version: 1.0.0
-description: |
-  Turn a Markdown file, notes or a write-up into a clean PDF with pandoc and
-  typst (no browser or extra app needed), then check the rendered pages before
-  handing it over: frontmatter dropped, a title from the page, emoji that would
-  print as empty boxes replaced, relative images embedded, and every page
-  checked for missing characters, raw Markdown and blank pages, with page
-  previews to look at. Writes the file only when rendering succeeds.
+description: "Convert a Markdown file or workshop notes into a print-ready PDF via pandoc and typst without a browser, stripping YAML frontmatter, embedding relative images and diagrams, replacing unsupported emoji, and checking rendered previews for missing glyphs or unrendered Markdown."
 triggers:
-  - "make a pdf"
-  - "turn this into a pdf"
+  - "make a pdf from this markdown file"
+  - "turn this markdown into a pdf"
   - "markdown to pdf"
-  - "export as pdf"
-  - "pdf of these notes"
+  - "export markdown notes as pdf"
+  - "pdf of these markdown notes"
 tools:
   - exec
   - read
