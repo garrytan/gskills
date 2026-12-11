@@ -95,6 +95,7 @@ export function catalogHash(skills: readonly SkillRecord[], skipped: readonly Sk
     ...(s.composes?.length ? [{ composes: s.composes }] : []),
     ...(hasComposes && s.tok !== undefined ? [{ tok: s.tok, ...(s.tokTrunc ? { tokTrunc: true } : {}) }] : []),
     ...((hasComposes && s.mutating !== undefined) || s.mutating === true ? [{ mutating: s.mutating }] : []),
+    ...(s.hardeningDocs?.length ? [{ hardeningDocs: s.hardeningDocs }] : []),
     ...(s.provider ? [{ provider: s.provider }] : [])]);
   const skips = skipped.map(k => (k.detail !== undefined ? [k.reason, k.id ?? '', k.path ?? '', k.kept ?? '', k.detail] : [k.reason, k.id ?? '', k.path ?? '', k.kept ?? ''])).sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1));
   return sha(JSON.stringify({ v: 1, skills: rows, skipped: skips, routing_rows: routingRows, scope }));

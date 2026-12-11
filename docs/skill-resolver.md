@@ -125,7 +125,7 @@ Add these optional keys under `skills.resolver` (or `skills.resolver.per_harness
 
 - `compose_max_depth`: `0` to `3` (default `2`; OpenClaw default `1`). Setting global `compose_max_depth: 0` disables composition across all harnesses immediately and restores the pre-composition block output.
 - `compose_max_children`: `1` to `12` (default `6`; OpenClaw default `2`).
-- `compose_skill_token_budget`: `1000` to `16000` (default `6000` turn-wide unique loaded-body tokens; unknown or truncated skills charge `1500` tokens conservatively).
+- `compose_skill_token_budget`: `1000` to `16000` (default `6000` unique loaded-body tokens per primary group; unknown or truncated skills charge `1500` tokens conservatively).
 
 Invalid `compose_*` values disable composition only (`compose_config_invalid`) and never silence the rest of the skill resolver.
 

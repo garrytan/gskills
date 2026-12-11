@@ -98,6 +98,8 @@ export interface BlockLine {
   isComposedParent?: boolean;
   /** Non-runnable / deferred dependency annotation attached to a parent line. */
   incompleteRequired?: IncompleteAnnotation;
+  /** Validated skill-relative companion hardening docs (suppressed under namesOnly / compact / bare mode). */
+  hardeningDocs?: readonly string[];
   /** Bound catalog/document identity (`<catalogIndex>:<doc>`) preventing cross-record merge. */
   recordKey?: string;
 }
@@ -131,12 +133,13 @@ export function suggestionLine(
   if (compact) return `- id: ${quoted(s.id)}${name}${path}${rel}${inc}`;
   const sec = s.sections?.length ? ` sections: [${s.sections.map(quoted).join(',')}]` : '';
   const role = s.role ? ` role: ${quoted(s.role)}` : '';
+  const hdocs = s.hardeningDocs?.length ? ` (also read: ${s.hardeningDocs.join(', ')})` : '';
   if (summaryChars !== undefined) {
     const summary = trimSummary(s.summary, summaryChars);
     const sumPart = summary ? ` summary: ${quoted(summary)}` : '';
-    return `- id: ${quoted(s.id)}${name}${path}${rel}${sec}${role}${sumPart}${inc}`;
+    return `- id: ${quoted(s.id)}${name}${path}${rel}${sec}${role}${sumPart}${hdocs}${inc}`;
   }
-  return `- id: ${quoted(s.id)}${name}${path}${rel}${sec}${role} summary: ${quoted(s.summary)}${inc}`;
+  return `- id: ${quoted(s.id)}${name}${path}${rel}${sec}${role} summary: ${quoted(s.summary)}${hdocs}${inc}`;
 }
 
 function inside(path: string, root: string): boolean {

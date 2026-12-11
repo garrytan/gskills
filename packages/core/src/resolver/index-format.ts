@@ -151,7 +151,7 @@ export function splitRoutingPhrases(raw: string): string[] {
 
 export interface SkillMetaCompose { id: string; req: 0 | 1; sec?: string[]; role?: string }
 /** aud: 1 marks an `audience: owner` skill, never offered outside its owner's sessions; jobs is its `gbrain_jobs`, written only when it declares some; cmp/tok/tok_trunc/mut/prov are additive fields emitted only in composable catalogs. */
-export interface SkillMeta { id: string; name: string; summary: string; path?: string; ns?: string; t: 0 | 1; dep?: 1; rep?: string; aud?: 1; jobs?: SkillJob[]; cmp?: SkillMetaCompose[]; tok?: number; tok_trunc?: 1; mut?: 1; prov?: string }
+export interface SkillMeta { id: string; name: string; summary: string; path?: string; ns?: string; t: 0 | 1; dep?: 1; rep?: string; aud?: 1; jobs?: SkillJob[]; cmp?: SkillMetaCompose[]; tok?: number; tok_trunc?: 1; mut?: 1; prov?: string; hdocs?: string[] }
 
 export type BaseSectionName =
   | 'avg' | 'lens' | 'termOff' | 'termDf' | 'postOff' | 'postDoc' | 'postTf'
@@ -466,6 +466,7 @@ export function encodeIndex(records: readonly SkillRecord[], variant: Variant): 
     ...(hasComposes && s.tokTrunc ? { tok_trunc: 1 as const } : {}),
     ...(s.mutating === true ? { mut: 1 as const } : {}),
     ...(s.provider ? { prov: s.provider } : {}),
+    ...(s.hardeningDocs?.length ? { hdocs: s.hardeningDocs } : {}),
   }));
   const enc = new TextEncoder();
   const metaParts = metaLines.map(l => enc.encode(l));
@@ -598,6 +599,7 @@ interface IndexErrOpts {
   catalog?: string;
   foundVersion?: number | string;
   fixArgv?: string[];
+  hintCmd?: string;
   prefix?: readonly string[];
 }
 
@@ -610,10 +612,11 @@ function buildIndexFix(opts: IndexErrOpts, isCorrupt: boolean): { suggestion: st
       argv: opts.fixArgv,
     };
   }
+  const cmd = opts.hintCmd || `${cli}skills index build${catFlag}`;
   return {
     suggestion: isCorrupt
-      ? `Preserve existing files and rebuild the damaged index with ${cli}skills index build${catFlag}, or ask the owning tool to rebuild it (see ${INDEX_COMPATIBILITY_DOCS}).`
-      : `Rebuild the index with ${cli}skills index build${catFlag} (see ${INDEX_COMPATIBILITY_DOCS}).`,
+      ? `Preserve existing files and rebuild the damaged index with ${cmd}, or ask the owning tool to rebuild it (see ${INDEX_COMPATIBILITY_DOCS}).`
+      : `Rebuild the index with ${cmd} (see ${INDEX_COMPATIBILITY_DOCS}).`,
   };
 }
 
@@ -622,7 +625,7 @@ export function incompatibleIndexError(why: string, opts: IndexErrOpts = {}): Re
   const supported = SUPPORTED_READ_RANKER_VERSIONS.join(', ');
   const cli = formatCliPrefix(opts.prefix);
   const catFlag = opts.catalog ? ` --catalog ${shellQuote(opts.catalog)}` : '';
-  const rebuildCmd = opts.fixArgv?.length ? opts.fixArgv.map(shellQuote).join(' ') : `${cli}skills index build${catFlag}`;
+  const rebuildCmd = opts.fixArgv?.length ? opts.fixArgv.map(shellQuote).join(' ') : (opts.hintCmd || `${cli}skills index build${catFlag}`);
   const ctx: ResolverContext = {
     reason: 'unsupported_version',
     supported_versions: SUPPORTED_READ_RANKER_VERSIONS,
@@ -741,6 +744,7 @@ export class IndexReader {
   readonly diskComposesCache = new Map<number, boolean>();
   readonly diskMutatingCache = new Map<number, boolean>();
   claudePluginProvidersCache?: Array<{ realRoot: string; provider: string }> | null;
+  claudePluginInstallRootsCache?: Array<{ realRoot: string; installId: string }> | null;
 
   private constructor(
     fd: number,
@@ -880,13 +884,14 @@ export class IndexReader {
     prefix?: readonly string[],
     inMemMaxBytes = DEFAULT_IN_MEM_MAX_BYTES,
     catalog?: string,
+    hintCmd?: string,
   ): IndexReader {
-    return IndexReader.openInternal(path, true, fixArgv, prefix, inMemMaxBytes, catalog);
+    return IndexReader.openInternal(path, true, fixArgv, prefix, inMemMaxBytes, catalog, hintCmd);
   }
 
   /** Open for SkillMeta reads only (pins, doctor, moved-skill checks): accepts any INDEX_FORMAT=1 ranker version while keeping lazy fd reads, checksum, and alignment validation. */
-  static openMeta(path: string, fixArgv?: string[], prefix?: readonly string[], catalog?: string): IndexReader {
-    return IndexReader.openInternal(path, false, fixArgv, prefix, 0, catalog);
+  static openMeta(path: string, fixArgv?: string[], prefix?: readonly string[], catalog?: string, hintCmd?: string): IndexReader {
+    return IndexReader.openInternal(path, false, fixArgv, prefix, 0, catalog, hintCmd);
   }
 
   /** Authenticate the index bytes against its receipt without TOCTOU (caches immutable in-memory buffer snapshots only; revalidates live fd-backed readers; honors optional deadline check callback). */
@@ -920,18 +925,19 @@ export class IndexReader {
     prefix?: readonly string[],
     inMemMaxBytes = DEFAULT_IN_MEM_MAX_BYTES,
     catalog?: string,
+    hintCmd?: string,
   ): IndexReader {
     let fd: number;
     try { fd = openSync(path, 'r'); } catch (e) {
       if ((e as NodeJS.ErrnoException).code === 'ENOENT') {
         throw new ResolverError('skill_index_missing', 'The skill index file is missing.', {
-          suggestion: `Build it with ${formatCliPrefix(prefix)}skills index build.`,
+          suggestion: `Build it with ${hintCmd || `${formatCliPrefix(prefix)}skills index build`}.`,
           ...(fixArgv ? { argv: fixArgv } : {}),
         }, catalog ? { catalog } : {});
       }
       throw e;
     }
-    const baseErr: IndexErrOpts = { catalog, fixArgv, prefix };
+    const baseErr: IndexErrOpts = { catalog, fixArgv, ...(hintCmd ? { hintCmd } : {}), prefix };
     let bytesRead = 0;
     try {
       const size = fstatSync(fd).size;

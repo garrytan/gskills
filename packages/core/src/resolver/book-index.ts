@@ -29,6 +29,8 @@ import {
   type Harness,
 } from './block.js';
 import { readReceipt } from './catalog-files.js';
+import { createDisabledClaudePluginChecker, displayPluginSkillId, findLiveDocInCatalog } from './sources.js';
+import { queryTermsWithIntent, stripNegatedClauses } from './tokenize.js';
 import {
   composeFixFor,
   expandComposedSkills,
@@ -739,6 +741,7 @@ interface OpenedBookCatalogs {
   readonly views: ComposeCatalogView[];
   readonly readers: IndexReader[];
   readonly found: Map<string, CatalogSkillInfo>;
+  readonly isDisabledPluginDoc?: (c: number, doc: number) => boolean;
 }
 
 /**
@@ -752,6 +755,7 @@ function openCatalogsAndLookupSkills(
   candidateBareSlugs: ReadonlySet<string>,
   audience: 'owner' | 'others',
   checkDeadline: () => void = () => {},
+  disabledClaudePlugins?: readonly string[],
 ): OpenedBookCatalogs {
   const found = new Map<string, CatalogSkillInfo>();
   const views: ComposeCatalogView[] = [];
@@ -765,6 +769,7 @@ function openCatalogsAndLookupSkills(
   }
 
   try {
+    const openedEntries: Array<{ catalog: string; reader: IndexReader; receipt: ReturnType<typeof readReceipt>; viewIndex: number; namesOnly: boolean }> = [];
     for (const catalog of catalogs) {
       checkDeadline();
       const idxPath = catalogFile(stateRoot, catalog, 'index.bin');
@@ -777,40 +782,52 @@ function openCatalogsAndLookupSkills(
         const namesOnly =
           receipt?.catalog.hints === 'names_only' ||
           (catalog !== CLAUDE_PLUGINS_CATALOG && catalog.includes('-project-'));
-        const catalogHits: Array<[string, CatalogSkillInfo]> = [];
-        for (const probeId of idsToProbe) {
-          if (found.has(probeId)) continue;
-          const doc = reader.docOfId(probeId);
-          if (doc < 0) continue;
-          const m = reader.meta(doc);
-          if (m.dep) continue;
-          if (audience === 'others' && m.aud) continue;
-          catalogHits.push([m.id, {
-            id: m.id,
-            name: m.name,
-            summary: m.summary,
-            ...(m.path ? { path: m.path } : {}),
-            catalog,
-            namesOnly,
-            ...(m.aud ? { aud: m.aud } : {}),
-            ...(m.cmp?.length ? { hasComposes: true } : {}),
-            ...(viewIndex >= 0 ? { catalogIndex: viewIndex, docIndex: doc } : {}),
-          }]);
-        }
         readers.push(reader);
         if (receipt) {
           views.push({ name: catalog, receipt, ix: reader });
         }
-        for (const [id, info] of catalogHits) {
-          if (!found.has(id)) found.set(id, info);
-        }
+        openedEntries.push({ catalog, reader, receipt, viewIndex, namesOnly });
       } catch {
         if (reader) {
           try { reader.close(); } catch { /* ignore */ }
         }
       }
     }
-    return { views, readers, found };
+    const isDisabledPluginDoc = createDisabledClaudePluginChecker(views, disabledClaudePlugins);
+    for (const entry of openedEntries) {
+      const { catalog, reader, receipt, viewIndex, namesOnly } = entry;
+      const singleView = viewIndex >= 0 ? views[viewIndex]! : null;
+      try {
+        for (const probeId of idsToProbe) {
+          if (found.has(probeId)) continue;
+          const doc = singleView && isDisabledPluginDoc
+            ? findLiveDocInCatalog(singleView, viewIndex, probeId, isDisabledPluginDoc, checkDeadline)
+            : reader.docOfId(probeId);
+          if (doc < 0) continue;
+          if (!receipt && catalog === CLAUDE_PLUGINS_CATALOG && disabledClaudePlugins?.length) continue;
+          const m = reader.meta(doc);
+          if (m.dep) continue;
+          if (audience === 'others' && m.aud) continue;
+          const displayId = displayPluginSkillId(m);
+          if (!found.has(probeId)) {
+            found.set(probeId, {
+              id: displayId,
+              name: m.name,
+              summary: m.summary,
+              ...(m.path ? { path: m.path } : {}),
+              catalog,
+              namesOnly,
+              ...(m.aud ? { aud: m.aud } : {}),
+              ...(m.cmp?.length ? { hasComposes: true } : {}),
+              ...(viewIndex >= 0 ? { catalogIndex: viewIndex, docIndex: doc } : {}),
+            });
+          }
+        }
+      } catch {
+        // Isolate a damaged catalog's metadata errors so healthy catalogs still surface books.
+      }
+    }
+    return { views, readers, found, isDisabledPluginDoc };
   } catch (err) {
     for (const r of readers) {
       try { r.close(); } catch { /* ignore */ }
@@ -858,6 +875,7 @@ export function applyBookIndexSurfacing(
     exclude?: readonly string[];
     hidden?: readonly string[];
     preloaded?: readonly string[];
+    disabledClaudePlugins?: readonly string[];
     minMatchStrength?: MatchStrength;
     deadlineMs?: number;
     bookSurfacing: BookSurfacingContext;
@@ -922,6 +940,7 @@ export function applyBookIndexSurfacing(
     candidateSlugs,
     bookSurfacing.audience,
     checkDeadline,
+    params.disabledClaudePlugins,
   );
   try {
     if (opened.found.size === 0) return { output: out, pending };
@@ -936,11 +955,18 @@ export function applyBookIndexSurfacing(
       }
     }
 
+    // Mirror resolveSkills negation stripping: never surface a book for a pure prohibition.
+    const positivePrompt = stripNegatedClauses(params.prompt);
+    const positiveTerms = queryTermsWithIntent(positivePrompt).terms;
+    if (positivePrompt !== params.prompt && positiveTerms.length === 0 && !/[$@\/][A-Za-z0-9]/.test(positivePrompt)) {
+      return { output: out, pending };
+    }
+
     // Mirror resolveSkills 50% pacing:
     // past 50% session spend with no skill suggestions, only strong title/slug matches qualify.
     const requireStrong =
       sessionTokenBudget > 0 && spentFrac >= 0.5 && out.suggestions.length === 0;
-    const match = matchBookIndex(params.prompt, index, {
+    const match = matchBookIndex(positivePrompt, index, {
       defaultStoreId: bookSurfacing.defaultStoreId,
       disabledSkills: bookSurfacing.disabledSkills,
       availableSkills: opened.found,
@@ -1041,6 +1067,7 @@ export function applyBookIndexSurfacing(
         namesOnly: false,
         depLast: sessionState.dep_last,
         check: checkDeadline,
+        ...(opened.isDisabledPluginDoc ? { isDisabledPluginDoc: opened.isDisabledPluginDoc } : {}),
       });
       if (exp.timedOut || exp.groups.length === 0) {
         return { output: out, pending };

@@ -36,7 +36,7 @@ import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { ResolverError } from './errors.js';
 import { readBounded, readHeadRegular } from './fsutil.js';
 import { estimateTokens } from './block.js';
-import { boundBody, cleanText, parseComposes, parseReferenceDoc, parseSkillDoc, parseSkillJobs, REF_FILE_CAP_BYTES, restricted, SKILL_FILE_CAP_BYTES, type ReferenceDoc, type SkillCompose, type SkillJob } from './frontmatter.js';
+import { boundBody, cleanText, parseComposes, parseHardeningDocs, parseReferenceDoc, parseSkillDoc, parseSkillJobs, REF_FILE_CAP_BYTES, restricted, SKILL_FILE_CAP_BYTES, type ReferenceDoc, type SkillCompose, type SkillJob } from './frontmatter.js';
 import { parseRoutingTable } from './routing.js';
 import { listingKey, skippedEntry } from './catalog-files.js';
 export { fingerprintChanged } from './catalog-files.js';
@@ -94,6 +94,8 @@ export interface SkillRecord {
   tokTrunc?: true;
   /** `mutating: true|false` frontmatter flag when explicitly declared. */
   mutating?: boolean;
+  /** Validated skill-relative companion hardening docs declared via `hardening_docs:`. */
+  hardeningDocs?: string[];
   /** Provider/trust identity (e.g. followed source identity on namespace-less catalogs). */
   provider?: string;
 }
@@ -466,6 +468,7 @@ export function readDirSources(dirs: readonly string[], rootNamespaces: readonly
   const fp: DirFingerprint = { dirs: [], files: [] };
   const fpDirsSeen = new Set<string>();
   const seen = new Map<string, string>();
+  const seenProviders = new Map<string, string | undefined>();
   const nsCache = new Map<string, string | null>();
   const followCache = new Map<string, FollowRegistryCache | null>();
   const budget = { visited: 0, refFiles: 0 };
@@ -547,22 +550,100 @@ export function readDirSources(dirs: readonly string[], rootNamespaces: readonly
           }
           if (!doc.modelInvocable) { skipped.push({ reason: 'not_model_invocable', id, path: real }); continue; }
           if (!doc.eligible) { skipped.push({ reason: 'ineligible', id, path: real }); continue; }
-          const won = seen.get(id);
-          if (won !== undefined) { skipped.push({ reason: 'duplicate_id', id, path: real, kept: won }); continue; }
-          seen.set(id, real);
-          const refs = readSkillReferences(skillDir, inside, fp, fpDirsSeen, budget);
-          const tok = estimateTokens(text);
-          const tokTrunc = head.size > SKILL_FILE_CAP_BYTES ? (true as const) : undefined;
           const provider = detectFollowedProvider(real, name0, ns, followCache) ?? rootProviders[di];
-          skills.push({ id, name: name0, description: cut(doc.description, MAX_DESCRIPTION), ...(doc.whenToUse ? { whenToUse: cut(doc.whenToUse, MAX_DESCRIPTION) } : {}),
+          let effectiveId = id;
+          const won = seen.get(effectiveId);
+          if (won !== undefined) {
+            // When two distinct Claude marketplace installs publish the same plugin:skill id,
+            // retain the competing install under a marketplace-qualified id so disabling the
+            // primary install in project settings can cleanly fall back to the enabled sibling.
+            const wonProv = seenProviders.get(effectiveId);
+            const altInstall = provider === 'bundled:gsk'
+              ? 'gsk@gsk-local'
+              : provider?.startsWith('plugin:')
+                ? provider.slice('plugin:'.length)
+                : undefined;
+            const altId = altInstall && provider !== wonProv ? cut(`${altInstall}:${name0}`, MAX_ID) : undefined;
+            if (altId && !seen.has(altId)) {
+              effectiveId = altId;
+            } else {
+              skipped.push({ reason: 'duplicate_id', id, path: real, kept: won });
+              continue;
+            }
+          }
+          seen.set(effectiveId, real);
+          seenProviders.set(effectiveId, provider);
+          const refs = readSkillReferences(skillDir, inside, fp, fpDirsSeen, budget);
+          // Validate companion docs against dirname(real), matching the stored skill path
+          // (including supported external file symlinks to SKILL.md).
+          const realSkillDir = dirname(real);
+          const insideForHdocs = (p: string) => inside(p) || p === realSkillDir || p.startsWith(realSkillDir + sep);
+          const hardeningDocs = doc.hardeningDocs?.length
+            ? validateHardeningDocsOnDisk(realSkillDir, insideForHdocs, doc.hardeningDocs, fp)
+            : [];
+          const tok = doc.body.trim() ? estimateTokens(text) : undefined;
+          const tokTrunc = tok !== undefined && head.size > SKILL_FILE_CAP_BYTES ? (true as const) : undefined;
+          skills.push({ id: effectiveId, name: name0, description: cut(doc.description, MAX_DESCRIPTION), ...(doc.whenToUse ? { whenToUse: cut(doc.whenToUse, MAX_DESCRIPTION) } : {}),
             triggers: boundTriggers(doc.triggers), routing: [], body: doc.body, ...refs, path: real, ...(ns ? { namespace: ns } : {}), ...deprecation(doc.deprecated, doc.replacedBy), ...(doc.audience ? { audience: doc.audience } : {}), ...(doc.jobs ? { jobs: doc.jobs } : {}),
-            ...(doc.composes?.length ? { composes: doc.composes } : {}), tok, ...(tokTrunc ? { tokTrunc } : {}), ...(doc.mutating !== undefined ? { mutating: doc.mutating } : {}), ...(provider ? { provider } : {}) });
+            ...(doc.composes?.length ? { composes: doc.composes } : {}), ...(tok !== undefined ? { tok } : {}), ...(tokTrunc ? { tokTrunc } : {}), ...(doc.mutating !== undefined ? { mutating: doc.mutating } : {}), ...(hardeningDocs.length ? { hardeningDocs } : {}), ...(provider ? { provider } : {}) });
         }
       }
       level = next.sort();
     }
   }
   return { kind: 'dir', skills, skipped, fingerprint: fp };
+}
+
+function validateHardeningDocsOnDisk(
+  skillDir: string,
+  inside: (p: string) => boolean,
+  declared: readonly string[],
+  fp?: DirFingerprint,
+): string[] {
+  let skillReal: string;
+  try { skillReal = realpathSync(skillDir); } catch { return []; }
+  const nestedSkillCache = new Map<string, boolean>();
+  const hasNestedSkillDir = (realFile: string): boolean => {
+    const relReal = relative(skillReal, realFile);
+    if (!relReal || relReal.startsWith('..')) return true;
+    const segs = relReal.split(sep).filter(Boolean);
+    let cur = skillReal;
+    for (let i = 0; i < segs.length - 1; i++) {
+      cur = join(cur, segs[i]!);
+      let has = nestedSkillCache.get(cur);
+      if (has === undefined) {
+        has = existsSync(join(cur, 'SKILL.md'));
+        nestedSkillCache.set(cur, has);
+      }
+      if (has) return true;
+    }
+    return false;
+  };
+  const valid: string[] = [];
+  for (const rel of declared) {
+    const segs = rel.split('/');
+    if (segs.some(s => !s || skippedEntry(s)) || segs[segs.length - 1]!.toLowerCase() === 'skill.md') continue;
+    const full = join(skillDir, ...segs);
+    try {
+      lstatSync(full);
+      const real = realpathSync(full);
+      if (!inside(real) || !real.startsWith(skillReal + sep)) continue;
+      const relReal = relative(skillReal, real);
+      if (!relReal || relReal.split(sep).some(s => !s || skippedEntry(s))) continue;
+      if (basename(real).toLowerCase() === 'skill.md') continue;
+      if (hasNestedSkillDir(real)) continue;
+      const st = statSync(real);
+      if (!st.isFile()) continue;
+      fp?.files.push([real, st.size, st.mtimeMs]);
+      valid.push(rel);
+    } catch (e) {
+      // Record absent declared paths in the fingerprint (sentinel [-2, -2]) so creating the
+      // companion file later invalidates the index even outside references/.
+      const code = (e as NodeJS.ErrnoException | null)?.code;
+      if (code === 'ENOENT') fp?.files.push([full, -2, -2]);
+    }
+  }
+  return valid;
 }
 
 const deprecation = (deprecated: boolean | undefined, replacedBy: string | undefined): Pick<SkillRecord, 'deprecated' | 'replacedBy'> =>
@@ -655,12 +736,16 @@ export function readJsonSource(text: string): SourceRead {
     // JSON records can only declare untrusted provenance restrictions; never trusted provider authority.
     const provider = /^(?:followed|untrusted|project|plugin):/.test(rawProv) ? cut(rawProv, MAX_ID) : undefined;
     const ns = typeof o.namespace === 'string' && o.namespace.trim() ? cut(o.namespace.trim(), 64) : undefined;
+    const rawHardeningDocs = Object.hasOwn(o, 'hardening_docs') ? parseHardeningDocs(o.hardening_docs) : [];
+    const hardeningDocs = rawHardeningDocs.length > 0 && at.path
+      ? validateHardeningDocsOnDisk(dirname(at.path), () => true, rawHardeningDocs)
+      : rawHardeningDocs;
     skills.push({ id, name: cut(cleanText(o.name), MAX_NAME), description: cut(cleanText(o.description ?? ''), MAX_DESCRIPTION), ...(whenToUse ? { whenToUse } : {}),
       triggers: boundTriggers(((o.triggers as string[] | undefined) ?? []).map(cleanText).filter(Boolean)),
       routing: ((o.routing as string[] | undefined) ?? []).map(cleanText).filter(Boolean).slice(0, MAX_ROUTING_ROWS),
       body: typeof o.body === 'string' ? bodyOf(o.body) : '', ...at, ...(ns ? { namespace: ns } : {}), ...deprecation(o.deprecated === true, typeof o.replaced_by === 'string' ? cleanText(o.replaced_by) : undefined),
       ...(restricted(o.audience) ? { audience: 'owner' as const } : {}), ...(jobs.length ? { jobs } : {}),
-      ...(composes.length ? { composes } : {}), ...(tok !== undefined ? { tok } : {}), ...(tokTrunc ? { tokTrunc } : {}), ...(mutating !== undefined ? { mutating } : {}), ...(provider ? { provider } : {}) });
+      ...(composes.length ? { composes } : {}), ...(tok !== undefined ? { tok } : {}), ...(tokTrunc ? { tokTrunc } : {}), ...(mutating !== undefined ? { mutating } : {}), ...(hardeningDocs.length ? { hardeningDocs } : {}), ...(provider ? { provider } : {}) });
   });
   if (bytes <= JSON_SOURCE_CAP_BYTES) return { kind: 'json', skills, skipped, snapshot: text };
   const skillById = new Map(skills.map(s => [s.id, s]));
@@ -783,12 +868,29 @@ export function mergeSkillFolders(json: SourceRead, folders: SourceRead): Source
       continue;
     }
     if (!f) {
+      if (s.hardeningDocs?.length && s.path) {
+        const validated = validateHardeningDocsOnDisk(dirname(s.path), () => true, s.hardeningDocs);
+        if (validated.length !== s.hardeningDocs.length) {
+          const rest = { ...s };
+          if (validated.length) rest.hardeningDocs = validated;
+          else delete rest.hardeningDocs;
+          skills.push(rest);
+          continue;
+        }
+      }
       skills.push(s);
       continue;
     }
+    const finalPath = s.path ?? f.path;
+    const candidateHdocs = f.hardeningDocs?.length ? f.hardeningDocs : s.hardeningDocs;
+    // Validate the merged companion list against the final skill path's directory so
+    // a folder-rejected or escaping JSON path is never restored.
+    const mergedHdocs = candidateHdocs?.length
+      ? (finalPath ? validateHardeningDocsOnDisk(dirname(finalPath), () => true, candidateHdocs) : candidateHdocs)
+      : [];
     const tok = f.tok !== undefined ? f.tok : s.tok;
     const tokTrunc = f.tok !== undefined ? f.tokTrunc : s.tokTrunc;
-    skills.push({
+    const mergedRecord: SkillRecord = {
       ...s,
       description: s.description || f.description,
       ...(s.whenToUse ?? f.whenToUse ? { whenToUse: s.whenToUse ?? f.whenToUse } : {}),
@@ -798,7 +900,7 @@ export function mergeSkillFolders(json: SourceRead, folders: SourceRead): Source
       ...(s.refDescription ?? f.refDescription ? { refDescription: s.refDescription ?? f.refDescription } : {}),
       ...(s.refBody ?? f.refBody ? { refBody: s.refBody ?? f.refBody } : {}),
       ...(s.refs ?? f.refs ? { refs: s.refs ?? f.refs } : {}),
-      ...(s.path ?? f.path ? { path: s.path ?? f.path } : {}),
+      ...(finalPath ? { path: finalPath } : {}),
       ...deprecation(s.deprecated ?? f.deprecated, s.replacedBy ?? f.replacedBy),
       ...(s.audience ?? f.audience ? { audience: s.audience ?? f.audience } : {}),
       ...(s.jobs ?? f.jobs ? { jobs: s.jobs ?? f.jobs } : {}),
@@ -807,7 +909,10 @@ export function mergeSkillFolders(json: SourceRead, folders: SourceRead): Source
       ...(tokTrunc ? { tokTrunc } : {}),
       ...((s.mutating === true || f.mutating === true) ? { mutating: true } : (s.mutating ?? f.mutating) !== undefined ? { mutating: s.mutating ?? f.mutating } : {}),
       ...(s.provider ?? f.provider ? { provider: s.provider ?? f.provider } : {}),
-    });
+    };
+    if (mergedHdocs.length) mergedRecord.hardeningDocs = mergedHdocs;
+    else delete mergedRecord.hardeningDocs;
+    skills.push(mergedRecord);
   }
   return { ...json, skills, skipped };
 }
@@ -857,8 +962,12 @@ export function normalizeBundledSource(src: SourceRead): SourceRead {
 
 function readSmallJson(path: string): unknown {
   try {
-    const b = readBounded(path, CLAUDE_PLUGIN_FILE_CAP_BYTES);
-    return b === 'too_large' ? null : JSON.parse(b.toString('utf8'));
+    // Resolve symlinks then open non-blocking regular-file-only so a FIFO in project
+    // .claude/settings.json can never block the synchronous hook event loop.
+    const real = realpathSync(path);
+    const head = readHeadRegular(real, CLAUDE_PLUGIN_FILE_CAP_BYTES + 1);
+    if (!head || head.size > CLAUDE_PLUGIN_FILE_CAP_BYTES) return null;
+    return JSON.parse(head.bytes.toString('utf8'));
   } catch { return null; }
 }
 
@@ -896,6 +1005,263 @@ export function claudePluginRoots(claudeDir: string): { roots: string[]; namespa
     providers.push(id === 'gsk@gsk-local' ? 'bundled:gsk' : `plugin:${id}`);
   }
   return { roots, namespaces, providers, files };
+}
+
+/** Map every installed Claude Code plugin's real installPath to its exact install id (`plugin@marketplace`), sorted longest-root-first. */
+export function claudePluginInstallRoots(claudeDir: string): Array<{ realRoot: string; installId: string }> {
+  const installedPath = join(claudeDir, 'plugins', 'installed_plugins.json');
+  const installed = (readSmallJson(installedPath) as { plugins?: Record<string, unknown> } | null)?.plugins;
+  if (!installed || typeof installed !== 'object') return [];
+  const entries: Array<{ realRoot: string; installId: string }> = [];
+  for (const id of Object.keys(installed).sort()) {
+    const raw = installed[id];
+    const installs = (Array.isArray(raw) ? raw : [raw]) as { scope?: unknown; installPath?: unknown }[];
+    for (const inst of installs) {
+      if (!inst || typeof inst !== 'object' || typeof inst.installPath !== 'string' || !isAbsolute(inst.installPath)) continue;
+      let realRoot = inst.installPath;
+      try { realRoot = realpathSync(realRoot); } catch { /* keep given path */ }
+      entries.push({ realRoot: realRoot.replace(/\\/g, '/').replace(/\/+$/, ''), installId: id });
+    }
+  }
+  entries.sort((a, b) => b.realRoot.length - a.realRoot.length || (a.installId < b.installId ? -1 : a.installId > b.installId ? 1 : 0));
+  return entries;
+}
+
+function defaultManagedClaudeSettingsPath(): string | null {
+  if (process.platform === 'darwin') return '/Library/Application Support/ClaudeCode/managed-settings.json';
+  if (process.platform === 'linux') return '/etc/claude-code/managed-settings.json';
+  return null;
+}
+
+function nearestGitRootSync(startDir: string): string | null {
+  let cur = startDir;
+  for (let depth = 0; depth < 64; depth++) {
+    if (existsSync(join(cur, '.git'))) return cur;
+    const parent = dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  return null;
+}
+
+/**
+ * Read Claude Code user/project/local/managed `enabledPlugins` overrides for `projectDir`,
+ * merging boolean entries key-by-key in Claude Code precedence order:
+ *   user settings.json < user settings.local.json
+ *   < git-root .claude/settings.json < git-root .claude/settings.local.json
+ *   < projectDir .claude/settings.json < projectDir .claude/settings.local.json < managed-settings.json.
+ * Returns the sorted plugin ids whose effective override is `false`.
+ */
+export function readDisabledClaudePlugins(
+  projectDir: string,
+  opts: { claudeDir?: string; userHome?: string; managedSettingsPath?: string | null } = {},
+): string[] {
+  const realOrRaw = (p: string): string => {
+    try { return realpathSync(p); } catch { return p; }
+  };
+  const proj = projectDir ? realOrRaw(projectDir) : '';
+  const home = opts.userHome ? realOrRaw(opts.userHome) : '';
+  const files: string[] = [];
+  if (opts.claudeDir) {
+    files.push(join(opts.claudeDir, 'settings.json'));
+    files.push(join(opts.claudeDir, 'settings.local.json'));
+  }
+  if (proj && proj !== home) {
+    const gitRoot = nearestGitRootSync(proj);
+    if (gitRoot && gitRoot !== proj && gitRoot !== home) {
+      files.push(join(gitRoot, '.claude', 'settings.json'));
+      files.push(join(gitRoot, '.claude', 'settings.local.json'));
+    }
+    files.push(join(proj, '.claude', 'settings.json'));
+    files.push(join(proj, '.claude', 'settings.local.json'));
+  }
+  const managed = opts.managedSettingsPath === undefined ? defaultManagedClaudeSettingsPath() : opts.managedSettingsPath;
+  if (managed) files.push(managed);
+
+  const merged = new Map<string, boolean>();
+  const seenFiles = new Set<string>();
+  for (const f of files) {
+    if (!f || seenFiles.has(f)) continue;
+    seenFiles.add(f);
+    if (!existsSync(f)) continue;
+    const parsed = readSmallJson(f) as { enabledPlugins?: unknown } | null;
+    const ep = parsed?.enabledPlugins;
+    if (!ep || typeof ep !== 'object' || Array.isArray(ep)) continue;
+    for (const [k, v] of Object.entries(ep as Record<string, unknown>)) {
+      if (typeof v === 'boolean') merged.set(k, v);
+    }
+  }
+  const disabled: string[] = [];
+  for (const [k, v] of merged) if (v === false) disabled.push(k);
+  disabled.sort();
+  return disabled;
+}
+
+export interface DisabledPluginMetaView {
+  id: string;
+  name: string;
+  ns?: string;
+  path?: string;
+  prov?: string;
+}
+
+export interface DisabledPluginCatalogView {
+  receipt: { catalog: { source: { kind: string; claude_dir?: string } } };
+  ix: {
+    n: number;
+    meta(doc: number): DisabledPluginMetaView;
+    docOfId(id: string, check?: () => void): number;
+    claudePluginInstallRootsCache?: Array<{ realRoot: string; installId: string }> | null;
+  };
+}
+
+/**
+ * Create a per-turn memoized predicate checking whether `(c, doc)` belongs to a
+ * Claude Code plugin effectively disabled in user/project/local/managed settings.
+ * Avoids repeated sync `realpathSync` calls and restricts bare-namespace fallback
+ * so disabling `foo@mkt1` never hides an enabled `foo@mkt2` install.
+ */
+export function createDisabledClaudePluginChecker(
+  loaded: readonly DisabledPluginCatalogView[],
+  disabledClaudePlugins: readonly string[] | undefined,
+): ((c: number, doc: number) => boolean) | undefined {
+  if (!disabledClaudePlugins?.length) return undefined;
+  const disabledSet = new Set(disabledClaudePlugins);
+  const disabledBare = new Set<string>();
+  for (const id of disabledSet) {
+    const at = id.indexOf('@');
+    disabledBare.add(at > 0 ? id.slice(0, at) : id);
+  }
+  const docCache = new Map<string, boolean>();
+  const ambiguousBareByCatalog = new Map<number, ReadonlySet<string>>();
+
+  const getInstallRoots = (l: DisabledPluginCatalogView): Array<{ realRoot: string; installId: string }> | null => {
+    const claudeDir = l.receipt.catalog.source.claude_dir;
+    if (!claudeDir) return null;
+    if (l.ix.claudePluginInstallRootsCache === undefined) {
+      try { l.ix.claudePluginInstallRootsCache = claudePluginInstallRoots(claudeDir); } catch { l.ix.claudePluginInstallRootsCache = null; }
+    }
+    return l.ix.claudePluginInstallRootsCache;
+  };
+
+  const getAmbiguousBare = (c: number, l: DisabledPluginCatalogView): ReadonlySet<string> => {
+    let set = ambiguousBareByCatalog.get(c);
+    if (set) return set;
+    const amb = new Set<string>();
+    const roots = getInstallRoots(l);
+    if (roots) {
+      for (const entry of roots) {
+        if (!disabledSet.has(entry.installId)) {
+          const at = entry.installId.indexOf('@');
+          amb.add(at > 0 ? entry.installId.slice(0, at) : entry.installId);
+        }
+      }
+    }
+    ambiguousBareByCatalog.set(c, amb);
+    return amb;
+  };
+
+  return (c: number, doc: number): boolean => {
+    const key = `${c}:${doc}`;
+    const cached = docCache.get(key);
+    if (cached !== undefined) return cached;
+    const l = loaded[c];
+    if (!l || l.receipt.catalog.source.kind !== 'claude_plugins') {
+      docCache.set(key, false);
+      return false;
+    }
+    const meta = l.ix.meta(doc);
+    let installId: string | null = null;
+    if (meta.prov === 'bundled:gsk') installId = 'gsk@gsk-local';
+    else if (meta.prov?.startsWith('plugin:')) installId = meta.prov.slice('plugin:'.length);
+    else if (meta.path) {
+      const roots = getInstallRoots(l);
+      if (roots?.length) {
+        let normPath = meta.path;
+        try { normPath = realpathSync(normPath); } catch { /* keep indexed path */ }
+        normPath = normPath.replace(/\\/g, '/');
+        for (const entry of roots) {
+          if (normPath === entry.realRoot || normPath.startsWith(`${entry.realRoot}/`)) {
+            installId = entry.installId;
+            break;
+          }
+        }
+      }
+    }
+    let disabled: boolean;
+    if (installId !== null) {
+      disabled = disabledSet.has(installId);
+    } else {
+      const ns = meta.ns ?? (meta.id.includes(':') ? meta.id.slice(0, meta.id.indexOf(':')) : undefined);
+      const bareNs = ns && ns.includes('@') ? ns.slice(0, ns.indexOf('@')) : ns;
+      disabled = Boolean(bareNs && disabledBare.has(bareNs) && !getAmbiguousBare(c, l).has(bareNs));
+    }
+    docCache.set(key, disabled);
+    return disabled;
+  };
+}
+
+/** Canonical bare-namespace skill id (`ns:slug`) for a marketplace-disambiguated id (`install@mkt:slug`), else null. */
+export function canonicalPluginSkillId(meta: DisabledPluginMetaView): string | null {
+  const at = meta.id.indexOf('@');
+  const col = meta.id.indexOf(':');
+  if (at > 0 && col > at) {
+    const ns = meta.ns ?? meta.id.slice(0, at);
+    return `${ns}:${meta.id.slice(col + 1)}`;
+  }
+  return null;
+}
+
+/** Native host-facing load selector (`ns:slug`) for a skill record, keeping marketplace disambiguation internal. */
+export function displayPluginSkillId(meta: DisabledPluginMetaView): string {
+  return canonicalPluginSkillId(meta) ?? meta.id;
+}
+
+/** True when a marketplace-disambiguated plugin sibling is shadowed by an enabled earlier sibling of the same canonical `ns:slug`. */
+export function isShadowedByLivePluginSibling(
+  catalog: DisabledPluginCatalogView,
+  c: number,
+  doc: number,
+  isDisabled?: (c: number, doc: number) => boolean,
+  check?: () => void,
+): boolean {
+  if (catalog.receipt.catalog.source.kind !== 'claude_plugins') return false;
+  const meta = catalog.ix.meta(doc);
+  const canon = canonicalPluginSkillId(meta);
+  if (!canon) return false;
+  const primaryDoc = catalog.ix.docOfId(canon, check);
+  if (primaryDoc >= 0 && primaryDoc !== doc && !isDisabled?.(c, primaryDoc)) return true;
+  // If multiple disambiguated alternates exist for the same canonical id (including manifest-renamed namespaces),
+  // keep only the earliest live doc.
+  for (let d = 0; d < doc; d++) {
+    if (d === primaryDoc) continue;
+    const m = catalog.ix.meta(d);
+    if (canonicalPluginSkillId(m) === canon && !isDisabled?.(c, d)) return true;
+  }
+  return false;
+}
+
+/** Look up an enabled doc for `id` in `catalog`, falling back to a live marketplace-disambiguated sibling when the primary copy is disabled. */
+export function findLiveDocInCatalog(
+  catalog: DisabledPluginCatalogView,
+  c: number,
+  id: string,
+  isDisabled?: (c: number, doc: number) => boolean,
+  check?: () => void,
+): number {
+  const doc = catalog.ix.docOfId(id, check);
+  if (doc >= 0 && !isDisabled?.(c, doc)) return doc;
+  if (isDisabled && catalog.receipt.catalog.source.kind === 'claude_plugins') {
+    const col = id.indexOf(':');
+    if (col > 0 && !id.slice(0, col).includes('@')) {
+      for (let d = 0; d < catalog.ix.n; d++) {
+        if ((d & 63) === 0) check?.();
+        const m = catalog.ix.meta(d);
+        if (canonicalPluginSkillId(m) === id && !isDisabled(c, d)) return d;
+      }
+    }
+  }
+  return -1;
 }
 
 /** The skills of Claude Code's enabled user-scope plugins; the fingerprint also covers the two plugin records. */
