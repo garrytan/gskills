@@ -357,4 +357,4 @@ In [QM](https://github.com/yc-software/qm), open **Admin UI -> Skills -> Skill p
 
 ## Any other agent
 
-Every directory under `skills/<name>/` is a standard Agent Skills folder (`SKILL.md` plus optional `scripts/` and `references/`). Symlink individual folders from a `~/gskills` checkout into Cursor, Windsurf, Cline, Goose, Pi, or a local LLM harness, or embed [`@gskills/core`](../packages/core/README.md) (Node.js 22+ or Bun) for offline per-turn routing. Check [`brain-modes.json`](../brain-modes.json) for the 125 standalone skills (`"none"` or `"optional"`).
+Every directory under `skills/<name>/` is a standard Agent Skills folder (`SKILL.md` plus optional `scripts/` and `references/`). Symlink individual folders from a `~/gskills` checkout into Cursor, Windsurf, Cline, Goose, or a local LLM harness, or embed [`@gskills/core`](../packages/core/README.md) (Node.js 22+ or Bun) for offline per-turn routing. Check [`brain-modes.json`](../brain-modes.json) for the 125 standalone skills (`"none"` or `"optional"`).

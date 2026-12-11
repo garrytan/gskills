@@ -544,5 +544,32 @@ describe('T18: Native Gemini CLI (--resolver-only) installer', () => {
     expect(sepCfg.skills.resolver.harnesses).toContain('gemini');
     expect(sepCfg.skills.resolver.harnesses).toContain('hermes');
     expect(readJson(gskillsPaths(envMix).state).local_resolver_state_root).toBe(sepRoot);
+
+    // 5. Symlinked ~/.gemini config folder reports a folder-replacement fix hint (not a settings.json JSON fix)
+    const rootSym = testDir('t18-gemini-symlink-dir-hint');
+    const srcSym = makeStandaloneSource(rootSym);
+    const gemSymHome = path.join(rootSym, 'gem-sym');
+    const realDotfilesGem = path.join(rootSym, 'dotfiles-gemini');
+    fs.mkdirSync(gemSymHome, { recursive: true });
+    fs.mkdirSync(realDotfilesGem, { recursive: true });
+    fs.writeFileSync(path.join(realDotfilesGem, 'settings.json'), '{}\n');
+    const gemDotDir = path.join(gemSymHome, '.gemini');
+    fs.symlinkSync(realDotfilesGem, gemDotDir);
+    const envSym = makeEnv(rootSym, {
+      PATH: binBoth + ':' + path.dirname(process.execPath) + ':/usr/local/bin:/usr/bin:/bin',
+      GEMINI_CLI_HOME: gemSymHome,
+    });
+    const expSymFail = install(srcSym, ['--harness', 'gemini', '--standalone', '--yes', '--json', '--no-schedule'], envSym);
+    expect(expSymFail.status).not.toBe(0);
+    const symParsed = JSON.parse(expSymFail.stderr.trim().split('\n').pop());
+    const symErr = symParsed.error ?? symParsed;
+    expect(symErr.code).toBe('GSKILLS_SETTINGS_CORRUPT');
+    expect(symErr.message).toContain(gemDotDir);
+    expect(symErr.fix).toContain('Replace ' + gemDotDir + ' with a plain directory');
+    expect(symErr.fix).not.toContain('with a regular JSON file');
+    // Auto-detect skip message also directs the user to replace the symlinked folder
+    const autoSymOk = install(srcSym, ['--standalone', '--yes', '--no-schedule'], envSym);
+    expect(autoSymOk.status, autoSymOk.stderr + '\n' + autoSymOk.stdout).toBe(0);
+    expect(autoSymOk.stdout).toContain('Replace ' + gemDotDir + ' with a plain directory');
   });
 });
