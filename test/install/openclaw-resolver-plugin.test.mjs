@@ -15,6 +15,7 @@ import {
   rollbackOpenclawPluginOp,
   stageOpenclawPlugin,
 } from '../../lib/install/openclaw-plugin.mjs';
+import { folderInventoryDigest } from '../../lib/install/folder-host.mjs';
 import { Journal, rollback } from '../../lib/install/journal.mjs';
 import { ensureResolverBundle, pruneResolverBundles } from '../../lib/install/resolver.mjs';
 import { gskillsPaths, readJson, sha256, shellQuote, writeJson } from '../../lib/install/util.mjs';
@@ -1058,26 +1059,37 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
   });
 
   test('post-stack hardening: quoted-heredoc meta-skill, corrupt GBrain fail-closed yield, gateway bundle reconciliation, pending upgrade rollback digests, kept_edited journal skip, GSKILLS_RESOLVER=off preflight, shadow allowlist retry, and linked-plugin config-plan rollback', async () => {
-    // 1. Meta-skill uses quoted heredoc stdin (no unset $PROMPT) and stays within token cap
+    // 1. Meta-skill uses per-install random quoted heredoc stdin (no $PROMPT, no fixed EOF) and stays within token cap
     const metaText = renderOpenclawMetaSkill('/home/user/.bun/bin/gskills');
     expect(metaText).not.toContain('$PROMPT');
-    expect(metaText).toContain("<<'EOF'");
+    expect(metaText).not.toContain("<<'EOF'");
+    const metaDelimMatch = metaText.match(/<<'(GSK_EOF_[0-9A-F]{10})'\n<request>\n\1\n```/);
+    expect(metaDelimMatch).toBeTruthy();
     expect(metaText).toContain('skills resolve --stdin --catalog openclaw-user --harness openclaw --audience others');
     expect(Math.ceil(metaText.length / 4)).toBeLessThanOrEqual(100);
-    // Execute quoted-heredoc command pattern with shell metacharacters to verify zero shell expansion
+    // Execute quoted-heredoc command pattern with shell metacharacters and literal EOF line to verify zero shell breakout
     const hMeta = makeFakeOpenclawEnv('oc-hs-meta-heredoc');
     const rMeta = install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', hMeta.ws, '--yes', '--no-schedule'], hMeta.env);
     expect(rMeta.status, rMeta.out).toBe(0);
     const metaFile = path.join(hMeta.ws, 'skills', 'gskills', 'SKILL.md');
     const diskMeta = fs.readFileSync(metaFile, 'utf8');
     expect(diskMeta).not.toContain('$PROMPT');
-    expect(diskMeta).toContain("<<'EOF'");
+    expect(diskMeta).not.toContain("<<'EOF'");
+    const diskDelimMatch = diskMeta.match(/<<'(GSK_EOF_[0-9A-F]{10})'\n<request>\n\1\n```/);
+    expect(diskDelimMatch).toBeTruthy();
+    const diskDelim = diskDelimMatch[1];
+    // Reinstall reuses the existing valid delimiter idempotently
+    const rMetaAgain = install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', hMeta.ws, '--yes', '--no-schedule'], hMeta.env);
+    expect(rMetaAgain.status, rMetaAgain.out).toBe(0);
+    expect(fs.readFileSync(metaFile, 'utf8')).toBe(diskMeta);
     const shMarker = path.join(hMeta.root, 'should-not-exist');
     const gskillsBinPath = path.join(hMeta.paths.bunBin, 'gskills');
     const heredocScript = [
-      shellQuote(gskillsBinPath) + " skills resolve --stdin --catalog openclaw-user --harness openclaw --audience others <<'EOF'",
+      shellQuote(gskillsBinPath) + " skills resolve --stdin --catalog openclaw-user --harness openclaw --audience others <<'" + diskDelim + "'",
       'Make a QR code for https://example.com $(touch ' + shMarker + ') `touch ' + shMarker + '`',
       'EOF',
+      'touch ' + shMarker,
+      diskDelim,
     ].join('\n');
     const shRes = run('/bin/sh', ['-c', heredocScript], hMeta.env);
     expect(shRes.status, shRes.out).toBe(0);
@@ -1443,5 +1455,148 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     expect(rbUpgOk.status, rbUpgOk.out).toBe(0);
     expect(fs.readFileSync(path.join(upgPluginDir, 'package.json'), 'utf8')).toBe(beforePkg);
     expect(readJson(hUpgradePlan.cfgPath)).toEqual(beforeCfg);
+
+    // 8c. Applied upgrade --config-plan that flipped enabled/allowConversationAccess/plugins.allow blocks rollback with surgical undo (no plugins uninstall)
+    const hAppliedUpg = makeFakeOpenclawEnv('oc-hs-applied-upg-plan');
+    expect(install(REPO, ['--harness', 'openclaw', '--standalone', '--resolver-only', '--yes', '--no-schedule'], hAppliedUpg.env).status).toBe(0);
+    const cfgBeforeUpg = readJson(hAppliedUpg.cfgPath);
+    cfgBeforeUpg.plugins.entries[OPENCLAW_PLUGIN_ID].enabled = false;
+    cfgBeforeUpg.plugins.entries[OPENCLAW_PLUGIN_ID].hooks.allowConversationAccess = false;
+    cfgBeforeUpg.plugins.allow = ['other-plugin'];
+    writeJson(hAppliedUpg.cfgPath, cfgBeforeUpg);
+    expect(install(REPO, ['--harness', 'openclaw', '--standalone', '--resolver-only', '--config-plan', '--yes', '--no-schedule'], hAppliedUpg.env).status).toBe(0);
+    // Simulate operator applying the printed upgrade config commands
+    const cfgAfterApply = readJson(hAppliedUpg.cfgPath);
+    cfgAfterApply.plugins.entries[OPENCLAW_PLUGIN_ID].enabled = true;
+    cfgAfterApply.plugins.entries[OPENCLAW_PLUGIN_ID].hooks.allowConversationAccess = true;
+    cfgAfterApply.plugins.allow = ['other-plugin', OPENCLAW_PLUGIN_ID];
+    writeJson(hAppliedUpg.cfgPath, cfgAfterApply);
+    const rbAppliedUpg = install(REPO, ['--rollback', '--yes'], hAppliedUpg.env);
+    expect(rbAppliedUpg.status).not.toBe(0);
+    expect(rbAppliedUpg.out).toContain('GSKILLS_ROLLBACK_BLOCKED');
+    expect(rbAppliedUpg.out).not.toContain('openclaw plugins uninstall');
+    expect(rbAppliedUpg.out).toContain('enabled false');
+    expect(rbAppliedUpg.out).toContain('allowConversationAccess false');
+    expect(rbAppliedUpg.out).toContain('plugins.allow');
+
+    // 8d. Fresh applied --config-plan with pre-existing plugins.allow entry never suggests removing plugins.allow
+    const hPreAllow = makeFakeOpenclawEnv('oc-hs-pre-allow-plan', {
+      initialConfig: { plugins: { allow: ['other-plugin', OPENCLAW_PLUGIN_ID] } },
+    });
+    expect(install(REPO, ['--harness', 'openclaw', '--standalone', '--resolver-only', '--config-plan', '--yes', '--no-schedule'], hPreAllow.env).status).toBe(0);
+    const preAllowJournal = readJson(hPreAllow.paths.journal);
+    expect(preAllowJournal.openclaw_plugin_plan.allow_entry_added).toBe(false);
+    const preAllowCfg = readJson(hPreAllow.cfgPath);
+    preAllowCfg.plugins.load = { paths: [preAllowJournal.openclaw_plugin_plan.plugin_path] };
+    preAllowCfg.plugins.installs = { [OPENCLAW_PLUGIN_ID]: { source: 'path', installPath: preAllowJournal.openclaw_plugin_plan.plugin_path } };
+    writeJson(hPreAllow.cfgPath, preAllowCfg);
+    const rbPreAllow = install(REPO, ['--rollback', '--yes'], hPreAllow.env);
+    expect(rbPreAllow.status).not.toBe(0);
+    expect(rbPreAllow.out).toContain('GSKILLS_ROLLBACK_BLOCKED');
+    expect(rbPreAllow.out).toContain('openclaw plugins uninstall ' + OPENCLAW_PLUGIN_ID);
+    expect(rbPreAllow.out).not.toContain('plugins.allow');
+
+    // 9. Non-owner beforePromptBuild strips raw path: and forces Load: gskills_read({id}). while owner keeps path routing
+    const audCalls = [];
+    const hAudHandlers = modGb.createPluginHandlers({
+      env: hPlan.env,
+      stateDir: hPlan.ocState,
+      openclawConfig: { agents: { defaults: { workspace: hPlan.ws } } },
+      preWarm: false,
+      client: {
+        async resolve(_input, opts) {
+          audCalls.push({ audience: opts.audience, loadHint: opts.loadHint });
+          const load = opts.loadHint ?? 'Load: read(path); else gskills_read({id}).';
+          return {
+            block: '<relevant_skills>\n- id: "qr-code" path: "/tmp/skills/qr-code/SKILL.md" summary: "Make QR codes"\n' + load + '\n</relevant_skills>',
+            suggestions: [{ id: 'qr-code', name: 'qr-code' }],
+            failedOpen: false,
+          };
+        },
+        async close() {},
+      },
+    });
+    const nonOwnerTurn = await hAudHandlers.beforePromptBuild(
+      { currentUserMessage: 'Make a QR code' },
+      { agentId: 'main', sessionId: 's-non-owner', sessionKey: 'agent:main:discord:group:123' },
+    );
+    expect(nonOwnerTurn?.appendContext).toBeTruthy();
+    expect(nonOwnerTurn.appendContext).not.toContain('path:');
+    expect(nonOwnerTurn.appendContext).toContain('Load: gskills_read({id}).');
+    expect(audCalls[0]).toEqual({ audience: 'others', loadHint: 'Load: gskills_read({id}).' });
+
+    const ownerTurn = await hAudHandlers.beforePromptBuild(
+      { currentUserMessage: 'Make a QR code' },
+      { agentId: 'main', sessionId: 's-owner', sessionKey: 'agent:main:main', oneShotCliRun: true },
+    );
+    expect(ownerTurn?.appendContext).toContain('path: "/tmp/skills/qr-code/SKILL.md"');
+    expect(audCalls[1]).toEqual({ audience: 'owner', loadHint: undefined });
+
+    // 10. Allowlisted agent empty/deduped turn still commits once (non-shadow) to advance the session counter
+    const emptyAllowCalls = [];
+    const hEmptyAllowCommit = modGb.createPluginHandlers({
+      env: hPlan.env,
+      stateDir: hPlan.ocState,
+      openclawConfig: { agents: { list: [{ id: 'narrow', workspace: hPlan.ws, skills: ['qr-code'] }] } },
+      preWarm: false,
+      client: {
+        async resolve(_input, opts) {
+          emptyAllowCalls.push({ shadow: Boolean(opts.shadow) });
+          return { block: '', suggestions: [], failedOpen: false };
+        },
+        async close() {},
+      },
+    });
+    const emptyTurnRes = await hEmptyAllowCommit.beforePromptBuild(
+      { currentUserMessage: 'ordinary chat turn' },
+      { agentId: 'narrow', sessionId: 's-empty-allow', sessionKey: 'agent:narrow:main' },
+    );
+    expect(emptyTurnRes).toBeUndefined();
+    expect(emptyAllowCalls).toEqual([{ shadow: true }, { shadow: false }]);
+
+    // 11. Cross-workspace legacy bulk migration (workspace A -> meta-skill in workspace B) preserves both roots for --rollback
+    const hCrossWs = makeFakeOpenclawEnv('oc-hs-cross-ws');
+    const wsA = hCrossWs.ws;
+    const wsB = path.join(hCrossWs.root, 'workspace-b');
+    fs.mkdirSync(wsB, { recursive: true });
+    // Seed legacy bulk install in wsA
+    const legacySkillDir = path.join(wsA, 'skills', 'qr-code');
+    fs.mkdirSync(legacySkillDir, { recursive: true });
+    fs.writeFileSync(path.join(legacySkillDir, 'SKILL.md'), '---\nname: qr-code\ndescription: test\n---\nBody\n');
+    expect(install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', wsA, '--yes', '--no-schedule'], hCrossWs.env).status).toBe(0);
+    // Simulate prior legacy-bulk state pointing to wsA with an owned skill
+    const stCross = readJson(hCrossWs.paths.state);
+    fs.rmSync(path.join(wsA, 'skills', 'gskills'), { recursive: true, force: true });
+    fs.rmSync(legacySkillDir, { recursive: true, force: true });
+    fs.mkdirSync(legacySkillDir, { recursive: true });
+    fs.writeFileSync(path.join(legacySkillDir, 'SKILL.md'), '---\nname: qr-code\ndescription: test\n---\nBody\n');
+    stCross.harnesses.openclaw = {
+      ...stCross.harnesses.openclaw,
+      resolver_only: false,
+      meta_skill_only: false,
+      openclaw_mode: 'legacy-bulk',
+      openclaw_delivery: 'legacy-bulk',
+      standalone_workspace: wsA,
+      workspace_skills: ['qr-code'],
+      workspace_skill_digests: { 'qr-code': folderInventoryDigest(legacySkillDir).digest },
+      digest_v: 2,
+    };
+    delete stCross.harnesses.openclaw.meta_skill_path;
+    delete stCross.harnesses.openclaw.meta_skill_file;
+    delete stCross.harnesses.openclaw.meta_skill_digest;
+    writeJson(hCrossWs.paths.state, stCross, 0o600);
+    // Migrate explicitly from legacy-bulk in wsA to meta-skill in wsB
+    const rCrossMig = install(REPO, ['--harness', 'openclaw', '--resolver-only', '--openclaw-workspace', wsB, '--yes', '--no-schedule'], hCrossWs.env);
+    expect(rCrossMig.status, rCrossMig.out).toBe(0);
+    expect(fs.existsSync(path.join(wsB, 'skills', 'gskills', 'SKILL.md'))).toBe(true);
+    expect(fs.existsSync(legacySkillDir)).toBe(false);
+    const crossJournal = readJson(hCrossWs.paths.journal);
+    expect(crossJournal.openclaw_standalone_workspaces).toContain(path.resolve(wsA));
+    expect(crossJournal.openclaw_standalone_workspaces).toContain(path.resolve(wsB));
+    // Rollback must restore wsA's removed skill AND remove wsB's meta-skill cleanly
+    const rbCross = install(REPO, ['--rollback', '--yes'], hCrossWs.env);
+    expect(rbCross.status, rbCross.out).toBe(0);
+    expect(fs.existsSync(path.join(legacySkillDir, 'SKILL.md'))).toBe(true);
+    expect(fs.existsSync(path.join(wsB, 'skills', 'gskills', 'SKILL.md'))).toBe(false);
   });
 });
