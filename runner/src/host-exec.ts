@@ -40,9 +40,13 @@ import { load, PIN, REPO } from "./runner.ts";
 import {
   archiveTrialDeliverables,
   evaluateNonCheckPredicates,
+  finalizeSettledTrialVerdict,
+  readCellTranscript,
   verifyTrialArtifacts,
   verifyTrialArtifactsSync,
   writeTrialVerdictFiles,
+  type GradingRecord,
+  type RewardRecord,
 } from "./verifier.ts";
 
 type Env = Record<string, string | undefined>;
@@ -1642,7 +1646,21 @@ export function wrapRigForEarlyStop(
             };
           }
         }
-        return sb.step(kind, cmd, taskId, stepOpts);
+        const stepRes = sb.step(kind, cmd, taskId, stepOpts);
+        if (!inlinePrecheckEnabled && !meta.calibration && kind === "check") {
+          const gradeDir = String(stepOpts?.work ?? "");
+          const cellDir = gradeDir ? dirname(gradeDir) : "";
+          if (cellDir && gradeDir && existsSync(gradeDir)) {
+            try {
+              const rawTask = rawTaskById.get(taskId);
+              const deliverables = Array.isArray((rawTask as Record<string, unknown> | undefined)?.deliverables)
+                ? ((rawTask as Record<string, unknown>).deliverables as string[])
+                : null;
+              archiveTrialDeliverables(gradeDir, join(cellDir, "deliverables"), deliverables);
+            } catch {}
+          }
+        }
+        return stepRes;
       },
       agent(taskId: string, agentOpts: any) {
         if (earlyStopEnabled && agentOpts?.work && skippedDirs.has(dirname(dirname(agentOpts.work)))) {
@@ -1960,6 +1978,181 @@ export function finalizeEarlyStopRecords(options: {
  * arm-scoped keyword offering, public control-arm cache replay/persistence, sequential early-stop pass^k,
  * and host-side evals/precheck.mjs grade execution.
  */
+function listRelativeFiles(rootDir: string, curDir = rootDir, out: string[] = []): string[] {
+  if (!existsSync(curDir)) return out;
+  const st = lstatSync(curDir, { throwIfNoEntry: false });
+  if (!st || st.isSymbolicLink() || !st.isDirectory()) return out;
+  for (const entry of readdirSync(curDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    if (entry.isSymbolicLink()) continue;
+    const abs = join(curDir, entry.name);
+    if (entry.isDirectory()) listRelativeFiles(rootDir, abs, out);
+    else if (entry.isFile()) out.push(relative(rootDir, abs).split(sep).join("/"));
+  }
+  return out;
+}
+
+/**
+ * Reconciles and finalizes per-cell reward.json and grading.json after journal settlement so
+ * verdict files never disagree with record.json (covering both co-located runs whose inline
+ * provisional verdicts precede blinded judging and explicit --tasks runs without public prechecks).
+ */
+export function finalizeRunVerdictFiles(options: {
+  out: string;
+  skill: string;
+  journalEntries?: ReadonlyArray<any>;
+  tasksById: ReadonlyMap<string, Record<string, unknown>>;
+  sidecarTasks?: Record<string, Record<string, unknown>>;
+  timeoutMs?: number;
+  precheckSha256?: string | null;
+}): { finalized: number; skipped: number } {
+  const entries: Array<{ cell: { model: string; arm: string; task: string; round: number; trial: number }; record: Record<string, any> }> = [];
+  if (Array.isArray(options.journalEntries)) {
+    for (const item of options.journalEntries) {
+      if (item?.cell && item?.record && typeof item.record === "object") {
+        entries.push({
+          cell: {
+            model: String(item.cell.model),
+            arm: String(item.cell.arm),
+            task: String(item.cell.task),
+            round: Number(item.cell.round ?? 1),
+            trial: Number(item.cell.trial ?? 0),
+          },
+          record: item.record as Record<string, any>,
+        });
+      }
+    }
+  } else {
+    const cellsFile = join(options.out, "cells.ndjson");
+    if (existsSync(cellsFile)) {
+      const latestByKey = new Map<string, { cell: { model: string; arm: string; task: string; round: number; trial: number }; record: Record<string, any> }>();
+      for (const line of readFileSync(cellsFile, "utf8").split("\n")) {
+        if (!line.trim()) continue;
+        try {
+          const parsed = JSON.parse(line);
+          if (parsed?.cell && parsed?.record && typeof parsed.record === "object") {
+            const c = {
+              model: String(parsed.cell.model),
+              arm: String(parsed.cell.arm),
+              task: String(parsed.cell.task),
+              round: Number(parsed.cell.round ?? 1),
+              trial: Number(parsed.cell.trial ?? 0),
+            };
+            latestByKey.set([c.model, c.arm, c.task, c.round, c.trial].join("\u0000"), { cell: c, record: parsed.record as Record<string, any> });
+          }
+        } catch {}
+      }
+      entries.push(...latestByKey.values());
+    }
+  }
+
+  let finalized = 0;
+  let skipped = 0;
+  for (const { cell, record: journalRec } of entries) {
+    if (!journalRec || journalRec.outcome_state === "skipped_math") {
+      skipped++;
+      continue;
+    }
+    const cellDir = join(
+      options.out,
+      "runs",
+      cell.model.replaceAll("/", "_"),
+      cell.arm,
+      cell.task,
+      "r" + cell.round + "-t" + cell.trial,
+    );
+    const cellSt = lstatSync(cellDir, { throwIfNoEntry: false });
+    if (!cellSt || cellSt.isSymbolicLink() || !cellSt.isDirectory()) {
+      skipped++;
+      continue;
+    }
+
+    let trialRec: Record<string, any> = {};
+    const trialFile = join(cellDir, "trial.json");
+    if (existsSync(trialFile)) {
+      try {
+        const parsed = JSON.parse(readFileSync(trialFile, "utf8"));
+        trialRec = (parsed?.record && typeof parsed.record === "object" ? parsed.record : parsed) ?? {};
+      } catch {}
+    }
+
+    const mergedRec: Record<string, any> = {
+      ...trialRec,
+      ...journalRec,
+      model: journalRec.model ?? trialRec.model ?? cell.model,
+      arm: journalRec.arm ?? trialRec.arm ?? cell.arm,
+      task: journalRec.task ?? journalRec.task_id ?? trialRec.task ?? trialRec.task_id ?? cell.task,
+      task_id: journalRec.task_id ?? journalRec.task ?? trialRec.task_id ?? trialRec.task ?? cell.task,
+      round: journalRec.round ?? trialRec.round ?? cell.round,
+      trial: journalRec.trial ?? trialRec.trial ?? cell.trial,
+    };
+
+    let provisionalGrading: GradingRecord | null = null;
+    const gradingFile = join(cellDir, "grading.json");
+    if (existsSync(gradingFile)) {
+      try {
+        const g = JSON.parse(readFileSync(gradingFile, "utf8")) as GradingRecord;
+        if (g && g.schema_version === 1) {
+          if (g.evidence_complete === true && g.regraded_at !== null) {
+            skipped++;
+            continue;
+          }
+          provisionalGrading = g;
+        }
+      } catch {}
+    }
+
+    let provisionalReward: RewardRecord | null = null;
+    const rewardFile = join(cellDir, "reward.json");
+    if (existsSync(rewardFile)) {
+      try {
+        const rw = JSON.parse(readFileSync(rewardFile, "utf8")) as RewardRecord;
+        if (rw && rw.schema_version === 1) provisionalReward = rw;
+      } catch {}
+    }
+
+    let calls: unknown[] | null = null;
+    const callsFile = join(cellDir, "host", "calls.json");
+    if (existsSync(callsFile)) {
+      try {
+        const parsedCalls = JSON.parse(readFileSync(callsFile, "utf8"));
+        if (Array.isArray(parsedCalls)) calls = parsedCalls;
+      } catch {}
+    }
+
+    let delta: { added?: unknown[]; changed?: unknown[]; deleted?: unknown[] } | null = null;
+    const deltaFile = join(cellDir, "delta.json");
+    if (existsSync(deltaFile)) {
+      try {
+        const parsedDelta = JSON.parse(readFileSync(deltaFile, "utf8"));
+        if (parsedDelta && typeof parsedDelta === "object") delta = parsedDelta;
+      } catch {}
+    }
+
+    const transcriptText = readCellTranscript(cellDir).text;
+    const archivedDeliverables = listRelativeFiles(join(cellDir, "deliverables"));
+    const taskObj = options.tasksById.get(cell.task) ?? { id: cell.task };
+    const sidecarEntry = options.sidecarTasks?.[cell.task] ?? null;
+
+    const verdict = finalizeSettledTrialVerdict({
+      skill: options.skill,
+      task: taskObj,
+      trialRecord: mergedRec,
+      provisionalGrading,
+      provisionalReward,
+      sidecarEntry,
+      transcriptText,
+      calls,
+      delta,
+      archivedDeliverables,
+      timeoutMs: options.timeoutMs,
+      precheckSha256: options.precheckSha256,
+    });
+    writeTrialVerdictFiles(cellDir, verdict);
+    finalized++;
+  }
+  return { finalized, skipped };
+}
+
 export async function runManagedRealHost(options: {
   call: any;
   report: any;
@@ -2075,6 +2268,16 @@ export async function runManagedRealHost(options: {
     return 2;
   }
   const effectiveParallel = cacheGuard.effective_parallel;
+  const effectiveControlCache: ControlCacheMode = options.costEvalMode
+    ? { mode: "disabled", read: false, write: false, reason: "disabled via --cost-eval" }
+    : options.controlCache;
+  const costEvalPolicy = options.costEvalMode
+    ? {
+        cost_eval: true,
+        sequential_cost_arms: options.sequentialCostArms === true,
+        cache_cooldown_s: cacheGuard.cooldown_seconds,
+      }
+    : null;
   const out = resume?.dir ?? call.out.path;
   const cacheCooldownTracker =
     cacheGuard.mode === "sequential_with_cooldown"
@@ -2108,6 +2311,11 @@ export async function runManagedRealHost(options: {
       io.err("E_NOT_RESUMABLE grader_lock changed since the run started (evals/precheck.mjs or grader-visible task fields drifted); resume with the original grader or start a new run");
       return 2;
     }
+    const priorCostEvalPolicy = prior.cost_eval_policy ?? null;
+    if (JSON.stringify(priorCostEvalPolicy) !== JSON.stringify(costEvalPolicy)) {
+      io.err("E_NOT_RESUMABLE cost_eval_policy changed since the run started; resume with the original --cost-eval / cooldown flags or start a new run");
+      return 2;
+    }
     if (prior.recovery && !prior.ended) {
       const bin = env.GSTACK_EVALS_DOCKER_BIN || "docker";
       const local = openLocalLedger(call.ledger);
@@ -2119,6 +2327,28 @@ export async function runManagedRealHost(options: {
         settle: (journaled: any) => settleLease(call.record.path, local, recovery.lease_id, undefined, journaledStop(local, recovery.lease_id, journaled)),
       });
       prior.ended = { exit_code: 2, reasons: [], committed: settled.spent_micros, ...(settled.unknown_micros ? { held: settled.unknown_micros } : {}) };
+    }
+  }
+
+  let initialObservedDispatches: ObservedDispatchRow[] = [];
+  if (resume) {
+    const priorSchedulePath = join(out, "gskills-schedule.json");
+    if (existsSync(priorSchedulePath)) {
+      try {
+        const priorSched = JSON.parse(readFileSync(priorSchedulePath, "utf8"));
+        if (!priorSched || typeof priorSched !== "object" || !Array.isArray(priorSched.observed_dispatches)) {
+          throw new Error("missing observed_dispatches array");
+        }
+        initialObservedDispatches = priorSched.observed_dispatches;
+      } catch (err) {
+        io.err(
+          "E_SCHEDULE_STATE_IO corrupt gskills-schedule.json on resume (" +
+            priorSchedulePath +
+            "): " +
+            String((err as Error)?.message ?? err),
+        );
+        return 2;
+      }
     }
   }
 
@@ -2149,27 +2379,6 @@ export async function runManagedRealHost(options: {
   let skippedCells: SkippedCellKey[] = [];
   let archivedControlWorkspaces = new Map<string, WorkspaceArchive>();
   let shellCheckPassedCells = new Map<string, boolean>();
-  let initialObservedDispatches: ObservedDispatchRow[] = [];
-  if (resume) {
-    const priorSchedulePath = join(out, "gskills-schedule.json");
-    if (existsSync(priorSchedulePath)) {
-      try {
-        const priorSched = JSON.parse(readFileSync(priorSchedulePath, "utf8"));
-        if (!priorSched || typeof priorSched !== "object" || !Array.isArray(priorSched.observed_dispatches)) {
-          throw new Error("missing observed_dispatches array");
-        }
-        initialObservedDispatches = priorSched.observed_dispatches;
-      } catch (err) {
-        io.err(
-          "E_SCHEDULE_STATE_IO corrupt gskills-schedule.json on resume (" +
-            priorSchedulePath +
-            "): " +
-            String((err as Error)?.message ?? err),
-        );
-        return 2;
-      }
-    }
-  }
   let observedDispatches: ObservedDispatchRow[] = [...initialObservedDispatches];
   let cacheCtx!: ControlCacheContext;
   let hydrated!: ReturnType<typeof hydrateControlCacheReuse>;
@@ -2217,6 +2426,7 @@ export async function runManagedRealHost(options: {
       ...(heldBefore ? { held_before: heldBefore } : {}),
       repair: resume?.repair ?? null,
       ...(options.stagedPack?.graderLock ? { grader_lock: options.stagedPack.graderLock } : {}),
+      ...(costEvalPolicy ? { cost_eval_policy: costEvalPolicy } : {}),
       recovery: rig.recovery,
     };
     mkdirSync(out, { recursive: true });
@@ -2357,7 +2567,7 @@ export async function runManagedRealHost(options: {
 
     cacheCtx = {
       cacheDir: controlCacheDir(env),
-      mode: options.controlCache,
+      mode: effectiveControlCache,
       names: options.names,
       builds: options.builds,
       skill: options.skill,
@@ -2507,11 +2717,32 @@ export async function runManagedRealHost(options: {
         io.err("WARN control-cache materialize skipped for " + id + ": " + String((err as Error)?.message ?? err));
       }
       executedControlHits++;
-    } else if (options.controlCache.read && !existingReuse.has(id) && rec.outcome_state !== "skipped_math") {
+    } else if (effectiveControlCache.read && !existingReuse.has(id) && rec.outcome_state !== "skipped_math") {
       executedControlMisses++;
     }
   }
   const freshJournal = [...readJournal(out).values()];
+  try {
+    const verdictTasksById = new Map<string, Record<string, unknown>>();
+    for (const t of report.tasks ?? []) {
+      if (t && typeof t.id === "string") verdictTasksById.set(t.id, t as Record<string, unknown>);
+    }
+    for (const t of options.stagedPack?.rawTasks ?? []) {
+      if (t && typeof t.id === "string") verdictTasksById.set(t.id, t as unknown as Record<string, unknown>);
+    }
+    const sidecarTaskMap = (report.contract?.ext?.sidecar?.tasks ?? {}) as Record<string, Record<string, unknown>>;
+    finalizeRunVerdictFiles({
+      out,
+      skill: options.skill,
+      journalEntries: freshJournal,
+      tasksById: verdictTasksById,
+      sidecarTasks: sidecarTaskMap,
+      timeoutMs: call.timeoutS * 1000,
+      precheckSha256: options.stagedPack?.graderLock?.precheck_sha256 ?? null,
+    });
+  } catch (err) {
+    io.err("WARN verdict reconciliation skipped: " + String((err as Error)?.message ?? err));
+  }
   let persistedWrites = 0;
   let persistError: string | null = null;
   try {
@@ -2534,9 +2765,9 @@ export async function runManagedRealHost(options: {
     JSON.stringify(
       {
         schema_version: 1,
-        mode: options.controlCache.mode,
-        hits: options.controlCache.read ? executedControlHits : 0,
-        misses: options.controlCache.read ? executedControlMisses : 0,
+        mode: effectiveControlCache.mode,
+        hits: effectiveControlCache.read ? executedControlHits : 0,
+        misses: effectiveControlCache.read ? executedControlMisses : 0,
         writes: persistedWrites,
         ...(materializeErrors ? { materialize_errors: materializeErrors } : {}),
         ...(persistError ? { write_error: persistError } : {}),

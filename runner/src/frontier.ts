@@ -125,13 +125,23 @@ export interface FailureClassification {
 }
 
 export interface TrialFailureInput {
-  termination?: { kind?: string; code?: string; message?: string; signal?: string | null; exit_code?: number | null } | null;
+  termination?: { kind?: string; code?: string; failure?: string; message?: string; signal?: string | null; exit_code?: number | null } | null;
   outcome_state?: string | null;
   check?: boolean | null;
   pass?: boolean | null;
   turns?: readonly unknown[] | null;
   provider_stop?: { class?: string; raw?: string; http_status?: number | null } | null;
-  usage?: { input_tokens?: number; output_tokens?: number; reasoning_tokens?: number; cached_tokens?: number } | null;
+  usage?: {
+    input_tokens?: number;
+    output_tokens?: number;
+    reasoning_tokens?: number;
+    cached_tokens?: number;
+    input?: number;
+    output?: number;
+    reasoning?: number;
+    cache_read?: number;
+    cache_write?: number;
+  } | null;
   output_caps?: { max_output_tokens?: number | null; output_tokens?: number | null } | null;
   error_message?: string | null;
   http_status?: number | null;
@@ -149,10 +159,13 @@ export function detectEmpty200OrThinkingCap(input: TrialFailureInput): { detecte
   const stopClass = String(input.provider_stop?.class ?? "").toLowerCase();
   const lastTurn = Array.isArray(input.turns) && input.turns.length > 0 ? String(input.turns.at(-1) ?? "") : "";
   const emptyReply = lastTurn.trim().length === 0;
-  const outputTokens = Number(input.usage?.output_tokens ?? input.output_caps?.output_tokens ?? 0);
-  const reasoningTokens = Number(input.usage?.reasoning_tokens ?? 0);
+  const outputTokens = Number(input.usage?.output_tokens ?? input.usage?.output ?? input.output_caps?.output_tokens ?? 0);
+  const reasoningTokens = Number(input.usage?.reasoning_tokens ?? input.usage?.reasoning ?? 0);
   const httpStatus = input.http_status ?? input.provider_stop?.http_status ?? null;
-  if (emptyReply && (stopClass === "max_tokens" || stopClass === "length" || stopClass === "thinking_cap")) {
+  if (
+    emptyReply &&
+    (stopClass === "max_tokens" || stopClass === "length" || stopClass === "thinking_cap" || stopClass === "truncated")
+  ) {
     return {
       detected: true,
       reason: "empty visible reply after hitting provider stop class " + stopClass + " (output_tokens=" + outputTokens + ")",
@@ -197,6 +210,7 @@ export function classifyTrialFailure(input: TrialFailureInput): FailureClassific
 
   const termKind = String(input.termination?.kind ?? "").toLowerCase();
   const termCode = String(input.termination?.code ?? "").toUpperCase();
+  const armFailureKind = String(input.termination?.failure ?? "").toLowerCase();
   const state = String(input.outcome_state ?? "").toLowerCase();
   const detailText = [input.termination?.message, input.error_message, input.provider_stop?.raw]
     .filter((s): s is string => typeof s === "string" && s.trim().length > 0)
@@ -256,7 +270,7 @@ export function classifyTrialFailure(input: TrialFailureInput): FailureClassific
     input.termination?.signal === "SIGKILL" ||
     termCode === "ENOMEM" ||
     termCode === "E_SPAWN" ||
-    termKind === "arm_failure" ||
+    (termKind === "arm_failure" && armFailureKind === "harness_crash") ||
     state === "incomplete:sandbox_error" ||
     state === "incomplete:arm_mismatch" ||
     /\b(out of memory|oom|cannot allocate memory|spawn\s+\S+\s+enoent|sigkill)\b/i.test(detailText)
@@ -322,7 +336,6 @@ export function classifyTrialFailure(input: TrialFailureInput): FailureClassific
     "network_error",
     "provider_error",
     "api_error",
-    "arm_failure",
   ]);
   if (termKind && KNOWN_INFRA_TERM_KINDS.has(termKind)) {
     return {
@@ -330,6 +343,15 @@ export function classifyTrialFailure(input: TrialFailureInput): FailureClassific
       model_failure: false,
       excluded_from_model_pass_rate: true,
       reason: detailText || "non-completed infra termination (" + termKind + (termCode ? ":" + termCode : "") + ")",
+    };
+  }
+
+  if (termKind === "arm_failure") {
+    return {
+      infra_error: null,
+      model_failure: true,
+      excluded_from_model_pass_rate: false,
+      reason: detailText || "arm failure" + (armFailureKind ? " (" + armFailureKind + ")" : ""),
     };
   }
 

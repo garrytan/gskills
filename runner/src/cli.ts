@@ -10,6 +10,8 @@ import { basename, dirname, join, resolve } from "node:path";
 import { ARM_KINDS, armImage, armMismatchProblems, build, hostImage, loadoutFor, type ArmBuild, type ArmKind, type Host } from "./arms.ts";
 import { checkSkillEvals, initSkillEvals, listSkillsWithCoLocatedEvals, loadPublicEvalPack, stagePublicEvalPack, type StagedPublicEvalPack } from "./co-located.ts";
 import {
+  ANTHROPIC_CACHE_COOLDOWN_SECONDS,
+  GEMINI_4_REASONING_MAX_OUTPUT_TOKENS,
   checkAnthropicCacheTtlGuard,
   fingerprintApiKey,
   hashPromptPrefix,
@@ -18,7 +20,7 @@ import {
   type PairedArmSpec,
   type ResourceSpec,
 } from "./frontier.ts";
-import { runManagedRealHost, validateResolverMode } from "./host-exec.ts";
+import { finalizeRunVerdictFiles, runManagedRealHost, validateResolverMode } from "./host-exec.ts";
 import { runPrecheck } from "./precheck.ts";
 import { controlCacheDir, purgeControlCache, resolveControlCacheMode, type ControlCacheMode } from "./control-cache.ts";
 import { alive, ambiguousTaskIds, custodyRefusal, daemonId, DOCKER_LOCK, dockerCleanup, dockerCli, dockerSnapshot, journalLines, KNOWN_CODES, holdPlain, linksOutside, lockDocker, lockOwner, plainHolders, releasePlain, unlockDocker, type Leftover, outsideRoot, plannedSends, replaceFile, runnerBusy, quietLine, readCustody, sentSessions, STATE_SKIP, stopOf, total, writeStatus, type Custody } from "./custody.ts";
@@ -242,7 +244,7 @@ export function splitArgs(
       ? { ...(cpuCeiling !== undefined ? { cpu_count: cpuCeiling } : {}), ...(memCeilingMb !== undefined ? { mem_mb: memCeilingMb } : {}) }
       : null;
 
-  const controlCache = resolveControlCacheMode({ custody: custody !== null, noControlCache, refreshControl });
+  const controlCache = resolveControlCacheMode({ custody: custody !== null, noControlCache: noControlCache || costEvalMode, refreshControl });
   return {
     arms: { skill, host, arms: arms as ArmKind[], gbrain: ours.get("--gbrain") ?? GSKILLS_REQUIRES(), gskills: commit, seed: resolve(ours.get("--seed") ?? DEFAULT_SEED), edited: edited ? resolve(edited) : null, maskGbrain },
     rest,
@@ -420,25 +422,44 @@ export function applyReasoningGuardsToRunnerArgs(
       return { ok: false, code: decision.code, message: decision.message, fix: decision.fix };
     }
     warnings.push(...decision.warnings);
-    if (decision.is_reasoning) {
+    if (decision.is_reasoning && parsedTimeoutMs !== null) {
       requiredTimeoutMs = Math.max(requiredTimeoutMs ?? 0, decision.timeout_ms);
     }
-    if (decision.is_gemini_4 && parsedMaxOut === null && decision.max_output_tokens !== null) {
-      requiredGeminiMaxOut = decision.max_output_tokens;
+    if (
+      decision.is_gemini_4 &&
+      parsedMaxOut !== null &&
+      parsedMaxOut < GEMINI_4_REASONING_MAX_OUTPUT_TOKENS
+    ) {
+      requiredGeminiMaxOut = GEMINI_4_REASONING_MAX_OUTPUT_TOKENS;
+      warnings.push(
+        "raised explicit --max-output-tokens from " +
+          parsedMaxOut +
+          " to " +
+          GEMINI_4_REASONING_MAX_OUTPUT_TOKENS +
+          " for " +
+          decision.model,
+      );
     }
   }
 
-  if (requiredTimeoutMs !== null && (parsedTimeoutMs === null || parsedTimeoutMs < requiredTimeoutMs)) {
+  // Only raise an explicitly passed --timeout < 300s; leave unset --timeout untouched so upstream's 600s default stands.
+  if (requiredTimeoutMs !== null && parsedTimeoutMs !== null && parsedTimeoutMs < requiredTimeoutMs) {
     const sec = String(Math.ceil(requiredTimeoutMs / 1000));
     const idx = out.findIndex((a) => a === "--timeout" || a.startsWith("--timeout="));
-    if (idx < 0) out.push("--timeout", sec);
-    else if (out[idx]!.includes("=")) out[idx] = "--timeout=" + sec;
-    else if (idx + 1 < out.length) out[idx + 1] = sec;
+    if (idx >= 0) {
+      if (out[idx]!.includes("=")) out[idx] = "--timeout=" + sec;
+      else if (idx + 1 < out.length) out[idx + 1] = sec;
+    }
   }
 
-  const allModelsAreGemini4 = models.length > 0 && models.every((m) => isGemini4ReasoningModel(m));
-  if (requiredGeminiMaxOut !== null && parsedMaxOut === null && allModelsAreGemini4) {
-    out.push("--max-output-tokens", String(requiredGeminiMaxOut));
+  // Only raise an explicitly passed --max-output-tokens < 24576 on Gemini 4; leave unset untouched so Neon's 28,672 default stands.
+  if (requiredGeminiMaxOut !== null && parsedMaxOut !== null && parsedMaxOut < requiredGeminiMaxOut) {
+    const capStr = String(requiredGeminiMaxOut);
+    const idx = out.findIndex((a) => a === "--max-output-tokens" || a.startsWith("--max-output-tokens="));
+    if (idx >= 0) {
+      if (out[idx]!.includes("=")) out[idx] = "--max-output-tokens=" + capStr;
+      else if (idx + 1 < out.length) out[idx + 1] = capStr;
+    }
   }
 
   return { ok: true, rest: out, warnings };
@@ -1043,7 +1064,14 @@ async function evalCall(split: Split, env: Env, mode: "run" | "preflight", seen:
   const { runOnRealHost } = await load("src/skill-eval/cli/skill-eval.ts", env);
   const rig = await gbrainRig(builds);
   const out = seen.out;
-  const manifest = { runner: { repo: PIN.repo, commit: PIN.commit }, call: { skill: split.arms.skill, host: split.arms.host, tasks: resolve(call.tasks), models: call.models, tasks_only: call.tasksOnly, judge_model: call.judgeModel, ...(call.stage ? { stage: call.stage } : {}), ...(call.maxOutputTokens !== null && call.maxOutputTokens !== undefined ? { max_output_tokens: call.maxOutputTokens } : {}), ...(call.sessionOutputCap !== null && call.sessionOutputCap !== undefined ? { session_output_cap: call.sessionOutputCap } : {}), ...(call.resolverMode && call.resolverMode !== "static" ? { resolver_mode: call.resolverMode } : {}), ...(split.controlCache.mode !== "enabled" ? { control_cache_mode: split.controlCache.mode } : {}), ...(p.stagedPack ? { grader_lock: p.stagedPack.graderLock } : {}) }, arms: Object.fromEntries(Object.entries(names).map(([n, k]) => [n, { kind: k, key: builds[n]!.key, loadout: { ...builds[n]!.loadout, seed: null, replace: builds[n]!.loadout.replace ? { skill: builds[n]!.loadout.replace!.skill } : null }, gbrain_version: builds[n]!.gbrain_version, gbrain_tree_sha256: builds[n]!.gbrain_tree_sha256, home_tree_sha256: builds[n]!.home_tree_sha256, copies: builds[n]!.copies }])) };
+  const costEvalPolicy = split.costEvalMode
+    ? {
+        cost_eval: true,
+        sequential_cost_arms: split.sequentialCostArms,
+        cache_cooldown_s: split.cacheCooldownS ?? ANTHROPIC_CACHE_COOLDOWN_SECONDS,
+      }
+    : undefined;
+  const manifest = { runner: { repo: PIN.repo, commit: PIN.commit }, call: { skill: split.arms.skill, host: split.arms.host, tasks: resolve(call.tasks), models: call.models, tasks_only: call.tasksOnly, judge_model: call.judgeModel, ...(call.stage ? { stage: call.stage } : {}), ...(call.maxOutputTokens !== null && call.maxOutputTokens !== undefined ? { max_output_tokens: call.maxOutputTokens } : {}), ...(call.sessionOutputCap !== null && call.sessionOutputCap !== undefined ? { session_output_cap: call.sessionOutputCap } : {}), ...(call.resolverMode && call.resolverMode !== "static" ? { resolver_mode: call.resolverMode } : {}), ...(split.controlCache.mode !== "enabled" ? { control_cache_mode: split.controlCache.mode } : {}), ...(costEvalPolicy ? { cost_eval_policy: costEvalPolicy } : {}), ...(p.stagedPack ? { grader_lock: p.stagedPack.graderLock } : {}) }, arms: Object.fromEntries(Object.entries(names).map(([n, k]) => [n, { kind: k, key: builds[n]!.key, loadout: { ...builds[n]!.loadout, seed: null, replace: builds[n]!.loadout.replace ? { skill: builds[n]!.loadout.replace!.skill } : null }, gbrain_version: builds[n]!.gbrain_version, gbrain_tree_sha256: builds[n]!.gbrain_tree_sha256, home_tree_sha256: builds[n]!.home_tree_sha256, copies: builds[n]!.copies }])) };
   const opened = openRun(out, { resume: !!call.resume, snap: p.tasks, skill: full.skill ? readFileSync(full.skill.file) : null, copies: Object.fromEntries(Object.keys(names).filter((n) => builds[n]!.skill).map((n) => [n, readFileSync(builds[n]!.skill!.file)])), manifest });
   if (opened) return io.err(opened), 2;
   seen.owned = true;
@@ -1078,6 +1106,24 @@ async function evalCall(split: Split, env: Env, mode: "run" | "preflight", seen:
     : await runOnRealHost(call, report, io, env, false, rig);
   if (!unchanged()) return io.err("E_TASKS_CHANGED: " + tasksFile + ", its lock or its sidecar changed while the run read it; the record uses the copy saved when the call started (" + join(out, "gskills-tasks") + ")"), Math.max(exit, 2);
   if (call.calibrate) return io.out("RECORD: none (--calibrate runs no trial)"), exit;
+  if (!needsManagedHost) {
+    try {
+      const verdictTasksById = new Map<string, Record<string, unknown>>();
+      for (const t of report.tasks ?? []) {
+        if (t && typeof t.id === "string") verdictTasksById.set(t.id, t as Record<string, unknown>);
+      }
+      const sidecarTaskMap = (report.contract?.ext?.sidecar?.tasks ?? {}) as Record<string, Record<string, unknown>>;
+      finalizeRunVerdictFiles({
+        out,
+        skill: split.arms.skill,
+        tasksById: verdictTasksById,
+        sidecarTasks: sidecarTaskMap,
+        timeoutMs: call.timeoutS * 1000,
+      });
+    } catch (err) {
+      io.err("WARN verdict reconciliation skipped: " + String((err as Error)?.message ?? err));
+    }
+  }
   const record = await writeRecord(out, env);
   for (const f of record.findings) io.err(f);
   if (record.exit) quiet.stop ??= record.classification[0] ?? null;

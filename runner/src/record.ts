@@ -352,7 +352,7 @@ export function openRun(out: string, o: { resume: boolean; snap: TaskSnapshot; s
     const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
     const callIdentityKeys = [...new Set([
       ...Object.keys(o.manifest.call),
-      ...(["grader_lock", "control_cache_mode", "resolver_mode", "stage", "max_output_tokens", "session_output_cap"].filter((k) => saved.call[k] !== undefined)),
+      ...(["grader_lock", "control_cache_mode", "cost_eval_policy", "resolver_mode", "stage", "max_output_tokens", "session_output_cap"].filter((k) => saved.call[k] !== undefined)),
     ])].filter((k) => k !== "tasks");
     const run = [...(same(saved.runner, o.manifest.runner) ? [] : ["runner"]), ...callIdentityKeys.filter((k) => !same(saved.call[k], o.manifest.call[k])), ...(same(armIds(saved.arms), armIds(o.manifest.arms)) ? [] : ["arms"])];
     const [was, now] = [armIds(saved.arms), armIds(o.manifest.arms)];
@@ -600,19 +600,23 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
             http_status: typeof r.http_status === "number" ? r.http_status : null,
             empty_200: r.empty_200 === true,
           });
+          const gradingAuthoritative =
+            hasCompleteGrading &&
+            gradingDoc.grader_override !== true &&
+            gradingDoc.tasks_override !== true;
           const failure =
             classifiedFailure.infra_error !== null
               ? classifiedFailure
-              : hasCompleteGrading && gradingDoc.failure.infra_error !== null
+              : gradingAuthoritative && gradingDoc.failure.infra_error !== null
                 ? gradingDoc.failure
-                : passed === null
+                : passed === null && r.termination?.kind === "completed"
                   ? {
                       infra_error: null,
                       model_failure: false,
                       excluded_from_model_pass_rate: false,
                       reason: null,
                     }
-                  : hasCompleteGrading && !(passed === false && gradingDoc.failure.model_failure === false)
+                  : gradingAuthoritative && !(passed === false && gradingDoc.failure.model_failure === false)
                     ? gradingDoc.failure
                     : classifiedFailure;
           const reconciledCheck: boolean | null =
@@ -750,7 +754,12 @@ export function classify(o: { skill: string; host: string; steps: Step[]; sessio
   const sessionModelFailure = (s: SessionRecord, infra: InfraErrorKind): boolean => {
     if (infra !== null) return false;
     if (typeof s.model_failure === "boolean") return s.model_failure;
-    return s.check === false && s.termination === "completed";
+    return s.termination === "arm_failure" || (s.check === false && s.termination === "completed");
+  };
+  const isScoredSession = (s: SessionRecord, infra: InfraErrorKind): boolean => {
+    if (infra !== null) return false;
+    if (s.check !== null && s.termination === "completed") return true;
+    return sessionModelFailure(s, infra);
   };
   for (const [arm, kind] of Object.entries(o.kinds)) {
     const mine = o.sessions.filter((s) => s.arm === arm);
@@ -759,7 +768,7 @@ export function classify(o: { skill: string; host: string; steps: Step[]; sessio
     const passedCount = mine.filter((s) => s.check === true && s.termination === "completed" && sessionInfraError(s) === null).length;
     const infraCount = mine.filter((s) => sessionInfraError(s) !== null).length;
     const modelFailCount = mine.filter((s) => sessionModelFailure(s, sessionInfraError(s))).length;
-    const scoredCount = mine.filter((s) => sessionInfraError(s) === null && s.check !== null && s.termination === "completed").length;
+    const scoredCount = mine.filter((s) => isScoredSession(s, sessionInfraError(s))).length;
     by_arm[arm] = {
       kind,
       sessions: mine.length,
@@ -811,7 +820,12 @@ export function classify(o: { skill: string; host: string; steps: Step[]; sessio
     .filter((s): s is SessionRecord & { scorecard: TrialScorecard } => Boolean(s.scorecard))
     .map((s) => {
       const infra = sessionInfraError(s);
-      return { scorecard: s.scorecard, infra_error: infra, model_failure: sessionModelFailure(s, infra) };
+      return {
+        scorecard: s.scorecard,
+        infra_error: infra,
+        model_failure: sessionModelFailure(s, infra),
+        scored: isScoredSession(s, infra),
+      };
     });
   const scorecard_summary = scoredCards.length > 0 ? aggregateScorecards(scoredCards) : undefined;
   return {
