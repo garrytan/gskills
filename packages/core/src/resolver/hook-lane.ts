@@ -24,6 +24,7 @@ import { extractRebuildSubcommand, isValidReceiptShape, RECEIPT_CAP_BYTES } from
 import { RANKER_ID, RANKER_VERSION, SUPPORTED_READ_RANKER_VERSIONS } from './index-format.js';
 import { TOKENIZER_ID } from './tokenize.js';
 import { readBookSurfacingGate } from './book-index.js';
+import { readDisabledClaudePlugins } from './sources.js';
 
 export { startLaneWorker } from './lane-worker.js';
 export {
@@ -470,9 +471,17 @@ async function laneTurn(event: 'user-prompt' | 'session-start', harness: LaneHar
     bookSurfacing = null;
   }
 
+  const disabledClaudePlugins = harness === 'claude-code' && catalogs.includes(CLAUDE_PLUGINS_CATALOG)
+    ? readDisabledClaudePlugins(env.CLAUDE_PROJECT_DIR || cwd, {
+        claudeDir: dirname(io.runtime.paths.claudeUserSkillsDir),
+        userHome: env.HOME || env.USERPROFILE || homedir(),
+        managedSettingsPath: env.CLAUDE_MANAGED_SETTINGS_PATH === '' ? null : env.CLAUDE_MANAGED_SETTINGS_PATH,
+      })
+    : [];
+
   const worker = ctl.worker;
   if (!worker || laneWorkerFailed(worker)) return { outcome: 'error', code: 'skill_resolver_internal', catalogs };
-  const posted = await askWorker(worker, { input: { message: prompt, harness, ...turnSettings, ...(sessionId ? { session_id: sessionId } : {}), ...(reset ? { reset_session: true } : {}) }, runtime: io.runtime, catalogs, deadlineMs: Math.max(1, turnLeft() - COMMIT_RESERVE_MS), router, ...(offline ? { offline: true } : {}), ...(turnSettings.exclude?.length ? { preloaded: turnSettings.exclude } : {}), ...(bookSurfacing?.enabled ? { bookSurfacing } : {}) });
+  const posted = await askWorker(worker, { input: { message: prompt, harness, ...turnSettings, ...(sessionId ? { session_id: sessionId } : {}), ...(reset ? { reset_session: true } : {}) }, runtime: io.runtime, catalogs, deadlineMs: Math.max(1, turnLeft() - COMMIT_RESERVE_MS), router, ...(offline ? { offline: true } : {}), ...(turnSettings.exclude?.length ? { preloaded: turnSettings.exclude } : {}), ...(disabledClaudePlugins.length ? { disabledClaudePlugins } : {}), ...(bookSurfacing?.enabled ? { bookSurfacing } : {}) });
   if (posted.error || !posted.output) return { outcome: 'error', code: posted.error?.code ?? 'skill_resolver_internal', catalogs };
   const out = posted.output;
   if ((out.meta.index_stale || out.error?.code === 'skill_index_incompatible') && settings.autoRebuild && io.adapters?.spawn) {
