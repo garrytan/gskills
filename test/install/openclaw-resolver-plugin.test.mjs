@@ -10,6 +10,7 @@ import {
   installOpenclawPlugin,
   migrateLegacyBulkWorkspace,
   renderOpenclawMetaSkill,
+  rollbackOpenclawMetaSkillOp,
   stageOpenclawPlugin,
 } from '../../lib/install/openclaw-plugin.mjs';
 import { Journal, rollback } from '../../lib/install/journal.mjs';
@@ -1009,5 +1010,48 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     const rbWithCli = install(REPO, ['--rollback', '--yes'], rtRbCli.env);
     expect(rbWithCli.status, rbWithCli.out).toBe(0);
     expect(readJson(rtRbCli.cfgPath).plugins?.entries?.[OPENCLAW_PLUGIN_ID]?.hooks?.allowConversationAccess).toBe(false);
+
+    // 12. sessionClassOf fails closed to 'others' when session.dmScope is 'main' or binding overrides to 'main',
+    // and returns 'owner' for verified owner DM only under per-sender dmScope
+    expect(indexMod.sessionClassOf(
+      {},
+      { sessionKey: 'agent:main:dm:owner1', senderId: 'owner1', senderIsOwner: true },
+      { session: { dmScope: 'main' }, commands: { ownerAllowFrom: ['owner1'] } },
+      {},
+    )).toBe('others');
+    expect(indexMod.sessionClassOf(
+      {},
+      { agentId: 'main', sessionKey: 'agent:main:dm:owner1', senderId: 'owner1', senderIsOwner: true },
+      { session: { dmScope: 'per-channel-peer' }, bindings: [{ agentId: 'main', session: { dmScope: 'main' } }], commands: { ownerAllowFrom: ['owner1'] } },
+      {},
+    )).toBe('others');
+    expect(indexMod.sessionClassOf(
+      {},
+      { agentId: 'main', sessionKey: 'agent:main:dm:owner1', senderId: 'owner1', senderIsOwner: true },
+      { session: { dmScope: 'per-channel-peer' }, commands: { ownerAllowFrom: ['owner1'] } },
+      {},
+    )).toBe('owner');
+
+    // 13. Pending workspace_meta_skill rollback refuses overwriting user-edited file without --force
+    const pendingMetaFile = path.join(rtRbCli.root, 'pending-meta', 'skills', 'gskills', 'SKILL.md');
+    fs.mkdirSync(path.dirname(pendingMetaFile), { recursive: true });
+    fs.writeFileSync(pendingMetaFile, 'user customized skill after interrupted write');
+    expect(() => rollbackOpenclawMetaSkillOp({
+      kind: 'workspace_meta_skill',
+      status: 'pending',
+      target: pendingMetaFile,
+      before: null,
+      meta: { before_digest: null, intended_digest: sha256('original generated meta skill') },
+    }, { force: false })).toThrow(/GSKILLS_ROLLBACK_BLOCKED|modified after an interrupted install/);
+    expect(fs.readFileSync(pendingMetaFile, 'utf8')).toBe('user customized skill after interrupted write');
+
+    // 14. pending_restart clears cleanly when gateway is loaded and live hash already equals staged bundle
+    const stClear = readJson(rtSame.paths.state);
+    stClear.harnesses.openclaw.live_bundle_sha256 = stClear.harnesses.openclaw.bundle_sha256;
+    stClear.harnesses.openclaw.pending_restart = true;
+    writeJson(rtSame.paths.state, stClear, 0o600);
+    const reinstClear = install(REPO, ['--harness', 'openclaw', '--resolver-only', '--yes', '--no-schedule'], { ...rtSame.env, FAKE_OC_GATEWAY_STATE: 'loaded' });
+    expect(reinstClear.status, reinstClear.out).toBe(0);
+    expect(readJson(rtSame.paths.state).harnesses.openclaw.pending_restart).toBe(false);
   });
 });
