@@ -34,10 +34,14 @@ const HARDWARE_SLUGS = [
   'engineering-blueprint-pdf',
   'hardware-supply-chain',
   'image-sensors-nakamura',
+  'incropera-thermal-design',
   'injection-molding-malloy',
   'kicad-atopile-pcb',
   'parametric-cad-prototype',
+  'precision-machine-design',
   'printed-circuits-coombs',
+  'reliability-dfmea',
+  'shigley-structural-fea',
   'spi-bogatin',
   'technical-drawing-giesecke',
 ];
@@ -68,7 +72,7 @@ function loadHardwareSkills() {
   });
 }
 
-describe('hardware composable skill set (15 skills, full registration & offline verification)', () => {
+describe('hardware composable skill set (19 skills, full registration & offline verification)', () => {
   test('hardware set is registered in sets.json (not default) and brain-modes.json with validateComposeGraph returning 0 errors and 0 warnings', () => {
     const skills = loadHardwareSkills();
     const sets = JSON.parse(fs.readFileSync(path.join(REPO, 'sets.json'), 'utf8')).sets;
@@ -112,6 +116,27 @@ describe('hardware composable skill set (15 skills, full registration & offline 
       'image-sensors-nakamura': [['art-of-electronics', 'optional']],
       'embedded-systems-white': [['art-of-electronics', 'optional']],
       'injection-molding-malloy': [['dfm-bralla', 'optional']],
+      'precision-machine-design': [
+        ['technical-drawing-giesecke', 'optional'],
+        ['shigley-structural-fea', 'optional'],
+        ['dfm-bralla', 'optional'],
+      ],
+      'shigley-structural-fea': [
+        ['dfm-bralla', 'optional'],
+        ['injection-molding-malloy', 'optional'],
+      ],
+      'incropera-thermal-design': [
+        ['printed-circuits-coombs', 'optional'],
+        ['bms-andrea', 'optional'],
+        ['injection-molding-malloy', 'optional'],
+      ],
+      'reliability-dfmea': [
+        ['printed-circuits-coombs', 'optional'],
+        ['shigley-structural-fea', 'optional'],
+        ['incropera-thermal-design', 'optional'],
+        ['bms-andrea', 'optional'],
+        ['dfm-bralla', 'optional'],
+      ],
     };
     for (const [slug, expected] of Object.entries(expectedOptionalEdges)) {
       const meta = parseSkillComposeMeta(skills.find((s) => s.slug === slug).text, { slug });
@@ -161,6 +186,38 @@ describe('hardware composable skill set (15 skills, full registration & offline 
     expect(kicadText).toContain('--subst-models');
     expect(kicadText).toContain('os.replace');
     expect(kicadText).toContain('*-Edge_Cuts.*');
+
+    const pmdRefsDir = path.join(REPO, 'skills', 'precision-machine-design', 'references');
+    const pmdRefs = fs.readdirSync(pmdRefsDir).filter((f) => f.endsWith('.md')).sort();
+    expect(pmdRefs).toEqual([
+      'actuators-sensors-and-metrology.md',
+      'bearings-flexures-and-kinematic-mounts.md',
+      'error-budgets-and-htm.md',
+      'structural-loops-and-materials.md',
+    ]);
+    for (const refFile of pmdRefs) {
+      const refText = fs.readFileSync(path.join(pmdRefsDir, refFile), 'utf8');
+      expect(Buffer.byteLength(refText), refFile).toBeLessThanOrEqual(8 * 1024);
+      expect(refText.startsWith('---'), refFile + ' must not carry YAML frontmatter').toBe(false);
+    }
+
+    const shigleyText = skills.find((s) => s.slug === 'shigley-structural-fea').text;
+    const shigleyBody = extractFrontmatter(shigleyText).body;
+    expect(Buffer.byteLength(shigleyBody), 'shigley-structural-fea body <= 8 KB').toBeLessThanOrEqual(8 * 1024);
+    expect(shigleyText).toContain('2nd-order (10-node quadratic) tetrahedral elements');
+    expect(shigleyText).toContain('mesh convergence');
+    expect(shigleyText).toContain('wave or Belleville spring washers under conical countersunk FHCS heads');
+    expect(shigleyText).toContain('K_t >= 1.6');
+    expect(shigleyText).toContain('100%-solid modifier cylinder');
+    expect(shigleyText).toContain('0.8 mm');
+    expect(shigleyText).toContain('T_op >= HDT - 20 C');
+    const incroperaText = skills.find((s) => s.slug === 'incropera-thermal-design').text;
+    expect(incroperaText).toContain('40–60%');
+    expect(incroperaText).toContain('T_j <= T_j_max - 15 C');
+    const dfmeaText = skills.find((s) => s.slug === 'reliability-dfmea').text;
+    expect(dfmeaText).toContain('Action Priority');
+    expect(dfmeaText).toContain('Norris-Landzberg');
+    expect(dfmeaText).toContain('B10');
   });
 
   test('hardware-supply-chain DigiKey env pair enforces any_of_min: 2 via aggregateReadiness while remaining optional overall', async () => {
@@ -181,7 +238,7 @@ describe('hardware composable skill set (15 skills, full registration & offline 
     expect(await checkDk({ DIGIKEY_CLIENT_ID: 'id', DIGIKEY_CLIENT_SECRET: 'secret' })).toEqual({ overall: 'not_required', pairReadiness: 'ready' });
   });
 
-  test('all 15 skills have single-line YAML descriptions, valid frontmatter, brain_mode: none, accurate mutating flags, zero env leaks, and clean credentials', () => {
+  test('all 19 skills have single-line YAML descriptions, valid frontmatter, brain_mode: none, accurate mutating flags, zero env leaks, and clean credentials', () => {
     const MUTATING_SLUGS = new Set([
       'blender-cad-render',
       'engineering-blueprint-pdf',
@@ -244,10 +301,15 @@ describe('hardware composable skill set (15 skills, full registration & offline 
     }
   });
 
-  test('zero private path leaks, sensitive-data hits, or content-policy hits across all 30 hardware files, and gskills mine lint passes', () => {
+  test('zero private path leaks, sensitive-data hits, or content-policy hits across all hardware skill and reference files, and gskills mine lint passes', () => {
     for (const slug of HARDWARE_SLUGS) {
       const skillDir = path.join(REPO, 'skills', slug);
-      for (const fileName of ['SKILL.md', 'routing-eval.jsonl']) {
+      const refDir = path.join(skillDir, 'references');
+      const refFiles = fs.existsSync(refDir)
+        ? fs.readdirSync(refDir).filter((f) => f.endsWith('.md')).sort().map((f) => path.join('references', f))
+        : [];
+      expect(refFiles.length, slug + ' reference cap <= 4').toBeLessThanOrEqual(4);
+      for (const fileName of ['SKILL.md', 'routing-eval.jsonl', ...refFiles]) {
         const rel = path.join('skills', slug, fileName);
         const text = fs.readFileSync(path.join(REPO, rel), 'utf8');
         expect(checkBytes(rel, Buffer.from(text)), rel).toEqual([]);
@@ -275,7 +337,7 @@ describe('hardware composable skill set (15 skills, full registration & offline 
     }
   }, 30000);
 
-  test('routing-eval.jsonl schema (20 rows x 15 skills = 300 rows) and offline full-catalog discovery check', async () => {
+  test('routing-eval.jsonl schema (20 rows x 19 skills = 380 rows) and offline full-catalog discovery check', async () => {
     const allRows = [];
     for (const slug of HARDWARE_SLUGS) {
       const raw = fs.readFileSync(path.join(REPO, 'skills', slug, 'routing-eval.jsonl'), 'utf8');
@@ -345,6 +407,8 @@ describe('hardware composable skill set (15 skills, full registration & offline 
       expect((await catalogStatus('full-hw', { runtime })).receipt.skill_count).toBe(Object.keys(modes).length);
 
       const hwSet = new Set(HARDWARE_SLUGS);
+      const perSkillPos = new Map(HARDWARE_SLUGS.map((s) => [s, 0]));
+      const perSkillUngated = new Map(HARDWARE_SLUGS.map((s) => [s, 0]));
       let posHits = 0;
       let ungatedPosHits = 0;
       let posTop1 = 0;
@@ -358,13 +422,19 @@ describe('hardware composable skill set (15 skills, full registration & offline 
         );
         const ids = (output.suggestions ?? []).map((s) => s.id);
         if (row.expected_skill === slug) {
-          if (ids.includes(slug)) posHits++;
+          if (ids.includes(slug)) {
+            posHits++;
+            perSkillPos.set(slug, perSkillPos.get(slug) + 1);
+          }
           if (ids[0] === slug) posTop1++;
           const { output: ungated } = await resolveSkills(
             { message: row.intent, harness: 'codex', top_gate: 0 },
             { runtime, catalogs: ['full-hw'], router: false },
           );
-          if ((ungated.suggestions ?? []).some((s) => s.id === slug)) ungatedPosHits++;
+          if ((ungated.suggestions ?? []).some((s) => s.id === slug)) {
+            ungatedPosHits++;
+            perSkillUngated.set(slug, perSkillUngated.get(slug) + 1);
+          }
         } else if (row.expected_skill !== null) {
           if (ids.includes(row.expected_skill)) nbHits++;
         } else {
@@ -372,11 +442,15 @@ describe('hardware composable skill set (15 skills, full registration & offline 
           if (ids[0] && hwSet.has(ids[0])) nullHardwareTop1++;
         }
       }
-      expect(ungatedPosHits).toBeGreaterThanOrEqual(140);
-      expect(posHits).toBeGreaterThanOrEqual(130);
-      expect(posTop1).toBeGreaterThanOrEqual(115);
-      expect(nbHits).toBeGreaterThanOrEqual(95);
-      expect(nullEmpty).toBeGreaterThanOrEqual(40);
+      for (const slug of HARDWARE_SLUGS) {
+        expect(perSkillUngated.get(slug), slug + ' ungated positive hits').toBeGreaterThanOrEqual(7);
+        expect(perSkillPos.get(slug), slug + ' gated positive hits').toBeGreaterThanOrEqual(6);
+      }
+      expect(ungatedPosHits).toBeGreaterThanOrEqual(175);
+      expect(posHits).toBeGreaterThanOrEqual(165);
+      expect(posTop1).toBeGreaterThanOrEqual(145);
+      expect(nbHits).toBeGreaterThanOrEqual(120);
+      expect(nullEmpty).toBeGreaterThanOrEqual(52);
       expect(nullHardwareTop1).toBeLessThanOrEqual(2);
 
       for (const msg of [

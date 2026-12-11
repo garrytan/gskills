@@ -1,19 +1,13 @@
 ---
 name: comedy-video-skit
 version: 1.0.0
-description: |
-  Write a prompt for a short comedy video from an AI video model (Seedance,
-  Veo, Sora, Kling or similar): a ten to thirty second skit built
-  backwards from one punchline that lands on something visible, played
-  completely straight, with timed beats, a silent pause before the twist and
-  a list of what the model must not do. Keeps real, identifiable people out
-  unless they agreed.
+description: "Write a 10-to-30-second comedy skit prompt for an AI video generation model (Seedance, Veo, Sora, Kling), structured backwards from one visual punchline with timed beats, a deadpan silent beat before the twist, and negative constraints."
 triggers:
-  - "funny video prompt"
+  - "comedy video model prompt"
   - "comedy skit for a video model"
   - "meme video idea with a twist ending"
   - "seedance comedy prompt"
-  - "short funny ai video"
+  - "short ai comedy skit video"
 tools:
   - exec
   - read
