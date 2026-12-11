@@ -539,6 +539,7 @@ describe('tools/proposals/triage.mjs bounded in-memory diff audit', () => {
     const perfRes = checkLicenseHygiene([{ label: 'prose', text: evilHashLine }]);
     const elapsedMs = performance.now() - t0;
     expect(perfRes.ok).toBe(true);
+    // gstack-timing-ok: linear-time O(n) ReDoS bound on 10k-char comment payload is the contract
     expect(elapsedMs).toBeLessThan(50);
 
     const multiBad = checkLicenseHygiene([{ label: 'SKILL.md', text: '---\nlicense:\n  Proprietary-Internal\n---\n' }]);
