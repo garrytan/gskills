@@ -1,19 +1,17 @@
 ---
 name: cron-doctor
 version: 1.0.0
-description: |
-  A read-only health check of your scheduled jobs and the data they keep
-  fresh. From each job's run log it finds failure streaks, runs that never
-  finished, jobs that went silent, jobs that run but report nothing, stale
-  outputs and jobs with no logging; for each data source you name it checks
-  the newest file against the freshness limit you set. Prints a grouped
-  report and changes nothing.
+description: "Read-only health audit of scheduled jobs, crontabs, and data freshness: inspects crontab entries for DST traps, missing flock locking, PATH issues, and log redirection, checks run logs for failure streaks, silent or unfinished jobs, and verifies output freshness against your limits without changing anything."
 triggers:
   - "cron doctor"
+  - "crontab audit"
+  - "fix crontab"
+  - "cron DST"
+  - "cron flock"
+  - "audit crontab for DST flock PATH and logging"
   - "which cron jobs are broken"
   - "cron health check"
   - "are my scheduled jobs running"
-  - "is my data fresh"
   - "check data freshness"
   - "cron report card"
 tools:

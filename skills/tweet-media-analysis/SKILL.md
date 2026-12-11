@@ -1,12 +1,7 @@
 ---
 name: tweet-media-analysis
 version: 1.0.0
-description: |
-  Look at the images and video stills attached to an X post before
-  summarising, quoting, judging or filing it. The picture is often the actual
-  claim (a screenshot of a headline, a chart, another post), and a read of
-  the text alone gets it wrong. Fetches the post and its media with the
-  user's own X API token, or works from images the user pastes.
+description: "Look at the images and video stills attached to an X post before summarising, quoting, judging or filing it. The picture is often the actual claim (a screenshot of a headline, a chart, another post), and a read of the text alone gets it wrong. Fetches the post and its media with the user's own X API token, or works from images the user pastes."
 triggers:
   - "what's in the image on this post"
   - "analyze this tweet"
@@ -30,6 +25,8 @@ credentials:
     offline_capable: true
     via: direct
     env_fallback: X_BEARER_TOKEN
+hardening_docs:
+  - hardening.md
 ---
 
 # Look at a post's media first

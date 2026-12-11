@@ -1,10 +1,7 @@
 ---
 name: idea-registry
 version: 1.0.0
-description: |
-  Maintain an IDEA_REGISTRY.md per project: numbered, dated, sourced feature
-  ideas moving from idea to specced, in progress, shipped or rejected,
-  reconciled against releases.
+description: "Maintain an IDEA_REGISTRY.md per project: numbered, dated, sourced feature ideas moving from idea to specced, in progress, shipped or rejected, reconciled against releases."
 triggers:
   - "idea registry"
   - "idea_registry"
@@ -16,6 +13,8 @@ writes_pages: true
 writes_to:
   - projects/
 proactive: on-request
+hardening_docs:
+  - hardening.md
 ---
 
 # Idea registry

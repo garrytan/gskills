@@ -1,24 +1,21 @@
 ---
 name: make-html
 version: 1.0.0
-description: |
-  Turn notes or a report into one self-contained HTML file that opens offline,
-  survives being emailed or moved, and prints cleanly: CSS in one style block,
-  images embedded as data, system fonts, no external scripts, stylesheets or
-  fonts. Builds from Markdown with pandoc, or checks a page written by hand
-  against the same single-file rules plus a short list of design mistakes.
+description: "Build or audit a self-contained single-file HTML page from Markdown, research notes, speaking notes, or pricing tables with inline CSS, data-URI images, print rules, and zero external network dependencies via scripts/build.mjs and scripts/check.mjs."
 triggers:
-  - "make an html page"
-  - "standalone html"
-  - "single-file html"
-  - "turn this into a web page"
-  - "html version of this report"
+  - "make an html page from research or speaking notes"
+  - "standalone html of this pricing comparison offline"
+  - "check my single-file html report for external network loads"
+  - "turn this into a scrolling web page in one file"
+  - "make-html build and check"
 tools:
   - exec
   - read
   - write
 mutating: false
 proactive: on-request
+hardening_docs:
+  - hardening.md
 ---
 
 # Make a single-file HTML page

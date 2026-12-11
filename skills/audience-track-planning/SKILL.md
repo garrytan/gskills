@@ -1,11 +1,7 @@
 ---
 name: audience-track-planning
 version: 1.0.0
-description: |
-  Plan the parallel tracks of a conference or event by who will be in the
-  room: tag each talk with the audience it serves, keep each audience in one
-  room so its talks run one after another, then check every time slot so no
-  two talks for the same people run at once. Ends with a room-by-slot grid.
+description: "Plan the parallel tracks of a conference or event by who will be in the room: tag each talk with the audience it serves, keep each audience in one room so its talks run one after another, then check every time slot so no two talks for the same people run at once. Ends with a room-by-slot grid."
 triggers:
   - "plan the conference tracks"
   - "group these talks into tracks"
@@ -17,6 +13,8 @@ tools:
   - read
   - write
 mutating: true
+hardening_docs:
+  - hardening.md
 ---
 
 # Audience track planning

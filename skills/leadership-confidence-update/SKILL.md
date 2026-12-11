@@ -1,12 +1,7 @@
 ---
 name: leadership-confidence-update
 version: 1.0.0
-description: |
-  Draft a short message to leaders who are worried about a person, a team or
-  a project, after the user has looked into it themselves: a verdict earned
-  by what they saw, the real cause, the controls now in place with owners and
-  dates, and when leaders get the next update. Calms people while keeping
-  risk visible, never excusing misses or promising outcomes.
+description: "Draft a short message to leaders who are worried about a person, a team or a project, after the user has looked into it themselves: a verdict earned by what they saw, the real cause, the controls now in place with owners and dates, and when leaders get the next update. Calms people while keeping risk visible, never excusing misses or promising outcomes."
 triggers:
   - "reassure leadership"
   - "leaders are worried about"
@@ -18,6 +13,8 @@ tools:
   - write
 mutating: false
 proactive: on-request
+hardening_docs:
+  - hardening.md
 ---
 
 # Leadership confidence update

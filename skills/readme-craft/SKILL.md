@@ -4,9 +4,11 @@ version: 1.0.0
 description: "Lint and overhaul a repository README.md via scripts/readme-lint.mjs and the README.md gate."
 triggers:
   - "lint README"
-  - "README.md"
   - "readme-lint"
   - "overhaul README.md"
+  - "rewrite README.md"
+  - "write a README.md"
+  - "audit README.md for broken links and filler"
   - "README.md quickstart"
 tools:
   - exec

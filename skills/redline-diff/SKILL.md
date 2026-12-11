@@ -1,12 +1,7 @@
 ---
 name: redline-diff
 version: 1.0.0
-description: |
-  Show the edits from an earlier version of a document to a later one (an essay, a
-  contract, a plan, a policy, a README): a side-by-side redline, paragraph by
-  paragraph with word-level highlights, every paragraph shown exactly once
-  and in order, as an offline HTML page and a printable landscape PDF, plus
-  a summary of the changes that matter.
+description: "Show the edits from an earlier version of a document to a later one (an essay, a contract, a plan, a policy, a README): a side-by-side redline, paragraph by paragraph with word-level highlights, every paragraph shown exactly once and in order, as an offline HTML page and a printable landscape PDF, plus a summary of the changes that matter."
 triggers:
   - "redline these drafts"
   - "side-by-side redline of a revised document"
@@ -22,6 +17,8 @@ mutating: false
 proactive: on-request
 env:
   - GSKILLS_BROWSER
+hardening_docs:
+  - hardening.md
 ---
 
 # Document diff: side by side, paragraph by paragraph

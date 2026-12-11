@@ -1,12 +1,7 @@
 ---
 name: skill-promise-audit
 version: 1.0.0
-description: |
-  Check what each skill's SKILL.md promises against what is really on disk:
-  the scripts it says it runs, the files and folders it says it writes, the
-  documents it says to read, and whether it claims a schedule no job runs.
-  Each claim and each skill gets a verdict: kept, stale-doc, unimplemented
-  or unverifiable, written to a dated ledger. Read-only apart from the ledger.
+description: "Check what each skill's SKILL.md promises against what is really on disk: the scripts it says it runs, the files and folders it says it writes, the documents it says to read, and whether it claims a schedule no job runs. Each claim and each skill gets a verdict (kept, stale-doc, unimplemented, or unverifiable) written to a dated ledger."
 triggers:
   - "skill promise audit"
   - "does this skill do what it says"

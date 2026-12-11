@@ -1,14 +1,15 @@
 ---
 name: art-of-electronics
 version: 1.0.0
-description: "Practical electronics, power-budget, decoupling, grounding, protection, bus-interfacing (I2C/SPI/USB/MIPI), and low-noise hardware rules distilled from Horowitz & Hill's The Art of Electronics (3rd Ed.). Composable standalone or with PCB layout, EMC review, and hardware blueprint workflows."
+description: "Practical electronics and circuit schematic audit rules from Horowitz & Hill's The Art of Electronics (3rd Ed.): rail peak current power budgets and regulator headroom, IC bypass and bulk decoupling, reverse-polarity input protection, shared ground return drop, 5V-to-3.3V back-powering and SPI contention, high-impedance analog bias return and ADC sampling buffers, I2C pull-ups, and pushbutton debounce circuits."
 triggers:
-  - "circuit schematic audit"
-  - "rail power budget"
-  - "i2c pull-up calculation"
-  - "ic decoupling and grounding"
-  - "switch debounce circuit"
-  - "voltage level shifter check"
+  - "art of electronics"
+  - "art of electronics workflow"
+  - "circuit schematic rail power budget and regulator headroom"
+  - "5V to 3.3V back-powering interface and SPI contention"
+  - "IC bypass capacitor decoupling and reverse-polarity protection"
+  - "high-impedance analog bias return and ADC divider buffer"
+  - "pushbutton switch debounce circuit and i2c pull-up"
 tools:
   - read
 mutating: false

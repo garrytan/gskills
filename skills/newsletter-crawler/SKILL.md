@@ -1,19 +1,14 @@
 ---
 name: newsletter-crawler
 version: 1.0.0
-description: |
-  Turn a newsletter the user received into knowledge: pull the article links
-  out of the email (skipping unsubscribe, social, sponsor and tracking links),
-  read each linked article, and write a short summary per article with the
-  people, companies and ideas it mentions and how much it matters to the
-  user, saved to the brain with links back to the sources.
+description: "Crawl a received newsletter issue (.eml, HTML email, or web roundup URL), extract its linked articles while skipping opt-out, social, sponsor, and tracking links, read each linked piece, and save concise brain summaries ranked by relevance to the user."
 triggers:
-  - "crawl this newsletter"
-  - "read the links in this newsletter"
-  - "summarize every article in this newsletter"
-  - "process my newsletters"
+  - "crawl this newsletter email"
+  - "extract links from newsletter.eml"
+  - "read the linked articles in this newsletter issue"
+  - "read this newsletter roundup issue and rank the best pieces"
+  - "process forwarded newsletter issues"
   - "newsletter crawler"
-  - "what's worth reading in this newsletter"
 tools:
   - exec
   - read

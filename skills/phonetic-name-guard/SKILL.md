@@ -14,6 +14,8 @@ tools:
   - search
 mutating: false
 proactive: event
+hardening_docs:
+  - hardening.md
 ---
 
 # Phonetic name guard

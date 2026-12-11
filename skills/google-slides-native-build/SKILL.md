@@ -1,14 +1,14 @@
 ---
 name: google-slides-native-build
 version: 1.0.0
-description: "Generate native editable Google Slides presentations via scripts/native-slides.mjs from JSON layouts on the 720 x 405 pt widescreen canvas: validates typography minimums, margins, and anti-placeholder copy, emits deterministic .pptx packages for Google Drive Slides conversion, runs dual-critic rendered-PNG verification, and documents safe browser edits."
+description: "Generate or edit native Google Slides presentations via scripts/native-slides.mjs on the 720 x 405 pt widescreen canvas: build editable vector shapes and tables, duplicate standup pages, convert .pptx into Google Drive Slides, and verify rendered PNGs."
 triggers:
   - "native google slides"
-  - "editable google slides, not screenshots"
-  - "build this slide in google slides with real shapes"
-  - "rebuild this slide as native shapes"
+  - "editable google slides shapes instead of screenshots"
+  - "add an editable page to our shared Google Slides presentation"
+  - "duplicate a page in our Google Slides standup file"
+  - "convert this pptx into Google Drive Slides and inspect"
   - "edit the live google slides deck"
-  - "convert this pptx into google slides and check it"
 tools:
   - exec
   - read
@@ -68,7 +68,7 @@ Always target Google Slides' standard 16:9 page; PowerPoint widescreen slides re
 
 | Quantity | Value |
 |---|---|
-| Google Slides 16:9 page | 10 x 5.625 in = 720 x 405 pt = 9,144,000 x 5,143,500 EMU |
+| Google Slides 16:9 canvas | 10 x 5.625 in = 720 x 405 pt = 9,144,000 x 5,143,500 EMU |
 | One point | 12,700 EMU |
 | One inch | 72 pt = 914,400 EMU |
 | Audit canvas | 1200 x 675 px (size critics judge renders at) |

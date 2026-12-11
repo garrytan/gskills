@@ -1,10 +1,12 @@
 ---
 name: spi-bogatin
 version: 1.0.0
-description: "High-speed PCB signal and power integrity, return-path routing, reflections, lossy laminates, NEXT/FEXT crosstalk, differential pairs, S-parameters, and FDTIM PDN rules distilled from Eric Bogatin's Signal and Power Integrity — Simplified (3rd Ed.). Optionally composes printed-circuits-coombs and emc-engineering-ott."
+description: "High-speed PCB signal and power integrity rules from Eric Bogatin's Signal and Power Integrity — Simplified (3rd Ed.): rise-time bandwidth budgeting, source series termination for round-trip reflections and ringing, dielectric vs copper insertion-loss budget, via stub backdrill ceilings, NEXT/FEXT crosstalk, S-parameters, and FDTIM PDN decoupling."
 triggers:
   - "signal integrity review"
   - "bogatin rules of thumb"
+  - "dielectric loss vs copper loss insertion-loss budget"
+  - "source series termination from line impedance and driver resistance"
   - "via stub backdrill ceiling"
   - "pdn anti-resonance decoupling"
   - "next and fext crosstalk"

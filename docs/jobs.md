@@ -62,7 +62,7 @@ Flagship workflows you can try right away.
 
 Say something like: "Turn my weekly client-intake routine into a verified, reusable automation skill."
 
-- **Skill:** [automate-workflow](../skills/automate-workflow/SKILL.md), in the scheduled-jobs set. Turn a repeated work or personal workflow into a reusable, event-driven agent skill.
+- **Skill:** [automate-workflow](../skills/automate-workflow/SKILL.md), in the scheduled-jobs set. Turn a repeated work or personal workflow into a deterministic automation script, structured workflow spec, or verified reusable agent skill with tacit decision rules, destination...
 - **Works:** standalone (no GBrain needed; included in a default 108-skill standalone install).
 - **It needs:** Your goal and a plain-English walkthrough of how you do the task today (plus Node.js 20.11+ to run the spec and skill validator). Works standalone on Claude Code and Codex; on OpenClaw, install via linked GBrain or copy into your workspace skills folder.
 - **Saves to your brain:** no.
@@ -129,7 +129,7 @@ git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install
 
 Say something like: "Prep me for my 3pm call with the founders of Example Robotics."
 
-- **Skill:** [interview-prep](../skills/interview-prep/SKILL.md), in the default set. Prepare the user for a meeting with people outside their circle: an interview they are giving or running, a podcast, panel or fireside, a partner, customer or investor call, a...
+- **Skill:** [interview-prep](../skills/interview-prep/SKILL.md), in the default set. Prepare a crux-first guest or attendee prep brief from the user's brain notes and public sources before an upcoming podcast interview, conference panel, customer, investor, or...
 - **Works:** standalone (no GBrain needed; included in a default 108-skill standalone install).
 - **It needs:** Who you are meeting. What your brain already holds about them makes the brief better; on a new brain, paste the invite or the agenda.
 - **Saves to your brain:** yes, after asking you once ([why](#before-your-first-save)).
@@ -144,7 +144,7 @@ git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install
 
 Say something like: "What did I miss?"
 
-- **Skill:** [catch-up](../skills/catch-up/SKILL.md), in the default set. The "since you were last here" brief at the start of a session: who is waiting on the user, what is on the calendar today and tomorrow, which promises are coming due, and what...
+- **Skill:** [catch-up](../skills/catch-up/SKILL.md), in the default set. Build the 'since you were last here' catch-up brief at session start: who is waiting on the user across inbox and open loops, today's priorities and schedule, due promises, and...
 - **Works:** requires a linked [GBrain](install.md#install) (not installed by a standalone install until you configure GBrain and run `gskills link-brain`).
 - **It needs:** Your mail and calendar in your brain. [Connect your mail and calendar](mail-and-calendar.md) shows how, and how to keep imported mail out of GBrain's extraction before the first sync.
 - **Saves to your brain:** only after you say yes to a sync or to full meeting prep ([why](#before-your-first-save)).
@@ -195,7 +195,7 @@ git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install
 
 Say something like: "Here's this week's issue of Example Weekly. Pull out what matters to me."
 
-- **Skill:** [newsletter-crawler](../skills/newsletter-crawler/SKILL.md), in the default set. Turn a newsletter the user received into knowledge: pull the article links out of the email (skipping unsubscribe, social, sponsor and tracking links), read each linked article,...
+- **Skill:** [newsletter-crawler](../skills/newsletter-crawler/SKILL.md), in the default set. Crawl a received newsletter issue (.eml, HTML email, or web roundup URL), extract its linked articles while skipping opt-out, social, sponsor, and tracking links, read each linked...
 - **Works:** standalone (no GBrain needed; included in a default 108-skill standalone install).
 - **It needs:** The newsletter: a forwarded email (an .eml file), its HTML or the link to its web version.
 - **Saves to your brain:** yes, after asking you once ([why](#before-your-first-save)).

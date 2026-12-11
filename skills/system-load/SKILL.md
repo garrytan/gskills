@@ -1,14 +1,7 @@
 ---
 name: system-load
 version: 1.0.0
-description: |
-  Check whether this computer, server or container has room before a heavy
-  job (a render, a big export, a batch of conversions or thumbnails, a
-  build), and hold the job until it does. Measures real current CPU (two
-  samples, never the lifetime averages ps shows), memory, disk and the
-  container's own CPU and memory limits, and explains slowness or jobs killed
-  for memory. Batch scripts can wait for capacity with backoff, using limits
-  the user sets.
+description: "Check whether this computer, server or container has room before a heavy job (a render, a big export, a batch of conversions or thumbnails, a build), and hold the job until it does. Measures real current CPU (two samples, never the lifetime averages ps shows), memory, disk and the container's own CPU and memory limits, and explains slowness or jobs killed for memory. Batch scripts can wait for capacity with backoff, using limits the user sets."
 triggers:
   - "system load"
   - "check cpu"
@@ -23,6 +16,8 @@ tools:
   - exec
 mutating: false
 proactive: event
+hardening_docs:
+  - hardening.md
 ---
 
 # System load: real numbers, and waiting while the machine is busy

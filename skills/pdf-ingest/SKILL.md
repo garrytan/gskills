@@ -1,12 +1,7 @@
 ---
 name: pdf-ingest
 version: 1.0.0
-description: |
-  Read a PDF the user has (a book, report, paper, deck or long document) into
-  the brain: full text with page numbers, figures, a synthesis page, and new
-  facts added to the pages they belong on instead of copied into a new one.
-  Notes scanned pages and restriction markings such as "confidential" or "do
-  not distribute", and follows them.
+description: "Read a PDF the user has (a book, report, paper, deck or long document) into the brain: full text with page numbers, figures, a synthesis page, and new facts added to the pages they belong on instead of copied into a new one. Notes scanned pages and restriction markings such as \"confidential\" or \"do not distribute\", and follows them."
 triggers:
   - "ingest this pdf"
   - "read this pdf into the brain"
@@ -27,6 +22,8 @@ writes_to:
   - people/
   - companies/
 proactive: on-request
+hardening_docs:
+  - hardening.md
 ---
 
 # PDF ingest
