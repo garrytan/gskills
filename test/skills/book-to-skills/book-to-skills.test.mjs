@@ -192,8 +192,8 @@ describe('skills/book-to-skills — packaging, compose closure, research, demo, 
 
       await buildSkillIndex({ catalog: 'standalone-test', harness: 'codex', dirs: [standaloneDir] }, { runtime });
       await buildSkillIndex({ catalog: 'full-test', harness: 'codex', dirs: [fullDir] }, { runtime });
-      expect((await catalogStatus('standalone-test', { runtime })).receipt.skill_count).toBe(129);
-      expect((await catalogStatus('full-test', { runtime })).receipt.skill_count).toBe(174);
+      expect((await catalogStatus('standalone-test', { runtime })).receipt.skill_count).toBe(130);
+      expect((await catalogStatus('full-test', { runtime })).receipt.skill_count).toBe(175);
 
       const rows = fs
         .readFileSync(path.join(SKILL_DIR, 'routing-eval.jsonl'), 'utf8')

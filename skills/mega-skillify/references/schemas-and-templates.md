@@ -1,0 +1,245 @@
+# Schemas, Templates & Evaluation Commands
+
+Reference schemas and reusable templates for `mega-skillify`.
+
+## 1. Run State Schema (`<eval-root>/<run-id>/state.json`)
+
+Write atomically (`write .tmp && mv`) in Phase 0 and update at every phase/cycle boundary:
+
+```json
+{
+  "run_id": "2026-01-15-grid-storage-brief-a7f2",
+  "route": "A",
+  "genre": "policy-brief",
+  "domain_skill": "energy-policy-brief",
+  "artifact_slug": "grid-storage-brief",
+  "audience": "state-energy-regulators",
+  "phase": 0,
+  "disclosure": "CLEAR",
+  "skill_dims": [
+    "CLARITY",
+    "OPERATIONAL_PRECISION",
+    "EDGE_CASE_RESILIENCE",
+    "ANTI_PATTERNS",
+    "ACTIONABILITY"
+  ],
+  "artifact_dims": [
+    { "name": "EMPIRICAL_RIGOR", "protected": true },
+    { "name": "PERSUASIVE_STRUCTURE", "protected": false },
+    { "name": "STEELMANNING_HONESTY", "protected": false },
+    { "name": "CLARITY_ZERO_JARGON", "protected": false },
+    { "name": "POLICY_ACTIONABILITY", "protected": false }
+  ],
+  "best_skill_cycle": null,
+  "best_skill_sha": null,
+  "stamped_skill_sha": null,
+  "best_artifact_cycle": null,
+  "best_artifact_sha": null,
+  "worker_outputs": {},
+  "landing_shas": {
+    "kb": null,
+    "workspace": null
+  }
+}
+```
+
+Allowed enum values: `route` is `A`, `B`, or `C`; `disclosure` is `CLEAR`, `REDACTED`, or `BLOCKED`.
+
+## 2. Parallel Worker Schemas
+
+### Exemplar Worker Record (`$TMPDIR/<run-id>-exemplars-{a,b}.json`)
+
+Reject `abstract_only` and `excerpt` records from the primary 8–10 exemplar count (excerpts are secondary context only).
+
+```json
+{
+  "exemplar_id": "EX-01",
+  "title": "Example Landmark Report",
+  "author_org": "Example Research Institute",
+  "year": 2024,
+  "primary_url": "https://example.org/reports/landmark-2024",
+  "local_text_path": "$TMPDIR/run-id-ex01.txt",
+  "access_scope": "full_text",
+  "selection_score": 10,
+  "impact_evidence_url": "https://example.org/citations/landmark-impact",
+  "six_field_notes": {},
+  "verification_status": "VERIFIED"
+}
+```
+
+Allowed enum values: `access_scope` is `full_text`, `excerpt`, or `abstract_only`; `verification_status` is `VERIFIED` or `UNAVAILABLE`.
+
+### Claim-Ledger Worker Record (`$TMPDIR/<run-id>-data-<track>.json`)
+
+Merge all tracks into durable `<eval-root>/<run-id>/artifact/claim-ledger.json`:
+
+```json
+{
+  "claims": [
+    {
+      "claim_id": "T1-C01",
+      "claim": "Grid-scale storage additions rose year over year",
+      "value": "42.3",
+      "unit": "percent",
+      "reporting_period": "FY2025",
+      "primary_url": "https://example.org/data/fy2025-table3",
+      "locator": "Table 3, p.14",
+      "quote": "<=25 words verbatim from source",
+      "content_sha256": "<sha256-of-extracted-source>",
+      "retrieved_at": "2026-01-15T12:00:00Z",
+      "access_method": "web_fetch",
+      "verification_status": "VERIFIED",
+      "conflict_with": null,
+      "resolution_note": null,
+      "caveat": "denominator and scope boundary"
+    }
+  ],
+  "derived_claims": [
+    {
+      "claim_id": "T1-D01",
+      "formula": "(T1-C02 - T1-C01) / T1-C01",
+      "inputs": ["T1-C01", "T1-C02"],
+      "value": "11.4",
+      "unit": "percent"
+    }
+  ]
+}
+```
+
+Allowed enum values: `access_method` is `web_fetch`, `alt_fetch`, or `pdf_extract`; `verification_status` is `VERIFIED`, `UNAVAILABLE`, or `CONFLICT`.
+
+## 3. 6-Field Exemplar Dissection Template
+
+Require at least one exact locator or verbatim quote per field (except Field 6 when documenting unverified impact queries):
+
+```markdown
+### Exemplar N: <Title> (<Author/Org>, <Year>)
+- **Citation & Primary URL:** <Citation> — <verified URL> (Score: <X>/12; Access: full_text)
+- **Headline Hook / Signature Number:** <Quotable thesis or metric + exact locator>
+- **Data Sources & Proof Strategy:** <Primary datasets, sample, causal or evidentiary method + exact locator>
+- **Structural & Craft Techniques:** <Opening, plain-English framing, visual hooks + exact locator>
+- **Steelmanning & Counterarguments:** <Strongest opposing objection + how disarmed + exact locator>
+- **Real-World Impact:** <Documented outcome + verified URL, or "Impact not established (queries: ...)">
+```
+
+## 4. Exemplar-by-Law Matrix & Skill Traceability Matrix
+
+### Exemplar-by-Law Matrix (Phase 1 Compendium)
+
+Mark each cell `supported`, `contradicted`, `not_observed`, or `n/a` with locator notes beneath the matrix:
+
+| Law # | EX-01 | EX-02 | EX-03 | Prevalence | Boundary / Exception |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| L1 | supported (p.4) | supported (Sec.2) | contradicted (p.11) | 2/3 observed | Omit when dataset is single-period |
+
+### Domain Skill Traceability Matrix (Phase 2 `SKILL.md`)
+
+Every K law distilled in Phase 1 must appear in the domain skill's Traceability Matrix and stay intact across `C1..C3`:
+
+| Law # | Exemplars | Skill Section | Artifact Dimension | Binary Acceptance Test |
+| :--- | :--- | :--- | :--- | :--- |
+| L1 | EX-01, EX-02 | Evidence Rules | EMPIRICAL_RIGOR | Every numeric claim cites denominator, period, and verified ledger ID |
+
+## 5. Evaluation Commands, Receipt Schemas & Dimension Presets
+
+### Locked Skill Eval Command (Phase 2, `C0..C3`)
+
+```bash
+<eval-runner> \
+  --task "Evaluate this domain skill for flagship <genre> deliverables against K-Law fidelity (laws: <compact-K-law-list>)" \
+  --output "$SKILLS_DIR/<domain-skill>/SKILL.md" \
+  --dimensions "CLARITY,OPERATIONAL_PRECISION,EDGE_CASE_RESILIENCE,ANTI_PATTERNS,ACTIONABILITY" \
+  --receipt "<eval-root>/<run-id>/skill/c<N>.json"
+```
+
+### Locked Artifact Eval Command (Phase 3, `C0..C3`)
+
+In `REDACTED` mode, pass `"$TMPDIR/<run-id>-<artifact-slug>-redacted.md"` to `--output`.
+
+```bash
+<eval-runner> \
+  --task "Evaluate flagship <genre> deliverable for <audience> against K-Law tests (<compact-tests>) and verified Claim-Ledger boundaries (do not penalize DATA_GAPs: <gaps>)" \
+  --output "$BRAIN_DIR/<folder>/<artifact-slug>.md" \
+  --dimensions "<locked-5-dimensions>" \
+  --receipt "<eval-root>/<run-id>/artifact/c<N>.json"
+```
+
+### Fallback Artifact Dimension Presets (5 Dimensions)
+
+Use the 5 dimensions distilled in Phase 2 first; fall back to these presets when appropriate (mark the evidence/authority dimension `protected: true`):
+
+| Genre | Locked 5 Dimensions |
+| :--- | :--- |
+| **Economic / Policy** | `EMPIRICAL_RIGOR`, `PERSUASIVE_STRUCTURE`, `STEELMANNING_HONESTY`, `CLARITY_ZERO_JARGON`, `POLICY_ACTIONABILITY` |
+| **Legal Brief** | `AUTHORITY_ACCURACY`, `ARGUMENT_STRUCTURE`, `COUNTERARGUMENT_HANDLING`, `PROCEDURAL_COMPLIANCE`, `REMEDY_CLARITY` |
+| **Technical RFC** | `SPECIFICATION_PRECISION`, `BACKWARD_COMPATIBILITY`, `SECURITY_CONSIDERATIONS`, `IMPLEMENTABILITY`, `CLARITY` |
+| **Investigative Report** | `PRIMARY_SOURCE_PROVENANCE`, `CHRONOLOGY_AND_ATTRIBUTION`, `COUNTER_HYPOTHESIS_TESTING`, `NARRATIVE_CLARITY`, `LEGAL_AND_ETHICAL_RIGOR` |
+
+### Canonical Cycle Receipt (`c{N}.json`)
+
+```json
+{
+  "cycle": 1,
+  "file_sha256": "<sha256-of-evaluated-snapshot>",
+  "models": {
+    "<judge-id>": {
+      "status": "ok",
+      "overall": 8.2,
+      "dims": { "D1": 8.5 },
+      "improvements": ["Concrete critique item"]
+    }
+  }
+}
+```
+
+### Decision Log Line (`decisions.jsonl`)
+
+Append one JSON object per cycle under `<eval-root>/<run-id>/<track>/decisions.jsonl`:
+
+```json
+{
+  "cycle": 1,
+  "candidate_snapshot": "snapshots/c1.md",
+  "evaluated_sha256": "<sha256>",
+  "stamped_sha256": "<sha256>",
+  "panel_quorum": true,
+  "compared_models": ["<judge-a>", "<judge-b>", "<judge-c>"],
+  "overall": 8.2,
+  "dims": { "D1": 8.5 },
+  "decision": "APPLIED",
+  "kept_snapshot": "snapshots/c1.md",
+  "applied_critique_ids": ["CR-C0-01", "CR-C0-02"],
+  "rejected_critique_ids": []
+}
+```
+
+Allowed `decision` values: `APPLIED`, `APPLIED_P0_OVERRIDE`, `KEPT_PREVIOUS`, or `INCOMPLETE`.
+
+### Post-C3 Integrity Audit (`integrity-audit.json`)
+
+```json
+{
+  "unmapped_numbers": [],
+  "unverified_urls": [],
+  "pass": true
+}
+```
+
+## 6. Ranked Receipt Delivery Template (Phase 4)
+
+```markdown
+### 6x Research-Loop Delivery: <Artifact Title>
+1. **Artifact:** [<Title>](<verified-kb-url>) — 3x-hardened deliverable
+2. **Compendium:** [<Genre>](<verified-compendium-url>) — <N> exemplars + <K>-Law Playbook
+3. **Skill:** `$SKILLS_DIR/<domain-skill>/SKILL.md` (v<ver>, <bytes>B, 0 lint blockers)
+
+**Eval Trajectories (1-10, matched intersection, dynamic panel):**
+- **Skill (`<domain-skill>`):** C0 (<x.x>) -> C1 (<x.x>) -> C2 (<x.x> [<tag>]) -> C3 (<x.x>) [Retained: C<k>] | `<eval-root>/<run-id>/skill/`
+- **Artifact (`<artifact-slug>`):** C0 (<x.x>) -> C1 (<x.x>) -> C2 (<x.x> [<tag>]) -> C3 (<x.x>) [Retained: C<k>] | `<eval-root>/<run-id>/artifact/`
+*(Route B: "4/4 artifact evals; skill reused at <sha>". Add "+ k confirm" if a confirmation eval ran.)*
+
+Stage: live-verified | LOCAL_VERIFIED | PARTIALLY_LANDED | LOOP_INCOMPLETE k/8 | BELOW_BAR
+Tested: <link-verifier> OK; <landing-verifier> LANDED (KB <sha1>, Workspace <sha2>); Integrity OK; lints 0
+Changes committed ([<sha>](<commit-url>)):
+- <path> (new/edit) — <brief description>
+```

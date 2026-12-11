@@ -1167,6 +1167,9 @@
         "reason": null
       }
     },
+    "mega-skillify": {
+      "brain_mode": "none"
+    },
     "message-enrichment": {
       "brain_mode": "required",
       "brain_ops": [

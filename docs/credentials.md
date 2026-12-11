@@ -128,7 +128,7 @@ Whether a skill installs without a linked GBrain lives solely in [`brain-modes.j
 - `"optional"` (18 skills): runs standalone without GBrain and automatically enriches or files results when a linked GBrain is present; installs standalone.
 - `"required"` (45 skills): depends on a linked GBrain database or connector; unlocks when you run `gskills link-brain`.
 
-Together, **129 of 174 skills** work standalone out of the box (108 installed by default without GBrain, plus 21 opt-in-only).
+Together, **130 of 175 skills** work standalone out of the box (109 installed by default without GBrain, plus 21 opt-in-only).
 
 ## Static validation and load checks
 
