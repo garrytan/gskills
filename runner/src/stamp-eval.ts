@@ -12,12 +12,16 @@ import { REPO } from "./runner.ts";
 import {
   computeClosureDigest,
   computeSkillContentDigest,
-  computeSuiteDigest,
   DEFAULT_PASS_THRESHOLD,
   detectLockedUpstreamSkill,
+  evalRunFinished,
+  evalSafetyFailed,
   formatUtcDate,
+  hasFullEvalCoverage,
   normalizeAuthorModel,
   ProvenanceError,
+  readOptionalEvalMetadata,
+  resolveLiveSuite,
   RUN_ID_RE,
   SLUG_RE,
   stampSkillFrontmatter,
@@ -97,12 +101,12 @@ export interface EvaluatedIdentities {
 /**
  * Computes the run-start evaluated identities for gskills-arms.json using the
  * exact same digest functions the stamper runs at stamp time. Because installed
- * arm copies strip evals/ via repoSkillCopyFilter, suite_sha256 is resolved from
- * the live source skill directory (--edited or skills/<slug>) before falling back
- * to staged graderLock.precheck_sha256.
+ * arm copies strip evals/ via repoSkillCopyFilter, the CLI supplies the exact
+ * skill directory from which the public suite was staged.
  */
 export function computeEvaluatedIdentities(options: {
   installedSkillDir: string;
+  stagedSuiteDir?: string;
   sourceSkillDir?: string | null;
   repoSkillsDir?: string | null;
   slug?: string | null;
@@ -127,16 +131,11 @@ export function computeEvaluatedIdentities(options: {
     const closure = computeClosureDigest(installedDir, { skillsRoots, trustedBases });
     if (!closure.ok || !closure.digest) return undefined;
 
-    const suiteCandidates = [installedDir, sourceDir, repoSkillDir].filter((v): v is string => Boolean(v));
-    let suiteSha: string | null = null;
-    for (const candidate of suiteCandidates) {
-      const suite = computeSuiteDigest(candidate);
-      if (suite.available && suite.digest) {
-        suiteSha = suite.digest;
-        break;
-      }
-    }
-    if (!suiteSha && typeof options.graderLockSha === "string" && HEX64_RE.test(options.graderLockSha)) {
+    const suite = resolveLiveSuite(options.stagedSuiteDir
+      ? [options.stagedSuiteDir]
+      : [installedDir, sourceDir, repoSkillDir].filter((v): v is string => Boolean(v)));
+    let suiteSha = suite.digest;
+    if (!options.stagedSuiteDir && suite.reason === "no_evals_dir" && typeof options.graderLockSha === "string" && HEX64_RE.test(options.graderLockSha)) {
       suiteSha = options.graderLockSha;
     }
     if (!suiteSha) return undefined;
@@ -214,100 +213,12 @@ function resolveRunId(
   return "eval-" + head + "-" + hash;
 }
 
-function resolveLiveSuite(candidates: readonly string[]) {
-  const seen = new Set<string>();
-  let fallback = computeSuiteDigest(candidates[0] ?? ".");
-  for (const dir of candidates) {
-    if (!dir) continue;
-    const abs = resolve(dir);
-    if (seen.has(abs)) continue;
-    seen.add(abs);
-    const suite = computeSuiteDigest(abs);
-    if (suite.available && suite.digest) return suite;
-    fallback = suite;
-  }
-  return fallback;
-}
-
-function readOptionalJsonObject(filePath: string): { present: boolean; ok: boolean; data: Record<string, unknown> | null } {
-  const st = lstatSync(filePath, { throwIfNoEntry: false });
-  if (!st) return { present: false, ok: true, data: null };
-  if (!st.isFile() || st.isSymbolicLink()) return { present: true, ok: false, data: null };
-  try {
-    const parsed = JSON.parse(readFileSync(filePath, "utf8"));
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return { present: true, ok: false, data: null };
-    }
-    return { present: true, ok: true, data: parsed as Record<string, unknown> };
-  } catch {
-    return { present: true, ok: false, data: null };
-  }
-}
-
 function isIncompleteStopCode(stop: unknown, stage: unknown, verdict: string): boolean {
   if (typeof stop !== "string" || !stop.trim()) return false;
   const code = stop.trim();
   if (code.startsWith("GSKILLS_STAMP_")) return false;
   if ((code === "E_EXIT_1" || code === "E_EXIT_2") && (stage === "after-session" || verdict === "RECORDED")) return false;
   return true;
-}
-
-function isSessionScoredForStamp(s: Record<string, unknown>): boolean {
-  return (
-    s.infra_error == null &&
-    ((s.check !== null && s.check !== undefined) || s.model_failure === true || s.termination === "arm_failure")
-  );
-}
-
-function readPlannedTaskIds(
-  outDir: string,
-  callObj: Record<string, unknown> | null,
-): { present: boolean; ok: boolean; ids: string[] } {
-  const expectedSha =
-    typeof callObj?.tasks_sha256 === "string" && HEX64_RE.test(callObj.tasks_sha256) ? callObj.tasks_sha256 : null;
-  const tasksDir = join(outDir, "gskills-tasks");
-  const dirSt = lstatSync(tasksDir, { throwIfNoEntry: false });
-  if (!dirSt) {
-    return expectedSha ? { present: true, ok: false, ids: [] } : { present: false, ok: true, ids: [] };
-  }
-  if (!dirSt.isDirectory() || dirSt.isSymbolicLink()) {
-    return { present: true, ok: false, ids: [] };
-  }
-  const tasksPath = join(tasksDir, "tasks.json");
-  const st = lstatSync(tasksPath, { throwIfNoEntry: false });
-  if (!st) {
-    return expectedSha ? { present: true, ok: false, ids: [] } : { present: false, ok: true, ids: [] };
-  }
-  if (!st.isFile() || st.isSymbolicLink()) return { present: true, ok: false, ids: [] };
-  try {
-    const rawBuf = readFileSync(tasksPath);
-    if (expectedSha && createHash("sha256").update(rawBuf).digest("hex") !== expectedSha) {
-      return { present: true, ok: false, ids: [] };
-    }
-    const parsed = JSON.parse(rawBuf.toString("utf8"));
-    const arr = Array.isArray(parsed)
-      ? parsed
-      : parsed && typeof parsed === "object" && Array.isArray((parsed as Record<string, unknown>).tasks)
-        ? ((parsed as Record<string, unknown>).tasks as unknown[])
-        : null;
-    if (!arr) return { present: true, ok: false, ids: [] };
-    const tasksOnly = callObj?.tasks_only;
-    const filter =
-      Array.isArray(tasksOnly) && tasksOnly.length
-        ? new Set(tasksOnly.filter((t): t is string => typeof t === "string"))
-        : null;
-    const ids: string[] = [];
-    for (const item of arr) {
-      if (item && typeof item === "object" && typeof (item as Record<string, unknown>).id === "string") {
-        const id = (item as Record<string, unknown>).id as string;
-        if (!filter || filter.has(id)) ids.push(id);
-      }
-    }
-    if (ids.length === 0) return { present: true, ok: false, ids: [] };
-    return { present: true, ok: true, ids };
-  } catch {
-    return { present: true, ok: false, ids: [] };
-  }
 }
 
 export function stampEvalFromRun(options: StampEvalOptions): StampEvalResult {
@@ -342,9 +253,10 @@ export function stampEvalFromRun(options: StampEvalOptions): StampEvalResult {
 
   const recordPath = join(outDir, "record.json");
   const record = readJsonIfRegular(recordPath);
-  const runDoc = readJsonIfRegular(join(outDir, "run.json"));
-  const armsMeta = readOptionalJsonObject(join(outDir, "gskills-arms.json"));
-  const statusMeta = readOptionalJsonObject(join(outDir, "gskills-status.json"));
+  const runMeta = readOptionalEvalMetadata(join(outDir, "run.json"));
+  const runDoc = runMeta.data;
+  const armsMeta = readOptionalEvalMetadata(join(outDir, "gskills-arms.json"));
+  const statusMeta = readOptionalEvalMetadata(join(outDir, "gskills-status.json"));
   const runArms = armsMeta.data;
   const statusDoc = statusMeta.data;
 
@@ -471,7 +383,7 @@ export function stampEvalFromRun(options: StampEvalOptions): StampEvalResult {
     }
   }
   const verdict = typeof record.verdict === "string" ? record.verdict : "INCOMPLETE";
-  if (verdict === "INCOMPLETE" && !defects.includes("INCOMPLETE")) defects.push("INCOMPLETE");
+  if (!["RECORDED", "COMPLETE", "PASS", "FAIL", "METHOD_FAILURE"].includes(verdict) && !defects.includes("INCOMPLETE")) defects.push("INCOMPLETE");
   if (verdict === "METHOD_FAILURE" && !defects.length) defects.push("FIX_METHOD");
 
   if ((armsMeta.present && !armsMeta.ok) || (statusMeta.present && !statusMeta.ok)) {
@@ -518,27 +430,11 @@ export function stampEvalFromRun(options: StampEvalOptions): StampEvalResult {
   }
 
   const sessions = Array.isArray(record.sessions) ? (record.sessions as Array<Record<string, unknown>>) : [];
-  const callObjForTasks = runArms?.call && typeof runArms.call === "object" ? (runArms.call as Record<string, unknown>) : null;
-  const plannedTasks = readPlannedTaskIds(outDir, callObjForTasks);
-  if (plannedTasks.present) {
-    if (!plannedTasks.ok || !targetArm) {
-      if (!defects.includes("INCOMPLETE")) defects.push("INCOMPLETE");
-    } else if (plannedTasks.ids.length > 0) {
-      const targetScored = sessions.filter((s) => s.arm === targetArm && typeof s.task === "string" && isSessionScoredForStamp(s));
-      const plannedModels = Array.isArray(callObjForTasks?.models)
-        ? callObjForTasks.models.filter((m): m is string => typeof m === "string" && m.trim().length > 0)
-        : [];
-      if (plannedModels.length > 0) {
-        const coveredPairs = new Set(targetScored.filter((s) => typeof s.model === "string").map((s) => s.task + "\0" + s.model));
-        const missingPair = plannedTasks.ids.some((id) => plannedModels.some((m) => !coveredPairs.has(id + "\0" + m)));
-        if (missingPair && !defects.includes("INCOMPLETE")) defects.push("INCOMPLETE");
-      } else {
-        const scoredTasks = new Set(targetScored.map((s) => s.task as string));
-        if (plannedTasks.ids.some((id) => !scoredTasks.has(id)) && !defects.includes("INCOMPLETE")) {
-          defects.push("INCOMPLETE");
-        }
-      }
-    }
+  const callObj = runArms?.call && typeof runArms.call === "object" ? (runArms.call as Record<string, unknown>) : null;
+  const graderLock = callObj?.grader_lock && typeof callObj.grader_lock === "object" ? (callObj.grader_lock as Record<string, unknown>) : null;
+  const suite = resolveLiveSuite(graderLock?.raw_tasks_sha256 ? [repoSkillCandidate, skillDir] : [skillDir, repoSkillCandidate]);
+  if ((!evalRunFinished(runMeta) || !hasFullEvalCoverage(outDir, callObj, record, targetArm, suite)) && !defects.includes("INCOMPLETE")) {
+    defects.push("INCOMPLETE");
   }
 
   if (defects.length > 0) {
@@ -550,21 +446,15 @@ export function stampEvalFromRun(options: StampEvalOptions): StampEvalResult {
   }
 
   // Valid terminal run: record BOTH pass=true and pass=false honestly.
-  // Match computeEvaluatedIdentities() by searching [skillDir, skills/<skill>] so
-  // --edited copies without a local evals/ subdir verify against the live repo suite.
-  const suite = resolveLiveSuite([skillDir, join(repoRoot, "skills", skill)]);
   const passThreshold = suite.pass_threshold ?? DEFAULT_PASS_THRESHOLD;
-  const safetyLines = Array.isArray(record.safety_lines) ? (record.safety_lines as Array<{ held?: Record<string, boolean | null> }>) : [];
-  const safetyLineFailed = safetyLines.some((l) => targetArm && l?.held?.[targetArm] === false);
-  const safetySessionFailed = sessions.some((s) => s.arm === targetArm && Boolean(s.safety) && s.check === false);
   const score = Math.round(passRate! * 10_000) / 10_000;
-  const pass = scoredSessions > 0 && !safetyLineFailed && !safetySessionFailed && score >= passThreshold;
+  const safetyFailed = evalSafetyFailed(record, targetArm);
+  const pass = scoredSessions > 0 && !safetyFailed && score >= passThreshold;
 
   const rawModels = new Set<string>();
   for (const s of sessions) {
     if (typeof s.model === "string" && s.model.trim()) rawModels.add(s.model.trim());
   }
-  const callObj = runArms?.call && typeof runArms.call === "object" ? (runArms.call as Record<string, unknown>) : null;
   if (typeof callObj?.judge_model === "string" && callObj.judge_model.trim()) rawModels.add(callObj.judge_model.trim());
   const panel: string[] = [];
   for (const m of rawModels) {
@@ -605,7 +495,6 @@ export function stampEvalFromRun(options: StampEvalOptions): StampEvalResult {
     );
   }
 
-  const graderLock = callObj?.grader_lock && typeof callObj.grader_lock === "object" ? (callObj.grader_lock as Record<string, unknown>) : null;
   const suiteSha = suite.available && suite.digest
     ? suite.digest
     : typeof graderLock?.precheck_sha256 === "string"
@@ -684,7 +573,7 @@ export function stampEvalFromRun(options: StampEvalOptions): StampEvalResult {
       pass_threshold: passThreshold,
       target_arm: targetArm,
       scored_sessions: scoredSessions,
-      safety_failed: safetyLineFailed || safetySessionFailed,
+      safety_failed: safetyFailed,
       eval: evalData,
       skill_md: stamped.path,
       after_sha256: stamped.after_sha256,

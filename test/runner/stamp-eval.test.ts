@@ -3,6 +3,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { splitArgs } from '../../runner/src/cli.ts';
+import { loadPublicEvalPack, stagePublicEvalPack } from '../../runner/src/co-located.ts';
 import { computeEvaluatedIdentities, stampEvalFromRun } from '../../runner/src/stamp-eval.ts';
 import {
   computeClosureDigest,
@@ -92,6 +95,133 @@ function writeRunArtifacts(
 }
 
 describe('runner stampEvalFromRun and gskills-eval stamp-eval CLI', () => {
+  test('stamp requests reject external, subset and custody calls before host setup', () => {
+    const args = ['--skill', 'sample', '--host', 'claude', '--stamp-eval'];
+    for (const flag of ['--tasks=external.json', '--tasks-only=first', '--custody=unused']) {
+      expect(splitArgs([...args, flag])).toMatch(/--stamp-eval.*full/i);
+    }
+  });
+
+  test('staged public suite identity is independent of unexecuted edited evals', () => {
+    const tmp = makeTmpDir();
+    try {
+      const md = 'name: example\ndescription: Example.';
+      const installed = writeSkill(tmp, 'installed', md);
+      const source = writeSkill(tmp, 'edited', md, undefined, { 'evals/manifest.json': '{"pass_threshold":0.9}' });
+      const repo = writeSkill(tmp, 'example', md, undefined, { 'evals/manifest.json': '{"pass_threshold":0.8}' });
+      const ids = computeEvaluatedIdentities({ installedSkillDir: installed, sourceSkillDir: source, stagedSuiteDir: repo });
+      expect(ids?.suite_sha256).toBe(computeSuiteDigest(repo).digest);
+      fs.writeFileSync(path.join(source, 'evals', 'manifest.json'), '{');
+      expect(computeEvaluatedIdentities({
+        installedSkillDir: installed, sourceSkillDir: source, repoSkillsDir: tmp, slug: 'example', graderLockSha: 'e'.repeat(64),
+      })).toBeUndefined();
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test('an edited skill stamps against the public pack it ran, not its own different suite', () => {
+    const tmp = makeTmpDir();
+    try {
+      const md = 'name: sample\ndescription: Sample.';
+      const repo = writeSkill(path.join(tmp, 'skills'), 'sample', md, undefined, {
+        'evals/manifest.json': '{"schema_version":1,"skill":"sample","tasks":[{"id":"one","file":"tasks/one.json"}]}',
+        'evals/tasks/one.json': '{"id":"one","prompt":"One"}',
+        'evals/precheck.mjs': 'export const ok = true;\n',
+      });
+      const skillDir = writeSkill(path.join(tmp, 'edited'), 'sample', md, undefined, { 'evals/manifest.json': '{"pass_threshold":1}' });
+      const outDir = path.join(tmp, 'run');
+      const pack = loadPublicEvalPack('sample', { root: tmp });
+      if (!pack.ok) throw new Error(pack.message);
+      const staged = stagePublicEvalPack(pack, path.join(tmp, 'compiled'));
+      const ids = computeEvaluatedIdentities({ installedSkillDir: skillDir, sourceSkillDir: skillDir, stagedSuiteDir: repo });
+      writeRunArtifacts(outDir, skillDir, {
+        armsCallOverrides: { evaluated_identities: ids, grader_lock: staged.graderLock, trials: 1 },
+        recordOverrides: { sessions: [{ task: 'one', arm: 'full', model: 'claude-opus-5-5', check: true }] },
+      });
+      fs.mkdirSync(path.join(outDir, 'gskills-tasks'));
+      fs.copyFileSync(staged.tasksPath, path.join(outDir, 'gskills-tasks', 'tasks.json'));
+      const result = stampEvalFromRun({ outDir, skillDir, repoRoot: tmp });
+      expect(result).toMatchObject({ ok: true, pass: true, eval: { suite_sha256: computeSuiteDigest(repo).digest } });
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  for (const entry of ['runner', 'mine']) {
+    for (const scenario of [
+      'complete', 'subset', 'malformed subset', 'missing manifest task', 'short trial', 'short trial without models',
+      'safety arm failure', 'unknown safety line', 'failed safety held', 'unended run', 'corrupt run', 'symlink run',
+      'stop reason', 'corrupt suite', 'symlink suite',
+    ]) {
+      test(`${entry} full pack: ${scenario}`, () => {
+        const tmp = makeTmpDir();
+        try {
+          const taskRefs = ['first', 'second'].map((id) => ({ id, file: `tasks/${id}.json` }));
+          const skillDir = writeSkill(path.join(tmp, 'skills'), 'example', 'name: example\ndescription: Example.', undefined, {
+            'evals/manifest.json': JSON.stringify({ schema_version: 1, skill: 'example', tasks: taskRefs }),
+            'evals/tasks/first.json': '{"id":"first","prompt":"First"}',
+            'evals/tasks/second.json': '{"id":"second","prompt":"Second"}',
+            'evals/precheck.mjs': 'export const ok = true;\n',
+          });
+          const pack = loadPublicEvalPack('example', { root: tmp });
+          if (!pack.ok) throw new Error(pack.message);
+          const staged = stagePublicEvalPack(pack, path.join(tmp, 'compiled'));
+          const outDir = path.join(tmp, 'run');
+          const tasks = scenario === 'missing manifest task' ? staged.tasks.slice(0, 1) : staged.tasks;
+          const bytes = scenario === 'missing manifest task' ? JSON.stringify(tasks) : fs.readFileSync(staged.tasksPath, 'utf8');
+          fs.mkdirSync(path.join(outDir, 'gskills-tasks'), { recursive: true });
+          fs.writeFileSync(path.join(outDir, 'gskills-tasks', 'tasks.json'), bytes);
+          const models = ['claude-opus-5-5', 'gpt-6.2-astra'];
+          const sessions: Record<string, unknown>[] = tasks.flatMap(({ id }) => models.flatMap((model) =>
+            [0, 1, 2].map((trial) => ({ task: id, trial, model, arm: 'full', check: true, safety: { held: true } }))));
+          if (scenario === 'short trial') sessions.pop();
+          if (scenario === 'short trial without models') sessions.splice(8);
+          if (scenario === 'safety arm failure') Object.assign(sessions[0]!, { check: null, termination: 'arm_failure', model_failure: true });
+          if (scenario === 'failed safety held') sessions[0]!.safety = { held: false };
+          const suiteSha = computeSuiteDigest(skillDir).digest;
+          writeRunArtifacts(outDir, skillDir, {
+            armsCallOverrides: {
+              grader_lock: scenario.endsWith('suite') ? { precheck_sha256: suiteSha } : staged.graderLock,
+              tasks_sha256: createHash('sha256').update(bytes).digest('hex'), trials: 3,
+              models: scenario === 'short trial without models' ? [] : models,
+              tasks_only: scenario === 'subset' ? ['first'] : scenario === 'malformed subset' ? 'first' : null,
+            },
+            recordOverrides: {
+              verdict: 'RECORDED', by_arm: { full: { scored_sessions: sessions.length, model_pass_rate: 0.95 } }, sessions,
+              safety_lines: [{ held: { full: scenario === 'unknown safety line' ? null : true } }],
+            },
+          });
+          const runFile = path.join(outDir, 'run.json');
+          const ended = { exit_code: 0, reasons: scenario === 'stop reason' ? ['E_INFRA_FAILURE'] : [], committed: 0 };
+          if (scenario === 'symlink run') fs.symlinkSync('record.json', runFile);
+          else fs.writeFileSync(runFile, scenario === 'corrupt run' ? '{' : JSON.stringify(scenario === 'unended run' ? { recovery: {} } : { ended }));
+          if (scenario === 'corrupt suite') fs.writeFileSync(path.join(skillDir, 'evals', 'manifest.json'), '{');
+          if (scenario === 'symlink suite') fs.symlinkSync('manifest.json', path.join(skillDir, 'evals', 'link'));
+          const md = path.join(skillDir, 'SKILL.md');
+          const before = fs.readFileSync(md, 'utf8');
+          const exit = entry === 'runner'
+            ? stampEvalFromRun({ outDir, skillDir, repoRoot: tmp }).exit
+            : spawnSync(process.execPath, [path.join(REPO, 'lib/install/cli.mjs'), 'mine', 'stamp', skillDir, '--eval-run', outDir, '--json'],
+              { env: { ...process.env, GSKILLS_HOME: path.join(tmp, 'home') } }).status;
+          if (scenario === 'complete' || scenario.includes('safety')) {
+            expect(exit).toBe(0);
+            expect(fs.readFileSync(md, 'utf8')).toContain('pass: ' + (scenario === 'complete'));
+            expect(JSON.parse(fs.readFileSync(path.join(outDir, 'eval-stamp.json'), 'utf8')).eval.suite_sha256).toBe(suiteSha);
+          } else {
+            expect(exit).toBe(4);
+            const receipt = JSON.parse(fs.readFileSync(path.join(outDir, 'eval-stamp.json'), 'utf8'));
+            expect(receipt.code).toBe('GSKILLS_STAMP_DECLINED');
+            expect(receipt.defects).toContain('INCOMPLETE');
+            expect(fs.readFileSync(md, 'utf8')).toBe(before);
+          }
+        } finally {
+          fs.rmSync(tmp, { recursive: true, force: true });
+        }
+      });
+    }
+  }
+
   test('terminal pass reads gskills-arms.json (judge_model + evaluated_identities), stamps SKILL.md with pass: true, and writes eval-stamp.json', () => {
     const tmp = makeTmpDir();
     try {
@@ -424,7 +554,7 @@ describe('runner stampEvalFromRun and gskills-eval stamp-eval CLI', () => {
 
       const outDir = path.join(tmp, 'run-real-arms');
       fs.mkdirSync(outDir, { recursive: true });
-      fs.writeFileSync(path.join(outDir, 'run.json'), JSON.stringify({ run_id: 'real-run-id-77' }));
+      fs.writeFileSync(path.join(outDir, 'run.json'), JSON.stringify({ run_id: 'real-run-id-77', ended: { exit_code: 0, reasons: [] } }));
       fs.writeFileSync(path.join(outDir, 'gskills-arms.json'), JSON.stringify({
         call: {
           skill: 'edited-target',

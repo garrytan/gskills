@@ -17,8 +17,9 @@ import {
   computeSuiteDigest,
   formatUtcDate,
   loadLockedUpstreamSkills,
+  normalizeAuthorModel,
+  safeReadRegularBytes,
   stampSkillFrontmatter,
-  validateCanonicalAuthoredBy,
   validateEvalBlock,
   validateIsoDate,
 } from "../../lib/skill-provenance.mjs";
@@ -55,10 +56,12 @@ function findVerifiedEvalReceipt(skillDir, { skillsRoots, trustedBases = [], now
   if (!liveClosure.ok || !liveClosure.digest) return null;
 
   for (const file of candidates) {
-    const fst = fs.lstatSync(file, { throwIfNoEntry: false });
-    if (!fst || !fst.isFile() || fst.isSymbolicLink()) continue;
+    const parent = fs.lstatSync(path.dirname(file), { throwIfNoEntry: false });
+    if (!parent?.isDirectory()) continue;
+    const read = safeReadRegularBytes(file, { maxBytes: 1 << 20 });
+    if (!read.ok) continue;
     let doc;
-    try { doc = JSON.parse(fs.readFileSync(file, "utf8")); } catch { continue; }
+    try { doc = JSON.parse(read.buffer.toString("utf8")); } catch { continue; }
     if (!doc || typeof doc !== "object" || Array.isArray(doc)) continue;
     if (doc.declined === true || doc.stamped === false) continue;
     const ev = doc.eval && typeof doc.eval === "object" && !Array.isArray(doc.eval) ? doc.eval : doc;
@@ -89,7 +92,7 @@ export function backfillProvenance({
   const onlySet = only && only.length ? new Set(only) : null;
   const slugs = fs
     .readdirSync(skillsRoot, { withFileTypes: true })
-    .filter((e) => e.isDirectory() && fs.existsSync(path.join(skillsRoot, e.name, "SKILL.md")))
+    .filter((e) => e.isDirectory() && fs.lstatSync(path.join(skillsRoot, e.name, "SKILL.md"), { throwIfNoEntry: false }))
     .map((e) => e.name)
     .sort()
     .filter((s) => !onlySet || onlySet.has(s));
@@ -107,12 +110,14 @@ export function backfillProvenance({
     const skillDir = path.join(skillsRoot, slug);
     const mdPath = path.join(skillDir, "SKILL.md");
     try {
-      const raw = fs.readFileSync(mdPath, "utf8");
-      const fm = readFrontmatter(raw);
+      const read = safeReadRegularBytes(mdPath);
+      if (!read.ok) throw new Error("Cannot read SKILL.md: " + read.reason);
+      const fm = readFrontmatter(read.buffer.toString("utf8"));
       const existingAuthor = fm.data?.authored_by;
-      const author = typeof existingAuthor === "string" && validateCanonicalAuthoredBy(existingAuthor).ok
-        ? existingAuthor.trim()
-        : "unknown/pre-provenance";
+      const empty = existingAuthor == null || (typeof existingAuthor === "string" && !existingAuthor.trim());
+      const normalized = normalizeAuthorModel(empty ? "unknown/pre-provenance" : existingAuthor);
+      if (!normalized.ok) throw new Error("Invalid authored_by: " + normalized.error);
+      const author = normalized.canonical;
       const existingDate = typeof fm.data?.updated_at === "string" && validateIsoDate(fm.data.updated_at, { nowUtc }).ok
         ? fm.data.updated_at.trim()
         : null;
@@ -181,5 +186,5 @@ function main(argv) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  process.exit(main(process.argv.slice(2)));
+  process.exitCode = main(process.argv.slice(2));
 }

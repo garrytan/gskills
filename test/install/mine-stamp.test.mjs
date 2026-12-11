@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { testDir } from './helpers.mjs';
 import { GskillsError, reportError } from '../../lib/install/errors.mjs';
 import {
   computeClosureDigest,
@@ -39,6 +40,35 @@ function writeSkill(root, slug, frontmatter, body = '\n# Demo\n\nConcrete workfl
 }
 
 describe('gskills mine stamp CLI', () => {
+  test('--eval-run verifies the terminal verdict and skill identity, not the scratch directory name', () => {
+    const root = testDir('mine-stamp');
+    const env = { GSKILLS_HOME: path.join(root, 'home') };
+    const dir = writeSkill(root, 'Draft 42', 'name: example\ndescription: Example.');
+    const run = path.join(root, 'run');
+    fs.mkdirSync(run);
+    const suite = writeSkill(root, 'example', 'name: example\ndescription: Example.', undefined, { 'evals/manifest.json': '{}' });
+    const call = { skill: 'example', evaluated_identities: {
+      skill_sha256: computeSkillContentDigest(dir), closure_sha256: EMPTY_CLOSURE_SHA256, suite_sha256: computeSuiteDigest(suite).digest,
+    } };
+    fs.writeFileSync(path.join(run, 'gskills-arms.json'), JSON.stringify({ call }));
+    const stamp = (overrides, target = dir) => {
+      fs.writeFileSync(path.join(run, 'record.json'), JSON.stringify({
+        skill: 'example', verdict: 'RECORDED', by_arm: { full: { scored_sessions: 1, model_pass_rate: 1 } },
+        sessions: [{ arm: 'full', model: 'claude-opus-5-5', check: true }], ...overrides,
+      }));
+      return runCli(['mine', 'stamp', target, '--eval-run', run, '--json'], env);
+    };
+    const receipt = () => JSON.parse(fs.readFileSync(path.join(run, 'eval-stamp.json'), 'utf8'));
+    for (const overrides of [{ verdict: undefined }, { verdict: 42 }, { verdict: 'RUNNING' }, { skill: undefined }, { skill: '../bad' }, { skill: 'different' }]) {
+      expect(stamp(overrides).status).toBe(4);
+      expect(receipt().skill).toBe('example');
+    }
+    expect(stamp({}).status).toBe(0);
+    expect(receipt().skill).toBe('example');
+    const managed = writeSkill(path.join(env.GSKILLS_HOME, 'skills'), 'wrong', 'name: example\ndescription: Example.', undefined, { 'evals/manifest.json': '{}' });
+    expect(stamp({}, managed).status).toBe(4);
+  });
+
   test('stamps authored_by, updated_at, canonical when_to_use from --use-when shorthand, and do_not_use_when without requiring state.json', () => {
     const tmp = makeTmpDir();
     try {
@@ -398,7 +428,7 @@ describe('gskills mine stamp CLI', () => {
       // 3. Real runner before/after arms + run.json run_id
       const realRunDir = path.join(tmp, 'x'.repeat(140));
       fs.mkdirSync(realRunDir, { recursive: true });
-      fs.writeFileSync(path.join(realRunDir, 'run.json'), JSON.stringify({ run_id: 'run-from-run-json-42' }));
+      fs.writeFileSync(path.join(realRunDir, 'run.json'), JSON.stringify({ run_id: 'run-from-run-json-42', ended: { exit_code: 0, reasons: [] } }));
       fs.writeFileSync(path.join(realRunDir, 'gskills-arms.json'), JSON.stringify({
         call: {
           skill: 'neg-skill',

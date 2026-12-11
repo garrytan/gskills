@@ -54,6 +54,16 @@ function writeSkill(root, slug, frontmatter, body = '\n# Demo\n\nWorkflow instru
 }
 
 describe('tools/check/run.mjs warning channel, --warnings, --fail-on, and allow.json downgrade', () => {
+  test('piped Node JSON includes the entire warnings array', () => {
+    const result = spawnSync('bash', ['-o', 'pipefail', '-c', 'node tools/check/run.mjs --only provenance --json | cat'], {
+      cwd: REPO, encoding: 'utf8',
+    });
+    expect(result.status, result.stderr).toBe(0);
+    const doc = JSON.parse(result.stdout);
+    expect(doc.ok).toBe(true);
+    expect(doc.warnings).toEqual(check(REPO, { only: ['provenance'] }).warnings);
+  });
+
   test('default run exits 0 with empty stdout and compact stderr warning summary; --warnings=full lists warnings; --warnings=none suppresses stderr; --fail-on warning flips BOTH JSON ok and exit code', () => {
     const def = spawnSync(process.execPath, [RUNNER, '--only', 'provenance'], { cwd: REPO, encoding: 'utf8' });
     expect(def.status).toBe(0);

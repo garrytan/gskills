@@ -342,7 +342,7 @@ const armIds = (arms: Record<string, any> = {}) => Object.fromEntries(Object.ent
 /** The files in an out folder that show it already holds a run. */
 export const runFiles = (out: string): string[] => ["gskills-arms.json", "run.json", "cells.ndjson"].filter((f) => existsSync(join(out, f)));
 
-export function openRun(out: string, o: { resume: boolean; snap: TaskSnapshot; skill: Buffer | null; copies?: Record<string, Buffer>; manifest: RunManifest }): string | null {
+export function openRun(out: string, o: { resume: boolean; stampEval?: boolean; snap: TaskSnapshot; skill: Buffer | null; copies?: Record<string, Buffer>; manifest: RunManifest }): string | null {
   const hashes = { tasks_sha256: sha256(o.snap.tasks), lock_sha256: o.snap.lock ? sha256(o.snap.lock) : null, ext_sha256: o.snap.ext ? sha256(o.snap.ext) : null };
   if (o.resume) {
     const saved = readJson(join(out, "gskills-arms.json"));
@@ -353,12 +353,18 @@ export function openRun(out: string, o: { resume: boolean; snap: TaskSnapshot; s
     if (skills.length) return "E_NOT_RESUMABLE: " + out + " no longer holds the skill copies the run saved (" + skills.map(([file]) => file).join(", ") + " missing or changed), so the record could not match openings against them; start a new run";
     const tasks = Object.keys(hashes).filter((k) => saved.call[k] !== hashes[k as keyof typeof hashes]);
     if (tasks.length) return "E_TASKS_CHANGED: the run in " + out + " started with other tasks (" + tasks.join(", ") + " differ); resume it with the tasks, lock and sidecar it started with";
+    const requested = { ...o.manifest.call };
+    if (saved.call.evaluated_identities === undefined) {
+      if (o.stampEval) return "E_RUN_CHANGED: no evaluated_identities were frozen at run start; start a new run to stamp this suite";
+      delete requested.evaluated_identities;
+    }
+    if (saved.call.trials === undefined && requested.trials === 1) delete requested.trials;
     const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
     const callIdentityKeys = [...new Set([
-      ...Object.keys(o.manifest.call),
-      ...(["grader_lock", "evaluated_identities", "control_cache_mode", "cost_eval_policy", "resolver_mode", "stage", "max_output_tokens", "session_output_cap"].filter((k) => saved.call[k] !== undefined)),
+      ...Object.keys(requested),
+      ...(["grader_lock", "evaluated_identities", "trials", "control_cache_mode", "cost_eval_policy", "resolver_mode", "stage", "max_output_tokens", "session_output_cap"].filter((k) => saved.call[k] !== undefined)),
     ])].filter((k) => k !== "tasks");
-    const run = [...(same(saved.runner, o.manifest.runner) ? [] : ["runner"]), ...callIdentityKeys.filter((k) => !same(saved.call[k], o.manifest.call[k])), ...(same(armIds(saved.arms), armIds(o.manifest.arms)) ? [] : ["arms"])];
+    const run = [...(same(saved.runner, o.manifest.runner) ? [] : ["runner"]), ...callIdentityKeys.filter((k) => !same(saved.call[k], requested[k])), ...(same(armIds(saved.arms), armIds(o.manifest.arms)) ? [] : ["arms"])];
     const [was, now] = [armIds(saved.arms), armIds(o.manifest.arms)];
     const rebuilt = [...new Set([...Object.keys(was), ...Object.keys(now)])].filter((n) => !same(was[n], now[n]));
     if (run.join() === "arms" && rebuilt.every((n) => was[n] && now[n] && same({ ...was[n], home_tree_sha256: null }, { ...now[n], home_tree_sha256: null }))) return "E_RUN_CHANGED: the run in " + out + " started with other arms: " + rebuilt.join(", ") + " was rebuilt since (its image was removed, by clean or by custody mode's cleanup of a custom-seed or edited arm), and a rebuilt HOME differs, so the run can't resume on it; start a new run";

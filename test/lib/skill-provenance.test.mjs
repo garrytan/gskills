@@ -37,6 +37,21 @@ import { parseSkillDoc, SKILL_FILE_CAP_BYTES } from '../../lib/core/yaml.js';
 
 const REPO = path.resolve(import.meta.dir, '..', '..');
 
+const validEval = {
+  score: 1, panel: ['anthropic/claude-opus-5-5'], date: '2025-01-01', pass: true,
+  skill_sha256: 'a'.repeat(64), closure_sha256: EMPTY_CLOSURE_SHA256, suite_sha256: 'b'.repeat(64),
+  run_id: 'example-run', source: 'gskills-eval',
+};
+
+test('eval rejects unknown keys', () => {
+  expect(validateEvalBlock({ ...validEval, extra: true }).map((e) => e.code)).toEqual(['EVAL_SCHEMA_INVALID']);
+});
+
+test('a nested quoted date does not satisfy the direct eval.date quoting check', () => {
+  const rawFmLines = ['eval:', '  extra:', '    date: "2025-01-01"', '  date: 2025-01-01'];
+  expect(validateEvalBlock(validEval, { rawFmLines })).toContainEqual(expect.objectContaining({ code: 'EVAL_SCHEMA_INVALID', line: 5 }));
+});
+
 function makeTmpDir(prefix = 'gskills-prov-') {
   return fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), prefix));
 }

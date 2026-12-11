@@ -327,6 +327,39 @@ graded("a judged task takes the judge's answer from the per-cell log, which the 
   expect(buildRecord(out).sessions.map((s) => [s.arm, s.check])).toEqual([["after", false], ["before", null]]);
 });
 
+for (const legacy of [true, false]) {
+  test(`frozen ${legacy ? "legacy" : "current"} manifest resumes only with its original inputs`, () => {
+    const out = mkdtempSync(join(tmpdir(), "gskills-resume-"));
+    try {
+      const snap = { tasks: Buffer.from('[{"id":"example"}]'), ext: null, lock: null };
+      const base = { skill: "example", models: ["m1"] };
+      const evaluated_identities = { skill_sha256: "a".repeat(64), closure_sha256: "b".repeat(64), suite_sha256: "c".repeat(64) };
+      const call = { ...base, trials: legacy ? 1 : 3, evaluated_identities };
+      const manifest = { runner: "runner", call: legacy ? base : call, arms: { before: { kind: "full", key: "k1" } } };
+      expect(openRun(out, { resume: false, snap, skill: null, manifest })).toBeNull();
+      const original = readFileSync(join(out, "gskills-arms.json"), "utf8");
+      const options = { resume: true, snap, skill: null, manifest: { ...manifest, call } };
+      const resume = (fields: Record<string, unknown>) => openRun(out, { ...options, manifest: { ...manifest, call: { ...call, ...fields } } });
+      expect(resume({})).toBeNull();
+      expect(resume({ trials: legacy ? 3 : 1 })).toMatch(/^E_RUN_CHANGED:.*trials/);
+      expect(resume({ models: ["m2"] })).toMatch(/^E_RUN_CHANGED:.*models/);
+      expect(openRun(out, { ...options, manifest: { ...options.manifest, arms: {} } })).toMatch(/^E_RUN_CHANGED:.*arms/);
+      expect(openRun(out, { ...options, snap: { ...snap, tasks: Buffer.from("[]") } })).toMatch(/^E_TASKS_CHANGED:.*tasks_sha256/);
+      if (legacy) {
+        expect(openRun(out, { ...options, stampEval: true })).toMatch(/^E_RUN_CHANGED:.*evaluated_identities/);
+      } else {
+        for (const key of Object.keys(evaluated_identities)) {
+          expect(resume({ evaluated_identities: { ...evaluated_identities, [key]: "d".repeat(64) } })).toMatch(/^E_RUN_CHANGED:.*evaluated_identities/);
+        }
+        expect(openRun(out, { ...options, manifest: { ...manifest, call: base } })).toMatch(/^E_RUN_CHANGED:.*trials/);
+      }
+      expect(readFileSync(join(out, "gskills-arms.json"), "utf8")).toBe(original);
+    } finally {
+      rmSync(out, { force: true, recursive: true });
+    }
+  });
+}
+
 test("a fresh run saves its tasks and arms before it starts, so a resume after a crash is checked against them", () => {
   const { tasksDir } = runDir();
   const out = mkdtempSync(join(tmpdir(), "gskills-record-"));

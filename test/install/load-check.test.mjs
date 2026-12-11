@@ -224,6 +224,12 @@ describe('frontmatter', () => {
     expect(fm.problems).toEqual([]);
     expect(fm.data.description).toBe('2024 annual review helper');
   });
+  for (const key of ['do_not_use_when:', 'eval:\n  run_id:', 'eval:\n  panel:\n    -']) {
+    test('control characters are refused in ' + key, async () => {
+      const v = await check({ 'SKILL.md': FM(key + ' "value\\u001b[31m"\n') });
+      expect(rules(v)).toContain('b/control-chars');
+    });
+  }
   test('escape sequences in a description are refused and never printed raw', async () => {
     const v = await check({ 'SKILL.md': '---\nname: demo\ndescription: "Hi \\u001b[31mred"\n---\n' });
     expect(rules(v)).toEqual(['b/control-chars']);

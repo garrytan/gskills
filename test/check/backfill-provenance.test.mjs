@@ -4,6 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { check } from '../../tools/check/run.mjs';
+import { backfillProvenance } from '../../tools/check/backfill-provenance.mjs';
+import { computeClosureDigest, computeSkillContentDigest, computeSuiteDigest } from '../../lib/skill-provenance.mjs';
 
 const REPO = path.resolve(import.meta.dir, '..', '..');
 const BACKFILL = path.join(REPO, 'tools', 'check', 'backfill-provenance.mjs');
@@ -20,6 +22,52 @@ function writeSkill(root, slug, frontmatter, body = '\n# Skill\n\nConcrete instr
 }
 
 describe('tools/check/backfill-provenance.mjs (isolated temp copy)', () => {
+  test('normalizes author aliases, preserves verified runner receipts, and refuses unknown authors', () => {
+    const root = makeTmpDir();
+    try {
+      fs.mkdirSync(path.join(root, 'config'));
+      fs.copyFileSync(path.join(REPO, 'config', 'locked-upstream-skills.json'), path.join(root, 'config', 'locked-upstream-skills.json'));
+      const dir = writeSkill(root, 'example', 'name: example\ndescription: Example.\nauthored_by: claude-opus-5-5');
+      const bad = writeSkill(root, 'bad-author', 'name: bad-author\ndescription: Example.\nauthored_by: human/not_valid');
+      const before = fs.readFileSync(path.join(bad, 'SKILL.md'), 'utf8');
+      fs.mkdirSync(path.join(dir, 'evals', 'receipts'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'evals', 'manifest.json'), '{"schema_version":1}');
+      const receipt = {
+        score: 1, panel: ['anthropic/claude-opus-5-5'], date: '2025-01-01', pass: true,
+        skill_sha256: computeSkillContentDigest(dir), closure_sha256: computeClosureDigest(dir).digest,
+        suite_sha256: computeSuiteDigest(dir).digest, run_id: 'verified-example', source: 'gskills-eval',
+      };
+      fs.writeFileSync(path.join(dir, 'evals', 'receipts', 'eval-stamp.json'), JSON.stringify({ stamped: true, eval: receipt }));
+      const report = backfillProvenance({ root, gitDateFn: () => '2025-01-01' });
+      const md = fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8');
+      expect(md).toContain('run_id: "verified-example"');
+      expect(md).toContain('source: "gskills-eval"');
+      expect(md).toContain('authored_by: anthropic/claude-opus-5-5');
+      expect(report.errors.map((e) => e.slug)).toEqual(['bad-author']);
+      expect(fs.readFileSync(path.join(bad, 'SKILL.md'), 'utf8')).toBe(before);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('refuses non-regular SKILL.md before reading author metadata', () => {
+    const root = makeTmpDir();
+    try {
+      fs.mkdirSync(path.join(root, 'config'));
+      fs.copyFileSync(path.join(REPO, 'config', 'locked-upstream-skills.json'), path.join(root, 'config', 'locked-upstream-skills.json'));
+      const dir = path.join(root, 'skills', 'link');
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(root, 'target'), '---\nname: link\ndescription: Example.\n---\n');
+      fs.symlinkSync(path.join(root, 'target'), path.join(dir, 'SKILL.md'));
+      let lookups = 0;
+      const report = backfillProvenance({ root, gitDateFn: () => { lookups++; return null; } });
+      expect(report.errors.map((e) => e.slug)).toEqual(['link']);
+      expect(lookups).toBe(0);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test('--dry-run writes nothing; live run skips locked upstream skills and backfills unlocked unstamped skills cleanly', () => {
     const tmp = makeTmpDir();
     try {
