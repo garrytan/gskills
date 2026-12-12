@@ -319,7 +319,34 @@ function checkParsedUrlSafety(parsed) {
   return { ok: true };
 }
 
-const EMBEDDED_URL_RE = /https?:\/\/[^\s<>"'\x60\]]+/gi;
+const EMBEDDED_URL_RE = /https?:[\/\\]{2,}(?:\[[^\s<>"'\x60\]]+\](?::[^\s<>"'\x60\]\/?#]+)?|[^\s<>"'\x60\]\/\\]+)[^\s<>"'\x60\]]*/gi;
+const IPV6_BRACKET_URL_RE = /^https?:[\/\\]{2,}\[[0-9a-f:.]*:[0-9a-f:.]*(?:%[^\]]*)?\]/i;
+const BRACKET_PLACEHOLDER_URL_RE = /^https?:[\/\\]{2,}\[[^\]:]+\]/i;
+
+function fallbackParseUrlCandidate(candidate) {
+  if (IPV6_BRACKET_URL_RE.test(candidate)) {
+    const stripped = candidate
+      .replace(/^(https?:[\/\\]{2,}\[[^\]%]+)%[^\]]+(\])/i, '$1$2')
+      .replace(/^(https?:[\/\\]{2,}\[[^\]]+\]):[^\/?#]*/i, '$1');
+    try {
+      return { parsed: new URL(stripped), forcePrivateHost: true, placeholderHost: false };
+    } catch {
+      return { parsed: null, forcePrivateHost: true, placeholderHost: false };
+    }
+  }
+  const placeholderHost = BRACKET_PLACEHOLDER_URL_RE.test(candidate);
+  let normalized = candidate;
+  if (placeholderHost) {
+    normalized = normalized.replace(/^(https?:[\/\\]{2,})\[[^\]]+\]/i, '$1placeholder.example');
+  }
+  normalized = normalized.replace(/^(https?:[\/\\]{2,}[^\/?#]+):[^\/?#]*/i, '$1');
+  if (normalized !== candidate) {
+    try {
+      return { parsed: new URL(normalized), forcePrivateHost: false, placeholderHost };
+    } catch {}
+  }
+  return { parsed: null, forcePrivateHost: false, placeholderHost };
+}
 
 function scanTextAgainstRules(line, lineNum, findings) {
   for (const rule of OUTBOUND_RULES) {
@@ -386,12 +413,41 @@ export function scanOutboundText(text) {
                 findings.push({ kind: nestedSafety.kind, label: nestedSafety.label, line: lineNum });
               }
             } catch {
-              // Non-URL decoded slice
+              const fb = fallbackParseUrlCandidate(nestedCandidate);
+              if (fb.forcePrivateHost) {
+                findings.push({
+                  kind: 'private-host-url',
+                  label: 'a URL targeting a loopback, private-network, or local host',
+                  line: lineNum,
+                });
+              }
+              if (fb.parsed) {
+                const ns = checkParsedUrlSafety(fb.parsed);
+                if (!ns.ok && !(fb.placeholderHost && ns.kind === 'private-host-url') && !(fb.forcePrivateHost && ns.kind === 'private-host-url')) {
+                  findings.push({ kind: ns.kind, label: ns.label, line: lineNum });
+                }
+              }
             }
           }
         }
       } catch {
-        // Non-URL prose token
+        const fb = fallbackParseUrlCandidate(candidate);
+        if (fb.forcePrivateHost) {
+          findings.push({
+            kind: 'private-host-url',
+            label: 'a URL targeting a loopback, private-network, or local host',
+            line: lineNum,
+          });
+        }
+        if (fb.parsed) {
+          const safety = checkParsedUrlSafety(fb.parsed);
+          if (!safety.ok && !(fb.placeholderHost && safety.kind === 'private-host-url') && !(fb.forcePrivateHost && safety.kind === 'private-host-url')) {
+            findings.push({ kind: safety.kind, label: safety.label, line: lineNum });
+          }
+          for (const decodedSlice of collectDecodedUrlSlices(fb.parsed)) {
+            scanTextAgainstRules(decodedSlice, lineNum, findings);
+          }
+        }
       }
     }
   });
