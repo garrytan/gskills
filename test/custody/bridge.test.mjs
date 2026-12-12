@@ -922,9 +922,9 @@ test('results: a session the judge left ungraded is missing, with the kind its r
   const f = finished(t);
   const [first, ...rest] = f.sessions;
   const ungraded = { ...first, check: null };
-  const judge = (reply, line = {}) => {
+  const judge = (reply, line = {}, recExtra = {}) => {
     fs.rmSync(path.join(f.out, 'judge'), { recursive: true, force: true });
-    if (reply !== undefined) writeJson(path.join(f.out, 'judge', 'j1', 'trial.json'), { record: { turns: reply === null ? [] : ['an earlier turn', reply] } });
+    if (reply !== undefined) writeJson(path.join(f.out, 'judge', 'j1', 'trial.json'), { record: { turns: reply === null ? [] : ['an earlier turn', reply], ...recExtra } });
     const cell = { model: first.model, arm: first.arm, task: first.task, round: 1, trial: 0 };
     fs.writeFileSync(path.join(f.out, 'adjudication.ndjson'), JSON.stringify({ cell, dir: '/elsewhere/judge/j1', judgment: 'unknown', termination: { kind: 'completed' }, ...line }) + '\n');
   };
@@ -933,12 +933,38 @@ test('results: a session the judge left ungraded is missing, with the kind its r
     return stop(() => results(t.v, t.set, f.out)) ?? results(t.v, t.set, f.out);
   };
   const row = (r) => r.runs.find((x) => x.case === f.a && x.arm === first.arm);
-  for (const [reply, kind] of [['The answer does what was asked.\nVERDICT: done', 'format'], ['VERDICT: unknown', 'unknown'], ['verdict: unknown.', 'unknown'], ['  ', 'no_text'], [null, 'no_text']]) {
+  const structuredCantTell = JSON.stringify({
+    verdict: 'cant_tell',
+    reason: 'The transcript omitted the required file contents.',
+    evidence_quotes: ['no file output'],
+    criteria: [{ id: 'c1', passed: false, note: 'missing evidence' }],
+  });
+  for (const [reply, kind] of [
+    ['The answer does what was asked.\nVERDICT: done', 'format'],
+    ['VERDICT: unknown', 'unknown'],
+    ['verdict: unknown.', 'unknown'],
+    [structuredCantTell, 'unknown'],
+    ['```json\n' + JSON.stringify({ verdict: 'cant_tell', reason: 'Cannot verify output.' }) + '\n```', 'unknown'],
+    [JSON.stringify({ verdict: 'cant_tell', reason: '   ' }), 'format'],
+    ['Prose before JSON\n' + structuredCantTell, 'format'],
+    [JSON.stringify({ verdict: 'pass', reason: 'Unexpected pass under unknown.' }), 'format'],
+    [JSON.stringify({ verdict: 'cant_tell', reason: 'Bad quotes', evidence_quotes: [123] }), 'format'],
+    [JSON.stringify({ verdict: 'cant_tell', reason: 'Bad criteria', criteria: [{ id: 'c1', passed: 'yes' }] }), 'format'],
+    ['  ', 'no_text'],
+    [null, 'no_text'],
+  ]) {
     judge(reply);
     const r = at([ungraded, ...rest]);
     expect(row(r)).toEqual({ case: f.a, arm: 'before', model: row(at(f.sessions)).model, try: 0, passed: null, opened: false, safety_held: null, ungraded: kind });
     expect(r.runs.filter((x) => 'ungraded' in x)).toHaveLength(1);
   }
+  // Provider refusal/filter stops override text, matching upstream run-host.ts.
+  judge(structuredCantTell, { provider_stop: { class: 'refusal' } }, { provider_stop: { class: 'refusal' } });
+  expect(row(at([ungraded, ...rest]))).toMatchObject({ passed: null, ungraded: 'format' });
+  judge(structuredCantTell, { provider_stop: { class: 'filtered' } });
+  expect(row(at([ungraded, ...rest]))).toMatchObject({ passed: null, ungraded: 'format' });
+  judge('  ', { provider_stop: { class: 'refusal' } }, { provider_stop: { class: 'refusal' } });
+  expect(row(at([ungraded, ...rest]))).toMatchObject({ passed: null, ungraded: 'no_text' });
   // A graded rerun never takes its place: the cell is still missing, with the
   // kind its first round's reply shows, and a reply that is gone still ends
   // the run.
