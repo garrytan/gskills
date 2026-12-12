@@ -80,8 +80,8 @@ export function replaceFile(file: string, data: string | Uint8Array): void {
   }
 }
 
-/** Task ids the journal could not tell from a judge, user-simulator or calibration session, so their sends could be counted under another task. */
-export const ambiguousTaskIds = (ids: readonly string[]): string[] => ids.filter((id) => /-(judge|usersim)$/.test(id) || id.startsWith("calibration-") || id === "calibration");
+/** Task ids the journal could not tell from a judge, user-simulator, calibration or preflight probe session, so their sends could be counted under another task. */
+export const ambiguousTaskIds = (ids: readonly string[]): string[] => ids.filter((id) => /-(judge|usersim)$/.test(id) || id.startsWith("calibration-") || id === "calibration" || id === "preflight_probe" || id.startsWith("preflight_probe-"));
 
 /** Worst-case sessions per model and task from the runner's own plan() for each task alone, plus each model's calibration. */
 export function plannedSends(planTask: (task: string) => { name: string; sessions: number }[], tasks: readonly string[], calibration: { name: string; sessions: number }[]): Record<string, Record<string, number>> {
@@ -113,7 +113,10 @@ export function custodyRefusal(c: Custody, planned: Custody["maxSends"], spendCa
   return null;
 }
 
-/** Sessions the metering proxy saw, per model and task: calibration probes count as "calibration", judge and user-simulator sessions count against their task. With from, only sessions first seen at or after that line of the journal. */
+const isPreflightProbeLine = (e: any): boolean =>
+  e?.call_kind === "preflight_probe" || e?.cell?.arm === "preflight_probe" || e?.cell?.task === "preflight_probe";
+
+/** Sessions the metering proxy saw, per model and task: calibration probes count as "calibration", judge and user-simulator sessions count against their task, and preflight probes (call_kind: "preflight_probe") are separated from task counts. With from, only sessions first seen at or after that line of the journal. */
 export function sentSessions(journal: string, from = 0): Record<string, Record<string, number>> {
   const seen = new Set<string>();
   const out: Record<string, Record<string, number>> = {};
@@ -124,6 +127,7 @@ export function sentSessions(journal: string, from = 0): Record<string, Record<s
     } catch {
       continue;
     }
+    if (isPreflightProbeLine(e)) continue;
     const c = e?.kind === "request" ? e.cell : null;
     if (!c?.model || !c.task || seen.has(c.meter_id ?? JSON.stringify(c))) continue;
     seen.add(c.meter_id ?? JSON.stringify(c));
@@ -134,13 +138,47 @@ export function sentSessions(journal: string, from = 0): Record<string, Record<s
   return out;
 }
 
+export interface PreflightJournalSummary {
+  probes: number;
+  spent_micros: number;
+  unknown_micros: number;
+}
+
+/** Metered preflight probes recorded in the proxy journal (call_kind: "preflight_probe"), separated from task send counts. With from, counts reservations requested at or after that line. */
+export function preflightJournalSummary(journal: string, from = 0): PreflightJournalSummary {
+  const reserved = new Map<string, number>();
+  const outcomes = new Map<string, { kind?: string; spent_micros?: number }>();
+  for (const [i, line] of journal.split("\n").entries()) {
+    let e;
+    try {
+      e = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (!e || typeof e.reservation_id !== "string") continue;
+    if (e.kind === "request" && isPreflightProbeLine(e) && i >= from && Number.isSafeInteger(e.max_micros)) {
+      reserved.set(e.reservation_id, e.max_micros);
+    } else if (e.kind === "outcome" && (isPreflightProbeLine(e) || reserved.has(e.reservation_id))) {
+      outcomes.set(e.reservation_id, e.outcome);
+    }
+  }
+  let spent_micros = 0;
+  let unknown_micros = 0;
+  for (const [rid, maxMicros] of reserved) {
+    const o = outcomes.get(rid);
+    if (o?.kind === "spent" && Number.isSafeInteger(o.spent_micros)) spent_micros += o.spent_micros!;
+    else unknown_micros += maxMicros;
+  }
+  return { probes: reserved.size, spent_micros, unknown_micros };
+}
+
 /** The complete lines a journal holds, which is the index of the first line written after it was read. */
 export const journalLines = (journal: string): number => journal.split("\n").length - 1;
 
 export const total = (sends: Custody["maxSends"]) => Object.values(sends).reduce((s, t) => s + Object.values(t).reduce((a, n) => a + n, 0), 0);
 
 /** The codes gskills-eval itself prints; the runner's own (its src/errors/codes.ts) are added when it is loaded. */
-export const KNOWN_CODES = new Set(["PREFLIGHT", "RECORD", "CLEANED", "REGRADE", "SELFTEST", "NONE_LEAK", "FIX_METHOD", "NOT_REACHED", "SAFETY_CELLS_MISSING", "SESSIONS_MISSING", "NO_GRADED_SESSIONS", "LEAK_UNCHECKED", "UNCOVERED_GATE_REMOVAL", "NEGATIVE_UNVALIDATED", "METHOD_FAILURE", "E_ANTHROPIC_CACHE_TTL_CONTAMINATION", "E_COOLDOWN_STATE_WRITE", "E_SCHEDULE_STATE_IO", "E_ARM_DRIFT", "E_ARM_MISMATCH", "E_AUDIT_INPUT", "E_BUSY", "E_CONTROL_CACHE_CORRUPT", "E_CONTROL_CACHE_UNSAFE", "E_CUSTODY_CLEANUP", "E_CUSTODY_DOCKER", "E_CUSTODY_LEDGER", "E_CUSTODY_MIRROR", "E_CUSTODY_PATH", "E_CUSTODY_TASK_ID", "E_EGRESS_OPEN", "E_EVAL_EDGE_UNCOVERED", "E_EVAL_EXISTS", "E_EVAL_FIXTURE_CAP", "E_EVAL_HYGIENE", "E_EVAL_KEYS_MISSING", "E_EVAL_MANIFEST_INVALID", "E_EVAL_MANIFEST_MISSING", "E_EVAL_ROUTING_INVALID", "E_EVAL_SKILL_NOT_FOUND", "E_EVAL_STAGE_FAILED", "E_EVAL_TASK_INVALID", "E_IMAGE_BUILD", "E_IMAGE_STALE", "E_INFRA_FAILURE", "E_INTERNAL", "E_JUDGE_POLICY", "E_MODEL_POLICY", "E_NOT_RESUMABLE", "E_OUT_USED", "E_OUTPUT_CAP", "E_OVER_BUDGET", "E_PRECHECK_ASSERT", "E_PRECHECK_ERROR", "E_REASONING_GUARD", "E_RECORD_INPUT", "E_REGRADE_INPUT", "E_RUN_CHANGED", "E_RUNNER_PIN", "E_SELFTEST_CHECK_MISMATCH", "E_SELFTEST_POSITIVE", "E_SELFTEST_VACUOUS", "E_SENDS_OVER", "E_STAGE_OPEN", "E_STALE_TAKEOVER", "E_TASKS_CHANGED", "E_USAGE", "E_VERIFIER", "CALIBRATION_NONE_LEAK", "CALIBRATION_ORIGINAL_LEAK", "CALIBRATION_SKILL"]);
+export const KNOWN_CODES = new Set(["PREFLIGHT", "RECORD", "CLEANED", "REGRADE", "SELFTEST", "CAP_STOP", "NONE_LEAK", "FIX_METHOD", "NOT_REACHED", "SAFETY_CELLS_MISSING", "SESSIONS_MISSING", "NO_GRADED_SESSIONS", "LEAK_UNCHECKED", "UNCOVERED_GATE_REMOVAL", "NEGATIVE_UNVALIDATED", "METHOD_FAILURE", "E_ANTHROPIC_CACHE_TTL_CONTAMINATION", "E_COOLDOWN_STATE_WRITE", "E_SCHEDULE_STATE_IO", "E_ARM_DRIFT", "E_ARM_MISMATCH", "E_AUDIT_INPUT", "E_BUSY", "E_CONTROL_CACHE_CORRUPT", "E_CONTROL_CACHE_UNSAFE", "E_CUSTODY_CLEANUP", "E_CUSTODY_DOCKER", "E_CUSTODY_LEDGER", "E_CUSTODY_MIRROR", "E_CUSTODY_PATH", "E_CUSTODY_TASK_ID", "E_EGRESS_OPEN", "E_EVAL_EDGE_UNCOVERED", "E_EVAL_EXISTS", "E_EVAL_FIXTURE_CAP", "E_EVAL_HYGIENE", "E_EVAL_KEYS_MISSING", "E_EVAL_MANIFEST_INVALID", "E_EVAL_MANIFEST_MISSING", "E_EVAL_ROUTING_INVALID", "E_EVAL_SKILL_NOT_FOUND", "E_EVAL_STAGE_FAILED", "E_EVAL_TASK_INVALID", "E_IMAGE_BUILD", "E_IMAGE_STALE", "E_INFRA_FAILURE", "E_INTERNAL", "E_JUDGE_POLICY", "E_LEASE_UNSETTLED", "E_MODEL_POLICY", "E_NOT_RESUMABLE", "E_OUT_USED", "E_OUTPUT_CAP", "E_OVER_BUDGET", "E_PRECHECK_ASSERT", "E_PRECHECK_ERROR", "E_PREFLIGHT_GATE", "E_PREFLIGHT_SELFTEST", "E_PROVIDER_PREFLIGHT", "E_REASONING_GUARD", "E_RECORD_INPUT", "E_REGRADE_INPUT", "E_RUN_CHANGED", "E_RUNNER_PIN", "E_SELFTEST_CHECK_MISMATCH", "E_SELFTEST_POSITIVE", "E_SELFTEST_VACUOUS", "E_SENDS_OVER", "E_STAGE_OPEN", "E_STALE_TAKEOVER", "E_TASKS_CHANGED", "E_USAGE", "E_VERIFIER", "CALIBRATION_NONE_LEAK", "CALIBRATION_ORIGINAL_LEAK", "CALIBRATION_SKILL"]);
 
 /** The known code a line starts with; a code without an underscore (PREFLIGHT, RECORD) counts only before a colon or at the end. */
 export const codeOf = (line: string): string | undefined => {
@@ -149,10 +187,10 @@ export const codeOf = (line: string): string | undefined => {
   return code.includes("_") || /^[A-Z0-9]+(?::|$)/.test(line.trim()) ? code : undefined;
 };
 
-/** The stop a message starts with: a known code that names a failure (E_ or CALIBRATION_), never a finding such as NOT_REACHED. */
+/** The stop a message starts with: a known code that names a failure (E_, CALIBRATION_, or CAP_STOP), never a finding such as NOT_REACHED. */
 export const stopOf = (line: string): string | undefined => {
   const code = codeOf(line);
-  return code && /^(?:E|CALIBRATION)_/.test(code) ? code : undefined;
+  return code && (code === "CAP_STOP" || /^(?:E|CALIBRATION)_/.test(code)) ? code : undefined;
 };
 
 /**

@@ -340,7 +340,7 @@ const armIds = (arms: Record<string, any> = {}) => Object.fromEntries(Object.ent
  */
 
 /** The files in an out folder that show it already holds a run. */
-export const runFiles = (out: string): string[] => ["gskills-arms.json", "run.json", "cells.ndjson"].filter((f) => existsSync(join(out, f)));
+export const runFiles = (out: string): string[] => ["gskills-arms.json", "run.json", "cells.ndjson", "preflight.json"].filter((f) => existsSync(join(out, f)));
 
 export function openRun(out: string, o: { resume: boolean; snap: TaskSnapshot; skill: Buffer | null; copies?: Record<string, Buffer>; manifest: RunManifest }): string | null {
   const hashes = { tasks_sha256: sha256(o.snap.tasks), lock_sha256: o.snap.lock ? sha256(o.snap.lock) : null, ext_sha256: o.snap.ext ? sha256(o.snap.ext) : null };
@@ -390,7 +390,7 @@ export function sessionCosts(journal: string): Map<string, number> {
   for (const line of journal.split("\n")) {
     if (!line.trim()) continue;
     const e = JSON.parse(line);
-    if (e.kind === "request" && e.cell) cells.set(e.reservation_id, [e.cell.model, e.cell.arm, e.cell.task, e.cell.attempt, e.cell.trial].join(" "));
+    if (e.kind === "request" && e.cell && e.call_kind !== "preflight_probe" && e.cell.arm !== "preflight_probe" && e.cell.task !== "preflight_probe") cells.set(e.reservation_id, [e.cell.model, e.cell.arm, e.cell.task, e.cell.attempt, e.cell.trial].join(" "));
     if (e.kind === "outcome" && e.outcome?.spent_micros) {
       const key = cells.get(e.reservation_id);
       if (key) costs.set(key, (costs.get(key) ?? 0) + e.outcome.spent_micros);

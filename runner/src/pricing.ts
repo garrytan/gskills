@@ -1,5 +1,5 @@
 // Canonical per-million-token pricing for models in gskills' evaluation runner, synced to live provider
-// endpoints as of 2026-12-08 and verified in tests against the pinned gstack-evals price table.
+// endpoints on each row's verified_on date and checked against the pinned gstack-evals price table.
 // Runtime spend caps are enforced strictly by the pinned gstack-evals metering proxy; this module
 // drives local dry-run cost estimates, budget checks, and reporting tables.
 
@@ -74,6 +74,15 @@ export const RUNNER_MODEL_PRICING: Readonly<Record<string, ModelPriceRow>> = {
     cache_read: 0.4,
     verified_on: "2026-12-08",
   },
+  "gpt-6.3-astra": {
+    model: "gpt-6.3-astra",
+    price_id: "openai:gpt-6.3-astra",
+    provider: "openai",
+    input: 8.0,
+    output: 40.0,
+    cache_read: 0.4,
+    verified_on: "2026-12-11",
+  },
   "x-ai/grok-4.7": {
     model: "x-ai/grok-4.7",
     price_id: "openrouter:x-ai/grok-4.7",
@@ -120,6 +129,7 @@ const PRICING_ALIASES: Readonly<Record<string, string>> = {
   "anthropic/claude-opus-5-5": "claude-opus-5-5",
   "anthropic/claude-fable-5-2": "claude-fable-5-2",
   "openai/gpt-6.2-astra": "gpt-6.2-astra",
+  "openai/gpt-6.3-astra": "gpt-6.3-astra",
   "openai/gpt-6-luna": "gpt-6-luna",
   "xai/grok-4.7": "x-ai/grok-4.7",
   "openrouter:xai/grok-4.7": "x-ai/grok-4.7",

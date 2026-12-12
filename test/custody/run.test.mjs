@@ -142,8 +142,10 @@ describeAge('run.mjs', () => {
     expect(start(t, request(t.setId, { models: ['anthropic/claude-fable-5-2'] })).error).toBe('ROLE_NOT_ALLOWED');
     expect(start(t, request(t.setId, { skill: 'other-skill' })).error).toBe('SET_UNKNOWN');
     expect(start(t, request(t.setId, { judge: 'anthropic/claude-opus-5-5' })).error).toBe('REQUEST_FIELD');
+    expect(start(t, request(t.setId, { models: ['anthropic/claude-opus-5-5', 'openai/gpt-6.2-sol'], judge: 'openai/gpt-6.3-astra' })).error).toBe('REQUEST_FIELD');
     expect(start(t, request(t.setId, { models: ['anthropic/claude-opus-5-5', 'openai/gpt-6.2-sol'], judge: 'openai/gpt-6.2-astra' })).error).toBe('REQUEST_FIELD');
     expect(readLog(t.root).some((l) => l.kind === 'OPEN')).toBe(false);
+    expect(start(t, request(t.setId, { judge: 'openai/gpt-6.3-astra' }), { dry: true }).out).toMatchObject({ dry_run: true });
     expect(start(t, request(t.setId, { judge: 'openai/gpt-6.2-astra' }), { dry: true }).out).toMatchObject({ dry_run: true });
   });
 
@@ -912,13 +914,18 @@ test('nothing a runner started outlives its start, and Docker objects left behin
     expect(keys).toContain('ANTHROPIC_API_KEY');
     expect(keys).not.toContain('OPENAI_API_KEY');
 
-    const astraReq = request(t.setId, { models: ['google/gemini-4-neon'], judge: 'openai/gpt-6.2-astra', family: 'fam-neon-astra' });
+    const astraReq = request(t.setId, { models: ['google/gemini-4-neon'], judge: 'openai/gpt-6.3-astra', family: 'fam-neon-astra' });
     const astraRes = start(t, astraReq, { env });
     expect(astraRes.out).toMatchObject({ ok: true, verdict: 'PASS' });
     const astraKeys = JSON.parse(outputs(t, astraReq.request_id)['out/env-keys.json']);
     expect(astraKeys).toContain('OPENROUTER_API_KEY');
     expect(astraKeys).toContain('OPENAI_API_KEY');
     expect(astraKeys).not.toContain('ANTHROPIC_API_KEY');
+
+    // Historical openai/gpt-6.2-astra judge replay remains accepted with the same provider keys.
+    const astraReplayReq = request(t.setId, { models: ['google/gemini-4-neon'], judge: 'openai/gpt-6.2-astra', family: 'fam-neon-astra-replay' });
+    const astraReplayRes = start(t, astraReplayReq, { env });
+    expect(astraReplayRes.out).toMatchObject({ ok: true, verdict: 'PASS' });
 
     // readRun refuses OPENROUTER_API_KEY in the environment too.
     const reqFile = path.join(t.dir, req.request_id + '.json');

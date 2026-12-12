@@ -24,7 +24,7 @@ export const BRIDGE_STOPS = ['ARMS_UNKNOWN', 'CANDIDATE_NOT_DESCENDANT', 'CANDID
 // covers, so they stay UNKNOWN.
 export const RECORD_STOPS = ['SESSIONS_MISSING', 'NO_GRADED_SESSIONS', 'LEAK_UNCHECKED'];
 export const INCOMPLETE_REASONS = ['WRAPPER_EXIT', 'SESSIONS_MISSING', 'SAFETY_CELLS_MISSING', 'LEAK_UNCHECKED', 'NO_GRADED_SESSIONS', 'JUDGE_RECORD_MISSING', 'SESSION_UNGRADED', 'CELLS_MISSING'];
-export const RUNNER_STOP = new RegExp('^(?:(?:E|CALIBRATION)_[A-Z0-9_]{1,40}|' + [...RECORD_STOPS, 'UNKNOWN'].join('|') + ')$');
+export const RUNNER_STOP = new RegExp('^(?:(?:E|CALIBRATION)_[A-Z0-9_]{1,40}|CAP_STOP|' + [...RECORD_STOPS, 'UNKNOWN'].join('|') + ')$');
 
 export const ID = {
   case: /^c_[0-9a-f]{16}$/,
