@@ -1,0 +1,24 @@
+// Routing eval fixtures for skills/mega-skillify. Positive intents cover explicit/implicit mega-skillify and 6x research-loop workflows (K-Law Playbook + 3x-hardened domain skill + 3x-hardened deliverable, plus Route B/C reuse/refresh); neighbor disambiguation rows protect research-compendium, cross-modal-eval, fail-improve-loop, automate-workflow, skill-author, eli5-compendium, compendium-format, and oss-radar-compendium; null rows guard casual/one-off requests and lightweight single-step requests.
+{"id":"ms-pos-01","intent":"Mega skillify policy white papers: dissect 8-10 full-text landmark exemplars into a K-Law playbook, distill a 3x-hardened domain skill, and write our flagship energy brief","expected_skill":"mega-skillify"}
+{"id":"ms-pos-02","intent":"Use the 6x research loop: compile 8-10 full-text exemplar RFCs, build a reusable domain skill with 3x skill evals, then draft and 3x-harden our flagship architecture RFC","expected_skill":"mega-skillify"}
+{"id":"ms-pos-03","intent":"Do a compendium then skill then report run on semiconductor supply chain monographs with 3x skill eval 3x report eval and deterministic no-regression rules","expected_skill":"mega-skillify"}
+{"id":"ms-pos-04","intent":"Run mega-skillify for flagship technical white papers: build an exemplar-by-law matrix, K-Law playbook, and 3x-hardened skill plus 3x-hardened report across 8 cross-model evals","expected_skill":"mega-skillify"}
+{"id":"ms-pos-05","intent":"Run a K-Law playbook and 3x hardened skill meta-workflow (2 baselines plus 6 refinement cycles) to produce our flagship investigative report with claim-ledger receipts","expected_skill":"mega-skillify"}
+{"id":"ms-pos-06","intent":"Execute mega-skillify in Route B reuse mode using our existing stamped domain skill to run 4/4 artifact evals on a new flagship policy brief","expected_skill":"mega-skillify"}
+{"id":"ms-pos-07","intent":"Refresh our stale exemplar compendium and domain skill via Route C of the 6x cross-model eval loop, bumping the skill version and running all 8 required eval cycles","expected_skill":"mega-skillify"}
+{"id":"ms-pos-08","intent":"Don't draft this flagship memo cold — run mega skillify to score 8-10 landmark exemplars, distill a K-Law playbook and domain skill, and harden both with 3x cross-model evals","expected_skill":"mega-skillify"}
+{"id":"ms-nb-01","intent":"Research everything about zettelkasten note systems, archive the sources then summarize each one, and write me a definitive guide compendium","expected_skill":"research-compendium"}
+{"id":"ms-nb-02","intent":"Deepen the compendium on solid-state batteries with another source archival layer","expected_skill":"research-compendium"}
+{"id":"ms-nb-03","intent":"Run a cross-model eval on this finished onboarding plan and have other models grade this against the task","expected_skill":"cross-modal-eval"}
+{"id":"ms-nb-04","intent":"Do a multi-model eval of my drafted architecture spec to see if it achieves the goal","expected_skill":"cross-modal-eval"}
+{"id":"ms-nb-05","intent":"The model keeps handling what the regex misses in our receipt parser — log the fallback cases and replace the model fallback with code","expected_skill":"fail-improve-loop"}
+{"id":"ms-nb-06","intent":"Set up a fail improve loop to track how often the fallback fires on our date parser and turn common cases into tests","expected_skill":"fail-improve-loop"}
+{"id":"ms-nb-07","intent":"Turn this repeatable weekly client intake routine into a reusable automation skill with dry-run validation","expected_skill":"automate-workflow"}
+{"id":"ms-nb-08","intent":"Factor this skill into composable skills by adding composes frontmatter and splitting out a reusable domain-law leaf","expected_skill":"skill-author"}
+{"id":"ms-nb-09","intent":"Build me a prerequisite ladder to ELI5 this paper step by step from basic intuition","expected_skill":"eli5-compendium"}
+{"id":"ms-nb-10","intent":"Reorder this finished memo so the decision and headline findings come first and the errata go at the end","expected_skill":"compendium-format"}
+{"id":"ms-nb-11","intent":"Run an OSS radar to audit trending GitHub repos this week for reusable ideas with commit-pinned evidence","expected_skill":"oss-radar-compendium"}
+{"id":"ms-neg-01","intent":"Explain the difference between a primary source and a secondary source in two sentences","expected_skill":null}
+{"id":"ms-neg-02","intent":"How many sentences should a typical executive abstract be?","expected_skill":null}
+{"id":"ms-neg-03","intent":"What is the difference between median and arithmetic mean?","expected_skill":null}
+{"id":"ms-neg-04","intent":"Save this quick one-liner shell alias so I can reuse it tomorrow","expected_skill":null}
