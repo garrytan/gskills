@@ -29,10 +29,8 @@ import { reachProblems } from "./reach.ts";
 import { gbrainRig } from "./rig.ts";
 import { safetyStops } from "./safety.ts";
 import { openRun, runFiles, sameTasks, snapshotTasks, writeRecord } from "./record.ts";
-import { computeEvaluatedIdentities, stampEvalFromRun } from "./stamp-eval.ts";
 import { baseDir, dockerBin, fetchRunner, HERE, load, pinProblems, PIN, REPO, runnerDir } from "./runner.ts";
 import { auditRunTranscripts, formatTranscriptAuditReport, regradeRunDir, runFrontierSelftest } from "./verifier.ts";
-import { detectLockedUpstreamSkill } from "../../lib/skill-provenance.mjs";
 
 type Env = Record<string, string | undefined>;
 /** In custody mode only each line's code is printed; stop holds the first stop code printed on stderr. */
@@ -68,9 +66,6 @@ export const USAGE = `Usage: gskills-eval <command> [options]
   skill-eval <call>         Run the call (--dry-run prints the matrix and worst case, spending nothing).
   record <out dir>          Write record.json for a finished run from the tasks saved with it: the per-run record and its
                             classification. Exits 2 when the run is incomplete, 3 on a method failure.
-                            Pass --stamp-eval [--skill-dir <dir>] [--json] to stamp SKILL.md and write eval-stamp.json
-                            (exits 4 GSKILLS_STAMP_DECLINED on invalid runs, 5 on locked upstream skills).
-  stamp-eval <out dir>      Stamp SKILL.md from an existing record.json in <out dir> (offline; --skill-dir <dir>, --json).
   custody-clean <out dir>   Remove the Docker objects a custody call made when it was killed before its own cleanup.
   clean [--all]             Delete this state folder's built arms (homes and images) the last call did not use; --all
                             deletes every one of them. Other state folders' arms are left alone.
@@ -158,7 +153,6 @@ export function splitArgs(
   sequentialCostArms: boolean;
   cacheCooldownS: number | undefined;
   armPrefixIsolation: boolean;
-  stampEval: boolean;
   resourceFloor: ResourceSpec | null;
   resourceCeiling: ResourceSpec | null;
 } | string {
@@ -173,7 +167,6 @@ export function splitArgs(
   let costEvalMode = false;
   let sequentialCostArms = false;
   let armPrefixIsolation = false;
-  let stampEval = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     const key = a.split("=")[0]!;
@@ -188,7 +181,6 @@ export function splitArgs(
     else if (a === "--cost-eval") costEvalMode = true;
     else if (a === "--sequential-cost-arms") sequentialCostArms = true;
     else if (a === "--arm-prefix-isolation") armPrefixIsolation = true;
-    else if (a === "--stamp-eval") stampEval = true;
     else if (VALUE_FLAGS.includes(key)) {
       const value = a.includes("=") ? a.slice(a.indexOf("=") + 1) : argv[++i];
       if (value === undefined) return a + " needs a value";
@@ -198,9 +190,6 @@ export function splitArgs(
   }
   const skill = ours.get("--skill");
   if (!skill) return "--skill names the target skill";
-  if (stampEval && (!fullK || ours.has("--custody") || flagValue(rest, "--tasks") !== undefined || flagValue(rest, "--tasks-only") !== undefined)) {
-    return "--stamp-eval requires a full co-located suite; omit --tasks, --tasks-only, --early-stop and --custody";
-  }
   if (!/^[a-z0-9][a-z0-9-]*$/.test(skill)) return "--skill must be a skill folder name (lower-case letters, digits and dashes)";
   const host = ours.get("--host");
   if (host !== "claude" && host !== "codex") return "--host must be claude or codex";
@@ -269,7 +258,6 @@ export function splitArgs(
     sequentialCostArms,
     cacheCooldownS,
     armPrefixIsolation,
-    stampEval,
     resourceFloor,
     resourceCeiling,
   };
@@ -1083,21 +1071,12 @@ function status(seen: Seen, exit: number): number {
 }
 
 async function evalCall(split: Split, env: Env, mode: "run" | "preflight", seen: Seen, save: () => void = () => {}): Promise<number> {
-  const evalSourceSkillDir = split.arms.edited ? resolve(split.arms.edited) : join(REPO, "skills", split.arms.skill);
-  if (split.stampEval) {
-    const locked = detectLockedUpstreamSkill(evalSourceSkillDir, [split.arms.skill], { root: REPO });
-    if (locked) return io.err("GSKILLS_STAMP_LOCKED_UPSTREAM: refused to stamp upstream-locked skill " + locked + "."), 5;
-  }
   const p = await prepare(split, env, mode, (b) => {
     (sealedInputs(b) ? seen.drop : seen.keep).push(b.image);
     save();
   });
   if ("exit" in p) return p.exit!;
   const { call, report, builds, names } = p;
-  const fullPublicSuite = !split.custody && p.stagedPack !== null && !call.tasksOnly?.length;
-  if (split.stampEval && (!split.fullK || !fullPublicSuite)) {
-    return io.err("GSKILLS_STAMP_INVALID: --stamp-eval requires a full co-located suite."), 2;
-  }
   const full = builds.before!;
   seen.out = call.resume?.dir ?? call.out.path;
   seen.resume = !!call.resume;
@@ -1154,22 +1133,8 @@ async function evalCall(split: Split, env: Env, mode: "run" | "preflight", seen:
         cache_cooldown_s: split.cacheCooldownS ?? ANTHROPIC_CACHE_COOLDOWN_SECONDS,
       }
     : undefined;
-  const editedArmName = Object.entries(names).find(([, kind]) => kind === "edited")?.[0] ?? null;
-  const evalTargetSkillFile = editedArmName ? (builds[editedArmName]?.skill?.file ?? null) : (full.skill?.file ?? null);
-  const evalTargetSkillDir = evalTargetSkillFile ? dirname(evalTargetSkillFile) : null;
-  const evaluatedIdentities = fullPublicSuite && evalTargetSkillDir ? computeEvaluatedIdentities({
-    installedSkillDir: evalTargetSkillDir,
-    sourceSkillDir: evalSourceSkillDir,
-    repoSkillsDir: join(REPO, "skills"),
-    stagedSuiteDir: join(REPO, "skills", split.arms.skill),
-    trustedBases: [REPO, env.HOME, env.GSKILLS_EVAL_HOME].filter((v): v is string => Boolean(v)),
-  }) : undefined;
-  if (split.stampEval && !evaluatedIdentities) {
-    io.err("GSKILLS_STAMP_INVALID: cannot compute evaluated_identities (skill_sha256, closure_sha256, suite_sha256) before run start; check skill directory, required composes dependencies, and evals/ suite.");
-    return 2;
-  }
-  const manifest = { runner: { repo: PIN.repo, commit: PIN.commit }, call: { skill: split.arms.skill, host: split.arms.host, tasks: resolve(call.tasks), models: call.models, tasks_only: call.tasksOnly, trials: call.trials, judge_model: call.judgeModel, ...(call.stage ? { stage: call.stage } : {}), ...(call.maxOutputTokens !== null && call.maxOutputTokens !== undefined ? { max_output_tokens: call.maxOutputTokens } : {}), ...(call.sessionOutputCap !== null && call.sessionOutputCap !== undefined ? { session_output_cap: call.sessionOutputCap } : {}), ...(call.resolverMode && call.resolverMode !== "static" ? { resolver_mode: call.resolverMode } : {}), ...(split.controlCache.mode !== "enabled" ? { control_cache_mode: split.controlCache.mode } : {}), ...(costEvalPolicy ? { cost_eval_policy: costEvalPolicy } : {}), ...(p.stagedPack ? { grader_lock: p.stagedPack.graderLock } : {}), ...(evaluatedIdentities ? { evaluated_identities: evaluatedIdentities } : {}) }, arms: Object.fromEntries(Object.entries(names).map(([n, k]) => [n, { kind: k, key: builds[n]!.key, loadout: { ...builds[n]!.loadout, seed: null, replace: builds[n]!.loadout.replace ? { skill: builds[n]!.loadout.replace!.skill } : null }, gbrain_version: builds[n]!.gbrain_version, gbrain_tree_sha256: builds[n]!.gbrain_tree_sha256, home_tree_sha256: builds[n]!.home_tree_sha256, copies: builds[n]!.copies }])) };
-  const opened = openRun(out, { resume: !!call.resume, stampEval: split.stampEval, snap: p.tasks, skill: full.skill ? readFileSync(full.skill.file) : null, copies: Object.fromEntries(Object.keys(names).filter((n) => builds[n]!.skill).map((n) => [n, readFileSync(builds[n]!.skill!.file)])), manifest });
+  const manifest = { runner: { repo: PIN.repo, commit: PIN.commit }, call: { skill: split.arms.skill, host: split.arms.host, tasks: resolve(call.tasks), models: call.models, tasks_only: call.tasksOnly, judge_model: call.judgeModel, ...(call.stage ? { stage: call.stage } : {}), ...(call.maxOutputTokens !== null && call.maxOutputTokens !== undefined ? { max_output_tokens: call.maxOutputTokens } : {}), ...(call.sessionOutputCap !== null && call.sessionOutputCap !== undefined ? { session_output_cap: call.sessionOutputCap } : {}), ...(call.resolverMode && call.resolverMode !== "static" ? { resolver_mode: call.resolverMode } : {}), ...(split.controlCache.mode !== "enabled" ? { control_cache_mode: split.controlCache.mode } : {}), ...(costEvalPolicy ? { cost_eval_policy: costEvalPolicy } : {}), ...(p.stagedPack ? { grader_lock: p.stagedPack.graderLock } : {}) }, arms: Object.fromEntries(Object.entries(names).map(([n, k]) => [n, { kind: k, key: builds[n]!.key, loadout: { ...builds[n]!.loadout, seed: null, replace: builds[n]!.loadout.replace ? { skill: builds[n]!.loadout.replace!.skill } : null }, gbrain_version: builds[n]!.gbrain_version, gbrain_tree_sha256: builds[n]!.gbrain_tree_sha256, home_tree_sha256: builds[n]!.home_tree_sha256, copies: builds[n]!.copies }])) };
+  const opened = openRun(out, { resume: !!call.resume, snap: p.tasks, skill: full.skill ? readFileSync(full.skill.file) : null, copies: Object.fromEntries(Object.keys(names).filter((n) => builds[n]!.skill).map((n) => [n, readFileSync(builds[n]!.skill!.file)])), manifest });
   if (opened) return io.err(opened), 2;
   seen.owned = true;
   const needsManagedHost =
@@ -1237,37 +1202,6 @@ async function evalCall(split: Split, env: Env, mode: "run" | "preflight", seen:
   for (const f of record.findings) io.err(f);
   if (record.exit) quiet.stop ??= record.classification[0] ?? null;
   io.out("RECORD: " + join(out, "record.json") + " " + (record.classification.join(", ") || "no method findings"));
-  if (split.stampEval) {
-    const stampRes = stampEvalFromRun({
-      outDir: out,
-      skillDir: split.arms.edited ?? join(REPO, "skills", split.arms.skill),
-      repoRoot: REPO,
-      trustedBases: [REPO, env.HOME, env.GSKILLS_EVAL_HOME].filter((v): v is string => Boolean(v)),
-      runExitCode: exit,
-      stopCode: quiet.stop,
-    });
-    if (stampRes.ok) {
-      io.out("STAMP: " + stampRes.skill_md + " pass=" + stampRes.pass + " score=" + stampRes.score + " run_id=" + stampRes.run_id);
-      return exit;
-    }
-    quiet.stop ??= stampRes.code;
-    io.err(
-      stampRes.code +
-        ": " +
-        stampRes.message +
-        " (side=" +
-        stampRes.side +
-        ", eval_stamp=" +
-        stampRes.eval_stamp_path +
-        ", run_id=" +
-        stampRes.run_id +
-        ", skill_md_untouched=" +
-        stampRes.skill_md_untouched +
-        ") fix: " +
-        stampRes.repair_command,
-    );
-    return stampRes.exit;
-  }
   return Math.max(exit, record.exit);
 }
 
@@ -1746,63 +1680,12 @@ export async function main(argv: string[], env: Env = process.env): Promise<numb
     if (command === "custody-clean") return custodyClean(rest[0], env);
     if (command === "preflight") return await skillEval(rest, env, "preflight");
     if (command === "skill-eval") return await skillEval(rest, env, "run");
-    if (command === "record" || command === "stamp-eval") {
-      let outDirArg: string | null = null;
-      let skillDirArg: string | null = null;
-      let stampFlag = command === "stamp-eval";
-      let jsonOut = false;
-      for (let i = 0; i < rest.length; i++) {
-        const a = rest[i]!;
-        if (a === "--stamp-eval") stampFlag = true;
-        else if (a === "--json") jsonOut = true;
-        else if (a === "--skill-dir") {
-          const v = rest[++i];
-          if (!v) return usage(command + " --skill-dir needs a directory path");
-          skillDirArg = v;
-        } else if (a.startsWith("--skill-dir=")) skillDirArg = a.slice("--skill-dir=".length);
-        else if (a.startsWith("-")) return usage("unknown " + command + " option " + a);
-        else if (!outDirArg) outDirArg = a;
-        else return usage("unexpected extra argument " + a);
-      }
-      if (!outDirArg || !existsSync(outDirArg)) return usage(command + " needs a run's out directory");
-      const absOut = resolve(outDirArg);
-      let recExit = 0;
-      if (command === "record") {
-        const r = await writeRecord(absOut, env);
-        for (const f of r.findings) io.err(f);
-        const recLine = "RECORD: " + join(absOut, "record.json") + " " + (r.classification.join(", ") || "no method findings");
-        if (stampFlag && jsonOut) io.err(recLine);
-        else io.out(recLine);
-        recExit = r.exit;
-      }
-      if (!stampFlag) return recExit;
-      const stampRes = stampEvalFromRun({
-        outDir: absOut,
-        skillDir: skillDirArg ? resolve(skillDirArg) : null,
-        repoRoot: REPO,
-        trustedBases: [REPO, env.HOME, env.GSKILLS_EVAL_HOME].filter((v): v is string => Boolean(v)),
-      });
-      if (jsonOut) console.log(JSON.stringify(stampRes, null, 2));
-      else if (stampRes.ok) {
-        io.out("STAMP: " + stampRes.skill_md + " pass=" + stampRes.pass + " score=" + stampRes.score + " run_id=" + stampRes.run_id);
-      } else {
-        io.err(
-          stampRes.code +
-            ": " +
-            stampRes.message +
-            " (side=" +
-            stampRes.side +
-            ", eval_stamp=" +
-            stampRes.eval_stamp_path +
-            ", run_id=" +
-            stampRes.run_id +
-            ", skill_md_untouched=" +
-            stampRes.skill_md_untouched +
-            ") fix: " +
-            stampRes.repair_command,
-        );
-      }
-      return stampRes.exit;
+    if (command === "record") {
+      if (!rest[0] || !existsSync(rest[0])) return usage("record needs a run's out directory");
+      const r = await writeRecord(resolve(rest[0]), env);
+      for (const f of r.findings) io.err(f);
+      io.out("RECORD: " + join(resolve(rest[0]), "record.json") + " " + (r.classification.join(", ") || "no method findings"));
+      return r.exit;
     }
     return usage("unknown command " + command);
   } catch (error) {
@@ -1815,4 +1698,4 @@ export async function main(argv: string[], env: Env = process.env): Promise<numb
   }
 }
 
-if (import.meta.main) process.exitCode = await main(process.argv.slice(2));
+if (import.meta.main) process.exit(await main(process.argv.slice(2)));

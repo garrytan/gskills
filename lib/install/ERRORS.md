@@ -194,12 +194,6 @@ Every install writes a journal to `~/.gskills/install-journal.json` before it ch
 | GSKILLS_REMOTE_HOST_ONLY_DEPENDENCY | 1 | none | 0 |
 | GSKILLS_OPENCLAW_PLUGIN_INSTALL_FAILED | 1 | partial | 1 |
 | GSKILLS_OPENCLAW_PLUGIN_DENIED | 1 | none | 0 |
-| GSKILLS_LOCKED_REGISTRY_INVALID | 1 | none | 0 |
-| GSKILLS_STAMP_INVALID | 2 | none | 0 |
-| GSKILLS_STAMP_DECLINED | 4 | partial | 0 |
-| GSKILLS_STAMP_LOCKED_UPSTREAM | 5 | none | 0 |
-| GSKILLS_STAMP_STALE | 7 | none | 1 |
-| GSKILLS_STAMP_UNEXPECTED | 1 | unknown | 0 |
 | GSKILLS_UNEXPECTED | 1 | unknown | 0 |
 
 ## gskills_bun_missing
@@ -886,28 +880,4 @@ A harness settings file (such as Gemini CLI's `settings.json`) could not be pars
 ## gskills_doctor_resolver_health
 
 A resolver-only harness has an unhealthy carrier state reported by `gskills doctor`: a pending gateway restart (`pending_restart`), missing hooks or extension registration, a missing or corrupt catalog index, a failed keyless offline shadow resolve probe, or persistent runtime errors over the last 24 hours. Nothing was changed. Follow the printed fix line (restart the gateway, rebuild the catalog index, or re-run the installer).
-
-## gskills_locked_registry_invalid
-
-The shipped locked upstream skill registry (`config/locked-upstream-skills.json`) is missing, is a symbolic link, or fails schema validation. Nothing was changed. Restore `config/locked-upstream-skills.json` or run `gskills sync` to repair the runtime.
-
-## gskills_stamp_invalid
-
-An argument or payload passed to `gskills mine stamp` failed validation (for example an unknown model outside the crosswalk, an invalid or unquoted calendar date, a mismatched `skill_sha256` or `closure_sha256`, a stale eval replay date, a symlink/path escape, or a post-stamp `SKILL.md` exceeding 64 KiB). Nothing was changed. Fix the reported field and retry `gskills mine stamp`.
-
-## gskills_stamp_declined
-
-`gskills-eval --stamp-eval` (or `gskills mine stamp --eval-run`) refused to write an `eval:` block into `SKILL.md` because the evaluation run failed validity checks (`INCOMPLETE`, `NONE_LEAK`, `FIX_METHOD`, `SAFETY_CELLS_MISSING`, or missing graded sessions). `SKILL.md` was left untouched, while `eval-stamp.json` was written in the eval output directory with the exact defects, `run_id`, and defect-specific repair command.
-
-## gskills_stamp_locked_upstream
-
-`gskills mine stamp` or `gskills-eval --stamp-eval` targeted an upstream-locked GBrain-origin skill listed in `config/locked-upstream-skills.json`. Locked upstream copies stay byte-identical in `gskills` with no local bypass. Stamp provenance upstream in `garrytan/gbrain` and pull the update via a `gskills.json` floor bump.
-
-## gskills_stamp_stale
-
-`SKILL.md` was modified concurrently between the initial read and the atomic commit of `gskills mine stamp`. `SKILL.md` was left untouched so the concurrent edit is preserved, and a conflict-preserving staged patch was written under `$GSKILLS_HOME/staged-stamps/`. Review the staged patch and re-run `gskills mine stamp`.
-
-## gskills_stamp_unexpected
-
-`gskills mine stamp` hit an unexpected runtime error. This command never touches the install journal. Inspect the named trace under `$GSKILLS_HOME/traces/` (or stderr summary in `--dry-run` mode) and verify `SKILL.md` before retrying.
 

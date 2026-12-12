@@ -5,10 +5,11 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { check } from '../../tools/check/run.mjs';
 import {
+  checkDescriptionSingleLine,
   computeSkillContentDigest,
   computeSuiteDigest,
   EMPTY_CLOSURE_SHA256,
-  stampSkillFrontmatter,
+  loadLockedUpstreamSkills,
 } from '../../lib/skill-provenance.mjs';
 
 const REPO = path.resolve(import.meta.dir, '..', '..');
@@ -116,22 +117,31 @@ describe('tools/check/run.mjs warning channel, --warnings, --fail-on, and allow.
       );
       const skillSha = computeSkillContentDigest(graded);
       const suiteSha = computeSuiteDigest(graded).digest;
-      stampSkillFrontmatter(graded, {
-        model: 'anthropic/claude-opus-5-5',
-        updatedAt: '2026-12-11',
-        evalData: {
-          score: 0.95,
-          panel: ['anthropic/claude-opus-5-5'],
-          date: '2026-12-11',
-          pass: true,
-          skill_sha256: skillSha,
-          closure_sha256: EMPTY_CLOSURE_SHA256,
-          suite_sha256: suiteSha,
-          run_id: 'run-check-1',
-          source: 'gskills-eval',
-        },
-        nowUtc: Date.parse('2026-12-11T12:00:00Z'),
-      });
+      const gradedMd = path.join(graded, 'SKILL.md');
+      fs.writeFileSync(
+        gradedMd,
+        fs.readFileSync(gradedMd, 'utf8').replace(
+          '\n---\n',
+          [
+            '',
+            'authored_by: anthropic/claude-opus-5-5',
+            'updated_at: "2026-12-11"',
+            'eval:',
+            '  score: 0.95',
+            '  panel:',
+            '    - anthropic/claude-opus-5-5',
+            '  date: "2026-12-11"',
+            '  pass: true',
+            '  skill_sha256: "' + skillSha + '"',
+            '  closure_sha256: "' + EMPTY_CLOSURE_SHA256 + '"',
+            '  suite_sha256: "' + suiteSha + '"',
+            '  run_id: "run-check-1"',
+            '  source: "gskills-eval"',
+            '---',
+            '',
+          ].join('\n'),
+        ),
+      );
       // Grader-only mutation
       fs.writeFileSync(path.join(graded, 'evals', 'grader.mjs'), 'export const ok = false;\n');
 
@@ -177,6 +187,21 @@ describe('tools/check/run.mjs warning channel, --warnings, --fail-on, and allow.
       expect(driftRes.findings.some((f) => f.code === 'LOCKED_REGISTRY_DRIFT')).toBe(true);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test('every provenance DESCRIPTION_MULTILINE allow.json entry matches a live unlocked multiline skill', () => {
+    const allow = JSON.parse(fs.readFileSync(path.join(REPO, 'tools', 'check', 'allow.json'), 'utf8'));
+    const locked = loadLockedUpstreamSkills({ root: REPO }).skills;
+    const entries = allow.filter((e) => e.rule === 'provenance' && e.code === 'DESCRIPTION_MULTILINE');
+    expect(entries.length).toBeGreaterThan(0);
+    for (const entry of entries) {
+      const full = path.join(REPO, entry.path);
+      expect(fs.existsSync(full), 'stale allow.json path: ' + entry.path).toBe(true);
+      const slug = entry.path.split('/')[1];
+      expect(locked.has(slug), 'locked skill in DESCRIPTION_MULTILINE allow.json: ' + slug).toBe(false);
+      const desc = checkDescriptionSingleLine(fs.readFileSync(full, 'utf8'));
+      expect(desc.singleLine, 'unused DESCRIPTION_MULTILINE allow.json entry for single-line skill: ' + entry.path).toBe(false);
     }
   });
 });

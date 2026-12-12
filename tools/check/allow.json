@@ -370,21 +370,7 @@
   {
     "rule": "provenance",
     "code": "DESCRIPTION_MULTILINE",
-    "path": "skills/audience-track-planning/SKILL.md",
-    "downgrade": "warning",
-    "reason": "existing unlocked multiline YAML description baselined for gradual single-line migration"
-  },
-  {
-    "rule": "provenance",
-    "code": "DESCRIPTION_MULTILINE",
     "path": "skills/audio-archive-to-clips/SKILL.md",
-    "downgrade": "warning",
-    "reason": "existing unlocked multiline YAML description baselined for gradual single-line migration"
-  },
-  {
-    "rule": "provenance",
-    "code": "DESCRIPTION_MULTILINE",
-    "path": "skills/automate-workflow/SKILL.md",
     "downgrade": "warning",
     "reason": "existing unlocked multiline YAML description baselined for gradual single-line migration"
   },
@@ -406,13 +392,6 @@
     "rule": "provenance",
     "code": "DESCRIPTION_MULTILINE",
     "path": "skills/brain-enrichment-pipeline/SKILL.md",
-    "downgrade": "warning",
-    "reason": "existing unlocked multiline YAML description baselined for gradual single-line migration"
-  },
-  {
-    "rule": "provenance",
-    "code": "DESCRIPTION_MULTILINE",
-    "path": "skills/brain-export/SKILL.md",
     "downgrade": "warning",
     "reason": "existing unlocked multiline YAML description baselined for gradual single-line migration"
   },
@@ -455,13 +434,6 @@
     "rule": "provenance",
     "code": "DESCRIPTION_MULTILINE",
     "path": "skills/browser-use/SKILL.md",
-    "downgrade": "warning",
-    "reason": "existing unlocked multiline YAML description baselined for gradual single-line migration"
-  },
-  {
-    "rule": "provenance",
-    "code": "DESCRIPTION_MULTILINE",
-    "path": "skills/catch-up/SKILL.md",
     "downgrade": "warning",
     "reason": "existing unlocked multiline YAML description baselined for gradual single-line migration"
   },
@@ -511,27 +483,6 @@
     "rule": "provenance",
     "code": "DESCRIPTION_MULTILINE",
     "path": "skills/content-atom-extractor/SKILL.md",
-    "downgrade": "warning",
-    "reason": "existing unlocked multiline YAML description baselined for gradual single-line migration"
-  },
-  {
-    "rule": "provenance",
-    "code": "DESCRIPTION_MULTILINE",
-    "path": "skills/context-now/SKILL.md",
-    "downgrade": "warning",
-    "reason": "existing unlocked multiline YAML description baselined for gradual single-line migration"
-  },
-  {
-    "rule": "provenance",
-    "code": "DESCRIPTION_MULTILINE",
-    "path": "skills/cron-doctor/SKILL.md",
-    "downgrade": "warning",
-    "reason": "existing unlocked multiline YAML description baselined for gradual single-line migration"
-  },
-  {
-    "rule": "provenance",
-    "code": "DESCRIPTION_MULTILINE",
-    "path": "skills/cron-feedback-loop/SKILL.md",
     "downgrade": "warning",
     "reason": "existing unlocked multiline YAML description baselined for gradual single-line migration"
   },
@@ -657,20 +608,6 @@
   {
     "rule": "provenance",
     "code": "DESCRIPTION_MULTILINE",
-    "path": "skills/idea-registry/SKILL.md",
-    "downgrade": "warning",
-    "reason": "existing unlocked multiline YAML description baselined for gradual single-line migration"
-  },
-  {
-    "rule": "provenance",
-    "code": "DESCRIPTION_MULTILINE",
-    "path": "skills/interview-prep/SKILL.md",
-    "downgrade": "warning",
-    "reason": "existing unlocked multiline YAML description baselined for gradual single-line migration"
-  },
-  {
-    "rule": "provenance",
-    "code": "DESCRIPTION_MULTILINE",
     "path": "skills/launch-positioning-coach/SKILL.md",
     "downgrade": "warning",
     "reason": "existing unlocked multiline YAML description baselined for gradual single-line migration"
@@ -679,13 +616,6 @@
     "rule": "provenance",
     "code": "DESCRIPTION_MULTILINE",
     "path": "skills/launch-video/SKILL.md",
-    "downgrade": "warning",
-    "reason": "existing unlocked multiline YAML description baselined for gradual single-line migration"
-  },
-  {
-    "rule": "provenance",
-    "code": "DESCRIPTION_MULTILINE",
-    "path": "skills/leadership-confidence-update/SKILL.md",
     "downgrade": "warning",
     "reason": "existing unlocked multiline YAML description baselined for gradual single-line migration"
   },
@@ -707,27 +637,6 @@
     "rule": "provenance",
     "code": "DESCRIPTION_MULTILINE",
     "path": "skills/lyrics-paraphrase/SKILL.md",
-    "downgrade": "warning",
-    "reason": "existing unlocked multiline YAML description baselined for gradual single-line migration"
-  },
-  {
-    "rule": "provenance",
-    "code": "DESCRIPTION_MULTILINE",
-    "path": "skills/make-doc/SKILL.md",
-    "downgrade": "warning",
-    "reason": "existing unlocked multiline YAML description baselined for gradual single-line migration"
-  },
-  {
-    "rule": "provenance",
-    "code": "DESCRIPTION_MULTILINE",
-    "path": "skills/make-html/SKILL.md",
-    "downgrade": "warning",
-    "reason": "existing unlocked multiline YAML description baselined for gradual single-line migration"
-  },
-  {
-    "rule": "provenance",
-    "code": "DESCRIPTION_MULTILINE",
-    "path": "skills/meeting-feedback-loop/SKILL.md",
     "downgrade": "warning",
     "reason": "existing unlocked multiline YAML description baselined for gradual single-line migration"
   },
@@ -769,20 +678,6 @@
   {
     "rule": "provenance",
     "code": "DESCRIPTION_MULTILINE",
-    "path": "skills/newsletter-crawler/SKILL.md",
-    "downgrade": "warning",
-    "reason": "existing unlocked multiline YAML description baselined for gradual single-line migration"
-  },
-  {
-    "rule": "provenance",
-    "code": "DESCRIPTION_MULTILINE",
-    "path": "skills/open-drafting-standard/SKILL.md",
-    "downgrade": "warning",
-    "reason": "existing unlocked multiline YAML description baselined for gradual single-line migration"
-  },
-  {
-    "rule": "provenance",
-    "code": "DESCRIPTION_MULTILINE",
     "path": "skills/oss-radar-compendium/SKILL.md",
     "downgrade": "warning",
     "reason": "existing unlocked multiline YAML description baselined for gradual single-line migration"
@@ -798,13 +693,6 @@
     "rule": "provenance",
     "code": "DESCRIPTION_MULTILINE",
     "path": "skills/page-layout/SKILL.md",
-    "downgrade": "warning",
-    "reason": "existing unlocked multiline YAML description baselined for gradual single-line migration"
-  },
-  {
-    "rule": "provenance",
-    "code": "DESCRIPTION_MULTILINE",
-    "path": "skills/pdf-ingest/SKILL.md",
     "downgrade": "warning",
     "reason": "existing unlocked multiline YAML description baselined for gradual single-line migration"
   },
@@ -832,42 +720,7 @@
   {
     "rule": "provenance",
     "code": "DESCRIPTION_MULTILINE",
-    "path": "skills/progressive-batch/SKILL.md",
-    "downgrade": "warning",
-    "reason": "existing unlocked multiline YAML description baselined for gradual single-line migration"
-  },
-  {
-    "rule": "provenance",
-    "code": "DESCRIPTION_MULTILINE",
-    "path": "skills/qr-code/SKILL.md",
-    "downgrade": "warning",
-    "reason": "existing unlocked multiline YAML description baselined for gradual single-line migration"
-  },
-  {
-    "rule": "provenance",
-    "code": "DESCRIPTION_MULTILINE",
-    "path": "skills/quote-card/SKILL.md",
-    "downgrade": "warning",
-    "reason": "existing unlocked multiline YAML description baselined for gradual single-line migration"
-  },
-  {
-    "rule": "provenance",
-    "code": "DESCRIPTION_MULTILINE",
     "path": "skills/recall/SKILL.md",
-    "downgrade": "warning",
-    "reason": "existing unlocked multiline YAML description baselined for gradual single-line migration"
-  },
-  {
-    "rule": "provenance",
-    "code": "DESCRIPTION_MULTILINE",
-    "path": "skills/redline-diff/SKILL.md",
-    "downgrade": "warning",
-    "reason": "existing unlocked multiline YAML description baselined for gradual single-line migration"
-  },
-  {
-    "rule": "provenance",
-    "code": "DESCRIPTION_MULTILINE",
-    "path": "skills/refactor/SKILL.md",
     "downgrade": "warning",
     "reason": "existing unlocked multiline YAML description baselined for gradual single-line migration"
   },
@@ -916,21 +769,7 @@
   {
     "rule": "provenance",
     "code": "DESCRIPTION_MULTILINE",
-    "path": "skills/scratch-space/SKILL.md",
-    "downgrade": "warning",
-    "reason": "existing unlocked multiline YAML description baselined for gradual single-line migration"
-  },
-  {
-    "rule": "provenance",
-    "code": "DESCRIPTION_MULTILINE",
     "path": "skills/screenshot-eval/SKILL.md",
-    "downgrade": "warning",
-    "reason": "existing unlocked multiline YAML description baselined for gradual single-line migration"
-  },
-  {
-    "rule": "provenance",
-    "code": "DESCRIPTION_MULTILINE",
-    "path": "skills/single-page-html/SKILL.md",
     "downgrade": "warning",
     "reason": "existing unlocked multiline YAML description baselined for gradual single-line migration"
   },
@@ -944,13 +783,6 @@
   {
     "rule": "provenance",
     "code": "DESCRIPTION_MULTILINE",
-    "path": "skills/skill-promise-audit/SKILL.md",
-    "downgrade": "warning",
-    "reason": "existing unlocked multiline YAML description baselined for gradual single-line migration"
-  },
-  {
-    "rule": "provenance",
-    "code": "DESCRIPTION_MULTILINE",
     "path": "skills/slack-scan/SKILL.md",
     "downgrade": "warning",
     "reason": "existing unlocked multiline YAML description baselined for gradual single-line migration"
@@ -958,21 +790,7 @@
   {
     "rule": "provenance",
     "code": "DESCRIPTION_MULTILINE",
-    "path": "skills/spec-sheet-pdf-generator/SKILL.md",
-    "downgrade": "warning",
-    "reason": "existing unlocked multiline YAML description baselined for gradual single-line migration"
-  },
-  {
-    "rule": "provenance",
-    "code": "DESCRIPTION_MULTILINE",
     "path": "skills/supabase-hybrid-connections/SKILL.md",
-    "downgrade": "warning",
-    "reason": "existing unlocked multiline YAML description baselined for gradual single-line migration"
-  },
-  {
-    "rule": "provenance",
-    "code": "DESCRIPTION_MULTILINE",
-    "path": "skills/system-load/SKILL.md",
     "downgrade": "warning",
     "reason": "existing unlocked multiline YAML description baselined for gradual single-line migration"
   },
@@ -1014,13 +832,6 @@
   {
     "rule": "provenance",
     "code": "DESCRIPTION_MULTILINE",
-    "path": "skills/tweet-media-analysis/SKILL.md",
-    "downgrade": "warning",
-    "reason": "existing unlocked multiline YAML description baselined for gradual single-line migration"
-  },
-  {
-    "rule": "provenance",
-    "code": "DESCRIPTION_MULTILINE",
     "path": "skills/upstream-skill-sync/SKILL.md",
     "downgrade": "warning",
     "reason": "existing unlocked multiline YAML description baselined for gradual single-line migration"
@@ -1043,13 +854,6 @@
     "rule": "provenance",
     "code": "DESCRIPTION_MULTILINE",
     "path": "skills/web-archive/SKILL.md",
-    "downgrade": "warning",
-    "reason": "existing unlocked multiline YAML description baselined for gradual single-line migration"
-  },
-  {
-    "rule": "provenance",
-    "code": "DESCRIPTION_MULTILINE",
-    "path": "skills/web-screenshot/SKILL.md",
     "downgrade": "warning",
     "reason": "existing unlocked multiline YAML description baselined for gradual single-line migration"
   }

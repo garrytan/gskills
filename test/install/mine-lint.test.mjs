@@ -12,6 +12,8 @@ import {
 } from '../../lib/install/mine-lint.mjs';
 import { privateSourcesFile } from '../../lib/install/mine-track.mjs';
 import { gskillsPaths, hashTree, treeDigest } from '../../lib/install/util.mjs';
+import { check } from '../../tools/check/run.mjs';
+import { computeSkillContentDigest, computeSuiteDigest, EMPTY_CLOSURE_SHA256 } from '../../lib/skill-provenance.mjs';
 import { bun, FIXTURES, jsonError, makeEnv, REPO, run, testDir } from './helpers.mjs';
 
 setDefaultTimeout(120_000);
@@ -763,5 +765,99 @@ describe('gskills mine lint — store discovery, CLI contract, and read-only gua
     expect(lvl0Stale.pinned).toBe(false);
     expect(lvl0Stale.pinned_block).toBe(null);
     expect(lvl0Stale.warnings).toEqual([]);
+  });
+});
+
+describe('read-only provenance, boundary, and eval-freshness lint', () => {
+  test('use_when valid shorthand warns locally with rename hint, invalid use_when errors locally, and repo provenance rule blocks MECE_USE_WHEN_ALIAS', () => {
+    const root = testDir('mine-lint-use-when');
+    for (const file of ['config/locked-upstream-skills.json', 'coverage/gbrain-skills.json']) {
+      fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+      fs.copyFileSync(path.join(REPO, file), path.join(root, file));
+    }
+    const write = (alias) => writeSkill(path.join(root, 'skills'), 'example', {
+      'SKILL.md': '---\nname: example\ndescription: Example.\nuse_when:' + alias + '\n---\n\n# Example\n\nSteps.\n',
+    });
+    const aliases = (dir) => lintSkillFolder(dir).findings.filter((f) => f.rule === 'provenance/MECE_USE_WHEN_ALIAS');
+    for (const invalid of [' ""', ' ' + 'x'.repeat(513), ' draft\nwhen_to_use: canonical', '\n  - draft\n  - ""', ' "bad\\u000bitem"']) {
+      expect(aliases(write(invalid))).toMatchObject([{ severity: 'error' }]);
+    }
+    const dir = write('\n  - "When preparing a draft."');
+    const res = lintSkillFolder(dir);
+    expect(res.ok).toBe(true);
+    const aliasFindings = aliases(dir);
+    expect(aliasFindings).toMatchObject([{ severity: 'warning' }]);
+    expect(aliasFindings[0].fix).toContain('when_to_use');
+    expect(aliasFindings[0].fix).not.toContain('mine stamp');
+    const repoErrors = check(root, { only: ['provenance'] }).findings.map((f) => f.code);
+    expect(repoErrors).toEqual(['MECE_USE_WHEN_ALIAS']);
+  });
+
+  test('gskills mine lint surfaces BODY_NEGATIVE_POLLUTION, EVAL_STALE on grader drift, and EVAL_SUITE_UNAVAILABLE', () => {
+    const root = testDir('mine-lint-provenance');
+    const env = makeEnv(root);
+    const dir = writeSkill(root, 'lint-mece', {
+      'SKILL.md': [
+        '---',
+        'name: lint-mece',
+        'description: Lint MECE demo.',
+        'authored_by: anthropic/claude-opus-5-5',
+        'updated_at: "2026-12-11"',
+        'use_when:',
+        '  - "When testing shorthand"',
+        '---',
+        '',
+        '# Lint MECE',
+        '',
+        '## When NOT to use',
+        '',
+        'Do not use this skill when editing YAML.',
+        '',
+      ].join('\n'),
+    });
+    const cliRes = lintCli(env, dir, '--json');
+    expect(cliRes.status, cliRes.out).toBe(0);
+    const combined = (cliRes.stdout || '') + '\n' + (cliRes.stderr || '');
+    expect(combined).toContain('BODY_NEGATIVE_POLLUTION');
+    expect(combined).toContain('MECE_USE_WHEN_ALIAS');
+
+    // Grader drift -> EVAL_STALE; missing evals/ -> EVAL_SUITE_UNAVAILABLE
+    const graded = writeSkill(root, 'graded-lint', {
+      'SKILL.md': FM('graded-lint', 'Graded skill lint demo.') + '# Graded\n\nInstructions.\n',
+      'evals/manifest.json': JSON.stringify({ schema_version: 1, pass_threshold: 0.9 }) + '\n',
+      'evals/grader.mjs': 'export const ok = true;\n',
+    });
+    const skillSha = computeSkillContentDigest(graded);
+    const suiteSha = computeSuiteDigest(graded).digest;
+    const mdPath = path.join(graded, 'SKILL.md');
+    fs.writeFileSync(
+      mdPath,
+      fs.readFileSync(mdPath, 'utf8').replace(
+        '\n---\n',
+        [
+          '',
+          'authored_by: anthropic/claude-opus-5-5',
+          'updated_at: "2026-12-11"',
+          'eval:',
+          '  score: 0.95',
+          '  panel:',
+          '    - anthropic/claude-opus-5-5',
+          '  date: "2026-12-11"',
+          '  pass: true',
+          '  skill_sha256: "' + skillSha + '"',
+          '  closure_sha256: "' + EMPTY_CLOSURE_SHA256 + '"',
+          '  suite_sha256: "' + suiteSha + '"',
+          '  run_id: "run-lint-1"',
+          '  source: "gskills-eval"',
+          '---',
+          '',
+        ].join('\n'),
+      ),
+    );
+    expect(lintSkillFolder(graded).findings.filter((f) => f.rule === 'provenance/EVAL_STALE')).toEqual([]);
+    fs.writeFileSync(path.join(graded, 'evals', 'grader.mjs'), 'export const ok = false;\n');
+    expect(lintSkillFolder(graded).findings.some((f) => f.rule === 'provenance/EVAL_STALE' && f.reason === 'suite_sha256_mismatch')).toBe(true);
+    fs.rmSync(path.join(graded, 'evals'), { recursive: true, force: true });
+    expect(lintSkillFolder(graded).findings.some((f) => f.rule === 'provenance/EVAL_SUITE_UNAVAILABLE')).toBe(true);
   });
 });

@@ -14,13 +14,11 @@ import {
   computeClosureDigest,
   computeSkillContentDigest,
   computeSuiteDigest,
-  deriveEvalRunDate,
   detectCatchallBucket,
   isLockedUpstreamSkill,
   loadLockedUpstreamSkills,
   normalizeAuthorModel,
   splitSkillDocument,
-  stampSkillFrontmatter,
   stripProvenanceFrontmatter,
   validateCanonicalAuthoredBy,
   validateCanonicalPanelModel,
@@ -163,7 +161,14 @@ describe('canonical <provider>/<model> crosswalk and strict calendar date', () =
       expect(mapped.ok, 'Failed to normalize policy model: ' + id).toBe(true);
       expect(mapped.canonical).toMatch(/^[a-z0-9-]+\/[a-z0-9._-]+$/);
     }
+    const modelsDoc = JSON.parse(fs.readFileSync(path.join(REPO, 'config', 'models.json'), 'utf8'));
+    for (const id of Object.keys(modelsDoc.models ?? {})) {
+      const mapped = normalizeAuthorModel(id, { allowHuman: false, allowPreProvenance: false });
+      expect(mapped.ok, 'Failed to normalize config/models.json model: ' + id).toBe(true);
+      expect(mapped.canonical).toMatch(/^[a-z0-9-]+\/[a-z0-9._-]+$/);
+    }
     expect(MODEL_CROSSWALK['claude-opus-5-5']).toBe('anthropic/claude-opus-5-5');
+    expect(MODEL_CROSSWALK['gpt-6.3-astra']).toBe('openai/gpt-6.3-astra');
     expect(MODEL_CROSSWALK['gpt-6.2-astra']).toBe('openai/gpt-6.2-astra');
     expect(Object.keys(CANONICAL_MODELS).length).toBeGreaterThan(5);
   });
@@ -223,23 +228,32 @@ describe('digest binding, grader-only freshness, and eval validation', () => {
       expect(suiteBefore.digest).toMatch(/^[0-9a-f]{64}$/);
       expect(suiteBefore.pass_threshold).toBe(0.9);
 
-      // Stamping authored_by, updated_at, and eval MUST NOT change skill_sha256!
-      stampSkillFrontmatter(dir, {
-        model: 'anthropic/claude-opus-5-5',
-        updatedAt: '2026-12-11',
-        evalData: {
-          score: 1,
-          panel: ['anthropic/claude-opus-5-5'],
-          date: '2026-12-11',
-          pass: true,
-          skill_sha256: base,
-          closure_sha256: EMPTY_CLOSURE_SHA256,
-          suite_sha256: suiteBefore.digest,
-          run_id: 'run-demo-001',
-          source: 'deterministic',
-        },
-        nowUtc: Date.parse('2026-12-11T12:00:00Z'),
-      });
+      // Adding authored_by, updated_at, and eval MUST NOT change skill_sha256!
+      const mdPath = path.join(dir, 'SKILL.md');
+      fs.writeFileSync(
+        mdPath,
+        fs.readFileSync(mdPath, 'utf8').replace(
+          '\n---\n',
+          [
+            '',
+            'authored_by: anthropic/claude-opus-5-5',
+            'updated_at: "2026-12-11"',
+            'eval:',
+            '  score: 1',
+            '  panel:',
+            '    - anthropic/claude-opus-5-5',
+            '  date: "2026-12-11"',
+            '  pass: true',
+            '  skill_sha256: "' + base + '"',
+            '  closure_sha256: "' + EMPTY_CLOSURE_SHA256 + '"',
+            '  suite_sha256: "' + suiteBefore.digest + '"',
+            '  run_id: "run-demo-001"',
+            '  source: "deterministic"',
+            '---',
+            '',
+          ].join('\n'),
+        ),
+      );
       expect(computeSkillContentDigest(dir)).toBe(base);
 
       // Mutating evals/grader.mjs MUST NOT change skill_sha256, MUST change suite_sha256!
@@ -275,22 +289,31 @@ describe('digest binding, grader-only freshness, and eval validation', () => {
       const suiteBefore = computeSuiteDigest(dir).digest;
       const nowUtc = Date.parse('2026-12-11T12:00:00Z');
 
-      stampSkillFrontmatter(dir, {
-        model: 'anthropic/claude-opus-5-5',
-        updatedAt: '2026-12-11',
-        evalData: {
-          score: 0.92,
-          panel: ['anthropic/claude-opus-5-5'],
-          date: '2026-12-11',
-          pass: true,
-          skill_sha256: digest,
-          closure_sha256: EMPTY_CLOSURE_SHA256,
-          suite_sha256: suiteBefore,
-          run_id: 'run-001',
-          source: 'gskills-eval',
-        },
-        nowUtc,
-      });
+      const mdPath = path.join(dir, 'SKILL.md');
+      fs.writeFileSync(
+        mdPath,
+        fs.readFileSync(mdPath, 'utf8').replace(
+          '\n---\n',
+          [
+            '',
+            'authored_by: anthropic/claude-opus-5-5',
+            'updated_at: "2026-12-11"',
+            'eval:',
+            '  score: 0.92',
+            '  panel:',
+            '    - anthropic/claude-opus-5-5',
+            '  date: "2026-12-11"',
+            '  pass: true',
+            '  skill_sha256: "' + digest + '"',
+            '  closure_sha256: "' + EMPTY_CLOSURE_SHA256 + '"',
+            '  suite_sha256: "' + suiteBefore + '"',
+            '  run_id: "run-001"',
+            '  source: "gskills-eval"',
+            '---',
+            '',
+          ].join('\n'),
+        ),
+      );
 
       const okRes = validateSkillProvenance(dir, { skillsRoots: [skillsRoot], nowUtc });
       expect(okRes.errors).toEqual([]);
@@ -307,6 +330,12 @@ describe('digest binding, grader-only freshness, and eval validation', () => {
       fs.writeFileSync(path.join(dir, 'evals', 'manifest.json'), JSON.stringify({ schema_version: 1, pass_threshold: 0.95 }) + '\n');
       const threshRes = validateSkillProvenance(dir, { skillsRoots: [skillsRoot], nowUtc });
       expect(threshRes.warnings.some((w) => w.reason === 'below_live_pass_threshold')).toBe(true);
+
+      // Removing evals/ surfaces EVAL_SUITE_UNAVAILABLE rather than pretending freshness
+      fs.rmSync(path.join(dir, 'evals'), { recursive: true, force: true });
+      const unavailRes = validateSkillProvenance(dir, { skillsRoots: [skillsRoot], nowUtc });
+      expect(unavailRes.warnings.some((w) => w.code === 'EVAL_SUITE_UNAVAILABLE' && w.reason === 'no_evals_dir')).toBe(true);
+      expect(unavailRes.details.eval_fresh).toBe(false);
 
       expect(EVAL_SOURCES).toEqual(['gskills-eval', 'cross-modal', 'deterministic', 'external']);
       for (const src of EVAL_SOURCES) {
@@ -382,60 +411,49 @@ describe('5-reader YAML round-trip across all repo frontmatter parsers', () => {
         'name: roundtrip-skill\ndescription: Generate deterministic PDFs for engineering reviews.\nwhen_to_use: When compiling final engineering PDF packets.\ncomposes:\n  - skill: dep-a\n    mode: required',
         '\n# Roundtrip Skill\n\nConcrete workflow body.\n',
       );
-      // First stamp boundary field, then compute digest and stamp eval so eval.skill_sha256 matches rendered bytes!
       const nowUtc = Date.parse('2026-12-11T12:00:00Z');
-      const stalePreBoundaryDigest = computeSkillContentDigest(dir);
       const closure = computeClosureDigest(dir, { skillsRoots: [tmp] }).digest;
       const suite = computeSuiteDigest(dir).digest ?? '0'.repeat(64);
-      // Combining evalData (from pre-edit bytes) with content-changing doNotUseWhen MUST be refused cleanly!
-      expect(() =>
-        stampSkillFrontmatter(dir, {
-          model: 'anthropic/claude-opus-5-5',
-          updatedAt: '2026-12-11',
-          doNotUseWhen: ['Do not use for slide decks (use google-slides-native-build).'],
-          evalData: {
-            score: 0.95,
-            panel: ['anthropic/claude-opus-5-5'],
-            date: '2026-12-11',
-            pass: true,
-            skill_sha256: stalePreBoundaryDigest,
-            closure_sha256: closure,
-            suite_sha256: suite,
-            run_id: 'run-stale-boundary',
-            source: 'external',
-          },
-          evalImportMode: true,
-          skillsRoots: [tmp],
-          nowUtc,
-        }),
-      ).toThrow(/resulting skill content digest/i);
-
-      stampSkillFrontmatter(dir, {
-        model: 'anthropic/claude-opus-5-5',
-        updatedAt: '2026-12-11',
-        doNotUseWhen: [
-          'Do not use for slide decks (use google-slides-native-build).',
-          'Do not use for raw CAD editing.',
-        ],
-        skillsRoots: [tmp],
-        nowUtc,
-      });
+      const mdPath = path.join(dir, 'SKILL.md');
+      fs.writeFileSync(
+        mdPath,
+        fs.readFileSync(mdPath, 'utf8').replace(
+          '\n---\n',
+          [
+            '',
+            'authored_by: anthropic/claude-opus-5-5',
+            'updated_at: "2026-12-11"',
+            'do_not_use_when:',
+            '  - "Do not use for slide decks (use google-slides-native-build)."',
+            '  - "Do not use for raw CAD editing."',
+            '---',
+            '',
+          ].join('\n'),
+        ),
+      );
       const digest = computeSkillContentDigest(dir);
-      stampSkillFrontmatter(dir, {
-        evalData: {
-          score: 0.95,
-          panel: ['anthropic/claude-opus-5-5'],
-          date: '2026-12-11',
-          pass: true,
-          skill_sha256: digest,
-          closure_sha256: closure,
-          suite_sha256: suite,
-          run_id: 'run-roundtrip-a',
-          source: 'gskills-eval',
-        },
-        skillsRoots: [tmp],
-        nowUtc,
-      });
+      fs.writeFileSync(
+        mdPath,
+        fs.readFileSync(mdPath, 'utf8').replace(
+          '\n---\n',
+          [
+            '',
+            'eval:',
+            '  score: 0.95',
+            '  panel:',
+            '    - anthropic/claude-opus-5-5',
+            '  date: "2026-12-11"',
+            '  pass: true',
+            '  skill_sha256: "' + digest + '"',
+            '  closure_sha256: "' + closure + '"',
+            '  suite_sha256: "' + suite + '"',
+            '  run_id: "run-roundtrip-a"',
+            '  source: "gskills-eval"',
+            '---',
+            '',
+          ].join('\n'),
+        ),
+      );
       // Resulting stamped file MUST be completely fresh (0 errors, 0 stale warnings)
       const freshCheck = validateSkillProvenance(dir, { skillsRoots: [tmp], nowUtc });
       expect(freshCheck.errors).toEqual([]);
@@ -557,131 +575,75 @@ describe('MECE lint, catch-all detection, and multiline description checks', () 
   });
 });
 
-describe('atomic stampSkillFrontmatter safety and concurrency guarantees', () => {
-  test('refuses locked upstream skill (exit 5), symlinked SKILL.md, >64 KiB file, and concurrent edits (staged patch + exit 7)', () => {
-    const tmp = makeTmpDir('gskills-stamp-safe-');
+describe('read-only digest safety, YAML block-scalar canonicalization, strict UTF-8, and MECE edges', () => {
+  test('computeSkillContentDigest refuses symlinked parent/file, invalid UTF-8, and preserves blank lines inside literal YAML scalars', () => {
+    const tmp = makeTmpDir('gskills-ro-safe-');
     const nowUtc = Date.parse('2026-12-11T12:00:00Z');
     try {
-      // Locked upstream skill -> GSKILLS_STAMP_LOCKED_UPSTREAM (exit 5)
-      const lockedDir = writeSkill(tmp, 'academic-verify', 'name: academic-verify\ndescription: Verify academic citations.');
-      const lockedBefore = fs.readFileSync(path.join(lockedDir, 'SKILL.md'), 'utf8');
-      let errLocked = null;
-      try {
-        stampSkillFrontmatter(lockedDir, { model: 'human/maintainer', updatedAt: '2026-12-11', nowUtc });
-      } catch (e) {
-        errLocked = e;
-      }
-      expect(errLocked?.code).toBe('GSKILLS_STAMP_LOCKED_UPSTREAM');
-      expect(errLocked?.exit).toBe(5);
-      expect(fs.readFileSync(path.join(lockedDir, 'SKILL.md'), 'utf8')).toBe(lockedBefore);
-
       // Symlinked SKILL.md refused
       const symDir = path.join(tmp, 'sym-skill');
       fs.mkdirSync(symDir, { recursive: true });
       const target = path.join(tmp, 'outside.md');
       fs.writeFileSync(target, '---\nname: sym-skill\ndescription: Outside.\n---\nBody\n');
       fs.symlinkSync(target, path.join(symDir, 'SKILL.md'));
-      expect(() => stampSkillFrontmatter(symDir, { model: 'human/maintainer', updatedAt: '2026-12-11', nowUtc })).toThrow(/regular non-symlink/i);
+      expect(() => computeSkillContentDigest(symDir)).toThrow(/symbolic link/i);
 
-      // Oversized > 64 KiB file refused
-      const bigDir = writeSkill(
-        tmp,
-        'oversized-skill',
-        'name: oversized-skill\ndescription: Big file.',
-        '\n' + 'x'.repeat(SKILL_FILE_CAP_BYTES + 128) + '\n',
-      );
-      expect(() => stampSkillFrontmatter(bigDir, { model: 'human/maintainer', updatedAt: '2026-12-11', nowUtc })).toThrow(/too-large|65536/i);
-
-      // Concurrent edit -> conflict-preserving staged patch + GSKILLS_STAMP_STALE (exit 7)
-      const raceDir = writeSkill(tmp, 'race-skill', 'name: race-skill\ndescription: Race demo.');
-      const stagedDir = path.join(tmp, 'staged-stamps');
-      let errStale = null;
-      let modifiedRaw = null;
-      try {
-        stampSkillFrontmatter(raceDir, {
-          model: 'human/maintainer',
-          updatedAt: '2026-12-11',
-          stagedPatchDir: stagedDir,
-          nowUtc,
-          lockFn: () => {
-            modifiedRaw = fs.readFileSync(path.join(raceDir, 'SKILL.md'), 'utf8') + '\nConcurrent user edit.\n';
-            fs.writeFileSync(path.join(raceDir, 'SKILL.md'), modifiedRaw);
-            return () => {};
-          },
-        });
-      } catch (e) {
-        errStale = e;
-      }
-      expect(errStale?.code).toBe('GSKILLS_STAMP_STALE');
-      expect(errStale?.exit).toBe(7);
-      expect(fs.readFileSync(path.join(raceDir, 'SKILL.md'), 'utf8')).toBe(modifiedRaw);
-      const patchPath = errStale?.context?.staged_patch;
-      expect(patchPath).toBeTruthy();
-      expect(fs.existsSync(patchPath)).toBe(true);
-      expect(fs.readFileSync(patchPath, 'utf8')).toContain('authored_by: human/maintainer');
-      expect(fs.readFileSync(patchPath, 'utf8')).toContain('expected_sha256');
-
-      // Staged patch filename traversal blocked even when frontmatter name contains ../
-      const travDir = writeSkill(tmp, 'trav-skill', 'name: "../../outside-escape"\ndescription: Traversal test.');
-      const travStagedDir = path.join(tmp, 'trav-staged');
-      let travErr = null;
-      try {
-        stampSkillFrontmatter(travDir, {
-          model: 'human/maintainer',
-          updatedAt: '2026-12-11',
-          nowUtc,
-          stagedPatchDir: travStagedDir,
-          lockFn: () => {
-            fs.appendFileSync(path.join(travDir, 'SKILL.md'), '\nConcurrent edit.\n');
-            return () => {};
-          },
-        });
-      } catch (e) {
-        travErr = e;
-      }
-      expect(travErr?.code).toBe('GSKILLS_STAMP_STALE');
-      const travPatch = travErr?.context?.staged_patch;
-      expect(travPatch).toBeTruthy();
-      expect(path.dirname(path.resolve(travPatch))).toBe(path.resolve(travStagedDir));
-      expect(fs.existsSync(travPatch)).toBe(true);
-
-      // Symlinked parent directory rejected by both computeSkillContentDigest and stampSkillFrontmatter
+      // Symlinked parent directory rejected
       const realParent = path.join(tmp, 'real-parent');
       writeSkill(realParent, 'inner-skill', 'name: inner-skill\ndescription: Inner skill.');
       const linkParent = path.join(tmp, 'link-parent');
       fs.symlinkSync(realParent, linkParent);
-      const viaLinkParent = path.join(linkParent, 'inner-skill');
-      expect(() => computeSkillContentDigest(viaLinkParent)).toThrow(/symbolic link/i);
-      expect(() => stampSkillFrontmatter(viaLinkParent, { model: 'human/maintainer', updatedAt: '2026-12-11', nowUtc })).toThrow(/symbolic link/i);
+      expect(() => computeSkillContentDigest(path.join(linkParent, 'inner-skill'))).toThrow(/symbolic link/i);
+
+      // Invalid UTF-8 bytes in SKILL.md fail closed (no silent U+FFFD replacement)
+      const badUtf8Dir = path.join(tmp, 'bad-utf8');
+      fs.mkdirSync(badUtf8Dir, { recursive: true });
+      fs.writeFileSync(
+        path.join(badUtf8Dir, 'SKILL.md'),
+        Buffer.concat([Buffer.from('---\nname: bad-utf8\ndescription: Bad bytes.\n---\n'), Buffer.from([0x96, 0x80, 0x0a])]),
+      );
+      expect(() => computeSkillContentDigest(badUtf8Dir)).toThrow(/invalid UTF-8/i);
+      const badUtf8Val = validateSkillProvenance(badUtf8Dir, { nowUtc });
+      expect(badUtf8Val.errors.some((e) => e.code === 'PROVENANCE_UNREADABLE' && /UTF-8/i.test(e.message))).toBe(true);
+
+      // Internal blank lines inside literal YAML scalars MUST change digest (outside-voice#9),
+      // while blank separator lines between top-level provenance keys stay digest-invariant.
+      const scalarA = writeSkill(
+        tmp,
+        'scalar-a',
+        'name: scalar-demo\ndescription: Block scalar digest test.\nwhen_to_use: |\n  Line one\n  Line two',
+      );
+      const scalarB = writeSkill(
+        tmp,
+        'scalar-b',
+        'name: scalar-demo\ndescription: Block scalar digest test.\nwhen_to_use: |\n  Line one\n\n  Line two',
+      );
+      expect(computeSkillContentDigest(scalarA)).not.toBe(computeSkillContentDigest(scalarB));
+
+      const withProvAndBlanks = writeSkill(
+        tmp,
+        'scalar-a-prov',
+        'name: scalar-demo\n\ndescription: Block scalar digest test.\n\nauthored_by: human/maintainer\nupdated_at: "2026-12-11"\n\nwhen_to_use: |\n  Line one\n  Line two\n',
+      );
+      expect(computeSkillContentDigest(withProvAndBlanks)).toBe(computeSkillContentDigest(scalarA));
+
+      // Keep-chomping scalar (|+) preserves trailing blank lines in digest
+      const keepA = path.join(tmp, 'keep-a');
+      const keepB = path.join(tmp, 'keep-b');
+      fs.mkdirSync(keepA, { recursive: true });
+      fs.mkdirSync(keepB, { recursive: true });
+      fs.writeFileSync(path.join(keepA, 'SKILL.md'), '---\nname: keep-demo\ndescription: Keep chomp.\nwhen_to_use: |+\n  Line one\n---\n\n# Body\n');
+      fs.writeFileSync(path.join(keepB, 'SKILL.md'), '---\nname: keep-demo\ndescription: Keep chomp.\nwhen_to_use: |+\n  Line one\n\n---\n\n# Body\n');
+      expect(computeSkillContentDigest(keepA)).not.toBe(computeSkillContentDigest(keepB));
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
 
-  test('parseTopLevelBlocks preserves column-0 YAML sequences and internal comments; splitSkillDocument isolates LF frontmatter from CRLF body and empty frontmatter', () => {
+  test('stripProvenanceFrontmatter, splitSkillDocument, closure errors, CRLF/BOM fail-closed, and validateMece blocking codes', () => {
     const tmp = makeTmpDir();
     try {
       const nowUtc = Date.UTC(2026, 11, 11, 12, 0, 0);
-
-      // Column-0 list items under triggers: and do_not_use_when: must never merge on replacement
-      const col0Dir = writeSkill(
-        tmp,
-        'col0-list',
-        'name: col0-list\ndescription: Column zero sequence skill.\ntriggers:\n- positive trigger one\ndo_not_use_when:\n- old negative boundary\n- second old boundary\nuse_when:\n- old shorthand',
-      );
-      stampSkillFrontmatter(col0Dir, {
-        model: 'human/maintainer',
-        updatedAt: '2026-12-11',
-        whenToUse: 'Use for column-zero YAML tests.',
-        doNotUseWhen: ['Do not use for unrelated tasks.'],
-        nowUtc,
-      });
-      const updated = fs.readFileSync(path.join(col0Dir, 'SKILL.md'), 'utf8');
-      expect(updated).not.toContain('old negative boundary');
-      expect(updated).not.toContain('second old boundary');
-      expect(updated).not.toContain('old shorthand');
-      expect(updated).toContain('positive trigger one');
-      expect(updated).toContain('Do not use for unrelated tasks.');
 
       // Column-0 comment inside eval: block is stripped cleanly when stripping provenance
       const commentedDoc = [
@@ -704,19 +666,6 @@ describe('atomic stampSkillFrontmatter safety and concurrency guarantees', () =>
       expect(stripped).not.toContain('pass: true');
       expect(stripped).toContain('# comment before next key');
       expect(stripped).toContain('triggers:');
-
-      // LF frontmatter + CRLF body must keep LF frontmatter and pass round-trip
-      const crlfDir = path.join(tmp, 'crlf-body');
-      fs.mkdirSync(crlfDir, { recursive: true });
-      fs.writeFileSync(
-        path.join(crlfDir, 'SKILL.md'),
-        '---\nname: crlf-body\ndescription: LF frontmatter with CRLF body.\n---\n# Body\r\nLine two\r\n',
-      );
-      const crlfRes = stampSkillFrontmatter(crlfDir, { model: 'human/maintainer', updatedAt: '2026-12-11', nowUtc });
-      expect(crlfRes.ok).toBe(true);
-      const crlfAfter = fs.readFileSync(path.join(crlfDir, 'SKILL.md'), 'utf8');
-      expect(crlfAfter.startsWith('---\n')).toBe(true);
-      expect(crlfAfter).toContain('# Body\r\nLine two\r\n');
 
       // Empty frontmatter must not scan into body horizontal rules
       const emptySplit = splitSkillDocument('---\n---\n# Heading\n---\nAfter rule\n');
@@ -752,13 +701,6 @@ describe('atomic stampSkillFrontmatter safety and concurrency guarantees', () =>
       const crlfClosure = computeClosureDigest(crlfFmDir, { skillsRoots: [tmp] });
       expect(crlfClosure.ok).toBe(false);
 
-      // Control/bidi/zero-width chars refused in boundary flags; self-redirect refused even without allSkillSlugs
-      const cleanDir = writeSkill(tmp, 'ctrl-demo', 'name: ctrl-demo\ndescription: Clean skill.');
-      expect(() => stampSkillFrontmatter(cleanDir, { whenToUse: 'bad\x1bseq', nowUtc })).toThrow(/disallowed control/i);
-      expect(() => stampSkillFrontmatter(cleanDir, { useWhen: ['ok', 'bidi\u202etest'], nowUtc })).toThrow(/disallowed control/i);
-      expect(() => stampSkillFrontmatter(cleanDir, { doNotUseWhen: ['bad\u200bitem'], nowUtc })).toThrow(/disallowed control/i);
-      expect(() => stampSkillFrontmatter(cleanDir, { doNotUseWhen: ['Not for self (use ctrl-demo)'], nowUtc })).toThrow(/redirect to self/i);
-
       // validateMece blocking error codes: MECE_WHEN_TO_USE_INVALID, MECE_DO_NOT_USE_INVALID, MECE_INVALID_SIBLING
       const badMeceDoc = [
         '---',
@@ -790,84 +732,6 @@ describe('atomic stampSkillFrontmatter safety and concurrency guarantees', () =>
       const dotClosedDoc = '---\nname: dot-closed\nauthored_by: bad\n...\n# Body\n';
       expect(validateMece(dotClosedDoc, { slug: 'dot-closed' }).errors.some((e) => e.code === 'PROVENANCE_FRONTMATTER_INVALID')).toBe(true);
       expect(validateSkillProvenance(null, { text: dotClosedDoc, slug: 'dot-closed', nowUtc }).errors.some((e) => e.code === 'PROVENANCE_FRONTMATTER_INVALID')).toBe(true);
-
-      // Eval-only stampSkillFrontmatter skips implicit use_when auto-normalization so skill_sha256 stays valid
-      const uwEvalDir = writeSkill(
-        tmp,
-        'uw-eval-only',
-        'name: uw-eval-only\ndescription: Eval-only stamp with existing use_when.\nuse_when:\n  - "When running eval-only stamp"',
-        '\n# Body\n',
-        { 'evals/manifest.json': JSON.stringify({ schema_version: 1, pass_threshold: 0.85 }) + '\n' },
-      );
-      const uwSkillSha = computeSkillContentDigest(uwEvalDir);
-      const uwSuiteSha = computeSuiteDigest(uwEvalDir).digest;
-      const uwRes = stampSkillFrontmatter(uwEvalDir, {
-        evalData: {
-          score: 0.9,
-          panel: ['anthropic/claude-opus-5-5'],
-          date: '2026-12-11',
-          pass: true,
-          skill_sha256: uwSkillSha,
-          closure_sha256: EMPTY_CLOSURE_SHA256,
-          suite_sha256: uwSuiteSha,
-          run_id: 'run-uw-eval',
-          source: 'gskills-eval',
-        },
-        nowUtc,
-      });
-      expect(uwRes.ok).toBe(true);
-
-      const monoDir = writeSkill(
-        tmp,
-        'mono-eval',
-        'name: mono-eval\ndescription: Monotonic eval date guard.',
-        '\n# Mono\n',
-        { 'evals/manifest.json': JSON.stringify({ schema_version: 1, pass_threshold: 0.85 }) + '\n' },
-      );
-      const monoSkillSha = computeSkillContentDigest(monoDir);
-      const monoSuiteSha = computeSuiteDigest(monoDir).digest;
-      const baseMonoEval = {
-        panel: ['anthropic/claude-opus-5-5'],
-        skill_sha256: monoSkillSha,
-        closure_sha256: EMPTY_CLOSURE_SHA256,
-        suite_sha256: monoSuiteSha,
-        source: 'gskills-eval',
-      };
-      stampSkillFrontmatter(monoDir, {
-        evalData: { ...baseMonoEval, score: 0.4, date: '2026-12-10', pass: false, run_id: 'run-newer-fail' },
-        evalImportMode: false,
-        nowUtc,
-      });
-      const afterFail = fs.readFileSync(path.join(monoDir, 'SKILL.md'), 'utf8');
-      expect(() =>
-        stampSkillFrontmatter(monoDir, {
-          evalData: { ...baseMonoEval, score: 0.98, date: '2026-12-01', pass: true, run_id: 'run-older-pass' },
-          evalImportMode: false,
-          nowUtc,
-        }),
-      ).toThrow(/older than existing eval\.date/i);
-      expect(fs.readFileSync(path.join(monoDir, 'SKILL.md'), 'utf8')).toBe(afterFail);
-
-      expect(stampSkillFrontmatter(monoDir, {
-        evalData: { ...baseMonoEval, score: 0.88, date: '2026-12-10', pass: true, run_id: 'run-same-day' },
-        evalImportMode: false,
-        nowUtc,
-      }).ok).toBe(true);
-      expect(stampSkillFrontmatter(monoDir, {
-        evalData: { ...baseMonoEval, score: 0.92, date: '2026-12-11', pass: true, run_id: 'run-newer-pass' },
-        evalImportMode: false,
-        nowUtc,
-      }).ok).toBe(true);
-
-      expect(deriveEvalRunDate({ started_at: '2026-12-01T10:00:00.000Z' }, nowUtc)).toBe('2026-12-01');
-      expect(deriveEvalRunDate({ started_at: '2026-12-01T23:59:30.000Z', wall_s: 90 }, nowUtc)).toBe('2026-12-02');
-      expect(deriveEvalRunDate({ started_at: '2026-12-01T23:59:30.000Z' }, nowUtc, { wall_s: 90 })).toBe('2026-12-02');
-      expect(deriveEvalRunDate({ started_at: '2026-12-01T23:00:00-05:00' }, nowUtc)).toBe('2026-12-02');
-      expect(deriveEvalRunDate({ started_at: '2026-12-01T10:00:00.000Z', wall_s: -100 }, nowUtc)).toBe('2026-12-01');
-      expect(deriveEvalRunDate({ started_at: '2026-12-01T10:00:00.000Z', wall_s: Number.POSITIVE_INFINITY }, nowUtc)).toBe('2026-12-01');
-      expect(deriveEvalRunDate({ started_at: '2026-02-30T10:00:00Z' }, nowUtc)).toBe('2026-12-11');
-      expect(deriveEvalRunDate({ started_at: 'not-a-date' }, nowUtc)).toBe('2026-12-11');
-      expect(deriveEvalRunDate(null, nowUtc)).toBe('2026-12-11');
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

@@ -398,6 +398,16 @@ describe('release manifest v3/v4 compatibility and pin-preserving upgrade refusa
     const FROZEN_V4_FORMAT = 4;
     expect(manifest.installer_min <= FROZEN_V4_FORMAT).toBe(false);
 
+    // use_when shorthand alone also requires v5 load-check support -> installer_min: 5
+    const v5UseWhen = publish(root, 'v5.0.1', 'skills-v1', {
+      edit: (dir) => {
+        const skillPath = path.join(dir, 'skills', 'fixture-plain-helper', 'SKILL.md');
+        const raw = fs.readFileSync(skillPath, 'utf8');
+        fs.writeFileSync(skillPath, raw.replace('\n---\n', '\nuse_when:\n  - "When validating v5 shorthand"\n---\n'));
+      },
+    });
+    expect(JSON.parse(v5UseWhen.text).installer_min).toBe(5);
+
     const r = install(runner, ['--yes', '--harness', 'codex', '--release', 'v5.0.0', '--origin', v5.origin, '--expect-commit', v5.commit, '--expect-manifest', v5.sha], env);
     expect(r.status, r.out).toBe(0);
     expect(doctor(gskillsPaths(env), env)).toMatchObject({ status: 'ok' });

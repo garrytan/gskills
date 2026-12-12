@@ -14,7 +14,7 @@ import {
   computeClosureDigest,
   computeSkillContentDigest,
   computeSuiteDigest,
-  stampSkillFrontmatter,
+  validateSkillProvenance,
 } from '../../lib/skill-provenance.mjs';
 
 const REPO = path.resolve(import.meta.dir, '..', '..');
@@ -95,17 +95,23 @@ describe('Round-2 ENG F1 non-routing proof on a real composed catalog near the 6
       copyRealSubset(baseSkills);
       copyRealSubset(stampedSkills);
 
-      // Stamp tight-headroom skills (engineering-blueprint-pdf: 56-tok headroom; reliability-dfmea
-      // + optional printed-circuits-coombs: 42-tok headroom) with Wave-1b backfill fields
-      // (authored_by + updated_at), and stamp composed skills with >=130-tok headroom with the
+      const insertFrontmatterFields = (dir, yamlLines) => {
+        const mdPath = path.join(dir, 'SKILL.md');
+        const raw = fs.readFileSync(mdPath, 'utf8');
+        const idx = raw.indexOf('\n---\n', 4);
+        if (idx < 0) throw new Error('Missing frontmatter closing fence in ' + mdPath);
+        fs.writeFileSync(mdPath, raw.slice(0, idx) + '\n' + yamlLines.join('\n') + raw.slice(idx));
+      };
+
+      // Populate tight-headroom skills (engineering-blueprint-pdf: 56-tok headroom; reliability-dfmea
+      // + optional printed-circuits-coombs: 42-tok headroom) with minimal provenance metadata
+      // (authored_by + updated_at), and populate composed skills with >=130-tok headroom with the
       // FULL 4-field Wave-1 schema including a unique sentinel token in do_not_use_when.
       for (const tightSlug of ['engineering-blueprint-pdf', 'reliability-dfmea']) {
-        stampSkillFrontmatter(path.join(stampedSkills, tightSlug), {
-          model: 'human/maintainer',
-          updatedAt: '2026-12-11',
-          skillsRoots: [stampedSkills],
-          nowUtc,
-        });
+        insertFrontmatterFields(path.join(stampedSkills, tightSlug), [
+          'authored_by: human/maintainer',
+          'updated_at: "2026-12-11"',
+        ]);
       }
 
       const fullFourFieldSlugs = [
@@ -115,34 +121,32 @@ describe('Round-2 ENG F1 non-routing proof on a real composed catalog near the 6
       ];
       for (const slug of fullFourFieldSlugs) {
         const dir = path.join(stampedSkills, slug);
-        stampSkillFrontmatter(dir, {
-          model: 'anthropic/claude-opus-5-5',
-          updatedAt: '2026-12-11',
-          doNotUseWhen: [
-            'Do not use for ' + UNIQUE_NEGATIVE_SENTINEL + ' tasks.',
-            'Do not use when an upstream reference-only lookup suffices.',
-          ],
-          skillsRoots: [stampedSkills],
-          nowUtc,
-        });
+        insertFrontmatterFields(dir, [
+          'authored_by: anthropic/claude-opus-5-5',
+          'updated_at: "2026-12-11"',
+          'do_not_use_when:',
+          '  - "Do not use for ' + UNIQUE_NEGATIVE_SENTINEL + ' tasks."',
+          '  - "Do not use when an upstream reference-only lookup suffices."',
+        ]);
         const digest = computeSkillContentDigest(dir);
         const closure = computeClosureDigest(dir, { skillsRoots: [stampedSkills] }).digest;
         const suite = computeSuiteDigest(dir).digest ?? '0'.repeat(64);
-        stampSkillFrontmatter(dir, {
-          evalData: {
-            score: 0.95,
-            panel: ['anthropic/claude-opus-5-5'],
-            date: '2026-12-11',
-            pass: true,
-            skill_sha256: digest,
-            closure_sha256: closure,
-            suite_sha256: suite,
-            run_id: 'run-20261211-nonroute',
-            source: 'gskills-eval',
-          },
-          skillsRoots: [stampedSkills],
-          nowUtc,
-        });
+        insertFrontmatterFields(dir, [
+          'eval:',
+          '  score: 0.95',
+          '  panel:',
+          '    - anthropic/claude-opus-5-5',
+          '  date: "2026-12-11"',
+          '  pass: true',
+          '  skill_sha256: "' + digest + '"',
+          '  closure_sha256: "' + closure + '"',
+          '  suite_sha256: "' + suite + '"',
+          '  run_id: "run-20261211-nonroute"',
+          '  source: "gskills-eval"',
+        ]);
+        const provCheck = validateSkillProvenance(dir, { skillsRoots: [stampedSkills], nowUtc });
+        expect(provCheck.errors.filter((e) => e.code !== 'DESCRIPTION_MULTILINE')).toEqual([]);
+        expect(provCheck.warnings.filter((w) => w.code === 'EVAL_STALE')).toEqual([]);
       }
 
       // (d.1) Every stamped SKILL.md stays strictly below SKILL_FILE_CAP_BYTES (64 KiB)
