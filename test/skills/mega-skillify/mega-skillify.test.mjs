@@ -284,14 +284,25 @@ describe('mega-skillify optional standalone skill', () => {
     expect(planJson.plan_sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(planJson.artifact_sha256).toMatch(/^[0-9a-f]{64}$/);
 
-    // Raw-to-canonical normalization and >=2-lab fresh retry paths are documented
-    expect(schemasText).toContain('c<N>.raw.json');
-    expect(schemasText).toContain('artifact.sha256');
-    expect(schemasText).toContain('c{N}.retry1.raw.json');
+    // Prove framed runner artifact_sha256 matches eval.mjs framing and differs from plain file sha256
+    const { createHash } = await import('node:crypto');
+    const plainSha = createHash('sha256').update(skillText).digest('hex');
+    const framedSha = createHash('sha256')
+      .update(`### File: ${skillMdPath}\n\n${skillText}`)
+      .digest('hex');
+    expect(planJson.artifact_sha256).toBe(framedSha);
+    expect(planJson.artifact_sha256).not.toBe(plainSha);
 
-    // Crash-resume replays decisions.jsonl before verifying/restoring live files and preserves unexpected edits
+    // Raw-to-canonical normalization, distinct plain/framed hashes, >=2-lab fresh retries, and per-packet A+B handling
+    expect(schemasText).toContain('c<N>.raw.json');
+    expect(schemasText).toContain('runner_artifact_sha256');
+    expect(schemasText).toContain('c{N}.retry1.raw.json');
+    expect(schemasText).toContain('c{N}.a.raw.json');
+
+    // Crash-resume treats only APPLIED/APPLIED_P0_OVERRIDE/KEPT_PREVIOUS as terminal, replays non-terminal raw attempts first, and preserves unexpected edits
+    expect(recoveryText).toContain('INCOMPLETE` is non-terminal');
     const replayIdx = recoveryText.indexOf('Load state & replay ledger first');
-    const reconcileIdx = recoveryText.indexOf('Reconcile orphan receipts');
+    const reconcileIdx = recoveryText.indexOf('Reconcile non-terminal cycles with raw receipts');
     const verifyIdx = recoveryText.indexOf('Verify live files & preserve unexpected edits');
     expect(replayIdx).toBeGreaterThan(-1);
     expect(reconcileIdx).toBeGreaterThan(replayIdx);

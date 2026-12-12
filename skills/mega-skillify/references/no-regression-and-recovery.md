@@ -25,20 +25,22 @@ Never compute cycle comparisons by mental math. First normalize immutable raw ru
 - A cycle is scoreable ONLY when it has **`>= 3` valid judges** AND **`>= 3` shared judges in `C0 ∩ best ∩ N`**.
 - If `< 3` valid judges (0, 1, or 2) OR the shared intersection has `< 3` judges:
   1. Run a supported `>= 2`-lab retry panel into a **fresh immutable receipt path** (`c{N}.retry1.raw.json`, `c{N}.retry2.raw.json` — never overwrite `c{N}.raw.json` and never pass a single-lab panel to runners such as `cross-modal-eval`'s `eval.mjs` that require `>= 2` labs). Pair the failed/missing judge(s) with a healthy anchor judge from another lab, or re-run the full panel.
-  2. Re-run normalization over `c{N}.raw.json` + retry attempts, verifying identical `artifact.sha256` across attempts and deduplicating by judge ID (keeping the first `ok: true` verdict for each judge).
-  3. If quorum still fails, log `decision: "INCOMPLETE"` (never score a 1–2 judge panel as a valid cycle).
-  4. `INCOMPLETE` does not consume one of the 8 cycle slots; cap retries at **2 per cycle** and **4 per track**. If the cap is reached, halt cleanly and report `LOOP_INCOMPLETE k/8`.
+  2. Re-run normalization over `c{N}.raw.json` + retry attempts, verifying identical framed `runner_artifact_sha256` across attempts (per packet on oversized A+B splits) and deduplicating by judge ID (keeping the first `ok: true` verdict for each judge).
+  3. If quorum still fails, log non-terminal `decision: "INCOMPLETE"` (never score a 1–2 judge panel as a valid cycle).
+  4. `INCOMPLETE` is **non-terminal** and does not consume one of the 8 cycle slots; cap retries at **2 per cycle** and **4 per track**. If the cap is reached, halt cleanly and report `LOOP_INCOMPLETE k/8`.
 - A valid cycle whose panel is smaller than configured but still meets quorum (`>= 3` valid and `>= 3` shared) logs `panel_degraded: true` in `decisions.jsonl`.
 
 ## 3. 4-Step Crash-Resume Procedure
 
-1. **Load state & replay ledger first:** Read `<eval-root>/<run-id>/state.json` and replay `<track>/decisions.jsonl` from start to tail to reconstruct the authoritative `best` cycle pointer, `best_sha`, `rejected_critique_ids`, and completed cycles. (Replaying `decisions.jsonl` before touching live files prevents a crash after logging `APPLIED` but before updating `state.json` from rolling back a promoted cycle.)
-2. **Reconcile orphan receipts:** Check for any valid `c{N}.raw.json` / `c{N}.json` receipt (with matching `snapshots/c{N}.md`) that has no corresponding line in `decisions.jsonl`. Normalize if needed and run the deterministic No-Regression script to finalize and append its decision before modifying live files.
-3. **Verify live files & preserve unexpected edits:** Hash each live target file and compare against `sha256(snapshots/c{best}.md)` for the reconstructed authoritative `best`.
+Only `APPLIED`, `APPLIED_P0_OVERRIDE`, and `KEPT_PREVIOUS` are **terminal** cycle decisions. `INCOMPLETE` is non-terminal and never marks a cycle finished.
+
+1. **Load state & replay ledger first:** Read `<eval-root>/<run-id>/state.json` and replay `<track>/decisions.jsonl` from start to tail to reconstruct the authoritative `best` cycle pointer, plain `best_sha`, `rejected_critique_ids`, retry counts, and the set of **terminal** completed cycles (`APPLIED`, `APPLIED_P0_OVERRIDE`, or `KEPT_PREVIOUS`). (Replaying `decisions.jsonl` before touching live files prevents a crash after logging `APPLIED` but before updating `state.json` from rolling back a promoted cycle.)
+2. **Reconcile non-terminal cycles with raw receipts:** For every non-terminal cycle `N` (whether it has no ledger line yet OR its latest ledger line is non-terminal `INCOMPLETE`) that has raw receipts on disk (`c{N}.raw.json`, `c{N}.retry*.raw.json`, or per-packet A+B raw receipts plus matching `snapshots/c{N}.md`), replay and normalize **all** existing raw attempts together, verify framed `runner_artifact_sha256` (per packet if split), and recompute quorum on `C0 ∩ best ∩ N`. If quorum is met, run the deterministic No-Regression script and append its terminal decision (`APPLIED`, `APPLIED_P0_OVERRIDE`, or `KEPT_PREVIOUS`) BEFORE touching live files or issuing any additional runner calls. If quorum is still unmet, account for existing attempt files against the retry cap before issuing the next fresh retry path.
+3. **Verify live files & preserve unexpected edits:** Compute the plain file digest `sha256(live)` for each target file and compare against plain `sha256(snapshots/c{best}.md)` for the reconstructed authoritative `best` (never against the framed runner digest).
    - If the live hash matches the reconstructed `best`, keep it untouched.
    - If the live hash does not match `best` AND does not match any known snapshot in `snapshots/` (unexpected manual/external edits made while the run was stopped), copy the live file first to `<eval-root>/<run-id>/<track>/backups/pre-resume-<timestamp>.md` and log a warning (or pause for confirmation) before restoring `snapshots/c{best}.md`.
    - Restore `snapshots/c{best}.md`, verify `sha256(live) === sha256(snapshots/c{best}.md)`, and sync `state.json` to the reconstructed pointers.
-4. **Resume cleanly:** Skip already-decided cycles and continue at the exact next unverified cycle, K-Law audit, integrity audit, or failed repository push.
+4. **Resume cleanly:** Skip only **terminal** cycles (`APPLIED`, `APPLIED_P0_OVERRIDE`, `KEPT_PREVIOUS`) and continue at the exact next non-terminal cycle, K-Law audit, integrity audit, or failed repository push.
 
 ## 4. Failure Modes & Recovery
 

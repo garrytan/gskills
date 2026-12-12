@@ -180,19 +180,22 @@ Use the 5 dimensions distilled in Phase 2 first; fall back to these pipe-separat
 
 The default `cross-modal-eval` runner (`cross-modal-eval` CLI, `eval.mjs`) writes immutable new-only (`wx`) raw receipts containing `artifact.sha256`, `judges[]` (`judge`, `provider`, `ok`, `scores[KEY].score`, `improvements`), and `aggregate`. Never hand-edit raw receipts or overwrite them on retry; run a deterministic normalization script over `c{N}.raw.json` (and any retry raw files `c{N}.retry1.raw.json`, `c{N}.retry2.raw.json`) to produce canonical `c{N}.json`:
 
-1. **Hash Lock:** Verify every merged raw receipt for Cycle `N` has identical `raw.artifact.sha256` matching `sha256(snapshots/c{N}.md)`; abort on mismatch.
+1. **Two Distinct Hash Locks (Plain Snapshot vs. Framed Runner Digest):**
+   - Record `file_sha256` as plain `sha256(snapshots/c{N}.md)` for live-file verification and crash-resume restoration.
+   - Record `runner_artifact_sha256` as `raw.artifact.sha256`. Because `cross-modal-eval`'s `eval.mjs` hashes framed UTF-8 inputs (`raw.artifact.files.map(f => "### File: " + f + "\n\n" + content).join("\n\n")`), verify `raw.artifact.sha256` separately by reconstructing that exact framed payload from the recorded `raw.artifact.files` path(s) and immutable snapshot contents (never comparing `raw.artifact.sha256` directly against plain `sha256(snapshots/c{N}.md)`). Abort if any attempt for the same target/packet disagrees on `runner_artifact_sha256`.
 2. **Per-Judge Mapping & Deduplication:** Iterate raw receipts in chronological order (`c{N}.raw.json`, then `c{N}.retry1.raw.json`, etc.). For each entry `j` in `raw.judges`:
    - If `models[j.judge]` already has `status: "ok"`, keep that first valid verdict (do not overwrite with a later retry).
    - Otherwise, when `j.ok === true`, map `dims = Object.fromEntries(Object.entries(j.scores).map(([k, v]) => [k, v.score]))`, compute per-judge `overall` as the unweighted arithmetic mean of `Object.values(dims)` across all 5 locked dimensions, and set `status: "ok"`, `improvements: j.improvements ?? []`.
    - When `j.ok !== true`, record `status: "error"` (with `error: j.error ?? "failed"`) unless a subsequent retry supplies an `ok: true` verdict for `j.judge`.
-3. **Supported Retry Panels:** Because `cross-modal-eval`'s `eval.mjs` requires models from at least two distinct labs and refuses to overwrite an existing receipt, never retry a single judge alone or reuse `c{N}.raw.json`. Write each retry to a fresh path (`c{N}.retry1.raw.json`, `c{N}.retry2.raw.json`) using a `>= 2`-lab panel (the failed judge(s) paired with a healthy anchor judge from another lab, or a full fresh panel), then re-run normalization so only missing/errored judges are filled in.
+3. **Supported Retry Panels & Oversized A+B Packet Splits:** Because `cross-modal-eval`'s `eval.mjs` requires models from at least two distinct labs and refuses to overwrite an existing receipt, never retry a single judge alone or reuse `c{N}.raw.json`. Write each retry to a fresh path (`c{N}.retry1.raw.json`, `c{N}.retry2.raw.json`) using a `>= 2`-lab panel (the failed judge(s) paired with a healthy anchor judge from another lab, or a full fresh panel), then re-run normalization so only missing/errored judges are filled in. For oversized Packet A+B splits, keep attempt paths, framed `runner_artifact_sha256` checks, and judge deduplication separate per packet (`c{N}.a.raw.json` / `c{N}.a.retry*.raw.json` and `c{N}.b.raw.json` / `c{N}.b.retry*.raw.json`) before combining length-weighted per-judge scores into canonical `c{N}.json`.
 
 ### Canonical Cycle Receipt (`c{N}.json`)
 
 ```json
 {
   "cycle": 1,
-  "file_sha256": "<sha256-of-evaluated-snapshot>",
+  "file_sha256": "<plain-sha256-of-snapshots/c1.md>",
+  "runner_artifact_sha256": "<framed-sha256-from-raw.artifact.sha256>",
   "raw_receipts": ["c1.raw.json"],
   "models": {
     "<judge-id>": {
