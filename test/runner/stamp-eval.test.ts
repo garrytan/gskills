@@ -939,4 +939,130 @@ describe('runner stampEvalFromRun and gskills-eval stamp-eval CLI', () => {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
+
+  test('computeEvaluatedIdentities fails closed when a required composes child exists only on host, and hashes only the installed arm closure when present', () => {
+    const tmp = makeTmpDir();
+    try {
+      const hostSkills = path.join(tmp, 'host-skills');
+      const armSkills = path.join(tmp, 'arm-skills');
+      writeSkill(hostSkills, 'req-leaf', 'name: req-leaf\ndescription: Host leaf v2.', '\n# Host leaf v2\n');
+      writeSkill(hostSkills, 'req-child', 'name: req-child\ndescription: Host child v2.\ncomposes:\n  - skill: req-leaf\n    mode: required', '\n# Host child v2\n');
+      const parentFm = 'name: composed-parent\ndescription: Composed parent.\ncomposes:\n  - skill: req-child\n    mode: required';
+      const hostParent = writeSkill(hostSkills, 'composed-parent', parentFm, '\n# Parent\n', {
+        'evals/manifest.json': JSON.stringify({ schema_version: 1, pass_threshold: 0.85 }) + '\n',
+      });
+      const armParent = writeSkill(armSkills, 'composed-parent', parentFm, '\n# Parent\n');
+
+      expect(computeEvaluatedIdentities({
+        installedSkillDir: armParent,
+        sourceSkillDir: hostParent,
+        repoSkillsDir: hostSkills,
+        slug: 'composed-parent',
+        stagedSuiteDir: hostParent,
+      })).toBeUndefined();
+
+      writeSkill(armSkills, 'req-child', 'name: req-child\ndescription: Arm child v1.\ncomposes:\n  - skill: req-leaf\n    mode: required', '\n# Arm child v1\n');
+      expect(computeEvaluatedIdentities({
+        installedSkillDir: armParent,
+        sourceSkillDir: hostParent,
+        repoSkillsDir: hostSkills,
+        slug: 'composed-parent',
+        stagedSuiteDir: hostParent,
+      })).toBeUndefined();
+
+      writeSkill(armSkills, 'req-leaf', 'name: req-leaf\ndescription: Arm leaf v1.', '\n# Arm leaf v1\n');
+      const ids = computeEvaluatedIdentities({
+        installedSkillDir: armParent,
+        sourceSkillDir: hostParent,
+        repoSkillsDir: hostSkills,
+        slug: 'composed-parent',
+        stagedSuiteDir: hostParent,
+      });
+      expect(ids).toBeDefined();
+      const armClosure = computeClosureDigest(armParent, { skillsRoots: [armSkills] }).digest;
+      const hostClosure = computeClosureDigest(hostParent, { skillsRoots: [hostSkills] }).digest;
+      expect(armClosure).not.toBe(hostClosure);
+      expect(ids!.closure_sha256).toBe(armClosure);
+      expect(ids!.suite_sha256).toBe(computeSuiteDigest(hostParent).digest);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test('stampEvalFromRun derives eval.date from run.json started_at (+ wall_s) and refuses replaying an older passing run over a newer failing stamp', () => {
+    const tmp = makeTmpDir();
+    try {
+      const skillsRoot = path.join(tmp, 'skills');
+      const skillDir = writeSkill(
+        skillsRoot,
+        'date-guard-demo',
+        'name: date-guard-demo\ndescription: Date monotonic replay guard demo.',
+        '\n# Date Guard\n',
+        { 'evals/manifest.json': JSON.stringify({ schema_version: 1, pass_threshold: 0.85 }) + '\n' },
+      );
+
+      const oldPassDir = path.join(tmp, 'run-old-pass');
+      writeRunArtifacts(oldPassDir, skillDir, {
+        recordOverrides: { run_id: 'run-dec1-pass', by_arm: { full: { scored_sessions: 4, model_pass_rate: 1.0 } } },
+      });
+      fs.writeFileSync(path.join(oldPassDir, 'run.json'), JSON.stringify({
+        run_id: 'run-dec1-pass',
+        started_at: '2026-12-01T23:59:30.000Z',
+        ended: { exit_code: 0, reasons: [] },
+      }));
+      fs.writeFileSync(path.join(oldPassDir, 'verdict.json'), JSON.stringify({ wall_s: 120 }));
+      const rOldInitial = stampEvalFromRun({ outDir: oldPassDir, skillDir, nowUtc: Date.parse('2026-12-11T12:00:00Z') });
+      expect(rOldInitial.ok).toBe(true);
+      if (rOldInitial.ok) {
+        expect(rOldInitial.eval.date).toBe('2026-12-02');
+        expect(rOldInitial.eval.pass).toBe(true);
+      }
+
+      const newerFailDir = path.join(tmp, 'run-dec10-fail');
+      writeRunArtifacts(newerFailDir, skillDir, {
+        recordOverrides: { run_id: 'run-dec10-fail', by_arm: { full: { scored_sessions: 4, model_pass_rate: 0.4 } } },
+      });
+      fs.writeFileSync(path.join(newerFailDir, 'run.json'), JSON.stringify({
+        run_id: 'run-dec10-fail',
+        started_at: '2026-12-10T10:00:00.000Z',
+        wall_s: 30,
+        ended: { exit_code: 0, reasons: [] },
+      }));
+      const rFail = stampEvalFromRun({ outDir: newerFailDir, skillDir, nowUtc: Date.parse('2026-12-11T12:00:00Z') });
+      expect(rFail.ok).toBe(true);
+      if (rFail.ok) {
+        expect(rFail.eval.date).toBe('2026-12-10');
+        expect(rFail.eval.pass).toBe(false);
+      }
+      const failedMd = fs.readFileSync(path.join(skillDir, 'SKILL.md'), 'utf8');
+
+      const rReplay = stampEvalFromRun({ outDir: oldPassDir, skillDir, nowUtc: Date.parse('2026-12-11T12:00:00Z') });
+      expect(rReplay.ok).toBe(false);
+      if (!rReplay.ok) {
+        expect(rReplay.exit).toBe(2);
+        expect(rReplay.code).toBe('GSKILLS_STAMP_INVALID');
+        expect(rReplay.message).toContain('older than existing eval.date');
+        expect(rReplay.skill_md_untouched).toBe(true);
+      }
+      expect(fs.readFileSync(path.join(skillDir, 'SKILL.md'), 'utf8')).toBe(failedMd);
+
+      const sameDayDir = path.join(tmp, 'run-dec10-later');
+      writeRunArtifacts(sameDayDir, skillDir, {
+        recordOverrides: { run_id: 'run-dec10-later', by_arm: { full: { scored_sessions: 4, model_pass_rate: 0.9 } } },
+      });
+      fs.writeFileSync(path.join(sameDayDir, 'run.json'), JSON.stringify({
+        run_id: 'run-dec10-later',
+        started_at: '2026-12-10T18:00:00.000Z',
+        ended: { exit_code: 0, reasons: [] },
+      }));
+      const rSameDay = stampEvalFromRun({ outDir: sameDayDir, skillDir, nowUtc: Date.parse('2026-12-11T12:00:00Z') });
+      expect(rSameDay.ok).toBe(true);
+      if (rSameDay.ok) {
+        expect(rSameDay.eval.date).toBe('2026-12-10');
+        expect(rSameDay.eval.pass).toBe(true);
+      }
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
 });

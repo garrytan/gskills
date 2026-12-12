@@ -172,4 +172,85 @@ describe('tools/check/backfill-provenance.mjs (isolated temp copy)', () => {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
+
+  test('picks the newest valid matching receipt deterministically and skips receipts older than existing SKILL.md eval.date', () => {
+    const root = makeTmpDir();
+    const nowUtc = Date.parse('2026-12-11T12:00:00Z');
+    try {
+      fs.mkdirSync(path.join(root, 'config'), { recursive: true });
+      fs.copyFileSync(path.join(REPO, 'config', 'locked-upstream-skills.json'), path.join(root, 'config', 'locked-upstream-skills.json'));
+
+      const pickDir = writeSkill(root, 'pick-newest', 'name: pick-newest\ndescription: Picks newest valid receipt.');
+      fs.mkdirSync(path.join(pickDir, 'evals', 'receipts'), { recursive: true });
+      fs.mkdirSync(path.join(pickDir, 'evals', 'results'), { recursive: true });
+      fs.writeFileSync(path.join(pickDir, 'evals', 'manifest.json'), JSON.stringify({ schema_version: 1, pass_threshold: 0.85 }) + '\n');
+      const makeReceipt = (dir, overrides) => ({
+        score: 0.95,
+        panel: ['anthropic/claude-opus-5-5'],
+        date: '2026-12-01',
+        pass: true,
+        skill_sha256: computeSkillContentDigest(dir),
+        closure_sha256: computeClosureDigest(dir, { skillsRoots: [path.join(root, 'skills')] }).digest,
+        suite_sha256: computeSuiteDigest(dir).digest,
+        run_id: 'run-default',
+        source: 'gskills-eval',
+        ...overrides,
+      });
+      fs.writeFileSync(
+        path.join(pickDir, 'evals', 'receipts', 'eval-stamp.json'),
+        JSON.stringify({ stamped: true, recorded_at: '2026-12-01T12:00:00Z', eval: makeReceipt(pickDir, { date: '2026-12-01', pass: true, score: 0.95, run_id: 'run-older-pass' }) }),
+      );
+      fs.writeFileSync(
+        path.join(pickDir, 'evals', 'results', 'eval-stamp.json'),
+        JSON.stringify({ stamped: true, recorded_at: '2026-12-10T12:00:00Z', eval: makeReceipt(pickDir, { date: '2026-12-10', pass: false, score: 0.4, run_id: 'run-newer-fail' }) }),
+      );
+
+      const tieDir = writeSkill(root, 'same-day-tie', 'name: same-day-tie\ndescription: Deterministic same-day tie breaker.');
+      fs.mkdirSync(path.join(tieDir, 'evals', 'receipts'), { recursive: true });
+      fs.mkdirSync(path.join(tieDir, 'evals', 'results'), { recursive: true });
+      fs.writeFileSync(path.join(tieDir, 'evals', 'manifest.json'), JSON.stringify({ schema_version: 1, pass_threshold: 0.85 }) + '\n');
+      fs.writeFileSync(
+        path.join(tieDir, 'evals', 'receipts', 'eval-stamp.json'),
+        JSON.stringify({ stamped: true, eval: makeReceipt(tieDir, { date: '2026-12-10', pass: true, score: 0.95, run_id: 'run-tie-pass' }) }),
+      );
+      fs.writeFileSync(
+        path.join(tieDir, 'evals', 'results', 'eval-stamp.json'),
+        JSON.stringify({ stamped: true, eval: makeReceipt(tieDir, { date: '2026-12-10', pass: false, score: 0.5, run_id: 'run-tie-fail' }) }),
+      );
+
+      const r1 = backfillProvenance({ root, nowUtc, gitDateFn: () => '2026-12-10' });
+      expect(r1.ok).toBe(true);
+      expect(r1.errors).toEqual([]);
+      const pickMd = fs.readFileSync(path.join(pickDir, 'SKILL.md'), 'utf8');
+      expect(pickMd).toContain('run_id: "run-newer-fail"');
+      expect(pickMd).toContain('date: "2026-12-10"');
+      expect(pickMd).toContain('pass: false');
+      const tieMd = fs.readFileSync(path.join(tieDir, 'SKILL.md'), 'utf8');
+      expect(tieMd).toContain('run_id: "run-tie-fail"');
+      expect(tieMd).toContain('pass: false');
+
+      fs.rmSync(path.join(pickDir, 'evals', 'results', 'eval-stamp.json'));
+      const r2 = backfillProvenance({ root, only: ['pick-newest'], nowUtc, gitDateFn: () => '2026-12-10' });
+      expect(r2.ok).toBe(true);
+      expect(r2.errors).toEqual([]);
+      expect(r2.unchanged).toEqual(['pick-newest']);
+      expect(fs.readFileSync(path.join(pickDir, 'SKILL.md'), 'utf8')).toBe(pickMd);
+
+      fs.writeFileSync(
+        path.join(pickDir, 'evals', 'results', 'eval-stamp.json'),
+        JSON.stringify({ stamped: true, recorded_at: '2026-12-11T09:00:00Z', eval: makeReceipt(pickDir, { date: '2026-12-11', pass: true, score: 0.96, run_id: 'run-dec11-pass' }) }),
+      );
+      const r3 = backfillProvenance({ root, only: ['pick-newest'], nowUtc, gitDateFn: () => '2026-12-10' });
+      expect(r3.ok).toBe(true);
+      expect(r3.errors).toEqual([]);
+      expect(r3.stamped).toHaveLength(1);
+      expect(r3.stamped[0].eval_stamped).toBe(true);
+      const updatedMd = fs.readFileSync(path.join(pickDir, 'SKILL.md'), 'utf8');
+      expect(updatedMd).toContain('run_id: "run-dec11-pass"');
+      expect(updatedMd).toContain('date: "2026-12-11"');
+      expect(updatedMd).toContain('pass: true');
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

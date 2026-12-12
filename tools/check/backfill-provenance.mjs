@@ -16,6 +16,7 @@ import {
   computeSkillContentDigest,
   computeSuiteDigest,
   formatUtcDate,
+  isValidCalendarIsoDate,
   loadLockedUpstreamSkills,
   normalizeAuthorModel,
   safeReadRegularBytes,
@@ -38,6 +39,49 @@ function defaultGitDate(root, slug) {
   return null;
 }
 
+function collectReceiptCandidates(evalsDir) {
+  const files = [];
+  for (const folder of ["receipts", "results"]) {
+    const dir = path.join(evalsDir, folder);
+    const dst = fs.lstatSync(dir, { throwIfNoEntry: false });
+    if (!dst || !dst.isDirectory() || dst.isSymbolicLink()) continue;
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isFile() && entry.name.endsWith(".json")) {
+        files.push({ file: full, relPath: folder + "/" + entry.name });
+      } else if (entry.isDirectory()) {
+        const nested = path.join(full, "eval-stamp.json");
+        const nst = fs.lstatSync(nested, { throwIfNoEntry: false });
+        if (nst && nst.isFile() && !nst.isSymbolicLink()) {
+          files.push({ file: nested, relPath: folder + "/" + entry.name + "/eval-stamp.json" });
+        }
+      }
+    }
+  }
+  return files;
+}
+
+function parseRecordedAtMs(raw) {
+  if (typeof raw !== "string" || !raw.trim()) return Number.NEGATIVE_INFINITY;
+  const ms = Date.parse(raw.trim());
+  return Number.isFinite(ms) ? ms : Number.NEGATIVE_INFINITY;
+}
+
+function compareReceiptsNewestFirst(a, b) {
+  if (a.ev.date !== b.ev.date) return a.ev.date > b.ev.date ? -1 : 1;
+  if (a.recordedAtMs !== b.recordedAtMs) return b.recordedAtMs - a.recordedAtMs;
+  if (a.ev.pass !== b.ev.pass) return a.ev.pass === false ? -1 : 1;
+  if (a.ev.run_id !== b.ev.run_id) return a.ev.run_id > b.ev.run_id ? -1 : 1;
+  return a.relPath < b.relPath ? -1 : a.relPath > b.relPath ? 1 : 0;
+}
+
 function findVerifiedEvalReceipt(skillDir, { skillsRoots, trustedBases = [], nowUtc }) {
   const evalsDir = path.join(skillDir, "evals");
   const st = fs.lstatSync(evalsDir, { throwIfNoEntry: false });
@@ -45,19 +89,16 @@ function findVerifiedEvalReceipt(skillDir, { skillsRoots, trustedBases = [], now
 
   // Only scan ephemeral receipt folders excluded from computeSuiteDigest();
   // placing eval-stamp.json directly in evals/ would invalidate suite_sha256.
-  const candidates = [
-    path.join(evalsDir, "receipts", "eval-stamp.json"),
-    path.join(evalsDir, "results", "eval-stamp.json"),
-  ];
+  const candidates = collectReceiptCandidates(evalsDir);
+  if (!candidates.length) return null;
   const suite = computeSuiteDigest(skillDir);
   if (!suite.available || !suite.digest) return null;
   const liveSkillSha = computeSkillContentDigest(skillDir, { trustedBases });
   const liveClosure = computeClosureDigest(skillDir, { skillsRoots, trustedBases });
   if (!liveClosure.ok || !liveClosure.digest) return null;
 
-  for (const file of candidates) {
-    const parent = fs.lstatSync(path.dirname(file), { throwIfNoEntry: false });
-    if (!parent?.isDirectory()) continue;
+  const valid = [];
+  for (const { file, relPath } of candidates) {
     const read = safeReadRegularBytes(file, { maxBytes: 1 << 20 });
     if (!read.ok) continue;
     let doc;
@@ -71,9 +112,11 @@ function findVerifiedEvalReceipt(skillDir, { skillsRoots, trustedBases = [], now
     if (ev.skill_sha256 !== liveSkillSha) continue;
     if (ev.closure_sha256 !== liveClosure.digest) continue;
     if (ev.suite_sha256 !== suite.digest) continue;
-    return ev;
+    valid.push({ ev, recordedAtMs: parseRecordedAtMs(doc.recorded_at), relPath });
   }
-  return null;
+  if (!valid.length) return null;
+  valid.sort(compareReceiptsNewestFirst);
+  return valid[0].ev;
 }
 
 export function backfillProvenance({
@@ -122,12 +165,21 @@ export function backfillProvenance({
         ? fm.data.updated_at.trim()
         : null;
       const updatedAt = existingDate || gitDateFn(absRoot, slug) || formatUtcDate(nowUtc);
-      const verifiedEval = findVerifiedEvalReceipt(skillDir, { skillsRoots: [skillsRoot], trustedBases: [absRoot], nowUtc });
+      const rawExistingEvalDate = typeof fm.data?.eval?.date === "string" ? fm.data.eval.date.trim() : null;
+      const existingEvalDate = rawExistingEvalDate && isValidCalendarIsoDate(rawExistingEvalDate) ? rawExistingEvalDate : null;
+      const candidateEval = findVerifiedEvalReceipt(skillDir, { skillsRoots: [skillsRoot], trustedBases: [absRoot], nowUtc });
+      const verifiedEval = candidateEval && (!existingEvalDate || candidateEval.date >= existingEvalDate) ? candidateEval : null;
+      const needAuthor = empty || typeof existingAuthor !== "string" || existingAuthor.trim() !== author;
+      const needDate = !existingDate;
+      if (!needAuthor && !needDate && !verifiedEval) {
+        unchanged.push(slug);
+        continue;
+      }
 
       const res = stampSkillFrontmatter(skillDir, {
         slug,
-        model: author,
-        updatedAt,
+        ...(needAuthor ? { model: author } : {}),
+        ...(needDate ? { updatedAt } : {}),
         ...(verifiedEval ? { evalData: verifiedEval, evalImportMode: false } : {}),
         lockedSkills: locked,
         skillsRoots: [skillsRoot],

@@ -14,11 +14,11 @@ import {
   computeClosureDigest,
   computeSkillContentDigest,
   DEFAULT_PASS_THRESHOLD,
+  deriveEvalRunDate,
   detectLockedUpstreamSkill,
   evalRunFinished,
   evalSafetyFailed,
   extractCanonicalEvalPanel,
-  formatUtcDate,
   hasFullEvalCoverage,
   ProvenanceError,
   readOptionalEvalMetadata,
@@ -118,9 +118,7 @@ export function computeEvaluatedIdentities(options: {
   const installedDir = resolve(options.installedSkillDir);
   const sourceDir = options.sourceSkillDir ? resolve(options.sourceSkillDir) : null;
   const repoSkillDir = options.repoSkillsDir && options.slug ? join(resolve(options.repoSkillsDir), options.slug) : null;
-  const skillsRoots = [dirname(installedDir), sourceDir ? dirname(sourceDir) : null, options.repoSkillsDir ? resolve(options.repoSkillsDir) : null].filter(
-    (v): v is string => Boolean(v),
-  );
+  const skillsRoots = [dirname(installedDir)];
   const trustedBases = [
     ...(options.trustedBases ?? []),
     options.repoSkillsDir ? dirname(resolve(options.repoSkillsDir)) : null,
@@ -257,6 +255,8 @@ export function stampEvalFromRun(options: StampEvalOptions): StampEvalResult {
   const record = readJsonIfRegular(recordPath);
   const runMeta = readOptionalEvalMetadata(join(outDir, "run.json"));
   const runDoc = runMeta.data;
+  const verdictMeta = readOptionalEvalMetadata(join(outDir, "verdict.json"));
+  const verdictDoc = verdictMeta.ok ? verdictMeta.data : null;
   const armsMeta = readOptionalEvalMetadata(join(outDir, "gskills-arms.json"));
   const statusMeta = readOptionalEvalMetadata(join(outDir, "gskills-status.json"));
   const runArms = armsMeta.data;
@@ -527,7 +527,7 @@ export function stampEvalFromRun(options: StampEvalOptions): StampEvalResult {
   const evalData = {
     score,
     panel,
-    date: formatUtcDate(nowUtc),
+    date: deriveEvalRunDate(runDoc, nowUtc, verdictDoc),
     pass,
     skill_sha256: skillSha,
     closure_sha256: closure.digest,

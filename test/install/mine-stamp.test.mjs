@@ -88,6 +88,153 @@ describe('gskills mine stamp CLI', () => {
     expect(fs.readFileSync(error.trace, 'utf8')).not.toMatch(/synthetic-|user:pass|opaque|xyz/);
   });
 
+  test('reportError scrubs env-var, quoted, JSON, punctuation-bearing, and Basic credentials in stderr trace_summary and trace files while preserving non-secret controls', () => {
+    const root = testDir('scrub-extended');
+    const traceDir = path.join(root, 'traces');
+    const secrets = [
+      'syn_env_key_9991',
+      'syn_client_sec_8882',
+      'syn_db_pass_7773',
+      'syn_quoted_val_6664',
+      'syn_single_val_5555',
+      'syn_json_pass_4446',
+      'syn_json_sec_3337',
+      'p@ss,w;rd!2228',
+      'syn+val/with=pad@1119',
+      'dXNlcjpwYXNzMTIzNA==',
+      'YWRtaW46c2VjcmV0NTY=',
+      'syn_esc_json_0001',
+      'syn_unclosed_0002',
+    ];
+    const controls = [
+      'authored_by: anthropic/claude-opus-5-5',
+      'author=writer',
+      'max_tokens=4096',
+      'Basic authentication failed',
+    ];
+    const message = [
+      'EXA_API_KEY=' + secrets[0],
+      'CLIENT_SECRET=' + secrets[1],
+      'DB_PASSWORD=' + secrets[2],
+      'api_key="' + secrets[3] + '"',
+      "secret='" + secrets[4] + "'",
+      '{"password":"' + secrets[5] + '","client_secret":"' + secrets[6] + '"}',
+      'password="' + secrets[7] + '"',
+      'EXA_API_KEY=' + secrets[8],
+      'Authorization: Basic ' + secrets[9],
+      '{"Authorization":"Basic ' + secrets[10] + '"}',
+      '{\\"password\\":\\"' + secrets[11] + '\\"}',
+      ...controls,
+      'api_key="' + secrets[12],
+    ].join(' | ');
+    const runProbe = (withTraceDir) => spawnSync(
+      process.execPath,
+      [
+        '-e',
+        "import { reportError } from './lib/install/errors.mjs'; const opts = { json: true, unexpected: { code: 'GSKILLS_STAMP_UNEXPECTED', message: 'boom', fix: 'retry' } }; if (process.env.TEST_TRACE_DIR) opts.traceDir = process.env.TEST_TRACE_DIR; process.exit(reportError(new Error(process.env.TEST_MSG), opts));",
+      ],
+      { cwd: REPO, encoding: 'utf8', env: { ...process.env, TEST_MSG: message, ...(withTraceDir ? { TEST_TRACE_DIR: traceDir } : {}) } },
+    );
+
+    const noTrace = runProbe(false);
+    expect(noTrace.status).toBe(1);
+    const noTraceErr = JSON.parse(noTrace.stderr).error;
+    expect(noTraceErr.context.trace_summary).toBeTruthy();
+    for (const secret of secrets) {
+      expect(noTrace.stderr).not.toContain(secret);
+      expect(noTraceErr.context.trace_summary).not.toContain(secret);
+    }
+    for (const control of controls) {
+      expect(noTraceErr.context.trace_summary).toContain(control);
+    }
+
+    const withTrace = runProbe(true);
+    expect(withTrace.status).toBe(1);
+    const withTraceErr = JSON.parse(withTrace.stderr).error;
+    expect(withTraceErr.trace).toBeTruthy();
+    const traceBody = fs.readFileSync(withTraceErr.trace, 'utf8');
+    expect(fs.statSync(withTraceErr.trace).mode & 0o777).toBe(0o600);
+    for (const secret of secrets) {
+      expect(withTrace.stderr).not.toContain(secret);
+      expect(traceBody).not.toContain(secret);
+    }
+    for (const control of controls) {
+      expect(traceBody).toContain(control);
+    }
+  });
+
+  test('--eval-run derives eval.date from run.json started_at (+ wall_s) and refuses replaying an older passing run over a newer failing eval', () => {
+    const root = testDir('mine-stamp-replay');
+    const env = { GSKILLS_HOME: path.join(root, 'home') };
+    const skillsRoot = path.join(root, 'skills');
+    const dir = writeSkill(skillsRoot, 'replay-demo', 'name: replay-demo\ndescription: Replay demo skill.', '\n# Replay\n', {
+      'evals/manifest.json': JSON.stringify({ schema_version: 1, pass_threshold: 0.85 }) + '\n',
+    });
+    const skillSha = computeSkillContentDigest(dir);
+    const closureSha = computeClosureDigest(dir, { skillsRoots: [skillsRoot] }).digest;
+    const suiteSha = computeSuiteDigest(dir).digest;
+
+    const makeRun = (name, { runId, passRate, runDoc, verdictDoc = null }) => {
+      const out = path.join(root, name);
+      fs.mkdirSync(out, { recursive: true });
+      fs.writeFileSync(path.join(out, 'run.json'), JSON.stringify({ run_id: runId, ended: { exit_code: 0, reasons: [] }, ...runDoc }));
+      if (verdictDoc) fs.writeFileSync(path.join(out, 'verdict.json'), JSON.stringify(verdictDoc));
+      fs.writeFileSync(path.join(out, 'gskills-arms.json'), JSON.stringify({
+        call: {
+          skill: 'replay-demo',
+          judge_model: 'google/gemini-4-neon',
+          evaluated_identities: { skill_sha256: skillSha, closure_sha256: closureSha, suite_sha256: suiteSha },
+        },
+      }));
+      fs.writeFileSync(path.join(out, 'record.json'), JSON.stringify({
+        skill: 'replay-demo',
+        verdict: 'RECORDED',
+        classification: [],
+        by_arm: { full: { kind: 'full', sessions: 2, scored_sessions: 2, infra_errors: 0, model_pass_rate: passRate } },
+        sessions: [{ arm: 'full', model: 'anthropic/claude-opus-5-5', check: passRate >= 0.85 }],
+      }));
+      return out;
+    };
+
+    const dec1PassRun = makeRun('run-dec1-pass', {
+      runId: 'run-dec1-pass',
+      passRate: 1.0,
+      runDoc: { started_at: '2026-12-01T23:59:30.000Z' },
+      verdictDoc: { wall_s: 120 },
+    });
+    const r1 = runCli(['mine', 'stamp', dir, '--eval-run', dec1PassRun, '--json'], env);
+    expect(r1.status, r1.stderr).toBe(0);
+    expect(JSON.parse(r1.stdout).stamped.eval.date).toBe('2026-12-02');
+    expect(fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8')).toContain('date: "2026-12-02"');
+
+    const dec10FailRun = makeRun('run-dec10-fail', {
+      runId: 'run-dec10-fail',
+      passRate: 0.4,
+      runDoc: { started_at: '2026-12-10T10:00:00.000Z', wall_s: 45 },
+    });
+    const r2 = runCli(['mine', 'stamp', dir, '--eval-run', dec10FailRun, '--json'], env);
+    expect(r2.status, r2.stderr).toBe(0);
+    const failedMd = fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8');
+    expect(failedMd).toContain('date: "2026-12-10"');
+    expect(failedMd).toContain('pass: false');
+
+    const rReplay = runCli(['mine', 'stamp', dir, '--eval-run', dec1PassRun, '--json'], env);
+    expect(rReplay.status).toBe(2);
+    expect(rReplay.stderr).toContain('GSKILLS_STAMP_INVALID');
+    expect(rReplay.stderr).toContain('older than existing eval.date');
+    expect(fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8')).toBe(failedMd);
+
+    const dec11PassRun = makeRun('run-dec11-pass', {
+      runId: 'run-dec11-pass',
+      passRate: 0.95,
+      runDoc: { started_at: '2026-12-11T08:00:00.000Z', wall_s: 30 },
+    });
+    const r3 = runCli(['mine', 'stamp', dir, '--eval-run', dec11PassRun, '--json'], env);
+    expect(r3.status, r3.stderr).toBe(0);
+    expect(JSON.parse(r3.stdout).stamped.eval.date).toBe('2026-12-11');
+    expect(fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8')).toContain('pass: true');
+  });
+
   test('--eval-run verifies the terminal verdict and skill identity, not the scratch directory name', () => {
     const root = testDir('mine-stamp');
     const env = { GSKILLS_HOME: path.join(root, 'home') };

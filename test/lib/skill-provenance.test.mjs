@@ -14,6 +14,7 @@ import {
   computeClosureDigest,
   computeSkillContentDigest,
   computeSuiteDigest,
+  deriveEvalRunDate,
   detectCatchallBucket,
   isLockedUpstreamSkill,
   loadLockedUpstreamSkills,
@@ -815,6 +816,58 @@ describe('atomic stampSkillFrontmatter safety and concurrency guarantees', () =>
         nowUtc,
       });
       expect(uwRes.ok).toBe(true);
+
+      const monoDir = writeSkill(
+        tmp,
+        'mono-eval',
+        'name: mono-eval\ndescription: Monotonic eval date guard.',
+        '\n# Mono\n',
+        { 'evals/manifest.json': JSON.stringify({ schema_version: 1, pass_threshold: 0.85 }) + '\n' },
+      );
+      const monoSkillSha = computeSkillContentDigest(monoDir);
+      const monoSuiteSha = computeSuiteDigest(monoDir).digest;
+      const baseMonoEval = {
+        panel: ['anthropic/claude-opus-5-5'],
+        skill_sha256: monoSkillSha,
+        closure_sha256: EMPTY_CLOSURE_SHA256,
+        suite_sha256: monoSuiteSha,
+        source: 'gskills-eval',
+      };
+      stampSkillFrontmatter(monoDir, {
+        evalData: { ...baseMonoEval, score: 0.4, date: '2026-12-10', pass: false, run_id: 'run-newer-fail' },
+        evalImportMode: false,
+        nowUtc,
+      });
+      const afterFail = fs.readFileSync(path.join(monoDir, 'SKILL.md'), 'utf8');
+      expect(() =>
+        stampSkillFrontmatter(monoDir, {
+          evalData: { ...baseMonoEval, score: 0.98, date: '2026-12-01', pass: true, run_id: 'run-older-pass' },
+          evalImportMode: false,
+          nowUtc,
+        }),
+      ).toThrow(/older than existing eval\.date/i);
+      expect(fs.readFileSync(path.join(monoDir, 'SKILL.md'), 'utf8')).toBe(afterFail);
+
+      expect(stampSkillFrontmatter(monoDir, {
+        evalData: { ...baseMonoEval, score: 0.88, date: '2026-12-10', pass: true, run_id: 'run-same-day' },
+        evalImportMode: false,
+        nowUtc,
+      }).ok).toBe(true);
+      expect(stampSkillFrontmatter(monoDir, {
+        evalData: { ...baseMonoEval, score: 0.92, date: '2026-12-11', pass: true, run_id: 'run-newer-pass' },
+        evalImportMode: false,
+        nowUtc,
+      }).ok).toBe(true);
+
+      expect(deriveEvalRunDate({ started_at: '2026-12-01T10:00:00.000Z' }, nowUtc)).toBe('2026-12-01');
+      expect(deriveEvalRunDate({ started_at: '2026-12-01T23:59:30.000Z', wall_s: 90 }, nowUtc)).toBe('2026-12-02');
+      expect(deriveEvalRunDate({ started_at: '2026-12-01T23:59:30.000Z' }, nowUtc, { wall_s: 90 })).toBe('2026-12-02');
+      expect(deriveEvalRunDate({ started_at: '2026-12-01T23:00:00-05:00' }, nowUtc)).toBe('2026-12-02');
+      expect(deriveEvalRunDate({ started_at: '2026-12-01T10:00:00.000Z', wall_s: -100 }, nowUtc)).toBe('2026-12-01');
+      expect(deriveEvalRunDate({ started_at: '2026-12-01T10:00:00.000Z', wall_s: Number.POSITIVE_INFINITY }, nowUtc)).toBe('2026-12-01');
+      expect(deriveEvalRunDate({ started_at: '2026-02-30T10:00:00Z' }, nowUtc)).toBe('2026-12-11');
+      expect(deriveEvalRunDate({ started_at: 'not-a-date' }, nowUtc)).toBe('2026-12-11');
+      expect(deriveEvalRunDate(null, nowUtc)).toBe('2026-12-11');
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

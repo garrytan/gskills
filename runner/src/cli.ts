@@ -1155,9 +1155,9 @@ async function evalCall(split: Split, env: Env, mode: "run" | "preflight", seen:
       }
     : undefined;
   const editedArmName = Object.entries(names).find(([, kind]) => kind === "edited")?.[0] ?? null;
-  const evalTargetSkillFile = (editedArmName ? builds[editedArmName]?.skill?.file : null) ?? full.skill?.file ?? null;
-  const evalTargetSkillDir = evalTargetSkillFile ? dirname(evalTargetSkillFile) : join(REPO, "skills", split.arms.skill);
-  const evaluatedIdentities = fullPublicSuite ? computeEvaluatedIdentities({
+  const evalTargetSkillFile = editedArmName ? (builds[editedArmName]?.skill?.file ?? null) : (full.skill?.file ?? null);
+  const evalTargetSkillDir = evalTargetSkillFile ? dirname(evalTargetSkillFile) : null;
+  const evaluatedIdentities = fullPublicSuite && evalTargetSkillDir ? computeEvaluatedIdentities({
     installedSkillDir: evalTargetSkillDir,
     sourceSkillDir: evalSourceSkillDir,
     repoSkillsDir: join(REPO, "skills"),
