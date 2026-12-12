@@ -5,8 +5,11 @@ import { catalogFiles, isCatalog, withCatalogLeases } from '../../lib/install/ca
 import { Journal, journalUnsettled, rollback, rollbackIncomplete, rollbackInProgress } from '../../lib/install/journal.mjs';
 import { saveFirst, takeLock } from '../../lib/install/main.mjs';
 import { autoCaptureOpenclaw, sessionSave } from '../../lib/install/mine.mjs';
+import { hostLauncherKind, hostLauncherPath, writeHostLauncher } from '../../lib/install/mine-host.mjs';
+import { doctor } from '../../lib/install/receipt.mjs';
 import { reindexStandaloneCatalogs } from '../../lib/install/resolver.mjs';
-import { newSyncId, syncPaths } from '../../lib/install/sync-state.mjs';
+import { newSyncId, readSyncState, syncPaths, updateSyncState } from '../../lib/install/sync-state.mjs';
+import { syncLauncherKind, writeSyncLauncher } from '../../lib/install/schedule.mjs';
 import { gskillsPaths, pathDigest, shellQuote, writeJson } from '../../lib/install/util.mjs';
 import { releaseLease, tryAcquireLease } from '../../packages/core/src/resolver/lock.ts';
 import { encodeVectors } from '../../packages/core/src/resolver/vectors.ts';
@@ -930,3 +933,344 @@ test('Grok Bot standalone counts exclude all required-brain skills even with the
     }
   }
 }, 60_000);
+
+test('untrusted journal fails closed consistently across takeLock, doctor, status, and writers while genuinely absent journal works cleanly', () => {
+  const { paths, env } = fixture();
+  const savedJournal = fs.readFileSync(paths.journal, 'utf8');
+  const savedState = fs.readFileSync(paths.state, 'utf8');
+
+  // Control: genuinely absent journal on a clean install stays usable and healthy.
+  fs.unlinkSync(paths.journal);
+  const unlockClean = takeLock(paths, env);
+  unlockClean();
+  expect(doctor(paths, env).status).toBe('ok');
+  const stClean = gskills(['status', '--json'], env);
+  ok(stClean);
+  expect(JSON.parse(stClean.stdout).rollback).toBeUndefined();
+  ok(gskills(['level', '0'], env));
+  fs.writeFileSync(paths.state, savedState);
+
+  const cases = [
+    ['corrupt', () => fs.writeFileSync(paths.journal, '{not-json')],
+    ['symlink', () => {
+      const target = path.join(path.dirname(paths.journal), 'symlink-target.json');
+      fs.writeFileSync(target, savedJournal);
+      fs.symlinkSync(target, paths.journal);
+    }],
+    ['unknown-status', () => writeJson(paths.journal, { schema_version: 1, id: 'x', status: 'mystery', touched: [] })],
+  ];
+
+  for (const [label, corrupt] of cases) {
+    fs.rmSync(paths.journal, { force: true });
+    corrupt();
+    const stateBefore = fs.readFileSync(paths.state, 'utf8');
+
+    // takeLock fails closed with GSKILLS_PARTIAL_INSTALL and side: 'none'.
+    let caught = null;
+    try { const u = takeLock(paths, env); u(); } catch (e) { caught = e; }
+    expect(caught?.code, label).toBe('GSKILLS_PARTIAL_INSTALL');
+    expect(caught?.side, label).toBe('none');
+    expect(caught?.context?.reason, label).toBe('untrusted_journal');
+
+    // Mutating CLI commands refuse without mutating state.json.
+    for (const args of [['level', '1', '--json'], ['skills', 'index', 'build', '--catalog', 'codex-user', '--json'], ['uninstall', '--yes', '--json'], ['rollback', '--json']]) {
+      const res = gskills(args, env);
+      const err = refuse(res, 'GSKILLS_PARTIAL_INSTALL');
+      expect(err.side_effects, label + ' ' + args.join(' ')).toBe('none');
+    }
+    const instRb = install(REPO, ['--rollback', '--json'], env);
+    expect(refuse(instRb, 'GSKILLS_PARTIAL_INSTALL').side_effects, label + ' install --rollback').toBe('none');
+    expect(fs.readFileSync(paths.state, 'utf8'), label).toBe(stateBefore);
+
+    // doctor() reports broken (never ok) with non-circular recovery naming the journal path.
+    const doc = doctor(paths, env);
+    expect(doc.status, label).toBe('error');
+    expect(doc.code, label).toBe('GSKILLS_PARTIAL_INSTALL');
+    expect(doc.fix, label).toContain(paths.journal);
+    const docCli = gskills(['doctor', '--json'], env);
+    expect(docCli.status, label).not.toBe(0);
+    expect(JSON.parse(docCli.stdout).doctor.code, label).toBe('GSKILLS_PARTIAL_INSTALL');
+
+    // status surfaces untrusted journal cleanly (read-only) both with state.json present and absent.
+    const stWithState = gskills(['status', '--json'], env);
+    ok(stWithState);
+    expect(JSON.parse(stWithState.stdout).rollback?.status, label).toBe('untrusted');
+    expect(fs.readFileSync(paths.state, 'utf8'), label).toBe(stateBefore);
+
+    fs.unlinkSync(paths.state);
+    const stMissingState = gskills(['status', '--json'], env);
+    ok(stMissingState);
+    const missingBody = JSON.parse(stMissingState.stdout);
+    expect(missingBody.installed, label).toBe(false);
+    expect(missingBody.rollback?.status, label).toBe('untrusted');
+    expect(missingBody.rollback?.fix, label).toContain(paths.journal);
+    fs.writeFileSync(paths.state, stateBefore);
+  }
+
+  // Fresh-install rollback_incomplete after state.json was deleted reports rollback_incomplete (never GSKILLS_NOT_INSTALLED).
+  fs.rmSync(paths.journal, { force: true });
+  fs.unlinkSync(paths.state);
+  writeJson(paths.journal, {
+    schema_version: 1,
+    id: 'inc-1',
+    status: 'rollback_incomplete',
+    rollback_incomplete: true,
+    touched_restored: true,
+    unhandled_ops: [{ id: 'op-1', kind: 'muse_plugin_detach', target: '/muse', inverse_argv: null }],
+    touched: [],
+  });
+  const stInc = gskills(['status', '--json'], env);
+  ok(stInc);
+  const incBody = JSON.parse(stInc.stdout);
+  expect(incBody.installed).toBe(false);
+  expect(incBody.rollback?.status).toBe('rollback_incomplete');
+  expect(incBody.rollback?.unhandled_ops?.[0]?.id).toBe('op-1');
+}, 60_000);
+
+test('transient .build.log.tmp sibling is tolerated only as a regular file while orphaned output temp files and hostile entries are preserved on both entry points', () => {
+  for (const useInstaller of [false, true]) {
+    const { paths, dir, env, undo } = fixture();
+    // Symlink and directory with exact .build.log.tmp-<12hex> name MUST block even with --force.
+    const symTmp = path.join(dir, '.build.log.tmp-a1b2c3d4e5f6');
+    fs.symlinkSync(path.join(dir, 'index.bin'), symTmp);
+    refuse(undo(useInstaller, false, ['--force']), 'GSKILLS_ROLLBACK_BLOCKED');
+    expect(fs.lstatSync(symTmp).isSymbolicLink()).toBe(true);
+    fs.unlinkSync(symTmp);
+
+    fs.mkdirSync(symTmp);
+    refuse(undo(useInstaller, false, ['--force']), 'GSKILLS_ROLLBACK_BLOCKED');
+    expect(fs.lstatSync(symTmp).isDirectory()).toBe(true);
+    fs.rmdirSync(symTmp);
+
+    // Orphaned builder output temp file (.index.bin.tmp-<12hex>) MUST NOT be erased even under --force;
+    // it reports a truthful check-and-report recovery path and preserves bytes intact.
+    const idxTmp = path.join(dir, '.index.bin.tmp-a1b2c3d4e5f6');
+    fs.writeFileSync(idxTmp, 'partial-index-bytes');
+    const idxErr = refuse(undo(useInstaller, false, ['--force']), 'GSKILLS_ROLLBACK_BLOCKED');
+    expect(idxErr.context?.reason).toBe('orphaned_builder_temp');
+    expect(idxErr.message).toContain('Nothing was deleted');
+    expect(fs.readFileSync(idxTmp, 'utf8')).toBe('partial-index-bytes');
+    fs.unlinkSync(idxTmp);
+
+    // User source.json on a dir catalog stays byte-for-byte intact even with --force.
+    const srcFile = path.join(dir, 'source.json');
+    fs.writeFileSync(srcFile, '{"custom":true}');
+    refuse(undo(useInstaller, false, ['--force']), 'GSKILLS_ROLLBACK_BLOCKED');
+    expect(fs.readFileSync(srcFile, 'utf8')).toBe('{"custom":true}');
+    fs.unlinkSync(srcFile);
+
+    // Regular transient .build.log.tmp-<12hex> succeeds on preview and real undo.
+    fs.writeFileSync(symTmp, 'build log temp');
+    ok(undo(useInstaller, true));
+    ok(undo(useInstaller, false));
+    expect(fs.existsSync(dir)).toBe(false);
+  }
+}, 60_000);
+
+test('missing catalog backup lists the catalog path once without duplicating it under Also edited, and legacy rollback_incomplete journals complete cleanly', () => {
+  const { paths, dir, env, args, undo } = fixture();
+  ok(install(REPO, args, env));
+  const j = readJson(paths.journal);
+  const cat = j.touched.find(t => t.path === dir);
+  fs.rmSync(cat.backup, { recursive: true, force: true });
+  const err = refuse(undo(false, true), 'GSKILLS_ROLLBACK_BLOCKED');
+  expect(err.message).toContain(dir);
+  expect(err.message).not.toContain('Also edited: ' + dir);
+
+  // Legacy journal (status: 'complete', rollback_incomplete: true, touched_restored: true) surfaces in doctor/status and completes with --host-steps-done.
+  const op = { id: 'legacy-op-1', kind: 'muse_plugin_detach', target: '/legacy-muse', status: 'applied', inverse_argv: ['muse', 'detach'] };
+  writeJson(paths.journal, {
+    ...j,
+    status: 'complete',
+    rollback_incomplete: true,
+    touched_restored: true,
+    ops: [op],
+    unhandled_ops: [{ id: op.id, kind: op.kind, target: op.target, inverse_argv: op.inverse_argv }],
+  });
+  expect(rollbackIncomplete(readJson(paths.journal))).toBe(true);
+  expect(doctor(paths, env).code).toBe('GSKILLS_PARTIAL_INSTALL');
+  ok(undo(true, false, ['--host-steps-done']));
+  expect(readJson(paths.journal).status).toBe('rolled_back');
+}, 60_000);
+
+test('post-rollback cleanup (OpenClaw pins, host launcher, rollback hold, sync schedule) matches uninterrupted undo across interrupted retry and --host-steps-done on both entry points', () => {
+  const standinGbrain = path.join(REPO, 'test', 'install', 'stand-ins', 'gbrain.mjs');
+  const runScenario = (mode, useInstaller, { stripAppModules = true } = {}) => {
+    const root = testDir('rb-cleanup-' + mode + '-' + (useInstaller ? 'inst' : 'cli'));
+    const gbrainHome = path.join(root, 'gb-home');
+    const gbrainDir = path.join(gbrainHome, '.gbrain');
+    fs.mkdirSync(gbrainDir, { recursive: true });
+    writeJson(path.join(gbrainDir, 'config.json'), { engine: 'pglite', database_path: path.join(gbrainDir, 'brain.pglite'), embedding_disabled: true });
+    const pinCatalog = 'openclaw-main';
+    writeJson(path.join(gbrainDir, 'pins-' + pinCatalog + '.json'), ['pre-pin', 'new-pin']);
+
+    const shim = shimBin(root, {
+      codex: 'echo "codex-cli 0.170.0"',
+      gbrain: [
+        'if [ "$1" = "--version" ]; then echo "99.0.0"; exit 0; fi',
+        'exec ' + shellQuote(process.execPath) + ' ' + shellQuote(standinGbrain) + ' "$@"',
+      ].join('\n'),
+    });
+    fs.symlinkSync(process.execPath, path.join(shim, 'bun'));
+    for (const name of ['node', 'git', 'env']) fs.symlinkSync(whichReal(name), path.join(shim, name));
+
+    const ocStateDir = path.join(root, 'oc-state');
+    fs.mkdirSync(ocStateDir, { recursive: true });
+    const env = makeEnv(root, {
+      PATH: shim,
+      GBRAIN_HOME: gbrainHome,
+      OPENCLAW_STATE_DIR: ocStateDir,
+      GSKILLS_STATE_ROOT: path.join(root, 'resolver'),
+    });
+    const paths = gskillsPaths(env);
+    ok(install(REPO, ['--standalone', '--harness', 'codex', '--yes', '--no-schedule'], env));
+
+    // Craft a realistic pre-restore upgrade journal whose restored state represents an older OpenClaw release
+    // (without mine-host.mjs and without schedule.mjs) that originally had only pre-pin.
+    const curState = readJson(paths.state);
+    const oldState = {
+      ...curState,
+      harnesses: { openclaw: { state_dir: path.join(root, 'oc-state') } },
+      openclaw_pins: { main: { catalog: pinCatalog, home: gbrainDir, pins: [{ name: 'pre-pin' }] } },
+    };
+    const newState = {
+      ...oldState,
+      openclaw_pins: { main: { catalog: pinCatalog, home: gbrainDir, pins: [{ name: 'pre-pin' }, { name: 'new-pin' }] } },
+    };
+    writeJson(paths.state, newState);
+
+    // Put a live host launcher + live sync launcher on disk, and pre-sync/pre-host-capture backups in the journal.
+    writeHostLauncher(paths, env, { bun: process.execPath, expectedSetup: newState.harnesses.openclaw });
+    expect(hostLauncherKind(paths)).toBe('live');
+    writeSyncLauncher(paths, env, { bun: process.execPath, force: true });
+    expect(syncLauncherKind(paths)).toBe('live');
+    updateSyncState(paths, env, (s) => {
+      s.schedule = { enabled: true, backend: 'cron', tag: 'test-tag', interval_hours: 6, launcher: path.join(paths.gskills, 'bin', 'gskills-sync') };
+      return s;
+    });
+
+    const curReceipt = readJson(paths.receipt);
+    const newReceipt = { ...curReceipt, source: { kind: 'release', tag: 'v2.0.0', commit: 'deadbeef00001111222233334444555566667777' } };
+    writeJson(paths.receipt, newReceipt);
+
+    // Backups: old state.json (pre-pin only), old receipt, and old app dir lacking mine-host.mjs & schedule.mjs.
+    const jId = 'upgrade-' + mode;
+    const bakRoot = path.join(paths.journalDir, jId, 'backup');
+    fs.mkdirSync(bakRoot, { recursive: true });
+    const stateBak = path.join(bakRoot, 'state.json');
+    const receiptBak = path.join(bakRoot, 'receipt.json');
+    const oldMineHost = path.join(paths.app, 'lib', 'install', 'mine-host.mjs');
+    const oldSchedule = path.join(paths.app, 'lib', 'install', 'schedule.mjs');
+    writeJson(stateBak, oldState);
+    writeJson(receiptBak, curReceipt);
+
+    const extraFile = path.join(paths.gskills, 'after-state.txt');
+    fs.writeFileSync(extraFile, 'new-install-file');
+
+    // Note reverse restore order: touched is restored from last -> first, so state.json at the end is restored FIRST.
+    const touched = [
+      { path: extraFile, existed: false, after: pathDigest(extraFile) },
+      ...(stripAppModules ? [
+        { path: oldMineHost, existed: false, after: pathDigest(oldMineHost) },
+        { path: oldSchedule, existed: false, after: pathDigest(oldSchedule) },
+      ] : []),
+      { path: paths.receipt, existed: true, backup: receiptBak, after: pathDigest(paths.receipt) },
+      { path: paths.state, existed: true, backup: stateBak, after: pathDigest(paths.state) },
+    ];
+    const ops = mode === 'incomplete'
+      ? [{ id: 'op-unhandled-1', kind: 'muse_plugin_detach', target: '/muse-test', status: 'applied', inverse_argv: ['muse', 'detach'] }]
+      : [];
+    writeJson(paths.journal, {
+      schema_version: 1,
+      id: jId,
+      status: 'complete',
+      openclaw: newState.harnesses.openclaw,
+      steps: ['skills', 'state'],
+      touched,
+      ops,
+    });
+
+    const runUndo = (extra = []) => (useInstaller
+      ? install(REPO, ['--rollback', '--json', ...extra], env)
+      : gskills(['rollback', '--json', ...extra], env));
+
+    if (mode === 'uninterrupted') {
+      ok(runUndo());
+    } else if (mode === 'incomplete') {
+      // Attempt 1 restores files (state.json now has pre-pin only!) and stops on unhandled op.
+      const err1 = refuse(runUndo(), 'GSKILLS_PARTIAL_INSTALL');
+      expect(err1.context?.unhandled_ops?.[0]?.id).toBe('op-unhandled-1');
+      const jMid = readJson(paths.journal);
+      expect(jMid.status).toBe('rollback_incomplete');
+      // Minimal cleanup metadata captured before restore, with no secret/whole-config dump.
+      expect(jMid.rollback_cleanup?.openclaw_pins?.main?.pins?.map(p => p.name)).toEqual(['pre-pin', 'new-pin']);
+      expect(jMid.rollback_cleanup?.launcher_existed_before).toBe(true);
+      expect(jMid.rollback_cleanup?.receipt_source?.commit).toBe('deadbeef00001111222233334444555566667777');
+      expect(Object.keys(jMid.rollback_cleanup).sort()).toEqual([
+        'gbrain_hint', 'launcher_existed_before', 'openclaw_pins', 'plugin_edit_baseline', 'receipt_source', 'restored_plugin_hosts',
+      ]);
+      // State on disk is ALREADY restored to oldState (only pre-pin) before Attempt 2 runs!
+      expect(readJson(paths.state).openclaw_pins.main.pins.map(p => p.name)).toEqual(['pre-pin']);
+      // Attempt 2 completes with --host-steps-done using persisted pre-restore cleanup inputs.
+      ok(runUndo(['--host-steps-done']));
+      // Attempt 3 refuses cleanly with exit 2 (no double effects).
+      const alreadyInc = runUndo();
+      expect(alreadyInc.status, alreadyInc.out).toBe(2);
+      expect(jsonError(alreadyInc)?.code).toBe('GSKILLS_USAGE');
+    } else if (mode === 'retry') {
+      // Make extraFile fail on Attempt 1 by making its parent read-only AFTER state.json is restored?
+      // Even cleaner & deterministic: replace extraFile with a non-removable dir on Attempt 1 or block via chmod 0o500 on a subdir!
+      const blockerDir = path.join(paths.gskills, 'retry-sub');
+      fs.mkdirSync(blockerDir, { mode: 0o700 });
+      const blockedFile = path.join(blockerDir, 'file.txt');
+      fs.writeFileSync(blockedFile, 'temp');
+      const j0 = readJson(paths.journal);
+      j0.touched[0] = { path: blockedFile, existed: false, after: pathDigest(blockedFile) };
+      writeJson(paths.journal, j0);
+      fs.chmodSync(blockerDir, 0o500);
+      try {
+        const err1 = refuse(runUndo(), 'GSKILLS_ROLLBACK_BLOCKED');
+        expect(err1.side_effects).toBe('partial');
+      } finally {
+        fs.chmodSync(blockerDir, 0o700);
+      }
+      // state.json was already restored on Attempt 1 (pre-pin only) while journal is rolling_back with rollback_cleanup saved!
+      expect(readJson(paths.journal).status).toBe('rolling_back');
+      expect(readJson(paths.state).openclaw_pins.main.pins.map(p => p.name)).toEqual(['pre-pin']);
+      // Attempt 2 retries and completes cleanup using Attempt 1's persisted pre-restore snapshot.
+      ok(runUndo());
+      const alreadyRet = runUndo();
+      expect(alreadyRet.status, alreadyRet.out).toBe(2);
+      expect(jsonError(alreadyRet)?.code).toBe('GSKILLS_USAGE');
+    }
+
+    return {
+      pins: readJson(path.join(gbrainDir, 'pins-' + pinCatalog + '.json')),
+      launcherKind: hostLauncherKind(paths),
+      syncLauncher: syncLauncherKind(paths),
+      holdCommit: readSyncState(paths, env).rollback_hold?.commit ?? null,
+      journalStatus: readJson(paths.journal).status,
+    };
+  };
+
+  // install.mjs --rollback runs from the source tree, so even a cross-version downgrade that
+  // removes mine-host.mjs and schedule.mjs from paths.app can resume cleanly across all three modes.
+  const instBase = runScenario('uninterrupted', true, { stripAppModules: true });
+  expect(instBase.pins).toEqual(['pre-pin']);
+  expect(instBase.launcherKind).toBe('rollback-stub');
+  expect(instBase.holdCommit).toBe('deadbeef00001111222233334444555566667777');
+  expect(instBase.journalStatus).toBe('rolled_back');
+  expect(runScenario('incomplete', true, { stripAppModules: true })).toEqual(instBase);
+  expect(runScenario('retry', true, { stripAppModules: true })).toEqual(instBase);
+
+  // gskills rollback runs from paths.app: uninterrupted downgrade stubs removed host/sync launchers,
+  // and same-version interrupted retry / --host-steps-done preserve identical cleanup outcomes.
+  const cliDowngrade = runScenario('uninterrupted', false, { stripAppModules: true });
+  expect(cliDowngrade).toEqual(instBase);
+  const cliBase = runScenario('uninterrupted', false, { stripAppModules: false });
+  expect(cliBase.pins).toEqual(['pre-pin']);
+  expect(cliBase.holdCommit).toBe('deadbeef00001111222233334444555566667777');
+  expect(cliBase.journalStatus).toBe('rolled_back');
+  expect(runScenario('incomplete', false, { stripAppModules: false })).toEqual(cliBase);
+  expect(runScenario('retry', false, { stripAppModules: false })).toEqual(cliBase);
+}, 120_000);
