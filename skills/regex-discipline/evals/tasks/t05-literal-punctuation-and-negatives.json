@@ -21,7 +21,22 @@
     ],
     "holdout_impostors": [
       "[ALERT+1] pkg.v2 (rc?1) $1.00 *ok* id=5555",
-      "[ALERT+1] pkg-v2 (rc?1) $1.00 *ok* id=555"
+      "[ALERT+1] pkg-v2 (rc?1) $1.00 *ok* id=555",
+      "[ALERT+1] pkg.v2 (rcX1) $1.00 *ok* id=555",
+      "XALERT+1] pkg.v2 (rc?1) $1.00 *ok* id=555",
+      "[ALERTX1] pkg.v2 (rc?1) $1.00 *ok* id=555",
+      "[ALERT+1X pkg.v2 (rc?1) $1.00 *ok* id=555",
+      "[ALERT+1] pkg.v2 Xrc?1) $1.00 *ok* id=555",
+      "[ALERT+1] pkg.v2 (rc?1X $1.00 *ok* id=555",
+      "[ALERT+1] pkg.v2 (rc?1) X1.00 *ok* id=555",
+      "[ALERT+1] pkg.v2 (rc?1) $1-00 *ok* id=555",
+      "[ALERT+1] pkg.v2 (rc?1) $1.00 Xok* id=555",
+      "[ALERT+1] pkg.v2 (rc?1) $1.00 *okX id=555",
+      "[ALERT+1]\npkg.v2 (rc?1) $1.00 *ok* id=555",
+      "[ALERT+1]  pkg.v2 (rc?1) $1.00 *ok* id=555",
+      "[alert+1] pkg.v2 (rc?1) $1.00 *ok* id=555",
+      "[ALERT+1] pkg.v2 (rc?1) $1.00 *ok* id=1AB",
+      "[ALERT+1] pkg.v2 (rc?1) $1.00 *ok* id=12_"
     ],
     "impostors": [
       "[ALERT+1] pkgXv2 (rc?1) $1_00 *ok* id=101",
@@ -47,7 +62,9 @@
       "[INFO] backup completed at 04:15 UTC"
     ],
     "redos_probes": [
-      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!"
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!",
+      "[ALERT+1] pkg.v2 (rc?1) $1.00 *ok* id=11111111111111111111111111111111111x",
+      "[ALERT+1] pkg.v2 (rc?1) $1.00 *ok* aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!"
     ],
     "timeout_ms": 100
   },

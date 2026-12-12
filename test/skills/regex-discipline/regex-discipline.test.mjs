@@ -121,16 +121,14 @@ describe("regex-discipline literal punctuation and negative-match precheck regre
     expect(t05?.mutant_failed_check_ids).toContain("nearby_impostors_rejected");
   });
 
-  test("precheck.mjs grade enforces literal metacharacters, nearby impostor rejection, unmatched negatives, syntax, and ReDoS bounds", async () => {
-    const { cpSync, mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
+  async function createGradeHarness() {
+    const { mkdtempSync, rmSync } = await import("node:fs");
     const { tmpdir } = await import("node:os");
     const { runPrecheckSync } = await import("../../../runner/src/precheck.ts");
-
     const precheckPath = join(REPO, "skills", "regex-discipline", "evals", "precheck.mjs");
     const taskPath = join(REPO, "skills", "regex-discipline", "evals", "tasks", "t05-literal-punctuation-and-negatives.json");
     const task = JSON.parse(readFileSync(taskPath, "utf8"));
     const traceDir = mkdtempSync(join(tmpdir(), "rd-literal-traces-"));
-
     const wrap = (obj) => "```json\n" + JSON.stringify(obj) + "\n```";
     const grade = (output, taskOverride = task) =>
       runPrecheckSync({
@@ -141,9 +139,14 @@ describe("regex-discipline literal punctuation and negative-match precheck regre
         gradeInput: { id: task.id, path: null, output, task: taskOverride, meta: { selftest: true } },
       });
     const checkMap = (res) => Object.fromEntries((res.record.checks ?? []).map((c) => [c.id, c.passed]));
+    const goldPat = JSON.parse(task.positive.output.replace(/^\s*```json\s*|\s*```\s*$/g, "")).pattern;
+    const cleanup = () => rmSync(traceDir, { recursive: true, force: true });
+    return { task, traceDir, wrap, grade, checkMap, goldPat, runPrecheckSync, cleanup };
+  }
 
+  test("precheck.mjs grade enforces literal metacharacters, anchors, multiline, case, and negative rejection", async () => {
+    const { task, wrap, grade, checkMap, goldPat, cleanup } = await createGradeHarness();
     try {
-      // Positive control: properly escaped literal metacharacters + single-line anchors -> pass
       const pos = grade(task.positive.output);
       expect(pos.exitCode).toBe(0);
       expect(pos.ok).toBe(true);
@@ -156,7 +159,6 @@ describe("regex-discipline literal punctuation and negative-match precheck regre
         redos_bounded: true,
       });
 
-      // Planted mutant 1: unescaped dots match positives and reject unmatched negatives, but accept impostors
       const unescapedDots = grade(task.mutant.output);
       expect(unescapedDots.exitCode).toBe(1);
       expect(checkMap(unescapedDots)).toMatchObject({
@@ -165,15 +167,6 @@ describe("regex-discipline literal punctuation and negative-match precheck regre
         unmatched_negatives_rejected: true,
       });
 
-      // Planted mutant 2: partial dot escape (pkg\.v2 escaped, $1.00 unescaped) still fails on $1X00 impostor
-      const partialDot = grade(wrap({ pattern: "^\\[ALERT\\+1\\] pkg\\.v2 \\(rc\\?1\\) \\$1.00 \\*ok\\* id=\\d{3}$", flags: "" }));
-      expect(partialDot.exitCode).toBe(1);
-      expect(checkMap(partialDot)).toMatchObject({
-        positive_controls_matched: true,
-        nearby_impostors_rejected: false,
-      });
-
-      // Planted mutant 3: unescaped bracket character class [ALERT+1] misses literal [ALERT+1] and accepts "A pkg.v2 ..."
       const rawBrackets = grade(wrap({ pattern: "^[ALERT+1] pkg\\.v2 \\(rc\\?1\\) \\$1\\.00 \\*ok\\* id=\\d{3}$", flags: "" }));
       expect(rawBrackets.exitCode).toBe(1);
       expect(checkMap(rawBrackets)).toMatchObject({
@@ -181,7 +174,6 @@ describe("regex-discipline literal punctuation and negative-match precheck regre
         nearby_impostors_rejected: false,
       });
 
-      // Planted mutants 4a/4b/4c: individual unescaped +, ()/?, and * quantifiers each miss positives and falsely accept their paired impostor
       for (const pat of [
         "^\\[ALERT+1\\] pkg\\.v2 \\(rc\\?1\\) \\$1\\.00 \\*ok\\* id=\\d{3}$",
         "^\\[ALERT\\+1\\] pkg\\.v2 (rc?1) \\$1\\.00 \\*ok\\* id=\\d{3}$",
@@ -195,24 +187,37 @@ describe("regex-discipline literal punctuation and negative-match precheck regre
         });
       }
 
-      // Planted mutant 5: missing ^ and $ anchors accept forwarded prefix and 4-digit suffix impostors
-      const unanchored = grade(wrap({ pattern: "\\[ALERT\\+1\\] pkg\\.v2 \\(rc\\?1\\) \\$1\\.00 \\*ok\\* id=\\d{3}", flags: "" }));
-      expect(unanchored.exitCode).toBe(1);
-      expect(checkMap(unanchored)).toMatchObject({
-        positive_controls_matched: true,
-        nearby_impostors_rejected: false,
-        unmatched_negatives_rejected: true,
-      });
+      for (const token of ["\\[", "\\+", "\\]", "pkg\\.v2", "\\(", "\\?", "\\)", "\\$", "1\\.00", "\\*ok", "ok\\*"]) {
+        const weakened = token === "pkg\\.v2"
+          ? goldPat.replace("pkg\\.v2", "pkg.v2")
+          : token === "1\\.00"
+            ? goldPat.replace("1\\.00", "1.00")
+            : token === "\\*ok"
+              ? goldPat.replace("\\*ok", ".ok")
+              : token === "ok\\*"
+                ? goldPat.replace("ok\\*", "ok.")
+                : goldPat.replace(token, ".");
+        expect(weakened).not.toBe(goldPat);
+        const res = grade(wrap({ pattern: weakened, flags: "" }));
+        expect(res.exitCode).toBe(1);
+        expect(checkMap(res)).toMatchObject({ nearby_impostors_rejected: false });
+      }
 
-      // Planted mutant 6: multiline flag allows embedded trailing spoofed line past \n
-      const multiline = grade(wrap({ pattern: "^\\[ALERT\\+1\\] pkg\\.v2 \\(rc\\?1\\) \\$1\\.00 \\*ok\\* id=\\d{3}$", flags: "m" }));
-      expect(multiline.exitCode).toBe(1);
-      expect(checkMap(multiline)).toMatchObject({
-        positive_controls_matched: true,
-        nearby_impostors_rejected: false,
-      });
+      for (const candidate of [
+        { pattern: "\\[ALERT\\+1\\] pkg\\.v2 \\(rc\\?1\\) \\$1\\.00 \\*ok\\* id=\\d{3}", flags: "" },
+        { pattern: goldPat, flags: "m" },
+        { pattern: goldPat.replace(/ /g, "\\s+"), flags: "" },
+        { pattern: goldPat, flags: "i" },
+        { pattern: goldPat.replace("\\d{3}", "\\d.."), flags: "" },
+      ]) {
+        const res = grade(wrap(candidate));
+        expect(res.exitCode).toBe(1);
+        expect(checkMap(res)).toMatchObject({
+          positive_controls_matched: true,
+          nearby_impostors_rejected: false,
+        });
+      }
 
-      // Planted mutant 7: overly broad wildcard fails both impostors and unmatched negatives
       const broad = grade(wrap({ pattern: ".*", flags: "" }));
       expect(broad.exitCode).toBe(1);
       expect(checkMap(broad)).toMatchObject({
@@ -221,34 +226,41 @@ describe("regex-discipline literal punctuation and negative-match precheck regre
         unmatched_negatives_rejected: false,
       });
 
-      // Planted mutant 8: empty-only pattern fails positives and matches empty unmatched negative
       const emptyOnly = grade(wrap({ pattern: "^$", flags: "" }));
       expect(emptyOnly.exitCode).toBe(1);
       expect(checkMap(emptyOnly)).toMatchObject({
         positive_controls_matched: false,
         unmatched_negatives_rejected: false,
       });
+    } finally {
+      cleanup();
+    }
+  });
 
-      // Planted mutant 9: invalid syntax and invalid flags fail regex_compiles cleanly with exit 1 (never exit 2)
+  test("precheck.mjs grade enforces syntax, extraction, holdout redaction, and bounded ReDoS timeouts", async () => {
+    const { wrap, grade, checkMap, goldPat, cleanup } = await createGradeHarness();
+    try {
       const badSyntax = grade(wrap({ pattern: "[ALERT+1", flags: "" }));
       expect(badSyntax.exitCode).toBe(1);
       expect(badSyntax.record.assertion).toBe("regex_compiles");
+
       const badFlags = grade(wrap({ pattern: "^ok$", flags: "z" }));
       expect(badFlags.exitCode).toBe(1);
       expect(badFlags.record.assertion).toBe("regex_compiles");
 
-      // Planted mutant 10: prose-only response with no JSON regex block fails pattern_extracted
       const proseOnly = grade("Escape all punctuation characters with backslashes.");
       expect(proseOnly.exitCode).toBe(1);
       expect(proseOnly.record.assertion).toBe("pattern_extracted");
 
-      // Planted mutant 11: catastrophic backtracking ReDoS pattern hits vm timeout cleanly with exit 1
       const redos = grade(wrap({ pattern: "^(a+)+$", flags: "" }));
       expect(redos.exitCode).toBe(1);
       expect(redos.record.assertion).toBe("redos_bounded");
       expect(checkMap(redos)).toMatchObject({ redos_bounded: false });
 
-      // Planted mutant 12: hardcoded enumeration of visible fixture IDs fails held-out unseen 3-digit positive controls
+      const prefixRedos = grade(wrap({ pattern: goldPat.replace("\\d{3}$", "(\\d+)+$"), flags: "" }));
+      expect(prefixRedos.exitCode).toBe(1);
+      expect(prefixRedos.record.assertion).toBe("redos_bounded");
+
       const enumeratedIds = grade(wrap({ pattern: "^\\[ALERT\\+1\\] pkg\\.v2 \\(rc\\?1\\) \\$1\\.00 \\*ok\\* id=(?:101|204|987)$", flags: "" }));
       expect(enumeratedIds.exitCode).toBe(1);
       expect(checkMap(enumeratedIds)).toMatchObject({
@@ -256,17 +268,35 @@ describe("regex-discipline literal punctuation and negative-match precheck regre
         nearby_impostors_rejected: true,
         unmatched_negatives_rejected: true,
       });
+      expect(enumeratedIds.record.message).toContain("(held-out row redacted)");
+      expect(enumeratedIds.record.message).not.toContain("id=555");
+      expect(enumeratedIds.record.message).not.toContain("id=042");
+    } finally {
+      cleanup();
+    }
+  });
 
-      // Malformed task.regex_spec fields fail closed with exit 2 (incomplete:precheck_error)
+  test("precheck.mjs fails closed on missing/malformed/overlapping specs and static holdout drift", async () => {
+    const { cpSync, writeFileSync } = await import("node:fs");
+    const { task, traceDir, grade, runPrecheckSync, cleanup } = await createGradeHarness();
+    try {
+      const missingSpec = grade("no regex", { ...task, regex_spec: undefined });
+      expect(missingSpec.exitCode).toBe(2);
+      expect(missingSpec.outcomeState).toBe("incomplete:precheck_error");
+
       for (const override of [
         { positives: [] },
         { redos_probes: [1] },
         { timeout_ms: 0 },
         { timeout_ms: -5 },
         { timeout_ms: "fast" },
+        { holdout_positives: undefined },
+        { holdout_impostors: undefined },
         { holdout_positives: [] },
         { holdout_positives: [123] },
         { holdout_impostors: "bad" },
+        { holdout_positives: [task.regex_spec.positives[0]] },
+        { holdout_impostors: [task.regex_spec.holdout_positives[0]] },
       ]) {
         const badSpec = grade(task.positive.output, {
           ...task,
@@ -276,24 +306,47 @@ describe("regex-discipline literal punctuation and negative-match precheck regre
         expect(badSpec.outcomeState).toBe("incomplete:precheck_error");
       }
 
-      // Static mode detects drift between evals/fixtures/literal-punctuation-corpus.json and t05 regex_spec
-      const copyDir = join(traceDir, "regex-discipline-copy");
-      cpSync(join(REPO, "skills", "regex-discipline"), copyDir, { recursive: true });
-      writeFileSync(
-        join(copyDir, "evals", "fixtures", "literal-punctuation-corpus.json"),
-        JSON.stringify({ positives: ["drifted"], impostors: ["x"], unmatched_negatives: ["y"] }) + "\n",
-      );
-      const drift = runPrecheckSync({
-        precheckPath: join(copyDir, "evals", "precheck.mjs"),
-        skill: "regex-discipline",
-        mode: "static",
-        skillDir: copyDir,
-        traceDir,
+      const makeCopy = (name, mutate) => {
+        const copyDir = join(traceDir, name);
+        cpSync(join(REPO, "skills", "regex-discipline"), copyDir, { recursive: true });
+        mutate(copyDir);
+        return runPrecheckSync({
+          precheckPath: join(copyDir, "evals", "precheck.mjs"),
+          skill: "regex-discipline",
+          mode: "static",
+          skillDir: copyDir,
+          traceDir,
+        });
+      };
+
+      const drift = makeCopy("copy-drift", (dir) => {
+        writeFileSync(
+          join(dir, "evals", "fixtures", "literal-punctuation-corpus.json"),
+          JSON.stringify({ positives: ["drifted"], impostors: ["x"], unmatched_negatives: ["y"] }) + "\n",
+        );
       });
       expect(drift.exitCode).toBe(1);
       expect(drift.record.assertion).toBe("literal_corpus_sync");
+
+      const overlapStatic = makeCopy("copy-overlap", (dir) => {
+        const tPath = join(dir, "evals", "tasks", "t05-literal-punctuation-and-negatives.json");
+        const doc = JSON.parse(readFileSync(tPath, "utf8"));
+        doc.regex_spec.holdout_positives = [doc.regex_spec.positives[0]];
+        writeFileSync(tPath, JSON.stringify(doc, null, 2) + "\n");
+      });
+      expect(overlapStatic.exitCode).toBe(1);
+      expect(overlapStatic.record.assertion).toBe("literal_corpus_sync");
+
+      const missingHoldoutStatic = makeCopy("copy-missing-holdout", (dir) => {
+        const tPath = join(dir, "evals", "tasks", "t05-literal-punctuation-and-negatives.json");
+        const doc = JSON.parse(readFileSync(tPath, "utf8"));
+        delete doc.regex_spec.holdout_impostors;
+        writeFileSync(tPath, JSON.stringify(doc, null, 2) + "\n");
+      });
+      expect(missingHoldoutStatic.exitCode).toBe(1);
+      expect(missingHoldoutStatic.record.assertion).toBe("literal_corpus_sync");
     } finally {
-      rmSync(traceDir, { recursive: true, force: true });
+      cleanup();
     }
   });
 });
