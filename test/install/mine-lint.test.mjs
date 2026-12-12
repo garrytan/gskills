@@ -860,4 +860,129 @@ describe('read-only provenance, boundary, and eval-freshness lint', () => {
     fs.rmSync(path.join(graded, 'evals'), { recursive: true, force: true });
     expect(lintSkillFolder(graded).findings.some((f) => f.rule === 'provenance/EVAL_SUITE_UNAVAILABLE')).toBe(true);
   });
+
+  test('mine lint enforces strict UTF-8, manifest task freshness, exec-bit freshness, composes namespace isolation, and EACCES resilience', () => {
+    const root = testDir('mine-lint-b1-b5-');
+    const lockedDirs = [];
+    try {
+      // B1: invalid UTF-8 bytes in SKILL.md fail lintSkillFolder with provenance/PROVENANCE_UNREADABLE; valid UTF-8 passes
+      const badUtf8 = path.join(root, 'bad-utf8');
+      fs.mkdirSync(badUtf8, { recursive: true });
+      fs.writeFileSync(
+        path.join(badUtf8, 'SKILL.md'),
+        Buffer.concat([
+          Buffer.from('---\nname: bad-utf8\ndescription: Valid header.\n---\n\n# Body\n', 'utf8'),
+          Buffer.from([0x96, 0x80, 0x0a]),
+        ]),
+      );
+      const badRes = lintSkillFolder(badUtf8);
+      expect(badRes.ok).toBe(false);
+      expect(badRes.findings.some((f) => f.rule === 'provenance/PROVENANCE_UNREADABLE' && f.severity === 'error')).toBe(true);
+
+      const goodUtf8 = writeSkill(root, 'good-utf8', {
+        'SKILL.md': FM('good-utf8', 'Clean UTF-8 skill description.') + '# Clean\n\nValid UTF-8 — ok.\n',
+      });
+      const goodRes = lintSkillFolder(goodUtf8);
+      expect(goodRes.ok).toBe(true);
+      expect(goodRes.findings.some((f) => f.rule === 'provenance/PROVENANCE_UNREADABLE')).toBe(false);
+
+      // B2 + B3 + B5 through lintSkillFolder
+      const suiteSkill = writeSkill(root, 'suite-lint', {
+        'SKILL.md': FM('suite-lint', 'Runs script with manifest tasks.') + '# Suite\n\nRun ./scripts/start.\n',
+        'scripts/start': '#!/bin/sh\necho ok\n',
+        'evals/manifest.json': JSON.stringify({ schema_version: 1, skill: 'suite-lint', pass_threshold: 0.9, tasks: [{ id: 't1', file: 'runs/task.json' }] }) + '\n',
+        'evals/runs/task.json': JSON.stringify({ id: 't1', prompt: 'Base prompt' }) + '\n',
+        'evals/runs/scratch.log': 'ignored\n',
+      });
+      const scriptFile = path.join(suiteSkill, 'scripts', 'start');
+      fs.chmodSync(scriptFile, 0o755);
+      const sSha = computeSkillContentDigest(suiteSkill);
+      const eSha = computeSuiteDigest(suiteSkill).digest;
+      fs.writeFileSync(
+        path.join(suiteSkill, 'SKILL.md'),
+        [
+          '---',
+          'name: suite-lint',
+          'description: Runs script with manifest tasks.',
+          'authored_by: anthropic/claude-opus-5-5',
+          'updated_at: "2026-12-11"',
+          'eval:',
+          '  score: 0.95',
+          '  panel:',
+          '    - anthropic/claude-opus-5-5',
+          '  date: "2026-12-11"',
+          '  pass: true',
+          '  skill_sha256: "' + sSha + '"',
+          '  closure_sha256: "' + EMPTY_CLOSURE_SHA256 + '"',
+          '  suite_sha256: "' + eSha + '"',
+          '  run_id: "run-ml-1"',
+          '  source: "gskills-eval"',
+          '---',
+          '',
+          '# Suite',
+          '',
+          'Run ./scripts/start.',
+          '',
+        ].join('\n'),
+      );
+      expect(lintSkillFolder(suiteSkill).findings.filter((f) => f.rule === 'provenance/EVAL_STALE' || f.rule === 'provenance/EVAL_SUITE_UNAVAILABLE')).toEqual([]);
+
+      // Editing manifest task under evals/runs/ triggers EVAL_STALE
+      fs.writeFileSync(path.join(suiteSkill, 'evals', 'runs', 'task.json'), JSON.stringify({ id: 't1', prompt: 'Changed prompt' }) + '\n');
+      expect(lintSkillFolder(suiteSkill).findings.some((f) => f.rule === 'provenance/EVAL_STALE' && f.reason === 'suite_sha256_mismatch')).toBe(true);
+      fs.writeFileSync(path.join(suiteSkill, 'evals', 'runs', 'task.json'), JSON.stringify({ id: 't1', prompt: 'Base prompt' }) + '\n');
+
+      // Dropping exec bit on scripts/start triggers EVAL_STALE
+      fs.chmodSync(scriptFile, 0o644);
+      expect(lintSkillFolder(suiteSkill).findings.some((f) => f.rule === 'provenance/EVAL_STALE' && f.reason === 'skill_sha256_mismatch')).toBe(true);
+      fs.chmodSync(scriptFile, 0o755);
+
+      // Unreadable evals/ subdir degrades cleanly to EVAL_SUITE_UNAVAILABLE without throwing
+      if (typeof process.getuid === 'function' && process.getuid() !== 0) {
+        const sub = path.join(suiteSkill, 'evals', 'no-read');
+        fs.mkdirSync(sub, { recursive: true });
+        fs.writeFileSync(path.join(sub, 'a.json'), '{}\n');
+        fs.chmodSync(sub, 0o000);
+        lockedDirs.push(sub);
+        const res = lintSkillFolder(suiteSkill);
+        expect(res.findings.some((f) => f.rule === 'provenance/EVAL_SUITE_UNAVAILABLE')).toBe(true);
+      }
+
+      // B4: partner:helper required dep with only bare helper emits EVAL_STALE closure_unavailable
+      writeSkill(root, 'helper', { 'SKILL.md': FM('helper', 'Bare helper.') + '# Helper\n' });
+      const nsSkill = writeSkill(root, 'ns-parent', {
+        'SKILL.md': [
+          '---',
+          'name: ns-parent',
+          'description: Requires external namespaced helper.',
+          'authored_by: anthropic/claude-opus-5-5',
+          'updated_at: "2026-12-11"',
+          'composes:',
+          '  - skill: partner:helper',
+          '    mode: required',
+          'eval:',
+          '  score: 0.95',
+          '  panel:',
+          '    - anthropic/claude-opus-5-5',
+          '  date: "2026-12-11"',
+          '  pass: true',
+          '  skill_sha256: "' + 'a'.repeat(64) + '"',
+          '  closure_sha256: "' + 'b'.repeat(64) + '"',
+          '  suite_sha256: "' + 'c'.repeat(64) + '"',
+          '  run_id: "run-ns-1"',
+          '  source: "gskills-eval"',
+          '---',
+          '',
+          '# NS Parent',
+          '',
+        ].join('\n'),
+      });
+      expect(lintSkillFolder(nsSkill).findings.some((f) => f.rule === 'provenance/EVAL_STALE' && f.reason === 'closure_unavailable')).toBe(true);
+    } finally {
+      for (const d of lockedDirs) {
+        try { fs.chmodSync(d, 0o755); } catch {}
+      }
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

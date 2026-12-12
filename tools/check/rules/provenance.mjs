@@ -67,11 +67,8 @@ export function run(ctx) {
 
   for (const slug of dirs) {
     const rel = "skills/" + slug + "/SKILL.md";
-    const text = ctx.text(rel);
-    if (text == null) continue;
     const skillDir = join(skillsRoot, slug);
     const res = validateSkillProvenance(skillDir, {
-      text,
       slug,
       lockedSkills: locked,
       skillsRoots: [skillsRoot],

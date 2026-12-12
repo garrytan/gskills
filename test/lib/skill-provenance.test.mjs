@@ -736,4 +736,171 @@ describe('read-only digest safety, YAML block-scalar canonicalization, strict UT
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
+
+  test('B2/B3/B4/B5/B6 unit invariants: manifest task paths, exec bit in root and child digests, qualified composes IDs, ENOENT/EACCES resilience, and full YAML description spans', () => {
+    const tmp = makeTmpDir();
+    const lockedDirs = [];
+    const origLstatSync = fs.lstatSync;
+    try {
+      const nowUtc = Date.UTC(2026, 11, 11, 12, 0, 0);
+
+      // B2: manifest-referenced tasks under runs/, results/, receipts/ change suite digest; missing/symlinked tasks return unavailable
+      const suiteDir = writeSkill(tmp, 'runs-task-skill', 'name: runs-task-skill\ndescription: Single line.', '\n# Body\n', {
+        'evals/manifest.json': JSON.stringify({
+          schema_version: 1,
+          skill: 'runs-task-skill',
+          tasks: [{ id: 't1', file: 'runs/sample.json' }, { id: 't2', file: 'results/check.json' }],
+        }) + '\n',
+        'evals/runs/sample.json': '{"id":"t1","prompt":"v1"}\n',
+        'evals/runs/unreferenced.log': 'noise-1\n',
+        'evals/results/check.json': '{"id":"t2","prompt":"r1"}\n',
+      });
+      const s1 = computeSuiteDigest(suiteDir);
+      expect(s1.available).toBe(true);
+      // Unreferenced log under runs/ does not change digest
+      fs.writeFileSync(path.join(suiteDir, 'evals', 'runs', 'unreferenced.log'), 'noise-2\n');
+      expect(computeSuiteDigest(suiteDir).digest).toBe(s1.digest);
+      // Editing referenced task under runs/ changes digest
+      fs.writeFileSync(path.join(suiteDir, 'evals', 'runs', 'sample.json'), '{"id":"t1","prompt":"v2"}\n');
+      const s2 = computeSuiteDigest(suiteDir);
+      expect(s2.available).toBe(true);
+      expect(s2.digest).not.toBe(s1.digest);
+      // Missing referenced task returns unavailable
+      fs.rmSync(path.join(suiteDir, 'evals', 'results', 'check.json'));
+      const sMissing = computeSuiteDigest(suiteDir);
+      expect(sMissing.available).toBe(false);
+      expect(sMissing.reason).toBe('missing_task');
+      // Symlinked referenced task returns unavailable
+      const externalFile = path.join(tmp, 'outside.json');
+      fs.writeFileSync(externalFile, '{"id":"t2","prompt":"outside"}\n');
+      fs.symlinkSync(externalFile, path.join(suiteDir, 'evals', 'results', 'check.json'));
+      const sSym = computeSuiteDigest(suiteDir);
+      expect(sSym.available).toBe(false);
+      expect(sSym.reason).toBe('symlink_refused');
+      fs.rmSync(path.join(suiteDir, 'evals', 'results', 'check.json'));
+      fs.writeFileSync(path.join(suiteDir, 'evals', 'results', 'check.json'), '{"id":"t2","prompt":"r1"}\n');
+
+      // B3: executable bit changes skill digest and parent closure digest
+      const childExec = writeSkill(tmp, 'exec-child', 'name: exec-child\ndescription: Helper with script.', '\n# Child\n', {
+        'scripts/start': '#!/bin/sh\necho ok\n',
+      });
+      const childScript = path.join(childExec, 'scripts', 'start');
+      fs.chmodSync(childScript, 0o755);
+      const parentExec = writeSkill(
+        tmp,
+        'exec-parent',
+        'name: exec-parent\ndescription: Parent.\ncomposes:\n  - skill: exec-child\n    mode: required',
+        '\n# Parent\n',
+      );
+      const childShaExec = computeSkillContentDigest(childExec);
+      const closureExec = computeClosureDigest(parentExec, { skillsRoots: [tmp] });
+      expect(closureExec.ok).toBe(true);
+      fs.chmodSync(childScript, 0o644);
+      expect(computeSkillContentDigest(childExec)).not.toBe(childShaExec);
+      const closureNoExec = computeClosureDigest(parentExec, { skillsRoots: [tmp] });
+      expect(closureNoExec.ok).toBe(true);
+      expect(closureNoExec.digest).not.toBe(closureExec.digest);
+
+      // B4: partner:helper never binds bare helper; gsk:helper resolves bundled bare helper; mixed refs are not deduplicated
+      writeSkill(tmp, 'helper', 'name: helper\ndescription: Bare helper.', '\n# Helper\n');
+      const partnerOnly = writeSkill(
+        tmp,
+        'partner-only',
+        'name: partner-only\ndescription: Uses partner:helper.\ncomposes:\n  - skill: partner:helper\n    mode: required',
+        '\n# Partner\n',
+      );
+      const partnerRes = computeClosureDigest(partnerOnly, { skillsRoots: [tmp] });
+      expect(partnerRes.ok).toBe(false);
+      expect(partnerRes.missing).toEqual(['partner:helper']);
+
+      const mixedRefs = writeSkill(
+        tmp,
+        'mixed-refs',
+        'name: mixed-refs\ndescription: Uses both.\ncomposes:\n  - skill: helper\n    mode: required\n  - skill: partner:helper\n    mode: required',
+        '\n# Mixed\n',
+      );
+      const mixedRes = computeClosureDigest(mixedRefs, { skillsRoots: [tmp] });
+      expect(mixedRes.ok).toBe(false);
+      expect(mixedRes.missing).toEqual(['partner:helper']);
+
+      const gskRef = writeSkill(
+        tmp,
+        'gsk-ref',
+        'name: gsk-ref\ndescription: Uses gsk:helper.\ncomposes:\n  - skill: gsk:helper\n    mode: required',
+        '\n# Gsk\n',
+      );
+      const gskRes = computeClosureDigest(gskRef, { skillsRoots: [tmp] });
+      expect(gskRes.ok).toBe(true);
+      expect(gskRes.children.map(([k]) => k)).toEqual(['gsk:helper']);
+
+      // B5: simulated ENOENT race during suite walk returns available:false and marks eval_fresh false without throwing
+      const raceTarget = path.join(suiteDir, 'evals', 'runs');
+      let tripped = false;
+      fs.lstatSync = (p, opts) => {
+        if (!tripped && String(p) === raceTarget) {
+          tripped = true;
+          const err = new Error('ENOENT: no such file or directory');
+          err.code = 'ENOENT';
+          throw err;
+        }
+        return origLstatSync.call(fs, p, opts);
+      };
+      const raceSuite = computeSuiteDigest(suiteDir);
+      fs.lstatSync = origLstatSync;
+      expect(tripped).toBe(true);
+      expect(raceSuite.available).toBe(false);
+      expect(raceSuite.reason).toBe('unreadable_file');
+
+      // B5 EACCES through validateSkillProvenance returns EVAL_SUITE_UNAVAILABLE and eval_fresh: false
+      if (typeof process.getuid === 'function' && process.getuid() !== 0) {
+        const unreadableSub = path.join(suiteDir, 'evals', 'sub-000');
+        fs.mkdirSync(unreadableSub, { recursive: true });
+        fs.writeFileSync(path.join(unreadableSub, 't.json'), '{}\n');
+        fs.chmodSync(unreadableSub, 0o000);
+        lockedDirs.push(unreadableSub);
+        const sSha = computeSkillContentDigest(suiteDir);
+        fs.writeFileSync(
+          path.join(suiteDir, 'SKILL.md'),
+          [
+            '---',
+            'name: runs-task-skill',
+            'description: Single line.',
+            'authored_by: anthropic/claude-opus-5-5',
+            'updated_at: "2026-12-11"',
+            'eval:',
+            '  score: 0.95',
+            '  panel:',
+            '    - anthropic/claude-opus-5-5',
+            '  date: "2026-12-11"',
+            '  pass: true',
+            '  skill_sha256: "' + sSha + '"',
+            '  closure_sha256: "' + EMPTY_CLOSURE_SHA256 + '"',
+            '  suite_sha256: "' + s2.digest + '"',
+            '  run_id: "run-eacces"',
+            '  source: "gskills-eval"',
+            '---',
+            '# Body',
+            '',
+          ].join('\n'),
+        );
+        const provEacces = validateSkillProvenance(suiteDir, { skillsRoots: [tmp], nowUtc });
+        expect(provEacces.warnings.some((w) => w.code === 'EVAL_SUITE_UNAVAILABLE')).toBe(true);
+        expect(provEacces.details.eval_fresh).toBe(false);
+      }
+
+      // B6: checkDescriptionSingleLine full scalar span & comments
+      expect(checkDescriptionSingleLine('---\nname: a\ndescription: First clause here.\n\n  Second clause.\n---\n').singleLine).toBe(false);
+      expect(checkDescriptionSingleLine('---\nname: a\ndescription: "First line\n\n  Second line"\n---\n').singleLine).toBe(false);
+      expect(checkDescriptionSingleLine("---\nname: a\ndescription: 'First line\n  Second line'\n---\n").singleLine).toBe(false);
+      expect(checkDescriptionSingleLine('---\nname: a\ndescription: Single line.\n  # indented comment\nname_other: ok\n---\n').singleLine).toBe(true);
+      expect(checkDescriptionSingleLine('---\nname: a\ndescription: Single line.\n\n  # comment after blank\n---\n').singleLine).toBe(true);
+      expect(checkDescriptionSingleLine('---\nname: a\ndescription: "Single line."\n  # indented comment\n---\n').singleLine).toBe(true);
+    } finally {
+      fs.lstatSync = origLstatSync;
+      for (const d of lockedDirs) {
+        try { fs.chmodSync(d, 0o755); } catch {}
+      }
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
 });
