@@ -3622,4 +3622,26 @@ describe("hardening regressions: calls decoding, override isolation, journal rec
     writeFileSync(join(badJournalRun, "cells.ndjson"), JSON.stringify({ cell: { model: "claude-opus-5-5", arm: "full", task: "t-bj", round: 1, trial: 0 }, record: bjRec }) + "\n{\"cell\":{\"model\":\"truncated\n");
     expect((await regradeRunDir(badJournalRun)).trials).toHaveLength(1);
   });
+
+  test("cache-TTL guard and reasoning guards resolve astra shorthand safely by role without crashing on Array.map", () => {
+    const arms = [
+      { name: "before", promptPrefixSha256: "p1", apiKeyId: "k1" },
+      { name: "after", promptPrefixSha256: "p1", apiKeyId: "k1" },
+    ];
+    const astraGuard = checkAnthropicCacheTtlGuard({ models: ["astra"], arms, costEvalMode: true, parallel: 2 });
+    expect(astraGuard).toMatchObject({ ok: true, mode: "not_applicable" });
+    const canonicalOpenAi = checkAnthropicCacheTtlGuard({ models: ["gpt-6.2-astra"], arms, costEvalMode: true, parallel: 2 });
+    expect(canonicalOpenAi).toMatchObject({ ok: true, mode: "not_applicable" });
+    const mixedWithAnth = checkAnthropicCacheTtlGuard({ models: ["astra", "claude-opus-5-5"], arms, costEvalMode: true, parallel: 2 });
+    expect(mixedWithAnth.ok).toBe(false);
+    if (!mixedWithAnth.ok) expect(mixedWithAnth.code).toBe("E_ANTHROPIC_CACHE_TTL_CONTAMINATION");
+
+    const subjGuard = resolveReasoningModelGuards("astra", { role: "subject", timeoutMs: 300_000 });
+    expect(subjGuard.ok).toBe(true);
+    if (subjGuard.ok) expect(subjGuard.model).toBe("gpt-6.2-astra");
+
+    const judgeGuard = resolveReasoningModelGuards("astra", { role: "judge", timeoutMs: 300_000 });
+    expect(judgeGuard.ok).toBe(true);
+    if (judgeGuard.ok) expect(judgeGuard.model).toBe("gpt-6.3-astra");
+  });
 });

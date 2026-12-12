@@ -571,7 +571,7 @@ export type AnthropicCacheGuardResult =
 export function checkAnthropicCacheTtlGuard(input: AnthropicCacheGuardInput): AnthropicCacheGuardResult {
   const ttlSeconds = input.ttlSeconds ?? ANTHROPIC_CACHE_TTL_SECONDS;
   const cooldownSeconds = input.cooldownSeconds ?? ANTHROPIC_CACHE_COOLDOWN_SECONDS;
-  const anthropicModels = input.models.map(canonicalModelId).filter((m) => modelFamily(m) === "anthropic");
+  const anthropicModels = input.models.map((m) => canonicalModelId(m, "subject")).filter((m) => modelFamily(m) === "anthropic");
 
   if (!input.costEvalMode || anthropicModels.length === 0 || input.arms.length < 2) {
     return {
@@ -858,8 +858,8 @@ export function resolveReasoningModelGuards(
     strict?: boolean;
   } = {},
 ): ReasoningGuardDecision | ReasoningGuardError {
-  const canonical = canonicalModelId(model);
   const role = options.role ?? "subject";
+  const canonical = canonicalModelId(model, role);
   const isGemini4 = isGemini4ReasoningModel(canonical);
   const isReasoning = isReasoningModel(canonical) || role === "judge";
   const warnings: string[] = [];

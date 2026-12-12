@@ -968,8 +968,13 @@ describe("custody: egress and status", () => {
     writeFileSync(join(out, "proxy", "journal.ndjson"), journal);
     writeFileSync(join(out, "preflight.json"), JSON.stringify({ kind: "preflight_probe" }) + "\n");
     expect(runFiles(out)).toContain("preflight.json");
-    const costs = sessionCosts(journal);
+    const taskNamedProbe =
+      journal +
+      JSON.stringify({ kind: "request", reservation_id: "r4", max_micros: 25_000, cell: { model: "gpt-6.3-astra", task: "preflight_probe", arm: "before", attempt: 1, trial: 0, meter_id: "pf-task-only" } }) + "\n" +
+      JSON.stringify({ kind: "outcome", reservation_id: "r4", outcome: { kind: "spent", spent_micros: 300 } }) + "\n";
+    const costs = sessionCosts(taskNamedProbe);
     expect(costs.get("claude-opus-5-5 before t1 1 0")).toBe(1200);
     expect(costs.has("claude-opus-5-5 preflight_probe preflight_probe 1 0")).toBe(false);
+    expect(costs.has("gpt-6.3-astra before preflight_probe 1 0")).toBe(false);
   });
 });

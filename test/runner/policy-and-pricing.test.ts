@@ -412,6 +412,15 @@ describe("two-tier zero-sol policy and cross-family judges", () => {
     expect(canonicalModelId("astra", "judge", legacyPolicy)).toBe("gpt-6.2-astra");
     expect(canonicalModelId("gpt-6.2-astra", "judge", policy)).toBe("gpt-6.2-astra");
     expect(canonicalModelId("gpt-6.3-astra", "judge", policy)).toBe("gpt-6.3-astra");
+    // Unary Array.prototype.map(canonicalModelId) passes (item, index, array); guard ignores non-role/array args.
+    expect(["astra", "claude-opus-5-5", "gpt-6.2-astra"].map(canonicalModelId)).toEqual(["gpt-6.3-astra", "claude-opus-5-5", "gpt-6.2-astra"]);
+    // Self-family rejection message reports canonical subject id (gpt-6.2-astra), not judge-only gpt-6.3-astra.
+    const astraSelfFam = validateJudgeAssignment(["astra"], "gpt-6.3-astra", policy);
+    expect(astraSelfFam.ok).toBe(false);
+    if (!astraSelfFam.ok) {
+      expect(astraSelfFam.code).toBe("E_JUDGE_POLICY");
+      expect(astraSelfFam.message).toContain("subject gpt-6.2-astra");
+    }
 
     // Subject-side astra succeeds on both current and legacy policies; explicit gpt-6.3-astra subject still fails closed.
     expect(resolveSubjectModels({ models: "astra" }, policy)).toEqual({ ok: true, models: ["gpt-6.2-astra"] });

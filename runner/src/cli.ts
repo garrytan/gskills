@@ -41,7 +41,7 @@ const io = {
     if (shown !== null) console.log(shown);
   },
   err: (t: string) => {
-    quiet.stop ??= (quiet.on ? stopOf(t.split("\n")[0]!) : /^(?:E|CALIBRATION)_[A-Z0-9_]+/.exec(t.trimStart())?.[0]) ?? null;
+    quiet.stop ??= (quiet.on ? stopOf(t.split("\n")[0]!) : /^(?:(?:E|CALIBRATION)_[A-Z0-9_]+|CAP_STOP)(?=[:\s]|$)/.exec(t.trimStart())?.[0]) ?? null;
     const shown = quiet.on ? quietLine(t) : t;
     if (shown !== null) console.error(shown);
   },

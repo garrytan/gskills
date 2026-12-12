@@ -175,11 +175,17 @@ export function activeModelsForRole(policy: GskillsPolicy, role: PolicyRole): st
 export function canonicalModelId(raw: string, role?: PolicyRole, policy?: GskillsPolicy): string {
   const trimmed = raw.trim();
   const lower = trimmed.toLowerCase();
+  const validRole: PolicyRole | undefined =
+    role === "subject" || role === "judge" || role === "adjudicator" || role === "usersim" ? role : undefined;
+  const validPolicy =
+    policy && typeof policy === "object" && !Array.isArray(policy) && policy.models && typeof policy.models === "object"
+      ? policy
+      : undefined;
   if (lower === "astra") {
-    if (role === "subject") return "gpt-6.2-astra";
-    if (policy) {
-      const checkRole: PolicyRole = role ?? "judge";
-      if (!isActiveRole(policy, "gpt-6.3-astra", checkRole) && isActiveRole(policy, "gpt-6.2-astra", checkRole)) {
+    if (validRole === "subject") return "gpt-6.2-astra";
+    if (validPolicy) {
+      const checkRole: PolicyRole = validRole ?? "judge";
+      if (!isActiveRole(validPolicy, "gpt-6.3-astra", checkRole) && isActiveRole(validPolicy, "gpt-6.2-astra", checkRole)) {
         return "gpt-6.2-astra";
       }
     }
@@ -452,7 +458,7 @@ export function validateJudgeAssignment(
       return {
         ok: false,
         code: "E_JUDGE_POLICY",
-        message: "self-family judging is forbidden: judge " + canonical + " (" + jFamily + ") shares family with subject " + canonicalModelId(s),
+        message: "self-family judging is forbidden: judge " + canonical + " (" + jFamily + ") shares family with subject " + canonicalModelId(s, "subject"),
         fix: rec ? "Pass --judge-model " + rec + " (or split subjects by provider family)." : "Split subjects into separate calls so every judge is cross-family.",
       };
     }

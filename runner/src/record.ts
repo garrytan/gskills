@@ -390,7 +390,7 @@ export function sessionCosts(journal: string): Map<string, number> {
   for (const line of journal.split("\n")) {
     if (!line.trim()) continue;
     const e = JSON.parse(line);
-    if (e.kind === "request" && e.cell && e.call_kind !== "preflight_probe" && e.cell.arm !== "preflight_probe") cells.set(e.reservation_id, [e.cell.model, e.cell.arm, e.cell.task, e.cell.attempt, e.cell.trial].join(" "));
+    if (e.kind === "request" && e.cell && e.call_kind !== "preflight_probe" && e.cell.arm !== "preflight_probe" && e.cell.task !== "preflight_probe") cells.set(e.reservation_id, [e.cell.model, e.cell.arm, e.cell.task, e.cell.attempt, e.cell.trial].join(" "));
     if (e.kind === "outcome" && e.outcome?.spent_micros) {
       const key = cells.get(e.reservation_id);
       if (key) costs.set(key, (costs.get(key) ?? 0) + e.outcome.spent_micros);
