@@ -1,0 +1,808 @@
+import { describe, expect, setDefaultTimeout, test } from 'bun:test';
+import fs from 'node:fs';
+import path from 'node:path';
+import { PDF_ENGINES } from '../../lib/install/availability.mjs';
+import { gskillsPaths, writeJson } from '../../lib/install/util.mjs';
+import { bun, fireHook, gskills, install, jsonError, makeEnv, makeLinkedEnv, readJson, REPO, shimBin, snapshot, testDir } from './helpers.mjs';
+
+setDefaultTimeout(240_000);
+
+const STANDIN_GBRAIN = path.join(REPO, 'test', 'install', 'stand-ins', 'gbrain.mjs');
+const FAKE_CODEX = { codex: 'echo "codex-cli 0.40.0"' };
+const FAKE_CLAUDE = { claude: 'echo "2.1.0 (Claude Code)"' };
+
+function makeExecutable(filePath, content) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, content, { mode: 0o755 });
+  return filePath;
+}
+
+function makeLocalGbrainBin(root) {
+  return shimBin(root, {
+    ...FAKE_CODEX,
+    gbrain: [
+      'if [ "$1" = "--version" ]; then echo "99.0.0"; exit 0; fi',
+      'exec ' + JSON.stringify(bun()) + ' ' + JSON.stringify(STANDIN_GBRAIN) + ' "$@"',
+    ].join('\n'),
+  });
+}
+
+function makeRemoteLauncher(root, name, whoamiDoc, callableOps) {
+  const binPath = path.join(root, name, 'bin', 'gbrain');
+  makeExecutable(binPath, [
+    '#!/usr/bin/env node',
+    'const args = process.argv.slice(2);',
+    'if (args[0] === "--version") { console.log("99.0.0"); process.exit(0); }',
+    'if (args[0] === "whoami") { console.log(JSON.stringify(' + JSON.stringify(whoamiDoc) + ')); process.exit(0); }',
+    'if (args[0] === "capabilities") {',
+    '  const i = args.indexOf("--ops");',
+    '  const req = i >= 0 ? args[i + 1].split(",") : [];',
+    '  const allow = new Set(' + JSON.stringify(callableOps) + ');',
+    '  console.log(JSON.stringify({ ops: req.map((op) => ({ op, callable: allow.has(op) })) }));',
+    '  process.exit(0);',
+    '}',
+    'process.exit(1);',
+  ].join('\n'));
+  return binPath;
+}
+
+function runPrintedGskillsCommand(cmdLine, env) {
+  const tokens = cmdLine.trim().split(/\s+/);
+  expect(tokens[0]).toBe('gskills');
+  return gskills(tokens.slice(1), env);
+}
+
+function makeStandaloneEnv(root, harnessBins = FAKE_CODEX) {
+  const binDir = shimBin(root, harnessBins);
+  const base = makeEnv(root);
+  return makeEnv(root, { PATH: binDir + ':' + base.PATH });
+}
+
+function makeIsolatedRuntimeBin(root, name, extras = {}) {
+  const dir = path.join(root, name);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.symlinkSync(bun(), path.join(dir, 'bun'));
+  for (const [k, body] of Object.entries(extras)) {
+    makeExecutable(path.join(dir, k), '#!/bin/sh\n' + body + '\n');
+  }
+  return dir;
+}
+
+describe('skill availability remedies, sets --skills, PDF readiness, malformed metadata, and catalog validation', () => {
+  test('a mixed Grok Bot remedy preserves Codex hooks and recognizes unmanaged workflows', () => {
+    const root = testDir('mixed-recovery');
+    const env = makeStandaloneEnv(root, FAKE_CODEX);
+    const paths = gskillsPaths(env);
+    const wf = path.join(root, 'workflows');
+    const personal = path.join(wf, 'qr-code', 'SKILL.md');
+    fs.mkdirSync(path.dirname(personal), { recursive: true });
+    const text = '---\nname: qr-code\ndescription: A personal QR generator.\n---\nPersonal instructions.\n';
+    fs.writeFileSync(personal, text);
+    const initial = install(REPO, ['--yes', '--standalone', '--harness', 'codex,grok-bot', '--grok-bot-dir', wf, '--no-schedule'], env);
+    expect(initial.status, initial.out).toBe(0);
+    const lookup = slug => gskills(['skills', 'resolve', slug, '--harness', 'grok-bot', '--json'], env);
+    const shadow = lookup('qr-code');
+    expect(JSON.parse(shadow.stdout).availability?.status, shadow.out).toBe('host_shadowed');
+    const hook = () => readJson(paths.codexHooks).hooks.UserPromptSubmit[0].hooks[0].command;
+    const before = hook();
+    const missing = lookup('brain-pdf');
+    const cmd = jsonError(missing).context.availability.commands[0];
+    expect(cmd).not.toContain('--harness grok-bot');
+    const launcher = makeRemoteLauncher(root, 'gb-mixed', {
+      transport: 'oauth', scopes: ['read'], write_source: null, available_operations: ['search', 'get_page', 'query'],
+    }, ['search', 'get_page', 'query']);
+    const [installer, ...argv] = cmd.split(' ');
+    expect(installer).toBe('install.mjs');
+    const linked = install(REPO, [...argv.map(a => a === '<launcher>' ? launcher : a), '--yes', '--no-schedule'], env);
+    expect(linked.status, linked.out).toBe(0);
+    const after = lookup('brain-pdf');
+    expect(after.status, after.out).toBe(0);
+    expect(readJson(paths.state).install_profile).toBe('standalone');
+    expect(readJson(paths.state).harnesses.codex).toBeDefined();
+    expect(hook()).toBe(before);
+    const turn = fireHook(hook(), env, { prompt: 'Use /spreadsheet-author', session_id: 'after-link', cwd: env.HOME });
+    expect(turn.json?.hookSpecificOutput?.additionalContext).toContain('spreadsheet-author');
+    expect(fs.readFileSync(personal, 'utf8')).toBe(text);
+  });
+
+  test('missing receipts give a working rebuild, not another inspection of the missing catalog', () => {
+    const root = testDir('missing-receipt');
+    const env = makeStandaloneEnv(root);
+    env.GSKILLS_STATE_ROOT = path.join(root, 'resolver');
+    expect(install(REPO, ['--standalone', '--yes', '--harness', 'codex', '--no-schedule'], env).status).toBe(0);
+    const file = path.join(env.GSKILLS_STATE_ROOT, 'skill-index', 'codex-user', 'receipt.json');
+    for (const query of [['qr-code'], ['--text', 'make a QR code', '--explain-target', 'qr-code']]) {
+      fs.unlinkSync(file);
+      const args = ['skills', 'resolve', ...query, '--catalog', 'codex-user', '--json'];
+      const bad = gskills(args, env);
+      const fix = jsonError(bad).fix;
+      expect(fix).toBe('gskills skills index build --catalog codex-user');
+      expect(runPrintedGskillsCommand(fix, env).status).toBe(0);
+      expect(gskills(args, env).status).toBe(0);
+    }
+  });
+
+  test('standalone workspace recovery uses a remote profile and a supplied launcher', () => {
+    const root = testDir('workspace-remedy');
+    const env = makeStandaloneEnv(root, { openclaw: 'if [ "$1" = "--version" ]; then echo "openclaw 2026.5.1"; else echo "{}"; fi' });
+    env.OPENCLAW_STATE_DIR = path.join(root, 'state');
+    const ws = path.join(root, 'workspace');
+    fs.mkdirSync(ws);
+    const initial = install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', ws, '--standalone', '--yes', '--no-schedule'], env);
+    expect(initial.status, initial.out).toBe(0);
+    const lookup = () => gskills(['skills', 'resolve', 'brain-pdf', '--json'], env);
+    const missing = lookup();
+    const advice = jsonError(missing).context.availability;
+    const launcher = makeRemoteLauncher(root, 'remote-link', {
+      transport: 'oauth', mcp_url: 'https://brain.example.test/mcp', client_id: 'fixture',
+      scopes: ['read'], write_source: null, available_operations: ['search', 'get_page', 'query'],
+    }, ['search', 'get_page', 'query']);
+    for (const cmd of [...advice.preview_commands, ...advice.commands]) {
+      expect(cmd).toContain('--install-profile remote');
+      const result = gskills(cmd.split(' ').slice(1).map(a => a === '<launcher>' ? launcher : a), env);
+      expect(result.status, result.out).toBe(0);
+    }
+    const found = lookup();
+    expect(found.status, found.out).toBe(0);
+  });
+
+  test('standalone (108), standalone->link (153), and fresh linked (55) preserve defaults and execute printed fixes', () => {
+    const rootStandalone = testDir('avail-standalone');
+    const baseEnv = makeEnv(rootStandalone);
+    const codexOnlyBin = shimBin(rootStandalone, FAKE_CODEX);
+    const standaloneEnv = makeEnv(rootStandalone, { PATH: codexOnlyBin + ':' + baseEnv.PATH });
+
+    const rStandalone = install(REPO, ['--harness', 'codex', '--standalone', '--yes', '--no-schedule'], standaloneEnv);
+    expect(rStandalone.status, rStandalone.out).toBe(0);
+
+    const setsPlain = gskills(['sets', '--json'], standaloneEnv);
+    expect(setsPlain.status, setsPlain.out).toBe(0);
+    const plainJson = JSON.parse(setsPlain.stdout);
+    expect(plainJson.profile).toBe('standalone');
+    expect(plainJson.installed_skills).toBe(108);
+    expect(plainJson.sets.every((s) => typeof s.skills === 'number' && !('skill_names' in s))).toBe(true);
+
+    const setsWithSkills = gskills(['sets', '--json', '--skills'], standaloneEnv);
+    expect(setsWithSkills.status, setsWithSkills.out).toBe(0);
+    const skillsJson = JSON.parse(setsWithSkills.stdout);
+    const hwSet = skillsJson.sets.find((s) => s.name === 'hardware');
+    const defSet = skillsJson.sets.find((s) => s.name === 'default');
+    expect(typeof hwSet.skills).toBe('number');
+    expect(hwSet.skill_names).toContain('kicad-atopile-pcb');
+    expect(defSet.skill_names).toContain('brain-pdf');
+
+    const setsText = gskills(['sets', '--skills'], standaloneEnv);
+    expect(setsText.status, setsText.out).toBe(0);
+    expect(setsText.stdout).toContain('kicad-atopile-pcb');
+
+    const kicadSlug = gskills(['skills', 'resolve', 'kicad-atopile-pcb', '--json'], standaloneEnv);
+    expect(kicadSlug.status).toBe(1);
+    const kicadErr = jsonError(kicadSlug);
+    expect(kicadErr.code).toBe('GSKILLS_COMPOSE_NOT_FOUND');
+    expect(kicadErr.side_effects).toBe('none');
+    expect(kicadErr.context.availability.status).toBe('set_not_selected');
+    expect(kicadErr.context.availability.set).toBe('hardware');
+    expect(kicadErr.context.availability.harness).toBe('codex');
+    expect(kicadErr.context.availability.profile).toBe('standalone');
+    expect(kicadErr.context.availability.commands).toEqual(['gskills add hardware --yes']);
+    expect(kicadErr.context.availability.preview_commands).toEqual(['gskills add hardware --dry-run']);
+
+    const kicadExplain = gskills(['skills', 'resolve', '--text', 'design a PCB in KiCad', '--explain-target', 'kicad-atopile-pcb', '--json'], standaloneEnv);
+    expect(kicadExplain.status, kicadExplain.out).toBe(0);
+    const kicadExplainJson = JSON.parse(kicadExplain.stdout);
+    expect(kicadExplainJson.explain.indexed).toBe(false);
+    expect(kicadExplainJson.explain.availability.status).toBe('set_not_selected');
+    expect(kicadExplainJson.explain.availability.commands).toEqual(['gskills add hardware --yes']);
+
+    const brainSlug = gskills(['skills', 'resolve', 'brain-pdf', '--json'], standaloneEnv);
+    expect(brainSlug.status).toBe(1);
+    const brainErr = jsonError(brainSlug);
+    expect(brainErr.code).toBe('GSKILLS_COMPOSE_NOT_FOUND');
+    expect(brainErr.context.availability.status).toBe('requires_brain');
+    expect(brainErr.context.availability.reasons).toEqual(['brain_required']);
+    expect(brainErr.context.availability.commands).toEqual(['gskills link-brain --yes']);
+
+    const brainExplain = gskills(['skills', 'resolve', '--text', 'turn notes into a brain pdf', '--explain-target', 'brain-pdf', '--json'], standaloneEnv);
+    expect(brainExplain.status, brainExplain.out).toBe(0);
+    expect(JSON.parse(brainExplain.stdout).explain.availability.status).toBe('requires_brain');
+
+    const linkedGbrainBin = makeLocalGbrainBin(rootStandalone);
+    const linkEnv = { ...standaloneEnv, PATH: linkedGbrainBin + ':' + baseEnv.PATH };
+    fs.mkdirSync(path.join(linkEnv.GBRAIN_HOME, '.gbrain'), { recursive: true });
+    writeJson(path.join(linkEnv.GBRAIN_HOME, '.gbrain', 'config.json'), { engine: 'pglite', embedding_disabled: true });
+
+    const linkPreview = runPrintedGskillsCommand(brainErr.context.availability.preview_commands[0], linkEnv);
+    expect(linkPreview.status, linkPreview.out).toBe(0);
+    const linkRun = runPrintedGskillsCommand(brainErr.context.availability.commands[0], linkEnv);
+    expect(linkRun.status, linkRun.out).toBe(0);
+
+    const afterLinkSets = JSON.parse(gskills(['sets', '--json'], linkEnv).stdout);
+    expect(afterLinkSets.profile).toBe('gbrain');
+    expect(afterLinkSets.installed_skills).toBe(153);
+    expect(gskills(['skills', 'resolve', 'brain-pdf', '--json'], linkEnv).status).toBe(0);
+    expect(gskills(['skills', 'resolve', 'qr-code', '--json'], linkEnv).status).toBe(0);
+
+    const hwPreview = runPrintedGskillsCommand(kicadErr.context.availability.preview_commands[0], linkEnv);
+    expect(hwPreview.status, hwPreview.out).toBe(0);
+    const hwRun = runPrintedGskillsCommand(kicadErr.context.availability.commands[0], linkEnv);
+    expect(hwRun.status, hwRun.out).toBe(0);
+    const kicadAfter = gskills(['skills', 'resolve', 'kicad-atopile-pcb', '--json'], linkEnv);
+    expect(kicadAfter.status, kicadAfter.out).toBe(0);
+    const kicadAfterJson = JSON.parse(kicadAfter.stdout);
+    expect(['runnable', 'optional_omitted']).toContain(kicadAfterJson.status);
+    expect(kicadAfterJson.missing.every((m) => m.effective_mode !== 'required')).toBe(true);
+
+    const rootLinked = testDir('avail-linked');
+    const linkedBin = makeLocalGbrainBin(rootLinked);
+    const baseLinked = makeLinkedEnv(rootLinked);
+    const freshLinkedEnv = { ...baseLinked, PATH: linkedBin + ':' + baseLinked.PATH };
+
+    const rLinked = install(REPO, ['--harness', 'codex', '--yes', '--no-schedule'], freshLinkedEnv);
+    expect(rLinked.status, rLinked.out).toBe(0);
+    const linkedSetsJson = JSON.parse(gskills(['sets', '--json'], freshLinkedEnv).stdout);
+    expect(linkedSetsJson.profile).toBe('gbrain');
+    expect(linkedSetsJson.installed_skills).toBe(55);
+    expect(gskills(['skills', 'resolve', 'brain-pdf', '--json'], freshLinkedEnv).status).toBe(0);
+
+    const qrMissing = gskills(['skills', 'resolve', 'qr-code', '--json'], freshLinkedEnv);
+    expect(qrMissing.status).toBe(1);
+    const qrErr = jsonError(qrMissing);
+    expect(qrErr.context.availability.status).toBe('set_not_selected');
+    expect(qrErr.context.availability.set).toBe('documents');
+    expect(qrErr.context.availability.commands).toEqual(['gskills add documents --yes']);
+
+    const addDocs = runPrintedGskillsCommand(qrErr.context.availability.commands[0], freshLinkedEnv);
+    expect(addDocs.status, addDocs.out).toBe(0);
+    expect(gskills(['skills', 'resolve', 'qr-code', '--json'], freshLinkedEnv).status).toBe(0);
+  });
+
+  test('Grok Bot-only recommends --with-brain (never link-brain), distinguishes host-only, and executes cleanly', () => {
+    const root = testDir('avail-grok-bot');
+    const wf = path.join(root, 'workflows');
+    fs.mkdirSync(wf, { recursive: true });
+    const env = makeEnv(root);
+
+    const rGb = install(REPO, ['--yes', '--harness', 'grok-bot', '--grok-bot-dir', wf, '--set', 'default', '--no-schedule'], env);
+    expect(rGb.status, rGb.out).toBe(0);
+
+    const gbSets = gskills(['sets', '--skills'], env);
+    expect(gbSets.status, gbSets.out).toBe(0);
+    expect(gbSets.stdout).toContain('--with-brain');
+    expect(gbSets.stdout).not.toContain('gskills link-brain');
+
+    const bpMissing = gskills(['skills', 'resolve', 'brain-pdf', '--json'], env);
+    expect(bpMissing.status).toBe(1);
+    const bpErr = jsonError(bpMissing);
+    expect(bpErr.context.availability.status).toBe('requires_brain');
+    expect(bpErr.context.availability.reasons).toEqual(['grok_bot_with_brain_required']);
+    expect(bpErr.fix).toContain('install.mjs --harness grok-bot --with-brain');
+    expect(bpErr.fix).toContain('--gbrain-bin');
+    expect(bpErr.fix).toContain('--brain-bridge');
+    expect(bpErr.fix).not.toContain('link-brain');
+
+    const bpExplain = gskills(['skills', 'resolve', '--text', 'make a brain pdf', '--explain-target', 'brain-pdf', '--json'], env);
+    expect(bpExplain.status, bpExplain.out).toBe(0);
+    const bpExplainJson = JSON.parse(bpExplain.stdout);
+    expect(bpExplainJson.explain.availability.reasons).toEqual(['grok_bot_with_brain_required']);
+    expect(bpExplainJson.explain.availability.fix).not.toContain('link-brain');
+
+    const hostOnlyMissing = gskills(['skills', 'resolve', 'brain-export', '--json'], env);
+    expect(hostOnlyMissing.status).toBe(1);
+    const hostOnlyErr = jsonError(hostOnlyMissing);
+    expect(hostOnlyErr.context.availability.reasons).toEqual(['grok_bot_host_only_unsupported']);
+    expect(hostOnlyErr.fix).not.toContain('link-brain');
+
+    const launcher = makeRemoteLauncher(
+      root,
+      'gb-remote',
+      { transport: 'oauth', scopes: ['read', 'write'], write_source: 'fixture', available_operations: ['search', 'get_page', 'query', 'put_page'] },
+      ['search', 'get_page', 'query', 'put_page'],
+    );
+    const gbCompound = gskills(['skills', 'resolve', 'meeting-gold-standard', '--json'], env);
+    expect(gbCompound.status).toBe(1);
+    const gbCompErr = jsonError(gbCompound);
+    expect(gbCompErr.context.availability.status).toBe('compound');
+    expect(gbCompErr.context.availability.reasons).toEqual(['grok_bot_with_brain_required', 'set_not_selected']);
+    expect(gbCompErr.fix).toContain('install.mjs --harness grok-bot --set meetings --with-brain');
+    expect(gbCompErr.fix).not.toContain('link-brain');
+
+    for (const [error, target] of [[bpErr, 'brain-pdf'], [gbCompErr, 'meeting-gold-standard']]) {
+      const [installer, ...args] = error.context.availability.commands[0].split(' ');
+      expect(installer).toBe('install.mjs');
+      expect(args).toContain('<launcher>');
+      const result = install(REPO, [...args.map(a => a === '<launcher>' ? launcher : a), '--yes', '--no-schedule'], env);
+      expect(result.status, result.out).toBe(0);
+      const resolved = gskills(['skills', 'resolve', target, '--json'], env);
+      expect(resolved.status, resolved.out).toBe(0);
+    }
+
+    const bpAfter = gskills(['skills', 'resolve', 'brain-pdf', '--json'], env);
+    expect(bpAfter.status, bpAfter.out).toBe(0);
+    expect(JSON.parse(bpAfter.stdout).status).toBe('runnable');
+
+    const bpExplainAfter = gskills(['skills', 'resolve', '--text', 'brain pdf', '--explain-target', 'brain-pdf', '--top-gate', '0', '--json'], env);
+    expect(bpExplainAfter.status, bpExplainAfter.out).toBe(0);
+    const afterJson = JSON.parse(bpExplainAfter.stdout);
+    expect(afterJson.explain.indexed).toBe(true);
+    expect(afterJson.explain.availability.status).toBe('available');
+
+    const hwMissing = gskills(['skills', 'resolve', 'kicad-atopile-pcb', '--json'], env);
+    expect(hwMissing.status).toBe(1);
+    const hwErr = jsonError(hwMissing);
+    expect(hwErr.context.availability.status).toBe('set_not_selected');
+    expect(hwErr.context.availability.commands).toEqual(['gskills add hardware --yes']);
+    const hwAdd = runPrintedGskillsCommand(hwErr.context.availability.commands[0], env);
+    expect(hwAdd.status, hwAdd.out).toBe(0);
+    expect(gskills(['skills', 'resolve', 'kicad-atopile-pcb', '--json'], env).status).toBe(0);
+  });
+
+  test('remote profile skips (host-only and missing ops) explain accurately and host-only opt-in fix executes', () => {
+    const root = testDir('avail-remote');
+    const env = makeStandaloneEnv(root, FAKE_CODEX);
+    const launcher = makeRemoteLauncher(
+      root,
+      'remote-reader',
+      {
+        transport: 'oauth',
+        mcp_url: 'https://brain.example.test/mcp',
+        client_id: 'reader-client-1',
+        scopes: ['read'],
+        write_source: null,
+        direct_write: { prefixes: null },
+        available_operations: ['search', 'get_page', 'query'],
+      },
+      ['search', 'get_page', 'query'],
+    );
+
+    const rRem = install(REPO, ['--harness', 'codex', '--install-profile', 'remote', '--gbrain-bin', launcher, '--yes', '--no-schedule'], env);
+    expect(rRem.status, rRem.out).toBe(0);
+
+    const hostSkip = gskills(['skills', 'resolve', 'brain-export', '--json'], env);
+    expect(hostSkip.status).toBe(1);
+    const hostErr = jsonError(hostSkip);
+    expect(hostErr.context.availability.status).toBe('remote_skipped');
+    expect(hostErr.context.availability.reasons).toEqual(['remote_host_only']);
+    expect(hostErr.context.availability.commands).toEqual(['gskills add brain-export --yes']);
+
+    const optIn = runPrintedGskillsCommand(hostErr.context.availability.commands[0], env);
+    expect(optIn.status, optIn.out).toBe(0);
+    expect(gskills(['skills', 'resolve', 'brain-export', '--json'], env).status).toBe(0);
+
+    const opsSkip = gskills(['skills', 'resolve', 'article-enrichment', '--json'], env);
+    expect(opsSkip.status).toBe(1);
+    const opsErr = jsonError(opsSkip);
+    expect(opsErr.context.availability.status).toBe('remote_skipped');
+    expect(opsErr.context.availability.reasons).toEqual(['remote_missing_ops']);
+    expect(opsErr.context.availability.missing_ops).toContain('put_page');
+  });
+
+  test('disabled, host-shadowed, compound, --dir local view, and unknown typo remedies work end-to-end', () => {
+    const root = testDir('avail-states');
+    const env = makeStandaloneEnv(root, FAKE_CODEX);
+    const paths = gskillsPaths(env);
+
+    const personalQr = path.join(paths.codex, 'skills', 'qr-code');
+    fs.mkdirSync(personalQr, { recursive: true });
+    fs.writeFileSync(path.join(personalQr, 'SKILL.md'), '---\nname: qr-code\ndescription: Custom local QR helper.\n---\n# Custom QR\n');
+
+    const rInst = install(REPO, ['--harness', 'codex', '--standalone', '--set', 'default', '--set', 'documents', '--yes', '--no-schedule'], env);
+    expect(rInst.status, rInst.out).toBe(0);
+
+    const shadowed = gskills(['skills', 'resolve', 'qr-code', '--json'], env);
+    expect(shadowed.status).toBe(1);
+    const shadowErr = jsonError(shadowed);
+    expect(shadowErr.context.availability.status).toBe('host_shadowed');
+    expect(shadowErr.context.availability.reasons).toEqual(['host_shadowed']);
+    expect(shadowErr.fix).toContain('gskills add documents --yes');
+    fs.renameSync(personalQr, path.join(root, 'saved-qr'));
+    const shadowRestore = runPrintedGskillsCommand(shadowErr.context.availability.commands[0], env);
+    expect(shadowRestore.status, shadowRestore.out).toBe(0);
+    expect(gskills(['skills', 'resolve', 'qr-code', '--json'], env).status).toBe(0);
+
+    expect(gskills(['skills', 'off', 'qr-code'], env).status).toBe(0);
+    const disabled = gskills(['skills', 'resolve', 'qr-code', '--json'], env);
+    expect(disabled.status).toBe(1);
+    const disErr = jsonError(disabled);
+    expect(disErr.context.availability.status).toBe('disabled');
+    expect(disErr.context.availability.commands).toEqual(['gskills skills on qr-code']);
+    const reEnable = runPrintedGskillsCommand(disErr.context.availability.commands[0], env);
+    expect(reEnable.status, reEnable.out).toBe(0);
+    expect(gskills(['skills', 'resolve', 'qr-code', '--json'], env).status).toBe(0);
+
+    const localDir = path.join(root, 'local-only');
+    fs.mkdirSync(path.join(localDir, 'sample-tool'), { recursive: true });
+    fs.writeFileSync(path.join(localDir, 'sample-tool', 'SKILL.md'), '---\nname: sample-tool\ndescription: Synthetic local tool.\n---\n# Sample\n');
+    const dirMiss = gskills(['skills', 'resolve', 'kicad-atopile-pcb', '--dir', localDir, '--json'], env);
+    expect(dirMiss.status).toBe(1);
+    const dirErr = jsonError(dirMiss);
+    expect(dirErr.context.availability.status).toBe('not_in_dir');
+    expect(dirErr.context.availability.view).toBe('dir');
+    expect(dirErr.fix).not.toContain('gskills add');
+    expect(dirErr.fix).not.toContain('gskills link-brain');
+
+    const typo = gskills(['skills', 'resolve', 'kicad-atopile-pcbb', '--json'], env);
+    expect(typo.status).toBe(1);
+    const typoErr = jsonError(typo);
+    expect(typoErr.context.availability.status).toBe('unknown');
+    expect(typoErr.context.availability.commands).toEqual(['gskills sets --skills']);
+    const setsOut = runPrintedGskillsCommand(typoErr.context.availability.commands[0], env);
+    expect(setsOut.status, setsOut.out).toBe(0);
+    expect(setsOut.stdout).toContain('kicad-atopile-pcb');
+
+    const compound = gskills(['skills', 'resolve', 'meeting-gold-standard', '--json'], env);
+    expect(compound.status).toBe(1);
+    const compErr = jsonError(compound);
+    expect(compErr.context.availability.status).toBe('compound');
+    expect(compErr.context.availability.reasons).toEqual(['brain_required', 'set_not_selected']);
+    expect(compErr.context.availability.commands).toEqual(['gskills link-brain --yes', 'gskills add meetings --yes']);
+
+    const linkedBin = makeLocalGbrainBin(root);
+    const compEnv = { ...env, PATH: linkedBin + ':' + env.PATH };
+    fs.mkdirSync(path.join(compEnv.GBRAIN_HOME, '.gbrain'), { recursive: true });
+    writeJson(path.join(compEnv.GBRAIN_HOME, '.gbrain', 'config.json'), { engine: 'pglite', embedding_disabled: true });
+    for (const cmd of compErr.context.availability.commands) {
+      const step = runPrintedGskillsCommand(cmd, compEnv);
+      expect(step.status, step.out).toBe(0);
+    }
+    expect(gskills(['skills', 'resolve', 'meeting-gold-standard', '--json'], compEnv).status).toBe(0);
+  });
+
+  test('malformed metadata returns GSKILLS_METADATA_UNREADABLE with scrubbed stderr JSON and zero writes', () => {
+    const root = testDir('avail-malformed');
+    const env = makeStandaloneEnv(root, FAKE_CODEX);
+    expect(install(REPO, ['--harness', 'codex', '--standalone', '--yes', '--no-schedule'], env).status).toBe(0);
+    const paths = gskillsPaths(env);
+
+    const origState = fs.readFileSync(paths.state, 'utf8');
+    fs.writeFileSync(paths.state, '{"canary_token":"secret-canary-4242"');
+    const snap1 = snapshot(paths.gskills);
+    for (const argv of [
+      ['sets', '--json'],
+      ['sets', '--skills', '--json'],
+      ['skills', 'resolve', 'kicad-atopile-pcb', '--json'],
+      ['skills', 'resolve', '--text', 'make a pdf', '--explain-target', 'render-pdf', '--json'],
+    ]) {
+      const r = gskills(argv, env);
+      expect(r.status, argv.join(' ')).toBe(1);
+      const e = jsonError(r);
+      expect(e.code).toBe('GSKILLS_METADATA_UNREADABLE');
+      expect(e.side_effects).toBe('none');
+      expect(e.retries_safe).toBe(0);
+      expect(e.trace).toBeUndefined();
+      expect(r.stderr).not.toContain('secret-canary-4242');
+      expect(r.stderr.toLowerCase()).not.toContain('rollback');
+    }
+    expect(snapshot(paths.gskills)).toEqual(snap1);
+    fs.writeFileSync(paths.state, origState);
+
+    const setsFile = path.join(paths.app, 'sets.json');
+    const origSets = fs.readFileSync(setsFile, 'utf8');
+    fs.writeFileSync(setsFile, JSON.stringify({ sets: { 'canary-raw-key-999': 'bad-value' } }));
+    const snap2 = snapshot(paths.gskills);
+    for (const argv of [['sets', '--json'], ['skills', 'resolve', 'kicad-atopile-pcb', '--json']]) {
+      const r = gskills(argv, env);
+      expect(r.status).toBe(1);
+      const e = jsonError(r);
+      expect(e.code).toBe('GSKILLS_METADATA_UNREADABLE');
+      expect(e.side_effects).toBe('none');
+      expect(e.retries_safe).toBe(0);
+      expect(r.stderr).not.toContain('canary-raw-key-999');
+      expect(r.stderr.toLowerCase()).not.toContain('rollback');
+    }
+    expect(snapshot(paths.gskills)).toEqual(snap2);
+    fs.writeFileSync(setsFile, origSets);
+
+    const modesFile = path.join(paths.app, 'brain-modes.json');
+    const origModes = fs.readFileSync(modesFile, 'utf8');
+    const targetModes = path.join(root, 'external-modes.json');
+    fs.writeFileSync(targetModes, origModes);
+    fs.rmSync(modesFile);
+    fs.symlinkSync(targetModes, modesFile);
+    const snap3 = snapshot(paths.gskills);
+    const rSym = gskills(['sets', '--json'], env);
+    expect(rSym.status).toBe(1);
+    const eSym = jsonError(rSym);
+    expect(eSym.code).toBe('GSKILLS_METADATA_UNREADABLE');
+    expect(eSym.context.cause).toBe('symbolic link refused');
+    expect(eSym.side_effects).toBe('none');
+    expect(snapshot(paths.gskills)).toEqual(snap3);
+  });
+
+  test('PDF readiness mirrors GSKILLS_PDF_ENGINE (7 engines) separate from routing, and bad --catalog lists valid catalogs', () => {
+    const root = testDir('avail-pdf-catalog');
+    const env = makeStandaloneEnv(root, FAKE_CLAUDE);
+
+    const rInst = install(REPO, ['--harness', 'claude-code', '--resolver-only', '--standalone', '--yes', '--no-schedule'], env);
+    expect(rInst.status, rInst.out).toBe(0);
+
+    const badBuild = gskills(['skills', 'index', 'build', '--catalog', 'claude-code-plugins', '--json'], env);
+    expect(badBuild.status).toBe(2);
+    const badBuildErr = jsonError(badBuild);
+    expect(badBuildErr.code).toBe('GSKILLS_USAGE');
+    expect(badBuildErr.context.valid_catalogs).toEqual(['claude-code-user']);
+    expect(badBuildErr.message).toContain('claude-code-user');
+    expect(badBuildErr.fix).toContain('gskills skills index build --catalog claude-code-user');
+
+    const goodBuild = runPrintedGskillsCommand(badBuildErr.fix.split('   ')[0], env);
+    expect(goodBuild.status, goodBuild.out).toBe(0);
+
+    const badSlugCat = gskills(['skills', 'resolve', 'qr-code', '--catalog', 'claude-code-plugins', '--json'], env);
+    expect(badSlugCat.status).toBe(1);
+    const badSlugErr = jsonError(badSlugCat);
+    expect(badSlugErr.code).toBe('GSKILLS_COMPOSE_NOT_FOUND');
+    expect(badSlugErr.context.valid_catalogs).toEqual(['claude-code-user']);
+    expect(badSlugErr.message).toContain('claude-code-user');
+
+    const badPromptCat = gskills(['skills', 'resolve', '--text', 'make a qr code', '--catalog', 'claude-code-plugins', '--json'], env);
+    expect(badPromptCat.status).toBe(1);
+    const badPromptErr = jsonError(badPromptCat);
+    expect(badPromptErr.code).toBe('GSKILLS_RESOLVER_INSPECT_FAILED');
+    expect(badPromptErr.context.valid_catalogs).toEqual(['claude-code-user']);
+    expect(badPromptErr.message).toContain('claude-code-user');
+
+    const emptyBin = makeIsolatedRuntimeBin(root, 'pdf-none-bin');
+    const noPdfEnv = { ...env, PATH: emptyBin };
+    delete noPdfEnv.GSKILLS_PDF_ENGINE;
+
+    const pdfMissing = gskills(['skills', 'resolve', 'render-pdf', '--json'], noPdfEnv);
+    expect(pdfMissing.status, pdfMissing.out).toBe(0);
+    const pdfMissingJson = JSON.parse(pdfMissing.stdout);
+    expect(pdfMissingJson.status).toBe('runnable');
+    expect(pdfMissingJson.readiness.status).toBe('missing_prerequisites');
+    expect(pdfMissingJson.readiness.ready).toBe(false);
+    expect(pdfMissingJson.readiness.engine).toBe('typst');
+    expect(pdfMissingJson.readiness.missing).toEqual(['pandoc', 'typst']);
+    expect(pdfMissingJson.readiness.supported_engines).toEqual([...PDF_ENGINES]);
+
+    const pdfPrompt = gskills(['skills', 'resolve', '--text', 'make a pdf from this markdown file', '--explain-target', 'render-pdf', '--json'], noPdfEnv);
+    expect(pdfPrompt.status, pdfPrompt.out).toBe(0);
+    const pdfPromptJson = JSON.parse(pdfPrompt.stdout);
+    expect(pdfPromptJson.suggestions.some((s) => s.id === 'render-pdf')).toBe(true);
+    expect(pdfPromptJson.explain.readiness.missing).toEqual(['pandoc', 'typst']);
+    expect(pdfPromptJson.readiness.some((r) => r.skill === 'render-pdf' && !r.ready)).toBe(true);
+
+    const weasyBin = makeIsolatedRuntimeBin(root, 'pdf-weasy-bin', {
+      pandoc: 'echo "pandoc 3.8.3"',
+      weasyprint: 'echo "weasyprint 62"',
+    });
+    const weasyEnv = { ...env, PATH: weasyBin, GSKILLS_PDF_ENGINE: 'weasyprint' };
+    const pdfWeasy = gskills(['skills', 'resolve', 'render-pdf', '--json'], weasyEnv);
+    expect(pdfWeasy.status, pdfWeasy.out).toBe(0);
+    const pdfWeasyJson = JSON.parse(pdfWeasy.stdout);
+    expect(pdfWeasyJson.readiness.status).toBe('ready');
+    expect(pdfWeasyJson.readiness.ready).toBe(true);
+    expect(pdfWeasyJson.readiness.engine).toBe('weasyprint');
+    expect(pdfWeasyJson.readiness.engine_source).toBe('GSKILLS_PDF_ENGINE');
+
+    const badPdfEnv = { ...env, PATH: weasyBin, GSKILLS_PDF_ENGINE: 'unknown-pdf-tool' };
+    const pdfBad = gskills(['skills', 'resolve', 'render-pdf', '--json'], badPdfEnv);
+    expect(pdfBad.status, pdfBad.out).toBe(0);
+    const pdfBadJson = JSON.parse(pdfBad.stdout);
+    expect(pdfBadJson.status).toBe('runnable');
+    expect(pdfBadJson.readiness.status).toBe('misconfigured');
+    expect(pdfBadJson.readiness.ready).toBe(false);
+    expect(pdfBadJson.readiness.supported_engines).toHaveLength(7);
+  });
+
+  test('standalone OpenClaw explains host-only opt-in for brain-export and both offered steps work end-to-end', () => {
+    const root = testDir('workspace-host-only');
+    const env = makeStandaloneEnv(root, { openclaw: 'if [ "$1" = "--version" ]; then echo "openclaw 2026.5.1"; else echo "{}"; fi' });
+    env.OPENCLAW_STATE_DIR = path.join(root, 'state');
+    const ws = path.join(root, 'workspace');
+    fs.mkdirSync(ws, { recursive: true });
+    const initial = install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', ws, '--standalone', '--yes', '--no-schedule'], env);
+    expect(initial.status, initial.out).toBe(0);
+
+    const missing = gskills(['skills', 'resolve', 'brain-export', '--json'], env);
+    expect(missing.status).toBe(1);
+    const err = jsonError(missing);
+    const advice = err.context.availability;
+    expect(advice.status).toBe('compound');
+    expect(advice.reasons).toEqual(['brain_required', 'remote_host_only']);
+    expect(advice.commands).toEqual([
+      'gskills link-brain --install-profile remote --gbrain-bin <launcher> --yes',
+      'gskills add brain-export --yes',
+    ]);
+    expect(advice.preview_commands).toEqual([
+      'gskills link-brain --install-profile remote --gbrain-bin <launcher> --dry-run',
+      'gskills add brain-export --dry-run',
+    ]);
+    expect(err.fix).toContain('host-only');
+
+    const launcher = makeRemoteLauncher(root, 'remote-oc-host-only', {
+      transport: 'oauth', mcp_url: 'https://brain.example.test/mcp', client_id: 'fixture',
+      scopes: ['read'], write_source: null, available_operations: ['search', 'get_page', 'query'],
+    }, ['search', 'get_page', 'query']);
+
+    const previewLink = gskills(advice.preview_commands[0].split(' ').slice(1).map((a) => (a === '<launcher>' ? launcher : a)), env);
+    expect(previewLink.status, previewLink.out).toBe(0);
+
+    // Step 1 alone links remote but still leaves host-only brain-export skipped.
+    const linkRes = gskills(advice.commands[0].split(' ').slice(1).map((a) => (a === '<launcher>' ? launcher : a)), env);
+    expect(linkRes.status, linkRes.out).toBe(0);
+    expect(gskills(['skills', 'resolve', 'brain-export', '--json'], env).status).toBe(1);
+
+    // Step 2 preview and explicit opt-in make brain-export resolve while other host-only skills stay skipped.
+    const previewOptIn = runPrintedGskillsCommand(advice.preview_commands[1], env);
+    expect(previewOptIn.status, previewOptIn.out).toBe(0);
+    const optInRes = runPrintedGskillsCommand(advice.commands[1], env);
+    expect(optInRes.status, optInRes.out).toBe(0);
+    expect(gskills(['skills', 'resolve', 'brain-export', '--json'], env).status).toBe(0);
+    expect(gskills(['skills', 'resolve', 'brain-storage', '--json'], env).status).toBe(1);
+  });
+
+  test('mixed Grok Bot remedies preserve harnesses and profile across standalone, local GBrain, bridge, missing ops, and host-only', () => {
+    // 1. Mixed locally linked GBrain (codex + grok-bot): brain-pdf recommends --brain-bridge (never global --gbrain-bin),
+    // catch-up explains the safe explicit limitation, and host-only never prescribes bare --harness codex.
+    const rootLocal = testDir('mixed-gb-local');
+    const localBin = makeLocalGbrainBin(rootLocal);
+    const envLocal = makeEnv(rootLocal, { PATH: localBin + ':' + makeEnv(rootLocal).PATH });
+    const pathsLocal = gskillsPaths(envLocal);
+    fs.mkdirSync(pathsLocal.gbrainDir, { recursive: true });
+    writeJson(pathsLocal.gbrainConfig, { engine: 'pglite' });
+    const wfLocal = path.join(rootLocal, 'workflows');
+    fs.mkdirSync(wfLocal, { recursive: true });
+
+    const rLocal = install(REPO, ['--harness', 'codex,grok-bot', '--grok-bot-dir', wfLocal, '--yes', '--no-schedule'], envLocal);
+    expect(rLocal.status, rLocal.out).toBe(0);
+    const beforeLocalState = readJson(pathsLocal.state);
+    expect(beforeLocalState.install_profile).toBe('gbrain');
+    expect(beforeLocalState.harnesses.codex).toBeDefined();
+
+    const bpLocal = gskills(['skills', 'resolve', 'brain-pdf', '--harness', 'grok-bot', '--json'], envLocal);
+    expect(bpLocal.status).toBe(1);
+    const bpLocalErr = jsonError(bpLocal);
+    expect(bpLocalErr.context.availability.commands).toEqual(['install.mjs --with-brain --brain-bridge <path>']);
+    expect(bpLocalErr.fix).not.toContain('--gbrain-bin');
+    expect(bpLocalErr.fix).not.toContain('--harness grok-bot');
+
+    const bridgePath = makeExecutable(path.join(rootLocal, 'bridge.mjs'), [
+      '#!/usr/bin/env node',
+      'if (process.argv[2] === "whoami") {',
+      '  console.log(JSON.stringify({ transport: "mcp-bridge", scopes: ["read"], write_source: null, available_operations: ["search", "get_page", "query"] }));',
+      '  process.exit(0);',
+      '}',
+      'process.exit(1);',
+    ].join('\n'));
+    const bpArgv = bpLocalErr.context.availability.commands[0].split(' ').slice(1).map((a) => (a === '<path>' ? bridgePath : a));
+    const rBridge = install(REPO, [...bpArgv, '--yes', '--no-schedule'], envLocal);
+    expect(rBridge.status, rBridge.out).toBe(0);
+    expect(gskills(['skills', 'resolve', 'brain-pdf', '--harness', 'grok-bot', '--json'], envLocal).status).toBe(0);
+    const afterBridgeState = readJson(pathsLocal.state);
+    expect(afterBridgeState.install_profile).toBe('gbrain');
+    expect(afterBridgeState.harnesses.codex).toBeDefined();
+    expect(afterBridgeState.gbrain_pins).toEqual(beforeLocalState.gbrain_pins);
+
+    // CLI-only skill on mixed local GBrain + bridge must NOT prescribe global --gbrain-bin or narrowing --harness grok-bot.
+    const cliLocal = gskills(['skills', 'resolve', 'catch-up', '--harness', 'grok-bot', '--json'], envLocal);
+    expect(cliLocal.status).toBe(1);
+    const cliLocalErr = jsonError(cliLocal);
+    expect(cliLocalErr.context.availability.reasons).toEqual(['grok_bot_requires_gbrain_cli']);
+    expect(cliLocalErr.context.availability.commands).toEqual([]);
+    expect(cliLocalErr.fix).toContain('GSKILLS_HOME=<other-home>');
+    expect(cliLocalErr.fix).toContain('codex');
+
+    // Missing ops on mixed local GBrain preserves harnesses and profile (no --harness grok-bot).
+    const opsLocal = gskills(['skills', 'resolve', 'article-enrichment', '--harness', 'grok-bot', '--json'], envLocal);
+    expect(opsLocal.status).toBe(1);
+    const opsLocalErr = jsonError(opsLocal);
+    expect(opsLocalErr.context.availability.reasons).toEqual(['remote_missing_ops']);
+    expect(opsLocalErr.fix).toContain('install.mjs --with-brain');
+    expect(opsLocalErr.fix).not.toContain('--harness grok-bot');
+
+    // Host-only skill on mixed local GBrain points to active codex harness (no narrowing --harness codex).
+    const hostLocal = gskills(['skills', 'resolve', 'brain-export', '--harness', 'grok-bot', '--json'], envLocal);
+    expect(hostLocal.status).toBe(1);
+    const hostLocalErr = jsonError(hostLocal);
+    expect(hostLocalErr.fix).not.toContain('install.mjs --harness codex');
+    expect(hostLocalErr.fix).toContain('codex');
+
+    // 2. Mixed standalone (codex + grok-bot) with --brain-bridge: catch-up remedy keeps --standalone and codex intact.
+    const rootStd = testDir('mixed-gb-standalone-bridge');
+    const envStd = makeStandaloneEnv(rootStd, FAKE_CODEX);
+    const pathsStd = gskillsPaths(envStd);
+    const wfStd = path.join(rootStd, 'workflows');
+    fs.mkdirSync(wfStd, { recursive: true });
+    const rStd = install(REPO, ['--standalone', '--harness', 'codex,grok-bot', '--grok-bot-dir', wfStd, '--with-brain', '--brain-bridge', bridgePath, '--yes', '--no-schedule'], envStd);
+    expect(rStd.status, rStd.out).toBe(0);
+
+    const cliStd = gskills(['skills', 'resolve', 'catch-up', '--harness', 'grok-bot', '--json'], envStd);
+    expect(cliStd.status).toBe(1);
+    const cliStdErr = jsonError(cliStd);
+    expect(cliStdErr.context.availability.reasons).toEqual(['grok_bot_requires_gbrain_cli']);
+    expect(cliStdErr.context.availability.commands).toEqual(['install.mjs --standalone --with-brain --gbrain-bin <launcher>']);
+
+    const launcherStd = makeRemoteLauncher(rootStd, 'gb-std-cli', {
+      transport: 'oauth', scopes: ['read'], write_source: null,
+      available_operations: ['find_pages', 'get_page', 'list_pages', 'open_loops', 'search', 'query'],
+    }, ['find_pages', 'get_page', 'list_pages', 'open_loops', 'search', 'query']);
+    const cliStdArgv = cliStdErr.context.availability.commands[0].split(' ').slice(1).map((a) => (a === '<launcher>' ? launcherStd : a));
+    const rStdUpgrade = install(REPO, [...cliStdArgv, '--yes', '--no-schedule'], envStd);
+    expect(rStdUpgrade.status, rStdUpgrade.out).toBe(0);
+    expect(gskills(['skills', 'resolve', 'catch-up', '--harness', 'grok-bot', '--json'], envStd).status).toBe(0);
+    const afterStdState = readJson(pathsStd.state);
+    expect(afterStdState.install_profile).toBe('standalone');
+    expect(afterStdState.harnesses.codex).toBeDefined();
+
+    // Missing ops on mixed standalone keeps --standalone and omits --harness grok-bot.
+    const opsStd = gskills(['skills', 'resolve', 'article-enrichment', '--harness', 'grok-bot', '--json'], envStd);
+    expect(opsStd.status).toBe(1);
+    expect(jsonError(opsStd).fix).toContain('install.mjs --standalone --with-brain');
+    expect(jsonError(opsStd).fix).not.toContain('--harness grok-bot');
+
+    // 3. Grok Bot-only host-only remedy never suggests bare narrowing install.mjs --harness codex.
+    const rootOnly = testDir('gb-only-host-only');
+    const wfOnly = path.join(rootOnly, 'workflows');
+    fs.mkdirSync(wfOnly, { recursive: true });
+    const envOnly = makeEnv(rootOnly);
+    expect(install(REPO, ['--yes', '--harness', 'grok-bot', '--grok-bot-dir', wfOnly, '--no-schedule'], envOnly).status).toBe(0);
+    const onlyHostErr = jsonError(gskills(['skills', 'resolve', 'brain-export', '--json'], envOnly));
+    expect(onlyHostErr.fix).toContain('GSKILLS_HOME=<other-home> install.mjs --harness codex');
+    expect(onlyHostErr.fix).toContain('--harness grok-bot,codex');
+  });
+
+  test('explicit --catalog without --harness resolves local-only Gemini catalog on a linked GBrain install', () => {
+    const root = testDir('linked-local-gemini-cat');
+    const binDir = shimBin(root, {
+      ...FAKE_CODEX,
+      gemini: 'echo "0.68.0"',
+      gbrain: [
+        'if [ "$1" = "--version" ]; then echo "99.0.0"; exit 0; fi',
+        'exec ' + JSON.stringify(bun()) + ' ' + JSON.stringify(STANDIN_GBRAIN) + ' "$@"',
+      ].join('\n'),
+    });
+    const env = makeEnv(root, { PATH: binDir + ':' + makeEnv(root).PATH });
+    const paths = gskillsPaths(env);
+    fs.mkdirSync(paths.gbrainDir, { recursive: true });
+    writeJson(paths.gbrainConfig, { engine: 'pglite' });
+
+    const rInst = install(REPO, ['--harness', 'codex,gemini', '--yes', '--no-schedule'], env);
+    expect(rInst.status, rInst.out).toBe(0);
+
+    // Without --harness gemini, both slug and prompt resolution find the local gemini-user catalog.
+    const slugRes = gskills(['skills', 'resolve', 'brain-pdf', '--catalog', 'gemini-user', '--json'], env);
+    expect(slugRes.status, slugRes.out).toBe(0);
+    const promptRes = gskills(['skills', 'resolve', '--text', 'make a brain pdf', '--catalog', 'gemini-user', '--json'], env);
+    expect(promptRes.status, promptRes.out).toBe(0);
+
+    // Deleting the local gemini-user receipt yields the working rebuild command, after which both original commands succeed.
+    const receiptPath = path.join(paths.gskills, 'skill-index', 'gemini-user', 'receipt.json');
+    expect(fs.existsSync(receiptPath)).toBe(true);
+    for (const query of [['brain-pdf'], ['--text', 'make a brain pdf', '--explain-target', 'brain-pdf']]) {
+      fs.unlinkSync(receiptPath);
+      const args = ['skills', 'resolve', ...query, '--catalog', 'gemini-user', '--json'];
+      const bad = gskills(args, env);
+      expect(bad.status).toBe(1);
+      const fix = jsonError(bad).fix;
+      expect(fix).toBe('gskills skills index build --catalog gemini-user');
+      expect(runPrintedGskillsCommand(fix, env).status).toBe(0);
+      expect(gskills(args, env).status).toBe(0);
+    }
+  });
+
+  test('missing Grok Bot workflows directory fails closed instead of showing Codex skills as available', () => {
+    const root = testDir('mixed-gb-missing-wf');
+    const env = makeStandaloneEnv(root, FAKE_CODEX);
+    const wf = path.join(root, 'workflows');
+    fs.mkdirSync(wf, { recursive: true });
+
+    const rInst = install(REPO, ['--standalone', '--harness', 'codex,grok-bot', '--grok-bot-dir', wf, '--yes', '--no-schedule'], env);
+    expect(rInst.status, rInst.out).toBe(0);
+    expect(gskills(['skills', 'resolve', 'qr-code', '--harness', 'grok-bot', '--json'], env).status).toBe(0);
+
+    fs.renameSync(wf, path.join(root, 'workflows-moved'));
+
+    for (const args of [
+      ['skills', 'resolve', 'qr-code', '--harness', 'grok-bot', '--json'],
+      ['skills', 'resolve', '--text', 'make a qr code', '--harness', 'grok-bot', '--json'],
+    ]) {
+      const res = gskills(args, env);
+      expect(res.status).toBe(1);
+      const err = jsonError(res);
+      expect(err.code).toBe('GSKILLS_COMPOSE_NOT_FOUND');
+      expect(err.message).toContain(wf);
+      expect(err.side_effects).toBe('none');
+      expect(err.fix).not.toContain('--harness grok-bot');
+    }
+  });
+});

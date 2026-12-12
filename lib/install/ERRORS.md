@@ -71,6 +71,7 @@ Every install writes a journal to `~/.gskills/install-journal.json` before it ch
 | GSKILLS_PLUGIN_EDIT_CONFLICT | 3 | none | 0 |
 | GSKILLS_NOT_INSTALLED | 1 | none | 0 |
 | GSKILLS_ROLLBACK_BLOCKED | 1 | none | 0 |
+| GSKILLS_ROLLBACK_BUSY | 1 | none | 3 |
 | GSKILLS_USAGE | 2 | none | 0 |
 | GSKILLS_GUARD_BUSY | 1 | none | 3 |
 | GSKILLS_GUARD_PARTIAL | 3 | partial | 0 |
@@ -166,6 +167,7 @@ Every install writes a journal to `~/.gskills/install-journal.json` before it ch
 | GSKILLS_FOLLOW_SAFETY_BLOCKED | 5 | none | 0 |
 | GSKILLS_FOLLOW_SAFETY_AUDIT_FAILED | 8 | none | 1 |
 | GSKILLS_COMPOSE_NOT_FOUND | 1 | none | 0 |
+| GSKILLS_METADATA_UNREADABLE | 1 | none | 0 |
 | GSKILLS_RESOLVER_INSPECT_FAILED | 1 | none | 1 |
 | GSKILLS_INDEX_INCOMPATIBLE | 1 | none | 0 |
 | GSKILLS_INDEX_CORRUPT | 1 | none | 0 |
@@ -323,7 +325,7 @@ Levels are 0, 1, 2 and 3. Nothing was changed. On a harness where gskills hasn't
 
 ## gskills_partial_install
 
-An earlier install stopped before it finished (or an install check found a skill installed twice). Run `install.mjs --resume` to finish it or `install.mjs --rollback` to undo it. A new install will not start over a half-finished one.
+An earlier install or rollback stopped before it finished (or an install check found a skill installed twice). For an interrupted install, run `install.mjs --resume` to finish it or `install.mjs --rollback` to undo it. For an interrupted rollback, finish restoring with `gskills rollback` (or `install.mjs --rollback`)—`--resume`, reinstall, uninstall, and sync refuse or defer until rollback completes. A new install will not start over a half-finished one.
 
 ## gskills_upgrade_conflict
 
@@ -339,11 +341,17 @@ There is no gskills install for this user yet. Run `install.mjs` from a gskills 
 
 ## gskills_rollback_blocked
 
-Some files changed after gskills last wrote them, so restoring them would lose those changes. The message lists them, and nothing is restored. That covers a change made after an install finished, and a change made to a file gskills had already written in an install that then stopped part way. When one of the files is Claude Code's `settings.json` holding gskills' ask-first rules, the fix offers `gskills guard off` first: it takes out only gskills' rules and keeps everything else in the file. Otherwise `--force` restores the listed files anyway. A `gskills guard` write after an install moves the journal's record of that file along only when the file still held exactly what the install left, so a guard change of its own never blocks a rollback, and a guard change on top of your own edit never hides that edit from it.
+Some files changed after gskills last wrote them, or an interruption stopped rollback partway. When preflight stops before restoring, nothing was restored (`side_effects: none`; `--dry-run` never changes files). If a failure happens after restores have started, the error reports `side_effects: partial` and the journal keeps rollback in progress so you can inspect and finish with `gskills rollback --dry-run` and `gskills rollback`. Copy your changes outside the install and run `gskills rollback --dry-run` before deciding whether to discard them. For ordinary edits, `--force` restores the old versions. If a journal backup is missing, recover it manually from a known good copy instead. A catalog with unknown files, links or subdirectories is not safe to replace. Save these items separately and move them out of the catalog before retrying.
+
+When one of the files is Claude Code's `settings.json` holding gskills' ask-first rules, the fix offers `gskills guard off` first: it takes out only gskills' rules and keeps everything else in the file. A `gskills guard` write after an install moves the journal's record of that file along only when the file still held exactly what the install left, so a guard change of its own never blocks a rollback, and a guard change on top of your own edit never hides that edit from it.
 
 When the install merged a new release into skills you edited, a rollback puts each back as it was before the install, as a new version in your history in `~/.gskills/mine`, with the version its edit started from. If you saved a version of such a skill after the install, or changed its folder inside `~/.gskills/mine` by hand without committing, the rollback stops and names them (`<commit> <subject>`), since it would put the version from before the merge over them. `gskills rollback --force` rolls back anyway: the later versions stay in your history (`gskills mine log <skill>`), so nothing is lost. If that history is gone (or git is), the rollback stops too, and `--force` puts the installed files back and leaves the history as it is.
 
 On OpenClaw a rollback also stops, changing nothing, when OpenClaw's `skills.load.extraDirs` names gskills' folder in a way the install didn't write or print, so gskills can't tell who added that entry; the fix line gives the command that takes it out. When a rollback removes gskills' folder and the list still names it because the entry was there before the install, the rollback finishes and prints the command that takes that entry out.
+
+## gskills_rollback_busy
+
+A writer holds the catalog lock. The message names its purpose, process ID and remaining lease time when known. Wait for it to finish, then run `gskills rollback --dry-run`. Retry up to three times. Don't remove the lock: an actual rollback reclaims expired leases automatically.
 
 ## gskills_usage
 
@@ -718,7 +726,11 @@ The operator-run OpenClaw host put-back or undo script failed partway (for examp
 
 ## gskills_compose_not_found
 
-`gskills skills resolve` or `gskills skills tree` could not find the requested skill slug or skills folder. Nothing was changed (both commands are read-only and never touch the install journal). Run `gskills skills tree` to list installed skills, or pass `--dir <skills-folder>` to inspect a local directory.
+`gskills skills resolve` or `gskills skills tree` could not find the requested skill slug or skills folder. Nothing was changed (both commands are read-only and never touch the install journal). When the requested slug is a known skill in the catalog, the error names the active harness/catalog, install profile, and exact recovery command (`gskills skills on <slug>`, `gskills add <set> --yes`, `gskills link-brain --yes`, or `install.mjs --harness grok-bot --with-brain` on Grok Bot-only installs); for unknown slugs, run `gskills sets --skills` or pass `--dir <skills-folder>`.
+
+## gskills_metadata_unreadable
+
+A read-only availability, sets, or inspection command (`gskills sets`, `gskills skills resolve`, or `gskills skills tree`) encountered malformed, unreadable, or invalid metadata in `state.json`, `sets.json`, or `brain-modes.json` (for example, corrupt JSON, invalid top-level schema, or a symbolic link or non-regular file). Nothing was changed and no trace or journal files were written. Inspect and repair the file named in the error context, or reinstall from a clean checkout with `install.mjs --yes`, then re-run the command.
 
 ## gskills_resolver_inspect_failed
 
@@ -880,4 +892,3 @@ A harness settings file (such as Gemini CLI's `settings.json`) could not be pars
 ## gskills_doctor_resolver_health
 
 A resolver-only harness has an unhealthy carrier state reported by `gskills doctor`: a pending gateway restart (`pending_restart`), missing hooks or extension registration, a missing or corrupt catalog index, a failed keyless offline shadow resolve probe, or persistent runtime errors over the last 24 hours. Nothing was changed. Follow the printed fix line (restart the gateway, rebuild the catalog index, or re-run the installer).
-
