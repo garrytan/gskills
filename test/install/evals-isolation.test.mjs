@@ -265,7 +265,7 @@ describe('release manifest v3/v4 compatibility and pin-preserving upgrade refusa
     const v3 = publish(root, 'v3.0.0', 'skills-v1', { edit: (dir) => writeBrainModes(dir) });
     const parsed = JSON.parse(v3.text);
     expect(parsed.installer_min).toBe(3);
-    expect(INSTALLER_FORMAT).toBe(4);
+    expect(INSTALLER_FORMAT).toBe(5);
 
     // Verify exact legacy v3 evaluated_digest formula (no evals key when none exist).
     const helper = parsed.skills.find((k) => k.name === 'fixture-plain-helper');
@@ -378,24 +378,60 @@ describe('release manifest v3/v4 compatibility and pin-preserving upgrade refusa
     }
   });
 
-  test('forward v4-reads-v5 graceful refusal preserves --origin, --expect-commit, and --expect-manifest with zero side effects', () => {
-    const root = testDir('manifest-v4-reads-v5');
+  test('v5 provenance-stamped skills bump installer_min to 5, refuse frozen v4 clients, and install cleanly under v5', () => {
+    const root = testDir('manifest-v5-provenance');
     const env = makeEnv(root);
     const runner = makeSource(root, 'skills-v1', { name: 'runner' });
-    const v4 = publish(root, 'v5.0.0', 'skills-v1', { edit: (dir) => addEvalAndResearchFixture(dir) });
+    const v5 = publish(root, 'v5.0.0', 'skills-v1', {
+      edit: (dir) => {
+        const skillPath = path.join(dir, 'skills', 'fixture-plain-helper', 'SKILL.md');
+        const raw = fs.readFileSync(skillPath, 'utf8');
+        const stamped = raw.replace(
+          '\n---\n',
+          '\nauthored_by: human\nupdated_at: "2026-12-11"\ndo_not_use_when:\n  - "Not for unrelated edits."\n---\n',
+        );
+        fs.writeFileSync(skillPath, stamped);
+      },
+    });
+    const manifest = JSON.parse(v5.text);
+    expect(manifest.installer_min).toBe(5);
+    const FROZEN_V4_FORMAT = 4;
+    expect(manifest.installer_min <= FROZEN_V4_FORMAT).toBe(false);
 
-    // Rewrite manifest/v5.0.0 blob to declare future installer_min: 5.
-    const v5Manifest = { ...JSON.parse(v4.text), installer_min: 5 };
-    const v5File = path.join(root, 'v5-manifest.json');
-    const v5Raw = manifestText(v5Manifest);
-    const v5Sha = manifestDigest(v5Manifest);
-    fs.writeFileSync(v5File, v5Raw);
-    git(v4.origin, 'tag', '-f', 'manifest/v5.0.0', git(v4.origin, 'hash-object', '-w', v5File));
+    // use_when shorthand alone also requires v5 load-check support -> installer_min: 5
+    const v5UseWhen = publish(root, 'v5.0.1', 'skills-v1', {
+      edit: (dir) => {
+        const skillPath = path.join(dir, 'skills', 'fixture-plain-helper', 'SKILL.md');
+        const raw = fs.readFileSync(skillPath, 'utf8');
+        fs.writeFileSync(skillPath, raw.replace('\n---\n', '\nuse_when:\n  - "When validating v5 shorthand"\n---\n'));
+      },
+    });
+    expect(JSON.parse(v5UseWhen.text).installer_min).toBe(5);
+
+    const r = install(runner, ['--yes', '--harness', 'codex', '--release', 'v5.0.0', '--origin', v5.origin, '--expect-commit', v5.commit, '--expect-manifest', v5.sha], env);
+    expect(r.status, r.out).toBe(0);
+    expect(doctor(gskillsPaths(env), env)).toMatchObject({ status: 'ok' });
+  });
+
+  test('forward v5-reads-v6 graceful refusal preserves --origin, --expect-commit, and --expect-manifest with zero side effects', () => {
+    const root = testDir('manifest-v5-reads-v6');
+    const env = makeEnv(root);
+    const runner = makeSource(root, 'skills-v1', { name: 'runner' });
+    const v4 = publish(root, 'v6.0.0', 'skills-v1', { edit: (dir) => addEvalAndResearchFixture(dir) });
+
+    // Rewrite manifest/v6.0.0 blob to declare future installer_min: INSTALLER_FORMAT + 1.
+    const futureFormat = INSTALLER_FORMAT + 1;
+    const futureManifest = { ...JSON.parse(v4.text), installer_min: futureFormat };
+    const futureFile = path.join(root, 'future-manifest.json');
+    const futureRaw = manifestText(futureManifest);
+    const futureSha = manifestDigest(futureManifest);
+    fs.writeFileSync(futureFile, futureRaw);
+    git(v4.origin, 'tag', '-f', 'manifest/v6.0.0', git(v4.origin, 'hash-object', '-w', futureFile));
 
     const before = configSnapshot(env);
     const r = install(
       runner,
-      ['--yes', '--harness', 'codex', '--json', '--release', 'v5.0.0', '--origin', v4.origin, '--expect-commit', v4.commit, '--expect-manifest', v5Sha],
+      ['--yes', '--harness', 'codex', '--json', '--release', 'v6.0.0', '--origin', v4.origin, '--expect-commit', v4.commit, '--expect-manifest', futureSha],
       env,
     );
     expect(r.status).toBe(1);
@@ -406,19 +442,19 @@ describe('release manifest v3/v4 compatibility and pin-preserving upgrade refusa
     expect(err).toMatchObject({
       code: 'GSKILLS_RELEASE_INCOMPATIBLE',
       side_effects: 'none',
-      context: { operation: 'manifest format', origin: v4.origin, tag: 'v5.0.0', expected: 4, actual: 5 },
+      context: { operation: 'manifest format', origin: v4.origin, tag: 'v6.0.0', expected: INSTALLER_FORMAT, actual: futureFormat },
     });
-    expect(err.fix).toContain('--release v5.0.0');
+    expect(err.fix).toContain('--release v6.0.0');
     expect(err.fix).toContain('--origin ' + v4.origin);
     expect(err.fix).toContain('--expect-commit ' + v4.commit);
-    expect(err.fix).toContain('--expect-manifest ' + v5Sha);
+    expect(err.fix).toContain('--expect-manifest ' + futureSha);
 
-    // Direct directory-shipped v5 manifest is also refused cleanly with GSKILLS_RELEASE_INCOMPATIBLE.
-    const localV5 = makeSource(root, 'skills-v1', { name: 'local-v5' });
-    fs.writeFileSync(path.join(localV5, MANIFEST_NAME), v5Raw);
-    const localRes = install(localV5, ['--yes', '--harness', 'codex', '--json'], env);
+    // Direct directory-shipped future manifest is also refused cleanly with GSKILLS_RELEASE_INCOMPATIBLE.
+    const localFuture = makeSource(root, 'skills-v1', { name: 'local-future' });
+    fs.writeFileSync(path.join(localFuture, MANIFEST_NAME), futureRaw);
+    const localRes = install(localFuture, ['--yes', '--harness', 'codex', '--json'], env);
     expect(localRes.status).toBe(1);
-    expect(jsonError(localRes)).toMatchObject({ code: 'GSKILLS_RELEASE_INCOMPATIBLE', context: { expected: 4, actual: 5 } });
+    expect(jsonError(localRes)).toMatchObject({ code: 'GSKILLS_RELEASE_INCOMPATIBLE', context: { expected: INSTALLER_FORMAT, actual: futureFormat } });
     expect(fs.existsSync(home(env))).toBe(false);
 
     for (const missingField of ['schema_version', 'installer_min']) {

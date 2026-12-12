@@ -183,8 +183,35 @@ describe('frontmatter', () => {
     expect(v.verdict).toBe('loads');
     expect(v.refusals).toEqual([]);
   });
-  test('a key no harness is known to ignore is refused', async () => {
-    expect(rules(await check({ 'SKILL.md': FM('runs-on-load: yes\n') }))).toEqual(['b/frontmatter-unknown-key']);
+  test('use_when is inert shorthand across harnesses', async () => {
+    expect(KEYS.use_when).toMatchObject({ claude: 'inert', codex: 'inert', grok: 'inert', muse: 'inert', source: 'gskills' });
+    expect((await check({ 'SKILL.md': FM('use_when:\n  - "When preparing a draft."\n') })).verdict).toBe('loads');
+  });
+  test('Wave-1 provenance keys (authored_by, updated_at, eval, do_not_use_when) are accepted as inert across harnesses', async () => {
+    for (const k of ['authored_by', 'updated_at', 'eval', 'do_not_use_when']) {
+      expect(KEYS[k]).toMatchObject({ claude: 'inert', codex: 'inert', grok: 'inert', muse: 'inert' });
+    }
+    const v = await check({
+      'SKILL.md': FM(
+        'authored_by: anthropic/claude-opus-4-6\n' +
+        'updated_at: "2026-12-11"\n' +
+        'do_not_use_when:\n  - "Not for unrelated edits."\n' +
+        'eval:\n  pass: true\n  pass_rate: 0.95\n  cases: 20\n  date: "2026-12-11"\n  model: anthropic/claude-opus-4-6\n  content_sha256: "' + 'a'.repeat(64) + '"\n  source: gskills-eval\n',
+      ),
+    });
+    expect(v.verdict).toBe('loads');
+    expect(v.refusals).toEqual([]);
+  });
+  test('non-mapping or flow-mapping eval frontmatter is refused', async () => {
+    const scalarEval = await check({ 'SKILL.md': FM('eval: "not-a-map"\n') });
+    expect(rules(scalarEval)).toContain('b/frontmatter-shape');
+    const flowEval = await check({ 'SKILL.md': FM('eval: { pass: true }\n') });
+    expect(rules(flowEval)).toContain('b/frontmatter-ambiguous');
+  });
+  test('a key no harness is known to ignore is refused with a gskills sync hint', async () => {
+    const v = await check({ 'SKILL.md': FM('runs-on-load: yes\n') });
+    expect(rules(v)).toEqual(['b/frontmatter-unknown-key']);
+    expect(v.refusals[0].fix).toContain('Run gskills sync to update your client');
   });
   test('a duplicate key, an alias, a byte-order mark and a carriage return are ambiguous', async () => {
     for (const body of [FM('name: other\n'), FM('tags: *anchor\n'), '\ufeff' + FM(), FM().replace('description: A demo skill.\n', 'description: A demo skill.\r\n')]) {
@@ -201,6 +228,12 @@ describe('frontmatter', () => {
     expect(fm.problems).toEqual([]);
     expect(fm.data.description).toBe('2024 annual review helper');
   });
+  for (const key of ['do_not_use_when:', 'use_when:\n  -', 'eval:\n  run_id:', 'eval:\n  panel:\n    -']) {
+    test('control characters are refused in ' + key, async () => {
+      const v = await check({ 'SKILL.md': FM(key + ' "value\\u001b[31m"\n') });
+      expect(rules(v)).toContain('b/control-chars');
+    });
+  }
   test('escape sequences in a description are refused and never printed raw', async () => {
     const v = await check({ 'SKILL.md': '---\nname: demo\ndescription: "Hi \\u001b[31mred"\n---\n' });
     expect(rules(v)).toEqual(['b/control-chars']);

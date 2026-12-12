@@ -33,12 +33,17 @@ export function readText(root, rel) {
   return buf.toString("utf8");
 }
 
-export function finding(rule, path, line, message) {
-  return { rule, path, line, message };
+export function finding(rule, path, line, message, extra = null) {
+  return extra ? { rule, path, line, message, ...extra } : { rule, path, line, message };
+}
+
+export function warning(rule, code, path, line, message, extra = null) {
+  return { rule, code, path, line, message, severity: "warning", ...(extra ?? {}) };
 }
 
 export function format(f) {
-  return (f.line ? f.path + ":" + f.line : f.path) + "  " + f.rule + "  " + f.message;
+  const tag = f.code ? f.rule + "/" + f.code : f.rule;
+  return (f.line ? f.path + ":" + f.line : f.path) + "  " + tag + "  " + f.message;
 }
 
 export function lineOf(text, index) {

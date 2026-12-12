@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "source": "coverage/gbrain-skills.json",
+  "description": "Upstream-locked GBrain-origin skills carried byte-identically by gskills (disposition === \"move\" and maintained_in !== \"gskills\"). Must stay in sync with coverage/gbrain-skills.json; fail closed if missing or invalid.",
+  "skills": [
+    "academic-verify",
+    "archive-crawler",
+    "article-enrichment",
+    "ask-user",
+    "blog-ingest",
+    "brain-pdf",
+    "briefing",
+    "bulk-ingestion",
+    "citation-graph-ingest",
+    "cold-start",
+    "company-brainify",
+    "conversation-archive",
+    "cron-scheduler",
+    "cross-modal-review",
+    "daily-task-manager",
+    "daily-task-prep",
+    "fact-check",
+    "meeting-ingestion",
+    "perplexity-research",
+    "reports",
+    "research-compendium",
+    "strategic-reading",
+    "two-tier-extraction",
+    "voice-note-ingest",
+    "webhook-transforms"
+  ]
+}
