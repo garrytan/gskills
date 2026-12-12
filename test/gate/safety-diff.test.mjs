@@ -107,6 +107,7 @@ describe("cross-family model enforcement", () => {
     expect(modelFamily("openrouter/google/gemini-4-carbon")).toBe("google");
     expect(modelFamily("anthropic/claude-opus-5-5")).toBe("anthropic");
     expect(modelFamily("openai/gpt-6.2-sol")).toBe("openai");
+    expect(modelFamily("gpt-6.3-astra")).toBe("openai");
     expect(modelFamily("gpt-6.2-astra")).toBe("openai");
     expect(modelFamily("claude-opus-5-5")).toBe("anthropic");
     expect(modelFamily("gemini-4-neon")).toBe("google");
@@ -121,6 +122,7 @@ describe("cross-family model enforcement", () => {
     expect(() => assertCrossFamily("google/gemini-4-neon", "google/gemini-4-carbon")).toThrow("cross-family audit required");
     expect(() => assertCrossFamily("openrouter/google/gemini-4-neon", "google/gemini-4-argon")).toThrow("cross-family audit required");
     expect(() => assertCrossFamily("anthropic/claude-opus-5-5", "anthropic/claude-sonnet-5-5")).toThrow("cross-family audit required");
+    expect(() => assertCrossFamily("openai/gpt-6.2-sol", "openai/gpt-6.3-astra")).toThrow("cross-family audit required");
     expect(() => assertCrossFamily("openai/gpt-6.2-sol", "openai/gpt-6.2-astra")).toThrow("cross-family audit required");
     expect(() => assertCrossFamily(undefined, "google/gemini-4-carbon")).toThrow("--author-model is required");
     expect(() => assertCrossFamily("", "anthropic/claude-opus-5-5")).toThrow("--author-model is required");
@@ -130,6 +132,7 @@ describe("cross-family model enforcement", () => {
 
   test("allows distinct provider families and human-authored edits", () => {
     expect(assertCrossFamily("google/gemini-4-neon", "anthropic/claude-opus-5-5")).toEqual({ authorFamily: "google", auditorFamily: "anthropic" });
+    expect(assertCrossFamily("google/gemini-4-neon", "openai/gpt-6.3-astra")).toEqual({ authorFamily: "google", auditorFamily: "openai" });
     expect(assertCrossFamily("google/gemini-4-neon", "openai/gpt-6.2-sol")).toEqual({ authorFamily: "google", auditorFamily: "openai" });
     expect(assertCrossFamily("openai/gpt-6.2-sol", "anthropic/claude-opus-5-5")).toEqual({ authorFamily: "openai", auditorFamily: "anthropic" });
     expect(assertCrossFamily("user", "anthropic/claude-opus-5-5")).toEqual({ authorFamily: null, auditorFamily: "anthropic" });
@@ -835,10 +838,12 @@ describe("Option-B Pass-3 hardening regressions", () => {
   test("routed provider prefixes resolve inner model family or fail closed as unknown", () => {
     expect(modelFamily("vertex_ai/gemini-4-neon")).toBe("google");
     expect(modelFamily("bedrock/anthropic.claude-opus-5-5")).toBe("anthropic");
+    expect(modelFamily("azure/gpt-6.3-astra")).toBe("openai");
     expect(modelFamily("azure/gpt-6.2-astra")).toBe("openai");
     expect(modelFamily("custom-gw/mystery-x1")).toBe("unknown");
     expect(() => assertCrossFamily("google/gemini-4-neon", "vertex_ai/gemini-4-carbon")).toThrow("cross-family audit required");
     expect(() => assertCrossFamily("bedrock/anthropic.claude-opus-5-5", "anthropic/claude-opus-5-5")).toThrow("cross-family audit required");
+    expect(() => assertCrossFamily("azure/gpt-6.2-sol", "openai/gpt-6.3-astra")).toThrow("cross-family audit required");
     expect(() => assertCrossFamily("azure/gpt-6.2-sol", "openai/gpt-6.2-astra")).toThrow("cross-family audit required");
     expect(() => assertCrossFamily("google/gemini-4-neon", "custom-gw/mystery-x1")).toThrow("cannot determine provider family");
   });
