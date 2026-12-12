@@ -1,8 +1,9 @@
 import { expect, test } from 'bun:test';
+import cp from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { catalogFiles, isCatalog, withCatalogLeases } from '../../lib/install/catalog-rollback.mjs';
-import { Journal, journalUnsettled, rollback, rollbackIncomplete, rollbackInProgress } from '../../lib/install/journal.mjs';
+import { inspectJournal, Journal, journalUnsettled, readRollbackJournal, rollback, rollbackIncomplete, rollbackInProgress } from '../../lib/install/journal.mjs';
 import { saveFirst, takeLock } from '../../lib/install/main.mjs';
 import { autoCaptureOpenclaw, sessionSave } from '../../lib/install/mine.mjs';
 import { hostLauncherKind, hostLauncherPath, writeHostLauncher } from '../../lib/install/mine-host.mjs';
@@ -13,7 +14,7 @@ import { syncLauncherKind, writeSyncLauncher } from '../../lib/install/schedule.
 import { gskillsPaths, pathDigest, shellQuote, writeJson } from '../../lib/install/util.mjs';
 import { releaseLease, tryAcquireLease } from '../../packages/core/src/resolver/lock.ts';
 import { encodeVectors } from '../../packages/core/src/resolver/vectors.ts';
-import { REPO, fireHook, gskills, install, jsonError, makeEnv, readJson, run, shimBin, testDir, whichReal } from './helpers.mjs';
+import { REPO, fireHook, gskills, install, jsonError, makeEnv, makeSource, readJson, run, shimBin, testDir, whichReal } from './helpers.mjs';
 
 function ok(result) {
   expect(result.status, result.out).toBe(0);
@@ -1433,4 +1434,130 @@ test('interrupted Codex migration rollback eligibility and malformed journal sha
     }
   }
 }, 180_000);
+
+test('shared journal contract enforces OpenClaw stage-0 vs host capture, legacy complete+incomplete recovery, resume non-mutation, and under-lock TOCTOU checks', () => {
+  const makeOcFixture = (label) => {
+    const root = testDir('shared-jrn-oc-' + label);
+    const src = makeSource(root, 'skills-v1');
+    const ocState = path.join(root, 'oc-state');
+    const wsMain = path.join(root, 'ws-main');
+    fs.mkdirSync(path.join(wsMain, 'skills', 'host-sk'), { recursive: true });
+    fs.writeFileSync(path.join(wsMain, 'skills', 'host-sk', 'SKILL.md'), '---\nname: host-sk\ndescription: host skill\n---\nHost v1.\n');
+    fs.mkdirSync(ocState, { recursive: true });
+    fs.writeFileSync(path.join(ocState, 'openclaw.json'), JSON.stringify({
+      agents: { list: [{ id: 'main', default: true, workspace: wsMain }] },
+      skills: { load: { extraDirs: [] } },
+    }, null, 2));
+    const binDir = path.join(root, 'oc-bin');
+    fs.mkdirSync(binDir, { recursive: true });
+    const ocBin = path.join(binDir, 'openclaw');
+    fs.writeFileSync(ocBin, `#!${process.execPath}
+const args = process.argv.slice(2);
+const fs = require('node:fs');
+const cfgPath = process.env.OPENCLAW_STATE_DIR + '/openclaw.json';
+const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+if (args[0] === '--version') { console.log('2026.9.24'); process.exit(0); }
+if (args[0] === 'agents' && args[1] === 'list') { console.log(JSON.stringify(cfg.agents.list)); process.exit(0); }
+if (args[0] === 'skills' && args[1] === 'list') { console.log(JSON.stringify({ skills: [] })); process.exit(0); }
+if (args[0] === 'config' && args[1] === 'get') {
+  if (args[2] === 'agents') { console.log(JSON.stringify(cfg.agents)); process.exit(0); }
+  if (args[2] === 'skills.load.extraDirs') { console.log(JSON.stringify(cfg.skills?.load?.extraDirs ?? [])); process.exit(0); }
+  console.log('null'); process.exit(0);
+}
+if (args[0] === 'config' && args[1] === 'set') {
+  if (args[2] === 'skills.load.extraDirs') { cfg.skills = cfg.skills || {}; cfg.skills.load = cfg.skills.load || {}; cfg.skills.load.extraDirs = JSON.parse(args[3]); fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2)); }
+  process.exit(0);
+}
+process.exit(0);
+`);
+    fs.chmodSync(ocBin, 0o755);
+    const env = makeEnv(root, {
+      PATH: binDir + ':' + process.env.PATH,
+      OPENCLAW_STATE_DIR: ocState,
+      GSKILLS_STATE_ROOT: path.join(root, 'resolver'),
+    });
+    ok(install(src, ['--harness', 'openclaw', '--yes'], env));
+    const paths = gskillsPaths(env);
+    const stockSkill = fs.readdirSync(paths.skills).find((d) => fs.existsSync(path.join(paths.skills, d, 'SKILL.md')));
+    fs.appendFileSync(path.join(paths.skills, stockSkill, 'SKILL.md'), '\n# edited stock skill\n');
+    fs.writeFileSync(path.join(wsMain, 'skills', 'host-sk', 'SKILL.md'), '---\nname: host-sk\ndescription: host skill\n---\nHost v2.\n');
+    return { root, src, env, paths, stockSkill };
+  };
+
+  const stockInMineMain = (paths, name) => {
+    if (!fs.existsSync(path.join(paths.mine, '.git'))) return false;
+    const r = cp.spawnSync('git', ['-C', paths.mine, 'ls-tree', '--name-only', 'refs/heads/main', 'skills/'], { encoding: 'utf8' });
+    return r.status === 0 && r.stdout.includes('skills/' + name);
+  };
+
+  // Table-driven OpenClaw mine save contract:
+  // - Control absent/settled: both stock Stage-0 save and independent host capture run.
+  // - Untrusted/malformed/unknown-status (including complete + bad fields, empty touched object, unknown status + rollback_incomplete):
+  //   stock Stage-0 save is blocked (not committed to main), independent host capture STILL succeeds, and command fails with GSKILLS_PARTIAL_INSTALL.
+  // - Valid legacy complete + rollback_incomplete: recognized as requiring recovery (never classified corrupt, never silently bypassed, recoverable via --host-steps-done).
+  const cases = [
+    { label: 'absent', doc: null, expectInspect: 'null', expectExit: 0, expectStock: true, expectHost: true },
+    { label: 'settled-complete', doc: { schema_version: 1, id: 'ok-1', status: 'complete', touched: [] }, expectInspect: 'complete', expectExit: 0, expectStock: true, expectHost: true },
+    { label: 'bad-complete-inc-str', doc: { schema_version: 1, id: 'x', status: 'complete', rollback_incomplete: true, unhandled_ops: 'bad' }, expectInspect: 'undefined', expectExit: 1, expectStock: false, expectHost: true },
+    { label: 'bad-complete-touched-str', doc: { schema_version: 1, id: 'x', status: 'complete', touched: 'bad' }, expectInspect: 'undefined', expectExit: 1, expectStock: false, expectHost: true },
+    { label: 'bad-complete-touched-emptyobj', doc: { schema_version: 1, id: 'x', status: 'complete', touched: [{}] }, expectInspect: 'undefined', expectExit: 1, expectStock: false, expectHost: true },
+    { label: 'bad-complete-touched-blankpath', doc: { schema_version: 1, id: 'x', status: 'complete', touched: [{ path: '   ' }] }, expectInspect: 'undefined', expectExit: 1, expectStock: false, expectHost: true },
+    { label: 'bad-mystery-inc', doc: { schema_version: 1, id: 'x', status: 'mystery', rollback_incomplete: true, unhandled_ops: [] }, expectInspect: 'undefined', expectExit: 1, expectStock: false, expectHost: true },
+    { label: 'bad-mystery-restore', doc: { schema_version: 1, id: 'x', status: 'mystery', touched: [{ path: '/a', catalog_restore: true }] }, expectInspect: 'undefined', expectExit: 1, expectStock: false, expectHost: true },
+    { label: 'legacy-complete-inc-valid', doc: { schema_version: 1, id: 'leg-1', status: 'complete', rollback_incomplete: true, touched_restored: true, touched: [], ops: [{ id: 'op-1', kind: 'muse_plugin_detach', target: '/m', status: 'applied' }], unhandled_ops: [{ id: 'op-1', kind: 'muse_plugin_detach', target: '/m' }] }, expectInspect: 'complete', expectExit: 1, expectStock: false, expectHost: false },
+  ];
+
+  for (const c of cases) {
+    const h = makeOcFixture(c.label);
+    if (c.doc === null) fs.rmSync(h.paths.journal, { force: true });
+    else writeJson(h.paths.journal, c.doc);
+
+    const inspected = inspectJournal(h.paths);
+    const kind = inspected === null ? 'null' : inspected === undefined ? 'undefined' : inspected.status;
+    expect(kind, c.label).toBe(c.expectInspect);
+
+    const res = gskills(['mine', 'save', '--json'], h.env);
+    expect(res.status, c.label + ': ' + res.out).toBe(c.expectExit);
+    expect(stockInMineMain(h.paths, h.stockSkill), c.label + ' stock').toBe(c.expectStock);
+    const line = res.stdout.trim().split('\n').reverse().find((l) => l.startsWith('{'));
+    const body = line ? JSON.parse(line) : null;
+    expect(Boolean(body?.host?.saved?.some((s) => s.name === 'host-sk')), c.label + ' host').toBe(c.expectHost);
+
+    if (c.expectExit !== 0) {
+      expect(jsonError(res)?.code, c.label).toBe('GSKILLS_PARTIAL_INSTALL');
+    }
+    if (c.label === 'legacy-complete-inc-valid') {
+      // Valid legacy complete + rollback_incomplete stays recoverable via --host-steps-done on both entry points.
+      expect(rollbackIncomplete(inspected)).toBe(true);
+      expect(doctor(h.paths, h.env).code).toBe('GSKILLS_PARTIAL_INSTALL');
+      ok(gskills(['rollback', '--host-steps-done', '--json'], h.env));
+      expect(readJson(h.paths.journal).status).toBe('rolled_back');
+    }
+  }
+
+  // Resume non-mutation: malformed failed/running journals missing touched/steps fail closed with zero disk mutation.
+  const { paths, env } = fixture();
+  for (const badResume of [
+    { schema_version: 1, id: 'bad-res-1', status: 'failed' },
+    { schema_version: 1, id: 'bad-res-2', status: 'running', touched: [] },
+    { schema_version: 1, id: 'bad-res-3', status: 'mystery', rollback_incomplete: true, unhandled_ops: [] },
+  ]) {
+    writeJson(paths.journal, badResume);
+    const before = fs.readFileSync(paths.journal, 'utf8');
+    const res = install(REPO, ['--resume', '--json'], env);
+    const err = refuse(res, 'GSKILLS_PARTIAL_INSTALL');
+    expect(err.side_effects).toBe('none');
+    expect(err.context?.reason).toBe('untrusted_journal');
+    expect(fs.readFileSync(paths.journal, 'utf8')).toBe(before);
+  }
+
+  // Under-lock TOCTOU check: readRollbackJournal rejects concurrent journal swap/appearance and fails closed on corruption.
+  writeJson(paths.journal, { schema_version: 1, id: 'id-b', status: 'complete', touched: [] });
+  expect(() => readRollbackJournal(paths, 'id-a')).toThrow(/Another gskills command finished/);
+  expect(() => readRollbackJournal(paths, null)).toThrow(/Another gskills command finished/);
+  expect(readRollbackJournal(paths, 'id-b')?.id).toBe('id-b');
+  fs.writeFileSync(paths.journal, '{corrupt');
+  expect(readRollbackJournal(paths, 'id-b')).toBeUndefined();
+}, 180_000);
+
 
