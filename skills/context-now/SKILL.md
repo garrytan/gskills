@@ -1,20 +1,13 @@
 ---
 name: context-now
 version: 1.0.0
-description: |
-  Read the clock and the calendar before any claim about time. Before saying
-  what day or time it is, how long until something, whether the user is late,
-  or what is next on their calendar, run one script that prints the time where
-  the user is and their meetings from GBrain's calendar pages; never work out
-  a time zone or a countdown in your head.
+description: "Read the machine clock and GBrain calendar pages before stating the user's current local time, date, countdown, or upcoming call; never compute a clock offset or countdown from memory."
 triggers:
-  - "what time is it"
+  - "check my current local time and calendar"
   - "how long until my next meeting"
-  - "am I late"
+  - "am I late for my call"
   - "what's next on my calendar"
-  - "when is my next call"
-  - "what day is it"
-  - "how much time do I have before"
+  - "when is my next call today"
 tools:
   - exec
   - search
@@ -48,7 +41,7 @@ Run the script before you say any of these:
 
 - today's date or day of the week, or the time of day;
 - how long until something, or how long ago something was;
-- whether the user is late, free, or in a meeting;
+- whether the user is behind for an upcoming calendar call, free, or currently booked;
 - what is next on the calendar, or what just happened;
 - "this morning", "tonight", "tomorrow" about a real event.
 

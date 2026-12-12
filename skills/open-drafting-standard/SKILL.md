@@ -1,19 +1,15 @@
 ---
 name: open-drafting-standard
 version: 1.0.0
-description: |
-  Clean-room engineering drafting and GD&T reference standard covering sheet
-  layouts, title blocks, orthographic projection conventions, preferred scales,
-  datum reference frames, general tolerance classes, and dimensioning clearances.
-  Works standalone for drawing audits and tolerance reviews, and as a composed
-  domain-law dependency for spec-sheet and blueprint generators.
+description: "Clean-room open drafting reference standard covering general linear and angular tolerance classes, over-constrained dimension chains, GD&T datum frame rules and MMC flatness validity, extension line gaps and stacked dimension spacing, and ANSI B / ISO A4-A3 sheet layouts and title blocks."
 triggers:
+  - "open drafting standard"
   - "check engineering drawing tolerances"
-  - "audit this mechanical drawing against drafting standards"
-  - "review GD&T datum frame and callouts"
-  - "verify drawing title block and projection convention"
-  - "mechanical drafting standard rules"
-  - "check sheet layout and tolerance stackup conventions"
+  - "audit gd&t datum frame and callouts"
+  - "flag over-constrained dimension chains"
+  - "mmc modifier validity on geometric tolerances"
+  - "extension line gaps and dimension spacing"
+  - "ansi b and iso sheet layout title block"
 tools:
   - read
 mutating: false
@@ -22,8 +18,8 @@ proactive: on-request
 
 # Open Engineering Drafting Standard
 
-Normative clean-room drafting rules for mechanical and electromechanical part
-drawings, inspection blueprints, and component specification sheets. Synthesizes
+Normative clean-room drafting specification for trimmed ISO/ANSI sheet layouts, title-block
+schemas, general tolerance classes, dimension spacing, and component specification sheets. Synthesizes
 widely established international orthographic drafting and geometric tolerancing
 conventions in original operational prose.
 

@@ -1,17 +1,12 @@
 ---
 name: web-screenshot
 version: 1.0.0
-description: |
-  Capture a clean, readable screenshot of a web page, chart, dashboard or
-  interactive visualization, check it with a vision model, and retake it until
-  it passes (up to three tries). Delivers the best image with its source URL,
-  viewport and score. Use it when an image will be shared, embedded or kept as
-  evidence.
+description: "Capture a clean, readable headless-browser PNG screenshot of a live web URL (webpage, public dashboard, or online metrics page), grade legibility with a vision model, and retake up to three times until readable."
 triggers:
-  - "screenshot this page"
-  - "screenshot this site"
-  - "take a screenshot of this chart"
-  - "capture this visualization"
+  - "screenshot this web URL"
+  - "screenshot this webpage or site"
+  - "capture a clean PNG screenshot of this public dashboard URL"
+  - "headless Chrome web screenshot of https URL"
   - "web screenshot"
 tools:
   - exec

@@ -1,13 +1,7 @@
 ---
 name: refactor
 version: 1.0.0
-description: |
-  Tidy a codebase without breaking it, and only with the owner's say-so.
-  Scans for the largest files, the longest functions and copied blocks,
-  reports the few changes worth making with their risk, and waits for a yes.
-  Before removing anything that looks dead or odd, finds out why it's there.
-  Behaviour stays the same, tests run before and after, one change per
-  commit.
+description: "Tidy a codebase without breaking it, and only with the owner's say-so. Scans for the largest files, the longest functions and copied blocks, reports the few changes worth making with their risk, and waits for a yes. Before removing anything that looks dead or odd, finds out why it's there. Behaviour stays the same, tests run before and after, one change per commit."
 triggers:
   - "refactor this"
   - "clean up this codebase"
@@ -22,6 +16,8 @@ tools:
 mutating: true
 proactive: on-request
 env: []
+hardening_docs:
+  - hardening.md
 ---
 
 # Refactor: report first, change only what's approved

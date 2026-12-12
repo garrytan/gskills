@@ -1,11 +1,11 @@
 ---
 name: stage-interview-prep
 version: 1.0.0
-description: "Prepare a host to moderate a public fireside chat, keynote dialogue, or conference panel with a public figure by building a sourced guest brief from recent talks, podcasts, and essays with fresh talking points and follow-up prompts."
+description: "Prepare a host to moderate an on-stage fireside chat, keynote dialogue, or conference panel with a public figure by building a sourced guest brief from recent talks, podcasts, and essays with fresh talking points and follow-up prompts."
 triggers:
   - "I'm interviewing a guest on stage"
   - "prep me to host a fireside with"
-  - "host questions for my on-stage fireside"
+  - "on-stage fireside host brief and moderator prompts"
   - "I'm moderating a conversation with"
   - "guest prep for the fireside I'm hosting"
   - "what has the fireside guest said recently"

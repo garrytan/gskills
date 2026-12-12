@@ -1,12 +1,7 @@
 ---
 name: single-page-html
 version: 1.0.0
-description: |
-  Turn a Markdown document into one self-contained HTML file: styles and
-  local images inlined, no requests to the network, readable in any browser
-  offline or as an email attachment. Refuses a document that would load
-  files from the web, and checks the result for leftover network
-  references before handing it over.
+description: "Convert a Markdown document into an offline single-page HTML bundle with inlined local assets, strictly refusing external network references, raw unsafe HTML, or credentialed links before delivery."
 triggers:
   - "single html file"
   - "self-contained html"
@@ -19,6 +14,8 @@ tools:
   - write
 mutating: false
 proactive: on-request
+hardening_docs:
+  - hardening.md
 ---
 
 # Single-page HTML

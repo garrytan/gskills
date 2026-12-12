@@ -1,12 +1,7 @@
 ---
 name: make-doc
 version: 1.0.0
-description: |
-  Turn Markdown or notes into a Word document (.docx) in a clean house style:
-  one sans-serif face, black text, left-aligned, real Word heading styles so
-  the outline and table of contents work, proper bullet and numbered lists,
-  tables, links and embedded images. Opens in Word, Pages and LibreOffice and
-  imports cleanly into Google Docs. Runs locally with no packages.
+description: "Turn Markdown or notes into a Word document (.docx) in a clean house style: one sans-serif face, black text, left-aligned, real Word heading styles so the outline and table of contents work, proper bullet and numbered lists, tables, links and embedded images. Opens in Word, Pages and LibreOffice and imports cleanly into Google Docs. Runs locally with no packages."
 triggers:
   - "make a word doc"
   - "docx"

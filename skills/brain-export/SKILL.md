@@ -1,15 +1,13 @@
 ---
 name: brain-export
 version: 1.0.0
-description: |
-  Zip a folder or selection of pages with the folder structure kept, after a
-  privacy check when it is meant for someone else; read-only.
+description: "Export a folder or selection of GBrain Markdown notes as a zip bundle preserving vault folder structure, running a privacy check before sharing with a collaborator; read-only."
 triggers:
-  - "zip my notes"
-  - "zip archive of"
-  - "markdown files as a zip"
-  - "export a folder as zip"
-  - "download the folder"
+  - "zip my brain notes"
+  - "zip archive of my notes under"
+  - "export a brain notes folder as zip"
+  - "markdown notes as a zip for another editor"
+  - "brain-export"
 mutating: false
 writes_pages: false
 proactive: on-request
@@ -18,7 +16,7 @@ env:
   - BRAIN_DIR
 ---
 
-# Brain export: a folder of notes as a zip
+# Brain export: bundle a GBrain notes folder
 
 Sometimes the user wants the files themselves: a research folder to hand to a collaborator, a project's notes to open in another tool, a backup of one area. This skill builds the zip and delivers it. It never changes the notes.
 

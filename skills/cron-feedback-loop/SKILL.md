@@ -1,14 +1,7 @@
 ---
 name: cron-feedback-loop
 version: 1.0.0
-description: |
-  When the user complains about an automatic, recurring output
-  (a weekly email or roundup, a morning briefing, a monthly summary, an alert
-  or ping, a digest), turn that complaint into one small fix: find the exact
-  rule, filter, threshold or template line that causes it (duplicates, wrong
-  items included, the important item buried, wrong counts), change only that,
-  replay it on the inputs that showed the problem, and log the before and
-  after so the next round starts from there. No rewrites.
+description: "Turn a user complaint about a recurring scheduled digest, morning briefing, or alert (false positives, duplicates, missed items, wrong counts, or noisy pings) into one surgical filter or threshold fix, replayed on failing inputs and recorded before and after without rewriting from scratch."
 triggers:
   - "this digest is useless"
   - "too many false positives"
@@ -17,7 +10,7 @@ triggers:
   - "the alert keeps pinging me about"
   - "fix the cron output"
   - "tune this recurring report"
-  - "stop flagging this"
+  - "stop flagging noisy items in the alert"
 tools:
   - exec
   - read

@@ -1,15 +1,10 @@
 ---
 name: automate-workflow
 version: 1.0.0
-description: |
-  Turn a repeated work or personal workflow into a reusable, event-driven
-  agent skill. Starts from the goal, removes redundant by-hand steps, elicits
-  tacit decision rules, source-of-truth precedence, destination done checks,
-  claim-before-act idempotency and prompt-injection isolation, then scaffolds
-  a verified SKILL.md that promotes from dry-run to draft-first to unattended
-  automation and hands off to gskills mine, gskills guard and scheduler skills.
+description: "Turn a repeated work or personal workflow into a structured automation spec and verified event-driven agent skill (with optional deterministic precheck and claim helper scripts, tacit decision rules, destination done checks, untrusted-input isolation, and dry-run to draft-first to unattended promotion)."
 triggers:
   - "automate this workflow"
+  - "turn this repeated workflow into an automated agent skill and spec"
   - "turn this process into a skill"
   - "build an automation skill for"
   - "compile this workflow into a skill"

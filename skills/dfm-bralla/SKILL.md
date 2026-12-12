@@ -1,14 +1,15 @@
 ---
 name: dfm-bralla
 version: 1.0.0
-description: "Design for Manufacturability (DFM) and Design for Assembly (DFA) engineering rules distilled from James Bralla's Design for Manufacturability Handbook (2nd Ed.). Composable standalone for CNC, 3D-print, molding, and assembly audits, or with CAD prototyping, injection molding, sourcing, and hardware blueprint workflows."
+description: "Design for Manufacturability (DFM) and Design for Assembly (DFA) engineering rules from James Bralla's DFM Handbook (2nd Ed.): CNC pocket geometry and internal corner radii, tolerance-cost tradeoffs, heat-set insert boss sizing and rib sink marks, fastener consolidation, and poka-yoke assembly."
 triggers:
+  - "dfm bralla"
   - "dfm review"
-  - "dfa fastener audit"
-  - "cnc manufacturability rules"
-  - "heat-set insert boss sizing"
-  - "tolerance cost tradeoff"
-  - "injection molding tolerances"
+  - "dfa fastener consolidation"
+  - "poka-yoke mistake-proof assembly"
+  - "cnc manufacturability and pocket corner radius"
+  - "tolerance cost tradeoff on cosmetic faces"
+  - "heat-set insert boss sizing and molded rib sink marks"
 tools:
   - read
 mutating: false

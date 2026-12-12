@@ -1,19 +1,17 @@
 ---
 name: cron-doctor
 version: 1.0.0
-description: |
-  A read-only health check of your scheduled jobs and the data they keep
-  fresh. From each job's run log it finds failure streaks, runs that never
-  finished, jobs that went silent, jobs that run but report nothing, stale
-  outputs and jobs with no logging; for each data source you name it checks
-  the newest file against the freshness limit you set. Prints a grouped
-  report and changes nothing.
+description: "Read-only health audit of scheduled jobs, crontabs, and data freshness: runs doctor.mjs on run logs and output freshness for failure streaks or silent jobs, and reviews crontab entries for DST traps, missing flock locking, PATH gaps, and silent log redirection without changing anything."
 triggers:
   - "cron doctor"
+  - "crontab audit"
+  - "diagnose broken crontab"
+  - "cron DST"
+  - "cron flock"
+  - "audit crontab for DST flock PATH and logging"
   - "which cron jobs are broken"
   - "cron health check"
   - "are my scheduled jobs running"
-  - "is my data fresh"
   - "check data freshness"
   - "cron report card"
 tools:
@@ -103,9 +101,31 @@ ignoring hidden files.
 
 ## Reading the scheduler too
 
-The logs say what the job did; the scheduler says what it was asked to do.
-When the harness or crontab is reachable, also look for:
+`doctor.mjs` only reads `jobs.json`, `sources.json`, and JSONL run logs; it
+does not parse crontabs. The logs say what the job did; the scheduler says what
+it was asked to do. When the user supplies a crontab or `crontab -l` is
+reachable, inspect the entries read-only (never edit the crontab) and flag:
 
+- **DST / timezone traps**: fixed-time schedules in local DST transition hours
+  (North American zones skip `02:00–02:59` on spring-forward and repeat
+  `01:00–01:59` on fall-back; UK (`Europe/London`) skips `01:00–01:59` on
+  spring-forward and repeats `01:00–01:59` on fall-back; Central European
+  zones skip and repeat `02:00–02:59`; other zones use different local
+  windows). Behavior is daemon-dependent: Vixie/Debian cron and cronie run
+  skipped fixed-time jobs soon after spring-forward and avoid re-running the
+  repeated fall-back hour, whereas other schedulers can skip or double-fire.
+  `CRON_TZ=UTC` is honored by cronie, whereas Debian/Ubuntu Vixie
+  cron (`cron` 3.0pl1), macOS BSD cron, and BusyBox cron silently ignore
+  `CRON_TZ=`—on those daemons, run the host/daemon in UTC (`TZ=UTC`) or move
+  jobs outside local transition windows;
+- **Missing overlap locking (`flock`)**: frequent or long-running jobs without
+  `flock -n` (or an equivalent lockfile) that can pile up concurrent runs;
+- **Minimal `PATH` and environment**: bare commands (`node`, `bun`, `python3`,
+  `psql`, `uv`) without an explicit `PATH=` header or absolute binary paths;
+- **Log redirection and syntax hazards**: missing `>> /path/to/log 2>&1` or
+  `>/dev/null 2>&1` discarding errors, unescaped `%` characters in commands
+  (cron turns bare `%` into a newline unless escaped as `\%`), and unchecked
+  exit status;
 - a job whose model was retired or renamed by its provider (compare with the
   provider's current model list, or [config/models.json](../../config/models.json));
 - a user-facing job whose delivery is switched off;
