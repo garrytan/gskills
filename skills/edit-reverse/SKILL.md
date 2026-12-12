@@ -14,6 +14,8 @@ tools:
   - write
 mutating: false
 proactive: on-request
+hardening_docs:
+  - hardening.md
 ---
 
 # Edit reverse

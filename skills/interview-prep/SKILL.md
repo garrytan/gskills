@@ -1,21 +1,14 @@
 ---
 name: interview-prep
 version: 1.0.0
-description: |
-  Prepare the user for a meeting with people outside their circle: an
-  interview they are giving or running, a podcast, panel or fireside, a
-  partner, customer or investor call, a dinner. Reads what the brain already
-  holds, fills gaps from public sources, and writes a crux-first brief: who
-  each person is, why they matter now, what to ask, what to land, and how a
-  host is likely to steer the conversation.
+description: "Prepare a crux-first guest or attendee prep brief from the user's brain notes and public sources before an upcoming podcast interview, conference panel, customer, investor, or partnership call, or hosted dinner: who each person is, what they have been working on, what to ask, what to land, and how the host is likely to steer."
 triggers:
-  - "interview prep"
-  - "meeting prep brief"
-  - "prep me for my podcast"
+  - "interview prep for my podcast appearance"
+  - "write a meeting prep brief for a partnership or investor call"
   - "prep me for the panel"
-  - "how will the host steer me"
-  - "dinner prep"
-  - "who is at my table"
+  - "how will the podcast host steer me"
+  - "who is at my table at the dinner"
+  - "guest prep brief on who I am meeting with"
 tools:
   - exec
   - search
@@ -48,8 +41,8 @@ A good prep brief is a judgment, not a biography. It tells the user, in the
 first line, who this is, why they are meeting now, and the one thing to do or
 find out. Everything else supports that line.
 
-Use it when the user names an upcoming meeting, interview, podcast, panel or
-event, or forwards an invite. If the user has connected their calendar to the
+Use it when the user names an upcoming external call, podcast appearance, panel, or
+hosted dinner, or forwards a calendar invite with outside guests. If the user has connected their calendar to the
 agent (for example through GBrain's Google integration with their own
 credentials), you may notice an upcoming meeting with outside people and offer
 to prep it.

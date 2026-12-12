@@ -1,12 +1,7 @@
 ---
 name: scratch-space
 version: 1.0.0
-description: |
-  Give the agent one dedicated scratch folder for downloads, build output,
-  caches and other temporary files, with a size limit and age-based cleanup,
-  instead of filling the system temp folder or the home folder. The folder,
-  the size limit and the maximum age are the user's settings; cleanup only
-  ever touches the marked scratch folder.
+description: "Give the agent one dedicated scratch folder for downloads, build output, caches and other temporary files, with a size limit and age-based cleanup, instead of filling the system temp folder or the home folder. The folder, the size limit and the maximum age are the user's settings; cleanup only ever touches the marked scratch folder."
 triggers:
   - "where should I put temporary files"
   - "scratch space"
@@ -23,6 +18,8 @@ env:
   - GSKILLS_SCRATCH_DIR
   - GSKILLS_SCRATCH_MAX_GB
   - GSKILLS_SCRATCH_MAX_AGE_DAYS
+hardening_docs:
+  - hardening.md
 ---
 
 # Scratch space: one sized folder that cleans itself

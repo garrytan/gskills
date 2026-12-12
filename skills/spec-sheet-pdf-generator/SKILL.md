@@ -1,16 +1,14 @@
 ---
 name: spec-sheet-pdf-generator
 version: 1.0.0
-description: |
-  Generate a component specification sheet PDF and multi-view vector SVG
-  blueprint package from a structured JSON payload, with offline parameter
-  linting and rendered-page visual inspection.
+description: "Generate a single-component mechanical specification sheet PDF, multi-view vector SVG, and lint.json report from a structured JSON part payload via scripts/spec-sheet.mjs with offline parameter linting and rendered-page visual inspection."
 triggers:
   - "generate component spec sheet"
-  - "create a spec sheet PDF from JSON"
-  - "render component SVG blueprint from JSON"
-  - "build a spec sheet PDF and vector blueprint"
-  - "lint and build a part specification package"
+  - "create a spec sheet PDF from JSON payload"
+  - "render component SVG and PDF spec sheet from JSON"
+  - "build a mechanical part spec sheet PDF"
+  - "lint and emit a part specification package from JSON"
+  - "single-component spec sheet generator"
 composes:
   - skill: open-drafting-standard
     mode: required
@@ -29,11 +27,11 @@ mutating: true
 proactive: on-request
 ---
 
-# Component Spec Sheet & Blueprint Generator
+# Single-Component Spec Sheet Generator
 
-Build a self-contained component specification package (multi-view vector
+Build a self-contained single-component specification datasheet package (multi-view vector
 `.svg`, standalone `.pdf`, and deterministic `.lint.json` report) from a
-structured JSON payload. All normative conventions come strictly from the
+structured JSON part payload. All normative conventions come strictly from the
 composed `open-drafting-standard` skill; this generator owns the JSON schema,
 offline linter CLI, SVG/PDF emitter, and visual QA pass.
 

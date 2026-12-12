@@ -1,14 +1,15 @@
 ---
 name: slide-craft-tufte
 version: 1.0.0
-description: "Author, restructure, and audit presentation slides and quantitative data charts using Assertion-Evidence claim titles, Edward Tufte chart integrity (proportional scaling, data-ink minimalism, zero chartjunk, small-multiple plots), point-to-pixel typography floors, layout grids, and a two-stage rendered-PNG QA audit. Methodology specification only; companion skills build deck files."
+description: "Author and audit presentation claim titles and quantitative charts using Assertion-Evidence structure, Edward Tufte chart integrity (proportional area scaling and lie factor, zero-baseline bars, data-ink minimalism, small-multiple plots), pixel-to-point typography floors, and screen vs speaker-notes split."
 triggers:
+  - "slide craft tufte"
   - "apply tufte rules to this chart"
   - "assertion-evidence slides"
   - "rewrite my slide titles as claims"
-  - "slide craft rules"
-  - "score my slides on the visual QA checklist"
-  - "declutter this chart for a slide"
+  - "chart proportional area distortion and lie factor"
+  - "small multiples chart layout and truncated y-axis"
+  - "chart typography legibility and speaker notes"
 tools:
   - exec
   - read

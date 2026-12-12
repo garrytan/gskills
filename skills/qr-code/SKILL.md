@@ -1,11 +1,7 @@
 ---
 name: qr-code
 version: 1.0.0
-description: |
-  Make a scannable QR code for a link, any text, Wi-Fi login details or a
-  contact card, as a PNG or SVG file or as text art made of block characters
-  that can be pasted into a chat, a terminal or a code block. Runs locally with
-  no packages and no network.
+description: "Make a scannable QR code for a link, any text, Wi-Fi login details or a contact card, as a PNG or SVG file or as text art made of block characters that can be pasted into a chat, a terminal or a code block. Runs locally with no packages and no network."
 triggers:
   - "make a qr code"
   - "qr code for this link"
@@ -16,6 +12,8 @@ tools:
   - exec
 mutating: false
 proactive: on-request
+hardening_docs:
+  - hardening.md
 ---
 
 # QR code

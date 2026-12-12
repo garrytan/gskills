@@ -1,19 +1,14 @@
 ---
 name: meeting-feedback-loop
 version: 1.0.0
-description: |
-  Grade the meeting itself, not the notes: could it have been an email, did it
-  move anything, who did the talking, what was decided. Keeps a private score
-  for each meeting and, once a week, rolls them up into a brief on which
-  kinds of meeting to cut, shorten or replace with a written note, and which
-  advice the user keeps repeating out loud.
+description: "Grade calendar meetings from GBrain transcripts and notes: check async eligibility, speaker share, and decisions per call, then produce a rollup of which meetings to cut or shorten."
 triggers:
   - "was that meeting worth it"
-  - "score my meetings"
+  - "audit calendar meeting ROI"
   - "weekly meeting rollup"
   - "which meetings should I cut"
+  - "score my meetings from this week"
   - "meeting feedback loop"
-  - "too many meetings this week"
 tools:
   - exec
   - search
@@ -30,10 +25,10 @@ audience: owner
 
 # Meeting feedback loop
 
-A calendar fills up on its own. Without a feedback loop it never gets better:
-the same status meeting runs every week, the same advice gets given live five
-times, and nobody notices which hours moved anything. This skill scores each
-meeting on a few honest axes and, weekly, says what to change.
+A calendar fills up on its own. Without an audit loop it never improves:
+the same status sync repeats every week, the same guidance gets given live five
+times, and nobody notices which calendar blocks moved anything. This skill grades
+each recorded call on concrete ROI axes and rolls up what to cut.
 
 It fires when a meeting page with a transcript or notes lands in the brain, and
 on request. catch-up runs the weekly rollup on the first session of a week. At
