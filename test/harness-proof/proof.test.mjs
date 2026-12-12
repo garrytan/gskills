@@ -1625,6 +1625,35 @@ describe('Hermes harness-proof: pinning, strict parser, normalized pricing, and 
     expect(estimateModelUsd('anthropic:claude-opus-5-5', { input: 0, output: 0 }).ok).toBe(false);
   });
 
+  test('Hermes prices GPT-6.3 Astra per request, counting cached input once at the 272K boundary', () => {
+    const short = { input: 100_000, cache_read: 40_000, output: 10_000 };
+    const turn = { input: 200_000, cache_read: 50_000, output: 1_000 };
+    const multi = { input: 400_000, cache_read: 100_000, output: 2_000 };
+    const aggregate = { input: 300_000, output: 1_000 };
+    for (const model of ['openai:gpt-6.3-astra', 'openai/gpt-6.3-astra', 'gpt-6.3-astra']) {
+      for (const [tokens, opts, usd, longPromptTier] of [
+        [short, {}, 0.896, false],
+        [{ input: 272_000, cache_read: 72_000, output: 5_000 }, {}, 1.8288, false],
+        [{ input: 272_001, cache_read: 72_001, output: 5_000 }, { numTurns: 1 }, 3.557601, true],
+      ]) {
+        expect(estimateModelUsd(model, tokens, opts)).toMatchObject({ ok: true, longPromptTier, usd });
+        expect(estimateUsd('hermes', tokens, model, opts)).toBe(usd);
+      }
+      const opts = { requestUsages: [turn, turn], numTurns: 2 };
+      expect(estimateModelUsd(model, multi, opts)).toMatchObject({
+        ok: true, longPromptTier: false, pricingBasis: 'per_request', usd: 2.52,
+      });
+      expect(estimateUsd('hermes', multi, model, opts)).toBe(2.52);
+      expect(estimateModelUsd(model, aggregate, { numTurns: 2 })).toMatchObject({
+        ok: false, code: 'HP_TIERED_AGGREGATE_INDETERMINATE',
+      });
+      expect(estimateUsd('hermes', aggregate, model, { numTurns: 2 })).toBeNull();
+    }
+    expect(estimateModelUsd('openai:gpt-6.2-astra', short)).toMatchObject({
+      ok: true, longPromptTier: false, usd: 0.896,
+    });
+  });
+
   test('verifyGbrainPersonalAgent, verifyHermesFloorCompat, scrubTransientAuth, and verifyCleanUninstall cover Hermes', () => {
     const dir = mkTmp('hp-hermes-verify-');
     const brief = path.join(dir, 'brief.md');

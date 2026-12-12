@@ -84,6 +84,9 @@ export interface LongPromptTier {
  */
 export const ANTHROPIC_LONG_PROMPT_THRESHOLD_TOKENS = 100_000;
 
+/** OpenAI GPT-6.3 Astra long-context boundary: prompts > 272,000 input tokens bill the whole request at long-context rates (developers.openai.com/api/docs/models/gpt-6.3-astra, verified 2026-12-11). */
+const OPENAI_GPT63_LONG_PROMPT_THRESHOLD_TOKENS = 272_000;
+
 /**
  * The flat rates a request of `inputTokens` prompt tokens pays: the
  * `long_prompt` tier when the prompt exceeds its threshold, else the base
@@ -240,11 +243,24 @@ export const CANONICAL_PRICING: Record<string, ModelPricing> = {
   // (re-checked 2026-12-01; standard tier + cached input). Priced so the
   // skill resolver's model picker meters exactly and tier discovery can pick it.
   'openai:gpt-6.2-sol':                   { input:  2.00, output: 10.00, cache_read: 0.10 },
-  // gpt-6-astra and gpt-6.2-astra: list rates from developers.openai.com/api/docs/models/<id>
-  // (re-checked 2026-12-01; standard tier + cached input). Priced so the skill
-  // resolver's model picker meters exactly. Tier discovery ignores the astra suffix.
+  // gpt-6-astra and gpt-6.2-astra: standard rates re-checked 2026-12-01.
+  // gpt-6.3-astra: developers.openai.com/api/docs/models/gpt-6.3-astra (verified 2026-12-11).
+  // Input/output/cache read per MTok: standard <=272K $8/$40/$0.40, long-context >272K $16/$60/$0.80.
+  // Fast mode and OpenAI's 30m/12h cache-write retention tiers are omitted;
+  // cache_write models only Anthropic's 5m TTL.
   'openai:gpt-6-astra':                   { input: 10.00, output: 50.00 },
   'openai:gpt-6.2-astra':                 { input:  8.00, output: 40.00, cache_read: 0.40 },
+  'openai:gpt-6.3-astra':                 {
+    input:  8.00,
+    output: 40.00,
+    cache_read: 0.40,
+    long_prompt: {
+      threshold_tokens: OPENAI_GPT63_LONG_PROMPT_THRESHOLD_TOKENS,
+      input: 16.00,
+      output: 60.00,
+      cache_read: 0.80,
+    },
+  },
   // gpt-6.1-terra: list rate from developers.openai.com/api/docs/models/gpt-6.1-terra
   // (checked 2026-12-01; standard tier + cached input).
   'openai:gpt-6.1-terra':                 { input:  1.00, output:  5.00, cache_read: 0.05 },
