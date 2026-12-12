@@ -824,7 +824,8 @@ describe('read-only provenance, boundary, and eval-freshness lint', () => {
     // Grader drift -> EVAL_STALE; missing evals/ -> EVAL_SUITE_UNAVAILABLE
     const graded = writeSkill(root, 'graded-lint', {
       'SKILL.md': FM('graded-lint', 'Graded skill lint demo.') + '# Graded\n\nInstructions.\n',
-      'evals/manifest.json': JSON.stringify({ schema_version: 1, pass_threshold: 0.9 }) + '\n',
+      'evals/manifest.json': JSON.stringify({ schema_version: 1, skill: 'graded-lint', pass_threshold: 0.9, tasks: [{ id: 't1', file: 'tasks/t1.json' }] }) + '\n',
+      'evals/tasks/t1.json': JSON.stringify({ id: 't1', prompt: 'Check graded lint demo.' }) + '\n',
       'evals/grader.mjs': 'export const ok = true;\n',
     });
     const skillSha = computeSkillContentDigest(graded);
@@ -892,7 +893,9 @@ describe('read-only provenance, boundary, and eval-freshness lint', () => {
         'scripts/start': '#!/bin/sh\necho ok\n',
         'evals/manifest.json': JSON.stringify({ schema_version: 1, skill: 'suite-lint', pass_threshold: 0.9, tasks: [{ id: 't1', file: 'runs/task.json' }] }) + '\n',
         'evals/runs/task.json': JSON.stringify({ id: 't1', prompt: 'Base prompt' }) + '\n',
-        'evals/runs/scratch.log': 'ignored\n',
+        'evals/runs/scratch.log': 'staged log\n',
+        'evals/runs/helper.mjs': 'export const ok = true;\n',
+        'evals/tasks/unreferenced.log': 'inert scratch\n',
       });
       const scriptFile = path.join(suiteSkill, 'scripts', 'start');
       fs.chmodSync(scriptFile, 0o755);
@@ -925,7 +928,18 @@ describe('read-only provenance, boundary, and eval-freshness lint', () => {
           '',
         ].join('\n'),
       );
+      // Unreferenced unstaged task scratch stays inert
+      fs.writeFileSync(path.join(suiteSkill, 'evals', 'tasks', 'unreferenced.log'), 'updated inert scratch\n');
       expect(lintSkillFolder(suiteSkill).findings.filter((f) => f.rule === 'provenance/EVAL_STALE' || f.rule === 'provenance/EVAL_SUITE_UNAVAILABLE')).toEqual([]);
+
+      // Editing staged evals/runs/helper.mjs or evals/runs/scratch.log triggers EVAL_STALE
+      fs.writeFileSync(path.join(suiteSkill, 'evals', 'runs', 'helper.mjs'), 'export const ok = false;\n');
+      expect(lintSkillFolder(suiteSkill).findings.some((f) => f.rule === 'provenance/EVAL_STALE' && f.reason === 'suite_sha256_mismatch')).toBe(true);
+      fs.writeFileSync(path.join(suiteSkill, 'evals', 'runs', 'helper.mjs'), 'export const ok = true;\n');
+
+      fs.writeFileSync(path.join(suiteSkill, 'evals', 'runs', 'scratch.log'), 'mutated staged log\n');
+      expect(lintSkillFolder(suiteSkill).findings.some((f) => f.rule === 'provenance/EVAL_STALE' && f.reason === 'suite_sha256_mismatch')).toBe(true);
+      fs.writeFileSync(path.join(suiteSkill, 'evals', 'runs', 'scratch.log'), 'staged log\n');
 
       // Editing manifest task under evals/runs/ triggers EVAL_STALE
       fs.writeFileSync(path.join(suiteSkill, 'evals', 'runs', 'task.json'), JSON.stringify({ id: 't1', prompt: 'Changed prompt' }) + '\n');
@@ -982,6 +996,87 @@ describe('read-only provenance, boundary, and eval-freshness lint', () => {
       for (const d of lockedDirs) {
         try { fs.chmodSync(d, 0o755); } catch {}
       }
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('C3 legacy when_to_use admission: empty and 600-char scalars warn locally and pass isolated bin/gskills mine add --local-only, while repo lint blocks them and malformed/new-key rejections remain errors', () => {
+    const root = testDir('mine-lint-c3-when-to-use');
+    try {
+      const { env, gs } = makeHome(root);
+      const binPath = path.join(REPO, 'bin', 'gskills');
+      const addEnv = {
+        ...env,
+        PATH: path.dirname(bun()) + ':' + (env.PATH ?? process.env.PATH ?? ''),
+        GSKILLS_STATE_ROOT: path.join(root, 'resolver-state'),
+      };
+      const addLocal = (skillDir) => run(binPath, ['mine', 'add', skillDir, '--local-only', '--json'], addEnv);
+
+      // Copy locked registry + coverage into a mini repo to prove repo lint still blocks legacy when_to_use
+      const miniRepo = path.join(root, 'mini-repo');
+      for (const file of ['config/locked-upstream-skills.json', 'coverage/gbrain-skills.json']) {
+        fs.mkdirSync(path.dirname(path.join(miniRepo, file)), { recursive: true });
+        fs.copyFileSync(path.join(REPO, file), path.join(miniRepo, file));
+      }
+
+      // 1. Legacy empty string, bare empty scalar, and 600-char string when_to_use:
+      //    warning locally in lintSkillFolder, accepted by isolated bin/gskills mine add --local-only,
+      //    and BLOCKED by repo tools/check provenance rule.
+      const longWhen = 'Use when compiling repeatable release checklists. '.repeat(13).trim();
+      expect(longWhen.length).toBeGreaterThan(590);
+      const legacyCases = [
+        ['legacy-empty-quoted', 'when_to_use: ""'],
+        ['legacy-empty-bare', 'when_to_use:'],
+        ['legacy-long-600', 'when_to_use: "' + longWhen + '"'],
+      ];
+      for (const [slug, whenLine] of legacyCases) {
+        const md = '---\nname: ' + slug + '\ndescription: Legacy local skill admission check.\n' + whenLine + '\n---\n\n# ' + slug + '\n\nSteps.\n';
+        const localDir = writeSkill(path.join(root, 'staging'), slug, { 'SKILL.md': md });
+        const lintRes = lintSkillFolder(localDir);
+        expect(lintRes.ok, slug + ' should pass mine lint locally').toBe(true);
+        expect(lintRes.errors).toBe(0);
+        const wFinding = lintRes.findings.find((f) => f.rule === 'provenance/MECE_WHEN_TO_USE_INVALID');
+        expect(wFinding, slug + ' should emit MECE_WHEN_TO_USE_INVALID warning').toMatchObject({ severity: 'warning' });
+        expect(wFinding.fix).toContain('when_to_use');
+
+        const addRes = addLocal(localDir);
+        expect(addRes.status, slug + ' bin/gskills mine add --local-only failed: ' + addRes.out).toBe(0);
+        const payload = JSON.parse(addRes.stdout.trim().split('\n').filter(Boolean).at(-1));
+        expect(payload.skill).toBe(slug);
+        expect(payload.local_only).toBe(true);
+        expect(fs.existsSync(path.join(gs, 'skills', slug, 'SKILL.md'))).toBe(true);
+
+        writeSkill(path.join(miniRepo, 'skills'), slug, { 'SKILL.md': md });
+      }
+
+      const repoCheck = check(miniRepo, { only: ['provenance'] });
+      for (const [slug] of legacyCases) {
+        expect(
+          repoCheck.findings.some((f) => f.path === 'skills/' + slug + '/SKILL.md' && f.code === 'MECE_WHEN_TO_USE_INVALID'),
+          'repo check must still block ' + slug,
+        ).toBe(true);
+      }
+
+      // 2. Prior malformed input rejections, structural checks, and newly introduced Wave-1 key validation STAY fail-closed!
+      const rejectCases = [
+        ['bad-when-array', 'when_to_use:\n  - item one', 'load-check/b/frontmatter-shape'],
+        ['bad-when-control', 'when_to_use: "bad\\u0007bell"', 'load-check/b/control-chars'],
+        ['bad-unquoted-date', 'authored_by: human/maintainer\nupdated_at: 2026-12-11', 'provenance/PROVENANCE_DATE_INVALID'],
+        ['bad-author-key', 'authored_by: unknown-lab/model-9\nupdated_at: "2026-12-11"', 'provenance/PROVENANCE_AUTHOR_INVALID'],
+        ['bad-do-not-use', 'do_not_use_when: []', 'provenance/MECE_DO_NOT_USE_INVALID'],
+      ];
+      for (const [slug, extraFm, expectedRule] of rejectCases) {
+        const md = '---\nname: ' + slug + '\ndescription: Negative rejection check.\n' + extraFm + '\n---\n\n# ' + slug + '\n\nSteps.\n';
+        const badDir = writeSkill(path.join(root, 'staging'), slug, { 'SKILL.md': md });
+        const lintRes = lintSkillFolder(badDir);
+        expect(lintRes.ok, slug + ' must fail mine lint').toBe(false);
+        expect(lintRes.findings.some((f) => f.rule === expectedRule && f.severity === 'error'), slug + ' missing expected error ' + expectedRule).toBe(true);
+
+        const addRes = addLocal(badDir);
+        expect(addRes.status, slug + ' bin/gskills mine add --local-only must refuse').toBe(1);
+        expect(jsonError(addRes)?.code).toBe('GSKILLS_MINE_ADMISSION');
+      }
+    } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
   });

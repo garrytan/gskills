@@ -180,8 +180,25 @@ describe('Round-2 ENG F1 non-routing proof on a real composed catalog near the 6
           expect(Buffer.compare(bSlice, sSlice), 'Binary index section differed: ' + sec).toBe(0);
         }
 
-        // (b) & (e.2) Identical resolveSkills top-k outputs & scores across real engineering prompts,
-        // and ZERO matches on the unique sentinel placed in do_not_use_when.
+        const summarizeGroups = (groups) =>
+          (groups ?? []).map((g) => ({
+            primary: g.primary,
+            status: g.status,
+            required_children: g.required_children,
+            optional_children: g.optional_children,
+          }));
+        const summarizeResolve = (r) => ({
+          picked: (r.suggestions ?? []).map((s) => ({
+            id: s.id,
+            score: s.score,
+            match_strength: s.match_strength,
+          })),
+          composed: summarizeGroups(r.compose?.groups),
+        });
+
+        // (b) & (e.2) Identical resolveSkills top-k outputs, defined match_strength, and
+        // required/optional composed children across real engineering prompts, plus ZERO matches
+        // on the unique sentinel placed in do_not_use_when.
         const prompts = [
           'Generate an engineering blueprint PDF with GD&T callouts and DFM tolerances',
           'Run a reliability DFMEA failure modes and effects analysis for a gearbox assembly',
@@ -190,6 +207,12 @@ describe('Round-2 ENG F1 non-routing proof on a real composed catalog near the 6
           'Lay out a 4-layer KiCad atopile PCB with impedance-controlled traces',
           UNIQUE_NEGATIVE_SENTINEL,
         ];
+        let observedResolvedGroups = 0;
+        let observedResolvedRequired = 0;
+        let observedResolvedOptional = 0;
+        let sampleResolveForStrength = null;
+        let sampleResolveForRequired = null;
+        let sampleResolveForOptional = null;
         for (let idx = 0; idx < prompts.length; idx++) {
           const prompt = prompts[idx];
           const { output: bRes } = await resolveSkills(
@@ -200,15 +223,58 @@ describe('Round-2 ENG F1 non-routing proof on a real composed catalog near the 6
             { message: prompt, harness: 'codex' },
             { runtime: stamped.runtime, catalogs: ['proof'], router: false, env: { ...process.env, HOME: stamped.runtime.paths.stateRoot } },
           );
-          const summarize = (r) => ({
-            picked: (r.suggestions ?? []).map((s) => ({ id: s.id, score: s.score, match: s.match })),
-            composed: (r.compose?.groups ?? []).map((g) => ({ primary: g.primary, status: g.status, children: g.children })),
-          });
-          expect(summarize(sRes), 'resolveSkills mismatch for prompt: ' + prompt).toEqual(summarize(bRes));
+          const bSummary = summarizeResolve(bRes);
+          const sSummary = summarizeResolve(sRes);
+          expect(sSummary, 'resolveSkills mismatch for prompt: ' + prompt).toEqual(bSummary);
           if (prompt.includes(UNIQUE_NEGATIVE_SENTINEL)) {
             expect(sRes.suggestions ?? []).toEqual([]);
+          } else {
+            expect(sSummary.picked.length, 'expected suggestions for prompt: ' + prompt).toBeGreaterThan(0);
+            if (!sampleResolveForStrength) sampleResolveForStrength = sRes;
+            for (const s of sSummary.picked) {
+              expect(typeof s.match_strength, 'match_strength must be defined for ' + s.id).toBe('string');
+              expect(s.match_strength.length).toBeGreaterThan(0);
+            }
+            for (const g of sSummary.composed) {
+              observedResolvedGroups++;
+              expect(Array.isArray(g.required_children)).toBe(true);
+              expect(Array.isArray(g.optional_children)).toBe(true);
+              if (g.required_children.length > 0) {
+                observedResolvedRequired++;
+                if (!sampleResolveForRequired) sampleResolveForRequired = sRes;
+              }
+              if (g.optional_children.length > 0) {
+                observedResolvedOptional++;
+                if (!sampleResolveForOptional) sampleResolveForOptional = sRes;
+              }
+            }
           }
         }
+        expect(observedResolvedGroups).toBeGreaterThan(0);
+        expect(observedResolvedRequired).toBeGreaterThan(0);
+        expect(observedResolvedOptional).toBeGreaterThan(0);
+        expect(sampleResolveForStrength).not.toBeNull();
+        expect(sampleResolveForRequired).not.toBeNull();
+        expect(sampleResolveForOptional).not.toBeNull();
+
+        // Planted-mutation proof for resolveSkills assertions: mutating match_strength,
+        // required_children, or optional_children MUST break summarizeResolve equality.
+        const mutatedStrength = structuredClone(sampleResolveForStrength);
+        mutatedStrength.suggestions[0].match_strength =
+          mutatedStrength.suggestions[0].match_strength === 'weak' ? 'strong' : 'weak';
+        expect(summarizeResolve(mutatedStrength)).not.toEqual(summarizeResolve(sampleResolveForStrength));
+
+        const reqGroupIdx = sampleResolveForRequired.compose.groups.findIndex((g) => g.required_children.length > 0);
+        expect(reqGroupIdx).toBeGreaterThanOrEqual(0);
+        const mutatedReq = structuredClone(sampleResolveForRequired);
+        mutatedReq.compose.groups[reqGroupIdx].required_children = [];
+        expect(summarizeResolve(mutatedReq)).not.toEqual(summarizeResolve(sampleResolveForRequired));
+
+        const optGroupIdx = sampleResolveForOptional.compose.groups.findIndex((g) => g.optional_children.length > 0);
+        expect(optGroupIdx).toBeGreaterThanOrEqual(0);
+        const mutatedOpt = structuredClone(sampleResolveForOptional);
+        mutatedOpt.compose.groups[optGroupIdx].optional_children = ['bogus-child'];
+        expect(summarizeResolve(mutatedOpt)).not.toEqual(summarizeResolve(sampleResolveForOptional));
 
         // (c) & (d.2) Identical compose.ts verdicts AND bounded tok headroom under 6,000 tokens
         const composeConfig = {
@@ -230,6 +296,10 @@ describe('Round-2 ENG F1 non-routing proof on a real composed catalog near the 6
           for (let d = 0; d < ix.n; d++) if (ix.meta(d).id === id) return d;
           return -1;
         };
+        let observedExpandRequired = 0;
+        let observedExpandOptional = 0;
+        let sampleGroupForRequired = null;
+        let sampleGroupForOptional = null;
         for (const parentId of composedParents) {
           const bDoc = findDoc(base.ix, parentId);
           const sDoc = findDoc(stamped.ix, parentId);
@@ -255,9 +325,22 @@ describe('Round-2 ENG F1 non-routing proof on a real composed catalog near the 6
             check: () => {},
           });
 
-          expect(sExp.groupReports.map((g) => ({ primary: g.primary, status: g.status, children: g.children }))).toEqual(
-            bExp.groupReports.map((g) => ({ primary: g.primary, status: g.status, children: g.children })),
-          );
+          const bGroups = summarizeGroups(bExp.groupReports);
+          const sGroups = summarizeGroups(sExp.groupReports);
+          expect(sGroups.length).toBeGreaterThan(0);
+          for (const g of sGroups) {
+            expect(Array.isArray(g.required_children)).toBe(true);
+            expect(Array.isArray(g.optional_children)).toBe(true);
+            if (g.required_children.length > 0) {
+              observedExpandRequired++;
+              if (!sampleGroupForRequired) sampleGroupForRequired = sExp.groupReports;
+            }
+            if (g.optional_children.length > 0) {
+              observedExpandOptional++;
+              if (!sampleGroupForOptional) sampleGroupForOptional = sExp.groupReports;
+            }
+          }
+          expect(sGroups).toEqual(bGroups);
           expect(sExp.diagnostics.map((d) => d.code)).toEqual(bExp.diagnostics.map((d) => d.code));
           expect(['runnable', 'optional_omitted']).toContain(sExp.groupReports[0].status);
 
@@ -274,6 +357,23 @@ describe('Round-2 ENG F1 non-routing proof on a real composed catalog near the 6
               .reduce((sum, c) => sum + (c.meta.tok ?? 0), 0);
           expect(closureTok, parentId + ' required closure tokens must remain <= 6000').toBeLessThanOrEqual(SKILL_TOKEN_BUDGET);
         }
+        expect(observedExpandRequired).toBeGreaterThan(0);
+        expect(observedExpandOptional).toBeGreaterThan(0);
+        expect(sampleGroupForRequired).not.toBeNull();
+        expect(sampleGroupForOptional).not.toBeNull();
+
+        // Planted-mutation proof for expandComposedSkills groupReports assertions.
+        const expandMutReq = structuredClone(sampleGroupForRequired);
+        const expReqIdx = expandMutReq.findIndex((g) => g.required_children.length > 0);
+        expect(expReqIdx).toBeGreaterThanOrEqual(0);
+        expandMutReq[expReqIdx].required_children = [];
+        expect(summarizeGroups(expandMutReq)).not.toEqual(summarizeGroups(sampleGroupForRequired));
+
+        const expandMutOpt = structuredClone(sampleGroupForOptional);
+        const expOptIdx = expandMutOpt.findIndex((g) => g.optional_children.length > 0);
+        expect(expOptIdx).toBeGreaterThanOrEqual(0);
+        expandMutOpt[expOptIdx].optional_children = ['bogus-child'];
+        expect(summarizeGroups(expandMutOpt)).not.toEqual(summarizeGroups(sampleGroupForOptional));
       } finally {
         base.ix.close();
         stamped.ix.close();

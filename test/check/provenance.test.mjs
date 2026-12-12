@@ -112,7 +112,8 @@ describe('tools/check/run.mjs warning channel, --warnings, --fail-on, and allow.
         'name: graded-one\ndescription: Single line description.',
         '\n# Graded One\n\nConcrete instructions.\n',
         {
-          'evals/manifest.json': JSON.stringify({ schema_version: 1, pass_threshold: 0.9 }) + '\n',
+          'evals/manifest.json': JSON.stringify({ schema_version: 1, skill: 'graded-one', pass_threshold: 0.9, tasks: [{ id: 't1', file: 'tasks/t1.json' }] }) + '\n',
+          'evals/tasks/t1.json': JSON.stringify({ id: 't1', prompt: 'Grade sample output.' }) + '\n',
           'evals/grader.mjs': 'export const ok = true;\n',
         },
       );
@@ -272,7 +273,9 @@ describe('tools/check/run.mjs warning channel, --warnings, --fail-on, and allow.
           'scripts/start': '#!/bin/sh\necho hi\n',
           'evals/manifest.json': JSON.stringify({ schema_version: 1, skill: 'fresh-suite', pass_threshold: 0.9, tasks: [{ id: 't1', file: 'runs/task.json' }] }) + '\n',
           'evals/runs/task.json': JSON.stringify({ id: 't1', prompt: 'Original prompt' }) + '\n',
-          'evals/runs/scratch.log': 'ephemeral run log\n',
+          'evals/runs/scratch.log': 'staged run log\n',
+          'evals/runs/helper.mjs': 'export const pass = true;\n',
+          'evals/tasks/unreferenced.log': 'inert unstaged scratch\n',
         },
       );
       const scriptPath = path.join(freshDir, 'scripts', 'start');
@@ -306,10 +309,24 @@ describe('tools/check/run.mjs warning channel, --warnings, --fail-on, and allow.
           '',
         ].join('\n'),
       );
-      // Unreferenced runs/scratch.log edit stays fresh (passing control)
-      fs.writeFileSync(path.join(freshDir, 'evals', 'runs', 'scratch.log'), 'updated run log\n');
+      // Real inert-output controls: unreferenced unstaged evals/tasks/ scratch and outside-suite run logs stay fresh
+      fs.writeFileSync(path.join(freshDir, 'evals', 'tasks', 'unreferenced.log'), 'updated unstaged task scratch\n');
+      const outsideRuns = path.join(tmp, 'outside-runs');
+      fs.mkdirSync(outsideRuns, { recursive: true });
+      fs.writeFileSync(path.join(outsideRuns, 'run.log'), 'outside suite output\n');
       const okFresh = check(root, { only: ['provenance'], nowUtc });
       expect(okFresh.warnings.filter((w) => w.path === 'skills/fresh-suite/SKILL.md' && (w.code === 'EVAL_STALE' || w.code === 'EVAL_SUITE_UNAVAILABLE'))).toEqual([]);
+
+      // Staged evals/runs/ entries (even .log or helper files) ARE copied into graderDir and trigger EVAL_STALE when mutated
+      fs.writeFileSync(path.join(freshDir, 'evals', 'runs', 'scratch.log'), 'mutated staged run log\n');
+      const staleStagedLog = check(root, { only: ['provenance'], nowUtc });
+      expect(staleStagedLog.warnings.some((w) => w.path === 'skills/fresh-suite/SKILL.md' && w.code === 'EVAL_STALE' && w.reason === 'suite_sha256_mismatch')).toBe(true);
+      fs.writeFileSync(path.join(freshDir, 'evals', 'runs', 'scratch.log'), 'staged run log\n');
+
+      fs.writeFileSync(path.join(freshDir, 'evals', 'runs', 'helper.mjs'), 'export const pass = false;\n');
+      const staleHelper = check(root, { only: ['provenance'], nowUtc });
+      expect(staleHelper.warnings.some((w) => w.path === 'skills/fresh-suite/SKILL.md' && w.code === 'EVAL_STALE' && w.reason === 'suite_sha256_mismatch')).toBe(true);
+      fs.writeFileSync(path.join(freshDir, 'evals', 'runs', 'helper.mjs'), 'export const pass = true;\n');
 
       // Editing manifest-listed evals/runs/task.json triggers EVAL_STALE
       fs.writeFileSync(path.join(freshDir, 'evals', 'runs', 'task.json'), JSON.stringify({ id: 't1', prompt: 'Mutated prompt' }) + '\n');
@@ -330,7 +347,10 @@ describe('tools/check/run.mjs warning channel, --warnings, --fail-on, and allow.
         'gsk-parent',
         'name: gsk-parent\ndescription: Uses bundled helper.\ncomposes:\n  - skill: gsk:helper\n    mode: required',
         '\n# Gsk Parent\n',
-        { 'evals/manifest.json': JSON.stringify({ schema_version: 1, pass_threshold: 0.9 }) + '\n' },
+        {
+          'evals/manifest.json': JSON.stringify({ schema_version: 1, skill: 'gsk-parent', pass_threshold: 0.9, tasks: [{ id: 't1', file: 'tasks/t1.json' }] }) + '\n',
+          'evals/tasks/t1.json': JSON.stringify({ id: 't1', prompt: 'Verify gsk parent.' }) + '\n',
+        },
       );
       const gskClosure = computeClosureDigest(gskParent, { skillsRoots: [path.join(root, 'skills')] });
       expect(gskClosure.ok).toBe(true);

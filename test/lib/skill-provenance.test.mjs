@@ -33,6 +33,7 @@ import { parseFrontmatter as utilParseFrontmatter } from '../../lib/install/util
 import { checkSkill, KEYS } from '../../lib/load-check.mjs';
 import { inspectSkillDescriptionState, splitFrontmatterRaw } from '../../lib/install/sync-discovery.mjs';
 import { parseSkillDoc, SKILL_FILE_CAP_BYTES } from '../../lib/core/yaml.js';
+import { loadPublicEvalPack, stagePublicEvalPack } from '../../runner/src/co-located.ts';
 
 const REPO = path.resolve(import.meta.dir, '..', '..');
 
@@ -161,6 +162,18 @@ describe('canonical <provider>/<model> crosswalk and strict calendar date', () =
       expect(mapped.ok, 'Failed to normalize policy model: ' + id).toBe(true);
       expect(mapped.canonical).toMatch(/^[a-z0-9-]+\/[a-z0-9._-]+$/);
     }
+    for (const [policyKey, meta] of Object.entries(policy.models ?? {})) {
+      const mapped = normalizeAuthorModel(policyKey, { allowHuman: false, allowPreProvenance: false });
+      expect(mapped.ok, 'Missing policy model in crosswalk: ' + policyKey).toBe(true);
+      const entry = CANONICAL_MODELS[mapped.canonical];
+      expect(entry, 'Missing CANONICAL_MODELS entry for ' + mapped.canonical).toBeDefined();
+      expect(entry.provider, 'Provider drift for ' + policyKey).toBe(meta.provider);
+      expect(entry.roles, 'Role drift for ' + policyKey).toEqual(meta.roles);
+      expect(entry.retired, 'Retired flag drift for ' + policyKey).toBe(Boolean(meta.refused_because));
+    }
+    expect(CANONICAL_MODELS['openai/gpt-6.3-astra'].roles).toEqual(['judge', 'adjudicator']);
+    expect(validateCanonicalAuthoredBy('openai/gpt-6.3-astra').ok).toBe(true);
+    expect(validateCanonicalPanelModel('openai/gpt-6.3-astra').ok).toBe(true);
     const modelsDoc = JSON.parse(fs.readFileSync(path.join(REPO, 'config', 'models.json'), 'utf8'));
     for (const id of Object.keys(modelsDoc.models ?? {})) {
       const mapped = normalizeAuthorModel(id, { allowHuman: false, allowPreProvenance: false });
@@ -217,7 +230,8 @@ describe('digest binding, grader-only freshness, and eval validation', () => {
         '\n# Demo Skill\n\nFollow these concrete steps.\n',
         {
           'scripts/run.mjs': 'console.log(1);\n',
-          'evals/manifest.json': JSON.stringify({ schema_version: 1, pass_threshold: 0.9 }) + '\n',
+          'evals/manifest.json': JSON.stringify({ schema_version: 1, skill: 'demo-skill', pass_threshold: 0.9, tasks: [{ id: 't1', file: 'tasks/t1.json' }] }) + '\n',
+          'evals/tasks/t1.json': JSON.stringify({ id: 't1', prompt: 'Build deterministic PDF.' }) + '\n',
           'evals/grader.mjs': 'export const score = 1;\n',
         },
       );
@@ -280,8 +294,8 @@ describe('digest binding, grader-only freshness, and eval validation', () => {
         'name: graded-skill\ndescription: Validate hardware layouts cleanly.',
         '\n# Graded Skill\n\nDo the work.\n',
         {
-          'evals/manifest.json': JSON.stringify({ schema_version: 1, pass_threshold: 0.9 }) + '\n',
-          'evals/cases.json': '[{"id":"c1"}]\n',
+          'evals/manifest.json': JSON.stringify({ schema_version: 1, skill: 'graded-skill', pass_threshold: 0.9, tasks: [{ id: 'c1', file: 'tasks/c1.json' }] }) + '\n',
+          'evals/tasks/c1.json': JSON.stringify({ id: 'c1', prompt: 'Validate hardware layout.' }) + '\n',
           'evals/grader.mjs': 'export function grade() { return true; }\n',
         },
       );
@@ -327,7 +341,7 @@ describe('digest binding, grader-only freshness, and eval validation', () => {
       expect(staleRes.warnings.some((w) => w.reason === 'suite_sha256_mismatch')).toBe(true);
 
       // Raising pass_threshold in evals/manifest.json above eval.score flags below_live_pass_threshold
-      fs.writeFileSync(path.join(dir, 'evals', 'manifest.json'), JSON.stringify({ schema_version: 1, pass_threshold: 0.95 }) + '\n');
+      fs.writeFileSync(path.join(dir, 'evals', 'manifest.json'), JSON.stringify({ schema_version: 1, skill: 'graded-skill', pass_threshold: 0.95, tasks: [{ id: 'c1', file: 'tasks/c1.json' }] }) + '\n');
       const threshRes = validateSkillProvenance(dir, { skillsRoots: [skillsRoot], nowUtc });
       expect(threshRes.warnings.some((w) => w.reason === 'below_live_pass_threshold')).toBe(true);
 
@@ -744,7 +758,9 @@ describe('read-only digest safety, YAML block-scalar canonicalization, strict UT
     try {
       const nowUtc = Date.UTC(2026, 11, 11, 12, 0, 0);
 
-      // B2: manifest-referenced tasks under runs/, results/, receipts/ change suite digest; missing/symlinked tasks return unavailable
+      // B2 + C1: manifest-referenced tasks under runs/, results/, receipts/ AND all staged grader files
+      // (including .log files under runs/) affect suite digest, while unreferenced unstaged evals/tasks/
+      // scratch and outside-suite run outputs stay inert; missing/symlinked tasks return unavailable.
       const suiteDir = writeSkill(tmp, 'runs-task-skill', 'name: runs-task-skill\ndescription: Single line.', '\n# Body\n', {
         'evals/manifest.json': JSON.stringify({
           schema_version: 1,
@@ -752,13 +768,24 @@ describe('read-only digest safety, YAML block-scalar canonicalization, strict UT
           tasks: [{ id: 't1', file: 'runs/sample.json' }, { id: 't2', file: 'results/check.json' }],
         }) + '\n',
         'evals/runs/sample.json': '{"id":"t1","prompt":"v1"}\n',
-        'evals/runs/unreferenced.log': 'noise-1\n',
+        'evals/runs/unreferenced.log': 'staged-log-1\n',
         'evals/results/check.json': '{"id":"t2","prompt":"r1"}\n',
+        'evals/tasks/unreferenced.log': 'inert-task-scratch-1\n',
       });
       const s1 = computeSuiteDigest(suiteDir);
       expect(s1.available).toBe(true);
-      // Unreferenced log under runs/ does not change digest
-      fs.writeFileSync(path.join(suiteDir, 'evals', 'runs', 'unreferenced.log'), 'noise-2\n');
+      // Real inert controls: unreferenced unstaged evals/tasks/ scratch and outside-suite output stay inert
+      fs.writeFileSync(path.join(suiteDir, 'evals', 'tasks', 'unreferenced.log'), 'inert-task-scratch-2\n');
+      const outsideRunDir = path.join(tmp, 'outside-runs');
+      fs.mkdirSync(outsideRunDir, { recursive: true });
+      fs.writeFileSync(path.join(outsideRunDir, 'run.log'), 'outside-output\n');
+      expect(computeSuiteDigest(suiteDir).digest).toBe(s1.digest);
+      // Staged evals/runs/unreferenced.log IS copied into graderDir by stagePublicEvalPack, so mutating it changes digest
+      fs.writeFileSync(path.join(suiteDir, 'evals', 'runs', 'unreferenced.log'), 'staged-log-2\n');
+      const sStagedLog = computeSuiteDigest(suiteDir);
+      expect(sStagedLog.available).toBe(true);
+      expect(sStagedLog.digest).not.toBe(s1.digest);
+      fs.writeFileSync(path.join(suiteDir, 'evals', 'runs', 'unreferenced.log'), 'staged-log-1\n');
       expect(computeSuiteDigest(suiteDir).digest).toBe(s1.digest);
       // Editing referenced task under runs/ changes digest
       fs.writeFileSync(path.join(suiteDir, 'evals', 'runs', 'sample.json'), '{"id":"t1","prompt":"v2"}\n');
@@ -900,6 +927,453 @@ describe('read-only digest safety, YAML block-scalar canonicalization, strict UT
       for (const d of lockedDirs) {
         try { fs.chmodSync(d, 0o755); } catch {}
       }
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test('C1 staging parity: computeSuiteDigest matches co-located runner inputs on all 10 real suites and generated parity/mutation fixtures', () => {
+    // 1. All 10 real co-located suites in skills/*/evals/ remain available and deterministic
+    const realEvalSlugs = fs.readdirSync(path.join(REPO, 'skills'))
+      .filter((slug) => fs.existsSync(path.join(REPO, 'skills', slug, 'evals', 'manifest.json')))
+      .sort();
+    expect(realEvalSlugs.length).toBe(10);
+    for (const slug of realEvalSlugs) {
+      const skillDir = path.join(REPO, 'skills', slug);
+      const a = computeSuiteDigest(skillDir, { slug });
+      const b = computeSuiteDigest(skillDir, { slug });
+      expect(a.available, 'Real suite should be available: ' + slug + ' (' + a.reason + ': ' + a.error + ')').toBe(true);
+      expect(a.digest).toMatch(/^[0-9a-f]{64}$/);
+      expect(a.digest).toBe(b.digest);
+      expect(a.filesCount).toBeGreaterThan(1);
+    }
+
+    // 2. Offline parity & live mutation proof against real loadPublicEvalPack + stagePublicEvalPack
+    const tmp = makeTmpDir('gskills-c1-parity-');
+    const nowUtc = Date.parse('2026-12-11T12:00:00Z');
+    try {
+      const repoRoot = path.join(tmp, 'repo');
+      const skillDir = writeSkill(
+        path.join(repoRoot, 'skills'),
+        'staged-demo',
+        'name: staged-demo\ndescription: Verifies runner staging parity.',
+        '\n# Staged Demo\n\nComplete the task.\n',
+        {
+          'evals/manifest.json': JSON.stringify({
+            schema_version: 1,
+            skill: 'staged-demo',
+            pass_threshold: 0.85,
+            tasks: [
+              { id: 't1', file: 'tasks/t1.json', safety: false },
+              { id: 't2', file: 'runs/t2.json', safety: false },
+            ],
+          }) + '\n',
+          'evals/tasks/t1.json': JSON.stringify({ id: 't1', prompt: 'Task one prompt.' }) + '\n',
+          'evals/tasks/unreferenced.log': 'unstaged task scratch v1\n',
+          'evals/runs/t2.json': JSON.stringify({ id: 't2', prompt: 'Task two prompt.' }) + '\n',
+          'evals/runs/helper.mjs': 'export const verdict = 0;\n',
+          'evals/runs/debug.log': 'staged-log-v1\n',
+          'evals/results/weights.json': '{"weight":1}\n',
+          'evals/receipts/scale.json': '{"scale":1}\n',
+          'evals/tasks.ext.json': JSON.stringify({ schema_version: 1, tasks: { t1: { notes: 'v1' } } }) + '\n',
+          'evals/fixtures/input.txt': 'fixture-v1\n',
+          'evals/raw-tasks.json': '[{"id":"raw-v1"}]\n',
+          'evals/precheck.mjs': [
+            "import { verdict } from './runs/helper.mjs';",
+            "import fs from 'node:fs';",
+            "import path from 'node:path';",
+            "import { fileURLToPath } from 'node:url';",
+            "const here = path.dirname(fileURLToPath(import.meta.url));",
+            "const w = JSON.parse(fs.readFileSync(path.join(here, 'results', 'weights.json'), 'utf8'));",
+            "const s = JSON.parse(fs.readFileSync(path.join(here, 'receipts', 'scale.json'), 'utf8'));",
+            'process.exit(verdict === 0 && w.weight === 1 && s.scale === 1 ? 0 : 1);',
+          ].join('\n') + '\n',
+        },
+      );
+
+      const stageInto = (label) => {
+        const pack = loadPublicEvalPack('staged-demo', { root: repoRoot });
+        expect(pack.ok, 'loadPublicEvalPack failed: ' + JSON.stringify(pack)).toBe(true);
+        const compiledDir = path.join(tmp, 'stage-' + label);
+        const staged = stagePublicEvalPack(pack, compiledDir);
+        const graderDir = path.join(path.dirname(compiledDir), path.basename(compiledDir) + '-grader');
+        return { pack, staged, compiledDir, graderDir };
+      };
+
+      const baseStage = stageInto('base');
+      const baseGrade = spawnSync('node', [path.join(baseStage.graderDir, 'precheck.mjs')], { encoding: 'utf8' });
+      expect(baseGrade.status, baseGrade.stderr).toBe(0);
+
+      const baseSkillSha = computeSkillContentDigest(skillDir);
+      const baseSuite = computeSuiteDigest(skillDir, { slug: 'staged-demo' });
+      expect(baseSuite.available).toBe(true);
+      expect(baseSuite.pass_threshold).toBe(0.85);
+      fs.writeFileSync(
+        path.join(skillDir, 'SKILL.md'),
+        [
+          '---',
+          'name: staged-demo',
+          'description: Verifies runner staging parity.',
+          'authored_by: anthropic/claude-opus-5-5',
+          'updated_at: "2026-12-11"',
+          'eval:',
+          '  score: 0.90',
+          '  panel:',
+          '    - anthropic/claude-opus-5-5',
+          '  date: "2026-12-11"',
+          '  pass: true',
+          '  skill_sha256: "' + baseSkillSha + '"',
+          '  closure_sha256: "' + EMPTY_CLOSURE_SHA256 + '"',
+          '  suite_sha256: "' + baseSuite.digest + '"',
+          '  run_id: "run-c1-parity"',
+          '  source: "gskills-eval"',
+          '---',
+          '',
+          '# Staged Demo',
+          '',
+          'Complete the task.',
+          '',
+        ].join('\n'),
+      );
+      const fresh = validateSkillProvenance(skillDir, { skillsRoots: [path.join(repoRoot, 'skills')], nowUtc });
+      expect(fresh.errors).toEqual([]);
+      expect(fresh.warnings).toEqual([]);
+      expect(fresh.details.eval_fresh).toBe(true);
+
+      // (a) Changing staged helper under evals/runs/ flips real staged precheck grade (0 -> 1) AND invalidates suite_sha256
+      const helperPath = path.join(skillDir, 'evals', 'runs', 'helper.mjs');
+      fs.writeFileSync(helperPath, 'export const verdict = 1;\n');
+      const helperStage = stageInto('helper');
+      const helperGrade = spawnSync('node', [path.join(helperStage.graderDir, 'precheck.mjs')], { encoding: 'utf8' });
+      expect(helperGrade.status).toBe(1);
+      expect(helperStage.staged.graderLock.precheck_sha256).not.toBe(baseStage.staged.graderLock.precheck_sha256);
+      const helperProv = validateSkillProvenance(skillDir, { skillsRoots: [path.join(repoRoot, 'skills')], nowUtc });
+      expect(helperProv.details.eval_fresh).toBe(false);
+      expect(helperProv.warnings.some((w) => w.code === 'EVAL_STALE' && w.reason === 'suite_sha256_mismatch')).toBe(true);
+      fs.writeFileSync(helperPath, 'export const verdict = 0;\n');
+
+      // (b) Staged log under evals/runs/debug.log is copied into graderDir and changes precheck_sha256 -> MUST NOT be inert
+      const stagedLogPath = path.join(skillDir, 'evals', 'runs', 'debug.log');
+      fs.writeFileSync(stagedLogPath, 'staged-log-v2\n');
+      const logStage = stageInto('staged-log');
+      expect(fs.readFileSync(path.join(logStage.graderDir, 'runs', 'debug.log'), 'utf8')).toBe('staged-log-v2\n');
+      expect(logStage.staged.graderLock.precheck_sha256).not.toBe(baseStage.staged.graderLock.precheck_sha256);
+      const logProv = validateSkillProvenance(skillDir, { skillsRoots: [path.join(repoRoot, 'skills')], nowUtc });
+      expect(logProv.details.eval_fresh).toBe(false);
+      expect(logProv.warnings.some((w) => w.code === 'EVAL_STALE' && w.reason === 'suite_sha256_mismatch')).toBe(true);
+      fs.writeFileSync(stagedLogPath, 'staged-log-v1\n');
+
+      // (c) Staged inputs under results/, receipts/, and top-level raw-tasks.json (which precheck_sha256 skips!) all invalidate suite_sha256
+      for (const [rel, mutated, orig, flipsGrade] of [
+        ['results/weights.json', '{"weight":2}\n', '{"weight":1}\n', true],
+        ['receipts/scale.json', '{"scale":2}\n', '{"scale":1}\n', true],
+        ['raw-tasks.json', '[{"id":"raw-v2"}]\n', '[{"id":"raw-v1"}]\n', false],
+      ]) {
+        const target = path.join(skillDir, 'evals', rel);
+        fs.writeFileSync(target, mutated);
+        const mutStage = stageInto('mut-' + rel.replace(/[^a-z0-9]/gi, '-'));
+        expect(fs.readFileSync(path.join(mutStage.graderDir, rel), 'utf8')).toBe(mutated);
+        if (flipsGrade) {
+          expect(spawnSync('node', [path.join(mutStage.graderDir, 'precheck.mjs')], { encoding: 'utf8' }).status).toBe(1);
+        } else {
+          // Proves raw-tasks.json is staged into graderDir even though graderLock.precheck_sha256 skips it
+          expect(mutStage.staged.graderLock.precheck_sha256).toBe(baseStage.staged.graderLock.precheck_sha256);
+        }
+        const mutProv = validateSkillProvenance(skillDir, { skillsRoots: [path.join(repoRoot, 'skills')], nowUtc });
+        expect(mutProv.details.eval_fresh, rel + ' mutation must invalidate freshness').toBe(false);
+        expect(mutProv.warnings.some((w) => w.code === 'EVAL_STALE' && w.reason === 'suite_sha256_mismatch')).toBe(true);
+        fs.writeFileSync(target, orig);
+      }
+
+      // (d) Fixtures mutation: graderLock.precheck_sha256 does NOT change, yet compiledDir/fixtures changes AND computeSuiteDigest invalidates!
+      const fixPath = path.join(skillDir, 'evals', 'fixtures', 'input.txt');
+      fs.writeFileSync(fixPath, 'fixture-v2\n');
+      const fixStage = stageInto('fixture');
+      expect(fixStage.staged.graderLock).toEqual(baseStage.staged.graderLock);
+      expect(fs.readFileSync(path.join(fixStage.compiledDir, 'fixtures', 'input.txt'), 'utf8')).toBe('fixture-v2\n');
+      const fixProv = validateSkillProvenance(skillDir, { skillsRoots: [path.join(repoRoot, 'skills')], nowUtc });
+      expect(fixProv.details.eval_fresh).toBe(false);
+      expect(fixProv.warnings.some((w) => w.code === 'EVAL_STALE' && w.reason === 'suite_sha256_mismatch')).toBe(true);
+      fs.writeFileSync(fixPath, 'fixture-v1\n');
+
+      // (e) Sidecar tasks.ext.json mutation changes sidecar_sha256 AND invalidates suite_sha256
+      const sidecarPath = path.join(skillDir, 'evals', 'tasks.ext.json');
+      const sidecarOrig = fs.readFileSync(sidecarPath, 'utf8');
+      fs.writeFileSync(sidecarPath, JSON.stringify({ schema_version: 1, tasks: { t1: { notes: 'v2' } } }) + '\n');
+      const sidecarStage = stageInto('sidecar');
+      expect(sidecarStage.staged.graderLock.sidecar_sha256).not.toBe(baseStage.staged.graderLock.sidecar_sha256);
+      expect(computeSuiteDigest(skillDir, { slug: 'staged-demo' }).digest).not.toBe(baseSuite.digest);
+      fs.writeFileSync(sidecarPath, sidecarOrig);
+
+      // (f) Real inert controls: unreferenced evals/tasks/unreferenced.log and outside-suite run output keep BOTH staging AND freshness identical
+      fs.writeFileSync(path.join(skillDir, 'evals', 'tasks', 'unreferenced.log'), 'unstaged task scratch v2\n');
+      const outsideDir = path.join(tmp, 'external-run-out');
+      fs.mkdirSync(outsideDir, { recursive: true });
+      fs.writeFileSync(path.join(outsideDir, 'summary.log'), 'run completed\n');
+      const inertStage = stageInto('inert');
+      expect(inertStage.staged.graderLock).toEqual(baseStage.staged.graderLock);
+      expect(fs.existsSync(path.join(inertStage.graderDir, 'tasks'))).toBe(false);
+      const inertProv = validateSkillProvenance(skillDir, { skillsRoots: [path.join(repoRoot, 'skills')], nowUtc });
+      expect(inertProv.details.eval_fresh).toBe(true);
+      expect(inertProv.warnings).toEqual([]);
+
+      // (g) Unprovable identity fails closed to available: false (EVAL_SUITE_UNAVAILABLE)
+      const manifestPath = path.join(skillDir, 'evals', 'manifest.json');
+      const origManifest = fs.readFileSync(manifestPath, 'utf8');
+      for (const badManifest of [
+        { schema_version: 2, skill: 'staged-demo', tasks: [{ id: 't1', file: 'tasks/t1.json' }] },
+        { schema_version: 1, skill: 'wrong-slug', tasks: [{ id: 't1', file: 'tasks/t1.json' }] },
+        { schema_version: 1, tasks: [{ id: 't1', file: 'tasks/t1.json' }] },
+        { schema_version: 1, skill: 'staged-demo', tasks: [] },
+      ]) {
+        fs.writeFileSync(manifestPath, JSON.stringify(badManifest) + '\n');
+        const badRes = computeSuiteDigest(skillDir, { slug: 'staged-demo' });
+        expect(badRes.available).toBe(false);
+        expect(badRes.reason).toBe('invalid_manifest');
+      }
+      fs.writeFileSync(manifestPath, origManifest);
+
+      // Malformed sidecar fails closed
+      fs.writeFileSync(sidecarPath, '{bad json');
+      expect(computeSuiteDigest(skillDir, { slug: 'staged-demo' })).toMatchObject({ available: false, reason: 'invalid_sidecar' });
+      fs.writeFileSync(sidecarPath, sidecarOrig);
+
+      // .git or node_modules inside evals/ fails closed
+      const forbiddenDir = path.join(skillDir, 'evals', 'node_modules');
+      fs.mkdirSync(forbiddenDir, { recursive: true });
+      fs.writeFileSync(path.join(forbiddenDir, 'pkg.js'), 'export const x = 1;\n');
+      expect(computeSuiteDigest(skillDir, { slug: 'staged-demo' })).toMatchObject({ available: false, reason: 'forbidden_suite_entry' });
+      fs.rmSync(forbiddenDir, { recursive: true, force: true });
+
+      // Invalid referenced task JSON (safety disagreement with manifest) fails closed
+      const t1Path = path.join(skillDir, 'evals', 'tasks', 't1.json');
+      const origT1 = fs.readFileSync(t1Path, 'utf8');
+      fs.writeFileSync(t1Path, JSON.stringify({ id: 't1', prompt: 'Task one.', safety: true }) + '\n');
+      expect(computeSuiteDigest(skillDir, { slug: 'staged-demo' })).toMatchObject({ available: false, reason: 'invalid_task' });
+      fs.writeFileSync(t1Path, origT1);
+      expect(computeSuiteDigest(skillDir, { slug: 'staged-demo' }).digest).toBe(baseSuite.digest);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test('C2 same-snapshot consistency: validateSkillProvenance binds metadata, content digest, and composes closure to one supplied buffer/text in both directions while keeping containment, decoding, and mode checks', () => {
+    const tmp = makeTmpDir('gskills-c2-snapshot-');
+    const nowUtc = Date.parse('2026-12-11T12:00:00Z');
+    try {
+      const skillsRoot = path.join(tmp, 'skills');
+      writeSkill(skillsRoot, 'child-a', 'name: child-a\ndescription: Dependency A.', '\n# Child A\n\nAlpha.\n');
+      writeSkill(skillsRoot, 'child-b', 'name: child-b\ndescription: Dependency B.', '\n# Child B\n\nBeta.\n');
+
+      const parentDir = writeSkill(
+        skillsRoot,
+        'snap-parent',
+        'name: snap-parent\ndescription: Snapshot consistency test.\ncomposes:\n  - skill: child-a\n    mode: required',
+        '\n# Snap Parent\n\nDisk body v1.\n',
+        {
+          'scripts/run.sh': '#!/bin/sh\necho ok\n',
+          'evals/manifest.json': JSON.stringify({
+            schema_version: 1,
+            skill: 'snap-parent',
+            pass_threshold: 0.85,
+            tasks: [{ id: 't1', file: 'tasks/t1.json' }],
+          }) + '\n',
+          'evals/tasks/t1.json': JSON.stringify({ id: 't1', prompt: 'Check snap parent.' }) + '\n',
+        },
+      );
+      const scriptPath = path.join(parentDir, 'scripts', 'run.sh');
+      fs.chmodSync(scriptPath, 0o755);
+
+      const renderDoc = ({ child, body, skillSha, closureSha, suiteSha }) =>
+        [
+          '---',
+          'name: snap-parent',
+          'description: Snapshot consistency test.',
+          'authored_by: anthropic/claude-opus-5-5',
+          'updated_at: "2026-12-11"',
+          'composes:',
+          '  - skill: ' + child,
+          '    mode: required',
+          'eval:',
+          '  score: 0.92',
+          '  panel:',
+          '    - anthropic/claude-opus-5-5',
+          '  date: "2026-12-11"',
+          '  pass: true',
+          '  skill_sha256: "' + skillSha + '"',
+          '  closure_sha256: "' + closureSha + '"',
+          '  suite_sha256: "' + suiteSha + '"',
+          '  run_id: "run-c2"',
+          '  source: "gskills-eval"',
+          '---',
+          '',
+          '# Snap Parent',
+          '',
+          body,
+          '',
+        ].join('\n');
+
+      const suiteSha = computeSuiteDigest(parentDir, { slug: 'snap-parent' }).digest;
+      const diskSkillSha = computeSkillContentDigest(parentDir);
+      const closureA = computeClosureDigest(parentDir, { skillsRoots: [skillsRoot] });
+      expect(closureA.ok).toBe(true);
+      const diskDocV1 = renderDoc({
+        child: 'child-a',
+        body: 'Disk body v1.',
+        skillSha: diskSkillSha,
+        closureSha: closureA.digest,
+        suiteSha,
+      });
+      fs.writeFileSync(path.join(parentDir, 'SKILL.md'), diskDocV1);
+
+      // Baseline fresh on disk
+      const baseRes = validateSkillProvenance(parentDir, { skillsRoots: [skillsRoot], nowUtc });
+      expect(baseRes.errors).toEqual([]);
+      expect(baseRes.warnings).toEqual([]);
+      expect(baseRes.details.eval_fresh).toBe(true);
+
+      // Direction 1a: disk is fresh v1; supplied buffer mutates body prose while carrying disk v1 digests -> skill_sha256_mismatch
+      const editedBodyBuf = Buffer.from(
+        renderDoc({
+          child: 'child-a',
+          body: 'In-memory mutated body v2.',
+          skillSha: diskSkillSha,
+          closureSha: closureA.digest,
+          suiteSha,
+        }),
+        'utf8',
+      );
+      const bodyDrift = validateSkillProvenance(parentDir, { buffer: editedBodyBuf, skillsRoots: [skillsRoot], nowUtc });
+      expect(bodyDrift.details.eval_fresh).toBe(false);
+      expect(bodyDrift.warnings.some((w) => w.code === 'EVAL_STALE' && w.reason === 'skill_sha256_mismatch')).toBe(true);
+
+      // Direction 1b: closure-only divergence with MATCHED content hash!
+      const childBPlaceholder = renderDoc({
+        child: 'child-b',
+        body: 'In-memory body with child-b.',
+        skillSha: '0'.repeat(64),
+        closureSha: closureA.digest,
+        suiteSha,
+      });
+      const childBSkillSha = computeSkillContentDigest(parentDir, { skillMdTextOverride: childBPlaceholder });
+      const closureOnlyDriftText = renderDoc({
+        child: 'child-b',
+        body: 'In-memory body with child-b.',
+        skillSha: childBSkillSha,
+        closureSha: closureA.digest,
+        suiteSha,
+      });
+      const closureOnlyRes = validateSkillProvenance(parentDir, {
+        buffer: Buffer.from(closureOnlyDriftText, 'utf8'),
+        skillsRoots: [skillsRoot],
+        nowUtc,
+      });
+      expect(closureOnlyRes.details.eval_fresh).toBe(false);
+      expect(closureOnlyRes.warnings.some((w) => w.reason === 'skill_sha256_mismatch')).toBe(false);
+      expect(closureOnlyRes.warnings.some((w) => w.code === 'EVAL_STALE' && w.reason === 'closure_sha256_mismatch')).toBe(true);
+
+      // Direction 1c: buffer switches composes to child-b with stale disk digests -> emits BOTH skill & closure mismatches
+      const bothDriftBuf = Buffer.from(
+        renderDoc({
+          child: 'child-b',
+          body: 'Disk body v1.',
+          skillSha: diskSkillSha,
+          closureSha: closureA.digest,
+          suiteSha,
+        }),
+        'utf8',
+      );
+      const bothDrift = validateSkillProvenance(parentDir, { buffer: bothDriftBuf, skillsRoots: [skillsRoot], nowUtc });
+      expect(bothDrift.details.eval_fresh).toBe(false);
+      expect(bothDrift.warnings.some((w) => w.reason === 'skill_sha256_mismatch')).toBe(true);
+      expect(bothDrift.warnings.some((w) => w.reason === 'closure_sha256_mismatch')).toBe(true);
+
+      // Direction 1d: buffer switches composes to a missing dependency -> closure_unavailable
+      const missingDepPlaceholder = renderDoc({
+        child: 'missing-dep',
+        body: 'Needs missing dep.',
+        skillSha: '0'.repeat(64),
+        closureSha: closureA.digest,
+        suiteSha,
+      });
+      const missingDepSha = computeSkillContentDigest(parentDir, { skillMdTextOverride: missingDepPlaceholder });
+      const missingDepRes = validateSkillProvenance(parentDir, {
+        text: renderDoc({
+          child: 'missing-dep',
+          body: 'Needs missing dep.',
+          skillSha: missingDepSha,
+          closureSha: closureA.digest,
+          suiteSha,
+        }),
+        skillsRoots: [skillsRoot],
+        nowUtc,
+      });
+      expect(missingDepRes.details.eval_fresh).toBe(false);
+      expect(missingDepRes.warnings.some((w) => w.code === 'EVAL_STALE' && w.reason === 'closure_unavailable')).toBe(true);
+
+      // Direction 2: disk holds stale v0 (composes child-a, old body); supplied buffer AND text hold fresh valid v2 (composes child-b)
+      const closureB = computeClosureDigest(parentDir, {
+        skillsRoots: [skillsRoot],
+        skillMdTextOverride: childBPlaceholder,
+      });
+      expect(closureB.ok).toBe(true);
+      expect(closureB.digest).not.toBe(closureA.digest);
+      const freshV2Text = renderDoc({
+        child: 'child-b',
+        body: 'In-memory body with child-b.',
+        skillSha: childBSkillSha,
+        closureSha: closureB.digest,
+        suiteSha,
+      });
+      fs.writeFileSync(path.join(parentDir, 'SKILL.md'), '---\nname: snap-parent\ndescription: Stale disk.\ncomposes:\n  - skill: child-a\n    mode: required\n---\n\nStale disk body.\n');
+      const freshBufRes = validateSkillProvenance(parentDir, {
+        buffer: Buffer.from(freshV2Text, 'utf8'),
+        skillsRoots: [skillsRoot],
+        nowUtc,
+      });
+      expect(freshBufRes.errors).toEqual([]);
+      expect(freshBufRes.warnings).toEqual([]);
+      expect(freshBufRes.details.eval_fresh).toBe(true);
+      const freshTextRes = validateSkillProvenance(parentDir, {
+        text: freshV2Text,
+        skillsRoots: [skillsRoot],
+        nowUtc,
+      });
+      expect(freshTextRes.errors).toEqual([]);
+      expect(freshTextRes.warnings).toEqual([]);
+      expect(freshTextRes.details.eval_fresh).toBe(true);
+
+      // Mode check preserved with buffer override: dropping exec bit on scripts/run.sh invalidates freshness
+      fs.chmodSync(scriptPath, 0o644);
+      const modeRes = validateSkillProvenance(parentDir, {
+        buffer: Buffer.from(freshV2Text, 'utf8'),
+        skillsRoots: [skillsRoot],
+        nowUtc,
+      });
+      expect(modeRes.details.eval_fresh).toBe(false);
+      expect(modeRes.warnings.some((w) => w.code === 'EVAL_STALE' && w.reason === 'skill_sha256_mismatch')).toBe(true);
+      fs.chmodSync(scriptPath, 0o755);
+
+      // Decoding check preserved: NUL in text or invalid UTF-8 in buffer fails closed
+      expect(validateSkillProvenance(parentDir, { text: freshV2Text + '\0', skillsRoots: [skillsRoot], nowUtc }).errors.some((e) => e.code === 'PROVENANCE_UNREADABLE')).toBe(true);
+      expect(validateSkillProvenance(parentDir, { buffer: Buffer.concat([Buffer.from(freshV2Text, 'utf8'), Buffer.from([0x96, 0x80])]), skillsRoots: [skillsRoot], nowUtc }).errors.some((e) => e.code === 'PROVENANCE_UNREADABLE')).toBe(true);
+
+      // Containment check preserved with override: symlinked parent dir and symlinked SKILL.md fail closed
+      const linkParent = path.join(tmp, 'link-skills');
+      fs.symlinkSync(skillsRoot, linkParent);
+      expect(computeClosureDigest(path.join(linkParent, 'snap-parent'), { skillsRoots: [skillsRoot], skillMdTextOverride: freshV2Text }).ok).toBe(false);
+      const outsideMd = path.join(tmp, 'outside-skill.md');
+      fs.writeFileSync(outsideMd, freshV2Text);
+      fs.rmSync(path.join(parentDir, 'SKILL.md'));
+      fs.symlinkSync(outsideMd, path.join(parentDir, 'SKILL.md'));
+      const symRes = validateSkillProvenance(parentDir, {
+        buffer: Buffer.from(freshV2Text, 'utf8'),
+        skillsRoots: [skillsRoot],
+        nowUtc,
+      });
+      expect(symRes.details.eval_fresh).toBe(false);
+      expect(symRes.warnings.some((w) => w.reason === 'skill_digest_error')).toBe(true);
+      expect(symRes.warnings.some((w) => w.reason === 'closure_unavailable')).toBe(true);
+    } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
