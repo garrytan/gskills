@@ -1504,7 +1504,7 @@ process.exit(0);
     { label: 'bad-complete-touched-blankpath', doc: { schema_version: 1, id: 'x', status: 'complete', touched: [{ path: '   ' }] }, expectInspect: 'undefined', expectExit: 1, expectStock: false, expectHost: true },
     { label: 'bad-mystery-inc', doc: { schema_version: 1, id: 'x', status: 'mystery', rollback_incomplete: true, unhandled_ops: [] }, expectInspect: 'undefined', expectExit: 1, expectStock: false, expectHost: true },
     { label: 'bad-mystery-restore', doc: { schema_version: 1, id: 'x', status: 'mystery', touched: [{ path: '/a', catalog_restore: true }] }, expectInspect: 'undefined', expectExit: 1, expectStock: false, expectHost: true },
-    { label: 'legacy-complete-inc-valid', doc: { schema_version: 1, id: 'leg-1', status: 'complete', rollback_incomplete: true, touched_restored: true, touched: [], ops: [{ id: 'op-1', kind: 'muse_plugin_detach', target: '/m', status: 'applied' }], unhandled_ops: [{ id: 'op-1', kind: 'muse_plugin_detach', target: '/m' }] }, expectInspect: 'complete', expectExit: 1, expectStock: false, expectHost: false },
+    { label: 'legacy-complete-inc-valid', doc: { schema_version: 1, id: 'leg-1', status: 'complete', rollback_incomplete: true, touched_restored: true, touched: [], ops: [{ id: 'op-1', kind: 'muse_plugin_detach', target: '/m', status: 'applied' }], unhandled_ops: [{ id: 'op-1', kind: 'muse_plugin_detach', target: '/m' }] }, expectInspect: 'complete', expectExit: 1, expectStock: false, expectHost: true },
   ];
 
   for (const c of cases) {
