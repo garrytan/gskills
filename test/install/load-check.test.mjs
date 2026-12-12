@@ -183,6 +183,10 @@ describe('frontmatter', () => {
     expect(v.verdict).toBe('loads');
     expect(v.refusals).toEqual([]);
   });
+  test('use_when is inert shorthand across harnesses', async () => {
+    expect(KEYS.use_when).toMatchObject({ claude: 'inert', codex: 'inert', grok: 'inert', muse: 'inert', source: 'gskills' });
+    expect((await check({ 'SKILL.md': FM('use_when:\n  - "When preparing a draft."\n') })).verdict).toBe('loads');
+  });
   test('Wave-1 provenance keys (authored_by, updated_at, eval, do_not_use_when) are accepted as inert across harnesses', async () => {
     for (const k of ['authored_by', 'updated_at', 'eval', 'do_not_use_when']) {
       expect(KEYS[k]).toMatchObject({ claude: 'inert', codex: 'inert', grok: 'inert', muse: 'inert' });
@@ -224,7 +228,7 @@ describe('frontmatter', () => {
     expect(fm.problems).toEqual([]);
     expect(fm.data.description).toBe('2024 annual review helper');
   });
-  for (const key of ['do_not_use_when:', 'eval:\n  run_id:', 'eval:\n  panel:\n    -']) {
+  for (const key of ['do_not_use_when:', 'use_when:\n  -', 'eval:\n  run_id:', 'eval:\n  panel:\n    -']) {
     test('control characters are refused in ' + key, async () => {
       const v = await check({ 'SKILL.md': FM(key + ' "value\\u001b[31m"\n') });
       expect(rules(v)).toContain('b/control-chars');

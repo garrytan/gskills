@@ -32,6 +32,7 @@ import { openRun, runFiles, sameTasks, snapshotTasks, writeRecord } from "./reco
 import { computeEvaluatedIdentities, stampEvalFromRun } from "./stamp-eval.ts";
 import { baseDir, dockerBin, fetchRunner, HERE, load, pinProblems, PIN, REPO, runnerDir } from "./runner.ts";
 import { auditRunTranscripts, formatTranscriptAuditReport, regradeRunDir, runFrontierSelftest } from "./verifier.ts";
+import { detectLockedUpstreamSkill } from "../../lib/skill-provenance.mjs";
 
 type Env = Record<string, string | undefined>;
 /** In custody mode only each line's code is printed; stop holds the first stop code printed on stderr. */
@@ -197,8 +198,8 @@ export function splitArgs(
   }
   const skill = ours.get("--skill");
   if (!skill) return "--skill names the target skill";
-  if (stampEval && (ours.has("--custody") || flagValue(rest, "--tasks") !== undefined || flagValue(rest, "--tasks-only") !== undefined || flagValue(rest, "--item") !== undefined)) {
-    return "--stamp-eval requires a full co-located suite; omit --tasks, --tasks-only, --item and --custody";
+  if (stampEval && (!fullK || ours.has("--custody") || flagValue(rest, "--tasks") !== undefined || flagValue(rest, "--tasks-only") !== undefined)) {
+    return "--stamp-eval requires a full co-located suite; omit --tasks, --tasks-only, --early-stop and --custody";
   }
   if (!/^[a-z0-9][a-z0-9-]*$/.test(skill)) return "--skill must be a skill folder name (lower-case letters, digits and dashes)";
   const host = ours.get("--host");
@@ -1082,6 +1083,11 @@ function status(seen: Seen, exit: number): number {
 }
 
 async function evalCall(split: Split, env: Env, mode: "run" | "preflight", seen: Seen, save: () => void = () => {}): Promise<number> {
+  const evalSourceSkillDir = split.arms.edited ? resolve(split.arms.edited) : join(REPO, "skills", split.arms.skill);
+  if (split.stampEval) {
+    const locked = detectLockedUpstreamSkill(evalSourceSkillDir, [split.arms.skill], { root: REPO });
+    if (locked) return io.err("GSKILLS_STAMP_LOCKED_UPSTREAM: refused to stamp upstream-locked skill " + locked + "."), 5;
+  }
   const p = await prepare(split, env, mode, (b) => {
     (sealedInputs(b) ? seen.drop : seen.keep).push(b.image);
     save();
@@ -1089,7 +1095,7 @@ async function evalCall(split: Split, env: Env, mode: "run" | "preflight", seen:
   if ("exit" in p) return p.exit!;
   const { call, report, builds, names } = p;
   const fullPublicSuite = !split.custody && p.stagedPack !== null && !call.tasksOnly?.length;
-  if (split.stampEval && !fullPublicSuite) {
+  if (split.stampEval && (!split.fullK || !fullPublicSuite)) {
     return io.err("GSKILLS_STAMP_INVALID: --stamp-eval requires a full co-located suite."), 2;
   }
   const full = builds.before!;
@@ -1151,7 +1157,6 @@ async function evalCall(split: Split, env: Env, mode: "run" | "preflight", seen:
   const editedArmName = Object.entries(names).find(([, kind]) => kind === "edited")?.[0] ?? null;
   const evalTargetSkillFile = (editedArmName ? builds[editedArmName]?.skill?.file : null) ?? full.skill?.file ?? null;
   const evalTargetSkillDir = evalTargetSkillFile ? dirname(evalTargetSkillFile) : join(REPO, "skills", split.arms.skill);
-  const evalSourceSkillDir = split.arms.edited ? resolve(split.arms.edited) : join(REPO, "skills", split.arms.skill);
   const evaluatedIdentities = fullPublicSuite ? computeEvaluatedIdentities({
     installedSkillDir: evalTargetSkillDir,
     sourceSkillDir: evalSourceSkillDir,

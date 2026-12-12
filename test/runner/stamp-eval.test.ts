@@ -11,6 +11,7 @@ import {
   computeClosureDigest,
   computeSkillContentDigest,
   computeSuiteDigest,
+  hasFullEvalCoverage,
 } from '../../lib/skill-provenance.mjs';
 
 const REPO = path.resolve(import.meta.dir, '..', '..');
@@ -97,8 +98,76 @@ function writeRunArtifacts(
 describe('runner stampEvalFromRun and gskills-eval stamp-eval CLI', () => {
   test('stamp requests reject external, subset and custody calls before host setup', () => {
     const args = ['--skill', 'sample', '--host', 'claude', '--stamp-eval'];
-    for (const flag of ['--tasks=external.json', '--tasks-only=first', '--custody=unused']) {
+    for (const flag of ['--tasks=external.json', '--tasks-only=first', '--custody=unused', '--early-stop']) {
       expect(splitArgs([...args, flag])).toMatch(/--stamp-eval.*full/i);
+    }
+  });
+
+  test('stamp requests preserve the spend ledger line item', () => {
+    const budget = ['--spend-cap', '5', '--item', 'eval-sample'];
+    expect(splitArgs(['--skill', 'sample', '--host', 'claude', '--stamp-eval', ...budget]))
+      .toMatchObject({ stampEval: true, rest: ['--host', 'claude', ...budget] });
+  });
+
+  test('preflight refuses locked stamps before preparing a host or opening a run', () => {
+    const tmp = makeTmpDir();
+    try {
+      const docker = path.join(tmp, 'docker');
+      fs.writeFileSync(docker, '#!/bin/sh\n[ "$1" = network ] && [ "$2" != inspect ]\n', { mode: 0o755 });
+      const out = path.join(tmp, 'out');
+      const result = spawnSync(process.execPath, [
+        CLI, 'preflight', '--skill', 'academic-verify', '--host', 'claude', '--out', out, '--stamp-eval',
+      ], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: tmp, GSKILLS_EVAL_HOME: tmp, GSTACK_EVALS_DOCKER_BIN: docker } });
+      expect(result.status, result.stderr).toBe(5);
+      expect(result.stderr).toContain('GSKILLS_STAMP_LOCKED_UPSTREAM');
+      expect(fs.existsSync(out)).toBe(false);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  for (const scenario of ['missing record skill', 'wrong call skill', 'locked call skill', 'wrong name', 'wrong folder', 'hidden folder', 'locked folder']) {
+    test(`runner binds the stamp to its target: ${scenario}`, () => {
+      const tmp = makeTmpDir();
+      try {
+        const slug = scenario === 'wrong folder' ? 'other' : scenario === 'hidden folder' ? '..hidden' : scenario === 'locked folder' ? 'academic-verify' : 'example';
+        const name = scenario === 'wrong name' ? 'other' : 'example';
+        const skillDir = writeSkill(path.join(tmp, 'skills'), slug, `name: ${name}\ndescription: Example.`, undefined, { 'evals/manifest.json': '{}' });
+        const outDir = path.join(tmp, 'run');
+        const before = fs.readFileSync(path.join(skillDir, 'SKILL.md'), 'utf8');
+        writeRunArtifacts(outDir, skillDir, {
+          recordOverrides: { skill: scenario === 'missing record skill' ? undefined : 'example' },
+          armsCallOverrides: { skill: scenario === 'wrong call skill' ? 'other' : scenario === 'locked call skill' ? 'academic-verify' : 'example' },
+        });
+        const result = stampEvalFromRun({ outDir, skillDir, repoRoot: tmp });
+        if (scenario.startsWith('locked')) {
+          expect(result).toMatchObject({ exit: 5, code: 'GSKILLS_STAMP_LOCKED_UPSTREAM' });
+          expect(fs.existsSync(result.eval_stamp_path)).toBe(false);
+        } else {
+          expect(result).toMatchObject({ exit: 4, defects: ['INCOMPLETE'] });
+        }
+        expect(fs.readFileSync(path.join(skillDir, 'SKILL.md'), 'utf8')).toBe(before);
+      } finally {
+        fs.rmSync(tmp, { recursive: true, force: true });
+      }
+    });
+  }
+
+  test('in-process stamps reject unmeasurable exits without duplicating method defects', () => {
+    const tmp = makeTmpDir();
+    try {
+      const skillDir = writeSkill(tmp, 'example', 'name: example\ndescription: Example.', undefined, { 'evals/manifest.json': '{}' });
+      const outDir = path.join(tmp, 'run');
+      writeRunArtifacts(outDir, skillDir, { recordOverrides: { verdict: 'RECORDED' } });
+      expect(stampEvalFromRun({ outDir, skillDir, runExitCode: 2, stopCode: null })).toMatchObject({ exit: 4, defects: ['INCOMPLETE'] });
+      writeRunArtifacts(outDir, skillDir);
+      expect(stampEvalFromRun({ outDir, skillDir, runExitCode: 1, stopCode: null })).toMatchObject({ exit: 4, defects: ['INCOMPLETE'] });
+      for (const stopCode of ['NONE_LEAK', 'FIX_METHOD']) {
+        writeRunArtifacts(outDir, skillDir, { recordOverrides: { verdict: 'METHOD_FAILURE', classification: [stopCode] } });
+        expect(stampEvalFromRun({ outDir, skillDir, runExitCode: 1, stopCode })).toMatchObject({ exit: 4, defects: [stopCode] });
+      }
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
 
@@ -149,6 +218,84 @@ describe('runner stampEvalFromRun and gskills-eval stamp-eval CLI', () => {
   });
 
   for (const entry of ['runner', 'mine']) {
+    for (const scenario of [
+      'distinct trials', 'repeated trial', 'missing trial', 'invalid trial', 'missing arms', 'corrupt arms', 'missing call', 'missing call skill',
+      'exit 2', 'NOT_MEASURABLE', 'MARGIN_NOT_ATTEMPTED', 'E_EXIT_2', 'early E_EXIT_1', 'unrecorded E_EXIT_1',
+      'unknown session model', 'unknown judge model', 'unknown call model',
+    ]) {
+      test(`${entry} recorded run: ${scenario}`, () => {
+        const tmp = makeTmpDir();
+        try {
+          const skillDir = writeSkill(tmp, 'example', 'name: example\ndescription: Example.', undefined, { 'evals/manifest.json': '{}' });
+          const outDir = path.join(tmp, 'run');
+          const md = path.join(skillDir, 'SKILL.md');
+          const before = fs.readFileSync(md, 'utf8');
+          const model = 'claude-opus-5-5';
+          const unknown = 'unrecognized-subject';
+          const row = { task: 'first', model, arm: 'full', check: true };
+          const trial = scenario === 'repeated trial' ? 0 : scenario === 'missing trial' ? undefined : scenario === 'invalid trial' ? -1 : 1;
+          const sessions = [
+            { ...row, trial: 0, round: 1 },
+            { ...row, trial, round: 2 },
+            { ...row, arm: 'control', model: 'unrelated-model', trial: 0 },
+          ];
+          if (scenario === 'unknown session model') sessions.push({ ...row, model: unknown, trial: 0 });
+          const { rec, arms } = writeRunArtifacts(outDir, skillDir, {
+            recordOverrides: {
+              verdict: scenario === 'unrecorded E_EXIT_1' ? 'PASS' : 'RECORDED',
+              sessions, by_arm: { full: { scored_sessions: 2, model_pass_rate: 1 } },
+            },
+            armsCallOverrides: {
+              trials: 2,
+              models: scenario === 'unknown call model' ? [model, unknown] : [model],
+              judge_model: scenario === 'unknown judge model' ? unknown : 'gpt-6.2-astra',
+              skill: scenario === 'missing call skill' ? undefined : 'example',
+            },
+          });
+          fs.mkdirSync(path.join(outDir, 'gskills-tasks'));
+          fs.writeFileSync(path.join(outDir, 'gskills-tasks', 'tasks.json'), JSON.stringify([{ id: 'first' }]));
+          if (scenario.endsWith('trial') || scenario === 'distinct trials') {
+            expect(hasFullEvalCoverage(outDir, arms.call, rec, 'full', computeSuiteDigest(skillDir))).toBe(scenario === 'distinct trials');
+          }
+          fs.writeFileSync(path.join(outDir, 'record.json'), JSON.stringify({ ...rec, evaluated_identities: arms.call.evaluated_identities }));
+          const armsFile = path.join(outDir, 'gskills-arms.json');
+          if (scenario === 'missing arms') {
+            fs.unlinkSync(armsFile);
+            expect(hasFullEvalCoverage(outDir, null, rec, 'full', computeSuiteDigest(skillDir))).toBe(false);
+          }
+          if (scenario === 'corrupt arms') fs.writeFileSync(armsFile, '{');
+          if (scenario === 'missing call') fs.writeFileSync(armsFile, '{}');
+          const reasons = ['NOT_MEASURABLE', 'MARGIN_NOT_ATTEMPTED'].includes(scenario) ? [scenario] : [];
+          fs.writeFileSync(path.join(outDir, 'run.json'), JSON.stringify({ ended: { exit_code: scenario === 'exit 2' ? 2 : 0, reasons } }));
+          if (scenario.includes('E_EXIT_')) {
+            fs.writeFileSync(path.join(outDir, 'gskills-status.json'), JSON.stringify({
+              stop: scenario === 'E_EXIT_2' ? 'E_EXIT_2' : 'E_EXIT_1',
+              stage: scenario === 'early E_EXIT_1' ? 'preflight' : 'after-session',
+            }));
+          }
+          const result = entry === 'runner'
+            ? stampEvalFromRun({ outDir, skillDir, repoRoot: tmp })
+            : spawnSync(process.execPath, [path.join(REPO, 'lib/install/cli.mjs'), 'mine', 'stamp', skillDir, '--eval-run', outDir, '--json'],
+              { encoding: 'utf8', env: { ...process.env, GSKILLS_HOME: path.join(tmp, 'home') } });
+          const exit = 'status' in result ? result.status : result.exit;
+          const receipt = JSON.parse(fs.readFileSync(path.join(outDir, 'eval-stamp.json'), 'utf8'));
+          if (scenario === 'distinct trials') {
+            expect(exit).toBe(0);
+            expect(receipt.eval.panel).toEqual(['anthropic/claude-opus-5-5', 'openai/gpt-6.2-astra']);
+          } else {
+            expect(exit).toBe(4);
+            expect(receipt).toMatchObject({ code: 'GSKILLS_STAMP_DECLINED', defects: ['INCOMPLETE'] });
+            if (scenario.startsWith('unknown')) {
+              expect('stderr' in result ? result.stderr : result.ok ? '' : result.message).toContain(unknown);
+            }
+            expect(fs.readFileSync(md, 'utf8')).toBe(before);
+          }
+        } finally {
+          fs.rmSync(tmp, { recursive: true, force: true });
+        }
+      });
+    }
+
     for (const scenario of [
       'complete', 'subset', 'malformed subset', 'missing manifest task', 'short trial', 'short trial without models',
       'safety arm failure', 'unknown safety line', 'failed safety held', 'unended run', 'corrupt run', 'symlink run',

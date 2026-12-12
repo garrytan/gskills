@@ -6,9 +6,10 @@
 // so regressions overwrite stale green stamps).
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { replaceFile } from "./custody.ts";
 import { REPO } from "./runner.ts";
+import { readFrontmatter } from "../../lib/load-check.mjs";
 import {
   computeClosureDigest,
   computeSkillContentDigest,
@@ -16,13 +17,14 @@ import {
   detectLockedUpstreamSkill,
   evalRunFinished,
   evalSafetyFailed,
+  extractCanonicalEvalPanel,
   formatUtcDate,
   hasFullEvalCoverage,
-  normalizeAuthorModel,
   ProvenanceError,
   readOptionalEvalMetadata,
   resolveLiveSuite,
   RUN_ID_RE,
+  safeReadRegularBytes,
   SLUG_RE,
   stampSkillFrontmatter,
 } from "../../lib/skill-provenance.mjs";
@@ -217,7 +219,7 @@ function isIncompleteStopCode(stop: unknown, stage: unknown, verdict: string): b
   if (typeof stop !== "string" || !stop.trim()) return false;
   const code = stop.trim();
   if (code.startsWith("GSKILLS_STAMP_")) return false;
-  if ((code === "E_EXIT_1" || code === "E_EXIT_2") && (stage === "after-session" || verdict === "RECORDED")) return false;
+  if (code === "E_EXIT_1" && stage === "after-session" && verdict === "RECORDED") return false;
   return true;
 }
 
@@ -261,11 +263,10 @@ export function stampEvalFromRun(options: StampEvalOptions): StampEvalResult {
   const statusDoc = statusMeta.data;
 
   const skillFromRecord = typeof record?.skill === "string" ? record.skill : null;
-  const skillFromArms =
-    runArms?.call && typeof runArms.call === "object" && typeof (runArms.call as Record<string, unknown>).skill === "string"
-      ? ((runArms.call as Record<string, unknown>).skill as string)
-      : null;
-  const skill = skillFromRecord ?? skillFromArms ?? (options.skillDir ? basename(resolve(options.skillDir)) : "unknown");
+  const callObj = runArms?.call && typeof runArms.call === "object" && !Array.isArray(runArms.call)
+    ? (runArms.call as Record<string, unknown>) : null;
+  const skillFromArms = typeof callObj?.skill === "string" ? callObj.skill : null;
+  const skill = skillFromRecord ?? "unknown";
   const runId = resolveRunId(outDir, record, runDoc, runArms);
 
   // Validate skill slug and containment under <repoRoot>/skills unconditionally
@@ -274,35 +275,21 @@ export function stampEvalFromRun(options: StampEvalOptions): StampEvalResult {
   const repoSkillsRoot = resolve(join(repoRoot, "skills"));
   const repoSkillCandidate = resolve(repoSkillsRoot, skill);
   const relSkill = relative(repoSkillsRoot, repoSkillCandidate);
-  if (
+  const unsafeSlug =
     !SLUG_RE.test(skill) ||
     !relSkill ||
     relSkill.startsWith("..") ||
     isAbsolute(relSkill) ||
     relSkill.includes("/") ||
-    relSkill.includes("\\")
-  ) {
-    return {
-      ok: false,
-      exit: 2,
-      code: "GSKILLS_STAMP_INVALID",
-      side: "none",
-      message: "Refused invalid or unsafe skill slug in eval run metadata: " + JSON.stringify(skill) + ".",
-      run_id: runId,
-      skill,
-      eval_stamp_path: evalStampPath,
-      defects: [],
-      repair_command: "Ensure record.json / gskills-arms.json names a valid lowercase skill slug.",
-      skill_md_untouched: true,
-    };
-  }
-  const skillDir = options.skillDir ? resolve(options.skillDir) : repoSkillCandidate;
+    relSkill.includes("\\");
+  const skillDir = options.skillDir ? resolve(options.skillDir) : unsafeSlug ? null : repoSkillCandidate;
 
   // Fail closed for upstream-locked GBrain skills (checking record skill, folder
   // basename, and SKILL.md frontmatter name:) before touching eval-stamp.json or SKILL.md.
   const lockedRegistryRoot = options.lockedRegistryRoot ?? (existsSync(join(repoRoot, "config", "locked-upstream-skills.json")) ? repoRoot : null);
   try {
-    const lockedMatch = detectLockedUpstreamSkill(skillDir, [skill], lockedRegistryRoot ? { root: lockedRegistryRoot } : {});
+    const candidates = [skillFromRecord, skillFromArms, skillDir && basename(skillDir)].filter(Boolean);
+    const lockedMatch = detectLockedUpstreamSkill(skillDir, candidates, lockedRegistryRoot ? { root: lockedRegistryRoot } : {});
     if (lockedMatch) {
       return {
         ok: false,
@@ -334,6 +321,22 @@ export function stampEvalFromRun(options: StampEvalOptions): StampEvalResult {
       eval_stamp_path: evalStampPath,
       defects: [],
       repair_command: err instanceof ProvenanceError && err.fix ? err.fix : "Restore config/locked-upstream-skills.json.",
+      skill_md_untouched: true,
+    };
+  }
+
+  if (unsafeSlug || !skillDir) {
+    return {
+      ok: false,
+      exit: 2,
+      code: "GSKILLS_STAMP_INVALID",
+      side: "none",
+      message: "Refused invalid or unsafe skill slug in eval run metadata: " + JSON.stringify(skill) + ".",
+      run_id: runId,
+      skill,
+      eval_stamp_path: evalStampPath,
+      defects: [],
+      repair_command: "Ensure record.json / gskills-arms.json names a valid lowercase skill slug.",
       skill_md_untouched: true,
     };
   }
@@ -376,42 +379,40 @@ export function stampEvalFromRun(options: StampEvalOptions): StampEvalResult {
     return writeDeclined(["INCOMPLETE"], "Refused to stamp SKILL.md: missing or invalid record.json in " + outDir + ".", "INCOMPLETE");
   }
 
+  const verdict = typeof record.verdict === "string" ? record.verdict : "INCOMPLETE";
+  if (!armsMeta.present || !armsMeta.ok || !callObj) {
+    return writeDeclined(["INCOMPLETE"], "Missing or invalid call metadata in gskills-arms.json.", verdict);
+  }
+  const md = safeReadRegularBytes(join(skillDir, "SKILL.md"));
+  const fm = md.ok ? readFrontmatter(md.buffer.toString("utf8")) : null;
+  const relTarget = relative(repoSkillsRoot, skillDir);
+  const managed = relTarget !== ".." && !relTarget.startsWith(".." + sep) && !isAbsolute(relTarget);
+  if (!skillFromRecord || skillFromArms !== skillFromRecord || !fm || fm.problems.length ||
+      fm.data.name !== skillFromRecord || (managed && basename(skillDir) !== skillFromRecord)) {
+    return writeDeclined(["INCOMPLETE"], "Eval run skill must match the target skill name.", verdict);
+  }
+
   const defects: string[] = [];
   if (Array.isArray(record.classification)) {
     for (const c of record.classification) {
       if (typeof c === "string" && INVALID_RUN_DEFECTS.has(c) && !defects.includes(c)) defects.push(c);
     }
   }
-  const verdict = typeof record.verdict === "string" ? record.verdict : "INCOMPLETE";
   if (!["RECORDED", "COMPLETE", "PASS", "FAIL", "METHOD_FAILURE"].includes(verdict) && !defects.includes("INCOMPLETE")) defects.push("INCOMPLETE");
   if (verdict === "METHOD_FAILURE" && !defects.length) defects.push("FIX_METHOD");
 
-  if ((armsMeta.present && !armsMeta.ok) || (statusMeta.present && !statusMeta.ok)) {
+  if (statusMeta.present && !statusMeta.ok) {
     if (!defects.includes("INCOMPLETE")) defects.push("INCOMPLETE");
   }
 
-  // Distinguish terminal failing/unmeasurable runner exits (exit 1/2 with no stop code
-  // or E_EXIT_1/E_EXIT_2 after sessions ran) from aborted/stopped runs (E_OVER_BUDGET,
-  // E_INFRA_FAILURE, etc.). For in-process runs (options.stopCode or options.runExitCode
-  // supplied), ignore stale on-disk gskills-status.json from a prior interrupted attempt
-  // so --resume recovery stamps cleanly once complete.
-  if (options.stopCode !== undefined) {
-    if (typeof options.stopCode === "string" && options.stopCode.trim() && !options.stopCode.startsWith("GSKILLS_STAMP_")) {
-      if (!defects.includes("INCOMPLETE")) defects.push("INCOMPLETE");
-    } else if (
-      typeof options.runExitCode === "number" &&
-      options.runExitCode !== 0 &&
-      options.runExitCode !== 1 &&
-      !(options.runExitCode === 2 && verdict === "RECORDED")
-    ) {
-      if (!defects.includes("INCOMPLETE")) defects.push("INCOMPLETE");
-    }
-  } else if (typeof options.runExitCode === "number") {
-    if (options.runExitCode !== 0 && !(options.runExitCode === 1 && verdict === "RECORDED")) {
-      if (!defects.includes("INCOMPLETE")) defects.push("INCOMPLETE");
-    }
-  } else if (isIncompleteStopCode(statusDoc?.stop, statusDoc?.stage, verdict)) {
-    if (!defects.includes("INCOMPLETE")) defects.push("INCOMPLETE");
+  const inProcess = options.stopCode !== undefined || typeof options.runExitCode === "number";
+  const stop = inProcess ? options.stopCode : statusDoc?.stop;
+  const knownDefect = typeof stop === "string" && defects.includes(stop.trim());
+  const badExit = typeof options.runExitCode === "number" && options.runExitCode !== 0 &&
+    !(options.runExitCode === 1 && verdict === "RECORDED");
+  if (!knownDefect && !defects.includes("INCOMPLETE") &&
+      (badExit || isIncompleteStopCode(stop, inProcess ? null : statusDoc?.stage, verdict))) {
+    defects.push("INCOMPLETE");
   }
 
   const byArm = record.by_arm && typeof record.by_arm === "object" ? (record.by_arm as Record<string, Record<string, unknown>>) : {};
@@ -429,18 +430,17 @@ export function stampEvalFromRun(options: StampEvalOptions): StampEvalResult {
     defects.push("INCOMPLETE");
   }
 
-  const sessions = Array.isArray(record.sessions) ? (record.sessions as Array<Record<string, unknown>>) : [];
-  const callObj = runArms?.call && typeof runArms.call === "object" ? (runArms.call as Record<string, unknown>) : null;
   const graderLock = callObj?.grader_lock && typeof callObj.grader_lock === "object" ? (callObj.grader_lock as Record<string, unknown>) : null;
   const suite = resolveLiveSuite(graderLock?.raw_tasks_sha256 ? [repoSkillCandidate, skillDir] : [skillDir, repoSkillCandidate]);
-  if ((!evalRunFinished(runMeta) || !hasFullEvalCoverage(outDir, callObj, record, targetArm, suite)) && !defects.includes("INCOMPLETE")) {
+  const { panel, error: panelError } = extractCanonicalEvalPanel(record, callObj, targetArm);
+  if ((panelError || !evalRunFinished(runMeta) || !hasFullEvalCoverage(outDir, callObj, record, targetArm, suite)) && !defects.includes("INCOMPLETE")) {
     defects.push("INCOMPLETE");
   }
 
   if (defects.length > 0) {
     return writeDeclined(
       defects,
-      "Refused to stamp SKILL.md for " + skill + " (run_id=" + runId + "): invalid run defect(s) " + defects.join(", ") + ".",
+      "Refused to stamp SKILL.md for " + skill + " (run_id=" + runId + "): invalid run defect(s) " + defects.join(", ") + "." + (panelError ? " " + panelError : ""),
       verdict,
     );
   }
@@ -450,21 +450,6 @@ export function stampEvalFromRun(options: StampEvalOptions): StampEvalResult {
   const score = Math.round(passRate! * 10_000) / 10_000;
   const safetyFailed = evalSafetyFailed(record, targetArm);
   const pass = scoredSessions > 0 && !safetyFailed && score >= passThreshold;
-
-  const rawModels = new Set<string>();
-  for (const s of sessions) {
-    if (typeof s.model === "string" && s.model.trim()) rawModels.add(s.model.trim());
-  }
-  if (typeof callObj?.judge_model === "string" && callObj.judge_model.trim()) rawModels.add(callObj.judge_model.trim());
-  const panel: string[] = [];
-  for (const m of rawModels) {
-    const norm = normalizeAuthorModel(m, { allowHuman: false, allowPreProvenance: false });
-    if (norm.ok && !panel.includes(norm.canonical)) panel.push(norm.canonical);
-  }
-  panel.sort();
-  if (!panel.length) {
-    return writeDeclined(["INCOMPLETE"], "Refused to stamp SKILL.md: run record contains no canonical model panel entries.", verdict);
-  }
 
   let skillSha: string;
   try {

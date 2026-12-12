@@ -5,6 +5,8 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { testDir } from './helpers.mjs';
 import { GskillsError, reportError } from '../../lib/install/errors.mjs';
+import { lintSkillFolder } from '../../lib/install/mine-lint.mjs';
+import { check } from '../../tools/check/run.mjs';
 import {
   computeClosureDigest,
   computeSkillContentDigest,
@@ -40,6 +42,52 @@ function writeSkill(root, slug, frontmatter, body = '\n# Demo\n\nConcrete workfl
 }
 
 describe('gskills mine stamp CLI', () => {
+  test('use_when warns locally but blocks repository provenance until mine stamp normalizes it', () => {
+    const root = testDir('use-when');
+    for (const file of ['config/locked-upstream-skills.json', 'coverage/gbrain-skills.json']) {
+      fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+      fs.copyFileSync(path.join(REPO, file), path.join(root, file));
+    }
+    const write = (alias) => writeSkill(path.join(root, 'skills'), 'example', 'name: example\ndescription: Example.\nuse_when:' + alias);
+    const aliases = (dir) => lintSkillFolder(dir).findings.filter((f) => f.rule === 'provenance/MECE_USE_WHEN_ALIAS');
+    for (const invalid of [' ""', ' ' + 'x'.repeat(513), ' draft\nwhen_to_use: canonical', '\n  - draft\n  - ""', ' "bad\\u000bitem"']) {
+      expect(aliases(write(invalid))).toMatchObject([{ severity: 'error' }]);
+    }
+    const dir = write('\n  - "When preparing a draft."');
+    expect(lintSkillFolder(dir).ok).toBe(true);
+    expect(aliases(dir)).toMatchObject([{ severity: 'warning' }]);
+    const repoErrors = () => check(root, { only: ['provenance'] }).findings.map((f) => f.code);
+    expect(repoErrors()).toEqual(['MECE_USE_WHEN_ALIAS']);
+    const result = runCli(['mine', 'stamp', dir, '--json'], { GSKILLS_HOME: path.join(root, 'home') });
+    expect(result.status, result.stderr).toBe(0);
+    expect(fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8')).toContain('when_to_use:');
+    expect(repoErrors()).toEqual([]);
+    expect(aliases(dir)).toEqual([]);
+  });
+
+  test('reportError scrubs unquoted credentials and nested secret values without losing author or budget fields', () => {
+    const root = testDir('scrub-error');
+    const result = spawnSync(process.execPath, ['-e', `
+      import { reportError } from './lib/install/errors.mjs';
+      reportError(new Error('bEaReR synthetic-one, api_key=synthetic-two; https://user:pass@host/ token=[redacted]'), {
+        json: true, traceDir: process.env.TEST_TRACE_DIR,
+        context: {
+          authorization: ['Bearer xyz'], auth: { bearer: 'xyz', nested: [123, false, null] },
+          tokens: ['opaque'], apiKey: 'opaque', auth_header: 'opaque', access_token: 'opaque', clientSecret: 'opaque',
+          author: 'writer', authored_by: 'human/maintainer', authors: ['writer'], max_tokens: 256,
+        },
+      });
+    `], { cwd: REPO, encoding: 'utf8', env: { ...process.env, TEST_TRACE_DIR: root } });
+    const { error } = JSON.parse(result.stderr);
+    expect(error.context).toMatchObject({
+      cause: 'Bearer [redacted], api_key=[redacted]; https://[redacted]@host/ token=[redacted]',
+      authorization: ['[redacted]'], auth: { bearer: '[redacted]', nested: ['[redacted]', '[redacted]', null] },
+      tokens: ['[redacted]'], apiKey: '[redacted]', auth_header: '[redacted]', access_token: '[redacted]', clientSecret: '[redacted]',
+      author: 'writer', authored_by: 'human/maintainer', authors: ['writer'], max_tokens: 256,
+    });
+    expect(fs.readFileSync(error.trace, 'utf8')).not.toMatch(/synthetic-|user:pass|opaque|xyz/);
+  });
+
   test('--eval-run verifies the terminal verdict and skill identity, not the scratch directory name', () => {
     const root = testDir('mine-stamp');
     const env = { GSKILLS_HOME: path.join(root, 'home') };
@@ -472,6 +520,7 @@ describe('gskills mine stamp CLI', () => {
       // Empty canonical panel -> exit 4 GSKILLS_STAMP_DECLINED with INCOMPLETE
       const emptyPanelRun = path.join(tmp, 'empty-panel');
       fs.mkdirSync(emptyPanelRun, { recursive: true });
+      fs.writeFileSync(path.join(emptyPanelRun, 'gskills-arms.json'), JSON.stringify({ call: { skill: 'neg-skill' } }));
       fs.writeFileSync(path.join(emptyPanelRun, 'record.json'), JSON.stringify({
         skill: 'neg-skill',
         verdict: 'PASS',
@@ -482,6 +531,7 @@ describe('gskills mine stamp CLI', () => {
       const rEmptyPanel = runCli(['mine', 'stamp', dir, '--eval-run', emptyPanelRun, '--json'], { GSKILLS_HOME: gskillsHome });
       expect(rEmptyPanel.status).toBe(4);
       expect(rEmptyPanel.stderr).toContain('GSKILLS_STAMP_DECLINED');
+      expect(rEmptyPanel.stderr).toContain('not-a-model');
 
       // Aliased folder holding a locked upstream skill name: refuses exit 5 before writing eval-stamp.json
       const aliasedLocked = writeSkill(tmp, 'totally-aliased-dir', 'name: academic-verify\ndescription: Locked upstream skill.');
