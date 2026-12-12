@@ -11,7 +11,11 @@ import { pinProblems, runnerDir } from "../../runner/src/runner.ts";
 
 setDefaultTimeout(30_000);
 
-const ready = pinProblems(runnerDir()).length === 0;
+const pinnedRunnerDir = runnerDir();
+const ready = pinProblems(pinnedRunnerDir).length === 0;
+if (!ready && process.env.GSKILLS_EVAL_REQUIRE_RUNNER === "1") {
+  throw new Error("the pinned runner is missing or differs from runner/pin.json: " + pinProblems(pinnedRunnerDir).join("; "));
+}
 const dir = () => mkdtempSync(join(tmpdir(), "gskills-custody-"));
 /** A fake Docker client: listings from files in d, one lock network whose label token sits in d/lock/token, every other command logged to d/log and failing when it contains fail. */
 const lockingDocker = (d: string, fail = "never-fails") => {

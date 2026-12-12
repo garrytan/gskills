@@ -317,7 +317,8 @@ One more check comes after the set is decrypted and before the runner starts: th
 | `anthropic/claude-opus-5-5` | yes | subject, checker, judge |
 | `anthropic/claude-fable-5-2` | yes, confirmations only | confirmation |
 | `openai/gpt-6.2-sol` | yes | subject, writer |
-| `openai/gpt-6.2-astra` | yes | judge |
+| `openai/gpt-6.3-astra` | yes | judge |
+| `openai/gpt-6.2-astra` | yes | judge (historical replay) |
 | `google/gemini-4-neon` | yes, via OpenRouter pinned to `google-vertex` only (`allow_fallbacks: false`, `data_collection: "deny"`) | subject |
 | `particle/particle-1` | **no**; it runs the public half only | subject |
 | any other Gemini or Google model | **never** (`MODEL_NEVER`) | none |

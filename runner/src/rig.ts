@@ -24,7 +24,7 @@ export function runnerArms(builds: RigArms, callArms: { name: string; kind: stri
 }
 
 export async function gbrainRig(builds: RigArms, docker = "docker") {
-  const [{ stateRoot, checkImagePin }, { dockerSandbox }, { openLocalLedger }, { journaledStop, openLease, settleLease }, { rigAdmission }, proxy, { ProxyControl }, { sentinelFor, withSentinel }] = await Promise.all([
+  const [{ stateRoot, checkImagePin }, { dockerSandbox }, { openLocalLedger }, { journaledStop, openLease, settleLease }, { rigAdmission, hostFingerprint }, proxy, { ProxyControl }, { sentinelFor, withSentinel }] = await Promise.all([
     load("src/trial/image.ts"), load("src/trial/sandbox.ts"), load("src/runner/ledger/local.ts"), load("src/runner/ledger/ledger.ts"), load("src/rig/admission.ts"), load("src/trial/proxy.ts"), load("src/runner/proxy/metering-proxy.ts"), load("src/adapters/calibration.ts"),
   ]);
   const uid = (process.getuid?.() ?? 1000) + ":" + (process.getgid?.() ?? 1000);
@@ -55,7 +55,7 @@ export async function gbrainRig(builds: RigArms, docker = "docker") {
         images.set(name + "#calibration", tag);
       }
       const local = openLocalLedger(call.ledger);
-      const lease = openLease(call.record.path, local, { item: call.item, run_id: call.runId, amount_micros: o.cap, requireAdmission: rigAdmission({ proof: "trial" }), ...(call.stage ? { stage: call.stage } : {}) });
+      const lease = openLease(call.record.path, local, { item: call.item, run_id: call.runId, amount_micros: o.cap, requireAdmission: rigAdmission({ proof: "trial", fingerprint: (proof: any) => hostFingerprint(proof, bin) }), ...(call.stage ? { stage: call.stage } : {}) });
       undo.unshift(() => settleLease(call.record.path, local, lease.lease_id));
       const network = proxy.createTrialNetwork(bin);
       undo.unshift(() => proxy.removeTrialNetwork(network, bin));

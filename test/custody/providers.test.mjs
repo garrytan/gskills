@@ -36,7 +36,20 @@ test('google/gemini-4-neon is accepted as a sealed subject only; all other Googl
   expect(modelFamily('google/gemini-4-neon')).toBe('google');
   expect(modelFamily('gemini/gemini-4-neon')).toBe('google');
   expect(modelFamily('anthropic/claude-opus-5-5')).toBe('anthropic');
+  expect(modelFamily('openai/gpt-6.3-astra')).toBe('openai');
   expect(modelFamily('openai/gpt-6.2-astra')).toBe('openai');
+});
+
+test('openai/gpt-6.3-astra is accepted as a sealed judge alongside historical openai/gpt-6.2-astra replay', async () => {
+  expect(checkModel('openai/gpt-6.3-astra', { role: 'judge', sealed: true })).toMatchObject({ provider: 'openai', lab: 'openai', api: 'gpt-6.3-astra', sealed: true, roles: ['judge'] });
+  expect(checkModel('openai/gpt-6.2-astra', { role: 'judge', sealed: true })).toMatchObject({ provider: 'openai', lab: 'openai', api: 'gpt-6.2-astra', sealed: true, roles: ['judge'] });
+  for (const role of ['subject', 'author', 'check', 'confirmation']) {
+    expect(await code(() => checkModel('openai/gpt-6.3-astra', { role, sealed: true }))).toBe('ROLE_NOT_ALLOWED');
+  }
+  const url = 'https://api.openai.com/v1/responses';
+  expect(await code(() => checkRequest(url, { model: 'gpt-6.3-astra', store: false }, 'openai/gpt-6.3-astra'))).toBe(null);
+  expect(await code(() => checkRequest(url, { model: 'gpt-6.3-astra', store: true }, 'openai/gpt-6.3-astra'))).toBe('STORE_NOT_FALSE');
+  expect(await code(() => checkRequest(url, { model: 'gpt-6.3-astra' }, 'openai/gpt-6.3-astra'))).toBe('STORE_NOT_FALSE');
 });
 
 test('models off the list are refused, and Fable 5.2 gets sealed bodies only in confirmations', async () => {
@@ -122,12 +135,15 @@ test('OpenRouter requests require strict google-vertex zero-training pinning and
 });
 
 test('the egress list and provider keys reflect the requested models, including OpenRouter for Neon', () => {
+  expect(egressHosts(['anthropic/claude-opus-5-5', 'openai/gpt-6.2-sol', 'openai/gpt-6.3-astra'])).toEqual(['api.anthropic.com', 'api.openai.com']);
   expect(egressHosts(['anthropic/claude-opus-5-5', 'openai/gpt-6.2-sol', 'openai/gpt-6.2-astra'])).toEqual(['api.anthropic.com', 'api.openai.com']);
   expect(egressHosts(['google/gemini-4-neon'])).toEqual(['openrouter.ai']);
   expect(egressHosts(['google/gemini-4-neon', 'anthropic/claude-opus-5-5'])).toEqual(['api.anthropic.com', 'openrouter.ai']);
+  expect(egressHosts(['google/gemini-4-neon', 'openai/gpt-6.3-astra'])).toEqual(['api.openai.com', 'openrouter.ai']);
   expect(egressHosts(['google/gemini-4-neon', 'openai/gpt-6.2-astra'])).toEqual(['api.openai.com', 'openrouter.ai']);
   expect(providerKeys(['google/gemini-4-neon'])).toEqual(['OPENROUTER_API_KEY']);
   expect(providerKeys(['google/gemini-4-neon', 'anthropic/claude-opus-5-5'])).toEqual(['ANTHROPIC_API_KEY', 'OPENROUTER_API_KEY']);
+  expect(providerKeys(['google/gemini-4-neon', 'openai/gpt-6.3-astra'])).toEqual(['OPENAI_API_KEY', 'OPENROUTER_API_KEY']);
   expect(providerKeys(['google/gemini-4-neon', 'openai/gpt-6.2-astra'])).toEqual(['OPENAI_API_KEY', 'OPENROUTER_API_KEY']);
 });
 

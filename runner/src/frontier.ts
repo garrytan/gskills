@@ -810,6 +810,7 @@ const REASONING_MODEL_SET: ReadonlySet<string> = new Set([
   "claude-opus-5-5",
   "claude-fable-5-2",
   "gpt-6.2-astra",
+  "gpt-6.3-astra",
   "x-ai/grok-4.7",
   "deepseek/deepseek-v4-pro",
 ]);

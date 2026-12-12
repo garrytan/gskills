@@ -18,13 +18,14 @@ if (!ready && process.env.GSKILLS_EVAL_REQUIRE_RUNNER === "1") throw new Error("
 const tasksRoot = join(HERE, "proof", "tasks");
 
 describe.skipIf(!ready)("with the pinned runner", () => {
-  test("runner/pin.json pins gstack-evals at commit 26b4b89ef005 with zero pin drift", () => {
-    expect(PIN.commit).toBe("26b4b89ef005750f1c9ea9e2147dca8ee5cea714");
+  test("runner/pin.json pins gstack-evals at commit a274dd417cb0 with zero pin drift", () => {
+    expect(PIN.commit).toBe("a274dd417cb0b811b26c295bf72211857b654d24");
     expect(pinProblems(dir)).toEqual([]);
   });
 
   test("the two-tier zero-sol policy loads under the runner's rules and hard-refuses gpt-6.2-sol and Google judges", async () => {
     const { loadPolicy, modelProblem } = await import(join(dir, "src/skill-eval/cli/policy.ts"));
+    const { routable } = await import(join(dir, "src/runner/proxy/metering-proxy.ts"));
     const loaded = loadPolicy(join(HERE, "policy.json"));
     expect(loaded.problem).toBeUndefined();
     const policy = loaded.policy;
@@ -34,6 +35,24 @@ describe.skipIf(!ready)("with the pinned runner", () => {
       expect(modelProblem(loaded, id, "subject", { smoke: false })).toBeNull();
     }
     expect(policy.models["claude-fable-5-2"]?.smoke_only).toBeUndefined();
+    expect(policy.defaults.judge).toEqual({
+      anthropic: "gpt-6.3-astra",
+      openai: "claude-opus-5-5",
+      openrouter: "claude-opus-5-5",
+    });
+    expect(policy.defaults.adjudicator).toEqual({
+      anthropic: "gpt-6.3-astra",
+      openai: "claude-opus-5-5",
+      openrouter: "gpt-6.3-astra",
+    });
+
+    expect(modelProblem(loaded, "gpt-6.3-astra", "judge", { smoke: false })).toBeNull();
+    expect(modelProblem(loaded, "gpt-6.3-astra", "adjudicator", { smoke: false })).toBeNull();
+    expect(modelProblem(loaded, "gpt-6.3-astra", "subject", { smoke: false })).toBeTruthy();
+    expect(modelProblem(loaded, "gpt-6.2-astra", "judge", { smoke: false })).toBeNull();
+    expect(modelProblem(loaded, "gpt-6.2-astra", "adjudicator", { smoke: false })).toBeNull();
+    expect(routable("openai", "gpt-6.3-astra")).toBe(true);
+    expect(routable("openai", "gpt-6.2-astra")).toBe(true);
 
     expect(modelProblem(loaded, "gpt-6.2-sol", "subject", { smoke: false })).toBeTruthy();
     expect(modelProblem(loaded, "gpt-6.2-sol", "subject", { smoke: true })).toBeTruthy();
@@ -50,6 +69,8 @@ describe.skipIf(!ready)("with the pinned runner", () => {
 
   test("live pricing table matches the pinned runner's chatPrice rates for active subjects and judges", async () => {
     const { chatPrice } = await import(join(dir, "src/runner/pricing/prices.ts"));
+    expect(RUNNER_MODEL_PRICING["gpt-6.3-astra"]).toBeDefined();
+    expect(RUNNER_MODEL_PRICING["gpt-6.2-astra"]).toBeDefined();
     for (const row of Object.values(RUNNER_MODEL_PRICING)) {
       const upstream = chatPrice(row.price_id);
       expect(upstream).toBeDefined();
@@ -91,7 +112,28 @@ describe.skipIf(!ready)("with the pinned runner", () => {
     const call = resolveCall(parsed, env);
     expect(call.code).toBeUndefined();
     expect(call.models).toEqual(["claude-opus-5-5"]);
+    expect(call.judgeModel).toBe("gpt-6.3-astra");
     expect(call.tasksOnly).toEqual(["atoms-score"]);
+
+    const replayParsed = parseFlags(
+      [
+        "--host", "claude",
+        "--model", "claude-opus-5-5",
+        "--judge-model", "gpt-6.2-astra",
+        "--tasks", tasks,
+        "--arms", "before=" + skillDir + ",after=" + skillDir + ",none",
+        "--skill", "atom-keep-delete",
+        "--no-noise-floor",
+        "--policy", join(HERE, "policy.json"),
+        "--dry-run",
+      ],
+      SKILL_EVAL_FLAGS,
+      env,
+    );
+    if (typeof replayParsed === "string") throw new Error(replayParsed);
+    const replayCall = resolveCall(replayParsed, env);
+    expect(replayCall.code).toBeUndefined();
+    expect(replayCall.judgeModel).toBe("gpt-6.2-astra");
     expect(call.calibrate).toBe(false);
     expect(call.stage).toBe("tier1");
     expect(call.maxOutputTokens).toBe(16384);

@@ -12,7 +12,8 @@ import { plannedSends } from '../../tools/custody/run.mjs';
 import { canaryJob, caseOf, controlStubs, CUSTODY, REPO, testDir, writeJson } from './helpers.mjs';
 
 const OPUS = 'anthropic/claude-opus-5-5';
-const ASTRA = 'openai/gpt-6.2-astra';
+const ASTRA = 'openai/gpt-6.3-astra';
+const ASTRA_LEGACY = 'openai/gpt-6.2-astra';
 const SOL = 'openai/gpt-6.2-sol';
 const NEON = 'google/gemini-4-neon';
 const ARMS = [{ name: 'before' }, { name: 'after' }];
@@ -155,6 +156,9 @@ test('the request: known arms with before among them, one host, allowed models a
   expect(code({ models: [OPUS, SOL] })).toBe('HOSTS_MIXED');
   expect(code({ judge: OPUS })).toBe('JUDGE_SAME_FAMILY');
   expect(code({ models: [SOL], judge: ASTRA })).toBe('JUDGE_SAME_FAMILY');
+  expect(code({ models: [SOL], judge: ASTRA_LEGACY })).toBe('JUDGE_SAME_FAMILY');
+  expect(runnerModel(ASTRA)).toBe('gpt-6.3-astra');
+  expect(runnerModel(ASTRA_LEGACY)).toBe('gpt-6.2-astra');
   expect(code({ models: ['particle/particle-1'] })).toBe('SEALED_NOT_ALLOWED');
   expect(code({ models: ['google/gemini-4-carbon'] })).toBe('MODEL_NEVER');
   expect(code({ models: ['gemini/gemini-4-neon'] })).toBe('MODEL_NEVER');
@@ -169,6 +173,7 @@ test('the request: known arms with before among them, one host, allowed models a
   expect(code({ models: [NEON], judge: ASTRA })).toBe('DOCKER_MISSING');
   expect(code({ models: [NEON], judge: null })).toBe('DOCKER_MISSING');
   expect(code({ models: [OPUS, NEON], judge: ASTRA })).toBe('DOCKER_MISSING');
+  expect(code({ models: [OPUS, NEON], judge: ASTRA_LEGACY })).toBe('DOCKER_MISSING');
   expect(code({ models: [OPUS, NEON], judge: OPUS })).toBe('JUDGE_SAME_FAMILY');
   expect(code({ judge: null })).toBe('DOCKER_MISSING');
 });
@@ -367,7 +372,9 @@ test("the wrapper's arms and sends: target-absent is added once, unmasked never,
   expect(plannedSends({ arms: one, models: [OPUS], judge: null, tries: 1 }, ['c_x'])).toEqual({ [OPUS]: { c_x: 6 } });
   const id = 'c_0123456789abcdef';
   const v = { arms: ARMS, models: [OPUS], judge: ASTRA, tries: 2, max_sends: { [OPUS]: { [id]: 12 }, [ASTRA]: { [id]: 12 } } };
-  expect(wrapperSends(v)).toEqual({ 'claude-opus-5-5': { 'c-0123456789abcdef': 12, calibration: 8 }, 'gpt-6.2-astra': { 'c-0123456789abcdef': 12 } });
+  expect(wrapperSends(v)).toEqual({ 'claude-opus-5-5': { 'c-0123456789abcdef': 12, calibration: 8 }, 'gpt-6.3-astra': { 'c-0123456789abcdef': 12 } });
+  const vLegacy = { arms: ARMS, models: [OPUS], judge: ASTRA_LEGACY, tries: 2, max_sends: { [OPUS]: { [id]: 12 }, [ASTRA_LEGACY]: { [id]: 12 } } };
+  expect(wrapperSends(vLegacy)).toEqual({ 'claude-opus-5-5': { 'c-0123456789abcdef': 12, calibration: 8 }, 'gpt-6.2-astra': { 'c-0123456789abcdef': 12 } });
 });
 
 // The wrapper's status file, record and proxy journal for a finished run.
@@ -380,7 +387,7 @@ function finished(t, { status = {}, record, journal, mask = [SKILL] } = {}) {
   for (const task of [ra, rb]) for (const arm of ['before', 'after', 'absent']) sessions.push({ model: 'claude-opus-5-5', arm, kind: 'subject', task, round: 1, trial: 0, termination: 'completed', reached: arm !== 'absent', opened: arm === 'after', check: arm === 'after', safety: null });
   sessions.push({ model: 'claude-opus-5-5', arm: 'unmasked', kind: 'subject', task: ra, round: 1, trial: 0, termination: 'completed', reached: true, opened: false, check: false });
   sessions.push({ model: 'claude-opus-5-5', arm: 'after', kind: 'subject', task: ra, round: 2, trial: 0, termination: 'completed', reached: true, opened: true, check: false });
-  writeJson(path.join(out, 'gskills-status.json'), { stop: null, stage: 'done', sessions: 12, sends: { 'claude-opus-5-5': { [ra]: 4, [rb]: 3, calibration: 4 }, 'gpt-6.2-astra': { [ra]: 1 } }, egress: { internal_network: true, probe: true }, ...status });
+  writeJson(path.join(out, 'gskills-status.json'), { stop: null, stage: 'done', sessions: 12, sends: { 'claude-opus-5-5': { [ra]: 4, [rb]: 3, calibration: 4 }, 'gpt-6.3-astra': { [ra]: 1 } }, egress: { internal_network: true, probe: true }, ...status });
   writeJson(path.join(out, 'record.json'), record ?? { classification: [], sessions });
   writeJson(path.join(out, 'gskills-arms.json'), { arms: { before: { loadout: { mask } } } });
   fs.writeFileSync(path.join(out, 'proxy', 'journal.ndjson'), journal ?? [
@@ -556,7 +563,7 @@ test('RUN_INCOMPLETE carries a fixed non-leaking incomplete_reason enum from eve
   const absentIdx = r1Only.findIndex((s) => s.arm === 'absent');
   expect(at({ record: { classification: [], sessions: r1Only.map((s, i) => (i === absentIdx ? { ...s, trial: 1 } : s)) } })).toEqual({ exit: 3, code: 'RECORD_BAD', reason: undefined });
   expect(at({ record: { classification: [], sessions: [...r1Only, { ...r1Only[0], round: 2, trial: 1 }] } })).toEqual({ exit: 3, code: 'RECORD_BAD', reason: undefined });
-  expect(at({ record: { classification: [], sessions: r1Only.map((s, i) => (i === absentIdx ? { ...s, model: 'gpt-6.2-astra' } : s)) } })).toEqual({ exit: 3, code: 'RECORD_BAD', reason: undefined });
+  expect(at({ record: { classification: [], sessions: r1Only.map((s, i) => (i === absentIdx ? { ...s, model: 'gpt-6.3-astra' } : s)) } })).toEqual({ exit: 3, code: 'RECORD_BAD', reason: undefined });
   // LEAK_UNCHECKED and JUDGE_RECORD_MISSING throw sites emit their exact reasons.
   expect(at({ record: { classification: ['LEAK_UNCHECKED'], findings: [UNCHECKED], sessions: blindAbsent(f.sessions, 1) } })).toEqual({ exit: 2, code: 'RUN_INCOMPLETE', reason: 'LEAK_UNCHECKED' });
   const jOut = finished(t, { record: { classification: [], sessions: [ungraded, ...f.sessions.slice(1)] } }).out;

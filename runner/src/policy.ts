@@ -48,7 +48,7 @@ export const TIER2_MODELS = [
 export const ALL_SUBJECT_MODELS = [...TIER1_MODELS, ...TIER2_MODELS] as const;
 
 /** Strictly non-Google primary production judges. */
-export const PRODUCTION_JUDGES = ["claude-opus-5-5", "gpt-6.2-astra"] as const;
+export const PRODUCTION_JUDGES = ["claude-opus-5-5", "gpt-6.3-astra"] as const;
 
 /**
  * Explicit strictly non-Google third-family fallback judges for single calls that mix both
@@ -68,7 +68,7 @@ export const MIXED_FAMILY_FALLBACK_JUDGES = [
  */
 export const CALIBRATION_JUDGE_POOL = [
   "claude-opus-5-5",
-  "gpt-6.2-astra",
+  "gpt-6.3-astra",
   "x-ai/grok-4.7",
   "meta/muse-spark-1.3",
   "deepseek/deepseek-v4-pro",
@@ -121,7 +121,9 @@ export const MODEL_ALIASES: Readonly<Record<string, string>> = {
   "fable-5-2": "claude-fable-5-2",
   "anthropic/claude-fable-5-2": "claude-fable-5-2",
   "anthropic:claude-fable-5-2": "claude-fable-5-2",
-  astra: "gpt-6.2-astra",
+  astra: "gpt-6.3-astra",
+  "openai/gpt-6.3-astra": "gpt-6.3-astra",
+  "openai:gpt-6.3-astra": "gpt-6.3-astra",
   "openai/gpt-6.2-astra": "gpt-6.2-astra",
   "openai:gpt-6.2-astra": "gpt-6.2-astra",
   grok: "x-ai/grok-4.7",
@@ -271,10 +273,10 @@ export function resolveSubjectModels(
 
 /**
  * Allowed strictly non-Google cross-family production judges for a single subject model:
- * - Anthropic subjects (opus, fable) -> gpt-6.2-astra
- * - OpenAI subjects (astra) -> claude-opus-5-5
- * - Google subjects (carbon, neon) -> claude-opus-5-5 or gpt-6.2-astra (never Google)
- * - Particle subject (particle-1) -> claude-opus-5-5 or gpt-6.2-astra
+ * - Anthropic subjects (opus, fable) -> gpt-6.3-astra
+ * - OpenAI subject (gpt-6.2-astra) -> claude-opus-5-5
+ * - Google subjects (carbon, neon) -> claude-opus-5-5 or gpt-6.3-astra (never Google)
+ * - Particle subject (particle-1) -> claude-opus-5-5 or gpt-6.3-astra
  */
 export function productionJudgesFor(subjectModel: string): string[] {
   const family = modelFamily(subjectModel);
@@ -301,7 +303,7 @@ function isEligibleJudge(judge: string, families: ReadonlySet<ModelFamily>, poli
 
 /**
  * Resolves the default strictly non-Google cross-family judge for one or more subjects in a call:
- * 1. Seats the first eligible primary production judge (`claude-opus-5-5`, `gpt-6.2-astra`).
+ * 1. Seats the first eligible primary production judge (`claude-opus-5-5`, `gpt-6.3-astra`).
  * 2. When a single call mixes both Anthropic and OpenAI subjects, explicitly falls back to the
  *    documented third-family pool (`x-ai/grok-4.7` first, then `meta/muse-spark-1.3`, then
  *    `deepseek/deepseek-v4-pro`), keeping zero self-family votes and zero Google judges.

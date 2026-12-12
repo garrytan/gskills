@@ -217,7 +217,7 @@ Key flags:
 
 ## Two-tier 6-model + `particle-1` evaluation architecture
 
-> **Status:** Active in [runner/policy.json](../runner/policy.json) and [runner/README.md](../runner/README.md) with live pricing synced as of 2026-12-08 (`gpt-6.2-sol` retired and refused across all eval roles).
+> **Status:** Active in [runner/policy.json](../runner/policy.json) and [runner/README.md](../runner/README.md) with [per-model pricing and verification dates](../runner/src/pricing.ts) (`gpt-6.2-sol` retired and refused across all eval roles).
 
 Co-located evals pair deterministic `$0` CI coverage across the catalog with a cost-engineered behavioral funnel and strictly cross-family judging:
 
@@ -226,7 +226,7 @@ Co-located evals pair deterministic `$0` CI coverage across the catalog with a c
 | **Layer 1 (`$0` deterministic CI)** | All 129/129 skills (45 deterministic/compact skills stay Layer 1 only) | Offline `bun test test/skills`, `gskills-eval check` + `evals/precheck.mjs` (`static` & stdin `grade` with planted-bug `selftest`), `routing-eval.jsonl`, repo checks | `$0` per run, network off, strict allowlist env, fail-fast before any LLM judge call |
 | **Layer 2 (Tier 1 workhorses + low-cost primary)** | 84 behavioral skills | `claude-opus-5-5` (`$4/$20`), `google/gemini-4-carbon` (`$4/$20`, Vertex-pinned), capped `google/gemini-4-neon` (`$3/$15`, 28,672 output tokens/call; 80,000/session, Vertex-pinned), `particle-ai/particle-1` (`$0.07/$0.50`) | Full-`k` default for unbiased paired means with opt-in `--early-stop` `pass^3` screening (skip trials 2–3 only on verified `fail`, never `incomplete:*`, `budget_exhausted`, or `ambiguous_send`) + durable public control-arm cache replay (unconditionally disabled in `--custody`) |
 | **Layer 3 (Tier 2 heavyweights)** | `<= 38` escalated hard/flagship skills | `claude-fable-5-2` (`$8/$40`), `gpt-6.2-astra` (`$8/$40`) | Deterministic triggers ranked by safety probe flag, flagship status, and usage × uncertainty; overflow recorded as `not_measured:escalation_cap` |
-| **Cross-family production judges** | All behavioral arms (strictly non-Google) | `claude-opus-5-5` (judging Google, OpenAI, and Particle) + `gpt-6.2-astra` (judging Anthropic, Google, and Particle); mixed Anthropic+OpenAI single calls (`--tier 2` / `--tier all`) explicitly fall back to `x-ai/grok-4.7` | Absolute per-arm binary checks with verbatim evidence; 4-family calibration panels seat `x-ai/grok-4.7` and `meta/muse-spark-1.3` ahead of `deepseek/deepseek-v4-pro` with zero self-family votes |
+| **Cross-family production judges** | All behavioral arms (strictly non-Google) | `claude-opus-5-5` (judging Google, OpenAI, and Particle) + `gpt-6.3-astra` (judging Anthropic, Google, and Particle); mixed Anthropic+OpenAI single calls (`--tier 2` / `--tier all`) explicitly fall back to `x-ai/grok-4.7` | Absolute per-arm binary checks with verbatim evidence; 4-family calibration panels seat `x-ai/grok-4.7` and `meta/muse-spark-1.3` ahead of `deepseek/deepseek-v4-pro` with zero self-family votes |
 
 ### Co-located eval stop codes
 

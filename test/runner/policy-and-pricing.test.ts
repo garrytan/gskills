@@ -49,6 +49,18 @@ describe("two-tier zero-sol policy and cross-family judges", () => {
       expect(policy.models[id]?.refused_because).toBeUndefined();
     }
     expect(policy.models["claude-fable-5-2"]?.smoke_only).toBeUndefined();
+    expect(policy.models["gpt-6.3-astra"]).toEqual({ provider: "openai", roles: ["judge", "adjudicator"] });
+    expect(policy.models["gpt-6.2-astra"]).toEqual({ provider: "openai", roles: ["subject", "judge", "adjudicator"] });
+    expect(policy.defaults.judge).toEqual({
+      anthropic: "gpt-6.3-astra",
+      openai: "claude-opus-5-5",
+      openrouter: "claude-opus-5-5",
+    });
+    expect(policy.defaults.adjudicator).toEqual({
+      anthropic: "gpt-6.3-astra",
+      openai: "claude-opus-5-5",
+      openrouter: "gpt-6.3-astra",
+    });
     expect(policy.models["gpt-6.2-sol"]?.refused_because).toBeTruthy();
     expect(policy.models["gpt-6.1-sol"]).toBeUndefined();
     expect(NEON_DEFAULT_OUTPUT_CAPS).toEqual({ max_output_tokens: 28672, session_output_cap: 80000 });
@@ -89,10 +101,20 @@ describe("two-tier zero-sol policy and cross-family judges", () => {
   });
 
   test("production judges are strictly non-Google and cross-family; calibration prefers Grok + Muse Spark ahead of DeepSeek", () => {
-    expect(PRODUCTION_JUDGES).toEqual(["claude-opus-5-5", "gpt-6.2-astra"]);
-    expect(CALIBRATION_JUDGE_POOL).toEqual(["claude-opus-5-5", "gpt-6.2-astra", "x-ai/grok-4.7", "meta/muse-spark-1.3", "deepseek/deepseek-v4-pro"]);
+    expect(PRODUCTION_JUDGES).toEqual(["claude-opus-5-5", "gpt-6.3-astra"]);
+    expect(CALIBRATION_JUDGE_POOL).toEqual(["claude-opus-5-5", "gpt-6.3-astra", "x-ai/grok-4.7", "meta/muse-spark-1.3", "deepseek/deepseek-v4-pro"]);
     expect(canonicalModelId("xai/grok-4.7")).toBe("x-ai/grok-4.7");
+    expect(canonicalModelId("astra")).toBe("gpt-6.3-astra");
+    expect(canonicalModelId("openai/gpt-6.3-astra")).toBe("gpt-6.3-astra");
+    expect(canonicalModelId("openai:gpt-6.3-astra")).toBe("gpt-6.3-astra");
     expect(canonicalModelId("openai/gpt-6.2-astra")).toBe("gpt-6.2-astra");
+    expect(canonicalModelId("openai:gpt-6.2-astra")).toBe("gpt-6.2-astra");
+    expect(modelFamily("gpt-6.3-astra")).toBe("openai");
+
+    // gpt-6.3-astra is active as judge/adjudicator only; Tier 2 subjects stay unchanged.
+    const astra63Subject = resolveSubjectModels({ models: "gpt-6.3-astra" });
+    expect(astra63Subject.ok).toBe(false);
+    if (!astra63Subject.ok) expect(astra63Subject.code).toBe("E_MODEL_POLICY");
 
     for (const gJudge of ["google/gemini-4-carbon", "google/gemini-4-neon"]) {
       const check = validateJudgeAssignment(["claude-opus-5-5"], gJudge);
@@ -108,43 +130,65 @@ describe("two-tier zero-sol policy and cross-family judges", () => {
     expect(selfOpenAI.ok).toBe(false);
     if (!selfOpenAI.ok) expect(selfOpenAI.code).toBe("E_JUDGE_POLICY");
 
+    // Cross-version OpenAI subject/judge pairing is still same-family and must be refused.
+    const crossVersionOpenAI = validateJudgeAssignment(["gpt-6.2-astra"], "gpt-6.3-astra");
+    expect(crossVersionOpenAI.ok).toBe(false);
+    if (!crossVersionOpenAI.ok) expect(crossVersionOpenAI.code).toBe("E_JUDGE_POLICY");
+
     expect(validateJudgeAssignment(["google/gemini-4-carbon", "google/gemini-4-neon", "particle-ai/particle-1"], "claude-opus-5-5")).toEqual({
       ok: true,
       judge: "claude-opus-5-5",
     });
+    expect(validateJudgeAssignment(["claude-opus-5-5", "claude-fable-5-2"], "gpt-6.3-astra")).toEqual({
+      ok: true,
+      judge: "gpt-6.3-astra",
+    });
+    expect(validateJudgeAssignment(["claude-opus-5-5", "claude-fable-5-2"], "openai/gpt-6.3-astra")).toEqual({
+      ok: true,
+      judge: "gpt-6.3-astra",
+    });
+    // Explicit historical gpt-6.2-astra judge selections remain valid for replay.
     expect(validateJudgeAssignment(["claude-opus-5-5", "claude-fable-5-2"], "gpt-6.2-astra")).toEqual({
       ok: true,
       judge: "gpt-6.2-astra",
     });
     expect(defaultProductionJudgeFor(["google/gemini-4-carbon"])).toBe("claude-opus-5-5");
-    expect(defaultProductionJudgeFor(["claude-opus-5-5"])).toBe("gpt-6.2-astra");
+    expect(defaultProductionJudgeFor(["claude-opus-5-5"])).toBe("gpt-6.3-astra");
+    expect(defaultProductionJudgeFor(["gpt-6.2-astra"])).toBe("claude-opus-5-5");
 
     const forCarbon = calibrationJudgesFor("google/gemini-4-carbon");
-    expect(forCarbon).toEqual(["claude-opus-5-5", "gpt-6.2-astra", "x-ai/grok-4.7", "meta/muse-spark-1.3"]);
+    expect(forCarbon).toEqual(["claude-opus-5-5", "gpt-6.3-astra", "x-ai/grok-4.7", "meta/muse-spark-1.3"]);
     expect(forCarbon.every((m) => modelFamily(m) !== "google")).toBe(true);
 
     const forOpus = calibrationJudgesFor("claude-opus-5-5");
-    expect(forOpus).toEqual(["gpt-6.2-astra", "x-ai/grok-4.7", "meta/muse-spark-1.3", "deepseek/deepseek-v4-pro"]);
+    expect(forOpus).toEqual(["gpt-6.3-astra", "x-ai/grok-4.7", "meta/muse-spark-1.3", "deepseek/deepseek-v4-pro"]);
     expect(forOpus.every((m) => modelFamily(m) !== "anthropic")).toBe(true);
     expect(forOpus.indexOf("x-ai/grok-4.7")).toBeLessThan(forOpus.indexOf("deepseek/deepseek-v4-pro"));
     expect(forOpus.indexOf("meta/muse-spark-1.3")).toBeLessThan(forOpus.indexOf("deepseek/deepseek-v4-pro"));
   });
 
-  test("live pricing table reflects 2026-12-08 OpenRouter & direct rates and estimates token cost accurately", () => {
+  test("live pricing table reflects verified OpenRouter & direct rates and estimates token cost accurately", () => {
     expect(priceForModel("particle-ai/particle-1")).toMatchObject({ input: 0.07, output: 0.5, cache_read: 0.03, verified_on: "2026-12-08" });
     expect(priceForModel("google/gemini-4-carbon")).toMatchObject({ input: 4.0, output: 20.0, cache_read: 0.2 });
     expect(priceForModel("google/gemini-4-neon")).toMatchObject({ input: 3.0, output: 15.0, cache_read: 0.15 });
+    expect(priceForModel("gpt-6.3-astra")).toMatchObject({ price_id: "openai:gpt-6.3-astra", input: 8.0, output: 40.0, cache_read: 0.4, verified_on: "2026-12-11" });
+    expect(priceForModel("openai/gpt-6.3-astra")).toEqual(RUNNER_MODEL_PRICING["gpt-6.3-astra"]);
+    expect(priceForModel("openai:gpt-6.3-astra")).toEqual(RUNNER_MODEL_PRICING["gpt-6.3-astra"]);
+    expect(priceForModel("gpt-6.2-astra")).toMatchObject({ price_id: "openai:gpt-6.2-astra", input: 8.0, output: 40.0, cache_read: 0.4, verified_on: "2026-12-08" });
+    expect(priceForModel("openai/gpt-6.2-astra")).toEqual(RUNNER_MODEL_PRICING["gpt-6.2-astra"]);
     expect(priceForModel("xai/grok-4.7")).toEqual(RUNNER_MODEL_PRICING["x-ai/grok-4.7"]);
 
     expect(estimateSessionCostUsd("particle-ai/particle-1", { freshInput: 1_000_000, cachedInput: 1_000_000, output: 1_000_000 })).toBeCloseTo(0.6, 6);
+    expect(estimateSessionCostUsd("gpt-6.3-astra", { freshInput: 1000, cachedInput: 400, output: 120 })).toBeCloseTo(0.01296, 6);
+    expect(estimateSessionCostUsd("openai/gpt-6.3-astra", { freshInput: 1000, cachedInput: 400, output: 120 })).toBeCloseTo(0.01296, 6);
     expect(estimateSessionCostUsd("unknown-model", { freshInput: 1000, output: 1000 })).toBeNull();
   });
 
   test("check-keys fails closed with E_EVAL_KEYS_MISSING when required env vars are absent and passes when present", async () => {
-    const reqTier1 = requiredProviderKeys(TIER1_MODELS, { judgeModel: "gpt-6.2-astra" });
+    const reqTier1 = requiredProviderKeys(TIER1_MODELS, { judgeModel: "gpt-6.3-astra" });
     expect(reqTier1).toEqual(["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY"]);
 
-    const missing = checkRequiredEvalKeys(TIER1_MODELS, {}, { judgeModel: "gpt-6.2-astra" });
+    const missing = checkRequiredEvalKeys(TIER1_MODELS, {}, { judgeModel: "gpt-6.3-astra" });
     expect(missing.ok).toBe(false);
     if (!missing.ok) {
       expect(missing.code).toBe("E_EVAL_KEYS_MISSING");
@@ -157,6 +201,13 @@ describe("two-tier zero-sol policy and cross-family judges", () => {
     const syntheticEnv = Object.fromEntries(reqTier1.map((name) => [name, "present"]));
     const okExit = await main(["check-keys", "--tier", "1"], syntheticEnv);
     expect(okExit).toBe(0);
+
+    // Explicit historical gpt-6.2-astra judge replay still passes check-keys.
+    const replayExit = await main(
+      ["check-keys", "--model", "claude-opus-5-5", "--judge-model", "gpt-6.2-astra"],
+      { ANTHROPIC_API_KEY: "a", OPENAI_API_KEY: "o" },
+    );
+    expect(replayExit).toBe(0);
   });
 
   test("mixed-family auto-judge policy explicitly documents x-ai/grok-4.7 fallback, honors policy refusals, and never seats Google or gpt-6.2-sol", () => {
@@ -167,7 +218,7 @@ describe("two-tier zero-sol policy and cross-family judges", () => {
     ]);
 
     const tier1Sel = resolveDefaultProductionJudge(TIER1_MODELS);
-    expect(tier1Sel).toMatchObject({ judge: "gpt-6.2-astra", tier: "production" });
+    expect(tier1Sel).toMatchObject({ judge: "gpt-6.3-astra", tier: "production" });
 
     const googleSel = resolveDefaultProductionJudge(["google/gemini-4-carbon", "google/gemini-4-neon"]);
     expect(googleSel).toMatchObject({ judge: "claude-opus-5-5", tier: "production" });
@@ -195,6 +246,19 @@ describe("two-tier zero-sol policy and cross-family judges", () => {
       expect(normMixed.rest).toContain("--judge-model");
       expect(normMixed.rest[normMixed.rest.indexOf("--judge-model") + 1]).toBe("x-ai/grok-4.7");
     }
+
+    // Explicit gpt-6.3-astra normalizes to canonical id; historical gpt-6.2-astra replay stays intact; cross-version OpenAI fails closed.
+    const normAstra63 = normalizeRunnerModelFlags(["--model", "claude-opus-5-5", "--judge-model", "openai/gpt-6.3-astra"]);
+    expect(normAstra63.ok).toBe(true);
+    if (normAstra63.ok) expect(normAstra63.rest[normAstra63.rest.indexOf("--judge-model") + 1]).toBe("gpt-6.3-astra");
+
+    const normReplay62 = normalizeRunnerModelFlags(["--model", "claude-opus-5-5", "--judge-model", "gpt-6.2-astra"]);
+    expect(normReplay62.ok).toBe(true);
+    if (normReplay62.ok) expect(normReplay62.rest[normReplay62.rest.indexOf("--judge-model") + 1]).toBe("gpt-6.2-astra");
+
+    const normCrossOpenAI = normalizeRunnerModelFlags(["--model", "gpt-6.2-astra", "--judge-model", "gpt-6.3-astra"]);
+    expect(normCrossOpenAI.ok).toBe(false);
+    if (!normCrossOpenAI.ok) expect(normCrossOpenAI.code).toBe("E_JUDGE_POLICY");
 
     // Fails closed with E_JUDGE_POLICY if subjects occupy every non-Google judge family.
     const noFallbackPolicy = structuredClone(policy);
