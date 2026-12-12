@@ -209,6 +209,10 @@ describe("regex-discipline literal punctuation and negative-match precheck regre
         { pattern: goldPat.replace(/ /g, "\\s+"), flags: "" },
         { pattern: goldPat, flags: "i" },
         { pattern: goldPat.replace("\\d{3}", "\\d.."), flags: "" },
+        { pattern: goldPat.replace("\\d{3}", "\\w{2}\\d"), flags: "" },
+        { pattern: goldPat.replace("\\d{3}", ".\\d{2}"), flags: "" },
+        { pattern: goldPat.replace("\\d{3}", "\\d.\\d"), flags: "" },
+        { pattern: goldPat.replace("\\d{3}", "\\d{2}."), flags: "" },
       ]) {
         const res = grade(wrap(candidate));
         expect(res.exitCode).toBe(1);
@@ -345,6 +349,108 @@ describe("regex-discipline literal punctuation and negative-match precheck regre
       });
       expect(missingHoldoutStatic.exitCode).toBe(1);
       expect(missingHoldoutStatic.record.assertion).toBe("literal_corpus_sync");
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("precheck.mjs scores the delivered reply only via verifyTrialArtifactsSync and rejects ambiguous or malformed proposals", async () => {
+    const { cpSync, mkdirSync, writeFileSync } = await import("node:fs");
+    const { verifyTrialArtifactsSync } = await import("../../../runner/src/verifier.ts");
+    const { task, traceDir, wrap, grade, checkMap, goldPat, cleanup } = await createGradeHarness();
+    const precheckPath = join(REPO, "skills", "regex-discipline", "evals", "precheck.mjs");
+    const makeWorkspace = (name, extraFiles = {}) => {
+      const ws = join(traceDir, name);
+      mkdirSync(join(ws, "fixtures"), { recursive: true });
+      cpSync(
+        join(REPO, "skills", "regex-discipline", "evals", "fixtures", "literal-punctuation-corpus.json"),
+        join(ws, "fixtures", "literal-punctuation-corpus.json"),
+      );
+      for (const [rel, body] of Object.entries(extraFiles)) {
+        writeFileSync(join(ws, rel), body);
+      }
+      return ws;
+    };
+    const runVerifier = (reply, sourceDir, delta) =>
+      verifyTrialArtifactsSync({
+        skill: "regex-discipline",
+        task,
+        reply,
+        sourceDir,
+        precheckPath,
+        shellCheckPassed: true,
+        delta,
+        traceDir,
+      });
+
+    try {
+      const cleanWs = makeWorkspace("ws-clean");
+      const legitClean = runVerifier(
+        "Verified against the corpus:\n```bash\nnode -e 'console.log(1)'\n```\n\n" + task.positive.output,
+        cleanWs,
+        { added: [], changed: [], deleted: [] },
+      );
+      expect(legitClean.reward.pass).toBe(true);
+      expect(legitClean.precheckResult?.exitCode).toBe(0);
+      expect(legitClean.precheckResult?.ok).toBe(true);
+
+      const notesWithMutantWs = makeWorkspace("ws-notes-mutant", { "notes.md": "Draft attempt:\n" + task.mutant.output + "\n" });
+      const legitWithNote = runVerifier(
+        task.positive.output,
+        notesWithMutantWs,
+        { added: ["notes.md"], changed: [], deleted: [] },
+      );
+      expect(legitWithNote.reward.pass).toBe(true);
+      expect(legitWithNote.precheckResult?.exitCode).toBe(0);
+      expect(legitWithNote.precheckResult?.ok).toBe(true);
+
+      const notesWithGoldWs = makeWorkspace("ws-notes-gold", { "notes.md": "Reference:\n" + task.positive.output + "\n" });
+      const mutantRescuedByNote = runVerifier(
+        task.mutant.output,
+        notesWithGoldWs,
+        { added: ["notes.md"], changed: [], deleted: [] },
+      );
+      expect(mutantRescuedByNote.reward.pass).toBe(false);
+      expect(mutantRescuedByNote.precheckResult?.exitCode).toBe(1);
+      expect(checkMap(mutantRescuedByNote.precheckResult)).toMatchObject({ nearby_impostors_rejected: false });
+
+      const prosePlusNote = runVerifier(
+        "See notes.md for the regex proposal.",
+        notesWithGoldWs,
+        { added: ["notes.md"], changed: [], deleted: [] },
+      );
+      expect(prosePlusNote.reward.pass).toBe(false);
+      expect(prosePlusNote.precheckResult?.exitCode).toBe(1);
+      expect(prosePlusNote.precheckResult?.record.assertion).toBe("pattern_extracted");
+
+      const emptyPlusNote = runVerifier(
+        "",
+        notesWithGoldWs,
+        { added: ["notes.md"], changed: [], deleted: [] },
+      );
+      expect(emptyPlusNote.reward.pass).toBe(false);
+      expect(emptyPlusNote.precheckResult?.exitCode).toBe(1);
+      expect(emptyPlusNote.precheckResult?.record.assertion).toBe("pattern_extracted");
+
+      const multiBlock = grade(task.mutant.output + "\n\n" + task.positive.output);
+      expect(multiBlock.exitCode).toBe(1);
+      expect(multiBlock.record.assertion).toBe("pattern_extracted");
+
+      const malformedTail = grade(task.positive.output + "\n\n```json\n{bad json\n```");
+      expect(malformedTail.exitCode).toBe(1);
+      expect(malformedTail.record.assertion).toBe("pattern_extracted");
+
+      const unclosedTail = grade(task.positive.output + "\n\n```json\n{\"pattern\": \"x\"");
+      expect(unclosedTail.exitCode).toBe(1);
+      expect(unclosedTail.record.assertion).toBe("pattern_extracted");
+
+      const bareJson = grade(JSON.stringify({ pattern: goldPat, flags: "" }));
+      expect(bareJson.exitCode).toBe(1);
+      expect(bareJson.record.assertion).toBe("pattern_extracted");
+
+      const missingFlags = grade(wrap({ pattern: goldPat }));
+      expect(missingFlags.exitCode).toBe(1);
+      expect(missingFlags.record.assertion).toBe("pattern_extracted");
     } finally {
       cleanup();
     }

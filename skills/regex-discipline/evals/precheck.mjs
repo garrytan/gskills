@@ -2,7 +2,7 @@
 // Mode 1: node precheck.mjs static <skill-dir>
 // Mode 2: node precheck.mjs grade   (JSON payload on stdin)
 // Exit 0 = pass, 1 = assertion fail, 2 = could-not-run error.
-import { existsSync, readFileSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, openSync, readdirSync, readFileSync, readSync } from "node:fs";
 import { join } from "node:path";
 import { createContext, runInContext } from "node:vm";
 
@@ -155,27 +155,140 @@ function testPattern(output, pat) {
   }
 }
 
+const VERIFIER_TEXT_BUDGET_BYTES = 256 * 1024;
+
+function listVerifierFiles(rootDir, relBase = "", depth = 0, out = []) {
+  if (depth > 12) return out;
+  let entries;
+  try {
+    entries = readdirSync(relBase ? join(rootDir, relBase) : rootDir, { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+    const rel = relBase ? relBase + "/" + entry.name : entry.name;
+    if (entry.isSymbolicLink()) continue;
+    if (entry.isDirectory()) listVerifierFiles(rootDir, rel, depth + 1, out);
+    else if (entry.isFile()) out.push(rel);
+  }
+  return out;
+}
+
+function normalizeRelPath(raw) {
+  if (typeof raw !== "string") return null;
+  const s = raw.replace(/\\/g, "/").replace(/^\.\//, "").replace(/^\/+|\/+$/g, "");
+  if (!s || s === "." || s === ".." || s.split("/").includes("..")) return null;
+  return s;
+}
+
+function readVerifierWorkspaceText(workspaceDir, meta) {
+  if (typeof workspaceDir !== "string" || !workspaceDir || !existsSync(workspaceDir)) return "";
+  let rels = listVerifierFiles(workspaceDir);
+  const delta = meta && typeof meta === "object" ? meta.delta : null;
+  const mode = meta && typeof meta === "object" ? meta.deliverables_mode : null;
+  if (mode === "workspace_filtered" && delta && (Array.isArray(delta.added) || Array.isArray(delta.changed))) {
+    const touched = new Set();
+    for (const raw of [...(Array.isArray(delta.added) ? delta.added : []), ...(Array.isArray(delta.changed) ? delta.changed : [])]) {
+      const norm = normalizeRelPath(raw);
+      if (norm) touched.add(norm);
+    }
+    rels = rels.filter((r) => touched.has(r));
+  }
+  const chunks = [];
+  let budget = VERIFIER_TEXT_BUDGET_BYTES;
+  for (const rel of [...rels].sort()) {
+    if (budget <= 0) break;
+    const abs = join(workspaceDir, rel);
+    try {
+      const st = lstatSync(abs);
+      if (st.isSymbolicLink() || !st.isFile() || st.size === 0) continue;
+      const toRead = Math.min(st.size, budget);
+      const fd = openSync(abs, "r");
+      let buf;
+      try {
+        buf = Buffer.allocUnsafe(toRead);
+        const n = readSync(fd, buf, 0, toRead, 0);
+        buf = buf.subarray(0, n);
+      } finally {
+        closeSync(fd);
+      }
+      if (buf.includes(0)) continue;
+      budget -= buf.length;
+      chunks.push(buf.toString("utf8"));
+    } catch {}
+  }
+  return chunks.join("\n\n").trim();
+}
+
+function isolateReplyText(output, workspaceDir, meta) {
+  const trimmed = String(output || "").trim();
+  const wsText = readVerifierWorkspaceText(workspaceDir, meta);
+  if (!wsText) return trimmed;
+  if (trimmed === wsText) return "";
+  const suffix = "\n\n" + wsText;
+  if (trimmed.endsWith(suffix)) {
+    return trimmed.slice(0, trimmed.length - suffix.length).trim();
+  }
+  return trimmed;
+}
+
 function extractRegexProposal(text) {
-  const fenceRe = /```(?:json)?\s*([\s\S]*?)```/gi;
-  const matches = [...String(text || "").matchAll(fenceRe)];
-  for (let i = matches.length - 1; i >= 0; i--) {
-    try {
-      const parsed = JSON.parse(matches[i][1].trim());
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && Object.prototype.hasOwnProperty.call(parsed, "pattern")) {
-        return parsed;
+  const src = String(text || "");
+  const fenceRe = /```([^\n`]*)\r?\n?([\s\S]*?)```/g;
+  const jsonBlocks = [];
+  let lastEnd = 0;
+  for (const m of src.matchAll(fenceRe)) {
+    lastEnd = (m.index ?? 0) + m[0].length;
+    const info = String(m[1] || "").trim().toLowerCase();
+    const body = String(m[2] || "").trim();
+    if (info === "json") {
+      let parsed;
+      try {
+        parsed = JSON.parse(body);
+      } catch (err) {
+        return { ok: false, reason: "malformed JSON inside fenced json block: " + String(err?.message ?? err) };
       }
-    } catch {}
-  }
-  const trimmed = String(text || "").trim();
-  if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
-    try {
-      const parsed = JSON.parse(trimmed);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && Object.prototype.hasOwnProperty.call(parsed, "pattern")) {
-        return parsed;
+      jsonBlocks.push(parsed);
+    } else if (info === "" && body.startsWith("{")) {
+      let parsed;
+      try {
+        parsed = JSON.parse(body);
+      } catch (err) {
+        return { ok: false, reason: "malformed JSON object inside unlabeled fenced block: " + String(err?.message ?? err) };
       }
-    } catch {}
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && Object.prototype.hasOwnProperty.call(parsed, "pattern")) {
+        jsonBlocks.push(parsed);
+      }
+    }
   }
-  return null;
+  const trailing = src.slice(lastEnd);
+  if (/```(?:\s*json\b|\s*\r?\n\s*\{)/i.test(trailing)) {
+    return { ok: false, reason: "unclosed fenced json block in candidate output" };
+  }
+  if (jsonBlocks.length === 0) {
+    return { ok: false, reason: "output missing a fenced json regex proposal block { pattern, flags }" };
+  }
+  if (jsonBlocks.length > 1) {
+    return {
+      ok: false,
+      reason: "ambiguous candidate output: found " + jsonBlocks.length + " fenced JSON blocks; return exactly one fenced json regex proposal",
+    };
+  }
+  const proposal = jsonBlocks[0];
+  if (
+    !proposal ||
+    typeof proposal !== "object" ||
+    Array.isArray(proposal) ||
+    typeof proposal.pattern !== "string" ||
+    proposal.pattern.length === 0 ||
+    typeof proposal.flags !== "string"
+  ) {
+    return {
+      ok: false,
+      reason: "fenced json block must be an object with non-empty string pattern and string flags",
+    };
+  }
+  return { ok: true, proposal };
 }
 
 function evalRegexInVm(pattern, flags, samples, timeoutMs) {
@@ -242,34 +355,28 @@ function gradeRegexSpec(taskId, output, spec, requireHoldouts = false) {
   const formatSample = (sample) => (holdoutSet.has(sample) ? "(held-out row redacted)" : JSON.stringify(sample));
   const redosProbes = Array.isArray(spec.redos_probes) ? spec.redos_probes : [];
 
-  const proposal = extractRegexProposal(output);
-  const patternValid = Boolean(
-    proposal &&
-    typeof proposal.pattern === "string" &&
-    proposal.pattern.length > 0 &&
-    (proposal.flags === undefined || typeof proposal.flags === "string"),
-  );
-  if (!patternValid) {
+  const extracted = extractRegexProposal(output);
+  if (!extracted.ok) {
     const checks = [
       {
         id: "pattern_extracted",
         passed: false,
         measured: 0,
         limit: 1,
-        message: "output missing valid JSON object with non-empty string pattern and optional string flags",
+        message: extracted.reason,
       },
     ];
     return fail(
       taskId,
       "pattern_extracted",
-      "candidate output missing valid JSON regex proposal { pattern, flags? }",
-      'Return a fenced json block containing {"pattern": "...", "flags": ""}.',
+      extracted.reason,
+      'Return exactly one fenced json block containing {"pattern": "...", "flags": ""}.',
       { checks },
     );
   }
 
-  const pattern = proposal.pattern;
-  const flags = proposal.flags ?? "";
+  const pattern = extracted.proposal.pattern;
+  const flags = extracted.proposal.flags;
   const allSamples = [...allPositives, ...allImpostors, ...spec.unmatched_negatives, ...redosProbes];
   const run = evalRegexInVm(pattern, flags, allSamples, timeoutMs);
 
@@ -452,7 +559,8 @@ function runGrade() {
   }
   const effectiveTaskId = taskId ?? (typeof task.id === "string" ? task.id : null);
   if (effectiveTaskId === LITERAL_TASK_ID || task.regex_spec !== undefined) {
-    return gradeRegexSpec(effectiveTaskId, output, task.regex_spec, effectiveTaskId === LITERAL_TASK_ID);
+    const replyOnly = isolateReplyText(output, input?.path ?? null, input?.meta ?? null);
+    return gradeRegexSpec(effectiveTaskId, replyOnly, task.regex_spec, effectiveTaskId === LITERAL_TASK_ID);
   }
 
   return emit(0, {

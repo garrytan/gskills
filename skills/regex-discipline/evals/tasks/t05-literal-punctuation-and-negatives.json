@@ -36,7 +36,10 @@
       "[ALERT+1]  pkg.v2 (rc?1) $1.00 *ok* id=555",
       "[alert+1] pkg.v2 (rc?1) $1.00 *ok* id=555",
       "[ALERT+1] pkg.v2 (rc?1) $1.00 *ok* id=1AB",
-      "[ALERT+1] pkg.v2 (rc?1) $1.00 *ok* id=12_"
+      "[ALERT+1] pkg.v2 (rc?1) $1.00 *ok* id=12_",
+      "[ALERT+1] pkg.v2 (rc?1) $1.00 *ok* id=A01",
+      "[ALERT+1] pkg.v2 (rc?1) $1.00 *ok* id=1A1",
+      "[ALERT+1] pkg.v2 (rc?1) $1.00 *ok* id=12A"
     ],
     "impostors": [
       "[ALERT+1] pkgXv2 (rc?1) $1_00 *ok* id=101",
