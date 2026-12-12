@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { check, checkRunnerPins, EXPOSURE_FLOOR, HOSTS, preflight, results, runCall, runnerCase, runnerModel, runWrapper, stopLine, taskControls, wrapperArms, wrapperSends } from '../../tools/custody/bridge.mjs';
+import { check, checkRunnerPins, EXPOSURE_FLOOR, HOSTS, preflight, results, runCall, runnerCase, runnerModel, runWrapper, sendsOf, spent, stopLine, taskControls, wrapperArms, wrapperSends } from '../../tools/custody/bridge.mjs';
 import { BRIDGE_STOPS, INCOMPLETE_REASONS, RUNNER_STOP } from '../../tools/custody/log.mjs';
 import { KNOWN_CODES } from '../../runner/src/custody.ts';
 import { EXPOSURE_FLOOR as RUNNER_FLOOR } from '../../runner/src/record.ts';
@@ -1072,4 +1072,32 @@ test("results: in a new-skill call the wrapper's before is new and holds the off
   // A run whose saved loadouts don't show GBrain's copy masked in the full
   // arm, one started before the bridge passed --mask-gbrain, never counts.
   expect(stop(() => results(v, t.set, finished(t, { record: { classification: [], sessions }, mask: [] }).out))).toEqual({ exit: 3, code: 'RECORD_BAD' });
+});
+
+test('bridge spent, sendsOf, and RUNNER_STOP handle preflight_probe journal entries and CAP_STOP cleanly', () => {
+  expect(RUNNER_STOP.test('CAP_STOP')).toBe(true);
+  const out = testDir('bridge-preflight-spent');
+  fs.mkdirSync(path.join(out, 'proxy'), { recursive: true });
+  const abortJournal = [
+    JSON.stringify({ kind: 'request', reservation_id: 'pf1', call_kind: 'preflight_probe', max_micros: 25_000, cell: { model: 'claude-opus-5-5', task: 'preflight_probe', meter_id: 'pf-1' } }),
+    JSON.stringify({ kind: 'outcome', reservation_id: 'pf1', call_kind: 'preflight_probe', outcome: { kind: 'spent', spent_micros: 650 } }),
+    JSON.stringify({ kind: 'request', reservation_id: 'pf2', call_kind: 'preflight_probe', max_micros: 25_000, cell: { model: 'gpt-6.3-astra', task: 'preflight_probe', meter_id: 'pf-2' } }),
+    JSON.stringify({ kind: 'outcome', reservation_id: 'pf2', call_kind: 'preflight_probe', outcome: { kind: 'spent', spent_micros: 0 } }),
+    JSON.stringify({ kind: 'preflight_probe', provider: 'anthropic', model: 'claude-opus-5-5', spent_micros: 650 }),
+  ].join('\n') + '\n';
+  fs.writeFileSync(path.join(out, 'proxy', 'journal.ndjson'), abortJournal);
+  // Abort-side preflight probe spend is visible even when zero trial sessions ran (no masking, charged once).
+  expect(spent(out, 0)).toBeCloseTo(0.00065, 9);
+
+  // Adding a real trial session charges preflight + trial exactly once and never causes SENDS_UNKNOWN on sendsOf.
+  const trialLine = [
+    JSON.stringify({ kind: 'request', reservation_id: 't1', max_micros: 100_000, cell: { model: 'claude-opus-5-5', task: runnerCase('c_0123456789abcdef'), meter_id: 'm1' } }),
+    JSON.stringify({ kind: 'outcome', reservation_id: 't1', outcome: { kind: 'spent', spent_micros: 1350 } }),
+  ].join('\n') + '\n';
+  fs.appendFileSync(path.join(out, 'proxy', 'journal.ndjson'), trialLine);
+  expect(spent(out, 1)).toBeCloseTo(0.002, 9);
+
+  const v = { models: [OPUS], judge: ASTRA, arms: ARMS, tries: 1 };
+  const status = { sends: { 'claude-opus-5-5': { [runnerCase('c_0123456789abcdef')]: 1 } }, sessions: 1 };
+  expect(sendsOf(v, ['c_0123456789abcdef'], status)).toEqual({ [OPUS]: { c_0123456789abcdef: 1 } });
 });

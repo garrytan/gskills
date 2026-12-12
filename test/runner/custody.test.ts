@@ -4,8 +4,8 @@ import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, r
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildArms, custodyRequested, main } from "../../runner/src/cli.ts";
-import { ambiguousTaskIds, codeOf, custodyRefusal, dockerCleanup, dockerCli, dockerSnapshot, journalLines, linksOutside, lockDocker, lockOwner, unlockDocker, outsideRoot, plannedSends, quietLine, readCustody, replaceFile, runnerBusy, sentSessions, STATE_SKIP, stopOf, writeStatus } from "../../runner/src/custody.ts";
-import { saveTasks, snapshotTasks } from "../../runner/src/record.ts";
+import { ambiguousTaskIds, codeOf, custodyRefusal, dockerCleanup, dockerCli, dockerSnapshot, journalLines, KNOWN_CODES, linksOutside, lockDocker, lockOwner, preflightJournalSummary, unlockDocker, outsideRoot, plannedSends, quietLine, readCustody, replaceFile, runnerBusy, sentSessions, STATE_SKIP, stopOf, writeStatus } from "../../runner/src/custody.ts";
+import { runFiles, saveTasks, sessionCosts, snapshotTasks } from "../../runner/src/record.ts";
 import { networkInternal } from "../../runner/src/rig.ts";
 import { pinProblems, runnerDir } from "../../runner/src/runner.ts";
 
@@ -939,5 +939,37 @@ describe("custody: egress and status", () => {
     const out = dir();
     writeStatus(out, { stop: "E_SENDS_OVER", stage: "before-session", sessions: 0, sends: {}, sessions_total: 3, planned: { opus: { t: 9 } }, egress: { internal_network: null, probe: null } });
     expect(JSON.parse(readFileSync(join(out, "gskills-status.json"), "utf8"))).toEqual({ schema_version: 1, stop: "E_SENDS_OVER", stage: "before-session", sessions: 0, sends: {}, sessions_total: 3, planned: { opus: { t: 9 } }, egress: { internal_network: null, probe: null } });
+  });
+
+  test("preflight_probe journal lines stay separated from task sends and sessionCosts, CAP_STOP is recognized, and preflight.json counts as a run file", () => {
+    const journal = [
+      JSON.stringify({ kind: "request", reservation_id: "r1", call_kind: "preflight_probe", max_micros: 25_000, cell: { model: "claude-opus-5-5", task: "preflight_probe", arm: "preflight_probe", attempt: 1, trial: 0, meter_id: "pf-anth" } }),
+      JSON.stringify({ kind: "outcome", reservation_id: "r1", call_kind: "preflight_probe", outcome: { kind: "spent", spent_micros: 420 } }),
+      JSON.stringify({ kind: "request", reservation_id: "r2", call_kind: "preflight_probe", max_micros: 25_000, cell: { model: "gpt-6.3-astra", task: "preflight_probe", arm: "preflight_probe", attempt: 1, trial: 0, meter_id: "pf-oai" } }),
+      JSON.stringify({ kind: "outcome", reservation_id: "r2", call_kind: "preflight_probe", outcome: { kind: "spent", spent_micros: 0 } }),
+      JSON.stringify({ kind: "request", reservation_id: "r3", max_micros: 100_000, cell: { model: "claude-opus-5-5", task: "t1", arm: "before", attempt: 1, trial: 0, meter_id: "trial-1" } }),
+      JSON.stringify({ kind: "outcome", reservation_id: "r3", outcome: { kind: "spent", spent_micros: 1200 } }),
+    ].join("\n") + "\n";
+
+    expect(sentSessions(journal)).toEqual({ "claude-opus-5-5": { t1: 1 } });
+    expect(preflightJournalSummary(journal)).toEqual({ probes: 2, spent_micros: 420, unknown_micros: 0 });
+    expect(ambiguousTaskIds(["normal-task", "preflight_probe", "preflight_probe-1"])).toEqual(["preflight_probe", "preflight_probe-1"]);
+
+    expect(KNOWN_CODES.has("CAP_STOP")).toBe(true);
+    expect(KNOWN_CODES.has("E_PREFLIGHT_GATE")).toBe(true);
+    expect(KNOWN_CODES.has("E_PREFLIGHT_SELFTEST")).toBe(true);
+    expect(KNOWN_CODES.has("E_PROVIDER_PREFLIGHT")).toBe(true);
+    expect(KNOWN_CODES.has("E_LEASE_UNSETTLED")).toBe(true);
+    expect(stopOf("CAP_STOP: preflight exceeded cap")).toBe("CAP_STOP");
+    expect(stopOf("E_PROVIDER_PREFLIGHT: unauthorized")).toBe("E_PROVIDER_PREFLIGHT");
+
+    const out = dir();
+    mkdirSync(join(out, "proxy"), { recursive: true });
+    writeFileSync(join(out, "proxy", "journal.ndjson"), journal);
+    writeFileSync(join(out, "preflight.json"), JSON.stringify({ kind: "preflight_probe" }) + "\n");
+    expect(runFiles(out)).toContain("preflight.json");
+    const costs = sessionCosts(journal);
+    expect(costs.get("claude-opus-5-5 before t1 1 0")).toBe(1200);
+    expect(costs.has("claude-opus-5-5 preflight_probe preflight_probe 1 0")).toBe(false);
   });
 });

@@ -497,7 +497,7 @@ const readJsonFile = (f) => {
 // it: what its answer reported, or the call's full reservation when the cost
 // is unknown or no outcome was journaled. A run that sent sessions and has no
 // readable journal has no known cost.
-function spent(out, sessions) {
+export function spent(out, sessions) {
   const f = path.join(out, 'proxy', 'journal.ndjson');
   if (!fs.existsSync(f)) {
     if (sessions) throw new Stop(EXIT.method, 'COST_UNKNOWN');

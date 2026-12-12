@@ -84,7 +84,7 @@ every role, even under `--smoke`):
 | **Tier 1 low-cost primary** | `particle-ai/particle-1` | `$0.07 / $0.50 / $0.03` | OpenRouter low-cost primary |
 | **Tier 2 heavyweights (`<= 38` escalated)** | `claude-fable-5-2` | `$8.00 / $40.00 / $0.20` | Full subject role (no `smoke_only`), escalated on safety/flagship/usage×uncertainty |
 | **Tier 2 heavyweights (`<= 38` escalated)** | `gpt-6.2-astra` | `$8.00 / $40.00 / $0.40` | Direct OpenAI API |
-| **Production judges (non-Google)** | `claude-opus-5-5`, `gpt-6.3-astra` (mixed-family fallback: `x-ai/grok-4.7`) | Same rates as Opus 5.5 and Astra 6.2 above | Strictly cross-family: Opus 5.5 judges Google/OpenAI/Particle; Astra 6.3 judges Anthropic/Google/Particle. Calls mixing Anthropic and OpenAI subjects (`--tier 2` / `--tier all`) fall back to `x-ai/grok-4.7` (or split calls by provider family). For historical judge replay, name `gpt-6.2-astra` explicitly. |
+| **Production judges (non-Google)** | `claude-opus-5-5`, `gpt-6.3-astra` (mixed-family fallback: `x-ai/grok-4.7`) | Same rates as Opus 5.5 and Astra 6.2 above | Strictly cross-family: Opus 5.5 judges Google/OpenAI/Particle; Astra 6.3 judges Anthropic/Google/Particle. Calls mixing Anthropic and OpenAI subjects (`--tier 2` / `--tier all`) fall back to `x-ai/grok-4.7` (or split calls by provider family). Existing preregistered comparisons keep their pinned `gpt-6.2-astra` judge by passing `--judge-model gpt-6.2-astra` explicitly or supplying a frozen pre-2026-12-11 `--policy <path>` (which preserves its `gpt-6.2-astra` production and calibration OpenAI seat without shifting to Grok). Shorthand `astra` resolves role-aware: `--model astra` maps to Tier 2 subject `gpt-6.2-astra`, while `--judge-model astra` maps to active judge `gpt-6.3-astra` (or `gpt-6.2-astra` under a legacy policy lacking 6.3). |
 | **Calibration judges (4-family panel)** | `x-ai/grok-4.7`, `meta/muse-spark-1.3`, `deepseek/deepseek-v4-pro` | `$2.00/$6.00`, `$1.25/$4.25`, `$1.30/$2.60` | `x-ai/grok-4.7` and `meta/muse-spark-1.3` preferred ahead of `deepseek/deepseek-v4-pro`; zero self-family votes |
 | **User simulator** | `gpt-6-luna` | `$0.10 / $0.50 / $0.01` | Scripted/interactive user turns |
 
@@ -186,9 +186,9 @@ For tasks that must not leave one folder (a sealed task set, say), add three fla
 - **Ledger.** The spend ledger and its record must be named, by `--ledger` and `--ledger-record` or by
   `GSTACK_EVALS_LEDGER` and `GSTACK_EVALS_LEDGER_RECORD`; the call stops (`E_CUSTODY_LEDGER`) rather than fall back to
   their default places. They hold ids and amounts only, so they may sit outside `<root>`.
-- **Task ids.** A task id ending in `-judge` or `-usersim`, or named `calibration` or starting `calibration-`, reads in the
-  proxy's journal like a judge, user-simulator or calibration session, so its sends could not be counted; the call stops
-  (`E_CUSTODY_TASK_ID`).
+- **Task ids.** A task id ending in `-judge` or `-usersim`, or named `calibration` / `preflight_probe` or starting `calibration-` / `preflight_probe-`, reads in the
+  proxy's journal like a judge, user-simulator, calibration or metered preflight probe session, so its sends could not be counted; the call stops
+  (`E_CUSTODY_TASK_ID`). Live preflight probes (`call_kind: "preflight_probe"`, enforced on `$100+` runs) are metered through the proxy, lease, and `proxy/journal.ndjson` and charged into `results.cost_usd` while staying separated from task `sends`.
 - **Sends.** `max-sends.json` maps each model to the sessions it may get per task, for example
   `{"claude-opus-5-5": {"t1": 8, "calibration": 6}, "gpt-6.3-astra": {"t1": 8}}`. Before anything runs, the call works
   out its worst case per model and task with the runner's own planner (rerun stage, judge and user-simulator sessions

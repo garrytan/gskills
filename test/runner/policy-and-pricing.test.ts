@@ -375,4 +375,147 @@ describe("two-tier zero-sol policy and cross-family judges", () => {
       rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  test("legacy --policy lacking gpt-6.3-astra preserves single OpenAI judge seat and role-aware astra shorthand across CLI paths", async () => {
+    const { policy } = readGskillsPolicy(join(HERE, "policy.json"));
+    const legacyPolicy = structuredClone(policy);
+    delete legacyPolicy.models["gpt-6.3-astra"];
+    legacyPolicy.defaults.judge.anthropic = "gpt-6.2-astra";
+    legacyPolicy.defaults.adjudicator.anthropic = "gpt-6.2-astra";
+    legacyPolicy.defaults.adjudicator.openrouter = "gpt-6.2-astra";
+
+    // Also test a legacy policy with OpenRouter fallback judges disabled so OpenAI seat preservation never relies on Grok.
+    const legacyNoOpenRouter = structuredClone(legacyPolicy);
+    for (const id of ["x-ai/grok-4.7", "meta/muse-spark-1.3", "deepseek/deepseek-v4-pro"]) {
+      if (legacyNoOpenRouter.models[id]) legacyNoOpenRouter.models[id]!.refused_because = "not in legacy policy";
+    }
+
+    // Current policy selects gpt-6.3-astra for Anthropic subjects and calibration; legacy preserves gpt-6.2-astra (never shifting to Grok).
+    expect(resolveDefaultProductionJudge(["claude-opus-5-5"], { policy })).toMatchObject({ judge: "gpt-6.3-astra", tier: "production" });
+    expect(resolveDefaultProductionJudge(["claude-opus-5-5", "claude-fable-5-2"], { policy })).toMatchObject({ judge: "gpt-6.3-astra", tier: "production" });
+    expect(resolveDefaultProductionJudge(["claude-opus-5-5"], { policy: legacyPolicy })).toMatchObject({ judge: "gpt-6.2-astra", tier: "production" });
+    expect(resolveDefaultProductionJudge(["claude-opus-5-5", "claude-fable-5-2"], { policy: legacyPolicy })).toMatchObject({ judge: "gpt-6.2-astra", tier: "production" });
+    expect(resolveDefaultProductionJudge(["claude-opus-5-5", "claude-fable-5-2"], { policy: legacyNoOpenRouter })).toMatchObject({ judge: "gpt-6.2-astra", tier: "production" });
+
+    // Calibration panel seats exactly 4 families with one OpenAI seat (6.3 on current, 6.2 on legacy, never both).
+    const currentCal = calibrationJudgesFor("claude-opus-5-5", { policy });
+    const legacyCal = calibrationJudgesFor("claude-opus-5-5", { policy: legacyPolicy });
+    expect(currentCal).toEqual(["gpt-6.3-astra", "x-ai/grok-4.7", "meta/muse-spark-1.3", "deepseek/deepseek-v4-pro"]);
+    expect(legacyCal).toEqual(["gpt-6.2-astra", "x-ai/grok-4.7", "meta/muse-spark-1.3", "deepseek/deepseek-v4-pro"]);
+    expect(currentCal.filter((j) => modelFamily(j) === "openai")).toEqual(["gpt-6.3-astra"]);
+    expect(legacyCal.filter((j) => modelFamily(j) === "openai")).toEqual(["gpt-6.2-astra"]);
+
+    // Role-aware astra shorthand: subject resolves to gpt-6.2-astra on both policies; judge resolves to 6.3 on current and 6.2 on legacy.
+    expect(canonicalModelId("astra", "subject", policy)).toBe("gpt-6.2-astra");
+    expect(canonicalModelId("astra", "subject", legacyPolicy)).toBe("gpt-6.2-astra");
+    expect(canonicalModelId("astra", "judge", policy)).toBe("gpt-6.3-astra");
+    expect(canonicalModelId("astra", "judge", legacyPolicy)).toBe("gpt-6.2-astra");
+    expect(canonicalModelId("gpt-6.2-astra", "judge", policy)).toBe("gpt-6.2-astra");
+    expect(canonicalModelId("gpt-6.3-astra", "judge", policy)).toBe("gpt-6.3-astra");
+
+    // Subject-side astra succeeds on both current and legacy policies; explicit gpt-6.3-astra subject still fails closed.
+    expect(resolveSubjectModels({ models: "astra" }, policy)).toEqual({ ok: true, models: ["gpt-6.2-astra"] });
+    expect(resolveSubjectModels({ models: "astra" }, legacyPolicy)).toEqual({ ok: true, models: ["gpt-6.2-astra"] });
+    for (const badSubject of ["gpt-6.3-astra", "openai/gpt-6.3-astra"]) {
+      const rejected = resolveSubjectModels({ models: badSubject }, policy);
+      expect(rejected.ok).toBe(false);
+      if (!rejected.ok) expect(rejected.code).toBe("E_MODEL_POLICY");
+    }
+
+    const tmpDir = mkdtempSync(join(tmpdir(), "gskills-legacy-policy-"));
+    try {
+      const legacyPath = join(tmpDir, "legacy-policy.json");
+      writeFileSync(legacyPath, JSON.stringify(legacyPolicy, null, 2) + "\n");
+
+      // Multi-subject Anthropic call under legacy policy injects gpt-6.2-astra (not x-ai/grok-4.7).
+      const normLegacyAnth = normalizeRunnerModelFlags(["--policy", legacyPath, "--model", "claude-opus-5-5,claude-fable-5-2"]);
+      expect(normLegacyAnth.ok).toBe(true);
+      if (normLegacyAnth.ok) {
+        expect(normLegacyAnth.rest[normLegacyAnth.rest.indexOf("--judge-model") + 1]).toBe("gpt-6.2-astra");
+      }
+
+      // Subject-side --model astra normalizes to gpt-6.2-astra on both policies; judge-side --judge-model astra tracks policy.
+      const normSubjCur = normalizeRunnerModelFlags(["--model", "astra"]);
+      expect(normSubjCur.ok).toBe(true);
+      if (normSubjCur.ok) {
+        expect(normSubjCur.rest[normSubjCur.rest.indexOf("--model") + 1]).toBe("gpt-6.2-astra");
+      }
+      expect(resolveDefaultProductionJudge(["astra"], { policy })).toMatchObject({ judge: "claude-opus-5-5", tier: "production" });
+      expect(resolveDefaultProductionJudge(["astra"], { policy: legacyPolicy })).toMatchObject({ judge: "claude-opus-5-5", tier: "production" });
+      const normJudgeCur = normalizeRunnerModelFlags(["--model", "claude-opus-5-5", "--judge-model", "astra"]);
+      expect(normJudgeCur.ok).toBe(true);
+      if (normJudgeCur.ok) expect(normJudgeCur.rest[normJudgeCur.rest.indexOf("--judge-model") + 1]).toBe("gpt-6.3-astra");
+
+      const normJudgeLeg = normalizeRunnerModelFlags(["--policy", legacyPath, "--model", "claude-opus-5-5", "--judge-model", "astra"]);
+      expect(normJudgeLeg.ok).toBe(true);
+      if (normJudgeLeg.ok) expect(normJudgeLeg.rest[normJudgeLeg.rest.indexOf("--judge-model") + 1]).toBe("gpt-6.2-astra");
+
+      // Family-conflict controls fail closed across astra shorthands and Google judges on both policies.
+      for (const args of [
+        ["--model", "astra", "--judge-model", "gpt-6.3-astra"],
+        ["--model", "astra", "--judge-model", "gpt-6.2-astra"],
+        ["--model", "gpt-6.2-astra", "--judge-model", "astra"],
+        ["--policy", legacyPath, "--model", "astra", "--judge-model", "astra"],
+        ["--model", "claude-opus-5-5", "--judge-model", "google/gemini-4-carbon"],
+        ["--policy", legacyPath, "--model", "claude-opus-5-5", "--judge-model", "google/gemini-4-neon"],
+      ]) {
+        const res = normalizeRunnerModelFlags(args);
+        expect(res.ok).toBe(false);
+        if (!res.ok) expect(res.code).toBe("E_JUDGE_POLICY");
+      }
+
+      // check-keys under legacy policy requires ANTHROPIC_API_KEY + OPENAI_API_KEY (never OPENROUTER_API_KEY) and reports canonical judge.
+      const runCheckKeys = async (args: string[], env: Record<string, string>) => {
+        let out = "";
+        const origLog = console.log;
+        console.log = (s: unknown) => { out += String(s); };
+        try {
+          const code = await main(["check-keys", ...args, "--json"], env);
+          return { code, json: out ? JSON.parse(out) : null };
+        } finally {
+          console.log = origLog;
+        }
+      };
+
+      const legacyMulti = await runCheckKeys(
+        ["--policy", legacyPath, "--model", "claude-opus-5-5,claude-fable-5-2"],
+        { ANTHROPIC_API_KEY: "a", OPENAI_API_KEY: "o" },
+      );
+      expect(legacyMulti.code).toBe(0);
+      expect(legacyMulti.json).toMatchObject({
+        ok: true,
+        models: ["claude-opus-5-5", "claude-fable-5-2"],
+        judge: "gpt-6.2-astra",
+        required: ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+      });
+
+      const currentAstraSubj = await runCheckKeys(
+        ["--model", "astra"],
+        { ANTHROPIC_API_KEY: "a", OPENAI_API_KEY: "o" },
+      );
+      expect(currentAstraSubj.code).toBe(0);
+      expect(currentAstraSubj.json).toMatchObject({
+        ok: true,
+        models: ["gpt-6.2-astra"],
+        judge: "claude-opus-5-5",
+        required: ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+      });
+
+      const currentAstraJudge = await runCheckKeys(
+        ["--model", "claude-opus-5-5", "--judge-model", "astra"],
+        { ANTHROPIC_API_KEY: "a", OPENAI_API_KEY: "o" },
+      );
+      expect(currentAstraJudge.code).toBe(0);
+      expect(currentAstraJudge.json).toMatchObject({ ok: true, judge: "gpt-6.3-astra" });
+
+      const legacyAstraJudge = await runCheckKeys(
+        ["--policy", legacyPath, "--model", "claude-opus-5-5", "--judge-model", "astra"],
+        { ANTHROPIC_API_KEY: "a", OPENAI_API_KEY: "o" },
+      );
+      expect(legacyAstraJudge.code).toBe(0);
+      expect(legacyAstraJudge.json).toMatchObject({ ok: true, judge: "gpt-6.2-astra" });
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
