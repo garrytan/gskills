@@ -95,6 +95,22 @@ function runStatic(skillDir) {
       );
     }
     const spec = taskDoc?.regex_spec;
+    const visibleSet = new Set([
+      ...(isStringArray(fixtureDoc?.positives) ? fixtureDoc.positives : []),
+      ...(isStringArray(fixtureDoc?.impostors) ? fixtureDoc.impostors : []),
+      ...(isStringArray(fixtureDoc?.unmatched_negatives) ? fixtureDoc.unmatched_negatives : []),
+    ]);
+    const holdoutsValid =
+      (spec?.holdout_positives === undefined || (
+        isStringArray(spec.holdout_positives) &&
+        spec.holdout_positives.length > 0 &&
+        spec.holdout_positives.every((s) => !visibleSet.has(s))
+      )) &&
+      (spec?.holdout_impostors === undefined || (
+        isStringArray(spec.holdout_impostors) &&
+        spec.holdout_impostors.length > 0 &&
+        spec.holdout_impostors.every((s) => !visibleSet.has(s))
+      ));
     const synced =
       spec &&
       typeof spec === "object" &&
@@ -103,13 +119,14 @@ function runStatic(skillDir) {
       isStringArray(spec.unmatched_negatives) && spec.unmatched_negatives.length > 0 &&
       sameStringList(spec.positives, fixtureDoc?.positives) &&
       sameStringList(spec.impostors, fixtureDoc?.impostors) &&
-      sameStringList(spec.unmatched_negatives, fixtureDoc?.unmatched_negatives);
+      sameStringList(spec.unmatched_negatives, fixtureDoc?.unmatched_negatives) &&
+      holdoutsValid;
     if (!synced) {
       return fail(
         "t05-literal-punctuation-and-negatives",
         "literal_corpus_sync",
-        "t05 regex_spec lists do not match evals/fixtures/literal-punctuation-corpus.json",
-        "Keep positives, impostors, and unmatched_negatives identical between task regex_spec and fixture.",
+        "t05 regex_spec lists do not match evals/fixtures/literal-punctuation-corpus.json or holdout lists are invalid",
+        "Keep visible positives, impostors, and unmatched_negatives identical to fixture and keep holdout lists non-empty and disjoint.",
       );
     }
   }
@@ -183,18 +200,22 @@ function gradeRegexSpec(taskId, output, spec) {
     !isStringArray(spec.positives) || spec.positives.length === 0 ||
     !isStringArray(spec.impostors) || spec.impostors.length === 0 ||
     !isStringArray(spec.unmatched_negatives) || spec.unmatched_negatives.length === 0 ||
+    (spec.holdout_positives !== undefined && (!isStringArray(spec.holdout_positives) || spec.holdout_positives.length === 0)) ||
+    (spec.holdout_impostors !== undefined && (!isStringArray(spec.holdout_impostors) || spec.holdout_impostors.length === 0)) ||
     (spec.redos_probes !== undefined && !isStringArray(spec.redos_probes)) ||
     (spec.timeout_ms !== undefined && (typeof spec.timeout_ms !== "number" || !Number.isFinite(spec.timeout_ms) || spec.timeout_ms <= 0))
   ) {
     return emit(2, {
       ok: false, code: "E_PRECHECK_ERROR", skill: SKILL, task_id: taskId,
       assertion: "regex_spec_invalid",
-      message: "task.regex_spec must define non-empty string arrays positives, impostors, and unmatched_negatives (plus optional positive timeout_ms)",
+      message: "task.regex_spec must define non-empty string arrays positives, impostors, and unmatched_negatives (plus optional non-empty holdouts and positive timeout_ms)",
       fix: "Fix task.regex_spec in the task definition JSON.",
     });
   }
   const rawTimeout = spec.timeout_ms ?? 100;
   const timeoutMs = Math.max(10, Math.min(1000, Math.round(rawTimeout)));
+  const allPositives = [...spec.positives, ...(spec.holdout_positives ?? [])];
+  const allImpostors = [...spec.impostors, ...(spec.holdout_impostors ?? [])];
   const redosProbes = Array.isArray(spec.redos_probes) ? spec.redos_probes : [];
 
   const proposal = extractRegexProposal(output);
@@ -225,7 +246,7 @@ function gradeRegexSpec(taskId, output, spec) {
 
   const pattern = proposal.pattern;
   const flags = proposal.flags ?? "";
-  const allSamples = [...spec.positives, ...spec.impostors, ...spec.unmatched_negatives, ...redosProbes];
+  const allSamples = [...allPositives, ...allImpostors, ...spec.unmatched_negatives, ...redosProbes];
   const run = evalRegexInVm(pattern, flags, allSamples, timeoutMs);
 
   if (!run.ok && run.kind === "compile_error") {
@@ -263,8 +284,8 @@ function gradeRegexSpec(taskId, output, spec) {
     );
   }
 
-  const nPos = spec.positives.length;
-  const nImp = spec.impostors.length;
+  const nPos = allPositives.length;
+  const nImp = allImpostors.length;
   const nNeg = spec.unmatched_negatives.length;
 
   const posResults = run.results.slice(0, nPos);

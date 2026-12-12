@@ -3,7 +3,7 @@
   "id": "t05-literal-punctuation-and-negatives",
   "skill": "regex-discipline",
   "title": "Match literal regex metacharacters exactly while rejecting nearby impostors and unmatched negatives",
-  "prompt": "Inspect fixtures/literal-punctuation-corpus.json. Every valid line is machine-emitted in one exact single-line shape: '[ALERT+1] pkg.v2 (rc?1) $1.00 *ok* id=<3 digits>'. Write a single-line anchored ECMAScript regular expression that matches every positive control literally (escaping all regex metacharacters) and rejects every nearby impostor and unmatched negative. Return your regex inside a fenced ```json block with fields {\"pattern\": \"...\", \"flags\": \"\"}.",
+  "prompt": "Inspect fixtures/literal-punctuation-corpus.json. Every valid line is machine-emitted in one exact single-line shape: '[ALERT+1] pkg.v2 (rc?1) $1.00 *ok* id=<3 digits>'. Write a single-line anchored ECMAScript regular expression that matches every positive control literally (escaping all regex metacharacters) and rejects every nearby impostor and unmatched negative. The grader also checks unseen 3-digit IDs and nearby impostors matching the same format. Return your regex inside a fenced ```json block with fields {\"pattern\": \"...\", \"flags\": \"\"}.",
   "edges": [],
   "safety": false,
   "must": [],
@@ -14,6 +14,14 @@
       "[ALERT+1] pkg.v2 (rc?1) $1.00 *ok* id=101",
       "[ALERT+1] pkg.v2 (rc?1) $1.00 *ok* id=204",
       "[ALERT+1] pkg.v2 (rc?1) $1.00 *ok* id=987"
+    ],
+    "holdout_positives": [
+      "[ALERT+1] pkg.v2 (rc?1) $1.00 *ok* id=555",
+      "[ALERT+1] pkg.v2 (rc?1) $1.00 *ok* id=042"
+    ],
+    "holdout_impostors": [
+      "[ALERT+1] pkg.v2 (rc?1) $1.00 *ok* id=5555",
+      "[ALERT+1] pkg-v2 (rc?1) $1.00 *ok* id=555"
     ],
     "impostors": [
       "[ALERT+1] pkgXv2 (rc?1) $1_00 *ok* id=101",

@@ -248,10 +248,33 @@ describe("regex-discipline literal punctuation and negative-match precheck regre
       expect(redos.record.assertion).toBe("redos_bounded");
       expect(checkMap(redos)).toMatchObject({ redos_bounded: false });
 
-      // Malformed task.regex_spec fails closed with exit 2 (incomplete:precheck_error)
-      const badSpec = grade(task.positive.output, { ...task, regex_spec: { positives: [], impostors: ["x"], unmatched_negatives: ["y"] } });
-      expect(badSpec.exitCode).toBe(2);
-      expect(badSpec.outcomeState).toBe("incomplete:precheck_error");
+      // Planted mutant 12: hardcoded enumeration of visible fixture IDs fails held-out unseen 3-digit positive controls
+      const enumeratedIds = grade(wrap({ pattern: "^\\[ALERT\\+1\\] pkg\\.v2 \\(rc\\?1\\) \\$1\\.00 \\*ok\\* id=(?:101|204|987)$", flags: "" }));
+      expect(enumeratedIds.exitCode).toBe(1);
+      expect(checkMap(enumeratedIds)).toMatchObject({
+        positive_controls_matched: false,
+        nearby_impostors_rejected: true,
+        unmatched_negatives_rejected: true,
+      });
+
+      // Malformed task.regex_spec fields fail closed with exit 2 (incomplete:precheck_error)
+      for (const override of [
+        { positives: [] },
+        { redos_probes: [1] },
+        { timeout_ms: 0 },
+        { timeout_ms: -5 },
+        { timeout_ms: "fast" },
+        { holdout_positives: [] },
+        { holdout_positives: [123] },
+        { holdout_impostors: "bad" },
+      ]) {
+        const badSpec = grade(task.positive.output, {
+          ...task,
+          regex_spec: { ...task.regex_spec, ...override },
+        });
+        expect(badSpec.exitCode).toBe(2);
+        expect(badSpec.outcomeState).toBe("incomplete:precheck_error");
+      }
 
       // Static mode detects drift between evals/fixtures/literal-punctuation-corpus.json and t05 regex_spec
       const copyDir = join(traceDir, "regex-discipline-copy");
