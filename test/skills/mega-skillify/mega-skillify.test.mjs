@@ -239,4 +239,73 @@ describe('mega-skillify optional standalone skill', () => {
       fs.rmSync(root, { recursive: true, force: true });
     }
   });
+
+  test('locked skill eval dimensions pass cross-modal-eval parseDimensions and --plan, and credentials/recovery contracts stay accurate', async () => {
+    const { parseDimensions } = await import(path.join(REPO, 'skills', 'cross-modal-eval', 'scripts', 'eval.mjs'));
+    const skillMdPath = path.join(SKILL_DIR, 'SKILL.md');
+    const skillText = fs.readFileSync(skillMdPath, 'utf8');
+    const schemasText = fs.readFileSync(path.join(SKILL_DIR, 'references', 'schemas-and-templates.md'), 'utf8');
+    const recoveryText = fs.readFileSync(path.join(SKILL_DIR, 'references', 'no-regression-and-recovery.md'), 'utf8');
+
+    const expectedKeys = ['CLARITY', 'OPERATIONAL_PRECISION', 'EDGE_CASE_RESILIENCE', 'ANTI_PATTERNS', 'ACTIONABILITY'];
+    const expectedPipe = expectedKeys.join('|');
+    expect(skillText, 'SKILL.md must use pipe-separated --dimensions').toContain(expectedPipe);
+    const schemasDimMatch = schemasText.match(/--dimensions\s+"([^"]+)"/);
+    expect(schemasDimMatch, 'schemas-and-templates.md must specify quoted --dimensions').not.toBeNull();
+    expect(parseDimensions(expectedPipe).map((d) => d.key)).toEqual(expectedKeys);
+    expect(parseDimensions(schemasDimMatch[1]).map((d) => d.key)).toEqual(expectedKeys);
+
+    // All 4 fallback genre presets also parse cleanly into 5 distinct dimensions
+    const presetLines = [...schemasText.matchAll(/^- \*\*[^*]+:\*\* `([A-Z0-9_|]+)`$/gm)];
+    expect(presetLines.length).toBe(4);
+    for (const m of presetLines) {
+      expect(parseDimensions(m[1]).length).toBe(5);
+    }
+
+    // Offline dry-run --plan against the real cross-modal-eval script (zero network calls)
+    const planRun = spawnSync(
+      process.execPath,
+      [
+        path.join(REPO, 'skills', 'cross-modal-eval', 'scripts', 'eval.mjs'),
+        '--plan',
+        '--task',
+        'Verify locked dimensions against mega-skillify SKILL.md',
+        '--output',
+        skillMdPath,
+        '--dimensions',
+        schemasDimMatch[1],
+      ],
+      { cwd: REPO, encoding: 'utf8', env: { PATH: process.env.PATH || '' } },
+    );
+    expect(planRun.stderr).toBe('');
+    const planJson = JSON.parse(planRun.stdout);
+    expect(planJson.dimensions.map((d) => d.key)).toEqual(expectedKeys);
+    expect(planJson.judges.length).toBeGreaterThanOrEqual(2);
+    expect(planJson.plan_sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(planJson.artifact_sha256).toMatch(/^[0-9a-f]{64}$/);
+
+    // Raw-to-canonical normalization and >=2-lab fresh retry paths are documented
+    expect(schemasText).toContain('c<N>.raw.json');
+    expect(schemasText).toContain('artifact.sha256');
+    expect(schemasText).toContain('c{N}.retry1.raw.json');
+
+    // Crash-resume replays decisions.jsonl before verifying/restoring live files and preserves unexpected edits
+    const replayIdx = recoveryText.indexOf('Load state & replay ledger first');
+    const reconcileIdx = recoveryText.indexOf('Reconcile orphan receipts');
+    const verifyIdx = recoveryText.indexOf('Verify live files & preserve unexpected edits');
+    expect(replayIdx).toBeGreaterThan(-1);
+    expect(reconcileIdx).toBeGreaterThan(replayIdx);
+    expect(verifyIdx).toBeGreaterThan(reconcileIdx);
+    expect(recoveryText).toContain('backups/pre-resume-');
+
+    // docs/credentials.md standalone breakdown stays synced with brain-modes.json
+    const modes = JSON.parse(fs.readFileSync(path.join(REPO, 'brain-modes.json'), 'utf8')).skills;
+    const noneCount = Object.values(modes).filter((m) => m.brain_mode === 'none').length;
+    const optCount = Object.values(modes).filter((m) => m.brain_mode === 'optional').length;
+    const reqCount = Object.values(modes).filter((m) => m.brain_mode === 'required').length;
+    const credDoc = fs.readFileSync(path.join(REPO, 'docs', 'credentials.md'), 'utf8');
+    expect(credDoc).toContain('`"none"` (' + noneCount + ' skills)');
+    expect(credDoc).toContain('`"optional"` (' + optCount + ' skills)');
+    expect(credDoc).toContain('`"required"` (' + reqCount + ' skills)');
+  });
 });

@@ -142,38 +142,50 @@ Every K law distilled in Phase 1 must appear in the domain skill's Traceability 
 
 ## 5. Evaluation Commands, Receipt Schemas & Dimension Presets
 
+Verify every locked evaluation command before `C0` using `--plan` (dry-run preflight with zero paid calls) so dimension syntax, panel labs, and artifact paths are validated upfront. Pass pipe-separated dimension keys (`|`, matching `cross-modal-eval`'s `eval.mjs`).
+
 ### Locked Skill Eval Command (Phase 2, `C0..C3`)
 
 ```bash
+# Preflight once before C0 (append --plan; omit --receipt):
 <eval-runner> \
   --task "Evaluate this domain skill for flagship <genre> deliverables against K-Law fidelity (laws: <compact-K-law-list>)" \
   --output "$SKILLS_DIR/<domain-skill>/SKILL.md" \
-  --dimensions "CLARITY,OPERATIONAL_PRECISION,EDGE_CASE_RESILIENCE,ANTI_PATTERNS,ACTIONABILITY" \
-  --receipt "<eval-root>/<run-id>/skill/c<N>.json"
+  --dimensions "CLARITY|OPERATIONAL_PRECISION|EDGE_CASE_RESILIENCE|ANTI_PATTERNS|ACTIONABILITY" \
+  --receipt "<eval-root>/<run-id>/skill/c<N>.raw.json"
 ```
 
 ### Locked Artifact Eval Command (Phase 3, `C0..C3`)
 
-In `REDACTED` mode, pass `"$TMPDIR/<run-id>-<artifact-slug>-redacted.md"` to `--output`.
+In `REDACTED` mode, pass `"$TMPDIR/<run-id>-<artifact-slug>-redacted.md"` to `--output`. Pass the 5 locked dimensions pipe-separated (`D1|D2|D3|D4|D5`).
 
 ```bash
 <eval-runner> \
   --task "Evaluate flagship <genre> deliverable for <audience> against K-Law tests (<compact-tests>) and verified Claim-Ledger boundaries (do not penalize DATA_GAPs: <gaps>)" \
   --output "$BRAIN_DIR/<folder>/<artifact-slug>.md" \
-  --dimensions "<locked-5-dimensions>" \
-  --receipt "<eval-root>/<run-id>/artifact/c<N>.json"
+  --dimensions "<D1|D2|D3|D4|D5>" \
+  --receipt "<eval-root>/<run-id>/artifact/c<N>.raw.json"
 ```
 
-### Fallback Artifact Dimension Presets (5 Dimensions)
+### Fallback Artifact Dimension Presets (5 Pipe-Separated Dimensions)
 
-Use the 5 dimensions distilled in Phase 2 first; fall back to these presets when appropriate (mark the evidence/authority dimension `protected: true`):
+Use the 5 dimensions distilled in Phase 2 first; fall back to these pipe-separated `--dimensions` presets when appropriate (mark the first evidence/authority dimension `protected: true`):
 
-| Genre | Locked 5 Dimensions |
-| :--- | :--- |
-| **Economic / Policy** | `EMPIRICAL_RIGOR`, `PERSUASIVE_STRUCTURE`, `STEELMANNING_HONESTY`, `CLARITY_ZERO_JARGON`, `POLICY_ACTIONABILITY` |
-| **Legal Brief** | `AUTHORITY_ACCURACY`, `ARGUMENT_STRUCTURE`, `COUNTERARGUMENT_HANDLING`, `PROCEDURAL_COMPLIANCE`, `REMEDY_CLARITY` |
-| **Technical RFC** | `SPECIFICATION_PRECISION`, `BACKWARD_COMPATIBILITY`, `SECURITY_CONSIDERATIONS`, `IMPLEMENTABILITY`, `CLARITY` |
-| **Investigative Report** | `PRIMARY_SOURCE_PROVENANCE`, `CHRONOLOGY_AND_ATTRIBUTION`, `COUNTER_HYPOTHESIS_TESTING`, `NARRATIVE_CLARITY`, `LEGAL_AND_ETHICAL_RIGOR` |
+- **Economic / Policy:** `EMPIRICAL_RIGOR|PERSUASIVE_STRUCTURE|STEELMANNING_HONESTY|CLARITY_ZERO_JARGON|POLICY_ACTIONABILITY`
+- **Legal Brief:** `AUTHORITY_ACCURACY|ARGUMENT_STRUCTURE|COUNTERARGUMENT_HANDLING|PROCEDURAL_COMPLIANCE|REMEDY_CLARITY`
+- **Technical RFC:** `SPECIFICATION_PRECISION|BACKWARD_COMPATIBILITY|SECURITY_CONSIDERATIONS|IMPLEMENTABILITY|CLARITY`
+- **Investigative Report:** `PRIMARY_SOURCE_PROVENANCE|CHRONOLOGY_AND_ATTRIBUTION|COUNTER_HYPOTHESIS_TESTING|NARRATIVE_CLARITY|LEGAL_AND_ETHICAL_RIGOR`
+
+### Raw-to-Canonical Receipt Normalization (`c{N}.raw.json` -> `c{N}.json`)
+
+The default `cross-modal-eval` runner (`cross-modal-eval` CLI, `eval.mjs`) writes immutable new-only (`wx`) raw receipts containing `artifact.sha256`, `judges[]` (`judge`, `provider`, `ok`, `scores[KEY].score`, `improvements`), and `aggregate`. Never hand-edit raw receipts or overwrite them on retry; run a deterministic normalization script over `c{N}.raw.json` (and any retry raw files `c{N}.retry1.raw.json`, `c{N}.retry2.raw.json`) to produce canonical `c{N}.json`:
+
+1. **Hash Lock:** Verify every merged raw receipt for Cycle `N` has identical `raw.artifact.sha256` matching `sha256(snapshots/c{N}.md)`; abort on mismatch.
+2. **Per-Judge Mapping & Deduplication:** Iterate raw receipts in chronological order (`c{N}.raw.json`, then `c{N}.retry1.raw.json`, etc.). For each entry `j` in `raw.judges`:
+   - If `models[j.judge]` already has `status: "ok"`, keep that first valid verdict (do not overwrite with a later retry).
+   - Otherwise, when `j.ok === true`, map `dims = Object.fromEntries(Object.entries(j.scores).map(([k, v]) => [k, v.score]))`, compute per-judge `overall` as the unweighted arithmetic mean of `Object.values(dims)` across all 5 locked dimensions, and set `status: "ok"`, `improvements: j.improvements ?? []`.
+   - When `j.ok !== true`, record `status: "error"` (with `error: j.error ?? "failed"`) unless a subsequent retry supplies an `ok: true` verdict for `j.judge`.
+3. **Supported Retry Panels:** Because `cross-modal-eval`'s `eval.mjs` requires models from at least two distinct labs and refuses to overwrite an existing receipt, never retry a single judge alone or reuse `c{N}.raw.json`. Write each retry to a fresh path (`c{N}.retry1.raw.json`, `c{N}.retry2.raw.json`) using a `>= 2`-lab panel (the failed judge(s) paired with a healthy anchor judge from another lab, or a full fresh panel), then re-run normalization so only missing/errored judges are filled in.
 
 ### Canonical Cycle Receipt (`c{N}.json`)
 
@@ -181,6 +193,7 @@ Use the 5 dimensions distilled in Phase 2 first; fall back to these presets when
 {
   "cycle": 1,
   "file_sha256": "<sha256-of-evaluated-snapshot>",
+  "raw_receipts": ["c1.raw.json"],
   "models": {
     "<judge-id>": {
       "status": "ok",

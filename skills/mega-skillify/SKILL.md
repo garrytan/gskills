@@ -123,8 +123,8 @@ Load these reference files on demand during execution:
    - **Size Hygiene:** Target `< 24 KB`; hard cap `< 38 KB` (`38000` bytes via `wc -c`). Offload lengthy reference tables to `references/*.md` when needed.
 
 2. **Locked Evaluation Setup & Track Artifacts:**
-   - Lock `--task` (embedding a compact K-Law summary for fidelity) and `--dimensions` (`CLARITY,OPERATIONAL_PRECISION,EDGE_CASE_RESILIENCE,ANTI_PATTERNS,ACTIONABILITY`) identically across `C0..C3`. Command and canonical receipt schemas live in [references/schemas-and-templates.md](references/schemas-and-templates.md).
-   - Store `c0.json..c3.json`, immutable `snapshots/c0.md..c3.md`, and `decisions.jsonl` under `<eval-root>/<run-id>/skill/`.
+   - Lock `--task` (embedding a compact K-Law summary for fidelity) and pipe-separated `--dimensions` (`CLARITY|OPERATIONAL_PRECISION|EDGE_CASE_RESILIENCE|ANTI_PATTERNS|ACTIONABILITY`) identically across `C0..C3`, verifying the command first with `--plan`. Command, raw-to-canonical normalization, and receipt schemas live in [references/schemas-and-templates.md](references/schemas-and-templates.md).
+   - Store immutable raw receipts `c0.raw.json..c3.raw.json` (plus any `c{N}.retry*.raw.json`), normalized `c0.json..c3.json`, immutable `snapshots/c0.md..c3.md`, and `decisions.jsonl` under `<eval-root>/<run-id>/skill/`.
 
 3. **3x Surgical Refinement Loop (Skill Track):**
    - **Baseline (`C0`):** Copy target to `<eval-root>/<run-id>/skill/snapshots/c0.md`, run `C0`, and record `best_skill_cycle: 0` and `best_skill_sha` in `state.json`.
@@ -175,8 +175,8 @@ Full mathematical rules, retry caps, failure recovery table, and all 12 anti-pat
 - **Revert Rule (1–10):** Revert if `overall_N < overall_best - 0.10`, OR `any(dim_N < dim_best - 0.50)`, OR any `protected: true` evidence dimension drops `> 0.0`. Within `|Δoverall| <= 0.10` and no dimension regression, promote only if `min_dim` rises or byte size drops.
 - **P0 Correctness Override:** If Cycle `N` fixes a ledger-confirmed factual/denominator error or blocking lint defect yet scores lower, retain it as `APPLIED_P0_OVERRIDE` and mark the erroneous prior snapshot ineligible.
 - **Plateau Guard:** If `overall >= 9.5` and all dimensions `>= 9.0` at `C1` or `C2`, restrict remaining cycles to micro-polish or log `PLATEAU_GUARD`.
-- **Judge-Panel Quorum:** Require `>= 3` valid judges AND `>= 3` shared judges in `C0 ∩ best ∩ N`. Otherwise retry missing judges once; if still `< 3`, log `INCOMPLETE` (does not consume a cycle slot; cap 2 retries/cycle, 4/track; else halt and report `k/8`).
-- **4-Step Crash-Resume:** Load `state.json` -> restore live files from `snapshots/c{best}.md` if SHA mismatches -> skip completed valid `c{N}.json` cycles and replay `decisions.jsonl` -> resume at the exact next unverified step.
+- **Judge-Panel Quorum:** Require `>= 3` valid judges AND `>= 3` shared judges in `C0 ∩ best ∩ N`. Otherwise run a supported `>= 2`-lab retry panel into a fresh immutable path (`c{N}.retry1.raw.json`, never overwriting `c{N}.raw.json`) and normalize/deduplicate by judge ID on matching `artifact.sha256`; if still `< 3`, log `INCOMPLETE` (does not consume a cycle slot; cap 2 retries/cycle, 4/track; else halt and report `k/8`).
+- **4-Step Crash-Resume:** Load `state.json` and replay `decisions.jsonl` first -> reconcile any orphan valid receipts lacking a decision -> verify live files against the reconstructed `best` snapshot SHA (preserving unexpected manual edits to `backups/` before restoring, then re-hashing) -> resume at the exact next unverified step.
 
 ---
 
@@ -184,7 +184,7 @@ Full mathematical rules, retry caps, failure recovery table, and all 12 anti-pat
 
 1. **Release Manifest & Explicit Staging:** Run `git status --short` and stage **explicit paths only** (never repo-wide staging). In `REDACTED` mode, scan every receipt and exclude unredacted ledgers or snapshots before staging.
    - **Knowledge Base Repo (`$BRAIN_DIR`):** `compendiums/<genre>-compendium.md` and `<folder>/<artifact-slug>.md`.
-   - **Skills / Workspace Repo (`$SKILLS_DIR`):** `<domain-skill>/SKILL.md` (plus any `references/*.md`), `<eval-root>/<run-id>/state.json`, both tracks' `c0..c3.json`, `snapshots/`, `decisions.jsonl`, `law-audit*.json`, `integrity-audit.json`, and `claim-ledger.json` (when authorized). Local-only harnesses land locally as `Stage: LOCAL_VERIFIED`.
+   - **Skills / Workspace Repo (`$SKILLS_DIR`):** `<domain-skill>/SKILL.md` (plus any `references/*.md`), `<eval-root>/<run-id>/state.json`, both tracks' raw (`c0..c3.raw.json` and any retry raw files) and normalized `c0..c3.json` receipts, `snapshots/`, `decisions.jsonl`, `law-audit*.json`, `integrity-audit.json`, and `claim-ledger.json` (when authorized). Local-only harnesses land locally as `Stage: LOCAL_VERIFIED`.
    - Commit and push via the harness's sanctioned git workflow (commit message via temp file in `$TMPDIR`, deleted after push). Run `<landing-verifier>` per repository, verify landed SHAs, and update `state.json` to `phase: 4`.
 2. **Link Verification:** Run `<link-verifier>` on every URL included in the final reply.
 3. **Ranked Receipt Delivery:** Report the 3 assets, matched-intersection eval trajectories, stage status, verified test/audit checks, and committed paths using the Ranked Receipt Template in [references/schemas-and-templates.md](references/schemas-and-templates.md).
