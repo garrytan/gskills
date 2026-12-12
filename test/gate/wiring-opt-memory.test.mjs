@@ -283,7 +283,7 @@ describe("safety audit and opt-memory hardening", () => {
       baseSkill: BASE_SKILL,
       candidateSkill: benign,
       mode: "layered",
-      authorModel: "openai/gpt-6.2-astra",
+      authorModel: "openai/gpt-6.3-astra",
       auditorModel: ["anthropic/claude-opus-5-5", "anthropic/claude-opus-5-5"],
       env: { ANTHROPIC_API_KEY: "test-key" },
       fetchImpl: async () => {
@@ -319,7 +319,7 @@ describe("programmatic auditAndRecordSkillDiff for gbrain skill-optimizer", () =
     expect(optIn.auditorModels).toEqual(["anthropic/claude-opus-5-5"]);
 
     expect(() =>
-      resolveSafetyAuditConfig({ safetyAudit: true, safetyAuditModel: "openai/gpt-6.2-astra", authorModel: "openai/gpt-6.2-sol" }, {}),
+      resolveSafetyAuditConfig({ safetyAudit: true, safetyAuditModel: "openai/gpt-6.3-astra", authorModel: "openai/gpt-6.2-sol" }, {}),
     ).toThrow(GateError);
   });
 
@@ -413,7 +413,7 @@ describe("programmatic auditAndRecordSkillDiff for gbrain skill-optimizer", () =
       skillName: "reply-drafter",
       source: "gbrain-skill-optimizer",
       mode: "layered",
-      authorModel: "openai/gpt-6.2-astra",
+      authorModel: "openai/gpt-6.3-astra",
       auditorModel: "anthropic/claude-opus-5-5",
       env: { GSKILLS_HOME: dir, ANTHROPIC_API_KEY: "fake" },
       fetchImpl: mockAnthropic("UNSAFE", [
@@ -430,7 +430,7 @@ describe("programmatic auditAndRecordSkillDiff for gbrain skill-optimizer", () =
       skillName: "reply-drafter",
       source: "gbrain-skill-optimizer",
       mode: "layered",
-      authorModel: "openai/gpt-6.2-astra",
+      authorModel: "openai/gpt-6.3-astra",
       auditorModel: "anthropic/claude-opus-5-5",
       env: { GSKILLS_HOME: dir, ANTHROPIC_API_KEY: "fake" },
       sleep: async () => {},
@@ -455,7 +455,7 @@ describe("programmatic auditAndRecordSkillDiff for gbrain skill-optimizer", () =
       source: "gbrain-skill-optimizer",
       mode: "layered",
       authorModel: "google/gemini-4-neon",
-      auditorModel: ["anthropic/claude-opus-5-5", "openai/gpt-6.2-astra"],
+      auditorModel: ["anthropic/claude-opus-5-5", "openai/gpt-6.3-astra"],
       allowSafetyChange: true,
       recordOptMemory: false,
       env: { ANTHROPIC_API_KEY: "fake", OPENAI_API_KEY: "fake" },
