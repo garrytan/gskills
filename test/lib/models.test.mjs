@@ -23,6 +23,13 @@ test("the shipped roster is valid and every role and panel seat is a listed mode
   for (const id of Object.values(roster.roles)) expect(roster.models[id]).toBeDefined();
   expect(panel(roster).length).toBeGreaterThanOrEqual(3);
   expect(new Set(panel(roster).map((m) => m.provider)).size).toBe(panel(roster).length);
+  expect(modelFor("judge", roster)).toEqual({ id: "gpt-6.3-astra", provider: "openai", label: "GPT-6.3 Astra", images: true });
+  expect(panel(roster).map((m) => m.id)).toEqual(["claude-opus-5-5", "gpt-6.3-astra", "gemini-4-carbon", "grok-4.7"]);
+  expect(modelFor("writer", roster).id).toBe("claude-opus-5-5");
+  expect(modelFor("reviewer", roster).id).toBe("gpt-6.2-sol");
+  expect(modelFor("vision", roster).id).toBe("gemini-4-carbon");
+  expect(modelFor("fast", roster).id).toBe("gemini-4-hydrogen");
+  expect(modelFor("gpt-6.2-astra", roster)).toEqual({ id: "gpt-6.2-astra", provider: "openai", label: "GPT-6.2 Astra", images: true });
 });
 
 test("the roster format has no place for a second model per role", () => {
@@ -40,8 +47,11 @@ test("modelFor takes a role or an id", () => {
 
 test("GSKILLS_MODELS_FILE points at a user's own roster", () => {
   const file = join(mkdtempSync(join(tmpdir(), "gskills-roster-")), "models.json");
-  writeFileSync(file, JSON.stringify({ models: { "m-1": { provider: "openai", label: "M1" } }, roles: { writer: "m-1" }, panel: ["m-1"] }));
-  expect(loadRoster({ env: { GSKILLS_MODELS_FILE: file } }).roles.writer).toBe("m-1");
+  writeFileSync(file, JSON.stringify({ models: { "m-1": { provider: "openai", label: "M1" } }, roles: { writer: "m-1", judge: "m-1" }, panel: ["m-1"] }));
+  const custom = loadRoster({ env: { GSKILLS_MODELS_FILE: file } });
+  expect(custom.roles.writer).toBe("m-1");
+  expect(modelFor("judge", custom).id).toBe("m-1");
+  expect(panel(custom).map((m) => m.id)).toEqual(["m-1"]);
   writeFileSync(file, JSON.stringify({ models: {}, roles: { writer: "m-2" }, panel: [] }));
   expect(() => loadRoster({ env: { GSKILLS_MODELS_FILE: file } })).toThrow("not valid");
 });
@@ -109,7 +119,7 @@ test("a passing outage is retried on the same model only", async () => {
 
 test("each provider's reply text is read", async () => {
   const replies = {
-    "gpt-6.2-astra": { output: [{ type: "message", content: [{ type: "output_text", text: "o" }] }] },
+    "gpt-6.3-astra": { output: [{ type: "message", content: [{ type: "output_text", text: "o" }] }] },
     "gemini-4-hydrogen": { candidates: [{ finishReason: "STOP", content: { parts: [{ text: "g" }] } }] },
     "grok-4.7": { choices: [{ message: { content: "x" } }] },
   };
@@ -141,16 +151,16 @@ test("the roster file and helper hold no second-choice route", () => {
 });
 
 test("a role named like a different model is refused instead of quietly sending work to the role's lab", () => {
-  const shadowed = { ...roster, roles: { ...roster.roles, "gpt-6.2-astra": "claude-opus-5-5", "grok-4.7": "grok-4.7" } };
-  expect(() => modelFor("gpt-6.2-astra", shadowed)).toThrow("both a model in the roster and a role");
+  const shadowed = { ...roster, roles: { ...roster.roles, "gpt-6.3-astra": "claude-opus-5-5", "grok-4.7": "grok-4.7" } };
+  expect(() => modelFor("gpt-6.3-astra", shadowed)).toThrow("both a model in the roster and a role");
   expect(modelFor("grok-4.7", shadowed).id).toBe("grok-4.7");
   expect(modelFor("writer", shadowed).id).toBe(roster.roles.writer);
 });
 
 test("crossLabModels returns models from different labs and names the pair that share one", () => {
   expect(crossLabModels(["writer", "judge"], roster).map((m) => m.provider)).toEqual(["anthropic", "openai"]);
-  expect(crossLabModels(["claude-opus-5-5", "gpt-6.2-astra", "gemini-4-carbon"], roster).map((m) => m.id)).toEqual(["claude-opus-5-5", "gpt-6.2-astra", "gemini-4-carbon"]);
-  expect(() => crossLabModels(["judge", "reviewer"], roster)).toThrow('"judge" (gpt-6.2-astra) and "reviewer" (gpt-6.2-sol) are both from openai');
+  expect(crossLabModels(["claude-opus-5-5", "gpt-6.3-astra", "gemini-4-carbon"], roster).map((m) => m.id)).toEqual(["claude-opus-5-5", "gpt-6.3-astra", "gemini-4-carbon"]);
+  expect(() => crossLabModels(["judge", "reviewer"], roster)).toThrow('"judge" (gpt-6.3-astra) and "reviewer" (gpt-6.2-sol) are both from openai');
   const aliased = { ...roster, roles: { ...roster.roles, judge: "claude-opus-5-5" } };
   expect(() => crossLabModels(["writer", "judge"], aliased)).toThrow("both from anthropic");
 });
