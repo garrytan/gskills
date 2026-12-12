@@ -385,7 +385,13 @@ describe('mega-skillify optional standalone skill', () => {
     const stateSchema = jsonBlocks[0];
     expect(stateSchema.skill_receipt).toBeNull();
     expect(stateSchema.rehydrated_final_sha256).toBeNull();
+    expect(stateSchema.law_audit_passed).toBe(false);
     expect(stateSchema.integrity_audit_passed).toBe(false);
+    const lawAuditSchema = jsonBlocks.find((b) => Object.prototype.hasOwnProperty.call(b, 'failed_laws'));
+    expect(lawAuditSchema).toBeDefined();
+    expect(lawAuditSchema.all_passed).toBe(true);
+    expect(lawAuditSchema.failed_laws).toEqual([]);
+    expect(typeof lawAuditSchema.artifact_sha256).toBe('string');
 
     const finalRuleIdx = resumeSec.indexOf('Final-file rule:');
     const duringCyclesIdx = resumeSec.indexOf('During cycles:');
@@ -518,6 +524,124 @@ describe('mega-skillify optional standalone skill', () => {
       expect(
         decideCycle({ overallBest: 8.4, overallN: 8.4, minDimBest: 8.0, minDimN: 8.0, bytesBest: 1000, bytesN: 1000, p0Fix: false }),
       ).toEqual({ decision: 'KEPT_PREVIOUS', priorEligible: true });
+
+      // Synthetic occupied-destination pre-write collision guard (fresh run vs verified crash-resume)
+      const destDir = path.join(tmpDir, 'reports');
+      const backupsDir = path.join(tmpDir, 'backups');
+      fs.mkdirSync(destDir, { recursive: true });
+      const destReport = path.join(destDir, 'grid-storage-brief.md');
+      const originalUserDraft = 'Uncommitted user report bytes that must survive a duplicate slug run.\n';
+      const originalSha = createHash('sha256').update(originalUserDraft).digest('hex');
+      fs.writeFileSync(destReport, originalUserDraft);
+
+      const guardDestinationWrite = ({ targetPath, newContent, isResume, recordedShas }) => {
+        if (fs.existsSync(targetPath)) {
+          const existingBytes = fs.readFileSync(targetPath);
+          const existingSha = createHash('sha256').update(existingBytes).digest('hex');
+          const verifiedResumeOwner = isResume && recordedShas.includes(existingSha);
+          if (!verifiedResumeOwner) {
+            fs.mkdirSync(backupsDir, { recursive: true });
+            const backupPath = path.join(backupsDir, 'pre-draft-test.md');
+            fs.writeFileSync(backupPath, existingBytes);
+            return { allowed: false, reason: 'OCCUPIED_DESTINATION', backupPath };
+          }
+        }
+        fs.writeFileSync(targetPath, newContent);
+        return { allowed: true };
+      };
+
+      // Fresh run with duplicate slug refuses to overwrite and preserves original bytes intact
+      const freshCollision = guardDestinationWrite({
+        targetPath: destReport,
+        newContent: 'Second run draft attempting to overwrite.\n',
+        isResume: false,
+        recordedShas: [],
+      });
+      expect(freshCollision.allowed).toBe(false);
+      expect(freshCollision.reason).toBe('OCCUPIED_DESTINATION');
+      expect(fs.readFileSync(destReport, 'utf8')).toBe(originalUserDraft);
+      expect(fs.readFileSync(freshCollision.backupPath, 'utf8')).toBe(originalUserDraft);
+
+      // Resume with mismatched recorded SHA also refuses and preserves original bytes
+      const mismatchResume = guardDestinationWrite({
+        targetPath: destReport,
+        newContent: 'Stale resume write.\n',
+        isResume: true,
+        recordedShas: ['0'.repeat(64)],
+      });
+      expect(mismatchResume.allowed).toBe(false);
+      expect(fs.readFileSync(destReport, 'utf8')).toBe(originalUserDraft);
+
+      // Verified resume matching recorded SHA is permitted
+      const validResume = guardDestinationWrite({
+        targetPath: destReport,
+        newContent: 'Verified resume update.\n',
+        isResume: true,
+        recordedShas: [originalSha],
+      });
+      expect(validResume.allowed).toBe(true);
+      expect(fs.readFileSync(destReport, 'utf8')).toBe('Verified resume update.\n');
+
+      // Synthetic binary K-Law acceptance gate: higher score or P0 override cannot promote/land a candidate
+      // with a failed or stale-SHA law-audit receipt (order verified against recovery doc below).
+      const gateArtifactCandidate = ({ candidateSha, lawAudit, overallBest, overallN, p0Fix }) => {
+        const auditBoundAndPassing =
+          Boolean(lawAudit) &&
+          lawAudit.all_passed === true &&
+          Array.isArray(lawAudit.failed_laws) &&
+          lawAudit.failed_laws.length === 0 &&
+          lawAudit.artifact_sha256 === candidateSha;
+        if (!auditBoundAndPassing) {
+          return { promotable: false, landable: false, decision: 'KEPT_PREVIOUS' };
+        }
+        if (p0Fix) return { promotable: true, landable: true, decision: 'APPLIED_P0_OVERRIDE' };
+        return overallN >= overallBest - 0.1
+          ? { promotable: true, landable: true, decision: 'APPLIED' }
+          : { promotable: false, landable: false, decision: 'KEPT_PREVIOUS' };
+      };
+
+      const c2Sha = createHash('sha256').update('C2 passing draft').digest('hex');
+      const c3Sha = createHash('sha256').update('C3 higher-scoring draft that broke Law L3').digest('hex');
+      // Higher score (9.6 > 8.1) with failed law-audit is blocked
+      expect(
+        gateArtifactCandidate({
+          candidateSha: c3Sha,
+          lawAudit: { cycle: 3, artifact_sha256: c3Sha, all_passed: false, failed_laws: ['L3'] },
+          overallBest: 8.1,
+          overallN: 9.6,
+          p0Fix: false,
+        }),
+      ).toEqual({ promotable: false, landable: false, decision: 'KEPT_PREVIOUS' });
+      // Even P0 override is blocked if binary K-Law audit fails
+      expect(
+        gateArtifactCandidate({
+          candidateSha: c3Sha,
+          lawAudit: { cycle: 3, artifact_sha256: c3Sha, all_passed: false, failed_laws: ['L3'] },
+          overallBest: 8.1,
+          overallN: 8.1,
+          p0Fix: true,
+        }),
+      ).toEqual({ promotable: false, landable: false, decision: 'KEPT_PREVIOUS' });
+      // Stale earlier cycle's passing law-audit (c2Sha) cannot authorize landing changed c3Sha bytes
+      expect(
+        gateArtifactCandidate({
+          candidateSha: c3Sha,
+          lawAudit: { cycle: 2, artifact_sha256: c2Sha, all_passed: true, failed_laws: [] },
+          overallBest: 8.1,
+          overallN: 9.6,
+          p0Fix: false,
+        }),
+      ).toEqual({ promotable: false, landable: false, decision: 'KEPT_PREVIOUS' });
+      // Digest-matched passing law-audit allows promotion and landing
+      expect(
+        gateArtifactCandidate({
+          candidateSha: c3Sha,
+          lawAudit: { cycle: 3, artifact_sha256: c3Sha, all_passed: true, failed_laws: [] },
+          overallBest: 8.1,
+          overallN: 9.6,
+          p0Fix: false,
+        }),
+      ).toEqual({ promotable: true, landable: true, decision: 'APPLIED' });
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -570,6 +694,14 @@ describe('mega-skillify optional standalone skill', () => {
     expect(skillText).toContain('backups/pre-audit-');
     expect(recoveryText).toContain('P0 Correctness Override (Evaluated Before Revert & Tie-Break)');
     expect(recoveryText).toContain('rehydrated_final_sha256 === best_artifact_sha');
+    expect(recoveryText.indexOf('Binary K-Law Acceptance Gate')).toBeGreaterThan(-1);
+    expect(recoveryText.indexOf('Binary K-Law Acceptance Gate')).toBeLessThan(recoveryText.indexOf('P0 Correctness Override'));
     expect(recoveryText.indexOf('P0 Correctness Override')).toBeLessThan(recoveryText.indexOf('Revert Rule (1–10 Scale)'));
+    expect(skillText).toContain('Destination Collision Guard & Draft:');
+    expect(skillText).toContain('backups/pre-draft-');
+    expect(skillText).toContain('Binary K-Law Gate (Precedes All Promotion)');
+    expect(skillText).toContain('passing `law-audit` bound to `best_artifact_sha`');
+    expect(recoveryText).toContain('Pre-draft collision rule:');
+    expect(recoveryText).toContain('law_audit_passed');
   });
 });

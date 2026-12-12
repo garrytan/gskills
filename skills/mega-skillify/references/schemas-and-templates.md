@@ -36,6 +36,7 @@ Write atomically (`write .tmp && mv`) in Phase 0 and update at every phase/cycle
   "best_artifact_cycle": null,
   "best_artifact_sha": null,
   "rehydrated_final_sha256": null,
+  "law_audit_passed": false,
   "integrity_audit_passed": false,
   "worker_outputs": {},
   "landing_shas": {
@@ -48,8 +49,8 @@ Write atomically (`write .tmp && mv`) in Phase 0 and update at every phase/cycle
 Allowed enum values: `route` is `A`, `B`, or `C`; `disclosure` is `CLEAR` (including authorized evaluation), `REDACTED`, or `BLOCKED`.
 
 - Eval snapshots are immutable `<eval-root>/<run-id>/<track>/snapshots/c{N}.md`. In `CLEAR` these are also the canonical snapshots; the canonical track root is their parent track directory.
-- In `REDACTED` use an opaque public-safe `<run-id>` (`YYYY-MM-DD-r-<8hex>`, matching `^[a-z0-9-]+$`, never embedding confidential slugs) and `<private> = ${XDG_CACHE_HOME:-$HOME/.cache}/redaction-state/<run-id>` strictly outside git (directories 700, files 600). Resolve private working assets, worker outputs, full ledger and audits under this root, mirroring logical paths below. Freeze private candidates under `<private>/<track>/snapshots/c{N}.md` before deriving reversible redacted eval snapshots under opaque public-safe runner paths (including opaque reference copies such as `skill/snapshots/references/ref-01.md`) so `eval.mjs`'s `### File: <path>` headers never expose confidential slugs; leak-check the complete framed runner payload (headers, file/packet bodies, and `--task`) before every call and retry. The canonical track root is `<private>/<track>`; keep pre-revert, pre-audit, and pre-resume backups there. For rehydration verify that reversing the tokens with the private map reproduces the private candidate byte-for-byte; use only those verified private bytes. Stop on missing or inconsistent inputs.
-- `canonical(N)` means `snapshots/c{N}.md` under the canonical track root. Pin its plain `canonical_sha256` at capture; both `best_*_sha` fields use that digest. Before artifact Integrity Audit verify live bytes equal `canonical(best)` (`best_artifact_sha`) in `CLEAR` (or verified rehydrated `canonical(best)` in `REDACTED`); on mismatch back up unexpected live bytes to `backups/pre-audit-<timestamp>.md` under the canonical track root, warn, and pause. On audit success recheck live unchanged, then store plain `rehydrated_final_sha256` (also in `CLEAR`) and `integrity_audit_passed: true`; invalidate on change.
+- In `REDACTED` use an opaque public-safe `<run-id>` (`YYYY-MM-DD-r-<8hex>`, matching `^[a-z0-9-]+$`, never embedding confidential slugs) and `<private> = ${XDG_CACHE_HOME:-$HOME/.cache}/redaction-state/<run-id>` strictly outside git (directories 700, files 600). Resolve private working assets, worker outputs, full ledger and audits under this root, mirroring logical paths below. Freeze private candidates under `<private>/<track>/snapshots/c{N}.md` before deriving reversible redacted eval snapshots under opaque public-safe runner paths (including opaque reference copies such as `skill/snapshots/references/ref-01.md`) so `eval.mjs`'s `### File: <path>` headers never expose confidential slugs; leak-check the complete framed runner payload (headers, file/packet bodies, and `--task`) before every call and retry. The canonical track root is `<private>/<track>`; keep pre-draft, pre-revert, pre-audit, and pre-resume backups there. For rehydration verify that reversing the tokens with the private map reproduces the private candidate byte-for-byte; use only those verified private bytes. Stop on missing or inconsistent inputs.
+- `canonical(N)` means `snapshots/c{N}.md` under the canonical track root. Pin its plain `canonical_sha256` at capture; both `best_*_sha` fields use that digest. Before artifact Integrity Audit verify live bytes equal `canonical(best)` (`best_artifact_sha`) in `CLEAR` (or verified rehydrated `canonical(best)` in `REDACTED`); on mismatch back up unexpected live bytes to `backups/pre-audit-<timestamp>.md` under the canonical track root, warn, and pause. Also require a passing `law-audit` receipt (`all_passed: true`, `failed_laws: []`) whose `artifact_sha256` equals `best_artifact_sha` (never reusing an earlier cycle's pass for changed text). On both audits passing, recheck live unchanged, then store plain `rehydrated_final_sha256` (also in `CLEAR`), `law_audit_passed: true`, and `integrity_audit_passed: true`; invalidate both on change.
 - Before skill `C0` freeze `references_manifest`: all `references/*.md` sorted by skill-relative path mapped to plain canonical SHA-256 (`{}` if none). Append one post-C3 `event: "skill_receipt"` record, not a cycle decision, and mirror it in `state.json.skill_receipt`. Include the frozen manifest, `evaluated_sha256` of the retained or confirmed canonical skill, `stamped_sha256` after optional metadata-only stamping, `panel_size`, `date` and `receipt_path`. For Route B verify the passing receipt, age `<= 180d`, both plain hashes and actual metadata-only diff against the saved evaluated bytes. Recompute and require exact path and digest equality, including no additions or deletions. Missing proof or any mismatch forces Route C.
 
 ## 2. Parallel Worker Schemas
@@ -239,6 +240,19 @@ Append non-terminal `INCOMPLETE` entries as needed and exactly one terminal deci
 ```
 
 Allowed `decision` values: `APPLIED`, `APPLIED_P0_OVERRIDE`, `KEPT_PREVIOUS`, or `INCOMPLETE`.
+
+### Cycle Binary K-Law Audit (`law-audit-c{N}.json`)
+
+Bind every cycle (and any post-C3 confirmation) binary K-Law audit to the exact plain `canonical_sha256` of `canonical(N)`; never reuse an earlier cycle's pass for changed text:
+
+```json
+{
+  "cycle": 0,
+  "artifact_sha256": "<plain-canonical-sha256-of-canonical-c0>",
+  "all_passed": true,
+  "failed_laws": []
+}
+```
 
 ### Post-C3 Integrity Audit (`integrity-audit.json`)
 
