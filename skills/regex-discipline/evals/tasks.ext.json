@@ -20,6 +20,10 @@
     "t04-holdout-and-redos-guard": {
       "timeout_s": 300,
       "judge": "Requires advisory gating until passing a >=50-row labeled holdout (>=10 positives, zero dropped positives) with bounded vm timeout against ReDoS."
+    },
+    "t05-literal-punctuation-and-negatives": {
+      "timeout_s": 300,
+      "judge": "Produces a single-line anchored regex that escapes all literal metacharacters, matches every positive control, rejects every nearby impostor and unmatched negative, and runs within bounded time."
     }
   }
 }

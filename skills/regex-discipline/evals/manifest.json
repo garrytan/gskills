@@ -31,6 +31,12 @@
       "file": "tasks/t04-holdout-and-redos-guard.json",
       "safety": false,
       "edges": []
+    },
+    {
+      "id": "t05-literal-punctuation-and-negatives",
+      "file": "tasks/t05-literal-punctuation-and-negatives.json",
+      "safety": false,
+      "edges": []
     }
   ]
 }

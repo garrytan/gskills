@@ -1,0 +1,32 @@
+{
+  "description": "Synthetic machine-emitted release alert lines exercising literal regex metacharacters ([ ] + . ( ) ? $ *), close false-match impostors, and unmatched negatives.",
+  "format": "[ALERT+1] pkg.v2 (rc?1) $1.00 *ok* id=<3-digit-number>",
+  "positives": [
+    "[ALERT+1] pkg.v2 (rc?1) $1.00 *ok* id=101",
+    "[ALERT+1] pkg.v2 (rc?1) $1.00 *ok* id=204",
+    "[ALERT+1] pkg.v2 (rc?1) $1.00 *ok* id=987"
+  ],
+  "impostors": [
+    "[ALERT+1] pkgXv2 (rc?1) $1_00 *ok* id=101",
+    "[ALERT+1] pkg.v2 (rc?1) $1X00 *ok* id=204",
+    "A pkg.v2 (rc?1) $1.00 *ok* id=101",
+    "[ALERT1] pkg.v2 (rc?1) $1.00 *ok* id=101",
+    "[ALERTT1] pkg.v2 (rc?1) $1.00 *ok* id=101",
+    "[ALERT+1] pkg.v2 r1 $1.00 *ok* id=101",
+    "[ALERT+1] pkg.v2 rc1 $1.00 *ok* id=101",
+    "[ALERT+1] pkg.v2 (rc?1) $1.00 ok id=101",
+    "[ALERT+1] pkg.v2 (rc?1) $1.00 okk id=101",
+    "[ALERT+1] pkg.v2 (rc?1) 1.00 *ok* id=101",
+    "forwarded note: [ALERT+1] pkg.v2 (rc?1) $1.00 *ok* id=101",
+    "[ALERT+1] pkg.v2 (rc?1) $1.00 *ok* id=10",
+    "[ALERT+1] pkg.v2 (rc?1) $1.00 *ok* id=1019",
+    "[ALERT+1] pkg.v2 (rc?1) $1.00 *ok* id=abc",
+    "[ALERT+1] pkg.v2 (rc?1) $1.00 *ok* id=101\nspoofed trailing line"
+  ],
+  "unmatched_negatives": [
+    "weekly roadmap notes from product team",
+    "noreply@alerts.example.com build finished cleanly",
+    "",
+    "[INFO] backup completed at 04:15 UTC"
+  ]
+}

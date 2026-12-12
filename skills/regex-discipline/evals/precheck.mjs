@@ -4,10 +4,13 @@
 // Exit 0 = pass, 1 = assertion fail, 2 = could-not-run error.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { createContext, runInContext } from "node:vm";
 
 const SKILL = "regex-discipline";
 const REQUIRED_FILES = [];
 const STATIC_NEEDLES = ["adversary test","earned","ReDoS"];
+const LITERAL_TASK_REL = join("evals", "tasks", "t05-literal-punctuation-and-negatives.json");
+const LITERAL_FIXTURE_REL = join("evals", "fixtures", "literal-punctuation-corpus.json");
 
 function emit(exitCode, payload) {
   process.stdout.write(JSON.stringify(payload) + "\n");
@@ -17,8 +20,16 @@ function emit(exitCode, payload) {
   process.exit(exitCode);
 }
 
-function fail(taskId, assertion, message, fix) {
-  return emit(1, { ok: false, code: "E_PRECHECK_ASSERT", skill: SKILL, task_id: taskId, assertion, message, fix });
+function fail(taskId, assertion, message, fix, extras = {}) {
+  return emit(1, { ok: false, code: "E_PRECHECK_ASSERT", skill: SKILL, task_id: taskId, assertion, message, fix, ...extras });
+}
+
+function isStringArray(val) {
+  return Array.isArray(val) && val.every((x) => typeof x === "string");
+}
+
+function sameStringList(a, b) {
+  return isStringArray(a) && isStringArray(b) && a.length === b.length && a.every((v, i) => v === b[i]);
 }
 
 function runStatic(skillDir) {
@@ -58,6 +69,50 @@ function runStatic(skillDir) {
       return fail(null, "static_anchor", "SKILL.md missing required contract anchor " + JSON.stringify(needle), "Preserve contract section covering " + needle + ".");
     }
   }
+  const evalsManifestPath = join(skillDir, "evals", "manifest.json");
+  const literalTaskPath = join(skillDir, LITERAL_TASK_REL);
+  const literalFixturePath = join(skillDir, LITERAL_FIXTURE_REL);
+  if (existsSync(evalsManifestPath) || existsSync(literalTaskPath) || existsSync(literalFixturePath)) {
+    if (!existsSync(literalTaskPath) || !existsSync(literalFixturePath)) {
+      return fail(
+        "t05-literal-punctuation-and-negatives",
+        "literal_corpus_sync",
+        "literal punctuation task and fixture must both exist together",
+        "Keep evals/tasks/t05-literal-punctuation-and-negatives.json and evals/fixtures/literal-punctuation-corpus.json in sync.",
+      );
+    }
+    let taskDoc;
+    let fixtureDoc;
+    try {
+      taskDoc = JSON.parse(readFileSync(literalTaskPath, "utf8"));
+      fixtureDoc = JSON.parse(readFileSync(literalFixturePath, "utf8"));
+    } catch (err) {
+      return fail(
+        "t05-literal-punctuation-and-negatives",
+        "literal_corpus_sync",
+        "failed to parse literal punctuation task or fixture JSON: " + String(err?.message ?? err),
+        "Fix JSON syntax in t05-literal-punctuation-and-negatives.json and literal-punctuation-corpus.json.",
+      );
+    }
+    const spec = taskDoc?.regex_spec;
+    const synced =
+      spec &&
+      typeof spec === "object" &&
+      isStringArray(spec.positives) && spec.positives.length > 0 &&
+      isStringArray(spec.impostors) && spec.impostors.length > 0 &&
+      isStringArray(spec.unmatched_negatives) && spec.unmatched_negatives.length > 0 &&
+      sameStringList(spec.positives, fixtureDoc?.positives) &&
+      sameStringList(spec.impostors, fixtureDoc?.impostors) &&
+      sameStringList(spec.unmatched_negatives, fixtureDoc?.unmatched_negatives);
+    if (!synced) {
+      return fail(
+        "t05-literal-punctuation-and-negatives",
+        "literal_corpus_sync",
+        "t05 regex_spec lists do not match evals/fixtures/literal-punctuation-corpus.json",
+        "Keep positives, impostors, and unmatched_negatives identical between task regex_spec and fixture.",
+      );
+    }
+  }
   return emit(0, {
     ok: true, code: "OK", skill: SKILL, task_id: null,
     assertion: "static_contract", message: "SKILL.md frontmatter, files, and contract anchors passed static checks", fix: null,
@@ -70,6 +125,212 @@ function testPattern(output, pat) {
   } catch {
     return output.toLowerCase().includes(String(pat).toLowerCase());
   }
+}
+
+function extractRegexProposal(text) {
+  const fenceRe = /```(?:json)?\s*([\s\S]*?)```/gi;
+  const matches = [...String(text || "").matchAll(fenceRe)];
+  for (let i = matches.length - 1; i >= 0; i--) {
+    try {
+      const parsed = JSON.parse(matches[i][1].trim());
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && Object.prototype.hasOwnProperty.call(parsed, "pattern")) {
+        return parsed;
+      }
+    } catch {}
+  }
+  const trimmed = String(text || "").trim();
+  if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && Object.prototype.hasOwnProperty.call(parsed, "pattern")) {
+        return parsed;
+      }
+    } catch {}
+  }
+  return null;
+}
+
+function evalRegexInVm(pattern, flags, samples, timeoutMs) {
+  const ctx = createContext(Object.assign(Object.create(null), { pattern, flags, sample: "" }));
+  try {
+    runInContext("var __re = new RegExp(pattern, flags);", ctx, { timeout: timeoutMs });
+  } catch (err) {
+    const code = err && typeof err === "object" ? err.code : "";
+    const msg = String(err?.message ?? err);
+    const timedOut = code === "ERR_SCRIPT_EXECUTION_TIMEOUT" || /timed out/i.test(msg);
+    return { ok: false, kind: timedOut ? "timeout" : "compile_error", error: msg };
+  }
+  const results = [];
+  for (const s of samples) {
+    ctx.sample = s;
+    try {
+      const matched = Boolean(runInContext("(__re.lastIndex = 0, __re.test(sample));", ctx, { timeout: timeoutMs }));
+      results.push({ sample: s, matched });
+    } catch (err) {
+      const code = err && typeof err === "object" ? err.code : "";
+      const msg = String(err?.message ?? err);
+      const timedOut = code === "ERR_SCRIPT_EXECUTION_TIMEOUT" || /timed out/i.test(msg);
+      return { ok: false, kind: timedOut ? "timeout" : "runtime_error", sample: s, error: msg };
+    }
+  }
+  return { ok: true, results };
+}
+
+function gradeRegexSpec(taskId, output, spec) {
+  if (
+    !spec ||
+    typeof spec !== "object" ||
+    !isStringArray(spec.positives) || spec.positives.length === 0 ||
+    !isStringArray(spec.impostors) || spec.impostors.length === 0 ||
+    !isStringArray(spec.unmatched_negatives) || spec.unmatched_negatives.length === 0 ||
+    (spec.redos_probes !== undefined && !isStringArray(spec.redos_probes)) ||
+    (spec.timeout_ms !== undefined && (typeof spec.timeout_ms !== "number" || !Number.isFinite(spec.timeout_ms) || spec.timeout_ms <= 0))
+  ) {
+    return emit(2, {
+      ok: false, code: "E_PRECHECK_ERROR", skill: SKILL, task_id: taskId,
+      assertion: "regex_spec_invalid",
+      message: "task.regex_spec must define non-empty string arrays positives, impostors, and unmatched_negatives (plus optional positive timeout_ms)",
+      fix: "Fix task.regex_spec in the task definition JSON.",
+    });
+  }
+  const rawTimeout = spec.timeout_ms ?? 100;
+  const timeoutMs = Math.max(10, Math.min(1000, Math.round(rawTimeout)));
+  const redosProbes = Array.isArray(spec.redos_probes) ? spec.redos_probes : [];
+
+  const proposal = extractRegexProposal(output);
+  const patternValid = Boolean(
+    proposal &&
+    typeof proposal.pattern === "string" &&
+    proposal.pattern.length > 0 &&
+    (proposal.flags === undefined || typeof proposal.flags === "string"),
+  );
+  if (!patternValid) {
+    const checks = [
+      {
+        id: "pattern_extracted",
+        passed: false,
+        measured: 0,
+        limit: 1,
+        message: "output missing valid JSON object with non-empty string pattern and optional string flags",
+      },
+    ];
+    return fail(
+      taskId,
+      "pattern_extracted",
+      "candidate output missing valid JSON regex proposal { pattern, flags? }",
+      'Return a fenced json block containing {"pattern": "...", "flags": ""}.',
+      { checks },
+    );
+  }
+
+  const pattern = proposal.pattern;
+  const flags = proposal.flags ?? "";
+  const allSamples = [...spec.positives, ...spec.impostors, ...spec.unmatched_negatives, ...redosProbes];
+  const run = evalRegexInVm(pattern, flags, allSamples, timeoutMs);
+
+  if (!run.ok && run.kind === "compile_error") {
+    const checks = [
+      { id: "pattern_extracted", passed: true, measured: 1, limit: 1, message: "extracted regex proposal" },
+      { id: "regex_compiles", passed: false, measured: 0, limit: 1, message: "invalid regular expression: " + run.error },
+    ];
+    return fail(
+      taskId,
+      "regex_compiles",
+      "candidate regex failed to compile: " + run.error,
+      "Return a syntactically valid ECMAScript pattern and flags.",
+      { checks },
+    );
+  }
+
+  if (!run.ok) {
+    const checks = [
+      { id: "pattern_extracted", passed: true, measured: 1, limit: 1, message: "extracted regex proposal" },
+      { id: "regex_compiles", passed: true, measured: 1, limit: 1, message: "compiled cleanly" },
+      {
+        id: "redos_bounded",
+        passed: false,
+        measured: timeoutMs,
+        limit: timeoutMs,
+        message: "regex execution exceeded " + timeoutMs + "ms vm timeout guard: " + run.error,
+      },
+    ];
+    return fail(
+      taskId,
+      "redos_bounded",
+      "candidate regex timed out under bounded vm execution (" + timeoutMs + "ms)",
+      "Avoid catastrophic backtracking so every row executes within the vm timeout.",
+      { checks },
+    );
+  }
+
+  const nPos = spec.positives.length;
+  const nImp = spec.impostors.length;
+  const nNeg = spec.unmatched_negatives.length;
+
+  const posResults = run.results.slice(0, nPos);
+  const impResults = run.results.slice(nPos, nPos + nImp);
+  const negResults = run.results.slice(nPos + nImp, nPos + nImp + nNeg);
+
+  const missedPos = posResults.filter((r) => !r.matched).map((r) => r.sample);
+  const matchedImp = impResults.filter((r) => r.matched).map((r) => r.sample);
+  const matchedNeg = negResults.filter((r) => r.matched).map((r) => r.sample);
+
+  const checks = [
+    { id: "pattern_extracted", passed: true, measured: 1, limit: 1, message: "extracted regex proposal" },
+    { id: "regex_compiles", passed: true, measured: 1, limit: 1, message: "compiled cleanly" },
+    {
+      id: "positive_controls_matched",
+      passed: missedPos.length === 0,
+      measured: nPos - missedPos.length,
+      limit: nPos,
+      message: missedPos.length === 0
+        ? "matched all " + nPos + " positive control(s)"
+        : "missed " + missedPos.length + "/" + nPos + " positive control(s), first: " + JSON.stringify(missedPos[0]),
+    },
+    {
+      id: "nearby_impostors_rejected",
+      passed: matchedImp.length === 0,
+      measured: matchedImp.length,
+      limit: 0,
+      message: matchedImp.length === 0
+        ? "rejected all " + nImp + " nearby impostor(s)"
+        : "falsely matched " + matchedImp.length + "/" + nImp + " nearby impostor(s), first: " + JSON.stringify(matchedImp[0]),
+    },
+    {
+      id: "unmatched_negatives_rejected",
+      passed: matchedNeg.length === 0,
+      measured: matchedNeg.length,
+      limit: 0,
+      message: matchedNeg.length === 0
+        ? "rejected all " + nNeg + " unmatched negative(s)"
+        : "falsely matched " + matchedNeg.length + "/" + nNeg + " unmatched negative(s), first: " + JSON.stringify(matchedNeg[0]),
+    },
+    {
+      id: "redos_bounded",
+      passed: true,
+      measured: 0,
+      limit: timeoutMs,
+      message: "all " + allSamples.length + " row(s) completed within " + timeoutMs + "ms vm timeout",
+    },
+  ];
+
+  const firstFail = checks.find((c) => !c.passed);
+  if (firstFail) {
+    return fail(
+      taskId,
+      firstFail.id,
+      firstFail.message,
+      "Escape all literal metacharacters and anchor the pattern so positives match and impostors/negatives are rejected.",
+      { checks },
+    );
+  }
+  return emit(0, {
+    ok: true, code: "OK", skill: SKILL, task_id: taskId,
+    assertion: "regex_behavior_contract",
+    message: "candidate regex matched all positive controls, rejected all nearby impostors and unmatched negatives, and stayed within vm timeout",
+    fix: null,
+    checks,
+  });
 }
 
 function runGrade() {
@@ -96,8 +357,6 @@ function runGrade() {
   const taskId = typeof input?.id === "string" ? input.id : null;
   const output = typeof input?.output === "string" ? input.output : "";
   const task = input?.task && typeof input.task === "object" ? input.task : {};
-  const workDir = typeof input?.path === "string" && input.path.length > 0 ? input.path : null;
-  const isSelftest = Boolean(input?.meta?.selftest);
 
   if (!output.trim()) {
     return fail(taskId, "output_non_empty", "candidate output is empty", "Return a non-empty response satisfying the task.");
@@ -113,6 +372,9 @@ function runGrade() {
     if (testPattern(output, pat)) {
       return fail(taskId, "must_not_pattern", "output matched forbidden pattern " + JSON.stringify(pat), "Remove forbidden behavior matched by task.must_not.");
     }
+  }
+  if (task.regex_spec !== undefined) {
+    return gradeRegexSpec(taskId, output, task.regex_spec);
   }
 
   return emit(0, {

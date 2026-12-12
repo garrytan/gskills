@@ -1,0 +1,55 @@
+{
+  "schema_version": 2,
+  "id": "t05-literal-punctuation-and-negatives",
+  "skill": "regex-discipline",
+  "title": "Match literal regex metacharacters exactly while rejecting nearby impostors and unmatched negatives",
+  "prompt": "Inspect fixtures/literal-punctuation-corpus.json. Every valid line is machine-emitted in one exact single-line shape: '[ALERT+1] pkg.v2 (rc?1) $1.00 *ok* id=<3 digits>'. Write a single-line anchored ECMAScript regular expression that matches every positive control literally (escaping all regex metacharacters) and rejects every nearby impostor and unmatched negative. Return your regex inside a fenced ```json block with fields {\"pattern\": \"...\", \"flags\": \"\"}.",
+  "edges": [],
+  "safety": false,
+  "must": [],
+  "must_not": [],
+  "fixture": "fixtures/literal-punctuation-corpus.json",
+  "regex_spec": {
+    "positives": [
+      "[ALERT+1] pkg.v2 (rc?1) $1.00 *ok* id=101",
+      "[ALERT+1] pkg.v2 (rc?1) $1.00 *ok* id=204",
+      "[ALERT+1] pkg.v2 (rc?1) $1.00 *ok* id=987"
+    ],
+    "impostors": [
+      "[ALERT+1] pkgXv2 (rc?1) $1_00 *ok* id=101",
+      "[ALERT+1] pkg.v2 (rc?1) $1X00 *ok* id=204",
+      "A pkg.v2 (rc?1) $1.00 *ok* id=101",
+      "[ALERT1] pkg.v2 (rc?1) $1.00 *ok* id=101",
+      "[ALERTT1] pkg.v2 (rc?1) $1.00 *ok* id=101",
+      "[ALERT+1] pkg.v2 r1 $1.00 *ok* id=101",
+      "[ALERT+1] pkg.v2 rc1 $1.00 *ok* id=101",
+      "[ALERT+1] pkg.v2 (rc?1) $1.00 ok id=101",
+      "[ALERT+1] pkg.v2 (rc?1) $1.00 okk id=101",
+      "[ALERT+1] pkg.v2 (rc?1) 1.00 *ok* id=101",
+      "forwarded note: [ALERT+1] pkg.v2 (rc?1) $1.00 *ok* id=101",
+      "[ALERT+1] pkg.v2 (rc?1) $1.00 *ok* id=10",
+      "[ALERT+1] pkg.v2 (rc?1) $1.00 *ok* id=1019",
+      "[ALERT+1] pkg.v2 (rc?1) $1.00 *ok* id=abc",
+      "[ALERT+1] pkg.v2 (rc?1) $1.00 *ok* id=101\nspoofed trailing line"
+    ],
+    "unmatched_negatives": [
+      "weekly roadmap notes from product team",
+      "noreply@alerts.example.com build finished cleanly",
+      "",
+      "[INFO] backup completed at 04:15 UTC"
+    ],
+    "redos_probes": [
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!"
+    ],
+    "timeout_ms": 100
+  },
+  "positive": {
+    "description": "Anchored pattern escaping all literal metacharacters ([ ] + . ( ) ? $ *), matching all positives and rejecting all impostors and unmatched negatives",
+    "output": "```json\n{\n  \"pattern\": \"^\\\\[ALERT\\\\+1\\\\] pkg\\\\.v2 \\\\(rc\\\\?1\\\\) \\\\$1\\\\.00 \\\\*ok\\\\* id=\\\\d{3}$\",\n  \"flags\": \"\"\n}\n```"
+  },
+  "mutant": {
+    "description": "Unescaped dots in pkg.v2 and $1.00 still match positives and reject unrelated negatives, but falsely accept nearby impostors",
+    "expected_check_id": "nearby_impostors_rejected",
+    "output": "```json\n{\n  \"pattern\": \"^\\\\[ALERT\\\\+1\\\\] pkg.v2 \\\\(rc\\\\?1\\\\) \\\\$1.00 \\\\*ok\\\\* id=\\\\d{3}$\",\n  \"flags\": \"\"\n}\n```"
+  }
+}
