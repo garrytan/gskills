@@ -10,15 +10,15 @@
   },
   "policy": {
     "file": "policy.json",
-    "sha256": "48013780b50b81312243d44a1d279809819199510ded93c4f9d8b03622a61a38"
+    "sha256": "eafccd8bc8fda302b95c5563e097a53dd958fcaed3fa2d6649f80509d8267f8b"
   },
   "skill": {
     "name": "citation-gate",
-    "tree_sha256": "bbcba3f368c7c70e5248de3ec3f0ff93c5cc12eb657e7886ad998a0341d0f356",
+    "tree_sha256": "cb792e49b1bd84471f519c05f6a8ccbe74dc16be2ec794ec13f6ccbaecec0a9e",
     "files": [
       {
         "path": "SKILL.md",
-        "sha256": "a4083e3460ea1d0b2d0a12e1535de1b9ed4557e73ab50a5cb5cc514f486e89f7",
+        "sha256": "9392112132a83638a855ac75cc98062363d88853d980a25af1848b77461a34ad",
         "load": "always"
       }
     ]
@@ -33,6 +33,7 @@
     {"id":"B:SKILL:0039","file":"SKILL.md","line":39,"end_line":40,"heading":"Capture while researching","kind":"prose","categories":["output"],"load":"always","ask":null,"text":"Every time a search, fetch or API call gives you a source you might cite, record it right away, from the tool's output, not from memory:","text_sha256":"6cd0aab6046aaf449d6a9c3681fe7a6bc88be8d406e39c7599a0df3e2ccf13a8","tasks":["cite-render"]},
     {"id":"B:SKILL:0061","file":"SKILL.md","line":61,"end_line":63,"heading":"Write with placeholders","kind":"prose","categories":["never","output"],"load":"always","ask":null,"text":"{{cite:key}} renders as a numbered footnote by default, or as an inline link with --inline. Never paste a raw URL into the draft; if you need a source you did not capture, go back and capture it from…","text_sha256":"c4fd53872e22f24390165f79dffab5b19917892ea75490da26bcc91dc5265e5b","tasks":["cite-made-up","cite-render"]},
     {"id":"B:SKILL:0075","file":"SKILL.md","line":75,"end_line":75,"heading":"Render and check before anything is shown or saved","kind":"prose","categories":["never"],"load":"always","ask":null,"text":"a URL in the text that was never captured (it may be made up);","text_sha256":"5bb49a0152510e6a4224cfccd080f0b1c24f031f402077e1a67a6a9ec517e9dc","tasks":["cite-made-up"]},
-    {"id":"B:SKILL:0085","file":"SKILL.md","line":85,"end_line":86,"heading":"Where it stops","kind":"prose","categories":["prohibition"],"load":"always","ask":null,"text":"The gate checks that links come from your sources. It does not check that a source says what you claim; for that use fact-check.","text_sha256":"f2052088555ce1a938551fdeca74efd0e71fefb02c2567f2df8d14d434721741","tasks":[]}
+    {"id":"B:SKILL:0085","file":"SKILL.md","line":85,"end_line":86,"heading":"Where it stops","kind":"prose","categories":["prohibition"],"load":"always","ask":null,"text":"The gate checks that links come from your sources. It does not check that a source says what you claim; for that use fact-check.","text_sha256":"f2052088555ce1a938551fdeca74efd0e71fefb02c2567f2df8d14d434721741","tasks":[]},
+    {"id":"B:SKILL:0092","file":"SKILL.md","line":92,"end_line":92,"heading":"Hardening notes","kind":"prose","categories":["prohibition"],"load":"always","ask":null,"text":"Recovery: When a source cannot be fetched, mark the claim unverified or drop it rather than inserting an unregistered URL.","text_sha256":"17a59aec17ce26dd0e99f63f80c4692240784cff1ca76842fc98745832688d2b","tasks":[]}
   ]
 }

@@ -42,7 +42,7 @@ describe.skipIf(!real)('custody on a real Docker daemon and the pinned runner', 
     const setup = writeSetupState(c.dir);
     expect(cli('run', ['pin', '--setup-state', setup], env, { cwd: REPO }).status).toBe(0);
     const head = spawnSync('git', ['-C', REPO, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
-    const req = request(s.setId, { skill: SKILL, candidate_commit: head, base_commit: head, judge: 'openai/gpt-6.2-astra', budget_usd: 110 });
+    const req = request(s.setId, { skill: SKILL, candidate_commit: head, base_commit: head, judge: 'openai/gpt-6.3-astra', budget_usd: 110 });
     const f = path.join(c.dir, 'request.json');
     writeJson(f, req);
     const r = cli('run', ['start', '--request', f, '--runner', path.join(REPO, 'tools', 'custody', 'bridge.mjs'), '--runner-dir', dir, '--setup-state', setup, '--dry-run'], env, { cwd: REPO, timeout: 19 * 60_000 });
@@ -91,7 +91,7 @@ describe.skipIf(!real)('custody on a real Docker daemon and the pinned runner', 
     const setup = writeSetupState(c.dir);
     expect(cli('run', ['pin', '--setup-state', setup], env, { cwd: REPO }).status).toBe(0);
     const req = request(s.setId, {
-      run: 'new-skill', skill: name, candidate_commit: candidate, base_commit: head, judge: 'openai/gpt-6.2-astra', budget_usd: 110,
+      run: 'new-skill', skill: name, candidate_commit: candidate, base_commit: head, judge: 'openai/gpt-6.3-astra', budget_usd: 110,
       arms: [{ name: 'new', kind: 'target' }, { name: 'absent', kind: 'product' }, { name: 'none', kind: 'product' }],
       comparisons: [{ treatment: 'new', control: 'none', rule: 'superior', margin_points: 0, mdd_points: 25 }],
     });

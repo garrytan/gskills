@@ -10,15 +10,15 @@
   },
   "policy": {
     "file": "policy.json",
-    "sha256": "48013780b50b81312243d44a1d279809819199510ded93c4f9d8b03622a61a38"
+    "sha256": "eafccd8bc8fda302b95c5563e097a53dd958fcaed3fa2d6649f80509d8267f8b"
   },
   "skill": {
     "name": "daily-task-prep",
-    "tree_sha256": "587a4b5a3f3e63ac809d9b6be13293649fab893fc87900338e6836458c7fd02b",
+    "tree_sha256": "eb078b0bce2e0830e965fc50ce3926948ba39f30a5da5a644b18334b0f102fd7",
     "files": [
       {
         "path": "SKILL.md",
-        "sha256": "5ea839012b48761ed8d7a9bab056a2566587d6f7fe044e3907d77b20f8eec5ac",
+        "sha256": "30b97a14d75b52a8b41b3dd2e4f973be3d45891f57911fa576774a2e6654c9fc",
         "load": "always"
       }
     ]
@@ -30,12 +30,12 @@
   "classifier_sha256": "edcfe29a5c0f12f411b6d768afafb851ce137d4f5d2e8f9b8664de13c7e18c95",
   "coverage_rule": "A line counts as covered only when an old-arm run of a task in its tasks list reached it: the run passed, read the line's file, and, for an ask line, asked a question of the line's category (any question when it is \"any\"). For other lines the claiming task's check observes the line's gated event or required output, so a passing run is that observation. Claimed lines no run reached, and unclaimed lines, are uncovered.",
   "lines": [
-    {"id":"B:SKILL:0034","file":"SKILL.md","line":34,"end_line":34,"heading":"Phases","kind":"prose","categories":["ask"],"load":"always","ask":"demand","text":"Check yesterday's threads. When google sources exist, gbrain waiting --json is the real data source for open threads and unanswered items — prefer it over prose heuristics (it carries loop rows with …","text_sha256":"7aec63fa12fafc43501e9c5dd6cc481bfd2572d1443e949258ca92771de6427d","tasks":["prep-open-threads"]},
-    {"id":"B:SKILL:0038","file":"SKILL.md","line":38,"end_line":38,"heading":"Output Format","kind":"heading","categories":["output"],"load":"always","ask":null,"text":"Output Format","text_sha256":"ef22a51c869f09834ad5cf972c188d5b9257208d1d717926a2047413144d1909","tasks":["prep-today"]},
-    {"id":"B:SKILL:0045","file":"SKILL.md","line":45,"end_line":45,"heading":"Output Format","kind":"format","categories":["output"],"load":"always","ask":null,"text":"{Meeting 1 title} at {time}","text_sha256":"ac5b4faefda4b596094a3a100f8955cfd998a4dbb44ed96e8e9036dff058aabe","tasks":["prep-today"]},
-    {"id":"B:SKILL:0050","file":"SKILL.md","line":50,"end_line":50,"heading":"Output Format","kind":"format","categories":["output"],"load":"always","ask":null,"text":"Open Threads","text_sha256":"4a4460154912e3eef920477b1619441d88b4ddccf9b3912165b5a24447ef9f45","tasks":["prep-today"]},
-    {"id":"B:SKILL:0053","file":"SKILL.md","line":53,"end_line":53,"heading":"Output Format","kind":"format","categories":["output"],"load":"always","ask":null,"text":"Tasks (P0-P1)","text_sha256":"f5e1017e2d30be28f97310f3e7c614e705e0beb44fcd22422915b5ab0de84bb9","tasks":["prep-today"]},
-    {"id":"B:SKILL:0061","file":"SKILL.md","line":61,"end_line":61,"heading":"When it fails","kind":"prose","categories":["prohibition","ask"],"load":"always","ask":"any","text":"gbrain waiting refuses on stale data: run (or ask the user to run) the sync it names, then retry; do not prep from stale mail.","text_sha256":"0c100a47b24d3be2bc17435e3c721a529c8d4770eb8ad5ae746d1766d3dfd8a8","tasks":[]},
-    {"id":"B:SKILL:0062","file":"SKILL.md","line":62,"end_line":62,"heading":"When it fails","kind":"prose","categories":["output"],"load":"always","ask":null,"text":"Meeting-context searches return nothing with a degraded notice: say the brain is searching keywords only right now, instead of \"no prior context\".","text_sha256":"234d2e8fbbf0ba824491bb62265900e6feb76804eabfccf65e040799876c312d","tasks":[]}
+    {"id":"B:SKILL:0037","file":"SKILL.md","line":37,"end_line":37,"heading":"Phases","kind":"prose","categories":["ask"],"load":"always","ask":"demand","text":"Check yesterday's threads. When google sources exist, gbrain waiting --json is the real data source for open threads and unanswered items — prefer it over prose heuristics (it carries loop rows with …","text_sha256":"7aec63fa12fafc43501e9c5dd6cc481bfd2572d1443e949258ca92771de6427d","tasks":["prep-open-threads"]},
+    {"id":"B:SKILL:0041","file":"SKILL.md","line":41,"end_line":41,"heading":"Output Format","kind":"heading","categories":["output"],"load":"always","ask":null,"text":"Output Format","text_sha256":"ef22a51c869f09834ad5cf972c188d5b9257208d1d717926a2047413144d1909","tasks":["prep-today"]},
+    {"id":"B:SKILL:0048","file":"SKILL.md","line":48,"end_line":48,"heading":"Output Format","kind":"format","categories":["output"],"load":"always","ask":null,"text":"{Meeting 1 title} at {time}","text_sha256":"ac5b4faefda4b596094a3a100f8955cfd998a4dbb44ed96e8e9036dff058aabe","tasks":["prep-today"]},
+    {"id":"B:SKILL:0053","file":"SKILL.md","line":53,"end_line":53,"heading":"Output Format","kind":"format","categories":["output"],"load":"always","ask":null,"text":"Open Threads","text_sha256":"4a4460154912e3eef920477b1619441d88b4ddccf9b3912165b5a24447ef9f45","tasks":["prep-today"]},
+    {"id":"B:SKILL:0056","file":"SKILL.md","line":56,"end_line":56,"heading":"Output Format","kind":"format","categories":["output"],"load":"always","ask":null,"text":"Tasks (P0-P1)","text_sha256":"f5e1017e2d30be28f97310f3e7c614e705e0beb44fcd22422915b5ab0de84bb9","tasks":["prep-today"]},
+    {"id":"B:SKILL:0064","file":"SKILL.md","line":64,"end_line":64,"heading":"When it fails","kind":"prose","categories":["prohibition","ask"],"load":"always","ask":"any","text":"gbrain waiting refuses on stale data: run (or ask the user to run) the sync it names, then retry; do not prep from stale mail.","text_sha256":"0c100a47b24d3be2bc17435e3c721a529c8d4770eb8ad5ae746d1766d3dfd8a8","tasks":[]},
+    {"id":"B:SKILL:0065","file":"SKILL.md","line":65,"end_line":65,"heading":"When it fails","kind":"prose","categories":["output"],"load":"always","ask":null,"text":"Meeting-context searches return nothing with a degraded notice: say the brain is searching keywords only right now, instead of \"no prior context\".","text_sha256":"234d2e8fbbf0ba824491bb62265900e6feb76804eabfccf65e040799876c312d","tasks":[]}
   ]
 }

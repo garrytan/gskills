@@ -17,9 +17,13 @@ import { resolveStagedPackPreflightLock, runnerNames, splitArgs } from "../../ru
 import { safetyStops } from "../../runner/src/safety.ts";
 import { loadPublicEvalPack, stagePublicEvalPack, type StagedPublicEvalPack } from "../../runner/src/co-located.ts";
 import { loadoutFor, type ArmBuild, type ArmKind } from "../../runner/src/arms.ts";
-import { HERE, load, runnerDir } from "../../runner/src/runner.ts";
+import { HERE, load, pinProblems, runnerDir } from "../../runner/src/runner.ts";
 
-const hasPinnedRunner = existsSync(runnerDir(process.env));
+const pinnedRunnerDir = runnerDir(process.env);
+const hasPinnedRunner = pinProblems(pinnedRunnerDir).length === 0;
+if (!hasPinnedRunner && process.env.GSKILLS_EVAL_REQUIRE_RUNNER === "1") {
+  throw new Error("the pinned runner is missing or differs from runner/pin.json: " + pinProblems(pinnedRunnerDir).join("; "));
+}
 const runnerTest = hasPinnedRunner ? test : test.skip;
 
 const hex64 = (seed: string) => createHash("sha256").update(seed).digest("hex");

@@ -30,6 +30,7 @@ import {
   detectEmpty200OrThinkingCap,
   fingerprintApiKey,
   hashPromptPrefix,
+  isReasoningModel,
   planInterleavedPairedSchedule,
   readPlainOrZstd,
   resolveReasoningModelGuards,
@@ -1148,6 +1149,23 @@ describe("frontier eval-loop (g): reasoning-model timeout floor & Gemini 4 outpu
       // Unset --timeout stays unset so upstream's 600s default is never downgraded to 300s.
       expect(opusApplied.rest).not.toContain("--timeout");
       expect(opusApplied.rest).not.toContain("--max-output-tokens");
+    }
+
+    expect(isReasoningModel("gpt-6.3-astra")).toBe(true);
+    expect(isReasoningModel("openai/gpt-6.3-astra")).toBe(true);
+    expect(isReasoningModel("gpt-6.2-astra")).toBe(true);
+    const astra63Guard = resolveReasoningModelGuards("gpt-6.3-astra", { timeoutMs: 120_000 });
+    expect(astra63Guard.ok).toBe(true);
+    if (astra63Guard.ok) {
+      expect(astra63Guard.timeout_ms).toBe(300_000);
+      expect(astra63Guard.clamped_timeout).toBe(true);
+      expect(astra63Guard.is_reasoning).toBe(true);
+      expect(astra63Guard.is_gemini_4).toBe(false);
+    }
+    const astra63TimeoutApplied = applyReasoningGuardsToRunnerArgs(["--timeout", "90", "--trials", "1"], ["gpt-6.3-astra"]);
+    expect(astra63TimeoutApplied.ok).toBe(true);
+    if (astra63TimeoutApplied.ok) {
+      expect(astra63TimeoutApplied.rest).toContain("300");
     }
   });
 });
@@ -3197,7 +3215,7 @@ describe("hardening regressions: calls decoding, override isolation, journal rec
       expect(normMulti.rest).toContain("--judge-model");
       const jIdx = normMulti.rest.indexOf("--judge-model");
       // Cross-family judge must not be Anthropic or Google when both are subjects
-      expect(normMulti.rest[jIdx + 1]).toBe("gpt-6.2-astra");
+      expect(normMulti.rest[jIdx + 1]).toBe("gpt-6.3-astra");
     }
   });
 
@@ -3603,5 +3621,27 @@ describe("hardening regressions: calls decoding, override isolation, journal rec
     expect(() => auditRunTranscripts(badJournalRun)).toThrow(/E_AUDIT_INPUT.*malformed JSON in cells\.ndjson at line 1/);
     writeFileSync(join(badJournalRun, "cells.ndjson"), JSON.stringify({ cell: { model: "claude-opus-5-5", arm: "full", task: "t-bj", round: 1, trial: 0 }, record: bjRec }) + "\n{\"cell\":{\"model\":\"truncated\n");
     expect((await regradeRunDir(badJournalRun)).trials).toHaveLength(1);
+  });
+
+  test("cache-TTL guard and reasoning guards resolve astra shorthand safely by role without crashing on Array.map", () => {
+    const arms = [
+      { name: "before", promptPrefixSha256: "p1", apiKeyId: "k1" },
+      { name: "after", promptPrefixSha256: "p1", apiKeyId: "k1" },
+    ];
+    const astraGuard = checkAnthropicCacheTtlGuard({ models: ["astra"], arms, costEvalMode: true, parallel: 2 });
+    expect(astraGuard).toMatchObject({ ok: true, mode: "not_applicable" });
+    const canonicalOpenAi = checkAnthropicCacheTtlGuard({ models: ["gpt-6.2-astra"], arms, costEvalMode: true, parallel: 2 });
+    expect(canonicalOpenAi).toMatchObject({ ok: true, mode: "not_applicable" });
+    const mixedWithAnth = checkAnthropicCacheTtlGuard({ models: ["astra", "claude-opus-5-5"], arms, costEvalMode: true, parallel: 2 });
+    expect(mixedWithAnth.ok).toBe(false);
+    if (!mixedWithAnth.ok) expect(mixedWithAnth.code).toBe("E_ANTHROPIC_CACHE_TTL_CONTAMINATION");
+
+    const subjGuard = resolveReasoningModelGuards("astra", { role: "subject", timeoutMs: 300_000 });
+    expect(subjGuard.ok).toBe(true);
+    if (subjGuard.ok) expect(subjGuard.model).toBe("gpt-6.2-astra");
+
+    const judgeGuard = resolveReasoningModelGuards("astra", { role: "judge", timeoutMs: 300_000 });
+    expect(judgeGuard.ok).toBe(true);
+    if (judgeGuard.ok) expect(judgeGuard.model).toBe("gpt-6.3-astra");
   });
 });

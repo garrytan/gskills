@@ -23,7 +23,7 @@ import {
 import { finalizeRunVerdictFiles, loadTaskMapForVerdicts, runManagedRealHost, validateResolverMode, wrapRigForDeliverableArchiving } from "./host-exec.ts";
 import { runPrecheck } from "./precheck.ts";
 import { controlCacheDir, purgeControlCache, resolveControlCacheMode, type ControlCacheMode } from "./control-cache.ts";
-import { alive, ambiguousTaskIds, custodyRefusal, daemonId, DOCKER_LOCK, dockerCleanup, dockerCli, dockerSnapshot, journalLines, KNOWN_CODES, holdPlain, linksOutside, lockDocker, lockOwner, plainHolders, releasePlain, unlockDocker, type Leftover, outsideRoot, plannedSends, replaceFile, runnerBusy, quietLine, readCustody, sentSessions, STATE_SKIP, stopOf, total, writeStatus, type Custody } from "./custody.ts";
+import { alive, ambiguousTaskIds, custodyRefusal, daemonId, DOCKER_LOCK, dockerCleanup, dockerCli, dockerSnapshot, journalLines, KNOWN_CODES, holdPlain, linksOutside, lockDocker, lockOwner, plainHolders, preflightJournalSummary, releasePlain, unlockDocker, type Leftover, outsideRoot, plannedSends, replaceFile, runnerBusy, quietLine, readCustody, sentSessions, STATE_SKIP, stopOf, total, writeStatus, type Custody } from "./custody.ts";
 import { canonicalModelId, checkRequiredEvalKeys, defaultProductionJudgeFor, isRetiredModel, readGskillsPolicy, resolveSubjectModels, validateJudgeAssignment, type GskillsPolicy } from "./policy.ts";
 import { reachProblems } from "./reach.ts";
 import { gbrainRig } from "./rig.ts";
@@ -41,7 +41,7 @@ const io = {
     if (shown !== null) console.log(shown);
   },
   err: (t: string) => {
-    quiet.stop ??= (quiet.on ? stopOf(t.split("\n")[0]!) : /^(?:E|CALIBRATION)_[A-Z0-9_]+/.exec(t.trimStart())?.[0]) ?? null;
+    quiet.stop ??= (quiet.on ? stopOf(t.split("\n")[0]!) : /^(?:(?:E|CALIBRATION)_[A-Z0-9_]+|CAP_STOP)(?=[:\s]|$)/.exec(t.trimStart())?.[0]) ?? null;
     const shown = quiet.on ? quietLine(t) : t;
     if (shown !== null) console.error(shown);
   },
@@ -1052,7 +1052,9 @@ function status(seen: Seen, exit: number): number {
   const out = seen.out!;
   const read = (file: string) => (existsSync(join(out, file)) ? readFileSync(join(out, file), "utf8") : null);
   const journal = journalOf(out);
-  const sends = sentSessions(journal, seen.from ?? journalLines(journal));
+  const fromLine = seen.from ?? journalLines(journal);
+  const sends = sentSessions(journal, fromLine);
+  const preflight = preflightJournalSummary(journal, fromLine);
   if (!seen.owned && !seen.resume && runFiles(out).length) return total(sends);
   const json = (file: string) => {
     try {
@@ -1066,7 +1068,7 @@ function status(seen: Seen, exit: number): number {
   const probe = perModel.length ? (perModel.includes(false) ? false : perModel.every((e) => e === true) ? true : null) : json("verdict.json")?.calibration?.egress;
   const internal = json("gskills-network.json")?.internal;
   mkdirSync(out, { recursive: true });
-  writeStatus(out, { stop: quiet.stop ?? (exit ? "E_EXIT_" + exit : null), stage: total(sends) ? "after-session" : "before-session", sessions: total(sends), sends, sessions_total: total(sentSessions(journal)), planned: seen.planned, egress: { internal_network: typeof internal === "boolean" ? internal : null, probe: typeof probe === "boolean" ? probe : null } });
+  writeStatus(out, { stop: quiet.stop ?? (exit ? "E_EXIT_" + exit : null), stage: total(sends) ? "after-session" : "before-session", sessions: total(sends), sends, sessions_total: total(sentSessions(journal)), ...(preflight.probes > 0 ? { preflight } : {}), planned: seen.planned, egress: { internal_network: typeof internal === "boolean" ? internal : null, probe: typeof probe === "boolean" ? probe : null } });
   return total(sends);
 }
 
@@ -1178,8 +1180,9 @@ async function evalCall(split: Split, env: Env, mode: "run" | "preflight", seen:
         armPrefixIsolation: split.armPrefixIsolation,
         resourceFloor: split.resourceFloor,
         resourceCeiling: split.resourceCeiling,
+        reusePreflightLease: true,
       })
-    : await runOnRealHost(call, report, io, env, false, archiveWrappedRig);
+    : await runOnRealHost(call, report, io, env, false, archiveWrappedRig, { reusePreflightLease: true });
   if (!unchanged()) return io.err("E_TASKS_CHANGED: " + tasksFile + ", its lock or its sidecar changed while the run read it; the record uses the copy saved when the call started (" + join(out, "gskills-tasks") + ")"), Math.max(exit, 2);
   if (call.calibrate) return io.out("RECORD: none (--calibrate runs no trial)"), exit;
   if (!needsManagedHost) {
@@ -1598,6 +1601,7 @@ function offlineCheckKeys(argv: string[], env: Env): number {
     else io.err(err.code + " " + err.message + "\n" + err.code + " fix: " + err.fix);
     return 2;
   }
+  let canonicalJudge = effectiveJudge;
   if (effectiveJudge) {
     const j = validateJudgeAssignment(resolved.models, effectiveJudge, activePolicy);
     if (!j.ok) {
@@ -1605,9 +1609,10 @@ function offlineCheckKeys(argv: string[], env: Env): number {
       else io.err(j.code + " " + j.message + "\n" + j.code + " fix: " + j.fix);
       return 2;
     }
+    canonicalJudge = j.judge;
   }
-  const check = checkRequiredEvalKeys(resolved.models, env, { judgeModel: effectiveJudge, includeUsersim, policy: activePolicy });
-  if (json) console.log(JSON.stringify({ ...check, models: resolved.models, judge: effectiveJudge }, null, 2));
+  const check = checkRequiredEvalKeys(resolved.models, env, { judgeModel: canonicalJudge, includeUsersim, policy: activePolicy });
+  if (json) console.log(JSON.stringify({ ...check, models: resolved.models, judge: canonicalJudge }, null, 2));
   if (!check.ok) {
     if (!json) io.err(check.code + " " + check.message + "\n" + check.code + " fix: " + check.fix);
     return 2;
