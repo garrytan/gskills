@@ -1,7 +1,7 @@
 import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { PDF_ENGINES } from '../../lib/install/availability.mjs';
+import { loadInstallMetadata, PDF_ENGINES } from '../../lib/install/availability.mjs';
 import { gskillsPaths, writeJson } from '../../lib/install/util.mjs';
 import { bun, fireHook, gskills, install, jsonError, makeEnv, makeLinkedEnv, readJson, REPO, shimBin, snapshot, testDir } from './helpers.mjs';
 
@@ -54,6 +54,8 @@ function runPrintedGskillsCommand(cmdLine, env) {
 
 function makeStandaloneEnv(root, harnessBins = FAKE_CODEX) {
   const binDir = shimBin(root, harnessBins);
+  const bunLink = path.join(binDir, 'bun');
+  if (!fs.existsSync(bunLink)) fs.symlinkSync(process.execPath, bunLink);
   const base = makeEnv(root);
   return makeEnv(root, { PATH: binDir + ':' + base.PATH });
 }
@@ -61,7 +63,7 @@ function makeStandaloneEnv(root, harnessBins = FAKE_CODEX) {
 function makeIsolatedRuntimeBin(root, name, extras = {}) {
   const dir = path.join(root, name);
   fs.mkdirSync(dir, { recursive: true });
-  fs.symlinkSync(bun(), path.join(dir, 'bun'));
+  fs.symlinkSync(process.execPath, path.join(dir, 'bun'));
   for (const [k, body] of Object.entries(extras)) {
     makeExecutable(path.join(dir, k), '#!/bin/sh\n' + body + '\n');
   }
@@ -804,5 +806,120 @@ describe('skill availability remedies, sets --skills, PDF readiness, malformed m
       expect(err.side_effects).toBe('none');
       expect(err.fix).not.toContain('--harness grok-bot');
     }
+  });
+
+  test('linked GBrain corrupt or missing catalog advice uses gbrain while local override harnesses keep gskills', () => {
+    const root = testDir('linked-corrupt-rebuild-advice');
+    const binDir = shimBin(root, {
+      ...FAKE_CODEX,
+      gemini: 'echo "0.31.0"',
+      gbrain: [
+        'if [ "$1" = "--version" ]; then echo "99.0.0"; exit 0; fi',
+        'exec ' + JSON.stringify(process.execPath) + ' ' + JSON.stringify(STANDIN_GBRAIN) + ' "$@"',
+      ].join('\n'),
+    });
+    const base = makeLinkedEnv(root);
+    const env = makeLinkedEnv(root, { PATH: binDir + ':' + base.PATH });
+    const paths = gskillsPaths(env);
+
+    const rInst = install(REPO, ['--harness', 'codex,gemini', '--yes', '--no-schedule'], env);
+    expect(rInst.status, rInst.out).toBe(0);
+
+    // Normalize numeric resolver settings in the stand-in's config.json to match real GBrain's JSON types.
+    const gbCfgPath = path.join(paths.gbrainDir, 'config.json');
+    const gbCfg = readJson(gbCfgPath);
+    if (gbCfg?.skills?.resolver?.session_token_budget !== undefined) {
+      gbCfg.skills.resolver.session_token_budget = Number(gbCfg.skills.resolver.session_token_budget);
+      writeJson(gbCfgPath, gbCfg);
+    }
+    // Seed a built GBrain-owned codex-user catalog under paths.gbrainDir by copying the local gemini-user catalog,
+    // strip rebuild_argv from both receipts, and corrupt index.bin in both to test fallback ownership advice.
+    const geminiCat = path.join(paths.gskills, 'skill-index', 'gemini-user');
+    const codexCat = path.join(paths.gbrainDir, 'skill-index', 'codex-user');
+    fs.mkdirSync(path.dirname(codexCat), { recursive: true });
+    fs.cpSync(geminiCat, codexCat, { recursive: true });
+
+    for (const [catName, catDir, wantCmd] of [
+      ['codex-user', codexCat, 'gbrain skills index build --catalog codex-user'],
+      ['gemini-user', geminiCat, 'gskills skills index build --catalog gemini-user'],
+    ]) {
+      const recPath = path.join(catDir, 'receipt.json');
+      const rec = readJson(recPath);
+      if (rec?.build) delete rec.build.rebuild_argv;
+      writeJson(recPath, rec);
+      fs.writeFileSync(path.join(catDir, 'index.bin'), Buffer.from('CORRUPT_INDEX_BYTES'));
+
+      for (const args of [
+        ['skills', 'resolve', 'qr-code', '--catalog', catName, '--json'],
+        ['skills', 'resolve', '--text', 'make a qr code', '--catalog', catName, '--json'],
+      ]) {
+        const bad = gskills(args, env);
+        expect(bad.status).toBe(1);
+        const err = jsonError(bad);
+        expect(err.side_effects).toBe('none');
+        expect(err.fix).toContain(wantCmd);
+        const wrongCmd = wantCmd.startsWith('gbrain') ? 'gskills skills index build' : 'gbrain skills index build';
+        expect(err.fix).not.toContain(wrongCmd);
+      }
+    }
+
+    // Missing linked GBrain catalog advises gbrain (never gskills) on both --catalog and --harness --text.
+    fs.rmSync(codexCat, { recursive: true, force: true });
+    for (const args of [
+      ['skills', 'resolve', 'qr-code', '--catalog', 'codex-user', '--json'],
+      ['skills', 'resolve', '--text', 'make a qr code', '--catalog', 'codex-user', '--json'],
+    ]) {
+      const miss = gskills(args, env);
+      expect(miss.status).toBe(1);
+      const missErr = jsonError(miss);
+      expect(missErr.fix).toContain('gbrain skills index build --catalog codex-user');
+      expect(missErr.fix).not.toContain('gskills skills index build');
+    }
+    // With another built GBrain catalog present, explicit --harness codex --text hits the missing harness catalog branch.
+    const otherCat = path.join(paths.gbrainDir, 'skill-index', 'claude-code-plugins');
+    fs.mkdirSync(path.dirname(otherCat), { recursive: true });
+    fs.cpSync(geminiCat, otherCat, { recursive: true });
+    const missHarness = gskills(['skills', 'resolve', '--text', 'make a qr code', '--harness', 'codex', '--json'], env);
+    expect(missHarness.status).toBe(1);
+    const missHarnessErr = jsonError(missHarness);
+    expect(missHarnessErr.fix).toContain('gbrain skills index build --catalog codex-user');
+    expect(missHarnessErr.fix).not.toContain('gskills skills index build');
+  });
+
+  test('failed grok-bot harness record before active codex does not break default skills tree or resolve, and loadInstallMetadata wraps non-ENOENT errors', () => {
+    const root = testDir('failed-gb-and-enotdir');
+    const env = makeStandaloneEnv(root, FAKE_CODEX);
+    const paths = gskillsPaths(env);
+
+    const rInst = install(REPO, ['--standalone', '--harness', 'codex', '--set', 'default,documents', '--yes', '--no-schedule'], env);
+    expect(rInst.status, rInst.out).toBe(0);
+
+    // Put a failed grok-bot record with a missing workflows_dir FIRST in state.harnesses before active codex.
+    const st = readJson(paths.state);
+    st.harnesses = {
+      'grok-bot': { status: 'failed', workflows_dir: path.join(root, 'never-created-wf') },
+      ...st.harnesses,
+    };
+    writeJson(paths.state, st);
+
+    const treeRes = gskills(['skills', 'tree', 'qr-code', '--json'], env);
+    expect(treeRes.status, treeRes.out).toBe(0);
+    const resolveRes = gskills(['skills', 'resolve', 'qr-code', '--json'], env);
+    expect(resolveRes.status, resolveRes.out).toBe(0);
+
+    // Explicit --harness grok-bot still fails closed on the missing workflows_dir.
+    const explicitGb = gskills(['skills', 'resolve', 'qr-code', '--harness', 'grok-bot', '--json'], env);
+    expect(explicitGb.status).toBe(1);
+    expect(jsonError(explicitGb).code).toBe('GSKILLS_COMPOSE_NOT_FOUND');
+
+    // Non-ENOENT stat failure (ENOTDIR when gskills root is a regular file) wraps as GSKILLS_METADATA_UNREADABLE.
+    const badRoot = path.join(root, 'not-a-dir');
+    fs.writeFileSync(badRoot, 'regular file');
+    let caught = null;
+    try {
+      loadInstallMetadata({ state: path.join(badRoot, 'state.json') }, null, { requireState: false });
+    } catch (e) { caught = e; }
+    expect(caught?.code).toBe('GSKILLS_METADATA_UNREADABLE');
+    expect(caught?.side).toBe('none');
   });
 });

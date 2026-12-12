@@ -325,7 +325,7 @@ Levels are 0, 1, 2 and 3. Nothing was changed. On a harness where gskills hasn't
 
 ## gskills_partial_install
 
-An earlier install or rollback stopped before it finished (or an install check found a skill installed twice). For an interrupted install, run `install.mjs --resume` to finish it or `install.mjs --rollback` to undo it. For an interrupted rollback, finish restoring with `gskills rollback` (or `install.mjs --rollback`)—`--resume`, reinstall, uninstall, and sync refuse or defer until rollback completes. A new install will not start over a half-finished one.
+An earlier install or rollback stopped before it finished (or an install check found a skill installed twice). For an interrupted install, run `install.mjs --resume` to finish it or `install.mjs --rollback` to undo it. For an interrupted rollback, finish restoring with `gskills rollback` (or `install.mjs --rollback`)—`--resume`, reinstall, uninstall, sync, and other mutating commands refuse or defer until rollback completes. If rollback restored files but left host-side steps that must be undone manually, complete the listed host changes and confirm with `gskills rollback --host-steps-done` (or `install.mjs --rollback --host-steps-done`). A new install will not start over a half-finished one.
 
 ## gskills_upgrade_conflict
 

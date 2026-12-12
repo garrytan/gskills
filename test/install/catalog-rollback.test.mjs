@@ -1,8 +1,12 @@
 import { expect, test } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { catalogFiles } from '../../lib/install/catalog-rollback.mjs';
-import { Journal, rollback } from '../../lib/install/journal.mjs';
+import { catalogFiles, isCatalog, withCatalogLeases } from '../../lib/install/catalog-rollback.mjs';
+import { Journal, journalUnsettled, rollback, rollbackIncomplete, rollbackInProgress } from '../../lib/install/journal.mjs';
+import { saveFirst, takeLock } from '../../lib/install/main.mjs';
+import { autoCaptureOpenclaw, sessionSave } from '../../lib/install/mine.mjs';
+import { reindexStandaloneCatalogs } from '../../lib/install/resolver.mjs';
+import { newSyncId, syncPaths } from '../../lib/install/sync-state.mjs';
 import { gskillsPaths, pathDigest, shellQuote, writeJson } from '../../lib/install/util.mjs';
 import { releaseLease, tryAcquireLease } from '../../packages/core/src/resolver/lock.ts';
 import { encodeVectors } from '../../packages/core/src/resolver/vectors.ts';
@@ -569,5 +573,360 @@ test('a missing first-install catalog requires explicit force but has no added f
     expect(fs.existsSync(dir)).toBe(false);
     ok(undo(!preview, preview, ['--force']));
     expect(fs.existsSync(dir)).toBe(false);
+  }
+}, 60_000);
+
+async function checkWriters({ paths, env, dir }) {
+  const code = 'GSKILLS_PARTIAL_INSTALL';
+  const state = readJson(paths.state);
+  const receipt = fs.readFileSync(path.join(dir, 'receipt.json'));
+  const history = pathDigest(paths.mine);
+  const journal = fs.readFileSync(paths.journal);
+  expect(sessionSave(paths, env, state)).toBeNull();
+  let reason;
+  expect(saveFirst(paths, env, state, () => {}, { onSaveDetail: r => { reason = r.skipped_reason; } })).toEqual([]);
+  expect(reason).toBe('partial_install');
+  expect(autoCaptureOpenclaw(paths, { ...env, GSKILLS_MINE_HOST: 'off' }, state).stage0_saved).toEqual([]);
+  for (const lock of [false, true]) {
+    const [result] = await reindexStandaloneCatalogs(paths, env, { lock });
+    expect(result).toMatchObject({ code, status: 'skipped' });
+  }
+  const syncId = newSyncId();
+  const evidence = path.join(syncPaths(paths, env).evidenceDir, syncId, 'example', 'evidence.json');
+  writeJson(evidence, {});
+  for (const args of [
+    ['skills', 'index', 'build', '--catalog', 'codex-user'], ['skills', 'off', 'qr-code'], ['skills', 'on', 'qr-code'],
+    ['mine', 'save'], ['mine', 'autosave', 'off'], ['level', '1'], ['guard', 'off'], ['sync', 'apply', syncId],
+  ]) {
+    refuse(gskills([...args, '--json'], env), code);
+    expect(fs.existsSync(path.join(paths.gskills, 'install.lock'))).toBe(false);
+  }
+  for (const args of [['level'], ['guard', 'status'], ['sets'], ['mine', 'status'], ['sync', 'status']]) ok(gskills(args, env));
+  const tick = gskills(['sync', '--scheduled', '--json'], env);
+  ok(tick);
+  expect(JSON.parse(tick.stdout).status).toBe('skipped_rollback');
+  expect(pathDigest(paths.mine)).toBe(history);
+  expect(fs.readFileSync(path.join(dir, 'receipt.json'))).toEqual(receipt);
+  expect(fs.readFileSync(paths.journal)).toEqual(journal);
+}
+
+test('an interruption after restoring the catalog or state still serves turns but fences every writer', async () => {
+  for (const point of ['state', 'skills']) {
+    const f = fixture();
+    const { paths, env, args, dir, undo } = f;
+    ok(install(REPO, args, env));
+    const interrupted = injected(env, ['--rollback'], `
+      const rename = fs.renameSync;
+      fs.renameSync = (from, to) => {
+        rename(from, to);
+        if (to === ${JSON.stringify(paths[point])}) throw new Error('stopped at ${point}');
+      };`);
+    expect(refuse(interrupted).side_effects).toBe('partial');
+    const j = readJson(paths.journal);
+    expect(j.touched.find(t => t.path === dir).catalog_restore.stage).toBeNull();
+    expect(rollbackInProgress(j)).toBe(true);
+    expect(JSON.parse(gskills(['status', '--json'], env).stdout).rollback.status).toBe('rolling_back');
+    const hook = readJson(paths.codexHooks).hooks.UserPromptSubmit[0].hooks[0].command;
+    writeJson(path.join(dir, 'stat-check'), { verdict: 'stale', cursor: 0 });
+    const before = fs.readFileSync(path.join(dir, 'receipt.json'));
+    const got = fireHook(hook, env, { prompt: 'Make a QR code SVG at ./proof.svg for https://example.com', session_id: 'recovery', cwd: env.HOME });
+    expect(got.json?.hookSpecificOutput?.additionalContext).toContain('qr-code');
+    await checkWriters(f);
+    expect(fs.readFileSync(path.join(dir, 'receipt.json'))).toEqual(before);
+    const invalid = undo(false, false, ['--host-steps-done']);
+    expect(invalid.status).toBe(2);
+    expect(jsonError(invalid)).toMatchObject({ code: 'GSKILLS_USAGE', side_effects: 'none' });
+    const digest = pathDigest(paths.gskills);
+    ok(undo(false, true));
+    expect(pathDigest(paths.gskills)).toBe(digest);
+    ok(undo(false, false));
+    expect(readJson(paths.journal).status).toBe('rolled_back');
+  }
+}, 90_000);
+
+test('a corrupt journal defers scheduled sync and automatic saves without throwing a JSON error', async () => {
+  const { env, paths } = fixture();
+  fs.writeFileSync(paths.journal, '{');
+  const tick = gskills(['sync', 'run-scheduled', '--no-jitter', '--json'], { ...env, GSKILLS_AUTO_UPDATE: 'on' });
+  ok(tick);
+  expect(JSON.parse(tick.stdout)).toMatchObject({ status: 'skipped_rollback', side_effects: 'none' });
+  refuse(gskills(['sync', '--json'], env), 'GSKILLS_PARTIAL_INSTALL');
+  expect(sessionSave(paths, env, readJson(paths.state))).toBeNull();
+  expect((await reindexStandaloneCatalogs(paths, env))[0].code).toBe('GSKILLS_PARTIAL_INSTALL');
+  expect(fs.readFileSync(paths.journal, 'utf8')).toBe('{');
+}, 60_000);
+
+test('an unhandled host change has a manual confirmation path, not a silent retry loop', async () => {
+  const f = fixture();
+  const { paths, env, args, undo } = f;
+  ok(install(REPO, args, env));
+  const j = readJson(paths.journal);
+  const target = path.join(env.HOME, 'host-record');
+  fs.writeFileSync(target, 'host change');
+  const op = { id: 'host-1', kind: 'muse_plugin_detach', target, inverse_argv: ['example', 'restore', target] };
+  j.ops = [{ ...op, status: 'applied' }];
+  writeJson(paths.journal, j);
+  for (const installer of [false, true]) {
+    const err = refuse(undo(installer, false, ['--force']), 'GSKILLS_PARTIAL_INSTALL');
+    expect(err.side_effects).toBe('partial');
+    expect(err.message).toContain(op.kind);
+    expect(err.message).toContain(target);
+    expect(err.message).toContain('restore');
+    expect(err.fix).toContain('--host-steps-done');
+    const after = readJson(paths.journal);
+    expect(after.status).toBe('rollback_incomplete');
+    expect(after.unhandled_ops).toEqual([op]);
+    expect(rollbackIncomplete(after)).toBe(true);
+    expect(rollbackInProgress(after)).toBe(false);
+    expect(journalUnsettled(after)).toBe(true);
+  }
+  expect(refuse(undo(false, true), 'GSKILLS_PARTIAL_INSTALL').side_effects).toBe('none');
+  expect(JSON.parse(gskills(['doctor', '--json'], env).stdout).doctor.unhandled_ops).toEqual([op]);
+  expect(JSON.parse(gskills(['status', '--json'], env).stdout).rollback.unhandled_ops).toEqual([op]);
+  refuse(install(REPO, ['--resume', '--json'], env), 'GSKILLS_PARTIAL_INSTALL');
+  refuse(gskills(['uninstall', '--yes', '--force', '--json'], env), 'GSKILLS_PARTIAL_INSTALL');
+  await checkWriters(f);
+  expect(fs.readFileSync(target, 'utf8')).toBe('host change');
+  fs.unlinkSync(target);
+  ok(undo(true, false, ['--host-steps-done']));
+  const after = readJson(paths.journal);
+  expect(after.ops[0].manually_confirmed_at).toBeTruthy();
+  expect(after.ops[0].inverse_argv).toEqual(op.inverse_argv);
+  expect(after.status).toBe('rolled_back');
+  expect(journalUnsettled(after)).toBe(false);
+  takeLock(paths)();
+}, 60_000);
+
+test('a newly available handler can complete an outstanding host operation without acknowledgement', () => {
+  const paths = gskillsPaths(makeEnv(testDir('retry-host')));
+  const j = Journal.open(paths);
+  const id = j.recordOp({ kind: 'muse_plugin_detach', target: paths.home });
+  j.commitOp(id);
+  j.finish();
+  expect(rollback(paths).incomplete).toBe(true);
+  const handled = [];
+  expect(rollback(paths, { opHandlers: { muse_plugin_detach(op) { handled.push(op.id); return { status: 'undone' }; } } }).incomplete).toBe(false);
+  expect(handled).toEqual([id]);
+  expect(readJson(paths.journal).status).toBe('rolled_back');
+});
+
+test('catalog acquisition cleans up empty folders, rejects parent links, and one release cannot mask another', () => {
+  const root = testDir('catalog-leases');
+  const parent = path.join(root, 'skill-index');
+  const entries = ['codex-user', 'hermes-user'].map(name => ({ path: path.join(parent, name) }));
+  for (const name of ['state.json', 'skills', 'app']) expect(isCatalog({ path: path.join(parent, name) })).toBe(false);
+  const outside = path.join(root, 'outside');
+  fs.mkdirSync(outside);
+  fs.symlinkSync(outside, parent);
+  for (const dry of [false, true]) expect(() => withCatalogLeases(entries, dry, () => {})).toThrow(/safely replace/);
+  expect(fs.readdirSync(outside)).toEqual([]);
+  fs.unlinkSync(parent);
+  const write = fs.writeFileSync;
+  const unlink = fs.unlinkSync;
+  const first = path.join(entries[0].path, 'lock');
+  const second = path.join(entries[1].path, 'lock');
+  try {
+    fs.writeFileSync = (file, ...args) => {
+      if (file === first) throw new Error('acquire failed');
+      return write(file, ...args);
+    };
+    expect(() => withCatalogLeases(entries, false, () => {})).toThrow('acquire failed');
+    expect(fs.existsSync(entries[0].path)).toBe(false);
+    fs.writeFileSync = write;
+    fs.unlinkSync = file => {
+      if (file === first) throw new Error('cleanup failed');
+      return unlink(file);
+    };
+    expect(() => withCatalogLeases(entries, false, () => { throw new Error('original failure'); })).toThrow('original failure');
+    expect(fs.existsSync(second)).toBe(false);
+  } finally { fs.writeFileSync = write; fs.unlinkSync = unlink; }
+});
+
+test('rollback renews the same lease across slow autosave, history, and host operations', () => {
+  const { paths, dir } = fixture();
+  const j = readJson(paths.journal);
+  j.mine = { pending: [{ skill: 'example' }] };
+  j.openclaw_config = { after: ['example'], applied: true };
+  j.plugin_hosts = { example: {} };
+  writeJson(paths.journal, j);
+  const now = Date.now;
+  let offset = 0;
+  const leases = [];
+  const delay = () => {
+    leases.push(readJson(path.join(dir, 'lock')));
+    offset += 80_000;
+  };
+  try {
+    Date.now = () => now() + offset;
+    rollback(paths, { saveFirst: delay, mine: delay, unregister: delay, pluginHosts: delay });
+  } finally { Date.now = now; }
+  expect(leases).toHaveLength(4);
+  for (let i = 1; i < leases.length; i++) {
+    expect(leases[i].token).toBe(leases[0].token);
+    expect(leases[i].expires_ms).toBeGreaterThan(leases[i - 1].expires_ms);
+  }
+  expect(fs.existsSync(dir)).toBe(false);
+}, 60_000);
+
+test('a torn copy never enters the live catalog and preserves actionable error details', () => {
+  const { paths, dir, env, args, undo } = fixture();
+  const before = pathDigest(dir);
+  ok(install(REPO, args, env));
+  const entry = readJson(paths.journal).touched.find(t => t.path === dir);
+  const copy = fs.copyFileSync;
+  let staged;
+  let failure;
+  try {
+    fs.copyFileSync = (from, to, ...rest) => {
+      if (path.dirname(from) !== entry.backup) return copy(from, to, ...rest);
+      staged = to;
+      fs.writeFileSync(to, 'torn');
+      throw Object.assign(new Error('no space left'), { code: 'ENOSPC', path: to });
+    };
+    rollback(paths);
+  } catch (e) { failure = e; } finally { fs.copyFileSync = copy; }
+  expect(failure?.side).toBe('partial');
+  expect(failure.message).toContain('no space left');
+  expect(failure.cause.code).toBe('ENOSPC');
+  expect(failure.context).toMatchObject({ code: 'ENOSPC', path: staged });
+  expect(path.dirname(staged)).not.toBe(dir);
+  expect(fs.existsSync(path.dirname(staged))).toBe(false);
+  expect(fs.existsSync(path.join(dir, path.basename(staged)))).toBe(false);
+  ok(undo(false, true));
+  ok(undo(true, false));
+  expect(pathDigest(dir)).toBe(before);
+}, 60_000);
+
+test('only exact regular marker temporaries are disposable, including a name vanishing during enumeration', () => {
+  const { paths, dir, undo } = fixture();
+  const temps = ['.stat-check.tmp-abcdef123456', '.stale.stamp.tmp-123456789abc', 'lock.a123456789bc'];
+  for (const name of ['.stat-check.tmp-mine', '.stale.stamp.tmp-a123456789bcx', 'lock.not-a-token']) {
+    const file = path.join(dir, name);
+    fs.writeFileSync(file, 'mine');
+    refuse(undo(true, false, ['--force']));
+    expect(fs.readFileSync(file, 'utf8')).toBe('mine');
+    fs.unlinkSync(file);
+  }
+  for (const name of temps) {
+    const file = path.join(dir, name);
+    fs.symlinkSync('elsewhere', file);
+    refuse(undo(false, true));
+    fs.unlinkSync(file);
+    fs.mkdirSync(file);
+    refuse(undo(false, false, ['--force']));
+    fs.rmdirSync(file);
+    fs.writeFileSync(file, 'transient');
+  }
+  const list = fs.readdirSync;
+  try {
+    fs.readdirSync = (folder, ...args) => {
+      const files = list(folder, ...args);
+      if (folder === dir) files.push('.stat-check.tmp-012345abcdef');
+      return files;
+    };
+    rollback(paths);
+  } finally { fs.readdirSync = list; }
+  expect(fs.existsSync(dir)).toBe(false);
+}, 60_000);
+
+test('an interrupted upgrade can restore a verified preimage without trusting names or a damaged backup', () => {
+  const { paths, dir, env, args, undo } = fixture();
+  const before = pathDigest(dir);
+  ok(install(REPO, args, env));
+  const j = readJson(paths.journal);
+  const entry = j.touched.find(t => t.path === dir);
+  expect(entry.catalog_before).toMatch(/^[a-f0-9]{64}$/);
+  const extra = path.join(paths.skills, 'sample-extra');
+  fs.mkdirSync(extra);
+  fs.writeFileSync(path.join(extra, 'SKILL.md'), '---\nname: sample-extra\ndescription: A new example\n---\nDemo.\n');
+  ok(gskills(['skills', 'index', 'build', '--catalog', 'codex-user'], env));
+  fs.rmSync(extra, { recursive: true });
+  for (const name of ['picker.json', 'receipt.json']) fs.copyFileSync(path.join(entry.backup, name), path.join(dir, name));
+  const index = path.join(dir, 'index.bin');
+  expect(pathDigest(index)).not.toBe(pathDigest(path.join(entry.backup, 'index.bin')));
+  j.status = 'failed';
+  delete entry.after;
+  writeJson(paths.journal, j);
+  ok(undo(true, true));
+  const live = fs.readFileSync(index);
+  for (const name of ['index.bin', 'receipt.json', 'source.json', 'notes']) {
+    const file = path.join(dir, name);
+    const original = fs.existsSync(file) ? fs.readFileSync(file) : null;
+    fs.writeFileSync(file, 'my data');
+    refuse(undo(false, false, ['--force']));
+    expect(fs.readFileSync(file, 'utf8')).toBe('my data');
+    if (original) fs.writeFileSync(file, original);
+    else fs.unlinkSync(file);
+  }
+  const backup = path.join(entry.backup, 'index.bin');
+  const bytes = fs.readFileSync(backup);
+  fs.unlinkSync(backup);
+  for (const preview of [true, false]) {
+    const err = refuse(undo(true, preview, ['--force']));
+    expect(err.message).toContain('backup');
+    expect(JSON.stringify(err)).not.toContain('--force');
+    expect(fs.readFileSync(index)).toEqual(live);
+  }
+  fs.writeFileSync(backup, bytes);
+  delete entry.catalog_before;
+  writeJson(paths.journal, j);
+  ok(undo(false, true));
+  ok(undo(false, false));
+  expect(pathDigest(dir)).toBe(before);
+}, 60_000);
+
+test('a busy upgrade and absent or empty catalog recover only from an intact backup', () => {
+  for (const scenario of ['busy', 'missing', 'empty']) {
+    const { paths, env, args, dir, undo } = fixture();
+    const before = pathDigest(dir);
+    ok(install(REPO, args, env));
+    const j = readJson(paths.journal);
+    const entry = j.touched.find(t => t.path === dir);
+    if (scenario === 'busy') {
+      entry.after = 'busy';
+      const file = path.join(dir, 'source.json');
+      fs.writeFileSync(file, 'not generated');
+      writeJson(paths.journal, j);
+      refuse(undo(true, false, ['--force']));
+      expect(fs.readFileSync(file, 'utf8')).toBe('not generated');
+      fs.unlinkSync(file);
+    } else {
+      fs.rmSync(dir, { recursive: true });
+      if (scenario === 'empty') {
+        entry.after = null;
+        fs.mkdirSync(dir);
+      }
+    }
+    writeJson(paths.journal, j);
+    const file = path.join(entry.backup, 'picker.json');
+    const bytes = fs.readFileSync(file);
+    fs.writeFileSync(file, 'damaged');
+    const err = refuse(undo(false, true));
+    expect(JSON.stringify(err)).not.toContain('--force');
+    expect(err.message).toContain('backup');
+    fs.writeFileSync(file, bytes);
+    ok(undo(true, true));
+    ok(undo(false, false));
+    expect(pathDigest(dir)).toBe(before);
+  }
+}, 60_000);
+
+test('Grok Bot standalone counts exclude all required-brain skills even with the bridge enabled', () => {
+  const { paths, env } = fixture();
+  const state = readJson(paths.state);
+  const modes = readJson(path.join(paths.app, 'brain-modes.json')).skills;
+  for (const with_brain of [false, true]) {
+    state.harnesses = { 'grok-bot': { with_brain, selected_sets: [] } };
+    writeJson(paths.state, state);
+    const listing = gskills(['sets', '--skills', '--json'], env);
+    ok(listing);
+    const sets = JSON.parse(listing.stdout).sets;
+    const { stdout } = gskills(['sets'], env);
+    expect(stdout).toContain('grok-bot');
+    for (const set of sets) {
+      const count = set.skill_names.filter(name => modes[name]?.brain_mode !== 'required').length;
+      const line = stdout.split('\n').find(s => s.includes(` ${set.name} (`));
+      expect(Number(line?.match(/(\d+) standalone available/)?.[1] ?? 0)).toBe(count);
+    }
   }
 }, 60_000);
