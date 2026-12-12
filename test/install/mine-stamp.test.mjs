@@ -161,6 +161,18 @@ describe('gskills mine stamp CLI', () => {
     for (const control of controls) {
       expect(traceBody).toContain(control);
     }
+
+    const redosProbe = spawnSync(
+      process.execPath,
+      [
+        '-e',
+        "import { reportError } from './lib/install/errors.mjs'; const t0 = performance.now(); reportError(new Error(process.env.TEST_MSG), { json: true }); process.stdout.write(String(performance.now() - t0));",
+      ],
+      { cwd: REPO, encoding: 'utf8', timeout: 5000, env: { ...process.env, TEST_MSG: 'token="' + '\\n'.repeat(60) + 'syn_tail_9999' } },
+    );
+    expect(redosProbe.status).toBe(0);
+    expect(Number(redosProbe.stdout)).toBeLessThan(500);
+    expect(redosProbe.stderr).not.toContain('syn_tail_9999');
   });
 
   test('--eval-run derives eval.date from run.json started_at (+ wall_s) and refuses replaying an older passing run over a newer failing eval', () => {
