@@ -1652,6 +1652,15 @@ describe('Hermes harness-proof: pinning, strict parser, normalized pricing, and 
     expect(estimateModelUsd('openai:gpt-6.2-astra', short)).toMatchObject({
       ok: true, longPromptTier: false, usd: 0.896,
     });
+    for (const writeCase of [
+      { input: 100_000, cache_write: 100_000, output: 1_000 },
+      { input: 0, cache_write: 100_000, output: 10_000 },
+    ]) {
+      expect(estimateModelUsd('openai:gpt-6.3-astra', writeCase)).toMatchObject({
+        ok: false, code: 'HP_UNKNOWN_MODEL_PRICING', usd: null,
+      });
+      expect(estimateUsd('hermes', writeCase, 'openai:gpt-6.3-astra')).toBeNull();
+    }
   });
 
   test('verifyGbrainPersonalAgent, verifyHermesFloorCompat, scrubTransientAuth, and verifyCleanUninstall cover Hermes', () => {
