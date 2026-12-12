@@ -63,8 +63,8 @@ Load these reference files on demand during execution:
 | :--- | :--- | :--- | :--- |
 | **Skip** | One-off or low-stakes ask, or `< 20 min` turnaround | None | Do not trigger |
 | **A (Full)** | New genre with no verified hardened domain skill | 0–4 | 8 required (4 skill + 4 deliverable) |
-| **B (Reuse)** | `SKILL.md` matches `stamped_sha256` in passing receipts (metadata-only diff from `evaluated_sha256`, receipt age `<= 180d`) | 0 (data), 3, 4 | `4/4 artifact evals; skill receipts reused` |
-| **C (Refresh)** | Refresh request, stale receipt (`> 180d`), or edited domain skill | 0–4 (existing skill = `C0`, bump `1.0.0 -> 1.1.0`) | 8 required under a fresh `<run-id>` |
+| **B (Reuse)** | Passing receipt `<= 180d`; `SKILL.md` matches `stamped_sha256` with only metadata changes from `evaluated_sha256`; exact `references/*.md` manifest match | 0 (data), 3, 4 | `4/4 artifact evals; skill receipts reused` |
+| **C (Refresh)** | Explicit refresh or existing skill fails any reuse check (including missing manifest or added, deleted or edited reference) | 0–4 (existing skill = `C0`, bump `1.0.0 -> 1.1.0`) | 8 required under a fresh `<run-id>` |
 
 **Portable Placeholders (Resolve in Phase 0; see [references/cross-harness-matrix.md](references/cross-harness-matrix.md)):** `$BRAIN_DIR` (knowledge-base or docs root), `$SKILLS_DIR` (skills directory), `<eval-root>` (`logs/evals`, no slug), `$TMPDIR` (durable non-volatile scratch directory, never volatile `/tmp`), `<eval-runner>` (configured cross-model eval CLI), `<alt-fetch-helper>` (open-access fetch/mirror fallback), `<link-verifier>`, `<landing-verifier>`, `<spawn-worker>` / `<await-workers>`, and `<progress-update>`.
 
@@ -82,7 +82,7 @@ Load these reference files on demand during execution:
    - Scan the brief and all source inputs for confidential, PII, non-public, or client-restricted facts before worker fan-out or external judge calls.
    - If restricted material is present, choose one explicit mode:
      - **Authorized Evaluator:** Verify that every configured judge endpoint is approved for the data tier.
-     - **`REDACTED` Mode:** Keep canonical edits private; emit `$TMPDIR/<run-id>-<slug>-redacted.md` with reversible tokens (`[ENTITY_A]`, `[METRIC_1]`) mapped in `${XDG_CACHE_HOME:-$HOME/.cache}/redaction-maps/<run-id>.json` (`chmod 600`, strictly outside git); assert `grep -Fif <entity-list> <redacted-file>` returns 0 matches before every eval; pass only the redacted copy to `<eval-runner>` and snapshots; rehydrate after `C3` before the Integrity Audit; scan all receipts before staging so unredacted data never enters shared repositories.
+     - **`REDACTED` Mode:** Keep canonical targets, canonical snapshots, backups, map and `<entity-list>` under `<private>` (schemas §1; outside git, files `chmod 600`). Use reversible tokens (`[ENTITY_A]`, `[METRIC_1]`) in eval snapshots. Before every call, including retries, require a readable list with a non-whitespace pattern (`grep '[^[:space:]]' "<entity-list>" >/dev/null` exits 0). Require `grep -Fif "<entity-list>" "<redacted-file>" >/dev/null` to exit **1** for every input, including task and packets. Missing list, no patterns, match or error: stop. Send only redacted inputs; never restore from them.
      - **`BLOCKED_DISCLOSURE`:** Pause and request user guidance.
 
 3. **Solo Non-Final Ack:** Emit a **solo** `<progress-update>` (never batched with tool execution or worker spawns) stating Phases 0–4, selected Route, call budget, and ETA (**60–150 min**). Post brief milestone pings after Phases 1, 2, 3, and 4.
@@ -120,30 +120,30 @@ Load these reference files on demand during execution:
 1. **Distill into a Portable Domain Skill:**
    - Author `$SKILLS_DIR/<domain-skill>/SKILL.md` with clean, portable single-line YAML frontmatter (`name`, `version`, `description`, `triggers`, `tools`, `mutating`, `proactive`). Store the 5 clustered artifact dimensions (marking evidence dimensions `protected: true`) and evaluation contract in `<eval-root>/<run-id>/state.json` (and the skill's evaluation rubric section). Run a trigger-collision scan across `$SKILLS_DIR/*/SKILL.md`.
    - **Blueprint:** Scope & Triggers, Workflow, Genre Template, Evidence Rules, Steelmanning, K-Law Checklist, **Traceability Matrix** (`Law # | Exemplars | Section | Artifact Dim | Test`), and BAD->GOOD Anti-Patterns.
-   - **Size Hygiene:** Target `< 24 KB`; hard cap `< 38 KB` (`38000` bytes via `wc -c`). Offload lengthy reference tables to `references/*.md` when needed.
+   - **Size Hygiene:** Target `< 24 KB`; hard cap `< 38 KB` (`38000` bytes via `wc -c`). Offload tables to `references/*.md` before `C0`; freeze their `references_manifest` (schemas §1) across the track.
 
 2. **Locked Evaluation Setup & Track Artifacts:**
    - Lock `--task` (embedding a compact K-Law summary for fidelity) and pipe-separated `--dimensions` (`CLARITY|OPERATIONAL_PRECISION|EDGE_CASE_RESILIENCE|ANTI_PATTERNS|ACTIONABILITY`) identically across `C0..C3`, verifying the command first with `--plan`. Command, raw-to-canonical normalization, and receipt schemas live in [references/schemas-and-templates.md](references/schemas-and-templates.md).
    - Store immutable raw receipts `c0.raw.json..c3.raw.json` (plus any `c{N}.retry*.raw.json`), normalized `c0.json..c3.json`, immutable `snapshots/c0.md..c3.md`, and `decisions.jsonl` under `<eval-root>/<run-id>/skill/`.
 
 3. **3x Surgical Refinement Loop (Skill Track):**
-   - **Baseline (`C0`):** Copy target to `<eval-root>/<run-id>/skill/snapshots/c0.md`, run `C0`, and record `best_skill_cycle: 0` and `best_skill_sha` in `state.json`.
+   - **Baseline (`C0`):** Lint and snapshot as below. Run `C0`; only at quorum append terminal `APPLIED` and initialize `best_skill_cycle: 0` and `best_skill_sha`.
    - **Cycles `C1, C2, C3`:**
      1. **Triage:** Read critiques strictly from `c{best}.json` (never from a reverted cycle). Assign IDs (`CR-C0-01`) and skip any `rejected_critique_ids`. Compute `dimension_deficit = max(0, 9.0 - dim_avg)` (`9.0` is the triage stretch target; `7.5`/`6.5` is the pass bar). Rank **P0** (factual, lint, or K-Law drift) > **P1** (`>= 2` judges, weighted by `judge_count × deficit`) > **P2** (single-judge polish). Apply the **top 5–7 surgical edits**, preserve every K law in the Traceability Matrix, and prune to stay `< 24 KB`.
-     2. **Lint & Snapshot:** Verify `wc -c < 38000` and run configured linters, then copy to `snapshots/c{N}.md`.
+     2. **Lint & Snapshot:** Verify `wc -c < 38000`, unchanged references and configured lints. Freeze canonical and eval snapshots per schemas §1.
      3. **Re-Eval (`C{N}`):** Run `<eval-runner>` with the locked `--task` and `--dimensions`.
-     4. **Decision & Promotion:** Apply the Deterministic No-Regression Law (Section 6). Promote on `APPLIED` or `APPLIED_P0_OVERRIDE`; restore `snapshots/c{best}.md` on `KEPT_PREVIOUS`.
+     4. **Decision & Promotion:** Follow Section 6 for promotion or guarded revert; never restore a redacted eval copy.
 
 4. **Post-C3 Receipt Recording & Exit Gate:**
-   - Evaluate the pass bar on the **retained** `snapshots/c{best}.md`. Any substantive post-C3 fix requires a confirmation receipt `c3-confirm.json`.
-   - Record `evaluated_sha256`, `stamped_sha256`, `panel_size`, `date`, and `receipt_path` in `decisions.jsonl` and `state.json` (without embedding unverified private scores into public skill frontmatter).
+   - Check the retained receipt against the pass bar. A substantive post-C3 skill fix needs a passing `c3-confirm.json` on a new immutable snapshot; changed references require Route C.
+   - Record a skill receipt in `decisions.jsonl` and `state.json` (schemas §1): `evaluated_sha256`, `stamped_sha256`, exact `references_manifest`, `panel_size`, `date`, `receipt_path`. Never embed private scores in public frontmatter.
    - **Exit Gate:** `C0..C3` saved, retained `overall >= 7.5`, minimum dimension `>= 6.5`, 0 lint blockers, `phase: 2`. If any dimension is `< 6.5`, pause; if overall is below `7.5` with all dimensions `>= 6.5`, flag `SKILL_BELOW_BAR`.
 
 ---
 
 ## 5. Phase 3: Flagship Deliverable + 3x Artifact Eval Loop (Loops 4–6)
 
-1. **Dual Entry Gate:** Begin only after (a) Skill `C3` is finalized and linted (or Route B SHA chain is verified against passing receipts `<= 180d`), AND (b) Gate B data workers have returned (or timed out with explicit `DATA_GAP` entries).
+1. **Dual Entry Gate:** Require a finalized, linted skill (or reverify all Route B checks including the reference manifest) AND Gate B data or explicit `DATA_GAP` entries.
 
 2. **Claim-Ledger & Evidence Reconciliation:**
    - Merge worker JSON outputs into durable `<eval-root>/<run-id>/artifact/claim-ledger.json`.
@@ -156,13 +156,13 @@ Load these reference files on demand during execution:
 
 4. **Dimension Lock, Eval Invocation & Oversized Lock:**
    - Lock the 5 artifact dimensions from Phase 2 (or select one of the 4 fallback genre presets in [references/schemas-and-templates.md](references/schemas-and-templates.md): Economic/Policy, Legal Brief, Technical RFC, or Investigative Report) identically across `C0..C3`.
-   - Bind `<audience>`, compact K-Law acceptance tests, and explicit `DATA_GAP` boundaries into `--task`. In `REDACTED` mode, pass `$TMPDIR/<run-id>-<artifact-slug>-redacted.md`.
+   - Bind `<audience>`, compact K-Law acceptance tests and explicit `DATA_GAP` boundaries into `--task`. Use only the eval snapshot or its locked packets as runner inputs.
    - **Oversized Lock (`> 60 KB` or `> 50%` of smallest judge context at `C0`):** Freeze an H2 Packet A+B split (each paired with Executive Summary + Claim-Ledger), regenerate both packets identically across `C0..C3`, and compute length-weighted means for 100% body coverage.
 
 5. **3x Refinement Loop & Post-C3 Integrity Audit:**
-   - Execute `C0` + `C1..C3` using Section 4.3 and Section 6. Re-run the K-Law Audit each cycle (`law-audit-c{N}.json`; any `pass -> fail` regression is P0).
+   - Run `C0` then `C1..C3` under Section 6. For refinements, triage only retained critiques, skipping rejected IDs. Each cycle check Brief Lock, evidence and artifact lints, run `law-audit-c{N}.json` (any `pass -> fail` is P0), freeze snapshots per schemas §1, then evaluate under the Oversized Lock. Neither skill size limit applies to deliverables.
    - **Zero-Fabrication & Protected Invariants:** On missing figures, verify live and append to the ledger, or explicitly state the scope boundary. Never strip denominators, reporting periods, units, or caveats.
-   - **Post-C3 Integrity Audit:** Script-extract all numbers, currencies, dates, and URLs against `VERIFIED` ledger rows into `<eval-root>/<run-id>/artifact/integrity-audit.json` requiring `"pass": true`.
+   - **Post-C3 Integrity Audit:** In `REDACTED`, rehydrate the retained artifact from its private canonical snapshot and map first. Script-check all numbers, currencies, dates and URLs against `VERIFIED` ledger rows in `<eval-root>/<run-id>/artifact/integrity-audit.json`. On `"pass": true` atomically record `integrity_audit_passed: true` and plain `rehydrated_final_sha256` of the audited live file in `state.json`.
    - **Exit Gate:** `C0..C3` saved, retained `overall >= 7.5`, min dim `>= 6.5` (else `BELOW_BAR`), `integrity-audit.json.pass == true`, `phase: 3`.
 
 ---
@@ -171,20 +171,20 @@ Load these reference files on demand during execution:
 
 Full mathematical rules, retry caps, failure recovery table, and all 12 anti-patterns live in [references/no-regression-and-recovery.md](references/no-regression-and-recovery.md). Core invariants enforced every cycle:
 
-- **Intersection Anchor (Script-Computed):** Recompute `best` and `N` as unweighted means of per-judge `overall` scores strictly over the shared judge set `C0 ∩ best ∩ N` via script (never mental math) to eliminate panel drift.
+- **Quorum:** `C0` requires `>= 3` valid judges; initialize `best = 0` without comparison. `C1..C3` require `>= 3` valid AND `>= 3` shared judges in `C0 ∩ best ∩ N`. Script both overall and dimension means on that intersection only for comparisons.
 - **Revert Rule (1–10):** Revert if `overall_N < overall_best - 0.10`, OR `any(dim_N < dim_best - 0.50)`, OR any `protected: true` evidence dimension drops `> 0.0`. Within `|Δoverall| <= 0.10` and no dimension regression, promote only if `min_dim` rises or byte size drops.
 - **P0 Correctness Override:** If Cycle `N` fixes a ledger-confirmed factual/denominator error or blocking lint defect yet scores lower, retain it as `APPLIED_P0_OVERRIDE` and mark the erroneous prior snapshot ineligible.
 - **Plateau Guard:** If `overall >= 9.5` and all dimensions `>= 9.0` at `C1` or `C2`, restrict remaining cycles to micro-polish or log `PLATEAU_GUARD`.
-- **Judge-Panel Quorum:** Require `>= 3` valid judges AND `>= 3` shared judges in `C0 ∩ best ∩ N`. Otherwise run a supported `>= 2`-lab retry panel into a fresh immutable path (`c{N}.retry1.raw.json`, never overwriting `c{N}.raw.json`) and normalize/deduplicate by judge ID on matching framed `runner_artifact_sha256` (per packet for A+B splits); if still `< 3`, log non-terminal `INCOMPLETE` (does not consume a cycle slot; cap 2 retries/cycle, 4/track; else halt and report `k/8`).
-- **4-Step Crash-Resume:** Load `state.json` and replay `decisions.jsonl` first (only `APPLIED`, `APPLIED_P0_OVERRIDE`, `KEPT_PREVIOUS` are terminal) -> reconcile all raw attempts for any non-terminal cycle (including prior `INCOMPLETE` retries) -> verify live files against the reconstructed `best` plain snapshot SHA (preserving unexpected manual edits to `backups/` before restoring, then re-hashing) -> resume at the exact next non-terminal step.
+- **Retries:** Normalize all raw attempts by judge ID and framed `runner_artifact_sha256` per packet. Below quorum log non-terminal `INCOMPLETE`; retry on fresh paths with `>= 2` labs (2 retries/cycle, 4/track), else halt and report `k/8`.
+- **4-Step Crash-Resume:** Replay decisions first, reconcile raw attempts baseline first, verify canonical live files (protect unexpected edits and audited finals), then resume only unfinished work. Follow the recovery guide for all restores.
 
 ---
 
 ## 7. Phase 4: Land, Verify & Ranked Receipt Delivery
 
-1. **Release Manifest & Explicit Staging:** Run `git status --short` and stage **explicit paths only** (never repo-wide staging). In `REDACTED` mode, scan every receipt and exclude unredacted ledgers or snapshots before staging.
+1. **Release Manifest & Explicit Staging:** Run `git status --short`; stage **explicit paths only**. The lists below are upper bounds. Never stage backups or `<private>`. In `REDACTED`, allow only separately leak-checked public-safe copies and receipts; exclude canonical targets, rehydrated finals, maps, entity lists and private data. Verify the audited digest before landing; on mismatch follow recovery Step 3.
    - **Knowledge Base Repo (`$BRAIN_DIR`):** `compendiums/<genre>-compendium.md` and `<folder>/<artifact-slug>.md`.
-   - **Skills / Workspace Repo (`$SKILLS_DIR`):** `<domain-skill>/SKILL.md` (plus any `references/*.md`), `<eval-root>/<run-id>/state.json`, both tracks' raw (`c0..c3.raw.json` and any retry raw files) and normalized `c0..c3.json` receipts, `snapshots/`, `decisions.jsonl`, `law-audit*.json`, `integrity-audit.json`, and `claim-ledger.json` (when authorized). Local-only harnesses land locally as `Stage: LOCAL_VERIFIED`.
+   - **Skills / Workspace Repo (`$SKILLS_DIR`):** Domain `SKILL.md` and `references/*.md`, run `state.json`, and for tracks run here, raw receipts (including retries, packets and confirmations), normalized receipts, eval snapshots, `decisions.jsonl`, law and integrity audits and authorized `claim-ledger.json`. Local-only: `Stage: LOCAL_VERIFIED`.
    - Commit and push via the harness's sanctioned git workflow (commit message via temp file in `$TMPDIR`, deleted after push). Run `<landing-verifier>` per repository, verify landed SHAs, and update `state.json` to `phase: 4`.
 2. **Link Verification:** Run `<link-verifier>` on every URL included in the final reply.
 3. **Ranked Receipt Delivery:** Report the 3 assets, matched-intersection eval trajectories, stage status, verified test/audit checks, and committed paths using the Ranked Receipt Template in [references/schemas-and-templates.md](references/schemas-and-templates.md).

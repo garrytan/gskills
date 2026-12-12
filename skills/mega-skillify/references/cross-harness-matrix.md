@@ -8,7 +8,7 @@ Resolve every placeholder in Phase 0 from the active agent harness configuration
 - **`$SKILLS_DIR`:** Installed skills directory holding `<domain-skill>/SKILL.md` (and optional `references/*.md`).
 - **`<eval-root>`:** Durable evaluation receipt root (default `logs/evals`, never including the artifact slug — the run appends `/<run-id>/`).
 - **`$TMPDIR`:** Durable workspace scratch directory outside volatile OS `/tmp` (e.g., `.tmp/` or configured scratch root).
-- **`<eval-runner>`:** Configured multi-lab cross-model evaluation CLI emitting canonical `c{N}.json` receipts (such as the optional `cross-modal-eval` skill script or harness eval CLI).
+- **`<eval-runner>`:** Configured multi-lab runner writing immutable raw receipts for local normalization to `c{N}.json` per [schemas-and-templates.md](schemas-and-templates.md). In `REDACTED`, private working paths under `<private>` override repository and scratch defaults; only leak-checked redacted inputs go to judges.
 - **`<alt-fetch-helper>`:** Configured open-access fetch/browser helper for transient `403`/`429` rate limits, JS-rendered open pages, or primary open mirrors (strictly honoring `Retry-After` and respecting all publisher access controls).
 - **`<link-verifier>` / `<landing-verifier>`:** Configured link-checking CLI and remote git SHA verifier (`git ls-remote` / commit verification).
 - **`<spawn-worker>` / `<await-workers>`:** Harness subagent or background-job fan-out and synchronization primitives.
@@ -22,7 +22,7 @@ Resolve every placeholder in Phase 0 from the active agent harness configuration
 | `<progress-update>` | Solo non-final progress message | Standalone progress turn | Stdout status line | Standalone status log |
 | `$BRAIN_DIR` & `$SKILLS_DIR` | Configured `$BRAIN_DIR` & `$SKILLS_DIR` | `docs/` & `.claude/skills/` | `docs/` & `skills/` | Single local workspace directory |
 | `<eval-root>` & `$TMPDIR` | `logs/evals` & configured `$TMPDIR` | `logs/evals` & `.tmp/` | `logs/evals` & `.tmp/` | `logs/evals` & `.tmp/` |
-| `<eval-runner>` | Configured cross-model eval CLI (dynamic panel config) | `cross-modal-eval` script or eval MCP emitting `c{N}.json` | `cross-modal-eval` script or eval CLI emitting `c{N}.json` | Manual structured rubric (mark `SINGLE_MODEL_DEGRADED` if `< 3` labs) |
+| `<eval-runner>` | Configured cross-model eval CLI | `cross-modal-eval` or compatible MCP | `cross-modal-eval` or compatible CLI | Same raw receipt and quorum rules; manual review is research-only |
 | `<alt-fetch-helper>` | Configured open-access fetch helper + official open mirror | Browser/fetch tool + official open mirror | Browser/fetch CLI + official open mirror | Official open mirror or mark `UNAVAILABLE` |
 | `<link-verifier>` & `<landing-verifier>` | Configured link-check CLI & landing SHA verifier | Link-check CLI & `git ls-remote` | Link-check CLI & `git ls-remote` | HTTP HEAD check & `git rev-parse` (`LOCAL_VERIFIED`) |
 | **Lints & Landing** | Configured skill/repo linters + sanctioned explicit-path commit/push (msg file in `$TMPDIR`) | Configured linters + `git commit -F` + `git push` (explicit paths) | Configured linters + `git commit -F` + `git push` (explicit paths) | `git commit -F <msg>` (explicit paths, `LOCAL_VERIFIED`) |

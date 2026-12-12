@@ -319,4 +319,150 @@ describe('mega-skillify optional standalone skill', () => {
     expect(credDoc).toContain('`"optional"` (' + optCount + ' skills)');
     expect(credDoc).toContain('`"required"` (' + reqCount + ' skills)');
   });
+
+  test('enforces C0/revert/REDACTED/Route-B/Phase-3 recovery invariants, leak-gate exit codes, multi-file --work framing, and exact 24-row routing fixture count', async () => {
+    const { createHash } = await import('node:crypto');
+    const skillMdPath = path.join(SKILL_DIR, 'SKILL.md');
+    const skillBuf = fs.readFileSync(skillMdPath);
+    const skillText = skillBuf.toString('utf8');
+    const schemasText = fs.readFileSync(path.join(SKILL_DIR, 'references', 'schemas-and-templates.md'), 'utf8');
+    const recoveryText = fs.readFileSync(path.join(SKILL_DIR, 'references', 'no-regression-and-recovery.md'), 'utf8');
+
+    // 1. Prefix invariance ([0, 4096) BM25F window + [0, 4125) lines 1-65) and <24 KB hygiene
+    expect(skillBuf.length).toBeLessThan(24000);
+    expect(createHash('sha256').update(skillBuf.subarray(0, 4096)).digest('hex')).toBe(
+      '09f38a5be7a332ee2e428fb9d277cd730acb26bb7cd6df6d86bb733254ba75ac',
+    );
+    expect(createHash('sha256').update(skillBuf.subarray(0, 4125)).digest('hex')).toBe(
+      '1c54f8a530fdce52023b92927b97132a6639c0e03befed497c9acb6472371fb6',
+    );
+
+    // 2. Exact routing fixture count (24 rows; matches PREREG Amendment 165 erratum)
+    const routingLines = fs
+      .readFileSync(path.join(SKILL_DIR, 'routing-eval.jsonl'), 'utf8')
+      .split('\n')
+      .filter((l) => l.trim().length > 0);
+    expect(routingLines).toHaveLength(24);
+
+    // 3. C0 vs C1..C3 quorum and Step 2 skip-restore before C0 is terminal
+    const quorumSec = recoveryText.slice(
+      recoveryText.indexOf('## 2. Judge-Panel Quorum'),
+      recoveryText.indexOf('## 3. 4-Step Crash-Resume'),
+    );
+    expect(quorumSec).toContain('`C0`: require `>= 3` valid judges alone');
+    expect(quorumSec).toContain('`C1..C3`: require `>= 3` valid judges AND `>= 3` shared judges in `C0 ∩ best ∩ N`');
+    expect(quorumSec).toContain('count only judges valid on both packets');
+
+    const resumeSec = recoveryText.slice(
+      recoveryText.indexOf('## 3. 4-Step Crash-Resume'),
+      recoveryText.indexOf('## 4. Failure Modes'),
+    );
+    expect(resumeSec).toContain('Work in order, `C0` first');
+    expect(resumeSec).toContain('Until `C0` is terminal, resume baseline work or halt at cap; skip Step 3 and never restore a nonexistent best.');
+
+    // 4. Normal revert protects concurrent edits before restoring verified canonical(best)
+    const lawSec = recoveryText.slice(
+      recoveryText.indexOf('## 1. Deterministic No-Regression Law'),
+      recoveryText.indexOf('## 2. Judge-Panel Quorum'),
+    );
+    const liveHashIdx = lawSec.indexOf('sha256(live)');
+    const backupIdx = lawSec.indexOf('backups/pre-revert-');
+    const restoreIdx = lawSec.indexOf('Restore only verified `canonical(best)`');
+    expect(liveHashIdx).toBeGreaterThan(-1);
+    expect(backupIdx).toBeGreaterThan(liveHashIdx);
+    expect(restoreIdx).toBeGreaterThan(backupIdx);
+    expect(lawSec).toContain('Never restore a redacted eval snapshot.');
+    expect(lawSec).not.toContain('cp "<eval-root>');
+
+    // 5. state.json schema defaults, Final-file rule before cycle restoration, eval-snapshot commands, and private staging exclusion
+    const jsonBlocks = [...schemasText.matchAll(/```json\n([\s\S]*?)\n```/g)].map((m) => JSON.parse(m[1]));
+    expect(jsonBlocks.length).toBeGreaterThanOrEqual(6);
+    const stateSchema = jsonBlocks[0];
+    expect(stateSchema.skill_receipt).toBeNull();
+    expect(stateSchema.rehydrated_final_sha256).toBeNull();
+    expect(stateSchema.integrity_audit_passed).toBe(false);
+
+    const finalRuleIdx = resumeSec.indexOf('Final-file rule:');
+    const duringCyclesIdx = resumeSec.indexOf('During cycles:');
+    expect(finalRuleIdx).toBeGreaterThan(-1);
+    expect(duringCyclesIdx).toBeGreaterThan(finalRuleIdx);
+    expect(resumeSec).toContain('sha256(live) === rehydrated_final_sha256');
+    expect(schemasText).toContain('--output "<eval-root>/<run-id>/skill/snapshots/c<N>.md"');
+    expect(schemasText).toContain('--output "<eval-root>/<run-id>/artifact/snapshots/c<N>.md"');
+    expect(skillText).toContain('Never stage backups or `<private>`');
+
+    // 6. Live offline execution of documented REDACTED leak-check grep exit-code contract
+    expect(skillText).toContain("grep '[^[:space:]]' \"<entity-list>\" >/dev/null");
+    expect(skillText).toContain('grep -Fif "<entity-list>" "<redacted-file>" >/dev/null');
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mega-skillify-leak-gate-'));
+    try {
+      const runLeakGate = (entityListPath, redactedPath) => {
+        const listCheck = spawnSync('grep', ['[^[:space:]]', entityListPath], { stdio: 'ignore' });
+        if (listCheck.status !== 0) return { ok: false, stage: 'list', code: listCheck.status };
+        const scan = spawnSync('grep', ['-Fif', entityListPath, redactedPath], { stdio: 'ignore' });
+        return { ok: scan.status === 1, stage: 'scan', code: scan.status };
+      };
+      const cleanFile = path.join(tmpDir, 'clean.md');
+      const leakyFile = path.join(tmpDir, 'leaky.md');
+      const missingFile = path.join(tmpDir, 'does-not-exist.md');
+      const emptyList = path.join(tmpDir, 'empty.txt');
+      const blankList = path.join(tmpDir, 'blank.txt');
+      const validList = path.join(tmpDir, 'entities.txt');
+      fs.writeFileSync(cleanFile, 'Safe text mentioning [ENTITY_A] and [METRIC_1].\n');
+      fs.writeFileSync(leakyFile, 'Draft leaked ACME-SECRET in uppercase.\n');
+      fs.writeFileSync(emptyList, '');
+      fs.writeFileSync(blankList, '   \n\t  \n');
+      fs.writeFileSync(validList, 'acme-secret\n');
+
+      expect(runLeakGate(missingFile, cleanFile).ok).toBe(false);
+      expect(runLeakGate(emptyList, cleanFile).ok).toBe(false);
+      expect(runLeakGate(blankList, cleanFile).ok).toBe(false);
+      expect(runLeakGate(validList, leakyFile)).toEqual({ ok: false, stage: 'scan', code: 0 });
+      expect(runLeakGate(validList, missingFile)).toEqual({ ok: false, stage: 'scan', code: 2 });
+      expect(runLeakGate(validList, cleanFile)).toEqual({ ok: true, stage: 'scan', code: 1 });
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+
+    // 7. Route B references_manifest check at both gates + Phase 3 artifact-specific size rules + multi-file --work --plan
+    expect(skillText).toContain('exact `references/*.md` manifest match');
+    expect(skillText).toContain('reverify all Route B checks including the reference manifest');
+    const phase3Sec = skillText.slice(
+      skillText.indexOf('## 5. Phase 3:'),
+      skillText.indexOf('## 6. No-Regression Law'),
+    );
+    expect(phase3Sec).toContain('Neither skill size limit applies to deliverables.');
+    expect(phase3Sec).toContain('> 60 KB');
+    expect(phase3Sec).toContain('> 50%');
+    expect(phase3Sec).toContain('Packet A+B');
+    expect(phase3Sec).not.toContain('Section 4.3');
+    expect(phase3Sec).not.toContain('38000');
+    expect(phase3Sec).not.toContain('< 24 KB');
+
+    const sortedRefPaths = [...EXPECTED_REFS].sort().map((r) => path.join(SKILL_DIR, r));
+    const multiArgs = [
+      path.join(REPO, 'skills', 'cross-modal-eval', 'scripts', 'eval.mjs'),
+      '--plan',
+      '--task',
+      'Verify multi-file --output + repeated --work framing',
+      '--output',
+      skillMdPath,
+      ...sortedRefPaths.flatMap((p) => ['--work', p]),
+      '--dimensions',
+      'CLARITY|OPERATIONAL_PRECISION|EDGE_CASE_RESILIENCE|ANTI_PATTERNS|ACTIONABILITY',
+    ];
+    const multiPlan = spawnSync(process.execPath, multiArgs, {
+      cwd: REPO,
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH || '' },
+    });
+    expect(multiPlan.stderr).toBe('');
+    const multiJson = JSON.parse(multiPlan.stdout);
+    const allFiles = [skillMdPath, ...sortedRefPaths];
+    expect(multiJson.files).toEqual(allFiles);
+    const expectedMultiFramed = allFiles
+      .map((f) => `### File: ${f}\n\n${fs.readFileSync(f, 'utf8')}`)
+      .join('\n\n');
+    expect(multiJson.artifact_sha256).toBe(createHash('sha256').update(expectedMultiFramed).digest('hex'));
+  });
 });

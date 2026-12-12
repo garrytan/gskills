@@ -32,9 +32,11 @@ Write atomically (`write .tmp && mv`) in Phase 0 and update at every phase/cycle
   ],
   "best_skill_cycle": null,
   "best_skill_sha": null,
-  "stamped_skill_sha": null,
+  "skill_receipt": null,
   "best_artifact_cycle": null,
   "best_artifact_sha": null,
+  "rehydrated_final_sha256": null,
+  "integrity_audit_passed": false,
   "worker_outputs": {},
   "landing_shas": {
     "kb": null,
@@ -43,7 +45,12 @@ Write atomically (`write .tmp && mv`) in Phase 0 and update at every phase/cycle
 }
 ```
 
-Allowed enum values: `route` is `A`, `B`, or `C`; `disclosure` is `CLEAR`, `REDACTED`, or `BLOCKED`.
+Allowed enum values: `route` is `A`, `B`, or `C`; `disclosure` is `CLEAR` (including authorized evaluation), `REDACTED`, or `BLOCKED`.
+
+- Eval snapshots are immutable `<eval-root>/<run-id>/<track>/snapshots/c{N}.md`. In `CLEAR` these are also the canonical snapshots; the canonical track root is their parent track directory.
+- In `REDACTED` use `<private> = ${XDG_CACHE_HOME:-$HOME/.cache}/redaction-state/<run-id>` strictly outside git (directories 700, files 600). Resolve private working assets, worker outputs, full ledger and audits under this root, mirroring logical paths below. Freeze private candidates under `<private>/<track>/snapshots/c{N}.md` before deriving reversible redacted eval snapshots. The canonical track root is `<private>/<track>`; keep both kinds of backups there. For rehydration verify that reversing the tokens with the private map reproduces the private candidate byte-for-byte; use only those verified private bytes. Stop on missing or inconsistent inputs.
+- `canonical(N)` means `snapshots/c{N}.md` under the canonical track root. Pin its plain `canonical_sha256` at capture; both `best_*_sha` fields use that digest. On artifact audit success store the exact audited file's plain `rehydrated_final_sha256` (also in `CLEAR`) and `integrity_audit_passed: true`; invalidate on change.
+- Before skill `C0` freeze `references_manifest`: all `references/*.md` sorted by skill-relative path mapped to plain canonical SHA-256 (`{}` if none). Append one post-C3 `event: "skill_receipt"` record, not a cycle decision, and mirror it in `state.json.skill_receipt`. Include the frozen manifest, `evaluated_sha256` of the retained or confirmed canonical skill, `stamped_sha256` after optional metadata-only stamping, `panel_size`, `date` and `receipt_path`. For Route B verify the passing receipt, age `<= 180d`, both plain hashes and actual metadata-only diff against the saved evaluated bytes. Recompute and require exact path and digest equality, including no additions or deletions. Missing proof or any mismatch forces Route C.
 
 ## 2. Parallel Worker Schemas
 
@@ -144,25 +151,27 @@ Every K law distilled in Phase 1 must appear in the domain skill's Traceability 
 
 Verify every locked evaluation command before `C0` using `--plan` (dry-run preflight with zero paid calls) so dimension syntax, panel labs, and artifact paths are validated upfront. Pass pipe-separated dimension keys (`|`, matching `cross-modal-eval`'s `eval.mjs`).
 
+Include every frozen skill reference in manifest order with repeated `--work` flags on immutable copies under `skill/snapshots/references/` (redacted in `REDACTED`). Keep those files and recorded paths fixed across attempts.
+
 ### Locked Skill Eval Command (Phase 2, `C0..C3`)
 
 ```bash
 # Preflight once before C0 (append --plan; omit --receipt):
 <eval-runner> \
   --task "Evaluate this domain skill for flagship <genre> deliverables against K-Law fidelity (laws: <compact-K-law-list>)" \
-  --output "$SKILLS_DIR/<domain-skill>/SKILL.md" \
+  --output "<eval-root>/<run-id>/skill/snapshots/c<N>.md" \
   --dimensions "CLARITY|OPERATIONAL_PRECISION|EDGE_CASE_RESILIENCE|ANTI_PATTERNS|ACTIONABILITY" \
   --receipt "<eval-root>/<run-id>/skill/c<N>.raw.json"
 ```
 
 ### Locked Artifact Eval Command (Phase 3, `C0..C3`)
 
-In `REDACTED` mode, pass `"$TMPDIR/<run-id>-<artifact-slug>-redacted.md"` to `--output`. Pass the 5 locked dimensions pipe-separated (`D1|D2|D3|D4|D5`).
+Pass the 5 locked dimensions pipe-separated (`D1|D2|D3|D4|D5`). For Packet A+B run once per immutable `snapshots/c<N>.a.md` and `snapshots/c<N>.b.md` with correspondingly suffixed raw receipts; freeze and leak-check the complete redacted inputs in `REDACTED`.
 
 ```bash
 <eval-runner> \
   --task "Evaluate flagship <genre> deliverable for <audience> against K-Law tests (<compact-tests>) and verified Claim-Ledger boundaries (do not penalize DATA_GAPs: <gaps>)" \
-  --output "$BRAIN_DIR/<folder>/<artifact-slug>.md" \
+  --output "<eval-root>/<run-id>/artifact/snapshots/c<N>.md" \
   --dimensions "<D1|D2|D3|D4|D5>" \
   --receipt "<eval-root>/<run-id>/artifact/c<N>.raw.json"
 ```
@@ -181,13 +190,13 @@ Use the 5 dimensions distilled in Phase 2 first; fall back to these pipe-separat
 The default `cross-modal-eval` runner (`cross-modal-eval` CLI, `eval.mjs`) writes immutable new-only (`wx`) raw receipts containing `artifact.sha256`, `judges[]` (`judge`, `provider`, `ok`, `scores[KEY].score`, `improvements`), and `aggregate`. Never hand-edit raw receipts or overwrite them on retry; run a deterministic normalization script over `c{N}.raw.json` (and any retry raw files `c{N}.retry1.raw.json`, `c{N}.retry2.raw.json`) to produce canonical `c{N}.json`:
 
 1. **Two Distinct Hash Locks (Plain Snapshot vs. Framed Runner Digest):**
-   - Record `file_sha256` as plain `sha256(snapshots/c{N}.md)` for live-file verification and crash-resume restoration.
+   - Record `file_sha256` as plain `sha256(snapshots/c{N}.md)` of the full eval copy. Only `canonical_sha256` identifies live candidate bytes in `REDACTED`.
    - Record `runner_artifact_sha256` as `raw.artifact.sha256`. Because `cross-modal-eval`'s `eval.mjs` hashes framed UTF-8 inputs (`raw.artifact.files.map(f => "### File: " + f + "\n\n" + content).join("\n\n")`), verify `raw.artifact.sha256` separately by reconstructing that exact framed payload from the recorded `raw.artifact.files` path(s) and immutable snapshot contents (never comparing `raw.artifact.sha256` directly against plain `sha256(snapshots/c{N}.md)`). Abort if any attempt for the same target/packet disagrees on `runner_artifact_sha256`.
 2. **Per-Judge Mapping & Deduplication:** Iterate raw receipts in chronological order (`c{N}.raw.json`, then `c{N}.retry1.raw.json`, etc.). For each entry `j` in `raw.judges`:
    - If `models[j.judge]` already has `status: "ok"`, keep that first valid verdict (do not overwrite with a later retry).
    - Otherwise, when `j.ok === true`, map `dims = Object.fromEntries(Object.entries(j.scores).map(([k, v]) => [k, v.score]))`, compute per-judge `overall` as the unweighted arithmetic mean of `Object.values(dims)` across all 5 locked dimensions, and set `status: "ok"`, `improvements: j.improvements ?? []`.
    - When `j.ok !== true`, record `status: "error"` (with `error: j.error ?? "failed"`) unless a subsequent retry supplies an `ok: true` verdict for `j.judge`.
-3. **Supported Retry Panels & Oversized A+B Packet Splits:** Because `cross-modal-eval`'s `eval.mjs` requires models from at least two distinct labs and refuses to overwrite an existing receipt, never retry a single judge alone or reuse `c{N}.raw.json`. Write each retry to a fresh path (`c{N}.retry1.raw.json`, `c{N}.retry2.raw.json`) using a `>= 2`-lab panel (the failed judge(s) paired with a healthy anchor judge from another lab, or a full fresh panel), then re-run normalization so only missing/errored judges are filled in. For oversized Packet A+B splits, keep attempt paths, framed `runner_artifact_sha256` checks, and judge deduplication separate per packet (`c{N}.a.raw.json` / `c{N}.a.retry*.raw.json` and `c{N}.b.raw.json` / `c{N}.b.retry*.raw.json`) before combining length-weighted per-judge scores into canonical `c{N}.json`.
+3. **Supported Retry Panels & Oversized A+B Packet Splits:** Because `cross-modal-eval`'s `eval.mjs` requires models from at least two distinct labs and refuses to overwrite an existing receipt, never retry a single judge alone or reuse `c{N}.raw.json`. Write each retry to a fresh path (`c{N}.retry1.raw.json`, `c{N}.retry2.raw.json`) using a `>= 2`-lab panel (the failed judge(s) paired with a healthy anchor judge from another lab, or a full fresh panel), then re-run normalization so only missing/errored judges are filled in. For oversized Packet A+B splits, keep attempt paths, framed `runner_artifact_sha256` checks, and judge deduplication separate per packet (`c{N}.a.raw.json` / `c{N}.a.retry*.raw.json` and `c{N}.b.raw.json` / `c{N}.b.retry*.raw.json`) before combining length-weighted per-judge scores into canonical `c{N}.json`. Only judges valid on both packets count. Store the framed digest as a map keyed by packet for split cycles.
 
 ### Canonical Cycle Receipt (`c{N}.json`)
 
@@ -195,6 +204,7 @@ The default `cross-modal-eval` runner (`cross-modal-eval` CLI, `eval.mjs`) write
 {
   "cycle": 1,
   "file_sha256": "<plain-sha256-of-snapshots/c1.md>",
+  "canonical_sha256": "<plain-sha256-of-canonical-c1>",
   "runner_artifact_sha256": "<framed-sha256-from-raw.artifact.sha256>",
   "raw_receipts": ["c1.raw.json"],
   "models": {
@@ -210,14 +220,13 @@ The default `cross-modal-eval` runner (`cross-modal-eval` CLI, `eval.mjs`) write
 
 ### Decision Log Line (`decisions.jsonl`)
 
-Append one JSON object per cycle under `<eval-root>/<run-id>/<track>/decisions.jsonl`:
+Append non-terminal `INCOMPLETE` entries as needed and exactly one terminal decision per completed cycle in `<eval-root>/<run-id>/<track>/decisions.jsonl`. Snapshot paths identify eval copies; resolve restores by cycle via `canonical(N)`. Skill receipt events are separate.
 
 ```json
 {
   "cycle": 1,
   "candidate_snapshot": "snapshots/c1.md",
-  "evaluated_sha256": "<sha256>",
-  "stamped_sha256": "<sha256>",
+  "canonical_sha256": "<plain-sha256-of-canonical-c1>",
   "panel_quorum": true,
   "compared_models": ["<judge-a>", "<judge-b>", "<judge-c>"],
   "overall": 8.2,
