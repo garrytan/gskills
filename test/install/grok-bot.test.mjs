@@ -26,12 +26,16 @@ import { gskillsPaths, parseFrontmatter, readJson, writeJson } from '../../lib/i
 import { gskills, install, jsonError, makeEnv, REPO, run, shimBin, testDir } from './helpers.mjs';
 
 const BRAIN_MODES = readJson(path.join(REPO, 'brain-modes.json'));
-const EXPECTED_STANDALONE = Object.values(BRAIN_MODES.skills).filter(
-  (e) => e.brain_mode === 'none' || e.brain_mode === 'optional',
-).length;
-const EXPECTED_REQUIRED = Object.values(BRAIN_MODES.skills).filter(
-  (e) => e.brain_mode === 'required',
-).length;
+const EXPECTED_STANDALONE_SLUGS = Object.entries(BRAIN_MODES.skills)
+  .filter(([, e]) => e.brain_mode === 'none' || e.brain_mode === 'optional')
+  .map(([slug]) => slug)
+  .sort();
+const EXPECTED_REQUIRED_SLUGS = Object.entries(BRAIN_MODES.skills)
+  .filter(([, e]) => e.brain_mode === 'required')
+  .map(([slug]) => slug)
+  .sort();
+const EXPECTED_STANDALONE = EXPECTED_STANDALONE_SLUGS.length;
+const EXPECTED_REQUIRED = EXPECTED_REQUIRED_SLUGS.length;
 
 function makeExecutable(filePath, scriptBody) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
@@ -149,39 +153,91 @@ describe('Grok Bot CLI flag parsing, operand guards, and did-you-mean hints', ()
   });
 });
 
-describe('Grok Bot full 89-skill catalog projection, space paths, lint, and real offline execution', () => {
-  test('default fresh install projects all 89 standalone skills under a space-containing GSKILLS_HOME, passes YAML round-trip + reverse lint, runs scripts from an unrelated cwd, and skips local ~/.gbrain', async () => {
-    const root = testDir('gb-full-89');
-    const spaceHome = path.join(root, 'my gskills home');
-    const wf = path.join(root, 'box data', 'workflows');
-    fs.mkdirSync(path.dirname(wf), { recursive: true });
+function makeSpaceGrokBotFixture(label) {
+  const root = testDir(label);
+  const spaceHome = path.join(root, 'my gskills home');
+  const wf = path.join(root, 'box data', 'workflows');
+  fs.mkdirSync(path.dirname(wf), { recursive: true });
 
-    // Place a decoy local gbrain binary + ~/.gbrain/config.json to verify ensureGbrain short-circuits on grok-bot-only.
-    const fakeBin = path.join(root, 'fake-bin');
-    makeExecutable(path.join(fakeBin, 'gbrain'), '#!/bin/sh\necho "SHOULD_NOT_RUN" >&2\nexit 99\n');
-    const env = makeEnv(root, {
-      GSKILLS_HOME: spaceHome,
-      PATH: fakeBin + ':' + makeEnv(root).PATH,
-    });
-    fs.mkdirSync(path.join(env.GBRAIN_HOME, '.gbrain'), { recursive: true });
-    const decoyCfg = JSON.stringify({ engine: 'pglite', database_path: '/tmp/decoy' });
-    fs.writeFileSync(path.join(env.GBRAIN_HOME, '.gbrain', 'config.json'), decoyCfg);
+  // Place a decoy local gbrain binary + ~/.gbrain/config.json to verify ensureGbrain short-circuits on grok-bot-only.
+  const fakeBin = path.join(root, 'fake-bin');
+  makeExecutable(path.join(fakeBin, 'gbrain'), '#!/bin/sh\necho "SHOULD_NOT_RUN" >&2\nexit 99\n');
+  const baseEnv = makeEnv(root);
+  const env = {
+    ...baseEnv,
+    GSKILLS_HOME: spaceHome,
+    PATH: fakeBin + ':' + baseEnv.PATH,
+  };
+  fs.mkdirSync(path.join(env.GBRAIN_HOME, '.gbrain'), { recursive: true });
+  const decoyCfg = JSON.stringify({ engine: 'pglite', database_path: '/tmp/decoy' });
+  fs.writeFileSync(path.join(env.GBRAIN_HOME, '.gbrain', 'config.json'), decoyCfg);
+  return { root, spaceHome, wf, env, decoyCfg };
+}
 
-    // 1. Strict --dry-run --json before any install exists
+describe('Grok Bot full standalone catalog projection, space paths, lint, and real offline execution', () => {
+  test('strict --dry-run --json previews the full standalone catalog under space-containing paths without writing disk or touching local ~/.gbrain', () => {
+    const { spaceHome, wf, env, decoyCfg } = makeSpaceGrokBotFixture('gb-full-dry');
+
     const dryRes = install(REPO, ['--harness', 'grok-bot', '--grok-bot-dir', wf, '--dry-run', '--json'], env);
     expect(dryRes.status).toBe(0);
     const dryJson = JSON.parse(dryRes.stdout.trim());
     expect(dryJson.schema_version).toBe(1);
     expect(dryJson.harness).toBe('grok-bot');
     expect(dryJson.with_brain).toBe(false);
+    expect(dryJson.workflows_dir).toBe(wf);
     expect(dryJson.counts.install).toBe(EXPECTED_STANDALONE);
     expect(dryJson.counts.skip).toBe(EXPECTED_REQUIRED);
     expect(dryJson.counts.error).toBe(0);
+    expect(dryJson.rows.filter((r) => r.action === 'install').map((r) => r.slug).sort()).toEqual(EXPECTED_STANDALONE_SLUGS);
+    expect(dryJson.rows.filter((r) => r.action === 'skip').map((r) => r.slug).sort()).toEqual(EXPECTED_REQUIRED_SLUGS);
+    expect(fs.existsSync(wf)).toBe(false);
+    expect(fs.existsSync(spaceHome)).toBe(false);
+    expect(fs.readFileSync(path.join(env.GBRAIN_HOME, '.gbrain', 'config.json'), 'utf8')).toBe(decoyCfg);
+  });
+
+  test('real install matches --dry-run --json preview 1:1 on the same space-containing root without touching local ~/.gbrain', () => {
+    const { root, spaceHome, wf, env, decoyCfg } = makeSpaceGrokBotFixture('gb-dry-vs-install');
+    const src = makeMiniSource(root);
+
+    const dryRes = install(src, ['--harness', 'grok-bot', '--grok-bot-dir', wf, '--dry-run', '--json'], env);
+    expect(dryRes.status).toBe(0);
+    const dryJson = JSON.parse(dryRes.stdout.trim());
+    const dryInstallSlugs = dryJson.rows.filter((r) => r.action === 'install').map((r) => r.slug).sort();
+    const drySkipSlugs = dryJson.rows.filter((r) => r.action === 'skip').map((r) => r.slug).sort();
+    expect(dryJson.schema_version).toBe(1);
+    expect(dryJson.harness).toBe('grok-bot');
+    expect(dryJson.with_brain).toBe(false);
+    expect(dryJson.workflows_dir).toBe(wf);
+    expect(dryJson.counts.install).toBeGreaterThan(0);
+    expect(dryJson.counts.skip).toBeGreaterThan(0);
+    expect(dryJson.counts.error).toBe(0);
+    expect(dryInstallSlugs.length).toBe(dryJson.counts.install);
+    expect(drySkipSlugs.length).toBe(dryJson.counts.skip);
     expect(fs.existsSync(wf)).toBe(false);
     expect(fs.existsSync(spaceHome)).toBe(false);
     expect(fs.readFileSync(path.join(env.GBRAIN_HOME, '.gbrain', 'config.json'), 'utf8')).toBe(decoyCfg);
 
-    // 2. Real install matches dry-run 1:1
+    const instRes = install(src, ['--yes', '--harness', 'grok-bot', '--grok-bot-dir', wf], env);
+    expect(instRes.status).toBe(0);
+
+    const paths = gskillsPaths(env);
+    const st = readJson(paths.state);
+    expect(st.install_profile).toBe('standalone');
+    expect(Object.keys(st.harnesses['grok-bot'].installed).sort()).toEqual(dryInstallSlugs);
+    expect(Object.keys(st.harnesses['grok-bot'].skipped).sort()).toEqual(drySkipSlugs);
+    expect(st.harnesses['grok-bot'].workflows_dir).toBe(wf);
+    expect(st.harnesses['grok-bot'].rendered_for).toBe(spaceHome);
+    expect(fs.readdirSync(wf).sort()).toEqual(dryInstallSlugs);
+
+    const receipt = readJson(paths.receipt);
+    expect(receipt.grok_bot.installed_count).toBe(dryJson.counts.install);
+    expect(Object.keys(receipt.grok_bot.rendered_digests).sort()).toEqual(dryInstallSlugs);
+    expect(fs.readFileSync(path.join(env.GBRAIN_HOME, '.gbrain', 'config.json'), 'utf8')).toBe(decoyCfg);
+  });
+
+  test('default fresh install projects the full standalone catalog under a space-containing GSKILLS_HOME, passes YAML round-trip + reverse lint, runs scripts from an unrelated cwd, and passes installed review', async () => {
+    const { root, spaceHome, wf, env, decoyCfg } = makeSpaceGrokBotFixture('gb-full-install');
+
     const instRes = install(REPO, ['--yes', '--harness', 'grok-bot', '--grok-bot-dir', wf], env);
     expect(instRes.status).toBe(0);
 
@@ -189,16 +245,19 @@ describe('Grok Bot full 89-skill catalog projection, space paths, lint, and real
     const st = readJson(paths.state);
     expect(st.install_profile).toBe('standalone');
     expect(Object.keys(st.harnesses['grok-bot'].installed).length).toBe(EXPECTED_STANDALONE);
+    expect(Object.keys(st.harnesses['grok-bot'].installed).sort()).toEqual(EXPECTED_STANDALONE_SLUGS);
     expect(Object.keys(st.harnesses['grok-bot'].skipped).length).toBe(EXPECTED_REQUIRED);
+    expect(Object.keys(st.harnesses['grok-bot'].skipped).sort()).toEqual(EXPECTED_REQUIRED_SLUGS);
     expect(st.harnesses['grok-bot'].workflows_dir).toBe(wf);
     expect(st.harnesses['grok-bot'].rendered_for).toBe(spaceHome);
+    expect(fs.readFileSync(path.join(env.GBRAIN_HOME, '.gbrain', 'config.json'), 'utf8')).toBe(decoyCfg);
 
     // Verify receipt seals grok_bot rendered_digests
     const receipt = readJson(paths.receipt);
     expect(receipt.grok_bot.installed_count).toBe(EXPECTED_STANDALONE);
     expect(Object.keys(receipt.grok_bot.rendered_digests).length).toBe(EXPECTED_STANDALONE);
 
-    // Verify all 89 projected folders: no scripts/, evals/, routing-eval.jsonl; single-line description round-trips; 0 reverse lint issues
+    // Verify all projected folders: no scripts/, evals/, routing-eval.jsonl; single-line description round-trips; 0 reverse lint issues
     const entries = fs.readdirSync(wf).sort();
     expect(entries.length).toBe(EXPECTED_STANDALONE);
     for (const slug of entries) {
@@ -274,6 +333,24 @@ describe('Grok Bot full 89-skill catalog projection, space paths, lint, and real
     expect(rqgExec.status).toBe(0);
     expect(JSON.parse(rqgExec.stdout).pass).toBe(true);
 
+    // Verify gskills check --installed scans managed Grok Bot workflows and marks them bundled: true with 0 refusals!
+    const unmanagedDir = path.join(wf, 'my-custom-workflow');
+    fs.mkdirSync(unmanagedDir, { recursive: true });
+    fs.writeFileSync(path.join(unmanagedDir, 'SKILL.md'), '---\nname: my-custom-workflow\ndescription: Custom workflow\n---\n# Custom\n');
+    const rev = await reviewInstalled(env);
+    const gbReviewed = rev.skills.filter((s) => s.harness === 'grok-bot');
+    expect(gbReviewed.length).toBe(EXPECTED_STANDALONE);
+    expect(gbReviewed.some((s) => s.name === 'my-custom-workflow')).toBe(false);
+    expect(gbReviewed.filter((s) => s.verdict === 'refused')).toEqual([]);
+    expect(gbReviewed.every((s) => s.bundled === true)).toBe(true);
+  });
+
+  test('default fresh install passes gskills doctor and status for the full standalone catalog under space-containing paths', () => {
+    const { wf, env, decoyCfg } = makeSpaceGrokBotFixture('gb-full-diagnostics');
+
+    const instRes = install(REPO, ['--yes', '--harness', 'grok-bot', '--grok-bot-dir', wf], env);
+    expect(instRes.status).toBe(0);
+
     // Verify gskills doctor and status are clean
     const docRes = gskills(['doctor', '--json'], env);
     expect(docRes.status).toBe(0);
@@ -287,17 +364,7 @@ describe('Grok Bot full 89-skill catalog projection, space paths, lint, and real
     const stJson = JSON.parse(stRes.stdout.trim());
     expect(stJson.harnesses['grok-bot'].installed_count).toBe(EXPECTED_STANDALONE);
     expect(stJson.effective_load['grok-bot'].available).toBe(EXPECTED_STANDALONE);
-
-    // Verify gskills check --installed scans managed Grok Bot workflows and marks them bundled: true with 0 refusals!
-    const unmanagedDir = path.join(wf, 'my-custom-workflow');
-    fs.mkdirSync(unmanagedDir, { recursive: true });
-    fs.writeFileSync(path.join(unmanagedDir, 'SKILL.md'), '---\nname: my-custom-workflow\ndescription: Custom workflow\n---\n# Custom\n');
-    const rev = await reviewInstalled(env);
-    const gbReviewed = rev.skills.filter((s) => s.harness === 'grok-bot');
-    expect(gbReviewed.length).toBe(EXPECTED_STANDALONE);
-    expect(gbReviewed.some((s) => s.name === 'my-custom-workflow')).toBe(false);
-    expect(gbReviewed.filter((s) => s.verdict === 'refused')).toEqual([]);
-    expect(gbReviewed.every((s) => s.bundled === true)).toBe(true);
+    expect(fs.readFileSync(path.join(env.GBRAIN_HOME, '.gbrain', 'config.json'), 'utf8')).toBe(decoyCfg);
   });
 
   test('--set narrows Grok Bot projection and --all restores all 89', () => {
