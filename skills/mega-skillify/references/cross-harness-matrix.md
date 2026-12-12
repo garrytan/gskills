@@ -8,7 +8,7 @@ Resolve every placeholder in Phase 0 from the active agent harness configuration
 - **`$SKILLS_DIR`:** Installed skills directory holding `<domain-skill>/SKILL.md` (and optional `references/*.md`).
 - **`<eval-root>`:** Durable evaluation receipt root (default `logs/evals`, never including the artifact slug — the run appends `/<run-id>/`).
 - **`$TMPDIR`:** Durable workspace scratch directory outside volatile OS `/tmp` (e.g., `.tmp/` or configured scratch root).
-- **`<eval-runner>`:** Configured multi-lab runner writing immutable raw receipts for local normalization to `c{N}.json` per [schemas-and-templates.md](schemas-and-templates.md). In `REDACTED`, private working paths under `<private>` override repository and scratch defaults; only leak-checked redacted inputs go to judges.
+- **`<eval-runner>`:** Configured multi-lab runner writing immutable raw receipts for local normalization to `c{N}.json` per [schemas-and-templates.md](schemas-and-templates.md). In `REDACTED`, private working paths under `<private>` override repository and scratch defaults; only leak-checked redacted inputs with opaque public-safe runner paths go to judges.
 - **`<alt-fetch-helper>`:** Configured open-access fetch/browser helper for transient `403`/`429` rate limits, JS-rendered open pages, or primary open mirrors (strictly honoring `Retry-After` and respecting all publisher access controls).
 - **`<link-verifier>` / `<landing-verifier>`:** Configured link-checking CLI and remote git SHA verifier (`git ls-remote` / commit verification).
 - **`<spawn-worker>` / `<await-workers>`:** Harness subagent or background-job fan-out and synchronization primitives.

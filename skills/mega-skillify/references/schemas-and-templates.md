@@ -48,8 +48,8 @@ Write atomically (`write .tmp && mv`) in Phase 0 and update at every phase/cycle
 Allowed enum values: `route` is `A`, `B`, or `C`; `disclosure` is `CLEAR` (including authorized evaluation), `REDACTED`, or `BLOCKED`.
 
 - Eval snapshots are immutable `<eval-root>/<run-id>/<track>/snapshots/c{N}.md`. In `CLEAR` these are also the canonical snapshots; the canonical track root is their parent track directory.
-- In `REDACTED` use `<private> = ${XDG_CACHE_HOME:-$HOME/.cache}/redaction-state/<run-id>` strictly outside git (directories 700, files 600). Resolve private working assets, worker outputs, full ledger and audits under this root, mirroring logical paths below. Freeze private candidates under `<private>/<track>/snapshots/c{N}.md` before deriving reversible redacted eval snapshots. The canonical track root is `<private>/<track>`; keep both kinds of backups there. For rehydration verify that reversing the tokens with the private map reproduces the private candidate byte-for-byte; use only those verified private bytes. Stop on missing or inconsistent inputs.
-- `canonical(N)` means `snapshots/c{N}.md` under the canonical track root. Pin its plain `canonical_sha256` at capture; both `best_*_sha` fields use that digest. On artifact audit success store the exact audited file's plain `rehydrated_final_sha256` (also in `CLEAR`) and `integrity_audit_passed: true`; invalidate on change.
+- In `REDACTED` use an opaque public-safe `<run-id>` (`YYYY-MM-DD-r-<8hex>`, matching `^[a-z0-9-]+$`, never embedding confidential slugs) and `<private> = ${XDG_CACHE_HOME:-$HOME/.cache}/redaction-state/<run-id>` strictly outside git (directories 700, files 600). Resolve private working assets, worker outputs, full ledger and audits under this root, mirroring logical paths below. Freeze private candidates under `<private>/<track>/snapshots/c{N}.md` before deriving reversible redacted eval snapshots under opaque public-safe runner paths (including opaque reference copies such as `skill/snapshots/references/ref-01.md`) so `eval.mjs`'s `### File: <path>` headers never expose confidential slugs; leak-check the complete framed runner payload (headers, file/packet bodies, and `--task`) before every call and retry. The canonical track root is `<private>/<track>`; keep pre-revert, pre-audit, and pre-resume backups there. For rehydration verify that reversing the tokens with the private map reproduces the private candidate byte-for-byte; use only those verified private bytes. Stop on missing or inconsistent inputs.
+- `canonical(N)` means `snapshots/c{N}.md` under the canonical track root. Pin its plain `canonical_sha256` at capture; both `best_*_sha` fields use that digest. Before artifact Integrity Audit verify live bytes equal `canonical(best)` (`best_artifact_sha`) in `CLEAR` (or verified rehydrated `canonical(best)` in `REDACTED`); on mismatch back up unexpected live bytes to `backups/pre-audit-<timestamp>.md` under the canonical track root, warn, and pause. On audit success recheck live unchanged, then store plain `rehydrated_final_sha256` (also in `CLEAR`) and `integrity_audit_passed: true`; invalidate on change.
 - Before skill `C0` freeze `references_manifest`: all `references/*.md` sorted by skill-relative path mapped to plain canonical SHA-256 (`{}` if none). Append one post-C3 `event: "skill_receipt"` record, not a cycle decision, and mirror it in `state.json.skill_receipt`. Include the frozen manifest, `evaluated_sha256` of the retained or confirmed canonical skill, `stamped_sha256` after optional metadata-only stamping, `panel_size`, `date` and `receipt_path`. For Route B verify the passing receipt, age `<= 180d`, both plain hashes and actual metadata-only diff against the saved evaluated bytes. Recompute and require exact path and digest equality, including no additions or deletions. Missing proof or any mismatch forces Route C.
 
 ## 2. Parallel Worker Schemas
@@ -151,7 +151,7 @@ Every K law distilled in Phase 1 must appear in the domain skill's Traceability 
 
 Verify every locked evaluation command before `C0` using `--plan` (dry-run preflight with zero paid calls) so dimension syntax, panel labs, and artifact paths are validated upfront. Pass pipe-separated dimension keys (`|`, matching `cross-modal-eval`'s `eval.mjs`).
 
-Include every frozen skill reference in manifest order with repeated `--work` flags on immutable copies under `skill/snapshots/references/` (redacted in `REDACTED`). Keep those files and recorded paths fixed across attempts.
+Include every frozen skill reference in manifest order with repeated `--work` flags on immutable copies under `skill/snapshots/references/` (redacted with opaque public-safe filenames such as `ref-01.md` in `REDACTED`). Keep those files and recorded paths fixed across attempts.
 
 ### Locked Skill Eval Command (Phase 2, `C0..C3`)
 
@@ -166,7 +166,7 @@ Include every frozen skill reference in manifest order with repeated `--work` fl
 
 ### Locked Artifact Eval Command (Phase 3, `C0..C3`)
 
-Pass the 5 locked dimensions pipe-separated (`D1|D2|D3|D4|D5`). For Packet A+B run once per immutable `snapshots/c<N>.a.md` and `snapshots/c<N>.b.md` with correspondingly suffixed raw receipts; freeze and leak-check the complete redacted inputs in `REDACTED`.
+Pass the 5 locked dimensions pipe-separated (`D1|D2|D3|D4|D5`). For Packet A+B run once per immutable `snapshots/c<N>.a.md` and `snapshots/c<N>.b.md` with correspondingly suffixed raw receipts; freeze and leak-check the complete framed redacted payload (including `### File: <path>` headers, file/packet bodies, and `--task`) in `REDACTED`.
 
 ```bash
 <eval-runner> \
