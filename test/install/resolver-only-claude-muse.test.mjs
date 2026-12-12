@@ -42,14 +42,7 @@ function makeHarnessEnv(root, { claude = false, muse = false, extraEnv = {} } = 
 }
 
 function makeStandaloneSource(root, label = 'skills-v1', { withCompose = false } = {}) {
-  const src = makeSource(root, 'skills-v1');
-  if (label !== 'skills-v1') {
-    const dest = path.join(root, 'src-' + label);
-    fs.cpSync(src, dest, { recursive: true });
-    fs.rmSync(src, { recursive: true, force: true });
-    return finalizeStandaloneSource(dest, { withCompose });
-  }
-  return finalizeStandaloneSource(src, { withCompose });
+  return finalizeStandaloneSource(makeSource(root, 'skills-v1', { name: label }), { withCompose });
 }
 
 function finalizeStandaloneSource(src, { withCompose }) {
@@ -114,10 +107,10 @@ function finalizeStandaloneSource(src, { withCompose }) {
 }
 
 describe('T16: Claude Code --resolver-only lifecycle, Guardrail #5, dormancy, compose, and GBrain conflict', () => {
-  test('plugin default persists on bare upgrade, switches cleanly to --resolver-only with edit backup + Guardrail #5 split, resolves path-routed + composed skills, catches late GBrain conflict, and reverses cleanly', () => {
-    const root = testDir('t16-claude-resolver-only');
+  test('plugin default shows migration offer, persists on bare upgrade, and backs up user plugin edits when switching to --resolver-only', () => {
+    const root = testDir('t16-claude-default-and-backup');
     const env = makeHarnessEnv(root, { claude: true });
-    const src = makeStandaloneSource(root, 't16', { withCompose: true });
+    const src = makeStandaloneSource(root, 't16-backup');
     const paths = gskillsPaths(env);
 
     // 1. Default Claude Code install stays in plugin mode (gsk@gsk-local) and shows migration offer
@@ -140,16 +133,9 @@ describe('T16: Claude Code --resolver-only lifecycle, Guardrail #5, dormancy, co
     expect(readJson(paths.state).harnesses['claude-code'].resolver_only).toBe(false);
 
     // 2. Make a user edit inside the plugin folder (and ensure shared _brain-filing-rules.md is NOT falsely backed up)
-    // AND add a foreign hook inside PostToolUse matcher "Skill" (Guardrail #5)
     const pluginSkillFile = path.join(paths.marketplace, 'plugins', 'gsk', 'skills', 'fixture-plain-helper', 'USER_NOTE.txt');
     fs.writeFileSync(pluginSkillFile, 'user-plugin-edit-preserve-me\n', 'utf8');
     fs.writeFileSync(path.join(paths.marketplace, 'plugins', 'gsk', 'skills', '_brain-filing-rules.md'), 'shared rules\n', 'utf8');
-
-    const settingsBefore = readJson(paths.claudeSettings);
-    const skillGroup = settingsBefore.hooks.PostToolUse.find((g) => g.matcher === 'Skill');
-    expect(skillGroup).toBeTruthy();
-    skillGroup.hooks.push({ type: 'command', command: 'echo foreign-skill-hook' });
-    writeJson(paths.claudeSettings, settingsBefore);
 
     // 3. Switch to --resolver-only
     const rSwitch = install(src, ['--harness', 'claude-code', '--resolver-only', '--level', '2', '--yes'], env);
@@ -166,6 +152,39 @@ describe('T16: Claude Code --resolver-only lifecycle, Guardrail #5, dormancy, co
     expect(fs.existsSync(path.join(env.HOME, keptDirs[0], 'claude-marketplace', 'plugins', 'gsk', 'skills', '_brain-filing-rules.md'))).toBe(false);
 
     // Plugin detached cleanly and claude-code-user catalog built
+    expect(fs.existsSync(paths.marketplace)).toBe(false);
+    const installedPlugins = readJson(path.join(paths.claude, 'plugins', 'installed_plugins.json'), { plugins: {} });
+    expect(installedPlugins.plugins?.['gsk@gsk-local']).toBeUndefined();
+    expect(fs.existsSync(path.join(paths.gskills, 'skill-index', 'claude-code-user', 'index.bin'))).toBe(true);
+    expect(fs.existsSync(path.join(paths.gskills, 'skill-index', 'claude-code-plugins'))).toBe(false);
+    expect(readJson(paths.claudeSettings).enabledPlugins?.['gsk@gsk-local']).toBeUndefined();
+
+    const stRo = readJson(paths.state);
+    expect(stRo.harnesses['claude-code'].resolver_only).toBe(true);
+    expect(stRo.harnesses['claude-code'].catalog).toBe('claude-code-user');
+    expect(typeof stRo.harnesses['claude-code'].resolver_only_since).toBe('string');
+  });
+
+  test('switches cleanly between plugin and --resolver-only in both directions with Guardrail #5 hook preservation and green status/doctor', () => {
+    const root = testDir('t16-claude-roundtrip');
+    const env = makeHarnessEnv(root, { claude: true });
+    const src = makeStandaloneSource(root, 't16-roundtrip');
+    const paths = gskillsPaths(env);
+
+    // 1. Default plugin install + foreign hook inside PostToolUse matcher "Skill" (Guardrail #5)
+    const rDefault = install(src, ['--harness', 'claude-code', '--level', '2', '--yes'], env);
+    expect(rDefault.status, rDefault.out).toBe(0);
+
+    const settingsBefore = readJson(paths.claudeSettings);
+    const skillGroup = settingsBefore.hooks.PostToolUse.find((g) => g.matcher === 'Skill');
+    expect(skillGroup).toBeTruthy();
+    skillGroup.hooks.push({ type: 'command', command: 'echo foreign-skill-hook' });
+    writeJson(paths.claudeSettings, settingsBefore);
+
+    // 2. Forward switch to --resolver-only
+    const rSwitch = install(src, ['--harness', 'claude-code', '--resolver-only', '--level', '2', '--yes'], env);
+    expect(rSwitch.status, rSwitch.out).toBe(0);
+
     expect(fs.existsSync(paths.marketplace)).toBe(false);
     const installedPlugins = readJson(path.join(paths.claude, 'plugins', 'installed_plugins.json'), { plugins: {} });
     expect(installedPlugins.plugins?.['gsk@gsk-local']).toBeUndefined();
@@ -207,7 +226,44 @@ describe('T16: Claude Code --resolver-only lifecycle, Guardrail #5, dormancy, co
     expect(docJson.doctor.resolver_health['claude-code'].status).toBe('ok');
     expect(docJson.doctor.resolver_health['claude-code'].shadow_probe.ok).toBe(true);
 
-    // 4. Path-routed resolution + composable skill expansion + Read dormancy (0 Skill tool leaks)
+    // 3. Add a foreign hook inside Read|Skill, then reverse switch back to plugin mode (--no-resolver-only)
+    const settingsPreRev = readJson(paths.claudeSettings);
+    const rsGroup = settingsPreRev.hooks.PostToolUse.find((g) => g.matcher === 'Read|Skill');
+    expect(rsGroup).toBeTruthy();
+    rsGroup.hooks.push({ type: 'command', command: 'echo foreign-read-skill-hook' });
+    writeJson(paths.claudeSettings, settingsPreRev);
+
+    const rReverse = install(src, ['--harness', 'claude-code', '--no-resolver-only', '--yes'], env);
+    expect(rReverse.status, rReverse.out).toBe(0);
+
+    const stRev = readJson(paths.state);
+    expect(stRev.harnesses['claude-code'].resolver_only).toBe(false);
+    expect(fs.existsSync(paths.marketplace)).toBe(true);
+    expect(fs.existsSync(path.join(paths.gskills, 'skill-index', 'claude-code-user'))).toBe(false);
+
+    // Guardrail #5 reverse direction: foreign hook in Read|Skill stays in Read|Skill, gskills returns to Skill
+    const settingsRev = readJson(paths.claudeSettings);
+    const revSkillHooks = settingsRev.hooks.PostToolUse.filter((g) => g.matcher === 'Skill').flatMap((g) => g.hooks ?? []);
+    const revReadSkillHooks = settingsRev.hooks.PostToolUse.filter((g) => g.matcher === 'Read|Skill').flatMap((g) => g.hooks ?? []);
+    expect(revSkillHooks.some((h) => String(h.command).includes('gskills-hook.mjs'))).toBe(true);
+    expect(revSkillHooks.some((h) => h.command === 'echo foreign-skill-hook')).toBe(true);
+    expect(revReadSkillHooks.some((h) => h.command === 'echo foreign-read-skill-hook')).toBe(true);
+    expect(revReadSkillHooks.some((h) => String(h.command).includes('gskills-hook.mjs'))).toBe(false);
+
+    const docRev = gskills(['doctor', '--json'], env);
+    expect(docRev.status, docRev.stdout).toBe(0);
+  });
+
+  test('resolves path-routed + composed skills with Read dormancy, catches late GBrain conflict, and recovers on --no-resolver-only', () => {
+    const root = testDir('t16-claude-resolve-conflict');
+    const env = makeHarnessEnv(root, { claude: true });
+    const src = makeStandaloneSource(root, 't16-resolve', { withCompose: true });
+    const paths = gskillsPaths(env);
+
+    const rInstall = install(src, ['--harness', 'claude-code', '--resolver-only', '--level', '2', '--yes'], env);
+    expect(rInstall.status, rInstall.out).toBe(0);
+
+    // 1. Path-routed resolution + composable skill expansion + Read dormancy (0 Skill tool leaks)
     const hookScript = path.join(paths.app, 'hooks', 'gskills-hook.mjs');
     const promptRes = run(
       bun(),
@@ -251,7 +307,7 @@ describe('T16: Claude Code --resolver-only lifecycle, Guardrail #5, dormancy, co
     expect(actDoc?.harnesses?.['claude-code']?.last).toBeTruthy();
     expect(actDoc?.skills?.['fixture-compose-parent']?.days).toBeGreaterThanOrEqual(1);
 
-    // 5. Late GBrain Claude hook triggers yielded_no_plugin AND nonzero doctor error GSKILLS_DOCTOR_CLAUDE_GBRAIN_CONFLICT
+    // 2. Late GBrain Claude hook triggers yielded_no_plugin AND nonzero doctor error GSKILLS_DOCTOR_CLAUDE_GBRAIN_CONFLICT
     const settingsWithGbrain = readJson(paths.claudeSettings);
     settingsWithGbrain.hooks.UserPromptSubmit.push({
       hooks: [{ type: 'command', command: 'gbrain skills resolve --harness claude-code' }],
@@ -294,35 +350,21 @@ describe('T16: Claude Code --resolver-only lifecycle, Guardrail #5, dormancy, co
     expect(failGbrainInstall.out).toContain('GSKILLS_USAGE');
     expect(failGbrainInstall.out).toContain('GBrain owns hooks');
 
-    // Remove the injected GBrain hook to test clean reverse switch + Guardrail #5 in reverse
+    // 3. Removing the injected GBrain hook and switching back to plugin mode clears the conflict cleanly
     const settingsClean = readJson(paths.claudeSettings);
     settingsClean.hooks.UserPromptSubmit = settingsClean.hooks.UserPromptSubmit.filter(
       (g) => !(g.hooks ?? []).some((h) => String(h.command).includes('gbrain skills resolve')),
     );
-    const rsGroup = settingsClean.hooks.PostToolUse.find((g) => g.matcher === 'Read|Skill');
-    rsGroup.hooks.push({ type: 'command', command: 'echo foreign-read-skill-hook' });
     writeJson(paths.claudeSettings, settingsClean);
 
-    // 6. Reverse switch back to plugin mode (--no-resolver-only)
-    const rReverse = install(src, ['--harness', 'claude-code', '--no-resolver-only', '--yes'], env);
-    expect(rReverse.status, rReverse.out).toBe(0);
-
-    const stRev = readJson(paths.state);
-    expect(stRev.harnesses['claude-code'].resolver_only).toBe(false);
+    const rRecover = install(src, ['--harness', 'claude-code', '--no-resolver-only', '--yes'], env);
+    expect(rRecover.status, rRecover.out).toBe(0);
+    expect(readJson(paths.state).harnesses['claude-code'].resolver_only).toBe(false);
     expect(fs.existsSync(paths.marketplace)).toBe(true);
     expect(fs.existsSync(path.join(paths.gskills, 'skill-index', 'claude-code-user'))).toBe(false);
 
-    // Guardrail #5 reverse direction: foreign hook in Read|Skill stays in Read|Skill, gskills returns to Skill
-    const settingsRev = readJson(paths.claudeSettings);
-    const revSkillHooks = settingsRev.hooks.PostToolUse.filter((g) => g.matcher === 'Skill').flatMap((g) => g.hooks ?? []);
-    const revReadSkillHooks = settingsRev.hooks.PostToolUse.filter((g) => g.matcher === 'Read|Skill').flatMap((g) => g.hooks ?? []);
-    expect(revSkillHooks.some((h) => String(h.command).includes('gskills-hook.mjs'))).toBe(true);
-    expect(revSkillHooks.some((h) => h.command === 'echo foreign-skill-hook')).toBe(true);
-    expect(revReadSkillHooks.some((h) => h.command === 'echo foreign-read-skill-hook')).toBe(true);
-    expect(revReadSkillHooks.some((h) => String(h.command).includes('gskills-hook.mjs'))).toBe(false);
-
-    const docRev = gskills(['doctor', '--json'], env);
-    expect(docRev.status, docRev.stdout).toBe(0);
+    const docRecover = gskills(['doctor', '--json'], env);
+    expect(docRecover.status, docRecover.stdout).toBe(0);
   });
 
   test('scoped partial uninstall on resolver-only Claude Code removes hooks and claude-code-user while retaining GSKILLS_HOME', () => {
