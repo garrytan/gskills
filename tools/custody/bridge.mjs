@@ -497,7 +497,7 @@ const readJsonFile = (f) => {
 // it: what its answer reported, or the call's full reservation when the cost
 // is unknown or no outcome was journaled. A run that sent sessions and has no
 // readable journal has no known cost.
-function spent(out, sessions) {
+export function spent(out, sessions) {
   const f = path.join(out, 'proxy', 'journal.ndjson');
   if (!fs.existsSync(f)) {
     if (sessions) throw new Stop(EXIT.method, 'COST_UNKNOWN');
@@ -543,21 +543,54 @@ function unknownJudgments(out) {
     const c = a?.cell;
     if (!c || typeof a.dir !== 'string') continue;
     const key = [c.model, c.arm, c.task, c.round, c.trial].join(' ');
-    if (a.judgment === 'unknown' && a.termination?.kind === 'completed') kinds.set(key, path.join(out, 'judge', path.basename(a.dir), 'trial.json'));
-    else kinds.delete(key);
+    if (a.judgment === 'unknown' && a.termination?.kind === 'completed') {
+      kinds.set(key, {
+        file: path.join(out, 'judge', path.basename(a.dir), 'trial.json'),
+        stopClass: a.provider_stop?.class ?? null,
+      });
+    } else kinds.delete(key);
   }
   return kinds;
 }
 
+const STRUCTURED_FENCE = /^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/;
+
+// Matches parseStructuredJudgment(final, "absolute") in gstack-evals'
+// src/grade/adjudicate.ts for a valid "cant_tell" (unknown) judgment.
+function isStructuredUnknown(text) {
+  const inner = STRUCTURED_FENCE.exec(text)?.[1]?.trim() ?? text;
+  if (!inner.startsWith('{') || !inner.endsWith('}')) return false;
+  let parsed;
+  try {
+    parsed = JSON.parse(inner);
+  } catch {
+    return false;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
+  if (parsed.verdict !== 'cant_tell') return false;
+  if (typeof parsed.reason !== 'string' || parsed.reason.trim() === '') return false;
+  const quotes = parsed.evidence_quotes ?? [];
+  if (!Array.isArray(quotes) || !quotes.every((q) => typeof q === 'string')) return false;
+  const criteria = parsed.criteria ?? [];
+  const isCriterion = (c) => c !== null && typeof c === 'object' && !Array.isArray(c) && typeof c.id === 'string' && typeof c.passed === 'boolean' && (c.note === undefined || typeof c.note === 'string');
+  return Array.isArray(criteria) && criteria.every(isCriterion);
+}
+
 // Why the judge left a session ungraded, from its last turn read the way
-// the runner reads it (parseJudgment in its src/grade/adjudicate.ts, given
-// `turns.at(-1) ?? ""`): one valid "unknown" line, no text, or text that is
-// not one verdict line. A judge session whose record is gone ends the run.
-function judgeKind(file) {
-  const turns = readJsonFile(file)?.record?.turns;
+// the runner reads it (readJudgment in its src/grade/adjudicate.ts, given
+// `turns.at(-1) ?? ""`): one valid structured JSON `cant_tell` object (or
+// legacy `VERDICT: unknown` line), no text, or text that fails both forms
+// (or was stopped as a provider refusal/filter). A judge session whose
+// record is gone ends the run.
+function judgeKind(entry) {
+  const rec = readJsonFile(entry.file)?.record;
+  const turns = rec?.turns;
   if (!Array.isArray(turns)) throw new Stop(EXIT.incomplete, 'RUN_INCOMPLETE', 'JUDGE_RECORD_MISSING');
   const text = String(turns.at(-1) ?? '').trim();
-  return !text ? 'no_text' : /^VERDICT:\s*unknown\.?$/i.test(text) ? 'unknown' : 'format';
+  if (!text) return 'no_text';
+  const stopClass = rec?.provider_stop?.class ?? entry.stopClass;
+  if (stopClass === 'refusal' || stopClass === 'filtered') return 'format';
+  return /^VERDICT:\s*unknown\.?$/i.test(text) || isStructuredUnknown(text) ? 'unknown' : 'format';
 }
 
 // The sessions the wrapper's status file counts per model and case, under
