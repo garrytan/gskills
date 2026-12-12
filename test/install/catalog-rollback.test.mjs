@@ -1274,3 +1274,163 @@ test('post-rollback cleanup (OpenClaw pins, host launcher, rollback hold, sync s
   expect(runScenario('incomplete', false, { stripAppModules: false })).toEqual(cliBase);
   expect(runScenario('retry', false, { stripAppModules: false })).toEqual(cliBase);
 }, 120_000);
+
+test('interrupted Codex migration rollback eligibility and malformed journal shapes hold consistently across both entry points', () => {
+  const setupMigFixture = (label) => {
+    const root = testDir('codex-mig-elig-' + label);
+    const shim = shimBin(root, { codex: '#!/bin/sh\nexit 0\n' });
+    const env = makeEnv(root, { PATH: shim + ':' + process.env.PATH, GSKILLS_STATE_ROOT: path.join(root, 'resolver') });
+    ok(install(REPO, ['--standalone', '--harness', 'codex', '--yes'], env));
+    const paths = gskillsPaths(env);
+
+    // Edit an installed skill so saveBeforeRestore() would create ~/.gskills/mine if it erroneously ran.
+    const anySkill = fs.readdirSync(paths.skills).find((d) => fs.existsSync(path.join(paths.skills, d, 'SKILL.md')));
+    if (anySkill) fs.appendFileSync(path.join(paths.skills, anySkill, 'SKILL.md'), '\n# local edit\n');
+    expect(fs.existsSync(paths.mine)).toBe(false);
+
+    const migId = 'mig-interrupted-' + label;
+    const backupDir = path.join(paths.gskills, 'migrations', migId);
+    const symlinksDir = path.join(backupDir, 'symlinks');
+    fs.mkdirSync(symlinksDir, { recursive: true, mode: 0o700 });
+    const targetSkill = path.join(root, 'ext-skill');
+    fs.mkdirSync(targetSkill, { recursive: true });
+    fs.writeFileSync(path.join(targetSkill, 'SKILL.md'), '# external skill\n');
+    const origLink = path.join(root, 'home', '.codex', 'skills', 'ext-skill');
+    fs.mkdirSync(path.dirname(origLink), { recursive: true });
+    const backupLink = path.join(symlinksDir, 'ext-skill');
+    fs.symlinkSync(targetSkill, backupLink);
+    const manifestPath = path.join(backupDir, 'manifest.json');
+    writeJson(manifestPath, {
+      schema_version: 1,
+      id: migId,
+      status: 'in_progress',
+      symlinks: [{ skill: 'ext-skill', original_path: origLink, link_target: targetSkill, backup_link_path: backupLink }],
+    });
+    const ptrPath = path.join(paths.gskills, 'codex-migration-active.json');
+    writeJson(ptrPath, { migration_id: migId, backup_dir: backupDir, manifest_path: manifestPath });
+    return { root, env, paths, origLink, targetSkill, ptrPath, manifestPath };
+  };
+
+  const runUndo = (useInstaller, env, args = []) => (useInstaller
+    ? install(REPO, ['--rollback', '--json', ...args], env)
+    : gskills(['rollback', '--json', ...args], env));
+
+  // 1) Absent and settled (rolled_back, complete w/ different migration id, legacy done) journals:
+  //    - --host-steps-done and --host-steps-done --dry-run refuse with exit 2 GSKILLS_USAGE (no link/pointer/mine mutations).
+  //    - --dry-run previews without mutating link/pointer/mine.
+  //    - plain rollback recovers the interrupted Codex symlink and clears pointer.
+  const settledModes = [
+    ['absent', (f) => fs.rmSync(f.paths.journal, { force: true })],
+    ['rolled_back', (f) => writeJson(f.paths.journal, { schema_version: 1, id: 'old-rb', status: 'rolled_back', touched: [] })],
+    ['complete_other', (f) => writeJson(f.paths.journal, { schema_version: 1, id: 'old-ok', status: 'complete', touched: [], codex_migration: { id: 'other-mig' } })],
+    ['legacy_done', (f) => writeJson(f.paths.journal, { schema_version: 1, id: 'old-done', status: 'done', steps: [], touched: [] })],
+  ];
+  for (const useInstaller of [false, true]) {
+    for (const [label, setJournal] of settledModes) {
+      const f = setupMigFixture(label + '-' + (useInstaller ? 'inst' : 'cli'));
+      setJournal(f);
+
+      for (const badArgs of [['--host-steps-done', '--dry-run'], ['--host-steps-done']]) {
+        const res = runUndo(useInstaller, f.env, badArgs);
+        expect(res.status, label + ' ' + badArgs.join(' ') + ': ' + res.out).toBe(2);
+        expect(jsonError(res)?.code).toBe('GSKILLS_USAGE');
+        expect(jsonError(res)?.side_effects).toBe('none');
+        expect(fs.lstatSync(f.origLink, { throwIfNoEntry: false })).toBeUndefined();
+        expect(fs.existsSync(f.ptrPath)).toBe(true);
+        expect(fs.existsSync(f.paths.mine)).toBe(false);
+      }
+
+      // Dry-run previews recovery with zero writes.
+      const dry = runUndo(useInstaller, f.env, ['--dry-run']);
+      ok(dry);
+      expect(dry.stdout).toContain('would recover interrupted Codex migration');
+      expect(fs.lstatSync(f.origLink, { throwIfNoEntry: false })).toBeUndefined();
+      expect(fs.existsSync(f.ptrPath)).toBe(true);
+      expect(fs.existsSync(f.paths.mine)).toBe(false);
+
+      // Legitimate interrupted recovery restores the symlink and clears the pointer.
+      ok(runUndo(useInstaller, f.env));
+      const linkStat = fs.lstatSync(f.origLink, { throwIfNoEntry: false });
+      expect(linkStat?.isSymbolicLink()).toBe(true);
+      expect(fs.readlinkSync(f.origLink)).toBe(f.targetSkill);
+      expect(fs.existsSync(f.ptrPath)).toBe(false);
+    }
+
+    // 2) Legitimately rollback_incomplete journal + active migration pointer:
+    //    - --host-steps-done --dry-run refuses with exit 2 GSKILLS_USAGE (zero mutations).
+    //    - --host-steps-done completes rollback and restores the active Codex migration symlink.
+    const fInc = setupMigFixture('inc-' + (useInstaller ? 'inst' : 'cli'));
+    writeJson(fInc.paths.journal, {
+      schema_version: 1,
+      id: 'inc-mig',
+      status: 'rollback_incomplete',
+      rollback_incomplete: true,
+      touched_restored: true,
+      touched: [],
+      ops: [{ id: 'op-1', kind: 'muse_plugin_detach', target: '/muse-x', status: 'applied', inverse_argv: ['muse', 'detach'] }],
+      unhandled_ops: [{ id: 'op-1', kind: 'muse_plugin_detach', target: '/muse-x', inverse_argv: ['muse', 'detach'] }],
+    });
+    const incDry = runUndo(useInstaller, fInc.env, ['--host-steps-done', '--dry-run']);
+    expect(incDry.status, incDry.out).toBe(2);
+    expect(jsonError(incDry)?.code).toBe('GSKILLS_USAGE');
+    expect(fs.lstatSync(fInc.origLink, { throwIfNoEntry: false })).toBeUndefined();
+    expect(fs.existsSync(fInc.ptrPath)).toBe(true);
+    expect(readJson(fInc.paths.journal).status).toBe('rollback_incomplete');
+
+    ok(runUndo(useInstaller, fInc.env, ['--host-steps-done']));
+    expect(readJson(fInc.paths.journal).status).toBe('rolled_back');
+    expect(fs.lstatSync(fInc.origLink, { throwIfNoEntry: false })?.isSymbolicLink()).toBe(true);
+    expect(fs.existsSync(fInc.ptrPath)).toBe(false);
+
+    // 3) Untrusted journal (corrupt JSON, symlink, unknown status, malformed shapes) + active migration pointer:
+    //    - NEVER enters interruptedOnly; fails closed on BOTH entry points with GSKILLS_PARTIAL_INSTALL, zero mutations.
+    const badJournals = [
+      ['corrupt', (p) => fs.writeFileSync(p, '{not-json')],
+      ['symlink', (p) => { const t = p + '.target'; writeJson(t, { schema_version: 1, id: 's', status: 'complete', touched: [] }); fs.symlinkSync(t, p); }],
+      ['unknown_status', (p) => writeJson(p, { schema_version: 1, id: 'u', status: 'mystery', touched: [] })],
+      ['null_root', (p) => fs.writeFileSync(p, 'null')],
+      ['array_root', (p) => fs.writeFileSync(p, '[]')],
+      ['missing_touched', (p) => writeJson(p, { schema_version: 1, id: 'm', status: 'complete' })],
+      ['non_array_touched', (p) => writeJson(p, { schema_version: 1, id: 'm2', status: 'complete', touched: 'bad' })],
+      ['bad_touched_entry', (p) => writeJson(p, { schema_version: 1, id: 'm3', status: 'complete', touched: [null] })],
+      ['bad_unhandled_ops', (p) => writeJson(p, { schema_version: 1, id: 'm4', status: 'rollback_incomplete', touched_restored: true, unhandled_ops: 'bad' })],
+      ['bad_ops', (p) => writeJson(p, { schema_version: 1, id: 'm5', status: 'complete', touched: [], ops: 'bad' })],
+      ['bad_cleanup', (p) => writeJson(p, { schema_version: 1, id: 'm6', status: 'complete', touched: [], rollback_cleanup: 'bad' })],
+    ];
+    for (const [bLabel, writeBad] of badJournals) {
+      const fBad = setupMigFixture('bad-' + bLabel + '-' + (useInstaller ? 'inst' : 'cli'));
+      fs.rmSync(fBad.paths.journal, { force: true });
+      writeBad(fBad.paths.journal);
+
+      // Malformed shapes never throw raw TypeError in takeLock / doctor / status.
+      if (!useInstaller) {
+        let lockErr = null;
+        try { const u = takeLock(fBad.paths, fBad.env); u(); } catch (e) { lockErr = e; }
+        expect(lockErr?.code, bLabel + ' takeLock').toBe('GSKILLS_PARTIAL_INSTALL');
+        expect(lockErr?.side, bLabel + ' takeLock').toBe('none');
+        expect(doctor(fBad.paths, fBad.env).code, bLabel + ' doctor').toBe('GSKILLS_PARTIAL_INSTALL');
+        const stRes = gskills(['status', '--json'], fBad.env);
+        ok(stRes);
+        expect(JSON.parse(stRes.stdout).rollback?.status, bLabel + ' status').toBe('untrusted');
+      }
+
+      for (const extraArgs of [[], ['--host-steps-done']]) {
+        const res = runUndo(useInstaller, fBad.env, extraArgs);
+        const err = refuse(res, 'GSKILLS_PARTIAL_INSTALL');
+        expect(err.side_effects, bLabel).toBe('none');
+        expect(err.context?.reason, bLabel).toBe('untrusted_journal');
+        expect(fs.lstatSync(fBad.origLink, { throwIfNoEntry: false })).toBeUndefined();
+        expect(fs.existsSync(fBad.ptrPath)).toBe(true);
+        expect(fs.existsSync(fBad.paths.mine)).toBe(false);
+      }
+
+      const dryBad = runUndo(useInstaller, fBad.env, ['--host-steps-done', '--dry-run']);
+      expect(dryBad.status, bLabel + ' hsd dry-run').toBe(2);
+      expect(jsonError(dryBad)?.code).toBe('GSKILLS_USAGE');
+      expect(fs.lstatSync(fBad.origLink, { throwIfNoEntry: false })).toBeUndefined();
+      expect(fs.existsSync(fBad.ptrPath)).toBe(true);
+      expect(fs.existsSync(fBad.paths.mine)).toBe(false);
+    }
+  }
+}, 180_000);
+
