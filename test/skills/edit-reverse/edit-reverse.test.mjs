@@ -279,6 +279,26 @@ describe("edit-reverse: no partial numbers, and nothing fetched", () => {
     expect(readFileSync(join(out, "frames", "001.jpg"), "utf8")).toBe("frame");
   });
 
+  test("build skips clip artwork but accepts audio-only music", () => {
+    const d = video();
+    const music = join(d, "bed.mp3");
+    writeFileSync(music, "music");
+    const fake = fakeRun();
+    const run = (bin, args) => {
+      if (bin !== "ffprobe") return fake.run(bin, args);
+      const streams = args.at(-1) === music ? [{ codec_type: "audio" }] : [
+        { codec_type: "video", disposition: { attached_pic: 1 } },
+        { codec_type: "video", duration: "3" },
+      ];
+      return ok(JSON.stringify({ streams }));
+    };
+    const edl = [{ src: join(d, "ref.mp4"), in: 0, out: 2 }];
+    expect(build(edl, join(d, "cut.mp4"), { music, run }).ok).toBe(true);
+    const graph = filterOf(fake.calls.find(c => c.includes("-filter_complex")));
+    expect(graph).toContain("[0:V:0]scale");
+    expect(graph).toContain("[1:a]volume");
+  });
+
   for (const problem of ["missing", "empty", "undecodable"]) {
     test(`a zero exit cannot publish or reuse stale files when frame two is ${problem}`, () => {
       const d = video();
