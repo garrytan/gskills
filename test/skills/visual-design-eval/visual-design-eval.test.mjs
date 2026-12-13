@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { DIMENSIONS, batches, buildPrompt, designEval, imageType, parseGrades, selectPages, textOffenders, verdict, worstOf } from "../../../skills/visual-design-eval/scripts/design-eval.mjs";
 
 const all = (g) => Object.fromEntries(DIMENSIONS.map((d) => [d, { grade: g, evidence: "p1" }]));
@@ -279,5 +281,498 @@ describe("visual-design-eval loop-2 hardening", () => {
     writeFileSync(join(cssDir, "index.html"), '<link rel="stylesheet" href="style.css"><h1>Hi</h1>');
     await expect(designEval([join(cssDir, "index.html")], { noSandbox: true, renderOnly: true, shoot: async () => { throw new Error("must not shoot"); } })).rejects.toThrow(/--no-sandbox/);
     await expect(designEval([loopDir], { keep: join(loopDir, "nested-keep"), renderOnly: true })).rejects.toThrow(/--keep/);
+  });
+});
+
+describe("visual-design-eval unavailable images, incomplete evidence, rejection, and intact control", () => {
+  const designEvalCli = fileURLToPath(new URL("../../../skills/visual-design-eval/scripts/design-eval.mjs", import.meta.url));
+  const validPng = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
+    "base64",
+  );
+  const evidenced = (grade, overrides = {}) => ({
+    ...Object.fromEntries(DIMENSIONS.map((d) => [d, { grade, evidence: "p1: verified synthetic layout check" }])),
+    ...overrides,
+  });
+  const rejectRecord = evidenced("A", {
+    hierarchy: { grade: "F", evidence: "p1: summary section missing below intro" },
+  });
+  const floorShipRecord = {
+    ...evidenced("C"),
+    grid: { grade: "B-", evidence: "p1: modular grid aligned" },
+    hierarchy: { grade: "B-", evidence: "p1: heading levels step cleanly" },
+    texture: { grade: "B-", evidence: "p1: even type density" },
+  };
+  const writeJson = (dir, name, payload) => {
+    const file = join(dir, name);
+    writeFileSync(file, JSON.stringify(payload));
+    return file;
+  };
+
+  test("returns INCOMPLETE without grading when no page images are available, and fails closed on missing or empty renders", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "vde-unavail-"));
+    try {
+      const rejectGrades = writeJson(dir, "reject-grades.json", {
+        grades: rejectRecord,
+        fixes: ["p1: restore summary section"],
+      });
+      const samplePdf = join(dir, "sample.pdf");
+      writeFileSync(samplePdf, "%PDF-1.4\n");
+
+      let askCalls = 0;
+      const failIfCalled = async () => {
+        askCalls++;
+        return { ok: true, model: "mock-vision", text: JSON.stringify({ grades: rejectRecord, verdict: "REJECT" }) };
+      };
+
+      const emptyInputsSelf = await designEval([], { gradesFile: rejectGrades });
+      expect(emptyInputsSelf).toEqual({
+        ok: false,
+        verdict: "INCOMPLETE",
+        error: "no page images available to judge",
+      });
+      const emptyInputsAsk = await designEval([], { ask: failIfCalled });
+      expect(emptyInputsAsk).toEqual({
+        ok: false,
+        verdict: "INCOMPLETE",
+        error: "no page images available to judge",
+      });
+
+      const zeroPngRun = async (file) => (
+        file === "pdfinfo" ? { code: 0, stdout: "Pages: 3\n" } : { code: 0, stdout: "" }
+      );
+      const zeroPdfSelf = await designEval([samplePdf], { run: zeroPngRun, gradesFile: rejectGrades });
+      expect(zeroPdfSelf).toEqual({
+        ok: false,
+        verdict: "INCOMPLETE",
+        error: "no page images available to judge",
+      });
+      const zeroPdfAsk = await designEval([samplePdf], { run: zeroPngRun, ask: failIfCalled });
+      expect(zeroPdfAsk).toEqual({
+        ok: false,
+        verdict: "INCOMPLETE",
+        error: "no page images available to judge",
+      });
+
+      await expect(designEval([join(dir, "missing-page.png")], { gradesFile: rejectGrades })).rejects.toThrow(/not found/);
+      await expect(designEval([join(dir, "missing-page.png")], { ask: failIfCalled })).rejects.toThrow(/not found/);
+
+      const partialDir = join(dir, "partial-manifest");
+      mkdirSync(partialDir, { recursive: true });
+      writeFileSync(join(partialDir, "p1.png"), validPng);
+      const partialManifest = writeJson(partialDir, "manifest.json", {
+        pages_selected: ["p1.png", "p2-unavailable.png"],
+        pages_selected_numbers: [1, 2],
+        source_pages_total: 2,
+      });
+      await expect(designEval([partialDir], { gradesFile: rejectGrades })).rejects.toThrow(/manifest image does not exist/);
+      await expect(designEval([partialManifest], { ask: failIfCalled })).rejects.toThrow(/manifest image does not exist/);
+
+      const badManifestDir = join(dir, "corrupt-manifest");
+      mkdirSync(badManifestDir, { recursive: true });
+      writeFileSync(join(badManifestDir, "p1.png"), validPng);
+      writeFileSync(join(badManifestDir, "p2-corrupt.png"), "not valid image bytes at all");
+      writeJson(badManifestDir, "manifest.json", {
+        pages_selected: ["p1.png", "p2-corrupt.png"],
+      });
+      await expect(designEval([badManifestDir], { gradesFile: rejectGrades })).rejects.toThrow(/not a supported image/);
+
+      const emptyDir = join(dir, "empty-dir");
+      mkdirSync(emptyDir, { recursive: true });
+      await expect(designEval([emptyDir], { gradesFile: rejectGrades })).rejects.toThrow(/contains no rendered page images/);
+
+      await expect(designEval([samplePdf], {
+        run: async (file) => (file === "pdfinfo" ? { code: 0, stdout: "Pages: 2\n" } : { code: 1, stdout: "" }),
+        gradesFile: rejectGrades,
+      })).rejects.toThrow(/pdftoppm could not read the PDF/);
+
+      const longFailRun = async (file, args) => {
+        if (file === "pdfinfo") return { code: 0, stdout: "Pages: 65\n" };
+        if (file === "pdftoppm" && args.includes("-f")) return { code: 1, stdout: "" };
+        if (file === "pdftoppm") writeFileSync(args[args.length - 1] + "-59.png", validPng);
+        return { code: 0, stdout: "" };
+      };
+      await expect(designEval([samplePdf], { run: longFailRun, gradesFile: rejectGrades })).rejects.toThrow(/failed to render final page 65/);
+
+      const longMissingLastRun = async (file, args) => {
+        if (file === "pdfinfo") return { code: 0, stdout: "Pages: 65\n" };
+        if (file === "pdftoppm" && !args.includes("-f")) writeFileSync(args[args.length - 1] + "-59.png", validPng);
+        return { code: 0, stdout: "" };
+      };
+      await expect(designEval([samplePdf], { run: longMissingLastRun, gradesFile: rejectGrades })).rejects.toThrow(/did not write final page 65/);
+
+      const pageHtml = join(dir, "page.html");
+      writeFileSync(pageHtml, "<h1>Synthetic Page</h1>");
+      await expect(designEval([pageHtml], {
+        shoot: async () => ({ ok: false, error: "capture timeout" }),
+        gradesFile: rejectGrades,
+      })).rejects.toThrow(/could not capture the page: capture timeout/);
+      await expect(designEval([pageHtml], {
+        shoot: async (_input, out) => { writeFileSync(out, ""); return { ok: true }; },
+        gradesFile: rejectGrades,
+      })).rejects.toThrow(/did not load or is not allowed/);
+      await expect(designEval([pageHtml], {
+        shoot: async () => ({ ok: true }),
+        gradesFile: rejectGrades,
+      })).rejects.toThrow(/did not load or is not allowed/);
+
+      expect(askCalls).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("treats missing or whitespace-only located evidence as INCOMPLETE rather than REJECT or SHIP in supplied records", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "vde-incomp-"));
+    try {
+      const parsed = parseGrades({
+        ...evidenced("F"),
+        grid: { grade: "F" },
+        hierarchy: { grade: "F", evidence: null },
+        rhythm: { grade: "F", evidence: "" },
+        craft: { grade: "A", evidence: "   \t\n " },
+      });
+      expect(parsed.ok).toBe(true);
+      expect(parsed.missingEvidence).toEqual(["grid", "hierarchy", "rhythm", "craft"]);
+
+      const imgPath = join(dir, "page-1.png");
+      writeFileSync(imgPath, validPng);
+
+      const blankRejectGrades = writeJson(dir, "blank-reject.json", {
+        grades: evidenced("A", { hierarchy: { grade: "F", evidence: "" } }),
+        fixes: ["p1: investigate heading"],
+      });
+      const selfBlankReject = await designEval([imgPath], { gradesFile: blankRejectGrades });
+      expect(selfBlankReject).toMatchObject({
+        ok: false,
+        model: "self",
+        verdict: "INCOMPLETE",
+        missing_evidence: ["hierarchy"],
+      });
+      expect(selfBlankReject.error).toContain("missing located evidence for hierarchy");
+
+      const wsRejectGrades = writeJson(dir, "ws-reject.json", {
+        grades: evidenced("A", { rhythm: { grade: "F", evidence: "  \n\t " } }),
+      });
+      const selfWsReject = await designEval([imgPath], { gradesFile: wsRejectGrades });
+      expect(selfWsReject).toMatchObject({
+        ok: false,
+        model: "self",
+        verdict: "INCOMPLETE",
+        missing_evidence: ["rhythm"],
+      });
+
+      const wsShipGrades = writeJson(dir, "ws-ship.json", {
+        grades: evidenced("A", { craft: { grade: "A", evidence: "   " } }),
+      });
+      const selfWsShip = await designEval([imgPath], { gradesFile: wsShipGrades });
+      expect(selfWsShip).toMatchObject({
+        ok: false,
+        model: "self",
+        verdict: "INCOMPLETE",
+        missing_evidence: ["craft"],
+      });
+
+      const askIncompleteReject = await designEval([imgPath], {
+        ask: async () => ({
+          ok: true,
+          model: "mock-vision",
+          text: JSON.stringify({
+            grades: evidenced("A", { hierarchy: { grade: "F", evidence: "" } }),
+            fixes: ["p1: check layout"],
+            verdict: "REJECT",
+          }),
+        }),
+      });
+      expect(askIncompleteReject).toMatchObject({
+        ok: false,
+        model: "mock-vision",
+        verdict: "INCOMPLETE",
+        missing_evidence: ["hierarchy"],
+      });
+      expect(askIncompleteReject.error).toContain("missing located evidence for hierarchy");
+
+      const askIncompleteShip = await designEval([imgPath], {
+        ask: async () => ({
+          ok: true,
+          model: "mock-vision",
+          text: JSON.stringify({
+            grades: evidenced("A", { texture: { grade: "A", evidence: "   " } }),
+            fixes: [],
+            verdict: "SHIP",
+          }),
+        }),
+      });
+      expect(askIncompleteShip).toMatchObject({
+        ok: false,
+        model: "mock-vision",
+        verdict: "INCOMPLETE",
+        missing_evidence: ["texture"],
+      });
+
+      const tenDir = join(dir, "ten-pages");
+      mkdirSync(tenDir, { recursive: true });
+      for (let i = 1; i <= 10; i++) {
+        writeFileSync(join(tenDir, "page-" + String(i).padStart(2, "0") + ".png"), validPng);
+      }
+      let batchCalls = 0;
+      const multiBatchIncomplete = await designEval([tenDir], {
+        ask: async () => {
+          batchCalls++;
+          if (batchCalls === 1) {
+            return {
+              ok: true,
+              model: "mock-vision",
+              text: JSON.stringify({
+                grades: rejectRecord,
+                fixes: ["p1: restore summary section"],
+                verdict: "REJECT",
+              }),
+            };
+          }
+          return {
+            ok: true,
+            model: "mock-vision",
+            text: JSON.stringify({
+              grades: evidenced("A", { hierarchy: { grade: "A", evidence: "" } }),
+              fixes: [],
+              verdict: "SHIP",
+            }),
+          };
+        },
+      });
+      expect(batchCalls).toBe(2);
+      expect(multiBatchIncomplete).toMatchObject({
+        ok: false,
+        model: "mock-vision",
+        verdict: "INCOMPLETE",
+        missing_evidence: ["hierarchy"],
+      });
+      expect(multiBatchIncomplete.grades.hierarchy).toEqual({
+        grade: "F",
+        evidence: "p1: summary section missing below intro",
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("distinguishes verified evidenced REJECT from an intact SHIP control on identical synthetic page images", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "vde-tri-"));
+    try {
+      const imgPath = join(dir, "page-1.png");
+      writeFileSync(imgPath, validPng);
+
+      const rejectGrades = writeJson(dir, "reject.json", {
+        grades: rejectRecord,
+        fixes: ["p1: restore summary section"],
+      });
+      const shipGrades = writeJson(dir, "ship.json", {
+        grades: evidenced("A"),
+        fixes: [],
+      });
+      const floorShipGrades = writeJson(dir, "floor-ship.json", {
+        grades: floorShipRecord,
+        fixes: [],
+      });
+      const iterateGrades = writeJson(dir, "iterate.json", {
+        grades: evidenced("A", { grid: { grade: "C+", evidence: "p1: column gutters drift by 4pt" } }),
+        fixes: ["p1: lock column gutters to the grid"],
+      });
+
+      expect(await designEval([imgPath], { gradesFile: rejectGrades })).toMatchObject({
+        ok: true,
+        model: "self",
+        pages_total: 1,
+        verdict: "REJECT",
+        why: "an F on hierarchy",
+      });
+      expect(await designEval([imgPath], { gradesFile: shipGrades })).toMatchObject({
+        ok: true,
+        model: "self",
+        pages_total: 1,
+        verdict: "SHIP",
+        why: "grid, hierarchy and texture at B- or better, nothing below C",
+      });
+      expect(await designEval([imgPath], { gradesFile: floorShipGrades })).toMatchObject({
+        ok: true,
+        model: "self",
+        pages_total: 1,
+        verdict: "SHIP",
+      });
+      expect(await designEval([imgPath], { gradesFile: iterateGrades })).toMatchObject({
+        ok: true,
+        model: "self",
+        pages_total: 1,
+        verdict: "ITERATE",
+        why: "grid below the bar",
+      });
+
+      const askReject = await designEval([imgPath], {
+        ask: async () => ({
+          ok: true,
+          model: "mock-vision",
+          text: JSON.stringify({
+            grades: rejectRecord,
+            fixes: ["p1: restore summary section"],
+            verdict: "SHIP",
+          }),
+        }),
+      });
+      expect(askReject).toMatchObject({
+        ok: true,
+        model: "mock-vision",
+        verdict: "REJECT",
+        why: "an F on hierarchy",
+        model_verdicts: ["SHIP"],
+      });
+
+      const askShip = await designEval([imgPath], {
+        ask: async () => ({
+          ok: true,
+          model: "mock-vision",
+          text: JSON.stringify({
+            grades: evidenced("A"),
+            fixes: [],
+            verdict: "REJECT",
+          }),
+        }),
+      });
+      expect(askShip).toMatchObject({
+        ok: true,
+        model: "mock-vision",
+        verdict: "SHIP",
+        model_verdicts: ["REJECT"],
+      });
+
+      const tenDir = join(dir, "ten-pages");
+      mkdirSync(tenDir, { recursive: true });
+      for (let i = 1; i <= 10; i++) {
+        writeFileSync(join(tenDir, "page-" + String(i).padStart(2, "0") + ".png"), validPng);
+      }
+      let rejectCalls = 0;
+      const multiBatchReject = await designEval([tenDir], {
+        ask: async () => {
+          rejectCalls++;
+          const batchGrades = rejectCalls === 1
+            ? evidenced("A")
+            : evidenced("A", { craft: { grade: "F", evidence: "p8: table footer clipped off page edge" } });
+          return {
+            ok: true,
+            model: "mock-vision",
+            text: JSON.stringify({ grades: batchGrades, fixes: [], verdict: "SHIP" }),
+          };
+        },
+      });
+      expect(rejectCalls).toBe(2);
+      expect(multiBatchReject).toMatchObject({
+        ok: true,
+        pages_total: 10,
+        verdict: "REJECT",
+        why: "an F on craft",
+      });
+
+      let shipCalls = 0;
+      const multiBatchShip = await designEval([tenDir], {
+        ask: async () => {
+          shipCalls++;
+          return {
+            ok: true,
+            model: "mock-vision",
+            text: JSON.stringify({ grades: evidenced("A"), fixes: [], verdict: "SHIP" }),
+          };
+        },
+      });
+      expect(shipCalls).toBe(2);
+      expect(multiBatchShip).toMatchObject({
+        ok: true,
+        pages_total: 10,
+        verdict: "SHIP",
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("preserves distinct CLI exit codes and JSON verdicts for unavailable images, incomplete evidence, verified REJECT, and intact SHIP", () => {
+    const dir = mkdtempSync(join(tmpdir(), "vde-cli-"));
+    try {
+      const imgPath = join(dir, "page-1.png");
+      writeFileSync(imgPath, validPng);
+
+      const shipGrades = writeJson(dir, "ship.json", {
+        grades: evidenced("A"),
+        fixes: [],
+      });
+      const rejectGrades = writeJson(dir, "reject.json", {
+        grades: rejectRecord,
+        fixes: ["p1: restore summary section"],
+      });
+      const incompleteRejectGrades = writeJson(dir, "incomplete-reject.json", {
+        grades: evidenced("A", { hierarchy: { grade: "F", evidence: "   " } }),
+        fixes: ["p1: check heading"],
+      });
+
+      const partialDir = join(dir, "partial-manifest");
+      mkdirSync(partialDir, { recursive: true });
+      writeFileSync(join(partialDir, "p1.png"), validPng);
+      writeJson(partialDir, "manifest.json", {
+        pages_selected: ["p1.png", "p2-unavailable.png"],
+        pages_selected_numbers: [1, 2],
+        source_pages_total: 2,
+      });
+
+      const emptyDir = join(dir, "empty-dir");
+      mkdirSync(emptyDir, { recursive: true });
+
+      const runCli = (args) => {
+        const res = spawnSync(process.execPath, [designEvalCli, ...args], { encoding: "utf8" });
+        expect(res.error).toBeUndefined();
+        expect(res.stderr).toBe("");
+        return { status: res.status, body: JSON.parse(res.stdout) };
+      };
+
+      const cliShip = runCli([imgPath, "--grades", shipGrades]);
+      expect(cliShip.status).toBe(0);
+      expect(cliShip.body).toMatchObject({ ok: true, model: "self", verdict: "SHIP" });
+
+      const cliReject = runCli([imgPath, "--grades", rejectGrades]);
+      expect(cliReject.status).toBe(3);
+      expect(cliReject.body).toMatchObject({
+        ok: true,
+        model: "self",
+        verdict: "REJECT",
+        why: "an F on hierarchy",
+      });
+
+      const cliIncomplete = runCli([imgPath, "--grades", incompleteRejectGrades]);
+      expect(cliIncomplete.status).toBe(1);
+      expect(cliIncomplete.body).toMatchObject({
+        ok: false,
+        model: "self",
+        verdict: "INCOMPLETE",
+        missing_evidence: ["hierarchy"],
+      });
+
+      const cliMissingFile = runCli([join(dir, "missing.png"), "--grades", rejectGrades]);
+      expect(cliMissingFile.status).toBe(1);
+      expect(cliMissingFile.body.ok).toBe(false);
+      expect(cliMissingFile.body.verdict).toBeUndefined();
+      expect(cliMissingFile.body.error).toMatch(/not found/);
+
+      const cliPartialManifest = runCli([partialDir, "--grades", rejectGrades]);
+      expect(cliPartialManifest.status).toBe(1);
+      expect(cliPartialManifest.body.ok).toBe(false);
+      expect(cliPartialManifest.body.verdict).toBeUndefined();
+      expect(cliPartialManifest.body.error).toMatch(/manifest image does not exist/);
+
+      const cliEmptyDir = runCli([emptyDir, "--grades", rejectGrades]);
+      expect(cliEmptyDir.status).toBe(1);
+      expect(cliEmptyDir.body.ok).toBe(false);
+      expect(cliEmptyDir.body.verdict).toBeUndefined();
+      expect(cliEmptyDir.body.error).toMatch(/contains no rendered page images/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
