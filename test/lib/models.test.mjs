@@ -17,7 +17,7 @@ test("prepared requests pin provider, model, URL and bytes without publishing au
   const calls = [], attempts = [];
   const fetchImpl = async (url, init) => {
     calls.push([url, init.body, init.headers["x-api-key"], init.redirect]);
-    return calls.length === 1 ? new Response(null, { status: 429 }) : Response.json({ content: [{ type: "text", text: "read" }] });
+    return calls.length === 1 ? new Response(null, { status: 429 }) : Response.json({ stop_reason: "end_turn", content: [{ type: "text", text: "read" }] });
   };
   const opts = { preparedRequest, env: KEYS, fetchImpl, redirect: "error", beforeAttempt: (n) => attempts.push(n) };
   expect((await askModel(model.id, "changed", opts)).text).toBe("read");
@@ -160,6 +160,19 @@ test("each provider's reply text is read", async () => {
   for (const [id, body] of Object.entries(replies)) {
     const { impl } = stub([200, body]);
     expect((await askModel(id, "hello", { roster, env: KEYS, fetchImpl: impl })).text.length).toBe(1);
+  }
+});
+
+test("ordinary callers still read text without the essay review completion contract", async () => {
+  for (const [id, body] of [
+    ["claude-opus-5-5", { stop_reason: "pause_turn", content: [{ type: "text", text: "partial" }] }],
+    ["gpt-6.3-astra", { status: "in_progress", output: [{ content: [{ type: "output_text", text: "partial" }] }] }],
+    ["gemini-4-hydrogen", { candidates: [{ finishReason: "OTHER", content: { parts: [{ text: "partial" }] } }] }],
+    ["grok-4.7", { choices: [{ finish_reason: "content_filter", message: { content: "partial" } }] }],
+  ]) {
+    const { impl, calls } = stub([200, body]);
+    expect(await askModel(id, "hello", { roster, env: KEYS, fetchImpl: impl })).toEqual({ ok: true, model: id, text: "partial" });
+    expect(calls).toHaveLength(1);
   }
 });
 

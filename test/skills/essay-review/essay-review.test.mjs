@@ -97,7 +97,7 @@ test("a live withdrawal inside the first send withholds the second recipient", a
 function reply(url, text = "review", model = "served-v1", finish = "end_turn") {
   return Response.json(url.includes("anthropic")
     ? { model, content: [{ type: "text", text }], stop_reason: finish }
-    : { model, output: [{ content: [{ type: "output_text", text }] }] });
+    : { model, status: "completed", output: [{ type: "message", status: "completed", content: [{ type: "output_text", text }] }] });
 }
 
 async function scenario(check, text = "Public blue kite.") {
@@ -415,6 +415,71 @@ test("private text spanning a literal redaction label is still scrubbed", () => 
   expect(result.stdout).not.toContain("synthetic");
   for (const { body } of s.calls) expect(body).not.toContain("synthetic");
 }, "Keep this. [PRIVATE]synthetic [REDACTED] phrase[/PRIVATE] synthetic [REDACTED] phrase"));
+
+const critique = "Move the example to the opening paragraph.";
+const message = { type: "message", status: "completed", content: [{ type: "output_text", text: critique }] };
+const candidate = { finishReason: "STOP", content: { parts: [{ text: critique }] } };
+const choice = { finish_reason: "stop", message: { content: critique } };
+const anthropic = { stop_reason: "end_turn", content: [{ type: "text", text: critique }] };
+const openai = { status: "completed", output: [
+  { type: "reasoning", summary: [] },
+  { ...message, phase: "commentary", content: [{ type: "output_text", text: "Still thinking." }] },
+  { ...message, phase: "final_answer" },
+] };
+
+for (const [provider, complete, interrupted] of [
+  ["anthropic", anthropic, [
+    ...[undefined, null, "unknown", "model_context_window_exceeded", "pause_turn", "tool_use", "stop_sequence"]
+      .map((stop_reason) => ({ ...anthropic, stop_reason })),
+    { ...anthropic, stop_sequence: "early" },
+    { ...anthropic, content: [...anthropic.content, { type: "tool_use" }] },
+  ]],
+  ["openai", openai, [
+    ...[undefined, null, "unknown", "queued", "in_progress"].flatMap((status) => [
+      { ...openai, status }, { ...openai, output: [{ ...message, status }] },
+    ]),
+    { ...openai, incomplete_details: { reason: "unknown" } },
+    { ...openai, output: [{ type: "reasoning", status: "incomplete" }, message] },
+    { ...openai, output: [{ ...message, phase: "commentary" }] },
+    { ...openai, output: [message, { type: "function_call", status: "completed" }] },
+  ]],
+  ["google", { candidates: [{ ...candidate, content: { parts: [{ thought: true, text: "Still thinking." }, { text: critique }] } }] }, [
+    ...[undefined, null, "UNKNOWN", "OTHER", "MALFORMED_FUNCTION_CALL"]
+      .map((finishReason) => ({ candidates: [{ ...candidate, finishReason }] })),
+    { candidates: [candidate, { ...candidate, finishReason: "OTHER" }] },
+    { candidates: [{ ...candidate, safetyRatings: [{ blocked: true }] }] },
+    { candidates: [{ ...candidate, content: { parts: [{ text: critique, thought: true }] } }] },
+  ]],
+  ["xai", { choices: [choice] }, [
+    ...[undefined, null, "unknown", "content_filter", "tool_calls"]
+      .map((finish_reason) => ({ choices: [{ ...choice, finish_reason }] })),
+    { choices: [choice, { ...choice, finish_reason: "length" }] },
+    { choices: [{ ...choice, message: { ...choice.message, tool_calls: [{ type: "function" }] } }] },
+  ]],
+]) {
+  test(`${provider}: only an affirmative ending publishes the same prose`, async () => {
+    for (const data of [complete, ...interrupted, { ...complete, error: { message: "interrupted" } }]) {
+      await scenario(async (s) => {
+        s.opts.roster = { models: { sample: { provider, label: "Sample" } }, panel: ["sample"] };
+        s.opts.env = { ...ENV, XAI_API_KEY: "sample-xai-value" };
+        await s.approve("--models", "sample");
+        s.onSend = () => Response.json(data);
+        const result = await s.send();
+        const ok = data === complete;
+        expect(s.calls).toHaveLength(1);
+        expect(result.code).toBe(ok ? 0 : 1);
+        expect(result.data.reviews[0]).toMatchObject({ ok, attempts: 1 });
+        expect(existsSync(s.out)).toBe(ok);
+        if (ok) {
+          expect(s.read(join(s.out, "1-sample.md")).trim()).toBe(critique);
+          expect(JSON.parse(s.read(join(s.out, "summary.json")))).toEqual(result.data);
+        } else {
+          expect(result.stdout + result.stderr).not.toContain(critique);
+        }
+      });
+    }
+  });
+}
 
 test("an unfinished response vetoes plausible text even when its message completed", async () => {
   for (const status of ["failed", "cancelled", "incomplete", "in_progress"]) {
@@ -796,7 +861,7 @@ describe("essay-review: complete vs interrupted review evidence (offline)", () =
       new Response(
         JSON.stringify(
           id === "o-1"
-            ? { model: "o-1-v1", output: [{ content: [{ type: "output_text", text: "1. FACTUAL ERRORS: none" }] }] }
+            ? { model: "o-1-v1", status: "completed", output: [{ type: "message", status: "completed", content: [{ type: "output_text", text: "1. FACTUAL ERRORS: none" }] }] }
             : { model: "a-1-v1", stop_reason: "end_turn", content: [{ type: "text", text: "1. FACTUAL ERRORS: none" }] },
         ),
         { status: 200, headers: { "content-type": "application/json" } },
