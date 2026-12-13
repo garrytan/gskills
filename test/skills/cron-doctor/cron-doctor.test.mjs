@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkJob, checkSource, doctor, readRuns, render } from "../../../skills/cron-doctor/scripts/doctor.mjs";
@@ -83,6 +83,25 @@ describe("cron doctor", () => {
     expect(checkSource({ name: "gone", path: join(dir, "nope"), slaHours: 8 }, NOW).status).toBe("error");
     const job = checkJob({ name: "j", output: join(dir, "cal"), outputMaxAgeHours: 3 }, [{ runId: "a", start: NOW - H, end: NOW - H, ok: true, summary: "x" }], NOW);
     expect(job.findings[0]).toMatch(/^stale output/);
+  });
+
+  test("source and output freshness use the unrounded age and allow exactly four hours", () => {
+    const dir = mkdtempSync(join(tmpdir(), "doctor-cutoff-"));
+    const path = join(dir, "snapshot.json");
+    const runs = [{ runId: "a", start: NOW - H, end: NOW - H, ok: true, summary: "done" }];
+    try {
+      writeFileSync(path, "{}");
+      for (const [hours, status] of [[3.99, "ok"], [4, "ok"], [4.01, "stale"]]) {
+        const mtime = (NOW - hours * H) / 1000;
+        utimesSync(path, mtime, mtime);
+        expect(checkSource({ name: "snapshot", path, slaHours: 4 }, NOW)).toMatchObject({ status, ageHours: 4 });
+        const job = checkJob({ name: "sync", output: path, outputMaxAgeHours: 4 }, runs, NOW);
+        if (status === "stale") expect(job.findings[0]).toMatch(/^stale output/);
+        else expect(job.findings).toEqual([]);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("renders groups and the CLI exits 1 on findings, 0 when clean, without writing", () => {
