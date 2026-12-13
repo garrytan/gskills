@@ -300,7 +300,7 @@ describe('mega-skillify optional standalone skill', () => {
     expect(schemasText).toContain('c{N}.a.raw.json');
 
     // Crash-resume treats only APPLIED/APPLIED_P0_OVERRIDE/KEPT_PREVIOUS as terminal, replays non-terminal raw attempts first, and preserves unexpected edits
-    expect(recoveryText).toContain('INCOMPLETE` is non-terminal');
+    expect(recoveryText).toContain('`AUDIT_REJECTED` and `INCOMPLETE` are non-terminal');
     const replayIdx = recoveryText.indexOf('Load state & replay ledger first');
     const reconcileIdx = recoveryText.indexOf('Reconcile non-terminal cycles with raw receipts');
     const verifyIdx = recoveryText.indexOf('Verify live files & preserve unexpected edits');
@@ -402,43 +402,13 @@ describe('mega-skillify optional standalone skill', () => {
     expect(schemasText).toContain('--output "<eval-root>/<run-id>/artifact/snapshots/c<N>.md"');
     expect(skillText).toContain('Never stage backups or `<private>`');
 
-    // 6. Live offline execution of documented REDACTED leak-check grep exit-code contract
-    expect(skillText).toContain("grep '[^[:space:]]' \"<entity-list>\" >/dev/null");
-    expect(skillText).toContain('grep -Fif "<entity-list>" "<payload>" >/dev/null');
+    // 6. Real eval.mjs --plan framed-payload check (### File: <path> header vs opaque public-safe <run-id>)
     expect(skillText).toContain('YYYY-MM-DD-r-<8hex>');
     expect(skillText).toContain('### File: <path>');
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mega-skillify-leak-gate-'));
+    const evalScriptSrc = fs.readFileSync(path.join(REPO, 'skills', 'cross-modal-eval', 'scripts', 'eval.mjs'), 'utf8');
+    expect(evalScriptSrc).toContain('"### File: " + f + "\\n\\n" + readFileSync(f, "utf8")');
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mega-skillify-framed-'));
     try {
-      const runLeakGate = (entityListPath, redactedPath) => {
-        const listCheck = spawnSync('grep', ['[^[:space:]]', entityListPath], { stdio: 'ignore' });
-        if (listCheck.status !== 0) return { ok: false, stage: 'list', code: listCheck.status };
-        const scan = spawnSync('grep', ['-Fif', entityListPath, redactedPath], { stdio: 'ignore' });
-        return { ok: scan.status === 1, stage: 'scan', code: scan.status };
-      };
-      const cleanFile = path.join(tmpDir, 'clean.md');
-      const leakyFile = path.join(tmpDir, 'leaky.md');
-      const missingFile = path.join(tmpDir, 'does-not-exist.md');
-      const emptyList = path.join(tmpDir, 'empty.txt');
-      const blankList = path.join(tmpDir, 'blank.txt');
-      const validList = path.join(tmpDir, 'entities.txt');
-      fs.writeFileSync(cleanFile, 'Safe text mentioning [ENTITY_A] and [METRIC_1].\n');
-      fs.writeFileSync(leakyFile, 'Draft leaked ACME-SECRET in uppercase.\n');
-      fs.writeFileSync(emptyList, '');
-      fs.writeFileSync(blankList, '   \n\t  \n');
-      fs.writeFileSync(validList, 'acme-secret\n');
-
-      expect(runLeakGate(missingFile, cleanFile).ok).toBe(false);
-      expect(runLeakGate(emptyList, cleanFile).ok).toBe(false);
-      expect(runLeakGate(blankList, cleanFile).ok).toBe(false);
-      expect(runLeakGate(validList, leakyFile)).toEqual({ ok: false, stage: 'scan', code: 0 });
-      expect(runLeakGate(validList, missingFile)).toEqual({ ok: false, stage: 'scan', code: 2 });
-      expect(runLeakGate(validList, cleanFile)).toEqual({ ok: true, stage: 'scan', code: 1 });
-
-      // Synthetic REDACTED framed-payload leak check with real eval.mjs --plan:
-      // a confidential slug in the --output path leaks via "### File: <path>" even when the file body is clean,
-      // while an opaque public-safe <run-id> path passes the complete framed-payload gate.
-      const slugList = path.join(tmpDir, 'slug-entities.txt');
-      fs.writeFileSync(slugList, 'project-oriole\n');
       const leakyDir = path.join(tmpDir, '2026-01-15-project-oriole-a1b2', 'artifact', 'snapshots');
       const opaqueDir = path.join(tmpDir, '2026-01-15-r-9f4c2a1b', 'artifact', 'snapshots');
       fs.mkdirSync(leakyDir, { recursive: true });
@@ -450,7 +420,7 @@ describe('mega-skillify optional standalone skill', () => {
       fs.writeFileSync(opaqueSnap, cleanBody);
       const taskText = 'Evaluate redacted deliverable for [ENTITY_A].';
 
-      const evalFramedPayload = (filePath) => {
+      for (const filePath of [leakySnap, opaqueSnap]) {
         const plan = spawnSync(
           process.execPath,
           [
@@ -467,181 +437,9 @@ describe('mega-skillify optional standalone skill', () => {
         );
         expect(plan.stderr).toBe('');
         const json = JSON.parse(plan.stdout);
-        const framed = `### File: ${filePath}\n\n${fs.readFileSync(filePath, 'utf8')}`;
+        const framed = '### File: ' + filePath + '\n\n' + fs.readFileSync(filePath, 'utf8');
         expect(json.artifact_sha256).toBe(createHash('sha256').update(framed).digest('hex'));
-        const payloadPath = path.join(tmpDir, `payload-${path.basename(path.dirname(path.dirname(path.dirname(filePath))))}.txt`);
-        fs.writeFileSync(payloadPath, `${taskText}\n\n${framed}`);
-        return { bodyGate: runLeakGate(slugList, filePath), framedGate: runLeakGate(slugList, payloadPath) };
-      };
-
-      const leakyRes = evalFramedPayload(leakySnap);
-      expect(leakyRes.bodyGate).toEqual({ ok: true, stage: 'scan', code: 1 });
-      expect(leakyRes.framedGate).toEqual({ ok: false, stage: 'scan', code: 0 });
-      const opaqueRes = evalFramedPayload(opaqueSnap);
-      expect(opaqueRes.bodyGate).toEqual({ ok: true, stage: 'scan', code: 1 });
-      expect(opaqueRes.framedGate).toEqual({ ok: true, stage: 'scan', code: 1 });
-
-      // Synthetic CLEAR-mode pre-audit live-vs-retained digest protection
-      const clearDir = path.join(tmpDir, 'clear-audit');
-      fs.mkdirSync(clearDir, { recursive: true });
-      const livePath = path.join(clearDir, 'report.md');
-      const retainedBytes = 'Retained C3 recommendation: keep baseline.\n';
-      const retainedSha = createHash('sha256').update(retainedBytes).digest('hex');
-      const runClearPreAudit = (liveFile, bestSha) => {
-        const liveSha = createHash('sha256').update(fs.readFileSync(liveFile)).digest('hex');
-        if (liveSha !== bestSha) {
-          const backupPath = path.join(clearDir, 'backups', 'pre-audit-test.md');
-          fs.mkdirSync(path.dirname(backupPath), { recursive: true });
-          fs.copyFileSync(liveFile, backupPath);
-          return { allowStamp: false, backupPath };
-        }
-        return { allowStamp: true, rehydrated_final_sha256: liveSha };
-      };
-      fs.writeFileSync(livePath, 'Edited during C3: reverse recommendation.\n');
-      const mismatchAudit = runClearPreAudit(livePath, retainedSha);
-      expect(mismatchAudit.allowStamp).toBe(false);
-      expect(fs.readFileSync(mismatchAudit.backupPath, 'utf8')).toContain('reverse recommendation');
-      fs.writeFileSync(livePath, retainedBytes);
-      expect(runClearPreAudit(livePath, retainedSha)).toEqual({
-        allowStamp: true,
-        rehydrated_final_sha256: retainedSha,
-      });
-
-      // Synthetic P0 Correctness Override precedence on an equal-score / equal-byte tie (e.g. "rose" -> "fell")
-      const decideCycle = ({ overallBest, overallN, minDimBest, minDimN, bytesBest, bytesN, p0Fix }) => {
-        if (p0Fix) return { decision: 'APPLIED_P0_OVERRIDE', priorEligible: false };
-        if (overallN < overallBest - 0.1) return { decision: 'KEPT_PREVIOUS', priorEligible: true };
-        if (Math.abs(overallN - overallBest) <= 0.1) {
-          return minDimN > minDimBest || bytesN < bytesBest
-            ? { decision: 'APPLIED', priorEligible: true }
-            : { decision: 'KEPT_PREVIOUS', priorEligible: true };
-        }
-        return { decision: 'APPLIED', priorEligible: true };
-      };
-      expect(
-        decideCycle({ overallBest: 8.4, overallN: 8.4, minDimBest: 8.0, minDimN: 8.0, bytesBest: 1000, bytesN: 1000, p0Fix: true }),
-      ).toEqual({ decision: 'APPLIED_P0_OVERRIDE', priorEligible: false });
-      expect(
-        decideCycle({ overallBest: 8.4, overallN: 8.4, minDimBest: 8.0, minDimN: 8.0, bytesBest: 1000, bytesN: 1000, p0Fix: false }),
-      ).toEqual({ decision: 'KEPT_PREVIOUS', priorEligible: true });
-
-      // Synthetic occupied-destination pre-write collision guard (fresh run vs verified crash-resume)
-      const destDir = path.join(tmpDir, 'reports');
-      const backupsDir = path.join(tmpDir, 'backups');
-      fs.mkdirSync(destDir, { recursive: true });
-      const destReport = path.join(destDir, 'grid-storage-brief.md');
-      const originalUserDraft = 'Uncommitted user report bytes that must survive a duplicate slug run.\n';
-      const originalSha = createHash('sha256').update(originalUserDraft).digest('hex');
-      fs.writeFileSync(destReport, originalUserDraft);
-
-      const guardDestinationWrite = ({ targetPath, newContent, isResume, recordedShas }) => {
-        if (fs.existsSync(targetPath)) {
-          const existingBytes = fs.readFileSync(targetPath);
-          const existingSha = createHash('sha256').update(existingBytes).digest('hex');
-          const verifiedResumeOwner = isResume && recordedShas.includes(existingSha);
-          if (!verifiedResumeOwner) {
-            fs.mkdirSync(backupsDir, { recursive: true });
-            const backupPath = path.join(backupsDir, 'pre-draft-test.md');
-            fs.writeFileSync(backupPath, existingBytes);
-            return { allowed: false, reason: 'OCCUPIED_DESTINATION', backupPath };
-          }
-        }
-        fs.writeFileSync(targetPath, newContent);
-        return { allowed: true };
-      };
-
-      // Fresh run with duplicate slug refuses to overwrite and preserves original bytes intact
-      const freshCollision = guardDestinationWrite({
-        targetPath: destReport,
-        newContent: 'Second run draft attempting to overwrite.\n',
-        isResume: false,
-        recordedShas: [],
-      });
-      expect(freshCollision.allowed).toBe(false);
-      expect(freshCollision.reason).toBe('OCCUPIED_DESTINATION');
-      expect(fs.readFileSync(destReport, 'utf8')).toBe(originalUserDraft);
-      expect(fs.readFileSync(freshCollision.backupPath, 'utf8')).toBe(originalUserDraft);
-
-      // Resume with mismatched recorded SHA also refuses and preserves original bytes
-      const mismatchResume = guardDestinationWrite({
-        targetPath: destReport,
-        newContent: 'Stale resume write.\n',
-        isResume: true,
-        recordedShas: ['0'.repeat(64)],
-      });
-      expect(mismatchResume.allowed).toBe(false);
-      expect(fs.readFileSync(destReport, 'utf8')).toBe(originalUserDraft);
-
-      // Verified resume matching recorded SHA is permitted
-      const validResume = guardDestinationWrite({
-        targetPath: destReport,
-        newContent: 'Verified resume update.\n',
-        isResume: true,
-        recordedShas: [originalSha],
-      });
-      expect(validResume.allowed).toBe(true);
-      expect(fs.readFileSync(destReport, 'utf8')).toBe('Verified resume update.\n');
-
-      // Synthetic binary K-Law acceptance gate: higher score or P0 override cannot promote/land a candidate
-      // with a failed or stale-SHA law-audit receipt (order verified against recovery doc below).
-      const gateArtifactCandidate = ({ candidateSha, lawAudit, overallBest, overallN, p0Fix }) => {
-        const auditBoundAndPassing =
-          Boolean(lawAudit) &&
-          lawAudit.all_passed === true &&
-          Array.isArray(lawAudit.failed_laws) &&
-          lawAudit.failed_laws.length === 0 &&
-          lawAudit.artifact_sha256 === candidateSha;
-        if (!auditBoundAndPassing) {
-          return { promotable: false, landable: false, decision: 'KEPT_PREVIOUS' };
-        }
-        if (p0Fix) return { promotable: true, landable: true, decision: 'APPLIED_P0_OVERRIDE' };
-        return overallN >= overallBest - 0.1
-          ? { promotable: true, landable: true, decision: 'APPLIED' }
-          : { promotable: false, landable: false, decision: 'KEPT_PREVIOUS' };
-      };
-
-      const c2Sha = createHash('sha256').update('C2 passing draft').digest('hex');
-      const c3Sha = createHash('sha256').update('C3 higher-scoring draft that broke Law L3').digest('hex');
-      // Higher score (9.6 > 8.1) with failed law-audit is blocked
-      expect(
-        gateArtifactCandidate({
-          candidateSha: c3Sha,
-          lawAudit: { cycle: 3, artifact_sha256: c3Sha, all_passed: false, failed_laws: ['L3'] },
-          overallBest: 8.1,
-          overallN: 9.6,
-          p0Fix: false,
-        }),
-      ).toEqual({ promotable: false, landable: false, decision: 'KEPT_PREVIOUS' });
-      // Even P0 override is blocked if binary K-Law audit fails
-      expect(
-        gateArtifactCandidate({
-          candidateSha: c3Sha,
-          lawAudit: { cycle: 3, artifact_sha256: c3Sha, all_passed: false, failed_laws: ['L3'] },
-          overallBest: 8.1,
-          overallN: 8.1,
-          p0Fix: true,
-        }),
-      ).toEqual({ promotable: false, landable: false, decision: 'KEPT_PREVIOUS' });
-      // Stale earlier cycle's passing law-audit (c2Sha) cannot authorize landing changed c3Sha bytes
-      expect(
-        gateArtifactCandidate({
-          candidateSha: c3Sha,
-          lawAudit: { cycle: 2, artifact_sha256: c2Sha, all_passed: true, failed_laws: [] },
-          overallBest: 8.1,
-          overallN: 9.6,
-          p0Fix: false,
-        }),
-      ).toEqual({ promotable: false, landable: false, decision: 'KEPT_PREVIOUS' });
-      // Digest-matched passing law-audit allows promotion and landing
-      expect(
-        gateArtifactCandidate({
-          candidateSha: c3Sha,
-          lawAudit: { cycle: 3, artifact_sha256: c3Sha, all_passed: true, failed_laws: [] },
-          overallBest: 8.1,
-          overallN: 9.6,
-          p0Fix: false,
-        }),
-      ).toEqual({ promotable: true, landable: true, decision: 'APPLIED' });
+      }
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -703,5 +501,244 @@ describe('mega-skillify optional standalone skill', () => {
     expect(skillText).toContain('passing `law-audit` bound to `best_artifact_sha`');
     expect(recoveryText).toContain('Pre-draft collision rule:');
     expect(recoveryText).toContain('law_audit_passed');
+  });
+});
+
+function lineMatches(lines, re) {
+  const hits = [];
+  lines.forEach((line, idx) => {
+    if (re.test(line)) hits.push({ line: idx + 1, text: line.trim() });
+  });
+  return hits;
+}
+
+describe('mega-skillify regression: demonstrated runtime and protocol failures on actual shipped instructions & scripts', () => {
+  test('R1 [runtime]: REDACTED grep leak gate in SKILL.md strips blank lines before grep -Fif so clean eval.mjs-framed payloads pass while leaks, empty, and missing lists block', () => {
+    const skillText = fs.readFileSync(path.join(SKILL_DIR, 'SKILL.md'), 'utf8');
+    const evalSrc = fs.readFileSync(path.join(REPO, 'skills', 'cross-modal-eval', 'scripts', 'eval.mjs'), 'utf8');
+    expect(evalSrc).toContain('"### File: " + f + "\\n\\n" + readFileSync(f, "utf8")');
+
+    const redactedBullet = skillText
+      .split('\n')
+      .find((l) => l.includes('`REDACTED` Mode:') && l.includes('grep'));
+    expect(redactedBullet, 'SKILL.md must document grep leak gate in REDACTED Mode bullet').toBeDefined();
+
+    // Parse which input file the documented grep -Fif scan reads (no dynamic shell execution from docs)
+    const scanTargetMatch = redactedBullet.match(/grep\s+-Fif\s+"([^"]+)"\s+"<payload>"/);
+    expect(scanTargetMatch, 'SKILL.md must document grep -Fif pattern-file scan against <payload>').not.toBeNull();
+    const scanPatternToken = scanTargetMatch[1];
+    const documentsStrippedFile =
+      redactedBullet.includes("grep '[^[:space:]]' \"<entity-list>\" > \"" + scanPatternToken + '"') &&
+      redactedBullet.includes('[ -s "' + scanPatternToken + '" ]') &&
+      scanPatternToken !== '<entity-list>';
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mega-skillify-r1-'));
+    try {
+      const listWithBlank = path.join(tmpDir, 'entities-with-blank.txt');
+      const whitespaceList = path.join(tmpDir, 'entities-whitespace.txt');
+      const missingList = path.join(tmpDir, 'entities-missing.txt');
+      const cleanedList = path.join(tmpDir, 'entities-cleaned.txt');
+
+      const opaqueDir = path.join(tmpDir, '2026-01-15-r-9f4c2a1b', 'artifact', 'snapshots');
+      const leakyDir = path.join(tmpDir, '2026-01-15-project-oriole-a1b2', 'artifact', 'snapshots');
+      fs.mkdirSync(opaqueDir, { recursive: true });
+      fs.mkdirSync(leakyDir, { recursive: true });
+      const opaqueSnap = path.join(opaqueDir, 'c0.md');
+      const leakySnap = path.join(leakyDir, 'c0.md');
+      const bodyLeakSnap = path.join(opaqueDir, 'c1.md');
+      fs.writeFileSync(opaqueSnap, 'Redacted summary for [ENTITY_A] with [METRIC_1].\n');
+      fs.writeFileSync(leakySnap, 'Redacted summary for [ENTITY_A] with [METRIC_1].\n');
+      fs.writeFileSync(bodyLeakSnap, 'Leaked ACME-SECRET inside body.\n');
+
+      fs.writeFileSync(listWithBlank, 'project-oriole\n\nacme-secret\n\n');
+      fs.writeFileSync(whitespaceList, '   \n\t  \n');
+
+      const makeFramedPayload = (snapPath, name) => {
+        const task = 'Evaluate redacted deliverable for [ENTITY_A].';
+        const framed = task + '\n\n### File: ' + snapPath + '\n\n' + fs.readFileSync(snapPath, 'utf8');
+        const outPath = path.join(tmpDir, name);
+        fs.writeFileSync(outPath, framed);
+        return outPath;
+      };
+      const cleanPayload = makeFramedPayload(opaqueSnap, 'clean-payload.txt');
+      const headerLeakPayload = makeFramedPayload(leakySnap, 'header-leak-payload.txt');
+      const bodyLeakPayload = makeFramedPayload(bodyLeakSnap, 'body-leak-payload.txt');
+
+      // Safe argv-only grep execution (shell: false) reflecting what SKILL.md actually prescribes
+      const runPrescribedGrepGate = (listPath, payloadPath) => {
+        const filter = spawnSync('grep', ['[^[:space:]]', listPath], { encoding: 'utf8', shell: false });
+        if (filter.status !== 0 || !filter.stdout.length) {
+          return { allowed: false, stage: 'prep', status: filter.status, target: scanPatternToken };
+        }
+        let patternPath = listPath;
+        if (documentsStrippedFile) {
+          fs.writeFileSync(cleanedList, filter.stdout, { mode: 0o600 });
+          patternPath = cleanedList;
+        }
+        const scan = spawnSync('grep', ['-Fif', patternPath, payloadPath], { stdio: 'ignore', shell: false });
+        return { allowed: scan.status === 1, stage: 'scan', status: scan.status, target: scanPatternToken };
+      };
+
+      expect(runPrescribedGrepGate(missingList, cleanPayload).allowed, 'missing entity-list must block').toBe(false);
+      expect(runPrescribedGrepGate(whitespaceList, cleanPayload).allowed, 'whitespace-only entity-list must block').toBe(false);
+      expect(runPrescribedGrepGate(listWithBlank, headerLeakPayload).allowed, 'eval.mjs ### File header leak must block').toBe(false);
+      expect(runPrescribedGrepGate(listWithBlank, bodyLeakPayload).allowed, 'body leak must block').toBe(false);
+
+      const cleanBlankRes = runPrescribedGrepGate(listWithBlank, cleanPayload);
+      expect(
+        cleanBlankRes,
+        'SKILL.md REDACTED grep -Fif runs directly on raw <entity-list> without stripping blank lines, returning exit 0 and falsely blocking clean framed payloads',
+      ).toMatchObject({ allowed: true, stage: 'scan', status: 1 });
+      expect(documentsStrippedFile, 'SKILL.md must strip non-whitespace patterns into a distinct cleaned pattern file before grep -Fif').toBe(true);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+  test('R2 [protocol]: pre-evaluation K-Law failure in SKILL.md and recovery ref must never emit a terminal cycle decision (KEPT_PREVIOUS) that skips an unevaluated cycle and deadlocks the C0..C3 Exit Gate', () => {
+    const skillLines = fs.readFileSync(path.join(SKILL_DIR, 'SKILL.md'), 'utf8').split('\n');
+    const recoveryText = fs.readFileSync(path.join(SKILL_DIR, 'references', 'no-regression-and-recovery.md'), 'utf8');
+    const recoveryLines = recoveryText.split('\n');
+    const schemasText = fs.readFileSync(path.join(SKILL_DIR, 'references', 'schemas-and-templates.md'), 'utf8');
+
+    const termDecl = recoveryText.match(/Only\s+([^.]+?)\s+are\s+\*\*terminal\*\*\s+cycle\s+decisions/i);
+    expect(termDecl, 'no-regression-and-recovery.md must declare terminal cycle decisions').not.toBeNull();
+    const terminalTokens = [...termDecl[1].matchAll(/`([A-Z0-9_]+)`/g)].map((m) => m[1]);
+    expect(terminalTokens).toContain('KEPT_PREVIOUS');
+
+    expect(recoveryText).toContain('Append exactly one terminal decision at quorum');
+    expect(recoveryText).toContain('Skip only **terminal** cycles');
+    expect(skillLines.join('\n')).toContain('**Exit Gate:** `C0..C3` saved');
+
+    const violations = [];
+    const scanDoc = (label, lines) => {
+      lines.forEach((line, idx) => {
+        const isLawAuditRule = /law-audit|Binary K-Law/i.test(line);
+        const isPreEvalContext =
+          /before evaluat|repair before evaluating|Precedes All Promotion|Evaluated First|repair on a fresh snapshot/i.test(line);
+        if (!isLawAuditRule || !isPreEvalContext) return;
+        for (const tok of terminalTokens) {
+          if (new RegExp('\\b' + tok + '\\b').test(line)) {
+            const explicitlyNegated = new RegExp('(?:never|not|must not)[^.;]*\\b' + tok + '\\b', 'i').test(line);
+            if (!explicitlyNegated) {
+              violations.push(label + ':' + (idx + 1) + ' permits terminal ' + tok + ' on pre-eval K-Law failure');
+            }
+          }
+        }
+      });
+    };
+    scanDoc('skills/mega-skillify/SKILL.md', skillLines);
+    scanDoc('skills/mega-skillify/references/no-regression-and-recovery.md', recoveryLines);
+
+    expect(
+      violations,
+      'Pre-evaluation K-Law failure must stay non-terminal; emitting terminal KEPT_PREVIOUS before judging causes crash-resume to skip an unevaluated cycle and breaks the C0..C3 Exit Gate',
+    ).toEqual([]);
+
+    const enumLine = schemasText.split('\n').find((l) => /Allowed `decision` values:/i.test(l)) || '';
+    const schemaEnum = [...enumLine.matchAll(/`([A-Z0-9_]+)`/g)].map((m) => m[1]);
+    for (const tok of terminalTokens) expect(schemaEnum).toContain(tok);
+    expect(schemaEnum).toContain('INCOMPLETE');
+  });
+});
+
+describe('mega-skillify regression: source-guard coverage absences on actual shipped instructions', () => {
+  test('G1 [source-guard absence]: every managed destination write in SKILL.md (compendium, domain skill, deliverable) must be covered by an unconditional pre-write backup & occupied-destination guard', () => {
+    const skillLines = fs.readFileSync(path.join(SKILL_DIR, 'SKILL.md'), 'utf8').split('\n');
+    const recoveryText = fs.readFileSync(path.join(SKILL_DIR, 'references', 'no-regression-and-recovery.md'), 'utf8');
+    const recoveryLines = recoveryText.split('\n');
+
+    const managedOutputs = [
+      {
+        label: 'compendium ($BRAIN_DIR/compendiums/<genre>-compendium.md)',
+        pathRe: /\$BRAIN_DIR\/compendiums\/<genre>-compendium\.md/,
+        writeRe: /(?:Write|writing)[^\n]*\$BRAIN_DIR\/compendiums\/<genre>-compendium\.md/i,
+      },
+      {
+        label: 'domain skill ($SKILLS_DIR/<domain-skill>/SKILL.md)',
+        pathRe: /\$SKILLS_DIR\/<domain-skill>\/SKILL\.md/,
+        writeRe: /(?:Author|Write|writing)[^\n]*\$SKILLS_DIR\/<domain-skill>\/SKILL\.md/i,
+      },
+      {
+        label: 'deliverable ($BRAIN_DIR/<folder>/<artifact-slug>.md)',
+        pathRe: /\$BRAIN_DIR\/<folder>\/<artifact-slug>\.md/,
+        writeRe: /(?:writing|write)[^\n]*\$BRAIN_DIR\/<folder>\/<artifact-slug>\.md/i,
+      },
+    ];
+
+    const missingGuards = [];
+    for (const target of managedOutputs) {
+      const writeSites = lineMatches(skillLines, target.writeRe);
+      expect(writeSites.length, 'Expected write site for ' + target.label + ' in SKILL.md').toBeGreaterThan(0);
+      const recoveryMentionsTargetGuard = recoveryLines.some(
+        (l) => target.pathRe.test(l) && /backup|pre-write|occupied|preserve existing/i.test(recoveryText),
+      );
+      for (const site of writeSites) {
+        const localWindow = skillLines.slice(Math.max(0, site.line - 2), Math.min(skillLines.length, site.line + 2)).join(' ');
+        const hasInlineGuard = /occupied destination|collision guard|pre-write guard|preserve existing bytes|back(?:ing)? (?:it|them|existing bytes) up/i.test(
+          localWindow,
+        );
+        const delegatesToSharedGuard = /pre-write guard|recovery contract|recovery guide/i.test(localWindow) && recoveryMentionsTargetGuard;
+        if (!hasInlineGuard && !delegatesToSharedGuard) {
+          missingGuards.push('SKILL.md:' + site.line + ' writes ' + target.label + ' without a pre-write collision/backup guard');
+        }
+      }
+    }
+
+    const conditionalBackupLoopholes = [
+      ...lineMatches(skillLines, /backups\/pre-[^;\n]*if pausing/i).map((h) => 'SKILL.md:' + h.line),
+      ...lineMatches(recoveryLines, /backups\/pre-[^;\n]*if pausing/i).map((h) => 'no-regression-and-recovery.md:' + h.line),
+    ];
+
+    expect(
+      [
+        ...missingGuards,
+        ...conditionalBackupLoopholes.map((loc) => loc + ' makes pre-write backup conditional ("if pausing") instead of unconditional before any overwrite'),
+      ],
+      'All 3 managed outputs must be covered by an unconditional pre-write backup & occupied-destination guard',
+    ).toEqual([]);
+  });
+
+  test('G2 [source-guard absence]: Phase 4 normal landing must verify frozen digests/manifests for every staged artifact class (deliverable, domain skill + references_manifest, compendium)', () => {
+    const skillLines = fs.readFileSync(path.join(SKILL_DIR, 'SKILL.md'), 'utf8').split('\n');
+    const recoveryText = fs.readFileSync(path.join(SKILL_DIR, 'references', 'no-regression-and-recovery.md'), 'utf8');
+    const phase4Idx = skillLines.findIndex((l) => /^##\s+7\.\s+Phase 4/i.test(l));
+    expect(phase4Idx).toBeGreaterThan(-1);
+    const phase4Text = skillLines.slice(phase4Idx).join('\n');
+
+    expect(phase4Text).toContain('compendiums/<genre>-compendium.md');
+    expect(phase4Text).toContain('Domain `SKILL.md` and `references/*.md`');
+    expect(phase4Text).toContain('<folder>/<artifact-slug>.md');
+
+    const preStageSecMatch = recoveryText.match(/^##[^\n]*(?:Pre-Stage|Phase 4)[^\n]*\n([\s\S]*?)(?=^##\s|$)/im);
+    const delegatedPreStage = /pre-stage|landing lock|recovery contract/i.test(phase4Text) && preStageSecMatch ? preStageSecMatch[0] : '';
+    const effectivePreStageScope = phase4Text + '\n' + delegatedPreStage;
+
+    const missingChecks = [];
+    if (!(/best_artifact_sha/.test(effectivePreStageScope) && /law-audit/.test(effectivePreStageScope))) {
+      missingChecks.push('deliverable audited digest (best_artifact_sha) + bound law-audit');
+    }
+    if (!/stamped_sha256/.test(effectivePreStageScope)) {
+      missingChecks.push('domain skill stamped_sha256 before staging SKILL.md on normal landing');
+    }
+    if (!/references_manifest/.test(effectivePreStageScope)) {
+      missingChecks.push('domain skill exact references_manifest before staging references/*.md on normal landing');
+    }
+    if (!/compendium[_ ]?(?:sha256|digest)/i.test(effectivePreStageScope)) {
+      missingChecks.push('compendium digest before staging compendiums/<genre>-compendium.md on normal landing');
+    }
+
+    expect(
+      missingChecks,
+      'Phase 4 normal landing omits pre-stage digest/manifest verification for staged non-deliverable assets',
+    ).toEqual([]);
+  });
+
+  test('G3 [source-guard duplication]: SKILL.md should delegate law-audit/recovery rules to one authoritative contract instead of restating all_passed across multiple inline locations', () => {
+    const skillLines = fs.readFileSync(path.join(SKILL_DIR, 'SKILL.md'), 'utf8').split('\n');
+    const allPassedHits = lineMatches(skillLines, /all_passed/);
+    expect(
+      allPassedHits.length,
+      'SKILL.md restates law-audit/all_passed inline in ' + allPassedHits.length + ' places (' + allPassedHits.map((h) => 'SKILL.md:' + h.line).join(', ') + '); consolidate under one authoritative recovery contract',
+    ).toBeLessThanOrEqual(1);
   });
 });

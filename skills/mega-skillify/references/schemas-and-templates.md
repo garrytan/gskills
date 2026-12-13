@@ -30,6 +30,7 @@ Write atomically (`write .tmp && mv`) in Phase 0 and update at every phase/cycle
     { "name": "CLARITY_ZERO_JARGON", "protected": false },
     { "name": "POLICY_ACTIONABILITY", "protected": false }
   ],
+  "compendium_sha256": null,
   "best_skill_cycle": null,
   "best_skill_sha": null,
   "skill_receipt": null,
@@ -221,7 +222,7 @@ The default `cross-modal-eval` runner (`cross-modal-eval` CLI, `eval.mjs`) write
 
 ### Decision Log Line (`decisions.jsonl`)
 
-Append non-terminal `INCOMPLETE` entries as needed and exactly one terminal decision per completed cycle in `<eval-root>/<run-id>/<track>/decisions.jsonl`. Snapshot paths identify eval copies; resolve restores by cycle via `canonical(N)`. Skill receipt events are separate.
+Append non-terminal `AUDIT_REJECTED` or `INCOMPLETE` entries as needed and exactly one terminal decision per quorum-evaluated cycle in `<eval-root>/<run-id>/<track>/decisions.jsonl`. Snapshot paths identify eval copies; resolve restores by cycle via `canonical(N)`. Skill receipt events are separate.
 
 ```json
 {
@@ -239,7 +240,7 @@ Append non-terminal `INCOMPLETE` entries as needed and exactly one terminal deci
 }
 ```
 
-Allowed `decision` values: `APPLIED`, `APPLIED_P0_OVERRIDE`, `KEPT_PREVIOUS`, or `INCOMPLETE`.
+Allowed `decision` values: `APPLIED`, `APPLIED_P0_OVERRIDE`, `KEPT_PREVIOUS`, `AUDIT_REJECTED`, or `INCOMPLETE`.
 
 ### Cycle Binary K-Law Audit (`law-audit-c{N}.json`)
 
