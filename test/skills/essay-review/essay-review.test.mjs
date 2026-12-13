@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { pickReviewers, reviewFile, reviewPrompt, runReview } from "../../../skills/essay-review/scripts/review.mjs";
+import { createHash } from "node:crypto";
+import { chmodSync, existsSync, linkSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import * as review from "../../../skills/essay-review/scripts/review.mjs";
+
+const { pickReviewers, reviewFile, reviewPrompt, runReview, planReview } = review;
 
 const ROSTER = {
   models: {
@@ -12,7 +18,495 @@ const ROSTER = {
   panel: ["o-1", "o-2", "a-1", "g-1"],
 };
 const models = ROSTER.panel.map((id) => ({ id, ...ROSTER.models[id] }));
-const ENV = { OPENAI_API_KEY: "x", ANTHROPIC_API_KEY: "y", GEMINI_API_KEY: "z" };
+const ENV = { OPENAI_API_KEY: "sample-openai-value", ANTHROPIC_API_KEY: "sample-anthropic-value", GEMINI_API_KEY: "sample-google-value" };
+const base = { env: ENV, roster: ROSTER };
+const clock = Date.parse("2026-01-01T12:00:00Z");
+const digest = (text) => "sha256:" + createHash("sha256").update(text).digest("hex");
+
+function receipt(plan) {
+  const { approval_digest, inputs, components } = plan;
+  return {
+    version: 1, status: "approved", consent_id: "sample-approval", recorded_via: "external_file", recorded_by: "author",
+    approved_at: new Date(clock).toISOString(), expires_at: new Date(clock + 1800000).toISOString(), revoked_at: null,
+    approval_digest, inputs, components,
+  };
+}
+
+async function withConsent(text, opts, check) {
+  const dir = mkdtempSync(join(tmpdir(), "essay-test-"));
+  const consentPath = join(dir, "consent.json");
+  try {
+    const approval = receipt(planReview(text, opts));
+    writeFileSync(consentPath, JSON.stringify(approval));
+    return await check({ ...opts, consentPath, now: () => clock }, approval, dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function approvedRun(text, opts) {
+  return withConsent(text, opts, (approved) => runReview(text, approved));
+}
+
+test("a working transport cannot be used without live consent", async () => {
+  let calls = 0;
+  const ask = async () => { calls++; return { ok: true, text: "ok" }; };
+  expect((await runReview("draft", { ...base, ask })).code).toBe("E_CONSENT_REQUIRED");
+  const consent = receipt(planReview("draft", base));
+  expect((await runReview("draft", { ...base, ask, consent })).code).toBe("E_CONSENT_INVALID");
+  expect(calls).toBe(0);
+});
+
+test("a same-length edit or different destinations cannot use a previous approval", async () => {
+  const calls = [];
+  const ask = async (id) => { calls.push(id); return { ok: true, text: "ok" }; };
+  await withConsent("blue", { ...base, ask }, async (opts) => {
+    const shifted = { ...ROSTER, panel: ["o-1", "g-1"] };
+    for (const [text, changes] of [["gold", {}], ["Blue", {}], ["blue", { venue: "journal" }], ["blue", { roster: shifted }], ["blue", { env: { ...ENV, ANTHROPIC_API_KEY: "" } }]]) {
+      expect((await runReview(text, { ...opts, ...changes })).code).toBe("E_CONSENT_MISMATCH");
+    }
+    expect(calls).toEqual([]);
+  });
+});
+
+test("private excerpts never enter requests and malformed spans stop before a send", async () => {
+  const prompts = [];
+  const ask = async (_, prompt) => { prompts.push(prompt); return { ok: true, text: "ok" }; };
+  const text = "Public [PRIVATE - DO NOT SHARE]hidden words[/PRIVATE] end";
+  await approvedRun(text, { ...base, ask });
+  expect(prompts.length).toBe(2);
+  for (const p of prompts) expect(p).not.toContain("hidden words");
+  expect(planReview("Public [PRIVATE]hidden words", base).code).toBe("E_PRIVATE_MARKER_MALFORMED");
+});
+
+test("a live withdrawal inside the first send withholds the second recipient", async () => {
+  await withConsent("blue", base, async (opts) => {
+    const calls = [];
+    const ask = async (id) => {
+      calls.push(id);
+      unlinkSync(opts.consentPath);
+      return { ok: true, text: "first response" };
+    };
+    const result = await runReview("blue", { ...opts, ask });
+    expect(calls).toEqual(["o-1"]);
+    expect(result).toMatchObject({ ok: false, code: "E_CONSENT_REVOKED" });
+    expect(result.reviews.map((r) => r.attempts)).toEqual([1, 0]);
+  });
+});
+
+function reply(url, text = "review", model = "served-v1", finish = "end_turn") {
+  return Response.json(url.includes("anthropic")
+    ? { model, content: [{ type: "text", text }], stop_reason: finish }
+    : { model, output: [{ content: [{ type: "output_text", text }] }] });
+}
+
+async function scenario(check, text = "Public blue kite.") {
+  const root = mkdtempSync(join(tmpdir(), "essay-cli-"));
+  const file = join(root, "draft.md"), planFile = join(root, "plan.json"), path = join(root, "approval.json"), out = join(root, "reviews");
+  const calls = [];
+  const read = (name) => readFileSync(name, "utf8");
+  const opts = { ...base, now: () => clock, stdinIsTTY: false };
+  const state = { file, path, out, root, planFile, calls, opts, read, onSend: (url) => reply(url) };
+  const fetchImpl = async (url, init) => {
+    calls.push({ url, body: init.body, redirect: init.redirect });
+    return state.onSend(url, calls.length, init);
+  };
+  state.cli = async (...args) => {
+    let stdout = "", stderr = "";
+    const code = await review.cli(args, {
+      ...opts, stdout: { write: (s) => { stdout += s; } }, stderr: { write: (s) => { stderr += s; } }, fetchImpl,
+    });
+    return { code, stdout, stderr, data: stdout ? JSON.parse(stdout) : null };
+  };
+  state.send = (...args) => state.cli(file, "--consent", path, "--out", out, ...args);
+  state.record = (prefix, ...args) => state.cli(file, "--record-consent", path, "--recorded-by", "writer", "--confirm-digest", prefix, ...args);
+  state.approve = async (...flags) => {
+    const preview = await state.cli(file, "--plan", "--plan-out", planFile, ...flags);
+    expect(preview.code).toBe(0);
+    const prefix = preview.data.approval_digest.slice(7, 15);
+    expect((await state.record(prefix, "--plan-in", planFile)).code).toBe(0);
+    expect(calls).toHaveLength(0);
+    return preview.data;
+  };
+  try {
+    writeFileSync(file, text);
+    await check(state);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test("headless consent is explicit, uses eight confirmed hex digits, and binds the serialized POSTs", () => scenario(async (s) => {
+  const { cli, file, path, out, calls, read } = s;
+  expect(await cli(file, "--out", out)).toMatchObject({ code: 2, stdout: "" });
+  expect((await cli(file, "--record-consent", path)).stderr).toContain("E_CONSENT_RECORD_ARGS");
+  expect((await s.record("sha256:a")).stderr).toContain("E_CONSENT_RECORD_ARGS");
+  for (const flag of ["--yes", "--approve-digest", "--verify-key", "--revocations", "--consent"]) {
+    expect((await cli(file, "--plan", flag, "untrusted")).code).toBe(2);
+  }
+  const plan = await s.approve("--venue", "Museum", "--max-chars", "400");
+  expect(Object.keys(plan).sort()).toEqual("ok schema_version approval_digest venue characters redacted_spans redacted_preview private_keyword_warning calls max_attempts_per_recipient single_model consent_reuse consent_required inputs components reviewers next_step".split(" ").sort());
+  expect(existsSync(out)).toBe(false);
+  expect(JSON.parse(read(path))).toMatchObject({ recorded_via: "cli_non_tty", expires_at: "2026-01-01T12:30:00.000Z" });
+  for (const args of [["--venue", "Zoo"], ["--models", "a-1,o-1"], ["--max-chars", "401"]]) {
+    expect((await s.send(...args)).stderr).toContain("E_CONSENT_MISMATCH");
+  }
+  expect(calls).toHaveLength(0);
+  s.opts.env = { ...ENV, OPENAI_API_KEY: "rotated-sample" };
+  const result = await s.send();
+  expect(result.code).toBe(0);
+  expect(result.data).toMatchObject({ authority_mode: "local_consent_file", ok: true, attempts: 2 });
+  expect(calls).toHaveLength(2);
+  const recipients = calls.map(({ url, body, redirect }, i) => {
+    expect(redirect).toBe("error");
+    expect(body).toContain("Museum");
+    const { provider, id } = plan.reviewers[i];
+    return { provider, id, endpoint_url: url, request_body_sha256: digest(body) };
+  });
+  expect(plan.components.recipients).toEqual(recipients);
+  expect(plan.approval_digest).toBe(digest("gskills-essay-review-consent-v1\n" + JSON.stringify({ schema_version: 1, redaction_policy: "private-markers-v1", recipients })));
+  expect(JSON.parse(read(join(out, "summary.json")))).toEqual(result.data);
+  expect(statSync(out).mode & 0o777).toBe(0o700);
+  for (const name of [path, s.planFile, ...readdirSync(out).map((n) => join(out, n))]) expect(statSync(name).mode & 0o777).toBe(0o600);
+}));
+
+test("recording rejects relabeled plans, edited drafts and prefix drift without publishing consent", () => scenario(async (s) => {
+  const { data } = await s.cli(s.file, "--plan", "--plan-out", s.planFile);
+  const prefix = data.approval_digest.slice(7, 15);
+  writeFileSync(s.file, "Public gold kite.");
+  const changed = await s.record(prefix, "--plan-in", s.planFile);
+  expect(changed.stderr).toContain("E_CONSENT_DIGEST_MISMATCH");
+  expect(changed.stderr).toContain("never copy");
+  expect(changed.stderr).toContain(planReview("Public gold kite.", base).approval_digest);
+  writeFileSync(s.file, "Public blue kite.");
+  data.reviewers[0].label = "a different reviewer";
+  writeFileSync(s.planFile, JSON.stringify(data));
+  expect((await s.record(prefix, "--plan-in", s.planFile)).code).toBe(2);
+  expect(existsSync(s.path)).toBe(false);
+  expect(s.calls).toHaveLength(0);
+}));
+
+test("plan and receipt writes never clobber drafts, other files or revoked receipts", () => scenario(async (s) => {
+  const { file, planFile, path, cli, read } = s;
+  const contents = read(file);
+  const alias = file + ".alias", other = file + ".other", sym = file + ".link";
+  linkSync(file, alias);
+  symlinkSync(file, sym);
+  writeFileSync(other, "other");
+  const preview = await cli(file, "--plan", "--plan-out", planFile);
+  const prefix = preview.data.approval_digest.slice(7, 15);
+  for (const target of [file, alias, sym, other]) {
+    expect((await cli(file, "--plan", "--plan-out", target)).code).toBe(2);
+    expect((await cli(file, "--record-consent", target, "--confirm-digest", prefix, "--recorded-by", "writer")).code).toBe(2);
+  }
+  expect(read(file)).toBe(contents);
+  expect(read(other)).toBe("other");
+  await s.approve();
+  chmodSync(path, 0o400);
+  expect((await cli("--revoke-consent", path)).stderr).toContain("E_REVOKE_TARGET_READONLY");
+  chmodSync(path, 0o600);
+  writeFileSync(path + ".lock", "busy");
+  expect((await cli("--revoke-consent", path)).code).toBe(2);
+  expect(read(path + ".lock")).toBe("busy");
+  unlinkSync(path + ".lock");
+  expect((await cli("--revoke-consent", path)).code).toBe(0);
+  const previous = read(path);
+  expect((await s.record(prefix)).code).toBe(2);
+  expect(read(path)).toBe(previous);
+  expect((await s.send()).stderr).toContain("E_CONSENT_REVOKED");
+  expect(s.calls).toHaveLength(0);
+}));
+
+test("strict live receipt and time boundaries fail closed", () => withConsent("blue", base, async (opts, r) => {
+  let calls = 0;
+  const ask = async () => { calls++; return { ok: true, text: "review" }; };
+  const run = (changes = {}) => runReview("blue", { ...opts, ask, ...changes });
+  for (const changes of [{ version: 2 }, { recorded_by: "auto" }, { other: 1 }, { revoked_at: r.approved_at },
+    { approved_at: "2026-02-30T12:00:00Z" }, { expires_at: "2026-01-02T12:00:01Z" }, { status: "revoked" }]) {
+    writeFileSync(opts.consentPath, JSON.stringify({ ...r, ...changes }));
+    expect((await run()).code).toBe("E_CONSENT_INVALID");
+  }
+  writeFileSync(opts.consentPath, JSON.stringify(r));
+  const link = opts.consentPath + ".sym";
+  symlinkSync(opts.consentPath, link);
+  expect((await run({ consentPath: link })).code).toBe("E_CONSENT_INVALID");
+  expect((await run({ consent: r, checkConsent: () => true })).code).toBe("E_CONSENT_INVALID");
+  expect((await run({ now: () => clock - 1 })).code).toBe("E_CONSENT_INVALID");
+  expect((await run({ now: () => clock + 1800000 })).code).toBe("E_CONSENT_EXPIRED");
+  expect(calls).toBe(0);
+  expect((await run()).ok).toBe(true);
+  expect(calls).toBe(2);
+}));
+
+test("changing panel priority invalidates auto but not explicit picks; Google recipient is in the URL", async () => {
+  const roster = { ...ROSTER, panel: ["g-1", "o-1", "a-1"] };
+  const ask = async () => ({ ok: true, text: "ok" });
+  await withConsent("blue", { ...base, models: ["o-1", "a-1"], ask }, async (opts) => {
+    expect((await runReview("blue", { ...opts, roster })).ok).toBe(true);
+    expect((await runReview("blue", { ...opts, roster: { ...roster, roles: { "a-1": "g-1" } } })).ok).toBe(false);
+  });
+  const google = planReview("blue", { ...base, models: ["g-1"] });
+  const clone = structuredClone(roster);
+  clone.models["g-2"] = clone.models["g-1"];
+  const other = planReview("blue", { ...base, roster: clone, models: ["g-2"] });
+  expect(google.components.recipients[0].request_body_sha256).toBe(other.components.recipients[0].request_body_sha256);
+  expect(google.approval_digest).not.toBe(other.approval_digest);
+});
+
+test("public headings survive, keyword warnings are line-only, marker errors never quote text", () => {
+  const text = "# Private notes\nPublic text\n```\n[pRiVaTe label]hidden words[/PRIVATE]\n```\n## CONFIDENTIAL\n\\[PRIVATE]";
+  const plan = planReview(text, base);
+  expect(plan.redacted_preview).toContain("# Private notes");
+  expect(plan.redacted_preview).toContain("[REDACTED PRIVATE EXCERPT]");
+  expect(plan.redacted_preview).toContain("\n[PRIVATE]");
+  expect(plan.private_keyword_warning.draft).toEqual([1, 6, 7]);
+  expect(plan.approval_digest).toBe(planReview(text.replace("hidden words", "other words"), base).approval_digest);
+  expect(planReview("[private]gone[/private]", base).code).toBe("E_DRAFT_EMPTY_AFTER_REDACTION");
+  const url = "https://example.invalid/doc?token=sample";
+  const refusal = planReview(`${url} [PRIVATE]\n${url}\n[/PRIVATE] ${url}`, base);
+  expect(refusal.credential_lines).toEqual([1, 3]);
+  expect(Object.keys(refusal).sort()).toEqual(["code", "credential_lines", "error", "fix", "ok", "reviewers"]);
+  for (const marker of ["[/PRIVATE]", "[PRIVATE", "[PRIVATE]", "<!-- PRIVATE -->", "[PRIVATE]x<!-- /PRIVATE -->",
+    "[PRIVATE]nested[PRIVATE][/PRIVATE][/PRIVATE]", "[PRIVATE " + "x".repeat(121) + "]test[/PRIVATE]"]) {
+    for (const opts of [{ text: "public " + marker + " hidden words" }, { text: "public", venue: marker + " hidden words" }]) {
+      const error = planReview(opts.text, { ...base, venue: opts.venue });
+      expect(error.code).toBe("E_PRIVATE_MARKER_MALFORMED");
+      expect(JSON.stringify(error)).not.toContain("hidden words");
+    }
+  }
+});
+
+test("marked content, credentials and echoed diagnostics are scrubbed across request and result sinks", async () => {
+  const sentinel = "ORCHID-MARKED-SAMPLE", note = "VENUE-SAMPLE-ONLY";
+  const text = `Public [PRIVATE note]${sentinel}[/PRIVATE] and <!-- PRIVATE -->two\nlines here<!-- /PRIVATE --> public.`;
+  for (const mode of ["error", "refusal", "truncated", "write", "all-failed"]) {
+    await scenario(async (s) => {
+      const venue = `Readers <!-- PRIVATE note -->${note}<!-- /PRIVATE -->`;
+      const plan = await s.approve("--venue", venue);
+      const echo = `Public quote ${sentinel} ${ENV.OPENAI_API_KEY} ${note} two   lines here [PRIVATE]repeated note[/PRIVATE]`;
+      s.onSend = (url, n) => {
+        if (mode === "write" && n === 1) writeFileSync(join(s.out, "2-a-1.md"), "unrelated");
+        if ((n === 2 && mode === "error") || mode === "all-failed") return Response.json({ error: { message: echo.repeat(8) } }, { status: 400 });
+        return reply(url, echo, sentinel, mode === "refusal" ? "refusal" : mode === "truncated" ? "max_tokens" : "end_turn");
+      };
+      const result = await s.send("--venue", venue);
+      const files = existsSync(s.out) ? readdirSync(s.out).map((p) => s.read(join(s.out, p))) : [];
+      const sinks = JSON.stringify([s.calls, s.read(s.path), s.read(s.planFile), result, files]);
+      for (const literal of [sentinel, note, ENV.OPENAI_API_KEY, "two   lines here", "repeated note"]) expect(sinks).not.toContain(literal);
+      expect(plan.venue).toContain("Readers");
+      expect(s.calls).toHaveLength(2);
+      if (mode === "write") {
+        expect(result.data.code).toBe("E_OUT_WRITE_FAILED");
+        expect(result.data.reviews[0].text).toContain("Public quote");
+        expect(s.read(join(s.out, "2-a-1.md"))).toBe("unrelated");
+      } else if (mode === "all-failed") {
+        expect(result.code).toBe(1);
+        expect(files).toHaveLength(0);
+      } else {
+        expect(result.code).toBe(0);
+        expect(result.data.reviews[0].served).toBe("unknown");
+        expect(result.data.reviews[1].file).toBeNull();
+        expect(result.data.reviews[1].error.length).toBeLessThanOrEqual(300);
+        expect(result.data.reviews[1].truncated).toBe(mode === "truncated");
+        expect(existsSync(join(s.out, "2-a-1.md"))).toBe(false);
+      }
+    }, text);
+  }
+});
+
+test("replay uses only the rendered venue, never stores private notes or reinterprets literal escapes", () => scenario(async (s) => {
+  const plan = await s.approve("--venue", "Readers \\[PRIVATE] <!-- PRIVATE -->Note to editor<!-- /PRIVATE -->");
+  expect(plan.venue).toContain("Readers [PRIVATE]");
+  expect(s.read(s.path)).not.toContain("Note to editor");
+  expect((await s.send()).code).toBe(0);
+  for (const call of s.calls) {
+    expect(call.body).toContain(plan.venue);
+    expect(call.body).not.toContain("Note to editor");
+  }
+}));
+
+test("escaped public quote text survives replies, while even backslashes do not escape an omission", async () => {
+  const text = String.raw`Public \[PRIVATE] example \[/PRIVATE]. Before \\[PRIVATE]hidden sentence[/PRIVATE].`;
+  const plan = planReview(text, base);
+  expect(plan.redacted_preview).toContain("[PRIVATE] example [/PRIVATE]");
+  expect(plan.redacted_preview).not.toContain("hidden sentence");
+  const result = await approvedRun(text, { ...base, ask: async () => ({ ok: true, text: "Quote: [PRIVATE] example [/PRIVATE]. Explain the [PRIVATE] tag." }) });
+  expect(result.reviews[0].text).toContain("example");
+  expect(result.reviews[0].text).toContain("Explain");
+  expect(result.reviews[0].text).not.toContain("[PRIVATE]");
+});
+
+test("expiry between seats withholds the later call but returns the completed review for recovery", () => scenario(async (s) => {
+  let time = clock;
+  s.opts.now = () => time;
+  await s.approve();
+  s.onSend = (url) => {
+    time += 1800000;
+    return reply(url, "completed before expiry");
+  };
+  const result = await s.send();
+  expect(s.calls).toHaveLength(1);
+  expect(result.code).toBe(1);
+  expect(result.data).toMatchObject({ ok: false, code: "E_CONSENT_EXPIRED" });
+  expect(result.data.reviews[0]).toMatchObject({ ok: true, text: "completed before expiry" });
+  expect(result.data.reviews[1].withheld).toBe(true);
+  expect(existsSync(s.out)).toBe(false);
+}));
+
+test("receipt replacement, deletion and revocation latch before the next POST and before saving", async () => {
+  for (const action of ["replace", "delete", "revoke", "malformed", "late"]) {
+    await scenario(async (s) => {
+      await s.approve();
+      const r = JSON.parse(s.read(s.path));
+      s.onSend = (url, n) => {
+        if (n === (action === "late" ? 2 : 1)) {
+          if (action === "delete") unlinkSync(s.path);
+          else if (action === "replace") writeFileSync(s.path, JSON.stringify({ ...r, consent_id: "different" }));
+          else if (action === "malformed") writeFileSync(s.path, "{");
+          else writeFileSync(s.path, JSON.stringify({ ...r, status: "revoked", revoked_at: r.approved_at }));
+        }
+        return reply(url, "withdrawn output");
+      };
+      const result = await s.send();
+      expect(result.code).toBe(1);
+      expect(result.data).toMatchObject({ ok: false, code: "E_CONSENT_REVOKED" });
+      expect(result.data.reviews[0]).toMatchObject({ attempts: 1, side_effects: "sent" });
+      if (action !== "late") expect(result.data.reviews[1]).toMatchObject({ attempts: 0, side_effects: "withheld" });
+      expect(s.calls.length).toBe(action === "late" ? 2 : 1);
+      expect(result.stdout).not.toContain("withdrawn output");
+      expect(existsSync(s.out)).toBe(false);
+    });
+  }
+});
+
+test("consent gates retries; expiry alone does not discard completed reviews", async () => {
+  for (const action of ["delete", "expire", "slow", "ok"]) {
+    await scenario(async (s) => {
+      let time = clock;
+      s.opts.now = () => time;
+      await s.approve();
+      s.onSend = (url, n) => {
+        if (n === 2) {
+          if (action === "delete") unlinkSync(s.path);
+          if (action === "expire" || action === "slow") time = clock + 1800000;
+          if (action !== "slow") return new Response(null, { status: 503 });
+        }
+        return reply(url);
+      };
+      const result = await s.send();
+      expect(s.calls.length).toBe(action === "ok" ? 3 : 2);
+      if (action === "ok") expect(s.calls[2]).toEqual(s.calls[1]);
+      if (action === "ok" || action === "slow") expect(result.code).toBe(0);
+      else {
+        expect(result.code).toBe(1);
+        expect(result.data.code).toBe(action === "delete" ? "E_CONSENT_REVOKED" : "E_CONSENT_EXPIRED");
+        expect(result.data.attempts).toBe(2);
+        expect(existsSync(s.out)).toBe(false);
+      }
+    });
+  }
+});
+
+test("ambiguous outcomes are never retried and safe transient statuses allow one retry", async () => {
+  for (const status of [408, 409, 500, 502, 504, "timeout", "redirect", 429, 503, 529]) {
+    await scenario(async (s) => {
+      await s.approve("--models", "o-1");
+      s.onSend = () => {
+        if (status === "timeout") throw new DOMException("timed out", "TimeoutError");
+        if (status === "redirect") throw new TypeError("fetch failed", { cause: new Error("unexpected redirect") });
+        return Response.json({}, { status });
+      };
+      const result = await s.send();
+      const retry = [429, 503, 529].includes(status);
+      expect(s.calls.length).toBe(retry ? 2 : 1);
+      expect(result.code).toBe(1);
+      expect(result.data.reviews[0].attempts).toBe(s.calls.length);
+      if (!retry && status !== "redirect") expect(result.data.reviews[0].side_effects).toBe("unknown");
+      if (status === "redirect") expect(result.data.code).toBe("E_REDIRECT");
+    });
+  }
+});
+
+test("a single-seat retry requires a new live read and aborted fetch or JSON work cannot publish", async () => {
+  for (const stage of ["retry", "fetch", "json"]) {
+    await scenario(async (s) => {
+      await s.approve("--models", "o-1");
+      const control = new AbortController();
+      s.opts.signal = control.signal;
+      s.onSend = (url) => {
+        if (stage === "retry") {
+          unlinkSync(s.path);
+          return new Response(null, { status: 503 });
+        }
+        if (stage === "fetch") {
+          control.abort();
+          return reply(url);
+        }
+        return { status: 200, ok: true, json: async () => { control.abort(); return reply(url).json(); } };
+      };
+      const result = await s.send();
+      expect(s.calls).toHaveLength(1);
+      expect(result.code).toBe(1);
+      expect(result.data.code).toBe("E_CONSENT_REVOKED");
+      expect(result.data.reviews[0]).toMatchObject({ revoked: true, revoked_in_flight: stage !== "retry", attempts: 1 });
+      expect(existsSync(s.out)).toBe(false);
+    });
+  }
+});
+
+test("the exported API observes a deleted file even when a caller has a valid snapshot", async () => {
+  await withConsent("draft", { ...base, models: ["o-1"] }, async (opts, consent) => {
+    const calls = [];
+    const fetchImpl = async (url) => {
+      calls.push(url);
+      unlinkSync(opts.consentPath);
+      return new Response(null, { status: 503 });
+    };
+    const result = await runReview("draft", { ...opts, fetchImpl });
+    expect(result.code).toBe("E_CONSENT_REVOKED");
+    expect(calls).toHaveLength(1);
+    for (const checkConsent of [() => false, () => { throw new Error("not available"); }]) {
+      const checked = await runReview("draft", { ...base, now: () => clock, consent, checkConsent, fetchImpl });
+      expect(checked.code).toBe("E_CONSENT_REVOKED");
+    }
+    expect(calls).toHaveLength(1);
+  });
+});
+
+test("the model roster cannot redirect an already prepared second request", () => scenario(async (s) => {
+  s.opts.roster = structuredClone(ROSTER);
+  const plan = await s.approve();
+  s.onSend = (url) => {
+    s.opts.roster.models["a-1"].provider = "google";
+    return reply(url);
+  };
+  expect((await s.send()).code).toBe(0);
+  expect(s.calls.map((c) => c.url)).toEqual(plan.components.recipients.map((r) => r.endpoint_url));
+}));
+
+test("symlinked output and a lost lock both fail without overwriting the other writer", async () => {
+  for (const target of ["symlink", "lock"]) {
+    await scenario(async (s) => {
+      await s.approve();
+      const lock = join(s.out, ".review-run.lock");
+      const sentinel = join(s.root, "prior-lock");
+      writeFileSync(sentinel, "belongs to another run");
+      if (target === "symlink") symlinkSync(s.root, s.out);
+      else s.onSend = (url, n) => {
+        if (n === 1) {
+          unlinkSync(lock);
+          linkSync(sentinel, lock);
+        }
+        return reply(url);
+      };
+      const result = await s.send();
+      expect(result.code).toBe(target === "symlink" ? 2 : 1);
+      expect(s.calls.length).toBe(target === "symlink" ? 0 : 2);
+      if (target === "lock") expect(s.read(lock)).toBe("belongs to another run");
+      expect(existsSync(join(s.out, "summary.json"))).toBe(false);
+    });
+  }
+});
 
 describe("essay-review", () => {
   test("picks two reviewers from different providers that have keys", () => {
@@ -30,7 +524,7 @@ describe("essay-review", () => {
 
   test("runs both reviewers and records a refusal separately", async () => {
     const ask = async (id) => (id === "o-1" ? { ok: true, model: id, text: "1. FACTUAL ERRORS: none" } : { ok: false, refused: true, model: id, reason: "declined" });
-    const r = await runReview("draft", { env: ENV, roster: ROSTER, ask });
+    const r = await approvedRun("draft", { env: ENV, roster: ROSTER, ask });
     expect(r.ok).toBe(true);
     expect(r.single_model).toBe(true);
     expect(r.reviews[1]).toMatchObject({ model: "a-1", ok: false, refused: true, error: "declined" });
@@ -44,7 +538,7 @@ describe("essay-review", () => {
 
   test("a thrown provider error is recorded, not fatal", async () => {
     const ask = async (id) => { if (id === "a-1") throw new Error("boom"); return { ok: true, text: "ok" }; };
-    const r = await runReview("draft", { env: ENV, roster: ROSTER, ask });
+    const r = await approvedRun("draft", { env: ENV, roster: ROSTER, ask });
     expect(r.reviews.map((x) => x.ok)).toEqual([true, false]);
     expect(r.reviews[1].error).toBe("boom");
   });
@@ -58,7 +552,7 @@ describe("essay-review", () => {
   test("explicit models run only when named, and must be in the roster", async () => {
     const seen = [];
     const ask = async (id) => { seen.push(id); return { ok: true, text: "ok" }; };
-    const r = await runReview("draft", { env: ENV, roster: ROSTER, ask, models: ["g-1"] });
+    const r = await approvedRun("draft", { env: ENV, roster: ROSTER, ask, models: ["g-1"] });
     expect(r.ok).toBe(true);
     expect(seen).toEqual(["g-1"]);
     expect((await runReview("draft", { env: ENV, roster: ROSTER, ask, models: ["nope"] })).error).toBe("not in the model roster: nope");
@@ -75,7 +569,7 @@ describe("essay-review: cross-lab enforcement, planning and CLI safety", () => {
     const plan = planReview("draft", { env: ENV, roster: ROSTER });
     expect(plan.ok).toBe(true);
     expect(plan.reviewers.map((r) => r.provider)).toEqual(["openai", "anthropic"]);
-    const r = await runReview("draft", { env: ENV, roster: ROSTER, ask: async (id) => ({ ok: true, served: id + "-v1", text: "ok" }) });
+    const r = await approvedRun("draft", { env: ENV, roster: ROSTER, ask: async (id) => ({ ok: true, served: id + "-v1", text: "ok" }) });
     expect(r.reviews.map((x) => x.served)).toEqual(["o-1-v1", "a-1-v1"]);
     expect(parseCliArgs(["--out", "dir", "draft.md", "--plan"]).opts).toMatchObject({ file: "draft.md", out: "dir", plan: true });
     expect(parseCliArgs(["--models"]).error).toContain("requires a value");
@@ -133,7 +627,7 @@ describe("essay-review: complete vs interrupted review evidence (offline)", () =
         { status: 200, headers: { "content-type": "application/json" } },
       );
 
-    const complete = await runReview("Fictional complete draft.", {
+    const complete = await approvedRun("Fictional complete draft.", {
       env: ENV,
       roster: ROSTER,
       ask: (id, prompt, opts) => askModel(id, prompt, { ...opts, fetchImpl: okFetch(id), retries: 0 }),
@@ -144,7 +638,7 @@ describe("essay-review: complete vs interrupted review evidence (offline)", () =
     expect(complete.reviews.map((r) => r.refused)).toEqual([false, false]);
     expect(complete.reviews.map((r) => r.served)).toEqual(["o-1-v1", "a-1-v1"]);
 
-    const partialTrunc = await runReview("Fictional draft with truncated second reviewer.", {
+    const partialTrunc = await approvedRun("Fictional draft with truncated second reviewer.", {
       env: ENV,
       roster: ROSTER,
       ask: (id, prompt, opts) => {
@@ -169,7 +663,7 @@ describe("essay-review: complete vs interrupted review evidence (offline)", () =
     expect(partialTrunc.reviews[1]).toMatchObject({ model: "a-1", ok: false, refused: false });
     expect(partialTrunc.reviews[1].error).toContain("token limit");
 
-    const allInterrupted = await runReview("Fictional draft where both providers fail.", {
+    const allInterrupted = await approvedRun("Fictional draft where both providers fail.", {
       env: ENV,
       roster: ROSTER,
       ask: (id, prompt, opts) => {

@@ -2,11 +2,45 @@ import { test, expect } from "bun:test";
 import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { loadRoster, validateRoster, modelFor, panel, askModel, crossLabModels } from "../../lib/models.mjs";
+import { loadRoster, validateRoster, modelFor, panel, askModel, crossLabModels, prepareRequest } from "../../lib/models.mjs";
 import { MissingEnvError } from "../../lib/env.mjs";
 
 const roster = loadRoster({ env: {} });
 const KEYS = { ANTHROPIC_API_KEY: "test-a", OPENAI_API_KEY: "test-o", GEMINI_API_KEY: "test-g", XAI_API_KEY: "test-x" };
+
+test("prepared requests pin provider, model, URL and bytes without publishing authorization headers", async () => {
+  const model = { id: "sample-reader", provider: "anthropic" };
+  const preparedRequest = prepareRequest(model, "first", { maxTokens: 12000 });
+  expect(Object.isFrozen(preparedRequest)).toBe(true);
+  expect(Object.keys(preparedRequest).sort()).toEqual(["bodyJson", "id", "provider", "url"]);
+  model.provider = "openai";
+  const calls = [], attempts = [];
+  const fetchImpl = async (url, init) => {
+    calls.push([url, init.body, init.headers["x-api-key"], init.redirect]);
+    return calls.length === 1 ? new Response(null, { status: 429 }) : Response.json({ content: [{ type: "text", text: "read" }] });
+  };
+  const opts = { preparedRequest, env: KEYS, fetchImpl, redirect: "error", beforeAttempt: (n) => attempts.push(n) };
+  expect((await askModel(model.id, "changed", opts)).text).toBe("read");
+  expect(attempts).toEqual([0, 1]);
+  expect(calls[0]).toEqual(["https://api.anthropic.com/v1/messages", preparedRequest.bodyJson, KEYS.ANTHROPIC_API_KEY, "error"]);
+  expect(calls[1]).toEqual(calls[0]);
+  await expect(askModel(model.id, "", { ...opts, preparedRequest: { ...preparedRequest } })).rejects.toThrow("invalid prepared request");
+  await expect(askModel(model.id, "", { ...opts, beforeAttempt: () => { throw new Error("stop"); } })).rejects.toThrow("stop");
+  expect(calls).toHaveLength(2);
+});
+
+test("other consumers retain network and HTTP retries, ordinary redirect handling and unmodified provider errors", async () => {
+  const calls = [];
+  const message = "provider detail ".repeat(30);
+  const fetchImpl = async (_, init) => {
+    calls.push(Object.hasOwn(init, "redirect"));
+    if (calls.length === 1) throw new Error("offline");
+    if (calls.length === 2) return new Response(null, { status: 500 });
+    return Response.json({ error: { message } }, { status: 400 });
+  };
+  expect((await askModel("writer", "hello", { env: KEYS, roster, retries: 2, fetchImpl })).error).toBe(message);
+  expect(calls).toEqual([false, false, false]);
+});
 
 function stub(...replies) {
   const calls = [];

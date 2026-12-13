@@ -1,8 +1,11 @@
 #!/usr/bin/env node
-import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { askModel, loadRoster, panel } from "../../../lib/models.mjs";
+import { askModel, loadRoster, modelFor, panel, prepareRequest, validateRoster } from "../../../lib/models.mjs";
 
 const KEY = { anthropic: "ANTHROPIC_API_KEY", openai: "OPENAI_API_KEY", google: "GEMINI_API_KEY", xai: "XAI_API_KEY" };
 const DEFAULT_MAX_CHARS = 200000;
@@ -65,7 +68,7 @@ export function pickReviewers(models, env = process.env, n = 2) {
   const picked = [];
   for (const m of models) {
     if (picked.length === n) break;
-    if (!env[KEY[m.provider]]) continue;
+    if (!env[KEY[m.provider]]?.trim()) continue;
     if (picked.some((p) => p.provider === m.provider)) continue;
     picked.push(m);
   }
@@ -95,183 +98,669 @@ export function reviewFile(index, modelId) {
   return String(index + 1) + "-" + String(modelId).replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^\.+/, "").slice(0, 80) + ".md";
 }
 
-export function planReview(essay, { venue, models, maxChars = DEFAULT_MAX_CHARS, env = process.env, roster } = {}) {
-  if (!(Number.isInteger(maxChars) && maxChars > 0 && maxChars <= HARD_MAX_CHARS)) {
-    return { ok: false, error: "--max-chars must be a whole number up to " + HARD_MAX_CHARS, reviewers: [] };
+const REDACTED = "[REDACTED PRIVATE EXCERPT]";
+const MODEL_ID = /^[A-Za-z0-9._:@/-]{1,128}$/;
+const HASH = /^sha256:[a-f0-9]{64}$/;
+const REPLAN = "Show a fresh --plan to the author and record new consent only after they agree.";
+const RECONCILE = "Check earlier sends and billing before any manual retry.";
+const RETRY = new Set([429, 503, 529]);
+const INHERITED_VENUE = Symbol();
+const hash = (text) => "sha256:" + createHash("sha256").update(text).digest("hex");
+const failure = (code, error, fix, extra = {}) => ({ ok: false, code, error, fix, ...extra, reviewers: [] });
+const invalidConsent = () => failure("E_CONSENT_INVALID", "invalid, unreadable or contradictory consent", REPLAN);
+const revoked = () => failure("E_CONSENT_REVOKED", "consent withdrawn or replaced", RECONCILE + " " + REPLAN);
+
+function parsePrivateMarkers(raw, source, publicCopies = []) {
+  const start = /(\[\s*|<!--\s*)(\/?\s*private)\b/gi;
+  const literals = [];
+  const visible = [];
+  const masked = [];
+  let open, last = 0, spans = 0;
+  function malformed(index, kind) {
+    const lines = raw.slice(0, index).split(/\r\n?|\n/);
+    return failure("E_PRIVATE_MARKER_MALFORMED", `${source} line ${lines.length}, column ${lines.at(-1).length + 1}: ${kind} private marker`,
+      "Close the span with its matching marker or remove the entire private passage from this review copy, then inspect --plan.");
   }
-  const text = String(essay ?? "");
-  if (!text.trim()) {
-    return { ok: false, error: "draft is empty; provide non-empty essay text", reviewers: [] };
+  for (let m; (m = start.exec(raw));) {
+    let slash = m.index;
+    while (slash > 0 && raw[slash - 1] === "\\") slash--;
+    if ((m.index - slash) % 2 === 1) {
+      if (!open) {
+        visible.push(raw.slice(last, m.index - 1), m[0]);
+        masked.push(raw.slice(last, start.lastIndex));
+        last = start.lastIndex;
+      }
+      continue;
+    }
+    const html = m[1].startsWith("<");
+    const closing = m[2].startsWith("/");
+    const tag = raw.slice(m.index, m.index + 160);
+    const match = (html
+      ? /^<!--[ \t]*(\/?private)([^\r\n<>\[\]]*?)-->/i
+      : /^\[(\/?private)([^\r\n\[\]<>]*)\]/i).exec(tag);
+    const label = match?.[2].trim();
+    if (!match || label.length > 120 || (closing && label)) return malformed(m.index, "invalid");
+    start.lastIndex = m.index + match[0].length;
+    if (!closing) {
+      if (open) return malformed(m.index, "nested");
+      visible.push(raw.slice(last, m.index));
+      masked.push(raw.slice(last, m.index));
+      open = { index: m.index, from: start.lastIndex, html };
+      if (label) literals.push(label);
+    } else {
+      if (!open || open.html !== html) return malformed(m.index, "unmatched");
+      const body = raw.slice(open.from, m.index);
+      const quoted = publicCopies.some((copy) => copy.includes(raw.slice(open.index, start.lastIndex)));
+      visible.push(quoted ? body : ` ${REDACTED} `);
+      literals.push(body.trim());
+      masked.push(raw.slice(open.index, start.lastIndex).replace(/[^\r\n]/g, " "));
+      last = start.lastIndex;
+      open = null;
+      spans++;
+    }
   }
-  if (text.length > maxChars) {
-    return { ok: false, error: "draft is " + text.length + " characters, over the " + maxChars + "-character cap; shorten it or pass a higher --max-chars after the user agrees", reviewers: [] };
+  if (open) {
+    if (!publicCopies.some((copy) => copy.includes(raw.slice(open.index, open.from)))) return malformed(open.index, "unclosed");
+    last = open.from;
   }
-  const credFindings = findCredentialUrls(text);
-  if (credFindings.length) {
-    const lines = [...new Set(credFindings.map((f) => f.line))].join(", ");
-    return { ok: false, error: "draft contains credential-bearing URL(s) on line(s) " + lines + "; redact them before sending to external reviewers", credential_lines: credFindings.map((f) => f.line), reviewers: [] };
+  const text = visible.join("") + raw.slice(last);
+  const publicLines = masked.join("") + raw.slice(last);
+  const lines = [...new Set(findCredentialUrls(publicLines).map((f) => f.line))];
+  if (lines.length) return failure("E_CREDENTIAL_URL", `${source} contains credential-bearing URL(s) on line(s) ${lines.join(", ")}`,
+    "Remove credential URLs before review.", { credential_lines: lines });
+  const warnings = publicLines.split(/\r\n?|\n/).flatMap((line, i) => /\b(private|confidential)\b/i.test(line) ? [i + 1] : []);
+  return { ok: true, text, literals, spans, warnings };
+}
+
+function sanitizer(env, literals, publicCopies) {
+  const keys = Object.values(KEY).map((name) => env[name]?.trim()).filter(Boolean);
+  const phrases = [...new Set(literals)].filter((s) => s.replace(/\s/g, "").length >= 6);
+  function scrub(text) {
+    let result = String(text ?? "");
+    for (const phrase of phrases) {
+      result = result.replaceAll(phrase, REDACTED);
+      const collapsed = phrase.replace(/\s+/g, " ");
+      if (collapsed.includes(" ") && result.replace(/\s+/g, " ").includes(collapsed)) {
+        const pattern = collapsed.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replaceAll(" ", "\\s+");
+        result = result.replace(new RegExp(pattern, "g"), REDACTED);
+      }
+    }
+    for (const key of keys) result = result.replaceAll(key, "[REDACTED SECRET]");
+    return result;
   }
-  const r = roster || loadRoster({ env });
-  let reviewers;
+  function output(value) {
+    const text = String(value ?? "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
+    const parsed = parsePrivateMarkers(text, "reply", publicCopies);
+    if (!parsed.ok || findCredentialUrls(parsed.text).length) return "[REDACTED]";
+    return scrub(parsed.text);
+  }
+  return { scrub, output };
+}
+
+function approvalDigest(recipients) {
+  return hash("gskills-essay-review-consent-v1\n" + JSON.stringify({
+    schema_version: 1, redaction_policy: "private-markers-v1",
+    recipients: recipients.map(({ provider, id, endpoint_url, request_body_sha256 }) => ({ provider, id, endpoint_url, request_body_sha256 })),
+  }));
+}
+
+function previewText(text) {
+  if (text.length <= 4000) return text;
+  const pieces = [];
+  let first = 0, end = 1200;
+  for (let i = text.indexOf(REDACTED); i !== -1; i = text.indexOf(REDACTED, i + REDACTED.length)) {
+    if (i - 100 > end) {
+      pieces.push(text.slice(first, end));
+      first = i - 100;
+    }
+    end = Math.max(end, i + REDACTED.length + 100);
+  }
+  if (end < text.length - 1200) pieces.push(text.slice(first, end), text.slice(-1200));
+  else pieces.push(text.slice(first));
+  return pieces.join("\n…\n");
+}
+
+function selectModels(models, env, roster, scrub) {
+  const bad = (message) => failure("E_MODELS_INVALID", message, "Choose one or two roster IDs from different labs with --models.");
+  const missing = (message) => failure("E_MISSING_API_KEY", message, "Set the required provider key(s) before planning.");
+  let r;
+  try {
+    r = roster || loadRoster({ env });
+    if (validateRoster(r).length) throw new Error();
+  } catch {
+    return failure("E_ROSTER_INVALID", `cannot read or validate ${env.GSKILLS_MODELS_FILE ? "GSKILLS_MODELS_FILE" : "the bundled roster"}`,
+      "Restore valid roster JSON and retry --plan.");
+  }
+  let ids;
   if (models !== undefined) {
-    if (!Array.isArray(models) || !models.length) return { ok: false, error: "--models must name one or two valid model IDs", reviewers: [] };
-    if (models.length > 2) return { ok: false, error: "at most two models per run; each one is a paid call", reviewers: [] };
+    if (!Array.isArray(models) || !models.length || models.some((id) => !MODEL_ID.test(id) || scrub(id) !== id)) return bad("--models must name one or two valid model IDs");
+    if (models.length > 2) return bad("at most two models per run; each one is a paid call");
     const unknown = models.filter((id) => !Object.hasOwn(r.models, id));
-    if (unknown.length) return { ok: false, error: "not in the model roster: " + unknown.join(", "), reviewers: [] };
-    if (models.length === 2 && models[0] === models[1]) return { ok: false, error: "duplicate model id: " + models[0] + "; pick two models from different labs", reviewers: [] };
-    reviewers = models.map((id) => ({ id, ...r.models[id] }));
-    if (reviewers.length === 2 && reviewers[0].provider === reviewers[1].provider) {
-      return { ok: false, error: "the two models must come from different labs; both are from " + reviewers[0].provider, reviewers: [] };
-    }
-    const keyless = reviewers.filter((m) => !env[KEY[m.provider]]).map((m) => m.id + " (" + KEY[m.provider] + ")");
-    if (keyless.length) return { ok: false, error: "missing API key for " + keyless.join(", "), reviewers: [] };
+    if (unknown.length) return bad("not in the model roster: " + unknown.join(", "));
+    if (models[0] === models[1]) return bad("duplicate model id: " + models[0]);
+    ids = [...models];
   } else {
-    reviewers = pickReviewers(panel(r), env);
-    if (reviewers.length === 1) {
-      return {
-        ok: false,
-        error: "only one lab has an API key set (" + reviewers[0].id + " via " + KEY[reviewers[0].provider] + "); set a second lab's API key for a two-lab review, or pass --models " + reviewers[0].id + " explicitly for an approved single-model review",
-        reviewers: [],
-      };
-    }
+    ids = pickReviewers(panel(r), env).map((m) => m.id);
+    if (!ids.length) return missing("no panel model has an API key set; set one of " + Object.values(KEY).join(", "));
+    if (ids.length === 1) return missing("only one lab has an API key set; set a second or plan an explicit single --models review");
   }
-  if (reviewers.length === 0) return { ok: false, error: "no panel model has an API key set; set one of " + Object.values(KEY).join(", "), reviewers: [] };
+  let seats;
+  try {
+    seats = ids.map((id) => modelFor(id, r));
+  } catch {
+    return bad("ambiguous model and role in roster");
+  }
+  if (seats.some((m) => !MODEL_ID.test(m.id) || scrub(m.id) !== m.id)) return bad("invalid roster model ID");
+  if (seats[0].provider === seats[1]?.provider) return bad("the two models must come from different labs");
+  for (const seat of seats) if (!env[KEY[seat.provider]]?.trim()) return missing("missing API key for " + KEY[seat.provider]);
+  return { ok: true, seats };
+}
+
+export function prepareReview(essay, options = {}) {
+  const { models, maxChars = DEFAULT_MAX_CHARS, env = process.env, roster, venue, printRedacted } = options;
+  if (!Number.isInteger(maxChars) || maxChars <= 0 || maxChars > HARD_MAX_CHARS) {
+    return failure("E_MAX_CHARS", "--max-chars must be a whole number up to " + HARD_MAX_CHARS, "Choose a positive character cap.");
+  }
+  const draft = parsePrivateMarkers(String(essay ?? ""), "draft");
+  if (!draft.ok) return draft;
+  const audience = venue === undefined && options[INHERITED_VENUE] != null
+    ? { text: options[INHERITED_VENUE], literals: [], spans: 0, warnings: [], ok: true }
+    : parsePrivateMarkers(String(venue ?? ""), "venue");
+  if (!audience.ok) return audience;
+  const { scrub, output } = sanitizer(env, [...draft.literals, ...audience.literals], [draft.text, audience.text]);
+  const text = scrub(draft.text);
+  const rendered = scrub(audience.text) || null;
+  if (!text.replaceAll(REDACTED, "").trim()) return failure("E_DRAFT_EMPTY_AFTER_REDACTION", "draft is empty after redaction", "Include reviewable public prose.");
+  if (text.length > maxChars) return failure("E_DRAFT_TOO_LONG", `draft is ${text.length} characters, over the ${maxChars}-character cap`, "Shorten the review copy or agree a higher cap.");
+  if (rendered?.length > 500) return failure("E_VENUE_TOO_LONG", `venue is ${rendered.length} characters`, "Shorten --venue to 500 characters.");
+  const selected = selectModels(models, env, roster, output);
+  if (!selected.ok) return selected;
+  const prompt = reviewPrompt(text, rendered);
+  const requests = selected.seats.map((m) => prepareRequest(m, prompt, { maxTokens: 12000 }));
+  const recipients = requests.map(({ provider, id, url, bodyJson }) => ({ provider, id, endpoint_url: url, request_body_sha256: hash(bodyJson) }));
+  const inputs = { selection_mode: models === undefined ? "auto" : "explicit", requested_models: models ? [...models] : null, rendered_venue: rendered, max_chars: maxChars };
+  const components = { redacted_essay_sha256: hash(text), rendered_venue_sha256: hash(rendered || ""), prompt_sha256: hash(prompt), recipients };
+  const reviewers = selected.seats.map(({ id, provider, label }) => ({ id, provider, label: output(label) }));
+  const preview = printRedacted ? text : previewText(text);
+  const plan = {
+    ok: true, schema_version: 1, approval_digest: approvalDigest(recipients), venue: rendered, characters: text.length,
+    redacted_spans: draft.spans + audience.spans, redacted_preview: preview,
+    private_keyword_warning: { draft: draft.warnings, venue: audience.warnings },
+    calls: reviewers.length, max_attempts_per_recipient: 2, single_model: reviewers.length === 1,
+    consent_reuse: "ttl-bounded-per-fresh-out-dir", consent_required: true, inputs, components, reviewers,
+    next_step: (draft.spans ? "" : "No private markers found in the draft; the full draft will be sent. ") +
+      (preview !== text ? "Inspect --print-redacted for the full review copy. " : "") +
+      "Show the author the review copy and recipients. Record only the eight digest digits they confirm.",
+  };
+  return { ok: true, plan, prompt, requests, output, text };
+}
+
+export function planReview(essay, options) {
+  const review = prepareReview(essay, options);
+  return review.ok ? review.plan : review;
+}
+
+function regularFile(path) {
+  const before = lstatSync(path);
+  if (!before.isFile()) throw new Error("not a regular file");
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const cur = fstatSync(fd);
+    if (!cur.isFile() || cur.dev !== before.dev || cur.ino !== before.ino) throw new Error("changed file");
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync(fd));
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function fields(value, names) {
+  const allowed = names.split(" ");
+  return value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === allowed.length &&
+    allowed.every((k) => Object.hasOwn(value, k));
+}
+
+function validManifest({ inputs: i, components: c, approval_digest }) {
+  return fields(i, "selection_mode requested_models rendered_venue max_chars") &&
+    Number.isInteger(i.max_chars) && i.max_chars > 0 && i.max_chars <= HARD_MAX_CHARS &&
+    (i.rendered_venue === null || (typeof i.rendered_venue === "string" && i.rendered_venue.length <= 500 && !findCredentialUrls(i.rendered_venue).length)) &&
+    fields(c, "redacted_essay_sha256 rendered_venue_sha256 prompt_sha256 recipients") &&
+    [c.redacted_essay_sha256, c.rendered_venue_sha256, c.prompt_sha256].every((h) => typeof h === "string" && HASH.test(h)) &&
+    Array.isArray(c.recipients) && [1, 2].includes(c.recipients.length) &&
+    c.recipients.every((r) => fields(r, "id provider endpoint_url request_body_sha256") && typeof r.id === "string" &&
+      MODEL_ID.test(r.id) && typeof r.provider === "string" && Object.hasOwn(KEY, r.provider) && typeof r.endpoint_url === "string" &&
+      typeof r.request_body_sha256 === "string" && HASH.test(r.request_body_sha256)) &&
+    ((i.selection_mode === "auto" && i.requested_models === null) ||
+      (i.selection_mode === "explicit" && isDeepStrictEqual(i.requested_models, c.recipients.map((r) => r.id)))) &&
+    approvalDigest(c.recipients) === approval_digest;
+}
+
+function utc(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(value)) return NaN;
+  const ms = Date.parse(value);
+  const canonical = value.includes(".") ? value : value.slice(0, -1) + ".000Z";
+  return Number.isFinite(ms) && new Date(ms).toISOString() === canonical ? ms : NaN;
+}
+
+function validRecorder(name) {
+  return typeof name === "string" && name.trim() && !/^(?:agent-)?auto$/i.test(name.trim()) && !/[\u0000-\u001f]/.test(name);
+}
+
+function validReceipt(r) {
+  if (!fields(r, "version consent_id status approval_digest inputs components recorded_via recorded_by approved_at expires_at revoked_at")) return false;
+  const ttl = utc(r.expires_at) - utc(r.approved_at);
+  return r.version === 1 && typeof r.consent_id === "string" && /^[A-Za-z0-9._:-]{4,128}$/.test(r.consent_id) &&
+    ["cli_tty", "cli_non_tty", "external_file"].includes(r.recorded_via) && validRecorder(r.recorded_by) &&
+    ttl > 0 && ttl <= 86400000 && validManifest(r) &&
+    ((r.status === "approved" && r.revoked_at === null) || (r.status === "revoked" && Number.isFinite(utc(r.revoked_at))));
+}
+
+function inherit(options, inputs) {
   return {
-    ok: true,
-    roster: r,
-    venue: venue || null,
-    characters: text.length,
-    calls: reviewers.length,
-    single_model: reviewers.length === 1,
-    reviewers: reviewers.map((m) => ({ id: m.id, label: m.label, provider: m.provider })),
+    ...options, models: options.models ?? inputs.requested_models ?? undefined,
+    maxChars: options.maxChars ?? inputs.max_chars, [INHERITED_VENUE]: inputs.rendered_venue,
   };
 }
 
-export async function runReview(essay, { venue, models, maxChars = DEFAULT_MAX_CHARS, env = process.env, roster, ask = askModel } = {}) {
-  const planned = planReview(essay, { venue, models, maxChars, env, roster });
-  if (!planned.ok) return { ok: false, error: planned.error, reviews: [] };
-  const prompt = reviewPrompt(essay, venue);
-  const settled = await Promise.allSettled(planned.reviewers.map((m) => ask(m.id, prompt, { roster: planned.roster, env, maxTokens: 12000 })));
-  const reviews = settled.map((s, i) => {
-    const m = planned.reviewers[i];
-    const v = s.status === "fulfilled" ? s.value : { ok: false, error: String(s.reason?.message || s.reason) };
-    return { model: m.id, label: m.label, provider: m.provider, served: v.ok ? (v.served || "unknown") : undefined, ok: Boolean(v.ok), refused: Boolean(v.refused), text: v.text || "", error: v.ok ? undefined : v.reason || v.error };
-  });
+function mismatch(plan, receipt) {
+  const changed = [];
+  const a = plan.components, b = receipt.components;
+  if (a.redacted_essay_sha256 !== b.redacted_essay_sha256) changed.push("draft");
+  if (a.rendered_venue_sha256 !== b.rendered_venue_sha256) changed.push("--venue");
+  if (a.prompt_sha256 !== b.prompt_sha256) changed.push("prompt");
+  if (plan.inputs.max_chars !== receipt.inputs.max_chars) changed.push("--max-chars");
+  if (plan.inputs.selection_mode !== receipt.inputs.selection_mode || a.recipients.length !== b.recipients.length ||
+      a.recipients.some(({ id, provider, endpoint_url }, n) => {
+        const original = b.recipients[n];
+        return id !== original.id || provider !== original.provider || endpoint_url !== original.endpoint_url;
+      })) changed.push("--models or destinations");
+  else if (!isDeepStrictEqual(a.recipients, b.recipients)) changed.push("request body");
+  if (changed.length || plan.approval_digest !== receipt.approval_digest || !isDeepStrictEqual(plan.inputs, receipt.inputs)) {
+    return failure("E_CONSENT_MISMATCH", "approval differs: " + (changed.join(", ") || "inputs"), REPLAN);
+  }
+}
+
+function authorize(essay, options) {
+  const { consentPath, consent, checkConsent, now = Date.now, signal } = options;
+  if (consent !== undefined && (consentPath !== undefined || typeof checkConsent !== "function")) return invalidConsent();
+  let pinned, stopped;
+  function check(publishing = false) {
+    if (stopped && (!publishing || stopped.code !== "E_CONSENT_EXPIRED")) return stopped;
+    if (signal?.aborted) return stopped = revoked();
+    try {
+      const time = publishing ? null : Number(now());
+      const live = consentPath ? JSON.parse(regularFile(consentPath)) : consent;
+      if (!validReceipt(live)) return stopped = pinned ? revoked() : invalidConsent();
+      if (live.status !== "approved" || (pinned && !isDeepStrictEqual(live, pinned))) return stopped = revoked();
+      if (!consentPath && checkConsent(structuredClone(live)) !== true) return stopped = revoked();
+      if (!publishing) {
+        if (!Number.isFinite(time) || time < utc(live.approved_at)) return stopped = invalidConsent();
+        if (time >= utc(live.expires_at)) return stopped = failure("E_CONSENT_EXPIRED", "approval expired", REPLAN);
+      }
+      pinned ??= structuredClone(live);
+      return stopped;
+    } catch {
+      return stopped = pinned || !consentPath ? revoked() : invalidConsent();
+    }
+  }
+  if (consentPath || consent !== undefined) {
+    const denied = check();
+    if (denied) return denied;
+  }
+  const prepared = prepareReview(essay, pinned ? inherit(options, pinned.inputs) : options);
+  if (!prepared.ok) return prepared;
+  if (!pinned) return failure("E_CONSENT_REQUIRED", "missing --consent <file>",
+    "Run --plan. Obtain author or host approval via --record-consent or an external receipt, then resume with --consent <file>.");
+  return mismatch(prepared.plan, pinned) || { ...prepared, check, via: pinned.recorded_via };
+}
+
+function providerFailure(v, output) {
+  const status = v.status;
+  const unknown = v.network_error || [408, 409, 500, 502, 504].includes(status) || (status >= 200 && status < 300);
+  const code = v.redirect_blocked ? "E_REDIRECT" : v.refused ? "E_REFUSED" : v.truncated ? "E_TRUNCATED" :
+    unknown ? "E_DELIVERY_UNKNOWN" : RETRY.has(status) ? "E_RETRY_EXHAUSTED" : "E_PROVIDER";
+  const fix = status === 401 || status === 403 ? "Check provider key access." : status === 404 ? "Check the roster model ID." :
+    status === 429 ? "Check quota and rate limits." : v.redirect_blocked ? "Redirect blocked; no follow-up sent." : RECONCILE;
+  const message = output(v.reason || v.error || "no usable reply").replace(/[\r\n\t]/g, " ");
+  const prefix = status && !message.startsWith(`HTTP ${status}`) ? `HTTP ${status}: ` : "";
+  return { code, fix, error: (prefix + message).slice(0, 300), side_effects: unknown ? "unknown" : "sent" };
+}
+
+async function dispatch(prepared, options) {
+  const { plan, prompt, check, requests, output, via } = prepared;
+  const { env = process.env, ask = askModel, fetchImpl, signal } = options;
+  const reviews = await Promise.all(requests.map(async (request, i) => {
+    const { id, label, provider } = plan.reviewers[i];
+    let attempts = 0, denied = false;
+    function beforeAttempt(attempt) {
+      if (check()) {
+        denied = true;
+        throw new Error("authorization stopped");
+      }
+      attempts = attempt + 1;
+    }
+    let v;
+    try {
+      if (ask !== askModel) beforeAttempt(0);
+      v = await ask(id, prompt, {
+        env, maxTokens: 12000, preparedRequest: request, beforeAttempt, fetchImpl,
+        redirect: "error", retryStatuses: RETRY, retryNetworkErrors: false, signal,
+      });
+    } catch (e) {
+      v = { ok: false, error: e?.message || "request failed", network_error: !denied };
+    }
+    const entry = { model: id, label, provider, attempts, ok: Boolean(v.ok), refused: Boolean(v.refused), truncated: Boolean(v.truncated) };
+    if (!v.ok) return { ...entry, ...providerFailure(v, output) };
+    const served = typeof v.served === "string" && MODEL_ID.test(v.served) && output(v.served) === v.served ? v.served : "unknown";
+    return { ...entry, served, text: output(v.text), side_effects: "sent" };
+  }));
   const answered = reviews.filter((x) => x.ok).length;
-  return { ok: answered > 0, single_model: answered === 1, reviews };
+  const attempts = reviews.reduce((sum, r) => sum + r.attempts, 0);
+  const meta = { authority_mode: "local_consent_file", recorded_via: via, attempts };
+  const result = { ...meta, ok: answered > 0, single_model: answered === 1, reviews,
+    ...(!answered && { code: reviews[0].code, error: "no reviewer completed", fix: RECONCILE }) };
+  return publicationCheck(prepared, result, signal);
+}
+
+function publicationCheck(prepared, result, signal) {
+  const denied = prepared.check(true);
+  if (!denied) return result;
+  const revoked = denied.code === "E_CONSENT_REVOKED";
+  return {
+    ...result, ...denied, single_model: false, side_effects: result.attempts ? "partial" : "none",
+    reviews: result.reviews.map(({ model, label, provider, attempts, side_effects, ok, text }) => {
+      const recover = denied.code === "E_CONSENT_EXPIRED" && ok;
+      return {
+        model, label, provider, attempts, ok: recover, ...(recover && { text }), revoked,
+        revoked_in_flight: Boolean(signal?.aborted && attempts), side_effects: attempts ? side_effects : "withheld", withheld: !attempts,
+      };
+    }),
+  };
+}
+
+export async function runReview(essay, options = {}) {
+  const prepared = authorize(essay, options);
+  return prepared.ok ? dispatch(prepared, options) : { ...prepared, reviews: [], attempts: 0, side_effects: "none" };
+}
+
+const USAGE = `usage: review.mjs <draft.md> [--venue text] [--models id,id] [--max-chars n]
+  --plan [--plan-out file] [--print-redacted]
+  --record-consent file --confirm-digest 8hex --recorded-by name [--plan-in file] [--ttl 30m]
+  --consent file [--out dir]
+  review.mjs --revoke-consent file`;
+const FLAGS = new Map([
+  ["--plan", "plan"], ["--print-redacted", "printRedacted"], ["--plan-out", "planOut"], ["--plan-in", "planIn"],
+  ["--out", "out"], ["--venue", "venue"], ["--models", "models"], ["--max-chars", "maxChars"],
+  ["--consent", "consentPath"], ["--record-consent", "record"], ["--revoke-consent", "revoke"],
+  ["--confirm-digest", "prefix"], ["--recorded-by", "by"], ["--ttl", "ttl"],
+]);
+
+export function parseCliArgs(args) {
+  const opts = {};
+  const invalid = (message) => failure("E_CLI_USAGE", message, USAGE);
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "--help" || arg === "-h") return { help: true, usage: USAGE };
+    const key = FLAGS.get(arg);
+    if (!key) {
+      if (arg.startsWith("--") || opts.file) return invalid("unknown option or unexpected argument");
+      opts.file = arg;
+      continue;
+    }
+    if (Object.hasOwn(opts, key)) return invalid(`duplicate ${arg}`);
+    if (key === "plan" || key === "printRedacted") {
+      opts[key] = true;
+      continue;
+    }
+    const value = args[++i];
+    if (!value?.trim() || value.startsWith("--")) return invalid(`${arg} requires a value (non-empty)`);
+    if (key === "models") {
+      opts.models = value.split(",").map((s) => s.trim());
+      if (opts.models.some((id) => !id)) return invalid("--models must name non-empty IDs");
+    } else opts[key] = key === "maxChars" ? Number(value) : value;
+  }
+  if (opts.revoke) return Object.keys(opts).length === 1 ? { opts } : invalid("use --revoke-consent alone");
+  if (!opts.file || [opts.record, opts.plan, opts.consentPath].filter(Boolean).length > 1 ||
+      (!opts.record && (opts.planIn || opts.prefix || opts.by || opts.ttl)) ||
+      (!opts.plan && (opts.planOut || opts.printRedacted))) return invalid("missing draft or conflicting modes");
+  return { opts: { out: "review", ...opts } };
+}
+
+function stat(path) {
+  return lstatSync(path, { throwIfNoEntry: false });
+}
+
+function same(a, b) {
+  return a && b && a.dev === b.dev && a.ino === b.ino;
+}
+
+function removeOwned(path, identity) {
+  try {
+    if (same(stat(path), identity)) unlinkSync(path);
+    return !stat(path);
+  } catch {
+    return false;
+  }
+}
+
+function exclusive(path, data) {
+  const fd = openSync(path, "wx", 0o600);
+  const identity = fstatSync(fd);
+  try {
+    writeFileSync(fd, data);
+    return identity;
+  } catch (err) {
+    removeOwned(path, identity);
+    throw err;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function replace(path, identity, data) {
+  const temp = `${path}.${randomUUID()}.tmp`;
+  const tmp = exclusive(temp, data);
+  try {
+    if (!same(stat(path), identity)) throw new Error("changed artifact");
+    renameSync(temp, path);
+  } finally {
+    removeOwned(temp, tmp);
+  }
+}
+
+const json = (value) => JSON.stringify(value, null, 2) + "\n";
+const errno = (err) => /^E[A-Z]{2,18}$/.test(err?.code) ? err.code : "I/O error";
+
+function readPlan(path) {
+  const p = JSON.parse(regularFile(path));
+  if (!fields(p, "ok schema_version approval_digest venue characters redacted_spans redacted_preview private_keyword_warning calls max_attempts_per_recipient single_model consent_reuse consent_required inputs components reviewers next_step") ||
+      p.ok !== true || p.schema_version !== 1 || p.consent_required !== true || !validManifest(p) ||
+      p.calls !== p.components.recipients.length || p.venue !== p.inputs.rendered_venue || p.max_attempts_per_recipient !== 2 ||
+      p.single_model !== (p.calls === 1) || p.consent_reuse !== "ttl-bounded-per-fresh-out-dir" ||
+      p.reviewers?.length !== p.calls || !p.reviewers.every((m, i) => fields(m, "id label provider") && typeof m.label === "string" &&
+        m.id === p.components.recipients[i].id && m.provider === p.components.recipients[i].provider) ||
+      typeof p.redacted_preview !== "string" || !Number.isInteger(p.characters) || p.characters < 1 || p.characters > p.inputs.max_chars ||
+      !Number.isInteger(p.redacted_spans) || p.redacted_spans < 0 || !fields(p.private_keyword_warning, "draft venue") ||
+      !Object.values(p.private_keyword_warning).every((list) => Array.isArray(list) && list.every((n) => Number.isInteger(n) && n > 0)) ||
+      typeof p.next_step !== "string" || hash(p.venue || "") !== p.components.rendered_venue_sha256 ||
+      (p.characters <= 4000 && hash(p.redacted_preview) !== p.components.redacted_essay_sha256)) throw new Error("invalid plan");
+  return p;
+}
+
+function savePlan(path, draft, plan) {
+  const target = stat(path);
+  if (!target) return exclusive(path, json(plan));
+  if (!target.isFile() || target.nlink !== 1 || same(target, stat(draft))) throw new Error("unsafe plan target");
+  readPlan(path);
+  replace(path, target, json(plan));
+}
+
+function receiptOperation(path, operation) {
+  const lock = path + ".lock";
+  const identity = exclusive(lock, "");
+  try {
+    return operation();
+  } finally {
+    removeOwned(lock, identity);
+  }
+}
+
+function revoke(path, now) {
+  return receiptOperation(path, () => {
+    const target = lstatSync(path);
+    const r = JSON.parse(regularFile(path));
+    if (!validReceipt(r) || target.nlink !== 1) return invalidConsent();
+    if (!(target.mode & 0o222)) return failure("E_REVOKE_TARGET_READONLY", "read-only receipt", "Verify withdrawal with its issuer; deletion also revokes.");
+    if (r.status !== "revoked") {
+      r.status = "revoked";
+      r.revoked_at = new Date(now()).toISOString();
+      replace(path, target, json(r));
+    }
+    return { ok: true, status: "revoked" };
+  });
+}
+
+function record(essay, options) {
+  const { by, prefix, record: path, now, stdinIsTTY, ttl = "30m", planIn } = options;
+  const duration = /^([1-9]\d*)(m|h)$/.exec(ttl);
+  const ms = duration && Number(duration[1]) * (duration[2] === "h" ? 3600000 : 60000);
+  if (!validRecorder(by) || !/^[a-f0-9]{8}$/i.test(prefix || "") || !ms || ms > 86400000) {
+    return failure("E_CONSENT_RECORD_ARGS", "require --confirm-digest <8-hex>, --recorded-by <label> and TTL of 1m to 24h",
+      "Use only the author's confirmed prefix, or obtain an external author/host receipt for --consent.");
+  }
+  const previous = planIn && readPlan(planIn);
+  const review = prepareReview(essay, previous ? inherit(options, previous.inputs) : options);
+  if (!review.ok) return review;
+  const { plan } = review;
+  if (review.output(by) !== by) return invalidConsent();
+  if (plan.approval_digest.slice(7, 15) !== prefix.toLowerCase() || (previous &&
+      (mismatch(plan, previous) || previous.characters !== plan.characters ||
+       (previous.redacted_preview !== plan.redacted_preview && previous.redacted_preview !== review.text) ||
+       !isDeepStrictEqual(previous.reviewers, plan.reviewers)))) {
+    return failure("E_CONSENT_DIGEST_MISMATCH", `approval does not match ${plan.approval_digest}; inputs: ${JSON.stringify(plan.inputs)}`,
+      "The plan changed since the author approved; show the new --plan to the author and use the prefix they confirm; never copy a prefix from your own re-plan.");
+  }
+  const issued = Number(now());
+  const r = {
+    version: 1, consent_id: randomUUID(), status: "approved", approval_digest: plan.approval_digest,
+    recorded_via: stdinIsTTY ? "cli_tty" : "cli_non_tty", recorded_by: by.trim(),
+    approved_at: new Date(issued).toISOString(), expires_at: new Date(issued + ms).toISOString(), revoked_at: null,
+    inputs: plan.inputs, components: plan.components,
+  };
+  if (!validReceipt(r)) return invalidConsent();
+  receiptOperation(path, () => exclusive(path, json(r)));
+  return { ...plan, recorded_via: r.recorded_via, expires_at: r.expires_at };
 }
 
 export function prepareOutDir(out) {
   let created = false;
-  if (existsSync(out)) {
-    const st = statSync(out);
-    if (!st.isDirectory()) {
-      return { ok: false, code: 2, error: out + " exists and is not a directory; pass a fresh --out folder" };
-    }
-    if (readdirSync(out).length) {
-      return { ok: false, code: 2, error: out + " already has files; pass a new --out folder so earlier reviews are kept" };
-    }
-    try { chmodSync(out, 0o700); } catch {}
-  } else {
-    try {
-      mkdirSync(out, { recursive: true, mode: 0o700 });
-      chmodSync(out, 0o700);
-      created = true;
-    } catch (e) {
-      return { ok: false, code: 2, error: "cannot create --out folder " + out + ": " + (e?.code || e?.message || String(e)) };
-    }
-  }
-  const lockPath = join(out, ".review-run.lock");
   try {
-    const fd = openSync(lockPath, "wx", 0o600);
-    closeSync(fd);
-  } catch (e) {
+    const previous = stat(out);
+    if (previous && (!previous.isDirectory() || readdirSync(out).length)) throw new Error("not fresh");
+    if (!previous) created = Boolean(mkdirSync(out, { recursive: true, mode: 0o700 }));
+    const dir = lstatSync(out);
+    if (!dir.isDirectory()) throw new Error("not directory");
+    chmodSync(out, 0o700);
+    const lockPath = join(out, ".review-run.lock");
+    const lock = exclusive(lockPath, "");
+    return { ok: true, created, dir, lockPath, lock };
+  } catch {
     if (created) { try { rmdirSync(out); } catch {} }
-    return { ok: false, code: 2, error: "--out folder is locked or not writable (" + out + "): " + (e?.code || e?.message || String(e)) };
+    return { ok: false, code: 2, error: "output is not a fresh writable directory" };
   }
-  return { ok: true, created, lockPath };
 }
 
-export function parseCliArgs(args) {
-  const USAGE = "usage: review.mjs <draft.md> [--plan] [--out dir] [--venue text] [--models id,id] [--max-chars n]";
-  const opts = { file: null, plan: false, out: "review", venue: undefined, models: undefined, maxChars: DEFAULT_MAX_CHARS };
-  const VALUE_FLAGS = new Set(["--out", "--venue", "--models", "--max-chars"]);
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (a === "--help" || a === "-h") return { help: true, usage: USAGE };
-    if (a === "--plan") { opts.plan = true; continue; }
-    if (VALUE_FLAGS.has(a)) {
-      const val = args[i + 1];
-      if (val === undefined || val.startsWith("--") || !val.trim()) return { error: a + " requires a value (non-empty)\n" + USAGE };
-      if (a === "--out") opts.out = val.trim();
-      else if (a === "--venue") opts.venue = val;
-      else if (a === "--models") {
-        const parts = val.split(",").map((x) => x.trim());
-        if (parts.some((x) => !x)) return { error: "--models must be a comma-separated list of non-empty model IDs\n" + USAGE };
-        opts.models = parts;
-      }
-      else if (a === "--max-chars") opts.maxChars = Number(val);
-      i++;
-      continue;
-    }
-    if (a.startsWith("--")) return { error: "unknown option: " + a + "\n" + USAGE };
-    if (!opts.file) { opts.file = a; continue; }
-    return { error: "unexpected argument: " + a + "\n" + USAGE };
+function publish(out, prep, result) {
+  const written = [];
+  function save(file, data) {
+    if (!same(stat(out), prep.dir) || !same(stat(prep.lockPath), prep.lock)) throw new Error("lost lock");
+    const id = exclusive(join(out, file), data);
+    written.push([join(out, file), id]);
   }
-  if (!opts.file) return { error: USAGE };
-  return { opts };
-}
-
-async function main() {
-  const parsed = parseCliArgs(process.argv.slice(2));
-  if (parsed.help) { console.log(parsed.usage); process.exit(0); }
-  if (parsed.error) { console.error(parsed.error); process.exit(2); }
-  const { file, plan, out, venue, models, maxChars } = parsed.opts;
-  const essay = readFileSync(file, "utf8");
-  const pre = planReview(essay, { venue, models, maxChars });
-  if (plan) {
-    const { roster, ...shown } = pre;
-    console.log(JSON.stringify(shown, null, 2));
-    process.exit(pre.ok ? 0 : 1);
-  }
-  if (!pre.ok) {
-    console.error(pre.error);
-    process.exit(1);
-  }
-  const prep = prepareOutDir(out);
-  if (!prep.ok) {
-    console.error(prep.error);
-    process.exit(prep.code);
-  }
-  const cleanupLock = () => { if (prep.lockPath) { try { unlinkSync(prep.lockPath); } catch {} } };
-  const result = await runReview(essay, { venue, models, maxChars });
-  if (!result.reviews.length) {
-    cleanupLock();
-    if (prep.created) { try { rmdirSync(out); } catch {} }
-    console.error(result.error || "no reviews ran");
-    process.exit(1);
-  }
-  if (!result.ok) {
-    cleanupLock();
-    if (prep.created) { try { rmdirSync(out); } catch {} }
-    console.log(JSON.stringify(result, null, 2));
-    process.exit(1);
-  }
-  const files = result.reviews.map((r, i) => (r.text ? join(out, reviewFile(i, r.model)) : null));
   try {
-    result.reviews.forEach((r, i) => { if (files[i]) writeFileSync(files[i], r.text, { mode: 0o600, flag: "wx" }); });
-    const summary = { ...result, reviews: result.reviews.map(({ text, ...rest }, i) => ({ ...rest, file: files[i] })) };
-    writeFileSync(join(out, "summary.json"), JSON.stringify(summary, null, 2), { mode: 0o600, flag: "wx" });
-    cleanupLock();
-    console.log(JSON.stringify(summary, null, 2));
-  } catch (e) {
-    cleanupLock();
-    console.error("failed to write --out files (" + (e?.code || e?.message || String(e)) + "); printing paid reviews to stdout:");
-    console.log(JSON.stringify(result, null, 2));
-    process.exit(1);
+    if (readdirSync(out).length !== 1) throw new Error("destination changed");
+    const reviews = result.reviews.map(({ text, ...r }, i) => {
+      const file = r.ok ? reviewFile(i, r.model) : null;
+      if (file) save(file, text);
+      return { ...r, file: file ? join(out, file) : null };
+    });
+    const summary = { ...result, reviews };
+    save("summary.json", json(summary));
+    return summary;
+  } catch (err) {
+    const removed = written.map(([path, identity]) => removeOwned(path, identity));
+    return { ...result, ...failure("E_OUT_WRITE_FAILED", `saving reviews failed (${errno(err)})`,
+      "Recover the reviews from stdout. Inspect the destination; do not repeat paid calls."),
+      rollback: removed.every(Boolean) ? "removed_own_files" : "check_for_remaining_files", side_effects: "paid_calls_complete_unsaved" };
+  }
+}
+
+export async function cli(argv, {
+  stdout = process.stdout, stderr = process.stderr, stdinIsTTY = process.stdin.isTTY, now = Date.now,
+  env = process.env, roster, fetchImpl, ask, signal,
+} = {}) {
+  const print = (value) => stdout.write(json(value));
+  function fail(problem, status = 2) {
+    stderr.write(`review.mjs: ${problem.code}: ${problem.error}. ${problem.fix}\n`);
+    return status;
+  }
+  let operation = "parse";
+  try {
+    const parsed = parseCliArgs(argv);
+    if (parsed.help) { stdout.write(USAGE + "\n"); return 0; }
+    if (!parsed.opts) return fail(parsed);
+    const options = { ...parsed.opts, env, roster, now, stdinIsTTY, fetchImpl, ask, signal };
+    const { file, plan, planOut, out } = options;
+    let essay;
+    if (!options.revoke) {
+      try {
+        essay = regularFile(file);
+      } catch (err) {
+        return fail(failure("E_DRAFT_UNREADABLE", `reading draft failed (${errno(err)})`, "Use a readable regular UTF-8 file."));
+      }
+    }
+    if (plan || options.record || options.revoke) {
+      operation = plan ? "plan" : options.record ? "record" : "revoke";
+      let result;
+      try {
+        result = plan ? planReview(essay, options) : options.record ? record(essay, options) : revoke(options.revoke, now);
+        if (planOut && result.ok) savePlan(planOut, file, result);
+      } catch (err) {
+        result = failure("E_ARTIFACT", `${operation} failed (${errno(err)}); publication not confirmed`,
+          options.revoke ? "Verify revocation before assuming it took effect; deletion also revokes." : "Check the source and use a fresh writable path.");
+      }
+      if (plan || result.ok) print(result);
+      return result.ok ? 0 : fail(result);
+    }
+    operation = "authorize";
+    const prepared = authorize(essay, options);
+    if (!prepared.ok) return fail(prepared);
+    if (prepared.output(out) !== out) return fail(failure("E_OUT_SYMLINK_OR_LOCKED", "unsafe output name", "Choose a fresh public-safe directory name."));
+    const prep = prepareOutDir(out);
+    if (!prep.ok) return fail(failure("E_OUT_SYMLINK_OR_LOCKED", prep.error, "Pass a fresh --out directory."));
+    try {
+      operation = "dispatch";
+      let result = await dispatch(prepared, options);
+      if (result.ok) {
+        operation = "publish";
+        result = publicationCheck(prepared, result, signal);
+        if (result.ok) result = publish(out, prep, result);
+      }
+      print(result);
+      return result.ok ? 0 : fail(result, result.attempts ? 1 : 2);
+    } finally {
+      removeOwned(prep.lockPath, prep.lock);
+      if (prep.created) { try { rmdirSync(out); } catch {} }
+    }
+  } catch (err) {
+    const frames = String(err?.stack).match(/(?:review|models)\.mjs:\d+:\d+/g)?.join("\n") || "no local frames";
+    let trace = join(tmpdir(), `review-${randomUUID()}.log`);
+    try { exclusive(trace, frames); } catch { trace = frames; }
+    fail(failure("E_INTERNAL", `v2 ${process.version} ${operation} failed (${errno(err)})`, `No automatic retry. ${RECONCILE}`));
+    stderr.write(trace + "\n");
+    return 1;
   }
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main().catch((e) => { console.error(e.message); process.exit(1); });
+  process.exitCode = await cli(process.argv.slice(2));
 }
