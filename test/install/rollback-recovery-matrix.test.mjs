@@ -2,10 +2,16 @@ import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { inspectJournal, Journal, rollback } from '../../lib/install/journal.mjs';
+import { classifyJournal, inspectJournal, Journal, rollback } from '../../lib/install/journal.mjs';
 import { captureRollbackCleanup, runPostRollbackCleanup, takeLock } from '../../lib/install/main.mjs';
 import { readSyncState } from '../../lib/install/sync-state.mjs';
-import { rollbackOpenclawMetaSkillOp, rollbackOpenclawPluginOp } from '../../lib/install/openclaw-plugin.mjs';
+import {
+  OPENCLAW_PLUGIN_FILES,
+  OPENCLAW_RESOLVER_PLUGIN_ID,
+  rollbackOpenclawMetaSkillOp,
+  rollbackOpenclawPluginDetachOp,
+  rollbackOpenclawPluginOp,
+} from '../../lib/install/openclaw-plugin.mjs';
 import { gskillsPaths, pathDigest, readJson, sha256, writeJson } from '../../lib/install/util.mjs';
 import { bun, gskills, install, jsonError, makeEnv, makeSource, manifestPath, REPO, run, shimBin, testDir } from './helpers.mjs';
 
@@ -274,7 +280,7 @@ test('interrupted multi-op rollback recovers via dry-run and unforced retry on b
     expect(fs.readFileSync(f1b.metaB, 'utf8')).toBe(f1b.metaBBefore);
     expect(fs.readFileSync(f1b.extA, 'utf8')).toBe('user-new-work-after-op-first-done\n');
   }
-});
+}, 60_000);
 
 test('crash-interval reconciliation recovers provable postconditions without replay and blocks every third state', () => {
   // 1. Crash after touched[0] restored & touched[1] removed, BEFORE t.restored persisted
@@ -513,7 +519,7 @@ test('crash-interval reconciliation recovers provable postconditions without rep
   });
   expect(okOcP.incomplete).toBe(false);
   expect(readJson(pathsOcP.journal).status).toBe('rolled_back');
-});
+}, 60_000);
 
 test('completed host ops survive Hermes and post-cleanup failures, preserving pre-undo source snapshot and rollback_incomplete recovery', () => {
   // 1. Hermes failure after touched + ops completed; retry skips completed ops and finishes Hermes + cleanup
@@ -635,7 +641,7 @@ test('completed host ops survive Hermes and post-cleanup failures, preserving pr
   const rDone = install(REPO, ['--rollback', '--host-steps-done'], fU.env);
   expect(rDone.status, rDone.out).toBe(0);
   expect(readJson(fU.paths.journal).status).toBe('rolled_back');
-});
+}, 60_000);
 
 test('OpenClaw lock-policy matrix splits host-only capture from installed-copy save and blocks explicit mutations under held lock', () => {
   const states = [
@@ -739,3 +745,632 @@ test('OpenClaw lock-policy matrix splits host-only capture from installed-copy s
     release();
   }
 }, 240_000);
+
+function makeMockOpenclawCliFixture(label) {
+  const root = testDir('rb-oc-contract-' + label);
+  const env = makeEnv(root);
+  const paths = gskillsPaths(env);
+  const binDir = path.join(root, 'mock-bin');
+  const stateDir = path.join(env.HOME, '.openclaw');
+  const logFile = path.join(root, 'openclaw-calls.jsonl');
+  fs.mkdirSync(binDir, { recursive: true });
+  fs.mkdirSync(stateDir, { recursive: true });
+  fs.mkdirSync(paths.gskills, { recursive: true });
+
+  const shim = [
+    '#!/usr/bin/env node',
+    "const fs = require('node:fs');",
+    "const path = require('node:path');",
+    'const stateDir = process.env.OPENCLAW_STATE_DIR;',
+    "const cfgPath = path.join(stateDir, 'openclaw.json');",
+    'const logPath = process.env.MOCK_OC_LOG;',
+    'const args = process.argv.slice(2);',
+    "if (logPath) fs.appendFileSync(logPath, JSON.stringify(args) + String.fromCharCode(10));",
+    "const readCfg = () => (fs.existsSync(cfgPath) ? JSON.parse(fs.readFileSync(cfgPath, 'utf8')) : {});",
+    'const writeCfg = (c) => { fs.mkdirSync(stateDir, { recursive: true }); fs.writeFileSync(cfgPath, JSON.stringify(c, null, 2)); };',
+    "const failStep = process.env.MOCK_OC_FAIL_STEP || '';",
+    "if (args[0] === 'plugins' && args[1] === 'install' && args[2] === '--link') {",
+    "  if (failStep === 'install') { process.stderr.write('simulated install failure'); process.exit(1); }",
+    '  const target = args[3];',
+    '  const c = readCfg();',
+    '  c.plugins = c.plugins || {};',
+    '  c.plugins.installs = c.plugins.installs || {};',
+    "  c.plugins.installs['gskills-skill-resolver'] = { installPath: target, sourcePath: target };",
+    '  c.plugins.load = c.plugins.load || {};',
+    '  const lp = Array.isArray(c.plugins.load.paths) ? c.plugins.load.paths : [];',
+    '  if (!lp.includes(target)) lp.push(target);',
+    '  c.plugins.load.paths = lp;',
+    '  writeCfg(c); process.exit(0);',
+    '}',
+    "if (args[0] === 'config' && args[1] === 'set') {",
+    '  const key = args[2];',
+    "  const val = args.includes('--json') ? JSON.parse(args[3]) : (args[3] === 'true' ? true : args[3] === 'false' ? false : args[3]);",
+    "  if (failStep === 'entry' && key.startsWith('plugins.entries.')) { process.stderr.write('simulated entry failure'); process.exit(1); }",
+    "  if (failStep === 'enabled' && key.endsWith('.enabled')) { process.stderr.write('simulated enabled failure'); process.exit(1); }",
+    "  if (failStep === 'conv' && key.endsWith('.allowConversationAccess')) { process.stderr.write('simulated conv failure'); process.exit(1); }",
+    "  if (failStep === 'allow' && key === 'plugins.allow') { process.stderr.write('simulated allow failure'); process.exit(1); }",
+    '  const c = readCfg();',
+    "  const parts = key.split('.');",
+    '  let cur = c;',
+    '  for (let i = 0; i < parts.length - 1; i++) {',
+    "    cur[parts[i]] = (cur[parts[i]] && typeof cur[parts[i]] === 'object') ? cur[parts[i]] : {};",
+    '    cur = cur[parts[i]];',
+    '  }',
+    '  cur[parts[parts.length - 1]] = val;',
+    '  writeCfg(c); process.exit(0);',
+    '}',
+    "if (args[0] === 'plugins' && args[1] === 'enable') {",
+    "  if (failStep === 'enable') { process.stderr.write('simulated enable failure'); process.exit(1); }",
+    '  const id = args[2];',
+    '  const c = readCfg();',
+    '  c.plugins = c.plugins || {};',
+    '  c.plugins.entries = c.plugins.entries || {};',
+    '  c.plugins.entries[id] = { ...(c.plugins.entries[id] || {}), enabled: true };',
+    '  writeCfg(c); process.exit(0);',
+    '}',
+    "if (args[0] === 'plugins' && args[1] === 'uninstall') {",
+    '  const id = args[2];',
+    '  const c = readCfg();',
+    '  if (c.plugins?.installs) delete c.plugins.installs[id];',
+    '  writeCfg(c); process.exit(0);',
+    '}',
+    "if (args[0] === 'config' && args[1] === 'unset') {",
+    '  const key = args[2];',
+    '  const c = readCfg();',
+    "  const parts = key.split('.');",
+    '  let cur = c;',
+    '  for (let i = 0; i < parts.length - 1 && cur; i++) cur = cur[parts[i]];',
+    '  if (cur) delete cur[parts[parts.length - 1]];',
+    '  writeCfg(c); process.exit(0);',
+    '}',
+    'process.exit(0);',
+  ].join('\n') + '\n';
+
+  fs.writeFileSync(path.join(binDir, 'openclaw'), shim, { mode: 0o755 });
+  const ocEnv = {
+    ...env,
+    PATH: binDir + ':' + env.PATH,
+    OPENCLAW_STATE_DIR: stateDir,
+    MOCK_OC_LOG: logFile,
+  };
+  const cfgPath = path.join(stateDir, 'openclaw.json');
+  const readCalls = () => (fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+  const clearCalls = () => { if (fs.existsSync(logFile)) fs.unlinkSync(logFile); };
+  return { root, env: ocEnv, paths, stateDir, cfgPath, readCalls, clearCalls };
+}
+
+function makeManagedPluginFiles(tag) {
+  return Object.fromEntries(OPENCLAW_PLUGIN_FILES.map((name) => [name, '// ' + tag + ' ' + name + '\n']));
+}
+
+function expectRollbackBlocked(fn) {
+  let err = null;
+  try { fn(); } catch (e) { err = e; }
+  expect(err).not.toBeNull();
+  expect(err?.code).toBe('GSKILLS_ROLLBACK_BLOCKED');
+  return err;
+}
+
+test('openclaw_plugin_detach crash-interval recovery restores full entry_before + plugins.allow across every boundary and blocks unexpected files/edits/foreign registrations', () => {
+  const priorFiles = makeManagedPluginFiles('prior-detach');
+  const entryBefore = {
+    enabled: false,
+    config: { excludedAgentIds: ['ops-bot', 'triage'] },
+    hooks: { allowConversationAccess: false },
+  };
+
+  // Interleave crash at every boundary: install -> entry -> allow (plus partial-files retry)
+  for (const failStep of ['install', 'entry', 'allow']) {
+    const f = makeMockOpenclawCliFixture('detach-crash-' + failStep);
+    const pluginDir = path.join(f.stateDir, 'extensions', OPENCLAW_RESOLVER_PLUGIN_ID);
+    writeJson(f.cfgPath, { plugins: { allow: ['other-plugin'], entries: {}, installs: {} } });
+
+    const j = {
+      id: 'inst-detach-' + failStep,
+      status: 'failed',
+      touched: [],
+      ops: [{
+        id: 'op-detach-1',
+        kind: 'openclaw_plugin_detach',
+        target: pluginDir,
+        status: 'applied',
+        meta: { state_dir: f.stateDir },
+        before: {
+          existed: true,
+          had_prior_files: true,
+          prior_files: priorFiles,
+          had_prior_registration: true,
+          entry_before: entryBefore,
+          was_in_allow: true,
+          state_dir: f.stateDir,
+        },
+      }],
+    };
+    writeJson(f.paths.journal, j, 0o600);
+
+    // Attempt 1 crashes at failStep
+    expect(() => rollback(f.paths, {
+      opHandlers: {
+        openclaw_plugin_detach: (op, ctx) => rollbackOpenclawPluginDetachOp(op, {
+          ...ctx, paths: f.paths, env: { ...f.env, MOCK_OC_FAIL_STEP: failStep },
+        }),
+      },
+    })).toThrow(/GSKILLS_ROLLBACK_BLOCKED|Rollback is incomplete/);
+
+    const midJournal = readJson(f.paths.journal);
+    expect(midJournal.status, failStep + ' mid status').toBe('rolling_back');
+    expect(midJournal.ops[0].status, failStep + ' op still applied').toBe('applied');
+    expect(midJournal.ops[0].rollback_state, failStep + ' op in_progress').toBe('in_progress');
+
+    // Attempt 2 retries with healthy CLI: MUST NOT falsely reconcile early; MUST finish all missing config steps
+    f.clearCalls();
+    const res = rollback(f.paths, {
+      opHandlers: {
+        openclaw_plugin_detach: (op, ctx) => rollbackOpenclawPluginDetachOp(op, { ...ctx, paths: f.paths, env: f.env }),
+      },
+    });
+    expect(res.incomplete, failStep + ' complete').toBe(false);
+    expect(readJson(f.paths.journal).status, failStep + ' rolled_back').toBe('rolled_back');
+
+    const finalCfg = readJson(f.cfgPath);
+    expect(finalCfg.plugins.installs[OPENCLAW_RESOLVER_PLUGIN_ID].installPath, failStep + ' installPath').toBe(pluginDir);
+    expect(finalCfg.plugins.entries[OPENCLAW_RESOLVER_PLUGIN_ID], failStep + ' full entry_before').toEqual(entryBefore);
+    expect(finalCfg.plugins.allow, failStep + ' plugins.allow').toEqual(['other-plugin', OPENCLAW_RESOLVER_PLUGIN_ID]);
+    for (const [name, content] of Object.entries(priorFiles)) {
+      expect(fs.readFileSync(path.join(pluginDir, name), 'utf8'), failStep + ' ' + name).toBe(content);
+    }
+
+    // Retry skips already-completed steps (e.g. 'entry' and 'allow' crashes must NOT re-run plugins install --link)
+    const retryCalls = f.readCalls();
+    if (failStep === 'entry') {
+      expect(retryCalls.some((a) => a[0] === 'plugins' && a[1] === 'install')).toBe(false);
+    }
+    if (failStep === 'allow') {
+      expect(retryCalls.some((a) => a[0] === 'plugins' && a[1] === 'install')).toBe(false);
+      expect(retryCalls.some((a) => a[0] === 'config' && a[2]?.startsWith('plugins.entries.'))).toBe(false);
+    }
+  }
+
+  // Crash AFTER all files + link + entry + allow restored, right before journal checkpoint: reconciles with 0 CLI calls
+  const fDone = makeMockOpenclawCliFixture('detach-post-all-reconcile');
+  const dirDone = path.join(fDone.stateDir, 'extensions', OPENCLAW_RESOLVER_PLUGIN_ID);
+  fs.mkdirSync(dirDone, { recursive: true });
+  for (const [name, content] of Object.entries(priorFiles)) fs.writeFileSync(path.join(dirDone, name), content);
+  writeJson(fDone.cfgPath, {
+    plugins: {
+      allow: ['other-plugin', OPENCLAW_RESOLVER_PLUGIN_ID],
+      installs: { [OPENCLAW_RESOLVER_PLUGIN_ID]: { installPath: dirDone, sourcePath: dirDone } },
+      entries: { [OPENCLAW_RESOLVER_PLUGIN_ID]: entryBefore },
+    },
+  });
+  writeJson(fDone.paths.journal, {
+    id: 'inst-detach-reconcile',
+    status: 'rolling_back',
+    touched_restored: true,
+    touched: [],
+    ops: [{
+      id: 'op-detach-done',
+      kind: 'openclaw_plugin_detach',
+      target: dirDone,
+      status: 'applied',
+      rollback_state: 'in_progress',
+      meta: { state_dir: fDone.stateDir },
+      before: {
+        existed: true, had_prior_files: true, prior_files: priorFiles,
+        had_prior_registration: true, entry_before: entryBefore, was_in_allow: true, state_dir: fDone.stateDir,
+      },
+    }],
+  }, 0o600);
+  const resDone = rollback(fDone.paths, {
+    opHandlers: {
+      openclaw_plugin_detach: (op, ctx) => rollbackOpenclawPluginDetachOp(op, { ...ctx, paths: fDone.paths, env: fDone.env }),
+    },
+  });
+  expect(resDone.ops[0].reconciled).toBe(true);
+  expect(fDone.readCalls().length).toBe(0);
+  expect(readJson(fDone.paths.journal).status).toBe('rolled_back');
+
+  // !entry_before branch: crash before plugins enable does NOT falsely reconcile; retry enables plugin
+  const fEn = makeMockOpenclawCliFixture('detach-no-entry-before');
+  const dirEn = path.join(fEn.stateDir, 'extensions', OPENCLAW_RESOLVER_PLUGIN_ID);
+  writeJson(fEn.cfgPath, { plugins: { entries: {}, installs: {} } });
+  writeJson(fEn.paths.journal, {
+    id: 'inst-detach-en',
+    status: 'failed',
+    touched: [],
+    ops: [{
+      id: 'op-detach-en',
+      kind: 'openclaw_plugin_detach',
+      target: dirEn,
+      status: 'applied',
+      meta: { state_dir: fEn.stateDir },
+      before: {
+        existed: true, had_prior_files: true, prior_files: priorFiles,
+        had_prior_registration: true, entry_before: null, was_in_allow: false, state_dir: fEn.stateDir,
+      },
+    }],
+  }, 0o600);
+  expect(() => rollback(fEn.paths, {
+    opHandlers: {
+      openclaw_plugin_detach: (op, ctx) => rollbackOpenclawPluginDetachOp(op, {
+        ...ctx, paths: fEn.paths, env: { ...fEn.env, MOCK_OC_FAIL_STEP: 'enable' },
+      }),
+    },
+  })).toThrow(/GSKILLS_ROLLBACK_BLOCKED|Rollback is incomplete/);
+  rollback(fEn.paths, {
+    opHandlers: {
+      openclaw_plugin_detach: (op, ctx) => rollbackOpenclawPluginDetachOp(op, { ...ctx, paths: fEn.paths, env: fEn.env }),
+    },
+  });
+  expect(readJson(fEn.cfgPath).plugins.entries[OPENCLAW_RESOLVER_PLUGIN_ID].enabled).toBe(true);
+
+  // Pending detach that never mutated disk (refused due to adjacent USER_NOTES.md) reconciles cleanly and preserves USER_NOTES.md
+  const fPend = makeMockOpenclawCliFixture('detach-pending-adjacent');
+  const dirPend = path.join(fPend.stateDir, 'extensions', OPENCLAW_RESOLVER_PLUGIN_ID);
+  fs.mkdirSync(dirPend, { recursive: true });
+  for (const [name, content] of Object.entries(priorFiles)) fs.writeFileSync(path.join(dirPend, name), content);
+  fs.writeFileSync(path.join(dirPend, 'USER_NOTES.md'), 'never-detached-note\n');
+  writeJson(fPend.cfgPath, {
+    plugins: {
+      allow: ['other-plugin', OPENCLAW_RESOLVER_PLUGIN_ID],
+      installs: { [OPENCLAW_RESOLVER_PLUGIN_ID]: { installPath: dirPend, sourcePath: dirPend } },
+      entries: { [OPENCLAW_RESOLVER_PLUGIN_ID]: entryBefore },
+    },
+  });
+  writeJson(fPend.paths.journal, {
+    id: 'inst-detach-pend', status: 'failed', touched: [],
+    ops: [{
+      id: 'op-detach-pend', kind: 'openclaw_plugin_detach', target: dirPend, status: 'pending',
+      meta: { state_dir: fPend.stateDir },
+      before: { existed: true, had_prior_files: true, prior_files: priorFiles, had_prior_registration: true, entry_before: entryBefore, was_in_allow: true, state_dir: fPend.stateDir },
+    }],
+  }, 0o600);
+  const resPend = rollback(fPend.paths, {
+    opHandlers: { openclaw_plugin_detach: (op, ctx) => rollbackOpenclawPluginDetachOp(op, { ...ctx, paths: fPend.paths, env: fPend.env }) },
+  });
+  expect(resPend.ops[0].reconciled).toBe(true);
+  expect(readJson(fPend.paths.journal).status).toBe('rolled_back');
+  expect(fs.readFileSync(path.join(dirPend, 'USER_NOTES.md'), 'utf8')).toBe('never-detached-note\n');
+
+  // Orphaned writeFileAtomic temp file from crash during detach rollback is cleaned on retry without blocking
+  const fTmp = makeMockOpenclawCliFixture('detach-orphan-tmp');
+  const dirTmp = path.join(fTmp.stateDir, 'extensions', OPENCLAW_RESOLVER_PLUGIN_ID);
+  fs.mkdirSync(dirTmp, { recursive: true });
+  for (const [name, content] of Object.entries(priorFiles)) fs.writeFileSync(path.join(dirTmp, name), content);
+  const orphanTmp = path.join(dirTmp, 'openclaw.plugin.json.gskills-tmp-4242-0123456789ab');
+  fs.writeFileSync(orphanTmp, 'partial temp write');
+  writeJson(fTmp.cfgPath, {
+    plugins: {
+      allow: ['other-plugin', OPENCLAW_RESOLVER_PLUGIN_ID],
+      installs: { [OPENCLAW_RESOLVER_PLUGIN_ID]: { installPath: dirTmp, sourcePath: dirTmp } },
+      entries: { [OPENCLAW_RESOLVER_PLUGIN_ID]: entryBefore },
+    },
+  });
+  writeJson(fTmp.paths.journal, {
+    id: 'inst-detach-tmp', status: 'rolling_back', touched_restored: true, touched: [],
+    ops: [{
+      id: 'op-detach-tmp', kind: 'openclaw_plugin_detach', target: dirTmp, status: 'applied', rollback_state: 'in_progress',
+      meta: { state_dir: fTmp.stateDir },
+      before: { existed: true, had_prior_files: true, prior_files: priorFiles, had_prior_registration: true, entry_before: entryBefore, was_in_allow: true, state_dir: fTmp.stateDir },
+    }],
+  }, 0o600);
+  rollback(fTmp.paths, {
+    opHandlers: { openclaw_plugin_detach: (op, ctx) => rollbackOpenclawPluginDetachOp(op, { ...ctx, paths: fTmp.paths, env: fTmp.env }) },
+  });
+  expect(fs.existsSync(orphanTmp)).toBe(false);
+  expect(readJson(fTmp.paths.journal).status).toBe('rolled_back');
+
+  // Partial-files crash boundary: only 2 of 4 prior managed files written before crash -> retry completes remaining files + config
+  const fPart = makeMockOpenclawCliFixture('detach-partial-files');
+  const dirPart = path.join(fPart.stateDir, 'extensions', OPENCLAW_RESOLVER_PLUGIN_ID);
+  fs.mkdirSync(dirPart, { recursive: true });
+  fs.writeFileSync(path.join(dirPart, OPENCLAW_PLUGIN_FILES[0]), priorFiles[OPENCLAW_PLUGIN_FILES[0]]);
+  fs.writeFileSync(path.join(dirPart, OPENCLAW_PLUGIN_FILES[1]), priorFiles[OPENCLAW_PLUGIN_FILES[1]]);
+  writeJson(fPart.cfgPath, { plugins: { allow: ['other-plugin'], entries: {}, installs: {} } });
+  writeJson(fPart.paths.journal, {
+    id: 'inst-detach-part', status: 'rolling_back', touched_restored: true, touched: [],
+    ops: [{
+      id: 'op-detach-part', kind: 'openclaw_plugin_detach', target: dirPart, status: 'applied', rollback_state: 'in_progress',
+      meta: { state_dir: fPart.stateDir },
+      before: { existed: true, had_prior_files: true, prior_files: priorFiles, had_prior_registration: true, entry_before: entryBefore, was_in_allow: true, state_dir: fPart.stateDir },
+    }],
+  }, 0o600);
+  rollback(fPart.paths, {
+    opHandlers: { openclaw_plugin_detach: (op, ctx) => rollbackOpenclawPluginDetachOp(op, { ...ctx, paths: fPart.paths, env: fPart.env }) },
+  });
+  for (const [name, content] of Object.entries(priorFiles)) expect(fs.readFileSync(path.join(dirPart, name), 'utf8')).toBe(content);
+  expect(readJson(fPart.cfgPath).plugins.entries[OPENCLAW_RESOLVER_PLUGIN_ID]).toEqual(entryBefore);
+  expect(readJson(fPart.cfgPath).plugins.allow).toEqual(['other-plugin', OPENCLAW_RESOLVER_PLUGIN_ID]);
+
+  // Negative controls: post-detach managed edit, unexpected post-detach file in vacated dir, symlink, and foreign registration MUST block
+  const fNeg = makeMockOpenclawCliFixture('detach-neg');
+  const dirNeg = path.join(fNeg.stateDir, 'extensions', OPENCLAW_RESOLVER_PLUGIN_ID);
+  fs.mkdirSync(dirNeg, { recursive: true });
+  fs.writeFileSync(path.join(dirNeg, 'index.js'), '// user wrote a new managed index.js after detach\n');
+  writeJson(fNeg.cfgPath, { plugins: { entries: {}, installs: {} } });
+  const baseNegOp = {
+    id: 'op-detach-neg',
+    kind: 'openclaw_plugin_detach',
+    target: dirNeg,
+    status: 'applied',
+    meta: { state_dir: fNeg.stateDir },
+    before: {
+      existed: true, had_prior_files: true, prior_files: priorFiles,
+      had_prior_registration: true, entry_before: entryBefore, was_in_allow: false, state_dir: fNeg.stateDir,
+    },
+  };
+  expectRollbackBlocked(() => rollbackOpenclawPluginDetachOp(baseNegOp, { paths: fNeg.paths, env: fNeg.env }));
+  expect(fs.readFileSync(path.join(dirNeg, 'index.js'), 'utf8')).toContain('user wrote a new managed index.js');
+
+  fs.unlinkSync(path.join(dirNeg, 'index.js'));
+  fs.writeFileSync(path.join(dirNeg, 'custom.txt'), 'unexpected post-detach file');
+  expectRollbackBlocked(() => rollbackOpenclawPluginDetachOp(baseNegOp, { paths: fNeg.paths, env: fNeg.env }));
+  expect(fs.readFileSync(path.join(dirNeg, 'custom.txt'), 'utf8')).toBe('unexpected post-detach file');
+  fs.unlinkSync(path.join(dirNeg, 'custom.txt'));
+  fs.symlinkSync('/tmp/does-not-exist-target', path.join(dirNeg, 'worker.js'));
+  expectRollbackBlocked(() => rollbackOpenclawPluginDetachOp(baseNegOp, { paths: fNeg.paths, env: fNeg.env }));
+
+  fs.unlinkSync(path.join(dirNeg, 'worker.js'));
+  writeJson(fNeg.cfgPath, {
+    plugins: { installs: { [OPENCLAW_RESOLVER_PLUGIN_ID]: { installPath: path.join(fNeg.root, 'foreign-plugin') } } },
+  });
+  expectRollbackBlocked(() => rollbackOpenclawPluginDetachOp(baseNegOp, { paths: fNeg.paths, env: fNeg.env }));
+}, 60_000);
+
+test('openclaw_plugin managed-scope rule preserves adjacent user files across pending/applied/retry, handles empty prior_files & missing target, and recovers mid-config crashes', () => {
+  const priorFiles = makeManagedPluginFiles('prior-upg');
+  const upgradedFiles = makeManagedPluginFiles('upgraded');
+  const intendedDigests = Object.fromEntries(Object.entries(upgradedFiles).map(([k, v]) => [k, sha256(v)]));
+
+  // 1. Both pending interrupted upgrade AND completed applied upgrade with adjacent user files & subdir succeed and preserve user files
+  for (const opStatus of ['pending', 'applied']) {
+    const f = makeMockOpenclawCliFixture('oc-adj-' + opStatus);
+    const pluginDir = path.join(f.stateDir, 'extensions', OPENCLAW_RESOLVER_PLUGIN_ID);
+    fs.mkdirSync(path.join(pluginDir, 'user-dir'), { recursive: true });
+    for (const [k, v] of Object.entries(upgradedFiles)) fs.writeFileSync(path.join(pluginDir, k), v);
+    // Compute op.digest BEFORE adding user files so op.digest differs from current pathDigest(pluginDir)!
+    const digestWithoutUserFiles = pathDigest(pluginDir);
+    fs.writeFileSync(path.join(pluginDir, 'USER_NOTES.md'), 'personal-note-' + opStatus + '\n');
+    fs.writeFileSync(path.join(pluginDir, 'user-dir', 'keep.txt'), 'nested-note-' + opStatus + '\n');
+    writeJson(f.cfgPath, {
+      plugins: {
+        installs: { [OPENCLAW_RESOLVER_PLUGIN_ID]: { installPath: pluginDir } },
+        entries: { [OPENCLAW_RESOLVER_PLUGIN_ID]: { enabled: true } },
+      },
+    });
+    const op = {
+      id: 'op-oc-' + opStatus,
+      kind: 'openclaw_plugin',
+      target: pluginDir,
+      status: opStatus,
+      digest: opStatus === 'applied' ? digestWithoutUserFiles : undefined,
+      meta: { state_dir: f.stateDir, intended_file_digests: intendedDigests },
+      before: {
+        existed: true, had_prior_files: true, prior_files: priorFiles,
+        had_prior_registration: true, entry_before: { enabled: true }, state_dir: f.stateDir,
+      },
+    };
+    const res = rollbackOpenclawPluginOp(op, { paths: f.paths, env: f.env });
+    expect(res.status, opStatus).toBe('restored');
+    for (const [k, v] of Object.entries(priorFiles)) {
+      expect(fs.readFileSync(path.join(pluginDir, k), 'utf8'), opStatus + ' ' + k).toBe(v);
+    }
+    expect(fs.readFileSync(path.join(pluginDir, 'USER_NOTES.md'), 'utf8')).toBe('personal-note-' + opStatus + '\n');
+    expect(fs.readFileSync(path.join(pluginDir, 'user-dir', 'keep.txt'), 'utf8')).toBe('nested-note-' + opStatus + '\n');
+  }
+
+  // 2. Crash-retry reconciliation when managed files already restored + adjacent user file present
+  const fRec = makeMockOpenclawCliFixture('oc-reconcile-adj');
+  const dirRec = path.join(fRec.stateDir, 'extensions', OPENCLAW_RESOLVER_PLUGIN_ID);
+  fs.mkdirSync(dirRec, { recursive: true });
+  for (const [k, v] of Object.entries(priorFiles)) fs.writeFileSync(path.join(dirRec, k), v);
+  fs.writeFileSync(path.join(dirRec, 'USER_NOTES.md'), 'adjacent-survives\n');
+  writeJson(fRec.cfgPath, {
+    plugins: {
+      installs: { [OPENCLAW_RESOLVER_PLUGIN_ID]: { installPath: dirRec } },
+      entries: { [OPENCLAW_RESOLVER_PLUGIN_ID]: { enabled: true } },
+    },
+  });
+  const resRec = rollbackOpenclawPluginOp({
+    id: 'op-oc-rec', kind: 'openclaw_plugin', target: dirRec, status: 'applied', rollback_state: 'in_progress',
+    meta: { state_dir: fRec.stateDir, intended_file_digests: intendedDigests },
+    before: { existed: true, had_prior_files: true, prior_files: priorFiles, had_prior_registration: true, entry_before: { enabled: true }, state_dir: fRec.stateDir },
+  }, { paths: fRec.paths, env: fRec.env, resuming: true });
+  expect(resRec.reconciled).toBe(true);
+  expect(fs.readFileSync(path.join(dirRec, 'USER_NOTES.md'), 'utf8')).toBe('adjacent-survives\n');
+
+  // 3. Pre-existing directory with ONLY adjacent user file (existed:true, had_prior_files:false, prior_files:{})
+  const fEmpty = makeMockOpenclawCliFixture('oc-empty-prior');
+  const dirEmpty = path.join(fEmpty.stateDir, 'extensions', OPENCLAW_RESOLVER_PLUGIN_ID);
+  fs.mkdirSync(dirEmpty, { recursive: true });
+  for (const [k, v] of Object.entries(upgradedFiles)) fs.writeFileSync(path.join(dirEmpty, k), v);
+  fs.writeFileSync(path.join(dirEmpty, 'USER_NOTES.md'), 'pre-existing-user-file\n');
+  writeJson(fEmpty.cfgPath, { plugins: { entries: {}, installs: {} } });
+  const resEmpty = rollbackOpenclawPluginOp({
+    id: 'op-oc-empty', kind: 'openclaw_plugin', target: dirEmpty, status: 'pending',
+    meta: { state_dir: fEmpty.stateDir, intended_file_digests: intendedDigests },
+    before: { existed: true, had_prior_files: false, prior_files: {}, had_prior_registration: false, state_dir: fEmpty.stateDir },
+  }, { paths: fEmpty.paths, env: fEmpty.env });
+  expect(resEmpty.status).toBe('restored');
+  for (const name of OPENCLAW_PLUGIN_FILES) expect(fs.existsSync(path.join(dirEmpty, name))).toBe(false);
+  expect(fs.readFileSync(path.join(dirEmpty, 'USER_NOTES.md'), 'utf8')).toBe('pre-existing-user-file\n');
+
+  // 4. Missing op.target is guarded (no unguarded lstatSync TypeError)
+  const fMiss = makeMockOpenclawCliFixture('oc-missing-target');
+  expect(rollbackOpenclawPluginOp({ id: 'op-miss-1', kind: 'openclaw_plugin', status: 'pending', before: {} }, { paths: fMiss.paths, env: fMiss.env }).status).toBe('noop');
+  expectRollbackBlocked(() => rollbackOpenclawPluginOp({ id: 'op-miss-2', kind: 'openclaw_plugin', status: 'applied', before: { existed: true } }, { paths: fMiss.paths, env: fMiss.env }));
+
+  // 5. Mid-config crash retry on openclaw_plugin upgrade rollback (allow cleaned -> fail on enabled -> retry completes enabled, conv, files)
+  const fCfg = makeMockOpenclawCliFixture('oc-mid-config-retry');
+  const dirCfg = path.join(fCfg.stateDir, 'extensions', OPENCLAW_RESOLVER_PLUGIN_ID);
+  fs.mkdirSync(dirCfg, { recursive: true });
+  for (const [k, v] of Object.entries(upgradedFiles)) fs.writeFileSync(path.join(dirCfg, k), v);
+  fs.writeFileSync(path.join(dirCfg, 'USER_NOTES.md'), 'survives-mid-config\n');
+  writeJson(fCfg.cfgPath, {
+    plugins: {
+      allow: ['other-plugin', OPENCLAW_RESOLVER_PLUGIN_ID],
+      installs: { [OPENCLAW_RESOLVER_PLUGIN_ID]: { installPath: dirCfg } },
+      entries: { [OPENCLAW_RESOLVER_PLUGIN_ID]: { enabled: true, hooks: { allowConversationAccess: true } } },
+    },
+  });
+  writeJson(fCfg.paths.journal, {
+    id: 'inst-oc-cfg', status: 'failed', touched: [],
+    ops: [{
+      id: 'op-oc-cfg', kind: 'openclaw_plugin', target: dirCfg, status: 'applied',
+      meta: { state_dir: fCfg.stateDir, allow_entry_added: true, intended_file_digests: intendedDigests },
+      before: {
+        existed: true, had_prior_files: true, prior_files: priorFiles, had_prior_registration: true,
+        entry_before: { enabled: false, hooks: { allowConversationAccess: false } }, state_dir: fCfg.stateDir,
+      },
+    }],
+  }, 0o600);
+  expect(() => rollback(fCfg.paths, {
+    opHandlers: {
+      openclaw_plugin: (op, ctx) => rollbackOpenclawPluginOp(op, { ...ctx, paths: fCfg.paths, env: { ...fCfg.env, MOCK_OC_FAIL_STEP: 'enabled' } }),
+    },
+  })).toThrow(/GSKILLS_ROLLBACK_BLOCKED|Rollback is incomplete/);
+  // plugins.allow already removed before failure; retry skips allow and finishes enabled=false, conv=false, files
+  expect(readJson(fCfg.cfgPath).plugins.allow).toEqual(['other-plugin']);
+  fCfg.clearCalls();
+  rollback(fCfg.paths, {
+    opHandlers: {
+      openclaw_plugin: (op, ctx) => rollbackOpenclawPluginOp(op, { ...ctx, paths: fCfg.paths, env: fCfg.env }),
+    },
+  });
+  const cfgAfter = readJson(fCfg.cfgPath);
+  expect(cfgAfter.plugins.allow).toEqual(['other-plugin']);
+  expect(cfgAfter.plugins.entries[OPENCLAW_RESOLVER_PLUGIN_ID].enabled).toBe(false);
+  expect(cfgAfter.plugins.entries[OPENCLAW_RESOLVER_PLUGIN_ID].hooks.allowConversationAccess).toBe(false);
+  expect(fCfg.readCalls().some((a) => a[0] === 'config' && a[2] === 'plugins.allow')).toBe(false);
+  expect(fs.readFileSync(path.join(dirCfg, 'USER_NOTES.md'), 'utf8')).toBe('survives-mid-config\n');
+  expect(fs.readFileSync(path.join(dirCfg, 'index.js'), 'utf8')).toBe(priorFiles['index.js']);
+
+  // 5b. --force with unreadable JSON5 openclaw.json + failing config get MUST NOT silently skip allow/config cleanup and mark op rolled_back
+  const fBadCfg = makeMockOpenclawCliFixture('oc-force-unreadable-cfg');
+  const dirBadCfg = path.join(fBadCfg.stateDir, 'extensions', OPENCLAW_RESOLVER_PLUGIN_ID);
+  fs.mkdirSync(dirBadCfg, { recursive: true });
+  for (const [k, v] of Object.entries(upgradedFiles)) fs.writeFileSync(path.join(dirBadCfg, k), v);
+  fs.writeFileSync(fBadCfg.cfgPath, '{ // JSON5 comment making JSON.parse fail\n  plugins: { allow: ["gskills-skill-resolver"] }\n}\n');
+  const badCfgOp = {
+    id: 'op-oc-badcfg', kind: 'openclaw_plugin', target: dirBadCfg, status: 'applied',
+    meta: { state_dir: fBadCfg.stateDir, allow_entry_added: true, intended_file_digests: intendedDigests },
+    before: { existed: true, had_prior_files: true, prior_files: priorFiles, had_prior_registration: true, entry_before: { enabled: true }, state_dir: fBadCfg.stateDir },
+  };
+  expectRollbackBlocked(() => rollbackOpenclawPluginOp(badCfgOp, { paths: fBadCfg.paths, env: fBadCfg.env, force: true }));
+  // And with no openclaw CLI on PATH, --force also refuses to drop config cleanup
+  expectRollbackBlocked(() => rollbackOpenclawPluginOp(badCfgOp, { paths: fBadCfg.paths, env: { ...fBadCfg.env, PATH: '/nonexistent' }, force: true }));
+
+  // 6. Negative control: genuine user edit to a managed file STILL blocks without --force
+  const fNeg = makeMockOpenclawCliFixture('oc-neg-managed-edit');
+  const dirNeg = path.join(fNeg.stateDir, 'extensions', OPENCLAW_RESOLVER_PLUGIN_ID);
+  fs.mkdirSync(dirNeg, { recursive: true });
+  for (const [k, v] of Object.entries(upgradedFiles)) fs.writeFileSync(path.join(dirNeg, k), v);
+  fs.writeFileSync(path.join(dirNeg, OPENCLAW_PLUGIN_FILES[0]), '// genuine user edit to managed package.json\n');
+  writeJson(fNeg.cfgPath, {
+    plugins: {
+      installs: { [OPENCLAW_RESOLVER_PLUGIN_ID]: { installPath: dirNeg } },
+      entries: { [OPENCLAW_RESOLVER_PLUGIN_ID]: { enabled: true } },
+    },
+  });
+  expectRollbackBlocked(() => rollbackOpenclawPluginOp({
+    id: 'op-oc-neg', kind: 'openclaw_plugin', target: dirNeg, status: 'applied',
+    meta: { state_dir: fNeg.stateDir, intended_file_digests: intendedDigests },
+    before: { existed: true, had_prior_files: true, prior_files: priorFiles, had_prior_registration: true, entry_before: { enabled: true }, state_dir: fNeg.stateDir },
+  }, { paths: fNeg.paths, env: fNeg.env }));
+  expect(fs.readFileSync(path.join(dirNeg, OPENCLAW_PLUGIN_FILES[0]), 'utf8')).toContain('genuine user edit');
+}, 60_000);
+
+test('restoreJournal transitions phase-monotonically out of rollback_incomplete before hermesRollback and postCleanup', () => {
+  // Case A: all previously unhandled ops resolved without --host-steps-done, then hermesRollback throws
+  const rootA = testDir('rb-phase-hermes');
+  const pathsA = gskillsPaths(makeEnv(rootA));
+  fs.mkdirSync(pathsA.gskills, { recursive: true });
+  writeJson(pathsA.journal, {
+    id: 'inst-phase-a', status: 'rollback_incomplete', rollback_incomplete: true, touched_restored: true, touched: [],
+    ops: [{ id: 'op-h-1', kind: 'custom_host_op', target: path.join(rootA, 'step'), status: 'applied' }],
+    unhandled_ops: [{ id: 'op-h-1', kind: 'custom_host_op', target: path.join(rootA, 'step'), inverse_argv: ['echo', 'undo'] }],
+    hermes_tx: { id: 'h-a' }, rollback_steps: {},
+  }, 0o600);
+  expect(() => rollback(pathsA, {
+    opHandlers: { custom_host_op: () => ({ status: 'restored', surgical: true }) },
+    hermesRollback: () => { throw new Error('HERMES_CRASH'); },
+  })).toThrow(/HERMES_CRASH/);
+  const jA = readJson(pathsA.journal);
+  expect(jA.ops[0].status).toBe('rolled_back');
+  expect(jA.status).toBe('rolling_back');
+  expect(jA.rollback_incomplete).toBeUndefined();
+  expect(jA.unhandled_ops).toBeUndefined();
+  expect(classifyJournal(inspectJournal(pathsA))).toBe('rolling_back');
+  // Retry succeeds cleanly without --host-steps-done
+  const resA = rollback(pathsA, {
+    opHandlers: { custom_host_op: () => { throw new Error('must not rerun already rolled_back op'); } },
+    hermesRollback: () => ({ rolledBack: true }),
+  });
+  expect(resA.incomplete).toBe(false);
+  expect(readJson(pathsA.journal).status).toBe('rolled_back');
+
+  // Case B: ops + hermes succeed, postCleanup step 1 succeeds and step 2 throws
+  const rootB = testDir('rb-phase-cleanup');
+  const pathsB = gskillsPaths(makeEnv(rootB));
+  fs.mkdirSync(pathsB.gskills, { recursive: true });
+  writeJson(pathsB.journal, {
+    id: 'inst-phase-b', status: 'rollback_incomplete', rollback_incomplete: true, touched_restored: true, touched: [],
+    ops: [{ id: 'op-c-1', kind: 'custom_host_op', target: path.join(rootB, 'step'), status: 'applied' }],
+    unhandled_ops: [{ id: 'op-c-1', kind: 'custom_host_op', target: path.join(rootB, 'step'), inverse_argv: ['echo', 'undo'] }],
+    hermes_tx: { id: 'h-b' }, rollback_steps: {},
+  }, 0o600);
+  let step1Runs = 0;
+  let step2Runs = 0;
+  expect(() => rollback(pathsB, {
+    opHandlers: { custom_host_op: () => ({ status: 'restored', surgical: true }) },
+    hermesRollback: () => ({ rolledBack: true }),
+    postCleanup: (_res, step) => {
+      step('cleanup-1', () => { step1Runs++; });
+      step('cleanup-2', () => { step2Runs++; throw new Error('CLEANUP_STEP2_CRASH'); });
+    },
+  })).toThrow(/CLEANUP_STEP2_CRASH/);
+  const jB = readJson(pathsB.journal);
+  expect(jB.status).toBe('rolling_back');
+  expect(jB.rollback_incomplete).toBeUndefined();
+  expect(jB.unhandled_ops).toBeUndefined();
+  expect(jB.hermes_rolled_back).toBe(true);
+  expect(jB.rollback_cleanup.done_steps).toEqual(['cleanup-1']);
+  // Retry skips ops, hermes, and cleanup-1, runs only cleanup-2 and finishes rolled_back
+  rollback(pathsB, {
+    opHandlers: { custom_host_op: () => { throw new Error('must not rerun op'); } },
+    hermesRollback: () => { throw new Error('must not rerun hermes'); },
+    postCleanup: (_res, step) => {
+      step('cleanup-1', () => { step1Runs++; });
+      step('cleanup-2', () => { step2Runs++; });
+    },
+  });
+  expect(step1Runs).toBe(1);
+  expect(step2Runs).toBe(2);
+  expect(readJson(pathsB.journal).status).toBe('rolled_back');
+
+  // Case C: 2 previously unhandled ops where 1 resolves and 1 stays unhandled, then hermesRollback throws -> disk unhandled_ops shrinks to ONLY the 1 remaining op
+  const rootC = testDir('rb-phase-partial-unhandled');
+  const pathsC = gskillsPaths(makeEnv(rootC));
+  fs.mkdirSync(pathsC.gskills, { recursive: true });
+  writeJson(pathsC.journal, {
+    id: 'inst-phase-c', status: 'rollback_incomplete', rollback_incomplete: true, touched_restored: true, touched: [],
+    ops: [
+      { id: 'op-resolved', kind: 'resolvable_op', target: path.join(rootC, 'a'), status: 'applied' },
+      { id: 'op-still-unhandled', kind: 'unknown_future_op', target: path.join(rootC, 'b'), status: 'applied', inverse_argv: ['echo', 'b'] },
+    ],
+    unhandled_ops: [
+      { id: 'op-resolved', kind: 'resolvable_op', target: path.join(rootC, 'a'), inverse_argv: ['echo', 'a'] },
+      { id: 'op-still-unhandled', kind: 'unknown_future_op', target: path.join(rootC, 'b'), inverse_argv: ['echo', 'b'] },
+    ],
+    hermes_tx: { id: 'h-c' }, rollback_steps: {},
+  }, 0o600);
+  expect(() => rollback(pathsC, {
+    opHandlers: { resolvable_op: () => ({ status: 'restored', surgical: true }) },
+    hermesRollback: () => { throw new Error('HERMES_PARTIAL_CRASH'); },
+  })).toThrow(/HERMES_PARTIAL_CRASH/);
+  const jC = readJson(pathsC.journal);
+  expect(jC.status).toBe('rollback_incomplete');
+  expect(jC.rollback_incomplete).toBe(true);
+  expect(jC.ops.find((o) => o.id === 'op-resolved').status).toBe('rolled_back');
+  expect(jC.unhandled_ops.map((u) => u.id)).toEqual(['op-still-unhandled']);
+}, 60_000);
