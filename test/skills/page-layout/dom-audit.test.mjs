@@ -43,6 +43,29 @@ test("configured floor and disabled rules are explicit", () => {
   expect(run(REPO, page, "<p>Example</p>", "--disable", "typo").status).toBe(2);
 });
 
+test("a per-rule display cap cannot hide the strongest failure", () => {
+  const file = join(testDir("cap"), "config.json");
+  writeFileSync(file, '{"maxFindingsPerRule":1}');
+  const html = "<style>a{transition:color 501ms}b{transition:color 1500ms}</style>";
+  const result = run(REPO, page, html, "--config", file, "--fail-on", "medium");
+  expect(result.status).toBe(5);
+  expect(result.data.findings.some(f => f.severity === "medium" && f.message.includes("1500"))).toBe(true);
+});
+
+test("invalid count thresholds stop before linting", () => {
+  const file = join(testDir("count"), "config.json");
+  for (const key of ["glassRuleCount", "emojiIconCount"]) {
+    writeFileSync(file, JSON.stringify({ [key]: 0 }));
+    expect(run(REPO, precheck, "<p>Text</p>", "--config", file).status).toBe(2);
+  }
+});
+
+test.skipIf(!findChrome())("a missing local image produces no rendered verdict", () => {
+  const result = run(REPO, page, "<!doctype html><img src=missing.png alt=sample>", "--render", "--no-sandbox");
+  expect(result.status).toBe(4);
+  expect(result.data.error.code).toBe("GSKILLS_DOM_INCOMPLETE");
+}, 60000);
+
 test.skipIf(!findChrome())("trusted sample measures overflow, font size and first Tab, not contrast or focus visibility", () => {
   const sample = "<!doctype html><p style='width:600px;font-size:9px'>Details</p><button>Next</button>";
   const { status, data } = run(REPO, page, sample, "--render", "--no-sandbox", "--fail-on", "medium");
