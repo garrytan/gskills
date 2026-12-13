@@ -60,9 +60,45 @@ function checkInlineStyle(n, text, rawNoCode, add) {
   if (/!(?:\s|$)/.test(text.replace(/!\[/g, ""))) add(n, "exclamation", "no exclamation marks");
 }
 
-export function checkText(text, { maxWords = 25 } = {}) {
+const CHECKS = ["cliche", "filler", "hedge", "cadence"];
+const RULES = [...CHECKS, "long-sentence", "passive", "plain-words", "latin", "ampersand", "emphasis",
+  "link-text", "exclamation", "title-case-heading", "heading-punctuation"];
+const CLICHES = [
+  "a cut above", "a force to be reckoned with", "game changer", "game changing", "a quantum leap", "a win win",
+  "ahead of the curve", "all hands on deck", "at the end of the day", "at the forefront of", "back to square one",
+  "best in class", "best of both worlds", "blazing a trail", "break new ground", "bring to the table",
+  "change the game", "cutting edge", "down the road", "first of its kind", "from the ground up",
+  "go the extra mile", "hit the ground running", "in a league of its own", "in the blink of an eye", "in the pipeline",
+  "leave no stone unturned", "light years ahead", "low hanging fruit", "move the needle", "next level",
+  "on the same page", "one stop shop", "out of the box", "paradigm shift", "push the envelope",
+  "raise the bar", "reinvent the wheel", "second to none", "set the gold standard", "stand head and shoulders above",
+  "state of the art", "take center stage", "take centre stage", "the sky is the limit", "think outside the box",
+  "tip of the iceberg", "turn the tide", "under one roof", "when all is said and done", "world class",
+];
+const CLICHE = new RegExp("\\b(?:" + CLICHES.join("|").replaceAll(" ", "[\\s-]+") + ")\\b", "gi");
+const FILLER = /^(?:as you may know|for what it's worth|it goes without saying(?: that)?|it is important to note that|let me start by saying|needless to say|the fact of the matter is|to be perfectly honest)\b/i;
+const QUALIFIER = "(?:may|might|could|perhaps|possibly|potentially|probably|arguably|seems? to)";
+const HEDGE = new RegExp(`\\b${QUALIFIER},?\\s+${QUALIFIER}\\b`, "i");
+
+function checkPhrases(text, checks, lineAt, add) {
+  if (checks.includes("cliche")) {
+    for (const m of text.matchAll(CLICHE)) add(lineAt(m.index), "cliche", `"${m[0]}": give a specific example instead`);
+  }
+  if (checks.includes("filler")) {
+    const m = text.match(FILLER);
+    if (m) add(lineAt(0), "filler", `"${m[0]}": try starting with the point`);
+  }
+  if (checks.includes("hedge")) {
+    const m = text.match(HEDGE);
+    if (m) add(lineAt(m.index), "hedge", `"${m[0]}": is one qualifier enough?`);
+  }
+}
+
+export function checkText(text, { maxWords = 25, checks = [], disable = [], cadenceWindow = 3, cadenceSpread = 1 } = {}) {
   const flags = [];
-  const add = (line, kind, detail) => flags.push({ line, kind, detail });
+  const add = (line, kind, detail) => {
+    if (!disable.includes(kind)) flags.push({ line, kind, detail });
+  };
   let fence = null;
   let inFront = false;
   let inTable = false;
@@ -76,6 +112,7 @@ export function checkText(text, { maxWords = 25 } = {}) {
       joined += prose.trim();
     }
     const lineAt = (pos) => starts.filter(([o]) => o <= pos).pop()[1];
+    const lengths = [];
     let from = 0;
     for (const s of sentences(joined)) {
       const pos = joined.indexOf(s, from);
@@ -85,6 +122,15 @@ export function checkText(text, { maxWords = 25 } = {}) {
       if (words > maxWords) add(n, "long-sentence", words + " words: " + s.slice(0, 80) + (s.length > 80 ? "..." : ""));
       const p = findPassive(s);
       if (p) add(n, "passive", 'maybe passive: "' + p + '"; name who did it');
+      if (checks.length) checkPhrases(s, checks, (offset) => lineAt(pos + offset), add);
+      if (checks.includes("cadence")) {
+        lengths.push(words);
+        if (lengths.length < cadenceWindow) continue;
+        if (Math.max(...lengths) - Math.min(...lengths) <= cadenceSpread) {
+          add(n, "cadence", `similar sentence lengths (${lengths.join(", ")} words): check the rhythm`);
+          lengths.length = 0;
+        } else lengths.shift();
+      }
     }
     para = [];
   };
@@ -123,6 +169,7 @@ export function checkText(text, { maxWords = 25 } = {}) {
       if (isTitleCase(hText)) add(n, "title-case-heading", "use sentence case: " + hText);
       if (/[.:]\s*$/.test(hText)) add(n, "heading-punctuation", "headings take no full stop or colon");
       checkInlineStyle(n, hText, rawNoCode.replace(/^#{1,6}\s+/, ""), add);
+      if (checks.length) checkPhrases(hText, checks, () => n, add);
       return;
     }
     const item = /^\s*(?:[-*+]|\d+[.)])\s+/.test(line);
@@ -144,11 +191,38 @@ export function summary(flags) {
 
 export function parseCliArgs(args) {
   const USAGE = "usage: plain-check.mjs <file.md> [--json] [--max-words N]";
+  const EXTRA = "\n  [--strict | --checks=cliche,filler,hedge,cadence | --checks=all] [--disable <rule-id>] [--config <json>]";
   const opts = { file: null, json: false, maxWords: 25 };
+  let selected;
+  let config;
+  const disabled = [];
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
-    if (a === "--help" || a === "-h") return { help: true, usage: USAGE };
+    if (a === "--help" || a === "-h") return { help: true, usage: USAGE + (selected ? EXTRA : "") };
     if (a === "--json") { opts.json = true; continue; }
+    if (a === "--strict" || a.startsWith("--checks=")) {
+      if (selected) return { error: "choose --strict or --checks once" };
+      selected = a === "--strict" || a === "--checks=all" ? CHECKS : a.slice(9).split(",");
+      continue;
+    }
+    if (a === "--disable" || a === "--config") {
+      const value = args[++i];
+      if (!value || value.startsWith("-")) return { error: a + " requires a value" };
+      if (a === "--disable") disabled.push(value);
+      else {
+        if (config) return { error: "choose --config once" };
+        try {
+          config = JSON.parse(value.trimStart().startsWith("{") ? value : readFileSync(value, "utf8"));
+        } catch {
+          return { error: "--config requires a JSON object or a readable JSON file" };
+        }
+        if (!config || typeof config !== "object" || Array.isArray(config) ||
+            Object.keys(config).some((k) => !["checks", "disable", "cadenceWindow", "cadenceSpread"].includes(k))) {
+          return { error: "--config accepts only checks, disable, cadenceWindow and cadenceSpread" };
+        }
+      }
+      continue;
+    }
     if (a === "--max-words") {
       const val = args[i + 1];
       if (val === undefined || val.startsWith("--")) return { error: "--max-words requires a number\n" + USAGE };
@@ -162,6 +236,22 @@ export function parseCliArgs(args) {
   }
   if (!opts.file) return { error: USAGE };
   if (!Number.isInteger(opts.maxWords) || opts.maxWords < 5) return { error: "--max-words must be a whole number of at least 5" };
+  if (selected || config || disabled.length) {
+    const { checks = [], disable = [], cadenceWindow = 3, cadenceSpread = 1 } = config || {};
+    if (![checks, selected || []].every((list) => Array.isArray(list) && list.every((c) => CHECKS.includes(c)))) {
+      return { error: "unknown check: choose " + CHECKS.join(", ") };
+    }
+    if (!Array.isArray(disable) || ![...disable, ...disabled].every((id) => RULES.includes(id))) {
+      return { error: "--disable requires a known rule ID: " + RULES.join(", ") };
+    }
+    if (!Number.isInteger(cadenceWindow) || cadenceWindow < 2 || cadenceWindow > 100 ||
+        !Number.isSafeInteger(cadenceSpread) || cadenceSpread < 0) {
+      return { error: "cadenceWindow must be an integer from 2 to 100 and cadenceSpread a nonnegative integer" };
+    }
+    opts.disable = [...new Set([...disable, ...disabled])];
+    opts.checks = CHECKS.filter((c) => (selected || checks).includes(c) && !opts.disable.includes(c));
+    Object.assign(opts, { cadenceWindow, cadenceSpread });
+  }
   return { opts };
 }
 
@@ -169,7 +259,7 @@ function main() {
   const parsed = parseCliArgs(process.argv.slice(2));
   if (parsed.help) { console.log(parsed.usage); process.exit(0); }
   if (parsed.error) { console.error(parsed.error); process.exit(2); }
-  const { file, json, maxWords } = parsed.opts;
+  const { file, json, ...options } = parsed.opts;
   let text;
   try {
     text = readFileSync(file, "utf8");
@@ -177,8 +267,8 @@ function main() {
     console.error("cannot read " + file + ": " + (e?.code || e?.message || String(e)));
     process.exit(2);
   }
-  const flags = checkText(text, { maxWords });
-  if (json) console.log(JSON.stringify({ file, flags, counts: summary(flags) }, null, 2));
+  const flags = checkText(text, options);
+  if (json) console.log(JSON.stringify({ file, flags, counts: summary(flags), effective_config: options.checks ? options : undefined }, null, 2));
   else {
     for (const f of flags) console.log(file + ":" + f.line + "  " + f.kind + "  " + f.detail);
     console.log(flags.length ? flags.length + " flag(s); each is a candidate, not a verdict" : "no flags");

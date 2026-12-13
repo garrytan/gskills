@@ -827,6 +827,14 @@ function priceSingleRequest(baseRow, modelId, usage, inputIncludesCache = null) 
     return { ok: false, code: 'HP_EVENT_MALFORMED', usd: null, reason: 'zero total tokens' };
   }
   const rates = priceAtPromptSize(baseRow, totalPromptTokens);
+  if (cacheWrite > 0 && rates.cache_write === undefined) {
+    return {
+      ok: false,
+      code: 'HP_UNKNOWN_MODEL_PRICING',
+      usd: null,
+      reason: `Model "${modelId || '(none)'}" reported ${cacheWrite} cache_write tokens without a canonical cache_write rate`,
+    };
+  }
   const cacheReadRate = rates.cache_read ?? rates.input;
   const cacheWriteRate = rates.cache_write ?? rates.input;
   const usd = (uncached * rates.input + cacheRead * cacheReadRate + cacheWrite * cacheWriteRate + rawOut * rates.output) / 1_000_000;

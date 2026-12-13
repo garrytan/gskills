@@ -118,3 +118,110 @@ describe("essay-review: loop-2 hardening (empty draft, two-lab default, --out pr
     expect(ipv6Cred.error).toContain("credential-bearing URL");
   });
 });
+
+describe("essay-review: complete vs interrupted review evidence (offline)", () => {
+  test("distinguishes complete two-lab reviews from mid-stream truncated and all-failed runs via askModel", async () => {
+    const { askModel } = await import("../../../lib/models.mjs");
+
+    const okFetch = (id) => async () =>
+      new Response(
+        JSON.stringify(
+          id === "o-1"
+            ? { model: "o-1-v1", output: [{ content: [{ type: "output_text", text: "1. FACTUAL ERRORS: none" }] }] }
+            : { model: "a-1-v1", stop_reason: "end_turn", content: [{ type: "text", text: "1. FACTUAL ERRORS: none" }] },
+        ),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+
+    const complete = await runReview("Fictional complete draft.", {
+      env: ENV,
+      roster: ROSTER,
+      ask: (id, prompt, opts) => askModel(id, prompt, { ...opts, fetchImpl: okFetch(id), retries: 0 }),
+    });
+    expect(complete.ok).toBe(true);
+    expect(complete.single_model).toBe(false);
+    expect(complete.reviews.map((r) => r.ok)).toEqual([true, true]);
+    expect(complete.reviews.map((r) => r.refused)).toEqual([false, false]);
+    expect(complete.reviews.map((r) => r.served)).toEqual(["o-1-v1", "a-1-v1"]);
+
+    const partialTrunc = await runReview("Fictional draft with truncated second reviewer.", {
+      env: ENV,
+      roster: ROSTER,
+      ask: (id, prompt, opts) => {
+        const fetchImpl =
+          id === "o-1"
+            ? okFetch(id)
+            : async () =>
+                new Response(
+                  JSON.stringify({
+                    model: "a-1-v1",
+                    stop_reason: "max_tokens",
+                    content: [{ type: "text", text: "1. FACTUAL ERRORS: cut off mid-sent" }],
+                  }),
+                  { status: 200, headers: { "content-type": "application/json" } },
+                );
+        return askModel(id, prompt, { ...opts, fetchImpl, retries: 0 });
+      },
+    });
+    expect(partialTrunc.ok).toBe(true);
+    expect(partialTrunc.single_model).toBe(true);
+    expect(partialTrunc.reviews[0]).toMatchObject({ model: "o-1", ok: true, refused: false });
+    expect(partialTrunc.reviews[1]).toMatchObject({ model: "a-1", ok: false, refused: false });
+    expect(partialTrunc.reviews[1].error).toContain("token limit");
+
+    const allInterrupted = await runReview("Fictional draft where both providers fail.", {
+      env: ENV,
+      roster: ROSTER,
+      ask: (id, prompt, opts) => {
+        const fetchImpl =
+          id === "o-1"
+            ? async () =>
+                new Response(
+                  JSON.stringify({
+                    model: "o-1-v1",
+                    incomplete_details: { reason: "max_output_tokens" },
+                    output: [{ content: [{ type: "output_text", text: "partial" }] }],
+                  }),
+                  { status: 200, headers: { "content-type": "application/json" } },
+                )
+            : async () => {
+                throw new Error("socket reset");
+              };
+        return askModel(id, prompt, { ...opts, fetchImpl, retries: 0 });
+      },
+    });
+    expect(allInterrupted.ok).toBe(false);
+    expect(allInterrupted.single_model).toBe(false);
+    expect(allInterrupted.reviews.map((r) => r.ok)).toEqual([false, false]);
+  });
+
+  test("prepareOutDir refuses interrupted run directories with stale lockfile or partial review file and preserves contents", async () => {
+    const { prepareOutDir } = await import("../../../skills/essay-review/scripts/review.mjs");
+    const { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+
+    const root = mkdtempSync(join(tmpdir(), "er-interrupted-"));
+    try {
+      const lockOnlyDir = join(root, "lock-only");
+      mkdirSync(lockOnlyDir, { mode: 0o700 });
+      writeFileSync(join(lockOnlyDir, ".review-run.lock"), "", { mode: 0o600 });
+      expect(prepareOutDir(lockOnlyDir)).toMatchObject({ ok: false, code: 2 });
+      expect(existsSync(join(lockOnlyDir, ".review-run.lock"))).toBe(true);
+
+      const partialDir = join(root, "partial-without-summary");
+      mkdirSync(partialDir, { mode: 0o700 });
+      const partialBody = "1. FACTUAL ERRORS: partial saved before crash\n";
+      writeFileSync(join(partialDir, "1-o-1.md"), partialBody, { mode: 0o600 });
+      expect(prepareOutDir(partialDir)).toMatchObject({ ok: false, code: 2 });
+      expect(readFileSync(join(partialDir, "1-o-1.md"), "utf8")).toBe(partialBody);
+
+      const cleanDir = join(root, "fresh-run");
+      expect(prepareOutDir(cleanDir)).toMatchObject({ ok: true, created: true });
+      expect(existsSync(join(cleanDir, ".review-run.lock"))).toBe(true);
+      expect(prepareOutDir(cleanDir)).toMatchObject({ ok: false, code: 2 });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

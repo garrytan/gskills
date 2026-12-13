@@ -2452,6 +2452,10 @@ export async function runManagedRealHost(options: {
   armPrefixIsolation?: boolean;
   resourceFloor?: ResourceSpec | null;
   resourceCeiling?: ResourceSpec | null;
+  preflightFetch?: (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
+  preflightSelftest?: () => Promise<any>;
+  preflightProbeAllowanceMicros?: number;
+  reusePreflightLease?: boolean;
 }): Promise<number> {
   const [
     { REPO_ROOT },
@@ -2464,8 +2468,8 @@ export async function runManagedRealHost(options: {
     { adapterSha256, armTree, cellId, hostReadiness, readJournal, runOnHost, saveRecord, verifierSha256 },
     { recipeHash },
     { openLocalLedger, STAGE_STOP_SCOPE },
-    { journaledStop, settleLease },
-    { LedgerError },
+    { journaledStop, openLease, settleLease },
+    { LedgerError, readItem },
     { DEFAULT_ARTIFACT_MAX_BYTES, DEFAULT_MAX_TOOL_OUTPUT_BYTES, DEFAULT_ZSTD_LEVEL, resolveArtifactBounds },
     { DEFAULT_OFFERING_TIMEOUT_MS, DEFAULT_OFFERING_TOP_K, DEFAULT_RESOLVER_MODE, loadLocalSkillIndex, normalizeSlug, serializeLocalSkillIndex },
     { recoverRun },
@@ -2475,6 +2479,10 @@ export async function runManagedRealHost(options: {
     { dirTreeSha256, envValuesHash, sessionKey },
     { countStopSubcodes },
     { hostDriver },
+    { hostFingerprint, rigAdmission },
+    { journalCapStops, reconcileJournal },
+    { preflightTargets, runLivePreflightGate },
+    { isValidPreflightGateProof, runPreflightSelftest, shouldEnforcePreflightGate },
   ] = await Promise.all([
     load("src/cli.ts", options.env),
     load("src/skill-eval/contract/cli-io.ts", options.env),
@@ -2497,6 +2505,10 @@ export async function runManagedRealHost(options: {
     load("src/trial/cache.ts", options.env),
     load("src/trial/stop-codes.ts", options.env),
     load("src/adapters/host.ts", options.env),
+    load("src/rig/admission.ts", options.env),
+    load("src/runner/proxy/metering-proxy.ts", options.env),
+    load("src/skill-eval/cli/preflight.ts", options.env),
+    load("src/rig/preflight-gate.ts", options.env),
   ]);
 
   const { call, report, io, env } = options;
@@ -2600,14 +2612,44 @@ export async function runManagedRealHost(options: {
     if (prior.recovery && !prior.ended) {
       const bin = env.GSTACK_EVALS_DOCKER_BIN || "docker";
       const local = openLocalLedger(call.ledger);
-      const recovery = prior.recovery;
-      const { settled } = await recoverRun({
-        stopProxy: () => void spawnSync(bin, ["rm", "-f", recovery.proxy_container], { stdio: "ignore" }),
-        journal: recovery.journal,
-        ledger: local,
-        settle: (journaled: any) => settleLease(call.record.path, local, recovery.lease_id, undefined, journaledStop(local, recovery.lease_id, journaled)),
-      });
-      prior.ended = { exit_code: 2, reasons: [], committed: settled.spent_micros, ...(settled.unknown_micros ? { held: settled.unknown_micros } : {}) };
+      try {
+        const recovery = prior.recovery;
+        const { settled } = await recoverRun({
+          stopProxy: () => {
+            if (recovery.proxy_container) spawnSync(bin, ["rm", "-f", recovery.proxy_container], { stdio: "ignore" });
+          },
+          journal: recovery.journal,
+          ledger: local,
+          settle: (journaled: any) => settleLease(call.record.path, local, recovery.lease_id, undefined, journaledStop(local, recovery.lease_id, journaled)),
+        });
+        prior.ended = {
+          exit_code: 2,
+          reasons: [],
+          committed: settled.spent_micros,
+          ...(settled.unknown_micros ? { held: settled.unknown_micros } : {}),
+          ...(settled.unknown_calls ? { unknown: settled.unknown_calls } : {}),
+        };
+        prior.recovery = null;
+        replaceFile(runFile, JSON.stringify(prior, null, 2) + "\n");
+      } finally {
+        local.close();
+      }
+    }
+  } else if (existsSync(runFile)) {
+    let existing: any = null;
+    try {
+      existing = JSON.parse(readFileSync(runFile, "utf8"));
+    } catch {
+      io.err(codeLines("E_USAGE", [out + " already holds an unreadable run.json; choose a fresh --out directory"]));
+      return 2;
+    }
+    if (existing?.recovery && !existing.ended) {
+      io.err(codeLines("E_LEASE_UNSETTLED", [out + " already holds an unrecovered run (" + (existing.run_id ?? "unknown") + ", lease " + existing.recovery.lease_id + "); recover it with --resume " + out + " or choose a fresh --out directory"]));
+      return 2;
+    }
+    if (existing?.run_id && existing.run_id !== call.runId) {
+      io.err(codeLines("E_USAGE", [out + " already holds run " + existing.run_id + "; pass --resume " + out + " to continue it or choose a fresh --out directory"]));
+      return 2;
     }
   }
 
@@ -2633,20 +2675,320 @@ export async function runManagedRealHost(options: {
     }
   }
 
-  const committedBefore = prior ? prior.committed_before + (prior.ended?.committed ?? 0) : 0;
+  const priorCommittedBefore = prior ? prior.committed_before + (prior.ended?.committed ?? 0) : 0;
+  let committedBefore = priorCommittedBefore;
   const runId = prior?.run_id ?? call.runId;
   const verdictId = prior && !resume?.repair ? prior.verdict_id : call.runId;
-  const heldBefore = prior ? (prior.held_before ?? 0) + (prior.ended?.held ?? 0) : 0;
-  const cap = Math.max(0, call.spendCap! - committedBefore - heldBefore);
+  const priorHeldBefore = prior ? (prior.held_before ?? 0) + (prior.ended?.held ?? 0) : 0;
+  let heldBefore = priorHeldBefore;
+  const priorUnknownBefore = prior ? (prior.unknown_before ?? 0) + (prior.ended?.unknown ?? 0) : 0;
+  let unknownBefore = priorUnknownBefore;
+  const runStartedAt = prior?.started_at ?? new Date(started).toISOString();
+  const totalCap = Math.max(0, call.spendCap! - committedBefore - heldBefore);
+  const reusePreflightLease = options.reusePreflightLease === true;
+
+  const baseRunMeta = {
+    schema_version: 1,
+    run_id: runId,
+    verdict_id: verdictId,
+    started_at: runStartedAt,
+    committed_before: priorCommittedBefore,
+    ...(priorHeldBefore ? { held_before: priorHeldBefore } : {}),
+    ...(priorUnknownBefore ? { unknown_before: priorUnknownBefore } : {}),
+    repair: resume?.repair ?? null,
+    ...(options.stagedPack?.graderLock ? { grader_lock: options.stagedPack.graderLock } : {}),
+    ...(costEvalPolicy ? { cost_eval_policy: costEvalPolicy } : {}),
+  };
+
+  const settleOpenLeaseIfNeeded = (leaseId: string, capStopScope?: string) => {
+    const local = openLocalLedger(call.ledger);
+    try {
+      const lease = local.getLease(leaseId);
+      if (!lease || lease.state === "settled" || lease.state === "reconciled") {
+        return { settledNow: false, close: lease?.close ?? null };
+      }
+      return { settledNow: true, close: settleLease(call.record.path, local, leaseId, undefined, capStopScope) };
+    } finally {
+      local.close();
+    }
+  };
+
+  let sharedLeaseId: string | null = null;
+  let preflightRunSummary: Record<string, unknown> | undefined;
+  let preflightJournal: string | null = null;
+  let preflightSpentMicros = 0;
+  let preflightUnknownMicros = 0;
+  let preflightUnknownCalls = 0;
+  let cap = totalCap;
+
+  // Enforce the same metered >= $100 pre-fleet gate as upstream runOnRealHost strictly after crash recovery
+  // and before makeRig, routing every probe through MeteringProxy on a real lease and proxy/journal.ndjson.
+  if (!call.dryRun && shouldEnforcePreflightGate({ budgetCapMicros: call.spendCap })) {
+    const { providers, models, targets } = preflightTargets(call, report);
+    const alreadyProved = Boolean(
+      report.gateProof && isValidPreflightGateProof(report.gateProof, providers, models, undefined, targets),
+    );
+    if (!alreadyProved) {
+      const selftest = await (options.preflightSelftest ?? runPreflightSelftest)();
+      if (!selftest.ok) {
+        const failed = (selftest.checks ?? []).filter((c: any) => !c.ok).map((c: any) => c.id + ": " + c.detail);
+        io.err(codeLines("E_PREFLIGHT_SELFTEST", ["keyless planted-bug selftest failed: " + (failed.join("; ") || "selftest returned ok=false")]));
+        return 2;
+      }
+      if (targets.length === 0) {
+        io.err(codeLines("E_PREFLIGHT_GATE", ["preflight-gate requires at least one provider; refusing empty provider list"]));
+        return 2;
+      }
+      const bin = env.GSTACK_EVALS_DOCKER_BIN || "docker";
+      const local = openLocalLedger(call.ledger);
+      let leaseId: string | null = null;
+      let leaseSettled = false;
+      const journal = join(out, "proxy", "journal.ndjson");
+      const receiptPath = join(out, "preflight.json");
+      preflightJournal = journal;
+      try {
+        let claimedFreshRunFile = false;
+        if (!resume) {
+          mkdirSync(out, { recursive: true });
+          try {
+            writeFileSync(runFile, JSON.stringify({ ...baseRunMeta, recovery: null }, null, 2) + "\n", { flag: "wx" });
+            claimedFreshRunFile = true;
+          } catch (err) {
+            if ((err as NodeJS.ErrnoException)?.code === "EEXIST") {
+              io.err(codeLines("E_USAGE", [out + " was claimed by another run; pass --resume " + out + " or choose a fresh --out directory"]));
+              return 2;
+            }
+            throw err;
+          }
+        }
+        let lease: any;
+        try {
+          lease = openLease(call.record.path, local, {
+            item: call.item!,
+            run_id: runId,
+            amount_micros: totalCap,
+            requireAdmission: rigAdmission({ proof: "trial", fingerprint: (proof: any) => hostFingerprint(proof, bin) }),
+            ...(call.stage ? { stage: call.stage } : {}),
+          });
+        } catch (error) {
+          if (claimedFreshRunFile) {
+            let itemBoundToUs = false;
+            try {
+              itemBoundToUs = readItem(call.record.path, call.item!).run_id === runId;
+            } catch {}
+            if (itemBoundToUs) {
+              try {
+                replaceFile(runFile, JSON.stringify({
+                  ...baseRunMeta,
+                  recovery: null,
+                  ended: { exit_code: 2, reasons: [error instanceof LedgerError ? error.code + " " + error.message : String((error as Error)?.message ?? error)], committed: 0 },
+                }, null, 2) + "\n");
+              } catch {}
+            } else {
+              try { rmSync(runFile, { force: true }); } catch {}
+            }
+          }
+          if (error instanceof LedgerError) {
+            io.err(codeLines(error.code, [error.message]));
+            return 2;
+          }
+          throw error;
+        }
+        leaseId = lease.lease_id;
+        mkdirSync(join(out, "proxy"), { recursive: true });
+        writeFileSync(journal, "", { flag: "a" });
+        replaceFile(runFile, JSON.stringify({ ...baseRunMeta, recovery: { lease_id: leaseId, proxy_container: "", journal } }, null, 2) + "\n");
+        const stopsBefore = report.stops.length;
+        const passedBefore = report.passed.length;
+        const gate = await runLivePreflightGate(call, report, {
+          env,
+          fetchImpl: options.preflightFetch,
+          selftest: async () => selftest,
+          metering: {
+            ledger: local,
+            leaseId,
+            runId,
+            journal,
+            ...(options.preflightProbeAllowanceMicros !== undefined ? { probeAllowanceMicros: options.preflightProbeAllowanceMicros } : {}),
+          },
+        });
+        if (existsSync(journal)) await reconcileJournal(journal, local);
+        const newStops = report.stops.slice(stopsBefore);
+        const passedLine = report.passed.length > passedBefore ? report.passed[report.passed.length - 1] : null;
+        let settled: any = null;
+        if (!gate || !gate.ok || !reusePreflightLease) {
+          const journaled = existsSync(journal) ? journalCapStops(journal) : [];
+          const capStopped = gate?.code === "CAP_STOP" || journaled.includes(leaseId);
+          const stopScope = capStopped && call.stage ? STAGE_STOP_SCOPE : journaledStop(local, leaseId, { cap_stops: journaled });
+          settled = settleLease(call.record.path, local, leaseId, undefined, stopScope);
+          leaseSettled = true;
+        }
+        if (gate) {
+          const results = gate.providers?.results ?? [];
+          const m = gate.providers?.metering;
+          const probes = results.map((r: any) => ({
+            kind: "preflight_probe",
+            provider: r.provider,
+            model: r.model,
+            route: r.metering?.route ?? "",
+            api_format: r.metering?.apiFormat ?? null,
+            meter_id: r.metering?.meterId ?? null,
+            reservation_id: r.metering?.reservationId ?? null,
+            ok: r.ok,
+            status: r.status,
+            code: r.code,
+            failure_kind: r.kind,
+            reserved_micros: r.metering?.reservedMicros ?? 0,
+            spent_micros: r.metering?.spentMicros ?? 0,
+            unknown_micros: r.metering?.unknownMicros ?? 0,
+            usage: r.metering?.usage ?? null,
+            latency_ms: r.latencyMs,
+            detail: r.detail,
+          }));
+          preflightSpentMicros = settled ? settled.spent_micros : (m?.spentMicros ?? probes.reduce((s: number, p: any) => s + p.spent_micros, 0));
+          preflightUnknownMicros = settled ? settled.unknown_micros : (m?.unknownMicros ?? probes.reduce((s: number, p: any) => s + p.unknown_micros, 0));
+          preflightUnknownCalls = settled ? settled.unknown_calls : (m?.unknownCalls ?? probes.filter((p: any) => p.unknown_micros > 0).length);
+          const reservedMicros = m?.reservedMicros ?? probes.reduce((s: number, p: any) => s + p.reserved_micros, 0);
+          const attempted = m?.attempted ?? probes.length;
+          const succeeded = m?.succeeded ?? probes.filter((p: any) => p.ok).length;
+          const failed = m?.failed ?? probes.filter((p: any) => !p.ok).length;
+          const costUsd = Number(((preflightSpentMicros + preflightUnknownMicros) / 1e6).toFixed(6));
+          const receipt = {
+            schema_version: 1,
+            kind: "preflight_probe",
+            run_id: runId,
+            lease_id: leaseId,
+            journal,
+            recorded_at: new Date().toISOString(),
+            ok: gate.ok,
+            code: gate.code,
+            attempted,
+            succeeded,
+            failed,
+            reserved_micros: reservedMicros,
+            spent_micros: preflightSpentMicros,
+            unknown_micros: preflightUnknownMicros,
+            unknown_calls: preflightUnknownCalls,
+            cost_usd: costUsd,
+            probes,
+          };
+          replaceFile(receiptPath, JSON.stringify(receipt, null, 2) + "\n");
+          preflightRunSummary = {
+            kind: "preflight_probe",
+            receipt: "preflight.json",
+            lease_id: leaseId,
+            journal,
+            ok: gate.ok,
+            code: gate.code,
+            attempted,
+            succeeded,
+            failed,
+            reserved_micros: reservedMicros,
+            spent_micros: preflightSpentMicros,
+            unknown_micros: preflightUnknownMicros,
+            unknown_calls: preflightUnknownCalls,
+            cost_usd: costUsd,
+          };
+          if (settled) {
+            replaceFile(runFile, JSON.stringify({
+              ...baseRunMeta,
+              recovery: null,
+              preflight: preflightRunSummary,
+              ended: {
+                exit_code: gate.ok ? 0 : 2,
+                reasons: newStops.map((s: any) => s.code + " " + s.message),
+                committed: settled.spent_micros,
+                ...(settled.unknown_micros ? { held: settled.unknown_micros } : {}),
+                ...(settled.unknown_calls ? { unknown: settled.unknown_calls } : {}),
+              },
+            }, null, 2) + "\n");
+          }
+          if (!gate.ok) {
+            const summaryLine = "preflight probes metered: " + attempted + " attempted (" + succeeded + " succeeded, " + failed + " failed); spent $" + (preflightSpentMicros / 1e6).toFixed(6) + (preflightUnknownMicros ? ", unknown $" + (preflightUnknownMicros / 1e6).toFixed(6) : "") + "; lease " + leaseId + "; receipt " + receiptPath + "; journal " + journal + "; retry or continue with --resume " + out;
+            for (const s of newStops) io.err(codeLines(s.code, [s.message, summaryLine], s.fix));
+            return 2;
+          }
+          if (passedLine) io.out("ok " + passedLine);
+          if (reusePreflightLease) {
+            sharedLeaseId = leaseId;
+            cap = Math.max(0, totalCap - preflightSpentMicros - preflightUnknownMicros);
+          } else if (settled) {
+            committedBefore += settled.spent_micros;
+            heldBefore += settled.unknown_micros;
+            unknownBefore += settled.unknown_calls;
+            cap = Math.max(0, call.spendCap! - committedBefore - heldBefore);
+          }
+        }
+      } catch (error) {
+        if (leaseId && !leaseSettled) {
+          let closed: any = null;
+          let stopScope: string | undefined;
+          let journalReadable = true;
+          try {
+            if (existsSync(journal)) {
+              await reconcileJournal(journal, local);
+              const journaled = journalCapStops(journal);
+              stopScope = journaled.includes(leaseId) && call.stage ? STAGE_STOP_SCOPE : journaledStop(local, leaseId, { cap_stops: journaled });
+            }
+          } catch {
+            journalReadable = false;
+          }
+          if (journalReadable) {
+            try { closed = settleLease(call.record.path, local, leaseId, undefined, stopScope); } catch {}
+          }
+          if (closed) {
+            try {
+              replaceFile(runFile, JSON.stringify({
+                ...baseRunMeta,
+                recovery: null,
+                ended: {
+                  exit_code: 2,
+                  reasons: [String((error as Error)?.message ?? error)],
+                  committed: closed.spent_micros,
+                  ...(closed.unknown_micros ? { held: closed.unknown_micros } : {}),
+                  ...(closed.unknown_calls ? { unknown: closed.unknown_calls } : {}),
+                },
+              }, null, 2) + "\n");
+            } catch {}
+          }
+        }
+        throw error;
+      } finally {
+        local.close();
+      }
+    }
+  }
+
   const nonce = randomUUID().slice(0, 8);
   const outputCaps = Object.fromEntries(call.models.map((m: string) => [m, outputCapsFor(m, call)]));
 
   let baseRig: any;
   try {
-    baseRig = options.makeRig({ ...call, runId, out: { ...call.out, path: out } }, { env, skill: options.skill, nonce, cap });
+    baseRig = options.makeRig({ ...call, runId, out: { ...call.out, path: out } }, { env, skill: options.skill, nonce, cap, ...(sharedLeaseId ? { lease: sharedLeaseId } : {}) });
   } catch (error) {
+    let closedShared: any = null;
+    if (sharedLeaseId) {
+      closedShared = settleOpenLeaseIfNeeded(sharedLeaseId).close;
+    }
     const message = String((error as Error)?.message ?? error);
     const code = error instanceof LedgerError ? error.code : message.split(":")[0]!;
+    if (preflightRunSummary) {
+      const committedOnFail = sharedLeaseId ? (closedShared?.spent_micros ?? preflightSpentMicros) : preflightSpentMicros;
+      const heldOnFail = sharedLeaseId ? (closedShared?.unknown_micros ?? preflightUnknownMicros) : preflightUnknownMicros;
+      const unknownOnFail = sharedLeaseId ? (closedShared?.unknown_calls ?? preflightUnknownCalls) : preflightUnknownCalls;
+      replaceFile(runFile, JSON.stringify({
+        ...baseRunMeta,
+        recovery: null,
+        preflight: preflightRunSummary,
+        ended: {
+          exit_code: 2,
+          reasons: [isReasonCode(code) ? code + " " + (error instanceof LedgerError ? message : message.slice(code.length + 1).trim()) : message],
+          committed: committedOnFail,
+          ...(heldOnFail ? { held: heldOnFail } : {}),
+          ...(unknownOnFail ? { unknown: unknownOnFail } : {}),
+        },
+      }, null, 2) + "\n");
+    }
     if (!isReasonCode(code)) throw error;
     io.err(code + " " + (error instanceof LedgerError ? message : message.slice(code.length + 1).trim()));
     return 2;
@@ -2710,17 +3052,20 @@ export async function runManagedRealHost(options: {
     deliverableArchiveErrors = wrapped.deliverableArchiveErrors;
     deliverableArchiveSucceeded = wrapped.deliverableArchiveSucceeded;
 
+    const effectiveRecovery = rig.recovery ?? (sharedLeaseId && preflightJournal ? { lease_id: sharedLeaseId, proxy_container: "", journal: preflightJournal } : null);
     record = {
       schema_version: 1,
       run_id: runId,
       verdict_id: verdictId,
-      started_at: new Date(started).toISOString(),
+      started_at: runStartedAt,
       committed_before: committedBefore,
       ...(heldBefore ? { held_before: heldBefore } : {}),
+      ...(unknownBefore ? { unknown_before: unknownBefore } : {}),
       repair: resume?.repair ?? null,
       ...(options.stagedPack?.graderLock ? { grader_lock: options.stagedPack.graderLock } : {}),
       ...(costEvalPolicy ? { cost_eval_policy: costEvalPolicy } : {}),
-      recovery: rig.recovery,
+      recovery: effectiveRecovery,
+      ...(preflightRunSummary ? { preflight: preflightRunSummary } : {}),
     };
     mkdirSync(out, { recursive: true });
     writeFileSync(runFile, JSON.stringify(record, null, 2) + "\n");
@@ -2950,18 +3295,30 @@ export async function runManagedRealHost(options: {
       (line: string) => io.err(line),
     );
   } finally {
-    spend = await baseRig.close(call.stage && run?.stopped ? { cap_stop: STAGE_STOP_SCOPE } : undefined);
+    const capStopScope = call.stage && run?.stopped ? STAGE_STOP_SCOPE : undefined;
+    spend = await baseRig.close(capStopScope ? { cap_stop: capStopScope } : undefined);
+    if (sharedLeaseId) {
+      const fallback = settleOpenLeaseIfNeeded(sharedLeaseId, capStopScope);
+      if (fallback.settledNow && fallback.close) {
+        spend = {
+          committed: spend.committed + fallback.close.spent_micros,
+          held: (spend.held ?? 0) + fallback.close.unknown_micros,
+          unknown: spend.unknown + fallback.close.unknown_calls,
+          lease_id: sharedLeaseId,
+        };
+      }
+    }
   }
 
   if (run.stale.length) {
     for (const s of run.stale) io.err(codeLines(s.code, [s.message], s.fix));
-    writeFileSync(runFile, JSON.stringify({ ...record, ended: { exit_code: 2, reasons: ["E_CACHE_STALE"], committed: spend.committed, ...(spend.held ? { held: spend.held } : {}) } }, null, 2) + "\n");
+    writeFileSync(runFile, JSON.stringify({ ...record, ended: { exit_code: 2, reasons: ["E_CACHE_STALE"], committed: spend.committed, ...(spend.held ? { held: spend.held } : {}), ...(spend.unknown ? { unknown: spend.unknown } : {}) } }, null, 2) + "\n");
     return 2;
   }
   for (const f of run.calibrationFailures) io.err(codeLines(f.code, [f.message], f.fix));
   if (call.calibrate) {
-    const exit = finishCalibration(run, run.calibrationFailures, { committed: committedBefore + spend.committed, unknown: spend.unknown, lease_id: spend.lease_id, cap: call.spendCap! }, out, io, false);
-    writeFileSync(runFile, JSON.stringify({ ...record, ended: { exit_code: exit, reasons: run.calibrationFailures.map((f: any) => f.code), committed: spend.committed, ...(spend.held ? { held: spend.held } : {}) } }, null, 2) + "\n");
+    const exit = finishCalibration(run, run.calibrationFailures, { committed: committedBefore + spend.committed, unknown: unknownBefore + spend.unknown, lease_id: spend.lease_id, cap: call.spendCap! }, out, io, false);
+    writeFileSync(runFile, JSON.stringify({ ...record, ended: { exit_code: exit, reasons: run.calibrationFailures.map((f: any) => f.code), committed: spend.committed, ...(spend.held ? { held: spend.held } : {}), ...(spend.unknown ? { unknown: spend.unknown } : {}) } }, null, 2) + "\n");
     return exit;
   }
 
@@ -3108,7 +3465,7 @@ export async function runManagedRealHost(options: {
       ledger_record: call.record.path,
       committed: committedBefore + spend.committed,
       reserved: 0,
-      unknown: spend.unknown,
+      unknown: unknownBefore + spend.unknown,
       cap: call.spendCap!,
       line_item: call.item,
       lease_id: spend.lease_id,
@@ -3122,6 +3479,6 @@ export async function runManagedRealHost(options: {
   };
   const exit = finishRun(run, context, out, io, false, { ...DEFAULT_OPTIONS, margin_points: call.margin });
   const verdict = JSON.parse(readFileSync(join(out, "verdict.json"), "utf8")) as { reasons?: string[] };
-  writeFileSync(runFile, JSON.stringify({ ...record, ended: { exit_code: exit, reasons: verdict.reasons ?? [], committed: spend.committed, ...(spend.held ? { held: spend.held } : {}) } }, null, 2) + "\n");
+  writeFileSync(runFile, JSON.stringify({ ...record, ended: { exit_code: exit, reasons: verdict.reasons ?? [], committed: spend.committed, ...(spend.held ? { held: spend.held } : {}), ...(spend.unknown ? { unknown: spend.unknown } : {}) } }, null, 2) + "\n");
   return exit;
 }

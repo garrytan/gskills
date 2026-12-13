@@ -14,6 +14,8 @@ function fakeRun({ audio = true, scene = ok("", "pts_time:4.0\npts_time:8.0"), q
     if (bin === "ffprobe") return ok(probeJson(audio));
     if (args.includes("-filter:v")) return scene;
     if (args.includes("-af")) return quiet;
+    if (args.includes("-frames:v") && args.at(-1).endsWith(".jpg")) writeFileSync(args.at(-1), "frame");
+    if (args.includes("-filter_complex")) writeFileSync(args.at(-1), "cut");
     return ok();
   };
   return { run, calls };
@@ -144,7 +146,7 @@ describe("edit-reverse", () => {
     writeFileSync(join(d, "taken.mp4"), "old");
     expect(build(edl, join(d, "taken.mp4"), { run }).error).toContain("already exists");
     let captionDir = "";
-    const r = build([{ src: a, in: 1, out: 6, caption: "50% off" }], join(d, "o.mp4"), { run: (bin, args) => { if (bin === "ffmpeg") captionDir = /textfile='([^']+)\/c0\.txt'/.exec(args.join(" "))[1]; return run(bin, args); } });
+    const r = build([{ src: a, in: 1, out: 6, caption: "50% off" }], join(d, "o.mp4"), { run: (bin, args) => { if (args.includes("-filter_complex")) captionDir = /textfile='([^']+)\/c0\.txt'/.exec(args.join(" "))[1]; return run(bin, args); } });
     expect(r).toMatchObject({ ok: true, shots: 1 });
     expect(captionDir).not.toBe("");
     expect(existsSync(captionDir)).toBe(false);
@@ -183,8 +185,35 @@ describe("edit-reverse", () => {
 
   test("build treats an unreadable clip length as unknown instead of refusing every shot", () => {
     const d = video();
-    const run = (bin) => (bin === "ffprobe" ? ok(JSON.stringify({ streams: [{ codec_type: "video" }, { codec_type: "audio" }], format: { duration: "N/A" } })) : ok());
+    const fake = fakeRun();
+    const run = (bin, args) => (bin === "ffprobe" ? ok(JSON.stringify({ streams: [{ codec_type: "video" }, { codec_type: "audio" }], format: { duration: "N/A" } })) : fake.run(bin, args));
     expect(build([{ src: join(d, "ref.mp4"), in: 0, out: 2, caption: "" }], join(d, "o.mp4"), { run })).toMatchObject({ ok: true });
+    expect(readFileSync(join(d, "o.mp4"), "utf8")).toBe("cut");
+  });
+
+  test("a successful render with no video frame cannot replace a prior cut", () => {
+    const d = video();
+    const src = join(d, "ref.mp4"), out = join(d, "cut.mp4");
+    const edl = [{ src, in: 1, out: 2 }];
+    let staged;
+    const run = (bin, args) => {
+      if (bin === "ffprobe") return ok(JSON.stringify({ streams: [{ codec_type: "video" }] }));
+      if (args.includes("-filter_complex")) {
+        staged = args.at(-1);
+        writeFileSync(staged, "audio only");
+        return ok();
+      }
+      expect(args[args.indexOf("-i") + 1]).toBe(staged);
+      expect(args[args.indexOf("-map") + 1]).toBe("0:V:0");
+      expect(args).toContain("empty_output");
+      return { status: 1, stderr: "no matching video stream" };
+    };
+    expect(build(edl, out, { run }).error).toContain("video frame");
+    expect(readdirSync(d)).toEqual(["ref.mp4"]);
+    writeFileSync(out, "prior cut");
+    expect(build(edl, out, { run, overwrite: true }).ok).toBe(false);
+    expect(readFileSync(out, "utf8")).toBe("prior cut");
+    expect(readdirSync(d).sort()).toEqual(["cut.mp4", "ref.mp4"]);
   });
 
   test("captions are drawn as written, with no % expansion", () => {
@@ -239,6 +268,95 @@ describe("edit-reverse: an output that is an input under another name", () => {
 });
 
 describe("edit-reverse: no partial numbers, and nothing fetched", () => {
+  for (const artwork of [false, true]) {
+    test(`rejects audio ${artwork ? "with" : "without"} cover art before running ffmpeg`, () => {
+      const d = video();
+      const src = join(d, "ref.mp4");
+      const streams = [{ codec_type: "audio" }];
+      if (artwork) streams.push({ codec_type: "video", disposition: { attached_pic: 1 } });
+      const calls = [];
+      const run = (bin, args) => {
+        calls.push([bin, ...args]);
+        if (bin === "ffprobe") return ok(JSON.stringify({ streams, format: { duration: "3" } }));
+        return ok();
+      };
+      expect(analyze(src, join(d, "out"), { run, frames: true }).error).toContain("no video stream");
+      expect(analyze(src, join(d, "out"), { run }).error).toContain("no video stream");
+      expect(build([{ src, in: 0, out: 2 }], join(d, "cut.mp4"), { run }).error).toContain("no video stream");
+      expect(calls.map(([bin]) => bin)).toEqual(["ffprobe", "ffprobe", "ffprobe"]);
+      expect(calls[0].join(" ")).toContain("stream_disposition=attached_pic");
+      expect(readdirSync(d)).toEqual(["ref.mp4"]);
+    });
+  }
+
+  test("uses the video timeline for duration, cuts and frames even when cover art comes first", () => {
+    const d = video();
+    const fake = fakeRun({ scene: ok() });
+    const run = (bin, args) => bin === "ffprobe" ? ok(JSON.stringify({ streams: [
+      { codec_type: "video", duration: "90", disposition: { attached_pic: 1 } },
+      { codec_type: "video", duration: "3", disposition: { attached_pic: 0 } },
+    ] })) : fake.run(bin, args);
+    const out = join(d, "out");
+    const result = analyze(join(d, "ref.mp4"), out, { run, frames: true });
+    expect(result.duration).toBe(3);
+    for (const flag of ["-filter:v", "-frames:v"]) {
+      const args = fake.calls.find((c) => c.includes(flag));
+      expect(args[args.indexOf("-map") + 1]).toBe("0:V:0");
+    }
+    expect(JSON.parse(readFileSync(join(out, "frames", ".edit-reverse-frames.json"))).files).toEqual(["001.jpg"]);
+    expect(readFileSync(join(out, "frames", "001.jpg"), "utf8")).toBe("frame");
+  });
+
+  test("build skips clip artwork but accepts audio-only music", () => {
+    const d = video();
+    const music = join(d, "bed.mp3");
+    writeFileSync(music, "music");
+    const fake = fakeRun();
+    const run = (bin, args) => {
+      if (bin !== "ffprobe") return fake.run(bin, args);
+      const streams = args.at(-1) === music ? [{ codec_type: "audio" }] : [
+        { codec_type: "video", disposition: { attached_pic: 1 } },
+        { codec_type: "video", duration: "3" },
+      ];
+      return ok(JSON.stringify({ streams }));
+    };
+    const edl = [{ src: join(d, "ref.mp4"), in: 0, out: 2 }];
+    expect(build(edl, join(d, "cut.mp4"), { music, run }).ok).toBe(true);
+    const graph = filterOf(fake.calls.find(c => c.includes("-filter_complex")));
+    expect(graph).toContain("[0:V:0]scale");
+    expect(graph).toContain("[1:a]volume");
+  });
+
+  for (const problem of ["missing", "empty", "undecodable"]) {
+    test(`a zero exit cannot publish or reuse stale files when frame two is ${problem}`, () => {
+      const d = video();
+      const src = join(d, "ref.mp4");
+      const out = join(d, "out");
+      const fake = fakeRun();
+      const run = (bin, args) => {
+        if (args.includes("-frames:v") && args.at(-1).endsWith("002.jpg")) {
+          if (problem !== "missing") writeFileSync(args.at(-1), problem === "empty" ? "" : "broken");
+          return ok();
+        }
+        if (args.includes("-i") && args[args.indexOf("-i") + 1].endsWith("002.jpg") && problem === "undecodable") {
+          return { status: 1, stderr: "invalid image" };
+        }
+        return fake.run(bin, args);
+      };
+      expect(analyze(src, out, { run, frames: true }).error).toContain("shot 2");
+      expect(readdirSync(d)).toEqual(["ref.mp4"]);
+      mkdirSync(join(out, "frames"), { recursive: true });
+      writeFileSync(join(out, "frames", "002.jpg"), "prior");
+      writeFileSync(join(out, "stats.json"), "prior stats");
+      expect(analyze(src, out, { run, frames: true, overwrite: true }).ok).toBe(false);
+      expect(readFileSync(join(out, "frames", "002.jpg"), "utf8")).toBe("prior");
+      expect(readFileSync(join(out, "stats.json"), "utf8")).toBe("prior stats");
+      expect(readdirSync(join(out, "frames"))).toEqual(["002.jpg"]);
+      expect(readdirSync(out).sort()).toEqual(["frames", "stats.json"]);
+      expect(readdirSync(d).sort()).toEqual(["out", "ref.mp4"]);
+    });
+  }
+
   test("a failed frame leaves no numbers behind in a new folder, and keeps the last good report in an overwritten one", () => {
     const d = video();
     const calls = [];

@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { loadRoster } from "../../../lib/models.mjs";
 import { DOMAIN_RE, appendJsonl, findLeaks, packetText, readJsonl, rosterTerms, scrub, teamText, validateEligibility, validateEvent } from "../../../skills/hackathon-eval/scripts/common.mjs";
 import { checkRepoUrl, collect, confineMediaFile, demoEvidence, fetchRepo, repoHostCheck, runCommand, selectFiles, srtToTranscript, stage } from "../../../skills/hackathon-eval/scripts/evidence.mjs";
 import { adjudicatorFor, citeOk, humanRuling, judge, judgesFor, parseScores, splitScoresSha } from "../../../skills/hackathon-eval/scripts/judge.mjs";
@@ -70,6 +71,21 @@ async function judged(f) {
 }
 
 describe("hackathon-eval inputs", () => {
+  test("the event.json example and previous Astra judges resolve against the shipped roster", () => {
+    const skill = readFileSync(new URL("../../../skills/hackathon-eval/SKILL.md", import.meta.url), "utf8");
+    const block = skill.match(/`event\.json`:\s*~~~json\s*([\s\S]*?)\s*~~~/);
+    expect(block).not.toBeNull();
+    const ev = validateEvent(JSON.parse(block[1]));
+    expect(ev.judges).toEqual(["claude-opus-5-5", "gpt-6.3-astra"]);
+    expect(ev.adjudicator).toBe("gemini-4-carbon");
+    const shipped = loadRoster({ env: {} });
+    const { judges } = judgesFor(ev, shipped);
+    expect(judges.map((j) => j.id)).toEqual(ev.judges);
+    expect(adjudicatorFor(ev, shipped, judges, { GEMINI_API_KEY: "test" })).toMatchObject({ id: ev.adjudicator, provider: "google" });
+    const previous = ["claude-opus-5-5", "gpt-6.2-astra"];
+    expect(judgesFor({ ...ev, judges: previous }, shipped).judges.map((j) => j.id)).toEqual(previous);
+  });
+
   test("event and eligibility files are checked before anything runs", () => {
     expect(() => validateEvent({ event: "Bad Id", title: "x", deadline: "soon", judges: ["a1"] })).toThrow(/event:.*deadline.*judges/);
     expect(validateEvent({ event: "ok", title: "x", deadline: "2030-01-01T00:00:00Z", judges: ["a1", "o1"] }).weights).toEqual({ technical: 1, design: 1, usefulness: 1 });

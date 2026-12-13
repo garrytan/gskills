@@ -88,7 +88,7 @@ what), 3 the ranking is not publishable yet, 4 an input file is wrong (the messa
   "deadline": "2030-01-10T17:00:00Z",
   "grace_minutes": 15,
   "weights": { "technical": 1, "design": 1, "usefulness": 1 },
-  "judges": ["claude-opus-5-5", "gpt-6.2-astra"],
+  "judges": ["claude-opus-5-5", "gpt-6.3-astra"],
   "adjudicator": "gemini-4-carbon",
   "split": 2
 }

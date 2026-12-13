@@ -329,3 +329,72 @@ test("review fix: --skip-private blocks articles and concept titles with restric
   expect(await quiet(() => main(["--brain", dir, "--all", "--skip-private", "--work", work], { ask: recAsk }))).toBe(0);
   expect(prompts.join("\n")).not.toContain("Sensitive World Note");
 });
+
+for (const [field, restricted, open] of [
+  ["visibility", "private", "world"],
+  ["audience", "internal", "world"],
+  ["sensitivity", "high", "low"],
+]) {
+  for (const [first, second] of [[restricted, open], [open, restricted]]) {
+    test(`--skip-private rechecks article and concept ${field} after preview (${first} then ${second})`, async () => {
+      const dir = brain();
+      const markCandidate = (marking) => {
+        const visibility = field === "visibility" ? "" : "visibility: world\n";
+        const doc = `---\ntitle: Preview candidate\n${visibility}${marking}\n---\nCandidate text\n`;
+        writeFileSync(join(dir, "sources", "articles", "candidate.md"), doc);
+        writeFileSync(join(dir, "concepts", "candidate.md"), doc);
+      };
+      markCandidate(`${field}: ${open}`);
+      const args = ["--brain", dir, "--all", "--skip-private", "--work", mkdtempSync(join(tmpdir(), "work-"))];
+      const prompts = [];
+      const ask = async (_role, prompt) => { prompts.push(prompt); return empty(); };
+      const log = console.log;
+      let preview;
+      try {
+        console.log = (line) => { preview = JSON.parse(line); };
+        expect(await main([...args, "--dry-run"], { ask })).toBe(0);
+      } finally { console.log = log; }
+      expect(preview.totalEligible).toBe(2);
+      expect(preview.conceptTitlesSent).toBe(1);
+      expect(prompts).toHaveLength(0);
+
+      markCandidate(`${field}: ${first}\n${field}: ${second}`);
+      expect(await quiet(() => main(args, { ask }))).toBe(0);
+      expect(prompts).toHaveLength(1);
+      expect(prompts[0]).toContain("Why marketplaces win");
+      expect(prompts[0]).not.toContain("Preview candidate");
+    });
+  }
+}
+
+test("--skip-private withholds repeated privacy fields from articles and concept titles", async () => {
+  const dir = brain();
+  const work = mkdtempSync(join(tmpdir(), "work-"));
+  const markings = [
+    "visibility: private\nvisibility: world",
+    "visibility: world\nvisibility: private",
+    "visibility : private\nvisibility: world",
+    "visibility: world\nvisibility : private",
+    "visibility: world\nvisibility: world",
+    "visibility: world\n\"visibility\": world",
+    "visibility: private\nvisibility: world\nvisibility: world",
+    "visibility: world\naudience: [internal]\naudience: world",
+    "visibility: world\naudience: world\naudience: internal",
+    "visibility: world\nsensitivity:\n  - high\nsensitivity: low",
+    "visibility: world\nsensitivity: low\nsensitivity: high",
+    "sensitivity: public\naudience: world",
+  ];
+  for (const [i, marking] of markings.entries()) {
+    const doc = `---\ntitle: Withheld ${i}\n${marking}\n---\nWithheld article ${i}\n`;
+    writeFileSync(join(dir, "sources", "articles", `candidate-${i}.md`), doc);
+    writeFileSync(join(dir, "concepts", `candidate-${i}.md`), doc);
+  }
+  writeFileSync(join(dir, "concepts", "open.md"), "---\ntitle: Open concept\nvisibility: world\n---\n");
+  const prompts = [];
+  const ask = async (_role, prompt) => { prompts.push(prompt); return empty(); };
+  expect(await quiet(() => main(["--brain", dir, "--all", "--skip-private", "--work", work], { ask }))).toBe(0);
+  expect(prompts).toHaveLength(1);
+  expect(prompts[0]).toContain("Why marketplaces win");
+  expect(prompts[0]).toContain("Open concept");
+  expect(prompts[0]).not.toContain("Withheld");
+});
