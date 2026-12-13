@@ -49,6 +49,49 @@ Try the co-located eval scaffold and keyless planted-bug check on a real skill s
 `check-keys` also accepts `--policy <path>` (default `runner/policy.json`), `--judge-model <id>`, and `--no-judge` for
 judge-free runs; it fails closed with `E_JUDGE_POLICY` when no active cross-family judge can score the selected subjects.
 
+### Check the comparison with made-up data
+
+From a clean checkout on Linux with Bun 1.4.4, run this before `fetch`. No keys, model, Docker, installed catalog or network are needed.
+
+```sh
+./runner/bin/gskills-eval utility --fixture csv --json
+```
+
+This checks **how we measure**, not whether a skill helps. Each of two CSV jobs has three assignments:
+required rules only (A), an expert choice (B), and the bundled offline resolver's choice (C). B and C put
+unmodified text into the same simulated input slot. The conversion job needs instructions and the header
+job needs none. The check compares the serialized input hashes, grades the supplied CSVs rather than
+the explanation, and counts the failed conversion and a timeout before a successful retry. The costs
+are invented microdollars, not charges. `followed` remains unknown even when the input contains the text.
+
+`comparable_simulation` means the example worked. `sparse` demonstrates missing evidence:
+no paired comparison or cost per success is available for an incomplete arm. Both leave the skill in
+place (`preserve_provisionally`). Nothing here changes routing or takes real task files.
+
+### Utility errors
+
+Use `./runner/bin/gskills-eval utility --help` for the built-in names. Read a report only on exit 0.
+On failure, read the one JSON diagnostic on stderr, not stdout.
+
+| Exit | Code | What to do |
+| --- | --- | --- |
+| 2 | `E_UTILITY_USAGE` | Use the example command exactly. |
+| 3 | `E_UTILITY_INVALID` / `E_UTILITY_UNAVAILABLE` | `broken` intentionally changes the supplied bytes; `unavailable` simulates lost access. An `expected_refusal` is the point of those examples. Don't repair them. Otherwise stop and check the fixture and bundle pins. |
+| 1 | `E_UTILITY_RUNTIME` / `E_UTILITY_INTERNAL` | Check Bun, the committed bundle and a writable, private `TMPDIR` outside the checkout. If cleanup was interrupted, recover first. |
+| 3 | `E_UTILITY_RECLAIM` | Stop. The check cannot safely reclaim this folder. Never delete a guessed path. |
+
+After an interruption, use the same account and original `TMPDIR`. The first command lists verified
+inactive handles only. The second removes only the selected check's scratch folder:
+
+```sh
+./runner/bin/gskills-eval utility --reclaim --json
+./runner/bin/gskills-eval utility --reclaim HANDLE --json
+```
+
+Replace `HANDLE` with one exact handle. Recovery checks the owner, marker, directory identities and
+process status again. It refuses missing or changed evidence, a still-running process, and links.
+If no handle can be verified, stop. There is no sweep or resume. After verified cleanup, retry the demo once.
+
 ### Live behavioral runs (Layers 2–3)
 
 You need Docker, Bun 1.4.4, `ANTHROPIC_API_KEY` for Claude models, `OPENROUTER_API_KEY` for Gemini 4 Carbon, Gemini 4 Neon,
@@ -254,6 +297,8 @@ prints the whole worst case, rerun stage and calibration sessions included. Real
 reservation. Plan budgets for both.
 
 ## Stop codes
+
+The separate [utility errors](#utility-errors) cover synthetic comparisons and interrupted scratch recovery.
 
 | Code | Meaning |
 |---|---|
