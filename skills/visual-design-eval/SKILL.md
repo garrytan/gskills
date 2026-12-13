@@ -25,6 +25,7 @@ env:
   - GEMINI_API_KEY
   - GSKILLS_BROWSER
   - GSKILLS_MODELS_FILE
+  - GSKILLS_TRACES_DIR
   - OPENAI_API_KEY
   - XAI_API_KEY
 credentials:
@@ -73,6 +74,12 @@ report or memo PDF, a deck, a poster, a one-pager, a quote card, a web page.
 It grades visual craft only; the writing is a separate check (`essay-review`,
 `cross-modal-eval`). For a single image headed to a social feed,
 `screenshot-eval` asks the feed's questions instead.
+
+Optional before grading HTML: `node scripts/css-precheck.mjs page.html --json`
+checks one local HTML or CSS file without Chrome, keys or other skills. It
+does not follow links or give a grade. `needs_render` means untested.
+Use `--disable RULE` or `--config thresholds.json` (for example
+`{"minFontPx":13}`). See [errors](ERRORS.md) for exit codes.
 
 ## 1. Render and grade
 

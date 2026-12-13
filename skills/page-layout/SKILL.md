@@ -23,6 +23,7 @@ mutating: false
 proactive: on-request
 env:
   - GSKILLS_BROWSER
+  - GSKILLS_TRACES_DIR
   - PAGE_LAYOUT_SCRATCH
   - PLAYWRIGHT_BROWSERS_PATH
 ---
@@ -117,6 +118,14 @@ And two that tell the checks what you meant:
 
 All are in `skills/page-layout/scripts/`, and every one that opens Chrome takes
 `--no-sandbox`.
+
+Optional screen check: `node scripts/dom-audit.mjs page.html --json` reads
+only that file. Add `--render` for trusted, self-contained local HTML to
+measure horizontal overflow at 375 px in Chrome with scripts off. It samples
+up to 30 paragraph, list, label and form elements and the first Tab stop.
+Check focus visibility yourself. `needs_render` is not a pass. This is not
+a print proof. Use `--disable RULE` or `--config thresholds.json` (for
+example `{"minFontPx":13}`). See [errors](ERRORS.md) for exit codes.
 
 | Tool | What it does |
 |---|---|

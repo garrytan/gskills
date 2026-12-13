@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Check local HTML and CSS before grading a design, or sample a page at 375 px and see what still needs a human check. `video-clip` can now check encoder support and preview a transcript cut sheet without opening media. These commands are optional.
+
 - `govuk-style` can now flag clichés, filler, stacked hedges and repetitive sentence lengths with `plain-check.mjs --strict` or individual `--checks`. Existing commands keep their output.
 
 - Added consumer-neutral `credentials:` and required `mutating:` frontmatter across 35 unlocked `SKILL.md` files (leaving all 20 locked GBrain-origin skills byte-identical), and updated `lib/load-check.mjs` (`KEYS_VERSION: 2026-12-07`) and `tools/check/rules/` (`frontmatter`, `env-keys`, `brain-modes`) to validate credential requirements and reject secret-looking literals.

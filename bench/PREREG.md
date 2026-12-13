@@ -3197,3 +3197,21 @@ Only the optional writing skill's script and usage change. No changes to default
 On the clean commit containing this amendment, run both `--counted --engine core` installations with `--gskills skills`, all 3,008 rows, all four setups, `--parity 40 --replay`, no model router and no paid calls. Keep `@gskills/core@1.2.0+r4` (`ddd57a7dc5c5fee17cd0187e35f22ece20852767ca603d40eca45f98571ff821`), GBrain `54bee78af91a07f14aee87af707d9a72a7592f32` skills tree `b018ddb3bbef6c9522c19d3b5d90496a1d443808` and installed gstack profiles `50cc296700977b64c8c37ac0dbcb7e6250d1f302`. Pair with `--previous bench/results/edit-video-frames-v4-r2` and its `-all-sets` partner. Archive `plain-english-v4` and `plain-english-v4-all-sets` (`--sets all`) under `bench/results/`.
 
 Require both 3-point wave gates (exit 0 or 3; report release bars separately), 40/40 parity with no errors in every setup, both receipts qualified and `bun bench/gate.ts bench/results/plain-english-v4 --sets-dir bench/results/plain-english-v4-all-sets` passing all 16 cells including carry against the unchanged `v4-gate-bridge-14` pair (1.00 point cumulative limit). Require exit 0 from `bun bench/recount.ts`. Preserve the measured commit and update the preregistration hash and inventory tests.
+
+## Amendment 167 (2026-12-13): Local layout and cut-sheet checks
+
+### Behavior changes
+
+| Optional command | Before | After |
+| --- | --- | --- |
+| `page-layout` screen audit | Print checks only | `dom-audit.mjs` checks source and optionally samples a trusted local page at 375 px. Unmeasured rules stay pending. |
+| `visual-design-eval` precheck | Rendered grades only | `css-precheck.mjs` checks one local HTML or CSS file without the print tools. |
+| `video-clip` checks | No separate feature list or cut preview | `probe-encoder.mjs` checks local encoder and filter listings. `timeline-pack.mjs` validates SRT, WebVTT or JSON and optionally writes an SVG strip. |
+
+No changes to existing commands, default skills, set membership, resolver, routing fields, benchmark rows or gates. Check whether these optional instructions alter routing before accepting them.
+
+### Counted runs and decision rule
+
+Commit this amendment with the inputs before both runs. Run `--counted --engine core --gskills skills --parity 40 --replay` on all 3,008 rows and four setups, with no model calls. Use `@gskills/core@1.2.0+r4` (`ddd57a7dc5c5fee17cd0187e35f22ece20852767ca603d40eca45f98571ff821`), GBrain `54bee78af91a07f14aee87af707d9a72a7592f32` skills tree `b018ddb3bbef6c9522c19d3b5d90496a1d443808` and installed gstack profiles `50cc296700977b64c8c37ac0dbcb7e6250d1f302`. Pair `local-checks-v4` and `local-checks-v4-all-sets` (`--sets all`) with `--previous bench/results/plain-english-v4` and its `-all-sets` partner respectively.
+
+Require both receipts counted, 3-point wave gates passing (exit 0 or 3; report release bars separately), parity 40/40 and no errors in every setup. Require `bun bench/gate.ts bench/results/local-checks-v4 --sets-dir bench/results/local-checks-v4-all-sets` to pass all 16 cells including carry against the unchanged `v4-gate-bridge-14` pair (1.00 point limit) and `bun bench/recount.ts` to exit 0. Archive both under `bench/results/`, preserving the measured commit.
