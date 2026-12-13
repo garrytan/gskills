@@ -444,6 +444,104 @@ test("a balanced labeled omission wins over a link-shaped opening", async () => 
   expect(result.reviews[0].text).toBe(expected);
 });
 
+for (const [name, raw, visible] of [
+  ["a link before a link-shaped omission", "[Private equity](https://example.org) Check this date. [PRIVATE note](https://example.org) omitted passage.[/PRIVATE]",
+    "[Private equity](https://example.org) Check this date.  [REDACTED PRIVATE EXCERPT] "],
+  ["a relative link", "[Private equity](report.md) Check this date.", "[Private equity](report.md) Check this date."],
+]) {
+  test(`${name} retains public writing in the request and saved review`, () => scenario(async (s) => {
+    const plan = await s.approve("--models", "o-1");
+    expect(plan.redacted_preview).toBe(visible);
+    s.onSend = (url) => reply(url, raw);
+    const result = await s.send();
+    expect(result.code).toBe(0);
+    expect(s.calls).toHaveLength(1);
+    expect(JSON.parse(s.calls[0].body).input[0].content[0].text).toBe(reviewPrompt(visible));
+    expect(digest(s.calls[0].body)).toBe(plan.components.recipients[0].request_body_sha256);
+    expect(s.read(join(s.out, "1-o-1.md"))).toBe(visible);
+    expect(JSON.stringify([plan, s.calls, result, s.read(s.path)])).not.toContain("omitted passage");
+  }, raw));
+}
+
+test("a block quotation of a public literal ends before the reviewer's advice", () => scenario(async (s) => {
+  const answer = "> Study the literal [PRIVATE] label.\n\nVerify the source.";
+  await s.approve("--models", "o-1");
+  s.onSend = (url) => reply(url, answer);
+  expect((await s.send()).code).toBe(0);
+  expect(s.read(join(s.out, "1-o-1.md"))).toBe(answer);
+}, "Study the literal \\[PRIVATE] label."));
+
+test("a task box without writing cannot authorize a send or publish a review", async () => {
+  for (const prefix of ["- [x] ", "- [X] ", "> 1. [x] ", "- [ ] "]) {
+    const raw = prefix + "[PRIVATE]omitted passage[/PRIVATE]";
+    await scenario(async (s) => {
+      const preview = await s.cli(s.file, "--plan", "--plan-out", s.planFile);
+      expect(preview.data.code).toBe("E_DRAFT_EMPTY_AFTER_REDACTION");
+      expect(existsSync(s.planFile)).toBe(false);
+      expect(s.calls).toHaveLength(0);
+    }, raw);
+    await scenario(async (s) => {
+      await s.approve("--models", "o-1");
+      s.onSend = (url) => reply(url, raw);
+      const result = await s.send();
+      expect(result.code).toBe(1);
+      expect(result.data.reviews[0]).toMatchObject({ ok: false, code: "E_PROVIDER" });
+      expect(result.data.reviews[0].text).toBeUndefined();
+      expect(existsSync(s.out)).toBe(false);
+    });
+  }
+});
+
+test("only visible link text or surrounding writing can support a review", async () => {
+  for (const [raw, usable] of [
+    ["[x](report.md)", true],
+    ["- [x] [](report.md) Verify this.", true],
+    ["- [x] [](report.md)", false],
+    ["[ref]: ./report.md", false],
+  ]) {
+    const plan = planReview(raw, base);
+    const result = await approvedRun("Public draft.", { ...base, ask: async () => ({ ok: true, text: raw }) });
+    expect(plan.ok).toBe(usable);
+    expect(result.ok).toBe(usable);
+    if (usable) {
+      expect(plan.redacted_preview).toBe(raw);
+      expect(result.reviews[0].text).toBe(raw);
+    } else {
+      expect(result.reviews[0].unresolved).toBe("empty");
+      expect(result.reviews[0].text).toBeUndefined();
+    }
+  }
+});
+
+test("a private echo in the same answer is neither saved nor counted as writing", () => scenario(async (s) => {
+  await s.approve("--models", "o-1");
+  s.onSend = (url) => reply(url, "[PRIVATE]amber slate[/PRIVATE] amber   slate");
+  const result = await s.send();
+  expect(result.code).toBe(1);
+  expect(result.data.reviews[0].unresolved).toBe("empty");
+  expect(JSON.stringify(result)).not.toContain("amber");
+  expect(existsSync(s.out)).toBe(false);
+}));
+
+test("a failed save recovers only the usable public review", () => scenario(async (s) => {
+  const plan = await s.approve();
+  const advice = "> Study the literal [PRIVATE] label.\n\nSee [Private equity](report.md).";
+  s.onSend = (url, n) => {
+    if (n === 1) writeFileSync(join(s.out, "other"), "untouched");
+    return reply(url, n === 1 ? `${advice} [PRIVATE]violet slate[/PRIVATE]` : "- [x] [PRIVATE]amber slate[/PRIVATE]");
+  };
+  const result = await s.send();
+  expect(result.code).toBe(1);
+  expect(result.data.code).toBe("E_OUT_WRITE_FAILED");
+  expect(result.data.reviews[0].text).toBe(`${advice}  [REDACTED PRIVATE EXCERPT] `);
+  expect(result.data.reviews[1]).toMatchObject({ ok: false, code: "E_PROVIDER", unresolved: "empty" });
+  expect(result.data.reviews[1].text).toBeUndefined();
+  expect(JSON.stringify([plan, s.calls, result])).not.toContain("slate");
+  expect(s.calls).toHaveLength(2);
+  expect(readdirSync(s.out)).toEqual(["other"]);
+  expect(s.read(join(s.out, "other"))).toBe("untouched");
+}, "Study the literal \\[PRIVATE] label."));
+
 test("expiry between seats withholds the later call but returns the completed review for recovery", () => scenario(async (s) => {
   let time = clock;
   s.opts.now = () => time;

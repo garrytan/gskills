@@ -100,8 +100,6 @@ export function reviewFile(index, modelId) {
 
 const REDACTED = "[REDACTED PRIVATE EXCERPT]";
 const OMISSION = /(\[REDACTED(?: PRIVATE EXCERPT| SECRET)?\])/g;
-const LIST_PREFIX = /^(?:\s|>|(?:\d+[.)]|[-+*])(?=\s|$))+/u;
-const LINK_TARGET = /^\((?=[a-z][\w+.-]*:|[./#])(?:[^\s()]|\([^\s()]*\))+(?:[ \t]+"[^"\r\n]*")?\)/i;
 const MODEL_ID = /^[A-Za-z0-9._:@/-]{1,128}$/;
 const HASH = /^sha256:[a-f0-9]{64}$/;
 const REPLAN = "Show a fresh --plan to the author and record new consent only after they agree.";
@@ -114,162 +112,189 @@ const failure = (code, error, fix, extra = {}) => ({ ok: false, code, error, fix
 const invalidConsent = () => failure("E_CONSENT_INVALID", "invalid, unreadable or contradictory consent", REPLAN);
 const revoked = () => failure("E_CONSENT_REVOKED", "consent withdrawn or replaced", RECONCILE + " " + REPLAN);
 
-function hasProse(text) {
-  return text.replace(OMISSION, " ").split(/\r\n?|\n/).some((line) =>
-    /[\p{L}\p{N}]/u.test(line.replace(LIST_PREFIX, "")));
+const TARGET = /\([ \t]*(<[^<>\r\n]+>|(?:\\[^\r\n]|[^\s()\\<>]|\((?:\\[^\r\n]|[^\s()\\]|\([^\s()]*\))*\))+)(?:[ \t]+(?:"[^"\r\n]*"|'[^'\r\n]*'|\([^()\r\n]*\)))?[ \t]*\)/;
+const LINK = new RegExp("^" + TARGET.source);
+const DESTINATION = new RegExp("\\]" + TARGET.source, "g");
+const LIST = /^(?:[ \t>]|(?:\d+[.)]|[-+*]|\[[ xX]\])(?=[ \t]|$))+/;
+
+function hasWriting(publicText) {
+  const visible = publicText.replace(DESTINATION, "]()")
+    .replace(/^[ \t>]*\[[^\]\r\n]+\]:[ \t]+\S+.*$/gm, "")
+    .replace(/<!--[\s\S]*?-->|<\/?[a-z][\w-]*(?:\s[^<>]*)?\/?>/gi, " ");
+  return visible.split(/\r\n?|\n/).some((line) => {
+    const content = line.replace(LIST, "");
+    return !/^(?:`{3,}|~{3,})/.test(content) && /[\p{L}\p{N}]/u.test(content);
+  });
 }
 
-function* publicQuotations(raw, copies) {
-  if (!copies.length) return;
-  for (const m of raw.matchAll(/"[^"]+"|“[^“”]+”|`[^`]+`|‘[^‘’]+’|(?<!\w)'[^']+'(?!\w)/g)) {
-    const excerpt = m[0].slice(1, -1);
-    if (/private/i.test(excerpt) && copies.some((copy) => copy.includes(excerpt))) {
-      yield { from: m.index + 1, to: m.index + m[0].length - 1 };
-    }
-  }
-}
-
-function privateMarkers(raw, publicCopies) {
-  const markers = [];
-  const quotes = publicQuotations(raw, publicCopies);
-  let quote = quotes.next().value;
-  let opening;
-  for (const m of raw.matchAll(/(\[\s*|<!--\s*)(\/?\s*private)\b/gi)) {
-    const index = m.index;
-    let slash = index;
-    while (slash > 0 && raw[slash - 1] === "\\") slash--;
-    if ((index - slash) % 2) {
-      markers.push({ index, escaped: true });
-      continue;
-    }
-    const html = m[1].startsWith("<");
-    const closing = m[2].startsWith("/");
-    const match = (html
-      ? /^<!--[ \t]*(\/?private)([^\r\n<>\[\]]*?)-->/i
-      : /^\[(\/?private)([^\r\n\[\]<>]*)\]/i).exec(raw.slice(index, index + 160));
-    const label = match?.[2].trim();
-    if (!match || label.length > 120 || (closing && label)) {
-      markers.push({ index, invalid: true });
-      break;
-    }
-    const end = index + match[0].length;
-    while (quote && quote.to <= index) quote = quotes.next().value;
-    if (quote && quote.from <= index && end <= quote.to) continue;
-    const marker = { index, end, html, closing, label };
-    if (closing) {
-      if (opening && !html) opening.literal = false;
-      opening = undefined;
-    } else if (!html && label && LINK_TARGET.test(raw.slice(end))) {
-      marker.literal = true;
-      opening ??= marker;
-    } else {
-      opening = marker;
-    }
-    markers.push(marker);
-  }
-  let boundary = raw.length;
-  for (let i = markers.length - 1; i >= 0; i--) {
-    const marker = markers[i];
-    if (!marker.end || marker.html || marker.closing || marker.label) break;
-    if (!publicCopies.some((copy) => copy.includes(raw.slice(marker.index, marker.end)))) break;
-    const gap = raw.slice(marker.end, boundary);
-    if (/^[\s.,!?;:'"`”’]*$/.test(gap) || (boundary < raw.length && /^[\s.,!?;:'"`”’]*quote:\s*$/i.test(gap))) {
-      marker.literal = true;
-      boundary = marker.index;
-    } else {
-      if (boundary === raw.length && /^\s+(?:tag|label|marker)[.!?]?\s*$/i.test(gap)) {
-        marker.literal = publicCopies.some((copy) => copy.includes(raw.slice(marker.index).trimEnd()));
-        marker.reference = true;
+function quotedRanges(raw, copies) {
+  const ranges = [];
+  if (!copies.length) return ranges;
+  const known = (text) => copies.some((copy) => copy.includes(text));
+  for (const pattern of [/"([^"\r\n]+)"/g, /“([^“”]+)”/g, /`([^`]+)`/g, /‘([^‘’]+)’/g, /(?<!\w)'([^']+)'(?!\w)/g,
+    />[ \t]*([^>\r\n]*?(?:\[|<!--)\s*\/?private\b[^\r\n]*)$/gim]) {
+    for (const m of raw.matchAll(pattern)) {
+      const excerpt = m[1].trim();
+      if (/private/i.test(excerpt) && known(excerpt)) {
+        ranges.push({ start: m.index, end: m.index + m[0].length });
       }
-      break;
     }
   }
-  return markers;
+  const terminal = /(?:\bquote:\s*\[private\][\s.,!?;]*)+$/i.exec(raw);
+  if (terminal && [...terminal[0].matchAll(/\[private\]/gi)].every(([tag]) => known(tag))) {
+    ranges.push({ start: terminal.index, end: raw.length });
+  }
+  const reference = /(\[private\])\s+(?:tag|label|marker)[.!?]?\s*$/i.exec(raw);
+  if (reference && known(reference[1])) {
+    ranges.push({ start: reference.index, end: raw.length, omitTag: !known(reference[0].trimEnd()) });
+  }
+  return ranges.sort((a, b) => b.start - a.start);
 }
 
-function parsePrivateMarkers(raw, source, publicCopies = []) {
-  const literals = [];
-  const visible = [];
-  const masked = [];
-  let open, last = 0, spans = 0;
+function parsePrivateMarkers(raw, source, copies = []) {
+  const quotes = quotedRanges(raw, copies);
+  const ranges = [], literals = [];
+  let open, link, spans = 0;
   function malformed(index, kind) {
     const lines = raw.slice(0, index).split(/\r\n?|\n/);
     return failure("E_PRIVATE_MARKER_MALFORMED", `${source} line ${lines.length}, column ${lines.at(-1).length + 1}: ${kind} private marker`,
       "Close the span with its matching marker or remove the entire private passage from this review copy. For a literal marker, escape it with a backslash. Inspect --plan.");
   }
-  for (const m of privateMarkers(raw, publicCopies)) {
-    if (m.invalid) return malformed(m.index, "invalid");
-    if (m.literal) continue;
-    if (m.escaped) {
-      if (!open) {
-        visible.push(raw.slice(last, m.index - 1));
-        masked.push(raw.slice(last, m.index));
-        last = m.index;
-      }
+  for (const m of raw.matchAll(/(\[\s*|<!--\s*)(\/?\s*private)\b/gi)) {
+    const start = m.index;
+    let slash = start;
+    while (slash > 0 && raw[slash - 1] === "\\") slash--;
+    if ((start - slash) % 2) {
+      ranges.push({ start: start - 1, end: start, kind: "escape" });
       continue;
     }
-    if (!m.closing) {
-      if (open) return malformed(m.index, "nested");
-      visible.push(raw.slice(last, m.index));
-      masked.push(raw.slice(last, m.index));
-      if (m.reference) {
-        last = m.end;
+    const html = m[1].startsWith("<"), closing = m[2].startsWith("/");
+    const match = (html
+      ? /^<!--[ \t]*(\/?private)([^\r\n<>\[\]]*?)-->/i
+      : /^\[(\/?private)([^\r\n\[\]<>]*)\]/i).exec(raw.slice(start, start + 160));
+    const label = match?.[2].trim();
+    if (!match || label.length > 120 || (closing && label)) return malformed(start, "invalid");
+    const end = start + match[0].length;
+    while (quotes.length && quotes.at(-1).end <= start) quotes.pop();
+    if (quotes.length && quotes.at(-1).start <= start && end <= quotes.at(-1).end) {
+      if (quotes.at(-1).omitTag) ranges.push({ start, end, kind: "escape" });
+      continue;
+    }
+    if (!closing) {
+      const target = !html && label && LINK.exec(raw.slice(end));
+      if (target && /^(?:[a-z][\w+.-]*:|<)|[./?#]/i.test(target[1])) {
+        link = { start, end, html, label, target };
         continue;
       }
-      open = m;
-      if (m.label) literals.push(m.label);
+      if (open) return malformed(start, "nested");
+      open = { start, end, html, label };
+      continue;
+    }
+    const owner = open ?? link;
+    if (!owner || owner.html !== html) return malformed(start, "unmatched");
+    const body = raw.slice(owner.end, start);
+    if (copies.some((copy) => copy.includes(raw.slice(owner.start, end)))) {
+      ranges.push({ start: owner.start, end: owner.end, kind: "escape" }, { start, end, kind: "escape" });
     } else {
-      if (!open || open.html !== m.html) return malformed(m.index, "unmatched");
-      const body = raw.slice(open.end, m.index);
-      const quoted = publicCopies.some((copy) => copy.includes(raw.slice(open.index, m.end)));
-      visible.push(quoted ? body : ` ${REDACTED} `);
+      if (owner.label) literals.push(owner.label);
       literals.push(body.trim());
-      masked.push(raw.slice(open.index, m.end).replace(/[^\r\n]/g, " "));
-      last = m.end;
-      open = null;
+      if (owner.target) literals.push(body.slice(owner.target[0].length).trim());
+      ranges.push({ start: owner.start, end, kind: "private" });
       spans++;
     }
+    open = link = undefined;
   }
-  if (open) return malformed(open.index, "unclosed");
-  const text = visible.join("") + raw.slice(last);
-  const publicLines = masked.join("") + raw.slice(last);
+  if (open) return malformed(open.start, "unclosed");
+  const parts = [];
+  let last = 0, publicText = "";
+  for (const range of ranges.sort((a, b) => a.start - b.start)) {
+    if (range.start < last) continue;
+    publicText += raw.slice(last, range.start);
+    if (range.kind === "private") {
+      parts.push({ kind: "public", text: publicText });
+      parts.push({ kind: "private", text: raw.slice(range.start, range.end).replace(/[^\r\n]/g, " ") });
+      publicText = "";
+    }
+    last = range.end;
+  }
+  parts.push({ kind: "public", text: publicText + raw.slice(last) });
+  const publicLines = parts.map((p) => p.text).join("");
   const lines = [...new Set(findCredentialUrls(publicLines).map((f) => f.line))];
   if (lines.length) return failure("E_CREDENTIAL_URL", `${source} contains credential-bearing URL(s) on line(s) ${lines.join(", ")}`,
     "Remove credential URLs before review.", { credential_lines: lines });
   const warnings = publicLines.split(/\r\n?|\n/).flatMap((line, i) => /\b(private|confidential)\b/i.test(line) ? [i + 1] : []);
-  return { ok: true, text, literals, spans, warnings };
+  return { ok: true, parts, literals, spans, warnings };
 }
 
-function sanitizer(env, literals, publicCopies) {
+function maskEchoes(text, phrases, masks) {
+  if (!text || !phrases.size) return;
+  const positions = [];
+  let normalized = "";
+  for (let i = 0; i < text.length; i++) {
+    const char = /\s/.test(text[i]) ? " " : text[i];
+    if (char === " " && normalized.endsWith(" ")) continue;
+    positions.push(i);
+    normalized += char;
+  }
+  positions.push(text.length);
+  for (const phrase of phrases) {
+    for (let at = normalized.indexOf(phrase); at >= 0; at = normalized.indexOf(phrase, at + 1)) {
+      const end = at + phrase.length;
+      if (phrase.length < 6 && (/[\p{L}\p{N}]$/u.test(normalized.slice(Math.max(0, at - 2), at)) ||
+          /^[\p{L}\p{N}]/u.test(normalized.slice(end, end + 2)))) continue;
+      masks.push({ start: positions[at], end: positions[end], replacement: REDACTED });
+    }
+  }
+}
+
+function sanitizer(env, literals) {
   const keys = Object.values(KEY).map((name) => env[name]?.trim()).filter(Boolean);
-  const phrases = [...new Set(literals)].filter((s) => s.replace(/\s/g, "").length >= 6);
-  function scrub(text) {
-    let result = String(text ?? "");
-    function conceal(match, literal, mask) {
-      if (![REDACTED, "[REDACTED SECRET]", "[REDACTED]"].some((label) => label.includes(literal))) {
-        result = result.replaceAll(match, mask);
-        return;
+  function render(parts, extra = []) {
+    const echoes = new Set([...literals, ...extra].filter(Boolean).map((s) => s.replace(/\s+/g, " ")));
+    const visible = [], writing = [];
+    let changed = false;
+    for (const part of parts) {
+      if (part.kind === "private") {
+        visible.push(` ${REDACTED} `);
+        writing.push(" []");
+        continue;
       }
-      result = result.split(OMISSION).map((part, i) => i % 2 ? part : part.replaceAll(match, mask)).join("");
-    }
-    for (const phrase of phrases) {
-      if (result.includes(phrase)) conceal(phrase, phrase, REDACTED);
-      const collapsed = phrase.replace(/\s+/g, " ");
-      if (collapsed.includes(" ") && result.replace(/\s+/g, " ").includes(collapsed)) {
-        const pattern = collapsed.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replaceAll(" ", "\\s+");
-        conceal(new RegExp(pattern, "g"), collapsed, REDACTED);
+      const { text } = part;
+      const masks = [];
+      for (const key of keys) {
+        for (let at = text.indexOf(key); at >= 0; at = text.indexOf(key, at + 1)) {
+          masks.push({ start: at, end: at + key.length, replacement: "[REDACTED SECRET]" });
+        }
       }
+      maskEchoes(text, echoes, masks);
+      for (const m of text.matchAll(OMISSION)) masks.push({ start: m.index, end: m.index + m[0].length });
+      let last = 0;
+      for (const { start, end, replacement } of masks.sort((a, b) => a.start - b.start || b.end - a.end)) {
+        if (start < last) {
+          last = Math.max(last, end);
+          continue;
+        }
+        const plain = text.slice(last, start);
+        visible.push(plain, replacement ?? text.slice(start, end));
+        writing.push(plain, "[]");
+        if (replacement) changed = true;
+        last = end;
+      }
+      visible.push(text.slice(last));
+      writing.push(text.slice(last));
     }
-    for (const key of keys) if (result.includes(key)) conceal(key, key, "[REDACTED SECRET]");
-    return result;
+    return { text: visible.join(""), usable: hasWriting(writing.join("")), changed };
   }
-  function output(value) {
-    const text = String(value ?? "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
-    const parsed = parsePrivateMarkers(text, "reply", publicCopies);
-    if (!parsed.ok || findCredentialUrls(parsed.text).length) return "[REDACTED]";
-    return scrub(parsed.text);
-  }
-  return { scrub, output };
+  return render;
+}
+
+function readReply(value, copies, render) {
+  const text = String(value ?? "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
+  const parsed = parsePrivateMarkers(text, "reply", copies);
+  if (!parsed.ok) return { usable: false, text: "[REDACTED]", reason: parsed.code };
+  const result = render(parsed.parts, parsed.literals);
+  if (findCredentialUrls(result.text).length) return { usable: false, text: "[REDACTED]", reason: "E_CREDENTIAL_URL" };
+  return result;
 }
 
 function approvalDigest(recipients) {
@@ -339,13 +364,15 @@ export function prepareReview(essay, options = {}) {
   const draft = parsePrivateMarkers(String(essay ?? ""), "draft");
   if (!draft.ok) return draft;
   const audience = venue === undefined && options[INHERITED_VENUE] != null
-    ? { text: options[INHERITED_VENUE], literals: [], spans: 0, warnings: [], ok: true }
+    ? { parts: [{ kind: "public", text: options[INHERITED_VENUE] }], literals: [], spans: 0, warnings: [], ok: true }
     : parsePrivateMarkers(String(venue ?? ""), "venue");
   if (!audience.ok) return audience;
-  const { scrub, output } = sanitizer(env, [...draft.literals, ...audience.literals], [draft.text, audience.text]);
-  const text = scrub(draft.text);
-  const rendered = scrub(audience.text) || null;
-  if (!hasProse(text)) return failure("E_DRAFT_EMPTY_AFTER_REDACTION", "draft is empty after redaction", "Include reviewable public prose.");
+  const render = sanitizer(env, [...draft.literals, ...audience.literals]);
+  const { text, usable, changed } = render(draft.parts);
+  const rendered = render(audience.parts).text || null;
+  if (!usable) return failure("E_DRAFT_EMPTY_AFTER_REDACTION", "draft is empty after redaction", "Include reviewable public prose.");
+  const reply = (value) => readReply(value, [text, rendered || ""], render);
+  const output = (value) => reply(value).text;
   if (text.length > maxChars) return failure("E_DRAFT_TOO_LONG", `draft is ${text.length} characters, over the ${maxChars}-character cap`, "Shorten the review copy or agree a higher cap.");
   if (rendered?.length > 500) return failure("E_VENUE_TOO_LONG", `venue is ${rendered.length} characters`, "Shorten --venue to 500 characters.");
   const selected = selectModels(models, env, roster, output);
@@ -363,12 +390,12 @@ export function prepareReview(essay, options = {}) {
     private_keyword_warning: { draft: draft.warnings, venue: audience.warnings },
     calls: reviewers.length, max_attempts_per_recipient: 2, single_model: reviewers.length === 1,
     consent_reuse: "ttl-bounded-per-fresh-out-dir", consent_required: true, inputs, components, reviewers,
-    next_step: (draft.spans || text !== draft.text ? "" : "No private markers found in the draft; the full draft will be sent. ") +
+    next_step: (draft.spans || changed ? "" : "No private markers found in the draft; the full draft will be sent. ") +
       (audience.spans ? REPEAT_VENUE + " " : "") +
       (preview !== text ? "Inspect --print-redacted for the full review copy. " : "") +
       "Show the author the review copy and recipients. Record only the eight digest digits they confirm.",
   };
-  return { ok: true, plan, prompt, requests, output, text };
+  return { ok: true, plan, prompt, requests, output, reply, text };
 }
 
 export function planReview(essay, options) {
@@ -525,10 +552,11 @@ async function dispatch(prepared, options) {
       v = { ok: false, error: e?.message || "request failed", network_error: !denied };
     }
     const entry = { model: id, label, provider, attempts, ok: Boolean(v.ok), refused: Boolean(v.refused), truncated: Boolean(v.truncated) };
-    if (!v.ok) return { ...entry, ...providerFailure(v, output) };
-    const text = typeof v.text === "string" ? output(v.text) : "";
-    if (!hasProse(text)) {
-      return { ...entry, ok: false, code: "E_PROVIDER", error: "no usable review text after redaction", fix: RECONCILE, side_effects: "sent" };
+    if (!v.ok || v.truncated || v.refused) return { ...entry, ok: false, ...providerFailure(v, output) };
+    const { text, usable, reason } = prepared.reply(typeof v.text === "string" ? v.text : "");
+    if (!usable) {
+      return { ...entry, ok: false, code: "E_PROVIDER", error: "no usable review text after redaction",
+        unresolved: reason || "empty", fix: "Report this reviewer as unresolved. " + RECONCILE, side_effects: "sent" };
     }
     const served = typeof v.served === "string" && MODEL_ID.test(v.served) && output(v.served) === v.served ? v.served : "unknown";
     return { ...entry, served, text, side_effects: "sent" };

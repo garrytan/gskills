@@ -176,6 +176,21 @@ the whole preview; unmarked text is not automatically private. Credential
 URLs outside spans block review. Use `--max-chars n` to adjust the default
 200,000-character limit after agreement (maximum 1,000,000).
 
+`[Private equity](report.md)` is a public link. Use a clear path, file,
+URL or fragment for the destination; `(x)` alone is ambiguous. A plain
+opening marker owns the whole passage, including links. Without one, a
+closing marker pairs with the nearest labeled link-like opening. To omit
+a passage containing links, put `[PRIVATE]` on its own before the passage.
+Escape both markers when showing an example. Reviewers can quote that
+public example in quotation marks, inline code or a Markdown block quote.
+
+Check for repeated text: copies of private labels and passages may also
+be redacted. Both a draft and a review need public writing. A checked
+box, list number, link destination or omission alone does not count. A
+review with ambiguous markers or no usable writing reports `E_PROVIDER`
+and an `unresolved` reason. Report that missing review. Recover only
+completed reviews; do not treat a missing file as an empty critique.
+
 The author or host can issue a receipt directly. The local recorder is a
 clerk, not an authority. `authority_mode: local_consent_file` checks consistency,
 not identity: someone with the same file access and API keys can write a receipt
