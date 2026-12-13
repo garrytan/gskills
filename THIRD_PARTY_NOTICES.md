@@ -69,6 +69,12 @@ SOFTWARE.
 
 `skills/govuk-style/` restates rules from the GOV.UK style guide and content design guidance, published by the Government Digital Service (https://www.gov.uk/guidance/style-guide), in gskills' own words. Contains public sector information licensed under the Open Government Licence v3.0 (https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/).
 
+The optional plain-English checks address writing patterns also covered by
+[humanizer](https://github.com/blader/humanizer) and
+[stop-slop](https://github.com/hardikpandya/stop-slop) (both MIT). The checks,
+phrase list and examples were written independently. No code or rule text
+from either project is included.
+
 ## Inter and Source Serif 4 fonts
 
 `skills/page-layout/assets/fonts/` holds unmodified font files copied from each family's own release, under the SIL Open Font License 1.1. Each family's licence file is copied unchanged beside its fonts: `LICENSE-Inter.txt` is Inter's LICENSE.txt and `LICENSE-SourceSerif4.txt` is Source Serif's LICENSE.md. Source Serif carries the Reserved Font Name "Source", so its files are never modified here.

@@ -133,12 +133,14 @@ export function compare(ref, got, { tolerance = 0.15 } = {}) {
 
 // Duration (the video stream's when it has one), and whether there is an audio stream; throws with ffprobe's message when it fails.
 export function probe(video, run = ff) {
-  const r = run("ffprobe", ["-v", "error", ...LOCAL_ONLY, "-show_entries", "format=duration:stream=codec_type,duration", "-of", "json", video]);
+  const r = run("ffprobe", ["-v", "error", ...LOCAL_ONLY, "-show_entries", "format=duration:stream=codec_type,duration:stream_disposition=attached_pic", "-of", "json", video]);
   if (r.error?.code === "ENOENT") throw new Error("ffprobe is not installed (install ffmpeg/ffprobe on PATH)");
   if (r.status !== 0) throw new Error("ffprobe failed on " + video + ": " + (tail(r.stderr) || r.error?.message || "exit " + r.status));
   const j = JSON.parse(r.stdout);
-  const v = Number((j.streams || []).find((s) => s.codec_type === "video")?.duration);
-  return { duration: v > 0 ? v : Number(j.format?.duration), audio: (j.streams || []).some((s) => s.codec_type === "audio") };
+  const streams = j.streams || [];
+  const timeline = streams.find((s) => s.codec_type === "video" && !s.disposition?.attached_pic);
+  const duration = Number(timeline?.duration);
+  return { duration: duration > 0 ? duration : Number(j.format?.duration), video: !!timeline, audio: streams.some((s) => s.codec_type === "audio") };
 }
 
 export function analyze(video, outDir = "analysis", { threshold = 0.3, frames = false, overwrite = false, run = ff } = {}) {
@@ -163,8 +165,9 @@ export function analyze(video, outDir = "analysis", { threshold = 0.3, frames = 
   }
   let info;
   try { info = probe(video, run); } catch (e) { return { ok: false, error: e.message }; }
+  if (!info.video) return { ok: false, error: video + " has no video stream (cover art does not count)" };
   if (!(info.duration > 0)) return { ok: false, error: "ffprobe could not read a duration from " + video };
-  const scene = run("ffmpeg", ["-hide_banner", "-nostdin", ...LOCAL_ONLY, "-i", video, "-filter:v", "select='gt(scene," + threshold + ")',showinfo", "-an", "-f", "null", "-"]);
+  const scene = run("ffmpeg", ["-hide_banner", "-nostdin", ...LOCAL_ONLY, "-i", video, "-map", "0:V:0", "-filter:v", "select='gt(scene," + threshold + ")',showinfo", "-an", "-f", "null", "-"]);
   if (scene.error?.code === "ENOENT") return { ok: false, error: "ffmpeg is not installed (install ffmpeg/ffprobe on PATH)" };
   if (scene.status !== 0) return { ok: false, error: "scene detection failed: " + (tail(scene.stderr) || scene.error?.message || "exit " + scene.status) };
   let silences = null;
@@ -180,7 +183,7 @@ export function analyze(video, outDir = "analysis", { threshold = 0.3, frames = 
   const createdParents = [];
   for (let p = dirname(resolve(outDir)); !existsSync(p) && p !== dirname(p); p = dirname(p)) createdParents.push(p);
   mkdirSync(dirname(resolve(outDir)), { recursive: true });
-  const staging = join(dirname(resolve(outDir)), "." + basename(resolve(outDir)) + "-" + process.pid + "-" + Date.now());
+  const staging = mkdtempSync(join(dirname(resolve(outDir)), "." + basename(resolve(outDir)) + "-"));
   const reportFiles = ["shots.tsv", "silences.json", "stats.json"];
   const FRAME_MANIFEST = ".edit-reverse-frames.json";
   let published = false;
@@ -191,17 +194,21 @@ export function analyze(video, outDir = "analysis", { threshold = 0.3, frames = 
     }
     const generated = [];
     if (frames) {
-      mkdirSync(join(staging, "frames"), { recursive: true });
+      mkdirSync(join(staging, "frames"));
       for (const s of shots) {
         const fname = String(s.index).padStart(3, "0") + ".jpg";
-        const r = run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-nostdin", "-n", "-ss", String((s.start + s.end) / 2), ...LOCAL_ONLY, "-i", video, "-frames:v", "1", "-vf", "scale=480:-2", join(staging, "frames", fname)]);
+        const frame = join(staging, "frames", fname);
+        const r = run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-nostdin", "-n", "-ss", String((s.start + s.end) / 2), ...LOCAL_ONLY, "-i", video, "-map", "0:V:0", "-frames:v", "1", "-vf", "scale=480:-2", frame]);
         if (r.status !== 0) {
           return { ok: false, error: "the frame for shot " + s.index + " failed: " + (tail(r.stderr) || r.error?.message || "exit " + r.status) + "; " + outDir + " is unchanged" };
         }
+        const file = lstatSync(frame, { throwIfNoEntry: false });
+        if (!file?.isFile() || !file.size) return { ok: false, error: "missing or empty frame for shot " + s.index + "; " + outDir + " is unchanged" };
+        const decoded = run("ffmpeg", ["-v", "error", "-nostdin", "-xerror", "-err_detect", "explode", "-f", "mjpeg", ...LOCAL_ONLY, "-i", frame, "-abort_on", "empty_output", "-f", "null", "-"]);
+        if (decoded.status !== 0) return { ok: false, error: "cannot decode frame for shot " + s.index + "; " + outDir + " is unchanged" };
         generated.push(fname);
       }
     }
-    mkdirSync(staging, { recursive: true });
     writeFileSync(join(staging, "shots.tsv"), "index\tstart\tend\tlength\n" + shots.map((s) => [s.index, s.start, s.end, s.length].join("\t")).join("\n") + "\n");
     writeFileSync(join(staging, "silences.json"), JSON.stringify(silences, null, 2));
     writeFileSync(join(staging, "stats.json"), JSON.stringify(st, null, 2));
@@ -280,7 +287,7 @@ export function buildArgs(edl, output, { size = "1920x1080", music = null, font 
   const fontOpt = font ? ":fontfile='" + escapeFilterPath(resolve(font)) + "'" : "";
   const parts = edl.map((s, i) => {
     const d = r2(s.out - s.in);
-    let f = "[" + i + ":v]scale=" + w + ":" + h + ":force_original_aspect_ratio=increase,crop=" + w + ":" + h + ",setsar=1,fps=30";
+    let f = "[" + i + ":V:0]scale=" + w + ":" + h + ":force_original_aspect_ratio=increase,crop=" + w + ":" + h + ",setsar=1,fps=30";
     if (s.caption && captionDir) f += ",drawtext=textfile='" + escapeFilterPath(join(captionDir, "c" + i + ".txt")) + "'" + fontOpt + ":expansion=none:fontcolor=white:fontsize=" + Math.max(16, Math.round(Math.min(w, h) / 22)) + ":borderw=3:bordercolor=black:x=(w-text_w)/2:y=h*0.78";
     return f + "[v" + i + "];" + (audio[i] ? "[" + i + ":a]apad,atrim=0:" + d : "anullsrc=r=48000:cl=stereo,atrim=0:" + d) + fmt + "[a" + i + "]";
   });
@@ -335,6 +342,7 @@ export function build(edl, out, { size = "1920x1080", music = null, font = null,
   try {
     for (const [i, s] of edl.entries()) {
       const p = probe(shots[i].src, run);
+      if (!p.video) return { ok: false, error: "shot " + (i + 1) + ": " + s.src + " has no video stream (cover art does not count)" };
       if (p.duration > 0 && (!(s.in < p.duration) || s.out > p.duration + 0.05)) return { ok: false, error: "shot " + (i + 1) + ": " + s.src + " is " + r2(p.duration) + " s long, so " + s.in + " to " + s.out + " runs past its end" };
       audio.push(p.audio);
     }
@@ -355,13 +363,10 @@ export function build(edl, out, { size = "1920x1080", music = null, font = null,
     const r = run("ffmpeg", buildArgs(shots, stagingOut, { size, music: bed, font, captionDir, audio, overwrite: true }));
     if (r.error?.code === "ENOENT") return { ok: false, error: "ffmpeg is not installed (install ffmpeg/ffprobe on PATH)" };
     if (r.status !== 0) return { ok: false, error: "ffmpeg failed: " + String(r.stderr || r.error?.message || "exit " + r.status).slice(-1500) };
-    if (existsSync(stagingOut)) {
-      try { publishOut(stagingOut, outResolved, overwrite); published = true; } catch (e) { return { ok: false, error: e.message }; }
-    } else if (run === ff) {
-      return { ok: false, error: "ffmpeg exited 0 without creating output file" };
-    } else {
-      published = true;
-    }
+    if (!existsSync(stagingOut)) return { ok: false, error: "ffmpeg exited 0 without creating output file" };
+    const check = run("ffmpeg", ["-v", "error", "-nostdin", "-xerror", ...LOCAL_ONLY, "-i", stagingOut, "-map", "0:V:0", "-frames:v", "1", "-abort_on", "empty_output", "-f", "null", "-"]);
+    if (check.status !== 0) return { ok: false, error: "no decodable video frame in the rendered cut: " + (tail(check.stderr) || check.error?.message || "exit " + check.status) };
+    try { publishOut(stagingOut, outResolved, overwrite); published = true; } catch (e) { return { ok: false, error: e.message }; }
   } finally {
     rmSync(captionDir, { recursive: true, force: true });
     rmSync(stagingOut, { force: true });

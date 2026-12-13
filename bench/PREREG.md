@@ -3150,30 +3150,69 @@ On the clean commit containing this amendment, run both `--counted --engine core
 
 Require the 3-point wave gate on both runs (exit 0 or 3), 40/40 parity with no errors in every setup, both receipts qualified, and exit 0 from `bun bench/gate.ts bench/results/enrichment-privacy-fields-v4 --sets-dir bench/results/enrichment-privacy-fields-v4-all-sets` (16/16 cells, cumulative carry at most 1.00 point against the unchanged `bench/gate.json` baseline) and `bun bench/recount.ts`. Preserve the measured commit, update the preregistration hash and receipt inventory tests, and archive the two runs without changing prior results.
 
-## Amendment 164 (2026-12-13): Require approval for the exact essay review requests
+## Amendment 164 (2026-12-13): Require real video and decodable frames in edit-reverse
 
-Everything above this heading is unchanged. This amendment precedes both counted runs. No held-out examples were opened or scored to write it.
-
-### Scope
-
-Bind essay review to the redacted draft, venue and actual model destinations, check live consent before each send or retry and check withdrawal before saving results. Change `skills/essay-review/scripts/review.mjs`, add opt-in request preparation and retry controls to `lib/models.mjs`, and cover both with synthetic offline tests. Bump `skills/essay-review/SKILL.md` to version 2.0.0. Its opening instructions inside the routing window (previous lines 82–101 and 111–116) now explain retries, preview, explicit confirmation, dispatch and replacing a reviewer. The remaining instructions describe redaction, recovery and the local receipt's limits. Keep the name, description, triggers, proactive setting, credentials, install sets, coverage, resolver, labels, bars and previous results unchanged.
-
-### Counted runs and decision rule
-
-On the clean commit containing this amendment, run both `--counted --engine core` installations paired with Amendment 163 (`--previous bench/results/enrichment-privacy-fields-v4` and its `-all-sets` partner). Use `@gskills/core@1.2.0+r4` (`engine_sha256` `ddd57a7dc5c5fee17cd0187e35f22ece20852767ca603d40eca45f98571ff821`), `gbrain@54bee78af91a/skills` (tree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`), the installed layouts from `gstack` `50cc29670097`, `--gskills skills`, all 3,008 rows and all four standard setups. Use `--parity 40 --replay` with no model router or paid calls. Write `essay-review-consent-v4` and `essay-review-consent-v4-all-sets` (`--sets all`) under `bench/results/`.
-
-Require the 3-point wave gate on both runs (exit 0 or 3), 40/40 parity and no errors in every setup, qualified receipts, and exit 0 from `bun bench/gate.ts bench/results/essay-review-consent-v4 --sets-dir bench/results/essay-review-consent-v4-all-sets` (16/16 cells, cumulative carry at most 1.00 point against the unchanged `v4-gate-bridge-14` baseline) and `bun bench/recount.ts`. Preserve the measured commit and both runs; update the preregistration hash and inventory tests. Do not reset the baseline.
-
-## Amendment 165 (2026-12-13): Recheck consent and review completion at the point of use
-
-Everything above this heading and both Amendment 164 runs remain unchanged. This amendment precedes measuring the correction. No held-out examples were opened to write it.
+Everything above this heading is unchanged. This amendment precedes both counted runs. No held-out row was opened or scored to write it.
 
 ### Scope
 
-In `skills/essay-review/scripts/review.mjs` check time after reading live approval, recheck output freshness under lock, report a missing original venue when an omission overlaps draft text, and exclude wholly suppressed replies from completed reviews. In `lib/models.mjs` reject malformed text parts and close unused retry responses for prepared requests. Add offline checks. No changes to `SKILL.md`, catalogs, rows, routing, engine, baselines or bars.
+An audio file with cover art could produce a successful analysis listing a missing JPEG or a cut with no video. In `skills/edit-reverse/scripts/edit.mjs`, require a video timeline for analysis and source clips, exclude attached pictures from stream selection, and verify each newly extracted frame before publishing reports or a manifest. Keep audio music beds valid. Add offline regression tests. The script is a gate input; routing, descriptions, install sets, engine, coverage, baselines and rows stay unchanged.
 
 ### Counted runs and decision rule
 
-On the clean correction commit repeat Amendment 164's two `--counted --engine core` installations and pinned inputs, including `gbrain@54bee78af91a/skills`, installed `gstack` `50cc29670097`, all 3,008 rows, four standard setups, `--parity 40 --replay` and no paid calls. Pair against `--previous bench/results/essay-review-consent-v4` and its `-all-sets` partner. Use labels `essay-review-consent-v4-r2` and `essay-review-consent-v4-r2-all-sets` (`--sets all`).
+On the clean commit containing this amendment, run both `--counted --engine core` installations against Amendment 163 (`--previous bench/results/enrichment-privacy-fields-v4` and its `-all-sets` partner). Use `@gskills/core@1.2.0+r4` (`engine_sha256` `ddd57a7dc5c5fee17cd0187e35f22ece20852767ca603d40eca45f98571ff821`), `gbrain@54bee78af91a/skills` (tree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`), installed `gstack` `50cc29670097`, `--gskills skills`, all 3,008 rows, all four standard setups and `--parity 40 --replay`. No model router or paid calls. Write `edit-video-frames-v4` and `edit-video-frames-v4-all-sets` (`--sets all`) under `bench/results/`.
 
-Require both receipts qualified, both 3-point wave checks passing (exit 0 or 3), 40/40 parity with no errors per setup, and exit 0 from `bun bench/gate.ts bench/results/essay-review-consent-v4-r2 --sets-dir bench/results/essay-review-consent-v4-r2-all-sets` (16/16 cells, cumulative carry at most 1.00 point against the unchanged bridge 14 baseline) and `bun bench/recount.ts`. Keep both measured commits and archive all results; update the preregistration hash and inventory tests without a reset.
+Require both 3-point wave gates (exit 0 or 3; report release bars separately), 40/40 parity without errors in every setup, both receipts qualified, and exit 0 from `bun bench/gate.ts bench/results/edit-video-frames-v4 --sets-dir bench/results/edit-video-frames-v4-all-sets` (16/16 cells, cumulative limit 1.00 point against the unchanged `v4-gate-bridge-14` pair in `bench/gate.json`) and `bun bench/recount.ts`. Preserve the measured commit, update the preregistration hash and receipt inventory tests, and archive both runs without changing prior results.
+
+## Amendment 165 (2026-12-13): Check for a video frame in the rendered cut
+
+Everything above this heading and both Amendment 164 runs stay unchanged. This amendment precedes both new counted runs.
+
+### Scope
+
+A source with an unknown duration can yield a cut containing only audio even when the renderer succeeds. In `skills/edit-reverse/scripts/edit.mjs`, decode one video frame from the staged cut before publishing it. Fail without replacing a prior cut if the file is missing or produces no video frame. Keep valid sources with unknown duration eligible. Add offline regression coverage. No changes to the resolver, catalog, sets, rows, engine or gate baseline.
+
+### Counted runs and decision rule
+
+On the clean commit containing this amendment, repeat Amendment 164's two `--counted --engine core` runs with the same engine hash, pinned GBrain and gstack installations, all 3,008 rows, all four setups, `--parity 40 --replay` and no model router or paid calls. Pair against Amendment 164 using `--previous bench/results/edit-video-frames-v4` and its `-all-sets` partner. Archive `edit-video-frames-v4-r2` and `edit-video-frames-v4-r2-all-sets` (`--sets all`) in `bench/results/`.
+
+Require both 3-point wave gates (exit 0 or 3, separate from release bars), 40/40 parity without errors in every setup, both receipts qualified, and exit 0 from `bun bench/gate.ts bench/results/edit-video-frames-v4-r2 --sets-dir bench/results/edit-video-frames-v4-r2-all-sets` (16/16 cells, cumulative limit 1.00 point against the unchanged `v4-gate-bridge-14` pair) and `bun bench/recount.ts`. Preserve both measured commits and update the preregistration hash and receipt inventory tests.
+
+## Amendment 166 (2026-12-13): Optional plain-English checks
+
+Everything above this heading and the prior measurements stay unchanged. This amendment precedes both counted runs.
+
+### Behavior changes
+
+| Command | Before | After |
+| --- | --- | --- |
+| Existing `plain-check.mjs` commands, including `--json` and `--max-words N` | Mechanical prose flags | Same bytes and exit codes; no edits to quotations or other input |
+| `--checks=cliche,filler,hedge,cadence` (any subset), `--checks=all` or `--strict` | Unknown option | Add selected diagnostics; the last two forms enable all four |
+| `--disable <rule-id>` or `--config <json>` | Unknown option | Suppress individual rules or configure checks and sentence-length variation; opt-in JSON includes effective settings |
+
+Only the optional writing skill's script and usage change. No changes to default skills, membership, resolver, catalog metadata, benchmark rows or gates.
+
+### Counted runs and decision rule
+
+On the clean commit containing this amendment, run both `--counted --engine core` installations with `--gskills skills`, all 3,008 rows, all four setups, `--parity 40 --replay`, no model router and no paid calls. Keep `@gskills/core@1.2.0+r4` (`ddd57a7dc5c5fee17cd0187e35f22ece20852767ca603d40eca45f98571ff821`), GBrain `54bee78af91a07f14aee87af707d9a72a7592f32` skills tree `b018ddb3bbef6c9522c19d3b5d90496a1d443808` and installed gstack profiles `50cc296700977b64c8c37ac0dbcb7e6250d1f302`. Pair with `--previous bench/results/edit-video-frames-v4-r2` and its `-all-sets` partner. Archive `plain-english-v4` and `plain-english-v4-all-sets` (`--sets all`) under `bench/results/`.
+
+Require both 3-point wave gates (exit 0 or 3; report release bars separately), 40/40 parity with no errors in every setup, both receipts qualified and `bun bench/gate.ts bench/results/plain-english-v4 --sets-dir bench/results/plain-english-v4-all-sets` passing all 16 cells including carry against the unchanged `v4-gate-bridge-14` pair (1.00 point cumulative limit). Require exit 0 from `bun bench/recount.ts`. Preserve the measured commit and update the preregistration hash and inventory tests.
+
+## Amendment 167 (2026-12-13): Check consent and completion for essay review
+
+The optional essay reviewer now asks for approval of the exact redacted requests and checks that approval before sending, retrying or saving. Refuse linked output directories, drafts without public prose and unfinished reviews. The change includes the skill instructions, its script and opt-in request handling in `lib/models.mjs`. No routing rules, rows, resolver, sets or gates change. This amendment precedes both new runs.
+
+### Historical records (2026-12-13)
+
+Two earlier essay measurements used branch-local numbers that were independently assigned on main. The public amendments above are unchanged. These records are preserved for recounting only, not as evidence for this gate or as the previous pair. Each digest is the SHA-256 of `bench/PREREG.md` at the measured commit; each result path also has an `-all-sets` partner.
+
+| Superseded local number | Measured commit | Preregistration digest | Result path and archive commit |
+| --- | --- | --- | --- |
+| 164 | `98d25e5f0e518f8cd13e88a67220d853be35bb55` | `a50aed69cdcf01b1f9754f415989f5cdca9ce5dddd211d456c0bb22b3de391d5` | `bench/results/essay-review-consent-v4` at `d6571e0b17492e165a7c2ccb562ebb43bb6ab548` |
+| 165 | `a8451db6fd5725b4f07bace48364c53cddf15d25` | `65230e41ff7aa25df9e15e91118a01b9cf4294774dcd13be70630153fb35b222` | `bench/results/essay-review-consent-v4-r2` at `90918bec0547c7581b8892c2a11922e0805a4e2a` |
+
+### Counted runs and decision rule
+
+On the clean merge commit containing this amendment, measure both installs with `--counted --engine core --gskills skills`, all 3,008 rows and all four standard setups, `--parity 40 --replay`, without a model router or paid calls. Use `@gskills/core@1.2.0+r4` (`ddd57a7dc5c5fee17cd0187e35f22ece20852767ca603d40eca45f98571ff821`), GBrain `54bee78af91a07f14aee87af707d9a72a7592f32` skills tree `b018ddb3bbef6c9522c19d3b5d90496a1d443808` and installed gstack profiles `50cc296700977b64c8c37ac0dbcb7e6250d1f302`. Pair against `--previous bench/results/plain-english-v4` and its `-all-sets` partner. Archive `essay-review-consent-v4-r3` and `essay-review-consent-v4-r3-all-sets` (`--sets all`) under `bench/results/`.
+
+Require both 3-point wave checks (exit 0 or 3), 40/40 parity without errors in every setup, qualified receipts and exit 0 from `bun bench/gate.ts bench/results/essay-review-consent-v4-r3 --sets-dir bench/results/essay-review-consent-v4-r3-all-sets` (16/16 cells, cumulative limit of 1.00 point against the unchanged `v4-gate-bridge-14` pair). Report release bars separately. Require `bun bench/recount.ts` to exit 0 and verify the full result inventory and measured ancestry.

@@ -92,6 +92,7 @@ reading for sense:
 ```bash
 node skills/govuk-style/scripts/plain-check.mjs report.md
 node skills/govuk-style/scripts/plain-check.mjs report.md --json
+node skills/govuk-style/scripts/plain-check.mjs report.md --strict --json
 ```
 
 It reports sentences over 25 words, likely passive voice, words from the
@@ -101,6 +102,18 @@ exclamation marks. It skips code blocks, tables and quoted lines. It only
 nominates: a passive sentence can be right when the actor doesn't matter,
 and a long sentence can be a list waiting to happen. Read each flag and
 decide.
+
+For extra checks use `--strict` (alias `--checks=all`) or choose a subset with
+`--checks=cliche,filler,hedge,cadence`. These flag stock phrases, empty openers,
+stacked qualifiers and runs of similar sentence lengths in one paragraph.
+`--disable <rule-id>` skips a flag kind, for example `--disable passive`. Repeat
+it to skip more. `--config <json>` takes a file or an inline object such as
+`'{"checks":["cadence"],"cadenceWindow":3,"cadenceSpread":1,"disable":[]}'`.
+The defaults shown for window (2–100 sentences) and spread (maximum difference
+in word counts, at least 0) apply when cadence is on. Command-line checks replace
+the configured list; disables combine and win. These options add `effective_config`
+to `--json`. The script never edits files. It skips `>` lines, but may flag
+inline quotations. Leave quoted words intact.
 
 ## 5. Score mode
 
