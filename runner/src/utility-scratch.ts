@@ -49,20 +49,52 @@ function handleFor(record: ReturnType<typeof receipt>) {
   return record.id + "." + createHash("sha256").update(JSON.stringify(record)).digest("hex");
 }
 
+export class IncompleteAllocation extends Error {}
+
 export function createScratch() {
   return withRoot(root => {
     const id = randomBytes(16).toString("hex");
     const child = join(root, prefix + id);
-    mkdirSync(child, { mode: 0o700 });
-    mkdirSync(join(child, "state"), { mode: 0o700 });
-    const fd = openSync(join(child, marker), "wx", 0o600);
+    const created: { path: string; inode: string; directory: boolean }[] = [];
+    let pending = false;
     try {
-      const record = receipt(root, child, id, process.pid);
-      writeFileSync(fd, JSON.stringify(record));
-      fsyncSync(fd);
-      return { handle: handleFor(record), path: realpathSync(child), record };
-    } finally {
-      closeSync(fd);
+      for (const path of [child, join(child, "state")]) {
+        mkdirSync(path, { mode: 0o700 });
+        pending = true;
+        const st = inspect(path);
+        requireIdentity(ownedFolder(st));
+        created.push({ path, inode: identity(st), directory: true });
+        pending = false;
+      }
+      const path = join(child, marker);
+      const fd = openSync(path, "wx", 0o600);
+      try {
+        pending = true;
+        created.push({ path, inode: identity(stat(fd)), directory: false });
+        pending = false;
+        const record = receipt(root, child, id, process.pid);
+        writeFileSync(fd, JSON.stringify(record));
+        fsyncSync(fd);
+        return { handle: handleFor(record), path: realpathSync(child), record };
+      } finally {
+        closeSync(fd);
+      }
+    } catch (error) {
+      if (pending) throw new IncompleteAllocation();
+      try {
+        for (const entry of created) {
+          const st = inspect(entry.path);
+          requireIdentity(identity(st) === entry.inode && st.uid === BigInt(process.getuid!()));
+        }
+        for (const entry of created.reverse()) {
+          requireIdentity(identity(inspect(entry.path)) === entry.inode);
+          if (entry.directory) rmdirSync(entry.path);
+          else unlinkSync(entry.path);
+        }
+      } catch {
+        throw new IncompleteAllocation();
+      }
+      throw error;
     }
   });
 }

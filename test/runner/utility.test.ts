@@ -119,6 +119,44 @@ function interrupt(dir: string) {
   return JSON.parse(readFileSync(join(dir, "receipt"), "utf8"));
 }
 
+test("the live owner prevents both discovery and explicit reclamation", () => {
+  isolated(dir => {
+    const script = `import { createScratch } from ${JSON.stringify(scratch)};
+      import { spawnSync } from "node:child_process";
+      const work = createScratch();
+      const check = args => spawnSync(${JSON.stringify(wrapper)}, ["utility", "--reclaim", ...args, "--json"], { encoding: "utf8" });
+      const listed = check([]);
+      const live = check([work.handle]);
+      console.log(JSON.stringify([work, JSON.parse(listed.stdout), live.status, JSON.parse(live.stderr).code]));`;
+    const child = spawnSync(process.execPath, ["--no-env-file", "-e", script], { cwd: dir, env: environment(dir), encoding: "utf8", timeout: 5000 });
+    expect(child.status).toBe(0);
+    const [work, listed, status, code] = JSON.parse(child.stdout);
+    expect(listed.interrupted).toEqual([]);
+    expect(status).toBe(3);
+    expect(code).toBe("E_UTILITY_RECLAIM");
+    expect(existsSync(work.path)).toBe(true);
+    expect(invoke(dir, ["--reclaim", work.handle]).status).toBe(0);
+  });
+});
+
+test("marker allocation failure rolls back the two fresh directories", () => {
+  isolated(dir => {
+    const script = `import { mock } from "bun:test";
+      import fs from "node:fs";
+      const open = fs.openSync;
+      mock.module("node:fs", () => ({...fs, openSync(path, ...args) {
+        if (path.endsWith("/.owner")) throw new Error("no descriptors");
+        return open(path, ...args);
+      }}));
+      const { utility } = await import(${JSON.stringify(join(root, "runner/src/utility.ts"))});
+      process.exitCode = await utility(["--fixture", "csv", "--json"]);`;
+    const child = spawnSync(process.execPath, ["--no-env-file", "-e", script], { cwd: dir, env: environment(dir), encoding: "utf8", timeout: 5000 });
+    expect(child.status).toBe(1);
+    expect(JSON.parse(child.stderr)).toMatchObject({ code: "E_UTILITY_RUNTIME", side_effects: "none" });
+    expect(readdirSync(dir).filter(name => name.startsWith("gskills-utility-"))).toEqual([]);
+  });
+});
+
 test("after a kill, listing is read-only and recovery removes exactly one verified directory", () => {
   isolated(dir => {
     const first = interrupt(dir);

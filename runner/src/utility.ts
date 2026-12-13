@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type csv from "../fixtures/utility/csv.json";
-import { createScratch, interruptedScratch, reclaim } from "./utility-scratch.ts";
+import { createScratch, IncompleteAllocation, interruptedScratch, reclaim } from "./utility-scratch.ts";
 
 const arms = ["A", "B", "C"] as const;
 type Arm = typeof arms[number];
@@ -160,9 +160,13 @@ export async function utility(args: string[]): Promise<number> {
   let scratch;
   try {
     scratch = createScratch();
-  } catch {
+  } catch (error) {
+    if (error instanceof IncompleteAllocation) {
+      return fail(1, "E_UTILITY_RUNTIME", "Scratch setup stopped before identity could be verified.",
+        "Stop. Do not remove or retry an unidentified check.", { side_effects: "partial" });
+    }
     return fail(1, "E_UTILITY_RUNTIME", "Cannot allocate private Linux scratch in TMPDIR.",
-      `Check for an interrupted run first. Use TMPDIR=<private-writable-directory> ${demo}`);
+      `Use TMPDIR=<private-writable-directory> ${demo}`, { side_effects: "none" });
   }
   let report;
   let failure;
