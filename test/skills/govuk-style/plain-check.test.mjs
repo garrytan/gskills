@@ -78,6 +78,7 @@ test("cadence checks windows in a paragraph, not across paragraphs or list items
   expect(lint(text, "--checks=cadence")).toEqual([["cadence", 1]]);
   expect(lint(text, "--strict", "--config", '{"cadenceSpread":0}')).toEqual([]);
   expect(lint("We go.\nWe run.\nWe sit.", "--strict")).toEqual([["cadence", 3]]);
+  expect(lint("We go.\nWe run.\nWe sit.\nWe eat.", "--checks=cadence", "--config", '{"cadenceWindow":4}')).toEqual([["cadence", 4]]);
   expect(lint("We go.\n\nWe run.\n- We sit.\n- We eat.", "--strict")).toEqual([]);
 });
 
