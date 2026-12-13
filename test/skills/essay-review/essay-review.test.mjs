@@ -386,6 +386,64 @@ test("a public literal can be quoted twice but does not authorize an unclosed pa
   }
 });
 
+test("only public fragments count as prose, independent of list layout and omission syntax", async () => {
+  const format = (text) => ({ text, visible: text });
+  const prose = (text) => ({ text, visible: text, substantive: true });
+  const omit = (text) => ({ text, visible: " [REDACTED PRIVATE EXCERPT] " });
+  const link = prose("[Private equity returns](https://example.org/study)");
+  const layouts = ["\n   ", "\r\n\t", "\n> ", " "];
+  for (const gap of layouts) {
+    const list = [format(`1.${gap}`), omit("[PRIVATE]one[/PRIVATE]"), format(`\n2.${gap}`)];
+    for (const parts of [
+      [...list, omit("[PRIVATE]two[/PRIVATE]")],
+      [...list, prose("2026")],
+      [...list, omit("[PRIVATE editor note](draft) Check this.[/PRIVATE]"), format("\n"), link],
+      [...list, link, format(" "), omit("[PRIVATE]check the date[/PRIVATE]")],
+    ]) {
+      const raw = parts.map((p) => p.text).join("");
+      const expected = parts.map((p) => p.visible).join("");
+      const plan = planReview(raw, base);
+      const result = await approvedRun("Public draft.", { ...base, ask: async () => ({ ok: true, text: raw }) });
+      if (parts.some((p) => p.substantive)) {
+        expect(plan.redacted_preview).toBe(expected);
+        expect(result.reviews[0].text).toBe(expected);
+      } else {
+        expect(plan.code).toBe("E_DRAFT_EMPTY_AFTER_REDACTION");
+        expect(result.ok).toBe(false);
+        expect(result.reviews[0].text).toBeUndefined();
+      }
+    }
+  }
+});
+
+test("a quoted public example ends before the reviewer's advice, not at the end of the review", async () => {
+  for (const marker of ["[PRIVATE]", "[Private communication, 2024]", "<!-- PRIVATE -->"]) {
+    const draft = `Study the literal \\${marker} label.`;
+    const example = `Study the literal ${marker} label.`;
+    const answer = (text) => approvedRun(draft, { ...base, ask: async () => ({ ok: true, text }) });
+    expect(planReview(draft, base).redacted_preview).toBe(example);
+    for (const quoted of [`"${example}"`, `“${example}”`, `\`${marker}\``]) {
+      const reply = `You write: ${quoted} Verify the source.`;
+      expect((await answer(reply)).reviews[0].text).toBe(reply);
+    }
+    for (const tail of [`${marker}unfinished`, `"${marker} unfinished"`, `"${example}" ${marker}unfinished`]) {
+      expect(planReview(`Public. ${tail}`, base).code).toBe("E_PRIVATE_MARKER_MALFORMED");
+      expect((await answer(`Verify the source. ${tail}`)).reviews[0].text).toBeUndefined();
+    }
+  }
+  const copy = "Keep the [PRIVATE] label.";
+  const result = await approvedRun("Study the literal \\[PRIVATE] label.", { ...base, ask: async () => ({ ok: true, text: copy }) });
+  expect(result.reviews[0].text).toBe(copy);
+});
+
+test("a balanced labeled omission wins over a link-shaped opening", async () => {
+  const raw = "Public. [PRIVATE editor note](draft) Check this.[/PRIVATE]";
+  const expected = "Public.  [REDACTED PRIVATE EXCERPT] ";
+  expect(planReview(raw, base).redacted_preview).toBe(expected);
+  const result = await approvedRun("Public draft.", { ...base, ask: async () => ({ ok: true, text: raw }) });
+  expect(result.reviews[0].text).toBe(expected);
+});
+
 test("expiry between seats withholds the later call but returns the completed review for recovery", () => scenario(async (s) => {
   let time = clock;
   s.opts.now = () => time;

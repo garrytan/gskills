@@ -100,10 +100,8 @@ export function reviewFile(index, modelId) {
 
 const REDACTED = "[REDACTED PRIVATE EXCERPT]";
 const OMISSION = /(\[REDACTED(?: PRIVATE EXCERPT| SECRET)?\])/g;
-const LIST_PREFIX = /^[ \t>]*(?:(?:\d+[.)]|[-+*])[ \t]+)+/gm;
-const hasProse = (text) => /[\p{L}\p{N}]/u.test(text.replace(LIST_PREFIX, "").replace(OMISSION, ""));
-const LINK_TARGET = /^\((?:[^\s()]|\([^\s()]*\))+(?:[ \t]+"[^"\r\n]*")?\)/;
-const LITERAL_TAIL = /^[\s.,!?;:'"`”’]*(?:(?:quote:\s*)?\[private\][\s.,!?;:'"`”’]*)*$/i;
+const LIST_PREFIX = /^(?:\s|>|(?:\d+[.)]|[-+*])(?=\s|$))+/u;
+const LINK_TARGET = /^\((?=[a-z][\w+.-]*:|[./#])(?:[^\s()]|\([^\s()]*\))+(?:[ \t]+"[^"\r\n]*")?\)/i;
 const MODEL_ID = /^[A-Za-z0-9._:@/-]{1,128}$/;
 const HASH = /^sha256:[a-f0-9]{64}$/;
 const REPLAN = "Show a fresh --plan to the author and record new consent only after they agree.";
@@ -116,8 +114,80 @@ const failure = (code, error, fix, extra = {}) => ({ ok: false, code, error, fix
 const invalidConsent = () => failure("E_CONSENT_INVALID", "invalid, unreadable or contradictory consent", REPLAN);
 const revoked = () => failure("E_CONSENT_REVOKED", "consent withdrawn or replaced", RECONCILE + " " + REPLAN);
 
+function hasProse(text) {
+  return text.replace(OMISSION, " ").split(/\r\n?|\n/).some((line) =>
+    /[\p{L}\p{N}]/u.test(line.replace(LIST_PREFIX, "")));
+}
+
+function* publicQuotations(raw, copies) {
+  if (!copies.length) return;
+  for (const m of raw.matchAll(/"[^"]+"|“[^“”]+”|`[^`]+`|‘[^‘’]+’|(?<!\w)'[^']+'(?!\w)/g)) {
+    const excerpt = m[0].slice(1, -1);
+    if (/private/i.test(excerpt) && copies.some((copy) => copy.includes(excerpt))) {
+      yield { from: m.index + 1, to: m.index + m[0].length - 1 };
+    }
+  }
+}
+
+function privateMarkers(raw, publicCopies) {
+  const markers = [];
+  const quotes = publicQuotations(raw, publicCopies);
+  let quote = quotes.next().value;
+  let opening;
+  for (const m of raw.matchAll(/(\[\s*|<!--\s*)(\/?\s*private)\b/gi)) {
+    const index = m.index;
+    let slash = index;
+    while (slash > 0 && raw[slash - 1] === "\\") slash--;
+    if ((index - slash) % 2) {
+      markers.push({ index, escaped: true });
+      continue;
+    }
+    const html = m[1].startsWith("<");
+    const closing = m[2].startsWith("/");
+    const match = (html
+      ? /^<!--[ \t]*(\/?private)([^\r\n<>\[\]]*?)-->/i
+      : /^\[(\/?private)([^\r\n\[\]<>]*)\]/i).exec(raw.slice(index, index + 160));
+    const label = match?.[2].trim();
+    if (!match || label.length > 120 || (closing && label)) {
+      markers.push({ index, invalid: true });
+      break;
+    }
+    const end = index + match[0].length;
+    while (quote && quote.to <= index) quote = quotes.next().value;
+    if (quote && quote.from <= index && end <= quote.to) continue;
+    const marker = { index, end, html, closing, label };
+    if (closing) {
+      if (opening && !html) opening.literal = false;
+      opening = undefined;
+    } else if (!html && label && LINK_TARGET.test(raw.slice(end))) {
+      marker.literal = true;
+      opening ??= marker;
+    } else {
+      opening = marker;
+    }
+    markers.push(marker);
+  }
+  let boundary = raw.length;
+  for (let i = markers.length - 1; i >= 0; i--) {
+    const marker = markers[i];
+    if (!marker.end || marker.html || marker.closing || marker.label) break;
+    if (!publicCopies.some((copy) => copy.includes(raw.slice(marker.index, marker.end)))) break;
+    const gap = raw.slice(marker.end, boundary);
+    if (/^[\s.,!?;:'"`”’]*$/.test(gap) || (boundary < raw.length && /^[\s.,!?;:'"`”’]*quote:\s*$/i.test(gap))) {
+      marker.literal = true;
+      boundary = marker.index;
+    } else {
+      if (boundary === raw.length && /^\s+(?:tag|label|marker)[.!?]?\s*$/i.test(gap)) {
+        marker.literal = publicCopies.some((copy) => copy.includes(raw.slice(marker.index).trimEnd()));
+        marker.reference = true;
+      }
+      break;
+    }
+  }
+  return markers;
+}
+
 function parsePrivateMarkers(raw, source, publicCopies = []) {
-  const start = /(\[\s*|<!--\s*)(\/?\s*private)\b/gi;
   const literals = [];
   const visible = [];
   const masked = [];
@@ -127,51 +197,35 @@ function parsePrivateMarkers(raw, source, publicCopies = []) {
     return failure("E_PRIVATE_MARKER_MALFORMED", `${source} line ${lines.length}, column ${lines.at(-1).length + 1}: ${kind} private marker`,
       "Close the span with its matching marker or remove the entire private passage from this review copy. For a literal marker, escape it with a backslash. Inspect --plan.");
   }
-  for (let m; (m = start.exec(raw));) {
-    let slash = m.index;
-    while (slash > 0 && raw[slash - 1] === "\\") slash--;
-    if ((m.index - slash) % 2 === 1) {
+  for (const m of privateMarkers(raw, publicCopies)) {
+    if (m.invalid) return malformed(m.index, "invalid");
+    if (m.literal) continue;
+    if (m.escaped) {
       if (!open) {
-        visible.push(raw.slice(last, m.index - 1), m[0]);
-        masked.push(raw.slice(last, start.lastIndex));
-        last = start.lastIndex;
+        visible.push(raw.slice(last, m.index - 1));
+        masked.push(raw.slice(last, m.index));
+        last = m.index;
       }
       continue;
     }
-    const html = m[1].startsWith("<");
-    const closing = m[2].startsWith("/");
-    const tag = raw.slice(m.index, m.index + 160);
-    const match = (html
-      ? /^<!--[ \t]*(\/?private)([^\r\n<>\[\]]*?)-->/i
-      : /^\[(\/?private)([^\r\n\[\]<>]*)\]/i).exec(tag);
-    const label = match?.[2].trim();
-    if (label && !html && !closing && LINK_TARGET.test(raw.slice(m.index + match[0].length))) continue;
-    if (!match || label.length > 120 || (closing && label)) return malformed(m.index, "invalid");
-    start.lastIndex = m.index + match[0].length;
-    if (!closing) {
+    if (!m.closing) {
       if (open) return malformed(m.index, "nested");
-      if (!html && !label && publicCopies.some((copy) => copy.includes(match[0]))) {
-        const tail = raw.slice(start.lastIndex);
-        if (LITERAL_TAIL.test(tail)) break;
-        if (/^\s+(?:tag|label|marker)[.!?]?\s*$/i.test(tail)) {
-          visible.push(raw.slice(last, m.index));
-          masked.push(raw.slice(last, m.index));
-          last = start.lastIndex;
-          continue;
-        }
-      }
       visible.push(raw.slice(last, m.index));
       masked.push(raw.slice(last, m.index));
-      open = { index: m.index, from: start.lastIndex, html };
-      if (label) literals.push(label);
+      if (m.reference) {
+        last = m.end;
+        continue;
+      }
+      open = m;
+      if (m.label) literals.push(m.label);
     } else {
-      if (!open || open.html !== html) return malformed(m.index, "unmatched");
-      const body = raw.slice(open.from, m.index);
-      const quoted = publicCopies.some((copy) => copy.includes(raw.slice(open.index, start.lastIndex)));
+      if (!open || open.html !== m.html) return malformed(m.index, "unmatched");
+      const body = raw.slice(open.end, m.index);
+      const quoted = publicCopies.some((copy) => copy.includes(raw.slice(open.index, m.end)));
       visible.push(quoted ? body : ` ${REDACTED} `);
       literals.push(body.trim());
-      masked.push(raw.slice(open.index, start.lastIndex).replace(/[^\r\n]/g, " "));
-      last = start.lastIndex;
+      masked.push(raw.slice(open.index, m.end).replace(/[^\r\n]/g, " "));
+      last = m.end;
       open = null;
       spans++;
     }
