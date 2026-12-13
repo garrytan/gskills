@@ -3177,3 +3177,23 @@ A source with an unknown duration can yield a cut containing only audio even whe
 On the clean commit containing this amendment, repeat Amendment 164's two `--counted --engine core` runs with the same engine hash, pinned GBrain and gstack installations, all 3,008 rows, all four setups, `--parity 40 --replay` and no model router or paid calls. Pair against Amendment 164 using `--previous bench/results/edit-video-frames-v4` and its `-all-sets` partner. Archive `edit-video-frames-v4-r2` and `edit-video-frames-v4-r2-all-sets` (`--sets all`) in `bench/results/`.
 
 Require both 3-point wave gates (exit 0 or 3, separate from release bars), 40/40 parity without errors in every setup, both receipts qualified, and exit 0 from `bun bench/gate.ts bench/results/edit-video-frames-v4-r2 --sets-dir bench/results/edit-video-frames-v4-r2-all-sets` (16/16 cells, cumulative limit 1.00 point against the unchanged `v4-gate-bridge-14` pair) and `bun bench/recount.ts`. Preserve both measured commits and update the preregistration hash and receipt inventory tests.
+
+## Amendment 166 (2026-12-13): Optional plain-English checks
+
+Everything above this heading and the prior measurements stay unchanged. This amendment precedes both counted runs.
+
+### Behavior changes
+
+| Command | Before | After |
+| --- | --- | --- |
+| Existing `plain-check.mjs` commands, including `--json` and `--max-words N` | Mechanical prose flags | Same bytes and exit codes; no edits to quotations or other input |
+| `--checks=cliche,filler,hedge,cadence` (any subset), `--checks=all` or `--strict` | Unknown option | Add selected diagnostics; the last two forms enable all four |
+| `--disable <rule-id>` or `--config <json>` | Unknown option | Suppress individual rules or configure checks and sentence-length variation; opt-in JSON includes effective settings |
+
+Only the optional writing skill's script and usage change. No changes to default skills, membership, resolver, catalog metadata, benchmark rows or gates.
+
+### Counted runs and decision rule
+
+On the clean commit containing this amendment, run both `--counted --engine core` installations with `--gskills skills`, all 3,008 rows, all four setups, `--parity 40 --replay`, no model router and no paid calls. Keep `@gskills/core@1.2.0+r4` (`ddd57a7dc5c5fee17cd0187e35f22ece20852767ca603d40eca45f98571ff821`), GBrain `54bee78af91a07f14aee87af707d9a72a7592f32` skills tree `b018ddb3bbef6c9522c19d3b5d90496a1d443808` and installed gstack profiles `50cc296700977b64c8c37ac0dbcb7e6250d1f302`. Pair with `--previous bench/results/edit-video-frames-v4-r2` and its `-all-sets` partner. Archive `plain-english-v4` and `plain-english-v4-all-sets` (`--sets all`) under `bench/results/`.
+
+Require both 3-point wave gates (exit 0 or 3; report release bars separately), 40/40 parity with no errors in every setup, both receipts qualified and `bun bench/gate.ts bench/results/plain-english-v4 --sets-dir bench/results/plain-english-v4-all-sets` passing all 16 cells including carry against the unchanged `v4-gate-bridge-14` pair (1.00 point cumulative limit). Require exit 0 from `bun bench/recount.ts`. Preserve the measured commit and update the preregistration hash and inventory tests.
