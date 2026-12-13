@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, linkSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as review from "../../../skills/essay-review/scripts/review.mjs";
@@ -135,6 +135,16 @@ async function scenario(check, text = "Public blue kite.") {
     rmSync(root, { recursive: true, force: true });
   }
 }
+
+test("missing consent, a same-length edit and a changed recipient stop before output or dispatch", () => scenario(async (s) => {
+  expect((await s.cli(s.file, "--out", s.out)).stderr).toContain("E_CONSENT_REQUIRED");
+  await s.approve("--models", "o-1");
+  expect((await s.send("--models", "o-2")).stderr).toContain("E_CONSENT_MISMATCH");
+  writeFileSync(s.file, "Public gold kite.");
+  expect((await s.send()).stderr).toContain("E_CONSENT_MISMATCH");
+  expect(s.calls).toHaveLength(0);
+  expect(existsSync(s.out)).toBe(false);
+}));
 
 test("headless consent is explicit, uses eight confirmed hex digits, and binds the serialized POSTs", () => scenario(async (s) => {
   const { cli, file, path, out, calls, read } = s;
@@ -368,6 +378,92 @@ test("an overlapping venue omission requires replay of the original venue withou
   for (const { body } of s.calls) expect(body).not.toContain("museum");
 }, "A museum proposal"));
 
+test("redaction labels, keys and punctuation cannot stand in for draft prose", async () => {
+  for (const draft of ["[PRIVATE]REDACTED[/PRIVATE]", "<!-- PRIVATE -->PRIVATE EXCERPT<!-- /PRIVATE -->",
+    ENV.OPENAI_API_KEY, `${ENV.OPENAI_API_KEY} — [PRIVATE]SECRET[/PRIVATE]`, "[REDACTED] [REDACTED SECRET]"]) {
+    await scenario(async (s) => {
+      const plan = await s.cli(s.file, "--plan", "--plan-out", s.planFile);
+      expect(plan.data.code).toBe("E_DRAFT_EMPTY_AFTER_REDACTION");
+      expect((await s.record("12345678")).stderr).toContain("E_DRAFT_EMPTY_AFTER_REDACTION");
+      expect(s.calls).toHaveLength(0);
+      for (const path of [s.path, s.planFile, s.out]) expect(existsSync(path)).toBe(false);
+    }, draft);
+  }
+});
+
+test("mixed public text survives redaction but a reply made of nested omission labels does not", () => scenario(async (s) => {
+  const plan = await s.approve();
+  expect(plan.redacted_preview.trim()).toBe("雪  [REDACTED PRIVATE EXCERPT]  [REDACTED SECRET]");
+  s.onSend = (url, n) => reply(url, n === 1 ? "[PRIVATE]omitted[/PRIVATE]" : "Clear opening. [PRIVATE]omitted[/PRIVATE]");
+  const result = await s.send();
+  expect(result.code).toBe(0);
+  expect(result.data.reviews.map((r) => r.ok)).toEqual([false, true]);
+  expect(result.data.reviews[0].file).toBeNull();
+  expect(s.read(result.data.reviews[1].file)).toContain("Clear opening.");
+  for (const { body } of s.calls) {
+    expect(body).toContain("雪");
+    expect(body).not.toContain(ENV.OPENAI_API_KEY);
+  }
+}, `雪 [PRIVATE]REDACTED[/PRIVATE] ${ENV.OPENAI_API_KEY}`));
+
+test("private text spanning a literal redaction label is still scrubbed", () => scenario(async (s) => {
+  const plan = await s.approve();
+  expect(plan.redacted_preview).not.toContain("synthetic");
+  s.onSend = (url) => reply(url, "Good. synthetic [REDACTED] phrase");
+  const result = await s.send();
+  expect(result.code).toBe(0);
+  expect(result.stdout).not.toContain("synthetic");
+  for (const { body } of s.calls) expect(body).not.toContain("synthetic");
+}, "Keep this. [PRIVATE]synthetic [REDACTED] phrase[/PRIVATE] synthetic [REDACTED] phrase"));
+
+test("an unfinished response vetoes plausible text even when its message completed", async () => {
+  for (const status of ["failed", "cancelled", "incomplete", "in_progress"]) {
+    await scenario(async (s) => {
+      await s.approve("--models", "o-1");
+      s.onSend = () => Response.json({ status, output: [{ type: "message", status: "completed",
+        content: [{ type: "output_text", text: "Plausible but partial." }] }] });
+      const result = await s.send();
+      expect(result.code).toBe(1);
+      expect(result.data.reviews[0].ok).toBe(false);
+      expect(result.stdout).not.toContain("Plausible");
+      expect(s.calls).toHaveLength(1);
+      expect(existsSync(s.out)).toBe(false);
+    });
+  }
+});
+
+test("one unfinished message vetoes its whole reviewer, not another lab's completed review", async () => {
+  for (const status of ["failed", "cancelled", "incomplete"]) {
+    await scenario(async (s) => {
+      await s.approve();
+      s.onSend = (url, n) => n === 2 ? reply(url) : Response.json({ status: "completed", output: [
+        { type: "message", status: "completed", content: [{ type: "output_text", text: "Partial text." }] },
+        { type: "message", status, content: [{ type: "output_text", text: "Plausible ending." }] },
+      ] });
+      const result = await s.send();
+      expect(result.code).toBe(0);
+      expect(result.data.single_model).toBe(true);
+      expect(result.data.reviews[0]).toMatchObject({ ok: false, file: null });
+      expect(readdirSync(s.out).sort()).toEqual(["2-a-1.md", "summary.json"]);
+    });
+  }
+});
+
+test("completed, refused and token-limited responses keep their distinct outcomes", async () => {
+  for (const [reason, code] of [["content_filter", "E_REFUSED"], ["max_output_tokens", "E_TRUNCATED"], [null, undefined]]) {
+    await scenario(async (s) => {
+      await s.approve("--models", "o-1");
+      const status = reason ? "incomplete" : "completed";
+      s.onSend = () => Response.json({ status, incomplete_details: reason && { reason },
+        output: [{ type: "message", status, content: [{ type: "output_text", text: "An observation." }] }] });
+      const result = await s.send();
+      expect(result.code).toBe(reason ? 1 : 0);
+      expect(result.data.reviews[0].code).toBe(code);
+      expect(existsSync(s.out)).toBe(!reason);
+    });
+  }
+});
+
 test("only usable review text counts: malformed parts and fully scrubbed replies save no file", async () => {
   for (const text of [{ problem: "not text" }, "See https://example.org/?token=example", "\u0001", "[PRIVATE]private reply[/PRIVATE]"]) {
     await scenario(async (s) => {
@@ -523,6 +619,44 @@ test("the model roster cannot redirect an already prepared second request", () =
   };
   expect((await s.send()).code).toBe(0);
   expect(s.calls.map((c) => c.url)).toEqual(plan.components.recipients.map((r) => r.endpoint_url));
+}));
+
+test("a directory link with trailing separators is refused before chmod, writing or sending", () => scenario(async (s) => {
+  await s.approve();
+  const target = join(s.root, "empty");
+  mkdirSync(target);
+  chmodSync(target, 0o755);
+  symlinkSync(target, s.out);
+  for (const suffix of ["/", "///", "/.", ""]) {
+    const result = await s.cli(s.file, "--consent", s.path, "--out", s.out + suffix);
+    expect(result.stderr).toContain("E_OUT_SYMLINK_OR_LOCKED");
+    expect(s.calls).toHaveLength(0);
+    expect(statSync(target).mode & 0o777).toBe(0o755);
+    expect(readdirSync(target)).toEqual([]);
+  }
+}));
+
+test("a linked ancestor is refused even before creating missing descendants", () => scenario(async (s) => {
+  await s.approve();
+  const target = join(s.root, "empty");
+  mkdirSync(target);
+  symlinkSync(target, s.out);
+  for (const suffix of ["/new/review/", "/../other"]) {
+    const result = await s.cli(s.file, "--consent", s.path, "--out", s.out + suffix);
+    expect(result.code).toBe(2);
+    expect(s.calls).toHaveLength(0);
+    expect(readdirSync(target)).toEqual([]);
+    expect(existsSync(join(s.root, "other"))).toBe(false);
+  }
+}));
+
+test("a fresh nested output with a trailing slash still saves the approved review", () => scenario(async (s) => {
+  await s.approve();
+  const out = join(s.out, "fresh");
+  expect((await s.cli(s.file, "--consent", s.path, "--out", out + "/")).code).toBe(0);
+  expect(s.calls).toHaveLength(2);
+  expect(statSync(out).mode & 0o777).toBe(0o700);
+  expect(readdirSync(out).sort()).toEqual(["1-o-1.md", "2-a-1.md", "summary.json"]);
 }));
 
 test("symlinked output and a lost lock both fail without overwriting the other writer", async () => {

@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 import { createHash, randomUUID } from "node:crypto";
-import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, parse, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { askModel, loadRoster, modelFor, panel, prepareRequest, validateRoster } from "../../../lib/models.mjs";
 
@@ -99,6 +99,8 @@ export function reviewFile(index, modelId) {
 }
 
 const REDACTED = "[REDACTED PRIVATE EXCERPT]";
+const OMISSION = /(\[REDACTED(?: PRIVATE EXCERPT| SECRET)?\])/g;
+const hasProse = (text) => /[\p{L}\p{N}]/u.test(text.replace(OMISSION, ""));
 const MODEL_ID = /^[A-Za-z0-9._:@/-]{1,128}$/;
 const HASH = /^sha256:[a-f0-9]{64}$/;
 const REPLAN = "Show a fresh --plan to the author and record new consent only after they agree.";
@@ -178,15 +180,22 @@ function sanitizer(env, literals, publicCopies) {
   const phrases = [...new Set(literals)].filter((s) => s.replace(/\s/g, "").length >= 6);
   function scrub(text) {
     let result = String(text ?? "");
+    function conceal(match, literal, mask) {
+      if (![REDACTED, "[REDACTED SECRET]", "[REDACTED]"].some((label) => label.includes(literal))) {
+        result = result.replaceAll(match, mask);
+        return;
+      }
+      result = result.split(OMISSION).map((part, i) => i % 2 ? part : part.replaceAll(match, mask)).join("");
+    }
     for (const phrase of phrases) {
-      result = result.replaceAll(phrase, REDACTED);
+      if (result.includes(phrase)) conceal(phrase, phrase, REDACTED);
       const collapsed = phrase.replace(/\s+/g, " ");
       if (collapsed.includes(" ") && result.replace(/\s+/g, " ").includes(collapsed)) {
         const pattern = collapsed.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replaceAll(" ", "\\s+");
-        result = result.replace(new RegExp(pattern, "g"), REDACTED);
+        conceal(new RegExp(pattern, "g"), collapsed, REDACTED);
       }
     }
-    for (const key of keys) result = result.replaceAll(key, "[REDACTED SECRET]");
+    for (const key of keys) if (result.includes(key)) conceal(key, key, "[REDACTED SECRET]");
     return result;
   }
   function output(value) {
@@ -271,7 +280,7 @@ export function prepareReview(essay, options = {}) {
   const { scrub, output } = sanitizer(env, [...draft.literals, ...audience.literals], [draft.text, audience.text]);
   const text = scrub(draft.text);
   const rendered = scrub(audience.text) || null;
-  if (!text.replaceAll(REDACTED, "").trim()) return failure("E_DRAFT_EMPTY_AFTER_REDACTION", "draft is empty after redaction", "Include reviewable public prose.");
+  if (!hasProse(text)) return failure("E_DRAFT_EMPTY_AFTER_REDACTION", "draft is empty after redaction", "Include reviewable public prose.");
   if (text.length > maxChars) return failure("E_DRAFT_TOO_LONG", `draft is ${text.length} characters, over the ${maxChars}-character cap`, "Shorten the review copy or agree a higher cap.");
   if (rendered?.length > 500) return failure("E_VENUE_TOO_LONG", `venue is ${rendered.length} characters`, "Shorten --venue to 500 characters.");
   const selected = selectModels(models, env, roster, output);
@@ -453,7 +462,7 @@ async function dispatch(prepared, options) {
     const entry = { model: id, label, provider, attempts, ok: Boolean(v.ok), refused: Boolean(v.refused), truncated: Boolean(v.truncated) };
     if (!v.ok) return { ...entry, ...providerFailure(v, output) };
     const text = typeof v.text === "string" ? output(v.text) : "";
-    if (!text.replace(/\[REDACTED(?: PRIVATE EXCERPT| SECRET)?\]/g, "").trim()) {
+    if (!hasProse(text)) {
       return { ...entry, ok: false, code: "E_PROVIDER", error: "no usable review text after redaction", fix: RECONCILE, side_effects: "sent" };
     }
     const served = typeof v.served === "string" && MODEL_ID.test(v.served) && output(v.served) === v.served ? v.served : "unknown";
@@ -657,20 +666,40 @@ function record(essay, options) {
   return { ...plan, recorded_via: r.recorded_via, expires_at: r.expires_at };
 }
 
-export function prepareOutDir(out) {
+function checkedOutput(path) {
+  const root = parse(path).root;
+  let out = root || ".";
+  for (const part of path.slice(root.length).split(sep === "\\" ? /[\\/]/ : "/")) {
+    if (!part || part === ".") continue;
+    out = join(out, part);
+    const entry = stat(out);
+    if (entry && !entry.isDirectory()) throw new Error("not a directory");
+  }
+  return out;
+}
+
+export function prepareOutDir(path) {
   let created = false;
+  let out;
   try {
+    out = checkedOutput(path);
     const previous = stat(out);
     if (previous && (!previous.isDirectory() || readdirSync(out).length)) throw new Error("not fresh");
     if (!previous) created = Boolean(mkdirSync(out, { recursive: true, mode: 0o700 }));
-    const dir = lstatSync(out);
-    if (!dir.isDirectory()) throw new Error("not directory");
-    chmodSync(out, 0o700);
+    const fd = openSync(checkedOutput(out), constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+    let dir;
+    try {
+      dir = fstatSync(fd);
+      if (!dir.isDirectory() || (previous && !same(previous, dir))) throw new Error("output changed");
+      fchmodSync(fd, 0o700);
+    } finally {
+      closeSync(fd);
+    }
     const lockPath = join(out, ".review-run.lock");
     const lock = exclusive(lockPath, "");
     try {
-      if (!same(stat(out), dir) || !same(stat(lockPath), lock) || readdirSync(out).length !== 1) throw new Error("output changed");
-      return { ok: true, created, dir, lockPath, lock };
+      if (!same(stat(checkedOutput(out)), dir) || !same(stat(lockPath), lock) || readdirSync(out).length !== 1) throw new Error("output changed");
+      return { ok: true, out, created, dir, lockPath, lock };
     } catch (err) {
       removeOwned(lockPath, lock);
       throw err;
@@ -681,10 +710,11 @@ export function prepareOutDir(out) {
   }
 }
 
-function publish(out, prep, result) {
+function publish(prep, result) {
+  const { out } = prep;
   const written = [];
   function save(file, data) {
-    if (!same(stat(out), prep.dir) || !same(stat(prep.lockPath), prep.lock)) throw new Error("lost lock");
+    if (!same(stat(checkedOutput(out)), prep.dir) || !same(stat(prep.lockPath), prep.lock)) throw new Error("lost lock");
     const id = exclusive(join(out, file), data);
     written.push([join(out, file), id]);
   }
@@ -755,13 +785,13 @@ export async function cli(argv, {
       if (result.ok) {
         operation = "publish";
         result = publicationCheck(prepared, result, signal);
-        if (result.ok) result = publish(out, prep, result);
+        if (result.ok) result = publish(prep, result);
       }
       print(result);
       return result.ok ? 0 : fail(result, result.attempts ? 1 : 2);
     } finally {
       removeOwned(prep.lockPath, prep.lock);
-      if (prep.created) { try { rmdirSync(out); } catch {} }
+      if (prep.created) { try { rmdirSync(prep.out); } catch {} }
     }
   } catch (err) {
     const frames = String(err?.stack).match(/(?:review|models)\.mjs:\d+:\d+/g)?.join("\n") || "no local frames";
