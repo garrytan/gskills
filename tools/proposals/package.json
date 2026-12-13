@@ -1,0 +1,9 @@
+{
+  "name": "offline-proposal-checks",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "ajv": "8.20.0",
+    "fast-json-patch": "3.1.1"
+  }
+}
