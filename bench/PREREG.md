@@ -3135,3 +3135,65 @@ Add verified `openai:gpt-6.3-astra` pricing to `@gskills/core` and update the ac
 On the clean commit containing this amendment (preserving all prior counted runs verbatim), run both `--counted --engine core` installations on rebuilt `@gskills/core@1.2.0+r4` (`engine_sha256` `ddd57a7dc5c5`) paired against Amendment 161 (`--previous bench/results/wave2-editable-triggers-v4-r5` and `--previous bench/results/wave2-editable-triggers-v4-r5-all-sets`) with pinned `gbrain@54bee78af91a/skills` (subtree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`) and pinned `gstack` `50cc29670097` (65 Claude / 62 Codex skills), `--gskills skills`, unchanged `coverage/gbrain-skills.json`, all 3,008 rows, all four setups (`claude-code`, `claude-code+gstack`, `codex`, `codex+gstack`), `--parity 40`, `--replay`, and no model router (`$0` external API spend). Write default to `bench/results/v4-gate-bridge-14` (`--label v4-gate-bridge-14`) and all-sets to `bench/results/v4-gate-bridge-14-all-sets` (`--label v4-gate-bridge-14-all-sets --sets all`).
 
 Require both runs to pass the 3-point wave gate (exit code `!= 4`), `40/40` canonical `scoreRow` parity (`0` mismatches, `0` errors) across all 8 setups, qualification (`unqualified(...) === []`), exit `0` from `bun bench/gate.ts bench/results/v4-gate-bridge-14 --sets-dir bench/results/v4-gate-bridge-14-all-sets --bridge-base bench/results/v4-gate-bridge-13 --bridge-all-sets bench/results/v4-gate-bridge-13-all-sets` (`16/16` cells pass cumulative `<= 1.00`-point carry limit against `bench/gate.json`'s active `v4-gate-bridge-13` / `v4-gate-bridge-13-all-sets` baseline), and exit `0` from `bun bench/recount.ts`. Upon passing, archive `core-1.2.0-r4-8d53e37bedc8` into `archived_epochs[]`, append the closed `v4-gate-bridge-13 -> v4-gate-bridge-14` carry segment to `segments[]`, advance `bench/gate.json` baseline to `bench/results/v4-gate-bridge-14` and `bench/results/v4-gate-bridge-14-all-sets`, add `reset('wave2-editable-triggers-v4-r5', 'v4-gate-bridge-14', { heading: 'Amendment 162', filterCurrentRows: false })` to `bench/recount.ts`, update `bench/README.md` and `test/bench/{gate,prereg,recount}.test.ts`, and commit the receipts, summaries, and slimmed held-out rows.
+
+## Amendment 163 (2026-12-13): Reject repeated privacy fields during article enrichment
+
+Everything above this heading is unchanged. This amendment precedes both counted runs. No held-out row was opened or scored to write it.
+
+### Scope
+
+With `--skip-private`, an article or concept could become eligible when a later frontmatter field replaced a restrictive value. Reject repeated top-level `visibility`, `audience` or `sensitivity` keys before folding values in `skills/post-ingestion-enrichment/scripts/extract-signals.mjs`. Add offline request-spy tests for both orders, article text, concept titles and changes since preview. Keep single-field behavior, optional defaults and local naming unchanged. The script is a gate input even though the catalog is unchanged. No edits to routing, skill descriptions, install sets, coverage, engine, baselines, rows or prior receipts.
+
+### Counted runs and decision rule
+
+On the clean commit containing this amendment, run both `--counted --engine core` installations against Amendment 162 (`--previous bench/results/v4-gate-bridge-14` and its `-all-sets` partner). Use unchanged `@gskills/core@1.2.0+r4` (`engine_sha256` `ddd57a7dc5c5fee17cd0187e35f22ece20852767ca603d40eca45f98571ff821`), `gbrain@54bee78af91a/skills` (tree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`), installed `gstack` `50cc29670097`, `--gskills skills`, all 3,008 rows and all four standard setups. Use `--parity 40 --replay` without a model router or paid calls. Write labels `enrichment-privacy-fields-v4` and `enrichment-privacy-fields-v4-all-sets` (`--sets all`) under `bench/results/`.
+
+Require the 3-point wave gate on both runs (exit 0 or 3), 40/40 parity with no errors in every setup, both receipts qualified, and exit 0 from `bun bench/gate.ts bench/results/enrichment-privacy-fields-v4 --sets-dir bench/results/enrichment-privacy-fields-v4-all-sets` (16/16 cells, cumulative carry at most 1.00 point against the unchanged `bench/gate.json` baseline) and `bun bench/recount.ts`. Preserve the measured commit, update the preregistration hash and receipt inventory tests, and archive the two runs without changing prior results.
+
+## Amendment 164 (2026-12-13): Require real video and decodable frames in edit-reverse
+
+Everything above this heading is unchanged. This amendment precedes both counted runs. No held-out row was opened or scored to write it.
+
+### Scope
+
+An audio file with cover art could produce a successful analysis listing a missing JPEG or a cut with no video. In `skills/edit-reverse/scripts/edit.mjs`, require a video timeline for analysis and source clips, exclude attached pictures from stream selection, and verify each newly extracted frame before publishing reports or a manifest. Keep audio music beds valid. Add offline regression tests. The script is a gate input; routing, descriptions, install sets, engine, coverage, baselines and rows stay unchanged.
+
+### Counted runs and decision rule
+
+On the clean commit containing this amendment, run both `--counted --engine core` installations against Amendment 163 (`--previous bench/results/enrichment-privacy-fields-v4` and its `-all-sets` partner). Use `@gskills/core@1.2.0+r4` (`engine_sha256` `ddd57a7dc5c5fee17cd0187e35f22ece20852767ca603d40eca45f98571ff821`), `gbrain@54bee78af91a/skills` (tree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`), installed `gstack` `50cc29670097`, `--gskills skills`, all 3,008 rows, all four standard setups and `--parity 40 --replay`. No model router or paid calls. Write `edit-video-frames-v4` and `edit-video-frames-v4-all-sets` (`--sets all`) under `bench/results/`.
+
+Require both 3-point wave gates (exit 0 or 3; report release bars separately), 40/40 parity without errors in every setup, both receipts qualified, and exit 0 from `bun bench/gate.ts bench/results/edit-video-frames-v4 --sets-dir bench/results/edit-video-frames-v4-all-sets` (16/16 cells, cumulative limit 1.00 point against the unchanged `v4-gate-bridge-14` pair in `bench/gate.json`) and `bun bench/recount.ts`. Preserve the measured commit, update the preregistration hash and receipt inventory tests, and archive both runs without changing prior results.
+
+## Amendment 165 (2026-12-13): Check for a video frame in the rendered cut
+
+Everything above this heading and both Amendment 164 runs stay unchanged. This amendment precedes both new counted runs.
+
+### Scope
+
+A source with an unknown duration can yield a cut containing only audio even when the renderer succeeds. In `skills/edit-reverse/scripts/edit.mjs`, decode one video frame from the staged cut before publishing it. Fail without replacing a prior cut if the file is missing or produces no video frame. Keep valid sources with unknown duration eligible. Add offline regression coverage. No changes to the resolver, catalog, sets, rows, engine or gate baseline.
+
+### Counted runs and decision rule
+
+On the clean commit containing this amendment, repeat Amendment 164's two `--counted --engine core` runs with the same engine hash, pinned GBrain and gstack installations, all 3,008 rows, all four setups, `--parity 40 --replay` and no model router or paid calls. Pair against Amendment 164 using `--previous bench/results/edit-video-frames-v4` and its `-all-sets` partner. Archive `edit-video-frames-v4-r2` and `edit-video-frames-v4-r2-all-sets` (`--sets all`) in `bench/results/`.
+
+Require both 3-point wave gates (exit 0 or 3, separate from release bars), 40/40 parity without errors in every setup, both receipts qualified, and exit 0 from `bun bench/gate.ts bench/results/edit-video-frames-v4-r2 --sets-dir bench/results/edit-video-frames-v4-r2-all-sets` (16/16 cells, cumulative limit 1.00 point against the unchanged `v4-gate-bridge-14` pair) and `bun bench/recount.ts`. Preserve both measured commits and update the preregistration hash and receipt inventory tests.
+
+## Amendment 166 (2026-12-13): Optional plain-English checks
+
+Everything above this heading and the prior measurements stay unchanged. This amendment precedes both counted runs.
+
+### Behavior changes
+
+| Command | Before | After |
+| --- | --- | --- |
+| Existing `plain-check.mjs` commands, including `--json` and `--max-words N` | Mechanical prose flags | Same bytes and exit codes; no edits to quotations or other input |
+| `--checks=cliche,filler,hedge,cadence` (any subset), `--checks=all` or `--strict` | Unknown option | Add selected diagnostics; the last two forms enable all four |
+| `--disable <rule-id>` or `--config <json>` | Unknown option | Suppress individual rules or configure checks and sentence-length variation; opt-in JSON includes effective settings |
+
+Only the optional writing skill's script and usage change. No changes to default skills, membership, resolver, catalog metadata, benchmark rows or gates.
+
+### Counted runs and decision rule
+
+On the clean commit containing this amendment, run both `--counted --engine core` installations with `--gskills skills`, all 3,008 rows, all four setups, `--parity 40 --replay`, no model router and no paid calls. Keep `@gskills/core@1.2.0+r4` (`ddd57a7dc5c5fee17cd0187e35f22ece20852767ca603d40eca45f98571ff821`), GBrain `54bee78af91a07f14aee87af707d9a72a7592f32` skills tree `b018ddb3bbef6c9522c19d3b5d90496a1d443808` and installed gstack profiles `50cc296700977b64c8c37ac0dbcb7e6250d1f302`. Pair with `--previous bench/results/edit-video-frames-v4-r2` and its `-all-sets` partner. Archive `plain-english-v4` and `plain-english-v4-all-sets` (`--sets all`) under `bench/results/`.
+
+Require both 3-point wave gates (exit 0 or 3; report release bars separately), 40/40 parity with no errors in every setup, both receipts qualified and `bun bench/gate.ts bench/results/plain-english-v4 --sets-dir bench/results/plain-english-v4-all-sets` passing all 16 cells including carry against the unchanged `v4-gate-bridge-14` pair (1.00 point cumulative limit). Require exit 0 from `bun bench/recount.ts`. Preserve the measured commit and update the preregistration hash and inventory tests.

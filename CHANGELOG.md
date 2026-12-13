@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `govuk-style` can now flag clichés, filler, stacked hedges and repetitive sentence lengths with `plain-check.mjs --strict` or individual `--checks`. Existing commands keep their output.
+
 - Added consumer-neutral `credentials:` and required `mutating:` frontmatter across 35 unlocked `SKILL.md` files (leaving all 20 locked GBrain-origin skills byte-identical), and updated `lib/load-check.mjs` (`KEYS_VERSION: 2026-12-07`) and `tools/check/rules/` (`frontmatter`, `env-keys`, `brain-modes`) to validate credential requirements and reject secret-looking literals.
 - Added `brain_mode: "optional"` support in `brain-modes.json` and fixed 17 misclassifications (`2` false positives to `none`, `15` hybrid skills to `optional`), raising standalone skill coverage from 65 to 82 of 129 skills (47 remaining `brain_mode: "required"` unlock via `gskills link-brain`).
 - Added readiness-first `@gskills/core/credentials` (`CredentialProvider`, `EnvCredentialProvider`, `GBrainCliCredentialProvider`, `CompositeCredentialProvider`, `parseCredentialRequirements`, `aggregateReadiness`, `looksLikeSecret`, `CredentialError`), `runCredentialProviderContractTests` on `@gskills/core/testing`, and bounded YAML parser export `@gskills/core/yaml` (`loadBoundedYaml`, `extractFrontmatter`, 64 KiB cap, depth <= 8, anchor/alias rejection) in `packages/core/` and rebuilt `lib/core/`.

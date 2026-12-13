@@ -34,10 +34,17 @@ function listMd(dir, brainReal) {
   return out;
 }
 
-function front(text) {
+function front(text, { rejectRepeatedPrivacy = false } = {}) {
   const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
   const data = {};
   if (!m) return data;
+  if (rejectRepeatedPrivacy) {
+    const seen = new Set();
+    for (const [, key] of m[1].matchAll(/^["']?(visibility|audience|sensitivity)["']?[ \t]*:/gm)) {
+      if (seen.has(key)) return null;
+      seen.add(key);
+    }
+  }
   let currentListKey = null;
   for (const line of m[1].split(/\r?\n/)) {
     if (currentListKey) {
@@ -93,9 +100,8 @@ function allAllowedValues(val, allowed, allowEmptyString = false) {
 }
 
 export function isPublicForExternalSend(text) {
-  if (!sourceIsNamed(text)) return false;
-  const data = front(text);
-  if (Object.hasOwn(data, "readers")) return false;
+  const data = front(text, { rejectRepeatedPrivacy: true });
+  if (!data || !hasWorldVisibility(data) || Object.hasOwn(data, "readers")) return false;
   if (Object.hasOwn(data, "sensitivity") && !allAllowedValues(data.sensitivity, PUBLIC_SENS, false)) return false;
   if (Object.hasOwn(data, "audience") && !allAllowedValues(data.audience, PUBLIC_AUDIENCE, true)) return false;
   return true;
@@ -175,10 +181,13 @@ export function appendUnder(text, heading, line, key) {
   return text.slice(0, end).replace(/\s*$/, "") + "\n" + line + "\n" + (next === -1 ? "" : "\n" + text.slice(end));
 }
 
-export function sourceIsNamed(text) {
-  const data = front(text);
+function hasWorldVisibility(data) {
   if (Object.hasOwn(data, "readable_by")) return false;
   return typeof data.visibility === "string" && data.visibility.trim().toLowerCase() === "world";
+}
+
+export function sourceIsNamed(text) {
+  return hasWorldVisibility(front(text));
 }
 
 const markerFor = (articleRel) => "<!-- source:" + createHash("sha256").update(toPosix(articleRel)).digest("hex").slice(0, 16) + " -->";

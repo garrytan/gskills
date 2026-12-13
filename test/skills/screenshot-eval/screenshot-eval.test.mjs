@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { WEIGHTS, buildPrompt, evaluateImage, fileGates, imageInfo, score } from "../../../skills/screenshot-eval/scripts/score.mjs";
 
 const png = (w, h) => { const b = Buffer.alloc(40); b.writeUInt32BE(0x89504e47, 0); b.writeUInt32BE(w, 16); b.writeUInt32BE(h, 20); return b; };
@@ -153,5 +155,262 @@ describe("screenshot-eval loop-2 hardening", () => {
     // Review-fix: malformed or header-only PNG (missing IDAT/IEND) fails closed in local --scores mode too
     expect((await evaluateImage(join(dir, "malformed.png"), { scoresFile: join(dir, "ship.json") })).ok).toBe(false);
     expect((await evaluateImage(join(dir, "header-only.png"), { scoresFile: join(dir, "ship.json") })).ok).toBe(false);
+  });
+});
+
+describe("screenshot-eval attribution and overlapping caps", () => {
+  const scoreCli = fileURLToPath(new URL("../../../skills/screenshot-eval/scripts/score.mjs", import.meta.url));
+  const strongChart = { stops_the_scroll: 9, readability: 8, hierarchy: 8, stands_alone: 8, color_contrast: 9, density: 8, framing: 9, visual_vs_text: 8 };
+  const shipChart = { stops_the_scroll: 9, readability: 10, hierarchy: 9, stands_alone: 9, color_contrast: 9, density: 9, framing: 10, visual_vs_text: 8 };
+  const weakChart = { stops_the_scroll: 5, readability: 4, hierarchy: 4, stands_alone: 4, color_contrast: 5, density: 5, framing: 5, visual_vs_text: 4 };
+  const validPng = (w, h) => {
+    const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const chunk = (type, data) => {
+      const len = Buffer.alloc(4);
+      len.writeUInt32BE(data.length, 0);
+      return Buffer.concat([len, Buffer.from(type, "ascii"), data, Buffer.alloc(4)]);
+    };
+    const ihdr = Buffer.alloc(13);
+    ihdr.writeUInt32BE(w, 0);
+    ihdr.writeUInt32BE(h, 4);
+    ihdr[8] = 8;
+    ihdr[9] = 2;
+    const idat = Buffer.from([0x78, 0x9c, 0x63, 0x00, 0x00, 0x00, 0x02, 0x00, 0x01]);
+    return Buffer.concat([sig, chunk("IHDR", ihdr), chunk("IDAT", idat), chunk("IEND", Buffer.alloc(0))]);
+  };
+
+  test("caps an unattributed data claim while leaving attributed and non-data controls uncapped", () => {
+    expect(score(strongChart, fine({ has_data_claim: true, source_visible: false }))).toEqual({
+      ok: true,
+      weighted: 8.4,
+      overall: 6,
+      caps: ["a data claim with no visible source (cap 6)"],
+      verdict: "needs work: fix the top three and score again",
+      gates: [],
+    });
+    expect(score(strongChart, fine({ has_data_claim: true, source_visible: true }))).toEqual({
+      ok: true,
+      weighted: 8.4,
+      overall: 8.4,
+      caps: [],
+      verdict: "post after the top one or two fixes",
+      gates: [],
+    });
+    expect(score(strongChart, fine({ has_data_claim: false, source_visible: false }))).toEqual({
+      ok: true,
+      weighted: 8.4,
+      overall: 8.4,
+      caps: [],
+      verdict: "post after the top one or two fixes",
+      gates: [],
+    });
+    expect(score(strongChart, fine({ has_data_claim: false, source_visible: true }))).toEqual({
+      ok: true,
+      weighted: 8.4,
+      overall: 8.4,
+      caps: [],
+      verdict: "post after the top one or two fixes",
+      gates: [],
+    });
+    expect(score(shipChart, fine({ has_data_claim: true, source_visible: true }))).toMatchObject({
+      ok: true, weighted: 9.2, overall: 9.2, caps: [], verdict: "ship it", gates: [],
+    });
+    expect(score(shipChart, fine({ has_data_claim: true, source_visible: false }))).toMatchObject({
+      ok: true,
+      weighted: 9.2,
+      overall: 6,
+      caps: ["a data claim with no visible source (cap 6)"],
+      verdict: "needs work: fix the top three and score again",
+      gates: [],
+    });
+  });
+
+  test("enforces strict below-6 cap boundary for stands_alone and readability", () => {
+    const attributed = fine({ has_data_claim: true, source_visible: true });
+    expect(score({ ...strongChart, stands_alone: 6 }, attributed)).toMatchObject({
+      ok: true, weighted: 8.1, overall: 8.1, caps: [], verdict: "post after the top one or two fixes",
+    });
+    expect(score({ ...strongChart, stands_alone: 5 }, attributed)).toMatchObject({
+      ok: true, weighted: 8, overall: 6, caps: ["does not stand alone (cap 6)"], verdict: "needs work: fix the top three and score again",
+    });
+    expect(score({ ...strongChart, stands_alone: 5.9 }, attributed)).toMatchObject({
+      ok: true, weighted: 8.1, overall: 6, caps: ["does not stand alone (cap 6)"], verdict: "needs work: fix the top three and score again",
+    });
+    expect(score({ ...strongChart, readability: 6 }, attributed)).toMatchObject({
+      ok: true, weighted: 8.1, overall: 8.1, caps: [], verdict: "post after the top one or two fixes",
+    });
+    expect(score({ ...strongChart, readability: 5.9 }, attributed)).toMatchObject({
+      ok: true, weighted: 8.1, overall: 6, caps: ["readability below 6 (cap 6)"], verdict: "needs work: fix the top three and score again",
+    });
+    expect(score({ ...strongChart, stands_alone: 6, readability: 6 }, attributed)).toMatchObject({
+      ok: true, weighted: 7.8, overall: 7.8, caps: [], verdict: "post after the top one or two fixes",
+    });
+  });
+
+  test("combines missing attribution with poor standalone readability, stricter caps, and sub-cap weighted scores", () => {
+    const poorStandalone = { ...strongChart, stands_alone: 5, readability: 5 };
+    expect(score(poorStandalone, fine({ has_data_claim: true, source_visible: false }))).toEqual({
+      ok: true,
+      weighted: 7.5,
+      overall: 6,
+      caps: ["readability below 6 (cap 6)", "does not stand alone (cap 6)", "a data claim with no visible source (cap 6)"],
+      verdict: "needs work: fix the top three and score again",
+      gates: [],
+    });
+    expect(score(poorStandalone, fine({ has_data_claim: true, source_visible: true }))).toEqual({
+      ok: true,
+      weighted: 7.5,
+      overall: 6,
+      caps: ["readability below 6 (cap 6)", "does not stand alone (cap 6)"],
+      verdict: "needs work: fix the top three and score again",
+      gates: [],
+    });
+    expect(score({ ...strongChart, stands_alone: 6, readability: 6 }, fine({ has_data_claim: true, source_visible: false }))).toEqual({
+      ok: true,
+      weighted: 7.8,
+      overall: 6,
+      caps: ["a data claim with no visible source (cap 6)"],
+      verdict: "needs work: fix the top three and score again",
+      gates: [],
+    });
+    expect(score({ ...strongChart, stands_alone: 5 }, fine({ has_data_claim: true, source_visible: false, key_content_survives_crop: false }))).toEqual({
+      ok: true,
+      weighted: 8,
+      overall: 5,
+      caps: ["does not stand alone (cap 6)", "a data claim with no visible source (cap 6)", "key content lost in the feed crop (cap 5)"],
+      verdict: "needs work: fix the top three and score again",
+      gates: [],
+    });
+
+    const allCaps = score(poorStandalone, fine({
+      has_data_claim: true,
+      source_visible: false,
+      key_content_survives_crop: false,
+      smallest_label_readable_at_preview: false,
+    }));
+    expect(allCaps).toMatchObject({
+      ok: true,
+      weighted: 7.5,
+      overall: 4,
+      caps: [
+        "readability below 6 (cap 6)",
+        "does not stand alone (cap 6)",
+        "a data claim with no visible source (cap 6)",
+        "key content lost in the feed crop (cap 5)",
+        "a label unreadable at preview size (cap 4)",
+      ],
+      verdict: "major rework",
+    });
+    expect(allCaps.gates).toHaveLength(1);
+    expect(allCaps.gates[0]).toStartWith("LEGIBILITY:");
+
+    expect(score(weakChart, fine({ has_data_claim: true, source_visible: false }))).toEqual({
+      ok: true,
+      weighted: 4.5,
+      overall: 4.5,
+      caps: ["readability below 6 (cap 6)", "does not stand alone (cap 6)", "a data claim with no visible source (cap 6)"],
+      verdict: "major rework",
+      gates: [],
+    });
+    expect(score(weakChart, fine({ has_data_claim: true, source_visible: false, key_content_survives_crop: false }))).toMatchObject({
+      ok: true, weighted: 4.5, overall: 4.5, verdict: "major rework", gates: [],
+    });
+    const weakIllegible = score(weakChart, fine({ has_data_claim: true, source_visible: false, smallest_label_readable_at_preview: false }));
+    expect(weakIllegible).toMatchObject({ ok: true, weighted: 4.5, overall: 4, verdict: "major rework" });
+    expect(weakIllegible.gates[0]).toStartWith("LEGIBILITY:");
+  });
+
+  test("enforces caps through offline evaluateImage and CLI exit codes without network calls", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "se-caps-"));
+    try {
+      const imgPath = join(dir, "chart.png");
+      writeFileSync(imgPath, validPng(1200, 675));
+
+      const writeScores = (name, payload) => {
+        const p = join(dir, name);
+        writeFileSync(p, JSON.stringify(payload));
+        return p;
+      };
+      const attributedPath = writeScores("attributed.json", {
+        scores: strongChart,
+        checks: fine({ has_data_claim: true, source_visible: true }),
+        fixes: ["Increase subtitle font size from 14 px to 16 px"],
+      });
+      const unattributedPath = writeScores("unattributed.json", {
+        scores: strongChart,
+        checks: fine({ has_data_claim: true, source_visible: false }),
+        fixes: ["Add a bottom source line with dataset name and date"],
+      });
+      const nonDataPath = writeScores("non-data.json", {
+        scores: strongChart,
+        checks: fine({ has_data_claim: false, source_visible: false }),
+        fixes: ["Trim outer padding slightly"],
+      });
+      const shipAttributedPath = writeScores("ship-attributed.json", {
+        scores: shipChart,
+        checks: fine({ has_data_claim: true, source_visible: true }),
+      });
+      const shipUnattributedNoFixPath = writeScores("ship-unattributed-nofix.json", {
+        scores: shipChart,
+        checks: fine({ has_data_claim: true, source_visible: false }),
+      });
+      const multiCapPath = writeScores("multi-cap.json", {
+        scores: { ...strongChart, stands_alone: 5 },
+        checks: fine({ has_data_claim: true, source_visible: false, key_content_survives_crop: false }),
+        fixes: ["Add source footer and move key label inside the central 80%"],
+      });
+
+      expect(await evaluateImage(imgPath, { scoresFile: attributedPath })).toMatchObject({
+        ok: true, model: "self", weighted: 8.4, overall: 8.4, caps: [], reject: false, verdict: "post after the top one or two fixes",
+      });
+      expect(await evaluateImage(imgPath, { scoresFile: unattributedPath })).toMatchObject({
+        ok: true,
+        model: "self",
+        weighted: 8.4,
+        overall: 6,
+        caps: ["a data claim with no visible source (cap 6)"],
+        reject: false,
+        verdict: "needs work: fix the top three and score again",
+      });
+      expect(await evaluateImage(imgPath, { scoresFile: shipAttributedPath })).toMatchObject({
+        ok: true, weighted: 9.2, overall: 9.2, caps: [], reject: false, verdict: "ship it",
+      });
+      const cappedMissingFixes = await evaluateImage(imgPath, { scoresFile: shipUnattributedNoFixPath });
+      expect(cappedMissingFixes.ok).toBe(false);
+      expect(cappedMissingFixes.error).toContain("fixes");
+
+      const runCli = (scoresPath) => {
+        const res = spawnSync(process.execPath, [scoreCli, imgPath, "--scores", scoresPath], { encoding: "utf8" });
+        expect(res.error).toBeUndefined();
+        expect(res.stderr).toBe("");
+        return { status: res.status, body: JSON.parse(res.stdout) };
+      };
+
+      const cliAttributed = runCli(attributedPath);
+      expect(cliAttributed.status).toBe(0);
+      expect(cliAttributed.body).toMatchObject({ ok: true, weighted: 8.4, overall: 8.4, caps: [], reject: false });
+
+      const cliNonData = runCli(nonDataPath);
+      expect(cliNonData.status).toBe(0);
+      expect(cliNonData.body).toMatchObject({ ok: true, weighted: 8.4, overall: 8.4, caps: [], reject: false });
+
+      const cliUnattributed = runCli(unattributedPath);
+      expect(cliUnattributed.status).toBe(3);
+      expect(cliUnattributed.body).toMatchObject({
+        ok: true, weighted: 8.4, overall: 6, caps: ["a data claim with no visible source (cap 6)"], reject: false,
+      });
+
+      const cliMultiCap = runCli(multiCapPath);
+      expect(cliMultiCap.status).toBe(3);
+      expect(cliMultiCap.body).toMatchObject({
+        ok: true,
+        weighted: 8,
+        overall: 5,
+        caps: ["does not stand alone (cap 6)", "a data claim with no visible source (cap 6)", "key content lost in the feed crop (cap 5)"],
+        reject: false,
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
