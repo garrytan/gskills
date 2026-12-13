@@ -49,6 +49,8 @@ const io = {
 
 export const USAGE = `Usage: gskills-eval <command> [options]
 
+  utility --help            Compare synthetic CSV inputs with required rules, expert help and local search; no model calls.
+                            utility --fixture csv|sparse|broken|unavailable --json or utility --reclaim [handle] --json
   init [skill]              Scaffold offline skills/<skill>/evals/ (manifest, precheck.mjs, smoke task, fixture).
                             Works offline before fetch with zero API keys (--skill <name>, --tier 1|2, --flagship, --force).
   check [skill]             Run offline Layer-1 checks and keyless two-sided artifact-only selftest on skills/<skill>/evals/
@@ -1658,6 +1660,7 @@ export async function main(argv: string[], env: Env = process.env): Promise<numb
   let release = () => {};
   try {
     if (!command || command === "--help" || command === "-h") return io.out(USAGE), 0;
+    if (command === "utility") return await (await import("./utility.ts")).utility(rest);
     if (command === "init") return offlineInit(rest);
     if (command === "check") return await offlineCheck(rest, env);
     if (command === "regrade") return await offlineRegrade(rest, env);
