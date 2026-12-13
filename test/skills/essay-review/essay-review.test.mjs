@@ -353,6 +353,47 @@ test("expiry between seats withholds the later call but returns the completed re
   expect(existsSync(s.out)).toBe(false);
 }));
 
+test("an overlapping venue omission requires replay of the original venue without storing the note", () => scenario(async (s) => {
+  const venue = "Readers [PRIVATE]museum[/PRIVATE]";
+  const plan = await s.cli(s.file, "--plan", "--venue", venue, "--plan-out", s.planFile);
+  expect(plan.data.next_step).toContain("repeat --venue");
+  expect(plan.stdout).not.toContain("museum");
+  const prefix = plan.data.approval_digest.slice(7, 15);
+  expect((await s.record(prefix, "--plan-in", s.planFile)).stderr).toContain("repeat --venue");
+  expect((await s.record(prefix, "--plan-in", s.planFile, "--venue", venue)).code).toBe(0);
+  expect(s.read(s.path)).not.toContain("museum");
+  expect((await s.send()).stderr).toContain("repeat --venue");
+  expect(s.calls).toHaveLength(0);
+  expect((await s.send("--venue", venue)).code).toBe(0);
+  for (const { body } of s.calls) expect(body).not.toContain("museum");
+}, "A museum proposal"));
+
+test("only usable review text counts: malformed parts and fully scrubbed replies save no file", async () => {
+  for (const text of [{ problem: "not text" }, "See https://example.org/?token=example", "\u0001", "[PRIVATE]private reply[/PRIVATE]"]) {
+    await scenario(async (s) => {
+      await s.approve();
+      s.onSend = (url) => reply(url, text);
+      const result = await s.send();
+      expect(result.data.reviews.map((r) => r.ok)).toEqual([false, false]);
+      expect(result.code).toBe(1);
+      expect(result.data.attempts).toBe(2);
+      expect(existsSync(s.out)).toBe(false);
+    });
+  }
+});
+
+test("an approval expiring during a live check never reaches the transport", async () => {
+  let time = clock + 1799999, checks = 0, calls = 0;
+  const consent = receipt(planReview("draft", base));
+  const result = await runReview("draft", {
+    ...base, consent, now: () => time,
+    checkConsent: () => { if (++checks === 2) time += 2; return true; },
+    fetchImpl: async (url) => { calls++; return reply(url); },
+  });
+  expect(calls).toBe(0);
+  expect(result.code).toBe("E_CONSENT_EXPIRED");
+});
+
 test("receipt replacement, deletion and revocation latch before the next POST and before saving", async () => {
   for (const action of ["replace", "delete", "revoke", "malformed", "late"]) {
     await scenario(async (s) => {

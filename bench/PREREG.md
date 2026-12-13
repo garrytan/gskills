@@ -3163,3 +3163,17 @@ Bind essay review to the redacted draft, venue and actual model destinations, ch
 On the clean commit containing this amendment, run both `--counted --engine core` installations paired with Amendment 163 (`--previous bench/results/enrichment-privacy-fields-v4` and its `-all-sets` partner). Use `@gskills/core@1.2.0+r4` (`engine_sha256` `ddd57a7dc5c5fee17cd0187e35f22ece20852767ca603d40eca45f98571ff821`), `gbrain@54bee78af91a/skills` (tree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`), the installed layouts from `gstack` `50cc29670097`, `--gskills skills`, all 3,008 rows and all four standard setups. Use `--parity 40 --replay` with no model router or paid calls. Write `essay-review-consent-v4` and `essay-review-consent-v4-all-sets` (`--sets all`) under `bench/results/`.
 
 Require the 3-point wave gate on both runs (exit 0 or 3), 40/40 parity and no errors in every setup, qualified receipts, and exit 0 from `bun bench/gate.ts bench/results/essay-review-consent-v4 --sets-dir bench/results/essay-review-consent-v4-all-sets` (16/16 cells, cumulative carry at most 1.00 point against the unchanged `v4-gate-bridge-14` baseline) and `bun bench/recount.ts`. Preserve the measured commit and both runs; update the preregistration hash and inventory tests. Do not reset the baseline.
+
+## Amendment 165 (2026-12-13): Recheck consent and review completion at the point of use
+
+Everything above this heading and both Amendment 164 runs remain unchanged. This amendment precedes measuring the correction. No held-out examples were opened to write it.
+
+### Scope
+
+In `skills/essay-review/scripts/review.mjs` check time after reading live approval, recheck output freshness under lock, report a missing original venue when an omission overlaps draft text, and exclude wholly suppressed replies from completed reviews. In `lib/models.mjs` reject malformed text parts and close unused retry responses for prepared requests. Add offline checks. No changes to `SKILL.md`, catalogs, rows, routing, engine, baselines or bars.
+
+### Counted runs and decision rule
+
+On the clean correction commit repeat Amendment 164's two `--counted --engine core` installations and pinned inputs, including `gbrain@54bee78af91a/skills`, installed `gstack` `50cc29670097`, all 3,008 rows, four standard setups, `--parity 40 --replay` and no paid calls. Pair against `--previous bench/results/essay-review-consent-v4` and its `-all-sets` partner. Use labels `essay-review-consent-v4-r2` and `essay-review-consent-v4-r2-all-sets` (`--sets all`).
+
+Require both receipts qualified, both 3-point wave checks passing (exit 0 or 3), 40/40 parity with no errors per setup, and exit 0 from `bun bench/gate.ts bench/results/essay-review-consent-v4-r2 --sets-dir bench/results/essay-review-consent-v4-r2-all-sets` (16/16 cells, cumulative carry at most 1.00 point against the unchanged bridge 14 baseline) and `bun bench/recount.ts`. Keep both measured commits and archive all results; update the preregistration hash and inventory tests without a reset.

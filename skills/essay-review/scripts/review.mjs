@@ -102,6 +102,7 @@ const REDACTED = "[REDACTED PRIVATE EXCERPT]";
 const MODEL_ID = /^[A-Za-z0-9._:@/-]{1,128}$/;
 const HASH = /^sha256:[a-f0-9]{64}$/;
 const REPLAN = "Show a fresh --plan to the author and record new consent only after they agree.";
+const REPEAT_VENUE = "If venue omissions also appear in the draft, repeat --venue at recording and dispatch.";
 const RECONCILE = "Check earlier sends and billing before any manual retry.";
 const RETRY = new Set([429, 503, 529]);
 const INHERITED_VENUE = Symbol();
@@ -119,7 +120,7 @@ function parsePrivateMarkers(raw, source, publicCopies = []) {
   function malformed(index, kind) {
     const lines = raw.slice(0, index).split(/\r\n?|\n/);
     return failure("E_PRIVATE_MARKER_MALFORMED", `${source} line ${lines.length}, column ${lines.at(-1).length + 1}: ${kind} private marker`,
-      "Close the span with its matching marker or remove the entire private passage from this review copy, then inspect --plan.");
+      "Close the span with its matching marker or remove the entire private passage from this review copy. For a literal marker, escape it with a backslash. Inspect --plan.");
   }
   for (let m; (m = start.exec(raw));) {
     let slash = m.index;
@@ -288,7 +289,8 @@ export function prepareReview(essay, options = {}) {
     private_keyword_warning: { draft: draft.warnings, venue: audience.warnings },
     calls: reviewers.length, max_attempts_per_recipient: 2, single_model: reviewers.length === 1,
     consent_reuse: "ttl-bounded-per-fresh-out-dir", consent_required: true, inputs, components, reviewers,
-    next_step: (draft.spans ? "" : "No private markers found in the draft; the full draft will be sent. ") +
+    next_step: (draft.spans || text !== draft.text ? "" : "No private markers found in the draft; the full draft will be sent. ") +
+      (audience.spans ? REPEAT_VENUE + " " : "") +
       (preview !== text ? "Inspect --print-redacted for the full review copy. " : "") +
       "Show the author the review copy and recipients. Record only the eight digest digits they confirm.",
   };
@@ -375,7 +377,7 @@ function mismatch(plan, receipt) {
       })) changed.push("--models or destinations");
   else if (!isDeepStrictEqual(a.recipients, b.recipients)) changed.push("request body");
   if (changed.length || plan.approval_digest !== receipt.approval_digest || !isDeepStrictEqual(plan.inputs, receipt.inputs)) {
-    return failure("E_CONSENT_MISMATCH", "approval differs: " + (changed.join(", ") || "inputs"), REPLAN);
+    return failure("E_CONSENT_MISMATCH", "approval differs: " + (changed.join(", ") || "inputs"), REPEAT_VENUE + " " + REPLAN);
   }
 }
 
@@ -387,12 +389,12 @@ function authorize(essay, options) {
     if (stopped && (!publishing || stopped.code !== "E_CONSENT_EXPIRED")) return stopped;
     if (signal?.aborted) return stopped = revoked();
     try {
-      const time = publishing ? null : Number(now());
       const live = consentPath ? JSON.parse(regularFile(consentPath)) : consent;
       if (!validReceipt(live)) return stopped = pinned ? revoked() : invalidConsent();
       if (live.status !== "approved" || (pinned && !isDeepStrictEqual(live, pinned))) return stopped = revoked();
       if (!consentPath && checkConsent(structuredClone(live)) !== true) return stopped = revoked();
       if (!publishing) {
+        const time = Number(now());
         if (!Number.isFinite(time) || time < utc(live.approved_at)) return stopped = invalidConsent();
         if (time >= utc(live.expires_at)) return stopped = failure("E_CONSENT_EXPIRED", "approval expired", REPLAN);
       }
@@ -450,8 +452,12 @@ async function dispatch(prepared, options) {
     }
     const entry = { model: id, label, provider, attempts, ok: Boolean(v.ok), refused: Boolean(v.refused), truncated: Boolean(v.truncated) };
     if (!v.ok) return { ...entry, ...providerFailure(v, output) };
+    const text = typeof v.text === "string" ? output(v.text) : "";
+    if (!text.replace(/\[REDACTED(?: PRIVATE EXCERPT| SECRET)?\]/g, "").trim()) {
+      return { ...entry, ok: false, code: "E_PROVIDER", error: "no usable review text after redaction", fix: RECONCILE, side_effects: "sent" };
+    }
     const served = typeof v.served === "string" && MODEL_ID.test(v.served) && output(v.served) === v.served ? v.served : "unknown";
-    return { ...entry, served, text: output(v.text), side_effects: "sent" };
+    return { ...entry, served, text, side_effects: "sent" };
   }));
   const answered = reviews.filter((x) => x.ok).length;
   const attempts = reviews.reduce((sum, r) => sum + r.attempts, 0);
@@ -637,7 +643,7 @@ function record(essay, options) {
        (previous.redacted_preview !== plan.redacted_preview && previous.redacted_preview !== review.text) ||
        !isDeepStrictEqual(previous.reviewers, plan.reviewers)))) {
     return failure("E_CONSENT_DIGEST_MISMATCH", `approval does not match ${plan.approval_digest}; inputs: ${JSON.stringify(plan.inputs)}`,
-      "The plan changed since the author approved; show the new --plan to the author and use the prefix they confirm; never copy a prefix from your own re-plan.");
+      REPEAT_VENUE + " The plan changed since the author approved; show the new --plan to the author and use the prefix they confirm; never copy a prefix from your own re-plan.");
   }
   const issued = Number(now());
   const r = {
@@ -662,7 +668,13 @@ export function prepareOutDir(out) {
     chmodSync(out, 0o700);
     const lockPath = join(out, ".review-run.lock");
     const lock = exclusive(lockPath, "");
-    return { ok: true, created, dir, lockPath, lock };
+    try {
+      if (!same(stat(out), dir) || !same(stat(lockPath), lock) || readdirSync(out).length !== 1) throw new Error("output changed");
+      return { ok: true, created, dir, lockPath, lock };
+    } catch (err) {
+      removeOwned(lockPath, lock);
+      throw err;
+    }
   } catch {
     if (created) { try { rmdirSync(out); } catch {} }
     return { ok: false, code: 2, error: "output is not a fresh writable directory" };
