@@ -9,7 +9,8 @@ export function checkSpans(text, edges) {
     const range = `${start}:${end}`;
     requireValid(!seen.has(range), "repeated evidence");
     seen.add(range);
-    requireValid(start >= 0 && start < end && end <= bytes.length &&
+    requireValid(Number.isSafeInteger(start) && Number.isSafeInteger(end) &&
+      start >= 0 && start < end && end <= bytes.length &&
       bytes.subarray(start, end).equals(Buffer.from(quote)), "incorrect byte range");
   }
   requireValid(edges.filter(edge => edge.relation === "primary").length === 1, "expected one primary");

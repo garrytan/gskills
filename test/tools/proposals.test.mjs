@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { ATOM_TYPES, verifyBookAtoms } from "../../lib/books/verify.mjs";
 import { validateAtom } from "../../skills/content-atom-extractor/scripts/validate-atoms.mjs";
 import { canonical, decode, readPinned, sha } from "../../tools/proposals/contract.mjs";
-import { checkSpans } from "../../tools/proposals/stage.mjs";
+import { checkReply, checkRequest, checkSpans } from "../../tools/proposals/stage.mjs";
 import { bookText, checkBook, checkSocial } from "../../tools/proposals/render.mjs";
 
 const header = "Coastal atlas 🐚\r\n";
@@ -79,6 +79,7 @@ test("changing only the type exposes the existing Markdown validator's narrower 
   expect(validateAtom(card).problems).toEqual(["unknown atom_type strategy"]);
   expect(validateAtom(alternate)).toMatchObject({ ok: true, score: 0 });
   checkSocial(card, social, source);
+  checkSocial(card.replaceAll("\n", "\r\n"), social, source);
   checkSocial(alternate, { ...social, idea_type: "insight" }, source);
   expect(() => checkSocial(alternate, social, source)).toThrow();
 });
@@ -111,6 +112,30 @@ test("spans reject duplicate coordinates across relations and character indexes"
   expect(() => checkSpans(source, [edge, { ...edge, relation: "support" }])).toThrow("repeated");
   expect(() => checkSpans(source, [{ ...edge, start_byte: header.length }])).toThrow("byte range");
   expect(() => checkSpans(source, [{ ...edge, relation: "support" }])).toThrow("one primary");
+  for (const start_byte of [String(edge.start_byte), edge.start_byte + 0.5]) {
+    expect(() => checkSpans(source, [{ ...edge, start_byte }])).toThrow("byte range");
+  }
+});
+
+test("fingerprint, reply binding, uniqueness and size are independent of structural validation", () => {
+  const request = {
+    schema_version: "1", profile_version: "sample", input_ref: "survey", stage: "extract",
+    payload: { text: source, recipe: "single" },
+  };
+  request.input_sha256 = sha(canonical(request));
+  const reply = { ...request, payload: { proposals: [] } };
+  const encode = value => Buffer.from(canonical(value));
+  const observed = [];
+  const trace = name => observed.push(name);
+  checkRequest(request, trace);
+  expect(checkReply(request, encode(reply), trace)).toEqual(reply);
+  expect(observed).toEqual(["request", "response"]);
+  expect(() => checkRequest({ ...request, input_ref: "later" }, trace)).toThrow("fingerprint");
+  expect(() => checkReply(request, encode({ ...reply, input_ref: "later" }), trace)).toThrow("different request");
+  const item = { key: "gauge", evidence: [{ ...primary, relation: "primary" }] };
+  const repeated = { ...reply, payload: { proposals: [item, item] } };
+  expect(() => checkReply(request, encode(repeated), trace)).toThrow("duplicate proposal key");
+  expect(() => checkReply(request, Buffer.alloc(262145), trace)).toThrow("too large");
 });
 
 test("JSON pinning checks both artifacts; ambiguous or lossy JSON is refused", () => {

@@ -61,6 +61,7 @@ export function checkBook(markdown, view, source) {
 
 export function checkSocial(markdown, view, source) {
   checkProjection("social", view, source);
+  markdown = markdown.replace(/\r\n?/g, "\n");
   const fields = frontmatter(markdown);
   const body = section(markdown, "The Atom");
   matchRecord({ ...fields, body }, view, "social");
