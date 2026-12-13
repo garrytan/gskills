@@ -3149,3 +3149,17 @@ With `--skip-private`, an article or concept could become eligible when a later 
 On the clean commit containing this amendment, run both `--counted --engine core` installations against Amendment 162 (`--previous bench/results/v4-gate-bridge-14` and its `-all-sets` partner). Use unchanged `@gskills/core@1.2.0+r4` (`engine_sha256` `ddd57a7dc5c5fee17cd0187e35f22ece20852767ca603d40eca45f98571ff821`), `gbrain@54bee78af91a/skills` (tree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`), installed `gstack` `50cc29670097`, `--gskills skills`, all 3,008 rows and all four standard setups. Use `--parity 40 --replay` without a model router or paid calls. Write labels `enrichment-privacy-fields-v4` and `enrichment-privacy-fields-v4-all-sets` (`--sets all`) under `bench/results/`.
 
 Require the 3-point wave gate on both runs (exit 0 or 3), 40/40 parity with no errors in every setup, both receipts qualified, and exit 0 from `bun bench/gate.ts bench/results/enrichment-privacy-fields-v4 --sets-dir bench/results/enrichment-privacy-fields-v4-all-sets` (16/16 cells, cumulative carry at most 1.00 point against the unchanged `bench/gate.json` baseline) and `bun bench/recount.ts`. Preserve the measured commit, update the preregistration hash and receipt inventory tests, and archive the two runs without changing prior results.
+
+## Amendment 164 (2026-12-13): Require real video and decodable frames in edit-reverse
+
+Everything above this heading is unchanged. This amendment precedes both counted runs. No held-out row was opened or scored to write it.
+
+### Scope
+
+An audio file with cover art could produce a successful analysis listing a missing JPEG or a cut with no video. In `skills/edit-reverse/scripts/edit.mjs`, require a video timeline for analysis and source clips, exclude attached pictures from stream selection, and verify each newly extracted frame before publishing reports or a manifest. Keep audio music beds valid. Add offline regression tests. The script is a gate input; routing, descriptions, install sets, engine, coverage, baselines and rows stay unchanged.
+
+### Counted runs and decision rule
+
+On the clean commit containing this amendment, run both `--counted --engine core` installations against Amendment 163 (`--previous bench/results/enrichment-privacy-fields-v4` and its `-all-sets` partner). Use `@gskills/core@1.2.0+r4` (`engine_sha256` `ddd57a7dc5c5fee17cd0187e35f22ece20852767ca603d40eca45f98571ff821`), `gbrain@54bee78af91a/skills` (tree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`), installed `gstack` `50cc29670097`, `--gskills skills`, all 3,008 rows, all four standard setups and `--parity 40 --replay`. No model router or paid calls. Write `edit-video-frames-v4` and `edit-video-frames-v4-all-sets` (`--sets all`) under `bench/results/`.
+
+Require both 3-point wave gates (exit 0 or 3; report release bars separately), 40/40 parity without errors in every setup, both receipts qualified, and exit 0 from `bun bench/gate.ts bench/results/edit-video-frames-v4 --sets-dir bench/results/edit-video-frames-v4-all-sets` (16/16 cells, cumulative limit 1.00 point against the unchanged `v4-gate-bridge-14` pair in `bench/gate.json`) and `bun bench/recount.ts`. Preserve the measured commit, update the preregistration hash and receipt inventory tests, and archive both runs without changing prior results.

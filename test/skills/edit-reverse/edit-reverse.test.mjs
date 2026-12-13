@@ -14,6 +14,7 @@ function fakeRun({ audio = true, scene = ok("", "pts_time:4.0\npts_time:8.0"), q
     if (bin === "ffprobe") return ok(probeJson(audio));
     if (args.includes("-filter:v")) return scene;
     if (args.includes("-af")) return quiet;
+    if (args.includes("-frames:v")) writeFileSync(args.at(-1), "frame");
     return ok();
   };
   return { run, calls };
@@ -239,6 +240,75 @@ describe("edit-reverse: an output that is an input under another name", () => {
 });
 
 describe("edit-reverse: no partial numbers, and nothing fetched", () => {
+  for (const artwork of [false, true]) {
+    test(`rejects audio ${artwork ? "with" : "without"} cover art before running ffmpeg`, () => {
+      const d = video();
+      const src = join(d, "ref.mp4");
+      const streams = [{ codec_type: "audio" }];
+      if (artwork) streams.push({ codec_type: "video", disposition: { attached_pic: 1 } });
+      const calls = [];
+      const run = (bin, args) => {
+        calls.push([bin, ...args]);
+        if (bin === "ffprobe") return ok(JSON.stringify({ streams, format: { duration: "3" } }));
+        return ok();
+      };
+      expect(analyze(src, join(d, "out"), { run, frames: true }).error).toContain("no video stream");
+      expect(analyze(src, join(d, "out"), { run }).error).toContain("no video stream");
+      expect(build([{ src, in: 0, out: 2 }], join(d, "cut.mp4"), { run }).error).toContain("no video stream");
+      expect(calls.map(([bin]) => bin)).toEqual(["ffprobe", "ffprobe", "ffprobe"]);
+      expect(calls[0].join(" ")).toContain("stream_disposition=attached_pic");
+      expect(readdirSync(d)).toEqual(["ref.mp4"]);
+    });
+  }
+
+  test("uses the video timeline for duration, cuts and frames even when cover art comes first", () => {
+    const d = video();
+    const fake = fakeRun({ scene: ok() });
+    const run = (bin, args) => bin === "ffprobe" ? ok(JSON.stringify({ streams: [
+      { codec_type: "video", duration: "90", disposition: { attached_pic: 1 } },
+      { codec_type: "video", duration: "3", disposition: { attached_pic: 0 } },
+    ] })) : fake.run(bin, args);
+    const out = join(d, "out");
+    const result = analyze(join(d, "ref.mp4"), out, { run, frames: true });
+    expect(result.duration).toBe(3);
+    for (const flag of ["-filter:v", "-frames:v"]) {
+      const args = fake.calls.find((c) => c.includes(flag));
+      expect(args[args.indexOf("-map") + 1]).toBe("0:V:0");
+    }
+    expect(JSON.parse(readFileSync(join(out, "frames", ".edit-reverse-frames.json"))).files).toEqual(["001.jpg"]);
+    expect(readFileSync(join(out, "frames", "001.jpg"), "utf8")).toBe("frame");
+  });
+
+  for (const problem of ["missing", "empty", "undecodable"]) {
+    test(`a zero exit cannot publish or reuse stale files when frame two is ${problem}`, () => {
+      const d = video();
+      const src = join(d, "ref.mp4");
+      const out = join(d, "out");
+      const fake = fakeRun();
+      const run = (bin, args) => {
+        if (args.includes("-frames:v") && args.at(-1).endsWith("002.jpg")) {
+          if (problem !== "missing") writeFileSync(args.at(-1), problem === "empty" ? "" : "broken");
+          return ok();
+        }
+        if (args.includes("-i") && args[args.indexOf("-i") + 1].endsWith("002.jpg") && problem === "undecodable") {
+          return { status: 1, stderr: "invalid image" };
+        }
+        return fake.run(bin, args);
+      };
+      expect(analyze(src, out, { run, frames: true }).error).toContain("shot 2");
+      expect(readdirSync(d)).toEqual(["ref.mp4"]);
+      mkdirSync(join(out, "frames"), { recursive: true });
+      writeFileSync(join(out, "frames", "002.jpg"), "prior");
+      writeFileSync(join(out, "stats.json"), "prior stats");
+      expect(analyze(src, out, { run, frames: true, overwrite: true }).ok).toBe(false);
+      expect(readFileSync(join(out, "frames", "002.jpg"), "utf8")).toBe("prior");
+      expect(readFileSync(join(out, "stats.json"), "utf8")).toBe("prior stats");
+      expect(readdirSync(join(out, "frames"))).toEqual(["002.jpg"]);
+      expect(readdirSync(out).sort()).toEqual(["frames", "stats.json"]);
+      expect(readdirSync(d).sort()).toEqual(["out", "ref.mp4"]);
+    });
+  }
+
   test("a failed frame leaves no numbers behind in a new folder, and keeps the last good report in an overwritten one", () => {
     const d = video();
     const calls = [];
