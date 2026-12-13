@@ -43,7 +43,7 @@ export function checkBook(markdown, view, source) {
   checkProjection("book", view, source);
   const { ok, frontmatter: fields } = parseBoundedFrontmatter(markdown);
   requireValid(ok, "bad book header");
-  matchRecord(fields, view, "book");
+  matchRecord({ ...fields, body: view.claim }, view, "book");
   requireValid(!/^## Draft Angles\b/im.test(markdown), "private draft");
   const { quote, revision_sha256, start_byte, end_byte } = view.primary;
   const match = verifyQuoteInChunk(quote, source);
