@@ -7,8 +7,8 @@ import { EXIT_CODES, SkillError } from "../../../lib/skill-cli.mjs";
 import { findChrome, launch, NO_CHROME } from "./cdp.mjs";
 import { cssCheck } from "../../../lib/css-check.mjs";
 
-function measure() {
-  const root = document.scrollingElement;
+function measure(checkOverflow) {
+  const root = checkOverflow ? document.scrollingElement : null;
   const fonts = [];
   for (const el of document.querySelectorAll("p,li,label,button,input,textarea,select")) {
     if (!el.getClientRects().length || getComputedStyle(el).visibility !== "visible") continue;
@@ -18,12 +18,14 @@ function measure() {
   const active = document.activeElement;
   const focus = active && active !== document.body && active !== document.documentElement
     ? { tag: active.localName, outline: getComputedStyle(active).outline, shadow: getComputedStyle(active).boxShadow } : null;
-  const clipped = [document.documentElement, document.body].some(el => ["hidden", "clip"].includes(getComputedStyle(el).overflowX));
+  const overflow = root?.clientWidth ? {
+    scroll_width: root.scrollWidth, client_width: root.clientWidth,
+    clipped: [document.documentElement, document.body].some(el => ["hidden", "clip"].includes(getComputedStyle(el).overflowX)),
+  } : {};
   const incomplete = [...document.fonts].some(font => font.status === "error")
     || [...document.querySelectorAll('link[rel~="stylesheet"]:not([disabled])')].some(el => !el.sheet)
     || [...document.images].some(el => !el.complete || !el.naturalWidth);
-  return { url: location.href, ready: document.readyState, viewport: innerWidth, scroll_width: root.scrollWidth,
-    client_width: root.clientWidth, fonts, focus, incomplete, clipped };
+  return { url: location.href, ready: document.readyState, viewport: innerWidth, ...overflow, fonts, focus, incomplete };
 }
 
 async function render(path, flags, result) {
@@ -42,8 +44,9 @@ async function render(path, flags, result) {
     if (enabled("render/focus-indicator")) {
       for (const type of ["keyDown", "keyUp"]) await browser.page("Input.dispatchKeyEvent", { type, key: "Tab", windowsVirtualKeyCode: 9 });
     }
-    const { url: actual, ready, ...data } = await browser.evaluate(`(${measure})()`, { isolated: true });
-    if (actual !== url || ready !== "complete" || data.viewport !== 375 || !data.client_width || data.incomplete || browser.blocked.length) {
+    const checkOverflow = enabled("render/overflow-375");
+    const { url: actual, ready, ...data } = await browser.evaluate(`(${measure})(${checkOverflow})`, { isolated: true });
+    if (actual !== url || ready !== "complete" || data.viewport !== 375 || data.incomplete || browser.blocked.length) {
       throw new SkillError("GSKILLS_DOM_INCOMPLETE", "The page or its resources did not load completely.", {
         skill: "page-layout", exitCode: EXIT_CODES.UNAVAILABLE, fix: "Use a self-contained local HTML file without redirects or external assets.",
       });
@@ -52,7 +55,9 @@ async function render(path, flags, result) {
     data.chrome_major = browser.chromeMajor;
     data.scripts = false;
     const lines = [`Chrome ${browser.chromeMajor}, 375 × 812 CSS px, scripts off. Only this viewport was sampled.`];
-    if (enabled("render/overflow-375")) {
+    if (checkOverflow && !data.client_width) {
+      lines.push("render/overflow-375: needs_render (no measurable scroll root)");
+    } else if (checkOverflow) {
       const status = data.scroll_width > data.client_width ? "fail" : data.clipped ? "needs_render" : "pass";
       measurements.push({ rule_id: "render/overflow-375", status, evidence: { scroll: data.scroll_width, client: data.client_width } });
       lines.push(`render/overflow-375: ${status} (scroll ${data.scroll_width}px, client ${data.client_width}px)`);

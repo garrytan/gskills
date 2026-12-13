@@ -3215,3 +3215,15 @@ No changes to existing commands, default skills, set membership, resolver, routi
 Commit this amendment with the inputs before both runs. Run `--counted --engine core --gskills skills --parity 40 --replay` on all 3,008 rows and four setups, with no model calls. Use `@gskills/core@1.2.0+r4` (`ddd57a7dc5c5fee17cd0187e35f22ece20852767ca603d40eca45f98571ff821`), GBrain `54bee78af91a07f14aee87af707d9a72a7592f32` skills tree `b018ddb3bbef6c9522c19d3b5d90496a1d443808` and installed gstack profiles `50cc296700977b64c8c37ac0dbcb7e6250d1f302`. Pair `local-checks-v4` and `local-checks-v4-all-sets` (`--sets all`) with `--previous bench/results/plain-english-v4` and its `-all-sets` partner respectively.
 
 Require both receipts counted, 3-point wave gates passing (exit 0 or 3; report release bars separately), parity 40/40 and no errors in every setup. Require `bun bench/gate.ts bench/results/local-checks-v4 --sets-dir bench/results/local-checks-v4-all-sets` to pass all 16 cells including carry against the unchanged `v4-gate-bridge-14` pair (1.00 point limit) and `bun bench/recount.ts` to exit 0. Archive both under `bench/results/`, preserving the measured commit.
+
+## Amendment 168 (2026-12-13): Keep partial measurements without a scroll root
+
+### Behavior changes
+
+`dom-audit.mjs --render` used to stop on a quirks-mode page with no document scrolling element. Leave overflow pending when there is no width to measure. Do not read the scroll root if that check is disabled. Keep the other samples. No routing, membership, row, threshold or resolver changes.
+
+### Counted runs and decision rule
+
+Commit this correction and amendment before measuring. Preserve both Amendment 167 runs and their measured commit. Repeat its exact engine, comparator pins, 3,008 rows, four setups, `--counted --engine core --gskills skills --parity 40 --replay` and no model calls. Use `--previous bench/results/local-checks-v4` and its `-all-sets` partner. Archive `local-checks-v4-r2` and `local-checks-v4-r2-all-sets` (`--sets all`).
+
+Require both receipts counted, both 3-point wave gates passing (exit 0 or 3), parity 40/40 without errors per setup, and report the release bars separately. Require `bun bench/gate.ts bench/results/local-checks-v4-r2 --sets-dir bench/results/local-checks-v4-r2-all-sets` to pass all 16 cells including carry against the unchanged `v4-gate-bridge-14` pair (1.00 point limit), and `bun bench/recount.ts` to exit 0.

@@ -66,6 +66,24 @@ test.skipIf(!findChrome())("a missing local image produces no rendered verdict",
   expect(result.data.error.code).toBe("GSKILLS_DOM_INCOMPLETE");
 }, 60000);
 
+test.skipIf(!findChrome())("a missing scroll root leaves overflow pending without losing font and focus samples", () => {
+  const html = "<style>html,body{overflow:auto;height:100px}</style><p style='font-size:9px'>Details</p><button>Go</button>";
+  const audit = (prefix, ...flags) => run(REPO, page, prefix + html, "--render", "--no-sandbox", ...flags).data;
+  const overflow = data => data.render_checks.find(c => c.rule_id === "render/overflow-375");
+  const legacy = audit("");
+  expect(overflow(legacy).status).toBe("needs_render");
+  expect(legacy.sample.scroll_width).toBeUndefined();
+  expect(legacy.sample.fonts[0].px).toBe(9);
+  expect(legacy.sample.focus.tag).toBe("button");
+  const disabled = audit("", "--disable", "render/overflow-375");
+  expect(overflow(disabled)).toBeUndefined();
+  expect(disabled.sample.client_width).toBeUndefined();
+  expect(disabled.sample.focus.tag).toBe("button");
+  const standard = audit("<!doctype html>");
+  expect(standard.sample.client_width).toBeGreaterThan(0);
+  expect(overflow(standard).status).toBe("pass");
+}, 60000);
+
 test.skipIf(!findChrome())("trusted sample measures overflow, font size and first Tab, not contrast or focus visibility", () => {
   const sample = "<!doctype html><p style='width:600px;font-size:9px'>Details</p><button>Next</button>";
   const { status, data } = run(REPO, page, sample, "--render", "--no-sandbox", "--fail-on", "medium");
