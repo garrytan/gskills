@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as review from "../../../skills/essay-review/scripts/review.mjs";
@@ -22,6 +22,7 @@ const ENV = { OPENAI_API_KEY: "sample-openai-value", ANTHROPIC_API_KEY: "sample-
 const base = { env: ENV, roster: ROSTER };
 const clock = Date.parse("2026-01-01T12:00:00Z");
 const digest = (text) => "sha256:" + createHash("sha256").update(text).digest("hex");
+const fixtureDir = (prefix) => mkdtempSync(join(realpathSync(tmpdir()), prefix));
 
 function receipt(plan) {
   const { approval_digest, inputs, components } = plan;
@@ -33,7 +34,7 @@ function receipt(plan) {
 }
 
 async function withConsent(text, opts, check) {
-  const dir = mkdtempSync(join(tmpdir(), "essay-test-"));
+  const dir = fixtureDir("essay-test-");
   const consentPath = join(dir, "consent.json");
   try {
     const approval = receipt(planReview(text, opts));
@@ -101,7 +102,7 @@ function reply(url, text = "review", model = "served-v1", finish = "end_turn") {
 }
 
 async function scenario(check, text = "Public blue kite.") {
-  const root = mkdtempSync(join(tmpdir(), "essay-cli-"));
+  const root = fixtureDir("essay-cli-");
   const file = join(root, "draft.md"), planFile = join(root, "plan.json"), path = join(root, "approval.json"), out = join(root, "reviews");
   const calls = [];
   const read = (name) => readFileSync(name, "utf8");
@@ -344,6 +345,45 @@ test("escaped public quote text survives replies, while even backslashes do not 
   expect(result.reviews[0].text).toContain("example");
   expect(result.reviews[0].text).toContain("Explain");
   expect(result.reviews[0].text).not.toContain("[PRIVATE]");
+});
+
+test("list numbers alone cannot turn omissions into a draft or a critique", async () => {
+  for (const list of ["1. [PRIVATE]one[/PRIVATE]\n2. [PRIVATE]two[/PRIVATE]", "> 1) [REDACTED SECRET]\n> 2) [REDACTED]"]) {
+    expect(planReview(list, base).code).toBe("E_DRAFT_EMPTY_AFTER_REDACTION");
+    const result = await approvedRun("Public draft.", { ...base, ask: async () => ({ ok: true, text: list }) });
+    expect(result.ok).toBe(false);
+    expect(result.reviews[0].error).toBe("no usable review text after redaction");
+  }
+  const mixed = "1. [PRIVATE]one[/PRIVATE]\n2. Verify the denominator.";
+  expect(planReview(mixed, base).redacted_preview).toContain("2. Verify the denominator.");
+  expect(planReview("1. 2026", base).ok).toBe(true);
+});
+
+test("Markdown links starting with Private survive alongside real omissions", async () => {
+  const link = "[Private equity returns](https://example.org/study)";
+  for (const prefix of ["", "Verify the source. See "]) {
+    const text = `${prefix}${link}. Check the date. [PRIVATE]hidden passage[/PRIVATE]`;
+    const expected = `${prefix}${link}. Check the date.  [REDACTED PRIVATE EXCERPT] `;
+    expect(planReview(text, base).redacted_preview).toBe(expected);
+    const result = await approvedRun("Public draft.", { ...base, ask: async () => ({ ok: true, text }) });
+    expect(result.reviews[0].text).toBe(expected);
+  }
+  expect(planReview("[PRIVATE](hidden passage)[/PRIVATE]", base).code).toBe("E_DRAFT_EMPTY_AFTER_REDACTION");
+  expect(planReview("[Private note](unfinished", base).code).toBe("E_PRIVATE_MARKER_MALFORMED");
+});
+
+test("a public literal can be quoted twice but does not authorize an unclosed passage", async () => {
+  const draft = "Study the literal \\[PRIVATE] label.";
+  const answer = (text) => approvedRun(draft, { ...base, ask: async () => ({ ok: true, text }) });
+  const quotation = "Verify the literal. Quote: [PRIVATE]. Quote: [PRIVATE]. ";
+  expect((await answer(quotation)).reviews[0].text).toBe(quotation);
+  const paired = await answer("Verify the source. [PRIVATE]hidden passage[/PRIVATE] Check the date.");
+  expect(paired.reviews[0].text).toBe("Verify the source.  [REDACTED PRIVATE EXCERPT]  Check the date.");
+  for (const tail of ["[PRIVATE]unfinished", "[PRIVATE]. Unfinished passage.", quotation + "unfinished"]) {
+    const result = await answer(`Verify the source. ${tail}`);
+    expect(result.ok).toBe(false);
+    expect(result.reviews[0].text).toBeUndefined();
+  }
 });
 
 test("expiry between seats withholds the later call but returns the completed review for recovery", () => scenario(async (s) => {
@@ -819,13 +859,11 @@ describe("essay-review: cross-lab enforcement, planning and CLI safety", () => {
 describe("essay-review: loop-2 hardening (empty draft, two-lab default, --out preflight)", () => {
   test("rejects empty drafts, requires two labs on default auto-pick, and validates --out preflight", async () => {
     const { planReview, prepareOutDir } = await import("../../../skills/essay-review/scripts/review.mjs");
-    const { mkdtempSync, writeFileSync } = await import("node:fs");
-    const { tmpdir } = await import("node:os");
     const { join } = await import("node:path");
     expect(planReview("   \n\t ", { env: ENV, roster: ROSTER }).error).toContain("empty");
     expect(planReview("draft", { env: { OPENAI_API_KEY: "x" }, roster: ROSTER }).error).toContain("only one lab");
     expect(planReview("draft", { env: { OPENAI_API_KEY: "x" }, roster: ROSTER, models: ["o-1"] }).ok).toBe(true);
-    const dir = mkdtempSync(join(tmpdir(), "er-out-"));
+    const dir = fixtureDir("er-out-");
     const regularFile = join(dir, "not-a-dir");
     writeFileSync(regularFile, "x");
     expect(prepareOutDir(regularFile)).toMatchObject({ ok: false, code: 2 });
@@ -931,11 +969,9 @@ describe("essay-review: complete vs interrupted review evidence (offline)", () =
 
   test("prepareOutDir refuses interrupted run directories with stale lockfile or partial review file and preserves contents", async () => {
     const { prepareOutDir } = await import("../../../skills/essay-review/scripts/review.mjs");
-    const { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = await import("node:fs");
-    const { tmpdir } = await import("node:os");
     const { join } = await import("node:path");
 
-    const root = mkdtempSync(join(tmpdir(), "er-interrupted-"));
+    const root = fixtureDir("er-interrupted-");
     try {
       const lockOnlyDir = join(root, "lock-only");
       mkdirSync(lockOnlyDir, { mode: 0o700 });

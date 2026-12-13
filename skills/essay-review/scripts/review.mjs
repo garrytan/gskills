@@ -100,7 +100,10 @@ export function reviewFile(index, modelId) {
 
 const REDACTED = "[REDACTED PRIVATE EXCERPT]";
 const OMISSION = /(\[REDACTED(?: PRIVATE EXCERPT| SECRET)?\])/g;
-const hasProse = (text) => /[\p{L}\p{N}]/u.test(text.replace(OMISSION, ""));
+const LIST_PREFIX = /^[ \t>]*(?:(?:\d+[.)]|[-+*])[ \t]+)+/gm;
+const hasProse = (text) => /[\p{L}\p{N}]/u.test(text.replace(LIST_PREFIX, "").replace(OMISSION, ""));
+const LINK_TARGET = /^\((?:[^\s()]|\([^\s()]*\))+(?:[ \t]+"[^"\r\n]*")?\)/;
+const LITERAL_TAIL = /^[\s.,!?;:'"`”’]*(?:(?:quote:\s*)?\[private\][\s.,!?;:'"`”’]*)*$/i;
 const MODEL_ID = /^[A-Za-z0-9._:@/-]{1,128}$/;
 const HASH = /^sha256:[a-f0-9]{64}$/;
 const REPLAN = "Show a fresh --plan to the author and record new consent only after they agree.";
@@ -142,10 +145,21 @@ function parsePrivateMarkers(raw, source, publicCopies = []) {
       ? /^<!--[ \t]*(\/?private)([^\r\n<>\[\]]*?)-->/i
       : /^\[(\/?private)([^\r\n\[\]<>]*)\]/i).exec(tag);
     const label = match?.[2].trim();
+    if (label && !html && !closing && LINK_TARGET.test(raw.slice(m.index + match[0].length))) continue;
     if (!match || label.length > 120 || (closing && label)) return malformed(m.index, "invalid");
     start.lastIndex = m.index + match[0].length;
     if (!closing) {
       if (open) return malformed(m.index, "nested");
+      if (!html && !label && publicCopies.some((copy) => copy.includes(match[0]))) {
+        const tail = raw.slice(start.lastIndex);
+        if (LITERAL_TAIL.test(tail)) break;
+        if (/^\s+(?:tag|label|marker)[.!?]?\s*$/i.test(tail)) {
+          visible.push(raw.slice(last, m.index));
+          masked.push(raw.slice(last, m.index));
+          last = start.lastIndex;
+          continue;
+        }
+      }
       visible.push(raw.slice(last, m.index));
       masked.push(raw.slice(last, m.index));
       open = { index: m.index, from: start.lastIndex, html };
@@ -162,10 +176,7 @@ function parsePrivateMarkers(raw, source, publicCopies = []) {
       spans++;
     }
   }
-  if (open) {
-    if (!publicCopies.some((copy) => copy.includes(raw.slice(open.index, open.from)))) return malformed(open.index, "unclosed");
-    last = open.from;
-  }
+  if (open) return malformed(open.index, "unclosed");
   const text = visible.join("") + raw.slice(last);
   const publicLines = masked.join("") + raw.slice(last);
   const lines = [...new Set(findCredentialUrls(publicLines).map((f) => f.line))];
