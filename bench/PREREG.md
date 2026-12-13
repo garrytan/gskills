@@ -3163,3 +3163,17 @@ An audio file with cover art could produce a successful analysis listing a missi
 On the clean commit containing this amendment, run both `--counted --engine core` installations against Amendment 163 (`--previous bench/results/enrichment-privacy-fields-v4` and its `-all-sets` partner). Use `@gskills/core@1.2.0+r4` (`engine_sha256` `ddd57a7dc5c5fee17cd0187e35f22ece20852767ca603d40eca45f98571ff821`), `gbrain@54bee78af91a/skills` (tree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`), installed `gstack` `50cc29670097`, `--gskills skills`, all 3,008 rows, all four standard setups and `--parity 40 --replay`. No model router or paid calls. Write `edit-video-frames-v4` and `edit-video-frames-v4-all-sets` (`--sets all`) under `bench/results/`.
 
 Require both 3-point wave gates (exit 0 or 3; report release bars separately), 40/40 parity without errors in every setup, both receipts qualified, and exit 0 from `bun bench/gate.ts bench/results/edit-video-frames-v4 --sets-dir bench/results/edit-video-frames-v4-all-sets` (16/16 cells, cumulative limit 1.00 point against the unchanged `v4-gate-bridge-14` pair in `bench/gate.json`) and `bun bench/recount.ts`. Preserve the measured commit, update the preregistration hash and receipt inventory tests, and archive both runs without changing prior results.
+
+## Amendment 165 (2026-12-13): Check for a video frame in the rendered cut
+
+Everything above this heading and both Amendment 164 runs stay unchanged. This amendment precedes both new counted runs.
+
+### Scope
+
+A source with an unknown duration can yield a cut containing only audio even when the renderer succeeds. In `skills/edit-reverse/scripts/edit.mjs`, decode one video frame from the staged cut before publishing it. Fail without replacing a prior cut if the file is missing or produces no video frame. Keep valid sources with unknown duration eligible. Add offline regression coverage. No changes to the resolver, catalog, sets, rows, engine or gate baseline.
+
+### Counted runs and decision rule
+
+On the clean commit containing this amendment, repeat Amendment 164's two `--counted --engine core` runs with the same engine hash, pinned GBrain and gstack installations, all 3,008 rows, all four setups, `--parity 40 --replay` and no model router or paid calls. Pair against Amendment 164 using `--previous bench/results/edit-video-frames-v4` and its `-all-sets` partner. Archive `edit-video-frames-v4-r2` and `edit-video-frames-v4-r2-all-sets` (`--sets all`) in `bench/results/`.
+
+Require both 3-point wave gates (exit 0 or 3, separate from release bars), 40/40 parity without errors in every setup, both receipts qualified, and exit 0 from `bun bench/gate.ts bench/results/edit-video-frames-v4-r2 --sets-dir bench/results/edit-video-frames-v4-r2-all-sets` (16/16 cells, cumulative limit 1.00 point against the unchanged `v4-gate-bridge-14` pair) and `bun bench/recount.ts`. Preserve both measured commits and update the preregistration hash and receipt inventory tests.

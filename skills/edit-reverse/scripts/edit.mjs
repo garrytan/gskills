@@ -363,13 +363,10 @@ export function build(edl, out, { size = "1920x1080", music = null, font = null,
     const r = run("ffmpeg", buildArgs(shots, stagingOut, { size, music: bed, font, captionDir, audio, overwrite: true }));
     if (r.error?.code === "ENOENT") return { ok: false, error: "ffmpeg is not installed (install ffmpeg/ffprobe on PATH)" };
     if (r.status !== 0) return { ok: false, error: "ffmpeg failed: " + String(r.stderr || r.error?.message || "exit " + r.status).slice(-1500) };
-    if (existsSync(stagingOut)) {
-      try { publishOut(stagingOut, outResolved, overwrite); published = true; } catch (e) { return { ok: false, error: e.message }; }
-    } else if (run === ff) {
-      return { ok: false, error: "ffmpeg exited 0 without creating output file" };
-    } else {
-      published = true;
-    }
+    if (!existsSync(stagingOut)) return { ok: false, error: "ffmpeg exited 0 without creating output file" };
+    const check = run("ffmpeg", ["-v", "error", "-nostdin", "-xerror", ...LOCAL_ONLY, "-i", stagingOut, "-map", "0:V:0", "-frames:v", "1", "-abort_on", "empty_output", "-f", "null", "-"]);
+    if (check.status !== 0) return { ok: false, error: "no decodable video frame in the rendered cut: " + (tail(check.stderr) || check.error?.message || "exit " + check.status) };
+    try { publishOut(stagingOut, outResolved, overwrite); published = true; } catch (e) { return { ok: false, error: e.message }; }
   } finally {
     rmSync(captionDir, { recursive: true, force: true });
     rmSync(stagingOut, { force: true });
