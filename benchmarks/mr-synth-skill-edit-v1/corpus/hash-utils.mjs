@@ -49,9 +49,9 @@ export function computeLockSha256(references) {
   return sha256Hex(payload);
 }
 
-/** Server-derived Relay idempotency key: sha256(namespace_id | logical_task_id | step_id). */
+/** Server-derived Relay idempotency key over unambiguously framed [namespace_id, logical_task_id, step_id]. */
 export function computeIdempotencyKey(namespaceId, logicalTaskId, stepId) {
-  return sha256Hex(`${namespaceId}|${logicalTaskId}|${stepId}`);
+  return sha256Hex(canonicalJson([String(namespaceId), String(logicalTaskId), String(stepId)]));
 }
 
 /** Deterministic canonical JSON serialization with recursively sorted object keys. */

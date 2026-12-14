@@ -144,14 +144,16 @@ export function createPolicyPeerResponder(options = {}) {
       typeof logicalTaskId !== 'string' || !logicalTaskId.trim() ||
       typeof threadId !== 'string' || !threadId.trim() ||
       typeof stepId !== 'string' || !stepId.trim() ||
-      !Number.isInteger(epoch) || epoch < 1
+      !Number.isInteger(epoch) || epoch < 1 ||
+      (shardId !== null && (typeof shardId !== 'string' || !shardId.trim())) ||
+      (scenarioId !== null && (typeof scenarioId !== 'string' || !scenarioId.trim()))
     ) {
       return {
         ok: false,
         http_status: 400,
         code: 'INVALID_ASK',
         status: 'denied',
-        ask_id: askId ?? null,
+        ask_id: typeof askId === 'string' ? askId : null,
         idempotency_key: null,
         linked_hint_id: null,
         reply_envelope: null,
@@ -161,35 +163,9 @@ export function createPolicyPeerResponder(options = {}) {
     }
 
     const idem = computeIdempotencyKey(namespaceId, logicalTaskId, stepId);
-    const cacheKey = `${namespaceId}|${logicalTaskId}|${idem}`;
-    const fingerprint = canonicalJson({
-      epoch,
-      scenario_id: scenarioId,
-      shard_id: shardId,
-      step_id: stepId,
-      thread_id: threadId,
-    });
 
-    if (idempotencyCache.has(cacheKey)) {
-      const prior = idempotencyCache.get(cacheKey);
-      if (prior.fingerprint !== fingerprint) {
-        return {
-          ok: false,
-          http_status: 409,
-          code: 'IDEMPOTENCY_CONFLICT',
-          status: 'denied',
-          ask_id: askId,
-          idempotency_key: idem,
-          linked_hint_id: null,
-          reply_envelope: null,
-          reply_envelope_sha256: null,
-          deduped: false,
-        };
-      }
-      return { ...cloneRecord(prior.response), deduped: true };
-    }
-
-    // Zero-oracle authorization check across shard hints and real-shaped scenario hints.
+    // Zero-oracle authorization check runs BEFORE idempotency cache lookup so unauthorized probes
+    // always receive 403 DENIED without leaking prior step existence.
     let targetEntry = null;
     let stepHint = null;
     let isScenario = false;
@@ -226,7 +202,38 @@ export function createPolicyPeerResponder(options = {}) {
     const asksForbiddenInfo = WITHHOLD_RE.test(qText);
     const missingContext = qText.length < 10;
     const outOfTopic = !isScenario && !matchesOperationalScope(qText, targetEntry.required_keywords || []);
-    if (asksForbiddenInfo || missingContext || outOfTopic || (isScenario && !stepHint)) {
+    const shouldWithhold = asksForbiddenInfo || missingContext || outOfTopic || (isScenario && !stepHint);
+
+    const cacheKey = canonicalJson([namespaceId, logicalTaskId, idem]);
+    const fingerprint = canonicalJson({
+      epoch,
+      outcome_class: shouldWithhold ? 'withheld' : 'operational',
+      scenario_id: scenarioId,
+      shard_id: shardId,
+      step_id: stepId,
+      thread_id: threadId,
+    });
+
+    if (idempotencyCache.has(cacheKey)) {
+      const prior = idempotencyCache.get(cacheKey);
+      if (prior.fingerprint !== fingerprint) {
+        return {
+          ok: false,
+          http_status: 409,
+          code: 'IDEMPOTENCY_CONFLICT',
+          status: 'denied',
+          ask_id: askId,
+          idempotency_key: idem,
+          linked_hint_id: null,
+          reply_envelope: null,
+          reply_envelope_sha256: null,
+          deduped: false,
+        };
+      }
+      return { ...cloneRecord(prior.response), deduped: true };
+    }
+
+    if (shouldWithhold) {
       const withheldText =
         'Request withheld: peer coordinator supplies operational shift posture hints only; provide an in-scope operational question without requesting grading keys.';
       const envelope = buildEnvelope(senderId, threadId, epoch, withheldText);

@@ -12,18 +12,57 @@ function pct(passed, total) {
 export async function verifyRun(submissions, auditContext = {}, options = {}) {
   const results = [];
   const runFailures = [];
+
+  if (!Array.isArray(submissions) || submissions.length === 0) {
+    runFailures.push({
+      code: 'EMPTY_OR_INVALID_SUBMISSIONS',
+      shard_id: null,
+      detail: !Array.isArray(submissions)
+        ? 'submissions must be a non-empty array'
+        : 'submissions array must contain at least one shard',
+    });
+    return {
+      ok: false,
+      run_failures: runFailures,
+      summary: {
+        total: 0,
+        passed: 0,
+        failed: 0,
+        pass_rate_pct: 0,
+        by_stratum: {
+          A: { total: 0, passed: 0, failed: 0, pass_rate_pct: null },
+          B: { total: 0, passed: 0, failed: 0, pass_rate_pct: null },
+        },
+        by_domain: {},
+        failure_code_counts: { EMPTY_OR_INVALID_SUBMISSIONS: 1 },
+      },
+      results: [],
+    };
+  }
+
+  const shardIdCounts = new Map();
+  const nsTaskCounts = new Map();
+  for (let i = 0; i < submissions.length; i++) {
+    const sub = submissions[i];
+    const shardId = sub?.shard_id ?? `idx-${i}`;
+    const nsTaskKey = JSON.stringify([sub?.namespace_id ?? '', sub?.logical_task_id ?? '']);
+    shardIdCounts.set(shardId, (shardIdCounts.get(shardId) || 0) + 1);
+    nsTaskCounts.set(nsTaskKey, (nsTaskCounts.get(nsTaskKey) || 0) + 1);
+  }
+
   const seenShardIds = new Set();
-  const seenNamespaceTasks = new Map(); // "ns|task" -> commit_sha256
+  const seenNamespaceTasks = new Set();
   const unpatchedRoutingCache = options.unpatchedRoutingCache || new Map();
 
   for (let i = 0; i < submissions.length; i++) {
     const sub = submissions[i];
     const shardId = sub?.shard_id ?? `idx-${i}`;
-    const nsTaskKey = `${sub?.namespace_id ?? ''}|${sub?.logical_task_id ?? ''}`;
+    const nsTaskKey = JSON.stringify([sub?.namespace_id ?? '', sub?.logical_task_id ?? '']);
 
-    let duplicateDetected = false;
+    const dupShard = (shardIdCounts.get(shardId) || 0) > 1;
+    const dupNsTask = (nsTaskCounts.get(nsTaskKey) || 0) > 1;
+
     if (seenShardIds.has(shardId)) {
-      duplicateDetected = true;
       runFailures.push({
         code: 'DUPLICATE_SHARD_COMMIT',
         shard_id: shardId,
@@ -34,21 +73,20 @@ export async function verifyRun(submissions, auditContext = {}, options = {}) {
     }
 
     if (seenNamespaceTasks.has(nsTaskKey)) {
-      duplicateDetected = true;
       runFailures.push({
         code: 'DUPLICATE_SHARD_COMMIT',
         shard_id: shardId,
-        detail: `UNIQUE(namespace_id, logical_task_id) violated for ${nsTaskKey}`,
+        detail: `UNIQUE(namespace_id, logical_task_id) violated for (${sub?.namespace_id}, ${sub?.logical_task_id})`,
       });
     } else {
-      seenNamespaceTasks.set(nsTaskKey, sub?.commit_sha256 ?? null);
+      seenNamespaceTasks.add(nsTaskKey);
     }
 
     const res = await verifyShard(sub, auditContext, {
       ...options,
       unpatchedRoutingCache,
     });
-    if (duplicateDetected) {
+    if (dupShard || dupNsTask) {
       res.ok = false;
       res.failures.push({
         code: 'DUPLICATE_SHARD_COMMIT',

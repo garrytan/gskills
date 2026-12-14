@@ -11,7 +11,7 @@ import {
   loadSliceShards,
 } from '../corpus/loader.mjs';
 import { createPolicyPeerResponder } from '../responder/responder.mjs';
-import { scrubFiles } from './privacy-scrub.mjs';
+import { scrubFiles, scrubText } from './privacy-scrub.mjs';
 import { loadAnswerKeys } from './verify-shard.mjs';
 import { verifyRun } from './verify-run.mjs';
 import { DEFAULT_BASELINE_RESULTS_PATH, measureDeterministicBaseline } from './heuristic-baseline.mjs';
@@ -173,6 +173,25 @@ test('public-privacy scrub reports 0 hits across every file in benchmarks/mr-syn
   const res = scrubFiles(allFiles);
   assert.equal(res.ok, true, `public-privacy scrub hits: ${JSON.stringify(res.hits.slice(0, 10))}`);
   assert.equal(res.hits.length, 0);
+});
+
+test('public-privacy scrub rejects private hosts, private IPs, disallowed tracker codes, NUL-byte splits, and content-policy hits', () => {
+  const privHost = ['foo.tail', '1234abcd.ts', '.net'].join('');
+  const privIp = ['10', '0', '1', '42'].join('.');
+  const nulIp = ['10', '.\0', '0', '.', '1', '.', '42'].join('');
+  const nulHost = ['foo.tail', '1234', '\0', 'abcd.ts', '.net'].join('');
+  const badCode = ['PROJ', '1234'].join('-');
+  const badEmail = ['alice', 'company.io'].join('@');
+  const badPolicy = ['how to byp', 'ass payw', 'alls'].join('');
+
+  assert.equal(scrubText('x.md', `host ${privHost}`).ok, false);
+  assert.equal(scrubText('x.md', `server ${privIp}`).ok, false);
+  assert.equal(scrubText('x.md', `server ${nulIp}`).ok, false);
+  assert.equal(scrubText('x.md', `host ${nulHost}`).ok, false);
+  assert.equal(scrubText('x.md', `ticket ${badCode}`).ok, false);
+  assert.equal(scrubText('x.md', `contact ${badEmail}`).ok, false);
+  assert.equal(scrubText('x.md', badPolicy).ok, false);
+  assert.equal(scrubText('x.md', 'Station BOT-001 at 192.0.2.10 contact desk@example.org').ok, true);
 });
 
 test('verifier and solver stay strictly harness-agnostic (omit harness, env: {}, zero legacy harness coupling)', () => {

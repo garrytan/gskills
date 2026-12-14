@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { computeLockSha256, normalizeLf, sha256Hex } from './hash-utils.mjs';
+import { computeIdempotencyKey, computeLockSha256, normalizeLf, sha256Hex } from './hash-utils.mjs';
 import {
   CORPUS_ROOT,
   loadAllShards,
@@ -15,6 +15,7 @@ import {
   loadShardSkillMarkdown,
   loadSliceManifest,
   loadSliceShards,
+  readReferenceExcerpt,
 } from './loader.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -156,4 +157,17 @@ test('clean-room real-shaped ask slice covers all 4 domains with multi-step oper
   assert.equal(domains.size, 4);
   const multiStep = realShaped.scenarios.filter((s) => s.steps.length >= 2);
   assert.ok(multiStep.length >= 6, 'expected multi-step follow-up scenarios across domains');
+});
+
+test('readReferenceExcerpt returns verified LF excerpt and computeIdempotencyKey avoids delimiter collisions', () => {
+  const manifest = loadReferenceManifest();
+  const ref = manifest.references[0];
+  const ex = readReferenceExcerpt(ref, 1, 3);
+  assert.equal(ex.qualified_id, ref.qualified_id);
+  assert.equal(ex.sha256, ref.sha256);
+  assert.match(ex.excerpt_sha256, /^[0-9a-f]{64}$/);
+  assert.notEqual(
+    computeIdempotencyKey('ns', 'a|b', 'c'),
+    computeIdempotencyKey('ns', 'a', 'b|c'),
+  );
 });

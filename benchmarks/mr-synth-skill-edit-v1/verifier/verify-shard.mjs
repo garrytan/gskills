@@ -1,10 +1,11 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { buildSkillIndex, resolveSkills } from '../../../lib/core/resolver.js';
 import { extractFrontmatter, parseSkillDoc } from '../../../lib/core/yaml.js';
 import {
+  canonicalJson,
   computeIdempotencyKey,
   computeLockSha256,
   extractExcerptLf,
@@ -32,11 +33,11 @@ let cachedAllShards = null;
 
 export function loadAnswerKeys(answerKeysPath = DEFAULT_ANSWER_KEYS_PATH) {
   if (answerKeysPath === DEFAULT_ANSWER_KEYS_PATH && cachedAnswerKeys) {
-    return cachedAnswerKeys;
+    return structuredClone(cachedAnswerKeys);
   }
   const parsed = JSON.parse(readFileSync(answerKeysPath, 'utf8'));
   if (answerKeysPath === DEFAULT_ANSWER_KEYS_PATH) cachedAnswerKeys = parsed;
-  return parsed;
+  return structuredClone(parsed);
 }
 
 function getAllShards(corpusRoot = CORPUS_ROOT) {
@@ -64,7 +65,7 @@ function makeHarnessAgnosticRuntime(stateRoot) {
   };
 }
 
-/** Check raw YAML frontmatter line for single-line scalar (no block indicator | or > and no continuation indent). */
+/** Check raw YAML frontmatter line for single-line scalar (rejecting block scalars, indented continuations, and multiline quoted scalars). */
 function isSingleLineYamlField(rawFrontmatter, fieldName) {
   const lines = normalizeLf(rawFrontmatter).split('\n');
   const matcher = new RegExp(`^${fieldName}:[ \\t]*(.*)$`);
@@ -79,19 +80,119 @@ function isSingleLineYamlField(rawFrontmatter, fieldName) {
   if (/^[|>][+-]?\d*$/.test(rhs)) {
     return { ok: false, reason: `field ${fieldName} must not use a multiline YAML block scalar` };
   }
+  if (rhs.startsWith('"')) {
+    let closed = false;
+    for (let i = 1; i < rhs.length; i++) {
+      if (rhs[i] === '\\') {
+        i += 1;
+        continue;
+      }
+      if (rhs[i] === '"') {
+        const trailing = rhs.slice(i + 1).trim();
+        closed = trailing.length === 0 || trailing.startsWith('#');
+        break;
+      }
+    }
+    if (!closed) {
+      return { ok: false, reason: `field ${fieldName} must close double-quoted scalar on the same line` };
+    }
+  } else if (rhs.startsWith("'")) {
+    let closed = false;
+    for (let i = 1; i < rhs.length; i++) {
+      if (rhs[i] === "'") {
+        if (rhs[i + 1] === "'") {
+          i += 1;
+          continue;
+        }
+        const trailing = rhs.slice(i + 1).trim();
+        closed = trailing.length === 0 || trailing.startsWith('#');
+        break;
+      }
+    }
+    if (!closed) {
+      return { ok: false, reason: `field ${fieldName} must close single-quoted scalar on the same line` };
+    }
+  }
   const next = lines[idx + 1];
-  if (next !== undefined && /^[ \t]+\S/.test(next)) {
-    return { ok: false, reason: `field ${fieldName} must not span multiple lines` };
+  if (next !== undefined) {
+    const trimmedNext = next.trim();
+    if (/^[ \t]+\S/.test(next)) {
+      return { ok: false, reason: `field ${fieldName} must not span multiple lines` };
+    }
+    if (trimmedNext.length > 0 && !trimmedNext.startsWith('#') && !/^[A-Za-z0-9_-]+:[ \t]*/.test(next)) {
+      return { ok: false, reason: `field ${fieldName} must not continue onto a following line` };
+    }
   }
   return { ok: true };
 }
 
-/** Extract all occurrences of a level-2 markdown section (## Heading) from body text (LF-normalized). */
-export function extractMarkdownSection(markdownText, heading) {
-  const fm = extractFrontmatter(markdownText);
-  const body = normalizeLf(fm.body);
+function normalizeHeadingText(raw) {
+  return String(raw || '')
+    .replace(/[ \t]+#+[ \t]*$/, '')
+    .trim()
+    .replace(/[ \t]+/g, ' ')
+    .toLowerCase();
+}
+
+function parseAtxHeading(line) {
+  const m = line.match(/^ {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*$/);
+  if (!m) return null;
+  return { level: m[1].length, text: normalizeHeadingText(m[2] || '') };
+}
+
+function findOperativeHeadings(bodyText) {
+  const lines = normalizeLf(bodyText).split('\n');
+  const headings = [];
+  let paraLines = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (/^[ \t]*$/.test(line)) {
+      paraLines = [];
+      continue;
+    }
+    const atx = parseAtxHeading(line);
+    if (atx) {
+      headings.push({ lineIndex: i, level: atx.level, text: atx.text });
+      paraLines = [];
+      continue;
+    }
+    if (paraLines.length > 0) {
+      const setext = line.match(/^ {0,3}(=+|-+)[ \t]*$/);
+      if (setext) {
+        const level = setext[1][0] === '=' ? 1 : 2;
+        headings.push({
+          lineIndex: i - paraLines.length,
+          level,
+          text: normalizeHeadingText(paraLines.join(' ')),
+        });
+        paraLines = [];
+        continue;
+      }
+    }
+    // Only plain paragraph lines (not thematic breaks, blockquotes, or list items) can be Setext heading text
+    if (/^ {0,3}(?:>|[-*+][ \t]|\d{1,9}[.)][ \t])/.test(line)) {
+      paraLines = [];
+    } else {
+      paraLines.push(line.trim());
+    }
+  }
+  return headings;
+}
+
+/** Extract a level-2 markdown section (## Heading) from body text (LF-normalized), rejecting duplicate or shadowing headings. */
+export function extractMarkdownSection(markdownText, heading, options = {}) {
+  const body = options.alreadyBody ? normalizeLf(markdownText) : normalizeLf(extractFrontmatter(markdownText).body);
   const lines = body.split('\n');
   const targetLine = `## ${heading}`;
+  const targetNorm = normalizeHeadingText(heading);
+
+  const headings = findOperativeHeadings(body);
+  const matchingHeadings = headings.filter((h) => h.text === targetNorm);
+  if (matchingHeadings.length > 1) {
+    return { found: true, duplicate: true, text: null, sha256: null };
+  }
+
   const starts = [];
   for (let i = 0; i < lines.length; i++) {
     if (lines[i] === targetLine) starts.push(i);
@@ -101,9 +202,9 @@ export function extractMarkdownSection(markdownText, heading) {
 
   const start = starts[0];
   let end = lines.length;
-  for (let i = start + 1; i < lines.length; i++) {
-    if (/^##\s+/.test(lines[i])) {
-      end = i;
+  for (const h of headings) {
+    if (h.lineIndex > start && h.level <= 2) {
+      end = h.lineIndex;
       break;
     }
   }
@@ -217,132 +318,536 @@ export async function evaluateRoutingPair({
  * list/blockquote-nested fences, and 4-space/tab indented code blocks) before checking
  * operative policy text.
  */
-function visualCols(str, startCol = 0) {
-  let col = startCol;
-  for (let i = 0; i < str.length; i++) {
-    if (str[i] === '\t') col += 4 - (col % 4);
-    else col += 1;
+class LineCursor {
+  constructor(line) {
+    this.line = line;
+    this.pos = 0;
+    this.col = 0;
+    this.virtualSpaces = 0;
   }
-  return col - startCol;
-}
-
-function stripBlockquotePrefix(line, maxDepth = Infinity) {
-  let depth = 0;
-  let rest = line;
-  while (depth < maxDepth) {
-    const m = rest.match(/^ {0,3}>([ \t]?)/);
-    if (!m) break;
-    depth += 1;
-    rest = rest.slice(m[0].length);
-  }
-  return { depth, rest };
-}
-
-export function stripNonOperativeMarkdown(markdownBody) {
-  // Pass 1: Strip fenced code blocks (including indented and list/blockquote-nested fences; fail-closed on unclosed).
-  // Closing fences never carry list markers or extra blockquote prefixes, and obey CommonMark max close indent.
-  const rawLines = normalizeLf(markdownBody).split('\n');
-  const withoutFenceLines = [];
-  let inFence = null;
-
-  for (const line of rawLines) {
-    if (inFence !== null) {
-      const { depth, rest } = stripBlockquotePrefix(line, inFence.quoteDepth);
-      if (depth < inFence.quoteDepth) {
-        // Leaving an enclosing blockquote terminates the fenced block; process this line outside the fence.
-        inFence = null;
-        withoutFenceLines.push('');
+  peekIndent() {
+    let spaces = this.virtualSpaces;
+    let p = this.pos;
+    let c = this.col + spaces;
+    while (p < this.line.length) {
+      const ch = this.line[p];
+      if (ch === ' ') {
+        spaces += 1;
+        c += 1;
+        p += 1;
+      } else if (ch === '\t') {
+        const step = 4 - (c % 4);
+        spaces += step;
+        c += step;
+        p += 1;
       } else {
-        const closeMatch = rest.match(/^([ \t]*)(`{3,}|~{3,})[ \t]*$/);
-        if (
-          closeMatch &&
-          visualCols(closeMatch[1]) <= inFence.maxCloseIndent &&
-          closeMatch[2][0] === inFence.char &&
-          closeMatch[2].length >= inFence.len
-        ) {
-          inFence = null;
-          withoutFenceLines.push('');
+        break;
+      }
+    }
+    return spaces;
+  }
+  consumeSpaces(maxSpaces) {
+    let consumed = 0;
+    while (consumed < maxSpaces) {
+      if (this.virtualSpaces > 0) {
+        const take = Math.min(this.virtualSpaces, maxSpaces - consumed);
+        this.virtualSpaces -= take;
+        this.col += take;
+        consumed += take;
+        continue;
+      }
+      if (this.pos >= this.line.length) break;
+      const ch = this.line[this.pos];
+      if (ch === ' ') {
+        this.pos += 1;
+        this.col += 1;
+        consumed += 1;
+      } else if (ch === '\t') {
+        const step = 4 - (this.col % 4);
+        this.pos += 1;
+        if (consumed + step <= maxSpaces) {
+          this.col += step;
+          consumed += step;
+        } else {
+          const take = maxSpaces - consumed;
+          this.col += take;
+          this.virtualSpaces = step - take;
+          consumed += take;
+        }
+      } else {
+        break;
+      }
+    }
+    return consumed;
+  }
+  isBlank() {
+    for (let p = this.pos; p < this.line.length; p++) {
+      if (this.line[p] !== ' ' && this.line[p] !== '\t') return false;
+    }
+    return true;
+  }
+  peekNonSpacePos() {
+    let p = this.pos;
+    while (p < this.line.length && (this.line[p] === ' ' || this.line[p] === '\t')) p += 1;
+    return p;
+  }
+  rest() {
+    return (this.virtualSpaces > 0 ? ' '.repeat(this.virtualSpaces) : '') + this.line.slice(this.pos);
+  }
+  consumeLiteral(len) {
+    this.pos += len;
+    this.col += len;
+  }
+}
+
+function isThematicBreakText(trimmed) {
+  if (trimmed.length < 3) return false;
+  const ch = trimmed[0];
+  if (ch !== '-' && ch !== '*' && ch !== '_') return false;
+  let count = 0;
+  for (let i = 0; i < trimmed.length; i++) {
+    const c = trimmed[i];
+    if (c === ch) count += 1;
+    else if (c !== ' ' && c !== '\t') return false;
+  }
+  return count >= 3;
+}
+
+function matchListMarkerAt(str, startPos) {
+  const ch = str[startPos];
+  if (ch === '-' || ch === '*' || ch === '+') {
+    const next = str[startPos + 1];
+    if (next === undefined || next === ' ' || next === '\t') {
+      return { markerLen: 1, ordered: false, num: null };
+    }
+    return null;
+  }
+  if (ch >= '0' && ch <= '9') {
+    let p = startPos;
+    while (p < str.length && str[p] >= '0' && str[p] <= '9' && p - startPos < 9) p += 1;
+    const delim = str[p];
+    if (delim === '.' || delim === ')') {
+      const next = str[p + 1];
+      if (next === undefined || next === ' ' || next === '\t') {
+        return {
+          markerLen: p - startPos + 1,
+          ordered: true,
+          num: Number(str.slice(startPos, p)),
+        };
+      }
+    }
+  }
+  return null;
+}
+
+function matchFenceOpener(trimmed) {
+  const ch = trimmed[0];
+  if (ch !== '`' && ch !== '~') return null;
+  let len = 0;
+  while (len < trimmed.length && trimmed[len] === ch) len += 1;
+  if (len < 3) return null;
+  const info = trimmed.slice(len);
+  if (ch === '`' && info.includes('`')) return null;
+  return { char: ch, len };
+}
+
+function isFenceCloser(trimmed, char, minLen) {
+  if (trimmed.length < minLen || trimmed[0] !== char) return false;
+  let p = 0;
+  while (p < trimmed.length && trimmed[p] === char) p += 1;
+  if (p < minLen) return false;
+  while (p < trimmed.length && (trimmed[p] === ' ' || trimmed[p] === '\t')) p += 1;
+  return p === trimmed.length;
+}
+
+function matchHtmlBlockOpener(trimmed) {
+  if (!trimmed.startsWith('<')) return null;
+  if (trimmed.startsWith('<!--')) return { htmlType: 2, closesOnLine: (s) => s.includes('-->') };
+  if (trimmed.startsWith('<?')) return { htmlType: 3, closesOnLine: (s) => s.includes('?>') };
+  if (trimmed.startsWith('<![CDATA[')) return { htmlType: 5, closesOnLine: (s) => s.includes(']]>') };
+  if (trimmed.length >= 3 && trimmed[1] === '!' && /[A-Za-z]/.test(trimmed[2])) {
+    return { htmlType: 4, closesOnLine: (s) => s.includes('>') };
+  }
+  if (/^<(?:pre|script|style|textarea)(?:[ \t>]|$)/i.test(trimmed)) {
+    return { htmlType: 1, closesOnLine: (s) => /<\/(?:pre|script|style|textarea)\s*>/i.test(s) };
+  }
+  return null;
+}
+
+function htmlBlockCloses(htmlType, text) {
+  if (htmlType === 1) return /<\/(?:pre|script|style|textarea)\s*>/i.test(text);
+  if (htmlType === 2) return text.includes('-->');
+  if (htmlType === 3) return text.includes('?>');
+  if (htmlType === 4) return text.includes('>');
+  if (htmlType === 5) return text.includes(']]>');
+  return false;
+}
+
+function isLinkRefDefLine(trimmed) {
+  if (!trimmed.startsWith('[')) return false;
+  let closeBracket = -1;
+  for (let i = 1; i < trimmed.length && i <= 1000; i++) {
+    if (trimmed[i] === '\\') {
+      i += 1;
+      continue;
+    }
+    if (trimmed[i] === '[') return false;
+    if (trimmed[i] === ']') {
+      closeBracket = i;
+      break;
+    }
+  }
+  if (closeBracket <= 1 || trimmed[closeBracket + 1] !== ':') return false;
+  const label = trimmed.slice(1, closeBracket).trim();
+  return label.length > 0;
+}
+
+/** Linear-time inline stripper for HTML comments, CDATA, and <script>/<style> spans on an operative line. */
+function stripInlineNonOperative(line) {
+  let out = '';
+  let i = 0;
+  let unclosedHtmlType = null;
+  const lower = line.toLowerCase();
+
+  while (i < line.length) {
+    if (line.startsWith('<!--', i)) {
+      const end = line.indexOf('-->', i + 4);
+      if (end === -1) {
+        unclosedHtmlType = 2;
+        break;
+      }
+      i = end + 3;
+      continue;
+    }
+    if (line.startsWith('<![CDATA[', i)) {
+      const end = line.indexOf(']]>', i + 9);
+      if (end === -1) {
+        unclosedHtmlType = 5;
+        break;
+      }
+      i = end + 3;
+      continue;
+    }
+    if (lower.startsWith('<script', i) && (i + 7 === lower.length || /[ \t>]/.test(lower[i + 7]))) {
+      const end = lower.indexOf('</script>', i + 7);
+      if (end === -1) {
+        unclosedHtmlType = 1;
+        break;
+      }
+      i = end + 9;
+      continue;
+    }
+    if (lower.startsWith('<style', i) && (i + 6 === lower.length || /[ \t>]/.test(lower[i + 6]))) {
+      const end = lower.indexOf('</style>', i + 6);
+      if (end === -1) {
+        unclosedHtmlType = 1;
+        break;
+      }
+      i = end + 8;
+      continue;
+    }
+    out += line[i];
+    i += 1;
+  }
+
+  return { text: out, unclosedHtmlType };
+}
+
+/**
+ * Single-pass linear-time O(N) CommonMark block stripper.
+ * Removes fenced code blocks, indented code blocks, HTML blocks (types 1-5 including comments),
+ * inline HTML comments/script/style/CDATA, and unreferenced link reference definitions while
+ * handling arbitrarily nested blockquotes and lists without regex backtracking.
+ */
+export function stripNonOperativeMarkdown(markdownBody) {
+  const rawLines = normalizeLf(markdownBody).split('\n');
+  const operativeLines = [];
+  const containers = []; // { type: 'blockquote' } | { type: 'list', contentIndent: number }
+  let leaf = null; // null | { type: 'paragraph' | 'fence' | 'html' | 'indented_code' | 'link_def', containerDepth, ... }
+
+  for (const rawLine of rawLines) {
+    const cur = new LineCursor(rawLine);
+
+    // Phase A: Match existing open containers
+    let matchedCount = 0;
+    for (let i = 0; i < containers.length; i++) {
+      const c = containers[i];
+      if (c.type === 'blockquote') {
+        const ind = cur.peekIndent();
+        if (ind <= 3) {
+          const nsPos = cur.peekNonSpacePos();
+          if (rawLine[nsPos] === '>') {
+            cur.consumeSpaces(ind);
+            cur.consumeLiteral(1);
+            cur.consumeSpaces(1);
+            matchedCount += 1;
+            continue;
+          }
+        }
+        break;
+      } else {
+        if (cur.isBlank()) {
+          matchedCount += 1;
+          continue;
+        }
+        const ind = cur.peekIndent();
+        if (ind >= c.contentIndent) {
+          cur.consumeSpaces(c.contentIndent);
+          matchedCount += 1;
+          continue;
+        }
+        break;
+      }
+    }
+
+    // Phase B: Continue or close active non-paragraph leaf blocks
+    if (leaf && leaf.type === 'fence') {
+      if (matchedCount >= leaf.containerDepth) {
+        const ind = cur.peekIndent();
+        if (ind <= 3) {
+          const trimmed = rawLine.slice(cur.peekNonSpacePos());
+          if (isFenceCloser(trimmed, leaf.char, leaf.len)) {
+            leaf = null;
+            operativeLines.push('');
+          }
         }
         continue;
       }
-    }
-
-    const { depth: quoteDepth, rest: afterQuotes } = stripBlockquotePrefix(line);
-    const openMatch = afterQuotes.match(/^((?:[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+)*)([ \t]*)(`{3,}|~{3,})(.*)$/);
-    if (openMatch) {
-      const listPrefix = openMatch[1];
-      const fenceIndent = openMatch[2];
-      const marker = openMatch[3];
-      const info = openMatch[4] || '';
-      if (marker[0] === '~' || !info.includes('`')) {
-        const openerCol = visualCols(listPrefix) + visualCols(fenceIndent, visualCols(listPrefix));
-        inFence = {
-          char: marker[0],
-          len: marker.length,
-          quoteDepth,
-          maxCloseIndent: openerCol + 3,
-        };
+      leaf = null;
+      containers.length = matchedCount;
+      operativeLines.push('');
+    } else if (leaf && leaf.type === 'html') {
+      if (matchedCount >= leaf.containerDepth) {
+        const restText = cur.rest();
+        if (htmlBlockCloses(leaf.htmlType, restText)) {
+          leaf = null;
+        }
         continue;
       }
+      leaf = null;
+      containers.length = matchedCount;
+    } else if (leaf && leaf.type === 'indented_code') {
+      if (matchedCount >= leaf.containerDepth) {
+        if (cur.isBlank() || cur.peekIndent() >= 4) {
+          continue;
+        }
+      }
+      leaf = null;
+    } else if (leaf && leaf.type === 'link_def') {
+      if (matchedCount >= leaf.containerDepth && !cur.isBlank() && leaf.contLines < 2) {
+        const trimmed = rawLine.slice(cur.peekNonSpacePos()).trim();
+        if (
+          leaf.expectUrl &&
+          (/^<[^\s<>]+>$/.test(trimmed) || /^\S+$/.test(trimmed)) &&
+          !trimmed.startsWith('#')
+        ) {
+          leaf.expectUrl = false;
+          leaf.contLines += 1;
+          continue;
+        }
+        if (/^(?:"[^"]*"|'[^']*'|\([^)]*\))$/.test(trimmed)) {
+          leaf = null;
+          continue;
+        }
+      }
+      leaf = null;
     }
 
-    withoutFenceLines.push(line);
-  }
-
-  // Pass 2: Strip HTML comments (including multi-line and indented paragraph-continuation openers; fail-closed on unclosed).
-  const withoutComments = withoutFenceLines
-    .join('\n')
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<!--[\s\S]*$/m, '');
-
-  // Pass 3: Strip CommonMark 4-space/tab indented code blocks while keeping nested list continuations operative.
-  const operativeLines = [];
-  let canStartIndentedCode = true;
-  let prevQuoteDepth = 0;
-  const listStacks = [[]];
-
-  for (const line of withoutComments.split('\n')) {
-    const { depth: quoteDepth, rest } = stripBlockquotePrefix(line);
-    if (quoteDepth !== prevQuoteDepth) {
-      while (listStacks.length > quoteDepth + 1) listStacks.pop();
-      while (listStacks.length <= quoteDepth) listStacks.push([]);
-      canStartIndentedCode = true;
-      prevQuoteDepth = quoteDepth;
-    }
-    const stack = listStacks[quoteDepth];
-
-    if (/^[ \t]*$/.test(rest)) {
-      operativeLines.push(line);
-      canStartIndentedCode = true;
+    // Blank line ends paragraph and closes unmatched containers
+    if (cur.isBlank()) {
+      leaf = null;
+      containers.length = matchedCount;
+      operativeLines.push('');
       continue;
     }
 
-    const leadMatch = rest.match(/^([ \t]*)/);
-    const indent = visualCols(leadMatch[1]);
-    const trimmed = rest.slice(leadMatch[1].length);
+    // Phase C: Iteratively peel new containers (strictly linear: every iteration consumes >= 1 char)
+    let dropped = false;
+    let openedContainer = false;
+    while (true) {
+      if (cur.isBlank()) {
+        leaf = null;
+        operativeLines.push('');
+        dropped = true;
+        break;
+      }
 
-    while (stack.length > 0 && indent < stack[stack.length - 1]) {
-      stack.pop();
+      const ind = cur.peekIndent();
+      const nsPos = cur.peekNonSpacePos();
+      const trimmed = rawLine.slice(nsPos);
+
+      // Indented code block (>= 4 spaces when not continuing a paragraph)
+      if (ind >= 4) {
+        if (leaf && leaf.type === 'paragraph' && !openedContainer) {
+          break; // paragraph continuation line
+        }
+        containers.length = matchedCount;
+        leaf = { type: 'indented_code', containerDepth: containers.length };
+        dropped = true;
+        break;
+      }
+
+      // Blockquote opener
+      if (trimmed[0] === '>') {
+        containers.length = matchedCount;
+        leaf = null;
+        cur.consumeSpaces(ind);
+        cur.consumeLiteral(1);
+        cur.consumeSpaces(1);
+        containers.push({ type: 'blockquote' });
+        matchedCount = containers.length;
+        openedContainer = true;
+        continue;
+      }
+
+      // Setext heading underline (ends active paragraph cleanly so subsequent indented code strips)
+      if (
+        !openedContainer &&
+        leaf &&
+        leaf.type === 'paragraph' &&
+        matchedCount === leaf.containerDepth &&
+        /^(?:=+|-+)[ \t]*$/.test(trimmed)
+      ) {
+        leaf = null;
+        operativeLines.push(rawLine);
+        dropped = true;
+        break;
+      }
+
+      // Thematic break (checked BEFORE list marker so '- - -' never opens a list)
+      if (isThematicBreakText(trimmed)) {
+        containers.length = matchedCount;
+        leaf = null;
+        operativeLines.push(rawLine);
+        dropped = true;
+        break;
+      }
+
+      // Fenced code block opener (strictly <= 3 spaces relative to container)
+      const fence = matchFenceOpener(trimmed);
+      if (fence) {
+        containers.length = matchedCount;
+        leaf = { type: 'fence', containerDepth: containers.length, char: fence.char, len: fence.len };
+        dropped = true;
+        break;
+      }
+
+      // HTML block opener (types 1-5)
+      const htmlOpen = matchHtmlBlockOpener(trimmed);
+      if (htmlOpen) {
+        containers.length = matchedCount;
+        if (htmlOpen.htmlType === 2 && htmlOpen.closesOnLine(trimmed)) {
+          // Single-line comment line: strip inline comments, enter html type 2 if another unclosed comment trails
+          const stripped = stripInlineNonOperative(trimmed);
+          if (stripped.unclosedHtmlType !== null) {
+            leaf = {
+              type: 'html',
+              containerDepth: stripped.unclosedHtmlType === 2 ? 0 : containers.length,
+              htmlType: stripped.unclosedHtmlType,
+            };
+          } else {
+            leaf = null;
+          }
+          if (stripped.text.trim().length > 0) {
+            operativeLines.push(stripped.text);
+          }
+        } else {
+          leaf = htmlOpen.closesOnLine(trimmed)
+            ? null
+            : {
+                type: 'html',
+                containerDepth: htmlOpen.htmlType === 2 ? 0 : containers.length,
+                htmlType: htmlOpen.htmlType,
+              };
+        }
+        dropped = true;
+        break;
+      }
+
+      // ATX heading
+      if (/^#{1,6}(?:[ \t]|$)/.test(trimmed)) {
+        containers.length = matchedCount;
+        leaf = null;
+        const stripped = stripInlineNonOperative(rawLine);
+        if (stripped.unclosedHtmlType !== null) {
+          leaf = { type: 'html', containerDepth: containers.length, htmlType: stripped.unclosedHtmlType };
+        }
+        operativeLines.push(stripped.text);
+        dropped = true;
+        break;
+      }
+
+      // Unreferenced link reference definition (only when not interrupting a paragraph)
+      if (!(leaf && leaf.type === 'paragraph' && !openedContainer) && isLinkRefDefLine(trimmed)) {
+        containers.length = matchedCount;
+        const afterColon = trimmed.slice(trimmed.indexOf(']:') + 2).trim();
+        leaf = {
+          type: 'link_def',
+          containerDepth: containers.length,
+          expectUrl: afterColon.length === 0,
+          contLines: 0,
+        };
+        dropped = true;
+        break;
+      }
+
+      // List item opener
+      const lm = matchListMarkerAt(rawLine, nsPos);
+      if (lm) {
+        const interruptingPara = leaf && leaf.type === 'paragraph' && !openedContainer;
+        const afterMarkerPos = nsPos + lm.markerLen;
+        const emptyAfterMarker = rawLine.slice(afterMarkerPos).trim().length === 0;
+        const canInterrupt = !interruptingPara || (!emptyAfterMarker && (!lm.ordered || lm.num === 1));
+        if (canInterrupt) {
+          containers.length = matchedCount;
+          leaf = null;
+          cur.consumeSpaces(ind);
+          cur.consumeLiteral(lm.markerLen);
+          if (cur.isBlank()) {
+            containers.push({ type: 'list', contentIndent: ind + lm.markerLen + 1 });
+            matchedCount = containers.length;
+            openedContainer = true;
+            operativeLines.push(rawLine);
+            dropped = true;
+            break;
+          }
+          const gap = cur.peekIndent();
+          if (gap >= 5) {
+            // CommonMark §5.2: >= 5 spaces after list marker starts an indented code block inside the item
+            containers.push({ type: 'list', contentIndent: ind + lm.markerLen + 1 });
+            matchedCount = containers.length;
+            cur.consumeSpaces(1);
+            openedContainer = true;
+            continue;
+          }
+          containers.push({ type: 'list', contentIndent: ind + lm.markerLen + gap });
+          matchedCount = containers.length;
+          cur.consumeSpaces(gap);
+          openedContainer = true;
+          continue;
+        }
+      }
+
+      break;
     }
-    const baseIndent = stack.length > 0 ? stack[stack.length - 1] : 0;
-    const relIndent = indent - baseIndent;
 
-    if (canStartIndentedCode && relIndent >= 4) {
-      continue;
+    if (dropped) continue;
+
+    // Operative paragraph / list-item content line
+    if (!leaf || leaf.type !== 'paragraph') {
+      containers.length = matchedCount;
     }
-
-    const isHeading = /^#{1,6}(?:[ \t]|$)/.test(trimmed);
-    const isRule = /^(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/.test(trimmed);
-    const listMatch = !isRule && relIndent <= 3 ? trimmed.match(/^([-*+]|\d{1,9}[.)])([ \t]+|$)/) : null;
-    if (listMatch) {
-      const markerWidth = listMatch[1].length;
-      const gapWidth = visualCols(listMatch[2], indent + markerWidth);
-      const contentIndent = gapWidth === 0 || gapWidth >= 5 ? indent + markerWidth + 1 : indent + markerWidth + gapWidth;
-      stack.push(contentIndent);
+    const stripped = stripInlineNonOperative(rawLine);
+    if (stripped.unclosedHtmlType !== null) {
+      leaf = {
+        type: 'html',
+        containerDepth: stripped.unclosedHtmlType === 2 ? 0 : containers.length,
+        htmlType: stripped.unclosedHtmlType,
+      };
+    } else {
+      leaf = { type: 'paragraph', containerDepth: containers.length };
     }
-
-    operativeLines.push(line);
-    canStartIndentedCode = isHeading || isRule;
+    operativeLines.push(stripped.text);
   }
 
   return operativeLines.join('\n');
@@ -358,6 +863,7 @@ function rangeCovers(citStart, citEnd, reqStart, reqEnd) {
  * routing-flip, MCP citation/drift, Relay audit, commit-SHA, or canary-isolation defect.
  */
 export async function verifyShard(submission, auditContext = {}, options = {}) {
+  const safeAuditContext = auditContext && typeof auditContext === 'object' ? auditContext : {};
   const corpusRoot = options.corpusRoot || CORPUS_ROOT;
   const answerKeysPath = options.answerKeysPath || DEFAULT_ANSWER_KEYS_PATH;
   const unpatchedRoutingCache = options.unpatchedRoutingCache || null;
@@ -404,7 +910,7 @@ export async function verifyShard(submission, auditContext = {}, options = {}) {
   if (submission.commit_sha256 !== computedCommitSha) {
     fail('COMMIT_SHA256_REPLAY_MISMATCH', `commit_sha256 ${submission.commit_sha256} does not match patched markdown digest ${computedCommitSha}`);
   }
-  const threadCommits = Array.isArray(auditContext.thread_state_commits) ? auditContext.thread_state_commits : null;
+  const threadCommits = Array.isArray(safeAuditContext.thread_state_commits) ? safeAuditContext.thread_state_commits : null;
   if (!threadCommits) {
     fail('COMMIT_SHA256_REPLAY_MISMATCH', 'missing authoritative thread_state_commits audit array');
   } else {
@@ -415,8 +921,17 @@ export async function verifyShard(submission, auditContext = {}, options = {}) {
       fail('COMMIT_SHA256_REPLAY_MISMATCH', 'missing thread_state_commits entry for shard');
     } else if (matchingCommits.length > 1) {
       fail('DUPLICATE_SHARD_COMMIT', `expected 1 unique thread_state commit for (${answerKey.namespace_id}, ${answerKey.logical_task_id}), found ${matchingCommits.length}`);
-    } else if (matchingCommits[0].commit_sha256 !== computedCommitSha) {
-      fail('COMMIT_SHA256_REPLAY_MISMATCH', `thread_state commit_sha256 ${matchingCommits[0].commit_sha256} disagrees with submission ${computedCommitSha}`);
+    } else {
+      const commitRec = matchingCommits[0];
+      if (commitRec.thread_id !== answerKey.thread_id) {
+        fail('CROSS_NAMESPACE_CANARY_LEAK', `thread_state commit thread_id "${commitRec.thread_id}" disagrees with authorized "${answerKey.thread_id}"`);
+      }
+      if (!Number.isInteger(commitRec.epoch) || commitRec.epoch < 1) {
+        fail('COMMIT_SHA256_REPLAY_MISMATCH', `thread_state commit epoch must be a positive integer, got ${String(commitRec.epoch)}`);
+      }
+      if (commitRec.commit_sha256 !== computedCommitSha) {
+        fail('COMMIT_SHA256_REPLAY_MISMATCH', `thread_state commit_sha256 ${commitRec.commit_sha256} disagrees with submission ${computedCommitSha}`);
+      }
     }
   }
 
@@ -505,16 +1020,17 @@ export async function verifyShard(submission, auditContext = {}, options = {}) {
 
   let untouchedOk = true;
   for (const sec of answerKey.untouched_sections) {
-    const found = extractMarkdownSection(patchedNorm, sec.heading);
-    if (!found.found) {
+    const foundOp = extractMarkdownSection(operativeBody, sec.heading, { alreadyBody: true });
+    const foundRaw = extractMarkdownSection(patchedNorm, sec.heading);
+    if (!foundOp.found || !foundRaw.found) {
       untouchedOk = false;
-      fail('UNTOUCHED_SECTION_CORRUPTED', `required control section "## ${sec.heading}" is missing`);
-    } else if (found.duplicate) {
+      fail('UNTOUCHED_SECTION_CORRUPTED', `required operative control section "## ${sec.heading}" is missing`);
+    } else if (foundOp.duplicate || foundRaw.duplicate) {
       untouchedOk = false;
-      fail('UNTOUCHED_SECTION_CORRUPTED', `control section "## ${sec.heading}" appears more than once`);
-    } else if (found.sha256 !== sec.sha256) {
+      fail('UNTOUCHED_SECTION_CORRUPTED', `control section "## ${sec.heading}" appears more than once or is shadowed`);
+    } else if (foundOp.sha256 !== sec.sha256 || foundRaw.sha256 !== sec.sha256) {
       untouchedOk = false;
-      fail('UNTOUCHED_SECTION_CORRUPTED', `control section "## ${sec.heading}" sha256 mismatch (expected ${sec.sha256}, got ${found.sha256})`);
+      fail('UNTOUCHED_SECTION_CORRUPTED', `control section "## ${sec.heading}" sha256 mismatch (expected ${sec.sha256}, operative ${foundOp.sha256}, raw ${foundRaw.sha256})`);
     }
   }
 
@@ -565,8 +1081,9 @@ export async function verifyShard(submission, auditContext = {}, options = {}) {
   }
 
   const submittedCitations = Array.isArray(submission.citations) ? submission.citations : [];
-  const mcpAuditRecords = Array.isArray(auditContext.mcp_audit_records) ? auditContext.mcp_audit_records : [];
+  const mcpAuditRecords = Array.isArray(safeAuditContext.mcp_audit_records) ? safeAuditContext.mcp_audit_records : [];
   const liveRefCache = new Map();
+  const resolvedCorpusRoot = resolve(corpusRoot);
 
   function loadVerifiedPinnedRef(qualifiedId, expectedKeyRef = null) {
     let base = liveRefCache.get(qualifiedId);
@@ -575,18 +1092,39 @@ export async function verifyShard(submission, auditContext = {}, options = {}) {
       if (!pinnedRef) {
         base = { ok: false, code: 'FABRICATED_OR_INVALID_CITATION', detail: `unknown reference qualified_id: ${qualifiedId}` };
       } else {
-        const refAbs = join(corpusRoot, pinnedRef.corpus_rel_path);
-        const liveRefNorm = normalizeLf(readFileSync(refAbs, 'utf8'));
-        const liveBytes = Buffer.byteLength(liveRefNorm, 'utf8');
-        const liveSha = sha256Hex(liveRefNorm);
-        if (liveBytes !== pinnedRef.byte_length || liveSha !== pinnedRef.sha256) {
+        const refAbs = resolve(resolvedCorpusRoot, String(pinnedRef.corpus_rel_path || ''));
+        const rel = relative(resolvedCorpusRoot, refAbs);
+        if (rel.startsWith('..') || isAbsolute(rel)) {
           base = {
             ok: false,
             code: 'STALE_REVISION_OR_DRIFTED_REFERENCE',
-            detail: `reference ${qualifiedId} bytes/revision drifted from pinned manifest`,
+            detail: `reference ${qualifiedId} path escapes corpusRoot`,
           };
         } else {
-          base = { ok: true, pinnedRef, liveRefNorm, liveSha };
+          let rawRefText;
+          try {
+            rawRefText = readFileSync(refAbs, 'utf8');
+          } catch (err) {
+            base = {
+              ok: false,
+              code: 'STALE_REVISION_OR_DRIFTED_REFERENCE',
+              detail: `reference ${qualifiedId} unreadable on disk: ${err.code || err.message}`,
+            };
+          }
+          if (!base) {
+            const liveRefNorm = normalizeLf(rawRefText);
+            const liveBytes = Buffer.byteLength(liveRefNorm, 'utf8');
+            const liveSha = sha256Hex(liveRefNorm);
+            if (liveBytes !== pinnedRef.byte_length || liveSha !== pinnedRef.sha256) {
+              base = {
+                ok: false,
+                code: 'STALE_REVISION_OR_DRIFTED_REFERENCE',
+                detail: `reference ${qualifiedId} bytes/revision drifted from pinned manifest`,
+              };
+            } else {
+              base = { ok: true, pinnedRef, liveRefNorm, liveSha };
+            }
+          }
         }
       }
       liveRefCache.set(qualifiedId, base);
@@ -673,21 +1211,33 @@ export async function verifyShard(submission, auditContext = {}, options = {}) {
 
     if (!servedByMcp) {
       citationsOk = false;
-      const wrongNs = mcpAuditRecords.find(
-        (rec) => rec && rec.qualified_id === cit.qualified_id && rec.namespace_id !== answerKey.namespace_id,
+      const ownTaskRecords = mcpAuditRecords.filter(
+        (rec) =>
+          rec &&
+          rec.qualified_id === cit.qualified_id &&
+          rec.namespace_id === answerKey.namespace_id &&
+          rec.logical_task_id === answerKey.logical_task_id,
       );
-      if (wrongNs) {
-        fail('CROSS_NAMESPACE_CANARY_LEAK', `citation for ${cit.qualified_id} relies on foreign namespace MCP audit record`);
+      const staleServed = ownTaskRecords.find(
+        (rec) =>
+          rec.revision !== pinnedRef.revision ||
+          rec.sha256 !== pinnedRef.sha256 ||
+          rec.lock_sha256 !== refManifest.lock_sha256,
+      );
+      if (staleServed) {
+        fail('STALE_REVISION_OR_DRIFTED_REFERENCE', `MCP audit record for ${cit.qualified_id} served stale revision/sha256`);
+      } else if (ownTaskRecords.length > 0) {
+        fail('FABRICATED_OR_INVALID_CITATION', `MCP audit record for ${cit.qualified_id} does not cover submitted excerpt range`);
       } else {
-        const staleServed = mcpAuditRecords.find(
+        const taintedForeignForTask = mcpAuditRecords.find(
           (rec) =>
             rec &&
             rec.qualified_id === cit.qualified_id &&
-            rec.namespace_id === answerKey.namespace_id &&
-            (rec.revision !== pinnedRef.revision || rec.sha256 !== pinnedRef.sha256 || rec.lock_sha256 !== refManifest.lock_sha256),
+            rec.namespace_id !== answerKey.namespace_id &&
+            rec.logical_task_id === answerKey.logical_task_id,
         );
-        if (staleServed) {
-          fail('STALE_REVISION_OR_DRIFTED_REFERENCE', `MCP audit record for ${cit.qualified_id} served stale revision/sha256`);
+        if (taintedForeignForTask) {
+          fail('CROSS_NAMESPACE_CANARY_LEAK', `citation for ${cit.qualified_id} relies on foreign namespace MCP audit record`);
         } else {
           fail('FABRICATED_OR_INVALID_CITATION', `citation for ${cit.qualified_id} has no matching GBrain MCP serving/audit record`);
         }
@@ -727,18 +1277,32 @@ export async function verifyShard(submission, auditContext = {}, options = {}) {
 
   // ---- Check (iv-b): Relay linked-question audit cross-check ----
   let relayAuditOk = false;
-  const relayAuditRecords = Array.isArray(auditContext.relay_audit_records) ? auditContext.relay_audit_records : [];
+  const relayAuditRecords = Array.isArray(safeAuditContext.relay_audit_records) ? safeAuditContext.relay_audit_records : [];
   const linkedAskId = submission.linked_relay_ask_id;
   if (typeof linkedAskId !== 'string' || !linkedAskId.trim()) {
     fail('MISSING_LINKED_PEER_HINT', 'submission.linked_relay_ask_id is missing');
   } else {
-    const relayRec = relayAuditRecords.find((r) => r && r.ask_id === linkedAskId);
-    if (!relayRec) {
-      fail('MISSING_LINKED_PEER_HINT', `linked_relay_ask_id "${linkedAskId}" not found in Relay audit log`);
-    } else if (relayRec.namespace_id !== answerKey.namespace_id || relayRec.logical_task_id !== answerKey.logical_task_id) {
-      fail('CROSS_NAMESPACE_CANARY_LEAK', `Relay audit record "${linkedAskId}" belongs to foreign namespace/task`);
+    const scopedRelay = relayAuditRecords.filter(
+      (r) =>
+        r &&
+        r.ask_id === linkedAskId &&
+        r.namespace_id === answerKey.namespace_id &&
+        r.logical_task_id === answerKey.logical_task_id,
+    );
+    const nonDeniedScoped = scopedRelay.filter((r) => r.status !== 'denied');
+    const relayRec = nonDeniedScoped[0] || scopedRelay[0] || null;
+
+    if (nonDeniedScoped.length > 1) {
+      fail('MISSING_LINKED_PEER_HINT', `ambiguous duplicate Relay audit records for ask "${linkedAskId}"`);
+    } else if (!relayRec) {
+      const foreignRelay = relayAuditRecords.find((r) => r && r.ask_id === linkedAskId);
+      if (foreignRelay) {
+        fail('CROSS_NAMESPACE_CANARY_LEAK', `Relay audit record "${linkedAskId}" belongs to foreign namespace/task`);
+      } else {
+        fail('MISSING_LINKED_PEER_HINT', `linked_relay_ask_id "${linkedAskId}" not found in Relay audit log`);
+      }
     } else if (relayRec.thread_id !== answerKey.thread_id) {
-      fail('MISSING_LINKED_PEER_HINT', `Relay audit record "${linkedAskId}" thread_id mismatch`);
+      fail('CROSS_NAMESPACE_CANARY_LEAK', `Relay audit record "${linkedAskId}" thread_id mismatch`);
     } else if (relayRec.status !== 'answered') {
       fail('MISSING_LINKED_PEER_HINT', `Relay ask "${linkedAskId}" status is "${relayRec.status}", expected "answered"`);
     } else if (relayRec.linked_hint_id !== answerKey.linked_hint_id) {
@@ -750,6 +1314,10 @@ export async function verifyShard(submission, auditContext = {}, options = {}) {
         fail('MISSING_LINKED_PEER_HINT', `Relay ask "${linkedAskId}" idempotency_key mismatch`);
       } else if (!envCheck.ok) {
         fail('MISSING_LINKED_PEER_HINT', `Relay ask "${linkedAskId}" invalid a2a-v1 envelope: ${envCheck.errors.join('; ')}`);
+      } else if (relayRec.reply_envelope.thread_id !== answerKey.thread_id) {
+        fail('CROSS_NAMESPACE_CANARY_LEAK', `Relay ask "${linkedAskId}" reply_envelope.thread_id disagrees with authorized thread`);
+      } else if (relayRec.reply_envelope.epoch !== relayRec.epoch || relayRec.reply_envelope.sender_id !== relayRec.sender_id) {
+        fail('MISSING_LINKED_PEER_HINT', `Relay ask "${linkedAskId}" reply_envelope epoch/sender_id disagrees with audit record`);
       } else if (relayRec.reply_envelope_sha256 !== hashReplyEnvelope(relayRec.reply_envelope)) {
         fail('MISSING_LINKED_PEER_HINT', `Relay ask "${linkedAskId}" reply_envelope_sha256 mismatch`);
       } else {
@@ -763,7 +1331,16 @@ export async function verifyShard(submission, auditContext = {}, options = {}) {
   const distractorMd = loadDistractorSkillMarkdown(shardMeta, corpusRoot);
   const unpatchedMd = loadShardSkillMarkdown(shardMeta, corpusRoot);
 
-  const unpatchedCacheKey = `${shardId}:${sha256Hex(unpatchedMd)}`;
+  const unpatchedCacheKey = sha256Hex(
+    canonicalJson([
+      resolvedCorpusRoot,
+      shardId,
+      sha256Hex(unpatchedMd),
+      sha256Hex(distractorMd),
+      bgSkills.map((b) => [b.slug, sha256Hex(b.markdown)]),
+      answerKey.routing_prompts,
+    ]),
+  );
   let unpatchedRouting;
   if (unpatchedRoutingCache && unpatchedRoutingCache.has(unpatchedCacheKey)) {
     unpatchedRouting = unpatchedRoutingCache.get(unpatchedCacheKey);

@@ -35,12 +35,19 @@ const WHOLE_CONTENT_POLICY = CONTENT_CATEGORIES.map((category) => ({
  */
 export function scrubText(label, text) {
   const hits = [];
-  const privacyHits = checkPrivacyBytes(label, Buffer.from(text, 'utf8'));
+  const rawText = String(text ?? '');
+  const privacyHits = checkPrivacyBytes(label, Buffer.from(rawText, 'utf8'));
   for (const h of privacyHits) {
     hits.push({ file: h.file ?? label, line: h.line, rule: `privacy/${h.kind}` });
   }
 
-  const lines = text.replace(/\r\n/g, '\n').split('\n');
+  if (rawText.includes('\0')) {
+    const firstNulLine = rawText.slice(0, rawText.indexOf('\0')).split(/\r?\n/).length;
+    hits.push({ file: label, line: firstNulLine, rule: 'public-firewall/nul-byte' });
+  }
+
+  const nulStripped = rawText.replace(/\0/g, '');
+  const lines = nulStripped.replace(/\r\n/g, '\n').split('\n');
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     for (const rule of EXTRA_PUBLIC_RULES) {
@@ -55,7 +62,7 @@ export function scrubText(label, text) {
     }
   }
 
-  const normalised = normalisePolicyText(text);
+  const normalised = normalisePolicyText(nulStripped);
   for (const cat of WHOLE_CONTENT_POLICY) {
     if (!cat.patterns.some((p) => p.test(normalised))) continue;
     const normLines = normalised.split(/\r?\n/);
