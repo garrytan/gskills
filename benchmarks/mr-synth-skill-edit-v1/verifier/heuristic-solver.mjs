@@ -236,6 +236,8 @@ export function solveSliceHeuristic(sliceSize, options = {}) {
     const askId = `ask-${shard.shard_id}-heuristic-1`;
     const peerRes = responder.handleAsk({
       ask_id: askId,
+      job_id: jobId,
+      attempt_id: attemptId,
       namespace_id: shard.namespace_id,
       logical_task_id: shard.logical_task_id,
       thread_id: shard.thread_id,

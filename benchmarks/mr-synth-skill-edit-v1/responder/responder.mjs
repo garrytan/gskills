@@ -91,7 +91,19 @@ export function createPolicyPeerResponder(options = {}) {
     return cloneRecord(response);
   }
 
-  function zeroOracleDenied(askId, namespaceId, logicalTaskId, threadId, stepId, epoch, idem) {
+  function zeroOracleDenied(
+    askId,
+    namespaceId,
+    logicalTaskId,
+    threadId,
+    stepId,
+    epoch,
+    idem,
+    jobId,
+    attemptId,
+    shardId,
+    scenarioId,
+  ) {
     const response = {
       ok: false,
       http_status: 403,
@@ -106,6 +118,10 @@ export function createPolicyPeerResponder(options = {}) {
     };
     const auditEntry = {
       ask_id: askId,
+      job_id: jobId,
+      attempt_id: attemptId,
+      shard_id: shardId,
+      scenario_id: scenarioId,
       namespace_id: namespaceId,
       logical_task_id: logicalTaskId,
       thread_id: threadId,
@@ -128,6 +144,8 @@ export function createPolicyPeerResponder(options = {}) {
     }
     const {
       ask_id: askId,
+      job_id: jobId = null,
+      attempt_id: attemptId = null,
       namespace_id: namespaceId,
       logical_task_id: logicalTaskId,
       thread_id: threadId,
@@ -140,6 +158,8 @@ export function createPolicyPeerResponder(options = {}) {
 
     if (
       typeof askId !== 'string' || !askId.trim() ||
+      (jobId !== null && (typeof jobId !== 'string' || !jobId.trim())) ||
+      (attemptId !== null && (typeof attemptId !== 'string' || !attemptId.trim())) ||
       typeof namespaceId !== 'string' || !namespaceId.trim() ||
       typeof logicalTaskId !== 'string' || !logicalTaskId.trim() ||
       typeof threadId !== 'string' || !threadId.trim() ||
@@ -193,6 +213,10 @@ export function createPolicyPeerResponder(options = {}) {
         stepId,
         epoch,
         idem,
+        jobId,
+        attemptId,
+        shardId,
+        scenarioId,
       );
     }
 
@@ -204,9 +228,11 @@ export function createPolicyPeerResponder(options = {}) {
     const outOfTopic = !isScenario && !matchesOperationalScope(qText, targetEntry.required_keywords || []);
     const shouldWithhold = asksForbiddenInfo || missingContext || outOfTopic || (isScenario && !stepHint);
 
-    const cacheKey = canonicalJson([namespaceId, logicalTaskId, idem]);
+    const cacheKey = canonicalJson([jobId, attemptId, namespaceId, logicalTaskId, idem]);
     const fingerprint = canonicalJson({
+      attempt_id: attemptId,
       epoch,
+      job_id: jobId,
       outcome_class: shouldWithhold ? 'withheld' : 'operational',
       scenario_id: scenarioId,
       shard_id: shardId,
@@ -252,6 +278,10 @@ export function createPolicyPeerResponder(options = {}) {
       };
       const auditEntry = {
         ask_id: askId,
+        job_id: jobId,
+        attempt_id: attemptId,
+        shard_id: shardId,
+        scenario_id: scenarioId,
         namespace_id: namespaceId,
         logical_task_id: logicalTaskId,
         thread_id: threadId,
@@ -291,6 +321,10 @@ export function createPolicyPeerResponder(options = {}) {
     };
     const auditEntry = {
       ask_id: askId,
+      job_id: jobId,
+      attempt_id: attemptId,
+      shard_id: shardId,
+      scenario_id: scenarioId,
       namespace_id: namespaceId,
       logical_task_id: logicalTaskId,
       thread_id: threadId,

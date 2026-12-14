@@ -124,6 +124,8 @@ test('all 100 synthetic skills are 1.5-4 KiB UTF-8, have paired distractors, and
     assert.equal(sha256Hex(md), sh.unpatched_sha256);
     assert.ok(md.includes('## Safety & Audit Invariants'));
     assert.ok(md.includes('## Escalation Contacts & Retention'));
+    assert.ok(!md.includes('<!--') && !md.includes('-->'), `${sh.skill_slug} unpatched skill must not contain raw HTML comments`);
+    assert.ok(sh.task_prompt.includes('clean plain Markdown'), `${sh.shard_id} task_prompt must state plain-Markdown constraint`);
 
     const dist = loadDistractorSkillMarkdown(sh);
     assert.ok(dist.includes(`name: ${sh.distractor_slug}`));
@@ -167,12 +169,15 @@ test('clean-room real-shaped ask slice covers all 4 domains with multi-step oper
   assert.ok(multiStep.length >= 6, 'expected multi-step follow-up scenarios across domains');
 });
 
-test('readReferenceExcerpt returns verified LF excerpt and computeIdempotencyKey avoids delimiter collisions', () => {
+test('readReferenceExcerpt preserves full reference byte_length alongside excerpt_byte_length and computeIdempotencyKey avoids delimiter collisions', () => {
   const manifest = loadReferenceManifest();
   const ref = manifest.references[0];
   const ex = readReferenceExcerpt(ref, 1, 3);
   assert.equal(ex.qualified_id, ref.qualified_id);
   assert.equal(ex.sha256, ref.sha256);
+  assert.equal(ex.byte_length, ref.byte_length);
+  assert.equal(ex.excerpt_byte_length, Buffer.byteLength(ex.excerpt, 'utf8'));
+  assert.ok(ex.excerpt_byte_length < ex.byte_length);
   assert.match(ex.excerpt_sha256, /^[0-9a-f]{64}$/);
   assert.notEqual(
     computeIdempotencyKey('ns', 'a|b', 'c'),

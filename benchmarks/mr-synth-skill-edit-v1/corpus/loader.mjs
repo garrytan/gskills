@@ -65,12 +65,14 @@ export function loadReferenceSkillMarkdown(refEntry, corpusRoot = CORPUS_ROOT) {
 
 export function readReferenceExcerpt(refEntry, lineStart, lineEnd, corpusRoot = CORPUS_ROOT) {
   const doc = loadReferenceSkillMarkdown(refEntry, corpusRoot);
+  const { byte_length: excerpt_byte_length, ...excerpt } = extractExcerptLf(doc.text, lineStart, lineEnd);
   return {
     qualified_id: refEntry.qualified_id,
     revision: refEntry.revision,
     byte_length: doc.byte_length,
     sha256: doc.sha256,
-    ...extractExcerptLf(doc.text, lineStart, lineEnd),
+    excerpt_byte_length,
+    ...excerpt,
   };
 }
 

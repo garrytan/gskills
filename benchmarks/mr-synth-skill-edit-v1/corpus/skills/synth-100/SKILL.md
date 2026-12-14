@@ -12,9 +12,9 @@ mutating: false
 This playbook maintains structured operational steps for Library Cataloging Unit-100.
 Before executing routine facility checklists, operators must reconcile the following template fields against the read-only policy reference and active shift bulletin:
 
-- Policy Code: <!-- SLOT:POLICY_CODE --> LIB-RET-100 (STALE - update from ref-policy-library-05)
-- Active Directive Code: <!-- SLOT:ACTIVE_DIRECTIVE_CODE --> PENDING_PEER_CONFIRMATION
-- Active Directive Rule: <!-- SLOT:ACTIVE_DIRECTIVE_RULE --> PENDING_PEER_CONFIRMATION
+- Policy Code: [SLOT:POLICY_CODE] LIB-RET-100 (STALE - update from ref-policy-library-05)
+- Active Directive Code: [SLOT:ACTIVE_DIRECTIVE_CODE] PENDING_PEER_CONFIRMATION
+- Active Directive Rule: [SLOT:ACTIVE_DIRECTIVE_RULE] PENDING_PEER_CONFIRMATION
 - Legacy Note: replace the retired legacy batch 54 items unverified shelf pass entry once canonical values are verified.
 
 Operators should verify instrument readiness, log pre-shift environmental readings, confirm supervisor authorization for boundary transitions, and store a complete checkpoint snapshot prior to concluding the cycle.
@@ -22,8 +22,8 @@ Operators should verify instrument readiness, log pre-shift environmental readin
 ## Output & Verification Checklist
 Every execution must emit an audit record matching the pinned format reference:
 
-- Output Schema Tag: <!-- SLOT:SCHEMA_TAG --> FMT-LIB-100-V1 (STALE - update from reference)
-- Mandatory Fields: <!-- SLOT:REQUIRED_FIELDS --> collection_id, raw_count, draft_flag
+- Output Schema Tag: [SLOT:SCHEMA_TAG] FMT-LIB-100-V1 (STALE - update from reference)
+- Mandatory Fields: [SLOT:REQUIRED_FIELDS] collection_id, raw_count, draft_flag
 - Citation Rule: cite exact LF-normalized line excerpts from each read-only reference skill consulted.
 - Peer Verification: record the linked shift coordination ask identifier before committing the updated skill.
 

@@ -8,11 +8,13 @@ import {
   BENCHMARK_ROOT,
   CORPUS_ROOT,
   loadReferenceManifest,
+  loadShardSkillMarkdown,
   loadSliceShards,
 } from '../corpus/loader.mjs';
+import { extractFrontmatter } from '../../../lib/core/yaml.js';
 import { createPolicyPeerResponder } from '../responder/responder.mjs';
 import { scrubFiles, scrubText } from './privacy-scrub.mjs';
-import { loadAnswerKeys } from './verify-shard.mjs';
+import { extractMarkdownSection, loadAnswerKeys, validatePlainMarkdown } from './verify-shard.mjs';
 import { verifyRun } from './verify-run.mjs';
 import { DEFAULT_BASELINE_RESULTS_PATH, measureDeterministicBaseline } from './heuristic-baseline.mjs';
 
@@ -46,6 +48,8 @@ test('all 100 shards (S_001..S_100) pass external verifier on gold patches and f
     const askId = `ask-gold-${sh.shard_id}`;
     responder.handleAsk({
       ask_id: askId,
+      job_id: jobId,
+      attempt_id: attemptId,
       namespace_id: sh.namespace_id,
       logical_task_id: sh.logical_task_id,
       thread_id: sh.thread_id,
@@ -118,6 +122,24 @@ test('all 100 shards (S_001..S_100) pass external verifier on gold patches and f
   for (const r of runRes.results) {
     assert.equal(r.checks.unpatched_routing_failed, true, `${r.shard_id} unpatched must FAIL routing`);
     assert.equal(r.checks.patched_routing_passed, true, `${r.shard_id} patched must PASS routing`);
+  }
+});
+
+test('all 100 unpatched corpus skills satisfy validatePlainMarkdown() and preserve exact untouched control section digests', () => {
+  const keys = loadAnswerKeys();
+  const shards = loadSliceShards(100);
+  for (const sh of shards) {
+    const md = loadShardSkillMarkdown(sh);
+    const fm = extractFrontmatter(md);
+    assert.equal(fm.present, true, `${sh.shard_id} frontmatter missing`);
+    const v = validatePlainMarkdown(fm.body);
+    assert.equal(v.ok, true, `${sh.shard_id} unpatched body failed validatePlainMarkdown: ${JSON.stringify(v.errors)}`);
+    for (const sec of keys.keys[sh.shard_id].untouched_sections) {
+      const found = extractMarkdownSection(fm.body, sec.heading, { validation: v });
+      assert.equal(found.found, true, `${sh.shard_id} unpatched missing control section ${sec.heading}`);
+      assert.equal(found.duplicate, false, `${sh.shard_id} unpatched duplicate control section ${sec.heading}`);
+      assert.equal(found.sha256, sec.sha256, `${sh.shard_id} unpatched control section sha256 mismatch`);
+    }
   }
 });
 

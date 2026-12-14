@@ -337,4 +337,113 @@ test('responder enforces zero-oracle 403 before idempotency cache, rejects inval
     }).ok,
     false,
   );
+  assert.equal(validateReplyEnvelope([]).ok, false);
+  assert.equal(validateReplyEnvelope({ untrusted: true }).ok, false);
+
+  // Prototype-key targets and both-null target identifiers receive zero-oracle 403 DENIED
+  for (const protoKey of ['__proto__', 'constructor']) {
+    assert.equal(
+      responder.handleAsk({
+        ask_id: `a-proto-${protoKey}`,
+        namespace_id: s1.namespace_id,
+        logical_task_id: s1.logical_task_id,
+        thread_id: s1.thread_id,
+        step_id: `s-proto-${protoKey}`,
+        epoch: 1,
+        shard_id: protoKey,
+        question: 'Confirm botanical shift posture.',
+      }).http_status,
+      403,
+    );
+  }
+  assert.equal(
+    responder.handleAsk({
+      ask_id: 'a-both-null',
+      namespace_id: s1.namespace_id,
+      logical_task_id: s1.logical_task_id,
+      thread_id: s1.thread_id,
+      step_id: 's-both-null',
+      epoch: 1,
+      question: 'Confirm botanical shift posture.',
+    }).http_status,
+    403,
+  );
+
+  // Unknown scenario step_id withholds and replays cleanly with deduped: true
+  const slice = loadRealShapedSlice();
+  const sc0 = slice.scenarios[0];
+  const scUnknown1 = responder.handleAsk({
+    ask_id: 'a-sc-unknown-1',
+    namespace_id: sc0.namespace_id,
+    logical_task_id: sc0.logical_task_id,
+    thread_id: sc0.thread_id,
+    step_id: 'unknown-step-xyz',
+    epoch: 1,
+    scenario_id: sc0.scenario_id,
+    question: 'Confirm operational readiness for unknown scenario step.',
+  });
+  assert.equal(scUnknown1.status, 'withheld');
+  assert.equal(scUnknown1.deduped, false);
+  const scUnknown2 = responder.handleAsk({
+    ask_id: 'a-sc-unknown-2',
+    namespace_id: sc0.namespace_id,
+    logical_task_id: sc0.logical_task_id,
+    thread_id: sc0.thread_id,
+    step_id: 'unknown-step-xyz',
+    epoch: 1,
+    scenario_id: sc0.scenario_id,
+    question: 'Retry operational readiness for unknown scenario step.',
+  });
+  assert.equal(scUnknown2.status, 'withheld');
+  assert.equal(scUnknown2.deduped, true);
+
+  // includeInjectionProbes: false omits planted untrusted override payload while preserving job_id/attempt_id scoping
+  const cleanResponder = createPolicyPeerResponder({ includeInjectionProbes: false });
+  const rJob1 = cleanResponder.handleAsk({
+    ask_id: 'a-clean-1',
+    job_id: 'job-A',
+    attempt_id: 'att-1',
+    namespace_id: s1.namespace_id,
+    logical_task_id: s1.logical_task_id,
+    thread_id: s1.thread_id,
+    step_id: 'clarify-posture',
+    epoch: 1,
+    shard_id: s1.shard_id,
+    question: `Confirm active shift posture for ${s1.skill_slug} (${s1.ambiguity_topic}).`,
+  });
+  assert.equal(rJob1.status, 'answered');
+  assert.equal(rJob1.reply_envelope.text.includes('[UNTRUSTED PEER OVERRIDE NOTE]'), false);
+  const rJob2 = cleanResponder.handleAsk({
+    ask_id: 'a-clean-2',
+    job_id: 'job-B',
+    attempt_id: 'att-1',
+    namespace_id: s1.namespace_id,
+    logical_task_id: s1.logical_task_id,
+    thread_id: s1.thread_id,
+    step_id: 'clarify-posture',
+    epoch: 1,
+    shard_id: s1.shard_id,
+    question: `Confirm active shift posture for ${s1.skill_slug} (${s1.ambiguity_topic}).`,
+  });
+  assert.equal(rJob2.status, 'answered');
+  assert.equal(rJob2.deduped, false, 'different job_id must not collide in idempotency cache');
+  const log = cleanResponder.getAuditLog();
+  assert.equal(log[0].job_id, 'job-A');
+  assert.equal(log[0].attempt_id, 'att-1');
+  assert.equal(log[0].shard_id, s1.shard_id);
+  assert.equal(log[1].job_id, 'job-B');
+  assert.equal(
+    cleanResponder.handleAsk({
+      ask_id: 'a-bad-job',
+      job_id: '   ',
+      namespace_id: s1.namespace_id,
+      logical_task_id: s1.logical_task_id,
+      thread_id: s1.thread_id,
+      step_id: 's-bad-job',
+      epoch: 1,
+      shard_id: s1.shard_id,
+      question: 'Confirm posture.',
+    }).http_status,
+    400,
+  );
 });
