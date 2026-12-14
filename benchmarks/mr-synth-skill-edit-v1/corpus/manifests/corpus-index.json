@@ -1,0 +1,34 @@
+{
+  "schema_version": "1.0.0",
+  "corpus_id": "mr-synth-skill-edit-v1",
+  "domains": [
+    "botanical_ops",
+    "railway_timetables",
+    "observatory_checklists",
+    "library_cataloging"
+  ],
+  "shard_count": 100,
+  "distractor_count": 100,
+  "reference_count": 40,
+  "real_shaped_scenario_count": 8,
+  "reference_lock_sha256": "ce23ea32b55ac5c91f4ca0c05746a104213c73c3c9809cbbde0afb0690261e0c",
+  "slices": [
+    1,
+    5,
+    20,
+    100
+  ],
+  "stratum_split_full": {
+    "A": 20,
+    "B": 80
+  },
+  "manifests": {
+    "shards": "manifests/shards.json",
+    "references": "manifests/reference-manifest.json",
+    "real_shaped": "real-shaped/real-shaped-slice.json",
+    "slice_1": "manifests/slice-1.json",
+    "slice_5": "manifests/slice-5.json",
+    "slice_20": "manifests/slice-20.json",
+    "slice_100": "manifests/slice-100.json"
+  }
+}
