@@ -88,6 +88,7 @@ export async function verifyRun(submissions, auditContext = {}, options = {}) {
     });
     if (dupShard || dupNsTask) {
       res.ok = false;
+      if (res.checks && typeof res.checks === 'object') res.checks.commit_integrity_ok = false;
       res.failures.push({
         code: 'DUPLICATE_SHARD_COMMIT',
         detail: `duplicate shard commit detected for (${sub?.namespace_id}, ${sub?.logical_task_id})`,

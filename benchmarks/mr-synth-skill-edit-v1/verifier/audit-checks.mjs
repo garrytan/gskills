@@ -89,6 +89,7 @@ export function verifyCitationsAndMcp({ submission, safeAudit, answerKey, keyBun
   const submittedCitations = Array.isArray(submission.citations) ? submission.citations : [];
   const mcpRecords = Array.isArray(safeAudit.mcp_audit_records) ? safeAudit.mcp_audit_records : [];
   const validatedCitations = [];
+  const matchedMcpRecs = [];
 
   for (let idx = 0; idx < submittedCitations.length; idx++) {
     const cit = submittedCitations[idx];
@@ -191,6 +192,7 @@ export function verifyCitationsAndMcp({ submission, safeAudit, answerKey, keyBun
       );
       continue;
     }
+    matchedMcpRecs.push(served);
     validatedCitations.push(cit);
   }
 
@@ -216,7 +218,7 @@ export function verifyCitationsAndMcp({ submission, safeAudit, answerKey, keyBun
       );
     }
   }
-  return { citationsOk, refIntegrityOk, resolvedCorpusRoot };
+  return { citationsOk, refIntegrityOk, resolvedCorpusRoot, matchedMcpRecs };
 }
 
 export function verifyRelayAudit({ submission, safeAudit, answerKey, expectedJobId, expectedAttemptId, matchedCommitRec, fail }) {

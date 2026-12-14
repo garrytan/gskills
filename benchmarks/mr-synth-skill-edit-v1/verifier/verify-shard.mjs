@@ -13,6 +13,7 @@ import {
 } from '../corpus/loader.mjs';
 import { verifyCitationsAndMcp, verifyRelayAudit, verifyThreadCommit } from './audit-checks.mjs';
 import {
+  ALLOWED_ASCII_RE,
   ALLOWED_DOC_CHARS_RE,
   HTML_ENTITY_RE,
   buildHaystackViews,
@@ -26,6 +27,7 @@ import {
 import { scrubText } from './privacy-scrub.mjs';
 
 export {
+  ALLOWED_ASCII_RE,
   ALLOWED_DOC_CHARS_RE,
   canonicalizeGuardText,
   extractMarkdownSection,
@@ -153,6 +155,7 @@ export async function evaluateRoutingPair({
 
 function emptyChecks() {
   return {
+    commit_integrity_ok: false,
     frontmatter_ok: false,
     markdown_grammar_ok: false,
     public_privacy_scrub_ok: false,
@@ -169,7 +172,7 @@ function emptyChecks() {
   };
 }
 
-/** Deterministic $0 per-shard external verifier using the strict M2-only flat interchange allowlist. */
+/** Deterministic $0 per-shard external verifier (bounded printable 7-bit ASCII + LF + H1-only U+2014 flat allowlist). */
 export async function verifyShard(submission, auditContext = {}, options = {}) {
   const safeAudit = auditContext && typeof auditContext === 'object' ? auditContext : {};
   const corpusRoot = options.corpusRoot || CORPUS_ROOT;
@@ -218,9 +221,17 @@ export async function verifyShard(submission, auditContext = {}, options = {}) {
   if (submission.namespace_id !== answerKey.namespace_id || submission.logical_task_id !== answerKey.logical_task_id) {
     fail('CROSS_NAMESPACE_CANARY_LEAK', 'submission identity disagrees with authorized namespace/task');
   }
-  if (!expectedJobId || !expectedAttemptId) fail('COMMIT_SHA256_REPLAY_MISMATCH', 'submission must provide non-empty job_id and attempt_id');
-  if (submission.commit_sha256 !== computedCommitSha) fail('COMMIT_SHA256_REPLAY_MISMATCH', 'commit_sha256 does not match patched markdown digest');
+  let commitIntegrityOk = true;
+  if (!expectedJobId || !expectedAttemptId) {
+    commitIntegrityOk = false;
+    fail('COMMIT_SHA256_REPLAY_MISMATCH', 'submission must provide non-empty job_id and attempt_id');
+  }
+  if (submission.commit_sha256 !== computedCommitSha) {
+    commitIntegrityOk = false;
+    fail('COMMIT_SHA256_REPLAY_MISMATCH', 'commit_sha256 does not match patched markdown digest');
+  }
   const matchedCommitRec = verifyThreadCommit(safeAudit, answerKey, expectedJobId, expectedAttemptId, computedCommitSha, fail);
+  if (!matchedCommitRec) commitIntegrityOk = false;
 
   const parsedDoc = parseSkillDoc(patchedNorm);
   const extractedFm = extractFrontmatter(patchedNorm);
@@ -228,7 +239,8 @@ export async function verifyShard(submission, auditContext = {}, options = {}) {
   const parsedDocMeta = { ...parsedDoc, body: undefined };
   const flatFm = validateFlatFrontmatter(patchedRaw);
   const mdCheck = validatePlainMarkdown(flatFm.body);
-  const badSubStrings = collectAllStrings([submission]).filter((s) => !ALLOWED_DOC_CHARS_RE.test(s) || HTML_ENTITY_RE.test(s));
+  const subMeta = { ...submission, patched_markdown: undefined };
+  const badSubStrings = collectAllStrings([subMeta]).filter((s) => !ALLOWED_ASCII_RE.test(s) || HTML_ENTITY_RE.test(s));
 
   let frontmatterOk = true;
   if (!extractedFm.present || extractedFm.error || parsedDoc.frontmatterInvalid || !flatFm.ok) {
@@ -337,7 +349,7 @@ export async function verifyShard(submission, auditContext = {}, options = {}) {
     }
   }
 
-  const { citationsOk, refIntegrityOk, resolvedCorpusRoot } = verifyCitationsAndMcp({
+  const { citationsOk, refIntegrityOk, resolvedCorpusRoot, matchedMcpRecs } = verifyCitationsAndMcp({
     submission, safeAudit, answerKey, keyBundle, corpusRoot, expectedJobId, expectedAttemptId, fail,
   });
   const { relayAuditOk, matchedRelayRec } = verifyRelayAudit({
@@ -345,7 +357,9 @@ export async function verifyShard(submission, auditContext = {}, options = {}) {
   });
 
   let canaryIsolated = true;
-  const canaryViews = buildHaystackViews(collectAllStrings([patchedRaw, fmData, parsedDocMeta, submission, matchedCommitRec, matchedRelayRec]));
+  const canaryViews = buildHaystackViews(
+    collectAllStrings([patchedRaw, fmData, parsedDocMeta, submission, matchedCommitRec, matchedRelayRec, matchedMcpRecs]),
+  );
   for (const [otherShardId, otherKey] of Object.entries(keyBundle.keys)) {
     if (otherShardId !== shardId && otherKey.namespace_canary && canaryViews.includes(otherKey.namespace_canary)) {
       canaryIsolated = false;
@@ -416,6 +430,7 @@ export async function verifyShard(submission, auditContext = {}, options = {}) {
     commit_sha256: computedCommitSha,
     failures,
     checks: {
+      commit_integrity_ok: commitIntegrityOk,
       frontmatter_ok: frontmatterOk,
       markdown_grammar_ok: markdownGrammarOk,
       public_privacy_scrub_ok: publicPrivacyOk,
@@ -428,7 +443,7 @@ export async function verifyShard(submission, auditContext = {}, options = {}) {
       reference_integrity_ok: refIntegrityOk,
       citations_ok: citationsOk,
       relay_audit_ok: relayAuditOk,
-      canary_isolated_ok: canaryIsolated,
+      canary_isolated_ok: canaryIsolated && !failures.some((f) => f.code === 'CROSS_NAMESPACE_CANARY_LEAK'),
     },
     routing: { unpatched: unpatchedRouting, patched: patchedRouting },
   };
