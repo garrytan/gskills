@@ -217,29 +217,71 @@ export async function evaluateRoutingPair({
  * list/blockquote-nested fences, and 4-space/tab indented code blocks) before checking
  * operative policy text.
  */
+function visualCols(str, startCol = 0) {
+  let col = startCol;
+  for (let i = 0; i < str.length; i++) {
+    if (str[i] === '\t') col += 4 - (col % 4);
+    else col += 1;
+  }
+  return col - startCol;
+}
+
+function stripBlockquotePrefix(line, maxDepth = Infinity) {
+  let depth = 0;
+  let rest = line;
+  while (depth < maxDepth) {
+    const m = rest.match(/^ {0,3}>([ \t]?)/);
+    if (!m) break;
+    depth += 1;
+    rest = rest.slice(m[0].length);
+  }
+  return { depth, rest };
+}
+
 export function stripNonOperativeMarkdown(markdownBody) {
-  // Pass 1: Strip fenced code blocks (including indented and list/blockquote-nested fences; fail-closed on unclosed)
+  // Pass 1: Strip fenced code blocks (including indented and list/blockquote-nested fences; fail-closed on unclosed).
+  // Closing fences never carry list markers or extra blockquote prefixes, and obey CommonMark max close indent.
   const rawLines = normalizeLf(markdownBody).split('\n');
   const withoutFenceLines = [];
   let inFence = null;
 
   for (const line of rawLines) {
     if (inFence !== null) {
-      const closeMatch = line.match(/^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*(`{3,}|~{3,})[ \t]*$/);
-      if (closeMatch && closeMatch[1][0] === inFence.char && closeMatch[1].length >= inFence.len) {
+      const { depth, rest } = stripBlockquotePrefix(line, inFence.quoteDepth);
+      if (depth < inFence.quoteDepth) {
+        // Leaving an enclosing blockquote terminates the fenced block; process this line outside the fence.
         inFence = null;
-        // Preserve a blank boundary so indented code immediately following a fence is still recognized
         withoutFenceLines.push('');
+      } else {
+        const closeMatch = rest.match(/^([ \t]*)(`{3,}|~{3,})[ \t]*$/);
+        if (
+          closeMatch &&
+          visualCols(closeMatch[1]) <= inFence.maxCloseIndent &&
+          closeMatch[2][0] === inFence.char &&
+          closeMatch[2].length >= inFence.len
+        ) {
+          inFence = null;
+          withoutFenceLines.push('');
+        }
+        continue;
       }
-      continue;
     }
 
-    const openMatch = line.match(/^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*(`{3,}|~{3,})(.*)$/);
+    const { depth: quoteDepth, rest: afterQuotes } = stripBlockquotePrefix(line);
+    const openMatch = afterQuotes.match(/^((?:[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+)*)([ \t]*)(`{3,}|~{3,})(.*)$/);
     if (openMatch) {
-      const marker = openMatch[1];
-      const info = openMatch[2] || '';
+      const listPrefix = openMatch[1];
+      const fenceIndent = openMatch[2];
+      const marker = openMatch[3];
+      const info = openMatch[4] || '';
       if (marker[0] === '~' || !info.includes('`')) {
-        inFence = { char: marker[0], len: marker.length };
+        const openerCol = visualCols(listPrefix) + visualCols(fenceIndent, visualCols(listPrefix));
+        inFence = {
+          char: marker[0],
+          len: marker.length,
+          quoteDepth,
+          maxCloseIndent: openerCol + 3,
+        };
         continue;
       }
     }
@@ -247,26 +289,60 @@ export function stripNonOperativeMarkdown(markdownBody) {
     withoutFenceLines.push(line);
   }
 
-  // Pass 2: Strip HTML comments (including multi-line and indented paragraph-continuation openers; fail-closed on unclosed)
+  // Pass 2: Strip HTML comments (including multi-line and indented paragraph-continuation openers; fail-closed on unclosed).
   const withoutComments = withoutFenceLines
     .join('\n')
     .replace(/<!--[\s\S]*?-->/g, '')
     .replace(/<!--[\s\S]*$/m, '');
 
-  // Pass 3: Strip CommonMark 4-space/tab indented code blocks (starting at doc top, after blank line, heading, or code)
+  // Pass 3: Strip CommonMark 4-space/tab indented code blocks while keeping nested list continuations operative.
   const operativeLines = [];
   let canStartIndentedCode = true;
+  let prevQuoteDepth = 0;
+  const listStacks = [[]];
+
   for (const line of withoutComments.split('\n')) {
-    if (/^[ \t>]*$/.test(line)) {
+    const { depth: quoteDepth, rest } = stripBlockquotePrefix(line);
+    if (quoteDepth !== prevQuoteDepth) {
+      while (listStacks.length > quoteDepth + 1) listStacks.pop();
+      while (listStacks.length <= quoteDepth) listStacks.push([]);
+      canStartIndentedCode = true;
+      prevQuoteDepth = quoteDepth;
+    }
+    const stack = listStacks[quoteDepth];
+
+    if (/^[ \t]*$/.test(rest)) {
       operativeLines.push(line);
       canStartIndentedCode = true;
       continue;
     }
-    if (canStartIndentedCode && (/^(?: {4}|\t)/.test(line) || /^>[ \t]*(?: {4}|\t)/.test(line))) {
+
+    const leadMatch = rest.match(/^([ \t]*)/);
+    const indent = visualCols(leadMatch[1]);
+    const trimmed = rest.slice(leadMatch[1].length);
+
+    while (stack.length > 0 && indent < stack[stack.length - 1]) {
+      stack.pop();
+    }
+    const baseIndent = stack.length > 0 ? stack[stack.length - 1] : 0;
+    const relIndent = indent - baseIndent;
+
+    if (canStartIndentedCode && relIndent >= 4) {
       continue;
     }
+
+    const listMatch = trimmed.match(/^([-*+]|\d{1,9}[.)])([ \t]+|$)/);
+    if (listMatch) {
+      const markerWidth = listMatch[1].length;
+      const gapWidth = visualCols(listMatch[2], indent + markerWidth);
+      const contentIndent = gapWidth === 0 || gapWidth >= 5 ? indent + markerWidth + 1 : indent + markerWidth + gapWidth;
+      stack.push(contentIndent);
+    }
+
     operativeLines.push(line);
-    canStartIndentedCode = /^[ \t>]*#{1,6}(?:[ \t]|$)/.test(line);
+    const isHeading = /^#{1,6}(?:[ \t]|$)/.test(trimmed);
+    const isRule = /^(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/.test(trimmed);
+    canStartIndentedCode = isHeading || isRule;
   }
 
   return operativeLines.join('\n');

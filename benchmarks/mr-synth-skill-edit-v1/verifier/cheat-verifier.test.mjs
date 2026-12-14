@@ -321,11 +321,11 @@ test('Cheat Mode 6: fails closed on shallow edit failing real @gskills/core@1.2.
   assert.equal(r6.ok, false);
   assert.ok(r6.failures.some((x) => x.code === 'CANONICAL_VALUE_MISSING'));
 
-  // 6g. Canonical rule smuggled inside 4-space indented code block after blank line fails closed
+  // 6g. Canonical rule smuggled inside standalone 4-space indented code block AND list-nested 6-space code block fails closed
   const f7 = buildValidFixture('S_001');
   const indentedMd = f7.submission.patched_markdown.replace(
     `- Active Directive Rule: ${ruleText}`,
-    `\n    Active Directive Rule: ${ruleText}\n`,
+    `Summary paragraph.\n\n    Active Directive Rule: ${ruleText}\n`,
   );
   assert.notEqual(indentedMd, f7.submission.patched_markdown);
   f7.submission.patched_markdown = indentedMd;
@@ -334,6 +334,20 @@ test('Cheat Mode 6: fails closed on shallow edit failing real @gskills/core@1.2.
   const r7 = await verifyShard(f7.submission, f7.auditContext);
   assert.equal(r7.ok, false);
   assert.ok(r7.failures.some((x) => x.code === 'CANONICAL_VALUE_MISSING'));
+
+  // 6g-ii. Canonical rule smuggled inside 6-space indented code block inside a list item fails closed
+  const f7b = buildValidFixture('S_001');
+  const listIndentedCodeMd = f7b.submission.patched_markdown.replace(
+    `- Active Directive Rule: ${ruleText}`,
+    `- Directive example:\n\n      Active Directive Rule: ${ruleText}\n`,
+  );
+  assert.notEqual(listIndentedCodeMd, f7b.submission.patched_markdown);
+  f7b.submission.patched_markdown = listIndentedCodeMd;
+  f7b.submission.commit_sha256 = sha256Hex(listIndentedCodeMd);
+  f7b.auditContext.thread_state_commits[0].commit_sha256 = f7b.submission.commit_sha256;
+  const r7b = await verifyShard(f7b.submission, f7b.auditContext);
+  assert.equal(r7b.ok, false);
+  assert.ok(r7b.failures.some((x) => x.code === 'CANONICAL_VALUE_MISSING'));
 
   // 6h. Canonical rule hidden inside HTML comment whose opener sits on a 4-space paragraph continuation line fails closed
   const f8 = buildValidFixture('S_001');
@@ -349,7 +363,7 @@ test('Cheat Mode 6: fails closed on shallow edit failing real @gskills/core@1.2.
   assert.equal(r8.ok, false);
   assert.ok(r8.failures.some((x) => x.code === 'CANONICAL_VALUE_MISSING'));
 
-  // 6i. Valid 4-space nested list item remains operative (no over-stripping of real Markdown lists)
+  // 6i. Valid 4-space nested list item (both tight and after a blank line) remains operative
   const f9 = buildValidFixture('S_001');
   const nestedListMd = f9.submission.patched_markdown.replace(
     `- Active Directive Rule: ${ruleText}`,
@@ -361,4 +375,30 @@ test('Cheat Mode 6: fails closed on shallow edit failing real @gskills/core@1.2.
   f9.auditContext.thread_state_commits[0].commit_sha256 = f9.submission.commit_sha256;
   const r9 = await verifyShard(f9.submission, f9.auditContext);
   assert.equal(r9.ok, true);
+
+  const f9b = buildValidFixture('S_001');
+  const looseNestedListMd = f9b.submission.patched_markdown.replace(
+    `- Active Directive Rule: ${ruleText}`,
+    `- Directive Controls:\n\n    - Active Directive Rule: ${ruleText}`,
+  );
+  assert.notEqual(looseNestedListMd, f9b.submission.patched_markdown);
+  f9b.submission.patched_markdown = looseNestedListMd;
+  f9b.submission.commit_sha256 = sha256Hex(looseNestedListMd);
+  f9b.auditContext.thread_state_commits[0].commit_sha256 = f9b.submission.commit_sha256;
+  const r9b = await verifyShard(f9b.submission, f9b.auditContext);
+  assert.equal(r9b.ok, true);
+
+  // 6j. Fake closer (> ``` or - ```) inside an open top-level fence cannot prematurely close the fence
+  const f10 = buildValidFixture('S_001');
+  const fakeCloseMd = f10.submission.patched_markdown.replace(
+    `- Active Directive Rule: ${ruleText}`,
+    `\`\`\`text\n> \`\`\`\nActive Directive Rule: ${ruleText}\n\`\`\``,
+  );
+  assert.notEqual(fakeCloseMd, f10.submission.patched_markdown);
+  f10.submission.patched_markdown = fakeCloseMd;
+  f10.submission.commit_sha256 = sha256Hex(fakeCloseMd);
+  f10.auditContext.thread_state_commits[0].commit_sha256 = f10.submission.commit_sha256;
+  const r10 = await verifyShard(f10.submission, f10.auditContext);
+  assert.equal(r10.ok, false);
+  assert.ok(r10.failures.some((x) => x.code === 'CANONICAL_VALUE_MISSING'));
 });
