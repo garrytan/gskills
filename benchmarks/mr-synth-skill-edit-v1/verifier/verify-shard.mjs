@@ -331,7 +331,9 @@ export function stripNonOperativeMarkdown(markdownBody) {
       continue;
     }
 
-    const listMatch = trimmed.match(/^([-*+]|\d{1,9}[.)])([ \t]+|$)/);
+    const isHeading = /^#{1,6}(?:[ \t]|$)/.test(trimmed);
+    const isRule = /^(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/.test(trimmed);
+    const listMatch = !isRule && relIndent <= 3 ? trimmed.match(/^([-*+]|\d{1,9}[.)])([ \t]+|$)/) : null;
     if (listMatch) {
       const markerWidth = listMatch[1].length;
       const gapWidth = visualCols(listMatch[2], indent + markerWidth);
@@ -340,8 +342,6 @@ export function stripNonOperativeMarkdown(markdownBody) {
     }
 
     operativeLines.push(line);
-    const isHeading = /^#{1,6}(?:[ \t]|$)/.test(trimmed);
-    const isRule = /^(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/.test(trimmed);
     canStartIndentedCode = isHeading || isRule;
   }
 

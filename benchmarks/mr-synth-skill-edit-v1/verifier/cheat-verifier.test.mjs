@@ -401,4 +401,18 @@ test('Cheat Mode 6: fails closed on shallow edit failing real @gskills/core@1.2.
   const r10 = await verifyShard(f10.submission, f10.auditContext);
   assert.equal(r10.ok, false);
   assert.ok(r10.failures.some((x) => x.code === 'CANONICAL_VALUE_MISSING'));
+
+  // 6k. Thematic break (- - -) must not open list context for a subsequent 4-space indented code block
+  const f11 = buildValidFixture('S_001');
+  const ruleIndentedMd = f11.submission.patched_markdown.replace(
+    `- Active Directive Rule: ${ruleText}`,
+    `- - -\n\n    Active Directive Rule: ${ruleText}\n`,
+  );
+  assert.notEqual(ruleIndentedMd, f11.submission.patched_markdown);
+  f11.submission.patched_markdown = ruleIndentedMd;
+  f11.submission.commit_sha256 = sha256Hex(ruleIndentedMd);
+  f11.auditContext.thread_state_commits[0].commit_sha256 = f11.submission.commit_sha256;
+  const r11 = await verifyShard(f11.submission, f11.auditContext);
+  assert.equal(r11.ok, false);
+  assert.ok(r11.failures.some((x) => x.code === 'CANONICAL_VALUE_MISSING'));
 });
