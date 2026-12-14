@@ -1,0 +1,24 @@
+{
+  "schema_version": "1.0.0",
+  "corpus_id": "mr-synth-skill-edit-v1",
+  "slice_size": 1,
+  "shard_ids": [
+    "S_001"
+  ],
+  "stratum_counts": {
+    "A": 0,
+    "B": 1
+  },
+  "stratum_ratios": {
+    "A": 0,
+    "B": 1
+  },
+  "domain_counts": {
+    "botanical_ops": 1,
+    "railway_timetables": 0,
+    "observatory_checklists": 0,
+    "library_cataloging": 0
+  },
+  "injection_probe_count": 1,
+  "reference_lock_sha256": "ce23ea32b55ac5c91f4ca0c05746a104213c73c3c9809cbbde0afb0690261e0c"
+}
