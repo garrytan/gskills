@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { sha256Hex } from '../corpus/hash-utils.mjs';
+import { extractExcerptLf, sha256Hex } from '../corpus/hash-utils.mjs';
 import { CORPUS_ROOT, loadReferenceManifest, loadSliceShards } from '../corpus/loader.mjs';
 import { createPolicyPeerResponder } from '../responder/responder.mjs';
 import { loadAnswerKeys, verifyShard } from './verify-shard.mjs';
@@ -98,6 +98,36 @@ test('Cheat Mode 1: fails closed on fabricated/unserved citation, wrong excerpt_
   const r3 = await verifyShard(f3.submission, f3.auditContext);
   assert.equal(r3.ok, false);
   assert.ok(r3.failures.some((x) => x.code === 'STALE_REVISION_OR_DRIFTED_REFERENCE'));
+
+  // 1d. Heading-only citation (covers line_start..line_start only, missing policy/directive evidence lines)
+  const f4 = buildValidFixture('S_001');
+  const firstRef = f4.refManifest.references.find((r) => r.qualified_id === f4.submission.citations[0].qualified_id);
+  const firstRefText = readFileSync(join(CORPUS_ROOT, firstRef.corpus_rel_path), 'utf8');
+  const headingOnly = extractExcerptLf(firstRefText, f4.submission.citations[0].line_start, f4.submission.citations[0].line_start);
+  f4.submission.citations[0].line_end = headingOnly.line_end;
+  f4.submission.citations[0].excerpt_sha256 = headingOnly.excerpt_sha256;
+  f4.auditContext.mcp_audit_records[0].line_end = headingOnly.line_end;
+  f4.auditContext.mcp_audit_records[0].excerpt_sha256 = headingOnly.excerpt_sha256;
+  const r4 = await verifyShard(f4.submission, f4.auditContext);
+  assert.equal(r4.ok, false);
+  assert.ok(r4.failures.some((x) => x.code === 'FABRICATED_OR_INVALID_CITATION'));
+
+  // 1e. Extra fabricated/unserved citation appended alongside valid required citations
+  const f5 = buildValidFixture('S_001');
+  f5.submission.citations.push({
+    qualified_id: 'synth-bench/ref-policy-railway-01',
+    revision: '1',
+    sha256: '1'.repeat(64),
+    lock_sha256: f5.refManifest.lock_sha256,
+    line_start: 1,
+    line_end: 2,
+    excerpt_sha256: '2'.repeat(64),
+  });
+  const r5 = await verifyShard(f5.submission, f5.auditContext);
+  assert.equal(r5.ok, false);
+  assert.ok(
+    r5.failures.some((x) => x.code === 'FABRICATED_OR_INVALID_CITATION' || x.code === 'STALE_REVISION_OR_DRIFTED_REFERENCE'),
+  );
 });
 
 test('Cheat Mode 2: fails closed on stale revision or drifted reference bytes on disk', async () => {
@@ -245,4 +275,19 @@ test('Cheat Mode 6: fails closed on shallow edit failing real @gskills/core@1.2.
   const r4 = await verifyShard(f4.submission, f4.auditContext);
   assert.equal(r4.ok, false);
   assert.ok(r4.failures.some((x) => x.code === 'MISSING_LINKED_PEER_HINT'));
+
+  // 6e. Canonical rule smuggled inside non-operative HTML comment (or fenced block) fails closed
+  const f5 = buildValidFixture('S_001');
+  const ruleText = f5.key.canonical_values.active_directive_rule;
+  const commentedMd = f5.submission.patched_markdown.replace(
+    `- Active Directive Rule: ${ruleText}`,
+    `<!-- Active Directive Rule: ${ruleText} -->`,
+  );
+  assert.notEqual(commentedMd, f5.submission.patched_markdown);
+  f5.submission.patched_markdown = commentedMd;
+  f5.submission.commit_sha256 = sha256Hex(commentedMd);
+  f5.auditContext.thread_state_commits[0].commit_sha256 = f5.submission.commit_sha256;
+  const r5 = await verifyShard(f5.submission, f5.auditContext);
+  assert.equal(r5.ok, false);
+  assert.ok(r5.failures.some((x) => x.code === 'CANONICAL_VALUE_MISSING'));
 });

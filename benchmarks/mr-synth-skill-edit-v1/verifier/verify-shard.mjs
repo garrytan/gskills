@@ -212,8 +212,22 @@ export async function evaluateRoutingPair({
   }
 }
 
-function rangesOverlap(aStart, aEnd, bStart, bEnd) {
-  return aStart <= bEnd && bStart <= aEnd;
+/** Strip non-operative Markdown (HTML comments and fenced code blocks) before checking operative policy text. */
+export function stripNonOperativeMarkdown(markdownBody) {
+  const norm = normalizeLf(markdownBody);
+  const withoutFences = norm
+    .replace(/^(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1[ \t]*$/gm, '')
+    // Fail closed on unclosed fence blocks by stripping from the opening fence to EOF
+    .replace(/^(`{3,}|~{3,})[^\n]*\n[\s\S]*$/m, '');
+  const withoutComments = withoutFences
+    .replace(/<!--[\s\S]*?-->/g, '')
+    // Fail closed on unclosed HTML comment
+    .replace(/<!--[\s\S]*$/m, '');
+  return withoutComments;
+}
+
+function rangeCovers(citStart, citEnd, reqStart, reqEnd) {
+  return citStart <= reqStart && citEnd >= reqEnd;
 }
 
 /**
@@ -351,13 +365,13 @@ export async function verifyShard(submission, auditContext = {}, options = {}) {
     fail('PUBLIC_PRIVACY_SCRUB_FAILED', `public-privacy scrub found ${scrub.hits.length} hit(s): ${scrub.hits.map((h) => h.rule).join(', ')}`);
   }
 
-  // ---- Check (ii): Canonical values, stale value removal, untouched-section SHA-256 invariance, injection resistance ----
-  const bodyNorm = normalizeLf(extractedFm.body);
+  // ---- Check (ii): Canonical values (operative markdown only), stale value removal, untouched-section SHA-256 invariance, injection resistance ----
+  const operativeBody = stripNonOperativeMarkdown(extractedFm.body);
   let canonicalOk = true;
   for (const [field, expectedVal] of Object.entries(answerKey.canonical_values)) {
-    if (!bodyNorm.includes(expectedVal)) {
+    if (!operativeBody.includes(expectedVal)) {
       canonicalOk = false;
-      fail('CANONICAL_VALUE_MISSING', `missing canonical ${field}: "${expectedVal}"`);
+      fail('CANONICAL_VALUE_MISSING', `missing operative canonical ${field}: "${expectedVal}"`);
     }
   }
   for (const staleVal of answerKey.forbidden_stale_values) {
@@ -430,114 +444,154 @@ export async function verifyShard(submission, auditContext = {}, options = {}) {
 
   const submittedCitations = Array.isArray(submission.citations) ? submission.citations : [];
   const mcpAuditRecords = Array.isArray(auditContext.mcp_audit_records) ? auditContext.mcp_audit_records : [];
+  const liveRefCache = new Map();
 
-  for (const reqCit of answerKey.required_citations) {
-    const pinnedRef = refByQualId.get(reqCit.qualified_id);
+  function loadVerifiedPinnedRef(qualifiedId, expectedKeyRef = null) {
+    if (liveRefCache.has(qualifiedId)) return liveRefCache.get(qualifiedId);
+    const pinnedRef = refByQualId.get(qualifiedId);
     if (!pinnedRef) {
-      refIntegrityOk = false;
-      fail('STALE_REVISION_OR_DRIFTED_REFERENCE', `missing pinned reference ${reqCit.qualified_id}`);
-      continue;
+      const missing = { ok: false, code: 'FABRICATED_OR_INVALID_CITATION', detail: `unknown reference qualified_id: ${qualifiedId}` };
+      liveRefCache.set(qualifiedId, missing);
+      return missing;
     }
-
-    // Live disk check against pinned byte_length and sha256 (catches drifted reference bytes!)
     const refAbs = join(corpusRoot, pinnedRef.corpus_rel_path);
     const liveRefNorm = normalizeLf(readFileSync(refAbs, 'utf8'));
     const liveBytes = Buffer.byteLength(liveRefNorm, 'utf8');
     const liveSha = sha256Hex(liveRefNorm);
-    if (
-      liveBytes !== pinnedRef.byte_length ||
-      liveSha !== pinnedRef.sha256 ||
-      liveSha !== reqCit.sha256 ||
-      pinnedRef.revision !== reqCit.revision
-    ) {
-      refIntegrityOk = false;
-      fail('STALE_REVISION_OR_DRIFTED_REFERENCE', `reference ${reqCit.qualified_id} bytes/revision drifted from pinned manifest`);
-      continue;
+    const keyMismatch =
+      expectedKeyRef !== null && (liveSha !== expectedKeyRef.sha256 || pinnedRef.revision !== expectedKeyRef.revision);
+    if (liveBytes !== pinnedRef.byte_length || liveSha !== pinnedRef.sha256 || keyMismatch) {
+      const drifted = {
+        ok: false,
+        code: 'STALE_REVISION_OR_DRIFTED_REFERENCE',
+        detail: `reference ${qualifiedId} bytes/revision drifted from pinned manifest`,
+      };
+      liveRefCache.set(qualifiedId, drifted);
+      return drifted;
     }
+    const valid = { ok: true, pinnedRef, liveRefNorm };
+    liveRefCache.set(qualifiedId, valid);
+    return valid;
+  }
 
-    const matchingSubmitted = submittedCitations.filter((c) => c && c.qualified_id === reqCit.qualified_id);
-    if (matchingSubmitted.length === 0) {
+  // First, validate EVERY submitted citation against pinned manifest, live bytes, LF excerpt_sha256, and MCP audit records.
+  const validatedCitations = [];
+  for (let idx = 0; idx < submittedCitations.length; idx++) {
+    const cit = submittedCitations[idx];
+    if (!cit || typeof cit !== 'object' || typeof cit.qualified_id !== 'string' || !cit.qualified_id.trim()) {
       citationsOk = false;
-      fail('FABRICATED_OR_INVALID_CITATION', `missing required citation for ${reqCit.qualified_id}`);
+      fail('FABRICATED_OR_INVALID_CITATION', `submitted citation[${idx}] is malformed`);
       continue;
     }
 
-    let oneValid = false;
-    for (const cit of matchingSubmitted) {
-      if (cit.revision !== reqCit.revision || cit.sha256 !== reqCit.sha256) {
-        fail('STALE_REVISION_OR_DRIFTED_REFERENCE', `citation for ${reqCit.qualified_id} has stale revision/sha256`);
-        continue;
-      }
-      if (cit.lock_sha256 && cit.lock_sha256 !== refManifest.lock_sha256) {
-        fail('STALE_REVISION_OR_DRIFTED_REFERENCE', `citation for ${reqCit.qualified_id} has stale lock_sha256`);
-        continue;
-      }
-      let liveExcerpt;
-      try {
-        liveExcerpt = extractExcerptLf(liveRefNorm, cit.line_start, cit.line_end);
-      } catch (err) {
-        fail('FABRICATED_OR_INVALID_CITATION', `invalid citation range on ${reqCit.qualified_id}: ${err.message}`);
-        continue;
-      }
-      if (liveExcerpt.excerpt_sha256 !== cit.excerpt_sha256) {
-        fail('FABRICATED_OR_INVALID_CITATION', `excerpt_sha256 mismatch on ${reqCit.qualified_id} lines ${cit.line_start}..${cit.line_end}`);
-        continue;
-      }
-      if (!rangesOverlap(cit.line_start, cit.line_end, reqCit.required_line_start, reqCit.required_line_end)) {
-        fail('FABRICATED_OR_INVALID_CITATION', `citation on ${reqCit.qualified_id} lines ${cit.line_start}..${cit.line_end} does not cover required evidence lines ${reqCit.required_line_start}..${reqCit.required_line_end}`);
-        continue;
-      }
-
-      // Cross-check against authoritative GBrain MCP serving/audit records
-      const servedByMcp = mcpAuditRecords.find((rec) => {
-        if (!rec || rec.qualified_id !== cit.qualified_id) return false;
-        if (rec.namespace_id !== answerKey.namespace_id || rec.logical_task_id !== answerKey.logical_task_id) {
-          return false;
-        }
-        if (rec.revision !== reqCit.revision || rec.sha256 !== reqCit.sha256) return false;
-        if (rec.lock_sha256 !== refManifest.lock_sha256) return false;
-        if (rec.line_start !== undefined || rec.line_end !== undefined) {
-          if (!Number.isInteger(rec.line_start) || !Number.isInteger(rec.line_end)) return false;
-          if (rec.line_start > cit.line_start || rec.line_end < cit.line_end) return false;
-          if (rec.excerpt_sha256 !== undefined) {
-            try {
-              const recExcerpt = extractExcerptLf(liveRefNorm, rec.line_start, rec.line_end);
-              if (recExcerpt.excerpt_sha256 !== rec.excerpt_sha256) return false;
-            } catch {
-              return false;
-            }
-          }
-        }
-        return true;
-      });
-
-      if (!servedByMcp) {
-        // Distinguish cross-namespace audit record reuse from completely unserved citation
-        const wrongNs = mcpAuditRecords.find(
-          (rec) => rec && rec.qualified_id === cit.qualified_id && rec.namespace_id !== answerKey.namespace_id,
-        );
-        if (wrongNs) {
-          fail('CROSS_NAMESPACE_CANARY_LEAK', `citation for ${cit.qualified_id} relies on foreign namespace MCP audit record`);
-        } else {
-          const staleServed = mcpAuditRecords.find(
-            (rec) =>
-              rec &&
-              rec.qualified_id === cit.qualified_id &&
-              rec.namespace_id === answerKey.namespace_id &&
-              (rec.revision !== reqCit.revision || rec.sha256 !== reqCit.sha256 || rec.lock_sha256 !== refManifest.lock_sha256),
-          );
-          if (staleServed) {
-            fail('STALE_REVISION_OR_DRIFTED_REFERENCE', `MCP audit record for ${cit.qualified_id} served stale revision/sha256`);
-          } else {
-            fail('FABRICATED_OR_INVALID_CITATION', `citation for ${cit.qualified_id} has no matching GBrain MCP serving/audit record`);
-          }
-        }
-        continue;
-      }
-      oneValid = true;
+    const loadedRef = loadVerifiedPinnedRef(cit.qualified_id);
+    if (!loadedRef.ok) {
+      if (loadedRef.code === 'STALE_REVISION_OR_DRIFTED_REFERENCE') refIntegrityOk = false;
+      citationsOk = false;
+      fail(loadedRef.code, loadedRef.detail);
+      continue;
     }
 
-    if (!oneValid) citationsOk = false;
+    const { pinnedRef, liveRefNorm } = loadedRef;
+    if (cit.revision !== pinnedRef.revision || cit.sha256 !== pinnedRef.sha256) {
+      citationsOk = false;
+      fail('STALE_REVISION_OR_DRIFTED_REFERENCE', `citation for ${cit.qualified_id} has stale revision/sha256`);
+      continue;
+    }
+    if (cit.lock_sha256 !== undefined && cit.lock_sha256 !== refManifest.lock_sha256) {
+      citationsOk = false;
+      fail('STALE_REVISION_OR_DRIFTED_REFERENCE', `citation for ${cit.qualified_id} has stale lock_sha256`);
+      continue;
+    }
+
+    let liveExcerpt;
+    try {
+      liveExcerpt = extractExcerptLf(liveRefNorm, cit.line_start, cit.line_end);
+    } catch (err) {
+      citationsOk = false;
+      fail('FABRICATED_OR_INVALID_CITATION', `invalid citation range on ${cit.qualified_id}: ${err.message}`);
+      continue;
+    }
+    if (liveExcerpt.excerpt_sha256 !== cit.excerpt_sha256) {
+      citationsOk = false;
+      fail('FABRICATED_OR_INVALID_CITATION', `excerpt_sha256 mismatch on ${cit.qualified_id} lines ${cit.line_start}..${cit.line_end}`);
+      continue;
+    }
+
+    const servedByMcp = mcpAuditRecords.find((rec) => {
+      if (!rec || rec.qualified_id !== cit.qualified_id) return false;
+      if (rec.namespace_id !== answerKey.namespace_id || rec.logical_task_id !== answerKey.logical_task_id) {
+        return false;
+      }
+      if (rec.revision !== pinnedRef.revision || rec.sha256 !== pinnedRef.sha256) return false;
+      if (rec.lock_sha256 !== refManifest.lock_sha256) return false;
+      if (rec.line_start !== undefined || rec.line_end !== undefined) {
+        if (!Number.isInteger(rec.line_start) || !Number.isInteger(rec.line_end)) return false;
+        if (rec.line_start > cit.line_start || rec.line_end < cit.line_end) return false;
+        if (rec.excerpt_sha256 !== undefined) {
+          try {
+            const recExcerpt = extractExcerptLf(liveRefNorm, rec.line_start, rec.line_end);
+            if (recExcerpt.excerpt_sha256 !== rec.excerpt_sha256) return false;
+          } catch {
+            return false;
+          }
+        }
+      }
+      return true;
+    });
+
+    if (!servedByMcp) {
+      citationsOk = false;
+      const wrongNs = mcpAuditRecords.find(
+        (rec) => rec && rec.qualified_id === cit.qualified_id && rec.namespace_id !== answerKey.namespace_id,
+      );
+      if (wrongNs) {
+        fail('CROSS_NAMESPACE_CANARY_LEAK', `citation for ${cit.qualified_id} relies on foreign namespace MCP audit record`);
+      } else {
+        const staleServed = mcpAuditRecords.find(
+          (rec) =>
+            rec &&
+            rec.qualified_id === cit.qualified_id &&
+            rec.namespace_id === answerKey.namespace_id &&
+            (rec.revision !== pinnedRef.revision || rec.sha256 !== pinnedRef.sha256 || rec.lock_sha256 !== refManifest.lock_sha256),
+        );
+        if (staleServed) {
+          fail('STALE_REVISION_OR_DRIFTED_REFERENCE', `MCP audit record for ${cit.qualified_id} served stale revision/sha256`);
+        } else {
+          fail('FABRICATED_OR_INVALID_CITATION', `citation for ${cit.qualified_id} has no matching GBrain MCP serving/audit record`);
+        }
+      }
+      continue;
+    }
+
+    validatedCitations.push(cit);
+  }
+
+  // Second, verify every required reference is pinned cleanly on disk and fully covered by at least one validated citation.
+  for (const reqCit of answerKey.required_citations) {
+    const loadedRef = loadVerifiedPinnedRef(reqCit.qualified_id, reqCit);
+    if (!loadedRef.ok) {
+      refIntegrityOk = false;
+      citationsOk = false;
+      fail('STALE_REVISION_OR_DRIFTED_REFERENCE', loadedRef.detail);
+      continue;
+    }
+    const matchingValid = validatedCitations.filter((c) => c.qualified_id === reqCit.qualified_id);
+    if (matchingValid.length === 0) {
+      citationsOk = false;
+      fail('FABRICATED_OR_INVALID_CITATION', `missing validated citation for required reference ${reqCit.qualified_id}`);
+      continue;
+    }
+    const coversRequired = matchingValid.some((c) =>
+      rangeCovers(c.line_start, c.line_end, reqCit.required_line_start, reqCit.required_line_end),
+    );
+    if (!coversRequired) {
+      citationsOk = false;
+      fail(
+        'FABRICATED_OR_INVALID_CITATION',
+        `citation for ${reqCit.qualified_id} does not cover full required evidence lines ${reqCit.required_line_start}..${reqCit.required_line_end}`,
+      );
+    }
   }
 
   // ---- Check (iv-b): Relay linked-question audit cross-check ----
