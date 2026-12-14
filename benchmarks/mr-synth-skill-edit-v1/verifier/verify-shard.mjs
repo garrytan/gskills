@@ -212,18 +212,47 @@ export async function evaluateRoutingPair({
   }
 }
 
-/** Strip non-operative Markdown (HTML comments and fenced code blocks) before checking operative policy text. */
+/**
+ * Strip non-operative Markdown (HTML comments, fenced code blocks including indented and
+ * list/blockquote-nested fences, and 4-space/tab indented code blocks) before checking
+ * operative policy text.
+ */
 export function stripNonOperativeMarkdown(markdownBody) {
-  const norm = normalizeLf(markdownBody);
-  const withoutFences = norm
-    .replace(/^(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1[ \t]*$/gm, '')
-    // Fail closed on unclosed fence blocks by stripping from the opening fence to EOF
-    .replace(/^(`{3,}|~{3,})[^\n]*\n[\s\S]*$/m, '');
-  const withoutComments = withoutFences
+  const lines = normalizeLf(markdownBody).split('\n');
+  const operativeLines = [];
+  let inFence = null;
+
+  for (const line of lines) {
+    if (inFence !== null) {
+      const closeMatch = line.match(/^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*(`{3,}|~{3,})[ \t]*$/);
+      if (closeMatch && closeMatch[1][0] === inFence.char && closeMatch[1].length >= inFence.len) {
+        inFence = null;
+      }
+      continue;
+    }
+
+    const openMatch = line.match(/^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*(`{3,}|~{3,})(.*)$/);
+    if (openMatch) {
+      const marker = openMatch[1];
+      const info = openMatch[2] || '';
+      if (marker[0] === '~' || !info.includes('`')) {
+        inFence = { char: marker[0], len: marker.length };
+        continue;
+      }
+    }
+
+    if (/^(?: {4}|\t)/.test(line) || /^>[ \t]*(?: {4}|\t)/.test(line)) {
+      continue;
+    }
+
+    operativeLines.push(line);
+  }
+
+  return operativeLines
+    .join('\n')
     .replace(/<!--[\s\S]*?-->/g, '')
     // Fail closed on unclosed HTML comment
     .replace(/<!--[\s\S]*$/m, '');
-  return withoutComments;
 }
 
 function rangeCovers(citStart, citEnd, reqStart, reqEnd) {
@@ -447,31 +476,40 @@ export async function verifyShard(submission, auditContext = {}, options = {}) {
   const liveRefCache = new Map();
 
   function loadVerifiedPinnedRef(qualifiedId, expectedKeyRef = null) {
-    if (liveRefCache.has(qualifiedId)) return liveRefCache.get(qualifiedId);
-    const pinnedRef = refByQualId.get(qualifiedId);
-    if (!pinnedRef) {
-      const missing = { ok: false, code: 'FABRICATED_OR_INVALID_CITATION', detail: `unknown reference qualified_id: ${qualifiedId}` };
-      liveRefCache.set(qualifiedId, missing);
-      return missing;
+    let base = liveRefCache.get(qualifiedId);
+    if (!base) {
+      const pinnedRef = refByQualId.get(qualifiedId);
+      if (!pinnedRef) {
+        base = { ok: false, code: 'FABRICATED_OR_INVALID_CITATION', detail: `unknown reference qualified_id: ${qualifiedId}` };
+      } else {
+        const refAbs = join(corpusRoot, pinnedRef.corpus_rel_path);
+        const liveRefNorm = normalizeLf(readFileSync(refAbs, 'utf8'));
+        const liveBytes = Buffer.byteLength(liveRefNorm, 'utf8');
+        const liveSha = sha256Hex(liveRefNorm);
+        if (liveBytes !== pinnedRef.byte_length || liveSha !== pinnedRef.sha256) {
+          base = {
+            ok: false,
+            code: 'STALE_REVISION_OR_DRIFTED_REFERENCE',
+            detail: `reference ${qualifiedId} bytes/revision drifted from pinned manifest`,
+          };
+        } else {
+          base = { ok: true, pinnedRef, liveRefNorm, liveSha };
+        }
+      }
+      liveRefCache.set(qualifiedId, base);
     }
-    const refAbs = join(corpusRoot, pinnedRef.corpus_rel_path);
-    const liveRefNorm = normalizeLf(readFileSync(refAbs, 'utf8'));
-    const liveBytes = Buffer.byteLength(liveRefNorm, 'utf8');
-    const liveSha = sha256Hex(liveRefNorm);
-    const keyMismatch =
-      expectedKeyRef !== null && (liveSha !== expectedKeyRef.sha256 || pinnedRef.revision !== expectedKeyRef.revision);
-    if (liveBytes !== pinnedRef.byte_length || liveSha !== pinnedRef.sha256 || keyMismatch) {
-      const drifted = {
+    if (!base.ok) return base;
+    if (
+      expectedKeyRef !== null &&
+      (base.liveSha !== expectedKeyRef.sha256 || base.pinnedRef.revision !== expectedKeyRef.revision)
+    ) {
+      return {
         ok: false,
         code: 'STALE_REVISION_OR_DRIFTED_REFERENCE',
-        detail: `reference ${qualifiedId} bytes/revision drifted from pinned manifest`,
+        detail: `reference ${qualifiedId} revision/sha256 drifted from answer key`,
       };
-      liveRefCache.set(qualifiedId, drifted);
-      return drifted;
     }
-    const valid = { ok: true, pinnedRef, liveRefNorm };
-    liveRefCache.set(qualifiedId, valid);
-    return valid;
+    return base;
   }
 
   // First, validate EVERY submitted citation against pinned manifest, live bytes, LF excerpt_sha256, and MCP audit records.

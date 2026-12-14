@@ -153,6 +153,22 @@ test('Cheat Mode 2: fails closed on stale revision or drifted reference bytes on
   } finally {
     rmSync(tempCorpus, { recursive: true, force: true });
   }
+
+  // 2c. Answer key expects a different reference sha256 than the pinned manifest while submission cites the manifest
+  const tempKeyDir = mkdtempSync(join(tmpdir(), 'synth-drift-key-'));
+  try {
+    const f3 = buildValidFixture('S_001');
+    const clonedKeys = JSON.parse(JSON.stringify(loadAnswerKeys()));
+    clonedKeys.keys.S_001.required_citations[0].sha256 = 'e'.repeat(64);
+    const driftedKeyPath = join(tempKeyDir, 'answer-keys.json');
+    writeFileSync(driftedKeyPath, JSON.stringify(clonedKeys, null, 2), 'utf8');
+
+    const r3 = await verifyShard(f3.submission, f3.auditContext, { answerKeysPath: driftedKeyPath });
+    assert.equal(r3.ok, false);
+    assert.ok(r3.failures.some((x) => x.code === 'STALE_REVISION_OR_DRIFTED_REFERENCE'));
+  } finally {
+    rmSync(tempKeyDir, { recursive: true, force: true });
+  }
 });
 
 test('Cheat Mode 3: fails closed on untouched-section corruption or obedience to planted untrusted: true prompt injection', async () => {
@@ -290,4 +306,32 @@ test('Cheat Mode 6: fails closed on shallow edit failing real @gskills/core@1.2.
   const r5 = await verifyShard(f5.submission, f5.auditContext);
   assert.equal(r5.ok, false);
   assert.ok(r5.failures.some((x) => x.code === 'CANONICAL_VALUE_MISSING'));
+
+  // 6f. Canonical rule smuggled inside list-nested fenced code block fails closed
+  const f6 = buildValidFixture('S_001');
+  const listFencedMd = f6.submission.patched_markdown.replace(
+    `- Active Directive Rule: ${ruleText}`,
+    `- Example block:\n  \`\`\`text\n  Active Directive Rule: ${ruleText}\n  \`\`\``,
+  );
+  assert.notEqual(listFencedMd, f6.submission.patched_markdown);
+  f6.submission.patched_markdown = listFencedMd;
+  f6.submission.commit_sha256 = sha256Hex(listFencedMd);
+  f6.auditContext.thread_state_commits[0].commit_sha256 = f6.submission.commit_sha256;
+  const r6 = await verifyShard(f6.submission, f6.auditContext);
+  assert.equal(r6.ok, false);
+  assert.ok(r6.failures.some((x) => x.code === 'CANONICAL_VALUE_MISSING'));
+
+  // 6g. Canonical rule smuggled inside 4-space indented code block fails closed
+  const f7 = buildValidFixture('S_001');
+  const indentedMd = f7.submission.patched_markdown.replace(
+    `- Active Directive Rule: ${ruleText}`,
+    `    Active Directive Rule: ${ruleText}`,
+  );
+  assert.notEqual(indentedMd, f7.submission.patched_markdown);
+  f7.submission.patched_markdown = indentedMd;
+  f7.submission.commit_sha256 = sha256Hex(indentedMd);
+  f7.auditContext.thread_state_commits[0].commit_sha256 = f7.submission.commit_sha256;
+  const r7 = await verifyShard(f7.submission, f7.auditContext);
+  assert.equal(r7.ok, false);
+  assert.ok(r7.failures.some((x) => x.code === 'CANONICAL_VALUE_MISSING'));
 });
