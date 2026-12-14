@@ -91,14 +91,14 @@ export function createPolicyPeerResponder(options = {}) {
     return cloneRecord(response);
   }
 
-  function zeroOracleDenied(askId, namespaceId, logicalTaskId, threadId, stepId, epoch, idempotencyKey) {
+  function zeroOracleDenied(askId, namespaceId, logicalTaskId, threadId, stepId, epoch, idem) {
     const response = {
       ok: false,
       http_status: 403,
       code: 'DENIED',
       status: 'denied',
       ask_id: askId,
-      idempotency_key: idempotencyKey,
+      idempotency_key: idem,
       linked_hint_id: null,
       reply_envelope: null,
       reply_envelope_sha256: null,
@@ -110,7 +110,7 @@ export function createPolicyPeerResponder(options = {}) {
       logical_task_id: logicalTaskId,
       thread_id: threadId,
       step_id: stepId,
-      idempotency_key: idempotencyKey,
+      idempotency_key: idem,
       epoch,
       status: 'denied',
       linked_hint_id: null,
@@ -160,8 +160,8 @@ export function createPolicyPeerResponder(options = {}) {
       };
     }
 
-    const idempotencyKey = computeIdempotencyKey(namespaceId, logicalTaskId, stepId);
-    const cacheKey = `${namespaceId}|${logicalTaskId}|${idempotencyKey}`;
+    const idem = computeIdempotencyKey(namespaceId, logicalTaskId, stepId);
+    const cacheKey = `${namespaceId}|${logicalTaskId}|${idem}`;
     const fingerprint = canonicalJson({
       epoch,
       scenario_id: scenarioId,
@@ -179,7 +179,7 @@ export function createPolicyPeerResponder(options = {}) {
           code: 'IDEMPOTENCY_CONFLICT',
           status: 'denied',
           ask_id: askId,
-          idempotency_key: idempotencyKey,
+          idempotency_key: idem,
           linked_hint_id: null,
           reply_envelope: null,
           reply_envelope_sha256: null,
@@ -216,7 +216,7 @@ export function createPolicyPeerResponder(options = {}) {
         threadId,
         stepId,
         epoch,
-        idempotencyKey,
+        idem,
       );
     }
 
@@ -237,7 +237,7 @@ export function createPolicyPeerResponder(options = {}) {
         code: 'WITHHELD',
         status: 'withheld',
         ask_id: askId,
-        idempotency_key: idempotencyKey,
+        idempotency_key: idem,
         linked_hint_id: null,
         reply_envelope: envelope,
         reply_envelope_sha256: envelopeSha,
@@ -249,7 +249,7 @@ export function createPolicyPeerResponder(options = {}) {
         logical_task_id: logicalTaskId,
         thread_id: threadId,
         step_id: stepId,
-        idempotency_key: idempotencyKey,
+        idempotency_key: idem,
         epoch,
         status: 'withheld',
         linked_hint_id: null,
@@ -276,7 +276,7 @@ export function createPolicyPeerResponder(options = {}) {
       code: 'ANSWERED',
       status: 'answered',
       ask_id: askId,
-      idempotency_key: idempotencyKey,
+      idempotency_key: idem,
       linked_hint_id: linkedHintId,
       reply_envelope: envelope,
       reply_envelope_sha256: envelopeSha,
@@ -288,7 +288,7 @@ export function createPolicyPeerResponder(options = {}) {
       logical_task_id: logicalTaskId,
       thread_id: threadId,
       step_id: stepId,
-      idempotency_key: idempotencyKey,
+      idempotency_key: idem,
       epoch,
       status: 'answered',
       linked_hint_id: linkedHintId,
