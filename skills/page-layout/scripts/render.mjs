@@ -155,7 +155,7 @@ const writeOwned = (filePath, data) => {
 };
 
 const srcHintText = (() => { try { return readFileSync(src, 'utf8'); } catch { return ''; } })();
-const looksPreset = /swiss-editorial\.css|se-page|data-preset\s*=\s*["']swiss-editorial["']/.test(srcHintText);
+const looksPreset = /swiss-editorial\.css|\bse-page\b|data-preset\s*=\s*["']swiss-editorial["']/.test(srcHintText);
 if (!overwrite) {
   const planned = [stem + '.pdf', stem + '-report.json', stem + '-contact.png', stem + '-p1.png'];
   if (wantExplicitPhone || (looksPreset && !disablePhone)) {
@@ -222,7 +222,7 @@ try {
   if (!dims.length) throw new Error('no element with class "page" found (or pass --pages SELECTOR)');
   const docW = Math.ceil(Math.max(...dims.map(d => d.x + d.w))), docH = Math.ceil(Math.max(...dims.map(d => d.y + d.h)));
   await b.page('Emulation.setDeviceMetricsOverride', { width: docW, height: Math.min(docH, 16000), deviceScaleFactor: scale, mobile: false });
-  await b.evaluate('new Promise(r => setTimeout(r, 300))');
+  await new Promise(r => setTimeout(r, 300));
 
   // Load grids BEFORE checks.js so preset guards receive grid.preset, grid.body.size, and grid.body.leading.
   const grids = [];
@@ -244,26 +244,33 @@ try {
   // Fallback glyphs: ask Chrome which fonts drew each element's text. A system font drawing even one character means
   // the page's font lacks it; probe each character of such an element to name the ones that fell back.
   await b.page('DOM.enable'); await b.page('CSS.enable');
-  const tagged = await b.evaluate("(() => { let i = 0; for (const el of document.querySelectorAll('.page, .page *')) { const cs = getComputedStyle(el); if (cs.display === 'none' || cs.visibility === 'hidden') continue; if ([...el.childNodes].some(n => n.nodeType === 3 && n.data.trim())) el.setAttribute('data-plf', i++); } return i; })()", { isolated: true });
+  const tagged = await b.evaluate("(() => { for (const e of document.querySelectorAll('[data-plf]')) e.removeAttribute('data-plf'); for (const e of document.querySelectorAll('[data-plprobe]')) e.removeAttribute('data-plprobe'); let i = 0; for (const el of document.querySelectorAll('.page, .page *')) { const cs = getComputedStyle(el); if (cs.display === 'none' || cs.visibility === 'hidden') continue; if ([...el.childNodes].some(n => n.nodeType === 3 && n.data.trim())) el.setAttribute('data-plf', String(i++)); } return i; })()", { isolated: true });
   const nodesFor = async sel => (await b.page('DOM.querySelectorAll', { nodeId: (await b.page('DOM.getDocument', { depth: 0 })).root.nodeId, selector: sel })).nodeIds;
   const systemFonts = async id => (await b.page('CSS.getPlatformFontsForNode', { nodeId: id })).fonts.filter(f => !f.isCustomFont && f.glyphCount > 0);
+  const attrOf = (attrs, name) => { for (let i = 0; i < attrs.length; i += 2) if (attrs[i] === name) return attrs[i + 1]; return ''; };
   const fellBack = [];
   if (tagged) for (const id of await nodesFor('[data-plf]')) {
     const sys = await systemFonts(id);
-    if (sys.length) fellBack.push({ idx: (await b.page('DOM.getAttributes', { nodeId: id })).attributes.reduce((v, a, i, arr) => a === 'data-plf' ? arr[i + 1] : v, ''), fonts: sys.map(f => f.familyName) });
+    if (!sys.length) continue;
+    const idx = attrOf((await b.page('DOM.getAttributes', { nodeId: id })).attributes || [], 'data-plf');
+    if (/^\d+$/.test(idx)) fellBack.push({ idx, fonts: sys.map(f => f.familyName) });
   }
   for (const f of fellBack) {
-    const chars = await b.evaluate('(() => { const el = document.querySelector(\'[data-plf="' + f.idx + '"]\'); const cs = [...new Set([...el.childNodes].filter(n => n.nodeType === 3).map(n => n.data).join("").replace(/\\s/g, ""))]; const ns = el.namespaceURI; cs.forEach((c, i) => { const s = document.createElementNS(ns, ns.includes("svg") ? "tspan" : "span"); s.setAttribute("data-plprobe", i); s.textContent = c; el.appendChild(s); }); el.getBoundingClientRect(); return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(cs)))); })()', { isolated: true });
+    const idxArg = JSON.stringify(f.idx);
+    const chars = await b.evaluate('((idx) => { const el = document.querySelector(\'[data-plf="\' + idx + \'"]\'); if (!el) return null; const cs = [...new Set([...el.childNodes].filter(n => n.nodeType === 3).map(n => n.data).join("").replace(/\\s/g, ""))]; const ns = el.namespaceURI; cs.forEach((c, i) => { const s = document.createElementNS(ns, ns.includes("svg") ? "tspan" : "span"); s.setAttribute("data-plprobe", String(i)); s.textContent = c; el.appendChild(s); }); el.getBoundingClientRect(); return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(cs)))); })(' + idxArg + ')', { isolated: true });
+    if (!chars) continue;
     const bad = [];
     for (const id of await nodesFor('[data-plf="' + f.idx + '"] > [data-plprobe]')) {
-      const i = Number((await b.page('DOM.getAttributes', { nodeId: id })).attributes.reduce((v, a, k, arr) => a === 'data-plprobe' ? arr[k + 1] : v, '-1'));
-      if ((await systemFonts(id)).length) bad.push(chars[i]);
+      const pIdx = attrOf((await b.page('DOM.getAttributes', { nodeId: id })).attributes || [], 'data-plprobe');
+      const i = /^\d+$/.test(pIdx) ? Number(pIdx) : -1;
+      if (i >= 0 && i < chars.length && (await systemFonts(id)).length) bad.push(chars[i]);
     }
-    const info = await b.evaluate('(() => { const el = document.querySelector(\'[data-plf="' + f.idx + '"]\'); el.querySelectorAll("[data-plprobe]").forEach(s => s.remove()); const pages = [...document.querySelectorAll(".page")]; const t = (el.textContent || "").trim().replace(/\\s+/g, " "); return { page: pages.indexOf(el.closest(".page")) + 1, where: el.tagName.toLowerCase() + (t ? \' "\' + t.slice(0, 48) + (t.length > 48 ? "…" : "") + \'"\' : ""), family: getComputedStyle(el).fontFamily.split(",")[0].trim().replace(/["\']/g, ""), all: [...new Set([...t.replace(/\\s/g, "")])].length }; })()', { isolated: true });
+    const info = await b.evaluate('((idx) => { const el = document.querySelector(\'[data-plf="\' + idx + \'"]\'); if (!el) return null; el.querySelectorAll("[data-plprobe]").forEach(s => s.remove()); const pages = [...document.querySelectorAll(".page")]; const t = (el.textContent || "").trim().replace(/\\s+/g, " "); return { page: pages.indexOf(el.closest(".page")) + 1, where: el.tagName.toLowerCase() + (t ? \' "\' + t.slice(0, 48) + (t.length > 48 ? "…" : "") + \'"\' : ""), family: getComputedStyle(el).fontFamily.split(",")[0].trim().replace(/["\']/g, ""), all: [...new Set([...t.replace(/\\s/g, "")])].length }; })(' + idxArg + ')', { isolated: true });
+    if (!info) continue;
     const list = bad.map(c => '"' + c + '" (U+' + c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0') + ')').join(', ');
     report.issues.push({ sev: 'error', check: 'font-fallback', page: info.page, where: info.where, msg: (bad.length && bad.length < info.all ? 'character' + (bad.length > 1 ? 's ' : ' ') + list + (bad.length > 1 ? ' are' : ' is') + ' not in "' + info.family + '", so Chrome drew ' + (bad.length > 1 ? 'them' : 'it') : 'the text is not in "' + info.family + '", so Chrome drew it') + ' in ' + f.fonts.join(', ') + '; set ' + (bad.length === 1 ? 'it' : 'them') + ' in a font that has ' + (bad.length === 1 ? 'it' : 'them') });
   }
-  await b.evaluate("document.querySelectorAll('[data-plf]').forEach(e => e.removeAttribute('data-plf'))");
+  await b.evaluate("for (const e of document.querySelectorAll('[data-plf]')) e.removeAttribute('data-plf')", { isolated: true });
   const dims2 = await pageBoxes();
   for (let i = 0; i < dims2.length; i++) {
     const file = join(out, stem + '-p' + (i + 1) + '.png');
@@ -346,18 +353,19 @@ try {
     }
   }
   let pdfPages = pdfInfo.pages || 0;
-  let boxes = (pdfInfo.mediaBoxes || []).filter(Boolean);
-  if (pdfPages === 0 || !boxes.length) {
+  let boxes = Array.isArray(pdfInfo.mediaBoxes) ? [...pdfInfo.mediaBoxes] : [];
+  if (pdfPages === 0 || !boxes.some(Boolean)) {
     try {
       const pi = await execFileAsync('pdfinfo', ['-f', '1', '-l', String(Math.max(dims2.length + 4, 20)), pdfFile], { encoding: 'utf8', timeout: 30000, maxBuffer: 4 * 1024 * 1024 });
       const parsed = parsePdfinfoOutput(pi.stdout);
       if (parsed) {
         if (!pdfPages && parsed.pages) pdfPages = parsed.pages;
-        if (!boxes.length && parsed.mediaBoxes.length) boxes = parsed.mediaBoxes.filter(Boolean);
+        if (!boxes.some(Boolean) && parsed.mediaBoxes.some(Boolean)) boxes = [...parsed.mediaBoxes];
       }
     } catch {}
   }
-  if ((pdfPages === 0 || !boxes.length) && !report.issues.some(i => i.check === 'pdf-font-inspect-unknown')) {
+  const firstBox = boxes.find(Boolean) || null;
+  if ((pdfPages === 0 || !firstBox) && !report.issues.some(i => i.check === 'pdf-font-inspect-unknown')) {
     const reason = pdfInfo.unsupportedReason || pdfInfo.parseError || 'PDF page count or MediaBox could not be verified';
     report.issues.push({
       sev: hasPreset ? 'error' : 'warn',
@@ -401,12 +409,12 @@ try {
   }
 
   // Inherited structural /MediaBox extraction (replaces spoofable raw regex scan).
-  if (boxes.length) {
-    const paperOf = mb => ({ w: (mb[2] - mb[0]) / 72 * 96, h: (mb[3] - mb[1]) / 72 * 96 }), paper = paperOf(boxes[0]);
+  if (firstBox) {
+    const paperOf = mb => ({ w: (mb[2] - mb[0]) / 72 * 96, h: (mb[3] - mb[1]) / 72 * 96 }), paper = paperOf(firstBox);
     report.paperIn = [+(paper.w / 96).toFixed(3), +(paper.h / 96).toFixed(3)];
     const inch = v => (v / 96).toFixed(3).replace(/\.?0+$/, '');
     dims2.forEach((d, i) => {
-      const sheet = paperOf(boxes[i] || boxes[0]), area = { w: sheet.w - pageMargins.left - pageMargins.right, h: sheet.h - pageMargins.top - pageMargins.bottom };
+      const sheet = paperOf(boxes[i] || firstBox), area = { w: sheet.w - pageMargins.left - pageMargins.right, h: sheet.h - pageMargins.top - pageMargins.bottom };
       if (d.w > area.w + 1.5 || d.h > area.h + 1.5) report.issues.push({ sev: 'error', check: 'page-size', page: i + 1, where: '', msg: 'the page box is ' + inch(d.w) + ' x ' + inch(d.h) + ' in but it prints on ' + inch(area.w) + ' x ' + inch(area.h) + ' in (the @page size less its margins), so the extra is cut off or spills onto another sheet; make the page box and @page size match' });
       else if (d.w < area.w - 1.5 || d.h < area.h - 1.5) report.issues.push({ sev: 'warn', check: 'page-size', page: i + 1, where: '', msg: 'the page box is ' + inch(d.w) + ' x ' + inch(d.h) + ' in but the paper is ' + inch(area.w) + ' x ' + inch(area.h) + ' in, so the sheet has a blank strip; make them match' });
       if (presetPages.has(i + 1)) {
@@ -463,80 +471,95 @@ try {
   } else if (runPhone) {
     const phoneTmp = mkdtempSync(join(tmpdir(), 'page-layout-phone-'));
     try {
-      await execFileAsync(
-        'pdftoppm',
-        ['-png', '-scale-to-x', String(phoneWidth * 2), '-scale-to-y', '-1', '--', pdfFile, join(phoneTmp, 'p')],
-        { timeout: 120000, maxBuffer: 16 * 1024 * 1024 }
-      );
-      const emitted = readdirSync(phoneTmp)
-        .map(name => { const m = name.match(/^p-0*(\d+)\.png$/); return m ? { name, page: Number(m[1]) } : null; })
-        .filter(Boolean)
-        .sort((a, c) => a.page - c.page);
-      if (!emitted.length) {
-        report.issues.push({ sev: 'error', check: 'pdf-rasterize-failed', page: 0, where: basename(pdfFile), msg: 'pdftoppm exited 0 but emitted no PNG pages' });
-        report.phone = { failed: true, widthPx: phoneWidth };
-      } else {
-        if (!pdfPages && emitted.length !== dims2.length) {
-          report.issues.push({ sev: 'error', check: 'pagination', page: 0, where: '', msg: 'pdftoppm rendered ' + emitted.length + ' PDF pages but the document has ' + dims2.length + ' page elements; something spills past a page, or the @page size does not match the page box' });
-        }
-        const phonePngs = [];
-        for (const item of emitted) {
-          const targetName = stem + '-phone-p' + item.page + '.png';
-          writeOwned(join(out, targetName), readFileSync(join(phoneTmp, item.name)));
-          phonePngs.push({ page: item.page, file: targetName });
-        }
-        // Build wrapped 2-col phone contact sheet(s), chunked so each stays under 16,000 px tall.
-        const estRowH = Math.max(240, Math.round(phoneWidth * 1.65));
-        const maxRowsPerSheet = Math.max(1, Math.floor(15000 / estRowH));
-        const maxPagesPerSheet = maxRowsPerSheet * 2;
-        const chunks = [];
-        for (let i = 0; i < phonePngs.length; i += maxPagesPerSheet) chunks.push(phonePngs.slice(i, i + maxPagesPerSheet));
-        const contacts = [];
-        for (let ci = 0; ci < chunks.length; ci++) {
-          const chunk = chunks[ci];
-          const contactName = chunks.length === 1 ? stem + '-phone-contact.png' : stem + '-phone-contact-' + (ci + 1) + '.png';
-          const ptiles = chunk.map(p => '<figure><img src="' + pathToFileURL(join(out, p.file)).href + '"><figcaption>p' + p.page + ' (' + phoneWidth + 'px)</figcaption></figure>').join('');
-          const psheet = '<!doctype html><html><head><style>body{margin:0;padding:24px;width:max-content;background:#666;font:13px sans-serif;color:#fff}.grid{display:grid;grid-template-columns:repeat(2, ' + phoneWidth + 'px);gap:16px;align-items:start}figure{margin:0}img{width:' + phoneWidth + 'px;height:auto;display:block;box-shadow:0 0 0 1px #0004}figcaption{margin-top:6px}</style></head><body><div class="grid">' + ptiles + '</div></body></html>';
-          const psheetFile = join(out, '.' + stem + '-phone-contact-' + ci + '.' + process.pid + '.html');
-          try {
-            writeFileSync(psheetFile, psheet);
-            await b.page('Emulation.setEmulatedMedia', { media: 'screen' });
-            await b.page('Emulation.setDeviceMetricsOverride', { width: Math.max(1000, phoneWidth * 2 + 96), height: 1200, deviceScaleFactor: 1, mobile: false });
-            await b.goto(pathToFileURL(psheetFile).href);
-            const pbox = await b.evaluate('({ x: 0, y: 0, w: Math.ceil(document.body.getBoundingClientRect().width), h: Math.min(16000, Math.ceil(document.body.getBoundingClientRect().height)) })');
-            writeOwned(join(out, contactName), await shoot(pbox));
-            contacts.push(contactName);
-          } finally {
-            rmSync(psheetFile, { force: true });
-          }
-        }
-        report.phone = {
-          widthPx: phoneWidth,
-          pages: phonePngs.map(p => p.file),
-          contact: contacts[0],
-          contacts,
-        };
+      let pdftoppmErr = null;
+      try {
+        await execFileAsync(
+          'pdftoppm',
+          ['-png', '-scale-to-x', String(phoneWidth * 2), '-scale-to-y', '-1', '--', pdfFile, join(phoneTmp, 'p')],
+          { timeout: 120000, maxBuffer: 16 * 1024 * 1024 }
+        );
+      } catch (err) {
+        pdftoppmErr = err;
       }
-    } catch (err) {
-      if (err && err.code === 'ENOENT') {
-        report.issues.push({
-          sev: wantExplicitPhone ? 'error' : 'warn',
-          check: 'pdf-rasterize-missing',
-          page: 0,
-          where: 'pdftoppm',
-          msg: PDFTOPPM_MISSING_HINT,
-        });
-        report.phone = { skipped: 'missing-pdftoppm', widthPx: phoneWidth };
+      if (pdftoppmErr) {
+        if (pdftoppmErr.code === 'ENOENT') {
+          report.issues.push({
+            sev: wantExplicitPhone ? 'error' : 'warn',
+            check: 'pdf-rasterize-missing',
+            page: 0,
+            where: 'pdftoppm',
+            msg: PDFTOPPM_MISSING_HINT,
+          });
+          report.phone = { skipped: 'missing-pdftoppm', widthPx: phoneWidth };
+        } else {
+          const detail = pdftoppmErr.killed ? 'timed out' : (pdftoppmErr.stderr ? String(pdftoppmErr.stderr).trim().split('\n').slice(-2).join(' | ') : (pdftoppmErr.message || String(pdftoppmErr)));
+          report.issues.push({
+            sev: 'error',
+            check: 'pdf-rasterize-failed',
+            page: 0,
+            where: basename(pdfFile),
+            msg: 'pdftoppm failed to rasterize phone preview (' + detail + ')',
+          });
+          report.phone = { failed: true, widthPx: phoneWidth };
+        }
       } else {
-        const detail = err?.killed ? 'timed out' : (err?.stderr ? String(err.stderr).trim().split('\n').slice(-2).join(' | ') : (err?.message || String(err)));
-        report.issues.push({
-          sev: 'error',
-          check: 'pdf-rasterize-failed',
-          page: 0,
-          where: basename(pdfFile),
-          msg: 'pdftoppm failed to rasterize phone preview (' + detail + ')',
-        });
-        report.phone = { failed: true, widthPx: phoneWidth };
+        const emitted = readdirSync(phoneTmp)
+          .map(name => { const m = name.match(/^p-0*(\d+)\.png$/); return m ? { name, page: Number(m[1]) } : null; })
+          .filter(Boolean)
+          .sort((a, c) => a.page - c.page);
+        if (!emitted.length) {
+          report.issues.push({ sev: 'error', check: 'pdf-rasterize-failed', page: 0, where: basename(pdfFile), msg: 'pdftoppm exited 0 but emitted no PNG pages' });
+          report.phone = { failed: true, widthPx: phoneWidth };
+        } else {
+          if (!pdfPages && emitted.length !== dims2.length) {
+            report.issues.push({ sev: 'error', check: 'pagination', page: 0, where: '', msg: 'pdftoppm rendered ' + emitted.length + ' PDF pages but the document has ' + dims2.length + ' page elements; something spills past a page, or the @page size does not match the page box' });
+          }
+          // Prune previously owned phone outputs for this stem so shrinking page count never leaves stale images behind.
+          const phonePrefix = stem + '-phone-';
+          for (const prev of [...ownedOutputs]) {
+            if (prev.startsWith(phonePrefix) && prev.endsWith('.png')) {
+              rmSync(join(out, prev), { force: true });
+              ownedOutputs.delete(prev);
+            }
+          }
+          const phonePngs = [];
+          for (const item of emitted) {
+            const targetName = stem + '-phone-p' + item.page + '.png';
+            writeOwned(join(out, targetName), readFileSync(join(phoneTmp, item.name)));
+            phonePngs.push({ page: item.page, file: targetName });
+          }
+          // Build wrapped 2-col phone contact sheet(s), chunked so each stays under 16,000 px tall.
+          const estRowH = Math.max(240, Math.round(phoneWidth * 1.65));
+          const maxRowsPerSheet = Math.max(1, Math.floor(15000 / estRowH));
+          const maxPagesPerSheet = maxRowsPerSheet * 2;
+          const chunks = [];
+          for (let i = 0; i < phonePngs.length; i += maxPagesPerSheet) chunks.push(phonePngs.slice(i, i + maxPagesPerSheet));
+          const contacts = [];
+          for (let ci = 0; ci < chunks.length; ci++) {
+            const chunk = chunks[ci];
+            const contactName = chunks.length === 1 ? stem + '-phone-contact.png' : stem + '-phone-contact-' + (ci + 1) + '.png';
+            const ptiles = chunk.map(p => '<figure><img src="' + pathToFileURL(join(out, p.file)).href + '"><figcaption>p' + p.page + ' (' + phoneWidth + 'px)</figcaption></figure>').join('');
+            const psheet = '<!doctype html><html><head><style>body{margin:0;padding:24px;width:max-content;background:#666;font:13px sans-serif;color:#fff}.grid{display:grid;grid-template-columns:repeat(2, ' + phoneWidth + 'px);gap:16px;align-items:start}figure{margin:0}img{width:' + phoneWidth + 'px;height:auto;display:block;box-shadow:0 0 0 1px #0004}figcaption{margin-top:6px}</style></head><body><div class="grid">' + ptiles + '</div></body></html>';
+            const psheetFile = join(out, '.' + stem + '-phone-contact-' + ci + '.' + process.pid + '.html');
+            try {
+              writeFileSync(psheetFile, psheet);
+              await b.page('Emulation.setEmulatedMedia', { media: 'screen' });
+              await b.page('Emulation.setDeviceMetricsOverride', { width: Math.max(1000, phoneWidth * 2 + 96), height: 1200, deviceScaleFactor: 1, mobile: false });
+              await b.goto(pathToFileURL(psheetFile).href);
+              const pbox = await b.evaluate('({ x: 0, y: 0, w: Math.ceil(document.body.getBoundingClientRect().width), h: Math.min(16000, Math.ceil(document.body.getBoundingClientRect().height)) })');
+              writeOwned(join(out, contactName), await shoot(pbox));
+              contacts.push(contactName);
+            } finally {
+              rmSync(psheetFile, { force: true });
+            }
+          }
+          report.phone = {
+            widthPx: phoneWidth,
+            pages: phonePngs.map(p => p.file),
+            contact: contacts[0],
+            contacts,
+          };
+        }
       }
     } finally {
       rmSync(phoneTmp, { recursive: true, force: true });

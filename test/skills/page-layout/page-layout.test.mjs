@@ -638,6 +638,68 @@ describe("page-layout swiss-editorial preset and structural PDF checks", () => {
     const rDag = inspectPdfFonts(buildMinimalPdf(dagObjs, 1));
     expect(rDag.pages).toBe(1);
     expect(rDag.allEmbedded).toBe(true);
+
+    // Form XObject nesting past MAX_DEPTH (34 deep) fails closed (parseError + allEmbedded: null).
+    const deepXObj = [
+      [1, "<< /Type /Catalog /Pages 2 0 R >>"],
+      [2, "<< /Type /Pages /Count 1 /MediaBox [0 0 432 648] /Kids [3 0 R] >>"],
+      [3, "<< /Type /Page /Parent 2 0 R /Resources << /XObject << /F 4 0 R >> >> >>"],
+    ];
+    for (let i = 4; i <= 38; i++) {
+      deepXObj.push([i, "<< /Type /XObject /Subtype /Form /Resources << /XObject << /F " + (i + 1) + " 0 R >> >> /Length 0 >>\nstream\n\nendstream"]);
+    }
+    deepXObj.push([39, "<< /Type /XObject /Subtype /Form /Resources << /Font << /U 40 0 R >> >> /Length 0 >>\nstream\n\nendstream"]);
+    deepXObj.push([40, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]);
+    const rDeepX = inspectPdfFonts(buildMinimalPdf(deepXObj, 1));
+    expect(rDeepX.allEmbedded).toBeNull();
+    expect(rDeepX.parseError).toContain("depth");
+
+    // Dangling /Font reference fails closed instead of reporting allEmbedded: true.
+    const rDangFont = inspectPdfFonts(buildMinimalPdf([
+      [1, "<< /Type /Catalog /Pages 2 0 R >>"],
+      [2, "<< /Type /Pages /Count 1 /MediaBox [0 0 432 648] /Kids [3 0 R] >>"],
+      [3, "<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 99 0 R >> >> >>"],
+    ], 1));
+    expect(rDangFont.allEmbedded).toBeNull();
+    expect(rDangFont.parseError).toContain("font");
+
+    // /Pattern resource carrying an unembedded font is detected as unembedded.
+    const rPat = inspectPdfFonts(buildMinimalPdf([
+      [1, "<< /Type /Catalog /Pages 2 0 R >>"],
+      [2, "<< /Type /Pages /Count 1 /MediaBox [0 0 432 648] /Kids [3 0 R] >>"],
+      [3, "<< /Type /Page /Parent 2 0 R /Resources << /Pattern << /P1 4 0 R >> >> >>"],
+      [4, "<< /Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 10 10] /XStep 10 /YStep 10 /Resources << /Font << /F1 5 0 R >> >> /Length 0 >>\nstream\n\nendstream"],
+      [5, "<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>"],
+    ], 1));
+    expect(rPat.allEmbedded).toBe(false);
+    expect(rPat.unembeddedFonts).toEqual(["Courier"]);
+
+    // /Pages diamond DAG exceeding MAX_PAGE_NODES (10,000) fails closed.
+    const pagesDag = [[1, "<< /Type /Catalog /Pages 2 0 R >>"]];
+    for (let i = 2; i <= 16; i++) {
+      pagesDag.push([i, "<< /Type /Pages /Count 0 /Kids [" + (i + 1) + " 0 R " + (i + 1) + " 0 R] >>"]);
+    }
+    pagesDag.push([17, "<< /Type /Pages /Count 0 /Kids [] >>"]);
+    const rPagesDag = inspectPdfFonts(buildMinimalPdf(pagesDag, 1));
+    expect(rPagesDag.allEmbedded).toBeNull();
+    expect(rPagesDag.parseError).toContain("node count");
+
+    // parsePdffontsOutput handles [none] object IDs, blank BaseFont Type 3, font name containing type keyword, (OT) suffixes, and rejects malformed rows.
+    const pfEdge = parsePdffontsOutput([
+      "name                                 type              encoding         emb sub uni object ID",
+      "------------------------------------ ----------------- ---------------- --- --- --- ---------",
+      "                                     Type 3            Custom           yes no  no  [none]",
+      "Foo TrueType                         Type 3            Custom           yes no  no       7  0",
+      "AAAAAA+Inter-Regular                 CID TrueType (OT) Identity-H       yes yes yes      8  0",
+      "BBBBBB+SourceSerif4-Regular          TrueType (OT)     WinAnsi          yes yes yes      9  0",
+    ].join("\n"));
+    expect(pfEdge).not.toBeNull();
+    expect(pfEdge.hasType3).toBe(true);
+    expect(pfEdge.fonts.filter(f => f.isType3).length).toBe(2);
+    expect(pfEdge.allEmbedded).toBe(true);
+    expect(pfEdge.fontNames).toEqual(["Foo TrueType", "Inter-Regular", "SourceSerif4-Regular"]);
+    expect(parsePdffontsOutput("name type\n---- ----\nmalformed row")).toBeNull();
+    expect(parsePdfinfoOutput("no pages or size here")).toBeNull();
   });
 
   test("grid.mjs and render.mjs enforce strict CLI flags, --help, preset lockouts, --init no-overwrite, and missing pdftoppm preflight", () => {
@@ -1041,6 +1103,7 @@ describe("page-layout swiss-editorial preset and structural PDF checks", () => {
       // 1. chart.mjs rejects narrow widths and short heights on bar, column, line, and scatter with exit 2 and empty stdout.
       const badCharts = [
         { type: "bar", width: 40, height: 100, labelWidth: 30, data: [{ label: "A", value: 10 }] },
+        { type: "bar", width: 200, height: 4, data: [{ label: "A", value: 10 }] },
         { type: "column", width: 200, height: 30, size: 9, small: 12, data: [{ label: "A", value: 10 }] },
         { type: "line", width: 70, height: 120, labelRoom: 60, series: [{ name: "S", values: [[1, 2], [2, 4]] }] },
         { type: "line", width: 240, height: 20, small: 9, series: [{ name: "S", values: [[1, 2], [2, 4]] }] },
@@ -1057,32 +1120,38 @@ describe("page-layout swiss-editorial preset and structural PDF checks", () => {
 
       if (!chrome) return;
 
-      // 2. Hardened inlineIncludes strips foreignObject/iframe/srcdoc, leading-space javascript:, arbitrary XLink prefix, style, and animate in both valid XML and HTML-fallback paths.
+      // 2. Hardened inlineIncludes blocks mXSS (xmp, noscript, style breakout, non-SVG XHTML outside foreignObject, iframe/srcdoc, leading-space javascript:, arbitrary XLink prefix, animate) while preserving xmlns-less SVGs and benign style/foreignObject labels.
       const xssXmlSvg = [
         '<svg xmlns="http://www.w3.org/2000/svg" xmlns:x="http://www.w3.org/1999/xlink" viewBox="0 0 200 60">',
-        '  <style>body{display:none}</style>',
+        '  <style>.keep-lbl{fill:#181917}&lt;/style&gt;&lt;script&gt;window.__csspwn=1&lt;/script&gt;</style>',
         '  <animate attributeName="x" from="0" to="10"/>',
-        '  <foreignObject width="100" height="40"><iframe xmlns="http://www.w3.org/1999/xhtml" srcdoc="&lt;script&gt;window.__pwn=1&lt;/script&gt;"></iframe></foreignObject>',
+        '  <xmp xmlns="http://www.w3.org/1999/xhtml">&lt;/xmp&gt;&lt;script&gt;window.__mxss=1&lt;/script&gt;</xmp>',
+        '  <p xmlns="http://www.w3.org/1999/xhtml"><img src="x" onerror="window.__xhtml=1"/></p>',
+        '  <foreignObject width="120" height="40"><div xmlns="http://www.w3.org/1999/xhtml"><span class="keep-lbl">Mermaid Label</span><iframe srcdoc="&lt;script&gt;window.__pwn=1&lt;/script&gt;"></iframe></div></foreignObject>',
         '  <a x:href=" javascript:alert(1)" href="\tdata: text/html,&lt;script&gt;1&lt;/script&gt;"><text x="4" y="24" font-family="Inter Text" font-size="9">Safe XML text</text></a>',
         '</svg>',
       ].join("\n");
       const xssFallbackSvg = [
-        '<svg xmlns="http://www.w3.org/2000/svg" xmlns:x="http://www.w3.org/1999/xlink" viewBox="0 0 200 60">',
-        '  <a x:href=" javascript:alert(2)" href="\tdata: text/html,<script>2</script>"><text x="4" y="24" font-family="Inter Text" font-size="9">Safe fallback text</text></a>',
+        '<svg viewBox="0 0 200 60">',
+        '  <a x:href=" javascript:alert(2)" href="\tdata: text/html,<script>2</script>" onclick="window.__clk=1"><text x="4" y="24" font-family="Inter Text" font-size="9">Safe no-xmlns text</text></a>',
         '</svg>',
       ].join("\n");
+      const xssNoscriptHtml = '<noscript><img alt="</noscript><img src=x onerror=window.__ns2=1>"></noscript>';
       writeFileSync(join(dir, "xss-xml.svg"), xssXmlSvg);
       writeFileSync(join(dir, "xss-fallback.svg"), xssFallbackSvg);
+      writeFileSync(join(dir, "xss-noscript.html"), xssNoscriptHtml);
       writeFileSync(join(dir, "xss-hard.html"),
         '<!doctype html><html><head><link rel="stylesheet" href="' + swissCssUrl + '"></head><body>' +
-        '<section class="page se-page" style="padding:36pt"><div data-include="xss-xml.svg"></div><div data-include="xss-fallback.svg"></div></section></body></html>'
+        '<section class="page se-page" style="padding:36pt"><div data-include="xss-xml.svg"></div><div data-include="xss-fallback.svg"></div><div data-include="xss-noscript.html"></div></section></body></html>'
       );
       const rXss = node("render.mjs", [join(dir, "xss-hard.html"), "--out", join(dir, "o-xss"), "--no-phone", "--no-sandbox"]);
       expect(rXss.status).toBe(0);
       const stHtml = readFileSync(join(dir, "xss-hard.standalone.html"), "utf8");
-      expect(stHtml).not.toMatch(/<iframe|<foreignObject|<animate|<style>body|srcdoc=|javascript:|data:\s*text\/html/i);
+      expect(stHtml).not.toMatch(/<iframe|<animate|<xmp|<noscript|<script|onerror=|onmouseover=|srcdoc=|javascript:|data:\s*text\/html/i);
+      expect(stHtml).toContain(".keep-lbl{fill:#181917}");
+      expect(stHtml).toContain("Mermaid Label");
       expect(stHtml).toContain("Safe XML text");
-      expect(stHtml).toContain("Safe fallback text");
+      expect(stHtml).toContain("Safe no-xmlns text");
 
       // 3. .se-table in n6 (oversized row span) on 13/18 and .se-list .se-accent pass render --strict with 0 grid-baseline or preset-shrink issues.
       const tblDir = join(dir, "tbl-13");
@@ -1140,6 +1209,64 @@ describe("page-layout swiss-editorial preset and structural PDF checks", () => {
         expect(node("render.mjs", [join(md, "page.html"), "--strict", "--no-phone", "--out", join(md, "out"), "--no-sandbox"]).status).toBe(0);
         expect(node("copycheck.mjs", [join(md, "page.html"), join(md, "copy.txt"), "--no-sandbox"]).status).toBe(0);
       }
+
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }, 180000);
+
+  test.skipIf(!chrome)("Blocker regressions: non-preset xmlns-less SVG and Mermaid style/foreignObject, data-plf isolation, .se-accent inheritance, and memo/inline guards", () => {
+    const dir = mkdtempSync(join(tmpdir(), "pl-blocker-reg-"));
+    try {
+      const fontsCssUrl = pathToFileURL(join(scripts, "..", "assets", "fonts.css")).href;
+      writeFileSync(join(dir, "plain-no-xmlns.svg"), '<svg viewBox="0 0 120 40"><style>.n{fill:#222}</style><text class="n" x="4" y="24" font-family="Inter Text" font-size="11">Plain SVG ok</text></svg>');
+      writeFileSync(join(dir, "plain-mermaid.svg"), '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 140 40"><style>.m{color:#222}</style><foreignObject x="0" y="0" width="140" height="40"><div xmlns="http://www.w3.org/1999/xhtml"><span class="m">Flowchart node</span></div></foreignObject></svg>');
+      writeFileSync(join(dir, "plain-close-page.html"),
+        '<!doctype html><html><head><link rel="stylesheet" href="' + fontsCssUrl + '"><style>@page{size:6in 9in;margin:0}body{margin:0}.page{width:6in;height:9in;padding:36pt;box-sizing:border-box;font-family:"Inter Text",sans-serif;font-size:12pt;line-height:16pt}</style></head><body>' +
+        '<section class="page"><p class="close-page">Ordinary non-preset page.</p><div data-include="plain-no-xmlns.svg"></div><div data-include="plain-mermaid.svg"></div></section>' +
+        '<script>NodeList.prototype.forEach = () => { throw new Error("hijacked"); }; window.setTimeout = () => {};</script></body></html>'
+      );
+      const rPlain = node("render.mjs", [join(dir, "plain-close-page.html"), "--out", join(dir, "o-plain"), "--no-sandbox"]);
+      expect(rPlain.status).toBe(0);
+      const plainSt = readFileSync(join(dir, "plain-close-page.standalone.html"), "utf8");
+      expect(plainSt).toContain("Plain SVG ok");
+      expect(plainSt).toContain("Flowchart node");
+      expect(plainSt).toContain(".m{color:#222}");
+
+      // Pre-existing malicious data-plf on outside element and SVG wrapper with system-font fallback must never inject JS into isolated world.
+      writeFileSync(join(dir, "plf-inject.html"),
+        '<!doctype html><html><head><style>@page{size:6in 9in;margin:0}body{margin:0}.page{width:6in;height:9in;padding:36pt;box-sizing:border-box;font-family:sans-serif;font-size:12pt;line-height:16pt}</style></head><body>' +
+        '<div data-plf=\'0"];throw new Error("plf-pwn");//\' style="position:absolute;left:-9999px">Outside fallback text</div>' +
+        '<section class="page"><p>Fallback text</p><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 30"><text data-plf=\'0"];throw new Error("svg-plf-pwn");//\' x="4" y="20" font-size="11"><tspan>Wrapped</tspan></text></svg></section></body></html>'
+      );
+      const rPlf = node("render.mjs", [join(dir, "plf-inject.html"), "--out", join(dir, "o-plf"), "--no-sandbox"]);
+      expect(rPlf.stderr).not.toContain("plf-pwn");
+      expect(existsSync(join(dir, "o-plf", "plf-inject-report.json"))).toBe(true);
+
+      // .se-accent inside .se-decision (without .se-body) and standalone <p class="se-accent"> must pass render --strict cleanly.
+      const accDir = join(dir, "acc-check");
+      mkdirSync(accDir);
+      expect(node("grid.mjs", ["--preset", "swiss-editorial", "--out", accDir, "--no-sandbox"]).status).toBe(0);
+      writeFileSync(join(accDir, "acc.html"),
+        '<!doctype html><html><head><link rel="stylesheet" href="' + swissCssUrl + '"><link rel="stylesheet" href="grid.css"></head><body>' +
+        '<section class="page se-page se-mode-memo" data-grid="grid.json"><div class="ta">' +
+        '<p class="se-kicker se-top-snap c1 w6 l1 n1">Accent check</p>' +
+        '<div class="se-decision c1 w6 l3 n4"><p class="se-noindent"><strong class="se-accent">Decision:</strong> Keep inline accent typography locked to surrounding body scale across every preset container block.</p></div>' +
+        '<p class="se-accent c1 w6 l9 n2">Standalone accent paragraph keeps full body size cleanly.</p>' +
+        '</div></section></body></html>'
+      );
+      expect(node("render.mjs", [join(accDir, "acc.html"), "--strict", "--no-phone", "--out", join(accDir, "out"), "--no-sandbox"]).status).toBe(0);
+
+      // Non-preset Page 1 cover before Page 2 .se-mode-memo + ancestor display:none .se-decision + inline-only shrunk span inside .se-body.
+      writeFileSync(join(dir, "memo-nonpreset-cover.html"),
+        '<!doctype html><html><head><link rel="stylesheet" href="' + swissCssUrl + '"></head><body>' +
+        '<section class="page" style="--se-preset:0;width:6in;height:9in;padding:36pt"><h1>Cover</h1></section>' +
+        '<section class="page se-page se-mode-memo" style="padding:36pt"><div style="display:none"><div class="se-decision"><p>Hidden decision with more than ten words to test ancestor visibility.</p></div></div>' +
+        '<div class="se-body"><span style="font-size:8pt;line-height:16pt">Inline-only shrunk prose inside se-body div.</span></div></section></body></html>'
+      );
+      const rNonPresetCover = node("render.mjs", [join(dir, "memo-nonpreset-cover.html"), "--out", join(dir, "o-npc"), "--no-phone", "--no-sandbox"]);
+      expect(rNonPresetCover.status).toBe(1);
+      const npcIssues = JSON.parse(readFileSync(join(dir, "o-npc", "memo-nonpreset-cover-report.json"), "utf8")).issues;
+      expect(npcIssues.some(i => i.check === "preset-mode-memo")).toBe(true);
+      expect(npcIssues.some(i => i.check === "preset-shrink")).toBe(true);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   }, 180000);
 });

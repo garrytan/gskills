@@ -149,22 +149,8 @@ body {
 }
 
 .se-accent {
-  font-family: var(--se-font-sans);
   font-weight: 700;
-  font-size: 9pt;
-  line-height: 12pt;
   color: var(--se-accent);
-}
-
-.se-body .se-accent,
-.se-title .se-accent,
-.se-display .se-accent,
-.se-subhead .se-accent,
-.se-list .se-accent,
-.se-blockquote .se-accent {
-  font-family: inherit;
-  font-size: inherit;
-  line-height: inherit;
 }
 
 .se-top-snap {

@@ -253,10 +253,16 @@ css += '/* .hang: other type sizes. Its cap line sits on the cap line of the fir
 css += '.hang { align-self: start; text-box: trim-both cap alphabetic; margin-top: ' + P(capTop) + '; }\n';
 writeFileSync(gridCssPath, css);
 
-const presetCssAbs = realpathSync(join(here, '..', 'assets', 'swiss-editorial.css'));
-const outReal = realpathSync(out);
-let presetCssHref = relative(outReal, presetCssAbs).split('\\').join('/');
-if (!presetCssHref || /^[A-Za-z]:/.test(presetCssHref)) presetCssHref = pathToFileURL(presetCssAbs).href;
+const escAttr = s => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+let presetCssHref = '';
+if (preset === 'swiss-editorial') {
+  const presetCssAbs = realpathSync(join(here, '..', 'assets', 'swiss-editorial.css'));
+  const outReal = realpathSync(out);
+  const rel = relative(outReal, presetCssAbs).split('\\').join('/');
+  presetCssHref = !rel || /^[A-Za-z]:/.test(rel)
+    ? pathToFileURL(presetCssAbs).href
+    : rel.split('/').map(seg => (seg === '.' || seg === '..' ? seg : encodeURIComponent(seg))).join('/');
+}
 
 function buildStarter(mode) {
   const fieldH = r3(fieldBottoms[0] - fieldTops[0]);
@@ -267,7 +273,7 @@ function buildStarter(mode) {
     '<head>',
     '  <meta charset="utf-8">',
     '  <title>Swiss editorial starter (' + mode + ')</title>',
-    '  <link rel="stylesheet" href="' + presetCssHref + '">',
+    '  <link rel="stylesheet" href="' + escAttr(presetCssHref) + '">',
     '  <link rel="stylesheet" href="grid.css">',
     '</head>',
     '<body>',

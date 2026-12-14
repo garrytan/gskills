@@ -16,7 +16,13 @@
   };
   const pageNo = el => pages.indexOf(el.closest('.page')) + 1;
   const add = (sev, check, el, msg) => issues.push({ sev, check, page: el ? pageNo(el) : 0, where: desc(el), msg });
-  const visible = el => { const cs = getComputedStyle(el); return cs.display !== 'none' && cs.visibility !== 'hidden' && parseFloat(cs.opacity) > 0; };
+  const visible = el => {
+    for (let cur = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
+      const cs = getComputedStyle(cur);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) <= 0) return false;
+    }
+    return true;
+  };
   const fs = el => parseFloat(getComputedStyle(el).fontSize);
 
   const gridOf = pg => {
@@ -115,10 +121,11 @@
     return { ws, ls };
   }
   const directText = el => [...el.childNodes].some(n => n.nodeType === 3 && n.data.trim());
+  const hasInlineText = el => directText(el) || [...el.children].some(c => !c.matches('svg, style, script, title') && visible(c) && /^inline|^contents$/.test(getComputedStyle(c).display) && hasInlineText(c));
   const textEls = [...new Set([...document.querySelectorAll('.page p, .page h1, .page h2, .page h3, .page h4, .page h5, .page h6, .page li, .page figcaption, .page blockquote, .page dt, .page dd, .page td, .page th'),
-    ...[...document.querySelectorAll('.page *')].filter(el => directText(el) && !/^inline/.test(getComputedStyle(el).display) && !el.closest('svg'))])]
+    ...[...document.querySelectorAll('.page *')].filter(el => hasInlineText(el) && !/^inline|^contents$/.test(getComputedStyle(el).display) && !el.closest('svg'))])]
     .filter(el => visible(el) && (el.textContent || '').trim() && !el.querySelector('p, h1, h2, h3, h4, li, blockquote'))
-    .filter(el => directText(el) || ![...el.children].some(c => directText(c) && !/^inline/.test(getComputedStyle(c).display)));
+    .filter(el => directText(el) || ![...el.children].some(c => hasInlineText(c) && !/^inline|^contents$/.test(getComputedStyle(c).display)));
 
   stats.hasVisibleText = textEls.length > 0 || [...document.querySelectorAll('.page svg text')].some(t => visible(t) && (t.textContent || '').trim());
 
@@ -141,7 +148,7 @@
     if (size < 6.45) add('error', 'min-size', el, 'text at ' + size.toFixed(1) + ' pt; under 6.5 pt it does not print legibly');
   }
   for (const t of document.querySelectorAll('.page svg text')) {
-    if (!visible(t) || !(t.textContent || '').trim()) continue;
+    if (!visible(t) || !(t.textContent || '').trim() || typeof t.getScreenCTM !== 'function') continue;
     const m = t.getScreenCTM(); if (!m) continue;
     const ctmScale = Math.min(Math.hypot(m.a, m.b), Math.hypot(m.c, m.d));
     const size = parseFloat(getComputedStyle(t).fontSize) * ctmScale * PT;
@@ -211,6 +218,7 @@
       const sc = effectiveScale(el);
       let minEffPt = fs(el) * PT * sc;
       for (const s of el.querySelectorAll('*')) {
+        if (s.closest('svg') || s.matches('style, script, title')) continue;
         if (visible(s) && directText(s)) minEffPt = Math.min(minEffPt, fs(s) * PT * effectiveScale(s));
       }
 
@@ -257,7 +265,7 @@
       }
     }
     for (const t of pg.querySelectorAll('svg text')) {
-      if (!visible(t) || !(t.textContent || '').trim()) continue;
+      if (!visible(t) || !(t.textContent || '').trim() || typeof t.getScreenCTM !== 'function') continue;
       const m = t.getScreenCTM(); if (!m) continue;
       const ctmScale = Math.min(Math.hypot(m.a, m.b), Math.hypot(m.c, m.d));
       const effPt = parseFloat(getComputedStyle(t).fontSize) * ctmScale * PT;
@@ -265,25 +273,30 @@
         add('error', 'preset-phone-size', t, 'chart or diagram text prints at ' + effPt.toFixed(1) + ' pt (floor 8.5 pt for 390 px phone legibility); raise SVG label size to at least 8.5 pt at printed scale');
       }
     }
+  }
 
-    // Mode guard: Memo requires a visible .se-decision (>= 10 words) starting in the upper half of Page 1 (defeats cover-before-memo bypass).
-    if (pg === pages[0] && pages.some(p => p.classList.contains('se-mode-memo'))) {
-      const ta = pg.querySelector('.ta') || pg;
-      const taRect = ta.getBoundingClientRect();
-      const halfY = taRect.top + taRect.height * 0.5;
-      const decs = [...pg.querySelectorAll('.se-decision')].filter(visible);
-      if (!decs.length) {
-        add('error', 'preset-mode-memo', pg, 'missing visible .se-decision on Page 1 (expected >= 10 words starting in the upper half of .ta); open the memo with the decision on Page 1 and no cover');
-      } else {
-        const dec = decs[0];
-        const wc = countWords(dec.textContent);
-        const dr = dec.getBoundingClientRect();
-        if (wc < 10) {
-          add('error', 'preset-mode-memo', dec, '.se-decision has ' + wc + ' words (minimum 10 words); state the decision directly in the upper half of Page 1');
-        }
-        if (dr.top >= halfY) {
-          add('error', 'preset-mode-memo', dec, '.se-decision starts at ' + ((dr.top - taRect.top) * PT).toFixed(1) + ' pt from top of .ta (must start above ' + (taRect.height * 0.5 * PT).toFixed(1) + ' pt upper-half mark); place the decision first on Page 1 with no cover');
-        }
+  // Mode guard: Memo requires a visible .se-decision (>= 10 words, non-empty box) starting in the upper half of Page 1 (defeats non-preset cover-before-memo bypass).
+  if (pages.length && pages.some(p => presetSet.has(p) && p.classList.contains('se-mode-memo'))) {
+    const pg = pages[0];
+    const ta = pg.querySelector('.ta') || pg;
+    const taRect = ta.getBoundingClientRect();
+    const halfY = taRect.top + taRect.height * 0.5;
+    const decs = [...pg.querySelectorAll('.se-decision')].filter(el => {
+      if (!visible(el)) return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    });
+    if (!decs.length) {
+      add('error', 'preset-mode-memo', pg, 'missing visible .se-decision on Page 1 (expected >= 10 words starting in the upper half of .ta); open the memo with the decision on Page 1 and no cover');
+    } else {
+      const dec = decs[0];
+      const wc = countWords(dec.textContent);
+      const dr = dec.getBoundingClientRect();
+      if (wc < 10) {
+        add('error', 'preset-mode-memo', dec, '.se-decision has ' + wc + ' words (minimum 10 words); state the decision directly in the upper half of Page 1');
+      }
+      if (dr.top >= halfY) {
+        add('error', 'preset-mode-memo', dec, '.se-decision starts at ' + ((dr.top - taRect.top) * PT).toFixed(1) + ' pt from top of .ta (must start above ' + (taRect.height * 0.5 * PT).toFixed(1) + ' pt upper-half mark); place the decision first on Page 1 with no cover');
       }
     }
   }

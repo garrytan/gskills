@@ -47,6 +47,7 @@ if (s.type === 'bar') {
   const maxValChars = Math.max(...d.map(x => fmt(x.value).length));
   const rightPad = Math.max(34, Math.ceil(34 * SZ / 7.5), Math.ceil(maxValChars * SZ * 0.62 + 6));
   const rowH = (H - 4) / d.length, barH = Math.min(rowH * 0.62, 14), plotW = W - labelW - rightPad;
+  if (!(rowH > 0)) die('bar chart height is too short for bars and labels');
   if (!(plotW > 0)) die('bar chart width is too narrow for labelWidth and value labels');
   const baseDy = SZ * 0.34;
   d.forEach((x, i) => {
@@ -100,13 +101,14 @@ if (s.type === 'bar') {
   const d = s.points, xs = d.map(p => p.x), ys = d.map(p => p.y);
   const xmin = s.xMin ?? 0, xmax = s.xMax ?? nice(Math.max(...xs)), ymin = s.yMin ?? 0, ymax = s.yMax ?? nice(Math.max(...ys));
   inRange(xs, xmin, xmax, 'scatter x'); inRange(ys, ymin, ymax, 'scatter y');
-  const maxYChars = Math.max(String(+ymin.toFixed(2)).length, String(+ymax.toFixed(2)).length) + (s.yUnit || '').length;
+  const xs1 = s.xStep || nice((xmax - xmin) / 4), ys1 = s.yStep || nice((ymax - ymin) / 4), nx = tickCount(xmin, xmax, xs1, 'scatter x'), ny = tickCount(ymin, ymax, ys1, 'scatter y');
+  let maxYChars = 0;
+  for (let k = 0; k <= ny; k++) maxYChars = Math.max(maxYChars, (String(+(ymin + k * ys1).toFixed(2)) + (s.yUnit || '')).length);
   const left = Math.max(22, Math.ceil(22 * SM / 7), Math.ceil(maxYChars * SM * 0.62 + 6));
   const right = W - 6, top = s.yLabel ? Math.max(6, Math.ceil(SM + 2)) : 6, base = H - Math.max(22, Math.ceil(SM * 2 + 8));
   if (!(right > left)) die('scatter chart width is too narrow for axis labels');
   if (!(base > top)) die('scatter chart height is too short for axis labels');
   const X = v => left + (right - left) * (v - xmin) / (xmax - xmin), Y = v => base - (base - top) * (v - ymin) / (ymax - ymin);
-  const xs1 = s.xStep || nice((xmax - xmin) / 4), ys1 = s.yStep || nice((ymax - ymin) / 4), nx = tickCount(xmin, xmax, xs1, 'scatter x'), ny = tickCount(ymin, ymax, ys1, 'scatter y');
   for (let k = 0; k <= ny; k++) { const v = ymin + k * ys1; line(left, Y(v), right, Y(v), grey, k ? 0.25 : 0.75); text(left - 3, Y(v) + SM * 0.33, String(+v.toFixed(2)) + (s.yUnit || ''), { anchor: 'end', size: SM, fill: grey }); }
   for (let k = 0; k <= nx; k++) { const v = xmin + k * xs1; text(X(v), base + Math.max(9, Math.ceil(SM + 2)), (s.xPrefix || '') + (+v.toFixed(2)) + (s.xUnit || ''), { anchor: 'middle', size: SM, fill: grey }); }
   if (s.xLabel) text(right, base + Math.max(18, Math.ceil(SM * 2 + 4)), s.xLabel, { anchor: 'end', size: SM, fill: grey });

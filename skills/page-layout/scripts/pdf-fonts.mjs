@@ -459,14 +459,20 @@ export function inspectPdfFonts(input) {
   };
 
   const mergeResources = (parentRes, childResRaw) => {
+    if (childResRaw == null) return parentRes;
     const childRes = resolveObj(childResRaw);
-    if (!childRes || childRes.type !== "dict") return parentRes;
+    if (!childRes || childRes.type !== "dict") {
+      parseError = "unresolvable /Resources dictionary";
+      return parentRes;
+    }
     if (!parentRes) return childRes;
     const map = Object.assign(Object.create(null), parentRes.map, childRes.map);
     const font = mergeDictEntry(parentRes, childRes, "Font");
     if (font) map.Font = font;
     const xobj = mergeDictEntry(parentRes, childRes, "XObject");
     if (xobj) map.XObject = xobj;
+    const pat = mergeDictEntry(parentRes, childRes, "Pattern");
+    if (pat) map.Pattern = pat;
     return { type: "dict", map };
   };
 
@@ -486,11 +492,15 @@ export function inspectPdfFonts(input) {
   let parseError = null;
 
   const inspectFont = (fontRef) => {
+    if (parseError) return;
     const key = fontRef?.type === "ref" ? "ref:" + fontRef.num : null;
     if (key && seenFontIds.has(key)) return;
     if (key) seenFontIds.add(key);
     const fontDict = resolveObj(fontRef);
-    if (!fontDict || fontDict.type !== "dict") return;
+    if (!fontDict || fontDict.type !== "dict") {
+      parseError = "unresolvable font dictionary";
+      return;
+    }
     const subtype = nameOf(fontDict.map.Subtype) || "Unknown";
     let baseFont = nameOf(fontDict.map.BaseFont) || "";
 
@@ -521,28 +531,56 @@ export function inspectPdfFonts(input) {
   };
 
   const seenXObj = new Set();
+  const seenPattern = new Set();
   const inspectResources = (resRaw, depth) => {
-    if (depth > MAX_DEPTH) return;
+    if (parseError || resRaw == null) return;
+    if (depth > MAX_DEPTH) { parseError = "excessive resource nesting depth"; return; }
     const res = resolveObj(resRaw);
-    if (!res || res.type !== "dict") return;
+    if (!res || res.type !== "dict") { parseError = "unresolvable /Resources dictionary"; return; }
 
-    const fontDict = resolveObj(res.map.Font);
-    if (fontDict && fontDict.type === "dict") {
-      for (const fontRef of Object.values(fontDict.map)) inspectFont(fontRef);
+    if (res.map.Font != null) {
+      const fontDict = resolveObj(res.map.Font);
+      if (!fontDict || fontDict.type !== "dict") { parseError = "unresolvable /Font resource dictionary"; return; }
+      for (const fontRef of Object.values(fontDict.map)) {
+        inspectFont(fontRef);
+        if (parseError) return;
+      }
     }
 
-    const xobjDict = resolveObj(res.map.XObject);
-    if (xobjDict && xobjDict.type === "dict") {
+    if (res.map.XObject != null) {
+      const xobjDict = resolveObj(res.map.XObject);
+      if (!xobjDict || xobjDict.type !== "dict") { parseError = "unresolvable /XObject resource dictionary"; return; }
       for (const xRef of Object.values(xobjDict.map)) {
         const xKey = xRef?.type === "ref" ? xRef.num : null;
-        if (xKey != null) {
-          if (seenXObj.has(xKey)) continue;
+        if (xKey != null && seenXObj.has(xKey)) continue;
+        const xObj = resolveObj(xRef);
+        if (!xObj || xObj.type !== "dict") { parseError = "unresolvable /XObject reference"; return; }
+        if (nameOf(xObj.map.Subtype) === "Form" && xObj.map.Resources != null) {
+          if (depth >= MAX_DEPTH) { parseError = "excessive Form XObject depth"; return; }
+          if (xKey != null) seenXObj.add(xKey);
+          inspectResources(xObj.map.Resources, depth + 1);
+          if (parseError) return;
+        } else if (xKey != null) {
           seenXObj.add(xKey);
         }
-        const xObj = resolveObj(xRef);
-        if (!xObj || xObj.type !== "dict") continue;
-        if (nameOf(xObj.map.Subtype) === "Form" && xObj.map.Resources) {
-          inspectResources(xObj.map.Resources, depth + 1);
+      }
+    }
+
+    if (res.map.Pattern != null) {
+      const patDict = resolveObj(res.map.Pattern);
+      if (!patDict || patDict.type !== "dict") { parseError = "unresolvable /Pattern resource dictionary"; return; }
+      for (const pRef of Object.values(patDict.map)) {
+        const pKey = pRef?.type === "ref" ? pRef.num : null;
+        if (pKey != null && seenPattern.has(pKey)) continue;
+        const pObj = resolveObj(pRef);
+        if (!pObj || pObj.type !== "dict") { parseError = "unresolvable /Pattern reference"; return; }
+        if (pObj.map.Resources != null) {
+          if (depth >= MAX_DEPTH) { parseError = "excessive Pattern resource depth"; return; }
+          if (pKey != null) seenPattern.add(pKey);
+          inspectResources(pObj.map.Resources, depth + 1);
+          if (parseError) return;
+        } else if (pKey != null) {
+          seenPattern.add(pKey);
         }
       }
     }
@@ -611,20 +649,21 @@ export function parsePdffontsOutput(stdout) {
   if (sepIdx < 0) return null;
   const fonts = [];
   let hasType3 = false;
-  const TYPE_RE = /^(.*?)\s+(CID TrueType|CID Type 0C \(OT\)|CID Type 0C|CID Type 0|CID Type 2|Type 1C \(OT\)|Type 1C|Type 1|Type 3|TrueType|Unknown)\s+(.+)$/i;
+  const TYPE_TOKEN_RE = /(?:^|\s)(CID TrueType \(OT\)|CID TrueType|CID Type 0C \(OT\)|CID Type 0C|CID Type 0|CID Type 2|Type 1C \(OT\)|Type 1C|Type 1|Type 3|TrueType \(OT\)|TrueType|Unknown)(?=\s+\S)/gi;
   for (let i = sepIdx + 1; i < lines.length; i++) {
     const line = lines[i];
     if (!line.trim()) continue;
-    const tail = line.match(/^(.*?)\s+(yes|no)\s+(yes|no)\s+(yes|no)\s+\d+\s+\d+\s*$/i);
+    const tail = line.match(/^(.*?)\s+(yes|no)\s+(yes|no)\s+(yes|no)\s+(?:\d+\s+\d+|\[none\])\s*$/i);
     if (!tail) return null;
     const prefix = tail[1].trim();
     const emb = tail[2].toLowerCase() === "yes";
     let baseFont = "";
     let type = "";
-    const tm = prefix.match(TYPE_RE);
-    if (tm) {
-      baseFont = tm[1].trim();
-      type = tm[2].trim();
+    const matches = [...prefix.matchAll(TYPE_TOKEN_RE)];
+    if (matches.length) {
+      const last = matches[matches.length - 1];
+      baseFont = prefix.slice(0, last.index).trim();
+      type = last[1].trim();
     } else {
       const parts = prefix.split(/\s+/);
       baseFont = parts[0] || "";

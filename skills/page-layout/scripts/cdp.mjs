@@ -70,40 +70,87 @@ export async function inlineIncludes(b, page) {
   const asked = await b.evaluate("[...document.querySelectorAll('[data-include]')].map(el => { try { return new URL(el.dataset.include, document.baseURI).href; } catch { return 'invalid:'; } })", { isolated: true });
   const got = asked.map((url) => readBeside(page, url));
   const refs = await b.evaluate(`(got => {
-    const BLOCKED_TAGS = new Set(['script', 'iframe', 'object', 'embed', 'foreignobject', 'base', 'meta', 'template', 'style', 'animate', 'set', 'animatetransform', 'animatemotion']);
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+    const HTML_NS = 'http://www.w3.org/1999/xhtml';
+    const BLOCKED_TAGS = new Set([
+      'script', 'iframe', 'object', 'embed', 'base', 'meta', 'template',
+      'animate', 'set', 'animatetransform', 'animatemotion',
+      'noscript', 'noembed', 'noframes', 'xmp', 'plaintext', 'textarea',
+      'title', 'desc', 'link', 'math', 'form', 'input', 'button', 'select',
+      'option', 'applet', 'frame', 'frameset', 'portal', 'fencedframe',
+    ]);
     const URL_ATTRS = new Set(['href', 'src', 'data', 'action', 'formaction', 'poster']);
     const SAFE_DATA = ['data:image/png;', 'data:image/png,', 'data:image/jpeg;', 'data:image/jpeg,', 'data:image/jpg;', 'data:image/jpg,', 'data:image/webp;', 'data:image/webp,', 'data:image/gif;', 'data:image/gif,', 'data:image/avif;', 'data:image/avif,'];
+    const BS = String.fromCharCode(92);
+    const SQ = String.fromCharCode(39);
     const isBadUrl = (val) => {
       const compact = [...String(val || '')].filter(ch => ch.charCodeAt(0) > 32).join('').toLowerCase();
       if (compact.startsWith('javascript:') || compact.startsWith('vbscript:')) return true;
       if (compact.startsWith('data:')) return !SAFE_DATA.some(p => compact.startsWith(p));
       return false;
     };
-    const sanitize = (root) => {
-      for (const node of [...root.querySelectorAll('*')]) {
-        const tag = (node.localName || node.nodeName || '').toLowerCase();
-        if (BLOCKED_TAGS.has(tag)) { node.remove(); continue; }
-        for (const attr of [...node.attributes]) {
-          const n = attr.name.toLowerCase();
-          const ln = (attr.localName || attr.name).toLowerCase();
-          const base = ln.includes(':') ? ln.slice(ln.lastIndexOf(':') + 1) : ln;
-          if (n.startsWith('on') || ln.startsWith('on') || base.startsWith('on') || base === 'srcdoc') {
-            node.removeAttributeNode(attr);
+    const sanitizeCss = (cssText) => {
+      let out = String(cssText || '').split('<').join(BS + '3c ');
+      out = out.replace(new RegExp('@import', 'gi'), '/*blocked-import*/');
+      out = out.replace(new RegExp('expression' + BS + 's*' + BS + '(', 'gi'), '/*blocked-expr*/(');
+      out = out.replace(new RegExp('url' + BS + 's*' + BS + '(([^)]*)' + BS + ')', 'gi'), (m, inner) => {
+        const cleaned = String(inner || '').trim().replace(new RegExp('^["' + SQ + ']|["' + SQ + ']$', 'g'), '');
+        return isBadUrl(cleaned) ? 'url("")' : m;
+      });
+      return out;
+    };
+    const normalizeNonElements = (root) => {
+      const owner = root.nodeType === 9 ? root : (root.ownerDocument || document);
+      const w = owner.createTreeWalker(root, 128 | 64 | 8);
+      const nodes = [];
+      let n;
+      while ((n = w.nextNode())) nodes.push(n);
+      for (const node of nodes) {
+        if (node.nodeType === 4) node.replaceWith(owner.createTextNode(node.data));
+        else node.remove();
+      }
+    };
+    const sanitize = (root, xmlSvg) => {
+      normalizeNonElements(root);
+      const walk = (el, inForeign) => {
+        for (const child of [...el.children]) {
+          const tag = (child.localName || child.nodeName || '').toLowerCase();
+          const ns = child.namespaceURI || '';
+          if (BLOCKED_TAGS.has(tag)) { child.remove(); continue; }
+          if (xmlSvg) {
+            if (ns !== SVG_NS && !(inForeign && ns === HTML_NS)) { child.remove(); continue; }
+          } else {
+            if (ns && ns !== HTML_NS && ns !== SVG_NS) { child.remove(); continue; }
+          }
+          for (const attr of [...child.attributes]) {
+            const n = attr.name.toLowerCase();
+            const ln = (attr.localName || attr.name).toLowerCase();
+            const base = ln.includes(':') ? ln.slice(ln.lastIndexOf(':') + 1) : ln;
+            if (n.startsWith('on') || ln.startsWith('on') || base.startsWith('on') || base === 'srcdoc' || base === 'data-plf' || base === 'data-plprobe') {
+              child.removeAttributeNode(attr);
+              continue;
+            }
+            if (base === 'style') { attr.value = sanitizeCss(attr.value); continue; }
+            if (URL_ATTRS.has(base) && isBadUrl(attr.value)) child.removeAttributeNode(attr);
+          }
+          if (tag === 'style') {
+            child.textContent = sanitizeCss(child.textContent);
             continue;
           }
-          if (URL_ATTRS.has(base) && isBadUrl(attr.value)) node.removeAttributeNode(attr);
+          walk(child, inForeign || (ns === SVG_NS && tag === 'foreignobject'));
         }
-      }
+      };
+      walk(root, false);
     };
     const parseSafe = (text) => {
       const xml = new DOMParser().parseFromString(text, 'image/svg+xml');
-      if (xml.documentElement && xml.documentElement.localName === 'svg' && !xml.querySelector('parsererror')) {
-        sanitize(xml);
+      if (xml.documentElement && xml.documentElement.localName === 'svg' && xml.documentElement.namespaceURI === SVG_NS && !xml.querySelector('parsererror')) {
+        sanitize(xml, true);
         return [document.importNode(xml.documentElement, true)];
       }
       const doc = document.implementation.createHTMLDocument('');
       doc.body.innerHTML = text;
-      sanitize(doc.body);
+      sanitize(doc.body, false);
       return [...doc.body.childNodes].map(n => document.importNode(n, true));
     };
     return [...document.querySelectorAll('[data-include]')].map((el, i) => {
@@ -215,14 +262,19 @@ export async function launch({ noSandbox = false, env = process.env, deadline = 
   });
   // isolated: run in a world of the tools' own, sharing the page's DOM but none of its scripts' globals, so a page
   // script cannot watch or change what the expression does.
+  let isolatedCtx = null;
   const evaluate = async (expression, { isolated = false } = {}) => {
-    const contextId = isolated ? (await page("Page.createIsolatedWorld", { frameId: targetId, worldName: "page-layout" })).executionContextId : undefined;
+    let contextId;
+    if (isolated) {
+      if (!isolatedCtx) isolatedCtx = (await page("Page.createIsolatedWorld", { frameId: targetId, worldName: "page-layout" })).executionContextId;
+      contextId = isolatedCtx;
+    }
     const r = await page("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true, ...(contextId ? { contextId } : {}) });
     if (r.exceptionDetails) throw new Error("page error: " + (r.exceptionDetails.exception?.description || r.exceptionDetails.text));
     return r.result.value;
   };
   await page("Page.enable", {}, Infinity); await page("Runtime.enable", {}, Infinity);
-  const goto = async (url) => { const loaded = once("Page.loadEventFired", 60000); await page("Page.navigate", { url }); await loaded; };
+  const goto = async (url) => { isolatedCtx = null; const loaded = once("Page.loadEventFired", 60000); await page("Page.navigate", { url }); await loaded; };
   return { page, evaluate, goto, close, blocked, styleSheets, chromeMajor };
 }
 
