@@ -465,6 +465,14 @@ test('Review hardening: CommonMark single-pass parser, ReDoS bound, control-sect
     `<script>Active Directive Rule: ${ruleText}</script>`,
     `<![CDATA[Active Directive Rule: ${ruleText}]]>`,
     `\n[unused-ref]: https://example.org "Active Directive Rule: ${ruleText}"`,
+    `\n[policy-ref]: /rules "Pending\nActive Directive Rule: ${ruleText}"`,
+    `\n[policy-ref]: /rules 'Pending\nActive Directive Rule: ${ruleText}\nEnd'`,
+    `\n[policy-ref]: /rules (Pending\nActive Directive Rule: ${ruleText})`,
+    `\n[policy-ref]:\n  /rules\n  "Pending\n  Active Directive Rule: ${ruleText}"`,
+    `- Policy note: <?pi Active Directive Rule: ${ruleText} ?>`,
+    `- Policy note: <?pi\nActive Directive Rule: ${ruleText}\n?>`,
+    `- Policy note: <!DECL Active Directive Rule: ${ruleText}>`,
+    `- Policy note: <!DECL\nActive Directive Rule: ${ruleText}\n>`,
   ];
   for (const wrap of bypassWraps) {
     const fw = buildValidFixture('S_001');

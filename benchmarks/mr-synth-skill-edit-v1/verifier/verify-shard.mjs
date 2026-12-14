@@ -483,26 +483,76 @@ function htmlBlockCloses(htmlType, text) {
   return false;
 }
 
-function isLinkRefDefLine(trimmed) {
-  if (!trimmed.startsWith('[')) return false;
+function findLinkRefDefColon(trimmed) {
+  if (!trimmed.startsWith('[')) return -1;
   let closeBracket = -1;
   for (let i = 1; i < trimmed.length && i <= 1000; i++) {
     if (trimmed[i] === '\\') {
       i += 1;
       continue;
     }
-    if (trimmed[i] === '[') return false;
+    if (trimmed[i] === '[') return -1;
     if (trimmed[i] === ']') {
       closeBracket = i;
       break;
     }
   }
-  if (closeBracket <= 1 || trimmed[closeBracket + 1] !== ':') return false;
+  if (closeBracket <= 1 || trimmed[closeBracket + 1] !== ':') return -1;
   const label = trimmed.slice(1, closeBracket).trim();
-  return label.length > 0;
+  return label.length > 0 ? closeBracket + 1 : -1;
 }
 
-/** Linear-time inline stripper for HTML comments, CDATA, and <script>/<style> spans on an operative line. */
+function scanTitleClose(str, startIdx, closeChar) {
+  for (let i = startIdx; i < str.length; i++) {
+    if (str[i] === '\\') {
+      i += 1;
+      continue;
+    }
+    if (str[i] === closeChar) return i;
+  }
+  return -1;
+}
+
+function parseLinkDefTail(afterColon) {
+  let p = 0;
+  while (p < afterColon.length && (afterColon[p] === ' ' || afterColon[p] === '\t')) p += 1;
+  if (p >= afterColon.length) {
+    return { hasUrl: false, titleDone: false, openTitleCloseChar: null };
+  }
+  // Skip URL destination (<...> or bare non-whitespace token)
+  if (afterColon[p] === '<') {
+    p += 1;
+    while (p < afterColon.length) {
+      if (afterColon[p] === '\\') {
+        p += 2;
+        continue;
+      }
+      if (afterColon[p] === '>') {
+        p += 1;
+        break;
+      }
+      p += 1;
+    }
+  } else {
+    while (p < afterColon.length && afterColon[p] !== ' ' && afterColon[p] !== '\t') p += 1;
+  }
+  while (p < afterColon.length && (afterColon[p] === ' ' || afterColon[p] === '\t')) p += 1;
+  if (p >= afterColon.length) {
+    return { hasUrl: true, titleDone: false, openTitleCloseChar: null };
+  }
+  const openChar = afterColon[p];
+  if (openChar === '"' || openChar === "'" || openChar === '(') {
+    const closeChar = openChar === '(' ? ')' : openChar;
+    const closeIdx = scanTitleClose(afterColon, p + 1, closeChar);
+    if (closeIdx === -1) {
+      return { hasUrl: true, titleDone: false, openTitleCloseChar: closeChar };
+    }
+    return { hasUrl: true, titleDone: true, openTitleCloseChar: null };
+  }
+  return { hasUrl: true, titleDone: true, openTitleCloseChar: null };
+}
+
+/** Linear-time inline stripper for HTML comments, PIs, declarations, CDATA, and <script>/<style> spans. */
 function stripInlineNonOperative(line) {
   let out = '';
   let i = 0;
@@ -526,6 +576,24 @@ function stripInlineNonOperative(line) {
         break;
       }
       i = end + 3;
+      continue;
+    }
+    if (line.startsWith('<?', i)) {
+      const end = line.indexOf('?>', i + 2);
+      if (end === -1) {
+        unclosedHtmlType = 3;
+        break;
+      }
+      i = end + 2;
+      continue;
+    }
+    if (line.startsWith('<!', i) && i + 2 < line.length && /[A-Za-z]/.test(line[i + 2])) {
+      const end = line.indexOf('>', i + 3);
+      if (end === -1) {
+        unclosedHtmlType = 4;
+        break;
+      }
+      i = end + 1;
       continue;
     }
     if (lower.startsWith('<script', i) && (i + 7 === lower.length || /[ \t>]/.test(lower[i + 7]))) {
@@ -634,20 +702,38 @@ export function stripNonOperativeMarkdown(markdownBody) {
       }
       leaf = null;
     } else if (leaf && leaf.type === 'link_def') {
-      if (matchedCount >= leaf.containerDepth && !cur.isBlank() && leaf.contLines < 2) {
+      if (matchedCount >= leaf.containerDepth && !cur.isBlank()) {
         const trimmed = rawLine.slice(cur.peekNonSpacePos()).trim();
-        if (
-          leaf.expectUrl &&
-          (/^<[^\s<>]+>$/.test(trimmed) || /^\S+$/.test(trimmed)) &&
-          !trimmed.startsWith('#')
-        ) {
-          leaf.expectUrl = false;
-          leaf.contLines += 1;
+        if (leaf.openTitleCloseChar !== null) {
+          if (scanTitleClose(trimmed, 0, leaf.openTitleCloseChar) !== -1) {
+            leaf = null;
+          }
           continue;
         }
-        if (/^(?:"[^"]*"|'[^']*'|\([^)]*\))$/.test(trimmed)) {
-          leaf = null;
-          continue;
+        if (leaf.expectUrl && !trimmed.startsWith('#')) {
+          const parsedTail = parseLinkDefTail(trimmed);
+          if (parsedTail.hasUrl) {
+            if (parsedTail.titleDone) {
+              leaf = null;
+            } else {
+              leaf.expectUrl = false;
+              leaf.openTitleCloseChar = parsedTail.openTitleCloseChar;
+            }
+            continue;
+          }
+        }
+        if (!leaf.expectUrl && !leaf.titleDone) {
+          const openChar = trimmed[0];
+          if (openChar === '"' || openChar === "'" || openChar === '(') {
+            const closeChar = openChar === '(' ? ')' : openChar;
+            const closeIdx = scanTitleClose(trimmed, 1, closeChar);
+            if (closeIdx !== -1) {
+              leaf = null;
+            } else {
+              leaf.openTitleCloseChar = closeChar;
+            }
+            continue;
+          }
         }
       }
       leaf = null;
@@ -770,7 +856,11 @@ export function stripNonOperativeMarkdown(markdownBody) {
         leaf = null;
         const stripped = stripInlineNonOperative(rawLine);
         if (stripped.unclosedHtmlType !== null) {
-          leaf = { type: 'html', containerDepth: containers.length, htmlType: stripped.unclosedHtmlType };
+          leaf = {
+            type: 'html',
+            containerDepth: 0,
+            htmlType: stripped.unclosedHtmlType,
+          };
         }
         operativeLines.push(stripped.text);
         dropped = true;
@@ -778,17 +868,24 @@ export function stripNonOperativeMarkdown(markdownBody) {
       }
 
       // Unreferenced link reference definition (only when not interrupting a paragraph)
-      if (!(leaf && leaf.type === 'paragraph' && !openedContainer) && isLinkRefDefLine(trimmed)) {
-        containers.length = matchedCount;
-        const afterColon = trimmed.slice(trimmed.indexOf(']:') + 2).trim();
-        leaf = {
-          type: 'link_def',
-          containerDepth: containers.length,
-          expectUrl: afterColon.length === 0,
-          contLines: 0,
-        };
-        dropped = true;
-        break;
+      if (!(leaf && leaf.type === 'paragraph' && !openedContainer)) {
+        const colonIdx = findLinkRefDefColon(trimmed);
+        if (colonIdx !== -1) {
+          containers.length = matchedCount;
+          const afterColon = trimmed.slice(colonIdx + 1);
+          const parsedTail = parseLinkDefTail(afterColon);
+          leaf = parsedTail.titleDone
+            ? null
+            : {
+                type: 'link_def',
+                containerDepth: containers.length,
+                expectUrl: !parsedTail.hasUrl,
+                titleDone: false,
+                openTitleCloseChar: parsedTail.openTitleCloseChar,
+              };
+          dropped = true;
+          break;
+        }
       }
 
       // List item opener
@@ -841,7 +938,7 @@ export function stripNonOperativeMarkdown(markdownBody) {
     if (stripped.unclosedHtmlType !== null) {
       leaf = {
         type: 'html',
-        containerDepth: stripped.unclosedHtmlType === 2 ? 0 : containers.length,
+        containerDepth: 0,
         htmlType: stripped.unclosedHtmlType,
       };
     } else {
