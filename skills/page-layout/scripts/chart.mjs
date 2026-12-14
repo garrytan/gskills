@@ -60,6 +60,7 @@ if (s.type === 'bar') {
   const d = s.data, max = s.max ?? nice(Math.max(...d.map(x => x.value)));
   inRange(d.map(x => x.value), 0, max, 'column');
   const top = Math.max(12, Math.ceil(SM + 5)), base = H - Math.max(14, Math.ceil(SM + 7)), slot = W / d.length, bw = slot * 0.64;
+  if (!(base > top)) die('column chart height is too short for value and axis labels');
   const cstep = s.step || nice(max / 4);
   for (let k = 1, n = tickCount(0, max, cstep, 'column'); k <= n; k++) { const y = base - (base - top) * k * cstep / max; line(0, y, W, y, grey, 0.25); }
   d.forEach((x, i) => {
@@ -77,6 +78,7 @@ if (s.type === 'bar') {
   const left = Math.max(22, Math.ceil(22 * SM / 7), Math.ceil(maxYChars * SM * 0.62 + 6));
   const right = W - (s.labelRoom || Math.max(64, Math.ceil(64 * SM / 7))), top = 6, base = H - Math.max(14, Math.ceil(SM + 7));
   if (!(right > left)) die('line chart width is too narrow for axis labels and labelRoom');
+  if (!(base > top)) die('line chart height is too short for axis labels');
   const X = v => left + (right - left) * (v - x0) / (x1 - x0 || 1), Y = v => base - (base - top) * (v - y0) / (y1 - y0);
   const step = s.step || nice((y1 - y0) / 4);
   for (let k = 0, n = tickCount(y0, y1, step, 'line'); k <= n; k++) { const v = y0 + k * step, y = Y(v); line(left, y, right, y, grey, k ? 0.25 : 0.75); text(left - 3, y + SM * 0.34, fmt(v), { anchor: 'end', size: SM, fill: grey }); }
@@ -102,6 +104,7 @@ if (s.type === 'bar') {
   const left = Math.max(22, Math.ceil(22 * SM / 7), Math.ceil(maxYChars * SM * 0.62 + 6));
   const right = W - 6, top = s.yLabel ? Math.max(6, Math.ceil(SM + 2)) : 6, base = H - Math.max(22, Math.ceil(SM * 2 + 8));
   if (!(right > left)) die('scatter chart width is too narrow for axis labels');
+  if (!(base > top)) die('scatter chart height is too short for axis labels');
   const X = v => left + (right - left) * (v - xmin) / (xmax - xmin), Y = v => base - (base - top) * (v - ymin) / (ymax - ymin);
   const xs1 = s.xStep || nice((xmax - xmin) / 4), ys1 = s.yStep || nice((ymax - ymin) / 4), nx = tickCount(xmin, xmax, xs1, 'scatter x'), ny = tickCount(ymin, ymax, ys1, 'scatter y');
   for (let k = 0; k <= ny; k++) { const v = ymin + k * ys1; line(left, Y(v), right, Y(v), grey, k ? 0.25 : 0.75); text(left - 3, Y(v) + SM * 0.33, String(+v.toFixed(2)) + (s.yUnit || ''), { anchor: 'end', size: SM, fill: grey }); }

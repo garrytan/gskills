@@ -12,7 +12,7 @@ const PREREG = join(import.meta.dir, '..', '..', 'bench', 'PREREG.md');
 const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 const V1 = { bytes: 8613, sha256: '57cb19c12bb16436bfbdd7647d87ff1201f34551a7ca62684afcbdfca48f371f' };
 const A88 = { bytes: 364738, sha256: 'c8f31dd086755e3133dd18a8d6d8306e707fdf398054e01d92a1bc96b5688177' };
-const CURRENT = 'bf06567da4e545f638946f81a5a6277987dbb914ff305682a89fddf885d2ac27';
+const CURRENT = 'e3f8c6927a80bed1959a22e26dc38dbd7e6d76b5b05205a6daf0954ac28b1546';
 
 describe('the preregistration file', () => {
   test('keeps version 1 intact at the top', () => {

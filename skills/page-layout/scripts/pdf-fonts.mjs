@@ -520,7 +520,8 @@ export function inspectPdfFonts(input) {
     fonts.push({ name: stripSubsetPrefix(baseFont), baseFont, subtype, embedded, isType3: false });
   };
 
-  const inspectResources = (resRaw, visitedXObj, depth) => {
+  const seenXObj = new Set();
+  const inspectResources = (resRaw, depth) => {
     if (depth > MAX_DEPTH) return;
     const res = resolveObj(resRaw);
     if (!res || res.type !== "dict") return;
@@ -534,22 +535,27 @@ export function inspectPdfFonts(input) {
     if (xobjDict && xobjDict.type === "dict") {
       for (const xRef of Object.values(xobjDict.map)) {
         const xKey = xRef?.type === "ref" ? xRef.num : null;
-        if (xKey != null && visitedXObj.has(xKey)) continue;
+        if (xKey != null) {
+          if (seenXObj.has(xKey)) continue;
+          seenXObj.add(xKey);
+        }
         const xObj = resolveObj(xRef);
         if (!xObj || xObj.type !== "dict") continue;
         if (nameOf(xObj.map.Subtype) === "Form" && xObj.map.Resources) {
-          const nextVisited = xKey != null ? new Set([...visitedXObj, xKey]) : visitedXObj;
-          inspectResources(xObj.map.Resources, nextVisited, depth + 1);
+          inspectResources(xObj.map.Resources, depth + 1);
         }
       }
     }
   };
 
   let pages = 0;
+  let visitedPageNodes = 0;
+  const MAX_PAGE_NODES = 10000;
   const mediaBoxes = [];
 
   const walkPages = (nodeRef, inheritedRes, inheritedMediaBox, ancestors, depth) => {
     if (parseError) return;
+    if (++visitedPageNodes > MAX_PAGE_NODES) { parseError = "excessive /Pages node count"; return; }
     if (depth > MAX_DEPTH) { parseError = "excessive /Pages tree depth"; return; }
     const refKey = nodeRef?.type === "ref" ? nodeRef.num : null;
     if (refKey != null && ancestors.has(refKey)) { parseError = "cycle in /Pages tree"; return; }
@@ -574,7 +580,7 @@ export function inspectPdfFonts(input) {
     if (typeName === "Page") {
       pages++;
       mediaBoxes.push(curBox);
-      inspectResources(curRes, new Set(), 0);
+      inspectResources(curRes, 0);
     }
   };
 
@@ -598,27 +604,33 @@ export function inspectPdfFonts(input) {
 }
 
 // Parse Poppler `pdffonts` stdout table into the same summary shape for cross-verification.
+// Parses the fixed trailing columns (emb, sub, uni, object ID) from the right so font names > 36 chars never shift columns.
 export function parsePdffontsOutput(stdout) {
   const lines = String(stdout || "").split(/\r?\n/);
   const sepIdx = lines.findIndex((l) => /^-{3,}(\s+-{2,})+/.test(l.trim()));
   if (sepIdx < 0) return null;
-  const sep = lines[sepIdx];
-  const cols = [];
-  for (const m of sep.matchAll(/-+/g)) cols.push([m.index, m.index + m[0].length]);
-  if (cols.length < 6) return null;
-  const slice = (line, i) => {
-    const [a, b] = cols[i];
-    return (i === cols.length - 1 ? line.slice(a) : line.slice(a, b)).trim();
-  };
   const fonts = [];
   let hasType3 = false;
+  const TYPE_RE = /^(.*?)\s+(CID TrueType|CID Type 0C \(OT\)|CID Type 0C|CID Type 0|CID Type 2|Type 1C \(OT\)|Type 1C|Type 1|Type 3|TrueType|Unknown)\s+(.+)$/i;
   for (let i = sepIdx + 1; i < lines.length; i++) {
     const line = lines[i];
     if (!line.trim()) continue;
-    const baseFont = slice(line, 0);
-    const type = slice(line, 1);
-    const emb = slice(line, 3).toLowerCase() === "yes";
-    const isType3 = /type\s*3/i.test(type);
+    const tail = line.match(/^(.*?)\s+(yes|no)\s+(yes|no)\s+(yes|no)\s+\d+\s+\d+\s*$/i);
+    if (!tail) return null;
+    const prefix = tail[1].trim();
+    const emb = tail[2].toLowerCase() === "yes";
+    let baseFont = "";
+    let type = "";
+    const tm = prefix.match(TYPE_RE);
+    if (tm) {
+      baseFont = tm[1].trim();
+      type = tm[2].trim();
+    } else {
+      const parts = prefix.split(/\s+/);
+      baseFont = parts[0] || "";
+      type = parts.slice(1, -1).join(" ");
+    }
+    const isType3 = /\btype\s*3\b/i.test(type);
     if (isType3) hasType3 = true;
     fonts.push({
       name: stripSubsetPrefix(baseFont),
@@ -637,4 +649,30 @@ export function parsePdffontsOutput(stdout) {
     allEmbedded: unembeddedFonts.length === 0,
     unembeddedFonts,
   };
+}
+
+// Parse Poppler `pdfinfo` stdout for fallback page count and page MediaBoxes when /ObjStm prevents pure-Node parsing.
+export function parsePdfinfoOutput(stdout) {
+  const text = String(stdout || "");
+  const pm = text.match(/^Pages:\s*(\d+)\s*$/m);
+  const pages = pm ? Number(pm[1]) : 0;
+  const mediaBoxes = [];
+  const perPage = [...text.matchAll(/^Page\s+(\d+)\s+size:\s*([\d.]+)\s*x\s*([\d.]+)\s*pts/gm)];
+  if (perPage.length) {
+    for (const m of perPage) {
+      const idx = Number(m[1]) - 1;
+      const w = Number(m[2]), h = Number(m[3]);
+      if (idx >= 0 && w > 0 && h > 0) mediaBoxes[idx] = [0, 0, w, h];
+    }
+  } else {
+    const sm = text.match(/^Page size:\s*([\d.]+)\s*x\s*([\d.]+)\s*pts/m);
+    if (sm) {
+      const w = Number(sm[1]), h = Number(sm[2]);
+      if (w > 0 && h > 0) {
+        const count = Math.max(1, pages);
+        for (let i = 0; i < count; i++) mediaBoxes.push([0, 0, w, h]);
+      }
+    }
+  }
+  return pages > 0 || mediaBoxes.length > 0 ? { pages, mediaBoxes } : null;
 }

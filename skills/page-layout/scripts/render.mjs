@@ -16,7 +16,7 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { inflateSync } from 'node:zlib';
 import { findChrome, inlineIncludes, launch, ownScratch, readBeside } from './cdp.mjs';
-import { inspectPdfFonts, parsePdffontsOutput } from './pdf-fonts.mjs';
+import { inspectPdfFonts, parsePdffontsOutput, parsePdfinfoOutput } from './pdf-fonts.mjs';
 
 const execFileAsync = promisify(execFile);
 const here = dirname(fileURLToPath(import.meta.url));
@@ -128,7 +128,7 @@ function buildInlinedSwissCss() {
     const abs = join(assetsDir, rel);
     return 'url("' + pathToFileURL(abs).href + '")';
   });
-  return swissText.replace(/@import\s+url\((["']?)fonts\.css\1\)\s*;/, fontsText);
+  return swissText.replace(/@import\s+url\((["']?)fonts\.css\1\)\s*;/, () => fontsText);
 }
 
 const manifestPath = join(out, '.page-layout-outputs.json');
@@ -175,26 +175,26 @@ try { b = await launch({ noSandbox: !!opts['--no-sandbox'], deadline: 120000, al
 if (b.chromeMajor && b.chromeMajor < 133) console.error('warn  Chrome ' + b.chromeMajor + ' detected; Chrome 133+ is required for CSS text-box (.sit/.hang) alignment');
 const report = { file: src, pages: [], issues: [], editableSource: null };
 const shoot = async d => Buffer.from((await b.page('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { x: d.x, y: d.y, width: d.w, height: d.h, scale: 1 } }, 600000)).data, 'base64');
-const pageBoxes = () => b.evaluate('[...document.querySelectorAll(".page")].map(p => { const r = p.getBoundingClientRect(); return { x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height }; })');
+const pageBoxes = () => b.evaluate('[...document.querySelectorAll(".page")].map(p => { const r = p.getBoundingClientRect(); return { x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height }; })', { isolated: true });
 
 let usedTransform = false;
 try {
   await b.page('Emulation.setEmulatedMedia', { media: 'print' });
   await b.goto(pathToFileURL(src).href);
-  if (pagesSel) await b.evaluate('for (const el of document.querySelectorAll(' + JSON.stringify(pagesSel) + ')) el.classList.add("page")');
-  await b.evaluate('for (const i of document.images) i.loading = "eager"; Promise.race([document.fonts.ready.then(() => Promise.all([...document.images].map(i => i.complete ? 0 : new Promise(r => { i.onload = i.onerror = r; })))), new Promise(r => setTimeout(r, 20000))]).then(() => new Promise(r => setTimeout(r, 400)))');
+  if (pagesSel) await b.evaluate('for (const el of document.querySelectorAll(' + JSON.stringify(pagesSel) + ')) el.classList.add("page")', { isolated: true });
+  await b.evaluate('for (const i of document.images) i.loading = "eager"; Promise.race([document.fonts.ready.then(() => Promise.all([...document.images].map(i => i.complete ? 0 : new Promise(r => { i.onload = i.onerror = r; })))), new Promise(r => setTimeout(r, 20000))]).then(() => new Promise(r => setTimeout(r, 400)))', { isolated: true });
   const unread = await inlineIncludes(b, src);
   const REMOTE = 'the page asks for a file on the web, which the renderer does not fetch; save the file next to the page and link the local copy';
   const OUTSIDE_ROOT = 'the page asks for a local file outside the allowed roots (the page\'s own folder, assets/, --out, and system font folders); copy the file beside the page';
   for (const f of unread) if (f.remote) report.issues.push({ sev: 'error', check: 'remote-file', page: 0, where: f.shown, msg: REMOTE });
   else report.issues.push({ sev: 'error', check: 'image-missing', page: 0, where: f.shown, msg: 'data-include could not read ' + f.shown + '; it must be a file in the page\'s own folder or below it' });
   // data-fit: size a one-line element so its text fills its width exactly; data-fit="120" caps it at 120 pt.
-  await b.evaluate("for (const el of document.querySelectorAll('[data-fit]')) { el.style.whiteSpace = 'nowrap'; el.style.display = 'block'; const cap = parseFloat(el.dataset.fit) || 2000; let lo = 4, hi = cap; const fits = pt => { el.style.fontSize = pt + 'pt'; const r = document.createRange(); r.selectNodeContents(el); return r.getBoundingClientRect().width <= el.clientWidth - 0.5; }; for (let i = 0; i < 30; i++) { const mid = (lo + hi) / 2; fits(mid) ? lo = mid : hi = mid; } el.style.fontSize = Math.floor(lo * 10) / 10 + 'pt'; }");
-  await b.evaluate('document.fonts.ready');
-  usedTransform = Boolean(await b.evaluate('document.querySelectorAll("[data-include], [data-fit]").length'));
+  await b.evaluate("for (const el of document.querySelectorAll('[data-fit]')) { el.style.whiteSpace = 'nowrap'; el.style.display = 'block'; const cap = parseFloat(el.dataset.fit) || 2000; let lo = 4, hi = cap; const fits = pt => { el.style.fontSize = pt + 'pt'; const r = document.createRange(); r.selectNodeContents(el); return r.getBoundingClientRect().width <= el.clientWidth - 0.5; }; for (let i = 0; i < 30; i++) { const mid = (lo + hi) / 2; fits(mid) ? lo = mid : hi = mid; } el.style.fontSize = Math.floor(lo * 10) / 10 + 'pt'; }", { isolated: true });
+  await b.evaluate('document.fonts.ready', { isolated: true });
+  usedTransform = Boolean(await b.evaluate('document.querySelectorAll("[data-include], [data-fit]").length', { isolated: true }));
   if (usedTransform) {
     // Check if any linked stylesheet resolves to assets/swiss-editorial.css so standalone HTML inlines it with resolved fonts.css URLs.
-    const linkHrefs = await b.evaluate('[...document.querySelectorAll("link[rel~=stylesheet][href]")].map((el, i) => [i, el.href])');
+    const linkHrefs = await b.evaluate('[...document.querySelectorAll("link[rel~=stylesheet][href]")].map((el, i) => [i, el.href])', { isolated: true });
     const swissLinkIndices = [];
     if (swissCssReal) {
       for (const [idx, href] of linkHrefs) {
@@ -205,7 +205,7 @@ try {
       }
     }
     const inlinedSwiss = swissLinkIndices.length ? buildInlinedSwissCss() : null;
-    const html = await b.evaluate('((swissIdx, swissCss) => { const d = document.documentElement.cloneNode(true); for (const el of d.querySelectorAll("[data-include]")) el.removeAttribute("data-include"); for (const el of d.querySelectorAll("[data-fit]")) el.removeAttribute("data-fit"); if (swissCss && swissIdx.length) { const links = [...d.querySelectorAll("link[rel~=stylesheet][href]")]; for (const idx of swissIdx) { const lk = links[idx]; if (!lk) continue; const st = document.createElement("style"); st.setAttribute("data-pl-inlined", "swiss-editorial"); st.textContent = swissCss; lk.replaceWith(st); } } const m = document.createElement("meta"); m.name = "generator"; m.content = "page-layout render.mjs"; (d.querySelector("head") || d).prepend(m); return "<!doctype html>\\n" + d.outerHTML; })(' + JSON.stringify(swissLinkIndices) + ', ' + JSON.stringify(inlinedSwiss) + ')');
+    const html = await b.evaluate('((swissIdx, swissCss) => { const d = document.documentElement.cloneNode(true); for (const el of d.querySelectorAll("[data-include]")) el.removeAttribute("data-include"); for (const el of d.querySelectorAll("[data-fit]")) el.removeAttribute("data-fit"); if (swissCss && swissIdx.length) { const links = [...d.querySelectorAll("link[rel~=stylesheet][href]")]; for (const idx of swissIdx) { const lk = links[idx]; if (!lk) continue; const st = document.createElement("style"); st.setAttribute("data-pl-inlined", "swiss-editorial"); st.textContent = swissCss; lk.replaceWith(st); } } const m = document.createElement("meta"); m.name = "generator"; m.content = "page-layout render.mjs"; (d.querySelector("head") || d).prepend(m); return "<!doctype html>\\n" + d.outerHTML; })(' + JSON.stringify(swissLinkIndices) + ', ' + JSON.stringify(inlinedSwiss) + ')', { isolated: true });
     // Beside the page, replacing only a copy this tool wrote (it carries the generator line); else in the output folder.
     const beside = join(dirname(src), stem + '.standalone.html'), inOut = join(out, stem + '.standalone.html');
     const ours = f => { try { return !lstatSync(f).isSymbolicLink() && readFileSync(f, 'utf8').includes('<meta name="generator" content="page-layout render.mjs">'); } catch (e) { return e.code === 'ENOENT'; } };
@@ -244,7 +244,7 @@ try {
   // Fallback glyphs: ask Chrome which fonts drew each element's text. A system font drawing even one character means
   // the page's font lacks it; probe each character of such an element to name the ones that fell back.
   await b.page('DOM.enable'); await b.page('CSS.enable');
-  const tagged = await b.evaluate("(() => { let i = 0; for (const el of document.querySelectorAll('.page, .page *')) { const cs = getComputedStyle(el); if (cs.display === 'none' || cs.visibility === 'hidden') continue; if ([...el.childNodes].some(n => n.nodeType === 3 && n.data.trim())) el.setAttribute('data-plf', i++); } return i; })()");
+  const tagged = await b.evaluate("(() => { let i = 0; for (const el of document.querySelectorAll('.page, .page *')) { const cs = getComputedStyle(el); if (cs.display === 'none' || cs.visibility === 'hidden') continue; if ([...el.childNodes].some(n => n.nodeType === 3 && n.data.trim())) el.setAttribute('data-plf', i++); } return i; })()", { isolated: true });
   const nodesFor = async sel => (await b.page('DOM.querySelectorAll', { nodeId: (await b.page('DOM.getDocument', { depth: 0 })).root.nodeId, selector: sel })).nodeIds;
   const systemFonts = async id => (await b.page('CSS.getPlatformFontsForNode', { nodeId: id })).fonts.filter(f => !f.isCustomFont && f.glyphCount > 0);
   const fellBack = [];
@@ -253,13 +253,13 @@ try {
     if (sys.length) fellBack.push({ idx: (await b.page('DOM.getAttributes', { nodeId: id })).attributes.reduce((v, a, i, arr) => a === 'data-plf' ? arr[i + 1] : v, ''), fonts: sys.map(f => f.familyName) });
   }
   for (const f of fellBack) {
-    const chars = await b.evaluate('(() => { const el = document.querySelector(\'[data-plf="' + f.idx + '"]\'); const cs = [...new Set([...el.childNodes].filter(n => n.nodeType === 3).map(n => n.data).join("").replace(/\\s/g, ""))]; const ns = el.namespaceURI; cs.forEach((c, i) => { const s = document.createElementNS(ns, ns.includes("svg") ? "tspan" : "span"); s.setAttribute("data-plprobe", i); s.textContent = c; el.appendChild(s); }); el.getBoundingClientRect(); return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(cs)))); })()');
+    const chars = await b.evaluate('(() => { const el = document.querySelector(\'[data-plf="' + f.idx + '"]\'); const cs = [...new Set([...el.childNodes].filter(n => n.nodeType === 3).map(n => n.data).join("").replace(/\\s/g, ""))]; const ns = el.namespaceURI; cs.forEach((c, i) => { const s = document.createElementNS(ns, ns.includes("svg") ? "tspan" : "span"); s.setAttribute("data-plprobe", i); s.textContent = c; el.appendChild(s); }); el.getBoundingClientRect(); return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(cs)))); })()', { isolated: true });
     const bad = [];
     for (const id of await nodesFor('[data-plf="' + f.idx + '"] > [data-plprobe]')) {
       const i = Number((await b.page('DOM.getAttributes', { nodeId: id })).attributes.reduce((v, a, k, arr) => a === 'data-plprobe' ? arr[k + 1] : v, '-1'));
       if ((await systemFonts(id)).length) bad.push(chars[i]);
     }
-    const info = await b.evaluate('(() => { const el = document.querySelector(\'[data-plf="' + f.idx + '"]\'); el.querySelectorAll("[data-plprobe]").forEach(s => s.remove()); const pages = [...document.querySelectorAll(".page")]; const t = (el.textContent || "").trim().replace(/\\s+/g, " "); return { page: pages.indexOf(el.closest(".page")) + 1, where: el.tagName.toLowerCase() + (t ? \' "\' + t.slice(0, 48) + (t.length > 48 ? "…" : "") + \'"\' : ""), family: getComputedStyle(el).fontFamily.split(",")[0].trim().replace(/["\']/g, ""), all: [...new Set([...t.replace(/\\s/g, "")])].length }; })()');
+    const info = await b.evaluate('(() => { const el = document.querySelector(\'[data-plf="' + f.idx + '"]\'); el.querySelectorAll("[data-plprobe]").forEach(s => s.remove()); const pages = [...document.querySelectorAll(".page")]; const t = (el.textContent || "").trim().replace(/\\s+/g, " "); return { page: pages.indexOf(el.closest(".page")) + 1, where: el.tagName.toLowerCase() + (t ? \' "\' + t.slice(0, 48) + (t.length > 48 ? "…" : "") + \'"\' : ""), family: getComputedStyle(el).fontFamily.split(",")[0].trim().replace(/["\']/g, ""), all: [...new Set([...t.replace(/\\s/g, "")])].length }; })()', { isolated: true });
     const list = bad.map(c => '"' + c + '" (U+' + c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0') + ')').join(', ');
     report.issues.push({ sev: 'error', check: 'font-fallback', page: info.page, where: info.where, msg: (bad.length && bad.length < info.all ? 'character' + (bad.length > 1 ? 's ' : ' ') + list + (bad.length > 1 ? ' are' : ' is') + ' not in "' + info.family + '", so Chrome drew ' + (bad.length > 1 ? 'them' : 'it') : 'the text is not in "' + info.family + '", so Chrome drew it') + ' in ' + f.fonts.join(', ') + '; set ' + (bad.length === 1 ? 'it' : 'them') + ' in a font that has ' + (bad.length === 1 ? 'it' : 'them') });
   }
@@ -279,17 +279,17 @@ try {
     o.fieldTops.forEach((t, i) => { for (const [a, c] of o.cols) svg += '<rect x="' + a + '" y="' + t + '" width="' + (c - a) + '" height="' + (o.fieldBottoms[i] - t) + '" fill="none" stroke="rgba(230,0,140,0.8)" stroke-width="0.75"/>'; });
     for (const x of o.bad) svg += '<rect x="' + x.l + '" y="' + x.t + '" width="' + x.w + '" height="' + x.h + '" fill="rgba(255,0,0,0.08)" stroke="red" stroke-width="1.5"/>';
     svg += '</svg>';
-    await b.evaluate('(() => { const d = document.createElement("div"); d.id = "__grid"; d.style.cssText = "position:absolute;z-index:2147483647;pointer-events:none;left:' + d.x + 'px;top:' + d.y + 'px;width:' + d.w + 'px;height:' + d.h + 'px"; d.innerHTML = ' + JSON.stringify(svg) + '; document.body.appendChild(d); })()');
+    await b.evaluate('(() => { const d = document.createElement("div"); d.id = "__grid"; d.style.cssText = "position:absolute;z-index:2147483647;pointer-events:none;left:' + d.x + 'px;top:' + d.y + 'px;width:' + d.w + 'px;height:' + d.h + 'px"; d.innerHTML = ' + JSON.stringify(svg) + '; document.body.appendChild(d); })()', { isolated: true });
     const file = join(out, stem + '-grid-p' + o.page + '.png');
     writeOwned(file, await shoot(d));
     report.pages[o.page - 1].gridPng = basename(file);
-    await b.evaluate('document.getElementById("__grid").remove()');
+    await b.evaluate('document.getElementById("__grid").remove()', { isolated: true });
   }
   // Type on pictures (marked data-overlap): hide the type, screenshot what is behind it, compare.
-  const over = await b.evaluate(readFileSync(join(here, 'overlap.js'), 'utf8'));
+  const over = await b.evaluate(readFileSync(join(here, 'overlap.js'), 'utf8'), { isolated: true });
   report.overlapTexts = over.reduce((a, p) => a + p.length, 0);
   if (over.some(p => p.length)) {
-    await b.evaluate("(() => { const s = document.createElement('style'); s.id = '__hide'; s.textContent = '[data-overlap], [data-overlap] *, [data-pl-on-art], [data-pl-on-art] * { color: transparent !important; text-decoration-color: transparent !important; text-shadow: none !important; }'; document.head.appendChild(s); })()");
+    await b.evaluate("(() => { const s = document.createElement('style'); s.id = '__hide'; s.textContent = '[data-overlap], [data-overlap] *, [data-pl-on-art], [data-pl-on-art] * { color: transparent !important; text-decoration-color: transparent !important; text-shadow: none !important; }'; document.head.appendChild(s); })()", { isolated: true });
     const lum = c => { const f = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]); };
     const ratio = (a, c) => (Math.max(a, c) + 0.05) / (Math.min(a, c) + 0.05);
     for (let i = 0; i < dims2.length; i++) {
@@ -308,7 +308,7 @@ try {
         else if (cr < (large ? 3 : 4.5)) report.issues.push({ sev: 'warn', check: 'overlap-contrast', page: i + 1, where: '"' + t.text + '"', msg });
       }
     }
-    await b.evaluate("document.getElementById('__hide').remove()");
+    await b.evaluate("document.getElementById('__hide').remove()", { isolated: true });
   }
   // Blocked requests: split out-of-root file: URLs from remote web requests.
   for (const url of b.blocked) {
@@ -345,7 +345,28 @@ try {
       });
     }
   }
-  const pdfPages = pdfInfo.pages || 0;
+  let pdfPages = pdfInfo.pages || 0;
+  let boxes = (pdfInfo.mediaBoxes || []).filter(Boolean);
+  if (pdfPages === 0 || !boxes.length) {
+    try {
+      const pi = await execFileAsync('pdfinfo', ['-f', '1', '-l', String(Math.max(dims2.length + 4, 20)), pdfFile], { encoding: 'utf8', timeout: 30000, maxBuffer: 4 * 1024 * 1024 });
+      const parsed = parsePdfinfoOutput(pi.stdout);
+      if (parsed) {
+        if (!pdfPages && parsed.pages) pdfPages = parsed.pages;
+        if (!boxes.length && parsed.mediaBoxes.length) boxes = parsed.mediaBoxes.filter(Boolean);
+      }
+    } catch {}
+  }
+  if ((pdfPages === 0 || !boxes.length) && !report.issues.some(i => i.check === 'pdf-font-inspect-unknown')) {
+    const reason = pdfInfo.unsupportedReason || pdfInfo.parseError || 'PDF page count or MediaBox could not be verified';
+    report.issues.push({
+      sev: hasPreset ? 'error' : 'warn',
+      check: 'pdf-font-inspect-unknown',
+      page: 0,
+      where: basename(pdfFile),
+      msg: 'could not verify PDF page count or paper MediaBox (' + reason + '); pagination, page-size, and preset-trim checks could not verify PDF geometry',
+    });
+  }
   report.pdf = basename(pdfFile);
   report.pdfPages = pdfPages;
   report.pdfFonts = fontSummary.fontNames || [];
@@ -380,7 +401,6 @@ try {
   }
 
   // Inherited structural /MediaBox extraction (replaces spoofable raw regex scan).
-  const boxes = (pdfInfo.mediaBoxes || []).filter(Boolean);
   if (boxes.length) {
     const paperOf = mb => ({ w: (mb[2] - mb[0]) / 72 * 96, h: (mb[3] - mb[1]) / 72 * 96 }), paper = paperOf(boxes[0]);
     report.paperIn = [+(paper.w / 96).toFixed(3), +(paper.h / 96).toFixed(3)];
@@ -456,6 +476,9 @@ try {
         report.issues.push({ sev: 'error', check: 'pdf-rasterize-failed', page: 0, where: basename(pdfFile), msg: 'pdftoppm exited 0 but emitted no PNG pages' });
         report.phone = { failed: true, widthPx: phoneWidth };
       } else {
+        if (!pdfPages && emitted.length !== dims2.length) {
+          report.issues.push({ sev: 'error', check: 'pagination', page: 0, where: '', msg: 'pdftoppm rendered ' + emitted.length + ' PDF pages but the document has ' + dims2.length + ' page elements; something spills past a page, or the @page size does not match the page box' });
+        }
         const phonePngs = [];
         for (const item of emitted) {
           const targetName = stem + '-phone-p' + item.page + '.png';

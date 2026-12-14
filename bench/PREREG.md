@@ -3211,3 +3211,22 @@ Add an optional, unbranded `6 × 9 in` Swiss editorial layout preset inside `ski
 On the clean commit containing this amendment, run both `--counted --engine core` installations with `--gskills skills`, all 3,008 rows, all four standard setups, `--parity 40 --replay`, no model router, and no paid calls. Keep `@gskills/core@1.2.0+r4` (`ddd57a7dc5c5fee17cd0187e35f22ece20852767ca603d40eca45f98571ff821`), GBrain `54bee78af91a07f14aee87af707d9a72a7592f32` skills tree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`, and installed gstack profiles `50cc296700977b64c8c37ac0dbcb7e6250d1f302`. Pair with `--previous bench/results/plain-english-v4` and its `-all-sets` partner. Archive `swiss-editorial-preset-v4` and `swiss-editorial-preset-v4-all-sets` (`--sets all`) under `bench/results/`.
 
 Require both 3-point wave gates (exit 0 or 3; report release bars separately), 40/40 parity with no errors in every setup, both receipts qualified, and `bun bench/gate.ts bench/results/swiss-editorial-preset-v4 --sets-dir bench/results/swiss-editorial-preset-v4-all-sets` passing all 16 cells including carry against the unchanged `v4-gate-bridge-14` pair (1.00 point cumulative limit). Require exit 0 from `bun bench/recount.ts`. Preserve the measured commit and update the preregistration hash and inventory tests.
+
+## Amendment 168 (2026-12-14): Hardening updates for Swiss editorial preset scripts and styles
+
+Everything above this heading and all prior measurements stay unchanged. This amendment precedes both counted runs. No held-out row was opened or scored to write it.
+
+### Scope
+
+Harden the optional Swiss editorial preset scripts and styles inside `skills/page-layout/` (`assets/swiss-editorial.css`, `scripts/cdp.mjs`, `scripts/chart.mjs`, `scripts/checks.js`, `scripts/pdf-fonts.mjs`, `scripts/render.mjs`) and add regression tests in `test/skills/page-layout/page-layout.test.mjs`:
+- Sanitize inlined SVG includes in an isolated world (removing active/embedded elements, `on*`/`srcdoc` attributes, and unsafe URL schemes including arbitrary namespace prefixes and non-raster `data:` URIs), and run render DOM evaluation/serialization steps in isolated worlds.
+- Bound `pdf-fonts.mjs` Form XObject and `/Pages` traversal, parse right-anchored `pdffonts` columns for long font names and OpenType suffixes, and add `pdfinfo` fallback plus fail-closed `pdf-font-inspect-unknown` and `pdftoppm` page-count reconciliation in `render.mjs`.
+- Align `.se-table` baseline snapping and `.se-list`/`.se-blockquote` `.se-accent` typography, clamp preset body floor checks to `>= 12 pt` across nested prose blocks and multi-page memos, and reject degenerate chart heights across `column`, `line`, and `scatter`.
+
+`skills/page-layout/SKILL.md`, frontmatter, descriptions, install sets, coverage, resolver core, catalog metadata, benchmark rows, and gate baselines stay unchanged. Because `skills/page-layout/` files are gate inputs, run a follow-up counted pair after committing this amendment.
+
+### Counted runs and decision rule
+
+On the clean commit containing this amendment, run both `--counted --engine core` installations with `--gskills skills`, all 3,008 rows, all four standard setups, `--parity 40 --replay`, no model router, and no paid calls. Keep `@gskills/core@1.2.0+r4` (`ddd57a7dc5c5fee17cd0187e35f22ece20852767ca603d40eca45f98571ff821`), GBrain `54bee78af91a07f14aee87af707d9a72a7592f32` skills tree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`, and installed gstack profiles `50cc296700977b64c8c37ac0dbcb7e6250d1f302`. Pair with `--previous bench/results/swiss-editorial-preset-v4` and its `-all-sets` partner. Archive `swiss-editorial-preset-v4-r2` and `swiss-editorial-preset-v4-r2-all-sets` (`--sets all`) under `bench/results/`.
+
+Require both 3-point wave gates (exit 0 or 3; report release bars separately), 40/40 parity with no errors in every setup, both receipts qualified, and `bun bench/gate.ts bench/results/swiss-editorial-preset-v4-r2 --sets-dir bench/results/swiss-editorial-preset-v4-r2-all-sets` passing all 16 cells including carry against the unchanged `v4-gate-bridge-14` pair (1.00 point cumulative limit). Require exit 0 from `bun bench/recount.ts`. Preserve both measured commits and update the preregistration hash and inventory tests.

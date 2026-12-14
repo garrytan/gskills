@@ -159,7 +159,9 @@ body {
 .se-body .se-accent,
 .se-title .se-accent,
 .se-display .se-accent,
-.se-subhead .se-accent {
+.se-subhead .se-accent,
+.se-list .se-accent,
+.se-blockquote .se-accent {
   font-family: inherit;
   font-size: inherit;
   line-height: inherit;
@@ -227,6 +229,9 @@ body {
 
 /* Tables: horizontal inset rules only, tabular figures, baseline-locked rows */
 .se-table {
+  align-self: start;
+  position: relative;
+  top: var(--se-time-top-offset, 0pt);
   width: 100%;
   border-collapse: collapse;
   border-spacing: 0;

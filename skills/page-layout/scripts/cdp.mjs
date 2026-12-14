@@ -67,18 +67,31 @@ export function readBeside(page, url) {
 // data-include="chart.svg": inline the file so its text uses the page's fonts (an <img> of an SVG cannot). Returns the
 // includes it could not read as { ref, remote, shown }; each is left on the page as MISSING and its address.
 export async function inlineIncludes(b, page) {
-  const asked = await b.evaluate("[...document.querySelectorAll('[data-include]')].map(el => { try { return new URL(el.dataset.include, document.baseURI).href; } catch { return 'invalid:'; } })");
+  const asked = await b.evaluate("[...document.querySelectorAll('[data-include]')].map(el => { try { return new URL(el.dataset.include, document.baseURI).href; } catch { return 'invalid:'; } })", { isolated: true });
   const got = asked.map((url) => readBeside(page, url));
   const refs = await b.evaluate(`(got => {
+    const BLOCKED_TAGS = new Set(['script', 'iframe', 'object', 'embed', 'foreignobject', 'base', 'meta', 'template', 'style', 'animate', 'set', 'animatetransform', 'animatemotion']);
+    const URL_ATTRS = new Set(['href', 'src', 'data', 'action', 'formaction', 'poster']);
+    const SAFE_DATA = ['data:image/png;', 'data:image/png,', 'data:image/jpeg;', 'data:image/jpeg,', 'data:image/jpg;', 'data:image/jpg,', 'data:image/webp;', 'data:image/webp,', 'data:image/gif;', 'data:image/gif,', 'data:image/avif;', 'data:image/avif,'];
+    const isBadUrl = (val) => {
+      const compact = [...String(val || '')].filter(ch => ch.charCodeAt(0) > 32).join('').toLowerCase();
+      if (compact.startsWith('javascript:') || compact.startsWith('vbscript:')) return true;
+      if (compact.startsWith('data:')) return !SAFE_DATA.some(p => compact.startsWith(p));
+      return false;
+    };
     const sanitize = (root) => {
-      for (const s of [...root.querySelectorAll('script')]) s.remove();
       for (const node of [...root.querySelectorAll('*')]) {
+        const tag = (node.localName || node.nodeName || '').toLowerCase();
+        if (BLOCKED_TAGS.has(tag)) { node.remove(); continue; }
         for (const attr of [...node.attributes]) {
           const n = attr.name.toLowerCase();
-          if (n.startsWith('on')) { node.removeAttribute(attr.name); continue; }
-          if ((n === 'href' || n === 'xlink:href') && new RegExp('^\\s*(?:javascript:|vbscript:|data:\\s*text/html)', 'i').test(attr.value)) {
-            node.removeAttribute(attr.name);
+          const ln = (attr.localName || attr.name).toLowerCase();
+          const base = ln.includes(':') ? ln.slice(ln.lastIndexOf(':') + 1) : ln;
+          if (n.startsWith('on') || ln.startsWith('on') || base.startsWith('on') || base === 'srcdoc') {
+            node.removeAttributeNode(attr);
+            continue;
           }
+          if (URL_ATTRS.has(base) && isBadUrl(attr.value)) node.removeAttributeNode(attr);
         }
       }
     };
@@ -100,7 +113,7 @@ export async function inlineIncludes(b, page) {
       else el.textContent = 'MISSING ' + (g.shown || ref);
       return ref;
     });
-  })(${JSON.stringify(got)})`);
+  })(${JSON.stringify(got)})`, { isolated: true });
   return got.flatMap((g, i) => g.text !== undefined ? [] : [{ ref: refs[i], remote: g.error === "remote", shown: g.shown || refs[i] }]);
 }
 

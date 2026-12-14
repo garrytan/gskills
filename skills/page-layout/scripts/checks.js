@@ -75,10 +75,8 @@
   };
   const bodyFloorPt = pg => {
     const g = gridOf(pg);
-    if (g?.body?.size > 0) return g.body.size;
+    if (g?.preset === 'swiss-editorial' && g?.body?.size > 0) return Math.max(12, g.body.size);
     if (pg.classList.contains('se-body-13')) return 13;
-    const v = parseFloat(getComputedStyle(pg).getPropertyValue('--pl-body-size'));
-    if (Number.isFinite(v) && v >= 10) return v;
     return 12;
   };
   const overflowHint = (pg, overYpx) => {
@@ -226,8 +224,8 @@
       if (sc < 0.98) {
         add('error', 'preset-shrink', el, 'effective scale is ' + sc.toFixed(2) + ' (' + minEffPt.toFixed(1) + ' pt vs scale 1.00 / body floor ' + floor + ' pt) via CSS scale, transform, or zoom; remove scaling and reflow overflow onto a new .page');
       } else {
-        // Reject direct font-size shrinking on body prose (p, li, blockquote, td outside .se-table, dd, direct .ta prose).
-        const isBodyProse = (el.matches('p, li, blockquote, td, dd') || !!el.parentElement?.classList.contains('ta')) && !isSecondaryRole(el);
+        // Reject direct font-size shrinking on body prose (p, li, blockquote, td outside .se-table, dd, direct .ta prose, or any element inside .se-body/.se-decision/.se-explanation/.se-event/.se-evidence-block).
+        const isBodyProse = (el.matches('p, li, blockquote, td, dd') || !!el.parentElement?.classList.contains('ta') || !!el.closest('.se-body, .se-decision, .se-explanation, .se-event, .se-evidence-block')) && !isSecondaryRole(el);
         if (isBodyProse && minEffPt < floor - 0.1) {
           add('error', 'preset-shrink', el, 'body prose prints at ' + minEffPt.toFixed(1) + ' pt (below preset body floor ' + floor + ' pt); keep body prose at ' + floor + ' pt and reflow overflow onto a new .page');
         }
@@ -268,8 +266,8 @@
       }
     }
 
-    // Mode guard: Memo requires a visible .se-decision (>= 10 words) starting in the upper half of Page 1.
-    if (pg === pages[0] && pg.classList.contains('se-mode-memo')) {
+    // Mode guard: Memo requires a visible .se-decision (>= 10 words) starting in the upper half of Page 1 (defeats cover-before-memo bypass).
+    if (pg === pages[0] && pages.some(p => p.classList.contains('se-mode-memo'))) {
       const ta = pg.querySelector('.ta') || pg;
       const taRect = ta.getBoundingClientRect();
       const halfY = taRect.top + taRect.height * 0.5;
