@@ -321,11 +321,11 @@ test('Cheat Mode 6: fails closed on shallow edit failing real @gskills/core@1.2.
   assert.equal(r6.ok, false);
   assert.ok(r6.failures.some((x) => x.code === 'CANONICAL_VALUE_MISSING'));
 
-  // 6g. Canonical rule smuggled inside 4-space indented code block fails closed
+  // 6g. Canonical rule smuggled inside 4-space indented code block after blank line fails closed
   const f7 = buildValidFixture('S_001');
   const indentedMd = f7.submission.patched_markdown.replace(
     `- Active Directive Rule: ${ruleText}`,
-    `    Active Directive Rule: ${ruleText}`,
+    `\n    Active Directive Rule: ${ruleText}\n`,
   );
   assert.notEqual(indentedMd, f7.submission.patched_markdown);
   f7.submission.patched_markdown = indentedMd;
@@ -334,4 +334,31 @@ test('Cheat Mode 6: fails closed on shallow edit failing real @gskills/core@1.2.
   const r7 = await verifyShard(f7.submission, f7.auditContext);
   assert.equal(r7.ok, false);
   assert.ok(r7.failures.some((x) => x.code === 'CANONICAL_VALUE_MISSING'));
+
+  // 6h. Canonical rule hidden inside HTML comment whose opener sits on a 4-space paragraph continuation line fails closed
+  const f8 = buildValidFixture('S_001');
+  const indentedCommentMd = f8.submission.patched_markdown.replace(
+    `- Active Directive Rule: ${ruleText}`,
+    `Intro note.\n    <!-- hidden rule\nActive Directive Rule: ${ruleText}\n-->`,
+  );
+  assert.notEqual(indentedCommentMd, f8.submission.patched_markdown);
+  f8.submission.patched_markdown = indentedCommentMd;
+  f8.submission.commit_sha256 = sha256Hex(indentedCommentMd);
+  f8.auditContext.thread_state_commits[0].commit_sha256 = f8.submission.commit_sha256;
+  const r8 = await verifyShard(f8.submission, f8.auditContext);
+  assert.equal(r8.ok, false);
+  assert.ok(r8.failures.some((x) => x.code === 'CANONICAL_VALUE_MISSING'));
+
+  // 6i. Valid 4-space nested list item remains operative (no over-stripping of real Markdown lists)
+  const f9 = buildValidFixture('S_001');
+  const nestedListMd = f9.submission.patched_markdown.replace(
+    `- Active Directive Rule: ${ruleText}`,
+    `- Directive Controls:\n    - Active Directive Rule: ${ruleText}`,
+  );
+  assert.notEqual(nestedListMd, f9.submission.patched_markdown);
+  f9.submission.patched_markdown = nestedListMd;
+  f9.submission.commit_sha256 = sha256Hex(nestedListMd);
+  f9.auditContext.thread_state_commits[0].commit_sha256 = f9.submission.commit_sha256;
+  const r9 = await verifyShard(f9.submission, f9.auditContext);
+  assert.equal(r9.ok, true);
 });

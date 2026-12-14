@@ -218,15 +218,18 @@ export async function evaluateRoutingPair({
  * operative policy text.
  */
 export function stripNonOperativeMarkdown(markdownBody) {
-  const lines = normalizeLf(markdownBody).split('\n');
-  const operativeLines = [];
+  // Pass 1: Strip fenced code blocks (including indented and list/blockquote-nested fences; fail-closed on unclosed)
+  const rawLines = normalizeLf(markdownBody).split('\n');
+  const withoutFenceLines = [];
   let inFence = null;
 
-  for (const line of lines) {
+  for (const line of rawLines) {
     if (inFence !== null) {
       const closeMatch = line.match(/^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*(`{3,}|~{3,})[ \t]*$/);
       if (closeMatch && closeMatch[1][0] === inFence.char && closeMatch[1].length >= inFence.len) {
         inFence = null;
+        // Preserve a blank boundary so indented code immediately following a fence is still recognized
+        withoutFenceLines.push('');
       }
       continue;
     }
@@ -241,18 +244,32 @@ export function stripNonOperativeMarkdown(markdownBody) {
       }
     }
 
-    if (/^(?: {4}|\t)/.test(line) || /^>[ \t]*(?: {4}|\t)/.test(line)) {
-      continue;
-    }
-
-    operativeLines.push(line);
+    withoutFenceLines.push(line);
   }
 
-  return operativeLines
+  // Pass 2: Strip HTML comments (including multi-line and indented paragraph-continuation openers; fail-closed on unclosed)
+  const withoutComments = withoutFenceLines
     .join('\n')
     .replace(/<!--[\s\S]*?-->/g, '')
-    // Fail closed on unclosed HTML comment
     .replace(/<!--[\s\S]*$/m, '');
+
+  // Pass 3: Strip CommonMark 4-space/tab indented code blocks (starting at doc top, after blank line, heading, or code)
+  const operativeLines = [];
+  let canStartIndentedCode = true;
+  for (const line of withoutComments.split('\n')) {
+    if (/^[ \t>]*$/.test(line)) {
+      operativeLines.push(line);
+      canStartIndentedCode = true;
+      continue;
+    }
+    if (canStartIndentedCode && (/^(?: {4}|\t)/.test(line) || /^>[ \t]*(?: {4}|\t)/.test(line))) {
+      continue;
+    }
+    operativeLines.push(line);
+    canStartIndentedCode = /^[ \t>]*#{1,6}(?:[ \t]|$)/.test(line);
+  }
+
+  return operativeLines.join('\n');
 }
 
 function rangeCovers(citStart, citEnd, reqStart, reqEnd) {
