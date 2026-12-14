@@ -69,7 +69,38 @@ export function readBeside(page, url) {
 export async function inlineIncludes(b, page) {
   const asked = await b.evaluate("[...document.querySelectorAll('[data-include]')].map(el => { try { return new URL(el.dataset.include, document.baseURI).href; } catch { return 'invalid:'; } })");
   const got = asked.map((url) => readBeside(page, url));
-  const refs = await b.evaluate("(got => [...document.querySelectorAll('[data-include]')].map((el, i) => { const ref = el.dataset.include, g = got[i]; if (!g) return ref; if (g.text !== undefined) el.innerHTML = g.text; else el.textContent = 'MISSING ' + (g.shown || ref); return ref; }))(" + JSON.stringify(got) + ")");
+  const refs = await b.evaluate(`(got => {
+    const sanitize = (root) => {
+      for (const s of [...root.querySelectorAll('script')]) s.remove();
+      for (const node of [...root.querySelectorAll('*')]) {
+        for (const attr of [...node.attributes]) {
+          const n = attr.name.toLowerCase();
+          if (n.startsWith('on')) { node.removeAttribute(attr.name); continue; }
+          if ((n === 'href' || n === 'xlink:href') && new RegExp('^\\s*(?:javascript:|vbscript:|data:\\s*text/html)', 'i').test(attr.value)) {
+            node.removeAttribute(attr.name);
+          }
+        }
+      }
+    };
+    const parseSafe = (text) => {
+      const xml = new DOMParser().parseFromString(text, 'image/svg+xml');
+      if (xml.documentElement && xml.documentElement.localName === 'svg' && !xml.querySelector('parsererror')) {
+        sanitize(xml);
+        return [document.importNode(xml.documentElement, true)];
+      }
+      const doc = document.implementation.createHTMLDocument('');
+      doc.body.innerHTML = text;
+      sanitize(doc.body);
+      return [...doc.body.childNodes].map(n => document.importNode(n, true));
+    };
+    return [...document.querySelectorAll('[data-include]')].map((el, i) => {
+      const ref = el.dataset.include, g = got[i];
+      if (!g) return ref;
+      if (g.text !== undefined) el.replaceChildren(...parseSafe(g.text));
+      else el.textContent = 'MISSING ' + (g.shown || ref);
+      return ref;
+    });
+  })(${JSON.stringify(got)})`);
   return got.flatMap((g, i) => g.text !== undefined ? [] : [{ ref: refs[i], remote: g.error === "remote", shown: g.shown || refs[i] }]);
 }
 

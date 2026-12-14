@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { findChrome, launch, ownScratch, safeUrl, scratchDir } from "../../../skills/page-layout/scripts/cdp.mjs";
+import { inspectPdfFonts, parsePdffontsOutput } from "../../../skills/page-layout/scripts/pdf-fonts.mjs";
 
 const scripts = join(import.meta.dir, "../../../skills/page-layout/scripts");
 const chrome = findChrome();
@@ -487,4 +488,520 @@ describe("page-layout hardening", () => {
       expect(spawnSync(process.execPath, [join(scripts, "finish.mjs"), dummy, join(home, "out.png"), "--size", "100x100px", "--mode", "bad"], { encoding: "utf8" }).status).toBe(2);
     } finally { rmSync(home, { recursive: true, force: true }); }
   });
+});
+
+describe("page-layout swiss-editorial preset and structural PDF checks", () => {
+  const assets = join(import.meta.dir, "../../../skills/page-layout/assets");
+  const swissCssUrl = pathToFileURL(join(assets, "swiss-editorial.css")).href;
+  const fontsCssUrl = pathToFileURL(join(assets, "fonts.css")).href;
+  const hasPoppler = (() => {
+    const a = spawnSync("pdftoppm", ["-v"], { encoding: "utf8" });
+    const b = spawnSync("pdffonts", ["-v"], { encoding: "utf8" });
+    return !(a.error && a.error.code === "ENOENT") && !(b.error && b.error.code === "ENOENT");
+  })();
+  const node = (script, args, env = {}, timeout = 90000) =>
+    spawnSync(process.execPath, [join(scripts, script), ...args], {
+      encoding: "utf8",
+      timeout,
+      env: { ...process.env, ...(chrome ? { GSKILLS_BROWSER: chrome } : {}), ...env },
+    });
+
+  function buildMinimalPdf(objects, rootNum, extraTrailer = "") {
+    const chunks = ["%PDF-1.4\n"];
+    const offsets = new Map();
+    let offset = Buffer.byteLength(chunks[0], "latin1");
+    for (const [num, body] of objects) {
+      offsets.set(num, offset);
+      const entry = num + " 0 obj\n" + body + "\nendobj\n";
+      chunks.push(entry);
+      offset += Buffer.byteLength(entry, "latin1");
+    }
+    const maxNum = Math.max(...objects.map(([n]) => n));
+    const xrefOffset = offset;
+    chunks.push("xref\n0 " + (maxNum + 1) + "\n0000000000 65535 f \n");
+    for (let i = 1; i <= maxNum; i++) {
+      const off = offsets.get(i);
+      chunks.push(off != null ? String(off).padStart(10, "0") + " 00000 n \n" : "0000000000 65535 f \n");
+    }
+    chunks.push("trailer\n<< /Size " + (maxNum + 1) + " /Root " + rootNum + " 0 R " + extraTrailer + ">>\nstartxref\n" + xrefOffset + "\n%%EOF\n");
+    return Buffer.from(chunks.join(""), "latin1");
+  }
+
+  test("pdf-fonts.mjs detects unembedded fonts, fails closed on /ObjStm and /Encrypt, handles forward /Length, inherited /MediaBox, Form /XObjects, and cycles", () => {
+    const unemb = buildMinimalPdf([
+      [1, "<< /Type /Catalog /Pages 2 0 R >>"],
+      [2, "<< /Type /Pages /Count 1 /MediaBox [0 0 432 648] /Kids [3 0 R] >>"],
+      [3, "<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 4 0 R >> >> >>"],
+      [4, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"],
+    ], 1);
+    const rUnemb = inspectPdfFonts(unemb);
+    expect(rUnemb.pages).toBe(1);
+    expect(rUnemb.mediaBoxes).toEqual([[0, 0, 432, 648]]);
+    expect(rUnemb.allEmbedded).toBe(false);
+    expect(rUnemb.unembeddedFonts).toEqual(["Helvetica"]);
+    expect(rUnemb.hasType3).toBe(false);
+
+    const streamData = "FAKEFONTBYTES1234567890";
+    const emb = buildMinimalPdf([
+      [1, "<< /Type /Catalog /Pages 2 0 R /Info 9 0 R >>"],
+      [2, "<< /Type /Pages /Count 1 /MediaBox [0 0 432 648] /Kids [3 0 R] >>"],
+      [3, "<< /Type /Page /Parent 2 0 R /Resources << /XObject << /Fm1 4 0 R >> >> >>"],
+      [4, "<< /Type /XObject /Subtype /Form /Resources << /Font << /F1 5 0 R >> >> /Length 0 >>\nstream\n\nendstream"],
+      [5, "<< /Type /Font /Subtype /Type0 /BaseFont /AAAAAA+SourceSerif4-Regular /DescendantFonts [6 0 R] >>"],
+      [6, "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /AAAAAA+SourceSerif4-Regular /FontDescriptor 7 0 R >>"],
+      [7, "<< /Type /FontDescriptor /FontName /AAAAAA+SourceSerif4-Regular /FontFile2 8 0 R >>"],
+      [8, "<< /Length 10 0 R >>\nstream\n" + streamData + "\nendstream"],
+      [9, "<< /Title (/Subtype /Type3 /BaseFont /FakeFont /MediaBox [0 0 99 99]) >>"],
+      [10, String(streamData.length)],
+    ], 1);
+    const rEmb = inspectPdfFonts(emb);
+    expect(rEmb.pages).toBe(1);
+    expect(rEmb.hasType3).toBe(false);
+    expect(rEmb.allEmbedded).toBe(true);
+    expect(rEmb.fontNames).toEqual(["SourceSerif4-Regular"]);
+    expect(rEmb.mediaBoxes).toEqual([[0, 0, 432, 648]]);
+
+    const objStm = buildMinimalPdf([
+      [1, "<< /Type /Catalog /Pages 2 0 R >>"],
+      [2, "<< /Type /Pages /Count 0 /Kids [] >>"],
+      [3, "<< /Type /ObjStm /N 1 /First 5 /Length 4 >>\nstream\nabcd\nendstream"],
+    ], 1);
+    const rObjStm = inspectPdfFonts(objStm);
+    expect(rObjStm.allEmbedded).toBeNull();
+    expect(rObjStm.unsupportedReason).toBe("objstm");
+
+    const enc = buildMinimalPdf([
+      [1, "<< /Type /Catalog /Pages 2 0 R >>"],
+      [2, "<< /Type /Pages /Count 0 /Kids [] >>"],
+      [3, "<< /Filter /Standard /V 2 >>"],
+    ], 1, "/Encrypt 3 0 R ");
+    const rEnc = inspectPdfFonts(enc);
+    expect(rEnc.allEmbedded).toBeNull();
+    expect(rEnc.unsupportedReason).toBe("encrypted");
+
+    const cyclicPages = buildMinimalPdf([
+      [1, "<< /Type /Catalog /Pages 2 0 R >>"],
+      [2, "<< /Type /Pages /Count 1 /Kids [2 0 R] >>"],
+    ], 1);
+    const rCyc = inspectPdfFonts(cyclicPages);
+    expect(rCyc.allEmbedded).toBeNull();
+    expect(rCyc.parseError).toContain("cycle");
+
+    const cyclicForm = buildMinimalPdf([
+      [1, "<< /Type /Catalog /Pages 2 0 R >>"],
+      [2, "<< /Type /Pages /Count 1 /MediaBox [0 0 432 648] /Kids [3 0 R] >>"],
+      [3, "<< /Type /Page /Parent 2 0 R /Resources << /XObject << /Fm1 4 0 R >> >> >>"],
+      [4, "<< /Type /XObject /Subtype /Form /Resources << /XObject << /Fm1 4 0 R >> >> /Length 0 >>\nstream\n\nendstream"],
+    ], 1);
+    const rCycForm = inspectPdfFonts(cyclicForm);
+    expect(rCycForm.pages).toBe(1);
+    expect(rCycForm.allEmbedded).toBe(true);
+
+    const pfSample = [
+      "name                                 type              encoding         emb sub uni object ID",
+      "------------------------------------ ----------------- ---------------- --- --- --- ---------",
+      "AAAAAA+SourceSerif4-Regular          CID TrueType      Identity-H       yes yes yes      5  0",
+      "Helvetica                            Type 1            Standard         no  no  no       9  0",
+      "[none]                               Type 3            Custom           yes no  no      12  0",
+    ].join("\n");
+    const pf = parsePdffontsOutput(pfSample);
+    expect(pf.allEmbedded).toBe(false);
+    expect(pf.hasType3).toBe(true);
+    expect(pf.unembeddedFonts).toEqual(["Helvetica"]);
+  });
+
+  test("grid.mjs and render.mjs enforce strict CLI flags, --help, preset lockouts, --init no-overwrite, and missing pdftoppm preflight", () => {
+    const dir = mkdtempSync(join(tmpdir(), "pl-cli-"));
+    try {
+      const gh = node("grid.mjs", ["--help"], { GSKILLS_BROWSER: "/nonexistent" });
+      expect(gh.status).toBe(0);
+      expect(gh.stdout).toContain("swiss-editorial");
+      expect(existsSync(join(dir, "grid.json"))).toBe(false);
+
+      const gu = node("grid.mjs", ["--bogus-flag"], { GSKILLS_BROWSER: "/nonexistent" });
+      expect(gu.status).toBe(2);
+      expect(gu.stderr).toContain("unknown option");
+
+      for (const bad of [
+        ["--preset=swiss-editorial", "--trim=8.5x11in"],
+        ["--preset", "swiss-editorial", "--cols", "4"],
+        ["--preset", "swiss-editorial", "--gutter", "8pt"],
+        ["--preset", "swiss-editorial", "--body", "10/14"],
+        ["--preset", "unknown"],
+        ["--init", "memo"],
+      ]) {
+        const r = node("grid.mjs", bad, { GSKILLS_BROWSER: "/nonexistent" });
+        expect([bad.join(" "), r.status]).toEqual([bad.join(" "), 2]);
+      }
+
+      writeFileSync(join(dir, "page.html"), "my custom page");
+      const noOver = node("grid.mjs", ["--preset", "swiss-editorial", "--init", "memo", "--out", dir], { GSKILLS_BROWSER: "/nonexistent" });
+      expect(noOver.status).toBe(2);
+      expect(noOver.stderr).toContain("page.html already exists");
+      expect(existsSync(join(dir, "grid.json"))).toBe(false);
+
+      const rh = node("render.mjs", ["--help"], { GSKILLS_BROWSER: "/nonexistent" });
+      expect(rh.status).toBe(0);
+      expect(rh.stdout).toContain("--phone-width");
+
+      const dummyHtml = join(dir, "dummy.html");
+      writeFileSync(dummyHtml, '<!doctype html><div class="page">x</div>');
+      const rConflict = node("render.mjs", [dummyHtml, "--phone", "--no-phone"], { GSKILLS_BROWSER: "/nonexistent" });
+      expect(rConflict.status).toBe(2);
+
+      for (const w of ["100", "2000", "390.5", "abc"]) {
+        const rw = node("render.mjs", [dummyHtml, "--phone-width", w], { GSKILLS_BROWSER: "/nonexistent" });
+        expect([w, rw.status]).toEqual([w, 2]);
+      }
+
+      const emptyBin = mkdtempSync(join(tmpdir(), "pl-empty-bin-"));
+      try {
+        const rMiss = node("render.mjs", [dummyHtml, "--phone"], { PATH: emptyBin, GSKILLS_BROWSER: "/nonexistent" });
+        expect(rMiss.status).toBe(2);
+        expect(rMiss.stderr).toContain("--no-phone");
+        expect(rMiss.stderr).not.toContain("sudo apt-get");
+      } finally { rmSync(emptyBin, { recursive: true, force: true }); }
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test.skipIf(!chrome)("four synthetic Swiss editorial documents: memo (12/16), schedule (12/16), 2-page illustrated report (13/18), and overflow failure", () => {
+    const dir = mkdtempSync(join(tmpdir(), "pl-swiss-4doc-"));
+    const phoneFlag = hasPoppler ? [] : ["--no-phone"];
+    try {
+      const memoDir = join(dir, "memo");
+      const schedDir = join(dir, "schedule");
+      const repDir = join(dir, "report");
+      mkdirSync(memoDir); mkdirSync(schedDir); mkdirSync(repDir);
+
+      // 1. Unbranded Memo (12/16, decision-first, 4+2)
+      expect(node("grid.mjs", ["--preset", "swiss-editorial", "--init", "memo", "--out", memoDir, "--no-sandbox"]).status).toBe(0);
+      const memoGrid = JSON.parse(readFileSync(join(memoDir, "grid.json"), "utf8"));
+      expect(memoGrid.preset).toBe("swiss-editorial");
+      expect(memoGrid.trim).toEqual([432, 648]);
+      expect(memoGrid.cols).toBe(6);
+      expect(memoGrid.colWidth).toBe(50);
+      expect(memoGrid.gutter).toBe(12);
+      const memoOut = join(memoDir, "out");
+      const memoRun = node("render.mjs", [join(memoDir, "page.html"), "--strict", "--out", memoOut, ...phoneFlag, "--no-sandbox"]);
+      expect(memoRun.status).toBe(0);
+      expect(memoRun.stdout).toContain("REPORT " + join(memoOut, "page-report.json"));
+      const memoRep = JSON.parse(readFileSync(join(memoOut, "page-report.json"), "utf8"));
+      expect(memoRep.issues).toEqual([]);
+      expect(memoRep.pdfPages).toBe(1);
+      expect(memoRep.pdfEmbeddedFonts.allEmbedded).toBe(true);
+      expect(memoRep.editableSource).toBe(join(memoDir, "page.html"));
+      expect(node("copycheck.mjs", [join(memoDir, "page.html"), join(memoDir, "copy.txt"), "--no-sandbox"]).status).toBe(0);
+      if (hasPoppler) {
+        expect(memoRep.phone.pages).toEqual(["page-phone-p1.png"]);
+        expect(existsSync(join(memoOut, "page-phone-p1.png"))).toBe(true);
+        expect(existsSync(join(memoOut, "page-phone-contact.png"))).toBe(true);
+        const pf = parsePdffontsOutput(execFileSync("pdffonts", [join(memoOut, "page.pdf")], { encoding: "utf8" }));
+        expect(pf.allEmbedded).toBe(true);
+        expect(pf.hasType3).toBe(false);
+      }
+
+      // 2. Schedule (12/16, aligned tabular times on c1 w2 beside c3 w4, reusing memo grid.json/grid.css)
+      writeFileSync(join(schedDir, "grid.json"), readFileSync(join(memoDir, "grid.json")));
+      writeFileSync(join(schedDir, "grid.css"), readFileSync(join(memoDir, "grid.css")));
+      writeFileSync(join(schedDir, "schedule.html"),
+        '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Schedule</title>' +
+        '<link rel="stylesheet" href="' + swissCssUrl + '"><link rel="stylesheet" href="grid.css"></head><body>\n' +
+        '<section class="page se-page se-mode-schedule" data-grid="grid.json"><div class="ta">\n' +
+        '  <p class="se-kicker se-top-snap c1 w6 l1 n1">Operations timetable · Station B</p>\n' +
+        '  <h1 class="se-display sit c1 w6 l2 n2">Shift handover</h1>\n' +
+        '  <p class="se-meta se-top-snap c1 w6 l5 n1">Tuesday 14 October · 24-hour local schedule</p>\n' +
+        '  <p class="se-time c1 w2 l7 n1">08:00–08:45</p><div class="se-sched-item c3 w4 l7 n3"><p class="se-subhead">Telemetry sweep</p><p class="se-note se-top-snap">Control desk · Feed verification</p></div>\n' +
+        '  <p class="se-time c1 w2 l11 n1">09:30–10:15</p><div class="se-sched-item c3 w4 l11 n3"><p class="se-subhead">Substation relay check</p><p class="se-note se-top-snap">Bay 4 · Protection crew</p></div>\n' +
+        '  <p class="se-time c1 w2 l15 n1">10:30–11:15</p><div class="se-sched-item c3 w4 l15 n3"><p class="se-subhead">Load forecast sync</p><p class="se-note se-top-snap">Room 12 · Dispatch lead</p></div>\n' +
+        '  <p class="se-time c1 w2 l19 n1">13:00–14:00</p><div class="se-sched-item se-sched-last c3 w4 l19 n3"><p class="se-subhead">Afternoon crew signoff</p><p class="se-note se-top-snap">Control desk · Log close</p></div>\n' +
+        '</div><div class="se-folio" data-grid-free><span>Station B</span><span>1</span></div></section></body></html>\n'
+      );
+      writeFileSync(join(schedDir, "copy.txt"), [
+        "Operations timetable · Station B", "Shift handover", "Tuesday 14 October · 24-hour local schedule",
+        "08:00–08:45", "Telemetry sweep", "Control desk · Feed verification",
+        "09:30–10:15", "Substation relay check", "Bay 4 · Protection crew",
+        "10:30–11:15", "Load forecast sync", "Room 12 · Dispatch lead",
+        "13:00–14:00", "Afternoon crew signoff", "Control desk · Log close", "Station B", "1",
+      ].join("\n") + "\n");
+      const schedOut = join(schedDir, "out");
+      const schedRun = node("render.mjs", [join(schedDir, "schedule.html"), "--strict", "--out", schedOut, ...phoneFlag, "--no-sandbox"]);
+      expect(schedRun.status).toBe(0);
+      const schedRep = JSON.parse(readFileSync(join(schedOut, "schedule-report.json"), "utf8"));
+      expect(schedRep.issues).toEqual([]);
+      expect(schedRep.pdfEmbeddedFonts.allEmbedded).toBe(true);
+      expect(schedRep.editableSource).toBe(join(schedDir, "schedule.html"));
+      expect(node("copycheck.mjs", [join(schedDir, "schedule.html"), join(schedDir, "copy.txt"), "--no-sandbox"]).status).toBe(0);
+
+      // 3. Illustrated Report (13/18, 2 pages: Page 1 Feature + Page 2 Evidence with two equal-scale chart.mjs bar charts)
+      expect(node("grid.mjs", ["--preset", "swiss-editorial", "--body", "13/18", "--out", repDir, "--no-sandbox"]).status).toBe(0);
+      const repGrid = JSON.parse(readFileSync(join(repDir, "grid.json"), "utf8"));
+      const fieldH = +(repGrid.fieldBottoms[0] - repGrid.fieldTops[0]).toFixed(1);
+      const chartBase = { type: "bar", width: 360, height: fieldH, max: 100, unit: "%", labelWidth: 112, ink: "#181917", accent: "#b12b16", grey: "#52534f", font: "Inter Text", size: 9, small: 8.5 };
+      const specA = join(repDir, "panel-a.json");
+      const specB = join(repDir, "panel-b.json");
+      writeFileSync(specA, JSON.stringify({ ...chartBase, highlight: "Cold replay", data: [{ label: "Build gate", value: 72 }, { label: "Schema check", value: 68 }, { label: "Cold replay", value: 58 }] }));
+      writeFileSync(specB, JSON.stringify({ ...chartBase, highlight: "Cold replay", data: [{ label: "Build gate", value: 72 }, { label: "Schema check", value: 88 }, { label: "Cold replay", value: 86 }] }));
+      const svgA = execFileSync(process.execPath, [join(scripts, "chart.mjs"), specA], { encoding: "utf8" });
+      const svgB = execFileSync(process.execPath, [join(scripts, "chart.mjs"), specB], { encoding: "utf8" });
+      writeFileSync(join(repDir, "panel-a.svg"), svgA);
+      writeFileSync(join(repDir, "panel-b.svg"), svgB);
+      const firstBarWidth = (svg) => Number(svg.match(/<rect[^>]*width="([\d.]+)"/)[1]);
+      expect(firstBarWidth(svgA)).toBe(firstBarWidth(svgB));
+
+      writeFileSync(join(repDir, "report.html"),
+        '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Illustrated report</title>' +
+        '<link rel="stylesheet" href="' + swissCssUrl + '"><link rel="stylesheet" href="grid.css"></head><body>\n' +
+        '<section class="page se-page se-mode-feature se-body-13" data-grid="grid.json"><div class="ta">\n' +
+        '  <p class="se-kicker se-top-snap c1 w6 l1 n1">Field report · Depot cooling</p>\n' +
+        '  <h1 class="se-display sit c1 w6 l2 n2">Night air purge</h1>\n' +
+        '  <div class="se-event se-body c1 w6 l5 n3"><p class="se-noindent">At 02:10 on 11 October, Depot 3 opened automated roof louvers for three hours and cut morning chiller load by half.</p></div>\n' +
+        '  <p class="se-attribution se-top-snap c1 w6 l8 n1">Source: Depot 3 Building Log, 11 October, Bay A–C meters.</p>\n' +
+        '  <div class="pic se-motif c1 w6 f2 h1" data-art>\n' +
+        '    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 ' + fieldH + '" role="img" aria-label="Night purge thermal drop from 24 C to 17 C across three hours">\n' +
+        '      <rect x="0" y="0" width="360" height="' + fieldH + '" fill="#fbfaf5"/>\n' +
+        '      <line x1="0" y1="0.5" x2="360" y2="0.5" stroke="#181917" stroke-width="0.75"/>\n' +
+        '      <text x="0" y="18" font-family="Inter Text" font-size="9" font-weight="700" fill="#181917">Bay temperature during night purge (deg C)</text>\n' +
+        '      <line x1="24" y1="' + (fieldH - 26) + '" x2="336" y2="' + (fieldH - 26) + '" stroke="#8c8b85" stroke-width="0.75"/>\n' +
+        '      <polyline fill="none" stroke="#b12b16" stroke-width="1.5" points="40,36 180,58 320,80"/>\n' +
+        '      <circle cx="40" cy="36" r="3" fill="#181917"/><circle cx="180" cy="58" r="3" fill="#181917"/><circle cx="320" cy="80" r="3.5" fill="#b12b16"/>\n' +
+        '      <text x="40" y="30" text-anchor="middle" font-family="Inter Text" font-size="9" fill="#181917">24 C</text>\n' +
+        '      <text x="180" y="52" text-anchor="middle" font-family="Inter Text" font-size="9" fill="#181917">20 C</text>\n' +
+        '      <text x="320" y="72" text-anchor="middle" font-family="Inter Text" font-size="9" font-weight="700" fill="#b12b16">17 C</text>\n' +
+        '      <text x="40" y="' + (fieldH - 10) + '" text-anchor="middle" font-family="Inter Text" font-size="9" fill="#52534f">02:00</text>\n' +
+        '      <text x="180" y="' + (fieldH - 10) + '" text-anchor="middle" font-family="Inter Text" font-size="9" fill="#52534f">03:30</text>\n' +
+        '      <text x="320" y="' + (fieldH - 10) + '" text-anchor="middle" font-family="Inter Text" font-size="9" fill="#52534f">05:00</text>\n' +
+        '    </svg>\n' +
+        '  </div>\n' +
+        '  <p class="se-caption se-top-snap c1 w6 l16 n1">Sub-meter log across twelve clear autumn nights (n = 36 bay cycles).</p>\n' +
+        '  <div class="se-explanation se-body c1 w6 l18 n14">\n' +
+        '    <p class="se-noindent">Flushing warm bay air before dawn lowered concrete slab temperature before freight doors opened. The chillers stayed idle until noon on nine of twelve nights.</p>\n' +
+        '    <p>Only louver dampers moved; no duct work or compressor hardware changed, keeping retrofit cost under one maintenance cycle.</p>\n' +
+        '  </div>\n' +
+        '</div><div class="se-folio" data-grid-free><span>Depot cooling</span><span>1</span></div></section>\n' +
+        '<section class="page se-page se-mode-evidence se-body-13" data-grid="grid.json"><div class="ta">\n' +
+        '  <p class="se-kicker se-top-snap c1 w6 l1 n1">Evidence · Protocol comparison</p>\n' +
+        '  <h1 class="se-display sit c1 w6 l2 n2">Matched cohorts</h1>\n' +
+        '  <p class="se-body c1 w6 l5 n2">Both panels share a 0–100% scale and 112 pt label width so equal values have identical bar lengths.</p>\n' +
+        '  <p class="se-denom se-top-snap c1 w6 l8 n1">Panel A · Baseline cohort (n = 48 runs; scale 0–100%)</p>\n' +
+        '  <div class="pic se-chart c1 w6 f2 h1" data-art data-include="panel-a.svg"></div>\n' +
+        '  <p class="se-denom se-top-snap c1 w6 l16 n1">Panel B · Revised cohort (n = 52 runs; scale 0–100%)</p>\n' +
+        '  <div class="pic se-chart c1 w6 f3 h1" data-art data-include="panel-b.svg"></div>\n' +
+        '  <div class="se-evidence-block se-body c1 w6 f4 h1"><p class="se-noindent">Cold replay climbed from 58% (n = 48) to 86% (n = 52) while the shared 72% build-gate reference bar holds identical width across panels.</p></div>\n' +
+        '</div><div class="se-folio" data-grid-free><span>Depot cooling</span><span>2</span></div></section></body></html>\n'
+      );
+      writeFileSync(join(repDir, "copy.txt"), [
+        "Field report · Depot cooling", "Night air purge",
+        "At 02:10 on 11 October, Depot 3 opened automated roof louvers for three hours and cut morning chiller load by half.",
+        "Source: Depot 3 Building Log, 11 October, Bay A–C meters.",
+        "Bay temperature during night purge (deg C)", "24 C", "20 C", "17 C", "02:00", "03:30", "05:00",
+        "Sub-meter log across twelve clear autumn nights (n = 36 bay cycles).",
+        "Flushing warm bay air before dawn lowered concrete slab temperature before freight doors opened. The chillers stayed idle until noon on nine of twelve nights.",
+        "Only louver dampers moved; no duct work or compressor hardware changed, keeping retrofit cost under one maintenance cycle.",
+        "Depot cooling", "1",
+        "Evidence · Protocol comparison", "Matched cohorts",
+        "Both panels share a 0–100% scale and 112 pt label width so equal values have identical bar lengths.",
+        "Panel A · Baseline cohort (n = 48 runs; scale 0–100%)",
+        "Build gate", "72%", "Schema check", "68%", "Cold replay", "58%",
+        "Panel B · Revised cohort (n = 52 runs; scale 0–100%)",
+        "Build gate", "72%", "Schema check", "88%", "Cold replay", "86%",
+        "Cold replay climbed from 58% (n = 48) to 86% (n = 52) while the shared 72% build-gate reference bar holds identical width across panels.",
+        "Depot cooling", "2",
+      ].join("\n") + "\n");
+      const repOut = join(repDir, "out");
+      const repRun = node("render.mjs", [join(repDir, "report.html"), "--strict", "--out", repOut, ...phoneFlag, "--no-sandbox"]);
+      expect(repRun.status).toBe(0);
+      const repJson = JSON.parse(readFileSync(join(repOut, "report-report.json"), "utf8"));
+      expect(repJson.issues).toEqual([]);
+      expect(repJson.pdfPages).toBe(2);
+      expect(repJson.pdfEmbeddedFonts.allEmbedded).toBe(true);
+      expect(repJson.standalone).toBe(join(repDir, "report.standalone.html"));
+      expect(repJson.editableSource).toBe(repJson.standalone);
+      const standaloneHtml = readFileSync(repJson.standalone, "utf8");
+      expect(standaloneHtml).toContain('data-pl-inlined="swiss-editorial"');
+      expect(standaloneHtml).toContain("@font-face");
+      expect(standaloneHtml).toContain("<svg");
+      expect(node("copycheck.mjs", [join(repDir, "report.html"), join(repDir, "copy.txt"), "--no-sandbox"]).status).toBe(0);
+      if (hasPoppler) {
+        expect(repJson.phone.pages).toEqual(["report-phone-p1.png", "report-phone-p2.png"]);
+        expect(existsSync(join(repOut, "report-phone-contact.png"))).toBe(true);
+      }
+
+      // 4. Overflow failure (proving fail-closed overflow + line-count reflow hint)
+      const overDir = join(dir, "overflow");
+      mkdirSync(overDir);
+      writeFileSync(join(overDir, "grid.json"), readFileSync(join(memoDir, "grid.json")));
+      writeFileSync(join(overDir, "grid.css"), readFileSync(join(memoDir, "grid.css")));
+      const filler = Array.from({ length: 12 }, (_, idx) => "<p>Paragraph " + (idx + 1) + " carries deliberate excess copy so the body container runs well beyond the bottom of the modular grid and must reflow onto a second page instead of shrinking.</p>").join("");
+      writeFileSync(join(overDir, "overflow.html"),
+        '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Overflow</title>' +
+        '<link rel="stylesheet" href="' + swissCssUrl + '"><link rel="stylesheet" href="grid.css"></head><body>\n' +
+        '<section class="page se-page se-mode-memo" data-grid="grid.json"><div class="ta">\n' +
+        '  <p class="se-kicker se-top-snap c1 w6 l1 n1">Overflow control</p>\n' +
+        '  <h1 class="se-display sit c1 w6 l2 n2">Reflow required</h1>\n' +
+        '  <div class="se-decision se-body c1 w4 l7 n5"><p class="se-noindent"><strong class="se-accent">Decision:</strong> Split long operational memos onto a second page rather than reducing body scale or applying CSS transforms.</p></div>\n' +
+        '  <div class="se-body c1 w4 l13 n23">' + filler + '</div>\n' +
+        '</div></section></body></html>\n'
+      );
+      const overOut = join(overDir, "out");
+      const overRun = node("render.mjs", [join(overDir, "overflow.html"), "--strict", "--out", overOut, "--no-phone", "--no-sandbox"]);
+      expect(overRun.status).toBe(1);
+      const overRep = JSON.parse(readFileSync(join(overOut, "overflow-report.json"), "utf8"));
+      const ovErr = overRep.issues.find(i => (i.check === "overset" || i.check === "area-overflow") && /~\d+ grid lines? over; move the last \d+ lines? to a new \.page/.test(i.msg));
+      expect(ovErr).toBeDefined();
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }, 240000);
+
+  test.skipIf(!chrome)("anti-shrink bypass suite, mode/phone/trim guards, SVG sanitization, out-of-root file error, and non-spoofable PDF keywords", () => {
+    const dir = mkdtempSync(join(tmpdir(), "pl-swiss-neg-"));
+    try {
+      // A. Single-surface activation: CSS linked ONLY (no .se-page, no data-preset, no data-grid) -> still triggers preset-shrink
+      writeFileSync(join(dir, "css-only.html"),
+        '<!doctype html><html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="' + swissCssUrl + '"><style>@page{size:6in 9in;margin:0}.page{position:relative;width:6in;height:9in;padding:36pt;box-sizing:border-box}</style></head><body>' +
+        '<section class="page"><p style="font-size:9.5pt;line-height:13pt">Shrunk body prose without data-preset or se-page class.</p></section></body></html>'
+      );
+      const cssOnly = node("render.mjs", [join(dir, "css-only.html"), "--out", join(dir, "o-css"), "--no-phone", "--no-sandbox"]);
+      expect(cssOnly.status).toBe(1);
+      const cssOnlyRep = JSON.parse(readFileSync(join(dir, "o-css", "css-only-report.json"), "utf8"));
+      expect(cssOnlyRep.issues.some(i => i.check === "preset-shrink")).toBe(true);
+
+      // B. All remaining anti-shrink bypasses + cover-only memo + phone-size (< 8.5pt SVG text) + horizontal-only overflow (no vertical line hint)
+      const longNote = Array.from({ length: 35 }, (_, i) => "word" + (i + 1)).join(" ");
+      writeFileSync(join(dir, "bypasses.html"),
+        '<!doctype html><html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="' + swissCssUrl + '"></head><body>\n' +
+        '<section class="page se-page se-mode-memo" style="padding:36pt"><h1 class="se-display">Cover only</h1><p style="font-size:9.5pt;line-height:13pt">Direct shrunk body text.</p></section>\n' +
+        '<section class="page se-page" style="padding:36pt"><div style="transform:scale(0.82)"><p class="se-body">Parent transform scale shrink.</p></div></section>\n' +
+        '<section class="page se-page" style="padding:36pt"><div style="zoom:0.82"><p class="se-body">Parent zoom shrink.</p></div></section>\n' +
+        '<section class="page se-page" style="padding:36pt"><div style="scale:0.85"><p class="se-body">CSS scale property shrink.</p></div></section>\n' +
+        '<section class="page se-page" style="padding:36pt"><div class="se-body"><p data-fit>Running prose using data-fit to shrink.</p></div></section>\n' +
+        '<section class="page se-page" style="padding:36pt"><p class="se-note">' + longNote + '</p><svg width="200pt" height="30pt" viewBox="0 0 200 30"><text x="0" y="18" font-family="Inter Text" font-size="7.5">Tiny chart text</text></svg><div style="width:60pt;height:40pt;overflow:hidden;white-space:nowrap"><p class="se-body" style="white-space:nowrap">Superlonghorizontaloverflowlinewithoutwrap</p></div></section>\n' +
+        '</body></html>\n'
+      );
+      const bypRun = node("render.mjs", [join(dir, "bypasses.html"), "--out", join(dir, "o-byp"), "--no-phone", "--no-sandbox"]);
+      expect(bypRun.status).toBe(1);
+      const bypRep = JSON.parse(readFileSync(join(dir, "o-byp", "bypasses-report.json"), "utf8"));
+      const byPage = (p, chk) => bypRep.issues.some(i => i.page === p && i.check === chk);
+      expect(byPage(1, "preset-mode-memo")).toBe(true);
+      expect(byPage(1, "preset-shrink")).toBe(true);
+      expect(byPage(2, "preset-shrink")).toBe(true);
+      expect(byPage(3, "preset-shrink")).toBe(true);
+      expect(byPage(4, "preset-shrink")).toBe(true);
+      expect(byPage(5, "preset-shrink")).toBe(true);
+      expect(byPage(6, "preset-shrink")).toBe(true);
+      expect(byPage(6, "preset-phone-size")).toBe(true);
+      const horizOverset = bypRep.issues.find(i => i.page === 6 && i.check === "overset");
+      expect(horizOverset).toBeDefined();
+      expect(horizOverset.msg).not.toContain("grid line");
+
+      // C. Wrong trim (8.5x11in -> preset-trim) + SVG sanitization + out-of-root file: -> local-file-outside-root
+      const outside = mkdtempSync(join(tmpdir(), "pl-outside-root-"));
+      try {
+        writeFileSync(join(outside, "ext.png"), "not-a-png");
+        writeFileSync(join(dir, "xss.svg"), '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 30" width="120pt" height="30pt" onload="window.__pwn=1"><script>window.__pwn=2</script><text x="0" y="20" font-family="Inter Text" font-size="9">Clean label</text></svg>');
+        writeFileSync(join(dir, "trim-and-sec.html"),
+          '<!doctype html><html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="' + swissCssUrl + '"><style>@page{size:8.5in 11in;margin:0}.page.se-page{width:8.5in;height:11in;padding:36pt}</style></head><body>' +
+          '<section class="page se-page"><div data-include="xss.svg"></div><img src="' + pathToFileURL(join(outside, "ext.png")).href + '" style="width:40pt;height:40pt"></section></body></html>'
+        );
+        const secRun = node("render.mjs", [join(dir, "trim-and-sec.html"), "--out", join(dir, "o-sec"), "--no-phone", "--no-sandbox"]);
+        expect(secRun.status).toBe(1);
+        const secRep = JSON.parse(readFileSync(join(dir, "o-sec", "trim-and-sec-report.json"), "utf8"));
+        expect(secRep.issues.some(i => i.check === "preset-trim")).toBe(true);
+        expect(secRep.issues.some(i => i.check === "local-file-outside-root")).toBe(true);
+        const sanitized = readFileSync(secRep.standalone, "utf8");
+        expect(sanitized).toContain("Clean label");
+        expect(sanitized).not.toContain("<script>");
+        expect(sanitized).not.toContain("onload=");
+      } finally { rmSync(outside, { recursive: true, force: true }); }
+
+      // D. Real Chrome PDF with PDF keywords inside <title> and aria-label -> 0 false positives
+      writeFileSync(join(dir, "spoof.html"),
+        '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>/Subtype /Type3 /BaseFont /Helvetica /MediaBox [0 0 99 99]</title><link rel="stylesheet" href="' + fontsCssUrl + '"><style>@page{size:6in 9in;margin:0}body{margin:0}.page{width:6in;height:9in;padding:36pt;box-sizing:border-box;font:12pt/16pt "Source Serif 4 Text"}</style></head><body>' +
+        '<section class="page" aria-label="/Subtype /Type3 /BaseFont /Courier"><p>Clean static text with PDF keywords in document metadata.</p></section></body></html>'
+      );
+      const spRun = node("render.mjs", [join(dir, "spoof.html"), "--strict", "--out", join(dir, "o-spoof"), "--no-sandbox"]);
+      expect(spRun.status).toBe(0);
+      const spRep = JSON.parse(readFileSync(join(dir, "o-spoof", "spoof-report.json"), "utf8"));
+      expect(spRep.issues).toEqual([]);
+      expect(spRep.pdfPages).toBe(1);
+      expect(spRep.paperIn).toEqual([6, 9]);
+      expect(spRep.pdfEmbeddedFonts.hasType3).toBe(false);
+      expect(spRep.pdfEmbeddedFonts.allEmbedded).toBe(true);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }, 180000);
+
+  test.skipIf(!chrome || process.platform === "win32")("Poppler PATH-stubbed phone rasterization: leading-zero normalization, writeOwned precheck, failure exit, and missing binary warning", () => {
+    const dir = mkdtempSync(join(tmpdir(), "pl-poppler-stub-"));
+    try {
+      const htmlFile = join(dir, "preset.html");
+      writeFileSync(htmlFile,
+        '<!doctype html><html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="' + swissCssUrl + '"></head><body>' +
+        '<section class="page se-page" style="padding:36pt"><p class="se-body">Page one prose at twelve points.</p></section>' +
+        '<section class="page se-page" style="padding:36pt"><p class="se-body">Page two prose at twelve points.</p></section></body></html>'
+      );
+
+      const pngB64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ZcAAAAASUVORK5CYII=";
+      const okBin = join(dir, "bin-ok");
+      mkdirSync(okBin);
+      const stubScript = [
+        "#!/bin/sh",
+        'if [ "$1" = "-v" ]; then echo "pdftoppm stub 1.0" >&2; exit 0; fi',
+        'prefix=""',
+        'for a in "$@"; do prefix="$a"; done',
+        '"' + process.execPath + '" -e \'const fs=require("fs"), b=Buffer.from("' + pngB64 + '","base64"); fs.writeFileSync(process.argv[1], b); fs.writeFileSync(process.argv[2], b);\' "$prefix-01.png" "$prefix-02.png"',
+      ].join("\n") + "\n";
+      writeFileSync(join(okBin, "pdftoppm"), stubScript, { mode: 0o755 });
+
+      const outOk = join(dir, "out-ok");
+      const rOk = node("render.mjs", [htmlFile, "--out", outOk, "--no-sandbox"], { PATH: okBin + ":" + process.env.PATH });
+      expect(rOk.status).toBe(0);
+      expect(rOk.stdout).toContain("PHONE " + join(outOk, "preset-phone-p1.png"));
+      expect(rOk.stdout).toContain("PHONE " + join(outOk, "preset-phone-p2.png"));
+      expect(rOk.stdout).toContain("PHONE " + join(outOk, "preset-phone-contact.png"));
+      expect(existsSync(join(outOk, "preset-phone-p1.png"))).toBe(true);
+      expect(existsSync(join(outOk, "preset-phone-p2.png"))).toBe(true);
+      expect(existsSync(join(outOk, "preset-phone-contact.png"))).toBe(true);
+
+      const outGuard = join(dir, "out-guard");
+      mkdirSync(outGuard);
+      writeFileSync(join(outGuard, "preset-phone-p1.png"), "unrelated");
+      const rGuard = node("render.mjs", [htmlFile, "--out", outGuard, "--no-sandbox"], { PATH: okBin + ":" + process.env.PATH });
+      expect(rGuard.status).toBe(1);
+      expect(rGuard.stderr).toContain("refusing to overwrite unrelated file");
+      expect(readFileSync(join(outGuard, "preset-phone-p1.png"), "utf8")).toBe("unrelated");
+
+      const failBin = join(dir, "bin-fail");
+      mkdirSync(failBin);
+      writeFileSync(join(failBin, "pdftoppm"), "#!/bin/sh\necho boom >&2\nexit 1\n", { mode: 0o755 });
+      const outFail = join(dir, "out-fail");
+      const rFail = node("render.mjs", [htmlFile, "--out", outFail, "--no-sandbox"], { PATH: failBin + ":" + process.env.PATH });
+      expect(rFail.status).toBe(1);
+      const failRep = JSON.parse(readFileSync(join(outFail, "preset-report.json"), "utf8"));
+      expect(failRep.issues.some(i => i.check === "pdf-rasterize-failed")).toBe(true);
+      expect(existsSync(join(outFail, ".page-layout-outputs.json"))).toBe(true);
+
+      const emptyBin = join(dir, "bin-empty");
+      mkdirSync(emptyBin);
+      for (const util of ["sh", "bash", "cat", "dirname", "mkdir", "readlink", "touch", "env", "uname"]) {
+        for (const base of ["/bin", "/usr/bin"]) {
+          const srcUtil = join(base, util);
+          if (existsSync(srcUtil) && !existsSync(join(emptyBin, util))) {
+            symlinkSync(srcUtil, join(emptyBin, util));
+            break;
+          }
+        }
+      }
+      const outMiss = join(dir, "out-miss");
+      const rMissStrict = node("render.mjs", [htmlFile, "--strict", "--out", outMiss, "--no-sandbox"], { PATH: emptyBin });
+      expect(rMissStrict.status).toBe(1);
+      const missRep = JSON.parse(readFileSync(join(outMiss, "preset-report.json"), "utf8"));
+      const missWarn = missRep.issues.find(i => i.check === "pdf-rasterize-missing");
+      expect(missWarn?.sev).toBe("warn");
+      expect(missWarn?.msg).toContain("--no-phone");
+      expect(missWarn?.msg).not.toContain("sudo apt-get");
+
+      const rNoPhone = node("render.mjs", [htmlFile, "--strict", "--no-phone", "--out", join(dir, "out-nophone"), "--no-sandbox"], { PATH: emptyBin });
+      expect(rNoPhone.status).toBe(0);
+      const noPhoneRep = JSON.parse(readFileSync(join(dir, "out-nophone", "preset-report.json"), "utf8"));
+      expect(noPhoneRep.phone).toEqual({ skipped: "disabled", widthPx: 390 });
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }, 180000);
 });

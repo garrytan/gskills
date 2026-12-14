@@ -1,10 +1,11 @@
-// checks.js: runs inside the rendered page (print media) and returns faults a reader or printer would hit, as JSON.
-// Injected by render.mjs. Units: CSS px (96 per inch); pt = px * 0.75. No check here judges style.
-(() => {
+// checks.js: runs inside the rendered page (print media, isolated world) and returns faults a reader or printer would hit, as JSON.
+// Injected by render.mjs with grids loaded from data-grid files. Units: CSS px (96 per inch); pt = px * 0.75. No check here judges style.
+(grids => {
   const PT = 0.75;
+  const gridMap = new Map(Array.isArray(grids) ? grids : []);
   const pages = [...document.querySelectorAll('.page')];
   const issues = [];
-  const stats = { pages: [] };
+  const stats = { pages: [], presetPages: [], hasPreset: false, hasVisibleText: false };
   const desc = el => {
     if (!el || !el.tagName) return '';
     let s = el.tagName.toLowerCase();
@@ -17,6 +18,76 @@
   const add = (sev, check, el, msg) => issues.push({ sev, check, page: el ? pageNo(el) : 0, where: desc(el), msg });
   const visible = el => { const cs = getComputedStyle(el); return cs.display !== 'none' && cs.visibility !== 'hidden' && parseFloat(cs.opacity) > 0; };
   const fs = el => parseFloat(getComputedStyle(el).fontSize);
+
+  const gridOf = pg => {
+    if (!pg) return null;
+    const ref = pg.getAttribute('data-grid');
+    return ref ? (gridMap.get(ref)?.grid || null) : null;
+  };
+  const isPresetPage = pg => {
+    if (!pg) return false;
+    const g = gridOf(pg);
+    if (g && g.preset === 'swiss-editorial') return true;
+    if (pg.classList.contains('se-page') || pg.getAttribute('data-preset') === 'swiss-editorial') return true;
+    return getComputedStyle(pg).getPropertyValue('--se-preset').trim() === '1';
+  };
+  const presetSet = new Set();
+  pages.forEach((pg, i) => {
+    if (isPresetPage(pg)) {
+      presetSet.add(pg);
+      stats.presetPages.push(i + 1);
+    }
+  });
+  stats.hasPreset = stats.presetPages.length > 0;
+
+  const parseCssScale = val => {
+    if (!val || val === 'none') return 1;
+    const nums = val.trim().split(/\s+/).map(Number).filter(n => Number.isFinite(n));
+    if (!nums.length) return 1;
+    if (nums.length === 1) return Math.abs(nums[0]);
+    return Math.min(Math.abs(nums[0]), Math.abs(nums[1]));
+  };
+  const parseTransformScale = val => {
+    if (!val || val === 'none') return 1;
+    try {
+      const m = new DOMMatrixReadOnly(val);
+      const sx = Math.hypot(m.m11, m.m12, m.m13);
+      const sy = Math.hypot(m.m21, m.m22, m.m23);
+      return Math.min(sx, sy);
+    } catch {
+      return 1;
+    }
+  };
+  const effectiveScale = el => {
+    let zoom = typeof el.currentCSSZoom === 'number' && Number.isFinite(el.currentCSSZoom) ? el.currentCSSZoom : 1;
+    if (typeof el.currentCSSZoom !== 'number') {
+      for (let cur = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
+        const z = parseFloat(getComputedStyle(cur).zoom);
+        if (Number.isFinite(z) && z > 0) zoom *= z;
+      }
+    }
+    let scaleProd = 1;
+    for (let cur = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
+      const cs = getComputedStyle(cur);
+      scaleProd *= parseTransformScale(cs.transform) * parseCssScale(cs.scale);
+    }
+    return zoom * scaleProd;
+  };
+  const bodyFloorPt = pg => {
+    const g = gridOf(pg);
+    if (g?.body?.size > 0) return g.body.size;
+    if (pg.classList.contains('se-body-13')) return 13;
+    const v = parseFloat(getComputedStyle(pg).getPropertyValue('--pl-body-size'));
+    if (Number.isFinite(v) && v >= 10) return v;
+    return 12;
+  };
+  const overflowHint = (pg, overYpx) => {
+    const g = gridOf(pg);
+    const lead = g?.body?.leading > 0 ? g.body.leading : (pg.classList.contains('se-body-13') ? 18 : 16);
+    const linesOver = Math.max(1, Math.ceil((overYpx * PT) / lead));
+    return ' (~' + linesOver + ' grid line' + (linesOver === 1 ? '' : 's') + ' over; move the last ' + linesOver + ' line' + (linesOver === 1 ? '' : 's') + ' to a new .page)';
+  };
+  const countWords = text => (text || '').trim().split(/\s+/).filter(Boolean).length;
 
   function words(el) {
     const out = [];
@@ -51,6 +122,8 @@
     .filter(el => visible(el) && (el.textContent || '').trim() && !el.querySelector('p, h1, h2, h3, h4, li, blockquote'))
     .filter(el => directText(el) || ![...el.children].some(c => directText(c) && !/^inline/.test(getComputedStyle(c).display)));
 
+  stats.hasVisibleText = textEls.length > 0 || [...document.querySelectorAll('.page svg text')].some(t => visible(t) && (t.textContent || '').trim());
+
   const lineCache = new Map();
   for (const el of textEls) {
     const { ws, ls } = lines(el);
@@ -72,7 +145,8 @@
   for (const t of document.querySelectorAll('.page svg text')) {
     if (!visible(t) || !(t.textContent || '').trim()) continue;
     const m = t.getScreenCTM(); if (!m) continue;
-    const size = parseFloat(getComputedStyle(t).fontSize) * Math.hypot(m.a, m.b) * PT;
+    const ctmScale = Math.min(Math.hypot(m.a, m.b), Math.hypot(m.c, m.d));
+    const size = parseFloat(getComputedStyle(t).fontSize) * ctmScale * PT;
     if (size < 6.45) add('error', 'min-size', t, 'chart or diagram text prints at ' + size.toFixed(1) + ' pt (its font size times the drawing\'s scale); under 6.5 pt it does not print legibly');
   }
 
@@ -92,11 +166,22 @@
     if (!/hidden|clip/.test(cs.overflow + cs.overflowX + cs.overflowY) && !el.hasAttribute('data-frame')) continue;
     if (!el.textContent.trim() && !el.matches('.page')) continue;
     const r = el.getBoundingClientRect();
-    let over = 0;
-    for (const t of textEls) if (el.contains(t) && !shownElsewhere(t)) for (const l of lineCache.get(t) || []) { const inset = (l.bottom - l.top) * 0.22; over = Math.max(over, l.bottom - inset - r.bottom - 1, l.right - r.right - 1, r.top - l.top - inset - 1, r.left - l.left - 1); }
-    if (el.matches('.page')) over = Math.max(over, 0);
-    else over = Math.max(over, el.scrollHeight - el.clientHeight - 2, el.scrollWidth - el.clientWidth - 2);
-    if (over > 1) add('error', 'overset', el, 'text runs ' + (over * PT).toFixed(1) + ' pt past the box that clips it, so some of it is hidden');
+    let overX = 0, overY = 0;
+    for (const t of textEls) if (el.contains(t) && !shownElsewhere(t)) for (const l of lineCache.get(t) || []) {
+      const inset = (l.bottom - l.top) * 0.22;
+      overY = Math.max(overY, l.bottom - inset - r.bottom - 1, r.top - l.top - inset - 1);
+      overX = Math.max(overX, l.right - r.right - 1, r.left - l.left - 1);
+    }
+    if (!el.matches('.page')) {
+      overY = Math.max(overY, el.scrollHeight - el.clientHeight - 2);
+      overX = Math.max(overX, el.scrollWidth - el.clientWidth - 2);
+    }
+    const over = Math.max(overX, overY);
+    if (over > 1) {
+      const pg = el.matches('.page') ? el : pageOf(el);
+      const hint = pg && presetSet.has(pg) && overY > 1 ? overflowHint(pg, overY) : '';
+      add('error', 'overset', el, 'text runs ' + (over * PT).toFixed(1) + ' pt past the box that clips it, so some of it is hidden' + hint);
+    }
   }
 
   // Grid and flex items whose content runs past their area or box land on what sits below or beside them (a flex
@@ -109,8 +194,100 @@
     const r0 = el.getBoundingClientRect(); if (r0.height < 2) continue;
     let bottom = r0.bottom, right = r0.right;
     for (const t of textEls) if (el.contains(t)) for (const l of lineCache.get(t) || []) { const inset = (l.bottom - l.top) * 0.22; bottom = Math.max(bottom, l.bottom - inset); right = Math.max(right, l.right); }
-    const over = Math.max(bottom - r0.bottom, right - r0.right);
-    if (over > 2) add('error', 'area-overflow', el, 'content runs ' + (over * PT).toFixed(1) + ' pt past its ' + (flex ? 'flex box' : 'grid area') + ' and onto whatever sits below or beside it');
+    const overY = bottom - r0.bottom, overX = right - r0.right, over = Math.max(overX, overY);
+    if (over > 2) {
+      const pg = pageOf(el);
+      const hint = pg && presetSet.has(pg) && overY > 2 ? overflowHint(pg, overY) : '';
+      add('error', 'area-overflow', el, 'content runs ' + (over * PT).toFixed(1) + ' pt past its ' + (flex ? 'flex box' : 'grid area') + ' and onto whatever sits below or beside it' + hint);
+    }
+  }
+
+  // Swiss editorial preset guards (auto-activated by grid.json preset, --se-preset: 1, .se-page, or data-preset).
+  const isSecondaryRole = el => !!el.closest('.se-note, .se-caption, .se-meta, .se-denom, .se-kicker, .se-time, .se-folio, .se-running-head, .se-attribution, .se-decision-label, .se-table, h1, h2, h3, h4, h5, h6, .se-display, .se-title, .se-subhead, figcaption, th');
+  for (const pg of pages) {
+    if (!presetSet.has(pg)) continue;
+    const floor = bodyFloorPt(pg);
+    const pgTextEls = textEls.filter(el => pageOf(el) === pg);
+
+    for (const el of pgTextEls) {
+      const sc = effectiveScale(el);
+      let minEffPt = fs(el) * PT * sc;
+      for (const s of el.querySelectorAll('*')) {
+        if (visible(s) && directText(s)) minEffPt = Math.min(minEffPt, fs(s) * PT * effectiveScale(s));
+      }
+
+      // Reject data-fit on running prose.
+      const isRunningProse = (el.matches('p, li, blockquote, dd') || !!el.closest('.se-body')) && !el.closest('.se-display, .se-title, .se-subhead, h1, h2, h3, h4, h5, h6');
+      if (isRunningProse && (el.hasAttribute('data-fit') || !!el.closest('.page [data-fit]'))) {
+        add('error', 'preset-shrink', el, 'running prose uses data-fit (' + minEffPt.toFixed(1) + ' pt vs body floor ' + floor + ' pt); remove data-fit and reflow overflow onto a new .page');
+      }
+
+      // Reject CSS transform/scale/zoom shrinking anywhere on preset pages.
+      if (sc < 0.98) {
+        add('error', 'preset-shrink', el, 'effective scale is ' + sc.toFixed(2) + ' (' + minEffPt.toFixed(1) + ' pt vs scale 1.00 / body floor ' + floor + ' pt) via CSS scale, transform, or zoom; remove scaling and reflow overflow onto a new .page');
+      } else {
+        // Reject direct font-size shrinking on body prose (p, li, blockquote, td outside .se-table, dd, direct .ta prose).
+        const isBodyProse = (el.matches('p, li, blockquote, td, dd') || !!el.parentElement?.classList.contains('ta')) && !isSecondaryRole(el);
+        if (isBodyProse && minEffPt < floor - 0.1) {
+          add('error', 'preset-shrink', el, 'body prose prints at ' + minEffPt.toFixed(1) + ' pt (below preset body floor ' + floor + ' pt); keep body prose at ' + floor + ' pt and reflow overflow onto a new .page');
+        }
+      }
+
+      // Phone-width legibility floor (>= 8.5 pt; >= 8.0 pt for .se-folio).
+      const phoneFloor = el.closest('.se-folio') ? 8.0 : 8.5;
+      if (minEffPt < phoneFloor - 0.05) {
+        add('error', 'preset-phone-size', el, 'text prints at ' + minEffPt.toFixed(1) + ' pt (floor ' + phoneFloor.toFixed(1) + ' pt for 390 px phone legibility); raise font size or remove scaling');
+      }
+    }
+
+    // Reject .se-note blocks exceeding 30 words (prevents hiding body prose inside 9/12 notes).
+    for (const note of pg.querySelectorAll('.se-note')) {
+      if (!visible(note) || (note.parentElement && note.parentElement.closest('.se-note'))) continue;
+      const wc = countWords(note.textContent);
+      if (wc > 30) {
+        const notePt = fs(note) * PT * effectiveScale(note);
+        add('error', 'preset-shrink', note, '.se-note block has ' + wc + ' words (cap 30 words at ' + notePt.toFixed(1) + ' pt; body floor ' + floor + ' pt); promote running prose to body scale and reflow onto a new .page');
+      }
+    }
+
+    // Check SVG <text> on preset pages for >= 8.5 pt phone legibility and CSS scale shrinking.
+    for (const svg of pg.querySelectorAll('svg')) {
+      if (!visible(svg)) continue;
+      const sc = effectiveScale(svg);
+      if (sc < 0.98) {
+        add('error', 'preset-shrink', svg, 'SVG effective CSS scale is ' + sc.toFixed(2) + ' (< 1.00); size the graphic to its grid field instead of shrinking with CSS scale or zoom');
+      }
+    }
+    for (const t of pg.querySelectorAll('svg text')) {
+      if (!visible(t) || !(t.textContent || '').trim()) continue;
+      const m = t.getScreenCTM(); if (!m) continue;
+      const ctmScale = Math.min(Math.hypot(m.a, m.b), Math.hypot(m.c, m.d));
+      const effPt = parseFloat(getComputedStyle(t).fontSize) * ctmScale * PT;
+      if (effPt < 8.45) {
+        add('error', 'preset-phone-size', t, 'chart or diagram text prints at ' + effPt.toFixed(1) + ' pt (floor 8.5 pt for 390 px phone legibility); raise SVG label size to at least 8.5 pt at printed scale');
+      }
+    }
+
+    // Mode guard: Memo requires a visible .se-decision (>= 10 words) starting in the upper half of Page 1.
+    if (pg === pages[0] && pg.classList.contains('se-mode-memo')) {
+      const ta = pg.querySelector('.ta') || pg;
+      const taRect = ta.getBoundingClientRect();
+      const halfY = taRect.top + taRect.height * 0.5;
+      const decs = [...pg.querySelectorAll('.se-decision')].filter(visible);
+      if (!decs.length) {
+        add('error', 'preset-mode-memo', pg, 'missing visible .se-decision on Page 1 (expected >= 10 words starting in the upper half of .ta); open the memo with the decision on Page 1 and no cover');
+      } else {
+        const dec = decs[0];
+        const wc = countWords(dec.textContent);
+        const dr = dec.getBoundingClientRect();
+        if (wc < 10) {
+          add('error', 'preset-mode-memo', dec, '.se-decision has ' + wc + ' words (minimum 10 words); state the decision directly in the upper half of Page 1');
+        }
+        if (dr.top >= halfY) {
+          add('error', 'preset-mode-memo', dec, '.se-decision starts at ' + ((dr.top - taRect.top) * PT).toFixed(1) + ' pt from top of .ta (must start above ' + (taRect.height * 0.5 * PT).toFixed(1) + ' pt upper-half mark); place the decision first on Page 1 with no cover');
+        }
+      }
+    }
   }
 
   // Rules drawn with ::before or ::after are invisible to the collision test, so test them against each line of text.
@@ -204,4 +381,4 @@
   const seen = new Set();
   const dedup = issues.filter(x => { const k = x.check + x.page + x.where + x.msg; if (seen.has(k)) return false; seen.add(k); return true; });
   return { issues: dedup, stats };
-})()
+})

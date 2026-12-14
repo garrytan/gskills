@@ -3197,3 +3197,17 @@ Only the optional writing skill's script and usage change. No changes to default
 On the clean commit containing this amendment, run both `--counted --engine core` installations with `--gskills skills`, all 3,008 rows, all four setups, `--parity 40 --replay`, no model router and no paid calls. Keep `@gskills/core@1.2.0+r4` (`ddd57a7dc5c5fee17cd0187e35f22ece20852767ca603d40eca45f98571ff821`), GBrain `54bee78af91a07f14aee87af707d9a72a7592f32` skills tree `b018ddb3bbef6c9522c19d3b5d90496a1d443808` and installed gstack profiles `50cc296700977b64c8c37ac0dbcb7e6250d1f302`. Pair with `--previous bench/results/edit-video-frames-v4-r2` and its `-all-sets` partner. Archive `plain-english-v4` and `plain-english-v4-all-sets` (`--sets all`) under `bench/results/`.
 
 Require both 3-point wave gates (exit 0 or 3; report release bars separately), 40/40 parity with no errors in every setup, both receipts qualified and `bun bench/gate.ts bench/results/plain-english-v4 --sets-dir bench/results/plain-english-v4-all-sets` passing all 16 cells including carry against the unchanged `v4-gate-bridge-14` pair (1.00 point cumulative limit). Require exit 0 from `bun bench/recount.ts`. Preserve the measured commit and update the preregistration hash and inventory tests.
+
+## Amendment 167 (2026-12-14): Optional unbranded Swiss editorial preset in page-layout
+
+Everything above this heading and all prior measurements stay unchanged. This amendment precedes both counted runs. No held-out row was opened or scored to write it.
+
+### Scope
+
+Add an optional, unbranded `6 × 9 in` Swiss editorial layout preset inside `skills/page-layout/` (`assets/swiss-editorial.css`, `assets/swiss-editorial.md`, `scripts/pdf-fonts.mjs`, and opt-in flags/checks across `scripts/grid.mjs`, `scripts/render.mjs`, `scripts/checks.js`, `scripts/gridcheck.js`, `scripts/cdp.mjs`, `scripts/chart.mjs`) plus one reference block appended strictly after byte 4,096 of `skills/page-layout/SKILL.md` (bytes `0..4096` remain byte-identical). Non-preset pages keep existing rendering and exit codes. Add offline and live-Chrome tests in `test/skills/page-layout/page-layout.test.mjs`. No changes to skill frontmatter, descriptions, install sets, coverage, resolver core, catalog metadata, benchmark rows, or gate baselines.
+
+### Counted runs and decision rule
+
+On the clean commit containing this amendment, run both `--counted --engine core` installations with `--gskills skills`, all 3,008 rows, all four standard setups, `--parity 40 --replay`, no model router, and no paid calls. Keep `@gskills/core@1.2.0+r4` (`ddd57a7dc5c5fee17cd0187e35f22ece20852767ca603d40eca45f98571ff821`), GBrain `54bee78af91a07f14aee87af707d9a72a7592f32` skills tree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`, and installed gstack profiles `50cc296700977b64c8c37ac0dbcb7e6250d1f302`. Pair with `--previous bench/results/plain-english-v4` and its `-all-sets` partner. Archive `swiss-editorial-preset-v4` and `swiss-editorial-preset-v4-all-sets` (`--sets all`) under `bench/results/`.
+
+Require both 3-point wave gates (exit 0 or 3; report release bars separately), 40/40 parity with no errors in every setup, both receipts qualified, and `bun bench/gate.ts bench/results/swiss-editorial-preset-v4 --sets-dir bench/results/swiss-editorial-preset-v4-all-sets` passing all 16 cells including carry against the unchanged `v4-gate-bridge-14` pair (1.00 point cumulative limit). Require exit 0 from `bun bench/recount.ts`. Preserve the measured commit and update the preregistration hash and inventory tests.

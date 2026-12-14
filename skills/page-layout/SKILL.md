@@ -249,6 +249,10 @@ you think is wrong (left as given), and anything the checks warned about that
 you kept on purpose. Sending the files to a printer or to anyone else is the
 user's call: ask first.
 
+## Swiss editorial preset (optional)
+
+For an unbranded `6 × 9 in` editorial PDF (Feature, Memo, Schedule, or Evidence), scaffold a grid and editable starter with `node skills/page-layout/scripts/grid.mjs --preset swiss-editorial [--body 12/16|13/18] --init <mode> --out DIR`. Linking [assets/swiss-editorial.css](assets/swiss-editorial.css) applies `36 pt` sides, `6 × 50 pt` tracks with `12 pt` gutters, paper `#fbfaf5`, ink `#181917`, accent `#b12b16`, and bundled static Inter Display `32/32`, Source Serif 4 `12/16` (or `13/18`), and Inter `9/12` notes, and automatically enables strict preset checks: anti-shrink reflow (`preset-shrink`), decision-first memos (`preset-mode-memo`), phone legibility (`preset-phone-size`), trim (`preset-trim`), structural PDF font embedding (`pdf-unembedded-font`, `pdf-font-inspect-unknown`), and `390 px` phone PDF rasterization via Poppler (`pdftoppm`/`pdffonts`; pass `--no-phone` if Poppler is absent, or ask the user before installing `poppler` / `poppler-utils`). See [assets/swiss-editorial.md](assets/swiss-editorial.md) for mode skeletons, span budgets, equal-scale `chart.mjs` recipes, and error anchors.
+
 ## Hardening notes
 
 - **Prerequisites & browser consent:** Requires Node.js 20+ and Chrome/Chromium 133+ (for CSS `text-box: trim-both cap alphabetic`; `scripts/render.mjs` preflights browser availability/version and refuses before partial renders; never install Chromium without explicit user approval).
