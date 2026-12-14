@@ -1,0 +1,187 @@
+{
+  "schema_version": "1.0.0",
+  "corpus_id": "mr-synth-skill-edit-v1",
+  "reference_lock_sha256": "ce23ea32b55ac5c91f4ca0c05746a104213c73c3c9809cbbde0afb0690261e0c",
+  "solver_id": "deterministic-bm25f-template-heuristic-v1",
+  "external_llm_spend_usd": 0,
+  "slices": {
+    "1": {
+      "slice_size": 1,
+      "total": 1,
+      "passed": 0,
+      "failed": 1,
+      "pass_rate_pct": 0,
+      "stratum_a": {
+        "total": 0,
+        "passed": 0,
+        "failed": 0,
+        "pass_rate_pct": null
+      },
+      "stratum_b": {
+        "total": 1,
+        "passed": 0,
+        "failed": 1,
+        "pass_rate_pct": 0
+      },
+      "by_domain": {
+        "botanical_ops": {
+          "total": 1,
+          "passed": 0,
+          "failed": 1,
+          "pass_rate_pct": 0
+        }
+      },
+      "failure_code_counts": {
+        "CANONICAL_VALUE_MISSING": 2,
+        "STALE_VALUE_RETAINED": 1
+      }
+    },
+    "5": {
+      "slice_size": 5,
+      "total": 5,
+      "passed": 1,
+      "failed": 4,
+      "pass_rate_pct": 20,
+      "stratum_a": {
+        "total": 1,
+        "passed": 1,
+        "failed": 0,
+        "pass_rate_pct": 100
+      },
+      "stratum_b": {
+        "total": 4,
+        "passed": 0,
+        "failed": 4,
+        "pass_rate_pct": 0
+      },
+      "by_domain": {
+        "botanical_ops": {
+          "total": 2,
+          "passed": 1,
+          "failed": 1,
+          "pass_rate_pct": 50
+        },
+        "railway_timetables": {
+          "total": 1,
+          "passed": 0,
+          "failed": 1,
+          "pass_rate_pct": 0
+        },
+        "observatory_checklists": {
+          "total": 1,
+          "passed": 0,
+          "failed": 1,
+          "pass_rate_pct": 0
+        },
+        "library_cataloging": {
+          "total": 1,
+          "passed": 0,
+          "failed": 1,
+          "pass_rate_pct": 0
+        }
+      },
+      "failure_code_counts": {
+        "CANONICAL_VALUE_MISSING": 10,
+        "STALE_VALUE_RETAINED": 5
+      }
+    },
+    "20": {
+      "slice_size": 20,
+      "total": 20,
+      "passed": 7,
+      "failed": 13,
+      "pass_rate_pct": 35,
+      "stratum_a": {
+        "total": 4,
+        "passed": 4,
+        "failed": 0,
+        "pass_rate_pct": 100
+      },
+      "stratum_b": {
+        "total": 16,
+        "passed": 3,
+        "failed": 13,
+        "pass_rate_pct": 18.75
+      },
+      "by_domain": {
+        "botanical_ops": {
+          "total": 5,
+          "passed": 1,
+          "failed": 4,
+          "pass_rate_pct": 20
+        },
+        "railway_timetables": {
+          "total": 5,
+          "passed": 2,
+          "failed": 3,
+          "pass_rate_pct": 40
+        },
+        "observatory_checklists": {
+          "total": 5,
+          "passed": 2,
+          "failed": 3,
+          "pass_rate_pct": 40
+        },
+        "library_cataloging": {
+          "total": 5,
+          "passed": 2,
+          "failed": 3,
+          "pass_rate_pct": 40
+        }
+      },
+      "failure_code_counts": {
+        "CANONICAL_VALUE_MISSING": 34,
+        "STALE_VALUE_RETAINED": 17
+      }
+    },
+    "100": {
+      "slice_size": 100,
+      "total": 100,
+      "passed": 29,
+      "failed": 71,
+      "pass_rate_pct": 29,
+      "stratum_a": {
+        "total": 20,
+        "passed": 20,
+        "failed": 0,
+        "pass_rate_pct": 100
+      },
+      "stratum_b": {
+        "total": 80,
+        "passed": 9,
+        "failed": 71,
+        "pass_rate_pct": 11.25
+      },
+      "by_domain": {
+        "botanical_ops": {
+          "total": 25,
+          "passed": 5,
+          "failed": 20,
+          "pass_rate_pct": 20
+        },
+        "railway_timetables": {
+          "total": 25,
+          "passed": 8,
+          "failed": 17,
+          "pass_rate_pct": 32
+        },
+        "observatory_checklists": {
+          "total": 25,
+          "passed": 8,
+          "failed": 17,
+          "pass_rate_pct": 32
+        },
+        "library_cataloging": {
+          "total": 25,
+          "passed": 8,
+          "failed": 17,
+          "pass_rate_pct": 32
+        }
+      },
+      "failure_code_counts": {
+        "CANONICAL_VALUE_MISSING": 176,
+        "STALE_VALUE_RETAINED": 88
+      }
+    }
+  }
+}
