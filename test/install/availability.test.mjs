@@ -922,4 +922,45 @@ describe('skill availability remedies, sets --skills, PDF readiness, malformed m
     expect(caught?.code).toBe('GSKILLS_METADATA_UNREADABLE');
     expect(caught?.side).toBe('none');
   });
+
+  test('grok-bot reserved_name skip does not leak into non-grok-bot harness availability remediation', () => {
+    const root = testDir('gb-reserved-no-leak');
+    const env = makeStandaloneEnv(root, FAKE_CODEX);
+    const paths = gskillsPaths(env);
+
+    const rInst = install(REPO, ['--standalone', '--harness', 'codex', '--set', 'default,documents', '--yes', '--no-schedule'], env);
+    expect(rInst.status, rInst.out).toBe(0);
+
+    // Record a locally shadowed skill on codex AND a Grok Bot reserved_name skip for the same skill.
+    const wfDir = path.join(root, 'grok-workflows');
+    fs.mkdirSync(wfDir, { recursive: true });
+    const st = readJson(paths.state);
+    st.harnesses['grok-bot'] = {
+      status: 'installed',
+      workflows_dir: wfDir,
+      selected_sets: ['default', 'documents'],
+      skipped: { 'qr-code': 'reserved_name' },
+    };
+    st.skipped = [{ name: 'qr-code', where: [path.join(root, 'codex-user-copy', 'qr-code')] }];
+    if (st.skills?.['qr-code']) st.skills['qr-code'].left_out = ['codex'];
+    writeJson(paths.state, st);
+    fs.rmSync(path.join(paths.skills, 'qr-code'), { recursive: true, force: true });
+
+    // Inspecting codex reports the local host-shadowed remediation, NOT Grok Bot's --grok-bot-reserved flag.
+    const codexRes = gskills(['skills', 'resolve', 'qr-code', '--harness', 'codex', '--json'], env);
+    expect(codexRes.status).toBe(1);
+    const codexAvail = jsonError(codexRes).context.availability;
+    expect(codexAvail.status).toBe('host_shadowed');
+    expect(codexAvail.message).not.toContain('Grok Bot');
+    expect(codexAvail.commands.join(' ')).not.toContain('--grok-bot-reserved');
+    expect(codexAvail.commands[0]).toContain('gskills add');
+
+    // Explicit --harness grok-bot still reports the Grok Bot reserved_name message.
+    const gbRes = gskills(['skills', 'resolve', 'qr-code', '--harness', 'grok-bot', '--json'], env);
+    expect(gbRes.status).toBe(1);
+    const gbAvail = jsonError(gbRes).context.availability;
+    expect(gbAvail.status).toBe('host_shadowed');
+    expect(gbAvail.message).toContain('Grok Bot');
+    expect(gbAvail.commands[0]).toContain('--grok-bot-reserved');
+  });
 });

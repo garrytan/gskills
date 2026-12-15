@@ -1374,3 +1374,152 @@ test('restoreJournal transitions phase-monotonically out of rollback_incomplete 
   expect(jC.ops.find((o) => o.id === 'op-resolved').status).toBe('rolled_back');
   expect(jC.unhandled_ops.map((u) => u.id)).toEqual(['op-still-unhandled']);
 }, 60_000);
+
+test('openclaw_plugin pending op blocks non-forced rollback on foreign registration and --force cleans unsafe non-prior managed paths', () => {
+  const makeFixture = (label, { hadPriorRegistration, registerAtTarget = false }) => {
+    const root = testDir('rb-pending-foreign-' + label);
+    const env = makeEnv(root);
+    const stateDir = path.join(root, 'openclaw-state');
+    const targetDir = path.join(root, 'target-plugin');
+    const foreignDir = path.join(root, 'foreign-plugin');
+    const binDir = path.join(root, 'bin');
+    const logFile = path.join(root, 'openclaw-calls.log');
+    const cfgPath = path.join(stateDir, 'openclaw.json');
+    fs.mkdirSync(stateDir, { recursive: true });
+    fs.mkdirSync(targetDir, { recursive: true });
+    fs.mkdirSync(foreignDir, { recursive: true });
+    fs.mkdirSync(binDir, { recursive: true });
+
+    const ocBin = path.join(binDir, 'openclaw');
+    fs.writeFileSync(ocBin, [
+      '#!/usr/bin/env node',
+      'const fs = require("node:fs");',
+      'const logFile = ' + JSON.stringify(logFile) + ';',
+      'const cfgPath = ' + JSON.stringify(cfgPath) + ';',
+      'const args = process.argv.slice(2);',
+      'fs.appendFileSync(logFile, JSON.stringify(args) + String.fromCharCode(10));',
+      'const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8"));',
+      'if (args[0] === "plugins" && args[1] === "uninstall") {',
+      '  delete cfg.plugins?.installs?.["gskills-skill-resolver"];',
+      '  fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2));',
+      '} else if (args[0] === "config" && args[1] === "unset" && args[2] === "plugins.entries.gskills-skill-resolver") {',
+      '  delete cfg.plugins?.entries?.["gskills-skill-resolver"];',
+      '  fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2));',
+      '} else if (args[0] === "config" && args[1] === "set" && args[2] === "plugins.entries.gskills-skill-resolver.enabled") {',
+      '  cfg.plugins.entries["gskills-skill-resolver"].enabled = (args[3] === "true");',
+      '  fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2));',
+      '}',
+      'process.exit(0);',
+    ].join('\n') + '\n', { mode: 0o755 });
+
+    const regDir = registerAtTarget ? targetDir : foreignDir;
+    writeJson(cfgPath, {
+      plugins: {
+        installs: { [OPENCLAW_RESOLVER_PLUGIN_ID]: { installPath: regDir, sourcePath: regDir } },
+        entries: { [OPENCLAW_RESOLVER_PLUGIN_ID]: { enabled: true, hooks: { allowConversationAccess: true } } },
+        load: { paths: [regDir] },
+      },
+    });
+
+    const priorFiles = {
+      'openclaw.plugin.json': '{"id":"gskills-skill-resolver","version":"1.0.0"}\n',
+      'package.json': '{"name":"gskills-skill-resolver","version":"1.0.0"}\n',
+      'index.js': '// prior index\n',
+      'worker.js': '// prior worker\n',
+    };
+    for (const [k, v] of Object.entries(priorFiles)) {
+      fs.writeFileSync(path.join(targetDir, k), v);
+    }
+
+    const op = {
+      id: 'op-pending-' + label,
+      kind: 'openclaw_plugin',
+      status: 'pending',
+      target: targetDir,
+      before: {
+        existed: true,
+        had_prior_registration: hadPriorRegistration,
+        had_prior_files: true,
+        prior_files: priorFiles,
+        entry_before: hadPriorRegistration ? { enabled: false } : null,
+        state_dir: stateDir,
+      },
+      meta: { state_dir: stateDir, allow_entry_added: false, intended_file_digests: {} },
+    };
+    const ocEnv = { ...env, PATH: binDir + ':' + (env.PATH ?? ''), OPENCLAW_STATE_DIR: stateDir };
+    const readCalls = () => (fs.existsSync(logFile)
+      ? fs.readFileSync(logFile, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l))
+      : []);
+    return { root, targetDir, foreignDir, cfgPath, op, ocEnv, readCalls, paths: gskillsPaths(ocEnv) };
+  };
+
+  // Case A: pending op with !had_prior_registration must block non-forced rollback when a foreign plugin is registered
+  const a = makeFixture('no-prior', { hadPriorRegistration: false });
+  expect(() => rollbackOpenclawPluginOp(a.op, { paths: a.paths, env: a.ocEnv, force: false })).toThrow(/Cannot verify the OpenClaw plugin registration/);
+  expect(a.readCalls()).toEqual([]);
+  const cfgA = readJson(a.cfgPath);
+  expect(cfgA.plugins.installs[OPENCLAW_RESOLVER_PLUGIN_ID].installPath).toBe(a.foreignDir);
+  expect(cfgA.plugins.entries[OPENCLAW_RESOLVER_PLUGIN_ID].enabled).toBe(true);
+
+  // Case B: pending op with had_prior_registration (entry_before disabled) must also block instead of mutating foreign plugin
+  const b = makeFixture('had-prior', { hadPriorRegistration: true });
+  expect(() => rollbackOpenclawPluginOp(b.op, { paths: b.paths, env: b.ocEnv, force: false })).toThrow(/Cannot verify the OpenClaw plugin registration/);
+  expect(b.readCalls()).toEqual([]);
+  expect(readJson(b.cfgPath).plugins.entries[OPENCLAW_RESOLVER_PLUGIN_ID].enabled).toBe(true);
+
+  // Case C (positive control): same-target registration still restores cleanly without --force
+  const c = makeFixture('same-target', { hadPriorRegistration: false, registerAtTarget: true });
+  const resC = rollbackOpenclawPluginOp(c.op, { paths: c.paths, env: c.ocEnv, force: false });
+  expect(resC.status).toBe('restored');
+  expect(c.readCalls().some((argv) => argv[0] === 'plugins' && argv[1] === 'uninstall')).toBe(true);
+  expect(readJson(c.cfgPath).plugins.installs[OPENCLAW_RESOLVER_PLUGIN_ID]).toBeUndefined();
+
+  // Case D: --force cleans up a symlink at a non-prior managed name without touching its target, and replaces a symlinked empty-prior target
+  const rootD = testDir('rb-force-unsafe-managed');
+  const envD = makeEnv(rootD);
+  const stateDirD = path.join(rootD, 'openclaw-state');
+  const targetD = path.join(rootD, 'target-non-prior');
+  const outsideFile = path.join(rootD, 'outside-precious.txt');
+  fs.mkdirSync(stateDirD, { recursive: true });
+  fs.mkdirSync(targetD, { recursive: true });
+  writeJson(path.join(stateDirD, 'openclaw.json'), { plugins: {} });
+  fs.writeFileSync(outsideFile, 'do-not-delete\n');
+  const partialPrior = {
+    'openclaw.plugin.json': '{"id":"gskills-skill-resolver","version":"1.0.0"}\n',
+    'package.json': '{"name":"gskills-skill-resolver","version":"1.0.0"}\n',
+    'index.js': '// prior index\n',
+  };
+  for (const [k, v] of Object.entries(partialPrior)) fs.writeFileSync(path.join(targetD, k), v);
+  fs.symlinkSync(outsideFile, path.join(targetD, 'worker.js'));
+  const opD = {
+    id: 'op-force-symlink-non-prior',
+    kind: 'openclaw_plugin',
+    status: 'applied',
+    target: targetD,
+    before: { existed: true, had_prior_registration: false, had_prior_files: true, prior_files: partialPrior, state_dir: stateDirD },
+    meta: { state_dir: stateDirD, allow_entry_added: false, intended_file_digests: {} },
+  };
+  expect(() => rollbackOpenclawPluginOp(opD, { paths: gskillsPaths(envD), env: { ...envD, OPENCLAW_STATE_DIR: stateDirD }, force: false }))
+    .toThrow(/refusing to overwrite concurrent edits/);
+  const resD = rollbackOpenclawPluginOp(opD, { paths: gskillsPaths(envD), env: { ...envD, OPENCLAW_STATE_DIR: stateDirD }, force: true });
+  expect(resD.status).toBe('restored');
+  expect(fs.lstatSync(path.join(targetD, 'worker.js'), { throwIfNoEntry: false })).toBeUndefined();
+  expect(fs.readFileSync(outsideFile, 'utf8')).toBe('do-not-delete\n');
+
+  const emptyTarget = path.join(rootD, 'empty-prior-target');
+  fs.symlinkSync(outsideFile, emptyTarget);
+  const opEmpty = {
+    id: 'op-force-empty-prior-symlink',
+    kind: 'openclaw_plugin',
+    status: 'applied',
+    target: emptyTarget,
+    before: { existed: true, had_prior_registration: false, had_prior_files: false, prior_files: {}, state_dir: stateDirD },
+    meta: { state_dir: stateDirD, allow_entry_added: false, intended_file_digests: {} },
+  };
+  expect(() => rollbackOpenclawPluginOp(opEmpty, { paths: gskillsPaths(envD), env: { ...envD, OPENCLAW_STATE_DIR: stateDirD }, force: false }))
+    .toThrow(/no longer a regular directory/);
+  const resEmpty = rollbackOpenclawPluginOp(opEmpty, { paths: gskillsPaths(envD), env: { ...envD, OPENCLAW_STATE_DIR: stateDirD }, force: true });
+  expect(resEmpty.status).toBe('restored');
+  expect(fs.lstatSync(emptyTarget).isDirectory()).toBe(true);
+  expect(fs.readFileSync(outsideFile, 'utf8')).toBe('do-not-delete\n');
+}, 60_000);
