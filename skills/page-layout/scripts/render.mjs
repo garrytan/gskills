@@ -131,12 +131,13 @@ function buildInlinedSwissCss() {
   return swissText.replace(/@import\s+url\((["']?)fonts\.css\1\)\s*;/, () => fontsText);
 }
 
+const isPlainFileName = f => typeof f === 'string' && f.length > 0 && f === basename(f) && !f.includes('/') && !f.includes('\\') && f !== '.' && f !== '..';
 const manifestPath = join(out, '.page-layout-outputs.json');
 const ownedOutputs = new Set();
 let outputsWritten = false;
 try {
   const m = JSON.parse(readFileSync(manifestPath, 'utf8'));
-  if (m && m.generator === 'page-layout render.mjs' && Array.isArray(m.files)) for (const f of m.files) ownedOutputs.add(f);
+  if (m && m.generator === 'page-layout render.mjs' && Array.isArray(m.files)) for (const f of m.files) if (isPlainFileName(f)) ownedOutputs.add(f);
 } catch {}
 const flushManifest = () => {
   if (!outputsWritten) return;
@@ -515,9 +516,10 @@ try {
             report.issues.push({ sev: 'error', check: 'pagination', page: 0, where: '', msg: 'pdftoppm rendered ' + emitted.length + ' PDF pages but the document has ' + dims2.length + ' page elements; something spills past a page, or the @page size does not match the page box' });
           }
           // Prune previously owned phone outputs for this stem so shrinking page count never leaves stale images behind.
-          const phonePrefix = stem + '-phone-';
+          const stemRe = stem.replace(/[.*+?^$()|[\]\\{}]/g, '\\$&');
+          const phoneFileRe = new RegExp('^' + stemRe + '-phone-(?:p\\d+|contact(?:-\\d+)?)\\.png$');
           for (const prev of [...ownedOutputs]) {
-            if (prev.startsWith(phonePrefix) && prev.endsWith('.png')) {
+            if (isPlainFileName(prev) && phoneFileRe.test(prev)) {
               rmSync(join(out, prev), { force: true });
               ownedOutputs.delete(prev);
             }

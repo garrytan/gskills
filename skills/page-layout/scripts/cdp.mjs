@@ -79,7 +79,7 @@ export async function inlineIncludes(b, page) {
       'title', 'desc', 'link', 'math', 'form', 'input', 'button', 'select',
       'option', 'applet', 'frame', 'frameset', 'portal', 'fencedframe',
     ]);
-    const URL_ATTRS = new Set(['href', 'src', 'data', 'action', 'formaction', 'poster']);
+    const URL_ATTRS = new Set(['href', 'src', 'srcset', 'data', 'action', 'formaction', 'poster']);
     const SAFE_DATA = ['data:image/png;', 'data:image/png,', 'data:image/jpeg;', 'data:image/jpeg,', 'data:image/jpg;', 'data:image/jpg,', 'data:image/webp;', 'data:image/webp,', 'data:image/gif;', 'data:image/gif,', 'data:image/avif;', 'data:image/avif,'];
     const BS = String.fromCharCode(92);
     const SQ = String.fromCharCode(39);
@@ -89,8 +89,24 @@ export async function inlineIncludes(b, page) {
       if (compact.startsWith('data:')) return !SAFE_DATA.some(p => compact.startsWith(p));
       return false;
     };
+    const isBadSrcset = (val) => {
+      const parts = String(val || '').split(',');
+      for (let i = 0; i < parts.length; i++) {
+        let cand = parts[i].trim();
+        if (!cand) continue;
+        const lower = [...cand].filter(ch => ch.charCodeAt(0) > 32).join('').toLowerCase();
+        if (lower.startsWith('data:') && i + 1 < parts.length && !lower.includes(',')) {
+          cand = cand + ',' + parts[++i];
+        }
+        const url = cand.trim().split(new RegExp(BS + 's+'))[0] || '';
+        if (isBadUrl(url)) return true;
+      }
+      return false;
+    };
     const sanitizeCss = (cssText) => {
-      let out = String(cssText || '').split('<').join(BS + '3c ');
+      const raw = String(cssText || '');
+      if (raw.includes(BS) || new RegExp('(?:-webkit-)?image-set' + BS + 's*' + BS + '(', 'i').test(raw)) return '';
+      let out = raw.split('<').join(BS + '3c ');
       out = out.replace(new RegExp('@import', 'gi'), '/*blocked-import*/');
       out = out.replace(new RegExp('expression' + BS + 's*' + BS + '(', 'gi'), '/*blocked-expr*/(');
       out = out.replace(new RegExp('url' + BS + 's*' + BS + '(([^)]*)' + BS + ')', 'gi'), (m, inner) => {
@@ -131,7 +147,7 @@ export async function inlineIncludes(b, page) {
               continue;
             }
             if (base === 'style') { attr.value = sanitizeCss(attr.value); continue; }
-            if (URL_ATTRS.has(base) && isBadUrl(attr.value)) child.removeAttributeNode(attr);
+            if (URL_ATTRS.has(base) && (base === 'srcset' ? isBadSrcset(attr.value) : isBadUrl(attr.value))) child.removeAttributeNode(attr);
           }
           if (tag === 'style') {
             child.textContent = sanitizeCss(child.textContent);

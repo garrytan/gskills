@@ -449,17 +449,23 @@ export function inspectPdfFonts(input) {
   };
 
   const mergeDictEntry = (parentDict, childDict, key) => {
-    const p = parentDict ? resolveObj(parentDict.map[key]) : null;
-    const c = childDict ? resolveObj(childDict.map[key]) : null;
+    const pRaw = parentDict ? parentDict.map[key] : undefined;
+    const cRaw = childDict ? childDict.map[key] : undefined;
+    const p = pRaw != null ? resolveObj(pRaw) : null;
+    const c = cRaw != null ? resolveObj(cRaw) : null;
+    if ((pRaw != null && (!p || p.type !== "dict")) || (cRaw != null && (!c || c.type !== "dict"))) {
+      parseError = "unresolvable /" + key + " resource dictionary";
+      return null;
+    }
     if (!p && !c) return null;
     const merged = Object.create(null);
-    if (p && p.type === "dict") Object.assign(merged, p.map);
-    if (c && c.type === "dict") Object.assign(merged, c.map);
+    if (p) Object.assign(merged, p.map);
+    if (c) Object.assign(merged, c.map);
     return { type: "dict", map: merged };
   };
 
   const mergeResources = (parentRes, childResRaw) => {
-    if (childResRaw == null) return parentRes;
+    if (parseError || childResRaw == null) return parentRes;
     const childRes = resolveObj(childResRaw);
     if (!childRes || childRes.type !== "dict") {
       parseError = "unresolvable /Resources dictionary";
@@ -467,12 +473,11 @@ export function inspectPdfFonts(input) {
     }
     if (!parentRes) return childRes;
     const map = Object.assign(Object.create(null), parentRes.map, childRes.map);
-    const font = mergeDictEntry(parentRes, childRes, "Font");
-    if (font) map.Font = font;
-    const xobj = mergeDictEntry(parentRes, childRes, "XObject");
-    if (xobj) map.XObject = xobj;
-    const pat = mergeDictEntry(parentRes, childRes, "Pattern");
-    if (pat) map.Pattern = pat;
+    for (const key of ["Font", "XObject", "Pattern"]) {
+      const merged = mergeDictEntry(parentRes, childRes, key);
+      if (parseError) return null;
+      if (merged) map[key] = merged;
+    }
     return { type: "dict", map };
   };
 
@@ -602,6 +607,7 @@ export function inspectPdfFonts(input) {
 
     const nextAncestors = refKey != null ? new Set([...ancestors, refKey]) : ancestors;
     const curRes = mergeResources(inheritedRes, node.map.Resources);
+    if (parseError) return;
     const curBox = parseMediaBox(node.map.MediaBox) || inheritedMediaBox;
     const typeName = nameOf(node.map.Type);
 

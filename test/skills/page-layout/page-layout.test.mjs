@@ -663,6 +663,42 @@ describe("page-layout swiss-editorial preset and structural PDF checks", () => {
     expect(rDangFont.allEmbedded).toBeNull();
     expect(rDangFont.parseError).toContain("font");
 
+    // Inherited /Resources merge fails closed on dangling or non-dict /Font, /XObject, and /Pattern entries.
+    const rMergeDangFont = inspectPdfFonts(buildMinimalPdf([
+      [1, "<< /Type /Catalog /Pages 2 0 R >>"],
+      [2, "<< /Type /Pages /Count 1 /MediaBox [0 0 432 648] /Resources << /Font << /F1 4 0 R >> >> /Kids [3 0 R] >>"],
+      [3, "<< /Type /Page /Parent 2 0 R /Resources << /Font 99 0 R >> >>"],
+      [4, "<< /Type /Font /Subtype /TrueType /BaseFont /Inter /FontDescriptor 5 0 R >>"],
+      [5, "<< /Type /FontDescriptor /FontName /Inter /FontFile2 6 0 R >>"],
+      [6, "<< /Length 4 >>\nstream\nFONT\nendstream"],
+    ], 1));
+    expect(rMergeDangFont.allEmbedded).toBeNull();
+    expect(rMergeDangFont.parseError).toContain("/Font");
+
+    const rMergeBadParentFont = inspectPdfFonts(buildMinimalPdf([
+      [1, "<< /Type /Catalog /Pages 2 0 R >>"],
+      [2, "<< /Type /Pages /Count 1 /MediaBox [0 0 432 648] /Resources << /Font 123 >> /Kids [3 0 R] >>"],
+      [3, "<< /Type /Page /Parent 2 0 R /Resources << /ProcSet [/PDF] >> >>"],
+    ], 1));
+    expect(rMergeBadParentFont.allEmbedded).toBeNull();
+    expect(rMergeBadParentFont.parseError).toContain("/Font");
+
+    const rMergeDangXObj = inspectPdfFonts(buildMinimalPdf([
+      [1, "<< /Type /Catalog /Pages 2 0 R >>"],
+      [2, "<< /Type /Pages /Count 1 /MediaBox [0 0 432 648] /Resources << /ProcSet [/PDF] >> /Kids [3 0 R] >>"],
+      [3, "<< /Type /Page /Parent 2 0 R /Resources << /XObject 88 0 R >> >>"],
+    ], 1));
+    expect(rMergeDangXObj.allEmbedded).toBeNull();
+    expect(rMergeDangXObj.parseError).toContain("/XObject");
+
+    const rMergeDangPat = inspectPdfFonts(buildMinimalPdf([
+      [1, "<< /Type /Catalog /Pages 2 0 R >>"],
+      [2, "<< /Type /Pages /Count 1 /MediaBox [0 0 432 648] /Resources << /ProcSet [/PDF] >> /Kids [3 0 R] >>"],
+      [3, "<< /Type /Page /Parent 2 0 R /Resources << /Pattern 77 0 R >> >>"],
+    ], 1));
+    expect(rMergeDangPat.allEmbedded).toBeNull();
+    expect(rMergeDangPat.parseError).toContain("/Pattern");
+
     // /Pattern resource carrying an unembedded font is detected as unembedded.
     const rPat = inspectPdfFonts(buildMinimalPdf([
       [1, "<< /Type /Catalog /Pages 2 0 R >>"],
@@ -1267,6 +1303,102 @@ describe("page-layout swiss-editorial preset and structural PDF checks", () => {
       const npcIssues = JSON.parse(readFileSync(join(dir, "o-npc", "memo-nonpreset-cover-report.json"), "utf8")).issues;
       expect(npcIssues.some(i => i.check === "preset-mode-memo")).toBe(true);
       expect(npcIssues.some(i => i.check === "preset-shrink")).toBe(true);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }, 180000);
+
+  test.skipIf(!chrome)("Narrow fix regressions: visibility override, mixed inline+block textEls, phone pruning safety, and CSS escape/image-set/srcset sanitization", () => {
+    const dir = mkdtempSync(join(tmpdir(), "pl-narrow-reg-"));
+    try {
+      const fontsCssUrl = pathToFileURL(join(scripts, "..", "assets", "fonts.css")).href;
+
+      // 1. visibility:visible descendant inside visibility:hidden ancestor is caught on both plain and preset pages.
+      writeFileSync(join(dir, "vis-plain.html"),
+        '<!doctype html><html><head><link rel="stylesheet" href="' + fontsCssUrl + '"><style>@page{size:6in 9in;margin:0}body{margin:0}.page{width:6in;height:9in;padding:36pt;box-sizing:border-box;font-family:"Inter Text",sans-serif}</style></head><body>' +
+        '<section class="page"><div style="visibility:hidden"><p style="visibility:visible;font-size:4pt;line-height:12pt">Tiny visible override</p></div></section></body></html>'
+      );
+      const rVisPlain = node("render.mjs", [join(dir, "vis-plain.html"), "--out", join(dir, "o-vp"), "--no-sandbox"]);
+      expect(rVisPlain.status).toBe(1);
+      expect(JSON.parse(readFileSync(join(dir, "o-vp", "vis-plain-report.json"), "utf8")).issues.some(i => i.check === "min-size")).toBe(true);
+
+      writeFileSync(join(dir, "vis-preset.html"),
+        '<!doctype html><html><head><link rel="stylesheet" href="' + swissCssUrl + '"><style>@media print{body{visibility:hidden}.page{visibility:visible}}</style></head><body>' +
+        '<section class="page se-page" style="padding:36pt"><div class="se-body"><p style="font-size:4pt;line-height:12pt">Print override shrunk prose</p></div></section></body></html>'
+      );
+      const rVisPreset = node("render.mjs", [join(dir, "vis-preset.html"), "--out", join(dir, "o-vpr"), "--no-phone", "--no-sandbox"]);
+      expect(rVisPreset.status).toBe(1);
+      const vprIssues = JSON.parse(readFileSync(join(dir, "o-vpr", "vis-preset-report.json"), "utf8")).issues;
+      expect(vprIssues.some(i => i.check === "min-size")).toBe(true);
+      expect(vprIssues.some(i => i.check === "preset-shrink")).toBe(true);
+      expect(vprIssues.some(i => i.check === "preset-phone-size")).toBe(true);
+
+      // 2. Mixed inline+block containers: shrunk span beside block, shrunk inline-block beside p, and shrunk direct text beside h2 are all caught.
+      writeFileSync(join(dir, "mixed-span.html"),
+        '<!doctype html><html><head><link rel="stylesheet" href="' + swissCssUrl + '"></head><body>' +
+        '<section class="page se-page" style="padding:36pt"><div class="se-body"><span style="font-size:6pt;line-height:16pt">Shrunk inline span</span><div><p>Regular sibling paragraph.</p></div></div></section></body></html>'
+      );
+      const rMixSpan = node("render.mjs", [join(dir, "mixed-span.html"), "--out", join(dir, "o-ms"), "--no-phone", "--no-sandbox"]);
+      expect(rMixSpan.status).toBe(1);
+      const msIssues = JSON.parse(readFileSync(join(dir, "o-ms", "mixed-span-report.json"), "utf8")).issues;
+      expect(msIssues.some(i => i.check === "min-size")).toBe(true);
+      expect(msIssues.some(i => i.check === "preset-shrink")).toBe(true);
+
+      writeFileSync(join(dir, "mixed-ib.html"),
+        '<!doctype html><html><head><link rel="stylesheet" href="' + swissCssUrl + '"></head><body>' +
+        '<section class="page se-page" style="padding:36pt"><div class="se-body"><div style="display:inline-block;font-size:6pt;line-height:16pt">Shrunk inline-block</div><p>Regular sibling paragraph.</p></div></section></body></html>'
+      );
+      const rMixIb = node("render.mjs", [join(dir, "mixed-ib.html"), "--out", join(dir, "o-mib"), "--no-phone", "--no-sandbox"]);
+      expect(rMixIb.status).toBe(1);
+      expect(JSON.parse(readFileSync(join(dir, "o-mib", "mixed-ib-report.json"), "utf8")).issues.some(i => i.check === "preset-shrink")).toBe(true);
+
+      writeFileSync(join(dir, "mixed-direct.html"),
+        '<!doctype html><html><head><link rel="stylesheet" href="' + swissCssUrl + '"></head><body>' +
+        '<section class="page se-page" style="padding:36pt"><div class="se-body" style="font-size:5pt;line-height:16pt">Shrunk direct text<h2>Heading</h2></div></section></body></html>'
+      );
+      const rMixDir = node("render.mjs", [join(dir, "mixed-direct.html"), "--out", join(dir, "o-mdir"), "--no-phone", "--no-sandbox"]);
+      expect(rMixDir.status).toBe(1);
+      const mdirIssues = JSON.parse(readFileSync(join(dir, "o-mdir", "mixed-direct-report.json"), "utf8")).issues;
+      expect(mdirIssues.some(i => i.check === "min-size")).toBe(true);
+      expect(mdirIssues.some(i => i.check === "preset-shrink")).toBe(true);
+
+      // 3. Phone pruning rejects traversal & non-string manifest entries and preserves sibling -phone-v2 outputs while pruning stale owned phone pages.
+      const pruneDir = join(dir, "prune-case");
+      const pruneOut = join(pruneDir, "out");
+      mkdirSync(pruneOut, { recursive: true });
+      writeFileSync(join(pruneDir, "victim.png"), "VICTIM");
+      writeFileSync(join(pruneOut, "page-phone-v2-p1.png"), "SIBLING");
+      writeFileSync(join(pruneOut, "page-phone-p2.png"), "STALE");
+      writeFileSync(join(pruneOut, ".page-layout-outputs.json"), JSON.stringify({
+        generator: "page-layout render.mjs",
+        files: [123, null, "page-phone-/../victim.png", "page-phone-v2-p1.png", "page-phone-p2.png"],
+      }));
+      expect(node("grid.mjs", ["--preset", "swiss-editorial", "--init", "memo", "--out", pruneDir, "--no-sandbox"]).status).toBe(0);
+      const rPrune = node("render.mjs", [join(pruneDir, "page.html"), "--strict", "--out", pruneOut, "--no-sandbox"]);
+      expect(rPrune.status).toBe(0);
+      expect(readFileSync(join(pruneDir, "victim.png"), "utf8")).toBe("VICTIM");
+      expect(readFileSync(join(pruneOut, "page-phone-v2-p1.png"), "utf8")).toBe("SIBLING");
+      expect(existsSync(join(pruneOut, "page-phone-p2.png"))).toBe(false);
+      expect(existsSync(join(pruneOut, "page-phone-p1.png"))).toBe(true);
+
+      // 4. inlineIncludes rejects CSS backslash escapes (@\69 mport, \64 ata:), image-set(), and unsafe srcset candidates while keeping benign styles.
+      writeFileSync(join(dir, "css-bypass.svg"),
+        '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="40" viewBox="0 0 120 40">' +
+        '<style>@\\69 mport url("https://example.invalid/x.css"); .a{background:url("\\64 ata:image/svg+xml,<svg/>")}</style>' +
+        '<style>.b{background:image-set(url("https://example.invalid/y.png") 1x)}</style>' +
+        '<style>.ok{fill:#222}</style>' +
+        '<foreignObject x="0" y="0" width="120" height="40"><div xmlns="http://www.w3.org/1999/xhtml"><img alt="" width="1" height="1" style="width:0.5px;height:0.5px" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" srcset="safe.png 1x, data:image/svg+xml,<svg/> 2x"></div></foreignObject>' +
+        '<text class="ok" x="4" y="24" font-family="Inter Text" font-size="11">Sanitized ok</text></svg>'
+      );
+      writeFileSync(join(dir, "css-bypass.html"),
+        '<!doctype html><html><head><link rel="stylesheet" href="' + fontsCssUrl + '"><style>@page{size:6in 9in;margin:0}body{margin:0}.page{width:6in;height:9in;padding:36pt;box-sizing:border-box;font-family:"Inter Text",sans-serif;font-size:12pt;line-height:16pt}</style></head><body>' +
+        '<section class="page"><p>Sanitizer check.</p><div data-include="css-bypass.svg"></div></section></body></html>'
+      );
+      const rCss = node("render.mjs", [join(dir, "css-bypass.html"), "--out", join(dir, "o-css"), "--no-sandbox"]);
+      expect(rCss.status).toBe(0);
+      const cssSt = readFileSync(join(dir, "css-bypass.standalone.html"), "utf8");
+      expect(cssSt).toContain(".ok{fill:#222}");
+      expect(cssSt).not.toContain("example.invalid");
+      expect(cssSt).not.toContain("image-set");
+      expect(cssSt).not.toContain("srcset");
     } finally { rmSync(dir, { recursive: true, force: true }); }
   }, 180000);
 });

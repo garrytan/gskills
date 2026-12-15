@@ -17,9 +17,11 @@
   const pageNo = el => pages.indexOf(el.closest('.page')) + 1;
   const add = (sev, check, el, msg) => issues.push({ sev, check, page: el ? pageNo(el) : 0, where: desc(el), msg });
   const visible = el => {
+    const selfCs = getComputedStyle(el);
+    if (selfCs.visibility === 'hidden' || selfCs.visibility === 'collapse') return false;
     for (let cur = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
-      const cs = getComputedStyle(cur);
-      if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) <= 0) return false;
+      const cs = cur === el ? selfCs : getComputedStyle(cur);
+      if (cs.display === 'none' || parseFloat(cs.opacity) <= 0) return false;
     }
     return true;
   };
@@ -98,7 +100,7 @@
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     let n;
     while ((n = walker.nextNode())) {
-      if (!n.parentElement || !visible(n.parentElement)) continue;
+      if (!n.parentElement || n.parentElement.closest('svg, style, script, title') || !visible(n.parentElement) || ownedByOther(el, n.parentElement)) continue;
       const re = /\S+/g; let m;
       while ((m = re.exec(n.data))) {
         const r = document.createRange();
@@ -121,11 +123,31 @@
     return { ws, ls };
   }
   const directText = el => [...el.childNodes].some(n => n.nodeType === 3 && n.data.trim());
-  const hasInlineText = el => directText(el) || [...el.children].some(c => !c.matches('svg, style, script, title') && visible(c) && /^inline|^contents$/.test(getComputedStyle(c).display) && hasInlineText(c));
-  const textEls = [...new Set([...document.querySelectorAll('.page p, .page h1, .page h2, .page h3, .page h4, .page h5, .page h6, .page li, .page figcaption, .page blockquote, .page dt, .page dd, .page td, .page th'),
-    ...[...document.querySelectorAll('.page *')].filter(el => hasInlineText(el) && !/^inline|^contents$/.test(getComputedStyle(el).display) && !el.closest('svg'))])]
+  const isPureInline = el => /^(?:inline|contents)$/.test(getComputedStyle(el).display);
+  const hasInlineText = el => directText(el) || [...el.children].some(c => !c.matches('svg, style, script, title') && visible(c) && isPureInline(c) && hasInlineText(c));
+  const baseTextEls = [...new Set([...document.querySelectorAll('.page p, .page h1, .page h2, .page h3, .page h4, .page h5, .page h6, .page li, .page figcaption, .page blockquote, .page dt, .page dd, .page td, .page th'),
+    ...[...document.querySelectorAll('.page *')].filter(el => hasInlineText(el) && !isPureInline(el) && !el.closest('svg'))])]
     .filter(el => visible(el) && (el.textContent || '').trim() && !el.querySelector('p, h1, h2, h3, h4, li, blockquote'))
-    .filter(el => directText(el) || ![...el.children].some(c => hasInlineText(c) && !/^inline|^contents$/.test(getComputedStyle(c).display)));
+    .filter(el => directText(el) || ![...el.children].some(c => hasInlineText(c) && !isPureInline(c)));
+  const textElSet = new Set(baseTextEls);
+  for (const pg of pages) {
+    const tw = document.createTreeWalker(pg, NodeFilter.SHOW_TEXT); let tn;
+    while ((tn = tw.nextNode())) {
+      if (!tn.data.trim()) continue;
+      const pe = tn.parentElement;
+      if (!pe || pe.closest('svg, style, script, title') || !visible(pe)) continue;
+      let covered = false;
+      for (let cur = pe; cur && cur !== pg.parentElement; cur = cur.parentElement) {
+        if (textElSet.has(cur)) { covered = true; break; }
+      }
+      if (!covered) textElSet.add(pe);
+    }
+  }
+  const textEls = [...textElSet];
+  const ownedByOther = (root, nodeEl) => {
+    for (let cur = nodeEl; cur && cur !== root; cur = cur.parentElement) if (textElSet.has(cur)) return true;
+    return false;
+  };
 
   stats.hasVisibleText = textEls.length > 0 || [...document.querySelectorAll('.page svg text')].some(t => visible(t) && (t.textContent || '').trim());
 
@@ -144,7 +166,7 @@
     }
     // Text too small to read. Inline spans count too: the smallest size in the block is the one tested.
     let size = fs(el) * PT;
-    for (const s of el.querySelectorAll('*')) if (visible(s) && directText(s)) size = Math.min(size, fs(s) * PT);
+    for (const s of el.querySelectorAll('*')) if (visible(s) && directText(s) && !ownedByOther(el, s)) size = Math.min(size, fs(s) * PT);
     if (size < 6.45) add('error', 'min-size', el, 'text at ' + size.toFixed(1) + ' pt; under 6.5 pt it does not print legibly');
   }
   for (const t of document.querySelectorAll('.page svg text')) {
@@ -219,7 +241,7 @@
       let minEffPt = fs(el) * PT * sc;
       for (const s of el.querySelectorAll('*')) {
         if (s.closest('svg') || s.matches('style, script, title')) continue;
-        if (visible(s) && directText(s)) minEffPt = Math.min(minEffPt, fs(s) * PT * effectiveScale(s));
+        if (visible(s) && directText(s) && !ownedByOther(el, s)) minEffPt = Math.min(minEffPt, fs(s) * PT * effectiveScale(s));
       }
 
       // Reject data-fit on running prose.
