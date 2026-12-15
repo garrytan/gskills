@@ -68,12 +68,31 @@ export function readBeside(page, url) {
 // Keeps safe same-document fragment URLs, child combinators (>), stripped CSS comments, and non-external @keyframes.
 export function sanitizeSvgCss(cssText, { allowKeyframes = false } = {}) {
   const raw = String(cssText || '');
-  if (/<\s*\/\s*style/i.test(raw)) return { css: '', dropped: true };
-  const stripped = raw.replace(/\/\*[\s\S]*?\*\//g, ' ');
+  if (/[\x00]|<\s*\/\s*style/i.test(raw)) return { css: '', dropped: true };
+  let stripped = '', quote = '';
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (quote) {
+      if (ch === '\\' || ch === '\n' || ch === '\r') return { css: '', dropped: true };
+      stripped += ch;
+      if (ch === quote) quote = '';
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+      stripped += ch;
+    } else if (ch === '/' && raw[i + 1] === '*') {
+      const end = raw.indexOf('*/', i + 2);
+      if (end < 0) return { css: '', dropped: true };
+      stripped += ' ';
+      i = end + 1;
+    } else {
+      stripped += ch;
+    }
+  }
+  if (quote) return { css: '', dropped: true };
   if (!stripped.trim()) return { css: '', dropped: false };
   let check = stripped.replace(/(^|[^A-Za-z0-9_-])url\(\s*(?:#[A-Za-z0-9_.-]+|"#[A-Za-z0-9_.-]+"|'#[A-Za-z0-9_.-]+')\s*\)/gi, '$1 ');
   if (allowKeyframes) check = check.replace(/@(?:-webkit-)?keyframes(?=\s+[A-Za-z_-][A-Za-z0-9_-]*\s*\{)/gi, ' ');
-  if (/[\x00\\]|\/\*|\*\/|[@<]|url\s*\(|(?:^|[^A-Za-z0-9_-])(?:image|src)\s*\(|(?:javascript|vbscript|data)\s*:|image-set|expression|behavior|-moz-binding/i.test(check)) {
+  if (/[\\]|\/\*|\*\/|[@<]|url\s*\(|(?:^|[^A-Za-z0-9_-])(?:image|src)\s*\(|(?:^|[^A-Za-z0-9_.\-#])(?:javascript|vbscript|data)\s*:|image-set|expression|behavior|-moz-binding/i.test(check)) {
     return { css: '', dropped: true };
   }
   return { css: stripped, dropped: false };
@@ -189,7 +208,11 @@ export async function inlineIncludes(b, page, { onWarning } = {}) {
       else console.error('warn  inlineIncludes: ' + msg);
     }
   }
-  return got.flatMap((g, i) => g.text !== undefined ? [] : [{ ref: results[i].ref, remote: g.error === "remote", shown: g.shown || results[i].ref }]);
+  return got.flatMap((g, i) => {
+    if (g.text !== undefined) return [];
+    const ref = results[i]?.ref ?? '';
+    return [{ ref, remote: g.error === "remote", shown: g.shown || ref }];
+  });
 }
 
 // deadline: a DevTools call fails after that many ms instead of waiting forever on a page that stalls Chrome. The tools

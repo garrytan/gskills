@@ -94,21 +94,6 @@
     return ' (~' + linesOver + ' grid line' + (linesOver === 1 ? '' : 's') + ' over; move the last ' + linesOver + ' line' + (linesOver === 1 ? '' : 's') + ' to a new .page)';
   };
   const countWords = text => (text || '').trim().split(/\s+/).filter(Boolean).length;
-  const countVisibleWords = el => {
-    let count = 0;
-    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-    let n;
-    while ((n = walker.nextNode())) {
-      if (!n.parentElement || n.parentElement.closest('svg, style, script, title') || !visible(n.parentElement)) continue;
-      const re = /\S+/g; let m;
-      while ((m = re.exec(n.data))) {
-        const r = document.createRange();
-        r.setStart(n, m.index); r.setEnd(n, m.index + m[0].length);
-        if ([...r.getClientRects()].some(q => q.width > 0.5 && q.height > 0.5)) count++;
-      }
-    }
-    return count;
-  };
 
   function words(el) {
     const out = [];
@@ -139,6 +124,39 @@
   }
   const directText = el => [...el.childNodes].some(n => n.nodeType === 3 && n.data.trim());
   const isPureInline = el => /^(?:inline|contents)$/.test(getComputedStyle(el).display);
+  const blockOf = nodeEl => {
+    let cur = nodeEl;
+    while (cur && cur !== document.body && isPureInline(cur)) cur = cur.parentElement;
+    return cur || nodeEl;
+  };
+  const countVisibleWords = el => {
+    const chunks = [];
+    let lastBlock = null;
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+    let n;
+    while ((n = walker.nextNode())) {
+      if (n.nodeType === 1) {
+        if (n.localName === 'br' && visible(n) && !n.closest('svg, style, script, title')) chunks.push(' ');
+        continue;
+      }
+      const pe = n.parentElement;
+      if (!pe || pe.closest('svg, style, script, title') || !visible(pe)) continue;
+      const bl = blockOf(pe);
+      if (lastBlock && bl !== lastBlock) chunks.push(' ');
+      if (!/\S/.test(n.data)) {
+        if (n.data) chunks.push(' ');
+        lastBlock = bl;
+        continue;
+      }
+      const r = document.createRange();
+      r.selectNodeContents(n);
+      if ([...r.getClientRects()].some(q => q.width > 0.5 && q.height > 0.5)) {
+        chunks.push(n.data);
+        lastBlock = bl;
+      }
+    }
+    return countWords(chunks.join(''));
+  };
   const hasInlineText = el => directText(el) || [...el.children].some(c => !c.matches('svg, style, script, title') && visible(c) && isPureInline(c) && hasInlineText(c));
   const baseTextEls = [...new Set([...document.querySelectorAll('.page p, .page h1, .page h2, .page h3, .page h4, .page h5, .page h6, .page li, .page figcaption, .page blockquote, .page dt, .page dd, .page td, .page th'),
     ...[...document.querySelectorAll('.page *')].filter(el => hasInlineText(el) && !isPureInline(el) && !el.closest('svg'))])]

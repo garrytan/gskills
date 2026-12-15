@@ -1438,7 +1438,10 @@ describe("page-layout swiss-editorial preset and structural PDF checks", () => {
   test("sanitizeSvgCss preserves safe SVG CSS constructs and fail-closed rejects bypass payloads", () => {
     // Safe SVG CSS: same-document fragment URLs, child combinators (>), stripped comments, and @keyframes (in <style>).
     const safeStyle = [
-      "/* Exported graphic stylesheet */",
+      "/* Exported graphic stylesheet (C:\\exports\\chart.ai) */",
+      ":root { --chart-data: #b12b16; --metadata: #181917; }",
+      ".data:first-child { fill: var(--chart-data); }",
+      "#data:hover { stroke: var(--metadata); }",
       ".bar { fill: url(#grad-1); stroke: url(\"#stroke_2\"); clip-path: url('#clip.3'); mask: url( #SVGID_4_ ); }",
       "g > text { font-family: \"Inter Text\", sans-serif; font-size: 10px; fill: #181917; }",
       "@keyframes fadeIn { from { opacity: 0.8; } to { opacity: 1; } }",
@@ -1447,6 +1450,9 @@ describe("page-layout swiss-editorial preset and structural PDF checks", () => {
     const safeStyleRes = sanitizeSvgCss(safeStyle, { allowKeyframes: true });
     expect(safeStyleRes.dropped).toBe(false);
     expect(safeStyleRes.css).not.toContain("/*");
+    expect(safeStyleRes.css).toContain("--chart-data: #b12b16");
+    expect(safeStyleRes.css).toContain(".data:first-child");
+    expect(safeStyleRes.css).toContain("#data:hover");
     expect(safeStyleRes.css).toContain("url(#grad-1)");
     expect(safeStyleRes.css).toContain('url("#stroke_2")');
     expect(safeStyleRes.css).toContain("url('#clip.3')");
@@ -1512,10 +1518,9 @@ describe("page-layout swiss-editorial preset and structural PDF checks", () => {
     // @keyframes is rejected in inline style attributes.
     expect(sanitizeSvgCss("@keyframes fade { from { opacity: 0; } to { opacity: 1; } }", { allowKeyframes: false })).toEqual({ css: "", dropped: true });
 
-    // Comment-quote splice never leaks the smuggled external url() into emitted CSS.
-    const spliceRes = sanitizeSvgCss('.a{content:"/*";}.b{background:url(https://example.invalid/x.png);}/* */', { allowKeyframes: true });
-    expect(spliceRes.css).not.toContain("example.invalid");
-    expect(spliceRes.css).not.toContain("url(");
+    // Comment-quote splice and unclosed quotes fail closed with dropped: true so warnings are never suppressed.
+    expect(sanitizeSvgCss('.a{content:"/*";}.b{background:url(https://example.invalid/x.png);}/* */', { allowKeyframes: true })).toEqual({ css: "", dropped: true });
+    expect(sanitizeSvgCss('.a{content:"unterminated', { allowKeyframes: true })).toEqual({ css: "", dropped: true });
   });
 
   test("chart.mjs keeps equal bar scales across formatted digit-length boundaries when max is shared", () => {
@@ -1533,15 +1538,16 @@ describe("page-layout swiss-editorial preset and structural PDF checks", () => {
       expect(firstBarWidth(svgB)).toBe(101);
       expect(firstBarWidth(svgA)).toBe(firstBarWidth(svgB));
 
-      // Also verify formatted decimal + unit boundary (99.5% vs 100.0% at shared max: 100).
-      const pctBase = { type: "bar", width: 360, height: 120, labelWidth: 112, size: 12, max: 100, decimals: 1, unit: "%" };
+      // Also verify formatted decimal + unit boundary above the 34*SZ/7.5 floor ('99.50%' len 6 -> pad 55 vs '100.00%' len 7 -> pad 59).
+      const pctBase = { type: "bar", width: 360, height: 120, labelWidth: 112, size: 12, max: 100, decimals: 2, unit: "%" };
       const specC = join(dir, "panel-c.json");
       const specD = join(dir, "panel-d.json");
       writeFileSync(specC, JSON.stringify({ ...pctBase, data: [{ label: "Alpha", value: 50 }, { label: "Beta", value: 99.5 }] }));
       writeFileSync(specD, JSON.stringify({ ...pctBase, data: [{ label: "Alpha", value: 50 }, { label: "Beta", value: 100 }] }));
       const svgC = execFileSync(process.execPath, [join(scripts, "chart.mjs"), specC], { encoding: "utf8" });
       const svgD = execFileSync(process.execPath, [join(scripts, "chart.mjs"), specD], { encoding: "utf8" });
-      expect(firstBarWidth(svgC)).toBe(firstBarWidth(svgD));
+      expect(firstBarWidth(svgC)).toBe(94.5);
+      expect(firstBarWidth(svgD)).toBe(94.5);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
@@ -1643,6 +1649,22 @@ describe("page-layout swiss-editorial preset and structural PDF checks", () => {
         expect(memoIssue).toBeDefined();
         expect(memoIssue.msg).toContain("1 words (minimum 10 words)");
       }
+      // Inline tags with trailing punctuation and span-split words must not overcount words in .se-decision.
+      const inlineHtml = join(memoDir, "memo-inline-6w.html");
+      const inlineOut = join(memoDir, "out-inline-6w");
+      writeFileSync(inlineHtml,
+        '<!doctype html><html><head><link rel="stylesheet" href="' + swissCssUrl + '"><link rel="stylesheet" href="grid.css"></head><body>' +
+        '<section class="page se-page se-mode-memo" data-grid="grid.json"><div class="ta">' +
+        '<p class="se-kicker se-top-snap c1 w6 l1 n1">Memo guard</p>' +
+        '<div class="se-decision c1 w6 l3 n4"><p class="se-noindent"><strong class="se-accent">Decision</strong>: Freeze <em>api</em>, <em>web</em>, and <em>db</em>.</p></div>' +
+        '</div></section></body></html>'
+      );
+      const rInline = node("render.mjs", [inlineHtml, "--strict", "--no-phone", "--out", inlineOut, "--no-sandbox"]);
+      expect(rInline.status).toBe(1);
+      const inlineIssue = JSON.parse(readFileSync(join(inlineOut, "memo-inline-6w-report.json"), "utf8")).issues.find(i => i.check === "preset-mode-memo");
+      expect(inlineIssue).toBeDefined();
+      expect(inlineIssue.msg).toContain("6 words (minimum 10 words)");
+
       // Positive control: visible >=10-word decision alongside a hidden child passes render --strict.
       const okMemoHtml = join(memoDir, "memo-visible-ok.html");
       const okMemoOut = join(memoDir, "out-visible-ok");

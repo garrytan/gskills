@@ -3323,3 +3323,24 @@ On the clean commit containing this amendment, run both `--counted --engine core
 
 Require both 3-point wave gates (exit 0 or 3; report release bars separately), 40/40 parity with no errors in every setup, both receipts qualified, and `bun bench/gate.ts bench/results/page-layout-svg-css-chart-memo-v4 --sets-dir bench/results/page-layout-svg-css-chart-memo-v4-all-sets` passing all 16 cells including carry against the unchanged `v4-gate-bridge-14` pair (1.00 point cumulative limit). Require exit 0 from `bun bench/recount.ts`. Preserve all measured commits and update the preregistration hash and inventory tests (`1,994` to `2,006`).
 
+
+
+## Amendment 174 (2026-12-15): Hardening review refinements for SVG CSS tokenization, visible-only memo word count, and bar-scale regression test
+
+Everything above this heading and all prior measurements stay unchanged. This amendment precedes both counted runs. No held-out row was opened or scored to write it.
+
+### Scope
+
+Apply five targeted review refinements inside `skills/page-layout/scripts/` (`cdp.mjs`, `checks.js`) and `test/skills/page-layout/page-layout.test.mjs`:
+- `cdp.mjs` (`sanitizeSvgCss`): anchor the scheme-colon check with a leading token boundary (`(?:^|[^A-Za-z0-9_.\-#])(?:javascript|vbscript|data)\s*:`) so valid CSS custom properties (`--chart-data:`, `--metadata:`) and class/id pseudo-classes (`.data:first-child`, `#data:hover`) are preserved rather than falsely dropped, and replace the string-unaware comment regex with a quote-aware comment stripper so `/*` inside quoted strings, unclosed strings, and comment-quote splice payloads fail closed with `dropped: true`.
+- `cdp.mjs` (`inlineIncludes`): guard `results[i]?.ref ?? ` when mapping unreadable include entries so a DOM mutation removing an include node between evaluations cannot throw a `TypeError`.
+- `checks.js` (`countVisibleWords`): accumulate visible descendant text nodes across inline elements and insert word breaks only at block-container boundaries (`!isPureInline`) and visible `<br>` elements, preventing punctuation after inline tags (`<strong>Decision</strong>:`, `<em>api</em>,`) or span-split words from inflating the `.se-decision` word count.
+- `test/skills/page-layout/page-layout.test.mjs`: tighten the formatted decimal bar-scale comparison to `decimals: 2` (`99.50%` vs `100.00%`, above the `34 * SZ / 7.5` floor so both panels assert exact bar width `94.5`), assert `dropped: true` on comment-quote splice and unclosed quote payloads, verify `--chart-data:`/`.data:first-child`/`#data:hover` preservation, and add a Chrome strict-render regression test for a 6-word inline-tagged `.se-decision`.
+
+`skills/page-layout/SKILL.md`, `assets/swiss-editorial.css`, `assets/swiss-editorial.md`, `scripts/chart.mjs`, `scripts/render.mjs`, all other skills, frontmatter, descriptions, install sets, coverage, resolver core, catalog metadata, benchmark rows, and gate baselines stay unchanged. Because `skills/page-layout/scripts/` sits inside `GATE_INPUTS`, run a follow-up counted pair after committing this amendment.
+
+### Counted runs and decision rule
+
+On the clean commit containing this amendment, run both `--counted --engine core` installations with `--gskills skills`, all 3,008 rows, all four standard setups, `--parity 40 --replay`, no model router, and no paid calls. Keep `@gskills/core@1.2.0+r4` (`ddd57a7dc5c5fee17cd0187e35f22ece20852767ca603d40eca45f98571ff821`), GBrain `54bee78af91a07f14aee87af707d9a72a7592f32` skills tree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`, and installed gstack profiles `50cc296700977b64c8c37ac0dbcb7e6250d1f302`. Pair with `--previous bench/results/page-layout-svg-css-chart-memo-v4` and its `-all-sets` partner. Archive `page-layout-svg-css-chart-memo-v4-r2` and `page-layout-svg-css-chart-memo-v4-r2-all-sets` (`--sets all`) under `bench/results/`.
+
+Require both 3-point wave gates (exit 0 or 3; report release bars separately), 40/40 parity with no errors in every setup, both receipts qualified, and `bun bench/gate.ts bench/results/page-layout-svg-css-chart-memo-v4-r2 --sets-dir bench/results/page-layout-svg-css-chart-memo-v4-r2-all-sets` passing all 16 cells including carry against the unchanged `v4-gate-bridge-14` pair (1.00 point cumulative limit). Require exit 0 from `bun bench/recount.ts`. Preserve all measured commits and update the preregistration hash and inventory tests (`2,006` to `2,018`).
