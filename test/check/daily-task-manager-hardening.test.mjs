@@ -3,7 +3,7 @@ import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rea
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseFrontmatter } from "../../tools/check/lib.mjs";
-import { checkSkill } from "../../lib/load-check.mjs";
+import { checkSkill, readFrontmatter } from "../../lib/load-check.mjs";
 import { buildSkillIndex, parseHardeningDocs, resolveSkills } from "../../lib/core/resolver.js";
 import { run } from "./_import.mjs";
 
@@ -33,19 +33,32 @@ function makeRuntime(root) {
 function loadCheckDir(name, dir) {
   const files = [];
   const bytes = new Map();
-  for (const entry of readdirSync(dir)) {
-    const fp = join(dir, entry);
-    if (!lstatSync(fp).isFile()) continue;
-    const buf = readFileSync(fp);
-    const rel = "skills/" + name + "/" + entry;
-    files.push({ path: rel, size: buf.length });
-    bytes.set(rel, buf);
+  const types = new Map();
+  function walk(cur, relDir) {
+    for (const entry of readdirSync(cur)) {
+      const fp = join(cur, entry);
+      const st = lstatSync(fp);
+      const rel = relDir + "/" + entry;
+      if (st.isSymbolicLink()) {
+        files.push({ path: rel, kind: "link", size: 0 });
+        types.set(rel, { type: "link" });
+      } else if (st.isDirectory()) {
+        types.set(rel, { type: "dir" });
+        walk(fp, rel);
+      } else if (st.isFile()) {
+        const buf = readFileSync(fp);
+        files.push({ path: rel, kind: "file", size: buf.length });
+        bytes.set(rel, buf);
+        types.set(rel, { type: "file" });
+      }
+    }
   }
+  walk(dir, "skills/" + name);
   return checkSkill(
     { name, dir: "skills/" + name, files },
     {
       bytes,
-      lookup: (p) => (bytes.has(p) ? { type: "file" } : null),
+      lookup: (p) => types.get(p) ?? null,
       bundled: true,
     },
   );
@@ -192,9 +205,35 @@ test("inline flow-style hardening_docs: [hardening.md] matches block-style parsi
     writeFileSync(join(sampleDir, "SKILL.md"), flowSkill);
     writeFileSync(join(sampleDir, "hardening.md"), hardeningBody);
 
+    const lcFm = readFrontmatter(flowSkill);
+    expect(lcFm.problems).toEqual([]);
+    expect(lcFm.data.hardening_docs).toEqual(["hardening.md"]);
+
+    const flowFindings = run(
+      {
+        "skills/flow-task-sample/SKILL.md": flowSkill,
+        "skills/flow-task-sample/hardening.md": hardeningBody,
+      },
+      "frontmatter",
+    );
+    expect(flowFindings).toEqual([]);
+
     const lc = loadCheckDir("flow-task-sample", sampleDir);
     expect(lc.verdict).toBe("loads");
     expect(lc.refusals).toEqual([]);
+
+    const badDir = join(root, "skills-bad", "flow-task-sample");
+    mkdirSync(badDir, { recursive: true });
+    writeFileSync(join(badDir, "SKILL.md"), flowSkill);
+    writeFileSync(
+      join(badDir, "hardening.md"),
+      "# Bad Hardening\nHidden \u202e bidi and [escape](../../../outside.md)\n",
+    );
+    const badLc = loadCheckDir("flow-task-sample", badDir);
+    expect(badLc.verdict).toBe("refused");
+    expect(badLc.refusals.map((r) => r.rule)).toEqual(
+      expect.arrayContaining(["b/hidden-chars", "b/reference-escape"]),
+    );
 
     const home = join(root, "home");
     mkdirSync(home, { recursive: true });
