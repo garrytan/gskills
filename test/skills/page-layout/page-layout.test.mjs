@@ -1360,32 +1360,61 @@ describe("page-layout swiss-editorial preset and structural PDF checks", () => {
       expect(mdirIssues.some(i => i.check === "min-size")).toBe(true);
       expect(mdirIssues.some(i => i.check === "preset-shrink")).toBe(true);
 
-      // 3. Phone pruning rejects traversal & non-string manifest entries and preserves sibling -phone-v2 outputs while pruning stale owned phone pages.
-      const pruneDir = join(dir, "prune-case");
-      const pruneOut = join(pruneDir, "out");
-      mkdirSync(pruneOut, { recursive: true });
-      writeFileSync(join(pruneDir, "victim.png"), "VICTIM");
-      writeFileSync(join(pruneOut, "page-phone-v2-p1.png"), "SIBLING");
-      writeFileSync(join(pruneOut, "page-phone-p2.png"), "STALE");
-      writeFileSync(join(pruneOut, ".page-layout-outputs.json"), JSON.stringify({
-        generator: "page-layout render.mjs",
-        files: [123, null, "page-phone-/../victim.png", "page-phone-v2-p1.png", "page-phone-p2.png"],
-      }));
-      expect(node("grid.mjs", ["--preset", "swiss-editorial", "--init", "memo", "--out", pruneDir, "--no-sandbox"]).status).toBe(0);
-      const rPrune = node("render.mjs", [join(pruneDir, "page.html"), "--strict", "--out", pruneOut, "--no-sandbox"]);
-      expect(rPrune.status).toBe(0);
-      expect(readFileSync(join(pruneDir, "victim.png"), "utf8")).toBe("VICTIM");
-      expect(readFileSync(join(pruneOut, "page-phone-v2-p1.png"), "utf8")).toBe("SIBLING");
-      expect(existsSync(join(pruneOut, "page-phone-p2.png"))).toBe(false);
-      expect(existsSync(join(pruneOut, "page-phone-p1.png"))).toBe(true);
+      // 2b. Promoted inline-block and data-fit children inside p, .se-list, and .ta remain guarded by preset-shrink.
+      writeFileSync(join(dir, "promoted-closest.html"),
+        '<!doctype html><html><head><link rel="stylesheet" href="' + swissCssUrl + '"></head><body>' +
+        '<section class="page se-page" style="padding:36pt"><div class="ta">' +
+        '<ul class="se-list"><li><span style="display:inline-block;font-size:9pt;line-height:16pt">Shrunk inline-block list item</span></li></ul>' +
+        '<p data-fit><span style="display:inline-block">Fitted inline-block prose</span></p>' +
+        '<div><div style="font-size:9pt;line-height:16pt">Nested shrunk prose inside type area</div></div>' +
+        '</div></section></body></html>'
+      );
+      const rProm = node("render.mjs", [join(dir, "promoted-closest.html"), "--out", join(dir, "o-prom"), "--no-phone", "--no-sandbox"]);
+      expect(rProm.status).toBe(1);
+      const promIssues = JSON.parse(readFileSync(join(dir, "o-prom", "promoted-closest-report.json"), "utf8")).issues.filter(i => i.check === "preset-shrink");
+      expect(promIssues.length).toBeGreaterThanOrEqual(3);
 
-      // 4. inlineIncludes rejects CSS backslash escapes (@\69 mport, \64 ata:), image-set(), and unsafe srcset candidates while keeping benign styles.
+      // 3. Phone pruning rejects traversal & non-string manifest entries and preserves sibling -phone-v2 outputs while pruning stale owned phone pages (PATH-stubbed pdftoppm so Poppler-less CI runners pass).
+      if (process.platform !== "win32") {
+        const pruneDir = join(dir, "prune-case");
+        const pruneOut = join(pruneDir, "out");
+        const stubBin = join(dir, "prune-bin");
+        mkdirSync(pruneOut, { recursive: true });
+        mkdirSync(stubBin, { recursive: true });
+        const pngB64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ZcAAAAASUVORK5CYII=";
+        writeFileSync(join(stubBin, "pdftoppm"), [
+          "#!/bin/sh",
+          'if [ "$1" = "-v" ]; then echo "pdftoppm stub 1.0" >&2; exit 0; fi',
+          'prefix=""',
+          'for a in "$@"; do prefix="$a"; done',
+          '"' + process.execPath + '" -e \'const fs=require("fs"); fs.writeFileSync(process.argv[1], Buffer.from("' + pngB64 + '","base64"));\' "$prefix-01.png"',
+        ].join("\n") + "\n", { mode: 0o755 });
+        writeFileSync(join(pruneDir, "victim.png"), "VICTIM");
+        writeFileSync(join(pruneOut, "page-phone-v2-p1.png"), "SIBLING");
+        writeFileSync(join(pruneOut, "page-phone-p2.png"), "STALE");
+        writeFileSync(join(pruneOut, ".page-layout-outputs.json"), JSON.stringify({
+          generator: "page-layout render.mjs",
+          files: [123, null, "page-phone-/../victim.png", "page-phone-v2-p1.png", "page-phone-p2.png"],
+        }));
+        expect(node("grid.mjs", ["--preset", "swiss-editorial", "--init", "memo", "--out", pruneDir, "--no-sandbox"]).status).toBe(0);
+        const rPrune = node("render.mjs", [join(pruneDir, "page.html"), "--strict", "--out", pruneOut, "--no-sandbox"], { PATH: stubBin + ":" + process.env.PATH });
+        expect(rPrune.status).toBe(0);
+        expect(readFileSync(join(pruneDir, "victim.png"), "utf8")).toBe("VICTIM");
+        expect(readFileSync(join(pruneOut, "page-phone-v2-p1.png"), "utf8")).toBe("SIBLING");
+        expect(existsSync(join(pruneOut, "page-phone-p2.png"))).toBe(false);
+        expect(existsSync(join(pruneOut, "page-phone-p1.png"))).toBe(true);
+      }
+
+      // 4. inlineIncludes strips srcset unconditionally and fail-closed drops <style>/style matching \, /*, @, <, >, url(, image-set, expression, behavior, or -moz-binding while preserving benign styles.
       writeFileSync(join(dir, "css-bypass.svg"),
         '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="40" viewBox="0 0 120 40">' +
-        '<style>@\\69 mport url("https://example.invalid/x.css"); .a{background:url("\\64 ata:image/svg+xml,<svg/>")}</style>' +
+        '<style>@\\69 mport url("https://example.invalid/x.css");</style>' +
+        '<style>/* url( */ .c1{background-image:url("data:image/svg+xml,<svg/>")}</style>' +
+        '<style>.c2{--x:"url(";background-image:url("data:image/svg+xml,<svg/>")}</style>' +
+        '<style>.c3{background-image:url("data:image/svg+xml;base64,PHN2Zy8+"</style>' +
         '<style>.b{background:image-set(url("https://example.invalid/y.png") 1x)}</style>' +
         '<style>.ok{fill:#222}</style>' +
-        '<foreignObject x="0" y="0" width="120" height="40"><div xmlns="http://www.w3.org/1999/xhtml"><img alt="" width="1" height="1" style="width:0.5px;height:0.5px" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" srcset="safe.png 1x, data:image/svg+xml,<svg/> 2x"></div></foreignObject>' +
+        '<foreignObject x="0" y="0" width="120" height="40"><div xmlns="http://www.w3.org/1999/xhtml"><span style="/* url( */ background-image:url(\'data:image/svg+xml,<svg/>\')">x</span><img alt="" width="1" height="1" style="width:0.5px;height:0.5px" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" srcset="data:image/png; 1x, data:image/svg+xml,<svg/> 2x"></div></foreignObject>' +
         '<text class="ok" x="4" y="24" font-family="Inter Text" font-size="11">Sanitized ok</text></svg>'
       );
       writeFileSync(join(dir, "css-bypass.html"),
@@ -1398,6 +1427,7 @@ describe("page-layout swiss-editorial preset and structural PDF checks", () => {
       expect(cssSt).toContain(".ok{fill:#222}");
       expect(cssSt).not.toContain("example.invalid");
       expect(cssSt).not.toContain("image-set");
+      expect(cssSt).not.toContain("image/svg+xml");
       expect(cssSt).not.toContain("srcset");
     } finally { rmSync(dir, { recursive: true, force: true }); }
   }, 180000);

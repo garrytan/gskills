@@ -79,41 +79,19 @@ export async function inlineIncludes(b, page) {
       'title', 'desc', 'link', 'math', 'form', 'input', 'button', 'select',
       'option', 'applet', 'frame', 'frameset', 'portal', 'fencedframe',
     ]);
-    const URL_ATTRS = new Set(['href', 'src', 'srcset', 'data', 'action', 'formaction', 'poster']);
+    const URL_ATTRS = new Set(['href', 'src', 'data', 'action', 'formaction', 'poster']);
     const SAFE_DATA = ['data:image/png;', 'data:image/png,', 'data:image/jpeg;', 'data:image/jpeg,', 'data:image/jpg;', 'data:image/jpg,', 'data:image/webp;', 'data:image/webp,', 'data:image/gif;', 'data:image/gif,', 'data:image/avif;', 'data:image/avif,'];
     const BS = String.fromCharCode(92);
-    const SQ = String.fromCharCode(39);
+    const BAD_CSS_RE = new RegExp(BS + BS + '|/[*]|[@<>]|url' + BS + 's*' + BS + '(|image-set|expression|behavior|-moz-binding', 'i');
     const isBadUrl = (val) => {
       const compact = [...String(val || '')].filter(ch => ch.charCodeAt(0) > 32).join('').toLowerCase();
       if (compact.startsWith('javascript:') || compact.startsWith('vbscript:')) return true;
       if (compact.startsWith('data:')) return !SAFE_DATA.some(p => compact.startsWith(p));
       return false;
     };
-    const isBadSrcset = (val) => {
-      const parts = String(val || '').split(',');
-      for (let i = 0; i < parts.length; i++) {
-        let cand = parts[i].trim();
-        if (!cand) continue;
-        const lower = [...cand].filter(ch => ch.charCodeAt(0) > 32).join('').toLowerCase();
-        if (lower.startsWith('data:') && i + 1 < parts.length && !lower.includes(',')) {
-          cand = cand + ',' + parts[++i];
-        }
-        const url = cand.trim().split(new RegExp(BS + 's+'))[0] || '';
-        if (isBadUrl(url)) return true;
-      }
-      return false;
-    };
     const sanitizeCss = (cssText) => {
       const raw = String(cssText || '');
-      if (raw.includes(BS) || new RegExp('(?:-webkit-)?image-set' + BS + 's*' + BS + '(', 'i').test(raw)) return '';
-      let out = raw.split('<').join(BS + '3c ');
-      out = out.replace(new RegExp('@import', 'gi'), '/*blocked-import*/');
-      out = out.replace(new RegExp('expression' + BS + 's*' + BS + '(', 'gi'), '/*blocked-expr*/(');
-      out = out.replace(new RegExp('url' + BS + 's*' + BS + '(([^)]*)' + BS + ')', 'gi'), (m, inner) => {
-        const cleaned = String(inner || '').trim().replace(new RegExp('^["' + SQ + ']|["' + SQ + ']$', 'g'), '');
-        return isBadUrl(cleaned) ? 'url("")' : m;
-      });
-      return out;
+      return BAD_CSS_RE.test(raw) ? '' : raw;
     };
     const normalizeNonElements = (root) => {
       const owner = root.nodeType === 9 ? root : (root.ownerDocument || document);
@@ -142,15 +120,22 @@ export async function inlineIncludes(b, page) {
             const n = attr.name.toLowerCase();
             const ln = (attr.localName || attr.name).toLowerCase();
             const base = ln.includes(':') ? ln.slice(ln.lastIndexOf(':') + 1) : ln;
-            if (n.startsWith('on') || ln.startsWith('on') || base.startsWith('on') || base === 'srcdoc' || base === 'data-plf' || base === 'data-plprobe') {
+            if (n.startsWith('on') || ln.startsWith('on') || base.startsWith('on') || base === 'srcdoc' || base === 'srcset' || base === 'data-plf' || base === 'data-plprobe') {
               child.removeAttributeNode(attr);
               continue;
             }
-            if (base === 'style') { attr.value = sanitizeCss(attr.value); continue; }
-            if (URL_ATTRS.has(base) && (base === 'srcset' ? isBadSrcset(attr.value) : isBadUrl(attr.value))) child.removeAttributeNode(attr);
+            if (base === 'style') {
+              const cleanCss = sanitizeCss(attr.value);
+              if (cleanCss) attr.value = cleanCss;
+              else child.removeAttributeNode(attr);
+              continue;
+            }
+            if (URL_ATTRS.has(base) && isBadUrl(attr.value)) child.removeAttributeNode(attr);
           }
           if (tag === 'style') {
-            child.textContent = sanitizeCss(child.textContent);
+            const cleanCss = sanitizeCss(child.textContent);
+            if (cleanCss) child.textContent = cleanCss;
+            else child.remove();
             continue;
           }
           walk(child, inForeign || (ns === SVG_NS && tag === 'foreignobject'));

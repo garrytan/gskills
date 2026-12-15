@@ -245,8 +245,8 @@
       }
 
       // Reject data-fit on running prose.
-      const isRunningProse = (el.matches('p, li, blockquote, dd') || !!el.closest('.se-body')) && !el.closest('.se-display, .se-title, .se-subhead, h1, h2, h3, h4, h5, h6');
-      if (isRunningProse && (el.hasAttribute('data-fit') || !!el.closest('.page [data-fit]'))) {
+      const isRunningProse = !!el.closest('p, li, blockquote, dd, .se-body') && !el.closest('.se-display, .se-title, .se-subhead, h1, h2, h3, h4, h5, h6');
+      if (isRunningProse && (el.hasAttribute('data-fit') || !!el.closest('[data-fit]'))) {
         add('error', 'preset-shrink', el, 'running prose uses data-fit (' + minEffPt.toFixed(1) + ' pt vs body floor ' + floor + ' pt); remove data-fit and reflow overflow onto a new .page');
       }
 
@@ -254,8 +254,8 @@
       if (sc < 0.98) {
         add('error', 'preset-shrink', el, 'effective scale is ' + sc.toFixed(2) + ' (' + minEffPt.toFixed(1) + ' pt vs scale 1.00 / body floor ' + floor + ' pt) via CSS scale, transform, or zoom; remove scaling and reflow overflow onto a new .page');
       } else {
-        // Reject direct font-size shrinking on body prose (p, li, blockquote, td outside .se-table, dd, direct .ta prose, or any element inside .se-body/.se-decision/.se-explanation/.se-event/.se-evidence-block).
-        const isBodyProse = (el.matches('p, li, blockquote, td, dd') || !!el.parentElement?.classList.contains('ta') || !!el.closest('.se-body, .se-decision, .se-explanation, .se-event, .se-evidence-block')) && !isSecondaryRole(el);
+        // Reject direct font-size shrinking on body prose (p, li, blockquote, td outside .se-table, dd, .ta prose, or any element inside .se-body/.se-decision/.se-explanation/.se-event/.se-evidence-block).
+        const isBodyProse = !!el.closest('p, li, blockquote, td, dd, .ta, .se-body, .se-decision, .se-explanation, .se-event, .se-evidence-block') && !isSecondaryRole(el);
         if (isBodyProse && minEffPt < floor - 0.1) {
           add('error', 'preset-shrink', el, 'body prose prints at ' + minEffPt.toFixed(1) + ' pt (below preset body floor ' + floor + ' pt); keep body prose at ' + floor + ' pt and reflow overflow onto a new .page');
         }
