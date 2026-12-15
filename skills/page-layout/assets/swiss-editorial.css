@@ -1,0 +1,382 @@
+@import url("fonts.css");
+
+/* swiss-editorial.css: optional unbranded 6x9in Swiss editorial print preset for skills/page-layout/.
+   Geometry: 6x9in trim (432x648pt), 36pt sides, 6x50pt tracks + 12pt gutters, 4 field rows with 1-line gaps.
+   Palette vs #fbfaf5: ink #181917 (16.88:1), accent text #b12b16 (6.23:1), muted #52534f (7.42:1), light rule #8c8b85 (3.27:1).
+   Fonts: bundled static SIL OFL 1.1 Inter Display (700 32/32), Source Serif 4 Text (12/16 default or 13/18), Inter Text (9/12 notes). */
+
+@page {
+  size: 6in 9in;
+  margin: 0;
+}
+
+:root {
+  --se-preset: 1;
+  --se-paper: #fbfaf5;
+  --se-ink: #181917;
+  --se-accent: #b12b16;
+  --se-muted: #52534f;
+  --se-rule: #8c8b85;
+  --se-font-display: "Inter Display", sans-serif;
+  --se-font-serif: "Source Serif 4 Text", Georgia, serif;
+  --se-font-sans: "Inter Text", sans-serif;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  background: #e6e4dc;
+}
+
+@media print {
+  body {
+    background: transparent;
+  }
+}
+
+.page.se-page {
+  --se-preset: 1;
+  position: relative;
+  box-sizing: border-box;
+  width: 6in;
+  height: 9in;
+  overflow: hidden;
+  background: var(--se-paper);
+  color: var(--se-ink);
+  font-family: var(--se-font-serif);
+  font-size: var(--pl-body-size, 12pt);
+  line-height: var(--pl-lead, 16pt);
+  font-synthesis: none;
+  font-kerning: normal;
+  font-variant-ligatures: common-ligatures;
+  break-after: page;
+  page-break-after: always;
+}
+
+.page.se-page:last-child {
+  break-after: auto;
+  page-break-after: auto;
+}
+
+.page.se-page.se-paper-white {
+  background: #ffffff;
+}
+
+.page.se-page.se-body-13 {
+  --pl-body-size: 13pt;
+  --pl-lead: 18pt;
+  --se-title-size: 24pt;
+  --se-title-lead: 36pt;
+  --se-subhead-size: 15pt;
+  --se-subhead-lead: 18pt;
+}
+
+/* Type scale */
+.se-display {
+  font-family: var(--se-font-display);
+  font-weight: 700;
+  font-size: 32pt;
+  line-height: 32pt;
+  letter-spacing: -0.025em;
+  color: var(--se-ink);
+}
+
+.se-title {
+  font-family: var(--se-font-display);
+  font-weight: 700;
+  font-size: var(--se-title-size, 22pt);
+  line-height: var(--se-title-lead, 32pt);
+  letter-spacing: -0.02em;
+  color: var(--se-ink);
+}
+
+.se-subhead {
+  font-family: var(--se-font-sans);
+  font-weight: 700;
+  font-size: var(--se-subhead-size, 13pt);
+  line-height: var(--se-subhead-lead, 16pt);
+  letter-spacing: -0.01em;
+  color: var(--se-ink);
+}
+
+.se-body {
+  font-family: var(--se-font-serif);
+  font-size: var(--pl-body-size, 12pt);
+  line-height: var(--pl-lead, 16pt);
+  hyphens: none;
+  color: var(--se-ink);
+}
+
+.se-body p + p {
+  text-indent: 1.2em;
+}
+
+.se-body .se-noindent,
+.se-body p.se-noindent {
+  text-indent: 0;
+}
+
+.se-body .se-gap,
+.se-gap {
+  margin-top: var(--pl-lead, 16pt);
+  text-indent: 0;
+}
+
+.se-note,
+.se-caption,
+.se-meta,
+.se-denom {
+  font-family: var(--se-font-sans);
+  font-weight: 400;
+  font-size: 9pt;
+  line-height: 12pt;
+  color: var(--se-muted);
+}
+
+.se-denom {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+.se-kicker {
+  font-family: var(--se-font-sans);
+  font-weight: 700;
+  font-size: 9pt;
+  line-height: 12pt;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--se-accent);
+}
+
+.se-accent {
+  font-weight: 700;
+  color: var(--se-accent);
+}
+
+.se-top-snap {
+  padding-top: var(--se-note-top-offset, 0pt);
+}
+
+/* Zero-flow-height rules via linear-gradient (preserves baseline lock with zero PDF shadow side-bleed) */
+.se-rule-top {
+  background: linear-gradient(var(--se-ink), var(--se-ink)) top / 100% 0.75pt no-repeat;
+}
+
+.se-rule-bottom {
+  background: linear-gradient(var(--se-ink), var(--se-ink)) bottom / 100% 0.75pt no-repeat;
+}
+
+.se-rule-light-top {
+  background: linear-gradient(var(--se-rule), var(--se-rule)) top / 100% 0.5pt no-repeat;
+}
+
+.se-rule-light-bottom {
+  background: linear-gradient(var(--se-rule), var(--se-rule)) bottom / 100% 0.5pt no-repeat;
+}
+
+.se-rule-accent-top {
+  background: linear-gradient(var(--se-accent), var(--se-accent)) top / 100% 0.75pt no-repeat;
+}
+
+/* Running headers and folios (outside .ta; mark elements with data-grid-free) */
+.se-running-head {
+  position: absolute;
+  top: 14pt;
+  left: 36pt;
+  right: 36pt;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-family: var(--se-font-sans);
+  font-weight: 500;
+  font-size: 8.5pt;
+  line-height: 12pt;
+  color: var(--se-muted);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+.se-folio {
+  position: absolute;
+  top: var(--se-folio-top, 612pt);
+  left: 36pt;
+  right: 36pt;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-family: var(--se-font-sans);
+  font-weight: 400;
+  font-size: 8.5pt;
+  line-height: 12pt;
+  color: var(--se-muted);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+/* Tables: horizontal inset rules only, tabular figures, baseline-locked rows */
+.se-table {
+  align-self: start;
+  position: relative;
+  top: var(--se-time-top-offset, 0pt);
+  width: 100%;
+  border-collapse: collapse;
+  border-spacing: 0;
+  font-family: var(--se-font-sans);
+  font-weight: 400;
+  font-size: 9pt;
+  line-height: var(--pl-lead, 16pt);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+  color: var(--se-ink);
+}
+
+.se-table thead th {
+  font-weight: 700;
+  text-align: left;
+  vertical-align: top;
+  padding: 0 6pt 0 0;
+  border: 0;
+  background: linear-gradient(var(--se-ink), var(--se-ink)) bottom / 100% 0.75pt no-repeat;
+}
+
+.se-table tbody td {
+  text-align: left;
+  vertical-align: top;
+  padding: 0 6pt 0 0;
+  border: 0;
+  background: linear-gradient(var(--se-rule), var(--se-rule)) bottom / 100% 0.5pt no-repeat;
+}
+
+.se-table th:last-child,
+.se-table td:last-child {
+  padding-right: 0;
+}
+
+.se-table th.se-num,
+.se-table td.se-num {
+  text-align: right;
+}
+
+/* Lists & blockquotes: keep text flush on column tracks */
+.se-list {
+  margin: 0;
+  padding-left: 0;
+  list-style-position: inside;
+  font-family: var(--se-font-serif);
+  font-size: var(--pl-body-size, 12pt);
+  line-height: var(--pl-lead, 16pt);
+  color: var(--se-ink);
+}
+
+.se-list li {
+  margin: 0;
+}
+
+.se-blockquote {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  font-family: var(--se-font-serif);
+  font-style: italic;
+  font-size: var(--pl-body-size, 12pt);
+  line-height: var(--pl-lead, 16pt);
+  color: var(--se-ink);
+}
+
+.se-blockquote::before {
+  content: "";
+  position: absolute;
+  left: -7.5pt;
+  top: 2pt;
+  bottom: 2pt;
+  width: 1.5pt;
+  background: var(--se-accent);
+}
+
+/* Mode: Feature (attributed event before explanation; one original SVG teaching motif in .pic) */
+.se-mode-feature .se-event {
+  background: linear-gradient(var(--se-ink), var(--se-ink)) top / 100% 0.75pt no-repeat;
+}
+
+.se-mode-feature .se-attribution {
+  font-family: var(--se-font-sans);
+  font-weight: 500;
+  font-size: 9pt;
+  line-height: 12pt;
+  color: var(--se-muted);
+}
+
+.se-mode-feature .se-explanation {
+  font-family: var(--se-font-serif);
+  font-size: var(--pl-body-size, 12pt);
+  line-height: var(--pl-lead, 16pt);
+  hyphens: none;
+}
+
+.page.se-page .se-motif {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+}
+
+.page.se-page .se-motif > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+/* Mode: Memo (decision first in upper half of Page 1, no cover) */
+.se-mode-memo .se-decision {
+  background: linear-gradient(var(--se-accent), var(--se-accent)) top / 100% 0.75pt no-repeat;
+}
+
+.se-mode-memo .se-decision-label {
+  font-family: var(--se-font-sans);
+  font-weight: 700;
+  font-size: 9pt;
+  line-height: 12pt;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--se-accent);
+}
+
+/* Mode: Schedule (aligned tabular times, baseline-snapped to body lead) */
+.se-mode-schedule .se-time {
+  font-family: var(--se-font-sans);
+  font-weight: 500;
+  font-size: 9pt;
+  line-height: var(--pl-lead, 16pt);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+  white-space: nowrap;
+  color: var(--se-muted);
+  padding-top: var(--se-time-top-offset, 0pt);
+}
+
+.se-mode-schedule .se-sched-item {
+  background: linear-gradient(var(--se-rule), var(--se-rule)) bottom / 100% 0.5pt no-repeat;
+}
+
+.se-mode-schedule .se-sched-item.se-sched-last {
+  background: none;
+}
+
+/* Mode: Evidence (denominators, direct labels, equal-scale stacked w6 panels) */
+.se-mode-evidence .se-evidence-block {
+  background: linear-gradient(var(--se-ink), var(--se-ink)) top / 100% 0.75pt no-repeat;
+}
+
+.se-mode-evidence .se-compare {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.page.se-page .se-chart > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
