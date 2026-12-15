@@ -14,11 +14,17 @@ import {
   validateWorkerResponse,
 } from "./schema.mjs";
 import { evaluateTelemetry } from "./concurrency.mjs";
-import { evaluateStageGate, formatStageSummaryTable, getStageRule } from "./stage-gate.mjs";
+import { evaluateStageGate, formatStageSummaryTable, getStageRule, validateGateOptions } from "./stage-gate.mjs";
 
-const COORDINATOR_NAME_RE = /^coordinator(?:[-_:]|$)/i;
-const isCoord = (id, coordSet) => typeof id === "string" && (coordSet.has(id) || COORDINATOR_NAME_RE.test(id));
-const inWindow = (ms, win, maxMs = win.end_ms) => typeof ms === "number" && Number.isFinite(ms) && ms >= win.start_ms && ms <= win.end_ms && ms <= maxMs;
+const COORD_NAME_RE = /^coordinator(?:[-_:]|$)/i;
+const COORD_ROLE_RE = /coordinator/i;
+const STAGE1_PEER_ROLES = new Set(["responding_agent"]);
+const WORKER_PEER_ROLES = new Set(["worker", "participating_worker"]);
+
+const isCoord = (id, coordSet) => typeof id === "string" && (coordSet.has(id) || COORD_NAME_RE.test(id));
+const hasCoordRole = (v) => typeof v === "string" && COORD_ROLE_RE.test(v);
+const inWindow = (ms, win, maxMs = win.end_ms) =>
+  typeof ms === "number" && Number.isFinite(ms) && ms >= win.start_ms && ms <= win.end_ms && ms <= maxMs;
 
 function validateRunWindow(win) {
   if (!isPlainObject(win)) throw new Error("run_window must be a plain object");
@@ -54,6 +60,7 @@ function validateAnswerKeys(keys, runMode) {
   const effectiveInfraSmoke = runMode === "infra_smoke" || (keys.stage === 1 && responderSet.size === 0);
   const byQuestion = new Map();
   const seenAssignments = new Set();
+  const seenWorkers = new Set();
   for (const item of keys.answers) {
     if (!isPlainObject(item) || !isSafeId(item.question_id) || !isSafeId(item.assignment_id) || !isSafeId(item.worker_id)) {
       throw new Error("answer_keys entry has invalid ids");
@@ -62,6 +69,7 @@ function validateAnswerKeys(keys, runMode) {
       throw new Error("answer_keys entry has invalid lookup key or expected_answer");
     }
     if (byQuestion.has(item.question_id) || seenAssignments.has(item.assignment_id)) throw new Error("duplicate id in answer_keys");
+    if (seenWorkers.has(item.worker_id)) throw new Error("duplicate worker_id in answer_keys: " + item.worker_id);
     if (!evaluatedSet.has(item.worker_id)) throw new Error("worker_id not in evaluated_workers: " + item.worker_id);
     if (!effectiveInfraSmoke) {
       if (!isSafeId(item.peer_worker_id) || item.peer_worker_id === item.worker_id || isCoord(item.peer_worker_id, coordSet)) {
@@ -72,6 +80,7 @@ function validateAnswerKeys(keys, runMode) {
     }
     byQuestion.set(item.question_id, item);
     seenAssignments.add(item.assignment_id);
+    seenWorkers.add(item.worker_id);
   }
   return { byQuestion, evaluatedSet, responderSet, coordSet, effectiveInfraSmoke };
 }
@@ -79,8 +88,10 @@ function validateAnswerKeys(keys, runMode) {
 function validateCosts(costs, stage, evaluatedSet, responderSet, effectiveInfraSmoke) {
   if (!isPlainObject(costs)) return { valid: false, actual_cost_usd: null, breakdown: null };
   const evalCost = costs.evaluated_workers_cost_usd;
-  const respCost = (stage === 1 && !effectiveInfraSmoke) ? costs.responding_agents_cost_usd : (costs.responding_agents_cost_usd ?? 0);
-  const overhead = costs.infra_and_overhead_cost_usd ?? 0;
+  const respCost = (stage === 1 && !effectiveInfraSmoke)
+    ? costs.responding_agents_cost_usd
+    : (costs.responding_agents_cost_usd === undefined ? 0 : costs.responding_agents_cost_usd);
+  const overhead = costs.infra_and_overhead_cost_usd === undefined ? 0 : costs.infra_and_overhead_cost_usd;
   if (!isFiniteNonNeg(evalCost) || !isFiniteNonNeg(respCost) || !isFiniteNonNeg(overhead)) {
     return { valid: false, actual_cost_usd: null, breakdown: null };
   }
@@ -113,35 +124,37 @@ function validateCosts(costs, stage, evaluatedSet, responderSet, effectiveInfraS
   };
 }
 
-function hasValidMcpReceipt(mcpLogs, runId, expected, win, submittedAt) {
+function hasValidMcpReceipt(mcpLogs, runId, expected, win, submittedAt, coordSet) {
+  let foundValid = false;
   for (const r of mcpLogs) {
     if (!isPlainObject(r) || r.trusted !== true || r.run_id !== runId) continue;
-    if (r.assignment_id !== expected.assignment_id || r.question_id !== expected.question_id || r.worker_id !== expected.worker_id) continue;
+    if (r.assignment_id !== expected.assignment_id || r.question_id !== expected.question_id) continue;
+    if (r.impersonated_by || isCoord(r.worker_id, coordSet) || isCoord(r.actor_id, coordSet) || hasCoordRole(r.actor_role)) return false;
+    if (r.worker_id !== expected.worker_id) continue;
     const hasSlug = typeof r.gbrain_slug === "string";
     const hasKey = typeof r.gbrain_lookup_key === "string";
     if ((!hasSlug && !hasKey) || (hasSlug && r.gbrain_slug !== expected.gbrain_slug) || (hasKey && r.gbrain_lookup_key !== expected.gbrain_lookup_key)) continue;
     if (r.ok !== true || r.status !== 200 || typeof r.tool !== "string" || !ALLOWED_MCP_TOOL_SET.has(r.tool)) continue;
     if (!Number.isInteger(r.byte_length) || r.byte_length <= 0 || !inWindow(r.timestamp_ms, win, submittedAt)) continue;
-    return true;
+    foundValid = true;
   }
-  return false;
+  return foundValid;
 }
 
 function hasValidPeerReceipt(peerLogs, runId, stage, expected, win, submittedAt, sets) {
   const { evaluatedSet, responderSet, coordSet } = sets;
+  const allowedRoles = stage === 1 ? STAGE1_PEER_ROLES : WORKER_PEER_ROLES;
   let foundValid = false;
   for (const r of peerLogs) {
     if (!isPlainObject(r) || r.trusted !== true || r.run_id !== runId) continue;
     if (r.assignment_id !== expected.assignment_id || r.question_id !== expected.question_id) continue;
-    if (isCoord(r.peer_worker_id, coordSet) || r.responder_role === "coordinator" || r.peer_role === "coordinator" || r.impersonated_by) {
+    if (isCoord(r.peer_worker_id, coordSet) || hasCoordRole(r.responder_role) || hasCoordRole(r.peer_role) || r.impersonated_by) {
       return false;
     }
     if (r.worker_id !== expected.worker_id || r.peer_worker_id !== expected.peer_worker_id || r.peer_worker_id === r.worker_id) continue;
-    if (stage === 1) {
-      if (!responderSet.has(r.peer_worker_id) || (r.responder_role !== undefined && r.responder_role !== "responding_agent")) continue;
-    } else if (!evaluatedSet.has(r.peer_worker_id) || (r.responder_role !== undefined && r.responder_role !== "worker" && r.responder_role !== "participating_worker")) {
-      continue;
-    }
+    if (stage === 1 ? !responderSet.has(r.peer_worker_id) : !evaluatedSet.has(r.peer_worker_id)) continue;
+    if (r.responder_role !== undefined && (typeof r.responder_role !== "string" || !allowedRoles.has(r.responder_role))) continue;
+    if (r.peer_role !== undefined && (typeof r.peer_role !== "string" || !allowedRoles.has(r.peer_role))) continue;
     if (r.ok !== true || r.delivered !== true || r.replied !== true) continue;
     if (!Number.isInteger(r.reply_byte_length) || r.reply_byte_length <= 0 || !inWindow(r.timestamp_ms, win, submittedAt)) continue;
     if (r.sent_at_ms !== undefined && !inWindow(r.sent_at_ms, win, r.timestamp_ms)) continue;
@@ -150,13 +163,13 @@ function hasValidPeerReceipt(peerLogs, runId, stage, expected, win, submittedAt,
   return foundValid;
 }
 
-export function verifyRun(input, options = {}) {
+export function verifyRun(input, options) {
   if (!isPlainObject(input)) throw new Error("verifyRun input must be a plain object");
+  const opts = validateGateOptions(options);
   if (input.run_mode !== undefined && input.run_mode !== "benchmark" && input.run_mode !== "infra_smoke") {
     throw new Error("run_mode must be 'benchmark' or 'infra_smoke'");
   }
   const runMode = input.run_mode ?? "benchmark";
-  const opts = isPlainObject(options) ? options : {};
   const win = validateRunWindow(input.run_window);
   const { byQuestion, evaluatedSet, responderSet, coordSet, effectiveInfraSmoke } = validateAnswerKeys(input.answer_keys, runMode);
   const { run_id, stage, roster } = input.answer_keys;
@@ -173,11 +186,14 @@ export function verifyRun(input, options = {}) {
   for (const sub of input.submissions) {
     if (!isPlainObject(sub)) { unmatchedSubmissions++; continue; }
     if (sub.run_id !== run_id) { foreignRunSubmissions++; continue; }
-    const qid = typeof sub.question_id === "string" ? sub.question_id : null;
-    if (!qid || !byQuestion.has(qid)) { unmatchedSubmissions++; continue; }
-    const list = grouped.get(qid) ?? [];
+    const exp = typeof sub.question_id === "string" ? byQuestion.get(sub.question_id) : null;
+    if (!exp || sub.assignment_id !== exp.assignment_id || sub.worker_id !== exp.worker_id) {
+      unmatchedSubmissions++;
+      continue;
+    }
+    const list = grouped.get(exp.question_id) ?? [];
     list.push(sub);
-    grouped.set(qid, list);
+    grouped.set(exp.question_id, list);
   }
 
   let verifiedCorrect = 0;
@@ -185,6 +201,7 @@ export function verifyRun(input, options = {}) {
   let incorrect = 0;
   let missing = 0;
   let duplicates = 0;
+  let outOfWindowSubmissions = 0;
   const directedPeers = new Set();
   const unorderedPeers = new Set();
   const assignments = [];
@@ -204,12 +221,15 @@ export function verifyRun(input, options = {}) {
     let firstAnswer = null;
 
     for (const sub of subs) {
+      if (!inWindow(sub.submitted_at_ms, win)) {
+        outOfWindowSubmissions++;
+        allExact = false;
+        reasons.push("submitted_at_out_of_window");
+      } else if (sub.submitted_at_ms < earliestSubmittedAt) {
+        earliestSubmittedAt = sub.submitted_at_ms;
+      }
       const parsed = validateWorkerResponse(sub.response, qid);
       if (!parsed.ok) { allExact = false; reasons.push(parsed.error); continue; }
-      if (sub.assignment_id !== expected.assignment_id) { allExact = false; reasons.push("assignment_id_mismatch"); }
-      if (sub.worker_id !== expected.worker_id) { allExact = false; reasons.push("worker_id_mismatch"); }
-      if (!inWindow(sub.submitted_at_ms, win)) { allExact = false; reasons.push("submitted_at_out_of_window"); }
-      else if (sub.submitted_at_ms < earliestSubmittedAt) earliestSubmittedAt = sub.submitted_at_ms;
       if (firstAnswer === null) firstAnswer = parsed.value.answer;
       else if (parsed.value.answer !== firstAnswer) { allExact = false; reasons.push("duplicate_submission_conflict"); }
       if (parsed.value.answer !== expected.expected_answer) { allExact = false; reasons.push("answer_mismatch"); }
@@ -221,7 +241,7 @@ export function verifyRun(input, options = {}) {
       continue;
     }
 
-    const mcpOk = hasValidMcpReceipt(input.mcp_logs, run_id, expected, win, earliestSubmittedAt);
+    const mcpOk = hasValidMcpReceipt(input.mcp_logs, run_id, expected, win, earliestSubmittedAt, coordSet);
     const peerOk = twoSourceEligible && hasValidPeerReceipt(input.peer_logs, run_id, stage, expected, win, earliestSubmittedAt, { evaluatedSet, responderSet, coordSet });
     if (peerOk) {
       directedPeers.add(expected.worker_id + "->" + expected.peer_worker_id);
@@ -263,6 +283,7 @@ export function verifyRun(input, options = {}) {
     correct_but_unverified: correctButUnverified,
     unmatched_submissions: unmatchedSubmissions,
     foreign_run_submissions: foreignRunSubmissions,
+    out_of_window_submissions: outOfWindowSubmissions,
     unique_peer_relationships: directedPeers.size,
     unique_peer_relationships_unordered: unorderedPeers.size,
     peak_overlapping_distinct_workers: telemetryResult.peak_overlapping_distinct_workers,
@@ -277,6 +298,7 @@ export function verifyRun(input, options = {}) {
     telemetry_coverage: telemetryResult.telemetry_coverage,
     invalid_telemetry_intervals: telemetryResult.invalid_intervals,
     excluded_non_inference_intervals: telemetryResult.excluded_non_inference_intervals,
+    telemetry_errors: telemetryResult.telemetry_errors,
     elapsed_wall_ms: win.elapsed_wall_ms,
     actual_cost_usd: costResult.actual_cost_usd,
     cost_breakdown: costResult.breakdown,
@@ -293,13 +315,29 @@ export function verifyRun(input, options = {}) {
 function main(argv) {
   let bundlePath = null;
   let format = "json";
+  const opts = {};
+  const nextVal = (i, flag) => {
+    if (i + 1 >= argv.length || !argv[i + 1].trim() || argv[i + 1].startsWith("--")) { console.error("missing value for " + flag); return null; }
+    return argv[i + 1];
+  };
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === "--bundle") bundlePath = argv[++i];
+    if (argv[i] === "--bundle") { bundlePath = nextVal(i, "--bundle"); if (!bundlePath) return 2; i++; }
     else if (argv[i] === "--markdown") format = "markdown";
-    else { console.error("usage: node verifier/verify-run.mjs --bundle <run-bundle.json> [--markdown]"); return 2; }
+    else if (argv[i] === "--require-simultaneous-execution") opts.require_simultaneous_execution = true;
+    else if (argv[i] === "--prior-cumulative-cost") {
+      const raw = nextVal(i, "--prior-cumulative-cost");
+      if (!raw) return 2;
+      const val = /^\d+(?:\.\d+)?$/.test(raw) ? Number(raw) : NaN;
+      if (!isFiniteNonNeg(val)) { console.error("invalid --prior-cumulative-cost: " + raw); return 2; }
+      opts.prior_cumulative_5_20_100_cost_usd = val;
+      i++;
+    } else {
+      console.error("usage: node verifier/verify-run.mjs --bundle <path> [--markdown] [--prior-cumulative-cost <usd>] [--require-simultaneous-execution]");
+      return 2;
+    }
   }
   if (!bundlePath) { console.error("missing --bundle <path>"); return 2; }
-  const report = verifyRun(JSON.parse(readFileSync(resolve(bundlePath), "utf8")));
+  const report = verifyRun(JSON.parse(readFileSync(resolve(bundlePath), "utf8")), opts);
   console.log(format === "markdown" ? formatStageSummaryTable([report]) : JSON.stringify(report, null, 2));
   return report.stage_gate_pass ? 0 : 1;
 }

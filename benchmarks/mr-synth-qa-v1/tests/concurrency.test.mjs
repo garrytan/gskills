@@ -187,4 +187,82 @@ describe("computeSweepLine & evaluateTelemetry", () => {
     assert.equal(res.peak_overlapping_distinct_workers, 1);
     assert.equal(res.concurrency_basis, "unverified");
   });
+
+  it("guards computeSweepLine against empty, zero-length, and inverted intervals without leaking workers", () => {
+    assert.equal(computeSweepLine([]).peak_overlapping_distinct_workers, 0);
+    assert.equal(computeSweepLine(null).peak_overlapping_distinct_workers, 0);
+    const res = computeSweepLine([
+      { worker_id: "worker-001", start_ms: 1000, end_ms: 1000 },
+      { worker_id: "worker-003", start_ms: 1800, end_ms: 1200 },
+      { worker_id: "worker-002", start_ms: 2000, end_ms: 3000 },
+    ]);
+    assert.equal(res.peak_overlapping_distinct_workers, 1);
+    assert.equal(res.peak_overlapping_requests, 1);
+    assert.equal(res.interval_count, 1);
+  });
+
+  it("fails closed on missing/unknown clock_domain, cross-run telemetry, skew boundaries, window overflow, and partial coverage", () => {
+    const roster1 = { evaluated_workers: ["worker-001"], responding_agents: ["responder-001"], coordinator_ids: ["coordinator"] };
+    const goodIntervals = [
+      { run_id: "r1", worker_id: "worker-001", request_id: "i1", kind: "inference", start_ms: 1100, end_ms: 1500 },
+      { run_id: "r1", worker_id: "responder-001", request_id: "r1", kind: "inference", start_ms: 1150, end_ms: 1450 },
+    ];
+    const base = {
+      run_id: "r1",
+      telemetry_source: "provider_gateway_intervals",
+      clock_domain: "single_coordinator_monotonic_utc",
+      clock_skew_bound_ms: 100,
+      intervals: goodIntervals,
+    };
+
+    // Exact boundary clock_skew_bound_ms: 100 proves simultaneous, 101 downgrades to request_level_only
+    assert.equal(evaluateTelemetry({ telemetry: base, run_id: "r1", run_window: WIN, roster: roster1 }).concurrency_basis, "simultaneous_inference_intervals");
+    assert.equal(evaluateTelemetry({ telemetry: { ...base, clock_skew_bound_ms: 101 }, run_id: "r1", run_window: WIN, roster: roster1 }).concurrency_basis, "request_level_only");
+    assert.equal(evaluateTelemetry({ telemetry: { ...base, clock_skew_bound_ms: -1 }, run_id: "r1", run_window: WIN, roster: roster1 }).concurrency_basis, "unverified");
+    assert.equal(evaluateTelemetry({ telemetry: { ...base, clock_skew_bound_ms: Number.NaN }, run_id: "r1", run_window: WIN, roster: roster1 }).concurrency_basis, "unverified");
+
+    // Missing or unknown clock_domain MUST fail closed (coverage 0, unverified)
+    const badClock = evaluateTelemetry({ telemetry: { ...base, clock_domain: "unknown_clock" }, run_id: "r1", run_window: WIN, roster: roster1 });
+    assert.equal(badClock.clock_domain, "unverified");
+    assert.equal(badClock.telemetry_coverage, 0);
+    assert.equal(badClock.concurrency_basis, "unverified");
+    assert.ok(badClock.telemetry_errors.includes("telemetry_unknown_clock_domain"));
+
+    // Cross-run top-level telemetry.run_id and per-interval iv.run_id
+    const crossRunTop = evaluateTelemetry({ telemetry: { ...base, run_id: "other-run" }, run_id: "r1", run_window: WIN, roster: roster1 });
+    assert.equal(crossRunTop.telemetry_coverage, 0);
+    assert.equal(crossRunTop.concurrency_basis, "unverified");
+
+    const crossRunIv = evaluateTelemetry({
+      telemetry: { ...base, intervals: [{ ...goodIntervals[0], run_id: "other-run" }, goodIntervals[1]] },
+      run_id: "r1",
+      run_window: WIN,
+      roster: roster1,
+    });
+    assert.equal(crossRunIv.invalid_intervals, 1);
+    assert.equal(crossRunIv.concurrency_basis, "unverified");
+
+    // Upper run_window overflow and zero-length interval
+    const overflow = evaluateTelemetry({
+      telemetry: { ...base, intervals: [{ ...goodIntervals[0], end_ms: 5001 }, { ...goodIntervals[1], start_ms: 1200, end_ms: 1200 }] },
+      run_id: "r1",
+      run_window: WIN,
+      roster: roster1,
+    });
+    assert.equal(overflow.invalid_intervals, 2);
+
+    // Partial coverage (Stage 1 missing responder telemetry)
+    const partial = evaluateTelemetry({
+      telemetry: { ...base, intervals: [goodIntervals[0]] },
+      run_id: "r1",
+      run_window: WIN,
+      roster: roster1,
+    });
+    assert.equal(partial.telemetry_coverage, 0.5);
+    assert.equal(partial.concurrency_basis, "request_level_only");
+
+    // Null telemetry and non-array intervals
+    assert.equal(evaluateTelemetry({ telemetry: null, run_id: "r1", run_window: WIN, roster: roster1 }).concurrency_basis, "unverified");
+    assert.equal(evaluateTelemetry({ telemetry: { ...base, intervals: "bad" }, run_id: "r1", run_window: WIN, roster: roster1 }).concurrency_basis, "unverified");
+  });
 });

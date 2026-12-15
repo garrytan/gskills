@@ -1,12 +1,14 @@
 import { createHash } from "node:crypto";
 
-export async function solveTask(task, { mcpLookup, peerExchange }) {
-  if (!task || typeof task !== "object") throw new Error("task must be an object");
+export async function solveTask(task, deps = {}) {
+  if (!task || typeof task !== "object" || Array.isArray(task)) throw new Error("task must be an object");
+  const { mcpLookup, peerExchange } = deps && typeof deps === "object" ? deps : {};
   if (typeof mcpLookup !== "function" || typeof peerExchange !== "function") {
     throw new Error("mcpLookup and peerExchange functions are required");
   }
   const { run_id, question_id, assignment_id, worker_id, peer_worker_id, gbrain_lookup_key } = task;
-  if (!run_id || !question_id || !assignment_id || !worker_id || !peer_worker_id || !gbrain_lookup_key) {
+  const req = [run_id, question_id, assignment_id, worker_id, peer_worker_id, gbrain_lookup_key];
+  if (req.some((v) => typeof v !== "string" || v.trim().length === 0)) {
     throw new Error("task is missing required fields");
   }
   if (peer_worker_id === worker_id) {

@@ -32,9 +32,14 @@ export const ALLOWED_INTERVAL_KINDS = new Set([
   "waiting_for_peer",
 ]);
 
+export const ALLOWED_CONCURRENCY_BASES = new Set([
+  "simultaneous_inference_intervals",
+  "request_level_only",
+]);
+
 export const FORBIDDEN_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const RESPONSE_KEYS = new Set(["question_id", "answer"]);
-const SAFE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+const SAFE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
 const MAX_ANSWER_LENGTH = 4096;
 
 export function isPlainObject(value) {
@@ -63,6 +68,10 @@ export function isValidStage(stage) {
 
 export function isFiniteNonNeg(value) {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+export function isNonNegInt(value) {
+  return Number.isInteger(value) && value >= 0;
 }
 
 export function roundUsd(value) {

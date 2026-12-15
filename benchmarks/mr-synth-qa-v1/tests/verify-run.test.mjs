@@ -1,8 +1,15 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { simulateAllStages, simulateStage } from "../harness/simulate-run.mjs";
 import { verifyRun } from "../verifier/verify-run.mjs";
 import { ALLOWED_MCP_TOOLS } from "../verifier/schema.mjs";
+
+const VERIFY_CLI = resolve(dirname(fileURLToPath(import.meta.url)), "../verifier/verify-run.mjs");
 
 function clone(obj) {
   return structuredClone(obj);
@@ -270,5 +277,108 @@ describe("verifyRun end-to-end & fault injection", () => {
     const rFor = verifyRun(foreign);
     assert.equal(rFor.foreign_run_submissions, 1);
     assert.equal(rFor.stage_gate_pass, false);
+
+    const unmatched = clone(bundle);
+    unmatched.submissions.push({ ...clone(unmatched.submissions[0]), question_id: "q-999" });
+    const rUnm = verifyRun(unmatched);
+    assert.equal(rUnm.unmatched_submissions, 1);
+    assert.equal(rUnm.stage_gate_pass, false);
+  });
+
+  it("blocks Stage 20 missing-worker masking, out-of-window bypasses, duplicate worker_id keys, and case-insensitive role spoofing", async () => {
+    const { bundle: s20 } = await simulateStage({ stage: 20, run_id: "s20-sec", seed: "s" });
+
+    // Rogue submission with wrong worker_id/assignment_id cannot mask missing q-020 on Stage 20
+    const masked = clone(s20);
+    masked.submissions[19] = {
+      run_id: "s20-sec",
+      question_id: "q-020",
+      assignment_id: "bogus",
+      worker_id: "rogue-999",
+      submitted_at_ms: -1,
+      response: "bad",
+    };
+    const rMask = verifyRun(masked);
+    assert.equal(rMask.unmatched_submissions, 1);
+    assert.equal(rMask.missing, 1);
+    assert.equal(rMask.stage_gate_pass, false);
+
+    // Out-of-window submission on Stage 20 triggers zero-tolerance halt (not tolerable incorrect)
+    const late = clone(s20);
+    late.submissions[19].submitted_at_ms = late.run_window.end_ms + 1;
+    const rLate = verifyRun(late);
+    assert.equal(rLate.out_of_window_submissions, 1);
+    assert.equal(rLate.stage_gate_pass, false);
+
+    // Duplicate worker_id across answer_keys.answers rejected fail-closed
+    const { bundle: s5 } = await simulateStage({ stage: 5, run_id: "s5-sec", seed: "s" });
+    const dupWorkers = clone(s5);
+    for (const a of dupWorkers.answer_keys.answers) {
+      a.worker_id = "worker-001";
+      a.peer_worker_id = "worker-002";
+    }
+    assert.throws(() => verifyRun(dupWorkers), /duplicate worker_id/i);
+
+    // Case-insensitive peer_role coordinator & MCP impersonated_by rejected
+    const badPeerRole = clone(s5);
+    badPeerRole.peer_logs[0].peer_role = "Coordinator";
+    assert.equal(verifyRun(badPeerRole).correct_but_unverified, 1);
+    assert.equal(verifyRun(badPeerRole).stage_gate_pass, false);
+
+    const mcpImpersonated = clone(s5);
+    mcpImpersonated.mcp_logs[0].impersonated_by = "coordinator";
+    assert.equal(verifyRun(mcpImpersonated).correct_but_unverified, 1);
+    assert.equal(verifyRun(mcpImpersonated).stage_gate_pass, false);
+
+    // Unknown clock_domain halts verifyRun fail-closed
+    const badClock = clone(s5);
+    badClock.telemetry.clock_domain = "unknown_clock";
+    const rClock = verifyRun(badClock);
+    assert.equal(rClock.concurrency_basis, "unverified");
+    assert.equal(rClock.telemetry_coverage, 0);
+    assert.equal(rClock.stage_gate_pass, false);
+  });
+
+  it("enforces fail-closed options, JSON null costs, per_agent sum checks, duplicate causality, and CLI cumulative cost flags", async () => {
+    const { bundle } = await simulateStage({ stage: 5, run_id: "s5-opts", seed: "s", evaluated_workers_cost_usd: 3.0 });
+
+    assert.throws(() => verifyRun(bundle, Object.create({ prior_cumulative_5_20_100_cost_usd: 86 })), /plain object/);
+    assert.throws(() => verifyRun(bundle, null), /plain object/);
+
+    const nullInfra = clone(bundle);
+    nullInfra.costs.infra_and_overhead_cost_usd = null;
+    assert.equal(verifyRun(nullInfra).stage_gate_pass, false);
+
+    assert.equal(verifyRun(bundle, { prior_cumulative_5_20_100_cost_usd: null }).stage_gate_pass, false);
+    assert.equal(verifyRun(bundle, { prior_cumulative_5_20_100_cost_usd: 85.0 }).stage_gate_pass, false);
+
+    const reqSim = clone(bundle);
+    reqSim.telemetry.telemetry_source = "worker_request_intervals";
+    assert.equal(verifyRun(reqSim, { require_simultaneous_execution: true }).stage_gate_pass, false);
+
+    const badSum = clone(bundle);
+    badSum.costs.per_agent_cost_usd = { "worker-001": 1.0, "worker-002": 1.0, "worker-003": 1.0, "worker-004": 1.0, "worker-005": 1.0 };
+    assert.equal(verifyRun(badSum).stage_gate_pass, false);
+
+    // Duplicate earliestSubmittedAt causality: earlier duplicate predating MCP receipt -> correct_but_unverified
+    const dupEarly = clone(bundle);
+    dupEarly.submissions.push({ ...clone(dupEarly.submissions[0]), submitted_at_ms: dupEarly.mcp_logs[0].timestamp_ms - 1 });
+    const rDupEarly = verifyRun(dupEarly);
+    assert.equal(rDupEarly.duplicates, 1);
+    assert.equal(rDupEarly.correct_but_unverified, 1);
+    assert.equal(rDupEarly.stage_gate_pass, false);
+
+    // CLI enforces --prior-cumulative-cost and --require-simultaneous-execution
+    const dir = mkdtempSync(join(tmpdir(), "mr-synth-cli-"));
+    try {
+      const bPath = join(dir, "bundle.json");
+      writeFileSync(bPath, JSON.stringify(bundle), "utf8");
+      const okOut = execFileSync(process.execPath, [VERIFY_CLI, "--bundle", bPath, "--prior-cumulative-cost", "10.0", "--require-simultaneous-execution"], { encoding: "utf8" });
+      assert.equal(JSON.parse(okOut).stage_gate_pass, true);
+      assert.throws(() => execFileSync(process.execPath, [VERIFY_CLI, "--bundle", bPath, "--prior-cumulative-cost", "85.0"], { stdio: "pipe" }));
+      assert.throws(() => execFileSync(process.execPath, [VERIFY_CLI, "--bundle", bPath, "--prior-cumulative-cost"], { stdio: "pipe" }));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

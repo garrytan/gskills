@@ -1,9 +1,15 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { computeDeterministicAnswer, generateRun, writeRunArtifacts } from "../generator/generate-run.mjs";
+import { simulateStage } from "../harness/simulate-run.mjs";
+
+const GEN_CLI = resolve(dirname(fileURLToPath(import.meta.url)), "../generator/generate-run.mjs");
+const SIM_CLI = resolve(dirname(fileURLToPath(import.meta.url)), "../harness/simulate-run.mjs");
 
 describe("generateRun", () => {
   it("is deterministic with an explicit seed and fresh with CSPRNG seed", () => {
@@ -64,9 +70,12 @@ describe("generateRun", () => {
     assert.throws(() => generateRun({ run_id: "ok-run", stage: 1, seed: "   " }), /non-empty string/);
   });
 
-  it("writes all four isolated JSON artifacts with restricted mode on answer_keys.json", () => {
+  it("writes confidential artifacts atomically with mode 0600 even when overwriting 0644 files", () => {
     const dir = mkdtempSync(join(tmpdir(), "mr-synth-qa-gen-"));
     try {
+      writeFileSync(join(dir, "answer_keys.json"), "stale\n", { mode: 0o644 });
+      writeFileSync(join(dir, "gbrain_seed_records.json"), "stale\n", { mode: 0o644 });
+      writeFileSync(join(dir, "peer_seed_records.json"), "stale\n", { mode: 0o644 });
       const generated = generateRun({ run_id: "disk-001", stage: 5, seed: "disk-seed" });
       const written = writeRunArtifacts(dir, generated);
       assert.deepEqual(
@@ -75,10 +84,22 @@ describe("generateRun", () => {
       );
       const pub = JSON.parse(readFileSync(written["public_tasks.json"], "utf8"));
       assert.equal(pub.tasks.length, 5);
-      const mode = statSync(written["answer_keys.json"]).mode & 0o777;
-      assert.equal(mode, 0o600);
+      assert.equal(statSync(written["answer_keys.json"]).mode & 0o777, 0o600);
+      assert.equal(statSync(written["gbrain_seed_records.json"]).mode & 0o777, 0o600);
+      assert.equal(statSync(written["peer_seed_records.json"]).mode & 0o777, 0o600);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("keeps max-length run_id compatible with verifyRun assignment_id validation and rejects malformed CLI flags", async () => {
+    const maxRunId = "r".repeat(96);
+    const { report } = await simulateStage({ stage: 1, run_id: maxRunId, seed: "s" });
+    assert.equal(report.stage_gate_pass, true);
+    assert.throws(() => generateRun({ run_id: "r".repeat(97), stage: 1, seed: "s" }), /Invalid run_id/);
+
+    assert.throws(() => execFileSync(process.execPath, [GEN_CLI, "--run-id", "x", "--stage", "1", "--seed"], { stdio: "pipe" }));
+    assert.throws(() => execFileSync(process.execPath, [GEN_CLI, "--run-id", "x", "--stage", "1", "--seed", "--out", "/tmp/x"], { stdio: "pipe" }));
+    assert.throws(() => execFileSync(process.execPath, [SIM_CLI, "--stage", "1", "--seed"], { stdio: "pipe" }));
   });
 });

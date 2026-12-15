@@ -81,4 +81,29 @@ describe("strict answer-key isolation", () => {
       rmSync(sandbox, { recursive: true, force: true });
     }
   });
+
+  it("solveTask rejects invalid task, omitted/missing callbacks, self-loop peers, and empty lookup values", async () => {
+    const { solveTask } = await import("../worker/solve-task.mjs");
+    const gbrain_lookup_key = "synth-qa/r1/q-001";
+    const validTask = {
+      run_id: "r1",
+      question_id: "q-001",
+      assignment_id: "r1:q-001:worker-001",
+      worker_id: "worker-001",
+      peer_worker_id: "responder-001",
+      gbrain_lookup_key,
+    };
+    const okDeps = {
+      mcpLookup: async () => ({ fact_a_value: "FA-1" }),
+      peerExchange: async () => ({ fact_b_value: "FB-1" }),
+    };
+    await assert.rejects(() => solveTask(null, okDeps), /task must be an object/);
+    await assert.rejects(() => solveTask([], okDeps), /task must be an object/);
+    await assert.rejects(() => solveTask(validTask), /mcpLookup and peerExchange/);
+    await assert.rejects(() => solveTask(validTask, {}), /mcpLookup and peerExchange/);
+    await assert.rejects(() => solveTask({ ...validTask, gbrain_lookup_key: "  " }, okDeps), /missing required fields/);
+    await assert.rejects(() => solveTask({ ...validTask, peer_worker_id: validTask.worker_id }, okDeps), /peer_worker_id must differ/);
+    await assert.rejects(() => solveTask(validTask, { ...okDeps, mcpLookup: async () => ({ fact_a_value: "" }) }), /fact_a_value/);
+    await assert.rejects(() => solveTask(validTask, { ...okDeps, peerExchange: async () => ({ fact_b_value: null }) }), /fact_b_value/);
+  });
 });

@@ -1,6 +1,7 @@
-import { isFiniteNonNeg, isValidStage, roundUsd } from "./schema.mjs";
+import { ALLOWED_CONCURRENCY_BASES, isFiniteNonNeg, isNonNegInt, isPlainObject, isValidStage, roundUsd } from "./schema.mjs";
 
 export const CUMULATIVE_5_20_100_CAP_USD = 87.04;
+const ALLOWED_GATE_OPTION_KEYS = new Set(["prior_cumulative_5_20_100_cost_usd", "require_simultaneous_execution"]);
 
 export const STAGE_RULES = Object.freeze({
   1: Object.freeze({
@@ -40,47 +41,64 @@ export function getStageRule(stage) {
   return STAGE_RULES[stage];
 }
 
-export function evaluateStageGate(metrics, options = {}) {
+export function validateGateOptions(options) {
+  if (options === undefined) return {};
+  if (!isPlainObject(options)) throw new Error("options must be a plain object");
+  for (const key of Object.keys(options)) {
+    if (!ALLOWED_GATE_OPTION_KEYS.has(key)) throw new Error("Unknown option key: " + key);
+  }
+  if (options.require_simultaneous_execution !== undefined && typeof options.require_simultaneous_execution !== "boolean") {
+    throw new Error("options.require_simultaneous_execution must be a boolean");
+  }
+  return options;
+}
+
+export function evaluateStageGate(metrics, options) {
+  if (!isPlainObject(metrics)) throw new Error("metrics must be a plain object");
+  const opts = validateGateOptions(options);
   const rule = getStageRule(metrics.stage);
   const haltReasons = [];
 
   if (metrics.two_source_participation_eligible !== true) {
     haltReasons.push("infra_smoke_excluded_from_two_source_verdict");
   }
-  if (metrics.correct_but_unverified > 0) {
-    haltReasons.push("correct_but_unverified=" + metrics.correct_but_unverified + " (>0)");
+
+  const zeroFields = [
+    "correct_but_unverified",
+    "duplicates",
+    "missing",
+    "unmatched_submissions",
+    "foreign_run_submissions",
+    "out_of_window_submissions",
+    "invalid_telemetry_intervals",
+    "leaked_vms",
+  ];
+  for (const field of zeroFields) {
+    const val = metrics[field];
+    if (!isNonNegInt(val)) haltReasons.push("invalid_" + field);
+    else if (val > 0) haltReasons.push(field + "=" + val + " (>0)");
   }
-  if (metrics.duplicates > 0) {
-    haltReasons.push("duplicates=" + metrics.duplicates + " (>0)");
+
+  if (metrics.telemetry_coverage !== 1) {
+    haltReasons.push("telemetry_coverage=" + String(metrics.telemetry_coverage) + " (!=1)");
   }
-  if (metrics.missing > 0) {
-    haltReasons.push("missing=" + metrics.missing + " (>0)");
+  if (metrics.telemetry_errors !== undefined && (!Array.isArray(metrics.telemetry_errors) || metrics.telemetry_errors.length > 0)) {
+    haltReasons.push("telemetry_errors=" + (Array.isArray(metrics.telemetry_errors) ? metrics.telemetry_errors.join(",") : "invalid"));
   }
-  if ((metrics.unmatched_submissions ?? 0) > 0) {
-    haltReasons.push("unmatched_submissions=" + metrics.unmatched_submissions + " (>0)");
+  if (typeof metrics.concurrency_basis !== "string" || !ALLOWED_CONCURRENCY_BASES.has(metrics.concurrency_basis)) {
+    haltReasons.push("concurrency_basis=" + String(metrics.concurrency_basis));
   }
-  if ((metrics.foreign_run_submissions ?? 0) > 0) {
-    haltReasons.push("foreign_run_submissions=" + metrics.foreign_run_submissions + " (>0)");
-  }
-  if (typeof metrics.telemetry_coverage !== "number" || !Number.isFinite(metrics.telemetry_coverage) || metrics.telemetry_coverage < 1) {
-    haltReasons.push("telemetry_coverage=" + String(metrics.telemetry_coverage) + " (<1)");
-  }
-  if ((metrics.invalid_telemetry_intervals ?? 0) > 0) {
-    haltReasons.push("invalid_telemetry_intervals=" + metrics.invalid_telemetry_intervals + " (>0)");
-  }
-  if (metrics.concurrency_basis === "unverified") {
-    haltReasons.push("concurrency_basis=unverified");
-  }
-  if (options.require_simultaneous_execution === true && metrics.simultaneous_model_execution_proven !== true) {
+  if (opts.require_simultaneous_execution === true && metrics.simultaneous_model_execution_proven !== true) {
     haltReasons.push("simultaneous_model_execution_not_proven");
   }
+
   if (!isFiniteNonNeg(metrics.actual_cost_usd)) {
     haltReasons.push("invalid_actual_cost_usd");
   } else if (metrics.actual_cost_usd > rule.stage_cap_usd) {
     haltReasons.push("actual_cost_usd=" + metrics.actual_cost_usd + " (>cap " + rule.stage_cap_usd + ")");
   }
 
-  const priorCum = options.prior_cumulative_5_20_100_cost_usd ?? 0;
+  const priorCum = opts.prior_cumulative_5_20_100_cost_usd === undefined ? 0 : opts.prior_cumulative_5_20_100_cost_usd;
   if (!isFiniteNonNeg(priorCum)) {
     haltReasons.push("invalid_prior_cumulative_cost_usd");
   } else if (metrics.stage >= 5 && isFiniteNonNeg(metrics.actual_cost_usd)) {
@@ -90,17 +108,21 @@ export function evaluateStageGate(metrics, options = {}) {
     }
   }
 
-  if (!Number.isInteger(metrics.leaked_vms) || metrics.leaked_vms < 0) {
-    haltReasons.push("invalid_leaked_vms");
-  } else if (metrics.leaked_vms > 0) {
-    haltReasons.push("leaked_vms=" + metrics.leaked_vms + " (>0)");
-  }
-
-  if (metrics.verified_correct < rule.min_verified_correct) {
+  if (!isNonNegInt(metrics.verified_correct) || metrics.verified_correct > rule.stage) {
+    haltReasons.push("invalid_verified_correct");
+  } else if (metrics.verified_correct < rule.min_verified_correct) {
     haltReasons.push("verified_correct=" + metrics.verified_correct + " (<floor " + rule.min_verified_correct + ")");
   }
 
-  if (metrics.stage >= 5 && metrics.peak_overlapping_distinct_workers < rule.min_peak_overlapping_distinct_workers) {
+  if (!isNonNegInt(metrics.unique_peer_relationships)) {
+    haltReasons.push("invalid_unique_peer_relationships");
+  } else if (metrics.unique_peer_relationships < rule.min_verified_correct) {
+    haltReasons.push("unique_peer_relationships=" + metrics.unique_peer_relationships + " (<floor " + rule.min_verified_correct + ")");
+  }
+
+  if (!isNonNegInt(metrics.peak_overlapping_distinct_workers)) {
+    haltReasons.push("invalid_peak_overlapping_distinct_workers");
+  } else if (metrics.stage >= 5 && metrics.peak_overlapping_distinct_workers < rule.min_peak_overlapping_distinct_workers) {
     haltReasons.push(
       "peak_overlapping_distinct_workers=" +
         metrics.peak_overlapping_distinct_workers +

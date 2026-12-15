@@ -188,9 +188,13 @@ async function main(argv) {
   let stageArg = "all";
   let seed = "deterministic-offline-seed-v1";
   let format = "markdown";
+  const nextVal = (i, flag) => {
+    if (i + 1 >= argv.length || !argv[i + 1].trim() || argv[i + 1].startsWith("--")) { console.error("missing value for " + flag); return null; }
+    return argv[i + 1];
+  };
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === "--stage") stageArg = argv[++i];
-    else if (argv[i] === "--seed") seed = argv[++i];
+    if (argv[i] === "--stage") { stageArg = nextVal(i, "--stage"); if (!stageArg) return 2; i++; }
+    else if (argv[i] === "--seed") { seed = nextVal(i, "--seed"); if (!seed) return 2; i++; }
     else if (argv[i] === "--json") format = "json";
     else if (argv[i] === "--markdown") format = "markdown";
     else {

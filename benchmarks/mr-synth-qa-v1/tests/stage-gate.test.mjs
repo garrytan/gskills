@@ -15,6 +15,8 @@ function baseMetrics(stage, overrides = {}) {
     correct_but_unverified: 0,
     unmatched_submissions: 0,
     foreign_run_submissions: 0,
+    out_of_window_submissions: 0,
+    telemetry_errors: [],
     unique_peer_relationships: rule.min_verified_correct,
     peak_overlapping_distinct_workers: Math.max(1, rule.min_peak_overlapping_distinct_workers),
     peak_overlapping_requests: Math.max(1, rule.min_peak_overlapping_distinct_workers),
@@ -74,16 +76,45 @@ describe("evaluateStageGate", () => {
       { correct_but_unverified: 1 },
       { duplicates: 1 },
       { missing: 1 },
+      { unmatched_submissions: 1 },
+      { foreign_run_submissions: 1 },
+      { out_of_window_submissions: 1 },
+      { invalid_telemetry_intervals: 1 },
+      { telemetry_errors: ["telemetry_unknown_clock_domain"] },
       { telemetry_coverage: 0.99 },
+      { telemetry_coverage: 1.5 },
       { leaked_vms: 1 },
       { leaked_vms: undefined },
       { two_source_participation_eligible: false },
       { concurrency_basis: "unverified" },
+      { concurrency_basis: "bogus" },
+      { unique_peer_relationships: 1 },
     ];
     for (const override of zeroTolCases) {
       const res = evaluateStageGate(baseMetrics(5, override));
       assert.equal(res.stage_gate_pass, false, "expected halt for " + JSON.stringify(override));
     }
+  });
+
+  it("fails closed on omitted/NaN/negative counters, invalid options, and null/negative prior cumulative cost", () => {
+    const sparse = evaluateStageGate({ stage: 100, two_source_participation_eligible: true, telemetry_coverage: 1, actual_cost_usd: 0, leaked_vms: 0 });
+    assert.equal(sparse.stage_gate_pass, false);
+
+    const nanMetrics = evaluateStageGate(baseMetrics(5, {
+      verified_correct: Number.NaN,
+      peak_overlapping_distinct_workers: Number.NaN,
+      correct_but_unverified: Number.NaN,
+      duplicates: Number.NaN,
+      missing: Number.NaN,
+    }));
+    assert.equal(nanMetrics.stage_gate_pass, false);
+
+    assert.equal(evaluateStageGate(baseMetrics(5), { prior_cumulative_5_20_100_cost_usd: null }).stage_gate_pass, false);
+    assert.equal(evaluateStageGate(baseMetrics(5), { prior_cumulative_5_20_100_cost_usd: -1 }).stage_gate_pass, false);
+    assert.equal(evaluateStageGate(baseMetrics(5, { simultaneous_model_execution_proven: false }), { require_simultaneous_execution: true }).stage_gate_pass, false);
+    assert.throws(() => evaluateStageGate(baseMetrics(5), null), /plain object/);
+    assert.throws(() => evaluateStageGate(baseMetrics(5), { unknown_flag: true }), /Unknown option/);
+    assert.throws(() => evaluateStageGate(baseMetrics(5), { require_simultaneous_execution: "yes" }), /boolean/);
   });
 
   it("formats a Markdown summary table with required metrics and null cost_per_verified_correct_usd", () => {

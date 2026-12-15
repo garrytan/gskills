@@ -10,8 +10,25 @@ import {
 export const MAX_SINGLE_CLOCK_SKEW_MS = 100;
 
 export function computeSweepLine(intervals) {
+  if (!Array.isArray(intervals)) {
+    return { peak_overlapping_distinct_workers: 0, peak_overlapping_requests: 0, interval_count: 0 };
+  }
   const events = [];
+  let validCount = 0;
   for (const iv of intervals) {
+    if (
+      !iv ||
+      typeof iv.worker_id !== "string" ||
+      iv.worker_id.length === 0 ||
+      typeof iv.start_ms !== "number" ||
+      typeof iv.end_ms !== "number" ||
+      !Number.isFinite(iv.start_ms) ||
+      !Number.isFinite(iv.end_ms) ||
+      iv.end_ms <= iv.start_ms
+    ) {
+      continue;
+    }
+    validCount++;
     events.push({ time: iv.start_ms, delta: 1, worker_id: iv.worker_id });
     events.push({ time: iv.end_ms, delta: -1, worker_id: iv.worker_id });
   }
@@ -36,7 +53,7 @@ export function computeSweepLine(intervals) {
   return {
     peak_overlapping_distinct_workers: peakWorkers,
     peak_overlapping_requests: peakRequests,
-    interval_count: intervals.length,
+    interval_count: validCount,
   };
 }
 
@@ -48,7 +65,7 @@ export function evaluateTelemetry({ telemetry, run_id, run_window, roster }) {
   const emptySweep = { peak_overlapping_distinct_workers: 0, peak_overlapping_requests: 0, interval_count: 0 };
   const fallback = (reason, extra = {}) => ({
     telemetry_source: "unverified",
-    clock_domain: "distributed_unsynced",
+    clock_domain: "unverified",
     clock_skew_bound_ms: null,
     telemetry_coverage: 0,
     peak_overlapping_distinct_workers: 0,
@@ -66,15 +83,13 @@ export function evaluateTelemetry({ telemetry, run_id, run_window, roster }) {
   if (!isPlainObject(telemetry)) return fallback("telemetry_missing_or_invalid");
 
   const errors = [];
-  const source = typeof telemetry.telemetry_source === "string" && ALLOWED_TELEMETRY_SOURCES.has(telemetry.telemetry_source)
-    ? telemetry.telemetry_source
-    : "unverified";
-  if (source !== telemetry.telemetry_source) errors.push("telemetry_unknown_source");
+  const sourceValid = typeof telemetry.telemetry_source === "string" && ALLOWED_TELEMETRY_SOURCES.has(telemetry.telemetry_source);
+  const source = sourceValid ? telemetry.telemetry_source : "unverified";
+  if (!sourceValid) errors.push("telemetry_unknown_source");
 
-  const clockDomain = typeof telemetry.clock_domain === "string" && ALLOWED_CLOCK_DOMAINS.has(telemetry.clock_domain)
-    ? telemetry.clock_domain
-    : "distributed_unsynced";
-  if (clockDomain !== telemetry.clock_domain) errors.push("telemetry_unknown_clock_domain");
+  const clockDomainValid = typeof telemetry.clock_domain === "string" && ALLOWED_CLOCK_DOMAINS.has(telemetry.clock_domain);
+  const clockDomain = clockDomainValid ? telemetry.clock_domain : "unverified";
+  if (!clockDomainValid) errors.push("telemetry_unknown_clock_domain");
 
   const skewValid = isFiniteNonNeg(telemetry.clock_skew_bound_ms);
   const clockSkewBoundMs = skewValid ? telemetry.clock_skew_bound_ms : null;
@@ -157,18 +172,17 @@ export function evaluateTelemetry({ telemetry, run_id, run_window, roster }) {
 
   const evalConcurrency = computeSweepLine(evalIntervals);
   const respConcurrency = computeSweepLine(responderIntervals);
+  const metaValid = sourceValid && source !== "unverified" && clockDomainValid && skewValid && runIdValid;
 
-  let coverage = requiredAgents.length > 0 && runIdValid
+  const coverage = metaValid && requiredAgents.length > 0
     ? Math.round((coveredAgents.size / requiredAgents.length) * 1e6) / 1e6
     : 0;
-  if (source === "unverified" || !skewValid || !runIdValid) coverage = 0;
 
   let concurrencyBasis = "unverified";
   let simultaneousProven = false;
 
   if (
-    runIdValid &&
-    skewValid &&
+    metaValid &&
     clockSkewBoundMs <= MAX_SINGLE_CLOCK_SKEW_MS &&
     invalidIntervals === 0 &&
     source === "provider_gateway_intervals" &&
@@ -178,8 +192,7 @@ export function evaluateTelemetry({ telemetry, run_id, run_window, roster }) {
     concurrencyBasis = "simultaneous_inference_intervals";
     simultaneousProven = true;
   } else if (
-    runIdValid &&
-    skewValid &&
+    metaValid &&
     invalidIntervals === 0 &&
     coverage > 0 &&
     (source === "worker_request_intervals" || source === "provider_gateway_intervals")

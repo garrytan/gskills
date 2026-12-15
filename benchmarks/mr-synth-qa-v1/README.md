@@ -9,9 +9,9 @@
 
 - [generator/generate-run.mjs](generator/generate-run.mjs) — Deterministic run generator for stages `1`, `5`, `20`, and `100` (supports CSPRNG live seeds and explicit seeds for reproducible offline runs). Emits four isolated files:
   - `public_tasks.json` (worker-visible: `run_id`, `stage`, `question_id`, `assignment_id`, `worker_id`, `peer_worker_id`, `gbrain_lookup_key`, `question_prompt`; zero secrets or expected answers)
-  - `gbrain_seed_records.json` (Leg 1 facts loaded into scoped read-only GBrain MCP)
-  - `peer_seed_records.json` (Leg 2 facts keyed by `peer_worker_id`)
-  - `answer_keys.json` (coordinator/verifier-only; written with mode `0600`)
+  - `gbrain_seed_records.json` (Leg 1 facts loaded into scoped read-only GBrain MCP; written atomically with mode `0600`)
+  - `peer_seed_records.json` (Leg 2 facts keyed by `peer_worker_id`; written atomically with mode `0600`)
+  - `answer_keys.json` (coordinator/verifier-only; written atomically with mode `0600`)
 - [worker/solve-task.mjs](worker/solve-task.mjs) — Pure worker task solver with zero references to `answer_keys.json` or `verifier/`.
 - [verifier/schema.mjs](verifier/schema.mjs) — Strict plain JSON validator for `{ "question_id": string, "answer": string }` (rejects missing/extra/duplicate keys, non-strings, empty strings, prototype keys, and `question_id` mismatches).
 - [verifier/concurrency.mjs](verifier/concurrency.mjs) — Deterministic half-open `[start_ms, end_ms)` sweep-line over `kind: "inference"` intervals (excluding `queued`, `waiting_for_peer`, and `launched_workers`), separating evaluated-worker vs responding-agent concurrency and labeling `concurrency_basis`.
@@ -41,7 +41,7 @@
 
 ## Frozen Stage Progression Gate
 
-Hard zero-tolerance halts on every stage: `two_source_participation_eligible !== true`, `correct_but_unverified > 0`, `duplicates > 0`, `missing > 0`, `unmatched_submissions > 0`, `foreign_run_submissions > 0`, `telemetry_coverage < 1`, `invalid_telemetry_intervals > 0`, `concurrency_basis === "unverified"`, `actual_cost_usd > stage_cap_usd`, cumulative 5/20/100 spend `> $87.04`, or `leaked_vms > 0`.
+Hard zero-tolerance halts on every stage: `two_source_participation_eligible !== true`, `correct_but_unverified > 0`, `duplicates > 0`, `missing > 0`, `unmatched_submissions > 0`, `foreign_run_submissions > 0`, `out_of_window_submissions > 0`, `telemetry_coverage !== 1`, `invalid_telemetry_intervals > 0`, non-empty `telemetry_errors`, invalid `concurrency_basis`, `actual_cost_usd > stage_cap_usd`, cumulative 5/20/100 spend `> $87.04`, or `leaked_vms > 0`.
 
 | Stage | Roster | Min Verified Correct | Min Peak Distinct Workers | Stage Budget Cap (USD) | Cumulative 5/20/100 Cap (USD) |
 | --- | --- | --- | --- | --- | --- |

@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 import { createHash, createHmac, randomBytes } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const SCHEMA_VERSION = "mr-synth-qa-v1";
 const ALLOWED_STAGE_SET = new Set([1, 5, 20, 100]);
-const SAFE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const SAFE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/;
 
 function hmacBuf(seed, label) {
   return createHmac("sha256", seed).update(label, "utf8").digest();
@@ -195,14 +195,17 @@ export function writeRunArtifacts(outDir, generated) {
   mkdirSync(dir, { recursive: true });
   const files = [
     ["public_tasks.json", generated.public_tasks, 0o644],
-    ["gbrain_seed_records.json", generated.gbrain_seed_records, 0o644],
-    ["peer_seed_records.json", generated.peer_seed_records, 0o644],
+    ["gbrain_seed_records.json", generated.gbrain_seed_records, 0o600],
+    ["peer_seed_records.json", generated.peer_seed_records, 0o600],
     ["answer_keys.json", generated.answer_keys, 0o600],
   ];
   const written = {};
   for (const [name, payload, mode] of files) {
     const filePath = join(dir, name);
-    writeFileSync(filePath, JSON.stringify(payload, null, 2) + "\n", { encoding: "utf8", mode });
+    const tmpPath = join(dir, "." + name + "." + randomBytes(6).toString("hex") + ".tmp");
+    writeFileSync(tmpPath, JSON.stringify(payload, null, 2) + "\n", { encoding: "utf8", mode });
+    chmodSync(tmpPath, mode);
+    renameSync(tmpPath, filePath);
     written[name] = filePath;
   }
   return written;
@@ -213,15 +216,23 @@ function main(argv) {
   let stage = null;
   let seed = null;
   let outDir = null;
+  const nextVal = (i, flag) => {
+    if (i + 1 >= argv.length || !argv[i + 1].trim() || argv[i + 1].startsWith("--")) { console.error("missing value for " + flag); return null; }
+    return argv[i + 1];
+  };
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === "--run-id") runId = argv[++i];
-    else if (argv[i] === "--stage") stage = Number(argv[++i]);
-    else if (argv[i] === "--seed") seed = argv[++i];
-    else if (argv[i] === "--out") outDir = argv[++i];
+    if (argv[i] === "--run-id") { runId = nextVal(i, "--run-id"); if (!runId) return 2; i++; }
+    else if (argv[i] === "--stage") { const raw = nextVal(i, "--stage"); if (!raw || !/^\d+$/.test(raw)) { console.error("invalid --stage"); return 2; } stage = Number(raw); i++; }
+    else if (argv[i] === "--seed") { seed = nextVal(i, "--seed"); if (!seed) return 2; i++; }
+    else if (argv[i] === "--out") { outDir = nextVal(i, "--out"); if (!outDir) return 2; i++; }
     else {
       console.error("usage: node generator/generate-run.mjs --run-id <id> --stage <1|5|20|100> [--seed <seed>] [--out <dir>]");
       return 2;
     }
+  }
+  if (!runId || stage === null) {
+    console.error("missing required --run-id or --stage");
+    return 2;
   }
   const generated = generateRun({ run_id: runId, stage, seed });
   if (outDir) {
