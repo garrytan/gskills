@@ -209,6 +209,48 @@ export function publish(root, tag, fixture, { edit, change } = {}) {
   return { origin, commit, sha: sha256(text), text };
 }
 
+// Reads the required GBrain floor version from gskills.json (or the fixture fallback).
+export function readGbrainFloorVersion(srcDir = REPO) {
+  const file = fs.existsSync(path.join(srcDir, 'gskills.json')) ? path.join(srcDir, 'gskills.json') : manifestPath();
+  const req = JSON.parse(fs.readFileSync(file, 'utf8'))?.requires?.gbrain;
+  const raw = typeof req === 'string' ? req : req?.version;
+  const parsed = String(raw ?? '').replace(/^[^0-9]*/, '').trim();
+  if (!parsed) throw new Error('Could not read requires.gbrain version from ' + file);
+  return parsed;
+}
+
+// Builds a PATH string excluding host harness binaries, host gbrain, and host gskills
+// so tests never depend on or leak into host-installed CLIs.
+export function isolatedPath(extraDirs = [], { exclude = [...ALL_HARNESS_BINS, 'gbrain', 'gskills'], rawPath = process.env.PATH || '' } = {}) {
+  const prefix = (Array.isArray(extraDirs) ? extraDirs : [extraDirs]).filter(Boolean);
+  const base = filteredPath(rawPath, exclude);
+  return [...prefix, base].filter(Boolean).join(':');
+}
+
+// Creates a self-contained gbrain shim directory reporting the dynamic floor
+// version from gskills.json (unless overridden) and forwarding subcommands to
+// the in-repo stand-in gbrain CLI.
+export function makeFakeGbrainShim(root, {
+  name = 'fake-gbrain',
+  version = readGbrainFloorVersion(),
+  standin = path.join(REPO, 'test', 'install', 'stand-ins', 'gbrain.mjs'),
+  extraScripts = {},
+} = {}) {
+  const dir = path.join(root, name);
+  fs.mkdirSync(dir, { recursive: true });
+  const scripts = {
+    ...extraScripts,
+    gbrain: [
+      'if [ "$1" = "--version" ]; then echo ' + JSON.stringify('gbrain ' + version) + '; exit 0; fi',
+      'exec ' + JSON.stringify(bun()) + ' ' + JSON.stringify(standin) + ' "$@"',
+    ].join('\n'),
+  };
+  for (const [binName, body] of Object.entries(scripts)) {
+    fs.writeFileSync(path.join(dir, binName), '#!/bin/sh\n' + body + '\n', { mode: 0o755 });
+  }
+  return dir;
+}
+
 export function whichReal(name) {
   for (const d of (process.env.PATH || '').split(':')) {
     const p = path.join(d, name);
