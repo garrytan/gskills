@@ -577,11 +577,16 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
         const rt = req.runtime ?? defaultRuntime;
         const h = req.harness ?? defaultHarness;
         const cats = req.catalogs ?? defaultCatalogs;
+        const expandedHidden = new Set<string>(req.hiddenIds ?? (rt.hiddenSkills ?? []));
+        for (const s of rt.hostShadowedSkills ?? []) {
+          if (!s) continue;
+          expandedHidden.add(s);
+          if (s.startsWith('gsk:')) expandedHidden.add(s.slice(4));
+          else if (!s.includes(':')) expandedHidden.add(`gsk:${s}`);
+        }
         const res = await recordPathSkillActivation(rt.paths.stateRoot, h, cats, req.event, {
           authorizedIds: req.authorizedIds ? new Set(req.authorizedIds) : undefined,
-          hiddenIds: req.hiddenIds
-            ? new Set([...req.hiddenIds, ...(rt.hostShadowedSkills ?? [])])
-            : (rt.hiddenSkills?.length || rt.hostShadowedSkills?.length ? new Set([...(rt.hiddenSkills ?? []), ...(rt.hostShadowedSkills ?? [])]) : undefined),
+          hiddenIds: expandedHidden.size ? expandedHidden : undefined,
           sessionSeen,
         });
         port.postMessage({ ...base, ok: true, activated: res } satisfies InprocWorkerResponse);

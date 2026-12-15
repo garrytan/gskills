@@ -61,7 +61,7 @@ export function catalogSkillPaths(home: string, catalog: string): Map<string, st
 }
 
 /** A built catalog's skill paths, `audience: owner` ids, and optional composed child ids, or null when it has no readable index. */
-export function catalogSkills(home: string, catalog: string): { paths: Map<string, string>; ownerOnly: Set<string>; composes: Map<string, string[]> } | null {
+export function catalogSkills(home: string, catalog: string): { paths: Map<string, string>; ownerOnly: Set<string>; composes: Map<string, string[]>; requiredComposes: Map<string, string[]> } | null {
   if (!validCatalogName(catalog)) return null;
   let ix: IndexReader | null = null;
   try {
@@ -69,13 +69,18 @@ export function catalogSkills(home: string, catalog: string): { paths: Map<strin
     const paths = new Map<string, string>();
     const ownerOnly = new Set<string>();
     const composes = new Map<string, string[]>();
+    const requiredComposes = new Map<string, string[]>();
     for (let d = 0; d < ix.n; d++) {
       const m = ix.meta(d);
       paths.set(m.id, m.path ?? '');
       if (m.aud) ownerOnly.add(m.id);
-      if (m.cmp?.length) composes.set(m.id, m.cmp.map(c => c.id));
+      if (m.cmp?.length) {
+        composes.set(m.id, m.cmp.map(c => c.id));
+        const req = m.cmp.filter(c => c.req === 1).map(c => c.id);
+        if (req.length) requiredComposes.set(m.id, req);
+      }
     }
-    return { paths, ownerOnly, composes };
+    return { paths, ownerOnly, composes, requiredComposes };
   } catch { return null; } finally { ix?.close(); }
 }
 
@@ -95,7 +100,7 @@ function isHostShadowedId(id: string, shadowed?: ReadonlySet<string>): boolean {
   return false;
 }
 
-export function renderPinnedBlock(pins: readonly Pin[], opts: { harness?: string; known: Set<string> | null; cap?: number; paths?: ReadonlyMap<string, string>; readRoot?: string; pathRouted?: boolean; brief?: boolean; pinClass?: PinClass; ownerOnly?: ReadonlySet<string>; hostShadowed?: ReadonlySet<string>; composes?: ReadonlyMap<string, readonly string[]> }): PinnedBlock {
+export function renderPinnedBlock(pins: readonly Pin[], opts: { harness?: string; known: Set<string> | null; cap?: number; paths?: ReadonlyMap<string, string>; readRoot?: string; pathRouted?: boolean; brief?: boolean; pinClass?: PinClass; ownerOnly?: ReadonlySet<string>; hostShadowed?: ReadonlySet<string>; composes?: ReadonlyMap<string, readonly string[]>; requiredComposes?: ReadonlyMap<string, readonly string[]> }): PinnedBlock {
   const cap = opts.cap ?? PIN_BLOCK_TOKEN_CAP;
   if (!opts.known) return { block: '', tokens: 0, ids: [], unknown: pins.map((p) => p.name), cut: [] };
   const nonOwner = opts.pinClass === 'conversation';
@@ -118,13 +123,26 @@ export function renderPinnedBlock(pins: readonly Pin[], opts: { harness?: string
     }
     return false;
   };
-  const visible = (p: Pin) => opts.known!.has(p.name) && !isHostShadowedId(p.name, opts.hostShadowed) && !(nonOwner && isOwnerOnly(p.name));
+  const isDepHostShadowed = (dep: string, parentNs?: string): boolean => {
+    if (!opts.hostShadowed?.size) return false;
+    if (dep.includes(':')) return isHostShadowedId(dep, opts.hostShadowed);
+    if (parentNs && parentNs !== 'gsk') return false;
+    return isHostShadowedId(dep, opts.hostShadowed);
+  };
+  const hasShadowedRequiredDep = (p: Pin): boolean => {
+    if (!opts.hostShadowed?.size) return false;
+    const parentNs = p.name.includes(':') ? p.name.slice(0, p.name.indexOf(':')) : undefined;
+    const reqDeps = opts.requiredComposes ? (opts.requiredComposes.get(p.name) ?? []) : (opts.composes?.get(p.name) ?? []);
+    return reqDeps.some((d) => isDepHostShadowed(d, parentNs));
+  };
+  const visible = (p: Pin) => opts.known!.has(p.name) && !isHostShadowedId(p.name, opts.hostShadowed) && !hasShadowedRequiredDep(p) && !(nonOwner && isOwnerOnly(p.name));
   const valid = pins.filter(visible);
   const unknown = pins.filter((p) => !opts.known!.has(p.name)).map((p) => p.name);
   const lines = valid.map((p) => {
     const parentNs = p.name.includes(':') ? p.name.slice(0, p.name.indexOf(':')) : undefined;
     const rawDeps = opts.composes?.get(p.name) ?? [];
-    const safeDeps = nonOwner ? rawDeps.filter((d) => !isOwnerOnly(d, parentNs)) : rawDeps;
+    const unshadowedDeps = rawDeps.filter((d) => !isDepHostShadowed(d, parentNs));
+    const safeDeps = nonOwner ? unshadowedDeps.filter((d) => !isOwnerOnly(d, parentNs)) : unshadowedDeps;
     const depPart = safeDeps.length ? ` composes: [${safeDeps.map(quoted).join(',')}]` : '';
     return `- id: ${quoted(p.name)}${p.line ? ` when: ${quoted(p.line)}` : ''}${opts.paths?.get(p.name) ? ` path: ${quoted(opts.paths.get(p.name)!)}` : ''}${depPart}`;
   });
@@ -154,12 +172,14 @@ export function sessionStartPinnedBlock(
   opts: { pathRouted?: boolean; catalog?: string; hostShadowed?: readonly string[] } = {},
 ): PinnedBlock {
   const catalog = opts.catalog ?? (harness === 'pi' ? 'gskills-pi-user' : `${harness}-user`);
-  const paths = catalogSkillPaths(home, catalog);
+  const cat = catalogSkills(home, catalog);
+  const paths = cat?.paths ?? null;
   const hostShadowed = opts.hostShadowed?.length ? new Set(opts.hostShadowed) : undefined;
+  const reqComp = hostShadowed && cat?.requiredComposes.size ? cat.requiredComposes : undefined;
   if (harness === 'claude-code' && !opts.pathRouted) {
     const native = (() => { try { return realpathSync(dir); } catch { return dir; } })() + sep;
     const outside = paths ? new Map([...paths].filter(([, path]) => path && !path.startsWith(native))) : null;
-    return renderPinnedBlock(pins, { harness, known: paths ? new Set(paths.keys()) : null, ...(outside?.size ? { paths: outside } : {}), ...(hostShadowed ? { hostShadowed } : {}) });
+    return renderPinnedBlock(pins, { harness, known: paths ? new Set(paths.keys()) : null, ...(outside?.size ? { paths: outside } : {}), ...(hostShadowed ? { hostShadowed } : {}), ...(reqComp ? { requiredComposes: reqComp } : {}) });
   }
   return renderPinnedBlock(pins, {
     harness,
@@ -167,5 +187,6 @@ export function sessionStartPinnedBlock(
     ...(paths ? { paths } : {}),
     ...(opts.pathRouted ? { pathRouted: true } : {}),
     ...(hostShadowed ? { hostShadowed } : {}),
+    ...(reqComp ? { requiredComposes: reqComp } : {}),
   });
 }

@@ -160,7 +160,8 @@ export function mentionsSkillNormalized(text: string, id: string, name: string, 
     }
     return end > start ? text.slice(start, end) : '';
   };
-  const standaloneUseMatch = /^(?:please\s+)?use\s+([^\s]+?)[.!?]?$/.exec(text.trim());
+  const trimmedUse = text.replace(/^[\s,;—–-]+/, '').replace(/\s*[.!?]\s*$/, '');
+  const standaloneUseMatch = /^(?:please\s+)?use\s+([^\s]+)$/.exec(trimmedUse);
   const standaloneUseTarget = standaloneUseMatch ? standaloneUseMatch[1]! : null;
   const forms = new Set([id.normalize('NFKC').toLowerCase(), name.normalize('NFKC').toLowerCase()]);
   if (ns && id.includes('@')) forms.add(`${ns}:${name}`.normalize('NFKC').toLowerCase());
@@ -210,7 +211,8 @@ export function extractSelectorCandidates(text: string): string[] {
   };
   const lead = /^\s*\/([\p{L}\p{N}_-][\p{L}\p{N}_:.-]*)/u.exec(text);
   if (lead) push(sigil, sigilSeen, clean(lead[1]).tok);
-  const standaloneUse = /^(?:please\s+)?use\s+([\p{L}\p{N}_-][\p{L}\p{N}_:.-]*?)[.!?]?$/u.exec(text.trim());
+  const trimmedUse = text.replace(/^[\s,;—–-]+/, '').replace(/\s*[.!?]\s*$/, '');
+  const standaloneUse = /^(?:please\s+)?use\s+([\p{L}\p{N}_-][\p{L}\p{N}_:.-]*)$/u.exec(trimmedUse);
   if (standaloneUse) push(adj, adjSeen, clean(standaloneUse[1]).tok);
   let prev = '';
   let prevEnd = -1;

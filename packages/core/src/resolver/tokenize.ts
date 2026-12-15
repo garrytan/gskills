@@ -183,29 +183,37 @@ const PAREN_CONTRAST_RE = new RegExp(
  * while preserving positive goals, additive phrasing ("not only ... but also"),
  * and non-prohibitive domain phrasing.
  */
-export function stripNegatedClauses(text: string): string {
-  if (!NEGATION_FAST_RE.test(text)) return text;
+export function stripNegatedClausesDetailed(text: string): { text: string; stripped: string } {
+  if (!NEGATION_FAST_RE.test(text)) return { text, stripped: '' };
+  const removed: string[] = [];
   let out = text.replace(IMPERATIVE_NEG_RE, (match, prevWord?: string) => {
     if (prevWord) {
       const w = prevWord.trim().toLowerCase();
       if (SUBJECT_BEFORE_NEG.has(w)) return match;
+      removed.push(match.slice(prevWord.length));
       return prevWord;
     }
+    removed.push(match);
     return ' ';
   });
-  out = out.replace(GERUND_NEG_RE, ' ');
-  out = out.replace(PRESERVE_NEG_RE, ' ');
+  out = out.replace(GERUND_NEG_RE, (match) => { removed.push(match); return ' '; });
+  out = out.replace(PRESERVE_NEG_RE, (match) => { removed.push(match); return ' '; });
   const isDefinitionalQ = /^\s*(?:why|what|when|how|is|are|does|do)\b[^?!.]*\?\s*$/i.test(text);
   if (!isDefinitionalQ) {
-    out = out.replace(CONTRAST_ALT_RE, ' ');
-    out = out.replace(PAREN_CONTRAST_RE, ' ');
+    out = out.replace(CONTRAST_ALT_RE, (match) => { removed.push(match); return ' '; });
+    out = out.replace(PAREN_CONTRAST_RE, (match) => { removed.push(match); return ' '; });
     out = out.replace(BARE_CONTRAST_RE, (match, offset: number, src: string) => {
       const before = src.slice(Math.max(0, offset - 40), offset);
       if (/\b(?:read|reads|sound|sounds|feel|feels|look|looks)\s+like\b[^.!?;\n]*$/i.test(before)) return match;
+      removed.push(match);
       return ' ';
     });
   }
-  return out;
+  return { text: out, stripped: removed.join(' ; ') };
+}
+
+export function stripNegatedClauses(text: string): string {
+  return stripNegatedClausesDetailed(text).text;
 }
 
 const CONTEXT_PREAMBLE_CUE = /\b(?:workspace\s+context|working\s+directory|open\s+files?|active\s+file|current\s+directory|files?\s+in\s+workspace|before\s+touching|project\s+sync|unit\s+test\s+suite|linter\s+warnings?|git\s+history|local\s+edits?)\b/i;
@@ -236,8 +244,10 @@ function extractInlinePassiveSpans(text: string): { cleaned: string; spans: stri
     re.lastIndex = 0;
     let m: RegExpExecArray | null;
     while ((m = re.exec(text)) !== null) {
-      const tok = m[1]!;
-      const start = m.index + m[0].length - tok.length;
+      const rawTok = m[1]!;
+      const start = m.index + m[0].length - rawTok.length;
+      const tok = isSlashPath ? rawTok.replace(/\.+$/, '') : rawTok;
+      if (!tok || (isSlashPath && !tok.includes('/'))) continue;
       ranges.push([start, start + tok.length, tok, isSlashPath]);
     }
   };

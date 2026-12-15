@@ -66,7 +66,7 @@ import { formatCliPrefix, ResolverError, shellQuote } from './errors.js';
 import { appendDailyLogSync, RESOLVER_LOG } from './daily-log.js';
 import { ensureDir, writeFileAtomic } from './fsutil.js';
 import { EXCLUDE_MAX, MATCH_STRENGTHS, type MatchStrength, STRENGTH_FIELDS, TOP_GATE_DEFAULT, TOP_GATE_MAX, TOP_K_DEFAULT, TOP_K_MAX, V4_GATE_BASE, V4_GATE_BODY_ONLY_FLOOR, V4_GATE_CATALOG_REF, V4_GATE_CATALOG_SLOPE, V4_GATE_LEN_REF, V4_GATE_LEN_SLOPE, V4_GATE_NGRAM_WEIGHT, V4_GATE_SINGLE_TERM_FLOOR, V4_GATE_SINGLE_TERM_LONG_FLOOR, V4_GATE_SINGLE_TERM_LONG_LEN } from './limits.js';
-import { queryTermsWithIntent, stripNegatedClauses, TOKENIZER_ID, type QueryTerm } from './tokenize.js';
+import { lexTerms, queryTermsWithIntent, stripNegatedClauses, stripNegatedClausesDetailed, TOKENIZER_ID, type QueryTerm } from './tokenize.js';
 import { corruptIndexError, EXACT_NAME_PREFIX, incompatibleIndexError, IndexReader, RANKER_ID, RANKER_VERSION, SUPPORTED_READ_RANKER_VERSIONS } from './index-format.js';
 import { canonicalPluginSkillId, createDisabledClaudePluginChecker, displayPluginSkillId, findLiveDocInCatalog, isShadowedByLivePluginSibling } from './sources.js';
 import { NGRAM_FLOOR } from './ngram.js';
@@ -654,7 +654,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     // Strip prohibitive negation clauses ONCE up front before starting vector retrieval
     // or lexical ranking so pure/polite prohibitions (e.g. "Please do not run the PDF builder.")
     // never embed negated phrasing or fall back to resurrecting the cancelled prior task.
-    const positiveMessage = stripNegatedClauses(input.message);
+    const { text: positiveMessage, stripped: strippedNegations } = stripNegatedClausesDetailed(input.message);
     const positiveQuery = queryTermsWithIntent(positiveMessage);
     const negatedAll = positiveMessage !== input.message
       && positiveQuery.terms.length === 0
@@ -788,7 +788,57 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       opts.runtime.hostShadowedReasons || opts.hostShadowedReasons
         ? { ...(opts.runtime.hostShadowedReasons ?? {}), ...(opts.hostShadowedReasons ?? {}) }
         : undefined;
-    const excluded = new Set([...input.exclude, ...hiddenAll, ...hostShadowedSet, ...(opts.preloaded ?? [])]);
+    const prohibitedIds = new Set<string>();
+    if (strippedNegations) {
+      const strippedNorm = strippedNegations.normalize('NFKC').toLowerCase();
+      const posNormForReask = positiveMessage.normalize('NFKC').toLowerCase();
+      const prohibCands = new Set<string>(extractSelectorCandidates(strippedNorm));
+      const PROHIB_TARGET_RE = /(?:(?:do\s+not|don['’]t|never|avoid|skip|without|no\s+need\s+to)\s+(?:(?:ever|also|automatically|silently|directly)\s+)?(?:(?:us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?|suggest|recommend|mention)\s+)?|(?:rather\s+than|instead\s+of|[,;—–(]\s*not)\s+(?:(?:us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?)\s+)?)[$@\/]?([\p{L}\p{N}_-][\p{L}\p{N}_:.-]*)/giu;
+      for (const m of strippedNorm.matchAll(PROHIB_TARGET_RE)) {
+        const tok = (m[1] ?? '').replace(/[:.]+$/, '');
+        if (tok.length >= 2) prohibCands.add(tok);
+      }
+      const hasPositiveSigil = (tok: string): boolean => {
+        const esc = tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        return new RegExp('(?:^|[\\s(,;\'"`])[$@\\/]' + esc + '(?=$|[\\s),;:\'"`!?]|\\.(?=\\s|$))', 'i').test(posNormForReask);
+      };
+      const addProhibitedDoc = (l: Loaded, d: number, tok: string) => {
+        const pm = l.ix.meta(d);
+        const idLow = pm.id.normalize('NFKC').toLowerCase();
+        const nameLow = pm.name.normalize('NFKC').toLowerCase();
+        const dispLow = displayPluginSkillId(pm).normalize('NFKC').toLowerCase();
+        if (idLow !== tok && nameLow !== tok && dispLow !== tok && idLow !== `gsk:${tok}` && dispLow !== `gsk:${tok}`) return;
+        if (hasPositiveSigil(pm.id) || hasPositiveSigil(pm.name)) return;
+        prohibitedIds.add(pm.id);
+        const pc = canonicalPluginSkillId(pm);
+        if (pc) prohibitedIds.add(pc);
+        const pd = displayPluginSkillId(pm);
+        if (pd) prohibitedIds.add(pd);
+      };
+      for (const tok of prohibCands) {
+        if (hasPositiveSigil(tok)) continue;
+        for (const l of loaded) {
+          const dExact = l.ix.docOfId(tok, check);
+          if (dExact >= 0) addProhibitedDoc(l, dExact, tok);
+          if (!tok.includes(':')) {
+            const dGsk = l.ix.docOfId(`gsk:${tok}`, check);
+            if (dGsk >= 0) addProhibitedDoc(l, dGsk, tok);
+          }
+          const ti = l.ix.termIndex(`${EXACT_NAME_PREFIX}${tok}`);
+          if (ti >= 0) {
+            for (const d of l.ix._postingsView(ti).docs) addProhibitedDoc(l, d, tok);
+          }
+          const lex = lexTerms(tok);
+          if (lex.length > 0) {
+            const t0 = l.ix.termIndex(lex[0]!);
+            if (t0 >= 0) {
+              for (const d of l.ix._postingsView(t0).docs) addProhibitedDoc(l, d, tok);
+            }
+          }
+        }
+      }
+    }
+    const excluded = new Set([...input.exclude, ...hiddenAll, ...hostShadowedSet, ...prohibitedIds, ...(opts.preloaded ?? [])]);
     const isShadowed = (id: string, c: number): boolean => {
       const mId = id;
       for (let k = 0; k < c; k++) {
@@ -1237,9 +1287,16 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           block_tokens: 0,
           evicted_primaries: [],
         };
-      } else if (legacyDiagnostics.length > 0) {
+      } else if (legacyDiagnostics.length > 0 || (!settings.compose.disabled && kept.length > 0 && loaded.some(l => (l.receipt.catalog.composes ?? 0) > 0))) {
         composeReport = {
-          groups: [],
+          groups: !settings.compose.disabled && loaded.some(l => (l.receipt.catalog.composes ?? 0) > 0)
+            ? kept.map(x => ({
+                primary: displayPluginSkillId(metaOf(x.c, x.doc)),
+                status: 'runnable' as const,
+                required_children: [],
+                optional_children: [],
+              }))
+            : [],
           diagnostics: legacyDiagnostics,
           block_tokens: 0,
           evicted_primaries: [],

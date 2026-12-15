@@ -649,6 +649,9 @@ async function resolveHarnessHookRuntime(home, state, harness) {
   const hookEnv = { ...process.env, GSKILLS_HOME: home };
   let stateRoot = state.resolver_state_root ?? home;
   let configFile = path.join(stateRoot, 'config.json');
+  let hostShadowedSkills;
+  let hostShadowedReasons;
+  let rebuildCommandPrefix;
   const isResolverOnly = Boolean(state.harnesses?.[harness]?.resolver_only) || harness === 'gemini' || harness === 'pi';
   if (state.install_profile || isResolverOnly) {
     try {
@@ -659,11 +662,14 @@ async function resolveHarnessHookRuntime(home, state, harness) {
       const rt = resolverRuntime(gskillsPaths(hookEnv), state, hookEnv, harness);
       stateRoot = rt.paths.stateRoot;
       configFile = rt.paths.configFile;
+      hostShadowedSkills = rt.hostShadowedSkills;
+      hostShadowedReasons = rt.hostShadowedReasons;
+      rebuildCommandPrefix = rt.rebuildCommandPrefix;
     } catch (e) {
       if (e?.code !== 'ERR_MODULE_NOT_FOUND') logHookError(home, harness, 'post-tool-use', e);
     }
   }
-  return { hookEnv, stateRoot, configFile };
+  return { hookEnv, stateRoot, configFile, hostShadowedSkills, hostShadowedReasons, rebuildCommandPrefix };
 }
 
 async function handlePostToolActivation(event, harness, home, state, resolverKillSwitch = false) {
@@ -687,7 +693,15 @@ async function handlePostToolActivation(event, harness, home, state, resolverKil
       const agent_id = rawAgent && CLAUDE_SESSION_ID_RE.test(rawAgent) ? rawAgent : undefined;
       const ev = { id, ...(session_id ? { session_id } : {}), ...(cwd ? { cwd } : {}), ...(agent_id ? { agent_id } : {}) };
       const { noteActivated, resolveClaudeSkillActivation } = await import('../lib/core/hooks.js');
-      const { hookEnv, stateRoot, configFile } = await resolveHarnessHookRuntime(home, state, 'claude-code');
+      const { hookEnv, stateRoot, configFile, hostShadowedSkills, hostShadowedReasons, rebuildCommandPrefix } = await resolveHarnessHookRuntime(home, state, 'claude-code');
+      const shadowedSet = new Set();
+      for (const s of hostShadowedSkills ?? []) {
+        if (!s) continue;
+        shadowedSet.add(s);
+        if (s.startsWith('gsk:')) shadowedSet.add(s.slice(4));
+        else if (!s.includes(':')) shadowedSet.add('gsk:' + s);
+      }
+      if (shadowedSet.has(ev.id)) return;
       await noteActivated(stateRoot, ev.id, 'claude-code').catch((e) => logHookError(home, 'claude-code', 'post-tool-use', e));
       if (resolverKillSwitch || !state.install_profile) return;
       let routingAllowed = false;
@@ -706,6 +720,9 @@ async function handlePostToolActivation(event, harness, home, state, resolverKil
         deadlineMs: 500,
         reserve: true,
         pathRouted: Boolean(state.harnesses?.['claude-code']?.resolver_only),
+        ...(hostShadowedSkills?.length ? { hostShadowed: hostShadowedSkills } : {}),
+        ...(hostShadowedReasons ? { hostShadowedReasons } : {}),
+        ...(rebuildCommandPrefix ? { rebuildCommandPrefix } : {}),
       });
       if (res.error) logHookError(home, 'claude-code', 'post-tool-use', new Error(`${res.error.code}: ${res.error.message}`));
       if (res.block) {
@@ -743,7 +760,14 @@ async function handlePostToolActivation(event, harness, home, state, resolverKil
     const toolStatus = f['tool_response.status'] || f.status || undefined;
     if (isError || toolResponseError) return;
 
-    const { hookEnv, stateRoot, configFile } = await resolveHarnessHookRuntime(home, state, harness);
+    const { hookEnv, stateRoot, configFile, hostShadowedSkills, hostShadowedReasons, rebuildCommandPrefix } = await resolveHarnessHookRuntime(home, state, harness);
+    const shadowedHidden = new Set();
+    for (const s of hostShadowedSkills ?? []) {
+      if (!s) continue;
+      shadowedHidden.add(s);
+      if (s.startsWith('gsk:')) shadowedHidden.add(s.slice(4));
+      else if (!s.includes(':')) shadowedHidden.add('gsk:' + s);
+    }
     const catalog = state.harnesses?.[harness]?.catalog || (harness + '-user');
     const { recordPathSkillActivation, resolveClaudeSkillActivation } = await import('../lib/core/hooks.js');
     const act = await recordPathSkillActivation(
@@ -758,7 +782,7 @@ async function handlePostToolActivation(event, harness, home, state, resolverKil
         toolStatus,
         sessionId: f.session_id,
       },
-      { homeDir: process.env.HOME || os.homedir() },
+      { homeDir: process.env.HOME || os.homedir(), ...(shadowedHidden.size ? { hiddenIds: shadowedHidden } : {}) },
     );
 
     if (!resolverKillSwitch && harness === 'claude-code' && act.id && state.install_profile) {
@@ -784,6 +808,9 @@ async function handlePostToolActivation(event, harness, home, state, resolverKil
           deadlineMs: 500,
           reserve: true,
           pathRouted: Boolean(state.harnesses?.['claude-code']?.resolver_only),
+          ...(hostShadowedSkills?.length ? { hostShadowed: hostShadowedSkills } : {}),
+          ...(hostShadowedReasons ? { hostShadowedReasons } : {}),
+          ...(rebuildCommandPrefix ? { rebuildCommandPrefix } : {}),
         },
       );
       if (res.error) logHookError(home, 'claude-code', 'post-tool-use', new Error(`${res.error.code}: ${res.error.message}`));

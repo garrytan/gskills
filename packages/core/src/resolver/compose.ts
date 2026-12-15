@@ -163,7 +163,7 @@ export function composeHostShadowedFix(
   const prefix = formatCliPrefix(opts.cliPrefix?.length ? opts.cliPrefix : ['gskills']);
   const parentLabel = opts.parent ? `${opts.parent} cannot run without stock ${target}` : `keeping your personal folder requires no action`;
   if (opts.stockInstalled === false) {
-    return `move or rename your personal ${target} folder outside host discovery, then run ${prefix}sync to restore stock ${target} and refresh the catalog (or keep your personal folder; ${parentLabel})`;
+    return `move or rename your personal ${target} folder outside host discovery, then run gskills sync to restore stock ${target} and refresh the catalog (or keep your personal folder; ${parentLabel})`;
   }
   const cat = opts.catalog ? shellQuote(opts.catalog) : '<catalog>';
   return `move or rename your personal ${target} folder outside host discovery, then run ${prefix}skills index build --catalog ${cat} (or keep your personal folder; ${parentLabel})`;
@@ -712,7 +712,11 @@ function expandSinglePrimary(
         } else if (isRawRefHidden(uNode.meta, rawEdge.id)) {
           const reason = bound.reason === 'compose_missing' ? 'compose_excluded' : bound.reason;
           unresolved.push({ from: u, rawRef: '', req: effUntrusted && reason === 'compose_excluded' ? false : edgeReq, reason, hidden: true });
-        } else if (bound.reason === 'compose_missing' && isHostShadowedId(rawEdge.id, opts.hostShadowed)) {
+        } else if (
+          bound.reason === 'compose_missing'
+          && (rawEdge.id.includes(':') || !namespaceOf(uNode.meta) || namespaceOf(uNode.meta) === 'gsk')
+          && isHostShadowedId(rawEdge.id, opts.hostShadowed)
+        ) {
           const sReason = lookupHostShadowedReason(opts.hostShadowedReasons, rawEdge.id);
           unresolved.push({
             from: u,
@@ -756,8 +760,8 @@ function expandSinglePrimary(
         unresolved.push({ from: u, rawRef: '', req: untrustedCallerCross ? false : edgeReq, reason: 'compose_excluded', hidden: true });
         continue;
       }
-      if (isHostShadowedId(vId, opts.hostShadowed) || (vCanon !== null && isHostShadowedId(vCanon, opts.hostShadowed)) || isHostShadowedId(rawEdge.id, opts.hostShadowed)) {
-        const sReason = lookupHostShadowedReason(opts.hostShadowedReasons, vId, vCanon, rawEdge.id);
+      if (isHostShadowedId(vId, opts.hostShadowed) || (vCanon !== null && isHostShadowedId(vCanon, opts.hostShadowed))) {
+        const sReason = lookupHostShadowedReason(opts.hostShadowedReasons, vId, vCanon);
         unresolved.push({
           from: u,
           rawRef: others ? '' : displayPluginSkillId(vMeta),
@@ -1539,6 +1543,12 @@ export interface ClaudeActivationOptions {
   reserve?: boolean;
   /** Claude Code plugins disabled in effective user/project/local/managed settings. */
   disabledClaudePlugins?: readonly string[];
+  /** Stock skill slugs shadowed by personal folders in this host. */
+  hostShadowed?: readonly string[] | ReadonlySet<string>;
+  /** Per-skill shadowing metadata (catalog + whether stock copy is installed). */
+  hostShadowedReasons?: Readonly<Record<string, HostShadowedReason>>;
+  /** Host CLI prefix for runnable rebuild hints (defaults to ['gskills']). */
+  rebuildCommandPrefix?: readonly string[];
   /** Test/fault-injection hook invoked before expansion. */
   beforeExpand?: (skillId: string) => void;
 }
@@ -1788,6 +1798,21 @@ export async function resolveClaudeSkillActivation(
       return { block, tokens, diagnostics, commit: recordCommit(tokens) };
     };
 
+    const hostShadowedSet = new Set<string>();
+    if (opts.hostShadowed) {
+      for (const s of opts.hostShadowed) {
+        if (!s) continue;
+        hostShadowedSet.add(s);
+        if (s.startsWith('gsk:')) hostShadowedSet.add(s.slice(4));
+        else if (!s.includes(':')) hostShadowedSet.add(`gsk:${s}`);
+      }
+    }
+    if (found) {
+      const foundCanon = canonicalPluginSkillId(found.meta);
+      if (isHostShadowedId(found.meta.id, hostShadowedSet) || (foundCanon !== null && isHostShadowedId(foundCanon, hostShadowedSet))) {
+        return { block: '', tokens: 0, skipped: 'host_shadowed', diagnostics: [], commit: noop };
+      }
+    }
     if (found && others && found.meta.aud === 1) {
       return { block: '', tokens: 0, skipped: 'withheld', diagnostics: [], commit: noop };
     }
@@ -1801,6 +1826,9 @@ export async function resolveClaudeSkillActivation(
       harness: 'claude-code',
       others,
       excluded: new Set(),
+      ...(hostShadowedSet.size ? { hostShadowed: hostShadowedSet } : {}),
+      ...(opts.hostShadowedReasons ? { hostShadowedReasons: opts.hostShadowedReasons } : {}),
+      ...(opts.rebuildCommandPrefix ? { rebuildCommandPrefix: opts.rebuildCommandPrefix } : {}),
       preloadedMatch: (target) => alreadyActivated.has(activationRecordToken(target)),
       namesOnly: found.catalog.receipt.catalog.hints === 'names_only',
       check,

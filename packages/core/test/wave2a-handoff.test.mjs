@@ -13,10 +13,14 @@ import {
   SKILL_DIR_FOOTER_NOTE_NATIVE,
   buildSkillIndex,
   composeHostShadowedFix,
+  renderBlockGroups,
+  resolveClaudeSkillActivation,
   resolveSkills,
   stripNegatedClauses,
 } from '@gskills/core/resolver';
 import { renderPinnedBlock, sessionStartPinnedBlock } from '../dist/resolver/pinned-block.js';
+import { applyBookIndexSurfacing, readBookSurfacingGate } from '../dist/resolver/book-index.js';
+import { createInprocResolverWorker } from '@gskills/core/inproc-worker';
 import { runSkillResolverLane } from '@gskills/core/hook-lane';
 import { renderPinned, renderSessionStart } from '../../../hooks/render.mjs';
 import { runtime } from './runtime.mjs';
@@ -103,12 +107,11 @@ test('A01 + A04 + A10: short requests, ~/ path demotion, weak-guess suppression,
     assert.equal(r.output.suggestions.length, 1, `expected 0 weak guesses for "${prompt}"`);
     assert.equal(r.output.block_reason, null);
   }
-  const pdfHome = await resolveSkills(
-    { message: 'Read ~/Downloads/example-report.pdf into my notes.', harness: 'codex' },
-    { runtime: host, catalogs: ['standalone'], offline: true },
-  );
-  assert.equal(pdfHome.output.suggestions[0]?.id, 'pdf-ingest');
-  assert.equal(pdfHome.output.block_reason, null);
+  for (const p of ['Read ~/Downloads/example-report.pdf into my notes.', 'Read ~/Downloads/example-report.pdf.']) {
+    const pdfHome = await resolveSkills({ message: p, harness: 'codex' }, { runtime: host, catalogs: ['standalone'], offline: true });
+    assert.equal(pdfHome.output.suggestions[0]?.id, 'pdf-ingest', `expected pdf-ingest for "${p}"`);
+    assert.equal(pdfHome.output.block_reason, null);
+  }
 
   // Negatives, homonyms, and short coding chatter stay quiet
   for (const neg of [
@@ -131,6 +134,7 @@ test('A01 + A04 + A10: short requests, ~/ path demotion, weak-guess suppression,
   assert.deepEqual(qr1.output.suggestions.map(s => s.id), ['qr-code']);
   assert.ok(!qr1.pending?.delta.suggested.includes('excalidraw'), 'excalidraw must not pollute state.last on QR turn');
   assert.ok(qr1.output.block_tokens < 140, `expected compact QR block, got ${qr1.output.block_tokens} tok`);
+  assert.equal(await qr1.commit(), true);
 
   const exc2 = await resolveSkills(
     { message: 'use excalidraw', session_id: 'w2a-s1', harness: 'codex' },
@@ -140,13 +144,13 @@ test('A01 + A04 + A10: short requests, ~/ path demotion, weak-guess suppression,
   assert.equal(exc2.output.suggestions[0]?.match_strength, 'named');
   assert.deepEqual(exc2.output.deduped, []);
 
-  // Standalone "please use <name>." explicit guard matches, while prose "we use <name> as ..." does not force explicit bypass
-  const excPolite = await resolveSkills(
-    { message: 'Please use excalidraw!', harness: 'codex' },
-    { runtime: host, catalogs: ['standalone'], offline: true },
-  );
-  assert.equal(excPolite.output.suggestions[0]?.id, 'excalidraw');
-  assert.equal(excPolite.output.suggestions[0]?.match_strength, 'named');
+  // Standalone "please use <name>." and punctuated contrasts with "use <name>" preserve explicit selector status
+  for (const p of ['Please use excalidraw!', 'Use excalidraw, not mermaid.', 'Instead of mermaid, use excalidraw.']) {
+    const excExplicit = await resolveSkills({ message: p, harness: 'codex' }, { runtime: host, catalogs: ['standalone'], offline: true });
+    assert.equal(excExplicit.output.suggestions[0]?.id, 'excalidraw', `expected excalidraw #1 for "${p}"`);
+    assert.equal(excExplicit.output.suggestions[0]?.match_strength, 'named', `expected named strength for "${p}"`);
+    assert.ok(!excExplicit.output.suggestions.some(s => s.id === 'mermaid'), `mermaid must not appear for "${p}"`);
+  }
 
   const notExplicitUse = await resolveSkills(
     { message: 'We use excalidraw as a benchmark metric in our paper', harness: 'codex' },
@@ -154,16 +158,25 @@ test('A01 + A04 + A10: short requests, ~/ path demotion, weak-guess suppression,
   );
   assert.notEqual(notExplicitUse.output.suggestions[0]?.match_strength, 'named');
 
-  // Non-explicit Turn 2 after QR still routes excalidraw cleanly (proving Turn 1 did not poison state.last)
-  await resolveSkills(
+  // Non-explicit Turn 2 after committed QR Turn 1 still suggests excalidraw (proving Turn 1 did not poison state.last)
+  const qrCommitted = await resolveSkills(
     { message: 'Make a QR code SVG at ./proof.svg for https://example.com', session_id: 'w2a-s2', harness: 'codex' },
     { runtime: host, catalogs: ['standalone'], offline: true },
   );
+  assert.equal(await qrCommitted.commit(), true);
   const excNonExplicit = await resolveSkills(
-    { message: 'Draw a quick architecture diagram on a whiteboard', session_id: 'w2a-s2', harness: 'codex' },
+    { message: 'Draw a hand-drawn whiteboard diagram sketch in excalidraw format', session_id: 'w2a-s2', harness: 'codex' },
     { runtime: host, catalogs: ['standalone'], offline: true },
   );
+  assert.ok(excNonExplicit.output.suggestions.some(s => s.id === 'excalidraw'), 'committed Turn 1 must not suppress Turn 2 excalidraw');
   assert.ok(!excNonExplicit.output.deduped.includes('excalidraw'));
+
+  // Goal splitting never resurfaces an explicitly prohibited skill
+  for (const prohib of ["Don't use $qr-code to make a qr-code SVG.", "Don't use excalidraw to make an excalidraw diagram."]) {
+    const r = await resolveSkills({ message: prohib, harness: 'codex' }, { runtime: host, catalogs: ['standalone'], offline: true });
+    const banned = prohib.includes('qr-code') ? 'qr-code' : 'excalidraw';
+    assert.ok(!r.output.suggestions.some(s => s.id === banned), `prohibited skill ${banned} must never resurface for "${prohib}"`);
+  }
 
   // Multi-intent preserves both strong skills
   const multi = await resolveSkills(
@@ -307,6 +320,10 @@ test('A07: hostShadowedSkills suppresses stock duplicates per host and emits inc
     composes: [{ skill: 'skipped-stock-helper', mode: 'required', role: 'stock template helper' }],
   });
 
+  writeSkill(skillsDir, 'standalone-ok', {
+    description: 'Standalone helper with no shadowed prerequisites.',
+    triggers: ['run standalone ok'],
+  });
   const baseHost = runtime(dir);
   await buildSkillIndex({ catalog: 'codex-user', dirs: [skillsDir], harness: 'codex' }, { runtime: baseHost });
 
@@ -326,14 +343,34 @@ test('A07: hostShadowedSkills suppresses stock duplicates per host and emits inc
   const shadowedPrimary = await resolveSkills({ message: 'apply design guide', harness: 'codex' }, { runtime: shadowedHost, catalogs: ['codex-user'], offline: true });
   assert.ok(!shadowedPrimary.output.suggestions.some(s => s.id === 'design-guide'), 'stock duplicate suppressed on shadowed host');
 
+  // Standalone pick in a composable catalog still emits compose.groups[0] as runnable
+  const standaloneInComp = await resolveSkills({ message: 'run standalone ok', harness: 'codex' }, { runtime: baseHost, catalogs: ['codex-user'], offline: true });
+  assert.equal(standaloneInComp.output.suggestions[0]?.id, 'standalone-ok');
+  assert.deepEqual(standaloneInComp.output.compose?.groups[0], { primary: 'standalone-ok', status: 'runnable', required_children: [], optional_children: [] });
+
   const pinsShadowed = sessionStartPinnedBlock(
     baseHost.paths.stateRoot,
     'codex',
-    [{ name: 'design-guide' }, { name: 'deck-builder' }],
+    [{ name: 'design-guide' }, { name: 'deck-builder' }, { name: 'standalone-ok' }],
     baseHost.paths.claudeUserSkillsDir,
     { catalog: 'codex-user', hostShadowed: shadowedHost.hostShadowedSkills },
   );
-  assert.deepEqual(pinsShadowed.ids, ['deck-builder'], 'hostShadowed stock skill suppressed from pins');
+  assert.deepEqual(pinsShadowed.ids, ['standalone-ok'], 'shadowed skill and parent requiring shadowed stock dep are both withheld from SessionStart pins');
+
+  // renderPinnedBlock redacts shadowed deps on non-owner turns while keeping unrelated plugin namespaces intact
+  const convPins = renderPinnedBlock(
+    [{ name: 'deck-builder' }, { name: 'acme:deck' }, { name: 'standalone-ok' }],
+    {
+      harness: 'openclaw',
+      known: new Set(['deck-builder', 'acme:deck', 'standalone-ok']),
+      pinClass: 'conversation',
+      hostShadowed: new Set(['design-guide']),
+      composes: new Map([['deck-builder', ['design-guide']], ['acme:deck', ['design-guide']]]),
+    },
+  );
+  assert.deepEqual(convPins.ids, ['acme:deck', 'standalone-ok']);
+  assert.ok(convPins.block.includes('acme:deck'), 'unrelated plugin namespace pin stays runnable');
+  assert.ok(!convPins.block.includes('deck-builder'), 'stock parent requiring shadowed dep is withheld from pinned block');
 
   // 2. Branch (i): stock installed in catalog but host-shadowed -> incomplete_required + compose_host_shadowed + index build fix
   const branch1 = await resolveSkills(
@@ -368,6 +405,84 @@ test('A07: hostShadowedSkills suppresses stock duplicates per host and emits inc
   assert.ok(!nonOwner.output.block.includes('design-guide'), 'non-owner block must not disclose shadowed skill ID');
   assert.ok(nonOwner.output.block.includes('unavailable_prerequisite'));
   assert.equal(composeHostShadowedFix(undefined), 'this prerequisite is shadowed by a local skill in the current host configuration');
+  // GBrain-hosted install still emits gskills sync (never gbrain sync) when stockInstalled is false
+  const gbrainFixSkipped = composeHostShadowedFix('skipped-stock-helper', { stockInstalled: false, cliPrefix: ['gbrain'] });
+  assert.ok(gbrainFixSkipped.includes('gskills sync') && !gbrainFixSkipped.includes('gbrain sync'));
+  const gbrainFixInstalled = composeHostShadowedFix('design-guide', { stockInstalled: true, catalog: 'codex-user', cliPrefix: ['gbrain'] });
+  assert.ok(gbrainFixInstalled.includes('gbrain skills index build --catalog codex-user'));
+
+  // 5. Cross-namespace plugin composition stays runnable when stock slug is shadowed (and missing bare ref stays compose_missing)
+  const nsJson = join(dir, 'ns-skills.json');
+  writeFileSync(nsJson, JSON.stringify([
+    { id: 'acme:design-guide', name: 'design-guide', namespace: 'acme', description: 'Acme guide.', body: 'Acme rules', tok: 100 },
+    { id: 'acme:deck', name: 'deck', namespace: 'acme', description: 'Build acme branded deck.', triggers: ['build acme branded deck'], body: 'Acme deck', tok: 100, composes: ['design-guide'] },
+    { id: 'acme:missing-parent', name: 'missing-parent', namespace: 'acme', description: 'Acme missing dep test.', triggers: ['run acme missing dep'], body: 'Missing', tok: 100, composes: ['skipped-stock-helper'] },
+  ]));
+  await buildSkillIndex({ catalog: 'ns-cat', fromJson: nsJson }, { runtime: baseHost });
+  const acmeOk = await resolveSkills({ message: 'build acme branded deck', harness: 'codex' }, { runtime: shadowedHost, catalogs: ['ns-cat'], offline: true });
+  assert.equal(acmeOk.output.compose?.groups[0]?.status, 'runnable', 'acme:deck -> acme:design-guide must stay runnable when stock design-guide is shadowed');
+  const acmeMiss = await resolveSkills({ message: 'run acme missing dep', harness: 'codex' }, { runtime: shadowedHost, catalogs: ['ns-cat'], offline: true });
+  assert.equal(acmeMiss.output.compose?.groups[0]?.reason, 'compose_missing', 'missing bare ref from non-gsk namespace must stay compose_missing');
+
+  // 6. resolveClaudeSkillActivation suppresses shadowed skill activation & emits compose_host_shadowed (redacted on audience: others)
+  writeFileSync(baseHost.paths.configFile, JSON.stringify({ skills: { resolver: { enabled: true, harnesses: ['claude-code'] } } }));
+  const actShadowed = await resolveClaudeSkillActivation(
+    baseHost.paths.stateRoot,
+    { id: 'design-guide', session_id: 'act-s1' },
+    { configFile: baseHost.paths.configFile, catalogs: ['codex-user'], hostShadowed: shadowedHost.hostShadowedSkills, hostShadowedReasons: shadowedHost.hostShadowedReasons, rebuildCommandPrefix: ['gskills'] },
+  );
+  assert.equal(actShadowed.skipped, 'host_shadowed');
+  assert.equal(actShadowed.block, '');
+  const actParentOthers = await resolveClaudeSkillActivation(
+    baseHost.paths.stateRoot,
+    { id: 'deck-builder', session_id: 'act-s2' },
+    { configFile: baseHost.paths.configFile, catalogs: ['codex-user'], audience: 'others', hostShadowed: shadowedHost.hostShadowedSkills, hostShadowedReasons: shadowedHost.hostShadowedReasons, rebuildCommandPrefix: ['gskills'] },
+  );
+  assert.ok(actParentOthers.diagnostics.some(d => d.code === 'compose_host_shadowed' && d.child === undefined));
+  assert.ok(!actParentOthers.block.includes('design-guide'));
+
+  // 7. Inproc worker readSkill denies gsk:design-guide and recordActivation suppresses gsk:design-guide when design-guide is shadowed
+  const gskJson = join(dir, 'gsk-worker.json');
+  const dgPath = join(skillsDir, 'design-guide', 'SKILL.md');
+  writeFileSync(gskJson, JSON.stringify([
+    { id: 'gsk:design-guide', name: 'design-guide', namespace: 'gsk', description: 'Stock design guide.', path: dgPath, body: 'Rules', tok: 80 },
+  ]));
+  await buildSkillIndex({ catalog: 'gsk-worker', fromJson: gskJson }, { runtime: baseHost });
+  const worker = createInprocResolverWorker({ harness: 'codex', catalogs: ['gsk-worker'], runtime: shadowedHost, deadlineMs: 2000 });
+  t.after(() => worker.close());
+  const rd = await worker.readSkill({ id: 'gsk:design-guide', allowedRoot: skillsDir, audience: 'owner' });
+  assert.equal(rd.ok, false);
+  assert.equal(rd.code, 'GSKILLS_READ_HIDDEN');
+  const act = await worker.recordActivation({ filePath: dgPath, sessionId: 'w-s1' });
+  assert.equal(act.activated, false);
+
+  // 8. book-index surfacing merges runtime.hostShadowedSkills cleanly without stripping explicitly disabled_skills from hidden
+  const bookDir = join(baseHost.paths.stateRoot, 'books', 'state', 'default-test');
+  mkdirSync(bookDir, { recursive: true });
+  writeFileSync(join(baseHost.paths.stateRoot, 'state.json'), JSON.stringify({ disabled_skills: ['design-guide'] }));
+  const gate = readBookSurfacingGate(baseHost.paths.stateRoot, {}, 'codex', {}, null, {
+    audience: 'owner',
+    hostShadowedSkills: ['design-guide'],
+  });
+  assert.ok(gate.disabledSkills.includes('design-guide'), 'explicitly disabled skill stays in disabledSkills even when also hostShadowed');
+  assert.ok(gate.hostShadowedSkills?.includes('design-guide'));
+  const booksStore = join(baseHost.paths.stateRoot, 'books', 'state', gate.defaultStoreId);
+  mkdirSync(booksStore, { recursive: true });
+  writeFileSync(join(booksStore, 'book-index.json'), JSON.stringify({
+    store_id: gate.defaultStoreId,
+    books: [{ shelf_slug: 'design-book', title: 'Typography Handbook', visibility: 'public', concepts: ['kerning', 'leading', 'typography'], target_skill: 'design-guide' }],
+  }));
+  const bareGate = { ...gate, enabled: true, disabledSkills: [], hostShadowedSkills: [] };
+  const emptyTurn = await resolveSkills({ message: 'unrelated xyzzy', harness: 'codex' }, { runtime: shadowedHost, catalogs: ['codex-user'], offline: true });
+  const bookRes = applyBookIndexSurfacing(emptyTurn.output, emptyTurn.pending, {
+    stateRoot: baseHost.paths.stateRoot,
+    runtime: shadowedHost,
+    prompt: 'kerning and leading typography handbook rules',
+    harness: 'codex',
+    catalogs: ['codex-user'],
+    bookSurfacing: bareGate,
+  });
+  assert.ok(!bookRes.output.suggestions.some(s => s.id === 'design-guide'), 'applyBookIndexSurfacing suppresses runtime.hostShadowedSkills even when not pre-baked in bookSurfacing');
 });
 
 test('ADJ-4: supportsProjectCatalogBuild gates hook-lane project catalog builds (0 dead spawns for standalone gskills)', async (t) => {
@@ -459,6 +574,7 @@ test('A11: deterministic core handoff stages and planted-mutation selftest fail 
     { message: 'Make a QR code SVG at ./proof.svg for https://example.com', session_id: 'a11-h', harness: 'codex' },
     { runtime: host, catalogs: ['standalone'], offline: true },
   );
+  assert.equal(await t1.commit(), true);
   const t2 = await resolveSkills(
     { message: 'use excalidraw', session_id: 'a11-h', harness: 'codex' },
     { runtime: host, catalogs: ['standalone'], offline: true },
@@ -488,4 +604,27 @@ test('A11: deterministic core handoff stages and planted-mutation selftest fail 
   const mutPoisonedTurn2 = { ...t2, output: { ...t2.output, deduped: ['excalidraw'] } };
   assert.equal(evaluateHandoffStages(t1, mutPoisonedTurn2).footer_dirname_maps_real_skill, true);
   assert.equal(evaluateHandoffStages(t1, mutPoisonedTurn2).turn2_unpolluted, false);
+
+  // renderBlockGroups Pass 1 drops trailing groups at full detail before Pass 2 compacts Group 1 summaries
+  const mkGroup = (id, summary, deps = []) => ({
+    primary: { id, name: id, summary, path: `/skills/${id}/SKILL.md`, isComposedParent: deps.length > 0 },
+    requiredChildren: deps,
+    optionalChildren: [],
+    status: 'runnable',
+  });
+  const g1Summary = 'Full detailed primary workflow summary that should survive Pass 1 eviction intact and needs trimming when Pass 2 compacts a long summary down.';
+  const g1 = mkGroup('primary-one', g1Summary, [
+    { id: 'dep-alpha', name: 'dep-alpha', summary: 'Alpha rules with long explanatory description that compacts cleanly in Pass 2.', path: '/skills/dep-alpha/SKILL.md', composedBy: ['primary-one'], composeMode: 'required', sections: ['§1', '§2'], role: 'pinout check' },
+    { id: 'dep-beta', name: 'dep-beta', summary: 'Beta rules with long explanatory description that compacts cleanly in Pass 2.', path: '/skills/dep-beta/SKILL.md', composedBy: ['primary-one'], composeMode: 'required', sections: ['§3'], role: 'clearance check' },
+  ]);
+  const g2 = mkGroup('trailing-two', 'Secondary trailing group that pushes total over cap '.repeat(5));
+  const pass1 = renderBlockGroups([g1, g2], { harness: 'codex', cap: 260 });
+  assert.deepEqual(pass1.evictedPrimaries, ['trailing-two']);
+  assert.ok(pass1.block.includes(g1Summary), 'Pass 1 must keep Group 1 full summary when evicting trailing group fits');
+  assert.ok(pass1.block.includes('sections: ["§1","§2"]') && pass1.block.includes('role: "pinout check"'));
+  const pass2 = renderBlockGroups([g1], { harness: 'codex', cap: 200 });
+  assert.equal(pass2.keptGroups, 1);
+  assert.ok(pass2.tokens <= 200);
+  assert.ok(!pass2.block.includes(g1Summary), 'Pass 2 compacts long summaries');
+  assert.ok(pass2.block.includes('sections: ["§1","§2"]') && pass2.block.includes('role: "pinout check"'), 'Pass 2 preserves cues/roles while compacting summaries');
 });
