@@ -24,6 +24,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
+import type { HostShadowedReason } from '../host.js';
 import type { BlockGroup, BlockLine, ComposeGroupStatus, IncompleteAnnotation } from './block.js';
 import { BLOCK_TOKEN_CAP, estimateTokens, quoted } from './block.js';
 import type { BuildReceipt } from './build.js';
@@ -46,6 +47,7 @@ export type ComposeDiagnosticCode =
   | 'compose_missing'
   | 'compose_audience_blocked'
   | 'compose_excluded'
+  | 'compose_host_shadowed'
   | 'compose_deprecated'
   | 'compose_ambiguous'
   | 'compose_invalid'
@@ -68,6 +70,7 @@ export const PERMANENT_COMPOSE_DEFECTS: ReadonlySet<ComposeDiagnosticCode> = new
   'compose_missing',
   'compose_audience_blocked',
   'compose_excluded',
+  'compose_host_shadowed',
   'compose_deprecated',
   'compose_ambiguous',
   'compose_invalid',
@@ -115,6 +118,10 @@ export function composeFixFor(code: ComposeDiagnosticCode, target?: string, extr
       return 'unavailable in this session';
     case 'compose_excluded':
       return target ? `remove ${target} from exclude or load it manually` : 'this prerequisite is unavailable in the current host configuration';
+    case 'compose_host_shadowed':
+      return target
+        ? composeHostShadowedFix(target, { catalog: extra })
+        : 'this prerequisite is shadowed by a local skill in the current host configuration';
     case 'compose_deprecated':
       return extra ? `update composes: to use ${extra} instead` : target ? `update composes: to remove deprecated dependency ${target}` : 'remove the deprecated dependency from composes:';
     case 'compose_ambiguous':
@@ -145,6 +152,48 @@ export function composeFixFor(code: ComposeDiagnosticCode, target?: string, extr
     default:
       return '';
   }
+}
+
+/** Build a branching runnable fix for a host-shadowed required dependency (redacted when target is omitted). */
+export function composeHostShadowedFix(
+  target: string | undefined,
+  opts: { stockInstalled?: boolean; catalog?: string; cliPrefix?: readonly string[]; parent?: string } = {},
+): string {
+  if (!target) return 'this prerequisite is shadowed by a local skill in the current host configuration';
+  const prefix = formatCliPrefix(opts.cliPrefix?.length ? opts.cliPrefix : ['gskills']);
+  const parentLabel = opts.parent ? `${opts.parent} cannot run without stock ${target}` : `keeping your personal folder requires no action`;
+  if (opts.stockInstalled === false) {
+    return `move or rename your personal ${target} folder outside host discovery, then run ${prefix}sync to restore stock ${target} and refresh the catalog (or keep your personal folder; ${parentLabel})`;
+  }
+  const cat = opts.catalog ? shellQuote(opts.catalog) : '<catalog>';
+  return `move or rename your personal ${target} folder outside host discovery, then run ${prefix}skills index build --catalog ${cat} (or keep your personal folder; ${parentLabel})`;
+}
+
+function isHostShadowedId(id: string, hostShadowed?: ReadonlySet<string>): boolean {
+  if (!hostShadowed?.size) return false;
+  if (hostShadowed.has(id)) return true;
+  if (id.startsWith('gsk:') && hostShadowed.has(id.slice(4))) return true;
+  if (!id.includes(':') && hostShadowed.has(`gsk:${id}`)) return true;
+  return false;
+}
+
+function lookupHostShadowedReason(
+  reasons: Readonly<Record<string, HostShadowedReason>> | undefined,
+  ...ids: (string | null | undefined)[]
+): HostShadowedReason | undefined {
+  if (!reasons) return undefined;
+  for (const raw of ids) {
+    if (!raw) continue;
+    if (Object.prototype.hasOwnProperty.call(reasons, raw)) return reasons[raw];
+    if (raw.startsWith('gsk:')) {
+      const bare = raw.slice(4);
+      if (Object.prototype.hasOwnProperty.call(reasons, bare)) return reasons[bare];
+    } else if (!raw.includes(':')) {
+      const prefixed = `gsk:${raw}`;
+      if (Object.prototype.hasOwnProperty.call(reasons, prefixed)) return reasons[prefixed];
+    }
+  }
+  return undefined;
 }
 
 export interface ComposeCatalogView {
@@ -180,6 +229,9 @@ export interface ExpandComposeOptions {
   others: boolean;
   excluded: ReadonlySet<string>;
   hidden?: ReadonlySet<string>;
+  hostShadowed?: ReadonlySet<string>;
+  hostShadowedReasons?: Readonly<Record<string, HostShadowedReason>>;
+  rebuildCommandPrefix?: readonly string[];
   preloaded?: ReadonlySet<string>;
   /** Optional record-level preloaded predicate (used by Claude activation to verify exact catalog/generation/doc identity). */
   preloadedMatch?: (target: { catalog: ComposeCatalogView; doc: number; meta: SkillMeta }) => boolean;
@@ -518,6 +570,8 @@ interface UnresolvedEdge {
   reason: ComposeDiagnosticCode;
   hidden?: boolean;
   replacedBy?: string;
+  shadowStockInstalled?: boolean;
+  shadowCatalog?: string;
 }
 
 interface SingleGroupExpansion {
@@ -658,6 +712,17 @@ function expandSinglePrimary(
         } else if (isRawRefHidden(uNode.meta, rawEdge.id)) {
           const reason = bound.reason === 'compose_missing' ? 'compose_excluded' : bound.reason;
           unresolved.push({ from: u, rawRef: '', req: effUntrusted && reason === 'compose_excluded' ? false : edgeReq, reason, hidden: true });
+        } else if (bound.reason === 'compose_missing' && isHostShadowedId(rawEdge.id, opts.hostShadowed)) {
+          const sReason = lookupHostShadowedReason(opts.hostShadowedReasons, rawEdge.id);
+          unresolved.push({
+            from: u,
+            rawRef: others ? '' : rawEdge.id,
+            req: effUntrusted ? false : edgeReq,
+            reason: 'compose_host_shadowed',
+            hidden: others,
+            shadowStockInstalled: sReason?.stockInstalled ?? false,
+            shadowCatalog: sReason?.catalog ?? rootCatalog.name,
+          });
         } else {
           unresolved.push({ from: u, rawRef: rawEdge.id, req: edgeReq, reason: bound.reason });
         }
@@ -689,6 +754,19 @@ function expandSinglePrimary(
       const vCanon = canonicalPluginSkillId(vMeta);
       if (hidden?.has(vId) || (vCanon !== null && hidden?.has(vCanon)) || opts.isDisabledPluginDoc?.(target.c, target.doc)) {
         unresolved.push({ from: u, rawRef: '', req: untrustedCallerCross ? false : edgeReq, reason: 'compose_excluded', hidden: true });
+        continue;
+      }
+      if (isHostShadowedId(vId, opts.hostShadowed) || (vCanon !== null && isHostShadowedId(vCanon, opts.hostShadowed)) || isHostShadowedId(rawEdge.id, opts.hostShadowed)) {
+        const sReason = lookupHostShadowedReason(opts.hostShadowedReasons, vId, vCanon, rawEdge.id);
+        unresolved.push({
+          from: u,
+          rawRef: others ? '' : displayPluginSkillId(vMeta),
+          req: untrustedCallerCross ? false : edgeReq,
+          reason: 'compose_host_shadowed',
+          hidden: others,
+          shadowStockInstalled: sReason?.stockInstalled ?? true,
+          shadowCatalog: sReason?.catalog ?? target.catalog.name,
+        });
         continue;
       }
 
@@ -878,7 +956,9 @@ function expandSinglePrimary(
       continue;
     }
     if (isReq) {
-      const fix = composeFixFor(ue.reason, ue.rawRef, ue.replacedBy);
+      const fix = ue.reason === 'compose_host_shadowed'
+        ? composeHostShadowedFix(ue.rawRef, { stockInstalled: ue.shadowStockInstalled, catalog: ue.shadowCatalog, cliPrefix: opts.rebuildCommandPrefix, parent: rootId })
+        : composeFixFor(ue.reason, ue.rawRef, ue.replacedBy);
       diagnostics.push({ code: ue.reason, parent: rootId, child: ue.rawRef, fix });
       if (PERMANENT_COMPOSE_DEFECTS.has(ue.reason)) {
         if (!permanentDefect) permanentDefect = { code: ue.reason, childLabel: ue.rawRef, fix };
@@ -1222,6 +1302,9 @@ export interface PromoteComposingParentsOptions<T extends { c: number; doc: numb
   others: boolean;
   excluded: ReadonlySet<string>;
   hidden: ReadonlySet<string>;
+  hostShadowed?: ReadonlySet<string>;
+  hostShadowedReasons?: Readonly<Record<string, HostShadowedReason>>;
+  rebuildCommandPrefix?: readonly string[];
   preloaded?: ReadonlySet<string>;
   namesOnly?: boolean;
   depLast?: Readonly<Record<string, number>>;
@@ -1280,6 +1363,9 @@ export function promoteComposingParents<T extends { c: number; doc: number; rati
     others,
     excluded,
     hidden,
+    hostShadowed: opts.hostShadowed,
+    hostShadowedReasons: opts.hostShadowedReasons,
+    rebuildCommandPrefix: opts.rebuildCommandPrefix,
     preloaded: opts.preloaded,
     namesOnly: Boolean(opts.namesOnly),
     depLast: opts.depLast,

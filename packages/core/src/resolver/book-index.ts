@@ -277,6 +277,7 @@ export function readBookSurfacingGate(
   opts: {
     audience?: 'owner' | 'others';
     hiddenSkills?: readonly string[];
+    hostShadowedSkills?: readonly string[];
     exclude?: readonly string[];
     cwd?: string;
     env?: NodeJS.ProcessEnv;
@@ -322,6 +323,9 @@ export function readBookSurfacingGate(
 
   const disabledSet = new Set<string>(stateInfo.disabledSkills);
   for (const s of opts.hiddenSkills ?? []) {
+    if (typeof s === 'string' && s.trim()) disabledSet.add(stripSkillPrefix(s));
+  }
+  for (const s of opts.hostShadowedSkills ?? []) {
     if (typeof s === 'string' && s.trim()) disabledSet.add(stripSkillPrefix(s));
   }
   for (const s of opts.exclude ?? []) {
@@ -1062,7 +1066,10 @@ export function applyBookIndexSurfacing(
         harness: params.harness,
         others: false,
         excluded: new Set(params.exclude ?? []),
-        hidden: new Set([...(params.hidden ?? []), ...bookSurfacing.disabledSkills]),
+        hidden: new Set([...(params.hidden ?? []), ...bookSurfacing.disabledSkills.filter(id => !(params.runtime?.hostShadowedSkills ?? []).some(hs => hs === id || hs === `gsk:${id}` || (hs.startsWith('gsk:') && hs.slice(4) === id)))]),
+        ...(params.runtime?.hostShadowedSkills?.length ? { hostShadowed: new Set(params.runtime.hostShadowedSkills) } : {}),
+        ...(params.runtime?.hostShadowedReasons ? { hostShadowedReasons: params.runtime.hostShadowedReasons } : {}),
+        ...(params.runtime?.rebuildCommandPrefix ? { rebuildCommandPrefix: params.runtime.rebuildCommandPrefix } : {}),
         preloaded: new Set(params.preloaded ?? []),
         namesOnly: false,
         depLast: sessionState.dep_last,

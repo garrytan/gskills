@@ -56,7 +56,7 @@
  */
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { effectivePathRouted, type HostAdapters, type HostRuntimeData } from '../host.js';
+import { effectivePathRouted, type HostAdapters, type HostRuntimeData, type HostShadowedReason } from '../host.js';
 import { BLOCK_TOKEN_CAP, BLOCK_TOKENIZER, estimateTokens, HARNESSES, renderBlock, renderBlockGroups, suggestionLine, type BlockLine } from './block.js';
 import { catalogRebuildCommand, composeFixFor, expandComposedSkills, hasDiskComposesOnLegacyIndex, promoteComposingParents, type ComposeDiagnostic, type ComposeTurnReport } from './compose.js';
 import type { BuildReceipt } from './build.js';
@@ -161,6 +161,10 @@ export interface ResolveOptions {
   audience?: 'owner' | 'others';
   /** Skill ids the host hides from the agent (the caller's own list, not the turn's, so EXCLUDE_MAX does not cut it). Never disclosed in composition output. */
   hidden?: readonly string[];
+  /** Host-scoped skills suppressed because a personal skill shadows the stock duplicate (never satisfies compose prerequisites). */
+  hostShadowed?: readonly string[];
+  /** Per-skill shadowing metadata used for branching compose_host_shadowed remediation. */
+  hostShadowedReasons?: Readonly<Record<string, HostShadowedReason>>;
   /** Skill ids already loaded by the host (e.g. SessionStart pins); excluded as standalone primaries but satisfied as composed prerequisites. */
   preloaded?: readonly string[];
   /** Claude Code plugin install ids (`plugin@marketplace`) disabled via project/local/managed settings for this turn. */
@@ -701,6 +705,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       nDirect: number,
       directMatches: number,
       bodyOnly: boolean,
+      nameHit: boolean,
     ): boolean => {
       const gate = input.top_gate;
       if (gate === undefined || gate <= 0) return true;
@@ -709,10 +714,11 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       const scale = gate / TOP_GATE_DEFAULT;
       if (bodyOnly && ratio < V4_GATE_BODY_ONLY_FLOOR * scale) return false;
       if (directMatches === 1) {
-        const singleFloor = nDirect >= V4_GATE_SINGLE_TERM_LONG_LEN
-          ? V4_GATE_SINGLE_TERM_LONG_FLOOR
-          : V4_GATE_SINGLE_TERM_FLOOR;
-        if (ratio < singleFloor * scale) return false;
+        if (nDirect >= V4_GATE_SINGLE_TERM_LONG_LEN) {
+          if (ratio < V4_GATE_SINGLE_TERM_LONG_FLOOR * scale) return false;
+        } else if (!(nameHit && nDirect <= 3) && ratio < V4_GATE_SINGLE_TERM_FLOOR * scale) {
+          return false;
+        }
       }
       const lenTerm = nDirect > V4_GATE_LEN_REF
         ? V4_GATE_LEN_SLOPE * Math.log(nDirect / V4_GATE_LEN_REF)
@@ -727,7 +733,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         if (!(x.ngramSim > NGRAM_FLOOR)) return false;
         if (input.top_gate === undefined) return x.ratio > 0;
         const gs = r.gateStats(x.doc);
-        return passesLexicalGate(c, x.ratio, x.ngramSim, r.nDirect, gs.directMatches, gs.bodyOnly);
+        return passesLexicalGate(c, x.ratio, x.ngramSim, r.nDirect, gs.directMatches, gs.bodyOnly, gs.nameHit);
       }),
     );
     let ranks = negatedAll
@@ -770,7 +776,19 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       (disabledPluginChecker?.(c, doc) ?? false)
       || isShadowedByLivePluginSibling(loaded[c]!, c, doc, disabledPluginChecker, check);
     const hiddenAll = [...(opts.hidden ?? []), ...(opts.runtime.hiddenSkills ?? [])];
-    const excluded = new Set([...input.exclude, ...hiddenAll, ...(opts.preloaded ?? [])]);
+    const hostShadowedAll = [...(opts.hostShadowed ?? []), ...(opts.runtime.hostShadowedSkills ?? [])];
+    const hostShadowedSet = new Set<string>();
+    for (const s of hostShadowedAll) {
+      if (!s) continue;
+      hostShadowedSet.add(s);
+      if (s.startsWith('gsk:')) hostShadowedSet.add(s.slice(4));
+      else if (!s.includes(':')) hostShadowedSet.add(`gsk:${s}`);
+    }
+    const hostShadowedReasons: Readonly<Record<string, HostShadowedReason>> | undefined =
+      opts.runtime.hostShadowedReasons || opts.hostShadowedReasons
+        ? { ...(opts.runtime.hostShadowedReasons ?? {}), ...(opts.hostShadowedReasons ?? {}) }
+        : undefined;
+    const excluded = new Set([...input.exclude, ...hiddenAll, ...hostShadowedSet, ...(opts.preloaded ?? [])]);
     const isShadowed = (id: string, c: number): boolean => {
       const mId = id;
       for (let k = 0; k < c; k++) {
@@ -968,10 +986,22 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       if (cos[x.c]) return near(x);
       const r = ranks[x.c]!;
       const gs = r.gateStats(x.doc);
-      return passesLexicalGate(x.c, x.ratio, r.ngramSimOf(x.doc), r.nDirect, gs.directMatches, gs.bodyOnly);
+      return passesLexicalGate(x.c, x.ratio, r.ngramSimOf(x.doc), r.nDirect, gs.directMatches, gs.bodyOnly, gs.nameHit);
     };
-    const gated = !pick && input.top_gate !== undefined && picked.length > 0 && !picked.some(x => x.explicit) && !picked.some(passesGate);
-    if (gated) picked.length = 0;
+    let gated = false;
+    if (!pick && input.top_gate !== undefined && input.top_gate > 0 && picked.length > 0) {
+      const hasExplicit = picked.some(x => x.explicit);
+      const primaryPassing = picked.filter(x => x.explicit || passesGate(x));
+      if (primaryPassing.length === 0) {
+        gated = true;
+        picked.length = 0;
+      } else {
+        const topRatio = Math.max(...primaryPassing.map(x => x.ratio));
+        const secFloor = Math.max(topRatio * 0.38, input.top_gate * 0.4);
+        const kept = picked.filter(x => x.explicit || passesGate(x) || (!hasExplicit && x.ratio >= secFloor));
+        picked.splice(0, picked.length, ...kept);
+      }
+    }
     const isEligibleProject = (x: Cand) => loaded[x.c]!.receipt.catalog.scope === 'project' && x.ratio >= 0.25;
     if (!gated && !pick && !hasVectors && picked.some(isEligibleProject)) {
       const boostKey = (x: Cand) => x.ratio + (isEligibleProject(x) ? 0.25 : 0);
@@ -1019,6 +1049,9 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         others,
         excluded: new Set(input.exclude),
         hidden: new Set(hiddenAll),
+        ...(hostShadowedSet.size ? { hostShadowed: hostShadowedSet } : {}),
+        ...(hostShadowedReasons ? { hostShadowedReasons } : {}),
+        rebuildCommandPrefix: opts.runtime.rebuildCommandPrefix,
         preloaded: new Set(opts.preloaded ?? []),
         namesOnly: Boolean(opts.namesOnly),
         depLast: state.dep_last,
@@ -1066,6 +1099,9 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         others,
         excluded: new Set(input.exclude),
         hidden: new Set(hiddenAll),
+        ...(hostShadowedSet.size ? { hostShadowed: hostShadowedSet } : {}),
+        ...(hostShadowedReasons ? { hostShadowedReasons } : {}),
+        rebuildCommandPrefix: opts.runtime.rebuildCommandPrefix,
         preloaded: new Set(opts.preloaded ?? []),
         namesOnly: Boolean(opts.namesOnly),
         depLast: state.dep_last,

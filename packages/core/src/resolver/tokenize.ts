@@ -144,13 +144,14 @@ export interface QueryTerm { term: string; weight: number; direct: boolean; pass
 export const EXPANSION_WEIGHT = 0.55;
 export const PASSIVE_CONTEXT_WEIGHT = 0.05;
 
-const NEGATION_FAST_RE = /\b(?:do\s+not|don['’]t|never|avoid|without|no\s+need\s+to|leave|keep|skip)\b/i;
+const NEGATION_FAST_RE = /\b(?:do\s+not|don['’]t|never|avoid|without|no\s+need\s+to|leave|keep|skip|rather\s+than|instead\s+of)\b|(?:[,;—–(][ \t]*not\b)/i;
 const SUBJECT_BEFORE_NEG: ReadonlySet<string> = new Set([
   'i', 'we', 'you', 'they', 'he', 'she', 'it', 'who', 'that', 'which',
 ]);
-const NEG_POS_ACTION = 'use|run|invoke|load|build|fix|write|create|generate|render|make|add|update|check|return|show|keep|draft|help|leave|just|only|instead|please';
+const NEG_POS_ACTION = 'use|run|invoke|load|build|fix|write|create|generate|render|make|add|update|check|return|show|keep|draft|help|leave|just|only|instead|please|turn|convert|export|summarize|summarise|extract|transform|compile|format|produce';
+const NEG_GOAL_VERB = 'turn|convert|make|build|create|generate|render|export|compile|format|produce|transform|draft|write|summarize|summarise|extract|parse|read|process|save|analyze|analyse';
 // Never consume \r or \n inside a prohibition clause: a line break always terminates the clause.
-const NEG_CLAUSE_TAIL = `(?:[^!?;—–\\r\\n,.\\s]+|[ \\t]+(?!(?:but|instead|however|just|when|while)\\b|(?:and|then)[ \\t]+(?:(?:${NEG_POS_ACTION})\\b|[$\\/][a-z0-9]))|,(?![ \\t]*(?:and|but|so|then|${NEG_POS_ACTION})\\b)|\\.(?!\\s|$))*`;
+const NEG_CLAUSE_TAIL = `(?:[^!?;—–\\r\\n,.\\s]+|[ \\t]+(?!(?:but|instead|however|just|when|while)\\b|(?:and|then)[ \\t]+(?:(?:${NEG_POS_ACTION})\\b|[$\\/][a-z0-9])|to[ \\t]+(?:${NEG_GOAL_VERB})\\b)|,(?![ \\t]*(?:and|but|so|then|${NEG_POS_ACTION})\\b)|\\.(?!\\s|$))*`;
 const IMPERATIVE_NEG_RE = new RegExp(
   `(?<![A-Za-z])([A-Za-z]+\\s+)?\\b(?:do\\s+not|don['’]t|never|no\\s+need\\s+to)\\s+(?:(?:ever|also|automatically|silently|directly)\\s+)?(?:(?:modif(?:y|ying)|touch(?:ing)?|edit(?:ing)?|chang(?:e|ing)|updat(?:e|ing)|rewrit(?:e|ing)|writ(?:e|ing)|creat(?:e|ing)|generat(?:e|ing)|render(?:ing)?|build(?:ing)?|export(?:ing)?|produc(?:e|ing)|mak(?:e|ing)|us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?|open(?:ing)?|send(?:ing)?|publish(?:ing)?|install(?:ing)?|commit(?:ting)?|alter(?:ing)?|refactor(?:ing)?|format(?:ting)?|redraw(?:ing)?|add(?:ing)?|delet(?:e|ing)|remov(?:e|ing)|convert(?:ing)?|compil(?:e|ing)|deploy(?:ing)?|push(?:ing)?|print(?:ing)?|draw(?:ing)?|patch(?:ing)?|rebuild(?:ing)?|migrat(?:e|ing)|regenerat(?:e|ing)|overwrit(?:e|ing)|mutat(?:e|ing)|apply(?:ing)?|enable|activate|suggest|recommend|mention)\\b|[$\\/][a-z0-9][a-z0-9:_-]*)${NEG_CLAUSE_TAIL}`,
   'gi',
@@ -160,12 +161,27 @@ const GERUND_NEG_RE = new RegExp(
   'gi',
 );
 const PRESERVE_NEG_RE = /\b(?:leave|keep)\s+(?:[^!?;—–\n,.]|,(?!\s*(?:and|but|just|only|instead|so|please|then)\b)|\.(?!\s|$)){1,120}?\s+(?:untouched|unchanged|alone|as\s+is)\b/gi;
+const CONTRAST_TAIL = `(?:[^!?;:—–\\r\\n,.()\\s]+|[ \\t]+(?!(?:but|however|when|while|and|then)\\b|to[ \\t]+(?:${NEG_GOAL_VERB})\\b)|\\.(?!\\s|$))*`;
+const CONTRAST_ALT_RE = new RegExp(
+  `\\b(?:rather\\s+than|instead\\s+of)\\s+(?!(?:just\\s+)?(?!using\\b)[a-z]+ing\\b|(?:on|in|at|by|for|from|with|to|of|under|over|about|into|through)\\b|[^\\s:]+:)${CONTRAST_TAIL}`,
+  'gi',
+);
+const BARE_CONTRAST_SKIP = 'only|just|merely|simply|necessarily|yet|even|sure|because|if|when|while|unless|until|since|though|although|that|whether|why|how|what|where|working|found|returning|matching|running|loading|compiling|passing|failing';
+const BARE_CONTRAST_RE = new RegExp(
+  `(?<=\\S)[ \\t]*[,;—–][ \\t]*not\\s+(?!(?:${BARE_CONTRAST_SKIP})\\b)${CONTRAST_TAIL}`,
+  'gi',
+);
+const PAREN_CONTRAST_RE = new RegExp(
+  `(?<=\\S)[ \\t]*\\([ \\t]*not\\s+(?!(?:${BARE_CONTRAST_SKIP})\\b)[^)\\r\\n]{1,120}\\)`,
+  'gi',
+);
 
 /**
- * Strip clause-scoped prohibitive negations (e.g. "Do not modify README.md",
- * "Do not render or generate a PDF", "Don't use $readme-craft", "without
- * generating a PDF", "Leave README.md untouched") while preserving positive
- * sibling clauses and non-prohibitive domain phrasing.
+ * Strip clause-scoped prohibitive negations and explicit contrasts (e.g. "Do not
+ * modify README.md", "Make a PDF, not a slide deck", "rather than a slide deck",
+ * "Don't use a browser to turn notes into a PDF", "Leave README.md untouched")
+ * while preserving positive goals, additive phrasing ("not only ... but also"),
+ * and non-prohibitive domain phrasing.
  */
 export function stripNegatedClauses(text: string): string {
   if (!NEGATION_FAST_RE.test(text)) return text;
@@ -179,12 +195,29 @@ export function stripNegatedClauses(text: string): string {
   });
   out = out.replace(GERUND_NEG_RE, ' ');
   out = out.replace(PRESERVE_NEG_RE, ' ');
+  const isDefinitionalQ = /^\s*(?:why|what|when|how|is|are|does|do)\b[^?!.]*\?\s*$/i.test(text);
+  if (!isDefinitionalQ) {
+    out = out.replace(CONTRAST_ALT_RE, ' ');
+    out = out.replace(PAREN_CONTRAST_RE, ' ');
+    out = out.replace(BARE_CONTRAST_RE, (match, offset: number, src: string) => {
+      const before = src.slice(Math.max(0, offset - 40), offset);
+      if (/\b(?:read|reads|sound|sounds|feel|feels|look|looks)\s+like\b[^.!?;\n]*$/i.test(before)) return match;
+      return ' ';
+    });
+  }
   return out;
 }
 
 const CONTEXT_PREAMBLE_CUE = /\b(?:workspace\s+context|working\s+directory|open\s+files?|active\s+file|current\s+directory|files?\s+in\s+workspace|before\s+touching|project\s+sync|unit\s+test\s+suite|linter\s+warnings?|git\s+history|local\s+edits?)\b/i;
-// Match workspace paths while avoiding uppercase format/concept pairs like PDF/A, CI/CD, I/O, TCP/IP.
-const PATH_TOKEN_RE = /(?:^|[\s(,;'"`])((?:\.\.?(?:\/[A-Za-z0-9_.-]+)+|(?:[A-Za-z0-9_.-]+\/){2,}[A-Za-z0-9_.-]+(?:\.[A-Za-z0-9]{1,8})?|[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\.[A-Za-z0-9]{1,8}|[a-z][a-z0-9_.-]+\/[A-Za-z0-9_.-]+))(?=$|[\s),;:'"`])/g;
+// Match workspace, home (~/...), and multi-segment absolute paths while avoiding slash commands (/skill) and uppercase pairs (PDF/A, CI/CD, I/O, TCP/IP).
+const PATH_TOKEN_RE = /(?:^|[\s(,;'"`])((?:~(?:\/[A-Za-z0-9_.-]+)+|\/(?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+|\.\.?(?:\/[A-Za-z0-9_.-]+)+|(?:[A-Za-z0-9_.-]+\/){2,}[A-Za-z0-9_.-]+(?:\.[A-Za-z0-9]{1,10})?|[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\.[A-Za-z0-9]{1,10}|[a-z][a-z0-9_.-]+\/[A-Za-z0-9_.-]+))(?=$|[\s),;:'"`!?]|\.(?=\s|$))/g;
+// Document/media/artifact extensions kept as direct query terms when demoting a slash path's incidental directory/basename segments.
+const ARTIFACT_PATH_EXT_RE = /^(.+)\.([A-Za-z0-9_]{2,10})$/;
+const ARTIFACT_EXTS: ReadonlySet<string> = new Set([
+  'pdf', 'xlsx', 'xls', 'ods', 'csv', 'tsv', 'docx', 'doc', 'pptx', 'ppt',
+  'epub', 'svg', 'png', 'jpg', 'jpeg', 'webp', 'gif', 'mp4', 'mov', 'mp3',
+  'wav', 'm4a', 'zip', 'kicad_pcb', 'kicad_sch', 'stl', 'step', 'dxf', 'html', 'htm', 'rtf',
+]);
 // Match code filenames without demoting capitalized framework/library brand names (Next.js, Chart.js, Vue.js, Node.js).
 const CODE_FILENAME_RE = /(?:^|[\s(,;'"`])([A-Za-z0-9_.-]+\.(?:tsx|jsx|mjs|cjs|json|toml|ya?ml|lock|py|go|rs|rb|java|c|cpp|h|hpp|css|scss|sh|bash|zsh|env|sql|xml|ini|cfg)|[A-Za-z0-9_.-]+\.(?:test|spec|config)\.(?:ts|js)|[a-z0-9_][A-Za-z0-9_.-]*\.(?:ts|js))(?=$|[\s),;:'"`])/g;
 const MD_FILENAME_RE = /(?:^|[\s(,;'"`])([A-Za-z0-9_.-]+\.md)(?=$|[\s),;:'"`])/gi;
@@ -198,41 +231,62 @@ interface PartitionedQuery {
 }
 
 function extractInlinePassiveSpans(text: string): { cleaned: string; spans: string[] } {
-  const ranges: Array<[number, number, string]> = [];
-  const collect = (re: RegExp) => {
+  const ranges: Array<[number, number, string, boolean]> = [];
+  const collect = (re: RegExp, isSlashPath: boolean) => {
     re.lastIndex = 0;
     let m: RegExpExecArray | null;
     while ((m = re.exec(text)) !== null) {
       const tok = m[1]!;
       const start = m.index + m[0].length - tok.length;
-      ranges.push([start, start + tok.length, tok]);
+      ranges.push([start, start + tok.length, tok, isSlashPath]);
     }
   };
-  collect(PATH_TOKEN_RE);
-  collect(CODE_FILENAME_RE);
+  collect(PATH_TOKEN_RE, true);
+  collect(CODE_FILENAME_RE, false);
   if (ranges.length >= 1) {
-    collect(MD_FILENAME_RE);
+    collect(MD_FILENAME_RE, false);
   }
   if (ranges.length === 0) return { cleaned: text, spans: [] };
   ranges.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
-  const merged: Array<[number, number, string]> = [];
+  const merged: Array<[number, number, string, boolean]> = [];
   for (const r of ranges) {
     const prev = merged[merged.length - 1];
     if (prev && r[0] < prev[1]) continue;
     merged.push(r);
   }
-  let cleaned = '';
-  let cursor = 0;
-  const spans: string[] = [];
-  for (const [s, e, tok] of merged) {
-    cleaned += text.slice(cursor, s) + ' ';
-    spans.push(tok);
-    cursor = e;
-  }
-  cleaned += text.slice(cursor);
-  const proseTerms = new Set(lexWithWhole(cleaned));
-  if (proseTerms.size < 6) return { cleaned: text, spans: [] };
-  return { cleaned, spans };
+  const splitArtifactPath = (tok: string, isSlashPath: boolean): { keepExt: string | null; passivePart: string } => {
+    if (!isSlashPath || !tok.includes('/')) return { keepExt: null, passivePart: tok };
+    const m = ARTIFACT_PATH_EXT_RE.exec(tok);
+    if (!m) return { keepExt: null, passivePart: tok };
+    const ext = m[2]!.toLowerCase();
+    if (!ARTIFACT_EXTS.has(ext)) return { keepExt: null, passivePart: tok };
+    return { keepExt: ext, passivePart: m[1]! };
+  };
+  const applyMerged = (items: ReadonlyArray<[number, number, string, boolean]>): { cleaned: string; spans: string[] } => {
+    let cleaned = '';
+    let cursor = 0;
+    const spans: string[] = [];
+    for (const [s, e, tok, isSlashPath] of items) {
+      const { keepExt, passivePart } = splitArtifactPath(tok, isSlashPath);
+      cleaned += text.slice(cursor, s) + (keepExt ? ' ' + keepExt + ' ' : ' ');
+      spans.push(passivePart);
+      cursor = e;
+    }
+    cleaned += text.slice(cursor);
+    return { cleaned, spans };
+  };
+  const full = applyMerged(merged);
+  const fullProseTerms = new Set(lexWithWhole(full.cleaned));
+  if (fullProseTerms.size >= 6) return full;
+
+  // For shorter prompts (<6 prose terms), still demote incidental directory/basename segments
+  // of home/absolute/relative file paths carrying a known artifact extension (keeping the extension direct).
+  const artifactPaths = merged.filter(([, , tok, isSlashPath]) => splitArtifactPath(tok, isSlashPath).keepExt !== null);
+  if (artifactPaths.length === 0) return { cleaned: text, spans: [] };
+  const artOnly = applyMerged(artifactPaths);
+  const artProseTerms = new Set(lexWithWhole(artOnly.cleaned));
+  if (artProseTerms.size < 2) return { cleaned: text, spans: [] };
+  return artOnly;
 }
 
 function partitionWorkspaceNoise(text: string): PartitionedQuery {

@@ -221,7 +221,7 @@ function readSkillBounded(realSkillPath: string, maxBytes: number): { ok: true; 
 }
 
 function handleKey(catalogs: readonly string[], runtime: HostRuntimeData): string {
-  return JSON.stringify([catalogs, runtime.paths.stateRoot, runtime.paths.configFile, runtime.pathRouted ?? null, runtime.hiddenSkills ?? null]);
+  return JSON.stringify([catalogs, runtime.paths.stateRoot, runtime.paths.configFile, runtime.pathRouted ?? null, runtime.hiddenSkills ?? null, runtime.hostShadowedSkills ?? null, runtime.hostShadowedReasons ?? null]);
 }
 
 export function startInprocWorker(adapters: HostAdapters = {}): void {
@@ -341,7 +341,7 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
           h,
           parsePins(req.pins),
           rt.paths.claudeUserSkillsDir,
-          { pathRouted: effectivePathRouted(h, rt), ...(defaultCatalogs[0] ? { catalog: defaultCatalogs[0] } : {}) },
+          { pathRouted: effectivePathRouted(h, rt), ...(defaultCatalogs[0] ? { catalog: defaultCatalogs[0] } : {}), ...(rt.hostShadowedSkills?.length ? { hostShadowed: rt.hostShadowedSkills } : {}) },
         );
         port.postMessage({ ...base, ok: true, pinned } satisfies InprocWorkerResponse);
         return;
@@ -381,6 +381,12 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
           return;
         }
         const hiddenSet = new Set([...(req.hidden ?? []), ...(rt.hiddenSkills ?? [])]);
+        for (const s of rt.hostShadowedSkills ?? []) {
+          if (!s) continue;
+          hiddenSet.add(s);
+          if (s.startsWith('gsk:')) hiddenSet.add(s.slice(4));
+          else if (!s.includes(':')) hiddenSet.add(`gsk:${s}`);
+        }
         if (hiddenSet.has(rawId)) {
           port.postMessage({
             ...base,
@@ -573,7 +579,9 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
         const cats = req.catalogs ?? defaultCatalogs;
         const res = await recordPathSkillActivation(rt.paths.stateRoot, h, cats, req.event, {
           authorizedIds: req.authorizedIds ? new Set(req.authorizedIds) : undefined,
-          hiddenIds: req.hiddenIds ? new Set(req.hiddenIds) : (rt.hiddenSkills?.length ? new Set(rt.hiddenSkills) : undefined),
+          hiddenIds: req.hiddenIds
+            ? new Set([...req.hiddenIds, ...(rt.hostShadowedSkills ?? [])])
+            : (rt.hiddenSkills?.length || rt.hostShadowedSkills?.length ? new Set([...(rt.hiddenSkills ?? []), ...(rt.hostShadowedSkills ?? [])]) : undefined),
           sessionSeen,
         });
         port.postMessage({ ...base, ok: true, activated: res } satisfies InprocWorkerResponse);

@@ -24,6 +24,15 @@ export interface HostPathsData {
   readonly piSkillsDir?: string;
 }
 
+export interface HostShadowedReason {
+  /** True when the stock copy exists in $GSKILLS_HOME/skills/<name> (rebuild index); false when skipped at single-host install (run sync to restore stock). */
+  readonly stockInstalled?: boolean;
+  /** Catalog name to rebuild when stockInstalled is true. */
+  readonly catalog?: string;
+  /** Optional host/harness label (never disclosed on non-owner turns). */
+  readonly harness?: string;
+}
+
 export interface HostRuntimeData {
   readonly bundledContentHash?: string;
   readonly hostId: string;
@@ -31,6 +40,12 @@ export interface HostRuntimeData {
   readonly hermesPathRouted?: boolean;
   readonly pathRouted?: boolean;
   readonly hiddenSkills?: readonly string[];
+  /** Skills suppressed on this host because a personal skill shadows the stock duplicate (host-scoped; never satisfies compose prerequisites). */
+  readonly hostShadowedSkills?: readonly string[];
+  /** Per-skill shadowing metadata used for branching compose_host_shadowed remediation (redacted on non-owner turns). */
+  readonly hostShadowedReasons?: Readonly<Record<string, HostShadowedReason>>;
+  /** Whether this host's rebuild adapter supports on-demand project-scope catalog builds (--scope project). Defaults to hostId !== 'gskills'. */
+  readonly supportsProjectCatalogBuild?: boolean;
   readonly hostVersion: string;
   readonly hostCommit?: string | null;
   readonly rebuildCommandPrefix: readonly string[];

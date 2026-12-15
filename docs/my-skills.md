@@ -215,6 +215,14 @@ On OpenClaw installs, `gskills mine add <folder-or-file.md> --local-only` is sup
 - Never writes loose files into `$GSKILLS_HOME/mine` (stores history strictly via git plumbing under `refs/gskills/local/<skill>`) and never restarts the OpenClaw gateway.
 - Run `gskills mine host refresh --rebind` to explicitly rebind host capture if your OpenClaw state path moved; `gskills sync` automatically heals stale host roots when they point at the same real OpenClaw install.
 
+## Host-shadowed skills (`compose_host_shadowed`)
+
+When you keep a personal skill folder with the same name as a stock gskills skill in a harness's own folder, the resolver suppresses the stock duplicate on that host (`hostShadowedSkills`) so your personal skill is not overridden. A personal copy is never treated as a substitute for a stock skill's required `composes:` prerequisite: if another skill requires that stock helper, the resolver marks the parent `incomplete_required` with reason `compose_host_shadowed` and prints a runnable recovery command:
+
+- **Stock copy installed (multi-host install):** move or rename your personal folder outside host discovery, then run `gskills skills index build --catalog <catalog>`.
+- **Stock copy skipped at single-host install:** move or rename your personal folder outside host discovery, then run `gskills sync` to restore the stock helper and refresh the catalog.
+- Keeping your personal folder requires no action; the parent skill simply does not run with the stock helper. On non-owner turns (`audience: 'others'`), shadowed skill IDs and paths are redacted (`unavailable_prerequisite`).
+
 ## Error codes
 
 See [ERRORS.md](../lib/install/ERRORS.md) for every `GSKILLS_MINE_*` error code, exit status, and recovery step.

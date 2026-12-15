@@ -19,6 +19,8 @@ const LOAD_LINES = {
 };
 const CLAUDE_PATH_LOAD_LINE = 'To use one, open the SKILL.md at its path with the Read tool and follow it.';
 const HERMES_PATH_LOAD_LINE = 'To use one, open the SKILL.md at its path with read_file and follow it.';
+export const SKILL_DIR_FOOTER_NOTE = '<this-skill-dir> = dirname(path).';
+export const SKILL_DIR_FOOTER_NOTE_NATIVE = '<this-skill-dir> = loaded skill dir.';
 
 export function isPathRouted(state, harness) {
   if (harness === 'codex' || harness === 'gemini' || harness === 'muse' || harness === 'pi') return true;
@@ -69,8 +71,9 @@ export function renderPinned(state, harness, levels, opts = null) {
   const ruleOnly = state.level >= 2 ? ['<pinned_skills>', rule, '</pinned_skills>'].join('\n') : '';
   if (!pins.length) return ruleOnly;
   const pathRouted = isPathRouted(state, harness);
-  const head = 'Always-available skills, chosen by this agent\'s operator, whether or not a skill list shows them. ' + loadLine(harness, { pathRouted });
   const lineOpts = { skillsDir: state.skills_dir, includePath: pathRouted };
+  const hasPath = pins.some((s) => Boolean(s.path || (pathRouted && state.skills_dir && s.name)));
+  const head = 'Always-available skills, chosen by this agent\'s operator, whether or not a skill list shows them. ' + loadLine(harness, { pathRouted }) + ' ' + (hasPath ? SKILL_DIR_FOOTER_NOTE : SKILL_DIR_FOOTER_NOTE_NATIVE);
   for (let kept = pins.length; kept > 0; kept--) {
     const block = ['<pinned_skills>', head, rule, ...pins.slice(0, kept).map((s) => skillLine(s, lineOpts)), '</pinned_skills>'].join('\n');
     if (estimateTokens(block) <= PIN_BLOCK_TOKEN_CAP) return block;
@@ -92,7 +95,7 @@ export function renderSessionStart(state, harness, levels, opts = null) {
     'gskills level ' + state.level + (name ? ' (' + name + ')' : '') + '. ' + (levels?.rule ?? 'Ask the user before you send, spend, delete or publish anything.'),
     intro,
     ...skills.map((s) => skillLine(s, lineOpts)),
-    loadLine(harness, { pathRouted }),
+    loadLine(harness, { pathRouted }) + ' ' + (skills.some((s) => Boolean(s.path || (pathRouted && state.skills_dir && s.name))) ? SKILL_DIR_FOOTER_NOTE : SKILL_DIR_FOOTER_NOTE_NATIVE),
     '</session_start_brief>',
   ].join('\n');
 }

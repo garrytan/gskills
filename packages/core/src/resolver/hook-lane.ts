@@ -448,8 +448,9 @@ async function laneTurn(event: 'user-prompt' | 'session-start', harness: LaneHar
       : null,
   ]);
   const catalogs = [...(userSkills !== null ? [userCatalogName(harness)] : []), ...(pluginsSkills !== null ? [CLAUDE_PLUGINS_CATALOG] : [])];
+  const allowProjectBuild = io.runtime.supportsProjectCatalogBuild ?? (io.runtime.hostId !== 'gskills');
   if (project && project.skills !== null) catalogs.push(project.name);
-  else if (project && settings.autoRebuild && io.adapters?.spawn) await scheduleBuild(home, project.name, ['skills', 'index', 'build', '--catalog', project.name, ...project.dirs.flatMap(d => ['--dir', d]), '--scope', 'project', '--harness', harness], spawnFn, { generation: 'initial' });
+  else if (project && allowProjectBuild && settings.autoRebuild && io.adapters?.spawn) await scheduleBuild(home, project.name, ['skills', 'index', 'build', '--catalog', project.name, ...project.dirs.flatMap(d => ['--dir', d]), '--scope', 'project', '--harness', harness], spawnFn, { generation: 'initial' });
   if (catalogs.length === 0) return { outcome: 'no_catalog' };
   const skills = (userSkills ?? 0) + (pluginsSkills ?? 0) + (project?.skills ?? 0);
   if (warmDeadlineMs(skills) > LANE_DEADLINE_MS) ctl.extend(warmDeadlineMs(skills) - LANE_DEADLINE_MS);
@@ -463,6 +464,7 @@ async function laneTurn(event: 'user-prompt' | 'session-start', harness: LaneHar
     bookSurfacing = readBookSurfacingGate(home, settings.section, harness, hookEvent, owners, {
       audience: io.audience,
       hiddenSkills: io.runtime.hiddenSkills,
+      hostShadowedSkills: io.runtime.hostShadowedSkills,
       exclude: turnSettings.exclude,
       cwd,
       env,

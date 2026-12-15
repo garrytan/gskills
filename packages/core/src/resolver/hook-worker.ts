@@ -44,7 +44,7 @@ export async function startHookWorker(adapters: HostAdapters = {}, opts: HookWor
           message.harness,
           parsePins(message.pins),
           message.runtime.paths.claudeUserSkillsDir,
-          { pathRouted: effectivePathRouted(message.harness, message.runtime) },
+          { pathRouted: effectivePathRouted(message.harness, message.runtime), ...(message.runtime.hostShadowedSkills?.length ? { hostShadowed: message.runtime.hostShadowedSkills } : {}) },
         ).block,
       });
     } else {
