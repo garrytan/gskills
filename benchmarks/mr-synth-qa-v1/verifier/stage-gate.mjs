@@ -98,14 +98,18 @@ export function evaluateStageGate(metrics, options) {
     haltReasons.push("actual_cost_usd=" + metrics.actual_cost_usd + " (>cap " + rule.stage_cap_usd + ")");
   }
 
-  const priorCum = opts.prior_cumulative_5_20_100_cost_usd === undefined ? 0 : opts.prior_cumulative_5_20_100_cost_usd;
-  if (!isFiniteNonNeg(priorCum)) {
-    haltReasons.push("invalid_prior_cumulative_cost_usd");
-  } else if (metrics.stage >= 5 && isFiniteNonNeg(metrics.actual_cost_usd)) {
-    const cumulative = roundUsd(priorCum + metrics.actual_cost_usd);
-    if (cumulative > CUMULATIVE_5_20_100_CAP_USD) {
-      haltReasons.push("cumulative_5_20_100_cost_usd=" + cumulative + " (>cap " + CUMULATIVE_5_20_100_CAP_USD + ")");
+  const priorCum = opts.prior_cumulative_5_20_100_cost_usd;
+  if (metrics.stage >= 5) {
+    if (!isFiniteNonNeg(priorCum)) {
+      haltReasons.push(priorCum === undefined ? "missing_prior_cumulative_5_20_100_cost_usd" : "invalid_prior_cumulative_cost_usd");
+    } else if (isFiniteNonNeg(metrics.actual_cost_usd)) {
+      const cumulative = roundUsd(priorCum + metrics.actual_cost_usd);
+      if (cumulative > CUMULATIVE_5_20_100_CAP_USD) {
+        haltReasons.push("cumulative_5_20_100_cost_usd=" + cumulative + " (>cap " + CUMULATIVE_5_20_100_CAP_USD + ")");
+      }
     }
+  } else if (priorCum !== undefined && !isFiniteNonNeg(priorCum)) {
+    haltReasons.push("invalid_prior_cumulative_cost_usd");
   }
 
   if (!isNonNegInt(metrics.verified_correct) || metrics.verified_correct > rule.stage) {

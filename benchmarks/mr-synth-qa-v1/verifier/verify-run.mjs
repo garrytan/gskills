@@ -130,6 +130,8 @@ function hasValidMcpReceipt(mcpLogs, runId, expected, win, submittedAt, coordSet
     if (!isPlainObject(r) || r.trusted !== true || r.run_id !== runId) continue;
     if (r.assignment_id !== expected.assignment_id || r.question_id !== expected.question_id) continue;
     if (r.impersonated_by || isCoord(r.worker_id, coordSet) || isCoord(r.actor_id, coordSet) || hasCoordRole(r.actor_role)) return false;
+    if (r.actor_id !== undefined && r.actor_id !== expected.worker_id) return false;
+    if (r.actor_role !== undefined && (typeof r.actor_role !== "string" || !WORKER_PEER_ROLES.has(r.actor_role))) return false;
     if (r.worker_id !== expected.worker_id) continue;
     const hasSlug = typeof r.gbrain_slug === "string";
     const hasKey = typeof r.gbrain_lookup_key === "string";
@@ -148,9 +150,10 @@ function hasValidPeerReceipt(peerLogs, runId, stage, expected, win, submittedAt,
   for (const r of peerLogs) {
     if (!isPlainObject(r) || r.trusted !== true || r.run_id !== runId) continue;
     if (r.assignment_id !== expected.assignment_id || r.question_id !== expected.question_id) continue;
-    if (isCoord(r.peer_worker_id, coordSet) || hasCoordRole(r.responder_role) || hasCoordRole(r.peer_role) || r.impersonated_by) {
-      return false;
-    }
+    if (r.impersonated_by || isCoord(r.worker_id, coordSet) || isCoord(r.peer_worker_id, coordSet) || isCoord(r.actor_id, coordSet) || isCoord(r.responder_id, coordSet) || hasCoordRole(r.actor_role) || hasCoordRole(r.responder_role) || hasCoordRole(r.peer_role)) return false;
+    if (r.actor_id !== undefined && r.actor_id !== expected.worker_id) return false;
+    if (r.responder_id !== undefined && r.responder_id !== expected.peer_worker_id) return false;
+    if (r.actor_role !== undefined && (typeof r.actor_role !== "string" || !WORKER_PEER_ROLES.has(r.actor_role))) return false;
     if (r.worker_id !== expected.worker_id || r.peer_worker_id !== expected.peer_worker_id || r.peer_worker_id === r.worker_id) continue;
     if (stage === 1 ? !responderSet.has(r.peer_worker_id) : !evaluatedSet.has(r.peer_worker_id)) continue;
     if (r.responder_role !== undefined && (typeof r.responder_role !== "string" || !allowedRoles.has(r.responder_role))) continue;

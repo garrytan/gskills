@@ -345,25 +345,28 @@ describe("verifyRun end-to-end & fault injection", () => {
     assert.throws(() => verifyRun(bundle, Object.create({ prior_cumulative_5_20_100_cost_usd: 86 })), /plain object/);
     assert.throws(() => verifyRun(bundle, null), /plain object/);
 
+    const zeroPrior = { prior_cumulative_5_20_100_cost_usd: 0 };
     const nullInfra = clone(bundle);
     nullInfra.costs.infra_and_overhead_cost_usd = null;
-    assert.equal(verifyRun(nullInfra).stage_gate_pass, false);
+    assert.equal(verifyRun(nullInfra, zeroPrior).stage_gate_pass, false);
 
+    assert.equal(verifyRun(bundle).stage_gate_pass, false);
+    assert.ok(verifyRun(bundle).halt_reasons.includes("missing_prior_cumulative_5_20_100_cost_usd"));
     assert.equal(verifyRun(bundle, { prior_cumulative_5_20_100_cost_usd: null }).stage_gate_pass, false);
     assert.equal(verifyRun(bundle, { prior_cumulative_5_20_100_cost_usd: 85.0 }).stage_gate_pass, false);
 
     const reqSim = clone(bundle);
     reqSim.telemetry.telemetry_source = "worker_request_intervals";
-    assert.equal(verifyRun(reqSim, { require_simultaneous_execution: true }).stage_gate_pass, false);
+    assert.equal(verifyRun(reqSim, { ...zeroPrior, require_simultaneous_execution: true }).stage_gate_pass, false);
 
     const badSum = clone(bundle);
     badSum.costs.per_agent_cost_usd = { "worker-001": 1.0, "worker-002": 1.0, "worker-003": 1.0, "worker-004": 1.0, "worker-005": 1.0 };
-    assert.equal(verifyRun(badSum).stage_gate_pass, false);
+    assert.equal(verifyRun(badSum, zeroPrior).stage_gate_pass, false);
 
     // Duplicate earliestSubmittedAt causality: earlier duplicate predating MCP receipt -> correct_but_unverified
     const dupEarly = clone(bundle);
     dupEarly.submissions.push({ ...clone(dupEarly.submissions[0]), submitted_at_ms: dupEarly.mcp_logs[0].timestamp_ms - 1 });
-    const rDupEarly = verifyRun(dupEarly);
+    const rDupEarly = verifyRun(dupEarly, zeroPrior);
     assert.equal(rDupEarly.duplicates, 1);
     assert.equal(rDupEarly.correct_but_unverified, 1);
     assert.equal(rDupEarly.stage_gate_pass, false);
@@ -375,10 +378,70 @@ describe("verifyRun end-to-end & fault injection", () => {
       writeFileSync(bPath, JSON.stringify(bundle), "utf8");
       const okOut = execFileSync(process.execPath, [VERIFY_CLI, "--bundle", bPath, "--prior-cumulative-cost", "10.0", "--require-simultaneous-execution"], { encoding: "utf8" });
       assert.equal(JSON.parse(okOut).stage_gate_pass, true);
+      assert.throws(() => execFileSync(process.execPath, [VERIFY_CLI, "--bundle", bPath], { stdio: "pipe" }));
       assert.throws(() => execFileSync(process.execPath, [VERIFY_CLI, "--bundle", bPath, "--prior-cumulative-cost", "85.0"], { stdio: "pipe" }));
       assert.throws(() => execFileSync(process.execPath, [VERIFY_CLI, "--bundle", bPath, "--prior-cumulative-cost"], { stdio: "pipe" }));
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("blocks actor/responder impersonation in peer and MCP logs and fails closed when prior cumulative cost is omitted", async () => {
+    const zeroPrior = { prior_cumulative_5_20_100_cost_usd: 0 };
+    const { bundle } = await simulateStage({ stage: 5, run_id: "s5-actor-impersonation", seed: "s" });
+
+    // Valid actor_id / actor_role / responder_id fields still verify cleanly
+    const validTagged = clone(bundle);
+    validTagged.mcp_logs[0].actor_id = validTagged.mcp_logs[0].worker_id;
+    validTagged.mcp_logs[0].actor_role = "participating_worker";
+    validTagged.peer_logs[0].actor_id = validTagged.peer_logs[0].worker_id;
+    validTagged.peer_logs[0].actor_role = "worker";
+    validTagged.peer_logs[0].responder_id = validTagged.peer_logs[0].peer_worker_id;
+    assert.equal(verifyRun(validTagged, zeroPrior).stage_gate_pass, true);
+
+    // 1a: peer_logs coordinator actor_id/actor_role/responder_id + non-coordinator mismatch
+    for (const mutate of [
+      (b) => { b.peer_logs[0].actor_id = "coordinator"; b.peer_logs[0].actor_role = "coordinator"; b.peer_logs[0].responder_id = "coordinator"; },
+      (b) => { b.peer_logs[0].actor_id = "worker-002"; },
+      (b) => { b.peer_logs[0].responder_id = "worker-003"; },
+      (b) => { b.peer_logs[0].actor_role = "harness_proxy"; },
+    ]) {
+      const bad = clone(bundle);
+      mutate(bad);
+      const r = verifyRun(bad, zeroPrior);
+      assert.equal(r.verified_correct, 4);
+      assert.equal(r.correct_but_unverified, 1);
+      assert.equal(r.stage_gate_pass, false);
+    }
+
+    // 1b: mcp_logs cross-worker actor_id / proxy actor_role spoofing (overwrite and append)
+    for (const mutate of [
+      (b) => { b.mcp_logs[0].actor_id = "worker-002"; b.mcp_logs[0].actor_role = "harness_proxy"; },
+      (b) => { b.mcp_logs[0].actor_id = "worker-002"; },
+      (b) => { b.mcp_logs[0].actor_role = "harness_proxy"; },
+      (b) => { b.mcp_logs.push({ ...clone(b.mcp_logs[0]), actor_id: "worker-002", actor_role: "harness_proxy" }); },
+    ]) {
+      const bad = clone(bundle);
+      mutate(bad);
+      const r = verifyRun(bad, zeroPrior);
+      assert.equal(r.verified_correct, 4);
+      assert.equal(r.correct_but_unverified, 1);
+      assert.equal(r.stage_gate_pass, false);
+    }
+
+    // 1c: appended peer_logs record with coordinator worker_id poisons assignment fail-closed
+    const poisoned = clone(bundle);
+    poisoned.peer_logs.push({ ...clone(poisoned.peer_logs[0]), worker_id: "coordinator" });
+    const rPoison = verifyRun(poisoned, zeroPrior);
+    assert.equal(rPoison.verified_correct, 4);
+    assert.equal(rPoison.correct_but_unverified, 1);
+    assert.equal(rPoison.stage_gate_pass, false);
+
+    // 2: omitted prior_cumulative_5_20_100_cost_usd fails closed on Stage 20
+    const { bundle: s20 } = await simulateStage({ stage: 20, run_id: "s20-omit-prior", seed: "s", evaluated_workers_cost_usd: 13.93 });
+    const rOmit = verifyRun(s20);
+    assert.equal(rOmit.stage_gate_pass, false);
+    assert.ok(rOmit.halt_reasons.includes("missing_prior_cumulative_5_20_100_cost_usd"));
+    assert.equal(verifyRun(s20, { prior_cumulative_5_20_100_cost_usd: 3.48 }).stage_gate_pass, true);
   });
 });
