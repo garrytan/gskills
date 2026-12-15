@@ -1159,7 +1159,8 @@ describe("page-layout swiss-editorial preset and structural PDF checks", () => {
       // 2. Hardened inlineIncludes blocks mXSS (xmp, noscript, style breakout, non-SVG XHTML outside foreignObject, iframe/srcdoc, leading-space javascript:, arbitrary XLink prefix, animate) while preserving xmlns-less SVGs and benign style/foreignObject labels.
       const xssXmlSvg = [
         '<svg xmlns="http://www.w3.org/2000/svg" xmlns:x="http://www.w3.org/1999/xlink" viewBox="0 0 200 60">',
-        '  <style>.keep-lbl{fill:#181917}&lt;/style&gt;&lt;script&gt;window.__csspwn=1&lt;/script&gt;</style>',
+        '  <style>.keep-lbl{fill:#181917}</style>',
+        '  <style>.drop-me{fill:#fff}&lt;/style&gt;&lt;script&gt;window.__csspwn=1&lt;/script&gt;</style>',
         '  <animate attributeName="x" from="0" to="10"/>',
         '  <xmp xmlns="http://www.w3.org/1999/xhtml">&lt;/xmp&gt;&lt;script&gt;window.__mxss=1&lt;/script&gt;</xmp>',
         '  <p xmlns="http://www.w3.org/1999/xhtml"><img src="x" onerror="window.__xhtml=1"/></p>',
@@ -1183,7 +1184,7 @@ describe("page-layout swiss-editorial preset and structural PDF checks", () => {
       const rXss = node("render.mjs", [join(dir, "xss-hard.html"), "--out", join(dir, "o-xss"), "--no-phone", "--no-sandbox"]);
       expect(rXss.status).toBe(0);
       const stHtml = readFileSync(join(dir, "xss-hard.standalone.html"), "utf8");
-      expect(stHtml).not.toMatch(/<iframe|<animate|<xmp|<noscript|<script|onerror=|onmouseover=|srcdoc=|javascript:|data:\s*text\/html/i);
+      expect(stHtml).not.toMatch(/<iframe|<animate|<xmp|<noscript|<script|onerror=|onmouseover=|srcdoc=|javascript:|data:\s*text\/html|__csspwn|\.drop-me/i);
       expect(stHtml).toContain(".keep-lbl{fill:#181917}");
       expect(stHtml).toContain("Mermaid Label");
       expect(stHtml).toContain("Safe XML text");
