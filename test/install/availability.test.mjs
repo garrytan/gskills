@@ -1,8 +1,10 @@
 import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { inspectSkillAvailability, loadInstallMetadata, PDF_ENGINES } from '../../lib/install/availability.mjs';
-import { gskillsPaths, writeJson } from '../../lib/install/util.mjs';
+import { checkInstalledComposeClosure } from '../../lib/install/sets.mjs';
+import { assertNoSymlinkSegments, gskillsPaths, readRegularFileBounded, writeJson } from '../../lib/install/util.mjs';
 import {
   bun,
   fireHook,
@@ -1038,5 +1040,214 @@ describe('skill availability remedies, sets --skills, PDF readiness, malformed m
     expect(gbAvail.status).toBe('host_shadowed');
     expect(gbAvail.message).toContain('Grok Bot');
     expect(gbAvail.commands[0]).toContain('--grok-bot-reserved');
+  });
+
+  test('Pass 1 regressions: linkedEnvironment FIFO/non-string safety, schema validation, readRegularFileBounded negative paths, and assertNoSymlinkSegments', () => {
+    const root = testDir('p1-meta-hardening');
+    const env = makeStandaloneEnv(root, FAKE_CODEX);
+    expect(install(REPO, ['--standalone', '--harness', 'codex', '--yes', '--no-schedule'], env).status).toBe(0);
+    const paths = gskillsPaths(env);
+    const origState = fs.readFileSync(paths.state, 'utf8');
+
+    // Non-string resolver_state_root must NOT crash uncaught in linkedEnvironment before try/catch (red-team#1).
+    fs.writeFileSync(paths.state, JSON.stringify({ install_profile: 'gbrain', resolver_state_root: 123, harnesses: { codex: { status: 'installed' } } }));
+    const badRootRes = gskills(['sets', '--json'], env);
+    expect(badRootRes.status).toBe(1);
+    const badRootErr = jsonError(badRootRes);
+    expect(badRootErr.code).toBe('GSKILLS_METADATA_UNREADABLE');
+    expect(badRootErr.side_effects).toBe('none');
+    expect(badRootErr.context.cause).toContain('resolver_state_root');
+
+    // Invalid install_profile and malformed harness subfield fail schema validation cleanly.
+    fs.writeFileSync(paths.state, JSON.stringify({ install_profile: 'bogus', harnesses: { codex: { status: 'installed' } } }));
+    expect(jsonError(gskills(['sets', '--json'], env)).code).toBe('GSKILLS_METADATA_UNREADABLE');
+    fs.writeFileSync(paths.state, JSON.stringify({ install_profile: 'standalone', harnesses: { 'grok-bot': { selected_sets: 'not-an-array' } } }));
+    expect(jsonError(gskills(['sets', '--json'], env)).code).toBe('GSKILLS_METADATA_UNREADABLE');
+
+    // FIFO at state.json must return immediately without hanging (non-blocking O_NONBLOCK).
+    fs.rmSync(paths.state, { force: true });
+    const mk = spawnSync('mkfifo', [paths.state], { encoding: 'utf8' });
+    if (mk.status === 0) {
+      const fifoRes = gskills(['sets', '--json'], env);
+      expect(fifoRes.status).toBe(1);
+      const fifoErr = jsonError(fifoRes);
+      expect(fifoErr.code).toBe('GSKILLS_METADATA_UNREADABLE');
+      expect(fifoErr.context.cause).toBe('expected regular file');
+      expect(readRegularFileBounded(paths.state).reason).toBe('fifo');
+    }
+    fs.rmSync(paths.state, { force: true });
+
+    // Directory, oversized (>4 MiB), and permission_denied negative paths in readRegularFileBounded.
+    fs.mkdirSync(paths.state);
+    expect(readRegularFileBounded(paths.state).reason).toBe('directory');
+    expect(jsonError(gskills(['sets', '--json'], env)).code).toBe('GSKILLS_METADATA_UNREADABLE');
+    fs.rmSync(paths.state, { recursive: true, force: true });
+
+    const bigFile = path.join(root, 'oversized.json');
+    fs.writeFileSync(bigFile, Buffer.alloc((4 << 20) + 64, 0x20));
+    expect(readRegularFileBounded(bigFile, { maxBytes: 4 << 20 }).reason).toBe('too_large');
+
+    if (typeof process.getuid === 'function' && process.getuid() !== 0) {
+      const noPerm = path.join(root, 'noperm.json');
+      fs.writeFileSync(noPerm, '{}', { mode: 0o000 });
+      try {
+        expect(readRegularFileBounded(noPerm).reason).toBe('permission_denied');
+      } finally {
+        fs.chmodSync(noPerm, 0o600);
+      }
+    }
+
+    fs.writeFileSync(paths.state, origState);
+
+    // assertNoSymlinkSegments rejects path escapes and root/intermediate/leaf symlinks.
+    const safeRoot = path.join(root, 'safe-root');
+    const sub = path.join(safeRoot, 'sub');
+    fs.mkdirSync(sub, { recursive: true });
+    const leaf = path.join(sub, 'file.json');
+    fs.writeFileSync(leaf, '{}');
+    expect(() => assertNoSymlinkSegments(safeRoot, leaf)).not.toThrow();
+    expect(() => assertNoSymlinkSegments(safeRoot, path.join(root, 'outside.json'))).toThrow(/escapes/);
+    const symLeaf = path.join(sub, 'sym.json');
+    fs.symlinkSync(leaf, symLeaf);
+    expect(() => assertNoSymlinkSegments(safeRoot, symLeaf)).toThrow(/symbolic link/);
+    const symDir = path.join(safeRoot, 'symdir');
+    fs.symlinkSync(sub, symDir);
+    expect(() => assertNoSymlinkSegments(safeRoot, path.join(symDir, 'file.json'))).toThrow(/symbolic link/);
+  });
+
+  test('Pass 1 regressions: Grok Bot omitted selected_sets means all sets, host-only opt-in omits dead-end add, and closure reads workflows_dir', () => {
+    const root = testDir('p1-gb-all-sets');
+    const wf = path.join(root, 'workflows');
+    fs.mkdirSync(wf, { recursive: true });
+    const homeBunBin = path.join(root, 'home', '.bun', 'bin');
+    const env = makeEnv(root, { PATH: isolatedPath([homeBunBin]) });
+    expect(install(REPO, ['--yes', '--harness', 'grok-bot', '--grok-bot-dir', wf, '--no-schedule'], env).status).toBe(0);
+
+    // Grok Bot installed without --set has omitted selected_sets => ALL sets (incl. hardware & drafting-reference) are selected.
+    const setsOut = gskills(['sets', '--json'], env);
+    expect(setsOut.status, setsOut.out).toBe(0);
+    const setsJson = JSON.parse(setsOut.stdout);
+    expect(setsJson.sets.find((s) => s.name === 'hardware').selected).toBe(true);
+    expect(setsJson.sets.find((s) => s.name === 'drafting-reference').selected).toBe(true);
+    const setsText = gskills(['sets'], env);
+    expect(setsText.stdout).not.toContain('Add a set with:');
+
+    // Mixed codex + grok-bot (selected_sets omitted, with_brain: false): resolving a brain skill on grok-bot must NOT add set_not_selected or --set!
+    const setsDoc = readJson(path.join(REPO, 'sets.json')).sets;
+    const modesDoc = readJson(path.join(REPO, 'brain-modes.json')).skills;
+    const mixedAvail = inspectSkillAvailability('missed-message-recovery', {
+      state: {
+        install_profile: 'gbrain',
+        sets: [],
+        harnesses: {
+          codex: { status: 'installed' },
+          'grok-bot': { status: 'installed', workflows_dir: wf, with_brain: false },
+        },
+      },
+      sets: setsDoc,
+      brainModes: modesDoc,
+      harness: 'grok-bot',
+      presentInView: false,
+    });
+    expect(mixedAvail.reasons).toEqual(['grok_bot_with_brain_required']);
+    expect(mixedAvail.commands.join(' ')).not.toContain('--set ');
+
+    // Grok Bot-only host-only skill in unselected set must NOT push dead-end gskills add <set> --yes.
+    const gbHostUnselected = inspectSkillAvailability('codex-gbrain-access', {
+      state: {
+        install_profile: 'standalone',
+        harnesses: { 'grok-bot': { status: 'installed', workflows_dir: wf, selected_sets: ['default'], with_brain: false } },
+      },
+      sets: setsDoc,
+      brainModes: modesDoc,
+      harness: 'grok-bot',
+      presentInView: false,
+    });
+    expect(gbHostUnselected.reasons).toContain('grok_bot_host_only_unsupported');
+    expect(gbHostUnselected.commands).toEqual([]);
+
+    // Remote write/fence/unknown + OpenClaw metadata-missing + not_indexed / not_installed unit coverage.
+    for (const [slug, modeEntry, stateOverrides, expectedReason] of [
+      [
+        'syn-write',
+        { brain_mode: 'required', remote_status: 'pass', brain_ops: ['write'], remote_mcp: { supported: true, required_ops: ['put_page'] } },
+        { install_profile: 'remote', remote_capabilities: { capabilities_status: 'verified', available_operations: ['put_page'], scopes: ['read'], write_source: null } },
+        'remote_write_not_granted',
+      ],
+      [
+        'syn-fence',
+        { brain_mode: 'required', remote_status: 'pass', brain_ops: ['write'], remote_mcp: { supported: true, required_ops: ['put_page'], requires_unconstrained_write: true } },
+        { install_profile: 'remote', remote_capabilities: { capabilities_status: 'verified', available_operations: ['put_page'], scopes: ['read', 'write'], write_source: 'fixture', direct_write: { prefixes: ['notes/'] } } },
+        'remote_write_prefix_fenced',
+      ],
+      [
+        'syn-unk',
+        { brain_mode: 'required', remote_status: 'pass', brain_ops: ['read'], remote_mcp: { supported: true, required_ops: ['search'] } },
+        { install_profile: 'remote', remote_capabilities: null },
+        'remote_capabilities_unknown',
+      ],
+      [
+        'syn-oc-meta',
+        { brain_mode: 'required' },
+        { install_profile: 'standalone', harnesses: { openclaw: { status: 'installed' } } },
+        'remote_metadata_missing',
+      ],
+    ]) {
+      const av = inspectSkillAvailability(slug, {
+        state: { harnesses: { codex: { status: 'installed' } }, sets: ['default'], ...stateOverrides },
+        sets: { default: { description: 'Default', skills: [slug] } },
+        brainModes: { [slug]: modeEntry },
+        presentInView: false,
+      });
+      expect(av.reasons, slug).toContain(expectedReason);
+    }
+
+    // checkInstalledComposeClosure on Grok Bot-only reads workflows_dir and distinguishes host-only vs CLI-only children.
+    const fakeWf = path.join(root, 'closure-wf');
+    fs.mkdirSync(path.join(fakeWf, 'parent-skill'), { recursive: true });
+    fs.writeFileSync(
+      path.join(fakeWf, 'parent-skill', 'SKILL.md'),
+      '---\nname: parent-skill\ndescription: Synthetic parent.\ncomposes:\n  - skill: brain-export\n    mode: optional\n  - skill: catch-up\n    mode: optional\n---\n# Parent\n',
+    );
+    const closureRes = checkInstalledComposeClosure(
+      gskillsPaths(env),
+      { install_profile: 'standalone', harnesses: { 'grok-bot': { status: 'installed', workflows_dir: fakeWf, with_brain: false } } },
+      { appDir: REPO, env },
+    );
+    const hostWarn = closureRes.warnings.find((w) => w.child === 'brain-export');
+    const cliWarn = closureRes.warnings.find((w) => w.child === 'catch-up');
+    expect(hostWarn?.fix).toContain('unsupported on Grok Bot');
+    expect(hostWarn?.fix).not.toContain('--with-brain');
+    expect(cliWarn?.fix).toContain('--gbrain-bin');
+    expect(cliWarn?.fix).not.toContain('--brain-bridge');
+  });
+
+  test('Pass 1 regressions: --explain-target attaches availability on no_match and matches bare slugs on claude-code-plugins', () => {
+    const root = testDir('p1-explain-edge');
+    const standinClaude = path.join(REPO, 'test', 'install', 'stand-ins', 'claude.mjs');
+    const env = makeStandaloneEnv(root, {
+      claude: 'exec ' + JSON.stringify(bun()) + ' ' + JSON.stringify(standinClaude) + ' "$@"',
+    });
+    const rInst = install(REPO, ['--harness', 'claude-code', '--standalone', '--yes', '--no-schedule'], env);
+    expect(rInst.status, rInst.out).toBe(0);
+
+    // 1. no_match prompt still attaches explain.availability and readiness instead of null.
+    const noMatch = gskills(['skills', 'resolve', '--text', 'xyzzy plugh', '--explain-target', 'brain-pdf', '--json'], env);
+    expect(noMatch.status, noMatch.out).toBe(0);
+    const noMatchJson = JSON.parse(noMatch.stdout);
+    expect(noMatchJson.block_reason).toBe('no_match');
+    expect(noMatchJson.explain).toBeTruthy();
+    expect(noMatchJson.explain.indexed).toBe(false);
+    expect(noMatchJson.explain.availability.status).toBe('requires_brain');
+
+    // 2. Bare --explain-target render-pdf on claude-code-plugins (indexed as gsk:render-pdf) resolves as indexed & available!
+    const emptyBin = makeIsolatedRuntimeBin(root, 'pdf-none-cc');
+    const ccRes = gskills(['skills', 'resolve', '--text', 'make a pdf from this markdown file', '--explain-target', 'render-pdf', '--json'], { ...env, PATH: emptyBin });
+    expect(ccRes.status, ccRes.out).toBe(0);
+    const ccJson = JSON.parse(ccRes.stdout);
+    expect(ccJson.catalog).toBe('claude-code-plugins');
+    expect(ccJson.explain.indexed).toBe(true);
+    expect(ccJson.explain.availability.status).toBe('available');
+    expect(ccJson.explain.readiness.status).toBe('missing_prerequisites');
   });
 });

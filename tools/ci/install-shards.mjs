@@ -39,7 +39,7 @@ export const SECONDS = {
   "test/install/harness.test.mjs": 73,
   "test/install/mine.test.mjs": 69,
   "test/install/mine-track.test.mjs": 66,
-  "test/install/availability.test.mjs": 51,
+  "test/install/availability.test.mjs": 57,
   "test/install/session-save.test.mjs": 27,
   "test/install/mine-forget.test.mjs": 25,
   "test/install/follow-updates.test.mjs": 17,

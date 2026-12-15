@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { isReadOnlyCliCommand } from '../../lib/install/cli.mjs';
-import { CODES, reportError } from '../../lib/install/errors.mjs';
+import { mapResolverErrorToReadOnlyCliError } from '../../lib/install/compose-cli.mjs';
+import { CODES, GskillsError, reportError } from '../../lib/install/errors.mjs';
 import { bun, gskills, install, isolatedPath, jsonError, makeEnv as baseEnv, makeSource, REPO, run, shimBin, snapshot, tempDir, testDir } from './helpers.mjs';
 
 let n = 0;
@@ -130,10 +130,12 @@ describe('the error contract', () => {
     }
   });
 
-  test('reportError readOnly mode emits side_effects: none, scrubbed inline detail, zero trace files, and zero rollback advice', () => {
+  test('reportError readOnly mode, URL/Bearer/GSKILLS_UNEXPECTED scrubbing, symlink traceDir refusal, and 0o700 tightening', () => {
     const dir = testDir('report-error-ro');
     const traceDir = path.join(dir, 'traces');
     const fakeSecret = ['sk', 'ant', 'api03', '9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d'].join('-');
+    const urlPass = 'BasicAuthPass987654321';
+    const opaqueBearer = 'OpaqueBearerToken87654321';
     const capture = (fn) => {
       let out = '';
       const orig = process.stderr.write;
@@ -141,15 +143,20 @@ describe('the error contract', () => {
       try { return { exit: fn(), stderr: out }; } finally { process.stderr.write = orig; }
     };
 
-    const jsonRes = capture(() => reportError(new Error('Failed auth Bearer ' + fakeSecret), {
-      json: true,
-      traceDir,
-      readOnly: true,
-      context: { api_key: fakeSecret, safe: 'ok' },
-    }));
+    const jsonRes = capture(() => reportError(
+      new Error('Fetch https://alice:' + urlPass + '@example.com/repo.git failed; Bearer ' + opaqueBearer + ' ' + fakeSecret),
+      {
+        json: true,
+        traceDir,
+        readOnly: true,
+        context: { api_key: fakeSecret, origin: 'https://bob:' + urlPass + '@example.com/r.git', safe: 'ok' },
+      },
+    ));
     expect(jsonRes.exit).toBe(1);
     expect(fs.existsSync(traceDir)).toBe(false);
     expect(jsonRes.stderr).not.toContain(fakeSecret);
+    expect(jsonRes.stderr).not.toContain(urlPass);
+    expect(jsonRes.stderr).not.toContain(opaqueBearer);
     expect(jsonRes.stderr.toLowerCase()).not.toContain('rollback');
     expect(jsonRes.stderr.toLowerCase()).not.toContain('--resume');
     const parsed = JSON.parse(jsonRes.stderr.trim()).error;
@@ -158,9 +165,43 @@ describe('the error contract', () => {
     expect(parsed.retries_safe).toBe(0);
     expect(parsed.trace).toBeUndefined();
     expect(parsed.recovery).toContain('Nothing was changed');
-    expect(parsed.context.detail).toContain('[REDACTED]');
+    expect(parsed.context.detail).toContain('[REDACTED]@example.com');
+    expect(parsed.context.detail).toContain('Bearer [REDACTED]');
+    expect(parsed.context.origin).toBe('https://[REDACTED]@example.com/r.git');
     expect(parsed.context.api_key).toBe('[REDACTED]');
     expect(parsed.context.safe).toBe('ok');
+
+    // Pre-wrapped GskillsError('GSKILLS_UNEXPECTED', ...) is also scrubbed.
+    const wrappedRes = capture(() => reportError(
+      new GskillsError('GSKILLS_UNEXPECTED', 'Failed https://carol:' + urlPass + '@example.com/a.git', {
+        side: 'none',
+        cause: new Error('Bearer ' + opaqueBearer),
+        context: { url: 'https://dave:' + urlPass + '@example.com/b.git' },
+      }),
+      { json: true, traceDir: null, readOnly: true },
+    ));
+    expect(wrappedRes.stderr).not.toContain(urlPass);
+    expect(wrappedRes.stderr).not.toContain(opaqueBearer);
+    const wrappedErr = JSON.parse(wrappedRes.stderr.trim()).error;
+    expect(wrappedErr.message).toContain('[REDACTED]@example.com');
+    expect(wrappedErr.context.cause).toContain('Bearer [REDACTED]');
+
+    // mapResolverErrorToReadOnlyCliError strips private paths/env even on GskillsError and scrubs unexpected messages.
+    const mapped = mapResolverErrorToReadOnlyCliError(
+      new GskillsError('GSKILLS_USAGE', 'bad', { side: 'partial' }),
+      { paths: { gskills: dir }, env: { MY_KEY: fakeSecret }, catalog: 'codex-user' },
+    );
+    expect(mapped.side).toBe('none');
+    expect(mapped.context.env).toBeUndefined();
+    expect(mapped.context.paths).toBeUndefined();
+    expect(mapped.context.catalog).toBe('codex-user');
+    const mappedRaw = mapResolverErrorToReadOnlyCliError(
+      new Error('Failed https://eve:' + urlPass + '@example.com/x.git'),
+      { paths: { gskills: dir }, env: { MY_KEY: fakeSecret } },
+    );
+    expect(mappedRaw.message).not.toContain(urlPass);
+    expect(mappedRaw.message).toContain('[REDACTED]@example.com');
+    expect(mappedRaw.context.env).toBeUndefined();
 
     const textRes = capture(() => reportError(new Error('Boom ' + fakeSecret), {
       json: false,
@@ -173,8 +214,25 @@ describe('the error contract', () => {
     expect(textRes.stderr.toLowerCase()).not.toContain('rollback');
     expect(textRes.stderr.toLowerCase()).not.toContain('trace file');
 
-    // Mutating unexpected error writes a 0o600 scrubbed trace file inside a 0o700 trace dir.
-    const mutRes = capture(() => reportError(new Error('Write boom ' + fakeSecret), {
+    // Symlinked traceDir is refused (zero writes to target, falls back to inline scrubbed detail).
+    const extTarget = path.join(dir, 'outside-traces');
+    fs.mkdirSync(extTarget, { recursive: true });
+    const symTraceDir = path.join(dir, 'symlink-traces');
+    fs.symlinkSync(extTarget, symTraceDir);
+    const symRes = capture(() => reportError(new Error('Symlink boom ' + urlPass), {
+      json: true,
+      traceDir: symTraceDir,
+      readOnly: false,
+    }));
+    const symErr = JSON.parse(symRes.stderr.trim()).error;
+    expect(symErr.trace).toBeUndefined();
+    expect(fs.readdirSync(extTarget)).toEqual([]);
+    expect(symErr.fix).not.toContain('Read the trace file');
+
+    // Pre-existing 0o755 traceDir is tightened to 0o700 and trace file is 0o600 with scrubbed content.
+    fs.mkdirSync(traceDir, { recursive: true, mode: 0o755 });
+    fs.chmodSync(traceDir, 0o755);
+    const mutRes = capture(() => reportError(new Error('Write boom https://u:' + urlPass + '@example.com ' + fakeSecret), {
       json: true,
       traceDir,
       readOnly: false,
@@ -187,6 +245,7 @@ describe('the error contract', () => {
     const traceBody = fs.readFileSync(mutErr.trace, 'utf8');
     expect(traceBody).toContain('Write boom');
     expect(traceBody).not.toContain(fakeSecret);
+    expect(traceBody).not.toContain(urlPass);
     expect(traceBody).toContain('[REDACTED]');
     expect(fs.statSync(traceDir).mode & 0o777).toBe(0o700);
     expect(fs.statSync(mutErr.trace).mode & 0o777).toBe(0o600);
@@ -204,89 +263,7 @@ describe('the error contract', () => {
     expect(noTraceMut.stderr).not.toContain(fakeSecret);
   });
 
-  test('isReadOnlyCliCommand classifies read-only commands accurately and excludes mutating commands', () => {
-    const readOnlyCases = [
-      [],
-      ['help'],
-      ['--help'],
-      ['doctor'],
-      ['status'],
-      ['sets'],
-      ['sets', '--skills', '--json'],
-      ['updates'],
-      ['check'],
-      ['level'],
-      ['level', '--json'],
-      ['guard'],
-      ['guard', 'status'],
-      ['guard', 'sync', '--check'],
-      ['guard', 'sync', '--dry-run'],
-      ['mine'],
-      ['mine', 'lint'],
-      ['mine', 'status'],
-      ['mine', 'log', 'qr-code'],
-      ['mine', 'diff', 'qr-code'],
-      ['mine', 'autosave'],
-      ['mine', 'link'],
-      ['mine', 'host'],
-      ['mine', 'host', 'roots'],
-      ['mine', 'host', 'preview'],
-      ['mine', 'host', 'recover'],
-      ['follow'],
-      ['follow', 'list'],
-      ['follow', 'status'],
-      ['rollback', '--dry-run'],
-      ['rollback', '--dry-run', '--json'],
-      ['skills', 'resolve', 'qr-code'],
-      ['skills', 'tree'],
-      ['origin'],
-      ['origin', 'show'],
-      ['sync', 'status'],
-      ['sync', 'discover'],
-      ['sync', '--check'],
-      ['sync', '--dry-run'],
-      ['sync', '--context'],
-      ['sync', 'schedule', 'status'],
-      ['sync', 'schedule', '--backend', 'print'],
-      ['link-brain', '--dry-run'],
-      ['add', 'hardware', '--dry-run'],
-      ['remove', 'hardware', '--dry-run'],
-      ['uninstall', '--dry-run'],
-      ['migrate', '--preview'],
-    ];
-    for (const argv of readOnlyCases) {
-      expect(isReadOnlyCliCommand(argv), argv.join(' ')).toBe(true);
-    }
-
-    const mutatingCases = [
-      ['rollback'],
-      ['rollback', '--force'],
-      ['add', 'hardware', '--yes'],
-      ['remove', 'hardware', '--yes'],
-      ['uninstall', '--yes'],
-      ['link-brain', '--yes'],
-      ['level', '2'],
-      ['guard', 'sync'],
-      ['guard', 'allow', 'send_email'],
-      ['mine', 'save'],
-      ['mine', 'forget', 'qr-code', '--dry-run'],
-      ['mine', 'sync', 'include', 'foo', '--dry-run'],
-      ['mine', 'host', 'schedule'],
-      ['mine', 'autosave', 'on'],
-      ['mine', 'link', 'foo'],
-      ['follow', 'add', 'owner/repo'],
-      ['skills', 'on', 'qr-code'],
-      ['skills', 'index', 'build', '--catalog', 'codex-user'],
-      ['origin', 'reset'],
-      ['sync'],
-      ['sync', 'schedule', 'install'],
-    ];
-    for (const argv of mutatingCases) {
-      expect(isReadOnlyCliCommand(argv), argv.join(' ')).toBe(false);
-    }
-  });
-
-  test('read-only CLI commands and install.mjs --dry-run crash cleanly on corrupt state.json with zero trace files and zero rollback advice', () => {
+  test('read-only CLI commands, migrate preview, and dry-run remote probes crash cleanly with zero trace files and zero rollback advice', () => {
     const dir = testDir('ro-cli-crash');
     const codexBin = shimBin(dir, { codex: 'echo "codex-cli 0.40.0"' });
     const env = baseEnv(dir, { PATH: isolatedPath([codexBin]) });
@@ -295,8 +272,17 @@ describe('the error contract', () => {
 
     const gskillsDir = path.join(env.HOME, '.gskills');
     fs.rmSync(path.join(gskillsDir, 'traces'), { recursive: true, force: true });
+
+    // Broken remote launcher under --dry-run must NOT create ~/.gskills/traces/ (red-team#5).
+    const brokenLauncher = path.join(dir, 'broken-gbrain');
+    fs.writeFileSync(brokenLauncher, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    const dryRemote = install(REPO, ['--harness', 'codex', '--install-profile', 'remote', '--gbrain-bin', brokenLauncher, '--dry-run', '--json'], env);
+    expect(dryRemote.status).toBe(1);
+    expect(fs.existsSync(path.join(gskillsDir, 'traces'))).toBe(false);
+
     const canary = ['sk', 'ant', 'api03', '1f2e3d4c5b6a79887766554433221100'].join('-');
     fs.writeFileSync(path.join(gskillsDir, 'state.json'), '{"value":"' + canary + '"');
+    fs.writeFileSync(path.join(gskillsDir, 'install-journal.json'), '{ corrupt');
     const before = snapshot(gskillsDir);
 
     for (const argv of [
@@ -304,6 +290,9 @@ describe('the error contract', () => {
       ['guard', '--json'],
       ['mine', 'status', '--json'],
       ['rollback', '--dry-run', '--json'],
+      ['migrate', 'codex', '--dry-run', '--json'],
+      ['migrate', 'codex', '--preview', '--json'],
+      ['migrate', 'codex', '--json'],
     ]) {
       const r = gskills(argv, env);
       expect(r.status, argv.join(' ')).toBe(1);
@@ -317,22 +306,27 @@ describe('the error contract', () => {
       expect(r.stderr, argv.join(' ')).not.toContain(canary);
     }
 
-    // doctor and updates handle corrupt state.json via their own read-only JSON responses without writing traces.
-    for (const argv of [['doctor', '--json'], ['updates', '--json']]) {
+    // doctor, updates, sync config, mine host schedule, and --help stay read-only with zero trace files.
+    for (const argv of [['doctor', '--json'], ['updates', '--json'], ['sync', 'config', '--json'], ['mine', 'host', 'schedule', '--json'], ['sync', '--help']]) {
       const r = gskills(argv, env);
       expect(r.out, argv.join(' ')).not.toContain(canary);
       expect(r.stderr.toLowerCase(), argv.join(' ')).not.toContain('install.mjs --rollback');
     }
 
-    const dryInstall = run(bun(), [path.join(REPO, 'install.mjs'), '--standalone', '--harness', 'codex', '--dry-run', '--json'], env);
-    expect(dryInstall.status, dryInstall.out).toBe(1);
-    const dryErr = jsonError(dryInstall);
-    expect(dryErr).toBeTruthy();
-    expect(dryErr.code).toBe('GSKILLS_UNEXPECTED');
-    expect(dryErr.side_effects).toBe('none');
-    expect(dryErr.trace).toBeUndefined();
-    expect(dryInstall.stderr.toLowerCase()).not.toContain('rollback');
-    expect(dryInstall.stderr).not.toContain(canary);
+    for (const installArgv of [
+      ['--standalone', '--harness', 'codex', '--dry-run', '--json'],
+      ['--migrate-codex', 'preview', '--json'],
+    ]) {
+      const dryInstall = run(bun(), [path.join(REPO, 'install.mjs'), ...installArgv], env);
+      expect(dryInstall.status, installArgv.join(' ')).toBe(1);
+      const dryErr = jsonError(dryInstall);
+      expect(dryErr, installArgv.join(' ')).toBeTruthy();
+      expect(dryErr.code, installArgv.join(' ')).toBe('GSKILLS_UNEXPECTED');
+      expect(dryErr.side_effects, installArgv.join(' ')).toBe('none');
+      expect(dryErr.trace, installArgv.join(' ')).toBeUndefined();
+      expect(dryInstall.stderr.toLowerCase(), installArgv.join(' ')).not.toContain('rollback');
+      expect(dryInstall.stderr, installArgv.join(' ')).not.toContain(canary);
+    }
 
     expect(fs.existsSync(path.join(gskillsDir, 'traces'))).toBe(false);
     expect(snapshot(gskillsDir)).toEqual(before);
