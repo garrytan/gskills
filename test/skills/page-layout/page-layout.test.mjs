@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, sym
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { findChrome, launch, ownScratch, safeUrl, scratchDir } from "../../../skills/page-layout/scripts/cdp.mjs";
+import { findChrome, launch, ownScratch, safeUrl, sanitizeSvgCss, scratchDir } from "../../../skills/page-layout/scripts/cdp.mjs";
 import { inspectPdfFonts, parsePdffontsOutput, parsePdfinfoOutput } from "../../../skills/page-layout/scripts/pdf-fonts.mjs";
 
 const scripts = join(import.meta.dir, "../../../skills/page-layout/scripts");
@@ -1406,7 +1406,7 @@ describe("page-layout swiss-editorial preset and structural PDF checks", () => {
         expect(existsSync(join(pruneOut, "page-phone-p1.png"))).toBe(true);
       }
 
-      // 4. inlineIncludes strips srcset unconditionally and fail-closed drops <style>/style matching \, /*, @, <, >, url(, image-set, expression, behavior, or -moz-binding while preserving benign styles.
+      // 4. inlineIncludes strips srcset unconditionally and fail-closed drops unsafe CSS while preserving benign styles and emitting a warning.
       writeFileSync(join(dir, "css-bypass.svg"),
         '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="40" viewBox="0 0 120 40">' +
         '<style>@\\69 mport url("https://example.invalid/x.css");</style>' +
@@ -1430,6 +1430,233 @@ describe("page-layout swiss-editorial preset and structural PDF checks", () => {
       expect(cssSt).not.toContain("image-set");
       expect(cssSt).not.toContain("image/svg+xml");
       expect(cssSt).not.toContain("srcset");
+      const cssRep = JSON.parse(readFileSync(join(dir, "o-css", "css-bypass-report.json"), "utf8"));
+      expect(cssRep.issues.some(i => i.sev === "warn" && i.check === "include-css-stripped" && i.where === "css-bypass.svg")).toBe(true);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }, 180000);
+
+  test("sanitizeSvgCss preserves safe SVG CSS constructs and fail-closed rejects bypass payloads", () => {
+    // Safe SVG CSS: same-document fragment URLs, child combinators (>), stripped comments, and @keyframes (in <style>).
+    const safeStyle = [
+      "/* Exported graphic stylesheet */",
+      ".bar { fill: url(#grad-1); stroke: url(\"#stroke_2\"); clip-path: url('#clip.3'); mask: url( #SVGID_4_ ); }",
+      "g > text { font-family: \"Inter Text\", sans-serif; font-size: 10px; fill: #181917; }",
+      "@keyframes fadeIn { from { opacity: 0.8; } to { opacity: 1; } }",
+      "@-webkit-keyframes pulse { 0% { fill: url(#grad-1); } 100% { fill: #000; } }",
+    ].join("\n");
+    const safeStyleRes = sanitizeSvgCss(safeStyle, { allowKeyframes: true });
+    expect(safeStyleRes.dropped).toBe(false);
+    expect(safeStyleRes.css).not.toContain("/*");
+    expect(safeStyleRes.css).toContain("url(#grad-1)");
+    expect(safeStyleRes.css).toContain('url("#stroke_2")');
+    expect(safeStyleRes.css).toContain("url('#clip.3')");
+    expect(safeStyleRes.css).toContain("g > text");
+    expect(safeStyleRes.css).toContain("@keyframes fadeIn");
+    expect(safeStyleRes.css).toContain("@-webkit-keyframes pulse");
+
+    const safeAttrRes = sanitizeSvgCss("/* inline */ fill: url('#grad-1'); stroke: #181917;", { allowKeyframes: false });
+    expect(safeAttrRes.dropped).toBe(false);
+    expect(safeAttrRes.css).toContain("url('#grad-1')");
+
+    // Comment-only or whitespace-only input clears quietly without a stripped-CSS warning.
+    expect(sanitizeSvgCss("/* benign header only */", { allowKeyframes: true })).toEqual({ css: "", dropped: false });
+    expect(sanitizeSvgCss("   ", { allowKeyframes: false })).toEqual({ css: "", dropped: false });
+
+    // Adversarial and external CSS payloads fail closed with dropped: true.
+    const unsafePayloads = [
+      "fill: url(https://example.invalid/x.svg#grad)",
+      'background: url("http://example.invalid/a.png")',
+      "background: url(//example.invalid/a.png)",
+      "background: url(/etc/passwd)",
+      "fill: url(other.svg#grad)",
+      "fill: url(#grad/../../x)",
+      "fill: url(#grad\\29)",
+      "fill: url(\"#grad')",
+      'fill: url("#grad" cross-origin(use-credentials))',
+      "fill: url(#)",
+      "fill: url (#grad)",
+      'background: url("data:image/svg+xml;base64,PHN2Zy8+"',
+      'background: url("data:image/svg+xml,<svg/>")',
+      "background: url(javascript:alert(1))",
+      "background: url(vbscript:msgbox(1))",
+      "background: javascript:alert(1)",
+      "background: data:text/html,x",
+      'background: image-set(url("https://example.invalid/y.png") 1x)',
+      'background: image-set("https://example.invalid/y.png" 1x)',
+      'background: image("https://example.invalid/y.png")',
+      'background: src("https://example.invalid/y.png")',
+      "width: expression(alert(1))",
+      "behavior: url(#default#VML)",
+      "-moz-binding: url(#xbl)",
+      '@import "https://example.invalid/x.css";',
+      '@import url("https://example.invalid/x.css");',
+      '@font-face { font-family: X; src: url("https://example.invalid/x.woff2"); }',
+      '@namespace svg "http://www.w3.org/2000/svg";',
+      "@keyframes evil { from { background: url(https://example.invalid/x.png); } }",
+      '@keyframes evil { @import "https://example.invalid/x.css"; }',
+      '@\\69 mport url("https://example.invalid/x.css");',
+      "\\75rl(https://example.invalid/x.png)",
+      "\\75rl(#grad)",
+      ".drop{fill:#fff}</style><script>window.__pwn=1</script>",
+      "/* </style><script>window.__pwn=1</script> */ .a{fill:red}",
+      ".a{fill:red}<script>window.__pwn=1</script>",
+      "/* unclosed comment .a{fill:red}",
+      "stray */ .a{fill:red}",
+      "/* a /* b */ c */",
+      '/* url( */ .c1{background-image:url("data:image/svg+xml,<svg/>")}',
+      ".a{fill:red\x00}",
+    ];
+    for (const payload of unsafePayloads) {
+      expect({ payload, res: sanitizeSvgCss(payload, { allowKeyframes: true }) }).toEqual({ payload, res: { css: "", dropped: true } });
+    }
+    // @keyframes is rejected in inline style attributes.
+    expect(sanitizeSvgCss("@keyframes fade { from { opacity: 0; } to { opacity: 1; } }", { allowKeyframes: false })).toEqual({ css: "", dropped: true });
+
+    // Comment-quote splice never leaks the smuggled external url() into emitted CSS.
+    const spliceRes = sanitizeSvgCss('.a{content:"/*";}.b{background:url(https://example.invalid/x.png);}/* */', { allowKeyframes: true });
+    expect(spliceRes.css).not.toContain("example.invalid");
+    expect(spliceRes.css).not.toContain("url(");
+  });
+
+  test("chart.mjs keeps equal bar scales across formatted digit-length boundaries when max is shared", () => {
+    const dir = mkdtempSync(join(tmpdir(), "pl-bar-scale-"));
+    try {
+      const firstBarWidth = (svg) => Number(svg.match(/<rect[^>]*width="([\d.]+)"/)[1]);
+      const base = { type: "bar", width: 360, height: 120, labelWidth: 112, size: 9, max: 100000 };
+      const specA = join(dir, "panel-a.json");
+      const specB = join(dir, "panel-b.json");
+      writeFileSync(specA, JSON.stringify({ ...base, data: [{ label: "Alpha", value: 50000 }, { label: "Beta", value: 10000 }] }));
+      writeFileSync(specB, JSON.stringify({ ...base, data: [{ label: "Alpha", value: 50000 }, { label: "Beta", value: 100000 }] }));
+      const svgA = execFileSync(process.execPath, [join(scripts, "chart.mjs"), specA], { encoding: "utf8" });
+      const svgB = execFileSync(process.execPath, [join(scripts, "chart.mjs"), specB], { encoding: "utf8" });
+      expect(firstBarWidth(svgA)).toBe(101);
+      expect(firstBarWidth(svgB)).toBe(101);
+      expect(firstBarWidth(svgA)).toBe(firstBarWidth(svgB));
+
+      // Also verify formatted decimal + unit boundary (99.5% vs 100.0% at shared max: 100).
+      const pctBase = { type: "bar", width: 360, height: 120, labelWidth: 112, size: 12, max: 100, decimals: 1, unit: "%" };
+      const specC = join(dir, "panel-c.json");
+      const specD = join(dir, "panel-d.json");
+      writeFileSync(specC, JSON.stringify({ ...pctBase, data: [{ label: "Alpha", value: 50 }, { label: "Beta", value: 99.5 }] }));
+      writeFileSync(specD, JSON.stringify({ ...pctBase, data: [{ label: "Alpha", value: 50 }, { label: "Beta", value: 100 }] }));
+      const svgC = execFileSync(process.execPath, [join(scripts, "chart.mjs"), specC], { encoding: "utf8" });
+      const svgD = execFileSync(process.execPath, [join(scripts, "chart.mjs"), specD], { encoding: "utf8" });
+      expect(firstBarWidth(svgC)).toBe(firstBarWidth(svgD));
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test.skipIf(!chrome)("Exported SVG CSS compatibility, strip diagnostics, and hidden .se-decision child guard", () => {
+    const dir = mkdtempSync(join(tmpdir(), "pl-svg-memo-reg-"));
+    try {
+      const fontsCssUrl = pathToFileURL(join(scripts, "..", "assets", "fonts.css")).href;
+
+      // 1. Non-preset exported SVG using url(#grad), g > text child combinators, CSS comments, and @keyframes passes render --strict cleanly with styles intact.
+      writeFileSync(join(dir, "exported.svg"), [
+        '<svg xmlns="http://www.w3.org/2000/svg" width="220" height="60" viewBox="0 0 220 60">',
+        '  <defs><linearGradient id="grad-bar" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#181917"/><stop offset="100%" stop-color="#b12b16"/></linearGradient></defs>',
+        '  <style>',
+        '    /* Generated by vector exporter */',
+        '    .bar-a { fill: url(#grad-bar); }',
+        '    .bar-b { fill: url("#grad-bar"); }',
+        '    g > text { font-family: "Inter Text", sans-serif; font-size: 11px; fill: #181917; }',
+        '    @keyframes pulse { from { opacity: 0.9; } to { opacity: 1; } }',
+        '  </style>',
+        '  <rect class="bar-a" x="4" y="4" width="80" height="12"/>',
+        '  <rect class="bar-b" x="92" y="4" width="60" height="12"/>',
+        '  <rect style="/* inline */ fill: url(\'#grad-bar\'); stroke: #181917;" x="160" y="4" width="40" height="12"/>',
+        '  <g><text x="4" y="44">Exported SVG preserved</text></g>',
+        '</svg>',
+      ].join("\n"));
+      writeFileSync(join(dir, "exported.html"),
+        '<!doctype html><html><head><link rel="stylesheet" href="' + fontsCssUrl + '"><style>@page{size:6in 9in;margin:0}body{margin:0}.page{width:6in;height:9in;padding:36pt;box-sizing:border-box;font-family:"Inter Text",sans-serif;font-size:12pt;line-height:16pt}</style></head><body>' +
+        '<section class="page"><p>Non-preset SVG check.</p><div data-include="exported.svg"></div></section></body></html>'
+      );
+      const rExp = node("render.mjs", [join(dir, "exported.html"), "--strict", "--out", join(dir, "o-exp"), "--no-sandbox"]);
+      expect(rExp.status).toBe(0);
+      const expRep = JSON.parse(readFileSync(join(dir, "o-exp", "exported-report.json"), "utf8"));
+      expect(expRep.issues).toEqual([]);
+      const expSt = readFileSync(join(dir, "exported.standalone.html"), "utf8");
+      expect(expSt).toContain("url(#grad-bar)");
+      expect(expSt).toContain('url("#grad-bar")');
+      expect(expSt).toContain("url('#grad-bar')");
+      expect(expSt).toMatch(/g\s*(?:>|&gt;)\s*text/);
+      expect(expSt).toContain("@keyframes pulse");
+      expect(expSt).not.toContain("Generated by vector exporter");
+      // Re-rendering the generated standalone HTML preserves the SVG <style> g > text font rule with 0 issues.
+      const rExpRt = node("render.mjs", [join(dir, "exported.standalone.html"), "--strict", "--out", join(dir, "o-exp-rt"), "--no-sandbox"]);
+      expect(rExpRt.status).toBe(0);
+
+      // 2. Adversarial SVG CSS emits a non-fatal warning in render.mjs report and on stderr in copycheck.mjs while keeping safe styles.
+      writeFileSync(join(dir, "adv.svg"), [
+        '<svg xmlns="http://www.w3.org/2000/svg" width="220" height="50" viewBox="0 0 220 50">',
+        '  <defs><linearGradient id="g1"><stop offset="0%" stop-color="#181917"/></linearGradient></defs>',
+        '  <style>.keep { fill: url(#g1); }</style>',
+        '  <style>@import url("https://example.invalid/a.css");</style>',
+        '  <style>.mxss { fill: #fff; }&lt;/style&gt;&lt;script&gt;window.__adv=1&lt;/script&gt;</style>',
+        '  <style>.esc { background: \\75rl(https://example.invalid/b.png); }</style>',
+        '  <rect class="keep" x="4" y="4" width="40" height="10"/>',
+        '  <text style="background: url(https://example.invalid/c.png)" x="4" y="36" font-family="Inter Text" font-size="11">Adversarial copy ok</text>',
+        '</svg>',
+      ].join("\n"));
+      writeFileSync(join(dir, "adv.html"),
+        '<!doctype html><html><head><link rel="stylesheet" href="' + fontsCssUrl + '"><style>@page{size:6in 9in;margin:0}body{margin:0}.page{width:6in;height:9in;padding:36pt;box-sizing:border-box;font-family:"Inter Text",sans-serif;font-size:12pt;line-height:16pt}</style></head><body>' +
+        '<section class="page"><p>Adversarial SVG check.</p><div data-include="adv.svg"></div></section></body></html>'
+      );
+      const rAdv = node("render.mjs", [join(dir, "adv.html"), "--out", join(dir, "o-adv"), "--no-sandbox"]);
+      expect(rAdv.status).toBe(0);
+      const advRep = JSON.parse(readFileSync(join(dir, "o-adv", "adv-report.json"), "utf8"));
+      const stripWarn = advRep.issues.find(i => i.sev === "warn" && i.check === "include-css-stripped" && i.where === "adv.svg");
+      expect(stripWarn).toBeDefined();
+      expect(stripWarn.msg).toContain("3 <style> blocks");
+      expect(stripWarn.msg).toContain("1 style attribute");
+      const advSt = readFileSync(join(dir, "adv.standalone.html"), "utf8");
+      expect(advSt).toContain(".keep { fill: url(#g1); }");
+      expect(advSt).not.toContain("example.invalid");
+      expect(advSt).not.toContain("__adv");
+      writeFileSync(join(dir, "adv-copy.txt"), "Adversarial SVG check.\nAdversarial copy ok\n");
+      const rAdvCopy = node("copycheck.mjs", [join(dir, "adv.html"), join(dir, "adv-copy.txt"), "--no-sandbox"]);
+      expect(rAdvCopy.status).toBe(0);
+      expect(rAdvCopy.stderr).toContain('warn  inlineIncludes: stripped unsafe CSS from data-include "adv.svg"');
+      expect(rAdvCopy.stdout).not.toContain("stripped unsafe CSS");
+
+      // 3. Memo .se-decision counts only rendered visible descendant text (display:none and visibility:hidden 15-word children fail render --strict with preset-mode-memo).
+      const memoDir = join(dir, "memo-hidden-child");
+      mkdirSync(memoDir);
+      expect(node("grid.mjs", ["--preset", "swiss-editorial", "--out", memoDir, "--no-sandbox"]).status).toBe(0);
+      for (const [label, hiddenStyle] of [["display-none", "display:none"], ["visibility-hidden", "visibility:hidden"]]) {
+        const htmlPath = join(memoDir, "memo-" + label + ".html");
+        const outPath = join(memoDir, "out-" + label);
+        writeFileSync(htmlPath,
+          '<!doctype html><html><head><link rel="stylesheet" href="' + swissCssUrl + '"><link rel="stylesheet" href="grid.css"></head><body>' +
+          '<section class="page se-page se-mode-memo" data-grid="grid.json"><div class="ta">' +
+          '<p class="se-kicker se-top-snap c1 w6 l1 n1">Memo guard</p>' +
+          '<div class="se-decision c1 w6 l3 n4">' +
+          '<p class="se-decision-label">Decision</p>' +
+          '<p style="' + hiddenStyle + '">This hidden fifteen word decision statement must never satisfy the ten word memo threshold check.</p>' +
+          '</div>' +
+          '</div></section></body></html>'
+        );
+        const rMemo = node("render.mjs", [htmlPath, "--strict", "--no-phone", "--out", outPath, "--no-sandbox"]);
+        expect(rMemo.status).toBe(1);
+        const memoRep = JSON.parse(readFileSync(join(outPath, "memo-" + label + "-report.json"), "utf8"));
+        const memoIssue = memoRep.issues.find(i => i.check === "preset-mode-memo");
+        expect(memoIssue).toBeDefined();
+        expect(memoIssue.msg).toContain("1 words (minimum 10 words)");
+      }
+      // Positive control: visible >=10-word decision alongside a hidden child passes render --strict.
+      const okMemoHtml = join(memoDir, "memo-visible-ok.html");
+      const okMemoOut = join(memoDir, "out-visible-ok");
+      writeFileSync(okMemoHtml,
+        '<!doctype html><html><head><link rel="stylesheet" href="' + swissCssUrl + '"><link rel="stylesheet" href="grid.css"></head><body>' +
+        '<section class="page se-page se-mode-memo" data-grid="grid.json"><div class="ta">' +
+        '<p class="se-kicker se-top-snap c1 w6 l1 n1">Memo guard</p>' +
+        '<div class="se-decision c1 w6 l3 n5">' +
+        '<p class="se-noindent"><strong class="se-accent">Decision:</strong> Keep the maintenance window on Sunday morning across every cluster starting next week.</p>' +
+        '<p style="display:none">Supplementary hidden note that does not break valid visible memos.</p>' +
+        '</div>' +
+        '</div></section></body></html>'
+      );
+      expect(node("render.mjs", [okMemoHtml, "--strict", "--no-phone", "--out", okMemoOut, "--no-sandbox"]).status).toBe(0);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   }, 180000);
 });

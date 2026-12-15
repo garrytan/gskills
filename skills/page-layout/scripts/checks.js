@@ -94,6 +94,21 @@
     return ' (~' + linesOver + ' grid line' + (linesOver === 1 ? '' : 's') + ' over; move the last ' + linesOver + ' line' + (linesOver === 1 ? '' : 's') + ' to a new .page)';
   };
   const countWords = text => (text || '').trim().split(/\s+/).filter(Boolean).length;
+  const countVisibleWords = el => {
+    let count = 0;
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let n;
+    while ((n = walker.nextNode())) {
+      if (!n.parentElement || n.parentElement.closest('svg, style, script, title') || !visible(n.parentElement)) continue;
+      const re = /\S+/g; let m;
+      while ((m = re.exec(n.data))) {
+        const r = document.createRange();
+        r.setStart(n, m.index); r.setEnd(n, m.index + m[0].length);
+        if ([...r.getClientRects()].some(q => q.width > 0.5 && q.height > 0.5)) count++;
+      }
+    }
+    return count;
+  };
 
   function words(el) {
     const out = [];
@@ -312,7 +327,7 @@
       add('error', 'preset-mode-memo', pg, 'missing visible .se-decision on Page 1 (expected >= 10 words starting in the upper half of .ta); open the memo with the decision on Page 1 and no cover');
     } else {
       const dec = decs[0];
-      const wc = countWords(dec.textContent);
+      const wc = countVisibleWords(dec);
       const dr = dec.getBoundingClientRect();
       if (wc < 10) {
         add('error', 'preset-mode-memo', dec, '.se-decision has ' + wc + ' words (minimum 10 words); state the decision directly in the upper half of Page 1');
