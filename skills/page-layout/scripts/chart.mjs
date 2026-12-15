@@ -44,37 +44,47 @@ if (s.type === 'bar') {
   const d = s.data, max = s.max ?? nice(Math.max(...d.map(x => x.value)));
   inRange(d.map(x => x.value), 0, max, 'bar');
   const labelW = s.labelWidth || Math.min(W * 0.38, 6 + Math.max(...d.map(x => String(x.label).length)) * SZ * 0.57);
-  const rowH = (H - 4) / d.length, barH = Math.min(rowH * 0.62, 14), plotW = W - labelW - 34;
+  const maxValChars = Math.max(...d.map(x => fmt(x.value).length));
+  const rightPad = Math.max(34, Math.ceil(34 * SZ / 7.5), Math.ceil(maxValChars * SZ * 0.62 + 6));
+  const rowH = (H - 4) / d.length, barH = Math.min(rowH * 0.62, 14), plotW = W - labelW - rightPad;
+  if (!(rowH > 0)) die('bar chart height is too short for bars and labels');
+  if (!(plotW > 0)) die('bar chart width is too narrow for labelWidth and value labels');
+  const baseDy = SZ * 0.34;
   d.forEach((x, i) => {
     const y = 2 + i * rowH, on = hl.includes(String(x.label)), c = on ? acc : ink;
-    text(0, y + rowH / 2 + 2.6, x.label, { weight: on ? 700 : 400 });
+    text(0, y + rowH / 2 + baseDy, x.label, { weight: on ? 700 : 400 });
     rect(labelW, y + (rowH - barH) / 2, plotW * x.value / max, barH, c);
-    text(labelW + plotW * x.value / max + 3, y + rowH / 2 + 2.6, fmt(x.value), { weight: on ? 700 : 400, fill: c });
+    text(labelW + plotW * x.value / max + 3, y + rowH / 2 + baseDy, fmt(x.value), { weight: on ? 700 : 400, fill: c });
   });
   line(labelW, 0, labelW, H, ink, 0.75);
 } else if (s.type === 'column') {
   const d = s.data, max = s.max ?? nice(Math.max(...d.map(x => x.value)));
   inRange(d.map(x => x.value), 0, max, 'column');
-  const top = 12, base = H - 14, slot = W / d.length, bw = slot * 0.64;
+  const top = Math.max(12, Math.ceil(SM + 5)), base = H - Math.max(14, Math.ceil(SM + 7)), slot = W / d.length, bw = slot * 0.64;
+  if (!(base > top)) die('column chart height is too short for value and axis labels');
   const cstep = s.step || nice(max / 4);
   for (let k = 1, n = tickCount(0, max, cstep, 'column'); k <= n; k++) { const y = base - (base - top) * k * cstep / max; line(0, y, W, y, grey, 0.25); }
   d.forEach((x, i) => {
     const on = hl.includes(String(x.label)), c = on ? acc : ink, h = (base - top) * x.value / max, cx = i * slot + slot / 2;
     rect(cx - bw / 2, base - h, bw, h, c);
     text(cx, base - h - 3, fmt(x.value), { anchor: 'middle', weight: on ? 700 : 400, fill: c, size: SM });
-    text(cx, base + 10, x.label, { anchor: 'middle', size: SM });
+    text(cx, base + Math.max(10, Math.ceil(SM + 3)), x.label, { anchor: 'middle', size: SM });
   });
   line(0, base, W, base, ink, 0.75);
 } else if (s.type === 'line') {
   const all = s.series.flatMap(x => x.values), xs = all.map(v => v[0]), ys = all.map(v => v[1]);
   const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = s.min ?? 0, y1 = s.max ?? nice(Math.max(...ys));
   inRange(ys, y0, y1, 'line');
-  const left = 22, right = W - (s.labelRoom || 64), top = 6, base = H - 14;
+  const maxYChars = Math.max(fmt(y0).length, fmt(y1).length);
+  const left = Math.max(22, Math.ceil(22 * SM / 7), Math.ceil(maxYChars * SM * 0.62 + 6));
+  const right = W - (s.labelRoom || Math.max(64, Math.ceil(64 * SM / 7))), top = 6, base = H - Math.max(14, Math.ceil(SM + 7));
+  if (!(right > left)) die('line chart width is too narrow for axis labels and labelRoom');
+  if (!(base > top)) die('line chart height is too short for axis labels');
   const X = v => left + (right - left) * (v - x0) / (x1 - x0 || 1), Y = v => base - (base - top) * (v - y0) / (y1 - y0);
   const step = s.step || nice((y1 - y0) / 4);
-  for (let k = 0, n = tickCount(y0, y1, step, 'line'); k <= n; k++) { const v = y0 + k * step, y = Y(v); line(left, y, right, y, grey, k ? 0.25 : 0.75); text(left - 3, y + 2.5, fmt(v), { anchor: 'end', size: SM, fill: grey }); }
+  for (let k = 0, n = tickCount(y0, y1, step, 'line'); k <= n; k++) { const v = y0 + k * step, y = Y(v); line(left, y, right, y, grey, k ? 0.25 : 0.75); text(left - 3, y + SM * 0.34, fmt(v), { anchor: 'end', size: SM, fill: grey }); }
   const ticks = s.xTicks || [x0, x1];
-  for (const t of ticks) text(X(t), base + 10, t, { anchor: 'middle', size: SM, fill: grey });
+  for (const t of ticks) text(X(t), base + Math.max(10, Math.ceil(SM + 3)), t, { anchor: 'middle', size: SM, fill: grey });
   const ends = [];
   s.series.forEach(se => {
     const on = hl.includes(se.name) || (!hl.length && s.series.length === 1), c = on ? acc : (s.series.length > 2 ? grey : ink);
@@ -83,20 +93,26 @@ if (s.type === 'bar') {
     ends.push({ y: Y(last[1]), x: X(last[0]), name: se.name, v: last[1], c, on });
   });
   ends.sort((a, b) => a.y - b.y);
-  for (let i = 1; i < ends.length; i++) if (ends[i].y - ends[i - 1].y < 9) ends[i].y = ends[i - 1].y + 9;
-  for (const e of ends) text(e.x + 4, e.y + 2.5, e.name + ' ' + fmt(e.v), { size: SM, weight: e.on ? 700 : 400, fill: e.c });
+  const endGap = Math.max(9, Math.ceil(SM * 1.15));
+  for (let i = 1; i < ends.length; i++) if (ends[i].y - ends[i - 1].y < endGap) ends[i].y = ends[i - 1].y + endGap;
+  for (const e of ends) text(e.x + 4, e.y + SM * 0.34, e.name + ' ' + fmt(e.v), { size: SM, weight: e.on ? 700 : 400, fill: e.c });
 } else if (s.type === 'scatter') {
   // points: [{ "label": "14", "x": 4.5, "y": 2 }]; xLabel, yLabel name the axes; small labels sit beside each dot.
   const d = s.points, xs = d.map(p => p.x), ys = d.map(p => p.y);
   const xmin = s.xMin ?? 0, xmax = s.xMax ?? nice(Math.max(...xs)), ymin = s.yMin ?? 0, ymax = s.yMax ?? nice(Math.max(...ys));
   inRange(xs, xmin, xmax, 'scatter x'); inRange(ys, ymin, ymax, 'scatter y');
-  const left = 22, right = W - 6, top = 6, base = H - 22;
-  const X = v => left + (right - left) * (v - xmin) / (xmax - xmin), Y = v => base - (base - top) * (v - ymin) / (ymax - ymin);
   const xs1 = s.xStep || nice((xmax - xmin) / 4), ys1 = s.yStep || nice((ymax - ymin) / 4), nx = tickCount(xmin, xmax, xs1, 'scatter x'), ny = tickCount(ymin, ymax, ys1, 'scatter y');
-  for (let k = 0; k <= ny; k++) { const v = ymin + k * ys1; line(left, Y(v), right, Y(v), grey, k ? 0.25 : 0.75); text(left - 3, Y(v) + 2.3, String(+v.toFixed(2)) + (s.yUnit || ''), { anchor: 'end', size: SM, fill: grey }); }
-  for (let k = 0; k <= nx; k++) { const v = xmin + k * xs1; text(X(v), base + 9, (s.xPrefix || '') + (+v.toFixed(2)) + (s.xUnit || ''), { anchor: 'middle', size: SM, fill: grey }); }
-  if (s.xLabel) text(right, base + 18, s.xLabel, { anchor: 'end', size: SM, fill: grey });
-  if (s.yLabel) text(left, top - 1, s.yLabel, { size: SM, fill: grey });
+  let maxYChars = 0;
+  for (let k = 0; k <= ny; k++) maxYChars = Math.max(maxYChars, (String(+(ymin + k * ys1).toFixed(2)) + (s.yUnit || '')).length);
+  const left = Math.max(22, Math.ceil(22 * SM / 7), Math.ceil(maxYChars * SM * 0.62 + 6));
+  const right = W - 6, top = s.yLabel ? Math.max(6, Math.ceil(SM + 2)) : 6, base = H - Math.max(22, Math.ceil(SM * 2 + 8));
+  if (!(right > left)) die('scatter chart width is too narrow for axis labels');
+  if (!(base > top)) die('scatter chart height is too short for axis labels');
+  const X = v => left + (right - left) * (v - xmin) / (xmax - xmin), Y = v => base - (base - top) * (v - ymin) / (ymax - ymin);
+  for (let k = 0; k <= ny; k++) { const v = ymin + k * ys1; line(left, Y(v), right, Y(v), grey, k ? 0.25 : 0.75); text(left - 3, Y(v) + SM * 0.33, String(+v.toFixed(2)) + (s.yUnit || ''), { anchor: 'end', size: SM, fill: grey }); }
+  for (let k = 0; k <= nx; k++) { const v = xmin + k * xs1; text(X(v), base + Math.max(9, Math.ceil(SM + 2)), (s.xPrefix || '') + (+v.toFixed(2)) + (s.xUnit || ''), { anchor: 'middle', size: SM, fill: grey }); }
+  if (s.xLabel) text(right, base + Math.max(18, Math.ceil(SM * 2 + 4)), s.xLabel, { anchor: 'end', size: SM, fill: grey });
+  if (s.yLabel) text(left, Math.max(SM, top - 1), s.yLabel, { size: SM, fill: grey });
   // Labels avoid each other and the dots: try eight positions round each dot, keep the first that is clear.
   const boxes = d.map(p => ({ l: X(p.x) - 2.6, r: X(p.x) + 2.6, t: Y(p.y) - 2.6, b: Y(p.y) + 2.6 }));
   const hit = (q) => boxes.some(o => q.l < o.r && q.r > o.l && q.t < o.b && q.b > o.t);
