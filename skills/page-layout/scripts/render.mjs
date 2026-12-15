@@ -184,7 +184,11 @@ try {
   await b.goto(pathToFileURL(src).href);
   if (pagesSel) await b.evaluate('for (const el of document.querySelectorAll(' + JSON.stringify(pagesSel) + ')) el.classList.add("page")', { isolated: true });
   await b.evaluate('for (const i of document.images) i.loading = "eager"; Promise.race([document.fonts.ready.then(() => Promise.all([...document.images].map(i => i.complete ? 0 : new Promise(r => { i.onload = i.onerror = r; })))), new Promise(r => setTimeout(r, 20000))]).then(() => new Promise(r => setTimeout(r, 400)))', { isolated: true });
-  const unread = await inlineIncludes(b, src);
+  const unread = await inlineIncludes(b, src, {
+    onWarning: ({ ref, msg }) => {
+      report.issues.push({ sev: 'warn', check: 'include-css-stripped', page: 0, where: ref, msg });
+    },
+  });
   const REMOTE = 'the page asks for a file on the web, which the renderer does not fetch; save the file next to the page and link the local copy';
   const OUTSIDE_ROOT = 'the page asks for a local file outside the allowed roots (the page\'s own folder, assets/, --out, and system font folders); copy the file beside the page';
   for (const f of unread) if (f.remote) report.issues.push({ sev: 'error', check: 'remote-file', page: 0, where: f.shown, msg: REMOTE });

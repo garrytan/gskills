@@ -44,7 +44,7 @@ if (s.type === 'bar') {
   const d = s.data, max = s.max ?? nice(Math.max(...d.map(x => x.value)));
   inRange(d.map(x => x.value), 0, max, 'bar');
   const labelW = s.labelWidth || Math.min(W * 0.38, 6 + Math.max(...d.map(x => String(x.label).length)) * SZ * 0.57);
-  const maxValChars = Math.max(...d.map(x => fmt(x.value).length));
+  const maxValChars = Math.max(fmt(max).length, ...d.map(x => fmt(x.value).length));
   const rightPad = Math.max(34, Math.ceil(34 * SZ / 7.5), Math.ceil(maxValChars * SZ * 0.62 + 6));
   const rowH = (H - 4) / d.length, barH = Math.min(rowH * 0.62, 14), plotW = W - labelW - rightPad;
   if (!(rowH > 0)) die('bar chart height is too short for bars and labels');

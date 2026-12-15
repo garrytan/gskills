@@ -124,6 +124,39 @@
   }
   const directText = el => [...el.childNodes].some(n => n.nodeType === 3 && n.data.trim());
   const isPureInline = el => /^(?:inline|contents)$/.test(getComputedStyle(el).display);
+  const blockOf = nodeEl => {
+    let cur = nodeEl;
+    while (cur && cur !== document.body && isPureInline(cur)) cur = cur.parentElement;
+    return cur || nodeEl;
+  };
+  const countVisibleWords = el => {
+    const chunks = [];
+    let lastBlock = null;
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+    let n;
+    while ((n = walker.nextNode())) {
+      if (n.nodeType === 1) {
+        if (n.localName === 'br' && visible(n) && !n.closest('svg, style, script, title')) chunks.push(' ');
+        continue;
+      }
+      const pe = n.parentElement;
+      if (!pe || pe.closest('svg, style, script, title') || !visible(pe)) continue;
+      const bl = blockOf(pe);
+      if (lastBlock && bl !== lastBlock) chunks.push(' ');
+      if (!/\S/.test(n.data)) {
+        if (n.data) chunks.push(' ');
+        lastBlock = bl;
+        continue;
+      }
+      const r = document.createRange();
+      r.selectNodeContents(n);
+      if ([...r.getClientRects()].some(q => q.width > 0.5 && q.height > 0.5)) {
+        chunks.push(n.data);
+        lastBlock = bl;
+      }
+    }
+    return countWords(chunks.join(''));
+  };
   const hasInlineText = el => directText(el) || [...el.children].some(c => !c.matches('svg, style, script, title') && visible(c) && isPureInline(c) && hasInlineText(c));
   const baseTextEls = [...new Set([...document.querySelectorAll('.page p, .page h1, .page h2, .page h3, .page h4, .page h5, .page h6, .page li, .page figcaption, .page blockquote, .page dt, .page dd, .page td, .page th'),
     ...[...document.querySelectorAll('.page *')].filter(el => hasInlineText(el) && !isPureInline(el) && !el.closest('svg'))])]
@@ -312,7 +345,7 @@
       add('error', 'preset-mode-memo', pg, 'missing visible .se-decision on Page 1 (expected >= 10 words starting in the upper half of .ta); open the memo with the decision on Page 1 and no cover');
     } else {
       const dec = decs[0];
-      const wc = countWords(dec.textContent);
+      const wc = countVisibleWords(dec);
       const dr = dec.getBoundingClientRect();
       if (wc < 10) {
         add('error', 'preset-mode-memo', dec, '.se-decision has ' + wc + ' words (minimum 10 words); state the decision directly in the upper half of Page 1');
