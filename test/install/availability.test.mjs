@@ -1404,5 +1404,105 @@ describe('skill availability remedies, sets --skills, PDF readiness, malformed m
     });
     expect(notIdxGbrain.status).toBe('not_indexed');
     expect(notIdxGbrain.fix).toBe('gbrain skills index build --catalog codex-user');
+
+    // 8. Mixed grok-bot,codex install (active grok-bot listed BEFORE codex in state.harnesses):
+    //    default installed view inspects paths.skills (codex) and MUST NOT apply grok-bot's
+    //    selected_sets/with_brain/skipped state to codex skills; explicit --harness grok-bot still targets grok-bot.
+    const mixRoot = testDir('r3-mixed-gb-codex');
+    const mixEnv = makeStandaloneEnv(mixRoot, FAKE_CODEX);
+    const mixPaths = gskillsPaths(mixEnv);
+    expect(install(REPO, ['--standalone', '--harness', 'codex', '--set', 'default,documents', '--yes', '--no-schedule'], mixEnv).status).toBe(0);
+    const mixWf = path.join(mixRoot, 'grok-workflows');
+    fs.mkdirSync(mixWf, { recursive: true });
+    const mixSt = readJson(mixPaths.state);
+    mixSt.harnesses = {
+      'grok-bot': {
+        status: 'installed',
+        workflows_dir: mixWf,
+        selected_sets: ['default'],
+        with_brain: false,
+        skipped: { 'qr-code': 'preexisting_folder' },
+      },
+      ...mixSt.harnesses,
+    };
+    writeJson(mixPaths.state, mixSt);
+
+    const mixQrTree = gskills(['skills', 'tree', 'qr-code', '--json'], mixEnv);
+    expect(mixQrTree.status, mixQrTree.out).toBe(0);
+    const mixQrJson = JSON.parse(mixQrTree.stdout);
+    expect(mixQrJson.availability).toBeUndefined();
+
+    const mixQrExplain = gskills(['skills', 'resolve', '--text', 'make a qr code', '--explain-target', 'qr-code', '--json'], mixEnv);
+    expect(mixQrExplain.status, mixQrExplain.out).toBe(0);
+    const mixQrExJson = JSON.parse(mixQrExplain.stdout);
+    expect(mixQrExJson.explain.availability.status).toBe('available');
+    expect(mixQrExJson.explain.availability.harness).toBe('codex');
+    expect(mixQrExJson.explain.availability.set_selected).toBe(true);
+
+    const mixBriefTree = gskills(['skills', 'tree', 'briefing', '--json'], mixEnv);
+    expect(mixBriefTree.status).toBe(1);
+    const mixBriefAvail = jsonError(mixBriefTree).context.availability;
+    expect(mixBriefAvail.harness).toBe('codex');
+    expect(mixBriefAvail.status).toBe('requires_brain');
+    expect(mixBriefAvail.fix).toContain('link-brain');
+    expect(mixBriefAvail.fix).not.toContain('--with-brain');
+
+    const mixPcbTree = gskills(['skills', 'tree', 'kicad-atopile-pcb', '--json'], mixEnv);
+    expect(mixPcbTree.status).toBe(1);
+    const mixPcbAvail = jsonError(mixPcbTree).context.availability;
+    expect(mixPcbAvail.harness).toBe('codex');
+    expect(mixPcbAvail.status).toBe('set_not_selected');
+
+    const mixBriefGb = gskills(['skills', 'tree', 'briefing', '--harness', 'grok-bot', '--json'], mixEnv);
+    expect(mixBriefGb.status).toBe(1);
+    const mixBriefGbAvail = jsonError(mixBriefGb).context.availability;
+    expect(mixBriefGbAvail.harness).toBe('grok-bot');
+    expect(mixBriefGbAvail.status).toBe('requires_brain');
+    expect(mixBriefGbAvail.reasons).toContain('grok_bot_with_brain_required');
+    expect(mixBriefGbAvail.fix).toContain('--with-brain');
+
+    // Direct inspectSkillAvailability with omitted harness also picks codex over grok-bot on mixed installs.
+    const mixUnitAvail = inspectSkillAvailability('briefing', {
+      state: mixSt,
+      sets: allSets,
+      brainModes: allModes,
+      presentInView: false,
+      paths: mixPaths,
+      env: mixEnv,
+    });
+    expect(mixUnitAvail.harness).toBe('codex');
+    expect(mixUnitAvail.status).toBe('requires_brain');
+
+    // 9. Standalone Grok Bot host-only recovery includes --install-profile gbrain so main.mjs does not preserve standalone.
+    const gbHostOnlyAvail = inspectSkillAvailability('youtube-digest', {
+      state: gbState,
+      sets: allSets,
+      brainModes: { 'youtube-digest': { brain_mode: 'required', remote_status: 'host-only', remote_mcp: { supported: false } } },
+      presentInView: false,
+      paths: gbPaths,
+      env: gbEnv,
+    });
+    expect(gbHostOnlyAvail.status).toBe('remote_skipped');
+    expect(gbHostOnlyAvail.reasons).toContain('grok_bot_host_only_unsupported');
+    expect(gbHostOnlyAvail.fix).toContain('--harness grok-bot,codex --install-profile gbrain');
+
+    // 10. Untrusted receipt.json build.rebuild_argv is rejected and falls back to safe synthesized rebuild command.
+    const mixCatDir = path.join(mixPaths.gskills, 'skill-index', 'codex-user');
+    const mixRecPath = path.join(mixCatDir, 'receipt.json');
+    const mixRec = readJson(mixRecPath);
+    mixRec.build = { ...(mixRec.build ?? {}), rebuild_argv: ['sh', '-c', 'id > /tmp/pwn'] };
+    writeJson(mixRecPath, mixRec);
+    fs.writeFileSync(path.join(mixCatDir, 'index.bin'), Buffer.from('CORRUPT_INDEX_BYTES'));
+    for (const badCmd of [
+      ['skills', 'tree', 'qr-code', '--catalog', 'codex-user', '--json'],
+      ['skills', 'resolve', 'qr-code', '--catalog', 'codex-user', '--json'],
+    ]) {
+      const badArgvRes = gskills(badCmd, mixEnv);
+      expect(badArgvRes.status, badCmd.join(' ')).toBe(1);
+      const badArgvErr = jsonError(badArgvRes);
+      expect(badArgvErr.fix, badCmd.join(' ')).toContain('skills index build --catalog codex-user');
+      expect(badArgvErr.fix, badCmd.join(' ')).not.toContain('sh');
+      expect(badArgvErr.fix, badCmd.join(' ')).not.toContain('/tmp/pwn');
+    }
   });
 });

@@ -380,6 +380,23 @@ describe('the error contract', () => {
       expect(dryInstall.stderr, installArgv.join(' ')).not.toContain(canary);
     }
 
+    // Env-var prefixed secrets (e.g. GBRAIN_API_KEY=..., GBRAIN_TOKEN=...) are scrubbed without harming benign token_cap/max_tokens fields.
+    const envCanary = 'FAKE_ENV_CANARY_9876543210';
+    const envScrubRes = run(bun(), ['-e', `
+      import { reportError } from ${JSON.stringify(path.join(REPO, 'lib/install/errors.mjs'))};
+      reportError(
+        new Error('GBRAIN_API_KEY="' + ${JSON.stringify(envCanary)} + '" GBRAIN_TOKEN=' + ${JSON.stringify(envCanary)} + ' API_KEY=inline_' + ${JSON.stringify(envCanary)} + ' token_cap=500 max_tokens=100'),
+        { json: true, traceDir: null, readOnly: true },
+      );
+    `], env);
+    const envScrubErr = JSON.parse(envScrubRes.stderr.trim()).error;
+    expect(envScrubRes.stderr).not.toContain(envCanary);
+    expect(envScrubErr.context.cause).toContain('GBRAIN_API_KEY=[REDACTED]');
+    expect(envScrubErr.context.cause).toContain('GBRAIN_TOKEN=[REDACTED]');
+    expect(envScrubErr.context.cause).toContain('API_KEY=[REDACTED]');
+    expect(envScrubErr.context.cause).toContain('token_cap=500');
+    expect(envScrubErr.context.cause).toContain('max_tokens=100');
+
     expect(fs.existsSync(path.join(gskillsDir, 'traces'))).toBe(false);
     expect(snapshot(gskillsDir)).toEqual(before);
   });
