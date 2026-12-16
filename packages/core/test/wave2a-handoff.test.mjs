@@ -372,6 +372,52 @@ test('A07: hostShadowedSkills suppresses stock duplicates per host and emits inc
   assert.ok(convPins.block.includes('acme:deck'), 'unrelated plugin namespace pin stays runnable');
   assert.ok(!convPins.block.includes('deck-builder'), 'stock parent requiring shadowed dep is withheld from pinned block');
 
+  // Optional shadowed dep is redacted from visible pin composes when requiredComposes is empty
+  const optPins = renderPinnedBlock(
+    [{ name: 'opt-pin' }],
+    {
+      harness: 'openclaw',
+      known: new Set(['opt-pin', 'design-guide']),
+      pinClass: 'conversation',
+      hostShadowed: new Set(['design-guide']),
+      composes: new Map([['opt-pin', ['design-guide']]]),
+      requiredComposes: new Map(),
+    },
+  );
+  assert.deepEqual(optPins.ids, ['opt-pin'], 'pin with only optional shadowed dep stays visible');
+  assert.ok(!optPins.block.includes('design-guide'), 'optional shadowed dep is redacted from composes list');
+
+  // Non-gsk plugin parent whose bare dep falls back to bare stock dep (when own-ns absent) IS withheld,
+  // while own-ns target stays runnable, and depth-2 transitive required shadowed dep IS withheld
+  const transPins = renderPinnedBlock(
+    [{ name: 'top-parent' }, { name: 'acme:fallback-parent' }, { name: 'acme:own-ns-parent' }],
+    {
+      harness: 'openclaw',
+      known: new Set(['top-parent', 'mid-helper', 'design-guide', 'acme:fallback-parent', 'acme:own-ns-parent', 'acme:design-guide']),
+      pinClass: 'conversation',
+      hostShadowed: new Set(['design-guide']),
+      requiredComposes: new Map([
+        ['top-parent', ['mid-helper']],
+        ['mid-helper', ['design-guide']],
+        ['acme:fallback-parent', ['design-guide']],
+        ['acme:own-ns-parent', ['design-guide']],
+      ]),
+    },
+  );
+  assert.ok(!transPins.ids.includes('top-parent'), 'depth-2 transitive required shadowed dep withholds top-parent');
+  assert.ok(transPins.ids.includes('acme:own-ns-parent'), 'non-gsk parent with own-ns target stays visible');
+  const fallbackOnlyPins = renderPinnedBlock(
+    [{ name: 'acme:fallback-parent' }],
+    {
+      harness: 'openclaw',
+      known: new Set(['acme:fallback-parent', 'design-guide']),
+      pinClass: 'conversation',
+      hostShadowed: new Set(['design-guide']),
+      requiredComposes: new Map([['acme:fallback-parent', ['design-guide']]]),
+    },
+  );
+  assert.deepEqual(fallbackOnlyPins.ids, [], 'non-gsk parent falling back to shadowed bare stock dep is withheld');
+
   // 2. Branch (i): stock installed in catalog but host-shadowed -> incomplete_required + compose_host_shadowed + index build fix
   const branch1 = await resolveSkills(
     { message: 'build executive deck', harness: 'codex' },
@@ -433,6 +479,12 @@ test('A07: hostShadowedSkills suppresses stock duplicates per host and emits inc
   );
   assert.equal(actShadowed.skipped, 'host_shadowed');
   assert.equal(actShadowed.block, '');
+  const actShadowedOthers = await resolveClaudeSkillActivation(
+    baseHost.paths.stateRoot,
+    { id: 'design-guide', session_id: 'act-s1-others' },
+    { configFile: baseHost.paths.configFile, catalogs: ['codex-user'], audience: 'others', hostShadowed: shadowedHost.hostShadowedSkills, hostShadowedReasons: shadowedHost.hostShadowedReasons, rebuildCommandPrefix: ['gskills'] },
+  );
+  assert.equal(actShadowedOthers.skipped, 'withheld', 'non-owner activation must not leak host_shadowed oracle');
   const actParentOthers = await resolveClaudeSkillActivation(
     baseHost.paths.stateRoot,
     { id: 'deck-builder', session_id: 'act-s2' },
@@ -466,14 +518,39 @@ test('A07: hostShadowedSkills suppresses stock duplicates per host and emits inc
   });
   assert.ok(gate.disabledSkills.includes('design-guide'), 'explicitly disabled skill stays in disabledSkills even when also hostShadowed');
   assert.ok(gate.hostShadowedSkills?.includes('design-guide'));
+  // readBookSurfacingGate separates opts.exclude (preloaded pins) from disabledSkills & reports host_shadowed on book-to-skills
+  const gateExcl = readBookSurfacingGate(baseHost.paths.stateRoot, {}, 'codex', {}, null, {
+    audience: 'owner',
+    exclude: ['standalone-ok'],
+  });
+  assert.ok(!gateExcl.disabledSkills.includes('standalone-ok'), 'opts.exclude must stay separate from disabledSkills');
+  assert.ok(gateExcl.excludedSkills?.includes('standalone-ok'));
+  const gateShadowedBookSkill = readBookSurfacingGate(baseHost.paths.stateRoot, {}, 'codex', {}, null, {
+    audience: 'owner',
+    hostShadowedSkills: ['book-to-skills'],
+  });
+  assert.equal(gateShadowedBookSkill.enabled, false);
+  assert.equal(gateShadowedBookSkill.reason, 'host_shadowed');
+
   const booksStore = join(baseHost.paths.stateRoot, 'books', 'state', gate.defaultStoreId);
   mkdirSync(booksStore, { recursive: true });
   writeFileSync(join(booksStore, 'book-index.json'), JSON.stringify({
     store_id: gate.defaultStoreId,
-    books: [{ shelf_slug: 'design-book', title: 'Typography Handbook', visibility: 'public', concepts: ['kerning', 'leading', 'typography'], target_skill: 'design-guide' }],
+    books: [{ shelf_slug: 'design-book', title: 'Typography Handbook', visibility: 'public', sensitivity: 'public', concepts: ['kerning', 'leading', 'typography'], skill_slug: 'design-guide' }],
   }));
   const bareGate = { ...gate, enabled: true, disabledSkills: [], hostShadowedSkills: [] };
-  const emptyTurn = await resolveSkills({ message: 'unrelated xyzzy', harness: 'codex' }, { runtime: shadowedHost, catalogs: ['codex-user'], offline: true });
+  const emptyTurn = await resolveSkills({ message: 'unrelated xyzzy', harness: 'codex' }, { runtime: baseHost, catalogs: ['codex-user'], offline: true });
+  // Positive control: unshadowed baseHost surfaces design-guide from book-index
+  const bookResControl = applyBookIndexSurfacing(emptyTurn.output, emptyTurn.pending, {
+    stateRoot: baseHost.paths.stateRoot,
+    runtime: baseHost,
+    prompt: 'kerning and leading typography handbook rules',
+    harness: 'codex',
+    catalogs: ['codex-user'],
+    bookSurfacing: bareGate,
+  });
+  assert.ok(bookResControl.output.suggestions.some(s => s.id === 'design-guide'), 'positive control: unshadowed book-index surfaces design-guide');
+  // Shadowed suppression: runtime.hostShadowedSkills suppresses design-guide even when not pre-baked in bookSurfacing
   const bookRes = applyBookIndexSurfacing(emptyTurn.output, emptyTurn.pending, {
     stateRoot: baseHost.paths.stateRoot,
     runtime: shadowedHost,
@@ -483,6 +560,34 @@ test('A07: hostShadowedSkills suppresses stock duplicates per host and emits inc
     bookSurfacing: bareGate,
   });
   assert.ok(!bookRes.output.suggestions.some(s => s.id === 'design-guide'), 'applyBookIndexSurfacing suppresses runtime.hostShadowedSkills even when not pre-baked in bookSurfacing');
+  // Explicit prohibition in prompt suppresses book-index surfacing too
+  const bookProhib = applyBookIndexSurfacing(emptyTurn.output, emptyTurn.pending, {
+    stateRoot: baseHost.paths.stateRoot,
+    runtime: baseHost,
+    prompt: 'Do not use design-guide; kerning and leading typography handbook rules',
+    harness: 'codex',
+    catalogs: ['codex-user'],
+    bookSurfacing: bareGate,
+  });
+  assert.ok(!bookProhib.output.suggestions.some(s => s.id === 'design-guide'), 'applyBookIndexSurfacing respects explicit skill prohibitions');
+  // Inproc worker skips book-index on audience: 'others' and unions req.hiddenIds + rt.hiddenSkills on activate
+  const hiddenHost = { ...baseHost, hiddenSkills: ['gsk:design-guide'] };
+  const workerHidden = createInprocResolverWorker({ harness: 'codex', catalogs: ['gsk-worker'], runtime: hiddenHost, deadlineMs: 2000 });
+  t.after(() => workerHidden.close());
+  const actUnion = await workerHidden.recordActivation({ filePath: dgPath, sessionId: 'w-s2', hiddenIds: ['unrelated-skill'] });
+  assert.equal(actUnion.activated, false, 'worker activate must union req.hiddenIds with rt.hiddenSkills');
+  const workerBooks = createInprocResolverWorker({ harness: 'codex', catalogs: ['codex-user'], runtime: baseHost, deadlineMs: 2000 });
+  t.after(() => workerBooks.close());
+  const othersBookRes = await workerBooks.resolve(
+    { message: 'kerning and leading typography handbook rules', harness: 'codex' },
+    { audience: 'others', bookSurfacing: bareGate },
+  );
+  assert.ok(!othersBookRes.output.suggestions.some(s => s.id === 'design-guide'), 'worker resolve must skip book-index surfacing when audience === others');
+  const reqHiddenBookRes = await workerBooks.resolve(
+    { message: 'kerning and leading typography handbook rules', harness: 'codex' },
+    { audience: 'owner', hidden: ['design-guide'], bookSurfacing: bareGate },
+  );
+  assert.ok(!reqHiddenBookRes.output.suggestions.some(s => s.id === 'design-guide'), 'worker resolve must forward req.hidden to book-index surfacing');
 });
 
 test('ADJ-4: supportsProjectCatalogBuild gates hook-lane project catalog builds (0 dead spawns for standalone gskills)', async (t) => {
@@ -627,4 +732,152 @@ test('A11: deterministic core handoff stages and planted-mutation selftest fail 
   assert.ok(pass2.tokens <= 200);
   assert.ok(!pass2.block.includes(g1Summary), 'Pass 2 compacts long summaries');
   assert.ok(pass2.block.includes('sections: ["§1","§2"]') && pass2.block.includes('role: "pinout check"'), 'Pass 2 preserves cues/roles while compacting summaries');
+});
+
+test('Pass-2 regressions: ReDoS/CPU <50ms bounds, prohibition semantics, namespace isolation, and compose exclusion', async (t) => {
+  const dir = mkTmp(t, 'p2-reg');
+  const host = runtime(dir);
+  const skillsJson = join(dir, 'skills.json');
+  writeFileSync(skillsJson, JSON.stringify([
+    { id: 'qr-code', name: 'qr-code', description: 'Generate QR code SVG or PNG images.', triggers: ['make a qr code', 'generate qr code'], body: 'QR code generator', tok: 80 },
+    { id: 'design-guide', name: 'design-guide', description: 'Stock typography and design guide.', triggers: ['typography rules', 'design guide'], body: 'Stock guide', tok: 80 },
+    { id: 'acme:design-guide', name: 'design-guide', namespace: 'acme', description: 'Acme corporate design guide.', triggers: ['acme design guide'], body: 'Acme rules', tok: 80 },
+    { id: 'deck-parent', name: 'deck-parent', description: 'Build slide deck presentations.', triggers: ['build slide deck'], body: 'Deck workflow', tok: 80, composes: ['design-guide'] },
+  ]));
+  await buildSkillIndex({ catalog: 'p2-cat', fromJson: skillsJson }, { runtime: host });
+
+  // 1. ReDoS #1: 8 KB trailing spaces in standalone "use ..." must stay <50ms without timeout
+  const t1Start = performance.now();
+  const rSpaces = await resolveSkills(
+    { message: 'use ' + ' '.repeat(8100) + ' qr code pdf chart diagram', harness: 'codex' },
+    { runtime: host, catalogs: ['p2-cat'], offline: true, deadlineMs: 50 },
+  );
+  const t1Ms = performance.now() - t1Start;
+  assert.equal(rSpaces.output.error, undefined, '8KB spaces must not time out');
+  assert.ok(t1Ms < 50, `8KB spaces took ${t1Ms.toFixed(1)}ms (expected <50ms)`);
+
+  // 2. ReDoS #2: 8 KB trailing dots in prohibited token must stay <50ms
+  const t2Start = performance.now();
+  const rDots = await resolveSkills(
+    { message: 'Do not use ' + '.'.repeat(8100) + 'a; make a qr code', harness: 'codex' },
+    { runtime: host, catalogs: ['p2-cat'], offline: true, deadlineMs: 50 },
+  );
+  const t2Ms = performance.now() - t2Start;
+  assert.equal(rDots.output.error, undefined, '8KB dots in prohibition must not time out');
+  assert.ok(t2Ms < 50, `8KB prohibition dots took ${t2Ms.toFixed(1)}ms (expected <50ms)`);
+
+  // 3. ReDoS #3: 8 KB dots inside ~/ path token must stay <50ms
+  const t3Start = performance.now();
+  const rPathDots = await resolveSkills(
+    { message: '~/a/' + '.'.repeat(8100) + 'x make a qr code', harness: 'codex' },
+    { runtime: host, catalogs: ['p2-cat'], offline: true, deadlineMs: 50 },
+  );
+  const t3Ms = performance.now() - t3Start;
+  assert.equal(rPathDots.output.error, undefined, '8KB path dots must not time out');
+  assert.ok(t3Ms < 50, `8KB path dots took ${t3Ms.toFixed(1)}ms (expected <50ms)`);
+
+  // 4. CPU amp #4: 600 prohibited tokens on a 2000-skill catalog must stay bounded & respect deadlineMs
+  const bigJson = join(dir, 'big-skills.json');
+  const bigSkills = [];
+  for (let i = 0; i < 2000; i++) {
+    bigSkills.push({
+      id: `skill-${i}`,
+      name: `skill-${i}`,
+      description: 'Common shared token alpha beta gamma workflow helper.',
+      body: 'Shared common text alpha beta gamma delta.',
+      tok: 60,
+    });
+  }
+  writeFileSync(bigJson, JSON.stringify(bigSkills));
+  await buildSkillIndex({ catalog: 'big-cat', fromJson: bigJson }, { runtime: host });
+  const manyProhib = Array.from({ length: 300 }, (_, i) => `Do not use alpha-${i}`).join('; ') + '; make something';
+  const t4Start = performance.now();
+  const rMany = await resolveSkills(
+    { message: manyProhib, harness: 'codex' },
+    { runtime: host, catalogs: ['big-cat'], offline: true, deadlineMs: 50 },
+  );
+  const t4Ms = performance.now() - t4Start;
+  assert.equal(rMany.output.error, undefined, 'capped prohibited candidates must stay under 50ms deadline');
+  assert.ok(t4Ms < 50, `300 prohibited clauses on 2k catalog took ${t4Ms.toFixed(1)}ms (expected <50ms)`);
+
+  // 5. Preservation & file-mutation clauses must NOT ban the skill itself
+  const rLeave = await resolveSkills(
+    { message: 'Leave the existing qr-code untouched; generate a new QR code', harness: 'codex' },
+    { runtime: host, catalogs: ['p2-cat'], offline: true },
+  );
+  assert.equal(rLeave.output.suggestions[0]?.id, 'qr-code', 'leave ... untouched must not ban qr-code skill');
+  const rEdit = await resolveSkills(
+    { message: 'Do not edit qr-code; generate a new QR code', harness: 'codex' },
+    { runtime: host, catalogs: ['p2-cat'], offline: true },
+  );
+  assert.equal(rEdit.output.suggestions[0]?.id, 'qr-code', 'file-mutation negation (edit) must not ban qr-code skill');
+
+  // 6a. Bare prohibition must NOT ban namespaced plugin sibling ("Instead of design-guide, use acme:design-guide")
+  const rNsContrast = await resolveSkills(
+    { message: 'Instead of design-guide, use acme:design-guide', harness: 'codex' },
+    { runtime: host, catalogs: ['p2-cat'], offline: true },
+  );
+  assert.equal(rNsContrast.output.suggestions[0]?.id, 'acme:design-guide');
+  assert.ok(!rNsContrast.output.suggestions.some(s => s.id === 'design-guide'));
+
+  // 6b. gsk:-prefixed prohibition must ban bare stock slug even when positive half mentions hyphenated noun
+  const rGskProhib = await resolveSkills(
+    { message: "Don't use $gsk:qr-code to make a qr-code SVG.", harness: 'codex' },
+    { runtime: host, catalogs: ['p2-cat'], offline: true },
+  );
+  assert.ok(!rGskProhib.output.suggestions.some(s => s.id === 'qr-code'), 'gsk:qr-code prohibition must ban bare qr-code');
+
+  // 7. Prohibited skill must NOT be resurrected as a composed child of deck-parent
+  const rCompProhib = await resolveSkills(
+    { message: 'Build slide deck, do not use design-guide', harness: 'codex' },
+    { runtime: host, catalogs: ['p2-cat'], offline: true },
+  );
+  assert.ok(!rCompProhib.output.suggestions.some(s => s.id === 'design-guide'), 'prohibited child must not be expanded via compose');
+  assert.equal(rCompProhib.output.compose?.groups[0]?.status, 'incomplete_required');
+
+  // 8. book-index compose expansion must expand bare disabled_skills to gsk: forms AND keep preloaded pins runnable
+  const gskBookJson = join(dir, 'gsk-book.json');
+  writeFileSync(gskBookJson, JSON.stringify([
+    { id: 'gsk:design-guide', name: 'design-guide', namespace: 'gsk', description: 'Stock guide.', body: 'Guide', tok: 80 },
+    { id: 'gsk:deck-parent', name: 'deck-parent', namespace: 'gsk', description: 'Deck parent.', body: 'Deck', tok: 80, composes: ['gsk:design-guide'] },
+    { id: 'gsk:preloaded-helper', name: 'preloaded-helper', namespace: 'gsk', description: 'Preloaded helper.', body: 'Helper', tok: 80 },
+    { id: 'gsk:preloaded-parent', name: 'preloaded-parent', namespace: 'gsk', description: 'Preloaded parent.', body: 'Parent', tok: 80, composes: ['gsk:preloaded-helper'] },
+  ]));
+  await buildSkillIndex({ catalog: 'gsk-book', fromJson: gskBookJson }, { runtime: host });
+  const bookStoreDir = join(host.paths.stateRoot, 'books', 'state', 'default');
+  mkdirSync(bookStoreDir, { recursive: true });
+  writeFileSync(join(bookStoreDir, 'book-index.json'), JSON.stringify({
+    store_id: 'default',
+    books: [
+      { shelf_slug: 'deck-book', title: 'Executive Slides Manual', visibility: 'public', sensitivity: 'public', concepts: ['slidecraft', 'storyboarding'], skill_slug: 'deck-parent' },
+      { shelf_slug: 'preload-book', title: 'Preload Compendium', visibility: 'public', sensitivity: 'public', concepts: ['preloadmagic', 'pincompat'], skill_slug: 'preloaded-parent' },
+    ],
+  }));
+  const emptyGsk = await resolveSkills({ message: 'unrelated qqqq', harness: 'codex' }, { runtime: host, catalogs: ['gsk-book'], offline: true });
+  const gateDis = { enabled: true, reason: null, activeStoreId: null, defaultStoreId: 'default', booksStateRoots: [host.paths.stateRoot], disabledSkills: ['design-guide'], audience: 'owner', initiativeLevel: 2 };
+  const bookDisGsk = applyBookIndexSurfacing(emptyGsk.output, emptyGsk.pending, {
+    stateRoot: host.paths.stateRoot,
+    runtime: host,
+    prompt: 'slidecraft storyboarding executive slides manual',
+    harness: 'codex',
+    catalogs: ['gsk-book'],
+    bookSurfacing: gateDis,
+  });
+  assert.ok(!bookDisGsk.output.suggestions.some(s => s.id === 'gsk:design-guide'), 'bare disabled_skills must block gsk: composed child in book-index');
+
+  const gatePreload = readBookSurfacingGate(host.paths.stateRoot, {}, 'codex', {}, null, {
+    audience: 'owner',
+    exclude: ['gsk:preloaded-helper'],
+  });
+  const bookPreloadOk = applyBookIndexSurfacing(emptyGsk.output, emptyGsk.pending, {
+    stateRoot: host.paths.stateRoot,
+    runtime: host,
+    prompt: 'preloadmagic pincompat preload compendium',
+    harness: 'codex',
+    catalogs: ['gsk-book'],
+    exclude: ['gsk:preloaded-helper'],
+    preloaded: ['gsk:preloaded-helper'],
+    bookSurfacing: { ...gatePreload, enabled: true, defaultStoreId: 'default', booksStateRoots: [host.paths.stateRoot] },
+  });
+  assert.equal(bookPreloadOk.output.compose?.groups[0]?.status, 'runnable', 'preloaded SessionStart pin in opts.exclude must not be treated as hidden in book-index compose');
 });

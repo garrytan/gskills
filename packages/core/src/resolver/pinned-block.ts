@@ -126,14 +126,37 @@ export function renderPinnedBlock(pins: readonly Pin[], opts: { harness?: string
   const isDepHostShadowed = (dep: string, parentNs?: string): boolean => {
     if (!opts.hostShadowed?.size) return false;
     if (dep.includes(':')) return isHostShadowedId(dep, opts.hostShadowed);
-    if (parentNs && parentNs !== 'gsk') return false;
+    if (parentNs && parentNs !== 'gsk') {
+      if (opts.known?.has(`${parentNs}:${dep}`) || !opts.known?.has(dep)) return false;
+    }
     return isHostShadowedId(dep, opts.hostShadowed);
   };
+  const reqMap = opts.requiredComposes ?? opts.composes;
+  const resolveNextKey = (dep: string, parentNs?: string): string | null => {
+    if (!reqMap) return null;
+    if (dep.includes(':')) return reqMap.has(dep) ? dep : null;
+    if (parentNs && reqMap.has(`${parentNs}:${dep}`)) return `${parentNs}:${dep}`;
+    if (reqMap.has(dep)) return dep;
+    if (!parentNs && reqMap.has(`gsk:${dep}`)) return `gsk:${dep}`;
+    return null;
+  };
   const hasShadowedRequiredDep = (p: Pin): boolean => {
-    if (!opts.hostShadowed?.size) return false;
-    const parentNs = p.name.includes(':') ? p.name.slice(0, p.name.indexOf(':')) : undefined;
-    const reqDeps = opts.requiredComposes ? (opts.requiredComposes.get(p.name) ?? []) : (opts.composes?.get(p.name) ?? []);
-    return reqDeps.some((d) => isDepHostShadowed(d, parentNs));
+    if (!opts.hostShadowed?.size || !reqMap?.size) return false;
+    const visited = new Set<string>([p.name]);
+    const stack: string[] = [p.name];
+    while (stack.length > 0) {
+      const cur = stack.pop()!;
+      const curNs = cur.includes(':') ? cur.slice(0, cur.indexOf(':')) : undefined;
+      for (const d of reqMap.get(cur) ?? []) {
+        if (isDepHostShadowed(d, curNs)) return true;
+        const nextKey = resolveNextKey(d, curNs);
+        if (nextKey && !visited.has(nextKey)) {
+          visited.add(nextKey);
+          stack.push(nextKey);
+        }
+      }
+    }
+    return false;
   };
   const visible = (p: Pin) => opts.known!.has(p.name) && !isHostShadowedId(p.name, opts.hostShadowed) && !hasShadowedRequiredDep(p) && !(nonOwner && isOwnerOnly(p.name));
   const valid = pins.filter(visible);

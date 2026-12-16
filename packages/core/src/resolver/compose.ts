@@ -1807,14 +1807,14 @@ export async function resolveClaudeSkillActivation(
         else if (!s.includes(':')) hostShadowedSet.add(`gsk:${s}`);
       }
     }
+    if (found && others && found.meta.aud === 1) {
+      return { block: '', tokens: 0, skipped: 'withheld', diagnostics: [], commit: noop };
+    }
     if (found) {
       const foundCanon = canonicalPluginSkillId(found.meta);
       if (isHostShadowedId(found.meta.id, hostShadowedSet) || (foundCanon !== null && isHostShadowedId(foundCanon, hostShadowedSet))) {
-        return { block: '', tokens: 0, skipped: 'host_shadowed', diagnostics: [], commit: noop };
+        return { block: '', tokens: 0, skipped: others ? 'withheld' : 'host_shadowed', diagnostics: [], commit: noop };
       }
-    }
-    if (found && others && found.meta.aud === 1) {
-      return { block: '', tokens: 0, skipped: 'withheld', diagnostics: [], commit: noop };
     }
     if (!found || !found.meta.cmp?.length) {
       return { block: '', tokens: 0, skipped: 'no_composes', diagnostics: [], commit: recordCommit(0) };

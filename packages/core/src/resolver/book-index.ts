@@ -30,7 +30,8 @@ import {
 } from './block.js';
 import { readReceipt } from './catalog-files.js';
 import { createDisabledClaudePluginChecker, displayPluginSkillId, findLiveDocInCatalog } from './sources.js';
-import { queryTermsWithIntent, stripNegatedClauses } from './tokenize.js';
+import { queryTermsWithIntent, stripNegatedClausesDetailed } from './tokenize.js';
+import { extractProhibitedSkillIds } from './resolve.js';
 import {
   composeFixFor,
   expandComposedSkills,
@@ -115,6 +116,7 @@ export interface BookSurfacingContext {
   readonly defaultStoreId: string;
   readonly booksStateRoots?: readonly string[];
   readonly disabledSkills: readonly string[];
+  readonly excludedSkills?: readonly string[];
   readonly hostShadowedSkills?: readonly string[];
   readonly audience: 'owner' | 'others';
   readonly initiativeLevel: number;
@@ -326,14 +328,16 @@ export function readBookSurfacingGate(
   for (const s of opts.hiddenSkills ?? []) {
     if (typeof s === 'string' && s.trim()) disabledSet.add(stripSkillPrefix(s));
   }
+  const excludedSet = new Set<string>();
   for (const s of opts.exclude ?? []) {
-    if (typeof s === 'string' && s.trim()) disabledSet.add(stripSkillPrefix(s));
+    if (typeof s === 'string' && s.trim()) excludedSet.add(stripSkillPrefix(s));
   }
   const hostShadowedSet = new Set<string>();
   for (const s of opts.hostShadowedSkills ?? []) {
     if (typeof s === 'string' && s.trim()) hostShadowedSet.add(stripSkillPrefix(s));
   }
   const disabledSkills = [...disabledSet].sort();
+  const excludedSkills = [...excludedSet].sort();
   const hostShadowedSkills = [...hostShadowedSet].sort();
 
   // Guard 1: Authenticated audience: owner (Hermes/multi-sender fail-closed)
@@ -417,6 +421,7 @@ export function readBookSurfacingGate(
     defaultStoreId,
     booksStateRoots,
     disabledSkills,
+    ...(excludedSkills.length ? { excludedSkills } : {}),
     ...(hostShadowedSkills.length ? { hostShadowedSkills } : {}),
     audience,
     initiativeLevel,
@@ -965,27 +970,45 @@ export function applyBookIndexSurfacing(
       }
     }
 
-    // Mirror resolveSkills negation stripping: never surface a book for a pure prohibition.
-    const positivePrompt = stripNegatedClauses(params.prompt);
+    // Mirror resolveSkills negation stripping: never surface a book for a pure prohibition or prohibited skill.
+    const { text: positivePrompt, prohibited: prohibitedNegations } = stripNegatedClausesDetailed(params.prompt);
     const positiveTerms = queryTermsWithIntent(positivePrompt).terms;
     if (positivePrompt !== params.prompt && positiveTerms.length === 0 && !/[$@\/][A-Za-z0-9]/.test(positivePrompt)) {
       return { output: out, pending };
     }
+    const prohibitedIds = extractProhibitedSkillIds(prohibitedNegations, positivePrompt, opened.views, checkDeadline);
 
     // Mirror resolveSkills 50% pacing:
     // past 50% session spend with no skill suggestions, only strong title/slug matches qualify.
     const requireStrong =
       sessionTokenBudget > 0 && spentFrac >= 0.5 && out.suggestions.length === 0;
-    const effectiveHostShadowed = new Set<string>();
-    for (const s of [...(bookSurfacing.hostShadowedSkills ?? []), ...(params.runtime?.hostShadowedSkills ?? [])]) {
-      if (typeof s !== 'string' || !s.trim()) continue;
-      const t = s.trim();
-      effectiveHostShadowed.add(t);
-      if (t.startsWith('gsk:')) effectiveHostShadowed.add(t.slice(4));
-      else if (!t.includes(':')) effectiveHostShadowed.add(`gsk:${t}`);
-    }
+    const expandStockSet = (items: Iterable<string>): Set<string> => {
+      const set = new Set<string>();
+      for (const s of items) {
+        if (typeof s !== 'string' || !s.trim()) continue;
+        const t = s.trim();
+        set.add(t);
+        if (t.startsWith('gsk:')) set.add(t.slice(4));
+        else if (!t.includes(':')) set.add(`gsk:${t}`);
+      }
+      return set;
+    };
+    const effectiveHostShadowed = expandStockSet([
+      ...(bookSurfacing.hostShadowedSkills ?? []),
+      ...(params.runtime?.hostShadowedSkills ?? []),
+    ]);
+    const composeHidden = expandStockSet([
+      ...(params.hidden ?? []),
+      ...bookSurfacing.disabledSkills,
+    ]);
     const matchDisabled = new Set<string>(bookSurfacing.disabledSkills.map(stripSkillPrefix));
-    for (const s of [...(params.hidden ?? []), ...(params.exclude ?? []), ...effectiveHostShadowed]) {
+    for (const s of [
+      ...(bookSurfacing.excludedSkills ?? []),
+      ...(params.hidden ?? []),
+      ...(params.exclude ?? []),
+      ...effectiveHostShadowed,
+      ...prohibitedIds,
+    ]) {
       if (typeof s === 'string' && s.trim()) matchDisabled.add(stripSkillPrefix(s));
     }
     const match = matchBookIndex(positivePrompt, index, {
@@ -1083,8 +1106,8 @@ export function applyBookIndexSurfacing(
         config: composeSettings,
         harness: params.harness,
         others: false,
-        excluded: new Set(params.exclude ?? []),
-        hidden: new Set([...(params.hidden ?? []), ...bookSurfacing.disabledSkills]),
+        excluded: new Set([...(params.exclude ?? []), ...prohibitedIds]),
+        hidden: composeHidden,
         ...(effectiveHostShadowed.size ? { hostShadowed: effectiveHostShadowed } : {}),
         ...(params.runtime?.hostShadowedReasons ? { hostShadowedReasons: params.runtime.hostShadowedReasons } : {}),
         ...(params.runtime?.rebuildCommandPrefix ? { rebuildCommandPrefix: params.runtime.rebuildCommandPrefix } : {}),

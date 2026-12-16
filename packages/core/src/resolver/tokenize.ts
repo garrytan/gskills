@@ -183,33 +183,45 @@ const PAREN_CONTRAST_RE = new RegExp(
  * while preserving positive goals, additive phrasing ("not only ... but also"),
  * and non-prohibitive domain phrasing.
  */
-export function stripNegatedClausesDetailed(text: string): { text: string; stripped: string } {
-  if (!NEGATION_FAST_RE.test(text)) return { text, stripped: '' };
+// Only imperative/gerund clauses that forbid invoking/routing a skill (or name a direct sigil)
+// ban a skill ID; file-preservation ("leave X untouched") and file-mutation ("don't edit X") clauses
+// strip noise from BM25 without banning the skill itself.
+const SKILL_PROHIB_CLAUSE_RE = /^(?:do\s+not|don['’]t|never|no\s+need\s+to|without|avoid|skip)\s+(?:(?:ever|also|automatically|silently|directly)\s+)?(?:(?:us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?|enable|activate|suggest|recommend|mention)\b|[$@\/][a-z0-9])/i;
+
+export function stripNegatedClausesDetailed(text: string): { text: string; stripped: string; prohibited: string } {
+  if (!NEGATION_FAST_RE.test(text)) return { text, stripped: '', prohibited: '' };
   const removed: string[] = [];
+  const prohibited: string[] = [];
+  const recordClause = (clause: string, alwaysProhibit: boolean) => {
+    removed.push(clause);
+    if (alwaysProhibit || SKILL_PROHIB_CLAUSE_RE.test(clause.trimStart())) {
+      prohibited.push(clause);
+    }
+  };
   let out = text.replace(IMPERATIVE_NEG_RE, (match, prevWord?: string) => {
     if (prevWord) {
       const w = prevWord.trim().toLowerCase();
       if (SUBJECT_BEFORE_NEG.has(w)) return match;
-      removed.push(match.slice(prevWord.length));
+      recordClause(match.slice(prevWord.length), false);
       return prevWord;
     }
-    removed.push(match);
+    recordClause(match, false);
     return ' ';
   });
-  out = out.replace(GERUND_NEG_RE, (match) => { removed.push(match); return ' '; });
+  out = out.replace(GERUND_NEG_RE, (match) => { recordClause(match, false); return ' '; });
   out = out.replace(PRESERVE_NEG_RE, (match) => { removed.push(match); return ' '; });
   const isDefinitionalQ = /^\s*(?:why|what|when|how|is|are|does|do)\b[^?!.]*\?\s*$/i.test(text);
   if (!isDefinitionalQ) {
-    out = out.replace(CONTRAST_ALT_RE, (match) => { removed.push(match); return ' '; });
-    out = out.replace(PAREN_CONTRAST_RE, (match) => { removed.push(match); return ' '; });
+    out = out.replace(CONTRAST_ALT_RE, (match) => { recordClause(match, true); return ' '; });
+    out = out.replace(PAREN_CONTRAST_RE, (match) => { recordClause(match, true); return ' '; });
     out = out.replace(BARE_CONTRAST_RE, (match, offset: number, src: string) => {
       const before = src.slice(Math.max(0, offset - 40), offset);
       if (/\b(?:read|reads|sound|sounds|feel|feels|look|looks)\s+like\b[^.!?;\n]*$/i.test(before)) return match;
-      removed.push(match);
+      recordClause(match, true);
       return ' ';
     });
   }
-  return { text: out, stripped: removed.join(' ; ') };
+  return { text: out, stripped: removed.join(' ; '), prohibited: prohibited.join(' ; ') };
 }
 
 export function stripNegatedClauses(text: string): string {
@@ -246,7 +258,12 @@ function extractInlinePassiveSpans(text: string): { cleaned: string; spans: stri
     while ((m = re.exec(text)) !== null) {
       const rawTok = m[1]!;
       const start = m.index + m[0].length - rawTok.length;
-      const tok = isSlashPath ? rawTok.replace(/\.+$/, '') : rawTok;
+      let tok = rawTok;
+      if (isSlashPath) {
+        let end = tok.length;
+        while (end > 0 && tok.charCodeAt(end - 1) === 46) end--;
+        if (end !== tok.length) tok = tok.slice(0, end);
+      }
       if (!tok || (isSlashPath && !tok.includes('/'))) continue;
       ranges.push([start, start + tok.length, tok, isSlashPath]);
     }

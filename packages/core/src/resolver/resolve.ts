@@ -78,6 +78,174 @@ import { readBounded } from './fsutil.js';
 import { cosine, embedQuery, readCatalogVectors, RRF_K, turnEmbedder, vectorFloor, vectorsOutdated, VECTOR_DEADLINE_RESERVE_MS, VECTOR_WAIT_MS, type CatalogVectors, type EmbedSkipCode, type QueryOutcome } from './vectors.js';
 
 export const SCHEMA_VERSION = 1;
+
+const MAX_PROHIB_CANDIDATES = 64;
+const PROHIB_TARGET_RE = /(?:(?:do\s+not|don['’]t|never|avoid|skip|without|no\s+need\s+to)\s+(?:(?:ever|also|automatically|silently|directly)\s+)?(?:(?:us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?|enable|activate|suggest|recommend|mention)\s+)?|(?:rather\s+than|instead\s+of|[,;—–(]\s*not)\s+(?:(?:us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?)\s+)?)[$@\/]?([\p{L}\p{N}_-][\p{L}\p{N}_:.-]*)/giu;
+
+function stripTrailingColonDot(raw: string): string {
+  let end = raw.length;
+  while (end > 0) {
+    const ch = raw.charCodeAt(end - 1);
+    if (ch !== 58 && ch !== 46) break;
+    end--;
+  }
+  return end === raw.length ? raw : raw.slice(0, end);
+}
+
+/**
+ * Resolve explicit skill prohibitions and contrasts to catalog skill IDs with bounded
+ * candidate count, O(k) trimming, name-field posting filtering, and periodic deadline checks.
+ */
+export function extractProhibitedSkillIds(
+  prohibitedText: string,
+  positiveText: string,
+  views: readonly { ix: IndexReader }[],
+  check?: () => void,
+): Set<string> {
+  const prohibitedIds = new Set<string>();
+  if (!prohibitedText || views.length === 0) return prohibitedIds;
+  const prohibNorm = prohibitedText.normalize('NFKC').toLowerCase();
+  const posNorm = positiveText.normalize('NFKC').toLowerCase();
+  const prohibCands: string[] = [];
+  const candSeen = new Set<string>();
+  const addCand = (raw: string) => {
+    if (prohibCands.length >= MAX_PROHIB_CANDIDATES) return;
+    const tok = stripTrailingColonDot(raw);
+    if (tok.length < 2 || candSeen.has(tok)) return;
+    candSeen.add(tok);
+    prohibCands.push(tok);
+  };
+  for (const tok of extractSelectorCandidates(prohibNorm)) addCand(tok);
+  if (prohibCands.length < MAX_PROHIB_CANDIDATES) {
+    PROHIB_TARGET_RE.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = PROHIB_TARGET_RE.exec(prohibNorm)) !== null) {
+      addCand(m[1] ?? '');
+      if (prohibCands.length >= MAX_PROHIB_CANDIDATES) break;
+    }
+  }
+  if (prohibCands.length === 0) return prohibitedIds;
+
+  const hasPositiveInvoke = (tok: string): boolean => {
+    const esc = tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(
+      '(?:^|[\\s(,;\'"`—–])(?:[$@\\/]|(?:use|run|invoke|load|call|apply|skill)\\s+(?:the\\s+)?)'
+      + esc
+      + '(?=$|[\\s),;:\'"`!?]|\\.(?=\\s|$))',
+      'i',
+    ).test(posNorm);
+  };
+  const addProhibitedDoc = (ix: IndexReader, d: number, tok: string) => {
+    const pm = ix.meta(d);
+    const idLow = pm.id.normalize('NFKC').toLowerCase();
+    const nameLow = pm.name.normalize('NFKC').toLowerCase();
+    const disp = displayPluginSkillId(pm);
+    const dispLow = disp.normalize('NFKC').toLowerCase();
+    const bareFromGsk = tok.startsWith('gsk:') ? tok.slice(4) : null;
+    let matches = false;
+    if (tok.includes(':')) {
+      if (idLow === tok || dispLow === tok) {
+        matches = true;
+      } else if (bareFromGsk && (!pm.ns || pm.ns === 'gsk') && (idLow === bareFromGsk || nameLow === bareFromGsk || dispLow === bareFromGsk)) {
+        matches = true;
+      }
+    } else if (idLow === tok || dispLow === tok || idLow === `gsk:${tok}` || dispLow === `gsk:${tok}`) {
+      matches = true;
+    } else if (nameLow === tok && (!pm.ns || pm.ns === 'gsk')) {
+      matches = true;
+    }
+    if (!matches) return;
+    if (
+      hasPositiveInvoke(pm.id)
+      || hasPositiveInvoke(disp)
+      || ((!pm.ns || pm.ns === 'gsk') && (hasPositiveInvoke(pm.name) || hasPositiveInvoke(`gsk:${pm.name}`)))
+    ) {
+      return;
+    }
+    prohibitedIds.add(pm.id);
+    const pc = canonicalPluginSkillId(pm);
+    if (pc) prohibitedIds.add(pc);
+    if (disp) prohibitedIds.add(disp);
+  };
+
+  const activeCands = prohibCands.filter((tok) => !hasPositiveInvoke(tok));
+  if (activeCands.length === 0) return prohibitedIds;
+
+  for (const l of views) {
+    check?.();
+    if (l.ix.isMetaOnly) {
+      // Metadata-only readers (e.g. book-index surfacing) lack term dictionaries: use O(1) docOfId
+      // plus a single bounded metadata pass for display/plugin name matches.
+      const candSet = new Set<string>(activeCands);
+      const bareToTok = new Map<string, string>();
+      for (const tok of activeCands) {
+        if (tok.startsWith('gsk:')) {
+          const bare = tok.slice(4);
+          if (bare.length >= 2) bareToTok.set(bare, tok);
+        }
+        const dExact = l.ix.docOfId(tok, check);
+        if (dExact >= 0) addProhibitedDoc(l.ix, dExact, tok);
+        if (!tok.includes(':')) {
+          const dGsk = l.ix.docOfId(`gsk:${tok}`, check);
+          if (dGsk >= 0) addProhibitedDoc(l.ix, dGsk, tok);
+        } else if (tok.startsWith('gsk:')) {
+          const bare = tok.slice(4);
+          if (bare.length >= 2) {
+            const dBare = l.ix.docOfId(bare, check);
+            if (dBare >= 0) addProhibitedDoc(l.ix, dBare, tok);
+          }
+        }
+      }
+      for (let d = 0; d < l.ix.n; d++) {
+        if ((d & 63) === 0) check?.();
+        const pm = l.ix.meta(d);
+        const nameLow = pm.name.normalize('NFKC').toLowerCase();
+        const dispLow = displayPluginSkillId(pm).normalize('NFKC').toLowerCase();
+        const tok = candSet.has(dispLow)
+          ? dispLow
+          : candSet.has(nameLow)
+            ? nameLow
+            : bareToTok.get(nameLow) ?? bareToTok.get(dispLow);
+        if (tok) addProhibitedDoc(l.ix, d, tok);
+      }
+      continue;
+    }
+    for (const tok of activeCands) {
+      check?.();
+      const bareFromGsk = tok.startsWith('gsk:') ? tok.slice(4) : null;
+      const lookupTokens = bareFromGsk && bareFromGsk.length >= 2 ? [tok, bareFromGsk] : [tok];
+      for (const lt of lookupTokens) {
+        const dExact = l.ix.docOfId(lt, check);
+        if (dExact >= 0) addProhibitedDoc(l.ix, dExact, tok);
+        if (!lt.includes(':')) {
+          const dGsk = l.ix.docOfId(`gsk:${lt}`, check);
+          if (dGsk >= 0) addProhibitedDoc(l.ix, dGsk, tok);
+        }
+        const ti = l.ix.termIndex(`${EXACT_NAME_PREFIX}${lt}`);
+        if (ti >= 0) {
+          const docs = l.ix._postingsView(ti).docs;
+          for (let i = 0; i < docs.length; i++) {
+            if ((i & 63) === 0) check?.();
+            addProhibitedDoc(l.ix, docs[i]!, tok);
+          }
+        }
+        const lex = lexTerms(lt);
+        if (lex.length > 0) {
+          const t0 = l.ix.termIndex(lex[0]!);
+          if (t0 >= 0) {
+            const { docs, tfs } = l.ix._postingsView(t0);
+            for (let i = 0; i < docs.length; i++) {
+              if ((i & 63) === 0) check?.();
+              if (tfs[i * 3]! === 0) continue;
+              addProhibitedDoc(l.ix, docs[i]!, tok);
+            }
+          }
+        }
+      }
+    }
+  }
+  return prohibitedIds;
+}
 export const MESSAGE_CAP_BYTES = 8192;
 export { EXCLUDE_MAX, MATCH_STRENGTHS, TOP_K_DEFAULT, TOP_K_MAX, type MatchStrength };
 export const RESUGGEST_AFTER_TURNS = 10;
@@ -654,7 +822,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     // Strip prohibitive negation clauses ONCE up front before starting vector retrieval
     // or lexical ranking so pure/polite prohibitions (e.g. "Please do not run the PDF builder.")
     // never embed negated phrasing or fall back to resurrecting the cancelled prior task.
-    const { text: positiveMessage, stripped: strippedNegations } = stripNegatedClausesDetailed(input.message);
+    const { text: positiveMessage, prohibited: prohibitedNegations } = stripNegatedClausesDetailed(input.message);
     const positiveQuery = queryTermsWithIntent(positiveMessage);
     const negatedAll = positiveMessage !== input.message
       && positiveQuery.terms.length === 0
@@ -788,56 +956,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       opts.runtime.hostShadowedReasons || opts.hostShadowedReasons
         ? { ...(opts.runtime.hostShadowedReasons ?? {}), ...(opts.hostShadowedReasons ?? {}) }
         : undefined;
-    const prohibitedIds = new Set<string>();
-    if (strippedNegations) {
-      const strippedNorm = strippedNegations.normalize('NFKC').toLowerCase();
-      const posNormForReask = positiveMessage.normalize('NFKC').toLowerCase();
-      const prohibCands = new Set<string>(extractSelectorCandidates(strippedNorm));
-      const PROHIB_TARGET_RE = /(?:(?:do\s+not|don['’]t|never|avoid|skip|without|no\s+need\s+to)\s+(?:(?:ever|also|automatically|silently|directly)\s+)?(?:(?:us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?|suggest|recommend|mention)\s+)?|(?:rather\s+than|instead\s+of|[,;—–(]\s*not)\s+(?:(?:us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?)\s+)?)[$@\/]?([\p{L}\p{N}_-][\p{L}\p{N}_:.-]*)/giu;
-      for (const m of strippedNorm.matchAll(PROHIB_TARGET_RE)) {
-        const tok = (m[1] ?? '').replace(/[:.]+$/, '');
-        if (tok.length >= 2) prohibCands.add(tok);
-      }
-      const hasPositiveSigil = (tok: string): boolean => {
-        const esc = tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        return new RegExp('(?:^|[\\s(,;\'"`])[$@\\/]' + esc + '(?=$|[\\s),;:\'"`!?]|\\.(?=\\s|$))', 'i').test(posNormForReask);
-      };
-      const addProhibitedDoc = (l: Loaded, d: number, tok: string) => {
-        const pm = l.ix.meta(d);
-        const idLow = pm.id.normalize('NFKC').toLowerCase();
-        const nameLow = pm.name.normalize('NFKC').toLowerCase();
-        const dispLow = displayPluginSkillId(pm).normalize('NFKC').toLowerCase();
-        if (idLow !== tok && nameLow !== tok && dispLow !== tok && idLow !== `gsk:${tok}` && dispLow !== `gsk:${tok}`) return;
-        if (hasPositiveSigil(pm.id) || hasPositiveSigil(pm.name)) return;
-        prohibitedIds.add(pm.id);
-        const pc = canonicalPluginSkillId(pm);
-        if (pc) prohibitedIds.add(pc);
-        const pd = displayPluginSkillId(pm);
-        if (pd) prohibitedIds.add(pd);
-      };
-      for (const tok of prohibCands) {
-        if (hasPositiveSigil(tok)) continue;
-        for (const l of loaded) {
-          const dExact = l.ix.docOfId(tok, check);
-          if (dExact >= 0) addProhibitedDoc(l, dExact, tok);
-          if (!tok.includes(':')) {
-            const dGsk = l.ix.docOfId(`gsk:${tok}`, check);
-            if (dGsk >= 0) addProhibitedDoc(l, dGsk, tok);
-          }
-          const ti = l.ix.termIndex(`${EXACT_NAME_PREFIX}${tok}`);
-          if (ti >= 0) {
-            for (const d of l.ix._postingsView(ti).docs) addProhibitedDoc(l, d, tok);
-          }
-          const lex = lexTerms(tok);
-          if (lex.length > 0) {
-            const t0 = l.ix.termIndex(lex[0]!);
-            if (t0 >= 0) {
-              for (const d of l.ix._postingsView(t0).docs) addProhibitedDoc(l, d, tok);
-            }
-          }
-        }
-      }
-    }
+    const prohibitedIds = extractProhibitedSkillIds(prohibitedNegations, positiveMessage, loaded, check);
     const excluded = new Set([...input.exclude, ...hiddenAll, ...hostShadowedSet, ...prohibitedIds, ...(opts.preloaded ?? [])]);
     const isShadowed = (id: string, c: number): boolean => {
       const mId = id;
@@ -1090,6 +1209,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       };
     };
 
+    const composeExcluded = new Set([...input.exclude, ...prohibitedIds]);
     if (!gated && !pick && !settings.compose.disabled && picked.length >= 2) {
       promoteComposingParents({
         loaded,
@@ -1097,7 +1217,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         config: settings.compose,
         harness: input.harness,
         others,
-        excluded: new Set(input.exclude),
+        excluded: composeExcluded,
         hidden: new Set(hiddenAll),
         ...(hostShadowedSet.size ? { hostShadowed: hostShadowedSet } : {}),
         ...(hostShadowedReasons ? { hostShadowedReasons } : {}),
@@ -1147,7 +1267,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         config: settings.compose,
         harness: input.harness,
         others,
-        excluded: new Set(input.exclude),
+        excluded: composeExcluded,
         hidden: new Set(hiddenAll),
         ...(hostShadowedSet.size ? { hostShadowed: hostShadowedSet } : {}),
         ...(hostShadowedReasons ? { hostShadowedReasons } : {}),

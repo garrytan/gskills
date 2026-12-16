@@ -577,8 +577,8 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
         const rt = req.runtime ?? defaultRuntime;
         const h = req.harness ?? defaultHarness;
         const cats = req.catalogs ?? defaultCatalogs;
-        const expandedHidden = new Set<string>(req.hiddenIds ?? (rt.hiddenSkills ?? []));
-        for (const s of rt.hostShadowedSkills ?? []) {
+        const expandedHidden = new Set<string>();
+        for (const s of [...(req.hiddenIds ?? []), ...(rt.hiddenSkills ?? []), ...(rt.hostShadowedSkills ?? [])]) {
           if (!s) continue;
           expandedHidden.add(s);
           if (s.startsWith('gsk:')) expandedHidden.add(s.slice(4));
@@ -615,7 +615,7 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
       const shadowOutput = r.shadowOutput;
       let pending = req.shadow ? null : (r.pending ?? null);
 
-      if (req.bookSurfacing?.enabled) {
+      if (req.bookSurfacing?.enabled && req.audience !== 'others') {
         const remainingMs = req.deadlineMs - (performance.now() - t0);
         if (remainingMs >= 5) {
           try {
@@ -639,7 +639,7 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
               catalogs: cats,
               pathRouted,
               exclude,
-              hidden: rt.hiddenSkills,
+              hidden: [...(req.hidden ?? []), ...(rt.hiddenSkills ?? [])],
               preloaded: req.preloaded,
               minMatchStrength,
               deadlineMs: Math.max(1, remainingMs - 2),
