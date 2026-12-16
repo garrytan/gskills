@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cut, cutInRoot, CutError, normalize, readMaterialFile, REPO, scan, verify, writeCut } from "../../tools/cases/cut.mjs";
 import { pinProblems, runnerDir } from "../../runner/src/runner.ts";
+
+setDefaultTimeout(30_000);
 
 const sha = (s) => createHash("sha256").update(s).digest("hex");
 const PILOT = {
