@@ -315,14 +315,14 @@ git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install
 Say something like: "Crossfire this onboarding plan against what the team asked for."
 
 - **Skill:** [cross-modal-eval](../skills/cross-modal-eval/SKILL.md), in the publishing-checks set. Crossfire (cross-modal-eval): have models from several AI labs independently score a substantial piece of work (a report, a plan, an agent skill, a document, a set of...
-- **Works:** standalone (no GBrain needed; included in a default 108-skill standalone install).
+- **Works:** standalone (no GBrain needed; included in a default 109-skill standalone install).
 - **It needs:** The file or files to evaluate, the task brief they should satisfy, and API keys for models from at least two AI labs (or run scripts/eval.mjs --plan offline first to preview the panel and digests).
 - **Saves to your brain:** no.
 - **If the agent doesn't pick it:** say "use cross-modal-eval".
 - **Already installed:** included in a full standalone install; if you narrowed sets or linked GBrain, upgrade then run `gskills add publishing-checks`.
 
 ```bash
-# Full standalone install (all 108 standalone skills, includes cross-modal-eval):
+# Full standalone install (all 109 standalone skills, includes cross-modal-eval):
 git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes
 # Or narrower standalone first install (only default + publishing-checks standalone skills):
 git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes --set publishing-checks
