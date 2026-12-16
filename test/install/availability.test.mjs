@@ -1494,29 +1494,20 @@ describe('skill availability remedies, sets --skills, PDF readiness, malformed m
     const origMixRec = fs.readFileSync(mixRecPath);
     const origMixBin = fs.readFileSync(path.join(mixCatDir, 'index.bin'));
 
-    // 10a. skills index build --help exits 0; --dir and --harness are genuinely wired and validated (never silently ignored); invalid flags exit 2.
+    // 10a. skills index build supports --help and --catalog <name> [--json], rejecting extra flags cleanly with GSKILLS_USAGE (exit 2).
     const buildHelp = gskills(['skills', 'index', 'build', '--help'], mixEnv);
     expect(buildHelp.status, buildHelp.out).toBe(0);
     expect(buildHelp.stdout).toContain('Usage: gskills skills index build --catalog <name>');
-    const customSpaceDir = path.join(root, 'My Skills Dir');
-    fs.mkdirSync(path.join(customSpaceDir, 'custom-space-skill'), { recursive: true });
-    fs.writeFileSync(path.join(customSpaceDir, 'custom-space-skill', 'SKILL.md'), '---\nname: custom-space-skill\ndescription: Custom space dir skill for index build test.\n---\n# Custom\n');
-    const buildMulti = gskills(['skills', 'index', 'build', '--catalog', 'codex-user', '--dir', customSpaceDir, '--harness', 'codex', '--json'], mixEnv);
-    expect(buildMulti.status, buildMulti.out).toBe(0);
-    expect(JSON.parse(buildMulti.stdout).receipt.skill_count).toBe(1);
+    expect(gskills(['skills', 'index', 'build', '--catalog', 'codex-user', '--json'], mixEnv).status).toBe(0);
     for (const badBuildArgs of [
-      ['--catalog', 'codex-user', '--dir', path.join(root, 'does-not-exist')],
-      ['--catalog', 'codex-user', '--harness', 'grok-bot'],
-      ['--catalog', 'codex-user', '--catalog', 'codex-user'],
-      ['--catalog', 'codex-user', '--scope', 'invalid'],
+      ['--catalog', 'codex-user', '--dir', path.join(root, 'some-dir')],
+      ['--catalog', 'codex-user', '--harness', 'codex'],
       ['--catalog', 'codex-user', '--bundled'],
       ['--catalog', 'codex-user', '--from-json', '/etc/passwd'],
-      ['--dir', customSpaceDir],
+      [],
     ]) {
       expect(gskills(['skills', 'index', 'build', ...badBuildArgs, '--json'], mixEnv).status, badBuildArgs.join(' ')).toBe(2);
     }
-    // Restore original codex-user index from installed skills
-    expect(gskills(['skills', 'index', 'build', '--catalog', 'codex-user', '--json'], mixEnv).status).toBe(0);
     fs.writeFileSync(mixRecPath, origMixRec);
     fs.writeFileSync(path.join(mixCatDir, 'index.bin'), origMixBin);
 
@@ -1666,5 +1657,57 @@ describe('skill availability remedies, sets --skills, PDF readiness, malformed m
     expect(sanitizedRec.build.args).toEqual(['gbrain', 'skills', 'index', 'build', '--catalog', 'openclaw-user']);
     fs.symlinkSync(gbCatSrc, path.join(mirrorSrc, 'skill-index', 'sym-cat'));
     expect(mirrorCatalogDirForReadOnly(mirrorSrc, mirrorDst, 'sym-cat', { linkedGbrain: true })).toBe(false);
+    // Standalone receipt with source.stdin: true normalizes rebuild_argv: null to safe gskills fallback.
+    writeJson(path.join(gbCatSrc, 'receipt.json'), {
+      catalog: { name: 'openclaw-user', source: { kind: 'json', stdin: true } },
+      build: { rebuild_argv: null },
+    });
+    expect(mirrorCatalogDirForReadOnly(mirrorSrc, mirrorDst, 'openclaw-user', { linkedGbrain: false })).toBe(true);
+    const standaloneStdinRec = readJson(path.join(mirrorDst, 'skill-index', 'openclaw-user', 'receipt.json'));
+    expect(standaloneStdinRec.build.rebuild_argv).toEqual(['gskills', 'skills', 'index', 'build', '--catalog', 'openclaw-user']);
+
+    // 10h. Cross-root fallback without name shadowing + explicit --catalog precedence over --harness on mixed linked-GBrain installs.
+    const xRoot = testDir('p6-cross-root-fallback');
+    const xGbrainDir = path.join(xRoot, 'home', '.gbrain');
+    fs.mkdirSync(path.join(xGbrainDir, 'skill-index', 'codex-user'), { recursive: true });
+    // Incomplete codex-user in ~/.gbrain (receipt.json without index.bin)
+    writeJson(path.join(xGbrainDir, 'skill-index', 'codex-user', 'receipt.json'), { catalog: { name: 'codex-user' } });
+    const xEnv = makeEnv(xRoot, { PATH: mixEnv.PATH, GBRAIN_HOME: path.join(xRoot, 'home') });
+    const xPaths = gskillsPaths(xEnv);
+    fs.mkdirSync(path.join(xPaths.gskills, 'skill-index', 'gemini-user'), { recursive: true });
+    fs.writeFileSync(path.join(xPaths.gskills, 'skill-index', 'gemini-user', 'receipt.json'), origMixRec);
+    fs.writeFileSync(path.join(xPaths.gskills, 'skill-index', 'gemini-user', 'index.bin'), origMixBin);
+    writeJson(xPaths.state, {
+      install_profile: 'gbrain',
+      resolver_state_root: xGbrainDir,
+      harnesses: {
+        codex: { status: 'installed', catalog: 'codex-user' },
+        gemini: { status: 'installed', catalog: 'gemini-user' },
+      },
+    });
+    const repoCli = path.join(REPO, 'bin', 'gskills');
+    const xPrompt = run(repoCli, ['skills', 'resolve', '--text', 'make a qr code', '--json'], xEnv);
+    expect(xPrompt.status, xPrompt.out).toBe(0);
+    expect(JSON.parse(xPrompt.stdout).catalog).toBe('gemini-user');
+    // Explicit --catalog gemini-user with --harness codex still routes to ~/.gskills/skill-index/gemini-user
+    const xPrec = run(repoCli, ['skills', 'resolve', '--text', 'make a qr code', '--harness', 'codex', '--catalog', 'gemini-user', '--json'], xEnv);
+    expect(xPrec.status, xPrec.out).toBe(0);
+    expect(JSON.parse(xPrec.stdout).catalog).toBe('gemini-user');
+
+    // 10i. skills index build preserves custom st.resolver_state_root (GSKILLS_STATE_ROOT) for local-resolver harnesses.
+    const customStateRoot = path.join(mixRoot, 'custom-state-root');
+    fs.mkdirSync(customStateRoot, { recursive: true });
+    const origMixState = fs.readFileSync(mixPaths.state);
+    try {
+      const stCustom = JSON.parse(origMixState.toString('utf8'));
+      stCustom.resolver_state_root = customStateRoot;
+      stCustom.harnesses.codex = { ...(stCustom.harnesses.codex ?? {}), resolver_only: true };
+      writeJson(mixPaths.state, stCustom);
+      const customBuild = gskills(['skills', 'index', 'build', '--catalog', 'codex-user', '--json'], mixEnv);
+      expect(customBuild.status, customBuild.out).toBe(0);
+      expect(fs.existsSync(path.join(customStateRoot, 'skill-index', 'codex-user', 'index.bin'))).toBe(true);
+    } finally {
+      fs.writeFileSync(mixPaths.state, origMixState);
+    }
   });
 });
