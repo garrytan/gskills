@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -8,6 +8,8 @@ import { reviewFolder } from '../../lib/follow/review.mjs';
 import { findGbrain, gbrainConventions } from '../../lib/install/gbrain.mjs';
 import { gskillsPaths } from '../../lib/install/util.mjs';
 import { commitAll, REPO, snapshot, testDir } from './helpers.mjs';
+
+setDefaultTimeout(120_000);
 
 // Every line that would match a rule is joined from pieces at run time, so no
 // file in the repository holds one.

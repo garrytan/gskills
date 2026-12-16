@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { execFile, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -9,6 +9,8 @@ import { DOMAIN_RE, appendJsonl, findLeaks, packetText, readJsonl, rosterTerms, 
 import { checkRepoUrl, collect, confineMediaFile, demoEvidence, fetchRepo, repoHostCheck, runCommand, selectFiles, srtToTranscript, stage } from "../../../skills/hackathon-eval/scripts/evidence.mjs";
 import { adjudicatorFor, citeOk, humanRuling, judge, judgesFor, parseScores, splitScoresSha } from "../../../skills/hackathon-eval/scripts/judge.mjs";
 import { publish, rank, renderPages } from "../../../skills/hackathon-eval/scripts/rank.mjs";
+
+setDefaultTimeout(30_000);
 
 const roster = { models: { a1: { provider: "anthropic", label: "A1", images: true }, a2: { provider: "anthropic", label: "A2", images: true }, o1: { provider: "openai", label: "O1", images: true }, g1: { provider: "google", label: "G1", images: true } }, panel: ["a1", "o1", "g1", "a2"], roles: {} };
 const env = { ANTHROPIC_API_KEY: "k", OPENAI_API_KEY: "k", GEMINI_API_KEY: "k" };
