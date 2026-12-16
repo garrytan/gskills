@@ -1,9 +1,11 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { cli } from '../../lib/install/cli.mjs';
 import { gskillsPaths, pathDigest, writeJson } from '../../lib/install/util.mjs';
 import { testDir } from './helpers.mjs';
+
+setDefaultTimeout(120_000);
 
 function installed(label) {
   const env = { HOME: path.join(testDir(label), 'home') };

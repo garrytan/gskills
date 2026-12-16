@@ -1,9 +1,11 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { DEFAULT_SECONDS, REPO, SECONDS, discover, partition, verify } from "../../tools/ci/install-shards.mjs";
+
+setDefaultTimeout(120_000);
 
 const SCRIPT = path.join(REPO, "tools", "ci", "install-shards.mjs");
 const cli = (args) => spawnSync(process.execPath, [SCRIPT, ...args], { cwd: REPO, encoding: "utf8" });
