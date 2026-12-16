@@ -400,7 +400,7 @@ describe('the error contract', () => {
     // Escaped quotes, JSON-escaped env strings, truncated quotes, JSON/YAML colon secrets, Cookie/Basic/URL-@, and idempotency (no [REDACTED]]).
     const edgeInputs = [
       'https://example.com?api_key=' + envCanary + '&x=1',
-      'https://user:p@ss_' + envCanary + '@example.com/path',
+      ['https://', 'user', ':p@ss_', envCanary, '@example.com/path'].join(''),
       JSON.stringify({ cmd: 'GBRAIN_API_KEY="' + envCanary + '"' }),
       JSON.stringify({ cmd: 'GBRAIN_API_KEY="a\\"' + envCanary + '"' }),
       'GBRAIN_API_KEY="a\\"' + envCanary + '"',
