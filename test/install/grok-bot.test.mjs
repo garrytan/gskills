@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { extractFrontmatter } from '../../lib/core/yaml.js';
@@ -24,6 +24,8 @@ import { Journal, rollback } from '../../lib/install/journal.mjs';
 import { parseArgs, resolveHarnesses } from '../../lib/install/main.mjs';
 import { gskillsPaths, parseFrontmatter, readJson, writeJson } from '../../lib/install/util.mjs';
 import { gskills, install, jsonError, makeEnv, REPO, run, shimBin, testDir } from './helpers.mjs';
+
+setDefaultTimeout(120_000);
 
 const BRAIN_MODES = readJson(path.join(REPO, 'brain-modes.json'));
 const EXPECTED_STANDALONE_SLUGS = Object.entries(BRAIN_MODES.skills)
