@@ -1,6 +1,16 @@
-// Routing eval fixtures for skills/cross-modal-eval. Positive intents include a trigger phrase; null rows should load no skill.
+// Routing eval fixtures for skills/cross-modal-eval (Crossfire). Positive intents include a trigger phrase or canonical/alias name; null rows should load no skill.
 {"intent":"run a cross-model eval on the onboarding plan against what the team asked for","expected_skill":"cross-modal-eval"}
 {"intent":"multi-model eval of my new agent skill before I share it","expected_skill":"cross-modal-eval"}
 {"intent":"have other models grade this research report on accuracy and completeness","expected_skill":"cross-modal-eval"}
 {"intent":"does this achieve the goal? evaluate this against the task with a few different models","expected_skill":"cross-modal-eval"}
+{"intent":"Crossfire this","expected_skill":"cross-modal-eval"}
+{"intent":"crossfire","expected_skill":"cross-modal-eval"}
+{"intent":"run crossfire on this plan","expected_skill":"cross-modal-eval"}
+{"intent":"cross-modal-eval","expected_skill":"cross-modal-eval"}
+{"intent":"multi-model eval","expected_skill":"cross-modal-eval"}
+{"intent":"caught in the crossfire","expected_skill":null}
+{"intent":"the bystanders were caught in the crossfire of the debate","expected_skill":null}
+{"intent":"stay out of the crossfire during the argument","expected_skill":null}
+{"intent":"crossfire board game rules","expected_skill":null}
+{"intent":"what is the capital of Portugal","expected_skill":null}
 {"intent":"which AI lab makes the Gemini models","expected_skill":null}

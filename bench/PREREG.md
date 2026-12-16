@@ -3344,3 +3344,25 @@ Apply five targeted review refinements inside `skills/page-layout/scripts/` (`cd
 On the clean commit containing this amendment, run both `--counted --engine core` installations with `--gskills skills`, all 3,008 rows, all four standard setups, `--parity 40 --replay`, no model router, and no paid calls. Keep `@gskills/core@1.2.0+r4` (`ddd57a7dc5c5fee17cd0187e35f22ece20852767ca603d40eca45f98571ff821`), GBrain `54bee78af91a07f14aee87af707d9a72a7592f32` skills tree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`, and installed gstack profiles `50cc296700977b64c8c37ac0dbcb7e6250d1f302`. Pair with `--previous bench/results/page-layout-svg-css-chart-memo-v4` and its `-all-sets` partner. Archive `page-layout-svg-css-chart-memo-v4-r2` and `page-layout-svg-css-chart-memo-v4-r2-all-sets` (`--sets all`) under `bench/results/`.
 
 Require both 3-point wave gates (exit 0 or 3; report release bars separately), 40/40 parity with no errors in every setup, both receipts qualified, and `bun bench/gate.ts bench/results/page-layout-svg-css-chart-memo-v4-r2 --sets-dir bench/results/page-layout-svg-css-chart-memo-v4-r2-all-sets` passing all 16 cells including carry against the unchanged `v4-gate-bridge-14` pair (1.00 point cumulative limit). Require exit 0 from `bun bench/recount.ts`. Preserve all measured commits and update the preregistration hash and inventory tests (`2,006` to `2,018`).
+
+
+
+## Amendment 175 (2026-12-16): Crossfire user-facing naming, discovery, and crossfire CLI alias for cross-modal-eval
+
+Everything above this heading and all prior measurements stay unchanged. This amendment precedes both counted runs. No held-out row was opened or scored to write it.
+
+### Scope
+
+Surface **Crossfire** as the user-facing name and discoverable CLI alias for the existing `skills/cross-modal-eval/` skill while preserving canonical slug `cross-modal-eval` and leaving evaluator scoring and routing engine internals untouched:
+- `skills/cross-modal-eval/SKILL.md`: lead the heading and description with **Crossfire** while retaining `cross-modal-eval` and `multi-model eval` discoverability, keep `name: cross-modal-eval` and valid frontmatter keys unchanged, and add `"Crossfire this"` and `"crossfire"` triggers calibrated against idiom false positives (such as `"caught in the crossfire"`).
+- `skills/cross-modal-eval/routing-eval.jsonl`: keep all four legacy w4c dev rows and the existing null row verbatim; append Crossfire positive rows and idiom/unrelated negative controls.
+- `lib/install/skills.mjs`, `lib/install/main.mjs`, `lib/install/cli.mjs`, `lib/install/compose-cli.mjs`: add a frozen `SKILL_ALIASES` map (`crossfire -> cross-modal-eval`) and `resolveSkillAlias()` wired into `install.mjs --skill` / `--take-upstream-skill`, `gskills add`, `gskills skills off|on`, `gskills skills resolve`, `--explain-target`, and `gskills skills tree` without shadowing any direct skill directory or duplicating installed folders.
+- `tools/jobs/jobs.json`, `tools/issue-form/build.mjs`, `docs/catalog.md`, `docs/jobs.md`, `.github/ISSUE_TEMPLATE/wrong-skill.yml`, `test/skills/cross-modal-eval/cross-modal-eval.test.mjs`, `test/install/skill-alias.test.mjs`, `test/check/issue-form.test.mjs`: update generated discovery surfaces and offline routing, fresh-install, and working-example tests.
+
+`skills/cross-modal-eval/scripts/eval.mjs`, `sets.json`, `brain-modes.json`, `coverage/`, `packages/core/`, `lib/core/`, all other skills, benchmark rows under `bench/rows/` and `bench/routing/`, and `bench/gate.json` baselines stay unchanged. Because `skills/cross-modal-eval/SKILL.md` sits inside `GATE_INPUTS`, run a counted pair after committing this amendment.
+
+### Counted runs and decision rule
+
+On the clean commit containing this amendment, run both `--counted --engine core` installations with `--gskills skills`, all 3,008 rows, all four standard setups, `--parity 40 --replay`, no model router, and no paid calls. Keep `@gskills/core@1.2.0+r4` (`ddd57a7dc5c5fee17cd0187e35f22ece20852767ca603d40eca45f98571ff821`), GBrain `54bee78af91a07f14aee87af707d9a72a7592f32` skills tree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`, and installed gstack profiles `50cc296700977b64c8c37ac0dbcb7e6250d1f302`. Pair with `--previous bench/results/page-layout-svg-css-chart-memo-v4-r2` and its `-all-sets` partner. Archive `crossfire-discovery-v4` and `crossfire-discovery-v4-all-sets` (`--sets all`) under `bench/results/`.
+
+Require both 3-point wave gates (exit 0 or 3; report release bars separately), 40/40 parity with no errors in every setup, both receipts qualified, and `bun bench/gate.ts bench/results/crossfire-discovery-v4 --sets-dir bench/results/crossfire-discovery-v4-all-sets` passing all 16 cells including carry against the unchanged `v4-gate-bridge-14` pair (1.00 point cumulative limit). Require exit 0 from `bun bench/recount.ts`. Preserve all measured commits and update the preregistration hash and inventory tests (`2,018` to `2,030`).

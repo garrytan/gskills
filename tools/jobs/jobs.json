@@ -120,6 +120,13 @@
       "needs": "The festival, the dates you are there and what you like."
     },
     {
+      "title": "Run Crossfire multi-model evaluation on a plan or report",
+      "mode": "standalone",
+      "say": "Crossfire this onboarding plan against what the team asked for.",
+      "skill": "cross-modal-eval",
+      "needs": "The file or files to evaluate, the task brief they should satisfy, and API keys for models from at least two AI labs (or run scripts/eval.mjs --plan offline first to preview the panel and digests)."
+    },
+    {
       "title": "Audit open-source GitHub repos against your codebase",
       "mode": "standalone",
       "say": "Run an OSS radar for my repo at ~/code/example-repo, or show me the offline demo first.",

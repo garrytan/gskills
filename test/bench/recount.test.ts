@@ -58,7 +58,7 @@ test('every committed full run can be the --previous run of a later counted run'
       checked++;
     }
   }
-  expect(checked).toBe(2018);
+  expect(checked).toBe(2030);
 });
 
 test('gate-excluded picker runs are rejected as --previous runs while plain checkpoint and router-v4 bridge runs are accepted', () => {
@@ -134,6 +134,8 @@ test('gate-excluded picker runs are rejected as --previous runs while plain chec
   expect(previousWasCounted(join(ROOT, 'bench', 'results', 'locked-gbrain-recopy-849-v4-all-sets'))).toBe(true);
   expect(previousWasCounted(join(ROOT, 'bench', 'results', 'page-layout-svg-css-chart-memo-v4'))).toBe(true);
   expect(previousWasCounted(join(ROOT, 'bench', 'results', 'page-layout-svg-css-chart-memo-v4-all-sets'))).toBe(true);
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'crossfire-discovery-v4'))).toBe(true);
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'crossfire-discovery-v4-all-sets'))).toBe(true);
   expect(previousWasCounted(join(ROOT, 'bench', 'results', 'hardware-prose-polish-v4'))).toBe(true);
   expect(previousWasCounted(join(ROOT, 'bench', 'results', 'hardware-prose-polish-v4-all-sets'))).toBe(true);
   expect(previousWasCounted(join(ROOT, 'bench', 'results', 'hardware-prose-polish-v4-r2'))).toBe(true);

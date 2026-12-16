@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
@@ -6,6 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { LOOKUP_TIMEOUT_MS, MARKER, MAX_PARENT_HOPS, SHARDS, WORKFLOW, advisoryMatrix, decide, findPassedRun, floorVersion, fullMatrixPassed, isDoc, isInstallSkip, markerName, matrix, resolveGbrain, scope } from "../../tools/ci/install-plan.mjs";
+
+setDefaultTimeout(120_000);
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const SCRIPT = path.join(REPO_ROOT, "tools", "ci", "install-plan.mjs");
@@ -92,8 +94,13 @@ describe("which GBrain versions a pull request runs", () => {
     expect([...new Set(adv.map((m) => m.gbrain))]).toEqual(["newest"]);
     for (const m of adv) expect(m).toMatchObject({ ref: GBRAIN.newest.ref, commit: GBRAIN.newest.commit, floor: "1.2.3", shards: SHARDS });
     expect(advisoryMatrix("full", { ...GBRAIN, newest: null }, "1.2.3").include).toEqual([]);
+    expect(advisoryMatrix("full", {}, "1.2.3").include).toEqual([]);
+    expect(advisoryMatrix("advisory-only", GBRAIN, "1.2.3").include).toEqual(adv);
+    expect(advisoryMatrix("advisory-only", { ...GBRAIN, newest: null }, "1.2.3").include).toEqual([]);
+    expect(advisoryMatrix("advisory-only", {}, "1.2.3").include).toEqual([]);
     expect(advisoryMatrix("stable", GBRAIN, "1.2.3").include).toEqual([]);
     expect(advisoryMatrix("skip", GBRAIN, "1.2.3").include).toEqual([]);
+    expect(matrix("advisory-only", GBRAIN, "1.2.3").include).toEqual([]);
     const stable = matrix("stable", GBRAIN).include;
     expect(stable.map((m) => m.gbrain + m.shard)).toEqual(Array.from({ length: SHARDS }, (_, i) => "stable" + (i + 1)));
   });
@@ -116,6 +123,15 @@ describe("pinning GBrain", () => {
     const rows = { "v1.2.3": FLOOR + "\trefs/tags/v1.2.3\n", stable: STABLE + "\trefs/tags/stable\n" };
     expect(resolveGbrain("1.2.3", (ref) => { asked.push(ref); return rows[ref]; }, { includeAdvisory: false })).toEqual({ floor: GBRAIN.floor, stable: GBRAIN.stable, newest: null });
     expect(asked).toEqual(["v1.2.3", "stable"]);
+  });
+
+  test("includeRequired: false looks up only master for scheduled advisory-only runs, and requireAdvisory fails closed when master is unresolvable", () => {
+    const asked = [];
+    const rows = { master: "3".repeat(40) + "\trefs/heads/master\n" };
+    expect(resolveGbrain("1.2.3", (ref) => { asked.push(ref); return rows[ref] ?? ""; }, { includeRequired: false, includeAdvisory: true, requireAdvisory: true })).toEqual({ floor: null, stable: null, newest: GBRAIN.newest });
+    expect(asked).toEqual(["master"]);
+    expect(resolveGbrain("1.2.3", () => "", { includeRequired: false, includeAdvisory: true })).toEqual({ floor: null, stable: null, newest: null });
+    expect(() => resolveGbrain("1.2.3", () => "", { includeRequired: false, includeAdvisory: true, requireAdvisory: true })).toThrow("master names no commit");
   });
 
   test("floor or stable naming no commit stops the plan; newest naming none only leaves newest out", () => {
@@ -289,24 +305,53 @@ describe("the outputs the workflow reads", () => {
     expect(decide({ event: "pull_request", changed: null, gbrain: GBRAIN }).out).toMatchObject({ scope: "full", run: "true", run_advisory: "false", advisory_matrix: JSON.stringify({ include: [] }) });
   });
 
-  test("a push reuses floor+stable on a found pass while keeping advisory newest on main, and skips advisory when unchangedInstall is set", () => {
+  test("a push reuses floor+stable on a found pass, runs full floor+stable otherwise, and never launches per-push advisory newest", () => {
+    const emptyAdv = JSON.stringify({ include: [] });
+    const fullReq = JSON.stringify(matrix("full", GBRAIN, "1.2.3"));
+
     const reused = decide({ event: "push", found: { run: 42, reason: "run 42 passed" }, gbrain: GBRAIN, floor: "1.2.3" });
-    expect(reused.out).toMatchObject({ scope: "skip", run: "false", run_advisory: "true", advisory_matrix: JSON.stringify(advisoryMatrix("full", GBRAIN, "1.2.3")), reused_run: "42" });
+    expect(reused.out).toMatchObject({ scope: "skip", run: "false", run_advisory: "false", advisory_matrix: emptyAdv, reused_run: "42" });
     expect(reused.note).toContain("reuses");
 
     const reusedNoMaster = decide({ event: "push", found: { run: 42, reason: "run 42 passed" }, gbrain: { ...GBRAIN, newest: null }, floor: "1.2.3" });
-    expect(reusedNoMaster.out).toMatchObject({ scope: "skip", run: "false", run_advisory: "false", advisory_matrix: JSON.stringify({ include: [] }), reused_run: "42" });
+    expect(reusedNoMaster.out).toMatchObject({ scope: "skip", run: "false", run_advisory: "false", advisory_matrix: emptyAdv, reused_run: "42" });
 
     const unchanged = decide({ event: "push", found: { run: 42, unchangedInstall: true, reason: "non-install change" }, gbrain: GBRAIN, floor: "1.2.3" });
-    expect(unchanged.out).toMatchObject({ scope: "skip", run: "false", run_advisory: "false", advisory_matrix: JSON.stringify({ include: [] }), reused_run: "42" });
+    expect(unchanged.out).toMatchObject({ scope: "skip", run: "false", run_advisory: "false", advisory_matrix: emptyAdv, reused_run: "42" });
 
-    expect(decide({ event: "push", found: { run: null, reason: "none" }, gbrain: GBRAIN }).out).toMatchObject({ scope: "full", run: "true", run_advisory: "true" });
-    expect(decide({ event: "push", found: { error: "GitHub API 403" }, gbrain: GBRAIN }).out).toMatchObject({ scope: "full", run: "true", run_advisory: "true" });
-    expect(decide({ event: "push", found: null, gbrain: GBRAIN }).out).toMatchObject({ scope: "full", run: "true", run_advisory: "true" });
+    for (const found of [{ run: null, reason: "none" }, { error: "GitHub API 403" }, null]) {
+      const { out } = decide({ event: "push", found, gbrain: GBRAIN, floor: "1.2.3" });
+      expect(out).toMatchObject({ scope: "full", run: "true", run_advisory: "false", matrix: fullReq, advisory_matrix: emptyAdv });
+      expect(out.reused_run).toBeUndefined();
+    }
   });
 
-  test("a manual run, or any other event, runs every version even with a pass on record", () => {
-    for (const event of ["workflow_dispatch", "schedule", undefined]) {
+  test("a scheduled run executes advisory-only newest without re-running floor and stable or reusing markers", () => {
+    const sched = decide({ event: "schedule", tree: TREE, changed: ["README.md"], found: { run: 42, reason: "run 42 passed" }, gbrain: { floor: null, stable: null, newest: GBRAIN.newest }, floor: "1.2.3" });
+    expect(sched.out).toMatchObject({
+      tree: TREE,
+      scope: "advisory-only",
+      run: "false",
+      run_advisory: "true",
+      matrix: JSON.stringify({ include: [] }),
+      advisory_matrix: JSON.stringify(advisoryMatrix("advisory-only", GBRAIN, "1.2.3")),
+    });
+    expect(sched.out.reused_run).toBeUndefined();
+    expect(sched.note).toContain("advisory GBrain newest only");
+
+    const schedNoMaster = decide({ event: "schedule", tree: TREE, gbrain: { floor: null, stable: null, newest: null }, floor: "1.2.3" });
+    expect(schedNoMaster.out).toMatchObject({
+      scope: "advisory-only",
+      run: "false",
+      run_advisory: "false",
+      matrix: JSON.stringify({ include: [] }),
+      advisory_matrix: JSON.stringify({ include: [] }),
+    });
+    expect(schedNoMaster.note).toContain("could not be resolved");
+  });
+
+  test("a manual run, or any unknown event, runs every version including advisory newest even with a pass on record", () => {
+    for (const event of ["workflow_dispatch", undefined]) {
       const { out } = decide({ event, found: { run: 42, reason: "run 42 passed" }, gbrain: GBRAIN, floor: "1.2.3" });
       expect(out).toMatchObject({ scope: "full", run: "true", run_advisory: "true", matrix: JSON.stringify(matrix("full", GBRAIN, "1.2.3")), advisory_matrix: JSON.stringify(advisoryMatrix("full", GBRAIN, "1.2.3")) });
       expect(out.reused_run).toBeUndefined();
@@ -407,13 +452,29 @@ describe("the outputs the workflow reads", () => {
     }
   });
 
-  test("the script runs every version on a push whose lookup fails and on a manual run, and skips a docs-only pull request", () => {
+  test("the script runs floor+stable without per-push advisory on a push whose lookup fails, runs advisory-only on schedule, runs every version on manual dispatch, and skips a docs-only PR", () => {
     const s = scratch({ "README.md": "x\n" }, [["README.md", "docs/README.md"]]);
     try {
       const push = cli(s, { GITHUB_EVENT_NAME: "push", GITHUB_API_URL: "http://127.0.0.1:9", GITHUB_REPOSITORY: "o/r", GITHUB_REPOSITORY_ID: "1", GITHUB_TOKEN: "unused" });
-      expect(push).toMatchObject({ scope: "full", run: "true", run_advisory: "true" });
+      expect(push).toMatchObject({ scope: "full", run: "true", run_advisory: "false" });
+      expect([...new Set(JSON.parse(push.matrix).include.map((m) => m.gbrain))]).toEqual(["floor", "stable"]);
+      expect(JSON.parse(push.matrix).include.length).toBe(2 * SHARDS);
+      expect(JSON.parse(push.advisory_matrix).include).toEqual([]);
       expect(push.reused_run).toBeUndefined();
-      expect(cli(s, { GITHUB_EVENT_NAME: "workflow_dispatch" })).toMatchObject({ scope: "full", run: "true", run_advisory: "true" });
+
+      const sched = cli(s, { GITHUB_EVENT_NAME: "schedule" });
+      expect(sched).toMatchObject({ scope: "advisory-only", run: "false", run_advisory: "true" });
+      expect(JSON.parse(sched.matrix).include).toEqual([]);
+      const schedAdv = JSON.parse(sched.advisory_matrix).include;
+      expect(schedAdv.length).toBe(SHARDS);
+      expect([...new Set(schedAdv.map((m) => m.gbrain))]).toEqual(["newest"]);
+      expect(schedAdv.every((m) => m.ref === "master" && m.commit === s.commit && m.floor === "1.2.3")).toBe(true);
+
+      const manual = cli(s, { GITHUB_EVENT_NAME: "workflow_dispatch" });
+      expect(manual).toMatchObject({ scope: "full", run: "true", run_advisory: "true" });
+      expect(JSON.parse(manual.matrix).include.length).toBe(2 * SHARDS);
+      expect(JSON.parse(manual.advisory_matrix).include.length).toBe(SHARDS);
+
       expect(cli(s, { GITHUB_EVENT_NAME: "pull_request" })).toMatchObject({ scope: "skip", run: "false", run_advisory: "false" });
     } finally {
       fs.rmSync(s.root, { recursive: true, force: true });
@@ -504,35 +565,42 @@ describe("the outputs the workflow reads", () => {
       expect(await runPushCli(s, { markedRef: "HEAD~" + MAX_PARENT_HOPS, beforeRef: "HEAD^1" }))
         .toMatchObject({ scope: "skip", run: "false", run_advisory: "false", reused_run: "99" });
       const tooDeep = await runPushCli(s, { markedRef: "HEAD~" + (MAX_PARENT_HOPS + 1), beforeRef: "HEAD^1" });
-      expect(tooDeep).toMatchObject({ scope: "full", run: "true", run_advisory: "true" });
+      expect(tooDeep).toMatchObject({ scope: "full", run: "true", run_advisory: "false" });
+      expect(JSON.parse(tooDeep.matrix).include.length).toBe(2 * SHARDS);
+      expect(JSON.parse(tooDeep.advisory_matrix).include).toEqual([]);
       expect(tooDeep.reused_run).toBeUndefined();
     } finally {
       fs.rmSync(s.root, { recursive: true, force: true });
     }
   });
 
-  test("push parent fallback refuses reuse on installer changes, multi-commit pushes, unmarked parents, or intervening installer commits", async () => {
+  test("push parent fallback refuses reuse on installer changes, multi-commit pushes, unmarked parents, or intervening installer commits while keeping per-push advisory off", async () => {
     const s = scratch({ "lib/a.mjs": "1\n" }, [["lib/a.mjs", "lib/b.mjs"]]);
     try {
-      // Direct installer change on top of marked parent must run full.
+      // Direct installer change on top of marked parent must run full floor+stable without per-push advisory.
       const installerPush = await runPushCli(s, { markedRef: "HEAD^1", beforeRef: "HEAD^1" });
-      expect(installerPush).toMatchObject({ scope: "full", run: "true", run_advisory: "true" });
+      expect(installerPush).toMatchObject({ scope: "full", run: "true", run_advisory: "false" });
+      expect(JSON.parse(installerPush.matrix).include.length).toBe(2 * SHARDS);
+      expect(JSON.parse(installerPush.advisory_matrix).include).toEqual([]);
       expect(installerPush.reused_run).toBeUndefined();
 
       // A skip commit on top of an unmarked installer commit must NOT jump past it to a marked grandparent.
       addCommit(s.repo, "README.md", "docs\n", "docs");
       const pastInstaller = await runPushCli(s, { markedRef: "HEAD~2", beforeRef: "HEAD^1" });
-      expect(pastInstaller).toMatchObject({ scope: "full", run: "true", run_advisory: "true" });
+      expect(pastInstaller).toMatchObject({ scope: "full", run: "true", run_advisory: "false" });
+      expect(JSON.parse(pastInstaller.matrix).include.length).toBe(2 * SHARDS);
       expect(pastInstaller.reused_run).toBeUndefined();
 
       // Multi-commit push (event.before != HEAD^1) must NOT use parent fallback even if HEAD is skip-scope and HEAD^1 is marked.
       const multiCommit = await runPushCli(s, { markedRef: "HEAD^1", beforeRef: "HEAD~2" });
-      expect(multiCommit).toMatchObject({ scope: "full", run: "true", run_advisory: "true" });
+      expect(multiCommit).toMatchObject({ scope: "full", run: "true", run_advisory: "false" });
+      expect(JSON.parse(multiCommit.matrix).include.length).toBe(2 * SHARDS);
       expect(multiCommit.reused_run).toBeUndefined();
 
-      // No marker on any ancestor must run full.
+      // No marker on any ancestor must run full floor+stable.
       const noMarker = await runPushCli(s, { markedRef: null, beforeRef: "HEAD^1" });
-      expect(noMarker).toMatchObject({ scope: "full", run: "true", run_advisory: "true" });
+      expect(noMarker).toMatchObject({ scope: "full", run: "true", run_advisory: "false" });
+      expect(JSON.parse(noMarker.matrix).include.length).toBe(2 * SHARDS);
       expect(noMarker.reused_run).toBeUndefined();
     } finally {
       fs.rmSync(s.root, { recursive: true, force: true });
@@ -548,7 +616,7 @@ describe("the outputs the workflow reads", () => {
     }
   });
 
-  test("with no GBrain master, floor and stable still run and install-advisory is skipped on push/manual runs", () => {
+  test("with no GBrain master, manual runs still run floor+stable while scheduled advisory-only runs fail closed instead of silently passing", () => {
     const s = scratch({ "lib/x.mjs": "x\n" }, [["lib/x.mjs", "lib/y.mjs"]], { master: false });
     try {
       const out = cli(s, { GITHUB_EVENT_NAME: "workflow_dispatch" });
@@ -557,6 +625,25 @@ describe("the outputs the workflow reads", () => {
       expect([...new Set(include.map((m) => m.gbrain))]).toEqual(["floor", "stable"]);
       expect(include.length).toBe(2 * SHARDS);
       expect(JSON.parse(out.advisory_matrix).include).toEqual([]);
+
+      const schedOutFile = path.join(s.root, "sched-out");
+      const schedMissingBranch = spawnSync(process.execPath, [SCRIPT], {
+        cwd: s.repo,
+        encoding: "utf8",
+        env: { PATH: process.env.PATH, HOME: s.root, ...gitEnv, GITHUB_OUTPUT: schedOutFile, GITHUB_EVENT_NAME: "schedule", GSKILLS_GBRAIN_REMOTE: s.gbrain },
+      });
+      expect(schedMissingBranch.status).toBe(1);
+      expect(schedMissingBranch.stderr).toContain("install-plan: GBrain's master names no commit");
+      expect(fs.existsSync(schedOutFile)).toBe(false);
+
+      const schedOffline = spawnSync(process.execPath, [SCRIPT], {
+        cwd: s.repo,
+        encoding: "utf8",
+        env: { PATH: process.env.PATH, HOME: s.root, ...gitEnv, GITHUB_OUTPUT: schedOutFile, GITHUB_EVENT_NAME: "schedule", GSKILLS_GBRAIN_REMOTE: path.join(s.root, "missing") },
+      });
+      expect(schedOffline.status).toBe(1);
+      expect(schedOffline.stderr).toContain("install-plan: GBrain's master names no commit");
+      expect(fs.existsSync(schedOutFile)).toBe(false);
     } finally {
       fs.rmSync(s.root, { recursive: true, force: true });
     }
@@ -636,16 +723,74 @@ describe("the outputs the workflow reads", () => {
     expect(advisory.needs).toBe("plan");
     expect(advisory.if).toBe("(" + guard + ") && needs.plan.outputs.run_advisory == 'true'");
     expect(advisory["runs-on"]).toBe("ubuntu-latest");
-    expect(advisory["continue-on-error"]).toBe(true);
+    expect(advisory["continue-on-error"]).toBe("${{ github.event_name != 'schedule' }}");
     expect(advisory["timeout-minutes"]).toBe(30);
     expect(advisory.strategy.matrix).toBe("${{ fromJSON(needs.plan.outputs.advisory_matrix) }}");
 
-    expect(doc.jobs.result.name).toBe("install tests");
+    expect(Array.isArray(doc.on?.schedule)).toBe(true);
+    expect(doc.on.schedule.some((entry) => typeof entry?.cron === "string" && entry.cron.trim().split(/\s+/).length === 5)).toBe(true);
+    expect(Object.prototype.hasOwnProperty.call(doc.on, "workflow_dispatch")).toBe(true);
+    expect(doc.concurrency?.group).toContain("github.event_name");
+
+    // Scheduled runs isolate plan/result check-run names with "(advisory)" so
+    // daily schedule runs never overwrite failed push check-runs on main HEAD
+    // (release-train.yml keeps max id per check-run name and excludes /(advisory)/i).
+    expect(doc.jobs.plan.name).toBe("${{ github.event_name == 'schedule' && 'plan install tests (advisory)' || 'plan install tests' }}");
+    expect(doc.jobs.result.name).toBe("${{ github.event_name == 'schedule' && 'install tests (advisory)' || 'install tests' }}");
+    const releaseIsAdvisory = (name) => /\bnewest\b/i.test(name) || /harness-proof-drift/i.test(name) || /\(advisory\)/i.test(name);
+    expect(releaseIsAdvisory("plan install tests (advisory)")).toBe(true);
+    expect(releaseIsAdvisory("install tests (advisory)")).toBe(true);
+    expect(releaseIsAdvisory("install tests (GBrain newest, shard 1/8)")).toBe(true);
+    expect(releaseIsAdvisory("plan install tests")).toBe(false);
+    expect(releaseIsAdvisory("install tests")).toBe(false);
     expect(doc.jobs.result.needs).toEqual(["plan", "install"]);
     expect(doc.jobs.result.if).toBe("always()");
     expect(doc.jobs.result.steps.some((s) => String(s.uses ?? "").startsWith("actions/checkout@"))).toBe(false);
     expect(String(doc.jobs.result.steps[0]?.run ?? "")).toContain('"$HEAD_REPO" != "$BASE_REPO"');
     expect(String(doc.jobs.result.steps[1]?.if ?? "")).toContain(guard);
+    expect(String(doc.jobs.result.steps[1]?.if ?? "")).toContain("needs.plan.outputs.run == 'true'");
+    expect(String(doc.jobs.result.steps[1]?.if ?? "")).toContain("needs.plan.outputs.scope == 'full'");
+    expect(String(doc.jobs.result.steps[2]?.if ?? "")).toContain("needs.plan.outputs.run == 'true'");
+    expect(String(doc.jobs.result.steps[2]?.if ?? "")).toContain("needs.plan.outputs.scope == 'full'");
+  });
+
+  test("negative controls: install.yml result aggregator allows advisory-only strictly on schedule and fails closed on PR, push, manual, or failed required shards", () => {
+    const doc = Bun.YAML.parse(fs.readFileSync(path.join(REPO_ROOT, WORKFLOW), "utf8"));
+    const script = String(doc.jobs.result.steps[0]?.run ?? "");
+    const runResultStep = (env) => spawnSync("bash", ["-c", script], {
+      encoding: "utf8",
+      env: {
+        PATH: process.env.PATH,
+        HEAD_REPO: "garrytan/gskills",
+        BASE_REPO: "garrytan/gskills",
+        PLAN: "success",
+        INSTALL: "skipped",
+        ...env,
+      },
+    });
+
+    // Scheduled advisory-only run succeeds cleanly without running floor/stable shards.
+    const schedOk = runResultStep({ EVENT_NAME: "schedule", RUN: "false", SCOPE: "advisory-only", INSTALL: "skipped" });
+    expect(schedOk.status, schedOk.stdout + schedOk.stderr).toBe(0);
+
+    // Negative controls: advisory-only MUST fail closed on PR, push, and workflow_dispatch.
+    for (const eventName of ["pull_request", "push", "workflow_dispatch"]) {
+      const blocked = runResultStep({ EVENT_NAME: eventName, RUN: "false", SCOPE: "advisory-only", INSTALL: "skipped" });
+      expect(blocked.status, eventName + " must reject advisory-only").not.toBe(0);
+      expect(blocked.stdout + blocked.stderr).toContain("advisory-only scope is only allowed on schedule runs");
+    }
+
+    // Negative control: invalid run/scope combo or plan failure on schedule fails closed.
+    expect(runResultStep({ EVENT_NAME: "schedule", RUN: "true", SCOPE: "advisory-only", INSTALL: "success" }).status).not.toBe(0);
+    expect(runResultStep({ EVENT_NAME: "schedule", PLAN: "failure", RUN: "false", SCOPE: "advisory-only", INSTALL: "skipped" }).status).not.toBe(0);
+
+    // Negative controls: required floor+stable failures still fail install tests on PR and push.
+    for (const eventName of ["pull_request", "push"]) {
+      const shardFail = runResultStep({ EVENT_NAME: eventName, RUN: "true", SCOPE: "full", INSTALL: "failure" });
+      expect(shardFail.status, eventName + " must fail when required shards fail").not.toBe(0);
+      const shardPass = runResultStep({ EVENT_NAME: eventName, RUN: "true", SCOPE: "full", INSTALL: "success" });
+      expect(shardPass.status, shardPass.stdout + shardPass.stderr).toBe(0);
+    }
   });
 
   test("release-train.yml provisions pinned claude and codex CLIs on Node 24 matching install.yml before running release.test.mjs", () => {
