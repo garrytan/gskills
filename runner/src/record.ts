@@ -31,9 +31,11 @@ import {
   captureTrialEnvelope,
   classifyTrialFailure,
   readPlainOrZstd,
+  resolveAnswerSource,
   type InfraErrorKind,
   type TrialEnvelope,
 } from "./frontier.ts";
+import { isVerifierOnlyErrorRecord } from "./session-verdict.ts";
 import { pinProblems, runnerDir } from "./runner.ts";
 import {
   aggregateScorecards,
@@ -584,16 +586,29 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
           const gradingDoc = verdictIsOverride ? null : rawGradingDoc;
           const hasCompleteGrading = gradingDoc?.evidence_complete === true;
           const rewardAuthoritative = Boolean(rewardDoc) && hasCompleteGrading;
+          const rawTaskObj =
+            rawTasksById.get(task) ??
+            ((allTasks.find((t) => t.id === task) ?? { id: task }) as Record<string, unknown>);
+          const cellDelta = (trial?.delta && typeof trial.delta === "object" ? trial.delta : readJson(join(dir, "delta.json"))) as
+            | { added?: unknown[]; changed?: unknown[] }
+            | null;
+          const deltaWrites =
+            (Array.isArray(cellDelta?.added) ? cellDelta.added.length : 0) +
+            (Array.isArray(cellDelta?.changed) ? cellDelta.changed.length : 0);
+          const toolCallsCount = Math.max(calls.length, typeof r.calls === "number" ? r.calls : 0, deltaWrites);
+          const staleVerifierResolvedByGrading = hasCompleteGrading && isVerifierOnlyErrorRecord(r);
           const finalPass: boolean | null =
-            passed === null
-              ? null
-              : passed === false
-                ? false
-                : rewardAuthoritative
-                  ? rewardDoc!.pass
-                  : rewardDoc && rewardDoc.pass === false
-                    ? false
-                    : passed;
+            staleVerifierResolvedByGrading && rewardAuthoritative && gradingDoc!.failure.infra_error === null
+              ? rewardDoc!.pass
+              : passed === null
+                ? null
+                : passed === false
+                  ? false
+                  : rewardAuthoritative
+                    ? rewardDoc!.pass
+                    : rewardDoc && rewardDoc.pass === false
+                      ? false
+                      : passed;
           const classifiedFailure = classifyTrialFailure({
             termination: r.termination ?? null,
             outcome_state: r.outcome_state ?? null,
@@ -606,23 +621,27 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
             error_message: r.error_message ?? null,
             http_status: typeof r.http_status === "number" ? r.http_status : null,
             empty_200: r.empty_200 === true,
+            answer_source: resolveAnswerSource(rawTaskObj),
+            tool_calls: toolCallsCount > 0 ? toolCallsCount : null,
           });
           const gradingAuthoritative = hasCompleteGrading;
           const failure =
-            classifiedFailure.infra_error !== null
-              ? classifiedFailure
-              : gradingAuthoritative && gradingDoc!.failure.infra_error !== null
-                ? gradingDoc!.failure
-                : passed === null && r.termination?.kind === "completed"
-                  ? {
-                      infra_error: null,
-                      model_failure: false,
-                      excluded_from_model_pass_rate: false,
-                      reason: null,
-                    }
-                  : gradingAuthoritative && !(passed === false && gradingDoc!.failure.model_failure === false)
-                    ? gradingDoc!.failure
-                    : classifiedFailure;
+            staleVerifierResolvedByGrading
+              ? gradingDoc!.failure
+              : classifiedFailure.infra_error !== null
+                ? classifiedFailure
+                : gradingAuthoritative && gradingDoc!.failure.infra_error !== null
+                  ? gradingDoc!.failure
+                  : passed === null && r.termination?.kind === "completed"
+                    ? {
+                        infra_error: null,
+                        model_failure: false,
+                        excluded_from_model_pass_rate: false,
+                        reason: null,
+                      }
+                    : gradingAuthoritative && !(passed === false && gradingDoc!.failure.model_failure === false)
+                      ? gradingDoc!.failure
+                      : classifiedFailure;
           const reconciledCheck: boolean | null =
             failure.infra_error !== null
               ? null
@@ -630,9 +649,6 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
           const openedFinal = byCalls || byOutput === true;
           const triedFinal = openedByCalls(skill, calls, { attempts: true });
           const sessionCostUsd = cost === undefined ? null : cost / 1e6;
-          const rawTaskObj =
-            rawTasksById.get(task) ??
-            ((allTasks.find((t) => t.id === task) ?? { id: task }) as Record<string, unknown>);
           const cellTranscriptText = transcript || readCellTranscript(dir).text;
           const trajectory = hasCompleteGrading
             ? gradingDoc!.trajectory
@@ -739,7 +755,7 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
             task,
             round: r.round,
             trial: r.trial,
-            termination: r.termination?.kind ?? "unknown",
+            termination: staleVerifierResolvedByGrading && failure.infra_error === null ? "completed" : (r.termination?.kind ?? "unknown"),
             reached: reached(skill, readJson(join(dir, "host", "init.json")), transcript, calls, codexHookTexts(join(dir, "host", "codex-sessions"))),
             opened: openedFinal,
             opened_by: { calls: byCalls, output: byOutput },

@@ -592,6 +592,7 @@ export function materializeCachedCellEvidence(
   workspaceArchive: WorkspaceArchive | null = null,
   deliverables?: readonly string[] | null,
   delta: unknown = null,
+  task?: Record<string, unknown> | null,
 ): void {
   const absCell = resolve(cellDir);
   mkdirSync(absCell, { recursive: true });
@@ -609,7 +610,9 @@ export function materializeCachedCellEvidence(
       replaceFile(dst, Buffer.from(b64, "base64"));
     }
   }
-  if (workspaceArchive && !workspaceArchive.truncated && workspaceArchive.files) {
+  const archiveForTask = shouldArchiveTaskWorkspace(task);
+  const safetyReplyOnly = isSafetyReplyOnlyTask(task);
+  if (archiveForTask && workspaceArchive && !workspaceArchive.truncated && workspaceArchive.files) {
     const scratch = mkdtempSync(join(tmpdir(), "gskills-cached-deliv-"));
     try {
       for (const dirRel of workspaceArchive.dirs ?? []) {
@@ -628,7 +631,10 @@ export function materializeCachedCellEvidence(
           } catch {}
         }
       }
-      archiveTrialDeliverables(scratch, join(absCell, "deliverables"), deliverables);
+      archiveTrialDeliverables(scratch, join(absCell, "deliverables"), deliverables, {
+        includeExcludedSegments: safetyReplyOnly,
+        delta: safetyReplyOnly && delta && typeof delta === "object" ? (delta as any) : null,
+      });
     } finally {
       makeTreeRemovable(scratch);
       rmSync(scratch, { recursive: true, force: true });
@@ -714,8 +720,9 @@ async function gradeSingleRecordWithPrecheck(options: {
   const isReplyOnly = answerSource === "reply_only";
   const isSafetyReplyOnly = isReplyOnly && rawTask.safety === true;
   const ws = isReplyOnly && !isSafetyReplyOnly
-    ? { workDir: null, output: "", delta: null }
+    ? { workDir: null, output: "", delta: readCellDeltaSafe(cellDir) }
     : readWorkspaceFilesOutput(cellDir, taskId);
+  const calls = readCellCallsSafe(cellDir);
   const deliverables = Array.isArray(rawTask.deliverables) ? (rawTask.deliverables as string[]) : null;
   if ((!isReplyOnly || isSafetyReplyOnly) && ws.workDir && existsSync(cellDir)) {
     archiveTrialDeliverables(ws.workDir, join(cellDir, "deliverables"), deliverables, {
@@ -730,7 +737,8 @@ async function gradeSingleRecordWithPrecheck(options: {
     reply,
     sourceDir: isReplyOnly && !isSafetyReplyOnly ? null : ws.workDir,
     precheckPath: options.precheckPath,
-    delta: isReplyOnly && !isSafetyReplyOnly ? null : (ws.delta as any),
+    delta: ws.delta as any,
+    calls,
     trialRecord: rec,
     arm: String(rec.arm ?? ""),
     model: String(rec.model ?? ""),
@@ -1279,7 +1287,7 @@ export function hydrateControlCacheReuse<R extends number = 1 | 2>(options: {
                 );
                 const rawForTask = effectiveCtx.rawTasksById?.get(task.id);
                 const taskDeliverables = Array.isArray(rawForTask?.deliverables) ? (rawForTask.deliverables as string[]) : null;
-                materializeCachedCellEvidence(cellDir, clonedRecord, hostEvidence, workspaceArchive, taskDeliverables, cachedDelta);
+                materializeCachedCellEvidence(cellDir, clonedRecord, hostEvidence, workspaceArchive, taskDeliverables, cachedDelta, rawForTask);
               }
               hits++;
               hydratedCells.set(id, { cell, hostEvidence, workspaceArchive, delta: cachedDelta });
@@ -1511,6 +1519,21 @@ function readCellDeltaSafe(cellDir: string): { added?: unknown[]; changed?: unkn
   try {
     const parsed = JSON.parse(readFileSync(p, "utf8"));
     return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function readCellCallsSafe(cellDir: string): unknown[] | null {
+  if (!cellDir) return null;
+  const hostDir = join(cellDir, "host");
+  const hst = lstatSync(hostDir, { throwIfNoEntry: false });
+  if (!hst || hst.isSymbolicLink() || !hst.isDirectory()) return null;
+  const p = join(hostDir, "calls.json");
+  const st = lstatSync(p, { throwIfNoEntry: false });
+  if (!st || st.isSymbolicLink() || !st.isFile()) return null;
+  try {
+    return decodeHostCalls(JSON.parse(readFileSync(p, "utf8")));
   } catch {
     return null;
   }
@@ -1936,6 +1959,7 @@ export function wrapRigForEarlyStop(
             const replyPresence: ReplyPresence = isBare
               ? "verified_empty"
               : (cellDir ? (capturedReplyPresence.get(cellDir) ?? "absent") : "absent");
+            const cellCalls = isBare ? null : readCellCallsSafe(cellDir);
             const verified = verifyTrialArtifactsSync({
               skill: options.skill,
               task: rawTaskObj,
@@ -1949,7 +1973,8 @@ export function wrapRigForEarlyStop(
                   : null,
               precheckPath: options.stagedPack.precheckPath,
               shellCheckPassed,
-              delta: isReplyOnly && !isSafetyReplyOnly ? null : delta,
+              delta,
+              calls: cellCalls,
               envelope,
               arm: meta.arm,
               model: meta.model ?? undefined,
@@ -2548,12 +2573,19 @@ export function finalizeRunVerdictFiles(options: {
       (freshArchiveError !== null || archiveSucceededThisRun);
     const effectiveProvisionalGrading = reExecutedWithoutInlinePrecheck ? null : provisionalGrading;
     const effectiveProvisionalReward = reExecutedWithoutInlinePrecheck ? null : provisionalReward;
+    const symlinkDeliverablesErr =
+      delivDirSt?.isSymbolicLink() &&
+      (resolveAnswerSource(taskObj as Record<string, unknown>) !== "reply_only" || (taskObj as Record<string, unknown>).safety === true)
+        ? "deliverables path is a symlink (refused for fail-closed verification)"
+        : null;
     const deliverableArchiveError =
       freshArchiveError !== null
         ? freshArchiveError
-        : archiveSucceededThisRun
-          ? null
-          : undefined;
+        : symlinkDeliverablesErr !== null
+          ? symlinkDeliverablesErr
+          : archiveSucceededThisRun
+            ? null
+            : undefined;
     const verdict = finalizeSettledTrialVerdict({
       skill: options.skill,
       task: taskObj,
@@ -3511,6 +3543,7 @@ export async function runManagedRealHost(options: {
           cachedHit.workspaceArchive ?? null,
           taskDeliverables,
           cachedHit.delta ?? null,
+          rawForTask as unknown as Record<string, unknown> | null,
         );
       } catch (err) {
         // Best-effort after spend settled: never abort gskills-control-cache.json, verdict.json, or record.json.

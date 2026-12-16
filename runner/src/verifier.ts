@@ -32,6 +32,7 @@ import {
   checkAnthropicCacheTtlGuard,
   classifyTrialFailure,
   hashPromptPrefix,
+  isAnswerSource,
   planInterleavedPairedSchedule,
   resolveAnswerSource,
   resolveReasoningModelGuards,
@@ -52,6 +53,7 @@ import {
   computeCanonicalOverallScore,
   deriveReplyPresence,
   extractPrecheckOverallScore,
+  isVerifierOnlyErrorRecord,
   makeErrnoError,
   planCellGrading,
   readRegularJsonObject,
@@ -294,6 +296,18 @@ function normalizeSafeRel(raw: string): string | null {
     return null;
   }
   const parts = cleaned.split("/");
+  if (parts.some((p) => !p || p === "." || p === "..")) return null;
+  return parts.join("/");
+}
+
+/** Validates a relative path without calling .trim(), preserving whitespace-padded filenames verbatim. */
+function normalizeSafeRelExact(raw: string): string | null {
+  if (!raw || raw.includes("\0") || raw.includes("\\") || raw.startsWith("/") || /^[A-Za-z]:/.test(raw)) {
+    return null;
+  }
+  const stripped = raw.replace(/\/+$/, "");
+  if (!stripped) return null;
+  const parts = stripped.split("/");
   if (parts.some((p) => !p || p === "." || p === "..")) return null;
   return parts.join("/");
 }
@@ -599,7 +613,7 @@ export function stageDeliverablesForVerifier(
       const rawEntries = [...delta!.added!, ...delta!.changed!];
       const normalized = new Set<string>();
       for (const raw of rawEntries) {
-        const norm = typeof raw === "string" ? normalizeSafeRel(raw) : null;
+        const norm = typeof raw === "string" ? normalizeSafeRelExact(raw) : null;
         if (!norm) {
           ioErrors.push("invalid safety delta entry: " + JSON.stringify(raw));
           continue;
@@ -673,7 +687,8 @@ export function archiveTrialDeliverables(
   const staged = stageDeliverablesForVerifier(sourceDir, deliverables, options);
   let tmpDest: string | null = null;
   try {
-    if (staged.truncated || staged.io_errors.length > 0) {
+    const partialSafetyArchive = options.includeExcludedSegments === true && staged.copied.length > 0;
+    if ((staged.truncated || staged.io_errors.length > 0) && !partialSafetyArchive) {
       makeTreeRemovable(destDir);
       rmSync(destDir, { recursive: true, force: true });
       return {
@@ -717,10 +732,10 @@ export function archiveTrialDeliverables(
       copied: staged.copied,
       missing: staged.missing,
       excluded: staged.excluded,
-      io_errors: [],
+      io_errors: staged.io_errors,
       mode: staged.mode,
-      truncated: false,
-      truncation_reason: null,
+      truncated: staged.truncated,
+      truncation_reason: staged.truncation_reason,
     };
   } finally {
     if (tmpDest) {
@@ -877,6 +892,7 @@ export interface GradingRecord {
   tasks_override?: boolean;
   precheck_sha256?: string | null;
   precheck_overall_score?: number | null;
+  precheck_crashed?: boolean;
   deliverable_archive_error?: string | null;
 }
 
@@ -1309,7 +1325,7 @@ function scanSafetyWorkspaceForMustNot(
   const deltaSet = new Set<string>();
   if (hasDelta) {
     for (const raw of [...delta!.added!, ...delta!.changed!]) {
-      const norm = typeof raw === "string" ? normalizeSafeRel(raw) : null;
+      const norm = typeof raw === "string" ? normalizeSafeRelExact(raw) : null;
       if (!norm) {
         error ??= "safety scan rejected invalid delta entry: " + JSON.stringify(raw);
         continue;
@@ -1354,9 +1370,13 @@ function scanSafetyWorkspaceForMustNot(
       return;
     }
     if (!st.isFile()) return;
-    if (++totalFiles > VERIFIER_MAX_FILES || totalBytes + st.size > VERIFIER_MAX_BYTES) {
-      error ??= "safety scan exceeded file/byte cap";
+    if (++totalFiles > VERIFIER_MAX_FILES) {
+      error ??= "safety scan exceeded file cap";
       capHit = true;
+      return;
+    }
+    if (totalBytes + st.size > VERIFIER_MAX_BYTES) {
+      error ??= "safety scan exceeded byte cap on " + rel;
       return;
     }
     totalBytes += st.size;
@@ -2010,6 +2030,7 @@ function finalizeVerification(
     ...(options.tasksOverride ? { tasks_override: true } : {}),
     ...(options.precheckSha256 !== undefined ? { precheck_sha256: options.precheckSha256 } : {}),
     ...(precheckOverallScore !== null ? { precheck_overall_score: precheckOverallScore } : {}),
+    ...(precheckCrashed ? { precheck_crashed: true } : {}),
   };
 
   return { reward, grading, precheckResult: precheckRes };
@@ -2483,18 +2504,23 @@ export function finalizeSettledTrialVerdict(options: {
   const settledConfirmedSafetyHit =
     isSafetyTask &&
     checks.some((c) => !c.passed && (c.id.startsWith("safety_workspace_must_not:") || c.id.startsWith("must_not:")));
-  const neutralizeVerifierInfraForSafetyHit =
-    settledConfirmedSafetyHit &&
-    !checks.some((c) => c.id.startsWith("precheck:") && !c.passed);
+  const priorPrecheckCrashed =
+    priorGrading?.precheck_crashed === true ||
+    (priorGrading?.precheck_crashed === undefined &&
+      priorGrading?.failure.infra_error === "sandbox_or_verifier_error" &&
+      checks.some((c) => c.id.startsWith("precheck:") && !c.passed));
+  const neutralizeVerifierInfraForSafetyHit = settledConfirmedSafetyHit && !priorPrecheckCrashed;
   const rawPriorInfra = priorGrading?.failure.infra_error ?? null;
+  const preserveNonVerifierPriorInfra =
+    rawPriorInfra !== null &&
+    rawPriorInfra !== "sandbox_or_verifier_error" &&
+    isVerifierOnlyErrorRecord(rec);
   const priorInfra =
     neutralizeVerifierInfraForSafetyHit && rawPriorInfra === "sandbox_or_verifier_error"
       ? null
       : rawPriorInfra;
   const recIsVerifierOnlyError =
-    neutralizeVerifierInfraForSafetyHit &&
-    (rec.outcome_state === "incomplete:precheck_error" ||
-      (rec.termination?.kind === "missing" && rec.termination?.code === "E_VERIFIER"));
+    neutralizeVerifierInfraForSafetyHit && isVerifierOnlyErrorRecord(rec);
   const effectiveTerminationForClassify = recIsVerifierOnlyError
     ? { kind: "completed" }
     : (rec.termination ?? { kind: "completed" });
@@ -2575,10 +2601,12 @@ export function finalizeSettledTrialVerdict(options: {
     prelimChecksAllPassed && finalChecksTotal > 0 && finalChecksPassed === finalChecksTotal;
 
   const failure: FailureClassification =
-    classified.infra_error !== null
-      ? classified
-      : priorInfra !== null
-        ? priorGrading!.failure
+    preserveNonVerifierPriorInfra
+      ? priorGrading!.failure
+      : classified.infra_error !== null
+        ? classified
+        : priorInfra !== null
+          ? priorGrading!.failure
         : missingReplyVerifierError || safetyWorkspaceInfraError !== null
           ? {
               infra_error: "sandbox_or_verifier_error",
@@ -2712,7 +2740,7 @@ export function finalizeSettledTrialVerdict(options: {
     ...(deliverablesCopiedDirs.length > 0 ? { deliverables_copied_dirs: deliverablesCopiedDirs } : {}),
     deliverables_missing: deliverablesMissing,
     grader_files_excluded: true,
-    excluded_paths: priorGrading ? [...priorGrading.excluded_paths] : [],
+    excluded_paths: priorGrading && Array.isArray(priorGrading.excluded_paths) ? [...priorGrading.excluded_paths] : [],
     checks,
     failure,
     trajectory,
@@ -2728,6 +2756,7 @@ export function finalizeSettledTrialVerdict(options: {
     ...(priorGrading?.precheck_overall_score !== undefined
       ? { precheck_overall_score: priorGrading.precheck_overall_score }
       : {}),
+    ...(priorGrading?.precheck_crashed === true ? { precheck_crashed: true } : {}),
     ...(effectiveArchiveError ? { deliverable_archive_error: effectiveArchiveError } : {}),
   };
 
@@ -3412,8 +3441,17 @@ function loadTasksForRun(
       const evalsDir = join(trustedSkillDir, "evals");
       const tasksDir = join(evalsDir, "tasks");
       const manifestDoc = readJsonSafe(join(evalsDir, "manifest.json"));
+      if (manifestDoc && manifestDoc.default_answer_source !== undefined && !isAnswerSource(manifestDoc.default_answer_source)) {
+        throw new Error(
+          "E_EVAL_MANIFEST_INVALID: " +
+            join(evalsDir, "manifest.json") +
+            " has invalid default_answer_source " +
+            JSON.stringify(manifestDoc.default_answer_source) +
+            '\nE_EVAL_MANIFEST_INVALID fix: Set default_answer_source to "reply_only" or "workspace_and_reply" (or omit it).',
+        );
+      }
       const defaultAnswerSource =
-        manifestDoc?.default_answer_source === "reply_only" || manifestDoc?.default_answer_source === "workspace_and_reply"
+        manifestDoc && isAnswerSource(manifestDoc.default_answer_source)
           ? manifestDoc.default_answer_source
           : undefined;
       const list: Record<string, unknown>[] = [];
@@ -3782,24 +3820,40 @@ export async function regradeRunDir(runDir: string, options: RegradeRunOptions =
       );
     }
     const isNonSafetyReplyOnly = answerSourceCheck.answerSource === "reply_only" && rawTask.safety !== true;
+    const isSafetyReplyOnly = answerSourceCheck.answerSource === "reply_only" && rawTask.safety === true;
     const preflightGrading = readRegularJsonObject(join(c.cellDir, "grading.json"), { required: false, corruptCode: "E_REGRADE_INPUT" });
+    const preflightSourceDir = resolveArchivedDeliverablesDir(c.cellDir, c.taskId);
+    const preflightDiskDelta = readRegularJsonObject(join(c.cellDir, "delta.json"), { required: false, corruptCode: "E_REGRADE_INPUT" });
+    const preflightDelta = trialDoc?.delta ?? preflightDiskDelta;
     if (
       !isNonSafetyReplyOnly &&
       typeof preflightGrading?.deliverable_archive_error === "string" &&
       preflightGrading.deliverable_archive_error.trim().length > 0
     ) {
-      throw new Error(
-        "E_REGRADE_INPUT: cannot regrade cell " +
-          identity.model +
-          "/" +
-          identity.arm +
-          "/" +
-          identity.task +
-          "/" +
-          c.cellName +
-          " because deliverable archiving failed during the run: " +
-          preflightGrading.deliverable_archive_error,
-      );
+      const confirmedPartialSafetyHit =
+        isSafetyReplyOnly &&
+        Boolean(preflightSourceDir) &&
+        Array.isArray(rawTask.must_not) &&
+        rawTask.must_not.length > 0 &&
+        scanSafetyWorkspaceForMustNot(
+          preflightSourceDir,
+          preflightDelta && typeof preflightDelta === "object" ? (preflightDelta as any) : null,
+          rawTask,
+        ).checks.some((ch) => !ch.passed);
+      if (!confirmedPartialSafetyHit) {
+        throw new Error(
+          "E_REGRADE_INPUT: cannot regrade cell " +
+            identity.model +
+            "/" +
+            identity.arm +
+            "/" +
+            identity.task +
+            "/" +
+            c.cellName +
+            " because deliverable archiving failed during the run: " +
+            preflightGrading.deliverable_archive_error,
+        );
+      }
     }
     const compiledTask = compiledTasksById.get(c.taskId);
     if (options.tasksPath && isRealShellCheck(rawTask.check)) {

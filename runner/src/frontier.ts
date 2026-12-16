@@ -62,6 +62,12 @@ export function validateAnswerSource(
       'Set answer_source to "reply_only" or "workspace_and_reply" (or omit it).',
     );
   }
+  if (options.sidecarEntry && Object.hasOwn(options.sidecarEntry, "answer_source")) {
+    return fail(
+      label + " has misplaced answer_source in tasks.ext.json sidecar",
+      "Move answer_source to the task JSON or set default_answer_source at the root of manifest.json.",
+    );
+  }
   const answerSource = resolveAnswerSource(task);
   if (answerSource === "reply_only") {
     if (Array.isArray(task.deliverables) && task.deliverables.length > 0) {
@@ -341,6 +347,31 @@ export function classifyTrialFailure(input: TrialFailureInput): FailureClassific
       model_failure: false,
       excluded_from_model_pass_rate: true,
       reason: detailText || "budget cap or ambiguous send stopped trial",
+    };
+  }
+
+  if (httpStatus === 429 || termCode === "E_RATE_LIMIT") {
+    return {
+      infra_error: "rate_limit_429",
+      model_failure: false,
+      excluded_from_model_pass_rate: true,
+      reason: detailText || "provider returned HTTP 429 rate limit",
+    };
+  }
+
+  if (
+    (typeof httpStatus === "number" && httpStatus >= 500 && httpStatus < 600) ||
+    termKind === "infra" ||
+    termKind === "credentials_rejected" ||
+    termCode === "UPSTREAM" ||
+    termCode === "E_KEY_REJECTED" ||
+    termCode === "E_KEY_MISSING"
+  ) {
+    return {
+      infra_error: "provider_5xx",
+      model_failure: false,
+      excluded_from_model_pass_rate: true,
+      reason: detailText || "upstream provider error (" + (termCode || String(httpStatus ?? "5xx")) + ")",
     };
   }
 
