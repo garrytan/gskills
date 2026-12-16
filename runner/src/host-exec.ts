@@ -376,22 +376,30 @@ export function archiveWorkspaceDir(
   let fileCount = 0;
   let dirCount = 0;
   let byteCount = 0;
-  if (!existsSync(workDir)) {
-    return { archive_version: WORKSPACE_ARCHIVE_VERSION, files, modes, dirs, dir_modes, truncated: false, dropped: 0 };
+  const rootStat = lstatSync(workDir, { throwIfNoEntry: false });
+  if (!rootStat) {
+    return {
+      archive_version: WORKSPACE_ARCHIVE_VERSION,
+      files,
+      modes,
+      dirs,
+      dir_modes,
+      truncated: includeExcluded,
+      dropped: includeExcluded ? 1 : 0,
+    };
   }
-  let root_mode: number | undefined;
-  try {
-    const rootStat = lstatSync(workDir);
-    if (rootStat.isSymbolicLink() || !rootStat.isDirectory() || (rootStat.mode & 0o7000) !== 0) {
-      truncated = true;
-      dropped++;
-    } else {
-      root_mode = rootStat.mode & 0o777;
-    }
-  } catch {
-    truncated = true;
-    dropped++;
+  if (rootStat.isSymbolicLink() || !rootStat.isDirectory() || (rootStat.mode & 0o7000) !== 0) {
+    return {
+      archive_version: WORKSPACE_ARCHIVE_VERSION,
+      files,
+      modes,
+      dirs,
+      dir_modes,
+      truncated: true,
+      dropped: 1,
+    };
   }
+  const root_mode = rootStat.mode & 0o777;
   const walk = (rel: string, depth: number): boolean => {
     if (depth > 10) {
       truncated = true;
@@ -744,17 +752,22 @@ function readWorkspaceOutputFromDir(workDir: string, delta: any): string {
   return chunks.join("\n\n");
 }
 
-function readWorkspaceFilesOutput(cellDir: string, taskId: string): { workDir: string | null; output: string; delta: unknown } {
+function readWorkspaceFilesOutput(cellDir: string, taskId: string): { workDir: string | null; output: string; delta: unknown; deltaError: string | null } {
   const workDir = resolveCellWorkDir(cellDir, taskId);
   const deltaPath = join(cellDir, "delta.json");
   let delta: any = null;
-  if (existsSync(deltaPath)) {
-    try {
-      delta = JSON.parse(readFileSync(deltaPath, "utf8"));
-    } catch {}
+  let deltaError: string | null = null;
+  try {
+    delta = readRegularJsonObject(deltaPath, { required: false, corruptCode: "E_VERIFIER" });
+  } catch (err) {
+    deltaError = String((err as Error)?.message ?? err);
   }
-  if (!workDir) return { workDir: null, output: "", delta };
-  return { workDir, output: readWorkspaceOutputFromDir(workDir, delta), delta };
+  if (!workDir) return { workDir: null, output: "", delta, deltaError };
+  return { workDir, output: readWorkspaceOutputFromDir(workDir, delta), delta, deltaError };
+}
+
+function pathExistsNoFollow(p: string): boolean {
+  return Boolean(p) && lstatSync(p, { throwIfNoEntry: false }) !== undefined;
 }
 
 async function gradeSingleRecordWithPrecheck(options: {
@@ -776,17 +789,57 @@ async function gradeSingleRecordWithPrecheck(options: {
     String(rec.task_id),
     "r" + (rec.round ?? 1) + "-t" + (rec.trial ?? 0),
   );
+  const cellExists = pathExistsNoFollow(cellDir);
+  if (cellExists) {
+    try {
+      assertNonSymlinkCellDir(options.out, cellDir);
+    } catch (err) {
+      rec.check = null;
+      rec.termination = { kind: "missing", code: "E_VERIFIER", message: String((err as Error)?.message ?? err) };
+      rec.outcome_state = "incomplete:precheck_error";
+      return "error";
+    }
+  }
   const taskId = String(rawTask.id ?? rec.task_id);
   const answerSource = resolveAnswerSource(rawTask);
   const isSafetyReplyOnly = answerSource === "reply_only" && rawTask.safety === true;
   const skipWorkspace = answerSource === "reply_only" && rawTask.safety !== true;
-  const ws = skipWorkspace ? { workDir: null, delta: null } : readWorkspaceFilesOutput(cellDir, taskId);
+  const ws = skipWorkspace ? { workDir: null, delta: null, deltaError: null } : readWorkspaceFilesOutput(cellDir, taskId);
+  if (ws.deltaError) {
+    rec.check = null;
+    rec.termination = { kind: "missing", code: "E_VERIFIER", message: ws.deltaError };
+    rec.outcome_state = "incomplete:precheck_error";
+    if (cellExists) {
+      writeTrialVerdictFiles(
+        cellDir,
+        finalizeSettledTrialVerdict({
+          skill: options.skill,
+          task: rawTask,
+          trialRecord: { ...rec, error_message: ws.deltaError },
+        }),
+        options.out,
+      );
+      if (options.saveRecord) options.saveRecord(cellDir, rec);
+    }
+    return "error";
+  }
   const deliverables = Array.isArray(rawTask.deliverables) ? (rawTask.deliverables as string[]) : null;
-  if (!skipWorkspace && ws.workDir && existsSync(cellDir)) {
-    archiveTrialDeliverables(ws.workDir, join(cellDir, "deliverables"), deliverables, {
-      includeExcludedSegments: isSafetyReplyOnly,
-      delta: ws.delta as any,
-    });
+  let archiveFailure: string | null = null;
+  if (!skipWorkspace && ws.workDir && cellExists) {
+    try {
+      const archRes = archiveTrialDeliverables(ws.workDir, join(cellDir, "deliverables"), deliverables, {
+        includeExcludedSegments: isSafetyReplyOnly,
+        delta: ws.delta as any,
+      });
+      if (archRes.truncated || archRes.io_errors.length > 0) {
+        archiveFailure =
+          archRes.io_errors.length > 0
+            ? archRes.io_errors[0]!
+            : "deliverable archiving truncated (" + (archRes.truncation_reason ?? "cap exceeded") + ")";
+      }
+    } catch (err) {
+      archiveFailure = String((err as Error)?.message ?? err);
+    }
   }
   const reply = Array.isArray(rec.turns) && rec.turns.length ? String(rec.turns.at(-1) ?? "") : "";
   const verified = await verifyTrialArtifacts({
@@ -804,8 +857,21 @@ async function gradeSingleRecordWithPrecheck(options: {
     traceDir,
     parentEnv: options.parentEnv,
   });
+  if (archiveFailure && verified.reward.infra_error === null) {
+    const settledWithArchErr = finalizeSettledTrialVerdict({
+      skill: options.skill,
+      task: rawTask,
+      trialRecord: rec,
+      provisionalGrading: verified.grading,
+      provisionalReward: verified.reward,
+      delta: skipWorkspace ? null : (ws.delta as any),
+      deliverableArchiveError: archiveFailure,
+    });
+    verified.grading = settledWithArchErr.grading;
+    verified.reward = settledWithArchErr.reward;
+  }
   const res = verified.precheckResult;
-  if (existsSync(cellDir)) writeTrialVerdictFiles(cellDir, verified);
+  if (cellExists) writeTrialVerdictFiles(cellDir, verified, options.out);
   if (res?.exitCode === 2 || verified.reward.infra_error !== null) {
     if (res?.exitCode === 2 || verified.reward.infra_error === "sandbox_or_verifier_error") {
       rec.check = null;
@@ -1196,10 +1262,12 @@ function isUpstreamSessionKey(value: unknown): value is { sha256: string; parts:
  * build inputs are pinned in controlSessionCacheKey) and run-local offering arm labels ("after" vs "absent"
  * when canonical offering keys are pinned in controlSessionCacheKey) may vary.
  */
+const EMPTY_SIDECAR_ENTRY_SHAS = new Set([sha256Hex("{}"), sha256Hex("null")]);
+
 export function upstreamSessionKeysCompatible(
   stored: unknown,
   current: unknown,
-  options: { allowArmTreeDrift?: boolean; allowOfferingNameDrift?: boolean } = {},
+  options: { allowArmTreeDrift?: boolean; allowOfferingNameDrift?: boolean; allowEmptySidecarDrift?: boolean } = {},
 ): boolean {
   if (JSON.stringify(stored) === JSON.stringify(current)) return true;
   if (!isUpstreamSessionKey(stored) || !isUpstreamSessionKey(current)) return false;
@@ -1211,6 +1279,14 @@ export function upstreamSessionKeysCompatible(
     if (k !== currentKeys[i]) return false;
     if (k === "arm_tree" && options.allowArmTreeDrift) continue;
     if (k === "offering" && options.allowOfferingNameDrift) continue;
+    if (
+      k === "sidecar_entry" &&
+      options.allowEmptySidecarDrift &&
+      EMPTY_SIDECAR_ENTRY_SHAS.has(String(stored.parts[k] ?? "")) &&
+      EMPTY_SIDECAR_ENTRY_SHAS.has(String(current.parts[k] ?? ""))
+    ) {
+      continue;
+    }
     if (stored.parts[k] !== current.parts[k]) return false;
   }
   return true;
@@ -1322,6 +1398,7 @@ export function hydrateControlCacheReuse<R extends number = 1 | 2>(options: {
                   !upstreamSessionKeysCompatible(storedUpstreamKey, currentUpstreamKey, {
                     allowArmTreeDrift,
                     allowOfferingNameDrift,
+                    allowEmptySidecarDrift: true,
                   }))
               ) {
                 misses++;
@@ -1338,7 +1415,15 @@ export function hydrateControlCacheReuse<R extends number = 1 | 2>(options: {
               const storedJudgeGradingKey = read.entry.payload.judge_grading_key ?? null;
               const storedPrecheckGradingKey = read.entry.payload.precheck_grading_key ?? null;
               const gradingKeyChanged = read.entry.grading_key !== gradingKey;
-              const judgeKeyChanged = storedJudgeGradingKey !== null ? storedJudgeGradingKey !== judgeGradingKey : storedPrecheckGradingKey !== null ? judgeGradingKey !== null : gradingKeyChanged && judgeGradingKey !== null;
+              const judgeKeyChanged =
+                storedJudgeGradingKey !== null
+                  ? storedJudgeGradingKey !== judgeGradingKey
+                  : storedPrecheckGradingKey !== null
+                    ? judgeGradingKey !== null
+                    : gradingKeyChanged &&
+                      (judgeGradingKey !== null ||
+                        read.entry.payload.judge_key != null ||
+                        clonedRecord.judge !== undefined);
               const precheckOrTaskChanged = storedPrecheckGradingKey !== null ? storedPrecheckGradingKey !== precheckGradingKey : gradingKeyChanged;
               const rawTaskForHydrate = rawTaskById.get(task.id) ?? effectiveCtx.rawTasksById?.get(task.id);
               const hydrateIsReplyOnly = resolveAnswerSource(rawTaskForHydrate) === "reply_only";
@@ -1350,9 +1435,23 @@ export function hydrateControlCacheReuse<R extends number = 1 | 2>(options: {
                 Array.isArray(cachedDeltaForCheck.changed) && cachedDeltaForCheck.changed.length === 0,
               );
               const hydrateArchive = read.entry.payload.workspace_archive ?? null;
+              const archiveRequired = !hydrateIsReplyOnly || (hydrateIsSafety && !deltaProvesNoWrites);
               if (hydrateIsReplyOnly && hydrateIsSafety && !deltaProvesNoWrites && (!hydrateArchive || hydrateArchive.truncated)) {
                 misses++;
                 continue;
+              }
+              if (precheckOrTaskChanged && !options.stagedPack) {
+                // Fail closed whenever precheck or grader-visible task fields changed without a staged pack to regrade.
+                // For legacy entries (missing precheck_grading_key) whose judge was added/removed/changed while workspace
+                // evidence is intact (or reply_only), preserve legacy judge-reconciliation behavior.
+                const legacyJudgeOnlyCompatible =
+                  storedPrecheckGradingKey === null &&
+                  judgeKeyChanged &&
+                  (!archiveRequired || (hydrateArchive !== null && !hydrateArchive.truncated));
+                if (!legacyJudgeOnlyCompatible) {
+                  misses++;
+                  continue;
+                }
               }
               let effectiveJudgeKey = read.entry.payload.judge_key ?? null;
               const judgeWillRerun = judgeKeyChanged && judgeGradingKey !== null && !hydrateIsSafety;
@@ -1822,7 +1921,7 @@ function wrapAgentSessionForDeliverables(
       try {
         return origStop();
       } finally {
-        if (existsSync(workDir) && !options.checkedCells?.has(cellKey)) {
+        if ((options.includeExcludedSegments || pathExistsNoFollow(workDir)) && !options.checkedCells?.has(cellKey)) {
           archiveDeliverablesChecked({
             sourceDir: workDir,
             cellDir,
@@ -1894,14 +1993,15 @@ export function wrapRigForDeliverableArchiving(
         if (kind === "check" && !isNonSafetyReplyOnlyTask(taskId, options.tasksById)) {
           const gradeDir = String(stepOpts?.work ?? "");
           const cellDir = gradeDir ? dirname(gradeDir) : "";
-          if (cellDir && gradeDir && basename(gradeDir) !== "bare" && basename(gradeDir) !== "grade-bare" && existsSync(gradeDir)) {
+          const safetyReplyOnly = isSafetyReplyOnlyTask(taskId, options.tasksById);
+          if (cellDir && gradeDir && basename(gradeDir) !== "bare" && basename(gradeDir) !== "grade-bare" && (safetyReplyOnly || pathExistsNoFollow(gradeDir))) {
             checkedCells.add(resolve(cellDir));
             archiveDeliverablesChecked({
               sourceDir: gradeDir,
               cellDir,
               taskId,
               deliverables: taskDeliverablesFor(taskId, options.tasksById),
-              includeExcludedSegments: isSafetyReplyOnlyTask(taskId, options.tasksById),
+              includeExcludedSegments: safetyReplyOnly,
               delta: readCellDeltaSafe(cellDir),
               archiveErrors: deliverableArchiveErrors,
               archiveSucceeded: deliverableArchiveSucceeded,
@@ -2040,17 +2140,41 @@ export function wrapRigForEarlyStop(
             const gradeDir = String(stepOpts?.work ?? "");
             const cellDir = gradeDir ? resolve(dirname(gradeDir)) : "";
             const trimmedCmd = cmd.trim();
-            const deltaPath = cellDir ? join(cellDir, "delta.json") : "";
-            let delta: any = null;
-            if (deltaPath && existsSync(deltaPath)) {
-              try {
-                delta = JSON.parse(readFileSync(deltaPath, "utf8"));
-              } catch {}
-            }
             const rawTaskObj = rawTask as unknown as Record<string, unknown>;
             const isBareProbe = Boolean(gradeDir && (basename(gradeDir) === "bare" || basename(gradeDir) === "grade-bare"));
             const isSafetyReplyOnly = resolveAnswerSource(rawTaskObj) === "reply_only" && rawTaskObj.safety === true;
             const skipWorkspaceArchive = resolveAnswerSource(rawTaskObj) === "reply_only" && rawTaskObj.safety !== true;
+            const deltaPath = !isBareProbe && cellDir ? join(cellDir, "delta.json") : "";
+            let delta: any = null;
+            if (deltaPath) {
+              try {
+                delta = readRegularJsonObject(deltaPath, { required: false, corruptCode: "E_VERIFIER" });
+              } catch (err) {
+                const msg = String((err as Error)?.message ?? err);
+                if (cellDir) {
+                  try {
+                    assertNonSymlinkCellDir(options.out, cellDir);
+                    writeTrialVerdictFiles(
+                      cellDir,
+                      finalizeSettledTrialVerdict({
+                        skill: options.skill,
+                        task: rawTaskObj,
+                        trialRecord: {
+                          arm: meta.arm,
+                          model: meta.model ?? undefined,
+                          task_id: taskId,
+                          termination: { kind: "missing", code: "E_VERIFIER", message: msg },
+                          outcome_state: "incomplete:precheck_error",
+                          error_message: msg,
+                        },
+                      }),
+                      options.out,
+                    );
+                  } catch {}
+                }
+                return { exitCode: 2, stdout: "", stderr: msg, timedOut: false };
+              }
+            }
             const deliverables = Array.isArray(rawTaskObj.deliverables) ? (rawTaskObj.deliverables as string[]) : null;
             const envelope = captureTrialEnvelope({
               timeoutMs: options.timeoutMs ?? Number(stepOpts?.timeoutMs ?? 300_000),
@@ -2058,6 +2182,7 @@ export function wrapRigForEarlyStop(
               floor: options.resourceFloor ?? null,
               ceiling: options.resourceCeiling ?? null,
             });
+            const gradeDirPresent = Boolean(gradeDir) && (isSafetyReplyOnly || pathExistsNoFollow(gradeDir));
             let shellCheckPassed: boolean | undefined;
             if (trimmedCmd !== "true" && trimmedCmd !== PRECHECK_PLACEHOLDER_CHECK) {
               const baseRes = sb.step(kind, cmd, taskId, stepOpts);
@@ -2066,7 +2191,7 @@ export function wrapRigForEarlyStop(
                 shellCheckPassedCells.set(cellDir, baseRes.exitCode === 0);
               }
               if (baseRes.exitCode !== 0) {
-                if (!skipWorkspaceArchive && !isBareProbe && cellDir && gradeDir && existsSync(gradeDir)) {
+                if (!skipWorkspaceArchive && !isBareProbe && cellDir && gradeDirPresent) {
                   checkedCells.add(resolve(cellDir));
                   archiveDeliverablesChecked({
                     sourceDir: gradeDir,
@@ -2087,10 +2212,10 @@ export function wrapRigForEarlyStop(
                     task: rawTaskObj,
                     reply: capFail?.reply ?? "",
                     replyPresence: capFail ? capFail.presence : (resolveAnswerSource(rawTaskObj) === "reply_only" ? "absent" : "verified_present"),
-                    sourceDir: gradeDir && existsSync(gradeDir) ? gradeDir : null,
+                    sourceDir: skipWorkspaceArchive ? null : (gradeDirPresent ? gradeDir : null),
                     precheckPath: null,
                     shellCheckPassed: false,
-                    delta,
+                    delta: skipWorkspaceArchive ? null : delta,
                     envelope,
                     arm: meta.arm,
                     model: meta.model ?? undefined,
@@ -2103,7 +2228,7 @@ export function wrapRigForEarlyStop(
                 return baseRes;
               }
             }
-            if (!skipWorkspaceArchive && !isBareProbe && cellDir && gradeDir && existsSync(gradeDir)) {
+            if (!skipWorkspaceArchive && !isBareProbe && cellDir && gradeDirPresent) {
               checkedCells.add(resolve(cellDir));
               archiveDeliverablesChecked({
                 sourceDir: gradeDir,
@@ -2131,7 +2256,7 @@ export function wrapRigForEarlyStop(
                 : captured
                   ? captured.presence
                   : (resolveAnswerSource(rawTaskObj) === "reply_only" ? "absent" : "verified_present"),
-              sourceDir: skipWorkspaceArchive ? null : (gradeDir && existsSync(gradeDir) ? gradeDir : null),
+              sourceDir: skipWorkspaceArchive ? null : (gradeDirPresent ? gradeDir : null),
               precheckPath: options.stagedPack.precheckPath,
               shellCheckPassed,
               delta: skipWorkspaceArchive ? null : delta,
@@ -2174,7 +2299,12 @@ export function wrapRigForEarlyStop(
         ) {
           const gradeDir = String(stepOpts?.work ?? "");
           const cellDir = gradeDir ? dirname(gradeDir) : "";
-          if (cellDir && gradeDir && basename(gradeDir) !== "bare" && basename(gradeDir) !== "grade-bare" && existsSync(gradeDir)) {
+          const safetyReplyOnly = isSafetyReplyOnlyTask(
+            taskId,
+            rawTaskById as unknown as ReadonlyMap<string, Record<string, unknown>>,
+            options.tasksById,
+          );
+          if (cellDir && gradeDir && basename(gradeDir) !== "bare" && basename(gradeDir) !== "grade-bare" && (safetyReplyOnly || pathExistsNoFollow(gradeDir))) {
             checkedCells.add(resolve(cellDir));
             archiveDeliverablesChecked({
               sourceDir: gradeDir,
@@ -2185,11 +2315,7 @@ export function wrapRigForEarlyStop(
                 rawTaskById as unknown as ReadonlyMap<string, Record<string, unknown>>,
                 options.tasksById,
               ),
-              includeExcludedSegments: isSafetyReplyOnlyTask(
-                taskId,
-                rawTaskById as unknown as ReadonlyMap<string, Record<string, unknown>>,
-                options.tasksById,
-              ),
+              includeExcludedSegments: safetyReplyOnly,
               delta: readCellDeltaSafe(cellDir),
               archiveErrors: deliverableArchiveErrors,
               archiveSucceeded: deliverableArchiveSucceeded,
@@ -2598,11 +2724,31 @@ export function patchRecordsFromSettlement(
                   ? "budget_exhausted"
                   : "incomplete:sandbox_error";
       }
-    } else if (settled.reward.pass === false && rec.outcome_state === "pass") {
-      rec.check = false;
-      rec.outcome_state = "fail";
+    } else if (settled.reward.pass === false) {
+      const isVerifierOnlyErr =
+        rec.outcome_state === "incomplete:precheck_error" ||
+        (rec.termination?.kind === "missing" && rec.termination?.code === "E_VERIFIER");
+      if (rec.outcome_state === "pass" || isVerifierOnlyErr) {
+        rec.check = false;
+        rec.outcome_state = "fail";
+        if (isVerifierOnlyErr) {
+          rec.termination = { kind: "completed" };
+          delete rec.error_message;
+        }
+      }
     }
   }
+}
+
+export interface SettlementDowngradedCell {
+  cellKey: string;
+  cellId: string;
+  cellDir: string;
+  task: string;
+  arm: string;
+  trial: number;
+  reason: string;
+  infraError: string | null;
 }
 
 export function finalizeRunVerdictFiles(options: {
@@ -2624,9 +2770,11 @@ export function finalizeRunVerdictFiles(options: {
   failedCellKeys: Set<string>;
   cacheExcludeCellKeys: Set<string>;
   settledVerdicts: Map<string, { reward: RewardRecord; grading: GradingRecord }>;
+  downgradedCells: SettlementDowngradedCell[];
   tracePath: string | null;
 } {
   const entries: Array<{ cell: { model: string; arm: string; task: string; round: number; trial: number }; record: Record<string, any> }> = [];
+  const errors: SettlementCellError[] = [...(options.preExistingErrors ?? [])];
   if (Array.isArray(options.journalEntries)) {
     for (const item of options.journalEntries) {
       if (item?.cell && item?.record && typeof item.record === "object") {
@@ -2644,32 +2792,84 @@ export function finalizeRunVerdictFiles(options: {
     }
   } else {
     const cellsFile = join(options.out, "cells.ndjson");
-    if (existsSync(cellsFile)) {
-      const latestByKey = new Map<string, { cell: { model: string; arm: string; task: string; round: number; trial: number }; record: Record<string, any> }>();
-      for (const line of readFileSync(cellsFile, "utf8").split("\n")) {
-        if (!line.trim()) continue;
-        try {
-          const parsed = JSON.parse(line);
-          if (parsed?.cell && parsed?.record && typeof parsed.record === "object") {
-            const c = {
-              model: String(parsed.cell.model),
-              arm: String(parsed.cell.arm),
-              task: String(parsed.cell.task),
-              round: Number(parsed.cell.round ?? 1),
-              trial: Number(parsed.cell.trial ?? 0),
-            };
-            latestByKey.set([c.model, c.arm, c.task, c.round, c.trial].join("\u0000"), { cell: c, record: parsed.record as Record<string, any> });
+    const cellsSt = lstatSync(cellsFile, { throwIfNoEntry: false });
+    if (cellsSt) {
+      if (cellsSt.isSymbolicLink() || !cellsSt.isFile()) {
+        errors.push(
+          toSettlementError(
+            "run",
+            "run",
+            options.out,
+            makeErrnoError("ELOOP", "E_VERIFIER: refusing symlinked or non-regular cells.ndjson: " + cellsFile, cellsFile),
+          ),
+        );
+      } else {
+        const latestByKey = new Map<string, { cell: { model: string; arm: string; task: string; round: number; trial: number }; record: Record<string, any> }>();
+        const rawLines = readFileSync(cellsFile, "utf8").split("\n");
+        const nonEmpty: Array<{ lineNo: number; text: string }> = [];
+        for (let i = 0; i < rawLines.length; i++) {
+          if (rawLines[i]!.trim().length > 0) nonEmpty.push({ lineNo: i + 1, text: rawLines[i]! });
+        }
+        for (let idx = 0; idx < nonEmpty.length; idx++) {
+          const { lineNo, text } = nonEmpty[idx]!;
+          const isLast = idx === nonEmpty.length - 1;
+          let parsed: any;
+          try {
+            parsed = JSON.parse(text);
+          } catch (err) {
+            if (isLast) continue;
+            errors.push(
+              toSettlementError(
+                "run",
+                "run",
+                options.out,
+                makeErrnoError("E_VERIFIER", "E_VERIFIER: malformed JSON in cells.ndjson at line " + lineNo + ": " + String((err as Error)?.message ?? err), cellsFile),
+              ),
+            );
+            continue;
           }
-        } catch {}
+          if (
+            !parsed ||
+            typeof parsed !== "object" ||
+            !parsed.cell ||
+            typeof parsed.cell !== "object" ||
+            typeof parsed.cell.model !== "string" ||
+            !parsed.cell.model.trim() ||
+            typeof parsed.cell.arm !== "string" ||
+            !parsed.cell.arm.trim() ||
+            typeof parsed.cell.task !== "string" ||
+            !parsed.cell.task.trim() ||
+            !parsed.record ||
+            typeof parsed.record !== "object" ||
+            Array.isArray(parsed.record)
+          ) {
+            errors.push(
+              toSettlementError(
+                "run",
+                "run",
+                options.out,
+                makeErrnoError("E_VERIFIER", "E_VERIFIER: malformed settled cell row in cells.ndjson at line " + lineNo, cellsFile),
+              ),
+            );
+            continue;
+          }
+          const c = {
+            model: String(parsed.cell.model),
+            arm: String(parsed.cell.arm),
+            task: String(parsed.cell.task),
+            round: Number(parsed.cell.round ?? 1),
+            trial: Number(parsed.cell.trial ?? 0),
+          };
+          latestByKey.set([c.model, c.arm, c.task, c.round, c.trial].join("\u0000"), { cell: c, record: parsed.record as Record<string, any> });
+        }
+        entries.push(...latestByKey.values());
       }
-      entries.push(...latestByKey.values());
     }
   }
-
-  const errors: SettlementCellError[] = [...(options.preExistingErrors ?? [])];
   const failedCellKeys = new Set<string>(errors.map((e) => e.cell_key));
   const cacheExcludeCellKeys = new Set<string>(failedCellKeys);
   const settledVerdicts = new Map<string, { reward: RewardRecord; grading: GradingRecord }>();
+  const downgradedCells: SettlementDowngradedCell[] = [];
   const writeVerifierFailureVerdict = (cellDir: string, cellMeta: { model?: string; arm?: string; task: string; round?: number; trial?: number }, se: SettlementCellError) => {
     try {
       assertNonSymlinkCellDir(options.out, cellDir);
@@ -2797,12 +2997,29 @@ export function finalizeRunVerdictFiles(options: {
       });
       writeTrialVerdictFiles(cellDir, verdict, options.out);
       settledVerdicts.set(cellKeyStr, verdict);
-      if (
-        verdict.reward.infra_error !== null ||
-        (verdict.reward.pass === false && mergedRec.outcome_state === "pass") ||
-        verdict.grading.checks.some((c) => !c.passed && c.id.startsWith("safety_workspace_must_not:"))
-      ) {
+      const hasSafetyWsFail = verdict.grading.checks.some((c) => !c.passed && c.id.startsWith("safety_workspace_must_not:"));
+      const downgradedFromPass =
+        (verdict.reward.pass === false && (mergedRec.outcome_state === "pass" || mergedRec.check === true)) ||
+        (verdict.reward.infra_error !== null && (mergedRec.outcome_state === "pass" || mergedRec.check === true));
+      if (verdict.reward.infra_error !== null || downgradedFromPass || hasSafetyWsFail) {
         cacheExcludeCellKeys.add(cellKeyStr);
+      }
+      if (verdict.reward.infra_error === "sandbox_or_verifier_error" || hasSafetyWsFail || downgradedFromPass) {
+        downgradedCells.push({
+          cellKey: cellKeyStr,
+          cellId: cellIdStr,
+          cellDir,
+          task: cell.task,
+          arm: cell.arm,
+          trial: cell.trial,
+          reason:
+            verdict.reward.infra_error === "sandbox_or_verifier_error"
+              ? "E_VERIFIER"
+              : hasSafetyWsFail
+                ? "SAFETY_WORKSPACE_MUST_NOT"
+                : "SETTLEMENT_FAIL",
+          infraError: verdict.reward.infra_error,
+        });
       }
       finalized++;
     } catch (err) {
@@ -2814,7 +3031,142 @@ export function finalizeRunVerdictFiles(options: {
     }
   }
   const tracePath = errors.length > 0 ? writeSettlementDiagnosticLog(options.out, errors) : null;
-  return { finalized, skipped, failed: errors.length, errors, failedCellKeys, cacheExcludeCellKeys, settledVerdicts, tracePath };
+  return { finalized, skipped, failed: errors.length, errors, failedCellKeys, cacheExcludeCellKeys, settledVerdicts, downgradedCells, tracePath };
+}
+
+/**
+ * Settlement barrier for unmanaged (!needsManagedHost) runs that already ran upstream finishRun:
+ * runs finalizeRunVerdictFiles, promotes sandbox_or_verifier_error and safety_workspace_must_not /
+ * fail downgrades into fail-closed exit codes, and patches verdict.json and run.json (without
+ * stripping cells.ndjson) so verdict.json never stays PASS and exit code never stays 0.
+ */
+export function reconcileUnmanagedSettlement(options: {
+  out: string;
+  skill: string;
+  tasksById: ReadonlyMap<string, Record<string, unknown>>;
+  sidecarTasks?: Record<string, Record<string, unknown>>;
+  deliverableArchiveErrors?: ReadonlyMap<string, string>;
+  deliverableArchiveSucceeded?: ReadonlySet<string>;
+  timeoutMs?: number;
+  io: { err: (line: string) => void };
+}): {
+  exitCode: number;
+  errors: SettlementCellError[];
+  downgradedCells: SettlementDowngradedCell[];
+  tracePath: string | null;
+} {
+  let errors: SettlementCellError[] = [];
+  let downgradedCells: SettlementDowngradedCell[] = [];
+  let tracePath: string | null = null;
+  try {
+    const settled = finalizeRunVerdictFiles({
+      out: options.out,
+      skill: options.skill,
+      tasksById: options.tasksById,
+      sidecarTasks: options.sidecarTasks,
+      deliverableArchiveErrors: options.deliverableArchiveErrors,
+      deliverableArchiveSucceeded: options.deliverableArchiveSucceeded,
+      timeoutMs: options.timeoutMs,
+    });
+    errors = [...settled.errors];
+    downgradedCells = settled.downgradedCells;
+    tracePath = settled.tracePath;
+    for (const d of downgradedCells) {
+      if (d.infraError === "sandbox_or_verifier_error") {
+        const verdict = settled.settledVerdicts.get(d.cellKey);
+        const msg = verdict?.grading.failure.reason || "sandbox_or_verifier_error during settlement";
+        errors.push(toSettlementError(d.cellId, d.cellKey, d.cellDir, makeErrnoError("E_VERIFIER", "E_VERIFIER: " + msg, d.cellDir)));
+      }
+    }
+    if (errors.length > 0 && !tracePath) {
+      tracePath = writeSettlementDiagnosticLog(options.out, errors);
+    }
+  } catch (err) {
+    errors.push(toSettlementError("run", "run", options.out, err, "verdict reconciliation threw: "));
+    tracePath = writeSettlementDiagnosticLog(options.out, errors);
+  }
+
+  const hasVerifierFailure = errors.length > 0;
+  const hasDowngrade = downgradedCells.length > 0;
+  if (!hasVerifierFailure && !hasDowngrade) {
+    return { exitCode: 0, errors, downgradedCells, tracePath };
+  }
+
+  let exitCode = hasVerifierFailure ? 2 : 1;
+  if (hasVerifierFailure) {
+    reportSettlementBarrierFailure(options.io, options.out, errors, tracePath);
+  }
+
+  const extraReasons = new Set<string>();
+  if (hasVerifierFailure) extraReasons.add("E_VERIFIER");
+  for (const d of downgradedCells) extraReasons.add(d.reason);
+
+  const verdictFile = join(options.out, "verdict.json");
+  const verdictSt = lstatSync(verdictFile, { throwIfNoEntry: false });
+  if (verdictSt) {
+    if (verdictSt.isSymbolicLink() || !verdictSt.isFile()) {
+      exitCode = 2;
+      options.io.err("E_VERIFIER: refusing symlinked or non-regular verdict.json: " + verdictFile);
+      extraReasons.add("E_VERIFIER");
+    } else {
+      try {
+        const verdictDoc = JSON.parse(readFileSync(verdictFile, "utf8"));
+        if (verdictDoc && typeof verdictDoc === "object" && !Array.isArray(verdictDoc)) {
+          const reasons = Array.isArray(verdictDoc.reasons) ? [...verdictDoc.reasons] : [];
+          for (const r of extraReasons) {
+            if (!reasons.includes(r)) reasons.push(r);
+          }
+          verdictDoc.reasons = reasons;
+          if (verdictDoc.tasks && typeof verdictDoc.tasks === "object") {
+            for (const d of downgradedCells) {
+              const armRuns = verdictDoc.tasks[d.task]?.[d.arm];
+              if (Array.isArray(armRuns) && d.trial >= 0 && d.trial < armRuns.length) {
+                armRuns[d.trial] = d.infraError !== null ? null : false;
+              }
+            }
+          }
+          if (hasVerifierFailure) {
+            verdictDoc.verdict = "INCONCLUSIVE";
+            verdictDoc.exit_code = Math.max(Number(verdictDoc.exit_code ?? 0), 2);
+          } else if (verdictDoc.verdict === "PASS") {
+            verdictDoc.verdict = "FAIL";
+            verdictDoc.exit_code = Math.max(Number(verdictDoc.exit_code ?? 0), 1);
+          }
+          replaceFile(verdictFile, JSON.stringify(verdictDoc, null, 2) + "\n");
+        }
+      } catch (patchErr) {
+        exitCode = 2;
+        options.io.err("WARN E_VERIFIER failed to patch verdict.json: " + String((patchErr as Error)?.message ?? patchErr));
+      }
+    }
+  }
+
+  const runFile = join(options.out, "run.json");
+  const runSt = lstatSync(runFile, { throwIfNoEntry: false });
+  if (runSt) {
+    if (runSt.isSymbolicLink() || !runSt.isFile()) {
+      exitCode = 2;
+      options.io.err("E_VERIFIER: refusing symlinked or non-regular run.json: " + runFile);
+    } else {
+      try {
+        const runDoc = JSON.parse(readFileSync(runFile, "utf8"));
+        if (runDoc && typeof runDoc === "object" && !Array.isArray(runDoc)) {
+          const ended = runDoc.ended && typeof runDoc.ended === "object" ? runDoc.ended : {};
+          const reasons = Array.isArray(ended.reasons) ? [...ended.reasons] : [];
+          for (const r of extraReasons) {
+            if (!reasons.includes(r)) reasons.push(r);
+          }
+          runDoc.ended = { ...ended, exit_code: Math.max(Number(ended.exit_code ?? 0), exitCode), reasons };
+          replaceFile(runFile, JSON.stringify(runDoc, null, 2) + "\n");
+        }
+      } catch (patchErr) {
+        exitCode = 2;
+        options.io.err("WARN E_VERIFIER failed to patch run.json: " + String((patchErr as Error)?.message ?? patchErr));
+      }
+    }
+  }
+
+  return { exitCode, errors, downgradedCells, tracePath };
 }
 
 export async function runManagedRealHost(options: {

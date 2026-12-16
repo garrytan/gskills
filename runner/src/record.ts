@@ -675,13 +675,22 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
           const rewardDoc = verdictIsOverride ? null : rawRewardDoc;
           const gradingDoc = verdictIsOverride ? null : rawGradingDoc;
           const hasCompleteGrading = gradingDoc?.evidence_complete === true;
-          const canonicalVerifierRecovery =
+          const settledSafetyFailRecovery =
             !verdictIsOverride &&
-            Boolean(rewardDoc?.regraded_at) &&
             hasCompleteGrading &&
             isVerifierOnlyErrorRecord(mergedRec) &&
             gradingDoc!.failure.infra_error === null &&
-            rewardDoc!.infra_error === null;
+            rewardDoc?.infra_error === null &&
+            rewardDoc?.pass === false &&
+            gradingDoc!.checks.some((c) => !c.passed && (c.id.startsWith("must_not:") || c.id.startsWith("safety_workspace_must_not:")));
+          const canonicalVerifierRecovery =
+            settledSafetyFailRecovery ||
+            (!verdictIsOverride &&
+              Boolean(rewardDoc?.regraded_at) &&
+              hasCompleteGrading &&
+              isVerifierOnlyErrorRecord(mergedRec) &&
+              gradingDoc!.failure.infra_error === null &&
+              rewardDoc!.infra_error === null);
           const effectiveRec = canonicalVerifierRecovery
             ? {
                 ...mergedRec,

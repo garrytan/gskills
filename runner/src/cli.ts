@@ -22,7 +22,7 @@ import {
   type PairedArmSpec,
   type ResourceSpec,
 } from "./frontier.ts";
-import { finalizeRunVerdictFiles, loadTaskMapForVerdicts, runManagedRealHost, validateResolverMode, wrapRigForDeliverableArchiving } from "./host-exec.ts";
+import { loadTaskMapForVerdicts, reconcileUnmanagedSettlement, runManagedRealHost, validateResolverMode, wrapRigForDeliverableArchiving } from "./host-exec.ts";
 import { runPrecheck } from "./precheck.ts";
 import { controlCacheDir, purgeControlCache, resolveControlCacheMode, type ControlCacheMode } from "./control-cache.ts";
 import { alive, ambiguousTaskIds, codeOf, custodyRefusal, daemonId, DOCKER_LOCK, dockerCleanup, dockerCli, dockerSnapshot, journalLines, KNOWN_CODES, holdPlain, linksOutside, lockDocker, lockOwner, plainHolders, preflightJournalSummary, releasePlain, unlockDocker, type Leftover, outsideRoot, plannedSends, replaceFile, runnerBusy, quietLine, readCustody, sentSessions, STATE_SKIP, stopOf, total, writeStatus, type Custody } from "./custody.ts";
@@ -32,7 +32,7 @@ import { gbrainRig } from "./rig.ts";
 import { safetyStops } from "./safety.ts";
 import { openRun, runFiles, sameTasks, snapshotTasks, writeRecord } from "./record.ts";
 import { baseDir, dockerBin, fetchRunner, HERE, load, pinProblems, PIN, REPO, runnerDir } from "./runner.ts";
-import { reportSettlementBarrierFailure, toSettlementError, writeSettlementDiagnosticLog, type SettlementCellError } from "./session-verdict.ts";
+// Settlement diagnostics are orchestrated via reconcileUnmanagedSettlement in host-exec.ts.
 import { auditRunTranscripts, formatTranscriptAuditReport, regradeRunDir, runFrontierSelftest } from "./verifier.ts";
 
 type Env = Record<string, string | undefined>;
@@ -1242,32 +1242,17 @@ async function evalCall(split: Split, env: Env, mode: "run" | "preflight", seen:
   if (call.calibrate) return io.out("RECORD: none (--calibrate runs no trial)"), exit;
   let settlementExit = 0;
   if (!needsManagedHost) {
-    let settlementErrors: SettlementCellError[] = [], settlementTracePath: string | null = null;
-    try {
-      const settled = finalizeRunVerdictFiles({ out, skill: split.arms.skill, tasksById: verdictTasksById, sidecarTasks: (report.contract?.ext?.sidecar?.tasks ?? {}) as Record<string, Record<string, unknown>>, deliverableArchiveErrors, deliverableArchiveSucceeded, timeoutMs: call.timeoutS * 1000 });
-      settlementErrors = settled.errors;
-      settlementTracePath = settled.tracePath;
-    } catch (err) {
-      settlementErrors.push(toSettlementError("run", "run", out, err, "verdict reconciliation threw: "));
-      settlementTracePath = writeSettlementDiagnosticLog(out, settlementErrors);
-    }
-    if (settlementErrors.length > 0) {
-      settlementExit = 2;
-      reportSettlementBarrierFailure(io, out, settlementErrors, settlementTracePath);
-      const runFile = join(out, "run.json");
-      if (existsSync(runFile)) {
-        try {
-          const runDoc = JSON.parse(readFileSync(runFile, "utf8"));
-          if (runDoc && typeof runDoc === "object") {
-            const ended = runDoc.ended && typeof runDoc.ended === "object" ? runDoc.ended : {};
-            const reasons = Array.isArray(ended.reasons) ? [...ended.reasons] : [];
-            if (!reasons.includes("E_VERIFIER")) reasons.push("E_VERIFIER");
-            runDoc.ended = { ...ended, exit_code: Math.max(Number(ended.exit_code ?? 0), 2), reasons };
-            replaceFile(runFile, JSON.stringify(runDoc, null, 2) + "\n");
-          }
-        } catch (patchErr) { io.err("WARN E_VERIFIER failed to patch run.json: " + String((patchErr as Error)?.message ?? patchErr)); }
-      }
-    }
+    const settled = reconcileUnmanagedSettlement({
+      out,
+      skill: split.arms.skill,
+      tasksById: verdictTasksById,
+      sidecarTasks: (report.contract?.ext?.sidecar?.tasks ?? {}) as Record<string, Record<string, unknown>>,
+      deliverableArchiveErrors,
+      deliverableArchiveSucceeded,
+      timeoutMs: call.timeoutS * 1000,
+      io,
+    });
+    settlementExit = settled.exitCode;
   }
   const record = await writeRecord(out, env);
   for (const f of record.findings) io.err(f);
