@@ -28,8 +28,18 @@ function makeIsolatedCodexEnv(label) {
   return { root, env };
 }
 
+function writeMinimalSkill(dir, name, extraFrontmatter = '') {
+  const skillDir = path.join(dir, name);
+  fs.mkdirSync(skillDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(skillDir, 'SKILL.md'),
+    '---\nname: ' + name + '\ndescription: Synthetic fixture for ' + name + '.\n' + extraFrontmatter + '---\n\n# ' + name + '\n',
+  );
+  return skillDir;
+}
+
 describe('skill alias resolution (crossfire -> cross-modal-eval)', () => {
-  test('alias map resolves crossfire case-insensitively and never shadows a direct skill folder', () => {
+  test('alias map resolves crossfire case-insensitively and preserves direct collisions across case and namespaces', () => {
     expect(SKILL_ALIASES.crossfire).toBe('cross-modal-eval');
     expect(SKILL_DISPLAY_NAMES['cross-modal-eval']).toBe('Crossfire');
     expect(skillAliasesFor('cross-modal-eval')).toEqual(['crossfire']);
@@ -40,15 +50,32 @@ describe('skill alias resolution (crossfire -> cross-modal-eval)', () => {
     expect(resolveSkillAlias('gsk:crossfire', withCanonical)).toBe('gsk:cross-modal-eval');
     expect(resolveSkillAlias('cross-modal-eval', withCanonical)).toBe('cross-modal-eval');
 
+    const withNamespacedCanonical = new Set(['gsk:cross-modal-eval']);
+    expect(resolveSkillAlias('gsk:crossfire', withNamespacedCanonical)).toBe('gsk:cross-modal-eval');
+
     const withDirectCollision = new Set(['crossfire', 'cross-modal-eval']);
     expect(resolveSkillAlias('crossfire', withDirectCollision)).toBe('crossfire');
+    expect(resolveSkillAlias('Crossfire', withDirectCollision)).toBe('Crossfire');
+    expect(resolveSkillAlias('gsk:crossfire', withDirectCollision)).toBe('gsk:crossfire');
+
+    const withNamespacedCollision = new Set(['gsk:crossfire', 'cross-modal-eval']);
+    expect(resolveSkillAlias('gsk:crossfire', withNamespacedCollision)).toBe('gsk:crossfire');
+
+    // Non-gsk namespaces are never rewritten
+    expect(resolveSkillAlias('user:crossfire', withCanonical)).toBe('user:crossfire');
+    expect(resolveSkillAlias('user:crossfire')).toBe('user:crossfire');
+
+    // Works with Map catalogs too (as validation.skills passes)
+    const mapCollision = new Map([['crossfire', {}], ['cross-modal-eval', {}]]);
+    expect(resolveSkillAlias('Crossfire', mapCollision)).toBe('Crossfire');
 
     const withoutCanonical = new Set(['qr-code']);
     expect(resolveSkillAlias('crossfire', withoutCanonical)).toBe('crossfire');
+    expect(resolveSkillAlias('gsk:crossfire', withoutCanonical)).toBe('gsk:crossfire');
     expect(resolveSkillAlias('unknown-skill', withCanonical)).toBe('unknown-skill');
   });
 
-  test('clean fresh install with --skill crossfire installs canonical cross-modal-eval once and resolves both names', () => {
+  test('clean fresh install with --skill crossfire installs canonical cross-modal-eval once, resolves both names, and handles off/on and negative paths', () => {
     const { env } = makeIsolatedCodexEnv('alias-fresh-install');
     const r = install(
       REPO,
@@ -104,23 +131,51 @@ describe('skill alias resolution (crossfire -> cross-modal-eval)', () => {
     const negParsed = JSON.parse(neg.stdout);
     expect(negParsed.suggestions.map((s) => s.id)).not.toContain('cross-modal-eval');
 
-    // Disabling via alias and re-enabling via canonical slug operate on the exact same skill
+    // Disabling and re-enabling via alias both operate on cross-modal-eval
     const off = gskills(['skills', 'off', 'crossfire', '--json'], env);
     expect(off.status, off.out).toBe(0);
     expect(JSON.parse(off.stdout)).toMatchObject({ skill: 'cross-modal-eval', disabled: true, changed: true });
     expect(fs.existsSync(path.join(skillsDir, 'cross-modal-eval'))).toBe(false);
 
-    const on = gskills(['skills', 'on', 'cross-modal-eval', '--json'], env);
-    expect(on.status, on.out).toBe(0);
-    expect(JSON.parse(on.stdout)).toMatchObject({ skill: 'cross-modal-eval', disabled: false, changed: true });
+    const onByAlias = gskills(['skills', 'on', 'crossfire', '--json'], env);
+    expect(onByAlias.status, onByAlias.out).toBe(0);
+    expect(JSON.parse(onByAlias.stdout)).toMatchObject({ skill: 'cross-modal-eval', disabled: false, changed: true });
     expect(fs.existsSync(path.join(skillsDir, 'cross-modal-eval', 'SKILL.md'))).toBe(true);
+
+    // Negative paths: remove stays set-only and unsafe slugs are rejected
+    const badRemove = gskills(['remove', 'crossfire', '--json'], env);
+    expect(badRemove.status).not.toBe(0);
+    expect(badRemove.out).toContain('GSKILLS_USAGE');
+
+    const badSlug = gskills(['skills', 'off', '../crossfire', '--json'], env);
+    expect(badSlug.status).not.toBe(0);
+    expect(badSlug.out).toContain('GSKILLS_USAGE');
+
+    // --take-upstream-skill crossfire rejects unedited skill, then replaces locally edited cross-modal-eval
+    const uneditedTake = install(
+      REPO,
+      ['--yes', '--standalone', '--no-schedule', '--harness', 'codex', '--set', 'default', '--skill', 'crossfire', '--take-upstream-skill', 'crossfire'],
+      env,
+    );
+    expect(uneditedTake.status).not.toBe(0);
+    expect(uneditedTake.out).toContain('GSKILLS_USAGE');
+
+    const installedSkillMd = path.join(skillsDir, 'cross-modal-eval', 'SKILL.md');
+    const origContent = fs.readFileSync(installedSkillMd, 'utf8');
+    fs.writeFileSync(installedSkillMd, origContent + '\n<!-- local edit -->\n');
+    const editedTake = install(
+      REPO,
+      ['--yes', '--standalone', '--no-schedule', '--harness', 'codex', '--set', 'default', '--skill', 'crossfire', '--take-upstream-skill', 'crossfire'],
+      env,
+    );
+    expect(editedTake.status, editedTake.out).toBe(0);
+    expect(fs.readFileSync(installedSkillMd, 'utf8')).toBe(origContent);
   });
 
   test('gskills add crossfire and gskills add cross-modal-eval produce identical single-skill installs', () => {
     const a = makeIsolatedCodexEnv('alias-add-crossfire');
     const b = makeIsolatedCodexEnv('alias-add-canonical');
 
-    // Narrowed default-only installs omit optional publishing-checks (so cross-modal-eval is not installed yet)
     for (const machine of [a, b]) {
       const base = install(REPO, ['--yes', '--standalone', '--no-schedule', '--harness', 'codex', '--set', 'default'], machine.env);
       expect(base.status, base.out).toBe(0);
@@ -145,5 +200,102 @@ describe('skill alias resolution (crossfire -> cross-modal-eval)', () => {
     expect(Object.keys(stateA.skills).sort()).toEqual(Object.keys(stateB.skills).sort());
     expect(stateA.explicit_skills).toEqual(['cross-modal-eval']);
     expect(stateB.explicit_skills).toEqual(['cross-modal-eval']);
+  });
+
+  test('direct crossfire skills are never shadowed by mixed-case skills off, add, resolve, or --explain-target diagnostics', () => {
+    const { root, env } = makeIsolatedCodexEnv('alias-collision-guards');
+    const base = install(
+      REPO,
+      ['--yes', '--standalone', '--no-schedule', '--harness', 'codex', '--set', 'default', '--skill', 'cross-modal-eval'],
+      env,
+    );
+    expect(base.status, base.out).toBe(0);
+
+    // 1. skills resolve <slug> with --dir containing both crossfire and cross-modal-eval must not shadow crossfire on mixed case
+    const bothDir = path.join(root, 'both-skills');
+    writeMinimalSkill(bothDir, 'crossfire');
+    writeMinimalSkill(bothDir, 'cross-modal-eval');
+    const mixedResolve = gskills(['skills', 'resolve', 'Crossfire', '--dir', bothDir, '--json'], env);
+    expect(mixedResolve.status).not.toBe(0);
+    expect(mixedResolve.out).toContain('GSKILLS_COMPOSE_NOT_FOUND');
+
+    // Missing canonical when resolving crossfire returns GSKILLS_COMPOSE_NOT_FOUND
+    const emptyDir = path.join(root, 'only-other');
+    writeMinimalSkill(emptyDir, 'other-skill');
+    const missingCanon = gskills(['skills', 'resolve', 'crossfire', '--dir', emptyDir, '--json'], env);
+    expect(missingCanon.status).not.toBe(0);
+    expect(missingCanon.out).toContain('GSKILLS_COMPOSE_NOT_FOUND');
+
+    // 2. --explain-target preserves skip_reason for skipped canonical AND never overwrites a skipped direct crossfire
+    const skippedCanonDir = path.join(root, 'skipped-canon');
+    writeMinimalSkill(skippedCanonDir, 'other-skill');
+    writeMinimalSkill(skippedCanonDir, 'cross-modal-eval', 'disable-model-invocation: true\n');
+    const explainSkippedCanon = gskills(
+      ['skills', 'resolve', '--dir', skippedCanonDir, '--text', 'other-skill', '--explain-target', 'crossfire', '--json'],
+      env,
+    );
+    expect(explainSkippedCanon.status, explainSkippedCanon.out).toBe(0);
+    expect(JSON.parse(explainSkippedCanon.stdout).explain).toMatchObject({
+      target: 'cross-modal-eval',
+      indexed: false,
+      skip_reason: 'not_model_invocable',
+    });
+
+    const skippedDirectDir = path.join(root, 'skipped-direct');
+    writeMinimalSkill(skippedDirectDir, 'crossfire', 'disable-model-invocation: true\n');
+    writeMinimalSkill(skippedDirectDir, 'cross-modal-eval');
+    const explainSkippedDirect = gskills(
+      ['skills', 'resolve', '--dir', skippedDirectDir, '--text', 'cross-modal-eval', '--explain-target', 'crossfire', '--json'],
+      env,
+    );
+    expect(explainSkippedDirect.status, explainSkippedDirect.out).toBe(0);
+    expect(JSON.parse(explainSkippedDirect.stdout).explain).toMatchObject({
+      target: 'crossfire',
+      indexed: false,
+      skip_reason: 'not_model_invocable',
+    });
+
+    const explainSkippedMixed = gskills(
+      ['skills', 'resolve', '--dir', skippedDirectDir, '--text', 'cross-modal-eval', '--explain-target', 'Crossfire', '--json'],
+      env,
+    );
+    expect(explainSkippedMixed.status, explainSkippedMixed.out).toBe(0);
+    expect(JSON.parse(explainSkippedMixed.stdout).explain?.target).toBe('Crossfire');
+
+    // 3. skills off Crossfire when direct paths.skills/crossfire exists must not disable cross-modal-eval
+    const skillsDir = path.join(env.HOME, '.gskills', 'skills');
+    writeMinimalSkill(skillsDir, 'crossfire');
+    const offMixed = gskills(['skills', 'off', 'Crossfire', '--json'], env);
+    expect(offMixed.status).not.toBe(0);
+    expect(offMixed.out).toContain('GSKILLS_USAGE');
+    expect(fs.existsSync(path.join(skillsDir, 'cross-modal-eval', 'SKILL.md'))).toBe(true);
+    fs.rmSync(path.join(skillsDir, 'crossfire'), { recursive: true, force: true });
+
+    // 4. Grok Bot-only direct crossfire tracked in state must not alias to cross-modal-eval
+    const statePath = path.join(env.HOME, '.gskills', 'state.json');
+    const st = readJson(statePath);
+    const gbWorkflows = path.join(root, 'grok-workflows');
+    writeMinimalSkill(gbWorkflows, 'crossfire');
+    st.harnesses['grok-bot'] = {
+      workflows_dir: gbWorkflows,
+      installed: {
+        crossfire: { digest: treeDigest(hashTree(path.join(gbWorkflows, 'crossfire'))) },
+      },
+    };
+    fs.writeFileSync(statePath, JSON.stringify(st, null, 2) + '\n');
+    const offGrokDirect = gskills(['skills', 'off', 'Crossfire', '--json'], env);
+    expect(offGrokDirect.status).not.toBe(0);
+    expect(offGrokDirect.out).toContain('GSKILLS_USAGE');
+    expect(fs.existsSync(path.join(skillsDir, 'cross-modal-eval', 'SKILL.md'))).toBe(true);
+
+    // 5. gskills add Crossfire with direct APP/skills/crossfire must not install cross-modal-eval
+    const appDir = path.join(env.HOME, '.gskills', 'app');
+    writeMinimalSkill(path.join(appDir, 'skills'), 'crossfire');
+    const offCanonFirst = gskills(['skills', 'off', 'cross-modal-eval', '--json'], env);
+    expect(offCanonFirst.status, offCanonFirst.out).toBe(0);
+    const addMixedCollision = gskills(['add', 'Crossfire', '--yes', '--json'], env);
+    expect(addMixedCollision.status).not.toBe(0);
+    expect(addMixedCollision.out).toContain('GSKILLS_USAGE');
+    expect(fs.existsSync(path.join(skillsDir, 'cross-modal-eval'))).toBe(false);
   });
 });
