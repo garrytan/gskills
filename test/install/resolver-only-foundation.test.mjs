@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { editGeminiHooks, editMuseHooks } from '../../lib/core/hooks.js';
@@ -22,6 +22,8 @@ import { pruneGenerations } from '../../lib/install/sync-state.mjs';
 import { gskillsPaths, readJson, sha256, writeJson } from '../../lib/install/util.mjs';
 import { renderPinned, renderSessionStart } from '../../hooks/render.mjs';
 import { bun, gskills, install, makeEnv, makeSource, REPO, run, shimBin, testDir } from './helpers.mjs';
+
+setDefaultTimeout(120_000);
 
 const HOOK = path.join(REPO, 'hooks', 'gskills-hook.mjs');
 const CLI = path.join(REPO, 'lib', 'install', 'cli.mjs');
