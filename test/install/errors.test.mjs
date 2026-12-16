@@ -426,8 +426,8 @@ describe('the error contract', () => {
       '{"aws-secret-access-key":"' + envCanary + '","x-amz-security-token":"' + envCanary + '"}',
       JSON.stringify({ payload: JSON.stringify({ token: 'p\\', secret: envCanary }) }),
       JSON.stringify({ msg: JSON.stringify({ api_key: envCanary, other: 'ok' }) }),
-      'Basic dXNlcjpwYXNz; Basic YWRtaW46MTIz; Basic YWFhYTpiYmJiYmJi; Basic dXNlcjpzZWNyZXRfOTg3NjU=.',
-      'Basic authentication failed; Basic configuration missing; invalid token: expected 3 parts; token_cap=500',
+      'Basic dXNlcjpwYXNz; Basic YWRtaW46MTIz; Basic YWFhYTpiYmJiYmJi; Basic dXNlcl9hOnBhc3NfYg; Basic dXNlcjpzZWNyZXRfOTg3NjU=.',
+      'Basic authentication failed; Basic configuration missing; Basic error-handling-failed; invalid token: expected 3 parts; token_cap=500',
     ];
     const edgeResults = edgeInputs.map((inp) => {
       const s1 = scrubErrorText(inp);
@@ -443,8 +443,8 @@ describe('the error contract', () => {
     expect(edgeResults[1].s1).toBe('https://[REDACTED]@example.com/path');
     expect(edgeResults[8].s1).toBe('{"GBRAIN_API_KEY":"[REDACTED]","token_count":5}');
     expect(edgeResults[edgeResults.length - 3].s1).toContain('other');
-    expect(edgeResults[edgeResults.length - 2].s1).toBe('Basic [REDACTED]; Basic [REDACTED]; Basic [REDACTED]; Basic [REDACTED].');
-    expect(edgeResults[edgeResults.length - 1].s1).toBe('Basic authentication failed; Basic configuration missing; invalid token: expected 3 parts; token_cap=500');
+    expect(edgeResults[edgeResults.length - 2].s1).toBe('Basic [REDACTED]; Basic [REDACTED]; Basic [REDACTED]; Basic [REDACTED]; Basic [REDACTED].');
+    expect(edgeResults[edgeResults.length - 1].s1).toBe('Basic authentication failed; Basic configuration missing; Basic error-handling-failed; invalid token: expected 3 parts; token_cap=500');
 
     expect(fs.existsSync(path.join(gskillsDir, 'traces'))).toBe(false);
     expect(snapshot(gskillsDir)).toEqual(before);

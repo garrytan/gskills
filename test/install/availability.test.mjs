@@ -1494,14 +1494,30 @@ describe('skill availability remedies, sets --skills, PDF readiness, malformed m
     const origMixRec = fs.readFileSync(mixRecPath);
     const origMixBin = fs.readFileSync(path.join(mixCatDir, 'index.bin'));
 
-    // 10a. skills index build supports --help and --catalog <name> [--json], rejecting extra flags cleanly with GSKILLS_USAGE (exit 2).
+    // 10a. skills index build supports --help, --catalog <name> [--json], and exact receipt-recorded rebuild_argv
+    //      (so printed corrupt/incompatible remedies execute cleanly), while rejecting mismatched --dir/--harness/unknown flags (exit 2).
     const buildHelp = gskills(['skills', 'index', 'build', '--help'], mixEnv);
     expect(buildHelp.status, buildHelp.out).toBe(0);
     expect(buildHelp.stdout).toContain('Usage: gskills skills index build --catalog <name>');
     expect(gskills(['skills', 'index', 'build', '--catalog', 'codex-user', '--json'], mixEnv).status).toBe(0);
+    // Corrupt codex-user index.bin with its real receipt, verify skills resolve prints the receipt's rebuild_argv,
+    // and execute that exact rebuild_argv end-to-end to repair the catalog.
+    const realMixRec = JSON.parse(origMixRec.toString('utf8'));
+    expect(Array.isArray(realMixRec.build?.rebuild_argv)).toBe(true);
+    expect(realMixRec.build.rebuild_argv.slice(0, 6)).toEqual(['gskills', 'skills', 'index', 'build', '--catalog', 'codex-user']);
+    fs.writeFileSync(path.join(mixCatDir, 'index.bin'), Buffer.from('CORRUPT_REAL_REMEDY_TEST'));
+    const realCorRes = gskills(['skills', 'resolve', '--catalog', 'codex-user', '--text', 'qr code', '--json'], mixEnv);
+    expect(realCorRes.status).toBe(1);
+    const realCorErr = jsonError(realCorRes);
+    expect(realCorErr.code).toBe('GSKILLS_INDEX_CORRUPT');
+    expect(realCorErr.fix).toContain('skills index build --catalog codex-user');
+    const replayBuild = gskills([...realMixRec.build.rebuild_argv.slice(1), '--json'], mixEnv);
+    expect(replayBuild.status, replayBuild.out).toBe(0);
+    expect(gskills(['skills', 'resolve', '--catalog', 'codex-user', '--text', 'qr code', '--json'], mixEnv).status).toBe(0);
     for (const badBuildArgs of [
       ['--catalog', 'codex-user', '--dir', path.join(root, 'some-dir')],
-      ['--catalog', 'codex-user', '--harness', 'codex'],
+      ['--catalog', 'codex-user', '--harness', 'grok-bot'],
+      ['--catalog', 'codex-user', '--claude-plugins', path.join(root, 'plugins')],
       ['--catalog', 'codex-user', '--bundled'],
       ['--catalog', 'codex-user', '--from-json', '/etc/passwd'],
       [],
