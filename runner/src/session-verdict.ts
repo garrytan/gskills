@@ -26,14 +26,31 @@ const NON_VERIFIER_TERM_KINDS = new Set([
   "credentials_rejected",
   "arm_failure",
   "unknown",
+  "crash",
+  "oom",
+  "spawn",
+  "error",
+  "aborted",
+  "interrupted",
+]);
+
+const NON_VERIFIER_OUTCOME_STATES = new Set([
+  "incomplete:sandbox_error",
+  "incomplete:timeout",
+  "incomplete:provider_error",
+  "incomplete:output_cap",
+  "budget_exhausted",
+  "ambiguous_send",
 ]);
 
 export const isVerifierOnlyErrorRecord = (rec: Record<string, any> | null | undefined): boolean => {
   if (!rec) return false;
   const termKind = typeof rec.termination?.kind === "string" ? rec.termination.kind.toLowerCase() : "";
   if (termKind && NON_VERIFIER_TERM_KINDS.has(termKind)) return false;
+  const state = typeof rec.outcome_state === "string" ? rec.outcome_state.toLowerCase() : "";
+  if (state && NON_VERIFIER_OUTCOME_STATES.has(state)) return false;
   return (
-    rec.outcome_state === "incomplete:precheck_error" ||
+    state === "incomplete:precheck_error" ||
     rec.termination?.code === "E_VERIFIER" ||
     rec.termination?.code === "E_PRECHECK_ERROR"
   );
@@ -254,7 +271,7 @@ export function cleanupAttemptVerdictFiles(cellDir: string, rootDir?: string): v
       cellDir,
     );
   }
-  for (const name of ["reward.json", "grading.json", "delta.json"]) {
+  for (const name of ["reward.json", "grading.json", "delta.json", "stop-delta.json"]) {
     const p = join(cellDir, name);
     const pst = lstatSync(p, { throwIfNoEntry: false });
     if (!pst) continue;

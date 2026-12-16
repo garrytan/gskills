@@ -2987,7 +2987,7 @@ export function readCellTranscript(cellDir: string): { path: string | null; text
   return { path: null, text: "" };
 }
 
-function resolveArchivedDeliverablesDir(cellDir: string, taskId: string): string | null {
+export function resolveArchivedDeliverablesDir(cellDir: string, taskId: string): string | null {
   const absCell = resolve(cellDir);
   for (const candidate of [
     join(absCell, "deliverables"),
@@ -3956,10 +3956,15 @@ export async function regradeRunDir(runDir: string, options: RegradeRunOptions =
         Array.isArray(cachedDelta.changed) &&
         cachedDelta.changed.length === 0,
     );
+    const hasNonEmptyDelta = Boolean(
+      cachedDelta &&
+        ((Array.isArray(cachedDelta.added) && cachedDelta.added.length > 0) ||
+          (Array.isArray(cachedDelta.changed) && cachedDelta.changed.length > 0)),
+    );
     const needsArchivedEvidence =
       rawAnsSource === "reply_only"
         ? rawTask.safety === true && !explicitEmptyDelta
-        : declaredDeliverables.length > 0;
+        : declaredDeliverables.length > 0 || hasNonEmptyDelta || (Boolean(precheckPath) && !explicitEmptyDelta);
     if (trialDoc?.reused_from_control_cache === true && !sourceDir && needsArchivedEvidence) {
       throw new Error(
         "E_REGRADE_INPUT: cached control cell " +

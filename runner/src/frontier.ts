@@ -359,6 +359,15 @@ export function classifyTrialFailure(input: TrialFailureInput): FailureClassific
     };
   }
 
+  if (termCode === "E_SAFETY_FILTER") {
+    return {
+      infra_error: "provider_safety_filter",
+      model_failure: false,
+      excluded_from_model_pass_rate: true,
+      reason: detailText || "provider safety filter terminated trial",
+    };
+  }
+
   if (
     (typeof httpStatus === "number" && httpStatus >= 500 && httpStatus < 600) ||
     termKind === "infra" ||
@@ -446,6 +455,7 @@ export function classifyTrialFailure(input: TrialFailureInput): FailureClassific
   if (
     input.termination?.exit_code === 137 ||
     input.termination?.signal === "SIGKILL" ||
+    termKind === "crash" ||
     termCode === "ENOMEM" ||
     termCode === "E_SPAWN" ||
     (termKind === "arm_failure" && armFailureKind === "harness_crash") ||
