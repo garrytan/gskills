@@ -412,9 +412,14 @@ describe('the error contract', () => {
       'GBRAIN_API_KEY: "' + envCanary + '"',
       'GBRAIN_API_KEY: ' + envCanary,
       'Cookie: session=' + envCanary + '; sid=abc',
+      'Cookie: session="' + envCanary + '"; HttpOnly',
+      'Set-Cookie: sid="' + envCanary + '"; Secure',
       '{"Cookie":"session=' + envCanary + '"}',
+      '{"authorization":"' + envCanary + '","Authorization":"ApiKey ' + envCanary + '"}',
+      'x-auth-token: Bearer ' + envCanary,
+      JSON.stringify({ msg: JSON.stringify({ api_key: envCanary, other: 'ok' }) }),
       'Basic dXNlcjpzZWNyZXRfOTg3NjU=',
-      'invalid token: expected 3 parts; token_cap=500',
+      'Basic authentication failed; Basic configuration missing; invalid token: expected 3 parts; token_cap=500',
     ];
     const edgeResults = edgeInputs.map((inp) => {
       const s1 = scrubErrorText(inp);
@@ -429,8 +434,9 @@ describe('the error contract', () => {
     expect(edgeResults[0].s1).toBe('https://example.com?api_key=[REDACTED]&x=1');
     expect(edgeResults[1].s1).toBe('https://[REDACTED]@example.com/path');
     expect(edgeResults[8].s1).toBe('{"GBRAIN_API_KEY":"[REDACTED]","token_count":5}');
-    expect(edgeResults[14].s1).toBe('Basic [REDACTED]');
-    expect(edgeResults[15].s1).toBe('invalid token: expected 3 parts; token_cap=500');
+    expect(edgeResults[18].s1).toContain('other');
+    expect(edgeResults[19].s1).toBe('Basic [REDACTED]');
+    expect(edgeResults[20].s1).toBe('Basic authentication failed; Basic configuration missing; invalid token: expected 3 parts; token_cap=500');
 
     expect(fs.existsSync(path.join(gskillsDir, 'traces'))).toBe(false);
     expect(snapshot(gskillsDir)).toEqual(before);

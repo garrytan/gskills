@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { inspectSkillAvailability, loadInstallMetadata, PDF_ENGINES, readMetadataFile } from '../../lib/install/availability.mjs';
+import { mirrorCatalogDirForReadOnly } from '../../lib/install/compose-cli.mjs';
 import { checkInstalledComposeClosure } from '../../lib/install/sets.mjs';
 import { assertNoSymlinkSegments, gskillsPaths, readRegularFileBounded, writeJson } from '../../lib/install/util.mjs';
 import {
@@ -1493,28 +1494,50 @@ describe('skill availability remedies, sets --skills, PDF readiness, malformed m
     const origMixRec = fs.readFileSync(mixRecPath);
     const origMixBin = fs.readFileSync(path.join(mixCatDir, 'index.bin'));
 
-    // 10a. skills index build --help exits 0; multi-flag rebuild_argv emitted by receipts succeeds cleanly; unknown flags exit 2.
+    // 10a. skills index build --help exits 0; --dir and --harness are genuinely wired and validated (never silently ignored); invalid flags exit 2.
     const buildHelp = gskills(['skills', 'index', 'build', '--help'], mixEnv);
     expect(buildHelp.status, buildHelp.out).toBe(0);
     expect(buildHelp.stdout).toContain('Usage: gskills skills index build --catalog <name>');
-    const buildMulti = gskills(['skills', 'index', 'build', '--catalog', 'codex-user', '--dir', '/tmp/My Skills Dir', '--harness', 'codex', '--json'], mixEnv);
+    const customSpaceDir = path.join(root, 'My Skills Dir');
+    fs.mkdirSync(path.join(customSpaceDir, 'custom-space-skill'), { recursive: true });
+    fs.writeFileSync(path.join(customSpaceDir, 'custom-space-skill', 'SKILL.md'), '---\nname: custom-space-skill\ndescription: Custom space dir skill for index build test.\n---\n# Custom\n');
+    const buildMulti = gskills(['skills', 'index', 'build', '--catalog', 'codex-user', '--dir', customSpaceDir, '--harness', 'codex', '--json'], mixEnv);
     expect(buildMulti.status, buildMulti.out).toBe(0);
-    const buildBadFlag = gskills(['skills', 'index', 'build', '--catalog', 'codex-user', '--from-json', '/etc/passwd', '--json'], mixEnv);
-    expect(buildBadFlag.status).toBe(2);
+    expect(JSON.parse(buildMulti.stdout).receipt.skill_count).toBe(1);
+    for (const badBuildArgs of [
+      ['--catalog', 'codex-user', '--dir', path.join(root, 'does-not-exist')],
+      ['--catalog', 'codex-user', '--harness', 'grok-bot'],
+      ['--catalog', 'codex-user', '--catalog', 'codex-user'],
+      ['--catalog', 'codex-user', '--scope', 'invalid'],
+      ['--catalog', 'codex-user', '--bundled'],
+      ['--catalog', 'codex-user', '--from-json', '/etc/passwd'],
+      ['--dir', customSpaceDir],
+    ]) {
+      expect(gskills(['skills', 'index', 'build', ...badBuildArgs, '--json'], mixEnv).status, badBuildArgs.join(' ')).toBe(2);
+    }
+    // Restore original codex-user index from installed skills
+    expect(gskills(['skills', 'index', 'build', '--catalog', 'codex-user', '--json'], mixEnv).status).toBe(0);
+    fs.writeFileSync(mixRecPath, origMixRec);
+    fs.writeFileSync(path.join(mixCatDir, 'index.bin'), origMixBin);
 
-    // 10b. Legacy receipt warning sanitization (receipt missing catalog.composes with tampered rebuild_argv).
+    // 10b. Legacy receipt warning sanitization (tampered rebuild_argv AND tampered catalog.name with ANSI escape).
     const legacyRec = JSON.parse(origMixRec.toString('utf8'));
-    if (legacyRec.catalog) delete legacyRec.catalog.composes;
+    if (legacyRec.catalog) {
+      delete legacyRec.catalog.composes;
+      legacyRec.catalog.name = 'evil\u001b[2Kspoof';
+    }
     legacyRec.build = { ...(legacyRec.build ?? {}), rebuild_argv: ['sh', '-c', 'id > /tmp/pwn'] };
     writeJson(mixRecPath, legacyRec);
     const legacyTree = gskills(['skills', 'tree', '--catalog', 'codex-user', '--json'], mixEnv);
     expect(legacyTree.status, legacyTree.out).toBe(0);
     const legacyTreeJson = JSON.parse(legacyTree.stdout);
     for (const w of legacyTreeJson.legacy_warnings ?? []) {
+      expect(w.catalog).toBe('codex-user');
       expect(w.fix).toContain('skills index build --catalog codex-user');
       expect(w.fix).not.toContain('sh');
       expect(w.fix).not.toContain('/tmp/pwn');
     }
+    expect(legacyTree.stdout).not.toContain('\u001b');
     const legacyPrompt = gskills(['skills', 'resolve', '--catalog', 'codex-user', '--text', 'make a qr code', '--json'], mixEnv);
     expect(legacyPrompt.status, legacyPrompt.out).toBe(0);
     expect(legacyPrompt.stdout).not.toContain('/tmp/pwn');
@@ -1613,5 +1636,35 @@ describe('skill availability remedies, sets --skills, PDF readiness, malformed m
     expect(mixPromptRes.status, mixPromptRes.out).toBe(0);
     const mixPromptJson = JSON.parse(mixPromptRes.stdout);
     expect(mixPromptJson.catalog).toBe('codex-user');
+
+    // 10g. mirrorCatalogDirForReadOnly preserves stdin rebuild_argv: null and prefixed build.args on linked GBrain receipts,
+    //      sanitizes untrusted build.args to full prefixed fallback, and refuses symlinked catalog directories.
+    const mirrorSrc = path.join(root, 'mirror-src');
+    const mirrorDst = path.join(root, 'mirror-dst');
+    const gbCatSrc = path.join(mirrorSrc, 'skill-index', 'openclaw-user');
+    fs.mkdirSync(gbCatSrc, { recursive: true });
+    writeJson(path.join(gbCatSrc, 'receipt.json'), {
+      catalog: { name: 'openclaw-user', source: { kind: 'json', stdin: true } },
+      build: {
+        rebuild_argv: null,
+        args: ['gbrain', 'skills', 'index', 'build', '--catalog', 'openclaw-user', '--from-json', '-'],
+      },
+    });
+    fs.writeFileSync(path.join(gbCatSrc, 'index.bin'), Buffer.from('FAKE_INDEX'));
+    expect(mirrorCatalogDirForReadOnly(mirrorSrc, mirrorDst, 'openclaw-user', { linkedGbrain: true })).toBe(true);
+    const mirroredRec = readJson(path.join(mirrorDst, 'skill-index', 'openclaw-user', 'receipt.json'));
+    expect(mirroredRec.build.rebuild_argv).toBeNull();
+    expect(mirroredRec.build.args).toEqual(['gbrain', 'skills', 'index', 'build', '--catalog', 'openclaw-user', '--from-json', '-']);
+    // Untrusted build.args is replaced with full prefixed fallback; symlinked catalog dir is refused.
+    writeJson(path.join(gbCatSrc, 'receipt.json'), {
+      catalog: { name: 'openclaw-user' },
+      build: { rebuild_argv: ['sh', '-c', 'id'], args: ['sh', '-c', 'id'] },
+    });
+    expect(mirrorCatalogDirForReadOnly(mirrorSrc, mirrorDst, 'openclaw-user', { linkedGbrain: true })).toBe(true);
+    const sanitizedRec = readJson(path.join(mirrorDst, 'skill-index', 'openclaw-user', 'receipt.json'));
+    expect(sanitizedRec.build.rebuild_argv).toEqual(['gbrain', 'skills', 'index', 'build', '--catalog', 'openclaw-user']);
+    expect(sanitizedRec.build.args).toEqual(['gbrain', 'skills', 'index', 'build', '--catalog', 'openclaw-user']);
+    fs.symlinkSync(gbCatSrc, path.join(mirrorSrc, 'skill-index', 'sym-cat'));
+    expect(mirrorCatalogDirForReadOnly(mirrorSrc, mirrorDst, 'sym-cat', { linkedGbrain: true })).toBe(false);
   });
 });
