@@ -137,12 +137,19 @@ describe('skill alias resolution (crossfire -> cross-modal-eval)', () => {
     expect(canonJson.skill).toBe('cross-modal-eval');
     expect(aliasJson.path).toBe(canonJson.path);
 
-    // Tree lookup via both alias and canonical slug
+    // Tree and resolve lookup via bare alias, gsk:-prefixed alias, and canonical slug on bare catalog
+    const byGskAlias = gskills(['skills', 'resolve', 'gsk:crossfire', '--json'], env);
+    expect(byGskAlias.status, byGskAlias.out).toBe(0);
+    expect(JSON.parse(byGskAlias.stdout).skill).toBe('cross-modal-eval');
+
     const treeAlias = gskills(['skills', 'tree', 'crossfire', '--json'], env);
+    const treeGskAlias = gskills(['skills', 'tree', 'gsk:crossfire', '--json'], env);
     const treeCanon = gskills(['skills', 'tree', 'cross-modal-eval', '--json'], env);
     expect(treeAlias.status, treeAlias.out).toBe(0);
+    expect(treeGskAlias.status, treeGskAlias.out).toBe(0);
     expect(treeCanon.status, treeCanon.out).toBe(0);
     expect(JSON.parse(treeAlias.stdout).skill).toBe('cross-modal-eval');
+    expect(JSON.parse(treeGskAlias.stdout).skill).toBe('cross-modal-eval');
     expect(JSON.parse(treeCanon.stdout).skill).toBe('cross-modal-eval');
 
     // Offline prompt routing on the freshly installed catalog
@@ -262,6 +269,21 @@ describe('skill alias resolution (crossfire -> cross-modal-eval)', () => {
       expect(parsed.explain?.target, slug).toBe('gsk:cross-modal-eval');
       expect(parsed.explain?.indexed, slug).toBe(true);
     }
+
+    // Stale catalog where state.disabled_skills holds bare cross-modal-eval must still pick gsk:cross-modal-eval
+    const statePath = path.join(env.HOME, '.gskills', 'state.json');
+    const st = readJson(statePath);
+    st.disabled_skills = ['cross-modal-eval'];
+    fs.writeFileSync(statePath, JSON.stringify(st, null, 2) + '\n');
+    const staleExplain = gskills(
+      ['skills', 'resolve', '--catalog', 'claude-code-plugins', '--text', 'Crossfire this', '--explain-target', 'crossfire', '--json'],
+      env,
+    );
+    expect(staleExplain.status, staleExplain.out).toBe(0);
+    expect(JSON.parse(staleExplain.stdout).explain).toMatchObject({
+      target: 'gsk:cross-modal-eval',
+      indexed: true,
+    });
   });
 
   test('gskills add crossfire and gskills add cross-modal-eval produce identical single-skill installs', () => {
