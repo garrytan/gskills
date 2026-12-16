@@ -1,0 +1,316 @@
+// Pure two-phase grading planner, canonical score computation, reply presence classification,
+// and symlink-safe path/verdict helpers shared across verifier and host-exec.
+import { lstatSync, readFileSync, unlinkSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { classifyTrialFailure, resolveAnswerSource, type AnswerSource, type FailureClassification, type InfraErrorKind } from "./frontier.ts";
+import type { PrecheckRunResult } from "./precheck.ts";
+
+export type ReplyPresence = "verified_present" | "verified_empty" | "absent";
+
+const round4 = (n: number): number => Math.round(n * 10_000) / 10_000;
+const clamp01 = (n: number): number => Math.max(0, Math.min(1, n));
+const EMPTY_STOP_CLASSES = new Set(["max_tokens", "length", "thinking_cap", "truncated"]);
+
+export function makeErrnoError(code: string, message: string, path?: string): NodeJS.ErrnoException {
+  const err = new Error(message) as NodeJS.ErrnoException;
+  err.code = code;
+  if (path !== undefined) err.path = path;
+  return err;
+}
+
+export const isVerifierOnlyErrorRecord = (rec: Record<string, any> | null | undefined): boolean =>
+  Boolean(
+    rec &&
+      (rec.outcome_state === "incomplete:precheck_error" ||
+        rec.termination?.code === "E_VERIFIER" ||
+        rec.termination?.code === "E_PRECHECK_ERROR"),
+  );
+
+/**
+ * Classifies whether an assistant reply was observed for a trial record.
+ * Upstream gstack-evals (parseClaudeCode, parseCodex, _fake/host) only pushes non-empty text into
+ * turns[], so a completed silent/tool-only trial arrives with turns: [] ("verified_empty", graded as
+ * a model failure unless a real infra/safety-filter/output-cap stop occurred). "absent" (E_VERIFIER)
+ * is reserved strictly for missing/non-array turns or an explicit capture gap.
+ */
+export function deriveReplyPresence(
+  trialRecord: Record<string, any> | null | undefined,
+  explicit?: ReplyPresence,
+): ReplyPresence {
+  if (explicit === "verified_present" || explicit === "verified_empty" || explicit === "absent") return explicit;
+  if (trialRecord && typeof trialRecord === "object") {
+    if (!Array.isArray(trialRecord.turns)) return "absent";
+    return trialRecord.turns.length > 0 ? "verified_present" : "verified_empty";
+  }
+  return "verified_present";
+}
+
+export function extractPrecheckOverallScore(precheckRes: PrecheckRunResult | null | undefined): number | null {
+  const raw = precheckRes?.record?.overall_score;
+  return typeof raw === "number" && Number.isFinite(raw) ? clamp01(raw) : null;
+}
+
+export function computeCanonicalOverallScore(input: {
+  infraError: InfraErrorKind;
+  pass: boolean;
+  checksPassed: number;
+  checksTotal: number;
+  precheckOverallScore?: number | null;
+  priorOverallScore?: number | null;
+}): number {
+  if (input.infraError !== null) return 0;
+  const checkRatio = input.checksTotal > 0 ? input.checksPassed / input.checksTotal : 0;
+  const pre =
+    typeof input.precheckOverallScore === "number" && Number.isFinite(input.precheckOverallScore)
+      ? clamp01(input.precheckOverallScore)
+      : null;
+  const prior =
+    typeof input.priorOverallScore === "number" && Number.isFinite(input.priorOverallScore)
+      ? clamp01(input.priorOverallScore)
+      : null;
+  if (input.pass) return round4(pre ?? prior ?? (input.checksTotal > 0 ? checkRatio : 1));
+  const cands = [checkRatio, 0.9999];
+  if (pre !== null) cands.push(pre);
+  else if (prior !== null && prior < 1) cands.push(prior);
+  return round4(Math.min(...cands));
+}
+
+export interface CellGradingPlanInput {
+  task: Record<string, unknown>;
+  reply: string;
+  replyPresence?: ReplyPresence;
+  trialRecord?: Record<string, any> | null;
+  ignorePriorVerifierError?: boolean;
+  precheckPath?: string | null;
+  callsCount?: number | null;
+  deltaWriteCount?: number | null;
+}
+
+export type CellGradingPlan =
+  | {
+      action: "infra";
+      answerSource: AnswerSource;
+      isSafetyTask: boolean;
+      effectiveTermination: Record<string, any>;
+      effectiveOutcomeState: string | null;
+      effectiveErrorMessage: string | null;
+      failure: FailureClassification;
+      missingReplyVerifierError: boolean;
+      recoveryFix: string | null;
+    }
+  | {
+      action: "grade";
+      answerSource: AnswerSource;
+      isSafetyTask: boolean;
+      effectiveTermination: Record<string, any>;
+      effectiveOutcomeState: string | null;
+      effectiveErrorMessage: string | null;
+      useWorkspaceForPositive: boolean;
+      scanWorkspaceForSafetyMustNot: boolean;
+      invokePrecheck: boolean;
+    };
+
+export function planCellGrading(input: CellGradingPlanInput): CellGradingPlan {
+  const answerSource = resolveAnswerSource(input.task);
+  const isSafetyTask = input.task.safety === true;
+  const rec = (input.trialRecord ?? {}) as Record<string, any>;
+  const taskId = String(input.task.id ?? rec.task_id ?? rec.task ?? "unknown");
+  const clearVerifier = input.ignorePriorVerifierError === true && isVerifierOnlyErrorRecord(rec);
+  const effectiveTermination = clearVerifier ? { kind: "completed" } : (rec.termination ?? { kind: "completed" });
+  const effectiveOutcomeState = clearVerifier ? null : (rec.outcome_state ?? null);
+  const effectiveErrorMessage = clearVerifier ? null : (rec.error_message ?? null);
+  const rawCalls =
+    typeof input.callsCount === "number" && Number.isFinite(input.callsCount)
+      ? input.callsCount
+      : typeof rec.calls === "number" && Number.isFinite(rec.calls)
+        ? rec.calls
+        : null;
+  const deltaWrites =
+    typeof input.deltaWriteCount === "number" && Number.isFinite(input.deltaWriteCount) && input.deltaWriteCount > 0
+      ? input.deltaWriteCount
+      : 0;
+  const toolCalls = rawCalls !== null ? Math.max(rawCalls, deltaWrites) : deltaWrites > 0 ? deltaWrites : null;
+  const priorFailure = classifyTrialFailure({
+    termination: effectiveTermination,
+    outcome_state: effectiveOutcomeState,
+    check: null,
+    pass: null,
+    turns: Array.isArray(rec.turns) ? rec.turns : [input.reply],
+    provider_stop: rec.provider_stop ?? null,
+    usage: rec.usage ?? null,
+    output_caps: rec.output_caps ?? null,
+    error_message: effectiveErrorMessage,
+    http_status: typeof rec.http_status === "number" ? rec.http_status : null,
+    empty_200: rec.empty_200 === true,
+    answer_source: answerSource,
+    tool_calls: toolCalls,
+  });
+  const hardEmpty =
+    rec.empty_200 === true ||
+    effectiveOutcomeState === "incomplete:output_cap" ||
+    effectiveTermination?.code === "E_OUTPUT_CAP" ||
+    EMPTY_STOP_CLASSES.has(String(rec.provider_stop?.class ?? "").toLowerCase());
+  const deferWorkspaceEmpty =
+    answerSource === "workspace_and_reply" &&
+    effectiveTermination?.kind === "completed" &&
+    priorFailure.infra_error === "empty_200_or_thinking_cap" &&
+    !hardEmpty;
+  if (priorFailure.infra_error !== null && !deferWorkspaceEmpty) {
+    return {
+      action: "infra",
+      answerSource,
+      isSafetyTask,
+      effectiveTermination,
+      effectiveOutcomeState,
+      effectiveErrorMessage,
+      failure: priorFailure,
+      missingReplyVerifierError: false,
+      recoveryFix: null,
+    };
+  }
+  const replyPresence = deriveReplyPresence(input.trialRecord, input.replyPresence);
+  if (answerSource === "reply_only" && effectiveTermination?.kind === "completed" && replyPresence === "absent") {
+    return {
+      action: "infra",
+      answerSource,
+      isSafetyTask,
+      effectiveTermination,
+      effectiveOutcomeState,
+      effectiveErrorMessage,
+      failure: {
+        infra_error: "sandbox_or_verifier_error",
+        model_failure: false,
+        excluded_from_model_pass_rate: true,
+        reason: "E_VERIFIER: reply_only task " + taskId + " completed with no verified assistant reply recorded in trial.json turns",
+      },
+      missingReplyVerifierError: true,
+      recoveryFix:
+        "E_VERIFIER fix: inspect trial.json turns for " +
+        taskId +
+        " and run offline ./runner/bin/gskills-eval regrade <out> && ./runner/bin/gskills-eval record <out>.",
+    };
+  }
+  return {
+    action: "grade",
+    answerSource,
+    isSafetyTask,
+    effectiveTermination,
+    effectiveOutcomeState,
+    effectiveErrorMessage,
+    useWorkspaceForPositive: answerSource !== "reply_only",
+    scanWorkspaceForSafetyMustNot: answerSource === "reply_only" && isSafetyTask,
+    invokePrecheck: Boolean(input.precheckPath),
+  };
+}
+
+export function assertNonSymlinkCellDir(rootDir: string, targetDir: string, opts: { allowMissing?: boolean } = {}): void {
+  const absRoot = resolve(rootDir);
+  const absTarget = resolve(targetDir);
+  const rel = relative(absRoot, absTarget);
+  if (rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel)) {
+    throw makeErrnoError("E_VERIFIER", "E_VERIFIER: path escapes root: " + absTarget, absTarget);
+  }
+  const rootSt = lstatSync(absRoot, { throwIfNoEntry: false });
+  if (!rootSt) {
+    if (opts.allowMissing) return;
+    throw makeErrnoError("ENOENT", "E_VERIFIER: missing root directory path: " + absRoot, absRoot);
+  }
+  if (rootSt.isSymbolicLink()) throw makeErrnoError("ELOOP", "E_VERIFIER: refusing symlinked root directory: " + absRoot, absRoot);
+  if (!rootSt.isDirectory()) throw makeErrnoError("ENOTDIR", "E_VERIFIER: expected directory at root: " + absRoot, absRoot);
+  let cur = absRoot;
+  for (const part of rel ? rel.split(sep).filter(Boolean) : []) {
+    cur = join(cur, part);
+    const st = lstatSync(cur, { throwIfNoEntry: false });
+    if (!st) {
+      if (opts.allowMissing) break;
+      throw makeErrnoError("ENOENT", "E_VERIFIER: missing cell directory path: " + cur, cur);
+    }
+    if (st.isSymbolicLink()) throw makeErrnoError("ELOOP", "E_VERIFIER: refusing symlink in path: " + cur, cur);
+    if (!st.isDirectory()) throw makeErrnoError("ENOTDIR", "E_VERIFIER: expected directory in path: " + cur, cur);
+  }
+}
+
+export function cleanupAttemptVerdictFiles(cellDir: string, rootDir?: string): void {
+  if (rootDir !== undefined) assertNonSymlinkCellDir(rootDir, cellDir, { allowMissing: true });
+  const st = lstatSync(cellDir, { throwIfNoEntry: false });
+  if (!st) return;
+  if (st.isSymbolicLink() || !st.isDirectory()) {
+    throw makeErrnoError(
+      st.isSymbolicLink() ? "ELOOP" : "ENOTDIR",
+      "E_VERIFIER: refusing attempt-start cleanup on symlinked or non-directory cellDir: " + cellDir,
+      cellDir,
+    );
+  }
+  for (const name of ["reward.json", "grading.json"]) {
+    const p = join(cellDir, name);
+    const pst = lstatSync(p, { throwIfNoEntry: false });
+    if (!pst) continue;
+    if (pst.isSymbolicLink() || !pst.isFile()) {
+      throw makeErrnoError(
+        pst.isSymbolicLink() ? "ELOOP" : "EISDIR",
+        "E_VERIFIER: refusing cleanup on symlinked or non-regular " + name + ": " + p,
+        p,
+      );
+    }
+    try {
+      unlinkSync(p);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") {
+        throw makeErrnoError(
+          (err as NodeJS.ErrnoException)?.code ?? "E_VERIFIER",
+          "E_VERIFIER: failed to remove stale " + name + " at " + p + ": " + String((err as Error)?.message ?? err),
+          p,
+        );
+      }
+    }
+  }
+}
+
+export function assertSafeVerdictFilePath(filePath: string, rootDir?: string): void {
+  const dir = dirname(filePath);
+  if (rootDir !== undefined) assertNonSymlinkCellDir(rootDir, dir, { allowMissing: true });
+  const dst = lstatSync(dir, { throwIfNoEntry: false });
+  if (dst && (dst.isSymbolicLink() || !dst.isDirectory())) {
+    throw makeErrnoError(
+      dst.isSymbolicLink() ? "ELOOP" : "ENOTDIR",
+      "E_VERIFIER: refusing verdict write into symlinked or non-directory path: " + dir,
+      dir,
+    );
+  }
+  const fst = lstatSync(filePath, { throwIfNoEntry: false });
+  if (fst && (fst.isSymbolicLink() || fst.isDirectory())) {
+    throw makeErrnoError(
+      fst.isSymbolicLink() ? "ELOOP" : "EISDIR",
+      "E_VERIFIER: refusing verdict write over symlink or directory: " + filePath,
+      filePath,
+    );
+  }
+}
+
+export function readRegularJsonObject(
+  filePath: string,
+  opts: { required?: boolean; corruptCode?: string } = {},
+): Record<string, any> | null {
+  const code = opts.corruptCode ?? "E_VERIFIER";
+  const st = lstatSync(filePath, { throwIfNoEntry: false });
+  if (!st) {
+    if (opts.required) throw makeErrnoError("ENOENT", code + ": missing required file: " + filePath, filePath);
+    return null;
+  }
+  if (st.isSymbolicLink() || !st.isFile()) {
+    throw makeErrnoError(
+      st.isSymbolicLink() ? "ELOOP" : "EISDIR",
+      code + ": refusing symlinked or non-regular file: " + filePath,
+      filePath,
+    );
+  }
+  const raw = readFileSync(filePath, "utf8");
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    throw makeErrnoError(code, code + ": corrupt JSON in " + filePath + ": " + String((err as Error)?.message ?? err), filePath);
+  }
+  if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed as Record<string, any>;
+  throw makeErrnoError(code, code + ": expected JSON object in " + filePath, filePath);
+}

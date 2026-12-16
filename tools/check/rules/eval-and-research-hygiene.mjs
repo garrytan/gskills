@@ -385,7 +385,7 @@ function checkEvalFileHygiene(ctx, rel, out) {
 
   const buf = readFileSync(join(ctx.root, rel));
   const isBinary = buf.includes(0);
-  const isStructuredJson = /^skills\/[^/]+\/evals\/(?:manifest\.json|tasks\/[^/]+\.json)$/.test(rel);
+  const isStructuredJson = /^skills\/[^/]+\/evals\/(?:manifest\.json|tasks\.ext\.json|tasks\/[^/]+\.json)$/.test(rel);
   const seenKeys = new Set();
 
   if (isBinary) {
@@ -428,6 +428,54 @@ function checkEvalFileHygiene(ctx, rel, out) {
     if (parseOk) {
       if (isStructuredJson && (parsed === null || typeof parsed !== "object" || Array.isArray(parsed))) {
         out.push(finding(id, rel, 0, CODE_EVAL_SCHEMA + ": expected a JSON object"));
+      } else if (isStructuredJson && parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        const isAnswerSource = (v) => v === "reply_only" || v === "workspace_and_reply";
+        if (rel.endsWith("/evals/manifest.json")) {
+          if (parsed.default_answer_source !== undefined && !isAnswerSource(parsed.default_answer_source)) {
+            out.push(finding(id, rel, 0, CODE_EVAL_SCHEMA + ': invalid manifest default_answer_source (expected "reply_only" or "workspace_and_reply")'));
+          }
+          if (Array.isArray(parsed.tasks)) {
+            for (const t of parsed.tasks) {
+              if (t && typeof t === "object" && Object.hasOwn(t, "answer_source")) {
+                out.push(finding(id, rel, 0, CODE_EVAL_SCHEMA + ": misplaced answer_source in manifest.json task entry (set root default_answer_source or tasks/<id>.json answer_source)"));
+              }
+            }
+          }
+        } else if (rel.endsWith("/evals/tasks.ext.json") && parsed.tasks && typeof parsed.tasks === "object") {
+          for (const [tid, entry] of Object.entries(parsed.tasks)) {
+            if (entry && typeof entry === "object" && Object.hasOwn(entry, "answer_source")) {
+              out.push(finding(id, rel, 0, CODE_EVAL_SCHEMA + ': misplaced answer_source in tasks.ext.json entry "' + tid + '"'));
+            }
+          }
+        } else if (/\/evals\/tasks\/[^/]+\.json$/.test(rel)) {
+          if (parsed.answer_source !== undefined && !isAnswerSource(parsed.answer_source)) {
+            out.push(finding(id, rel, 0, CODE_EVAL_SCHEMA + ': invalid task answer_source (expected "reply_only" or "workspace_and_reply")'));
+          }
+          const skillPrefix = rel.slice(0, rel.indexOf("/evals/"));
+          const readSiblingJson = (sub) => {
+            const r = skillPrefix + "/evals/" + sub;
+            const st = lstatSync(join(ctx.root, r), { throwIfNoEntry: false });
+            if (!st || st.isSymbolicLink() || !st.isFile()) return null;
+            try { return JSON.parse(ctx.text(r) ?? ""); } catch { return null; }
+          };
+          const mf = readSiblingJson("manifest.json");
+          const defaultAns = mf && isAnswerSource(mf.default_answer_source) ? mf.default_answer_source : "workspace_and_reply";
+          const effectiveAns = isAnswerSource(parsed.answer_source) ? parsed.answer_source : defaultAns;
+          if (effectiveAns === "reply_only") {
+            if (Array.isArray(parsed.deliverables) && parsed.deliverables.length > 0) {
+              out.push(finding(id, rel, 0, CODE_EVAL_SCHEMA + ": reply_only task must not declare non-empty deliverables"));
+            }
+            const chk = typeof parsed.check === "string" ? parsed.check.trim() : "";
+            if (chk && chk !== "true" && chk !== "false # gskills-host-precheck") {
+              out.push(finding(id, rel, 0, CODE_EVAL_SCHEMA + ": reply_only task must not declare a shell check command"));
+            }
+            const ext = typeof parsed.id === "string" ? readSiblingJson("tasks.ext.json") : null;
+            const entry = ext?.tasks?.[parsed.id];
+            if (entry && (entry.interactive === true || entry.user !== undefined)) {
+              out.push(finding(id, rel, 0, CODE_EVAL_SCHEMA + ': reply_only task "' + parsed.id + '" must not declare interactive/user multi-turn sidecar config'));
+            }
+          }
+        }
       }
       const vals = [];
       const collect = (node) => {

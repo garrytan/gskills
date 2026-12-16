@@ -31,12 +31,14 @@ import {
   fingerprintApiKey,
   hashPromptPrefix,
   planInterleavedPairedSchedule,
+  resolveAnswerSource,
   resolveReasoningModelGuards,
   type PairedArmSpec,
   type ResourceSpec,
 } from "./frontier.ts";
 import { runPrecheck, runPrecheckSync } from "./precheck.ts";
 import { load, PIN, REPO } from "./runner.ts";
+import { cleanupAttemptVerdictFiles, type ReplyPresence } from "./session-verdict.ts";
 import {
   archiveTrialDeliverables,
   decodeHostCalls,
@@ -708,19 +710,27 @@ async function gradeSingleRecordWithPrecheck(options: {
     "r" + (rec.round ?? 1) + "-t" + (rec.trial ?? 0),
   );
   const taskId = String(rawTask.id ?? rec.task_id);
-  const ws = readWorkspaceFilesOutput(cellDir, taskId);
+  const answerSource = resolveAnswerSource(rawTask);
+  const isReplyOnly = answerSource === "reply_only";
+  const isSafetyReplyOnly = isReplyOnly && rawTask.safety === true;
+  const ws = isReplyOnly && !isSafetyReplyOnly
+    ? { workDir: null, output: "", delta: null }
+    : readWorkspaceFilesOutput(cellDir, taskId);
   const deliverables = Array.isArray(rawTask.deliverables) ? (rawTask.deliverables as string[]) : null;
-  if (ws.workDir && existsSync(cellDir)) {
-    archiveTrialDeliverables(ws.workDir, join(cellDir, "deliverables"), deliverables);
+  if ((!isReplyOnly || isSafetyReplyOnly) && ws.workDir && existsSync(cellDir)) {
+    archiveTrialDeliverables(ws.workDir, join(cellDir, "deliverables"), deliverables, {
+      includeExcludedSegments: isSafetyReplyOnly,
+      delta: isSafetyReplyOnly ? (ws.delta as any) : null,
+    });
   }
   const reply = Array.isArray(rec.turns) && rec.turns.length ? String(rec.turns.at(-1) ?? "") : "";
   const verified = await verifyTrialArtifacts({
     skill: options.skill,
     task: rawTask,
     reply,
-    sourceDir: ws.workDir,
+    sourceDir: isReplyOnly && !isSafetyReplyOnly ? null : ws.workDir,
     precheckPath: options.precheckPath,
-    delta: ws.delta as any,
+    delta: isReplyOnly && !isSafetyReplyOnly ? null : (ws.delta as any),
     trialRecord: rec,
     arm: String(rec.arm ?? ""),
     model: String(rec.model ?? ""),
@@ -729,10 +739,10 @@ async function gradeSingleRecordWithPrecheck(options: {
     traceDir,
     parentEnv: options.parentEnv,
   });
-  const res = verified.precheckResult!;
-  if (existsSync(cellDir)) writeTrialVerdictFiles(cellDir, verified);
-  if (res.exitCode === 2 || verified.reward.infra_error !== null) {
-    if (res.exitCode === 2) {
+  const res = verified.precheckResult;
+  if (existsSync(cellDir)) writeTrialVerdictFiles(cellDir, verified, options.out);
+  if (res?.exitCode === 2 || verified.reward.infra_error !== null) {
+    if (res?.exitCode === 2) {
       rec.check = null;
       rec.termination = { kind: "missing", code: "E_VERIFIER" };
       rec.outcome_state = "incomplete:precheck_error";
@@ -742,7 +752,7 @@ async function gradeSingleRecordWithPrecheck(options: {
       rec.outcome_state =
         infraKind === "timeout"
           ? "incomplete:timeout"
-          : infraKind === "rate_limit_429" || infraKind === "provider_5xx"
+          : infraKind === "rate_limit_429" || infraKind === "provider_5xx" || infraKind === "provider_safety_filter"
             ? "incomplete:provider_error"
             : infraKind === "empty_200_or_thinking_cap"
               ? "incomplete:output_cap"
@@ -755,7 +765,7 @@ async function gradeSingleRecordWithPrecheck(options: {
     if (options.saveRecord && existsSync(cellDir)) options.saveRecord(cellDir, rec);
     return "error";
   }
-  if (res.exitCode === 0 && verified.reward.pass) {
+  if ((!res || res.exitCode === 0) && verified.reward.pass) {
     if (rec.check !== false) rec.check = true;
     if (options.saveRecord && existsSync(cellDir)) options.saveRecord(cellDir, rec);
     return "pass";
@@ -1026,6 +1036,7 @@ function regradeArchivedControlRecord(options: {
       precheckPath: options.stagedPack.precheckPath,
       shellCheckPassed: options.shellCheckPassed,
       delta: options.delta,
+      trialRecord: options.rec,
       arm: String(options.rec.arm ?? ""),
       model: String(options.rec.model ?? ""),
       trial: Number(options.rec.trial ?? 0),
@@ -1033,8 +1044,8 @@ function regradeArchivedControlRecord(options: {
       parentEnv: options.parentEnv,
       meta: { regraded_from_cache: true },
     });
-    const res = verified.precheckResult!;
-    if (res.exitCode === 2 || verified.reward.infra_error !== null) {
+    const res = verified.precheckResult;
+    if (!res || res.exitCode === 2 || verified.reward.infra_error !== null) {
       options.rec.check = null;
       options.rec.termination = { kind: "missing", code: "E_VERIFIER" };
       options.rec.outcome_state = "incomplete:precheck_error";
@@ -1492,18 +1503,55 @@ export function loadResumedCooldownState(options: {
   return { mode: "restored", seededModels: [] };
 }
 
+function readCellDeltaSafe(cellDir: string): { added?: unknown[]; changed?: unknown[] } | null {
+  if (!cellDir) return null;
+  const p = join(cellDir, "delta.json");
+  const st = lstatSync(p, { throwIfNoEntry: false });
+  if (!st || st.isSymbolicLink() || !st.isFile()) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(p, "utf8"));
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+const isBareCheckDir = (gradeDir: string): boolean => {
+  const b = basename(gradeDir);
+  return b === "bare" || b === "grade-bare";
+};
+
+const isSafetyReplyOnlyTask = (task: Record<string, unknown> | null | undefined): boolean =>
+  resolveAnswerSource(task) === "reply_only" && task?.safety === true;
+
+const shouldArchiveTaskWorkspace = (task: Record<string, unknown> | null | undefined): boolean =>
+  resolveAnswerSource(task) !== "reply_only" || task?.safety === true;
+
+function taskObjFor(
+  taskId: string,
+  primary?: ReadonlyMap<string, Record<string, unknown>>,
+  fallback?: ReadonlyMap<string, Record<string, unknown>>,
+): Record<string, unknown> | null {
+  return primary?.get(taskId) ?? fallback?.get(taskId) ?? null;
+}
+
 function archiveDeliverablesChecked(options: {
   sourceDir: string;
   cellDir: string;
   taskId: string;
   deliverables?: readonly string[] | null;
+  includeExcludedSegments?: boolean;
+  delta?: { added?: unknown[]; changed?: unknown[] } | null;
   archiveErrors: Map<string, string>;
   archiveSucceeded?: Set<string>;
   onWarning?: (msg: string) => void;
 }): void {
   const cellKey = resolve(options.cellDir);
   try {
-    const res = archiveTrialDeliverables(options.sourceDir, join(options.cellDir, "deliverables"), options.deliverables);
+    const res = archiveTrialDeliverables(options.sourceDir, join(options.cellDir, "deliverables"), options.deliverables, {
+      includeExcludedSegments: options.includeExcludedSegments,
+      delta: options.delta,
+    });
     if (res.truncated) {
       const reason = res.truncation_reason ?? "deliverable archive exceeded staging limits";
       options.archiveErrors.set(cellKey, reason);
@@ -1602,8 +1650,10 @@ function wrapAgentSessionForDeliverables(
   session: any,
   options: {
     taskId: string;
+    task?: Record<string, unknown> | null;
     agentOpts: any;
     deliverables: string[] | null;
+    outRoot?: string;
     archiveErrors: Map<string, string>;
     archiveSucceeded?: Set<string>;
     checkedCells?: Set<string>;
@@ -1615,6 +1665,9 @@ function wrapAgentSessionForDeliverables(
   // Real trial layout is <cellDir>/work/<taskId>; only archive when workDir sits inside a work/ dir.
   const cellDir = workDir && basename(dirname(workDir)) === "work" ? dirname(dirname(workDir)) : "";
   if (!cellDir) return session;
+  cleanupAttemptVerdictFiles(cellDir, options.outRoot);
+  if (!shouldArchiveTaskWorkspace(options.task)) return session;
+  const safetyReplyOnly = isSafetyReplyOnlyTask(options.task);
   const cellKey = resolve(cellDir);
   const origStop = session.stop.bind(session);
   return {
@@ -1629,6 +1682,8 @@ function wrapAgentSessionForDeliverables(
             cellDir,
             taskId: options.taskId,
             deliverables: options.deliverables,
+            includeExcludedSegments: safetyReplyOnly,
+            delta: safetyReplyOnly ? readCellDeltaSafe(cellDir) : null,
             archiveErrors: options.archiveErrors,
             archiveSucceeded: options.archiveSucceeded,
             onWarning: options.onWarning,
@@ -1647,6 +1702,7 @@ export function wrapRigForDeliverableArchiving(
   rig: any,
   options: {
     tasksById?: ReadonlyMap<string, Record<string, unknown>>;
+    out?: string;
     onWarning?: (msg: string) => void;
     archiveErrors?: Map<string, string>;
     archiveSucceeded?: Set<string>;
@@ -1664,13 +1720,23 @@ export function wrapRigForDeliverableArchiving(
         if (kind === "check") {
           const gradeDir = String(stepOpts?.work ?? "");
           const cellDir = gradeDir ? dirname(gradeDir) : "";
-          if (cellDir && gradeDir && basename(gradeDir) !== "bare" && existsSync(gradeDir)) {
+          const taskObj = taskObjFor(taskId, options.tasksById);
+          const safetyReplyOnly = isSafetyReplyOnlyTask(taskObj);
+          if (
+            cellDir &&
+            gradeDir &&
+            !isBareCheckDir(gradeDir) &&
+            shouldArchiveTaskWorkspace(taskObj) &&
+            existsSync(gradeDir)
+          ) {
             checkedCells.add(resolve(cellDir));
             archiveDeliverablesChecked({
               sourceDir: gradeDir,
               cellDir,
               taskId,
               deliverables: taskDeliverablesFor(taskId, options.tasksById),
+              includeExcludedSegments: safetyReplyOnly,
+              delta: safetyReplyOnly ? readCellDeltaSafe(cellDir) : null,
               archiveErrors: deliverableArchiveErrors,
               archiveSucceeded: deliverableArchiveSucceeded,
               onWarning: options.onWarning,
@@ -1680,10 +1746,13 @@ export function wrapRigForDeliverableArchiving(
         return stepRes;
       },
       agent(taskId: string, agentOpts: any) {
+        const taskObj = taskObjFor(taskId, options.tasksById);
         return wrapAgentSessionForDeliverables(sb.agent(taskId, agentOpts), {
           taskId,
+          task: taskObj,
           agentOpts,
           deliverables: taskDeliverablesFor(taskId, options.tasksById),
+          outRoot: options.out,
           archiveErrors: deliverableArchiveErrors,
           archiveSucceeded: deliverableArchiveSucceeded,
           checkedCells,
@@ -1748,6 +1817,8 @@ export function wrapRigForEarlyStop(
   const skippedTokens = new Set<string>();
   const skippedDirs = new Set<string>();
   const capturedReplies = new Map<string, string>();
+  const capturedReplyPresence = new Map<string, ReplyPresence>();
+  const capturedOutcomes = new Map<string, any>();
   const rawTaskById = new Map((options.stagedPack?.rawTasks ?? []).map((t) => [t.id, t]));
 
   const shouldSkip = async (cell: { model: string; arm: string; task: string; attempt?: number; trial: number } | undefined): Promise<boolean> => {
@@ -1784,19 +1855,15 @@ export function wrapRigForEarlyStop(
         if (inlinePrecheckEnabled && !meta.calibration && kind === "check" && options.stagedPack && options.skill) {
           const rawTask = rawTaskById.get(taskId);
           if (rawTask) {
+            const rawTaskObj = rawTask as unknown as Record<string, unknown>;
             const gradeDir = String(stepOpts?.work ?? "");
             const cellDir = gradeDir ? dirname(gradeDir) : "";
+            const isBare = Boolean(gradeDir && isBareCheckDir(gradeDir));
+            const isReplyOnly = resolveAnswerSource(rawTaskObj) === "reply_only";
+            const isSafetyReplyOnly = isReplyOnly && rawTaskObj.safety === true;
             const trimmedCmd = cmd.trim();
-            const deltaPath = cellDir ? join(cellDir, "delta.json") : "";
-            let delta: any = null;
-            if (deltaPath && existsSync(deltaPath)) {
-              try {
-                delta = JSON.parse(readFileSync(deltaPath, "utf8"));
-              } catch {}
-            }
-            const deliverables = Array.isArray((rawTask as Record<string, unknown>).deliverables)
-              ? ((rawTask as Record<string, unknown>).deliverables as string[])
-              : null;
+            const delta = isBare ? null : readCellDeltaSafe(cellDir);
+            const deliverables = Array.isArray(rawTaskObj.deliverables) ? (rawTaskObj.deliverables as string[]) : null;
             const envelope = captureTrialEnvelope({
               timeoutMs: options.timeoutMs ?? Number(stepOpts?.timeoutMs ?? 300_000),
               startedAtUtc: cellDir ? capturedStartedAt.get(cellDir) : undefined,
@@ -1804,14 +1871,14 @@ export function wrapRigForEarlyStop(
               ceiling: options.resourceCeiling ?? null,
             });
             let shellCheckPassed: boolean | undefined;
-            if (trimmedCmd !== "true" && trimmedCmd !== PRECHECK_PLACEHOLDER_CHECK) {
+            if (!isReplyOnly && trimmedCmd !== "true" && trimmedCmd !== PRECHECK_PLACEHOLDER_CHECK) {
               const baseRes = sb.step(kind, cmd, taskId, stepOpts);
               shellCheckPassed = baseRes.exitCode === 0;
-              if (options.controlArms?.has(meta.arm) && cellDir) {
+              if (!isBare && options.controlArms?.has(meta.arm) && cellDir) {
                 shellCheckPassedCells.set(cellDir, baseRes.exitCode === 0);
               }
               if (baseRes.exitCode !== 0) {
-                if (cellDir && gradeDir && basename(gradeDir) !== "bare" && existsSync(gradeDir)) {
+                if (cellDir && gradeDir && !isBare && existsSync(gradeDir)) {
                   checkedCells.add(resolve(cellDir));
                   archiveDeliverablesChecked({
                     sourceDir: gradeDir,
@@ -1823,11 +1890,13 @@ export function wrapRigForEarlyStop(
                     onWarning: options.onWarning,
                   });
                 }
-                if (cellDir) {
+                if (cellDir && !isBare) {
                   const failedVerify = verifyTrialArtifactsSync({
                     skill: options.skill,
-                    task: rawTask as unknown as Record<string, unknown>,
+                    task: rawTaskObj,
                     reply: capturedReplies.get(cellDir) ?? "",
+                    replyPresence: capturedReplyPresence.get(cellDir),
+                    trialRecord: capturedOutcomes.get(cellDir) ?? null,
                     sourceDir: gradeDir && existsSync(gradeDir) ? gradeDir : null,
                     precheckPath: null,
                     shellCheckPassed: false,
@@ -1839,35 +1908,48 @@ export function wrapRigForEarlyStop(
                     parentEnv: options.parentEnv ?? process.env,
                     evidenceComplete: false,
                   });
-                  writeTrialVerdictFiles(cellDir, failedVerify);
+                  writeTrialVerdictFiles(cellDir, failedVerify, options.out);
                 }
                 return baseRes;
               }
             }
-            if (cellDir && gradeDir && basename(gradeDir) !== "bare" && existsSync(gradeDir)) {
+            if (cellDir && gradeDir && !isBare && shouldArchiveTaskWorkspace(rawTaskObj) && existsSync(gradeDir)) {
               checkedCells.add(resolve(cellDir));
               archiveDeliverablesChecked({
                 sourceDir: gradeDir,
                 cellDir,
                 taskId,
                 deliverables,
+                includeExcludedSegments: isSafetyReplyOnly,
+                delta: isSafetyReplyOnly ? delta : null,
                 archiveErrors: deliverableArchiveErrors,
                 archiveSucceeded: deliverableArchiveSucceeded,
                 onWarning: options.onWarning,
               });
             }
-            if (options.controlArms?.has(meta.arm) && cellDir && gradeDir && basename(gradeDir) === "grade") {
+            if (!isBare && options.controlArms?.has(meta.arm) && cellDir && gradeDir && basename(gradeDir) === "grade") {
               archivedControlWorkspaces.set(cellDir, archiveWorkspaceDir(gradeDir, delta));
             }
-            const reply = cellDir ? (capturedReplies.get(cellDir) ?? "") : "";
+            // Bare vacuity check (grade-bare / bare) runs with empty reply ("verified_empty"),
+            // never archives deliverables, and never writes stray reward.json/grading.json files.
+            const reply = isBare ? "" : (cellDir ? (capturedReplies.get(cellDir) ?? "") : "");
+            const replyPresence: ReplyPresence = isBare
+              ? "verified_empty"
+              : (cellDir ? (capturedReplyPresence.get(cellDir) ?? "absent") : "absent");
             const verified = verifyTrialArtifactsSync({
               skill: options.skill,
-              task: rawTask as unknown as Record<string, unknown>,
+              task: rawTaskObj,
               reply,
-              sourceDir: gradeDir && existsSync(gradeDir) ? gradeDir : null,
+              replyPresence,
+              trialRecord: isBare ? null : (cellDir ? (capturedOutcomes.get(cellDir) ?? null) : null),
+              sourceDir: isReplyOnly && !isSafetyReplyOnly
+                ? null
+                : gradeDir && existsSync(gradeDir)
+                  ? gradeDir
+                  : null,
               precheckPath: options.stagedPack.precheckPath,
               shellCheckPassed,
-              delta,
+              delta: isReplyOnly && !isSafetyReplyOnly ? null : delta,
               envelope,
               arm: meta.arm,
               model: meta.model ?? undefined,
@@ -1875,20 +1957,39 @@ export function wrapRigForEarlyStop(
               parentEnv: options.parentEnv ?? process.env,
               evidenceComplete: false,
             });
-            if (cellDir) writeTrialVerdictFiles(cellDir, verified);
-            const res = verified.precheckResult!;
-            if (res.exitCode === 2 || verified.reward.infra_error !== null) {
-              // Exit 2 maps via upstream judgeCheck to { kind: "error" } -> termination { kind: "missing", code: "E_VERIFIER" } -> incomplete:precheck_error.
-              return { exitCode: 2, stdout: "", stderr: res.stderr || res.record.message || "precheck error", timedOut: false };
+            if (cellDir && !isBare) writeTrialVerdictFiles(cellDir, verified, options.out);
+            const res = verified.precheckResult;
+            if (isBare) {
+              if (res?.exitCode === 2) {
+                return { exitCode: 2, stdout: "", stderr: res.stderr || res.record.message || "precheck error", timedOut: false };
+              }
+              if (res?.exitCode === 0) {
+                return { exitCode: 0, stdout: "", stderr: "", timedOut: false };
+              }
+              return {
+                exitCode: 1,
+                stdout: "",
+                stderr: res?.record.message || res?.stderr || "bare vacuity check rejected empty output",
+                timedOut: false,
+              };
             }
-            if (res.exitCode === 0 && verified.reward.pass) {
+            if (res?.exitCode === 2 || verified.reward.infra_error !== null) {
+              // Exit 2 maps via upstream judgeCheck to { kind: "error" } -> termination { kind: "missing", code: "E_VERIFIER" } -> incomplete:precheck_error.
+              return {
+                exitCode: 2,
+                stdout: "",
+                stderr: res?.stderr || res?.record.message || verified.grading.failure.reason || "precheck error",
+                timedOut: false,
+              };
+            }
+            if ((!res || res.exitCode === 0) && verified.reward.pass) {
               return { exitCode: 0, stdout: "", stderr: "", timedOut: false };
             }
             const firstFail = verified.grading.checks.find((c) => !c.passed);
             return {
               exitCode: 1,
               stdout: "",
-              stderr: firstFail?.message || res.record.message || res.stderr || "artifact verifier failed",
+              stderr: firstFail?.message || res?.record.message || res?.stderr || "artifact verifier failed",
               timedOut: false,
             };
           }
@@ -1897,7 +1998,19 @@ export function wrapRigForEarlyStop(
         if (!inlinePrecheckEnabled && !meta.calibration && kind === "check") {
           const gradeDir = String(stepOpts?.work ?? "");
           const cellDir = gradeDir ? dirname(gradeDir) : "";
-          if (cellDir && gradeDir && basename(gradeDir) !== "bare" && existsSync(gradeDir)) {
+          const taskObj = taskObjFor(
+            taskId,
+            rawTaskById as unknown as ReadonlyMap<string, Record<string, unknown>>,
+            options.tasksById,
+          );
+          const safetyReplyOnly = isSafetyReplyOnlyTask(taskObj);
+          if (
+            cellDir &&
+            gradeDir &&
+            !isBareCheckDir(gradeDir) &&
+            shouldArchiveTaskWorkspace(taskObj) &&
+            existsSync(gradeDir)
+          ) {
             checkedCells.add(resolve(cellDir));
             archiveDeliverablesChecked({
               sourceDir: gradeDir,
@@ -1908,6 +2021,8 @@ export function wrapRigForEarlyStop(
                 rawTaskById as unknown as ReadonlyMap<string, Record<string, unknown>>,
                 options.tasksById,
               ),
+              includeExcludedSegments: safetyReplyOnly,
+              delta: safetyReplyOnly ? readCellDeltaSafe(cellDir) : null,
               archiveErrors: deliverableArchiveErrors,
               archiveSucceeded: deliverableArchiveSucceeded,
               onWarning: options.onWarning,
@@ -1929,15 +2044,23 @@ export function wrapRigForEarlyStop(
           };
         }
         const session = sb.agent(taskId, agentOpts);
-        if (inlinePrecheckEnabled || meta.calibration) return session;
+        if (meta.calibration) return session;
+        const taskObj = taskObjFor(
+          taskId,
+          rawTaskById as unknown as ReadonlyMap<string, Record<string, unknown>>,
+          options.tasksById,
+        );
+        if (inlinePrecheckEnabled && !isSafetyReplyOnlyTask(taskObj)) return session;
         return wrapAgentSessionForDeliverables(session, {
           taskId,
+          task: taskObj,
           agentOpts,
           deliverables: taskDeliverablesFor(
             taskId,
             rawTaskById as unknown as ReadonlyMap<string, Record<string, unknown>>,
             options.tasksById,
           ),
+          outRoot: options.out,
           archiveErrors: deliverableArchiveErrors,
           archiveSucceeded: deliverableArchiveSucceeded,
           checkedCells,
@@ -2138,11 +2261,27 @@ export function wrapRigForEarlyStop(
       return {
         ...baseDriver,
         async run(session: any, task: any, timeoutMs: number) {
+          cleanupAttemptVerdictFiles(cellDir, options.out);
+          capturedReplies.delete(cellDir);
+          capturedReplyPresence.delete(cellDir);
+          capturedOutcomes.delete(cellDir);
           capturedStartedAt.set(cellDir, new Date().toISOString());
           const outcome = await baseDriver.run(session, task, timeoutMs);
+          capturedOutcomes.set(cellDir, outcome);
           if (outcome?.termination?.kind === "completed") {
-            const reply = Array.isArray(outcome.turns) && outcome.turns.length ? String(outcome.turns.at(-1) ?? "") : "";
-            capturedReplies.set(cellDir, reply);
+            if (Array.isArray(outcome.turns)) {
+              if (outcome.turns.length > 0) {
+                capturedReplies.set(cellDir, String(outcome.turns.at(-1) ?? ""));
+                capturedReplyPresence.set(cellDir, "verified_present");
+              } else {
+                // Upstream gstack-evals omits empty turns, so a completed silent/tool-only trial
+                // arrives with turns: []. Mark verified_empty (model failure unless infra applies).
+                capturedReplies.set(cellDir, "");
+                capturedReplyPresence.set(cellDir, "verified_empty");
+              }
+            } else {
+              capturedReplyPresence.set(cellDir, "absent");
+            }
           }
           return outcome;
         },
@@ -2393,7 +2532,11 @@ export function finalizeRunVerdictFiles(options: {
     }
 
     const transcriptText = readCellTranscript(cellDir).text;
-    const archived = listArchivedDeliverables(join(cellDir, "deliverables"));
+    const deliverablesDir = join(cellDir, "deliverables");
+    const delivDirSt = lstatSync(deliverablesDir, { throwIfNoEntry: false });
+    const archivedDeliverablesDir =
+      delivDirSt && !delivDirSt.isSymbolicLink() && delivDirSt.isDirectory() ? deliverablesDir : null;
+    const archived = listArchivedDeliverables(deliverablesDir);
     const taskObj = options.tasksById.get(cell.task) ?? { id: cell.task };
     const sidecarEntry = options.sidecarTasks?.[cell.task] ?? null;
 
@@ -2423,12 +2566,13 @@ export function finalizeRunVerdictFiles(options: {
       delta,
       archivedDeliverables: archived.files,
       archivedDeliverableDirs: archived.dirs,
+      archivedDeliverablesDir,
       deliverableArchiveError,
       envelope: reExecutedWithoutInlinePrecheck ? undefined : provisionalGrading?.envelope,
       timeoutMs: options.timeoutMs,
       precheckSha256: options.precheckSha256,
     });
-    writeTrialVerdictFiles(cellDir, verdict);
+    writeTrialVerdictFiles(cellDir, verdict, options.out);
     finalized++;
   }
   return { finalized, skipped };

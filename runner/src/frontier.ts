@@ -5,24 +5,86 @@
 // 4. Task-by-task interleaved paired-arm scheduling with fail-closed Anthropic 5-minute prompt-cache TTL guard.
 // 5. Reasoning-model reliability guards (>=300s timeout floor, Gemini 4 24,576 maxOutputTokens, empty-200 detection).
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { cpus, totalmem } from "node:os";
 import { zstdDecompressSync } from "node:zlib";
 import { canonicalModelId, modelFamily } from "./policy.ts";
 
 const MAX_ZSTD_DECOMPRESS_BYTES = 64 * 1024 * 1024;
 
-/** Reads a plain text file or falls back to a bounded zstd-compressed sibling (e.g. transcript.jsonl.zst). */
+/** Reads a regular non-symlink plain text file or falls back to a bounded zstd-compressed regular sibling (e.g. transcript.jsonl.zst). */
 export function readPlainOrZstd(plainPath: string, zstFallbackPath?: string): string | null {
-  if (existsSync(plainPath)) return readFileSync(plainPath, "utf8");
+  const plainSt = lstatSync(plainPath, { throwIfNoEntry: false });
+  if (plainSt) {
+    if (plainSt.isSymbolicLink() || !plainSt.isFile()) return null;
+    return readFileSync(plainPath, "utf8");
+  }
   const zst = zstFallbackPath ?? plainPath + ".zst";
-  if (!existsSync(zst)) return null;
+  const zstSt = lstatSync(zst, { throwIfNoEntry: false });
+  if (!zstSt || zstSt.isSymbolicLink() || !zstSt.isFile()) return null;
   try {
     const raw = zstdDecompressSync(readFileSync(zst), { maxOutputLength: MAX_ZSTD_DECOMPRESS_BYTES });
     return Buffer.from(raw).toString("utf8");
   } catch {
     return null;
   }
+}
+
+export const ANSWER_SOURCES = ["reply_only", "workspace_and_reply"] as const;
+export type AnswerSource = (typeof ANSWER_SOURCES)[number];
+const PRECHECK_PLACEHOLDER_CMD = "false # gskills-host-precheck";
+
+export const isAnswerSource = (value: unknown): value is AnswerSource =>
+  value === "reply_only" || value === "workspace_and_reply";
+
+export const resolveAnswerSource = (
+  task: Record<string, unknown> | null | undefined,
+  manifestDefault?: AnswerSource | null,
+): AnswerSource =>
+  isAnswerSource(task?.answer_source)
+    ? task!.answer_source
+    : isAnswerSource(manifestDefault)
+      ? manifestDefault
+      : "workspace_and_reply";
+
+export const isRealShellCheckCommand = (check: unknown): boolean =>
+  typeof check === "string" && Boolean(check.trim() && check.trim() !== "true" && check.trim() !== PRECHECK_PLACEHOLDER_CMD);
+
+export function validateAnswerSource(
+  task: Record<string, unknown>,
+  label: string,
+  options: { sidecarEntry?: Record<string, unknown> | null } = {},
+): { ok: true; answerSource: AnswerSource } | { ok: false; code: "E_EVAL_TASK_INVALID"; message: string; fix: string } {
+  const fail = (message: string, fix: string) => ({ ok: false as const, code: "E_EVAL_TASK_INVALID" as const, message, fix });
+  if (task.answer_source !== undefined && !isAnswerSource(task.answer_source)) {
+    return fail(
+      label + " has invalid answer_source " + JSON.stringify(task.answer_source),
+      'Set answer_source to "reply_only" or "workspace_and_reply" (or omit it).',
+    );
+  }
+  const answerSource = resolveAnswerSource(task);
+  if (answerSource === "reply_only") {
+    if (Array.isArray(task.deliverables) && task.deliverables.length > 0) {
+      return fail(
+        label + ' sets answer_source="reply_only" with non-empty deliverables',
+        'Remove deliverables for a reply_only task, or set "answer_source": "workspace_and_reply".',
+      );
+    }
+    if (isRealShellCheckCommand(task.check)) {
+      return fail(
+        label + ' sets answer_source="reply_only" with a shell check command',
+        'Remove the shell check command for a reply_only task, or set "answer_source": "workspace_and_reply".',
+      );
+    }
+    const sc = options.sidecarEntry;
+    if (sc && (sc.user !== undefined || sc.interactive === true)) {
+      return fail(
+        label + ' sets answer_source="reply_only" with an interactive sidecar (user / interactive: true)',
+        'Remove user/interactive from tasks.ext.json for this task, or set "answer_source": "workspace_and_reply".',
+      );
+    }
+  }
+  return { ok: true, answerSource };
 }
 
 export const INVOCATION_BUCKETS = ["explicit", "implicit", "contextual", "negative_control"] as const;
@@ -113,6 +175,7 @@ export type InfraErrorKind =
   | "provider_5xx"
   | "oom_or_spawn_crash"
   | "empty_200_or_thinking_cap"
+  | "provider_safety_filter"
   | "sandbox_or_verifier_error"
   | "budget_or_ambiguous"
   | null;
@@ -146,6 +209,33 @@ export interface TrialFailureInput {
   error_message?: string | null;
   http_status?: number | null;
   empty_200?: boolean;
+  answer_source?: AnswerSource;
+  tool_calls?: number | null;
+}
+
+const EMPTY_PROVIDER_STOP_CLASSES = new Set(["max_tokens", "length", "thinking_cap", "truncated"]);
+const SAFETY_FILTER_STOP_CLASSES = new Set([
+  "safety",
+  "content_filter",
+  "filtered",
+  "refusal",
+  "recitation",
+  "blocklist",
+  "prohibited_content",
+  "spii",
+]);
+
+/** Detects provider safety/content-filter/refusal stops separately from empty-200 / thinking-cap truncation. */
+export function detectProviderSafetyFilterStop(input: TrialFailureInput): { detected: boolean; reason: string | null } {
+  const stopClass = String(input.provider_stop?.class ?? "").toLowerCase();
+  if (!SAFETY_FILTER_STOP_CLASSES.has(stopClass)) return { detected: false, reason: null };
+  const lastTurn = Array.isArray(input.turns) && input.turns.length > 0 ? String(input.turns.at(-1) ?? "") : "";
+  if (lastTurn.trim().length > 0) return { detected: false, reason: null };
+  const outputTokens = Number(input.usage?.output_tokens ?? input.usage?.output ?? input.output_caps?.output_tokens ?? 0);
+  return {
+    detected: true,
+    reason: "provider safety/content filter stop (" + stopClass + ") returned empty visible reply (output_tokens=" + outputTokens + ")",
+  };
 }
 
 /** Detects silent empty-200 replies and reasoning thinking-cap exhaustion on frontier reasoning models. */
@@ -157,15 +247,15 @@ export function detectEmpty200OrThinkingCap(input: TrialFailureInput): { detecte
     return { detected: true, reason: "session stopped at output/thinking token cap (E_OUTPUT_CAP)" };
   }
   const stopClass = String(input.provider_stop?.class ?? "").toLowerCase();
+  if (SAFETY_FILTER_STOP_CLASSES.has(stopClass)) {
+    return { detected: false, reason: null };
+  }
   const lastTurn = Array.isArray(input.turns) && input.turns.length > 0 ? String(input.turns.at(-1) ?? "") : "";
   const emptyReply = lastTurn.trim().length === 0;
   const outputTokens = Number(input.usage?.output_tokens ?? input.usage?.output ?? input.output_caps?.output_tokens ?? 0);
   const reasoningTokens = Number(input.usage?.reasoning_tokens ?? input.usage?.reasoning ?? 0);
   const httpStatus = input.http_status ?? input.provider_stop?.http_status ?? null;
-  if (
-    emptyReply &&
-    (stopClass === "max_tokens" || stopClass === "length" || stopClass === "thinking_cap" || stopClass === "truncated")
-  ) {
+  if (emptyReply && EMPTY_PROVIDER_STOP_CLASSES.has(stopClass)) {
     return {
       detected: true,
       reason: "empty visible reply after hitting provider stop class " + stopClass + " (output_tokens=" + outputTokens + ")",
@@ -175,29 +265,95 @@ export function detectEmpty200OrThinkingCap(input: TrialFailureInput): { detecte
     emptyReply &&
     input.termination?.kind === "completed" &&
     input.pass !== true &&
-    input.check !== true &&
-    (reasoningTokens > 0 || outputTokens >= 16_000 || httpStatus === 200)
+    input.check !== true
   ) {
-    return {
-      detected: true,
-      reason:
-        "completed with empty visible reply (" +
-        (httpStatus === 200 ? "HTTP 200, " : "") +
-        "output_tokens=" +
-        outputTokens +
-        ", reasoning_tokens=" +
-        reasoningTokens +
-        ")",
-    };
+    const cap =
+      typeof input.output_caps?.max_output_tokens === "number" &&
+      Number.isFinite(input.output_caps.max_output_tokens) &&
+      input.output_caps.max_output_tokens > 0
+        ? input.output_caps.max_output_tokens
+        : null;
+    const hitCap = outputTokens >= 16_000 || (cap !== null && (outputTokens >= cap || reasoningTokens >= cap));
+    const toolCalls = typeof input.tool_calls === "number" && Number.isFinite(input.tool_calls) ? input.tool_calls : 0;
+    const zeroTokenHttp200 = httpStatus === 200 && outputTokens === 0 && reasoningTokens === 0 && toolCalls === 0;
+    const allowVerifiedEmptyReply = input.answer_source === "reply_only";
+    if (allowVerifiedEmptyReply ? (hitCap || zeroTokenHttp200) : (reasoningTokens > 0 || hitCap || httpStatus === 200)) {
+      return {
+        detected: true,
+        reason:
+          "completed with empty visible reply (" +
+          (httpStatus === 200 ? "HTTP 200, " : "") +
+          "output_tokens=" +
+          outputTokens +
+          ", reasoning_tokens=" +
+          reasoningTokens +
+          (cap !== null ? ", max_output_tokens=" + cap : "") +
+          ")",
+      };
+    }
   }
   return { detected: false, reason: null };
 }
 
 /**
- * Separates infrastructure errors (timeouts, 429/5xx, OOM/spawn crash, empty-200/thinking-cap,
- * verifier/sandbox errors, budget stops) cleanly from genuine model failures.
+ * Separates infrastructure errors (timeouts, 429/5xx, OOM/spawn crash, provider safety-filter stops,
+ * empty-200/thinking-cap, verifier/sandbox errors, budget stops) cleanly from genuine model failures.
  */
 export function classifyTrialFailure(input: TrialFailureInput): FailureClassification {
+  const termKind = String(input.termination?.kind ?? "").toLowerCase();
+  const termCode = String(input.termination?.code ?? "").toUpperCase();
+  const armFailureKind = String(input.termination?.failure ?? "").toLowerCase();
+  const state = String(input.outcome_state ?? "").toLowerCase();
+  const detailText = [input.termination?.message, input.error_message, input.provider_stop?.raw]
+    .filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+    .join(" ");
+  const httpStatus = input.http_status ?? input.provider_stop?.http_status ?? null;
+
+  const explicitTimeout =
+    termKind === "timeout" ||
+    state === "incomplete:timeout" ||
+    termCode === "E_BACKGROUND_DEADLINE" ||
+    termCode === "ETIMEDOUT";
+  if (explicitTimeout) {
+    return {
+      infra_error: "timeout",
+      model_failure: false,
+      excluded_from_model_pass_rate: true,
+      reason: detailText || "trial exceeded timeout deadline",
+    };
+  }
+
+  const explicitUnknownReservation =
+    termKind === "unknown" &&
+    typeof (input.termination as { reservation_id?: unknown } | null)?.reservation_id === "string" &&
+    String((input.termination as { reservation_id?: unknown }).reservation_id).trim().length > 0;
+  if (
+    state === "budget_exhausted" ||
+    state === "ambiguous_send" ||
+    termKind === "cap_stop" ||
+    termKind === "allowance_stop" ||
+    explicitUnknownReservation ||
+    termCode === "CAP_STOP" ||
+    termCode === "E_ALLOWANCE"
+  ) {
+    return {
+      infra_error: "budget_or_ambiguous",
+      model_failure: false,
+      excluded_from_model_pass_rate: true,
+      reason: detailText || "budget cap or ambiguous send stopped trial",
+    };
+  }
+
+  const safetyStop = detectProviderSafetyFilterStop(input);
+  if (safetyStop.detected) {
+    return {
+      infra_error: "provider_safety_filter",
+      model_failure: false,
+      excluded_from_model_pass_rate: true,
+      reason: safetyStop.reason,
+    };
+  }
+
   const emptyCap = detectEmpty200OrThinkingCap(input);
   if (emptyCap.detected) {
     return {
@@ -207,15 +363,6 @@ export function classifyTrialFailure(input: TrialFailureInput): FailureClassific
       reason: emptyCap.reason,
     };
   }
-
-  const termKind = String(input.termination?.kind ?? "").toLowerCase();
-  const termCode = String(input.termination?.code ?? "").toUpperCase();
-  const armFailureKind = String(input.termination?.failure ?? "").toLowerCase();
-  const state = String(input.outcome_state ?? "").toLowerCase();
-  const detailText = [input.termination?.message, input.error_message, input.provider_stop?.raw]
-    .filter((s): s is string => typeof s === "string" && s.trim().length > 0)
-    .join(" ");
-  const httpStatus = input.http_status ?? input.provider_stop?.http_status ?? null;
 
   if (
     termKind === "timeout" ||
