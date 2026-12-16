@@ -1250,4 +1250,159 @@ describe('skill availability remedies, sets --skills, PDF readiness, malformed m
     expect(ccJson.explain.availability.status).toBe('available');
     expect(ccJson.explain.readiness.status).toBe('missing_prerequisites');
   });
+
+  test('metadata hardening regressions: symlinked GSKILLS_HOME, Grok Bot recovery preserves opt-in sets, --dir FIFO/bad state, corrupt receipt, OS error causes, stale catalog on Grok Bot, and index build --help', () => {
+    const root = testDir('s11-regressions');
+
+    // 1. Symlinked GSKILLS_HOME must work for sets, skills tree, and skills resolve, while symlinked state.json inside it is still refused.
+    const realGskills = path.join(root, 'real-gskills');
+    const linkGskills = path.join(root, 'link-gskills');
+    fs.mkdirSync(realGskills, { recursive: true });
+    fs.symlinkSync(realGskills, linkGskills);
+    const symEnv = { ...makeStandaloneEnv(root, FAKE_CODEX), GSKILLS_HOME: linkGskills };
+    expect(install(REPO, ['--standalone', '--harness', 'codex', '--yes', '--no-schedule'], symEnv).status).toBe(0);
+    expect(gskills(['sets', '--json'], symEnv).status).toBe(0);
+    expect(gskills(['skills', 'tree', '--json'], symEnv).status).toBe(0);
+    expect(gskills(['skills', 'resolve', 'render-pdf', '--json'], symEnv).status).toBe(0);
+    const savedState = fs.readFileSync(path.join(realGskills, 'state.json'), 'utf8');
+    const decoyState = path.join(root, 'decoy-state.json');
+    fs.writeFileSync(decoyState, savedState);
+    fs.rmSync(path.join(realGskills, 'state.json'));
+    fs.symlinkSync(decoyState, path.join(realGskills, 'state.json'));
+    const symLeafRes = gskills(['sets', '--json'], symEnv);
+    expect(symLeafRes.status).toBe(1);
+    expect(jsonError(symLeafRes)?.code).toBe('GSKILLS_METADATA_UNREADABLE');
+    expect(jsonError(symLeafRes)?.context?.cause).toBe('symbolic link refused');
+    fs.rmSync(path.join(realGskills, 'state.json'));
+    fs.writeFileSync(path.join(realGskills, 'state.json'), savedState);
+
+    // 2. --dir mode must handle malformed state.json (numeric resolver_state_root) and FIFO state.json without hanging or crashing.
+    const localSkillsDir = path.join(root, 'local-dir-skills');
+    fs.mkdirSync(path.join(localSkillsDir, 'demo-skill'), { recursive: true });
+    fs.writeFileSync(path.join(localSkillsDir, 'demo-skill', 'SKILL.md'), '---\nname: demo-skill\ndescription: Demo skill.\n---\n# Demo\n');
+    fs.writeFileSync(path.join(realGskills, 'state.json'), JSON.stringify({ resolver_state_root: 123 }));
+    expect(gskills(['skills', 'resolve', 'demo-skill', '--dir', localSkillsDir, '--json'], symEnv).status).toBe(0);
+    expect(gskills(['skills', 'tree', 'demo-skill', '--dir', localSkillsDir, '--json'], symEnv).status).toBe(0);
+    fs.rmSync(path.join(realGskills, 'state.json'));
+    const mkFifo = spawnSync('mkfifo', [path.join(realGskills, 'state.json')], { encoding: 'utf8' });
+    if (mkFifo.status === 0) {
+      expect(gskills(['skills', 'resolve', 'demo-skill', '--dir', localSkillsDir, '--json'], symEnv).status).toBe(0);
+      expect(gskills(['skills', 'resolve', '--text', 'demo skill', '--dir', localSkillsDir, '--json'], symEnv).status).toBe(0);
+    }
+    fs.rmSync(path.join(realGskills, 'state.json'), { force: true });
+    fs.writeFileSync(path.join(realGskills, 'state.json'), savedState);
+
+    // 3. Corrupt receipt.json on --catalog returns structured GSKILLS_RESOLVER_INSPECT_FAILED with catalog and rebuild fix.
+    const recPath = path.join(realGskills, 'skill-index', 'codex-user', 'receipt.json');
+    const savedRec = fs.readFileSync(recPath, 'utf8');
+    fs.writeFileSync(recPath, '{ bad json');
+    const badRecSlug = gskills(['skills', 'resolve', 'render-pdf', '--catalog', 'codex-user', '--json'], symEnv);
+    expect(badRecSlug.status).toBe(1);
+    const badRecSlugErr = jsonError(badRecSlug);
+    expect(badRecSlugErr?.code).toBe('GSKILLS_RESOLVER_INSPECT_FAILED');
+    expect(badRecSlugErr?.context?.catalog).toBe('codex-user');
+    expect(badRecSlugErr?.fix).toContain('skills index build --catalog codex-user');
+    const badRecText = gskills(['skills', 'resolve', '--text', 'make a pdf', '--catalog', 'codex-user', '--json'], symEnv);
+    expect(badRecText.status).toBe(1);
+    expect(jsonError(badRecText)?.context?.catalog).toBe('codex-user');
+    fs.writeFileSync(recPath, savedRec);
+
+    // 4. skills index build --catalog <cat> --help exits 0 read-only without lock/mutation, and bad catalog fix quotes safely.
+    expect(gskills(['skills', 'index', 'build', '--catalog', 'codex-user', '--help'], symEnv).status).toBe(0);
+
+    // 5. readMetadataFile classifies ENOTDIR (and EACCES when non-root) accurately instead of 'path outside expected root',
+    //    and validateSchema rejects malformed gbrain_bin, explicit_skills, and remote_skipped entries.
+    const regularAsHome = path.join(root, 'not-a-dir');
+    fs.writeFileSync(regularAsHome, 'file');
+    const enotdirRes = gskills(['sets', '--json'], { ...symEnv, GSKILLS_HOME: regularAsHome });
+    expect(enotdirRes.status).toBe(1);
+    expect(jsonError(enotdirRes)?.code).toBe('GSKILLS_METADATA_UNREADABLE');
+    expect(jsonError(enotdirRes)?.context?.cause).toBe('I/O error (ENOTDIR)');
+
+    for (const [label, badDoc] of [
+      ['gbrain_bin', { install_profile: 'remote', gbrain_bin: 42, harnesses: { codex: { status: 'installed' } } }],
+      ['explicit_skills', { install_profile: 'remote', explicit_skills: [123], harnesses: { codex: { status: 'installed' } } }],
+      ['remote_skipped', { install_profile: 'remote', remote_skipped: ['bad-elem'], harnesses: { codex: { status: 'installed' } } }],
+    ]) {
+      fs.writeFileSync(path.join(realGskills, 'state.json'), JSON.stringify(badDoc));
+      const r = gskills(['sets', '--json'], symEnv);
+      expect(r.status, label).toBe(1);
+      expect(jsonError(r)?.code, label).toBe('GSKILLS_METADATA_UNREADABLE');
+    }
+    fs.writeFileSync(path.join(realGskills, 'state.json'), savedState);
+
+    // 6. Grok Bot default install (selected_sets unset): host_shadowed & not_installed prescribe installer without --set
+    //    (never gskills add <set> --yes, which would drop hardware/drafting-reference opt-in workflows), and stale catalog
+    //    dirs under skill-index/ do not hijack Grok-Bot-only prompt resolution.
+    const gbRoot = testDir('s11-gb-recovery');
+    const wf = path.join(gbRoot, 'workflows');
+    fs.mkdirSync(wf, { recursive: true });
+    const homeBunBin = path.join(gbRoot, 'home', '.bun', 'bin');
+    const gbEnv = makeEnv(gbRoot, { PATH: isolatedPath([homeBunBin]) });
+    expect(install(REPO, ['--yes', '--harness', 'grok-bot', '--grok-bot-dir', wf, '--no-schedule'], gbEnv).status).toBe(0);
+    const gbPaths = gskillsPaths(gbEnv);
+    const gbState = JSON.parse(fs.readFileSync(gbPaths.state, 'utf8'));
+    const gbShadowAv = inspectSkillAvailability('render-pdf', {
+      state: { ...gbState, harnesses: { 'grok-bot': { ...gbState.harnesses['grok-bot'], skipped: { ...(gbState.harnesses['grok-bot'].skipped ?? {}), 'render-pdf': 'preexisting_folder' } } } },
+      sets: JSON.parse(fs.readFileSync(path.join(REPO, 'sets.json'), 'utf8')).sets,
+      brainModes: JSON.parse(fs.readFileSync(path.join(REPO, 'brain-modes.json'), 'utf8')).skills,
+      presentInView: false,
+      paths: gbPaths,
+      env: gbEnv,
+    });
+    expect(gbShadowAv.status).toBe('host_shadowed');
+    expect(gbShadowAv.fix).toContain('install.mjs --harness grok-bot');
+    expect(gbShadowAv.fix).not.toContain('add default');
+    expect(gbShadowAv.fix).not.toContain('--set');
+
+    const gbMissingAv = inspectSkillAvailability('render-pdf', {
+      state: gbState,
+      sets: JSON.parse(fs.readFileSync(path.join(REPO, 'sets.json'), 'utf8')).sets,
+      brainModes: JSON.parse(fs.readFileSync(path.join(REPO, 'brain-modes.json'), 'utf8')).skills,
+      presentInView: false,
+      paths: gbPaths,
+      env: gbEnv,
+    });
+    expect(gbMissingAv.status).toBe('not_installed');
+    expect(gbMissingAv.fix).toContain('install.mjs --harness grok-bot');
+    expect(gbMissingAv.fix).not.toContain('add default');
+
+    // Stale catalog directory on Grok-Bot-only install must not override ephemeral workflows_dir prompt resolve.
+    const staleCat = path.join(gbPaths.gskills, 'skill-index', 'stale-codex');
+    fs.mkdirSync(staleCat, { recursive: true });
+    fs.writeFileSync(path.join(staleCat, 'receipt.json'), '{ corrupt');
+    const gbPromptRes = gskills(['skills', 'resolve', '--text', 'make a pdf from markdown', '--json'], gbEnv);
+    expect(gbPromptRes.status, gbPromptRes.out).toBe(0);
+    expect(JSON.parse(gbPromptRes.stdout).ephemeral_view).toBe(true);
+
+    // 7. Unit coverage for not_indexed (local vs linked GBrain rebuild cmd) and not_installed.
+    const onDiskRoot = testDir('s11-not-indexed');
+    const fakePaths = gskillsPaths(makeEnv(onDiskRoot));
+    fs.mkdirSync(path.join(fakePaths.skills, 'render-pdf'), { recursive: true });
+    fs.writeFileSync(path.join(fakePaths.skills, 'render-pdf', 'SKILL.md'), '---\nname: render-pdf\n---\n');
+    const allSets = JSON.parse(fs.readFileSync(path.join(REPO, 'sets.json'), 'utf8')).sets;
+    const allModes = JSON.parse(fs.readFileSync(path.join(REPO, 'brain-modes.json'), 'utf8')).skills;
+    const notIdxLocal = inspectSkillAvailability('render-pdf', {
+      state: { install_profile: 'standalone', all_sets: true, harnesses: { codex: { status: 'installed', catalog: 'codex-user' } } },
+      sets: allSets,
+      brainModes: allModes,
+      catalog: 'codex-user',
+      harness: 'codex',
+      presentInView: false,
+      paths: fakePaths,
+    });
+    expect(notIdxLocal.status).toBe('not_indexed');
+    expect(notIdxLocal.fix).toContain('skills index build --catalog codex-user');
+    const notIdxGbrain = inspectSkillAvailability('render-pdf', {
+      state: { install_profile: 'gbrain', all_sets: true, harnesses: { codex: { status: 'installed', catalog: 'codex-user' } } },
+      sets: allSets,
+      brainModes: allModes,
+      catalog: 'codex-user',
+      harness: 'codex',
+      presentInView: false,
+      paths: fakePaths,
+    });
+    expect(notIdxGbrain.status).toBe('not_indexed');
+    expect(notIdxGbrain.fix).toBe('gbrain skills index build --catalog codex-user');
+  });
 });

@@ -273,12 +273,18 @@ describe('the error contract', () => {
     const gskillsDir = path.join(env.HOME, '.gskills');
     fs.rmSync(path.join(gskillsDir, 'traces'), { recursive: true, force: true });
 
-    // Broken remote launcher under --dry-run must NOT create ~/.gskills/traces/ (red-team#5).
+    // Broken remote launcher under --dry-run and --migrate-codex preview must NOT create ~/.gskills/traces/.
     const brokenLauncher = path.join(dir, 'broken-gbrain');
     fs.writeFileSync(brokenLauncher, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
-    const dryRemote = install(REPO, ['--harness', 'codex', '--install-profile', 'remote', '--gbrain-bin', brokenLauncher, '--dry-run', '--json'], env);
-    expect(dryRemote.status).toBe(1);
-    expect(fs.existsSync(path.join(gskillsDir, 'traces'))).toBe(false);
+    for (const probeArgs of [
+      ['--harness', 'codex', '--install-profile', 'remote', '--gbrain-bin', brokenLauncher, '--dry-run', '--json'],
+      ['--harness', 'codex', '--install-profile', 'remote', '--gbrain-bin', brokenLauncher, '--migrate-codex', 'preview', '--json'],
+      ['--harness', 'codex', '--install-profile', 'remote', '--gbrain-bin', brokenLauncher, '--migrate-codex=preview', '--json'],
+    ]) {
+      const dryRemote = install(REPO, probeArgs, env);
+      expect(dryRemote.status, probeArgs.join(' ')).toBe(1);
+      expect(fs.existsSync(path.join(gskillsDir, 'traces')), probeArgs.join(' ')).toBe(false);
+    }
 
     const canary = ['sk', 'ant', 'api03', '1f2e3d4c5b6a79887766554433221100'].join('-');
     fs.writeFileSync(path.join(gskillsDir, 'state.json'), '{"value":"' + canary + '"');
@@ -306,16 +312,62 @@ describe('the error contract', () => {
       expect(r.stderr, argv.join(' ')).not.toContain(canary);
     }
 
-    // doctor, updates, sync config, mine host schedule, and --help stay read-only with zero trace files.
+    // doctor, updates, sync config, mine host schedule, and --help stay offline and read-only with zero trace files.
+    const offlineEnv = { ...env, GSKILLS_ORIGIN: REPO, GSKILLS_UPDATE_CHECK: 'off' };
     for (const argv of [['doctor', '--json'], ['updates', '--json'], ['sync', 'config', '--json'], ['mine', 'host', 'schedule', '--json'], ['sync', '--help']]) {
-      const r = gskills(argv, env);
+      const r = gskills(argv, offlineEnv);
       expect(r.out, argv.join(' ')).not.toContain(canary);
       expect(r.stderr.toLowerCase(), argv.join(' ')).not.toContain('install.mjs --rollback');
     }
 
+    // Read-only commands hitting pre-constructed GskillsError('GSKILLS_UNEXPECTED') (e.g. corrupt sync/state.json)
+    // must still report side_effects: none, zero rollback advice, zero trace files, and scrub secrets.
+    fs.mkdirSync(path.join(gskillsDir, 'sync'), { recursive: true });
+    fs.writeFileSync(path.join(gskillsDir, 'sync', 'state.json'), '{"secret":"' + canary + '"');
+    const syncStRes = gskills(['sync', 'status', '--json'], offlineEnv);
+    expect(syncStRes.status).toBe(1);
+    const syncStErr = jsonError(syncStRes);
+    expect(syncStErr?.code).toBe('GSKILLS_UNEXPECTED');
+    expect(syncStErr?.side_effects).toBe('none');
+    expect(syncStErr?.recovery).toBe('Nothing was changed; this command only reads.');
+    expect(syncStRes.stderr.toLowerCase()).not.toContain('rollback');
+    expect(syncStRes.stderr).not.toContain(canary);
+    fs.rmSync(path.join(gskillsDir, 'sync'), { recursive: true, force: true });
+
+    // Direct reportError({ readOnly: true }) on a pre-constructed GskillsError('GSKILLS_UNEXPECTED') with rollback fix.
+    const roGskillsErr = run(bun(), ['-e', `
+      import { GskillsError, reportError } from ${JSON.stringify(path.join(REPO, 'lib/install/errors.mjs'))};
+      const code = reportError(
+        new GskillsError('GSKILLS_UNEXPECTED', 'Corrupt state with ' + ${JSON.stringify(canary)}, { fix: 'install.mjs --rollback' }),
+        { json: true, traceDir: ${JSON.stringify(path.join(gskillsDir, 'traces'))}, readOnly: true },
+      );
+      process.exit(code);
+    `], env);
+    expect(roGskillsErr.status).toBe(1);
+    const roGE = JSON.parse(roGskillsErr.stderr.trim()).error;
+    expect(roGE.side_effects).toBe('none');
+    expect(roGE.recovery).toBe('Nothing was changed; this command only reads.');
+    expect(roGE.fix.toLowerCase()).not.toContain('rollback');
+    expect(roGskillsErr.stderr).not.toContain(canary);
+    expect(fs.existsSync(path.join(gskillsDir, 'traces'))).toBe(false);
+
+    // Mutating reportError on a symlinked GSKILLS_HOME writes a trace under real/traces, while refusing a symlinked traces subdir.
+    const realHome = path.join(dir, 'real-gskills-home');
+    const linkHome = path.join(dir, 'link-gskills-home');
+    fs.mkdirSync(realHome, { recursive: true });
+    fs.symlinkSync(realHome, linkHome);
+    const symHomeMut = run(bun(), ['-e', `
+      import { reportError } from ${JSON.stringify(path.join(REPO, 'lib/install/errors.mjs'))};
+      reportError(new Error('boom on symlinked home'), { json: true, traceDir: ${JSON.stringify(path.join(linkHome, 'traces'))}, readOnly: false });
+    `], env);
+    const symHomeErr = JSON.parse(symHomeMut.stderr.trim()).error;
+    expect(symHomeErr.trace).toBeTruthy();
+    expect(fs.existsSync(symHomeErr.trace)).toBe(true);
+
     for (const installArgv of [
       ['--standalone', '--harness', 'codex', '--dry-run', '--json'],
       ['--migrate-codex', 'preview', '--json'],
+      ['--migrate-codex=preview', '--json'],
     ]) {
       const dryInstall = run(bun(), [path.join(REPO, 'install.mjs'), ...installArgv], env);
       expect(dryInstall.status, installArgv.join(' ')).toBe(1);
