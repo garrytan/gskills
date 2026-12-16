@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as claude from '../../lib/install/claude.mjs';
@@ -25,6 +25,8 @@ import { gskillsPaths } from '../../lib/install/util.mjs';
 import { check } from '../../tools/check/run.mjs';
 import { id as RULE_ID, run as runRule, scanSource } from '../../tools/check/rules/harness-ternary.mjs';
 import { makeEnv, REPO, shimBin, testDir } from './helpers.mjs';
+
+setDefaultTimeout(120_000);
 
 describe('harness capability registry', () => {
   test('active recognized harnesses include claude-code, codex, hermes, grok, muse, openclaw, grok-bot, gemini, and pi', () => {

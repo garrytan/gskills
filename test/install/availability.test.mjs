@@ -1514,6 +1514,14 @@ describe('skill availability remedies, sets --skills, PDF readiness, malformed m
     const replayBuild = gskills([...realMixRec.build.rebuild_argv.slice(1), '--json'], mixEnv);
     expect(replayBuild.status, replayBuild.out).toBe(0);
     expect(gskills(['skills', 'resolve', '--catalog', 'codex-user', '--text', 'qr code', '--json'], mixEnv).status).toBe(0);
+    // Drifted background rebuild_argv referencing a gskills-owned followed skills directory still succeeds.
+    const driftedOwnedBuild = gskills([
+      'skills', 'index', 'build', '--catalog', 'codex-user',
+      '--dir', mixPaths.skills,
+      '--dir', path.join(mixPaths.gskills, 'followed', 'skills'),
+      '--harness', 'codex', '--json',
+    ], mixEnv);
+    expect(driftedOwnedBuild.status, driftedOwnedBuild.out).toBe(0);
     for (const badBuildArgs of [
       ['--catalog', 'codex-user', '--dir', path.join(root, 'some-dir')],
       ['--catalog', 'codex-user', '--harness', 'grok-bot'],

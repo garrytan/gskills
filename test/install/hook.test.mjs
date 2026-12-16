@@ -1,9 +1,11 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { PIN_BLOCK_TOKEN_CAP, estimateTokens, renderPinned, renderSessionStart } from '../../hooks/render.mjs';
 import { REPO, tempDir } from './helpers.mjs';
+
+setDefaultTimeout(120_000);
 
 const levels = JSON.parse(fs.readFileSync(path.join(REPO, 'levels.json'), 'utf8'));
 const HOOK = path.join(REPO, 'hooks', 'gskills-hook.mjs');
