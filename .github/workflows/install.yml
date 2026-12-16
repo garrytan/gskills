@@ -4,13 +4,16 @@ on:
   pull_request:
   push:
     branches: [main]
+  schedule:
+    # Daily advisory-only run against GBrain newest (master)
+    - cron: "17 5 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: install-${{ github.ref }}
+  group: install-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -314,6 +317,9 @@ jobs:
           [ "$PLAN" = success ] || { echo "::error::The plan job did not finish"; exit 1; }
           case "$RUN:$SCOPE" in
             true:stable | true:full | false:skip) ;;
+            false:advisory-only)
+              [ "$EVENT_NAME" = schedule ] || { echo "::error::advisory-only scope is only allowed on schedule runs (got event '$EVENT_NAME')"; exit 1; }
+              ;;
             *) echo "::error::The plan job wrote no usable decision (run '$RUN', scope '$SCOPE')"; exit 1 ;;
           esac
           if [ "$RUN" = true ]; then
