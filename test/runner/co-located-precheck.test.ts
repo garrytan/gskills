@@ -488,7 +488,7 @@ describe("co-located evals offline init/check and precheck.mjs contract", () => 
       expect(existsSync(join(dirname(staged.precheckPath), "tasks.ext.json"))).toBe(false);
       const stagedExt = JSON.parse(readFileSync(staged.sidecarPath!, "utf8"));
       expect(stagedExt.tasks["t01-smoke"].timeout_s).toBe(90);
-      expect(stagedExt.tasks["t01-smoke"].mutant).toEqual({ setup: "true", answer: "" });
+      expect(stagedExt.tasks["t01-smoke"].mutant).toEqual({ setup: "true", answer: "TODO_PLACEHOLDER_FORBIDDEN" });
       expect(staged.graderLock.precheck_sha256).toMatch(/^[0-9a-f]{64}$/);
       expect(staged.graderLock.raw_tasks_sha256).toMatch(/^[0-9a-f]{64}$/);
       expect(staged.graderLock.sidecar_sha256).toMatch(/^[0-9a-f]{64}$/);

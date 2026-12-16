@@ -182,6 +182,9 @@ export interface RunPrecheckOptions {
   nodeBin?: string;
 }
 
+const EXIT2_ASSERTION_RE = /^[A-Za-z0-9_.:/-]{1,80}$/;
+const EXIT2_DIAG_MAX_CHARS = 2048;
+
 function synthesizePrecheckError(
   ctx: { skill: string; mode: PrecheckMode; taskId: string | null; deadlineMs: number; traceDir: string },
   detail: {
@@ -191,6 +194,8 @@ function synthesizePrecheckError(
     observedSignal: string | null;
     stdout: string;
     stderr: string;
+    assertion?: string;
+    fix?: string;
   },
 ): PrecheckRunResult {
   const tracePath = writeDiagnosticTrace(ctx.traceDir, {
@@ -212,9 +217,9 @@ function synthesizePrecheckError(
     skill: ctx.skill,
     task_id: ctx.taskId,
     mode: ctx.mode,
-    assertion: "precheck_process",
+    assertion: detail.assertion ?? "precheck_process",
     message: detail.reason,
-    fix: "Inspect " + tracePath + " and ensure evals/precheck.mjs exits 0 or 1 with one JSON object on stdout within " + ctx.deadlineMs + "ms.",
+    fix: detail.fix ?? ("Inspect " + tracePath + " and ensure evals/precheck.mjs exits 0 or 1 with one JSON object on stdout within " + ctx.deadlineMs + "ms."),
     deadline_ms: ctx.deadlineMs,
     timed_out: detail.timedOut,
     observed_exit: detail.observedExit,
@@ -255,13 +260,31 @@ function interpretPrecheckOutcome(
     });
   }
   if (outcome.code === 2 || (outcome.code !== 0 && outcome.code !== 1)) {
+    const parsedExit2 = outcome.code === 2 ? parseSingleJson(outcome.stdout) : null;
+    const validExit2Json = Boolean(parsedExit2 && parsedExit2.ok !== true);
+    const defaultReason =
+      "precheck.mjs exited with code " + String(outcome.code) + " (mode=" + ctx.mode + (ctx.taskId ? ", task=" + ctx.taskId : "") + ")";
+    const rawMessage =
+      validExit2Json && typeof parsedExit2!.message === "string" && parsedExit2!.message.trim()
+        ? parsedExit2!.message.trim()
+        : null;
+    const rawFix =
+      validExit2Json && typeof parsedExit2!.fix === "string" && parsedExit2!.fix.trim()
+        ? parsedExit2!.fix.trim()
+        : null;
+    const rawAssertion =
+      validExit2Json && typeof parsedExit2!.assertion === "string" && EXIT2_ASSERTION_RE.test(parsedExit2!.assertion.trim())
+        ? parsedExit2!.assertion.trim()
+        : undefined;
     return synthesizePrecheckError(ctx, {
-      reason: "precheck.mjs exited with code " + String(outcome.code) + " (mode=" + ctx.mode + (ctx.taskId ? ", task=" + ctx.taskId : "") + ")",
+      reason: rawMessage ? redactDiagnosticText(rawMessage).slice(0, EXIT2_DIAG_MAX_CHARS) : defaultReason,
       timedOut: false,
       observedExit: outcome.code,
       observedSignal: null,
       stdout: outcome.stdout,
       stderr: outcome.stderr,
+      ...(rawAssertion ? { assertion: rawAssertion } : {}),
+      ...(rawFix ? { fix: redactDiagnosticText(rawFix).slice(0, EXIT2_DIAG_MAX_CHARS) } : {}),
     });
   }
   const parsed = parseSingleJson(outcome.stdout);

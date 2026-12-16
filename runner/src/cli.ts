@@ -8,7 +8,7 @@ import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, sta
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { ARM_KINDS, armImage, armMismatchProblems, build, hostImage, loadoutFor, type ArmBuild, type ArmKind, type Host } from "./arms.ts";
-import { checkSkillEvals, initSkillEvals, listSkillsWithCoLocatedEvals, loadPublicEvalPack, stagePublicEvalPack, type StagedPublicEvalPack } from "./co-located.ts";
+import { checkSkillEvals, initSkillEvals, listSkillsWithCoLocatedEvals, loadPublicEvalPack, stagePublicEvalPack, type CheckEvalResult, type StagedPublicEvalPack } from "./co-located.ts";
 import {
   ANTHROPIC_CACHE_COOLDOWN_SECONDS,
   GEMINI_4_REASONING_MAX_OUTPUT_TOKENS,
@@ -17,19 +17,22 @@ import {
   hashPromptPrefix,
   isGemini4ReasoningModel,
   resolveReasoningModelGuards,
+  validateAnswerSource,
+  type AnswerSource,
   type PairedArmSpec,
   type ResourceSpec,
 } from "./frontier.ts";
 import { finalizeRunVerdictFiles, loadTaskMapForVerdicts, runManagedRealHost, validateResolverMode, wrapRigForDeliverableArchiving } from "./host-exec.ts";
 import { runPrecheck } from "./precheck.ts";
 import { controlCacheDir, purgeControlCache, resolveControlCacheMode, type ControlCacheMode } from "./control-cache.ts";
-import { alive, ambiguousTaskIds, custodyRefusal, daemonId, DOCKER_LOCK, dockerCleanup, dockerCli, dockerSnapshot, journalLines, KNOWN_CODES, holdPlain, linksOutside, lockDocker, lockOwner, plainHolders, preflightJournalSummary, releasePlain, unlockDocker, type Leftover, outsideRoot, plannedSends, replaceFile, runnerBusy, quietLine, readCustody, sentSessions, STATE_SKIP, stopOf, total, writeStatus, type Custody } from "./custody.ts";
+import { alive, ambiguousTaskIds, codeOf, custodyRefusal, daemonId, DOCKER_LOCK, dockerCleanup, dockerCli, dockerSnapshot, journalLines, KNOWN_CODES, holdPlain, linksOutside, lockDocker, lockOwner, plainHolders, preflightJournalSummary, releasePlain, unlockDocker, type Leftover, outsideRoot, plannedSends, replaceFile, runnerBusy, quietLine, readCustody, sentSessions, STATE_SKIP, stopOf, total, writeStatus, type Custody } from "./custody.ts";
 import { canonicalModelId, checkRequiredEvalKeys, defaultProductionJudgeFor, isRetiredModel, readGskillsPolicy, resolveSubjectModels, validateJudgeAssignment, type GskillsPolicy } from "./policy.ts";
 import { reachProblems } from "./reach.ts";
 import { gbrainRig } from "./rig.ts";
 import { safetyStops } from "./safety.ts";
 import { openRun, runFiles, sameTasks, snapshotTasks, writeRecord } from "./record.ts";
 import { baseDir, dockerBin, fetchRunner, HERE, load, pinProblems, PIN, REPO, runnerDir } from "./runner.ts";
+import { reportSettlementBarrierFailure, toSettlementError, writeSettlementDiagnosticLog, type SettlementCellError } from "./session-verdict.ts";
 import { auditRunTranscripts, formatTranscriptAuditReport, regradeRunDir, runFrontierSelftest } from "./verifier.ts";
 
 type Env = Record<string, string | undefined>;
@@ -52,7 +55,7 @@ export const USAGE = `Usage: gskills-eval <command> [options]
   utility --help            Compare synthetic CSV inputs with required rules, expert help and local search; no model calls.
                             utility --fixture csv|sparse|broken|unavailable --json or utility --reclaim [handle] --json
   init [skill]              Scaffold offline skills/<skill>/evals/ (manifest, precheck.mjs, smoke task, fixture).
-                            Works offline before fetch with zero API keys (--skill <name>, --tier 1|2, --flagship, --force).
+                            Works offline before fetch with zero API keys (--skill <name>, --tier 1|2, --reply-only|--workspace, --flagship, --force).
   check [skill]             Run offline Layer-1 checks and keyless two-sided artifact-only selftest on skills/<skill>/evals/
                             (--skill <name>, --all, --selftest, --timeout-ms <ms>, --json). Works offline before fetch.
   regrade <run dir>         Re-run deterministic artifact-only prechecks/verifiers offline at $0 LLM cost against archived
@@ -514,6 +517,48 @@ export function applyReasoningGuardsToRunnerArgs(
   return { ok: true, rest: out, warnings };
 }
 
+export function validateExplicitTasksAnswerSource(
+  tasksPath: string,
+  extPath?: string | null,
+): { ok: true } | { ok: false; code: string; message: string; fix: string } {
+  const absTasks = resolve(tasksPath);
+  if (!existsSync(absTasks)) return { ok: true };
+  let rawTasksDoc: unknown;
+  try {
+    rawTasksDoc = JSON.parse(readFileSync(absTasks, "utf8"));
+  } catch {
+    return { ok: true };
+  }
+  const list: unknown[] = Array.isArray(rawTasksDoc)
+    ? rawTasksDoc
+    : rawTasksDoc && typeof rawTasksDoc === "object" && Array.isArray((rawTasksDoc as { tasks?: unknown[] }).tasks)
+      ? (rawTasksDoc as { tasks: unknown[] }).tasks
+      : [];
+  let sidecarTasks: Record<string, Record<string, unknown>> = {};
+  const resolvedExt = extPath ? resolve(extPath) : join(dirname(absTasks), "tasks.ext.json");
+  if (existsSync(resolvedExt)) {
+    try {
+      const extDoc = JSON.parse(readFileSync(resolvedExt, "utf8")) as { tasks?: Record<string, Record<string, unknown>> };
+      if (extDoc && typeof extDoc === "object" && extDoc.tasks && typeof extDoc.tasks === "object") {
+        sidecarTasks = extDoc.tasks;
+      }
+    } catch {}
+  }
+  for (let i = 0; i < list.length; i++) {
+    const item = list[i];
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const taskObj = item as Record<string, unknown>;
+    const taskId = typeof taskObj.id === "string" && taskObj.id.trim() ? taskObj.id : "#" + i;
+    const checked = validateAnswerSource(taskObj, absTasks + " task " + taskId, {
+      sidecarEntry: sidecarTasks[taskId] ?? null,
+    });
+    if (!checked.ok) {
+      return { ok: false, code: checked.code, message: checked.message, fix: checked.fix };
+    }
+  }
+  return { ok: true };
+}
+
 async function prepare(split: Split, env: Env, mode: "run" | "preflight", built: (b: ArmBuild) => void = () => {}) {
   const normalized = normalizeRunnerModelFlags(split.rest);
   if (!normalized.ok) {
@@ -625,6 +670,12 @@ async function prepare(split: Split, env: Env, mode: "run" | "preflight", built:
       return { exit: 2 };
     }
     runnerRest.push("--tasks", stagedPack.tasksPath);
+  } else {
+    const explicitCheck = validateExplicitTasksAnswerSource(flagValue(runnerRest, "--tasks")!, flagValue(runnerRest, "--ext"));
+    if (!explicitCheck.ok) {
+      io.err(explicitCheck.code + " " + explicitCheck.message + "\n" + explicitCheck.code + " fix: " + explicitCheck.fix);
+      return { exit: 2 };
+    }
   }
   const [{ parseFlags, SKILL_EVAL_FLAGS }, { resolveCall, effectiveLines }, { containerRunner }, { diskReadings, preflight }, { hostReadiness }] = await Promise.all([
     load("src/skill-eval/cli/flags.ts", env), load("src/skill-eval/cli/call.ts", env), load("src/trial/sandbox.ts", env), load("src/skill-eval/cli/preflight.ts", env), load("src/skill-eval/cli/run-host.ts", env),
@@ -1082,9 +1133,10 @@ async function evalCall(split: Split, env: Env, mode: "run" | "preflight", seen:
   if ("exit" in p) return p.exit!;
   const { call, report, builds, names } = p;
   const full = builds.before!;
-  seen.out = call.resume?.dir ?? call.out.path;
+  const outDir: string = call.resume?.dir ?? call.out.path;
+  seen.out = outDir;
   seen.resume = !!call.resume;
-  const journal = join(seen.out, "proxy", "journal.ndjson");
+  const journal = join(outDir, "proxy", "journal.ndjson");
   const journalText = existsSync(journal) ? readFileSync(journal, "utf8") : "";
   seen.from = journalLines(journalText);
   for (const w of report.warnings) io.err(w.code + " " + w.message);
@@ -1114,7 +1166,7 @@ async function evalCall(split: Split, env: Env, mode: "run" | "preflight", seen:
       ...(call.resolverMode ? { resolver_mode: call.resolverMode } : {}),
     };
     const planJson = JSON.stringify(planPayload);
-    if (split.planJson && split.custody) replaceFile(join(seen.out, "gskills-plan.json"), planJson + "\n");
+    if (split.planJson && split.custody) replaceFile(join(outDir, "gskills-plan.json"), planJson + "\n");
     else if (split.planJson) console.log(planJson);
     else io.out(planLines(report.plan, call.parallel).join("\n"));
     return 0;
@@ -1129,7 +1181,7 @@ async function evalCall(split: Split, env: Env, mode: "run" | "preflight", seen:
   if (!unchanged()) return io.err("E_TASKS_CHANGED: " + tasksFile + ", its lock or its sidecar changed after this call read it; run the call again"), 2;
   const { runOnRealHost } = await load("src/skill-eval/cli/skill-eval.ts", env);
   const rig = await gbrainRig(builds);
-  const out = seen.out;
+  const out = outDir;
   const costEvalPolicy = split.costEvalMode
     ? {
         cost_eval: true,
@@ -1158,6 +1210,7 @@ async function evalCall(split: Split, env: Env, mode: "run" | "preflight", seen:
     ? rig
     : ((...args: Parameters<typeof rig>) =>
         wrapRigForDeliverableArchiving(rig(...args), {
+          out,
           tasksById: verdictTasksById,
           onWarning: (line) => io.err(line),
           archiveErrors: deliverableArchiveErrors,
@@ -1187,27 +1240,40 @@ async function evalCall(split: Split, env: Env, mode: "run" | "preflight", seen:
     : await runOnRealHost(call, report, io, env, false, archiveWrappedRig, { reusePreflightLease: true });
   if (!unchanged()) return io.err("E_TASKS_CHANGED: " + tasksFile + ", its lock or its sidecar changed while the run read it; the record uses the copy saved when the call started (" + join(out, "gskills-tasks") + ")"), Math.max(exit, 2);
   if (call.calibrate) return io.out("RECORD: none (--calibrate runs no trial)"), exit;
+  let settlementExit = 0;
   if (!needsManagedHost) {
+    let settlementErrors: SettlementCellError[] = [], settlementTracePath: string | null = null;
     try {
-      const sidecarTaskMap = (report.contract?.ext?.sidecar?.tasks ?? {}) as Record<string, Record<string, unknown>>;
-      finalizeRunVerdictFiles({
-        out,
-        skill: split.arms.skill,
-        tasksById: verdictTasksById,
-        sidecarTasks: sidecarTaskMap,
-        deliverableArchiveErrors,
-        deliverableArchiveSucceeded,
-        timeoutMs: call.timeoutS * 1000,
-      });
+      const settled = finalizeRunVerdictFiles({ out, skill: split.arms.skill, tasksById: verdictTasksById, sidecarTasks: (report.contract?.ext?.sidecar?.tasks ?? {}) as Record<string, Record<string, unknown>>, deliverableArchiveErrors, deliverableArchiveSucceeded, timeoutMs: call.timeoutS * 1000 });
+      settlementErrors = settled.errors;
+      settlementTracePath = settled.tracePath;
     } catch (err) {
-      io.err("WARN verdict reconciliation skipped: " + String((err as Error)?.message ?? err));
+      settlementErrors.push(toSettlementError("run", "run", out, err, "verdict reconciliation threw: "));
+      settlementTracePath = writeSettlementDiagnosticLog(out, settlementErrors);
+    }
+    if (settlementErrors.length > 0) {
+      settlementExit = 2;
+      reportSettlementBarrierFailure(io, out, settlementErrors, settlementTracePath);
+      const runFile = join(out, "run.json");
+      if (existsSync(runFile)) {
+        try {
+          const runDoc = JSON.parse(readFileSync(runFile, "utf8"));
+          if (runDoc && typeof runDoc === "object") {
+            const ended = runDoc.ended && typeof runDoc.ended === "object" ? runDoc.ended : {};
+            const reasons = Array.isArray(ended.reasons) ? [...ended.reasons] : [];
+            if (!reasons.includes("E_VERIFIER")) reasons.push("E_VERIFIER");
+            runDoc.ended = { ...ended, exit_code: Math.max(Number(ended.exit_code ?? 0), 2), reasons };
+            replaceFile(runFile, JSON.stringify(runDoc, null, 2) + "\n");
+          }
+        } catch (patchErr) { io.err("WARN E_VERIFIER failed to patch run.json: " + String((patchErr as Error)?.message ?? patchErr)); }
+      }
     }
   }
   const record = await writeRecord(out, env);
   for (const f of record.findings) io.err(f);
   if (record.exit) quiet.stop ??= record.classification[0] ?? null;
   io.out("RECORD: " + join(out, "record.json") + " " + (record.classification.join(", ") || "no method findings"));
-  return Math.max(exit, record.exit);
+  return Math.max(exit, settlementExit, record.exit);
 }
 
 async function doctor(argv: string[], env: Env): Promise<number> {
@@ -1359,6 +1425,8 @@ function offlineInit(argv: string[]): number {
   let flagship = false;
   let force = false;
   let json = false;
+  let replyOnlyFlag = false;
+  let workspaceFlag = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (a === "--skill") skill = argv[++i] ?? null;
@@ -1369,7 +1437,9 @@ function offlineInit(argv: string[]): number {
       const v = a.includes("=") ? a.slice("--tier=".length) : argv[++i];
       if (v !== "1" && v !== "2") return usage("init --tier must be 1 or 2");
       tier = Number(v) as 1 | 2;
-    } else if (a === "--flagship") flagship = true;
+    } else if (a === "--reply-only") replyOnlyFlag = true;
+    else if (a === "--workspace") workspaceFlag = true;
+    else if (a === "--flagship") flagship = true;
     else if (a === "--force") force = true;
     else if (a === "--json") json = true;
     else if (a === "--help" || a === "-h") return io.out(USAGE), 0;
@@ -1377,8 +1447,10 @@ function offlineInit(argv: string[]): number {
     else if (!skill) skill = a;
     else return usage("unexpected init argument " + a);
   }
+  if (replyOnlyFlag && workspaceFlag) return usage("pass either --reply-only or --workspace, not both");
   if (!skill) return usage("init needs <skill> or --skill <name> (for example: gskills-eval init --skill qr-code)");
-  const res = initSkillEvals(skill, { root, tier, flagship, force });
+  const answerSource: AnswerSource = workspaceFlag ? "workspace_and_reply" : "reply_only";
+  const res = initSkillEvals(skill, { root, tier, flagship, force, answerSource });
   if (json) console.log(JSON.stringify(res, null, 2));
   if (!res.ok) {
     if (!json) io.err(res.code + " " + res.message + "\n" + res.code + " fix: " + res.fix);
@@ -1438,7 +1510,7 @@ async function offlineCheck(argv: string[], env: Env): Promise<number> {
     }
     return usage("check needs <skill>, --skill <name>, --all, or --selftest (for example: gskills-eval check --skill qr-code)");
   }
-  const results = [];
+  const results: CheckEvalResult[] = [];
   let maxExit = 0;
   for (const slug of targets) {
     const res = await checkSkillEvals(slug, { root, timeoutMs, parentEnv: env });
@@ -1512,11 +1584,30 @@ async function offlineRegrade(argv: string[], env: Env): Promise<number> {
     }
     return 0;
   } catch (err) {
-    const message = String((err as Error)?.message ?? err);
-    if (json) console.log(JSON.stringify({ ok: false, code: "E_REGRADE_INPUT", message }, null, 2));
-    else io.err(message);
+    const raw = String((err as Error)?.message ?? err);
+    if (json) {
+      const parsed = formatJsonCliError(raw, "E_REGRADE_INPUT");
+      console.log(JSON.stringify({ ok: false, ...parsed }, null, 2));
+    } else {
+      io.err(raw);
+    }
     return 2;
   }
+}
+
+function formatJsonCliError(raw: string, fallbackCode: string): { code: string; message: string; fix: string } {
+  const lines = raw.split("\n").map((l) => l.trim()).filter(Boolean);
+  const first = lines[0] ?? raw;
+  const code = codeOf(first) ?? fallbackCode;
+  const fixLine = lines.find((l) => /^[A-Z][A-Z0-9_]*\s+fix:\s*/.test(l) || /^fix:\s*/i.test(l));
+  const fix = fixLine
+    ? fixLine.replace(/^(?:[A-Z][A-Z0-9_]*\s+)?fix:\s*/i, "").trim()
+    : code === "E_EVAL_TASK_INVALID" || code === "E_EVAL_MANIFEST_INVALID"
+      ? "Fix the invalid task or manifest schema field and re-run ./runner/bin/gskills-eval check --skill <slug>."
+      : code === "E_VERIFIER"
+        ? "Inspect trial.json, grading.json, and diagnostics/ under the run directory, then re-run offline regrade."
+        : "Check the run directory, tasks.json, and archived evidence, then retry the command.";
+  return { code, message: first, fix };
 }
 
 function offlineAuditTranscripts(argv: string[]): number {
@@ -1543,9 +1634,13 @@ function offlineAuditTranscripts(argv: string[]): number {
     else io.out(formatTranscriptAuditReport(report));
     return 0;
   } catch (err) {
-    const message = String((err as Error)?.message ?? err);
-    if (json) console.log(JSON.stringify({ ok: false, code: "E_AUDIT_INPUT", message }, null, 2));
-    else io.err(message);
+    const raw = String((err as Error)?.message ?? err);
+    if (json) {
+      const parsed = formatJsonCliError(raw, "E_AUDIT_INPUT");
+      console.log(JSON.stringify({ ok: false, ...parsed }, null, 2));
+    } else {
+      io.err(raw);
+    }
     return 2;
   }
 }

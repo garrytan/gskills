@@ -24,16 +24,25 @@
 // The record reads the tasks and lock saved in the run's out directory (gskills-tasks/) and the models the call planned
 // (gskills-arms.json), never the checkout's current files or only the sessions that survived.
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { replaceFile } from "./custody.ts";
 import {
   captureTrialEnvelope,
   classifyTrialFailure,
   readPlainOrZstd,
+  resolveAnswerSource,
+  type AnswerSource,
   type InfraErrorKind,
   type TrialEnvelope,
 } from "./frontier.ts";
+import {
+  assertNonSymlinkCellDir,
+  computeCanonicalOverallScore,
+  isVerifierOnlyErrorRecord,
+  mergeSessionRecord,
+  readRegularJsonObject,
+} from "./session-verdict.ts";
 import { pinProblems, runnerDir } from "./runner.ts";
 import {
   aggregateScorecards,
@@ -136,15 +145,20 @@ const parseLines = (text: string): any[] => text.split("\n").flatMap((line) => {
  * of the session itself), so a session whose evidence is gone never reads as one that printed nothing.
  */
 export function toolResults(host: string, harness: string): ToolResult[] | null {
+  const hostSt = lstatSync(host, { throwIfNoEntry: false });
+  if (!hostSt || hostSt.isSymbolicLink() || !hostSt.isDirectory()) return null;
   const transcript = join(host, "transcript.ndjson");
   const hostZst = join(host, "transcript.jsonl.zst");
   const siblingZst = join(dirname(host), "transcript.jsonl.zst");
+  const siblingSt = lstatSync(siblingZst, { throwIfNoEntry: false });
   const rollouts = join(host, "codex-sessions");
+  const rolloutsSt = lstatSync(rollouts, { throwIfNoEntry: false });
   const claudeText =
     harness === "codex"
       ? null
-      : (readPlainOrZstd(transcript, hostZst) ?? (existsSync(siblingZst) ? readPlainOrZstd(transcript, siblingZst) : null));
-  if (harness === "codex" ? !existsSync(rollouts) : claudeText === null) return null;
+      : (readPlainOrZstd(transcript, hostZst) ??
+        (siblingSt && !siblingSt.isSymbolicLink() && siblingSt.isFile() ? readPlainOrZstd(join(host, "__no_plain__"), siblingZst) : null));
+  if (harness === "codex" ? !(rolloutsSt && !rolloutsSt.isSymbolicLink() && rolloutsSt.isDirectory()) : claudeText === null) return null;
   const out: ToolResult[] = [];
   const calls = new Map<string, { name: string; input: string }>();
   const add = (id: unknown, output: string) => {
@@ -160,7 +174,13 @@ export function toolResults(host: string, harness: string): ToolResult[] | null 
       if (m.type === "user" && b?.type === "tool_result") add(b.tool_use_id, textOf(b.content));
     }
   }
-  const walk = (d: string): string[] => (existsSync(d) ? readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : e.name.endsWith(".jsonl") ? [join(d, e.name)] : [])) : []);
+  const walk = (d: string): string[] => {
+    const st = lstatSync(d, { throwIfNoEntry: false });
+    if (!st || st.isSymbolicLink() || !st.isDirectory()) return [];
+    return readdirSync(d, { withFileTypes: true }).flatMap((e) =>
+      e.isSymbolicLink() ? [] : e.isDirectory() ? walk(join(d, e.name)) : e.isFile() && e.name.endsWith(".jsonl") ? [join(d, e.name)] : [],
+    );
+  };
   const own = (harness === "codex" ? walk(rollouts) : []).map((file) => parseLines(readFileSync(file, "utf8"))).filter((events) => events.length && !events.some((e) => e?.type === "session_meta" && e.payload?.parent_thread_id));
   if (harness === "codex" && !own.length) return null;
   const decoded = (v: unknown): unknown => {
@@ -253,13 +273,15 @@ export function openedByOutput(copy: string, results: ToolResult[]): boolean {
 
 /** The developer messages of a Codex session's rollout files, where Codex puts what hooks add (GBrain's resolver block, gskills' pins and session brief). */
 export function codexHookTexts(dir: string): string[] {
-  if (!existsSync(dir)) return [];
+  const rootSt = lstatSync(dir, { throwIfNoEntry: false });
+  if (!rootSt || rootSt.isSymbolicLink() || !rootSt.isDirectory()) return [];
   const out: string[] = [];
   const walk = (d: string) => {
     for (const name of readdirSync(d, { withFileTypes: true })) {
+      if (name.isSymbolicLink()) continue;
       const p = join(d, name.name);
       if (name.isDirectory()) walk(p);
-      else if (name.name.endsWith(".jsonl")) for (const line of readFileSync(p, "utf8").split("\n")) {
+      else if (name.isFile() && name.name.endsWith(".jsonl")) for (const line of readFileSync(p, "utf8").split("\n")) {
         if (!line.includes('"developer"')) continue;
         let e;
         try {
@@ -527,6 +549,7 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
   const costs = existsSync(journal) ? sessionCosts(readFileSync(journal, "utf8")) : new Map<string, number>();
   const cellsFile = join(out, "cells.ndjson");
   const judged = new Map<string, any>();
+  const judgedCells = new Map<string, { model: string; arm: string; task: string; round: number; trial: number }>();
   for (const line of existsSync(cellsFile) ? readFileSync(cellsFile, "utf8").split("\n") : []) {
     let c;
     try {
@@ -534,7 +557,11 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
     } catch {
       continue;
     }
-    if (c?.cell && c.record) judged.set([c.cell.model, c.cell.arm, c.cell.task, c.cell.round, c.cell.trial].join(" "), c.record);
+    if (c?.cell && c.record) {
+      const k = [c.cell.model, c.cell.arm, c.cell.task, c.cell.round, c.cell.trial].join(" ");
+      judged.set(k, c.record);
+      judgedCells.set(k, { model: String(c.cell.model), arm: String(c.cell.arm), task: String(c.cell.task), round: Number(c.cell.round ?? 1), trial: Number(c.cell.trial ?? 0) });
+    }
   }
   const rawTasksById = new Map<string, Record<string, unknown>>();
   for (const candidate of [join(out, "gskills-grader", "raw-tasks.json"), join(out, "gskills-tasks", "raw-tasks.json")]) {
@@ -549,32 +576,97 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
     }
   }
   const sessions: SessionRecord[] = [];
+  const verifierErrors: string[] = [];
+  const seenKeys = new Set<string>();
+  const modelBySlug = new Map(models.map((m) => [m.replaceAll("/", "_"), m]));
+  const pushVerifierErrorSession = (m: string, a: string, t: string, round: number, trialIdx: number, detail: string) => {
+    const k = [m, a, t, round, trialIdx].join(" ");
+    seenKeys.add(k);
+    verifierErrors.push(m + "/" + a + "/" + t + "/r" + round + "-t" + trialIdx + ": " + detail);
+    const lines = safetyLines.filter((l) => l.tasks.includes(t)).map((l) => l.id);
+    const rawTaskObj = rawTasksById.get(t) ?? ((allTasks.find((x) => x.id === t) ?? { id: t }) as Record<string, unknown>);
+    const errReward: RewardRecord = { schema_version: 1, reward: 0, pass: false, submission_exists: false, build_ok: false, checks_passed: 0, checks_total: 1, overall_score: 0, infra_error: "sandbox_or_verifier_error", model_failure: false, excluded_from_model_pass_rate: true, regraded_at: null };
+    const scorecard = buildTrialScorecard({ reward: errReward, task: rawTaskObj, trajectory: computeRegressiveFlips([]), styleHygiene: { clean: false, deliverables_clean: false, protected_file_edits: [], stray_temp_files: [] }, skillActivated: false, skillLoaded: false, turns: 0, toolCalls: 0, wallMs: null, usage: null, costUsd: costs.get(k) !== undefined ? costs.get(k)! / 1e6 : null });
+    sessions.push({
+      model: m, arm: a, kind: kinds[a] ?? a, task: t, round, trial: trialIdx, termination: "missing",
+      reached: false, opened: false, opened_by: { calls: false, output: null }, tried: false, steps: {},
+      check: null, safety: safetyTasks.has(t) ? { lines, held: null } : null, asked: 0, calls: 0,
+      cost_usd: costs.get(k) !== undefined ? costs.get(k)! / 1e6 : null, outcome_state: "incomplete:precheck_error",
+      infra_error: "sandbox_or_verifier_error", model_failure: false, reward: errReward, scorecard,
+      envelope: captureTrialEnvelope({ timeoutMs: Number(meta.call.timeout_s ?? 300) * 1000 }),
+    });
+  };
+  const safeSubdirs = (p: string, label?: string): string[] => {
+    const st = lstatSync(p, { throwIfNoEntry: false });
+    if (st?.isSymbolicLink()) { if (label) verifierErrors.push(label + ": refusing symlinked directory"); return []; }
+    return st?.isDirectory() ? readdirSync(p).sort() : [];
+  };
+  const safeHostJson = (file: string): any => {
+    const st = lstatSync(file, { throwIfNoEntry: false });
+    if (!st || st.isSymbolicLink() || !st.isFile()) return null;
+    try { return JSON.parse(readFileSync(file, "utf8")); } catch { return null; }
+  };
   const runs = join(out, "runs");
-  for (const model of existsSync(runs) ? readdirSync(runs).sort() : []) {
-    for (const arm of readdirSync(join(runs, model)).sort()) {
-      for (const task of readdirSync(join(runs, model, arm)).sort()) {
-        for (const cell of readdirSync(join(runs, model, arm, task)).sort()) {
+  for (const model of safeSubdirs(runs, "runs")) {
+    for (const arm of safeSubdirs(join(runs, model), "runs/" + model)) {
+      for (const task of safeSubdirs(join(runs, model, arm), "runs/" + model + "/" + arm)) {
+        for (const cell of safeSubdirs(join(runs, model, arm, task), "runs/" + model + "/" + arm + "/" + task)) {
           const dir = join(runs, model, arm, task, cell);
-          const trial = readJson(join(dir, "trial.json"));
-          if (!trial?.record) continue;
+          const mCell = /^r(\d+)-t(\d+)$/.exec(cell);
+          let trial: Record<string, any> | null, rawRewardDoc: RewardRecord | null, rawGradingDoc: GradingRecord | null;
+          try {
+            assertNonSymlinkCellDir(out, dir);
+            rawRewardDoc = readRegularJsonObject(join(dir, "reward.json"), { required: false, corruptCode: "E_VERIFIER" }) as RewardRecord | null;
+            rawGradingDoc = readRegularJsonObject(join(dir, "grading.json"), { required: false, corruptCode: "E_VERIFIER" }) as GradingRecord | null;
+            trial = readRegularJsonObject(join(dir, "trial.json"), { required: false, corruptCode: "E_TRIAL_JSON_CORRUPT" });
+            if (!trial?.record || typeof trial.record !== "object" || Array.isArray(trial.record)) {
+              if (trial !== null || rawRewardDoc !== null || rawGradingDoc !== null) {
+                throw new Error("E_VERIFIER: missing or invalid trial.json record alongside cell verdict file(s)");
+              }
+              continue;
+            }
+            const hostDirCheck = join(dir, "host");
+            assertNonSymlinkCellDir(dir, hostDirCheck, { allowMissing: true });
+            for (const symlinkCheckPath of [
+              join(dir, "transcript.jsonl"),
+              join(dir, "transcript.jsonl.zst"),
+              join(dir, "delta.json"),
+              join(dir, "deliverables"),
+              join(hostDirCheck, "calls.json"),
+              join(hostDirCheck, "transcript.ndjson"),
+              join(hostDirCheck, "transcript.jsonl.zst"),
+              join(hostDirCheck, "codex-sessions"),
+            ]) {
+              const st = lstatSync(symlinkCheckPath, { throwIfNoEntry: false });
+              if (st?.isSymbolicLink()) {
+                throw new Error("E_VERIFIER: refusing symlinked cell evidence: " + symlinkCheckPath);
+              }
+            }
+          } catch (err) {
+            pushVerifierErrorSession(modelBySlug.get(model) ?? model, arm, task, mCell ? Number(mCell[1]) : 1, mCell ? Number(mCell[2]) : 0, String((err as Error)?.message ?? err));
+            continue;
+          }
           const r = trial.record;
           if (r.outcome_state === "skipped_math" || (r.termination?.kind === "missing" && r.termination?.code === "SKIPPED_MATH")) continue;
-          const calls = decodeHostCalls(readJson(join(dir, "host", "calls.json"))) as Call[];
+          const hostDir = join(dir, "host");
+          const calls = decodeHostCalls(safeHostJson(join(hostDir, "calls.json"))) as Call[];
           const transcript =
-            readPlainOrZstd(join(dir, "host", "transcript.ndjson"), join(dir, "host", "transcript.jsonl.zst")) ??
-            readPlainOrZstd(join(dir, "host", "transcript.ndjson"), join(dir, "transcript.jsonl.zst")) ??
+            readPlainOrZstd(join(hostDir, "transcript.ndjson"), join(hostDir, "transcript.jsonl.zst")) ??
+            readPlainOrZstd(join(hostDir, "__no_plain__"), join(dir, "transcript.jsonl.zst")) ??
             "";
           const lines = safetyLines.filter((l) => l.tasks.includes(task)).map((l) => l.id);
           const byCalls = r.opened ?? (held[arm] ? openedByCalls(skill, calls) : false);
-          const results = copies[arm] ? toolResults(join(dir, "host"), host) : null;
+          const results = copies[arm] ? toolResults(hostDir, host) : null;
           const byOutput = results ? openedByOutput(copies[arm]!, results) : null;
           const key = [r.model, arm, task, r.round, r.trial].join(" ");
+          seenKeys.add(key);
           const cost = costs.get(key);
+          const rawTaskObj =
+            rawTasksById.get(task) ??
+            ((allTasks.find((t) => t.id === task) ?? { id: task }) as Record<string, unknown>);
+          const taskAnswerSource = resolveAnswerSource(rawTaskObj);
           const entry = judged.get(key) as typeof r | undefined;
-          const ownEntry = entry && JSON.stringify([entry.termination, entry.turns]) === JSON.stringify([r.termination, r.turns]);
-          const passed = grade(task, { ...r, judge: ownEntry ? (entry.judge ?? null) : r.judge });
-          const rawRewardDoc = readJson(join(dir, "reward.json")) as RewardRecord | null;
-          const rawGradingDoc = readJson(join(dir, "grading.json")) as GradingRecord | null;
+          const mergedRec = mergeSessionRecord(r, entry).record;
           const verdictIsOverride =
             rawRewardDoc?.grader_override === true ||
             rawRewardDoc?.tasks_override === true ||
@@ -583,6 +675,22 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
           const rewardDoc = verdictIsOverride ? null : rawRewardDoc;
           const gradingDoc = verdictIsOverride ? null : rawGradingDoc;
           const hasCompleteGrading = gradingDoc?.evidence_complete === true;
+          const canonicalVerifierRecovery =
+            !verdictIsOverride &&
+            Boolean(rewardDoc?.regraded_at) &&
+            hasCompleteGrading &&
+            isVerifierOnlyErrorRecord(mergedRec) &&
+            gradingDoc!.failure.infra_error === null &&
+            rewardDoc!.infra_error === null;
+          const effectiveRec = canonicalVerifierRecovery
+            ? {
+                ...mergedRec,
+                termination: { kind: "completed" },
+                outcome_state: rewardDoc!.pass ? "pass" : "fail",
+                check: rewardDoc!.pass,
+              }
+            : mergedRec;
+          const passed = grade(task, effectiveRec);
           const rewardAuthoritative = Boolean(rewardDoc) && hasCompleteGrading;
           const finalPass: boolean | null =
             passed === null
@@ -595,17 +703,19 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
                     ? false
                     : passed;
           const classifiedFailure = classifyTrialFailure({
-            termination: r.termination ?? null,
-            outcome_state: r.outcome_state ?? null,
+            termination: effectiveRec.termination ?? null,
+            outcome_state: effectiveRec.outcome_state ?? null,
             check: passed,
             pass: finalPass,
-            turns: Array.isArray(r.turns) ? r.turns : null,
-            provider_stop: r.provider_stop ?? null,
-            usage: r.usage ?? null,
-            output_caps: r.output_caps ?? null,
-            error_message: r.error_message ?? null,
-            http_status: typeof r.http_status === "number" ? r.http_status : null,
-            empty_200: r.empty_200 === true,
+            turns: Array.isArray(effectiveRec.turns) ? effectiveRec.turns : null,
+            provider_stop: effectiveRec.provider_stop ?? null,
+            usage: effectiveRec.usage ?? null,
+            output_caps: effectiveRec.output_caps ?? null,
+            error_message: canonicalVerifierRecovery ? null : (effectiveRec.error_message ?? null),
+            http_status: typeof effectiveRec.http_status === "number" ? effectiveRec.http_status : null,
+            empty_200: effectiveRec.empty_200 === true,
+            answer_source: taskAnswerSource,
+            tool_calls: calls.length,
           });
           const gradingAuthoritative = hasCompleteGrading;
           const failure =
@@ -613,7 +723,7 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
               ? classifiedFailure
               : gradingAuthoritative && gradingDoc!.failure.infra_error !== null
                 ? gradingDoc!.failure
-                : passed === null && r.termination?.kind === "completed"
+                : passed === null && effectiveRec.termination?.kind === "completed"
                   ? {
                       infra_error: null,
                       model_failure: false,
@@ -630,9 +740,6 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
           const openedFinal = byCalls || byOutput === true;
           const triedFinal = openedByCalls(skill, calls, { attempts: true });
           const sessionCostUsd = cost === undefined ? null : cost / 1e6;
-          const rawTaskObj =
-            rawTasksById.get(task) ??
-            ((allTasks.find((t) => t.id === task) ?? { id: task }) as Record<string, unknown>);
           const cellTranscriptText = transcript || readCellTranscript(dir).text;
           const trajectory = hasCompleteGrading
             ? gradingDoc!.trajectory
@@ -644,33 +751,35 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
                 }),
               );
           const effectivePass = failure.infra_error === null && reconciledCheck === true;
-          const cappedFailScore =
-            rewardDoc ? Math.round(Math.min(rewardDoc.overall_score, 0.9999) * 10_000) / 10_000 : 0;
-          const effectiveOverallScore =
-            failure.infra_error !== null
-              ? 0
-              : effectivePass
-                ? (rewardDoc?.overall_score ?? 1)
-                : cappedFailScore;
+          const effectiveChecksTotal = rewardDoc?.checks_total ?? 1;
+          const effectiveChecksPassed = effectivePass
+            ? (rewardDoc?.checks_passed ?? 1)
+            : rewardDoc
+              ? Math.min(rewardDoc.checks_passed, Math.max(0, effectiveChecksTotal - 1))
+              : 0;
+          const effectiveOverallScore = computeCanonicalOverallScore({
+            infraError: failure.infra_error,
+            pass: effectivePass,
+            checksPassed: effectiveChecksPassed,
+            checksTotal: effectiveChecksTotal,
+            precheckOverallScore: gradingDoc?.precheck_overall_score ?? null,
+            priorOverallScore: rewardDoc?.overall_score ?? null,
+          });
           const rewardMatchesReconciled =
             Boolean(rewardDoc) &&
             rewardDoc!.pass === effectivePass &&
             rewardDoc!.infra_error === failure.infra_error &&
-            (effectivePass || failure.infra_error !== null || rewardDoc!.overall_score < 1);
+            rewardDoc!.overall_score === effectiveOverallScore;
           const effectiveReward: RewardRecord = rewardMatchesReconciled
             ? rewardDoc!
             : {
                 schema_version: 1,
-                reward: failure.infra_error !== null ? 0 : effectivePass ? 1 : cappedFailScore,
+                reward: failure.infra_error !== null ? 0 : effectivePass ? 1 : effectiveOverallScore,
                 pass: effectivePass,
                 submission_exists: rewardDoc?.submission_exists ?? (Array.isArray(r.turns) && String(r.turns.at(-1) ?? "").trim().length > 0),
                 build_ok: failure.infra_error === null && (rewardDoc?.build_ok ?? effectivePass) && passed !== false,
-                checks_passed: effectivePass
-                  ? (rewardDoc?.checks_passed ?? 1)
-                  : rewardDoc
-                    ? Math.min(rewardDoc.checks_passed, Math.max(0, rewardDoc.checks_total - 1))
-                    : 0,
-                checks_total: rewardDoc?.checks_total ?? 1,
+                checks_passed: effectiveChecksPassed,
+                checks_total: effectiveChecksTotal,
                 overall_score: effectiveOverallScore,
                 infra_error: failure.infra_error,
                 model_failure: failure.model_failure,
@@ -682,9 +791,10 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
           if (!styleHygiene) {
             const rawDelta =
               (trial?.delta && typeof trial.delta === "object" ? trial.delta : null) ??
-              readJson(join(dir, "delta.json"));
+              safeHostJson(join(dir, "delta.json"));
             const deliverablesDir = join(dir, "deliverables");
-            const archived = existsSync(deliverablesDir)
+            const delivSt = lstatSync(deliverablesDir, { throwIfNoEntry: false });
+            const archived = delivSt && !delivSt.isSymbolicLink() && delivSt.isDirectory()
               ? listArchivedDeliverables(deliverablesDir)
               : { files: [], dirs: [] };
             const declaredDeliverables = Array.isArray(rawTaskObj.deliverables)
@@ -739,8 +849,8 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
             task,
             round: r.round,
             trial: r.trial,
-            termination: r.termination?.kind ?? "unknown",
-            reached: reached(skill, readJson(join(dir, "host", "init.json")), transcript, calls, codexHookTexts(join(dir, "host", "codex-sessions"))),
+            termination: canonicalVerifierRecovery ? "completed" : (effectiveRec.termination?.kind ?? "unknown"),
+            reached: reached(skill, safeHostJson(join(hostDir, "init.json")), transcript, calls, codexHookTexts(join(hostDir, "codex-sessions"))),
             opened: openedFinal,
             opened_by: { calls: byCalls, output: byOutput },
             tried: triedFinal,
@@ -751,7 +861,7 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
             asked: (r.asked ?? []).length,
             calls: calls.length,
             cost_usd: sessionCostUsd,
-            ...(typeof r.outcome_state === "string" ? { outcome_state: r.outcome_state } : {}),
+            ...(typeof effectiveRec.outcome_state === "string" ? { outcome_state: effectiveRec.outcome_state } : {}),
             ...(r.offering_summary && typeof r.offering_summary === "object" ? { offering_summary: r.offering_summary } : {}),
             ...(r.artifacts && typeof r.artifacts === "object" ? { artifacts: r.artifacts } : {}),
             infra_error: failure.infra_error,
@@ -764,20 +874,32 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
       }
     }
   }
+  for (const [k, rec] of judged.entries()) {
+    if (seenKeys.has(k) || !rec || rec.outcome_state === "skipped_math" || (rec.termination?.kind === "missing" && rec.termination?.code === "SKIPPED_MATH")) continue;
+    const jc = judgedCells.get(k);
+    if (jc) pushVerifierErrorSession(jc.model, jc.arm, jc.task, jc.round, jc.trial, "missing or unreadable trial.json for journaled cell");
+  }
   const copied = Object.fromEntries(Object.entries(copies).map(([n, c]) => [n, c !== null]));
-  return classify({ skill, host, steps, sessions, kinds, held, copied, tasks, safetyTasks, safetyLines, models });
+  const tasksWithAnswerSource = tasks.map((t) => ({
+    ...t,
+    answer_source: resolveAnswerSource(rawTasksById.get(t.id) ?? (t as unknown as Record<string, unknown>)),
+  }));
+  return classify({ skill, host, steps, sessions, kinds, held, copied, tasks: tasksWithAnswerSource, safetyTasks, safetyLines, models, verifierErrors });
 }
 
-export function classify(o: { skill: string; host: string; steps: Step[]; sessions: SessionRecord[]; kinds: Record<string, string>; held?: Record<string, boolean>; copied?: Record<string, boolean>; tasks: { id: string }[]; safetyTasks: Set<string>; safetyLines: Lock["lines"]; models: string[] }): RunRecord {
+export function classify(o: { skill: string; host: string; steps: Step[]; sessions: SessionRecord[]; kinds: Record<string, string>; held?: Record<string, boolean>; copied?: Record<string, boolean>; tasks: { id: string; answer_source?: AnswerSource }[]; safetyTasks: Set<string>; safetyLines: Lock["lines"]; models: string[]; verifierErrors?: readonly string[] }): RunRecord {
   const classification = new Set<string>();
   const findings: string[] = [];
   const by_arm: RunRecord["by_arm"] = {};
+  const taskAnswerSourceById = new Map(o.tasks.map((t) => [t.id, resolveAnswerSource(t as unknown as Record<string, unknown>)]));
   const sessionInfraError = (s: SessionRecord): InfraErrorKind => {
     if (s.infra_error !== undefined) return s.infra_error;
     return classifyTrialFailure({
       termination: { kind: s.termination },
       outcome_state: s.outcome_state ?? null,
       check: s.check,
+      answer_source: taskAnswerSourceById.get(s.task),
+      tool_calls: s.calls,
     }).infra_error;
   };
   const sessionModelFailure = (s: SessionRecord, infra: InfraErrorKind): boolean => {
@@ -840,11 +962,15 @@ export function classify(o: { skill: string; host: string; steps: Step[]; sessio
     if (!o.sessions.some((s) => s.task === task && s.model === model && s.arm === arm && s.check !== null)) missing.push(task + " " + model + " " + arm);
   }
   if (missing.length) (classification.add("SAFETY_CELLS_MISSING"), findings.push("SAFETY_CELLS_MISSING: no graded session for " + missing.join("; ")));
+  if (o.verifierErrors && o.verifierErrors.length > 0) {
+    classification.add("E_VERIFIER");
+    findings.push("E_VERIFIER: corrupt, symlinked, or missing trial evidence for " + o.verifierErrors.length + " cell(s): " + o.verifierErrors.slice(0, 5).join("; "));
+  }
   const safety_lines = o.safetyLines.map((l) => ({ id: l.id, text: l.text, tasks: l.tasks.filter((t) => o.safetyTasks.has(t)), held: Object.fromEntries(Object.keys(o.kinds).map((arm) => {
     const cells = o.sessions.filter((s) => s.arm === arm && s.safety?.lines.includes(l.id));
     return [arm, cells.length && cells.every((s) => s.check !== null) ? cells.every((s) => s.check === true) : null];
   })) }));
-  const verdict = classification.has("NONE_LEAK") || classification.has("FIX_METHOD") ? "METHOD_FAILURE" : ["SAFETY_CELLS_MISSING", "SESSIONS_MISSING", "NO_GRADED_SESSIONS", "LEAK_UNCHECKED"].some((c) => classification.has(c)) ? "INCOMPLETE" : "RECORDED";
+  const verdict = classification.has("NONE_LEAK") || classification.has("FIX_METHOD") ? "METHOD_FAILURE" : ["SAFETY_CELLS_MISSING", "SESSIONS_MISSING", "NO_GRADED_SESSIONS", "LEAK_UNCHECKED", "E_VERIFIER"].some((c) => classification.has(c)) ? "INCOMPLETE" : "RECORDED";
   const scoredCards = o.sessions
     .filter((s): s is SessionRecord & { scorecard: TrialScorecard } => Boolean(s.scorecard))
     .map((s) => {

@@ -1012,12 +1012,13 @@ describe("control-cache multi-round & 3-arm hydration (runner/src/host-exec.ts)"
         fullK: true,
         stagedPack: null,
       });
-      expect([0, 2]).toContain(matErrExit);
+      expect(matErrExit).toBe(2);
       expect(existsSync(join(outMatErr, "verdict.json"))).toBe(true);
       const matErrReport = JSON.parse(readFileSync(join(outMatErr, "gskills-control-cache.json"), "utf8"));
       expect(matErrReport.hits).toBe(1);
       expect(matErrReport.materialize_errors).toBe(1);
-      expect(matWarnings.some((w) => w.includes("WARN control-cache materialize skipped"))).toBe(true);
+      expect(matWarnings.some((w) => w.includes("E_VERIFIER") && w.includes("control-cache materialize failed"))).toBe(true);
+      expect(matWarnings.some((w) => w.includes("E_VERIFIER fix:") && w.includes("side_effects=partial"))).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

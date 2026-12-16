@@ -16,7 +16,7 @@ node tools/research/check-freshness.mjs --offline --json
 Authoring and checking a skill's co-located `evals/` suite is live offline today with zero API keys (no `fetch` or Docker required):
 
 ```bash
-./runner/bin/gskills-eval init --skill qr-code
+./runner/bin/gskills-eval init --skill qr-code              # defaults to reply_only (--workspace for deliverable tasks)
 ./runner/bin/gskills-eval check --skill qr-code
 ./runner/bin/gskills-eval check --all
 ./runner/bin/gskills-eval check-keys --tier 1
@@ -39,10 +39,10 @@ skills/<slug>/
   scripts/                     # Runtime scripts (distributed)
   references/                  # Runtime references indexed by the skill resolver
   evals/                       # Co-located eval suite (excluded from installed user folders and release distribution digests)
-    manifest.json              # Tier, research eligibility, flagship flag, task index
+    manifest.json              # Tier, research eligibility, flagship flag, optional default_answer_source, task index
     precheck.mjs               # Dual-mode deterministic $0 grader (static <dir> | grade on stdin)
     stage-fixtures.mjs         # Optional host-side fixture staging hook (--out <dir>)
-    tasks/                     # Public eval tasks referencing EC-1..EC-N via edges[]
+    tasks/                     # Public eval tasks referencing EC-1..EC-N via edges[] and optional answer_source ("reply_only" | "workspace_and_reply")
       t01-ec-1.json
     fixtures/                  # Offline synthetic fixtures (never named SKILL.md)
 ```
@@ -233,7 +233,7 @@ Co-located evals pair deterministic `$0` CI coverage across the catalog with a c
 | Code | Exit | Stage | Fix |
 |---|---:|---|---|
 | `E_EVAL_MANIFEST_MISSING` | 2 | `check` / `skill-eval` | Initialize `skills/<slug>/evals/manifest.json` via `gskills-eval init --skill <slug>` or pass `--tasks <path>`. |
-| `E_EVAL_MANIFEST_INVALID` / `E_EVAL_TASK_INVALID` | 1 (check) / 2 (run) | `check` / `skill-eval` | Repair `skills/<slug>/evals/manifest.json` and task JSON fields (`id`, `prompt`, `edges`, matching `safety` flags). |
+| `E_EVAL_MANIFEST_INVALID` / `E_EVAL_TASK_INVALID` | 1 (check) / 2 (run) | `check` / `skill-eval` | Repair `skills/<slug>/evals/manifest.json` and task JSON fields (`id`, `prompt`, `edges`, `answer_source` / `default_answer_source`, matching `safety` flags). |
 | `E_EVAL_HYGIENE` / `E_EVAL_FIXTURE_CAP` / `E_EVAL_EDGE_UNCOVERED` | 1 | `hygiene` | Remove symlinks or `SKILL.md` files under `evals/`, keep fixtures under 256 KiB/skill (10 MiB/repo), and cover every `EC-*` edge. |
 | `E_EVAL_STAGE_FAILED` | 2 | `stage` | Fix or verify host dependencies for `skills/<slug>/evals/stage-fixtures.mjs`. |
 | `E_SELFTEST_VACUOUS` | 1 | `selftest` | Tighten `evals/precheck.mjs` so golden inputs pass and every planted-bug mutant fails. |

@@ -352,4 +352,68 @@ describe("skills/<slug>/RESEARCH.md has ZERO effect on resolver indexing, listin
     expect(refContracts.some((f) => f.message.includes(CODE_UNREGISTERED))).toBe(true);
     expect(refHygiene.some((f) => f.message.includes(CODE_RESEARCH_PLACEMENT))).toBe(true);
   });
+
+  test("validates answer_source and inherited manifest default_answer_source schema rules", () => {
+    const cleanRoot = tree({
+      ...seed(),
+      ...skill("demo", "Synthetic demo skill."),
+      "skills/demo/evals/manifest.json": JSON.stringify({
+        schema_version: 1,
+        skill: "demo",
+        tier: 1,
+        default_answer_source: "reply_only",
+        tasks: [{ id: "t01", file: "tasks/t01.json" }, { id: "t02", file: "tasks/t02.json" }],
+      }),
+      "skills/demo/evals/tasks/t01.json": JSON.stringify({ id: "t01", prompt: "Answer in chat.", must: ["ok"] }),
+      "skills/demo/evals/tasks/t02.json": JSON.stringify({ id: "t02", prompt: "Write file.", answer_source: "workspace_and_reply", deliverables: ["out.md"], check: "test -f out.md" }),
+      "skills/demo/evals/precheck.mjs": VALID_PRECHECK,
+    });
+    expect(check(cleanRoot, { only: [RULE] }).findings).toEqual([]);
+
+    const badRoot = tree({
+      ...seed(),
+      ...skill("bad", "Synthetic bad eval schema skill."),
+      "skills/bad/evals/manifest.json": JSON.stringify({
+        schema_version: 1,
+        skill: "bad",
+        tier: 1,
+        default_answer_source: "bogus_mode",
+        tasks: [{ id: "t01", file: "tasks/t01.json", answer_source: "reply_only" }],
+      }),
+      "skills/bad/evals/tasks.ext.json": JSON.stringify({
+        schema_version: 1,
+        tasks: { t01: { answer_source: "reply_only" }, t02: { interactive: true } },
+      }),
+      "skills/bad/evals/tasks/t01.json": JSON.stringify({ id: "t01", prompt: "p", answer_source: "nope" }),
+      "skills/bad/evals/tasks/t02.json": JSON.stringify({ id: "t02", prompt: "p", answer_source: "reply_only", deliverables: ["a.txt"], check: "test -f a.txt" }),
+      "skills/bad/evals/precheck.mjs": VALID_PRECHECK,
+    });
+    const badFindings = check(badRoot, { only: [RULE] }).findings.filter((f) => f.message.includes(CODE_EVAL_SCHEMA));
+    expect(badFindings.some((f) => f.message.includes("invalid manifest default_answer_source"))).toBe(true);
+    expect(badFindings.some((f) => f.message.includes("misplaced answer_source in manifest.json"))).toBe(true);
+    expect(badFindings.some((f) => f.message.includes("misplaced answer_source in tasks.ext.json"))).toBe(true);
+    expect(badFindings.some((f) => f.message.includes("invalid task answer_source"))).toBe(true);
+    expect(badFindings.some((f) => f.message.includes("non-empty deliverables"))).toBe(true);
+    expect(badFindings.some((f) => f.message.includes("shell check command"))).toBe(true);
+    expect(badFindings.some((f) => f.message.includes("interactive/user multi-turn sidecar"))).toBe(true);
+
+    const inheritedBad = tree({
+      ...seed(),
+      ...skill("inh", "Synthetic inherited reply_only conflict skill."),
+      "skills/inh/evals/manifest.json": JSON.stringify({
+        schema_version: 1,
+        skill: "inh",
+        tier: 1,
+        default_answer_source: "reply_only",
+        tasks: [{ id: "t01", file: "tasks/t01.json" }],
+      }),
+      "skills/inh/evals/tasks.ext.json": JSON.stringify({ schema_version: 1, tasks: { t01: { interactive: true } } }),
+      "skills/inh/evals/tasks/t01.json": JSON.stringify({ id: "t01", prompt: "p", deliverables: ["out.md"], check: "test -f out.md" }),
+      "skills/inh/evals/precheck.mjs": VALID_PRECHECK,
+    });
+    const inhFindings = check(inheritedBad, { only: [RULE] }).findings.filter((f) => f.message.includes(CODE_EVAL_SCHEMA));
+    expect(inhFindings.some((f) => f.message.includes("non-empty deliverables"))).toBe(true);
+    expect(inhFindings.some((f) => f.message.includes("shell check command"))).toBe(true);
+    expect(inhFindings.some((f) => f.message.includes("interactive/user multi-turn sidecar"))).toBe(true);
+  });
 });

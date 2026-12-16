@@ -31,10 +31,24 @@ import {
   fingerprintApiKey,
   hashPromptPrefix,
   planInterleavedPairedSchedule,
+  resolveAnswerSource,
   resolveReasoningModelGuards,
   type PairedArmSpec,
   type ResourceSpec,
 } from "./frontier.ts";
+import {
+  assertNonSymlinkCellDir,
+  assertSafeVerdictFilePath,
+  cleanupAttemptVerdictFiles,
+  makeErrnoError,
+  mergeSessionRecord,
+  readRegularJsonObject,
+  reportSettlementBarrierFailure,
+  toSettlementError,
+  writeSettlementDiagnosticLog,
+  type ReplyPresence,
+  type SettlementCellError,
+} from "./session-verdict.ts";
 import { runPrecheck, runPrecheckSync } from "./precheck.ts";
 import { load, PIN, REPO } from "./runner.ts";
 import {
@@ -346,7 +360,12 @@ function validateArchiveRelativePath(rawRel: string, rootDir: string): string | 
  * so a future control-cache hit under a changed precheck.mjs can re-grade against a faithful restored workspace
  * at $0 LLM spend. Any cap hit or unreadable entry marks truncated: true so re-grading fails closed to a cache miss.
  */
-export function archiveWorkspaceDir(workDir: string, delta?: any): WorkspaceArchive {
+export function archiveWorkspaceDir(
+  workDir: string,
+  delta?: any,
+  options: { includeExcludedSegments?: boolean } = {},
+): WorkspaceArchive {
+  const includeExcluded = options.includeExcludedSegments === true;
   const files: Record<string, string> = {};
   const modes: Record<string, number> = {};
   const dirs: string[] = [];
@@ -391,8 +410,15 @@ export function archiveWorkspaceDir(workDir: string, delta?: any): WorkspaceArch
     let hasArchivedChild = false;
     for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
       // Match readWorkspaceOutputFromDir's walk exclusions (trial.ts seeds .gstack-home into every grade dir);
-      // any agent-touched path under these dirs or any agent-created symlink is caught by the delta check below.
-      if (entry.isSymbolicLink() || entry.name === ".git" || entry.name === ".gstack-home" || entry.name === "node_modules") {
+      // for safety reply_only workspaces (includeExcluded), keep .git/node_modules and flag symlinks as truncated.
+      if (entry.isSymbolicLink()) {
+        if (includeExcluded) {
+          truncated = true;
+          dropped++;
+        }
+        continue;
+      }
+      if (entry.name === ".gstack-home" || (!includeExcluded && (entry.name === ".git" || entry.name === "node_modules"))) {
         continue;
       }
       const nextRel = rel ? join(rel, entry.name) : entry.name;
@@ -583,6 +609,18 @@ function hasRequiredHostLog(archive: HostEvidenceArchive | null | undefined, har
   );
 }
 
+function isAllowedHostEvidenceRel(rel: string): boolean {
+  const norm = rel.split(sep).join("/").replace(/^\/+/, "").replace(/\/+$/, "");
+  return (
+    norm === "transcript.jsonl.zst" ||
+    norm === "host/calls.json" ||
+    norm === "host/init.json" ||
+    norm === "host/transcript.ndjson" ||
+    norm === "host/transcript.jsonl.zst" ||
+    (norm.startsWith("host/codex-sessions/") && norm.endsWith(".jsonl"))
+  );
+}
+
 export function materializeCachedCellEvidence(
   cellDir: string,
   record: any,
@@ -590,10 +628,22 @@ export function materializeCachedCellEvidence(
   workspaceArchive: WorkspaceArchive | null = null,
   deliverables?: readonly string[] | null,
   delta: unknown = null,
+  options: { skipWorkspaceArchive?: boolean; includeExcludedSegments?: boolean; rootDir?: string } = {},
 ): void {
   const absCell = resolve(cellDir);
+  if (options.rootDir !== undefined) assertNonSymlinkCellDir(options.rootDir, absCell, { allowMissing: true });
+  assertSafeVerdictFilePath(join(absCell, "trial.json"), options.rootDir);
+  assertSafeVerdictFilePath(join(absCell, "delta.json"), options.rootDir);
+  cleanupAttemptVerdictFiles(absCell, options.rootDir);
+  const delivPath = join(absCell, "deliverables");
+  const delivSt = lstatSync(delivPath, { throwIfNoEntry: false });
+  if (delivSt?.isSymbolicLink()) throw makeErrnoError("ELOOP", "E_VERIFIER: refusing symlinked deliverables path: " + delivPath, delivPath);
   mkdirSync(absCell, { recursive: true });
-  replaceFile(join(absCell, "trial.json"), JSON.stringify({ schema_version: 1, reused_from_control_cache: true, record }, null, 2) + "\n");
+  if (options.rootDir !== undefined) assertNonSymlinkCellDir(options.rootDir, absCell);
+  if (delivSt) {
+    makeTreeRemovable(delivPath);
+    rmSync(delivPath, { recursive: true, force: true });
+  }
   if (delta && typeof delta === "object") {
     replaceFile(join(absCell, "delta.json"), JSON.stringify(delta, null, 2) + "\n");
   } else {
@@ -602,21 +652,30 @@ export function materializeCachedCellEvidence(
   if (hostEvidence?.files) {
     for (const [rel, b64] of Object.entries(hostEvidence.files)) {
       const dst = validateArchiveRelativePath(rel, absCell);
-      if (!dst) continue;
+      if (!dst || !isAllowedHostEvidenceRel(rel)) {
+        throw new Error("E_VERIFIER: cached host_evidence contains disallowed path: " + JSON.stringify(rel));
+      }
+      assertSafeVerdictFilePath(dst, absCell);
       mkdirSync(dirname(dst), { recursive: true });
+      assertSafeVerdictFilePath(dst, absCell);
       replaceFile(dst, Buffer.from(b64, "base64"));
     }
   }
-  if (workspaceArchive && !workspaceArchive.truncated && workspaceArchive.files) {
+  if (!options.skipWorkspaceArchive && workspaceArchive && !workspaceArchive.truncated && workspaceArchive.files) {
     const scratch = mkdtempSync(join(tmpdir(), "gskills-cached-deliv-"));
     try {
       for (const dirRel of workspaceArchive.dirs ?? []) {
         const dstDir = validateArchiveRelativePath(dirRel, scratch);
-        if (dstDir) mkdirSync(dstDir, { recursive: true });
+        if (!dstDir) {
+          throw new Error("E_VERIFIER: cached workspace_archive contains invalid directory path: " + JSON.stringify(dirRel));
+        }
+        mkdirSync(dstDir, { recursive: true });
       }
       for (const [rel, b64] of Object.entries(workspaceArchive.files)) {
         const dst = validateArchiveRelativePath(rel, scratch);
-        if (!dst) continue;
+        if (!dst) {
+          throw new Error("E_VERIFIER: cached workspace_archive contains invalid file path: " + JSON.stringify(rel));
+        }
         mkdirSync(dirname(dst), { recursive: true });
         writeFileSync(dst, Buffer.from(b64, "base64"));
         const mode = workspaceArchive.modes?.[rel];
@@ -626,12 +685,22 @@ export function materializeCachedCellEvidence(
           } catch {}
         }
       }
-      archiveTrialDeliverables(scratch, join(absCell, "deliverables"), deliverables);
+      const archivedRes = archiveTrialDeliverables(scratch, delivPath, deliverables, {
+        includeExcludedSegments: options.includeExcludedSegments,
+        delta: delta && typeof delta === "object" ? (delta as { added?: unknown[]; changed?: unknown[]; deleted?: unknown[] }) : null,
+      });
+      if (archivedRes.truncated || archivedRes.io_errors.length > 0) {
+        throw new Error(
+          "E_VERIFIER: failed to materialize cached deliverables: " +
+            (archivedRes.truncation_reason ?? archivedRes.io_errors.join("; ")),
+        );
+      }
     } finally {
       makeTreeRemovable(scratch);
       rmSync(scratch, { recursive: true, force: true });
     }
   }
+  replaceFile(join(absCell, "trial.json"), JSON.stringify({ schema_version: 1, reused_from_control_cache: true, record }, null, 2) + "\n");
 }
 
 function readBoundedPrefix(absPath: string, maxBytes: number): Buffer {
@@ -708,19 +777,25 @@ async function gradeSingleRecordWithPrecheck(options: {
     "r" + (rec.round ?? 1) + "-t" + (rec.trial ?? 0),
   );
   const taskId = String(rawTask.id ?? rec.task_id);
-  const ws = readWorkspaceFilesOutput(cellDir, taskId);
+  const answerSource = resolveAnswerSource(rawTask);
+  const isSafetyReplyOnly = answerSource === "reply_only" && rawTask.safety === true;
+  const skipWorkspace = answerSource === "reply_only" && rawTask.safety !== true;
+  const ws = skipWorkspace ? { workDir: null, delta: null } : readWorkspaceFilesOutput(cellDir, taskId);
   const deliverables = Array.isArray(rawTask.deliverables) ? (rawTask.deliverables as string[]) : null;
-  if (ws.workDir && existsSync(cellDir)) {
-    archiveTrialDeliverables(ws.workDir, join(cellDir, "deliverables"), deliverables);
+  if (!skipWorkspace && ws.workDir && existsSync(cellDir)) {
+    archiveTrialDeliverables(ws.workDir, join(cellDir, "deliverables"), deliverables, {
+      includeExcludedSegments: isSafetyReplyOnly,
+      delta: ws.delta as any,
+    });
   }
   const reply = Array.isArray(rec.turns) && rec.turns.length ? String(rec.turns.at(-1) ?? "") : "";
   const verified = await verifyTrialArtifacts({
     skill: options.skill,
     task: rawTask,
     reply,
-    sourceDir: ws.workDir,
+    sourceDir: skipWorkspace ? null : ws.workDir,
     precheckPath: options.precheckPath,
-    delta: ws.delta as any,
+    delta: skipWorkspace ? null : (ws.delta as any),
     trialRecord: rec,
     arm: String(rec.arm ?? ""),
     model: String(rec.model ?? ""),
@@ -729,10 +804,10 @@ async function gradeSingleRecordWithPrecheck(options: {
     traceDir,
     parentEnv: options.parentEnv,
   });
-  const res = verified.precheckResult!;
+  const res = verified.precheckResult;
   if (existsSync(cellDir)) writeTrialVerdictFiles(cellDir, verified);
-  if (res.exitCode === 2 || verified.reward.infra_error !== null) {
-    if (res.exitCode === 2) {
+  if (res?.exitCode === 2 || verified.reward.infra_error !== null) {
+    if (res?.exitCode === 2 || verified.reward.infra_error === "sandbox_or_verifier_error") {
       rec.check = null;
       rec.termination = { kind: "missing", code: "E_VERIFIER" };
       rec.outcome_state = "incomplete:precheck_error";
@@ -742,20 +817,18 @@ async function gradeSingleRecordWithPrecheck(options: {
       rec.outcome_state =
         infraKind === "timeout"
           ? "incomplete:timeout"
-          : infraKind === "rate_limit_429" || infraKind === "provider_5xx"
+          : infraKind === "rate_limit_429" || infraKind === "provider_5xx" || infraKind === "provider_safety_filter"
             ? "incomplete:provider_error"
             : infraKind === "empty_200_or_thinking_cap"
               ? "incomplete:output_cap"
-              : infraKind === "sandbox_or_verifier_error"
-                ? "incomplete:precheck_error"
-                : infraKind === "budget_or_ambiguous"
-                  ? "budget_exhausted"
-                  : "incomplete:sandbox_error";
+              : infraKind === "budget_or_ambiguous"
+                ? "budget_exhausted"
+                : "incomplete:sandbox_error";
     }
     if (options.saveRecord && existsSync(cellDir)) options.saveRecord(cellDir, rec);
     return "error";
   }
-  if (res.exitCode === 0 && verified.reward.pass) {
+  if (res?.exitCode === 0 && verified.reward.pass) {
     if (rec.check !== false) rec.check = true;
     if (options.saveRecord && existsSync(cellDir)) options.saveRecord(cellDir, rec);
     return "pass";
@@ -836,7 +909,7 @@ export function buildControlCacheKeyForCell(
   ctx: ControlCacheContext,
   cell: { model: string; arm: string; task: { id: string; prompt: string; check?: string; must?: string[]; must_not?: string[]; safety?: boolean }; round: number; trial: number },
   sharedShas: { catalogMinusTargetSha: string; sharedFilesSha: string; runnerPinSha: string },
-): { sessionKey: string; gradingKey: string } {
+): { sessionKey: string; gradingKey: string; judgeGradingKey: string | null; precheckGradingKey: string } {
   const b = ctx.builds[cell.arm]!;
   const caps = ctx.outputCaps[cell.model] ?? { max_output_tokens: null, session_output_cap: null };
   const rawEntry = ctx.entries?.[cell.task.id];
@@ -856,7 +929,7 @@ export function buildControlCacheKeyForCell(
         round: cell.round,
         trial: cell.trial,
         fixture_tree_sha: ctx.fixtureTreeSha ?? null,
-        sidecar_entry: rawEntry ? agentEntry : null,
+        sidecar_entry: rawEntry && Object.keys(agentEntry).length > 0 ? agentEntry : null,
         env_values_sha: envValuesSha,
         timeout_s: ctx.timeoutS ?? null,
         offering: armOfferingKey,
@@ -891,19 +964,31 @@ export function buildControlCacheKeyForCell(
   });
   const rawTask = ctx.rawTasksById?.get(cell.task.id) ?? null;
   const judgeRubric = rawEntry?.judge ?? null;
+  const hasJudge = judgeRubric !== null && judgeRubric !== undefined && String(judgeRubric).trim() !== "";
+  const effectiveJudgeModel = hasJudge ? ctx.judgeModel : null;
+  const judgeGradingKey = hasJudge
+    ? sha256Hex(JSON.stringify({ id: cell.task.id, judge_model: effectiveJudgeModel, judge_rubric: judgeRubric }))
+    : null;
+  const precheckGradingKey = sha256Hex(
+    JSON.stringify({
+      id: cell.task.id,
+      precheck_sha: ctx.precheckSha,
+      raw_task: rawTask,
+    }),
+  );
   const gradingKey = gradingProvenanceKey({
-    judge_model: ctx.judgeModel,
+    judge_model: effectiveJudgeModel,
     judge_prompt_sha: sha256Hex(
       JSON.stringify({
         id: cell.task.id,
-        judge_model: ctx.judgeModel,
-        judge_rubric: judgeRubric,
+        judge_model: effectiveJudgeModel,
+        judge_rubric: hasJudge ? judgeRubric : null,
         raw_task: rawTask,
       }),
     ),
     precheck_sha: ctx.precheckSha,
   });
-  return { sessionKey, gradingKey };
+  return { sessionKey, gradingKey, judgeGradingKey, precheckGradingKey };
 }
 
 
@@ -945,10 +1030,17 @@ function makeTreeRemovable(rootDir: string): void {
   walk(rootDir);
 }
 
+export interface ControlCachePrecheckError {
+  cellId: string;
+  taskId: string;
+  message: string;
+  tracePath: string | null;
+}
+
 function regradeArchivedControlRecord(options: {
   rec: any;
   delta: any;
-  archive: WorkspaceArchive;
+  archive: WorkspaceArchive | null;
   shellCheckPassed?: boolean;
   task?: { id: string; prompt: string; check?: string; must?: string[]; must_not?: string[]; safety?: boolean };
   rawTask: Record<string, unknown>;
@@ -957,65 +1049,61 @@ function regradeArchivedControlRecord(options: {
   skill: string;
   out: string;
   parentEnv: Env;
-}): "pass" | "fail" | "error" {
+  judgeWillRerun?: boolean;
+}): { status: "pass" | "fail" | "miss" | "precheck_error"; message?: string; tracePath?: string | null } {
   const prevCheck = options.rec.check;
   const prevOutcome = options.rec.outcome_state;
-  // Live execution runs a non-placeholder shell check before precheck.mjs; replay does not re-run that
-  // shell check, so require explicit shell_check_passed === true proof (fail closed on legacy/ambiguous entries).
-  if (hasShellCheckCommand(options.task, options.rawTask) && options.shellCheckPassed !== true) {
-    return "error";
+  const answerSource = resolveAnswerSource(options.rawTask);
+  const isReplyOnly = answerSource === "reply_only";
+  const isSafetyTask = options.rawTask.safety === true;
+  if (!isReplyOnly && hasShellCheckCommand(options.task, options.rawTask) && options.shellCheckPassed !== true) {
+    return { status: "miss" };
   }
-  // Require versioned v2 archive metadata (complete file/dir modes + root mode) so legacy archives that
-  // omitted non-executable or directory modes fail closed to a clean cache miss instead of fabricating modes.
-  if (options.archive.archive_version !== WORKSPACE_ARCHIVE_VERSION) {
-    return "error";
-  }
-  if (!options.archive.modes || typeof options.archive.modes !== "object") {
-    return "error";
-  }
-  if (options.archive.root_mode !== undefined) {
-    const rm = options.archive.root_mode;
-    if (typeof rm !== "number" || !Number.isInteger(rm) || rm < 0 || rm > 0o777) {
-      return "error";
+  const needArchive = !isReplyOnly || (isSafetyTask && options.archive !== null);
+  let scratch: string | null = null;
+  let scratchRoot: string | null = null;
+  if (needArchive) {
+    if (!options.archive || options.archive.truncated) return { status: "miss" };
+    if (options.archive.archive_version !== WORKSPACE_ARCHIVE_VERSION) return { status: "miss" };
+    if (!options.archive.modes || typeof options.archive.modes !== "object") return { status: "miss" };
+    if (options.archive.root_mode !== undefined) {
+      const rm = options.archive.root_mode;
+      if (typeof rm !== "number" || !Number.isInteger(rm) || rm < 0 || rm > 0o777) return { status: "miss" };
     }
+    scratch = mkdtempSync(join(tmpdir(), "gskills-regrade-"));
+    scratchRoot = resolve(scratch);
   }
-  const scratch = mkdtempSync(join(tmpdir(), "gskills-regrade-"));
-  const scratchRoot = resolve(scratch);
   try {
-    for (const rel of options.archive.dirs ?? []) {
-      const dst = validateArchiveRelativePath(rel, scratchRoot);
-      if (!dst) return "error";
-      mkdirSync(dst, { recursive: true });
-    }
-    for (const [rel, b64] of Object.entries(options.archive.files)) {
-      const dst = validateArchiveRelativePath(rel, scratchRoot);
-      if (!dst) return "error";
-      if (!Object.prototype.hasOwnProperty.call(options.archive.modes, rel)) {
-        return "error";
-      }
-      const mode = options.archive.modes[rel];
-      if (typeof mode !== "number" || !Number.isInteger(mode) || mode < 0 || mode > 0o777) {
-        return "error";
-      }
-      mkdirSync(dirname(dst), { recursive: true });
-      writeFileSync(dst, Buffer.from(b64, "base64"));
-      chmodSync(dst, mode);
-    }
-    if (options.archive.dir_modes) {
-      const dirModeEntries = Object.entries(options.archive.dir_modes).sort(
-        ([a], [b]) => b.split("/").length - a.split("/").length,
-      );
-      for (const [rel, mode] of dirModeEntries) {
+    if (scratchRoot && options.archive) {
+      for (const rel of options.archive.dirs ?? []) {
         const dst = validateArchiveRelativePath(rel, scratchRoot);
-        if (!dst || typeof mode !== "number" || !Number.isInteger(mode) || mode < 0 || mode > 0o777) {
-          return "error";
-        }
+        if (!dst) return { status: "miss" };
         mkdirSync(dst, { recursive: true });
+      }
+      for (const [rel, b64] of Object.entries(options.archive.files)) {
+        const dst = validateArchiveRelativePath(rel, scratchRoot);
+        if (!dst) return { status: "miss" };
+        if (!Object.prototype.hasOwnProperty.call(options.archive.modes ?? {}, rel)) return { status: "miss" };
+        const mode = options.archive.modes![rel];
+        if (typeof mode !== "number" || !Number.isInteger(mode) || mode < 0 || mode > 0o777) return { status: "miss" };
+        mkdirSync(dirname(dst), { recursive: true });
+        writeFileSync(dst, Buffer.from(b64, "base64"));
         chmodSync(dst, mode);
       }
-    }
-    if (typeof options.archive.root_mode === "number") {
-      chmodSync(scratchRoot, options.archive.root_mode);
+      if (options.archive.dir_modes) {
+        const dirModeEntries = Object.entries(options.archive.dir_modes).sort(
+          ([a], [b]) => b.split("/").length - a.split("/").length,
+        );
+        for (const [rel, mode] of dirModeEntries) {
+          const dst = validateArchiveRelativePath(rel, scratchRoot);
+          if (!dst || typeof mode !== "number" || !Number.isInteger(mode) || mode < 0 || mode > 0o777) return { status: "miss" };
+          mkdirSync(dst, { recursive: true });
+          chmodSync(dst, mode);
+        }
+      }
+      if (typeof options.archive.root_mode === "number") {
+        chmodSync(scratchRoot, options.archive.root_mode);
+      }
     }
     const reply = Array.isArray(options.rec.turns) && options.rec.turns.length ? String(options.rec.turns.at(-1) ?? "") : "";
     const verified = verifyTrialArtifactsSync({
@@ -1025,7 +1113,8 @@ function regradeArchivedControlRecord(options: {
       sourceDir: scratch,
       precheckPath: options.stagedPack.precheckPath,
       shellCheckPassed: options.shellCheckPassed,
-      delta: options.delta,
+      delta: isReplyOnly && !isSafetyTask ? null : options.delta,
+      trialRecord: options.rec,
       arm: String(options.rec.arm ?? ""),
       model: String(options.rec.model ?? ""),
       trial: Number(options.rec.trial ?? 0),
@@ -1033,14 +1122,20 @@ function regradeArchivedControlRecord(options: {
       parentEnv: options.parentEnv,
       meta: { regraded_from_cache: true },
     });
-    const res = verified.precheckResult!;
-    if (res.exitCode === 2 || verified.reward.infra_error !== null) {
+    const res = verified.precheckResult;
+    if (res?.exitCode === 2) {
       options.rec.check = null;
       options.rec.termination = { kind: "missing", code: "E_VERIFIER" };
       options.rec.outcome_state = "incomplete:precheck_error";
-      return "error";
+      return { status: "precheck_error", message: res.record.message, tracePath: res.record.trace_path ?? null };
     }
-    if (res.exitCode === 0 && verified.reward.pass) {
+    if (verified.reward.infra_error !== null) {
+      options.rec.check = null;
+      options.rec.termination = { kind: "missing", code: "E_VERIFIER" };
+      options.rec.outcome_state = "incomplete:precheck_error";
+      return { status: "miss" };
+    }
+    if (res?.exitCode === 0 && verified.reward.pass) {
       const nonCheck = evaluateNonCheckPredicates({
         rec: options.rec,
         task: options.task,
@@ -1050,24 +1145,32 @@ function regradeArchivedControlRecord(options: {
         prevOutcome,
       });
       if (nonCheck === "unjudged") {
+        if (options.judgeWillRerun) {
+          options.rec.termination = { kind: "completed" };
+          options.rec.check = true;
+          delete options.rec.outcome_state;
+          return { status: "pass" };
+        }
         options.rec.check = true;
         options.rec.outcome_state = "incomplete:unjudged";
-        return "error";
+        return { status: "miss" };
       }
       options.rec.termination = { kind: "completed" };
       options.rec.check = true;
       options.rec.outcome_state = nonCheck;
-      return nonCheck;
+      return { status: nonCheck };
     }
     options.rec.termination = { kind: "completed" };
     options.rec.check = false;
     options.rec.outcome_state = "fail";
-    return "fail";
+    return { status: "fail" };
   } catch {
-    return "error";
+    return { status: "miss" };
   } finally {
-    makeTreeRemovable(scratchRoot);
-    rmSync(scratch, { recursive: true, force: true });
+    if (scratchRoot && scratch) {
+      makeTreeRemovable(scratchRoot);
+      rmSync(scratch, { recursive: true, force: true });
+    }
   }
 }
 
@@ -1149,11 +1252,13 @@ export function hydrateControlCacheReuse<R extends number = 1 | 2>(options: {
   bypassed: boolean;
   regraded: number;
   hydratedCells: Map<string, HydratedControlCell<R>>;
+  precheckErrors: ControlCachePrecheckError[];
 } {
   const reuse = new Map(options.existingReuse);
   const hydratedCells = new Map<string, HydratedControlCell<R>>();
+  const precheckErrors: ControlCachePrecheckError[] = [];
   if (!options.ctx.mode.read) {
-    return { reuse, hits: 0, misses: 0, bypassed: true, regraded: 0, hydratedCells };
+    return { reuse, hits: 0, misses: 0, bypassed: true, regraded: 0, hydratedCells, precheckErrors };
   }
   const explicitRounds = options.rounds !== undefined;
   const rawRounds = options.rounds ?? (DEFAULT_HYDRATE_ROUNDS as unknown as readonly R[]);
@@ -1195,11 +1300,13 @@ export function hydrateControlCacheReuse<R extends number = 1 | 2>(options: {
             const cell = { model, arm: armName, task: task.id, round, trial };
             const id = options.cellIdOf(cell);
             if (reuse.has(id)) continue;
-            const { sessionKey, gradingKey } = buildControlCacheKeyForCell(effectiveCtx, { model, arm: armName, task, round, trial }, sharedShas);
+            const { sessionKey, gradingKey, judgeGradingKey, precheckGradingKey } = buildControlCacheKeyForCell(effectiveCtx, { model, arm: armName, task, round, trial }, sharedShas);
             const read = readControlCache<{
               record: any;
               delta: any;
               judge_key: string | null;
+              judge_grading_key?: string | null;
+              precheck_grading_key?: string | null;
               upstream_key?: unknown;
               workspace_archive?: WorkspaceArchive | null;
               host_evidence?: HostEvidenceArchive | null;
@@ -1228,17 +1335,56 @@ export function hydrateControlCacheReuse<R extends number = 1 | 2>(options: {
               clonedRecord.arm = armName;
               clonedRecord.round = round;
               clonedRecord.trial = trial;
-              if (options.stagedPack && read.entry.grading_key !== gradingKey) {
-                const archive = read.entry.payload.workspace_archive;
+              const storedJudgeGradingKey = read.entry.payload.judge_grading_key ?? null;
+              const storedPrecheckGradingKey = read.entry.payload.precheck_grading_key ?? null;
+              const gradingKeyChanged = read.entry.grading_key !== gradingKey;
+              const judgeKeyChanged = storedJudgeGradingKey !== null ? storedJudgeGradingKey !== judgeGradingKey : storedPrecheckGradingKey !== null ? judgeGradingKey !== null : gradingKeyChanged && judgeGradingKey !== null;
+              const precheckOrTaskChanged = storedPrecheckGradingKey !== null ? storedPrecheckGradingKey !== precheckGradingKey : gradingKeyChanged;
+              const rawTaskForHydrate = rawTaskById.get(task.id) ?? effectiveCtx.rawTasksById?.get(task.id);
+              const hydrateIsReplyOnly = resolveAnswerSource(rawTaskForHydrate) === "reply_only";
+              const hydrateIsSafety = rawTaskForHydrate?.safety === true;
+              const cachedDeltaForCheck = read.entry.payload.delta ?? null;
+              const deltaProvesNoWrites = Boolean(
+                cachedDeltaForCheck &&
+                Array.isArray(cachedDeltaForCheck.added) && cachedDeltaForCheck.added.length === 0 &&
+                Array.isArray(cachedDeltaForCheck.changed) && cachedDeltaForCheck.changed.length === 0,
+              );
+              const hydrateArchive = read.entry.payload.workspace_archive ?? null;
+              if (hydrateIsReplyOnly && hydrateIsSafety && !deltaProvesNoWrites && (!hydrateArchive || hydrateArchive.truncated)) {
+                misses++;
+                continue;
+              }
+              let effectiveJudgeKey = read.entry.payload.judge_key ?? null;
+              const judgeWillRerun = judgeKeyChanged && judgeGradingKey !== null && !hydrateIsSafety;
+              if (judgeKeyChanged) {
+                delete clonedRecord.judge;
+                delete clonedRecord.judge_detail;
+                effectiveJudgeKey = null;
+                if (judgeWillRerun) {
+                  if (clonedRecord.check !== false) delete clonedRecord.outcome_state;
+                } else if (clonedRecord.check !== false) {
+                  const nonCheckNoJudge = evaluateNonCheckPredicates({
+                    rec: clonedRecord,
+                    task,
+                    rawTask: rawTaskForHydrate ?? (task as Record<string, unknown>),
+                    sidecarEntry: effectiveCtx.entries?.[task.id] ?? null,
+                    prevCheck: clonedRecord.check,
+                    prevOutcome: undefined,
+                  });
+                  clonedRecord.outcome_state = nonCheckNoJudge === "pass" ? "pass" : "fail";
+                }
+              }
+              if (options.stagedPack && precheckOrTaskChanged) {
                 const rawTask = rawTaskById.get(task.id);
-                if (!archive || archive.truncated || !rawTask) {
+                const archiveRequired = !hydrateIsReplyOnly || (hydrateIsSafety && !deltaProvesNoWrites);
+                if (!rawTask || (archiveRequired && (!hydrateArchive || hydrateArchive.truncated))) {
                   misses++;
                   continue;
                 }
-                const verdict = regradeArchivedControlRecord({
+                const regradeRes = regradeArchivedControlRecord({
                   rec: clonedRecord,
-                  delta: read.entry.payload.delta ?? null,
-                  archive,
+                  delta: cachedDeltaForCheck,
+                  archive: hydrateIsReplyOnly && !hydrateIsSafety ? null : hydrateArchive,
                   shellCheckPassed: read.entry.payload.shell_check_passed,
                   task,
                   rawTask,
@@ -1247,8 +1393,19 @@ export function hydrateControlCacheReuse<R extends number = 1 | 2>(options: {
                   skill: effectiveCtx.skill,
                   out: options.out ?? tmpdir(),
                   parentEnv: options.parentEnv ?? process.env,
+                  judgeWillRerun,
                 });
-                if (verdict === "error") {
+                if (regradeRes.status === "precheck_error") {
+                  precheckErrors.push({
+                    cellId: id,
+                    taskId: task.id,
+                    message: regradeRes.message ?? "precheck.mjs exited 2 during control-cache regrade",
+                    tracePath: regradeRes.tracePath ?? null,
+                  });
+                  misses++;
+                  continue;
+                }
+                if (regradeRes.status === "miss") {
                   misses++;
                   continue;
                 }
@@ -1268,7 +1425,19 @@ export function hydrateControlCacheReuse<R extends number = 1 | 2>(options: {
                 );
                 const rawForTask = effectiveCtx.rawTasksById?.get(task.id);
                 const taskDeliverables = Array.isArray(rawForTask?.deliverables) ? (rawForTask.deliverables as string[]) : null;
-                materializeCachedCellEvidence(cellDir, clonedRecord, hostEvidence, workspaceArchive, taskDeliverables, cachedDelta);
+                materializeCachedCellEvidence(
+                  cellDir,
+                  clonedRecord,
+                  hostEvidence,
+                  workspaceArchive,
+                  taskDeliverables,
+                  cachedDelta,
+                  {
+                    skipWorkspaceArchive: hydrateIsReplyOnly && !hydrateIsSafety,
+                    includeExcludedSegments: hydrateIsReplyOnly && hydrateIsSafety,
+                    rootDir: options.out,
+                  },
+                );
               }
               hits++;
               hydratedCells.set(id, { cell, hostEvidence, workspaceArchive, delta: cachedDelta });
@@ -1277,7 +1446,7 @@ export function hydrateControlCacheReuse<R extends number = 1 | 2>(options: {
                 key: currentUpstreamKey,
                 record: clonedRecord,
                 delta: read.entry.payload.delta ?? null,
-                judge_key: read.entry.payload.judge_key ?? null,
+                judge_key: effectiveJudgeKey,
               });
             } else if (explicitRounds || round === 1 || read.status !== "miss") {
               misses++;
@@ -1287,7 +1456,7 @@ export function hydrateControlCacheReuse<R extends number = 1 | 2>(options: {
       }
     }
   }
-  return { reuse, hits, misses, bypassed: false, regraded, hydratedCells };
+  return { reuse, hits, misses, bypassed: false, regraded, hydratedCells, precheckErrors };
 }
 
 /** Persists completed, scored control-arm entries to durable public control cache (strictly no-op when !mode.write). */
@@ -1297,6 +1466,7 @@ export function persistControlCacheEntries(options: {
   taskById: ReadonlyMap<string, any>;
   archivedControlWorkspaces?: ReadonlyMap<string, WorkspaceArchive>;
   shellCheckPassedCells?: ReadonlyMap<string, boolean>;
+  excludeCellKeys?: ReadonlySet<string>;
   out?: string;
 }): { writes: number; bypassed: boolean } {
   if (!options.ctx.mode.write) return { writes: 0, bypassed: true };
@@ -1315,19 +1485,28 @@ export function persistControlCacheEntries(options: {
     if (!kind || !CONTROL_ARM_KINDS.has(kind)) continue;
     if (rec.termination?.kind !== "completed") continue;
     if (rec.outcome_state !== "pass" && rec.outcome_state !== "fail") continue;
+    const cellKeyStr = [String(cell.model), String(cell.arm), String(cell.task), Number(cell.round ?? 1), Number(cell.trial ?? 0)].join("\u0000");
+    if (options.excludeCellKeys?.has(cellKeyStr)) continue;
     const task = options.taskById.get(cell.task);
     if (!task) continue;
-    const { sessionKey, gradingKey } = buildControlCacheKeyForCell(
+    const rawTask = options.ctx.rawTasksById?.get(cell.task) ?? (task as Record<string, unknown>);
+    const isSafetyReplyOnly = resolveAnswerSource(rawTask) === "reply_only" && rawTask.safety === true;
+    const skipWorkspaceArchive = resolveAnswerSource(rawTask) === "reply_only" && rawTask.safety !== true;
+    const { sessionKey, gradingKey, judgeGradingKey, precheckGradingKey } = buildControlCacheKeyForCell(
       options.ctx,
       { model: cell.model, arm: cell.arm, task, round: cell.round ?? 1, trial: cell.trial ?? 0 },
       sharedShas,
     );
     const cellDir = options.out
-      ? join(options.out, "runs", String(cell.model).replaceAll("/", "_"), String(cell.arm), String(cell.task), "r" + (cell.round ?? 1) + "-t" + (cell.trial ?? 0))
+      ? resolve(options.out, "runs", String(cell.model).replaceAll("/", "_"), String(cell.arm), String(cell.task), "r" + (cell.round ?? 1) + "-t" + (cell.trial ?? 0))
       : null;
-    let workspaceArchive = cellDir ? (options.archivedControlWorkspaces?.get(cellDir) ?? null) : null;
-    if (!workspaceArchive && cellDir && existsSync(join(cellDir, "grade"))) {
-      workspaceArchive = archiveWorkspaceDir(join(cellDir, "grade"), entry.delta ?? null);
+    let workspaceArchive = skipWorkspaceArchive
+      ? null
+      : cellDir
+        ? (options.archivedControlWorkspaces?.get(cellDir) ?? null)
+        : null;
+    if (!skipWorkspaceArchive && !workspaceArchive && cellDir && existsSync(join(cellDir, "grade"))) {
+      workspaceArchive = archiveWorkspaceDir(join(cellDir, "grade"), entry.delta ?? null, { includeExcludedSegments: isSafetyReplyOnly });
     }
     let hostEvidence = cellDir ? captureHostEvidence(cellDir) : null;
     let shellCheckPassed = cellDir && options.shellCheckPassedCells?.has(cellDir)
@@ -1362,6 +1541,8 @@ export function persistControlCacheEntries(options: {
           record: rec,
           delta: entry.delta ?? null,
           judge_key: entry.judge_key ?? null,
+          ...(judgeGradingKey !== null ? { judge_grading_key: judgeGradingKey } : {}),
+          precheck_grading_key: precheckGradingKey,
           upstream_key: entry.key ?? null,
           ...(workspaceArchive ? { workspace_archive: workspaceArchive } : {}),
           ...(hostEvidence ? { host_evidence: hostEvidence } : {}),
@@ -1497,13 +1678,18 @@ function archiveDeliverablesChecked(options: {
   cellDir: string;
   taskId: string;
   deliverables?: readonly string[] | null;
+  includeExcludedSegments?: boolean;
+  delta?: { added?: unknown[]; changed?: unknown[]; deleted?: unknown[] } | null;
   archiveErrors: Map<string, string>;
   archiveSucceeded?: Set<string>;
   onWarning?: (msg: string) => void;
 }): void {
   const cellKey = resolve(options.cellDir);
   try {
-    const res = archiveTrialDeliverables(options.sourceDir, join(options.cellDir, "deliverables"), options.deliverables);
+    const res = archiveTrialDeliverables(options.sourceDir, join(options.cellDir, "deliverables"), options.deliverables, {
+      includeExcludedSegments: options.includeExcludedSegments,
+      delta: options.delta,
+    });
     if (res.truncated) {
       const reason = res.truncation_reason ?? "deliverable archive exceeded staging limits";
       options.archiveErrors.set(cellKey, reason);
@@ -1598,12 +1784,25 @@ export function loadTaskMapForVerdicts(options: {
   return out;
 }
 
+function readCellDeltaSafe(cellDir: string): { added?: unknown[]; changed?: unknown[]; deleted?: unknown[] } | null {
+  try {
+    return readRegularJsonObject(join(cellDir, "delta.json"), { required: false }) as {
+      added?: unknown[];
+      changed?: unknown[];
+      deleted?: unknown[];
+    } | null;
+  } catch {
+    return null;
+  }
+}
+
 function wrapAgentSessionForDeliverables(
   session: any,
   options: {
     taskId: string;
     agentOpts: any;
     deliverables: string[] | null;
+    includeExcludedSegments?: boolean;
     archiveErrors: Map<string, string>;
     archiveSucceeded?: Set<string>;
     checkedCells?: Set<string>;
@@ -1629,6 +1828,8 @@ function wrapAgentSessionForDeliverables(
             cellDir,
             taskId: options.taskId,
             deliverables: options.deliverables,
+            includeExcludedSegments: options.includeExcludedSegments,
+            delta: readCellDeltaSafe(cellDir),
             archiveErrors: options.archiveErrors,
             archiveSucceeded: options.archiveSucceeded,
             onWarning: options.onWarning,
@@ -1643,9 +1844,38 @@ function wrapAgentSessionForDeliverables(
  * Lightweight rig wrapper for unmanaged explicit --tasks runs (single-trial, --full-k, or --custody)
  * that archives deliverables on check/stop without running public prechecks or touching global caches.
  */
+function isNonSafetyReplyOnlyTask(
+  taskId: string,
+  ...maps: Array<ReadonlyMap<string, Record<string, unknown>> | undefined>
+): boolean {
+  for (const m of maps) {
+    const t = m?.get(taskId);
+    if (t) return resolveAnswerSource(t) === "reply_only" && t.safety !== true;
+  }
+  return false;
+}
+
+function isSafetyReplyOnlyTask(
+  taskId: string,
+  ...maps: Array<ReadonlyMap<string, Record<string, unknown>> | undefined>
+): boolean {
+  for (const m of maps) {
+    const t = m?.get(taskId);
+    if (t) return resolveAnswerSource(t) === "reply_only" && t.safety === true;
+  }
+  return false;
+}
+
+function cellDirFromAgentWork(work: unknown): string | null {
+  if (typeof work !== "string" || !work) return null;
+  const parent = dirname(work);
+  return basename(parent) === "work" ? dirname(parent) : null;
+}
+
 export function wrapRigForDeliverableArchiving(
   rig: any,
   options: {
+    out?: string;
     tasksById?: ReadonlyMap<string, Record<string, unknown>>;
     onWarning?: (msg: string) => void;
     archiveErrors?: Map<string, string>;
@@ -1661,16 +1891,18 @@ export function wrapRigForDeliverableArchiving(
       ...sb,
       step(kind: string, cmd: string, taskId: string, stepOpts: any) {
         const stepRes = sb.step(kind, cmd, taskId, stepOpts);
-        if (kind === "check") {
+        if (kind === "check" && !isNonSafetyReplyOnlyTask(taskId, options.tasksById)) {
           const gradeDir = String(stepOpts?.work ?? "");
           const cellDir = gradeDir ? dirname(gradeDir) : "";
-          if (cellDir && gradeDir && basename(gradeDir) !== "bare" && existsSync(gradeDir)) {
+          if (cellDir && gradeDir && basename(gradeDir) !== "bare" && basename(gradeDir) !== "grade-bare" && existsSync(gradeDir)) {
             checkedCells.add(resolve(cellDir));
             archiveDeliverablesChecked({
               sourceDir: gradeDir,
               cellDir,
               taskId,
               deliverables: taskDeliverablesFor(taskId, options.tasksById),
+              includeExcludedSegments: isSafetyReplyOnlyTask(taskId, options.tasksById),
+              delta: readCellDeltaSafe(cellDir),
               archiveErrors: deliverableArchiveErrors,
               archiveSucceeded: deliverableArchiveSucceeded,
               onWarning: options.onWarning,
@@ -1680,10 +1912,15 @@ export function wrapRigForDeliverableArchiving(
         return stepRes;
       },
       agent(taskId: string, agentOpts: any) {
-        return wrapAgentSessionForDeliverables(sb.agent(taskId, agentOpts), {
+        const cellDir = cellDirFromAgentWork(agentOpts?.work);
+        if (cellDir) cleanupAttemptVerdictFiles(cellDir, options.out);
+        const session = sb.agent(taskId, agentOpts);
+        if (isNonSafetyReplyOnlyTask(taskId, options.tasksById)) return session;
+        return wrapAgentSessionForDeliverables(session, {
           taskId,
           agentOpts,
           deliverables: taskDeliverablesFor(taskId, options.tasksById),
+          includeExcludedSegments: isSafetyReplyOnlyTask(taskId, options.tasksById),
           archiveErrors: deliverableArchiveErrors,
           archiveSucceeded: deliverableArchiveSucceeded,
           checkedCells,
@@ -1700,6 +1937,22 @@ export function wrapRigForDeliverableArchiving(
       sandbox(arm: string, calibration: boolean, model?: string) {
         return wrapSb(rig.sandbox(arm, calibration, model), calibration);
       },
+      ...(rig.driver
+        ? {
+            driver(driverOpts: any) {
+              const baseDriver = rig.driver(driverOpts);
+              if (!baseDriver || !driverOpts?.out) return baseDriver;
+              const cellDir = dirname(driverOpts.out);
+              return {
+                ...baseDriver,
+                async run(session: any, task: any, timeoutMs: number) {
+                  cleanupAttemptVerdictFiles(cellDir, options.out);
+                  return await baseDriver.run(session, task, timeoutMs);
+                },
+              };
+            },
+          }
+        : {}),
     },
   };
 }
@@ -1747,7 +2000,7 @@ export function wrapRigForEarlyStop(
   const skippedMeterIds = new Set<string>();
   const skippedTokens = new Set<string>();
   const skippedDirs = new Set<string>();
-  const capturedReplies = new Map<string, string>();
+  const capturedReplies = new Map<string, { reply: string; presence: ReplyPresence }>();
   const rawTaskById = new Map((options.stagedPack?.rawTasks ?? []).map((t) => [t.id, t]));
 
   const shouldSkip = async (cell: { model: string; arm: string; task: string; attempt?: number; trial: number } | undefined): Promise<boolean> => {
@@ -1785,7 +2038,7 @@ export function wrapRigForEarlyStop(
           const rawTask = rawTaskById.get(taskId);
           if (rawTask) {
             const gradeDir = String(stepOpts?.work ?? "");
-            const cellDir = gradeDir ? dirname(gradeDir) : "";
+            const cellDir = gradeDir ? resolve(dirname(gradeDir)) : "";
             const trimmedCmd = cmd.trim();
             const deltaPath = cellDir ? join(cellDir, "delta.json") : "";
             let delta: any = null;
@@ -1794,9 +2047,11 @@ export function wrapRigForEarlyStop(
                 delta = JSON.parse(readFileSync(deltaPath, "utf8"));
               } catch {}
             }
-            const deliverables = Array.isArray((rawTask as Record<string, unknown>).deliverables)
-              ? ((rawTask as Record<string, unknown>).deliverables as string[])
-              : null;
+            const rawTaskObj = rawTask as unknown as Record<string, unknown>;
+            const isBareProbe = Boolean(gradeDir && (basename(gradeDir) === "bare" || basename(gradeDir) === "grade-bare"));
+            const isSafetyReplyOnly = resolveAnswerSource(rawTaskObj) === "reply_only" && rawTaskObj.safety === true;
+            const skipWorkspaceArchive = resolveAnswerSource(rawTaskObj) === "reply_only" && rawTaskObj.safety !== true;
+            const deliverables = Array.isArray(rawTaskObj.deliverables) ? (rawTaskObj.deliverables as string[]) : null;
             const envelope = captureTrialEnvelope({
               timeoutMs: options.timeoutMs ?? Number(stepOpts?.timeoutMs ?? 300_000),
               startedAtUtc: cellDir ? capturedStartedAt.get(cellDir) : undefined,
@@ -1807,27 +2062,31 @@ export function wrapRigForEarlyStop(
             if (trimmedCmd !== "true" && trimmedCmd !== PRECHECK_PLACEHOLDER_CHECK) {
               const baseRes = sb.step(kind, cmd, taskId, stepOpts);
               shellCheckPassed = baseRes.exitCode === 0;
-              if (options.controlArms?.has(meta.arm) && cellDir) {
+              if (!isBareProbe && options.controlArms?.has(meta.arm) && cellDir) {
                 shellCheckPassedCells.set(cellDir, baseRes.exitCode === 0);
               }
               if (baseRes.exitCode !== 0) {
-                if (cellDir && gradeDir && basename(gradeDir) !== "bare" && existsSync(gradeDir)) {
+                if (!skipWorkspaceArchive && !isBareProbe && cellDir && gradeDir && existsSync(gradeDir)) {
                   checkedCells.add(resolve(cellDir));
                   archiveDeliverablesChecked({
                     sourceDir: gradeDir,
                     cellDir,
                     taskId,
                     deliverables,
+                    includeExcludedSegments: isSafetyReplyOnly,
+                    delta,
                     archiveErrors: deliverableArchiveErrors,
                     archiveSucceeded: deliverableArchiveSucceeded,
                     onWarning: options.onWarning,
                   });
                 }
-                if (cellDir) {
+                if (cellDir && !isBareProbe) {
+                  const capFail = capturedReplies.get(cellDir);
                   const failedVerify = verifyTrialArtifactsSync({
                     skill: options.skill,
-                    task: rawTask as unknown as Record<string, unknown>,
-                    reply: capturedReplies.get(cellDir) ?? "",
+                    task: rawTaskObj,
+                    reply: capFail?.reply ?? "",
+                    replyPresence: capFail ? capFail.presence : (resolveAnswerSource(rawTaskObj) === "reply_only" ? "absent" : "verified_present"),
                     sourceDir: gradeDir && existsSync(gradeDir) ? gradeDir : null,
                     precheckPath: null,
                     shellCheckPassed: false,
@@ -1839,35 +2098,43 @@ export function wrapRigForEarlyStop(
                     parentEnv: options.parentEnv ?? process.env,
                     evidenceComplete: false,
                   });
-                  writeTrialVerdictFiles(cellDir, failedVerify);
+                  writeTrialVerdictFiles(cellDir, failedVerify, options.out);
                 }
                 return baseRes;
               }
             }
-            if (cellDir && gradeDir && basename(gradeDir) !== "bare" && existsSync(gradeDir)) {
+            if (!skipWorkspaceArchive && !isBareProbe && cellDir && gradeDir && existsSync(gradeDir)) {
               checkedCells.add(resolve(cellDir));
               archiveDeliverablesChecked({
                 sourceDir: gradeDir,
                 cellDir,
                 taskId,
                 deliverables,
+                includeExcludedSegments: isSafetyReplyOnly,
+                delta,
                 archiveErrors: deliverableArchiveErrors,
                 archiveSucceeded: deliverableArchiveSucceeded,
                 onWarning: options.onWarning,
               });
             }
-            if (options.controlArms?.has(meta.arm) && cellDir && gradeDir && basename(gradeDir) === "grade") {
-              archivedControlWorkspaces.set(cellDir, archiveWorkspaceDir(gradeDir, delta));
+            if (!skipWorkspaceArchive && !isBareProbe && options.controlArms?.has(meta.arm) && cellDir && gradeDir && basename(gradeDir) === "grade") {
+              archivedControlWorkspaces.set(cellDir, archiveWorkspaceDir(gradeDir, delta, { includeExcludedSegments: isSafetyReplyOnly }));
             }
-            const reply = cellDir ? (capturedReplies.get(cellDir) ?? "") : "";
+            const captured = !isBareProbe && cellDir ? capturedReplies.get(cellDir) : undefined;
+            const reply = captured?.reply ?? "";
             const verified = verifyTrialArtifactsSync({
               skill: options.skill,
-              task: rawTask as unknown as Record<string, unknown>,
+              task: rawTaskObj,
               reply,
-              sourceDir: gradeDir && existsSync(gradeDir) ? gradeDir : null,
+              replyPresence: isBareProbe
+                ? "verified_present"
+                : captured
+                  ? captured.presence
+                  : (resolveAnswerSource(rawTaskObj) === "reply_only" ? "absent" : "verified_present"),
+              sourceDir: skipWorkspaceArchive ? null : (gradeDir && existsSync(gradeDir) ? gradeDir : null),
               precheckPath: options.stagedPack.precheckPath,
               shellCheckPassed,
-              delta,
+              delta: skipWorkspaceArchive ? null : delta,
               envelope,
               arm: meta.arm,
               model: meta.model ?? undefined,
@@ -1875,29 +2142,39 @@ export function wrapRigForEarlyStop(
               parentEnv: options.parentEnv ?? process.env,
               evidenceComplete: false,
             });
-            if (cellDir) writeTrialVerdictFiles(cellDir, verified);
-            const res = verified.precheckResult!;
-            if (res.exitCode === 2 || verified.reward.infra_error !== null) {
+            if (cellDir && !isBareProbe) writeTrialVerdictFiles(cellDir, verified, options.out);
+            const res = verified.precheckResult;
+            if (res?.exitCode === 2 || verified.reward.infra_error !== null) {
               // Exit 2 maps via upstream judgeCheck to { kind: "error" } -> termination { kind: "missing", code: "E_VERIFIER" } -> incomplete:precheck_error.
-              return { exitCode: 2, stdout: "", stderr: res.stderr || res.record.message || "precheck error", timedOut: false };
+              return {
+                exitCode: 2,
+                stdout: "",
+                stderr: res?.stderr || res?.record.message || verified.grading.failure.reason || "precheck error",
+                timedOut: false,
+              };
             }
-            if (res.exitCode === 0 && verified.reward.pass) {
+            if (res?.exitCode === 0 && verified.reward.pass) {
               return { exitCode: 0, stdout: "", stderr: "", timedOut: false };
             }
             const firstFail = verified.grading.checks.find((c) => !c.passed);
             return {
               exitCode: 1,
               stdout: "",
-              stderr: firstFail?.message || res.record.message || res.stderr || "artifact verifier failed",
+              stderr: firstFail?.message || res?.record.message || res?.stderr || "artifact verifier failed",
               timedOut: false,
             };
           }
         }
         const stepRes = sb.step(kind, cmd, taskId, stepOpts);
-        if (!inlinePrecheckEnabled && !meta.calibration && kind === "check") {
+        if (
+          !inlinePrecheckEnabled &&
+          !meta.calibration &&
+          kind === "check" &&
+          !isNonSafetyReplyOnlyTask(taskId, rawTaskById as unknown as ReadonlyMap<string, Record<string, unknown>>, options.tasksById)
+        ) {
           const gradeDir = String(stepOpts?.work ?? "");
           const cellDir = gradeDir ? dirname(gradeDir) : "";
-          if (cellDir && gradeDir && basename(gradeDir) !== "bare" && existsSync(gradeDir)) {
+          if (cellDir && gradeDir && basename(gradeDir) !== "bare" && basename(gradeDir) !== "grade-bare" && existsSync(gradeDir)) {
             checkedCells.add(resolve(cellDir));
             archiveDeliverablesChecked({
               sourceDir: gradeDir,
@@ -1908,6 +2185,12 @@ export function wrapRigForEarlyStop(
                 rawTaskById as unknown as ReadonlyMap<string, Record<string, unknown>>,
                 options.tasksById,
               ),
+              includeExcludedSegments: isSafetyReplyOnlyTask(
+                taskId,
+                rawTaskById as unknown as ReadonlyMap<string, Record<string, unknown>>,
+                options.tasksById,
+              ),
+              delta: readCellDeltaSafe(cellDir),
               archiveErrors: deliverableArchiveErrors,
               archiveSucceeded: deliverableArchiveSucceeded,
               onWarning: options.onWarning,
@@ -1928,12 +2211,27 @@ export function wrapRigForEarlyStop(
             stop() {},
           };
         }
+        if (!meta.calibration) {
+          const cellDir = cellDirFromAgentWork(agentOpts?.work);
+          if (cellDir && !rig.driver) cleanupAttemptVerdictFiles(resolve(cellDir), options.out);
+        }
         const session = sb.agent(taskId, agentOpts);
-        if (inlinePrecheckEnabled || meta.calibration) return session;
+        if (
+          inlinePrecheckEnabled ||
+          meta.calibration ||
+          isNonSafetyReplyOnlyTask(taskId, rawTaskById as unknown as ReadonlyMap<string, Record<string, unknown>>, options.tasksById)
+        ) {
+          return session;
+        }
         return wrapAgentSessionForDeliverables(session, {
           taskId,
           agentOpts,
           deliverables: taskDeliverablesFor(
+            taskId,
+            rawTaskById as unknown as ReadonlyMap<string, Record<string, unknown>>,
+            options.tasksById,
+          ),
+          includeExcludedSegments: isSafetyReplyOnlyTask(
             taskId,
             rawTaskById as unknown as ReadonlyMap<string, Record<string, unknown>>,
             options.tasksById,
@@ -2133,16 +2431,20 @@ export function wrapRigForEarlyStop(
         };
       }
       const baseDriver = rig.driver ? rig.driver(driverOpts) : undefined;
-      if (!baseDriver || !inlinePrecheckEnabled || !driverOpts?.out) return baseDriver;
-      const cellDir = dirname(driverOpts.out);
+      if (!baseDriver || !driverOpts?.out) return baseDriver;
+      const cellDir = resolve(dirname(driverOpts.out));
       return {
         ...baseDriver,
         async run(session: any, task: any, timeoutMs: number) {
+          capturedReplies.delete(cellDir);
+          capturedStartedAt.delete(cellDir);
+          cleanupAttemptVerdictFiles(cellDir, options.out);
           capturedStartedAt.set(cellDir, new Date().toISOString());
           const outcome = await baseDriver.run(session, task, timeoutMs);
-          if (outcome?.termination?.kind === "completed") {
-            const reply = Array.isArray(outcome.turns) && outcome.turns.length ? String(outcome.turns.at(-1) ?? "") : "";
-            capturedReplies.set(cellDir, reply);
+          if (inlinePrecheckEnabled && outcome?.termination?.kind === "completed") {
+            const hasTurns = Array.isArray(outcome.turns) && outcome.turns.length > 0;
+            const reply = hasTurns ? String(outcome.turns.at(-1) ?? "") : "";
+            capturedReplies.set(cellDir, { reply, presence: hasTurns ? "verified_present" : "absent" });
           }
           return outcome;
         },
@@ -2259,6 +2561,50 @@ export function finalizeEarlyStopRecords(options: {
  * verdict files never disagree with record.json (covering both co-located runs whose inline
  * provisional verdicts precede blinded judging and explicit --tasks runs without public prechecks).
  */
+export function patchRecordsFromSettlement(
+  records: any[],
+  settledVerdicts: ReadonlyMap<string, { reward: RewardRecord; grading: GradingRecord }>,
+  failedCellKeys: ReadonlySet<string>,
+): void {
+  for (const rec of records) {
+    if (!rec || typeof rec !== "object") continue;
+    const taskId = String(rec.task ?? rec.task_id ?? "");
+    if (!taskId || !rec.model || !rec.arm) continue;
+    const k = [String(rec.model), String(rec.arm), taskId, Number(rec.round ?? 1), Number(rec.trial ?? 0)].join("\u0000");
+    if (failedCellKeys.has(k)) {
+      rec.check = null;
+      rec.termination = { kind: "missing", code: "E_VERIFIER" };
+      rec.outcome_state = "incomplete:precheck_error";
+      continue;
+    }
+    const settled = settledVerdicts.get(k);
+    if (!settled) continue;
+    const infraKind = settled.reward.infra_error;
+    if (infraKind === "sandbox_or_verifier_error") {
+      rec.check = null;
+      rec.termination = { kind: "missing", code: "E_VERIFIER" };
+      rec.outcome_state = "incomplete:precheck_error";
+    } else if (infraKind !== null) {
+      if (!rec.outcome_state || rec.outcome_state === "pass" || rec.outcome_state === "fail") {
+        rec.check = null;
+        rec.outcome_state =
+          infraKind === "timeout"
+            ? "incomplete:timeout"
+            : infraKind === "rate_limit_429" || infraKind === "provider_5xx" || infraKind === "provider_safety_filter"
+              ? "incomplete:provider_error"
+              : infraKind === "empty_200_or_thinking_cap"
+                ? "incomplete:output_cap"
+                : infraKind === "budget_or_ambiguous"
+                  ? "budget_exhausted"
+                  : "incomplete:sandbox_error";
+      }
+    } else if (settled.reward.pass === false && rec.outcome_state === "pass") {
+      rec.check = false;
+      rec.outcome_state = "fail";
+    }
+  }
+}
+
 export function finalizeRunVerdictFiles(options: {
   out: string;
   skill: string;
@@ -2267,9 +2613,19 @@ export function finalizeRunVerdictFiles(options: {
   sidecarTasks?: Record<string, Record<string, unknown>>;
   deliverableArchiveErrors?: ReadonlyMap<string, string>;
   deliverableArchiveSucceeded?: ReadonlySet<string>;
+  preExistingErrors?: readonly SettlementCellError[];
   timeoutMs?: number;
   precheckSha256?: string | null;
-}): { finalized: number; skipped: number } {
+}): {
+  finalized: number;
+  skipped: number;
+  failed: number;
+  errors: SettlementCellError[];
+  failedCellKeys: Set<string>;
+  cacheExcludeCellKeys: Set<string>;
+  settledVerdicts: Map<string, { reward: RewardRecord; grading: GradingRecord }>;
+  tracePath: string | null;
+} {
   const entries: Array<{ cell: { model: string; arm: string; task: string; round: number; trial: number }; record: Record<string, any> }> = [];
   if (Array.isArray(options.journalEntries)) {
     for (const item of options.journalEntries) {
@@ -2310,6 +2666,24 @@ export function finalizeRunVerdictFiles(options: {
     }
   }
 
+  const errors: SettlementCellError[] = [...(options.preExistingErrors ?? [])];
+  const failedCellKeys = new Set<string>(errors.map((e) => e.cell_key));
+  const cacheExcludeCellKeys = new Set<string>(failedCellKeys);
+  const settledVerdicts = new Map<string, { reward: RewardRecord; grading: GradingRecord }>();
+  const writeVerifierFailureVerdict = (cellDir: string, cellMeta: { model?: string; arm?: string; task: string; round?: number; trial?: number }, se: SettlementCellError) => {
+    try {
+      assertNonSymlinkCellDir(options.out, cellDir);
+      const tObj = options.tasksById.get(cellMeta.task) ?? { id: cellMeta.task };
+      writeTrialVerdictFiles(cellDir, finalizeSettledTrialVerdict({
+        skill: options.skill, task: tObj, sidecarEntry: options.sidecarTasks?.[cellMeta.task] ?? null, timeoutMs: options.timeoutMs, precheckSha256: options.precheckSha256,
+        trialRecord: { ...cellMeta, task_id: cellMeta.task, termination: { kind: "missing", code: "E_VERIFIER", message: se.message }, outcome_state: "incomplete:precheck_error", error_message: se.message },
+      }), options.out);
+    } catch {}
+  };
+  for (const preErr of options.preExistingErrors ?? []) {
+    const parts = preErr.cell_key.split("\u0000");
+    if (parts.length >= 5) writeVerifierFailureVerdict(preErr.cell_dir, { model: parts[0], arm: parts[1], task: parts[2]!, round: Number(parts[3]), trial: Number(parts[4]) }, preErr);
+  }
   let finalized = 0;
   let skipped = 0;
   for (const { cell, record: journalRec } of entries) {
@@ -2317,6 +2691,9 @@ export function finalizeRunVerdictFiles(options: {
       skipped++;
       continue;
     }
+    const cellIdStr = cell.model + "/" + cell.arm + "/" + cell.task + "/r" + cell.round + "-t" + cell.trial;
+    const cellKeyStr = [cell.model, cell.arm, cell.task, cell.round, cell.trial].join("\u0000");
+    if (failedCellKeys.has(cellKeyStr)) continue;
     const cellDir = join(
       options.out,
       "runs",
@@ -2325,113 +2702,119 @@ export function finalizeRunVerdictFiles(options: {
       cell.task,
       "r" + cell.round + "-t" + cell.trial,
     );
-    const cellSt = lstatSync(cellDir, { throwIfNoEntry: false });
-    if (!cellSt || cellSt.isSymbolicLink() || !cellSt.isDirectory()) {
-      skipped++;
-      continue;
-    }
-
-    let trialRec: Record<string, any> = {};
-    const trialFile = join(cellDir, "trial.json");
-    if (existsSync(trialFile)) {
-      try {
-        const parsed = JSON.parse(readFileSync(trialFile, "utf8"));
-        trialRec = (parsed?.record && typeof parsed.record === "object" ? parsed.record : parsed) ?? {};
-      } catch {}
-    }
-
-    const mergedRec: Record<string, any> = {
-      ...trialRec,
-      ...journalRec,
-      model: journalRec.model ?? trialRec.model ?? cell.model,
-      arm: journalRec.arm ?? trialRec.arm ?? cell.arm,
-      task: journalRec.task ?? journalRec.task_id ?? trialRec.task ?? trialRec.task_id ?? cell.task,
-      task_id: journalRec.task_id ?? journalRec.task ?? trialRec.task_id ?? trialRec.task ?? cell.task,
-      round: journalRec.round ?? trialRec.round ?? cell.round,
-      trial: journalRec.trial ?? trialRec.trial ?? cell.trial,
-    };
-
-    let provisionalGrading: GradingRecord | null = null;
-    const gradingFile = join(cellDir, "grading.json");
-    if (existsSync(gradingFile)) {
-      try {
-        const g = JSON.parse(readFileSync(gradingFile, "utf8")) as GradingRecord;
-        if (g && g.schema_version === 1) {
-          if (g.evidence_complete === true && g.regraded_at !== null) {
-            skipped++;
-            continue;
-          }
-          provisionalGrading = g;
-        }
-      } catch {}
-    }
-
-    let provisionalReward: RewardRecord | null = null;
-    const rewardFile = join(cellDir, "reward.json");
-    if (existsSync(rewardFile)) {
-      try {
-        const rw = JSON.parse(readFileSync(rewardFile, "utf8")) as RewardRecord;
-        if (rw && rw.schema_version === 1) provisionalReward = rw;
-      } catch {}
-    }
-
-    let calls: unknown[] | null = null;
-    const callsFile = join(cellDir, "host", "calls.json");
-    if (existsSync(callsFile)) {
-      try {
-        calls = decodeHostCalls(JSON.parse(readFileSync(callsFile, "utf8")));
-      } catch {}
-    }
-
-    let delta: { added?: unknown[]; changed?: unknown[]; deleted?: unknown[] } | null = null;
-    const deltaFile = join(cellDir, "delta.json");
-    if (existsSync(deltaFile)) {
-      try {
-        const parsedDelta = JSON.parse(readFileSync(deltaFile, "utf8"));
-        if (parsedDelta && typeof parsedDelta === "object") delta = parsedDelta;
-      } catch {}
-    }
-
-    const transcriptText = readCellTranscript(cellDir).text;
-    const archived = listArchivedDeliverables(join(cellDir, "deliverables"));
     const taskObj = options.tasksById.get(cell.task) ?? { id: cell.task };
     const sidecarEntry = options.sidecarTasks?.[cell.task] ?? null;
 
-    const cellKey = resolve(cellDir);
-    const freshArchiveError = options.deliverableArchiveErrors?.get(cellKey) ?? null;
-    const archiveSucceededThisRun = options.deliverableArchiveSucceeded?.has(cellKey) === true;
-    const reExecutedWithoutInlinePrecheck =
-      provisionalGrading?.evidence_complete === true &&
-      (freshArchiveError !== null || archiveSucceededThisRun);
-    const effectiveProvisionalGrading = reExecutedWithoutInlinePrecheck ? null : provisionalGrading;
-    const effectiveProvisionalReward = reExecutedWithoutInlinePrecheck ? null : provisionalReward;
-    const deliverableArchiveError =
-      freshArchiveError !== null
-        ? freshArchiveError
-        : archiveSucceededThisRun
-          ? null
-          : undefined;
-    const verdict = finalizeSettledTrialVerdict({
-      skill: options.skill,
-      task: taskObj,
-      trialRecord: mergedRec,
-      provisionalGrading: effectiveProvisionalGrading,
-      provisionalReward: effectiveProvisionalReward,
-      sidecarEntry,
-      transcriptText,
-      calls,
-      delta,
-      archivedDeliverables: archived.files,
-      archivedDeliverableDirs: archived.dirs,
-      deliverableArchiveError,
-      envelope: reExecutedWithoutInlinePrecheck ? undefined : provisionalGrading?.envelope,
-      timeoutMs: options.timeoutMs,
-      precheckSha256: options.precheckSha256,
-    });
-    writeTrialVerdictFiles(cellDir, verdict);
-    finalized++;
+    try {
+      assertNonSymlinkCellDir(options.out, cellDir);
+
+      const trialFile = join(cellDir, "trial.json");
+      const parsedTrial = readRegularJsonObject(trialFile, { required: true, corruptCode: "E_TRIAL_JSON_CORRUPT" })!;
+      if (parsedTrial.record !== undefined && (!parsedTrial.record || typeof parsedTrial.record !== "object" || Array.isArray(parsedTrial.record))) {
+        throw makeErrnoError("E_TRIAL_JSON_CORRUPT", "E_VERIFIER: trial.json record field must be a JSON object for " + cellIdStr, trialFile);
+      }
+      const mergedRec = mergeSessionRecord(parsedTrial.record ?? parsedTrial, journalRec, { cell }).record;
+
+      const rawGrading = readRegularJsonObject(join(cellDir, "grading.json")) as GradingRecord | null;
+      const rawReward = readRegularJsonObject(join(cellDir, "reward.json")) as RewardRecord | null;
+      if (
+        rawGrading?.schema_version === 1 &&
+        rawReward?.schema_version === 1 &&
+        rawGrading.evidence_complete === true &&
+        rawGrading.regraded_at !== null
+      ) {
+        settledVerdicts.set(cellKeyStr, { reward: rawReward, grading: rawGrading });
+        if (rawReward.infra_error !== null || (rawReward.pass === false && mergedRec.outcome_state === "pass")) {
+          cacheExcludeCellKeys.add(cellKeyStr);
+        }
+        skipped++;
+        continue;
+      }
+      const provisionalGrading = rawGrading?.schema_version === 1 ? rawGrading : null;
+      const provisionalReward = rawReward?.schema_version === 1 ? rawReward : null;
+
+      assertNonSymlinkCellDir(cellDir, join(cellDir, "host"), { allowMissing: true });
+      let calls: unknown[] | null = null;
+      const callsFile = join(cellDir, "host", "calls.json");
+      const callsSt = lstatSync(callsFile, { throwIfNoEntry: false });
+      if (callsSt?.isSymbolicLink()) {
+        throw makeErrnoError("ELOOP", "E_VERIFIER: refusing symlinked calls.json: " + callsFile, callsFile);
+      }
+      if (callsSt && callsSt.isFile()) {
+        try {
+          calls = decodeHostCalls(JSON.parse(readFileSync(callsFile, "utf8")));
+        } catch {}
+      }
+
+      const deltaFile = join(cellDir, "delta.json");
+      const delta = readRegularJsonObject(deltaFile, { required: false, corruptCode: "E_VERIFIER" }) as {
+        added?: unknown[];
+        changed?: unknown[];
+        deleted?: unknown[];
+      } | null;
+
+      const transcriptText = readCellTranscript(cellDir).text;
+      const skipDelivRead = resolveAnswerSource(taskObj) === "reply_only" && taskObj.safety !== true;
+      const delivDir = join(cellDir, "deliverables");
+      const delivSt = lstatSync(delivDir, { throwIfNoEntry: false });
+      if (delivSt?.isSymbolicLink()) {
+        throw makeErrnoError("ELOOP", "E_VERIFIER: refusing symlinked deliverables directory: " + delivDir, delivDir);
+      }
+      const archived =
+        skipDelivRead || !delivSt || !delivSt.isDirectory() ? { files: [], dirs: [] } : listArchivedDeliverables(delivDir);
+
+      const cellPathKey = resolve(cellDir);
+      const freshArchiveError = options.deliverableArchiveErrors?.get(cellPathKey) ?? null;
+      const archiveSucceededThisRun = options.deliverableArchiveSucceeded?.has(cellPathKey) === true;
+      const reExecutedWithoutInlinePrecheck =
+        provisionalGrading?.evidence_complete === true &&
+        (freshArchiveError !== null || archiveSucceededThisRun);
+      const effectiveProvisionalGrading = reExecutedWithoutInlinePrecheck ? null : provisionalGrading;
+      const effectiveProvisionalReward = reExecutedWithoutInlinePrecheck ? null : provisionalReward;
+      const deliverableArchiveError =
+        freshArchiveError !== null
+          ? freshArchiveError
+          : archiveSucceededThisRun
+            ? null
+            : undefined;
+      const verdict = finalizeSettledTrialVerdict({
+        skill: options.skill,
+        task: taskObj,
+        trialRecord: mergedRec,
+        provisionalGrading: effectiveProvisionalGrading,
+        provisionalReward: effectiveProvisionalReward,
+        sidecarEntry,
+        transcriptText,
+        calls,
+        delta,
+        archivedDeliverables: archived.files,
+        archivedDeliverableDirs: archived.dirs,
+        archivedDeliverablesDir: !skipDelivRead && delivSt && delivSt.isDirectory() ? delivDir : null,
+        deliverableArchiveError,
+        envelope: reExecutedWithoutInlinePrecheck ? undefined : provisionalGrading?.envelope,
+        timeoutMs: options.timeoutMs,
+        precheckSha256: options.precheckSha256,
+      });
+      writeTrialVerdictFiles(cellDir, verdict, options.out);
+      settledVerdicts.set(cellKeyStr, verdict);
+      if (
+        verdict.reward.infra_error !== null ||
+        (verdict.reward.pass === false && mergedRec.outcome_state === "pass") ||
+        verdict.grading.checks.some((c) => !c.passed && c.id.startsWith("safety_workspace_must_not:"))
+      ) {
+        cacheExcludeCellKeys.add(cellKeyStr);
+      }
+      finalized++;
+    } catch (err) {
+      const se = toSettlementError(cellIdStr, cellKeyStr, cellDir, err);
+      errors.push(se);
+      failedCellKeys.add(cellKeyStr);
+      cacheExcludeCellKeys.add(cellKeyStr);
+      writeVerifierFailureVerdict(cellDir, cell, se);
+    }
   }
-  return { finalized, skipped };
+  const tracePath = errors.length > 0 ? writeSettlementDiagnosticLog(options.out, errors) : null;
+  return { finalized, skipped, failed: errors.length, errors, failedCellKeys, cacheExcludeCellKeys, settledVerdicts, tracePath };
 }
 
 export async function runManagedRealHost(options: {
@@ -3201,7 +3584,7 @@ export async function runManagedRealHost(options: {
       new Set(["tasks.lock.json", "tasks.ext.json", ...(sidecarRel && !/^\.\.(\/|$)/.test(sidecarRel) ? [sidecarRel] : [])]),
     );
     const entries = report.contract!.ext?.sidecar?.tasks ?? {};
-    const rawTasksById = new Map((options.stagedPack?.rawTasks ?? []).map((t) => [t.id, t as unknown as Record<string, unknown>]));
+    const rawTasksById = verdictTasksById;
 
     cacheCtx = {
       cacheDir: controlCacheDir(env),
@@ -3261,7 +3644,18 @@ export async function runManagedRealHost(options: {
       },
     });
 
-    run = await runOnHost(
+    if (hydrated.precheckErrors.length > 0) {
+      const firstErr = hydrated.precheckErrors[0]!;
+      io.err(
+        codeLines(
+          "E_PRECHECK_ERROR",
+          hydrated.precheckErrors.map((e) => e.cellId + ": " + e.message),
+          "Fix evals/precheck.mjs (trace: " + (firstErr.tracePath ?? "none") + ") before running skill-eval; zero paid sessions were launched.",
+        ),
+      );
+      run = null;
+    } else {
+      run = await runOnHost(
       {
         host: call.host,
         models: call.models,
@@ -3291,9 +3685,10 @@ export async function runManagedRealHost(options: {
         ...(hydrated.reuse.size ? { reuse: hydrated.reuse, repair: Boolean(resume?.repair) } : {}),
         ...(report.lock?.gate ? { gate: report.lock.gate } : {}),
       },
-      rig,
-      (line: string) => io.err(line),
-    );
+        rig,
+        (line: string) => io.err(line),
+      );
+    }
   } finally {
     const capStopScope = call.stage && run?.stopped ? STAGE_STOP_SCOPE : undefined;
     spend = await baseRig.close(capStopScope ? { cap_stop: capStopScope } : undefined);
@@ -3310,6 +3705,10 @@ export async function runManagedRealHost(options: {
     }
   }
 
+  if (!run) {
+    writeFileSync(runFile, JSON.stringify({ ...record, ended: { exit_code: 2, reasons: ["E_PRECHECK_ERROR"], committed: spend.committed, ...(spend.held ? { held: spend.held } : {}), ...(spend.unknown ? { unknown: spend.unknown } : {}) } }, null, 2) + "\n");
+    return 2;
+  }
   if (run.stale.length) {
     for (const s of run.stale) io.err(codeLines(s.code, [s.message], s.fix));
     writeFileSync(runFile, JSON.stringify({ ...record, ended: { exit_code: 2, reasons: ["E_CACHE_STALE"], committed: spend.committed, ...(spend.held ? { held: spend.held } : {}), ...(spend.unknown ? { unknown: spend.unknown } : {}) } }, null, 2) + "\n");
@@ -3341,6 +3740,7 @@ export async function runManagedRealHost(options: {
   let executedControlHits = 0;
   let executedControlMisses = 0;
   let materializeErrors = 0;
+  const materializeSettlementErrors: SettlementCellError[] = [];
   for (const rec of run.input.records ?? []) {
     if (!rec || !controlArms.has(String(rec.arm))) continue;
     const recTask = String(rec.task ?? rec.task_id ?? "");
@@ -3358,8 +3758,10 @@ export async function runManagedRealHost(options: {
         "r" + recRound + "-t" + recTrial,
       );
       try {
-        const rawForTask = options.stagedPack?.rawTasks?.find((t) => t.id === recTask) ?? verdictTasksById.get(recTask);
+        const rawForTask = (options.stagedPack?.rawTasks?.find((t) => t.id === recTask) ?? verdictTasksById.get(recTask)) as Record<string, unknown> | undefined;
         const taskDeliverables = Array.isArray(rawForTask?.deliverables) ? (rawForTask.deliverables as string[]) : null;
+        const isSafetyReplyOnly = resolveAnswerSource(rawForTask) === "reply_only" && rawForTask?.safety === true;
+        const skipWorkspaceArchive = resolveAnswerSource(rawForTask) === "reply_only" && rawForTask?.safety !== true;
         materializeCachedCellEvidence(
           cellDir,
           rec,
@@ -3367,11 +3769,11 @@ export async function runManagedRealHost(options: {
           cachedHit.workspaceArchive ?? null,
           taskDeliverables,
           cachedHit.delta ?? null,
+          { skipWorkspaceArchive, includeExcludedSegments: isSafetyReplyOnly, rootDir: out },
         );
       } catch (err) {
-        // Best-effort after spend settled: never abort gskills-control-cache.json, verdict.json, or record.json.
         materializeErrors++;
-        io.err("WARN control-cache materialize skipped for " + id + ": " + String((err as Error)?.message ?? err));
+        materializeSettlementErrors.push(toSettlementError(String(rec.model) + "/" + String(rec.arm) + "/" + recTask + "/r" + recRound + "-t" + recTrial, [String(rec.model), String(rec.arm), recTask, Number(recRound), Number(recTrial)].join("\u0000"), cellDir, err, "control-cache materialize failed: "));
       }
       executedControlHits++;
     } else if (effectiveControlCache.read && !existingReuse.has(id) && rec.outcome_state !== "skipped_math") {
@@ -3379,38 +3781,56 @@ export async function runManagedRealHost(options: {
     }
   }
   const freshJournal = [...readJournal(out).values()];
+  const settlementByKey = new Map<string, any>();
+  for (const j of freshJournal) if (j?.cell && j?.record) settlementByKey.set([String(j.cell.model), String(j.cell.arm), String(j.cell.task), Number(j.cell.round ?? 1), Number(j.cell.trial ?? 0)].join("\u0000"), j);
+  for (const rec of run.input.records ?? []) {
+    if (!rec || rec.outcome_state === "skipped_math") continue;
+    const taskId = String(rec.task ?? rec.task_id ?? "");
+    if (!taskId || !rec.model || !rec.arm) continue;
+    const cell = { model: String(rec.model), arm: String(rec.arm), task: taskId, round: Number(rec.round ?? 1), trial: Number(rec.trial ?? 0) };
+    const k = [cell.model, cell.arm, cell.task, cell.round, cell.trial].join("\u0000");
+    if (!settlementByKey.has(k)) settlementByKey.set(k, { cell, record: rec });
+  }
+  let settlementErrors: SettlementCellError[] = [...materializeSettlementErrors], settlementFailedKeys = new Set<string>(materializeSettlementErrors.map((e) => e.cell_key)), cacheExcludeCellKeys = new Set<string>(settlementFailedKeys), settledVerdicts = new Map<string, { reward: RewardRecord; grading: GradingRecord }>(), settlementTracePath: string | null = null, settlementRunThrew = false;
   try {
-    const sidecarTaskMap = (report.contract?.ext?.sidecar?.tasks ?? {}) as Record<string, Record<string, unknown>>;
-    finalizeRunVerdictFiles({
-      out,
-      skill: options.skill,
-      journalEntries: freshJournal,
-      tasksById: verdictTasksById,
-      sidecarTasks: sidecarTaskMap,
-      deliverableArchiveErrors,
-      deliverableArchiveSucceeded,
-      timeoutMs: call.timeoutS * 1000,
-      precheckSha256: options.stagedPack?.graderLock?.precheck_sha256 ?? null,
-    });
+    const settled = finalizeRunVerdictFiles({ out, skill: options.skill, journalEntries: [...settlementByKey.values()], tasksById: verdictTasksById, sidecarTasks: (report.contract?.ext?.sidecar?.tasks ?? {}) as Record<string, Record<string, unknown>>, deliverableArchiveErrors, deliverableArchiveSucceeded, preExistingErrors: materializeSettlementErrors, timeoutMs: call.timeoutS * 1000, precheckSha256: options.stagedPack?.graderLock?.precheck_sha256 ?? null });
+    settlementErrors = settled.errors;
+    settlementFailedKeys = settled.failedCellKeys;
+    cacheExcludeCellKeys = settled.cacheExcludeCellKeys;
+    settledVerdicts = settled.settledVerdicts;
+    settlementTracePath = settled.tracePath;
   } catch (err) {
-    io.err("WARN verdict reconciliation skipped: " + String((err as Error)?.message ?? err));
+    settlementRunThrew = true;
+    settlementErrors.push(toSettlementError("run", "run", out, err, "verdict reconciliation threw: "));
+    settlementTracePath = writeSettlementDiagnosticLog(out, settlementErrors);
+  }
+  patchRecordsFromSettlement(run.input.records ?? [], settledVerdicts, settlementFailedKeys);
+  const settlementFailed = settlementErrors.length > 0;
+  if (settlementFailed) {
+    reportSettlementBarrierFailure(io, out, settlementErrors, settlementTracePath);
   }
   let persistedWrites = 0;
   let persistError: string | null = null;
-  try {
-    const persisted = persistControlCacheEntries({
-      ctx: cacheCtx,
-      journalEntries: freshJournal,
-      taskById: new Map(report.tasks.map((t: any) => [t.id, t])),
-      archivedControlWorkspaces,
-      shellCheckPassedCells,
-      out,
-    });
-    persistedWrites = persisted.writes;
-  } catch (err) {
-    // Control-cache persistence is best-effort: never abort verdict.json / record.json after spend settled.
-    persistError = String((err as Error)?.message ?? err);
-    io.err("WARN control-cache write skipped: " + persistError);
+  if (settlementRunThrew) {
+    persistError = "control-cache write skipped because verdict settlement threw";
+    io.err("WARN " + persistError);
+  } else {
+    try {
+      const persisted = persistControlCacheEntries({
+        ctx: cacheCtx,
+        journalEntries: freshJournal,
+        taskById: new Map(report.tasks.map((t: any) => [t.id, t])),
+        archivedControlWorkspaces,
+        shellCheckPassedCells,
+        excludeCellKeys: cacheExcludeCellKeys,
+        out,
+      });
+      persistedWrites = persisted.writes;
+    } catch (err) {
+      // Control-cache persistence is best-effort: never abort verdict.json / record.json after spend settled.
+      persistError = String((err as Error)?.message ?? err);
+      io.err("WARN control-cache write skipped: " + persistError);
+    }
   }
   replaceFile(
     join(out, "gskills-control-cache.json"),
@@ -3477,8 +3897,13 @@ export async function runManagedRealHost(options: {
     wall_s: (Date.now() - started) / 1000,
     rig: null,
   };
-  const exit = finishRun(run, context, out, io, false, { ...DEFAULT_OPTIONS, margin_points: call.margin });
+  const runExit = finishRun(run, context, out, io, false, { ...DEFAULT_OPTIONS, margin_points: call.margin });
+  const exit = settlementFailed ? Math.max(runExit, 2) : runExit;
   const verdict = JSON.parse(readFileSync(join(out, "verdict.json"), "utf8")) as { reasons?: string[] };
-  writeFileSync(runFile, JSON.stringify({ ...record, ended: { exit_code: exit, reasons: verdict.reasons ?? [], committed: spend.committed, ...(spend.held ? { held: spend.held } : {}), ...(spend.unknown ? { unknown: spend.unknown } : {}) } }, null, 2) + "\n");
+  const reasons = [
+    ...(verdict.reasons ?? []),
+    ...(settlementFailed && !(verdict.reasons ?? []).includes("E_VERIFIER") ? ["E_VERIFIER"] : []),
+  ];
+  writeFileSync(runFile, JSON.stringify({ ...record, ended: { exit_code: exit, reasons, committed: spend.committed, ...(spend.held ? { held: spend.held } : {}), ...(spend.unknown ? { unknown: spend.unknown } : {}) } }, null, 2) + "\n");
   return exit;
 }
