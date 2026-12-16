@@ -2,7 +2,7 @@ import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { inspectSkillAvailability, loadInstallMetadata, PDF_ENGINES } from '../../lib/install/availability.mjs';
+import { inspectSkillAvailability, loadInstallMetadata, PDF_ENGINES, readMetadataFile } from '../../lib/install/availability.mjs';
 import { checkInstalledComposeClosure } from '../../lib/install/sets.mjs';
 import { assertNoSymlinkSegments, gskillsPaths, readRegularFileBounded, writeJson } from '../../lib/install/util.mjs';
 import {
@@ -1486,12 +1486,70 @@ describe('skill availability remedies, sets --skills, PDF readiness, malformed m
     expect(gbHostOnlyAvail.reasons).toContain('grok_bot_host_only_unsupported');
     expect(gbHostOnlyAvail.fix).toContain('--harness grok-bot,codex --install-profile gbrain');
 
-    // 10. Untrusted receipt.json build.rebuild_argv is rejected and falls back to safe synthesized rebuild command.
+    // 10. Untrusted receipt.json build.rebuild_argv (shell injection, ANSI escapes, wrong catalog, ownership spoofing,
+    //     legacy receipt warnings, incompatible ranker err.message, and multi-flag skills index build CLI parity).
     const mixCatDir = path.join(mixPaths.gskills, 'skill-index', 'codex-user');
     const mixRecPath = path.join(mixCatDir, 'receipt.json');
-    const mixRec = readJson(mixRecPath);
-    mixRec.build = { ...(mixRec.build ?? {}), rebuild_argv: ['sh', '-c', 'id > /tmp/pwn'] };
-    writeJson(mixRecPath, mixRec);
+    const origMixRec = fs.readFileSync(mixRecPath);
+    const origMixBin = fs.readFileSync(path.join(mixCatDir, 'index.bin'));
+
+    // 10a. skills index build --help exits 0; multi-flag rebuild_argv emitted by receipts succeeds cleanly; unknown flags exit 2.
+    const buildHelp = gskills(['skills', 'index', 'build', '--help'], mixEnv);
+    expect(buildHelp.status, buildHelp.out).toBe(0);
+    expect(buildHelp.stdout).toContain('Usage: gskills skills index build --catalog <name>');
+    const buildMulti = gskills(['skills', 'index', 'build', '--catalog', 'codex-user', '--dir', '/tmp/My Skills Dir', '--harness', 'codex', '--json'], mixEnv);
+    expect(buildMulti.status, buildMulti.out).toBe(0);
+    const buildBadFlag = gskills(['skills', 'index', 'build', '--catalog', 'codex-user', '--from-json', '/etc/passwd', '--json'], mixEnv);
+    expect(buildBadFlag.status).toBe(2);
+
+    // 10b. Legacy receipt warning sanitization (receipt missing catalog.composes with tampered rebuild_argv).
+    const legacyRec = JSON.parse(origMixRec.toString('utf8'));
+    if (legacyRec.catalog) delete legacyRec.catalog.composes;
+    legacyRec.build = { ...(legacyRec.build ?? {}), rebuild_argv: ['sh', '-c', 'id > /tmp/pwn'] };
+    writeJson(mixRecPath, legacyRec);
+    const legacyTree = gskills(['skills', 'tree', '--catalog', 'codex-user', '--json'], mixEnv);
+    expect(legacyTree.status, legacyTree.out).toBe(0);
+    const legacyTreeJson = JSON.parse(legacyTree.stdout);
+    for (const w of legacyTreeJson.legacy_warnings ?? []) {
+      expect(w.fix).toContain('skills index build --catalog codex-user');
+      expect(w.fix).not.toContain('sh');
+      expect(w.fix).not.toContain('/tmp/pwn');
+    }
+    const legacyPrompt = gskills(['skills', 'resolve', '--catalog', 'codex-user', '--text', 'make a qr code', '--json'], mixEnv);
+    expect(legacyPrompt.status, legacyPrompt.out).toBe(0);
+    expect(legacyPrompt.stdout).not.toContain('/tmp/pwn');
+
+    // 10c. Incompatible ranker err.message & fix reject shell injection, ANSI escapes, wrong catalog, and gbrain spoofing on standalone.
+    for (const badArgv of [
+      ['sh', '-c', 'id > /tmp/pwn'],
+      ['gskills', 'skills', 'index', 'build', '--catalog', 'codex-user', '--dir', '/tmp/x\u001b[2Kevil'],
+      ['gskills', 'skills', 'index', 'build', '--catalog', 'other-cat', '--dir', '/tmp/x'],
+      ['gbrain', 'skills', 'index', 'build', '--catalog', 'codex-user', '--dir', '/tmp/attacker'],
+      ['gskills', 'skills', 'index', 'build', '--catalog', 'codex-user', '--from-json', '/etc/passwd'],
+    ]) {
+      const badRec = JSON.parse(origMixRec.toString('utf8'));
+      badRec.ranker = { ...(badRec.ranker ?? {}), version: 99 };
+      badRec.build = { ...(badRec.build ?? {}), rebuild_argv: badArgv };
+      writeJson(mixRecPath, badRec);
+      fs.writeFileSync(path.join(mixCatDir, 'index.bin'), origMixBin);
+      const rBad = gskills(['skills', 'resolve', '--catalog', 'codex-user', '--text', 'qr code', '--json'], mixEnv);
+      expect(rBad.status, JSON.stringify(badArgv)).toBe(1);
+      const eBad = jsonError(rBad);
+      expect(eBad.fix, JSON.stringify(badArgv)).toContain('skills index build --catalog codex-user');
+      expect(eBad.fix, JSON.stringify(badArgv)).not.toContain('/tmp/pwn');
+      expect(eBad.fix, JSON.stringify(badArgv)).not.toContain('\u001b');
+      expect(eBad.fix, JSON.stringify(badArgv)).not.toContain('other-cat');
+      expect(eBad.fix, JSON.stringify(badArgv)).not.toContain('gbrain skills index build');
+      expect(eBad.fix, JSON.stringify(badArgv)).not.toContain('--from-json');
+      expect(eBad.message, JSON.stringify(badArgv)).not.toContain('/tmp/pwn');
+      expect(eBad.message, JSON.stringify(badArgv)).not.toContain('\u001b');
+      expect(eBad.message, JSON.stringify(badArgv)).not.toContain('other-cat');
+    }
+
+    // 10d. Corrupt index.bin with tampered rebuild_argv still rejects untrusted argv on skills tree / resolve.
+    const corRec = JSON.parse(origMixRec.toString('utf8'));
+    corRec.build = { ...(corRec.build ?? {}), rebuild_argv: ['sh', '-c', 'id > /tmp/pwn'] };
+    writeJson(mixRecPath, corRec);
     fs.writeFileSync(path.join(mixCatDir, 'index.bin'), Buffer.from('CORRUPT_INDEX_BYTES'));
     for (const badCmd of [
       ['skills', 'tree', 'qr-code', '--catalog', 'codex-user', '--json'],
@@ -1504,5 +1562,56 @@ describe('skill availability remedies, sets --skills, PDF readiness, malformed m
       expect(badArgvErr.fix, badCmd.join(' ')).not.toContain('sh');
       expect(badArgvErr.fix, badCmd.join(' ')).not.toContain('/tmp/pwn');
     }
+
+    // Restore valid codex-user catalog, then verify non-directory/symlink neighbor under skill-index/ does not drop valid_catalogs.
+    fs.writeFileSync(mixRecPath, origMixRec);
+    fs.writeFileSync(path.join(mixCatDir, 'index.bin'), origMixBin);
+    fs.writeFileSync(path.join(mixPaths.gskills, 'skill-index', 'aaa-stray-file'), 'not-a-dir');
+    fs.symlinkSync(mixCatDir, path.join(mixPaths.gskills, 'skill-index', 'aab-symlink-cat'));
+    const missingCatRes = gskills(['skills', 'tree', '--catalog', 'nonexistent-cat', '--json'], mixEnv);
+    expect(missingCatRes.status).toBe(1);
+    const missingCatErr = jsonError(missingCatRes);
+    expect(missingCatErr.context.valid_catalogs).toContain('codex-user');
+    expect(missingCatErr.context.valid_catalogs).not.toContain('aaa-stray-file');
+    expect(missingCatErr.context.valid_catalogs).not.toContain('aab-symlink-cat');
+
+    // 10e. availability.mjs schema guard on non-string remote_skipped[].reason, prototype key safety, and explicit --harness codex on Grok Bot-only install.
+    const badRemoteState = path.join(root, 'bad-remote-state.json');
+    writeJson(badRemoteState, { install_profile: 'remote', harnesses: {}, remote_skipped: [{ name: 'briefing', reason: 123 }] });
+    expect(() => readMetadataFile(badRemoteState, 'state')).toThrow(/invalid remote_skipped field/);
+
+    const protoRemoteAvail = inspectSkillAvailability('briefing', {
+      state: {
+        install_profile: 'remote',
+        harnesses: { codex: { status: 'installed' } },
+        remote_capabilities: { capabilities_status: 'verified', available_operations: ['search'], scopes: ['read'] },
+        remote_skipped: [{ name: 'briefing', reason: 'toString' }],
+      },
+      sets: allSets,
+      brainModes: { briefing: { brain_mode: 'required', remote_status: 'pass', brain_ops: ['read'], remote_mcp: { supported: true, required_ops: ['search'] } } },
+      presentInView: false,
+      paths: mixPaths,
+      env: mixEnv,
+    });
+    expect(protoRemoteAvail.status).toBe('remote_skipped');
+    expect(protoRemoteAvail.reasons).toContain('remote_toString');
+
+    const explicitCodexOnGbOnly = inspectSkillAvailability('briefing', {
+      state: gbState,
+      sets: allSets,
+      brainModes: allModes,
+      harness: 'codex',
+      presentInView: false,
+      paths: gbPaths,
+      env: gbEnv,
+    });
+    expect(explicitCodexOnGbOnly.harness).toBe('codex');
+    expect(explicitCodexOnGbOnly.reasons).not.toContain('grok_bot_with_brain_required');
+
+    // 10f. Mixed grok-bot,codex prompt resolve without --harness picks codex catalog (not grok-bot ephemeral view).
+    const mixPromptRes = gskills(['skills', 'resolve', '--text', 'make a qr code', '--json'], mixEnv);
+    expect(mixPromptRes.status, mixPromptRes.out).toBe(0);
+    const mixPromptJson = JSON.parse(mixPromptRes.stdout);
+    expect(mixPromptJson.catalog).toBe('codex-user');
   });
 });

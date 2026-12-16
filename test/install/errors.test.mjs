@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from '
 import fs from 'node:fs';
 import path from 'node:path';
 import { mapResolverErrorToReadOnlyCliError } from '../../lib/install/compose-cli.mjs';
-import { CODES, GskillsError, reportError } from '../../lib/install/errors.mjs';
+import { CODES, GskillsError, reportError, scrubErrorText } from '../../lib/install/errors.mjs';
 import { bun, gskills, install, isolatedPath, jsonError, makeEnv as baseEnv, makeSource, REPO, run, shimBin, snapshot, tempDir, testDir } from './helpers.mjs';
 
 let n = 0;
@@ -396,6 +396,41 @@ describe('the error contract', () => {
     expect(envScrubErr.context.cause).toContain('API_KEY=[REDACTED]');
     expect(envScrubErr.context.cause).toContain('token_cap=500');
     expect(envScrubErr.context.cause).toContain('max_tokens=100');
+
+    // Escaped quotes, JSON-escaped env strings, truncated quotes, JSON/YAML colon secrets, Cookie/Basic/URL-@, and idempotency (no [REDACTED]]).
+    const edgeInputs = [
+      'https://example.com?api_key=' + envCanary + '&x=1',
+      'https://user:p@ss_' + envCanary + '@example.com/path',
+      JSON.stringify({ cmd: 'GBRAIN_API_KEY="' + envCanary + '"' }),
+      JSON.stringify({ cmd: 'GBRAIN_API_KEY="a\\"' + envCanary + '"' }),
+      'GBRAIN_API_KEY="a\\"' + envCanary + '"',
+      "GBRAIN_API_KEY='a'\\''" + envCanary + "'",
+      'GBRAIN_API_KEY="' + envCanary + '\nnext-line',
+      'GBRAIN_API_KEY="' + envCanary,
+      JSON.stringify({ GBRAIN_API_KEY: "abc'" + envCanary, token_count: 5 }),
+      '{"GBRAIN_API_KEY":"' + envCanary,
+      'GBRAIN_API_KEY: "' + envCanary + '"',
+      'GBRAIN_API_KEY: ' + envCanary,
+      'Cookie: session=' + envCanary + '; sid=abc',
+      '{"Cookie":"session=' + envCanary + '"}',
+      'Basic dXNlcjpzZWNyZXRfOTg3NjU=',
+      'invalid token: expected 3 parts; token_cap=500',
+    ];
+    const edgeResults = edgeInputs.map((inp) => {
+      const s1 = scrubErrorText(inp);
+      const s2 = scrubErrorText(s1);
+      return { inp, s1, s2 };
+    });
+    for (const r of edgeResults) {
+      expect(r.s1.includes(envCanary), JSON.stringify(r)).toBe(false);
+      expect(r.s1.includes('[REDACTED]]'), JSON.stringify(r)).toBe(false);
+      expect(r.s2, JSON.stringify(r)).toBe(r.s1);
+    }
+    expect(edgeResults[0].s1).toBe('https://example.com?api_key=[REDACTED]&x=1');
+    expect(edgeResults[1].s1).toBe('https://[REDACTED]@example.com/path');
+    expect(edgeResults[8].s1).toBe('{"GBRAIN_API_KEY":"[REDACTED]","token_count":5}');
+    expect(edgeResults[14].s1).toBe('Basic [REDACTED]');
+    expect(edgeResults[15].s1).toBe('invalid token: expected 3 parts; token_cap=500');
 
     expect(fs.existsSync(path.join(gskillsDir, 'traces'))).toBe(false);
     expect(snapshot(gskillsDir)).toEqual(before);
