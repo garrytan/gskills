@@ -976,7 +976,37 @@ export function applyBookIndexSurfacing(
     if (positivePrompt !== params.prompt && positiveTerms.length === 0 && !/[$@\/][A-Za-z0-9]/.test(positivePrompt)) {
       return { output: out, pending };
     }
-    const prohibitedIds = extractProhibitedSkillIds(prohibitedNegations, positivePrompt, opened.views, checkDeadline);
+    const bookScopeDocs = new Map<number, Set<number>>();
+    if (prohibitedNegations) {
+      const addScopeDoc = (cIdx: number, dIdx: number) => {
+        let set = bookScopeDocs.get(cIdx);
+        if (!set) { set = new Set(); bookScopeDocs.set(cIdx, set); }
+        set.add(dIdx);
+      };
+      for (const info of opened.found.values()) {
+        if (info.catalogIndex === undefined || info.docIndex === undefined) continue;
+        addScopeDoc(info.catalogIndex, info.docIndex);
+        if (info.hasComposes) {
+          const cmp = opened.views[info.catalogIndex]?.ix.meta(info.docIndex).cmp;
+          if (cmp?.length) {
+            for (const child of cmp) {
+              const childIds = child.id.startsWith('gsk:')
+                ? [child.id, child.id.slice(4)]
+                : !child.id.includes(':')
+                  ? [child.id, `gsk:${child.id}`]
+                  : [child.id];
+              for (let vc = 0; vc < opened.views.length; vc++) {
+                for (const cid of childIds) {
+                  const cd = opened.views[vc]!.ix.docOfId(cid, checkDeadline);
+                  if (cd >= 0) addScopeDoc(vc, cd);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    const prohibitedIds = extractProhibitedSkillIds(prohibitedNegations, positivePrompt, opened.views, checkDeadline, bookScopeDocs);
 
     // Mirror resolveSkills 50% pacing:
     // past 50% session spend with no skill suggestions, only strong title/slug matches qualify.
@@ -1111,7 +1141,7 @@ export function applyBookIndexSurfacing(
         ...(effectiveHostShadowed.size ? { hostShadowed: effectiveHostShadowed } : {}),
         ...(params.runtime?.hostShadowedReasons ? { hostShadowedReasons: params.runtime.hostShadowedReasons } : {}),
         ...(params.runtime?.rebuildCommandPrefix ? { rebuildCommandPrefix: params.runtime.rebuildCommandPrefix } : {}),
-        preloaded: new Set(params.preloaded ?? []),
+        preloaded: new Set((params.preloaded ?? []).filter(id => !prohibitedIds.has(id) && !(id.startsWith('gsk:') && prohibitedIds.has(id.slice(4))) && !(!id.includes(':') && prohibitedIds.has(`gsk:${id}`)))),
         namesOnly: false,
         depLast: sessionState.dep_last,
         check: checkDeadline,

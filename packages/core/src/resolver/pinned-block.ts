@@ -18,6 +18,7 @@ import { realpathSync } from 'node:fs';
 import { sep } from 'node:path';
 import { IndexReader } from './index-format.js';
 import { catalogFile, validCatalogName } from './paths.js';
+import { canonicalPluginSkillId } from './sources.js';
 
 export const PIN_LINE_MAX = 100;
 export const PIN_BLOCK_TOKEN_CAP = 600;
@@ -61,7 +62,7 @@ export function catalogSkillPaths(home: string, catalog: string): Map<string, st
 }
 
 /** A built catalog's skill paths, `audience: owner` ids, and optional composed child ids, or null when it has no readable index. */
-export function catalogSkills(home: string, catalog: string): { paths: Map<string, string>; ownerOnly: Set<string>; composes: Map<string, string[]>; requiredComposes: Map<string, string[]> } | null {
+export function catalogSkills(home: string, catalog: string): { paths: Map<string, string>; ownerOnly: Set<string>; composes: Map<string, string[]>; requiredComposes: Map<string, string[]>; canonicalIds: Map<string, string> } | null {
   if (!validCatalogName(catalog)) return null;
   let ix: IndexReader | null = null;
   try {
@@ -70,17 +71,20 @@ export function catalogSkills(home: string, catalog: string): { paths: Map<strin
     const ownerOnly = new Set<string>();
     const composes = new Map<string, string[]>();
     const requiredComposes = new Map<string, string[]>();
+    const canonicalIds = new Map<string, string>();
     for (let d = 0; d < ix.n; d++) {
       const m = ix.meta(d);
       paths.set(m.id, m.path ?? '');
       if (m.aud) ownerOnly.add(m.id);
+      const canon = canonicalPluginSkillId(m);
+      if (canon) canonicalIds.set(m.id, canon);
       if (m.cmp?.length) {
         composes.set(m.id, m.cmp.map(c => c.id));
         const req = m.cmp.filter(c => c.req === 1).map(c => c.id);
         if (req.length) requiredComposes.set(m.id, req);
       }
     }
-    return { paths, ownerOnly, composes, requiredComposes };
+    return { paths, ownerOnly, composes, requiredComposes, canonicalIds };
   } catch { return null; } finally { ix?.close(); }
 }
 
@@ -131,11 +135,24 @@ export function renderPinnedBlock(pins: readonly Pin[], opts: { harness?: string
     }
     return isHostShadowedId(dep, opts.hostShadowed);
   };
-  const reqMap = opts.requiredComposes ?? opts.composes;
+  const reqMap = opts.requiredComposes;
   const resolveNextKey = (dep: string, parentNs?: string): string | null => {
     if (!reqMap) return null;
-    if (dep.includes(':')) return reqMap.has(dep) ? dep : null;
-    if (parentNs && reqMap.has(`${parentNs}:${dep}`)) return `${parentNs}:${dep}`;
+    if (dep.includes(':')) {
+      if (reqMap.has(dep)) return dep;
+      if (dep.startsWith('gsk:')) {
+        const bare = dep.slice(4);
+        if (reqMap.has(bare)) return bare;
+      }
+      return null;
+    }
+    if (parentNs && parentNs !== 'gsk') {
+      const sameNs = `${parentNs}:${dep}`;
+      if (reqMap.has(sameNs)) return sameNs;
+      if (opts.known?.has(sameNs)) return null;
+    } else if (parentNs === 'gsk') {
+      if (reqMap.has(`gsk:${dep}`)) return `gsk:${dep}`;
+    }
     if (reqMap.has(dep)) return dep;
     if (!parentNs && reqMap.has(`gsk:${dep}`)) return `gsk:${dep}`;
     return null;
@@ -198,7 +215,7 @@ export function sessionStartPinnedBlock(
   const cat = catalogSkills(home, catalog);
   const paths = cat?.paths ?? null;
   const hostShadowed = opts.hostShadowed?.length ? new Set(opts.hostShadowed) : undefined;
-  const reqComp = hostShadowed && cat?.requiredComposes.size ? cat.requiredComposes : undefined;
+  const reqComp = hostShadowed && cat ? cat.requiredComposes : undefined;
   if (harness === 'claude-code' && !opts.pathRouted) {
     const native = (() => { try { return realpathSync(dir); } catch { return dir; } })() + sep;
     const outside = paths ? new Map([...paths].filter(([, path]) => path && !path.startsWith(native))) : null;

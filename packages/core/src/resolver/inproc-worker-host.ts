@@ -13,6 +13,7 @@ import { logsDir } from './paths.js';
 import { openCatalog, type CatalogHandle } from './handle.js';
 import { MATCH_STRENGTHS, type MatchStrength } from './limits.js';
 import { catalogSkills, parsePins, sessionStartPinnedBlock, type PinnedBlock } from './pinned-block.js';
+import { canonicalPluginSkillId } from './sources.js';
 import type { TurnOutput } from './resolve.js';
 import { commitSessionAsync, resetSession, sessionKey, type TurnDelta } from './session.js';
 
@@ -380,14 +381,15 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
           } satisfies InprocWorkerResponse);
           return;
         }
-        const hiddenSet = new Set([...(req.hidden ?? []), ...(rt.hiddenSkills ?? [])]);
-        for (const s of rt.hostShadowedSkills ?? []) {
+        const hiddenSet = new Set<string>();
+        for (const s of [...(req.hidden ?? []), ...(rt.hiddenSkills ?? []), ...(rt.hostShadowedSkills ?? [])]) {
           if (!s) continue;
           hiddenSet.add(s);
           if (s.startsWith('gsk:')) hiddenSet.add(s.slice(4));
           else if (!s.includes(':')) hiddenSet.add(`gsk:${s}`);
         }
-        if (hiddenSet.has(rawId)) {
+        const rawCanon = canonicalPluginSkillId({ id: rawId, name: '' });
+        if (hiddenSet.has(rawId) || (rawCanon !== null && hiddenSet.has(rawCanon))) {
           port.postMessage({
             ...base,
             ok: true,
@@ -415,6 +417,7 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
         }
         const others = req.audience !== 'owner';
         let foundPath: string | null = null;
+        let foundCanon: string | null = null;
         let isOwnerOnly = false;
         let audiencesMissing = false;
         for (const cat of cats) {
@@ -429,6 +432,7 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
           if (!catData) continue;
           if (catData.paths.has(rawId)) {
             foundPath = catData.paths.get(rawId) || '';
+            foundCanon = catData.canonicalIds.get(rawId) ?? null;
             isOwnerOnly = catData.ownerOnly.has(rawId);
             break;
           }
@@ -468,6 +472,19 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
               code: 'GSKILLS_READ_UNAUTHORIZED_AUDIENCE',
               error: `Skill "${rawId}" is restricted to owner sessions and cannot be read in this session.`,
               hint: 'Continue without this owner-only skill, or run the task in a verified owner-private session.',
+            },
+          } satisfies InprocWorkerResponse);
+          return;
+        }
+        if (foundCanon !== null && hiddenSet.has(foundCanon)) {
+          port.postMessage({
+            ...base,
+            ok: true,
+            skillRead: {
+              ok: false,
+              code: 'GSKILLS_READ_HIDDEN',
+              error: `Skill "${rawId}" is disabled or hidden for this agent.`,
+              hint: 'Use only skills listed in <relevant_skills> for this turn, or re-enable the skill with gskills skills on.',
             },
           } satisfies InprocWorkerResponse);
           return;

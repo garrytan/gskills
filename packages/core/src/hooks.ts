@@ -16,7 +16,8 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import { writeFileDurable } from './resolver/fsutil.js';
 import { noteActivated, observable } from './dormancy.js';
 export { noteActivated };
-import { catalogSkillPaths } from './resolver/pinned-block.js';
+import { catalogSkills } from './resolver/pinned-block.js';
+import { canonicalPluginSkillId } from './resolver/sources.js';
 export { resolveClaudeSkillActivation, type ClaudeActivationEvent, type ClaudeActivationOptions, type ClaudeActivationResult } from './resolver/compose.js';
 import { HOOK_FIELD_CAP, readHookFields } from './resolver/hook-input.js';
 import { dispatcherScript } from './util/lane-identity.js';
@@ -905,15 +906,26 @@ export async function recordPathSkillActivation(
   if (isFailedToolRead(event)) return { activated: false, id: null };
   if (!event.filePath) return { activated: false, id: null };
   let matchedId: string | null = null;
+  let matchedCanon: string | null = null;
   for (const catalog of catalogs) {
-    const pathsMap = catalogSkillPaths(stateRoot, catalog);
-    if (!pathsMap) continue;
-    matchedId = resolvePathToCatalogSkillId(event.filePath, pathsMap, { cwd: opts.cwd ?? event.cwd, homeDir: opts.homeDir });
-    if (matchedId) break;
+    const cat = catalogSkills(stateRoot, catalog);
+    if (!cat) continue;
+    matchedId = resolvePathToCatalogSkillId(event.filePath, cat.paths, { cwd: opts.cwd ?? event.cwd, homeDir: opts.homeDir });
+    if (matchedId) {
+      matchedCanon = cat.canonicalIds.get(matchedId) ?? canonicalPluginSkillId({ id: matchedId, name: '' });
+      break;
+    }
   }
   if (!matchedId) return { activated: false, id: null };
   if (opts.authorizedIds && !opts.authorizedIds.has(matchedId)) return { activated: false, id: null };
-  if (opts.hiddenIds?.has(matchedId)) return { activated: false, id: null };
+  const isHiddenId = (id: string | null): boolean => {
+    if (!id || !opts.hiddenIds?.size) return false;
+    if (opts.hiddenIds.has(id)) return true;
+    if (id.startsWith('gsk:') && opts.hiddenIds.has(id.slice(4))) return true;
+    if (!id.includes(':') && opts.hiddenIds.has(`gsk:${id}`)) return true;
+    return false;
+  };
+  if (isHiddenId(matchedId) || isHiddenId(matchedCanon)) return { activated: false, id: null };
   const now = opts.now ?? new Date();
   const sessionId = typeof event.sessionId === 'string' && event.sessionId.trim() ? event.sessionId.trim() : null;
   const dedupeKey = sessionId ? `${now.toISOString().slice(0, 10)}\0${sessionId}\0${matchedId}` : null;
