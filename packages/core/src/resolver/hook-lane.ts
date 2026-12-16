@@ -464,7 +464,6 @@ async function laneTurn(event: 'user-prompt' | 'session-start', harness: LaneHar
     bookSurfacing = readBookSurfacingGate(home, settings.section, harness, hookEvent, owners, {
       audience: io.audience,
       hiddenSkills: io.runtime.hiddenSkills,
-      hostShadowedSkills: io.runtime.hostShadowedSkills,
       exclude: turnSettings.exclude,
       cwd,
       env,

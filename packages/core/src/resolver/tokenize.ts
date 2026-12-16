@@ -144,88 +144,42 @@ export interface QueryTerm { term: string; weight: number; direct: boolean; pass
 export const EXPANSION_WEIGHT = 0.55;
 export const PASSIVE_CONTEXT_WEIGHT = 0.05;
 
-const NEGATION_FAST_RE = /\b(?:do\s+not|don['’]t|never|avoid|without|no\s+need\s+to|leave|keep|skip|rather\s+than|instead\s+of)\b|(?:[,;—–(][ \t]*not\b)/i;
+const NEGATION_FAST_RE = /\b(?:do\s+not|don['’]t|never|avoid|without|no\s+need\s+to|leave|keep|skip)\b/i;
 const SUBJECT_BEFORE_NEG: ReadonlySet<string> = new Set([
   'i', 'we', 'you', 'they', 'he', 'she', 'it', 'who', 'that', 'which',
 ]);
-const NEG_POS_ACTION = 'use|run|invoke|load|build|fix|write|create|generate|render|make|add|update|check|return|show|keep|draft|help|leave|just|only|instead|please|turn|convert|export|summarize|summarise|extract|transform|compile|format|produce';
-const NEG_GOAL_VERB = 'turn|convert|make|build|create|generate|render|export|compile|format|produce|transform|draft|write|summarize|summarise|extract|parse|read|process|save|analyze|analyse';
+const NEG_POS_ACTION = 'use|run|invoke|load|build|fix|write|create|generate|render|make|add|update|check|return|show|keep|draft|help|leave|just|only|instead|please';
 // Never consume \r or \n inside a prohibition clause: a line break always terminates the clause.
-const NEG_CLAUSE_TAIL = `(?:[^!?;—–\\r\\n,.\\s]+|[ \\t]+(?!(?:but|instead|however|just|when|while)\\b|(?:and|then)[ \\t]+(?:(?:${NEG_POS_ACTION})\\b|[$@\\/][a-z0-9])|to[ \\t]+(?:${NEG_GOAL_VERB})\\b)|,(?![ \\t]*(?:and|but|so|then|${NEG_POS_ACTION})\\b)|\\.(?!\\s|$))*`;
+const NEG_CLAUSE_TAIL = `(?:[^!?;—–\\r\\n,.\\s]+|[ \\t]+(?!(?:but|instead|however|just|when|while)\\b|(?:and|then)[ \\t]+(?:(?:${NEG_POS_ACTION})\\b|[$\\/][a-z0-9]))|,(?![ \\t]*(?:and|but|so|then|${NEG_POS_ACTION})\\b)|\\.(?!\\s|$))*`;
 const IMPERATIVE_NEG_RE = new RegExp(
-  `(?<![A-Za-z])([A-Za-z]+\\s+)?\\b(?:do\\s+not|don['’]t|never|no\\s+need\\s+to)\\s+(?:(?:ever|also|automatically|silently|directly)\\s+)?(?:(?:modif(?:y|ying)|touch(?:ing)?|edit(?:ing)?|chang(?:e|ing)|updat(?:e|ing)|rewrit(?:e|ing)|writ(?:e|ing)|creat(?:e|ing)|generat(?:e|ing)|render(?:ing)?|build(?:ing)?|export(?:ing)?|produc(?:e|ing)|mak(?:e|ing)|us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?|open(?:ing)?|send(?:ing)?|publish(?:ing)?|install(?:ing)?|commit(?:ting)?|alter(?:ing)?|refactor(?:ing)?|format(?:ting)?|redraw(?:ing)?|add(?:ing)?|delet(?:e|ing)|remov(?:e|ing)|convert(?:ing)?|compil(?:e|ing)|deploy(?:ing)?|push(?:ing)?|print(?:ing)?|draw(?:ing)?|patch(?:ing)?|rebuild(?:ing)?|migrat(?:e|ing)|regenerat(?:e|ing)|overwrit(?:e|ing)|mutat(?:e|ing)|apply(?:ing)?|enable|activate|suggest|recommend|mention)\\b|[$@\\/][a-z0-9][a-z0-9:_-]*)${NEG_CLAUSE_TAIL}`,
+  `(?<![A-Za-z])([A-Za-z]+\\s+)?\\b(?:do\\s+not|don['’]t|never|no\\s+need\\s+to)\\s+(?:(?:ever|also|automatically|silently|directly)\\s+)?(?:(?:modif(?:y|ying)|touch(?:ing)?|edit(?:ing)?|chang(?:e|ing)|updat(?:e|ing)|rewrit(?:e|ing)|writ(?:e|ing)|creat(?:e|ing)|generat(?:e|ing)|render(?:ing)?|build(?:ing)?|export(?:ing)?|produc(?:e|ing)|mak(?:e|ing)|us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?|open(?:ing)?|send(?:ing)?|publish(?:ing)?|install(?:ing)?|commit(?:ting)?|alter(?:ing)?|refactor(?:ing)?|format(?:ting)?|redraw(?:ing)?|add(?:ing)?|delet(?:e|ing)|remov(?:e|ing)|convert(?:ing)?|compil(?:e|ing)|deploy(?:ing)?|push(?:ing)?|print(?:ing)?|draw(?:ing)?|patch(?:ing)?|rebuild(?:ing)?|migrat(?:e|ing)|regenerat(?:e|ing)|overwrit(?:e|ing)|mutat(?:e|ing)|apply(?:ing)?|enable|activate|suggest|recommend|mention)\\b|[$\\/][a-z0-9][a-z0-9:_-]*)${NEG_CLAUSE_TAIL}`,
   'gi',
 );
 const GERUND_NEG_RE = new RegExp(
-  `\\b(?:without|avoid|skip)\\s+(?:(?:modifying|touching|editing|changing|updating|rewriting|creating|generating|rendering|building|exporting|producing|using|running|invoking|loading|calling|triggering|opening|sending|publishing|installing|committing|altering|refactoring|formatting|redrawing|deleting|removing|converting|compiling|deploying|pushing|printing|drawing|patching|rebuilding|migrating|regenerating|applying)\\b|[$@\\/][a-z0-9][a-z0-9:_-]*)${NEG_CLAUSE_TAIL}`,
+  `\\b(?:without|avoid|skip)\\s+(?:(?:modifying|touching|editing|changing|updating|rewriting|creating|generating|rendering|building|exporting|producing|using|running|invoking|loading|calling|triggering|opening|sending|publishing|installing|committing|altering|refactoring|formatting|redrawing|deleting|removing|converting|compiling|deploying|pushing|printing|drawing|patching|rebuilding|migrating|regenerating|applying)\\b|[$\\/][a-z0-9][a-z0-9:_-]*)${NEG_CLAUSE_TAIL}`,
   'gi',
 );
 const PRESERVE_NEG_RE = /\b(?:leave|keep)\s+(?:[^!?;—–\n,.]|,(?!\s*(?:and|but|just|only|instead|so|please|then)\b)|\.(?!\s|$)){1,120}?\s+(?:untouched|unchanged|alone|as\s+is)\b/gi;
-const CONTRAST_TAIL = `(?:[^!?;:—–\\r\\n,.()\\s]+|[ \\t]+(?!(?:but|however|when|while|and|then)\\b|to[ \\t]+(?:${NEG_GOAL_VERB})\\b)|[:.](?!\\s|$))*`;
-const CONTRAST_ALT_RE = new RegExp(
-  `\\b(?:rather\\s+than|instead\\s+of)\\s+(?!(?:just\\s+)?(?!using\\b)[a-z]+ing\\b|(?:on|in|at|by|for|from|with|to|of|under|over|about|into|through)\\b|[^\\s:]+:(?=\\s|$))${CONTRAST_TAIL}`,
-  'gi',
-);
-const BARE_CONTRAST_SKIP = 'only|just|merely|simply|necessarily|yet|even|sure|because|if|when|while|unless|until|since|though|although|that|whether|why|how|what|where|working|found|returning|matching|running|loading|compiling|passing|failing';
-const BARE_CONTRAST_RE = new RegExp(
-  `(?<=\\S)[ \\t]*[,;—–][ \\t]*not\\s+(?!(?:${BARE_CONTRAST_SKIP})\\b)${CONTRAST_TAIL}`,
-  'gi',
-);
-const PAREN_CONTRAST_RE = new RegExp(
-  `(?<=\\S)[ \\t]*\\([ \\t]*not\\s+(?!(?:${BARE_CONTRAST_SKIP})\\b)[^)\\r\\n]{1,120}\\)`,
-  'gi',
-);
 
 /**
- * Strip clause-scoped prohibitive negations and explicit contrasts (e.g. "Do not
- * modify README.md", "Make a PDF, not a slide deck", "rather than a slide deck",
- * "Don't use a browser to turn notes into a PDF", "Leave README.md untouched")
- * while preserving positive goals, additive phrasing ("not only ... but also"),
- * and non-prohibitive domain phrasing.
+ * Strip clause-scoped prohibitive negations (e.g. "Do not modify README.md",
+ * "Do not render or generate a PDF", "Don't use $readme-craft", "without
+ * generating a PDF", "Leave README.md untouched") while preserving positive
+ * sibling clauses and non-prohibitive domain phrasing.
  */
-// Only imperative/gerund clauses that forbid invoking/routing a skill (or name a direct sigil)
-// ban a skill ID; file-preservation ("leave X untouched") and file-mutation ("don't edit X") clauses
-// strip noise from BM25 without banning the skill itself.
-const SKILL_PROHIB_CLAUSE_RE = /^(?:do\s+not|don['’]t|never|no\s+need\s+to|without|avoid|skip)\s+(?:(?:ever|also|automatically|silently|directly)\s+)?(?:(?:us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?|enable|activate|suggest|recommend|mention)\b|[$@\/][a-z0-9])/i;
-
-export function stripNegatedClausesDetailed(text: string): { text: string; stripped: string; prohibited: string } {
-  if (!NEGATION_FAST_RE.test(text)) return { text, stripped: '', prohibited: '' };
-  const removed: string[] = [];
-  const prohibited: string[] = [];
-  const recordClause = (clause: string, alwaysProhibit: boolean) => {
-    removed.push(clause);
-    if (alwaysProhibit || SKILL_PROHIB_CLAUSE_RE.test(clause.trimStart())) {
-      prohibited.push(clause);
-    }
-  };
+export function stripNegatedClauses(text: string): string {
+  if (!NEGATION_FAST_RE.test(text)) return text;
   let out = text.replace(IMPERATIVE_NEG_RE, (match, prevWord?: string) => {
     if (prevWord) {
       const w = prevWord.trim().toLowerCase();
       if (SUBJECT_BEFORE_NEG.has(w)) return match;
-      recordClause(match.slice(prevWord.length), false);
       return prevWord;
     }
-    recordClause(match, false);
     return ' ';
   });
-  out = out.replace(GERUND_NEG_RE, (match) => { recordClause(match, false); return ' '; });
-  out = out.replace(PRESERVE_NEG_RE, (match) => { removed.push(match); return ' '; });
-  const isDefinitionalQ = /^\s*(?:why|what|when|how|is|are|does|do)\b[^?!.]*\?\s*$/i.test(text);
-  if (!isDefinitionalQ) {
-    out = out.replace(CONTRAST_ALT_RE, (match) => { recordClause(match, true); return ' '; });
-    out = out.replace(PAREN_CONTRAST_RE, (match) => { recordClause(match, true); return ' '; });
-    out = out.replace(BARE_CONTRAST_RE, (match, offset: number, src: string) => {
-      const before = src.slice(Math.max(0, offset - 40), offset);
-      if (/\b(?:read|reads|sound|sounds|feel|feels|look|looks)\s+like\b[^.!?;\n]*$/i.test(before)) return match;
-      recordClause(match, true);
-      return ' ';
-    });
-  }
-  return { text: out, stripped: removed.join(' ; '), prohibited: prohibited.join(' ; ') };
-}
-
-export function stripNegatedClauses(text: string): string {
-  return stripNegatedClausesDetailed(text).text;
+  out = out.replace(GERUND_NEG_RE, ' ');
+  out = out.replace(PRESERVE_NEG_RE, ' ');
+  return out;
 }
 
 const CONTEXT_PREAMBLE_CUE = /\b(?:workspace\s+context|working\s+directory|open\s+files?|active\s+file|current\s+directory|files?\s+in\s+workspace|before\s+touching|project\s+sync|unit\s+test\s+suite|linter\s+warnings?|git\s+history|local\s+edits?)\b/i;

@@ -1135,9 +1135,6 @@ export class IndexReader {
     return new Float64Array(this.read(offset, length).buffer);
   }
 
-  /** Whether this reader was opened via openMeta (no term/posting sections). */
-  get isMetaOnly(): boolean { return this.metaOnly; }
-
   /** Index of a term in the sorted dictionary, or -1. */
   termIndex(term: string): number {
     if (this.metaOnly) throw corruptIndexError('metadata-only index reader', this.errOpts);

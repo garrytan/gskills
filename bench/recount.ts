@@ -253,8 +253,4 @@ reset('hardware-public-sources-v4-r3', 'v4-gate-bridge-11', { heading: 'Amendmen
 reset('v4-gate-bridge-11', 'v4-gate-bridge-12', { heading: 'Amendment 155', filterCurrentRows: false });
 reset('v4-gate-bridge-12', 'v4-gate-bridge-13', { heading: 'Amendment 156', filterCurrentRows: false });
 reset('wave2-editable-triggers-v4-r5', 'v4-gate-bridge-14', { heading: 'Amendment 162', filterCurrentRows: false });
-reset('page-layout-svg-css-chart-memo-v4-r2', 'v4-gate-bridge-15', { heading: 'Amendment 175', filterCurrentRows: false });
-reset('v4-gate-bridge-15', 'v4-gate-bridge-16', { heading: 'Amendment 176', filterCurrentRows: false });
-reset('v4-gate-bridge-16', 'v4-gate-bridge-17', { heading: 'Amendment 177', filterCurrentRows: false });
-reset('v4-gate-bridge-17', 'v4-gate-bridge-18', { heading: 'Amendment 178', filterCurrentRows: false });
 process.exit(bad ? 1 : 0);
