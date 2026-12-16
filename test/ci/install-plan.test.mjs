@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
@@ -6,6 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { LOOKUP_TIMEOUT_MS, MARKER, MAX_PARENT_HOPS, SHARDS, WORKFLOW, advisoryMatrix, decide, findPassedRun, floorVersion, fullMatrixPassed, isDoc, isInstallSkip, markerName, matrix, resolveGbrain, scope } from "../../tools/ci/install-plan.mjs";
+
+setDefaultTimeout(120_000);
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const SCRIPT = path.join(REPO_ROOT, "tools", "ci", "install-plan.mjs");
@@ -123,12 +125,13 @@ describe("pinning GBrain", () => {
     expect(asked).toEqual(["v1.2.3", "stable"]);
   });
 
-  test("includeRequired: false looks up only master for scheduled advisory-only runs", () => {
+  test("includeRequired: false looks up only master for scheduled advisory-only runs, and requireAdvisory fails closed when master is unresolvable", () => {
     const asked = [];
     const rows = { master: "3".repeat(40) + "\trefs/heads/master\n" };
-    expect(resolveGbrain("1.2.3", (ref) => { asked.push(ref); return rows[ref] ?? ""; }, { includeRequired: false, includeAdvisory: true })).toEqual({ floor: null, stable: null, newest: GBRAIN.newest });
+    expect(resolveGbrain("1.2.3", (ref) => { asked.push(ref); return rows[ref] ?? ""; }, { includeRequired: false, includeAdvisory: true, requireAdvisory: true })).toEqual({ floor: null, stable: null, newest: GBRAIN.newest });
     expect(asked).toEqual(["master"]);
     expect(resolveGbrain("1.2.3", () => "", { includeRequired: false, includeAdvisory: true })).toEqual({ floor: null, stable: null, newest: null });
+    expect(() => resolveGbrain("1.2.3", () => "", { includeRequired: false, includeAdvisory: true, requireAdvisory: true })).toThrow("master names no commit");
   });
 
   test("floor or stable naming no commit stops the plan; newest naming none only leaves newest out", () => {
@@ -613,7 +616,7 @@ describe("the outputs the workflow reads", () => {
     }
   });
 
-  test("with no GBrain master, manual runs still run floor+stable and scheduled runs skip advisory cleanly without failing", () => {
+  test("with no GBrain master, manual runs still run floor+stable while scheduled advisory-only runs fail closed instead of silently passing", () => {
     const s = scratch({ "lib/x.mjs": "x\n" }, [["lib/x.mjs", "lib/y.mjs"]], { master: false });
     try {
       const out = cli(s, { GITHUB_EVENT_NAME: "workflow_dispatch" });
@@ -623,14 +626,24 @@ describe("the outputs the workflow reads", () => {
       expect(include.length).toBe(2 * SHARDS);
       expect(JSON.parse(out.advisory_matrix).include).toEqual([]);
 
-      const sched = cli(s, { GITHUB_EVENT_NAME: "schedule" });
-      expect(sched).toMatchObject({ scope: "advisory-only", run: "false", run_advisory: "false" });
-      expect(JSON.parse(sched.matrix).include).toEqual([]);
-      expect(JSON.parse(sched.advisory_matrix).include).toEqual([]);
+      const schedOutFile = path.join(s.root, "sched-out");
+      const schedMissingBranch = spawnSync(process.execPath, [SCRIPT], {
+        cwd: s.repo,
+        encoding: "utf8",
+        env: { PATH: process.env.PATH, HOME: s.root, ...gitEnv, GITHUB_OUTPUT: schedOutFile, GITHUB_EVENT_NAME: "schedule", GSKILLS_GBRAIN_REMOTE: s.gbrain },
+      });
+      expect(schedMissingBranch.status).toBe(1);
+      expect(schedMissingBranch.stderr).toContain("install-plan: GBrain's master names no commit");
+      expect(fs.existsSync(schedOutFile)).toBe(false);
 
-      const schedOffline = cli(s, { GITHUB_EVENT_NAME: "schedule", GSKILLS_GBRAIN_REMOTE: path.join(s.root, "missing") });
-      expect(schedOffline).toMatchObject({ scope: "advisory-only", run: "false", run_advisory: "false" });
-      expect(JSON.parse(schedOffline.advisory_matrix).include).toEqual([]);
+      const schedOffline = spawnSync(process.execPath, [SCRIPT], {
+        cwd: s.repo,
+        encoding: "utf8",
+        env: { PATH: process.env.PATH, HOME: s.root, ...gitEnv, GITHUB_OUTPUT: schedOutFile, GITHUB_EVENT_NAME: "schedule", GSKILLS_GBRAIN_REMOTE: path.join(s.root, "missing") },
+      });
+      expect(schedOffline.status).toBe(1);
+      expect(schedOffline.stderr).toContain("install-plan: GBrain's master names no commit");
+      expect(fs.existsSync(schedOutFile)).toBe(false);
     } finally {
       fs.rmSync(s.root, { recursive: true, force: true });
     }
@@ -710,7 +723,7 @@ describe("the outputs the workflow reads", () => {
     expect(advisory.needs).toBe("plan");
     expect(advisory.if).toBe("(" + guard + ") && needs.plan.outputs.run_advisory == 'true'");
     expect(advisory["runs-on"]).toBe("ubuntu-latest");
-    expect(advisory["continue-on-error"]).toBe(true);
+    expect(advisory["continue-on-error"]).toBe("${{ github.event_name != 'schedule' }}");
     expect(advisory["timeout-minutes"]).toBe(30);
     expect(advisory.strategy.matrix).toBe("${{ fromJSON(needs.plan.outputs.advisory_matrix) }}");
 
@@ -719,7 +732,17 @@ describe("the outputs the workflow reads", () => {
     expect(Object.prototype.hasOwnProperty.call(doc.on, "workflow_dispatch")).toBe(true);
     expect(doc.concurrency?.group).toContain("github.event_name");
 
-    expect(doc.jobs.result.name).toBe("install tests");
+    // Scheduled runs isolate plan/result check-run names with "(advisory)" so
+    // daily schedule runs never overwrite failed push check-runs on main HEAD
+    // (release-train.yml keeps max id per check-run name and excludes /(advisory)/i).
+    expect(doc.jobs.plan.name).toBe("${{ github.event_name == 'schedule' && 'plan install tests (advisory)' || 'plan install tests' }}");
+    expect(doc.jobs.result.name).toBe("${{ github.event_name == 'schedule' && 'install tests (advisory)' || 'install tests' }}");
+    const releaseIsAdvisory = (name) => /\bnewest\b/i.test(name) || /harness-proof-drift/i.test(name) || /\(advisory\)/i.test(name);
+    expect(releaseIsAdvisory("plan install tests (advisory)")).toBe(true);
+    expect(releaseIsAdvisory("install tests (advisory)")).toBe(true);
+    expect(releaseIsAdvisory("install tests (GBrain newest, shard 1/8)")).toBe(true);
+    expect(releaseIsAdvisory("plan install tests")).toBe(false);
+    expect(releaseIsAdvisory("install tests")).toBe(false);
     expect(doc.jobs.result.needs).toEqual(["plan", "install"]);
     expect(doc.jobs.result.if).toBe("always()");
     expect(doc.jobs.result.steps.some((s) => String(s.uses ?? "").startsWith("actions/checkout@"))).toBe(false);

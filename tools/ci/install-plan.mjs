@@ -122,8 +122,9 @@ export function floorVersion(root) {
 // The commit each GBrain version's tag or branch names right now, trying each
 // lookup twice. lsRemote(ref) returns git ls-remote output for that ref, or
 // throws. Floor and stable must resolve when includeRequired is true; newest
-// is null when it doesn't or when includeAdvisory is false.
-export function resolveGbrain(floor, lsRemote, { includeRequired = true, includeAdvisory = true } = {}) {
+// throws when requireAdvisory is true (scheduled advisory-only runs), else is
+// null when it doesn't resolve or when includeAdvisory is false.
+export function resolveGbrain(floor, lsRemote, { includeRequired = true, includeAdvisory = true, requireAdvisory = false } = {}) {
   const refs = { floor: "v" + floor, stable: "stable", newest: "master" };
   const out = {};
   for (const [g, ref] of Object.entries(refs)) {
@@ -137,7 +138,7 @@ export function resolveGbrain(floor, lsRemote, { includeRequired = true, include
       try { commit = pickCommit(lsRemote(ref), ref); } catch {}
     }
     if (commit) out[g] = { ref, commit };
-    else if (isAdvisory) out[g] = null;
+    else if (isAdvisory && !requireAdvisory) out[g] = null;
     else throw new Error("GBrain's " + ref + " names no commit");
   }
   return out;
@@ -289,12 +290,13 @@ async function main() {
   let gbrain = {};
   const includeRequired = event !== "schedule";
   const includeAdvisory = event !== "pull_request" && event !== "push";
+  const requireAdvisory = event === "schedule";
   if (!(changed && scope(changed) === "skip")) {
     const remote = process.env.GSKILLS_GBRAIN_REMOTE || GBRAIN_REMOTE;
     gbrain = resolveGbrain(
       floor,
       (ref) => git("ls-remote", remote, "refs/tags/" + ref + "^{}", "refs/tags/" + ref, "refs/heads/" + ref),
-      { includeRequired, includeAdvisory },
+      { includeRequired, includeAdvisory, requireAdvisory },
     );
     for (const [g, v] of Object.entries(gbrain)) {
       const isAdvisory = ADVISORY.has(g);

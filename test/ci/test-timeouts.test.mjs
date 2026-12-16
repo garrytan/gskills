@@ -1,27 +1,41 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { discover } from "../../tools/ci/install-shards.mjs";
+
+setDefaultTimeout(120_000);
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const MIN_SUBPROCESS_TIMEOUT_MS = 30_000;
 const REGEX_PREV = new Set(["(", ",", "=", ":", "[", "!", "&", "|", "?", "{", "}", ";", "+", "-", "*", "%", "^", "~", "<", ">"]);
 const EXPR_KEYWORDS = new Set(["return", "throw", "typeof", "void", "await", "yield", "case", "in", "of", "new", "delete", "else"]);
+const CONTROL_PAREN_KEYWORDS = new Set(["if", "while", "for", "with"]);
 
-function canStartRegex(out) {
+function prevWord(out, endIdx) {
+  let j = endIdx;
+  while (j >= 0 && /\s/.test(out[j])) j--;
+  if (j < 0) return "";
+  let k = j;
+  while (k >= 0 && /[A-Za-z0-9_$]/.test(out[k])) k--;
+  return out.slice(k + 1, j + 1).join("");
+}
+
+function canStartRegex(out, controlClosePos) {
   let j = out.length - 1;
   while (j >= 0 && /\s/.test(out[j])) j--;
   if (j < 0) return true;
+  if (out[j] === ")") return controlClosePos.has(j);
+  if ((out[j] === "+" && out[j - 1] === "+") || (out[j] === "-" && out[j - 1] === "-")) return false;
   if (REGEX_PREV.has(out[j])) return true;
-  let k = j;
-  while (k >= 0 && /[A-Za-z0-9_$]/.test(out[k])) k--;
-  const word = out.slice(k + 1, j + 1).join("");
-  return EXPR_KEYWORDS.has(word);
+  return EXPR_KEYWORDS.has(prevWord(out, j));
 }
 
 function stripSource(source, { blankStrings = false } = {}) {
   const out = [];
   const tplBraces = [];
+  const parenStack = [];
+  const controlClosePos = new Set();
   let i = 0;
   const n = source.length;
   const pushMasked = (ch) => out.push(ch === "\n" || ch === "\r" ? ch : " ");
@@ -111,7 +125,7 @@ function stripSource(source, { blankStrings = false } = {}) {
       scanTemplate();
       continue;
     }
-    if (ch === "/" && canStartRegex(out)) {
+    if (ch === "/" && canStartRegex(out, controlClosePos)) {
       out.push("/");
       i++;
       let inClass = false;
@@ -144,6 +158,11 @@ function stripSource(source, { blankStrings = false } = {}) {
       }
       continue;
     }
+    if (ch === "(") {
+      parenStack.push(CONTROL_PAREN_KEYWORDS.has(prevWord(out, out.length - 1)) ? "control" : "expr");
+    } else if (ch === ")") {
+      if (parenStack.pop() === "control") controlClosePos.add(out.length);
+    }
     if (tplBraces.length > 0) {
       if (ch === "{") tplBraces[tplBraces.length - 1]++;
       else if (ch === "}") {
@@ -163,7 +182,7 @@ function stripSource(source, { blankStrings = false } = {}) {
   return out.join("");
 }
 
-const SUBPROCESS_HELPERS = new Set(["install", "gskills", "run", "shimBin", "fireHook"]);
+const SUBPROCESS_HELPERS = new Set(["install", "gskills", "run", "shimBin", "fireHook", "git", "commitAll", "publish"]);
 
 function hasNamedImportFrom(codeWithoutComments, specifierPattern, names) {
   const re = /import\s*\{([^}]*)\}\s*from\s*["']([^"']+)["']/g;
@@ -183,7 +202,7 @@ function spawnsSubprocess(source) {
   const noComments = stripSource(source, { blankStrings: false });
   const noStrings = stripSource(source, { blankStrings: true });
   if (/from\s*["'](?:node:)?child_process["']/.test(noComments)) return true;
-  if (hasNamedImportFrom(noComments, /^\.\/helpers\.mjs$/, SUBPROCESS_HELPERS)) return true;
+  if (hasNamedImportFrom(noComments, /(?:^|\/)helpers\.mjs$/, SUBPROCESS_HELPERS)) return true;
   if (hasNamedImportFrom(noComments, /lib\/install\/main\.mjs$/, new Set(["detectHarnesses"]))) return true;
   if (hasNamedImportFrom(noComments, /lib\/install\/cli\.mjs$/, new Set(["cli"]))) return true;
   if (hasNamedImportFrom(noComments, /runner\/src\/precheck\.ts$/, new Set(["runPrecheck"]))) return true;
@@ -227,14 +246,15 @@ function auditTestTimeout(relPath, source) {
 }
 
 describe("subprocess test timeout coverage", () => {
-  test("every subprocess-spawning test/install file and composable-evals-parity declares explicit setDefaultTimeout >= 30s without duplication", () => {
-    const installDir = path.join(REPO_ROOT, "test", "install");
-    const installFiles = fs
-      .readdirSync(installDir)
-      .filter((f) => f.endsWith(".test.mjs"))
+  test("every subprocess-spawning test/install, test/ci, and composable-evals-parity test declares explicit setDefaultTimeout >= 30s without duplication", () => {
+    const installFiles = discover(REPO_ROOT);
+    const ciDir = path.join(REPO_ROOT, "test", "ci");
+    const ciFiles = fs
+      .readdirSync(ciDir)
+      .filter((f) => /[._](test|spec)\.[cm]?[jt]sx?$/.test(f))
       .sort()
-      .map((f) => "test/install/" + f);
-    const targets = [...installFiles, "test/skills/composable-evals-parity.test.mjs"];
+      .map((f) => "test/ci/" + f);
+    const targets = [...installFiles, ...ciFiles, "test/skills/composable-evals-parity.test.mjs"];
 
     const checkedSubprocess = [];
     const findings = [];
@@ -245,7 +265,7 @@ describe("subprocess test timeout coverage", () => {
     }
 
     expect(findings).toEqual([]);
-    expect(checkedSubprocess.length).toBeGreaterThanOrEqual(54);
+    expect(checkedSubprocess.length).toBeGreaterThanOrEqual(56);
     expect(checkedSubprocess).toContain("test/install/grok-bot.test.mjs");
     expect(checkedSubprocess).toContain("test/install/hermes.test.mjs");
     expect(checkedSubprocess).toContain("test/install/resolver-only-claude-muse.test.mjs");
@@ -254,16 +274,27 @@ describe("subprocess test timeout coverage", () => {
     expect(checkedSubprocess).toContain("test/install/hook.test.mjs");
     expect(checkedSubprocess).toContain("test/install/harnesses.test.mjs");
     expect(checkedSubprocess).toContain("test/install/rollback-options.test.mjs");
+    expect(checkedSubprocess).toContain("test/ci/install-plan.test.mjs");
+    expect(checkedSubprocess).toContain("test/ci/install-shards.test.mjs");
     expect(checkedSubprocess).toContain("test/skills/composable-evals-parity.test.mjs");
   });
 
-  test("negative controls: catches missing, commented-out, string-only, too-short, and duplicate setDefaultTimeout on subprocess tests while allowing pure unit tests", () => {
+  test("negative controls: catches missing, commented-out, string-only, too-short, duplicate, nested-helper, and git-helper subprocess tests while handling regex/division edge cases and allowing pure unit tests", () => {
     const missing = [
       "import { describe, expect, test } from 'bun:test';",
       "import { install } from './helpers.mjs';",
       "test('spawns installer', () => { install(); });",
     ].join("\n");
     expect(auditTestTimeout("synthetic/missing.test.mjs", missing).length).toBeGreaterThan(0);
+
+    for (const helper of ["git", "commitAll", "publish"]) {
+      const viaHelper = [
+        "import { expect, test } from 'bun:test';",
+        "import { " + helper + ", testDir } from '../helpers.mjs';",
+        "test('spawns git helper', () => { " + helper + "(testDir('x')); });",
+      ].join("\n");
+      expect(auditTestTimeout("synthetic/" + helper + ".test.mjs", viaHelper).length, helper).toBeGreaterThan(0);
+    }
 
     const commented = [
       "import { describe, expect, setDefaultTimeout, test } from 'bun:test';",
@@ -283,6 +314,24 @@ describe("subprocess test timeout coverage", () => {
       "test('spawns after regex quote', () => { spawnSync('true'); });",
     ].join("\n");
     expect(auditTestTimeout("synthetic/regex.test.mjs", afterRegexWithQuote).length).toBeGreaterThan(0);
+
+    const afterControlParenRegex = [
+      "import { expect, test } from 'bun:test';",
+      "if (ok) /'/g.test(s);",
+      "test('spawns after control paren regex', () => { spawnSync('true'); });",
+    ].join("\n");
+    expect(auditTestTimeout("synthetic/control-regex.test.mjs", afterControlParenRegex).length).toBeGreaterThan(0);
+
+    const betweenPostfixDivisions = [
+      "import { expect, setDefaultTimeout, test } from 'bun:test';",
+      "import { spawnSync } from 'node:child_process';",
+      "let a = 4, b = 6;",
+      "const x = a++ / 2;",
+      "setDefaultTimeout(120_000);",
+      "const y = b-- / 2;",
+      "test('spawns', () => { expect(x + y).toBeGreaterThan(0); spawnSync('true'); });",
+    ].join("\n");
+    expect(auditTestTimeout("synthetic/postfix-div.test.mjs", betweenPostfixDivisions)).toEqual([]);
 
     const tooShort = [
       "import { expect, setDefaultTimeout, test } from 'bun:test';",
