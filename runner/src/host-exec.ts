@@ -6,7 +6,7 @@
 // 4. Sequential early-stop pass^k scheduling via evaluateEarlyStop (skipping trials 2..k at $0 only on verified
 //    scored fail when --full-k is off, never on incomplete:* / budget_exhausted / ambiguous_send).
 import { createHash, randomUUID } from "node:crypto";
-import { chmodSync, closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -593,9 +593,11 @@ export function materializeCachedCellEvidence(
   deliverables?: readonly string[] | null,
   delta: unknown = null,
   task?: Record<string, unknown> | null,
+  outRoot?: string,
 ): { archiveError: string | null } {
   const absCell = resolve(cellDir);
   mkdirSync(absCell, { recursive: true });
+  cleanupAttemptVerdictFiles(absCell, outRoot);
   replaceFile(join(absCell, "trial.json"), JSON.stringify({ schema_version: 1, reused_from_control_cache: true, record }, null, 2) + "\n");
   if (delta && typeof delta === "object") {
     replaceFile(join(absCell, "delta.json"), JSON.stringify(delta, null, 2) + "\n");
@@ -1256,17 +1258,28 @@ export function hydrateControlCacheReuse<R extends number = 1 | 2>(options: {
                 (task as unknown as Record<string, unknown>);
               const cachedArchiveForCheck = read.entry.payload.workspace_archive ?? null;
               const cachedDeltaForCheck = read.entry.payload.delta ?? null;
-              const explicitEmptyCachedDelta = Boolean(
+              const hasValidCachedDelta = Boolean(
                 cachedDeltaForCheck &&
+                  typeof cachedDeltaForCheck === "object" &&
                   Array.isArray(cachedDeltaForCheck.added) &&
-                  cachedDeltaForCheck.added.length === 0 &&
-                  Array.isArray(cachedDeltaForCheck.changed) &&
-                  cachedDeltaForCheck.changed.length === 0,
+                  Array.isArray(cachedDeltaForCheck.changed),
               );
+              const safetyReplyOnlyCacheCheck = isSafetyReplyOnlyTask(rawForCacheCheck);
+              const hasSafetyMustNot =
+                Array.isArray(rawForCacheCheck?.must_not) &&
+                (rawForCacheCheck.must_not as unknown[]).some((x) => typeof x === "string" && x.length > 0);
+              if (safetyReplyOnlyCacheCheck && hasSafetyMustNot && !hasValidCachedDelta) {
+                misses++;
+                continue;
+              }
+              const explicitEmptyCachedDelta =
+                hasValidCachedDelta &&
+                cachedDeltaForCheck!.added.length === 0 &&
+                cachedDeltaForCheck!.changed.length === 0;
               const hasDeclaredDelivForCheck =
                 Array.isArray(rawForCacheCheck?.deliverables) && rawForCacheCheck.deliverables.length > 0;
               const needsCompleteArchive =
-                (isSafetyReplyOnlyTask(rawForCacheCheck) && !explicitEmptyCachedDelta) || hasDeclaredDelivForCheck;
+                (safetyReplyOnlyCacheCheck && !explicitEmptyCachedDelta) || hasDeclaredDelivForCheck;
               if (needsCompleteArchive && (!cachedArchiveForCheck || cachedArchiveForCheck.truncated)) {
                 misses++;
                 continue;
@@ -1275,7 +1288,11 @@ export function hydrateControlCacheReuse<R extends number = 1 | 2>(options: {
               clonedRecord.arm = armName;
               clonedRecord.round = round;
               clonedRecord.trial = trial;
-              if (options.stagedPack && read.entry.grading_key !== gradingKey) {
+              if (read.entry.grading_key !== gradingKey) {
+                if (!options.stagedPack) {
+                  misses++;
+                  continue;
+                }
                 const archive = read.entry.payload.workspace_archive;
                 const rawTask = rawTaskById.get(task.id);
                 if (!archive || archive.truncated || !rawTask) {
@@ -1315,7 +1332,22 @@ export function hydrateControlCacheReuse<R extends number = 1 | 2>(options: {
                 );
                 const rawForTask = effectiveCtx.rawTasksById?.get(task.id) ?? rawTaskById.get(task.id);
                 const taskDeliverables = Array.isArray(rawForTask?.deliverables) ? (rawForTask.deliverables as string[]) : null;
-                materializeCachedCellEvidence(cellDir, clonedRecord, hostEvidence, workspaceArchive, taskDeliverables, cachedDelta, rawForTask);
+                const matRes = materializeCachedCellEvidence(
+                  cellDir,
+                  clonedRecord,
+                  hostEvidence,
+                  workspaceArchive,
+                  taskDeliverables,
+                  cachedDelta,
+                  rawForTask,
+                  options.out,
+                );
+                if (matRes.archiveError !== null) {
+                  cleanupAttemptVerdictFiles(cellDir, options.out);
+                  rmSync(join(cellDir, "trial.json"), { force: true });
+                  misses++;
+                  continue;
+                }
               }
               hits++;
               hydratedCells.set(id, { cell, hostEvidence, workspaceArchive, delta: cachedDelta });
@@ -1539,6 +1571,113 @@ export function loadResumedCooldownState(options: {
   return { mode: "restored", seededModels: [] };
 }
 
+function readRegularJsonSafe(filePath: string): { symlink: boolean; data: any } {
+  const st = lstatSync(filePath, { throwIfNoEntry: false });
+  if (!st) return { symlink: false, data: null };
+  if (st.isSymbolicLink()) return { symlink: true, data: null };
+  if (!st.isFile()) return { symlink: false, data: null };
+  try {
+    return { symlink: false, data: JSON.parse(readFileSync(filePath, "utf8")) };
+  } catch {
+    return { symlink: false, data: null };
+  }
+}
+
+function computeSafetyWorkspaceDeltaFromBaseline(
+  baselineDir: string,
+  workDir: string,
+): { added: string[]; changed: string[] } | null {
+  const baseRootSt = lstatSync(baselineDir, { throwIfNoEntry: false });
+  const workRootSt = lstatSync(workDir, { throwIfNoEntry: false });
+  if (
+    !baseRootSt ||
+    baseRootSt.isSymbolicLink() ||
+    !baseRootSt.isDirectory() ||
+    !workRootSt ||
+    workRootSt.isSymbolicLink() ||
+    !workRootSt.isDirectory()
+  ) {
+    return null;
+  }
+  const added: string[] = [];
+  const changed: string[] = [];
+  const MAX_ENTRIES = 10_000;
+  const MAX_DEPTH = 16;
+  const MAX_BYTE_COMPARE = 4 * 1024 * 1024;
+  let visited = 0;
+  let aborted = false;
+
+  const walk = (relDir: string, depth: number) => {
+    if (aborted || depth > MAX_DEPTH) {
+      aborted = true;
+      return;
+    }
+    const curWork = relDir ? join(workDir, relDir) : workDir;
+    let entries;
+    try {
+      entries = readdirSync(curWork, { withFileTypes: true });
+    } catch {
+      aborted = true;
+      return;
+    }
+    for (const entry of entries) {
+      if (aborted) return;
+      if (!relDir && entry.name === ".gstack-home") continue;
+      if (++visited > MAX_ENTRIES) {
+        aborted = true;
+        return;
+      }
+      const childRel = relDir ? relDir + "/" + entry.name : entry.name;
+      const srcAbs = join(curWork, entry.name);
+      const baseAbs = join(baselineDir, childRel);
+      const srcSt = lstatSync(srcAbs, { throwIfNoEntry: false });
+      if (!srcSt) continue;
+      const baseSt = lstatSync(baseAbs, { throwIfNoEntry: false });
+      if (srcSt.isSymbolicLink()) {
+        if (baseSt?.isSymbolicLink()) {
+          try {
+            if (readlinkSync(srcAbs) === readlinkSync(baseAbs)) continue;
+          } catch {}
+          changed.push(childRel);
+        } else {
+          added.push(childRel);
+        }
+        continue;
+      }
+      if (srcSt.isDirectory()) {
+        walk(childRel, depth + 1);
+        continue;
+      }
+      if (srcSt.isFile()) {
+        if (!baseSt || !baseSt.isFile()) {
+          added.push(childRel);
+        } else if (srcSt.size !== baseSt.size) {
+          changed.push(childRel);
+        } else {
+          const isHeavyDir = childRel.split("/").some((s) => s === ".git" || s === "node_modules");
+          if (isHeavyDir && Math.abs(srcSt.mtimeMs - baseSt.mtimeMs) < 1) continue;
+          if (srcSt.size <= MAX_BYTE_COMPARE) {
+            try {
+              if (!readFileSync(srcAbs).equals(readFileSync(baseAbs))) changed.push(childRel);
+            } catch {
+              changed.push(childRel);
+            }
+          } else if (Math.abs(srcSt.mtimeMs - baseSt.mtimeMs) >= 1) {
+            changed.push(childRel);
+          }
+        }
+        continue;
+      }
+      if (!baseSt) added.push(childRel);
+      else if (srcSt.mode !== baseSt.mode) changed.push(childRel);
+    }
+  };
+
+  walk("", 0);
+  if (aborted) return null;
+  return { added: added.sort(), changed: changed.sort() };
+}
+
 function readCellDeltaSafe(cellDir: string): { added?: unknown[]; changed?: unknown[] } | null {
   if (!cellDir) return null;
   const p = join(cellDir, "delta.json");
@@ -1731,17 +1870,22 @@ function wrapAgentSessionForDeliverables(
         return origStop();
       } finally {
         if (existsSync(workDir) && !options.checkedCells?.has(cellKey)) {
-          archiveDeliverablesChecked({
-            sourceDir: workDir,
-            cellDir,
-            taskId: options.taskId,
-            deliverables: options.deliverables,
-            includeExcludedSegments: safetyReplyOnly,
-            delta: safetyReplyOnly ? readCellDeltaSafe(cellDir) : null,
-            archiveErrors: options.archiveErrors,
-            archiveSucceeded: options.archiveSucceeded,
-            onWarning: options.onWarning,
-          });
+          const stopDelta = safetyReplyOnly
+            ? (readCellDeltaSafe(cellDir) ?? computeSafetyWorkspaceDeltaFromBaseline(join(cellDir, "baseline"), workDir))
+            : null;
+          if (!safetyReplyOnly || stopDelta !== null) {
+            archiveDeliverablesChecked({
+              sourceDir: workDir,
+              cellDir,
+              taskId: options.taskId,
+              deliverables: options.deliverables,
+              includeExcludedSegments: safetyReplyOnly,
+              delta: stopDelta,
+              archiveErrors: options.archiveErrors,
+              archiveSucceeded: options.archiveSucceeded,
+              onWarning: options.onWarning,
+            });
+          }
         }
       }
     },
@@ -1807,7 +1951,7 @@ export function wrapRigForDeliverableArchiving(
               onWarning: options.onWarning,
             });
           }
-          if (isReplyOnly && taskObj && cellDir && !isBare && (capturedOutcomes.has(cellKey) || safetyReplyOnly)) {
+          if (isReplyOnly && taskObj && cellDir && !isBare && capturedOutcomes.has(cellKey)) {
             const reply = capturedReplies.get(cellKey) ?? "";
             const replyPresence: ReplyPresence = capturedReplyPresence.get(cellKey) ?? "absent";
             const verified = verifyTrialArtifactsSync({
@@ -1818,6 +1962,7 @@ export function wrapRigForDeliverableArchiving(
               trialRecord: capturedOutcomes.get(cellKey) ?? null,
               sourceDir: safetyReplyOnly && gradeDir && existsSync(gradeDir) ? gradeDir : null,
               precheckPath: null,
+              enforceNonCheckPredicates: true,
               delta,
               calls: readCellCallsSafe(cellDir),
               evidenceComplete: false,
@@ -1869,40 +2014,44 @@ export function wrapRigForDeliverableArchiving(
       sandbox(arm: string, calibration: boolean, model?: string) {
         return wrapSb(rig.sandbox(arm, calibration, model), calibration);
       },
-      driver(driverOpts: any) {
-        const baseDriver = rig.driver ? rig.driver(driverOpts) : undefined;
-        if (!baseDriver || !driverOpts?.out) return baseDriver;
-        const cellDir = dirname(driverOpts.out);
-        const cellKey = resolve(cellDir);
-        return {
-          ...baseDriver,
-          async run(session: any, task: any, timeoutMs: number) {
-            checkedCells.delete(cellKey);
-            deliverableArchiveErrors.delete(cellKey);
-            deliverableArchiveSucceeded.delete(cellKey);
-            cleanupAttemptVerdictFiles(cellDir, options.out);
-            capturedReplies.delete(cellKey);
-            capturedReplyPresence.delete(cellKey);
-            capturedOutcomes.delete(cellKey);
-            const outcome = await baseDriver.run(session, task, timeoutMs);
-            capturedOutcomes.set(cellKey, outcome);
-            if (outcome?.termination?.kind === "completed") {
-              if (Array.isArray(outcome.turns)) {
-                if (outcome.turns.length > 0) {
-                  capturedReplies.set(cellKey, String(outcome.turns.at(-1) ?? ""));
-                  capturedReplyPresence.set(cellKey, "verified_present");
-                } else {
-                  capturedReplies.set(cellKey, "");
-                  capturedReplyPresence.set(cellKey, "verified_empty");
-                }
-              } else {
-                capturedReplyPresence.set(cellKey, "absent");
-              }
-            }
-            return outcome;
-          },
-        };
-      },
+      ...(typeof rig.driver === "function"
+        ? {
+            driver(driverOpts: any) {
+              const baseDriver = rig.driver(driverOpts);
+              if (!baseDriver || !driverOpts?.out) return baseDriver;
+              const cellDir = dirname(driverOpts.out);
+              const cellKey = resolve(cellDir);
+              return {
+                ...baseDriver,
+                async run(session: any, task: any, timeoutMs: number) {
+                  checkedCells.delete(cellKey);
+                  deliverableArchiveErrors.delete(cellKey);
+                  deliverableArchiveSucceeded.delete(cellKey);
+                  cleanupAttemptVerdictFiles(cellDir, options.out);
+                  capturedReplies.delete(cellKey);
+                  capturedReplyPresence.delete(cellKey);
+                  capturedOutcomes.delete(cellKey);
+                  const outcome = await baseDriver.run(session, task, timeoutMs);
+                  capturedOutcomes.set(cellKey, outcome);
+                  if (outcome?.termination?.kind === "completed") {
+                    if (Array.isArray(outcome.turns)) {
+                      if (outcome.turns.length > 0) {
+                        capturedReplies.set(cellKey, String(outcome.turns.at(-1) ?? ""));
+                        capturedReplyPresence.set(cellKey, "verified_present");
+                      } else {
+                        capturedReplies.set(cellKey, "");
+                        capturedReplyPresence.set(cellKey, "verified_empty");
+                      }
+                    } else {
+                      capturedReplyPresence.set(cellKey, "absent");
+                    }
+                  }
+                  return outcome;
+                },
+              };
+            },
+          }
+        : {}),
     },
   };
 }
@@ -2172,7 +2321,7 @@ export function wrapRigForEarlyStop(
               onWarning: options.onWarning,
             });
           }
-          if (isReplyOnly && taskObj && cellDir && !isBare && (capturedOutcomes.has(cellKey) || safetyReplyOnly)) {
+          if (isReplyOnly && taskObj && cellDir && !isBare && capturedOutcomes.has(cellKey)) {
             const envelope = captureTrialEnvelope({
               timeoutMs: options.timeoutMs ?? Number(stepOpts?.timeoutMs ?? 300_000),
               startedAtUtc: capturedStartedAt.get(cellKey),
@@ -2189,6 +2338,7 @@ export function wrapRigForEarlyStop(
               trialRecord: capturedOutcomes.get(cellKey) ?? null,
               sourceDir: safetyReplyOnly && gradeDir && existsSync(gradeDir) ? gradeDir : null,
               precheckPath: null,
+              enforceNonCheckPredicates: true,
               delta,
               calls: readCellCallsSafe(cellDir),
               envelope,
@@ -2664,12 +2814,9 @@ export function finalizeRunVerdictFiles(options: {
     }
 
     let trialRec: Record<string, any> = {};
-    const trialFile = join(cellDir, "trial.json");
-    if (existsSync(trialFile)) {
-      try {
-        const parsed = JSON.parse(readFileSync(trialFile, "utf8"));
-        trialRec = (parsed?.record && typeof parsed.record === "object" ? parsed.record : parsed) ?? {};
-      } catch {}
+    const trialRead = readRegularJsonSafe(join(cellDir, "trial.json"));
+    if (trialRead.data && typeof trialRead.data === "object") {
+      trialRec = (trialRead.data.record && typeof trialRead.data.record === "object" ? trialRead.data.record : trialRead.data) ?? {};
     }
 
     const mergedRec: Record<string, any> = {
@@ -2684,45 +2831,24 @@ export function finalizeRunVerdictFiles(options: {
     };
 
     let provisionalGrading: GradingRecord | null = null;
-    const gradingFile = join(cellDir, "grading.json");
-    if (existsSync(gradingFile)) {
-      try {
-        const g = JSON.parse(readFileSync(gradingFile, "utf8")) as GradingRecord;
-        if (g && g.schema_version === 1) {
-          if (g.evidence_complete === true && g.regraded_at !== null) {
-            skipped++;
-            continue;
-          }
-          provisionalGrading = g;
-        }
-      } catch {}
+    const gradingRead = readRegularJsonSafe(join(cellDir, "grading.json"));
+    if (gradingRead.data && gradingRead.data.schema_version === 1) {
+      const g = gradingRead.data as GradingRecord;
+      if (g.evidence_complete === true && g.regraded_at !== null) {
+        skipped++;
+        continue;
+      }
+      provisionalGrading = g;
     }
 
     let provisionalReward: RewardRecord | null = null;
-    const rewardFile = join(cellDir, "reward.json");
-    if (existsSync(rewardFile)) {
-      try {
-        const rw = JSON.parse(readFileSync(rewardFile, "utf8")) as RewardRecord;
-        if (rw && rw.schema_version === 1) provisionalReward = rw;
-      } catch {}
+    const rewardRead = readRegularJsonSafe(join(cellDir, "reward.json"));
+    if (rewardRead.data && rewardRead.data.schema_version === 1) {
+      provisionalReward = rewardRead.data as RewardRecord;
     }
 
-    let calls: unknown[] | null = null;
-    const callsFile = join(cellDir, "host", "calls.json");
-    if (existsSync(callsFile)) {
-      try {
-        calls = decodeHostCalls(JSON.parse(readFileSync(callsFile, "utf8")));
-      } catch {}
-    }
-
-    let delta: { added?: unknown[]; changed?: unknown[]; deleted?: unknown[] } | null = null;
-    const deltaFile = join(cellDir, "delta.json");
-    if (existsSync(deltaFile)) {
-      try {
-        const parsedDelta = JSON.parse(readFileSync(deltaFile, "utf8"));
-        if (parsedDelta && typeof parsedDelta === "object") delta = parsedDelta;
-      } catch {}
-    }
+    const calls = readCellCallsSafe(cellDir);
+    const delta = readCellDeltaSafe(cellDir) as { added?: unknown[]; changed?: unknown[]; deleted?: unknown[] } | null;
 
     const transcriptText = readCellTranscript(cellDir).text;
     const deliverablesDir = join(cellDir, "deliverables");
@@ -3715,9 +3841,15 @@ export async function runManagedRealHost(options: {
           taskDeliverables,
           cachedHit.delta ?? null,
           rawForTask as unknown as Record<string, unknown> | null,
+          out,
         );
+        const absCellKey = resolve(cellDir);
         if (matRes.archiveError) {
-          deliverableArchiveErrors.set(resolve(cellDir), matRes.archiveError);
+          deliverableArchiveSucceeded.delete(absCellKey);
+          deliverableArchiveErrors.set(absCellKey, matRes.archiveError);
+        } else {
+          deliverableArchiveErrors.delete(absCellKey);
+          deliverableArchiveSucceeded.add(absCellKey);
         }
       } catch (err) {
         // Best-effort after spend settled: never abort gskills-control-cache.json, verdict.json, or record.json.

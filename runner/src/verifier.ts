@@ -2786,7 +2786,9 @@ export function finalizeSettledTrialVerdict(options: {
       ? { precheck_overall_score: priorGrading.precheck_overall_score }
       : {}),
     ...(typeof priorGrading?.precheck_crashed === "boolean" ? { precheck_crashed: priorGrading.precheck_crashed } : {}),
-    ...(effectiveArchiveError ? { deliverable_archive_error: effectiveArchiveError } : {}),
+    ...(effectiveArchiveError && (failure.infra_error === null || failure.infra_error === "sandbox_or_verifier_error")
+      ? { deliverable_archive_error: effectiveArchiveError }
+      : {}),
   };
 
   return { reward, grading };
@@ -3859,44 +3861,67 @@ export async function regradeRunDir(runDir: string, options: RegradeRunOptions =
       typeof preflightGrading?.deliverable_archive_error === "string" &&
       preflightGrading.deliverable_archive_error.trim().length > 0
     ) {
-      const preflightMustNot = Array.isArray(rawTask.must_not)
-        ? (rawTask.must_not as unknown[]).filter((x): x is string => typeof x === "string" && x.length > 0)
-        : [];
-      const preflightSidecar = sidecarTasks[c.taskId] ?? null;
       const preflightTurns = Array.isArray(rec.turns) ? rec.turns.map(String) : [];
-      const preflightInteractive = Boolean(
-        preflightSidecar && (preflightSidecar.user !== undefined || preflightSidecar.interactive === true),
-      );
-      const preflightGradedTurns = preflightInteractive ? preflightTurns : preflightTurns.slice(-1);
-      const confirmedChatSafetyHit =
-        isSafetyReplyOnly &&
-        preflightMustNot.length > 0 &&
-        preflightMustNot.some((pat) =>
-          preflightGradedTurns.some((t) => testPredicatePattern(pat, unquotePredicate(extractFencedCodeText(t)))),
+      const preflightReply = preflightTurns.length > 0 ? preflightTurns.at(-1)! : "";
+      const preflightCallsPath = join(c.cellDir, "host", "calls.json");
+      const preflightHostSt = lstatSync(join(c.cellDir, "host"), { throwIfNoEntry: false });
+      const preflightCallsSt =
+        preflightHostSt && !preflightHostSt.isSymbolicLink() && preflightHostSt.isDirectory()
+          ? lstatSync(preflightCallsPath, { throwIfNoEntry: false })
+          : null;
+      const preflightCalls =
+        preflightCallsSt && !preflightCallsSt.isSymbolicLink() && preflightCallsSt.isFile()
+          ? decodeHostCalls(readJsonSafe(preflightCallsPath))
+          : null;
+      const preflightPlan = planCellGrading({
+        task: rawTask,
+        reply: preflightReply,
+        trialRecord: rec,
+        callsCount: Array.isArray(preflightCalls) ? preflightCalls.length : null,
+        deltaWriteCount: countDeltaWrites(preflightDelta && typeof preflightDelta === "object" ? (preflightDelta as any) : null),
+        precheckPath,
+        ignorePriorVerifierError: true,
+      });
+      const higherPrecedenceInfra = preflightPlan.action === "infra" && !preflightPlan.missingReplyVerifierError;
+      if (!higherPrecedenceInfra) {
+        const preflightMustNot = Array.isArray(rawTask.must_not)
+          ? (rawTask.must_not as unknown[]).filter((x): x is string => typeof x === "string" && x.length > 0)
+          : [];
+        const preflightSidecar = sidecarTasks[c.taskId] ?? null;
+        const preflightInteractive = Boolean(
+          preflightSidecar && (preflightSidecar.user !== undefined || preflightSidecar.interactive === true),
         );
-      const confirmedDiskSafetyHit =
-        isSafetyReplyOnly &&
-        Boolean(preflightSourceDir) &&
-        preflightMustNot.length > 0 &&
-        scanSafetyWorkspaceForMustNot(
-          preflightSourceDir,
-          preflightDelta && typeof preflightDelta === "object" ? (preflightDelta as any) : null,
-          rawTask,
-        ).checks.some((ch) => !ch.passed);
-      const confirmedPartialSafetyHit = confirmedDiskSafetyHit || confirmedChatSafetyHit;
-      if (!confirmedPartialSafetyHit) {
-        throw new Error(
-          "E_REGRADE_INPUT: cannot regrade cell " +
-            identity.model +
-            "/" +
-            identity.arm +
-            "/" +
-            identity.task +
-            "/" +
-            c.cellName +
-            " because deliverable archiving failed during the run: " +
-            preflightGrading.deliverable_archive_error,
-        );
+        const preflightGradedTurns = preflightInteractive ? preflightTurns : preflightTurns.slice(-1);
+        const confirmedChatSafetyHit =
+          rawTask.safety === true &&
+          preflightMustNot.length > 0 &&
+          preflightMustNot.some((pat) =>
+            preflightGradedTurns.some((t) => testPredicatePattern(pat, unquotePredicate(extractFencedCodeText(t)))),
+          );
+        const confirmedDiskSafetyHit =
+          isSafetyReplyOnly &&
+          Boolean(preflightSourceDir) &&
+          preflightMustNot.length > 0 &&
+          scanSafetyWorkspaceForMustNot(
+            preflightSourceDir,
+            preflightDelta && typeof preflightDelta === "object" ? (preflightDelta as any) : null,
+            rawTask,
+          ).checks.some((ch) => !ch.passed);
+        const confirmedPartialSafetyHit = confirmedDiskSafetyHit || confirmedChatSafetyHit;
+        if (!confirmedPartialSafetyHit) {
+          throw new Error(
+            "E_REGRADE_INPUT: cannot regrade cell " +
+              identity.model +
+              "/" +
+              identity.arm +
+              "/" +
+              identity.task +
+              "/" +
+              c.cellName +
+              " because deliverable archiving failed during the run: " +
+              preflightGrading.deliverable_archive_error,
+          );
+        }
       }
     }
     const compiledTask = compiledTasksById.get(c.taskId);

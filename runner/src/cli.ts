@@ -1178,7 +1178,10 @@ async function evalCall(split: Split, env: Env, mode: "run" | "preflight", seen:
   const tasksFile = resolve(call.tasks);
   const unchanged = () => sameTasks(p.tasks, snapshotTasks(tasksFile, call.ext));
   if (!unchanged()) return io.err("E_TASKS_CHANGED: " + tasksFile + ", its lock or its sidecar changed after this call read it; run the call again"), 2;
-  const { runOnRealHost } = await load("src/skill-eval/cli/skill-eval.ts", env);
+  const [{ runOnRealHost }, { hostDriver }] = await Promise.all([
+    load("src/skill-eval/cli/skill-eval.ts", env),
+    load("src/adapters/host.ts", env),
+  ]);
   const rig = await gbrainRig(builds);
   const out = outDir;
   const costEvalPolicy = split.costEvalMode
@@ -1207,15 +1210,18 @@ async function evalCall(split: Split, env: Env, mode: "run" | "preflight", seen:
   const deliverableArchiveSucceeded = new Set<string>();
   const archiveWrappedRig = needsManagedHost
     ? rig
-    : ((...args: Parameters<typeof rig>) =>
-        wrapRigForDeliverableArchiving(rig(...args), {
+    : ((...args: Parameters<typeof rig>) => {
+        const baseRig: any = rig(...args);
+        const rigWithDriver = baseRig.driver ? baseRig : { ...baseRig, driver: (o: any) => hostDriver(o) };
+        return wrapRigForDeliverableArchiving(rigWithDriver, {
           skill: split.arms.skill,
           out,
           tasksById: verdictTasksById,
           onWarning: (line) => io.err(line),
           archiveErrors: deliverableArchiveErrors,
           archiveSucceeded: deliverableArchiveSucceeded,
-        }).rig);
+        }).rig;
+      });
   const exit = needsManagedHost
     ? await runManagedRealHost({
         call,
