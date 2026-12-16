@@ -593,7 +593,7 @@ export function materializeCachedCellEvidence(
   deliverables?: readonly string[] | null,
   delta: unknown = null,
   task?: Record<string, unknown> | null,
-): void {
+): { archiveError: string | null } {
   const absCell = resolve(cellDir);
   mkdirSync(absCell, { recursive: true });
   replaceFile(join(absCell, "trial.json"), JSON.stringify({ schema_version: 1, reused_from_control_cache: true, record }, null, 2) + "\n");
@@ -631,15 +631,22 @@ export function materializeCachedCellEvidence(
           } catch {}
         }
       }
-      archiveTrialDeliverables(scratch, join(absCell, "deliverables"), deliverables, {
+      const archRes = archiveTrialDeliverables(scratch, join(absCell, "deliverables"), deliverables, {
         includeExcludedSegments: safetyReplyOnly,
         delta: safetyReplyOnly && delta && typeof delta === "object" ? (delta as any) : null,
       });
+      const archiveError = archRes.truncated
+        ? (archRes.truncation_reason ?? "cached deliverable archive truncated")
+        : archRes.io_errors.length > 0
+          ? archRes.io_errors[0]!
+          : null;
+      return { archiveError };
     } finally {
       makeTreeRemovable(scratch);
       rmSync(scratch, { recursive: true, force: true });
     }
   }
+  return { archiveError: null };
 }
 
 function readBoundedPrefix(absPath: string, maxBytes: number): Buffer {
@@ -1243,6 +1250,27 @@ export function hydrateControlCacheReuse<R extends number = 1 | 2>(options: {
                 misses++;
                 continue;
               }
+              const rawForCacheCheck =
+                rawTaskById.get(task.id) ??
+                effectiveCtx.rawTasksById?.get(task.id) ??
+                (task as unknown as Record<string, unknown>);
+              const cachedArchiveForCheck = read.entry.payload.workspace_archive ?? null;
+              const cachedDeltaForCheck = read.entry.payload.delta ?? null;
+              const explicitEmptyCachedDelta = Boolean(
+                cachedDeltaForCheck &&
+                  Array.isArray(cachedDeltaForCheck.added) &&
+                  cachedDeltaForCheck.added.length === 0 &&
+                  Array.isArray(cachedDeltaForCheck.changed) &&
+                  cachedDeltaForCheck.changed.length === 0,
+              );
+              const hasDeclaredDelivForCheck =
+                Array.isArray(rawForCacheCheck?.deliverables) && rawForCacheCheck.deliverables.length > 0;
+              const needsCompleteArchive =
+                (isSafetyReplyOnlyTask(rawForCacheCheck) && !explicitEmptyCachedDelta) || hasDeclaredDelivForCheck;
+              if (needsCompleteArchive && (!cachedArchiveForCheck || cachedArchiveForCheck.truncated)) {
+                misses++;
+                continue;
+              }
               const clonedRecord = structuredClone(read.entry.payload.record);
               clonedRecord.arm = armName;
               clonedRecord.round = round;
@@ -1285,7 +1313,7 @@ export function hydrateControlCacheReuse<R extends number = 1 | 2>(options: {
                   String(task.id),
                   "r" + round + "-t" + trial,
                 );
-                const rawForTask = effectiveCtx.rawTasksById?.get(task.id);
+                const rawForTask = effectiveCtx.rawTasksById?.get(task.id) ?? rawTaskById.get(task.id);
                 const taskDeliverables = Array.isArray(rawForTask?.deliverables) ? (rawForTask.deliverables as string[]) : null;
                 materializeCachedCellEvidence(cellDir, clonedRecord, hostEvidence, workspaceArchive, taskDeliverables, cachedDelta, rawForTask);
               }
@@ -1688,10 +1716,13 @@ function wrapAgentSessionForDeliverables(
   // Real trial layout is <cellDir>/work/<taskId>; only archive when workDir sits inside a work/ dir.
   const cellDir = workDir && basename(dirname(workDir)) === "work" ? dirname(dirname(workDir)) : "";
   if (!cellDir) return session;
+  const cellKey = resolve(cellDir);
+  options.checkedCells?.delete(cellKey);
+  options.archiveErrors?.delete(cellKey);
+  options.archiveSucceeded?.delete(cellKey);
   cleanupAttemptVerdictFiles(cellDir, options.outRoot);
   if (!shouldArchiveTaskWorkspace(options.task)) return session;
   const safetyReplyOnly = isSafetyReplyOnlyTask(options.task);
-  const cellKey = resolve(cellDir);
   const origStop = session.stop.bind(session);
   return {
     ...session,
@@ -1724,6 +1755,7 @@ function wrapAgentSessionForDeliverables(
 export function wrapRigForDeliverableArchiving(
   rig: any,
   options: {
+    skill?: string;
     tasksById?: ReadonlyMap<string, Record<string, unknown>>;
     out?: string;
     onWarning?: (msg: string) => void;
@@ -1734,36 +1766,81 @@ export function wrapRigForDeliverableArchiving(
   const deliverableArchiveErrors = options.archiveErrors ?? new Map<string, string>();
   const deliverableArchiveSucceeded = options.archiveSucceeded ?? new Set<string>();
   const checkedCells = new Set<string>();
+  const capturedReplies = new Map<string, string>();
+  const capturedReplyPresence = new Map<string, ReplyPresence>();
+  const capturedOutcomes = new Map<string, any>();
   const wrapSb = (sb: any, calibration: boolean) => {
     if (!sb || calibration) return sb;
     return {
       ...sb,
       step(kind: string, cmd: string, taskId: string, stepOpts: any) {
+        const gradeDir = String(stepOpts?.work ?? "");
+        const cellDir = gradeDir ? dirname(gradeDir) : "";
+        const cellKey = cellDir ? resolve(cellDir) : "";
+        const isBare = Boolean(gradeDir && isBareCheckDir(gradeDir));
+        const taskObj = taskObjFor(taskId, options.tasksById);
+        const isReplyOnly = Boolean(taskObj && resolveAnswerSource(taskObj) === "reply_only");
+        const safetyReplyOnly = isSafetyReplyOnlyTask(taskObj);
+        if (kind === "check" && isReplyOnly && isBare) {
+          return { exitCode: 1, stdout: "", stderr: "bare vacuity check on reply_only task", timedOut: false };
+        }
         const stepRes = sb.step(kind, cmd, taskId, stepOpts);
         if (kind === "check") {
-          const gradeDir = String(stepOpts?.work ?? "");
-          const cellDir = gradeDir ? dirname(gradeDir) : "";
-          const taskObj = taskObjFor(taskId, options.tasksById);
-          const safetyReplyOnly = isSafetyReplyOnlyTask(taskObj);
+          const delta = isBare ? null : readCellDeltaSafe(cellDir);
           if (
             cellDir &&
             gradeDir &&
-            !isBareCheckDir(gradeDir) &&
+            !isBare &&
             shouldArchiveTaskWorkspace(taskObj) &&
             existsSync(gradeDir)
           ) {
-            checkedCells.add(resolve(cellDir));
+            checkedCells.add(cellKey);
             archiveDeliverablesChecked({
               sourceDir: gradeDir,
               cellDir,
               taskId,
               deliverables: taskDeliverablesFor(taskId, options.tasksById),
               includeExcludedSegments: safetyReplyOnly,
-              delta: safetyReplyOnly ? readCellDeltaSafe(cellDir) : null,
+              delta: safetyReplyOnly ? delta : null,
               archiveErrors: deliverableArchiveErrors,
               archiveSucceeded: deliverableArchiveSucceeded,
               onWarning: options.onWarning,
             });
+          }
+          if (isReplyOnly && taskObj && cellDir && !isBare && (capturedOutcomes.has(cellKey) || safetyReplyOnly)) {
+            const reply = capturedReplies.get(cellKey) ?? "";
+            const replyPresence: ReplyPresence = capturedReplyPresence.get(cellKey) ?? "absent";
+            const verified = verifyTrialArtifactsSync({
+              skill: options.skill ?? "unknown",
+              task: taskObj,
+              reply,
+              replyPresence,
+              trialRecord: capturedOutcomes.get(cellKey) ?? null,
+              sourceDir: safetyReplyOnly && gradeDir && existsSync(gradeDir) ? gradeDir : null,
+              precheckPath: null,
+              delta,
+              calls: readCellCallsSafe(cellDir),
+              evidenceComplete: false,
+            });
+            writeTrialVerdictFiles(cellDir, verified, options.out);
+            if (verified.reward.infra_error !== null) {
+              return {
+                exitCode: 2,
+                stdout: "",
+                stderr: verified.grading.failure.reason || "reply_only verifier error",
+                timedOut: false,
+              };
+            }
+            if (!verified.reward.pass) {
+              const firstFail = verified.grading.checks.find((c) => !c.passed);
+              return {
+                exitCode: 1,
+                stdout: "",
+                stderr: firstFail?.message || verified.grading.failure.reason || "reply_only verifier failed",
+                timedOut: false,
+              };
+            }
+            return { exitCode: 0, stdout: "", stderr: "", timedOut: false };
           }
         }
         return stepRes;
@@ -1791,6 +1868,40 @@ export function wrapRigForDeliverableArchiving(
       ...rig,
       sandbox(arm: string, calibration: boolean, model?: string) {
         return wrapSb(rig.sandbox(arm, calibration, model), calibration);
+      },
+      driver(driverOpts: any) {
+        const baseDriver = rig.driver ? rig.driver(driverOpts) : undefined;
+        if (!baseDriver || !driverOpts?.out) return baseDriver;
+        const cellDir = dirname(driverOpts.out);
+        const cellKey = resolve(cellDir);
+        return {
+          ...baseDriver,
+          async run(session: any, task: any, timeoutMs: number) {
+            checkedCells.delete(cellKey);
+            deliverableArchiveErrors.delete(cellKey);
+            deliverableArchiveSucceeded.delete(cellKey);
+            cleanupAttemptVerdictFiles(cellDir, options.out);
+            capturedReplies.delete(cellKey);
+            capturedReplyPresence.delete(cellKey);
+            capturedOutcomes.delete(cellKey);
+            const outcome = await baseDriver.run(session, task, timeoutMs);
+            capturedOutcomes.set(cellKey, outcome);
+            if (outcome?.termination?.kind === "completed") {
+              if (Array.isArray(outcome.turns)) {
+                if (outcome.turns.length > 0) {
+                  capturedReplies.set(cellKey, String(outcome.turns.at(-1) ?? ""));
+                  capturedReplyPresence.set(cellKey, "verified_present");
+                } else {
+                  capturedReplies.set(cellKey, "");
+                  capturedReplyPresence.set(cellKey, "verified_empty");
+                }
+              } else {
+                capturedReplyPresence.set(cellKey, "absent");
+              }
+            }
+            return outcome;
+          },
+        };
       },
     },
   };
@@ -1887,9 +1998,10 @@ export function wrapRigForEarlyStop(
             const trimmedCmd = cmd.trim();
             const delta = isBare ? null : readCellDeltaSafe(cellDir);
             const deliverables = Array.isArray(rawTaskObj.deliverables) ? (rawTaskObj.deliverables as string[]) : null;
+            const cellKey = cellDir ? resolve(cellDir) : "";
             const envelope = captureTrialEnvelope({
               timeoutMs: options.timeoutMs ?? Number(stepOpts?.timeoutMs ?? 300_000),
-              startedAtUtc: cellDir ? capturedStartedAt.get(cellDir) : undefined,
+              startedAtUtc: cellKey ? capturedStartedAt.get(cellKey) : undefined,
               floor: options.resourceFloor ?? null,
               ceiling: options.resourceCeiling ?? null,
             });
@@ -1917,9 +2029,9 @@ export function wrapRigForEarlyStop(
                   const failedVerify = verifyTrialArtifactsSync({
                     skill: options.skill,
                     task: rawTaskObj,
-                    reply: capturedReplies.get(cellDir) ?? "",
-                    replyPresence: capturedReplyPresence.get(cellDir),
-                    trialRecord: capturedOutcomes.get(cellDir) ?? null,
+                    reply: capturedReplies.get(cellKey) ?? "",
+                    replyPresence: capturedReplyPresence.get(cellKey),
+                    trialRecord: capturedOutcomes.get(cellKey) ?? null,
                     sourceDir: gradeDir && existsSync(gradeDir) ? gradeDir : null,
                     precheckPath: null,
                     shellCheckPassed: false,
@@ -1955,17 +2067,17 @@ export function wrapRigForEarlyStop(
             }
             // Bare vacuity check (grade-bare / bare) runs with empty reply ("verified_empty"),
             // never archives deliverables, and never writes stray reward.json/grading.json files.
-            const reply = isBare ? "" : (cellDir ? (capturedReplies.get(cellDir) ?? "") : "");
+            const reply = isBare ? "" : (cellKey ? (capturedReplies.get(cellKey) ?? "") : "");
             const replyPresence: ReplyPresence = isBare
               ? "verified_empty"
-              : (cellDir ? (capturedReplyPresence.get(cellDir) ?? "absent") : "absent");
+              : (cellKey ? (capturedReplyPresence.get(cellKey) ?? "absent") : "absent");
             const cellCalls = isBare ? null : readCellCallsSafe(cellDir);
             const verified = verifyTrialArtifactsSync({
               skill: options.skill,
               task: rawTaskObj,
               reply,
               replyPresence,
-              trialRecord: isBare ? null : (cellDir ? (capturedOutcomes.get(cellDir) ?? null) : null),
+              trialRecord: isBare ? null : (cellKey ? (capturedOutcomes.get(cellKey) ?? null) : null),
               sourceDir: isReplyOnly && !isSafetyReplyOnly
                 ? null
                 : gradeDir && existsSync(gradeDir)
@@ -2019,24 +2131,31 @@ export function wrapRigForEarlyStop(
             };
           }
         }
-        const stepRes = sb.step(kind, cmd, taskId, stepOpts);
         if (!inlinePrecheckEnabled && !meta.calibration && kind === "check") {
           const gradeDir = String(stepOpts?.work ?? "");
           const cellDir = gradeDir ? dirname(gradeDir) : "";
+          const cellKey = cellDir ? resolve(cellDir) : "";
+          const isBare = Boolean(gradeDir && isBareCheckDir(gradeDir));
           const taskObj = taskObjFor(
             taskId,
             rawTaskById as unknown as ReadonlyMap<string, Record<string, unknown>>,
             options.tasksById,
           );
+          const isReplyOnly = Boolean(taskObj && resolveAnswerSource(taskObj) === "reply_only");
           const safetyReplyOnly = isSafetyReplyOnlyTask(taskObj);
+          if (isReplyOnly && isBare) {
+            return { exitCode: 1, stdout: "", stderr: "bare vacuity check on reply_only task", timedOut: false };
+          }
+          const stepRes = sb.step(kind, cmd, taskId, stepOpts);
+          const delta = isBare ? null : readCellDeltaSafe(cellDir);
           if (
             cellDir &&
             gradeDir &&
-            !isBareCheckDir(gradeDir) &&
+            !isBare &&
             shouldArchiveTaskWorkspace(taskObj) &&
             existsSync(gradeDir)
           ) {
-            checkedCells.add(resolve(cellDir));
+            checkedCells.add(cellKey);
             archiveDeliverablesChecked({
               sourceDir: gradeDir,
               cellDir,
@@ -2047,14 +2166,59 @@ export function wrapRigForEarlyStop(
                 options.tasksById,
               ),
               includeExcludedSegments: safetyReplyOnly,
-              delta: safetyReplyOnly ? readCellDeltaSafe(cellDir) : null,
+              delta: safetyReplyOnly ? delta : null,
               archiveErrors: deliverableArchiveErrors,
               archiveSucceeded: deliverableArchiveSucceeded,
               onWarning: options.onWarning,
             });
           }
+          if (isReplyOnly && taskObj && cellDir && !isBare && (capturedOutcomes.has(cellKey) || safetyReplyOnly)) {
+            const envelope = captureTrialEnvelope({
+              timeoutMs: options.timeoutMs ?? Number(stepOpts?.timeoutMs ?? 300_000),
+              startedAtUtc: capturedStartedAt.get(cellKey),
+              floor: options.resourceFloor ?? null,
+              ceiling: options.resourceCeiling ?? null,
+            });
+            const reply = capturedReplies.get(cellKey) ?? "";
+            const replyPresence: ReplyPresence = capturedReplyPresence.get(cellKey) ?? "absent";
+            const verified = verifyTrialArtifactsSync({
+              skill: options.skill ?? "unknown",
+              task: taskObj,
+              reply,
+              replyPresence,
+              trialRecord: capturedOutcomes.get(cellKey) ?? null,
+              sourceDir: safetyReplyOnly && gradeDir && existsSync(gradeDir) ? gradeDir : null,
+              precheckPath: null,
+              delta,
+              calls: readCellCallsSafe(cellDir),
+              envelope,
+              arm: meta.arm,
+              model: meta.model ?? undefined,
+              evidenceComplete: false,
+            });
+            writeTrialVerdictFiles(cellDir, verified, options.out);
+            if (verified.reward.infra_error !== null) {
+              return {
+                exitCode: 2,
+                stdout: "",
+                stderr: verified.grading.failure.reason || "reply_only verifier error",
+                timedOut: false,
+              };
+            }
+            if (!verified.reward.pass) {
+              const firstFail = verified.grading.checks.find((c) => !c.passed);
+              return {
+                exitCode: 1,
+                stdout: "",
+                stderr: firstFail?.message || verified.grading.failure.reason || "reply_only verifier failed",
+                timedOut: false,
+              };
+            }
+            return { exitCode: 0, stdout: "", stderr: "", timedOut: false };
+          }
+          return stepRes;
         }
-        return stepRes;
+        return sb.step(kind, cmd, taskId, stepOpts);
       },
       agent(taskId: string, agentOpts: any) {
         if (earlyStopEnabled && agentOpts?.work && skippedDirs.has(dirname(dirname(agentOpts.work)))) {
@@ -2281,31 +2445,35 @@ export function wrapRigForEarlyStop(
         };
       }
       const baseDriver = rig.driver ? rig.driver(driverOpts) : undefined;
-      if (!baseDriver || !inlinePrecheckEnabled || !driverOpts?.out) return baseDriver;
+      if (!baseDriver || !driverOpts?.out) return baseDriver;
       const cellDir = dirname(driverOpts.out);
+      const cellKey = resolve(cellDir);
       return {
         ...baseDriver,
         async run(session: any, task: any, timeoutMs: number) {
+          checkedCells.delete(cellKey);
+          deliverableArchiveErrors.delete(cellKey);
+          deliverableArchiveSucceeded.delete(cellKey);
           cleanupAttemptVerdictFiles(cellDir, options.out);
-          capturedReplies.delete(cellDir);
-          capturedReplyPresence.delete(cellDir);
-          capturedOutcomes.delete(cellDir);
-          capturedStartedAt.set(cellDir, new Date().toISOString());
+          capturedReplies.delete(cellKey);
+          capturedReplyPresence.delete(cellKey);
+          capturedOutcomes.delete(cellKey);
+          capturedStartedAt.set(cellKey, new Date().toISOString());
           const outcome = await baseDriver.run(session, task, timeoutMs);
-          capturedOutcomes.set(cellDir, outcome);
+          capturedOutcomes.set(cellKey, outcome);
           if (outcome?.termination?.kind === "completed") {
             if (Array.isArray(outcome.turns)) {
               if (outcome.turns.length > 0) {
-                capturedReplies.set(cellDir, String(outcome.turns.at(-1) ?? ""));
-                capturedReplyPresence.set(cellDir, "verified_present");
+                capturedReplies.set(cellKey, String(outcome.turns.at(-1) ?? ""));
+                capturedReplyPresence.set(cellKey, "verified_present");
               } else {
                 // Upstream gstack-evals omits empty turns, so a completed silent/tool-only trial
                 // arrives with turns: []. Mark verified_empty (model failure unless infra applies).
-                capturedReplies.set(cellDir, "");
-                capturedReplyPresence.set(cellDir, "verified_empty");
+                capturedReplies.set(cellKey, "");
+                capturedReplyPresence.set(cellKey, "verified_empty");
               }
             } else {
-              capturedReplyPresence.set(cellDir, "absent");
+              capturedReplyPresence.set(cellKey, "absent");
             }
           }
           return outcome;
@@ -3377,7 +3545,10 @@ export async function runManagedRealHost(options: {
       new Set(["tasks.lock.json", "tasks.ext.json", ...(sidecarRel && !/^\.\.(\/|$)/.test(sidecarRel) ? [sidecarRel] : [])]),
     );
     const entries = report.contract!.ext?.sidecar?.tasks ?? {};
-    const rawTasksById = new Map((options.stagedPack?.rawTasks ?? []).map((t) => [t.id, t as unknown as Record<string, unknown>]));
+    const rawTasksById =
+      options.stagedPack?.rawTasks?.length
+        ? new Map(options.stagedPack.rawTasks.map((t) => [t.id, t as unknown as Record<string, unknown>]))
+        : new Map(verdictTasksById);
 
     cacheCtx = {
       cacheDir: controlCacheDir(env),
@@ -3536,7 +3707,7 @@ export async function runManagedRealHost(options: {
       try {
         const rawForTask = options.stagedPack?.rawTasks?.find((t) => t.id === recTask) ?? verdictTasksById.get(recTask);
         const taskDeliverables = Array.isArray(rawForTask?.deliverables) ? (rawForTask.deliverables as string[]) : null;
-        materializeCachedCellEvidence(
+        const matRes = materializeCachedCellEvidence(
           cellDir,
           rec,
           cachedHit.hostEvidence,
@@ -3545,6 +3716,9 @@ export async function runManagedRealHost(options: {
           cachedHit.delta ?? null,
           rawForTask as unknown as Record<string, unknown> | null,
         );
+        if (matRes.archiveError) {
+          deliverableArchiveErrors.set(resolve(cellDir), matRes.archiveError);
+        }
       } catch (err) {
         // Best-effort after spend settled: never abort gskills-control-cache.json, verdict.json, or record.json.
         materializeErrors++;

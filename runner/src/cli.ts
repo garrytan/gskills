@@ -1209,6 +1209,7 @@ async function evalCall(split: Split, env: Env, mode: "run" | "preflight", seen:
     ? rig
     : ((...args: Parameters<typeof rig>) =>
         wrapRigForDeliverableArchiving(rig(...args), {
+          skill: split.arms.skill,
           out,
           tasksById: verdictTasksById,
           onWarning: (line) => io.err(line),

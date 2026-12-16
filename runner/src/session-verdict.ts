@@ -1,6 +1,6 @@
 // Pure two-phase grading planner, canonical score computation, reply presence classification,
 // and symlink-safe path/verdict helpers shared across verifier and host-exec.
-import { lstatSync, readFileSync, unlinkSync } from "node:fs";
+import { chmodSync, lstatSync, readdirSync, readFileSync, rmSync, unlinkSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { classifyTrialFailure, resolveAnswerSource, type AnswerSource, type FailureClassification, type InfraErrorKind } from "./frontier.ts";
 import type { PrecheckRunResult } from "./precheck.ts";
@@ -241,7 +241,7 @@ export function cleanupAttemptVerdictFiles(cellDir: string, rootDir?: string): v
       cellDir,
     );
   }
-  for (const name of ["reward.json", "grading.json"]) {
+  for (const name of ["reward.json", "grading.json", "delta.json"]) {
     const p = join(cellDir, name);
     const pst = lstatSync(p, { throwIfNoEntry: false });
     if (!pst) continue;
@@ -263,6 +263,31 @@ export function cleanupAttemptVerdictFiles(cellDir: string, rootDir?: string): v
         );
       }
     }
+  }
+  const delivDir = join(cellDir, "deliverables");
+  const dst = lstatSync(delivDir, { throwIfNoEntry: false });
+  if (dst) {
+    if (dst.isSymbolicLink() || !dst.isDirectory()) {
+      throw makeErrnoError(
+        dst.isSymbolicLink() ? "ELOOP" : "ENOTDIR",
+        "E_VERIFIER: refusing cleanup on symlinked or non-directory deliverables: " + delivDir,
+        delivDir,
+      );
+    }
+    const unlockTree = (dirPath: string) => {
+      try { chmodSync(dirPath, 0o700); } catch {}
+      let entries: string[] = [];
+      try { entries = readdirSync(dirPath); } catch { return; }
+      for (const entry of entries) {
+        const child = join(dirPath, entry);
+        const cst = lstatSync(child, { throwIfNoEntry: false });
+        if (!cst || cst.isSymbolicLink()) continue;
+        if (cst.isDirectory()) unlockTree(child);
+        else { try { chmodSync(child, 0o600); } catch {} }
+      }
+    };
+    unlockTree(delivDir);
+    rmSync(delivDir, { recursive: true, force: true });
   }
 }
 
