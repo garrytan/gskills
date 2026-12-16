@@ -107,9 +107,9 @@ const PROTECTED_DEFAULT_SEGMENTS: ReadonlySet<string> = new Set([
 
 const STRAY_TEMP_RE = /(?:^|\/)(?:\.DS_Store|Thumbs\.db|core\.\d+|debug\.log|[^/]+(?:\.tmp|\.bak|\.swp|\.swo|~))$/i;
 
-const VERIFIER_MAX_FILES = 500;
-const VERIFIER_MAX_BYTES = 16 * 1024 * 1024;
-const VERIFIER_MAX_DEPTH = 12;
+export const VERIFIER_MAX_FILES = 500;
+export const VERIFIER_MAX_BYTES = 16 * 1024 * 1024;
+export const VERIFIER_MAX_DEPTH = 12;
 const OUTPUT_TEXT_BUDGET_BYTES = 256 * 1024;
 const SKILL_SLUG_RE = /^[a-z0-9][a-z0-9-]*$/;
 const PRECHECK_PLACEHOLDER_MARKER = "false # gskills-host-precheck";
@@ -301,7 +301,7 @@ function normalizeSafeRel(raw: string): string | null {
 }
 
 /** Validates a relative path without calling .trim(), preserving whitespace-padded filenames verbatim. */
-function normalizeSafeRelExact(raw: string): string | null {
+export function normalizeSafeRelExact(raw: string): string | null {
   if (!raw || raw.includes("\0") || raw.includes("\\") || raw.startsWith("/") || /^[A-Za-z]:/.test(raw)) {
     return null;
   }
@@ -492,7 +492,7 @@ export function stageDeliverablesForVerifier(
       markTruncated("staging file cap (" + VERIFIER_MAX_FILES + ") exceeded at " + (relBase || "."));
       return;
     }
-    if (bytesCount >= VERIFIER_MAX_BYTES) {
+    if (bytesCount > VERIFIER_MAX_BYTES) {
       markTruncated("staging byte cap (" + VERIFIER_MAX_BYTES + ") exceeded at " + (relBase || "."));
       return;
     }
@@ -3937,10 +3937,12 @@ export async function regradeRunDir(runDir: string, options: RegradeRunOptions =
         );
       }
     }
+    const rawAnsSource = resolveAnswerSource(rawTask);
     const hasMustOrNot =
       (Array.isArray(rawTask.must) && rawTask.must.length > 0) ||
       (Array.isArray(rawTask.must_not) && rawTask.must_not.length > 0);
-    const hasShell = isRealShellCheck(rawTask.check) || isRealShellCheck(compiledTask?.check);
+    const hasShell =
+      rawAnsSource !== "reply_only" && (isRealShellCheck(rawTask.check) || isRealShellCheck(compiledTask?.check));
     if (!precheckPath && !hasMustOrNot && !hasShell) {
       throw new Error(
         "E_REGRADE_INPUT: no deterministic grader (precheck.mjs, must/must_not, or shell check) available to regrade task " +
@@ -3950,7 +3952,6 @@ export async function regradeRunDir(runDir: string, options: RegradeRunOptions =
     }
     const declaredDeliverables = Array.isArray(rawTask.deliverables) ? (rawTask.deliverables as string[]) : [];
     const sourceDir = resolveArchivedDeliverablesDir(c.cellDir, c.taskId);
-    const rawAnsSource = resolveAnswerSource(rawTask);
     const diskDelta = readRegularJsonObject(join(c.cellDir, "delta.json"), { required: false, corruptCode: "E_REGRADE_INPUT" });
     const cachedDelta = trialDoc?.delta ?? diskDelta;
     const explicitEmptyDelta = Boolean(

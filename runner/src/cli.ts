@@ -16,13 +16,14 @@ import {
   fingerprintApiKey,
   hashPromptPrefix,
   isGemini4ReasoningModel,
+  resolveAnswerSource,
   resolveReasoningModelGuards,
   validateAnswerSource,
   type AnswerSource,
   type PairedArmSpec,
   type ResourceSpec,
 } from "./frontier.ts";
-import { finalizeRunVerdictFiles, loadTaskMapForVerdicts, runManagedRealHost, validateResolverMode, wrapRigForDeliverableArchiving } from "./host-exec.ts";
+import { finalizeRunVerdictFiles, loadTaskMapForVerdicts, reconcileRunRecordsWithFinalizedVerdicts, runManagedRealHost, validateResolverMode, wrapRigForDeliverableArchiving } from "./host-exec.ts";
 import { runPrecheck } from "./precheck.ts";
 import { controlCacheDir, purgeControlCache, resolveControlCacheMode, type ControlCacheMode } from "./control-cache.ts";
 import { alive, ambiguousTaskIds, codeOf, custodyRefusal, daemonId, DOCKER_LOCK, dockerCleanup, dockerCli, dockerSnapshot, journalLines, KNOWN_CODES, holdPlain, linksOutside, lockDocker, lockOwner, plainHolders, preflightJournalSummary, releasePlain, unlockDocker, type Leftover, outsideRoot, plannedSends, replaceFile, runnerBusy, quietLine, readCustody, sentSessions, STATE_SKIP, stopOf, total, writeStatus, type Custody } from "./custody.ts";
@@ -1195,17 +1196,22 @@ async function evalCall(split: Split, env: Env, mode: "run" | "preflight", seen:
   const opened = openRun(out, { resume: !!call.resume, snap: p.tasks, skill: full.skill ? readFileSync(full.skill.file) : null, copies: Object.fromEntries(Object.keys(names).filter((n) => builds[n]!.skill).map((n) => [n, readFileSync(builds[n]!.skill!.file)])), manifest });
   if (opened) return io.err(opened), 2;
   seen.owned = true;
+  const verdictTasksById = loadTaskMapForVerdicts({
+    tasksSource: p.tasks.tasks,
+    reportTasks: report.tasks,
+    stagedRawTasks: p.stagedPack?.rawTasks,
+    onWarning: (line) => io.err(line),
+  });
+  const hasReplyOnlyTask = [...verdictTasksById.values()].some((t) => resolveAnswerSource(t) === "reply_only");
   const needsManagedHost =
     p.stagedPack !== null ||
+    hasReplyOnlyTask ||
     call.resolverMode === "keyword" ||
     (!split.custody && (split.controlCache.read || split.controlCache.write)) ||
     (call.trials > 1 && !split.fullK) ||
     split.costEvalMode ||
     split.resourceFloor !== null ||
     split.resourceCeiling !== null;
-  const verdictTasksById = needsManagedHost
-    ? new Map<string, Record<string, unknown>>()
-    : loadTaskMapForVerdicts({ tasksSource: p.tasks.tasks, reportTasks: report.tasks, onWarning: (line) => io.err(line) });
   const deliverableArchiveErrors = new Map<string, string>();
   const deliverableArchiveSucceeded = new Set<string>();
   const archiveWrappedRig = needsManagedHost
@@ -1246,10 +1252,11 @@ async function evalCall(split: Split, env: Env, mode: "run" | "preflight", seen:
     : await runOnRealHost(call, report, io, env, false, archiveWrappedRig, { reusePreflightLease: true });
   if (!unchanged()) return io.err("E_TASKS_CHANGED: " + tasksFile + ", its lock or its sidecar changed while the run read it; the record uses the copy saved when the call started (" + join(out, "gskills-tasks") + ")"), Math.max(exit, 2);
   if (call.calibrate) return io.out("RECORD: none (--calibrate runs no trial)"), exit;
+  let reconcileExit = 0;
   if (!needsManagedHost) {
     try {
       const sidecarTaskMap = (report.contract?.ext?.sidecar?.tasks ?? {}) as Record<string, Record<string, unknown>>;
-      finalizeRunVerdictFiles({
+      const finRes = finalizeRunVerdictFiles({
         out,
         skill: split.arms.skill,
         tasksById: verdictTasksById,
@@ -1258,15 +1265,23 @@ async function evalCall(split: Split, env: Env, mode: "run" | "preflight", seen:
         deliverableArchiveSucceeded,
         timeoutMs: call.timeoutS * 1000,
       });
+      reconcileRunRecordsWithFinalizedVerdicts({ out, outcomes: finRes.outcomes });
+      if (finRes.failed > 0) {
+        reconcileExit = 2;
+        for (const e of finRes.errors) {
+          io.err("E_VERIFIER verdict reconciliation failed for " + e.cellDir + ": " + e.error);
+        }
+      }
     } catch (err) {
-      io.err("WARN verdict reconciliation skipped: " + String((err as Error)?.message ?? err));
+      reconcileExit = 2;
+      io.err("E_VERIFIER verdict reconciliation failed: " + String((err as Error)?.message ?? err));
     }
   }
   const record = await writeRecord(out, env);
   for (const f of record.findings) io.err(f);
   if (record.exit) quiet.stop ??= record.classification[0] ?? null;
   io.out("RECORD: " + join(out, "record.json") + " " + (record.classification.join(", ") || "no method findings"));
-  return Math.max(exit, record.exit);
+  return Math.max(exit, record.exit, reconcileExit);
 }
 
 async function doctor(argv: string[], env: Env): Promise<number> {
