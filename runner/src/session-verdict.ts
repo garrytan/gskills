@@ -18,13 +18,26 @@ export function makeErrnoError(code: string, message: string, path?: string): No
   return err;
 }
 
-export const isVerifierOnlyErrorRecord = (rec: Record<string, any> | null | undefined): boolean =>
-  Boolean(
-    rec &&
-      (rec.outcome_state === "incomplete:precheck_error" ||
-        rec.termination?.code === "E_VERIFIER" ||
-        rec.termination?.code === "E_PRECHECK_ERROR"),
+const NON_VERIFIER_TERM_KINDS = new Set([
+  "timeout",
+  "infra",
+  "cap_stop",
+  "allowance_stop",
+  "credentials_rejected",
+  "arm_failure",
+  "unknown",
+]);
+
+export const isVerifierOnlyErrorRecord = (rec: Record<string, any> | null | undefined): boolean => {
+  if (!rec) return false;
+  const termKind = typeof rec.termination?.kind === "string" ? rec.termination.kind.toLowerCase() : "";
+  if (termKind && NON_VERIFIER_TERM_KINDS.has(termKind)) return false;
+  return (
+    rec.outcome_state === "incomplete:precheck_error" ||
+    rec.termination?.code === "E_VERIFIER" ||
+    rec.termination?.code === "E_PRECHECK_ERROR"
   );
+};
 
 /**
  * Classifies whether an assistant reply was observed for a trial record.

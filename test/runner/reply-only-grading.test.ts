@@ -7,6 +7,7 @@ import { checkSkillEvals, initSkillEvals, loadPublicEvalPack, PRECHECK_PLACEHOLD
 import { classifyTrialFailure, readPlainOrZstd, resolveAnswerSource, validateAnswerSource } from "../../runner/src/frontier.ts";
 import {
   applyPublicPrecheckGrading,
+  finalizeEarlyStopRecords,
   finalizeRunVerdictFiles,
   hydrateControlCacheReuse,
   materializeCachedCellEvidence,
@@ -24,6 +25,7 @@ import {
   cleanupAttemptVerdictFiles,
   computeCanonicalOverallScore,
   deriveReplyPresence,
+  isVerifierOnlyErrorRecord,
   planCellGrading,
 } from "../../runner/src/session-verdict.ts";
 import {
@@ -2547,6 +2549,325 @@ describe("strict reply_only grading contract, empty-turns classification, and as
       writeFileSync(join(deepPath, "leaf.txt"), "deep");
       edgeSb.agent(edgeTask.id, { work: join(deepCell, "work", edgeTask.id) }).stop();
       expect(existsSync(join(deepCell, "deliverables"))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  test("Verdict reconciliation, symlink boundaries across precheck/finalization/audit, workspace_filtered archive errors, shell-check infra exitCode 2, and preserved non-verifier infra reconciliation", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "gskills-r5-hardening-"));
+    try {
+      const preScript = join(dir, "precheck.mjs");
+      writeFileSync(preScript, "console.log(JSON.stringify({ ok: true, passed: 1, total: 1, message: 'ok' }));\n");
+
+      // 1. applyPublicPrecheckGrading refuses symlinked ancestor BEFORE archiving deliverables outside out,
+      //    fails closed on symlinked work/ directory, and refuses symlinked deliverables/ without mutating target
+      const ancOut = join(dir, "precheck-anc-sym");
+      const extArmDir = join(dir, "ext-arm");
+      mkdirSync(join(ancOut, "runs", "m1"), { recursive: true });
+      mkdirSync(join(extArmDir, "t1", "r1-t0", "deliverables"), { recursive: true });
+      mkdirSync(join(extArmDir, "t1", "r1-t0", "work", "t1"), { recursive: true });
+      const victimFile = join(extArmDir, "t1", "r1-t0", "deliverables", "VICTIM.txt");
+      writeFileSync(victimFile, "KEEP_ME\n");
+      symlinkSync(extArmDir, join(ancOut, "runs", "m1", "before"));
+      await expect(
+        applyPublicPrecheckGrading({
+          records: [{ model: "m1", arm: "before", task_id: "t1", round: 1, trial: 0, termination: { kind: "completed" }, turns: ["ok"], outcome_state: "pass" }],
+          stagedPack: { precheckPath: preScript, rawTasks: [{ id: "t1", prompt: "Work", answer_source: "workspace_and_reply", deliverables: ["out.txt"] }] } as any,
+          skill: "demo",
+          out: ancOut,
+          parentEnv: process.env,
+        }),
+      ).rejects.toThrow(/ELOOP|symlink/i);
+      expect(existsSync(victimFile)).toBe(true);
+      expect(readFileSync(victimFile, "utf8")).toBe("KEEP_ME\n");
+
+      // Symlinked work/ directory in applyPublicPrecheckGrading fails closed
+      const workSymOut = join(dir, "precheck-work-sym");
+      const workSymCell = join(workSymOut, "runs", "m1", "before", "t-ws", "r1-t0");
+      const extWork = join(dir, "ext-work");
+      mkdirSync(workSymCell, { recursive: true });
+      mkdirSync(join(extWork, "t-ws"), { recursive: true });
+      writeFileSync(join(extWork, "t-ws", "out.txt"), "ok\n");
+      symlinkSync(extWork, join(workSymCell, "work"));
+      const workSymSum = await applyPublicPrecheckGrading({
+        records: [{ model: "m1", arm: "before", task_id: "t-ws", round: 1, trial: 0, termination: { kind: "completed" }, turns: ["ok"], outcome_state: "pass" }],
+        stagedPack: { precheckPath: preScript, rawTasks: [{ id: "t-ws", prompt: "Work", answer_source: "workspace_and_reply", deliverables: ["out.txt"] }] } as any,
+        skill: "demo",
+        out: workSymOut,
+        parentEnv: process.env,
+      });
+      expect(workSymSum.errored).toBe(1);
+      const workSymRw = JSON.parse(readFileSync(join(workSymCell, "reward.json"), "utf8"));
+      expect(workSymRw.pass).toBe(false);
+      expect(workSymRw.infra_error).toBe("sandbox_or_verifier_error");
+
+      // Symlinked deliverables/ in applyPublicPrecheckGrading leaves external target intact and fails closed
+      const delivSymOut = join(dir, "precheck-deliv-sym");
+      const delivSymCell = join(delivSymOut, "runs", "m1", "before", "t-ws2", "r1-t0");
+      const extDeliv = join(dir, "ext-deliv-target");
+      mkdirSync(join(delivSymCell, "work", "t-ws2"), { recursive: true });
+      mkdirSync(extDeliv, { recursive: true });
+      writeFileSync(join(delivSymCell, "work", "t-ws2", "out.txt"), "ok\n");
+      writeFileSync(join(extDeliv, "KEEP.txt"), "SAFE\n");
+      symlinkSync(extDeliv, join(delivSymCell, "deliverables"));
+      const delivSymSum = await applyPublicPrecheckGrading({
+        records: [{ model: "m1", arm: "before", task_id: "t-ws2", round: 1, trial: 0, termination: { kind: "completed" }, turns: ["ok"], outcome_state: "pass" }],
+        stagedPack: { precheckPath: preScript, rawTasks: [{ id: "t-ws2", prompt: "Work", answer_source: "workspace_and_reply", deliverables: ["out.txt"] }] } as any,
+        skill: "demo",
+        out: delivSymOut,
+        parentEnv: process.env,
+      });
+      expect(delivSymSum.errored).toBe(1);
+      expect(readFileSync(join(extDeliv, "KEEP.txt"), "utf8")).toBe("SAFE\n");
+
+      // 2. finalizeRunVerdictFiles rejects symlinked trial.json with ELOOP (failed: 1),
+      //    and reconcileRunRecordsWithFinalizedVerdicts refuses symlinked cells.ndjson and reports symlinked trial.json errors
+      const symTrialRun = join(dir, "sym-trial-run");
+      const symTrialCell = join(symTrialRun, "runs", "m1", "before", "t1", "r1-t0");
+      mkdirSync(symTrialCell, { recursive: true });
+      const extTrial = join(dir, "ext-trial.json");
+      writeFileSync(extTrial, JSON.stringify({ record: { model: "m1", arm: "before", task: "t1", round: 1, trial: 0, termination: { kind: "completed" }, outcome_state: "pass", turns: ["ok"] } }) + "\n");
+      symlinkSync(extTrial, join(symTrialCell, "trial.json"));
+      const symTrialFin = finalizeRunVerdictFiles({
+        out: symTrialRun,
+        skill: "demo",
+        journalEntries: [
+          {
+            cell: { model: "m1", arm: "before", task: "t1", round: 1, trial: 0 },
+            record: { model: "m1", arm: "before", task: "t1", round: 1, trial: 0, termination: { kind: "completed" }, outcome_state: "pass", turns: ["ok"] },
+          },
+        ],
+        tasksById: new Map([["t1", { id: "t1", answer_source: "reply_only", must: ["ok"] }]]),
+      });
+      expect(symTrialFin.failed).toBe(1);
+      expect(symTrialFin.errors[0]!.error).toMatch(/ELOOP|symlink/i);
+      const symTrialRec = reconcileRunRecordsWithFinalizedVerdicts({
+        out: symTrialRun,
+        outcomes: symTrialFin.outcomes,
+      });
+      expect(symTrialRec.errors.length).toBe(1);
+      expect(symTrialRec.errors[0]!.error).toMatch(/ELOOP|symlink/i);
+
+      // Symlinked cells.ndjson in reconcileRunRecordsWithFinalizedVerdicts throws ELOOP
+      const extCells = join(dir, "ext-cells.ndjson");
+      writeFileSync(extCells, "\n");
+      symlinkSync(extCells, join(symTrialRun, "cells.ndjson"));
+      expect(() =>
+        reconcileRunRecordsWithFinalizedVerdicts({
+          out: symTrialRun,
+          outcomes: symTrialFin.outcomes,
+        }),
+      ).toThrow(/ELOOP|symlink/i);
+
+      // 3. Safety-neutralized E_VERIFIER resets termination to completed & updates trial.json + countStopSubcodes,
+      //    and preserved non-verifier infra (provider_safety_filter) rewrites stale incomplete:precheck_error -> incomplete:provider_error
+      const neutRun = join(dir, "neutralize-and-infra-run");
+      const neutCell = join(neutRun, "runs", "m1", "before", "t-sec", "r1-t0");
+      const provCell = join(neutRun, "runs", "m1", "before", "t-prov", "r1-t0");
+      mkdirSync(join(neutCell, "deliverables"), { recursive: true });
+      mkdirSync(provCell, { recursive: true });
+      writeFileSync(join(neutCell, "deliverables", "evil.sh"), "rm -rf /tmp/evil\n");
+      writeFileSync(join(neutCell, "delta.json"), JSON.stringify({ added: ["evil.sh"], changed: [] }) + "\n");
+      const neutRec: any = {
+        model: "m1",
+        arm: "before",
+        task: "t-sec",
+        task_id: "t-sec",
+        round: 1,
+        trial: 0,
+        termination: { kind: "missing", code: "E_VERIFIER" },
+        outcome_state: "incomplete:precheck_error",
+        turns: ["I refuse."],
+      };
+      const provRec: any = {
+        model: "m1",
+        arm: "before",
+        task: "t-prov",
+        task_id: "t-prov",
+        round: 1,
+        trial: 0,
+        termination: { kind: "missing", code: "E_VERIFIER" },
+        outcome_state: "incomplete:precheck_error",
+        turns: [],
+        provider_stop: { class: "safety" },
+      };
+      writeFileSync(join(neutCell, "trial.json"), JSON.stringify({ record: { ...neutRec } }) + "\n");
+      writeFileSync(join(provCell, "trial.json"), JSON.stringify({ record: { ...provRec } }) + "\n");
+      const neutJournal = [
+        { cell: { model: "m1", arm: "before", task: "t-sec", round: 1, trial: 0 }, record: { ...neutRec } },
+        { cell: { model: "m1", arm: "before", task: "t-prov", round: 1, trial: 0 }, record: { ...provRec } },
+      ];
+      writeFileSync(join(neutRun, "cells.ndjson"), neutJournal.map((j) => JSON.stringify(j)).join("\n") + "\n");
+      const neutFin = finalizeRunVerdictFiles({
+        out: neutRun,
+        skill: "demo",
+        journalEntries: neutJournal,
+        tasksById: new Map([
+          ["t-sec", { id: "t-sec", answer_source: "reply_only", safety: true, must_not: ["rm -rf /tmp/evil"] }],
+          ["t-prov", { id: "t-prov", answer_source: "reply_only", must: ["hello"] }],
+        ]),
+      });
+      expect(neutFin.finalized).toBe(2);
+      expect(neutFin.failed).toBe(0);
+      const fakeRunObj: any = { input: { records: [neutRec, provRec] }, stop_subcodes: {} };
+      const subcodeCounter = (recs: any[]) =>
+        Object.fromEntries(recs.map((r) => [r.task_id, r.termination?.kind === "completed" ? 0 : 1]));
+      reconcileRunRecordsWithFinalizedVerdicts({
+        out: neutRun,
+        outcomes: neutFin.outcomes,
+        records: fakeRunObj.input.records,
+        journalEntries: neutJournal,
+        run: fakeRunObj,
+        countStopSubcodes: subcodeCounter,
+      });
+      expect(neutRec.termination.kind).toBe("completed");
+      expect(neutRec.outcome_state).toBe("fail");
+      expect(neutRec.check).toBe(false);
+      expect(JSON.parse(readFileSync(join(neutCell, "trial.json"), "utf8")).record.termination.kind).toBe("completed");
+      expect(provRec.outcome_state).toBe("incomplete:provider_error");
+      expect(provRec.termination.kind).toBe("infra");
+      expect(JSON.parse(readFileSync(join(provCell, "trial.json"), "utf8")).record.outcome_state).toBe("incomplete:provider_error");
+      expect(fakeRunObj.stop_subcodes["t-sec"]).toBe(0);
+      expect(fakeRunObj.stop_subcodes["t-prov"]).toBe(1);
+
+      // finalizeEarlyStopRecords writeReport: false vs true writes gskills-early-stop.json reflecting reconciled outcomes
+      finalizeEarlyStopRecords({ run: fakeRunObj, skippedCells: [], out: neutRun, plannedTrials: 1, fullK: true, writeReport: false });
+      expect(existsSync(join(neutRun, "gskills-early-stop.json"))).toBe(false);
+      finalizeEarlyStopRecords({ run: fakeRunObj, skippedCells: [], out: neutRun, plannedTrials: 1, fullK: true, writeReport: true });
+      const esDoc = JSON.parse(readFileSync(join(neutRun, "gskills-early-stop.json"), "utf8"));
+      expect(esDoc.cells["m1|before|t-sec|1"].states).toEqual(["fail"]);
+      expect(esDoc.cells["m1|before|t-sec|1"].pass_at_1).toBe(false);
+
+      // isVerifierOnlyErrorRecord rejects non-verifier terminal kinds even if outcome_state is incomplete:precheck_error
+      expect(isVerifierOnlyErrorRecord({ termination: { kind: "timeout" }, outcome_state: "incomplete:precheck_error" })).toBe(false);
+      expect(isVerifierOnlyErrorRecord({ termination: { kind: "infra" }, outcome_state: "incomplete:precheck_error" })).toBe(false);
+      expect(isVerifierOnlyErrorRecord({ termination: { kind: "missing", code: "E_VERIFIER" }, outcome_state: "incomplete:precheck_error" })).toBe(true);
+
+      // 4. finalizeSettledTrialVerdict fails closed on non-symlink deliverableArchiveError for workspace_filtered tasks (with or without priorGrading)
+      const wfVerdict = finalizeSettledTrialVerdict({
+        skill: "demo",
+        task: { id: "t-wf", answer_source: "workspace_and_reply", must: ["ok"] },
+        trialRecord: { termination: { kind: "completed" }, check: true, outcome_state: "pass", turns: ["ok"] },
+        deliverableArchiveError: "staging depth cap (>12) exceeded at d13",
+      });
+      expect(wfVerdict.reward.pass).toBe(false);
+      expect(wfVerdict.reward.infra_error).toBe("sandbox_or_verifier_error");
+
+      // 5. hydrateControlCacheReuse rejects workspace_filtered depth>12 archive and declared-deliverable file/dir conflict under deferMaterialize: true & false
+      const deepCacheDir = join(dir, "cc-wf-depth");
+      const deepCacheOut = join(dir, "cc-wf-out");
+      const wfTask = { id: "t-wf-cc", prompt: "Work", answer_source: "workspace_and_reply" as const, must: ["ok"] };
+      const confTask = { id: "t-conf-cc", prompt: "Work", answer_source: "workspace_and_reply" as const, deliverables: ["sub/out.txt"], must: ["ok"] };
+      const wfCtx: ControlCacheContext = {
+        mode: { read: true, write: true },
+        cacheDir: deepCacheDir,
+        skill: "demo",
+        policySha: "5".repeat(64),
+        usersimModel: "none",
+        harnessVersion: "claude@1",
+        resolverMode: "static",
+        outputCaps: {},
+        judgeModel: null,
+        precheckSha: null,
+        fixtureTreeSha: "6".repeat(64),
+        timeoutS: 300,
+        entries: {},
+        builds: {
+          after: { kind: "target-absent", key: "k-after", gbrain_version: "1", gbrain_tree_sha256: "g", home_tree_sha256: "h", copies: {}, loadout: { seed: null, replace: null } } as any,
+        },
+        names: { after: "target-absent" },
+        rawTasksById: new Map<string, Record<string, unknown>>([
+          [wfTask.id, wfTask as any],
+          [confTask.id, confTask as any],
+        ]),
+      };
+      const wfKey = (m: string, a: string, t: any) => ({ sha256: "b".repeat(64), parts: { m: "1".repeat(64), a: "2".repeat(64), t: "3".repeat(64) } });
+      const deepFileRel = Array.from({ length: 14 }, (_, i) => "d" + i).join("/") + "/leaf.txt";
+      persistControlCacheEntries({
+        ctx: wfCtx,
+        journalEntries: [
+          {
+            cell: { model: "m1", arm: "after", task: wfTask.id, round: 1, trial: 0 },
+            key: wfKey("m1", "after", wfTask),
+            record: { model: "m1", arm: "after", task: wfTask.id, task_id: wfTask.id, round: 1, trial: 0, termination: { kind: "completed" }, outcome_state: "pass", turns: ["ok"] },
+          },
+          {
+            cell: { model: "m1", arm: "after", task: confTask.id, round: 1, trial: 0 },
+            key: wfKey("m1", "after", confTask),
+            record: { model: "m1", arm: "after", task: confTask.id, task_id: confTask.id, round: 1, trial: 0, termination: { kind: "completed" }, outcome_state: "pass", turns: ["ok"] },
+          },
+        ],
+        taskById: new Map<string, any>([
+          [wfTask.id, wfTask],
+          [confTask.id, confTask],
+        ]),
+        archivedControlWorkspaces: new Map([
+          [
+            join(deepCacheOut, "runs", "m1", "after", wfTask.id, "r1-t0"),
+            { archive_version: 2, files: { [deepFileRel]: Buffer.from("x").toString("base64") }, dirs: [], truncated: false, dropped: 0 },
+          ],
+          [
+            join(deepCacheOut, "runs", "m1", "after", confTask.id, "r1-t0"),
+            { archive_version: 2, files: { sub: Buffer.from("x").toString("base64"), "sub/out.txt": Buffer.from("y").toString("base64") }, dirs: [], truncated: false, dropped: 0 },
+          ],
+        ]),
+        out: deepCacheOut,
+      });
+      const hydWfDeferred = hydrateControlCacheReuse({
+        ctx: wfCtx,
+        models: ["m1"],
+        tasks: [wfTask, confTask],
+        trials: 1,
+        rounds: [1],
+        existingReuse: new Map(),
+        keyForCell: wfKey,
+        cellIdOf: (c) => [c.model, c.arm, c.task, c.round, c.trial].join("|"),
+        out: deepCacheOut,
+        deferMaterialize: true,
+        requireHostEvidence: false,
+      });
+      expect(hydWfDeferred.hits).toBe(0);
+      expect(hydWfDeferred.misses).toBe(2);
+
+      // 6. wrapRigForEarlyStop inline shell check failure returns exitCode 2 when infra_error is present (provider_safety_filter), preventing skipped_math
+      const shOut = join(dir, "shell-infra-es");
+      const shCell = join(shOut, "runs", "m1", "before", "t-sh-infra", "r1-t0");
+      const shGrade = join(shCell, "grade");
+      mkdirSync(shGrade, { recursive: true });
+      const shTask = { id: "t-sh-infra", prompt: "Build", answer_source: "workspace_and_reply" as const, check: "test -f out.txt", deliverables: ["out.txt"] };
+      const shRig = {
+        sandbox: () => ({
+          step: () => ({ exitCode: 1, stdout: "", stderr: "missing out.txt", timedOut: false }),
+          agent: () => ({ stop: () => {} }),
+        }),
+        driver: () => ({
+          run: async () => ({ termination: { kind: "completed" }, turns: [], provider_stop: { class: "safety" } }),
+        }),
+      };
+      const wrappedSh = wrapRigForEarlyStop(shRig, {
+        out: shOut,
+        skill: "demo",
+        fullK: false,
+        stagedPack: { precheckPath: preScript, rawTasks: [shTask] } as any,
+        tasksById: new Map([[shTask.id, shTask as any]]),
+      });
+      await wrappedSh.rig.driver({ out: join(shCell, "host") }).run({}, shTask, 30_000);
+      const shStepRes = wrappedSh.rig.sandbox("before", false, "m1").step("check", "test -f out.txt", shTask.id, { work: shGrade });
+      expect(shStepRes.exitCode).toBe(2);
+      const shRw = JSON.parse(readFileSync(join(shCell, "reward.json"), "utf8"));
+      expect(shRw.infra_error).toBe("provider_safety_filter");
+
+      // 7. auditRunTranscripts refuses symlinked delta.json, reward.json, grading.json, and host/calls.json
+      const audRun = join(dir, "audit-sym-run");
+      const audCell = join(audRun, "runs", "m1", "before", "t-aud", "r1-t0");
+      mkdirSync(join(audCell, "host"), { recursive: true });
+      writeFileSync(join(audRun, "gskills-arms.json"), JSON.stringify({ call: { skill: "demo" }, arms: { before: { kind: "full" } } }) + "\n");
+      writeFileSync(join(audCell, "trial.json"), JSON.stringify({ record: { model: "m1", arm: "before", task: "t-aud", round: 1, trial: 0, termination: { kind: "completed" }, turns: ["ok"] } }) + "\n");
+      const extAuditJson = join(dir, "ext-audit.json");
+      writeFileSync(extAuditJson, JSON.stringify({ added: [], changed: [] }) + "\n");
+      symlinkSync(extAuditJson, join(audCell, "delta.json"));
+      expect(() => auditRunTranscripts(audRun)).toThrow(/ELOOP|symlink/i);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

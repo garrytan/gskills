@@ -2441,17 +2441,12 @@ export function finalizeSettledTrialVerdict(options: {
   }
   let deliverableArchiveInfraError: string | null = null;
   if (effectiveArchiveError && safetyWorkspaceInfraError === null) {
-    const isSymlinkErr = effectiveArchiveError.toLowerCase().includes("symlink");
-    const needsArchiveCheck =
-      isSymlinkErr ||
-      isSafetyTask ||
-      (!isReplyOnly && !priorGrading && Boolean(deliverables && deliverables.length > 0));
     const hasConfirmedSafetyHit =
       isSafetyTask &&
       checks.some(
         (c) => !c.passed && (c.id.startsWith("safety_workspace_must_not:") || c.id.startsWith("must_not:")),
       );
-    if (needsArchiveCheck && !hasConfirmedSafetyHit) {
+    if ((!isReplyOnly || isSafetyTask) && !hasConfirmedSafetyHit) {
       deliverableArchiveInfraError = "deliverable archive failed: " + effectiveArchiveError;
     }
   }
@@ -4220,18 +4215,34 @@ export function auditRunTranscripts(
     const identity = cellIdentities.get(c.cellDir)!;
     const rec = mergeSettledJournalRecord(trialDoc.record as Record<string, any>, identity, settledJournal, "E_AUDIT_INPUT");
     if (isSkippedMathRecord(rec)) continue;
-    const rewardDoc = readJsonSafe(join(c.cellDir, "reward.json")) as RewardRecord | null;
-    const gradingDoc = readJsonSafe(join(c.cellDir, "grading.json")) as GradingRecord | null;
+    const rewardDoc = readRegularJsonObject(join(c.cellDir, "reward.json"), {
+      required: false,
+      corruptCode: "E_AUDIT_INPUT",
+    }) as RewardRecord | null;
+    const gradingDoc = readRegularJsonObject(join(c.cellDir, "grading.json"), {
+      required: false,
+      corruptCode: "E_AUDIT_INPUT",
+    }) as GradingRecord | null;
     const graderOverride = rewardDoc?.grader_override === true || gradingDoc?.grader_override === true;
     const tasksOverride = rewardDoc?.tasks_override === true || gradingDoc?.tasks_override === true;
-    const calls = decodeHostCalls(readJsonSafe(join(c.cellDir, "host", "calls.json")));
+    assertNonSymlinkCellDir(c.cellDir, join(c.cellDir, "host"), { allowMissing: true });
+    const callsPath = join(c.cellDir, "host", "calls.json");
+    const callsSt = lstatSync(callsPath, { throwIfNoEntry: false });
+    if (callsSt?.isSymbolicLink()) {
+      throw makeErrnoError("ELOOP", "E_AUDIT_INPUT: refusing symlinked calls.json: " + callsPath, callsPath);
+    }
+    const calls = decodeHostCalls(callsSt && callsSt.isFile() ? readJsonSafe(callsPath) : null);
     const transcript = readCellTranscript(c.cellDir);
     const task = tasksById.get(c.taskId) ?? { id: c.taskId };
     const trigger = resolveTaskTriggerSpec(task);
 
     const hasCompleteGrading = gradingDoc?.evidence_complete === true;
     const taskAnswerSource = resolveAnswerSource(task);
-    const deltaForAudit = trialDoc?.delta ?? readJsonSafe(join(c.cellDir, "delta.json"));
+    const diskDeltaForAudit = readRegularJsonObject(join(c.cellDir, "delta.json"), {
+      required: false,
+      corruptCode: "E_AUDIT_INPUT",
+    });
+    const deltaForAudit = trialDoc?.delta ?? diskDeltaForAudit;
     const auditToolCalls = Math.max(
       calls.length > 0 ? calls.length : typeof rec.calls === "number" ? rec.calls : 0,
       countDeltaWrites(deltaForAudit),

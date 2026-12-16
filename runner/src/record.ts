@@ -748,6 +748,36 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
                   startedAtUtc: typeof r.started_at_utc === "string" ? r.started_at_utc : undefined,
                   finishedAtUtc: typeof r.session_end === "string" ? r.session_end : undefined,
                 }));
+          const reconciledOutcomeState: string | undefined = staleVerifierResolvedByGrading
+            ? failure.infra_error === null
+              ? (finalPass === true ? "pass" : "fail")
+              : failure.infra_error === "timeout"
+                ? "incomplete:timeout"
+                : failure.infra_error === "rate_limit_429" ||
+                    failure.infra_error === "provider_5xx" ||
+                    failure.infra_error === "provider_safety_filter"
+                  ? "incomplete:provider_error"
+                  : failure.infra_error === "empty_200_or_thinking_cap"
+                    ? "incomplete:output_cap"
+                    : failure.infra_error === "sandbox_or_verifier_error"
+                      ? "incomplete:precheck_error"
+                      : failure.infra_error === "budget_or_ambiguous"
+                        ? "budget_exhausted"
+                        : "incomplete:sandbox_error"
+            : typeof r.outcome_state === "string"
+              ? r.outcome_state
+              : undefined;
+          const reconciledTermKind = staleVerifierResolvedByGrading
+            ? failure.infra_error === null
+              ? "completed"
+              : failure.infra_error === "timeout"
+                ? "timeout"
+                : failure.infra_error === "rate_limit_429" ||
+                    failure.infra_error === "provider_5xx" ||
+                    failure.infra_error === "provider_safety_filter"
+                  ? "infra"
+                  : (r.termination?.kind ?? "missing")
+            : (r.termination?.kind ?? "unknown");
           sessions.push({
             model: r.model,
             arm,
@@ -755,7 +785,7 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
             task,
             round: r.round,
             trial: r.trial,
-            termination: staleVerifierResolvedByGrading && failure.infra_error === null ? "completed" : (r.termination?.kind ?? "unknown"),
+            termination: reconciledTermKind,
             reached: reached(skill, readJson(join(dir, "host", "init.json")), transcript, calls, codexHookTexts(join(dir, "host", "codex-sessions"))),
             opened: openedFinal,
             opened_by: { calls: byCalls, output: byOutput },
@@ -767,7 +797,7 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
             asked: (r.asked ?? []).length,
             calls: calls.length,
             cost_usd: sessionCostUsd,
-            ...(typeof r.outcome_state === "string" ? { outcome_state: r.outcome_state } : {}),
+            ...(typeof reconciledOutcomeState === "string" ? { outcome_state: reconciledOutcomeState } : {}),
             ...(r.offering_summary && typeof r.offering_summary === "object" ? { offering_summary: r.offering_summary } : {}),
             ...(r.artifacts && typeof r.artifacts === "object" ? { artifacts: r.artifacts } : {}),
             infra_error: failure.infra_error,

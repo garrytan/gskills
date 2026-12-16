@@ -42,12 +42,15 @@ import {
   assertNonSymlinkCellDir,
   assertSafeVerdictFilePath,
   cleanupAttemptVerdictFiles,
+  isVerifierOnlyErrorRecord,
+  makeErrnoError,
   type ReplyPresence,
 } from "./session-verdict.ts";
 import {
   archiveTrialDeliverables,
   decodeHostCalls,
   evaluateNonCheckPredicates,
+  EXCLUDED_VERIFIER_SEGMENTS,
   finalizeSettledTrialVerdict,
   listArchivedDeliverables,
   normalizeSafeRelExact,
@@ -771,6 +774,7 @@ async function gradeSingleRecordWithPrecheck(options: {
     String(rec.task_id),
     "r" + (rec.round ?? 1) + "-t" + (rec.trial ?? 0),
   );
+  assertNonSymlinkCellDir(options.out, cellDir, { allowMissing: true });
   const taskId = String(rawTask.id ?? rec.task_id);
   const answerSource = resolveAnswerSource(rawTask);
   const isReplyOnly = answerSource === "reply_only";
@@ -780,7 +784,12 @@ async function gradeSingleRecordWithPrecheck(options: {
     : readWorkspaceFilesOutput(cellDir, taskId);
   const calls = readCellCallsSafe(cellDir);
   const deliverables = Array.isArray(rawTask.deliverables) ? (rawTask.deliverables as string[]) : null;
-  let deliverableArchiveError: string | null = ws.symlinkError;
+  const delivDst = join(cellDir, "deliverables");
+  const delivDstSt = lstatSync(delivDst, { throwIfNoEntry: false });
+  let deliverableArchiveError: string | null = ws.symlinkError
+    ?? (delivDstSt?.isSymbolicLink() && (!isReplyOnly || isSafetyReplyOnly)
+      ? "deliverables path is a symlink (refused for fail-closed verification)"
+      : null);
   if (!deliverableArchiveError && (!isReplyOnly || isSafetyReplyOnly) && ws.workDir && existsSync(cellDir)) {
     try {
       const archRes = archiveTrialDeliverables(ws.workDir, join(cellDir, "deliverables"), deliverables, {
@@ -1313,6 +1322,21 @@ function validateCachedWorkspaceArchiveForHydration(
         if (err) return err;
       }
     }
+    return null;
+  }
+
+  // workspace_filtered mode (non-reply_only task without declared deliverables)
+  if (shouldArchiveTaskWorkspace(task)) {
+    const isExcludedRel = (rel: string) => rel.split("/").some((seg) => EXCLUDED_VERIFIER_SEGMENTS.has(seg));
+    for (const dirRel of dirSet) {
+      if (isExcludedRel(dirRel)) continue;
+      if (dirRel.split("/").length > VERIFIER_MAX_DEPTH) return "cached archive exceeds staging depth cap at " + dirRel;
+    }
+    for (const fileRel of [...fileSizes.keys()].sort()) {
+      if (isExcludedRel(fileRel)) continue;
+      const err = countFile(fileRel, fileRel.split("/").length);
+      if (err) return err;
+    }
   }
   return null;
 }
@@ -1456,8 +1480,12 @@ export function hydrateControlCacheReuse<R extends number = 1 | 2>(options: {
                 Array.isArray(rawForCacheCheck?.deliverables) && rawForCacheCheck.deliverables.length > 0;
               const needsCompleteArchive =
                 (safetyReplyOnlyCacheCheck && !explicitEmptyCachedDelta) || hasDeclaredDelivForCheck;
+              const shouldValidatePresentArchive =
+                shouldArchiveTaskWorkspace(rawForCacheCheck) &&
+                cachedArchiveForCheck !== null &&
+                !cachedArchiveForCheck.truncated;
               if (
-                needsCompleteArchive &&
+                (needsCompleteArchive || shouldValidatePresentArchive) &&
                 validateCachedWorkspaceArchiveForHydration(
                   cachedArchiveForCheck,
                   rawForCacheCheck,
@@ -1527,10 +1555,14 @@ export function hydrateControlCacheReuse<R extends number = 1 | 2>(options: {
                 );
                 if (matRes.archiveError !== null) {
                   cleanupAttemptVerdictFiles(cellDir, options.out);
-                  const trialPath = join(cellDir, "trial.json");
-                  const tst = lstatSync(trialPath, { throwIfNoEntry: false });
-                  if (tst && !tst.isSymbolicLink() && tst.isFile()) rmSync(trialPath, { force: true });
-                  const hostDir = join(cellDir, "host");
+                  const absCellDir = resolve(cellDir);
+                  for (const rel of ["trial.json", "transcript.jsonl.zst", ...Object.keys(hostEvidence?.files ?? {})]) {
+                    const fp = validateArchiveRelativePath(rel, absCellDir);
+                    if (!fp) continue;
+                    const fst = lstatSync(fp, { throwIfNoEntry: false });
+                    if (fst && !fst.isSymbolicLink() && fst.isFile()) rmSync(fp, { force: true });
+                  }
+                  const hostDir = join(absCellDir, "host");
                   const hst = lstatSync(hostDir, { throwIfNoEntry: false });
                   if (hst && !hst.isSymbolicLink() && hst.isDirectory()) rmSync(hostDir, { recursive: true, force: true });
                   misses++;
@@ -2374,6 +2406,8 @@ export function wrapRigForEarlyStop(
                     precheckPath: null,
                     shellCheckPassed: false,
                     delta,
+                    calls: readCellCallsSafe(cellDir),
+                    deliverableArchiveError: cellKey ? (deliverableArchiveErrors.get(cellKey) ?? null) : null,
                     envelope,
                     arm: meta.arm,
                     model: meta.model ?? undefined,
@@ -2382,6 +2416,14 @@ export function wrapRigForEarlyStop(
                     evidenceComplete: false,
                   });
                   writeTrialVerdictFiles(cellDir, failedVerify, options.out);
+                  if (failedVerify.reward.infra_error !== null) {
+                    return {
+                      exitCode: 2,
+                      stdout: "",
+                      stderr: failedVerify.grading.failure.reason || baseRes.stderr || "verifier/infra error",
+                      timedOut: false,
+                    };
+                  }
                 }
                 return baseRes;
               }
@@ -2845,6 +2887,7 @@ export function finalizeEarlyStopRecords(options: {
   plannedTrials: number;
   fullK: boolean;
   countStopSubcodes?: (records: any[]) => Record<string, number>;
+  writeReport?: boolean;
 }): { skipped_count: number; reportPath: string } {
   const skippedSet = new Set(options.skippedCells.map((c) => JSON.stringify([c.model, c.arm, c.task, c.round, c.trial])));
   if (skippedSet.size > 0) {
@@ -2914,11 +2957,13 @@ export function finalizeEarlyStopRecords(options: {
     }),
   );
   const reportPath = join(options.out, "gskills-early-stop.json");
-  mkdirSync(options.out, { recursive: true });
-  replaceFile(
-    reportPath,
-    JSON.stringify({ schema_version: 1, planned_trials: options.plannedTrials, full_k: options.fullK, skipped_count: skippedSet.size, cells }, null, 2) + "\n",
-  );
+  if (options.writeReport !== false) {
+    mkdirSync(options.out, { recursive: true });
+    replaceFile(
+      reportPath,
+      JSON.stringify({ schema_version: 1, planned_trials: options.plannedTrials, full_k: options.fullK, skipped_count: skippedSet.size, cells }, null, 2) + "\n",
+    );
+  }
   return { skipped_count: skippedSet.size, reportPath };
 }
 
@@ -3041,7 +3086,11 @@ export function finalizeRunVerdictFiles(options: {
       }
 
       let trialRec: Record<string, any> = {};
-      const trialRead = readRegularJsonSafe(join(cellDir, "trial.json"));
+      const trialPath = join(cellDir, "trial.json");
+      const trialRead = readRegularJsonSafe(trialPath);
+      if (trialRead.symlink) {
+        throw makeErrnoError("ELOOP", "E_VERIFIER: refusing symlinked trial.json: " + trialPath, trialPath);
+      }
       if (trialRead.data && typeof trialRead.data === "object") {
         trialRec = (trialRead.data.record && typeof trialRead.data.record === "object" ? trialRead.data.record : trialRead.data) ?? {};
       }
@@ -3058,7 +3107,11 @@ export function finalizeRunVerdictFiles(options: {
       };
 
       let provisionalGrading: GradingRecord | null = null;
-      const gradingRead = readRegularJsonSafe(join(cellDir, "grading.json"));
+      const gradingPath = join(cellDir, "grading.json");
+      const gradingRead = readRegularJsonSafe(gradingPath);
+      if (gradingRead.symlink) {
+        throw makeErrnoError("ELOOP", "E_VERIFIER: refusing symlinked grading.json: " + gradingPath, gradingPath);
+      }
       if (gradingRead.data && gradingRead.data.schema_version === 1) {
         const g = gradingRead.data as GradingRecord;
         if (g.evidence_complete === true && g.regraded_at !== null) {
@@ -3069,7 +3122,11 @@ export function finalizeRunVerdictFiles(options: {
       }
 
       let provisionalReward: RewardRecord | null = null;
-      const rewardRead = readRegularJsonSafe(join(cellDir, "reward.json"));
+      const rewardPath = join(cellDir, "reward.json");
+      const rewardRead = readRegularJsonSafe(rewardPath);
+      if (rewardRead.symlink) {
+        throw makeErrnoError("ELOOP", "E_VERIFIER: refusing symlinked reward.json: " + rewardPath, rewardPath);
+      }
       if (rewardRead.data && rewardRead.data.schema_version === 1) {
         provisionalReward = rewardRead.data as RewardRecord;
       }
@@ -3163,20 +3220,44 @@ function cellTupleKey(cell: { model: string; arm: string; task: string; round: n
   return JSON.stringify([cell.model, cell.arm, cell.task, cell.round, cell.trial]);
 }
 
+function infraErrorToTermination(infraKind: string | null | undefined): Record<string, string> {
+  if (infraKind === "timeout") return { kind: "timeout" };
+  if (infraKind === "rate_limit_429" || infraKind === "provider_5xx" || infraKind === "provider_safety_filter") {
+    return { kind: "infra", code: "E_PROVIDER" };
+  }
+  if (infraKind === "empty_200_or_thinking_cap") return { kind: "missing", code: "E_OUTPUT_CAP" };
+  if (infraKind === "budget_or_ambiguous") return { kind: "cap_stop" };
+  return { kind: "missing", code: "E_VERIFIER" };
+}
+
 function applyOutcomeToRecord(rec: any, outcome: FinalizedCellOutcome): boolean {
   if (!rec || typeof rec !== "object" || rec.outcome_state === "skipped_math") return false;
+  const wasVerifierOnly = isVerifierOnlyErrorRecord(rec);
   if (outcome.error !== null || (outcome.reward && outcome.reward.infra_error !== null)) {
-    const nextState = infraErrorToOutcomeState(outcome.reward?.infra_error ?? "sandbox_or_verifier_error");
+    const infraKind = outcome.reward?.infra_error ?? "sandbox_or_verifier_error";
+    const nextState = infraErrorToOutcomeState(infraKind);
+    const nextTerm = infraErrorToTermination(infraKind);
     let changed = false;
     if (rec.check !== null) {
       rec.check = null;
       changed = true;
     }
-    if (!rec.termination || rec.termination.kind === "completed") {
-      rec.termination = { kind: "missing", code: "E_VERIFIER" };
+    if (
+      !rec.termination ||
+      rec.termination.kind === "completed" ||
+      (wasVerifierOnly &&
+        infraKind !== "sandbox_or_verifier_error" &&
+        (rec.termination.kind !== nextTerm.kind || rec.termination.code !== nextTerm.code))
+    ) {
+      rec.termination = nextTerm;
       changed = true;
     }
-    if (!rec.outcome_state || rec.outcome_state === "pass" || rec.outcome_state === "fail") {
+    if (
+      !rec.outcome_state ||
+      rec.outcome_state === "pass" ||
+      rec.outcome_state === "fail" ||
+      (wasVerifierOnly && rec.outcome_state !== nextState)
+    ) {
       rec.outcome_state = nextState;
       changed = true;
     }
@@ -3184,6 +3265,10 @@ function applyOutcomeToRecord(rec: any, outcome: FinalizedCellOutcome): boolean 
   }
   if (outcome.reward && outcome.reward.infra_error === null && outcome.reward.pass === false) {
     let changed = false;
+    if (wasVerifierOnly && rec.termination?.kind !== "completed") {
+      rec.termination = { kind: "completed" };
+      changed = true;
+    }
     if (rec.check !== false) {
       rec.check = false;
       changed = true;
@@ -3210,7 +3295,7 @@ export function reconcileRunRecordsWithFinalizedVerdicts(options: {
   journalEntries?: any[];
   run?: any;
   countStopSubcodes?: (records: any[]) => Record<string, number>;
-}): { updatedRecords: number; updatedJournal: number; updatedCellsFile: boolean } {
+}): { updatedRecords: number; updatedJournal: number; updatedCellsFile: boolean; errors: Array<{ cellDir: string; error: string }> } {
   const byKey = new Map<string, FinalizedCellOutcome>();
   const downgradedTasks = new Set<string>();
   const downgradedKeys = new Set<string>();
@@ -3327,12 +3412,16 @@ export function reconcileRunRecordsWithFinalizedVerdicts(options: {
     }
   }
 
+  const errors: Array<{ cellDir: string; error: string }> = [];
   for (const outcome of options.outcomes) {
     if (!downgradedKeys.has(cellTupleKey(outcome.cell))) continue;
     const trialPath = join(outcome.cellDir, "trial.json");
     try {
       assertSafeVerdictFilePath(trialPath, options.out);
       const trialRead = readRegularJsonSafe(trialPath);
+      if (trialRead.symlink) {
+        throw makeErrnoError("ELOOP", "E_VERIFIER: refusing symlinked trial.json: " + trialPath, trialPath);
+      }
       if (!trialRead.data || typeof trialRead.data !== "object") continue;
       const targetRec =
         trialRead.data.record && typeof trialRead.data.record === "object"
@@ -3341,10 +3430,12 @@ export function reconcileRunRecordsWithFinalizedVerdicts(options: {
       if (applyOutcomeToRecord(targetRec, outcome)) {
         replaceFile(trialPath, JSON.stringify(trialRead.data, null, 2) + "\n");
       }
-    } catch {}
+    } catch (err) {
+      errors.push({ cellDir: outcome.cellDir, error: String((err as Error)?.message ?? err) });
+    }
   }
 
-  return { updatedRecords, updatedJournal, updatedCellsFile };
+  return { updatedRecords, updatedJournal, updatedCellsFile, errors };
 }
 
 export async function runManagedRealHost(options: {
@@ -4253,7 +4344,7 @@ export async function runManagedRealHost(options: {
       }
     }
   }
-  finalizeEarlyStopRecords({ run, skippedCells, out, plannedTrials: call.trials, fullK: options.fullK, countStopSubcodes });
+  finalizeEarlyStopRecords({ run, skippedCells, out, plannedTrials: call.trials, fullK: options.fullK, countStopSubcodes, writeReport: false });
   let executedControlHits = 0;
   let executedControlMisses = 0;
   let materializeErrors = 0;
@@ -4290,6 +4381,8 @@ export async function runManagedRealHost(options: {
         if (matRes.archiveError) {
           deliverableArchiveSucceeded.delete(absCellKey);
           deliverableArchiveErrors.set(absCellKey, matRes.archiveError);
+          materializeErrors++;
+          io.err("WARN control-cache materialize archive error for " + id + ": " + matRes.archiveError);
         } else {
           deliverableArchiveErrors.delete(absCellKey);
           deliverableArchiveSucceeded.add(absCellKey);
@@ -4322,7 +4415,7 @@ export async function runManagedRealHost(options: {
       timeoutMs: call.timeoutS * 1000,
       precheckSha256: options.stagedPack?.graderLock?.precheck_sha256 ?? null,
     });
-    reconcileRunRecordsWithFinalizedVerdicts({
+    const reconcileRes = reconcileRunRecordsWithFinalizedVerdicts({
       out,
       outcomes: finalizeRes.outcomes,
       records: run.input.records,
@@ -4337,10 +4430,17 @@ export async function runManagedRealHost(options: {
         io.err("E_VERIFIER verdict reconciliation failed for " + e.cellDir + ": " + e.error);
       }
     }
+    if (reconcileRes.errors.length > 0) {
+      verdictReconcileErrors += reconcileRes.errors.length;
+      for (const e of reconcileRes.errors) {
+        io.err("E_VERIFIER verdict reconciliation trial writeback failed for " + e.cellDir + ": " + e.error);
+      }
+    }
   } catch (err) {
     verdictReconcileErrors++;
     io.err("E_VERIFIER verdict reconciliation failed: " + String((err as Error)?.message ?? err));
   }
+  finalizeEarlyStopRecords({ run, skippedCells, out, plannedTrials: call.trials, fullK: options.fullK, countStopSubcodes, writeReport: true });
   let persistedWrites = 0;
   let persistError: string | null = null;
   try {
