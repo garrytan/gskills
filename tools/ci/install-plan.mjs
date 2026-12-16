@@ -5,15 +5,16 @@
 // subsystems runs nothing; a change to the installer, its manifest, its checks
 // or this workflow runs floor and stable GBrain; any other change (including
 // skills) runs stable. Advisory GBrain newest (master) never runs on pull
-// requests — it runs on push to main and manual runs, while check.yml and
-// coverage.yml still test newest on pull requests.
-// Push to main: runs floor, stable and advisory newest, unless an earlier
-// install run already passed floor and stable on this exact tree with today's
-// floor and stable GBrain commits (reusing that pass for floor and stable while
-// still running advisory newest on main), or only docs/non-installer files
-// changed since the previous main commit whose tree already passed with today's
-// floor and stable GBrain commits. Any doubt in that lookup runs the tests.
-// Manual runs: every GBrain version, always.
+// requests or per-push bursts — it runs on the daily schedule and manual runs,
+// while check.yml and coverage.yml still test newest on pull requests.
+// Push to main: runs floor and stable, unless an earlier install run already
+// passed floor and stable on this exact tree with today's floor and stable
+// GBrain commits, or only docs/non-installer files changed since the previous
+// main commit whose tree already passed with today's floor and stable GBrain
+// commits. Any doubt in that lookup runs floor and stable.
+// Scheduled runs: advisory-only mode — runs advisory GBrain newest (master)
+// without re-running required floor and stable shards or writing pass markers.
+// Manual runs: every GBrain version (floor, stable and advisory newest), always.
 //
 // GBrain's tags and branches are resolved to commits once, here, so every
 // shard tests the same GBrain and the caches are keyed by commit. Newest is
@@ -93,17 +94,19 @@ function matrixEntries(versions, gbrain, floor, shards) {
 }
 
 // gbrain maps each version to { ref, commit }; floor is the floor version.
-// Emits required versions only (floor and stable).
+// Emits required versions only (floor and stable), or empty for advisory-only.
 export function matrix(kind, gbrain = {}, floor = "", shards = SHARDS) {
+  if (kind === "advisory-only") return { include: [] };
   const versions = kind === "stable" ? ["stable"] : REQUIRED_GBRAIN;
   return matrixEntries(versions, gbrain, floor, shards);
 }
 
 // Emits advisory GBrain versions (newest) for the isolated install-advisory
-// job. Empty when scope is not full or newest has no resolved commit.
+// job. Empty when scope is neither full nor advisory-only, or when newest has
+// no resolved commit.
 export function advisoryMatrix(kind, gbrain = {}, floor = "", shards = SHARDS) {
-  if (kind !== "full") return { include: [] };
-  const versions = ADVISORY_GBRAIN.filter((g) => gbrain[g] !== null);
+  if (kind !== "full" && kind !== "advisory-only") return { include: [] };
+  const versions = ADVISORY_GBRAIN.filter((g) => gbrain[g] != null);
   return matrixEntries(versions, gbrain, floor, shards);
 }
 
@@ -118,13 +121,15 @@ export function floorVersion(root) {
 
 // The commit each GBrain version's tag or branch names right now, trying each
 // lookup twice. lsRemote(ref) returns git ls-remote output for that ref, or
-// throws. Floor and stable must resolve; newest is null when it doesn't or
-// when includeAdvisory is false.
-export function resolveGbrain(floor, lsRemote, { includeAdvisory = true } = {}) {
+// throws. Floor and stable must resolve when includeRequired is true; newest
+// throws when requireAdvisory is true (scheduled advisory-only runs), else is
+// null when it doesn't resolve or when includeAdvisory is false.
+export function resolveGbrain(floor, lsRemote, { includeRequired = true, includeAdvisory = true, requireAdvisory = false } = {}) {
   const refs = { floor: "v" + floor, stable: "stable", newest: "master" };
   const out = {};
   for (const [g, ref] of Object.entries(refs)) {
-    if (ADVISORY.has(g) && !includeAdvisory) {
+    const isAdvisory = ADVISORY.has(g);
+    if ((isAdvisory && !includeAdvisory) || (!isAdvisory && !includeRequired)) {
       out[g] = null;
       continue;
     }
@@ -133,7 +138,7 @@ export function resolveGbrain(floor, lsRemote, { includeAdvisory = true } = {}) 
       try { commit = pickCommit(lsRemote(ref), ref); } catch {}
     }
     if (commit) out[g] = { ref, commit };
-    else if (ADVISORY.has(g)) out[g] = null;
+    else if (isAdvisory && !requireAdvisory) out[g] = null;
     else throw new Error("GBrain's " + ref + " names no commit");
   }
   return out;
@@ -226,7 +231,7 @@ export function decide({ event, tree = "", changed = null, found = null, gbrain 
   let kind = "full";
   let note = event + ": every GBrain version";
   let reused = null;
-  let wantAdvisory = event !== "pull_request";
+  let wantAdvisory = event !== "pull_request" && event !== "push";
   if (event === "pull_request") {
     if (changed) {
       kind = scope(changed);
@@ -236,17 +241,23 @@ export function decide({ event, tree = "", changed = null, found = null, gbrain 
     if (found?.run) {
       kind = "skip";
       reused = String(found.run);
-      wantAdvisory = !found.unchangedInstall;
-      note = found.reason + ", so this push reuses it" + (wantAdvisory ? " (advisory newest still runs on main)" : "");
-    } else if (found?.reason) note = found.reason + ", so every GBrain version runs";
-    else note = "could not check earlier runs (" + (found?.error ?? "no answer") + "), so every GBrain version runs";
+      note = found.reason + ", so this push reuses it";
+    } else if (found?.reason) note = found.reason + ", so floor and stable GBrain run";
+    else note = "could not check earlier runs (" + (found?.error ?? "no answer") + "), so floor and stable GBrain run";
+  } else if (event === "schedule") {
+    kind = "advisory-only";
+    wantAdvisory = true;
+    note = gbrain.newest
+      ? "scheduled run: advisory GBrain newest only (floor and stable run on pull requests and pushes to main)"
+      : "scheduled run: advisory GBrain newest could not be resolved, so no shards run";
   }
+  const runRequired = kind !== "skip" && kind !== "advisory-only";
   const req = matrix(kind === "skip" ? "full" : kind, gbrain, floor);
-  const adv = wantAdvisory ? advisoryMatrix("full", gbrain, floor) : { include: [] };
+  const adv = wantAdvisory ? advisoryMatrix(kind === "advisory-only" ? "advisory-only" : "full", gbrain, floor) : { include: [] };
   const out = {
     tree,
     scope: kind,
-    run: String(kind !== "skip"),
+    run: String(runRequired),
     run_advisory: String(adv.include.length > 0),
     marker: markerName(tree, gbrain.floor?.commit ?? "", gbrain.stable?.commit ?? ""),
     matrix: JSON.stringify(req),
@@ -277,15 +288,19 @@ async function main() {
   }
   const floor = floorVersion(process.cwd());
   let gbrain = {};
+  const includeRequired = event !== "schedule";
+  const includeAdvisory = event !== "pull_request" && event !== "push";
+  const requireAdvisory = event === "schedule";
   if (!(changed && scope(changed) === "skip")) {
     const remote = process.env.GSKILLS_GBRAIN_REMOTE || GBRAIN_REMOTE;
     gbrain = resolveGbrain(
       floor,
       (ref) => git("ls-remote", remote, "refs/tags/" + ref + "^{}", "refs/tags/" + ref, "refs/heads/" + ref),
-      { includeAdvisory: event !== "pull_request" },
+      { includeRequired, includeAdvisory, requireAdvisory },
     );
     for (const [g, v] of Object.entries(gbrain)) {
-      if (ADVISORY.has(g) && event === "pull_request") continue;
+      const isAdvisory = ADVISORY.has(g);
+      if ((isAdvisory && !includeAdvisory) || (!isAdvisory && !includeRequired)) continue;
       console.log("GBrain " + g + ": " + (v ? v.ref + " at " + v.commit : "could not be resolved, so its advisory shards are left out"));
     }
   }
