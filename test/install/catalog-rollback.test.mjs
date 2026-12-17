@@ -6,7 +6,7 @@ import { bundledContentHash, bundledStaleness, readReceipt } from '../../package
 import { releaseLease, tryAcquireLease } from '../../packages/core/src/resolver/lock.ts';
 import { catalogFile, validCatalogName } from '../../packages/core/src/resolver/paths.ts';
 import { encodeVectors } from '../../packages/core/src/resolver/vectors.ts';
-import { acquireCatalogLeaseSync, backupCatalogDir, catalogDigest, holdsCatalogLease, isCatalogDirPath, probeCatalogLease, releaseCatalogLease } from '../../lib/install/catalog-rollback.mjs';
+import { acquireCatalogLeaseSync, backupCatalogDir, catalogDigest, holdsCatalogLease, isCatalogDirPath, probeCatalogLease, releaseCatalogLease, snapshotCatalogAfter } from '../../lib/install/catalog-rollback.mjs';
 import { restamp } from '../../lib/install/guard.mjs';
 import { Journal, ROLLBACK_PHASES, rollback } from '../../lib/install/journal.mjs';
 import { gskillsPaths, pathDigest, readJson, writeJson } from '../../lib/install/util.mjs';
@@ -389,7 +389,10 @@ describe('v1.0.2 legacy backup/digest compatibility and unified catalogDigest re
     fs.mkdirSync(staleBk, { recursive: true }); fs.writeFileSync(path.join(staleBk, 'index.bin'), 'stale');
     const bkLock = tryAcquireLease(path.join(catDir, 'lock'), { purpose: 'build', leaseMs: 60_000 });
     const bkBusy = catchErr(() => backupCatalogDir(catDir, staleBk, { waitMs: 5, pollMs: 2, sleepSync: () => {} }));
-    expect(bkBusy).toMatchObject({ code: 'GSKILLS_RESOLVER_SETUP_FAILED', side: 'none', retries: 2 }); expect(bkBusy.fix ?? '').not.toContain('rollback'); releaseLease(bkLock);
+    expect(bkBusy).toMatchObject({ code: 'GSKILLS_RESOLVER_SETUP_FAILED', side: 'none', retries: 2 }); expect(bkBusy.fix ?? '').not.toContain('rollback');
+    expect(catchErr(() => snapshotCatalogAfter(catDir, { waitMs: 5, pollMs: 2, sleepSync: () => {} }))).toMatchObject({ code: 'GSKILLS_RESOLVER_SETUP_FAILED', side: 'none', retries: 2 }); releaseLease(bkLock);
+    fs.symlinkSync('/etc/hosts', path.join(catDir, 'bad-link'));
+    expect(catchErr(() => backupCatalogDir(catDir, staleBk))).toMatchObject({ code: 'GSKILLS_RESOLVER_SETUP_FAILED', side: 'none', retries: 0 }); fs.unlinkSync(path.join(catDir, 'bad-link'));
     fs.writeFileSync(path.join(catDir, '.index.bin.tmp-0123456789ab'), 'inflight');
     backupCatalogDir(catDir, staleBk); expect(fs.existsSync(path.join(catDir, 'lock'))).toBe(false);
     expect(fs.existsSync(path.join(staleBk, '.index.bin.tmp-0123456789ab'))).toBe(false); expect(fs.existsSync(path.join(staleBk, 'receipt.json'))).toBe(true);
