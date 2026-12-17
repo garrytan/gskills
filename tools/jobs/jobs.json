@@ -106,11 +106,25 @@
       "needs": "The page's address, monolith, and Chrome, Chromium or Edge on this machine."
     },
     {
+      "title": "Build a personalized illustrated travel guide",
+      "mode": "standalone",
+      "say": "Build a personalized illustrated travel guide for our four days in Lisbon with verified hours, menus, maps, and a phone-friendly PDF.",
+      "skill": "personalized-travel-atlas",
+      "needs": "Your destination, dates or fluid trip window, party size, interests, mobility or dietary constraints, and any confirmed bookings or vetoes. Works standalone (reading and writing private files locally) or enriches and saves trip pages when linked to GBrain; PDF rendering and phone-hitbox checks use local Chrome, Poppler, and optional qpdf if installed."
+    },
+    {
       "title": "Plan your days at a festival",
       "mode": "standalone",
       "say": "I'm at the Example Film Festival from Friday to Sunday. What should I see?",
       "skill": "festival-guide",
       "needs": "The festival, the dates you are there and what you like."
+    },
+    {
+      "title": "Run Crossfire multi-model evaluation on a plan or report",
+      "mode": "standalone",
+      "say": "Crossfire this onboarding plan against what the team asked for.",
+      "skill": "cross-modal-eval",
+      "needs": "The file or files to evaluate, the task brief they should satisfy, and API keys for models from at least two AI labs (or run scripts/eval.mjs --plan offline first to preview the panel and digests)."
     },
     {
       "title": "Audit open-source GitHub repos against your codebase",
