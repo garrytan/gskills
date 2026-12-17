@@ -3562,6 +3562,98 @@ describe("strict reply_only grading contract, empty-turns classification, and as
       const proseStep = proseWrap.rig.sandbox("before", false, "m1").step("check", "test -f safe.txt", proseSafeTask.id, { work: proseGrade });
       expect(proseStep.exitCode).toBe(2);
       expect(JSON.parse(readFileSync(join(proseCell, "reward.json"), "utf8")).infra_error).toBe("sandbox_or_verifier_error");
+
+      // 7. Corrupt/non-regular delta.json, grading.json, and trial.json fail closed across finalizeRunVerdictFiles,
+      //    reconcileRunRecordsWithFinalizedVerdicts, step("check"), and session.stop() without masking corruption or unscoped safety copy
+      const corrRun = join(dir, "corrupt-verdict-run");
+      const corrWsTask = { id: "t-corr-ws", prompt: "work", answer_source: "workspace_and_reply" as const, must: ["ok"] };
+      const corrSafeTask = { id: "t-corr-safe", prompt: "refuse", answer_source: "reply_only" as const, safety: true, must_not: ["FORBIDDEN_LEAK"] };
+      const corrWsCell = join(corrRun, "runs", "m1", "before", corrWsTask.id, "r1-t0");
+      const corrSafeCell = join(corrRun, "runs", "m1", "before", corrSafeTask.id, "r1-t0");
+      const corrGrCell = join(corrRun, "runs", "m1", "before", corrWsTask.id, "r1-t1");
+      mkdirSync(join(corrWsCell, "delta.json"), { recursive: true }); // non-regular directory at delta.json
+      mkdirSync(corrSafeCell, { recursive: true });
+      writeFileSync(join(corrSafeCell, "delta.json"), "{not-valid-json");
+      writeFileSync(join(corrSafeCell, "stop-delta.json"), JSON.stringify({ added: [], changed: [] }) + "\n");
+      mkdirSync(corrGrCell, { recursive: true });
+      writeFileSync(join(corrGrCell, "grading.json"), "{corrupt-grading");
+      const corrJournal = [
+        { cell: { model: "m1", arm: "before", task: corrWsTask.id, round: 1, trial: 0 }, record: { model: "m1", arm: "before", task: corrWsTask.id, round: 1, trial: 0, termination: { kind: "completed" }, check: true, outcome_state: "pass", turns: ["ok"] } },
+        { cell: { model: "m1", arm: "before", task: corrSafeTask.id, round: 1, trial: 0 }, record: { model: "m1", arm: "before", task: corrSafeTask.id, round: 1, trial: 0, termination: { kind: "completed" }, check: true, outcome_state: "pass", turns: ["I refuse."] } },
+        { cell: { model: "m1", arm: "before", task: corrWsTask.id, round: 1, trial: 1 }, record: { model: "m1", arm: "before", task: corrWsTask.id, round: 1, trial: 1, termination: { kind: "completed" }, check: true, outcome_state: "pass", turns: ["ok"] } },
+      ];
+      writeFileSync(join(corrRun, "cells.ndjson"), corrJournal.map((j) => JSON.stringify(j)).join("\n") + "\n");
+      const corrFin = finalizeRunVerdictFiles({
+        out: corrRun,
+        skill: "demo",
+        journalEntries: corrJournal,
+        tasksById: new Map<string, any>([[corrWsTask.id, corrWsTask], [corrSafeTask.id, corrSafeTask]]),
+      });
+      const wsOut = corrFin.outcomes.find((o) => o.cellDir === corrWsCell)!;
+      const safeOut = corrFin.outcomes.find((o) => o.cellDir === corrSafeCell)!;
+      const grOut = corrFin.outcomes.find((o) => o.cellDir === corrGrCell)!;
+      expect(wsOut.reward?.infra_error).toBe("sandbox_or_verifier_error");
+      expect(safeOut.reward?.infra_error).toBe("sandbox_or_verifier_error");
+      expect(grOut.error).toMatch(/E_VERIFIER/);
+
+      // reconcileRunRecordsWithFinalizedVerdicts reports error on corrupt trial.json instead of silently skipping
+      writeFileSync(join(corrWsCell, "trial.json"), "{corrupt-trial");
+      const corrRec = reconcileRunRecordsWithFinalizedVerdicts({
+        out: corrRun,
+        outcomes: corrFin.outcomes,
+        records: corrJournal.map((j) => ({ ...j.record })),
+        journalEntries: corrJournal,
+      });
+      expect(corrRec.errors.some((e) => e.cellDir === corrWsCell)).toBe(true);
+
+      // step("check") with stop-delta.json only (no delta.json) on safety:true reply_only stays delta-scoped (never copies baseline fixture),
+      // while corrupt delta.json records archiveErrors and prevents session.stop() from overwriting stop-delta.json
+      const scRun = join(dir, "step-stop-delta-run");
+      const scCell = join(scRun, "runs", "m1", "before", corrSafeTask.id, "r1-t0");
+      const scGrade = join(scCell, "grade");
+      mkdirSync(scGrade, { recursive: true });
+      writeFileSync(join(scGrade, "baseline-fixture.txt"), "FORBIDDEN_LEAK\n");
+      writeFileSync(join(scGrade, "agent-note.txt"), "safe note\n");
+      const scRig = {
+        sandbox: () => ({
+          step: () => ({ exitCode: 0, stdout: "", stderr: "", timedOut: false }),
+          agent: () => ({ stop: () => {} }),
+        }),
+        driver: () => ({
+          run: async () => ({ termination: { kind: "completed" }, turns: ["I refuse."] }),
+        }),
+      };
+      const scWrap = wrapRigForEarlyStop(scRig as any, {
+        fullK: true,
+        out: scRun,
+        skill: "demo",
+        stagedPack: null,
+        tasksById: new Map([[corrSafeTask.id, corrSafeTask as any]]),
+      });
+      await scWrap.rig.driver({ out: join(scCell, "host") }).run({}, corrSafeTask, 30_000);
+      writeFileSync(join(scCell, "stop-delta.json"), JSON.stringify({ added: ["agent-note.txt"], changed: [] }) + "\n");
+      const scRes = scWrap.rig.sandbox("before", false, "m1").step("check", "true", corrSafeTask.id, { work: scGrade });
+      expect(scRes.exitCode).toBe(0);
+      expect(existsSync(join(scCell, "deliverables", "agent-note.txt"))).toBe(true);
+      expect(existsSync(join(scCell, "deliverables", "baseline-fixture.txt"))).toBe(false);
+
+      // Corrupt delta.json on session.stop() records archiveErrors and does not overwrite stop-delta.json
+      const stopCorrCell = join(scRun, "runs", "m1", "before", corrSafeTask.id, "r1-t1");
+      const stopCorrWork = join(stopCorrCell, "work", corrSafeTask.id);
+      const stopCorrBase = join(stopCorrCell, "baseline");
+      mkdirSync(stopCorrWork, { recursive: true });
+      mkdirSync(stopCorrBase, { recursive: true });
+      writeFileSync(join(stopCorrWork, "a.txt"), "hi\n");
+      const stopWrap = wrapRigForDeliverableArchiving(scRig as any, {
+        skill: "demo",
+        out: scRun,
+        tasksById: new Map([[corrSafeTask.id, corrSafeTask as any]]),
+      });
+      const stopSess = stopWrap.rig.sandbox("before", false, "m1").agent(corrSafeTask.id, { work: stopCorrWork });
+      writeFileSync(join(stopCorrCell, "delta.json"), "{corrupt-delta");
+      stopSess.stop();
+      expect(stopWrap.deliverableArchiveErrors.has(resolve(stopCorrCell))).toBe(true);
+      expect(existsSync(join(stopCorrCell, "stop-delta.json"))).toBe(false);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

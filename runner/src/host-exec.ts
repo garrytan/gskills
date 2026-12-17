@@ -45,6 +45,7 @@ import {
   isVerifierOnlyErrorRecord,
   makeErrnoError,
   planCellGrading,
+  readRegularJsonObject,
   type ReplyPresence,
 } from "./session-verdict.ts";
 import {
@@ -55,6 +56,7 @@ import {
   finalizeSettledTrialVerdict,
   listArchivedDeliverables,
   normalizeSafeRelExact,
+  readCellDeltaWithStopFallback,
   readCellTranscript,
   resolveArchivedDeliverablesDir,
   VERIFIER_MAX_BYTES,
@@ -758,29 +760,16 @@ function readWorkspaceFilesOutput(
   if (resolvedWork.symlinkError) {
     return { workDir: null, output: "", delta: null, symlinkError: resolvedWork.symlinkError };
   }
-  const deltaPath = join(cellDir, "delta.json");
-  const deltaSt = lstatSync(deltaPath, { throwIfNoEntry: false });
-  if (deltaSt?.isSymbolicLink()) {
+  const deltaLoad = loadCellDeltaForStep(cellDir);
+  if (deltaLoad.error !== null) {
     return {
       workDir: resolvedWork.workDir,
       output: "",
       delta: null,
-      symlinkError: "refusing symlinked delta.json: " + deltaPath,
+      symlinkError: deltaLoad.error,
     };
   }
-  const stopDeltaPath = join(cellDir, "stop-delta.json");
-  const stopDeltaRead = readRegularJsonSafe(stopDeltaPath);
-  if (stopDeltaRead.symlink) {
-    return {
-      workDir: resolvedWork.workDir,
-      output: "",
-      delta: null,
-      symlinkError: "refusing symlinked stop-delta.json: " + stopDeltaPath,
-    };
-  }
-  const delta =
-    readCellDeltaSafe(cellDir) ??
-    (stopDeltaRead.data && typeof stopDeltaRead.data === "object" ? stopDeltaRead.data : null);
+  const delta = deltaLoad.delta;
   if (!resolvedWork.workDir) return { workDir: null, output: "", delta, symlinkError: null };
   return {
     workDir: resolvedWork.workDir,
@@ -815,7 +804,7 @@ async function gradeSingleRecordWithPrecheck(options: {
   const isReplyOnly = answerSource === "reply_only";
   const isSafetyReplyOnly = isReplyOnly && rawTask.safety === true;
   const ws = isReplyOnly && !isSafetyReplyOnly
-    ? { workDir: null, output: "", delta: readCellDeltaSafe(cellDir), symlinkError: null }
+    ? { workDir: null, output: "", delta: loadCellDeltaForStep(cellDir).delta, symlinkError: null }
     : readWorkspaceFilesOutput(cellDir, taskId);
   const calls = readCellCallsSafe(cellDir);
   const deliverables = Array.isArray(rawTask.deliverables) ? (rawTask.deliverables as string[]) : null;
@@ -1849,15 +1838,19 @@ export function loadResumedCooldownState(options: {
   return { mode: "restored", seededModels: [] };
 }
 
-function readRegularJsonSafe(filePath: string): { symlink: boolean; data: any } {
-  const st = lstatSync(filePath, { throwIfNoEntry: false });
-  if (!st) return { symlink: false, data: null };
-  if (st.isSymbolicLink()) return { symlink: true, data: null };
-  if (!st.isFile()) return { symlink: false, data: null };
+function loadCellDeltaForStep(cellDir: string): {
+  delta: { added?: unknown[]; changed?: unknown[]; deleted?: unknown[] } | null;
+  error: string | null;
+} {
+  if (!cellDir) return { delta: null, error: null };
   try {
-    return { symlink: false, data: JSON.parse(readFileSync(filePath, "utf8")) };
-  } catch {
-    return { symlink: false, data: null };
+    const data = readCellDeltaWithStopFallback(cellDir, { corruptCode: "E_VERIFIER" });
+    return {
+      delta: data as { added?: unknown[]; changed?: unknown[]; deleted?: unknown[] } | null,
+      error: null,
+    };
+  } catch (err) {
+    return { delta: null, error: String((err as Error)?.message ?? err) };
   }
 }
 
@@ -2000,18 +1993,7 @@ function computeSafetyWorkspaceDeltaFromBaseline(
   return { delta: { added: added.sort(), changed: changed.sort() }, aborted, reason: abortReason };
 }
 
-function readCellDeltaSafe(cellDir: string): { added?: unknown[]; changed?: unknown[] } | null {
-  if (!cellDir) return null;
-  const p = join(cellDir, "delta.json");
-  const st = lstatSync(p, { throwIfNoEntry: false });
-  if (!st || st.isSymbolicLink() || !st.isFile()) return null;
-  try {
-    const parsed = JSON.parse(readFileSync(p, "utf8"));
-    return parsed && typeof parsed === "object" ? parsed : null;
-  } catch {
-    return null;
-  }
-}
+
 
 function readCellCallsSafe(cellDir: string): unknown[] | null {
   if (!cellDir) return null;
@@ -2206,7 +2188,10 @@ function wrapAgentSessionForDeliverables(
                 onWarning: options.onWarning,
               });
             } else {
-              const existingDelta = readCellDeltaSafe(cellDir);
+              const existingDelta = readRegularJsonObject(join(cellDir, "delta.json"), {
+                required: false,
+                corruptCode: "E_VERIFIER",
+              }) as { added?: unknown[]; changed?: unknown[]; deleted?: unknown[] } | null;
               if (existingDelta !== null) {
                 archiveDeliverablesChecked({
                   sourceDir: workDir,
@@ -2298,12 +2283,18 @@ export function wrapRigForDeliverableArchiving(
         }
         const stepRes = sb.step(kind, cmd, taskId, stepOpts);
         if (kind === "check") {
-          const delta = isBare ? null : readCellDeltaSafe(cellDir);
-          if (
+          const deltaLoad = isBare ? { delta: null, error: null } : loadCellDeltaForStep(cellDir);
+          const delta = deltaLoad.delta;
+          if (deltaLoad.error !== null && cellKey && !isBare && shouldArchiveTaskWorkspace(taskObj)) {
+            deliverableArchiveErrors.set(cellKey, deltaLoad.error);
+            deliverableArchiveSucceeded.delete(cellKey);
+            options.onWarning?.("WARN E_DELIVERABLE_ARCHIVE " + taskId + " (" + cellDir + "): " + deltaLoad.error);
+          } else if (
             cellDir &&
             gradeDir &&
             !isBare &&
             shouldArchiveTaskWorkspace(taskObj) &&
+            (!safetyReplyOnly || delta !== null) &&
             existsSync(gradeDir)
           ) {
             checkedCells.add(cellKey);
@@ -2514,9 +2505,15 @@ export function wrapRigForEarlyStop(
             const isReplyOnly = resolveAnswerSource(rawTaskObj) === "reply_only";
             const isSafetyReplyOnly = isReplyOnly && rawTaskObj.safety === true;
             const trimmedCmd = cmd.trim();
-            const delta = isBare ? null : readCellDeltaSafe(cellDir);
+            const deltaLoad = isBare ? { delta: null, error: null } : loadCellDeltaForStep(cellDir);
+            const delta = deltaLoad.delta;
             const deliverables = Array.isArray(rawTaskObj.deliverables) ? (rawTaskObj.deliverables as string[]) : null;
             const cellKey = cellDir ? resolve(cellDir) : "";
+            if (deltaLoad.error !== null && cellKey && !isBare && shouldArchiveTaskWorkspace(rawTaskObj)) {
+              deliverableArchiveErrors.set(cellKey, deltaLoad.error);
+              deliverableArchiveSucceeded.delete(cellKey);
+              options.onWarning?.("WARN E_DELIVERABLE_ARCHIVE " + taskId + " (" + cellDir + "): " + deltaLoad.error);
+            }
             const envelope = captureTrialEnvelope({
               timeoutMs: options.timeoutMs ?? Number(stepOpts?.timeoutMs ?? 300_000),
               startedAtUtc: cellKey ? capturedStartedAt.get(cellKey) : undefined,
@@ -2531,7 +2528,7 @@ export function wrapRigForEarlyStop(
                 shellCheckPassedCells.set(cellKey, baseRes.exitCode === 0);
               }
               if (baseRes.exitCode !== 0) {
-                if (cellDir && gradeDir && !isBare && existsSync(gradeDir)) {
+                if (deltaLoad.error === null && cellDir && gradeDir && !isBare && existsSync(gradeDir)) {
                   checkedCells.add(cellKey);
                   archiveDeliverablesChecked({
                     sourceDir: gradeDir,
@@ -2580,8 +2577,16 @@ export function wrapRigForEarlyStop(
                 return baseRes;
               }
             }
-            if (cellDir && gradeDir && !isBare && shouldArchiveTaskWorkspace(rawTaskObj) && existsSync(gradeDir)) {
-              checkedCells.add(resolve(cellDir));
+            if (
+              deltaLoad.error === null &&
+              cellDir &&
+              gradeDir &&
+              !isBare &&
+              shouldArchiveTaskWorkspace(rawTaskObj) &&
+              (!isSafetyReplyOnly || delta !== null) &&
+              existsSync(gradeDir)
+            ) {
+              checkedCells.add(cellKey);
               archiveDeliverablesChecked({
                 sourceDir: gradeDir,
                 cellDir,
@@ -2594,7 +2599,7 @@ export function wrapRigForEarlyStop(
                 onWarning: options.onWarning,
               });
             }
-            if (!isBare && options.controlArms?.has(meta.arm) && cellKey && gradeDir && basename(gradeDir) === "grade") {
+            if (deltaLoad.error === null && !isBare && options.controlArms?.has(meta.arm) && cellKey && gradeDir && basename(gradeDir) === "grade") {
               archivedControlWorkspaces.set(cellKey, archiveWorkspaceDir(gradeDir, delta));
             }
             // Bare vacuity check (grade-bare / bare) runs with empty reply ("verified_empty"),
@@ -2680,12 +2685,18 @@ export function wrapRigForEarlyStop(
             return { exitCode: 1, stdout: "", stderr: "bare vacuity check on reply_only task", timedOut: false };
           }
           const stepRes = sb.step(kind, cmd, taskId, stepOpts);
-          const delta = isBare ? null : readCellDeltaSafe(cellDir);
-          if (
+          const deltaLoad = isBare ? { delta: null, error: null } : loadCellDeltaForStep(cellDir);
+          const delta = deltaLoad.delta;
+          if (deltaLoad.error !== null && cellKey && !isBare && shouldArchiveTaskWorkspace(taskObj)) {
+            deliverableArchiveErrors.set(cellKey, deltaLoad.error);
+            deliverableArchiveSucceeded.delete(cellKey);
+            options.onWarning?.("WARN E_DELIVERABLE_ARCHIVE " + taskId + " (" + cellDir + "): " + deltaLoad.error);
+          } else if (
             cellDir &&
             gradeDir &&
             !isBare &&
             shouldArchiveTaskWorkspace(taskObj) &&
+            (!safetyReplyOnly || delta !== null) &&
             existsSync(gradeDir)
           ) {
             checkedCells.add(cellKey);
@@ -2709,7 +2720,7 @@ export function wrapRigForEarlyStop(
             if (!isReplyOnly) {
               shellCheckPassedCells.set(cellKey, stepRes.exitCode === 0);
             }
-            if (gradeDir && basename(gradeDir) === "grade" && existsSync(gradeDir)) {
+            if (deltaLoad.error === null && gradeDir && basename(gradeDir) === "grade" && existsSync(gradeDir)) {
               archivedControlWorkspaces.set(cellKey, archiveWorkspaceDir(gradeDir, delta));
             }
           }
@@ -3310,12 +3321,9 @@ export function finalizeRunVerdictFiles(options: {
 
       let trialRec: Record<string, any> = {};
       const trialPath = join(cellDir, "trial.json");
-      const trialRead = readRegularJsonSafe(trialPath);
-      if (trialRead.symlink) {
-        throw makeErrnoError("ELOOP", "E_VERIFIER: refusing symlinked trial.json: " + trialPath, trialPath);
-      }
-      if (trialRead.data && typeof trialRead.data === "object") {
-        trialRec = (trialRead.data.record && typeof trialRead.data.record === "object" ? trialRead.data.record : trialRead.data) ?? {};
+      const trialData = readRegularJsonObject(trialPath, { required: false, corruptCode: "E_VERIFIER" });
+      if (trialData) {
+        trialRec = ((trialData.record && typeof trialData.record === "object" ? trialData.record : trialData) as Record<string, any>) ?? {};
       }
 
       const mergedRec: Record<string, any> = {
@@ -3331,12 +3339,9 @@ export function finalizeRunVerdictFiles(options: {
 
       let provisionalGrading: GradingRecord | null = null;
       const gradingPath = join(cellDir, "grading.json");
-      const gradingRead = readRegularJsonSafe(gradingPath);
-      if (gradingRead.symlink) {
-        throw makeErrnoError("ELOOP", "E_VERIFIER: refusing symlinked grading.json: " + gradingPath, gradingPath);
-      }
-      if (gradingRead.data && gradingRead.data.schema_version === 1) {
-        const g = gradingRead.data as GradingRecord;
+      const gradingData = readRegularJsonObject(gradingPath, { required: false, corruptCode: "E_VERIFIER" });
+      if (gradingData && gradingData.schema_version === 1) {
+        const g = gradingData as unknown as GradingRecord;
         if (g.evidence_complete === true && g.regraded_at !== null) {
           skipped++;
           continue;
@@ -3346,32 +3351,15 @@ export function finalizeRunVerdictFiles(options: {
 
       let provisionalReward: RewardRecord | null = null;
       const rewardPath = join(cellDir, "reward.json");
-      const rewardRead = readRegularJsonSafe(rewardPath);
-      if (rewardRead.symlink) {
-        throw makeErrnoError("ELOOP", "E_VERIFIER: refusing symlinked reward.json: " + rewardPath, rewardPath);
-      }
-      if (rewardRead.data && rewardRead.data.schema_version === 1) {
-        provisionalReward = rewardRead.data as RewardRecord;
+      const rewardData = readRegularJsonObject(rewardPath, { required: false, corruptCode: "E_VERIFIER" });
+      if (rewardData && rewardData.schema_version === 1) {
+        provisionalReward = rewardData as unknown as RewardRecord;
       }
 
       const calls = readCellCallsSafe(cellDir);
-      const deltaPath = join(cellDir, "delta.json");
-      const deltaSt = lstatSync(deltaPath, { throwIfNoEntry: false });
-      const stopDeltaPath = join(cellDir, "stop-delta.json");
-      const stopDeltaRead = readRegularJsonSafe(stopDeltaPath);
-      const symlinkDeltaErr = deltaSt?.isSymbolicLink()
-        ? "delta.json is a symlink (refused for fail-closed verification)"
-        : stopDeltaRead.symlink
-          ? "stop-delta.json is a symlink (refused for fail-closed verification)"
-          : null;
-      const delta = symlinkDeltaErr
-        ? null
-        : ((readCellDeltaSafe(cellDir) ??
-            (stopDeltaRead.data && typeof stopDeltaRead.data === "object" ? stopDeltaRead.data : null)) as {
-            added?: unknown[];
-            changed?: unknown[];
-            deleted?: unknown[];
-          } | null);
+      const deltaLoad = loadCellDeltaForStep(cellDir);
+      const symlinkDeltaErr = deltaLoad.error;
+      const delta = deltaLoad.delta;
 
       const transcriptText = readCellTranscript(cellDir).text;
       const deliverablesDir = join(cellDir, "deliverables");
@@ -3663,17 +3651,14 @@ export function reconcileRunRecordsWithFinalizedVerdicts(options: {
     const trialPath = join(outcome.cellDir, "trial.json");
     try {
       assertSafeVerdictFilePath(trialPath, options.out);
-      const trialRead = readRegularJsonSafe(trialPath);
-      if (trialRead.symlink) {
-        throw makeErrnoError("ELOOP", "E_VERIFIER: refusing symlinked trial.json: " + trialPath, trialPath);
-      }
-      if (!trialRead.data || typeof trialRead.data !== "object") continue;
+      const trialData = readRegularJsonObject(trialPath, { required: false, corruptCode: "E_VERIFIER" });
+      if (!trialData) continue;
       const targetRec =
-        trialRead.data.record && typeof trialRead.data.record === "object"
-          ? trialRead.data.record
-          : trialRead.data;
+        trialData.record && typeof trialData.record === "object"
+          ? (trialData.record as Record<string, any>)
+          : trialData;
       if (applyOutcomeToRecord(targetRec, outcome)) {
-        replaceFile(trialPath, JSON.stringify(trialRead.data, null, 2) + "\n");
+        replaceFile(trialPath, JSON.stringify(trialData, null, 2) + "\n");
       }
     } catch (err) {
       errors.push({ cellDir: outcome.cellDir, error: String((err as Error)?.message ?? err) });
