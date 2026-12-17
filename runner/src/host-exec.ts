@@ -1686,6 +1686,25 @@ export function hydrateControlCacheReuse<R extends number = 1 | 2>(options: {
   return { reuse, hits, misses, bypassed: false, regraded, hydratedCells };
 }
 
+function controlCacheExecutionFingerprint(record: any, delta: any): string {
+  const r = record && typeof record === "object" ? record : {};
+  return JSON.stringify({
+    turns: Array.isArray(r.turns) ? r.turns : null,
+    opened: r.opened ?? null,
+    files_read: Array.isArray(r.files_read) ? r.files_read : null,
+    asked: Array.isArray(r.asked) ? r.asked : null,
+    usage: r.usage ?? null,
+    cost_micros: r.cost_micros ?? null,
+    wall_ms: r.wall_ms ?? null,
+    agent_turns: r.agent_turns ?? null,
+    loaded_bytes: r.loaded_bytes ?? null,
+    dropped: Array.isArray(r.dropped) ? r.dropped : null,
+    session_end: r.session_end ?? null,
+    artifacts: r.artifacts ?? null,
+    delta: delta ?? null,
+  });
+}
+
 /** Persists completed, scored control-arm entries to durable public control cache (strictly no-op when !mode.write). */
 export function persistControlCacheEntries(options: {
   ctx: ControlCacheContext;
@@ -1695,6 +1714,7 @@ export function persistControlCacheEntries(options: {
   shellCheckPassedCells?: ReadonlyMap<string, boolean>;
   deliverableArchiveErrors?: ReadonlyMap<string, string>;
   hydratedCells?: ReadonlyMap<string, HydratedControlCell<any>>;
+  resumedReuseCells?: ReadonlySet<string>;
   out?: string;
 }): { writes: number; bypassed: boolean } {
   if (!options.ctx.mode.write) return { writes: 0, bypassed: true };
@@ -1791,21 +1811,22 @@ export function persistControlCacheEntries(options: {
         : cellDir && options.shellCheckPassedCells?.has(cellDir)
           ? options.shellCheckPassedCells.get(cellDir)
           : undefined;
-    // Carry forward existing healthy workspace_archive / host_evidence / shell_check_passed ONLY for cells
-    // reused from that cached execution (hydratedCells, trial.json reused_from_control_cache, or absent local
-    // cellDir on re-judge/resume), never for fresh local executions whose archive is missing or truncated.
-    const hydratedHit = hydratedByTuple.get(
-      cellTupleKey({
-        model: String(cell.model),
-        arm: String(cell.arm),
-        task: String(cell.task),
-        round: cell.round ?? 1,
-        trial: cell.trial ?? 0,
-      }),
-    );
+    const tupleKey = cellTupleKey({
+      model: String(cell.model),
+      arm: String(cell.arm),
+      task: String(cell.task),
+      round: cell.round ?? 1,
+      trial: cell.trial ?? 0,
+    });
+    const hydratedHit = hydratedByTuple.get(tupleKey);
+    const isResumedReuse = Boolean(options.resumedReuseCells?.has(tupleKey));
+    const hasFreshWorkspace = Boolean(workspaceArchive);
+    if (isResumedReuse && !hasFreshWorkspace && !options.ctx.mode.read) {
+      continue;
+    }
     const cellDirExists = Boolean(cellDir && existsSync(cellDir));
     let reusedFromCache = Boolean(hydratedHit);
-    if (!reusedFromCache && cellDirExists && cellDir) {
+    if (!reusedFromCache && !isResumedReuse && cellDirExists && cellDir) {
       try {
         const trialMeta = readRegularJsonObject(join(cellDir, "trial.json"), {
           required: false,
@@ -1814,9 +1835,8 @@ export function persistControlCacheEntries(options: {
         if (trialMeta?.reused_from_control_cache === true) reusedFromCache = true;
       } catch {}
     }
-    const hasFreshWorkspace = Boolean(workspaceArchive);
     if (!hasFreshWorkspace && hydratedHit) {
-      if (hydratedHit.workspaceArchive && !hydratedHit.workspaceArchive.truncated) {
+      if (hydratedHit.workspaceArchive) {
         workspaceArchive = hydratedHit.workspaceArchive;
       }
       if (!hostEvidence && hydratedHit.hostEvidence) {
@@ -1827,28 +1847,33 @@ export function persistControlCacheEntries(options: {
       }
     } else if (
       !hasFreshWorkspace &&
-      (reusedFromCache || !cellDirExists) &&
-      options.ctx.mode.read &&
-      (!workspaceArchive || !hostEvidence || shellCheckPassed === undefined)
+      (reusedFromCache || isResumedReuse || !cellDirExists) &&
+      options.ctx.mode.read
     ) {
       const existing = readControlCache<{
+        record?: any;
+        delta?: any;
         workspace_archive?: WorkspaceArchive | null;
         host_evidence?: HostEvidenceArchive | null;
         shell_check_passed?: boolean;
       }>(options.ctx.cacheDir, sessionKey, options.ctx.mode);
       if (existing.status === "hit" && existing.entry?.payload) {
-        if (
-          !workspaceArchive &&
-          existing.entry.payload.workspace_archive &&
-          !existing.entry.payload.workspace_archive.truncated
-        ) {
-          workspaceArchive = existing.entry.payload.workspace_archive;
+        const sameExecution =
+          controlCacheExecutionFingerprint(existing.entry.payload.record, existing.entry.payload.delta) ===
+          controlCacheExecutionFingerprint(rec, effectiveDelta);
+        if (isResumedReuse && !sameExecution) {
+          continue;
         }
-        if (!hostEvidence && existing.entry.payload.host_evidence) {
-          hostEvidence = existing.entry.payload.host_evidence;
-        }
-        if (shellCheckPassed === undefined && typeof existing.entry.payload.shell_check_passed === "boolean") {
-          shellCheckPassed = existing.entry.payload.shell_check_passed;
+        if (sameExecution) {
+          if (!workspaceArchive && existing.entry.payload.workspace_archive) {
+            workspaceArchive = existing.entry.payload.workspace_archive;
+          }
+          if (!hostEvidence && existing.entry.payload.host_evidence) {
+            hostEvidence = existing.entry.payload.host_evidence;
+          }
+          if (shellCheckPassed === undefined && typeof existing.entry.payload.shell_check_passed === "boolean") {
+            shellCheckPassed = existing.entry.payload.shell_check_passed;
+          }
         }
       }
     }
@@ -2738,6 +2763,7 @@ export function wrapRigForEarlyStop(
   skippedCells: SkippedCellKey[];
   archivedControlWorkspaces: Map<string, WorkspaceArchive>;
   shellCheckPassedCells: Map<string, boolean>;
+  executedCells: Set<string>;
   observedDispatches: ObservedDispatchRow[];
   deliverableArchiveErrors: Map<string, string>;
   deliverableArchiveSucceeded: Set<string>;
@@ -2745,6 +2771,7 @@ export function wrapRigForEarlyStop(
   const skippedCells: SkippedCellKey[] = [];
   const archivedControlWorkspaces = new Map<string, WorkspaceArchive>();
   const shellCheckPassedCells = new Map<string, boolean>();
+  const executedCells = new Set<string>();
   const observedDispatches: ObservedDispatchRow[] = [...(options.initialObservedDispatches ?? [])];
   const deliverableArchiveErrors = new Map<string, string>();
   const deliverableArchiveSucceeded = new Set<string>();
@@ -3390,6 +3417,7 @@ export function wrapRigForEarlyStop(
       return {
         ...baseDriver,
         async run(session: any, task: any, timeoutMs: number) {
+          executedCells.add(cellKey);
           checkedCells.delete(cellKey);
           deliverableArchiveErrors.delete(cellKey);
           deliverableArchiveSucceeded.delete(cellKey);
@@ -3426,6 +3454,7 @@ export function wrapRigForEarlyStop(
     skippedCells,
     archivedControlWorkspaces,
     shellCheckPassedCells,
+    executedCells,
     observedDispatches,
     deliverableArchiveErrors,
     deliverableArchiveSucceeded,
@@ -4573,6 +4602,7 @@ export async function runManagedRealHost(options: {
   let skippedCells: SkippedCellKey[] = [];
   let archivedControlWorkspaces = new Map<string, WorkspaceArchive>();
   let shellCheckPassedCells = new Map<string, boolean>();
+  let executedCells = new Set<string>();
   let observedDispatches: ObservedDispatchRow[] = [...initialObservedDispatches];
   let deliverableArchiveErrors = new Map<string, string>();
   let deliverableArchiveSucceeded = new Set<string>();
@@ -4619,6 +4649,7 @@ export async function runManagedRealHost(options: {
     skippedCells = wrapped.skippedCells;
     archivedControlWorkspaces = wrapped.archivedControlWorkspaces;
     shellCheckPassedCells = wrapped.shellCheckPassedCells;
+    executedCells = wrapped.executedCells;
     observedDispatches = wrapped.observedDispatches;
     deliverableArchiveErrors = wrapped.deliverableArchiveErrors;
     deliverableArchiveSucceeded = wrapped.deliverableArchiveSucceeded;
@@ -5018,6 +5049,32 @@ export async function runManagedRealHost(options: {
     io.err("WARN control-cache write skipped: " + persistError);
   } else {
     try {
+      const resumedReuseCells = new Set<string>();
+      for (const prev of existingReuse.values()) {
+        const prevCell = prev?.cell;
+        if (!prevCell) continue;
+        const prevDir = resolve(
+          join(
+            out,
+            "runs",
+            String(prevCell.model).replaceAll("/", "_"),
+            String(prevCell.arm),
+            String(prevCell.task),
+            "r" + (prevCell.round ?? 1) + "-t" + (prevCell.trial ?? 0),
+          ),
+        );
+        if (!executedCells.has(prevDir)) {
+          resumedReuseCells.add(
+            cellTupleKey({
+              model: String(prevCell.model),
+              arm: String(prevCell.arm),
+              task: String(prevCell.task),
+              round: prevCell.round ?? 1,
+              trial: prevCell.trial ?? 0,
+            }),
+          );
+        }
+      }
       const persisted = persistControlCacheEntries({
         ctx: cacheCtx,
         journalEntries: freshJournal,
@@ -5026,6 +5083,7 @@ export async function runManagedRealHost(options: {
         shellCheckPassedCells,
         deliverableArchiveErrors,
         hydratedCells: hydrated.hydratedCells,
+        resumedReuseCells,
         out,
       });
       persistedWrites = persisted.writes;
