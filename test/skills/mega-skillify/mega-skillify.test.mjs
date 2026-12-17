@@ -1,0 +1,420 @@
+import { describe, expect, setDefaultTimeout, test } from 'bun:test';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { validateComposeDirs } from '../../../lib/compose-check.mjs';
+import { buildSkillIndex, catalogStatus, resolveSkills } from '../../../lib/core/resolver.js';
+import { renderSkillTreeForGrokBot } from '../../../lib/install/grok-bot.mjs';
+import { gskillsPaths, shellQuote } from '../../../lib/install/util.mjs';
+import { aggregate, compareBaseline } from '../../../skills/cross-modal-eval/scripts/eval.mjs';
+import { check as runRepoChecks } from '../../../tools/check/run.mjs';
+import { gskills, install, makeEnv, readJson, shimBin, testDir, whichReal } from '../../install/helpers.mjs';
+
+setDefaultTimeout(60_000);
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+const SKILL_DIR = path.join(REPO, 'skills', 'mega-skillify');
+const BIN_GSKILLS = path.join(REPO, 'bin', 'gskills');
+const AUDIT_SCRIPT = path.join(REPO, 'skills', 'skill-security-audit', 'scripts', 'audit-skill.mjs');
+
+const SKILL_MD = fs.readFileSync(path.join(SKILL_DIR, 'SKILL.md'), 'utf8');
+const TEMPLATES_MD = fs.readFileSync(path.join(SKILL_DIR, 'references', 'templates.md'), 'utf8');
+const ERRORS_MD = fs.readFileSync(path.join(SKILL_DIR, 'ERRORS.md'), 'utf8');
+
+function machine(label) {
+  const root = testDir(label);
+  const shim = shimBin(root, {
+    claude: 'exec ' + shellQuote(process.execPath) + ' ' + shellQuote(path.join(REPO, 'test/install/stand-ins/claude.mjs')) + ' "$@"',
+    codex: 'echo "codex-cli 0.174.0"',
+  });
+  for (const [name, bin] of [['bun', process.execPath], ['node', whichReal('node')], ['git', whichReal('git')], ['env', whichReal('env')]]) {
+    fs.symlinkSync(bin, path.join(shim, name));
+  }
+  const env = makeEnv(root, {
+    PATH: shim,
+    GSKILLS_STATE_ROOT: path.join(root, 'resolver'),
+    GBRAIN_TEST_SKILL_LANE_DEADLINE_MS: '10000',
+    GBRAIN_TEST_SKILL_LANE_START_MS: '10000',
+  });
+  return { root, env, paths: gskillsPaths(env) };
+}
+
+function makeInstalledRoot(label, slugs) {
+  const root = testDir(label);
+  const gskillsHome = path.join(root, 'gskills-home');
+  fs.cpSync(path.join(REPO, 'lib'), path.join(gskillsHome, 'lib'), { recursive: true });
+  fs.cpSync(path.join(REPO, 'config'), path.join(gskillsHome, 'config'), { recursive: true });
+  fs.mkdirSync(path.join(gskillsHome, 'skills'), { recursive: true });
+  for (const slug of slugs) {
+    fs.cpSync(path.join(REPO, 'skills', slug), path.join(gskillsHome, 'skills', slug), { recursive: true });
+  }
+  const workDir = path.join(root, 'non-repo-work');
+  fs.mkdirSync(workDir, { recursive: true });
+  return { root, gskillsHome, workDir };
+}
+
+describe('mega-skillify — opt-in catalog, linters, compose graph, and budget guards', () => {
+  test('1. real mine lint, Layer-1 gskills check, Layer-2 audit-skill, compose graph, and tools/check pass cleanly', () => {
+    const sets = JSON.parse(fs.readFileSync(path.join(REPO, 'sets.json'), 'utf8')).sets;
+    const modes = JSON.parse(fs.readFileSync(path.join(REPO, 'brain-modes.json'), 'utf8')).skills;
+
+    expect(sets.default.skills).not.toContain('mega-skillify');
+    expect(sets['research-workflows'].opt_in_only).toBe(true);
+    expect(sets['research-workflows'].skills).toEqual(['mega-skillify']);
+    expect(modes['mega-skillify']).toEqual({ brain_mode: 'none' });
+    expect(fs.existsSync(path.join(SKILL_DIR, 'scripts'))).toBe(false);
+
+    const lint = spawnSync(BIN_GSKILLS, ['mine', 'lint', SKILL_DIR, '--json'], { encoding: 'utf8', cwd: REPO });
+    expect(lint.status, lint.stdout + lint.stderr).toBe(0);
+    const lintJson = JSON.parse(lint.stdout);
+    expect(lintJson.ok).toBe(true);
+    expect(lintJson.summary.errors).toBe(0);
+    expect(lintJson.summary.warnings).toBe(0);
+
+    const chk = spawnSync(BIN_GSKILLS, ['check', SKILL_DIR, '--json'], { encoding: 'utf8', cwd: REPO });
+    expect(chk.status, chk.stdout + chk.stderr).toBe(0);
+    const chkJson = JSON.parse(chk.stdout);
+    expect(chkJson.skills[0].verdict).toBe('loads');
+    expect(chkJson.refused).toEqual([]);
+    expect(chkJson.skills[0].may_not_work).toEqual([]);
+
+    const audit = spawnSync(whichReal('node'), [AUDIT_SCRIPT, SKILL_DIR, '--json'], { encoding: 'utf8', cwd: REPO });
+    expect(audit.status, audit.stdout + audit.stderr).toBe(0);
+    const auditJson = JSON.parse(audit.stdout);
+    expect(auditJson.ok).toBe(true);
+    expect(auditJson.counts.total).toBe(0);
+    expect(auditJson.findings).toEqual([]);
+    expect(auditJson.unread_files).toBe(0);
+
+    const compose = validateComposeDirs([path.join(REPO, 'skills')], {
+      rootDir: REPO,
+      sets,
+      brainModes: modes,
+      aliasMode: 'error',
+      targetSlugs: ['mega-skillify'],
+    });
+    expect(compose.ok, JSON.stringify(compose.errors)).toBe(true);
+    expect(compose.errors).toEqual([]);
+    expect(compose.warnings).toEqual([]);
+    const graph = compose.graphs['mega-skillify'];
+    expect(graph.maxDepth).toBeLessThanOrEqual(1);
+    expect(graph.descendants).toHaveLength(2);
+    expect(graph.descendants.map((d) => ({ slug: d.slug, mode: d.effectiveMode }))).toEqual([
+      { slug: 'report-quality-gate', mode: 'required' },
+      { slug: 'cross-modal-eval', mode: 'optional' },
+    ]);
+    expect(graph.requiredClosureTokens).toBeLessThanOrEqual(6000);
+    const composedSec = compose.skills.get('mega-skillify').composedSkillsSection;
+    expect(composedSec).not.toBeNull();
+    expect(composedSec.text).toContain('report-quality-gate');
+    expect(composedSec.text).toContain('cross-modal-eval');
+
+    const repoCheck = runRepoChecks(REPO, { gbrain: false });
+    expect(repoCheck.findings).toEqual([]);
+  });
+
+  test('2. hard <= 15 KB byte budget, zero relative-path leaks, zero subtracted bloat, and complete ERRORS.md anchors', () => {
+    const bSkill = Buffer.byteLength(SKILL_MD, 'utf8');
+    const bTemplates = Buffer.byteLength(TEMPLATES_MD, 'utf8');
+    const bErrors = Buffer.byteLength(ERRORS_MD, 'utf8');
+    expect(bSkill).toBeLessThanOrEqual(8704);
+    expect(bTemplates).toBeLessThanOrEqual(3891);
+    expect(bErrors).toBeLessThanOrEqual(3072);
+    expect(bSkill + bTemplates + bErrors).toBeLessThanOrEqual(15360);
+
+    expect(SKILL_MD).not.toContain('./skills/');
+    expect(SKILL_MD).not.toContain('./evals/');
+    expect(SKILL_MD).not.toContain('../');
+    for (const removed of ['CRASH_UNKNOWN', 'eval_tracks', 'max_chars', 'corpus_source', 'run_dir', 'grep -Fif']) {
+      expect(SKILL_MD).not.toContain(removed);
+      expect(TEMPLATES_MD).not.toContain(removed);
+    }
+
+    const headings = new Set([...ERRORS_MD.matchAll(/^###\s+(GSKILLS_MS_[A-Z0-9_]+)\s*$/gm)].map((m) => m[1]));
+    const slugs = new Set([...headings].map((h) => h.toLowerCase()));
+    const referencedCodes = new Set([...(SKILL_MD + '\n' + TEMPLATES_MD).matchAll(/\bGSKILLS_MS_[A-Z0-9_]+\b/g)].map((m) => m[0]));
+    expect(referencedCodes.size).toBeGreaterThanOrEqual(15);
+    for (const code of referencedCodes) {
+      expect(headings.has(code), 'missing ### ' + code + ' in ERRORS.md').toBe(true);
+    }
+    const anchorRefs = [...(SKILL_MD + '\n' + TEMPLATES_MD).matchAll(/ERRORS\.md#([a-z0-9_-]+)/g)].map((m) => m[1]);
+    expect(anchorRefs.length).toBeGreaterThan(0);
+    for (const anchor of anchorRefs) {
+      expect(slugs.has(anchor), 'broken anchor ERRORS.md#' + anchor).toBe(true);
+    }
+  });
+});
+
+describe('mega-skillify — cross-harness script execution from non-repo temp CWD & eval.mjs parity', () => {
+  test('3. resolves and runs check-links.mjs, cite.mjs, and eval.mjs --plan from a non-repo temp CWD (incl. Fix #1 brief vs deliverable plan_sha256)', () => {
+    const { gskillsHome, workDir } = makeInstalledRoot('ms-nonrepo', [
+      'mega-skillify',
+      'report-quality-gate',
+      'citation-gate',
+      'cross-modal-eval',
+    ]);
+    const fence = '\x60\x60\x60';
+    const m = SKILL_MD.match(new RegExp(fence + 'bash\\n([\\s\\S]*?resolve_gskills_script[\\s\\S]*?)' + fence));
+    const resolverBlock = m?.[1];
+    expect(resolverBlock).toBeTruthy();
+
+    const resolved = spawnSync(
+      'bash',
+      ['-lc', resolverBlock + '\nprintf "%s\\n%s\\n%s\\n" "$CHECK_LINKS_SCRIPT" "$CITE_SCRIPT" "$EVAL_SCRIPT"'],
+      { cwd: workDir, env: { PATH: process.env.PATH, HOME: workDir, GSKILLS_HOME: gskillsHome }, encoding: 'utf8' },
+    );
+    expect(resolved.status, resolved.stderr).toBe(0);
+    const [checkLinksScript, citeScript, evalScript] = resolved.stdout.trim().split('\n');
+    expect(path.isAbsolute(checkLinksScript) && fs.existsSync(checkLinksScript)).toBe(true);
+    expect(path.isAbsolute(citeScript) && fs.existsSync(citeScript)).toBe(true);
+    expect(path.isAbsolute(evalScript) && fs.existsSync(evalScript)).toBe(true);
+
+    // Sibling-dir fallback (SKILL_DIR without GSKILLS_HOME) and SKILL.md co-presence guard for cross-modal-eval
+    const sibRoot = makeInstalledRoot('ms-sibling', ['mega-skillify', 'report-quality-gate', 'citation-gate', 'cross-modal-eval']);
+    fs.rmSync(path.join(sibRoot.gskillsHome, 'skills', 'cross-modal-eval', 'SKILL.md'));
+    const sibRes = spawnSync(
+      'bash',
+      ['-lc', resolverBlock + '\nprintf "%s\n%s\n%s\n" "$CHECK_LINKS_SCRIPT" "$CITE_SCRIPT" "$EVAL_SCRIPT"'],
+      {
+        cwd: sibRoot.workDir,
+        env: { PATH: process.env.PATH, HOME: sibRoot.workDir, SKILL_DIR: path.join(sibRoot.gskillsHome, 'skills', 'mega-skillify') },
+        encoding: 'utf8',
+      },
+    );
+    expect(sibRes.status, sibRes.stderr).toBe(0);
+    const [sibLinks, sibCite, sibEval] = sibRes.stdout.split('\n');
+    expect(path.isAbsolute(sibLinks) && fs.existsSync(sibLinks)).toBe(true);
+    expect(path.isAbsolute(sibCite) && fs.existsSync(sibCite)).toBe(true);
+    expect(sibEval).toBe('');
+
+    const nodeBin = whichReal('node');
+    const reg = path.join(workDir, 'cites.json');
+    const draft = path.join(workDir, 'draft.md');
+    const rendered = path.join(workDir, 'deliverable.md');
+    const brief = path.join(workDir, 'brief.md');
+    fs.writeFileSync(brief, '# Brief\nGoal: municipal water annual report.\nAudience: city council.\n');
+    fs.writeFileSync(draft, '# Water Brief\n\nResidential demand fell to 42.5 L/person/day {{cite:water-fy25}}.\n');
+
+    expect(spawnSync(nodeBin, [citeScript, 'add', 'water-fy25', 'https://data.water-authority.gov/reports/fy2025', '--title', 'FY2025 Water Report', '--registry', reg], { cwd: workDir, encoding: 'utf8' }).status).toBe(0);
+    expect(spawnSync(nodeBin, [citeScript, 'render', draft, '--registry', reg, '--out', rendered], { cwd: workDir, encoding: 'utf8' }).status).toBe(0);
+    expect(spawnSync(nodeBin, [citeScript, 'check', rendered, '--registry', reg], { cwd: workDir, encoding: 'utf8' }).status).toBe(0);
+
+    const linksOut = spawnSync(nodeBin, [checkLinksScript, rendered], { cwd: workDir, encoding: 'utf8' });
+    expect(linksOut.status, linksOut.stdout + linksOut.stderr).toBe(0);
+    expect(JSON.parse(linksOut.stdout)).toMatchObject({ pass: true, checked: 1, blocking: [] });
+
+    const task = 'Evaluate municipal water brief against rubric and explicit denominator requirements.';
+    // (a) Stripped PATH-only env -> exit 1, 4 missing provider keys
+    const noKeys = spawnSync(nodeBin, [evalScript, '--plan', '--task', task, '--work', brief], {
+      cwd: workDir,
+      env: { PATH: process.env.PATH },
+      encoding: 'utf8',
+    });
+    expect(noKeys.status).toBe(1);
+    const noKeysJson = JSON.parse(noKeys.stdout);
+    expect(noKeysJson.ok).toBe(false);
+    expect(noKeysJson.missing_keys.sort()).toEqual(['ANTHROPIC_API_KEY', 'GEMINI_API_KEY', 'OPENAI_API_KEY', 'XAI_API_KEY']);
+
+    // (b) Dummy 2-lab keys + --judges -> exit 0, valid 64-hex plan_sha256
+    const twoLabEnv = {
+      PATH: process.env.PATH,
+      ANTHROPIC_API_KEY: 'dummy-anthropic-plan-only',
+      OPENAI_API_KEY: 'dummy-openai-plan-only',
+    };
+    const briefPlan = spawnSync(
+      nodeBin,
+      [evalScript, '--plan', '--task', task, '--work', brief, '--judges', 'claude-opus-5-5,gpt-6.3-astra'],
+      { cwd: workDir, env: twoLabEnv, encoding: 'utf8' },
+    );
+    expect(briefPlan.status, briefPlan.stderr).toBe(0);
+    const briefJson = JSON.parse(briefPlan.stdout);
+    expect(briefJson.ok).toBe(true);
+    expect(briefJson.plan_sha256).toMatch(/^[0-9a-f]{64}$/);
+
+    // (c) Short --task -> exit 4
+    const shortTask = spawnSync(nodeBin, [evalScript, '--plan', '--task', 'too short', '--work', brief], {
+      cwd: workDir,
+      env: twoLabEnv,
+      encoding: 'utf8',
+    });
+    expect(shortTask.status).toBe(4);
+
+    // (d) Fix #1 regression: passing brief.md plan_sha256 to deliverable.md exits 4; deliverable's own plan_sha256 passes
+    const delivPlan = spawnSync(
+      nodeBin,
+      [evalScript, '--plan', '--task', task, '--work', rendered, '--judges', 'claude-opus-5-5,gpt-6.3-astra'],
+      { cwd: workDir, env: twoLabEnv, encoding: 'utf8' },
+    );
+    expect(delivPlan.status, delivPlan.stderr).toBe(0);
+    const delivJson = JSON.parse(delivPlan.stdout);
+    expect(delivJson.plan_sha256).not.toBe(briefJson.plan_sha256);
+
+    const mismatched = spawnSync(
+      nodeBin,
+      [evalScript, '--plan', '--task', task, '--work', rendered, '--judges', 'claude-opus-5-5,gpt-6.3-astra', '--expect-plan-sha256', briefJson.plan_sha256],
+      { cwd: workDir, env: twoLabEnv, encoding: 'utf8' },
+    );
+    expect(mismatched.status).toBe(4);
+    expect(mismatched.stderr).toContain('plan digest mismatch');
+
+    const matched = spawnSync(
+      nodeBin,
+      [evalScript, '--plan', '--task', task, '--work', rendered, '--judges', 'claude-opus-5-5,gpt-6.3-astra', '--expect-plan-sha256', delivJson.plan_sha256],
+      { cwd: workDir, env: twoLabEnv, encoding: 'utf8' },
+    );
+    expect(matched.status, matched.stderr).toBe(0);
+  });
+
+  test('4. synthetic receipts exercise real aggregate() and compareBaseline() across every dispatch row including Fix #4 pass:false guard', () => {
+    const dims = [
+      { key: 'CORRECTNESS', description: 'facts check out' },
+      { key: 'EVIDENCE', description: 'claims cited' },
+    ];
+    const mkReceipt = (j1, j2, { served1 = 'claude-opus-5-5-2026', served2 = 'gpt-6.3-astra-2026', ok2 = true } = {}) => {
+      const judges = [
+        { judge: 'claude-opus-5-5', provider: 'anthropic', served: served1, ok: true, scores: { CORRECTNESS: { score: j1[0] }, EVIDENCE: { score: j1[1] } } },
+        ok2
+          ? { judge: 'gpt-6.3-astra', provider: 'openai', served: served2, ok: true, scores: { CORRECTNESS: { score: j2[0] }, EVIDENCE: { score: j2[1] } } }
+          : { judge: 'gpt-6.3-astra', provider: 'openai', ok: false, error: 'timeout' },
+      ];
+      return { task: 'Evaluate water brief rubric compliance.', bar: 7, dimensions: dims, judges, aggregate: aggregate(judges, dims, 7) };
+    };
+
+    const passing = mkReceipt([7, 7], [7, 7]);
+    expect(passing.aggregate).toMatchObject({ complete: true, pass: true, overall: 7 });
+
+    const incomplete = mkReceipt([8, 8], [8, 8], { ok2: false });
+    expect(incomplete.aggregate.complete).toBe(false);
+    expect(incomplete.aggregate.pass).toBe(false);
+    expect(compareBaseline(incomplete, passing).status).toBe('regression');
+
+    const revDrift = mkReceipt([8, 8], [8, 8], { served1: 'claude-opus-5-5-2027' });
+    const driftCmp = compareBaseline(revDrift, passing);
+    expect(driftCmp.status).toBe('regression');
+    expect(driftCmp.reason).toContain('served model revisions');
+
+    const regressed = mkReceipt([6, 8], [6, 8]);
+    expect(compareBaseline(regressed, passing).status).toBe('regression');
+
+    // Fix #4: higher overall (7.5 vs 7.0) with one failing dim (6 < 7 => pass:false) must NOT beat pass:true
+    const higherOverallFailingDim = mkReceipt([9, 6], [9, 6]);
+    expect(higherOverallFailingDim.aggregate).toMatchObject({ complete: true, pass: false, overall: 7.5, failing: ['EVIDENCE'] });
+    expect(compareBaseline(higherOverallFailingDim, passing).status).toBe('regression');
+
+    const improvedPass = mkReceipt([8, 8], [8, 8]);
+    expect(improvedPass.aggregate).toMatchObject({ complete: true, pass: true, overall: 8 });
+    expect(compareBaseline(improvedPass, passing).status).toBe('forward');
+  });
+});
+
+describe('mega-skillify — Grok Bot projection, opt-in isolation & @gskills/core discovery', () => {
+  test('5. renderSkillTreeForGrokBot succeeds for BOTH full standalone + research-workflows AND narrowed --set research-workflows (without publishing-checks)', () => {
+    for (const [label, slugs] of [
+      ['gb-full-plus-rw', ['mega-skillify', 'report-quality-gate', 'citation-gate', 'cross-modal-eval', 'skill-security-audit']],
+      ['gb-narrow-rw-only', ['mega-skillify', 'report-quality-gate', 'citation-gate']],
+    ]) {
+      const { root, gskillsHome } = makeInstalledRoot(label, slugs);
+      const env = makeEnv(root, { GSKILLS_HOME: gskillsHome });
+      const paths = gskillsPaths(env);
+      const rendered = renderSkillTreeForGrokBot('mega-skillify', {
+        paths,
+        installedInPathsSkills: new Set(slugs),
+        brainMode: 'none',
+      });
+      expect(rendered.ok, label + ': ' + rendered.detail).toBe(true);
+      expect(rendered.files['SKILL.md']).toBeDefined();
+      expect(rendered.files['references/templates.md']).toBeDefined();
+      expect(rendered.files['ERRORS.md']).toBeDefined();
+      expect(fs.existsSync(path.join(rendered.backing.readSkillBase, 'SKILL.md'))).toBe(true);
+    }
+  });
+
+  test('6. fresh standalone install skips opt-in research-workflows (keeps 109 default standalone); gskills add research-workflows installs cleanly', () => {
+    const fresh = machine('ms-opt-in-install');
+    const inst = install(REPO, ['--yes', '--harness', 'codex'], fresh.env);
+    expect(inst.status, inst.out).toBe(0);
+    const st1 = readJson(fresh.paths.state);
+    expect(st1.sets).not.toContain('research-workflows');
+    expect(st1.skills['mega-skillify']).toBeUndefined();
+    expect(Object.keys(st1.skills)).toHaveLength(109);
+
+    const added = gskills(['add', 'research-workflows', '--yes'], fresh.env);
+    expect(added.status, added.out).toBe(0);
+    const st2 = readJson(fresh.paths.state);
+    expect(st2.sets).toContain('research-workflows');
+    expect(st2.skills['mega-skillify']).toBeDefined();
+    expect(Object.keys(st2.skills)).toHaveLength(110);
+  });
+
+  test('7. real @gskills/core discovery routes natural-language positives, avoids hijacking all 14 neighbors, and returns [] on casual nulls', async () => {
+    const root = testDir('ms-routing-eval');
+    const standaloneDir = path.join(root, 'standalone');
+    const fullDir = path.join(root, 'full');
+    fs.mkdirSync(standaloneDir, { recursive: true });
+    fs.mkdirSync(fullDir, { recursive: true });
+
+    const modes = JSON.parse(fs.readFileSync(path.join(REPO, 'brain-modes.json'), 'utf8')).skills;
+    for (const slug of Object.keys(modes)) {
+      fs.cpSync(path.join(REPO, 'skills', slug), path.join(fullDir, slug), { recursive: true });
+      if (modes[slug].brain_mode !== 'required') {
+        fs.cpSync(path.join(REPO, 'skills', slug), path.join(standaloneDir, slug), { recursive: true });
+      }
+    }
+
+    const stateRoot = path.join(root, 'state');
+    fs.mkdirSync(stateRoot, { recursive: true });
+    const runtime = {
+      hostId: 'gskills',
+      hostVersion: '1.0.0',
+      rebuildCommandPrefix: ['gskills'],
+      allowedRebuildPrefixes: ['gskills'],
+      paths: {
+        stateRoot,
+        configFile: path.join(stateRoot, 'config.json'),
+        claudeUserSettings: path.join(root, '.claude', 'settings.json'),
+        claudeManagedSettings: [],
+        claudeUserSkillsDir: path.join(root, '.claude', 'skills'),
+        codexHooksFile: path.join(root, '.codex', 'hooks.json'),
+        codexConfigFile: path.join(root, '.codex', 'config.toml'),
+        codexManagedHooks: [],
+      },
+    };
+    await buildSkillIndex({ catalog: 'ms-standalone', harness: 'codex', dirs: [standaloneDir] }, { runtime });
+    await buildSkillIndex({ catalog: 'ms-full', harness: 'codex', dirs: [fullDir] }, { runtime });
+    expect((await catalogStatus('ms-standalone', { runtime })).receipt.skill_count).toBe(131);
+    expect((await catalogStatus('ms-full', { runtime })).receipt.skill_count).toBe(176);
+
+    const rows = fs
+      .readFileSync(path.join(SKILL_DIR, 'routing-eval.jsonl'), 'utf8')
+      .split(/\r?\n/)
+      .filter((l) => l.trim() && !l.trim().startsWith('//'))
+      .map((l) => JSON.parse(l));
+
+    const positives = rows.filter((r) => r.expected_skill === 'mega-skillify');
+    const neighbors = rows.filter((r) => r.expected_skill && r.expected_skill !== 'mega-skillify');
+    const nulls = rows.filter((r) => r.expected_skill === null);
+    expect(positives.length).toBeGreaterThanOrEqual(4);
+    expect(neighbors.length).toBe(14);
+    expect(nulls.length).toBeGreaterThanOrEqual(3);
+
+    for (const catalog of ['ms-standalone', 'ms-full']) {
+      for (const row of positives) {
+        expect(row.intent.toLowerCase()).not.toContain('mega-skillify');
+        const { output } = await resolveSkills({ message: row.intent, harness: 'codex' }, { runtime, catalogs: [catalog], router: false });
+        const ids = (output.suggestions ?? []).map((s) => s.id);
+        expect(ids, catalog + ' missed positive: ' + row.intent).toContain('mega-skillify');
+        expect(ids[0], catalog + ' not top-1: ' + row.intent).toBe('mega-skillify');
+      }
+      for (const row of neighbors) {
+        const { output } = await resolveSkills({ message: row.intent, harness: 'codex' }, { runtime, catalogs: [catalog], router: false });
+        const topId = output.suggestions?.[0]?.id ?? null;
+        expect(topId, catalog + ' hijacked neighbor ' + row.expected_skill + ': ' + row.intent).not.toBe('mega-skillify');
+      }
+      for (const row of nulls) {
+        const { output } = await resolveSkills({ message: row.intent, harness: 'codex' }, { runtime, catalogs: [catalog], router: false });
+        expect(output.suggestions ?? [], catalog + ' triggered on null: ' + row.intent).toEqual([]);
+      }
+    }
+  });
+});
