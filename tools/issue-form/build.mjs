@@ -5,6 +5,7 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { SKILL_DISPLAY_NAMES } from "../../lib/install/skills.mjs";
 
 export const FORM = ".github/ISSUE_TEMPLATE/wrong-skill.yml";
 export const LAST_LINE = "Use invented text; never paste real messages.";
@@ -19,7 +20,8 @@ export function buildForm({ text }) {
   const optional = Object.keys(sets).filter((s) => s !== "default");
   const ours = [...new Set(Object.values(sets).flatMap((s) => s?.skills ?? []))].sort();
   const gbrain = Object.entries(json(text("coverage/gbrain-skills.json") ?? "")?.skills ?? {}).filter(([, v]) => v?.disposition === "keep").map(([k]) => k).filter((k) => !ours.includes(k)).sort();
-  const skills = [...ours, ...gbrain.map((k) => k + " (GBrain)"), "a gstack skill", "a skill not listed here"];
+  const formatOwn = (k) => (Object.hasOwn(SKILL_DISPLAY_NAMES, k) ? k + " (" + SKILL_DISPLAY_NAMES[k] + ")" : k);
+  const skills = [...ours.map(formatOwn), ...gbrain.map((k) => k + " (GBrain)"), "a gstack skill", "a skill not listed here"];
   const body = [
     { type: "markdown", attributes: { value: "Thanks for telling us. This form is public: anyone can read what you write here, and an edit doesn't remove it from the issue's history.\n\nSo it asks only for an **invented example** and a few public fields. Please don't paste or attach GBrain's resolver output (`gbrain skills resolve`, with or without `--json`), a session transcript, a screenshot of a session, or anything from your brain: they carry the words of your real messages, the titles and contents of your notes, and the names of people you know. The resolver matches words, so a made-up message that shares the words that mattered usually shows the same problem." } },
     { type: "dropdown", id: "harness", attributes: { label: "Harness", options: ["Claude Code", "Codex", "Both"] }, validations: { required: true } },

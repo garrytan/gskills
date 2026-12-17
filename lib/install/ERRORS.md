@@ -166,6 +166,7 @@ Every install writes a journal to `~/.gskills/install-journal.json` before it ch
 | GSKILLS_FOLLOW_SAFETY_BLOCKED | 5 | none | 0 |
 | GSKILLS_FOLLOW_SAFETY_AUDIT_FAILED | 8 | none | 1 |
 | GSKILLS_COMPOSE_NOT_FOUND | 1 | none | 0 |
+| GSKILLS_METADATA_UNREADABLE | 1 | none | 0 |
 | GSKILLS_RESOLVER_INSPECT_FAILED | 1 | none | 1 |
 | GSKILLS_INDEX_INCOMPATIBLE | 1 | none | 0 |
 | GSKILLS_INDEX_CORRUPT | 1 | none | 0 |
@@ -231,7 +232,7 @@ Fix: run the installer as the user the OpenClaw gateway runs as, with its `openc
 
 ## gskills_openclaw_plugin_install_failed
 
-Staging, linking, enabling, inspecting, or self-testing the `gskills-skill-resolver` OpenClaw plugin failed (including CLI timeout, non-zero exit, `plugins.load.paths` drift, or self-test failure). On a timeout, the side effect is marked `unknown` and you can re-run `install.mjs --resume` to reconcile or `install.mjs --rollback` to restore.
+Staging, linking, enabling, inspecting, or self-testing the `gskills-skill-resolver` OpenClaw plugin failed (including CLI timeout, non-zero exit, `plugins.load.paths` drift, self-test failure, or an unverifiable existing registration when OpenClaw config, plugin manifests, or CLI inspection cannot confirm ownership). Clean OpenClaw CLI `not_found` responses on leftover config entries are treated as absent rather than blocking preflight; CLI timeouts during ownership verification fail closed with `side: none` and `retries: 2`. On an install-step timeout, the side effect is marked `unknown` and you can re-run `install.mjs --resume` to reconcile or `install.mjs --rollback` to restore.
 
 ## gskills_openclaw_plugin_denied
 
@@ -267,7 +268,7 @@ Claude Code, Grok Build, or Muse Code did not install, validate, update, or enab
 
 ## gskills_plugin_conflict
 
-Grok Build or Muse Code already has a `gsk` plugin installed from another source outside this gskills home (not recorded as owned by gskills). gskills refuses to overwrite or remove someone else's `gsk` plugin, so nothing was changed. Remove or rename the conflicting `gsk` plugin first if you want gskills to manage `gsk`, or exclude that harness with `--skip-harness`.
+Grok Build or Muse Code already has a `gsk` plugin—or OpenClaw already has a `gskills-skill-resolver` plugin registered via `plugins.installs`, `plugins.load.paths`, `extensions/`, or the OpenClaw CLI—from another source outside this gskills home (not recorded as owned by gskills). gskills refuses to overwrite or remove someone else's plugin, so nothing was changed. Inspect and keep your separate plugin if you still use it (or rename/move it yourself before re-running), exclude that harness with `--skip-harness`, or on OpenClaw pass `--openclaw-workspace <dir>` for the zero-config stdin meta-skill.
 
 ## gskills_resolver_setup_failed
 
@@ -343,7 +344,7 @@ Some files changed after gskills last wrote them, so restoring them would lose t
 
 When the install merged a new release into skills you edited, a rollback puts each back as it was before the install, as a new version in your history in `~/.gskills/mine`, with the version its edit started from. If you saved a version of such a skill after the install, or changed its folder inside `~/.gskills/mine` by hand without committing, the rollback stops and names them (`<commit> <subject>`), since it would put the version from before the merge over them. `gskills rollback --force` rolls back anyway: the later versions stay in your history (`gskills mine log <skill>`), so nothing is lost. If that history is gone (or git is), the rollback stops too, and `--force` puts the installed files back and leaves the history as it is.
 
-On OpenClaw a rollback also stops, changing nothing, when OpenClaw's `skills.load.extraDirs` names gskills' folder in a way the install didn't write or print, so gskills can't tell who added that entry; the fix line gives the command that takes it out. When a rollback removes gskills' folder and the list still names it because the entry was there before the install, the rollback finishes and prints the command that takes that entry out.
+On OpenClaw a rollback also stops, changing nothing, when OpenClaw's `skills.load.extraDirs` names gskills' folder in a way the install didn't write or print, so gskills can't tell who added that entry; the fix line gives the command that takes it out. When a rollback removes gskills' folder and the list still names it because the entry was there before the install, the rollback finishes and prints the command that takes that entry out. For linked-plugin rollback or detach, gskills verifies `gskills-skill-resolver` ownership across `plugins.installs`, `plugins.load.paths`, `extensions/`, and `openclaw plugins inspect`; when a separate plugin owns that id or ownership cannot be verified (for example, unreadable manifests or a CLI timeout, which is retryable with `retries: 2`), non-forced rollback stops without modifying or uninstalling it and never recommends uninstalling the separate plugin.
 
 ## gskills_usage
 
@@ -546,7 +547,7 @@ After gskills itself was updated, it checked every followed skill again, offline
 
 ## gskills_unexpected
 
-The installer hit an error it does not have a name for. The trace file has the details. `install.mjs --rollback` restores every file the journal recorded. From `gskills follow` or `gskills check` the same code means nothing installed changed, so there is nothing to roll back: run the command again, and report it if it fails the same way.
+The installer hit an error it does not have a name for. For commands that change the install, the trace file under `~/.gskills/traces/` has the scrubbed details, and `install.mjs --rollback` restores every file the journal recorded. Read-only commands (`gskills doctor`, `status`, `sets`, `updates`, `check`, `skills resolve`, `skills tree`, read-only `guard`/`mine`/`follow`/`origin` subcommands, and `--dry-run` previews) never write a trace file or change anything on disk: they report `Changes made: none`, print scrubbed inline details (without suggesting `--rollback` or `--resume`), and can be reported as a bug if they keep failing.
 
 ## gskills_release_manifest_mismatch
 
@@ -718,7 +719,11 @@ The operator-run OpenClaw host put-back or undo script failed partway (for examp
 
 ## gskills_compose_not_found
 
-`gskills skills resolve` or `gskills skills tree` could not find the requested skill slug or skills folder. Nothing was changed (both commands are read-only and never touch the install journal). Run `gskills skills tree` to list installed skills, or pass `--dir <skills-folder>` to inspect a local directory.
+`gskills skills resolve` or `gskills skills tree` could not find the requested skill slug or skills folder. Nothing was changed (both commands are read-only and never touch the install journal). When the requested slug is a known skill in the catalog, the error names the active harness/catalog, install profile, and exact recovery command (`gskills skills on <slug>`, `gskills add <set> --yes`, `gskills link-brain --yes`, or `install.mjs --harness grok-bot --with-brain` on Grok Bot-only installs); for unknown slugs, run `gskills sets --skills` or pass `--dir <skills-folder>`.
+
+## gskills_metadata_unreadable
+
+A read-only availability, sets, or inspection command (`gskills sets`, `gskills skills resolve`, or `gskills skills tree`) encountered malformed, unreadable, or invalid metadata in `state.json`, `sets.json`, or `brain-modes.json` (for example, corrupt JSON, invalid top-level schema, oversized file, permission error, or a symbolic link or non-regular file). Nothing was changed and no trace or journal files were written. Inspect and repair the file named in the error context (for `state.json`, note that journal backups are pre-install snapshots and can revert later changes), or restore the metadata file / reinstall from a clean gskills checkout with `install.mjs --yes` (passing explicit `--harness <list>` flags if repairing `state.json`), then re-run the command.
 
 ## gskills_resolver_inspect_failed
 

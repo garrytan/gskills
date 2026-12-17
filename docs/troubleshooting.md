@@ -28,6 +28,28 @@ Every gskills error prints what failed, a command to fix it, what the failure le
 
 **`GSKILLS_MINE_MERGE_CONFLICT` or `GSKILLS_MINE_BASE_UNKNOWN`.** A new release changes a skill you edited, and gskills couldn't merge it into yours: the changes clash, or gskills doesn't know which version your edit started from. Your version stays and nothing is lost; the difference is in `~/.gskills/upgrade-diffs/<skill>.patch`. Ask your agent to use the upstream-skill-sync skill, which merges it with you and applies it with `gskills mine merge <skill> --apply <folder>`, or keep yours with `gskills mine merge <skill> --decline`.
 
+**Temporary workaround for v1.0.2 (`GSKILLS_ROLLBACK_BLOCKED` on `skill-index/<catalog>`).** In v1.0.2, using a skill once can write a regular `stat-check` file inside `skill-index/<catalog>` and cause `gskills rollback` to mistake it for an edit. Close your agent, wait for any index build to finish (confirm no `lock` file is active in that catalog folder), back up the named folder outside the install, move only a regular `stat-check` file out, and preview rollback without `--force`:
+
+```bash
+# Replace <catalog> with the catalog name reported by gskills rollback (for example, codex-user or claude-code-plugins)
+CATALOG="<catalog>"
+GSKILLS_DIR="${GSKILLS_HOME:-$HOME/.gskills}"
+BACKUP_DIR="$HOME/gskills-index-backup-$(date +%Y%m%d-%H%M%S)"
+mkdir -p "$BACKUP_DIR"
+cp -R "$GSKILLS_DIR/skill-index/$CATALOG" "$BACKUP_DIR/"
+
+# Inspect the catalog folder; never remove lock or symbolic links
+ls -la "$GSKILLS_DIR/skill-index/$CATALOG"
+if [ -f "$GSKILLS_DIR/skill-index/$CATALOG/stat-check" ] && [ ! -L "$GSKILLS_DIR/skill-index/$CATALOG/stat-check" ]; then
+  mv "$GSKILLS_DIR/skill-index/$CATALOG/stat-check" "$BACKUP_DIR/stat-check.moved"
+fi
+
+# Preview before rolling back (do not pass --force)
+gskills rollback --dry-run
+```
+
+If you are unsure, the catalog was rebuilt (`index.bin` or `receipt.json` changed), or `gskills rollback --dry-run` still refuses, keep your copy in `$BACKUP_DIR` and wait for the fix rather than forcing the rollback.
+
 **`GSKILLS_ROLLBACK_BLOCKED` after an upgrade that merged.** You saved a new version of a skill the upgrade merged into, so a rollback would put the older one over it. The message names those versions. `gskills rollback --force` rolls back anyway; the later versions stay in `gskills mine log <skill>`.
 
 **`GSKILLS_DOCTOR_CLAUDE_PLUGIN` (`gsk@gsk-local ⚠ partly loaded` / `Path escapes plugin directory`).** Claude Code rejects symbolic links inside `~/.gskills/claude-marketplace/plugins/gsk` that point outside the plugin directory. Run `gskills mine refresh` (or `gskills sync`) to materialize linked skill folders as plain copies inside the plugin directory and update `gsk@gsk-local`. Remove any hand-created symlinks inside `~/.gskills/claude-marketplace/plugins/gsk`.
@@ -50,7 +72,7 @@ Every gskills error prints what failed, a command to fix it, what the failure le
 
 **Muse Code launcher is cold (`Muse Code launcher found but not initialized`).** Muse Code's v4 launcher downloads its native binary on first use. gskills checks the launcher before invoking `muse` so installs and `gskills doctor` never trigger a surprise download; run `muse --version` once while online, then run `install.mjs --harness muse`.
 
-**Muse Code 32 KB `skills_catalog` warning.** Muse Code compacts loaded skill descriptions once total startup metadata exceeds 32 KB (the default 108-skill standalone pack — 129 across all sets — plus Muse's built-in skills exceeds 32 KB). Run `gskills sets` and narrow installed sets with `gskills remove <set>` (or reinstall selectively with `install.mjs --harness muse --set <name>`) to keep the skills you use most under 32 KB.
+**Muse Code 32 KB `skills_catalog` warning.** Muse Code compacts loaded skill descriptions once total startup metadata exceeds 32 KB (the default 109-skill standalone pack — 130 across all sets — plus Muse's built-in skills exceeds 32 KB). Run `gskills sets` and narrow installed sets with `gskills remove <set>` (or reinstall selectively with `install.mjs --harness muse --set <name>`) to keep the skills you use most under 32 KB.
 
 **Foreign `gsk` plugin conflict (`GSKILLS_PLUGIN_CONFLICT`).** Grok Build or Muse Code already has a `gsk` plugin whose source path is outside this gskills home. gskills refuses to overwrite or uninstall it. Remove or rename the conflicting `gsk` plugin first, or skip that harness with `--skip-harness grok` (or `muse`).
 
@@ -65,4 +87,4 @@ Every gskills error prints what failed, a command to fix it, what the failure le
 - `credential_provider_error`: a credential provider encountered an unexpected failure while inspecting readiness.
 - `YamlLimitError` / `YamlAliasBoundError`: a `SKILL.md` frontmatter block exceeded the 64 KiB byte limit, nested deeper than 8 levels, or used YAML anchors/aliases.
 
-**Something else.** For a failure the installer can't name, it writes a trace under `~/.gskills/traces/`. `./install.mjs --rollback` restores every file the last install's journal recorded.
+**Something else.** For a failure the installer can't name during a command that changes the install, it writes a scrubbed trace under `~/.gskills/traces/`, and `./install.mjs --rollback` restores every file the last install's journal recorded. Read-only commands (`gskills doctor`, `status`, `sets`, `skills resolve`, `skills tree`, and `--dry-run` previews) never write trace files or modify the install; they report `Changes made: none` with scrubbed inline details.
