@@ -4061,7 +4061,7 @@ export function finalizeRunVerdictFiles(options: {
         envelope: reExecutedWithoutInlinePrecheck ? undefined : provisionalGrading?.envelope,
         timeoutMs: options.timeoutMs,
         precheckSha256: options.precheckSha256,
-        precheckRan: !effectiveProvisionalGrading && trialData?.reused_from_control_cache === true && Boolean(options.precheckSha256) && mergedRec.check === true && deliverableArchiveError == null ? true : undefined,
+        precheckRan: !effectiveProvisionalGrading && provisionalGrading?.precheck_ran !== false && provisionalGrading?.precheck_crashed !== true && trialData?.reused_from_control_cache === true && Boolean(options.precheckSha256) && mergedRec.check === true && deliverableArchiveError == null ? true : undefined,
       });
       writeTrialVerdictFiles(cellDir, verdict, options.out);
       finalized++;

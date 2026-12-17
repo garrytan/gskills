@@ -456,7 +456,7 @@ export function classifyTrialFailure(input: TrialFailureInput): FailureClassific
       infra_error: "sandbox_or_verifier_error",
       model_failure: false,
       excluded_from_model_pass_rate: true,
-      reason: detailText || "verifier or judge format error (" + (state || termCode) + ")",
+      reason: state === "incomplete:judge_format" && termCode !== "E_VERIFIER" && termCode !== "E_PRECHECK_ERROR" ? (detailText ? "incomplete:judge_format (" + detailText + ")" : "verifier or judge format error (incomplete:judge_format)") : detailText || "verifier or judge format error (" + (state || termCode) + ")",
     };
   }
 
