@@ -11,7 +11,7 @@ const round4 = (n: number): number => Math.round(n * 10_000) / 10_000;
 const clamp01 = (n: number): number => Math.max(0, Math.min(1, n));
 const EMPTY_STOP_CLASSES = new Set(["max_tokens", "length", "thinking_cap", "truncated"]);
 
-export const mergeExitCode = (a: number, b: number): number => (a === 3 || b === 3 ? 3 : a === 1 || b === 1 ? 1 : a === 2 || b === 2 ? 2 : 0);
+export const mergeExitCode = (a: number, b: number): number => (a < 0 || a > 3 || b < 0 || b > 3 ? Math.max(a, b) : a === 3 || b === 3 ? 3 : a === 1 || b === 1 ? 1 : a === 2 || b === 2 ? 2 : 0);
 
 export function makeErrnoError(code: string, message: string, path?: string): NodeJS.ErrnoException {
   const err = new Error(message) as NodeJS.ErrnoException;

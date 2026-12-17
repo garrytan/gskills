@@ -1215,8 +1215,10 @@ async function evalCall(split: Split, env: Env, mode: "run" | "preflight", seen:
         resourceCeiling: split.resourceCeiling,
         reusePreflightLease: true,
       });
-  if (!unchanged()) return io.err("E_TASKS_CHANGED: " + tasksFile + ", its lock or its sidecar changed while the run read it; the record uses the copy saved when the call started (" + join(out, "gskills-tasks") + ")"), mergeExitCode(exit, 2);
+  const combineExit = (a: number, b: number) => (quiet.on ? Math.max(a, b) : mergeExitCode(a, b));
+  if (!unchanged()) return io.err("E_TASKS_CHANGED: " + tasksFile + ", its lock or its sidecar changed while the run read it; the record uses the copy saved when the call started (" + join(out, "gskills-tasks") + ")"), combineExit(exit, 2);
   if (call.calibrate) return io.out("RECORD: none (--calibrate runs no trial)"), exit;
+  if (exit === 2 && quiet.stop === "E_NOT_RESUMABLE") return exit;
   let recordExit = 0;
   try {
     const record = await writeRecord(out, env);
@@ -1225,11 +1227,12 @@ async function evalCall(split: Split, env: Env, mode: "run" | "preflight", seen:
     io.out("RECORD: " + join(out, "record.json") + " " + (record.classification.join(", ") || "no method findings"));
     recordExit = record.exit;
   } catch (err) {
-    quiet.stop ??= String((err as NodeJS.ErrnoException)?.code ?? "E_VERIFIER");
-    io.err(String((err as Error)?.message ?? err));
+    const msg = String((err as Error)?.message ?? err);
+    io.err((stopOf(msg) ? "" : "E_VERIFIER: ") + msg);
+    quiet.stop ??= "E_VERIFIER";
     recordExit = 2;
   }
-  return mergeExitCode(exit, recordExit);
+  return combineExit(exit, recordExit);
 }
 
 async function doctor(argv: string[], env: Env): Promise<number> {

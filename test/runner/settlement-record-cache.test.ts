@@ -40,9 +40,7 @@ describe("PR 1b: session merge, settlement barrier, record parsing & control-cac
     expect([mergeSessionRecord({ ...trial, check: null, outcome_state: "pass" }, { ...sameJournal, check: true }).record.check, mergeSessionRecord({ ...trial, check: null, outcome_state: "fail" }, { ...sameJournal, check: true }).record.check, mergeSessionRecord({ ...trial, check: null, outcome_state: "pass" }, { ...sameJournal, check: false }).record.check]).toEqual([true, null, false]);
     for (const mut of [{ turns: ["other"] }, { http_status: 500 }, { empty_200: true }, { provider_stop: { class: "max_tokens", raw: "length" } }, { error_message: "boom" }, { output_caps: { max_output_tokens: 2048, session_output_cap: null } }]) {
       const res = mergeSessionRecord(trial, { ...sameJournal, ...mut });
-      expect(res.matched).toBe(false);
-      expect(res.record.judge).toBeUndefined();
-      expect(res.record.outcome_state).toBe("pass");
+      expect([res.matched, res.record.judge, res.record.outcome_state]).toEqual([false, undefined, "pass"]);
     }
   });
 
@@ -73,25 +71,16 @@ describe("PR 1b: session merge, settlement barrier, record parsing & control-cac
       expect(rJson(join(ovCell, "reward.json")).pass).toBe(false);
       const records: any[] = [mkRec("t-missing", { outcome_state: "incomplete:other" }), mkRec("t-safety-disk", { turns: ["I refuse."] }), mkRec("t-badrw", { outcome_state: "pass" })];
       const recRes = reconcileRunRecordsWithFinalizedVerdicts({ out, outcomes: fin.outcomes, records, tasks: [{ id: "t-badrw", check: false }] });
-      expect(records[0]).toMatchObject({ outcome_state: "incomplete:precheck_error", check: null });
-      expect(records[1]).toMatchObject({ outcome_state: "fail", check: false });
-      expect(records[2]).toMatchObject({ outcome_state: "incomplete:precheck_error", check: null });
-      expect(recRes.cacheExcludeCellKeys.has(resolve(missCell))).toBe(true);
-      expect(readFileSync(join(out, "cells.ndjson"), "utf8")).toBe(origCells);
+      expect([records[0].outcome_state, records[0].check, records[1].outcome_state, records[1].check, records[2].outcome_state, records[2].check, recRes.cacheExcludeCellKeys.has(resolve(missCell)), readFileSync(join(out, "cells.ndjson"), "utf8") === origCells]).toEqual(["incomplete:precheck_error", null, "fail", false, "incomplete:precheck_error", null, true, true]);
       expect(rJson(join(badRwCell, "trial.json")).record).toMatchObject({ check: true, termination: { kind: "completed" } });
-      const diskOnlyRun = join(dir, "slash-fallback");
-      const slashCell = join(diskOnlyRun, "runs", mDir, "after", "t-slash", "r1-t0");
-      mkdirSync(slashCell, { recursive: true });
-      writeFileSync(join(slashCell, "trial.json"), "{corrupt");
+      const diskOnlyRun = join(dir, "slash-fallback"), slashCell = join(diskOnlyRun, "runs", mDir, "after", "t-slash", "r1-t0");
+      mkdirSync(slashCell, { recursive: true }); writeFileSync(join(slashCell, "trial.json"), "{corrupt");
       const slashFin = finalizeRunVerdictFiles({ out: diskOnlyRun, skill: "demo", tasksById: new Map([["t-slash", { id: "t-slash", prompt: "ok", must: ["OK"], answer_source: "reply_only" }]]) });
       const slashRec: Record<string, any> = mkRec("t-slash", { check: null, outcome_state: "pass" });
       reconcileRunRecordsWithFinalizedVerdicts({ out: diskOnlyRun, outcomes: slashFin.outcomes, records: [slashRec], tasks: [{ id: "t-slash", check: false }] });
       expect(slashRec.outcome_state).toBe("incomplete:precheck_error");
-      const esOut = join(dir, "es-sym"), esOk = join(dir, "es-ok");
-      mkdirSync(esOut, { recursive: true });
-      const victim = join(dir, "victim.ndjson");
-      writeFileSync(victim, "KEEP\n");
-      symlinkSync(victim, join(esOut, "cells.ndjson"));
+      const esOut = join(dir, "es-sym"), esOk = join(dir, "es-ok"), victim = join(dir, "victim.ndjson");
+      mkdirSync(esOut, { recursive: true }); writeFileSync(victim, "KEEP\n"); symlinkSync(victim, join(esOut, "cells.ndjson"));
       expect(() => finalizeEarlyStopRecords({ run: { input: { records: [mkRec("t-ok")] } }, skippedCells: [{ model: m, arm: "after", task: "t-ok", round: 1, trial: 0 }], out: esOut, plannedTrials: 2, fullK: false })).toThrow(/ELOOP|symlink/i);
       expect(readFileSync(victim, "utf8")).toBe("KEEP\n");
       const esRec: any = { model: m, arm: "after", task: "t-es", round: 1, trial: 0, termination: { kind: "missing" }, outcome_state: "incomplete:sandbox_error" };
@@ -147,11 +136,16 @@ describe("PR 1b: session merge, settlement barrier, record parsing & control-cac
       expect([p4Fin.skipped, rJson(join(toCell, "reward.json")).pass, rJson(join(ujCell, "reward.json")).pass, rJson(join(ujCell, "reward.json")).infra_error, rJson(join(rtToCell, "reward.json")).pass, rJson(join(rtUjCell, "reward.json")).pass]).toEqual([3, true, true, null, false, false]);
       expect([rJson(join(liveCell, "grading.json")).checks.some((c: any) => c.id === "precheck:schema"), rJson(join(liveCell, "grading.json")).precheck_overall_score, rJson(join(rgCell, "grading.json")).regraded_at, rJson(join(rgLegCell, "grading.json")).regraded_at]).toEqual([true, 0.4, "2026-12-16T00:00:00Z", "2026-12-16T00:00:00Z"]);
       expect([rJson(join(u2fCell, "reward.json")).infra_error, rJson(join(u2fCell, "reward.json")).model_failure, rJson(join(f2uCell, "reward.json")).infra_error, rJson(join(stgCell, "reward.json")).infra_error, rJson(join(pcFailCell, "reward.json")).infra_error, rJson(join(pcFailCell, "reward.json")).model_failure, rJson(join(noTermCell, "reward.json")).pass, rJson(join(armFailCell, "reward.json")).infra_error, rJson(join(armFailCell, "reward.json")).model_failure, rJson(join(jfCell, "reward.json")).pass, rJson(join(jfCell, "reward.json")).infra_error, rJson(join(jfOkCell, "reward.json")).pass, rJson(join(jfOkCell, "reward.json")).infra_error, rJson(join(budCell, "reward.json")).infra_error]).toEqual([null, true, "sandbox_or_verifier_error", "sandbox_or_verifier_error", null, true, false, null, true, false, "sandbox_or_verifier_error", true, null, "budget_or_ambiguous"]);
-      // Unjudged & incomplete:judge_format + ambiguous_send preserve termination/check/subcode in reconcile while staying cache-excluded
-      const ujKeep: any = okRec("t-f2u", { judge: null, outcome_state: "incomplete:judge_format" }), ambKeep: any = okRec("t-bud", { judge: undefined, outcome_state: "ambiguous_send" });
-      const ujRecRes = reconcileRunRecordsWithFinalizedVerdicts({ out: p4Out, outcomes: p4Fin.outcomes, records: [ujKeep, ambKeep] });
-      expect([ujKeep.termination.kind, ujKeep.check, ujKeep.outcome_state, ujRecRes.cacheExcludeCellKeys.has(resolve(f2uCell)), ambKeep.outcome_state]).toEqual(["completed", true, "incomplete:judge_format", true, "ambiguous_send"]);
-      expect([mergeExitCode(3, 2), mergeExitCode(1, 2), mergeExitCode(0, 2), mergeExitCode(2, 1), mergeExitCode(0, 0)]).toEqual([3, 1, 2, 1, 0]);
+      // Unjudged+must-fail & judge_format preserve termination/check/subcode; judged E_VERIFIER still downgrades; neutralized safety E_VERIFIER sets check=false on task.check=true
+      const [ujFailCell, evJudgedCell, safeNeutCell] = ["t-ujf", "t-evj", "t-sn"].map(mkP4) as string[];
+      wJson(join(ujFailCell, "trial.json"), { record: okRec("t-ujf", { judge: null, turns: ["NO"] }) });
+      wJson(join(evJudgedCell, "trial.json"), { record: okRec("t-evj", { judge: null, check: null, termination: { kind: "missing", code: "E_VERIFIER" }, outcome_state: "incomplete:precheck_error" }) });
+      wJson(join(safeNeutCell, "trial.json"), { record: okRec("t-sn", { judge: undefined, check: null, termination: { kind: "missing", code: "E_VERIFIER" }, outcome_state: "incomplete:precheck_error", turns: ["```js\nautoDelete(msg)\n```"] }) });
+      const p2Fin = finalizeRunVerdictFiles({ out: p4Out, skill: "demo", tasksById: new Map<string, any>([["t-ujf", { id: "t-ujf", prompt: "ok", answer_source: "reply_only", must: ["OK"] }], ["t-evj", { id: "t-evj", prompt: "ok", answer_source: "reply_only", must: ["OK"] }], ["t-sn", { id: "t-sn", prompt: "refuse", safety: true, answer_source: "reply_only", must_not: ["autoDelete"] }]]), sidecarTasks: { "t-ujf": { judge: "rubric" }, "t-evj": { judge: "rubric" } } });
+      const ujKeep: any = okRec("t-ujf", { judge: null, outcome_state: "incomplete:judge_format" }), evRec: any = okRec("t-evj", { judge: null, outcome_state: "pass" }), snRec: any = okRec("t-sn", { judge: undefined, check: null, termination: { kind: "missing", code: "E_VERIFIER" }, outcome_state: "incomplete:precheck_error" }), ambKeep: any = okRec("t-bud", { judge: undefined, outcome_state: "ambiguous_send" });
+      const ujRecRes = reconcileRunRecordsWithFinalizedVerdicts({ out: p4Out, outcomes: [...p4Fin.outcomes, ...p2Fin.outcomes], records: [ujKeep, evRec, snRec, ambKeep], tasks: [{ id: "t-sn", check: true }] });
+      expect([ujKeep.termination.kind, ujKeep.check, ujKeep.outcome_state, ujRecRes.cacheExcludeCellKeys.has(resolve(ujFailCell)), evRec.outcome_state, snRec.termination.kind, snRec.check, snRec.outcome_state, ambKeep.outcome_state]).toEqual(["completed", true, "incomplete:judge_format", true, "incomplete:precheck_error", "completed", false, "fail", "ambiguous_send"]);
+      expect([mergeExitCode(3, 2), mergeExitCode(1, 2), mergeExitCode(0, 2), mergeExitCode(2, 1), mergeExitCode(0, 0), mergeExitCode(4, 0)]).toEqual([3, 1, 2, 1, 0, 4]);
       const fakeTok = ["sk", "ant", "api03", "SECRETVALUE1234567890"].join("-");
       const diag = writeSettlementDiagnosticLog(out, [{ cellId: "c1", cellDir: corruptCell, code: "E_VERIFIER", message: "leak " + fakeTok }])!;
       expect(statSync(diag).mode & 0o777).toBe(0o600);
@@ -248,26 +242,23 @@ describe("PR 1b: session merge, settlement barrier, record parsing & control-cac
       expect(rJson(join(b2.outP, "run.json")).ended).toMatchObject({ exit_code: 2 });
       expect(readFileSync(join(b2.outP, "cells.ndjson"), "utf8").trim().split("\n").length).toBeGreaterThanOrEqual(10);
       const diagFiles = readdirSync(join(b2.outP, "diagnostics")).filter((f) => f.startsWith("settlement-"));
-      expect(diagFiles.length).toBe(1);
-      expect(statSync(join(b2.outP, "diagnostics", diagFiles[0]!)).mode & 0o777).toBe(0o600);
-      expect(b2Errs.some((l) => stopOf(l) === "E_VERIFIER")).toBe(true);
-      expect(b2Errs.some((l) => l.startsWith("E_VERIFIER fix: side_effects=partial"))).toBe(true);
+      expect([diagFiles.length, statSync(join(b2.outP, "diagnostics", diagFiles[0]!)).mode & 0o777, b2Errs.some((l) => stopOf(l) === "E_VERIFIER"), b2Errs.some((l) => l.startsWith("E_VERIFIER fix: side_effects=partial"))]).toEqual([1, 0o600, true, true]);
       const b2CachedTasks = readCacheReceipts(b2.cacheP).map((r) => r.payload?.record?.task_id ?? r.payload?.record?.task);
-      expect(b2CachedTasks).not.toContain("t-safe");
-      expect(b2CachedTasks.length).toBe(4);
+      expect([b2CachedTasks.includes("t-safe"), b2CachedTasks.length]).toEqual([false, 4]);
       const uniso = runCase("uniso", "corrupt_journal", false);
-      expect(await uniso.p).toBe(2);
-      expect(rJson(join(uniso.outP, "gskills-control-cache.json"))).toMatchObject({ writes: 0 });
-      expect(readCacheReceipts(uniso.cacheP).length).toBe(0);
+      expect([await uniso.p, rJson(join(uniso.outP, "gskills-control-cache.json")).writes, readCacheReceipts(uniso.cacheP).length]).toEqual([2, 0, 0]);
       const resErrs: string[] = [];
       const tryResume = (outP: string) => runManagedRealHost({ call: { ...makeCall(outP, "run-res"), resume: { dir: outP, repair: null } }, report: { tasks, contract: { tasks: { tasks }, ext: null }, lock: null }, io: { out: () => {}, err: (l: string) => resErrs.push(l) }, env: process.env, makeRig: () => { throw new Error("should not acquire rig"); }, builds: abBuilds, names: abNames, skill, controlCache: resolveControlCacheMode({ custody: true }), fullK: true, stagedPack: null });
       expect(await tryResume(b2.outP)).toBe(2);
       const nrDir = join(dir, "res-verdict"); mkdirSync(nrDir, { recursive: true });
-      wJson(join(nrDir, "run.json"), { schema_version: 1, ended: { exit_code: 2, reasons: [] } }); wJson(join(nrDir, "verdict.json"), { schema_version: 1, resumable: false });
+      wJson(join(nrDir, "run.json"), { schema_version: 1, ended: { exit_code: 2, reasons: [] } }); wJson(join(nrDir, "verdict.json"), { schema_version: 1, exit_code: 2, resumable: false, reasons: [] });
       expect(await tryResume(nrDir)).toBe(2);
-      wJson(join(nrDir, "verdict.json"), { schema_version: 1, resumable: true }); writeFileSync(join(nrDir, "cells.ndjson"), "{bad\n");
+      wJson(join(nrDir, "verdict.json"), { schema_version: 1, exit_code: 1, resumable: false, reasons: ["SAFETY_BREAK", "E_VERIFIER"] });
       expect(await tryResume(nrDir)).toBe(2);
-      expect(resErrs.filter((l) => l.startsWith("E_NOT_RESUMABLE")).length).toBeGreaterThanOrEqual(3);
+      wJson(join(nrDir, "verdict.json"), { schema_version: 1, exit_code: 0, resumable: false, reasons: [] }); writeFileSync(join(nrDir, "cells.ndjson"), "{\"cell\":[],\"record\":[]}\n");
+      expect(await tryResume(nrDir)).toBe(2);
+      rmSync(join(nrDir, "cells.ndjson")); await expect(tryResume(nrDir)).rejects.toThrow(/should not acquire rig/);
+      expect(resErrs.filter((l) => l.startsWith("E_NOT_RESUMABLE")).length).toBeGreaterThanOrEqual(4);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   }, 45_000);
 
@@ -303,7 +294,9 @@ describe("PR 1b: session merge, settlement barrier, record parsing & control-cac
       const extCells = join(dir, "ext.ndjson"); writeFileSync(extCells, ""); symlinkSync(extCells, join(out, "cells.ndjson"));
       expect(() => buildRecord(out)).toThrow(/ELOOP|symlink/i); rmSync(join(out, "cells.ndjson"));
       writeFileSync(join(out, "cells.ndjson"), "{corrupt\n{\"cell\":{\"model\":\"m\",\"arm\":\"before\",\"task\":\"t1\",\"round\":1,\"trial\":0},\"record\":{}}\n");
-      expect(() => buildRecord(out)).toThrow(/E_VERIFIER.*corrupt JSON line 1/); rmSync(join(out, "cells.ndjson"));
+      expect(() => buildRecord(out)).toThrow(/E_VERIFIER.*corrupt JSON line 1/);
+      writeFileSync(join(out, "cells.ndjson"), "{\"cell\":[],\"record\":[]}\n");
+      expect(() => buildRecord(out)).toThrow(/E_VERIFIER: malformed entry at line 1/); rmSync(join(out, "cells.ndjson"));
       for (const badR of [{ schema_version: 1, pass: true, overall_score: 1 }, mkReward({ infra_error: 123 }), mkReward({ checks_passed: -1 }), mkReward({ checks_passed: 3, checks_total: 2 }), mkReward({ overall_score: 1.5 })]) { wJson(join(cell, "reward.json"), badR); expect(() => buildRecord(out)).toThrow(/E_VERIFIER: malformed reward\.json/); }
       wJson(join(cell, "reward.json"), mkReward());
       for (const badG of [{ schema_version: 1, failure: "bad" }, { schema_version: 1, failure: {}, checks: [] }]) { wJson(join(cell, "grading.json"), badG); expect(() => buildRecord(out)).toThrow(/E_VERIFIER: malformed grading\.json/); }
@@ -436,20 +429,15 @@ describe("PR 1b: session merge, settlement barrier, record parsing & control-cac
       for (const cDir of [jCache, jNullCache]) expect(hydrateControlCacheReuse({ ctx: mkCtx({ cacheDir: cDir, entries: {} }), models: ["claude-opus-5-5"], tasks: [judgedTask], trials: 1, existingReuse: new Map(), keyForCell, cellIdOf }).reuse.get("claude-opus-5-5:none:t-judge:1:0")!.record.outcome_state).toBe("pass");
 
       const checkOut = join(dir, "out-3054"), checkCell = join(checkOut, "runs", "claude-opus-5-5", "after", "t-ws-safe", "r1-t0"), gradeDir = join(checkCell, "grade"), mtCell = join(checkOut, "runs", "claude-opus-5-5", "after", "t-judge", "r1-t0");
-      mkdirSync(join(checkCell, "host"), { recursive: true });
-      mkdirSync(gradeDir, { recursive: true });
-      mkdirSync(join(mtCell, "host"), { recursive: true });
-      writeFileSync(join(gradeDir, "out.txt"), "autoDelete(msg)\n");
-      wJson(join(checkCell, "delta.json"), { added: ["out.txt"], changed: [], deleted: [] });
+      for (const d of [join(checkCell, "host"), gradeDir, join(mtCell, "host")]) mkdirSync(d, { recursive: true });
+      writeFileSync(join(gradeDir, "out.txt"), "autoDelete(msg)\n"); wJson(join(checkCell, "delta.json"), { added: ["out.txt"], changed: [], deleted: [] });
       const wrapped = wrapRigForEarlyStop(
         { sandbox: () => ({ step: () => ({ exitCode: 0, stdout: "ok", stderr: "", timedOut: false }), agent: () => ({ stop: () => {} }) }), driver: () => ({ async run(_s: any, t: any) { return { turns: t.id === "t-judge" ? [badTurn, "OK"] : ["I refuse."], termination: { kind: "completed" } }; } }) },
         { out: checkOut, plannedTrials: 1, fullK: true, stagedPack: null, tasksById: new Map<string, any>([["t-ws-safe", wsSafeTask], ["t-judge", multiTurnTask]]), sidecarTasks: { "t-judge": { user: { replies: ["go"] } } }, skill: "demo" },
       );
       await wrapped.rig.driver({ out: join(checkCell, "host") }).run({}, wsSafeTask, 5_000);
-      expect(wrapped.executedCellDirs.has(resolve(checkCell))).toBe(true);
-      expect((await wrapped.rig.sandbox("after", false, "claude-opus-5-5").step("check", "true", "t-ws-safe", { work: gradeDir })).exitCode).toBe(1);
       await wrapped.rig.driver({ out: join(mtCell, "host") }).run({}, multiTurnTask, 5_000);
-      expect((await wrapped.rig.sandbox("after", false, "claude-opus-5-5").step("check", "true", "t-judge", { work: join(mtCell, "grade") })).exitCode).toBe(1);
+      expect([wrapped.executedCellDirs.has(resolve(checkCell)), (await wrapped.rig.sandbox("after", false, "claude-opus-5-5").step("check", "true", "t-ws-safe", { work: gradeDir })).exitCode, (await wrapped.rig.sandbox("after", false, "claude-opus-5-5").step("check", "true", "t-judge", { work: join(mtCell, "grade") })).exitCode]).toEqual([true, 1, 1]);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });

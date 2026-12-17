@@ -564,6 +564,8 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
         const roundVal = c.cell.round ?? 1;
         const trialVal = c.cell.trial ?? 0;
         judged.set([c.cell.model, c.cell.arm, c.cell.task, roundVal, trialVal].join(" "), c.record);
+      } else {
+        throw makeErrnoError("E_VERIFIER", "E_VERIFIER: malformed entry at line " + (i + 1) + " in cells.ndjson", cellsFile);
       }
     }
   }

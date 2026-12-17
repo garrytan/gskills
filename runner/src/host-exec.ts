@@ -4105,9 +4105,13 @@ function isUnjudgedOrJudgeFormatOutcome(outcome: FinalizedCellOutcome): boolean 
   if (outcome.error !== null || outcome.reward?.infra_error !== "sandbox_or_verifier_error") return false;
   const g = outcome.grading;
   if (!g || g.precheck_crashed === true || g.deliverable_archive_error) return false;
+  const reason = String(g.failure?.reason ?? "");
+  const isUnjudged = reason === "required blinded judge verdict is missing or incomplete";
+  const isJudgeFormat = reason.includes("incomplete:judge_format");
+  if (!isUnjudged && !isJudgeFormat) return false;
   const failed = (g.checks ?? []).filter((c) => !c.passed);
-  return (failed.length > 0 && failed.every((c) => c.id === "judge" && c.trace === "unjudged trial"))
-    || (failed.length === 0 && String(g.failure?.reason ?? "").includes("incomplete:judge_format"));
+  if (failed.some((c) => c.id === "reply_present" || c.id === "verifier_staging_truncated" || c.id === "verifier_staging_io_error" || c.id === "termination" || (g.precheck_crashed === undefined && c.id.startsWith("precheck:")))) return false;
+  return isJudgeFormat || failed.some((c) => c.id === "judge" && c.trace === "unjudged trial");
 }
 
 function applyOutcomeToRecord(rec: any, outcome: FinalizedCellOutcome): boolean {
@@ -4127,7 +4131,7 @@ function applyOutcomeToRecord(rec: any, outcome: FinalizedCellOutcome): boolean 
     if (nonCheckOnly && rec.outcome_state === "fail" && !wasVerifierOnly) return false;
     let changed = false;
     if (wasVerifierOnly && rec.termination?.kind !== "completed") { rec.termination = { kind: "completed" }; changed = true; }
-    if (!nonCheckOnly && rec.check !== false) { rec.check = false; changed = true; }
+    if ((!nonCheckOnly || (wasVerifierOnly && rec.check == null)) && rec.check !== false) { rec.check = false; changed = true; }
     if (rec.outcome_state !== "fail") { rec.outcome_state = "fail"; changed = true; }
     return changed;
   }
@@ -4281,6 +4285,9 @@ export function reconcileRunRecordsWithFinalizedVerdicts(options: {
               nextLines.push(JSON.stringify(parsed));
               continue;
             }
+          } else {
+            cellsParseError = true;
+            errors.push({ cellDir: journalPath, code: "E_VERIFIER", error: "E_VERIFIER: malformed entry at line " + (i + 1) + " in cells.ndjson" });
           }
         } catch (err) {
           cellsParseError = true;
@@ -4536,22 +4543,6 @@ export async function runManagedRealHost(options: {
       io.err("E_NOT_RESUMABLE the run ended on " + terminal.join(", ") + ", which continuing cannot change");
       return 2;
     }
-    try {
-      const priorVerdict = readRegularJsonObject(join(out, "verdict.json"), { required: false, corruptCode: "E_VERIFIER" });
-      if (priorVerdict?.resumable === false) { io.err("E_NOT_RESUMABLE " + out + " verdict.json is not resumable; run offline regrade and record instead of --resume"); return 2; }
-    } catch (err) { io.err("E_NOT_RESUMABLE " + String((err as Error)?.message ?? err)); return 2; }
-    const resumeCellsFile = join(out, "cells.ndjson");
-    const resumeCellsSt = lstatSync(resumeCellsFile, { throwIfNoEntry: false });
-    if (resumeCellsSt && (resumeCellsSt.isSymbolicLink() || !resumeCellsSt.isFile())) { io.err("E_NOT_RESUMABLE E_VERIFIER: refusing symlinked or non-regular cells.ndjson: " + resumeCellsFile); return 2; }
-    if (resumeCellsSt?.isFile()) {
-      const rLines = readFileSync(resumeCellsFile, "utf8").split("\n").map((l) => l.trim()).filter(Boolean);
-      for (let i = 0; i < rLines.length; i++) {
-        try {
-          const p = JSON.parse(rLines[i]!);
-          if (!p?.cell || typeof p.cell !== "object" || Array.isArray(p.cell) || !p?.record || typeof p.record !== "object" || Array.isArray(p.record)) { io.err("E_NOT_RESUMABLE E_VERIFIER: malformed entry at line " + (i + 1) + " in cells.ndjson"); return 2; }
-        } catch (err) { if (i === rLines.length - 1 && !prior.ended) continue; io.err("E_NOT_RESUMABLE E_VERIFIER: corrupt JSON at line " + (i + 1) + " in cells.ndjson: " + String((err as Error)?.message ?? err)); return 2; }
-      }
-    }
     const currentGraderLock = options.stagedPack?.graderLock ?? null;
     const priorGraderLock = prior.grader_lock ?? null;
     if ((priorGraderLock || currentGraderLock) && JSON.stringify(priorGraderLock) !== JSON.stringify(currentGraderLock)) {
@@ -4587,6 +4578,26 @@ export async function runManagedRealHost(options: {
         replaceFile(runFile, JSON.stringify(prior, null, 2) + "\n");
       } finally {
         local.close();
+      }
+    }
+    try {
+      const priorVerdict = readRegularJsonObject(join(out, "verdict.json"), { required: false, corruptCode: "E_VERIFIER" });
+      const verdictTerm = findTerminalResumeReasons({ ended: { reasons: Array.isArray(priorVerdict?.reasons) ? priorVerdict.reasons : [] } });
+      if (verdictTerm.length || (priorVerdict?.resumable === false && priorVerdict.exit_code !== 0 && priorVerdict.exit_code !== 1)) {
+        io.err("E_NOT_RESUMABLE " + out + " verdict.json is not resumable" + (verdictTerm.length ? " (" + verdictTerm.join(", ") + ")" : "") + "; run offline regrade and record instead of --resume");
+        return 2;
+      }
+    } catch (err) { io.err("E_NOT_RESUMABLE " + String((err as Error)?.message ?? err)); return 2; }
+    const resumeCellsFile = join(out, "cells.ndjson");
+    const resumeCellsSt = lstatSync(resumeCellsFile, { throwIfNoEntry: false });
+    if (resumeCellsSt && (resumeCellsSt.isSymbolicLink() || !resumeCellsSt.isFile())) { io.err("E_NOT_RESUMABLE E_VERIFIER: refusing symlinked or non-regular cells.ndjson: " + resumeCellsFile); return 2; }
+    if (resumeCellsSt?.isFile()) {
+      const rLines = readFileSync(resumeCellsFile, "utf8").split("\n").map((l) => l.trim()).filter(Boolean);
+      for (let i = 0; i < rLines.length; i++) {
+        try {
+          const p = JSON.parse(rLines[i]!);
+          if (!p?.cell || typeof p.cell !== "object" || Array.isArray(p.cell) || !p?.record || typeof p.record !== "object" || Array.isArray(p.record)) { io.err("E_NOT_RESUMABLE E_VERIFIER: malformed entry at line " + (i + 1) + " in cells.ndjson"); return 2; }
+        } catch (err) { io.err("E_NOT_RESUMABLE E_VERIFIER: corrupt JSON at line " + (i + 1) + " in cells.ndjson: " + String((err as Error)?.message ?? err)); return 2; }
       }
     }
   } else if (existsSync(runFile)) {
@@ -5557,20 +5568,15 @@ export async function runManagedRealHost(options: {
     wall_s: (Date.now() - started) / 1000,
     rig: null,
   };
-  let rawExit: number;
+  let rawExit = 2;
   try {
     rawExit = finishRun(run, context, out, io, false, { ...DEFAULT_OPTIONS, margin_points: call.margin });
   } catch (err) {
-    settlementErrors.push({ cellId: "finishRun", cellDir: out, code: "E_VERIFIER", message: String((err as Error)?.message ?? err) });
+    const finishErr: SettlementBarrierFailure = { cellId: "finishRun", cellDir: out, code: "E_VERIFIER", message: String((err as Error)?.message ?? err) };
+    settlementErrors.push(finishErr);
     settlementFailed = true;
-    reportSettlementBarrierFailure(io, out, settlementErrors, writeSettlementDiagnosticLog(out, settlementErrors));
-    try {
-      const r1Run = { ...run, input: { ...run.input, records: (run.input.records ?? []).filter((r: any) => Number(r?.round ?? 1) === 1) } };
-      rawExit = finishRun(r1Run, context, out, io, false, { ...DEFAULT_OPTIONS, margin_points: call.margin });
-    } catch {
-      rawExit = 2;
-      try { assertSafeVerdictFilePath(join(out, "verdict.json"), out); replaceFile(join(out, "verdict.json"), JSON.stringify({ schema_version: 1, verdict: "INCOMPLETE", exit_code: 2, reasons: ["E_VERIFIER"], resumable: false }, null, 2) + "\n"); } catch {}
-    }
+    reportSettlementBarrierFailure(io, out, [finishErr], writeSettlementDiagnosticLog(out, settlementErrors));
+    try { assertSafeVerdictFilePath(join(out, "verdict.json"), out); replaceFile(join(out, "verdict.json"), JSON.stringify({ schema_version: 1, verdict: "INCOMPLETE", exit_code: 2, reasons: ["E_VERIFIER"], resumable: false }, null, 2) + "\n"); } catch {}
   }
   const exit = settlementFailed ? mergeExitCode(rawExit, 2) : rawExit;
   let verdictReasons: string[] = [];
