@@ -1166,6 +1166,35 @@ describe('provenance CI rule, Schema v1 validation, redaction, and inspect.mjs',
       const presignedRes = validateProvenanceRecord({ ...rec, do_not_use_when: ['Never call https://example.com/a?x-amz-signature=abcdef1234567890'] }, { root, slug: 'demo', nowUtc: fixedNow });
       expect(presignedRes.ok).toBe(false);
       expect(presignedRes.errors.some((e) => e.code === PROVENANCE_CODES.SENSITIVE)).toBe(true);
+
+      // Auth prose ("bearer authentication", "oauth-token:20261215-v1") passes cleanly; sk_live_ unknown key is redacted; postgres/redis URLs & quoted api_key caught
+      const authProseRes = validateProvenanceRecord({
+        ...rec,
+        do_not_use_when: ['Do not use for bearer authentication or OAuth2 gateway flows.'],
+        eval: { ...rec.eval, run_id: 'oauth-token:20261215-v1' },
+      }, { root, slug: 'demo', nowUtc: fixedNow });
+      expect(authProseRes.ok, JSON.stringify(authProseRes.errors)).toBe(true);
+
+      const stripeKey = ['sk', 'live', '51H7aBcDeFgHiJkLmNoPqRsTuVw'].join('_');
+      const stripeKeyRes = validateProvenanceRecord({ ...rec, [stripeKey]: 1 }, { root, slug: 'demo', nowUtc: fixedNow });
+      expect(stripeKeyRes.ok).toBe(false);
+      expect(JSON.stringify(stripeKeyRes.errors)).not.toContain(stripeKey);
+      expect(JSON.stringify(stripeKeyRes.errors)).toContain('<redacted-key>');
+
+      const syntheticPgUrl = ['postgres', '://', 'admin', ':', 'examplePass99', '@db.example.com:5432/demo'].join('');
+      const pgRes = validateProvenanceRecord({ ...rec, do_not_use_when: ['Avoid ' + syntheticPgUrl] }, { root, slug: 'demo', nowUtc: fixedNow });
+      expect(pgRes.ok).toBe(false);
+      expect(pgRes.errors.some((e) => e.code === PROVENANCE_CODES.SENSITIVE)).toBe(true);
+
+      const syntheticRedisUrl = ['redis', '://', ':', 'exampleRedis99', '@cache.example.com:6379/0'].join('');
+      const redisRes = validateProvenanceRecord({ ...rec, do_not_use_when: ['Avoid ' + syntheticRedisUrl] }, { root, slug: 'demo', nowUtc: fixedNow });
+      expect(redisRes.ok).toBe(false);
+      expect(redisRes.errors.some((e) => e.code === PROVENANCE_CODES.SENSITIVE)).toBe(true);
+
+      const syntheticApiKeyJson = '{"' + 'api_key' + '": "' + 'examplekey1234' + '"}';
+      const quotedApiKeyRes = validateProvenanceRecord({ ...rec, do_not_use_when: ['Never paste ' + syntheticApiKeyJson + ' here'] }, { root, slug: 'demo', nowUtc: fixedNow });
+      expect(quotedApiKeyRes.ok).toBe(false);
+      expect(quotedApiKeyRes.errors.some((e) => e.code === PROVENANCE_CODES.SENSITIVE)).toBe(true);
     }
   });
 });

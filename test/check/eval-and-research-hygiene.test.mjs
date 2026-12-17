@@ -427,6 +427,12 @@ describe("skills/<slug>/RESEARCH.md has ZERO effect on resolver indexing, listin
       ['import h from "node:\\u0068ttp";', 'node:http'],
       ['await import("../../../lib/$helper.mjs");', '../../../lib/$helper.mjs'],
       ['await import(`data:text/javascript,\nexport const x = 1;`);', 'data:text/javascript,\nexport const x = 1;'],
+      ['import h from "node:\\\nhttps";', 'node:https'],
+      ['export * as"ns" from "node:https";', 'node:https'],
+      ['export*as"ns"from"../../../lib/a.mjs";', '../../../lib/a.mjs'],
+      ['require("node:\\150ttps");', 'node:https'],
+      ['require?.("node:https");', 'node:https'],
+      ['import("../\\x65vals/manifest.json", { with: { type: "json" } });', '../evals/manifest.json'],
     ];
     for (const [src, expectedSpec] of samples) {
       const specs = extractStaticImports(stripJsComments(src)).map((s) => s.spec);

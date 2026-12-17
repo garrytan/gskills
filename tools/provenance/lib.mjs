@@ -83,7 +83,58 @@ const RUN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{2,127}$/;
 const HEX64_RE = /^[0-9a-f]{64}$/;
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const CONTROL_OR_BIDI_RE = /[\x00-\x1f\x7f-\x9f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/;
-const isRedactedKey = (k) => looksLikeSecret(k) || scanLine(k).length > 0;
+const AUTH_PROSE_WORDS = new Set([
+  'token', 'tokens', 'auth', 'authentication', 'authorization', 'header', 'headers',
+  'scheme', 'schemes', 'flow', 'flows', 'credential', 'credentials', 'rotation',
+  'validation', 'management', 'mode', 'format', 'prefix', 'string', 'value', 'based',
+  'access', 'request', 'requests', 'session', 'sessions', 'client', 'clients',
+]);
+
+const HIGH_PRECISION_SECRET_RES = [
+  /(?<![a-z0-9+.-])[a-z][a-z0-9+.-]{0,31}:\/\/[^\s/@]*:[^\s/@]+@/i,
+  /[?&#](?:x-amz-signature|x-goog-signature|api[_-]?key|access[_-]?token|auth[_-]?token|token|sig|secret|password)=[^\s&#]{4,}/i,
+  /\bauthorization\s*:\s*(?:bearer|basic|token)\s+\S+/i,
+  /\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}/,
+  /(?<![A-Za-z0-9_-])(?:["']?(?:api[_-]?key|access[_-]?token|auth[_-]?token|secret[_-]?key|client[_-]?secret)["']?\s*[:=]\s*["']?[A-Za-z0-9._~+\/=-]{8,})/i,
+  /\b(?:password|token)\s*=\s*["']?[A-Za-z0-9._~+\/=-]{8,}/i,
+  /["'](?:password|token)["']\s*:\s*["'][A-Za-z0-9._~+\/=-]{8,}["']/i,
+];
+
+const BEARER_CANDIDATE_RE = /\bbearer\s+([A-Za-z0-9._~+\/-]{8,})/gi;
+const BARE_TOKEN_COLON_RE = /(?<![A-Za-z0-9_-])(?:password|token):([A-Za-z0-9._~+\/=-]{8,})/gi;
+
+function hasHighPrecisionSecret(text) {
+  if (typeof text !== 'string' || !text) return false;
+  for (const re of HIGH_PRECISION_SECRET_RES) {
+    if (re.test(text)) return true;
+  }
+  BEARER_CANDIDATE_RE.lastIndex = 0;
+  let bm;
+  while ((bm = BEARER_CANDIDATE_RE.exec(text))) {
+    const cand = bm[1];
+    if (AUTH_PROSE_WORDS.has(cand.toLowerCase())) continue;
+    const hasDigitOrSym = /[0-9._~+\/-]/.test(cand);
+    const hasUpperAndLower = /[a-z]/.test(cand) && /[A-Z]/.test(cand);
+    if (hasDigitOrSym || hasUpperAndLower || cand.length >= 20) return true;
+  }
+  BARE_TOKEN_COLON_RE.lastIndex = 0;
+  let tm;
+  while ((tm = BARE_TOKEN_COLON_RE.exec(text))) {
+    const val = tm[1];
+    if (/^20\d{6}(?:[-T_]|$)/.test(val)) continue;
+    if (/^[a-z]+$/.test(val) && val.length < 20) continue;
+    return true;
+  }
+  return false;
+}
+
+function sensitiveKindsFor(text) {
+  const kinds = new Set(scanLine(text).map((h) => h.kind));
+  if (hasHighPrecisionSecret(text)) kinds.add('secret');
+  return [...kinds].sort(cmpPosix);
+}
+
+const isRedactedKey = (k) => looksLikeSecret(k) || sensitiveKindsFor(k).length > 0;
 const VALID_EVAL_SOURCES = new Set(['gskills-eval', 'cross-modal', 'deterministic', 'external']);
 const VALID_ANSWER_SOURCES = new Set(['reply_only', 'workspace_and_reply']);
 const VALID_INVOCATION_BUCKETS = new Set(['explicit', 'implicit', 'contextual', 'negative_control']);
@@ -1514,29 +1565,6 @@ function allowedModelsByRole(policy, role) {
     if (Array.isArray(entry.roles) && entry.roles.includes(role)) out.push(id);
   }
   return out.sort(cmpPosix);
-}
-
-const HIGH_PRECISION_SECRET_RES = [
-  /https?:\/\/[^\s/@]+:[^\s/@]+@/i,
-  /[?&#](?:x-amz-signature|x-goog-signature|api[_-]?key|access[_-]?token|auth[_-]?token|token|sig|secret|password)=[^\s&#]{4,}/i,
-  /\bauthorization\s*:\s*(?:bearer|basic|token)\s+\S+/i,
-  /\bbearer\s+[A-Za-z0-9._~+\/-]{8,}/i,
-  /\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}/,
-  /\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|secret[_-]?key|client[_-]?secret|password|token)\s*[:=]\s*["']?[A-Za-z0-9._~+\/=-]{8,}/i,
-];
-
-function hasHighPrecisionSecret(text) {
-  if (typeof text !== 'string' || !text) return false;
-  for (const re of HIGH_PRECISION_SECRET_RES) {
-    if (re.test(text)) return true;
-  }
-  return false;
-}
-
-function sensitiveKindsFor(text) {
-  const kinds = new Set(scanLine(text).map((h) => h.kind));
-  if (hasHighPrecisionSecret(text)) kinds.add('secret');
-  return [...kinds].sort(cmpPosix);
 }
 
 function validateIdentifierNoSecret(value, fieldPath, errors) {

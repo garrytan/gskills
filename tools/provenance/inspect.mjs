@@ -418,18 +418,22 @@ export function runInspect(argv, io = { out: (s) => console.log(s), err: (s) => 
     }
     if (skillSourceDoc !== doc && skillSourceDoc.call?.grader_lock !== undefined) {
       const sibLock = skillSourceDoc.call.grader_lock;
-      if (
-        !sibLock ||
-        typeof sibLock !== 'object' ||
-        sibLock.precheck_sha256 !== lock.precheck_sha256 ||
-        sibLock.raw_tasks_sha256 !== lock.raw_tasks_sha256 ||
-        sibLock.sidecar_sha256 !== lock.sidecar_sha256
-      ) {
+      if (!sibLock || typeof sibLock !== 'object') {
         mismatches.push({
           field: 'sibling_grader_lock',
-          manifest: typeof sibLock?.precheck_sha256 === 'string' ? sibLock.precheck_sha256.slice(0, 12) : 'invalid',
+          manifest: 'invalid',
           current: lock.precheck_sha256.slice(0, 12),
         });
+      } else {
+        for (const k of ['precheck_sha256', 'raw_tasks_sha256', 'sidecar_sha256']) {
+          if (sibLock[k] !== lock[k]) {
+            mismatches.push({
+              field: 'sibling_grader_lock.' + k,
+              manifest: typeof sibLock[k] === 'string' ? sibLock[k].slice(0, 12) : 'invalid',
+              current: lock[k].slice(0, 12),
+            });
+          }
+        }
       }
     }
     const liveSkillMdSha = createHash('sha256').update(skillMdRead.buf).digest('hex');

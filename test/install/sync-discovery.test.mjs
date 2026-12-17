@@ -260,11 +260,12 @@ describe('YAML description normalization and depends_on -> composes mapping', ()
     expect(icState.validSingleLine).toBe(true);
     expect(icState.multilineDescription).toBe(false);
 
-    // Indented # content inside explicit block scalar (description: |) is preserved as description content
-    const hashBlock = '---\nname: hb\ndescription: |\n  # Handles C# builds.\n---\n\n# Body\n';
+    // Indented # content inside explicit block scalar (description: |) is preserved as description content,
+    // while a less-indented # comment terminates the block scalar per YAML 1.2
+    const hashBlock = '---\nname: hb\ndescription: |\n    # Handles C# builds.\n  # trailing yaml comment\n---\n\n# Body\n';
     const hbNorm = normalizeSkillMarkdown(hashBlock, { slug: 'hb' });
     expect(hbNorm.ok).toBe(true);
-    expect(hbNorm.text).toContain('# Handles C# builds.');
+    expect(hbNorm.text).toContain('description: "# Handles C# builds."\n  # trailing yaml comment');
   });
 });
 
