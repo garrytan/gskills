@@ -436,6 +436,8 @@ describe('v1.0.2 legacy backup/digest compatibility and unified catalogDigest re
     j3.data.touched[0].after = undefined; j3.finish();
     fs.renameSync(c3, c3 + '.tmp'); fs.symlinkSync('/etc/hosts', c3); expect(catchErr(() => j3.touch(c3))).toMatchObject({ code: 'GSKILLS_RESOLVER_SETUP_FAILED', retries: 0 }); fs.unlinkSync(c3); fs.renameSync(c3 + '.tmp', c3);
     j3.touch(c3); expect(readJson(p3.journal).touched[0].catalog_meta).toBeUndefined(); expect(readJson(p3.journal).touched[0].after).toBeUndefined(); j3.finish();
+    const l3f = tryAcquireLease(path.join(c3, 'lock'), { purpose: 'build', leaseMs: 60_000 }); j3.data.touched[0].after = undefined; j3.finish(); releaseLease(l3f);
+    expect(readJson(p3.journal)).toMatchObject({ status: 'complete', finished_at: expect.any(String) }); expect(readJson(p3.journal).touched[0].after).toBe('busy'); expect(readJson(p3.journal).touched[0].catalog_meta).toBeUndefined(); j3.data.touched[0].after = undefined; j3.finish();
     let l3 = null;
     expect(catchErr(() => rollback(p3, { onPhase: (p) => { if (p === ROLLBACK_PHASES.P3_CATALOG_AND_TOUCHED) l3 = tryAcquireLease(path.join(c3, 'lock'), { purpose: 'build', leaseMs: 60_000 }); }, catalogOpts: { waitMs: 5, pollMs: 2, sleepSync: () => {} } }))?.code).toBe('GSKILLS_ROLLBACK_BUSY');
     releaseLease(l3);
