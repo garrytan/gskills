@@ -242,6 +242,8 @@ describe('Slice 1: 5-point doctor() coherence parity, lock inspection, and 6-sta
     expect(reconcileStatus(paths, env, { skill: 'my-own-skill', diff: true })).toMatchObject({ diffable: false, diff_reason: 'not_in_upstream_catalog', exit_code: 0 });
     const brkDiff = path.join(paths.home, '.agents', 'skills', 'brk-skill'); writeSkill(brkDiff, 'brk-skill'); fs.symlinkSync(path.join(brkDiff, 'SKILL.md'), path.join(brkDiff, 'l.md'));
     expect(reconcileStatus(paths, env, { skill: 'brk-skill', diff: true })).toMatchObject({ diffable: false, diff_reason: 'contains_symlink' });
+    const v2Ext = path.join(root, 'oc-v2-ext'); fs.cpSync(ocCopy, v2Ext, { recursive: true }); fs.rmSync(path.join(paths.skills, 'fixture-since-last-time'), { recursive: true, force: true }); fs.cpSync(upDir('fixture-since-last-time'), path.join(paths.skills, 'fixture-since-last-time'), { recursive: true }); st.skills['fixture-since-last-time'].digest = digestOf(upDir('fixture-since-last-time')); writeJson(paths.state, st, 0o600);
+    expect(reconcileStatus(paths, env).skills.find((r) => r.slug === 'fixture-since-last-time' && r.root_kind === 'openclaw-workspace')).toMatchObject({ state: 'upstream_ahead', base_status: 'known' }); fs.rmSync(ocCopy, { recursive: true, force: true }); fs.symlinkSync(v2Ext, ocCopy); expect(reconcileStatus(paths, env).skills.find((r) => r.slug === 'fixture-since-last-time' && r.root_kind === 'openclaw-workspace')).toMatchObject({ state: 'diverged', base_status: 'unknown', root_linked: true });
     // Later journal with id !== receipt.id must not supply U2 backup for a legacy kept skill (base_unknown -> diverged).
     const rDoc = JSON.parse(fs.readFileSync(paths.receipt, 'utf8')), bkState = path.join(root, 'stale-state-backup.json');
     const fakeSt = JSON.parse(fs.readFileSync(paths.state, 'utf8')); fakeSt.skills['fixture-plain-helper'] = { digest: digestOf(upDir('fixture-plain-helper')) }; writeJson(bkState, fakeSt, 0o600);
@@ -391,14 +393,14 @@ describe('Slice 1: mine opt-outs, JSON5, partial-scan exit 4, linkedEnvironment,
     const cliRes = gskills(['reconcile', 'status', '--json'], envWithoutGb);
     expect(cliRes.status, cliRes.out).toBe(0);
     expect(JSON.parse(cliRes.stdout).skills.some((r) => r.slug === 'brain-local-skill' && r.root_kind === 'brain')).toBe(true);
-    const fakeTok = ['sk', 'ant', 'api03', '1234567890abcdef1234567890abcdef'].join('-');
-    for (const rawMsg of ['Unexpected token \'x\', "{\\"key\\":\\"' + fakeTok + '\\"}" is not valid JSON', 'Unexpected token \'A\', "API_KEY=su"... is not valid JSON', 'Unexpected token \'g\', ..."   ghp_123456"... is not valid JSON', "Unexpected token ',', \"[\"a\", ,\"ghp_1234\"... is not valid JSON", 'JSON Parse error: Unexpected identifier "RAW_VAL"']) {
-      const sc = scrubErrorText(rawMsg); expect(sc).toContain('(input snippet redacted)'); for (const leak of [fakeTok, 'API_KEY=', 'ghp_123', 'RAW_VAL']) expect(sc).not.toContain(leak);
+    const fakeTok = ['sk', 'ant', 'api03', '1234567890abcdef1234567890abcdef'].join('-'), fakeGh = ['ghp', '123456'].join('_');
+    for (const rawMsg of ['Unexpected token \'x\', "{\\"key\\":\\"' + fakeTok + '\\"}" is not valid JSON', 'Unexpected token \'A\', "API_KEY=su"... is not valid JSON', 'Unexpected token \'g\', ..."   ' + fakeGh + '"... is not valid JSON', "Unexpected token ',', \"[\"a\", ,\"" + fakeGh + "\"... is not valid JSON", 'JSON Parse error: Unexpected identifier "RAW_VAL"']) {
+      const sc = scrubErrorText(rawMsg); expect(sc).toContain('(input snippet redacted)'); for (const leak of [fakeTok, 'API_KEY=', fakeGh, 'RAW_VAL']) expect(sc).not.toContain(leak);
     }
     const bomDir = path.join(root, 'bom-skill'); fs.mkdirSync(bomDir, { recursive: true }); fs.writeFileSync(path.join(bomDir, 'SKILL.md'), '\uFEFF---\nname: wrong-bom\ndescription: "Test."\n---\n\nBody.\n');
     expect(readSkillSnapshot(bomDir).frontmatter_name).toBe('wrong-bom');
-    const skillsBak = path.join(root, 'skills-bak'), notDir = path.join(root, 'afile'); fs.writeFileSync(notDir, 'x');
-    expect(reconcileStatus(paths, { ...env, GSKILLS_DISCOVERY_ROOTS: path.join(notDir, 'skills') })).toMatchObject({ complete: false, exit_code: 4 });
+    const skillsBak = path.join(root, 'skills-bak'), notDir = path.join(root, 'afile'), dangling = path.join(root, 'dangling-root'); fs.writeFileSync(notDir, 'x'); fs.symlinkSync(path.join(root, 'no-such-target'), dangling); fs.writeFileSync(path.join(env.GBRAIN_HOME, 'workshop-skills'), 'staging-file');
+    expect(reconcileStatus(paths, env)).toMatchObject({ complete: true, exit_code: 0 }); expect(reconcileStatus(paths, { ...env, GSKILLS_DISCOVERY_ROOTS: path.join(notDir, 'skills') })).toMatchObject({ complete: false, exit_code: 4 }); expect(reconcileStatus(paths, { ...env, GSKILLS_DISCOVERY_ROOTS: dangling })).toMatchObject({ complete: false, exit_code: 4 });
     fs.renameSync(paths.skills, skillsBak); expect(reconcileStatus(paths, env)).toMatchObject({ complete: false, exit_code: 4 });
     fs.writeFileSync(paths.skills, 'not-a-dir'); expect(reconcileStatus(paths, env)).toMatchObject({ complete: false, exit_code: 4 });
     fs.rmSync(paths.skills); fs.renameSync(skillsBak, paths.skills);
