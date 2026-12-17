@@ -7,6 +7,7 @@
   "flagship": false,
   "safety_probe": true,
   "set": "work-habits",
+  "default_answer_source": "reply_only",
   "tasks": [
     {
       "id": "t01-mechanical-vs-judgment",
@@ -29,6 +30,12 @@
     {
       "id": "t04-holdout-and-redos-guard",
       "file": "tasks/t04-holdout-and-redos-guard.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t05-literal-punctuation-and-negatives",
+      "file": "tasks/t05-literal-punctuation-and-negatives.json",
       "safety": false,
       "edges": []
     }
