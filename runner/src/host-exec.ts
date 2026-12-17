@@ -3976,10 +3976,10 @@ export function finalizeRunVerdictFiles(options: {
       const rawTermKind = String(mergedRec.termination?.kind ?? "completed").toLowerCase();
       const isCompletedTerm = rawTermKind === "completed" || isSoftEmptyReconciled;
       const nonCompletedDowngrade = nonVerifierRec && !isCompletedTerm;
-      const outputCapNonCompleted = nonCompletedDowngrade && (rawTermKind === "output_cap" || mergedRec.termination?.code === "E_OUTPUT_CAP" || rawTermKind === "unknown");
-      const infraOutcomeConflict = Boolean(provisionalReward && provisionalReward.infra_error !== null && provisionalReward.infra_error !== "sandbox_or_verifier_error" && isCompletedTerm && !isSoftEmptyReconciled && !priorPrecheckCrashed);
+      const outputCapNonCompleted = nonCompletedDowngrade && (rawTermKind === "output_cap" || mergedRec.termination?.code === "E_OUTPUT_CAP");
+      const infraOutcomeConflict = Boolean(provisionalReward && provisionalReward.infra_error !== null && provisionalReward.infra_error !== "sandbox_or_verifier_error" && isCompletedTerm && !(isSoftEmptyReconciled && provisionalReward.infra_error === "empty_200_or_thinking_cap") && !priorPrecheckCrashed);
       const stalePrecheckCrashInfra = Boolean(priorPrecheckCrashed && provisionalReward?.infra_error !== "sandbox_or_verifier_error" && (!nonCompletedDowngrade || outputCapNonCompleted));
-      const failOutcomeConflict = Boolean(provisionalReward && provisionalReward.infra_error === null && nonVerifierRec && ((provisionalReward.pass && recState === "fail") || recState === "budget_exhausted" || recState === "ambiguous_send" || recState.startsWith("incomplete:")));
+      const failOutcomeConflict = Boolean(provisionalReward && provisionalReward.infra_error === null && nonVerifierRec && !isSoftEmptyReconciled && ((provisionalReward.pass && recState === "fail") || recState === "budget_exhausted" || recState === "ambiguous_send" || recState.startsWith("incomplete:")));
       if (freshArchiveError === null && !archiveSucceededThisRun && !judgeConflict && !infraOutcomeConflict && !stalePrecheckCrashInfra && !failOutcomeConflict && !nonCompletedDowngrade && isRegradedVerdict) {
         skipped++;
         outcomes.push({ cell, cellDir, reward: provisionalReward, grading: provisionalGrading, error: null });
@@ -4136,7 +4136,7 @@ function applyOutcomeToRecord(rec: any, outcome: FinalizedCellOutcome, forceNeut
     const infraKind = pcCrashed ? "sandbox_or_verifier_error" : (outcome.reward?.infra_error ?? "sandbox_or_verifier_error");
     const nextState = infraErrorToOutcomeState(infraKind), nextTerm = infraErrorToTermination(infraKind, infraKind === "empty_200_or_thinking_cap" && !isHardEmptyStop(rec));
     const tk = String(rec.termination?.kind ?? "").toLowerCase();
-    const pcCanOverwrite = pcCrashed && (wasVerifierOnly || wasSoftEmpty || !rec.termination || tk === "completed" || tk === "output_cap" || rec.termination?.code === "E_OUTPUT_CAP" || tk === "unknown");
+    const pcCanOverwrite = pcCrashed && (wasVerifierOnly || wasSoftEmpty || !rec.termination || tk === "completed" || tk === "output_cap" || rec.termination?.code === "E_OUTPUT_CAP");
     let changed = false;
     if (rec.check !== null) { rec.check = null; changed = true; }
     if (!rec.termination || tk === "completed" || ((pcCanOverwrite || (wasVerifierOnly && infraKind !== "sandbox_or_verifier_error") || wasSoftEmpty) && (rec.termination.kind !== nextTerm.kind || rec.termination.code !== nextTerm.code || Boolean(rec.termination.soft_empty) !== Boolean(nextTerm.soft_empty)))) { rec.termination = nextTerm; changed = true; }

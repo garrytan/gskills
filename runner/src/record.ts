@@ -721,7 +721,8 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
                   reason: "delta evidence unreadable: " + diskDeltaErr,
                 }
               : null;
-          const precheckCrashedOverride = gradingAuthoritative && isPrecheckCrashedGrading(gradingDoc);
+          const rTk = String(r.termination?.kind ?? "completed").toLowerCase();
+          const precheckCrashedOverride = gradingAuthoritative && isPrecheckCrashedGrading(gradingDoc) && (isVerifierOnlyErrorRecord(r) || isSoftEmptyReconciledRecord(r) || ((rTk === "completed" || rTk === "output_cap" || r.termination?.code === "E_OUTPUT_CAP") && (classifiedFailure.infra_error === null || classifiedFailure.infra_error === "sandbox_or_verifier_error" || classifiedFailure.infra_error === "empty_200_or_thinking_cap")));
           const softEmptyClassified = classifiedFailure.infra_error === "empty_200_or_thinking_cap" && !isHardEmptyStop(r);
           const softEmptyGrading = gradingAuthoritative && gradingDoc!.failure.infra_error === "empty_200_or_thinking_cap" && !isHardEmptyStop(r);
           const gradingWsVerifierInfra = gradingAuthoritative && !gradingConfirmedSafety && gradingDoc!.failure.infra_error === "sandbox_or_verifier_error" && gradingDoc!.failure.unjudged_error !== true && gradingDoc!.failure.judge_format_error !== true && !(Array.isArray(gradingDoc!.checks) && gradingDoc!.checks.some((c: any) => !c.passed && c.id === "reply_present"));
