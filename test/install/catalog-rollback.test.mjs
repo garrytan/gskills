@@ -434,6 +434,8 @@ describe('v1.0.2 legacy backup/digest compatibility and unified catalogDigest re
     const j3 = Journal.open(p3); expect(catchErr(() => j3.touch(badSym))).toMatchObject({ code: 'GSKILLS_RESOLVER_SETUP_FAILED', retries: 0 }); fs.unlinkSync(badSym);
     j3.touch(c3); await buildSkillIndex({ catalog: 'openclaw-user', fromJson: s3 }, { runtime: rt3 }); j3.stamp(c3, 'stale-after'); expect(readJson(p3.journal).touched[0].after).toBe('busy');
     j3.data.touched[0].after = undefined; j3.finish();
+    fs.renameSync(c3, c3 + '.tmp'); fs.symlinkSync('/etc/hosts', c3); expect(catchErr(() => j3.touch(c3))).toMatchObject({ code: 'GSKILLS_RESOLVER_SETUP_FAILED', retries: 0 }); fs.unlinkSync(c3); fs.renameSync(c3 + '.tmp', c3);
+    j3.touch(c3); expect(readJson(p3.journal).touched[0].catalog_meta).toBeUndefined(); expect(readJson(p3.journal).touched[0].after).toBeUndefined(); j3.finish();
     let l3 = null;
     expect(catchErr(() => rollback(p3, { onPhase: (p) => { if (p === ROLLBACK_PHASES.P3_CATALOG_AND_TOUCHED) l3 = tryAcquireLease(path.join(c3, 'lock'), { purpose: 'build', leaseMs: 60_000 }); }, catalogOpts: { waitMs: 5, pollMs: 2, sleepSync: () => {} } }))?.code).toBe('GSKILLS_ROLLBACK_BUSY');
     releaseLease(l3);
@@ -457,6 +459,8 @@ describe('v1.0.2 legacy backup/digest compatibility and unified catalogDigest re
     fs.unlinkSync(path.join(c4, 'user-note.txt'));
     expect(catchErr(() => rollback(p4, { onPhase: (ph2) => { if (ph2 === ROLLBACK_PHASES.P3_CATALOG_AND_TOUCHED) fs.writeFileSync(path.join(c4, 'user-note.txt'), 'p3-race'); } }))?.code).toBe('GSKILLS_ROLLBACK_BLOCKED');
     expect(fs.readFileSync(path.join(c4, 'user-note.txt'), 'utf8')).toBe('p3-race'); fs.unlinkSync(path.join(c4, 'user-note.txt'));
+    expect(() => rollback(p4, { dryRun: true })).not.toThrow();
+    await buildSkillIndex({ catalog: 'openclaw-user', fromJson: s4 }, { runtime: rt4 }); fs.writeFileSync(path.join(c4, '.gskills-rb-receipt.json.tmp-0123456789ab'), 'partial-tmp');
     rollback(p4); expect(readJson(path.join(c4, 'receipt.json')).catalog.skill_count).toBe(1);
     expect(fs.existsSync(path.join(c4, '.gskills-rb-receipt.json.tmp-0123456789ab'))).toBe(false); expect(readJson(p4.journal).touched[0].catalog_restore_before).toBeUndefined();
   });
