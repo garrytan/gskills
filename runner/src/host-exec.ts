@@ -3971,8 +3971,9 @@ export function finalizeRunVerdictFiles(options: {
       const isCompletedTerm = String(mergedRec.termination?.kind ?? "completed").toLowerCase() === "completed";
       const nonCompletedDowngrade = nonVerifierRec && !isCompletedTerm;
       const infraOutcomeConflict = Boolean(provisionalReward && provisionalReward.infra_error !== null && provisionalReward.infra_error !== "sandbox_or_verifier_error" && isCompletedTerm && provisionalGrading?.precheck_crashed !== true);
+      const stalePrecheckCrashInfra = Boolean(provisionalGrading?.precheck_crashed === true && provisionalReward?.infra_error !== "sandbox_or_verifier_error");
       const failOutcomeConflict = Boolean(provisionalReward && provisionalReward.infra_error === null && nonVerifierRec && ((provisionalReward.pass && recState === "fail") || recState === "budget_exhausted" || recState === "ambiguous_send" || recState.startsWith("incomplete:")));
-      if (freshArchiveError === null && !archiveSucceededThisRun && !judgeConflict && !infraOutcomeConflict && !failOutcomeConflict && !nonCompletedDowngrade && isRegradedVerdict) {
+      if (freshArchiveError === null && !archiveSucceededThisRun && !judgeConflict && !infraOutcomeConflict && !stalePrecheckCrashInfra && !failOutcomeConflict && !nonCompletedDowngrade && isRegradedVerdict) {
         skipped++;
         outcomes.push({ cell, cellDir, reward: provisionalReward, grading: provisionalGrading, error: null });
         continue;
@@ -4019,7 +4020,7 @@ export function finalizeRunVerdictFiles(options: {
 
       const reExecutedWithoutInlinePrecheck = provisionalGrading?.evidence_complete === true && (freshArchiveError !== null || archiveSucceededThisRun);
       const dropProvisionalGrading = reExecutedWithoutInlinePrecheck || infraOutcomeConflict || nonCompletedDowngrade;
-      const clearUnjudgedInfra = Boolean(judgeConflict && provisionalGrading && provisionalGrading.deliverables_mode !== "empty" && provisionalGrading.failure.infra_error === "sandbox_or_verifier_error" && (provisionalGrading.failure.unjudged_error === true || (provisionalGrading.failure.judge_format_error === true && (!options.precheckSha256 || provisionalGrading.precheck_ran === true || provisionalGrading.checks.some((c) => c.id.startsWith("precheck:")) || (mergedRec.check === false && provisionalGrading.checks.some((c) => !c.passed && (c.id === "build_ok" || (trialData?.reused_from_control_cache === true && c.id === "check"))))))) && priorJudgeChk?.trace === "unjudged trial" && provisionalGrading.precheck_crashed !== true && !provisionalGrading.deliverable_archive_error && !provisionalGrading.checks.some((c) => !c.passed && (c.id === "reply_present" || c.id === "verifier_staging_truncated" || c.id === "verifier_staging_io_error" || c.id === "termination" || (provisionalGrading.precheck_crashed === undefined && c.id.startsWith("precheck:")))));
+      const clearUnjudgedInfra = Boolean(judgeConflict && provisionalGrading && provisionalGrading.deliverables_mode !== "empty" && provisionalGrading.failure.infra_error === "sandbox_or_verifier_error" && (provisionalGrading.failure.unjudged_error === true || provisionalGrading.failure.judge_format_error === true) && (!options.precheckSha256 || provisionalGrading.precheck_ran === true || provisionalGrading.checks.some((c) => c.id.startsWith("precheck:")) || (mergedRec.check === false && provisionalGrading.checks.some((c) => !c.passed && (c.id === "build_ok" || (trialData?.reused_from_control_cache === true && c.id === "check"))))) && priorJudgeChk?.trace === "unjudged trial" && provisionalGrading.precheck_crashed !== true && !provisionalGrading.deliverable_archive_error && !provisionalGrading.checks.some((c) => !c.passed && (c.id === "reply_present" || c.id === "verifier_staging_truncated" || c.id === "verifier_staging_io_error" || c.id === "termination" || (provisionalGrading.precheck_crashed === undefined && c.id.startsWith("precheck:")))));
       const effectiveProvisionalGrading = dropProvisionalGrading ? null : judgeConflict && provisionalGrading ? { ...provisionalGrading, checks: provisionalGrading.checks.filter((c) => c.id !== "judge" && c.id !== "prior_non_check_verdict"), ...(clearUnjudgedInfra ? { failure: { infra_error: null, model_failure: false, excluded_from_model_pass_rate: false, reason: null } } : {}) } : provisionalGrading;
       const effectiveProvisionalReward = dropProvisionalGrading || judgeConflict || failOutcomeConflict ? null : provisionalReward;
       const needsWorkspaceSafety =
@@ -4120,23 +4121,22 @@ function isUnjudgedOrJudgeFormatOutcome(outcome: FinalizedCellOutcome): boolean 
 
 function applyOutcomeToRecord(rec: any, outcome: FinalizedCellOutcome): boolean {
   if (!rec || typeof rec !== "object" || rec.outcome_state === "skipped_math" || isUnjudgedOrJudgeFormatOutcome(outcome)) return false;
-  const wasVerifierOnly = isVerifierOnlyErrorRecord(rec);
-  if (outcome.error !== null || (outcome.reward && outcome.reward.infra_error !== null)) {
-    const infraKind = outcome.reward?.infra_error ?? "sandbox_or_verifier_error";
+  const wasVerifierOnly = isVerifierOnlyErrorRecord(rec), pcCrashed = outcome.grading?.precheck_crashed === true;
+  if (outcome.error !== null || pcCrashed || (outcome.reward && outcome.reward.infra_error !== null)) {
+    const infraKind = pcCrashed ? "sandbox_or_verifier_error" : (outcome.reward?.infra_error ?? "sandbox_or_verifier_error");
     const nextState = infraErrorToOutcomeState(infraKind), nextTerm = infraErrorToTermination(infraKind);
     let changed = false;
     if (rec.check !== null) { rec.check = null; changed = true; }
-    const pcCrashed = outcome.grading?.precheck_crashed === true;
     if (!rec.termination || rec.termination.kind === "completed" || ((pcCrashed || (wasVerifierOnly && infraKind !== "sandbox_or_verifier_error")) && (rec.termination.kind !== nextTerm.kind || rec.termination.code !== nextTerm.code))) { rec.termination = nextTerm; changed = true; }
     if (outcome.error !== null || !rec.outcome_state || rec.outcome_state === "pass" || rec.outcome_state === "fail" || rec.outcome_state === "incomplete:judge_format" || ((wasVerifierOnly || pcCrashed) && rec.outcome_state !== nextState)) { rec.outcome_state = nextState; changed = true; }
     return changed;
   }
   if (outcome.reward && outcome.reward.infra_error === null && outcome.reward.pass === false) {
-    const nonCheckOnly = isNonCheckOnlyFailure(outcome);
-    if (nonCheckOnly && rec.outcome_state === "fail" && !wasVerifierOnly) return false;
+    const nonCheckOnly = isNonCheckOnlyFailure(outcome), neutralizedRec = wasVerifierOnly || rec.outcome_state === "incomplete:judge_format";
+    if (nonCheckOnly && rec.outcome_state === "fail" && !neutralizedRec) return false;
     let changed = false;
     if (wasVerifierOnly && rec.termination?.kind !== "completed") { rec.termination = { kind: "completed" }; changed = true; }
-    if ((!nonCheckOnly || (wasVerifierOnly && rec.check == null)) && rec.check !== false) { rec.check = false; changed = true; }
+    if ((!nonCheckOnly || (neutralizedRec && rec.check == null)) && rec.check !== false) { rec.check = false; changed = true; }
     if (rec.outcome_state !== "fail") { rec.outcome_state = "fail"; changed = true; }
     return changed;
   }
@@ -4182,7 +4182,7 @@ export function reconcileRunRecordsWithFinalizedVerdicts(options: {
     const absDir = resolve(outcome.cellDir);
     byKey.set(k, outcome);
     byCellDir.set(absDir, outcome);
-    const isInfraOrError = outcome.error !== null || (outcome.reward !== null && outcome.reward.infra_error !== null);
+    const isInfraOrError = outcome.error !== null || outcome.grading?.precheck_crashed === true || (outcome.reward !== null && outcome.reward.infra_error !== null);
     if (isInfraOrError) {
       cacheExcludeCellKeys.add(k);
       cacheExcludeCellKeys.add(absDir);
@@ -4320,7 +4320,7 @@ export function reconcileRunRecordsWithFinalizedVerdicts(options: {
       const trialData = readRegularJsonObject(trialPath, { required: false, corruptCode: "E_VERIFIER" });
       if (!trialData || outcome.error !== null) continue;
       const targetRec = trialData.record && typeof trialData.record === "object" ? (trialData.record as Record<string, any>) : trialData;
-      if (isNonCheckOnlyFailure(outcome) && !isVerifierOnlyErrorRecord(targetRec)) continue;
+      if (isNonCheckOnlyFailure(outcome) && !isVerifierOnlyErrorRecord(targetRec) && targetRec.outcome_state !== "incomplete:judge_format") continue;
       if (applyOutcomeToRecord(targetRec, outcome)) {
         replaceFile(trialPath, JSON.stringify(trialData, null, 2) + "\n");
       }

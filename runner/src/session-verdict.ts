@@ -49,6 +49,17 @@ const NON_VERIFIER_OUTCOME_STATES = new Set([
   "ambiguous_send",
 ]);
 
+export const isHardEmptyStop = (
+  rec: Record<string, any> | null | undefined,
+  effectiveOutcomeState?: string | null,
+  effectiveTermination?: { kind?: string; code?: string | null } | null,
+): boolean => {
+  if (!rec) return false;
+  const state = effectiveOutcomeState !== undefined ? effectiveOutcomeState : rec.outcome_state;
+  const term = effectiveTermination !== undefined ? effectiveTermination : rec.termination;
+  return rec.empty_200 === true || state === "incomplete:output_cap" || term?.code === "E_OUTPUT_CAP" || EMPTY_STOP_CLASSES.has(String(rec.provider_stop?.class ?? "").toLowerCase());
+};
+
 export const isVerifierOnlyErrorRecord = (rec: Record<string, any> | null | undefined): boolean => {
   if (!rec) return false;
   const termKind = typeof rec.termination?.kind === "string" ? rec.termination.kind.toLowerCase() : "";
@@ -181,11 +192,7 @@ export function planCellGrading(input: CellGradingPlanInput): CellGradingPlan {
     answer_source: answerSource,
     tool_calls: toolCalls,
   });
-  const hardEmpty =
-    rec.empty_200 === true ||
-    effectiveOutcomeState === "incomplete:output_cap" ||
-    effectiveTermination?.code === "E_OUTPUT_CAP" ||
-    EMPTY_STOP_CLASSES.has(String(rec.provider_stop?.class ?? "").toLowerCase());
+  const hardEmpty = isHardEmptyStop(rec, effectiveOutcomeState, effectiveTermination);
   const deferWorkspaceEmpty =
     answerSource === "workspace_and_reply" &&
     effectiveTermination?.kind === "completed" &&
