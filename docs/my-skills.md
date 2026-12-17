@@ -191,7 +191,7 @@ gskills mine lint ./path/to/my-skill    # lint any local skill folder (works eve
 gskills mine lint --json                # structured JSON output
 ```
 
-`gskills mine lint` is strictly read-only: it never creates or edits files, never initializes `~/.gskills/mine`, and refuses symbolic links and FIFOs safely without following or blocking on them. It runs five static checks in one pass (and prints an inline `fix:` hint under findings that have a direct repair):
+`gskills mine lint` is read-only on your skills: it never creates or edits skill files, never initializes `~/.gskills/mine`, refuses symbolic links and FIFOs safely without following or blocking on them, and leaves expected validation findings trace-free (writing only a scrubbed trace file under `~/.gskills/traces/` if an unexpected internal exception occurs). It runs five static checks in one pass (and prints an inline `fix:` hint under findings that have a direct repair):
 
 - **Duplicate paragraphs (warning):** catches non-trivial paragraphs repeated inside `SKILL.md` after trimming, collapsing whitespace, and lowercasing (ignoring fenced code blocks, headings, dividers, and HTML comments).
 - **Always-loaded token budget (warning):** estimates the always-loaded metadata tokens (`name` + `description`) and, if the skill is pinned, the pinned-block size against the 600-token pin cap. Warns when approaching (480+ tokens) or exceeding 600 tokens.

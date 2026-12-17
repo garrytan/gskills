@@ -38,16 +38,31 @@ const USAGE = [
   '  --verbose                 Include closure members, task/safety counts, and untracked files',
   '  -h, --help                Show this help and exit 0',
   '',
-  'Exit codes: 0 valid skill, 1 missing skill / corrupt evals / mismatch / I/O error, 2 usage error.',
+  'Exit codes: 0 valid inspection (including --diff diagnostics), 1 missing/corrupt skill/evals or --for-run mismatch / I/O error, 2 usage error.',
   'Note: starter_template always omits eval; pass --for-run <manifest.json> to verify a real run.',
 ].join('\n');
 
 const HEX64_RE = /^[0-9a-f]{64}$/;
 
+function scrubValue(val, depth = 0) {
+  if (depth > 4 || val === null || val === undefined) return val;
+  if (typeof val === 'string') return scrubErrorText(val);
+  if (Array.isArray(val)) return val.map((v) => scrubValue(v, depth + 1));
+  if (typeof val === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(val)) {
+      out[scrubErrorText(k)] = scrubValue(v, depth + 1);
+    }
+    return out;
+  }
+  return val;
+}
+
 function emitError(io, jsonMode, { code, what, fix, context = {}, trace = null, exitCode = 1 }) {
   const safeWhat = scrubErrorText(what);
   const safeFix = scrubErrorText(fix);
   const safeTrace = trace ? scrubErrorText(trace) : null;
+  const safeContext = scrubValue(context);
   const payload = {
     ok: false,
     error: {
@@ -55,7 +70,7 @@ function emitError(io, jsonMode, { code, what, fix, context = {}, trace = null, 
       what: safeWhat,
       fix: safeFix,
       recovery: READ_ONLY_RECOVERY,
-      context,
+      context: safeContext,
       docs: PROVENANCE_DOCS_ANCHOR,
       ...(safeTrace ? { trace: safeTrace } : {}),
     },
@@ -69,7 +84,7 @@ function emitError(io, jsonMode, { code, what, fix, context = {}, trace = null, 
       '  Fix:          ' + safeFix,
       '  Recovery:     Nothing was changed; this command is read-only. Safe to retry unchanged: no.',
     ];
-    const ctxEntries = Object.entries(context).filter(([, v]) => v !== undefined && v !== null && v !== '');
+    const ctxEntries = Object.entries(safeContext).filter(([, v]) => v !== undefined && v !== null && v !== '');
     if (ctxEntries.length) {
       lines.push('  Context:      ' + ctxEntries.map(([k, v]) => k + '=' + (typeof v === 'string' ? v : JSON.stringify(v))).join(', '));
     }
@@ -452,8 +467,18 @@ export function runInspect(argv, io = { out: (s) => console.log(s), err: (s) => 
         exitCode: 1,
       });
     }
-    const stampedEval = pParse.value.eval ?? null;
-    if (!stampedEval || typeof stampedEval !== 'object') {
+    const rawEval = pParse.value.eval;
+    if (rawEval !== undefined && rawEval !== null && (typeof rawEval !== 'object' || Array.isArray(rawEval))) {
+      return emitError(io, opts.json, {
+        code: 'GSKILLS_PROVENANCE_INSPECT_IO',
+        what: provRel + ' has non-object eval field',
+        fix: 'Repair eval in ' + provRel + ' so it is a JSON object or omitted.',
+        context: { slug, path: provRel },
+        exitCode: 1,
+      });
+    }
+    const stampedEval = rawEval ?? null;
+    if (!stampedEval) {
       diffResult = {
         provenance_path: provRel,
         has_eval: false,
@@ -527,7 +552,7 @@ export function runInspect(argv, io = { out: (s) => console.log(s), err: (s) => 
     }
   }
 
-  const starterTemplate = buildStarterTemplate(slug);
+  const starterTemplate = buildStarterTemplate(slug, io.nowUtc ? { nowUtc: io.nowUtc } : {});
   const allUntracked = [
     ...skillDigest.untracked,
     ...(evalsPresent ? suiteDigest.untracked : []),
@@ -617,7 +642,8 @@ export function runInspect(argv, io = { out: (s) => console.log(s), err: (s) => 
     lines.push('Diff against ' + diffResult.provenance_path + ': ' + (diffResult.in_sync ? 'in sync' : 'STALE'));
     for (const c of diffResult.components) {
       if (!c.match) {
-        lines.push('  STALE ' + c.component + ': stamped=' + String(c.stamped ? c.stamped.slice(0, 12) : 'null') + ' current=' + String(c.current ? c.current.slice(0, 12) : 'null'));
+        const fmtDigest = (v) => (typeof v === 'string' ? v.slice(0, 12) : v === null || v === undefined ? 'null' : scrubErrorText(String(v)).slice(0, 24));
+        lines.push('  STALE ' + c.component + ': stamped=' + fmtDigest(c.stamped) + ' current=' + fmtDigest(c.current));
         for (const p of c.affected_paths) lines.push('    - ' + p);
       }
     }

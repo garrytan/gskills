@@ -223,6 +223,40 @@ describe('Decision 3B lockstep grader_tree_sha256 alignment (verifier.ts == co-l
       // Tampering precheck.mjs breaks BOTH v2 and v1 locks -> must refuse!
       fs.writeFileSync(path.join(archivedGraderDir, 'precheck.mjs'), precheckCode + '// tampered\n');
       await expect(regradeRunDir(runDir, { repoRoot: repoDir })).rejects.toThrow(/grader/i);
+
+      // Archive-less legacy runDir (no gskills-grader/ folder) falls back to repoRoot/skills/<slug>/evals/ and verifies v1 lock!
+      fs.rmSync(archivedGraderDir, { recursive: true, force: true });
+      const resNoArchive = await regradeRunDir(runDir, { repoRoot: repoDir });
+      expect(resNoArchive.precheck_sha256).toBe(v1Sha);
+      expect(resNoArchive.trials_regraded).toBe(1);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test('hashGraderTree matches computeSuiteDigests flat POSIX order on lib/ vs lib.mjs prefix collision', () => {
+    const tmp = makeTmp('gskills-ver-prefix-');
+    try {
+      const skillDir = path.join(tmp, 'skills', 'prefix-demo');
+      const evalsDir = path.join(skillDir, 'evals');
+      fs.mkdirSync(path.join(evalsDir, 'tasks'), { recursive: true });
+      fs.mkdirSync(path.join(evalsDir, 'lib'), { recursive: true });
+      fs.writeFileSync(path.join(skillDir, 'SKILL.md'), '---\nname: prefix-demo\ndescription: Prefix collision test.\n---\n\n# Demo\n');
+      fs.writeFileSync(path.join(evalsDir, 'lib.mjs'), 'export const dot = 1;\n');
+      fs.writeFileSync(path.join(evalsDir, 'lib', 'a.mjs'), 'export const slash = 2;\n');
+      fs.writeFileSync(path.join(evalsDir, 'precheck.mjs'), 'import { dot } from "./lib.mjs"; import { slash } from "./lib/a.mjs"; console.log(dot + slash);\n');
+      fs.writeFileSync(path.join(evalsDir, 'tasks', 't01.json'), JSON.stringify({ id: 't01', prompt: 'x', answer_source: 'reply_only' }) + '\n');
+      fs.writeFileSync(path.join(evalsDir, 'manifest.json'), JSON.stringify({
+        schema_version: 1, skill: 'prefix-demo', tier: 1, layer: 'layer1_only', research_eligible: false, flagship: false, safety_probe: false, set: 'default',
+        tasks: [{ id: 't01', file: 'tasks/t01.json', safety: false, edges: [] }],
+      }) + '\n');
+
+      const tsHash = hashGraderTree(evalsDir);
+      const jsSuite = computeSuiteDigests(tmp, 'prefix-demo');
+      expect(jsSuite.available).toBe(true);
+      expect(jsSuite.grader_tree_sha256).toBe(tsHash);
+      expect(jsSuite.files.some((f) => f.path === 'skills/prefix-demo/evals/lib.mjs')).toBe(true);
+      expect(jsSuite.files.some((f) => f.path === 'skills/prefix-demo/evals/lib/a.mjs')).toBe(true);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

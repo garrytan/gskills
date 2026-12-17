@@ -179,7 +179,7 @@ export function hashGraderTreeLegacyV1(rootDir: string): string {
  * Shared by stagePublicEvalPack, offline regrade, and provenance checks.
  */
 export function hashGraderTree(rootDir: string): string {
-  const h = createHash("sha256");
+  const files: Array<{ rel: string; abs: string }> = [];
   const walk = (absDir: string, rel: string) => {
     if (!existsSync(absDir)) return;
     for (const entry of readdirSync(absDir, { withFileTypes: true }).sort((a, b) => cmpPosix(a.name, b.name))) {
@@ -190,15 +190,20 @@ export function hashGraderTree(rootDir: string): string {
       if (entry.isDirectory()) {
         walk(abs, childRel);
       } else if (entry.isFile()) {
-        const st = lstatSync(abs);
-        const gitMode = (st.mode & 0o100) ? "100755" : "100644";
-        h.update(childRel + "\0mode=" + gitMode + "\0");
-        h.update(readFileSync(abs));
-        h.update("\0");
+        files.push({ rel: childRel, abs });
       }
     }
   };
   walk(rootDir, "");
+  files.sort((a, b) => cmpPosix(a.rel, b.rel));
+  const h = createHash("sha256");
+  for (const f of files) {
+    const st = lstatSync(f.abs);
+    const gitMode = (st.mode & 0o100) ? "100755" : "100644";
+    h.update(f.rel + "\0mode=" + gitMode + "\0");
+    h.update(readFileSync(f.abs));
+    h.update("\0");
+  }
   return h.digest("hex");
 }
 

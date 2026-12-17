@@ -256,6 +256,29 @@ describe('lib/boundary-lint.mjs — canonical zero-I/O YAML scalar & boundary ch
       const traceBody = fs.readFileSync(internalErr.trace, 'utf8');
       expect(traceBody).not.toContain(fakeSecret);
       expect(traceBody).toMatch(/\[REDACTED|<redacted/i);
+
+      // 5. Escaped newline inside double-quoted description, quoted description key, and zero-width char in when_to_use
+      const escNewlineRes = lintSkillBoundaries([
+        '---',
+        'name: esc-newline',
+        'description: "First line\\nSecond line."',
+        'when_to_use: "Use for \u200b hidden chars."',
+        '---',
+        '',
+        '# Body',
+      ].join('\n'), { path: 'skills/esc-newline/SKILL.md', mode: 'ci' });
+      expect(escNewlineRes.some((f) => f.code === BOUNDARY_LINT_CODES.DESCRIPTION_MULTILINE && f.style === 'escaped_newline')).toBe(true);
+      expect(escNewlineRes.some((f) => f.code === BOUNDARY_LINT_CODES.WHEN_TO_USE_SHAPE)).toBe(true);
+
+      const quotedKeyRes = lintSkillBoundaries([
+        '---',
+        'name: quoted-key',
+        '"description": "Single line under quoted key."',
+        '---',
+        '',
+        '# Body',
+      ].join('\n'), { path: 'skills/quoted-key/SKILL.md', mode: 'ci' });
+      expect(quotedKeyRes.some((f) => f.code === BOUNDARY_LINT_CODES.DESCRIPTION_MULTILINE && f.style === 'quoted_key')).toBe(true);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

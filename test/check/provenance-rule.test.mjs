@@ -628,7 +628,7 @@ describe('provenance CI rule, Schema v1 validation, redaction, and inspect.mjs',
     expect(usageExit2.status).toBe(2);
     expect(JSON.parse(usageExit2.stdout).error.code).toBe('GSKILLS_CHECK_CLI_USAGE');
 
-    // 3. Locked upstream GBrain skills skip boundary lint & PROVENANCE_MISSING, counted in stats.provenance.upstream_locked_skills
+    // 3. Locked upstream GBrain skills skip boundary lint (never flagged on locked SKILL.md), counted in stats.provenance.upstream_locked_skills
     const lockedRoot = tree({
       'gskills.json': CONTRACT,
       'coverage/gbrain-skills.json': JSON.stringify({
@@ -644,7 +644,7 @@ describe('provenance CI rule, Schema v1 validation, redaction, and inspect.mjs',
     expect(lockedRes.findings).toEqual([]);
     expect(lockedRes.stats.provenance.upstream_locked_skills).toBe(1);
     // Locked upstream skill emits zero boundary findings and zero PROVENANCE_UPSTREAM_LOCKED warnings
-    expect(lockedRes.warnings.some((w) => String(w.code).includes('UPSTREAM_LOCKED'))).toBe(false);
+    expect(lockedRes.warnings.some((w) => String(w.code).includes('UPSTREAM_LOCKED') || (w.path.includes('upstream-locked') && w.code !== PROVENANCE_CODES.MISSING))).toBe(false);
     expect(lockedRes.warnings.some((w) => w.path.includes('local-owned') && w.code === PROVENANCE_CODES.MISSING)).toBe(true);
 
     // 4. Corrupt coverage/gbrain-skills.json fails closed with LOCKED_REGISTRY
@@ -728,6 +728,7 @@ describe('provenance CI rule, Schema v1 validation, redaction, and inspect.mjs',
     const rc1 = runInspect(['demo', '--root', root, '--json'], {
       out: (s) => out1.push(s),
       err: (s) => err1.push(s),
+      nowUtc: new Date('2026-12-17T21:00:00Z'),
     });
     expect(rc1).toBe(0);
     const parsed1 = JSON.parse(out1.join(''));
@@ -801,7 +802,7 @@ describe('provenance CI rule, Schema v1 validation, redaction, and inspect.mjs',
     expect(rcForRunBad).toBe(1);
     expect(JSON.parse(outForRunBad.join('')).error.code).toBe('GSKILLS_PROVENANCE_INSPECT_MANIFEST_MISMATCH');
 
-    // 4. --diff: exit 0 when in sync, exit 1 when stale
+    // 4. --diff: exit 0 for valid diagnostic output (in_sync: true vs false)
     stampValidProvenance(root, 'demo');
     const outDiffOk = [];
     const rcDiffOk = runInspect(['demo', '--root', root, '--diff', '--json'], {
@@ -875,6 +876,126 @@ describe('provenance CI rule, Schema v1 validation, redaction, and inspect.mjs',
       expect(driftErr.errors.some((e) => e.code === PROVENANCE_CODES.GRADER_ENV_DRIFT)).toBe(true);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test('Pass 1 security & edge-case regressions: transitive dynamic/non-node/skip-dir imports, secret redaction, closure effective-requiredness, BOM, and inspect --diff guards', () => {
+    const fixedNow = new Date('2026-12-17T21:00:00Z');
+
+    // A. Transitive dynamic import inside lib/ imported by evals/precheck.mjs -> DYNAMIC_IMPORT
+    {
+      const root = buildValidEvalFixtureTree();
+      fs.mkdirSync(path.join(root, 'lib'), { recursive: true });
+      fs.writeFileSync(path.join(root, 'lib', 'dyn-helper.mjs'), 'export async function load(p) { return import(p); }\n');
+      fs.writeFileSync(path.join(root, 'skills', 'demo', 'evals', 'precheck.mjs'), 'import { load } from "../../../lib/dyn-helper.mjs";\nconsole.log(load);\n');
+      const suite = computeSuiteDigests(root, 'demo');
+      expect(suite.available).toBe(false);
+      expect(suite.code).toBe(PROVENANCE_CODES.DYNAMIC_IMPORT);
+    }
+
+    // B. Non-node: bare package import inside evals/precheck.mjs -> SUITE_UNAVAILABLE
+    {
+      const root = buildValidEvalFixtureTree();
+      fs.writeFileSync(path.join(root, 'skills', 'demo', 'evals', 'precheck.mjs'), 'import chalk from "chalk";\nconsole.log(chalk);\n');
+      const suite = computeSuiteDigests(root, 'demo');
+      expect(suite.available).toBe(false);
+      expect(suite.code).toBe(PROVENANCE_CODES.SUITE_UNAVAILABLE);
+    }
+
+    // C. Import targeting skipped runtime output directory evals/results/ -> SUITE_UNAVAILABLE
+    {
+      const root = buildValidEvalFixtureTree();
+      fs.mkdirSync(path.join(root, 'skills', 'demo', 'evals', 'results'), { recursive: true });
+      fs.writeFileSync(path.join(root, 'skills', 'demo', 'evals', 'results', 'sneaky.mjs'), 'export const x = 1;\n');
+      fs.writeFileSync(path.join(root, 'skills', 'demo', 'evals', 'precheck.mjs'), 'import { x } from "./results/sneaky.mjs";\nconsole.log(x);\n');
+      const suite = computeSuiteDigests(root, 'demo');
+      expect(suite.available).toBe(false);
+      expect(suite.code).toBe(PROVENANCE_CODES.SUITE_UNAVAILABLE);
+    }
+
+    // D. do_not_use_when[] secret token + zero-width char + unknown secret key redaction + per_model empty subjects + UTF-8 BOM
+    {
+      const root = buildValidEvalFixtureTree();
+      const { doc: rec } = stampValidProvenance(root, 'demo');
+      const fakeTok = ['sk', 'ant', 'api03', 'SecretToken1234567890ABCDEFGH'].join('-');
+      const fakeEmail = ['jordan.lee', '@', 'acme-widgets', '.zz'].join('');
+
+      // Secret token in do_not_use_when[] rejected without echoing secret
+      const secRes = validateProvenanceRecord({ ...rec, do_not_use_when: ['Do not paste ' + fakeTok + ' here'] }, { root, slug: 'demo', nowUtc: fixedNow });
+      expect(secRes.ok).toBe(false);
+      expect(secRes.errors.some((e) => e.code === PROVENANCE_CODES.SENSITIVE)).toBe(true);
+      expect(JSON.stringify(secRes.errors)).not.toContain(fakeTok);
+
+      // Zero-width char in do_not_use_when[] rejected
+      const zwRes = validateProvenanceRecord({ ...rec, do_not_use_when: ['Hidden \u200b char'] }, { root, slug: 'demo', nowUtc: fixedNow });
+      expect(zwRes.ok).toBe(false);
+      expect(zwRes.errors.some((e) => e.code === PROVENANCE_CODES.SCHEMA)).toBe(true);
+
+      // Unknown key containing email address is redacted
+      const privKeyRec = { ...rec, ['owner_' + fakeEmail]: 'x' };
+      const privKeyRes = validateProvenanceRecord(privKeyRec, { root, slug: 'demo', nowUtc: fixedNow });
+      expect(privKeyRes.ok).toBe(false);
+      expect(JSON.stringify(privKeyRes.errors)).not.toContain(fakeEmail);
+      expect(JSON.stringify(privKeyRes.errors)).toContain('<redacted-key>');
+
+      // per_model unknown model rejected even when subjects is [] or does not contain the model
+      const roguePmRec = {
+        ...rec,
+        eval: {
+          ...rec.eval,
+          per_model: [{ model: 'gpt-5-4-pro', passed: 1, scored_sessions: 1, safety_passed: 0, safety_total: 0 }],
+        },
+      };
+      const roguePmRes = validateProvenanceRecord(roguePmRec, { root, slug: 'demo', nowUtc: fixedNow });
+      expect(roguePmRes.ok).toBe(false);
+      expect(roguePmRes.errors.some((e) => e.code === PROVENANCE_CODES.MODEL && e.message.includes('eval.per_model[0]'))).toBe(true);
+
+      // UTF-8 BOM in provenance/<slug>.json rejected
+      fs.writeFileSync(path.join(root, 'provenance', 'demo.json'), Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(JSON.stringify(rec) + '\n')]));
+      const bomRes = readAndValidateProvenanceFile(root, 'demo', { nowUtc: fixedNow });
+      expect(bomRes.ok).toBe(false);
+      expect(bomRes.errors.some((e) => e.code === PROVENANCE_CODES.IO)).toBe(true);
+
+      // inspect --diff rejects non-object eval: [] cleanly and renders non-string digest safely without crashing
+      fs.writeFileSync(path.join(root, 'provenance', 'demo.json'), JSON.stringify({ ...rec, eval: [] }) + '\n');
+      const errArrOut = [];
+      const rcArr = runInspect(['demo', '--root', root, '--diff', '--json'], { out: (s) => errArrOut.push(s), err: () => {} });
+      expect(rcArr).toBe(1);
+      expect(JSON.parse(errArrOut.join('')).error.code).toBe('GSKILLS_PROVENANCE_INSPECT_IO');
+
+      fs.writeFileSync(path.join(root, 'provenance', 'demo.json'), JSON.stringify({ ...rec, eval: { ...rec.eval, skill_sha256: 12345 } }) + '\n');
+      const numTextOut = [];
+      const rcNum = runInspect(['demo', '--root', root, '--diff'], { out: (s) => numTextOut.push(s), err: () => {} });
+      expect(rcNum).toBe(0);
+      expect(numTextOut.join('')).toContain('STALE skill_sha256: stamped=12345');
+    }
+
+    // E. Transitive closure: optional -> required missing does NOT fail A, while broken symlink target on disk fails closed
+    {
+      const root = buildValidEvalFixtureTree();
+      fs.mkdirSync(path.join(root, 'skills', 'opt-dep'), { recursive: true });
+      fs.writeFileSync(
+        path.join(root, 'skills', 'opt-dep', 'SKILL.md'),
+        '---\nname: opt-dep\ndescription: Optional dep with missing required child.\ncomposes:\n  - missing-child\n---\n\n# Opt\n',
+      );
+      fs.writeFileSync(
+        path.join(root, 'skills', 'demo', 'SKILL.md'),
+        '---\nname: demo\ndescription: Demo with optional dep.\ncomposes:\n  - skill: opt-dep\n    mode: optional\n---\n\n# Demo\n',
+      );
+      const clOpt = computeClosureDigests(root, 'demo');
+      expect(clOpt.ok, JSON.stringify(clOpt)).toBe(true);
+      expect(clOpt.optional_slugs).toEqual(['opt-dep']);
+
+      // Broken symlinked SKILL.md on a composed target fails closed with IO
+      fs.mkdirSync(path.join(root, 'skills', 'broken-dep'), { recursive: true });
+      fs.symlinkSync('/etc/passwd', path.join(root, 'skills', 'broken-dep', 'SKILL.md'));
+      fs.writeFileSync(
+        path.join(root, 'skills', 'demo', 'SKILL.md'),
+        '---\nname: demo\ndescription: Demo with broken target.\ncomposes:\n  - broken-dep\n---\n\n# Demo\n',
+      );
+      const clBroken = computeClosureDigests(root, 'demo');
+      expect(clBroken.ok).toBe(false);
+      expect(clBroken.code).toBe(PROVENANCE_CODES.IO);
     }
   });
 });

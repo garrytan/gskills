@@ -153,6 +153,43 @@ describe('YAML description normalization and depends_on -> composes mapping', ()
     expect(flatNorm.ok).toBe(true);
     expect(flatNorm.slug).toBe('morning-checklist');
     expect(inspectSkillDescriptionState(flatNorm.text).validSingleLine).toBe(true);
+
+    // Commented block scalar header (>- # comment) and blank-line wrapped continuations normalize cleanly without losing sibling keys
+    const commentedBlock = [
+      '---',
+      'name: commented-block-skill',
+      'description: >- # keep short',
+      '  First block line',
+      '',
+      '  Second block line after blank.',
+      'when_to_use: Use when normalizing YAML headers.',
+      '---',
+      '',
+      '# Body',
+    ].join('\n');
+    expect(inspectSkillDescriptionState(commentedBlock).multilineDescription).toBe(true);
+    const cbNorm = normalizeSkillMarkdown(commentedBlock, { slug: 'commented-block-skill' });
+    expect(cbNorm.ok).toBe(true);
+    expect(cbNorm.text).toContain('when_to_use: Use when normalizing YAML headers.');
+    expect(inspectSkillDescriptionState(cbNorm.text).validSingleLine).toBe(true);
+
+    // Unclosed double-quoted multiline description spanning blank line
+    const multilineQuoted = [
+      '---',
+      'name: quoted-multi-skill',
+      'description: "First quoted line',
+      '',
+      '  second quoted line."',
+      'when_to_use: Use when normalizing multiline quotes.',
+      '---',
+      '',
+      '# Body',
+    ].join('\n');
+    expect(inspectSkillDescriptionState(multilineQuoted).multilineDescription).toBe(true);
+    const mqNorm = normalizeSkillMarkdown(multilineQuoted, { slug: 'quoted-multi-skill' });
+    expect(mqNorm.ok).toBe(true);
+    expect(mqNorm.text).toContain('when_to_use: Use when normalizing multiline quotes.');
+    expect(inspectSkillDescriptionState(mqNorm.text).validSingleLine).toBe(true);
   });
 });
 

@@ -82,7 +82,8 @@ const MODEL_ID_RE = /^[a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*)?$/;
 const RUN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{2,127}$/;
 const HEX64_RE = /^[0-9a-f]{64}$/;
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
-const CONTROL_OR_BIDI_RE = /[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+const CONTROL_OR_BIDI_RE = /[\x00-\x1f\x7f-\x9f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/;
+const isRedactedKey = (k) => looksLikeSecret(k) || scanLine(k).length > 0;
 const VALID_EVAL_SOURCES = new Set(['gskills-eval', 'cross-modal', 'deterministic', 'external']);
 const VALID_ANSWER_SOURCES = new Set(['reply_only', 'workspace_and_reply']);
 const VALID_INVOCATION_BUCKETS = new Set(['explicit', 'implicit', 'contextual', 'negative_control']);
@@ -546,27 +547,47 @@ export function computeSkillContentDigest(root, slug, options = {}) {
 }
 
 function buildComposeCatalog(root, options = {}) {
-  if (options.composeCache?.catalog) return options.composeCache.catalog;
+  if (options.composeCache?.catalog && options.composeCache?.broken) {
+    return { catalog: options.composeCache.catalog, broken: options.composeCache.broken };
+  }
   const skillsDirCheck = assertNoSymlinkSegments(root, 'skills', { requireDir: true });
   const bySlug = new Map();
+  const broken = new Map();
   if (!skillsDirCheck.ok) {
-    if (options.composeCache) options.composeCache.catalog = bySlug;
-    return bySlug;
+    if (options.composeCache) {
+      options.composeCache.catalog = bySlug;
+      options.composeCache.broken = broken;
+    }
+    return { catalog: bySlug, broken };
   }
   const entries = fs.readdirSync(skillsDirCheck.abs, { withFileTypes: true }).sort((a, b) => cmpPosix(a.name, b.name));
   for (const e of entries) {
-    if (!e.isDirectory() || e.isSymbolicLink() || !isValidSkillSlug(e.name)) continue;
+    if (!isValidSkillSlug(e.name)) continue;
+    if (e.isSymbolicLink()) {
+      broken.set(e.name, 'skills/' + e.name + ' is a symbolic link');
+      continue;
+    }
+    if (!e.isDirectory()) continue;
     const mdRel = 'skills/' + e.name + '/SKILL.md';
     const mdAbs = join(skillsDirCheck.abs, e.name, 'SKILL.md');
     const st = statRegularNoFollow(mdAbs, { maxBytes: 512 * 1024 });
-    if (!st.ok) continue;
+    if (!st.ok) {
+      if (st.kind !== 'missing') broken.set(e.name, mdRel + ' failed safe read (' + st.kind + ')');
+      continue;
+    }
     const dec = decodeStrictUtf8(st.buf);
-    if (!dec.ok) continue;
+    if (!dec.ok) {
+      broken.set(e.name, mdRel + ': ' + dec.reason);
+      continue;
+    }
     const meta = parseSkillComposeMeta(dec.text, { filePath: mdRel, slug: e.name });
     bySlug.set(e.name, meta);
   }
-  if (options.composeCache) options.composeCache.catalog = bySlug;
-  return bySlug;
+  if (options.composeCache) {
+    options.composeCache.catalog = bySlug;
+    options.composeCache.broken = broken;
+  }
+  return { catalog: bySlug, broken };
 }
 
 /**
@@ -574,7 +595,7 @@ function buildComposeCatalog(root, options = {}) {
  * parseSkillComposeMeta and resolveTargetSlug (bare namespace fallback allowed only for gsk:<slug>).
  */
 export function computeClosureDigests(root, slug, options = {}) {
-  const baseCatalog = buildComposeCatalog(root, options);
+  const { catalog: baseCatalog, broken } = buildComposeCatalog(root, options);
   let catalog = baseCatalog;
   if (typeof options.skillMdTextOverride === 'string') {
     catalog = new Map(baseCatalog);
@@ -589,15 +610,16 @@ export function computeClosureDigests(root, slug, options = {}) {
     return {
       ok: false,
       code: PROVENANCE_CODES.IO,
-      reason: 'skills/' + slug + '/SKILL.md not found in compose catalog',
+      reason: broken.get(slug) || ('skills/' + slug + '/SKILL.md not found in compose catalog'),
       recovery: READ_ONLY_RECOVERY,
     };
   }
 
-  // BFS reachable subgraph with monotone fixed-point requiredness propagation.
+  // Pass 1: BFS reachable subgraph recording resolved edges and unresolved/broken references.
   const visited = new Set([slug]);
   const queue = [slug];
   const edges = [];
+  const unresolvedRefs = [];
 
   for (let qi = 0; qi < queue.length; qi++) {
     const u = queue[qi];
@@ -605,32 +627,28 @@ export function computeClosureDigests(root, slug, options = {}) {
     if (!node) continue;
     for (const entry of node.composes ?? []) {
       const rawRef = entry.skill;
+      const mode = entry.mode === 'optional' ? 'optional' : 'required';
       // Enforce bare namespace fallback only for gsk:<slug>.
       if (typeof rawRef === 'string' && rawRef.includes(':') && !rawRef.startsWith('gsk:')) {
-        if (entry.mode === 'required') {
-          return {
-            ok: false,
-            code: PROVENANCE_CODES.SUITE_UNAVAILABLE,
-            reason: 'composed required dependency uses unsupported external namespace (' + rawRef + ')',
-            recovery: READ_ONLY_RECOVERY,
-          };
-        }
+        unresolvedRefs.push({ from: u, mode, reason: 'composed required dependency uses unsupported external namespace (' + rawRef + ')', brokenTarget: false });
         continue;
+      }
+      const bareCandidate = typeof rawRef === 'string' ? (rawRef.startsWith('gsk:') ? rawRef.slice(4) : rawRef) : '';
+      if (bareCandidate && broken.has(bareCandidate)) {
+        return {
+          ok: false,
+          code: PROVENANCE_CODES.IO,
+          reason: 'composed target "' + rawRef + '" exists on disk but failed safe read: ' + broken.get(bareCandidate),
+          recovery: READ_ONLY_RECOVERY,
+        };
       }
       const bound = resolveTargetSlug(rawRef, catalog, null);
       if (!bound.ok) {
-        if (entry.mode === 'required') {
-          return {
-            ok: false,
-            code: PROVENANCE_CODES.SUITE_UNAVAILABLE,
-            reason: 'composed required target "' + rawRef + '" does not exist in skills/',
-            recovery: READ_ONLY_RECOVERY,
-          };
-        }
+        unresolvedRefs.push({ from: u, mode, reason: 'composed required target "' + rawRef + '" does not exist in skills/', brokenTarget: false });
         continue;
       }
       const v = bound.resolvedSlug;
-      edges.push({ from: u, to: v, mode: entry.mode === 'optional' ? 'optional' : 'required' });
+      edges.push({ from: u, to: v, mode });
       if (!visited.has(v)) {
         visited.add(v);
         queue.push(v);
@@ -638,6 +656,7 @@ export function computeClosureDigests(root, slug, options = {}) {
     }
   }
 
+  // Pass 2: monotone fixed-point effective requiredness propagation from root.
   const effRequired = new Map([[slug, true]]);
   let changed = true;
   while (changed) {
@@ -647,6 +666,39 @@ export function computeClosureDigests(root, slug, options = {}) {
         effRequired.set(e.to, true);
         changed = true;
       }
+    }
+  }
+
+  // Fail closed if root or any effectively-required node has malformed composes/frontmatter or an unresolved required edge.
+  for (const s of visited) {
+    if (effRequired.get(s) !== true) continue;
+    const node = catalog.get(s);
+    if (!node) continue;
+    if (node.frontmatterError) {
+      return {
+        ok: false,
+        code: PROVENANCE_CODES.SUITE_UNAVAILABLE,
+        reason: 'skills/' + s + '/SKILL.md has invalid frontmatter (' + node.frontmatterError + ')',
+        recovery: READ_ONLY_RECOVERY,
+      };
+    }
+    if (Array.isArray(node.schemaProblems) && node.schemaProblems.length > 0) {
+      return {
+        ok: false,
+        code: PROVENANCE_CODES.SUITE_UNAVAILABLE,
+        reason: 'skills/' + s + '/SKILL.md has malformed composes frontmatter (' + node.schemaProblems[0].message + ')',
+        recovery: READ_ONLY_RECOVERY,
+      };
+    }
+  }
+  for (const uref of unresolvedRefs) {
+    if (effRequired.get(uref.from) === true && uref.mode === 'required') {
+      return {
+        ok: false,
+        code: PROVENANCE_CODES.SUITE_UNAVAILABLE,
+        reason: uref.reason,
+        recovery: READ_ONLY_RECOVERY,
+      };
     }
   }
 
@@ -1122,12 +1174,14 @@ export function computeSuiteDigests(root, slug, options = {}) {
   // 4e. External repo grader inputs (isHashedGraderRoot parity + explicit manifest.inputs[] + dynamic import guard).
   const JS_FILE_RE = /\.(?:m?js|cjs)$/i;
   const externalInputsMap = new Map();
+  const graderEntryPaths = new Set(graderRes.entries.map((e) => e.repoRel));
+  const FORBIDDEN_EVAL_IMPORT_DIRS = new Set(['results', 'receipts', 'runs']);
   const scannedJs = new Set();
   const jsQueue = [];
 
   for (const e of graderRes.entries) {
     if (JS_FILE_RE.test(e.repoRel)) {
-      jsQueue.push({ repoRel: e.repoRel, buf: e.buf, inEvals: true });
+      jsQueue.push({ repoRel: e.repoRel, buf: e.buf });
     }
   }
 
@@ -1141,7 +1195,7 @@ export function computeSuiteDigests(root, slug, options = {}) {
     extTotalBytes += inpRead.buf.length;
     externalInputsMap.set(inpRel, { repoRel: inpRel, gitMode: gitModeOf(inpRead.mode), buf: inpRead.buf });
     if (JS_FILE_RE.test(inpRel)) {
-      jsQueue.push({ repoRel: inpRel, buf: inpRead.buf, inEvals: inpRel.startsWith(evalsRel + '/') });
+      jsQueue.push({ repoRel: inpRel, buf: inpRead.buf });
     }
   }
 
@@ -1158,30 +1212,47 @@ export function computeSuiteDigests(root, slug, options = {}) {
     }
     const stripped = stripJsComments(dec.text);
 
-    // Fail closed if an eval script uses computed dynamic import()/require() without declaring inputs[].
-    if (item.inEvals) {
-      const dynLines = findComputedDynamicImports(stripped);
-      if (dynLines.length > 0 && explicitInputs.length === 0) {
-        return fail(
-          PROVENANCE_CODES.DYNAMIC_IMPORT,
-          item.repoRel + ':' + dynLines[0] + ' uses a non-literal dynamic import()/require() without declaring hashed-root targets in ' + manifestRel + ' inputs[]',
-          'Declare every dynamically imported hashed-root file in ' + manifestRel + ' "inputs": ["..."] (for example ["lib/compose-check.mjs"]), or replace with a static import.',
-          {
-            ...partialLocks,
-            context: { file: item.repoRel, lines: dynLines },
-          },
-        );
-      }
+    // Fail closed if any reachable eval or transitive grader script uses computed dynamic import()/require() without manifest inputs[].
+    const dynLines = findComputedDynamicImports(stripped);
+    if (dynLines.length > 0 && explicitInputs.length === 0) {
+      return fail(
+        PROVENANCE_CODES.DYNAMIC_IMPORT,
+        item.repoRel + ':' + dynLines[0] + ' uses a non-literal dynamic import()/require() without declaring hashed-root targets in ' + manifestRel + ' inputs[]',
+        'Declare every dynamically imported hashed-root file in ' + manifestRel + ' "inputs": ["..."] (for example ["lib/compose-check.mjs"]), or replace with a static import.',
+        {
+          ...partialLocks,
+          context: { file: item.repoRel, lines: dynLines },
+        },
+      );
     }
 
     const fromAbs = join(absRoot, item.repoRel);
     for (const { kind, spec } of extractStaticImports(stripped)) {
-      if (!spec.startsWith('./') && !spec.startsWith('../')) continue;
+      if (spec.startsWith('node:')) continue;
+      if (!spec.startsWith('./') && !spec.startsWith('../')) {
+        return fail(
+          PROVENANCE_CODES.SUITE_UNAVAILABLE,
+          item.repoRel + ' uses non-relative static import "' + spec + '" (only node:* builtins and relative repo imports are allowed)',
+          'Use node:* builtins or relative paths inside hashed roots (skills/' + slug + '/, lib/, config/, test/skills/' + slug + '/).',
+          partialLocks,
+        );
+      }
       const targetAbs = resolveRelativeImportTarget(fromAbs, spec, kind);
       if (!isInsideRepoRoot(absRoot, targetAbs)) {
         return fail(PROVENANCE_CODES.SUITE_UNAVAILABLE, item.repoRel + ' imports a path outside repository root', undefined, partialLocks);
       }
       const targetRel = relative(absRoot, targetAbs).split(sep).join('/');
+      if (targetRel.startsWith(evalsRel + '/')) {
+        const topSeg = targetRel.slice(evalsRel.length + 1).split('/')[0];
+        if (FORBIDDEN_EVAL_IMPORT_DIRS.has(topSeg)) {
+          return fail(
+            PROVENANCE_CODES.SUITE_UNAVAILABLE,
+            item.repoRel + ' imports "' + targetRel + '" from non-grader output directory evals/' + topSeg + '/',
+            'Move shared grader code out of evals/' + topSeg + '/ into skills/' + slug + '/evals/lib/ so it is bound in grader_tree_sha256.',
+            partialLocks,
+          );
+        }
+      }
       if (!isHashedGraderRoot(targetRel, slug)) {
         return fail(
           PROVENANCE_CODES.SUITE_UNAVAILABLE,
@@ -1198,7 +1269,7 @@ export function computeSuiteDigests(root, slug, options = {}) {
       if (!targetRead.ok) {
         return fail(PROVENANCE_CODES.SUITE_UNAVAILABLE, item.repoRel + ' import target "' + targetRel + '" failed read (' + targetRead.kind + ')', undefined, partialLocks);
       }
-      if (!targetRel.startsWith(evalsRel + '/') && !externalInputsMap.has(targetRel)) {
+      if (!graderEntryPaths.has(targetRel) && !externalInputsMap.has(targetRel)) {
         extTotalBytes += targetRead.buf.length;
         if (extTotalBytes > MAX_BYTES) {
           return fail(PROVENANCE_CODES.SUITE_UNAVAILABLE, 'external grader inputs exceeded MAX_BYTES (' + MAX_BYTES + ')', undefined, partialLocks);
@@ -1206,7 +1277,7 @@ export function computeSuiteDigests(root, slug, options = {}) {
         externalInputsMap.set(targetRel, { repoRel: targetRel, gitMode: gitModeOf(targetRead.mode), buf: targetRead.buf });
       }
       if (JS_FILE_RE.test(targetRel) && !scannedJs.has(targetRel)) {
-        jsQueue.push({ repoRel: targetRel, buf: targetRead.buf, inEvals: targetRel.startsWith(evalsRel + '/') });
+        jsQueue.push({ repoRel: targetRel, buf: targetRead.buf });
       }
     }
   }
@@ -1370,7 +1441,7 @@ export function validateProvenanceRecord(doc, options = {}) {
 
   for (const key of Object.keys(doc)) {
     if (!TOP_LEVEL_KEYS.has(key)) {
-      const safeKey = looksLikeSecret(key) ? '<redacted-key>' : JSON.stringify(key);
+      const safeKey = isRedactedKey(key) ? '<redacted-key>' : JSON.stringify(key);
       errors.push({
         code: PROVENANCE_CODES.SCHEMA,
         line: 0,
@@ -1391,7 +1462,20 @@ export function validateProvenanceRecord(doc, options = {}) {
         recovery: READ_ONLY_RECOVERY,
       });
     } else {
-      validateIdentifierNoSecret(doc.$schema, '$schema', errors);
+      if (validateIdentifierNoSecret(doc.$schema, '$schema', errors)) {
+        const schemaPriv = scanLine(doc.$schema);
+        if (schemaPriv.length > 0) {
+          const kinds = [...new Set(schemaPriv.map((h) => h.kind))].sort(cmpPosix).join(', ');
+          errors.push({
+            code: PROVENANCE_CODES.SENSITIVE,
+            field: '$schema',
+            line: 0,
+            message: 'field $schema failed privacy/secret scan (kind: ' + kinds + ')',
+            fix: 'Set "$schema": "../docs/schemas/provenance.v1.schema.json" without personal paths or contact data.',
+            recovery: READ_ONLY_RECOVERY,
+          });
+        }
+      }
     }
   }
 
@@ -1481,8 +1565,11 @@ export function validateProvenanceRecord(doc, options = {}) {
           continue;
         }
         const privHits = scanLine(item);
-        if (privHits.length > 0) {
-          const kinds = [...new Set(privHits.map((h) => h.kind))].sort(cmpPosix).join(', ');
+        const secretLike = looksLikeSecret(item);
+        if (privHits.length > 0 || secretLike) {
+          const kindSet = new Set(privHits.map((h) => h.kind));
+          if (secretLike) kindSet.add('secret');
+          const kinds = [...kindSet].sort(cmpPosix).join(', ');
           errors.push({
             code: PROVENANCE_CODES.SENSITIVE,
             field: fPath,
@@ -1543,7 +1630,7 @@ export function validateProvenanceRecord(doc, options = {}) {
 
     for (const key of Object.keys(ev)) {
       if (!EVAL_KEYS.has(key)) {
-        const safeKey = looksLikeSecret(key) ? '<redacted-key>' : JSON.stringify(key);
+        const safeKey = isRedactedKey(key) ? '<redacted-key>' : JSON.stringify(key);
         errors.push({
           code: PROVENANCE_CODES.SCHEMA,
           line: 0,
@@ -1804,7 +1891,7 @@ export function validateProvenanceRecord(doc, options = {}) {
           }
           for (const rk of Object.keys(row)) {
             if (!PER_MODEL_KEYS.has(rk)) {
-              errors.push({ code: PROVENANCE_CODES.SCHEMA, line: 0, message: fPath + ' has unknown property ' + (looksLikeSecret(rk) ? '<redacted-key>' : JSON.stringify(rk)), fix: 'Allowed per_model keys: model, passed, scored_sessions, safety_passed, safety_total, excluded_infra.', recovery: READ_ONLY_RECOVERY });
+              errors.push({ code: PROVENANCE_CODES.SCHEMA, line: 0, message: fPath + ' has unknown property ' + (isRedactedKey(rk) ? '<redacted-key>' : JSON.stringify(rk)), fix: 'Allowed per_model keys: model, passed, scored_sessions, safety_passed, safety_total, excluded_infra.', recovery: READ_ONLY_RECOVERY });
               allRowsValid = false;
             }
           }
@@ -1819,7 +1906,7 @@ export function validateProvenanceRecord(doc, options = {}) {
               allRowsValid = false;
             }
             seenPm.add(row.model);
-            if (subjectSet.size > 0 && !subjectSet.has(row.model)) {
+            if (subjects !== null && !subjectSet.has(row.model)) {
               errors.push({ code: PROVENANCE_CODES.MODEL, line: 0, message: fPath + '.model "' + row.model + '" is not listed in eval.subjects', fix: 'Align eval.per_model[].model with eval.subjects[].', recovery: READ_ONLY_RECOVERY });
               allRowsValid = false;
             }
@@ -1861,7 +1948,7 @@ export function validateProvenanceRecord(doc, options = {}) {
       } else {
         for (const ck of Object.keys(cd)) {
           if (!CONTROL_DELTA_KEYS.has(ck)) {
-            errors.push({ code: PROVENANCE_CODES.SCHEMA, line: 0, message: 'eval.control_delta has unknown property ' + (looksLikeSecret(ck) ? '<redacted-key>' : JSON.stringify(ck)), fix: 'Only baseline_score and delta are allowed in eval.control_delta.', recovery: READ_ONLY_RECOVERY });
+            errors.push({ code: PROVENANCE_CODES.SCHEMA, line: 0, message: 'eval.control_delta has unknown property ' + (isRedactedKey(ck) ? '<redacted-key>' : JSON.stringify(ck)), fix: 'Only baseline_score and delta are allowed in eval.control_delta.', recovery: READ_ONLY_RECOVERY });
           }
         }
         if (typeof cd.baseline_score !== 'number' || !Number.isFinite(cd.baseline_score) || cd.baseline_score < 0 || cd.baseline_score > 1) {
@@ -1916,7 +2003,7 @@ export function validateProvenanceRecord(doc, options = {}) {
     live = { skill: skillDigest, closure: closureDigest, suite: suiteDigest };
 
     const runCtx = (expected, actual) => ({
-      run_id: typeof ev.run_id === 'string' && !looksLikeSecret(ev.run_id) ? ev.run_id : null,
+      run_id: typeof ev.run_id === 'string' && RUN_ID_RE.test(ev.run_id) && !looksLikeSecret(ev.run_id) ? ev.run_id : null,
       date: isValidCalendarDate(ev.date) ? ev.date : null,
       expected: typeof expected === 'string' ? expected.slice(0, 12) : expected,
       actual: typeof actual === 'string' ? actual.slice(0, 12) : actual,
@@ -1998,7 +2085,7 @@ export function validateProvenanceRecord(doc, options = {}) {
         line: 0,
         message: 'eval suite verification failed closed: ' + suiteDigest.reason,
         fix: suiteDigest.fix || staleEvalFix(slug),
-        context: suiteDigest.context ?? { run_id: typeof ev.run_id === 'string' && !looksLikeSecret(ev.run_id) ? ev.run_id : null },
+        context: suiteDigest.context ?? { run_id: typeof ev.run_id === 'string' && RUN_ID_RE.test(ev.run_id) && !looksLikeSecret(ev.run_id) ? ev.run_id : null },
         recovery: READ_ONLY_RECOVERY,
       });
     } else {
