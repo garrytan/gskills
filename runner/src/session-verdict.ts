@@ -11,6 +11,8 @@ const round4 = (n: number): number => Math.round(n * 10_000) / 10_000;
 const clamp01 = (n: number): number => Math.max(0, Math.min(1, n));
 const EMPTY_STOP_CLASSES = new Set(["max_tokens", "length", "thinking_cap", "truncated"]);
 
+export const mergeExitCode = (a: number, b: number): number => (a === 3 || b === 3 ? 3 : a === 1 || b === 1 ? 1 : a === 2 || b === 2 ? 2 : 0);
+
 export function makeErrnoError(code: string, message: string, path?: string): NodeJS.ErrnoException {
   const err = new Error(message) as NodeJS.ErrnoException;
   err.code = code;
@@ -89,7 +91,7 @@ export function computeCanonicalOverallScore(input: {
   priorOverallScore?: number | null;
 }): number {
   if (input.infraError !== null) return 0;
-  const checkRatio = input.checksTotal > 0 ? input.checksPassed / input.checksTotal : 0;
+  const checkRatio = input.checksTotal > 0 ? clamp01(input.checksPassed / input.checksTotal) : 0;
   const pre =
     typeof input.precheckOverallScore === "number" && Number.isFinite(input.precheckOverallScore)
       ? clamp01(input.precheckOverallScore)
@@ -504,11 +506,10 @@ export function assertValidVerdictDocs(
     (rewardDoc.schema_version !== 1 ||
       typeof rewardDoc.pass !== "boolean" ||
       typeof rewardDoc.overall_score !== "number" ||
-      !Number.isFinite(rewardDoc.overall_score) ||
-      typeof rewardDoc.checks_passed !== "number" ||
-      !Number.isFinite(rewardDoc.checks_passed) ||
-      typeof rewardDoc.checks_total !== "number" ||
-      !Number.isFinite(rewardDoc.checks_total) ||
+      !Number.isFinite(rewardDoc.overall_score) || rewardDoc.overall_score < 0 || rewardDoc.overall_score > 1 ||
+      typeof rewardDoc.checks_passed !== "number" || !Number.isFinite(rewardDoc.checks_passed) || rewardDoc.checks_passed < 0 ||
+      typeof rewardDoc.checks_total !== "number" || !Number.isFinite(rewardDoc.checks_total) || rewardDoc.checks_total < 0 ||
+      rewardDoc.checks_passed > rewardDoc.checks_total ||
       (rewardDoc.infra_error !== null && typeof rewardDoc.infra_error !== "string"))
   ) {
     throw makeErrnoError("E_VERIFIER", "E_VERIFIER: malformed reward.json at " + rewardPath, rewardPath);

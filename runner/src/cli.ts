@@ -32,6 +32,7 @@ import { gbrainRig } from "./rig.ts";
 import { safetyStops } from "./safety.ts";
 import { openRun, runFiles, sameTasks, snapshotTasks, writeRecord } from "./record.ts";
 import { baseDir, dockerBin, fetchRunner, HERE, load, pinProblems, PIN, REPO, runnerDir } from "./runner.ts";
+import { mergeExitCode } from "./session-verdict.ts";
 import { auditRunTranscripts, formatTranscriptAuditReport, regradeRunDir, runFrontierSelftest } from "./verifier.ts";
 
 type Env = Record<string, string | undefined>;
@@ -1214,13 +1215,21 @@ async function evalCall(split: Split, env: Env, mode: "run" | "preflight", seen:
         resourceCeiling: split.resourceCeiling,
         reusePreflightLease: true,
       });
-  if (!unchanged()) return io.err("E_TASKS_CHANGED: " + tasksFile + ", its lock or its sidecar changed while the run read it; the record uses the copy saved when the call started (" + join(out, "gskills-tasks") + ")"), Math.max(exit, 2);
+  if (!unchanged()) return io.err("E_TASKS_CHANGED: " + tasksFile + ", its lock or its sidecar changed while the run read it; the record uses the copy saved when the call started (" + join(out, "gskills-tasks") + ")"), mergeExitCode(exit, 2);
   if (call.calibrate) return io.out("RECORD: none (--calibrate runs no trial)"), exit;
-  const record = await writeRecord(out, env);
-  for (const f of record.findings) io.err(f);
-  if (record.exit) quiet.stop ??= record.classification[0] ?? null;
-  io.out("RECORD: " + join(out, "record.json") + " " + (record.classification.join(", ") || "no method findings"));
-  return Math.max(exit, record.exit);
+  let recordExit = 0;
+  try {
+    const record = await writeRecord(out, env);
+    for (const f of record.findings) io.err(f);
+    if (record.exit) quiet.stop ??= record.classification[0] ?? null;
+    io.out("RECORD: " + join(out, "record.json") + " " + (record.classification.join(", ") || "no method findings"));
+    recordExit = record.exit;
+  } catch (err) {
+    quiet.stop ??= String((err as NodeJS.ErrnoException)?.code ?? "E_VERIFIER");
+    io.err(String((err as Error)?.message ?? err));
+    recordExit = 2;
+  }
+  return mergeExitCode(exit, recordExit);
 }
 
 async function doctor(argv: string[], env: Env): Promise<number> {

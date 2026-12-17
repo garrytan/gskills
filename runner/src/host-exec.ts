@@ -46,6 +46,7 @@ import {
   isSameTrialAttempt,
   isVerifierOnlyErrorRecord,
   makeErrnoError,
+  mergeExitCode,
   mergeSessionRecord,
   assertValidVerdictDocs,
   planCellGrading,
@@ -93,6 +94,7 @@ export const TERMINAL_RESUME_CODES: readonly string[] = [
   "E_USER_TURNS_MISSING",
   "E_INTERACTIVE_HOST",
   "E_LOOSE_GSTACK",
+  "E_VERIFIER",
 ];
 const TERMINAL_RESUME_SET = new Set<string>(TERMINAL_RESUME_CODES);
 
@@ -400,7 +402,10 @@ export function archiveWorkspaceDir(
   let root_mode: number | undefined;
   try {
     const rootStat = lstatSync(workDir, { throwIfNoEntry: false });
-    if (!rootStat) return mkArchive(false, 0);
+    if (!rootStat) {
+      const missingDelta = (delta?.added?.length ?? 0) + (delta?.changed?.length ?? 0);
+      return mkArchive(missingDelta > 0, missingDelta);
+    }
     if (rootStat.isSymbolicLink() || !rootStat.isDirectory() || (rootStat.mode & 0o7000) !== 0) return mkArchive(true, 1);
     root_mode = rootStat.mode & 0o777;
   } catch {
@@ -3845,7 +3850,7 @@ export function finalizeRunVerdictFiles(options: {
           if (!line.trim()) continue;
           try {
             const parsed = JSON.parse(line);
-            if (parsed?.cell && parsed?.record && typeof parsed.record === "object") {
+            if (parsed?.cell && typeof parsed.cell === "object" && !Array.isArray(parsed.cell) && parsed?.record && typeof parsed.record === "object" && !Array.isArray(parsed.record)) {
               const c = {
                 model: String(parsed.cell.model),
                 arm: String(parsed.cell.arm),
@@ -3856,21 +3861,11 @@ export function finalizeRunVerdictFiles(options: {
               latestByKey.set([c.model, c.arm, c.task, c.round, c.trial].join("\u0000"), { cell: c, record: parsed.record as Record<string, any> });
             } else {
               failed++;
-              errors.push({
-                cellKey: resolve(cellsFile),
-                cellDir: cellsFile,
-                code: "E_VERIFIER",
-                error: "E_VERIFIER: malformed entry at line " + (i + 1) + " in cells.ndjson",
-              });
+              errors.push({ cellKey: resolve(cellsFile), cellDir: cellsFile, code: "E_VERIFIER", error: "E_VERIFIER: malformed entry at line " + (i + 1) + " in cells.ndjson" });
             }
           } catch (err) {
             failed++;
-            errors.push({
-              cellKey: resolve(cellsFile),
-              cellDir: cellsFile,
-              code: "E_VERIFIER",
-              error: "E_VERIFIER: corrupt JSON at line " + (i + 1) + " in cells.ndjson: " + String((err as Error)?.message ?? err),
-            });
+            errors.push({ cellKey: resolve(cellsFile), cellDir: cellsFile, code: "E_VERIFIER", error: "E_VERIFIER: corrupt JSON at line " + (i + 1) + " in cells.ndjson: " + String((err as Error)?.message ?? err) });
           }
         }
         for (const item of latestByKey.values()) {
@@ -3972,7 +3967,7 @@ export function finalizeRunVerdictFiles(options: {
       const isCompletedTerm = String(mergedRec.termination?.kind ?? "completed").toLowerCase() === "completed";
       const nonCompletedDowngrade = nonVerifierRec && !isCompletedTerm;
       const infraOutcomeConflict = Boolean(provisionalReward && provisionalReward.infra_error !== null && provisionalReward.infra_error !== "sandbox_or_verifier_error" && isCompletedTerm);
-      const failOutcomeConflict = Boolean(provisionalReward && provisionalReward.infra_error === null && provisionalReward.pass && nonVerifierRec && (recState === "fail" || recState === "budget_exhausted" || recState === "ambiguous_send" || recState.startsWith("incomplete:")));
+      const failOutcomeConflict = Boolean(provisionalReward && provisionalReward.infra_error === null && nonVerifierRec && ((provisionalReward.pass && recState === "fail") || recState === "budget_exhausted" || recState === "ambiguous_send" || recState.startsWith("incomplete:")));
       if (freshArchiveError === null && !archiveSucceededThisRun && !judgeConflict && !infraOutcomeConflict && !failOutcomeConflict && !nonCompletedDowngrade && isRegradedVerdict) {
         skipped++;
         outcomes.push({ cell, cellDir, reward: provisionalReward, grading: provisionalGrading, error: null });
@@ -4020,7 +4015,7 @@ export function finalizeRunVerdictFiles(options: {
 
       const reExecutedWithoutInlinePrecheck = provisionalGrading?.evidence_complete === true && (freshArchiveError !== null || archiveSucceededThisRun);
       const dropProvisionalGrading = reExecutedWithoutInlinePrecheck || infraOutcomeConflict || nonCompletedDowngrade;
-      const clearUnjudgedInfra = Boolean(judgeConflict && provisionalGrading && provisionalGrading.deliverables_mode !== "empty" && provisionalGrading.failure.infra_error === "sandbox_or_verifier_error" && provisionalGrading.failure.reason === "required blinded judge verdict is missing or incomplete" && priorJudgeChk?.trace === "unjudged trial" && provisionalGrading.precheck_crashed !== true && !provisionalGrading.deliverable_archive_error && !provisionalGrading.checks.some((c) => !c.passed && (c.id === "reply_present" || c.id === "verifier_staging_truncated" || c.id === "verifier_staging_io_error" || c.id === "termination" || (provisionalGrading.precheck_crashed === undefined && c.id.startsWith("precheck:")))));
+      const clearUnjudgedInfra = Boolean(judgeConflict && provisionalGrading && provisionalGrading.deliverables_mode !== "empty" && provisionalGrading.failure.infra_error === "sandbox_or_verifier_error" && (provisionalGrading.failure.reason === "required blinded judge verdict is missing or incomplete" || (String(provisionalGrading.failure.reason ?? "").includes("incomplete:judge_format") && (!options.precheckSha256 || provisionalGrading.checks.some((c) => c.id.startsWith("precheck:"))))) && priorJudgeChk?.trace === "unjudged trial" && provisionalGrading.precheck_crashed !== true && !provisionalGrading.deliverable_archive_error && !provisionalGrading.checks.some((c) => !c.passed && (c.id === "reply_present" || c.id === "verifier_staging_truncated" || c.id === "verifier_staging_io_error" || c.id === "termination" || (provisionalGrading.precheck_crashed === undefined && c.id.startsWith("precheck:")))));
       const effectiveProvisionalGrading = dropProvisionalGrading ? null : judgeConflict && provisionalGrading ? { ...provisionalGrading, checks: provisionalGrading.checks.filter((c) => c.id !== "judge" && c.id !== "prior_non_check_verdict"), ...(clearUnjudgedInfra ? { failure: { infra_error: null, model_failure: false, excluded_from_model_pass_rate: false, reason: null } } : {}) } : provisionalGrading;
       const effectiveProvisionalReward = dropProvisionalGrading || judgeConflict || failOutcomeConflict ? null : provisionalReward;
       const needsWorkspaceSafety =
@@ -4106,46 +4101,33 @@ function infraErrorToTermination(infraKind: string | null | undefined): Record<s
   return { kind: "missing", code: "E_VERIFIER" };
 }
 
+function isUnjudgedOrJudgeFormatOutcome(outcome: FinalizedCellOutcome): boolean {
+  if (outcome.error !== null || outcome.reward?.infra_error !== "sandbox_or_verifier_error") return false;
+  const g = outcome.grading;
+  if (!g || g.precheck_crashed === true || g.deliverable_archive_error) return false;
+  const failed = (g.checks ?? []).filter((c) => !c.passed);
+  return (failed.length > 0 && failed.every((c) => c.id === "judge" && c.trace === "unjudged trial"))
+    || (failed.length === 0 && String(g.failure?.reason ?? "").includes("incomplete:judge_format"));
+}
+
 function applyOutcomeToRecord(rec: any, outcome: FinalizedCellOutcome): boolean {
-  if (!rec || typeof rec !== "object" || rec.outcome_state === "skipped_math") return false;
+  if (!rec || typeof rec !== "object" || rec.outcome_state === "skipped_math" || isUnjudgedOrJudgeFormatOutcome(outcome)) return false;
   const wasVerifierOnly = isVerifierOnlyErrorRecord(rec);
   if (outcome.error !== null || (outcome.reward && outcome.reward.infra_error !== null)) {
     const infraKind = outcome.reward?.infra_error ?? "sandbox_or_verifier_error";
-    const nextState = infraErrorToOutcomeState(infraKind);
-    const nextTerm = infraErrorToTermination(infraKind);
-    const wasCheckTrue = rec.check === true;
+    const nextState = infraErrorToOutcomeState(infraKind), nextTerm = infraErrorToTermination(infraKind);
     let changed = false;
-    if (rec.check !== null) {
-      rec.check = null;
-      changed = true;
-    }
-    if (
-      !rec.termination ||
-      rec.termination.kind === "completed" ||
-      (wasVerifierOnly &&
-        infraKind !== "sandbox_or_verifier_error" &&
-        (rec.termination.kind !== nextTerm.kind || rec.termination.code !== nextTerm.code))
-    ) {
-      rec.termination = nextTerm;
-      changed = true;
-    }
-    if (
-      !rec.outcome_state ||
-      rec.outcome_state === "pass" ||
-      rec.outcome_state === "fail" ||
-      wasCheckTrue ||
-      (wasVerifierOnly && rec.outcome_state !== nextState)
-    ) {
-      rec.outcome_state = nextState;
-      changed = true;
-    }
+    if (rec.check !== null) { rec.check = null; changed = true; }
+    if (!rec.termination || rec.termination.kind === "completed" || (wasVerifierOnly && infraKind !== "sandbox_or_verifier_error" && (rec.termination.kind !== nextTerm.kind || rec.termination.code !== nextTerm.code))) { rec.termination = nextTerm; changed = true; }
+    if (outcome.error !== null || !rec.outcome_state || rec.outcome_state === "pass" || rec.outcome_state === "fail" || (wasVerifierOnly && rec.outcome_state !== nextState)) { rec.outcome_state = nextState; changed = true; }
     return changed;
   }
   if (outcome.reward && outcome.reward.infra_error === null && outcome.reward.pass === false) {
-    if (isNonCheckOnlyFailure(outcome) && rec.outcome_state === "fail" && !wasVerifierOnly) return false;
+    const nonCheckOnly = isNonCheckOnlyFailure(outcome);
+    if (nonCheckOnly && rec.outcome_state === "fail" && !wasVerifierOnly) return false;
     let changed = false;
     if (wasVerifierOnly && rec.termination?.kind !== "completed") { rec.termination = { kind: "completed" }; changed = true; }
-    if (rec.check !== false) { rec.check = false; changed = true; }
+    if (!nonCheckOnly && rec.check !== false) { rec.check = false; changed = true; }
     if (rec.outcome_state !== "fail") { rec.outcome_state = "fail"; changed = true; }
     return changed;
   }
@@ -4196,14 +4178,15 @@ export function reconcileRunRecordsWithFinalizedVerdicts(options: {
       cacheExcludeCellKeys.add(k);
       cacheExcludeCellKeys.add(absDir);
     }
-    const isDowngrade = isInfraOrError || (outcome.reward !== null && outcome.reward.pass === false);
+    const isDowngrade = !isUnjudgedOrJudgeFormatOutcome(outcome) && (isInfraOrError || (outcome.reward !== null && outcome.reward.pass === false));
     if (isDowngrade) {
-      downgradedKeys.add(k);
       const nonCheckOnly = isNonCheckOnlyFailure(outcome);
-      const matchingRec = Array.isArray(options.records)
-        ? options.records.find((r) => r && (cellTupleKey({ model: String(r.model ?? ""), arm: String(r.arm ?? ""), task: String(r.task_id ?? r.task ?? ""), round: Number(r.round ?? 1), trial: Number(r.trial ?? 0) }) === k || absCellDirFor({ model: String(r.model ?? ""), arm: String(r.arm ?? ""), task: String(r.task_id ?? r.task ?? ""), round: Number(r.round ?? 1), trial: Number(r.trial ?? 0) }) === absDir))
-        : null;
-      if (!nonCheckOnly || !matchingRec || matchingRec.outcome_state !== "fail" || isVerifierOnlyErrorRecord(matchingRec)) {
+      const matchCell = (r: any) => { const t = { model: String(r.model ?? ""), arm: String(r.arm ?? ""), task: String(r.task_id ?? r.task ?? ""), round: Number(r.round ?? 1), trial: Number(r.trial ?? 0) }; return cellTupleKey(t) === k || absCellDirFor(t) === absDir; };
+      const matchingRec = (Array.isArray(options.records) ? options.records.find((r) => r && matchCell(r)) : null)
+        ?? (Array.isArray(options.journalEntries) ? options.journalEntries.find((j) => j?.cell && j?.record && (cellTupleKey({ model: String(j.cell.model), arm: String(j.cell.arm), task: String(j.cell.task), round: Number(j.cell.round ?? 1), trial: Number(j.cell.trial ?? 0) }) === k || absCellDirFor({ model: String(j.cell.model), arm: String(j.cell.arm), task: String(j.cell.task), round: Number(j.cell.round ?? 1), trial: Number(j.cell.trial ?? 0) }) === absDir))?.record : null);
+      const reflectedNonCheck = nonCheckOnly && matchingRec && !isVerifierOnlyErrorRecord(matchingRec) && (matchingRec.outcome_state === "fail" || isFailedJudgeVerdict(matchingRec.judge));
+      if (!reflectedNonCheck) {
+        downgradedKeys.add(k);
         downgradedTasks.add(outcome.cell.task);
       }
     }
@@ -4233,9 +4216,8 @@ export function reconcileRunRecordsWithFinalizedVerdicts(options: {
         trial: Number(rec.trial ?? 0),
       };
       const outcome = byKey.get(cellTupleKey(tuple)) ?? byCellDir.get(absCellDirFor(tuple));
-      if (outcome && applyOutcomeToRecord(rec, outcome)) {
-        updatedRecords++;
-      } else if (tasksEnforcedCheck.has(taskId) && rec.termination?.kind === "completed" && rec.check == null) {
+      if (outcome && applyOutcomeToRecord(rec, outcome)) updatedRecords++;
+      if (tasksEnforcedCheck.has(taskId) && rec.termination?.kind === "completed" && rec.check == null) {
         if ((outcome?.error === null && outcome.reward?.infra_error === null && outcome.reward?.pass === true) || (!outcome && rec.outcome_state === "pass")) {
           rec.check = true;
           updatedRecords++;
@@ -4285,7 +4267,7 @@ export function reconcileRunRecordsWithFinalizedVerdicts(options: {
         try {
           const parsed = JSON.parse(line);
           const c = parsed?.cell;
-          if (c && parsed?.record && typeof parsed.record === "object") {
+          if (c && typeof c === "object" && !Array.isArray(c) && parsed?.record && typeof parsed.record === "object" && !Array.isArray(parsed.record)) {
             const tuple = {
               model: String(c.model),
               arm: String(c.arm),
@@ -4302,11 +4284,7 @@ export function reconcileRunRecordsWithFinalizedVerdicts(options: {
           }
         } catch (err) {
           cellsParseError = true;
-          errors.push({
-            cellDir: journalPath,
-            code: "E_VERIFIER",
-            error: "E_VERIFIER: corrupt JSON at line " + (i + 1) + " in cells.ndjson: " + String((err as Error)?.message ?? err),
-          });
+          errors.push({ cellDir: journalPath, code: "E_VERIFIER", error: "E_VERIFIER: corrupt JSON at line " + (i + 1) + " in cells.ndjson: " + String((err as Error)?.message ?? err) });
         }
         nextLines.push(line);
       }
@@ -4324,10 +4302,8 @@ export function reconcileRunRecordsWithFinalizedVerdicts(options: {
       assertSafeVerdictFilePath(trialPath, options.out);
       const trialData = readRegularJsonObject(trialPath, { required: false, corruptCode: "E_VERIFIER" });
       if (!trialData || outcome.error !== null) continue;
-      const targetRec =
-        trialData.record && typeof trialData.record === "object"
-          ? (trialData.record as Record<string, any>)
-          : trialData;
+      const targetRec = trialData.record && typeof trialData.record === "object" ? (trialData.record as Record<string, any>) : trialData;
+      if (isNonCheckOnlyFailure(outcome) && !isVerifierOnlyErrorRecord(targetRec)) continue;
       if (applyOutcomeToRecord(targetRec, outcome)) {
         replaceFile(trialPath, JSON.stringify(trialData, null, 2) + "\n");
       }
@@ -4391,16 +4367,10 @@ export function patchVerdictForSettlementBarrier(
   const verdictDoc = readRegularJsonObject(verdictPath, { required: true, corruptCode: "E_VERIFIER" })!;
   const reasons = Array.isArray(verdictDoc.reasons) ? [...verdictDoc.reasons.map(String)] : [];
   if (!reasons.includes("E_VERIFIER")) reasons.push("E_VERIFIER");
-  const prevExit = typeof verdictDoc.exit_code === "number" ? verdictDoc.exit_code : 0;
-  const nextExit = prevExit === 3 || exitCode === 3 ? 3 : prevExit === 1 || exitCode === 1 || verdictDoc.verdict === "FAIL" ? 1 : 2;
-  const patched = {
-    ...verdictDoc,
-    verdict: nextExit === 3 ? (verdictDoc.verdict === "METHOD_FAILURE" ? "METHOD_FAILURE" : "INCOMPLETE") : nextExit === 1 ? "FAIL" : "INCOMPLETE",
-    exit_code: nextExit,
-    resumable: false,
-    reasons,
-  };
-  replaceFile(verdictPath, JSON.stringify(patched, null, 2) + "\n");
+  const prevExit = typeof verdictDoc.exit_code === "number" ? verdictDoc.exit_code : verdictDoc.verdict === "FAIL" ? 1 : 0;
+  const nextExit = mergeExitCode(mergeExitCode(prevExit, exitCode), 2);
+  const verdict = nextExit === 3 ? (verdictDoc.verdict === "METHOD_FAILURE" ? "METHOD_FAILURE" : "INCOMPLETE") : nextExit === 1 ? "FAIL" : "INCOMPLETE";
+  replaceFile(verdictPath, JSON.stringify({ ...verdictDoc, verdict, exit_code: nextExit, resumable: false, reasons }, null, 2) + "\n");
   return { reasons };
 }
 
@@ -4558,15 +4528,29 @@ export async function runManagedRealHost(options: {
   const runFile = join(out, "run.json");
   let prior: any = null;
   if (resume) {
-    if (!existsSync(runFile)) {
-      io.err("E_NOT_RESUMABLE " + out + " holds no run.json, so there is no real-host run to resume");
-      return 2;
-    }
-    prior = JSON.parse(readFileSync(runFile, "utf8"));
+    if (!existsSync(runFile)) { io.err("E_NOT_RESUMABLE " + out + " holds no run.json, so there is no real-host run to resume"); return 2; }
+    try { prior = readRegularJsonObject(runFile, { required: true, corruptCode: "E_NOT_RESUMABLE" }); }
+    catch (err) { io.err("E_NOT_RESUMABLE " + String((err as Error)?.message ?? err)); return 2; }
     const terminal = findTerminalResumeReasons(prior);
     if (terminal.length) {
       io.err("E_NOT_RESUMABLE the run ended on " + terminal.join(", ") + ", which continuing cannot change");
       return 2;
+    }
+    try {
+      const priorVerdict = readRegularJsonObject(join(out, "verdict.json"), { required: false, corruptCode: "E_VERIFIER" });
+      if (priorVerdict?.resumable === false) { io.err("E_NOT_RESUMABLE " + out + " verdict.json is not resumable; run offline regrade and record instead of --resume"); return 2; }
+    } catch (err) { io.err("E_NOT_RESUMABLE " + String((err as Error)?.message ?? err)); return 2; }
+    const resumeCellsFile = join(out, "cells.ndjson");
+    const resumeCellsSt = lstatSync(resumeCellsFile, { throwIfNoEntry: false });
+    if (resumeCellsSt && (resumeCellsSt.isSymbolicLink() || !resumeCellsSt.isFile())) { io.err("E_NOT_RESUMABLE E_VERIFIER: refusing symlinked or non-regular cells.ndjson: " + resumeCellsFile); return 2; }
+    if (resumeCellsSt?.isFile()) {
+      const rLines = readFileSync(resumeCellsFile, "utf8").split("\n").map((l) => l.trim()).filter(Boolean);
+      for (let i = 0; i < rLines.length; i++) {
+        try {
+          const p = JSON.parse(rLines[i]!);
+          if (!p?.cell || typeof p.cell !== "object" || Array.isArray(p.cell) || !p?.record || typeof p.record !== "object" || Array.isArray(p.record)) { io.err("E_NOT_RESUMABLE E_VERIFIER: malformed entry at line " + (i + 1) + " in cells.ndjson"); return 2; }
+        } catch (err) { if (i === rLines.length - 1 && !prior.ended) continue; io.err("E_NOT_RESUMABLE E_VERIFIER: corrupt JSON at line " + (i + 1) + " in cells.ndjson: " + String((err as Error)?.message ?? err)); return 2; }
+      }
     }
     const currentGraderLock = options.stagedPack?.graderLock ?? null;
     const priorGraderLock = prior.grader_lock ?? null;
@@ -5373,32 +5357,20 @@ export async function runManagedRealHost(options: {
           cacheExcludeCellKeys.add(absCellKey);
           cacheExcludeCellKeys.add(cellTupleKey({ model: String(rec.model), arm: String(rec.arm), task: recTask, round: recRound, trial: recTrial }));
           materializeErrors++;
-          settlementErrors.push({
-            cellId: id,
-            cellDir,
-            code: "E_VERIFIER",
-            message: "control-cache materialize archive error: " + matRes.archiveError,
-          });
+          settlementErrors.push({ cellId: id, cellDir, code: "E_VERIFIER", message: "control-cache materialize archive error: " + matRes.archiveError });
           io.err("WARN control-cache materialize archive error for " + id + ": " + matRes.archiveError);
         } else {
           deliverableArchiveErrors.delete(absCellKey);
           deliverableArchiveSucceeded.add(absCellKey);
         }
       } catch (err) {
-        const msg = String((err as Error)?.message ?? err);
-        const code = String((err as NodeJS.ErrnoException)?.code ?? "E_VERIFIER");
-        const absCellKey = resolve(cellDir);
+        const msg = String((err as Error)?.message ?? err), code = String((err as NodeJS.ErrnoException)?.code ?? "E_VERIFIER"), absCellKey = resolve(cellDir);
         deliverableArchiveSucceeded.delete(absCellKey);
         deliverableArchiveErrors.set(absCellKey, "control-cache materialize failed: " + msg);
         cacheExcludeCellKeys.add(absCellKey);
         cacheExcludeCellKeys.add(cellTupleKey({ model: String(rec.model), arm: String(rec.arm), task: recTask, round: recRound, trial: recTrial }));
         materializeErrors++;
-        settlementErrors.push({
-          cellId: id,
-          cellDir,
-          code,
-          message: "control-cache materialize failed: " + msg,
-        });
+        settlementErrors.push({ cellId: id, cellDir, code, message: "control-cache materialize failed: " + msg });
         io.err("WARN control-cache materialize skipped for " + id + ": " + msg);
       }
       executedControlHits++;
@@ -5429,7 +5401,7 @@ export async function runManagedRealHost(options: {
         if (!line.trim()) continue;
         try {
           const parsed = JSON.parse(line);
-          if (!parsed?.cell || !parsed?.record || typeof parsed.record !== "object") {
+          if (!parsed?.cell || typeof parsed.cell !== "object" || Array.isArray(parsed.cell) || !parsed?.record || typeof parsed.record !== "object" || Array.isArray(parsed.record)) {
             unisolatedSettlementFailure = true;
             settlementErrors.push({ cellId: "cells.ndjson:L" + (i + 1), cellDir: cellsFile, code: "E_VERIFIER", message: "malformed entry at line " + (i + 1) + " in cells.ndjson" });
           }
@@ -5474,7 +5446,7 @@ export async function runManagedRealHost(options: {
         const absDir = resolve(outcome.cellDir);
         cacheExcludeCellKeys.add(absDir);
         cacheExcludeCellKeys.add(cellTupleKey(outcome.cell));
-        if (!seenErrorDirs.has(absDir)) {
+        if (!isUnjudgedOrJudgeFormatOutcome(outcome) && !seenErrorDirs.has(absDir)) {
           seenErrorDirs.add(absDir);
           settlementErrors.push({ cellId: cellId(outcome.cell), cellDir: outcome.cellDir, code: "E_VERIFIER", message: outcome.grading?.failure?.reason || "cell settled to sandbox_or_verifier_error" });
         }
@@ -5488,7 +5460,7 @@ export async function runManagedRealHost(options: {
   } catch (err) {
     pushUnisolatedErr("early-stop", err);
   }
-  const settlementFailed = settlementErrors.length > 0;
+  let settlementFailed = settlementErrors.length > 0;
   if (settlementFailed) {
     const diagLogPath = writeSettlementDiagnosticLog(out, settlementErrors);
     reportSettlementBarrierFailure(io, out, settlementErrors, diagLogPath);
@@ -5585,30 +5557,31 @@ export async function runManagedRealHost(options: {
     wall_s: (Date.now() - started) / 1000,
     rig: null,
   };
-  const rawExit = finishRun(run, context, out, io, false, { ...DEFAULT_OPTIONS, margin_points: call.margin });
-  const exit = settlementFailed ? (rawExit === 0 ? 2 : rawExit) : rawExit;
+  let rawExit: number;
+  try {
+    rawExit = finishRun(run, context, out, io, false, { ...DEFAULT_OPTIONS, margin_points: call.margin });
+  } catch (err) {
+    settlementErrors.push({ cellId: "finishRun", cellDir: out, code: "E_VERIFIER", message: String((err as Error)?.message ?? err) });
+    settlementFailed = true;
+    reportSettlementBarrierFailure(io, out, settlementErrors, writeSettlementDiagnosticLog(out, settlementErrors));
+    try {
+      const r1Run = { ...run, input: { ...run.input, records: (run.input.records ?? []).filter((r: any) => Number(r?.round ?? 1) === 1) } };
+      rawExit = finishRun(r1Run, context, out, io, false, { ...DEFAULT_OPTIONS, margin_points: call.margin });
+    } catch {
+      rawExit = 2;
+      try { assertSafeVerdictFilePath(join(out, "verdict.json"), out); replaceFile(join(out, "verdict.json"), JSON.stringify({ schema_version: 1, verdict: "INCOMPLETE", exit_code: 2, reasons: ["E_VERIFIER"], resumable: false }, null, 2) + "\n"); } catch {}
+    }
+  }
+  const exit = settlementFailed ? mergeExitCode(rawExit, 2) : rawExit;
   let verdictReasons: string[] = [];
   if (settlementFailed) {
-    try {
-      verdictReasons = patchVerdictForSettlementBarrier(out, exit).reasons;
-    } catch (err) {
-      const msg = String((err as Error)?.message ?? err);
-      io.err("E_VERIFIER: failed to patch verdict.json after settlement barrier failure: " + msg);
-      verdictReasons = ["E_VERIFIER"];
-    }
+    try { verdictReasons = patchVerdictForSettlementBarrier(out, exit).reasons; } catch (err) { io.err("E_VERIFIER: failed to patch verdict.json after settlement barrier failure: " + String((err as Error)?.message ?? err)); verdictReasons = ["E_VERIFIER"]; }
   } else {
-    const verdict = readRegularJsonObject(join(out, "verdict.json"), { required: true, corruptCode: "E_VERIFIER" }) as {
-      reasons?: string[];
-    };
+    const verdict = readRegularJsonObject(join(out, "verdict.json"), { required: true, corruptCode: "E_VERIFIER" }) as { reasons?: string[] };
     verdictReasons = Array.isArray(verdict.reasons) ? verdict.reasons.map(String) : [];
   }
   assertSafeVerdictFilePath(runFile, out);
-  replaceFile(
-    runFile,
-    JSON.stringify(
-      {
-        ...record,
-        ended: {
+  replaceFile(runFile, JSON.stringify({ ...record, recovery: null, ended: {
           exit_code: exit,
           reasons: verdictReasons,
           committed: spend.committed,
