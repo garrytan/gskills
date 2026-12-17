@@ -200,6 +200,41 @@ describe('mega-skillify — cross-harness script execution from non-repo temp CW
     expect(path.isAbsolute(sibCite) && fs.existsSync(sibCite)).toBe(true);
     expect(sibEval).toBe('');
 
+    // Pass 4 p4/red-team#4: active sibling SKILL_DIR beats stale default ~/.gskills/skills when GSKILLS_HOME is unset,
+    // while explicit GSKILLS_HOME still overrides both.
+    const staleHome = testDir('ms-stale-home');
+    const staleDefault = path.join(staleHome, '.gskills', 'skills', 'report-quality-gate', 'scripts');
+    fs.mkdirSync(staleDefault, { recursive: true });
+    fs.writeFileSync(path.join(staleDefault, 'check-links.mjs'), '// stale default\n');
+    const precSib = spawnSync(
+      'bash',
+      ['-lc', resolverBlock + '\nprintf "%s\n" "$CHECK_LINKS_SCRIPT"'],
+      {
+        cwd: sibRoot.workDir,
+        env: { PATH: process.env.PATH, HOME: staleHome, SKILL_DIR: path.join(sibRoot.gskillsHome, 'skills', 'mega-skillify') },
+        encoding: 'utf8',
+      },
+    );
+    expect(precSib.status, precSib.stderr).toBe(0);
+    expect(precSib.stdout.trim()).toBe(path.resolve(sibRoot.gskillsHome, 'skills', 'report-quality-gate', 'scripts', 'check-links.mjs'));
+
+    const precExplicit = spawnSync(
+      'bash',
+      ['-lc', resolverBlock + '\nprintf "%s\n" "$CHECK_LINKS_SCRIPT"'],
+      {
+        cwd: sibRoot.workDir,
+        env: {
+          PATH: process.env.PATH,
+          HOME: staleHome,
+          GSKILLS_HOME: gskillsHome,
+          SKILL_DIR: path.join(sibRoot.gskillsHome, 'skills', 'mega-skillify'),
+        },
+        encoding: 'utf8',
+      },
+    );
+    expect(precExplicit.status, precExplicit.stderr).toBe(0);
+    expect(precExplicit.stdout.trim()).toBe(path.resolve(gskillsHome, 'skills', 'report-quality-gate', 'scripts', 'check-links.mjs'));
+
     // CWE-427 regression: untrusted $PWD with spoofed sets.json + skills/... must NEVER resolve
     const spoofDir = testDir('ms-spoof-cwd');
     fs.writeFileSync(path.join(spoofDir, 'sets.json'), '{"sets":{"default":{"skills":[]}}}\n');
@@ -386,6 +421,42 @@ describe('mega-skillify — cross-harness script execution from non-repo temp CW
     expect(TEMPLATES_MD).toContain('promote if `prior.pass===false && current.pass===true` with no drift;');
     // Capy review Round 1 regression: live_links: off takes unconditional precedence over --live
     expect(SKILL_MD).toContain('if `live_links: off`, or (unattended private or post-`GSKILLS_MS_PRIVACY_HOLD` without `live_links: on`), run offline without `--live`');
+
+    // Pass 4 red-team regressions (#1 hardened privacy hold, #2 mine add exit 3 partial + reindex[].fix, #3 non-passing status preservation) & Opus notes
+    expect(SKILL_MD).toContain('unattended halts `BLOCKED` if `hardened` else `RESEARCH_ONLY` (`GSKILLS_MS_PRIVACY_HOLD`)');
+    expect(ERRORS_MD).toContain('`BLOCKED` if `hardened`, else `RESEARCH_ONLY`');
+    expect(SKILL_MD).toContain('skip unattended if Layer-2 skipped/exit `3`');
+    expect(SKILL_MD).toContain('exit `3` -> saved locally, relay `reindex[].fix`, `side_effects: partial`');
+    expect(ERRORS_MD).toContain('partial on exit 3 (installed, reindex degraded); else none | relay `reindex[].fix` (3) or `fix:`');
+    expect(SKILL_MD).toContain('+`--baseline <best.json>` on `C1+`');
+    expect(SKILL_MD).toContain('if eval passed & `0` live-confirmed on exit `0` -> `PASSED_LINKS_UNCONFIRMED` (keep `RESEARCH_ONLY`/`FAILED_BAR`)');
+    expect(ERRORS_MD).toContain('`PASSED_LINKS_UNCONFIRMED` if eval passed (keep `RESEARCH_ONLY`/`FAILED_BAR`)');
+
+    // Exercise real eval.mjs --plan --baseline validation (passes on comparable baseline, exits 4 on mismatched baseline)
+    const baseDir = testDir('ms-baseline-plan');
+    const baseWork = path.join(baseDir, 'work.md');
+    const baseOk = path.join(baseDir, 'base-ok.json');
+    const baseBad = path.join(baseDir, 'base-bad.json');
+    fs.writeFileSync(baseWork, '# Water Brief\nDemand 42.5 L/person/day.\n');
+    fs.writeFileSync(baseOk, JSON.stringify({ ...passing, task: 'Evaluate water brief rubric compliance.' }));
+    fs.writeFileSync(baseBad, JSON.stringify({ ...passing, task: 'Different task completely incompatible.' }));
+    const evalBin = path.join(REPO, 'skills', 'cross-modal-eval', 'scripts', 'eval.mjs');
+    const dimArg = 'CORRECTNESS: facts check out|EVIDENCE: claims cited';
+    const baseEnv = { PATH: process.env.PATH, ANTHROPIC_API_KEY: 'dummy-a', OPENAI_API_KEY: 'dummy-o' };
+    const planOk = spawnSync(
+      whichReal('node'),
+      [evalBin, '--plan', '--task', 'Evaluate water brief rubric compliance.', '--work', baseWork, '--dimensions', dimArg, '--judges', 'claude-opus-5-5,gpt-6.3-astra', '--baseline', baseOk],
+      { cwd: baseDir, env: baseEnv, encoding: 'utf8' },
+    );
+    expect(planOk.status, planOk.stderr).toBe(0);
+    expect(JSON.parse(planOk.stdout).baseline).toBe(baseOk);
+    const planBad = spawnSync(
+      whichReal('node'),
+      [evalBin, '--plan', '--task', 'Evaluate water brief rubric compliance.', '--work', baseWork, '--dimensions', dimArg, '--judges', 'claude-opus-5-5,gpt-6.3-astra', '--baseline', baseBad],
+      { cwd: baseDir, env: baseEnv, encoding: 'utf8' },
+    );
+    expect(planBad.status).toBe(4);
+    expect(planBad.stderr).toContain('incomparable before running');
 
     const improvedPass = mkReceipt([8, 8], [8, 8]);
     expect(improvedPass.aggregate).toMatchObject({ complete: true, pass: true, overall: 8 });
