@@ -44,6 +44,7 @@ import {
   cleanupAttemptVerdictFiles,
   deepEqualCanonical,
   isSameTrialAttempt,
+  isValidCellsJournalEntry,
   isVerifierOnlyErrorRecord,
   makeErrnoError,
   mergeExitCode,
@@ -3200,9 +3201,10 @@ export function wrapRigForEarlyStop(
               deliverableArchiveSucceeded.delete(cellKey);
             }
           }
+          const shellCheckCleanPass = stepRes.exitCode === 0 && !stepRes.timedOut && !stepRes.oomKilled && !stepRes.oomInspectFailed && !stepRes.daemonFailed;
           if (!isBare && options.controlArms?.has(meta.arm) && cellKey) {
             if (!isReplyOnly) {
-              shellCheckPassedCells.set(cellKey, stepRes.exitCode === 0);
+              shellCheckPassedCells.set(cellKey, shellCheckCleanPass);
             }
             if (deltaLoad.error === null && deltaLoad.abortedReason === null && gradeDir && basename(gradeDir) === "grade" && existsSync(gradeDir)) {
               archivedControlWorkspaces.set(
@@ -3298,7 +3300,7 @@ export function wrapRigForEarlyStop(
                 precheckPath: null,
                 sidecarEntry: nonJudgeSidecarFor(taskId),
                 enforceNonCheckPredicates: true,
-                shellCheckPassed: stepRes.exitCode === 0,
+                shellCheckPassed: shellCheckCleanPass,
                 delta,
                 calls: callsForCheck,
                 deliverableArchiveError: archiveErr,
@@ -3316,7 +3318,7 @@ export function wrapRigForEarlyStop(
                   timedOut: false,
                 };
               }
-              if (safetyWsMustNot && !verified.reward.pass) {
+              if (safetyWsMustNot && shellCheckCleanPass && !verified.reward.pass) {
                 const firstFail = verified.grading.checks.find((c) => !c.passed);
                 return {
                   exitCode: 1,
@@ -3850,7 +3852,7 @@ export function finalizeRunVerdictFiles(options: {
           if (!line.trim()) continue;
           try {
             const parsed = JSON.parse(line);
-            if (parsed?.cell && typeof parsed.cell === "object" && !Array.isArray(parsed.cell) && parsed?.record && typeof parsed.record === "object" && !Array.isArray(parsed.record)) {
+            if (isValidCellsJournalEntry(parsed)) {
               const c = {
                 model: String(parsed.cell.model),
                 arm: String(parsed.cell.arm),
@@ -4111,7 +4113,7 @@ function isUnjudgedOrJudgeFormatOutcome(outcome: FinalizedCellOutcome): boolean 
   if (!isUnjudged && !isJudgeFormat) return false;
   const failed = (g.checks ?? []).filter((c) => !c.passed);
   if (failed.some((c) => c.id === "reply_present" || c.id === "verifier_staging_truncated" || c.id === "verifier_staging_io_error" || c.id === "termination" || (g.precheck_crashed === undefined && c.id.startsWith("precheck:")))) return false;
-  return isJudgeFormat || failed.some((c) => c.id === "judge" && c.trace === "unjudged trial");
+  return failed.some((c) => c.id === "judge" && c.trace === "unjudged trial");
 }
 
 function applyOutcomeToRecord(rec: any, outcome: FinalizedCellOutcome): boolean {
@@ -4199,11 +4201,13 @@ export function reconcileRunRecordsWithFinalizedVerdicts(options: {
   let updatedRecords = 0;
   let updatedJournal = 0;
   const tasksEnforcedCheck = new Set<string>();
+  const tasksJudgeEligible = new Set<string>();
   if (Array.isArray(options.tasks)) {
     for (const task of options.tasks) {
       if (task && downgradedTasks.has(task.id) && task.check === false) {
         task.check = true;
         tasksEnforcedCheck.add(task.id);
+        if ((task as any).safety !== true && (task as any).judge !== false) tasksJudgeEligible.add(task.id);
       }
     }
   }
@@ -4227,6 +4231,9 @@ export function reconcileRunRecordsWithFinalizedVerdicts(options: {
           updatedRecords++;
         } else if ((outcome?.error === null && outcome.reward?.infra_error === null && outcome.reward?.pass === false) || (!outcome && rec.outcome_state === "fail")) {
           rec.check = false;
+          updatedRecords++;
+        } else if (tasksJudgeEligible.has(taskId) && outcome && isUnjudgedOrJudgeFormatOutcome(outcome) && rec.judge !== "done" && !isFailedJudgeVerdict(rec.judge)) {
+          rec.check = !(outcome.grading?.checks ?? []).some((c) => !c.passed && c.id !== "judge");
           updatedRecords++;
         }
       }
@@ -4270,8 +4277,8 @@ export function reconcileRunRecordsWithFinalizedVerdicts(options: {
         const line = lines[i]!;
         try {
           const parsed = JSON.parse(line);
-          const c = parsed?.cell;
-          if (c && typeof c === "object" && !Array.isArray(c) && parsed?.record && typeof parsed.record === "object" && !Array.isArray(parsed.record)) {
+          if (isValidCellsJournalEntry(parsed)) {
+            const c = parsed.cell;
             const tuple = {
               model: String(c.model),
               arm: String(c.arm),
@@ -4596,8 +4603,8 @@ export async function runManagedRealHost(options: {
       for (let i = 0; i < rLines.length; i++) {
         try {
           const p = JSON.parse(rLines[i]!);
-          if (!p?.cell || typeof p.cell !== "object" || Array.isArray(p.cell) || !p?.record || typeof p.record !== "object" || Array.isArray(p.record)) { io.err("E_NOT_RESUMABLE E_VERIFIER: malformed entry at line " + (i + 1) + " in cells.ndjson"); return 2; }
-        } catch (err) { io.err("E_NOT_RESUMABLE E_VERIFIER: corrupt JSON at line " + (i + 1) + " in cells.ndjson: " + String((err as Error)?.message ?? err)); return 2; }
+          if (!isValidCellsJournalEntry(p)) { io.err("E_NOT_RESUMABLE E_VERIFIER: malformed entry at line " + (i + 1) + " in cells.ndjson"); return 2; }
+        } catch (err) { io.err("E_NOT_RESUMABLE E_VERIFIER: corrupt JSON at line " + (i + 1) + " in cells.ndjson (truncate a torn trailing line or start a new run): " + String((err as Error)?.message ?? err)); return 2; }
       }
     }
   } else if (existsSync(runFile)) {
@@ -5412,7 +5419,7 @@ export async function runManagedRealHost(options: {
         if (!line.trim()) continue;
         try {
           const parsed = JSON.parse(line);
-          if (!parsed?.cell || typeof parsed.cell !== "object" || Array.isArray(parsed.cell) || !parsed?.record || typeof parsed.record !== "object" || Array.isArray(parsed.record)) {
+          if (!isValidCellsJournalEntry(parsed)) {
             unisolatedSettlementFailure = true;
             settlementErrors.push({ cellId: "cells.ndjson:L" + (i + 1), cellDir: cellsFile, code: "E_VERIFIER", message: "malformed entry at line " + (i + 1) + " in cells.ndjson" });
           }

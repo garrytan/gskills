@@ -1193,12 +1193,14 @@ async function evalCall(split: Split, env: Env, mode: "run" | "preflight", seen:
   const opened = openRun(out, { resume: !!call.resume, snap: p.tasks, skill: full.skill ? readFileSync(full.skill.file) : null, copies: Object.fromEntries(Object.keys(names).filter((n) => builds[n]!.skill).map((n) => [n, readFileSync(builds[n]!.skill!.file)])), manifest });
   if (opened) return io.err(opened), 2;
   seen.owned = true;
+  let resumeRefused = false;
+  const runIo = { out: io.out, err: (t: string) => { if (/^E_NOT_RESUMABLE(?:[:\s]|$)/.test(t.trimStart())) resumeRefused = true; io.err(t); } };
   const exit = call.calibrate
     ? await runOnRealHost(call, report, io, env, false, rig, { reusePreflightLease: true })
     : await runManagedRealHost({
         call,
         report,
-        io,
+        io: runIo,
         env,
         makeRig: rig,
         builds,
@@ -1218,7 +1220,7 @@ async function evalCall(split: Split, env: Env, mode: "run" | "preflight", seen:
   const combineExit = (a: number, b: number) => (quiet.on ? Math.max(a, b) : mergeExitCode(a, b));
   if (!unchanged()) return io.err("E_TASKS_CHANGED: " + tasksFile + ", its lock or its sidecar changed while the run read it; the record uses the copy saved when the call started (" + join(out, "gskills-tasks") + ")"), combineExit(exit, 2);
   if (call.calibrate) return io.out("RECORD: none (--calibrate runs no trial)"), exit;
-  if (exit === 2 && quiet.stop === "E_NOT_RESUMABLE") return exit;
+  if (exit === 2 && resumeRefused) return exit;
   let recordExit = 0;
   try {
     const record = await writeRecord(out, env);

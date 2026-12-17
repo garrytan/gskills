@@ -39,6 +39,7 @@ import {
   computeCanonicalOverallScore,
   isSameTrialAttempt,
   assertValidVerdictDocs,
+  isValidCellsJournalEntry,
   isVerifierOnlyErrorRecord,
   makeErrnoError,
   readRegularJsonObject,
@@ -560,7 +561,7 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
           cellsFile,
         );
       }
-      if (c?.cell && typeof c.cell === "object" && !Array.isArray(c.cell) && c.record && typeof c.record === "object" && !Array.isArray(c.record)) {
+      if (isValidCellsJournalEntry(c)) {
         const roundVal = c.cell.round ?? 1;
         const trialVal = c.cell.trial ?? 0;
         judged.set([c.cell.model, c.cell.arm, c.cell.task, roundVal, trialVal].join(" "), c.record);

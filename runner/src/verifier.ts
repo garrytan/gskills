@@ -53,6 +53,7 @@ import {
   computeCanonicalOverallScore,
   deriveReplyPresence,
   extractPrecheckOverallScore,
+  isValidCellsJournalEntry,
   isVerifierOnlyErrorRecord,
   makeErrnoError,
   mergeSessionRecord,
@@ -3343,21 +3344,7 @@ function loadSettledJournalEntries(
       if (isLast) continue;
       throw new Error(errorCode + ": malformed JSON in cells.ndjson at line " + lineNo);
     }
-    if (
-      !row ||
-      typeof row !== "object" ||
-      !row.cell ||
-      typeof row.cell !== "object" ||
-      typeof row.cell.model !== "string" ||
-      !row.cell.model.trim() ||
-      typeof row.cell.arm !== "string" ||
-      !row.cell.arm.trim() ||
-      typeof row.cell.task !== "string" ||
-      !row.cell.task.trim() ||
-      !row.record ||
-      typeof row.record !== "object" ||
-      Array.isArray(row.record)
-    ) {
+    if (!isValidCellsJournalEntry(row)) {
       throw new Error(errorCode + ": malformed settled cell row in cells.ndjson at line " + lineNo);
     }
     const cell = {
