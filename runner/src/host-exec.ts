@@ -77,6 +77,7 @@ import {
   writeTrialVerdictFiles,
   type GradingRecord,
   type RewardRecord,
+  type VerifyTrialResult,
 } from "./verifier.ts";
 
 type Env = Record<string, string | undefined>;
@@ -4060,7 +4061,7 @@ export function finalizeRunVerdictFiles(options: {
         envelope: reExecutedWithoutInlinePrecheck ? undefined : provisionalGrading?.envelope,
         timeoutMs: options.timeoutMs,
         precheckSha256: options.precheckSha256,
-        precheckRan: !provisionalGrading && trialData?.reused_from_control_cache === true && Boolean(options.precheckSha256) && mergedRec.check === true && deliverableArchiveError == null ? true : undefined,
+        precheckRan: !effectiveProvisionalGrading && trialData?.reused_from_control_cache === true && Boolean(options.precheckSha256) && mergedRec.check === true && deliverableArchiveError == null ? true : undefined,
       });
       writeTrialVerdictFiles(cellDir, verdict, options.out);
       finalized++;
@@ -4191,7 +4192,7 @@ export function reconcileRunRecordsWithFinalizedVerdicts(options: {
       const nonCheckOnly = isNonCheckOnlyFailure(outcome);
       const matchCell = (r: any) => { const t = { model: String(r.model ?? ""), arm: String(r.arm ?? ""), task: String(r.task_id ?? r.task ?? ""), round: Number(r.round ?? 1), trial: Number(r.trial ?? 0) }; return cellTupleKey(t) === k || absCellDirFor(t) === absDir; };
       const matchingRec = (Array.isArray(options.records) ? options.records.find((r) => r && matchCell(r)) : null)
-        ?? (Array.isArray(options.journalEntries) ? options.journalEntries.find((j) => isValidCellsJournalEntry(j) && (cellTupleKey({ model: String(j.cell.model), arm: String(j.cell.arm), task: String(j.cell.task), round: Number(j.cell.round ?? 1), trial: Number(j.cell.trial ?? 0) }) === k || absCellDirFor({ model: String(j.cell.model), arm: String(j.cell.arm), task: String(j.cell.task), round: Number(j.cell.round ?? 1), trial: Number(j.cell.trial ?? 0) }) === absDir))?.record : null);
+        ?? (Array.isArray(options.journalEntries) ? options.journalEntries.findLast((j) => isValidCellsJournalEntry(j) && (cellTupleKey({ model: String(j.cell.model), arm: String(j.cell.arm), task: String(j.cell.task), round: Number(j.cell.round ?? 1), trial: Number(j.cell.trial ?? 0) }) === k || absCellDirFor({ model: String(j.cell.model), arm: String(j.cell.arm), task: String(j.cell.task), round: Number(j.cell.round ?? 1), trial: Number(j.cell.trial ?? 0) }) === absDir))?.record : null);
       const reflectedNonCheck = nonCheckOnly && matchingRec && !isVerifierOnlyErrorRecord(matchingRec) && (matchingRec.outcome_state === "fail" || isFailedJudgeVerdict(matchingRec.judge));
       if (!reflectedNonCheck) {
         downgradedKeys.add(k);

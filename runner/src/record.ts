@@ -37,11 +37,11 @@ import {
 } from "./frontier.ts";
 import {
   computeCanonicalOverallScore,
-  isSameTrialAttempt,
   assertValidVerdictDocs,
   isValidCellsJournalEntry,
   isVerifierOnlyErrorRecord,
   makeErrnoError,
+  mergeSessionRecord,
   readRegularJsonObject,
 } from "./session-verdict.ts";
 import { pinProblems, runnerDir } from "./runner.ts";
@@ -618,7 +618,17 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
           if (!trial.record || typeof trial.record !== "object" || Array.isArray(trial.record)) {
             throw makeErrnoError("E_VERIFIER", "E_VERIFIER: malformed trial.json record at " + trialPath, trialPath);
           }
-          const r = trial.record;
+          const rawR = trial.record;
+          const cellMatch = /^r(\d+)-t(\d+)$/.exec(cell);
+          const key = [
+            rawR.model,
+            arm,
+            task,
+            typeof rawR.round === "number" ? rawR.round : cellMatch ? Number(cellMatch[1]) : 1,
+            typeof rawR.trial === "number" ? rawR.trial : cellMatch ? Number(cellMatch[2]) : 0,
+          ].join(" ");
+          const entry = judged.get(key) as typeof rawR | undefined;
+          const r = mergeSessionRecord(rawR, entry ?? null).record;
           if (r.outcome_state === "skipped_math" || (r.termination?.kind === "missing" && r.termination?.code === "SKIPPED_MATH")) continue;
           const calls = decodeHostCalls(readJson(join(dir, "host", "calls.json"))) as Call[];
           const transcript =
@@ -629,18 +639,8 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
           const byCalls = r.opened ?? (held[arm] ? openedByCalls(skill, calls) : false);
           const results = copies[arm] ? toolResults(join(dir, "host"), host) : null;
           const byOutput = results ? openedByOutput(copies[arm]!, results) : null;
-          const cellMatch = /^r(\d+)-t(\d+)$/.exec(cell);
-          const key = [
-            r.model,
-            arm,
-            task,
-            typeof r.round === "number" ? r.round : cellMatch ? Number(cellMatch[1]) : 1,
-            typeof r.trial === "number" ? r.trial : cellMatch ? Number(cellMatch[2]) : 0,
-          ].join(" ");
           const cost = costs.get(key);
-          const entry = judged.get(key) as typeof r | undefined;
-          const ownEntry = Boolean(entry && isSameTrialAttempt(r, entry));
-          const passed = grade(task, { ...r, judge: ownEntry ? (entry!.judge ?? null) : r.judge });
+          const passed = grade(task, r);
           const rewardPath = join(dir, "reward.json");
           const gradingPath = join(dir, "grading.json");
           const rawRewardDoc = readRegularJsonObject(rewardPath, { required: false, corruptCode: "E_VERIFIER" }) as RewardRecord | null;
