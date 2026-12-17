@@ -167,7 +167,12 @@ export function run(ctx) {
         if (JUNK.has(entry.name)) continue;
         const rel = 'provenance/' + entry.name;
         const abs = join(provRootAbs, entry.name);
-        const st = fs.lstatSync(abs, { throwIfNoEntry: false });
+        let st = null;
+        try {
+          st = fs.lstatSync(abs, { throwIfNoEntry: false });
+        } catch {
+          st = null;
+        }
         if (!st || st.isSymbolicLink() || !st.isFile()) {
           out.push({
             ...finding(

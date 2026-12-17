@@ -232,41 +232,62 @@ function checkInstalledSkillDocForEvalLeaks(rel, raw, out) {
   });
 }
 
-function extractStaticImports(code) {
-  const specs = [];
-  const ID = "[\\p{ID_Start}_$][\\p{ID_Continue}$]*";
-  const BRACED = "\\{(?:\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'|[^}'\"])*\\}";
-  const LEAD = "(?:^|[;})\\r\\n\\uFEFF])[ \\t]*";
-  const importPatterns = [
-    { kind: "esm", re: new RegExp(LEAD + "(import\\s*(?:type\\s+)?(?:" + ID + "(?:\\s*,\\s*(?:\\*\\s+as\\s+" + ID + "|" + BRACED + "))?|\\*\\s+as\\s+" + ID + "|" + BRACED + ")\\s*from\\s*[\"'\x60]([^\"'\x60]+)[\"'\x60])", "gu"), hasLead: true },
-    { kind: "esm", re: new RegExp(LEAD + "(export\\s*(?:type\\s+)?(?:\\*(?:\\s+as\\s+" + ID + ")?|" + BRACED + ")\\s*from\\s*[\"'\x60]([^\"'\x60]+)[\"'\x60])", "gu"), hasLead: true },
-    { kind: "esm", re: new RegExp(LEAD + "(import\\s*[\"'\x60]([^\"'\x60]+)[\"'\x60])", "gu"), hasLead: true },
-    { kind: "esm", re: /(?<![.\w$])import\s*\(\s*["'\x60]([^"'\x60\n$]+)["'\x60]\s*\)/g, hasLead: false },
-    { kind: "cjs", re: /(?<![.\w$])require\s*\(\s*["'\x60]([^"'\x60\n$]+)["'\x60]\s*\)/g, hasLead: false },
-  ];
-  for (const { kind, re, hasLead } of importPatterns) {
-    re.lastIndex = 0;
-    let m;
-    while ((m = re.exec(code))) {
-      const spec = hasLead ? m[2] : m[1];
-      const kwIdx = hasLead ? m.index + (m[0].length - m[1].length) : m.index;
-      specs.push({ kind, spec, line: lineOf(code, kwIdx) });
+function decodeJsStringLiteral(raw) {
+  let out = "";
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw[i];
+    if (c !== "\\" || i + 1 >= raw.length) {
+      out += c;
+      continue;
+    }
+    const n = raw[++i];
+    if (n === "n") out += "\n";
+    else if (n === "r") out += "\r";
+    else if (n === "t") out += "\t";
+    else if (n === "b") out += "\b";
+    else if (n === "f") out += "\f";
+    else if (n === "v") out += "\v";
+    else if (n === "0") out += "\0";
+    else if (n === "\n" || n === "\u2028" || n === "\u2029") continue;
+    else if (n === "\r") { if (raw[i + 1] === "\n") i++; continue; }
+    else if (n === "x" && /^[0-9a-fA-F]{2}/.test(raw.slice(i + 1, i + 3))) {
+      out += String.fromCharCode(parseInt(raw.slice(i + 1, i + 3), 16));
+      i += 2;
+    } else if (n === "u") {
+      if (raw[i + 1] === "{") {
+        const end = raw.indexOf("}", i + 2);
+        if (end > i + 2 && /^[0-9a-fA-F]+$/.test(raw.slice(i + 2, end))) {
+          const cp = parseInt(raw.slice(i + 2, end), 16);
+          if (cp <= 0x10ffff) out += String.fromCodePoint(cp);
+          i = end;
+          continue;
+        }
+      } else if (/^[0-9a-fA-F]{4}/.test(raw.slice(i + 1, i + 5))) {
+        out += String.fromCharCode(parseInt(raw.slice(i + 1, i + 5), 16));
+        i += 4;
+        continue;
+      }
+      out += n;
+    } else {
+      out += n;
     }
   }
-  return specs;
+  return out;
 }
 
-// Checks import(...) / require(...) call sites without regex lookahead backtracking,
-// so whitespace or newlines after "(" never false-positive on literal specifiers.
-function findComputedDynamicImports(code) {
-  const badLines = [];
+// Unified scanner for import(...) and require(...) call sites: every call is classified as
+// EITHER a static literal specifier (decoded) OR a computed dynamic import line (zero gap).
+function scanDynamicImportCalls(code) {
+  const literalSpecs = [];
+  const computedLines = [];
   DYNAMIC_IMPORT_CALL_RE.lastIndex = 0;
   let m;
   while ((m = DYNAMIC_IMPORT_CALL_RE.exec(code))) {
+    const isRequire = /^require\b/.test(m[0].trimStart());
     const afterParen = code.slice(m.index + m[0].length).trimStart();
     const q = afterParen[0];
     if (q !== "'" && q !== '"' && q !== "\x60") {
-      badLines.push(lineOf(code, m.index));
+      computedLines.push(lineOf(code, m.index));
       continue;
     }
     let i = 1;
@@ -281,10 +302,50 @@ function findComputedDynamicImports(code) {
     }
     const rest = closed ? afterParen.slice(i).trimStart() : "";
     if (!closed || hasInterp || !rest.startsWith(")")) {
-      badLines.push(lineOf(code, m.index));
+      computedLines.push(lineOf(code, m.index));
+      continue;
+    }
+    const rawLit = afterParen.slice(1, i - 1);
+    literalSpecs.push({
+      kind: isRequire ? "cjs" : "esm",
+      spec: decodeJsStringLiteral(rawLit),
+      line: lineOf(code, m.index),
+    });
+  }
+  return { literalSpecs, computedLines };
+}
+
+function extractStaticImports(code) {
+  const specs = [];
+  const UESC = "\\\\u(?:[0-9a-fA-F]{4}|\\{[0-9a-fA-F]+\\})";
+  const ID = "(?:[\\p{ID_Start}_$]|" + UESC + ")(?:[\\p{ID_Continue}$]|" + UESC + ")*";
+  const STR_LIT = "(?:\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*')";
+  const BRACED = "\\{(?:" + STR_LIT + "|[^}'\"])*\\}";
+  const LEAD = "(?:^|[;})\\r\\n\\u2028\\u2029\\uFEFF])\\s*";
+  const SPEC = "(?:\"((?:\\\\.|[^\"\\\\])*)\"|'((?:\\\\.|[^'\\\\])*)')";
+  const NS_TAIL = "\\*\\s*as\\s+" + ID;
+  const EXPORT_NS_TAIL = "\\*\\s*as\\s+(?:" + ID + "|" + STR_LIT + ")";
+  const importPatterns = [
+    new RegExp(LEAD + "(import(?:\\s+(?:type\\s+)?" + ID + "(?:\\s*,\\s*(?:" + NS_TAIL + "|" + BRACED + "))?|\\s*(?:type\\s+)?(?:" + NS_TAIL + "|" + BRACED + "))\\s*from\\s*" + SPEC + ")", "gu"),
+    new RegExp(LEAD + "(export(?:\\s+type)?\\s*(?:\\*(?:\\s*as\\s+(?:" + ID + "|" + STR_LIT + "))?|" + BRACED + ")\\s*from\\s*" + SPEC + ")", "gu"),
+    new RegExp(LEAD + "(import\\s*" + SPEC + ")", "gu"),
+  ];
+  for (const re of importPatterns) {
+    re.lastIndex = 0;
+    let m;
+    while ((m = re.exec(code))) {
+      const rawSpec = m[2] !== undefined ? m[2] : m[3];
+      const kwIdx = m.index + (m[0].length - m[1].length);
+      specs.push({ kind: "esm", spec: decodeJsStringLiteral(rawSpec), line: lineOf(code, kwIdx) });
     }
   }
-  return badLines;
+  const dyn = scanDynamicImportCalls(code);
+  for (const item of dyn.literalSpecs) specs.push(item);
+  return specs;
+}
+
+function findComputedDynamicImports(code) {
+  return scanDynamicImportCalls(code).computedLines;
 }
 
 function checkInstalledSkillScriptForEvalLeaks(rel, raw, out) {

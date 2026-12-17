@@ -1144,6 +1144,28 @@ describe('provenance CI rule, Schema v1 validation, redaction, and inspect.mjs',
       const runOkOut = [];
       expect(runInspect(['demo', '--root', root, '--for-run', runJsonPath, '--json'], { out: (s) => runOkOut.push(s), err: () => {} })).toBe(0);
       expect(JSON.parse(runOkOut.join('')).for_run.verified_fields).toContain('skill_md_sha256');
+
+      // Negative paths for sibling gskills-arms.json fallback: mismatched grader_lock, mismatched skill_md_sha256, and missing sibling
+      fs.writeFileSync(armsJsonPath, JSON.stringify({ call: { skill: 'demo', skill_md_sha256: liveSkillSha, grader_lock: { ...glock, precheck_sha256: '0'.repeat(64) } } }) + '\n');
+      expect(runInspect(['demo', '--root', root, '--for-run', runJsonPath, '--json'], { out: () => {}, err: () => {} })).toBe(1);
+      fs.writeFileSync(armsJsonPath, JSON.stringify({ call: { skill: 'demo', skill_md_sha256: '0'.repeat(64), grader_lock: glock } }) + '\n');
+      expect(runInspect(['demo', '--root', root, '--for-run', runJsonPath, '--json'], { out: () => {}, err: () => {} })).toBe(1);
+      fs.rmSync(armsJsonPath);
+      expect(runInspect(['demo', '--root', root, '--for-run', runJsonPath, '--json'], { out: () => {}, err: () => {} })).toBe(1);
+
+      // per_model[].model matching looksLikeSecret (not scanLine) still fails validation cleanly with MODEL/SENSITIVE
+      const rogueHighEntropy = {
+        ...rec,
+        eval: { ...rec.eval, per_model: [{ model: 'k7mN9pQ2rS5tV8wX1yZ4bC6dE8fG0hJ2kL4mN6pQ', passed: 0, scored_sessions: 1, safety_passed: 0, safety_total: 0 }] },
+      };
+      const rogueRes = validateProvenanceRecord(rogueHighEntropy, { root, slug: 'demo', nowUtc: fixedNow });
+      expect(rogueRes.ok).toBe(false);
+      expect(rogueRes.errors.some((e) => e.code === PROVENANCE_CODES.MODEL || e.code === PROVENANCE_CODES.SENSITIVE)).toBe(true);
+
+      // High-precision secret patterns (presigned URL, Bearer header, sk_live_) rejected with SENSITIVE
+      const presignedRes = validateProvenanceRecord({ ...rec, do_not_use_when: ['Never call https://example.com/a?x-amz-signature=abcdef1234567890'] }, { root, slug: 'demo', nowUtc: fixedNow });
+      expect(presignedRes.ok).toBe(false);
+      expect(presignedRes.errors.some((e) => e.code === PROVENANCE_CODES.SENSITIVE)).toBe(true);
     }
   });
 });

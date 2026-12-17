@@ -412,16 +412,27 @@ describe("skills/<slug>/RESEARCH.md has ZERO effect on resolver indexing, listin
   test("extractStaticImports catches valid ESM imports after }, do-while ), leading BOM, and quoted export bindings", async () => {
     const { extractStaticImports, stripJsComments } = await import("../../tools/check/rules/eval-and-research-hygiene.mjs");
     const samples = [
-      'function f(){} import h from "node:https";',
-      '{} import { x } from "../../../lib/compose-check.mjs";',
-      'do {} while (0) import h from "node:https";',
-      '\uFEFFimport h from "node:https";',
-      'function f(){} export { "a}b" as x } from "../../../runner/src/cli.ts";',
-      '}import "../evals/y.mjs";',
+      ['function f(){} import h from "node:https";', 'node:https'],
+      ['{} import { x } from "../../../lib/compose-check.mjs";', '../../../lib/compose-check.mjs'],
+      ['do {} while (0) import h from "node:https";', 'node:https'],
+      ['\uFEFFimport h from "node:https";', 'node:https'],
+      ['function f(){} export { "a}b" as x } from "../../../runner/src/cli.ts";', '../../../runner/src/cli.ts'],
+      ['}import "../evals/y.mjs";', '../evals/y.mjs'],
+      ['import*as h from"node:https";', 'node:https'],
+      ['import d,*as h from"node:https";', 'node:https'],
+      ['export*as h from"node:https";', 'node:https'],
+      ['export * as "h" from "node:https";', 'node:https'],
+      ['import \\u0061 from "node:https";', 'node:https'],
+      ['const x=1\u2028import h from "node:https";', 'node:https'],
+      ['import h from "node:\\u0068ttp";', 'node:http'],
+      ['await import("../../../lib/$helper.mjs");', '../../../lib/$helper.mjs'],
+      ['await import(`data:text/javascript,\nexport const x = 1;`);', 'data:text/javascript,\nexport const x = 1;'],
     ];
-    for (const src of samples) {
-      const specs = extractStaticImports(stripJsComments(src));
-      expect(specs.length, src).toBeGreaterThan(0);
+    for (const [src, expectedSpec] of samples) {
+      const specs = extractStaticImports(stripJsComments(src)).map((s) => s.spec);
+      expect(specs, src).toContain(expectedSpec);
     }
+    // Template prose "imported from ..." does NOT false-positive
+    expect(extractStaticImports(stripJsComments('const msg = `\nimported from "example-source"`;'))).toEqual([]);
   });
 });

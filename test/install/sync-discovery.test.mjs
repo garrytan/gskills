@@ -259,6 +259,12 @@ describe('YAML description normalization and depends_on -> composes mapping', ()
     const icState = inspectSkillDescriptionState(indentedComment);
     expect(icState.validSingleLine).toBe(true);
     expect(icState.multilineDescription).toBe(false);
+
+    // Indented # content inside explicit block scalar (description: |) is preserved as description content
+    const hashBlock = '---\nname: hb\ndescription: |\n  # Handles C# builds.\n---\n\n# Body\n';
+    const hbNorm = normalizeSkillMarkdown(hashBlock, { slug: 'hb' });
+    expect(hbNorm.ok).toBe(true);
+    expect(hbNorm.text).toContain('# Handles C# builds.');
   });
 });
 
