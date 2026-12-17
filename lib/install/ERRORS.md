@@ -324,7 +324,7 @@ Levels are 0, 1, 2 and 3. Nothing was changed. On a harness where gskills hasn't
 
 ## gskills_partial_install
 
-An earlier install stopped before it finished (or an install check found a skill installed twice). Run `install.mjs --resume` to finish it or `install.mjs --rollback` to undo it. A new install will not start over a half-finished one.
+An earlier install or rollback stopped before it finished, the install journal at `~/.gskills/install-journal.json` is unreadable or invalid, or an install check found a skill installed twice. For an interrupted install, run `install.mjs --resume` to finish it or `gskills rollback` (`install.mjs --rollback`) to undo it. For an interrupted rollback (`rollback_in_progress`), re-run `gskills rollback` (do not run `--resume`). When rollback reports manual host operations (`rollback_incomplete`), run the printed host commands and finish with repeatable `gskills rollback --host-steps-done <op-id>`. When the journal itself is corrupt or not a regular file (`untrusted`), inspect it or move it aside with `gskills rollback --quarantine-journal --yes` (permanently clearing undo history). Automatic session saves skip writes while the journal is unsettled, while explicit `gskills mine save` on OpenClaw still captures host-only skills (`side_effects: partial`) when the journal blocks installed-skill saves.
 
 ## gskills_upgrade_conflict
 

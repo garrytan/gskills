@@ -50,6 +50,7 @@ export const SECONDS = {
   "test/install/mine-host.test.mjs": 8,
   "test/install/mine-lint.test.mjs": 7,
   "test/install/errors.test.mjs": 2,
+  "test/install/journal-state-machine.test.mjs": 3,
   "test/install/openclaw-plugin-rollback.test.mjs": 2,
   "test/install/guard-check-run.test.mjs": 1,
   "test/install/hook.test.mjs": 1,
