@@ -3997,17 +3997,10 @@ export function finalizeRunVerdictFiles(options: {
       const infraOutcomeConflict = Boolean(provisionalReward && provisionalReward.infra_error !== null && provisionalReward.infra_error !== "sandbox_or_verifier_error" && isCompletedTerm && !(isSoftEmptyReconciled && provisionalReward.infra_error === "empty_200_or_thinking_cap") && !(priorPrecheckCrashed && allowPrecheckCrash));
       const stalePrecheckCrashInfra = Boolean(priorPrecheckCrashed && provisionalReward?.infra_error !== "sandbox_or_verifier_error" && allowPrecheckCrash);
       const failOutcomeConflict = Boolean(provisionalReward && provisionalReward.infra_error === null && nonVerifierRec && !isSoftEmptyReconciled && ((provisionalReward.pass && recState === "fail") || recState === "budget_exhausted" || recState === "ambiguous_send" || recState.startsWith("incomplete:")));
-      if (freshArchiveError === null && !archiveSucceededThisRun && !judgeConflict && !infraOutcomeConflict && !stalePrecheckCrashInfra && !failOutcomeConflict && !nonCompletedDowngrade && isRegradedVerdict) {
-        skipped++;
-        outcomes.push({ cell, cellDir, reward: provisionalReward, grading: provisionalGrading, error: null, answerSource: cellAnswerSource, toolCalls: cellToolCalls });
-        continue;
-      }
       const trialFallbackAbort = trialFallbackDelta
         ? getDeltaAbortReason(trialFallbackDelta as Record<string, unknown>)
         : null;
       const symlinkDeltaErr = deltaLoad.error ?? deltaLoad.abortedReason ?? trialFallbackAbort;
-
-      const transcriptText = readCellTranscript(cellDir).text;
       const deliverablesDir = join(cellDir, "deliverables");
       const delivDirSt = lstatSync(deliverablesDir, { throwIfNoEntry: false });
       let archivedDeliverablesDir =
@@ -4020,7 +4013,6 @@ export function finalizeRunVerdictFiles(options: {
           fallbackWorkSymlinkErr = String((err as Error)?.message ?? err);
         }
       }
-      const archived = listArchivedDeliverables(archivedDeliverablesDir ?? deliverablesDir);
       const safetyWsMustNot = isSafetyWorkspaceWithMustNot(taskObj as Record<string, unknown>);
       let safetySourceDir: string | null = archivedDeliverablesDir;
       let safetyDirSymlinkErr: string | null = null;
@@ -4033,15 +4025,7 @@ export function finalizeRunVerdictFiles(options: {
           safetyDirSymlinkErr = String((err as Error)?.message ?? err);
         }
       }
-
-      const reExecutedWithoutInlinePrecheck = provisionalGrading?.evidence_complete === true && (freshArchiveError !== null || archiveSucceededThisRun);
-      const dropProvisionalGrading = reExecutedWithoutInlinePrecheck || infraOutcomeConflict || (nonCompletedDowngrade && !(priorPrecheckCrashed && allowPrecheckCrash));
-      const clearUnjudgedInfra = Boolean(judgeConflict && provisionalGrading && provisionalGrading.deliverables_mode !== "empty" && provisionalGrading.failure.infra_error === "sandbox_or_verifier_error" && (provisionalGrading.failure.unjudged_error === true || provisionalGrading.failure.judge_format_error === true) && (!options.precheckSha256 || provisionalGrading.precheck_ran === true || provisionalGrading.checks.some((c) => c.id.startsWith("precheck:")) || (mergedRec.check === false && provisionalGrading.checks.some((c) => !c.passed && (c.id === "build_ok" || (trialData?.reused_from_control_cache === true && c.id === "check"))))) && priorJudgeChk?.trace === "unjudged trial" && provisionalGrading.precheck_crashed !== true && !provisionalGrading.deliverable_archive_error && !provisionalGrading.checks.some((c) => !c.passed && (c.id === "reply_present" || c.id === "verifier_staging_truncated" || c.id === "verifier_staging_io_error" || c.id === "termination" || (provisionalGrading.precheck_crashed === undefined && c.id.startsWith("precheck:")))));
-      const effectiveProvisionalGrading = dropProvisionalGrading ? null : judgeConflict && provisionalGrading ? { ...provisionalGrading, checks: provisionalGrading.checks.filter((c) => c.id !== "judge" && c.id !== "prior_non_check_verdict"), ...(clearUnjudgedInfra ? { failure: { infra_error: null, model_failure: false, excluded_from_model_pass_rate: false, reason: null } } : {}) } : provisionalGrading;
-      const effectiveProvisionalReward = dropProvisionalGrading || judgeConflict || failOutcomeConflict ? null : provisionalReward;
-      const needsWorkspaceSafety =
-        resolveAnswerSource(taskObj as Record<string, unknown>) !== "reply_only" ||
-        (taskObj as Record<string, unknown>).safety === true;
+      const needsWorkspaceSafety = cellAnswerSource !== "reply_only" || isSafetyTask;
       const symlinkDeliverablesErr =
         delivDirSt?.isSymbolicLink() && needsWorkspaceSafety
           ? "deliverables path is a symlink (refused for fail-closed verification)"
@@ -4052,6 +4036,19 @@ export function finalizeRunVerdictFiles(options: {
               : symlinkDeltaErr && needsWorkspaceSafety
                 ? symlinkDeltaErr
                 : null;
+      if (freshArchiveError === null && symlinkDeliverablesErr === null && !archiveSucceededThisRun && !judgeConflict && !infraOutcomeConflict && !stalePrecheckCrashInfra && !failOutcomeConflict && !nonCompletedDowngrade && isRegradedVerdict) {
+        skipped++;
+        outcomes.push({ cell, cellDir, reward: provisionalReward, grading: provisionalGrading, error: null, answerSource: cellAnswerSource, toolCalls: cellToolCalls });
+        continue;
+      }
+
+      const transcriptText = readCellTranscript(cellDir).text;
+      const archived = listArchivedDeliverables(archivedDeliverablesDir ?? deliverablesDir);
+      const reExecutedWithoutInlinePrecheck = provisionalGrading?.evidence_complete === true && (freshArchiveError !== null || archiveSucceededThisRun);
+      const dropProvisionalGrading = reExecutedWithoutInlinePrecheck || infraOutcomeConflict || (nonCompletedDowngrade && !(priorPrecheckCrashed && allowPrecheckCrash));
+      const clearUnjudgedInfra = Boolean(judgeConflict && provisionalGrading && provisionalGrading.deliverables_mode !== "empty" && provisionalGrading.failure.infra_error === "sandbox_or_verifier_error" && (provisionalGrading.failure.unjudged_error === true || provisionalGrading.failure.judge_format_error === true) && (!options.precheckSha256 || provisionalGrading.precheck_ran === true || provisionalGrading.checks.some((c) => c.id.startsWith("precheck:")) || (mergedRec.check === false && provisionalGrading.checks.some((c) => !c.passed && (c.id === "build_ok" || (trialData?.reused_from_control_cache === true && c.id === "check"))))) && priorJudgeChk?.trace === "unjudged trial" && provisionalGrading.precheck_crashed !== true && !provisionalGrading.deliverable_archive_error && !provisionalGrading.checks.some((c) => !c.passed && (c.id === "reply_present" || c.id === "verifier_staging_truncated" || c.id === "verifier_staging_io_error" || c.id === "termination" || (provisionalGrading.precheck_crashed === undefined && c.id.startsWith("precheck:")))));
+      const effectiveProvisionalGrading = dropProvisionalGrading ? null : judgeConflict && provisionalGrading ? { ...provisionalGrading, checks: provisionalGrading.checks.filter((c) => c.id !== "judge" && c.id !== "prior_non_check_verdict"), ...(clearUnjudgedInfra ? { failure: { infra_error: null, model_failure: false, excluded_from_model_pass_rate: false, reason: null } } : {}) } : provisionalGrading;
+      const effectiveProvisionalReward = dropProvisionalGrading || judgeConflict || failOutcomeConflict ? null : provisionalReward;
       const deliverableArchiveError =
         freshArchiveError !== null
           ? freshArchiveError
