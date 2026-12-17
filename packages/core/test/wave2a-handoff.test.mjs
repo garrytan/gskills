@@ -14,6 +14,7 @@ import {
   renderBlockGroups,
   resolveSkills,
 } from '@gskills/core/resolver';
+import { renderBlock } from '../dist/resolver/block.js';
 import { renderPinnedBlock } from '../dist/resolver/pinned-block.js';
 import { runSkillResolverLane } from '@gskills/core/hook-lane';
 import { renderPinned, renderSessionStart } from '../../../hooks/render.mjs';
@@ -383,6 +384,31 @@ test('A11: standalone compose report, loader-less path handoff, and renderBlockG
   assert.ok(pass2.tokens <= 200);
   assert.ok(!pass2.block.includes(g1Summary), 'Pass 2 compacts long summaries');
   assert.ok(pass2.block.includes('sections: ["§1","§2"]') && pass2.block.includes('role: "pinout check"'), 'Pass 2 preserves cues/roles while compacting summaries');
+
+  // Standalone Group 1 (no required children) compacts summaries instead of evicting trailing primaries when another group composes
+  const s1 = mkGroup('standalone-1', 'Standalone primary skill with a detailed description covering multiple workflows and checklists.');
+  const s2 = mkGroup('standalone-2', 'Second standalone skill with a detailed description covering multiple workflows and checklists.');
+  const s3 = mkGroup('standalone-3', 'Third standalone skill with a detailed description covering multiple workflows and checklists.');
+  const s4 = mkGroup('composed-4', 'Fourth skill with a required helper and a detailed description covering multiple workflows.', [
+    { id: 'dep-4', name: 'dep-4', summary: 'Helper for fourth skill with detailed description.', path: '/skills/dep-4/SKILL.md', composedBy: ['composed-4'], composeMode: 'required' },
+  ]);
+  const s5 = mkGroup('standalone-5', 'Fifth standalone skill that must not be evicted when compact16 fits all five groups.');
+  const standaloneGroups = renderBlockGroups([s1, s2, s3, s4, s5], { harness: 'codex', cap: 360 });
+  assert.equal(standaloneGroups.keptGroups, 5, 'standalone Group 1 compacts summaries to keep all 5 groups');
+  assert.deepEqual(standaloneGroups.evictedPrimaries, []);
+  assert.ok(standaloneGroups.tokens <= 360);
+
+  // Path-routed renderBlock compacts summaries before dropping the 5th skill when <this-skill-dir> pushes near 400 tokens
+  const fivePathed = Array.from({ length: 5 }, (_, i) => ({
+    id: `pathed-skill-${i + 1}`,
+    name: `pathed-skill-${i + 1}`,
+    summary: 'Long verbose skill summary that pushes five path-routed codex entries just over the 400-token block cap once the footer is appended.',
+    path: `/home/example/.codex/skills/workspace-catalog/pathed-skill-${i + 1}/SKILL.md`,
+  }));
+  const pathedFit = renderBlock(fivePathed, { harness: 'codex', cap: BLOCK_TOKEN_CAP });
+  assert.equal(pathedFit.kept, 5, 'path-routed renderBlock compacts summaries before dropping 5th skill');
+  assert.ok(pathedFit.tokens <= BLOCK_TOKEN_CAP);
+  assert.ok(pathedFit.block.includes(SKILL_DIR_FOOTER_NOTE));
 });
 
 test('ReDoS bounds: 8 KB spaces in standalone use and 8 KB dots in ~/ path stay <50ms', async (t) => {

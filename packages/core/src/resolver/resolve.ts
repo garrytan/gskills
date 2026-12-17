@@ -981,7 +981,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         picked.length = 0;
       } else {
         const topRatio = Math.max(...primaryPassing.map(x => x.ratio));
-        const secFloor = Math.max(topRatio * 0.38, input.top_gate * 0.4);
+        const secFloor = Math.max(topRatio * 0.28, input.top_gate * 0.25);
         const kept = picked.filter(x => x.explicit || passesGate(x) || (!hasExplicit && x.ratio >= secFloor));
         picked.splice(0, picked.length, ...kept);
       }
