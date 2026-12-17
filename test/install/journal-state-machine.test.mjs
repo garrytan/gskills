@@ -20,7 +20,7 @@ import {
 import { inspectFolderInventory, inventoryDigest } from '../../lib/install/folder-host.mjs';
 import { buildRollbackDeps, parseArgs, takeLock } from '../../lib/install/main.mjs';
 import { doctor } from '../../lib/install/receipt.mjs';
-import { pruneResolverBundles } from '../../lib/install/resolver.mjs';
+import { pruneResolverBundles, tryNonBlockingLock } from '../../lib/install/resolver.mjs';
 import { pruneGenerations } from '../../lib/install/sync-state.mjs';
 import { gskillsPaths, sha256 } from '../../lib/install/util.mjs';
 import {
@@ -134,7 +134,7 @@ describe('7-state classifyJournal, strict shape validation, and fail-closed cons
       JSON.stringify({ id: '', status: 'complete', touched: [] }),
       JSON.stringify({ id: 'x', status: 'complete' }),
       JSON.stringify({ id: 'x', status: 'rolled_back', rollback_incomplete: true, touched: [] }),
-      JSON.stringify({ id: 'x', status: 'complete', rollback_incomplete: true, touched: [] }),
+      JSON.stringify({ id: 'x', status: 'complete', rollback_incomplete: true, rollback_phase: 'in_progress', touched: [] }),
       JSON.stringify({ id: 'x', status: 'failed', rollback_incomplete: true, unhandled_ops: [null] }),
       JSON.stringify({ id: 'x', status: 'failed', rollback_incomplete: true, unhandled_ops: [{ id: '' }] }),
     ]) {
@@ -158,6 +158,10 @@ describe('7-state classifyJournal, strict shape validation, and fail-closed cons
     expect(classifyJournal(paths).state).toBe('rolled_back');
     writeJournal(paths, { schema_version: 1, id: 'j-v102-res', status: 'complete', rollback_phase: 'in_progress', rollback_stage: ROLLBACK_PHASES.P3_CATALOG_AND_TOUCHED, touched: [] });
     expect(classifyJournal(paths).state).toBe('complete');
+
+    // Legacy v1.0.2 rollback_incomplete journal (status:'complete' without rollback_phase/stage) stays rollback_incomplete
+    writeJournal(paths, { schema_version: 1, id: 'j-v102-inc', status: 'complete', rollback_incomplete: true, unhandled_ops: [{ id: 'op:1', kind: 'future_op' }], touched: [] });
+    expect(classifyJournal(paths).state).toBe('rollback_incomplete');
   });
 
   test('canRecoverInterruptedCodexMigration prevents undefined-collapse (R5) and doctor/prune fail closed on untrusted journals (R4)', () => {
@@ -358,14 +362,14 @@ describe('P0-P7 rollback state machine, crash-resume, v1.0.2 downgrade safety & 
       hermes_tx: { id: 'h-1' },
     });
 
-    // Simulate crash inside custom handler after onBeforeMutate + disk write, before op.status='rolled_back' persisted
+    // Simulate crash inside rollback() P2 handler after onBeforeMutate + disk write, before op.status='rolled_back' persisted
     let sawInProgressOnDisk = false;
     let sawResumingFlag = false;
-    const jBefore = readJson(paths.journal);
-    expect(() => rollbackOps(jBefore, paths, {
-      onPersist: () => writeJournal(paths, jBefore),
+    expect(() => rollback(paths, {
+      env,
       opHandlers: {
         pi_extension: (op, ctx) => {
+          if (ctx.dryRun) return { status: 'dry_run' };
           ctx.onBeforeMutate();
           sawInProgressOnDisk = readJson(paths.journal).ops.find((o) => o.id === 'pi_extension:2')?.rollback_state === 'in_progress';
           fs.writeFileSync(op.target, op.before);
@@ -565,6 +569,48 @@ describe('P0-P7 rollback state machine, crash-resume, v1.0.2 downgrade safety & 
     const depsNoPre = buildRollbackDeps(paths, env, { includePostCleanup: true, preRollbackState: null });
     const p6Steps = depsNoPre.postCleanup({ mine: true, restoredPluginHosts: [] }, { rollback_cleanup: { meta: { plugin_hosts_baseline: { grok: { installed_path: '/g/grok', package_digest: 'abc' } } } } });
     expect(() => p6Steps.find((s) => s.id === 'plugin_hosts_refresh').run()).not.toThrow();
+
+    // Fresh rollback on a v1.0.2-resumed complete journal ignores stale restored/plan flags and restores disk files
+    const staleFile = path.join(paths.gskills, 'stale-target.txt');
+    const staleBak = path.join(paths.journalDir, 'j-stale-flags', 'backup', '0');
+    fs.mkdirSync(path.dirname(staleBak), { recursive: true });
+    fs.writeFileSync(staleBak, 'prior-bytes\n');
+    fs.writeFileSync(staleFile, 'installed-bytes\n');
+    writeJournal(paths, {
+      schema_version: 1, id: 'j-stale-flags', status: 'complete', rollback_phase: 'in_progress', rollback_stage: ROLLBACK_PHASES.P5_HERMES,
+      touched_restored: true, plugin_hosts_restored: true, openclaw_config_unregistered: true, openclaw_plugin_plan_done: true, hermes_rolled_back: true,
+      steps: ['runtime'], touched: [{ path: staleFile, existed: true, backup: staleBak, after: sha256('installed-bytes\n'), restored: true }],
+    });
+    const rStale = rollback(paths, { env });
+    expect(rStale.restored).toContain(staleFile);
+    expect(fs.readFileSync(staleFile, 'utf8')).toBe('prior-bytes\n');
+
+    // Stamped regular file replaced with symlink to matching bytes blocks (no symlink following),
+    // and undoBuiltInOp does not reconcile BUSY === BUSY on symlinked json_hooks target
+    const stampedTarget = path.join(paths.gskills, 'stamped.txt');
+    const decoyTarget = path.join(root, 'stamped-decoy.txt');
+    fs.writeFileSync(decoyTarget, 'installed-bytes\n');
+    fs.symlinkSync(decoyTarget, stampedTarget);
+    writeJournal(paths, { schema_version: 1, id: 'j-stamped-sym', status: 'complete', steps: [], touched: [{ path: stampedTarget, existed: true, backup: staleBak, after: sha256('installed-bytes\n') }] });
+    expect(() => rollback(paths, { env })).toThrow(/GSKILLS_ROLLBACK_BLOCKED|changed after gskills/);
+
+    const realSettings = path.join(root, 'real-claude-settings.json');
+    const symSettings = path.join(paths.gskills, 'sym-claude-settings.json');
+    fs.writeFileSync(realSettings, JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', command: 'env GSKILLS_HOME=' + paths.gskills + ' bun ' + paths.app + '/hooks/gskills-hook.mjs user-prompt --harness claude-code' }] }] } }, null, 2) + '\n');
+    fs.symlinkSync(realSettings, symSettings);
+    const jBusyOp = { id: 'j-busy-op', status: 'failed', rollback_phase: 'in_progress', ops: [{ id: 'json_hooks:1', kind: 'json_hooks', harness: 'claude-code', target: symSettings, before: '{}', before_sha256: 'busy', digest: 'other', status: 'applied', rollback_state: 'in_progress' }] };
+    const opRes = rollbackOps(jBusyOp, paths, { onPersist: () => {} });
+    expect(opRes[0]).toMatchObject({ status: 'restored', surgical: true });
+
+    // tryNonBlockingLock refuses unsettled journals and releases lock; Journal.open({resume:true}) defaults missing steps/touched
+    writeJournal(paths, { schema_version: 1, id: 'j-nb', status: 'failed', rollback_phase: 'in_progress', rollback_stage: ROLLBACK_PHASES.P2_HOST_OPS, steps: [], touched: [] });
+    expect(tryNonBlockingLock(paths, env)).toBeNull();
+    expect(fs.existsSync(path.join(paths.gskills, 'install.lock'))).toBe(false);
+
+    writeJournal(paths, { schema_version: 1, id: 'j-minimal-run', status: 'running' });
+    const resumedJ = Journal.open(paths, { resume: true });
+    expect(resumedJ.data.steps).toEqual([]);
+    expect(resumedJ.data.touched).toEqual([]);
   });
 });
 
