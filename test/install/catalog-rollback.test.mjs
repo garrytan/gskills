@@ -6,7 +6,7 @@ import { bundledContentHash, bundledStaleness, readReceipt } from '../../package
 import { releaseLease, tryAcquireLease } from '../../packages/core/src/resolver/lock.ts';
 import { catalogFile, validCatalogName } from '../../packages/core/src/resolver/paths.ts';
 import { encodeVectors } from '../../packages/core/src/resolver/vectors.ts';
-import { acquireCatalogLeaseSync, catalogDigest, holdsCatalogLease, isCatalogDirPath, probeCatalogLease, releaseCatalogLease } from '../../lib/install/catalog-rollback.mjs';
+import { acquireCatalogLeaseSync, backupCatalogDir, catalogDigest, holdsCatalogLease, isCatalogDirPath, probeCatalogLease, releaseCatalogLease } from '../../lib/install/catalog-rollback.mjs';
 import { restamp } from '../../lib/install/guard.mjs';
 import { Journal, ROLLBACK_PHASES, rollback } from '../../lib/install/journal.mjs';
 import { gskillsPaths, pathDigest, readJson, writeJson } from '../../lib/install/util.mjs';
@@ -404,5 +404,75 @@ describe('v1.0.2 legacy backup/digest compatibility and unified catalogDigest re
     rollback(paths);
     expect(fs.existsSync(path.join(staleDir, 'receipt.json'))).toBe(true);
     expect(fs.existsSync(path.join(staleDir, 'lock'))).toBe(false);
+  });
+
+  test('Pass 1 hardening: --force non-dir/dir-receipt recovery, P0 unsafe lock/parent refusal, atomic backup resume, and rebuild/restamp negative guards', async () => {
+    const root = testDir('cat-p1-harden'), paths = makeJournalPaths(root), rt = makeRuntime(paths.gskills);
+    const skillDir = path.join(root, 'skills'), catDir = path.join(paths.gskills, 'skill-index', 'codex-user');
+    writeSkill(skillDir, 'alpha', 'Alpha v1');
+    await buildSkillIndex({ catalog: 'codex-user', dirs: [skillDir], harness: 'codex' }, { runtime: rt });
+    // Atomic backupCatalogDir clears stale uncommitted backup/<N> and skips resolver build temps
+    const staleBk = path.join(root, 'stale-bk');
+    fs.mkdirSync(staleBk, { recursive: true }); fs.writeFileSync(path.join(staleBk, 'index.bin'), 'stale');
+    fs.writeFileSync(path.join(catDir, '.index.bin.tmp-0123456789ab'), 'inflight');
+    backupCatalogDir(catDir, staleBk);
+    expect(fs.existsSync(path.join(staleBk, '.index.bin.tmp-0123456789ab'))).toBe(false);
+    expect(fs.existsSync(path.join(staleBk, 'receipt.json'))).toBe(true);
+    fs.rmSync(path.join(catDir, '.index.bin.tmp-0123456789ab'));
+
+    const j = Journal.open(paths); j.touch(catDir);
+    writeSkill(skillDir, 'beta', 'Beta v2');
+    await buildSkillIndex({ catalog: 'codex-user', dirs: [skillDir], harness: 'codex' }, { runtime: rt });
+    j.finish();
+    const afterDig = catalogDigest(catDir);
+    // restamp guards: BUSY and non-absent null refuse without corrupting journal
+    expect(restamp(paths, catDir, 'busy', afterDig)).toBe(false);
+    expect(restamp(paths, catDir, afterDig, 'busy')).toBe(false);
+    expect(restamp(paths, catDir, afterDig, null)).toBe(false);
+    expect(readJson(paths.journal).touched[0].after).toBe(afterDig);
+
+    // Negative verifySourceKindRebuild rejections: generation_regressed, source_kind_changed, corrupt index.bin, corrupt picker.json
+    const origRec = readJson(path.join(catDir, 'receipt.json')), origIdx = fs.readFileSync(path.join(catDir, 'index.bin')), origPick = fs.readFileSync(path.join(catDir, 'picker.json'));
+    writeJson(path.join(catDir, 'receipt.json'), { ...origRec, build: { ...origRec.build, generation: 0 } });
+    expect(catchErr(() => rollback(paths, { dryRun: true }))?.code).toBe('GSKILLS_ROLLBACK_BLOCKED');
+    writeJson(path.join(catDir, 'receipt.json'), { ...origRec, catalog: { ...origRec.catalog, source: { kind: 'bundled' } } });
+    expect(catchErr(() => rollback(paths, { dryRun: true }))?.code).toBe('GSKILLS_ROLLBACK_BLOCKED');
+    writeJson(path.join(catDir, 'receipt.json'), origRec);
+    fs.writeFileSync(path.join(catDir, 'index.bin'), Buffer.from('BADMAGIC'));
+    expect(catchErr(() => rollback(paths, { dryRun: true }))?.code).toBe('GSKILLS_ROLLBACK_BLOCKED');
+    fs.writeFileSync(path.join(catDir, 'index.bin'), origIdx);
+    fs.writeFileSync(path.join(catDir, 'picker.json'), '{bad');
+    expect(catchErr(() => rollback(paths, { dryRun: true }))?.code).toBe('GSKILLS_ROLLBACK_BLOCKED');
+    fs.writeFileSync(path.join(catDir, 'picker.json'), origPick);
+
+    // P0 blocks unsafe lock symlink and parent skill-index symlink even under --force (side: none, zero phases)
+    const ph = [];
+    fs.symlinkSync('/etc/hosts', path.join(catDir, 'lock'));
+    const symLockErr = catchErr(() => rollback(paths, { force: true, onPhase: (p) => ph.push(p) }));
+    expect(symLockErr).toMatchObject({ code: 'GSKILLS_ROLLBACK_BLOCKED', side: 'none' });
+    expect(symLockErr.fix ?? '').not.toContain('--force');
+    expect(ph).toEqual([]);
+    fs.unlinkSync(path.join(catDir, 'lock'));
+    const realSi = path.join(paths.gskills, 'skill-index'), movedSi = path.join(root, 'moved-si');
+    fs.renameSync(realSi, movedSi); fs.symlinkSync(movedSi, realSi);
+    const parentSymErr = catchErr(() => rollback(paths, { force: true, onPhase: (p) => ph.push(p) }));
+    expect(parentSymErr).toMatchObject({ code: 'GSKILLS_ROLLBACK_BLOCKED', side: 'none' });
+    expect(parentSymErr.fix ?? '').not.toContain('--force');
+    expect(ph).toEqual([]);
+    fs.unlinkSync(realSi); fs.renameSync(movedSi, realSi);
+
+    // --force recovers when live catalog path was replaced by a regular file
+    fs.rmSync(catDir, { recursive: true, force: true }); fs.writeFileSync(catDir, 'not-a-dir');
+    rollback(paths, { force: true });
+    expect(readJson(path.join(catDir, 'receipt.json')).catalog.skill_count).toBe(1);
+
+    // --force removes directory receipt.json when backup lacks receipt.json
+    const root2 = testDir('cat-p1-dir-rec'), p2 = makeJournalPaths(root2), cat2 = path.join(p2.gskills, 'skill-index', 'codex-user');
+    fs.mkdirSync(cat2, { recursive: true }); fs.writeFileSync(path.join(cat2, 'picker.json'), '[]');
+    const j2 = Journal.open(p2); j2.touch(cat2); j2.finish();
+    fs.mkdirSync(path.join(cat2, 'receipt.json'));
+    rollback(p2, { force: true });
+    expect(fs.existsSync(path.join(cat2, 'receipt.json'))).toBe(false);
+    expect(fs.existsSync(path.join(cat2, 'picker.json'))).toBe(true);
   });
 });
