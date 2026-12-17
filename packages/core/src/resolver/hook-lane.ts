@@ -584,6 +584,7 @@ async function scheduleStaleRebuilds(
       if (!opts.checkIncompatibleReceipt && !stale) continue;
       const receipt = await readJsonFile(catalogFile(home, name, 'receipt.json'), RECEIPT_CAP_BYTES);
       const validShape = isValidReceiptShape(receipt);
+      if (runtime.supportsProjectCatalogBuild === false && validShape && receipt.catalog.scope === 'project') continue;
       const incompatible = !validShape
         || receipt.schema_version !== 1
         || receipt.ranker.id !== RANKER_ID

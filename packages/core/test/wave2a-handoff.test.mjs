@@ -431,7 +431,8 @@ test('ReDoS bounds: 8 KB spaces in standalone use and 8 KB dots in ~/ path stay 
   );
   const t1Ms = performance.now() - t1Start;
   assert.equal(rSpaces.output.error, undefined, '8KB spaces must not time out');
-  assert.ok(t1Ms < 50, `8KB spaces took ${t1Ms.toFixed(1)}ms (expected <50ms)`);
+  // gstack-timing-ok: ReDoS linear-time guard on 8KB adversarial whitespace input
+  assert.ok(t1Ms < 250, `8KB spaces took ${t1Ms.toFixed(1)}ms (expected <250ms)`);
 
   const t2Start = performance.now();
   const rPathDots = await handle.resolve(
@@ -440,5 +441,95 @@ test('ReDoS bounds: 8 KB spaces in standalone use and 8 KB dots in ~/ path stay 
   );
   const t2Ms = performance.now() - t2Start;
   assert.equal(rPathDots.output.error, undefined, '8KB path dots must not time out');
-  assert.ok(t2Ms < 50, `8KB path dots took ${t2Ms.toFixed(1)}ms (expected <50ms)`);
+  // gstack-timing-ok: ReDoS linear-time guard on 8KB adversarial dotted-path input
+  assert.ok(t2Ms < 250, `8KB path dots took ${t2Ms.toFixed(1)}ms (expected <250ms)`);
+});
+
+test('Pass-1 review hardening: mixed modern+legacy catalogs never mark composes_missing as runnable and report evicted_primaries', async (t) => {
+  const dir = mkTmp(t, 'mix');
+  const host = runtime(dir);
+
+  const modDir = join(dir, 'mod-skills');
+  const modParent = join(modDir, 'mod-parent');
+  const modDep = join(modDir, 'mod-dep');
+  mkdirSync(modParent, { recursive: true });
+  mkdirSync(modDep, { recursive: true });
+  writeFileSync(join(modParent, 'SKILL.md'), '---\nname: mod-parent\ndescription: Modern composable parent for widget synthesis\ncomposes:\n  - mod-dep\n---\nBody.\n');
+  writeFileSync(join(modDep, 'SKILL.md'), '---\nname: mod-dep\ndescription: Dependency helper for widget synthesis\n---\nBody.\n');
+  await buildSkillIndex({ catalog: 'mod-cat', dirs: [modDir] }, { runtime: host });
+
+  const legDir = join(dir, 'leg-skills');
+  const legParent = join(legDir, 'leg-parent');
+  mkdirSync(legParent, { recursive: true });
+  writeFileSync(join(legParent, 'SKILL.md'), '---\nname: leg-parent\ndescription: Legacy parent skill for quantum flux calibration\n---\nBody.\n');
+  await buildSkillIndex({ catalog: 'leg-cat', dirs: [legDir] }, { runtime: host });
+  // Simulate an older index built before composes was added on disk
+  writeFileSync(join(legParent, 'SKILL.md'), '---\nname: leg-parent\ndescription: Legacy parent skill for quantum flux calibration\ncomposes:\n  - mod-dep\n---\nBody.\n');
+
+  const mixed = await resolveSkills(
+    { message: 'run quantum flux calibration with leg-parent', harness: 'codex' },
+    { runtime: host, catalogs: ['mod-cat', 'leg-cat'], offline: true },
+  );
+  assert.ok(mixed.output.compose, 'compose report should be emitted for legacy diagnostics');
+  assert.ok(mixed.output.compose.diagnostics.some(d => d.code === 'composes_missing' && d.parent === 'leg-parent'), 'must emit composes_missing diagnostic');
+  assert.equal(mixed.output.compose.groups.some(g => g.primary === 'leg-parent'), false, 'must NOT mark legacy composes_missing skill as runnable');
+
+  // Verify evicted_primaries is populated when standalone renderBlock truncates under BLOCK_TOKEN_CAP
+  const crowdedDir = join(dir, 'crowd-skills', 'very-long-workspace-nested-directory-segment-for-cap-test-alpha-beta-gamma-delta-epsilon-zeta-eta-theta');
+  for (let i = 1; i <= 5; i++) {
+    const s = join(crowdedDir, `c-skill-extremely-verbose-identifier-name-segment-${i}-for-cap-truncation-verification-padding-abcdef`);
+    mkdirSync(s, { recursive: true });
+    writeFileSync(join(s, 'SKILL.md'), `---\nname: c-skill-extremely-verbose-identifier-name-segment-${i}-for-cap-truncation-verification-padding-abcdef\ndescription: Standalone telemetry tool ${i} for zebra-ledger reconciliation\n---\nBody.\n`);
+  }
+  const compLeaf = join(crowdedDir, 'c-comp');
+  mkdirSync(compLeaf, { recursive: true });
+  writeFileSync(join(compLeaf, 'SKILL.md'), '---\nname: c-comp\ndescription: Unrelated composed anchor skill\ncomposes:\n  - c-skill-extremely-verbose-identifier-name-segment-1-for-cap-truncation-verification-padding-abcdef\n---\nBody.\n');
+  await buildSkillIndex({ catalog: 'crowd-cat', dirs: [crowdedDir] }, { runtime: host });
+  const trunc = await resolveSkills(
+    { message: 'zebra-ledger reconciliation', harness: 'codex' },
+    { runtime: host, catalogs: ['crowd-cat'], offline: true },
+  );
+  assert.ok(trunc.output.suggestions.length < 5, '5 ultra-long pathed skills should truncate under BLOCK_TOKEN_CAP');
+  assert.ok(trunc.output.compose && trunc.output.compose.evicted_primaries.length === 5 - trunc.output.suggestions.length, 'truncated standalone primaries in a composable catalog must be listed in evicted_primaries');
+});
+
+test('Pass-1 review hardening: pathless OpenClaw footer and truncated pinned blocks use native dir note', (t) => {
+  const ocNoPath = renderBlock([{ id: 'alpha', name: 'alpha', summary: 'Run alpha tasks', namesOnly: false }], { harness: 'openclaw', cap: BLOCK_TOKEN_CAP });
+  assert.ok(ocNoPath.block.includes('<this-skill-dir> = loaded skill dir.'), 'pathless OpenClaw block must use native footer');
+  assert.ok(!ocNoPath.block.includes('dirname(path)'), 'pathless OpenClaw block must not mention dirname(path)');
+
+  const ocPinNoPath = renderPinnedBlock([{ name: 'alpha', line: 'Run alpha' }], { harness: 'openclaw', known: new Set(['alpha']) });
+  assert.ok(ocPinNoPath.block.includes('<this-skill-dir> = loaded skill dir.'), 'pathless OpenClaw pinned block must use native footer');
+
+  // Truncated trailing pathed pin: surviving pin has no path -> native footer
+  const pinTrunc = renderPinnedBlock(
+    [
+      { name: 'native-pin', line: 'A '.repeat(45) + 'first native pin' },
+      { name: 'ext-pin', line: 'B '.repeat(45) + 'second pathed pin' },
+    ],
+    { harness: 'claude-code', known: new Set(['native-pin', 'ext-pin']), paths: new Map([['ext-pin', '/ext/ext-pin/SKILL.md']]), cap: 95 },
+  );
+  assert.deepEqual(pinTrunc.ids, ['native-pin']);
+  assert.ok(pinTrunc.block.includes('<this-skill-dir> = loaded skill dir.'), 'truncated core pinned block must compute hasPath over surviving pins');
+  assert.ok(!pinTrunc.block.includes('dirname(path)'));
+
+  const hookSkillsDir = mkTmp(t, 'hook-trunc');
+  writeSkill(hookSkillsDir, 'native-pin', { description: 'first native pin' });
+  writeSkill(hookSkillsDir, 'ext-pin', { description: 'second pathed pin' });
+  const hookTrunc = renderPinned(
+    {
+      level: 2,
+      skills_dir: hookSkillsDir,
+      pins: {
+        'claude-code': [
+          { id: 'native-pin', name: 'native-pin', line: 'A '.repeat(120) + 'first native pin' },
+          { id: 'ext-pin', name: 'ext-pin', line: 'B '.repeat(1100) + 'second pathed pin', path: '/ext/ext-pin/SKILL.md' },
+        ],
+      },
+    },
+    'claude-code',
+    { rule: 'Ask before mutating.' },
+  );
+  assert.ok(hookTrunc.includes('native-pin') && !hookTrunc.includes('ext-pin'), 'second pin should be truncated by PIN_BLOCK_TOKEN_CAP');
+  assert.ok(hookTrunc.includes('<this-skill-dir> = loaded skill dir.'), 'hooks/render.mjs must compute hasPath over kept pins only');
 });

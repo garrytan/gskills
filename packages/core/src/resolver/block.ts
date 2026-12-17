@@ -182,7 +182,6 @@ function withSkillDirFooter(
   opts: { harness?: string; loadHint?: string; pathRouted?: boolean },
 ): string {
   if (opts.loadHint) return baseLoad;
-  if (opts.harness === 'openclaw') return `${baseLoad} ${OPENCLAW_SKILL_DIR_NOTE}`;
   const hasPath = lines.some(l => lineShowsPath(l, opts.harness, opts.pathRouted));
   return `${baseLoad} ${hasPath ? SKILL_DIR_FOOTER_NOTE : SKILL_DIR_FOOTER_NOTE_NATIVE}`;
 }

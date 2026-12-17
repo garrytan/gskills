@@ -1215,20 +1215,26 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           block_tokens: 0,
           evicted_primaries: [],
         };
-      } else if (legacyDiagnostics.length > 0 || (!settings.compose.disabled && kept.length > 0 && loaded.some(l => (l.receipt.catalog.composes ?? 0) > 0))) {
-        composeReport = {
-          groups: !settings.compose.disabled && loaded.some(l => (l.receipt.catalog.composes ?? 0) > 0)
-            ? kept.map(x => ({
-                primary: displayPluginSkillId(metaOf(x.c, x.doc)),
-                status: 'runnable' as const,
-                required_children: [],
-                optional_children: [],
-              }))
-            : [],
-          diagnostics: legacyDiagnostics,
-          block_tokens: 0,
-          evicted_primaries: [],
-        };
+      } else {
+        const keptComposable = !settings.compose.disabled
+          ? kept.filter(x => (loaded[x.c]!.receipt.catalog.composes ?? 0) > 0)
+          : [];
+        const evictedComposable = !settings.compose.disabled
+          ? picked.slice(r.kept).filter(x => (loaded[x.c]!.receipt.catalog.composes ?? 0) > 0)
+          : [];
+        if (legacyDiagnostics.length > 0 || keptComposable.length > 0 || evictedComposable.length > 0) {
+          composeReport = {
+            groups: keptComposable.map(x => ({
+              primary: displayPluginSkillId(metaOf(x.c, x.doc)),
+              status: 'runnable' as const,
+              required_children: [],
+              optional_children: [],
+            })),
+            diagnostics: legacyDiagnostics,
+            block_tokens: 0,
+            evicted_primaries: evictedComposable.map(x => displayPluginSkillId(metaOf(x.c, x.doc))),
+          };
+        }
       }
     }
 

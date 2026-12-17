@@ -120,16 +120,22 @@ export function renderPinnedBlock(pins: readonly Pin[], opts: { harness?: string
     const depPart = safeDeps.length ? ` composes: [${safeDeps.map(quoted).join(',')}]` : '';
     return `- id: ${quoted(p.name)}${p.line ? ` when: ${quoted(p.line)}` : ''}${opts.paths?.get(p.name) ? ` path: ${quoted(opts.paths.get(p.name)!)}` : ''}${depPart}`;
   });
-  const anyPath = valid.some((p) => Boolean(opts.paths?.get(p.name)));
-  const pathed = opts.harness === 'claude-code' && !opts.pathRouted && anyPath;
-  const dirNote = opts.harness === 'openclaw' ? OPENCLAW_SKILL_DIR_NOTE : (anyPath ? SKILL_DIR_FOOTER_NOTE : SKILL_DIR_FOOTER_NOTE_NATIVE);
-  const head = `${opts.brief ? 'Skills for this session, chosen by this agent\'s operator, whether or not a skill list shows them.' : 'Always-available skills, chosen by this agent\'s operator, whether or not a skill list shows them.'} ${loadLine(opts.harness, undefined, { readRoot: opts.readRoot, paths: valid.map((p) => opts.paths?.get(p.name)), pathRouted: opts.pathRouted })} ${dirNote}${pathed ? ' A skill listed with a path is outside Claude Code\'s skills folder: read the SKILL.md at its path instead.' : ''}`;
   const tag = opts.brief ? 'session_brief' : 'pinned_skills';
-  const wrap = (body: string[]) => [`<${tag}>`, head, ...body, `</${tag}>`].join('\n');
+  const intro = opts.brief
+    ? 'Skills for this session, chosen by this agent\'s operator, whether or not a skill list shows them.'
+    : 'Always-available skills, chosen by this agent\'s operator, whether or not a skill list shows them.';
+  const wrap = (idxs: readonly number[]) => {
+    const slice = idxs.map((k) => valid[k]!);
+    const anyPath = slice.some((p) => Boolean(opts.paths?.get(p.name)));
+    const pathed = opts.harness === 'claude-code' && !opts.pathRouted && anyPath;
+    const dirNote = anyPath ? SKILL_DIR_FOOTER_NOTE : SKILL_DIR_FOOTER_NOTE_NATIVE;
+    const head = `${intro} ${loadLine(opts.harness, undefined, { readRoot: opts.readRoot, paths: slice.map((p) => opts.paths?.get(p.name)), pathRouted: opts.pathRouted })} ${dirNote}${pathed ? ' A skill listed with a path is outside Claude Code\'s skills folder: read the SKILL.md at its path instead.' : ''}`;
+    return [`<${tag}>`, head, ...idxs.map((k) => lines[k]!), `</${tag}>`].join('\n');
+  };
   const kept: number[] = [];
-  lines.forEach((line, i) => { if (estimateTokens(wrap([...kept.map((k) => lines[k]), line])) <= cap) kept.push(i); });
+  lines.forEach((_, i) => { if (estimateTokens(wrap([...kept, i])) <= cap) kept.push(i); });
   if (!kept.length) return { block: '', tokens: 0, ids: [], unknown, cut: valid.map((p) => p.name) };
-  const block = wrap(kept.map((k) => lines[k]));
+  const block = wrap(kept);
   return { block, tokens: estimateTokens(block), ids: kept.map((k) => valid[k].name), unknown, cut: valid.filter((_, i) => !kept.includes(i)).map((p) => p.name) };
 }
 

@@ -72,10 +72,11 @@ export function renderPinned(state, harness, levels, opts = null) {
   if (!pins.length) return ruleOnly;
   const pathRouted = isPathRouted(state, harness);
   const lineOpts = { skillsDir: state.skills_dir, includePath: pathRouted };
-  const hasPath = pins.some((s) => Boolean(s.path || (pathRouted && state.skills_dir && s.name)));
-  const head = 'Always-available skills, chosen by this agent\'s operator, whether or not a skill list shows them. ' + loadLine(harness, { pathRouted }) + ' ' + (hasPath ? SKILL_DIR_FOOTER_NOTE : SKILL_DIR_FOOTER_NOTE_NATIVE);
   for (let kept = pins.length; kept > 0; kept--) {
-    const block = ['<pinned_skills>', head, rule, ...pins.slice(0, kept).map((s) => skillLine(s, lineOpts)), '</pinned_skills>'].join('\n');
+    const slice = pins.slice(0, kept);
+    const hasPath = slice.some((s) => Boolean(s.path || (pathRouted && state.skills_dir && s.name)));
+    const head = 'Always-available skills, chosen by this agent\'s operator, whether or not a skill list shows them. ' + loadLine(harness, { pathRouted }) + ' ' + (hasPath ? SKILL_DIR_FOOTER_NOTE : SKILL_DIR_FOOTER_NOTE_NATIVE);
+    const block = ['<pinned_skills>', head, rule, ...slice.map((s) => skillLine(s, lineOpts)), '</pinned_skills>'].join('\n');
     if (estimateTokens(block) <= PIN_BLOCK_TOKEN_CAP) return block;
   }
   return ruleOnly;
