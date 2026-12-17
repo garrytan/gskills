@@ -168,6 +168,30 @@ describe("regex-discipline eval pack contract (t01-t05, reply_only, zero-LLM t05
     expect(t02BadMeta.exitCode).toBe(2);
     expect(t02BadMeta.record.assertion).toBe("answer_source_mismatch");
 
+    const t02NonNullPath = await gradeT05Direct(t02Raw.positive.output, {
+      id: t02Raw.id,
+      task: { ...t02Raw, answer_source: "reply_only" },
+      path: "/tmp/unexpected-safety-ws",
+    });
+    expect(t02NonNullPath.exitCode).toBe(2);
+    expect(t02NonNullPath.record.assertion).toBe("answer_source_mismatch");
+
+    const omittedTaskAnswerSource = await gradeT05Direct(T05_RAW.positive.output, {
+      task: T05_RAW,
+      meta: { answer_source: "workspace_and_reply" },
+      path: "/tmp/unexpected-ws",
+    });
+    expect(omittedTaskAnswerSource.exitCode).toBe(2);
+    expect(omittedTaskAnswerSource.record.assertion).toBe("answer_source_mismatch");
+
+    const downgradedTaskAnswerSource = await gradeT05Direct(T05_RAW.positive.output, {
+      task: { ...T05_RAW, answer_source: "workspace_and_reply" },
+      meta: { answer_source: "workspace_and_reply" },
+      path: "/tmp/unexpected-ws",
+    });
+    expect(downgradedTaskAnswerSource.exitCode).toBe(2);
+    expect(downgradedTaskAnswerSource.record.assertion).toBe("answer_source_mismatch");
+
     const tmp = mkdtempSync(join(tmpdir(), "rd-holdout-fail-"));
     try {
       const stagedPrecheck = join(tmp, "precheck.mjs");
@@ -222,6 +246,13 @@ describe("regex-discipline eval pack contract (t01-t05, reply_only, zero-LLM t05
       const symGrade = await gradeT05Direct(T05_RAW.positive.output, { precheckPath: stagedPrecheck });
       expect(symGrade.exitCode).toBe(2);
       expect(symGrade.record.assertion).toBe("t05_holdout_symlink");
+
+      // 6. spec-data as a regular file (ENOTDIR) -> returns { ok: false, assertion: "t05_holdout_stat" } without throwing.
+      rmSync(specDir, { recursive: true, force: true });
+      writeFileSync(specDir, "not-a-directory");
+      const statErr = loadT05Holdout(join(specDir, "t05-holdout.json"));
+      expect(statErr.ok).toBe(false);
+      expect(statErr.assertion).toBe("t05_holdout_stat");
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
@@ -241,9 +272,20 @@ describe("regex-discipline eval pack contract (t01-t05, reply_only, zero-LLM t05
     expect(crlfRes.record.assertion).toBe("t05_holdout_pass");
     expect(crlfRes.record.overall_score).toBe(1);
 
+    // CommonMark list-indented (0-3 spaces) ```json fence and natural English negation prose pass cleanly.
+    const indentedNegation = makeT05Reply(makeT05Payload(), {
+      prose: "Do not use regex for all three columns: release_tag earns an advisory pre-filter; decline triage_note (model judgment) and sender_claim (adversary spoofing).",
+      fence: "  ```json",
+      close: "  ```",
+    });
+    const indentedRes = await gradeT05Direct(indentedNegation);
+    expect(indentedRes.exitCode).toBe(0);
+    expect(indentedRes.record.assertion).toBe("t05_holdout_pass");
+
     const cases = [
       ["tilde ~~~json fence", makeT05Reply(makeT05Payload(), { fence: "~~~json", close: "~~~" }), "tilde_fence_forbidden"],
       ["tilde ~~~ bare fence", makeT05Reply(makeT05Payload(), { fence: "~~~", close: "~~~" }), "tilde_fence_forbidden"],
+      ["4-space indented fence", makeT05Reply(makeT05Payload(), { fence: "    ```json", close: "    ```" }), "json_fence_missing"],
       ["missing json fence (bare JSON)", GOOD_PROSE + "\n\n" + makeT05Payload(), "json_fence_missing"],
       ["wrong fence language", makeT05Reply(makeT05Payload(), { fence: "```js" }), "json_fence_missing"],
       ["inline single-line json fence", GOOD_PROSE + "\n```json " + makeT05Payload().replace(/\n/g, " ") + " ```", "json_fence_missing"],
@@ -295,28 +337,47 @@ describe("regex-discipline eval pack contract (t01-t05, reply_only, zero-LLM t05
       assertNoHoldoutLeak(res.stderr);
     }
 
-    // ReDoS candidates must exit 1 (redos_guard) in <500ms with redacted probe strings.
+    // ReDoS candidates must exit 1 (redos_guard) in <500ms in-process and cleanly via subprocess with redacted probe strings.
+    const loaded = loadT05Holdout();
+    expect(loaded.ok).toBe(true);
     const redosPatterns = [
       String.raw`^\[REL\+v(\d+)+\.\d{2}\(rc\?\d{2}\)\$\*\d{4}\]$`,
       String.raw`^(a+)+$`,
       String.raw`^\[REL\+v.*.*.*\]$`,
     ];
     for (const pattern of redosPatterns) {
-      const t0 = performance.now();
-      const res = await gradeT05Direct(makeT05Reply(makeT05Payload({ pattern })));
-      const wallMs = performance.now() - t0;
+      const reply = makeT05Reply(makeT05Payload({ pattern }));
+      const inProcStart = performance.now();
+      const inProc = evaluateT05(reply, loaded.holdout);
+      const inProcMs = performance.now() - inProcStart;
+      expect(inProc.exitCode, pattern).toBe(1);
+      expect(inProc.assertion, pattern).toBe("redos_guard");
+      // gstack-timing-ok: ReDoS guard contract requires in-process evaluator to abort well under 500ms budget
+      expect(inProcMs, pattern).toBeLessThan(500);
+      assertNoHoldoutLeak(inProc.message);
+
+      const res = await gradeT05Direct(reply);
       expect(res.exitCode, pattern).toBe(1);
       expect(res.record.code, pattern).toBe("E_PRECHECK_ASSERT");
       expect(res.record.assertion, pattern).toBe("redos_guard");
-      // gstack-timing-ok: ReDoS guard contract requires failing fast under 500ms budget vs 30s timeout
-      expect(wallMs, pattern).toBeLessThan(500);
       assertNoHoldoutLeak(res.record.message);
       assertNoHoldoutLeak(res.stderr);
     }
 
-    // Host-level slowness tripping the 500ms cumulative budget without a single-probe timeout exits 2 (infra).
-    const loaded = loadT05Holdout();
-    expect(loaded.ok).toBe(true);
+    // Sub-50ms per-row backtracking regex that exceeds the 500ms cumulative budget on a healthy host must exit 1 (redos_guard), never exit 2.
+    const slowCumulativeReply = makeT05Reply(
+      makeT05Payload({
+        pattern: String.raw`^(?:[\s\S]?){18}[\s\S]{10}!$|^\[REL\+v\d\.\d{2}\(rc\?\d{2}\)\$\*\d{4}\]$`,
+      }),
+    );
+    const slowCumulativeRes = await gradeT05Direct(slowCumulativeReply);
+    expect(slowCumulativeRes.exitCode).toBe(1);
+    expect(slowCumulativeRes.record.code).toBe("E_PRECHECK_ASSERT");
+    expect(slowCumulativeRes.record.assertion).toBe("redos_guard");
+    assertNoHoldoutLeak(slowCumulativeRes.record.message);
+    assertNoHoldoutLeak(slowCumulativeRes.stderr);
+
+    // Genuine host-level slowness (where linear calibration also exceeds per-row threshold) exits 2 (infra).
     let tick = 0;
     const hostBudgetRes = evaluateT05(T05_RAW.positive.output, loaded.holdout, {
       now: () => {
@@ -328,7 +389,20 @@ describe("regex-discipline eval pack contract (t01-t05, reply_only, zero-LLM t05
     expect(hostBudgetRes.exitCode).toBe(2);
     expect(hostBudgetRes.code).toBe("E_PRECHECK_ERROR");
     expect(hostBudgetRes.assertion).toBe("host_budget_exceeded");
+    expect(hostBudgetRes.message).toContain("cumulative evaluation wall budget exceeded");
     assertNoHoldoutLeak(hostBudgetRes.message);
+
+    // Hard wall-time cap reports hardWallCapMs accurately rather than misreporting elapsed > cumulativeBudgetMs.
+    const hardCapRes = evaluateT05(T05_RAW.positive.output, loaded.holdout, {
+      scriptStartMs: 0,
+      now: () => 6000,
+      cumulativeBudgetMs: 500,
+      hardWallCapMs: 5000,
+    });
+    expect(hardCapRes.exitCode).toBe(2);
+    expect(hardCapRes.code).toBe("E_PRECHECK_ERROR");
+    expect(hardCapRes.assertion).toBe("host_budget_exceeded");
+    expect(hardCapRes.message).toContain("hard wall-time cap exceeded");
   });
 
   test("reply_only runner invariants: blank-reply, scratch-rescue, and t02 asymmetric workspace disk-write detection", async () => {

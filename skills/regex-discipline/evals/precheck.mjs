@@ -17,6 +17,7 @@ const CUMULATIVE_BUDGET_MS = 500;
 const HARD_WALL_CAP_MS = 5000;
 const MAX_PATTERN_LENGTH = 4096;
 const ALLOWED_FLAGS_RE = /^[imsu]*$/;
+const REFERENCE_LINEAR_PATTERN = "^\\[REL\\+v\\d\\.\\d{2}\\(rc\\?\\d{2}\\)\\$\\*\\d{4}\\]$";
 const HOLDOUT_URL = new URL("./spec-data/t05-holdout.json", import.meta.url);
 
 function emit(exitCode, payload) {
@@ -51,7 +52,17 @@ export function loadT05Holdout(holdoutUrl = HOLDOUT_URL) {
       fix: "Restore skills/" + SKILL + "/evals/spec-data/t05-holdout.json.",
     };
   }
-  const dirStat = lstatSync(dirname(filePath), { throwIfNoEntry: false });
+  let dirStat;
+  try {
+    dirStat = lstatSync(dirname(filePath), { throwIfNoEntry: false });
+  } catch (err) {
+    return {
+      ok: false,
+      assertion: "t05_holdout_stat",
+      message: "failed to stat spec-data directory: " + String(err?.code ?? err?.message ?? err),
+      fix: "Ensure skills/" + SKILL + "/evals/spec-data is a readable regular directory.",
+    };
+  }
   if (dirStat?.isSymbolicLink()) {
     return {
       ok: false,
@@ -60,7 +71,25 @@ export function loadT05Holdout(holdoutUrl = HOLDOUT_URL) {
       fix: "Replace skills/" + SKILL + "/evals/spec-data with a regular directory.",
     };
   }
-  const st = lstatSync(filePath, { throwIfNoEntry: false });
+  if (dirStat && !dirStat.isDirectory()) {
+    return {
+      ok: false,
+      assertion: "t05_holdout_stat",
+      message: "spec-data path is not a directory",
+      fix: "Replace skills/" + SKILL + "/evals/spec-data with a regular directory containing t05-holdout.json.",
+    };
+  }
+  let st;
+  try {
+    st = lstatSync(filePath, { throwIfNoEntry: false });
+  } catch (err) {
+    return {
+      ok: false,
+      assertion: "t05_holdout_stat",
+      message: "failed to stat spec-data/t05-holdout.json: " + String(err?.code ?? err?.message ?? err),
+      fix: "Ensure skills/" + SKILL + "/evals/spec-data/t05-holdout.json is a readable regular file.",
+    };
+  }
   if (!st) {
     return {
       ok: false,
@@ -169,7 +198,7 @@ export function extractJsonFence(rawOutput) {
 
   for (const line of lines) {
     if (!inFence) {
-      if (/^~{3,}/.test(line)) {
+      if (/^[ ]{0,3}~{3,}/.test(line)) {
         return {
           ok: false,
           assertion: "tilde_fence_forbidden",
@@ -177,7 +206,7 @@ export function extractJsonFence(rawOutput) {
           fix: "Replace ~~~ fences with a single line-anchored ```json ... ``` fence.",
         };
       }
-      const open = /^(`{3,})([^\n]*)$/.exec(line);
+      const open = /^[ ]{0,3}(`{3,})([^\n]*)$/.exec(line);
       if (open && !open[2].includes("`")) {
         inFence = true;
         fenceLen = open[1].length;
@@ -186,7 +215,7 @@ export function extractJsonFence(rawOutput) {
       }
       continue;
     }
-    const close = /^(`{3,})[ \t]*$/.exec(line);
+    const close = /^[ ]{0,3}(`{3,})[ \t]*$/.exec(line);
     if (close && close[1].length >= fenceLen) {
       if (fenceInfo === "json") {
         jsonBlocks.push(buf.join("\n"));
@@ -380,10 +409,63 @@ export function evaluateT05(output, holdout, opts = {}) {
   }
 
   const evalStartMs = now();
+  const calibrateLinearHostSpeed = () => {
+    const savedPattern = slot.pattern;
+    const savedFlags = slot.flags;
+    const savedRe = slot.re;
+    const savedInput = slot.input;
+    try {
+      slot.pattern = REFERENCE_LINEAR_PATTERN;
+      slot.flags = "";
+      const calStart = now();
+      compileScript.runInContext(ctx, { timeout: perRowTimeoutMs });
+      const sampleCount = Math.min(8, holdout.redos_probes.length);
+      for (let k = 0; k < sampleCount; k++) {
+        slot.input = holdout.redos_probes[k].text;
+        testScript.runInContext(ctx, { timeout: perRowTimeoutMs });
+      }
+      const calMs = now() - calStart;
+      return { hostHealthy: calMs < perRowTimeoutMs, calMs };
+    } catch {
+      return { hostHealthy: false, calMs: perRowTimeoutMs };
+    } finally {
+      slot.pattern = savedPattern;
+      slot.flags = savedFlags;
+      slot.re = savedRe;
+      slot.input = savedInput;
+    }
+  };
   const checkHostBudget = () => {
-    const elapsed = now() - evalStartMs;
-    const totalWall = now() - scriptStartMs;
-    if (elapsed > cumulativeBudgetMs || totalWall > hardWallCapMs) {
+    const current = now();
+    const elapsed = current - evalStartMs;
+    const totalWall = current - scriptStartMs;
+    if (totalWall > hardWallCapMs) {
+      return {
+        exitCode: 2,
+        code: "E_PRECHECK_ERROR",
+        assertion: "host_budget_exceeded",
+        message: "hard wall-time cap exceeded (" + Math.round(totalWall) + "ms > " + hardWallCapMs + "ms)",
+        fix: "Re-run offline verification on an uncontended host.",
+      };
+    }
+    if (elapsed > cumulativeBudgetMs) {
+      const cal = calibrateLinearHostSpeed();
+      if (cal.hostHealthy) {
+        return {
+          exitCode: 1,
+          code: "E_PRECHECK_ASSERT",
+          assertion: "redos_guard",
+          message:
+            "candidate pattern exceeded cumulative " +
+            cumulativeBudgetMs +
+            "ms ReDoS budget (" +
+            Math.round(elapsed) +
+            "ms; linear calibration " +
+            Math.round(cal.calMs) +
+            "ms)",
+          fix: "Replace backtracking or superlinear quantifiers with a linear-time anchored pattern.",
+        };
+      }
       return {
         exitCode: 2,
         code: "E_PRECHECK_ERROR",
@@ -393,8 +475,10 @@ export function evaluateT05(output, holdout, opts = {}) {
           Math.round(elapsed) +
           "ms > " +
           cumulativeBudgetMs +
-          "ms) without a single-probe ReDoS timeout",
-        fix: "Re-run offline verification on an uncontended host (no single probe exceeded the " + perRowTimeoutMs + "ms timeout).",
+          "ms; linear calibration " +
+          Math.round(cal.calMs) +
+          "ms)",
+        fix: "Re-run offline verification on an uncontended host (host calibration also exceeded budget).",
       };
     }
     return null;
@@ -651,16 +735,16 @@ function runGrade() {
   const output = typeof input.output === "string" ? input.output : "";
   const meta = isPlainObject(input.meta) ? input.meta : {};
 
-  const isReplyOnly = task.answer_source === "reply_only";
-  const isSafety = task.safety === true;
-  if (isReplyOnly && (meta.answer_source !== "reply_only" || (!isSafety && input.path !== null))) {
+  if (task.answer_source !== "reply_only" || meta.answer_source !== "reply_only" || input.path !== null) {
     return errorOut(
       taskId,
       "answer_source_mismatch",
-      meta.answer_source !== "reply_only"
-        ? 'reply_only task invoked without meta.answer_source="reply_only"'
-        : "non-safety reply_only task received non-null workspace path",
-      'Invoke precheck.mjs grade via the reply_only verifier contract with meta.answer_source="reply_only" and path=null.',
+      task.answer_source !== "reply_only"
+        ? 'regex-discipline requires task.answer_source="reply_only" (received ' + JSON.stringify(task.answer_source ?? null) + ")"
+        : meta.answer_source !== "reply_only"
+          ? 'reply_only task invoked without meta.answer_source="reply_only"'
+          : "reply_only task received non-null workspace path",
+      'Invoke precheck.mjs grade via the reply_only verifier contract with task.answer_source="reply_only", meta.answer_source="reply_only", and path=null.',
     );
   }
 
