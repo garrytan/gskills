@@ -41,6 +41,9 @@ export const CLAUDE_PATH_LOAD_LINE = 'To use one, open the SKILL.md at its path 
 export const HERMES_PATH_LOAD_LINE = 'To use one, open the SKILL.md at its path with read_file and follow it.';
 export const OPENCLAW_GSKILLS_READ_LINE = 'Load: gskills_read({id}).';
 export const OPENCLAW_PATH_GSKILLS_READ_LINE = 'Load: read(path); else gskills_read({id}).';
+export const SKILL_DIR_FOOTER_NOTE = '<this-skill-dir> = dirname(path).';
+export const SKILL_DIR_FOOTER_NOTE_NATIVE = '<this-skill-dir> = loaded skill dir.';
+export const OPENCLAW_SKILL_DIR_NOTE = '<this-skill-dir> = dirname(path).';
 const OPENCLAW_SKILLS_READ_FIRST = 'Load: skills_read({name}) (via dispatch_action if unlisted).';
 const PATH_HARNESSES = new Set<string>(['codex', 'openclaw', 'pi', 'cursor', 'gemini', 'muse']);
 const COMPOSE_PATH_HARNESSES = new Set<string>(['codex', 'openclaw', 'pi', 'cursor', 'claude-code', 'gemini', 'muse']);
@@ -165,6 +168,24 @@ export function loadLine(
   return LOAD_LINES[(harness as Harness) ?? 'default'] ?? LOAD_LINES.default;
 }
 
+function lineShowsPath(s: BlockLine, harness: string | undefined, pathRouted?: boolean): boolean {
+  if (!s.path) return false;
+  if (pathRouted) return true;
+  if (!harness) return false;
+  const isComposed = Boolean(s.composedBy?.length || s.isComposedParent || s.incompleteRequired);
+  return isComposed ? COMPOSE_PATH_HARNESSES.has(harness) : PATH_HARNESSES.has(harness);
+}
+
+function withSkillDirFooter(
+  baseLoad: string,
+  lines: readonly BlockLine[],
+  opts: { harness?: string; loadHint?: string; pathRouted?: boolean },
+): string {
+  if (opts.loadHint) return baseLoad;
+  const hasPath = lines.some(l => lineShowsPath(l, opts.harness, opts.pathRouted));
+  return `${baseLoad} ${hasPath ? SKILL_DIR_FOOTER_NOTE : SKILL_DIR_FOOTER_NOTE_NATIVE}`;
+}
+
 function formatEnvelope(rendered: readonly string[], load: string, header: string = HEADER): string {
   return ['<relevant_skills>', header, ...rendered, load, '</relevant_skills>'].join('\n');
 }
@@ -218,7 +239,7 @@ export function renderBlock(
     const target = Math.min(opts.cap, OPENCLAW_BLOCK_TOKEN_TARGET);
     for (let kept = lines.length; kept > 0; kept--) {
       const slice = lines.slice(0, kept);
-      const load = loadLine(opts.harness, opts.loadHint, { readRoot: opts.readRoot, paths: slice.map(l => l.path), pathRouted: opts.pathRouted });
+      const load = withSkillDirFooter(loadLine(opts.harness, opts.loadHint, { readRoot: opts.readRoot, paths: slice.map(l => l.path), pathRouted: opts.pathRouted }), slice, opts);
       const fit = fitOpenclawBlock(slice, load, target, opts.cap, kept === 1);
       if (fit) return { ...fit, kept };
     }
@@ -226,20 +247,27 @@ export function renderBlock(
   }
   const lineOpts = opts.pathRouted ? { includePath: true } : undefined;
   const rendered = lines.map(l => suggestionLine(l, opts.harness, undefined, lineOpts));
+  const isPathHarness = Boolean(opts.pathRouted || (opts.harness && PATH_HARNESSES.has(opts.harness)));
   for (let kept = rendered.length; kept > 0; kept--) {
-    const load = loadLine(opts.harness, opts.loadHint, { readRoot: opts.readRoot, paths: lines.slice(0, kept).map(l => l.path), pathRouted: opts.pathRouted });
+    const slice = lines.slice(0, kept);
+    const load = withSkillDirFooter(loadLine(opts.harness, opts.loadHint, { readRoot: opts.readRoot, paths: slice.map(l => l.path), pathRouted: opts.pathRouted }), slice, opts);
     const block = formatEnvelope(rendered.slice(0, kept), load);
     const tokens = estimateTokens(block);
     if (tokens <= opts.cap) return { block, tokens, kept };
-  }
-  if (opts.pathRouted && lines.length > 0) {
-    const first = lines[0]!;
-    const load = loadLine(opts.harness, opts.loadHint, { readRoot: opts.readRoot, paths: [first.path], pathRouted: true });
-    for (const chars of [OPENCLAW_SUMMARY_MAX_CHARS, OPENCLAW_SUMMARY_MIN_CHARS, 0]) {
-      const block = formatEnvelope([suggestionLine(first, opts.harness, chars, lineOpts)], load);
-      const tokens = estimateTokens(block);
-      if (tokens <= opts.cap) return { block, tokens, kept: 1 };
+    if (isPathHarness) {
+      for (const chars of [OPENCLAW_SUMMARY_MAX_CHARS, OPENCLAW_SUMMARY_MIN_CHARS]) {
+        const compact = formatEnvelope(slice.map(l => suggestionLine(l, opts.harness, chars, lineOpts)), load);
+        const compactTok = estimateTokens(compact);
+        if (compactTok <= opts.cap) return { block: compact, tokens: compactTok, kept };
+      }
     }
+  }
+  if (isPathHarness && lines.length > 0) {
+    const first = lines[0]!;
+    const load = withSkillDirFooter(loadLine(opts.harness, opts.loadHint, { readRoot: opts.readRoot, paths: [first.path], pathRouted: opts.pathRouted }), [first], opts);
+    const block = formatEnvelope([suggestionLine(first, opts.harness, 0, lineOpts)], load);
+    const tokens = estimateTokens(block);
+    if (tokens <= opts.cap) return { block, tokens, kept: 1 };
   }
   return { block: '', tokens: 0, kept: 0 };
 }
@@ -297,7 +325,7 @@ function composedLoadLine(
   lines: readonly BlockLine[],
   opts: { harness?: string; loadHint?: string; readRoot?: string; pathRouted?: boolean },
 ): string {
-  const base = loadLine(opts.harness, opts.loadHint, { readRoot: opts.readRoot, paths: lines.map(l => l.path), pathRouted: opts.pathRouted });
+  const base = withSkillDirFooter(loadLine(opts.harness, opts.loadHint, { readRoot: opts.readRoot, paths: lines.map(l => l.path), pathRouted: opts.pathRouted }), lines, opts);
   const hasRequiredChild = lines.some(l => Boolean(l.composedBy?.length) && l.composeMode === 'required');
   const hasIncomplete = lines.some(l => Boolean(l.incompleteRequired));
   const parts = [base];
@@ -332,10 +360,12 @@ export function renderBlockGroups(
   const target = Math.min(opts.cap, OPENCLAW_BLOCK_TOKEN_TARGET);
   const lineOpts = opts.pathRouted ? { includePath: true } : undefined;
 
-  const tryFitNonOpenclaw = (lines: readonly BlockLine[], load: string): { block: string; tokens: number } | null => {
+  const tryFitNonOpenclawFull = (lines: readonly BlockLine[], load: string): { block: string; tokens: number } | null => {
     const full = formatEnvelope(lines.map(l => suggestionLine(l, opts.harness, undefined, lineOpts)), load);
     const fullTok = estimateTokens(full);
-    if (fullTok <= opts.cap) return { block: full, tokens: fullTok };
+    return fullTok <= opts.cap ? { block: full, tokens: fullTok } : null;
+  };
+  const tryFitNonOpenclawCompact = (lines: readonly BlockLine[], load: string): { block: string; tokens: number } | null => {
     const compact16 = formatEnvelope(lines.map(l => suggestionLine(l, opts.harness, OPENCLAW_SUMMARY_MIN_CHARS, lineOpts)), load);
     const tok16 = estimateTokens(compact16);
     if (tok16 <= opts.cap) return { block: compact16, tokens: tok16 };
@@ -344,7 +374,13 @@ export function renderBlockGroups(
     if (bareTok <= opts.cap) return { block: bare, tokens: bareTok };
     return null;
   };
+  const tryFitNonOpenclaw = (lines: readonly BlockLine[], load: string): { block: string; tokens: number } | null =>
+    tryFitNonOpenclawFull(lines, load) ?? tryFitNonOpenclawCompact(lines, load);
 
+  // Preserve Group 1 full summaries/cues ahead of trailing groups only when Group 1 itself has required composed helpers.
+  const protectPrimaryCompose = !isOpenclaw && groups[0]!.requiredChildren.length > 0;
+
+  // Pass 1: fit as many groups as possible (full-only when protecting a composed Group 1; full -> compact16 -> bare otherwise).
   for (let keptGroups = groups.length; keptGroups > 0; keptGroups--) {
     const sub = groups.slice(0, keptGroups);
     const hasOpt = sub.some(g => g.optionalChildren.length > 0);
@@ -354,13 +390,35 @@ export function renderBlockGroups(
       const load = composedLoadLine(lines, opts);
       const fit = isOpenclaw
         ? fitOpenclawBlock(lines, load, target, opts.cap, keptGroups === 1)
-        : tryFitNonOpenclaw(lines, load);
+        : (protectPrimaryCompose ? tryFitNonOpenclawFull(lines, load) : tryFitNonOpenclaw(lines, load));
       if (fit) {
         return {
           ...fit,
           keptGroups,
           keptLines: lines,
           evictedPrimaries: groups.slice(keptGroups).map(g => g.primary.id),
+          droppedOptionalIds,
+          blockCapDeferredPrimaries: [],
+        };
+      }
+    }
+  }
+
+  // Pass 2 (non-OpenClaw composed Group 1): Group 1 alone exceeded cap at full detail — try compact16 then bare while keeping required helpers atomic.
+  if (protectPrimaryCompose) {
+    const sub = groups.slice(0, 1);
+    const hasOpt = sub[0]!.optionalChildren.length > 0;
+    const modes = hasOpt ? [true, false] : [false];
+    for (const withOpt of modes) {
+      const { lines, droppedOptionalIds } = flattenBlockGroups(sub, withOpt);
+      const load = composedLoadLine(lines, opts);
+      const fit = tryFitNonOpenclawCompact(lines, load);
+      if (fit) {
+        return {
+          ...fit,
+          keptGroups: 1,
+          keptLines: lines,
+          evictedPrimaries: groups.slice(1).map(g => g.primary.id),
           droppedOptionalIds,
           blockCapDeferredPrimaries: [],
         };
