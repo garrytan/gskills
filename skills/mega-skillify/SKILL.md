@@ -33,7 +33,7 @@ composes:
 # Mega-Skillify
 
 **Quick Start:** *"Run mega-skillify for <domain>: study 8 exemplars, build a skill, write <brief>."*
-Pre-write **Preflight Card**: mode, `max_calls`, paths, `est_usd: "unknown"` (`"$0 judge API spend (host tokens only)"` in Research-Only).
+Pre-write **Preflight Card**: mode, `max_calls`, paths, `est_usd: "unknown"` (`"$0 judge API spend (host tokens)"` in Research-Only).
 End: `MEGA_SKILLIFY_STATUS: PASSED | PASSED_LINKS_UNCONFIRMED | FAILED_BAR | RESEARCH_ONLY | INCOMPLETE | BLOCKED | ERROR code=<GSKILLS_MS_*> run=<run-dir>`.
 Refs: [references/templates.md](references/templates.md), [ERRORS.md](ERRORS.md).
 
@@ -72,10 +72,10 @@ AUDIT_SCRIPT="$(resolve_gskills_script skill-security-audit audit-skill.mjs || t
 
 ## Phase 0: Preflight
 
-1. Validate slugs `^[a-z0-9]+(?:-[a-z0-9]+)*$` (`GSKILLS_MS_INVALID_SLUG`); mint `run_id=<YYYYMMDD-HHMMSS>-<slug>-<4hex>`; create `RUN_DIR`; write 5-line brief to `$RUN_DIR/brief.md`.
-2. Check collisions pre-write (`side_effects: none`). Never leave `.bak` in workspace; backups go in `$RUN_DIR/backups/` refusing symlinks (`GSKILLS_MS_CONFLICT`).
+1. Validate slugs `^[a-z0-9]+(?:-[a-z0-9]+)*$` (`GSKILLS_MS_INVALID_SLUG`); mint `run_id=<YYYYMMDD-HHMMSS>-<slug>-<4hex>`; mkdir `RUN_DIR`; write brief to `$RUN_DIR/brief.md`.
+2. Check collisions pre-write (`side_effects: none`). No `.bak` in workspace; backups go in `$RUN_DIR/backups/` refusing symlinks (`GSKILLS_MS_CONFLICT`).
 3. Apply `cross-modal-eval` privacy rules: private input asks or picks `RESEARCH_ONLY` unattended (`GSKILLS_MS_PRIVACY_HOLD`).
-4. Require `CHECK_LINKS_SCRIPT` and `CITE_SCRIPT` (`GSKILLS_MS_LINK_GATE_MISSING`).
+4. Require `CHECK_LINKS_SCRIPT` + `CITE_SCRIPT` (`GSKILLS_MS_LINK_GATE_MISSING`).
 5. If `mode != research-only`: absent `EVAL_SCRIPT` -> `GSKILLS_MS_EVAL_MISSING` (`BLOCKED` if `hardened`, else `RESEARCH_ONLY` in `auto`/consent). Else run `node "$EVAL_SCRIPT" --plan --task "<>=20 chars>" --work "$RUN_DIR/brief.md"` only to check keys/judges and freeze `{task, dimensions, bar, judges}` in `run.json` (never reuse `brief.md`'s `plan_sha256`). Print `max_calls` (`(2+max_cycles)*judges`, <=1 retry/run), roster, `est_usd: "unknown"`.
 
 ## Phase 1: Playbook (Asset 1)
@@ -98,10 +98,10 @@ AUDIT_SCRIPT="$(resolve_gskills_script skill-security-audit audit-skill.mjs || t
 
 1. Run `node "$CITE_SCRIPT"` with `--registry "$RUN_DIR/cites.json"`: `add <key> <url>`, draft `{{cite:key}}`, `render <draft> --out "$RUN_DIR/deliverable.md"`, `check "$RUN_DIR/deliverable.md"`; keep `claim-ledger.json` ([references/templates.md](references/templates.md); never average conflicting denominators; gaps=`DATA_GAP`). Label **"source-cited"**.
 2. Pre-judge gates: run K-Law checks (`deliverable-c<N>.klaw.json`, <=2 repairs -> `GSKILLS_MS_KLAW_FAIL`) and offline `node "$CHECK_LINKS_SCRIPT" "$RUN_DIR/deliverable.md"` (blocks `www.` creds/internal hosts pre-API; exit `1` -> <=2 repairs -> `GSKILLS_MS_LINKS_BLOCKING`).
-3. If `cross-modal-eval` active: check remaining `max_calls` before each cycle/retry; snapshot `$RUN_DIR/candidates/<sha8>/deliverable.md`, `cd "$RUN_DIR"`, run per-snapshot `--plan` on `--work candidates/<sha8>/deliverable.md` with frozen `{task, dimensions, bar, judges}`. Pre-`C0`, print chars+`calls` (`est_usd: "unknown"`; `--plan` exit `4` cap -> `GSKILLS_MS_EVAL_TOO_LARGE`). Pass `--expect-plan-sha256` to live `eval.mjs` (`0600` `eval-c<N>.json`); dispatch via [references/templates.md](references/templates.md). Never promote `pass: false` over `pass: true`; final `pass: false` -> `FAILED_BAR`.
+3. If `cross-modal-eval` active: check `max_calls` before each cycle/retry; snapshot `$RUN_DIR/candidates/<sha8>/deliverable.md`, `cd "$RUN_DIR"`, run per-snapshot `--plan` on `--work candidates/<sha8>/deliverable.md` with frozen `{task, dimensions, bar, judges}`. Pre-`C0`, print chars+`calls` (`est_usd: "unknown"`; exit `4` cap -> `GSKILLS_MS_EVAL_TOO_LARGE`). Pass `--expect-plan-sha256` to live `eval.mjs` (`0600` `eval-c<N>.json`); dispatch via [references/templates.md](references/templates.md). Never promote `pass: false` over `pass: true`; final `pass: false` -> `FAILED_BAR`.
 
 ## Phase 4: Link Gate, Freeze & Receipt
 
-1. **Link check pre-freeze:** unattended private or post-`GSKILLS_MS_PRIVACY_HOLD` runs offline without `--live` unless `live_links: on` (`GSKILLS_MS_LIVE_LINKS_SKIPPED`); else `--live`. Exit `1` -> <=2 repairs (update `cites.json`+`claim-ledger.json`, rerun `cite.mjs render`/`check` + K-Laws, log post-eval repair in `receipt.json`) -> `GSKILLS_MS_LINKS_BLOCKING`; exit `2` -> `GSKILLS_MS_LINK_GATE_MISSING`. Log `checked`/`unconfirmed`/`blocking`; exit `0` with `0` live-confirmed -> `PASSED_LINKS_UNCONFIRMED`.
-2. **Freeze:** Copy generated assets (3 Full; deliverable only in Reuse, logging skill digest) to `$RUN_DIR/final/`, write `final-manifest.json`, copy to targets, verify SHA-256s (`GSKILLS_MS_DIGEST_MISMATCH`). Disclose every `CONFLICT` or halt `INCOMPLETE`.
+1. **Link check pre-freeze:** if `live_links: off`, or (unattended private or post-`GSKILLS_MS_PRIVACY_HOLD` without `live_links: on`), run offline without `--live` (`GSKILLS_MS_LIVE_LINKS_SKIPPED`); else `--live`. Exit `1` -> <=2 repairs (update `cites.json`+`claim-ledger.json`, rerun `cite.mjs render`/`check` + K-Laws, log repair in `receipt.json`) -> `GSKILLS_MS_LINKS_BLOCKING`; exit `2` -> `GSKILLS_MS_LINK_GATE_MISSING`. Log `checked`/`unconfirmed`/`blocking`; exit `0` with `0` live-confirmed -> `PASSED_LINKS_UNCONFIRMED`.
+2. **Freeze:** Copy outputs (3 Full; deliverable only in Reuse, logging skill digest) to `$RUN_DIR/final/`, write `final-manifest.json`, copy to targets, verify SHA-256s (`GSKILLS_MS_DIGEST_MISMATCH`). Disclose every `CONFLICT` or halt `INCOMPLETE`.
 3. Write `$RUN_DIR/receipt.json`; emit `MEGA_SKILLIFY_STATUS:` (`code=GSKILLS_MS_OK` on pass).

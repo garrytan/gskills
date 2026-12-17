@@ -34,7 +34,7 @@ Allowed `status`: `CITED | CONFLICT | UNAVAILABLE`. Never average conflicting de
 | Live | 4 | inspect stderr | `GSKILLS_MS_EVAL_USAGE` (`ERRORS.md#gskills_ms_eval_usage`): distinguish missing key on resume vs usage/plan mismatch; halt |
 | Live | 1,2 | `aggregate.complete === false` | `GSKILLS_MS_PANEL_INCOMPLETE` (`ERRORS.md#gskills_ms_panel_incomplete`): max 1 transient retry/run (`-retry1.json`) within `max_calls`; never retry refusal/bad JSON or baseline incomplete `C0` |
 | Live | 2 | `complete === true`, `baseline.reason` drift | `GSKILLS_MS_BASELINE_DRIFT` (`ERRORS.md#gskills_ms_baseline_drift`): ask once interactively; unattended halt `INCOMPLETE` |
-| Live | 2 | `complete === true`, `overall < prior.overall` or dim drop `>0.5` | `GSKILLS_MS_REGRESSION` (`ERRORS.md#gskills_ms_regression`): promote if `prior.pass===false && current.pass===true` with no drift or dim drop `>0.5`; else keep prior best |
+| Live | 2 | `complete === true`, `overall < prior.overall` or dim drop `>0.5` | `GSKILLS_MS_REGRESSION` (`ERRORS.md#gskills_ms_regression`): promote if `prior.pass===false && current.pass===true` with no drift; else keep prior best |
 | Live | 1 | `complete === true && pass === false` | `GSKILLS_MS_BELOW_BAR` (`ERRORS.md#gskills_ms_below_bar`): never promote over `pass: true`; promote only if no passing candidate & `overall > prior.overall`; final `pass: false` -> `FAILED_BAR` |
 | Live | 0 | `complete === true && pass === true` | `GSKILLS_MS_OK` (`ERRORS.md#gskills_ms_ok`): promote if no passing candidate or `overall > prior.overall` with no dim drop `>0.5` |
 

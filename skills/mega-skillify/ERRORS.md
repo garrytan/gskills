@@ -49,13 +49,13 @@ Deliverable >400,000 chars unattended | 0 judge calls | trim or `RESEARCH_ONLY` 
 `compareBaseline` revision/config drift | receipt saved | interactive ask once; unattended halt | `INCOMPLETE`
 
 ### GSKILLS_MS_REGRESSION
-Overall drop or dim drop >0.5 | receipt saved | keep prior best | within `max_cycles`
+Overall/dim drop >0.5 | receipt saved | promote if first pass w/o drift, else keep prior | within `max_cycles`
 
 ### GSKILLS_MS_BELOW_BAR
 Complete panel `pass === false` | receipt saved | revise; never promote over `pass: true` | final -> `FAILED_BAR`
 
 ### GSKILLS_MS_LIVE_LINKS_SKIPPED
-Offline link check (private unattended) | 0 HTTP | `live_links: on` when safe | `PASSED_LINKS_UNCONFIRMED`
+Offline link check (`live_links: off` or private unattended) | 0 HTTP | `live_links: on` when safe | `PASSED_LINKS_UNCONFIRMED`
 
 ### GSKILLS_MS_LINKS_BLOCKING
 `check-links.mjs` exit 1 (2 repairs) | freeze aborted | fix/remove bad links | `INCOMPLETE`

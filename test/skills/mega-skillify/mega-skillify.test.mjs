@@ -380,7 +380,12 @@ describe('mega-skillify — cross-harness script execution from non-repo temp CW
     expect(priorFailing.aggregate).toMatchObject({ complete: true, pass: false, overall: 8.4, failing: ['D5'] });
     expect(currentPassing.aggregate).toMatchObject({ complete: true, pass: true, overall: 8.38, failing: [] });
     expect(compareBaseline(currentPassing, priorFailing).status).toBe('regression');
-    expect(TEMPLATES_MD).toContain('prior.pass===false && current.pass===true');
+    const passingWithDimTradeoff = mk5([8, 9, 9, 9, 8]);
+    expect(passingWithDimTradeoff.aggregate).toMatchObject({ complete: true, pass: true, overall: 8.6, failing: [] });
+    expect(compareBaseline(passingWithDimTradeoff, priorFailing).status).toBe('regression');
+    expect(TEMPLATES_MD).toContain('promote if `prior.pass===false && current.pass===true` with no drift;');
+    // Capy review Round 1 regression: live_links: off takes unconditional precedence over --live
+    expect(SKILL_MD).toContain('if `live_links: off`, or (unattended private or post-`GSKILLS_MS_PRIVACY_HOLD` without `live_links: on`), run offline without `--live`');
 
     const improvedPass = mkReceipt([8, 8], [8, 8]);
     expect(improvedPass.aggregate).toMatchObject({ complete: true, pass: true, overall: 8 });
