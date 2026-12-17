@@ -192,6 +192,20 @@ test("a missing provider key is named", async () => {
   await expect(askModel("writer", "hello", { roster, env: {}, fetchImpl: stub([200, {}]).impl })).rejects.toBeInstanceOf(MissingEnvError);
 });
 
+test("preparedRequest skips the roster image check even when images are passed to askModel", async () => {
+  const img = { mediaType: "image/png", data: "iVBORw0KGgo=" };
+  const model = { id: "sample-vision", provider: "anthropic", images: true };
+  const preparedRequest = prepareRequest(model, "describe", { images: [img], maxTokens: 1024 });
+  const { impl, calls } = stub([200, { stop_reason: "end_turn", content: [{ type: "text", text: "seen" }] }]);
+  const res = await askModel(model.id, "ignored", { preparedRequest, images: [img], env: KEYS, fetchImpl: impl });
+  expect(res).toEqual({ ok: true, model: model.id, text: "seen" });
+  expect(calls).toHaveLength(1);
+  expect(JSON.stringify(calls[0].body)).toContain('"type":"image"');
+  const noImgRoster = { models: { "text-only": { provider: "openai", label: "Text Only" } }, roles: { writer: "text-only", judge: "text-only" }, panel: ["text-only"] };
+  const rejected = await askModel("text-only", "describe", { images: [img], roster: noImgRoster, env: KEYS, fetchImpl: impl });
+  expect(rejected).toEqual({ ok: false, model: "text-only", error: "Text Only does not take images; pick a role whose model does" });
+});
+
 test("the roster file and helper hold no second-choice route", () => {
   const text = readFileSync(new URL("../../config/models.json", import.meta.url), "utf8") + readFileSync(new URL("../../lib/models.mjs", import.meta.url), "utf8");
   for (const word of ["fallback", "failover", "backup", "alternate"]) expect(text.toLowerCase()).not.toContain(word);

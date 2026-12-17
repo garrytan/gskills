@@ -1151,3 +1151,92 @@ describe("essay-review: complete vs interrupted review evidence (offline)", () =
     }
   });
 });
+
+describe("essay-review: metadata sanitizer isolation and linear-time redaction", () => {
+  test("draft echoes do not break bundled model selection, default --out, --recorded-by, or numbered lists", async () => {
+    const { planReview, runReview } = await import("../../../skills/essay-review/scripts/review.mjs");
+    for (const draft of [
+      "Public thesis with [PRIVATE]5[/PRIVATE] redacted.",
+      "Public thesis with [PRIVATE]3[/PRIVATE] and [PRIVATE]6.3[/PRIVATE] redacted.",
+      "Public thesis with [PRIVATE]opus[/PRIVATE] redacted.",
+      "Public thesis with [PRIVATE 3]hidden detail[/PRIVATE] redacted.",
+    ]) {
+      const plan = planReview(draft, { env: ENV });
+      expect(plan.ok).toBe(true);
+      expect(plan.reviewers.map((r) => r.id)).toEqual(["claude-opus-5-5", "gpt-6.3-astra"]);
+      expect(plan.reviewers.map((r) => r.label)).toEqual(["Claude Opus 5.5", "GPT-6.3 Astra"]);
+    }
+
+    const numberedDraft = "1. First argument.\n2. Second argument.\n[PRIVATE 1]hidden item[/PRIVATE]\n[PRIVATE Project-Alpha]secret scope[/PRIVATE]\nPublic repeat of Project-Alpha.";
+    const numberedPlan = planReview(numberedDraft, { env: ENV, roster: ROSTER, printRedacted: true });
+    expect(numberedPlan.ok).toBe(true);
+    expect(numberedPlan.redacted_preview).toContain("1. First argument.");
+    expect(numberedPlan.redacted_preview).toContain("2. Second argument.");
+    expect(numberedPlan.redacted_preview).not.toContain("Project-Alpha");
+    const numberedRun = await approvedRun(numberedDraft, {
+      env: ENV,
+      roster: ROSTER,
+      ask: async (id) => ({ ok: true, served: id, text: "1. FACTUAL ERRORS: none\n2. WEAK ARGUMENTS: Project-Alpha detail." }),
+    });
+    expect(numberedRun.ok).toBe(true);
+    expect(numberedRun.reviews[0].served).toBe("o-1");
+    expect(numberedRun.reviews[0].text).toContain("1. FACTUAL ERRORS: none");
+    expect(numberedRun.reviews[0].text).not.toContain("Project-Alpha");
+
+    const cliDraft = "Public essay redacting [PRIVATE]review[/PRIVATE] and [PRIVATE]writer[/PRIVATE].";
+    await scenario(async (s) => {
+      s.onSend = (url) => reply(url, "1. FACTUAL ERRORS: clean prose.");
+      const prevCwd = process.cwd();
+      process.chdir(s.root);
+      try {
+        const planned = await s.cli(s.file, "--plan", "--plan-out", s.planFile);
+        expect(planned.code).toBe(0);
+        const prefix = planned.data.approval_digest.slice(7, 15);
+        const badBy = await s.cli(s.file, "--record-consent", s.path, "--plan-in", s.planFile, "--confirm-digest", prefix, "--recorded-by", ENV.OPENAI_API_KEY);
+        expect(badBy.code).toBe(2);
+        expect(badBy.stderr).toContain("E_CONSENT_INVALID");
+        const rec = await s.cli(s.file, "--record-consent", s.path, "--plan-in", s.planFile, "--confirm-digest", prefix, "--recorded-by", "writer");
+        expect(rec.code).toBe(0);
+        const badOut = await s.cli(s.file, "--consent", s.path, "--out", ENV.OPENAI_API_KEY);
+        expect(badOut.code).toBe(2);
+        expect(badOut.stderr).toContain("E_OUT_SYMLINK_OR_LOCKED");
+        const shipped = await s.cli(s.file, "--consent", s.path);
+        expect(shipped.code).toBe(0);
+        expect(shipped.data.ok).toBe(true);
+        expect(existsSync(join(s.root, "review", "summary.json"))).toBe(true);
+      } finally {
+        process.chdir(prevCwd);
+      }
+    }, cliDraft);
+
+    const exactServed = await approvedRun("Public draft [PRIVATE]5[/PRIVATE].", {
+      env: ENV,
+      ask: async (id) => ({ ok: true, served: id, text: "1. FACTUAL ERRORS: clear prose." }),
+    });
+    expect(exactServed.ok).toBe(true);
+    expect(exactServed.reviews.map((r) => r.served)).toEqual(["claude-opus-5-5", "gpt-6.3-astra"]);
+  });
+
+  test("redaction and reply scanning stay linear on large drafts, unclosed comments, and pathological blockquotes", async () => {
+    const { planReview, prepareReview } = await import("../../../skills/essay-review/scripts/review.mjs");
+    const t0 = performance.now();
+
+    const large = "Public prose paragraph. ".repeat(8000) + "[PRIVATE]secret-token[/PRIVATE]";
+    const plan = planReview(large, { env: ENV, roster: ROSTER });
+    expect(plan.ok).toBe(true);
+
+    const comments = "<!--".repeat(50000);
+    const commentPlan = planReview(comments, { env: ENV, roster: ROSTER });
+    expect(commentPlan.ok).toBe(false);
+    expect(commentPlan.code).toBe("E_DRAFT_EMPTY_AFTER_REDACTION");
+
+    const prepared = prepareReview("Public draft citing \\[PRIVATE] literal.", { env: ENV, roster: ROSTER });
+    expect(prepared.ok).toBe(true);
+    const spaceQuote = prepared.reply(">" + " ".repeat(50000) + "\nValid critique line.");
+    expect(spaceQuote.usable).toBe(true);
+    const repeatTerminal = prepared.reply("Valid critique. " + "quote: [private] ".repeat(5000) + "end.");
+    expect(repeatTerminal.usable).toBe(false);
+
+    expect(performance.now() - t0).toBeLessThan(2000);
+  });
+});

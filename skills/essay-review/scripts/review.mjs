@@ -117,10 +117,27 @@ const LINK = new RegExp("^" + TARGET.source);
 const DESTINATION = new RegExp("\\]" + TARGET.source, "g");
 const LIST = /^(?:[ \t>]|(?:\d+[.)]|[-+*]|\[[ xX]\])(?=[ \t]|$))+/;
 
+function stripHtmlComments(text) {
+  let open = text.indexOf("<!--");
+  if (open === -1) return text;
+  const parts = [];
+  let pos = 0;
+  while (open !== -1) {
+    const close = text.indexOf("-->", open + 4);
+    if (close === -1) break;
+    parts.push(text.slice(pos, open), " ");
+    pos = close + 3;
+    open = text.indexOf("<!--", pos);
+  }
+  if (!pos) return text;
+  parts.push(text.slice(pos));
+  return parts.join("");
+}
+
 function hasWriting(publicText) {
-  const visible = publicText.replace(DESTINATION, "]()")
-    .replace(/^[ \t>]*\[[^\]\r\n]+\]:[ \t]+\S+.*$/gm, "")
-    .replace(/<!--[\s\S]*?-->|<\/?[a-z][\w-]*(?:\s[^<>]*)?\/?>/gi, " ");
+  const visible = stripHtmlComments(publicText.replace(DESTINATION, "]()")
+    .replace(/^[ \t>]*\[[^\]\r\n]+\]:[ \t]+\S+.*$/gm, ""))
+    .replace(/<\/?[a-z][\w-]*(?:\s[^<>]*)?\/?>/gi, " ");
   return visible.split(/\r\n?|\n/).some((line) => {
     const content = line.replace(LIST, "");
     return !/^(?:`{3,}|~{3,})/.test(content) && /[\p{L}\p{N}]/u.test(content);
@@ -132,7 +149,7 @@ function quotedRanges(raw, copies) {
   if (!copies.length) return ranges;
   const known = (text) => copies.some((copy) => copy.includes(text));
   for (const pattern of [/"([^"\r\n]+)"/g, /“([^“”]+)”/g, /`([^`]+)`/g, /‘([^‘’]+)’/g, /(?<!\w)'([^']+)'(?!\w)/g,
-    />[ \t]*([^>\r\n]*?(?:\[|<!--)\s*\/?private\b[^\r\n]*)$/gim]) {
+    />[ \t]*(?=\S)([^>\r\n]*?(?:\[|<!--)[ \t]*\/?private\b[^\r\n]*)$/gim]) {
     for (const m of raw.matchAll(pattern)) {
       const excerpt = m[1].trim();
       if (/private/i.test(excerpt) && known(excerpt)) {
@@ -140,9 +157,15 @@ function quotedRanges(raw, copies) {
       }
     }
   }
-  const terminal = /(?:\bquote:\s*\[private\][\s.,!?;]*)+$/i.exec(raw);
-  if (terminal && [...terminal[0].matchAll(/\[private\]/gi)].every(([tag]) => known(tag))) {
-    ranges.push({ start: terminal.index, end: raw.length });
+  let terminalStart = raw.length;
+  const terminalMatches = [...raw.matchAll(/\bquote:\s*\[private\][\s.,!?;]*/gi)];
+  for (let i = terminalMatches.length - 1; i >= 0; i--) {
+    const m = terminalMatches[i];
+    if (m.index + m[0].length !== terminalStart) break;
+    terminalStart = m.index;
+  }
+  if (terminalStart < raw.length && [...raw.slice(terminalStart).matchAll(/\[private\]/gi)].every(([tag]) => known(tag))) {
+    ranges.push({ start: terminalStart, end: raw.length });
   }
   const reference = /(\[private\])\s+(?:tag|label|marker)[.!?]?\s*$/i.exec(raw);
   if (reference && known(reference[1])) {
@@ -196,7 +219,7 @@ function parsePrivateMarkers(raw, source, copies = []) {
     if (copies.some((copy) => copy.includes(raw.slice(owner.start, end)))) {
       ranges.push({ start: owner.start, end: owner.end, kind: "escape" }, { start, end, kind: "escape" });
     } else {
-      if (owner.label) literals.push(owner.label);
+      if (owner.label && (owner.label.length >= 6 || (owner.label.length >= 2 && /[\p{L}]/u.test(owner.label)))) literals.push(owner.label);
       literals.push(body.trim());
       if (owner.target) literals.push(body.slice(owner.target[0].length).trim());
       ranges.push({ start: owner.start, end, kind: "private" });
@@ -229,14 +252,17 @@ function parsePrivateMarkers(raw, source, copies = []) {
 function maskEchoes(text, phrases, masks) {
   if (!text || !phrases.size) return;
   const positions = [];
-  let normalized = "";
+  const chars = [];
+  let prevSpace = false;
   for (let i = 0; i < text.length; i++) {
-    const char = /\s/.test(text[i]) ? " " : text[i];
-    if (char === " " && normalized.endsWith(" ")) continue;
+    const isSpace = /\s/.test(text[i]);
+    if (isSpace && prevSpace) continue;
     positions.push(i);
-    normalized += char;
+    chars.push(isSpace ? " " : text[i]);
+    prevSpace = isSpace;
   }
   positions.push(text.length);
+  const normalized = chars.join("");
   for (const phrase of phrases) {
     for (let at = normalized.indexOf(phrase); at >= 0; at = normalized.indexOf(phrase, at + 1)) {
       const end = at + phrase.length;
@@ -368,21 +394,23 @@ export function prepareReview(essay, options = {}) {
     : parsePrivateMarkers(String(venue ?? ""), "venue");
   if (!audience.ok) return audience;
   const render = sanitizer(env, [...draft.literals, ...audience.literals]);
+  const secretRender = sanitizer(env, []);
   const { text, usable, changed } = render(draft.parts);
   const rendered = render(audience.parts).text || null;
   if (!usable) return failure("E_DRAFT_EMPTY_AFTER_REDACTION", "draft is empty after redaction", "Include reviewable public prose.");
   const reply = (value) => readReply(value, [text, rendered || ""], render);
   const output = (value) => reply(value).text;
+  const secretOutput = (value) => readReply(value, [], secretRender).text;
   if (text.length > maxChars) return failure("E_DRAFT_TOO_LONG", `draft is ${text.length} characters, over the ${maxChars}-character cap`, "Shorten the review copy or agree a higher cap.");
   if (rendered?.length > 500) return failure("E_VENUE_TOO_LONG", `venue is ${rendered.length} characters`, "Shorten --venue to 500 characters.");
-  const selected = selectModels(models, env, roster, output);
+  const selected = selectModels(models, env, roster, secretOutput);
   if (!selected.ok) return selected;
   const prompt = reviewPrompt(text, rendered);
   const requests = selected.seats.map((m) => prepareRequest(m, prompt, { maxTokens: 12000 }));
   const recipients = requests.map(({ provider, id, url, bodyJson }) => ({ provider, id, endpoint_url: url, request_body_sha256: hash(bodyJson) }));
   const inputs = { selection_mode: models === undefined ? "auto" : "explicit", requested_models: models ? [...models] : null, rendered_venue: rendered, max_chars: maxChars };
   const components = { redacted_essay_sha256: hash(text), rendered_venue_sha256: hash(rendered || ""), prompt_sha256: hash(prompt), recipients };
-  const reviewers = selected.seats.map(({ id, provider, label }) => ({ id, provider, label: output(label) }));
+  const reviewers = selected.seats.map(({ id, provider, label }) => ({ id, provider, label: secretOutput(label) }));
   const preview = printRedacted ? text : previewText(text);
   const plan = {
     ok: true, schema_version: 1, approval_digest: approvalDigest(recipients), venue: rendered, characters: text.length,
@@ -395,7 +423,7 @@ export function prepareReview(essay, options = {}) {
       (preview !== text ? "Inspect --print-redacted for the full review copy. " : "") +
       "Show the author the review copy and recipients. Record only the eight digest digits they confirm.",
   };
-  return { ok: true, plan, prompt, requests, output, reply, text };
+  return { ok: true, plan, prompt, requests, output, secretOutput, reply, text };
 }
 
 export function planReview(essay, options) {
@@ -558,7 +586,7 @@ async function dispatch(prepared, options) {
       return { ...entry, ok: false, code: "E_PROVIDER", error: "no usable review text after redaction",
         unresolved: reason || "empty", fix: "Report this reviewer as unresolved. " + RECONCILE, side_effects: "sent" };
     }
-    const served = typeof v.served === "string" && MODEL_ID.test(v.served) && output(v.served) === v.served ? v.served : "unknown";
+    const served = typeof v.served === "string" && MODEL_ID.test(v.served) && (v.served === id || output(v.served) === v.served) ? v.served : "unknown";
     return { ...entry, served, text, side_effects: "sent" };
   }));
   const answered = reviews.filter((x) => x.ok).length;
@@ -739,7 +767,7 @@ function record(essay, options) {
   const review = prepareReview(essay, previous ? inherit(options, previous.inputs) : options);
   if (!review.ok) return review;
   const { plan } = review;
-  if (review.output(by) !== by) return invalidConsent();
+  if (review.secretOutput(by) !== by) return invalidConsent();
   if (plan.approval_digest.slice(7, 15) !== prefix.toLowerCase() || (previous &&
       (mismatch(plan, previous) || previous.characters !== plan.characters ||
        (previous.redacted_preview !== plan.redacted_preview && previous.redacted_preview !== review.text) ||
@@ -869,7 +897,7 @@ export async function cli(argv, {
     operation = "authorize";
     const prepared = authorize(essay, options);
     if (!prepared.ok) return fail(prepared);
-    if (prepared.output(out) !== out) return fail(failure("E_OUT_SYMLINK_OR_LOCKED", "unsafe output name", "Choose a fresh public-safe directory name."));
+    if (prepared.secretOutput(out) !== out) return fail(failure("E_OUT_SYMLINK_OR_LOCKED", "unsafe output name", "Choose a fresh public-safe directory name."));
     const prep = prepareOutDir(out);
     if (!prep.ok) return fail(failure("E_OUT_SYMLINK_OR_LOCKED", prep.error, "Pass a fresh --out directory."));
     try {
