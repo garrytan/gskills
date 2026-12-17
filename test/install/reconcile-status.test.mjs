@@ -248,6 +248,15 @@ describe('Slice 1: 5-point doctor() coherence parity, lock inspection, and 6-sta
     st.harnesses.openclaw.workspace_skill_digests['fixture-since-last-time'] = folderInventoryDigest(upDir('fixture-since-last-time')).digest; writeJson(paths.state, st, 0o600);
     expect(reconcileStatus(paths, env).skills.find((r) => r.slug === 'fixture-since-last-time' && r.root_kind === 'openclaw-workspace')).toMatchObject({ state: 'diverged', base_status: 'unknown', proposable: false, root_linked: true });
     expect(reconcileStatus(paths, env, { skill: 'fixture-since-last-time', from: v2Ext }).skills[0]).toMatchObject({ state: 'diverged', base_status: 'unknown', proposable: false });
+    // Symlinked paths.skills/<slug> and pluginSkills/<slug> also refuse managed baseline binding (direct, --from, and r2a).
+    const instBak = path.join(root, 'inst-bak'), plugBak = path.join(root, 'plug-bak');
+    fs.renameSync(path.join(paths.skills, 'fixture-save-learnings'), instBak); fs.symlinkSync(instBak, path.join(paths.skills, 'fixture-save-learnings'));
+    fs.renameSync(pEditDir, plugBak); fs.symlinkSync(plugBak, pEditDir);
+    expect(reconcileStatus(paths, env).skills.find((r) => r.slug === 'fixture-save-learnings' && r.root_kind === 'installed')).toMatchObject({ state: 'diverged', base_status: 'unknown', proposable: false, root_linked: true });
+    expect(reconcileStatus(paths, env).skills.find((r) => r.slug === 'fixture-save-learnings' && r.root_kind === 'claude-plugin')).toMatchObject({ state: 'diverged', base_status: 'unknown', proposable: false, root_linked: true });
+    expect(reconcileStatus(paths, env, { skill: 'fixture-save-learnings', from: instBak }).skills[0]).toMatchObject({ state: 'diverged', base_status: 'unknown', proposable: false });
+    fs.rmSync(path.join(paths.skills, 'fixture-save-learnings')); fs.renameSync(instBak, path.join(paths.skills, 'fixture-save-learnings'));
+    fs.rmSync(pEditDir); fs.renameSync(plugBak, pEditDir);
     // Later journal with id !== receipt.id must not supply U2 backup for a legacy kept skill (base_unknown -> diverged).
     const rDoc = JSON.parse(fs.readFileSync(paths.receipt, 'utf8')), bkState = path.join(root, 'stale-state-backup.json');
     const fakeSt = JSON.parse(fs.readFileSync(paths.state, 'utf8')); fakeSt.skills['fixture-plain-helper'] = { digest: digestOf(upDir('fixture-plain-helper')) }; writeJson(bkState, fakeSt, 0o600);
@@ -378,7 +387,11 @@ describe('Slice 1: mine opt-outs, JSON5, partial-scan exit 4, linkedEnvironment,
     const lockedDir = path.join(root, 'no-read'); fs.mkdirSync(lockedDir, { mode: 0o700 }); fs.chmodSync(lockedDir, 0o000);
     try { expect(reconcileStatus(paths, env, { roots: [lockedDir] })).toMatchObject({ complete: false, exit_code: 4 }); } finally { fs.chmodSync(lockedDir, 0o700); }
     fs.writeFileSync(path.join(ocState, 'openclaw.json'), JSON.stringify({ skills: { load: { extraDirs: [extraDir] } } }));
-    expect(reconcileStatus(paths, { ...env, GSKILLS_DISCOVERY_ROOTS: extraDir }).skills.some((r) => r.slug === 'extra-skill')).toBe(true);
+    const overlapRes = reconcileStatus(paths, { ...env, GSKILLS_DISCOVERY_ROOTS: extraDir });
+    expect(overlapRes.skills.some((r) => r.slug === 'extra-skill')).toBe(true);
+    expect(overlapRes.skills.some((r) => r.slug === 'group')).toBe(false);
+    expect(overlapRes.skills.filter((r) => r.slug === 'dangling-extra')).toHaveLength(1);
+    expect(reconcileStatus(paths, { ...env, GSKILLS_DISCOVERY_ROOTS: extraDir }, { skill: 'dangling-extra', diff: true })).toMatchObject({ diffable: false, diff_reason: 'root_is_symlink', exit_code: 0 });
     // host-roots.json kind:'extra' overlap + overlapping workspace extraDir preserves missing-SKILL.md broken detection.
     fs.writeFileSync(path.join(ocState, 'openclaw.json'), '{}');
     writeJson(hrF, { schema: 1, setup: {}, roots: [{ label: 'extra-1', kind: 'extra', path: extraDir, exists: true }] }, 0o600);
@@ -397,6 +410,10 @@ describe('Slice 1: mine opt-outs, JSON5, partial-scan exit 4, linkedEnvironment,
     } finally { fs.chmodSync(lockedDir, 0o700); }
     expect(partialDiffLogs.join('\n')).toContain('Incomplete scan');
     expect(partialDiffLogs.join('\n')).toContain('Cannot diff nonexistent-skill');
+    const recOrig = fs.readFileSync(paths.receipt, 'utf8');
+    fs.writeFileSync(paths.receipt, '{corrupt');
+    expect(reconcileStatus(paths, env, { skill: 'nonexistent-skill', diff: true })).toMatchObject({ exit_code: 4, complete: false, skill: null, diffable: false, diff_reason: 'install_incoherent' });
+    fs.writeFileSync(paths.receipt, recOrig);
     const hugeExtra = path.join(root, 'huge-extra'); fs.mkdirSync(hugeExtra, { recursive: true }); for (let i = 0; i <= MAX_EXTRA_DIR_NODES; i++) fs.mkdirSync(path.join(hugeExtra, 'd' + i));
     fs.writeFileSync(path.join(ocState, 'openclaw.json'), JSON.stringify({ skills: { load: { extraDirs: [hugeExtra] } } })); expect(reconcileStatus(paths, env).unread_roots.some((u) => u.reason === 'extra_dir_node_cap_exceeded')).toBe(true);
 
