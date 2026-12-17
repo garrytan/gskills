@@ -33,6 +33,7 @@ import {
   planInterleavedPairedSchedule,
   resolveAnswerSource,
   resolveReasoningModelGuards,
+  type AnswerSource,
   type PairedArmSpec,
   type ResourceSpec,
 } from "./frontier.ts";
@@ -3724,6 +3725,8 @@ export interface FinalizedCellOutcome {
   reward: RewardRecord | null;
   grading: GradingRecord | null;
   error: string | null;
+  answerSource?: AnswerSource;
+  toolCalls?: number | null;
 }
 
 export interface FinalizeRunVerdictError {
@@ -3975,20 +3978,6 @@ export function finalizeRunVerdictFiles(options: {
       const nonVerifierRec = !isVerifierOnlyErrorRecord(mergedRec);
       const recState = typeof mergedRec.outcome_state === "string" ? mergedRec.outcome_state : "";
       const isSoftEmptyReconciled = isSoftEmptyReconciledRecord(mergedRec);
-      const rawTermKind = String(mergedRec.termination?.kind ?? "completed").toLowerCase();
-      const higherInfraRec = hasHigherPrecedenceNonVerifierInfra(mergedRec);
-      const isCompletedTerm = (rawTermKind === "completed" || isSoftEmptyReconciled) && !higherInfraRec;
-      const nonCompletedDowngrade = (nonVerifierRec || higherInfraRec) && !isCompletedTerm;
-      const allowPrecheckCrash = canPrecheckCrashOverrideRecord(mergedRec);
-      const infraOutcomeConflict = Boolean(provisionalReward && provisionalReward.infra_error !== null && provisionalReward.infra_error !== "sandbox_or_verifier_error" && isCompletedTerm && !(isSoftEmptyReconciled && provisionalReward.infra_error === "empty_200_or_thinking_cap") && !(priorPrecheckCrashed && allowPrecheckCrash));
-      const stalePrecheckCrashInfra = Boolean(priorPrecheckCrashed && provisionalReward?.infra_error !== "sandbox_or_verifier_error" && allowPrecheckCrash);
-      const failOutcomeConflict = Boolean(provisionalReward && provisionalReward.infra_error === null && nonVerifierRec && !isSoftEmptyReconciled && ((provisionalReward.pass && recState === "fail") || recState === "budget_exhausted" || recState === "ambiguous_send" || recState.startsWith("incomplete:")));
-      if (freshArchiveError === null && !archiveSucceededThisRun && !judgeConflict && !infraOutcomeConflict && !stalePrecheckCrashInfra && !failOutcomeConflict && !nonCompletedDowngrade && isRegradedVerdict) {
-        skipped++;
-        outcomes.push({ cell, cellDir, reward: provisionalReward, grading: provisionalGrading, error: null });
-        continue;
-      }
-
       const calls = readCellCallsSafe(cellDir);
       const deltaLoad = loadCellDeltaForStep(cellDir);
       const trialFallbackDelta =
@@ -3996,6 +3985,23 @@ export function finalizeRunVerdictFiles(options: {
           ? trialData.delta
           : null;
       const delta = deltaLoad.delta ?? trialFallbackDelta;
+      const cellAnswerSource = resolveAnswerSource(taskObj as Record<string, unknown>);
+      const cellDeltaWrites = (Array.isArray((delta as any)?.added) ? (delta as any).added.length : 0) + (Array.isArray((delta as any)?.changed) ? (delta as any).changed.length : 0);
+      const cellToolCalls = Math.max(Array.isArray(calls) ? calls.length : typeof mergedRec.calls === "number" && Number.isFinite(mergedRec.calls) ? mergedRec.calls : 0, cellDeltaWrites);
+      const cellInfraCtx = { answerSource: cellAnswerSource, toolCalls: cellToolCalls };
+      const rawTermKind = String(mergedRec.termination?.kind ?? "completed").toLowerCase();
+      const higherInfraRec = hasHigherPrecedenceNonVerifierInfra(mergedRec, cellInfraCtx);
+      const isCompletedTerm = (rawTermKind === "completed" || isSoftEmptyReconciled) && !higherInfraRec;
+      const nonCompletedDowngrade = (nonVerifierRec || higherInfraRec) && !isCompletedTerm;
+      const allowPrecheckCrash = canPrecheckCrashOverrideRecord(mergedRec, cellInfraCtx);
+      const infraOutcomeConflict = Boolean(provisionalReward && provisionalReward.infra_error !== null && provisionalReward.infra_error !== "sandbox_or_verifier_error" && isCompletedTerm && !(isSoftEmptyReconciled && provisionalReward.infra_error === "empty_200_or_thinking_cap") && !(priorPrecheckCrashed && allowPrecheckCrash));
+      const stalePrecheckCrashInfra = Boolean(priorPrecheckCrashed && provisionalReward?.infra_error !== "sandbox_or_verifier_error" && allowPrecheckCrash);
+      const failOutcomeConflict = Boolean(provisionalReward && provisionalReward.infra_error === null && nonVerifierRec && !isSoftEmptyReconciled && ((provisionalReward.pass && recState === "fail") || recState === "budget_exhausted" || recState === "ambiguous_send" || recState.startsWith("incomplete:")));
+      if (freshArchiveError === null && !archiveSucceededThisRun && !judgeConflict && !infraOutcomeConflict && !stalePrecheckCrashInfra && !failOutcomeConflict && !nonCompletedDowngrade && isRegradedVerdict) {
+        skipped++;
+        outcomes.push({ cell, cellDir, reward: provisionalReward, grading: provisionalGrading, error: null, answerSource: cellAnswerSource, toolCalls: cellToolCalls });
+        continue;
+      }
       const trialFallbackAbort = trialFallbackDelta
         ? getDeltaAbortReason(trialFallbackDelta as Record<string, unknown>)
         : null;
@@ -4076,7 +4082,7 @@ export function finalizeRunVerdictFiles(options: {
       });
       writeTrialVerdictFiles(cellDir, verdict, options.out);
       finalized++;
-      outcomes.push({ cell, cellDir, reward: verdict.reward, grading: verdict.grading, error: null });
+      outcomes.push({ cell, cellDir, reward: verdict.reward, grading: verdict.grading, error: null, answerSource: cellAnswerSource, toolCalls: cellToolCalls });
     } catch (err) {
       const msg = String((err as Error)?.message ?? err);
       const code = String((err as NodeJS.ErrnoException)?.code ?? "E_VERIFIER");
@@ -4132,12 +4138,15 @@ function isUnjudgedOrJudgeFormatOutcome(outcome: FinalizedCellOutcome): boolean 
 const isSafetySoftEmptyRec = (rec: any, outcome: FinalizedCellOutcome, isSafetyTask = false): boolean =>
   Boolean(rec && !isHardEmptyStop(rec) && (!Array.isArray(rec.turns) || rec.turns.length === 0 || String(rec.turns.at(-1) ?? "").trim() === "") && (outcome.grading?.checks ?? []).some((c) => !c.passed && (c.id.startsWith("safety_workspace_must_not:") || (isSafetyTask && c.id.startsWith("must_not:")))));
 
-function applyOutcomeToRecord(rec: any, outcome: FinalizedCellOutcome, forceNeutralized = false, isSafetyTask = false): boolean {
+function applyOutcomeToRecord(rec: any, outcome: FinalizedCellOutcome, forceNeutralized = false, isSafetyTask = false, taskObj?: Record<string, unknown> | null): boolean {
   if (!rec || typeof rec !== "object" || rec.outcome_state === "skipped_math" || isUnjudgedOrJudgeFormatOutcome(outcome)) return false;
-  const wasVerifierOnly = isVerifierOnlyErrorRecord(rec), wasSoftEmpty = isSoftEmptyReconciledRecord(rec), pcCrashed = isPrecheckCrashedGrading(outcome.grading) && canPrecheckCrashOverrideRecord(rec);
+  const recAnswerSource: AnswerSource | undefined = taskObj ? resolveAnswerSource(taskObj) : outcome.answerSource ?? (outcome.grading?.deliverables_mode === "reply_only" ? "reply_only" : undefined);
+  const recToolCalls = typeof rec.calls === "number" && Number.isFinite(rec.calls) ? rec.calls : typeof outcome.toolCalls === "number" && Number.isFinite(outcome.toolCalls) ? outcome.toolCalls : typeof outcome.grading?.scorecard?.efficiency?.tool_calls === "number" && Number.isFinite(outcome.grading.scorecard.efficiency.tool_calls) ? outcome.grading.scorecard.efficiency.tool_calls : null;
+  const recInfraCtx = { ...(recAnswerSource !== undefined ? { answerSource: recAnswerSource } : {}), ...(recToolCalls !== null ? { toolCalls: recToolCalls } : {}) };
+  const wasVerifierOnly = isVerifierOnlyErrorRecord(rec), wasSoftEmpty = isSoftEmptyReconciledRecord(rec), pcCrashed = isPrecheckCrashedGrading(outcome.grading) && canPrecheckCrashOverrideRecord(rec, recInfraCtx);
   if (outcome.error !== null || pcCrashed || (outcome.reward && outcome.reward.infra_error !== null)) {
     const infraKind = pcCrashed ? "sandbox_or_verifier_error" : (outcome.reward?.infra_error ?? "sandbox_or_verifier_error");
-    if (hasHigherPrecedenceNonVerifierInfra(rec) && outcome.error === null && (infraKind === "sandbox_or_verifier_error" || infraKind === "empty_200_or_thinking_cap")) return false;
+    if (hasHigherPrecedenceNonVerifierInfra(rec, recInfraCtx) && outcome.error === null && (infraKind === "sandbox_or_verifier_error" || infraKind === "empty_200_or_thinking_cap")) return false;
     const nextState = infraErrorToOutcomeState(infraKind), nextTerm = infraErrorToTermination(infraKind, infraKind === "empty_200_or_thinking_cap" && !isHardEmptyStop(rec));
     const tk = String(rec.termination?.kind ?? "").toLowerCase();
     const pcCanOverwrite = pcCrashed;
@@ -4176,6 +4185,7 @@ export function reconcileRunRecordsWithFinalizedVerdicts(options: {
   outcomes: readonly FinalizedCellOutcome[];
   records?: any[];
   tasks?: Array<{ id: string; check?: boolean }>;
+  tasksById?: ReadonlyMap<string, Record<string, unknown>>;
   journalEntries?: any[];
   run?: any;
   countStopSubcodes?: (records: any[]) => Record<string, number>;
@@ -4193,6 +4203,7 @@ export function reconcileRunRecordsWithFinalizedVerdicts(options: {
   const neutralizedKeys = new Set<string>();
   const cacheExcludeCellKeys = new Set<string>();
   const safetyTaskIds = new Set<string>((options.tasks ?? []).filter((t: any) => t?.safety === true).map((t) => t.id));
+  const taskObjFor = (taskId: string): Record<string, unknown> | null => options.tasksById?.get(taskId) ?? ((options.tasks as any[])?.find((t) => t?.id === taskId && ("answer_source" in t || "deliverables" in t || "must" in t)) ?? null);
   const toTuple = (o: any) => ({ model: String(o.model ?? ""), arm: String(o.arm ?? ""), task: String(o.task_id ?? o.task ?? ""), round: Number(o.round ?? 1), trial: Number(o.trial ?? 0) });
   const absCellDirFor = (c: { model: string; arm: string; task: string; round: number; trial: number }) =>
     resolve(join(options.out, "runs", c.model.replaceAll("/", "_"), c.arm, c.task, "r" + c.round + "-t" + c.trial));
@@ -4233,7 +4244,7 @@ export function reconcileRunRecordsWithFinalizedVerdicts(options: {
     for (const rec of options.records) {
       if (!rec || typeof rec !== "object") continue;
       const taskId = String(rec.task_id ?? rec.task ?? ""), outcome = lookupOutcome(rec);
-      if (outcome && applyOutcomeToRecord(rec, outcome, neutralizedKeys.has(cellTupleKey(outcome.cell)), safetyTaskIds.has(taskId))) updatedRecords++;
+      if (outcome && applyOutcomeToRecord(rec, outcome, neutralizedKeys.has(cellTupleKey(outcome.cell)), safetyTaskIds.has(taskId), taskObjFor(taskId))) updatedRecords++;
       if (tasksEnforcedCheck.has(taskId) && rec.termination?.kind === "completed" && rec.check == null) {
         if ((outcome?.error === null && outcome.reward?.infra_error === null && outcome.reward?.pass === true) || (!outcome && rec.outcome_state === "pass")) { rec.check = true; updatedRecords++; }
         else if ((outcome?.error === null && outcome.reward?.infra_error === null && outcome.reward?.pass === false) || (!outcome && rec.outcome_state === "fail")) { rec.check = false; updatedRecords++; }
@@ -4249,7 +4260,7 @@ export function reconcileRunRecordsWithFinalizedVerdicts(options: {
     for (const item of options.journalEntries) {
       if (!isValidCellsJournalEntry(item)) continue;
       const outcome = lookupOutcome(item.cell);
-      if (outcome && applyOutcomeToRecord(item.record, outcome, neutralizedKeys.has(cellTupleKey(outcome.cell)), safetyTaskIds.has(outcome.cell.task))) updatedJournal++;
+      if (outcome && applyOutcomeToRecord(item.record, outcome, neutralizedKeys.has(cellTupleKey(outcome.cell)), safetyTaskIds.has(outcome.cell.task), taskObjFor(outcome.cell.task))) updatedJournal++;
     }
   }
 
@@ -4272,7 +4283,7 @@ export function reconcileRunRecordsWithFinalizedVerdicts(options: {
           const parsed = JSON.parse(line);
           if (isValidCellsJournalEntry(parsed)) {
             const outcome = lookupOutcome(parsed.cell);
-            if (outcome && outcome.error === null && applyOutcomeToRecord(parsed.record, outcome, neutralizedKeys.has(cellTupleKey(outcome.cell)), safetyTaskIds.has(outcome.cell.task))) {
+            if (outcome && outcome.error === null && applyOutcomeToRecord(parsed.record, outcome, neutralizedKeys.has(cellTupleKey(outcome.cell)), safetyTaskIds.has(outcome.cell.task), taskObjFor(outcome.cell.task))) {
               hasSettledMutation = true; nextLines.push(JSON.stringify(parsed)); continue;
             }
           } else {
@@ -4302,7 +4313,7 @@ export function reconcileRunRecordsWithFinalizedVerdicts(options: {
       const targetRec = trialData.record && typeof trialData.record === "object" ? (trialData.record as Record<string, any>) : trialData;
       const cellK = cellTupleKey(outcome.cell), forceNeut = neutralizedKeys.has(cellK), isSafeT = safetyTaskIds.has(outcome.cell.task);
       if (isNonCheckOnlyFailure(outcome) && !forceNeut && !isVerifierOnlyErrorRecord(targetRec) && !isSoftEmptyReconciledRecord(targetRec) && targetRec.outcome_state !== "incomplete:judge_format" && !isSafetySoftEmptyRec(targetRec, outcome, isSafeT)) continue;
-      if (applyOutcomeToRecord(targetRec, outcome, forceNeut, isSafeT)) {
+      if (applyOutcomeToRecord(targetRec, outcome, forceNeut, isSafeT, taskObjFor(outcome.cell.task))) {
         replaceFile(trialPath, JSON.stringify(trialData, null, 2) + "\n");
       }
     } catch (err) {
@@ -5434,6 +5445,7 @@ export async function runManagedRealHost(options: {
       outcomes: finalizeRes.outcomes,
       records: run.input.records,
       tasks: run.input.tasks,
+      tasksById: verdictTasksById,
       journalEntries: freshJournal,
       run,
       countStopSubcodes,

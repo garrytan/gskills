@@ -56,15 +56,22 @@ export const isVerifierOnlyErrorRecord = (rec: Record<string, any> | null | unde
   return state === "incomplete:precheck_error" || rec.termination?.code === "E_VERIFIER" || rec.termination?.code === "E_PRECHECK_ERROR";
 };
 
-export const hasHigherPrecedenceNonVerifierInfra = (rec: Record<string, any> | null | undefined, classifiedInfra?: InfraErrorKind | null): boolean => {
+export interface RecordInfraContext {
+  classifiedInfra?: InfraErrorKind | null;
+  answerSource?: AnswerSource;
+  toolCalls?: number | null;
+}
+
+export const hasHigherPrecedenceNonVerifierInfra = (rec: Record<string, any> | null | undefined, ctx?: RecordInfraContext): boolean => {
   if (!rec) return false;
-  const infra = classifiedInfra !== undefined ? classifiedInfra : classifyTrialFailure({ termination: rec.termination ?? null, outcome_state: rec.outcome_state ?? null, check: typeof rec.check === "boolean" ? rec.check : null, turns: Array.isArray(rec.turns) ? rec.turns : null, provider_stop: rec.provider_stop ?? null, usage: rec.usage ?? null, output_caps: rec.output_caps ?? null, error_message: rec.error_message ?? null, http_status: typeof rec.http_status === "number" ? rec.http_status : null, empty_200: rec.empty_200 === true }).infra_error;
+  const toolCalls = ctx?.toolCalls !== undefined ? ctx.toolCalls : typeof rec.calls === "number" && Number.isFinite(rec.calls) ? rec.calls : null;
+  const infra = ctx?.classifiedInfra !== undefined ? ctx.classifiedInfra : classifyTrialFailure({ termination: rec.termination ?? null, outcome_state: rec.outcome_state ?? null, check: typeof rec.check === "boolean" ? rec.check : null, turns: Array.isArray(rec.turns) ? rec.turns : null, provider_stop: rec.provider_stop ?? null, usage: rec.usage ?? null, output_caps: rec.output_caps ?? null, error_message: rec.error_message ?? null, http_status: typeof rec.http_status === "number" ? rec.http_status : null, empty_200: rec.empty_200 === true, ...(ctx?.answerSource !== undefined ? { answer_source: ctx.answerSource } : {}), ...(toolCalls !== null ? { tool_calls: toolCalls } : {}) }).infra_error;
   return infra !== null && infra !== "sandbox_or_verifier_error" && infra !== "empty_200_or_thinking_cap";
 };
 
-export const canPrecheckCrashOverrideRecord = (rec: Record<string, any> | null | undefined, classifiedInfra?: InfraErrorKind | null): boolean => {
+export const canPrecheckCrashOverrideRecord = (rec: Record<string, any> | null | undefined, ctx?: RecordInfraContext): boolean => {
   if (!rec) return true;
-  if (hasHigherPrecedenceNonVerifierInfra(rec, classifiedInfra)) return false;
+  if (hasHigherPrecedenceNonVerifierInfra(rec, ctx)) return false;
   if (isVerifierOnlyErrorRecord(rec) || isSoftEmptyReconciledRecord(rec)) return true;
   const tk = String(rec.termination?.kind ?? "completed").toLowerCase();
   return tk === "completed" || tk === "output_cap" || rec.termination?.code === "E_OUTPUT_CAP";
