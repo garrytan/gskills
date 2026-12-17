@@ -251,11 +251,14 @@ describe('Slice 1: 5-point doctor() coherence parity, lock inspection, and 6-sta
     // Symlinked paths.skills/<slug> and pluginSkills/<slug> also refuse managed baseline binding (direct, --from, and r2a).
     const instBak = path.join(root, 'inst-bak'), plugBak = path.join(root, 'plug-bak');
     fs.renameSync(path.join(paths.skills, 'fixture-save-learnings'), instBak); fs.symlinkSync(instBak, path.join(paths.skills, 'fixture-save-learnings'));
-    fs.renameSync(pEditDir, plugBak); fs.symlinkSync(plugBak, pEditDir);
+    // Real plugin copy must not trust r2a when paths.skills/<slug> is symlinked.
     expect(reconcileStatus(paths, env).skills.find((r) => r.slug === 'fixture-save-learnings' && r.root_kind === 'installed')).toMatchObject({ state: 'diverged', base_status: 'unknown', proposable: false, root_linked: true });
-    expect(reconcileStatus(paths, env).skills.find((r) => r.slug === 'fixture-save-learnings' && r.root_kind === 'claude-plugin')).toMatchObject({ state: 'diverged', base_status: 'unknown', proposable: false, root_linked: true });
+    expect(reconcileStatus(paths, env).skills.find((r) => r.slug === 'fixture-save-learnings' && r.root_kind === 'claude-plugin')).toMatchObject({ state: 'diverged', base_status: 'unknown', proposable: false, root_linked: false });
     expect(reconcileStatus(paths, env, { skill: 'fixture-save-learnings', from: instBak }).skills[0]).toMatchObject({ state: 'diverged', base_status: 'unknown', proposable: false });
     fs.rmSync(path.join(paths.skills, 'fixture-save-learnings')); fs.renameSync(instBak, path.join(paths.skills, 'fixture-save-learnings'));
+    fs.renameSync(pEditDir, plugBak); fs.symlinkSync(plugBak, pEditDir);
+    expect(reconcileStatus(paths, env).skills.find((r) => r.slug === 'fixture-save-learnings' && r.root_kind === 'claude-plugin')).toMatchObject({ state: 'diverged', base_status: 'unknown', proposable: false, root_linked: true });
+    expect(reconcileStatus(paths, env, { skill: 'fixture-save-learnings', from: plugBak }).skills[0]).toMatchObject({ state: 'diverged', base_status: 'unknown', proposable: false });
     fs.rmSync(pEditDir); fs.renameSync(plugBak, pEditDir);
     // Later journal with id !== receipt.id must not supply U2 backup for a legacy kept skill (base_unknown -> diverged).
     const rDoc = JSON.parse(fs.readFileSync(paths.receipt, 'utf8')), bkState = path.join(root, 'stale-state-backup.json');
@@ -392,6 +395,16 @@ describe('Slice 1: mine opt-outs, JSON5, partial-scan exit 4, linkedEnvironment,
     expect(overlapRes.skills.some((r) => r.slug === 'group')).toBe(false);
     expect(overlapRes.skills.filter((r) => r.slug === 'dangling-extra')).toHaveLength(1);
     expect(reconcileStatus(paths, { ...env, GSKILLS_DISCOVERY_ROOTS: extraDir }, { skill: 'dangling-extra', diff: true })).toMatchObject({ diffable: false, diff_reason: 'root_is_symlink', exit_code: 0 });
+    // Depth-0 skill extraDir overlapping GSKILLS_DISCOVERY_ROOTS skips internal subdirs, and extraDirs never descends into $GSKILLS_HOME internals (mine/held) via ancestor or symlink.
+    const rootSkill = path.join(root, 'depth0-skill'); writeSkill(rootSkill, 'depth0-skill'); fs.mkdirSync(path.join(rootSkill, 'references'), { recursive: true }); fs.writeFileSync(path.join(rootSkill, 'references', 'ref.md'), 'Ref.\n');
+    writeSkill(path.join(paths.mine, 'skills', 'mine-internal-leak'), 'mine-internal-leak'); writeSkill(path.join(paths.held, 'held-internal-leak', '2026-01-01'), 'held-internal-leak');
+    const sneakyExtra = path.join(root, 'sneaky-extra'); fs.mkdirSync(sneakyExtra, { recursive: true }); fs.symlinkSync(paths.mine, path.join(sneakyExtra, 'to-mine')); fs.symlinkSync(paths.held, path.join(sneakyExtra, 'to-held'));
+    fs.writeFileSync(path.join(ocState, 'openclaw.json'), JSON.stringify({ skills: { load: { extraDirs: [rootSkill, paths.home, sneakyExtra] } } }));
+    const leakRes = reconcileStatus(paths, { ...env, GSKILLS_DISCOVERY_ROOTS: rootSkill });
+    expect(leakRes.skills.some((r) => r.slug === 'depth0-skill')).toBe(true);
+    expect(leakRes.skills.some((r) => r.slug === 'references')).toBe(false);
+    expect(leakRes.skills.some((r) => r.path.startsWith(paths.mine) || r.path.startsWith(paths.held) || r.slug === 'mine-internal-leak' || r.slug === 'held-internal-leak')).toBe(false);
+    fs.rmSync(paths.mine, { recursive: true, force: true }); fs.rmSync(paths.held, { recursive: true, force: true });
     // host-roots.json kind:'extra' overlap + overlapping workspace extraDir preserves missing-SKILL.md broken detection.
     fs.writeFileSync(path.join(ocState, 'openclaw.json'), '{}');
     writeJson(hrF, { schema: 1, setup: {}, roots: [{ label: 'extra-1', kind: 'extra', path: extraDir, exists: true }] }, 0o600);
