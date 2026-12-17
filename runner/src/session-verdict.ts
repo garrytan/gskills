@@ -415,7 +415,7 @@ export function isSameTrialAttempt(
 }
 
 const SETTLED_OVERRIDE_STATES = new Set(["fail", "skipped_math", "budget_exhausted", "ambiguous_send"]);
-const AUX_TELEMETRY_KEYS = ["usage", "calls", "opened", "asked", "wall_ms", "agent_turns", "checkpoints", "envelope", "offering_summary", "artifacts", "started_at_utc", "session_end"] as const;
+const AUX_TELEMETRY_KEYS = ["usage", "calls", "opened", "asked", "wall_ms", "agent_turns", "checkpoints", "envelope", "offering_summary", "artifacts", "started_at_utc", "session_end", "cost_micros"] as const;
 
 function applyCellIdentity(
   base: Record<string, any>,
@@ -454,14 +454,22 @@ export function mergeSessionRecord(
     return { record: applyCellIdentity(trialRecord, null, ctx), matched: false };
   }
   const merged: Record<string, any> = { ...trialRecord };
+  const judgeChanged = journalRecord.judge !== undefined && journalRecord.judge !== trialRecord.judge;
   if (journalRecord.judge !== undefined) merged.judge = journalRecord.judge;
-  if (journalRecord.judge_detail !== undefined) merged.judge_detail = journalRecord.judge_detail;
+  if (journalRecord.judge_detail !== undefined) {
+    merged.judge_detail = journalRecord.judge_detail;
+  } else if (judgeChanged) {
+    delete merged.judge_detail;
+  }
   const jState = typeof journalRecord.outcome_state === "string" ? journalRecord.outcome_state : null;
   const tState = typeof trialRecord.outcome_state === "string" ? trialRecord.outcome_state : null;
   if (
     jState !== null &&
     (tState === null ||
       (tState === "pass" && (SETTLED_OVERRIDE_STATES.has(jState) || jState.startsWith("incomplete:"))) ||
+      (judgeChanged &&
+        (tState === "fail" || tState === "incomplete:judge_format") &&
+        (jState === "fail" || jState === "incomplete:judge_format" || (jState === "pass" && trialRecord.check !== false))) ||
       jState === "skipped_math")
   ) {
     merged.outcome_state = jState;
@@ -472,9 +480,47 @@ export function mergeSessionRecord(
     merged.check = journalRecord.check;
   }
   for (const k of AUX_TELEMETRY_KEYS) {
-    if (merged[k] === undefined && journalRecord[k] !== undefined) {
+    if (merged[k] == null && journalRecord[k] != null) {
       merged[k] = journalRecord[k];
     }
   }
   return { record: applyCellIdentity(merged, journalRecord, ctx), matched: true };
+}
+
+export function assertValidVerdictDocs(
+  rewardDoc: Record<string, any> | null,
+  rewardPath: string,
+  gradingDoc: Record<string, any> | null,
+  gradingPath: string,
+): { isOverride: boolean } {
+  const isOverride =
+    rewardDoc?.grader_override === true ||
+    rewardDoc?.tasks_override === true ||
+    gradingDoc?.grader_override === true ||
+    gradingDoc?.tasks_override === true;
+  if (isOverride) return { isOverride: true };
+  if (
+    rewardDoc !== null &&
+    (rewardDoc.schema_version !== 1 ||
+      typeof rewardDoc.pass !== "boolean" ||
+      typeof rewardDoc.overall_score !== "number" ||
+      !Number.isFinite(rewardDoc.overall_score) ||
+      typeof rewardDoc.checks_passed !== "number" ||
+      !Number.isFinite(rewardDoc.checks_passed) ||
+      typeof rewardDoc.checks_total !== "number" ||
+      !Number.isFinite(rewardDoc.checks_total))
+  ) {
+    throw makeErrnoError("E_VERIFIER", "E_VERIFIER: malformed reward.json at " + rewardPath, rewardPath);
+  }
+  if (
+    gradingDoc !== null &&
+    (gradingDoc.schema_version !== 1 ||
+      !gradingDoc.failure ||
+      typeof gradingDoc.failure !== "object" ||
+      Array.isArray(gradingDoc.failure) ||
+      !Array.isArray(gradingDoc.checks))
+  ) {
+    throw makeErrnoError("E_VERIFIER", "E_VERIFIER: malformed grading.json at " + gradingPath, gradingPath);
+  }
+  return { isOverride: false };
 }

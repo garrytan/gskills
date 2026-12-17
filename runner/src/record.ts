@@ -38,6 +38,7 @@ import {
 import {
   computeCanonicalOverallScore,
   isSameTrialAttempt,
+  assertValidVerdictDocs,
   isVerifierOnlyErrorRecord,
   makeErrnoError,
   readRegularJsonObject,
@@ -641,30 +642,7 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
           const gradingPath = join(dir, "grading.json");
           const rawRewardDoc = readRegularJsonObject(rewardPath, { required: false, corruptCode: "E_VERIFIER" }) as RewardRecord | null;
           const rawGradingDoc = readRegularJsonObject(gradingPath, { required: false, corruptCode: "E_VERIFIER" }) as GradingRecord | null;
-          const verdictIsOverride =
-            rawRewardDoc?.grader_override === true ||
-            rawRewardDoc?.tasks_override === true ||
-            rawGradingDoc?.grader_override === true ||
-            rawGradingDoc?.tasks_override === true;
-          if (
-            !verdictIsOverride &&
-            rawRewardDoc !== null &&
-            (typeof rawRewardDoc.pass !== "boolean" ||
-              typeof rawRewardDoc.overall_score !== "number" ||
-              !Number.isFinite(rawRewardDoc.overall_score))
-          ) {
-            throw makeErrnoError("E_VERIFIER", "E_VERIFIER: malformed reward.json at " + rewardPath, rewardPath);
-          }
-          if (
-            !verdictIsOverride &&
-            rawGradingDoc !== null &&
-            (!rawGradingDoc.failure ||
-              typeof rawGradingDoc.failure !== "object" ||
-              Array.isArray(rawGradingDoc.failure) ||
-              !Array.isArray(rawGradingDoc.checks))
-          ) {
-            throw makeErrnoError("E_VERIFIER", "E_VERIFIER: malformed grading.json at " + gradingPath, gradingPath);
-          }
+          const { isOverride: verdictIsOverride } = assertValidVerdictDocs(rawRewardDoc, rewardPath, rawGradingDoc, gradingPath);
           const rewardDoc = verdictIsOverride ? null : rawRewardDoc;
           const gradingDoc = verdictIsOverride ? null : rawGradingDoc;
           const hasCompleteGrading = gradingDoc?.evidence_complete === true;
