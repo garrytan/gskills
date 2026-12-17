@@ -59,12 +59,12 @@ describe('Slice 1: digest parity, gskillsTreeDigest lock, and locked-upstream pa
     expect(over48k).toBeGreaterThanOrEqual(11);
     const clean = path.join(testDir('digest-inv'), 'sample'); writeSkill(clean, 'sample');
     const baseDig = digestOf(clean), treeBefore = gskillsTreeDigest(clean);
-    fs.mkdirSync(path.join(clean, '.git'), { recursive: true }); fs.writeFileSync(path.join(clean, '.git', 'HEAD'), 'ref: refs/heads/main\n');
     fs.mkdirSync(path.join(clean, 'evals'), { recursive: true }); fs.writeFileSync(path.join(clean, 'evals', 'check.mjs'), 'export default 1;\n');
     fs.writeFileSync(path.join(clean, '.DS_Store'), 'junk');
     expect(readSkillSnapshot(clean, { excludeTopDirs: EXCLUDED_REPO_SKILL_DIRS }).digest).toBe(baseDig);
     expect(digestOf(clean)).not.toBe(baseDig); // User copies always hash evals/
     fs.rmSync(path.join(clean, 'evals'), { recursive: true, force: true });
+    fs.mkdirSync(path.join(clean, '.git'), { recursive: true }); fs.writeFileSync(path.join(clean, '.git', 'HEAD'), 'ref: refs/heads/main\n');
     expect(digestOf(clean)).toBe(baseDig);
     const treeWithGit = gskillsTreeDigest(clean); expect(treeWithGit).not.toBe(treeBefore);
     fs.writeFileSync(path.join(clean, '.git', 'HEAD'), 'ref: refs/heads/other\n'); expect(gskillsTreeDigest(clean)).not.toBe(treeWithGit);
@@ -83,16 +83,11 @@ describe('Slice 1: digest parity, gskillsTreeDigest lock, and locked-upstream pa
 
 describe('Slice 1: zero-write, zero-subprocess, FIFO O_NONBLOCK, and stale scan guard', () => {
   test('zero filesystem writes under chmod a-w across exit 0/2/4/--diff/human output and zero openclaw spawns', () => {
-    const ocLog = path.join(testDir('oc-log'), 'openclaw.calls');
-    const { root, env, paths } = setupInstall('ro-proof', { openclaw: 'echo "$*" >> ' + JSON.stringify(ocLog) + '\nexit 0' });
-    const slug = 'fixture-plain-helper';
+    const ocLog = path.join(testDir('oc-log'), 'openclaw.calls'), { root, env, paths } = setupInstall('ro-proof', { openclaw: 'echo "$*" >> ' + JSON.stringify(ocLog) + '\nexit 0' }), slug = 'fixture-plain-helper';
     fs.appendFileSync(path.join(paths.skills, slug, 'SKILL.md'), '\nLocal improvement.\n');
-    const ocState = path.join(root, 'oc-state');
-    fs.mkdirSync(path.join(ocState, 'skills'), { recursive: true });
+    const ocState = path.join(root, 'oc-state'); fs.mkdirSync(path.join(ocState, 'skills'), { recursive: true });
     fs.writeFileSync(path.join(ocState, 'openclaw.json'), '{ skills: { load: { extraDirs: ["relative/bad"] } } }\n');
-    const st = JSON.parse(fs.readFileSync(paths.state, 'utf8'));
-    st.harnesses.openclaw = { version: '2026.11.4', state_dir: ocState, config_path: path.join(ocState, 'openclaw.json') };
-    writeJson(paths.state, st, 0o600);
+    const st = JSON.parse(fs.readFileSync(paths.state, 'utf8')); st.harnesses.openclaw = { version: '2026.11.4', state_dir: ocState, config_path: path.join(ocState, 'openclaw.json') }; writeJson(paths.state, st, 0o600);
     const saved = freezeWritable(paths.gskills);
     let beforeG, afterG, beforeH, afterH;
     try {
@@ -139,12 +134,14 @@ describe('Slice 1: zero-write, zero-subprocess, FIFO O_NONBLOCK, and stale scan 
     fs.symlinkSync(path.join(root, 'missing-target'), path.join(paths.claude, 'skills'));
     expect(reconcileStatus(paths, env)).toMatchObject({ complete: false, exit_code: 4 });
     fs.rmSync(path.join(paths.claude, 'skills'));
-    // Mid-scan manifest mutation -> GSKILLS_RECONCILE_STALE (exit 7, side: none).
+    // Mid-scan manifest mutation -> GSKILLS_RECONCILE_STALE (exit 7, side: none) in both status and --diff modes.
     const origManifest = fs.readFileSync(paths.manifest, 'utf8');
-    let caught = null;
-    try { reconcileStatus(paths, env, { _afterStartHook: () => fs.writeFileSync(paths.manifest, origManifest + ' ') }); } catch (e) { caught = e; }
-    expect(caught).toMatchObject({ code: 'GSKILLS_RECONCILE_STALE', exit: 7, side: 'none', context: { complete: false } });
-    fs.writeFileSync(paths.manifest, origManifest);
+    for (const o of [{}, { skill: 'absent-mid-swap', diff: true }]) {
+      let caught = null;
+      try { reconcileStatus(paths, env, { ...o, _afterStartHook: () => fs.writeFileSync(paths.manifest, origManifest + ' ') }); } catch (e) { caught = e; }
+      expect(caught).toMatchObject({ code: 'GSKILLS_RECONCILE_STALE', exit: 7, side: 'none', context: { complete: false } });
+      fs.writeFileSync(paths.manifest, origManifest);
+    }
     // FIFO install-receipt.json does not hang inside baseline lookup (<1s, exit 4).
     fs.rmSync(paths.receipt);
     expect(spawnSync('mkfifo', [paths.receipt]).status).toBe(0);
@@ -255,20 +252,13 @@ describe('Slice 1: 5-point doctor() coherence parity, lock inspection, and 6-sta
       writeJournal(paths, { schema_version: 1, id: jid, status: jst, steps: [], touched: [{ path: paths.state, backup: bkState }] });
       expect(reconcileStatus(paths, env).skills.find((r) => r.slug === 'fixture-plain-helper' && r.root_kind === 'installed')).toMatchObject({ state: expState, base_status: expBase });
     }
-    const dTmp = testDir('diffability'), bDir = path.join(dTmp, 'base'), cDir = path.join(dTmp, 'copy');
-    writeSkill(bDir, 'demo', 'Line 1\nLine 2\n');
-    fs.writeFileSync(path.join(bDir, 'font.bin'), Buffer.from([0x00, 0x01, 0x02, 0xff]));
-    fs.cpSync(bDir, cDir, { recursive: true });
-    fs.writeFileSync(path.join(cDir, 'SKILL.md'), fs.readFileSync(path.join(bDir, 'SKILL.md'), 'utf8').replace(/\n/g, '\r\n'));
-    expect(evaluateDiffability(readSkillSnapshot(bDir, { loadText: true }), readSkillSnapshot(cDir, { loadText: true }), 'demo')).toMatchObject({ ok: false, reason: 'whitespace_or_eol_only' });
-    fs.cpSync(bDir, cDir, { recursive: true, force: true }); fs.writeFileSync(path.join(cDir, 'empty.txt'), '');
-    expect(evaluateDiffability(readSkillSnapshot(bDir, { loadText: true }), readSkillSnapshot(cDir, { loadText: true }), 'demo').ok).toBe(true);
-    fs.rmSync(path.join(cDir, 'empty.txt')); fs.appendFileSync(path.join(cDir, 'SKILL.md'), 'Text edit beside unchanged binary.\n');
-    expect(evaluateDiffability(readSkillSnapshot(bDir, { loadText: true }), readSkillSnapshot(cDir, { loadText: true }), 'demo').ok).toBe(true);
-    fs.writeFileSync(path.join(cDir, 'font.bin'), Buffer.from([0x00, 0x09, 0x09]));
-    expect(evaluateDiffability(readSkillSnapshot(bDir, { loadText: true }), readSkillSnapshot(cDir, { loadText: true }), 'demo')).toMatchObject({ ok: false, reason: 'binary_file_changed' });
-    fs.cpSync(bDir, cDir, { recursive: true, force: true }); fs.writeFileSync(path.join(cDir, 'big.txt'), 'a'.repeat(49 * 1024));
-    expect(evaluateDiffability(readSkillSnapshot(bDir, { loadText: true }), readSkillSnapshot(cDir, { loadText: true }), 'demo')).toMatchObject({ ok: false, reason: 'diff_too_large' });
+    const dTmp = testDir('diffability'), bDir = path.join(dTmp, 'base'), cDir = path.join(dTmp, 'copy'), evalD = () => evaluateDiffability(readSkillSnapshot(bDir, { loadText: true }), readSkillSnapshot(cDir, { loadText: true }), 'demo');
+    writeSkill(bDir, 'demo', 'Line 1\nLine 2\n'); fs.writeFileSync(path.join(bDir, 'font.bin'), Buffer.from([0x00, 0x01, 0x02, 0xff])); fs.cpSync(bDir, cDir, { recursive: true });
+    fs.writeFileSync(path.join(cDir, 'SKILL.md'), fs.readFileSync(path.join(bDir, 'SKILL.md'), 'utf8').replace(/\n/g, '\r\n')); expect(evalD()).toMatchObject({ ok: false, reason: 'whitespace_or_eol_only' });
+    fs.cpSync(bDir, cDir, { recursive: true, force: true }); fs.writeFileSync(path.join(cDir, 'empty.txt'), ''); expect(evalD().ok).toBe(true);
+    fs.rmSync(path.join(cDir, 'empty.txt')); fs.appendFileSync(path.join(cDir, 'SKILL.md'), 'Text edit beside unchanged binary.\n'); expect(evalD().ok).toBe(true);
+    fs.writeFileSync(path.join(cDir, 'font.bin'), Buffer.from([0x00, 0x09, 0x09])); expect(evalD()).toMatchObject({ ok: false, reason: 'binary_file_changed' });
+    fs.cpSync(bDir, cDir, { recursive: true, force: true }); fs.writeFileSync(path.join(cDir, 'big.txt'), 'a'.repeat(49 * 1024)); expect(evalD()).toMatchObject({ ok: false, reason: 'diff_too_large' });
     expect(evaluateDiffability(readSkillSnapshot(bDir, { loadText: true }), { ok: true, skipped_managed_pointer: true, files: {}, digest: null }, 'demo').ok).toBe(false);
   });
 });
@@ -350,6 +340,8 @@ describe('Slice 1: mine opt-outs, JSON5, partial-scan exit 4, linkedEnvironment,
     const ocState = path.join(root, 'oc'), wsDir = path.join(root, 'oc-ws'), extraDir = path.join(root, 'oc-extra'), workshopDir = path.join(wsDir, 'workshop-skills');
     writeSkill(path.join(wsDir, 'skills', 'ws-skill'), 'ws-skill');
     writeSkill(path.join(extraDir, 'group', 'extra-skill'), 'extra-skill');
+    fs.symlinkSync(path.join(root, 'missing-extra'), path.join(extraDir, 'dangling-extra'));
+    fs.symlinkSync(path.join(extraDir, 'group', 'extra-skill'), path.join(extraDir, 'a-before-extra'));
     writeSkill(path.join(workshopDir, 'wip-skill'), 'wip-skill');
     fs.mkdirSync(ocState, { recursive: true });
     fs.writeFileSync(path.join(ocState, 'openclaw.json'), `{ // JSON5\n agents: { defaults: { workspace: '${wsDir}', }, }, skills: { load: { extraDirs: ['${extraDir}',], }, }, }`);
@@ -360,6 +352,7 @@ describe('Slice 1: mine opt-outs, JSON5, partial-scan exit 4, linkedEnvironment,
     expect(okRes).toMatchObject({ complete: true, exit_code: 0 });
     expect(okRes.skills.some((r) => r.slug === 'ws-skill')).toBe(true);
     expect(okRes.skills.some((r) => r.slug === 'extra-skill')).toBe(true);
+    expect(okRes.skills.find((r) => r.slug === 'dangling-extra')).toMatchObject({ root_kind: 'openclaw-extra', state: 'broken_or_symlinked', non_proposable_reason: 'root_is_symlink' });
     expect(okRes.skills.some((r) => r.slug === 'wip-skill')).toBe(false);
     expect(reconcileStatus(paths, env, { roots: [workshopDir] }).skills.some((r) => r.slug === 'wip-skill')).toBe(true);
     // chmod 000 OpenClaw state_dir & --from -> exit 4 / exit 2 cleanly (never uncaught EACCES).
@@ -399,9 +392,11 @@ describe('Slice 1: mine opt-outs, JSON5, partial-scan exit 4, linkedEnvironment,
     expect(cliRes.status, cliRes.out).toBe(0);
     expect(JSON.parse(cliRes.stdout).skills.some((r) => r.slug === 'brain-local-skill' && r.root_kind === 'brain')).toBe(true);
     const fakeTok = ['sk', 'ant', 'api03', '1234567890abcdef1234567890abcdef'].join('-');
-    for (const rawMsg of ['Unexpected token \'x\', "{\\"key\\":\\"' + fakeTok + '\\"}" is not valid JSON', 'Unexpected token \'A\', "API_KEY=su"... is not valid JSON', 'Unexpected token \'g\', ..."   ghp_123456"... is not valid JSON', 'JSON Parse error: Unexpected identifier "RAW_VAL"']) {
-      const sc = scrubErrorText(rawMsg); expect(sc).toContain('(input snippet redacted)'); expect(sc).not.toContain('API_KEY='); expect(sc).not.toContain('ghp_123'); expect(sc).not.toContain('RAW_VAL');
+    for (const rawMsg of ['Unexpected token \'x\', "{\\"key\\":\\"' + fakeTok + '\\"}" is not valid JSON', 'Unexpected token \'A\', "API_KEY=su"... is not valid JSON', 'Unexpected token \'g\', ..."   ghp_123456"... is not valid JSON', "Unexpected token ',', \"[\"a\", ,\"ghp_1234\"... is not valid JSON", 'JSON Parse error: Unexpected identifier "RAW_VAL"']) {
+      const sc = scrubErrorText(rawMsg); expect(sc).toContain('(input snippet redacted)'); for (const leak of [fakeTok, 'API_KEY=', 'ghp_123', 'RAW_VAL']) expect(sc).not.toContain(leak);
     }
+    const bomDir = path.join(root, 'bom-skill'); fs.mkdirSync(bomDir, { recursive: true }); fs.writeFileSync(path.join(bomDir, 'SKILL.md'), '\uFEFF---\nname: wrong-bom\ndescription: "Test."\n---\n\nBody.\n');
+    expect(readSkillSnapshot(bomDir).frontmatter_name).toBe('wrong-bom');
     const skillsBak = path.join(root, 'skills-bak'); fs.renameSync(paths.skills, skillsBak);
     expect(reconcileStatus(paths, env)).toMatchObject({ complete: false, exit_code: 4 });
     fs.writeFileSync(paths.skills, 'not-a-dir'); expect(reconcileStatus(paths, env)).toMatchObject({ complete: false, exit_code: 4 });
