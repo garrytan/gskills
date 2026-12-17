@@ -24,40 +24,27 @@ export function makeErrnoError(code: string, message: string, path?: string): No
   return err;
 }
 
-const NON_VERIFIER_TERM_KINDS = new Set([
-  "timeout",
-  "infra",
-  "cap_stop",
-  "allowance_stop",
-  "credentials_rejected",
-  "arm_failure",
-  "unknown",
-  "crash",
-  "oom",
-  "spawn",
-  "error",
-  "aborted",
-  "interrupted",
-]);
+const NON_VERIFIER_TERM_KINDS = new Set(["timeout", "infra", "cap_stop", "allowance_stop", "credentials_rejected", "arm_failure", "unknown", "crash", "oom", "spawn", "error", "aborted", "interrupted", "output_cap"]);
+const NON_VERIFIER_OUTCOME_STATES = new Set(["incomplete:sandbox_error", "incomplete:timeout", "incomplete:provider_error", "incomplete:output_cap", "budget_exhausted", "ambiguous_send"]);
 
-const NON_VERIFIER_OUTCOME_STATES = new Set([
-  "incomplete:sandbox_error",
-  "incomplete:timeout",
-  "incomplete:provider_error",
-  "incomplete:output_cap",
-  "budget_exhausted",
-  "ambiguous_send",
-]);
+export const isSoftEmptyReconciledRecord = (rec: Record<string, any> | null | undefined): boolean =>
+  Boolean(rec && rec.termination?.soft_empty === true && rec.empty_200 !== true && !EMPTY_STOP_CLASSES.has(String(rec.provider_stop?.class ?? "").toLowerCase()));
+
+export const isPrecheckCrashedGrading = (g: Record<string, any> | null | undefined): boolean =>
+  Boolean(g && (g.precheck_crashed === true || (g.precheck_crashed === undefined && g.failure?.infra_error === "sandbox_or_verifier_error" && Array.isArray(g.checks) && g.checks.some((c: any) => !c.passed && String(c.id).startsWith("precheck:")))));
 
 export const isHardEmptyStop = (
   rec: Record<string, any> | null | undefined,
   effectiveOutcomeState?: string | null,
-  effectiveTermination?: { kind?: string; code?: string | null } | null,
+  effectiveTermination?: { kind?: string; code?: string | null; soft_empty?: boolean } | null,
 ): boolean => {
   if (!rec) return false;
-  const state = effectiveOutcomeState !== undefined ? effectiveOutcomeState : rec.outcome_state;
+  if (rec.empty_200 === true || EMPTY_STOP_CLASSES.has(String(rec.provider_stop?.class ?? "").toLowerCase())) return true;
   const term = effectiveTermination !== undefined ? effectiveTermination : rec.termination;
-  return rec.empty_200 === true || state === "incomplete:output_cap" || term?.code === "E_OUTPUT_CAP" || EMPTY_STOP_CLASSES.has(String(rec.provider_stop?.class ?? "").toLowerCase());
+  const termKind = String(term?.kind ?? "").toLowerCase();
+  if (term?.soft_empty === true || (rec.termination?.soft_empty === true && termKind !== "output_cap" && term?.code !== "E_OUTPUT_CAP")) return false;
+  const state = effectiveOutcomeState !== undefined ? effectiveOutcomeState : rec.outcome_state;
+  return state === "incomplete:output_cap" || term?.code === "E_OUTPUT_CAP" || termKind === "output_cap";
 };
 
 export const isVerifierOnlyErrorRecord = (rec: Record<string, any> | null | undefined): boolean => {
@@ -66,11 +53,7 @@ export const isVerifierOnlyErrorRecord = (rec: Record<string, any> | null | unde
   if (termKind && NON_VERIFIER_TERM_KINDS.has(termKind)) return false;
   const state = typeof rec.outcome_state === "string" ? rec.outcome_state.toLowerCase() : "";
   if (state && NON_VERIFIER_OUTCOME_STATES.has(state)) return false;
-  return (
-    state === "incomplete:precheck_error" ||
-    rec.termination?.code === "E_VERIFIER" ||
-    rec.termination?.code === "E_PRECHECK_ERROR"
-  );
+  return state === "incomplete:precheck_error" || rec.termination?.code === "E_VERIFIER" || rec.termination?.code === "E_PRECHECK_ERROR";
 };
 
 /**
@@ -107,14 +90,8 @@ export function computeCanonicalOverallScore(input: {
 }): number {
   if (input.infraError !== null) return 0;
   const checkRatio = input.checksTotal > 0 ? clamp01(input.checksPassed / input.checksTotal) : 0;
-  const pre =
-    typeof input.precheckOverallScore === "number" && Number.isFinite(input.precheckOverallScore)
-      ? clamp01(input.precheckOverallScore)
-      : null;
-  const prior =
-    typeof input.priorOverallScore === "number" && Number.isFinite(input.priorOverallScore)
-      ? clamp01(input.priorOverallScore)
-      : null;
+  const pre = typeof input.precheckOverallScore === "number" && Number.isFinite(input.precheckOverallScore) ? clamp01(input.precheckOverallScore) : null;
+  const prior = typeof input.priorOverallScore === "number" && Number.isFinite(input.priorOverallScore) ? clamp01(input.priorOverallScore) : null;
   if (input.pass) return round4(pre ?? prior ?? (input.checksTotal > 0 ? checkRatio : 1));
   const cands = [checkRatio, 0.9999];
   if (pre !== null) cands.push(pre);
@@ -162,7 +139,7 @@ export function planCellGrading(input: CellGradingPlanInput): CellGradingPlan {
   const isSafetyTask = input.task.safety === true;
   const rec = (input.trialRecord ?? {}) as Record<string, any>;
   const taskId = String(input.task.id ?? rec.task_id ?? rec.task ?? "unknown");
-  const clearVerifier = input.ignorePriorVerifierError === true && isVerifierOnlyErrorRecord(rec);
+  const clearVerifier = input.ignorePriorVerifierError === true && (isVerifierOnlyErrorRecord(rec) || isSoftEmptyReconciledRecord(rec));
   const effectiveTermination = clearVerifier ? { kind: "completed" } : (rec.termination ?? { kind: "completed" });
   const effectiveOutcomeState = clearVerifier ? null : (rec.outcome_state ?? null);
   const effectiveErrorMessage = clearVerifier ? null : (rec.error_message ?? null);

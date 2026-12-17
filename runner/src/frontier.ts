@@ -251,7 +251,7 @@ export function detectEmpty200OrThinkingCap(input: TrialFailureInput): { detecte
   if (input.empty_200 === true) {
     return { detected: true, reason: "empty HTTP 200 completion returned no visible content" };
   }
-  if (input.outcome_state === "incomplete:output_cap" || input.termination?.code === "E_OUTPUT_CAP") {
+  if (input.outcome_state === "incomplete:output_cap" || input.termination?.code === "E_OUTPUT_CAP" || String(input.termination?.kind ?? "").toLowerCase() === "output_cap") {
     return { detected: true, reason: "session stopped at output/thinking token cap (E_OUTPUT_CAP)" };
   }
   const stopClass = String(input.provider_stop?.class ?? "").toLowerCase();

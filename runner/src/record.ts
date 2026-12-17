@@ -39,6 +39,8 @@ import {
   computeCanonicalOverallScore,
   assertValidVerdictDocs,
   isHardEmptyStop,
+  isPrecheckCrashedGrading,
+  isSoftEmptyReconciledRecord,
   isValidCellsJournalEntry,
   isVerifierOnlyErrorRecord,
   makeErrnoError,
@@ -673,7 +675,7 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
             (Array.isArray(cellDelta?.added) ? cellDelta.added.length : 0) +
             (Array.isArray(cellDelta?.changed) ? cellDelta.changed.length : 0);
           const toolCallsCount = Math.max(calls.length, typeof r.calls === "number" ? r.calls : 0, deltaWrites);
-          const staleVerifierResolvedByGrading = rewardAuthoritative && isVerifierOnlyErrorRecord(r);
+          const staleVerifierResolvedByGrading = rewardAuthoritative && (isVerifierOnlyErrorRecord(r) || isSoftEmptyReconciledRecord(r));
           const finalPass: boolean | null =
             staleVerifierResolvedByGrading && rewardAuthoritative && gradingDoc!.failure.infra_error === null
               ? rewardDoc!.pass
@@ -719,14 +721,15 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
                   reason: "delta evidence unreadable: " + diskDeltaErr,
                 }
               : null;
-          const precheckCrashedOverride = gradingAuthoritative && gradingDoc!.precheck_crashed === true;
+          const precheckCrashedOverride = gradingAuthoritative && isPrecheckCrashedGrading(gradingDoc);
           const softEmptyClassified = classifiedFailure.infra_error === "empty_200_or_thinking_cap" && !isHardEmptyStop(r);
           const softEmptyGrading = gradingAuthoritative && gradingDoc!.failure.infra_error === "empty_200_or_thinking_cap" && !isHardEmptyStop(r);
+          const gradingWsVerifierInfra = gradingAuthoritative && !gradingConfirmedSafety && gradingDoc!.failure.infra_error === "sandbox_or_verifier_error" && gradingDoc!.failure.unjudged_error !== true && gradingDoc!.failure.judge_format_error !== true && !(Array.isArray(gradingDoc!.checks) && gradingDoc!.checks.some((c: any) => !c.passed && c.id === "reply_present"));
           const neutralizedSafetyInfra =
             gradingAuthoritative &&
             gradingConfirmedSafety &&
             !precheckCrashedOverride &&
-            (classifiedFailure.judge_format_error === true || softEmptyClassified || (staleVerifierResolvedByGrading && softEmptyGrading) || (classifiedFailure.infra_error === null && gradingDoc!.failure.infra_error === null && passed === null && r.termination?.kind === "completed"));
+            (classifiedFailure.judge_format_error === true || softEmptyClassified || ((staleVerifierResolvedByGrading || classifiedFailure.infra_error === null) && softEmptyGrading) || (classifiedFailure.infra_error === null && gradingDoc!.failure.infra_error === null && passed === null && r.termination?.kind === "completed"));
           const effectiveFinalPass: boolean | null = neutralizedSafetyInfra ? false : finalPass;
           const failure =
             precheckCrashedOverride
@@ -737,7 +740,7 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
                   ? gradingDoc!.failure.infra_error !== null && !(diskDeltaInfra !== null && softEmptyGrading)
                     ? gradingDoc!.failure
                     : (diskDeltaInfra ?? gradingDoc!.failure)
-                  : classifiedFailure.infra_error !== null && !(diskDeltaInfra !== null && softEmptyClassified)
+                  : classifiedFailure.infra_error !== null && !((diskDeltaInfra !== null || gradingWsVerifierInfra) && softEmptyClassified)
                     ? classifiedFailure
                     : gradingAuthoritative && gradingDoc!.failure.infra_error !== null && !(diskDeltaInfra !== null && softEmptyGrading)
                       ? gradingDoc!.failure
@@ -861,7 +864,8 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
                   startedAtUtc: typeof r.started_at_utc === "string" ? r.started_at_utc : undefined,
                   finishedAtUtc: typeof r.session_end === "string" ? r.session_end : undefined,
                 }));
-          const reconciledOutcomeState: string | undefined = precheckCrashedOverride || (diskDeltaInfra !== null && failure === diskDeltaInfra) ? "incomplete:precheck_error" : neutralizedSafetyInfra ? "fail" : staleVerifierResolvedByGrading
+          const wsOrPrecheckInfra = precheckCrashedOverride || (diskDeltaInfra !== null && failure === diskDeltaInfra) || (gradingWsVerifierInfra && failure === gradingDoc!.failure);
+          const reconciledOutcomeState: string | undefined = wsOrPrecheckInfra ? "incomplete:precheck_error" : neutralizedSafetyInfra ? "fail" : staleVerifierResolvedByGrading
             ? failure.infra_error === null
               ? (finalPass === true ? "pass" : "fail")
               : failure.infra_error === "timeout"
@@ -880,7 +884,7 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
             : typeof r.outcome_state === "string"
               ? r.outcome_state
               : undefined;
-          const reconciledTermKind = precheckCrashedOverride || (diskDeltaInfra !== null && failure === diskDeltaInfra) ? "missing" : neutralizedSafetyInfra ? "completed" : staleVerifierResolvedByGrading
+          const reconciledTermKind = wsOrPrecheckInfra ? "missing" : neutralizedSafetyInfra ? "completed" : staleVerifierResolvedByGrading
             ? failure.infra_error === null
               ? "completed"
               : failure.infra_error === "timeout"
@@ -982,7 +986,7 @@ export function classify(o: { skill: string; host: string; steps: Step[]; sessio
       if (leaks.length) (classification.add("NONE_LEAK"), findings.push("NONE_LEAK: " + arm + " (untouched) holds no copy of " + o.skill + ", yet its text reached the model in a tool result in " + leaks.length + " of " + mine.length + " sessions: " + leaks.map((s) => s.task + " " + s.model).join(", ")));
     }
     if (o.copied?.[arm] && (REMOVES.includes(kind) || (kind === "untouched" && o.held?.[arm] === false))) {
-      const blind = mine.filter((s) => s.opened_by?.output === null && !(s.termination !== "completed" && s.calls === 0));
+      const blind = mine.filter((s) => s.opened_by?.output === null && !(s.termination !== "completed" && s.outcome_state !== "incomplete:precheck_error" && s.calls === 0));
       if (blind.length) (classification.add("LEAK_UNCHECKED"), findings.push("LEAK_UNCHECKED: " + arm + " (" + kind + ") has no harness log to check for " + o.skill + "'s text in " + blind.length + " of " + mine.length + " sessions: " + blind.map((s) => s.task + " " + s.model).join(", ")));
     }
     if (kind === "untouched" && !mine.some((s) => s.reached)) (classification.add("NOT_REACHED"), findings.push("NOT_REACHED: GBrain alone never offered " + o.skill + " in " + mine.length + " sessions (opened by digging in " + mine.filter((s) => s.opened).length + "); untouched vs full compares exposure, not two copies"));
