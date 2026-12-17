@@ -1,0 +1,238 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/garrytan/gskills/blob/main/docs/schemas/provenance.v1.schema.json",
+  "title": "gskills Skill Provenance Record v1",
+  "description": "Tamper-evident repo-side provenance and eval-freshness ledger entry at provenance/<slug>.json.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "authored_by",
+    "updated_at"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^[^\\r\\n]+$"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "authored_by": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^(?:human|[a-z0-9][a-z0-9._-]*(?:/[a-z0-9][a-z0-9._-]*)?|human\\+[a-z0-9][a-z0-9._-]*(?:/[a-z0-9][a-z0-9._-]*)?)$"
+    },
+    "updated_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+    },
+    "do_not_use_when": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 8,
+        "maxLength": 240,
+        "pattern": "^[^\\r\\n]+$"
+      }
+    },
+    "eval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "run_id",
+        "date",
+        "source",
+        "subjects",
+        "judges",
+        "pass_threshold",
+        "passed",
+        "scored_sessions",
+        "score",
+        "safety_passed",
+        "safety_total",
+        "pass",
+        "skill_sha256",
+        "required_closure_sha256",
+        "optional_closure_sha256",
+        "grader_tree_sha256",
+        "tasks_sha256",
+        "sidecar_sha256",
+        "suite_inputs_sha256"
+      ],
+      "properties": {
+        "run_id": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{2,127}$"
+        },
+        "date": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "gskills-eval",
+            "cross-modal",
+            "deterministic",
+            "external"
+          ]
+        },
+        "subjects": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/modelId"
+          }
+        },
+        "judges": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/modelId"
+          }
+        },
+        "pass_threshold": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1
+        },
+        "passed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "scored_sessions": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "score": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "safety_passed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "safety_total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "pass": {
+          "type": "boolean"
+        },
+        "per_model": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "model",
+              "passed",
+              "scored_sessions",
+              "safety_passed",
+              "safety_total"
+            ],
+            "properties": {
+              "model": {
+                "$ref": "#/$defs/modelId"
+              },
+              "passed": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "scored_sessions": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "safety_passed": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "safety_total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "excluded_infra": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        },
+        "control_delta": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "baseline_score",
+            "delta"
+          ],
+          "properties": {
+            "baseline_score": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "delta": {
+              "type": "number",
+              "minimum": -1,
+              "maximum": 1
+            }
+          }
+        },
+        "skill_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "required_closure_sha256": {
+          "$ref": "#/$defs/nullableSha256"
+        },
+        "optional_closure_sha256": {
+          "$ref": "#/$defs/nullableSha256"
+        },
+        "grader_tree_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "tasks_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "sidecar_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "suite_inputs_sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "modelId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[a-z0-9][a-z0-9._-]*(?:/[a-z0-9][a-z0-9._-]*)?$"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "nullableSha256": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/sha256"
+        }
+      ]
+    }
+  }
+}

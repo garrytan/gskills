@@ -338,5 +338,449 @@
     "rule": "sensitive-data/secret",
     "path": "skills/webhook-transforms/hardening.md",
     "reason": "synthetic local smoke-test placeholder string (test-only-local-secret) in HMAC verification example; a byte-identical copy of GBrain's skill maintained upstream"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/analysis-pdf-replication-appendix/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/archive-data/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/asi-open-source/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/atom-keep-delete/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/audio-archive-to-clips/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/back-catalog-check/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/book-mirror-synthesis/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/brain-enrichment-pipeline/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/brain-image-embed/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/brain-librarian/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/brain-plan/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/brain-storage/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/brainstorm-lsd/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/browser-use/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/citation-gate/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/code-pr/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/codex-gbrain-access/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/comedy-punch-up/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/compendium-export/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/compendium-format/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/content-atom-extractor/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/cron-retrofit/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/cron-script-first/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/cross-modal-eval/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/declarative-document-voice/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/eli5-compendium/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/essay-review/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/exa/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/excalidraw/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/exec-output-discipline/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/fail-improve-loop/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/festival-guide/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/file-archive-ingestion/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/firecrawl/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/git-history-scrub/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/govuk-style/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/gskills-sync/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/idea-miner/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/launch-positioning-coach/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/launch-video/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/lesson-extractor/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/live-state-check/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/lyrics-paraphrase/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/meeting-gold-standard/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/meeting-signal-pass/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/message-enrichment/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/missed-message-recovery/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/model-bakeoff/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/oss-radar-compendium/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/outbound-link-unwrap/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/page-layout/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/pixel-match/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/post-ingestion-enrichment/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/precap/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/recall/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/reference-links/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/regex-discipline/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/repo-dev/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/report-quality-gate/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/resolve-dont-report-gaps/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/restore-data/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/screenshot-eval/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/skill-author/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/slack-scan/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/supabase-hybrid-connections/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/task-hygiene/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/techmeme/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/tldraw-diagram/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/tool-loop-breaker/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/transcribe/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/upstream-skill-sync/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/verify-release/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/visual-design-eval/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "provenance",
+    "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
+    "path": "skills/web-archive/SKILL.md",
+    "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
   }
 ]

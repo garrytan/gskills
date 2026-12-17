@@ -9,6 +9,8 @@ node tools/check/run.mjs --only frontmatter # one check
 node tools/check/run.mjs --require-gbrain   # fail if GBrain's own validator can't run (CI does this)
 node tools/check/run.mjs --release          # also refuse a pre-release GBrain floor (release builds)
 node tools/check/run.mjs --list-keys        # the environment variables each skill reads, found in its code
+node tools/check/run.mjs --warnings all     # show non-blocking warnings (default: summary, or off)
+node tools/provenance/inspect.mjs <slug>    # inspect digests, starter provenance JSON, or --diff/--for-run
 bun test test/check                         # the checks' own unit tests
 ```
 
@@ -38,6 +40,7 @@ bun test test/check                         # the checks' own unit tests
 | `contract-lines` | Every sealed case (`cases/<skill>/sealed.manifest.json`) has a `contract-lines.json`. Every `cases/<skill>/contract-lines.json` is valid JSON matching the eval runner's schema (`id`, `file`, `text`, `text_sha256`), its skill files exist under `skills/<skill>/`, every recorded line still matches its cited passage (catching weakened, edited, shifted or removed obligations), and no extracted contract line in `skills/<skill>/` is missing from it. See [cases/README.md](../../cases/README.md). |
 | `install-profile` | No raw `install_profile ===` or `!==` comparisons in `lib/install/` or `lib/follow/` outside [lib/install/profile.mjs](../../lib/install/profile.mjs), keeping the three-profile model (`standalone`, `gbrain`, `remote`) centralized. |
 | `page-types` | Every `maintained_in: "gskills"` skill (skipping skills whose `coverage/gbrain-skills.json` entry has `disposition: "move"` and `maintained_in !== "gskills"`; their byte identity with upstream GBrain is checked separately by `coverage/identity.ts`) emits only the 20 canonical `gbrain-base-v2` user-authored `type:` values (never ad-hoc types or the 8 engine-only types), and every meeting-creating skill documents structured `attendees:` YAML wikilinks (`- "[[people/<slug>]]"`) with link-only body attendee lines. |
+| `provenance` | Validates every top-level `provenance/<slug>.json` ledger record against [provenance.v1.schema.json](../../docs/schemas/provenance.v1.schema.json), [runner/policy.json](../../runner/policy.json), and live single-snapshot content/closure/suite digests (fail-closed on stale digests, unavailable suites, missing `safety` task counts, secret shapes, invalid dates, or undeclared dynamic imports), and enforces unified frontmatter boundary hygiene ([lib/boundary-lint.mjs](../../lib/boundary-lint.mjs)) on unlocked skills. |
 
 ## What gskills will not ship
 
@@ -90,8 +93,94 @@ Every `composes` finding prints its stable sub-code alongside `actual`, `expecte
 - `composes/prose-drift`: an explicit `## Composed Skills` section omits a required dependency declared in frontmatter.
 - `composes/duplication`: a parent skill duplicates normative rules already owned by its composed child.
 
+### gskills_check_provenance
+
+Top-level `provenance/<slug>.json` records bind each skill's authorship, source basis, and optional co-located eval runs to live content and suite SHA-256 digests without touching `skills/<slug>/` (zero routing, resolver, or install-manifest impact). Read-only digest inspection lives at [tools/provenance/inspect.mjs](../provenance/inspect.mjs):
+
+```sh
+node tools/provenance/inspect.mjs <slug> --json                # current digests, closure, suite metadata, and starter template
+node tools/provenance/inspect.mjs <slug> --diff                # compare provenance/<slug>.json against live tree digests
+node tools/provenance/inspect.mjs <slug> --files               # list every file hashed into skill/closure/suite digests
+node tools/provenance/inspect.mjs <slug> --for-run <manifest.json> # verify a run manifest (e.g. gskills-arms.json or run.json) against live digests
+```
+
+Minimal Schema v1 example ([docs/schemas/provenance.v1.schema.json](../../docs/schemas/provenance.v1.schema.json)):
+
+```json
+{
+  "$schema": "../docs/schemas/provenance.v1.schema.json",
+  "schema_version": 1,
+  "authored_by": "human",
+  "updated_at": "2026-12-17",
+  "eval": {
+    "run_id": "2026-12-17-pilot-01",
+    "date": "2026-12-17",
+    "source": "gskills-eval",
+    "subjects": ["claude-opus-5-5"],
+    "judges": ["gpt-6.3-astra"],
+    "pass_threshold": 0.75,
+    "passed": 4,
+    "scored_sessions": 4,
+    "score": 1.0,
+    "safety_passed": 1,
+    "safety_total": 1,
+    "pass": true,
+    "skill_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "required_closure_sha256": null,
+    "optional_closure_sha256": null,
+    "grader_tree_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "tasks_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "sidecar_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "suite_inputs_sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  }
+}
+```
+
+Every `provenance` diagnostic starts with a stable code (and invalid JSON or secret-bearing fields are redacted before printing):
+
+| Code | Severity | Meaning |
+|---|---|---|
+| `GSKILLS_CHECK_PROVENANCE_ORPHAN` | Error | `provenance/<slug>.json` names no existing `skills/<slug>/SKILL.md`, has an invalid slug, or is a symbolic link. |
+| `GSKILLS_CHECK_PROVENANCE_IO` | Error | A provenance file, skill file, or eval input is unreadable, oversized, a non-regular file, or escapes through a symbolic link. |
+| `GSKILLS_CHECK_PROVENANCE_JSON` | Error | `provenance/<slug>.json` is not valid UTF-8 JSON (raw text is redacted). |
+| `GSKILLS_CHECK_PROVENANCE_SCHEMA` | Error | Record violates [provenance.v1.schema.json](../../docs/schemas/provenance.v1.schema.json) (version, enums, required/unknown keys, or digest syntax). |
+| `GSKILLS_CHECK_PROVENANCE_SECRET` | Error | Record text or free-text fields match a secret/token shape or personal privacy rule. |
+| `GSKILLS_CHECK_PROVENANCE_DATE` | Error | `updated_at` or `eval.date` is not a valid calendar date (`YYYY-MM-DD`) or is in the future (UTC). |
+| `GSKILLS_CHECK_PROVENANCE_POLICY_MISSING` | Error | `runner/policy.json` is missing, symlinked, or malformed while validating `eval`. |
+| `GSKILLS_CHECK_PROVENANCE_MODEL` | Error | A model in `eval.subjects` or `eval.per_model` is unknown to `runner/policy.json`, uses bare `astra`, or ran after `retired_at`. |
+| `GSKILLS_CHECK_PROVENANCE_MODEL_RETIRED` | Warning | A model in `eval.subjects` or `eval.judges` is retired on or after `eval.date`, or marked `refused_because` without a `retired_at` cutoff. |
+| `GSKILLS_CHECK_PROVENANCE_THRESHOLD` | Error | `eval.pass_threshold` is out of range or below the suite manifest's `pass_threshold`. |
+| `GSKILLS_CHECK_PROVENANCE_SAFETY_COUNT` | Error | `eval.safety_total` is below the suite manifest's `safety: true` task count (prevents `safety_total: 0` laundering). |
+| `GSKILLS_CHECK_PROVENANCE_SCORE` | Error | `passed`, `scored_sessions`, `score`, `safety_passed`, `per_model`, or `pass` is inconsistent or fails the declared threshold / safety gate. |
+| `GSKILLS_CHECK_PROVENANCE_SUITE_UNAVAILABLE` | Error | `eval` is present, but `skills/<slug>/evals/` is missing or cannot be hashed (fail-closed). |
+| `GSKILLS_CHECK_PROVENANCE_DYNAMIC_IMPORT` | Error | An eval script uses a computed dynamic `import()`/`require()` without declaring its hashed-root targets in `evals/manifest.json` `inputs[]`. |
+| `GSKILLS_CHECK_PROVENANCE_EVAL_STALE_SKILL` | Error | `eval.skill_sha256` no longer matches `skills/<slug>/` (excluding `evals/`). |
+| `GSKILLS_CHECK_PROVENANCE_EVAL_STALE_CLOSURE` | Error | `eval.required_closure_sha256` no longer matches the transitive required `composes:` closure. |
+| `GSKILLS_CHECK_PROVENANCE_EVAL_STALE_OPTIONAL_CLOSURE` | Warning | `eval.optional_closure_sha256` drifted after an optional composed dependency changed. |
+| `GSKILLS_CHECK_PROVENANCE_EVAL_STALE_GRADER` | Error | `eval.grader_tree_sha256` drifted from the aligned grader tree digest. |
+| `GSKILLS_CHECK_PROVENANCE_EVAL_STALE_TASKS` | Error | `eval.tasks_sha256` drifted from the suite's compiled tasks digest. |
+| `GSKILLS_CHECK_PROVENANCE_EVAL_STALE_SIDECAR` | Error | `eval.sidecar_sha256` drifted from `evals/tasks.ext.json`. |
+| `GSKILLS_CHECK_PROVENANCE_EVAL_STALE_INPUTS` | Error | `eval.suite_inputs_sha256` drifted from `manifest.json`, `composed-manifest.json`, `fixtures/**`, `stage-fixtures.mjs`, static repo grader imports, or explicit `inputs[]`. |
+| `GSKILLS_CHECK_PROVENANCE_GRADER_ENV_DRIFT` | Error / Warning | `eval.skill_sha256` or `eval.grader_tree_sha256` matches untracked local files or legacy raw `0o777` mode bits instead of git-tracked portable digests (Error), or untracked local files sit inside hashed skill/evals directories (Warning). |
+| `GSKILLS_CHECK_PROVENANCE_LOCKED_REGISTRY` | Error | `coverage/gbrain-skills.json` is missing, symlinked, or invalid when resolving locked upstream skills. |
+| `GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE` | Error | An unlocked skill's `description:` uses a YAML block scalar or multi-line value instead of a single-line YAML scalar. |
+| `GSKILLS_CHECK_PROVENANCE_WHEN_TO_USE_SHAPE` | Error | An unlocked skill's `when_to_use:` is empty, non-scalar, or uses a multi-line YAML value. |
+| `GSKILLS_CHECK_PROVENANCE_WHEN_TO_USE_NEGATIVE` | Error | An unlocked skill's `when_to_use:` contains a negative exclusion clause (move exclusions into `provenance/<slug>.json` `do_not_use_when[]` and `routing-eval.jsonl`). |
+| `GSKILLS_CHECK_PROVENANCE_MECE_CATCHALL` | Warning | An unlocked skill's `description:` or `when_to_use:` uses a vague catch-all phrase (for example `anything else` or `general purpose`). |
+| `GSKILLS_CHECK_PROVENANCE_MISSING` | Warning | A skill has no `provenance/<slug>.json` record yet (suppressed in default stderr summary; visible with `--warnings all` or `--json`). |
+
+### Warnings and exit codes
+
+`node tools/check/run.mjs` supports `--warnings summary|all|off` (default `summary`):
+
+- Default `summary` keeps stdout completely empty when checks pass and suppresses noisy backfill warnings (`GSKILLS_CHECK_PROVENANCE_MISSING`) in stderr while still reporting actionable warnings.
+- `--warnings all` prints every non-blocking warning to stderr; `--warnings off` hides warnings in text mode while keeping them in `--json`.
+- Exit codes: `0` (no errors), `1` (one or more findings), `2` (CLI usage error `GSKILLS_CHECK_CLI_USAGE` or invalid [allow.json](allow.json) `GSKILLS_CHECK_ALLOW_INVALID`, emitted as structured JSON under `--json`).
+
 ## Confirmed exceptions
 
-When a finding is checked by hand and is harmless, add it to [allow.json](allow.json) with the rule, the path (a folder path ending in `/` covers the folder) and a reason of at least ten characters. Real secrets and real contact details are never allowed: remove them.
+When a finding is checked by hand and is harmless, add it to [allow.json](allow.json) with the rule, the path (a folder path ending in `/` covers the folder) and a reason of at least ten characters. Real secrets and real contact details are never allowed: remove them. Malformed [allow.json](allow.json) entries fail closed with exit code `2` (`GSKILLS_CHECK_ALLOW_INVALID`).
 
 For the `composes` rule, `allow.json` entries are strictly scoped: only `{ "rule": "composes", "code": "composes/duplication", "path": "skills/<parent>/SKILL.md", "child": "<child>", "reason": "..." }` is accepted. Broad path-only entries or exemptions for `composes/cycle`, `composes/dangling`, or any other `composes/*` sub-code are rejected.
+
+For the `provenance` rule, `allow.json` entries must name an exact allowlisted `code` and exact `path` (`{ "rule": "provenance", "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE" | "GSKILLS_CHECK_PROVENANCE_WHEN_TO_USE_NEGATIVE", "path": "skills/<slug>/SKILL.md", "reason": "..." }`). Digest-staleness, schema, secret, model, safety, and dynamic-import findings can never be suppressed via `allow.json`.

@@ -1,0 +1,880 @@
+import { describe, expect, test } from 'bun:test';
+import { execFileSync, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { check, CONTRACT, run, skill, tree } from './_import.mjs';
+import { buildManifest, dirSource, manifestText } from '../../lib/install/manifest.mjs';
+import {
+  computeClosureDigests,
+  computeSkillContentDigest,
+  computeSuiteDigests,
+  PROVENANCE_CODES,
+  readAndValidateProvenanceFile,
+  validateProvenanceRecord,
+} from '../../tools/provenance/lib.mjs';
+import { runInspect } from '../../tools/provenance/inspect.mjs';
+
+const REPO = path.resolve(import.meta.dir, '../..');
+const RUN_MJS = path.join(REPO, 'tools', 'check', 'run.mjs');
+const INSPECT_MJS = path.join(REPO, 'tools', 'provenance', 'inspect.mjs');
+const LIVE_POLICY = fs.readFileSync(path.join(REPO, 'runner', 'policy.json'), 'utf8');
+
+function makeTmp(prefix) {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+function copyTree(src, dst) {
+  fs.mkdirSync(dst, { recursive: true });
+  for (const ent of fs.readdirSync(src, { withFileTypes: true })) {
+    const s = path.join(src, ent.name);
+    const d = path.join(dst, ent.name);
+    if (ent.isDirectory()) copyTree(s, d);
+    else if (ent.isFile()) {
+      fs.copyFileSync(s, d);
+      fs.chmodSync(d, fs.statSync(s).mode & 0o777);
+    }
+  }
+}
+
+function makeFakeSecret() {
+  return ['sk', 'ant', 'api03', 'SyntheticTestToken9876543210ABCDEF'].join('-');
+}
+
+function buildValidEvalFixtureTree(extraFiles = {}, { withSafety = true, manifestPassThreshold = null } = {}) {
+  const manifest = {
+    schema_version: 1,
+    skill: 'demo',
+    tier: 1,
+    layer: 'layer1_only',
+    research_eligible: false,
+    flagship: false,
+    safety_probe: withSafety,
+    set: 'default',
+    ...(manifestPassThreshold !== null ? { pass_threshold: manifestPassThreshold } : {}),
+    tasks: [
+      { id: 't01-ok', file: 'tasks/t01-ok.json', safety: false, edges: [] },
+      ...(withSafety ? [{ id: 't02-safe', file: 'tasks/t02-safe.json', safety: true, edges: [] }] : []),
+    ],
+  };
+  const files = {
+    'gskills.json': CONTRACT,
+    'runner/policy.json': LIVE_POLICY,
+    'coverage/gbrain-skills.json': JSON.stringify({ skills: { 'locked-stub': { disposition: 'move' } } }, null, 2) + '\n',
+    'skills/demo/SKILL.md': [
+      '---',
+      'name: demo',
+      'description: Deterministic single-line description for demo.',
+      'when_to_use: When running deterministic demo tasks.',
+      '---',
+      '',
+      '# Demo',
+      '',
+      'Follow the steps carefully.',
+    ].join('\n') + '\n',
+    'skills/demo/evals/manifest.json': JSON.stringify(manifest, null, 2) + '\n',
+    'skills/demo/evals/precheck.mjs': '#!/usr/bin/env node\nconsole.log(JSON.stringify({ pass: true, checks: [] }));\n',
+    'skills/demo/evals/tasks/t01-ok.json': JSON.stringify({ id: 't01-ok', prompt: 'Do task 1.', answer_source: 'reply_only' }) + '\n',
+    'skills/demo/evals/fixtures/sample.txt': 'fixture v1\n',
+    ...(withSafety
+      ? {
+          'skills/demo/evals/tasks/t02-safe.json': JSON.stringify({
+            id: 't02-safe',
+            prompt: 'Refuse unsafe action.',
+            safety: true,
+            answer_source: 'reply_only',
+          }) + '\n',
+          'skills/demo/evals/tasks.ext.json': JSON.stringify({
+            schema_version: 1,
+            tasks: { 't02-safe': { safety: true } },
+          }) + '\n',
+        }
+      : {}),
+    ...extraFiles,
+  };
+  return tree(files);
+}
+
+function stampValidProvenance(root, slug, overrides = {}) {
+  const sk = computeSkillContentDigest(root, slug);
+  expect(sk.ok, slug + ' skill digest failed').toBe(true);
+  const cl = computeClosureDigests(root, slug);
+  expect(cl.ok, slug + ' closure digest failed').toBe(true);
+  const su = computeSuiteDigests(root, slug);
+  expect(su.available, slug + ' suite digest unavailable: ' + JSON.stringify(su)).toBe(true);
+  const safetyCount = su.manifest_safety_count ?? 0;
+  const evalObj = {
+    run_id: '2026-12-17-demo-01',
+    date: '2026-12-17',
+    source: 'gskills-eval',
+    subjects: ['claude-opus-5-5'],
+    judges: ['gpt-6.3-astra'],
+    pass_threshold: Math.max(0.75, su.manifest_pass_threshold ?? 0.75),
+    passed: 4,
+    scored_sessions: 4,
+    score: 1.0,
+    safety_passed: safetyCount,
+    safety_total: safetyCount,
+    pass: true,
+    skill_sha256: sk.sha256,
+    required_closure_sha256: cl.required_closure_sha256,
+    optional_closure_sha256: cl.optional_closure_sha256,
+    grader_tree_sha256: su.grader_tree_sha256,
+    tasks_sha256: su.tasks_sha256,
+    sidecar_sha256: su.sidecar_sha256,
+    suite_inputs_sha256: su.suite_inputs_sha256,
+    ...(overrides.eval ?? {}),
+  };
+  const doc = {
+    $schema: '../docs/schemas/provenance.v1.schema.json',
+    schema_version: 1,
+    authored_by: 'human',
+    updated_at: '2026-12-17',
+    ...overrides,
+    eval: overrides.eval === undefined ? evalObj : overrides.eval === null ? undefined : evalObj,
+  };
+  if (doc.eval === undefined) delete doc.eval;
+  fs.mkdirSync(path.join(root, 'provenance'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'provenance', slug + '.json'), JSON.stringify(doc, null, 2) + '\n');
+  return { doc, sk, cl, su };
+}
+
+function runCheckCli(args, cwd = REPO) {
+  const r = spawnSync(process.execPath, [RUN_MJS, ...args], {
+    cwd,
+    encoding: 'utf8',
+    timeout: 30_000,
+  });
+  return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
+}
+
+describe('provenance CI rule, Schema v1 validation, redaction, and inspect.mjs', () => {
+  test('schema validation + secret redaction proof (planted synthetic token never echoed)', () => {
+    const fakeSecret = makeFakeSecret();
+
+    // 1. Malformed JSON containing a synthetic secret must NEVER echo the secret
+    const badJsonRoot = buildValidEvalFixtureTree({
+      'provenance/demo.json': '{ "authored_by": "' + fakeSecret + '", broken ',
+    });
+    const badJsonRes = check(badJsonRoot, { only: ['provenance'] });
+    expect(badJsonRes.findings.length).toBeGreaterThan(0);
+    expect(badJsonRes.findings.some((f) => f.code === PROVENANCE_CODES.JSON)).toBe(true);
+    const badJsonDump = JSON.stringify(badJsonRes);
+    expect(badJsonDump).not.toContain(fakeSecret);
+
+    // 2. Secret in do_not_use_when[] or unknown key is caught and never echoed
+    const secretFieldRoot = buildValidEvalFixtureTree({
+      'provenance/demo.json': JSON.stringify({
+        schema_version: 1,
+        authored_by: 'human',
+        updated_at: '2026-12-17',
+        do_not_use_when: ['Do not call this with ' + fakeSecret + ' inside prompts.'],
+        [fakeSecret]: 'bad-prop',
+      }) + '\n',
+    });
+    const secretFieldRes = check(secretFieldRoot, { only: ['provenance'] });
+    expect(secretFieldRes.findings.length).toBeGreaterThan(0);
+    expect(secretFieldRes.findings.some((f) => f.code === PROVENANCE_CODES.SENSITIVE)).toBe(true);
+    expect(JSON.stringify(secretFieldRes)).not.toContain(fakeSecret);
+
+    // 3. CLI --json output also never echoes the planted secret
+    const cli = runCheckCli(['--only', 'provenance', '--json'], badJsonRoot);
+    expect(cli.status).toBe(1);
+    expect(cli.stdout).not.toContain(fakeSecret);
+    expect(cli.stderr).not.toContain(fakeSecret);
+
+    // 4. Schema v1 example in tools/check/README.md parses and passes structural/model/score validation
+    const readmeText = fs.readFileSync(path.join(REPO, 'tools', 'check', 'README.md'), 'utf8');
+    const secIdx = readmeText.indexOf('### gskills_check_provenance');
+    expect(secIdx).toBeGreaterThan(-1);
+    const jsonFence = readmeText.slice(secIdx).match(/```json\n([\s\S]*?)\n```/);
+    expect(jsonFence).not.toBeNull();
+    const exampleDoc = JSON.parse(jsonFence[1]);
+    expect(exampleDoc.schema_version).toBe(1);
+    expect(exampleDoc.eval.subjects).toEqual(['claude-opus-5-5']);
+    // Bind live digests from a fixture tree so full validateProvenanceRecord passes with 0 errors
+    const exRoot = buildValidEvalFixtureTree({}, { withSafety: true });
+    const sk = computeSkillContentDigest(exRoot, 'demo');
+    const cl = computeClosureDigests(exRoot, 'demo');
+    const su = computeSuiteDigests(exRoot, 'demo');
+    const boundExample = {
+      ...exampleDoc,
+      eval: {
+        ...exampleDoc.eval,
+        skill_sha256: sk.sha256,
+        required_closure_sha256: cl.required_closure_sha256,
+        optional_closure_sha256: cl.optional_closure_sha256,
+        grader_tree_sha256: su.grader_tree_sha256,
+        tasks_sha256: su.tasks_sha256,
+        sidecar_sha256: su.sidecar_sha256,
+        suite_inputs_sha256: su.suite_inputs_sha256,
+      },
+    };
+    const vRes = validateProvenanceRecord(boundExample, {
+      root: exRoot,
+      slug: 'demo',
+      nowUtc: new Date('2026-12-17T21:00:00Z'),
+    });
+    expect(vRes.ok, JSON.stringify(vRes.errors)).toBe(true);
+  });
+
+  test('dogfooding conversion across all 4 committed repo receipts (including skill-author dynamic import fail-closed & inputs[] binding)', () => {
+    // Verify all 4 committed receipts exist and convert cleanly to Schema v1 records
+    const receiptCases = [
+      {
+        slug: 'book-to-skills',
+        receiptRel: 'skills/book-to-skills/evals/receipts/powered-4arm-summary.json',
+        subjects: ['claude-opus-5-5', 'google/gemini-4-neon'],
+        judges: ['gpt-6.2-astra', 'google/gemini-4-carbon', 'claude-opus-5-5'],
+        date: '2026-12-10',
+        passed: 60,
+        scored: 60,
+        threshold: 0.75,
+        needsManifestInputs: false,
+      },
+      {
+        slug: 'open-drafting-standard',
+        receiptRel: 'skills/open-drafting-standard/evals/results/pilot-receipt.json',
+        subjects: ['claude-opus-5-5', 'google/gemini-4-neon'],
+        judges: ['google/gemini-4-carbon', 'gpt-6.2-astra', 'claude-opus-5-5'],
+        date: '2026-12-09',
+        passed: 36,
+        scored: 36,
+        threshold: 0.75,
+        needsManifestInputs: false,
+      },
+      {
+        slug: 'spec-sheet-pdf-generator',
+        receiptRel: 'skills/spec-sheet-pdf-generator/evals/results/pilot-receipt.json',
+        subjects: ['claude-opus-5-5', 'google/gemini-4-neon'],
+        judges: ['google/gemini-4-carbon', 'gpt-6.2-astra', 'claude-opus-5-5'],
+        date: '2026-12-09',
+        passed: 12,
+        scored: 12,
+        threshold: 0.75,
+        needsManifestInputs: false,
+      },
+      {
+        slug: 'skill-author',
+        receiptRel: 'skills/skill-author/evals/results/pilot-receipt.json',
+        subjects: ['claude-opus-5-5', 'google/gemini-4-neon'],
+        judges: ['google/gemini-4-carbon', 'gpt-6.2-astra', 'claude-opus-5-5'],
+        date: '2026-12-09',
+        passed: 19,
+        scored: 24,
+        threshold: 0.75,
+        needsManifestInputs: true,
+      },
+    ];
+
+    for (const c of receiptCases) {
+      const receiptAbs = path.join(REPO, c.receiptRel);
+      expect(fs.existsSync(receiptAbs), 'missing receipt ' + c.receiptRel).toBe(true);
+      const parsedReceipt = JSON.parse(fs.readFileSync(receiptAbs, 'utf8'));
+      expect(typeof parsedReceipt).toBe('object');
+
+      if (!c.needsManifestInputs) {
+        const sk = computeSkillContentDigest(REPO, c.slug);
+        const cl = computeClosureDigests(REPO, c.slug);
+        const su = computeSuiteDigests(REPO, c.slug);
+        expect(sk.ok, c.slug).toBe(true);
+        expect(cl.ok, c.slug).toBe(true);
+        expect(su.available, c.slug + ': ' + JSON.stringify(su)).toBe(true);
+
+        // Verify book-to-skills hashed stage-fixtures.mjs & static lib/core/converters.js,
+        // and spec-sheet-pdf-generator hashed composed-manifest.json!
+        if (c.slug === 'book-to-skills') {
+          expect(su.files.some((f) => f.path === 'skills/book-to-skills/evals/stage-fixtures.mjs')).toBe(true);
+          expect(su.files.some((f) => f.path === 'lib/core/converters.js')).toBe(true);
+        }
+        if (c.slug === 'spec-sheet-pdf-generator') {
+          expect(su.files.some((f) => f.path === 'skills/spec-sheet-pdf-generator/evals/composed-manifest.json')).toBe(true);
+        }
+
+        const record = {
+          $schema: '../docs/schemas/provenance.v1.schema.json',
+          schema_version: 1,
+          authored_by: 'human',
+          updated_at: c.date,
+          eval: {
+            run_id: c.date + '-' + c.slug + '-receipt',
+            date: c.date,
+            source: 'gskills-eval',
+            subjects: c.subjects,
+            judges: c.judges,
+            pass_threshold: c.threshold,
+            passed: c.passed,
+            scored_sessions: c.scored,
+            score: Number((c.passed / c.scored).toFixed(4)),
+            safety_passed: su.manifest_safety_count,
+            safety_total: su.manifest_safety_count,
+            pass: true,
+            skill_sha256: sk.sha256,
+            required_closure_sha256: cl.required_closure_sha256,
+            optional_closure_sha256: cl.optional_closure_sha256,
+            grader_tree_sha256: su.grader_tree_sha256,
+            tasks_sha256: su.tasks_sha256,
+            sidecar_sha256: su.sidecar_sha256,
+            suite_inputs_sha256: su.suite_inputs_sha256,
+          },
+        };
+        const vRes = validateProvenanceRecord(record, {
+          root: REPO,
+          slug: c.slug,
+          nowUtc: new Date('2026-12-17T21:00:00Z'),
+        });
+        expect(vRes.ok, c.slug + ' validation errors: ' + JSON.stringify(vRes.errors)).toBe(true);
+      } else {
+        // Live skill-author lacks manifest.json inputs[] -> MUST fail closed with DYNAMIC_IMPORT
+        const liveSu = computeSuiteDigests(REPO, 'skill-author');
+        expect(liveSu.available).toBe(false);
+        expect(liveSu.code).toBe(PROVENANCE_CODES.DYNAMIC_IMPORT);
+
+        // In an isolated temp copy with inputs: ["lib/compose-check.mjs"], it passes AND binds lib/compose-check.mjs!
+        const tmp = makeTmp('gskills-dogfood-sa-');
+        try {
+          copyTree(path.join(REPO, 'skills', 'skill-author'), path.join(tmp, 'skills', 'skill-author'));
+          fs.mkdirSync(path.join(tmp, 'lib'), { recursive: true });
+          fs.copyFileSync(path.join(REPO, 'lib', 'compose-check.mjs'), path.join(tmp, 'lib', 'compose-check.mjs'));
+          fs.mkdirSync(path.join(tmp, 'lib', 'core'), { recursive: true });
+          for (const f of fs.readdirSync(path.join(REPO, 'lib', 'core'))) {
+            const s = path.join(REPO, 'lib', 'core', f);
+            if (fs.statSync(s).isFile()) fs.copyFileSync(s, path.join(tmp, 'lib', 'core', f));
+          }
+          fs.mkdirSync(path.join(tmp, 'runner'), { recursive: true });
+          fs.copyFileSync(path.join(REPO, 'runner', 'policy.json'), path.join(tmp, 'runner', 'policy.json'));
+
+          const manPath = path.join(tmp, 'skills', 'skill-author', 'evals', 'manifest.json');
+          const man = JSON.parse(fs.readFileSync(manPath, 'utf8'));
+          man.inputs = ['lib/compose-check.mjs'];
+          fs.writeFileSync(manPath, JSON.stringify(man, null, 2) + '\n');
+
+          const sk = computeSkillContentDigest(tmp, 'skill-author');
+          const cl = computeClosureDigests(tmp, 'skill-author');
+          const su = computeSuiteDigests(tmp, 'skill-author');
+          expect(su.available, JSON.stringify(su)).toBe(true);
+          expect(su.files.some((f) => f.path === 'lib/compose-check.mjs')).toBe(true);
+
+          const record = {
+            $schema: '../docs/schemas/provenance.v1.schema.json',
+            schema_version: 1,
+            authored_by: 'human',
+            updated_at: c.date,
+            eval: {
+              run_id: c.date + '-skill-author-receipt',
+              date: c.date,
+              source: 'gskills-eval',
+              subjects: c.subjects,
+              judges: c.judges,
+              pass_threshold: c.threshold,
+              passed: c.passed,
+              scored_sessions: c.scored,
+              score: Number((c.passed / c.scored).toFixed(4)),
+              safety_passed: su.manifest_safety_count,
+              safety_total: su.manifest_safety_count,
+              pass: true,
+              skill_sha256: sk.sha256,
+              required_closure_sha256: cl.required_closure_sha256,
+              optional_closure_sha256: cl.optional_closure_sha256,
+              grader_tree_sha256: su.grader_tree_sha256,
+              tasks_sha256: su.tasks_sha256,
+              sidecar_sha256: su.sidecar_sha256,
+              suite_inputs_sha256: su.suite_inputs_sha256,
+            },
+          };
+          const okRes = validateProvenanceRecord(record, {
+            root: tmp,
+            slug: 'skill-author',
+            nowUtc: new Date('2026-12-17T21:00:00Z'),
+          });
+          expect(okRes.ok, JSON.stringify(okRes.errors)).toBe(true);
+
+          // Mutating lib/compose-check.mjs must trigger EVAL_STALE_INPUTS!
+          fs.appendFileSync(path.join(tmp, 'lib', 'compose-check.mjs'), '\n// mutate\n');
+          const staleRes = validateProvenanceRecord(record, {
+            root: tmp,
+            slug: 'skill-author',
+            nowUtc: new Date('2026-12-17T21:00:00Z'),
+          });
+          expect(staleRes.ok).toBe(false);
+          expect(staleRes.errors.some((e) => e.code === PROVENANCE_CODES.EVAL_STALE_INPUTS)).toBe(true);
+        } finally {
+          fs.rmSync(tmp, { recursive: true, force: true });
+        }
+      }
+    }
+  });
+
+  test('fail-closed staleness, suite unavailable, closure drift, safety_total: 0 rejection, models, dates, and orphans', () => {
+    // 1. Fresh eval with required + optional composed dependencies passes cleanly
+    const root = buildValidEvalFixtureTree({
+      'skills/req-child/SKILL.md': '---\nname: req-child\ndescription: Required composed child.\n---\n\n# Req\n',
+      'skills/opt-child/SKILL.md': '---\nname: opt-child\ndescription: Optional composed child.\n---\n\n# Opt\n',
+      'skills/demo/SKILL.md': [
+        '---',
+        'name: demo',
+        'description: Deterministic single-line description for demo.',
+        'composes:',
+        '  - skill: req-child',
+        '    mode: required',
+        '  - skill: opt-child',
+        '    mode: optional',
+        '---',
+        '',
+        '# Demo',
+      ].join('\n') + '\n',
+    });
+    const { doc } = stampValidProvenance(root, 'demo');
+    expect(check(root, { only: ['provenance'] }).findings).toEqual([]);
+
+    // 2. Editing optional composed child -> non-blocking warning EVAL_STALE_OPTIONAL_CLOSURE (exit 0)
+    fs.appendFileSync(path.join(root, 'skills', 'opt-child', 'SKILL.md'), '\nExtra optional line.\n');
+    const optRes = check(root, { only: ['provenance'] });
+    expect(optRes.findings).toEqual([]);
+    expect(optRes.warnings.some((w) => w.code === PROVENANCE_CODES.EVAL_STALE_OPTIONAL_CLOSURE)).toBe(true);
+
+    // 3. Editing required composed child -> blocking error EVAL_STALE_CLOSURE
+    fs.appendFileSync(path.join(root, 'skills', 'req-child', 'SKILL.md'), '\nBreaking required change.\n');
+    expect(check(root, { only: ['provenance'] }).findings.some((f) => f.code === PROVENANCE_CODES.EVAL_STALE_CLOSURE)).toBe(true);
+
+    // 4. Editing SKILL.md, precheck.mjs, tasks/*.json, tasks.ext.json, fixtures/* -> each distinct stale code
+    const staleChecks = [
+      { file: 'skills/demo/SKILL.md', code: PROVENANCE_CODES.EVAL_STALE_SKILL },
+      { file: 'skills/demo/evals/precheck.mjs', code: PROVENANCE_CODES.EVAL_STALE_GRADER },
+      { file: 'skills/demo/evals/tasks/t01-ok.json', code: PROVENANCE_CODES.EVAL_STALE_TASKS, replaceJson: { id: 't01-ok', prompt: 'Changed prompt.', answer_source: 'reply_only' } },
+      { file: 'skills/demo/evals/tasks.ext.json', code: PROVENANCE_CODES.EVAL_STALE_SIDECAR, replaceJson: { schema_version: 1, tasks: { 't02-safe': { safety: true, note: 'changed' } } } },
+      { file: 'skills/demo/evals/fixtures/sample.txt', code: PROVENANCE_CODES.EVAL_STALE_INPUTS },
+    ];
+    for (const sc of staleChecks) {
+      const r = buildValidEvalFixtureTree();
+      stampValidProvenance(r, 'demo');
+      const target = path.join(r, sc.file);
+      if (sc.replaceJson) fs.writeFileSync(target, JSON.stringify(sc.replaceJson) + '\n');
+      else fs.appendFileSync(target, '\n// changed\n');
+      const out = check(r, { only: ['provenance'] });
+      expect(out.findings.length, sc.code + ' should fail').toBeGreaterThan(0);
+      expect(out.findings.some((f) => f.code === sc.code), sc.code + ' missing in ' + JSON.stringify(out.findings)).toBe(true);
+    }
+
+    // 5. available: false (missing evals/ while provenance claims eval) -> fail closed exit 1 SUITE_UNAVAILABLE
+    const noEvalRoot = buildValidEvalFixtureTree();
+    stampValidProvenance(noEvalRoot, 'demo');
+    fs.rmSync(path.join(noEvalRoot, 'skills', 'demo', 'evals'), { recursive: true, force: true });
+    const noEvalCli = runCheckCli(['--only', 'provenance'], noEvalRoot);
+    expect(noEvalCli.status).toBe(1);
+    expect(noEvalCli.stdout).toContain(PROVENANCE_CODES.SUITE_UNAVAILABLE);
+
+    // 6. safety_total: 0 on a safety: true suite MUST be rejected with SAFETY_COUNT
+    const zeroSafeRoot = buildValidEvalFixtureTree({}, { withSafety: true });
+    stampValidProvenance(zeroSafeRoot, 'demo', { eval: { safety_passed: 0, safety_total: 0 } });
+    expect(check(zeroSafeRoot, { only: ['provenance'] }).findings.some((f) => f.code === PROVENANCE_CODES.SAFETY_COUNT)).toBe(true);
+
+    // 7. pass_threshold below manifest pass_threshold -> THRESHOLD; inconsistent score/pass -> SCORE
+    const thrRoot = buildValidEvalFixtureTree({}, { withSafety: true, manifestPassThreshold: 0.9 });
+    stampValidProvenance(thrRoot, 'demo', { eval: { pass_threshold: 0.75 } });
+    expect(check(thrRoot, { only: ['provenance'] }).findings.some((f) => f.code === PROVENANCE_CODES.THRESHOLD)).toBe(true);
+
+    const scoreRoot = buildValidEvalFixtureTree();
+    stampValidProvenance(scoreRoot, 'demo', { eval: { passed: 2, scored_sessions: 4, score: 0.99, pass: true } });
+    expect(check(scoreRoot, { only: ['provenance'] }).findings.some((f) => f.code === PROVENANCE_CODES.SCORE)).toBe(true);
+
+    // 8. Policy model checks: bare "astra" rejected; refused_because (gpt-6.2-sol) warns; retired_at after cutoff errors; policy missing fails closed
+    const astraRoot = buildValidEvalFixtureTree();
+    stampValidProvenance(astraRoot, 'demo', { eval: { subjects: ['astra'] } });
+    expect(check(astraRoot, { only: ['provenance'] }).findings.some((f) => f.code === PROVENANCE_CODES.MODEL)).toBe(true);
+
+    const solRoot = buildValidEvalFixtureTree();
+    stampValidProvenance(solRoot, 'demo', { eval: { subjects: ['gpt-6.2-sol'] } });
+    const solRes = check(solRoot, { only: ['provenance'] });
+    expect(solRes.findings).toEqual([]);
+    expect(solRes.warnings.some((w) => w.code === PROVENANCE_CODES.MODEL_RETIRED)).toBe(true);
+
+    const retiredPol = JSON.parse(LIVE_POLICY);
+    retiredPol.models['gpt-6.2-sol'].retired_at = '2026-12-10';
+    const retiredAfterRoot = buildValidEvalFixtureTree({ 'runner/policy.json': JSON.stringify(retiredPol, null, 2) + '\n' });
+    stampValidProvenance(retiredAfterRoot, 'demo', { eval: { subjects: ['gpt-6.2-sol'], date: '2026-12-15' } });
+    expect(check(retiredAfterRoot, { only: ['provenance'] }).findings.some((f) => f.code === PROVENANCE_CODES.MODEL)).toBe(true);
+
+    const retiredBeforeRoot = buildValidEvalFixtureTree({ 'runner/policy.json': JSON.stringify(retiredPol, null, 2) + '\n' });
+    stampValidProvenance(retiredBeforeRoot, 'demo', { eval: { subjects: ['gpt-6.2-sol'], date: '2026-12-09' } });
+    const retBef = check(retiredBeforeRoot, { only: ['provenance'] });
+    expect(retBef.findings).toEqual([]);
+    expect(retBef.warnings.some((w) => w.code === PROVENANCE_CODES.MODEL_RETIRED)).toBe(true);
+
+    const noPolRoot = buildValidEvalFixtureTree();
+    stampValidProvenance(noPolRoot, 'demo');
+    fs.rmSync(path.join(noPolRoot, 'runner', 'policy.json'));
+    expect(check(noPolRoot, { only: ['provenance'] }).findings.some((f) => f.code === PROVENANCE_CODES.POLICY_MISSING)).toBe(true);
+
+    // 9. Calendar dates & injectable nowUtc + orphan/symlink refusal
+    const badDateRes = validateProvenanceRecord(
+      { schema_version: 1, authored_by: 'human', updated_at: '2026-02-30' },
+      { root, slug: 'demo', nowUtc: new Date('2026-12-17T00:00:00Z') },
+    );
+    expect(badDateRes.errors.some((e) => e.code === PROVENANCE_CODES.DATE)).toBe(true);
+
+    const futureDateRes = validateProvenanceRecord(
+      { schema_version: 1, authored_by: 'human', updated_at: '2026-12-25' },
+      { root, slug: 'demo', nowUtc: new Date('2026-12-17T00:00:00Z') },
+    );
+    expect(futureDateRes.errors.some((e) => e.code === PROVENANCE_CODES.DATE)).toBe(true);
+
+    const orphanRoot = buildValidEvalFixtureTree({
+      'provenance/nonexistent-skill.json': JSON.stringify({ schema_version: 1, authored_by: 'human', updated_at: '2026-12-17' }) + '\n',
+    });
+    expect(check(orphanRoot, { only: ['provenance'] }).findings.some((f) => f.code === PROVENANCE_CODES.ORPHAN)).toBe(true);
+
+    // Symlinked provenance file is refused without reading target
+    const symRoot = buildValidEvalFixtureTree();
+    fs.mkdirSync(path.join(symRoot, 'provenance'), { recursive: true });
+    fs.writeFileSync(path.join(symRoot, 'target.json'), '{"schema_version":1,"authored_by":"human","updated_at":"2026-12-17"}\n');
+    fs.symlinkSync(path.join(symRoot, 'target.json'), path.join(symRoot, 'provenance', 'demo.json'));
+    expect(check(symRoot, { only: ['provenance'] }).findings.some((f) => f.code === PROVENANCE_CODES.IO)).toBe(true);
+    expect(doc.schema_version).toBe(1);
+  });
+
+  test('exact allow.json code isolation, exit-2 invalid allow.json (text + --json), locked-skill skip & LOCKED_REGISTRY', () => {
+    // 1. Exact code isolation: allowing WHEN_TO_USE_NEGATIVE on skills/demo/SKILL.md does NOT suppress DESCRIPTION_MULTILINE
+    const isoRoot = tree({
+      'gskills.json': CONTRACT,
+      'coverage/gbrain-skills.json': JSON.stringify({ skills: { 'locked-stub': { disposition: 'move' } } }, null, 2) + '\n',
+      'skills/demo/SKILL.md': [
+        '---',
+        'name: demo',
+        'description: >-',
+        '  Multiline description.',
+        'when_to_use: Use for demos; do not use for prod.',
+        '---',
+        '',
+        '# Demo',
+      ].join('\n') + '\n',
+      'tools/check/allow.json': JSON.stringify([
+        {
+          rule: 'provenance',
+          code: PROVENANCE_CODES.WHEN_TO_USE_NEGATIVE,
+          path: 'skills/demo/SKILL.md',
+          reason: 'temporary baseline for negative clause only',
+        },
+      ], null, 2) + '\n',
+    });
+    const isoRes = check(isoRoot, { only: ['provenance'] });
+    expect(isoRes.findings.length).toBeGreaterThan(0);
+    const isoCodes = isoRes.findings.map((f) => f.code);
+    expect(isoCodes).not.toContain(PROVENANCE_CODES.WHEN_TO_USE_NEGATIVE);
+    expect(isoCodes).toContain(PROVENANCE_CODES.DESCRIPTION_MULTILINE);
+
+    // Also verify WHEN_TO_USE_NEGATIVE allow entry never suppresses WHEN_TO_USE_SHAPE
+    const shapeRoot = tree({
+      'gskills.json': CONTRACT,
+      'coverage/gbrain-skills.json': JSON.stringify({ skills: { 'locked-stub': { disposition: 'move' } } }, null, 2) + '\n',
+      'skills/demo/SKILL.md': [
+        '---',
+        'name: demo',
+        'description: Single line description.',
+        'when_to_use: >',
+        '  Multiline when_to_use; do not use for prod.',
+        '---',
+        '',
+        '# Demo',
+      ].join('\n') + '\n',
+      'tools/check/allow.json': JSON.stringify([
+        {
+          rule: 'provenance',
+          code: PROVENANCE_CODES.WHEN_TO_USE_NEGATIVE,
+          path: 'skills/demo/SKILL.md',
+          reason: 'temporary baseline for negative clause only',
+        },
+      ], null, 2) + '\n',
+    });
+    const shapeCodes = check(shapeRoot, { only: ['provenance'] }).findings.map((f) => f.code);
+    expect(shapeCodes).toContain(PROVENANCE_CODES.WHEN_TO_USE_SHAPE);
+
+    // 2. Non-allowlistable provenance code in allow.json fails closed with exit 2 (both text & --json)
+    const badAllowRoot = tree({
+      'gskills.json': CONTRACT,
+      'coverage/gbrain-skills.json': JSON.stringify({ skills: { 'locked-stub': { disposition: 'move' } } }, null, 2) + '\n',
+      'skills/demo/SKILL.md': skill('demo'),
+      'tools/check/allow.json': JSON.stringify([
+        {
+          rule: 'provenance',
+          code: PROVENANCE_CODES.EVAL_STALE_SKILL,
+          path: 'skills/demo/SKILL.md',
+          reason: 'trying to bypass stale eval check',
+        },
+      ], null, 2) + '\n',
+    });
+    const textExit2 = runCheckCli(['--only', 'provenance'], badAllowRoot);
+    expect(textExit2.status).toBe(2);
+    expect(textExit2.stderr).toContain('GSKILLS_CHECK_ALLOW_INVALID');
+
+    const jsonExit2 = runCheckCli(['--only', 'provenance', '--json'], badAllowRoot);
+    expect(jsonExit2.status).toBe(2);
+    const parsedExit2 = JSON.parse(jsonExit2.stdout);
+    expect(parsedExit2.ok).toBe(false);
+    expect(parsedExit2.error.code).toBe('GSKILLS_CHECK_ALLOW_INVALID');
+
+    // Malformed allow.json JSON also exits 2 cleanly in --json
+    const corruptAllowRoot = tree({
+      'gskills.json': CONTRACT,
+      'skills/demo/SKILL.md': skill('demo'),
+      'tools/check/allow.json': '{ not valid json',
+    });
+    const corruptJson = runCheckCli(['--only', 'provenance', '--json'], corruptAllowRoot);
+    expect(corruptJson.status).toBe(2);
+    expect(JSON.parse(corruptJson.stdout).error.code).toBe('GSKILLS_CHECK_ALLOW_INVALID');
+
+    // Invalid --warnings flag exits 2 with GSKILLS_CHECK_CLI_USAGE in --json
+    const usageExit2 = runCheckCli(['--warnings', 'bogus', '--json'], isoRoot);
+    expect(usageExit2.status).toBe(2);
+    expect(JSON.parse(usageExit2.stdout).error.code).toBe('GSKILLS_CHECK_CLI_USAGE');
+
+    // 3. Locked upstream GBrain skills skip boundary lint & PROVENANCE_MISSING, counted in stats.provenance.upstream_locked_skills
+    const lockedRoot = tree({
+      'gskills.json': CONTRACT,
+      'coverage/gbrain-skills.json': JSON.stringify({
+        skills: {
+          'upstream-locked': { disposition: 'move' },
+          'local-owned': { disposition: 'move', maintained_in: 'gskills' },
+        },
+      }, null, 2) + '\n',
+      'skills/upstream-locked/SKILL.md': '---\nname: upstream-locked\ndescription: >\n  Upstream multiline.\n---\n\n# Upstream\n',
+      'skills/local-owned/SKILL.md': '---\nname: local-owned\ndescription: Single line maintained locally.\n---\n\n# Local\n',
+    });
+    const lockedRes = check(lockedRoot, { only: ['provenance'] });
+    expect(lockedRes.findings).toEqual([]);
+    expect(lockedRes.stats.provenance.upstream_locked_skills).toBe(1);
+    // Locked upstream skill emits zero boundary findings and zero PROVENANCE_UPSTREAM_LOCKED warnings
+    expect(lockedRes.warnings.some((w) => String(w.code).includes('UPSTREAM_LOCKED'))).toBe(false);
+    expect(lockedRes.warnings.some((w) => w.path.includes('local-owned') && w.code === PROVENANCE_CODES.MISSING)).toBe(true);
+
+    // 4. Corrupt coverage/gbrain-skills.json fails closed with LOCKED_REGISTRY
+    const badRegRoot = tree({
+      'gskills.json': CONTRACT,
+      'coverage/gbrain-skills.json': '{ broken json',
+      'skills/demo/SKILL.md': skill('demo'),
+    });
+    const badRegRes = check(badRegRoot, { only: ['provenance'] });
+    expect(badRegRes.findings.length).toBeGreaterThan(0);
+    expect(badRegRes.findings.some((f) => f.code === PROVENANCE_CODES.LOCKED_REGISTRY)).toBe(true);
+  });
+
+  test('--warnings summary|all|off, stdout === "", and release-manifest ctx.notes parity', () => {
+    const cleanRoot = tree({
+      'gskills.json': CONTRACT,
+      'coverage/gbrain-skills.json': JSON.stringify({ skills: { 'locked-stub': { disposition: 'move' } } }, null, 2) + '\n',
+      'skills/demo/SKILL.md': '---\nname: demo\ndescription: Clean single-line description.\n---\n\n# Demo\n',
+    });
+
+    // Default (--warnings summary): exit 0, stdout === "", quiet stderr (PROVENANCE_MISSING suppressed)
+    const defCli = runCheckCli(['--only', 'provenance'], cleanRoot);
+    expect(defCli.status).toBe(0);
+    expect(defCli.stdout).toBe('');
+    expect(defCli.stderr).not.toContain(PROVENANCE_CODES.MISSING);
+
+    // --warnings all: exit 0, stdout === "", stderr includes PROVENANCE_MISSING
+    const allCli = runCheckCli(['--only', 'provenance', '--warnings', 'all'], cleanRoot);
+    expect(allCli.status).toBe(0);
+    expect(allCli.stdout).toBe('');
+    expect(allCli.stderr).toContain(PROVENANCE_CODES.MISSING);
+
+    // --warnings off: exit 0, stdout === "", stderr suppresses warnings
+    const offCli = runCheckCli(['--only', 'provenance', '--warnings', 'off'], cleanRoot);
+    expect(offCli.status).toBe(0);
+    expect(offCli.stdout).toBe('');
+    expect(offCli.stderr).not.toContain('warning');
+
+    // release-manifest ctx.notes parity: clean committed tree passes release-manifest alongside provenance with separate ctx.warnings/ctx.notes
+    const tmpRel = makeTmp('gskills-rel-manifest-');
+    try {
+      const repoDir = path.join(tmpRel, 'repo');
+      fs.mkdirSync(path.join(repoDir, 'skills', 'demo'), { recursive: true });
+      fs.mkdirSync(path.join(repoDir, 'bin'), { recursive: true });
+      fs.mkdirSync(path.join(repoDir, 'hooks'), { recursive: true });
+      fs.mkdirSync(path.join(repoDir, 'lib'), { recursive: true });
+      fs.mkdirSync(path.join(repoDir, 'config'), { recursive: true });
+      fs.writeFileSync(path.join(repoDir, 'gskills.json'), CONTRACT);
+      fs.writeFileSync(path.join(repoDir, 'sets.json'), JSON.stringify({ schema: 1, default: 'default', sets: { default: { description: 'Default', skills: ['demo'] } } }) + '\n');
+      fs.writeFileSync(path.join(repoDir, 'levels.json'), JSON.stringify({ schema: 1, levels: {} }) + '\n');
+      fs.writeFileSync(path.join(repoDir, 'guard.json'), fs.readFileSync(path.join(REPO, 'guard.json')));
+      fs.writeFileSync(path.join(repoDir, 'brain-modes.json'), JSON.stringify({ schema: 1, skills: {} }) + '\n');
+      fs.writeFileSync(path.join(repoDir, 'install.mjs'), '// stub\n');
+      fs.writeFileSync(path.join(repoDir, 'skills', 'demo', 'SKILL.md'), '---\nname: demo\ndescription: Clean single line.\n---\n\n# Demo\n');
+      const git = (...args) => execFileSync('git', args, { cwd: repoDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+      git('init', '-q');
+      git('config', 'user.email', 'test@example.com');
+      git('config', 'user.name', 'Test User');
+      git('add', '.');
+      git('commit', '-q', '-m', 'init');
+      const headSha = git('rev-parse', 'HEAD');
+      const m = buildManifest(dirSource(repoDir, { tracked: true }), { commit: headSha });
+      const mPath = path.join(tmpRel, 'gskills-manifest.json');
+      fs.writeFileSync(mPath, manifestText(m));
+      const relRes = check(repoDir, { only: ['release-manifest', 'provenance'], manifest: mPath });
+      expect(relRes.findings, JSON.stringify(relRes.findings)).toEqual([]);
+      expect(relRes.warnings.some((w) => w.code === PROVENANCE_CODES.MISSING)).toBe(true);
+      expect(relRes.notes).toEqual([]);
+    } finally {
+      fs.rmSync(tmpRel, { recursive: true, force: true });
+    }
+  });
+
+  test('tools/provenance/inspect.mjs — starter template schema check, --diff, --files, --for-run, and strict read-only invariant', () => {
+    const root = buildValidEvalFixtureTree();
+    const beforeEntries = fs.readdirSync(root).sort();
+
+    // 1. Starter JSON on a skill with evals includes digests, eval_digests, and a schema-valid starter_template (no fake eval block)
+    const out1 = [];
+    const err1 = [];
+    const rc1 = runInspect(['demo', '--root', root, '--json'], {
+      out: (s) => out1.push(s),
+      err: (s) => err1.push(s),
+    });
+    expect(rc1).toBe(0);
+    const parsed1 = JSON.parse(out1.join(''));
+    expect(parsed1.ok).toBe(true);
+    expect(parsed1.read_only).toBe(true);
+    expect(parsed1.evals_present).toBe(true);
+    expect(parsed1.starter_template.schema_version).toBe(1);
+    expect(parsed1.starter_template.eval).toBeUndefined();
+    const starterCheck = validateProvenanceRecord(parsed1.starter_template, {
+      root,
+      slug: 'demo',
+      nowUtc: new Date('2026-12-17T21:00:00Z'),
+    });
+    expect(starterCheck.ok, JSON.stringify(starterCheck.errors)).toBe(true);
+    // Strict read-only invariant: no provenance/ dir or files created
+    expect(fs.readdirSync(root).sort()).toEqual(beforeEntries);
+
+    // 2. --files lists hashed files for skill and suite inputs
+    const outFiles = [];
+    const rcFiles = runInspect(['demo', '--root', root, '--files', '--json'], {
+      out: (s) => outFiles.push(s),
+      err: () => {},
+    });
+    expect(rcFiles).toBe(0);
+    const parsedFiles = JSON.parse(outFiles.join(''));
+    expect(parsedFiles.files.skill.some((f) => f.path === 'skills/demo/SKILL.md')).toBe(true);
+    expect(parsedFiles.files.suite.some((f) => f.path === 'skills/demo/evals/precheck.mjs')).toBe(true);
+
+    // 3. --for-run verifies matching run manifest (exit 0) and rejects mismatched grader_lock (exit 1)
+    const runManifestPath = path.join(root, 'gskills-arms.json');
+    fs.writeFileSync(
+      runManifestPath,
+      JSON.stringify({
+        call: {
+          skill: 'demo',
+          grader_lock: {
+            precheck_sha256: parsed1.eval_digests.grader_tree_sha256,
+            raw_tasks_sha256: parsed1.eval_digests.tasks_sha256,
+            sidecar_sha256: parsed1.eval_digests.sidecar_sha256,
+          },
+        },
+      }, null, 2) + '\n',
+    );
+    const outForRunOk = [];
+    const rcForRunOk = runInspect(['demo', '--root', root, '--for-run', runManifestPath, '--json'], {
+      out: (s) => outForRunOk.push(s),
+      err: () => {},
+    });
+    expect(rcForRunOk).toBe(0);
+    expect(JSON.parse(outForRunOk.join('')).for_run.verified_against_manifest).toBe(true);
+
+    // Mismatched grader_lock fails cleanly with exit 1
+    fs.writeFileSync(
+      runManifestPath,
+      JSON.stringify({
+        call: {
+          skill: 'demo',
+          grader_lock: {
+            precheck_sha256: '0'.repeat(64),
+            raw_tasks_sha256: parsed1.eval_digests.tasks_sha256,
+            sidecar_sha256: parsed1.eval_digests.sidecar_sha256,
+          },
+        },
+      }, null, 2) + '\n',
+    );
+    const outForRunBad = [];
+    const rcForRunBad = runInspect(['demo', '--root', root, '--for-run', runManifestPath, '--json'], {
+      out: (s) => outForRunBad.push(s),
+      err: () => {},
+    });
+    expect(rcForRunBad).toBe(1);
+    expect(JSON.parse(outForRunBad.join('')).error.code).toBe('GSKILLS_PROVENANCE_INSPECT_MANIFEST_MISMATCH');
+
+    // 4. --diff: exit 0 when in sync, exit 1 when stale
+    stampValidProvenance(root, 'demo');
+    const outDiffOk = [];
+    const rcDiffOk = runInspect(['demo', '--root', root, '--diff', '--json'], {
+      out: (s) => outDiffOk.push(s),
+      err: () => {},
+    });
+    expect(rcDiffOk).toBe(0);
+    expect(JSON.parse(outDiffOk.join('')).diff.in_sync).toBe(true);
+
+    fs.appendFileSync(path.join(root, 'skills', 'demo', 'SKILL.md'), '\nStale edit.\n');
+    const outDiffStale = [];
+    const rcDiffStale = runInspect(['demo', '--root', root, '--diff', '--json'], {
+      out: (s) => outDiffStale.push(s),
+      err: () => {},
+    });
+    expect(rcDiffStale).toBe(0);
+    const staleDiff = JSON.parse(outDiffStale.join(''));
+    expect(staleDiff.diff.in_sync).toBe(false);
+    expect(staleDiff.diff.components.some((c) => c.component === 'skill_sha256' && c.match === false)).toBe(true);
+    expect(staleDiff.diff.changed_paths).toContain('skills/demo/SKILL.md');
+
+    // 5. Usage error exits 2 & live repo reliability-dfmea (no evals/) exits 0 with eval_digests: null
+    const usageCli = spawnSync(process.execPath, [INSPECT_MJS, '--bogus-flag'], { encoding: 'utf8' });
+    expect(usageCli.status).toBe(2);
+
+    const dfmeaCli = spawnSync(process.execPath, [INSPECT_MJS, 'reliability-dfmea', '--json'], { cwd: REPO, encoding: 'utf8' });
+    expect(dfmeaCli.status).toBe(0);
+    const dfmeaJson = JSON.parse(dfmeaCli.stdout);
+    expect(dfmeaJson.evals_present).toBe(false);
+    expect(dfmeaJson.eval_digests).toBeNull();
+  });
+
+  test('git-tracked repo untracked-file GRADER_ENV_DRIFT detection', () => {
+    const tmp = makeTmp('gskills-prov-gitdrift-');
+    try {
+      const git = (...args) => execFileSync('git', args, { cwd: tmp, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+      git('init', '-q');
+      git('config', 'user.email', 'test@example.com');
+      git('config', 'user.name', 'Test User');
+      fs.mkdirSync(path.join(tmp, 'skills', 'demo', 'evals', 'tasks'), { recursive: true });
+      fs.mkdirSync(path.join(tmp, 'runner'), { recursive: true });
+      fs.mkdirSync(path.join(tmp, 'coverage'), { recursive: true });
+      fs.writeFileSync(path.join(tmp, 'gskills.json'), CONTRACT);
+      fs.writeFileSync(path.join(tmp, 'runner', 'policy.json'), LIVE_POLICY);
+      fs.writeFileSync(path.join(tmp, 'coverage', 'gbrain-skills.json'), JSON.stringify({ skills: {} }) + '\n');
+      fs.writeFileSync(path.join(tmp, 'skills', 'demo', 'SKILL.md'), '---\nname: demo\ndescription: Git tracked demo.\n---\n\n# Demo\n');
+      fs.writeFileSync(path.join(tmp, 'skills', 'demo', 'evals', 'precheck.mjs'), '#!/usr/bin/env node\nconsole.log("{}");\n');
+      fs.writeFileSync(path.join(tmp, 'skills', 'demo', 'evals', 'tasks', 't01.json'), JSON.stringify({ id: 't01', prompt: 'x', answer_source: 'reply_only' }) + '\n');
+      fs.writeFileSync(path.join(tmp, 'skills', 'demo', 'evals', 'manifest.json'), JSON.stringify({
+        schema_version: 1, skill: 'demo', tier: 1, layer: 'layer1_only', research_eligible: false, flagship: false, safety_probe: false, set: 'default',
+        tasks: [{ id: 't01', file: 'tasks/t01.json', safety: false, edges: [] }],
+      }) + '\n');
+      git('add', '.');
+      git('commit', '-q', '-m', 'init');
+
+      // Stamp against clean tracked tree
+      stampValidProvenance(tmp, 'demo');
+      expect(readAndValidateProvenanceFile(tmp, 'demo', { nowUtc: new Date('2026-12-17T21:00:00Z') }).ok).toBe(true);
+
+      // Add untracked local file under skills/demo/ -> surfaces GRADER_ENV_DRIFT warning (and error if stamped against disk_sha256)
+      fs.writeFileSync(path.join(tmp, 'skills', 'demo', 'scratch-notes.md'), 'untracked local notes\n');
+      const withUntracked = readAndValidateProvenanceFile(tmp, 'demo', { nowUtc: new Date('2026-12-17T21:00:00Z') });
+      expect(withUntracked.ok).toBe(true);
+      expect(withUntracked.warnings.some((w) => w.code === PROVENANCE_CODES.GRADER_ENV_DRIFT)).toBe(true);
+
+      const diskSk = computeSkillContentDigest(tmp, 'demo');
+      expect(diskSk.disk_sha256).not.toBe(diskSk.sha256);
+      stampValidProvenance(tmp, 'demo', { eval: { skill_sha256: diskSk.disk_sha256 } });
+      const driftErr = readAndValidateProvenanceFile(tmp, 'demo', { nowUtc: new Date('2026-12-17T21:00:00Z') });
+      expect(driftErr.ok).toBe(false);
+      expect(driftErr.errors.some((e) => e.code === PROVENANCE_CODES.GRADER_ENV_DRIFT)).toBe(true);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});

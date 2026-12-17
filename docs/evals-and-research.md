@@ -242,6 +242,14 @@ Co-located evals pair deterministic `$0` CI coverage across the catalog with a c
 | `E_MODEL_POLICY` / `E_JUDGE_POLICY` | 2 | `policy` | Replace retired models (`gpt-6.2-sol`) or invalid Google/self-family judge assignments. |
 | `E_ARM_MISMATCH` | 2 | `arms` | Verify `sets.json` includes the skill and that optional-set arm builds install it cleanly. |
 
+### Provenance ledger & digest alignment
+
+Top-level `provenance/<slug>.json` records (schema: [docs/schemas/provenance.v1.schema.json](schemas/provenance.v1.schema.json)) bind each skill's authorship and optional co-located eval runs to live SHA-256 digests without adding any files under `skills/<slug>/`.
+
+- **Aligned grader locking:** `runner/src/verifier.ts`, `runner/src/co-located.ts`, and `tools/provenance/lib.mjs` compute the same `grader_tree_sha256` digest (excluding `evals/{tasks,fixtures,manifest.json,tasks.ext.json,raw-tasks.json,results,receipts,runs}`, normalizing file mode to git-portable `100755`/`100644`, and sorting in POSIX code-point order), so committing receipts under `evals/{results,receipts}/` never self-invalidates a suite while executable-bit tampering is still caught.
+- **Suite-input binding:** `suite_inputs_sha256` covers `manifest.json`, optional `composed-manifest.json`, `fixtures/**`, `stage-fixtures.mjs`, transitive static imports into hashed repo roots (`lib/`, `config/`, `test/skills/<slug>/`), and explicit `manifest.json` `inputs[]` entries (eval scripts that use computed dynamic `import()`/`require()` must declare their hashed-root targets in `inputs[]` or CI fails closed with `GSKILLS_CHECK_PROVENANCE_DYNAMIC_IMPORT`).
+- **Read-only inspection:** run `node tools/provenance/inspect.mjs <slug> --json` (or `--diff`, `--files`, `--for-run <manifest.json>`) to compute live digests and a starter record, and see [tools/check/README.md](../tools/check/README.md#gskills_check_provenance) for the full `GSKILLS_CHECK_PROVENANCE_*` code table.
+
 ### Public co-located evals vs sealed holdouts
 
 - **Public `skills/<slug>/evals/`**: powers `$0` CI regression checks, local skill authoring, and internal behavioral screening.

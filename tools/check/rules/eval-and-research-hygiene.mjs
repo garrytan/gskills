@@ -688,3 +688,5 @@ export function run(ctx) {
 
   return out;
 }
+
+export { extractStaticImports, findComputedDynamicImports, isHashedGraderRoot, stripJsComments };
