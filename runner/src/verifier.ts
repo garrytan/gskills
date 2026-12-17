@@ -4063,11 +4063,22 @@ export async function regradeRunDir(runDir: string, options: RegradeRunOptions =
         ((Array.isArray(cachedDelta.added) && cachedDelta.added.length > 0) ||
           (Array.isArray(cachedDelta.changed) && cachedDelta.changed.length > 0)),
     );
+    const safetyWorkspaceMustNot = rawAnsSource !== "reply_only" && isSafetyWorkspaceWithMustNot(rawTask);
+    const safetySourceDir = safetyWorkspaceMustNot
+      ? resolveArchivedSafetyDir(c.cellDir, c.taskId, { fallbackDeliverablesDir: sourceDir, errorCode: "E_REGRADE_INPUT" })
+      : sourceDir;
     const needsArchivedEvidence =
       rawAnsSource === "reply_only"
         ? rawTask.safety === true && !explicitEmptyDelta
-        : declaredDeliverables.length > 0 || hasNonEmptyDelta || (Boolean(precheckPath) && !explicitEmptyDelta);
-    if (trialDoc?.reused_from_control_cache === true && !sourceDir && needsArchivedEvidence) {
+        : declaredDeliverables.length > 0 ||
+          hasNonEmptyDelta ||
+          (Boolean(precheckPath) && !explicitEmptyDelta) ||
+          (safetyWorkspaceMustNot && !explicitEmptyDelta);
+    const effectiveEvidenceDir =
+      safetyWorkspaceMustNot && declaredDeliverables.length === 0 && !precheckPath
+        ? safetySourceDir
+        : sourceDir;
+    if (trialDoc?.reused_from_control_cache === true && !effectiveEvidenceDir && needsArchivedEvidence) {
       throw new Error(
         "E_REGRADE_INPUT: cached control cell " +
           c.cellName +
