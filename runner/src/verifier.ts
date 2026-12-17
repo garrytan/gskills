@@ -2364,6 +2364,7 @@ export function finalizeSettledTrialVerdict(options: {
   envelope?: TrialEnvelope;
   timeoutMs?: number;
   precheckSha256?: string | null;
+  precheckRan?: boolean;
 }): Pick<VerifyTrialResult, "reward" | "grading"> {
   const rec = options.trialRecord ?? {};
   const taskId = String(options.task.id ?? rec.task ?? rec.task_id ?? "unknown");
@@ -2878,7 +2879,7 @@ export function finalizeSettledTrialVerdict(options: {
       ? { precheck_overall_score: priorGrading.precheck_overall_score }
       : {}),
     ...(typeof priorGrading?.precheck_crashed === "boolean" ? { precheck_crashed: priorGrading.precheck_crashed } : {}),
-    ...(typeof priorGrading?.precheck_ran === "boolean" ? { precheck_ran: priorGrading.precheck_ran } : {}),
+    ...(typeof priorGrading?.precheck_ran === "boolean" ? { precheck_ran: priorGrading.precheck_ran } : typeof options.precheckRan === "boolean" ? { precheck_ran: options.precheckRan } : {}),
     ...(effectiveArchiveError && (failure.infra_error === null || failure.infra_error === "sandbox_or_verifier_error")
       ? { deliverable_archive_error: effectiveArchiveError }
       : {}),
