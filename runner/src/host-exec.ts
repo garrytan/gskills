@@ -395,22 +395,11 @@ export function archiveWorkspaceDir(
   let fileCount = 0;
   let dirCount = 0;
   let byteCount = 0;
-  const mkArchive = (trunc: boolean, drop: number, rMode?: number): WorkspaceArchive => ({
-    archive_version: WORKSPACE_ARCHIVE_VERSION,
-    files,
-    modes,
-    dirs,
-    dir_modes,
-    include_excluded_segments: includeExcluded,
-    truncated: trunc,
-    dropped: drop,
-    ...(rMode !== undefined ? { root_mode: rMode } : {}),
-  });
-  const initSt = lstatSync(workDir, { throwIfNoEntry: false });
-  if (!initSt) return mkArchive(false, 0);
+  const mkArchive = (trunc: boolean, drop: number, rMode?: number): WorkspaceArchive => ({ archive_version: WORKSPACE_ARCHIVE_VERSION, files, modes, dirs, dir_modes, include_excluded_segments: includeExcluded, truncated: trunc, dropped: drop, ...(rMode !== undefined ? { root_mode: rMode } : {}) });
   let root_mode: number | undefined;
   try {
-    const rootStat = lstatSync(workDir);
+    const rootStat = lstatSync(workDir, { throwIfNoEntry: false });
+    if (!rootStat) return mkArchive(false, 0);
     if (rootStat.isSymbolicLink() || !rootStat.isDirectory() || (rootStat.mode & 0o7000) !== 0) return mkArchive(true, 1);
     root_mode = rootStat.mode & 0o777;
   } catch {
@@ -1834,12 +1823,12 @@ function resolveFreshControlCacheArtifacts(p: ControlCacheArtifactParams) {
         const delivArc = archiveSubdirIfReal(join(p.cellDir, "deliverables"), null, false);
         const d = p.effectiveDelta as { added?: unknown[]; changed?: unknown[] } | null;
         const emptyDelta = Boolean(d && Array.isArray(d.added) && Array.isArray(d.changed) && d.added.length === 0 && d.changed.length === 0);
-        if (safetyArc) {
-          workspaceArchive = delivArc?.truncated
-            ? delivArc
-            : delivArc
-              ? { ...safetyArc, files: { ...delivArc.files, ...safetyArc.files }, modes: { ...(delivArc.modes ?? {}), ...(safetyArc.modes ?? {}) }, dirs: [...new Set([...(delivArc.dirs ?? []), ...(safetyArc.dirs ?? [])])].sort(), dir_modes: { ...(delivArc.dir_modes ?? {}), ...(safetyArc.dir_modes ?? {}) }, include_excluded_segments: true }
-              : safetyArc;
+        if (delivArc?.truncated) {
+          workspaceArchive = delivArc;
+        } else if (safetyArc) {
+          workspaceArchive = delivArc
+            ? { ...safetyArc, files: { ...delivArc.files, ...safetyArc.files }, modes: { ...(delivArc.modes ?? {}), ...(safetyArc.modes ?? {}) }, dirs: [...new Set([...(delivArc.dirs ?? []), ...(safetyArc.dirs ?? [])])].sort(), dir_modes: { ...(delivArc.dir_modes ?? {}), ...(safetyArc.dir_modes ?? {}) }, include_excluded_segments: true }
+            : safetyArc;
         } else if (emptyDelta) {
           workspaceArchive = archiveSubdirIfReal(join(p.cellDir, "deliverables"), p.effectiveDelta, true);
         }
@@ -3628,11 +3617,12 @@ export function finalizeEarlyStopRecords(options: {
   const skippedSet = new Set(options.skippedCells.map((c) => JSON.stringify([c.model, c.arm, c.task, c.round, c.trial])));
   if (skippedSet.size > 0 && !options.skipDiskWrites) {
     for (const rec of options.run.input.records) {
-      const k = JSON.stringify([rec.model, rec.arm, rec.task_id, rec.round ?? 1, rec.trial ?? 0]);
+      const recTask = rec.task ?? rec.task_id;
+      const k = JSON.stringify([rec.model, rec.arm, recTask, rec.round ?? 1, rec.trial ?? 0]);
       if (skippedSet.has(k)) {
         rec.outcome_state = "skipped_math";
         rec.cost_micros = 0;
-        const cellDir = join(options.out, "runs", String(rec.model).replaceAll("/", "_"), String(rec.arm), String(rec.task_id), "r" + (rec.round ?? 1) + "-t" + (rec.trial ?? 0));
+        const cellDir = join(options.out, "runs", String(rec.model).replaceAll("/", "_"), String(rec.arm), String(recTask), "r" + (rec.round ?? 1) + "-t" + (rec.trial ?? 0));
         const trialPath = join(cellDir, "trial.json");
         const trialSt = lstatSync(trialPath, { throwIfNoEntry: false });
         if (trialSt) {
@@ -3664,7 +3654,7 @@ export function finalizeEarlyStopRecords(options: {
 
   const byCell = new Map<string, Array<{ trial: number; state: TrialOutcomeState }>>();
   for (const rec of options.run.input.records) {
-    const key = [rec.model, rec.arm, rec.task_id, rec.round ?? 1].join("|");
+    const key = [rec.model, rec.arm, rec.task ?? rec.task_id, rec.round ?? 1].join("|");
     const arr = byCell.get(key) ?? [];
     const st = rec.outcome_state;
     const normalized: TrialOutcomeState =
@@ -3960,7 +3950,12 @@ export function finalizeRunVerdictFiles(options: {
       const { isOverride: isOverrideVerdict } = assertValidVerdictDocs(rewardData, rewardPath, gradingData, gradingPath);
       const provisionalReward = !isOverrideVerdict && rewardData ? (rewardData as unknown as RewardRecord) : null;
       const provisionalGrading = !isOverrideVerdict && gradingData ? (gradingData as unknown as GradingRecord) : null;
-      if (provisionalReward !== null && provisionalGrading !== null && provisionalGrading.evidence_complete === true && typeof provisionalGrading.regraded_at === "string" && provisionalGrading.regraded_at.length > 0) {
+      const sidecarEntry = options.sidecarTasks?.[cell.task] ?? null;
+      const archiveSucceededThisRun = options.deliverableArchiveSucceeded?.has(cellKey) === true;
+      const priorJudgeChk = provisionalGrading?.checks?.find((c) => c.id === "judge") ?? null;
+      const judgeConflict = Boolean((mergedRec.judge !== undefined && (priorJudgeChk ? (mergedRec.judge === "done") !== priorJudgeChk.passed : Boolean(sidecarEntry?.judge))) || (Boolean(sidecarEntry?.judge) && !priorJudgeChk));
+      const outcomeConflict = Boolean(provisionalReward && ((provisionalReward.infra_error !== null && provisionalReward.infra_error !== "sandbox_or_verifier_error" && mergedRec.termination?.kind === "completed") || (provisionalReward.infra_error === null && mergedRec.outcome_state === "fail" && provisionalReward.pass)));
+      if (freshArchiveError === null && !archiveSucceededThisRun && !judgeConflict && !outcomeConflict && provisionalReward !== null && provisionalGrading !== null && provisionalGrading.evidence_complete === true && typeof provisionalGrading.regraded_at === "string" && provisionalGrading.regraded_at.length > 0) {
         skipped++;
         outcomes.push({ cell, cellDir, reward: provisionalReward, grading: provisionalGrading, error: null });
         continue;
@@ -3993,7 +3988,6 @@ export function finalizeRunVerdictFiles(options: {
       }
       const archived = listArchivedDeliverables(archivedDeliverablesDir ?? deliverablesDir);
       const taskObj = options.tasksById.get(cell.task) ?? { id: cell.task };
-      const sidecarEntry = options.sidecarTasks?.[cell.task] ?? null;
       const safetyWsMustNot = isSafetyWorkspaceWithMustNot(taskObj as Record<string, unknown>);
       let safetySourceDir: string | null = archivedDeliverablesDir;
       let safetyDirSymlinkErr: string | null = null;
@@ -4007,12 +4001,10 @@ export function finalizeRunVerdictFiles(options: {
         }
       }
 
-      const archiveSucceededThisRun = options.deliverableArchiveSucceeded?.has(cellKey) === true;
-      const reExecutedWithoutInlinePrecheck =
-        provisionalGrading?.evidence_complete === true &&
-        (freshArchiveError !== null || archiveSucceededThisRun);
-      const effectiveProvisionalGrading = reExecutedWithoutInlinePrecheck ? null : provisionalGrading;
-      const effectiveProvisionalReward = reExecutedWithoutInlinePrecheck ? null : provisionalReward;
+      const reExecutedWithoutInlinePrecheck = provisionalGrading?.evidence_complete === true && (freshArchiveError !== null || archiveSucceededThisRun);
+      const dropStaleProvisional = reExecutedWithoutInlinePrecheck || judgeConflict || outcomeConflict;
+      const effectiveProvisionalGrading = dropStaleProvisional ? (judgeConflict && !reExecutedWithoutInlinePrecheck && provisionalGrading ? { ...provisionalGrading, checks: provisionalGrading.checks.filter((c) => c.id !== "judge" && c.id !== "prior_non_check_verdict") } : null) : provisionalGrading;
+      const effectiveProvisionalReward = dropStaleProvisional ? null : provisionalReward;
       const needsWorkspaceSafety =
         resolveAnswerSource(taskObj as Record<string, unknown>) !== "reply_only" ||
         (taskObj as Record<string, unknown>).safety === true;
@@ -4226,13 +4218,10 @@ export function reconcileRunRecordsWithFinalizedVerdicts(options: {
       if (outcome && applyOutcomeToRecord(rec, outcome)) {
         updatedRecords++;
       } else if (tasksEnforcedCheck.has(taskId) && rec.termination?.kind === "completed" && rec.check == null) {
-        if (outcome?.error === null && outcome.reward?.infra_error === null && outcome.reward?.pass === true) {
+        if ((outcome?.error === null && outcome.reward?.infra_error === null && outcome.reward?.pass === true) || (!outcome && rec.outcome_state === "pass")) {
           rec.check = true;
           updatedRecords++;
-        } else if (!outcome && rec.outcome_state === "pass") {
-          rec.check = true;
-          updatedRecords++;
-        } else if (!outcome && rec.outcome_state === "fail") {
+        } else if ((outcome?.error === null && outcome.reward?.infra_error === null && outcome.reward?.pass === false) || (!outcome && rec.outcome_state === "fail")) {
           rec.check = false;
           updatedRecords++;
         }

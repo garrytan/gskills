@@ -474,7 +474,7 @@ export function mergeSessionRecord(
   ) {
     merged.outcome_state = jState;
   }
-  if (trialRecord.check === undefined && journalRecord.check !== undefined) {
+  if (trialRecord.check == null && typeof journalRecord.check === "boolean" && (journalRecord.check === false || tState === null || tState === "pass")) {
     merged.check = journalRecord.check;
   } else if (trialRecord.check === true && (journalRecord.check === false || journalRecord.check === null)) {
     merged.check = journalRecord.check;
@@ -518,6 +518,7 @@ export function assertValidVerdictDocs(
       !gradingDoc.failure ||
       typeof gradingDoc.failure !== "object" ||
       Array.isArray(gradingDoc.failure) ||
+      (gradingDoc.failure.infra_error !== null && typeof gradingDoc.failure.infra_error !== "string") ||
       !Array.isArray(gradingDoc.checks))
   ) {
     throw makeErrnoError("E_VERIFIER", "E_VERIFIER: malformed grading.json at " + gradingPath, gradingPath);
