@@ -226,7 +226,7 @@ gskills reconcile status my-skill --diff --from ./path/skill  # diff one explici
 gskills reconcile status --root ./extra-skills --json         # include an extra parent root and emit JSON
 ```
 
-`gskills reconcile status` is strictly read-only: it writes zero files, spawns zero external processes (including `openclaw` and `git`), verifies 5-point `doctor()`-grade install coherence, and honors existing `mine` keep-local and exclude opt-outs (`follow_overrides`, `disabled_skills`, `host-keep-local.json`, and local-only/excluded records). Each discovered copy is classified into one of six states: `in_sync`, `local_ahead`, `upstream_ahead`, `diverged`, `untracked_local`, or `broken_or_symlinked`.
+`gskills reconcile status` is strictly read-only: it writes zero files, never spawns external tools (`openclaw`, `git`, `gh`, or harness CLIs), verifies 5-point `doctor()`-grade install coherence, and honors existing `mine` keep-local and exclude opt-outs (`follow_overrides`, `disabled_skills`, `host-keep-local.json`, and local-only/excluded records). Each discovered copy is classified into one of six states: `in_sync`, `local_ahead`, `upstream_ahead`, `diverged`, `untracked_local`, or `broken_or_symlinked`.
 
 | Exit | Meaning |
 | --- | --- |
