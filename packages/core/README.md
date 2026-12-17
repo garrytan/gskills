@@ -4,6 +4,26 @@
 
 Use `buildSkillIndex(input, { runtime })` for a directory or JSON catalog, then `resolveSkills({ message }, { runtime, catalogs: [input.catalog], offline: true })` for local ranking. The result includes scored suggestions and a block to show the user. When using session deduplication, commit the result only after delivering its block.
 
+### Loader-less embedding (`suggestions[].path` + `composed_for`)
+
+Omit `harness` (an unlisted `harness` value is rejected) to resolve offline and read each matched `SKILL.md` directly from `suggestions[].path` — including any required composed helpers (`composed_for`) without writing a custom host adapter:
+
+```js
+import { readFileSync } from 'node:fs';
+import { buildSkillIndex, resolveSkills } from '@gskills/core/resolver';
+
+await buildSkillIndex({ catalog: 'my-skills', dirs: ['./skills'] }, { runtime });
+const { output } = await resolveSkills(
+  { message: 'Make a spreadsheet' },
+  { runtime, catalogs: ['my-skills'], offline: true },
+);
+for (const s of output.suggestions) {
+  if (!s.path) continue; // path points to SKILL.md; s.composed_for names parent skills if composed
+  const skillText = readFileSync(s.path, 'utf8');
+  console.log(s.id, s.composed_for ?? [], skillText.length);
+}
+```
+
 Hosts that supply bundled skills pass a source callback to the builder. For an off-thread build, pass a host worker entry URL and register the callback **inside that entry** with `startBuildWorker(adapters)`. Likewise a hook worker entry calls `startHookWorker(adapters)` from `@gskills/core/hook-worker`. Neither callback nor executable code is sent in worker data. The hook runner accepts the entry URL through `@gskills/core/hook-lane`, while lightweight CLI pre-warm and state-root callers can import `startLaneWorker` from `@gskills/core/lane-worker` and `gbrainStateRoot` / `gskillsStateRoot` / path helpers from `@gskills/core/paths` (or `@gskills/core/resolver/paths`) without loading the full resolver or builder. Standalone hosts can omit the background refresh callback.
 
 Staleness reason codes reported by `catalogStatus` and recorded in `stale.stamp` are: `publishing`, `tokenizer_changed`, `picker_prompt_changed`, `gbrain_version_changed` (same-host GBrain version skew on non-bundled catalogs or legacy bundled receipts lacking `bundled_content_hash`; dual-host reads never thrash), `bundled_content_changed` (bundled catalog whose `bundled_content_hash` changed), `source_changed`, `snapshot_changed`, `vectors_changed`, `audiences_missing`, `ranker_changed`, and `index_hash_mismatch`.

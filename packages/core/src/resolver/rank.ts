@@ -64,7 +64,7 @@ export interface RankResult {
   nameHits: Set<number>;
   matchedFields(doc: number): { fields: Record<string, string[]>; strong: boolean };
   /** Lazy per-doc gate stats computed only for top candidates (avoids per-doc Set allocations in hot ranking loop). */
-  gateStats(doc: number): { directMatches: number; bodyOnly: boolean };
+  gateStats(doc: number): { directMatches: number; bodyOnly: boolean; nameHit: boolean; nameOrTrigger: boolean };
   /** Materialized n-gram cosine similarity for doc (0 on v3 or non-matching doc). */
   ngramSimOf(doc: number): number;
 }
@@ -160,10 +160,14 @@ export function mentionsSkillNormalized(text: string, id: string, name: string, 
     }
     return end > start ? text.slice(start, end) : '';
   };
+  const trimmedUse = trimStandaloneUse(text);
+  const standaloneUseMatch = /^(?:please\s+)?use\s+([^\s]+)$/.exec(trimmedUse);
+  const standaloneUseTarget = standaloneUseMatch ? standaloneUseMatch[1]! : null;
   const forms = new Set([id.normalize('NFKC').toLowerCase(), name.normalize('NFKC').toLowerCase()]);
   if (ns && id.includes('@')) forms.add(`${ns}:${name}`.normalize('NFKC').toLowerCase());
   for (const form of forms) {
     if (form.length < 2) continue;
+    if (standaloneUseTarget !== null && standaloneUseTarget === form) return true;
     const compound = /[-_:]/.test(form);
     for (let at = text.indexOf(form); at >= 0; at = text.indexOf(form, at + 1)) {
       const before = text[at - 1];
@@ -178,6 +182,17 @@ export function mentionsSkillNormalized(text: string, id: string, name: string, 
     }
   }
   return false;
+}
+
+function trimStandaloneUse(text: string): string {
+  let s = text.replace(/^[\s,;—–-]+/, '').trimEnd();
+  if (s.length > 0) {
+    const last = s.charCodeAt(s.length - 1);
+    if (last === 46 || last === 33 || last === 63) {
+      s = s.slice(0, -1).trimEnd();
+    }
+  }
+  return s;
 }
 
 export function mentionsSkill(message: string, id: string, name: string): boolean {
@@ -207,6 +222,9 @@ export function extractSelectorCandidates(text: string): string[] {
   };
   const lead = /^\s*\/([\p{L}\p{N}_-][\p{L}\p{N}_:.-]*)/u.exec(text);
   if (lead) push(sigil, sigilSeen, clean(lead[1]).tok);
+  const trimmedUse = trimStandaloneUse(text);
+  const standaloneUse = /^(?:please\s+)?use\s+([\p{L}\p{N}_-][\p{L}\p{N}_:.-]*)$/u.exec(trimmedUse);
+  if (standaloneUse) push(adj, adjSeen, clean(standaloneUse[1]).tok);
   let prev = '';
   let prevEnd = -1;
   let prevWasSkill = false;
@@ -769,7 +787,7 @@ export function rankIndex(
     return {
       ranked: [], idfSum: 0, nDirect, nameHits,
       matchedFields: () => ({ fields: {}, strong: false }),
-      gateStats: () => ({ directMatches: 0, bodyOnly: false }),
+      gateStats: () => ({ directMatches: 0, bodyOnly: false, nameHit: false, nameOrTrigger: false }),
       ngramSimOf: () => 0,
     };
   }
@@ -945,7 +963,7 @@ export function rankIndex(
   const tie = byName(ix);
   ranked.sort(ix.hasNgrams ? (a, b) => b.ratio - a.ratio || tie(a, b) : (a, b) => b.norm - a.norm || tie(a, b));
   const fieldCache = new Map<number, { fields: Record<string, string[]>; strong: boolean }>();
-  const gateCache = new Map<number, { directMatches: number; bodyOnly: boolean }>();
+  const gateCache = new Map<number, { directMatches: number; bodyOnly: boolean; nameHit: boolean; nameOrTrigger: boolean }>();
   return {
     ranked, idfSum, nDirect, nameHits,
     matchedFields(doc: number) {
@@ -961,7 +979,7 @@ export function rankIndex(
       if (res) return res;
       const win = winByDoc.get(doc);
       if (!win) {
-        res = { directMatches: 0, bodyOnly: false };
+        res = { directMatches: 0, bodyOnly: false, nameHit: false, nameOrTrigger: false };
         gateCache.set(doc, res);
         return res;
       }
@@ -985,21 +1003,33 @@ export function rankIndex(
       let directMatches = 0;
       for (const qi of present) if (qIx[qi]!.direct && isActive(qi)) directMatches++;
       let hasNonBody = false;
+      let nameHit = false;
+      let nameOrTrigger = false;
       if (coreEntries) {
         for (const e of coreEntries) {
           if (!isActive(e.qi)) continue;
-          if (e.mask & 1) { hasNonBody = true; break; }
+          if (e.mask & 1) {
+            hasNonBody = true;
+            if (qIx[e.qi]!.direct) { nameHit = true; nameOrTrigger = true; break; }
+          }
           if (win.mode === 'hub_phrase') {
-            if (phSet!.has(e.qi) && (e.mask & 2)) { hasNonBody = true; break; }
+            if (phSet!.has(e.qi) && (e.mask & 2)) hasNonBody = true;
           } else if (win.useCore && (e.mask & 2)) {
-            hasNonBody = true; break;
+            hasNonBody = true;
+          }
+        }
+      }
+      if (!nameOrTrigger) {
+        for (const qi of win.trigQis) {
+          if (isActive(qi)) {
+            hasNonBody = true;
+            if (qIx[qi]!.direct) { nameOrTrigger = true; break; }
           }
         }
       }
       if (!hasNonBody) for (const qi of win.rdQis) if (isActive(qi)) { hasNonBody = true; break; }
-      if (!hasNonBody) for (const qi of win.trigQis) if (isActive(qi)) { hasNonBody = true; break; }
       if (!hasNonBody) for (const qi of win.routeQis) if (isActive(qi)) { hasNonBody = true; break; }
-      res = { directMatches, bodyOnly: !hasNonBody };
+      res = { directMatches, bodyOnly: !hasNonBody, nameHit, nameOrTrigger };
       gateCache.set(doc, res);
       return res;
     },
