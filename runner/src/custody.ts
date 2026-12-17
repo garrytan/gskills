@@ -27,7 +27,7 @@ export function readCustody(root: string | undefined, maxSends: string | undefin
     return "--max-sends " + maxSends + " is not a readable JSON file";
   }
   const ok = (v: unknown) => typeof v === "object" && v !== null && !Array.isArray(v);
-  if (!ok(limits) || !Object.values(limits as object).every((m) => ok(m) && Object.values(m).every((n) => Number.isInteger(n) && n >= 0))) return "--max-sends must map each model to { task: sessions }";
+  if (!ok(limits) || !Object.values(limits as object).every((m) => ok(m) && Object.values(m).every((n) => typeof n === "number" && Number.isInteger(n) && n >= 0))) return "--max-sends must map each model to { task: sessions }";
   return { root: realpathSync(root), maxSends: limits as Custody["maxSends"], budgetUsd: usd };
 }
 

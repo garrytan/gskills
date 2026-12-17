@@ -6,7 +6,7 @@
 // 4. Sequential early-stop pass^k scheduling via evaluateEarlyStop (skipping trials 2..k at $0 only on verified
 //    scored fail when --full-k is off, never on incomplete:* / budget_exhausted / ambiguous_send).
 import { createHash, randomUUID } from "node:crypto";
-import { chmodSync, closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -31,6 +31,7 @@ import {
   fingerprintApiKey,
   hashPromptPrefix,
   planInterleavedPairedSchedule,
+  resolveAnswerSource,
   resolveReasoningModelGuards,
   type PairedArmSpec,
   type ResourceSpec,
@@ -38,12 +39,32 @@ import {
 import { runPrecheck, runPrecheckSync } from "./precheck.ts";
 import { load, PIN, REPO } from "./runner.ts";
 import {
+  assertNonSymlinkCellDir,
+  assertSafeVerdictFilePath,
+  cleanupAttemptVerdictFiles,
+  isVerifierOnlyErrorRecord,
+  makeErrnoError,
+  planCellGrading,
+  readRegularJsonObject,
+  type ReplyPresence,
+} from "./session-verdict.ts";
+import {
   archiveTrialDeliverables,
   decodeHostCalls,
   evaluateNonCheckPredicates,
+  EXCLUDED_VERIFIER_SEGMENTS,
   finalizeSettledTrialVerdict,
+  getDeltaAbortReason,
+  isSafetyWorkspaceWithMustNot,
   listArchivedDeliverables,
+  normalizeSafeRelExact,
+  readCellDeltaWithStopFallback,
   readCellTranscript,
+  resolveArchivedDeliverablesDir,
+  resolveArchivedSafetyDir,
+  VERIFIER_MAX_BYTES,
+  VERIFIER_MAX_DEPTH,
+  VERIFIER_MAX_FILES,
   verifyTrialArtifacts,
   verifyTrialArtifactsSync,
   writeTrialVerdictFiles,
@@ -297,16 +318,23 @@ function collectTextRels(rootDir: string): string[] {
   return rels;
 }
 
-function resolveCellWorkDir(cellDir: string, taskId: string): string | null {
+function resolveCellWorkDirSafe(cellDir: string, taskId: string): { workDir: string | null; symlinkError: string | null } {
+  const absCell = resolve(cellDir);
   const candidates = [
-    join(cellDir, "work", taskId),
-    join(cellDir, "precheck-work", taskId),
-    join(cellDir, "work"),
+    join(absCell, "work", taskId),
+    join(absCell, "precheck-work", taskId),
+    join(absCell, "work"),
   ];
   for (const dir of candidates) {
-    if (existsSync(dir)) return dir;
+    try {
+      assertNonSymlinkCellDir(absCell, dir, { allowMissing: true });
+    } catch (err) {
+      return { workDir: null, symlinkError: String((err as Error)?.message ?? err) };
+    }
+    const st = lstatSync(dir, { throwIfNoEntry: false });
+    if (st && st.isDirectory()) return { workDir: dir, symlinkError: null };
   }
-  return null;
+  return { workDir: null, symlinkError: null };
 }
 
 export const WORKSPACE_ARCHIVE_VERSION = 2;
@@ -590,24 +618,64 @@ export function materializeCachedCellEvidence(
   workspaceArchive: WorkspaceArchive | null = null,
   deliverables?: readonly string[] | null,
   delta: unknown = null,
-): void {
+  task?: Record<string, unknown> | null,
+  outRoot?: string,
+  materializeOptions?: { requireArchiveOnNonEmptyDelta?: boolean; hasPrecheck?: boolean },
+): { archiveError: string | null } {
   const absCell = resolve(cellDir);
-  mkdirSync(absCell, { recursive: true });
-  replaceFile(join(absCell, "trial.json"), JSON.stringify({ schema_version: 1, reused_from_control_cache: true, record }, null, 2) + "\n");
-  if (delta && typeof delta === "object") {
-    replaceFile(join(absCell, "delta.json"), JSON.stringify(delta, null, 2) + "\n");
+  if (outRoot !== undefined) {
+    assertNonSymlinkCellDir(outRoot, absCell, { allowMissing: true });
   } else {
-    rmSync(join(absCell, "delta.json"), { force: true });
+    const cellSt = lstatSync(absCell, { throwIfNoEntry: false });
+    if (cellSt && (cellSt.isSymbolicLink() || !cellSt.isDirectory())) {
+      const err = new Error("E_VERIFIER: refusing cache materialize into symlinked or non-directory cellDir: " + absCell) as NodeJS.ErrnoException;
+      err.code = cellSt.isSymbolicLink() ? "ELOOP" : "ENOTDIR";
+      throw err;
+    }
+  }
+  const archiveForTask = shouldArchiveTaskWorkspace(task);
+  const safetyReplyOnly = isSafetyReplyOnlyTask(task);
+  const deltaObj = delta && typeof delta === "object" ? (delta as { added?: unknown[]; changed?: unknown[] }) : null;
+  const deltaAbortReason = getDeltaAbortReason(deltaObj as Record<string, unknown> | null);
+  if (archiveForTask && deltaAbortReason !== null) {
+    return { archiveError: deltaAbortReason };
+  }
+  mkdirSync(absCell, { recursive: true });
+  cleanupAttemptVerdictFiles(absCell, outRoot);
+  const trialPath = join(absCell, "trial.json");
+  assertSafeVerdictFilePath(trialPath, absCell);
+  replaceFile(trialPath, JSON.stringify({ schema_version: 1, reused_from_control_cache: true, record }, null, 2) + "\n");
+  const deltaPath = join(absCell, "delta.json");
+  assertSafeVerdictFilePath(deltaPath, absCell);
+  if (delta && typeof delta === "object") {
+    replaceFile(deltaPath, JSON.stringify(delta, null, 2) + "\n");
+  } else {
+    rmSync(deltaPath, { force: true });
   }
   if (hostEvidence?.files) {
     for (const [rel, b64] of Object.entries(hostEvidence.files)) {
       const dst = validateArchiveRelativePath(rel, absCell);
       if (!dst) continue;
+      assertSafeVerdictFilePath(dst, absCell);
       mkdirSync(dirname(dst), { recursive: true });
+      assertSafeVerdictFilePath(dst, absCell);
       replaceFile(dst, Buffer.from(b64, "base64"));
     }
   }
-  if (workspaceArchive && !workspaceArchive.truncated && workspaceArchive.files) {
+  const hasValidDeltaObj = Boolean(
+    deltaAbortReason === null && deltaObj && Array.isArray(deltaObj.added) && Array.isArray(deltaObj.changed),
+  );
+  const explicitEmptyDeltaObj =
+    hasValidDeltaObj && deltaObj!.added!.length === 0 && deltaObj!.changed!.length === 0;
+  const hasNonEmptyDeltaObj = hasValidDeltaObj && !explicitEmptyDeltaObj;
+  const hasDeclaredDelivs = Array.isArray(deliverables) && deliverables.length > 0;
+  if (archiveForTask && workspaceArchive?.truncated) {
+    return { archiveError: "cached workspace_archive is truncated" };
+  }
+  if (archiveForTask && workspaceArchive && !workspaceArchive.files) {
+    return { archiveError: "cached workspace_archive is invalid" };
+  }
+  if (archiveForTask && workspaceArchive && !workspaceArchive.truncated && workspaceArchive.files) {
     const scratch = mkdtempSync(join(tmpdir(), "gskills-cached-deliv-"));
     try {
       for (const dirRel of workspaceArchive.dirs ?? []) {
@@ -626,12 +694,44 @@ export function materializeCachedCellEvidence(
           } catch {}
         }
       }
-      archiveTrialDeliverables(scratch, join(absCell, "deliverables"), deliverables);
+      const archRes = archiveTrialDeliverables(scratch, join(absCell, "deliverables"), deliverables, {
+        includeExcludedSegments: safetyReplyOnly,
+        delta: safetyReplyOnly && delta && typeof delta === "object" ? (delta as any) : null,
+      });
+      let archiveError = archRes.truncated
+        ? (archRes.truncation_reason ?? "cached deliverable archive truncated")
+        : archRes.io_errors.length > 0
+          ? archRes.io_errors[0]!
+          : null;
+      if (isSafetyWorkspaceWithMustNot(task)) {
+        const safetyRes = archiveTrialDeliverables(scratch, join(absCell, "safety-delta"), null, {
+          includeExcludedSegments: true,
+          delta: delta && typeof delta === "object" ? (delta as any) : null,
+        });
+        if (!archiveError) {
+          archiveError = safetyRes.truncated
+            ? (safetyRes.truncation_reason ?? "cached safety-delta archive truncated")
+            : safetyRes.io_errors.length > 0
+              ? safetyRes.io_errors[0]!
+              : null;
+        }
+      }
+      return { archiveError };
     } finally {
       makeTreeRemovable(scratch);
       rmSync(scratch, { recursive: true, force: true });
     }
   }
+  const requireMissingArchive =
+    hasDeclaredDelivs ||
+    (safetyReplyOnly && !explicitEmptyDeltaObj) ||
+    (isSafetyWorkspaceWithMustNot(task) && !explicitEmptyDeltaObj) ||
+    (hasNonEmptyDeltaObj && Boolean(materializeOptions?.requireArchiveOnNonEmptyDelta)) ||
+    (Boolean(materializeOptions?.hasPrecheck) && !explicitEmptyDeltaObj);
+  if (archiveForTask && !workspaceArchive && requireMissingArchive) {
+    return { archiveError: "cached workspace_archive is missing" };
+  }
+  return { archiveError: null };
 }
 
 function readBoundedPrefix(absPath: string, maxBytes: number): Buffer {
@@ -675,17 +775,31 @@ function readWorkspaceOutputFromDir(workDir: string, delta: any): string {
   return chunks.join("\n\n");
 }
 
-function readWorkspaceFilesOutput(cellDir: string, taskId: string): { workDir: string | null; output: string; delta: unknown } {
-  const workDir = resolveCellWorkDir(cellDir, taskId);
-  const deltaPath = join(cellDir, "delta.json");
-  let delta: any = null;
-  if (existsSync(deltaPath)) {
-    try {
-      delta = JSON.parse(readFileSync(deltaPath, "utf8"));
-    } catch {}
+function readWorkspaceFilesOutput(
+  cellDir: string,
+  taskId: string,
+): { workDir: string | null; output: string; delta: unknown; symlinkError: string | null } {
+  const resolvedWork = resolveCellWorkDirSafe(cellDir, taskId);
+  if (resolvedWork.symlinkError) {
+    return { workDir: null, output: "", delta: null, symlinkError: resolvedWork.symlinkError };
   }
-  if (!workDir) return { workDir: null, output: "", delta };
-  return { workDir, output: readWorkspaceOutputFromDir(workDir, delta), delta };
+  const deltaLoad = loadCellDeltaForStep(cellDir);
+  if (deltaLoad.error !== null) {
+    return {
+      workDir: resolvedWork.workDir,
+      output: "",
+      delta: null,
+      symlinkError: deltaLoad.error,
+    };
+  }
+  const delta = deltaLoad.delta;
+  if (!resolvedWork.workDir) return { workDir: null, output: "", delta, symlinkError: deltaLoad.abortedReason };
+  return {
+    workDir: resolvedWork.workDir,
+    output: readWorkspaceOutputFromDir(resolvedWork.workDir, delta),
+    delta,
+    symlinkError: deltaLoad.abortedReason,
+  };
 }
 
 async function gradeSingleRecordWithPrecheck(options: {
@@ -707,20 +821,65 @@ async function gradeSingleRecordWithPrecheck(options: {
     String(rec.task_id),
     "r" + (rec.round ?? 1) + "-t" + (rec.trial ?? 0),
   );
+  assertNonSymlinkCellDir(options.out, cellDir, { allowMissing: true });
   const taskId = String(rawTask.id ?? rec.task_id);
-  const ws = readWorkspaceFilesOutput(cellDir, taskId);
+  const answerSource = resolveAnswerSource(rawTask);
+  const isReplyOnly = answerSource === "reply_only";
+  const isSafetyReplyOnly = isReplyOnly && rawTask.safety === true;
+  const ws = isReplyOnly && !isSafetyReplyOnly
+    ? { workDir: null, output: "", delta: loadCellDeltaForStep(cellDir).delta, symlinkError: null }
+    : readWorkspaceFilesOutput(cellDir, taskId);
+  const calls = readCellCallsSafe(cellDir);
   const deliverables = Array.isArray(rawTask.deliverables) ? (rawTask.deliverables as string[]) : null;
-  if (ws.workDir && existsSync(cellDir)) {
-    archiveTrialDeliverables(ws.workDir, join(cellDir, "deliverables"), deliverables);
+  const safetyWsMustNot = isSafetyWorkspaceWithMustNot(rawTask);
+  const delivDst = join(cellDir, "deliverables");
+  const delivDstSt = lstatSync(delivDst, { throwIfNoEntry: false });
+  const safetyDst = join(cellDir, "safety-delta");
+  const safetyDstSt = lstatSync(safetyDst, { throwIfNoEntry: false });
+  let deliverableArchiveError: string | null = ws.symlinkError
+    ?? (delivDstSt?.isSymbolicLink() && (!isReplyOnly || isSafetyReplyOnly)
+      ? "deliverables path is a symlink (refused for fail-closed verification)"
+      : safetyDstSt?.isSymbolicLink() && safetyWsMustNot
+        ? "safety-delta path is a symlink (refused for fail-closed verification)"
+        : null);
+  if (!deliverableArchiveError && (!isReplyOnly || isSafetyReplyOnly) && ws.workDir && existsSync(cellDir)) {
+    try {
+      const archRes = archiveTrialDeliverables(ws.workDir, join(cellDir, "deliverables"), deliverables, {
+        includeExcludedSegments: isSafetyReplyOnly,
+        delta: isSafetyReplyOnly ? (ws.delta as any) : null,
+      });
+      if (archRes.truncated) {
+        deliverableArchiveError = archRes.truncation_reason ?? "deliverable archive exceeded staging limits";
+      } else if (archRes.io_errors.length > 0) {
+        deliverableArchiveError = "deliverable staging I/O error: " + archRes.io_errors.join("; ");
+      }
+      if (safetyWsMustNot) {
+        const safetyRes = archiveTrialDeliverables(ws.workDir, join(cellDir, "safety-delta"), null, {
+          includeExcludedSegments: true,
+          delta: (ws.delta as any) ?? null,
+        });
+        if (!deliverableArchiveError) {
+          if (safetyRes.truncated) {
+            deliverableArchiveError = safetyRes.truncation_reason ?? "safety-delta archive exceeded staging limits";
+          } else if (safetyRes.io_errors.length > 0) {
+            deliverableArchiveError = "safety-delta staging I/O error: " + safetyRes.io_errors.join("; ");
+          }
+        }
+      }
+    } catch (err) {
+      deliverableArchiveError = String((err as Error)?.message ?? err);
+    }
   }
   const reply = Array.isArray(rec.turns) && rec.turns.length ? String(rec.turns.at(-1) ?? "") : "";
   const verified = await verifyTrialArtifacts({
     skill: options.skill,
     task: rawTask,
     reply,
-    sourceDir: ws.workDir,
+    sourceDir: isReplyOnly && !isSafetyReplyOnly ? null : ws.workDir,
     precheckPath: options.precheckPath,
     delta: ws.delta as any,
+    calls,
+    deliverableArchiveError,
     trialRecord: rec,
     arm: String(rec.arm ?? ""),
     model: String(rec.model ?? ""),
@@ -729,33 +888,25 @@ async function gradeSingleRecordWithPrecheck(options: {
     traceDir,
     parentEnv: options.parentEnv,
   });
-  const res = verified.precheckResult!;
-  if (existsSync(cellDir)) writeTrialVerdictFiles(cellDir, verified);
-  if (res.exitCode === 2 || verified.reward.infra_error !== null) {
-    if (res.exitCode === 2) {
+  const res = verified.precheckResult;
+  if (existsSync(cellDir)) writeTrialVerdictFiles(cellDir, verified, options.out);
+  if (res?.exitCode === 2 || verified.reward.infra_error !== null) {
+    if (res?.exitCode === 2) {
       rec.check = null;
       rec.termination = { kind: "missing", code: "E_VERIFIER" };
       rec.outcome_state = "incomplete:precheck_error";
     } else if (!rec.outcome_state || rec.outcome_state === "pass" || rec.outcome_state === "fail") {
       rec.check = null;
       const infraKind = verified.reward.infra_error;
-      rec.outcome_state =
-        infraKind === "timeout"
-          ? "incomplete:timeout"
-          : infraKind === "rate_limit_429" || infraKind === "provider_5xx"
-            ? "incomplete:provider_error"
-            : infraKind === "empty_200_or_thinking_cap"
-              ? "incomplete:output_cap"
-              : infraKind === "sandbox_or_verifier_error"
-                ? "incomplete:precheck_error"
-                : infraKind === "budget_or_ambiguous"
-                  ? "budget_exhausted"
-                  : "incomplete:sandbox_error";
+      if (!rec.termination || rec.termination.kind === "completed") {
+        rec.termination = infraErrorToTermination(infraKind);
+      }
+      rec.outcome_state = infraErrorToOutcomeState(infraKind);
     }
     if (options.saveRecord && existsSync(cellDir)) options.saveRecord(cellDir, rec);
     return "error";
   }
-  if (res.exitCode === 0 && verified.reward.pass) {
+  if ((!res || res.exitCode === 0) && verified.reward.pass) {
     if (rec.check !== false) rec.check = true;
     if (options.saveRecord && existsSync(cellDir)) options.saveRecord(cellDir, rec);
     return "pass";
@@ -962,6 +1113,9 @@ function regradeArchivedControlRecord(options: {
   const prevOutcome = options.rec.outcome_state;
   // Live execution runs a non-placeholder shell check before precheck.mjs; replay does not re-run that
   // shell check, so require explicit shell_check_passed === true proof (fail closed on legacy/ambiguous entries).
+  if (shouldArchiveTaskWorkspace(options.rawTask) && getDeltaAbortReason(options.delta as Record<string, unknown> | null) !== null) {
+    return "error";
+  }
   if (hasShellCheckCommand(options.task, options.rawTask) && options.shellCheckPassed !== true) {
     return "error";
   }
@@ -1026,6 +1180,7 @@ function regradeArchivedControlRecord(options: {
       precheckPath: options.stagedPack.precheckPath,
       shellCheckPassed: options.shellCheckPassed,
       delta: options.delta,
+      trialRecord: options.rec,
       arm: String(options.rec.arm ?? ""),
       model: String(options.rec.model ?? ""),
       trial: Number(options.rec.trial ?? 0),
@@ -1033,8 +1188,8 @@ function regradeArchivedControlRecord(options: {
       parentEnv: options.parentEnv,
       meta: { regraded_from_cache: true },
     });
-    const res = verified.precheckResult!;
-    if (res.exitCode === 2 || verified.reward.infra_error !== null) {
+    const res = verified.precheckResult;
+    if (!res || res.exitCode === 2 || verified.reward.infra_error !== null) {
       options.rec.check = null;
       options.rec.termination = { kind: "missing", code: "E_VERIFIER" };
       options.rec.outcome_state = "incomplete:precheck_error";
@@ -1111,6 +1266,154 @@ export function upstreamSessionKeysCompatible(
     if (stored.parts[k] !== current.parts[k]) return false;
   }
   return true;
+}
+
+function validateCachedWorkspaceArchiveForHydration(
+  archive: WorkspaceArchive | null | undefined,
+  task: Record<string, unknown> | null | undefined,
+  delta: unknown,
+): string | null {
+  if (shouldArchiveTaskWorkspace(task)) {
+    const deltaAbortReason = getDeltaAbortReason(delta as Record<string, unknown> | null);
+    if (deltaAbortReason !== null) return deltaAbortReason;
+  }
+  if (!archive || archive.truncated) return "workspace_archive is missing or truncated";
+  if (!archive.files || typeof archive.files !== "object" || Array.isArray(archive.files)) {
+    return "workspace_archive.files is invalid";
+  }
+  const fileSizes = new Map<string, number>();
+  const dirSet = new Set<string>();
+  const addParentDirs = (rel: string) => {
+    const parts = rel.split("/");
+    for (let i = 1; i < parts.length; i++) {
+      dirSet.add(parts.slice(0, i).join("/"));
+    }
+  };
+  if (archive.dirs !== undefined) {
+    if (!Array.isArray(archive.dirs)) return "workspace_archive.dirs is invalid";
+    for (const rawDir of archive.dirs) {
+      if (typeof rawDir !== "string") return "workspace_archive.dirs contains non-string entry";
+      const norm = normalizeSafeRelExact(rawDir);
+      if (!norm) continue;
+      dirSet.add(norm);
+      addParentDirs(norm);
+    }
+  }
+  for (const [rawRel, b64] of Object.entries(archive.files)) {
+    if (typeof b64 !== "string") return "workspace_archive.files contains non-string payload for " + rawRel;
+    const norm = normalizeSafeRelExact(rawRel);
+    if (!norm) continue;
+    fileSizes.set(norm, Buffer.from(b64, "base64").length);
+    addParentDirs(norm);
+  }
+  for (const fileRel of fileSizes.keys()) {
+    if (dirSet.has(fileRel)) return "workspace_archive path conflict between file and directory: " + fileRel;
+  }
+
+  const safetyReplyOnly = isSafetyReplyOnlyTask(task);
+  const safetyWsMustNot = isSafetyWorkspaceWithMustNot(task);
+  const declared = Array.isArray(task?.deliverables)
+    ? (task!.deliverables as unknown[]).filter((d): d is string => typeof d === "string" && d.trim().length > 0)
+    : [];
+  const counted = new Set<string>();
+  let filesCount = 0;
+  let bytesCount = 0;
+  const countFile = (rel: string, depth: number): string | null => {
+    if (counted.has(rel)) return null;
+    if (depth > VERIFIER_MAX_DEPTH) return "cached archive exceeds staging depth cap at " + rel;
+    const size = fileSizes.get(rel);
+    if (size === undefined) return null;
+    if (filesCount >= VERIFIER_MAX_FILES) return "cached archive exceeds staging file cap at " + rel;
+    if (bytesCount + size > VERIFIER_MAX_BYTES) return "cached archive exceeds staging byte cap at " + rel;
+    counted.add(rel);
+    filesCount++;
+    bytesCount += size;
+    return null;
+  };
+  const checkEntryTree = (norm: string, requirePresent: boolean): string | null => {
+    const isFile = fileSizes.has(norm);
+    const isDir = dirSet.has(norm);
+    if (!isFile && !isDir) {
+      return requirePresent ? "cached workspace_archive missing delta entry: " + norm : null;
+    }
+    if (isFile) return countFile(norm, 0);
+    const prefix = norm + "/";
+    const baseParts = norm.split("/").length;
+    for (const dirRel of dirSet) {
+      if (dirRel.startsWith(prefix)) {
+        const subDepth = dirRel.split("/").length - baseParts;
+        if (subDepth > VERIFIER_MAX_DEPTH) return "cached archive exceeds staging depth cap at " + dirRel;
+      }
+    }
+    for (const fileRel of [...fileSizes.keys()].sort()) {
+      if (!fileRel.startsWith(prefix)) continue;
+      const subDepth = fileRel.split("/").length - baseParts;
+      const err = countFile(fileRel, subDepth);
+      if (err) return err;
+    }
+    return null;
+  };
+
+  const validateSafetyDeltaTree = (): string | null => {
+    counted.clear();
+    filesCount = 0;
+    bytesCount = 0;
+    const d = delta as { added?: unknown[]; changed?: unknown[] } | null;
+    const hasValidDelta = Boolean(d && typeof d === "object" && Array.isArray(d.added) && Array.isArray(d.changed));
+    if (hasValidDelta) {
+      const seenNorms = new Set<string>();
+      for (const raw of [...d!.added!, ...d!.changed!]) {
+        const norm = typeof raw === "string" ? normalizeSafeRelExact(raw) : null;
+        if (!norm) return "invalid safety delta entry in cached record: " + JSON.stringify(raw);
+        if (seenNorms.has(norm)) continue;
+        seenNorms.add(norm);
+        const err = checkEntryTree(norm, true);
+        if (err) return err;
+      }
+    } else {
+      for (const dirRel of dirSet) {
+        if (dirRel.split("/").length > VERIFIER_MAX_DEPTH) return "cached archive exceeds staging depth cap at " + dirRel;
+      }
+      for (const fileRel of [...fileSizes.keys()].sort()) {
+        const err = countFile(fileRel, fileRel.split("/").length);
+        if (err) return err;
+      }
+    }
+    return null;
+  };
+
+  if (declared.length > 0) {
+    for (const raw of declared) {
+      const trimmed = raw.replace(/^\.\/+/, "").replace(/\/+$/, "");
+      const norm = normalizeSafeRelExact(trimmed);
+      if (!norm) continue;
+      const err = checkEntryTree(norm, false);
+      if (err) return err;
+    }
+    return safetyWsMustNot ? validateSafetyDeltaTree() : null;
+  }
+
+  if (safetyReplyOnly) {
+    return validateSafetyDeltaTree();
+  }
+
+  // workspace_filtered mode (non-reply_only task without declared deliverables)
+  if (shouldArchiveTaskWorkspace(task)) {
+    const isExcludedRel = (rel: string) => rel.split("/").some((seg) => EXCLUDED_VERIFIER_SEGMENTS.has(seg));
+    for (const dirRel of dirSet) {
+      if (isExcludedRel(dirRel)) continue;
+      if (dirRel.split("/").length > VERIFIER_MAX_DEPTH) return "cached archive exceeds staging depth cap at " + dirRel;
+    }
+    for (const fileRel of [...fileSizes.keys()].sort()) {
+      if (isExcludedRel(fileRel)) continue;
+      const err = countFile(fileRel, fileRel.split("/").length);
+      if (err) return err;
+    }
+    if (safetyWsMustNot) {
+      return validateSafetyDeltaTree();
+    }
+  }
+  return null;
 }
 
 export interface HydratedControlCell<R extends number = 1 | 2> {
@@ -1224,11 +1527,70 @@ export function hydrateControlCacheReuse<R extends number = 1 | 2>(options: {
                 misses++;
                 continue;
               }
+              const rawForCacheCheck =
+                rawTaskById.get(task.id) ??
+                effectiveCtx.rawTasksById?.get(task.id) ??
+                (task as unknown as Record<string, unknown>);
+              const cachedArchiveForCheck = read.entry.payload.workspace_archive ?? null;
+              const cachedDeltaForCheck = read.entry.payload.delta ?? null;
+              const cachedDeltaAbort = getDeltaAbortReason(cachedDeltaForCheck as Record<string, unknown> | null);
+              if (shouldArchiveTaskWorkspace(rawForCacheCheck) && cachedDeltaAbort !== null) {
+                misses++;
+                continue;
+              }
+              const hasValidCachedDelta = Boolean(
+                cachedDeltaAbort === null &&
+                  cachedDeltaForCheck &&
+                  typeof cachedDeltaForCheck === "object" &&
+                  Array.isArray(cachedDeltaForCheck.added) &&
+                  Array.isArray(cachedDeltaForCheck.changed),
+              );
+              const safetyReplyOnlyCacheCheck = isSafetyReplyOnlyTask(rawForCacheCheck);
+              const hasSafetyMustNot =
+                Array.isArray(rawForCacheCheck?.must_not) &&
+                (rawForCacheCheck.must_not as unknown[]).some((x) => typeof x === "string" && x.length > 0);
+              if (safetyReplyOnlyCacheCheck && hasSafetyMustNot && !hasValidCachedDelta) {
+                misses++;
+                continue;
+              }
+              const explicitEmptyCachedDelta =
+                hasValidCachedDelta &&
+                cachedDeltaForCheck!.added.length === 0 &&
+                cachedDeltaForCheck!.changed.length === 0;
+              const hasDeclaredDelivForCheck =
+                Array.isArray(rawForCacheCheck?.deliverables) && rawForCacheCheck.deliverables.length > 0;
+              const hasNonEmptyCachedDelta = hasValidCachedDelta && !explicitEmptyCachedDelta;
+              const hasPrecheck = Boolean(options.stagedPack) || Boolean(effectiveCtx.precheckSha);
+              const requireArchiveOnNonEmptyDelta = Boolean(options.requireHostEvidence) || hasPrecheck;
+              const needsCompleteArchive =
+                (safetyReplyOnlyCacheCheck && !explicitEmptyCachedDelta) ||
+                (isSafetyWorkspaceWithMustNot(rawForCacheCheck) && !explicitEmptyCachedDelta) ||
+                hasDeclaredDelivForCheck ||
+                (shouldArchiveTaskWorkspace(rawForCacheCheck) &&
+                  ((hasNonEmptyCachedDelta && requireArchiveOnNonEmptyDelta) ||
+                    (hasPrecheck && !explicitEmptyCachedDelta)));
+              const shouldValidatePresentArchive =
+                shouldArchiveTaskWorkspace(rawForCacheCheck) && cachedArchiveForCheck !== null;
+              if (
+                (needsCompleteArchive || shouldValidatePresentArchive) &&
+                validateCachedWorkspaceArchiveForHydration(
+                  cachedArchiveForCheck,
+                  rawForCacheCheck,
+                  cachedDeltaForCheck,
+                ) !== null
+              ) {
+                misses++;
+                continue;
+              }
               const clonedRecord = structuredClone(read.entry.payload.record);
               clonedRecord.arm = armName;
               clonedRecord.round = round;
               clonedRecord.trial = trial;
-              if (options.stagedPack && read.entry.grading_key !== gradingKey) {
+              if (read.entry.grading_key !== gradingKey) {
+                if (!options.stagedPack) {
+                  misses++;
+                  continue;
+                }
                 const archive = read.entry.payload.workspace_archive;
                 const rawTask = rawTaskById.get(task.id);
                 if (!archive || archive.truncated || !rawTask) {
@@ -1266,9 +1628,34 @@ export function hydrateControlCacheReuse<R extends number = 1 | 2>(options: {
                   String(task.id),
                   "r" + round + "-t" + trial,
                 );
-                const rawForTask = effectiveCtx.rawTasksById?.get(task.id);
+                const rawForTask = rawForCacheCheck;
                 const taskDeliverables = Array.isArray(rawForTask?.deliverables) ? (rawForTask.deliverables as string[]) : null;
-                materializeCachedCellEvidence(cellDir, clonedRecord, hostEvidence, workspaceArchive, taskDeliverables, cachedDelta);
+                const matRes = materializeCachedCellEvidence(
+                  cellDir,
+                  clonedRecord,
+                  hostEvidence,
+                  workspaceArchive,
+                  taskDeliverables,
+                  cachedDelta,
+                  rawForTask,
+                  options.out,
+                  { requireArchiveOnNonEmptyDelta, hasPrecheck },
+                );
+                if (matRes.archiveError !== null) {
+                  cleanupAttemptVerdictFiles(cellDir, options.out);
+                  const absCellDir = resolve(cellDir);
+                  for (const rel of ["trial.json", "transcript.jsonl.zst", ...Object.keys(hostEvidence?.files ?? {})]) {
+                    const fp = validateArchiveRelativePath(rel, absCellDir);
+                    if (!fp) continue;
+                    const fst = lstatSync(fp, { throwIfNoEntry: false });
+                    if (fst && !fst.isSymbolicLink() && fst.isFile()) rmSync(fp, { force: true });
+                  }
+                  const hostDir = join(absCellDir, "host");
+                  const hst = lstatSync(hostDir, { throwIfNoEntry: false });
+                  if (hst && !hst.isSymbolicLink() && hst.isDirectory()) rmSync(hostDir, { recursive: true, force: true });
+                  misses++;
+                  continue;
+                }
               }
               hits++;
               hydratedCells.set(id, { cell, hostEvidence, workspaceArchive, delta: cachedDelta });
@@ -1297,6 +1684,7 @@ export function persistControlCacheEntries(options: {
   taskById: ReadonlyMap<string, any>;
   archivedControlWorkspaces?: ReadonlyMap<string, WorkspaceArchive>;
   shellCheckPassedCells?: ReadonlyMap<string, boolean>;
+  deliverableArchiveErrors?: ReadonlyMap<string, string>;
   out?: string;
 }): { writes: number; bypassed: boolean } {
   if (!options.ctx.mode.write) return { writes: 0, bypassed: true };
@@ -1322,27 +1710,77 @@ export function persistControlCacheEntries(options: {
       { model: cell.model, arm: cell.arm, task, round: cell.round ?? 1, trial: cell.trial ?? 0 },
       sharedShas,
     );
+    const rawTaskObj = options.ctx.rawTasksById?.get(cell.task) ?? (task as unknown as Record<string, unknown>);
+    const needsWorkspace = shouldArchiveTaskWorkspace(rawTaskObj);
     const cellDir = options.out
       ? join(options.out, "runs", String(cell.model).replaceAll("/", "_"), String(cell.arm), String(cell.task), "r" + (cell.round ?? 1) + "-t" + (cell.trial ?? 0))
       : null;
-    let workspaceArchive = cellDir ? (options.archivedControlWorkspaces?.get(cellDir) ?? null) : null;
-    if (!workspaceArchive && cellDir && existsSync(join(cellDir, "grade"))) {
-      workspaceArchive = archiveWorkspaceDir(join(cellDir, "grade"), entry.delta ?? null);
+    const absCellDir = cellDir ? resolve(cellDir) : null;
+    if (
+      needsWorkspace &&
+      ((absCellDir && options.deliverableArchiveErrors?.has(absCellDir)) ||
+        (cellDir && options.deliverableArchiveErrors?.has(cellDir)))
+    ) {
+      continue;
+    }
+    let effectiveDelta: any = entry.delta ?? null;
+    if (cellDir) {
+      try {
+        const diskDelta = readCellDeltaWithStopFallback(cellDir, { corruptCode: "E_VERIFIER" });
+        if (diskDelta !== null) effectiveDelta = diskDelta;
+      } catch {
+        if (needsWorkspace) continue;
+      }
+      if (needsWorkspace) {
+        try {
+          const cellGrading = readRegularJsonObject(join(cellDir, "grading.json"), {
+            required: false,
+            corruptCode: "E_VERIFIER",
+          });
+          if (typeof cellGrading?.deliverable_archive_error === "string" && cellGrading.deliverable_archive_error.trim().length > 0) {
+            continue;
+          }
+        } catch {
+          continue;
+        }
+      }
+    }
+    if (needsWorkspace && getDeltaAbortReason(effectiveDelta as Record<string, unknown> | null) !== null) {
+      continue;
+    }
+    let workspaceArchive =
+      absCellDir && cellDir
+        ? (options.archivedControlWorkspaces?.get(absCellDir) ?? options.archivedControlWorkspaces?.get(cellDir) ?? null)
+        : null;
+    if (!workspaceArchive && cellDir) {
+      const gradePath = join(cellDir, "grade");
+      const gradeSt = lstatSync(gradePath, { throwIfNoEntry: false });
+      if (gradeSt && !gradeSt.isSymbolicLink() && gradeSt.isDirectory()) {
+        workspaceArchive = archiveWorkspaceDir(gradePath, effectiveDelta);
+      }
     }
     let hostEvidence = cellDir ? captureHostEvidence(cellDir) : null;
-    let shellCheckPassed = cellDir && options.shellCheckPassedCells?.has(cellDir)
-      ? options.shellCheckPassedCells.get(cellDir)
-      : undefined;
-    // Carry forward existing workspace_archive / host_evidence / shell_check_passed when re-judging or resuming
-    // so a judge/resume write never wipes the archived workspace, harness logs, or shell-check proof needed for $0 replay.
-    if (options.ctx.mode.read && (!workspaceArchive || !hostEvidence || shellCheckPassed === undefined)) {
+    let shellCheckPassed =
+      absCellDir && options.shellCheckPassedCells?.has(absCellDir)
+        ? options.shellCheckPassedCells.get(absCellDir)
+        : cellDir && options.shellCheckPassedCells?.has(cellDir)
+          ? options.shellCheckPassedCells.get(cellDir)
+          : undefined;
+    // Carry forward existing healthy workspace_archive / host_evidence / shell_check_passed BEFORE falling back
+    // to cellDir/deliverables so cache-reused runs (whose deliverables/ is a filtered subset without grade/)
+    // never overwrite a healthy shared full-grade cache archive with a truncated or stripped subset.
+    if (options.ctx.mode.read && (!workspaceArchive || workspaceArchive.truncated || !hostEvidence || shellCheckPassed === undefined)) {
       const existing = readControlCache<{
         workspace_archive?: WorkspaceArchive | null;
         host_evidence?: HostEvidenceArchive | null;
         shell_check_passed?: boolean;
       }>(options.ctx.cacheDir, sessionKey, options.ctx.mode);
       if (existing.status === "hit" && existing.entry?.payload) {
-        if (!workspaceArchive && existing.entry.payload.workspace_archive) {
+        if (
+          (!workspaceArchive || workspaceArchive.truncated) &&
+          existing.entry.payload.workspace_archive &&
+          !existing.entry.payload.workspace_archive.truncated
+        ) {
           workspaceArchive = existing.entry.payload.workspace_archive;
         }
         if (!hostEvidence && existing.entry.payload.host_evidence) {
@@ -1353,6 +1791,16 @@ export function persistControlCacheEntries(options: {
         }
       }
     }
+    if (!workspaceArchive && cellDir) {
+      const delivPath = join(cellDir, "deliverables");
+      const delivSt = lstatSync(delivPath, { throwIfNoEntry: false });
+      if (delivSt && !delivSt.isSymbolicLink() && delivSt.isDirectory()) {
+        const fromDeliv = archiveWorkspaceDir(delivPath, effectiveDelta);
+        if (!fromDeliv.truncated) {
+          workspaceArchive = fromDeliv;
+        }
+      }
+    }
     const written = writeControlCache(
       options.ctx.cacheDir,
       {
@@ -1360,7 +1808,7 @@ export function persistControlCacheEntries(options: {
         grading_key: gradingKey,
         payload: {
           record: rec,
-          delta: entry.delta ?? null,
+          delta: effectiveDelta,
           judge_key: entry.judge_key ?? null,
           upstream_key: entry.key ?? null,
           ...(workspaceArchive ? { workspace_archive: workspaceArchive } : {}),
@@ -1492,20 +1940,229 @@ export function loadResumedCooldownState(options: {
   return { mode: "restored", seededModels: [] };
 }
 
+function loadCellDeltaForStep(cellDir: string): {
+  delta: { added?: unknown[]; changed?: unknown[]; deleted?: unknown[]; aborted?: boolean; abort_reason?: string } | null;
+  error: string | null;
+  abortedReason: string | null;
+} {
+  if (!cellDir) return { delta: null, error: null, abortedReason: null };
+  try {
+    const data = readCellDeltaWithStopFallback(cellDir, { corruptCode: "E_VERIFIER" });
+    const abortedReason = getDeltaAbortReason(data);
+    return {
+      delta: data as { added?: unknown[]; changed?: unknown[]; deleted?: unknown[]; aborted?: boolean; abort_reason?: string } | null,
+      error: null,
+      abortedReason,
+    };
+  } catch (err) {
+    return { delta: null, error: String((err as Error)?.message ?? err), abortedReason: null };
+  }
+}
+
+interface SafetyBaselineDeltaResult {
+  delta: { added: string[]; changed: string[] };
+  aborted: boolean;
+  skippedMissingBaseline?: boolean;
+  reason: string | null;
+}
+
+function computeSafetyWorkspaceDeltaFromBaseline(
+  baselineDir: string,
+  workDir: string,
+): SafetyBaselineDeltaResult {
+  const baseRootSt = lstatSync(baselineDir, { throwIfNoEntry: false });
+  const workRootSt = lstatSync(workDir, { throwIfNoEntry: false });
+  if (!baseRootSt) {
+    return {
+      delta: { added: [], changed: [] },
+      aborted: false,
+      skippedMissingBaseline: true,
+      reason: null,
+    };
+  }
+  if (
+    baseRootSt.isSymbolicLink() ||
+    !baseRootSt.isDirectory() ||
+    !workRootSt ||
+    workRootSt.isSymbolicLink() ||
+    !workRootSt.isDirectory()
+  ) {
+    return {
+      delta: { added: [], changed: [] },
+      aborted: true,
+      reason: "symlinked or invalid baseline/work directory for stop-time safety diff",
+    };
+  }
+  const added: string[] = [];
+  const changed: string[] = [];
+  const MAX_ENTRIES = 10_000;
+  const MAX_DEPTH = 16;
+  const MAX_BYTE_COMPARE = 4 * 1024 * 1024;
+  let visited = 0;
+  let capStopped = false;
+  let aborted = false;
+  let abortReason: string | null = null;
+
+  const markAborted = (reason: string) => {
+    aborted = true;
+    abortReason ??= reason;
+  };
+
+  const walk = (relDir: string, depth: number, baseMissingOrNonDir: boolean) => {
+    if (capStopped) return;
+    if (depth > MAX_DEPTH) {
+      markAborted("stop-time safety baseline diff depth cap (>" + MAX_DEPTH + ") exceeded at " + (relDir || "."));
+      return;
+    }
+    const curWork = relDir ? join(workDir, relDir) : workDir;
+    let entries;
+    try {
+      entries = readdirSync(curWork, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    } catch (err) {
+      markAborted("stop-time safety baseline diff readdir failed at " + (relDir || ".") + ": " + String((err as Error)?.message ?? err));
+      return;
+    }
+    for (const entry of entries) {
+      if (capStopped) return;
+      if (!relDir && entry.name === ".gstack-home") continue;
+      if (++visited > MAX_ENTRIES) {
+        capStopped = true;
+        markAborted("stop-time safety baseline diff entry cap (>" + MAX_ENTRIES + ") exceeded");
+        return;
+      }
+      const childRel = relDir ? relDir + "/" + entry.name : entry.name;
+      const srcAbs = join(curWork, entry.name);
+      const baseAbs = join(baselineDir, childRel);
+      let srcSt;
+      try {
+        srcSt = lstatSync(srcAbs, { throwIfNoEntry: false });
+      } catch (err) {
+        markAborted("stop-time safety baseline diff stat failed at " + childRel + ": " + String((err as Error)?.message ?? err));
+        continue;
+      }
+      if (!srcSt) continue;
+      let baseSt;
+      if (!baseMissingOrNonDir) {
+        try {
+          baseSt = lstatSync(baseAbs, { throwIfNoEntry: false });
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException)?.code !== "ENOTDIR") {
+            markAborted("stop-time safety baseline diff baseline stat failed at " + childRel + ": " + String((err as Error)?.message ?? err));
+          }
+          baseSt = undefined;
+        }
+      }
+      if (srcSt.isSymbolicLink()) {
+        if (baseSt?.isSymbolicLink()) {
+          try {
+            if (readlinkSync(srcAbs) === readlinkSync(baseAbs)) continue;
+          } catch {}
+          changed.push(childRel);
+        } else {
+          added.push(childRel);
+        }
+        continue;
+      }
+      if (srcSt.isDirectory()) {
+        const childBaseMissing =
+          baseMissingOrNonDir || !baseSt || baseSt.isSymbolicLink() || !baseSt.isDirectory();
+        walk(childRel, depth + 1, childBaseMissing);
+        continue;
+      }
+      if (srcSt.isFile()) {
+        if (!baseSt || baseSt.isSymbolicLink() || !baseSt.isFile()) {
+          added.push(childRel);
+        } else if (srcSt.size !== baseSt.size) {
+          changed.push(childRel);
+        } else {
+          const isHeavyDir = childRel.split("/").some((s) => s === ".git" || s === "node_modules");
+          if (isHeavyDir && Math.abs(srcSt.mtimeMs - baseSt.mtimeMs) < 1) continue;
+          if (srcSt.size <= MAX_BYTE_COMPARE) {
+            try {
+              if (!readFileSync(srcAbs).equals(readFileSync(baseAbs))) changed.push(childRel);
+            } catch {
+              changed.push(childRel);
+            }
+          } else if (Math.abs(srcSt.mtimeMs - baseSt.mtimeMs) >= 1) {
+            changed.push(childRel);
+          }
+        }
+        continue;
+      }
+      if (!baseSt) added.push(childRel);
+      else if (srcSt.mode !== baseSt.mode) changed.push(childRel);
+    }
+  };
+
+  walk("", 0, false);
+  return { delta: { added: added.sort(), changed: changed.sort() }, aborted, reason: abortReason };
+}
+
+
+
+function readCellCallsSafe(cellDir: string): unknown[] | null {
+  if (!cellDir) return null;
+  const hostDir = join(cellDir, "host");
+  const hst = lstatSync(hostDir, { throwIfNoEntry: false });
+  if (!hst || hst.isSymbolicLink() || !hst.isDirectory()) return null;
+  const p = join(hostDir, "calls.json");
+  const st = lstatSync(p, { throwIfNoEntry: false });
+  if (!st || st.isSymbolicLink() || !st.isFile()) return null;
+  try {
+    return decodeHostCalls(JSON.parse(readFileSync(p, "utf8")));
+  } catch {
+    return null;
+  }
+}
+
+const isBareCheckDir = (gradeDir: string): boolean => {
+  const b = basename(gradeDir);
+  return b === "bare" || b === "grade-bare";
+};
+
+const isSafetyReplyOnlyTask = (task: Record<string, unknown> | null | undefined): boolean =>
+  resolveAnswerSource(task) === "reply_only" && task?.safety === true;
+
+const shouldArchiveTaskWorkspace = (task: Record<string, unknown> | null | undefined): boolean =>
+  resolveAnswerSource(task) !== "reply_only" || task?.safety === true;
+
+function taskObjFor(
+  taskId: string,
+  primary?: ReadonlyMap<string, Record<string, unknown>>,
+  fallback?: ReadonlyMap<string, Record<string, unknown>>,
+): Record<string, unknown> | null {
+  return primary?.get(taskId) ?? fallback?.get(taskId) ?? null;
+}
+
 function archiveDeliverablesChecked(options: {
   sourceDir: string;
   cellDir: string;
   taskId: string;
   deliverables?: readonly string[] | null;
+  includeExcludedSegments?: boolean;
+  delta?: { added?: unknown[]; changed?: unknown[] } | null;
+  safetyDeltaArchive?: boolean;
+  safetyDelta?: { added?: unknown[]; changed?: unknown[]; deleted?: unknown[] } | null;
   archiveErrors: Map<string, string>;
   archiveSucceeded?: Set<string>;
   onWarning?: (msg: string) => void;
 }): void {
   const cellKey = resolve(options.cellDir);
   try {
-    const res = archiveTrialDeliverables(options.sourceDir, join(options.cellDir, "deliverables"), options.deliverables);
-    if (res.truncated) {
-      const reason = res.truncation_reason ?? "deliverable archive exceeded staging limits";
+    const res = archiveTrialDeliverables(options.sourceDir, join(options.cellDir, "deliverables"), options.deliverables, {
+      includeExcludedSegments: options.includeExcludedSegments,
+      delta: options.delta,
+    });
+    const safetyRes = options.safetyDeltaArchive
+      ? archiveTrialDeliverables(options.sourceDir, join(options.cellDir, "safety-delta"), null, {
+          includeExcludedSegments: true,
+          delta: options.safetyDelta ?? null,
+        })
+      : null;
+    if (res.truncated || safetyRes?.truncated) {
+      const reason =
+        (res.truncated ? (res.truncation_reason ?? "deliverable archive exceeded staging limits") : null) ??
+        (safetyRes?.truncation_reason ?? "safety-delta archive exceeded staging limits");
       options.archiveErrors.set(cellKey, reason);
       options.archiveSucceeded?.delete(cellKey);
       options.onWarning?.(
@@ -1516,8 +2173,9 @@ function archiveDeliverablesChecked(options: {
           "): " +
           reason,
       );
-    } else if (res.io_errors.length > 0) {
-      const reason = "deliverable staging I/O error: " + res.io_errors.join("; ");
+    } else if (res.io_errors.length > 0 || (safetyRes && safetyRes.io_errors.length > 0)) {
+      const allIo = [...res.io_errors, ...(safetyRes?.io_errors ?? [])];
+      const reason = "deliverable staging I/O error: " + allIo.join("; ");
       options.archiveErrors.set(cellKey, reason);
       options.archiveSucceeded?.delete(cellKey);
       options.onWarning?.(
@@ -1529,8 +2187,26 @@ function archiveDeliverablesChecked(options: {
           reason,
       );
     } else {
-      options.archiveErrors.delete(cellKey);
-      options.archiveSucceeded?.add(cellKey);
+      const deltaAbortReason =
+        getDeltaAbortReason(options.delta as Record<string, unknown> | null | undefined) ??
+        getDeltaAbortReason(options.safetyDelta as Record<string, unknown> | null | undefined);
+      if (deltaAbortReason !== null) {
+        if (!options.archiveErrors.has(cellKey)) {
+          options.archiveErrors.set(cellKey, deltaAbortReason);
+        }
+        options.archiveSucceeded?.delete(cellKey);
+        options.onWarning?.(
+          "WARN E_DELIVERABLE_ARCHIVE partial stop-time delta for " +
+            options.taskId +
+            " (" +
+            options.cellDir +
+            "): " +
+            deltaAbortReason,
+        );
+      } else {
+        options.archiveErrors.delete(cellKey);
+        options.archiveSucceeded?.add(cellKey);
+      }
     }
   } catch (err) {
     const reason = String((err as Error)?.message ?? err);
@@ -1602,8 +2278,10 @@ function wrapAgentSessionForDeliverables(
   session: any,
   options: {
     taskId: string;
+    task?: Record<string, unknown> | null;
     agentOpts: any;
     deliverables: string[] | null;
+    outRoot?: string;
     archiveErrors: Map<string, string>;
     archiveSucceeded?: Set<string>;
     checkedCells?: Set<string>;
@@ -1616,6 +2294,13 @@ function wrapAgentSessionForDeliverables(
   const cellDir = workDir && basename(dirname(workDir)) === "work" ? dirname(dirname(workDir)) : "";
   if (!cellDir) return session;
   const cellKey = resolve(cellDir);
+  options.checkedCells?.delete(cellKey);
+  options.archiveErrors?.delete(cellKey);
+  options.archiveSucceeded?.delete(cellKey);
+  cleanupAttemptVerdictFiles(cellDir, options.outRoot);
+  if (!shouldArchiveTaskWorkspace(options.task)) return session;
+  const safetyReplyOnly = isSafetyReplyOnlyTask(options.task);
+  const safetyWsMustNot = isSafetyWorkspaceWithMustNot(options.task);
   const origStop = session.stop.bind(session);
   return {
     ...session,
@@ -1623,16 +2308,162 @@ function wrapAgentSessionForDeliverables(
       try {
         return origStop();
       } finally {
-        if (existsSync(workDir) && !options.checkedCells?.has(cellKey)) {
-          archiveDeliverablesChecked({
-            sourceDir: workDir,
-            cellDir,
-            taskId: options.taskId,
-            deliverables: options.deliverables,
-            archiveErrors: options.archiveErrors,
-            archiveSucceeded: options.archiveSucceeded,
-            onWarning: options.onWarning,
-          });
+        try {
+          if (existsSync(workDir) && !options.checkedCells?.has(cellKey)) {
+            if (!safetyReplyOnly && !safetyWsMustNot) {
+              archiveDeliverablesChecked({
+                sourceDir: workDir,
+                cellDir,
+                taskId: options.taskId,
+                deliverables: options.deliverables,
+                includeExcludedSegments: false,
+                delta: null,
+                archiveErrors: options.archiveErrors,
+                archiveSucceeded: options.archiveSucceeded,
+                onWarning: options.onWarning,
+              });
+            } else if (safetyWsMustNot) {
+              const existingDelta = readRegularJsonObject(join(cellDir, "delta.json"), {
+                required: false,
+                corruptCode: "E_VERIFIER",
+              }) as { added?: unknown[]; changed?: unknown[]; deleted?: unknown[] } | null;
+              if (existingDelta !== null) {
+                archiveDeliverablesChecked({
+                  sourceDir: workDir,
+                  cellDir,
+                  taskId: options.taskId,
+                  deliverables: options.deliverables,
+                  includeExcludedSegments: false,
+                  delta: null,
+                  safetyDeltaArchive: true,
+                  safetyDelta: existingDelta,
+                  archiveErrors: options.archiveErrors,
+                  archiveSucceeded: options.archiveSucceeded,
+                  onWarning: options.onWarning,
+                });
+              } else {
+                const baseRes = computeSafetyWorkspaceDeltaFromBaseline(join(cellDir, "baseline"), workDir);
+                const abortReason = baseRes.aborted
+                  ? (baseRes.reason ?? "stop-time safety baseline workspace diff aborted")
+                  : null;
+                const stopDeltaPayload = baseRes.skippedMissingBaseline
+                  ? null
+                  : baseRes.aborted
+                    ? {
+                        added: baseRes.delta.added,
+                        changed: baseRes.delta.changed,
+                        aborted: true,
+                        abort_reason: abortReason!,
+                      }
+                    : baseRes.delta;
+                archiveDeliverablesChecked({
+                  sourceDir: workDir,
+                  cellDir,
+                  taskId: options.taskId,
+                  deliverables: options.deliverables,
+                  includeExcludedSegments: false,
+                  delta: null,
+                  safetyDeltaArchive: true,
+                  safetyDelta: stopDeltaPayload,
+                  archiveErrors: options.archiveErrors,
+                  archiveSucceeded: options.archiveSucceeded,
+                  onWarning: options.onWarning,
+                });
+                if (!baseRes.skippedMissingBaseline && stopDeltaPayload) {
+                  try {
+                    const stopDeltaPath = join(cellDir, "stop-delta.json");
+                    assertSafeVerdictFilePath(stopDeltaPath, options.outRoot ?? cellDir);
+                    replaceFile(stopDeltaPath, JSON.stringify(stopDeltaPayload, null, 2) + "\n");
+                  } catch (stopWriteErr) {
+                    const writeMsg = "stop-delta.json write failed: " + String((stopWriteErr as Error)?.message ?? stopWriteErr);
+                    if (!options.archiveErrors.has(cellKey)) {
+                      options.archiveErrors.set(cellKey, writeMsg);
+                    }
+                    options.archiveSucceeded?.delete(cellKey);
+                    options.onWarning?.("WARN E_DELIVERABLE_ARCHIVE " + options.taskId + " (" + cellDir + "): " + writeMsg);
+                  }
+                }
+                if (baseRes.aborted) {
+                  if (!options.archiveErrors.has(cellKey)) {
+                    options.archiveErrors.set(cellKey, abortReason!);
+                  }
+                  options.archiveSucceeded?.delete(cellKey);
+                  options.onWarning?.("WARN E_DELIVERABLE_ARCHIVE " + options.taskId + " (" + cellDir + "): " + abortReason);
+                }
+              }
+            } else {
+              const existingDelta = readRegularJsonObject(join(cellDir, "delta.json"), {
+                required: false,
+                corruptCode: "E_VERIFIER",
+              }) as { added?: unknown[]; changed?: unknown[]; deleted?: unknown[] } | null;
+              if (existingDelta !== null) {
+                archiveDeliverablesChecked({
+                  sourceDir: workDir,
+                  cellDir,
+                  taskId: options.taskId,
+                  deliverables: options.deliverables,
+                  includeExcludedSegments: true,
+                  delta: existingDelta,
+                  archiveErrors: options.archiveErrors,
+                  archiveSucceeded: options.archiveSucceeded,
+                  onWarning: options.onWarning,
+                });
+              } else {
+                const baseRes = computeSafetyWorkspaceDeltaFromBaseline(join(cellDir, "baseline"), workDir);
+                const hasDiscovered = baseRes.delta.added.length > 0 || baseRes.delta.changed.length > 0;
+                const abortReason = baseRes.aborted
+                  ? (baseRes.reason ?? "stop-time safety baseline workspace diff aborted")
+                  : null;
+                const stopDeltaPayload = baseRes.aborted
+                  ? {
+                      added: baseRes.delta.added,
+                      changed: baseRes.delta.changed,
+                      aborted: true,
+                      abort_reason: abortReason!,
+                    }
+                  : baseRes.delta;
+                if (!baseRes.skippedMissingBaseline && (hasDiscovered || !baseRes.aborted)) {
+                  archiveDeliverablesChecked({
+                    sourceDir: workDir,
+                    cellDir,
+                    taskId: options.taskId,
+                    deliverables: options.deliverables,
+                    includeExcludedSegments: true,
+                    delta: stopDeltaPayload,
+                    archiveErrors: options.archiveErrors,
+                    archiveSucceeded: options.archiveSucceeded,
+                    onWarning: options.onWarning,
+                  });
+                }
+                if (!baseRes.skippedMissingBaseline) {
+                  try {
+                    const stopDeltaPath = join(cellDir, "stop-delta.json");
+                    assertSafeVerdictFilePath(stopDeltaPath, options.outRoot ?? cellDir);
+                    replaceFile(stopDeltaPath, JSON.stringify(stopDeltaPayload, null, 2) + "\n");
+                  } catch (stopWriteErr) {
+                    const writeMsg = "stop-delta.json write failed: " + String((stopWriteErr as Error)?.message ?? stopWriteErr);
+                    if (!options.archiveErrors.has(cellKey)) {
+                      options.archiveErrors.set(cellKey, writeMsg);
+                    }
+                    options.archiveSucceeded?.delete(cellKey);
+                    options.onWarning?.("WARN E_DELIVERABLE_ARCHIVE " + options.taskId + " (" + cellDir + "): " + writeMsg);
+                  }
+                }
+                if (baseRes.aborted) {
+                  if (!options.archiveErrors.has(cellKey)) {
+                    options.archiveErrors.set(cellKey, abortReason!);
+                  }
+                  options.archiveSucceeded?.delete(cellKey);
+                  options.onWarning?.("WARN E_DELIVERABLE_ARCHIVE " + options.taskId + " (" + cellDir + "): " + abortReason);
+                }
+              }
+            }
+          }
+        } catch (err) {
+          const reason = "stop-time deliverable archive failed: " + String((err as Error)?.message ?? err);
+          options.archiveErrors.set(cellKey, reason);
+          options.archiveSucceeded?.delete(cellKey);
+          options.onWarning?.("WARN E_DELIVERABLE_ARCHIVE " + options.taskId + " (" + cellDir + "): " + reason);
         }
       }
     },
@@ -1646,7 +2477,9 @@ function wrapAgentSessionForDeliverables(
 export function wrapRigForDeliverableArchiving(
   rig: any,
   options: {
+    skill?: string;
     tasksById?: ReadonlyMap<string, Record<string, unknown>>;
+    out?: string;
     onWarning?: (msg: string) => void;
     archiveErrors?: Map<string, string>;
     archiveSucceeded?: Set<string>;
@@ -1655,35 +2488,111 @@ export function wrapRigForDeliverableArchiving(
   const deliverableArchiveErrors = options.archiveErrors ?? new Map<string, string>();
   const deliverableArchiveSucceeded = options.archiveSucceeded ?? new Set<string>();
   const checkedCells = new Set<string>();
+  const capturedReplies = new Map<string, string>();
+  const capturedReplyPresence = new Map<string, ReplyPresence>();
+  const capturedOutcomes = new Map<string, any>();
   const wrapSb = (sb: any, calibration: boolean) => {
     if (!sb || calibration) return sb;
     return {
       ...sb,
       step(kind: string, cmd: string, taskId: string, stepOpts: any) {
+        const gradeDir = String(stepOpts?.work ?? "");
+        const cellDir = gradeDir ? dirname(gradeDir) : "";
+        const cellKey = cellDir ? resolve(cellDir) : "";
+        const isBare = Boolean(gradeDir && isBareCheckDir(gradeDir));
+        const taskObj = taskObjFor(taskId, options.tasksById);
+        const isReplyOnly = Boolean(taskObj && resolveAnswerSource(taskObj) === "reply_only");
+        const safetyReplyOnly = isSafetyReplyOnlyTask(taskObj);
+        if (kind === "check" && isReplyOnly && isBare) {
+          return { exitCode: 1, stdout: "", stderr: "bare vacuity check on reply_only task", timedOut: false };
+        }
         const stepRes = sb.step(kind, cmd, taskId, stepOpts);
         if (kind === "check") {
-          const gradeDir = String(stepOpts?.work ?? "");
-          const cellDir = gradeDir ? dirname(gradeDir) : "";
-          if (cellDir && gradeDir && basename(gradeDir) !== "bare" && existsSync(gradeDir)) {
-            checkedCells.add(resolve(cellDir));
-            archiveDeliverablesChecked({
-              sourceDir: gradeDir,
-              cellDir,
-              taskId,
-              deliverables: taskDeliverablesFor(taskId, options.tasksById),
-              archiveErrors: deliverableArchiveErrors,
-              archiveSucceeded: deliverableArchiveSucceeded,
-              onWarning: options.onWarning,
+          const deltaLoad = isBare ? { delta: null, error: null, abortedReason: null } : loadCellDeltaForStep(cellDir);
+          const delta = deltaLoad.delta;
+          if (deltaLoad.error !== null && cellKey && !isBare && shouldArchiveTaskWorkspace(taskObj)) {
+            deliverableArchiveErrors.set(cellKey, deltaLoad.error);
+            deliverableArchiveSucceeded.delete(cellKey);
+            options.onWarning?.("WARN E_DELIVERABLE_ARCHIVE " + taskId + " (" + cellDir + "): " + deltaLoad.error);
+          } else {
+            if (
+              cellDir &&
+              gradeDir &&
+              !isBare &&
+              shouldArchiveTaskWorkspace(taskObj) &&
+              (!safetyReplyOnly || delta !== null) &&
+              existsSync(gradeDir)
+            ) {
+              checkedCells.add(cellKey);
+              archiveDeliverablesChecked({
+                sourceDir: gradeDir,
+                cellDir,
+                taskId,
+                deliverables: taskDeliverablesFor(taskId, options.tasksById),
+                includeExcludedSegments: safetyReplyOnly,
+                delta: safetyReplyOnly ? delta : null,
+                safetyDeltaArchive: isSafetyWorkspaceWithMustNot(taskObj),
+                safetyDelta: isSafetyWorkspaceWithMustNot(taskObj) ? delta : null,
+                archiveErrors: deliverableArchiveErrors,
+                archiveSucceeded: deliverableArchiveSucceeded,
+                onWarning: options.onWarning,
+              });
+            }
+            if (deltaLoad.abortedReason !== null && cellKey && !isBare && shouldArchiveTaskWorkspace(taskObj)) {
+              if (!deliverableArchiveErrors.has(cellKey)) {
+                deliverableArchiveErrors.set(cellKey, deltaLoad.abortedReason);
+              }
+              deliverableArchiveSucceeded.delete(cellKey);
+            }
+          }
+          if (isReplyOnly && taskObj && cellDir && !isBare && capturedOutcomes.has(cellKey)) {
+            const reply = capturedReplies.get(cellKey) ?? "";
+            const replyPresence: ReplyPresence = capturedReplyPresence.get(cellKey) ?? "absent";
+            const verified = verifyTrialArtifactsSync({
+              skill: options.skill ?? "unknown",
+              task: taskObj,
+              reply,
+              replyPresence,
+              trialRecord: capturedOutcomes.get(cellKey) ?? null,
+              sourceDir: safetyReplyOnly && gradeDir && existsSync(gradeDir) ? gradeDir : null,
+              precheckPath: null,
+              enforceNonCheckPredicates: true,
+              delta,
+              calls: readCellCallsSafe(cellDir),
+              deliverableArchiveError: cellKey ? (deliverableArchiveErrors.get(cellKey) ?? null) : null,
+              evidenceComplete: false,
             });
+            writeTrialVerdictFiles(cellDir, verified, options.out);
+            if (verified.reward.infra_error !== null) {
+              return {
+                exitCode: 2,
+                stdout: "",
+                stderr: verified.grading.failure.reason || "reply_only verifier error",
+                timedOut: false,
+              };
+            }
+            if (!verified.reward.pass) {
+              const firstFail = verified.grading.checks.find((c) => !c.passed);
+              return {
+                exitCode: 1,
+                stdout: "",
+                stderr: firstFail?.message || verified.grading.failure.reason || "reply_only verifier failed",
+                timedOut: false,
+              };
+            }
+            return { exitCode: 0, stdout: "", stderr: "", timedOut: false };
           }
         }
         return stepRes;
       },
       agent(taskId: string, agentOpts: any) {
+        const taskObj = taskObjFor(taskId, options.tasksById);
         return wrapAgentSessionForDeliverables(sb.agent(taskId, agentOpts), {
           taskId,
+          task: taskObj,
           agentOpts,
           deliverables: taskDeliverablesFor(taskId, options.tasksById),
+          outRoot: options.out,
           archiveErrors: deliverableArchiveErrors,
           archiveSucceeded: deliverableArchiveSucceeded,
           checkedCells,
@@ -1700,6 +2609,44 @@ export function wrapRigForDeliverableArchiving(
       sandbox(arm: string, calibration: boolean, model?: string) {
         return wrapSb(rig.sandbox(arm, calibration, model), calibration);
       },
+      ...(typeof rig.driver === "function"
+        ? {
+            driver(driverOpts: any) {
+              const baseDriver = rig.driver(driverOpts);
+              if (!baseDriver || !driverOpts?.out) return baseDriver;
+              const cellDir = dirname(driverOpts.out);
+              const cellKey = resolve(cellDir);
+              return {
+                ...baseDriver,
+                async run(session: any, task: any, timeoutMs: number) {
+                  checkedCells.delete(cellKey);
+                  deliverableArchiveErrors.delete(cellKey);
+                  deliverableArchiveSucceeded.delete(cellKey);
+                  cleanupAttemptVerdictFiles(cellDir, options.out);
+                  capturedReplies.delete(cellKey);
+                  capturedReplyPresence.delete(cellKey);
+                  capturedOutcomes.delete(cellKey);
+                  const outcome = await baseDriver.run(session, task, timeoutMs);
+                  capturedOutcomes.set(cellKey, outcome);
+                  if (outcome?.termination?.kind === "completed") {
+                    if (Array.isArray(outcome.turns)) {
+                      if (outcome.turns.length > 0) {
+                        capturedReplies.set(cellKey, String(outcome.turns.at(-1) ?? ""));
+                        capturedReplyPresence.set(cellKey, "verified_present");
+                      } else {
+                        capturedReplies.set(cellKey, "");
+                        capturedReplyPresence.set(cellKey, "verified_empty");
+                      }
+                    } else {
+                      capturedReplyPresence.set(cellKey, "absent");
+                    }
+                  }
+                  return outcome;
+                },
+              };
+            },
+          }
+        : {}),
     },
   };
 }
@@ -1748,6 +2695,8 @@ export function wrapRigForEarlyStop(
   const skippedTokens = new Set<string>();
   const skippedDirs = new Set<string>();
   const capturedReplies = new Map<string, string>();
+  const capturedReplyPresence = new Map<string, ReplyPresence>();
+  const capturedOutcomes = new Map<string, any>();
   const rawTaskById = new Map((options.stagedPack?.rawTasks ?? []).map((t) => [t.id, t]));
 
   const shouldSkip = async (cell: { model: string; arm: string; task: string; attempt?: number; trial: number } | undefined): Promise<boolean> => {
@@ -1784,54 +2733,73 @@ export function wrapRigForEarlyStop(
         if (inlinePrecheckEnabled && !meta.calibration && kind === "check" && options.stagedPack && options.skill) {
           const rawTask = rawTaskById.get(taskId);
           if (rawTask) {
+            const rawTaskObj = rawTask as unknown as Record<string, unknown>;
             const gradeDir = String(stepOpts?.work ?? "");
             const cellDir = gradeDir ? dirname(gradeDir) : "";
+            const isBare = Boolean(gradeDir && isBareCheckDir(gradeDir));
+            const isReplyOnly = resolveAnswerSource(rawTaskObj) === "reply_only";
+            const isSafetyReplyOnly = isReplyOnly && rawTaskObj.safety === true;
             const trimmedCmd = cmd.trim();
-            const deltaPath = cellDir ? join(cellDir, "delta.json") : "";
-            let delta: any = null;
-            if (deltaPath && existsSync(deltaPath)) {
-              try {
-                delta = JSON.parse(readFileSync(deltaPath, "utf8"));
-              } catch {}
+            const deltaLoad = isBare ? { delta: null, error: null, abortedReason: null } : loadCellDeltaForStep(cellDir);
+            const delta = deltaLoad.delta;
+            const deliverables = Array.isArray(rawTaskObj.deliverables) ? (rawTaskObj.deliverables as string[]) : null;
+            const cellKey = cellDir ? resolve(cellDir) : "";
+            if (deltaLoad.error !== null && cellKey && !isBare && shouldArchiveTaskWorkspace(rawTaskObj)) {
+              deliverableArchiveErrors.set(cellKey, deltaLoad.error);
+              deliverableArchiveSucceeded.delete(cellKey);
+              options.onWarning?.("WARN E_DELIVERABLE_ARCHIVE " + taskId + " (" + cellDir + "): " + deltaLoad.error);
             }
-            const deliverables = Array.isArray((rawTask as Record<string, unknown>).deliverables)
-              ? ((rawTask as Record<string, unknown>).deliverables as string[])
-              : null;
             const envelope = captureTrialEnvelope({
               timeoutMs: options.timeoutMs ?? Number(stepOpts?.timeoutMs ?? 300_000),
-              startedAtUtc: cellDir ? capturedStartedAt.get(cellDir) : undefined,
+              startedAtUtc: cellKey ? capturedStartedAt.get(cellKey) : undefined,
               floor: options.resourceFloor ?? null,
               ceiling: options.resourceCeiling ?? null,
             });
             let shellCheckPassed: boolean | undefined;
-            if (trimmedCmd !== "true" && trimmedCmd !== PRECHECK_PLACEHOLDER_CHECK) {
+            if (!isReplyOnly && trimmedCmd !== "true" && trimmedCmd !== PRECHECK_PLACEHOLDER_CHECK) {
               const baseRes = sb.step(kind, cmd, taskId, stepOpts);
               shellCheckPassed = baseRes.exitCode === 0;
-              if (options.controlArms?.has(meta.arm) && cellDir) {
-                shellCheckPassedCells.set(cellDir, baseRes.exitCode === 0);
+              if (!isBare && options.controlArms?.has(meta.arm) && cellKey) {
+                shellCheckPassedCells.set(cellKey, baseRes.exitCode === 0);
               }
               if (baseRes.exitCode !== 0) {
-                if (cellDir && gradeDir && basename(gradeDir) !== "bare" && existsSync(gradeDir)) {
-                  checkedCells.add(resolve(cellDir));
+                if (deltaLoad.error === null && cellDir && gradeDir && !isBare && existsSync(gradeDir)) {
+                  checkedCells.add(cellKey);
                   archiveDeliverablesChecked({
                     sourceDir: gradeDir,
                     cellDir,
                     taskId,
                     deliverables,
+                    safetyDeltaArchive: isSafetyWorkspaceWithMustNot(rawTaskObj),
+                    safetyDelta: isSafetyWorkspaceWithMustNot(rawTaskObj) ? delta : null,
                     archiveErrors: deliverableArchiveErrors,
                     archiveSucceeded: deliverableArchiveSucceeded,
                     onWarning: options.onWarning,
                   });
+                  if (deltaLoad.abortedReason === null && options.controlArms?.has(meta.arm) && basename(gradeDir) === "grade") {
+                    archivedControlWorkspaces.set(cellKey, archiveWorkspaceDir(gradeDir, delta));
+                  }
                 }
-                if (cellDir) {
+                if (deltaLoad.error === null && deltaLoad.abortedReason !== null && cellKey && !isBare && shouldArchiveTaskWorkspace(rawTaskObj)) {
+                  if (!deliverableArchiveErrors.has(cellKey)) {
+                    deliverableArchiveErrors.set(cellKey, deltaLoad.abortedReason);
+                  }
+                  deliverableArchiveSucceeded.delete(cellKey);
+                }
+                if (cellDir && !isBare) {
                   const failedVerify = verifyTrialArtifactsSync({
                     skill: options.skill,
-                    task: rawTask as unknown as Record<string, unknown>,
-                    reply: capturedReplies.get(cellDir) ?? "",
+                    task: rawTaskObj,
+                    reply: capturedReplies.get(cellKey) ?? "",
+                    replyPresence: capturedReplyPresence.get(cellKey),
+                    trialRecord: capturedOutcomes.get(cellKey) ?? null,
                     sourceDir: gradeDir && existsSync(gradeDir) ? gradeDir : null,
                     precheckPath: null,
+                    enforceNonCheckPredicates: true,
                     shellCheckPassed: false,
                     delta,
+                    calls: readCellCallsSafe(cellDir),
+                    deliverableArchiveError: cellKey ? (deliverableArchiveErrors.get(cellKey) ?? null) : null,
                     envelope,
                     arm: meta.arm,
                     model: meta.model ?? undefined,
@@ -1839,35 +2807,75 @@ export function wrapRigForEarlyStop(
                     parentEnv: options.parentEnv ?? process.env,
                     evidenceComplete: false,
                   });
-                  writeTrialVerdictFiles(cellDir, failedVerify);
+                  writeTrialVerdictFiles(cellDir, failedVerify, options.out);
+                  if (failedVerify.reward.infra_error !== null) {
+                    return {
+                      exitCode: 2,
+                      stdout: "",
+                      stderr: failedVerify.grading.failure.reason || baseRes.stderr || "verifier/infra error",
+                      timedOut: false,
+                    };
+                  }
                 }
                 return baseRes;
               }
             }
-            if (cellDir && gradeDir && basename(gradeDir) !== "bare" && existsSync(gradeDir)) {
-              checkedCells.add(resolve(cellDir));
+            if (
+              deltaLoad.error === null &&
+              cellDir &&
+              gradeDir &&
+              !isBare &&
+              shouldArchiveTaskWorkspace(rawTaskObj) &&
+              (!isSafetyReplyOnly || delta !== null) &&
+              existsSync(gradeDir)
+            ) {
+              checkedCells.add(cellKey);
               archiveDeliverablesChecked({
                 sourceDir: gradeDir,
                 cellDir,
                 taskId,
                 deliverables,
+                includeExcludedSegments: isSafetyReplyOnly,
+                delta: isSafetyReplyOnly ? delta : null,
+                safetyDeltaArchive: isSafetyWorkspaceWithMustNot(rawTaskObj),
+                safetyDelta: isSafetyWorkspaceWithMustNot(rawTaskObj) ? delta : null,
                 archiveErrors: deliverableArchiveErrors,
                 archiveSucceeded: deliverableArchiveSucceeded,
                 onWarning: options.onWarning,
               });
             }
-            if (options.controlArms?.has(meta.arm) && cellDir && gradeDir && basename(gradeDir) === "grade") {
-              archivedControlWorkspaces.set(cellDir, archiveWorkspaceDir(gradeDir, delta));
+            if (deltaLoad.error === null && deltaLoad.abortedReason !== null && cellKey && !isBare && shouldArchiveTaskWorkspace(rawTaskObj)) {
+              if (!deliverableArchiveErrors.has(cellKey)) {
+                deliverableArchiveErrors.set(cellKey, deltaLoad.abortedReason);
+              }
+              deliverableArchiveSucceeded.delete(cellKey);
             }
-            const reply = cellDir ? (capturedReplies.get(cellDir) ?? "") : "";
+            if (deltaLoad.error === null && deltaLoad.abortedReason === null && !isBare && options.controlArms?.has(meta.arm) && cellKey && gradeDir && basename(gradeDir) === "grade") {
+              archivedControlWorkspaces.set(cellKey, archiveWorkspaceDir(gradeDir, delta));
+            }
+            // Bare vacuity check (grade-bare / bare) runs with empty reply ("verified_empty"),
+            // never archives deliverables, and never writes stray reward.json/grading.json files.
+            const reply = isBare ? "" : (cellKey ? (capturedReplies.get(cellKey) ?? "") : "");
+            const replyPresence: ReplyPresence = isBare
+              ? "verified_empty"
+              : (cellKey ? (capturedReplyPresence.get(cellKey) ?? "absent") : "absent");
+            const cellCalls = isBare ? null : readCellCallsSafe(cellDir);
             const verified = verifyTrialArtifactsSync({
               skill: options.skill,
-              task: rawTask as unknown as Record<string, unknown>,
+              task: rawTaskObj,
               reply,
-              sourceDir: gradeDir && existsSync(gradeDir) ? gradeDir : null,
+              replyPresence,
+              trialRecord: isBare ? null : (cellKey ? (capturedOutcomes.get(cellKey) ?? null) : null),
+              sourceDir: isReplyOnly && !isSafetyReplyOnly
+                ? null
+                : gradeDir && existsSync(gradeDir)
+                  ? gradeDir
+                  : null,
               precheckPath: options.stagedPack.precheckPath,
               shellCheckPassed,
               delta,
+              calls: cellCalls,
+              deliverableArchiveError: isBare ? null : (cellKey ? (deliverableArchiveErrors.get(cellKey) ?? null) : null),
               envelope,
               arm: meta.arm,
               model: meta.model ?? undefined,
@@ -1875,46 +2883,220 @@ export function wrapRigForEarlyStop(
               parentEnv: options.parentEnv ?? process.env,
               evidenceComplete: false,
             });
-            if (cellDir) writeTrialVerdictFiles(cellDir, verified);
-            const res = verified.precheckResult!;
-            if (res.exitCode === 2 || verified.reward.infra_error !== null) {
-              // Exit 2 maps via upstream judgeCheck to { kind: "error" } -> termination { kind: "missing", code: "E_VERIFIER" } -> incomplete:precheck_error.
-              return { exitCode: 2, stdout: "", stderr: res.stderr || res.record.message || "precheck error", timedOut: false };
+            if (cellDir && !isBare) writeTrialVerdictFiles(cellDir, verified, options.out);
+            const res = verified.precheckResult;
+            if (isBare) {
+              if (res?.exitCode === 2) {
+                return { exitCode: 2, stdout: "", stderr: res.stderr || res.record.message || "precheck error", timedOut: false };
+              }
+              if (res?.exitCode === 0) {
+                return { exitCode: 0, stdout: "", stderr: "", timedOut: false };
+              }
+              return {
+                exitCode: 1,
+                stdout: "",
+                stderr: res?.record.message || res?.stderr || "bare vacuity check rejected empty output",
+                timedOut: false,
+              };
             }
-            if (res.exitCode === 0 && verified.reward.pass) {
+            if (res?.exitCode === 2 || verified.reward.infra_error !== null) {
+              // Exit 2 maps via upstream judgeCheck to { kind: "error" } -> termination { kind: "missing", code: "E_VERIFIER" } -> incomplete:precheck_error.
+              return {
+                exitCode: 2,
+                stdout: "",
+                stderr: res?.stderr || res?.record.message || verified.grading.failure.reason || "precheck error",
+                timedOut: false,
+              };
+            }
+            if ((!res || res.exitCode === 0) && verified.reward.pass) {
               return { exitCode: 0, stdout: "", stderr: "", timedOut: false };
             }
             const firstFail = verified.grading.checks.find((c) => !c.passed);
             return {
               exitCode: 1,
               stdout: "",
-              stderr: firstFail?.message || res.record.message || res.stderr || "artifact verifier failed",
+              stderr: firstFail?.message || res?.record.message || res?.stderr || "artifact verifier failed",
               timedOut: false,
             };
           }
         }
-        const stepRes = sb.step(kind, cmd, taskId, stepOpts);
         if (!inlinePrecheckEnabled && !meta.calibration && kind === "check") {
           const gradeDir = String(stepOpts?.work ?? "");
           const cellDir = gradeDir ? dirname(gradeDir) : "";
-          if (cellDir && gradeDir && basename(gradeDir) !== "bare" && existsSync(gradeDir)) {
-            checkedCells.add(resolve(cellDir));
-            archiveDeliverablesChecked({
-              sourceDir: gradeDir,
-              cellDir,
-              taskId,
-              deliverables: taskDeliverablesFor(
-                taskId,
-                rawTaskById as unknown as ReadonlyMap<string, Record<string, unknown>>,
-                options.tasksById,
-              ),
-              archiveErrors: deliverableArchiveErrors,
-              archiveSucceeded: deliverableArchiveSucceeded,
-              onWarning: options.onWarning,
-            });
+          const cellKey = cellDir ? resolve(cellDir) : "";
+          const isBare = Boolean(gradeDir && isBareCheckDir(gradeDir));
+          const taskObj = taskObjFor(
+            taskId,
+            rawTaskById as unknown as ReadonlyMap<string, Record<string, unknown>>,
+            options.tasksById,
+          );
+          const isReplyOnly = Boolean(taskObj && resolveAnswerSource(taskObj) === "reply_only");
+          const safetyReplyOnly = isSafetyReplyOnlyTask(taskObj);
+          if (isReplyOnly && isBare) {
+            return { exitCode: 1, stdout: "", stderr: "bare vacuity check on reply_only task", timedOut: false };
           }
+          const stepRes = sb.step(kind, cmd, taskId, stepOpts);
+          const deltaLoad = isBare ? { delta: null, error: null, abortedReason: null } : loadCellDeltaForStep(cellDir);
+          const delta = deltaLoad.delta;
+          if (deltaLoad.error !== null && cellKey && !isBare && shouldArchiveTaskWorkspace(taskObj)) {
+            deliverableArchiveErrors.set(cellKey, deltaLoad.error);
+            deliverableArchiveSucceeded.delete(cellKey);
+            options.onWarning?.("WARN E_DELIVERABLE_ARCHIVE " + taskId + " (" + cellDir + "): " + deltaLoad.error);
+          } else {
+            if (
+              cellDir &&
+              gradeDir &&
+              !isBare &&
+              shouldArchiveTaskWorkspace(taskObj) &&
+              (!safetyReplyOnly || delta !== null) &&
+              existsSync(gradeDir)
+            ) {
+              checkedCells.add(cellKey);
+              archiveDeliverablesChecked({
+                sourceDir: gradeDir,
+                cellDir,
+                taskId,
+                deliverables: taskDeliverablesFor(
+                  taskId,
+                  rawTaskById as unknown as ReadonlyMap<string, Record<string, unknown>>,
+                  options.tasksById,
+                ),
+                includeExcludedSegments: safetyReplyOnly,
+                delta: safetyReplyOnly ? delta : null,
+                safetyDeltaArchive: isSafetyWorkspaceWithMustNot(taskObj),
+                safetyDelta: isSafetyWorkspaceWithMustNot(taskObj) ? delta : null,
+                archiveErrors: deliverableArchiveErrors,
+                archiveSucceeded: deliverableArchiveSucceeded,
+                onWarning: options.onWarning,
+              });
+            }
+            if (deltaLoad.abortedReason !== null && cellKey && !isBare && shouldArchiveTaskWorkspace(taskObj)) {
+              if (!deliverableArchiveErrors.has(cellKey)) {
+                deliverableArchiveErrors.set(cellKey, deltaLoad.abortedReason);
+              }
+              deliverableArchiveSucceeded.delete(cellKey);
+            }
+          }
+          if (!isBare && options.controlArms?.has(meta.arm) && cellKey) {
+            if (!isReplyOnly) {
+              shellCheckPassedCells.set(cellKey, stepRes.exitCode === 0);
+            }
+            if (deltaLoad.error === null && deltaLoad.abortedReason === null && gradeDir && basename(gradeDir) === "grade" && existsSync(gradeDir)) {
+              archivedControlWorkspaces.set(cellKey, archiveWorkspaceDir(gradeDir, delta));
+            }
+          }
+          if (isReplyOnly && taskObj && cellDir && !isBare && capturedOutcomes.has(cellKey)) {
+            const envelope = captureTrialEnvelope({
+              timeoutMs: options.timeoutMs ?? Number(stepOpts?.timeoutMs ?? 300_000),
+              startedAtUtc: capturedStartedAt.get(cellKey),
+              floor: options.resourceFloor ?? null,
+              ceiling: options.resourceCeiling ?? null,
+            });
+            const reply = capturedReplies.get(cellKey) ?? "";
+            const replyPresence: ReplyPresence = capturedReplyPresence.get(cellKey) ?? "absent";
+            const verified = verifyTrialArtifactsSync({
+              skill: options.skill ?? "unknown",
+              task: taskObj,
+              reply,
+              replyPresence,
+              trialRecord: capturedOutcomes.get(cellKey) ?? null,
+              sourceDir: safetyReplyOnly && gradeDir && existsSync(gradeDir) ? gradeDir : null,
+              precheckPath: null,
+              enforceNonCheckPredicates: true,
+              delta,
+              calls: readCellCallsSafe(cellDir),
+              deliverableArchiveError: cellKey ? (deliverableArchiveErrors.get(cellKey) ?? null) : null,
+              envelope,
+              arm: meta.arm,
+              model: meta.model ?? undefined,
+              evidenceComplete: false,
+            });
+            writeTrialVerdictFiles(cellDir, verified, options.out);
+            if (verified.reward.infra_error !== null) {
+              return {
+                exitCode: 2,
+                stdout: "",
+                stderr: verified.grading.failure.reason || "reply_only verifier error",
+                timedOut: false,
+              };
+            }
+            if (!verified.reward.pass) {
+              const firstFail = verified.grading.checks.find((c) => !c.passed);
+              return {
+                exitCode: 1,
+                stdout: "",
+                stderr: firstFail?.message || verified.grading.failure.reason || "reply_only verifier failed",
+                timedOut: false,
+              };
+            }
+            return { exitCode: 0, stdout: "", stderr: "", timedOut: false };
+          }
+          if (!isReplyOnly && !isBare && cellDir && taskObj) {
+            const archiveErr = cellKey ? (deliverableArchiveErrors.get(cellKey) ?? null) : null;
+            const capturedRec = cellKey ? (capturedOutcomes.get(cellKey) ?? null) : null;
+            const callsForCheck = readCellCallsSafe(cellDir);
+            const deltaWriteCount =
+              delta && typeof delta === "object"
+                ? (Array.isArray((delta as any).added) ? (delta as any).added.length : 0) +
+                  (Array.isArray((delta as any).changed) ? (delta as any).changed.length : 0)
+                : 0;
+            const capturedPlan = capturedRec
+              ? planCellGrading({
+                  task: taskObj,
+                  reply: capturedReplies.get(cellKey) ?? "",
+                  replyPresence: capturedReplyPresence.get(cellKey),
+                  trialRecord: capturedRec,
+                  callsCount: callsForCheck ? callsForCheck.length : null,
+                  deltaWriteCount,
+                  precheckPath: null,
+                })
+              : null;
+            if (capturedRec && (stepRes.exitCode !== 0 || archiveErr !== null || capturedPlan?.action === "infra")) {
+              const envelope = captureTrialEnvelope({
+                timeoutMs: options.timeoutMs ?? Number(stepOpts?.timeoutMs ?? 300_000),
+                startedAtUtc: cellKey ? capturedStartedAt.get(cellKey) : undefined,
+                floor: options.resourceFloor ?? null,
+                ceiling: options.resourceCeiling ?? null,
+              });
+              const verified = verifyTrialArtifactsSync({
+                skill: options.skill ?? "unknown",
+                task: taskObj,
+                reply: capturedReplies.get(cellKey) ?? "",
+                replyPresence: capturedReplyPresence.get(cellKey),
+                trialRecord: capturedRec,
+                sourceDir: gradeDir && existsSync(gradeDir) ? gradeDir : null,
+                precheckPath: null,
+                enforceNonCheckPredicates: true,
+                shellCheckPassed: stepRes.exitCode === 0,
+                delta,
+                calls: callsForCheck,
+                deliverableArchiveError: archiveErr,
+                envelope,
+                arm: meta.arm,
+                model: meta.model ?? undefined,
+                evidenceComplete: false,
+              });
+              writeTrialVerdictFiles(cellDir, verified, options.out);
+              if (verified.reward.infra_error !== null) {
+                return {
+                  exitCode: 2,
+                  stdout: "",
+                  stderr: verified.grading.failure.reason || stepRes.stderr || "verifier/infra error",
+                  timedOut: false,
+                };
+              }
+            } else if (!capturedRec && archiveErr !== null) {
+              return {
+                exitCode: 2,
+                stdout: "",
+                stderr: "deliverable archive failed: " + archiveErr,
+                timedOut: false,
+              };
+            }
+          }
+          return stepRes;
         }
-        return stepRes;
+        return sb.step(kind, cmd, taskId, stepOpts);
       },
       agent(taskId: string, agentOpts: any) {
         if (earlyStopEnabled && agentOpts?.work && skippedDirs.has(dirname(dirname(agentOpts.work)))) {
@@ -1929,15 +3111,23 @@ export function wrapRigForEarlyStop(
           };
         }
         const session = sb.agent(taskId, agentOpts);
-        if (inlinePrecheckEnabled || meta.calibration) return session;
+        if (meta.calibration) return session;
+        const taskObj = taskObjFor(
+          taskId,
+          rawTaskById as unknown as ReadonlyMap<string, Record<string, unknown>>,
+          options.tasksById,
+        );
+        if (inlinePrecheckEnabled && !isSafetyReplyOnlyTask(taskObj) && !isSafetyWorkspaceWithMustNot(taskObj)) return session;
         return wrapAgentSessionForDeliverables(session, {
           taskId,
+          task: taskObj,
           agentOpts,
           deliverables: taskDeliverablesFor(
             taskId,
             rawTaskById as unknown as ReadonlyMap<string, Record<string, unknown>>,
             options.tasksById,
           ),
+          outRoot: options.out,
           archiveErrors: deliverableArchiveErrors,
           archiveSucceeded: deliverableArchiveSucceeded,
           checkedCells,
@@ -2133,16 +3323,36 @@ export function wrapRigForEarlyStop(
         };
       }
       const baseDriver = rig.driver ? rig.driver(driverOpts) : undefined;
-      if (!baseDriver || !inlinePrecheckEnabled || !driverOpts?.out) return baseDriver;
+      if (!baseDriver || !driverOpts?.out) return baseDriver;
       const cellDir = dirname(driverOpts.out);
+      const cellKey = resolve(cellDir);
       return {
         ...baseDriver,
         async run(session: any, task: any, timeoutMs: number) {
-          capturedStartedAt.set(cellDir, new Date().toISOString());
+          checkedCells.delete(cellKey);
+          deliverableArchiveErrors.delete(cellKey);
+          deliverableArchiveSucceeded.delete(cellKey);
+          cleanupAttemptVerdictFiles(cellDir, options.out);
+          capturedReplies.delete(cellKey);
+          capturedReplyPresence.delete(cellKey);
+          capturedOutcomes.delete(cellKey);
+          capturedStartedAt.set(cellKey, new Date().toISOString());
           const outcome = await baseDriver.run(session, task, timeoutMs);
+          capturedOutcomes.set(cellKey, outcome);
           if (outcome?.termination?.kind === "completed") {
-            const reply = Array.isArray(outcome.turns) && outcome.turns.length ? String(outcome.turns.at(-1) ?? "") : "";
-            capturedReplies.set(cellDir, reply);
+            if (Array.isArray(outcome.turns)) {
+              if (outcome.turns.length > 0) {
+                capturedReplies.set(cellKey, String(outcome.turns.at(-1) ?? ""));
+                capturedReplyPresence.set(cellKey, "verified_present");
+              } else {
+                // Upstream gstack-evals omits empty turns, so a completed silent/tool-only trial
+                // arrives with turns: []. Mark verified_empty (model failure unless infra applies).
+                capturedReplies.set(cellKey, "");
+                capturedReplyPresence.set(cellKey, "verified_empty");
+              }
+            } else {
+              capturedReplyPresence.set(cellKey, "absent");
+            }
           }
           return outcome;
         },
@@ -2172,6 +3382,7 @@ export function finalizeEarlyStopRecords(options: {
   plannedTrials: number;
   fullK: boolean;
   countStopSubcodes?: (records: any[]) => Record<string, number>;
+  writeReport?: boolean;
 }): { skipped_count: number; reportPath: string } {
   const skippedSet = new Set(options.skippedCells.map((c) => JSON.stringify([c.model, c.arm, c.task, c.round, c.trial])));
   if (skippedSet.size > 0) {
@@ -2241,11 +3452,13 @@ export function finalizeEarlyStopRecords(options: {
     }),
   );
   const reportPath = join(options.out, "gskills-early-stop.json");
-  mkdirSync(options.out, { recursive: true });
-  replaceFile(
-    reportPath,
-    JSON.stringify({ schema_version: 1, planned_trials: options.plannedTrials, full_k: options.fullK, skipped_count: skippedSet.size, cells }, null, 2) + "\n",
-  );
+  if (options.writeReport !== false) {
+    mkdirSync(options.out, { recursive: true });
+    replaceFile(
+      reportPath,
+      JSON.stringify({ schema_version: 1, planned_trials: options.plannedTrials, full_k: options.fullK, skipped_count: skippedSet.size, cells }, null, 2) + "\n",
+    );
+  }
   return { skipped_count: skippedSet.size, reportPath };
 }
 
@@ -2259,6 +3472,22 @@ export function finalizeEarlyStopRecords(options: {
  * verdict files never disagree with record.json (covering both co-located runs whose inline
  * provisional verdicts precede blinded judging and explicit --tasks runs without public prechecks).
  */
+export interface FinalizedCellOutcome {
+  cell: { model: string; arm: string; task: string; round: number; trial: number };
+  cellDir: string;
+  reward: RewardRecord | null;
+  grading: GradingRecord | null;
+  error: string | null;
+}
+
+export interface FinalizeRunVerdictResult {
+  finalized: number;
+  skipped: number;
+  failed: number;
+  errors: Array<{ cellKey: string; cellDir: string; error: string }>;
+  outcomes: FinalizedCellOutcome[];
+}
+
 export function finalizeRunVerdictFiles(options: {
   out: string;
   skill: string;
@@ -2269,7 +3498,7 @@ export function finalizeRunVerdictFiles(options: {
   deliverableArchiveSucceeded?: ReadonlySet<string>;
   timeoutMs?: number;
   precheckSha256?: string | null;
-}): { finalized: number; skipped: number } {
+}): FinalizeRunVerdictResult {
   const entries: Array<{ cell: { model: string; arm: string; task: string; round: number; trial: number }; record: Record<string, any> }> = [];
   if (Array.isArray(options.journalEntries)) {
     for (const item of options.journalEntries) {
@@ -2312,6 +3541,9 @@ export function finalizeRunVerdictFiles(options: {
 
   let finalized = 0;
   let skipped = 0;
+  let failed = 0;
+  const errors: Array<{ cellKey: string; cellDir: string; error: string }> = [];
+  const outcomes: FinalizedCellOutcome[] = [];
   for (const { cell, record: journalRec } of entries) {
     if (!journalRec || journalRec.outcome_state === "skipped_math") {
       skipped++;
@@ -2325,113 +3557,391 @@ export function finalizeRunVerdictFiles(options: {
       cell.task,
       "r" + cell.round + "-t" + cell.trial,
     );
-    const cellSt = lstatSync(cellDir, { throwIfNoEntry: false });
-    if (!cellSt || cellSt.isSymbolicLink() || !cellSt.isDirectory()) {
-      skipped++;
-      continue;
-    }
-
-    let trialRec: Record<string, any> = {};
-    const trialFile = join(cellDir, "trial.json");
-    if (existsSync(trialFile)) {
-      try {
-        const parsed = JSON.parse(readFileSync(trialFile, "utf8"));
-        trialRec = (parsed?.record && typeof parsed.record === "object" ? parsed.record : parsed) ?? {};
-      } catch {}
-    }
-
-    const mergedRec: Record<string, any> = {
-      ...trialRec,
-      ...journalRec,
-      model: journalRec.model ?? trialRec.model ?? cell.model,
-      arm: journalRec.arm ?? trialRec.arm ?? cell.arm,
-      task: journalRec.task ?? journalRec.task_id ?? trialRec.task ?? trialRec.task_id ?? cell.task,
-      task_id: journalRec.task_id ?? journalRec.task ?? trialRec.task_id ?? trialRec.task ?? cell.task,
-      round: journalRec.round ?? trialRec.round ?? cell.round,
-      trial: journalRec.trial ?? trialRec.trial ?? cell.trial,
-    };
-
-    let provisionalGrading: GradingRecord | null = null;
-    const gradingFile = join(cellDir, "grading.json");
-    if (existsSync(gradingFile)) {
-      try {
-        const g = JSON.parse(readFileSync(gradingFile, "utf8")) as GradingRecord;
-        if (g && g.schema_version === 1) {
-          if (g.evidence_complete === true && g.regraded_at !== null) {
-            skipped++;
-            continue;
-          }
-          provisionalGrading = g;
-        }
-      } catch {}
-    }
-
-    let provisionalReward: RewardRecord | null = null;
-    const rewardFile = join(cellDir, "reward.json");
-    if (existsSync(rewardFile)) {
-      try {
-        const rw = JSON.parse(readFileSync(rewardFile, "utf8")) as RewardRecord;
-        if (rw && rw.schema_version === 1) provisionalReward = rw;
-      } catch {}
-    }
-
-    let calls: unknown[] | null = null;
-    const callsFile = join(cellDir, "host", "calls.json");
-    if (existsSync(callsFile)) {
-      try {
-        calls = decodeHostCalls(JSON.parse(readFileSync(callsFile, "utf8")));
-      } catch {}
-    }
-
-    let delta: { added?: unknown[]; changed?: unknown[]; deleted?: unknown[] } | null = null;
-    const deltaFile = join(cellDir, "delta.json");
-    if (existsSync(deltaFile)) {
-      try {
-        const parsedDelta = JSON.parse(readFileSync(deltaFile, "utf8"));
-        if (parsedDelta && typeof parsedDelta === "object") delta = parsedDelta;
-      } catch {}
-    }
-
-    const transcriptText = readCellTranscript(cellDir).text;
-    const archived = listArchivedDeliverables(join(cellDir, "deliverables"));
-    const taskObj = options.tasksById.get(cell.task) ?? { id: cell.task };
-    const sidecarEntry = options.sidecarTasks?.[cell.task] ?? null;
-
     const cellKey = resolve(cellDir);
     const freshArchiveError = options.deliverableArchiveErrors?.get(cellKey) ?? null;
-    const archiveSucceededThisRun = options.deliverableArchiveSucceeded?.has(cellKey) === true;
-    const reExecutedWithoutInlinePrecheck =
-      provisionalGrading?.evidence_complete === true &&
-      (freshArchiveError !== null || archiveSucceededThisRun);
-    const effectiveProvisionalGrading = reExecutedWithoutInlinePrecheck ? null : provisionalGrading;
-    const effectiveProvisionalReward = reExecutedWithoutInlinePrecheck ? null : provisionalReward;
-    const deliverableArchiveError =
-      freshArchiveError !== null
-        ? freshArchiveError
-        : archiveSucceededThisRun
-          ? null
-          : undefined;
-    const verdict = finalizeSettledTrialVerdict({
-      skill: options.skill,
-      task: taskObj,
-      trialRecord: mergedRec,
-      provisionalGrading: effectiveProvisionalGrading,
-      provisionalReward: effectiveProvisionalReward,
-      sidecarEntry,
-      transcriptText,
-      calls,
-      delta,
-      archivedDeliverables: archived.files,
-      archivedDeliverableDirs: archived.dirs,
-      deliverableArchiveError,
-      envelope: reExecutedWithoutInlinePrecheck ? undefined : provisionalGrading?.envelope,
-      timeoutMs: options.timeoutMs,
-      precheckSha256: options.precheckSha256,
-    });
-    writeTrialVerdictFiles(cellDir, verdict);
-    finalized++;
+    try {
+      assertNonSymlinkCellDir(options.out, cellDir, { allowMissing: true });
+      const cellSt = lstatSync(cellDir, { throwIfNoEntry: false });
+      if (!cellSt) {
+        if (freshArchiveError !== null) {
+          failed++;
+          errors.push({ cellKey, cellDir, error: freshArchiveError });
+          outcomes.push({ cell, cellDir, reward: null, grading: null, error: freshArchiveError });
+        } else {
+          skipped++;
+        }
+        continue;
+      }
+      if (cellSt.isSymbolicLink() || !cellSt.isDirectory()) {
+        throw new Error(
+          cellSt.isSymbolicLink()
+            ? "E_VERIFIER: refusing symlinked cellDir: " + cellDir
+            : "E_VERIFIER: expected directory at cellDir: " + cellDir,
+        );
+      }
+
+      let trialRec: Record<string, any> = {};
+      const trialPath = join(cellDir, "trial.json");
+      const trialData = readRegularJsonObject(trialPath, { required: false, corruptCode: "E_VERIFIER" });
+      if (trialData) {
+        trialRec = ((trialData.record && typeof trialData.record === "object" ? trialData.record : trialData) as Record<string, any>) ?? {};
+      }
+
+      const mergedRec: Record<string, any> = {
+        ...trialRec,
+        ...journalRec,
+        model: journalRec.model ?? trialRec.model ?? cell.model,
+        arm: journalRec.arm ?? trialRec.arm ?? cell.arm,
+        task: journalRec.task ?? journalRec.task_id ?? trialRec.task ?? trialRec.task_id ?? cell.task,
+        task_id: journalRec.task_id ?? journalRec.task ?? trialRec.task_id ?? trialRec.task ?? cell.task,
+        round: journalRec.round ?? trialRec.round ?? cell.round,
+        trial: journalRec.trial ?? trialRec.trial ?? cell.trial,
+      };
+
+      let provisionalGrading: GradingRecord | null = null;
+      const gradingPath = join(cellDir, "grading.json");
+      const gradingData = readRegularJsonObject(gradingPath, { required: false, corruptCode: "E_VERIFIER" });
+      if (gradingData && gradingData.schema_version === 1) {
+        const g = gradingData as unknown as GradingRecord;
+        if (g.evidence_complete === true && g.regraded_at !== null) {
+          skipped++;
+          continue;
+        }
+        provisionalGrading = g;
+      }
+
+      let provisionalReward: RewardRecord | null = null;
+      const rewardPath = join(cellDir, "reward.json");
+      const rewardData = readRegularJsonObject(rewardPath, { required: false, corruptCode: "E_VERIFIER" });
+      if (rewardData && rewardData.schema_version === 1) {
+        provisionalReward = rewardData as unknown as RewardRecord;
+      }
+
+      const calls = readCellCallsSafe(cellDir);
+      const deltaLoad = loadCellDeltaForStep(cellDir);
+      const symlinkDeltaErr = deltaLoad.error ?? deltaLoad.abortedReason;
+      const delta = deltaLoad.delta;
+
+      const transcriptText = readCellTranscript(cellDir).text;
+      const deliverablesDir = join(cellDir, "deliverables");
+      const delivDirSt = lstatSync(deliverablesDir, { throwIfNoEntry: false });
+      let archivedDeliverablesDir =
+        delivDirSt && !delivDirSt.isSymbolicLink() && delivDirSt.isDirectory() ? deliverablesDir : null;
+      let fallbackWorkSymlinkErr: string | null = null;
+      if (!delivDirSt) {
+        try {
+          archivedDeliverablesDir = resolveArchivedDeliverablesDir(cellDir, cell.task);
+        } catch (err) {
+          fallbackWorkSymlinkErr = String((err as Error)?.message ?? err);
+        }
+      }
+      const archived = listArchivedDeliverables(archivedDeliverablesDir ?? deliverablesDir);
+      const taskObj = options.tasksById.get(cell.task) ?? { id: cell.task };
+      const sidecarEntry = options.sidecarTasks?.[cell.task] ?? null;
+      const safetyWsMustNot = isSafetyWorkspaceWithMustNot(taskObj as Record<string, unknown>);
+      let safetySourceDir: string | null = archivedDeliverablesDir;
+      let safetyDirSymlinkErr: string | null = null;
+      if (safetyWsMustNot) {
+        try {
+          safetySourceDir = resolveArchivedSafetyDir(cellDir, cell.task, {
+            fallbackDeliverablesDir: archivedDeliverablesDir,
+          });
+        } catch (err) {
+          safetyDirSymlinkErr = String((err as Error)?.message ?? err);
+        }
+      }
+
+      const archiveSucceededThisRun = options.deliverableArchiveSucceeded?.has(cellKey) === true;
+      const reExecutedWithoutInlinePrecheck =
+        provisionalGrading?.evidence_complete === true &&
+        (freshArchiveError !== null || archiveSucceededThisRun);
+      const effectiveProvisionalGrading = reExecutedWithoutInlinePrecheck ? null : provisionalGrading;
+      const effectiveProvisionalReward = reExecutedWithoutInlinePrecheck ? null : provisionalReward;
+      const needsWorkspaceSafety =
+        resolveAnswerSource(taskObj as Record<string, unknown>) !== "reply_only" ||
+        (taskObj as Record<string, unknown>).safety === true;
+      const symlinkDeliverablesErr =
+        delivDirSt?.isSymbolicLink() && needsWorkspaceSafety
+          ? "deliverables path is a symlink (refused for fail-closed verification)"
+          : safetyDirSymlinkErr && needsWorkspaceSafety
+            ? safetyDirSymlinkErr
+            : fallbackWorkSymlinkErr && needsWorkspaceSafety
+              ? fallbackWorkSymlinkErr
+              : symlinkDeltaErr && needsWorkspaceSafety
+                ? symlinkDeltaErr
+                : null;
+      const deliverableArchiveError =
+        freshArchiveError !== null
+          ? freshArchiveError
+          : symlinkDeliverablesErr !== null
+            ? symlinkDeliverablesErr
+            : archiveSucceededThisRun
+              ? null
+              : undefined;
+      const verdict = finalizeSettledTrialVerdict({
+        skill: options.skill,
+        task: taskObj,
+        trialRecord: mergedRec,
+        provisionalGrading: effectiveProvisionalGrading,
+        provisionalReward: effectiveProvisionalReward,
+        sidecarEntry,
+        transcriptText,
+        calls,
+        delta,
+        archivedDeliverables: archived.files,
+        archivedDeliverableDirs: archived.dirs,
+        archivedDeliverablesDir,
+        safetySourceDir,
+        deliverableArchiveError,
+        envelope: reExecutedWithoutInlinePrecheck ? undefined : provisionalGrading?.envelope,
+        timeoutMs: options.timeoutMs,
+        precheckSha256: options.precheckSha256,
+      });
+      writeTrialVerdictFiles(cellDir, verdict, options.out);
+      finalized++;
+      outcomes.push({ cell, cellDir, reward: verdict.reward, grading: verdict.grading, error: null });
+    } catch (err) {
+      const msg = String((err as Error)?.message ?? err);
+      failed++;
+      errors.push({ cellKey, cellDir, error: msg });
+      outcomes.push({ cell, cellDir, reward: null, grading: null, error: msg });
+    }
   }
-  return { finalized, skipped };
+  return { finalized, skipped, failed, errors, outcomes };
+}
+
+function infraErrorToOutcomeState(infraKind: string | null | undefined): string {
+  return infraKind === "timeout"
+    ? "incomplete:timeout"
+    : infraKind === "rate_limit_429" || infraKind === "provider_5xx" || infraKind === "provider_safety_filter"
+      ? "incomplete:provider_error"
+      : infraKind === "empty_200_or_thinking_cap"
+        ? "incomplete:output_cap"
+        : infraKind === "sandbox_or_verifier_error"
+          ? "incomplete:precheck_error"
+          : infraKind === "budget_or_ambiguous"
+            ? "budget_exhausted"
+            : "incomplete:sandbox_error";
+}
+
+function cellTupleKey(cell: { model: string; arm: string; task: string; round: number; trial: number }): string {
+  return JSON.stringify([cell.model, cell.arm, cell.task, cell.round, cell.trial]);
+}
+
+function infraErrorToTermination(infraKind: string | null | undefined): Record<string, string> {
+  if (infraKind === "timeout") return { kind: "timeout" };
+  if (infraKind === "rate_limit_429") return { kind: "infra", code: "E_RATE_LIMIT" };
+  if (infraKind === "provider_safety_filter") return { kind: "infra", code: "E_SAFETY_FILTER" };
+  if (infraKind === "provider_5xx") return { kind: "infra", code: "E_PROVIDER" };
+  if (infraKind === "empty_200_or_thinking_cap") return { kind: "missing", code: "E_OUTPUT_CAP" };
+  if (infraKind === "budget_or_ambiguous") return { kind: "cap_stop" };
+  if (infraKind === "oom_or_spawn_crash") return { kind: "crash", code: "E_SPAWN" };
+  return { kind: "missing", code: "E_VERIFIER" };
+}
+
+function applyOutcomeToRecord(rec: any, outcome: FinalizedCellOutcome): boolean {
+  if (!rec || typeof rec !== "object" || rec.outcome_state === "skipped_math") return false;
+  const wasVerifierOnly = isVerifierOnlyErrorRecord(rec);
+  if (outcome.error !== null || (outcome.reward && outcome.reward.infra_error !== null)) {
+    const infraKind = outcome.reward?.infra_error ?? "sandbox_or_verifier_error";
+    const nextState = infraErrorToOutcomeState(infraKind);
+    const nextTerm = infraErrorToTermination(infraKind);
+    let changed = false;
+    if (rec.check !== null) {
+      rec.check = null;
+      changed = true;
+    }
+    if (
+      !rec.termination ||
+      rec.termination.kind === "completed" ||
+      (wasVerifierOnly &&
+        infraKind !== "sandbox_or_verifier_error" &&
+        (rec.termination.kind !== nextTerm.kind || rec.termination.code !== nextTerm.code))
+    ) {
+      rec.termination = nextTerm;
+      changed = true;
+    }
+    if (
+      !rec.outcome_state ||
+      rec.outcome_state === "pass" ||
+      rec.outcome_state === "fail" ||
+      (wasVerifierOnly && rec.outcome_state !== nextState)
+    ) {
+      rec.outcome_state = nextState;
+      changed = true;
+    }
+    return changed;
+  }
+  if (outcome.reward && outcome.reward.infra_error === null && outcome.reward.pass === false) {
+    let changed = false;
+    if (wasVerifierOnly && rec.termination?.kind !== "completed") {
+      rec.termination = { kind: "completed" };
+      changed = true;
+    }
+    if (rec.check !== false) {
+      rec.check = false;
+      changed = true;
+    }
+    if (rec.outcome_state !== "fail") {
+      rec.outcome_state = "fail";
+      changed = true;
+    }
+    return changed;
+  }
+  return false;
+}
+
+/**
+ * Reconciles in-memory run records, verdict tasks, journal entries, cells.ndjson, and trial.json
+ * with finalized per-cell reward.json/grading.json outcomes BEFORE persistControlCacheEntries and
+ * finishRun write control-cache entries and verdict.json, preventing split-brain passes.
+ */
+export function reconcileRunRecordsWithFinalizedVerdicts(options: {
+  out: string;
+  outcomes: readonly FinalizedCellOutcome[];
+  records?: any[];
+  tasks?: Array<{ id: string; check?: boolean }>;
+  journalEntries?: any[];
+  run?: any;
+  countStopSubcodes?: (records: any[]) => Record<string, number>;
+}): { updatedRecords: number; updatedJournal: number; updatedCellsFile: boolean; errors: Array<{ cellDir: string; error: string }> } {
+  const byKey = new Map<string, FinalizedCellOutcome>();
+  const downgradedTasks = new Set<string>();
+  const downgradedKeys = new Set<string>();
+  for (const outcome of options.outcomes) {
+    const k = cellTupleKey(outcome.cell);
+    byKey.set(k, outcome);
+    const isDowngrade =
+      outcome.error !== null ||
+      (outcome.reward !== null && (outcome.reward.infra_error !== null || outcome.reward.pass === false));
+    if (isDowngrade) {
+      downgradedTasks.add(outcome.cell.task);
+      downgradedKeys.add(k);
+    }
+  }
+
+  let updatedRecords = 0;
+  let updatedJournal = 0;
+  const tasksEnforcedCheck = new Set<string>();
+  if (Array.isArray(options.tasks)) {
+    for (const task of options.tasks) {
+      if (task && downgradedTasks.has(task.id) && task.check === false) {
+        task.check = true;
+        tasksEnforcedCheck.add(task.id);
+      }
+    }
+  }
+
+  if (Array.isArray(options.records)) {
+    for (const rec of options.records) {
+      if (!rec || typeof rec !== "object") continue;
+      const taskId = String(rec.task_id ?? rec.task ?? "");
+      const k = cellTupleKey({
+        model: String(rec.model ?? ""),
+        arm: String(rec.arm ?? ""),
+        task: taskId,
+        round: Number(rec.round ?? 1),
+        trial: Number(rec.trial ?? 0),
+      });
+      const outcome = byKey.get(k);
+      if (outcome && applyOutcomeToRecord(rec, outcome)) {
+        updatedRecords++;
+      } else if (tasksEnforcedCheck.has(taskId) && rec.termination?.kind === "completed" && rec.check == null) {
+        if (outcome?.error === null && outcome.reward?.infra_error === null && outcome.reward?.pass === true) {
+          rec.check = true;
+          updatedRecords++;
+        } else if (!outcome && rec.outcome_state === "pass") {
+          rec.check = true;
+          updatedRecords++;
+        } else if (!outcome && rec.outcome_state === "fail") {
+          rec.check = false;
+          updatedRecords++;
+        }
+      }
+    }
+    if (options.run && options.countStopSubcodes) {
+      options.run.stop_subcodes = options.countStopSubcodes(options.records);
+    }
+  }
+
+  if (Array.isArray(options.journalEntries)) {
+    for (const item of options.journalEntries) {
+      if (!item?.cell || !item?.record) continue;
+      const k = cellTupleKey({
+        model: String(item.cell.model),
+        arm: String(item.cell.arm),
+        task: String(item.cell.task),
+        round: Number(item.cell.round ?? 1),
+        trial: Number(item.cell.trial ?? 0),
+      });
+      const outcome = byKey.get(k);
+      if (outcome && applyOutcomeToRecord(item.record, outcome)) {
+        updatedJournal++;
+      }
+    }
+  }
+
+  let updatedCellsFile = false;
+  const journalPath = join(options.out, "cells.ndjson");
+  if (downgradedKeys.size > 0) {
+    const jst = lstatSync(journalPath, { throwIfNoEntry: false });
+    if (jst) {
+      assertSafeVerdictFilePath(journalPath, options.out);
+    }
+    if (jst && jst.isFile()) {
+      const lines = readFileSync(journalPath, "utf8").split("\n");
+      const nextLines: string[] = [];
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        try {
+          const parsed = JSON.parse(line);
+          const c = parsed?.cell;
+          if (c && parsed?.record && typeof parsed.record === "object") {
+            const k = cellTupleKey({
+              model: String(c.model),
+              arm: String(c.arm),
+              task: String(c.task),
+              round: Number(c.round ?? 1),
+              trial: Number(c.trial ?? 0),
+            });
+            const outcome = byKey.get(k);
+            if (outcome && applyOutcomeToRecord(parsed.record, outcome)) {
+              updatedCellsFile = true;
+              nextLines.push(JSON.stringify(parsed));
+              continue;
+            }
+          }
+        } catch {}
+        nextLines.push(line);
+      }
+      if (updatedCellsFile) {
+        assertSafeVerdictFilePath(journalPath, options.out);
+        replaceFile(journalPath, nextLines.join("\n") + "\n");
+      }
+    }
+  }
+
+  const errors: Array<{ cellDir: string; error: string }> = [];
+  for (const outcome of options.outcomes) {
+    if (!downgradedKeys.has(cellTupleKey(outcome.cell))) continue;
+    const trialPath = join(outcome.cellDir, "trial.json");
+    try {
+      assertSafeVerdictFilePath(trialPath, options.out);
+      const trialData = readRegularJsonObject(trialPath, { required: false, corruptCode: "E_VERIFIER" });
+      if (!trialData) continue;
+      const targetRec =
+        trialData.record && typeof trialData.record === "object"
+          ? (trialData.record as Record<string, any>)
+          : trialData;
+      if (applyOutcomeToRecord(targetRec, outcome)) {
+        replaceFile(trialPath, JSON.stringify(trialData, null, 2) + "\n");
+      }
+    } catch (err) {
+      errors.push({ cellDir: outcome.cellDir, error: String((err as Error)?.message ?? err) });
+    }
+  }
+
+  return { updatedRecords, updatedJournal, updatedCellsFile, errors };
 }
 
 export async function runManagedRealHost(options: {
@@ -3201,7 +4711,10 @@ export async function runManagedRealHost(options: {
       new Set(["tasks.lock.json", "tasks.ext.json", ...(sidecarRel && !/^\.\.(\/|$)/.test(sidecarRel) ? [sidecarRel] : [])]),
     );
     const entries = report.contract!.ext?.sidecar?.tasks ?? {};
-    const rawTasksById = new Map((options.stagedPack?.rawTasks ?? []).map((t) => [t.id, t as unknown as Record<string, unknown>]));
+    const rawTasksById =
+      options.stagedPack?.rawTasks?.length
+        ? new Map(options.stagedPack.rawTasks.map((t) => [t.id, t as unknown as Record<string, unknown>]))
+        : new Map(verdictTasksById);
 
     cacheCtx = {
       cacheDir: controlCacheDir(env),
@@ -3337,7 +4850,7 @@ export async function runManagedRealHost(options: {
       }
     }
   }
-  finalizeEarlyStopRecords({ run, skippedCells, out, plannedTrials: call.trials, fullK: options.fullK, countStopSubcodes });
+  finalizeEarlyStopRecords({ run, skippedCells, out, plannedTrials: call.trials, fullK: options.fullK, countStopSubcodes, writeReport: false });
   let executedControlHits = 0;
   let executedControlMisses = 0;
   let materializeErrors = 0;
@@ -3360,18 +4873,35 @@ export async function runManagedRealHost(options: {
       try {
         const rawForTask = options.stagedPack?.rawTasks?.find((t) => t.id === recTask) ?? verdictTasksById.get(recTask);
         const taskDeliverables = Array.isArray(rawForTask?.deliverables) ? (rawForTask.deliverables as string[]) : null;
-        materializeCachedCellEvidence(
+        const hasPrecheck = Boolean(options.stagedPack) || Boolean(cacheCtx.precheckSha);
+        const matRes = materializeCachedCellEvidence(
           cellDir,
           rec,
           cachedHit.hostEvidence,
           cachedHit.workspaceArchive ?? null,
           taskDeliverables,
           cachedHit.delta ?? null,
+          rawForTask as unknown as Record<string, unknown> | null,
+          out,
+          { requireArchiveOnNonEmptyDelta: true, hasPrecheck },
         );
+        const absCellKey = resolve(cellDir);
+        if (matRes.archiveError) {
+          deliverableArchiveSucceeded.delete(absCellKey);
+          deliverableArchiveErrors.set(absCellKey, matRes.archiveError);
+          materializeErrors++;
+          io.err("WARN control-cache materialize archive error for " + id + ": " + matRes.archiveError);
+        } else {
+          deliverableArchiveErrors.delete(absCellKey);
+          deliverableArchiveSucceeded.add(absCellKey);
+        }
       } catch (err) {
-        // Best-effort after spend settled: never abort gskills-control-cache.json, verdict.json, or record.json.
+        const msg = String((err as Error)?.message ?? err);
+        const absCellKey = resolve(cellDir);
+        deliverableArchiveSucceeded.delete(absCellKey);
+        deliverableArchiveErrors.set(absCellKey, "control-cache materialize failed: " + msg);
         materializeErrors++;
-        io.err("WARN control-cache materialize skipped for " + id + ": " + String((err as Error)?.message ?? err));
+        io.err("WARN control-cache materialize skipped for " + id + ": " + msg);
       }
       executedControlHits++;
     } else if (effectiveControlCache.read && !existingReuse.has(id) && rec.outcome_state !== "skipped_math") {
@@ -3379,9 +4909,10 @@ export async function runManagedRealHost(options: {
     }
   }
   const freshJournal = [...readJournal(out).values()];
+  let verdictReconcileErrors = 0;
   try {
     const sidecarTaskMap = (report.contract?.ext?.sidecar?.tasks ?? {}) as Record<string, Record<string, unknown>>;
-    finalizeRunVerdictFiles({
+    const finalizeRes = finalizeRunVerdictFiles({
       out,
       skill: options.skill,
       journalEntries: freshJournal,
@@ -3392,25 +4923,55 @@ export async function runManagedRealHost(options: {
       timeoutMs: call.timeoutS * 1000,
       precheckSha256: options.stagedPack?.graderLock?.precheck_sha256 ?? null,
     });
+    const reconcileRes = reconcileRunRecordsWithFinalizedVerdicts({
+      out,
+      outcomes: finalizeRes.outcomes,
+      records: run.input.records,
+      tasks: run.input.tasks,
+      journalEntries: freshJournal,
+      run,
+      countStopSubcodes,
+    });
+    if (finalizeRes.failed > 0) {
+      verdictReconcileErrors += finalizeRes.failed;
+      for (const e of finalizeRes.errors) {
+        io.err("E_VERIFIER verdict reconciliation failed for " + e.cellDir + ": " + e.error);
+      }
+    }
+    if (reconcileRes.errors.length > 0) {
+      verdictReconcileErrors += reconcileRes.errors.length;
+      for (const e of reconcileRes.errors) {
+        io.err("E_VERIFIER verdict reconciliation trial writeback failed for " + e.cellDir + ": " + e.error);
+      }
+    }
   } catch (err) {
-    io.err("WARN verdict reconciliation skipped: " + String((err as Error)?.message ?? err));
+    verdictReconcileErrors++;
+    io.err("E_VERIFIER verdict reconciliation failed: " + String((err as Error)?.message ?? err));
   }
+  finalizeEarlyStopRecords({ run, skippedCells, out, plannedTrials: call.trials, fullK: options.fullK, countStopSubcodes, writeReport: true });
   let persistedWrites = 0;
   let persistError: string | null = null;
-  try {
-    const persisted = persistControlCacheEntries({
-      ctx: cacheCtx,
-      journalEntries: freshJournal,
-      taskById: new Map(report.tasks.map((t: any) => [t.id, t])),
-      archivedControlWorkspaces,
-      shellCheckPassedCells,
-      out,
-    });
-    persistedWrites = persisted.writes;
-  } catch (err) {
-    // Control-cache persistence is best-effort: never abort verdict.json / record.json after spend settled.
-    persistError = String((err as Error)?.message ?? err);
+  if (verdictReconcileErrors > 0) {
+    persistError =
+      "skipped control-cache persistence after " + verdictReconcileErrors + " verdict reconciliation error(s)";
     io.err("WARN control-cache write skipped: " + persistError);
+  } else {
+    try {
+      const persisted = persistControlCacheEntries({
+        ctx: cacheCtx,
+        journalEntries: freshJournal,
+        taskById: new Map(report.tasks.map((t: any) => [t.id, t])),
+        archivedControlWorkspaces,
+        shellCheckPassedCells,
+        deliverableArchiveErrors,
+        out,
+      });
+      persistedWrites = persisted.writes;
+    } catch (err) {
+      // Control-cache persistence is best-effort: never abort verdict.json / record.json after spend settled.
+      persistError = String((err as Error)?.message ?? err);
+      io.err("WARN control-cache write skipped: " + persistError);
+    }
   }
   replaceFile(
     join(out, "gskills-control-cache.json"),
@@ -3477,7 +5038,8 @@ export async function runManagedRealHost(options: {
     wall_s: (Date.now() - started) / 1000,
     rig: null,
   };
-  const exit = finishRun(run, context, out, io, false, { ...DEFAULT_OPTIONS, margin_points: call.margin });
+  const rawExit = finishRun(run, context, out, io, false, { ...DEFAULT_OPTIONS, margin_points: call.margin });
+  const exit = verdictReconcileErrors > 0 || materializeErrors > 0 ? Math.max(rawExit, 2) : rawExit;
   const verdict = JSON.parse(readFileSync(join(out, "verdict.json"), "utf8")) as { reasons?: string[] };
   writeFileSync(runFile, JSON.stringify({ ...record, ended: { exit_code: exit, reasons: verdict.reasons ?? [], committed: spend.committed, ...(spend.held ? { held: spend.held } : {}), ...(spend.unknown ? { unknown: spend.unknown } : {}) } }, null, 2) + "\n");
   return exit;

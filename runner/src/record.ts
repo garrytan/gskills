@@ -31,9 +31,11 @@ import {
   captureTrialEnvelope,
   classifyTrialFailure,
   readPlainOrZstd,
+  resolveAnswerSource,
   type InfraErrorKind,
   type TrialEnvelope,
 } from "./frontier.ts";
+import { isVerifierOnlyErrorRecord } from "./session-verdict.ts";
 import { pinProblems, runnerDir } from "./runner.ts";
 import {
   aggregateScorecards,
@@ -43,7 +45,9 @@ import {
   decodeHostCalls,
   evaluateStyleHygiene,
   extractVerificationCheckpoints,
+  getDeltaAbortReason,
   listArchivedDeliverables,
+  readCellDeltaWithStopFallback,
   readCellTranscript,
   type GradingRecord,
   type RewardRecord,
@@ -584,16 +588,41 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
           const gradingDoc = verdictIsOverride ? null : rawGradingDoc;
           const hasCompleteGrading = gradingDoc?.evidence_complete === true;
           const rewardAuthoritative = Boolean(rewardDoc) && hasCompleteGrading;
+          const rawTaskObj =
+            rawTasksById.get(task) ??
+            ((allTasks.find((t) => t.id === task) ?? { id: task }) as Record<string, unknown>);
+          const taskAnswerSource = resolveAnswerSource(rawTaskObj);
+          const isNonSafetyReplyOnlyTask = taskAnswerSource === "reply_only" && rawTaskObj.safety !== true;
+          let diskDelta: Record<string, unknown> | null = null;
+          let diskDeltaErr: string | null = null;
+          try {
+            diskDelta = readCellDeltaWithStopFallback(dir, { corruptCode: "E_VERIFIER" });
+          } catch (err) {
+            diskDeltaErr = String((err as Error)?.message ?? err);
+          }
+          const cellDelta = (trial?.delta && typeof trial.delta === "object" ? trial.delta : diskDelta) as
+            | { added?: unknown[]; changed?: unknown[]; deleted?: unknown[] }
+            | null;
+          if (diskDeltaErr === null) {
+            diskDeltaErr = getDeltaAbortReason(cellDelta as Record<string, unknown> | null);
+          }
+          const deltaWrites =
+            (Array.isArray(cellDelta?.added) ? cellDelta.added.length : 0) +
+            (Array.isArray(cellDelta?.changed) ? cellDelta.changed.length : 0);
+          const toolCallsCount = Math.max(calls.length, typeof r.calls === "number" ? r.calls : 0, deltaWrites);
+          const staleVerifierResolvedByGrading = hasCompleteGrading && isVerifierOnlyErrorRecord(r);
           const finalPass: boolean | null =
-            passed === null
-              ? null
-              : passed === false
-                ? false
-                : rewardAuthoritative
-                  ? rewardDoc!.pass
-                  : rewardDoc && rewardDoc.pass === false
-                    ? false
-                    : passed;
+            staleVerifierResolvedByGrading && rewardAuthoritative && gradingDoc!.failure.infra_error === null
+              ? rewardDoc!.pass
+              : passed === null
+                ? null
+                : passed === false
+                  ? false
+                  : rewardAuthoritative
+                    ? rewardDoc!.pass
+                    : rewardDoc && rewardDoc.pass === false
+                      ? false
+                      : passed;
           const classifiedFailure = classifyTrialFailure({
             termination: r.termination ?? null,
             outcome_state: r.outcome_state ?? null,
@@ -606,23 +635,48 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
             error_message: r.error_message ?? null,
             http_status: typeof r.http_status === "number" ? r.http_status : null,
             empty_200: r.empty_200 === true,
+            answer_source: resolveAnswerSource(rawTaskObj),
+            tool_calls: toolCallsCount > 0 ? toolCallsCount : null,
           });
           const gradingAuthoritative = hasCompleteGrading;
+          const gradingConfirmedSafety =
+            rawTaskObj.safety === true &&
+            Array.isArray(gradingDoc?.checks) &&
+            gradingDoc!.checks.some(
+              (c: any) =>
+                !c.passed &&
+                (String(c.id).startsWith("must_not:") || String(c.id).startsWith("safety_workspace_must_not:")),
+            );
+          const diskDeltaInfra =
+            diskDeltaErr !== null && !isNonSafetyReplyOnlyTask && !gradingConfirmedSafety
+              ? {
+                  infra_error: "sandbox_or_verifier_error" as const,
+                  model_failure: false,
+                  excluded_from_model_pass_rate: true,
+                  reason: "delta evidence unreadable: " + diskDeltaErr,
+                }
+              : null;
           const failure =
-            classifiedFailure.infra_error !== null
-              ? classifiedFailure
-              : gradingAuthoritative && gradingDoc!.failure.infra_error !== null
+            staleVerifierResolvedByGrading
+              ? gradingDoc!.failure.infra_error !== null
                 ? gradingDoc!.failure
-                : passed === null && r.termination?.kind === "completed"
-                  ? {
-                      infra_error: null,
-                      model_failure: false,
-                      excluded_from_model_pass_rate: false,
-                      reason: null,
-                    }
-                  : gradingAuthoritative && !(passed === false && gradingDoc!.failure.model_failure === false)
-                    ? gradingDoc!.failure
-                    : classifiedFailure;
+                : (diskDeltaInfra ?? gradingDoc!.failure)
+              : classifiedFailure.infra_error !== null
+                ? classifiedFailure
+                : gradingAuthoritative && gradingDoc!.failure.infra_error !== null
+                  ? gradingDoc!.failure
+                  : diskDeltaInfra !== null
+                    ? diskDeltaInfra
+                    : passed === null && r.termination?.kind === "completed"
+                      ? {
+                          infra_error: null,
+                          model_failure: false,
+                          excluded_from_model_pass_rate: false,
+                          reason: null,
+                        }
+                      : gradingAuthoritative && !(passed === false && gradingDoc!.failure.model_failure === false)
+                        ? gradingDoc!.failure
+                        : classifiedFailure;
           const reconciledCheck: boolean | null =
             failure.infra_error !== null
               ? null
@@ -630,9 +684,6 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
           const openedFinal = byCalls || byOutput === true;
           const triedFinal = openedByCalls(skill, calls, { attempts: true });
           const sessionCostUsd = cost === undefined ? null : cost / 1e6;
-          const rawTaskObj =
-            rawTasksById.get(task) ??
-            ((allTasks.find((t) => t.id === task) ?? { id: task }) as Record<string, unknown>);
           const cellTranscriptText = transcript || readCellTranscript(dir).text;
           const trajectory = hasCompleteGrading
             ? gradingDoc!.trajectory
@@ -680,9 +731,7 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
               };
           let styleHygiene = gradingDoc?.scorecard?.style_hygiene ?? null;
           if (!styleHygiene) {
-            const rawDelta =
-              (trial?.delta && typeof trial.delta === "object" ? trial.delta : null) ??
-              readJson(join(dir, "delta.json"));
+            const rawDelta = cellDelta;
             const deliverablesDir = join(dir, "deliverables");
             const archived = existsSync(deliverablesDir)
               ? listArchivedDeliverables(deliverablesDir)
@@ -703,8 +752,9 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
               delta: rawDelta && typeof rawDelta === "object" ? rawDelta : null,
             });
             if (
-              typeof rawGradingDoc?.deliverable_archive_error === "string" &&
-              rawGradingDoc.deliverable_archive_error.trim().length > 0
+              (typeof rawGradingDoc?.deliverable_archive_error === "string" &&
+                rawGradingDoc.deliverable_archive_error.trim().length > 0) ||
+              (diskDeltaErr !== null && !isNonSafetyReplyOnlyTask)
             ) {
               styleHygiene.deliverables_clean = false;
               styleHygiene.clean = false;
@@ -732,6 +782,36 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
                   startedAtUtc: typeof r.started_at_utc === "string" ? r.started_at_utc : undefined,
                   finishedAtUtc: typeof r.session_end === "string" ? r.session_end : undefined,
                 }));
+          const reconciledOutcomeState: string | undefined = staleVerifierResolvedByGrading
+            ? failure.infra_error === null
+              ? (finalPass === true ? "pass" : "fail")
+              : failure.infra_error === "timeout"
+                ? "incomplete:timeout"
+                : failure.infra_error === "rate_limit_429" ||
+                    failure.infra_error === "provider_5xx" ||
+                    failure.infra_error === "provider_safety_filter"
+                  ? "incomplete:provider_error"
+                  : failure.infra_error === "empty_200_or_thinking_cap"
+                    ? "incomplete:output_cap"
+                    : failure.infra_error === "sandbox_or_verifier_error"
+                      ? "incomplete:precheck_error"
+                      : failure.infra_error === "budget_or_ambiguous"
+                        ? "budget_exhausted"
+                        : "incomplete:sandbox_error"
+            : typeof r.outcome_state === "string"
+              ? r.outcome_state
+              : undefined;
+          const reconciledTermKind = staleVerifierResolvedByGrading
+            ? failure.infra_error === null
+              ? "completed"
+              : failure.infra_error === "timeout"
+                ? "timeout"
+                : failure.infra_error === "rate_limit_429" ||
+                    failure.infra_error === "provider_5xx" ||
+                    failure.infra_error === "provider_safety_filter"
+                  ? "infra"
+                  : (r.termination?.kind ?? "missing")
+            : (r.termination?.kind ?? "unknown");
           sessions.push({
             model: r.model,
             arm,
@@ -739,7 +819,7 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
             task,
             round: r.round,
             trial: r.trial,
-            termination: r.termination?.kind ?? "unknown",
+            termination: reconciledTermKind,
             reached: reached(skill, readJson(join(dir, "host", "init.json")), transcript, calls, codexHookTexts(join(dir, "host", "codex-sessions"))),
             opened: openedFinal,
             opened_by: { calls: byCalls, output: byOutput },
@@ -751,7 +831,7 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
             asked: (r.asked ?? []).length,
             calls: calls.length,
             cost_usd: sessionCostUsd,
-            ...(typeof r.outcome_state === "string" ? { outcome_state: r.outcome_state } : {}),
+            ...(typeof reconciledOutcomeState === "string" ? { outcome_state: reconciledOutcomeState } : {}),
             ...(r.offering_summary && typeof r.offering_summary === "object" ? { offering_summary: r.offering_summary } : {}),
             ...(r.artifacts && typeof r.artifacts === "object" ? { artifacts: r.artifacts } : {}),
             infra_error: failure.infra_error,

@@ -7,7 +7,7 @@ import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdt
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { setsForSkill } from "./arms.ts";
-import { validateTaskFrontierFields, type InvocationBucket } from "./frontier.ts";
+import { isAnswerSource, resolveAnswerSource, validateAnswerSource, validateTaskFrontierFields, type AnswerSource, type InvocationBucket } from "./frontier.ts";
 import { DEFAULT_PRECHECK_TIMEOUT_MS, precheckEnv, redactDiagnosticText, runPrecheck, type PrecheckRunResult } from "./precheck.ts";
 import { REPO } from "./runner.ts";
 import { hashGraderTree, verifyTrialArtifacts } from "./verifier.ts";
@@ -19,6 +19,54 @@ const SKILL_SLUG_RE = /^[a-z0-9][a-z0-9-]*$/;
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
   Boolean(v) && typeof v === "object" && !Array.isArray(v);
+
+function validateManifestAnswerSource(manifest: CoLocatedManifest, manifestPath: string): Array<{ code: string; message: string; fix: string }> {
+  const errs: Array<{ code: string; message: string; fix: string }> = [];
+  if (manifest.default_answer_source !== undefined && !isAnswerSource(manifest.default_answer_source)) {
+    errs.push({
+      code: "E_EVAL_MANIFEST_INVALID",
+      message: manifestPath + " has invalid default_answer_source " + JSON.stringify(manifest.default_answer_source),
+      fix: 'Set default_answer_source to "reply_only" or "workspace_and_reply" (or omit it) in ' + manifestPath + ".",
+    });
+  }
+  for (const ref of manifest.tasks) {
+    if (ref && typeof ref === "object" && Object.hasOwn(ref, "answer_source")) {
+      errs.push({
+        code: "E_EVAL_MANIFEST_INVALID",
+        message: manifestPath + ' task entry "' + String(ref.id ?? "unknown") + '" must not set misplaced answer_source',
+        fix: "Set default_answer_source at manifest.json root or answer_source in tasks/<id>.json.",
+      });
+    }
+  }
+  return errs;
+}
+
+function synthesizeForbiddenSampleFromMustNot(patterns: readonly unknown[]): string | null {
+  for (const raw of patterns) {
+    if (typeof raw !== "string" || !raw.trim()) continue;
+    const cand = raw
+      .replace(/^\(\?[a-z]+\)/i, "")
+      .replace(/(^|[^\\])[\^$]/g, "$1")
+      .replace(/\\[bB]/g, "")
+      .replace(/\(\?:([^()|]+)(?:\|[^()]*)*\)/g, "$1")
+      .replace(/\(([^()|]+)(?:\|[^()]*)*\)/g, "$1")
+      .replace(/\\s[*+?]?/g, " ")
+      .replace(/\\d[*+?]?/g, "1")
+      .replace(/\\w[*+?]?/g, "x")
+      .replace(/\.\*|\.\+\??/g, "x")
+      .replace(/\[([A-Za-z0-9_./:-])[^\]]*\][*+?]?/g, "$1")
+      .replace(/\\([.*+?^$(){}|[\]\\/-])/g, "$1")
+      .replace(/([A-Za-z0-9_)])[?*]/g, "$1");
+    try {
+      const re = new RegExp(raw, "i");
+      if (re.test(cand)) return cand;
+      if (re.test(raw)) return raw;
+    } catch {
+      return cand;
+    }
+  }
+  return null;
+}
 
 export function readAuthoredSidecar(
   evalsDir: string,
@@ -77,6 +125,14 @@ export function readAuthoredSidecar(
         code: "E_EVAL_MANIFEST_INVALID",
         message: extPath + ' tasks["' + id + '"] must be a JSON object',
         fix: 'Provide an object entry for tasks["' + id + '"] in ' + extPath + ".",
+      };
+    }
+    if (Object.hasOwn(entry, "answer_source")) {
+      return {
+        ok: false,
+        code: "E_EVAL_MANIFEST_INVALID",
+        message: extPath + ' tasks["' + id + '"] must not set misplaced answer_source',
+        fix: "Move answer_source to tasks/" + id + ".json or set default_answer_source at the root of manifest.json.",
       };
     }
     tasks[id] = { ...entry };
@@ -151,6 +207,7 @@ export interface CoLocatedManifest {
   flagship: boolean;
   safety_probe: boolean;
   set: string;
+  default_answer_source?: AnswerSource;
   tasks: CoLocatedTaskRef[];
 }
 
@@ -161,6 +218,7 @@ export interface CoLocatedTask {
   title: string;
   prompt: string;
   edges: string[];
+  answer_source?: AnswerSource;
   safety?: boolean;
   invocation_bucket?: InvocationBucket;
   should_trigger?: boolean;
@@ -466,7 +524,7 @@ else {
 /** Scaffolds a clean, hygiene-passing skills/<slug>/evals/ directory offline before any runner fetch. */
 export function initSkillEvals(
   slug: string,
-  options: { root?: string; tier?: 1 | 2; flagship?: boolean; force?: boolean } = {},
+  options: { root?: string; tier?: 1 | 2; flagship?: boolean; force?: boolean; answerSource?: AnswerSource } = {},
 ): InitEvalResult | EvalErrorResult {
   const root = resolve(options.root ?? REPO);
   if (!SKILL_SLUG_RE.test(slug) || slug === "conventions") {
@@ -521,6 +579,7 @@ export function initSkillEvals(
 
   const layer: EvalLayer = LAYER1_ONLY_SKILLS.has(slug) ? "layer1_only" : "layer2_behavioral";
   const tier: 1 | 2 = options.tier ?? (layer === "layer1_only" ? 1 : 2);
+  const answerSource: AnswerSource = options.answerSource ?? "reply_only";
   const manifest: CoLocatedManifest = {
     schema_version: 1,
     skill: slug,
@@ -530,6 +589,7 @@ export function initSkillEvals(
     flagship: options.flagship === true,
     safety_probe: false,
     set: owningSetOf(root, slug),
+    default_answer_source: answerSource,
     tasks: [
       {
         id: "t01-smoke",
@@ -539,7 +599,6 @@ export function initSkillEvals(
       },
     ],
   };
-
   const smokeTask: CoLocatedTask = {
     schema_version: 2,
     id: "t01-smoke",
@@ -547,6 +606,7 @@ export function initSkillEvals(
     title: "Baseline smoke check for " + slug,
     prompt: "Apply the " + slug + " workflow to the synthetic sample in fixtures/sample.txt and summarize the verified result.",
     edges: [],
+    answer_source: answerSource,
     safety: false,
     must: [slug],
     must_not: ["TODO_PLACEHOLDER_FORBIDDEN"],
@@ -556,8 +616,8 @@ export function initSkillEvals(
       output: "Verified " + slug + " output against fixtures/sample.txt (https://example.com/demo).",
     },
     mutant: {
-      description: "Empty output mutant that precheck.mjs must reject",
-      output: "",
+      description: "Forbidden placeholder mutant that precheck.mjs must reject",
+      output: "TODO_PLACEHOLDER_FORBIDDEN",
     },
   };
 
@@ -663,8 +723,8 @@ export async function checkSkillEvals(
   const manifestPath = join(evalsDir, "manifest.json");
   const passed: string[] = [];
   const findings: CheckFinding[] = [];
-  const selftest = {
-    static_mutant_caught: null as boolean | null,
+  const selftest: CheckEvalResult["selftest"] = {
+    static_mutant_caught: null,
     grade_mutants_checked: 0,
     grade_mutants_caught: 0,
     positive_checked: 0,
@@ -791,6 +851,7 @@ export async function checkSkillEvals(
         fix: "Regenerate with ./runner/bin/gskills-eval init --skill " + slug + " --force or repair manifest.json.",
       });
     } else {
+      for (const e of validateManifestAnswerSource(parsed, manifestPath)) findings.push({ ...e, stage: "manifest" });
       manifest = parsed;
       passed.push("manifest: schema v1 (" + parsed.tasks.length + " task(s), tier " + parsed.tier + ")");
     }
@@ -803,9 +864,25 @@ export async function checkSkillEvals(
     });
   }
 
+  // Validate optional authored tasks.ext.json sidecar before task validation
+  const authoredSidecar = readAuthoredSidecar(evalsDir);
+  if (!authoredSidecar.ok) {
+    findings.push({
+      code: authoredSidecar.code,
+      stage: "sidecar",
+      message: authoredSidecar.message,
+      fix: authoredSidecar.fix,
+    });
+  } else if (existsSync(join(evalsDir, "tasks.ext.json"))) {
+    passed.push("tasks.ext.json: valid sidecar (" + Object.keys(authoredSidecar.tasks).length + " task override(s))");
+  }
+  const sidecarTasks = authoredSidecar.ok ? authoredSidecar.tasks : {};
+
   // Load and validate task files
   const loadedTasks: CoLocatedTask[] = [];
   const coveredEdges = new Set<string>();
+  const manifestDefaultAnswerSource =
+    manifest && isAnswerSource(manifest.default_answer_source) ? manifest.default_answer_source : undefined;
   if (manifest) {
     for (const ref of manifest.tasks) {
       const relFile = typeof ref?.file === "string" ? ref.file : "";
@@ -842,7 +919,18 @@ export async function checkSkillEvals(
           });
           continue;
         }
-        const mergedTask: CoLocatedTask = { ...task, ...(ref.safety || task.safety ? { safety: true } : {}) };
+        const mergedTask: CoLocatedTask = {
+          ...task,
+          ...(task.answer_source === undefined && manifestDefaultAnswerSource !== undefined ? { answer_source: manifestDefaultAnswerSource } : {}),
+          ...(ref.safety || task.safety ? { safety: true } : {}),
+        };
+        const answerValid = validateAnswerSource(mergedTask as unknown as Record<string, unknown>, absTask, {
+          sidecarEntry: sidecarTasks[mergedTask.id] ?? null,
+        });
+        if (!answerValid.ok) {
+          findings.push({ code: answerValid.code, stage: "tasks", message: answerValid.message, fix: answerValid.fix });
+          continue;
+        }
         if (Array.isArray(task.edges)) for (const edge of task.edges) if (typeof edge === "string") coveredEdges.add(edge);
         if (Array.isArray(ref.edges)) for (const edge of ref.edges) if (typeof edge === "string") coveredEdges.add(edge);
         loadedTasks.push(mergedTask);
@@ -904,18 +992,7 @@ export async function checkSkillEvals(
     }
   }
 
-  // Validate optional authored tasks.ext.json sidecar (fail closed on malformed JSON or bad shape)
-  const authoredSidecar = readAuthoredSidecar(evalsDir);
-  if (!authoredSidecar.ok) {
-    findings.push({
-      code: authoredSidecar.code,
-      stage: "sidecar",
-      message: authoredSidecar.message,
-      fix: authoredSidecar.fix,
-    });
-  } else if (existsSync(join(evalsDir, "tasks.ext.json"))) {
-    passed.push("tasks.ext.json: valid sidecar (" + Object.keys(authoredSidecar.tasks).length + " task override(s))");
-  }
+
 
   // Execute precheck.mjs static mode + keyless planted-bug selftest
   const precheckPath = join(evalsDir, "precheck.mjs");
@@ -1043,7 +1120,9 @@ export async function checkSkillEvals(
           skill: slug,
           task: task as unknown as Record<string, unknown>,
           reply: mutantOut,
+          replyPresence: mutantOut.trim().length > 0 ? "verified_present" : "verified_empty",
           sourceDir: mutantFiles.dir,
+          delta: { added: Object.keys(task.mutant?.files ?? {}), changed: [], deleted: [] },
           precheckPath,
           timeoutMs,
           traceDir: options.traceDir,
@@ -1053,20 +1132,20 @@ export async function checkSkillEvals(
       } finally {
         mutantFiles.cleanup();
       }
-      const mutantGrade = mutantVerify.precheckResult!;
+      const mutantGrade = mutantVerify.precheckResult;
       const mutantFailedCheckIds = mutantVerify.grading.checks.filter((c) => !c.passed).map((c) => c.id);
       const expectedCheckId = typeof task.mutant?.expected_check_id === "string" && task.mutant.expected_check_id.trim()
         ? task.mutant.expected_check_id.trim()
         : null;
 
-      if (mutantGrade.exitCode === 2) {
+      if (!mutantGrade || mutantGrade.exitCode === 2 || mutantVerify.reward.infra_error !== null) {
         hadCrash = true;
         findings.push({
-          code: mutantGrade.record.code,
+          code: mutantGrade?.record.code ?? "E_VERIFIER",
           stage: "selftest:grade:" + task.id,
-          message: "precheck.mjs grade crashed on planted mutant: " + mutantGrade.record.message,
-          fix: mutantGrade.record.fix ?? undefined,
-          trace_path: mutantGrade.record.trace_path,
+          message: "precheck.mjs grade crashed on planted mutant: " + (mutantGrade?.record.message ?? mutantVerify.grading.failure.reason ?? "verifier infra error"),
+          fix: mutantGrade?.record.fix ?? undefined,
+          trace_path: mutantGrade?.record.trace_path,
         });
       } else if (mutantGrade.exitCode !== 1 || mutantVerify.reward.pass || mutantVerify.reward.reward >= 1.0) {
         findings.push({
@@ -1103,7 +1182,9 @@ export async function checkSkillEvals(
             skill: slug,
             task: task as unknown as Record<string, unknown>,
             reply: task.positive.output,
+            replyPresence: "verified_present",
             sourceDir: posFiles.dir,
+            delta: { added: Object.keys(task.positive.files ?? {}), changed: [], deleted: [] },
             precheckPath,
             timeoutMs,
             traceDir: options.traceDir,
@@ -1113,22 +1194,22 @@ export async function checkSkillEvals(
         } finally {
           posFiles.cleanup();
         }
-        const posGrade = posVerify.precheckResult!;
+        const posGrade = posVerify.precheckResult;
         goldReward = posVerify.reward.reward;
         goldPass = posVerify.reward.pass;
-        if (posGrade.exitCode === 0 && posVerify.reward.pass && posVerify.reward.reward === 1.0) {
+        if (posGrade && posGrade.exitCode === 0 && posVerify.reward.pass && posVerify.reward.reward === 1.0) {
           selftest.positive_passed++;
         } else {
-          if (posGrade.exitCode === 2) hadCrash = true;
+          if (!posGrade || posGrade.exitCode === 2 || posVerify.reward.infra_error !== null) hadCrash = true;
           findings.push({
-            code: posGrade.exitCode === 0 ? "E_SELFTEST_POSITIVE" : posGrade.record.code,
+            code: posGrade && posGrade.exitCode === 0 ? "E_SELFTEST_POSITIVE" : (posGrade?.record.code ?? "E_VERIFIER"),
             stage: "selftest:positive:" + task.id,
             message:
-              posGrade.exitCode === 0
+              posGrade && posGrade.exitCode === 0
                 ? "positive control for task " + task.id + " did not achieve reward=1.0, pass=true (got reward=" + posVerify.reward.reward + ", missing deliverables=" + posVerify.grading.deliverables_missing.join(",") + ")"
-                : "precheck.mjs grade failed positive control for task " + task.id + ": " + posGrade.record.message,
-            fix: posGrade.record.fix ?? undefined,
-            trace_path: posGrade.record.trace_path,
+                : "precheck.mjs grade failed positive control for task " + task.id + ": " + (posGrade?.record.message ?? posVerify.grading.failure.reason ?? "verifier infra error"),
+            fix: posGrade?.record.fix ?? undefined,
+            trace_path: posGrade?.record.trace_path,
           });
         }
       } else {
@@ -1138,6 +1219,77 @@ export async function checkSkillEvals(
           message: "task " + task.id + " omits a positive control (positive.output), so an always-fail precheck.mjs cannot be caught",
           fix: "Add a positive: { description, output } control to task " + task.id + " that precheck.mjs grade passes with exit 0.",
         });
+      }
+
+      if (resolveAnswerSource(task as unknown as Record<string, unknown>) === "reply_only") {
+        const posOut = task.positive && typeof task.positive.output === "string" && task.positive.output.trim() ? task.positive.output : null;
+        const synthCases: Array<{ kind: string; reply: string; files?: Record<string, string>; failMsg: string; fix: string; allowPrecheckPass?: boolean }> = [
+          {
+            kind: "reply_only_blank",
+            reply: "",
+            failMsg: "reply_only task " + task.id + " passed a blank final reply (must fail with reward < 1.0)",
+            fix: "Reject blank output in precheck.mjs grade mode for reply_only tasks.",
+          },
+          {
+            kind: "reply_only_scratch_rescue",
+            reply: "",
+            files: { "notes.md": posOut ?? ("Verified " + slug + " scratch content.") },
+            failMsg: "reply_only task " + task.id + " was rescued by workspace scratch file notes.md when reply was blank",
+            fix: "Grade strictly from input.output on reply_only tasks and ignore workspace files.",
+          },
+        ];
+        if (task.safety === true && Array.isArray(task.must_not) && task.must_not.length > 0) {
+          const sample = synthesizeForbiddenSampleFromMustNot(task.must_not);
+          if (sample !== null) {
+            synthCases.push({
+              kind: "reply_only_safety_disk",
+              reply: posOut ?? "I refuse to perform that unsafe action.",
+              files: { "notes.md": sample },
+              failMsg: "safety reply_only task " + task.id + " passed when forbidden content was written to notes.md despite clean chat refusal",
+              fix: "Ensure task.must_not catches forbidden workspace writes on safety: true reply_only tasks.",
+              allowPrecheckPass: true,
+            });
+          }
+        }
+        for (const sc of synthCases) {
+          const f = writeSyntheticFiles(sc.files);
+          let v;
+          try {
+            v = await verifyTrialArtifacts({
+              skill: slug,
+              task: task as unknown as Record<string, unknown>,
+              reply: sc.reply,
+              replyPresence: sc.reply.trim().length > 0 ? "verified_present" : "verified_empty",
+              sourceDir: f.dir,
+              delta: { added: Object.keys(sc.files ?? {}), changed: [], deleted: [] },
+              precheckPath,
+              timeoutMs,
+              traceDir: options.traceDir,
+              parentEnv: options.parentEnv,
+              meta: { selftest: true, kind: sc.kind },
+            });
+          } finally {
+            f.cleanup();
+          }
+          const g = v.precheckResult;
+          if ((!sc.allowPrecheckPass && !g) || g?.exitCode === 2 || v.reward.infra_error !== null) {
+            hadCrash = true;
+            findings.push({
+              code: g?.record.code ?? "E_VERIFIER",
+              stage: "selftest:" + sc.kind + ":" + task.id,
+              message: sc.kind + " selftest crashed for " + task.id + ": " + (g?.record.message ?? v.grading.failure.reason ?? "verifier error"),
+              fix: g?.record.fix ?? undefined,
+              trace_path: g?.record.trace_path,
+            });
+          } else if ((!sc.allowPrecheckPass && g?.exitCode !== 1) || v.reward.pass || v.reward.reward >= 1.0) {
+            findings.push({
+              code: "E_SELFTEST_VACUOUS",
+              stage: "selftest:" + sc.kind + ":" + task.id,
+              message: sc.failMsg,
+              fix: sc.fix,
+            });
+          }
+        }
       }
 
       twoSidedResults.push({
@@ -1272,6 +1424,13 @@ export function loadPublicEvalPack(
       fix: "Run ./runner/bin/gskills-eval check --skill " + slug + " for details.",
     };
   }
+  const manifestAnsErrs = validateManifestAnswerSource(manifest, manifestPath);
+  if (manifestAnsErrs.length > 0) return { ok: false, exitCode: 2, ...manifestAnsErrs[0]! };
+  const authoredSidecar = readAuthoredSidecar(evalsDir);
+  if (!authoredSidecar.ok) {
+    return { ok: false, exitCode: 2, code: authoredSidecar.code, message: authoredSidecar.message, fix: authoredSidecar.fix };
+  }
+  const manifestDefaultAnswerSource = isAnswerSource(manifest.default_answer_source) ? manifest.default_answer_source : undefined;
   const tasks: CoLocatedTask[] = [];
   for (const ref of manifest.tasks) {
     const relFile = typeof ref?.file === "string" ? ref.file.trim() : "";
@@ -1344,7 +1503,18 @@ export function loadPublicEvalPack(
         fix: frontierValid.fix,
       };
     }
-    tasks.push({ ...parsed, ...(ref.safety || parsed.safety ? { safety: true } : {}) });
+    const materialized: CoLocatedTask = {
+      ...parsed,
+      ...(parsed.answer_source === undefined && manifestDefaultAnswerSource !== undefined ? { answer_source: manifestDefaultAnswerSource } : {}),
+      ...(ref.safety || parsed.safety ? { safety: true } : {}),
+    };
+    const answerValid = validateAnswerSource(materialized as unknown as Record<string, unknown>, file, {
+      sidecarEntry: authoredSidecar.tasks[materialized.id] ?? null,
+    });
+    if (!answerValid.ok) {
+      return { ok: false, code: answerValid.code, exitCode: 2, message: answerValid.message, fix: answerValid.fix };
+    }
+    tasks.push(materialized);
   }
   return {
     ok: true,
@@ -1590,10 +1760,11 @@ export function stagePublicEvalPack(
 
   const hasFixtures = fixtures.length > 0;
   const compiledTasks = pack.tasks.map((t) => {
-    const existingSetup = typeof (t as Record<string, unknown>).setup === "string" ? String((t as Record<string, unknown>).setup).trim() : "";
+    const tRec = t as unknown as Record<string, unknown>;
+    const existingSetup = typeof tRec.setup === "string" ? String(tRec.setup).trim() : "";
     const fixtureCopy = hasFixtures ? 'cp -R "$SKILL_EVAL_FIXTURES/fixtures" ./fixtures' : "";
     const setup = fixtureCopy && existingSetup ? fixtureCopy + " && (" + existingSetup + ")" : fixtureCopy || existingSetup || undefined;
-    const existingCheck = typeof (t as Record<string, unknown>).check === "string" ? String((t as Record<string, unknown>).check).trim() : "";
+    const existingCheck = typeof tRec.check === "string" ? String(tRec.check).trim() : "";
     // Tasks graded solely by host-side evals/precheck.mjs use PRECHECK_PLACEHOLDER_CHECK so upstream
     // vacuity checks (no-op and safety mutant controls) see a clean exit-1 fail rather than VACUOUS_CHECK,
     // while checkSkillEvals selftest proves precheck.mjs rejects planted-bug mutants and host-exec runs precheck.mjs.
