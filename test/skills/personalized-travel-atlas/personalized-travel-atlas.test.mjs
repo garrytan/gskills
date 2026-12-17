@@ -274,6 +274,12 @@ describe('personalized-travel-atlas: clean-checkout portability, v1.4.1 invarian
     expect(prodMd).not.toContain('${GSKILLS_STATE_ROOT');
     expect(prodMd).toContain('standalone_explicit');
     expect(prodMd).toContain('lib/gbrain-bin.mjs');
+    expect(prodMd).toContain('configured_unavailable');
+    expect(prodMd).toContain('ATLAS_BRAIN_UNAVAILABLE');
+    expect(prodMd).toContain('GSKILLS_REMOTE_LAUNCHER_BROKEN');
+    expect(prodMd).toContain('never downgrade to `standalone_unconfigured`');
+    expect(skillMd).toContain('configured_unavailable');
+    expect(skillMd).toContain('ATLAS_BRAIN_UNAVAILABLE');
     expect(prodMd).toContain('remote_capabilities');
     expect(prodMd).toContain('guide-report.json');
     expect(prodMd).toContain('guide.pdf');
