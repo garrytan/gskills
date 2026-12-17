@@ -191,6 +191,8 @@ export interface FailureClassification {
   model_failure: boolean;
   excluded_from_model_pass_rate: boolean;
   reason: string | null;
+  judge_format_error?: boolean;
+  unjudged_error?: boolean;
 }
 
 export interface TrialFailureInput {
@@ -249,7 +251,7 @@ export function detectEmpty200OrThinkingCap(input: TrialFailureInput): { detecte
   if (input.empty_200 === true) {
     return { detected: true, reason: "empty HTTP 200 completion returned no visible content" };
   }
-  if (input.outcome_state === "incomplete:output_cap" || input.termination?.code === "E_OUTPUT_CAP") {
+  if (input.outcome_state === "incomplete:output_cap" || input.termination?.code === "E_OUTPUT_CAP" || String(input.termination?.kind ?? "").toLowerCase() === "output_cap") {
     return { detected: true, reason: "session stopped at output/thinking token cap (E_OUTPUT_CAP)" };
   }
   const stopClass = String(input.provider_stop?.class ?? "").toLowerCase();
@@ -452,11 +454,13 @@ export function classifyTrialFailure(input: TrialFailureInput): FailureClassific
     termCode === "E_VERIFIER" ||
     termCode === "E_PRECHECK_ERROR"
   ) {
+    const isJudgeFormat = state === "incomplete:judge_format" && (!termKind || termKind === "completed") && termCode !== "E_VERIFIER" && termCode !== "E_PRECHECK_ERROR";
     return {
       infra_error: "sandbox_or_verifier_error",
       model_failure: false,
       excluded_from_model_pass_rate: true,
-      reason: detailText || "verifier or judge format error (" + (state || termCode) + ")",
+      reason: detailText || "verifier or judge format error (" + (isJudgeFormat ? state : termCode || (state === "incomplete:judge_format" ? termKind : state)) + ")",
+      ...(isJudgeFormat ? { judge_format_error: true } : {}),
     };
   }
 
