@@ -3466,3 +3466,97 @@ Apply non-routing pre-landing review hardening fixes inside `packages/core/` and
 On the clean commit containing this amendment (preserving `v4-gate-bridge-15` and all prior counted runs verbatim), run both `--counted --engine core` installations on rebuilt `@gskills/core@1.2.0+r4` (`engine_sha256` `fdef4814e1b555b25c0e7023549cfecd3c08ea2a0137453abb6f24d1e82353f0`) paired against Amendment 179 (`--previous bench/results/v4-gate-bridge-15` and `--previous bench/results/v4-gate-bridge-15-all-sets`) with pinned `gbrain@54bee78af91a/skills` (subtree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`) and pinned installed `gstack` `50cc296700977b64c8c37ac0dbcb7e6250d1f302`, `--gskills skills`, all 3,008 rows, all four standard setups, `--parity 40`, `--replay`, and no model router (`$0` API spend). Write default to `bench/results/v4-gate-bridge-16` (`--label v4-gate-bridge-16`) and all-sets to `bench/results/v4-gate-bridge-16-all-sets` (`--label v4-gate-bridge-16-all-sets --sets all`).
 
 Require both 3-point wave gates (exit 0 or 3), `40/40` parity with 0 errors across all 8 setups, qualification, exit `0` from `bun bench/gate.ts bench/results/v4-gate-bridge-16 --sets-dir bench/results/v4-gate-bridge-16-all-sets --bridge-base bench/results/v4-gate-bridge-15 --bridge-all-sets bench/results/v4-gate-bridge-15-all-sets` (`16/16` cells pass, expecting `0` rows moved), and exit `0` from `bun bench/recount.ts`. Upon passing, archive `core-1.2.0-r4-bbcbb0369724` into `archived_epochs[]`, append the closed `v4-gate-bridge-15 -> v4-gate-bridge-16` carry segment to `segments[]`, advance `bench/gate.json` baseline to `v4-gate-bridge-16` and `v4-gate-bridge-16-all-sets`, add `reset('v4-gate-bridge-15', 'v4-gate-bridge-16', { heading: 'Amendment 180', filterCurrentRows: false })` to `bench/recount.ts`, update `bench/README.md` and `test/bench/{gate,prereg,recount}.test.ts` (`2,078` to `2,090`), and commit the receipts, summaries, and slimmed held-out rows preserving the measured commit.
+
+## Amendment 181 (2026-12-17): Optional local CSS precheck in visual-design-eval and encoder/timeline checks in video-clip
+
+Everything above this heading and all prior measurements stay unchanged. This amendment precedes both Amendment 181 counted runs. No held-out row was opened or scored to write it.
+
+### Scope
+
+Add optional, local-only preflight tools to two optional skills while leaving `skills/page-layout/`, `sets.json`, `coverage/gbrain-skills.json`, `packages/core/`, `lib/core/`, and all 56 default skills unchanged:
+
+1. **`skills/visual-design-eval/` and shared CSS check helpers:** add standalone static precheck `skills/visual-design-eval/scripts/css-precheck.mjs`, `skills/visual-design-eval/ERRORS.md`, optional invocation guidance in `skills/visual-design-eval/SKILL.md`, static-only CLI wrapper `lib/css-check.mjs`, opt-in `keepStrongest = false` support in `lib/css-audit.mjs` (preserving existing default behavior), and unit tests in `test/skills/visual-design-eval/css-precheck.test.mjs`.
+2. **`skills/video-clip/`:** add offline encoder capability probe `skills/video-clip/scripts/probe-encoder.mjs`, offline cut-sheet validator and SVG strip preview `skills/video-clip/scripts/timeline-pack.mjs`, `skills/video-clip/ERRORS.md`, optional invocation guidance in `skills/video-clip/SKILL.md`, and unit tests in `test/skills/video-clip/local-checks.test.mjs`.
+3. **Preserved branch history:** earlier pre-narrowing runs on this branch (`local-checks-v4`, `local-checks-v4-all-sets`, `local-checks-v4-r2`, `local-checks-v4-r2-all-sets`) remain archived untouched under `bench/results/`; all `skills/page-layout/` edits from earlier commits on this branch are dropped.
+
+Because `skills/visual-design-eval/SKILL.md` and `skills/video-clip/SKILL.md` are counted routing inputs, run a counted pair after committing this amendment.
+
+### Counted runs and decision rule
+
+On the clean commit containing this amendment (preserving all prior counted runs verbatim), run both `--counted --engine core` installations on unchanged `@gskills/core@1.2.0+r4` (`engine_sha256` `fdef4814e1b555b25c0e7023549cfecd3c08ea2a0137453abb6f24d1e82353f0`) paired against Amendment 180 (`--previous bench/results/v4-gate-bridge-16` and `--previous bench/results/v4-gate-bridge-16-all-sets`) with pinned `gbrain@54bee78af91a/skills` (subtree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`) and pinned installed `gstack` `50cc296700977b64c8c37ac0dbcb7e6250d1f302`, `--gskills skills`, all 3,008 rows, all four standard setups, `--parity 40`, `--replay`, and no model router (`$0` external API spend). Archive `local-checks-v4-r3` and `local-checks-v4-r3-all-sets` (`--sets all`) under `bench/results/`.
+
+Require both 3-point wave gates (exit 0 or 3; report release bars separately), `40/40` parity with 0 errors across all 8 setups, both receipts qualified, `bun bench/gate.ts bench/results/local-checks-v4-r3 --sets-dir bench/results/local-checks-v4-r3-all-sets` passing all 16 cells including carry against the unchanged `v4-gate-bridge-16` / `v4-gate-bridge-16-all-sets` baseline (1.00-point cumulative limit), and exit 0 from `bun bench/recount.ts`. Preserve all measured commits and update the preregistration hash and recount inventory test (`2,090` on `main`, `2,114` with preserved branch runs, `2,126` after archiving Amendment 181).
+
+## Amendment 182 (2026-12-17): FFmpeg 8+ filter-flag width fix in probe-encoder.mjs and spacingGridPx validation in lib/css-check.mjs
+
+Everything above this heading and all prior measurements stay unchanged. This amendment precedes both Amendment 182 counted runs. No held-out row was opened or scored to write it.
+
+### Scope
+
+Apply targeted pre-landing review hardening without changing any `SKILL.md`, `sets.json`, `coverage/gbrain-skills.json`, `packages/core/`, `lib/core/`, or default skill:
+- `skills/video-clip/scripts/probe-encoder.mjs`: accept both 2-character (FFmpeg 8.0+) and 3-character (FFmpeg <=7.1) filter flag columns (`[A-Z.]{2,3}`) when reading `ffmpeg -filters`.
+- `lib/css-check.mjs`: reject `spacingGridPx <= 0` during config validation before linting (preventing `NaN` modulo results).
+- `test/skills/video-clip/local-checks.test.mjs` and `test/skills/visual-design-eval/css-precheck.test.mjs`: add regression tests for FFmpeg 8+ 2-character filter flags, missing encoders, timeline duration/aliasing/usage guards, zero `spacingGridPx`, and exit codes `0`/`3`/`2`.
+
+Because `skills/video-clip/scripts/probe-encoder.mjs` sits inside `GATE_INPUTS`, run a follow-up counted pair after committing this amendment.
+
+### Counted runs and decision rule
+
+On the clean commit containing this amendment, run both `--counted --engine core` installations on unchanged `@gskills/core@1.2.0+r4` (`engine_sha256` `fdef4814e1b555b25c0e7023549cfecd3c08ea2a0137453abb6f24d1e82353f0`) paired against Amendment 181 (`--previous bench/results/local-checks-v4-r3` and `--previous bench/results/local-checks-v4-r3-all-sets`) with pinned `gbrain@54bee78af91a/skills` (`b018ddb3bbef6c9522c19d3b5d90496a1d443808`) and pinned installed `gstack` `50cc296700977b64c8c37ac0dbcb7e6250d1f302`, `--gskills skills`, all 3,008 rows, all four standard setups, `--parity 40`, `--replay`, and no model router (`$0` external API spend). Archive `local-checks-v4-r4` and `local-checks-v4-r4-all-sets` (`--sets all`) under `bench/results/`.
+
+Require both 3-point wave gates (exit 0 or 3; expecting 0 rows moved vs Amendment 181), `40/40` parity with 0 errors across all 8 setups, qualification, `bun bench/gate.ts bench/results/local-checks-v4-r4 --sets-dir bench/results/local-checks-v4-r4-all-sets` passing all 16 cells including carry against `v4-gate-bridge-16` / `v4-gate-bridge-16-all-sets`, and exit 0 from `bun bench/recount.ts`. Preserve all measured commits and update the preregistration hash and recount inventory test (`2,126` to `2,138`).
+
+## Amendment 183 (2026-12-17): Merge latest main and refresh counted core runs for essay-review consent and release tree batching
+
+Everything above this heading and all prior measurements stay unchanged. This amendment precedes both counted runs. No held-out row was opened or scored to write it.
+
+### Historical records (2026-12-17)
+
+Nine earlier essay-review consent measurements used branch-local numbers that were independently assigned on main. The public amendments above are unchanged. These records are preserved for recounting only, not as evidence for this gate or as the previous pair. Each digest is the SHA-256 of `bench/PREREG.md` at the measured commit; each result path also has an `-all-sets` partner.
+
+| Superseded local number | Measured commit | Preregistration digest | Result path and archive commit |
+| --- | --- | --- | --- |
+| 164 | `98d25e5f0e518f8cd13e88a67220d853be35bb55` | `a50aed69cdcf01b1f9754f415989f5cdca9ce5dddd211d456c0bb22b3de391d5` | `bench/results/essay-review-consent-v4` at `d6571e0b17492e165a7c2ccb562ebb43bb6ab548` |
+| 165 | `a8451db6fd5725b4f07bace48364c53cddf15d25` | `65230e41ff7aa25df9e15e91118a01b9cf4294774dcd13be70630153fb35b222` | `bench/results/essay-review-consent-v4-r2` at `90918bec0547c7581b8892c2a11922e0805a4e2a` |
+| 167 | `2040af24f00c5bae286e3b4e1c4ce1af677229a1` | `b7b0018a7ff8376a75e9ec9a2c34b00874a4fe986d918a3e540cb41d1fa33e20` | `bench/results/essay-review-consent-v4-r3` at `0fe34ea00c64f09f937010e444863796ee4d62b2` |
+| 168 | `0038d460a2cd69792fa7149a5bb1bc5564610768` | `f986e7a8862646e361484e8360c20cedeaff0bb55c58657eebae43435a0b2198` | `bench/results/essay-review-consent-v4-r4` at `0697176aeaa0525ea738e2c31ee89317dbe0b789` |
+| 169 | `6501cf82d7efc26a58aae0bfb171db827a7bb5cf` | `4d07984a8d1552583046e6e5ebcd3865be84fce0f17469f95fc402b18b48725f` | `bench/results/essay-review-consent-v4-r5` at `c6880af83c54e47f296df9f5900eb62aa9f885d8` |
+| 170 | `d14e0c670142556ef2465dae4faa3f3af9ad725d` | `79a8cb96783a46fdb62789306440c8da09b1f83319bdb5da271e4a57452570f1` | `bench/results/essay-review-consent-v4-r6` at `8074def936070fff899767edf09fed8143c86511` |
+| 179 | `8d182e67ec216af9b63f64098537dd353148c9c4` | `657f892d5434117043052f0c7fc4a6875bd498a24614e27d138b2a4642c526b8` | `bench/results/essay-review-consent-v4-r7` at `57d6180175c0da14189ad55633ea119001e4ed00` |
+| 181 | `5df0ce52c4881544d64c60c02bf370ebf74c0b0e` | `d8c483719486dd4b6d0337c689a13e1065f1807729b7ad9f19c1692c8f4fdb19` | `bench/results/essay-review-consent-v4-r8` at `1774fa6cfce4b5aa3a2f9fa9165f17837da5eb15` |
+| 182 | `269ea498d593fef8286858008d505a72a6388f9a` | `83de14f47e18c1ac6d50d1d91ee31faba7adf144962e50650ac3db244cbdadde` | `bench/results/essay-review-consent-v4-r9` at `f0c6bdfb228a08645f28db34af6dafbf846bf7fd` |
+
+### Scope
+
+Merge `main` at `455bd8427e4a` (56 default / 175 total catalog skills through Amendment 182, unchanged `@gskills/core@1.2.0+r4` with `engine_sha256` `fdef4814e1b555b25c0e7023549cfecd3c08ea2a0137453abb6f24d1e82353f0`, active `bench/gate.json` baseline `v4-gate-bridge-16` / `v4-gate-bridge-16-all-sets`, and latest counted `main` pair `local-checks-v4-r4` / `local-checks-v4-r4-all-sets`) into the essay-review consent branch while keeping strictly the essay-review consent, redaction, live-revocation, completion-contract, symlink/lock safety, review-hardening, and release tree batching changes:
+- `lib/models.mjs`: support prepared-request binding for `essay-review` (including skipping roster `model.images` rejection when `preparedRequest` is supplied so pre-serialized request envelopes stay bound to their pinned bytes), affirmative provider completion contracts, single-retry limits on safe transient statuses (`429`/`503`/`529`), redirect/credential hygiene, and scrubbed diagnostics without altering ordinary caller contracts.
+- `skills/essay-review/SKILL.md`: bump to `version: 2.0.0` and document the two-step `--plan` / explicit-consent workflow, eight-hex-digit confirmation digest, redaction markers, live revocation, and retry/output safety rules (frontmatter description, proactive mode, and trigger lines unchanged).
+- `skills/essay-review/scripts/review.mjs`: enforce fail-closed live consent bound to the serialized request plan, HTML-comment stripping and linear quoted/fenced scanning before balanced private-marker redaction (ignoring short non-prose citation labels while rejecting malformed/nested prose tags), linear exact-echo scrubbing with isolated redacted/scrubbed `secretOutput` payloads across model selection, labels, records, and `--out` summaries, exact `v.served === id` pass-through in `dispatch`, live revocation/expiry checks before each send and write, safe output directory/lock handling without symlink traversal, and affirmative completion verification before publishing reviews.
+- `lib/install/release.mjs` and `test/install/release.test.mjs`: chunk `git cat-file --batch` reads in `writeTree` at 128 MiB (`WRITE_TREE_BATCH_BYTES` / `batchTreeEntries`) so release tree assembly stays below the 512 MiB `spawnSync` buffer cap.
+- `test/lib/models.test.mjs` and `test/skills/essay-review/essay-review.test.mjs`: verify all consent, redaction, revocation, echo-scrubbing, retry, completion, and filesystem safety controls offline.
+
+`sets.json`, `brain-modes.json`, `coverage/`, `packages/core/`, `lib/core/`, all other skills (preserving Amendment 181 and 182 changes to `skills/visual-design-eval/` and `skills/video-clip/` from `main`), benchmark rows under `bench/rows/` and `bench/routing/`, and `bench/gate.json` baselines stay unchanged from `main` (`455bd8427e4a`). Because `skills/essay-review/SKILL.md` and `skills/essay-review/scripts/review.mjs` sit inside `GATE_INPUTS` and `main` advanced to Amendment 182 (`455bd8427e4a`), run a fresh counted pair on this merged commit paired against `local-checks-v4-r4` / `local-checks-v4-r4-all-sets`.
+
+### Counted runs and decision rule
+
+On the clean commit containing this amendment, run both `--counted --engine core` installations with `--gskills skills`, all 3,008 rows, all four standard setups, `--parity 40 --replay`, no model router, and no paid calls. Keep `@gskills/core@1.2.0+r4` (`fdef4814e1b555b25c0e7023549cfecd3c08ea2a0137453abb6f24d1e82353f0`), GBrain `54bee78af91a07f14aee87af707d9a72a7592f32` skills tree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`, and installed gstack profiles `50cc296700977b64c8c37ac0dbcb7e6250d1f302`. Pair with `--previous bench/results/local-checks-v4-r4` and its `-all-sets` partner. Archive `essay-review-consent-v4-r10` and `essay-review-consent-v4-r10-all-sets` (`--sets all`) under `bench/results/`.
+
+Require both 3-point wave gates (exit 0 or 3; report release bars separately), 40/40 parity with no errors in every setup, both receipts qualified, and `bun bench/gate.ts bench/results/essay-review-consent-v4-r10 --sets-dir bench/results/essay-review-consent-v4-r10-all-sets` passing all 16 cells including carry against the unchanged `v4-gate-bridge-16` pair (1.00 point cumulative limit). Require exit 0 from `bun bench/recount.ts`. Preserve all measured commits and update the preregistration hash and inventory tests (`2,246` before archiving, to `2,258` after archiving).
+
+## Amendment 184 (2026-12-17): Canonicalize macOS root-owned /tmp and /var ancestor symlinks in essay-review output validation
+
+Everything above this heading and all prior measurements stay unchanged. This amendment was written before the Amendment 184 counted runs it describes and applies to runs after it. No held-out row was opened or scored to write it.
+
+### Scope
+
+Pre-landing review of `d35ea6e7d108` found that `checkedOutput` in `skills/essay-review/scripts/review.mjs` rejected valid macOS output paths under `/tmp/...` and `/var/...` (including `os.tmpdir()`) because `/tmp` and `/var` are root-owned OS symlinks to `/private/tmp` and `/private/var`. Fix this cleanly without relaxing symlink protection:
+- `skills/essay-review/scripts/review.mjs`: export and update `checkedOutput` so on macOS (`process.platform === "darwin"`) only a depth-1 root-owned `/tmp` or `/var` ancestor symlink with a non-`..` descendant segment, root-owned `/private` and `/private/{tmp,var}` directories, and matching `realpath` is canonicalized to `/private/tmp` or `/private/var` before strictly validating every subsequent path component with `lstatSync`; bare `/tmp`/`/var`, non-macOS platforms, non-root or tampered links, relative paths, and any user symlink below `/tmp` or `/var` continue to fail closed.
+- `test/skills/essay-review/essay-review.test.mjs`: add offline regression tests for `checkedOutput` covering macOS `/tmp` and `/var` canonicalization and all fail-closed rejection cases.
+
+`skills/essay-review/SKILL.md`, `sets.json`, `brain-modes.json`, `coverage/`, `packages/core/`, `lib/core/`, all other skills, benchmark rows under `bench/rows/` and `bench/routing/`, and `bench/gate.json` baselines stay unchanged from `d35ea6e7d108`. Because `skills/essay-review/scripts/review.mjs` sits inside `GATE_INPUTS`, run a fresh counted pair on this post-fix commit paired against `essay-review-consent-v4-r10` / `essay-review-consent-v4-r10-all-sets`.
+
+### Counted runs and decision rule
+
+On the clean commit containing this amendment, run both `--counted --engine core` installations with `--gskills skills`, all 3,008 rows, all four standard setups, `--parity 40 --replay`, no model router, and no paid calls. Keep `@gskills/core@1.2.0+r4` (`fdef4814e1b555b25c0e7023549cfecd3c08ea2a0137453abb6f24d1e82353f0`), GBrain `54bee78af91a07f14aee87af707d9a72a7592f32` skills tree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`, and installed gstack profiles `50cc296700977b64c8c37ac0dbcb7e6250d1f302`. Pair with `--previous bench/results/essay-review-consent-v4-r10` and its `-all-sets` partner. Archive `essay-review-consent-v4-r11` and `essay-review-consent-v4-r11-all-sets` (`--sets all`) under `bench/results/`.
+
+Require both 3-point wave gates (exit 0 or 3; report release bars separately), 40/40 parity with no errors in every setup, both receipts qualified, and `bun bench/gate.ts bench/results/essay-review-consent-v4-r11 --sets-dir bench/results/essay-review-consent-v4-r11-all-sets` passing all 16 cells including carry against the unchanged `v4-gate-bridge-16` pair (1.00 point cumulative limit). Require exit 0 from `bun bench/recount.ts`. Preserve all measured commits and update the preregistration hash and inventory tests (`2,258` before archiving, to `2,270` after archiving).

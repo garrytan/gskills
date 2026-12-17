@@ -71,6 +71,7 @@ Every install writes a journal to `~/.gskills/install-journal.json` before it ch
 | GSKILLS_PLUGIN_EDIT_CONFLICT | 3 | none | 0 |
 | GSKILLS_NOT_INSTALLED | 1 | none | 0 |
 | GSKILLS_ROLLBACK_BLOCKED | 1 | none | 0 |
+| GSKILLS_ROLLBACK_BUSY | 1 | none | 3 |
 | GSKILLS_USAGE | 2 | none | 0 |
 | GSKILLS_GUARD_BUSY | 1 | none | 3 |
 | GSKILLS_GUARD_PARTIAL | 3 | partial | 0 |
@@ -345,6 +346,12 @@ Some files changed after gskills last wrote them, so restoring them would lose t
 When the install merged a new release into skills you edited, a rollback puts each back as it was before the install, as a new version in your history in `~/.gskills/mine`, with the version its edit started from. If you saved a version of such a skill after the install, or changed its folder inside `~/.gskills/mine` by hand without committing, the rollback stops and names them (`<commit> <subject>`), since it would put the version from before the merge over them. `gskills rollback --force` rolls back anyway: the later versions stay in your history (`gskills mine log <skill>`), so nothing is lost. If that history is gone (or git is), the rollback stops too, and `--force` puts the installed files back and leaves the history as it is.
 
 On OpenClaw a rollback also stops, changing nothing, when OpenClaw's `skills.load.extraDirs` names gskills' folder in a way the install didn't write or print, so gskills can't tell who added that entry; the fix line gives the command that takes it out. When a rollback removes gskills' folder and the list still names it because the entry was there before the install, the rollback finishes and prints the command that takes that entry out. For linked-plugin rollback or detach, gskills verifies `gskills-skill-resolver` ownership across `plugins.installs`, `plugins.load.paths`, `extensions/`, and `openclaw plugins inspect`; when a separate plugin owns that id or ownership cannot be verified (for example, unreadable manifests or a CLI timeout, which is retryable with `retries: 2`), non-forced rollback stops without modifying or uninstalling it and never recommends uninstalling the separate plugin.
+
+For `skill-index/<catalog>` directories, rollback ignores ephemeral regular markers (`stat-check`, `stale.stamp`, `build.log`, and their temp files) and allows verified resolver-generated index rebuilds for the catalog's recorded `source.kind` while protecting `source.json` byte-for-byte. Tampered `source.json`, user-edited or unexpected files, symlinks, or invalid index artifacts still fail closed with `GSKILLS_ROLLBACK_BLOCKED`. Whenever any required backup is missing or unreadable, rollback fails closed without suggesting `--force`.
+
+## gskills_rollback_busy
+
+A skill-index catalog's `O_EXCL` build lease (`skill-index/<catalog>/lock`) stayed held by another process (or the catalog directory was concurrently removed/replaced) past rollback's bounded wait. Wait for the active catalog index build to finish and re-run `gskills rollback` (`retries: 3`). If the failure occurs before `P1`, nothing was changed (`side: none`); if it occurs mid-rollback at `P3`, earlier rollback steps stay recorded in the install journal (`side: partial`) and re-running `gskills rollback` (never `--resume`) finishes cleanly.
 
 ## gskills_usage
 
