@@ -3466,3 +3466,42 @@ Apply non-routing pre-landing review hardening fixes inside `packages/core/` and
 On the clean commit containing this amendment (preserving `v4-gate-bridge-15` and all prior counted runs verbatim), run both `--counted --engine core` installations on rebuilt `@gskills/core@1.2.0+r4` (`engine_sha256` `fdef4814e1b555b25c0e7023549cfecd3c08ea2a0137453abb6f24d1e82353f0`) paired against Amendment 179 (`--previous bench/results/v4-gate-bridge-15` and `--previous bench/results/v4-gate-bridge-15-all-sets`) with pinned `gbrain@54bee78af91a/skills` (subtree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`) and pinned installed `gstack` `50cc296700977b64c8c37ac0dbcb7e6250d1f302`, `--gskills skills`, all 3,008 rows, all four standard setups, `--parity 40`, `--replay`, and no model router (`$0` API spend). Write default to `bench/results/v4-gate-bridge-16` (`--label v4-gate-bridge-16`) and all-sets to `bench/results/v4-gate-bridge-16-all-sets` (`--label v4-gate-bridge-16-all-sets --sets all`).
 
 Require both 3-point wave gates (exit 0 or 3), `40/40` parity with 0 errors across all 8 setups, qualification, exit `0` from `bun bench/gate.ts bench/results/v4-gate-bridge-16 --sets-dir bench/results/v4-gate-bridge-16-all-sets --bridge-base bench/results/v4-gate-bridge-15 --bridge-all-sets bench/results/v4-gate-bridge-15-all-sets` (`16/16` cells pass, expecting `0` rows moved), and exit `0` from `bun bench/recount.ts`. Upon passing, archive `core-1.2.0-r4-bbcbb0369724` into `archived_epochs[]`, append the closed `v4-gate-bridge-15 -> v4-gate-bridge-16` carry segment to `segments[]`, advance `bench/gate.json` baseline to `v4-gate-bridge-16` and `v4-gate-bridge-16-all-sets`, add `reset('v4-gate-bridge-15', 'v4-gate-bridge-16', { heading: 'Amendment 180', filterCurrentRows: false })` to `bench/recount.ts`, update `bench/README.md` and `test/bench/{gate,prereg,recount}.test.ts` (`2,078` to `2,090`), and commit the receipts, summaries, and slimmed held-out rows preserving the measured commit.
+
+## Amendment 181 (2026-12-17): Optional local CSS precheck in visual-design-eval and encoder/timeline checks in video-clip
+
+Everything above this heading and all prior measurements stay unchanged. This amendment precedes both Amendment 181 counted runs. No held-out row was opened or scored to write it.
+
+### Scope
+
+Add optional, local-only preflight tools to two optional skills while leaving `skills/page-layout/`, `sets.json`, `coverage/gbrain-skills.json`, `packages/core/`, `lib/core/`, and all 56 default skills unchanged:
+
+1. **`skills/visual-design-eval/` and shared CSS check helpers:** add standalone static precheck `skills/visual-design-eval/scripts/css-precheck.mjs`, `skills/visual-design-eval/ERRORS.md`, optional invocation guidance in `skills/visual-design-eval/SKILL.md`, static-only CLI wrapper `lib/css-check.mjs`, opt-in `keepStrongest = false` support in `lib/css-audit.mjs` (preserving existing default behavior), and unit tests in `test/skills/visual-design-eval/css-precheck.test.mjs`.
+2. **`skills/video-clip/`:** add offline encoder capability probe `skills/video-clip/scripts/probe-encoder.mjs`, offline cut-sheet validator and SVG strip preview `skills/video-clip/scripts/timeline-pack.mjs`, `skills/video-clip/ERRORS.md`, optional invocation guidance in `skills/video-clip/SKILL.md`, and unit tests in `test/skills/video-clip/local-checks.test.mjs`.
+3. **Preserved branch history:** earlier pre-narrowing runs on this branch (`local-checks-v4`, `local-checks-v4-all-sets`, `local-checks-v4-r2`, `local-checks-v4-r2-all-sets`) remain archived untouched under `bench/results/`; all `skills/page-layout/` edits from earlier commits on this branch are dropped.
+
+Because `skills/visual-design-eval/SKILL.md` and `skills/video-clip/SKILL.md` are counted routing inputs, run a counted pair after committing this amendment.
+
+### Counted runs and decision rule
+
+On the clean commit containing this amendment (preserving all prior counted runs verbatim), run both `--counted --engine core` installations on unchanged `@gskills/core@1.2.0+r4` (`engine_sha256` `fdef4814e1b555b25c0e7023549cfecd3c08ea2a0137453abb6f24d1e82353f0`) paired against Amendment 180 (`--previous bench/results/v4-gate-bridge-16` and `--previous bench/results/v4-gate-bridge-16-all-sets`) with pinned `gbrain@54bee78af91a/skills` (subtree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`) and pinned installed `gstack` `50cc296700977b64c8c37ac0dbcb7e6250d1f302`, `--gskills skills`, all 3,008 rows, all four standard setups, `--parity 40`, `--replay`, and no model router (`$0` external API spend). Archive `local-checks-v4-r3` and `local-checks-v4-r3-all-sets` (`--sets all`) under `bench/results/`.
+
+Require both 3-point wave gates (exit 0 or 3; report release bars separately), `40/40` parity with 0 errors across all 8 setups, both receipts qualified, `bun bench/gate.ts bench/results/local-checks-v4-r3 --sets-dir bench/results/local-checks-v4-r3-all-sets` passing all 16 cells including carry against the unchanged `v4-gate-bridge-16` / `v4-gate-bridge-16-all-sets` baseline (1.00-point cumulative limit), and exit 0 from `bun bench/recount.ts`. Preserve all measured commits and update the preregistration hash and recount inventory test (`2,090` on `main`, `2,114` with preserved branch runs, `2,126` after archiving Amendment 181).
+
+## Amendment 182 (2026-12-17): FFmpeg 8+ filter-flag width fix in probe-encoder.mjs and spacingGridPx validation in lib/css-check.mjs
+
+Everything above this heading and all prior measurements stay unchanged. This amendment precedes both Amendment 182 counted runs. No held-out row was opened or scored to write it.
+
+### Scope
+
+Apply targeted pre-landing review hardening without changing any `SKILL.md`, `sets.json`, `coverage/gbrain-skills.json`, `packages/core/`, `lib/core/`, or default skill:
+- `skills/video-clip/scripts/probe-encoder.mjs`: accept both 2-character (FFmpeg 8.0+) and 3-character (FFmpeg <=7.1) filter flag columns (`[A-Z.]{2,3}`) when reading `ffmpeg -filters`.
+- `lib/css-check.mjs`: reject `spacingGridPx <= 0` during config validation before linting (preventing `NaN` modulo results).
+- `test/skills/video-clip/local-checks.test.mjs` and `test/skills/visual-design-eval/css-precheck.test.mjs`: add regression tests for FFmpeg 8+ 2-character filter flags, missing encoders, timeline duration/aliasing/usage guards, zero `spacingGridPx`, and exit codes `0`/`3`/`2`.
+
+Because `skills/video-clip/scripts/probe-encoder.mjs` sits inside `GATE_INPUTS`, run a follow-up counted pair after committing this amendment.
+
+### Counted runs and decision rule
+
+On the clean commit containing this amendment, run both `--counted --engine core` installations on unchanged `@gskills/core@1.2.0+r4` (`engine_sha256` `fdef4814e1b555b25c0e7023549cfecd3c08ea2a0137453abb6f24d1e82353f0`) paired against Amendment 181 (`--previous bench/results/local-checks-v4-r3` and `--previous bench/results/local-checks-v4-r3-all-sets`) with pinned `gbrain@54bee78af91a/skills` (`b018ddb3bbef6c9522c19d3b5d90496a1d443808`) and pinned installed `gstack` `50cc296700977b64c8c37ac0dbcb7e6250d1f302`, `--gskills skills`, all 3,008 rows, all four standard setups, `--parity 40`, `--replay`, and no model router (`$0` external API spend). Archive `local-checks-v4-r4` and `local-checks-v4-r4-all-sets` (`--sets all`) under `bench/results/`.
+
+Require both 3-point wave gates (exit 0 or 3; expecting 0 rows moved vs Amendment 181), `40/40` parity with 0 errors across all 8 setups, qualification, `bun bench/gate.ts bench/results/local-checks-v4-r4 --sets-dir bench/results/local-checks-v4-r4-all-sets` passing all 16 cells including carry against `v4-gate-bridge-16` / `v4-gate-bridge-16-all-sets`, and exit 0 from `bun bench/recount.ts`. Preserve all measured commits and update the preregistration hash and recount inventory test (`2,126` to `2,138`).

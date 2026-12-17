@@ -1,5 +1,10 @@
 # Third-party notices
 
+## Optional local checks
+
+The local CSS and video checks are original scripts. The encoder probe asks the
+host media encoder for its feature lists and does not bundle any encoder binary.
+
 ## GBrain
 
 These folders and files are copied unchanged from GBrain (https://github.com/garrytan/gbrain), release v0.60.849.0, and are covered by GBrain's licence below:
