@@ -387,10 +387,12 @@ describe('v1.0.2 legacy backup/digest compatibility and unified catalogDigest re
     // Atomic backupCatalogDir clears stale uncommitted backup/<N> and skips resolver build temps
     const staleBk = path.join(root, 'stale-bk');
     fs.mkdirSync(staleBk, { recursive: true }); fs.writeFileSync(path.join(staleBk, 'index.bin'), 'stale');
+    const bkLock = tryAcquireLease(path.join(catDir, 'lock'), { purpose: 'build', leaseMs: 60_000 });
+    const bkBusy = catchErr(() => backupCatalogDir(catDir, staleBk, { waitMs: 5, pollMs: 2, sleepSync: () => {} }));
+    expect(bkBusy).toMatchObject({ code: 'GSKILLS_RESOLVER_SETUP_FAILED', side: 'none', retries: 2 }); expect(bkBusy.fix ?? '').not.toContain('rollback'); releaseLease(bkLock);
     fs.writeFileSync(path.join(catDir, '.index.bin.tmp-0123456789ab'), 'inflight');
-    backupCatalogDir(catDir, staleBk);
-    expect(fs.existsSync(path.join(staleBk, '.index.bin.tmp-0123456789ab'))).toBe(false);
-    expect(fs.existsSync(path.join(staleBk, 'receipt.json'))).toBe(true);
+    backupCatalogDir(catDir, staleBk); expect(fs.existsSync(path.join(catDir, 'lock'))).toBe(false);
+    expect(fs.existsSync(path.join(staleBk, '.index.bin.tmp-0123456789ab'))).toBe(false); expect(fs.existsSync(path.join(staleBk, 'receipt.json'))).toBe(true);
     fs.rmSync(path.join(catDir, '.index.bin.tmp-0123456789ab'));
     const j = Journal.open(paths); j.touch(catDir);
     writeSkill(skillDir, 'beta', 'Beta v2');
