@@ -393,6 +393,8 @@ describe('v1.0.2 legacy backup/digest compatibility and unified catalogDigest re
     expect(catchErr(() => snapshotCatalogAfter(catDir, { waitMs: 5, pollMs: 2, sleepSync: () => {} }))).toMatchObject({ code: 'GSKILLS_RESOLVER_SETUP_FAILED', side: 'none', retries: 2 }); releaseLease(bkLock);
     fs.symlinkSync('/etc/hosts', path.join(catDir, 'bad-link'));
     expect(catchErr(() => backupCatalogDir(catDir, staleBk))).toMatchObject({ code: 'GSKILLS_RESOLVER_SETUP_FAILED', side: 'none', retries: 0 }); fs.unlinkSync(path.join(catDir, 'bad-link'));
+    fs.mkdirSync(path.join(catDir, 'stat-check'));
+    expect(catchErr(() => backupCatalogDir(catDir, staleBk))).toMatchObject({ code: 'GSKILLS_RESOLVER_SETUP_FAILED', side: 'none', retries: 0 }); fs.rmdirSync(path.join(catDir, 'stat-check'));
     fs.writeFileSync(path.join(catDir, '.index.bin.tmp-0123456789ab'), 'inflight');
     backupCatalogDir(catDir, staleBk); expect(fs.existsSync(path.join(catDir, 'lock'))).toBe(false);
     expect(fs.existsSync(path.join(staleBk, '.index.bin.tmp-0123456789ab'))).toBe(false); expect(fs.existsSync(path.join(staleBk, 'receipt.json'))).toBe(true);
@@ -403,9 +405,8 @@ describe('v1.0.2 legacy backup/digest compatibility and unified catalogDigest re
     j.finish();
     const afterDig = catalogDigest(catDir);
     // restamp guards: BUSY and non-absent null refuse without corrupting journal
-    expect(restamp(paths, catDir, 'busy', afterDig)).toBe(false);
-    expect(restamp(paths, catDir, afterDig, 'busy')).toBe(false);
-    expect(restamp(paths, catDir, afterDig, null)).toBe(false);
+    expect(restamp(paths, catDir, 'busy', afterDig)).toBe(false); expect(restamp(paths, catDir, afterDig, 'busy')).toBe(false);
+    expect(restamp(paths, catDir, afterDig, null)).toBe(false); expect(restamp(paths, catDir, afterDig, 'deadbeef')).toBe(false);
     expect(readJson(paths.journal).touched[0].after).toBe(afterDig);
     const origRec = readJson(path.join(catDir, 'receipt.json')), origIdx = fs.readFileSync(path.join(catDir, 'index.bin')), origPick = fs.readFileSync(path.join(catDir, 'picker.json'));
     writeJson(path.join(catDir, 'receipt.json'), { ...origRec, build: { ...origRec.build, generation: 0 } }); expect(catchErr(() => rollback(paths, { dryRun: true }))?.code).toBe('GSKILLS_ROLLBACK_BLOCKED');
@@ -420,25 +421,19 @@ describe('v1.0.2 legacy backup/digest compatibility and unified catalogDigest re
     const parentSymErr = catchErr(() => rollback(paths, { force: true, onPhase: (p) => ph.push(p) }));
     expect(parentSymErr).toMatchObject({ code: 'GSKILLS_ROLLBACK_BLOCKED', side: 'none' }); expect(parentSymErr.fix ?? '').not.toContain('--force'); expect(ph).toEqual([]); fs.unlinkSync(realSi); fs.renameSync(movedSi, realSi);
     // --force recovers when live catalog path was replaced by a symlink or regular file
-    fs.rmSync(catDir, { recursive: true, force: true }); fs.symlinkSync('/etc/hosts', catDir);
-    expect(() => rollback(paths, { dryRun: true, force: true })).not.toThrow();
-    fs.unlinkSync(catDir); fs.writeFileSync(catDir, 'not-a-dir');
-    rollback(paths, { force: true });
-    expect(readJson(path.join(catDir, 'receipt.json')).catalog.skill_count).toBe(1);
-    // --force removes dir receipt.json, __proto__ file is hashed, catalog_meta: null fails closed, and pre-mutation P3 busy keeps user-edit gate
+    fs.rmSync(catDir, { recursive: true, force: true }); fs.symlinkSync('/etc/hosts', catDir); expect(() => rollback(paths, { dryRun: true, force: true })).not.toThrow();
+    fs.unlinkSync(catDir); fs.writeFileSync(catDir, 'not-a-dir'); rollback(paths, { force: true }); expect(readJson(path.join(catDir, 'receipt.json')).catalog.skill_count).toBe(1);
     const root2 = testDir('cat-p1-dir-rec'), p2 = makeJournalPaths(root2), cat2 = path.join(p2.gskills, 'skill-index', 'codex-user');
     fs.mkdirSync(cat2, { recursive: true }); fs.writeFileSync(path.join(cat2, 'picker.json'), '[]');
-    const j2 = Journal.open(p2); j2.touch(cat2); j2.finish();
-    expect(readJson(p2.journal).touched[0].catalog_meta).toBeNull();
-    fs.writeFileSync(path.join(cat2, '__proto__'), 'user-file');
-    expect(catchErr(() => rollback(p2, { dryRun: true }))?.code).toBe('GSKILLS_ROLLBACK_BLOCKED');
-    fs.unlinkSync(path.join(cat2, '__proto__'));
-    fs.mkdirSync(path.join(cat2, 'receipt.json'));
-    rollback(p2, { force: true });
-    expect(fs.existsSync(path.join(cat2, 'receipt.json'))).toBe(false);
+    const j2 = Journal.open(p2); j2.touch(cat2); j2.finish(); expect(readJson(p2.journal).touched[0].catalog_meta).toBeNull();
+    fs.writeFileSync(path.join(cat2, '__proto__'), 'user-file'); expect(catchErr(() => rollback(p2, { dryRun: true }))?.code).toBe('GSKILLS_ROLLBACK_BLOCKED');
+    fs.unlinkSync(path.join(cat2, '__proto__')); fs.mkdirSync(path.join(cat2, 'receipt.json')); rollback(p2, { force: true }); expect(fs.existsSync(path.join(cat2, 'receipt.json'))).toBe(false);
     const root3 = testDir('cat-s11-premut'), p3 = makeJournalPaths(root3), rt3 = makeRuntime(p3.gskills), c3 = path.join(p3.gskills, 'skill-index', 'openclaw-user'), s3 = path.join(root3, 's.json');
     fs.writeFileSync(s3, JSON.stringify({ skills: [{ id: 'a', name: 'a', description: 'A', triggers: ['a'], body: 'A' }] }));
-    const j3 = Journal.open(p3); j3.touch(c3); await buildSkillIndex({ catalog: 'openclaw-user', fromJson: s3 }, { runtime: rt3 }); j3.finish();
+    const badSym = path.join(p3.gskills, 'skill-index', 'bad-sym'); fs.mkdirSync(path.dirname(badSym), { recursive: true }); fs.symlinkSync('/etc/hosts', badSym);
+    const j3 = Journal.open(p3); expect(catchErr(() => j3.touch(badSym))).toMatchObject({ code: 'GSKILLS_RESOLVER_SETUP_FAILED', retries: 0 }); fs.unlinkSync(badSym);
+    j3.touch(c3); await buildSkillIndex({ catalog: 'openclaw-user', fromJson: s3 }, { runtime: rt3 }); j3.stamp(c3, 'stale-after'); expect(readJson(p3.journal).touched[0].after).toBe('busy');
+    j3.data.touched[0].after = undefined; j3.finish();
     let l3 = null;
     expect(catchErr(() => rollback(p3, { onPhase: (p) => { if (p === ROLLBACK_PHASES.P3_CATALOG_AND_TOUCHED) l3 = tryAcquireLease(path.join(c3, 'lock'), { purpose: 'build', leaseMs: 60_000 }); }, catalogOpts: { waitMs: 5, pollMs: 2, sleepSync: () => {} } }))?.code).toBe('GSKILLS_ROLLBACK_BUSY');
     releaseLease(l3);
