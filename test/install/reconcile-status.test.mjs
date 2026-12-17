@@ -18,45 +18,33 @@ setDefaultTimeout(300_000);
 
 const digestOf = (d) => readSkillSnapshot(d).digest;
 
-function statTree(rootDir, skip = '') {
-  const out = [];
+function statTree(rootDir, skip = '', out = []) {
   const walk = (cur) => {
     const lst = fs.lstatSync(cur, { bigint: true, throwIfNoEntry: false });
     if (!lst) return;
     const rel = path.relative(rootDir, cur) || '.';
     if (skip && (rel === skip || rel.startsWith(skip + '/'))) return;
-    if (lst.isSymbolicLink()) { out.push(rel + '|L|' + fs.readlinkSync(cur)); return; }
-    if (lst.isFile()) { out.push(rel + '|F|' + Number(lst.mode & 0o777n) + '|' + lst.size + '|' + lst.mtimeNs + '|' + sha256(fs.readFileSync(cur))); return; }
-    if (lst.isDirectory()) { out.push(rel + '|D|' + Number(lst.mode & 0o777n)); for (const n of fs.readdirSync(cur).sort()) walk(path.join(cur, n)); }
+    if (lst.isSymbolicLink()) out.push(rel + '|L|' + fs.readlinkSync(cur));
+    else if (lst.isFile()) out.push(rel + '|F|' + Number(lst.mode & 0o777n) + '|' + lst.size + '|' + lst.mtimeNs + '|' + sha256(fs.readFileSync(cur)));
+    else if (lst.isDirectory()) { out.push(rel + '|D|' + Number(lst.mode & 0o777n)); for (const n of fs.readdirSync(cur).sort()) walk(path.join(cur, n)); }
   };
-  walk(rootDir);
-  return out;
+  walk(rootDir); return out;
 }
-
 function freezeWritable(dir, saved = []) {
   const lst = fs.lstatSync(dir, { throwIfNoEntry: false });
   if (!lst || lst.isSymbolicLink()) return saved;
-  const orig = lst.mode & 0o777;
-  saved.push([dir, orig]);
+  const orig = lst.mode & 0o777; saved.push([dir, orig]);
   if (lst.isDirectory()) { for (const n of fs.readdirSync(dir)) freezeWritable(path.join(dir, n), saved); fs.chmodSync(dir, orig & ~0o222); }
   else if (lst.isFile()) fs.chmodSync(dir, orig & ~0o222);
   return saved;
 }
 const restoreModes = (saved) => { for (const [p, m] of saved) try { fs.chmodSync(p, m); } catch {} };
-
 function setupInstall(label, extraShims = {}) {
-  const root = testDir(label), src = makeSource(root, 'skills-v1');
-  const gbShim = makeFakeGbrainShim(root, { extraScripts: { codex: 'echo "codex-cli 0.40.0"', ...extraShims } });
-  const env = makeLinkedEnv(root, { PATH: isolatedPath([gbShim]) });
-  const r = install(src, ['--harness', 'codex', '--yes', '--no-schedule'], env);
-  expect(r.status, r.out).toBe(0);
-  return { root, src, env, paths: gskillsPaths(env) };
+  const root = testDir(label), src = makeSource(root, 'skills-v1'), gbShim = makeFakeGbrainShim(root, { extraScripts: { codex: 'echo "codex-cli 0.40.0"', ...extraShims } });
+  const env = makeLinkedEnv(root, { PATH: isolatedPath([gbShim]) }), r = install(src, ['--harness', 'codex', '--yes', '--no-schedule'], env);
+  expect(r.status, r.out).toBe(0); return { root, src, env, paths: gskillsPaths(env) };
 }
-
-function writeSkill(dir, slug, body = 'Step one.\n', fmName = slug) {
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, 'SKILL.md'), '---\nname: ' + fmName + '\ndescription: "Test skill."\n---\n\n' + body);
-}
+const writeSkill = (dir, slug, body = 'Step one.\n', fmName = slug) => { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'SKILL.md'), '---\nname: ' + fmName + '\ndescription: "Test skill."\n---\n\n' + body); };
 
 describe('Slice 1: digest parity, gskillsTreeDigest lock, and locked-upstream parity', () => {
   test('100% distribution_digest parity across all shipped skills (0 exceeds_size_caps) plus .git/evals/.DS_Store invariance', () => {
@@ -286,8 +274,10 @@ describe('Slice 1: 5-point doctor() coherence parity, lock inspection, and 6-sta
     delete st.skills['fixture-plain-helper'].base; writeJson(paths.state, st, 0o600);
     rDoc.skills['fixture-plain-helper'] = { ...rDoc.skills['fixture-plain-helper'], status: 'kept' }; const { receipt_sha256: _rs, ...rRest } = rDoc;
     writeJson(paths.receipt, { ...rRest, receipt_sha256: sha256(JSON.stringify(rRest)) }, 0o600);
-    writeJournal(paths, { schema_version: 1, id: 'later-mine-journal', status: 'complete', steps: [], touched: [{ path: paths.state, backup: bkState }] });
-    expect(reconcileStatus(paths, env).skills.find((r) => r.slug === 'fixture-plain-helper' && r.root_kind === 'installed')).toMatchObject({ state: 'diverged', base_status: 'unknown', proposable: false });
+    for (const [jid, jst, expState, expBase] of [['later-mine-journal', 'complete', 'diverged', 'unknown'], [rDoc.id, 'rolled_back', 'diverged', 'unknown'], [rDoc.id, 'complete', 'local_ahead', 'known']]) {
+      writeJournal(paths, { schema_version: 1, id: jid, status: jst, steps: [], touched: [{ path: paths.state, backup: bkState }] });
+      expect(reconcileStatus(paths, env).skills.find((r) => r.slug === 'fixture-plain-helper' && r.root_kind === 'installed')).toMatchObject({ state: expState, base_status: expBase });
+    }
     const dTmp = testDir('diffability'), bDir = path.join(dTmp, 'base'), cDir = path.join(dTmp, 'copy');
     writeSkill(bDir, 'demo', 'Line 1\nLine 2\n');
     fs.writeFileSync(path.join(bDir, 'font.bin'), Buffer.from([0x00, 0x01, 0x02, 0xff]));
@@ -351,21 +341,24 @@ describe('Slice 1: mine opt-outs, JSON5, partial-scan exit 4, linkedEnvironment,
     // Corrupt inner shape, symlinked private/, and symlinked/file/no-.git paths.mine all fail closed (exit 4, privacy_opt_outs_unverified)!
     fs.appendFileSync(path.join(paths.skills, 'fixture-since-last-time', 'SKILL.md'), '\nFresh edit.\n');
     const assertFailClosed = () => { const r = reconcileStatus(paths, noGitEnv); expect(r).toMatchObject({ complete: false, exit_code: 4 }); expect(r.skills.find((x) => x.slug === 'fixture-since-last-time' && x.root_kind === 'installed')).toMatchObject({ proposable: false, non_proposable_reason: 'privacy_opt_outs_unverified' }); };
-    const klPath = path.join(paths.gskills, 'private', 'host-keep-local.json');
-    fs.writeFileSync(klPath, '{"schema":1,"skills":["corrupt"]}'); assertFailClosed();
+    const privDir = path.join(paths.gskills, 'private'), klPath = path.join(privDir, 'host-keep-local.json'), psPath = path.join(privDir, 'sources.json');
+    for (const badKl of ['{"schema":1,"skills":["corrupt"]}', '{"schema":1,"skills":{"host/ws/s":{"dir_real":123}}}']) { fs.writeFileSync(klPath, badKl); assertFailClosed(); }
     fs.rmSync(klPath);
-    const privDir = path.join(paths.gskills, 'private'), privBak = path.join(root, 'priv-bak');
-    fs.renameSync(privDir, privBak); fs.symlinkSync(path.join(root, 'missing-priv'), privDir); assertFailClosed();
+    const origPs = fs.readFileSync(psPath, 'utf8'); fs.writeFileSync(psPath, '{"schema":1,"sources":[]}'); assertFailClosed(); fs.writeFileSync(psPath, origPs);
+    // Live private/ symlink must never traverse redirected host-roots.json or emit sneaky skills.
+    const fakePriv = path.join(root, 'fake-priv'), sneakyRoot = path.join(root, 'sneaky-root'), privBak = path.join(root, 'priv-bak');
+    writeSkill(path.join(sneakyRoot, 'sneaky-skill'), 'sneaky-skill');
+    writeJson(path.join(fakePriv, 'host-roots.json'), { schema: 1, setup: {}, roots: [{ label: 's', kind: 'workspace', path: sneakyRoot }] }, 0o600);
+    fs.renameSync(privDir, privBak); fs.symlinkSync(fakePriv, privDir);
+    expect(reconcileStatus(paths, noGitEnv).skills.some((s) => s.slug === 'sneaky-skill')).toBe(false); assertFailClosed();
     fs.rmSync(privDir); fs.renameSync(privBak, privDir);
-    // Truncated pack .idx, FIFO git ref, and symlinked/file/empty paths.mine all fail closed (<1s, exit 4).
+    // Symlinked .git/refs/gskills, truncated .idx, FIFO git ref, and symlinked/file/empty paths.mine all fail closed (<1s, exit 4).
+    const refsGs = path.join(paths.mine, '.git', 'refs', 'gskills');
+    fs.rmSync(refsGs, { recursive: true, force: true }); fs.symlinkSync(path.join(root, 'missing-refs'), refsGs); assertFailClosed(); fs.rmSync(refsGs);
     fs.chmodSync(idxFile, 0o600); fs.truncateSync(idxFile, 1040); assertFailClosed();
-    fs.mkdirSync(path.join(paths.mine, '.git', 'refs', 'gskills'), { recursive: true });
-    expect(spawnSync('mkfifo', [path.join(paths.mine, '.git', 'refs', 'gskills', 'records')]).status).toBe(0);
-    const tRef = Date.now(); assertFailClosed();
-    expect(Date.now() - tRef).toBeLessThan(1000); // gstack-timing-ok: O_NONBLOCK git ref FIFO must not hang
-    for (const setupMine of [() => fs.symlinkSync(path.join(root, 'missing-mine'), paths.mine), () => fs.writeFileSync(paths.mine, 'x'), () => fs.mkdirSync(paths.mine, { recursive: true })]) {
-      fs.rmSync(paths.mine, { recursive: true, force: true }); setupMine(); assertFailClosed();
-    }
+    fs.mkdirSync(refsGs, { recursive: true }); expect(spawnSync('mkfifo', [path.join(refsGs, 'records')]).status).toBe(0);
+    const tRef = Date.now(); assertFailClosed(); expect(Date.now() - tRef).toBeLessThan(1000); // gstack-timing-ok: O_NONBLOCK git ref FIFO must not hang
+    for (const setupMine of [() => fs.symlinkSync(path.join(root, 'missing-mine'), paths.mine), () => fs.writeFileSync(paths.mine, 'x'), () => fs.mkdirSync(paths.mine, { recursive: true })]) { fs.rmSync(paths.mine, { recursive: true, force: true }); setupMine(); assertFailClosed(); }
   });
 
   test('JSON5, $include/corrupt/EACCES/2000-dir exit 4, staging filter, GBRAIN_HOME preservation, locked upstream, and error scrubbing', () => {
