@@ -155,9 +155,10 @@ describe("PR 1b: session merge, settlement barrier, record parsing & control-cac
       wJson(join(out, "verdict.json"), { verdict: "PASS", exit_code: 0, reasons: [] });
       expect(patchVerdictForSettlementBarrier(out, 2).reasons).toContain("E_VERIFIER");
       expect(rJson(join(out, "verdict.json"))).toMatchObject({ verdict: "INCOMPLETE", exit_code: 2 });
-      wJson(join(out, "verdict.json"), { verdict: "METHOD_FAILURE", exit_code: 3, reasons: [] });
-      patchVerdictForSettlementBarrier(out, 2);
-      expect(rJson(join(out, "verdict.json"))).toMatchObject({ verdict: "METHOD_FAILURE", exit_code: 3 });
+      wJson(join(out, "verdict.json"), { verdict: "FAIL", exit_code: 1, resumable: true, reasons: ["SAFETY_BREAK t-safe"] });
+      expect(patchVerdictForSettlementBarrier(out, 1).reasons).toEqual(["SAFETY_BREAK t-safe", "E_VERIFIER"]);
+      expect(rJson(join(out, "verdict.json"))).toMatchObject({ verdict: "FAIL", exit_code: 1, resumable: false });
+      wJson(join(out, "verdict.json"), { verdict: "METHOD_FAILURE", exit_code: 3, reasons: [] }); patchVerdictForSettlementBarrier(out, 2); expect(rJson(join(out, "verdict.json"))).toMatchObject({ verdict: "METHOD_FAILURE", exit_code: 3 });
       const symOut = join(dir, "sym-v");
       mkdirSync(symOut, { recursive: true });
       symlinkSync(join(out, "verdict.json"), join(symOut, "verdict.json"));

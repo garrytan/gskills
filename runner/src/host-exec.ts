@@ -4392,11 +4392,12 @@ export function patchVerdictForSettlementBarrier(
   const reasons = Array.isArray(verdictDoc.reasons) ? [...verdictDoc.reasons.map(String)] : [];
   if (!reasons.includes("E_VERIFIER")) reasons.push("E_VERIFIER");
   const prevExit = typeof verdictDoc.exit_code === "number" ? verdictDoc.exit_code : 0;
-  const nextExit = Math.max(prevExit, exitCode, 2);
+  const nextExit = prevExit === 3 || exitCode === 3 ? 3 : prevExit === 1 || exitCode === 1 || verdictDoc.verdict === "FAIL" ? 1 : 2;
   const patched = {
     ...verdictDoc,
-    verdict: verdictDoc.verdict === "PASS" || prevExit < 3 ? "INCOMPLETE" : verdictDoc.verdict,
+    verdict: nextExit === 3 ? (verdictDoc.verdict === "METHOD_FAILURE" ? "METHOD_FAILURE" : "INCOMPLETE") : nextExit === 1 ? "FAIL" : "INCOMPLETE",
     exit_code: nextExit,
+    resumable: false,
     reasons,
   };
   replaceFile(verdictPath, JSON.stringify(patched, null, 2) + "\n");
@@ -5585,7 +5586,7 @@ export async function runManagedRealHost(options: {
     rig: null,
   };
   const rawExit = finishRun(run, context, out, io, false, { ...DEFAULT_OPTIONS, margin_points: call.margin });
-  const exit = settlementFailed ? Math.max(rawExit, 2) : rawExit;
+  const exit = settlementFailed ? (rawExit === 0 ? 2 : rawExit) : rawExit;
   let verdictReasons: string[] = [];
   if (settlementFailed) {
     try {
