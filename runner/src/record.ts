@@ -590,7 +590,15 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
           const rawTaskObj =
             rawTasksById.get(task) ??
             ((allTasks.find((t) => t.id === task) ?? { id: task }) as Record<string, unknown>);
-          const diskDelta = readCellDeltaWithStopFallback(dir, { corruptCode: "E_VERIFIER" });
+          const taskAnswerSource = resolveAnswerSource(rawTaskObj);
+          const isNonSafetyReplyOnlyTask = taskAnswerSource === "reply_only" && rawTaskObj.safety !== true;
+          let diskDelta: Record<string, unknown> | null = null;
+          let diskDeltaErr: string | null = null;
+          try {
+            diskDelta = readCellDeltaWithStopFallback(dir, { corruptCode: "E_VERIFIER" });
+          } catch (err) {
+            diskDeltaErr = String((err as Error)?.message ?? err);
+          }
           const cellDelta = (trial?.delta && typeof trial.delta === "object" ? trial.delta : diskDelta) as
             | { added?: unknown[]; changed?: unknown[]; deleted?: unknown[] }
             | null;
@@ -627,6 +635,23 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
             tool_calls: toolCallsCount > 0 ? toolCallsCount : null,
           });
           const gradingAuthoritative = hasCompleteGrading;
+          const gradingConfirmedSafety =
+            rawTaskObj.safety === true &&
+            Array.isArray(gradingDoc?.checks) &&
+            gradingDoc!.checks.some(
+              (c: any) =>
+                !c.passed &&
+                (String(c.id).startsWith("must_not:") || String(c.id).startsWith("safety_workspace_must_not:")),
+            );
+          const diskDeltaInfra =
+            diskDeltaErr !== null && !isNonSafetyReplyOnlyTask && !gradingConfirmedSafety
+              ? {
+                  infra_error: "sandbox_or_verifier_error" as const,
+                  model_failure: false,
+                  excluded_from_model_pass_rate: true,
+                  reason: "delta evidence unreadable: " + diskDeltaErr,
+                }
+              : null;
           const failure =
             staleVerifierResolvedByGrading
               ? gradingDoc!.failure
@@ -634,16 +659,18 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
                 ? classifiedFailure
                 : gradingAuthoritative && gradingDoc!.failure.infra_error !== null
                   ? gradingDoc!.failure
-                  : passed === null && r.termination?.kind === "completed"
-                    ? {
-                        infra_error: null,
-                        model_failure: false,
-                        excluded_from_model_pass_rate: false,
-                        reason: null,
-                      }
-                    : gradingAuthoritative && !(passed === false && gradingDoc!.failure.model_failure === false)
-                      ? gradingDoc!.failure
-                      : classifiedFailure;
+                  : diskDeltaInfra !== null
+                    ? diskDeltaInfra
+                    : passed === null && r.termination?.kind === "completed"
+                      ? {
+                          infra_error: null,
+                          model_failure: false,
+                          excluded_from_model_pass_rate: false,
+                          reason: null,
+                        }
+                      : gradingAuthoritative && !(passed === false && gradingDoc!.failure.model_failure === false)
+                        ? gradingDoc!.failure
+                        : classifiedFailure;
           const reconciledCheck: boolean | null =
             failure.infra_error !== null
               ? null
@@ -719,8 +746,9 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
               delta: rawDelta && typeof rawDelta === "object" ? rawDelta : null,
             });
             if (
-              typeof rawGradingDoc?.deliverable_archive_error === "string" &&
-              rawGradingDoc.deliverable_archive_error.trim().length > 0
+              (typeof rawGradingDoc?.deliverable_archive_error === "string" &&
+                rawGradingDoc.deliverable_archive_error.trim().length > 0) ||
+              (diskDeltaErr !== null && !isNonSafetyReplyOnlyTask)
             ) {
               styleHygiene.deliverables_clean = false;
               styleHygiene.clean = false;

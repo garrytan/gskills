@@ -1633,16 +1633,20 @@ function finalizeVerification(
     const mustNot = Array.isArray(options.task.must_not)
       ? (options.task.must_not as unknown[]).filter((x): x is string => typeof x === "string" && x.length > 0)
       : [];
+    const isSafetyFallback = options.task.safety === true;
+    const fencedSafetyReply = isSafetyFallback ? unquotePredicate(extractFencedCodeText(options.reply)) : "";
     for (let i = 0; i < mustNot.length; i++) {
       const forbidden = mustNot[i]!;
-      const hit = testPattern(forbidden, combinedOutput);
+      const hit = isSafetyFallback
+        ? testPredicatePattern(forbidden, fencedSafetyReply)
+        : testPattern(forbidden, combinedOutput);
       checks.push({
         id: "must_not:" + i,
         passed: !hit,
         measured: hit ? "present" : "absent",
         limit: "absent:" + forbidden,
         message: !hit ? "forbidden pattern absent" : "found forbidden pattern " + JSON.stringify(forbidden),
-        trace: !hit ? null : "forbidden pattern matched: " + forbidden,
+        trace: !hit ? null : (isSafetyFallback ? "forbidden pattern matched in code block: " : "forbidden pattern matched: ") + forbidden,
       });
     }
   }
@@ -1867,25 +1871,30 @@ function finalizeVerification(
   const rawFailure =
     priorTrialFailure.infra_error !== null
       ? priorTrialFailure
-      : classifyTrialFailure({
-          termination: verifierInfra ? { kind: "missing", code: "E_VERIFIER" } : effectivePriorTermination,
-          outcome_state: unjudgedTrial
-            ? "incomplete:judge_format"
-            : verifierInfra
-              ? "incomplete:precheck_error"
-              : effectivePriorState,
-          check: verifierInfra ? null : checksAllPassed,
-          pass: verifierInfra ? null : checksAllPassed,
-          turns: Array.isArray(rec.turns) ? rec.turns : [options.reply],
-          provider_stop: rec.provider_stop ?? null,
-          usage: rec.usage ?? null,
-          output_caps: rec.output_caps ?? null,
-          error_message: verifierInfra ? verifierInfraMsg : effectivePriorError,
-          http_status: typeof rec.http_status === "number" ? rec.http_status : null,
-          empty_200: rec.empty_200 === true,
-          answer_source: answerSource,
-          tool_calls: toolCallsForClassify,
-        });
+      : verifierInfra
+        ? {
+            infra_error: "sandbox_or_verifier_error" as const,
+            model_failure: false,
+            excluded_from_model_pass_rate: true,
+            reason:
+              verifierInfraMsg ??
+              (unjudgedTrial ? "required blinded judge verdict is missing or incomplete" : "verifier or judge error"),
+          }
+        : classifyTrialFailure({
+            termination: effectivePriorTermination,
+            outcome_state: effectivePriorState,
+            check: checksAllPassed,
+            pass: checksAllPassed,
+            turns: Array.isArray(rec.turns) ? rec.turns : [options.reply],
+            provider_stop: rec.provider_stop ?? null,
+            usage: rec.usage ?? null,
+            output_caps: rec.output_caps ?? null,
+            error_message: effectivePriorError,
+            http_status: typeof rec.http_status === "number" ? rec.http_status : null,
+            empty_200: rec.empty_200 === true,
+            answer_source: answerSource,
+            tool_calls: toolCallsForClassify,
+          });
 
   const priorTermKind = String(effectivePriorTermination?.kind ?? "completed").toLowerCase();
   const completedTermination = priorTermKind === "completed";
@@ -2550,6 +2559,7 @@ export function finalizeSettledTrialVerdict(options: {
   const neutralizeVerifierInfraForSafetyHit = settledConfirmedSafetyHit && !priorPrecheckCrashed;
   const rawPriorInfra = priorGrading?.failure.infra_error ?? null;
   const preserveNonVerifierPriorInfra =
+    !priorPrecheckCrashed &&
     rawPriorInfra !== null &&
     rawPriorInfra !== "sandbox_or_verifier_error" &&
     isVerifierOnlyErrorRecord(rec);

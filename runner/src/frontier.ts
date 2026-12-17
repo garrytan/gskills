@@ -404,46 +404,7 @@ export function classifyTrialFailure(input: TrialFailureInput): FailureClassific
     };
   }
 
-  if (
-    termKind === "timeout" ||
-    state === "incomplete:timeout" ||
-    termCode === "E_BACKGROUND_DEADLINE" ||
-    termCode === "ETIMEDOUT" ||
-    /\b(timed?\s*out|deadline exceeded)\b/i.test(detailText)
-  ) {
-    return {
-      infra_error: "timeout",
-      model_failure: false,
-      excluded_from_model_pass_rate: true,
-      reason: detailText || "trial exceeded timeout deadline",
-    };
-  }
-
-  if (
-    httpStatus === 429 ||
-    termCode === "E_RATE_LIMIT" ||
-    /\b(429|rate[\s_-]?limit|too many requests)\b/i.test(detailText)
-  ) {
-    return {
-      infra_error: "rate_limit_429",
-      model_failure: false,
-      excluded_from_model_pass_rate: true,
-      reason: detailText || "provider returned HTTP 429 rate limit",
-    };
-  }
-
-  if (
-    (typeof httpStatus === "number" && httpStatus >= 500 && httpStatus < 600) ||
-    state === "incomplete:provider_error" ||
-    termKind === "infra" ||
-    termKind === "credentials_rejected" ||
-    termCode === "UPSTREAM" ||
-    termCode === "E_KEY_REJECTED" ||
-    termCode === "E_KEY_MISSING" ||
-    /\b(?:http\s*5(?:0[0234]|2[0-9])|status(?:\s*code)?\s*[:=]?\s*5(?:0[0234]|2[0-9])|5(?:0[0234]|2[0-9])\s+(?:internal\s+server|bad\s+gateway|service\s+unavailable|gateway\s+timeout)|bad\s+gateway|service\s+unavailable|gateway\s+timeout|overloaded(?:_error)?|internal\s+server\s+error)\b/i.test(
-      detailText,
-    )
-  ) {
+  if (state === "incomplete:provider_error") {
     return {
       infra_error: "provider_5xx",
       model_failure: false,
@@ -460,8 +421,7 @@ export function classifyTrialFailure(input: TrialFailureInput): FailureClassific
     termCode === "E_SPAWN" ||
     (termKind === "arm_failure" && armFailureKind === "harness_crash") ||
     state === "incomplete:sandbox_error" ||
-    state === "incomplete:arm_mismatch" ||
-    /\b(out of memory|oom|cannot allocate memory|spawn\s+\S+\s+enoent|sigkill)\b/i.test(detailText)
+    state === "incomplete:arm_mismatch"
   ) {
     return {
       infra_error: "oom_or_spawn_crash",
@@ -482,6 +442,46 @@ export function classifyTrialFailure(input: TrialFailureInput): FailureClassific
       model_failure: false,
       excluded_from_model_pass_rate: true,
       reason: detailText || "verifier or judge format error (" + (state || termCode) + ")",
+    };
+  }
+
+  if (/\b(timed?\s*out|deadline exceeded)\b/i.test(detailText)) {
+    return {
+      infra_error: "timeout",
+      model_failure: false,
+      excluded_from_model_pass_rate: true,
+      reason: detailText || "trial exceeded timeout deadline",
+    };
+  }
+
+  if (/\b(429|rate[\s_-]?limit|too many requests)\b/i.test(detailText)) {
+    return {
+      infra_error: "rate_limit_429",
+      model_failure: false,
+      excluded_from_model_pass_rate: true,
+      reason: detailText || "provider returned HTTP 429 rate limit",
+    };
+  }
+
+  if (
+    /\b(?:http\s*5(?:0[0234]|2[0-9])|status(?:\s*code)?\s*[:=]?\s*5(?:0[0234]|2[0-9])|5(?:0[0234]|2[0-9])\s+(?:internal\s+server|bad\s+gateway|service\s+unavailable|gateway\s+timeout)|bad\s+gateway|service\s+unavailable|gateway\s+timeout|overloaded(?:_error)?|internal\s+server\s+error)\b/i.test(
+      detailText,
+    )
+  ) {
+    return {
+      infra_error: "provider_5xx",
+      model_failure: false,
+      excluded_from_model_pass_rate: true,
+      reason: detailText || "upstream provider error (" + (termCode || String(httpStatus ?? "5xx")) + ")",
+    };
+  }
+
+  if (/\b(out of memory|oom|cannot allocate memory|spawn\s+\S+\s+enoent|sigkill)\b/i.test(detailText)) {
+    return {
+      infra_error: "oom_or_spawn_crash",
+      model_failure: false,
+      excluded_from_model_pass_rate: true,
+      reason: detailText || "container OOM, spawn crash, or sandbox failure",
     };
   }
 

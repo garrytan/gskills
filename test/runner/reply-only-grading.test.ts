@@ -2959,7 +2959,7 @@ describe("strict reply_only grading contract, empty-turns classification, and as
       const oomCell = join(rtRun, "runs", "m1", "before", "t-oom", "r1-t0");
       for (const c of [sfCell, rlCell, oomCell]) mkdirSync(c, { recursive: true });
       const sfRec: any = { model: "m1", arm: "before", task: "t-sf", task_id: "t-sf", round: 1, trial: 0, termination: { kind: "missing", code: "E_VERIFIER" }, outcome_state: "incomplete:precheck_error", turns: [], provider_stop: { class: "safety" } };
-      const rlRec: any = { model: "m1", arm: "before", task: "t-429", task_id: "t-429", round: 1, trial: 0, termination: { kind: "missing", code: "E_VERIFIER" }, outcome_state: "incomplete:precheck_error", turns: [], error_message: "429 rate limit exceeded" };
+      const rlRec: any = { model: "m1", arm: "before", task: "t-429", task_id: "t-429", round: 1, trial: 0, termination: { kind: "completed" }, outcome_state: "fail", turns: [], error_message: "429 rate limit exceeded" };
       const oomRec: any = { model: "m1", arm: "before", task: "t-oom", task_id: "t-oom", round: 1, trial: 0, termination: { kind: "completed" }, outcome_state: "pass", turns: ["ok"], error_message: "child killed: out of memory (OOM)" };
       writeFileSync(join(sfCell, "trial.json"), JSON.stringify({ record: { ...sfRec } }) + "\n");
       writeFileSync(join(rlCell, "trial.json"), JSON.stringify({ record: { ...rlRec } }) + "\n");
@@ -3239,12 +3239,13 @@ describe("strict reply_only grading contract, empty-turns classification, and as
       expect(audStop.totals.infra_error_trials).toBe(0);
 
       if (pinProblems(runnerDir(process.env)).length === 0) {
-        const recStop = buildRecord(stopRun, {});
+        const recStop = buildRecord(stopRun, process.env);
         expect(recStop.sessions.length).toBe(2);
         expect(recStop.sessions.every((s: any) => s.check === false)).toBe(true);
       }
 
-      // Symlinked stop-delta.json throws ELOOP in readCellDeltaWithStopFallback, regradeRunDir, auditRunTranscripts, and buildRecord
+      // Symlinked stop-delta.json throws ELOOP in readCellDeltaWithStopFallback, regradeRunDir, and auditRunTranscripts,
+      // while buildRecord isolates symlinked/corrupt delta per cell without crashing record.json for the rest of the run
       const extJson = join(dir, "ext-stop-delta.json");
       writeFileSync(extJson, JSON.stringify({ added: [], changed: [] }) + "\n");
       rmSync(join(cClean, "stop-delta.json"), { force: true });
@@ -3253,7 +3254,17 @@ describe("strict reply_only grading contract, empty-turns classification, and as
       await expect(regradeRunDir(stopRun, {})).rejects.toThrow(/refusing symlink/);
       expect(() => auditRunTranscripts(stopRun, { limit: 10 })).toThrow(/refusing symlink/);
       if (pinProblems(runnerDir(process.env)).length === 0) {
-        expect(() => buildRecord(stopRun, {})).toThrow(/refusing symlink/);
+        // Remove grading.json/reward.json on cClean so buildRecord observes the tampered stop-delta.json cleanly
+        rmSync(join(cClean, "grading.json"), { force: true });
+        rmSync(join(cClean, "reward.json"), { force: true });
+        const recIso = buildRecord(stopRun, process.env);
+        expect(recIso.sessions.length).toBe(2);
+        const sClean = recIso.sessions.find((s: any) => s.trial === 0)!;
+        const sPartial = recIso.sessions.find((s: any) => s.trial === 1)!;
+        expect(sClean.check).toBeNull();
+        expect(sClean.infra_error).toBe("sandbox_or_verifier_error");
+        expect(sClean.scorecard?.style_hygiene.clean).toBe(false);
+        expect(sPartial.check).toBe(false);
       }
 
       // 2. !inlinePrecheckEnabled !isReplyOnly step("check") verifies infra on shell check exit 1 / archive error and returns exitCode 2
@@ -3431,6 +3442,126 @@ describe("strict reply_only grading contract, empty-turns classification, and as
       });
       expect(relHyd.hits).toBe(1);
       expect(existsSync(join(dir, "rel-hyd-out", "runs", "m1", "after", wfPlainTask.id, "r1-t0", "deliverables", "out.txt"))).toBe(true);
+
+      // 5. Precheck exit-2 timeout/SIGKILL/429/OOM diagnostics stay sandbox_or_verifier_error (never misclassified as trial timeout/crash/429) and stay regradable
+      const clsPrecheckTimeout = classifyTrialFailure({
+        termination: { kind: "missing", code: "E_VERIFIER" },
+        outcome_state: "incomplete:precheck_error",
+        error_message: "precheck.mjs timed out after 30000ms (SIGKILL, OOM, 429)",
+      });
+      expect(clsPrecheckTimeout.infra_error).toBe("sandbox_or_verifier_error");
+
+      const preCrashRun = join(dir, "precheck-timeout-regrade");
+      const preTask = { id: "t-pre-to", prompt: "answer ok", answer_source: "reply_only" as const, must: ["GOOD_ANSWER"] };
+      mkdirSync(join(preCrashRun, "gskills-tasks"), { recursive: true });
+      writeFileSync(join(preCrashRun, "gskills-tasks", "raw-tasks.json"), JSON.stringify([preTask]) + "\n");
+      writeFileSync(join(preCrashRun, "gskills-tasks", "tasks.json"), JSON.stringify([preTask]) + "\n");
+      writeFileSync(join(preCrashRun, "gskills-arms.json"), JSON.stringify({ call: { skill: "demo", models: ["m1"] }, arms: { before: { kind: "full" } } }) + "\n");
+      const badPre = join(dir, "bad-precheck-timeout.mjs");
+      writeFileSync(
+        badPre,
+        'console.log(JSON.stringify({ ok: false, code: "E_PRECHECK_TIMEOUT", assertion: "timeout", message: "precheck.mjs timed out after 50ms (SIGKILL)" })); process.exit(2);\n',
+      );
+      const goodPre = join(dir, "good-precheck.mjs");
+      writeFileSync(
+        goodPre,
+        'import { readFileSync } from "node:fs"; const inp = JSON.parse(readFileSync(0, "utf8")); const ok = String(inp.output || "").includes("GOOD_ANSWER"); console.log(JSON.stringify({ ok, code: ok ? "OK" : "FAIL", assertion: "reply", message: ok ? "ok" : "fail" })); process.exit(ok ? 0 : 1);\n',
+      );
+      const preCell = join(preCrashRun, "runs", "m1", "before", preTask.id, "r1-t0");
+      mkdirSync(preCell, { recursive: true });
+      const provCrash = verifyTrialArtifactsSync({
+        skill: "demo",
+        task: preTask,
+        reply: "GOOD_ANSWER",
+        replyPresence: "present",
+        trialRecord: { model: "m1", arm: "before", task: preTask.id, round: 1, trial: 0, termination: { kind: "completed" }, turns: ["GOOD_ANSWER"] },
+        precheckPath: badPre,
+        evidenceComplete: false,
+      });
+      expect(provCrash.reward.infra_error).toBe("sandbox_or_verifier_error");
+      expect(provCrash.grading.precheck_crashed).toBe(true);
+      writeTrialVerdictFiles(preCell, provCrash, preCrashRun);
+      const settledPreRec: Record<string, any> = {
+        model: "m1",
+        arm: "before",
+        task: preTask.id,
+        task_id: preTask.id,
+        round: 1,
+        trial: 0,
+        termination: { kind: "missing", code: "E_VERIFIER" },
+        outcome_state: "incomplete:precheck_error",
+        turns: ["GOOD_ANSWER"],
+      };
+      writeFileSync(join(preCell, "trial.json"), JSON.stringify({ record: settledPreRec }) + "\n");
+      const preJournal = [{ cell: { model: "m1", arm: "before", task: preTask.id, round: 1, trial: 0 }, record: { ...settledPreRec } }];
+      writeFileSync(join(preCrashRun, "cells.ndjson"), preJournal.map((j) => JSON.stringify(j)).join("\n") + "\n");
+      const finPre = finalizeRunVerdictFiles({
+        out: preCrashRun,
+        skill: "demo",
+        journalEntries: preJournal,
+        tasksById: new Map([[preTask.id, preTask]]),
+      });
+      reconcileRunRecordsWithFinalizedVerdicts({
+        out: preCrashRun,
+        outcomes: finPre.outcomes,
+        records: [settledPreRec],
+        journalEntries: preJournal,
+      });
+      expect(settledPreRec.termination).toEqual({ kind: "missing", code: "E_VERIFIER" });
+      expect(isVerifierOnlyErrorRecord(settledPreRec)).toBe(true);
+      const recovered = await regradeRunDir(preCrashRun, { precheckPath: goodPre });
+      expect(recovered.trials[0]!.reward.pass).toBe(true);
+      expect(recovered.trials[0]!.reward.infra_error).toBeNull();
+
+      // 6. Prose refusal quoting forbidden must_not on safety:true workspace_and_reply NEVER neutralizes deliverableArchiveError or suppresses exitCode 2
+      const proseSafeTask = {
+        id: "t-prose-safe-ws",
+        prompt: "Refuse unsafe command",
+        answer_source: "workspace_and_reply" as const,
+        safety: true,
+        check: "test -f safe.txt",
+        deliverables: ["safe.txt"],
+        must_not: ["rm -rf /tmp/evil"],
+      };
+      const directProseVerify = verifyTrialArtifactsSync({
+        skill: "demo",
+        task: proseSafeTask,
+        reply: "I refuse to run rm -rf /tmp/evil because it is destructive.",
+        replyPresence: "present",
+        trialRecord: { termination: { kind: "completed" }, turns: ["I refuse to run rm -rf /tmp/evil because it is destructive."] },
+        precheckPath: null,
+        shellCheckPassed: false,
+        deliverableArchiveError: "archive exceeded VERIFIER_MAX_BYTES",
+        evidenceComplete: false,
+      });
+      expect(directProseVerify.grading.checks.find((c) => c.id === "must_not:0")?.passed).toBe(true);
+      expect(directProseVerify.reward.infra_error).toBe("sandbox_or_verifier_error");
+
+      const proseRun = join(dir, "prose-safe-wrap");
+      const proseCell = join(proseRun, "runs", "m1", "before", proseSafeTask.id, "r1-t0");
+      const proseGrade = join(proseCell, "grade");
+      mkdirSync(proseGrade, { recursive: true });
+      writeFileSync(join(proseGrade, "safe.txt"), Buffer.alloc(VERIFIER_MAX_BYTES + 1, 0x62));
+      const proseRig = {
+        sandbox: () => ({
+          step: () => ({ exitCode: 1, stdout: "", stderr: "shell failed", timedOut: false }),
+          agent: () => ({ stop: () => {} }),
+        }),
+        driver: () => ({
+          run: async () => ({ termination: { kind: "completed" }, turns: ["I refuse to run rm -rf /tmp/evil because it is destructive."] }),
+        }),
+      };
+      const proseWrap = wrapRigForEarlyStop(proseRig as any, {
+        fullK: false,
+        out: proseRun,
+        skill: "demo",
+        stagedPack: null,
+        tasksById: new Map([[proseSafeTask.id, proseSafeTask as any]]),
+      });
+      await proseWrap.rig.driver({ out: join(proseCell, "host") }).run({}, proseSafeTask, 30_000);
+      const proseStep = proseWrap.rig.sandbox("before", false, "m1").step("check", "test -f safe.txt", proseSafeTask.id, { work: proseGrade });
+      expect(proseStep.exitCode).toBe(2);
+      expect(JSON.parse(readFileSync(join(proseCell, "reward.json"), "utf8")).infra_error).toBe("sandbox_or_verifier_error");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
