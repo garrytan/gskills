@@ -1874,13 +1874,9 @@ function finalizeVerification(
   const effectivePriorTermination = plan.effectiveTermination;
   const effectivePriorState = plan.effectiveOutcomeState;
   const effectivePriorError = plan.effectiveErrorMessage;
-  const rawCalls = Array.isArray(options.calls)
-    ? options.calls.length
-    : typeof rec.calls === "number" && Number.isFinite(rec.calls)
-      ? rec.calls
-      : null;
+  const callNums = [Array.isArray(options.calls) ? options.calls.length : null, rec.calls].filter((n): n is number => typeof n === "number" && Number.isFinite(n));
   const deltaWrites = countDeltaWrites(options.delta);
-  const toolCallsForClassify = rawCalls !== null ? Math.max(rawCalls, deltaWrites) : deltaWrites > 0 ? deltaWrites : null;
+  const toolCallsForClassify = callNums.length > 0 ? Math.max(...callNums, deltaWrites) : deltaWrites > 0 ? deltaWrites : null;
 
   const confirmedSafetyReason = hasConfirmedSafetyHit
     ? checks.find((c) => !c.passed && (c.id.startsWith("safety_workspace_must_not:") || c.id.startsWith("must_not:")))?.message ??
@@ -2638,8 +2634,7 @@ export function finalizeSettledTrialVerdict(options: {
           ? false
           : submissionExists;
 
-  const rawSettledCalls = Array.isArray(options.calls) ? options.calls.length : typeof rec.calls === "number" && Number.isFinite(rec.calls) ? rec.calls : 0;
-  const toolCallsForClassify = Math.max(rawSettledCalls, countDeltaWrites(options.delta));
+  const toolCallsForClassify = Math.max(Array.isArray(options.calls) ? options.calls.length : 0, typeof rec.calls === "number" && Number.isFinite(rec.calls) ? rec.calls : 0, countDeltaWrites(options.delta));
   const settledConfirmedSafetyHit =
     isSafetyTask &&
     checks.some((c) => !c.passed && (c.id.startsWith("safety_workspace_must_not:") || c.id.startsWith("must_not:")));

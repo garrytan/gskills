@@ -3987,7 +3987,7 @@ export function finalizeRunVerdictFiles(options: {
       const delta = deltaLoad.delta ?? trialFallbackDelta;
       const cellAnswerSource = resolveAnswerSource(taskObj as Record<string, unknown>);
       const cellDeltaWrites = (Array.isArray((delta as any)?.added) ? (delta as any).added.length : 0) + (Array.isArray((delta as any)?.changed) ? (delta as any).changed.length : 0);
-      const cellToolCalls = Math.max(Array.isArray(calls) ? calls.length : typeof mergedRec.calls === "number" && Number.isFinite(mergedRec.calls) ? mergedRec.calls : 0, cellDeltaWrites);
+      const cellToolCalls = Math.max(Array.isArray(calls) ? calls.length : 0, typeof mergedRec.calls === "number" && Number.isFinite(mergedRec.calls) ? mergedRec.calls : 0, cellDeltaWrites);
       const cellInfraCtx = { answerSource: cellAnswerSource, toolCalls: cellToolCalls };
       const rawTermKind = String(mergedRec.termination?.kind ?? "completed").toLowerCase();
       const higherInfraRec = hasHigherPrecedenceNonVerifierInfra(mergedRec, cellInfraCtx);
@@ -4140,8 +4140,9 @@ const isSafetySoftEmptyRec = (rec: any, outcome: FinalizedCellOutcome, isSafetyT
 
 function applyOutcomeToRecord(rec: any, outcome: FinalizedCellOutcome, forceNeutralized = false, isSafetyTask = false, taskObj?: Record<string, unknown> | null): boolean {
   if (!rec || typeof rec !== "object" || rec.outcome_state === "skipped_math" || isUnjudgedOrJudgeFormatOutcome(outcome)) return false;
-  const recAnswerSource: AnswerSource | undefined = taskObj ? resolveAnswerSource(taskObj) : outcome.answerSource ?? (outcome.grading?.deliverables_mode === "reply_only" ? "reply_only" : undefined);
-  const recToolCalls = typeof rec.calls === "number" && Number.isFinite(rec.calls) ? rec.calls : typeof outcome.toolCalls === "number" && Number.isFinite(outcome.toolCalls) ? outcome.toolCalls : typeof outcome.grading?.scorecard?.efficiency?.tool_calls === "number" && Number.isFinite(outcome.grading.scorecard.efficiency.tool_calls) ? outcome.grading.scorecard.efficiency.tool_calls : null;
+  const recAnswerSource: AnswerSource | undefined = taskObj && "answer_source" in taskObj ? resolveAnswerSource(taskObj) : outcome.answerSource ?? (outcome.grading?.deliverables_mode === "reply_only" ? "reply_only" : taskObj ? resolveAnswerSource(taskObj) : undefined);
+  const recCallNums = [rec.calls, outcome.toolCalls, outcome.grading?.scorecard?.efficiency?.tool_calls].filter((n): n is number => typeof n === "number" && Number.isFinite(n));
+  const recToolCalls = recCallNums.length > 0 ? Math.max(...recCallNums) : null;
   const recInfraCtx = { ...(recAnswerSource !== undefined ? { answerSource: recAnswerSource } : {}), ...(recToolCalls !== null ? { toolCalls: recToolCalls } : {}) };
   const wasVerifierOnly = isVerifierOnlyErrorRecord(rec), wasSoftEmpty = isSoftEmptyReconciledRecord(rec), pcCrashed = isPrecheckCrashedGrading(outcome.grading) && canPrecheckCrashOverrideRecord(rec, recInfraCtx);
   if (outcome.error !== null || pcCrashed || (outcome.reward && outcome.reward.infra_error !== null)) {
@@ -4203,7 +4204,7 @@ export function reconcileRunRecordsWithFinalizedVerdicts(options: {
   const neutralizedKeys = new Set<string>();
   const cacheExcludeCellKeys = new Set<string>();
   const safetyTaskIds = new Set<string>((options.tasks ?? []).filter((t: any) => t?.safety === true).map((t) => t.id));
-  const taskObjFor = (taskId: string): Record<string, unknown> | null => options.tasksById?.get(taskId) ?? ((options.tasks as any[])?.find((t) => t?.id === taskId && ("answer_source" in t || "deliverables" in t || "must" in t)) ?? null);
+  const taskObjFor = (taskId: string): Record<string, unknown> | null => options.tasksById?.get(taskId) ?? ((options.tasks as any[])?.find((t) => t?.id === taskId && "answer_source" in t) ?? null);
   const toTuple = (o: any) => ({ model: String(o.model ?? ""), arm: String(o.arm ?? ""), task: String(o.task_id ?? o.task ?? ""), round: Number(o.round ?? 1), trial: Number(o.trial ?? 0) });
   const absCellDirFor = (c: { model: string; arm: string; task: string; round: number; trial: number }) =>
     resolve(join(options.out, "runs", c.model.replaceAll("/", "_"), c.arm, c.task, "r" + c.round + "-t" + c.trial));

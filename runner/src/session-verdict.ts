@@ -151,12 +151,8 @@ export function planCellGrading(input: CellGradingPlanInput): CellGradingPlan {
   const effectiveTermination = clearVerifier ? { kind: "completed" } : (rec.termination ?? { kind: "completed" });
   const effectiveOutcomeState = clearVerifier ? null : (rec.outcome_state ?? null);
   const effectiveErrorMessage = clearVerifier ? null : (rec.error_message ?? null);
-  const rawCalls =
-    typeof input.callsCount === "number" && Number.isFinite(input.callsCount)
-      ? input.callsCount
-      : typeof rec.calls === "number" && Number.isFinite(rec.calls)
-        ? rec.calls
-        : null;
+  const callNums = [input.callsCount, rec.calls].filter((n): n is number => typeof n === "number" && Number.isFinite(n));
+  const rawCalls = callNums.length > 0 ? Math.max(...callNums) : null;
   const deltaWrites =
     typeof input.deltaWriteCount === "number" && Number.isFinite(input.deltaWriteCount) && input.deltaWriteCount > 0
       ? input.deltaWriteCount
