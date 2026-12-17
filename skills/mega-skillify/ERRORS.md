@@ -25,7 +25,7 @@ Failed `mine lint` or Layer-1 `check` (2x) | draft in `<run-dir>` | fix errors/w
 Layer-2 `audit-skill.mjs` non-zero (except 3) or `ok!==true` | blocked | fix target/findings | fail closed
 
 ### GSKILLS_MS_INSTALL_REFUSED
-`mine add --local-only` non-zero | partial on exit 3 (installed, reindex degraded); else none | relay `reindex[].fix` (3) or `fix:` | fix refresh/admission
+`mine add --local-only` non-zero | partial on exit 3 (installed, reindex degraded); else none | relay `reindex[].fix/error` (3) or `fix:` | fix refresh/admission
 
 ### GSKILLS_MS_KLAW_FAIL
 Failed K-Laws (2x) | 0 judge calls | satisfy checks | `INCOMPLETE`
@@ -43,7 +43,7 @@ Failed K-Laws (2x) | 0 judge calls | satisfy checks | `INCOMPLETE`
 Deliverable >400k chars unattended | 0 judge calls | trim or `RESEARCH_ONLY` | `BLOCKED`
 
 ### GSKILLS_MS_PANEL_INCOMPLETE
-`aggregate.complete === false` | partial receipt | 1 retry `-retry1.json` (transient HTTP) | no refusal/JSON/`C0` retry
+`aggregate.complete === false` | partial receipt | 1 retry `-retry1.json` (transient HTTP) | halt `INCOMPLETE` on refusal/JSON/exhausted retry; never baseline incomplete `C0`
 
 ### GSKILLS_MS_BASELINE_DRIFT
 `compareBaseline` drift | receipt saved | ask once interactively; unattended halt | `INCOMPLETE`
@@ -55,7 +55,7 @@ Overall/dim drop >0.5 | receipt saved | promote first pass w/o drift; else keep 
 Panel `pass === false` | receipt saved | revise; never promote over `pass: true` | final -> `FAILED_BAR`
 
 ### GSKILLS_MS_LIVE_LINKS_SKIPPED
-Offline links (`live_links: off`/private unattended) | 0 HTTP | `live_links: on` when safe | `PASSED_LINKS_UNCONFIRMED` if eval passed (keep `RESEARCH_ONLY`/`FAILED_BAR`)
+Offline links (`live_links: off`/private unconfirmed) | 0 HTTP | `live_links: on` when safe | `PASSED_LINKS_UNCONFIRMED` if eval passed (keep `RESEARCH_ONLY`/`FAILED_BAR`)
 
 ### GSKILLS_MS_LINKS_BLOCKING
 `check-links.mjs` exit 1 (2x) | freeze aborted | fix/remove bad links | `INCOMPLETE`

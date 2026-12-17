@@ -65,14 +65,15 @@ describe('mega-skillify — opt-in catalog, linters, compose graph, and budget g
     expect(modes['mega-skillify']).toEqual({ brain_mode: 'none' });
     expect(fs.existsSync(path.join(SKILL_DIR, 'scripts'))).toBe(false);
 
-    const lint = spawnSync(BIN_GSKILLS, ['mine', 'lint', SKILL_DIR, '--json'], { encoding: 'utf8', cwd: REPO });
+    const isoEnv = makeEnv(testDir('ms-lint-iso'));
+    const lint = spawnSync(BIN_GSKILLS, ['mine', 'lint', SKILL_DIR, '--json'], { encoding: 'utf8', cwd: REPO, env: isoEnv });
     expect(lint.status, lint.stdout + lint.stderr).toBe(0);
     const lintJson = JSON.parse(lint.stdout);
     expect(lintJson.ok).toBe(true);
     expect(lintJson.summary.errors).toBe(0);
     expect(lintJson.summary.warnings).toBe(0);
 
-    const chk = spawnSync(BIN_GSKILLS, ['check', SKILL_DIR, '--json'], { encoding: 'utf8', cwd: REPO });
+    const chk = spawnSync(BIN_GSKILLS, ['check', SKILL_DIR, '--json'], { encoding: 'utf8', cwd: REPO, env: isoEnv });
     expect(chk.status, chk.stdout + chk.stderr).toBe(0);
     const chkJson = JSON.parse(chk.stdout);
     expect(chkJson.complete).toBe(true);
@@ -234,6 +235,69 @@ describe('mega-skillify — cross-harness script execution from non-repo temp CW
     );
     expect(precExplicit.status, precExplicit.stderr).toBe(0);
     expect(precExplicit.stdout.trim()).toBe(path.resolve(gskillsHome, 'skills', 'report-quality-gate', 'scripts', 'check-links.mjs'));
+
+    // Pass 5 p5/specialist-batched#1,#2 & p5/red-team#1: single-root isolation under bash -euo pipefail
+    // (a) explicit GSKILLS_HOME lacking cross-modal-eval/skill-security-audit must NEVER leak from ~/.gskills/skills or SKILL_DIR
+    const narrowRoot = makeInstalledRoot('ms-narrow-iso', ['mega-skillify', 'report-quality-gate', 'citation-gate']);
+    const homeWithOpt = testDir('ms-home-with-opt');
+    fs.cpSync(path.join(gskillsHome, 'skills'), path.join(homeWithOpt, '.gskills', 'skills'), { recursive: true });
+    fs.cpSync(path.join(REPO, 'skills', 'skill-security-audit'), path.join(homeWithOpt, '.gskills', 'skills', 'skill-security-audit'), { recursive: true });
+    const isoExplicit = spawnSync(
+      'bash',
+      ['-euo', 'pipefail', '-c', resolverBlock + '\nprintf "%s|%s|%s\n" "$CHECK_LINKS_SCRIPT" "$EVAL_SCRIPT" "$AUDIT_SCRIPT"'],
+      {
+        cwd: narrowRoot.workDir,
+        env: {
+          PATH: process.env.PATH,
+          HOME: homeWithOpt,
+          GSKILLS_HOME: narrowRoot.gskillsHome,
+          SKILL_DIR: path.join(gskillsHome, 'skills', 'mega-skillify'),
+        },
+        encoding: 'utf8',
+      },
+    );
+    expect(isoExplicit.status, isoExplicit.stderr).toBe(0);
+    expect(isoExplicit.stdout.trim()).toBe(path.resolve(narrowRoot.gskillsHome, 'skills', 'report-quality-gate', 'scripts', 'check-links.mjs') + '||');
+
+    // (b) unset GSKILLS_HOME with isolated script-bearing SKILL_DIR (OpenClaw/custom-home) must NEVER leak optional scripts from ~/.gskills/skills
+    const isoSibling = spawnSync(
+      'bash',
+      ['-euo', 'pipefail', '-c', resolverBlock + '\nprintf "%s|%s|%s\n" "$CHECK_LINKS_SCRIPT" "$EVAL_SCRIPT" "$AUDIT_SCRIPT"'],
+      {
+        cwd: narrowRoot.workDir,
+        env: {
+          PATH: process.env.PATH,
+          HOME: homeWithOpt,
+          SKILL_DIR: path.join(narrowRoot.gskillsHome, 'skills', 'mega-skillify'),
+        },
+        encoding: 'utf8',
+      },
+    );
+    expect(isoSibling.status, isoSibling.stderr).toBe(0);
+    expect(isoSibling.stdout.trim()).toBe(path.resolve(narrowRoot.gskillsHome, 'skills', 'report-quality-gate', 'scripts', 'check-links.mjs') + '||');
+
+    // (c) unset GSKILLS_HOME with scriptless projection SKILL_DIR (e.g. Grok Bot) falls back cleanly to ~/.gskills/skills
+    const scriptlessProj = testDir('ms-scriptless-proj');
+    fs.mkdirSync(path.join(scriptlessProj, 'mega-skillify'), { recursive: true });
+    const projFallback = spawnSync(
+      'bash',
+      ['-euo', 'pipefail', '-c', resolverBlock + '\nprintf "%s|%s\n" "$CHECK_LINKS_SCRIPT" "$EVAL_SCRIPT"'],
+      {
+        cwd: narrowRoot.workDir,
+        env: {
+          PATH: process.env.PATH,
+          HOME: homeWithOpt,
+          SKILL_DIR: path.join(scriptlessProj, 'mega-skillify'),
+        },
+        encoding: 'utf8',
+      },
+    );
+    expect(projFallback.status, projFallback.stderr).toBe(0);
+    expect(projFallback.stdout.trim()).toBe(
+      path.resolve(homeWithOpt, '.gskills', 'skills', 'report-quality-gate', 'scripts', 'check-links.mjs') +
+        '|' +
+        path.resolve(homeWithOpt, '.gskills', 'skills', 'cross-modal-eval', 'scripts', 'eval.mjs'),
+    );
 
     // CWE-427 regression: untrusted $PWD with spoofed sets.json + skills/... must NEVER resolve
     const spoofDir = testDir('ms-spoof-cwd');
@@ -419,16 +483,21 @@ describe('mega-skillify — cross-harness script execution from non-repo temp CW
     expect(passingWithDimTradeoff.aggregate).toMatchObject({ complete: true, pass: true, overall: 8.6, failing: [] });
     expect(compareBaseline(passingWithDimTradeoff, priorFailing).status).toBe('regression');
     expect(TEMPLATES_MD).toContain('promote if `prior.pass===false && current.pass===true` with no drift;');
-    // Capy review Round 1 regression: live_links: off takes unconditional precedence over --live
-    expect(SKILL_MD).toContain('if `live_links: off`, or (unattended private or post-`GSKILLS_MS_PRIVACY_HOLD` without `live_links: on`), run offline without `--live`');
+    // Capy review Round 1 + Pass 5 p5/red-team#2 regression: live_links: off unconditional, and private drafts ask interactively unless live_links: on
+    expect(SKILL_MD).toContain('if `live_links: off`, or (private or post-`GSKILLS_MS_PRIVACY_HOLD` without `live_links: on`; ask if interactive), run offline without `--live`');
+    expect(ERRORS_MD).toContain('Offline links (`live_links: off`/private unconfirmed)');
 
-    // Pass 4 red-team regressions (#1 hardened privacy hold, #2 mine add exit 3 partial + reindex[].fix, #3 non-passing status preservation) & Opus notes
+    // Pass 4 & Pass 5 regressions (hardened privacy hold, mine add exit 3 partial + reindex[].fix/error, candidate restore pre-Phase 4, panel incomplete INCOMPLETE, non-passing status preservation)
     expect(SKILL_MD).toContain('unattended halts `BLOCKED` if `hardened` else `RESEARCH_ONLY` (`GSKILLS_MS_PRIVACY_HOLD`)');
     expect(ERRORS_MD).toContain('`BLOCKED` if `hardened`, else `RESEARCH_ONLY`');
     expect(SKILL_MD).toContain('skip unattended if Layer-2 skipped/exit `3`');
-    expect(SKILL_MD).toContain('exit `3` -> saved locally, relay `reindex[].fix`, `side_effects: partial`');
-    expect(ERRORS_MD).toContain('partial on exit 3 (installed, reindex degraded); else none | relay `reindex[].fix` (3) or `fix:`');
+    expect(SKILL_MD).toContain('exit `3` -> saved locally, relay `reindex[].fix/error`, `side_effects: partial`');
+    expect(ERRORS_MD).toContain('partial on exit 3 (installed, reindex degraded); else none | relay `reindex[].fix/error` (3) or `fix:`');
+    expect(SKILL_MD).toContain('snapshot `{draft,deliverable.md,claim-ledger.json}` in `$RUN_DIR/candidates/<sha8>/`');
+    expect(SKILL_MD).toContain('restore best pre-Phase 4');
     expect(SKILL_MD).toContain('+`--baseline <best.json>` on `C1+`');
+    expect(ERRORS_MD).toContain('halt `INCOMPLETE` on refusal/JSON/exhausted retry; never baseline incomplete `C0`');
+    expect(TEMPLATES_MD).toContain('unrecovered -> halt `INCOMPLETE`');
     expect(SKILL_MD).toContain('if eval passed & `0` live-confirmed on exit `0` -> `PASSED_LINKS_UNCONFIRMED` (keep `RESEARCH_ONLY`/`FAILED_BAR`)');
     expect(ERRORS_MD).toContain('`PASSED_LINKS_UNCONFIRMED` if eval passed (keep `RESEARCH_ONLY`/`FAILED_BAR`)');
 
