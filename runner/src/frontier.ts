@@ -404,6 +404,22 @@ export function classifyTrialFailure(input: TrialFailureInput): FailureClassific
   }
 
   if (termKind === "infra" || state === "incomplete:provider_error") {
+    if (/\b(timed?\s*out|deadline exceeded)\b/i.test(detailText)) {
+      return {
+        infra_error: "timeout",
+        model_failure: false,
+        excluded_from_model_pass_rate: true,
+        reason: detailText || "trial exceeded timeout deadline",
+      };
+    }
+    if (/\b(429|rate[\s_-]?limit|too many requests)\b/i.test(detailText)) {
+      return {
+        infra_error: "rate_limit_429",
+        model_failure: false,
+        excluded_from_model_pass_rate: true,
+        reason: detailText || "provider returned HTTP 429 rate limit",
+      };
+    }
     return {
       infra_error: "provider_5xx",
       model_failure: false,

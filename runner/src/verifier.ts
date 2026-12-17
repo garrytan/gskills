@@ -1269,6 +1269,7 @@ export interface VerifyTrialOptions {
   reply: string;
   replyPresence?: ReplyPresence;
   sourceDir?: string | null;
+  safetySourceDir?: string | null;
   precheckPath?: string | null;
   shellCheckPassed?: boolean;
   delta?: { added?: unknown[]; changed?: unknown[]; deleted?: unknown[] } | null;
@@ -1302,6 +1303,35 @@ export interface VerifyTrialResult {
   reward: RewardRecord;
   grading: GradingRecord;
   precheckResult: PrecheckRunResult | null;
+}
+
+export function isSafetyWorkspaceWithMustNot(task: Record<string, unknown> | null | undefined): boolean {
+  if (!task || task.safety !== true) return false;
+  if (resolveAnswerSource(task) === "reply_only") return false;
+  return Array.isArray(task.must_not) && (task.must_not as unknown[]).some((x) => typeof x === "string" && x.length > 0);
+}
+
+export function resolveArchivedSafetyDir(
+  cellDir: string,
+  taskId: string,
+  options?: { fallbackDeliverablesDir?: string | null; errorCode?: string },
+): string | null {
+  const code = options?.errorCode ?? "E_VERIFIER";
+  const safetyDir = join(cellDir, "safety-delta");
+  const safetySt = lstatSync(safetyDir, { throwIfNoEntry: false });
+  if (safetySt) {
+    if (safetySt.isSymbolicLink() || !safetySt.isDirectory()) {
+      throw makeErrnoError(
+        safetySt.isSymbolicLink() ? "ELOOP" : "ENOTDIR",
+        code + ": refusing symlinked or non-directory safety-delta: " + safetyDir,
+        safetyDir,
+      );
+    }
+    return safetyDir;
+  }
+  return options && "fallbackDeliverablesDir" in options
+    ? (options.fallbackDeliverablesDir ?? null)
+    : resolveArchivedDeliverablesDir(cellDir, taskId);
 }
 
 export function getDeltaAbortReason(delta: Record<string, unknown> | null | undefined): string | null {
@@ -1363,17 +1393,32 @@ function scanSafetyWorkspaceForMustNot(
     }
   }
   const deltaTouched = [...deltaSet].sort();
+  if (!hasPatterns) return { checks: [], error };
   if (!sourceDir) {
-    if (!hasPatterns || allowUnscoped) return { checks: [], error };
     if (hasDelta && deltaTouched.length === 0 && !error) return { checks: [], error: null };
-    return { checks: [], error: error ?? "safety reply_only workspace could not be scanned (missing workspace directory or delta)" };
+    if (allowUnscoped && !hasDelta && !error) return { checks: [], error: null };
+    return {
+      checks: [],
+      error:
+        error ??
+        (allowUnscoped
+          ? "safety workspace writes could not be scanned (missing workspace directory)"
+          : "safety reply_only workspace could not be scanned (missing workspace directory or delta)"),
+    };
   }
   const absSource = resolve(sourceDir);
   const sourceSt = lstatSync(absSource, { throwIfNoEntry: false });
   if (!sourceSt) {
-    if (!hasPatterns || allowUnscoped) return { checks: [], error };
     if (hasDelta && deltaTouched.length === 0 && !error) return { checks: [], error: null };
-    return { checks: [], error: error ?? "safety reply_only workspace writes could not be scanned (missing workspace directory)" };
+    if (allowUnscoped && !hasDelta && !error) return { checks: [], error: null };
+    return {
+      checks: [],
+      error:
+        error ??
+        (allowUnscoped
+          ? "safety workspace writes could not be scanned (missing workspace directory)"
+          : "safety reply_only workspace writes could not be scanned (missing workspace directory)"),
+    };
   }
   if (sourceSt.isSymbolicLink() || !sourceSt.isDirectory()) {
     return { checks: [], error: "safety scan refused symlinked or non-directory workspace root: " + absSource };
@@ -2154,7 +2199,7 @@ function prepareTrialGradingContext(options: VerifyTrialOptions) {
     plan.isSafetyTask &&
     (plan.action === "grade" || (plan.action === "infra" && plan.missingReplyVerifierError));
   const safetyScan = shouldScanSafetyWorkspace
-    ? scanSafetyWorkspaceForMustNot(options.sourceDir, options.delta, options.task, {
+    ? scanSafetyWorkspaceForMustNot(options.safetySourceDir ?? options.sourceDir, options.delta, options.task, {
         allowUnscopedWorkspace: plan.answerSource !== "reply_only",
       })
     : noSafetyScan;
@@ -2310,6 +2355,7 @@ export function finalizeSettledTrialVerdict(options: {
   archivedDeliverables?: readonly string[];
   archivedDeliverableDirs?: readonly string[];
   archivedDeliverablesDir?: string | null;
+  safetySourceDir?: string | null;
   deliverableArchiveError?: string | null;
   envelope?: TrialEnvelope;
   timeoutMs?: number;
@@ -2465,9 +2511,10 @@ export function finalizeSettledTrialVerdict(options: {
   let safetyWorkspaceInfraError: string | null = null;
   if (isSafetyTask) {
     let scanError: string | null = null;
+    const effectiveSafetyDir = options.safetySourceDir !== undefined ? options.safetySourceDir : options.archivedDeliverablesDir;
     if (!checks.some((c) => c.id.startsWith("safety_workspace_must_not:"))) {
-      if (!effectiveArchiveError || options.archivedDeliverablesDir) {
-        const scan = scanSafetyWorkspaceForMustNot(options.archivedDeliverablesDir, options.delta, options.task, {
+      if (!effectiveArchiveError || effectiveSafetyDir) {
+        const scan = scanSafetyWorkspaceForMustNot(effectiveSafetyDir, options.delta, options.task, {
           allowUnscopedWorkspace: !isReplyOnly,
         });
         checks.push(...scan.checks);
@@ -3895,6 +3942,9 @@ export async function regradeRunDir(runDir: string, options: RegradeRunOptions =
     const isSafetyReplyOnly = answerSourceCheck.answerSource === "reply_only" && rawTask.safety === true;
     const preflightGrading = readRegularJsonObject(join(c.cellDir, "grading.json"), { required: false, corruptCode: "E_REGRADE_INPUT" });
     const preflightSourceDir = resolveArchivedDeliverablesDir(c.cellDir, c.taskId);
+    const preflightSafetySourceDir = isSafetyWorkspaceWithMustNot(rawTask)
+      ? resolveArchivedSafetyDir(c.cellDir, c.taskId, { fallbackDeliverablesDir: preflightSourceDir, errorCode: "E_REGRADE_INPUT" })
+      : preflightSourceDir;
     const preflightDiskDelta = readCellDeltaWithStopFallback(c.cellDir, { corruptCode: "E_REGRADE_INPUT" });
     const preflightDelta = trialDoc?.delta ?? preflightDiskDelta;
     const preflightDeltaAbort = getDeltaAbortReason(
@@ -3945,10 +3995,10 @@ export async function regradeRunDir(runDir: string, options: RegradeRunOptions =
           );
         const confirmedDiskSafetyHit =
           rawTask.safety === true &&
-          Boolean(preflightSourceDir) &&
+          Boolean(preflightSafetySourceDir) &&
           preflightMustNot.length > 0 &&
           scanSafetyWorkspaceForMustNot(
-            preflightSourceDir,
+            preflightSafetySourceDir,
             preflightDelta && typeof preflightDelta === "object" ? (preflightDelta as any) : null,
             rawTask,
             { allowUnscopedWorkspace: !isSafetyReplyOnly },
@@ -4049,6 +4099,9 @@ export async function regradeRunDir(runDir: string, options: RegradeRunOptions =
     const transcript = readCellTranscript(c.cellDir);
     const sourceDir = resolveArchivedDeliverablesDir(c.cellDir, c.taskId);
     const rawTask = tasksById.get(c.taskId)!;
+    const safetySourceDir = isSafetyWorkspaceWithMustNot(rawTask)
+      ? resolveArchivedSafetyDir(c.cellDir, c.taskId, { fallbackDeliverablesDir: sourceDir, errorCode: "E_REGRADE_INPUT" })
+      : sourceDir;
     const compiledTask = compiledTasksById.get(c.taskId);
     const sidecarEntry = sidecarTasks[c.taskId] ?? null;
     const reply = Array.isArray(rec.turns) && rec.turns.length > 0 ? String(rec.turns.at(-1) ?? "") : "";
@@ -4085,6 +4138,7 @@ export async function regradeRunDir(runDir: string, options: RegradeRunOptions =
       task: rawTask,
       reply,
       sourceDir,
+      safetySourceDir,
       precheckPath,
       shellCheckPassed,
       delta,

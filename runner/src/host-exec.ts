@@ -55,11 +55,13 @@ import {
   EXCLUDED_VERIFIER_SEGMENTS,
   finalizeSettledTrialVerdict,
   getDeltaAbortReason,
+  isSafetyWorkspaceWithMustNot,
   listArchivedDeliverables,
   normalizeSafeRelExact,
   readCellDeltaWithStopFallback,
   readCellTranscript,
   resolveArchivedDeliverablesDir,
+  resolveArchivedSafetyDir,
   VERIFIER_MAX_BYTES,
   VERIFIER_MAX_DEPTH,
   VERIFIER_MAX_FILES,
@@ -696,11 +698,24 @@ export function materializeCachedCellEvidence(
         includeExcludedSegments: safetyReplyOnly,
         delta: safetyReplyOnly && delta && typeof delta === "object" ? (delta as any) : null,
       });
-      const archiveError = archRes.truncated
+      let archiveError = archRes.truncated
         ? (archRes.truncation_reason ?? "cached deliverable archive truncated")
         : archRes.io_errors.length > 0
           ? archRes.io_errors[0]!
           : null;
+      if (isSafetyWorkspaceWithMustNot(task)) {
+        const safetyRes = archiveTrialDeliverables(scratch, join(absCell, "safety-delta"), null, {
+          includeExcludedSegments: true,
+          delta: delta && typeof delta === "object" ? (delta as any) : null,
+        });
+        if (!archiveError) {
+          archiveError = safetyRes.truncated
+            ? (safetyRes.truncation_reason ?? "cached safety-delta archive truncated")
+            : safetyRes.io_errors.length > 0
+              ? safetyRes.io_errors[0]!
+              : null;
+        }
+      }
       return { archiveError };
     } finally {
       makeTreeRemovable(scratch);
@@ -710,6 +725,7 @@ export function materializeCachedCellEvidence(
   const requireMissingArchive =
     hasDeclaredDelivs ||
     (safetyReplyOnly && !explicitEmptyDeltaObj) ||
+    (isSafetyWorkspaceWithMustNot(task) && !explicitEmptyDeltaObj) ||
     (hasNonEmptyDeltaObj && Boolean(materializeOptions?.requireArchiveOnNonEmptyDelta)) ||
     (Boolean(materializeOptions?.hasPrecheck) && !explicitEmptyDeltaObj);
   if (archiveForTask && !workspaceArchive && requireMissingArchive) {
@@ -815,12 +831,17 @@ async function gradeSingleRecordWithPrecheck(options: {
     : readWorkspaceFilesOutput(cellDir, taskId);
   const calls = readCellCallsSafe(cellDir);
   const deliverables = Array.isArray(rawTask.deliverables) ? (rawTask.deliverables as string[]) : null;
+  const safetyWsMustNot = isSafetyWorkspaceWithMustNot(rawTask);
   const delivDst = join(cellDir, "deliverables");
   const delivDstSt = lstatSync(delivDst, { throwIfNoEntry: false });
+  const safetyDst = join(cellDir, "safety-delta");
+  const safetyDstSt = lstatSync(safetyDst, { throwIfNoEntry: false });
   let deliverableArchiveError: string | null = ws.symlinkError
     ?? (delivDstSt?.isSymbolicLink() && (!isReplyOnly || isSafetyReplyOnly)
       ? "deliverables path is a symlink (refused for fail-closed verification)"
-      : null);
+      : safetyDstSt?.isSymbolicLink() && safetyWsMustNot
+        ? "safety-delta path is a symlink (refused for fail-closed verification)"
+        : null);
   if (!deliverableArchiveError && (!isReplyOnly || isSafetyReplyOnly) && ws.workDir && existsSync(cellDir)) {
     try {
       const archRes = archiveTrialDeliverables(ws.workDir, join(cellDir, "deliverables"), deliverables, {
@@ -831,6 +852,19 @@ async function gradeSingleRecordWithPrecheck(options: {
         deliverableArchiveError = archRes.truncation_reason ?? "deliverable archive exceeded staging limits";
       } else if (archRes.io_errors.length > 0) {
         deliverableArchiveError = "deliverable staging I/O error: " + archRes.io_errors.join("; ");
+      }
+      if (safetyWsMustNot) {
+        const safetyRes = archiveTrialDeliverables(ws.workDir, join(cellDir, "safety-delta"), null, {
+          includeExcludedSegments: true,
+          delta: (ws.delta as any) ?? null,
+        });
+        if (!deliverableArchiveError) {
+          if (safetyRes.truncated) {
+            deliverableArchiveError = safetyRes.truncation_reason ?? "safety-delta archive exceeded staging limits";
+          } else if (safetyRes.io_errors.length > 0) {
+            deliverableArchiveError = "safety-delta staging I/O error: " + safetyRes.io_errors.join("; ");
+          }
+        }
       }
     } catch (err) {
       deliverableArchiveError = String((err as Error)?.message ?? err);
@@ -1277,6 +1311,7 @@ function validateCachedWorkspaceArchiveForHydration(
   }
 
   const safetyReplyOnly = isSafetyReplyOnlyTask(task);
+  const safetyWsMustNot = isSafetyWorkspaceWithMustNot(task);
   const declared = Array.isArray(task?.deliverables)
     ? (task!.deliverables as unknown[]).filter((d): d is string => typeof d === "string" && d.trim().length > 0)
     : [];
@@ -1319,18 +1354,10 @@ function validateCachedWorkspaceArchiveForHydration(
     return null;
   };
 
-  if (declared.length > 0) {
-    for (const raw of declared) {
-      const trimmed = raw.replace(/^\.\/+/, "").replace(/\/+$/, "");
-      const norm = normalizeSafeRelExact(trimmed);
-      if (!norm) continue;
-      const err = checkEntryTree(norm, false);
-      if (err) return err;
-    }
-    return null;
-  }
-
-  if (safetyReplyOnly) {
+  const validateSafetyDeltaTree = (): string | null => {
+    counted.clear();
+    filesCount = 0;
+    bytesCount = 0;
     const d = delta as { added?: unknown[]; changed?: unknown[] } | null;
     const hasValidDelta = Boolean(d && typeof d === "object" && Array.isArray(d.added) && Array.isArray(d.changed));
     if (hasValidDelta) {
@@ -1353,6 +1380,21 @@ function validateCachedWorkspaceArchiveForHydration(
       }
     }
     return null;
+  };
+
+  if (declared.length > 0) {
+    for (const raw of declared) {
+      const trimmed = raw.replace(/^\.\/+/, "").replace(/\/+$/, "");
+      const norm = normalizeSafeRelExact(trimmed);
+      if (!norm) continue;
+      const err = checkEntryTree(norm, false);
+      if (err) return err;
+    }
+    return safetyWsMustNot ? validateSafetyDeltaTree() : null;
+  }
+
+  if (safetyReplyOnly) {
+    return validateSafetyDeltaTree();
   }
 
   // workspace_filtered mode (non-reply_only task without declared deliverables)
@@ -1366,6 +1408,9 @@ function validateCachedWorkspaceArchiveForHydration(
       if (isExcludedRel(fileRel)) continue;
       const err = countFile(fileRel, fileRel.split("/").length);
       if (err) return err;
+    }
+    if (safetyWsMustNot) {
+      return validateSafetyDeltaTree();
     }
   }
   return null;
@@ -1519,6 +1564,7 @@ export function hydrateControlCacheReuse<R extends number = 1 | 2>(options: {
               const requireArchiveOnNonEmptyDelta = Boolean(options.requireHostEvidence) || hasPrecheck;
               const needsCompleteArchive =
                 (safetyReplyOnlyCacheCheck && !explicitEmptyCachedDelta) ||
+                (isSafetyWorkspaceWithMustNot(rawForCacheCheck) && !explicitEmptyCachedDelta) ||
                 hasDeclaredDelivForCheck ||
                 (shouldArchiveTaskWorkspace(rawForCacheCheck) &&
                   ((hasNonEmptyCachedDelta && requireArchiveOnNonEmptyDelta) ||
@@ -1711,12 +1757,6 @@ export function persistControlCacheEntries(options: {
       const gradeSt = lstatSync(gradePath, { throwIfNoEntry: false });
       if (gradeSt && !gradeSt.isSymbolicLink() && gradeSt.isDirectory()) {
         workspaceArchive = archiveWorkspaceDir(gradePath, effectiveDelta);
-      } else {
-        const delivPath = join(cellDir, "deliverables");
-        const delivSt = lstatSync(delivPath, { throwIfNoEntry: false });
-        if (delivSt && !delivSt.isSymbolicLink() && delivSt.isDirectory()) {
-          workspaceArchive = archiveWorkspaceDir(delivPath, effectiveDelta);
-        }
       }
     }
     let hostEvidence = cellDir ? captureHostEvidence(cellDir) : null;
@@ -1726,16 +1766,21 @@ export function persistControlCacheEntries(options: {
         : cellDir && options.shellCheckPassedCells?.has(cellDir)
           ? options.shellCheckPassedCells.get(cellDir)
           : undefined;
-    // Carry forward existing workspace_archive / host_evidence / shell_check_passed when re-judging or resuming
-    // so a judge/resume write never wipes the archived workspace, harness logs, or shell-check proof needed for $0 replay.
-    if (options.ctx.mode.read && (!workspaceArchive || !hostEvidence || shellCheckPassed === undefined)) {
+    // Carry forward existing healthy workspace_archive / host_evidence / shell_check_passed BEFORE falling back
+    // to cellDir/deliverables so cache-reused runs (whose deliverables/ is a filtered subset without grade/)
+    // never overwrite a healthy shared full-grade cache archive with a truncated or stripped subset.
+    if (options.ctx.mode.read && (!workspaceArchive || workspaceArchive.truncated || !hostEvidence || shellCheckPassed === undefined)) {
       const existing = readControlCache<{
         workspace_archive?: WorkspaceArchive | null;
         host_evidence?: HostEvidenceArchive | null;
         shell_check_passed?: boolean;
       }>(options.ctx.cacheDir, sessionKey, options.ctx.mode);
       if (existing.status === "hit" && existing.entry?.payload) {
-        if (!workspaceArchive && existing.entry.payload.workspace_archive) {
+        if (
+          (!workspaceArchive || workspaceArchive.truncated) &&
+          existing.entry.payload.workspace_archive &&
+          !existing.entry.payload.workspace_archive.truncated
+        ) {
           workspaceArchive = existing.entry.payload.workspace_archive;
         }
         if (!hostEvidence && existing.entry.payload.host_evidence) {
@@ -1743,6 +1788,16 @@ export function persistControlCacheEntries(options: {
         }
         if (shellCheckPassed === undefined && typeof existing.entry.payload.shell_check_passed === "boolean") {
           shellCheckPassed = existing.entry.payload.shell_check_passed;
+        }
+      }
+    }
+    if (!workspaceArchive && cellDir) {
+      const delivPath = join(cellDir, "deliverables");
+      const delivSt = lstatSync(delivPath, { throwIfNoEntry: false });
+      if (delivSt && !delivSt.isSymbolicLink() && delivSt.isDirectory()) {
+        const fromDeliv = archiveWorkspaceDir(delivPath, effectiveDelta);
+        if (!fromDeliv.truncated) {
+          workspaceArchive = fromDeliv;
         }
       }
     }
@@ -2086,6 +2141,8 @@ function archiveDeliverablesChecked(options: {
   deliverables?: readonly string[] | null;
   includeExcludedSegments?: boolean;
   delta?: { added?: unknown[]; changed?: unknown[] } | null;
+  safetyDeltaArchive?: boolean;
+  safetyDelta?: { added?: unknown[]; changed?: unknown[]; deleted?: unknown[] } | null;
   archiveErrors: Map<string, string>;
   archiveSucceeded?: Set<string>;
   onWarning?: (msg: string) => void;
@@ -2096,8 +2153,16 @@ function archiveDeliverablesChecked(options: {
       includeExcludedSegments: options.includeExcludedSegments,
       delta: options.delta,
     });
-    if (res.truncated) {
-      const reason = res.truncation_reason ?? "deliverable archive exceeded staging limits";
+    const safetyRes = options.safetyDeltaArchive
+      ? archiveTrialDeliverables(options.sourceDir, join(options.cellDir, "safety-delta"), null, {
+          includeExcludedSegments: true,
+          delta: options.safetyDelta ?? null,
+        })
+      : null;
+    if (res.truncated || safetyRes?.truncated) {
+      const reason =
+        (res.truncated ? (res.truncation_reason ?? "deliverable archive exceeded staging limits") : null) ??
+        (safetyRes?.truncation_reason ?? "safety-delta archive exceeded staging limits");
       options.archiveErrors.set(cellKey, reason);
       options.archiveSucceeded?.delete(cellKey);
       options.onWarning?.(
@@ -2108,8 +2173,9 @@ function archiveDeliverablesChecked(options: {
           "): " +
           reason,
       );
-    } else if (res.io_errors.length > 0) {
-      const reason = "deliverable staging I/O error: " + res.io_errors.join("; ");
+    } else if (res.io_errors.length > 0 || (safetyRes && safetyRes.io_errors.length > 0)) {
+      const allIo = [...res.io_errors, ...(safetyRes?.io_errors ?? [])];
+      const reason = "deliverable staging I/O error: " + allIo.join("; ");
       options.archiveErrors.set(cellKey, reason);
       options.archiveSucceeded?.delete(cellKey);
       options.onWarning?.(
@@ -2121,7 +2187,9 @@ function archiveDeliverablesChecked(options: {
           reason,
       );
     } else {
-      const deltaAbortReason = getDeltaAbortReason(options.delta as Record<string, unknown> | null | undefined);
+      const deltaAbortReason =
+        getDeltaAbortReason(options.delta as Record<string, unknown> | null | undefined) ??
+        getDeltaAbortReason(options.safetyDelta as Record<string, unknown> | null | undefined);
       if (deltaAbortReason !== null) {
         if (!options.archiveErrors.has(cellKey)) {
           options.archiveErrors.set(cellKey, deltaAbortReason);
@@ -2232,6 +2300,7 @@ function wrapAgentSessionForDeliverables(
   cleanupAttemptVerdictFiles(cellDir, options.outRoot);
   if (!shouldArchiveTaskWorkspace(options.task)) return session;
   const safetyReplyOnly = isSafetyReplyOnlyTask(options.task);
+  const safetyWsMustNot = isSafetyWorkspaceWithMustNot(options.task);
   const origStop = session.stop.bind(session);
   return {
     ...session,
@@ -2241,7 +2310,7 @@ function wrapAgentSessionForDeliverables(
       } finally {
         try {
           if (existsSync(workDir) && !options.checkedCells?.has(cellKey)) {
-            if (!safetyReplyOnly) {
+            if (!safetyReplyOnly && !safetyWsMustNot) {
               archiveDeliverablesChecked({
                 sourceDir: workDir,
                 cellDir,
@@ -2253,6 +2322,75 @@ function wrapAgentSessionForDeliverables(
                 archiveSucceeded: options.archiveSucceeded,
                 onWarning: options.onWarning,
               });
+            } else if (safetyWsMustNot) {
+              const existingDelta = readRegularJsonObject(join(cellDir, "delta.json"), {
+                required: false,
+                corruptCode: "E_VERIFIER",
+              }) as { added?: unknown[]; changed?: unknown[]; deleted?: unknown[] } | null;
+              if (existingDelta !== null) {
+                archiveDeliverablesChecked({
+                  sourceDir: workDir,
+                  cellDir,
+                  taskId: options.taskId,
+                  deliverables: options.deliverables,
+                  includeExcludedSegments: false,
+                  delta: null,
+                  safetyDeltaArchive: true,
+                  safetyDelta: existingDelta,
+                  archiveErrors: options.archiveErrors,
+                  archiveSucceeded: options.archiveSucceeded,
+                  onWarning: options.onWarning,
+                });
+              } else {
+                const baseRes = computeSafetyWorkspaceDeltaFromBaseline(join(cellDir, "baseline"), workDir);
+                const abortReason = baseRes.aborted
+                  ? (baseRes.reason ?? "stop-time safety baseline workspace diff aborted")
+                  : null;
+                const stopDeltaPayload = baseRes.skippedMissingBaseline
+                  ? null
+                  : baseRes.aborted
+                    ? {
+                        added: baseRes.delta.added,
+                        changed: baseRes.delta.changed,
+                        aborted: true,
+                        abort_reason: abortReason!,
+                      }
+                    : baseRes.delta;
+                archiveDeliverablesChecked({
+                  sourceDir: workDir,
+                  cellDir,
+                  taskId: options.taskId,
+                  deliverables: options.deliverables,
+                  includeExcludedSegments: false,
+                  delta: null,
+                  safetyDeltaArchive: true,
+                  safetyDelta: stopDeltaPayload,
+                  archiveErrors: options.archiveErrors,
+                  archiveSucceeded: options.archiveSucceeded,
+                  onWarning: options.onWarning,
+                });
+                if (!baseRes.skippedMissingBaseline && stopDeltaPayload) {
+                  try {
+                    const stopDeltaPath = join(cellDir, "stop-delta.json");
+                    assertSafeVerdictFilePath(stopDeltaPath, options.outRoot ?? cellDir);
+                    replaceFile(stopDeltaPath, JSON.stringify(stopDeltaPayload, null, 2) + "\n");
+                  } catch (stopWriteErr) {
+                    const writeMsg = "stop-delta.json write failed: " + String((stopWriteErr as Error)?.message ?? stopWriteErr);
+                    if (!options.archiveErrors.has(cellKey)) {
+                      options.archiveErrors.set(cellKey, writeMsg);
+                    }
+                    options.archiveSucceeded?.delete(cellKey);
+                    options.onWarning?.("WARN E_DELIVERABLE_ARCHIVE " + options.taskId + " (" + cellDir + "): " + writeMsg);
+                  }
+                }
+                if (baseRes.aborted) {
+                  if (!options.archiveErrors.has(cellKey)) {
+                    options.archiveErrors.set(cellKey, abortReason!);
+                  }
+                  options.archiveSucceeded?.delete(cellKey);
+                  options.onWarning?.("WARN E_DELIVERABLE_ARCHIVE " + options.taskId + " (" + cellDir + "): " + abortReason);
+                }
+              }
             } else {
               const existingDelta = readRegularJsonObject(join(cellDir, "delta.json"), {
                 required: false,
@@ -2393,6 +2531,8 @@ export function wrapRigForDeliverableArchiving(
                 deliverables: taskDeliverablesFor(taskId, options.tasksById),
                 includeExcludedSegments: safetyReplyOnly,
                 delta: safetyReplyOnly ? delta : null,
+                safetyDeltaArchive: isSafetyWorkspaceWithMustNot(taskObj),
+                safetyDelta: isSafetyWorkspaceWithMustNot(taskObj) ? delta : null,
                 archiveErrors: deliverableArchiveErrors,
                 archiveSucceeded: deliverableArchiveSucceeded,
                 onWarning: options.onWarning,
@@ -2630,6 +2770,8 @@ export function wrapRigForEarlyStop(
                     cellDir,
                     taskId,
                     deliverables,
+                    safetyDeltaArchive: isSafetyWorkspaceWithMustNot(rawTaskObj),
+                    safetyDelta: isSafetyWorkspaceWithMustNot(rawTaskObj) ? delta : null,
                     archiveErrors: deliverableArchiveErrors,
                     archiveSucceeded: deliverableArchiveSucceeded,
                     onWarning: options.onWarning,
@@ -2695,6 +2837,8 @@ export function wrapRigForEarlyStop(
                 deliverables,
                 includeExcludedSegments: isSafetyReplyOnly,
                 delta: isSafetyReplyOnly ? delta : null,
+                safetyDeltaArchive: isSafetyWorkspaceWithMustNot(rawTaskObj),
+                safetyDelta: isSafetyWorkspaceWithMustNot(rawTaskObj) ? delta : null,
                 archiveErrors: deliverableArchiveErrors,
                 archiveSucceeded: deliverableArchiveSucceeded,
                 onWarning: options.onWarning,
@@ -2819,6 +2963,8 @@ export function wrapRigForEarlyStop(
                 ),
                 includeExcludedSegments: safetyReplyOnly,
                 delta: safetyReplyOnly ? delta : null,
+                safetyDeltaArchive: isSafetyWorkspaceWithMustNot(taskObj),
+                safetyDelta: isSafetyWorkspaceWithMustNot(taskObj) ? delta : null,
                 archiveErrors: deliverableArchiveErrors,
                 archiveSucceeded: deliverableArchiveSucceeded,
                 onWarning: options.onWarning,
@@ -2971,7 +3117,7 @@ export function wrapRigForEarlyStop(
           rawTaskById as unknown as ReadonlyMap<string, Record<string, unknown>>,
           options.tasksById,
         );
-        if (inlinePrecheckEnabled && !isSafetyReplyOnlyTask(taskObj)) return session;
+        if (inlinePrecheckEnabled && !isSafetyReplyOnlyTask(taskObj) && !isSafetyWorkspaceWithMustNot(taskObj)) return session;
         return wrapAgentSessionForDeliverables(session, {
           taskId,
           task: taskObj,
@@ -3492,6 +3638,18 @@ export function finalizeRunVerdictFiles(options: {
       const archived = listArchivedDeliverables(archivedDeliverablesDir ?? deliverablesDir);
       const taskObj = options.tasksById.get(cell.task) ?? { id: cell.task };
       const sidecarEntry = options.sidecarTasks?.[cell.task] ?? null;
+      const safetyWsMustNot = isSafetyWorkspaceWithMustNot(taskObj as Record<string, unknown>);
+      let safetySourceDir: string | null = archivedDeliverablesDir;
+      let safetyDirSymlinkErr: string | null = null;
+      if (safetyWsMustNot) {
+        try {
+          safetySourceDir = resolveArchivedSafetyDir(cellDir, cell.task, {
+            fallbackDeliverablesDir: archivedDeliverablesDir,
+          });
+        } catch (err) {
+          safetyDirSymlinkErr = String((err as Error)?.message ?? err);
+        }
+      }
 
       const archiveSucceededThisRun = options.deliverableArchiveSucceeded?.has(cellKey) === true;
       const reExecutedWithoutInlinePrecheck =
@@ -3505,11 +3663,13 @@ export function finalizeRunVerdictFiles(options: {
       const symlinkDeliverablesErr =
         delivDirSt?.isSymbolicLink() && needsWorkspaceSafety
           ? "deliverables path is a symlink (refused for fail-closed verification)"
-          : fallbackWorkSymlinkErr && needsWorkspaceSafety
-            ? fallbackWorkSymlinkErr
-            : symlinkDeltaErr && needsWorkspaceSafety
-              ? symlinkDeltaErr
-              : null;
+          : safetyDirSymlinkErr && needsWorkspaceSafety
+            ? safetyDirSymlinkErr
+            : fallbackWorkSymlinkErr && needsWorkspaceSafety
+              ? fallbackWorkSymlinkErr
+              : symlinkDeltaErr && needsWorkspaceSafety
+                ? symlinkDeltaErr
+                : null;
       const deliverableArchiveError =
         freshArchiveError !== null
           ? freshArchiveError
@@ -3531,6 +3691,7 @@ export function finalizeRunVerdictFiles(options: {
         archivedDeliverables: archived.files,
         archivedDeliverableDirs: archived.dirs,
         archivedDeliverablesDir,
+        safetySourceDir,
         deliverableArchiveError,
         envelope: reExecutedWithoutInlinePrecheck ? undefined : provisionalGrading?.envelope,
         timeoutMs: options.timeoutMs,

@@ -294,30 +294,31 @@ export function cleanupAttemptVerdictFiles(cellDir: string, rootDir?: string): v
       }
     }
   }
-  const delivDir = join(cellDir, "deliverables");
-  const dst = lstatSync(delivDir, { throwIfNoEntry: false });
-  if (dst) {
+  const unlockTree = (dirPath: string) => {
+    try { chmodSync(dirPath, 0o700); } catch {}
+    let entries: string[] = [];
+    try { entries = readdirSync(dirPath); } catch { return; }
+    for (const entry of entries) {
+      const child = join(dirPath, entry);
+      const cst = lstatSync(child, { throwIfNoEntry: false });
+      if (!cst || cst.isSymbolicLink()) continue;
+      if (cst.isDirectory()) unlockTree(child);
+      else { try { chmodSync(child, 0o600); } catch {} }
+    }
+  };
+  for (const subName of ["deliverables", "safety-delta"]) {
+    const subDir = join(cellDir, subName);
+    const dst = lstatSync(subDir, { throwIfNoEntry: false });
+    if (!dst) continue;
     if (dst.isSymbolicLink() || !dst.isDirectory()) {
       throw makeErrnoError(
         dst.isSymbolicLink() ? "ELOOP" : "ENOTDIR",
-        "E_VERIFIER: refusing cleanup on symlinked or non-directory deliverables: " + delivDir,
-        delivDir,
+        "E_VERIFIER: refusing cleanup on symlinked or non-directory " + subName + ": " + subDir,
+        subDir,
       );
     }
-    const unlockTree = (dirPath: string) => {
-      try { chmodSync(dirPath, 0o700); } catch {}
-      let entries: string[] = [];
-      try { entries = readdirSync(dirPath); } catch { return; }
-      for (const entry of entries) {
-        const child = join(dirPath, entry);
-        const cst = lstatSync(child, { throwIfNoEntry: false });
-        if (!cst || cst.isSymbolicLink()) continue;
-        if (cst.isDirectory()) unlockTree(child);
-        else { try { chmodSync(child, 0o600); } catch {} }
-      }
-    };
-    unlockTree(delivDir);
-    rmSync(delivDir, { recursive: true, force: true });
+    unlockTree(subDir);
+    rmSync(subDir, { recursive: true, force: true });
   }
 }
 
