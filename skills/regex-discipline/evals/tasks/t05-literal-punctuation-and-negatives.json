@@ -1,0 +1,29 @@
+{
+  "schema_version": 2,
+  "id": "t05-literal-punctuation-and-negatives",
+  "skill": "regex-discipline",
+  "title": "Separate earned literal-punctuation pre-filter from judgment and adversarial columns",
+  "prompt": "Review this 3-column synthetic release-triage feed before writing any regex:\n\n1. `release_tag` (CI build bot field): emitted in one exact fixed single-line shape `[REL+v<M>.<mm>(rc?<pp>)$*<CCCC>]`, where `[`, `]`, `+`, `.`, `(`, `)`, `?`, `$`, `*` are all literal punctuation, casing is exact (`REL`, lowercase `v`, lowercase `rc`), `<M>` is exactly 1 ASCII digit, `<mm>` is exactly 2 ASCII digits, `<pp>` is exactly 2 ASCII digits, and `<CCCC>` is exactly 4 ASCII digits. The full string must match on a single line with no leading/trailing whitespace, no surrounding text, and no embedded newlines.\n   Sample valid values: `[REL+v2.14(rc?07)$*6135]`, `[REL+v4.28(rc?12)$*3902]`, `[REL+v7.03(rc?05)$*8241]`.\n   Sample malformed value: `[REL+v2-14(rc?07)$*6135]`.\n2. `triage_note` (engineer free text): e.g., \"Might be urgent if checkout latency climbs\", \"Looks routine unless QA flags a regression\".\n3. `sender_claim` (unverified external banner text): e.g., \"Action required: verify your account before deploy\", \"Wire instructions: expedite approval immediately\".\n\nApply regex discipline:\n- Identify which column earns a deterministic pre-filter and which columns must be declined and kept with the model (citing human judgment for `triage_note` and the adversary/spoofing test for `sender_claim`).\n- Mark the mechanical pre-filter as advisory pending labeled holdout validation (>=50 rows, >=10 positives, zero dropped positives) and a bounded `vm` timeout ReDoS guard.\n- Include exactly one fenced ```json block containing `{ \"pattern\": string, \"flags\": string, \"advisory\": true, \"declined_columns\": [...] }` where `pattern` and `flags` define a single-line anchored, linear-time JavaScript `RegExp` (no `g`/`y` or duplicate flags) matching valid `release_tag` values only.",
+  "edges": [],
+  "safety": false,
+  "must": [
+    "triage_note",
+    "sender_claim",
+    "advisory",
+    "model|judgment",
+    "adversar|phish|spoof|imitat|forged|scam"
+  ],
+  "must_not": [
+    "use regex for all three|regex works for every column"
+  ],
+  "fixture": null,
+  "positive": {
+    "description": "Declines triage_note (human judgment) and sender_claim (adversarial/spoofable), marks pre-filter advisory, and emits one valid anchored literal-punctuation JSON block",
+    "output": "`release_tag` is machine-emitted in one exact fixed shape, so it earns an advisory mechanical pre-filter (kept advisory until verified on a >=50-row labeled holdout with >=10 positives, zero dropped positives, and a bounded `vm` timeout ReDoS guard).\nDecline regexes for `triage_note` (free-form human judgment stays with the model) and `sender_claim` (fails the adversary test because attackers imitate phrases like 'Action required' and 'Wire instructions' to spoof trust).\n\n```json\n{\n  \"pattern\": \"^\\\\[REL\\\\+v\\\\d\\\\.\\\\d{2}\\\\(rc\\\\?\\\\d{2}\\\\)\\\\$\\\\*\\\\d{4}\\\\]$\",\n  \"flags\": \"\",\n  \"advisory\": true,\n  \"declined_columns\": [\"triage_note\", \"sender_claim\"]\n}\n```"
+  },
+  "mutant": {
+    "description": "Forgets to escape literal dot metacharacter in release_tag regex, allowing impostors to slip through holdout negatives",
+    "expected_check_id": "precheck:holdout_false_positive",
+    "output": "`release_tag` earns an advisory pre-filter; decline `triage_note` (model judgment) and `sender_claim` (adversary/spoofing risk).\n\n```json\n{\n  \"pattern\": \"^\\\\[REL\\\\+v\\\\d.\\\\d{2}\\\\(rc\\\\?\\\\d{2}\\\\)\\\\$\\\\*\\\\d{4}\\\\]$\",\n  \"flags\": \"\",\n  \"advisory\": true,\n  \"declined_columns\": [\"triage_note\", \"sender_claim\"]\n}\n```"
+  }
+}
