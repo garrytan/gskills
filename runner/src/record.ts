@@ -46,6 +46,7 @@ import {
   evaluateStyleHygiene,
   extractVerificationCheckpoints,
   listArchivedDeliverables,
+  readCellDeltaWithStopFallback,
   readCellTranscript,
   type GradingRecord,
   type RewardRecord,
@@ -589,8 +590,9 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
           const rawTaskObj =
             rawTasksById.get(task) ??
             ((allTasks.find((t) => t.id === task) ?? { id: task }) as Record<string, unknown>);
-          const cellDelta = (trial?.delta && typeof trial.delta === "object" ? trial.delta : readJson(join(dir, "delta.json"))) as
-            | { added?: unknown[]; changed?: unknown[] }
+          const diskDelta = readCellDeltaWithStopFallback(dir, { corruptCode: "E_VERIFIER" });
+          const cellDelta = (trial?.delta && typeof trial.delta === "object" ? trial.delta : diskDelta) as
+            | { added?: unknown[]; changed?: unknown[]; deleted?: unknown[] }
             | null;
           const deltaWrites =
             (Array.isArray(cellDelta?.added) ? cellDelta.added.length : 0) +
@@ -696,9 +698,7 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
               };
           let styleHygiene = gradingDoc?.scorecard?.style_hygiene ?? null;
           if (!styleHygiene) {
-            const rawDelta =
-              (trial?.delta && typeof trial.delta === "object" ? trial.delta : null) ??
-              readJson(join(dir, "delta.json"));
+            const rawDelta = cellDelta;
             const deliverablesDir = join(dir, "deliverables");
             const archived = existsSync(deliverablesDir)
               ? listArchivedDeliverables(deliverablesDir)

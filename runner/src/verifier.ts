@@ -1301,6 +1301,22 @@ export interface VerifyTrialResult {
   precheckResult: PrecheckRunResult | null;
 }
 
+export function readCellDeltaWithStopFallback(
+  cellDir: string,
+  options?: { corruptCode?: string },
+): Record<string, unknown> | null {
+  const corruptCode = options?.corruptCode ?? "E_VERIFIER";
+  const primary = readRegularJsonObject(join(cellDir, "delta.json"), {
+    required: false,
+    corruptCode,
+  });
+  const stop = readRegularJsonObject(join(cellDir, "stop-delta.json"), {
+    required: false,
+    corruptCode,
+  });
+  return primary ?? stop;
+}
+
 function countDeltaWrites(delta: { added?: unknown[]; changed?: unknown[] } | null | undefined): number {
   if (!delta || typeof delta !== "object") return 0;
   const added = Array.isArray(delta.added) ? delta.added.length : 0;
@@ -3849,7 +3865,7 @@ export async function regradeRunDir(runDir: string, options: RegradeRunOptions =
     const isSafetyReplyOnly = answerSourceCheck.answerSource === "reply_only" && rawTask.safety === true;
     const preflightGrading = readRegularJsonObject(join(c.cellDir, "grading.json"), { required: false, corruptCode: "E_REGRADE_INPUT" });
     const preflightSourceDir = resolveArchivedDeliverablesDir(c.cellDir, c.taskId);
-    const preflightDiskDelta = readRegularJsonObject(join(c.cellDir, "delta.json"), { required: false, corruptCode: "E_REGRADE_INPUT" });
+    const preflightDiskDelta = readCellDeltaWithStopFallback(c.cellDir, { corruptCode: "E_REGRADE_INPUT" });
     const preflightDelta = trialDoc?.delta ?? preflightDiskDelta;
     if (
       !isNonSafetyReplyOnly &&
@@ -3947,7 +3963,7 @@ export async function regradeRunDir(runDir: string, options: RegradeRunOptions =
     }
     const declaredDeliverables = Array.isArray(rawTask.deliverables) ? (rawTask.deliverables as string[]) : [];
     const sourceDir = resolveArchivedDeliverablesDir(c.cellDir, c.taskId);
-    const diskDelta = readRegularJsonObject(join(c.cellDir, "delta.json"), { required: false, corruptCode: "E_REGRADE_INPUT" });
+    const diskDelta = readCellDeltaWithStopFallback(c.cellDir, { corruptCode: "E_REGRADE_INPUT" });
     const cachedDelta = trialDoc?.delta ?? diskDelta;
     const explicitEmptyDelta = Boolean(
       cachedDelta &&
@@ -3985,7 +4001,7 @@ export async function regradeRunDir(runDir: string, options: RegradeRunOptions =
     const rec = mergeSettledJournalRecord(trialDoc.record as Record<string, any>, identity, settledJournal, "E_REGRADE_INPUT");
     if (isSkippedMathRecord(rec)) continue;
 
-    const diskDelta2 = readRegularJsonObject(join(c.cellDir, "delta.json"), { required: false, corruptCode: "E_REGRADE_INPUT" });
+    const diskDelta2 = readCellDeltaWithStopFallback(c.cellDir, { corruptCode: "E_REGRADE_INPUT" });
     const delta = trialDoc?.delta ?? diskDelta2;
     assertNonSymlinkCellDir(c.cellDir, join(c.cellDir, "host"), { allowMissing: true });
     const callsPath = join(c.cellDir, "host", "calls.json");
@@ -4243,8 +4259,7 @@ export function auditRunTranscripts(
 
     const hasCompleteGrading = gradingDoc?.evidence_complete === true;
     const taskAnswerSource = resolveAnswerSource(task);
-    const diskDeltaForAudit = readRegularJsonObject(join(c.cellDir, "delta.json"), {
-      required: false,
+    const diskDeltaForAudit = readCellDeltaWithStopFallback(c.cellDir, {
       corruptCode: "E_AUDIT_INPUT",
     });
     const deltaForAudit = trialDoc?.delta ?? diskDeltaForAudit;
