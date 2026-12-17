@@ -20,7 +20,9 @@ import {
 import { inspectFolderInventory, inventoryDigest } from '../../lib/install/folder-host.mjs';
 import { buildRollbackDeps, parseArgs, takeLock } from '../../lib/install/main.mjs';
 import { doctor } from '../../lib/install/receipt.mjs';
-import { pruneResolverBundles, tryNonBlockingLock } from '../../lib/install/resolver.mjs';
+import { applyCodexMigration, planCodexMigration } from '../../lib/install/codex-migrate.mjs';
+import { refreshPluginHosts } from '../../lib/install/plugin-host.mjs';
+import { pruneResolverBundles, reindexStandaloneCatalogs, tryNonBlockingLock, tryNonBlockingLockDetailed } from '../../lib/install/resolver.mjs';
 import { pruneGenerations } from '../../lib/install/sync-state.mjs';
 import { gskillsPaths, sha256 } from '../../lib/install/util.mjs';
 import {
@@ -493,7 +495,7 @@ describe('P0-P7 rollback state machine, crash-resume, v1.0.2 downgrade safety & 
     expect(classifyJournal(paths).state).toBe('rolled_back');
   });
 
-  test('P3 resume handles double-crash monotonic rollback_stage, external_restore_parent V2 inventory digest, and parseArgs/buildRollbackDeps baseline', () => {
+  test('P3 resume handles double-crash monotonic rollback_stage, external_restore_parent V2 inventory digest, and parseArgs/buildRollbackDeps baseline', async () => {
     const { root, env, paths } = makePaths('p3-double-crash-v2');
     const skillDir = path.join(root, 'external-host', 'my-skill');
     const backupDir = path.join(paths.journalDir, 'j-v2', 'backup', '0');
@@ -611,6 +613,65 @@ describe('P0-P7 rollback state machine, crash-resume, v1.0.2 downgrade safety & 
     const resumedJ = Journal.open(paths, { resume: true });
     expect(resumedJ.data.steps).toEqual([]);
     expect(resumedJ.data.touched).toEqual([]);
+
+    // install_interrupted: preflightUnregister rejects cleanly in P0 (side='none'), then defers actual unregister to P2 after P1
+    writeJournal(paths, { schema_version: 1, id: 'j-oc-int', status: 'failed', steps: ['runtime'], touched: [], openclaw_config: { applied: false, setting: 'extraDirs', after: ['/tmp/a'] } });
+    let preErr = null;
+    try { rollback(paths, { env, preflightUnregister: () => { throw new GskillsError('GSKILLS_ROLLBACK_BLOCKED', 'mismatch. Nothing was changed.', { side: 'none' }); }, unregister: () => { throw new Error('must not run'); } }); } catch (e) { preErr = e; }
+    expect(preErr).toMatchObject({ code: 'GSKILLS_ROLLBACK_BLOCKED', side: 'none' });
+    expect(readJson(paths.journal).rollback_phase).toBeUndefined();
+    const ocOrder = [];
+    rollback(paths, { env, preflightUnregister: () => ocOrder.push('pre'), onPhase: (p) => ocOrder.push(p), unregister: () => { ocOrder.push('unreg'); expect(readJson(paths.journal).rollback_stage).toBe(ROLLBACK_PHASES.P2_HOST_OPS); } });
+    expect(ocOrder.slice(0, 4)).toEqual(['pre', ROLLBACK_PHASES.P0_PREFLIGHT, ROLLBACK_PHASES.P1_MARK_ROLLING_BACK, ROLLBACK_PHASES.P2_HOST_OPS]);
+    expect(ocOrder.indexOf('unreg')).toBeGreaterThan(ocOrder.indexOf(ROLLBACK_PHASES.P2_HOST_OPS));
+
+    // Plain Error thrown in P2-P7 or P1 after unregisterBeforeP1 is wrapped as GskillsError(side='partial') without --resume fix
+    writeJournal(paths, { schema_version: 1, id: 'j-plain-err', status: 'complete', steps: ['runtime'], touched: [] });
+    let plainErr = null;
+    try { rollback(paths, { env, postCleanup: [{ id: 'boom', run: () => { throw new Error('ENOSPC disk full'); } }] }); } catch (e) { plainErr = e; }
+    expect(plainErr).toBeInstanceOf(GskillsError);
+    expect(plainErr).toMatchObject({ code: 'GSKILLS_UNEXPECTED', side: 'partial' });
+    expect(plainErr.fix).toContain('rollback');
+    expect(plainErr.fix).toContain('do not run --resume');
+    expect(plainErr.context).toMatchObject({ rollback_phase: ROLLBACK_PHASES.P6_POST_CLEANUP, journal_id: 'j-plain-err' });
+
+    writeJournal(paths, { schema_version: 1, id: 'j-p1-fail', status: 'complete', steps: ['runtime'], touched: [], openclaw_config: { applied: true, setting: 'extraDirs', after: ['/tmp/a'] } });
+    let p1FailErr = null;
+    try { rollback(paths, { env, unregister: () => { fs.rmSync(paths.journal); fs.symlinkSync(path.join(root, 'bad-link'), paths.journal); } }); } catch (e) { p1FailErr = e; }
+    expect(p1FailErr).toBeInstanceOf(GskillsError);
+    expect(p1FailErr).toMatchObject({ side: 'partial' });
+    expect(p1FailErr.context).toMatchObject({ p1_persisted: false, journal_id: 'j-p1-fail' });
+    expect(p1FailErr.recovery).not.toContain('Earlier rollback steps are recorded in the install journal');
+    fs.rmSync(paths.journal, { force: true });
+
+    // tryNonBlockingLockDetailed + reindexStandaloneCatalogs + refreshPluginHosts distinguish journal vs lock and honor normal_write
+    writeJournal(paths, { schema_version: 1, id: 'j-int-nb', status: 'failed', steps: ['runtime'], touched: [] });
+    fs.writeFileSync(paths.state, JSON.stringify({ schema_version: 1, level: 0, skills: {}, harnesses: { gemini: { status: 'ok', catalog: 'gskills-gemini' }, grok: { status: 'ok' } } }));
+    const autoSkip = await reindexStandaloneCatalogs(paths, env);
+    expect(autoSkip[0]).toMatchObject({ ok: false, status: 'skipped', code: 'GSKILLS_PARTIAL_INSTALL' });
+    const nbNorm = tryNonBlockingLockDetailed(paths, env, { policy: 'normal_write' });
+    expect(nbNorm.ok).toBe(true);
+    nbNorm.release();
+    const phLogs = [];
+    refreshPluginHosts(paths, readJson(paths.state), env, (m) => phLogs.push(m));
+    expect(phLogs.join(' ')).toContain('GSKILLS_PARTIAL_INSTALL');
+    expect(phLogs.join(' ')).not.toContain('another gskills command is running');
+  });
+
+  test('applyCodexMigration propagates unhandled_ops and --host-steps-done fix when rollback returns incomplete', async () => {
+    const { env, paths } = makePaths('codex-mig-incomplete');
+    fs.mkdirSync(path.join(paths.codex, 'skills'), { recursive: true });
+    const migPlan = planCodexMigration({ paths, env });
+    const migErr = await applyCodexMigration({
+      paths, env, confirmToken: migPlan.plan_token,
+      runInstall: async () => { writeJournal(paths, { schema_version: 1, id: 'j-mig-inc', status: 'failed', steps: [], touched: [] }); throw new Error('install-boom'); },
+      rollbackInstall: () => ({ id: 'j-mig-inc', incomplete: true, unhandledOps: [{ id: 'op:9', kind: 'future_op', inverse_argv: ['host', 'undo'] }] }),
+    }).catch((e) => e);
+    expect(migErr).toBeInstanceOf(GskillsError);
+    expect(migErr.code).toBe('GSKILLS_MIGRATE_FAILED');
+    expect(migErr.fix).toContain('--host-steps-done');
+    expect(migErr.context.unhandled_ops).toHaveLength(1);
+    expect(readJson(paths.journal).id).toBe('j-mig-inc');
   });
 });
 
