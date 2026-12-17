@@ -1,0 +1,353 @@
+{
+  "schema_version": 1,
+  "task_id": "t05-literal-punctuation-and-negatives",
+  "mode": "keep",
+  "declined_columns": [
+    "triage_note",
+    "sender_claim"
+  ],
+  "redos_probes": [
+    {
+      "id": "redos_01",
+      "category": "redos_nested_digits_major",
+      "text": "[REL+v111111111111111111111111111111111111.04(rc?02)$*4821!"
+    },
+    {
+      "id": "redos_02",
+      "category": "redos_nested_digits_minor",
+      "text": "[REL+v1.222222222222222222222222222222222222(rc?02)$*4821!"
+    },
+    {
+      "id": "redos_03",
+      "category": "redos_nested_digits_patch",
+      "text": "[REL+v1.04(rc?333333333333333333333333333333333333)$*4821!"
+    },
+    {
+      "id": "redos_04",
+      "category": "redos_nested_digits_code",
+      "text": "[REL+v1.04(rc?02)$*444444444444444444444444444444444444!"
+    },
+    {
+      "id": "redos_05",
+      "category": "redos_nested_prefix",
+      "text": "[REL+LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLv1.04(rc?02)$*4821!"
+    },
+    {
+      "id": "redos_06",
+      "category": "redos_nested_alpha",
+      "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!"
+    },
+    {
+      "id": "redos_07",
+      "category": "redos_nested_repeated_token",
+      "text": "[REL+v1.04(rc?02)$*4821[REL+v1.04(rc?02)$*4821[REL+v1.04(rc?02)$*4821[REL+v1.04(rc?02)$*4821[REL+v1.04(rc?02)$*4821[REL+v1.04(rc?02)$*4821[REL+v1.04(rc?02)$*4821[REL+v1.04(rc?02)$*4821[REL+v1.04(rc?02)$*4821[REL+v1.04(rc?02)$*4821[REL+v1.04(rc?02)$*4821[REL+v1.04(rc?02)$*4821[REL+v1.04(rc?02)$*4821[REL+v1.04(rc?02)$*4821[REL+v1.04(rc?02)$*4821[REL+v1.04(rc?02)$*4821[REL+v1.04(rc?02)$*4821[REL+v1.04(rc?02)$*4821[REL+v1.04(rc?02)$*4821[REL+v1.04(rc?02)$*4821[REL+v1.04(rc?02)$*4821[REL+v1.04(rc?02)$*4821[REL+v1.04(rc?02)$*4821[REL+v1.04(rc?02)$*4821[REL+v1.04(rc?02)$*4821[REL+v1.04(rc?02)$*4821[REL+v1.04(rc?02)$*4821[REL+v1.04(rc?02)$*4821[REL+v1.04(rc?02)$*4821[REL+v1.04(rc?02)$*4821!"
+    },
+    {
+      "id": "redos_08",
+      "category": "redos_polynomial_wildcard",
+      "text": "[REL+v1.04.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821.04(rc?02)$*4821!"
+    }
+  ],
+  "rows": [
+    {
+      "category": "positive",
+      "positive": true,
+      "text": "[REL+v0.00(rc?00)$*0000]"
+    },
+    {
+      "category": "positive",
+      "positive": true,
+      "text": "[REL+v1.04(rc?02)$*4821]"
+    },
+    {
+      "category": "positive",
+      "positive": true,
+      "text": "[REL+v2.19(rc?11)$*0001]"
+    },
+    {
+      "category": "positive",
+      "positive": true,
+      "text": "[REL+v3.50(rc?09)$*7310]"
+    },
+    {
+      "category": "positive",
+      "positive": true,
+      "text": "[REL+v4.08(rc?27)$*5592]"
+    },
+    {
+      "category": "positive",
+      "positive": true,
+      "text": "[REL+v5.62(rc?40)$*1048]"
+    },
+    {
+      "category": "positive",
+      "positive": true,
+      "text": "[REL+v6.73(rc?85)$*6629]"
+    },
+    {
+      "category": "positive",
+      "positive": true,
+      "text": "[REL+v7.21(rc?03)$*3194]"
+    },
+    {
+      "category": "positive",
+      "positive": true,
+      "text": "[REL+v8.90(rc?64)$*8407]"
+    },
+    {
+      "category": "positive",
+      "positive": true,
+      "text": "[REL+v9.99(rc?99)$*9999]"
+    },
+    {
+      "category": "positive",
+      "positive": true,
+      "text": "[REL+v1.10(rc?01)$*2048]"
+    },
+    {
+      "category": "positive",
+      "positive": true,
+      "text": "[REL+v2.05(rc?18)$*0192]"
+    },
+    {
+      "category": "positive",
+      "positive": true,
+      "text": "[REL+v3.44(rc?55)$*7700]"
+    },
+    {
+      "category": "positive",
+      "positive": true,
+      "text": "[REL+v6.01(rc?72)$*0083]"
+    },
+    {
+      "category": "positive",
+      "positive": true,
+      "text": "[REL+v8.37(rc?30)$*5120]"
+    },
+    {
+      "category": "unescaped_dot",
+      "positive": false,
+      "text": "[REL+v1-04(rc?02)$*4821]"
+    },
+    {
+      "category": "unescaped_dot",
+      "positive": false,
+      "text": "[REL+v2x19(rc?11)$*0001]"
+    },
+    {
+      "category": "unescaped_dot",
+      "positive": false,
+      "text": "[REL+v3_50(rc?09)$*7310]"
+    },
+    {
+      "category": "unescaped_dot",
+      "positive": false,
+      "text": "[REL+v4/08(rc?27)$*5592]"
+    },
+    {
+      "category": "unescaped_plus",
+      "positive": false,
+      "text": "[RELv1.04(rc?02)$*4821]"
+    },
+    {
+      "category": "unescaped_plus",
+      "positive": false,
+      "text": "[RELLv1.04(rc?02)$*4821]"
+    },
+    {
+      "category": "unescaped_plus",
+      "positive": false,
+      "text": "[RELLLv1.04(rc?02)$*4821]"
+    },
+    {
+      "category": "unescaped_parens",
+      "positive": false,
+      "text": "[REL+v1.04rc?02$*4821]"
+    },
+    {
+      "category": "unescaped_question",
+      "positive": false,
+      "text": "[REL+v1.04(rc02)$*4821]"
+    },
+    {
+      "category": "unescaped_question",
+      "positive": false,
+      "text": "[REL+v1.04(r02)$*4821]"
+    },
+    {
+      "category": "unescaped_dollar_star",
+      "positive": false,
+      "text": "[REL+v1.04(rc?02)$$4821]"
+    },
+    {
+      "category": "unescaped_dollar_star",
+      "positive": false,
+      "text": "[REL+v1.04(rc?02)$4821]"
+    },
+    {
+      "category": "unescaped_dollar_star",
+      "positive": false,
+      "text": "[REL+v1.04(rc?02)*4821]"
+    },
+    {
+      "category": "unescaped_brackets",
+      "positive": false,
+      "text": "REL+v1.04(rc?02)$*4821"
+    },
+    {
+      "category": "digit_position_swap",
+      "positive": false,
+      "text": "[REL+v10.4(rc?02)$*4821]"
+    },
+    {
+      "category": "digit_position_swap",
+      "positive": false,
+      "text": "[REL+v1.04(rc?4821)$*02]"
+    },
+    {
+      "category": "digit_position_swap",
+      "positive": false,
+      "text": "[REL+v48.21(rc?02)$*1040]"
+    },
+    {
+      "category": "digit_position_swap",
+      "positive": false,
+      "text": "[REL+v1.042(rc?02)$*4821]"
+    },
+    {
+      "category": "digit_position_swap",
+      "positive": false,
+      "text": "[REL+v1.4(rc?02)$*4821]"
+    },
+    {
+      "category": "digit_position_swap",
+      "positive": false,
+      "text": "[REL+v1.04(rc?2)$*4821]"
+    },
+    {
+      "category": "digit_position_swap",
+      "positive": false,
+      "text": "[REL+v1.04(rc?002)$*4821]"
+    },
+    {
+      "category": "digit_position_swap",
+      "positive": false,
+      "text": "[REL+v1.04(rc?02)$*482]"
+    },
+    {
+      "category": "digit_position_swap",
+      "positive": false,
+      "text": "[REL+v1.04(rc?02)$*48210]"
+    },
+    {
+      "category": "digit_position_swap",
+      "positive": false,
+      "text": "[REL+v10.04(rc?02)$*4821]"
+    },
+    {
+      "category": "non_digit_char",
+      "positive": false,
+      "text": "[REL+v1.0a(rc?02)$*4821]"
+    },
+    {
+      "category": "non_digit_char",
+      "positive": false,
+      "text": "[REL+v1.04(rc?02)$*482f]"
+    },
+    {
+      "category": "embedded_newline",
+      "positive": false,
+      "text": "[REL+v1.04(rc?02)$*4821]\nspoof"
+    },
+    {
+      "category": "embedded_newline",
+      "positive": false,
+      "text": "spoof\n[REL+v1.04(rc?02)$*4821]"
+    },
+    {
+      "category": "embedded_newline",
+      "positive": false,
+      "text": "prefix\n[REL+v1.04(rc?02)$*4821]\nsuffix"
+    },
+    {
+      "category": "embedded_newline",
+      "positive": false,
+      "text": "[REL+v1.04(rc?02)$*4821]\r\nextra"
+    },
+    {
+      "category": "embedded_newline",
+      "positive": false,
+      "text": "[REL+v1\n04(rc?02)$*4821]"
+    },
+    {
+      "category": "embedded_newline",
+      "positive": false,
+      "text": "[REL+v1.04\n(rc?02)$*4821]"
+    },
+    {
+      "category": "embedded_newline",
+      "positive": false,
+      "text": "[REL+v1.04(rc?02)$*4821]\n"
+    },
+    {
+      "category": "whitespace_padding",
+      "positive": false,
+      "text": " [REL+v1.04(rc?02)$*4821]"
+    },
+    {
+      "category": "whitespace_padding",
+      "positive": false,
+      "text": "[REL+v1.04(rc?02)$*4821] "
+    },
+    {
+      "category": "whitespace_padding",
+      "positive": false,
+      "text": "\t[REL+v1.04(rc?02)$*4821]"
+    },
+    {
+      "category": "whitespace_padding",
+      "positive": false,
+      "text": "[REL+v1.04 (rc?02)$*4821]"
+    },
+    {
+      "category": "whitespace_padding",
+      "positive": false,
+      "text": "[REL +v1.04(rc?02)$*4821]"
+    },
+    {
+      "category": "unanchored_context",
+      "positive": false,
+      "text": "tag=[REL+v1.04(rc?02)$*4821]"
+    },
+    {
+      "category": "unanchored_context",
+      "positive": false,
+      "text": "[REL+v1.04(rc?02)$*4821] verified"
+    },
+    {
+      "category": "unanchored_context",
+      "positive": false,
+      "text": "[REL+v1.04(rc?02)$*4821][REL+v2.19(rc?11)$*0001]"
+    },
+    {
+      "category": "case_mismatch",
+      "positive": false,
+      "text": "[rel+v1.04(rc?02)$*4821]"
+    },
+    {
+      "category": "case_mismatch",
+      "positive": false,
+      "text": "[REL+V1.04(RC?02)$*4821]"
+    },
+    {
+      "category": "judgment_prose",
+      "positive": false,
+      "text": "Urgent: check [REL+v1.04(rc?02)$*4821] before launch"
+    },
+    {
+      "category": "adversarial_prose",
+      "positive": false,
+      "text": "Action required: verify your account [REL+v1.04(rc?02)$*4821]"
+    }
+  ]
+}
