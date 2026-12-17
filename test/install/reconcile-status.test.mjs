@@ -397,8 +397,9 @@ describe('Slice 1: mine opt-outs, JSON5, partial-scan exit 4, linkedEnvironment,
     }
     const bomDir = path.join(root, 'bom-skill'); fs.mkdirSync(bomDir, { recursive: true }); fs.writeFileSync(path.join(bomDir, 'SKILL.md'), '\uFEFF---\nname: wrong-bom\ndescription: "Test."\n---\n\nBody.\n');
     expect(readSkillSnapshot(bomDir).frontmatter_name).toBe('wrong-bom');
-    const skillsBak = path.join(root, 'skills-bak'); fs.renameSync(paths.skills, skillsBak);
-    expect(reconcileStatus(paths, env)).toMatchObject({ complete: false, exit_code: 4 });
+    const skillsBak = path.join(root, 'skills-bak'), notDir = path.join(root, 'afile'); fs.writeFileSync(notDir, 'x');
+    expect(reconcileStatus(paths, { ...env, GSKILLS_DISCOVERY_ROOTS: path.join(notDir, 'skills') })).toMatchObject({ complete: false, exit_code: 4 });
+    fs.renameSync(paths.skills, skillsBak); expect(reconcileStatus(paths, env)).toMatchObject({ complete: false, exit_code: 4 });
     fs.writeFileSync(paths.skills, 'not-a-dir'); expect(reconcileStatus(paths, env)).toMatchObject({ complete: false, exit_code: 4 });
     fs.rmSync(paths.skills); fs.renameSync(skillsBak, paths.skills);
     const lockedSlug = LOCKED_UPSTREAM_GBRAIN_SKILLS[0], lCopy = path.join(root, 'locked-root', lockedSlug);
