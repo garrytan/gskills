@@ -216,7 +216,7 @@ describe("cross-modal-eval (Crossfire): discovery, load-check, and offline end-t
     expect(md).toContain("# Crossfire (cross-modal-eval)");
   });
 
-  test("standalone (129) and full-catalog (174) routing resolves Crossfire and legacy triggers while blocking Crossfire idioms", async () => {
+  test("standalone and full-catalog routing resolves Crossfire and legacy triggers while blocking Crossfire idioms", async () => {
     const { cpSync, mkdirSync, readFileSync, rmSync } = await import("node:fs");
     const { buildSkillIndex, catalogStatus, resolveSkills } = await import("../../../lib/core/resolver.js");
     const root = mkdtempSync(join(tmpdir(), "cme-routing-"));
@@ -227,6 +227,10 @@ describe("cross-modal-eval (Crossfire): discovery, load-check, and offline end-t
       mkdirSync(fullDir, { recursive: true });
 
       const modes = JSON.parse(readFileSync(join(REPO, "brain-modes.json"), "utf8")).skills;
+      const expectedFull = Object.keys(modes).length;
+      const expectedStandalone = Object.values(modes).filter((m) => m.brain_mode !== "required").length;
+      expect(expectedFull).toBeGreaterThanOrEqual(175);
+      expect(expectedStandalone).toBeGreaterThanOrEqual(130);
       for (const name of Object.keys(modes)) {
         cpSync(join(REPO, "skills", name), join(fullDir, name), { recursive: true });
         if (modes[name].brain_mode !== "required") {
@@ -255,8 +259,8 @@ describe("cross-modal-eval (Crossfire): discovery, load-check, and offline end-t
 
       await buildSkillIndex({ catalog: "standalone-test", harness: "codex", dirs: [standaloneDir] }, { runtime });
       await buildSkillIndex({ catalog: "full-test", harness: "codex", dirs: [fullDir] }, { runtime });
-      expect((await catalogStatus("standalone-test", { runtime })).receipt.skill_count).toBe(129);
-      expect((await catalogStatus("full-test", { runtime })).receipt.skill_count).toBe(174);
+      expect((await catalogStatus("standalone-test", { runtime })).receipt.skill_count).toBe(expectedStandalone);
+      expect((await catalogStatus("full-test", { runtime })).receipt.skill_count).toBe(expectedFull);
 
       const rows = readFileSync(join(SKILL_DIR, "routing-eval.jsonl"), "utf8")
         .split(/\r?\n/)
