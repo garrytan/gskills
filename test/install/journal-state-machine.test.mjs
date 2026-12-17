@@ -21,6 +21,7 @@ import { inspectFolderInventory, inventoryDigest } from '../../lib/install/folde
 import { buildRollbackDeps, parseArgs, takeLock } from '../../lib/install/main.mjs';
 import { doctor } from '../../lib/install/receipt.mjs';
 import { applyCodexMigration, planCodexMigration } from '../../lib/install/codex-migrate.mjs';
+import { detachOpenclawPlugin, rollbackOpenclawPluginDetachOp, rollbackOpenclawPluginOp } from '../../lib/install/openclaw-plugin.mjs';
 import { refreshPluginHosts } from '../../lib/install/plugin-host.mjs';
 import { pruneResolverBundles, reindexStandaloneCatalogs, tryNonBlockingLock, tryNonBlockingLockDetailed } from '../../lib/install/resolver.mjs';
 import { pruneGenerations } from '../../lib/install/sync-state.mjs';
@@ -605,16 +606,26 @@ describe('P0-P7 rollback state machine, crash-resume, v1.0.2 downgrade safety & 
     expect(() => rollbackOps(jBusyOp, paths, { dryRun: true, preflight: true })).toThrow(/GSKILLS_ROLLBACK_BLOCKED|symbolic link/);
     expect(fs.readFileSync(realSettings, 'utf8')).toBe(origReal);
     const badJsonFile = path.join(paths.gskills, 'corrupt-settings.json');
-    fs.writeFileSync(badJsonFile, '{bad-json');
-    expect(() => rollbackOps({ id: 'j-bad-json', ops: [{ id: 'json_hooks:2', kind: 'json_hooks', harness: 'claude-code', target: badJsonFile, before: '{}', digest: 'other', status: 'applied' }] }, paths, { dryRun: true, preflight: true })).toThrow(/invalid JSON/);
+    for (const [body, harness, pat] of [['{bad-json', 'claude-code', /invalid JSON/], ['[]', 'claude-code', /not a JSON object/], ['{"schema_version":2,"hooks":{}}', 'muse', /schema_version/], ['{"hooks":[]}', 'claude-code', /hooks is not an object/], ['{"hooks":{"BeforeAgent":{}}}', 'gemini', /malformed hooks/]]) {
+      fs.writeFileSync(badJsonFile, body);
+      expect(() => rollbackOps({ id: 'j-bad-json', ops: [{ id: 'json_hooks:2', kind: 'json_hooks', harness, target: badJsonFile, before: '{}', digest: 'other', status: 'applied' }] }, paths, { dryRun: true, preflight: true })).toThrow(pat);
+    }
     const dirTarget = path.join(paths.gskills, 'dir-settings.json');
-    fs.mkdirSync(dirTarget, { recursive: true });
-    expect(rollbackOps({ id: 'j-dir-force', ops: [{ id: 'json_hooks:3', kind: 'json_hooks', harness: 'claude-code', target: dirTarget, before: '{}', digest: 'other', status: 'applied' }] }, paths, { force: true, onPersist: () => {} })[0]).toMatchObject({ status: 'restored' });
-    expect(fs.readFileSync(dirTarget, 'utf8')).toBe('{}');
-    let seenPreflight = null;
-    writeJournal(paths, { schema_version: 1, id: 'j-pre-flag', status: 'complete', steps: [], touched: [], ops: [{ id: 'openclaw_plugin:1', kind: 'openclaw_plugin', target: paths.gskills, status: 'applied' }] });
-    rollback(paths, { env, opHandlers: { openclaw_plugin: (_op, ctx) => { if (ctx.dryRun) seenPreflight = ctx.preflight; return { status: ctx.dryRun ? 'dry_run' : 'restored' }; } } });
-    expect(seenPreflight).toBe(true);
+    const piDir = path.join(paths.gskills, 'pi-dir.js');
+    fs.mkdirSync(dirTarget, { recursive: true }); fs.mkdirSync(piDir, { recursive: true });
+    expect(rollbackOps({ id: 'j-dir-force', ops: [{ id: 'json_hooks:3', kind: 'json_hooks', harness: 'claude-code', target: dirTarget, before: '{}', digest: 'other', status: 'applied' }, { id: 'pi:1', kind: 'pi_extension', target: piDir, before: '//v1', digest: 'other', status: 'applied' }] }, paths, { force: true, onPersist: () => {} }).every((r) => r.status === 'restored')).toBe(true);
+    expect(fs.readFileSync(dirTarget, 'utf8')).toBe('{}'); expect(fs.readFileSync(piDir, 'utf8')).toBe('//v1');
+    const noOcEnv = { ...env, PATH: '/nonexistent-bin', OPENCLAW_STATE_DIR: path.join(root, 'oc-pre'), OPENCLAW_CONFIG_PATH: path.join(root, 'oc-pre', 'openclaw.json') };
+    const prePlugDir = path.join(paths.gskills, 'plugins', 'openclaw', 'gskills-skill-resolver');
+    fs.mkdirSync(path.join(root, 'oc-pre'), { recursive: true }); fs.mkdirSync(prePlugDir, { recursive: true });
+    fs.writeFileSync(path.join(prePlugDir, 'openclaw.plugin.json'), JSON.stringify({ id: 'gskills-skill-resolver' }));
+    fs.writeFileSync(noOcEnv.OPENCLAW_CONFIG_PATH, JSON.stringify({ plugins: { installs: { 'gskills-skill-resolver': { installPath: prePlugDir, sourcePath: prePlugDir } } } }));
+    expect(detachOpenclawPlugin(paths, noOcEnv, { plugin_dir: prePlugDir, state_dir: noOcEnv.OPENCLAW_STATE_DIR, openclaw_delivery: 'plugin' }, { dryRun: true, preflight: true })).toMatchObject({ ok: false, verdict: 'unverifiable' });
+    expect(() => rollbackOpenclawPluginOp({ id: 'oc:1', kind: 'openclaw_plugin', target: prePlugDir, status: 'applied', before: { existed: true, had_prior_files: true, prior_files: { 'openclaw.plugin.json': '{"id":"gskills-skill-resolver"}' }, had_prior_registration: false, state_dir: noOcEnv.OPENCLAW_STATE_DIR } }, { paths, env: noOcEnv, dryRun: true, preflight: true })).toThrow(/openclaw CLI is not on PATH/);
+    fs.writeFileSync(noOcEnv.OPENCLAW_CONFIG_PATH, '{}');
+    expect(() => rollbackOpenclawPluginDetachOp({ id: 'oc:2', kind: 'openclaw_plugin_detach', target: path.join(root, 'missing-plug'), status: 'applied', before: { existed: true, had_prior_files: false, had_prior_registration: true, state_dir: noOcEnv.OPENCLAW_STATE_DIR } }, { paths, env: noOcEnv, dryRun: true, preflight: true })).toThrow(/openclaw CLI is not on PATH/);
+    const withOcEnv = { ...noOcEnv, PATH: isolatedPath([makeFakeOpenclawShim(root, { configPath: noOcEnv.OPENCLAW_CONFIG_PATH, stateDir: noOcEnv.OPENCLAW_STATE_DIR })]) };
+    expect(() => rollbackOpenclawPluginDetachOp({ id: 'oc:3', kind: 'openclaw_plugin_detach', target: path.join(root, 'missing-plug'), status: 'applied', before: { existed: true, had_prior_files: false, had_prior_registration: true, state_dir: noOcEnv.OPENCLAW_STATE_DIR } }, { paths, env: withOcEnv, dryRun: true, preflight: true })).toThrow(/not a regular directory/);
 
     // tryNonBlockingLock refuses unsettled journals and releases lock; Journal.open({resume:true}) defaults missing steps/touched
     writeJournal(paths, { schema_version: 1, id: 'j-nb', status: 'failed', rollback_phase: 'in_progress', rollback_stage: ROLLBACK_PHASES.P2_HOST_OPS, steps: [], touched: [] });
@@ -696,42 +707,27 @@ describe('Unified buildRollbackDeps(), CLI rollback flags, quarantine, and PR 2 
     fs.mkdirSync(stateDir, { recursive: true });
     fs.mkdirSync(foreignDir, { recursive: true });
     fs.writeFileSync(path.join(foreignDir, 'openclaw.plugin.json'), JSON.stringify({ id: 'gskills-skill-resolver' }));
-    fs.writeFileSync(cfgPath, JSON.stringify({
-      plugins: { installs: { 'gskills-skill-resolver': { installPath: foreignDir, sourcePath: foreignDir } } },
-    }, null, 2));
+    fs.writeFileSync(cfgPath, JSON.stringify({ plugins: { installs: { 'gskills-skill-resolver': { installPath: foreignDir, sourcePath: foreignDir } } } }));
     const ocBin = makeFakeOpenclawShim(root, { configPath: cfgPath, stateDir });
     const env = makeEnv(root, { PATH: isolatedPath([ocBin]), OPENCLAW_STATE_DIR: stateDir, OPENCLAW_CONFIG_PATH: cfgPath });
     const src = makeSource(root, 'skills-v1');
     const paths = gskillsPaths(env);
 
     // Handoff #4: foreign plugin blocks BOTH --dry-run and real install BEFORE creating install-journal.json
-    const dryRefused = install(src, ['--yes', '--standalone', '--harness', 'openclaw', '--dry-run', '--json'], env);
-    expect(dryRefused.status, dryRefused.out).toBe(1);
-    expect(jsonError(dryRefused)?.code).toBe('GSKILLS_PLUGIN_CONFLICT');
-    expect(fs.existsSync(paths.journal)).toBe(false);
-
-    const realRefused = install(src, ['--yes', '--standalone', '--harness', 'openclaw', '--json'], env);
-    expect(realRefused.status, realRefused.out).toBe(1);
-    expect(jsonError(realRefused)?.code).toBe('GSKILLS_PLUGIN_CONFLICT');
-    expect(fs.existsSync(paths.journal)).toBe(false);
+    for (const extra of [['--dry-run'], []]) {
+      const ref = install(src, ['--yes', '--standalone', '--harness', 'openclaw', ...extra, '--json'], env);
+      expect(ref.status, ref.out).toBe(1);
+      expect(jsonError(ref)?.code).toBe('GSKILLS_PLUGIN_CONFLICT');
+      expect(fs.existsSync(paths.journal)).toBe(false);
+    }
 
     // Handoff #3: gskills rollback uses buildRollbackDeps() with openclawPluginPlan -> blocks when plugin still registered
     const ourPluginDir = path.join(paths.gskills, 'plugins', 'openclaw', 'gskills-skill-resolver');
     fs.mkdirSync(ourPluginDir, { recursive: true });
     fs.writeFileSync(path.join(ourPluginDir, 'openclaw.plugin.json'), JSON.stringify({ id: 'gskills-skill-resolver' }));
-    fs.writeFileSync(cfgPath, JSON.stringify({
-      plugins: { installs: { 'gskills-skill-resolver': { installPath: ourPluginDir, sourcePath: ourPluginDir } } },
-    }, null, 2));
+    fs.writeFileSync(cfgPath, JSON.stringify({ plugins: { installs: { 'gskills-skill-resolver': { installPath: ourPluginDir, sourcePath: ourPluginDir } } } }));
     fs.writeFileSync(paths.state, JSON.stringify({ schema_version: 1, level: 0, skills: {}, harnesses: { openclaw: { state_dir: stateDir, config_path: cfgPath, mode: 'plugin', plugin_dir: ourPluginDir } } }));
-    writeJournal(paths, {
-      schema_version: 1,
-      id: 'j-plan',
-      status: 'complete',
-      steps: ['openclaw-plugin'],
-      touched: [],
-      openclaw: { state_dir: stateDir, config_path: cfgPath },
-      openclaw_plugin_plan: { plugin_id: 'gskills-skill-resolver', plugin_path: ourPluginDir, state_dir: stateDir, prior_registered: false },
-    });
+    writeJournal(paths, { schema_version: 1, id: 'j-plan', status: 'complete', steps: ['openclaw-plugin'], touched: [], openclaw: { state_dir: stateDir, config_path: cfgPath }, openclaw_plugin_plan: { plugin_id: 'gskills-skill-resolver', plugin_path: ourPluginDir, state_dir: stateDir, prior_registered: false } });
 
     const rbBlocked = cli(['rollback', '--json'], env);
     expect(rbBlocked.status, rbBlocked.out).toBe(1);
@@ -779,21 +775,8 @@ describe('Unified buildRollbackDeps(), CLI rollback flags, quarantine, and PR 2 
     // gskills rollback --host-steps-done must target the install journal, NOT hijack into follow undo
     const followJournalDir = path.join(paths.gskills, 'follow', 'journals');
     fs.mkdirSync(followJournalDir, { recursive: true });
-    fs.writeFileSync(path.join(followJournalDir, 'rev-newer.json'), JSON.stringify({
-      review_id: 'rev-newer', kind: 'follow', identity: 'demo', status: 'complete', finished_at: '2099-01-01T00:00:00.000Z',
-    }));
-    writeJournal(paths, {
-      schema_version: 1,
-      id: 'j-gated',
-      status: 'failed',
-      rollback_phase: 'in_progress',
-      rollback_incomplete: true,
-      unhandled_ops: [{ id: 'manual:1', kind: 'future_op', inverse_argv: ['host', 'rm'] }],
-      started_at: '2026-01-01T00:00:00.000Z',
-      steps: [],
-      touched: [],
-      ops: [{ id: 'manual:1', kind: 'future_op', inverse_argv: ['host', 'rm'], status: 'applied' }],
-    });
+    fs.writeFileSync(path.join(followJournalDir, 'rev-newer.json'), JSON.stringify({ review_id: 'rev-newer', kind: 'follow', identity: 'demo', status: 'complete', finished_at: '2099-01-01T00:00:00.000Z' }));
+    writeJournal(paths, { schema_version: 1, id: 'j-gated', status: 'failed', rollback_phase: 'in_progress', rollback_incomplete: true, unhandled_ops: [{ id: 'manual:1', kind: 'future_op', inverse_argv: ['host', 'rm'] }], started_at: '2026-01-01T00:00:00.000Z', steps: [], touched: [], ops: [{ id: 'manual:1', kind: 'future_op', inverse_argv: ['host', 'rm'], status: 'applied' }] });
     const gated = cli(['rollback', '--host-steps-done', 'manual:1', '--json'], env);
     expect(gated.status, gated.out).toBe(0);
     expect(JSON.parse(gated.stdout)).toMatchObject({ command: 'rollback', id: 'j-gated', dry_run: false });
