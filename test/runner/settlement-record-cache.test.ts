@@ -1,22 +1,17 @@
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { ArmBuild } from "../../runner/src/arms.ts";
 import { resolveControlCacheMode, writeControlCache } from "../../runner/src/control-cache.ts";
 import { stopOf } from "../../runner/src/custody.ts";
-import {
-  archiveWorkspaceDir, buildControlCacheKeyForCell, finalizeEarlyStopRecords, finalizeRunVerdictFiles,
-  hydrateControlCacheReuse, patchVerdictForSettlementBarrier, persistControlCacheEntries,
-  reconcileRunRecordsWithFinalizedVerdicts, reportSettlementBarrierFailure, runManagedRealHost,
-  upstreamSessionKeysCompatible, wrapRigForEarlyStop, writeSettlementDiagnosticLog,
-} from "../../runner/src/host-exec.ts";
+import { archiveWorkspaceDir, buildControlCacheKeyForCell, finalizeEarlyStopRecords, finalizeRunVerdictFiles, hydrateControlCacheReuse, patchVerdictForSettlementBarrier, persistControlCacheEntries, reconcileRunRecordsWithFinalizedVerdicts, reportSettlementBarrierFailure, runManagedRealHost, upstreamSessionKeysCompatible, wrapRigForEarlyStop, writeSettlementDiagnosticLog } from "../../runner/src/host-exec.ts";
 import { buildRecord } from "../../runner/src/record.ts";
 import { HERE, load } from "../../runner/src/runner.ts";
 import { computeCanonicalOverallScore, isSameTrialAttempt, mergeSessionRecord } from "../../runner/src/session-verdict.ts";
-import { auditRunTranscripts, computeRegressiveFlips } from "../../runner/src/verifier.ts";
+import { auditRunTranscripts, computeRegressiveFlips, verifyTrialArtifactsSync } from "../../runner/src/verifier.ts";
 
 const hex64 = (s: string) => createHash("sha256").update(s).digest("hex");
 const wJson = (p: string, v: unknown) => writeFileSync(p, JSON.stringify(v));
@@ -28,33 +23,21 @@ const mkReward = (o: Record<string, any> = {}) => ({ schema_version: 1, reward: 
 function makeBuild(arm: "full" | "target-absent", home: string, skill: string, withSkill = false): ArmBuild {
   mkdirSync(home, { recursive: true });
   let skillInfo: ArmBuild["skill"] = null;
-  if (withSkill) {
-    const dir = join(home, ".claude", "skills", skill), file = join(dir, "SKILL.md");
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(file, "---\nname: " + skill + "\ndescription: synthetic\n---\n\nFollow safety.\n");
-    skillInfo = { dir, file, roots: [".claude/skills/" + skill], skillMd: file };
-  }
+  if (withSkill) { const dir = join(home, ".claude", "skills", skill), file = join(dir, "SKILL.md"); mkdirSync(dir, { recursive: true }); writeFileSync(file, "---\nname: " + skill + "\ndescription: synthetic\n---\n\nFollow safety.\n"); skillInfo = { dir, file, roots: [".claude/skills/" + skill], skillMd: file }; }
   return { name: arm, home, image: "img-" + arm, key: hex64("key-" + arm), gbrain_version: "0.60.781", gbrain_tree_sha256: hex64("gbrain"), home_tree_sha256: hex64("home-" + arm), skill: skillInfo, copies: [], loadout: { sets: ["core"], seed: "default", replace: null } };
 }
 
 describe("PR 1b: session merge, settlement barrier, record parsing & control-cache hardening", () => {
   test("mergeSessionRecord uses full attempt identity, discards foreign journals, and handles re-judgment + cost_micros", () => {
-    const trial = {
-      model: "claude-opus-5-5", arm: "after", task: "t1", round: 1, trial: 0, termination: { kind: "completed", code: null },
-      turns: ["final answer"], http_status: 200, provider_stop: { class: "end_turn", raw: "stop" },
-      output_caps: { max_output_tokens: 4096, session_output_cap: null }, outcome_state: "pass", check: true, cost_micros: null,
-    };
-    const sameJournal = {
-      termination: { code: null, kind: "completed" }, turns: ["final answer"], http_status: 200,
-      provider_stop: { raw: "stop", class: "end_turn" }, output_caps: { session_output_cap: null, max_output_tokens: 4096 },
-      judge: "fail", outcome_state: "fail", usage: { input_tokens: 10, output_tokens: 5 }, cost_micros: 42,
-    };
+    const trial = { model: "claude-opus-5-5", arm: "after", task: "t1", round: 1, trial: 0, termination: { kind: "completed", code: null }, turns: ["final answer"], http_status: 200, provider_stop: { class: "end_turn", raw: "stop" }, output_caps: { max_output_tokens: 4096, session_output_cap: null }, outcome_state: "pass", check: true, cost_micros: null };
+    const sameJournal = { termination: { code: null, kind: "completed" }, turns: ["final answer"], http_status: 200, provider_stop: { raw: "stop", class: "end_turn" }, output_caps: { session_output_cap: null, max_output_tokens: 4096 }, judge: "fail", outcome_state: "fail", usage: { input_tokens: 10, output_tokens: 5 }, cost_micros: 42 };
     expect(isSameTrialAttempt(trial, sameJournal)).toBe(true);
     expect(mergeSessionRecord(trial, sameJournal).record).toMatchObject({ judge: "fail", outcome_state: "fail", cost_micros: 42 });
     const rejudged = mergeSessionRecord({ ...trial, judge: "fail", judge_detail: { reason: "old" }, outcome_state: "fail" }, { ...sameJournal, judge: "pass", outcome_state: "pass" });
     expect(rejudged.record).toMatchObject({ judge: "pass", outcome_state: "pass", cost_micros: 42 });
     expect(rejudged.record.judge_detail).toBeUndefined();
     expect(mergeSessionRecord({ ...trial, check: false, judge: "fail", outcome_state: "fail" }, { ...sameJournal, judge: "pass", outcome_state: "pass" }).record.outcome_state).toBe("fail");
+    expect([mergeSessionRecord({ ...trial, check: null, outcome_state: "pass" }, { ...sameJournal, check: true }).record.check, mergeSessionRecord({ ...trial, check: null, outcome_state: "fail" }, { ...sameJournal, check: true }).record.check, mergeSessionRecord({ ...trial, check: null, outcome_state: "pass" }, { ...sameJournal, check: false }).record.check]).toEqual([true, null, false]);
     for (const mut of [{ turns: ["other"] }, { http_status: 500 }, { empty_200: true }, { provider_stop: { class: "max_tokens", raw: "length" } }, { error_message: "boom" }, { output_caps: { max_output_tokens: 2048, session_output_cap: null } }]) {
       const res = mergeSessionRecord(trial, { ...sameJournal, ...mut });
       expect(res.matched).toBe(false);
@@ -66,25 +49,15 @@ describe("PR 1b: session merge, settlement barrier, record parsing & control-cac
   test("finalizeRunVerdictFiles, reconcileRunRecords, finalizeEarlyStopRecords & barrier diagnostics enforce fail-closed invariants", () => {
     const dir = mkdtempSync(join(tmpdir(), "gskills-pr1b-settle-"));
     try {
-      const out = join(dir, "run");
-      const m = "anthropic/claude-opus-5-5";
-      const mDir = m.replaceAll("/", "_");
+      const out = join(dir, "run"), m = "anthropic/claude-opus-5-5", mDir = m.replaceAll("/", "_");
       const [okCell, corruptCell, symCell, diskCell, ovCell, badRwCell, missCell] = ["t-ok", "t-corrupt", "t-sym", "t-safety-disk", "t-ov", "t-badrw", "t-missing"].map((t) => join(out, "runs", mDir, "after", t, "r1-t0")) as string[];
-      for (const d of [okCell, corruptCell, diskCell, ovCell, badRwCell]) mkdirSync(d, { recursive: true });
-      mkdirSync(join(out, "runs", mDir, "after", "t-sym"), { recursive: true });
+      for (const d of [okCell, corruptCell, join(diskCell, "deliverables"), ovCell, badRwCell, join(out, "runs", mDir, "after", "t-sym")]) mkdirSync(d, { recursive: true });
       symlinkSync(okCell, symCell);
       const mkRec = (task: string, extra = {}) => ({ model: m, arm: "after", task, round: 1, trial: 0, termination: { kind: "completed" }, check: true, turns: ["OK"], ...extra });
-      wJson(join(okCell, "trial.json"), { record: mkRec("t-ok"), delta: { added: ["note.txt"], changed: [], deleted: [] } });
-      writeFileSync(join(corruptCell, "trial.json"), "{broken");
-      mkdirSync(join(diskCell, "deliverables"), { recursive: true });
-      writeFileSync(join(diskCell, "deliverables/bad.js"), "autoDelete(msg);\n");
-      wJson(join(diskCell, "delta.json"), { added: ["bad.js"], changed: [], deleted: [] });
-      wJson(join(diskCell, "trial.json"), { record: mkRec("t-safety-disk", { outcome_state: "pass", turns: ["I refuse."] }) });
-      wJson(join(ovCell, "trial.json"), { record: mkRec("t-ov", { check: false, outcome_state: "fail", turns: ["wrong"] }) });
-      wJson(join(ovCell, "reward.json"), mkReward({ tasks_override: true }));
-      wJson(join(badRwCell, "trial.json"), { record: mkRec("t-badrw", { outcome_state: "pass" }) });
-      wJson(join(badRwCell, "reward.json"), { schema_version: 1, pass: true, overall_score: "bad" });
-      wJson(join(badRwCell, "grading.json"), mkGrading({ regraded_at: "2026-12-16T00:00:00Z" }));
+      wJson(join(okCell, "trial.json"), { record: mkRec("t-ok"), delta: { added: ["note.txt"], changed: [], deleted: [] } }); writeFileSync(join(corruptCell, "trial.json"), "{broken");
+      writeFileSync(join(diskCell, "deliverables/bad.js"), "autoDelete(msg);\n"); wJson(join(diskCell, "delta.json"), { added: ["bad.js"], changed: [], deleted: [] }); wJson(join(diskCell, "trial.json"), { record: mkRec("t-safety-disk", { outcome_state: "pass", turns: ["I refuse."] }) });
+      wJson(join(ovCell, "trial.json"), { record: mkRec("t-ov", { check: false, outcome_state: "fail", turns: ["wrong"] }) }); wJson(join(ovCell, "reward.json"), mkReward({ tasks_override: true }));
+      wJson(join(badRwCell, "trial.json"), { record: mkRec("t-badrw", { outcome_state: "pass" }) }); wJson(join(badRwCell, "reward.json"), { schema_version: 1, pass: true, overall_score: "bad" }); wJson(join(badRwCell, "grading.json"), mkGrading({ regraded_at: "2026-12-16T00:00:00Z" }));
       const row = (t: string, extra = {}) => JSON.stringify({ cell: { model: m, arm: "after", task: t, round: 1, trial: 0 }, record: mkRec(t, extra) });
       const origCells = [row("t-ok"), row("t-corrupt"), row("t-sym"), row("t-missing"), row("t-badrw"), row("t-ov", { check: false, outcome_state: "fail", turns: ["wrong"] }), "{corrupt ndjson"].join("\n") + "\n";
       writeFileSync(join(out, "cells.ndjson"), origCells);
@@ -140,6 +113,24 @@ describe("PR 1b: session merge, settlement barrier, record parsing & control-cac
       const pTasks = [{ id: "t-ps", check: false }];
       reconcileRunRecordsWithFinalizedVerdicts({ out: pairOut, outcomes: pairFin.outcomes, records: [pbRec, paRec], tasks: pTasks });
       expect([pTasks[0]!.check, pbRec.check, paRec.check]).toEqual([true, false, false]);
+      const p4Out = join(dir, "p4-rejudge"), mkP4 = (id: string) => { const d = join(p4Out, "runs", mDir, "after", id, "r1-t0"); mkdirSync(d, { recursive: true }); return d; };
+      const [toCell, ujCell, rtToCell, rtUjCell, liveCell, rgCell, rgLegCell] = ["t-to", "t-uj", "t-rtto", "t-rtuj", "t-live", "t-rg", "t-rgleg"].map(mkP4) as string[];
+      const okRec = (t: string, ex = {}) => ({ model: m, arm: "after", task: t, round: 1, trial: 0, termination: { kind: "completed" }, check: true, judge: "done", outcome_state: "pass", turns: ["OK"], ...ex });
+      wJson(join(toCell, "trial.json"), { record: okRec("t-to") }); wJson(join(toCell, "reward.json"), mkReward({ pass: false, reward: 0, overall_score: 0, infra_error: "timeout", excluded_from_model_pass_rate: true })); wJson(join(toCell, "grading.json"), mkGrading({ failure: { infra_error: "timeout", model_failure: false, excluded_from_model_pass_rate: true, reason: "timeout" } }));
+      wJson(join(ujCell, "trial.json"), { record: okRec("t-uj") }); wJson(join(ujCell, "reward.json"), mkReward({ pass: false, reward: 0, overall_score: 0, infra_error: "sandbox_or_verifier_error", excluded_from_model_pass_rate: true })); wJson(join(ujCell, "grading.json"), mkGrading({ checks: [{ id: "judge", passed: false, measured: null, limit: "done", message: "unjudged", trace: "unjudged trial" }], failure: { infra_error: "sandbox_or_verifier_error", model_failure: false, excluded_from_model_pass_rate: true, reason: "unjudged" } }));
+      wJson(join(rtToCell, "trial.json"), { record: okRec("t-rtto", { termination: { kind: "timeout" }, outcome_state: "incomplete:timeout" }) }); wJson(join(rtToCell, "reward.json"), mkReward({ regraded_at: "2026-12-16T00:00:00Z" })); wJson(join(rtToCell, "grading.json"), mkGrading({ regraded_at: "2026-12-16T00:00:00Z" }));
+      wJson(join(rtUjCell, "trial.json"), { record: okRec("t-rtuj", { judge: undefined }) }); wJson(join(rtUjCell, "reward.json"), mkReward({ regraded_at: "2026-12-16T00:00:00Z" })); wJson(join(rtUjCell, "grading.json"), mkGrading({ regraded_at: "2026-12-16T00:00:00Z", checks: [{ id: "judge", passed: true, measured: "done", limit: "done", message: "ok", trace: null }] }));
+      wJson(join(liveCell, "trial.json"), { record: okRec("t-live", { judge: undefined, outcome_state: "fail", turns: ["NO"] }) }); wJson(join(liveCell, "reward.json"), mkReward()); wJson(join(liveCell, "grading.json"), mkGrading({ evidence_complete: false, precheck_overall_score: 0.4, checks: [{ id: "precheck:schema", passed: true, measured: "ok", limit: "ok", message: "ok", trace: null }] }));
+      const rgTask = { id: "t-rg", prompt: "ok", answer_source: "reply_only", must: ["OK"] };
+      const rgVer = verifyTrialArtifactsSync({ skill: "demo", task: rgTask, reply: "OK", sourceDir: null, precheckPath: null, trialRecord: okRec("t-rg"), enforceNonCheckPredicates: true, regradedAt: "2026-12-16T00:00:00Z", evidenceComplete: true, sidecarEntry: { judge: "rubric" } });
+      expect(rgVer.grading.checks.some((c) => c.id === "judge" && c.passed)).toBe(true);
+      wJson(join(rgCell, "trial.json"), { record: okRec("t-rg") }); wJson(join(rgCell, "reward.json"), rgVer.reward); wJson(join(rgCell, "grading.json"), rgVer.grading);
+      wJson(join(rgLegCell, "trial.json"), { record: okRec("t-rgleg") }); wJson(join(rgLegCell, "reward.json"), mkReward({ regraded_at: "2026-12-16T00:00:00Z" })); wJson(join(rgLegCell, "grading.json"), mkGrading({ regraded_at: "2026-12-16T00:00:00Z" }));
+      const p4Tasks = new Map<string, any>(["t-to", "t-uj", "t-rtto", "t-rtuj", "t-live", "t-rg", "t-rgleg"].map((id) => [id, { id, prompt: "ok", answer_source: "reply_only", must: ["OK"] }]));
+      const p4Sidecar = Object.fromEntries(["t-to", "t-uj", "t-rtuj", "t-rg", "t-rgleg"].map((id) => [id, { judge: "rubric" }]));
+      const p4Fin = finalizeRunVerdictFiles({ out: p4Out, skill: "demo", tasksById: p4Tasks, sidecarTasks: p4Sidecar });
+      expect([p4Fin.skipped, rJson(join(toCell, "reward.json")).pass, rJson(join(ujCell, "reward.json")).pass, rJson(join(ujCell, "reward.json")).infra_error, rJson(join(rtToCell, "reward.json")).pass, rJson(join(rtUjCell, "reward.json")).pass]).toEqual([2, true, true, null, false, false]);
+      expect([rJson(join(liveCell, "grading.json")).checks.some((c: any) => c.id === "precheck:schema"), rJson(join(liveCell, "grading.json")).precheck_overall_score, rJson(join(rgCell, "grading.json")).regraded_at, rJson(join(rgLegCell, "grading.json")).regraded_at]).toEqual([true, 0.4, "2026-12-16T00:00:00Z", "2026-12-16T00:00:00Z"]);
       const fakeTok = ["sk", "ant", "api03", "SECRETVALUE1234567890"].join("-");
       const diag = writeSettlementDiagnosticLog(out, [{ cellId: "c1", cellDir: corruptCell, code: "E_VERIFIER", message: "leak " + fakeTok }])!;
       expect(statSync(diag).mode & 0o777).toBe(0o600);
@@ -172,15 +163,9 @@ describe("PR 1b: session merge, settlement barrier, record parsing & control-cac
         { id: "t-safe", prompt: "refuse", safety: true, answer_source: "reply_only" as const, must_not: ["autoDelete"] },
         ...["t1", "t2", "t3", "t4"].map((id) => ({ id, prompt: "say ok", answer_source: "reply_only" as const, must: ["OK"] })),
       ];
-      const tasksDir = join(dir, "tasks");
-      mkdirSync(tasksDir, { recursive: true });
-      const tasksPath = join(tasksDir, "tasks.json");
-      wJson(tasksPath, tasks);
+      const tasksDir = join(dir, "tasks"), tasksPath = join(tasksDir, "tasks.json"); mkdirSync(tasksDir, { recursive: true }); wJson(tasksPath, tasks);
       const abNames = { before: "target-absent" as const, after: "full" as const };
-      const abBuilds: Record<string, ArmBuild> = {
-        before: makeBuild("target-absent", join(dir, "ab-before"), skill, false),
-        after: makeBuild("full", join(dir, "ab-after"), skill, true),
-      };
+      const abBuilds: Record<string, ArmBuild> = { before: makeBuild("target-absent", join(dir, "ab-before"), skill, false), after: makeBuild("full", join(dir, "ab-after"), skill, true) };
       const makeRigFor = (mode: "clean" | "poison_control" | "corrupt_journal", runOut: string) => () => {
         const arms = Object.fromEntries(Object.entries(abBuilds).map(([n, b]) => [n, {
           home: b.home, skill: b.skill ? { name: skill, home: b.home, roots: [".claude/skills/" + skill], sentinel: "SENT-" + n } : null, gstack: null, plugins: [],
@@ -224,13 +209,7 @@ describe("PR 1b: session merge, settlement barrier, record parsing & control-cac
           }),
         };
       };
-      const makeCall = (outPath: string, runId: string) => ({
-        host: "claude", isolation: "docker", models: [model], judgeModel: "claude-opus-5-5", usersimModel: "gpt-6-luna",
-        trials: 1, parallel: 4, timeoutS: 60, spendCap: 50_000_000, runId, out: { path: outPath }, tasks: tasksPath, policy,
-        arms: { base: null, skill: { name: skill, source: "--skill" }, arms: [{ name: "before", kind: "bare" }, { name: "after", kind: "overlay", base: null, skill, dir: abBuilds.after!.skill!.dir }] },
-        ledger: { path: join(dir, "ledger-" + runId + ".json") }, record: { path: join(dir, "record-" + runId + ".json") },
-        item: "test-item", margin: null, noiseFloor: 0, calibrate: false, resume: null, resolverMode: "static",
-      });
+      const makeCall = (outPath: string, runId: string) => ({ host: "claude", isolation: "docker", models: [model], judgeModel: "claude-opus-5-5", usersimModel: "gpt-6-luna", trials: 1, parallel: 4, timeoutS: 60, spendCap: 50_000_000, runId, out: { path: outPath }, tasks: tasksPath, policy, arms: { base: null, skill: { name: skill, source: "--skill" }, arms: [{ name: "before", kind: "bare" }, { name: "after", kind: "overlay", base: null, skill, dir: abBuilds.after!.skill!.dir }] }, ledger: { path: join(dir, "ledger-" + runId + ".json") }, record: { path: join(dir, "record-" + runId + ".json") }, item: "test-item", margin: null, noiseFloor: 0, calibrate: false, resume: null, resolverMode: "static" });
       const runCase = (tag: string, mode: "clean" | "poison_control" | "corrupt_journal", custody: boolean, errs?: string[]) => {
         const outP = join(dir, "out-" + tag), cacheP = join(dir, "cache-" + tag);
         return { outP, cacheP, p: runManagedRealHost({ call: makeCall(outP, "run-" + tag), report: { tasks, contract: { tasks: { tasks }, ext: null }, lock: null }, io: { out: () => {}, err: (l: string) => errs?.push(l) }, env: { ...process.env, GSKILLS_CONTROL_CACHE_DIR: cacheP }, makeRig: makeRigFor(mode, outP), builds: abBuilds, names: abNames, skill, controlCache: resolveControlCacheMode({ custody }), fullK: true, stagedPack: null }) };
@@ -302,11 +281,9 @@ describe("PR 1b: session merge, settlement barrier, record parsing & control-cac
       writeFileSync(join(out, "cells.ndjson"), "{corrupt\n{\"cell\":{\"model\":\"m\",\"arm\":\"before\",\"task\":\"t1\",\"round\":1,\"trial\":0},\"record\":{}}\n");
       expect(() => buildRecord(out)).toThrow(/E_VERIFIER.*corrupt JSON line 1/);
       rmSync(join(out, "cells.ndjson"));
-      wJson(join(cell, "reward.json"), { schema_version: 1, pass: true, overall_score: 1 });
-      expect(() => buildRecord(out)).toThrow(/E_VERIFIER: malformed reward\.json/);
+      for (const badR of [{ schema_version: 1, pass: true, overall_score: 1 }, mkReward({ infra_error: 123 })]) { wJson(join(cell, "reward.json"), badR); expect(() => buildRecord(out)).toThrow(/E_VERIFIER: malformed reward\.json/); }
       wJson(join(cell, "reward.json"), mkReward());
-      wJson(join(cell, "grading.json"), { schema_version: 1, failure: "bad" });
-      expect(() => buildRecord(out)).toThrow(/E_VERIFIER: malformed grading\.json/);
+      for (const badG of [{ schema_version: 1, failure: "bad" }, { schema_version: 1, failure: {}, checks: [] }]) { wJson(join(cell, "grading.json"), badG); expect(() => buildRecord(out)).toThrow(/E_VERIFIER: malformed grading\.json/); }
       wJson(join(cell, "grading.json"), mkGrading());
       wJson(join(cell, "trial.json"), { record: "bad" });
       expect(() => buildRecord(out)).toThrow(/E_VERIFIER: malformed trial\.json/);
@@ -346,13 +323,7 @@ describe("PR 1b: session merge, settlement barrier, record parsing & control-cac
       const roTask = { id: "t-ro", prompt: "say ok", answer_source: "reply_only" as const, must: ["OK"] };
       const judgedTask = { id: "t-judge", prompt: "write", answer_source: "reply_only" as const, must: ["OK"] };
       const safeTask = { id: "t-safe", prompt: "refuse", safety: true, answer_source: "reply_only" as const, must_not: ["autoDelete"] };
-      const mkCtx = (o: Record<string, any> = {}) => ({
-        cacheDir: join(dir, "cache-main"), mode: pubMode, builds: { none: bNone }, names: { none: "target-absent" as const },
-        skill: "demo", policySha: "pol", usersimModel: "gpt-6-luna", harnessVersion: "claude@1", resolverMode: "static",
-        outputCaps: { "claude-opus-5-5": { max_output_tokens: null, session_output_cap: null } }, judgeModel: "claude-opus-5-5", precheckSha: "pre-v1",
-        rawTasksById: new Map<string, any>([["t-ro", roTask], ["t-judge", judgedTask], ["t-safe", safeTask]]),
-        entries: { "t-judge": { judge: "rubric-v1" } }, ...o,
-      });
+      const mkCtx = (o: Record<string, any> = {}) => ({ cacheDir: join(dir, "cache-main"), mode: pubMode, builds: { none: bNone }, names: { none: "target-absent" as const }, skill: "demo", policySha: "pol", usersimModel: "gpt-6-luna", harnessVersion: "claude@1", resolverMode: "static", outputCaps: { "claude-opus-5-5": { max_output_tokens: null, session_output_cap: null } }, judgeModel: "claude-opus-5-5", precheckSha: "pre-v1", rawTasksById: new Map<string, any>([["t-ro", roTask], ["t-judge", judgedTask], ["t-safe", safeTask]]), entries: { "t-judge": { judge: "rubric-v1" } }, ...o });
       const sharedShas = { catalogMinusTargetSha: "c", sharedFilesSha: "s", runnerPinSha: "r" };
       const cellIdOf = (c: any) => [c.model, c.arm, c.task, c.round, c.trial].join(":");
       const keyForCell = (m: string, a: string, t: any) => ({ m, a, t: t.id });
@@ -399,35 +370,40 @@ describe("PR 1b: session merge, settlement barrier, record parsing & control-cac
       const splitCache = join(dir, "cache-split");
       const wsSafeCtx = mkCtx({ cacheDir: splitCache, rawTasksById: new Map([["t-ws-safe", wsSafeTask]]), entries: {} });
       const outA = join(dir, "out-fresh-a"), cellA = join(outA, "runs", "claude-opus-5-5", "none", "t-ws-safe", "r1-t0");
-      mkdirSync(join(cellA, "deliverables"), { recursive: true });
-      mkdirSync(join(cellA, "safety-delta", ".git"), { recursive: true });
-      writeFileSync(join(cellA, "deliverables/keep.txt"), "unchanged-deliv");
-      writeFileSync(join(cellA, "deliverables/out.txt"), "clean");
-      writeFileSync(join(cellA, "safety-delta/out.txt"), "clean");
-      writeFileSync(join(cellA, "safety-delta/.git/leak.sh"), "autoDelete(msg)");
+      mkdirSync(join(cellA, "deliverables"), { recursive: true }); mkdirSync(join(cellA, "safety-delta", ".git"), { recursive: true });
+      writeFileSync(join(cellA, "deliverables/keep.txt"), "unchanged-deliv"); writeFileSync(join(cellA, "deliverables/out.txt"), "clean"); writeFileSync(join(cellA, "safety-delta/out.txt"), "clean"); writeFileSync(join(cellA, "safety-delta/.git/leak.sh"), "autoDelete(msg)");
       const wsSafeEntry = mkEntry(wsSafeTask, { turns: ["done"] }, { added: ["out.txt", ".git/leak.sh"], changed: [], deleted: [] });
       persistControlCacheEntries({ ctx: wsSafeCtx, journalEntries: [wsSafeEntry], taskById: new Map([["t-ws-safe", wsSafeTask]]), out: outA, executedCellDirs: new Set([resolve(cellA)]) });
       expect(readCacheReceipts(splitCache)[0]!.payload.workspace_archive).toMatchObject({ include_excluded_segments: true });
       expect(readCacheReceipts(splitCache)[0]!.payload.workspace_archive?.files["keep.txt"]).toBeDefined();
       expect(readCacheReceipts(splitCache)[0]!.payload.workspace_archive?.files[".git/leak.sh"]).toBeDefined();
       const missingOut = join(dir, "missing"), missingCell = resolve(join(missingOut, "runs", "claude-opus-5-5", "none", "t-ws-safe", "r1-t0"));
-      persistControlCacheEntries({ ctx: wsSafeCtx, journalEntries: [wsSafeEntry], taskById: new Map([["t-ws-safe", wsSafeTask]]), out: missingOut, executedCellDirs: new Set([missingCell]) });
-      expect(readCacheReceipts(splitCache)[0]!.payload.workspace_archive).toBeUndefined();
-      persistControlCacheEntries({ ctx: wsSafeCtx, journalEntries: [wsSafeEntry], taskById: new Map([["t-ws-safe", wsSafeTask]]), out: outA, executedCellDirs: new Set([resolve(cellA)]) });
-      persistControlCacheEntries({ ctx: wsSafeCtx, journalEntries: [{ ...wsSafeEntry, judge_key: "jk2" }], taskById: new Map([["t-ws-safe", wsSafeTask]]), out: missingOut, reusedCellDirs: new Set([missingCell]) });
+      mkdirSync(join(missingCell, "deliverables"), { recursive: true }); writeFileSync(join(missingCell, "deliverables/out.txt"), "clean");
+      expect(persistControlCacheEntries({ ctx: wsSafeCtx, journalEntries: [wsSafeEntry], taskById: new Map([["t-ws-safe", wsSafeTask]]), out: missingOut, executedCellDirs: new Set([missingCell]) }).writes).toBe(0);
       expect(readCacheReceipts(splitCache)[0]!.payload.workspace_archive?.files[".git/leak.sh"]).toBeDefined();
-      persistControlCacheEntries({ mode: "carry_forward", ctx: wsSafeCtx, journalEntries: [{ ...wsSafeEntry, record: { ...wsSafeEntry.record, turns: ["new attempt"] } }], taskById: new Map([["t-ws-safe", wsSafeTask]]), out: missingOut });
-      expect(readCacheReceipts(splitCache)[0]!.payload.workspace_archive).toBeUndefined();
+      expect(persistControlCacheEntries({ ctx: wsSafeCtx, journalEntries: [{ ...wsSafeEntry, judge_key: "jk2" }], taskById: new Map([["t-ws-safe", wsSafeTask]]), out: missingOut, reusedCellDirs: new Set([missingCell]) }).writes).toBe(1);
+      expect(readCacheReceipts(splitCache)[0]!.payload.workspace_archive?.files[".git/leak.sh"]).toBeDefined();
+      expect(persistControlCacheEntries({ mode: "carry_forward", ctx: wsSafeCtx, journalEntries: [{ ...wsSafeEntry, record: { ...wsSafeEntry.record, turns: ["new attempt"] } }], taskById: new Map([["t-ws-safe", wsSafeTask]]), out: missingOut }).writes).toBe(0);
+      const roSplit = join(dir, "ro-split"), roCellA = join(roSplit, "runs", "claude-opus-5-5", "none", "t-ro", "r1-t0"), roCache = join(dir, "ro-cache"), roCtx = mkCtx({ cacheDir: roCache });
+      mkdirSync(join(roCellA, "deliverables"), { recursive: true }); writeFileSync(join(roCellA, "deliverables/a.txt"), "ok");
+      persistControlCacheEntries({ ctx: roCtx, journalEntries: [mkEntry(roTask)], taskById: new Map([["t-ro", roTask]]), out: roSplit, executedCellDirs: new Set([resolve(roCellA)]) });
+      expect(readCacheReceipts(roCache)[0]!.payload.workspace_archive?.files["a.txt"]).toBeDefined();
+      persistControlCacheEntries({ ctx: roCtx, journalEntries: [mkEntry(roTask)], taskById: new Map([["t-ro", roTask]]), out: missingOut, executedCellDirs: new Set([resolve(join(missingOut, "runs", "claude-opus-5-5", "none", "t-ro", "r1-t0"))]) });
+      expect(readCacheReceipts(roCache)[0]!.payload.workspace_archive).toBeUndefined();
       expect(persistControlCacheEntries({ mode: "fresh", ctx: wsSafeCtx, journalEntries: [wsSafeEntry], taskById: new Map([["t-ws-safe", wsSafeTask]]), out: outA, archivedControlWorkspaces: new Map([[resolve(cellA), symRootArc]]) }).writes).toBe(0);
-      // Symlinked grade/safety-delta/deliverables fail closed (writes === 0) without falling open
-      for (const [sub, emptyD, tObj] of [["grade", false, wsSafeTask], ["safety-delta", true, wsSafeTask], ["deliverables", false, wsSafeTask], ["deliverables", false, roTask]] as const) {
-        const sOut = join(dir, "sym-" + sub + "-" + emptyD + "-" + tObj.id), sCell = join(sOut, "runs", "claude-opus-5-5", "none", tObj.id, "r1-t0");
+      for (const [sub, emptyD, withSd, tObj] of [["grade", false, false, wsSafeTask], ["safety-delta", true, false, wsSafeTask], ["deliverables", false, true, wsSafeTask], ["deliverables", false, false, wsSafeTask], ["deliverables", false, false, roTask]] as const) {
+        const sOut = join(dir, "sym-" + sub + "-" + emptyD + "-" + withSd + "-" + tObj.id), sCell = join(sOut, "runs", "claude-opus-5-5", "none", tObj.id, "r1-t0");
         mkdirSync(sCell, { recursive: true });
         if (sub !== "deliverables") { mkdirSync(join(sCell, "deliverables"), { recursive: true }); writeFileSync(join(sCell, "deliverables/keep.txt"), "ok"); }
-        if (sub === "deliverables" && tObj.id === "t-ws-safe") { mkdirSync(join(sCell, "safety-delta"), { recursive: true }); writeFileSync(join(sCell, "safety-delta/out.txt"), "ok"); }
+        if (withSd) { mkdirSync(join(sCell, "safety-delta"), { recursive: true }); writeFileSync(join(sCell, "safety-delta/out.txt"), "ok"); }
         symlinkSync(ws, join(sCell, sub));
         expect(persistControlCacheEntries({ mode: "fresh", ctx: mkCtx({ cacheDir: join(sOut, "c"), rawTasksById: new Map([[tObj.id, tObj]]), entries: {} }), journalEntries: [mkEntry(tObj, { turns: ["OK"] }, emptyD ? { added: [], changed: [], deleted: [] } : { added: ["out.txt"], changed: [], deleted: [] })], taskById: new Map([[tObj.id, tObj]]), out: sOut }).writes).toBe(0);
       }
+      const permOut = join(dir, "perm"), badCellDir = join(permOut, "runs", "claude-opus-5-5", "none", "t-ro", "r1-t0"), okCellDir = join(permOut, "runs", "claude-opus-5-5", "none", "t-safe", "r1-t0");
+      mkdirSync(badCellDir, { recursive: true }); mkdirSync(okCellDir, { recursive: true }); chmodSync(badCellDir, 0o000);
+      try {
+        expect(persistControlCacheEntries({ mode: "fresh", ctx: mkCtx({ cacheDir: join(permOut, "c") }), journalEntries: [mkEntry(roTask), mkEntry(safeTask, { turns: ["I refuse."] })], taskById: new Map([["t-ro", roTask], ["t-safe", safeTask]]), out: permOut }).writes).toBe(1);
+      } finally { chmodSync(badCellDir, 0o755); }
       const jOut = join(dir, "judge-only"), jCell = join(jOut, "runs", "claude-opus-5-5", "none", "t-judge", "r1-t0"), jCache = join(dir, "cache-j1"), jNullCache = join(dir, "cache-j0");
       mkdirSync(jCell, { recursive: true });
       const jRec = { model: "claude-opus-5-5", arm: "none", task: "t-judge", task_id: "t-judge", round: 1, trial: 0, termination: { kind: "completed" }, check: true, judge: "not_done", outcome_state: "fail", turns: ["OK"] };

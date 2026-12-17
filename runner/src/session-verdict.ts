@@ -508,7 +508,8 @@ export function assertValidVerdictDocs(
       typeof rewardDoc.checks_passed !== "number" ||
       !Number.isFinite(rewardDoc.checks_passed) ||
       typeof rewardDoc.checks_total !== "number" ||
-      !Number.isFinite(rewardDoc.checks_total))
+      !Number.isFinite(rewardDoc.checks_total) ||
+      (rewardDoc.infra_error !== null && typeof rewardDoc.infra_error !== "string"))
   ) {
     throw makeErrnoError("E_VERIFIER", "E_VERIFIER: malformed reward.json at " + rewardPath, rewardPath);
   }

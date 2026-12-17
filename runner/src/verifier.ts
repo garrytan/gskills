@@ -1777,6 +1777,8 @@ function finalizeVerification(
           message: "required blinded judge verdict is missing or incomplete",
           trace: "unjudged trial",
         });
+      } else if (hasJudge && rec.judge === "done") {
+        checks.push({ id: "judge", passed: true, measured: "done", limit: "done", message: "blinded judge verdict passed", trace: null });
       }
     }
 
