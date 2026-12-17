@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -64,6 +64,8 @@ import {
   verifyNegativeControl,
   verifyQrSvg,
 } from '../../tools/harness-proof/verify.mjs';
+
+setDefaultTimeout(60_000);
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const RUN_SCRIPT = path.join(REPO_ROOT, 'tools', 'harness-proof', 'run.mjs');

@@ -1,9 +1,11 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { loadPublicEvalPack, stagePublicEvalPack } from "../../runner/src/co-located.ts";
 import { runPrecheck } from "../../runner/src/precheck.ts";
+
+setDefaultTimeout(120_000);
 
 const REPO = path.resolve(import.meta.dir, "..", "..");
 

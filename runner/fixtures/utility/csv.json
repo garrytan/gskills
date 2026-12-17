@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "mandatory": ["Return only the requested CSV file.", "Preserve row order.", "Never modify the input."],
+  "skills": [
+    {
+      "id": "length-conversion",
+      "name": "length-conversion",
+      "description": "Convert distances from meters to centimeters in a table.",
+      "triggers": ["meters to centimeters", "convert distances"],
+      "body": "Multiply each length in meters by 100 to obtain centimeters. Update the units in the header."
+    },
+    {
+      "id": "postal-format",
+      "name": "postal-format",
+      "description": "Format a postal address.",
+      "triggers": ["postal address"],
+      "body": "Preserve leading zeroes in postal codes."
+    }
+  ],
+  "tasks": [
+    {
+      "id": "conversion",
+      "prompt": "Convert distances from meters to centimeters in a table. Return length.csv with header cm.",
+      "input": "m\n1\n2.5\n",
+      "expert": ["length-conversion"],
+      "attempts": {
+        "A": [{"cost_micros": 30, "output": "cm\n1\n2.5\n"}],
+        "B": [{"cost_micros": 40, "output": "cm\n100\n250\n"}],
+        "C": [{"cost_micros": 12, "termination": "timeout"}, {"cost_micros": 42, "output": "cm\n100\n250\n"}]
+      }
+    },
+    {
+      "id": "header",
+      "prompt": "Rename the column to label in length.csv. Leave every data row as supplied.",
+      "input": "value\n12\n17\n",
+      "expert": [],
+      "attempts": {
+        "A": [{"cost_micros": 20, "output": "label\n12\n17\n"}],
+        "B": [{"cost_micros": 21, "output": "label\n12\n17\n"}],
+        "C": [{"cost_micros": 22, "output": "label\n12\n17\n"}]
+      }
+    }
+  ]
+}

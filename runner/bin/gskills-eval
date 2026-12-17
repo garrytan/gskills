@@ -1,4 +1,7 @@
 #!/bin/sh
 # gskills-eval: gskills' wrapper around the pinned skill-eval runner. See runner/README.md.
 here=$(cd "$(dirname "$0")" && pwd -P)
+if [ "${1:-}" = utility ]; then
+  exec bun --no-env-file --config=/dev/null "$here/../src/cli.ts" "$@"
+fi
 exec bun "$here/../src/cli.ts" "$@"

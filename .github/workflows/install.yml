@@ -4,13 +4,16 @@ on:
   pull_request:
   push:
     branches: [main]
+  schedule:
+    # Daily advisory-only run against GBrain newest (master)
+    - cron: "17 5 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: install-${{ github.ref }}
+  group: install-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -19,7 +22,7 @@ env:
 
 jobs:
   plan:
-    name: plan install tests
+    name: ${{ github.event_name == 'schedule' && 'plan install tests (advisory)' || 'plan install tests' }}
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -183,9 +186,10 @@ jobs:
     if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.plan.outputs.run_advisory == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # The newest GBrain is advisory and outside result's needs list: a failure
-    # or timeout shows up early without blocking or cancelling install tests.
-    continue-on-error: true
+    # The newest GBrain is advisory and outside result's needs list: on manual
+    # runs a failure never blocks floor/stable, while standalone daily schedule
+    # runs surface drift failures directly under non-required check names.
+    continue-on-error: ${{ github.event_name != 'schedule' }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.advisory_matrix) }}
@@ -290,7 +294,7 @@ jobs:
           fi
 
   result:
-    name: install tests
+    name: ${{ github.event_name == 'schedule' && 'install tests (advisory)' || 'install tests' }}
     needs: [plan, install]
     if: always()
     runs-on: ubuntu-latest
@@ -314,6 +318,9 @@ jobs:
           [ "$PLAN" = success ] || { echo "::error::The plan job did not finish"; exit 1; }
           case "$RUN:$SCOPE" in
             true:stable | true:full | false:skip) ;;
+            false:advisory-only)
+              [ "$EVENT_NAME" = schedule ] || { echo "::error::advisory-only scope is only allowed on schedule runs (got event '$EVENT_NAME')"; exit 1; }
+              ;;
             *) echo "::error::The plan job wrote no usable decision (run '$RUN', scope '$SCOPE')"; exit 1 ;;
           esac
           if [ "$RUN" = true ]; then

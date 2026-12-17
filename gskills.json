@@ -4,8 +4,8 @@
   "requires": {
     "gbrain": {
       "floor": "The first stable GBrain release whose skills match the copies gskills carries.",
-      "version": "0.60.833.0",
-      "tag": "v0.60.833.0",
+      "version": "0.60.849.0",
+      "tag": "v0.60.849.0",
       "channel": "stable",
       "includes": [
         "https://github.com/garrytan/gbrain/pull/10008",
@@ -25,7 +25,9 @@
         "https://github.com/garrytan/gbrain/pull/11352",
         "https://github.com/garrytan/gbrain/pull/11386",
         "https://github.com/garrytan/gbrain/pull/11389",
-        "https://github.com/garrytan/gbrain/pull/11407"
+        "https://github.com/garrytan/gbrain/pull/11407",
+        "https://github.com/garrytan/gbrain/pull/11444",
+        "https://github.com/garrytan/gbrain/pull/11790"
       ]
     }
   }

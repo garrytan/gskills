@@ -58,7 +58,7 @@ test('every committed full run can be the --previous run of a later counted run'
       checked++;
     }
   }
-  expect(checked).toBe(1994);
+  expect(checked).toBe(2138);
 });
 
 test('gate-excluded picker runs are rejected as --previous runs while plain checkpoint and router-v4 bridge runs are accepted', () => {
@@ -96,24 +96,22 @@ test('gate-excluded picker runs are rejected as --previous runs while plain chec
   expect(previousWasCounted(join(ROOT, 'bench', 'results', 'v4-gate-bridge-14-all-sets'))).toBe(true);
   expect(previousWasCounted(join(ROOT, 'bench', 'results', 'enrichment-privacy-fields-v4'))).toBe(true);
   expect(previousWasCounted(join(ROOT, 'bench', 'results', 'enrichment-privacy-fields-v4-all-sets'))).toBe(true);
-  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'essay-review-consent-v4'))).toBe(true);
-  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'essay-review-consent-v4-all-sets'))).toBe(true);
-  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'essay-review-consent-v4-r2'))).toBe(true);
-  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'essay-review-consent-v4-r2-all-sets'))).toBe(true);
   expect(previousWasCounted(join(ROOT, 'bench', 'results', 'edit-video-frames-v4'))).toBe(true);
   expect(previousWasCounted(join(ROOT, 'bench', 'results', 'edit-video-frames-v4-all-sets'))).toBe(true);
   expect(previousWasCounted(join(ROOT, 'bench', 'results', 'edit-video-frames-v4-r2'))).toBe(true);
   expect(previousWasCounted(join(ROOT, 'bench', 'results', 'edit-video-frames-v4-r2-all-sets'))).toBe(true);
   expect(previousWasCounted(join(ROOT, 'bench', 'results', 'plain-english-v4'))).toBe(true);
   expect(previousWasCounted(join(ROOT, 'bench', 'results', 'plain-english-v4-all-sets'))).toBe(true);
-  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'essay-review-consent-v4-r3'))).toBe(true);
-  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'essay-review-consent-v4-r3-all-sets'))).toBe(true);
-  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'essay-review-consent-v4-r4'))).toBe(true);
-  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'essay-review-consent-v4-r4-all-sets'))).toBe(true);
-  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'essay-review-consent-v4-r5'))).toBe(true);
-  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'essay-review-consent-v4-r5-all-sets'))).toBe(true);
-  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'essay-review-consent-v4-r6'))).toBe(true);
-  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'essay-review-consent-v4-r6-all-sets'))).toBe(true);
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'swiss-editorial-preset-v4'))).toBe(true);
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'swiss-editorial-preset-v4-all-sets'))).toBe(true);
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'swiss-editorial-preset-v4-r2'))).toBe(true);
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'swiss-editorial-preset-v4-r2-all-sets'))).toBe(true);
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'swiss-editorial-preset-v4-r3'))).toBe(true);
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'swiss-editorial-preset-v4-r3-all-sets'))).toBe(true);
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'swiss-editorial-preset-v4-r4'))).toBe(true);
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'swiss-editorial-preset-v4-r4-all-sets'))).toBe(true);
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'swiss-editorial-preset-v4-r5'))).toBe(true);
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'swiss-editorial-preset-v4-r5-all-sets'))).toBe(true);
   expect(previousWasCounted(join(ROOT, 'bench', 'results', 'optional-fp-hygiene-v4'))).toBe(true);
   expect(previousWasCounted(join(ROOT, 'bench', 'results', 'optional-fp-hygiene-v4-all-sets'))).toBe(true);
   expect(previousWasCounted(join(ROOT, 'bench', 'results', 'optional-fp-hygiene-v4-r2'))).toBe(true);
@@ -132,6 +130,26 @@ test('gate-excluded picker runs are rejected as --previous runs while plain chec
   expect(previousWasCounted(join(ROOT, 'bench', 'results', 'hardware-batch3-refs-v4-r2-all-sets'))).toBe(true);
   expect(previousWasCounted(join(ROOT, 'bench', 'results', 'locked-gbrain-recopy-833-v4'))).toBe(true);
   expect(previousWasCounted(join(ROOT, 'bench', 'results', 'locked-gbrain-recopy-833-v4-all-sets'))).toBe(true);
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'locked-gbrain-recopy-849-v4'))).toBe(true);
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'locked-gbrain-recopy-849-v4-all-sets'))).toBe(true);
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'page-layout-svg-css-chart-memo-v4'))).toBe(true);
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'page-layout-svg-css-chart-memo-v4-all-sets'))).toBe(true);
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'crossfire-discovery-v4'))).toBe(true);
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'crossfire-discovery-v4-all-sets'))).toBe(true);
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'personalized-travel-atlas-v4'))).toBe(true);
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'personalized-travel-atlas-v4-all-sets'))).toBe(true);
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'essay-review-consent-v4'))).toBe(true);
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'essay-review-consent-v4-all-sets'))).toBe(true);
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'essay-review-consent-v4-r2'))).toBe(true);
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'essay-review-consent-v4-r2-all-sets'))).toBe(true);
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'essay-review-consent-v4-r3'))).toBe(true);
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'essay-review-consent-v4-r3-all-sets'))).toBe(true);
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'essay-review-consent-v4-r4'))).toBe(true);
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'essay-review-consent-v4-r4-all-sets'))).toBe(true);
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'essay-review-consent-v4-r5'))).toBe(true);
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'essay-review-consent-v4-r5-all-sets'))).toBe(true);
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'essay-review-consent-v4-r6'))).toBe(true);
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'essay-review-consent-v4-r6-all-sets'))).toBe(true);
   expect(previousWasCounted(join(ROOT, 'bench', 'results', 'hardware-prose-polish-v4'))).toBe(true);
   expect(previousWasCounted(join(ROOT, 'bench', 'results', 'hardware-prose-polish-v4-all-sets'))).toBe(true);
   expect(previousWasCounted(join(ROOT, 'bench', 'results', 'hardware-prose-polish-v4-r2'))).toBe(true);

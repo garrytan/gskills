@@ -1,0 +1,15 @@
+// Routing eval fixtures for skills/personalized-travel-atlas. Positives include >=4 non-trigger-echo natural paraphrases; neighbor rows disambiguate festival-guide, page-layout, render-pdf, and perplexity-research; null rows cover casual trip scribbles and unrelated chat.
+{"intent":"Build a personalized travel atlas for our four days in Lisbon with verified hours, maps, and a phone-friendly PDF.","expected_skill":"personalized-travel-atlas"}
+{"intent":"Put together an illustrated city handbook for a four-person long weekend in Montreal: rank museums and bakeries by day, check real menus and museum ticket availability, and export a clickable mobile PDF.","expected_skill":"personalized-travel-atlas"}
+{"intent":"Create a pocket trip guide for three friends visiting Oaxaca next month with neighborhood walking maps, honest visitor reviews, rain backups, and transit timing slack.","expected_skill":"personalized-travel-atlas"}
+{"intent":"We are going to Kyoto for five days and hate crowds—research shrines, ceramics shops, and lunch spots with current holiday closures, compare ticket tiers without buying anything, and make a phone-readable guide.","expected_skill":"personalized-travel-atlas"}
+{"intent":"Update our Rome trip booklet after we vetoed the Colosseum tour: keep our stable stop numbers, re-rank Tuesday's experiences, recheck opening times and return walks, and verify every PDF tap target.","expected_skill":"personalized-travel-atlas"}
+{"intent":"Design a personalized destination decision guide for a solo four-day trip to Edinburgh with realistic on-site time budgets, exact entrance directions, dining comparisons, and mobile navigation links.","expected_skill":"personalized-travel-atlas"}
+{"intent":"What should we see at the Harbor Film Festival this weekend? Rank the festival films from director credits and real critic reviews vs buzz, and build a walkable screening schedule.","expected_skill":"festival-guide"}
+{"intent":"Design a two-page print brochure on a 6x9 Swiss editorial grid with custom typography, check trim margins and overflow, and render a press-ready PDF.","expected_skill":"page-layout"}
+{"intent":"make a pdf of trip-plan.md I can print for the car","expected_skill":"render-pdf"}
+{"intent":"Run a grounded Perplexity web research query comparing rail-pass coverage and official fare rules across regions with citations.","expected_skill":"perplexity-research"}
+{"intent":"Turn my scribble about the summer road trip into a day-by-day itinerary with room for stop ideas, without booking anything.","expected_skill":null}
+{"intent":"What is the luggage weight limit on a standard domestic flight?","expected_skill":null}
+{"intent":"How do I say thank you and excuse me in Portuguese?","expected_skill":null}
+{"intent":"Thanks, that sounds great!","expected_skill":null}

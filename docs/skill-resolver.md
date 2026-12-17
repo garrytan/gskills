@@ -1,10 +1,12 @@
 # Which skills the agent sees, and why
 
-gskills doesn't dump all 174 skills from the catalog into every turn. On each message, the agent sees your message plus up to three short blocks:
+gskills doesn't dump all 175 skills from the catalog into every turn. On each message, the agent sees your message plus up to three short blocks:
 
 1. **Skill suggestions.** On a standalone install, gskills' local offline matcher (or GBrain's resolver on linked installs) compares the words of your message with each installed skill's name, trigger phrases and description, and shows the agent up to five skills that fit. When even the best match is weak, it shows none. A skill already suggested in this session isn't suggested again, and all suggestions in a session share a token budget (8,000 tokens after a gskills install, unless you set your own); once half is spent, it shows fewer skills.
-2. **The pinned block**, at [level](levels.md) 1 and up: short always-on habits (**pins**—`live-state-check` and `tool-loop-breaker` on standalone installs, plus clock/calendar on linked installs) and the rule to ask before sending, spending, deleting or publishing.
+2. **The pinned block**, at [level](levels.md) 1 and up: short always-on habits (`context-now`, `live-state-check` and `tool-loop-breaker` even on standalone installs) and the rule to ask before sending, spending, deleting or publishing. These pins can repeat even when no task skill is suggested.
 3. **The session-start brief**, at level 2 and up, on the first message of a session only. The built-in briefing skills require a linked GBrain, so standalone installs skip them.
+
+If the host sends `previous_user_message`, the resolver can fall back to it only when the current message has no weighted word matches and no qualifying phrase match, and isn't entirely negated. It doesn't normally combine two turns.
 
 On Claude Code there is a fourth thing: Claude Code lists the names and descriptions of every installed plugin skill on its own, whatever the resolver suggests. That listing grows with each set you add.
 
@@ -13,7 +15,7 @@ On Claude Code there is a fourth thing: Claude Code lists the names and descript
 On a standalone install (no GBrain), local resolver state and configuration live under `~/.gskills/` by default (or `$GSKILLS_STATE_ROOT/` when set):
 
 - **Config file:** `~/.gskills/config.json` (or `$GSKILLS_STATE_ROOT/config.json`).
-- **Local indexes:** `skill-index/claude-code-plugins/` and `skill-index/codex-user/`.
+- **Local indexes:** `skill-index/claude-code-plugins/` for the Claude Code plugin, `skill-index/claude-code-user/` for resolver-only Claude Code, and `skill-index/codex-user/` for Codex.
 - **Suggestions vs. verified activations:**
   - Both Claude Code and Codex record which skills were **suggested** on a turn in `skill-surfaced.json` inside the state root.
   - **Claude Code** also installs a `PostToolUse` hook on `Skill` that writes **verified skill activations** to `skill-activated.json` whenever Claude actually invokes a skill.
@@ -50,8 +52,12 @@ Without GBrain, verify your local index and hook behavior directly:
 gskills doctor
 gskills check --installed
 
-# 2. Rebuild and verify the local offline index (shows skill_count, fresh, index_verified)
+# 2. Rebuild and verify only the catalog for your installation:
+# Claude Code with the plugin
 gskills skills index build --catalog claude-code-plugins --json
+# Claude Code with --resolver-only
+gskills skills index build --catalog claude-code-user --json
+# Codex
 gskills skills index build --catalog codex-user --json
 ```
 
@@ -80,7 +86,8 @@ Those linked-only commands run outside any session, so they ignore what a sessio
 
 Other reasons a skill doesn't show (standalone and linked):
 
-- **Its set isn't installed, or it requires a linked GBrain.** `gskills sets` shows which skills are installed on disk vs. available after `gskills link-brain`.
+- **Its set isn't installed, it's switched off, or it needs a connection.** Run `gskills skills resolve brain-pdf` (substitute the skill name) to see what's missing and what to do for this installation. Use `gskills sets --skills` to find the exact name. With `--json`, each set keeps its numeric `skills` count and adds `skill_names` when you request `--skills`. A Grok Bot-only install uses `--with-brain` on the installer, not `gskills link-brain`.
+- **A tool is missing.** A routing match doesn't mean the tool can run. For example, `gskills skills resolve render-pdf` checks for `pandoc` and the configured PDF engine (`GSKILLS_PDF_ENGINE`, default `typst`) on your path. It doesn't install them.
 - **It was already suggested** earlier in the session, or the session's budget is spent. A new session starts fresh.
 - **You didn't name it.** Naming a skill ("use qr-code" or "use brain-pdf") gets it shown even when the match is weak or it was shown earlier in the session, so it is the quickest way to get one.
 
