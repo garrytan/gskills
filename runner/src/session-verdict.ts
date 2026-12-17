@@ -191,7 +191,10 @@ export function planCellGrading(input: CellGradingPlanInput): CellGradingPlan {
     effectiveTermination?.kind === "completed" &&
     priorFailure.infra_error === "empty_200_or_thinking_cap" &&
     !hardEmpty;
-  if (priorFailure.infra_error !== null && !deferWorkspaceEmpty) {
+  const replyPresence = deriveReplyPresence(input.trialRecord, input.replyPresence);
+  const deferJudgeFormatMissingReply =
+    answerSource === "reply_only" && effectiveTermination?.kind === "completed" && replyPresence === "absent" && priorFailure.judge_format_error === true;
+  if (priorFailure.infra_error !== null && !deferWorkspaceEmpty && !deferJudgeFormatMissingReply) {
     return {
       action: "infra",
       answerSource,
@@ -204,7 +207,6 @@ export function planCellGrading(input: CellGradingPlanInput): CellGradingPlan {
       recoveryFix: null,
     };
   }
-  const replyPresence = deriveReplyPresence(input.trialRecord, input.replyPresence);
   if (answerSource === "reply_only" && effectiveTermination?.kind === "completed" && replyPresence === "absent") {
     return {
       action: "infra",

@@ -2692,8 +2692,8 @@ export function finalizeSettledTrialVerdict(options: {
     isReplyOnly &&
     completedTermination &&
     replyPresence === "absent" &&
-    classified.infra_error === null &&
-    priorInfra === null;
+    (classified.infra_error === null || classified.infra_error === "sandbox_or_verifier_error") &&
+    (priorInfra === null || priorInfra === "sandbox_or_verifier_error");
   if (missingReplyVerifierError && !checks.some((c) => c.id === "reply_present")) {
     checks.push({
       id: "reply_present",
@@ -2724,9 +2724,9 @@ export function finalizeSettledTrialVerdict(options: {
   const failure: FailureClassification =
     preserveNonVerifierPriorInfra
       ? priorGrading!.failure
-      : classified.infra_error !== null
+      : classified.infra_error !== null && !(missingReplyVerifierError && classified.infra_error === "sandbox_or_verifier_error")
         ? classified
-        : priorInfra !== null
+        : priorInfra !== null && !(missingReplyVerifierError && priorInfra === "sandbox_or_verifier_error")
           ? priorGrading!.failure
         : missingReplyVerifierError || safetyWorkspaceInfraError !== null || deliverableArchiveInfraError !== null
           ? {

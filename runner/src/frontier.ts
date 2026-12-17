@@ -191,6 +191,7 @@ export interface FailureClassification {
   model_failure: boolean;
   excluded_from_model_pass_rate: boolean;
   reason: string | null;
+  judge_format_error?: boolean;
 }
 
 export interface TrialFailureInput {
@@ -452,11 +453,13 @@ export function classifyTrialFailure(input: TrialFailureInput): FailureClassific
     termCode === "E_VERIFIER" ||
     termCode === "E_PRECHECK_ERROR"
   ) {
+    const isJudgeFormat = state === "incomplete:judge_format" && (!termKind || termKind === "completed") && termCode !== "E_VERIFIER" && termCode !== "E_PRECHECK_ERROR";
     return {
       infra_error: "sandbox_or_verifier_error",
       model_failure: false,
       excluded_from_model_pass_rate: true,
-      reason: state === "incomplete:judge_format" && termCode !== "E_VERIFIER" && termCode !== "E_PRECHECK_ERROR" ? (detailText ? "incomplete:judge_format (" + detailText + ")" : "verifier or judge format error (incomplete:judge_format)") : detailText || "verifier or judge format error (" + (state || termCode) + ")",
+      reason: detailText || "verifier or judge format error (" + (isJudgeFormat ? state : termCode || (state === "incomplete:judge_format" ? termKind : state)) + ")",
+      ...(isJudgeFormat ? { judge_format_error: true } : {}),
     };
   }
 
