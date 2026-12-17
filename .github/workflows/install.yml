@@ -296,7 +296,7 @@ jobs:
   result:
     name: ${{ github.event_name == 'schedule' && 'install tests (advisory)' || 'install tests' }}
     needs: [plan, install]
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
