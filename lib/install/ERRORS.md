@@ -25,6 +25,8 @@ Following other people's skills, and later sharing your own, use one set of exit
 | 7 | stale | What you approved is no longer what gskills would apply; nothing was done. |
 | 8 | offline or unknown | gskills couldn't reach the source, or couldn't tell what happened. |
 
+`gskills reconcile status` is read-only and uses `0` when the scan is complete and install-coherent, `2` on usage errors (`GSKILLS_USAGE`), `4` when the scan is partial or the install is incoherent, `7` when the install changes mid-scan (`GSKILLS_RECONCILE_STALE`), and `1` when gskills is not installed or hits an unexpected read-only error (`GSKILLS_RECONCILE_UNEXPECTED`).
+
 `gskills mine lint` is read-only and uses `0` when clean or warnings-only (duplicate paragraphs or token budget warnings), `1` when any lint error is found (broken local links, path or symlink escapes, symlink/FIFO refusals, or `load-check` safety refusals), and `2` on usage errors (`GSKILLS_USAGE`).
 
 `gskills follow fetch` and `gskills follow review` use the same codes: fetch exits 0 when every source was checked, 4 when some couldn't be, and the code of the failure when none could; review exits 0 after your yes, 5 after a no and 6 when it needs a terminal. None of these failures touches the install journal, so their fixes never point at `install.mjs --resume` or `--rollback`; a follow that stops part way has a journal of its own (see gskills_follow_incomplete). [Following other people's skills](../../docs/following.md) explains following.
@@ -196,6 +198,8 @@ Every install writes a journal to `~/.gskills/install-journal.json` before it ch
 | GSKILLS_REMOTE_HOST_ONLY_DEPENDENCY | 1 | none | 0 |
 | GSKILLS_OPENCLAW_PLUGIN_INSTALL_FAILED | 1 | partial | 1 |
 | GSKILLS_OPENCLAW_PLUGIN_DENIED | 1 | none | 0 |
+| GSKILLS_RECONCILE_STALE | 7 | none | 1 |
+| GSKILLS_RECONCILE_UNEXPECTED | 1 | none | 0 |
 | GSKILLS_UNEXPECTED | 1 | unknown | 0 |
 
 ## gskills_bun_missing
@@ -888,6 +892,14 @@ Claude Code is configured in `--resolver-only` mode (with its plugin removed), a
 ## gskills_settings_corrupt
 
 A harness settings file (such as Gemini CLI's `settings.json`) could not be parsed as strict JSON, is not a regular file (for example, a symbolic link or non-plain directory), or has a malformed `context` / `context.includeDirectories` field. Nothing was changed. Fix or replace the settings file with valid JSON (without comments), or re-run with `--skip-harness gemini`.
+
+## gskills_reconcile_stale
+
+The installed runtime (`~/.gskills/app`), release manifest, or install journal changed while `gskills reconcile status` was scanning, so the scan could not verify a consistent snapshot. **Fix:** wait for the concurrent install or update to finish, then re-run `gskills reconcile status`. **Recovery:** nothing was changed; this command only reads. **Retries:** safe to retry once unchanged (`retries_safe: 1`).
+
+## gskills_reconcile_unexpected
+
+`gskills reconcile status` encountered an unexpected error while reading local files or metadata. **Fix:** inspect the scrubbed `trace_excerpt` and your local config or metadata files, then re-run `gskills reconcile status`. **Recovery:** nothing was changed and no trace file was written; this command only reads. **Retries:** not safe to retry unchanged (`retries_safe: 0`).
 
 ## gskills_doctor_resolver_health
 

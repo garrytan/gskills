@@ -215,6 +215,27 @@ On OpenClaw installs, `gskills mine add <folder-or-file.md> --local-only` is sup
 - Never writes loose files into `$GSKILLS_HOME/mine` (stores history strictly via git plumbing under `refs/gskills/local/<skill>`) and never restarts the OpenClaw gateway.
 - Run `gskills mine host refresh --rebind` to explicitly rebind host capture if your OpenClaw state path moved; `gskills sync` automatically heals stale host roots when they point at the same real OpenClaw install.
 
+## Checking drift across harnesses (`gskills reconcile status`)
+
+Run `gskills reconcile status` to inspect every installed and harness skill copy against verified upstream `app/skills/` in one read-only pass:
+
+```bash
+gskills reconcile status                                      # scan installed, Claude plugin, ~/.agents/skills, OpenClaw, and harness copies
+gskills reconcile status my-skill --diff                      # print unified diff of my-skill against verified upstream
+gskills reconcile status my-skill --diff --from ./path/skill  # diff one explicit skill directory
+gskills reconcile status --root ./extra-skills --json         # include an extra parent root and emit JSON
+```
+
+`gskills reconcile status` is strictly read-only: it writes zero files, never spawns external tools (`openclaw`, `git`, `gh`, or harness CLIs), verifies 5-point `doctor()`-grade install coherence, and honors existing `mine` keep-local and exclude opt-outs (`follow_overrides`, `disabled_skills`, `host-keep-local.json`, and local-only/excluded records). Each discovered copy is classified into one of six states: `in_sync`, `local_ahead`, `upstream_ahead`, `diverged`, `untracked_local`, or `broken_or_symlinked`.
+
+| Exit | Meaning |
+| --- | --- |
+| `0` | Complete scan on a coherent install. |
+| `2` | Usage error (unknown flag/subcommand, invalid slug, invalid `--from`/`--root`, or ambiguous `--diff` without `--from`). |
+| `4` | Incomplete scan (unreadable root, corrupt metadata, `$include`/parse failure in `openclaw.json`, relative `extraDirs`, or node cap) or incoherent install. |
+| `7` | Mid-scan change to `app`, manifest, or journal (`GSKILLS_RECONCILE_STALE`). |
+| `1` | gskills is not installed (`GSKILLS_NOT_INSTALLED`) or hit an unexpected read-only error (`GSKILLS_RECONCILE_UNEXPECTED`). |
+
 ## Error codes
 
 See [ERRORS.md](../lib/install/ERRORS.md) for every `GSKILLS_MINE_*` error code, exit status, and recovery step.
