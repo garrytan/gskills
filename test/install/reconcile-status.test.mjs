@@ -404,6 +404,7 @@ describe('Slice 1: mine opt-outs, JSON5, partial-scan exit 4, linkedEnvironment,
     expect(leakRes.skills.some((r) => r.slug === 'depth0-skill')).toBe(true);
     expect(leakRes.skills.some((r) => r.slug === 'references')).toBe(false);
     expect(leakRes.skills.some((r) => r.path.startsWith(paths.mine) || r.path.startsWith(paths.held) || r.slug === 'mine-internal-leak' || r.slug === 'held-internal-leak')).toBe(false);
+    fs.rmSync(paths.mine, { recursive: true, force: true }); fs.rmSync(paths.held, { recursive: true, force: true });
     // Cross-skill symlink inside extraDirs surfaces as broken_or_symlinked (name_mismatch), direct $GSKILLS_HOME internal subdir is rejected, and real vs symlinked installed slots match unmapped host-keep-local opt-out rules.
     const crossExtra = path.join(root, 'cross-extra'); fs.mkdirSync(crossExtra, { recursive: true });
     fs.symlinkSync(path.join(paths.skills, 'fixture-meeting-prep'), path.join(crossExtra, 'fixture-plain-helper'));
@@ -419,7 +420,6 @@ describe('Slice 1: mine opt-outs, JSON5, partial-scan exit 4, linkedEnvironment,
     fs.renameSync(slotDir, slotBak); fs.symlinkSync(extOpt, slotDir);
     expect(reconcileStatus(paths, env).skills.find((r) => r.slug === 'fixture-plain-helper' && r.root_kind === 'installed')).toMatchObject({ kept_local_or_excluded: true, non_proposable_reason: 'kept_local_or_excluded' });
     fs.rmSync(slotDir); fs.renameSync(slotBak, slotDir); fs.rmSync(klUnmap);
-    fs.rmSync(paths.mine, { recursive: true, force: true }); fs.rmSync(paths.held, { recursive: true, force: true });
     // host-roots.json kind:'extra' overlap + overlapping workspace extraDir preserves missing-SKILL.md broken detection.
     fs.writeFileSync(path.join(ocState, 'openclaw.json'), '{}');
     writeJson(hrF, { schema: 1, setup: {}, roots: [{ label: 'extra-1', kind: 'extra', path: extraDir, exists: true }] }, 0o600);
