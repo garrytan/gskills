@@ -20,10 +20,8 @@ const digestOf = (d) => readSkillSnapshot(d).digest;
 
 function statTree(rootDir, skip = '', out = []) {
   const walk = (cur) => {
-    const lst = fs.lstatSync(cur, { bigint: true, throwIfNoEntry: false });
-    if (!lst) return;
-    const rel = path.relative(rootDir, cur) || '.';
-    if (skip && (rel === skip || rel.startsWith(skip + '/'))) return;
+    const lst = fs.lstatSync(cur, { bigint: true, throwIfNoEntry: false }), rel = path.relative(rootDir, cur) || '.';
+    if (!lst || (skip && (rel === skip || rel.startsWith(skip + '/')))) return;
     if (lst.isSymbolicLink()) out.push(rel + '|L|' + fs.readlinkSync(cur));
     else if (lst.isFile()) out.push(rel + '|F|' + Number(lst.mode & 0o777n) + '|' + lst.size + '|' + lst.mtimeNs + '|' + sha256(fs.readFileSync(cur)));
     else if (lst.isDirectory()) { out.push(rel + '|D|' + Number(lst.mode & 0o777n)); for (const n of fs.readdirSync(cur).sort()) walk(path.join(cur, n)); }
@@ -31,11 +29,9 @@ function statTree(rootDir, skip = '', out = []) {
   walk(rootDir); return out;
 }
 function freezeWritable(dir, saved = []) {
-  const lst = fs.lstatSync(dir, { throwIfNoEntry: false });
-  if (!lst || lst.isSymbolicLink()) return saved;
+  const lst = fs.lstatSync(dir, { throwIfNoEntry: false }); if (!lst || lst.isSymbolicLink()) return saved;
   const orig = lst.mode & 0o777; saved.push([dir, orig]);
-  if (lst.isDirectory()) { for (const n of fs.readdirSync(dir)) freezeWritable(path.join(dir, n), saved); fs.chmodSync(dir, orig & ~0o222); }
-  else if (lst.isFile()) fs.chmodSync(dir, orig & ~0o222);
+  if (lst.isDirectory()) { for (const n of fs.readdirSync(dir)) freezeWritable(path.join(dir, n), saved); fs.chmodSync(dir, orig & ~0o222); } else if (lst.isFile()) fs.chmodSync(dir, orig & ~0o222);
   return saved;
 }
 const restoreModes = (saved) => { for (const [p, m] of saved) try { fs.chmodSync(p, m); } catch {} };
@@ -237,6 +233,8 @@ describe('Slice 1: 5-point doctor() coherence parity, lock inspection, and 6-sta
     expect(res).toMatchObject({ complete: true, exit_code: 0 });
     const find = (slug, rk) => res.skills.find((r) => r.slug === slug && r.root_kind === rk);
     for (const [sl, rk, exp] of [['fixture-follow-up-chaser', 'installed', { state: 'in_sync', proposable: false }], ['fixture-plain-helper', 'installed', { state: 'local_ahead', proposable: true }], ['fixture-meeting-prep', 'installed', { state: 'upstream_ahead', proposable: false }], ['fixture-recall-first', 'installed', { state: 'diverged', non_proposable_reason: 'upstream_also_changed' }], ['fixture-save-learnings', 'claude-plugin', { state: 'local_ahead', proposable: true, base_status: 'known' }], ['fixture-since-last-time', 'openclaw-workspace', { state: 'local_ahead', proposable: true, base_status: 'known' }], ['fixture-plain-helper', 'agents', { state: 'diverged', base_status: 'unknown', non_proposable_reason: 'base_unknown' }], ['my-own-skill', 'agents', { state: 'untracked_local', non_proposable_reason: 'not_in_upstream_catalog' }]]) expect(find(sl, rk)).toMatchObject(exp);
+    expect(find('fixture-save-learnings', 'installed').next_action).not.toContain('--from'); expect(find('fixture-plain-helper', 'installed').next_action).toContain('--from');
+    expect(reconcileStatus(paths, env, { skill: 'fixture-save-learnings', diff: true })).toMatchObject({ diffable: true, exit_code: 0, skill: { root_kind: 'installed' } });
     expect(() => reconcileStatus(paths, env, { skill: 'fixture-plain-helper', diff: true })).toThrow(/2 differing copies/);
     expect(reconcileStatus(paths, env, { skill: 'fixture-plain-helper', diff: true, from: agentCopy }).diff).toContain('+Agent copy edit.');
     expect(reconcileStatus(paths, env, { skill: 'my-own-skill', diff: true })).toMatchObject({ diffable: false, diff_reason: 'not_in_upstream_catalog', exit_code: 0 });
@@ -314,7 +312,7 @@ describe('Slice 1: mine opt-outs, JSON5, partial-scan exit 4, linkedEnvironment,
     const privDir = path.join(paths.gskills, 'private'), klPath = path.join(privDir, 'host-keep-local.json'), psPath = path.join(privDir, 'sources.json');
     for (const badKl of ['{"schema":1,"skills":["corrupt"]}', '{"schema":1,"skills":{"host/ws/s":{"dir_real":123}}}']) { fs.writeFileSync(klPath, badKl); assertFailClosed(); }
     fs.rmSync(klPath);
-    const origPs = fs.readFileSync(psPath, 'utf8'); fs.writeFileSync(psPath, '{"schema":1,"sources":[]}'); assertFailClosed(); fs.writeFileSync(psPath, origPs);
+    const origPs = fs.readFileSync(psPath, 'utf8'); for (const fn of [() => fs.writeFileSync(psPath, '{"schema":1,"sources":[]}'), () => fs.rmSync(psPath), () => fs.writeFileSync(psPath, '{"schema":1,"sources":{}}')]) { fn(); assertFailClosed(); } fs.writeFileSync(psPath, origPs);
     // Live private/ symlink must never traverse redirected host-roots.json or emit sneaky skills.
     const fakePriv = path.join(root, 'fake-priv'), sneakyRoot = path.join(root, 'sneaky-root'), privBak = path.join(root, 'priv-bak');
     writeSkill(path.join(sneakyRoot, 'sneaky-skill'), 'sneaky-skill');
@@ -345,8 +343,7 @@ describe('Slice 1: mine opt-outs, JSON5, partial-scan exit 4, linkedEnvironment,
     fs.symlinkSync(path.join(root, 'missing-extra'), path.join(extraDir, 'dangling-extra'));
     fs.symlinkSync(path.join(extraDir, 'group', 'extra-skill'), path.join(extraDir, 'a-before-extra'));
     writeSkill(path.join(workshopDir, 'wip-skill'), 'wip-skill');
-    fs.mkdirSync(ocState, { recursive: true });
-    fs.writeFileSync(path.join(ocState, 'openclaw.json'), `{ // JSON5\n agents: { defaults: { workspace: '${wsDir}', }, }, skills: { load: { extraDirs: ['${extraDir}',], }, }, }`);
+    fs.mkdirSync(ocState, { recursive: true }); fs.writeFileSync(path.join(ocState, 'openclaw.json'), `{ // JSON5\n agents: { defaults: { workspace: '${wsDir}', }, }, skills: { load: { extraDirs: ['${extraDir}',], }, }, }`);
     const st = JSON.parse(fs.readFileSync(paths.state, 'utf8'));
     st.harnesses.openclaw = { version: '2026.11.4', state_dir: ocState, config_path: path.join(ocState, 'openclaw.json') };
     writeJson(paths.state, st, 0o600);
@@ -365,27 +362,17 @@ describe('Slice 1: mine opt-outs, JSON5, partial-scan exit 4, linkedEnvironment,
     } finally { fs.chmodSync(ocState, 0o700); }
     for (const badOc of ['{ $include: "./more.json5", agents: {} }', '[]']) { fs.writeFileSync(path.join(ocState, 'openclaw.json'), badOc); expect(reconcileStatus(paths, env)).toMatchObject({ complete: false, exit_code: 4 }); }
     fs.writeFileSync(path.join(ocState, 'openclaw.json'), '{}');
-    fs.mkdirSync(path.join(paths.gskills, 'sync'), { recursive: true });
-    fs.writeFileSync(path.join(paths.gskills, 'sync', 'state.json'), '{broken');
-    expect(reconcileStatus(paths, env)).toMatchObject({ complete: false, exit_code: 4 });
-    fs.rmSync(path.join(paths.gskills, 'sync', 'state.json'));
-    fs.symlinkSync(path.join(ocState, 'openclaw.json'), path.join(paths.gskills, 'sync', 'state.json'));
-    expect(reconcileStatus(paths, env)).toMatchObject({ complete: false, exit_code: 4 });
-    fs.rmSync(path.join(paths.gskills, 'sync', 'state.json'));
-    fs.mkdirSync(path.join(paths.gskills, 'private'), { recursive: true });
-    writeJson(path.join(paths.gskills, 'private', 'host-roots.json'), { schema: 1, setup: {}, roots: [{ label: 'absent', kind: 'workspace', path: path.join(root, 'absent-oc-candidate'), exists: false }] }, 0o600);
-    expect(reconcileStatus(paths, env)).toMatchObject({ complete: true, exit_code: 0 });
-    fs.writeFileSync(path.join(paths.gskills, 'private', 'host-roots.json'), '{corrupt');
-    expect(reconcileStatus(paths, env)).toMatchObject({ complete: false, exit_code: 4 });
-    fs.rmSync(path.join(paths.gskills, 'private', 'host-roots.json'));
-    const lockedDir = path.join(root, 'no-read');
-    fs.mkdirSync(lockedDir, { mode: 0o700 }); fs.chmodSync(lockedDir, 0o000);
+    const syncF = path.join(paths.gskills, 'sync', 'state.json'), hrF = path.join(paths.gskills, 'private', 'host-roots.json');
+    fs.mkdirSync(path.dirname(syncF), { recursive: true }); fs.writeFileSync(syncF, '{broken'); expect(reconcileStatus(paths, env)).toMatchObject({ complete: false, exit_code: 4 }); fs.rmSync(syncF);
+    fs.symlinkSync(path.join(ocState, 'openclaw.json'), syncF); expect(reconcileStatus(paths, env)).toMatchObject({ complete: false, exit_code: 4 }); fs.rmSync(syncF);
+    fs.mkdirSync(path.dirname(hrF), { recursive: true }); writeJson(hrF, { schema: 1, setup: {}, roots: [{ label: 'absent', kind: 'workspace', path: path.join(root, 'absent-oc-candidate'), exists: false }] }, 0o600); expect(reconcileStatus(paths, env)).toMatchObject({ complete: true, exit_code: 0 });
+    fs.writeFileSync(hrF, '{corrupt'); expect(reconcileStatus(paths, env)).toMatchObject({ complete: false, exit_code: 4 }); fs.rmSync(hrF);
+    const lockedDir = path.join(root, 'no-read'); fs.mkdirSync(lockedDir, { mode: 0o700 }); fs.chmodSync(lockedDir, 0o000);
     try { expect(reconcileStatus(paths, env, { roots: [lockedDir] })).toMatchObject({ complete: false, exit_code: 4 }); } finally { fs.chmodSync(lockedDir, 0o700); }
-    const hugeExtra = path.join(root, 'huge-extra');
-    fs.mkdirSync(hugeExtra, { recursive: true });
-    for (let i = 0; i <= MAX_EXTRA_DIR_NODES; i++) fs.mkdirSync(path.join(hugeExtra, 'd' + i));
-    fs.writeFileSync(path.join(ocState, 'openclaw.json'), JSON.stringify({ skills: { load: { extraDirs: [hugeExtra] } } }));
-    expect(reconcileStatus(paths, env).unread_roots.some((u) => u.reason === 'extra_dir_node_cap_exceeded')).toBe(true);
+    fs.writeFileSync(path.join(ocState, 'openclaw.json'), JSON.stringify({ skills: { load: { extraDirs: [extraDir] } } }));
+    expect(reconcileStatus(paths, { ...env, GSKILLS_DISCOVERY_ROOTS: extraDir }).skills.some((r) => r.slug === 'extra-skill')).toBe(true);
+    const hugeExtra = path.join(root, 'huge-extra'); fs.mkdirSync(hugeExtra, { recursive: true }); for (let i = 0; i <= MAX_EXTRA_DIR_NODES; i++) fs.mkdirSync(path.join(hugeExtra, 'd' + i));
+    fs.writeFileSync(path.join(ocState, 'openclaw.json'), JSON.stringify({ skills: { load: { extraDirs: [hugeExtra] } } })); expect(reconcileStatus(paths, env).unread_roots.some((u) => u.reason === 'extra_dir_node_cap_exceeded')).toBe(true);
 
     writeSkill(path.join(env.GBRAIN_HOME, 'skills', 'brain-local-skill'), 'brain-local-skill');
     delete st.harnesses.openclaw; writeJson(paths.state, st, 0o600);
