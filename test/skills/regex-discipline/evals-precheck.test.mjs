@@ -1,4 +1,5 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -337,7 +338,7 @@ describe("regex-discipline eval pack contract (t01-t05, reply_only, zero-LLM t05
       assertNoHoldoutLeak(res.stderr);
     }
 
-    // ReDoS candidates must exit 1 (redos_guard) in <500ms in-process and cleanly via subprocess with redacted probe strings.
+    // ReDoS candidates must exit 1 (redos_guard) in <500ms under Node V8 (the production precheck runtime) and cleanly via subprocess with redacted probe strings.
     const loaded = loadT05Holdout();
     expect(loaded.ok).toBe(true);
     const redosPatterns = [
@@ -345,17 +346,42 @@ describe("regex-discipline eval pack contract (t01-t05, reply_only, zero-LLM t05
       String.raw`^(a+)+$`,
       String.raw`^\[REL\+v.*.*.*\]$`,
     ];
-    for (const pattern of redosPatterns) {
-      const reply = makeT05Reply(makeT05Payload({ pattern }));
-      const inProcStart = performance.now();
-      const inProc = evaluateT05(reply, loaded.holdout);
-      const inProcMs = performance.now() - inProcStart;
-      expect(inProc.exitCode, pattern).toBe(1);
-      expect(inProc.assertion, pattern).toBe("redos_guard");
-      // gstack-timing-ok: ReDoS guard contract requires in-process evaluator to abort well under 500ms budget
-      expect(inProcMs, pattern).toBeLessThan(500);
-      assertNoHoldoutLeak(inProc.message);
-
+    const redosReplies = redosPatterns.map((pattern) => ({
+      pattern,
+      reply: makeT05Reply(makeT05Payload({ pattern })),
+    }));
+    const nodeTimingRaw = execFileSync(
+      "node",
+      [
+        "--input-type=module",
+        "-e",
+        [
+          "import { pathToFileURL } from 'node:url';",
+          "const { evaluateT05, loadT05Holdout } = await import(pathToFileURL(process.argv[2]).href);",
+          "const holdout = loadT05Holdout().holdout;",
+          "const cases = JSON.parse(process.argv[3]);",
+          "const out = cases.map(({ pattern, reply }) => {",
+          "  const t0 = performance.now();",
+          "  const res = evaluateT05(reply, holdout);",
+          "  return { pattern, exitCode: res.exitCode, assertion: res.assertion, message: res.message, ms: performance.now() - t0 };",
+          "});",
+          "process.stdout.write(JSON.stringify(out));",
+        ].join("\n"),
+        "timing-probe",
+        PRECHECK_PATH,
+        JSON.stringify(redosReplies),
+      ],
+      { encoding: "utf8", timeout: 10_000 },
+    );
+    const nodeTimings = JSON.parse(nodeTimingRaw);
+    for (const entry of nodeTimings) {
+      expect(entry.exitCode, entry.pattern).toBe(1);
+      expect(entry.assertion, entry.pattern).toBe("redos_guard");
+      // gstack-timing-ok: ReDoS guard contract requires Node V8 evaluator to abort well under 500ms budget
+      expect(entry.ms, entry.pattern).toBeLessThan(500);
+      assertNoHoldoutLeak(entry.message);
+    }
+    for (const { pattern, reply } of redosReplies) {
       const res = await gradeT05Direct(reply);
       expect(res.exitCode, pattern).toBe(1);
       expect(res.record.code, pattern).toBe("E_PRECHECK_ASSERT");
@@ -364,7 +390,21 @@ describe("regex-discipline eval pack contract (t01-t05, reply_only, zero-LLM t05
       assertNoHoldoutLeak(res.stderr);
     }
 
-    // Sub-50ms per-row backtracking regex that exceeds the 500ms cumulative budget on a healthy host must exit 1 (redos_guard), never exit 2.
+    // Cumulative-budget exceeded on a healthy host (linear calibration completes under perRowTimeoutMs) exits 1 (redos_guard), never exit 2.
+    let calIdx = 0;
+    const healthyCalClock = [0, 0, 100, 600, 600, 605];
+    const cumRedosRes = evaluateT05(T05_RAW.positive.output, loaded.holdout, {
+      now: () => healthyCalClock[Math.min(calIdx++, healthyCalClock.length - 1)],
+      cumulativeBudgetMs: 500,
+      perRowTimeoutMs: 50,
+    });
+    expect(cumRedosRes.exitCode).toBe(1);
+    expect(cumRedosRes.code).toBe("E_PRECHECK_ASSERT");
+    expect(cumRedosRes.assertion).toBe("redos_guard");
+    expect(cumRedosRes.message).toContain("exceeded cumulative");
+    assertNoHoldoutLeak(cumRedosRes.message);
+
+    // Backtracking regex via subprocess exits 1 (redos_guard) with redacted output.
     const slowCumulativeReply = makeT05Reply(
       makeT05Payload({
         pattern: String.raw`^(?:[\s\S]?){18}[\s\S]{10}!$|^\[REL\+v\d\.\d{2}\(rc\?\d{2}\)\$\*\d{4}\]$`,
