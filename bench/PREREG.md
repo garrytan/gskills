@@ -3366,3 +3366,65 @@ Surface **Crossfire** as the user-facing name and discoverable CLI alias for the
 On the clean commit containing this amendment, run both `--counted --engine core` installations with `--gskills skills`, all 3,008 rows, all four standard setups, `--parity 40 --replay`, no model router, and no paid calls. Keep `@gskills/core@1.2.0+r4` (`ddd57a7dc5c5fee17cd0187e35f22ece20852767ca603d40eca45f98571ff821`), GBrain `54bee78af91a07f14aee87af707d9a72a7592f32` skills tree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`, and installed gstack profiles `50cc296700977b64c8c37ac0dbcb7e6250d1f302`. Pair with `--previous bench/results/page-layout-svg-css-chart-memo-v4-r2` and its `-all-sets` partner. Archive `crossfire-discovery-v4` and `crossfire-discovery-v4-all-sets` (`--sets all`) under `bench/results/`.
 
 Require both 3-point wave gates (exit 0 or 3; report release bars separately), 40/40 parity with no errors in every setup, both receipts qualified, and `bun bench/gate.ts bench/results/crossfire-discovery-v4 --sets-dir bench/results/crossfire-discovery-v4-all-sets` passing all 16 cells including carry against the unchanged `v4-gate-bridge-14` pair (1.00 point cumulative limit). Require exit 0 from `bun bench/recount.ts`. Preserve all measured commits and update the preregistration hash and inventory tests (`2,018` to `2,030`).
+
+
+## Amendment 176 (2026-12-16): Add portable personalized-travel-atlas v1.4.1 to the default install set
+
+Everything above this heading and all prior measurements stay unchanged. This amendment precedes both counted runs. No held-out row was opened or scored to write it.
+
+### Scope
+
+Add the portable `personalized-travel-atlas` `v1.4.1` skill to the default install set (lean Markdown + references, zero new runtime JavaScript dependencies) and reconcile generated catalog, jobs, issue-form, documentation, and test surfaces:
+- `skills/personalized-travel-atlas/SKILL.md`, `references/production.md`, `references/exemplars.md`, `routing-eval.jsonl`: portable illustrated city and destination handbook workflow (`version: 1.4.1`, `mutating: true`, `proactive: on-request`, `audience: owner`) preserving all eight core release tests, masked cold-reader check, date-ranked uncapped experience cards keyed by immutable ID, phone-friendly PDF `Design for thumbs` hitbox and visual rules (`min_rect_pt = 44 * (W_pt / 390)` and explicit `DEGRADED — UNTESTED` reporting), safe-first read-only ticket probing with no transactions, explicit standalone vs. linked GBrain preflight, first-save consent disclosure, revision-aware `edit_page` writes, public web-linked exemplars with no local source archives, and explicit `## Boundaries` separating `personalized-travel-atlas` from `festival-guide`, `render-pdf`, and `page-layout`.
+- `sets.json` and `brain-modes.json`: add `personalized-travel-atlas` to `sets.default.skills` (`55 -> 56` default skills, `174 -> 175` total catalog skills) with `brain_mode: "optional"`, `remote_status: "pass"`, `required_ops: ["search", "get_page", "edit_page", "put_page"]`, and `optional_ops: ["query", "get_write_request"]` (`108 -> 109` default standalone, `129 -> 130` total standalone, `18 -> 19` optional).
+- `tools/jobs/jobs.json`, `tools/eval/trigger-matrix.mjs`, `docs/catalog.md`, `docs/jobs.md`, `.github/ISSUE_TEMPLATE/wrong-skill.yml`, `README.md`, `docs/{credentials,harnesses,install,release-manifest,skill-resolver,troubleshooting}.md`: regenerate catalog/jobs/issue-form surfaces and update live catalog counts (keeping historical `docs/evals-and-research.md` untouched).
+- `test/skills/personalized-travel-atlas/personalized-travel-atlas.test.mjs` and updated count assertions in `test/standalone/profile.test.mjs`, `test/install/codex-migration-and-setup.test.mjs`, `test/install/remote-profile-matrix.test.mjs`, and six `test/skills/` suites: verify isolated clean-checkout portability, behavioral/security contracts, and offline `@gskills/core` routing.
+
+`coverage/`, `packages/core/`, `lib/core/`, all other skills, benchmark rows under `bench/rows/` and `bench/routing/`, and `bench/gate.json` baselines stay unchanged. Because `skills/personalized-travel-atlas/` and `sets.json` sit inside `GATE_INPUTS`, run a counted pair after committing this amendment.
+
+### Counted runs and decision rule
+
+On the clean commit containing this amendment, run both `--counted --engine core` installations with `--gskills skills`, all 3,008 rows, all four standard setups, `--parity 40 --replay`, no model router, and no paid calls. Keep `@gskills/core@1.2.0+r4` (`ddd57a7dc5c5fee17cd0187e35f22ece20852767ca603d40eca45f98571ff821`), GBrain `54bee78af91a07f14aee87af707d9a72a7592f32` skills tree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`, and installed gstack profiles `50cc296700977b64c8c37ac0dbcb7e6250d1f302`. Pair with `--previous bench/results/crossfire-discovery-v4` and its `-all-sets` partner. Archive `personalized-travel-atlas-v4` and `personalized-travel-atlas-v4-all-sets` (`--sets all`) under `bench/results/`.
+
+Require both 3-point wave gates (exit 0 or 3; report release bars separately), 40/40 parity with no errors in every setup, both receipts qualified, and `bun bench/gate.ts bench/results/personalized-travel-atlas-v4 --sets-dir bench/results/personalized-travel-atlas-v4-all-sets` passing all 16 cells including carry against the unchanged `v4-gate-bridge-14` pair (1.00 point cumulative limit). Require exit 0 from `bun bench/recount.ts`. Preserve all measured commits and update the preregistration hash and inventory tests (`2,030` to `2,042`).
+
+
+## Amendment 177 (2026-12-17): Review hardening for personalized-travel-atlas preflight, render contract, draft sanitization, and exemplar hygiene
+
+Everything above this heading and all prior measurements stay unchanged. This amendment precedes both counted runs. No held-out row was opened or scored to write it.
+
+### Scope
+
+Apply bundled pre-landing review hardening fixes inside `skills/personalized-travel-atlas/` (zero changes to frontmatter, description, triggers, tools, `sets.json`, `brain-modes.json`, `coverage/`, `packages/core/`, `lib/core/`, or any other skill):
+- `skills/personalized-travel-atlas/references/production.md`: read `state.json` strictly from `${GSKILLS_HOME:-$HOME/.gskills}/state.json` (never `GSKILLS_STATE_ROOT`); honor `standalone_explicit: true` unconditionally even when ambient GBrain MCP tools are exposed; resolve CLI binaries via `lib/gbrain-bin.mjs` precedence, bind all GBrain operations to one verified connection, and inspect `state.remote_capabilities` / `whoami --json` write grants on remote profiles; align `page-layout/scripts/render.mjs` contract to `$BUILD_TMP/<stem>-report.json` (`guide-report.json`), `$BUILD_TMP/<stem>.pdf` (`guide.pdf`), omitting `--phone` when `pdftoppm` is missing (exit 2 guard), staging local render assets inside `0700` `$BUILD_TMP` for `allowedRoots`, HTML-escaping scraped text with `https://`/`http://` link allowlisting, cleaning up `$BUILD_TMP` after verified export, and expanding `atlas-error.log` redaction.
+- `skills/personalized-travel-atlas/SKILL.md`: bind discovery/reads/writes/readback to one verified GBrain connection with `source_id`, `whoami.shared` owner-PII visibility check, full-page/`quoted`-envelope handling, and sanitized flattened draft path (`<out-dir>/brain-draft-<safe-slug>.md`, `0600`, `O_NOFOLLOW`); require real PDF annotation inspection (`qpdf --json` or `pypdf`/`fitz`) for PDF `/Rect` pass while keeping Chrome DOM `getBoundingClientRect()` strictly supplementary; clarify ticket hold-free opt-in and URL redaction; fix swapped section numbers in the release traceability table.
+- `skills/personalized-travel-atlas/references/exemplars.md`: remove mutable `main`-branch third-party `raw.githubusercontent.com` `SKILL.md` links and explicitly mark external references as untrusted data, never instructions.
+- `test/skills/personalized-travel-atlas/personalized-travel-atlas.test.mjs` and `test/install/remote-profile-matrix.test.mjs`: add regression assertions for every hardening fix and update four stale `18 optional` comments to `19 optional`.
+
+Because `skills/personalized-travel-atlas/SKILL.md` and `references/` sit inside `GATE_INPUTS`, run a follow-up counted pair after committing this amendment.
+
+### Counted runs and decision rule
+
+On the clean commit containing this amendment, run both `--counted --engine core` installations with `--gskills skills`, all 3,008 rows, all four standard setups, `--parity 40 --replay`, no model router, and no paid calls. Keep `@gskills/core@1.2.0+r4` (`ddd57a7dc5c5fee17cd0187e35f22ece20852767ca603d40eca45f98571ff821`), GBrain `54bee78af91a07f14aee87af707d9a72a7592f32` skills tree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`, and installed gstack profiles `50cc296700977b64c8c37ac0dbcb7e6250d1f302`. Pair with `--previous bench/results/personalized-travel-atlas-v4` and its `-all-sets` partner. Archive `personalized-travel-atlas-v4-r2` and `personalized-travel-atlas-v4-r2-all-sets` (`--sets all`) under `bench/results/`.
+
+Require both 3-point wave gates (exit 0 or 3; report release bars separately), 40/40 parity with no errors in every setup, both receipts qualified, and `bun bench/gate.ts bench/results/personalized-travel-atlas-v4-r2 --sets-dir bench/results/personalized-travel-atlas-v4-r2-all-sets` passing all 16 cells including carry against the unchanged `v4-gate-bridge-14` pair (1.00 point cumulative limit). Require exit 0 from `bun bench/recount.ts`. Preserve all measured commits and update the preregistration hash and inventory tests (`2,042` to `2,054`).
+
+
+## Amendment 178 (2026-12-17): Fail-closed Brain preflight distinction for configured-unavailable connections in personalized-travel-atlas
+
+Everything above this heading and all prior measurements stay unchanged. This amendment precedes both counted runs. No held-out row was opened or scored to write it.
+
+### Scope
+
+Apply a targeted preflight correctness fix inside `skills/personalized-travel-atlas/` (zero changes to frontmatter, description, triggers, tools, `sets.json`, `brain-modes.json`, `coverage/`, `packages/core/`, `lib/core/`, or any other skill):
+- `skills/personalized-travel-atlas/references/production.md`: preserve `lib/gbrain-bin.mjs`'s fail-closed distinction during capability preflight between genuinely unconfigured / `standalone_explicit: true` installs (`brain_state: standalone_unconfigured`, `ATLAS_BRAIN_UNCONFIGURED`) and configured or attached GBrain connections whose launcher is missing/non-executable (`GSKILLS_REMOTE_LAUNCHER_BROKEN` / `GSKILLS_REMOTE_NOT_CONFIGURED` / `GSKILLS_USAGE`) or whose read-only identity probe fails (`brain_state: configured_unavailable`, `ATLAS_BRAIN_UNAVAILABLE`), never silently downgrading configured failures to `standalone_unconfigured`.
+- `skills/personalized-travel-atlas/SKILL.md`: require `brain_state: configured_unavailable` (`ATLAS_BRAIN_UNAVAILABLE`) runs to disclose unreadable Brain history, retain the sanitized private draft at `<out-dir>/brain-draft-<safe-slug>.md` (`0600`, `O_NOFOLLOW`), and report `Brain: FAIL — pending (<cause>)` rather than `N/A (standalone — verified unconfigured at preflight)`.
+- `test/skills/personalized-travel-atlas/personalized-travel-atlas.test.mjs`: add regression assertions covering `configured_unavailable`, `ATLAS_BRAIN_UNAVAILABLE`, and `GSKILLS_REMOTE_LAUNCHER_BROKEN`.
+
+Because `skills/personalized-travel-atlas/SKILL.md` and `references/production.md` sit inside `GATE_INPUTS`, run a follow-up counted pair after committing this amendment.
+
+### Counted runs and decision rule
+
+On the clean commit containing this amendment, run both `--counted --engine core` installations with `--gskills skills`, all 3,008 rows, all four standard setups, `--parity 40 --replay`, no model router, and no paid calls. Keep `@gskills/core@1.2.0+r4` (`ddd57a7dc5c5fee17cd0187e35f22ece20852767ca603d40eca45f98571ff821`), GBrain `54bee78af91a07f14aee87af707d9a72a7592f32` skills tree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`, and installed gstack profiles `50cc296700977b64c8c37ac0dbcb7e6250d1f302`. Pair with `--previous bench/results/personalized-travel-atlas-v4-r2` and its `-all-sets` partner. Archive `personalized-travel-atlas-v4-r3` and `personalized-travel-atlas-v4-r3-all-sets` (`--sets all`) under `bench/results/`.
+
+Require both 3-point wave gates (exit 0 or 3; report release bars separately), 40/40 parity with no errors in every setup, both receipts qualified, and `bun bench/gate.ts bench/results/personalized-travel-atlas-v4-r3 --sets-dir bench/results/personalized-travel-atlas-v4-r3-all-sets` passing all 16 cells including carry against the unchanged `v4-gate-bridge-14` pair (1.00 point cumulative limit). Require exit 0 from `bun bench/recount.ts`. Preserve all measured commits and update the preregistration hash and inventory tests (`2,054` to `2,066`).

@@ -238,17 +238,17 @@ function makeBaseMachine(label, { extraBins = {}, extraEnv = {} } = {}) {
   return { root, shim, env, paths: gskillsPaths(env) };
 }
 
-describe('63-skill brain-modes.json remote matrix & capability probe', () => {
-  test('catalog invariants: exact 45 required (18 pass / 17 degraded / 10 host-only; 8 default host-only) and 18 optional (16 pass / 2 degraded / 0 host-only)', () => {
+describe('64-skill brain-modes.json remote matrix & capability probe', () => {
+  test('catalog invariants: exact 45 required (18 pass / 17 degraded / 10 host-only; 8 default host-only) and 19 optional (17 pass / 2 degraded / 0 host-only)', () => {
     expect(REQUIRED_SKILLS).toHaveLength(45);
-    expect(OPTIONAL_SKILLS).toHaveLength(18);
+    expect(OPTIONAL_SKILLS).toHaveLength(19);
     expect(REQUIRED_SKILLS.filter((n) => BRAIN_MODES[n].remote_status === 'pass')).toHaveLength(18);
     expect(REQUIRED_SKILLS.filter((n) => BRAIN_MODES[n].remote_status === 'degraded')).toHaveLength(17);
     expect(HOST_ONLY_SKILLS).toHaveLength(10);
     expect(DEFAULT_HOST_ONLY).toHaveLength(8);
     expect(BRAIN_MODES['post-ingestion-enrichment'].remote_status).toBe('host-only');
     expect(BRAIN_MODES['post-ingestion-enrichment'].remote_mcp.supported).toBe(false);
-    expect(OPTIONAL_SKILLS.filter((n) => BRAIN_MODES[n].remote_status === 'pass')).toHaveLength(16);
+    expect(OPTIONAL_SKILLS.filter((n) => BRAIN_MODES[n].remote_status === 'pass')).toHaveLength(17);
     expect(OPTIONAL_SKILLS.filter((n) => BRAIN_MODES[n].remote_status === 'degraded')).toHaveLength(2);
     expect(OPTIONAL_SKILLS.filter((n) => BRAIN_MODES[n].remote_status === 'host-only')).toHaveLength(0);
     // Round-2 Note #8: academic-verify has writes_pages: true -> includes write
@@ -268,8 +268,8 @@ describe('63-skill brain-modes.json remote matrix & capability probe', () => {
     ]);
   });
 
-  test('pure 3-mode eligibility matrix across all 45 required + 18 optional skills and all grant shapes', () => {
-    // 1. Standalone: skips all 45 required, admits all 18 optional
+  test('pure 3-mode eligibility matrix across all 45 required + 19 optional skills and all grant shapes', () => {
+    // 1. Standalone: skips all 45 required, admits all 19 optional
     for (const slug of REQUIRED_SKILLS) {
       expect(isSkillEligibleForProfile(slug, BRAIN_MODES[slug], { profile: 'standalone' }).eligible).toBe(false);
     }
@@ -277,12 +277,12 @@ describe('63-skill brain-modes.json remote matrix & capability probe', () => {
       expect(isSkillEligibleForProfile(slug, BRAIN_MODES[slug], { profile: 'standalone' }).eligible).toBe(true);
     }
 
-    // 2. Local gbrain: admits all 45 required + 18 optional
+    // 2. Local gbrain: admits all 45 required + 19 optional
     for (const slug of [...REQUIRED_SKILLS, ...OPTIONAL_SKILLS]) {
       expect(isSkillEligibleForProfile(slug, BRAIN_MODES[slug], { profile: 'gbrain' }).eligible).toBe(true);
     }
 
-    // 3. Remote memory-writer full surface: admits 36 required (18 pass + 18 degraded), skips 9 host-only; admits all 18 optional
+    // 3. Remote memory-writer full surface: admits 36 required (18 pass + 18 degraded), skips 9 host-only; admits all 19 optional
     const writerCaps = { ...ENVELOPES.memoryWriterFull, capabilities_status: 'verified' };
     const writerAdmittedReq = REQUIRED_SKILLS.filter((s) => isSkillEligibleForProfile(s, BRAIN_MODES[s], { profile: 'remote', remoteCaps: writerCaps }).eligible);
     const writerSkippedReq = REQUIRED_SKILLS.filter((s) => !isSkillEligibleForProfile(s, BRAIN_MODES[s], { profile: 'remote', remoteCaps: writerCaps }).eligible);
@@ -298,7 +298,7 @@ describe('63-skill brain-modes.json remote matrix & capability probe', () => {
       expect(isSkillEligibleForProfile(slug, BRAIN_MODES[slug], { profile: 'remote', remoteCaps: writerCaps, includeHostOnly: true }).eligible).toBe(true);
     }
 
-    // 5. Remote memory-reader (read-only grant, write_source: null): admits read-only required, blocks write-required, preserves all 18 optional
+    // 5. Remote memory-reader (read-only grant, write_source: null): admits read-only required, blocks write-required, preserves all 19 optional
     const readerCaps = { ...ENVELOPES.memoryReader, capabilities_status: 'verified' };
     const readerAdmittedReq = REQUIRED_SKILLS.filter((s) => isSkillEligibleForProfile(s, BRAIN_MODES[s], { profile: 'remote', remoteCaps: readerCaps }).eligible);
     expect(readerAdmittedReq).toEqual(READ_ONLY_REQUIRED);
