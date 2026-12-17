@@ -598,11 +598,23 @@ describe('P0-P7 rollback state machine, crash-resume, v1.0.2 downgrade safety & 
 
     const realSettings = path.join(root, 'real-claude-settings.json');
     const symSettings = path.join(paths.gskills, 'sym-claude-settings.json');
-    fs.writeFileSync(realSettings, JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', command: 'env GSKILLS_HOME=' + paths.gskills + ' bun ' + paths.app + '/hooks/gskills-hook.mjs user-prompt --harness claude-code' }] }] } }, null, 2) + '\n');
+    const origReal = JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', command: 'keep-me' }] }] } }, null, 2) + '\n';
+    fs.writeFileSync(realSettings, origReal);
     fs.symlinkSync(realSettings, symSettings);
-    const jBusyOp = { id: 'j-busy-op', status: 'failed', rollback_phase: 'in_progress', ops: [{ id: 'json_hooks:1', kind: 'json_hooks', harness: 'claude-code', target: symSettings, before: '{}', before_sha256: 'busy', digest: 'other', status: 'applied', rollback_state: 'in_progress' }] };
-    const opRes = rollbackOps(jBusyOp, paths, { onPersist: () => {} });
-    expect(opRes[0]).toMatchObject({ status: 'restored', surgical: true });
+    const jBusyOp = { id: 'j-busy-op', status: 'complete', ops: [{ id: 'json_hooks:1', kind: 'json_hooks', harness: 'claude-code', target: symSettings, before: '{}', before_sha256: 'busy', digest: 'other', status: 'applied' }] };
+    expect(() => rollbackOps(jBusyOp, paths, { dryRun: true, preflight: true })).toThrow(/GSKILLS_ROLLBACK_BLOCKED|symbolic link/);
+    expect(fs.readFileSync(realSettings, 'utf8')).toBe(origReal);
+    const badJsonFile = path.join(paths.gskills, 'corrupt-settings.json');
+    fs.writeFileSync(badJsonFile, '{bad-json');
+    expect(() => rollbackOps({ id: 'j-bad-json', ops: [{ id: 'json_hooks:2', kind: 'json_hooks', harness: 'claude-code', target: badJsonFile, before: '{}', digest: 'other', status: 'applied' }] }, paths, { dryRun: true, preflight: true })).toThrow(/invalid JSON/);
+    const dirTarget = path.join(paths.gskills, 'dir-settings.json');
+    fs.mkdirSync(dirTarget, { recursive: true });
+    expect(rollbackOps({ id: 'j-dir-force', ops: [{ id: 'json_hooks:3', kind: 'json_hooks', harness: 'claude-code', target: dirTarget, before: '{}', digest: 'other', status: 'applied' }] }, paths, { force: true, onPersist: () => {} })[0]).toMatchObject({ status: 'restored' });
+    expect(fs.readFileSync(dirTarget, 'utf8')).toBe('{}');
+    let seenPreflight = null;
+    writeJournal(paths, { schema_version: 1, id: 'j-pre-flag', status: 'complete', steps: [], touched: [], ops: [{ id: 'openclaw_plugin:1', kind: 'openclaw_plugin', target: paths.gskills, status: 'applied' }] });
+    rollback(paths, { env, opHandlers: { openclaw_plugin: (_op, ctx) => { if (ctx.dryRun) seenPreflight = ctx.preflight; return { status: ctx.dryRun ? 'dry_run' : 'restored' }; } } });
+    expect(seenPreflight).toBe(true);
 
     // tryNonBlockingLock refuses unsettled journals and releases lock; Journal.open({resume:true}) defaults missing steps/touched
     writeJournal(paths, { schema_version: 1, id: 'j-nb', status: 'failed', rollback_phase: 'in_progress', rollback_stage: ROLLBACK_PHASES.P2_HOST_OPS, steps: [], touched: [] });
