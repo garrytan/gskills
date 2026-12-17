@@ -658,7 +658,9 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
               : null;
           const failure =
             staleVerifierResolvedByGrading
-              ? gradingDoc!.failure
+              ? gradingDoc!.failure.infra_error !== null
+                ? gradingDoc!.failure
+                : (diskDeltaInfra ?? gradingDoc!.failure)
               : classifiedFailure.infra_error !== null
                 ? classifiedFailure
                 : gradingAuthoritative && gradingDoc!.failure.infra_error !== null
