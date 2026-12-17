@@ -22,7 +22,7 @@ Every gskills error prints what failed, a command to fix it, what the failure le
 
 **`GSKILLS_HARNESS_NOT_FOUND`.** Neither `claude` nor `codex` is on your PATH, or the one you named with `--harness` isn't. Install it, or name the one you have.
 
-**`GSKILLS_PARTIAL_INSTALL`.** An install stopped part way. `./install.mjs --resume` finishes it and `./install.mjs --rollback` undoes it. After a stopped install the rollback can't tell what you changed since, so read [Roll back](uninstall.md) before you run it.
+**`GSKILLS_PARTIAL_INSTALL`.** An install or rollback stopped part way, or `~/.gskills/install-journal.json` is unreadable. For an interrupted install (`install_interrupted`), run `./install.mjs --resume` to finish or `gskills rollback` (`./install.mjs --rollback`) to undo. For an interrupted rollback (`rollback_in_progress`), re-run `gskills rollback` (never `--resume`). When rollback reports manual host steps (`rollback_incomplete`), run the printed commands and finish with repeatable `gskills rollback --host-steps-done <op-id>`. When the journal is corrupt or not a regular file (`untrusted`), inspect it or move it aside with `gskills rollback --quarantine-journal --yes` (which permanently clears undo history). See [Roll back](uninstall.md) before running rollback after a stopped install.
 
 **`GSKILLS_UPGRADE_CONFLICT`.** You edited a skill that the upgrade also changes, the edit isn't saved in your history, and there was no terminal to ask in. The difference is in `~/.gskills/upgrade-diffs/`. Run the upgrade again with `--keep-mine` or `--take-upstream`.
 
