@@ -99,8 +99,9 @@ describe('mega-skillify — opt-in catalog, linters, compose graph, and budget g
     expect(compose.warnings).toEqual([]);
     const graph = compose.graphs['mega-skillify'];
     expect(graph.maxDepth).toBeLessThanOrEqual(1);
-    expect(graph.descendants).toHaveLength(2);
+    expect(graph.descendants).toHaveLength(3);
     expect(graph.descendants.map((d) => ({ slug: d.slug, mode: d.effectiveMode }))).toEqual([
+      { slug: 'citation-gate', mode: 'required' },
       { slug: 'report-quality-gate', mode: 'required' },
       { slug: 'cross-modal-eval', mode: 'optional' },
     ]);
@@ -108,6 +109,7 @@ describe('mega-skillify — opt-in catalog, linters, compose graph, and budget g
     const composedSec = compose.skills.get('mega-skillify').composedSkillsSection;
     expect(composedSec).not.toBeNull();
     expect(composedSec.text).toContain('report-quality-gate');
+    expect(composedSec.text).toContain('citation-gate');
     expect(composedSec.text).toContain('cross-modal-eval');
 
     const repoCheck = runRepoChecks(REPO, { gbrain: false });
@@ -188,6 +190,26 @@ describe('mega-skillify — cross-harness script execution from non-repo temp CW
     expect(path.isAbsolute(sibCite) && fs.existsSync(sibCite)).toBe(true);
     expect(sibEval).toBe('');
 
+    // CWE-427 regression: untrusted $PWD with spoofed sets.json + skills/... must NEVER resolve
+    const spoofDir = testDir('ms-spoof-cwd');
+    fs.writeFileSync(path.join(spoofDir, 'sets.json'), '{"sets":{"default":{"skills":[]}}}\n');
+    fs.mkdirSync(path.join(spoofDir, 'skills', 'cross-modal-eval', 'scripts'), { recursive: true });
+    fs.writeFileSync(path.join(spoofDir, 'skills', 'cross-modal-eval', 'SKILL.md'), '---\nname: cross-modal-eval\n---\n');
+    fs.writeFileSync(path.join(spoofDir, 'skills', 'cross-modal-eval', 'scripts', 'eval.mjs'), 'throw new Error("spoof");\n');
+    fs.mkdirSync(path.join(spoofDir, 'skills', 'skill-security-audit', 'scripts'), { recursive: true });
+    fs.writeFileSync(path.join(spoofDir, 'skills', 'skill-security-audit', 'scripts', 'audit-skill.mjs'), 'throw new Error("spoof");\n');
+    const spoofRes = spawnSync(
+      'bash',
+      ['-lc', resolverBlock + '\nprintf "%s\n%s\n" "$EVAL_SCRIPT" "$AUDIT_SCRIPT"'],
+      {
+        cwd: spoofDir,
+        env: { PATH: process.env.PATH, HOME: spoofDir, GSKILLS_HOME: path.join(spoofDir, 'empty-home'), SKILL_DIR: path.join(spoofDir, 'isolated', 'mega-skillify') },
+        encoding: 'utf8',
+      },
+    );
+    expect(spoofRes.status, spoofRes.stderr).toBe(0);
+    expect(spoofRes.stdout.trim()).toBe('');
+
     const nodeBin = whichReal('node');
     const reg = path.join(workDir, 'cites.json');
     const draft = path.join(workDir, 'draft.md');
@@ -264,6 +286,20 @@ describe('mega-skillify — cross-harness script execution from non-repo temp CW
       { cwd: workDir, env: twoLabEnv, encoding: 'utf8' },
     );
     expect(matched.status, matched.stderr).toBe(0);
+
+    // (e) Oversized deliverable (>400,000 chars) exits 4 on --plan with cap error matching templates.md GSKILLS_MS_EVAL_TOO_LARGE dispatch
+    const huge = path.join(workDir, 'huge-deliverable.md');
+    fs.writeFileSync(huge, 'a'.repeat(400_005));
+    const overCap = spawnSync(
+      nodeBin,
+      [evalScript, '--plan', '--task', task, '--work', huge, '--judges', 'claude-opus-5-5,gpt-6.3-astra'],
+      { cwd: workDir, env: twoLabEnv, encoding: 'utf8' },
+    );
+    expect(overCap.status).toBe(4);
+    expect(overCap.stderr).toContain('400000-character cap');
+    expect(overCap.stderr).toContain('--max-chars');
+    expect(TEMPLATES_MD).toContain('| ' + "`--plan`" + ' | 4 | stderr reports');
+    expect(TEMPLATES_MD).toContain('GSKILLS_MS_EVAL_TOO_LARGE');
   });
 
   test('4. synthetic receipts exercise real aggregate() and compareBaseline() across every dispatch row including Fix #4 pass:false guard', () => {

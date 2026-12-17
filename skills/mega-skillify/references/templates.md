@@ -28,9 +28,9 @@ Allowed `status`: `CITED | CONFLICT | UNAVAILABLE`. Never average conflicting de
 | Stage | Exit | Condition | Code & Action |
 | --- | --- | --- | --- |
 | Preflight | n/a | `EVAL_SCRIPT` absent | `GSKILLS_MS_EVAL_MISSING` (`ERRORS.md#gskills_ms_eval_missing`): offer `gskills add publishing-checks`+restart or `RESEARCH_ONLY` |
-| `--plan` | 4 | usage/flag/digest error | `GSKILLS_MS_EVAL_USAGE` (`ERRORS.md#gskills_ms_eval_usage`): fix args; never silently downgrade |
+| `--plan` | 4 | stderr reports `400000`-char cap / `--max-chars` | `GSKILLS_MS_EVAL_TOO_LARGE` (`ERRORS.md#gskills_ms_eval_too_large`): interactive trim or confirm `--max-chars`; unattended `BLOCKED` or `RESEARCH_ONLY` |
+| `--plan` | 4 | other usage/flag/digest error | `GSKILLS_MS_EVAL_USAGE` (`ERRORS.md#gskills_ms_eval_usage`): fix args; never silently downgrade |
 | `--plan` | 1 | `missing_keys.length > 0` | `GSKILLS_MS_EVAL_KEYS_MISSING` (`ERRORS.md#gskills_ms_eval_keys_missing`): `>=2` labs keyed -> `--judges <subset>` (`panel_reduced`), else `RESEARCH_ONLY` |
-| `--plan` | 0 | `characters > 400000` unattended | `GSKILLS_MS_EVAL_TOO_LARGE` (`ERRORS.md#gskills_ms_eval_too_large`): `BLOCKED` or `RESEARCH_ONLY` |
 | Live | 4 | inspect stderr | `GSKILLS_MS_EVAL_USAGE` (`ERRORS.md#gskills_ms_eval_usage`): distinguish missing key on resume vs usage/plan mismatch; halt |
 | Live | 1,2 | `aggregate.complete === false` | `GSKILLS_MS_PANEL_INCOMPLETE` (`ERRORS.md#gskills_ms_panel_incomplete`): 1 retry to `-retry1.json` on transient network/HTTP only; never retry refusal/truncation/bad JSON; never baseline incomplete `C0` |
 | Live | 2 | `complete === true`, `baseline.reason` drift | `GSKILLS_MS_BASELINE_DRIFT` (`ERRORS.md#gskills_ms_baseline_drift`): interactive ask once; unattended halt `INCOMPLETE` |
