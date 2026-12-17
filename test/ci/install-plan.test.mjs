@@ -744,7 +744,7 @@ describe("the outputs the workflow reads", () => {
     expect(releaseIsAdvisory("plan install tests")).toBe(false);
     expect(releaseIsAdvisory("install tests")).toBe(false);
     expect(doc.jobs.result.needs).toEqual(["plan", "install"]);
-    expect(doc.jobs.result.if).toBe("always()");
+    expect(doc.jobs.result.if).toBe("${{ !cancelled() }}");
     expect(doc.jobs.result.steps.some((s) => String(s.uses ?? "").startsWith("actions/checkout@"))).toBe(false);
     expect(String(doc.jobs.result.steps[0]?.run ?? "")).toContain('"$HEAD_REPO" != "$BASE_REPO"');
     expect(String(doc.jobs.result.steps[1]?.if ?? "")).toContain(guard);
