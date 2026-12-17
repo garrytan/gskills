@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { dirSource } from '../../lib/install/manifest.mjs';
 import { doctor } from '../../lib/install/receipt.mjs';
-import { checkUpdates, compareAncestry, DEFAULT_ORIGIN, fetchBranch, fetchRelease, fetchVerifiedTree, INSTALLER_PARTS, isLocalOrigin, localOriginPath, releaseOrigin, resolveEffectiveOrigin } from '../../lib/install/release.mjs';
+import { batchTreeEntries, checkUpdates, compareAncestry, DEFAULT_ORIGIN, fetchBranch, fetchRelease, fetchVerifiedTree, INSTALLER_PARTS, isLocalOrigin, localOriginPath, releaseOrigin, resolveEffectiveOrigin, writeTree } from '../../lib/install/release.mjs';
 import { gskillsPaths, hashTree, notJunk } from '../../lib/install/util.mjs';
 import { bun, commitAll, configSnapshot, git, gskills, install, jsonError, makeLinkedEnv as makeEnv, makeSource, publish, readJson, REPO, run, shimBin, testDir } from './helpers.mjs';
 
@@ -564,5 +564,57 @@ describe('origin precedence, verified tree equality, fetchBranch, and bounded an
     expect(compareAncestry({ origin: v1.origin, fromCommit: v1.commit, toCommit: v1.commit, env: process.env }).relation).toBe('same');
     expect(compareAncestry({ origin: v1.origin, fromCommit: v1.commit, toCommit: v2.commit, env: process.env }).relation).toBe('ancestor');
     expect(compareAncestry({ origin: v1.origin, fromCommit: v2.commit, toCommit: v1.commit, env: process.env }).relation).toBe('descendant');
+  });
+
+  test('writeTree chunks cat-file --batch across byte-bounded batches so trees above 512 MiB do not overflow spawnSync maxBuffer', () => {
+    expect(batchTreeEntries([], 256)).toEqual([]);
+    const grouped = batchTreeEntries([
+      { file: 'a', size: 100 },
+      { file: 'b', size: 100 },
+      { file: 'huge', size: 1000 },
+      { file: 'c', size: 10 },
+      { file: 'd', size: 10 },
+    ], 400);
+    expect(grouped.map((b) => b.map((e) => e.file))).toEqual([['a'], ['b'], ['huge'], ['c', 'd']]);
+
+    const root = testDir('write-tree-batched');
+    const v1 = publish(root, 'v1.0.0', 'skills-v1', {
+      edit: (dir) => {
+        fs.writeFileSync(path.join(dir, 'empty.txt'), '');
+        fs.writeFileSync(path.join(dir, 'dup-a.txt'), 'identical content across two paths\n');
+        fs.writeFileSync(path.join(dir, 'dup-b.txt'), 'identical content across two paths\n');
+        fs.writeFileSync(path.join(dir, 'binary.bin'), Buffer.from([0, 1, 2, 10, 13, 255, 128, 0]));
+        fs.mkdirSync(path.join(dir, 'nested'), { recursive: true });
+        fs.writeFileSync(path.join(dir, 'nested', 'run.sh'), '#!/bin/sh\necho ok\n', { mode: 0o755 });
+      },
+    });
+
+    const countLog = path.join(root, 'cat-file.log');
+    const realGit = run('which', ['git'], process.env).stdout.trim();
+    const countedEnv = {
+      ...process.env,
+      PATH: shimBin(root, {
+        git: 'case " $* " in *" cat-file --batch "*) printf "1\n" >> "' + countLog + '" ;; esac\nexec "' + realGit + '" "$@"',
+      }) + ':' + process.env.PATH,
+    };
+
+    const singleDest = path.join(root, 'single');
+    const chunkedDest = path.join(root, 'chunked');
+    const where = { operation: 'branch files', origin: v1.origin, tag: 'main' };
+    writeTree(v1.origin, v1.commit, singleDest, countedEnv, where);
+    const singleCalls = fs.readFileSync(countLog, 'utf8').trim().split('\n').filter(Boolean).length;
+    expect(singleCalls).toBe(1);
+
+    fs.rmSync(countLog, { force: true });
+    writeTree(v1.origin, v1.commit, chunkedDest, countedEnv, where, { maxBatchBytes: 256 });
+    const chunkedCalls = fs.readFileSync(countLog, 'utf8').trim().split('\n').filter(Boolean).length;
+    expect(chunkedCalls).toBeGreaterThan(1);
+
+    expect(hashTree(chunkedDest, notJunk)).toEqual(hashTree(singleDest, notJunk));
+    expect(fs.readFileSync(path.join(chunkedDest, 'empty.txt')).length).toBe(0);
+    expect(fs.readFileSync(path.join(chunkedDest, 'dup-a.txt'), 'utf8')).toBe('identical content across two paths\n');
+    expect(fs.readFileSync(path.join(chunkedDest, 'dup-b.txt'), 'utf8')).toBe('identical content across two paths\n');
+    expect(fs.readFileSync(path.join(chunkedDest, 'binary.bin'))).toEqual(Buffer.from([0, 1, 2, 10, 13, 255, 128, 0]));
+    expect((fs.statSync(path.join(chunkedDest, 'nested', 'run.sh')).mode & 0o111) !== 0).toBe(true);
   });
 });
