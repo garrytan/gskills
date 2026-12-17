@@ -11,44 +11,32 @@ import { restamp } from '../../lib/install/guard.mjs';
 import { Journal, ROLLBACK_PHASES, rollback } from '../../lib/install/journal.mjs';
 import { gskillsPaths, pathDigest, readJson, writeJson } from '../../lib/install/util.mjs';
 import { gskills, install, isolatedPath, makeEnv, makeFakeGbrainShim, REPO, shimBin, testDir } from './helpers.mjs';
-
 setDefaultTimeout(120_000);
-
 const makeRuntime = (stateRoot) => ({ hostId: 'gskills', hostVersion: '1.0.3', rebuildCommandPrefix: ['gskills'], allowedRebuildPrefixes: ['gskills'], paths: { stateRoot, configFile: path.join(stateRoot, 'config.json') } });
 const catchErr = (fn) => { try { fn(); return null; } catch (e) { return e; } };
-
 function writeSkill(dir, name, desc, body = 'Do the thing.') {
-  const d = path.join(dir, name);
-  fs.mkdirSync(d, { recursive: true });
-  fs.writeFileSync(path.join(d, 'SKILL.md'), '---\nname: ' + name + '\ndescription: ' + desc + '\n---\n\n' + body + '\n');
+  const d = path.join(dir, name); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'SKILL.md'), '---\nname: ' + name + '\ndescription: ' + desc + '\n---\n\n' + body + '\n');
 }
-
 function makeJournalPaths(root) {
-  const gs = path.join(root, '.gskills');
-  fs.mkdirSync(gs, { recursive: true });
+  const gs = path.join(root, '.gskills'); fs.mkdirSync(gs, { recursive: true });
   return { home: root, gskills: gs, app: path.join(gs, 'app'), state: path.join(gs, 'state.json'), journal: path.join(gs, 'install-journal.json'), journalDir: path.join(gs, 'journal'), bunBin: path.join(root, '.bun', 'bin') };
 }
-
 describe('cross-boundary contract with packages/core/src/resolver/{lock,paths,catalog-files,build}.ts', () => {
   test('isCatalogDirPath matches paths.ts validCatalogName and 10-file catalogFile union', () => {
     const root = testDir('cat-contract-paths');
-    for (const name of ['codex-user', 'claude-code-plugins', 'a', 'z9_test-1', 'sessions', 'logs', 'BadUpper', '-bad', 'has.dot', '']) {
-      expect(isCatalogDirPath(path.join(root, 'skill-index', name))).toBe(validCatalogName(name));
-    }
+    for (const name of ['codex-user', 'claude-code-plugins', 'a', 'z9_test-1', 'sessions', 'logs', 'BadUpper', '-bad', 'has.dot', '']) expect(isCatalogDirPath(path.join(root, 'skill-index', name))).toBe(validCatalogName(name));
     expect(isCatalogDirPath(path.join(root, 'not-skill-index', 'codex-user'))).toBe(false);
     const pathsSrc = fs.readFileSync(path.join(REPO, 'packages/core/src/resolver/paths.ts'), 'utf8');
     const coreFiles = [...pathsSrc.match(/file:\s*([^)]+)\)/)[1].matchAll(/'([^']+)'/g)].map((x) => x[1]).sort();
     expect(coreFiles).toEqual(['build.log', 'fingerprint.json', 'index.bin', 'lock', 'picker.json', 'receipt.json', 'source.json', 'stale.stamp', 'stat-check', 'vectors.bin']);
     for (const f of coreFiles) expect(path.basename(catalogFile(root, 'codex-user', f))).toBe(f);
   });
-
   test('O_EXCL lease interop with lock.ts, BUILD_LEASE_MS, UNPARSABLE_GRACE_MS, and token re-check', () => {
     const root = testDir('cat-contract-lock'), catDir = path.join(root, 'skill-index', 'codex-user');
     fs.mkdirSync(catDir, { recursive: true });
     const lockPath = catalogFile(root, 'codex-user', 'lock');
     const buildLeaseMs = Number(fs.readFileSync(path.join(REPO, 'packages/core/src/resolver/build.ts'), 'utf8').match(/const BUILD_LEASE_MS = ([\d_]+)/)[1].replace(/_/g, ''));
     const unparsableGraceMs = Number(fs.readFileSync(path.join(REPO, 'packages/core/src/resolver/lock.ts'), 'utf8').match(/const UNPARSABLE_GRACE_MS = ([\d_]+)/)[1].replace(/_/g, ''));
-
     let tNow = 1_000_000;
     const rbLease = acquireCatalogLeaseSync(catDir, { now: () => tNow, waitMs: 5, sleepSync: () => { tNow += 10; } });
     expect(rbLease.record.expires_ms - rbLease.record.acquired_ms).toBe(buildLeaseMs);
@@ -81,7 +69,6 @@ describe('cross-boundary contract with packages/core/src/resolver/{lock,paths,ca
     expect(releaseCatalogLease(acquireCatalogLeaseSync(catDir, { now: () => pastGrace, waitMs: 10, sleepSync: () => {} }))).toBe(true);
     expect(releaseLease(tryAcquireLease(lockPath, { purpose: 'build', leaseMs: 1000 }))).toBe(true);
   });
-
   test('bundledStaleness receipt backfill under lock.ts allows rollback without --force', async () => {
     const root = testDir('cat-contract-bundled'), paths = makeJournalPaths(root), rt = makeRuntime(paths.gskills);
     const catDir = path.join(paths.gskills, 'skill-index', 'bundled-cat');
@@ -101,7 +88,6 @@ describe('cross-boundary contract with packages/core/src/resolver/{lock,paths,ca
     expect(fs.existsSync(catDir)).toBe(false);
   });
 });
-
 describe('ordinary prompts, markers, verified source-kind rebuilds, and fail-closed guards', () => {
   test('real standalone install + resolveSkills turn (stat-check) -> rollback --dry-run and rollback succeed without --force', async () => {
     const root = testDir('cat-real-turn');
@@ -123,7 +109,6 @@ describe('ordinary prompts, markers, verified source-kind rebuilds, and fail-clo
     expect(rb.status, rb.out).toBe(0);
     expect(fs.existsSync(catDir)).toBe(false);
   });
-
   test('verified rebuilds across dir, claude_plugins, json (+ vectors.bin) succeed without --force; tampered source.json / user edits / symlinks fail closed', async () => {
     const root = testDir('cat-source-kinds'), paths = makeJournalPaths(root), rt = makeRuntime(paths.gskills);
     const skillDir = path.join(root, 'skills-dir'), dirCat = path.join(paths.gskills, 'skill-index', 'codex-user');
@@ -137,7 +122,6 @@ describe('ordinary prompts, markers, verified source-kind rebuilds, and fail-clo
     writeSkill(skillDir, 'gamma', 'Gamma v3');
     const v3Rec = await buildSkillIndex({ catalog: 'codex-user', dirs: [skillDir], harness: 'codex' }, { runtime: rt });
     expect(v3Rec.build.generation).toBeGreaterThan(v1Rec.build.generation);
-
     for (const [label, mutate, undo] of [
       ['malformed-temp', () => fs.writeFileSync(path.join(dirCat, '.build.log.tmp-bad'), 'x'), () => fs.rmSync(path.join(dirCat, '.build.log.tmp-bad'))],
       ['index-temp', () => fs.writeFileSync(path.join(dirCat, '.index.bin.tmp-0123456789ab'), 'x'), () => fs.rmSync(path.join(dirCat, '.index.bin.tmp-0123456789ab'))],
@@ -201,7 +185,6 @@ describe('ordinary prompts, markers, verified source-kind rebuilds, and fail-clo
     expect(catchErr(() => rollback(pC, { dryRun: true }))?.code).toBe('GSKILLS_ROLLBACK_BLOCKED');
   });
 });
-
 describe('missing backups omit --force, O_EXCL contention, P3 TOCTOU, removeSkillIndex race, and atomic restore', () => {
   test('missing backups fail closed WITHOUT suggesting --force even when live catalog is modified or --force is passed', async () => {
     const root = testDir('cat-missing-backup'), paths = makeJournalPaths(root), rt = makeRuntime(paths.gskills);
@@ -224,7 +207,6 @@ describe('missing backups omit --force, O_EXCL contention, P3 TOCTOU, removeSkil
     expect(symErr.fix ?? '').not.toContain('--force');
     expect(fs.readFileSync(path.join(catDir, 'user-edit.txt'), 'utf8')).toBe('mine');
   });
-
   test('pre-P1 and mid-P3 O_EXCL contention (GSKILLS_ROLLBACK_BUSY), post-lease P3 TOCTOU re-validation, and removeSkillIndex races', async () => {
     const root = testDir('cat-races'), paths = makeJournalPaths(root), rt = makeRuntime(paths.gskills);
     const skillDir = path.join(root, 'skills'), catDir = path.join(paths.gskills, 'skill-index', 'codex-user'), lockPath = path.join(catDir, 'lock');
@@ -281,7 +263,6 @@ describe('missing backups omit --force, O_EXCL contention, P3 TOCTOU, removeSkil
     expect(readJson(path.join(catDir, 'receipt.json')).catalog.skill_count).toBe(1);
     expect(fs.existsSync(lockPath)).toBe(false);
   });
-
   test('inode-pinned per-file atomic restore writes receipt.json LAST, keeps mid-restore hook-lane readers safe, and catches swapped/mutated backup files', async () => {
     const root = testDir('cat-atomic-restore'), paths = makeJournalPaths(root), rt = makeRuntime(paths.gskills);
     const skillDir = path.join(root, 'skills'), catDir = path.join(paths.gskills, 'skill-index', 'codex-user');
@@ -333,7 +314,6 @@ describe('missing backups omit --force, O_EXCL contention, P3 TOCTOU, removeSkil
     expect(readJson(path.join(catDir, 'receipt.json')).catalog.skill_count).toBe(1);
   });
 });
-
 describe('v1.0.2 legacy backup/digest compatibility and unified catalogDigest restamp', () => {
   test('v1.0.2 journal with stale lock/stat-check in backup rolls back cleanly without --force; legacy json rebuild fails closed', async () => {
     const root = testDir('cat-v102-compat'), paths = makeJournalPaths(root), rt = makeRuntime(paths.gskills);
@@ -356,7 +336,6 @@ describe('v1.0.2 legacy backup/digest compatibility and unified catalogDigest re
     expect(readJson(path.join(catDir, 'receipt.json')).catalog.skill_count).toBe(1);
     expect(fs.existsSync(path.join(catDir, 'lock'))).toBe(false);
     expect(fs.existsSync(path.join(catDir, 'stat-check'))).toBe(false);
-
     const rootJ = testDir('cat-v102-json'), pJ = makeJournalPaths(rootJ), rtJ = makeRuntime(pJ.gskills);
     const jsonCat = path.join(pJ.gskills, 'skill-index', 'openclaw-user'), srcF = path.join(rootJ, 's.json');
     fs.writeFileSync(srcF, JSON.stringify({ skills: [{ id: 'j1', name: 'j1', description: 'J1', triggers: ['j1'], body: 'J1' }] }));
@@ -373,7 +352,6 @@ describe('v1.0.2 legacy backup/digest compatibility and unified catalogDigest re
     rollback(pJ);
     expect(fs.existsSync(jsonCat)).toBe(false);
   });
-
   test('unified catalogDigest keeps restamp aligned after stat-check and restores deleted stale catalogs under O_EXCL lease', async () => {
     const root = testDir('cat-restamp-unified'), paths = makeJournalPaths(root), rt = makeRuntime(paths.gskills);
     const skillDir = path.join(root, 'skills'), catDir = path.join(paths.gskills, 'skill-index', 'codex-user');
@@ -395,12 +373,12 @@ describe('v1.0.2 legacy backup/digest compatibility and unified catalogDigest re
     expect(readJson(paths.journal).touched[0].after).toBeNull();
     let expClk = 1_000_000, expCalls = 0;
     expect(catchErr(() => rollback(paths, { catalogOpts: { leaseMs: 100, now: () => (++expCalls > 3 ? expClk + 500 : expClk) } }))?.code).toBe('GSKILLS_ROLLBACK_BUSY');
+    expect(fs.existsSync(path.join(staleDir, 'lock'))).toBe(true);
     expect(readJson(paths.journal).touched[0].catalog_restore_state).toBeUndefined();
     rollback(paths);
     expect(fs.existsSync(path.join(staleDir, 'receipt.json'))).toBe(true);
     expect(fs.existsSync(path.join(staleDir, 'lock'))).toBe(false);
   });
-
   test('Pass 1 hardening: --force non-dir/dir-receipt recovery, P0 unsafe lock/parent refusal, atomic backup resume, and rebuild/restamp negative guards', async () => {
     const root = testDir('cat-p1-harden'), paths = makeJournalPaths(root), rt = makeRuntime(paths.gskills);
     const skillDir = path.join(root, 'skills'), catDir = path.join(paths.gskills, 'skill-index', 'codex-user');
@@ -414,7 +392,6 @@ describe('v1.0.2 legacy backup/digest compatibility and unified catalogDigest re
     expect(fs.existsSync(path.join(staleBk, '.index.bin.tmp-0123456789ab'))).toBe(false);
     expect(fs.existsSync(path.join(staleBk, 'receipt.json'))).toBe(true);
     fs.rmSync(path.join(catDir, '.index.bin.tmp-0123456789ab'));
-
     const j = Journal.open(paths); j.touch(catDir);
     writeSkill(skillDir, 'beta', 'Beta v2');
     await buildSkillIndex({ catalog: 'codex-user', dirs: [skillDir], harness: 'codex' }, { runtime: rt });
@@ -453,8 +430,10 @@ describe('v1.0.2 legacy backup/digest compatibility and unified catalogDigest re
     expect(parentSymErr.fix ?? '').not.toContain('--force');
     expect(ph).toEqual([]);
     fs.unlinkSync(realSi); fs.renameSync(movedSi, realSi);
-    // --force recovers when live catalog path was replaced by a regular file
-    fs.rmSync(catDir, { recursive: true, force: true }); fs.writeFileSync(catDir, 'not-a-dir');
+    // --force recovers when live catalog path was replaced by a symlink or regular file
+    fs.rmSync(catDir, { recursive: true, force: true }); fs.symlinkSync('/etc/hosts', catDir);
+    expect(() => rollback(paths, { dryRun: true, force: true })).not.toThrow();
+    fs.unlinkSync(catDir); fs.writeFileSync(catDir, 'not-a-dir');
     rollback(paths, { force: true });
     expect(readJson(path.join(catDir, 'receipt.json')).catalog.skill_count).toBe(1);
     // --force removes dir receipt.json, __proto__ file is hashed, catalog_meta: null fails closed, and pre-mutation P3 busy keeps user-edit gate
