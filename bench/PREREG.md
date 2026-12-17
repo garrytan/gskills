@@ -3486,3 +3486,22 @@ Because `skills/visual-design-eval/SKILL.md` and `skills/video-clip/SKILL.md` ar
 On the clean commit containing this amendment (preserving all prior counted runs verbatim), run both `--counted --engine core` installations on unchanged `@gskills/core@1.2.0+r4` (`engine_sha256` `fdef4814e1b555b25c0e7023549cfecd3c08ea2a0137453abb6f24d1e82353f0`) paired against Amendment 180 (`--previous bench/results/v4-gate-bridge-16` and `--previous bench/results/v4-gate-bridge-16-all-sets`) with pinned `gbrain@54bee78af91a/skills` (subtree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`) and pinned installed `gstack` `50cc296700977b64c8c37ac0dbcb7e6250d1f302`, `--gskills skills`, all 3,008 rows, all four standard setups, `--parity 40`, `--replay`, and no model router (`$0` external API spend). Archive `local-checks-v4-r3` and `local-checks-v4-r3-all-sets` (`--sets all`) under `bench/results/`.
 
 Require both 3-point wave gates (exit 0 or 3; report release bars separately), `40/40` parity with 0 errors across all 8 setups, both receipts qualified, `bun bench/gate.ts bench/results/local-checks-v4-r3 --sets-dir bench/results/local-checks-v4-r3-all-sets` passing all 16 cells including carry against the unchanged `v4-gate-bridge-16` / `v4-gate-bridge-16-all-sets` baseline (1.00-point cumulative limit), and exit 0 from `bun bench/recount.ts`. Preserve all measured commits and update the preregistration hash and recount inventory test (`2,090` on `main`, `2,114` with preserved branch runs, `2,126` after archiving Amendment 181).
+
+## Amendment 182 (2026-12-17): FFmpeg 8+ filter-flag width fix in probe-encoder.mjs and spacingGridPx validation in lib/css-check.mjs
+
+Everything above this heading and all prior measurements stay unchanged. This amendment precedes both Amendment 182 counted runs. No held-out row was opened or scored to write it.
+
+### Scope
+
+Apply targeted pre-landing review hardening without changing any `SKILL.md`, `sets.json`, `coverage/gbrain-skills.json`, `packages/core/`, `lib/core/`, or default skill:
+- `skills/video-clip/scripts/probe-encoder.mjs`: accept both 2-character (FFmpeg 8.0+) and 3-character (FFmpeg <=7.1) filter flag columns (`[A-Z.]{2,3}`) when reading `ffmpeg -filters`.
+- `lib/css-check.mjs`: reject `spacingGridPx <= 0` during config validation before linting (preventing `NaN` modulo results).
+- `test/skills/video-clip/local-checks.test.mjs` and `test/skills/visual-design-eval/css-precheck.test.mjs`: add regression tests for FFmpeg 8+ 2-character filter flags, missing encoders, timeline duration/aliasing/usage guards, zero `spacingGridPx`, and exit codes `0`/`3`/`2`.
+
+Because `skills/video-clip/scripts/probe-encoder.mjs` sits inside `GATE_INPUTS`, run a follow-up counted pair after committing this amendment.
+
+### Counted runs and decision rule
+
+On the clean commit containing this amendment, run both `--counted --engine core` installations on unchanged `@gskills/core@1.2.0+r4` (`engine_sha256` `fdef4814e1b555b25c0e7023549cfecd3c08ea2a0137453abb6f24d1e82353f0`) paired against Amendment 181 (`--previous bench/results/local-checks-v4-r3` and `--previous bench/results/local-checks-v4-r3-all-sets`) with pinned `gbrain@54bee78af91a/skills` (`b018ddb3bbef6c9522c19d3b5d90496a1d443808`) and pinned installed `gstack` `50cc296700977b64c8c37ac0dbcb7e6250d1f302`, `--gskills skills`, all 3,008 rows, all four standard setups, `--parity 40`, `--replay`, and no model router (`$0` external API spend). Archive `local-checks-v4-r4` and `local-checks-v4-r4-all-sets` (`--sets all`) under `bench/results/`.
+
+Require both 3-point wave gates (exit 0 or 3; expecting 0 rows moved vs Amendment 181), `40/40` parity with 0 errors across all 8 setups, qualification, `bun bench/gate.ts bench/results/local-checks-v4-r4 --sets-dir bench/results/local-checks-v4-r4-all-sets` passing all 16 cells including carry against `v4-gate-bridge-16` / `v4-gate-bridge-16-all-sets`, and exit 0 from `bun bench/recount.ts`. Preserve all measured commits and update the preregistration hash and recount inventory test (`2,126` to `2,138`).

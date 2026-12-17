@@ -49,10 +49,37 @@ test("a per-rule display cap cannot hide the strongest failure", () => {
   expect(result.data.findings.some(f => f.severity === "medium" && f.message.includes("1500"))).toBe(true);
 });
 
-test("invalid count thresholds stop before linting", () => {
+test("invalid thresholds and zero spacingGridPx stop before linting", () => {
   const file = join(testDir("count"), "config.json");
-  for (const key of ["glassRuleCount", "emojiIconCount"]) {
-    writeFileSync(file, JSON.stringify({ [key]: 0 }));
-    expect(run(REPO, "<p>Text</p>", "--config", file).status).toBe(2);
+  for (const cfg of [
+    { glassRuleCount: 0 },
+    { emojiIconCount: 0 },
+    { maxFindingsPerRule: 0 },
+    { spacingGridPx: 0 },
+    { minFontPx: -1 },
+  ]) {
+    writeFileSync(file, JSON.stringify(cfg));
+    const res = run(REPO, "<p>Text</p>", "--config", file);
+    expect(res.status).toBe(2);
+    expect(res.data.error.code).toBe("GSKILLS_CSS_USAGE");
   }
+  writeFileSync(file, "{not-json");
+  expect(run(REPO, "<p>Text</p>", "--config", file).status).toBe(2);
+});
+
+test("clean CSS exits 0, warnings and --fail-on none exit 3, and invalid inputs/flags exit 2", () => {
+  const dir = testDir("exits");
+  const clean = join(dir, "clean.css");
+  writeFileSync(clean, "body { font-family: system-ui, sans-serif; font-size: 16px; line-height: 1.5; }\n");
+  const ok = spawnSync("node", [join(REPO, precheck), clean, "--json"], { encoding: "utf8" });
+  expect(ok.status).toBe(0);
+  expect(JSON.parse(ok.stdout).ok).toBe(true);
+
+  expect(run(REPO, "<style>a{transition:color 600ms}</style>", "--fail-on", "high").status).toBe(3);
+  expect(run(REPO, "<style>button{outline:none}</style>", "--fail-on", "none").status).toBe(3);
+  expect(run(REPO, "   \n").status).toBe(2);
+  expect(run(REPO, "<p>Hi</p>", "--force").status).toBe(2);
+  expect(run(REPO, "<p>Hi</p>", "--fail-on", "urgent").status).toBe(2);
+  const missing = spawnSync("node", [join(REPO, precheck), join(dir, "absent.css"), "--json"], { encoding: "utf8" });
+  expect(missing.status).toBe(2);
 });

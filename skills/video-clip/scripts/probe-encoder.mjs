@@ -14,7 +14,7 @@ async function list(kind) {
 function capabilities(encoders, filters) {
   const video = /^ *V[A-Z.]{5}\s+libx264\s/m.test(encoders);
   const audio = /^ *A[A-Z.]{5}\s+aac\s/m.test(encoders);
-  const available = new Set(Array.from(filters.matchAll(/^ *[A-Z.]{3}\s+(\w+)\s+V->V\s/gm), match => match[1]));
+  const available = new Set(Array.from(filters.matchAll(/^ *[A-Z.]{2,3}\s+(\w+)\s+V->V\s/gm), match => match[1]));
   const checks = { libx264: video, aac: audio, crop: available.has("crop"), scale: available.has("scale"), setsar: available.has("setsar") };
   return { checks, missing: Object.keys(checks).filter(name => !checks[name]) };
 }
@@ -22,7 +22,7 @@ function capabilities(encoders, filters) {
 process.exitCode = await runCli({
   skill, usage,
   selftest: [{ name: "Match encoder and filter names, not descriptions", run: () => {
-    const r = capabilities(" V....D libx264 AVC\n A..... aac audio\n", " ..C crop V->V crop\n ... scale2ref VV->VV scale\n ... setsar V->V ratio\n");
+    const r = capabilities(" V....D libx264 AVC\n A..... aac audio\n", " ..C crop V->V crop\n .. scale2ref VV->VV scale\n .. setsar V->V ratio\n");
     return { ok: r.missing.join() === "scale" };
   } }],
   async main({ positionals, flags }) {
