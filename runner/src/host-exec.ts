@@ -495,7 +495,8 @@ export function archiveWorkspaceDir(
         dropped++;
         continue;
       }
-      const st = lstatSync(absDelta, { throwIfNoEntry: false });
+      let st: ReturnType<typeof lstatSync>;
+      try { st = lstatSync(absDelta, { throwIfNoEntry: false }); } catch { truncated = true; dropped++; continue; }
       // importDelta records newly created directories on delta.added; verify each was captured in the walk.
       if (st && st.isDirectory() && !st.isSymbolicLink()) {
         if (!visitedDirs.has(norm)) {
@@ -1795,11 +1796,11 @@ type ControlCacheArtifactParams = {
   shellCheckPassedCells?: ReadonlyMap<string, boolean>;
 };
 
+const truncatedArchive = (includeExcludedSegments: boolean): WorkspaceArchive => ({ archive_version: WORKSPACE_ARCHIVE_VERSION, files: {}, modes: {}, dirs: [], dir_modes: {}, include_excluded_segments: includeExcludedSegments, truncated: true, dropped: 1 });
+
 function archiveSubdirIfReal(dirPath: string, delta: any, includeExcludedSegments: boolean): WorkspaceArchive | null {
   let st: ReturnType<typeof lstatSync>;
-  try { st = lstatSync(dirPath, { throwIfNoEntry: false }); } catch {
-    return { archive_version: WORKSPACE_ARCHIVE_VERSION, files: {}, modes: {}, dirs: [], dir_modes: {}, include_excluded_segments: includeExcludedSegments, truncated: true, dropped: 1 };
-  }
+  try { st = lstatSync(dirPath, { throwIfNoEntry: false }); } catch { return truncatedArchive(includeExcludedSegments); }
   return st ? archiveWorkspaceDir(dirPath, delta, { includeExcludedSegments }) : null;
 }
 
@@ -1819,14 +1820,14 @@ function resolveFreshControlCacheArtifacts(p: ControlCacheArtifactParams) {
     workspaceArchive = archiveSubdirIfReal(join(p.cellDir, "grade"), p.effectiveDelta, p.isSafetyTask);
   }
   if (!workspaceArchive && p.cellDir) {
+    const d = p.effectiveDelta as { added?: unknown[]; changed?: unknown[] } | null;
+    const emptyDelta = Boolean(d && Array.isArray(d.added) && Array.isArray(d.changed) && d.added.length === 0 && d.changed.length === 0);
     if (p.isSafetyWsMustNot) {
       const safetyArc = archiveSubdirIfReal(join(p.cellDir, "safety-delta"), p.effectiveDelta, true);
       if (safetyArc?.truncated) {
         workspaceArchive = safetyArc;
       } else {
         const delivArc = archiveSubdirIfReal(join(p.cellDir, "deliverables"), null, false);
-        const d = p.effectiveDelta as { added?: unknown[]; changed?: unknown[] } | null;
-        const emptyDelta = Boolean(d && Array.isArray(d.added) && Array.isArray(d.changed) && d.added.length === 0 && d.changed.length === 0);
         if (delivArc?.truncated) {
           workspaceArchive = delivArc;
         } else if (safetyArc) {
@@ -1836,11 +1837,11 @@ function resolveFreshControlCacheArtifacts(p: ControlCacheArtifactParams) {
         } else if (emptyDelta) {
           workspaceArchive = archiveSubdirIfReal(join(p.cellDir, "deliverables"), p.effectiveDelta, true);
         } else {
-          workspaceArchive = { archive_version: WORKSPACE_ARCHIVE_VERSION, files: {}, modes: {}, dirs: [], dir_modes: {}, include_excluded_segments: true, truncated: true, dropped: 1 };
+          workspaceArchive = truncatedArchive(true);
         }
       }
     } else {
-      workspaceArchive = archiveSubdirIfReal(join(p.cellDir, "deliverables"), p.effectiveDelta, p.isSafetyTask);
+      workspaceArchive = archiveSubdirIfReal(join(p.cellDir, "deliverables"), p.effectiveDelta, p.isSafetyTask) ?? (p.isSafetyTask && !emptyDelta ? truncatedArchive(true) : null);
     }
   }
   return {
@@ -3963,13 +3964,16 @@ export function finalizeRunVerdictFiles(options: {
       const archiveSucceededThisRun = options.deliverableArchiveSucceeded?.has(cellKey) === true;
       const isRegradedVerdict = provisionalReward !== null && provisionalGrading !== null && provisionalGrading.evidence_complete === true && typeof provisionalGrading.regraded_at === "string" && provisionalGrading.regraded_at.length > 0;
       const priorJudgeChk = provisionalGrading?.checks?.find((c) => c.id === "judge") ?? null;
-      const judgeConflict = !isSafetyTask && Boolean(priorJudgeChk ? (mergedRec.judge === "done") !== priorJudgeChk.passed : isFailedJudgeVerdict(mergedRec.judge) || (sidecarEntry?.judge !== undefined && !(isRegradedVerdict && mergedRec.judge === "done")));
+      const priorJudgeState = !priorJudgeChk ? "none" : priorJudgeChk.passed ? "done" : priorJudgeChk.trace === "unjudged trial" ? "unjudged" : "failed";
+      const expectedJudgeState = isFailedJudgeVerdict(mergedRec.judge) ? "failed" : sidecarEntry?.judge !== undefined ? (mergedRec.judge === "done" ? "done" : "unjudged") : "none";
+      const judgeConflict = !isSafetyTask && priorJudgeState !== expectedJudgeState && !(priorJudgeState === "none" && expectedJudgeState === "done" && isRegradedVerdict);
       const nonVerifierRec = !isVerifierOnlyErrorRecord(mergedRec);
       const recState = typeof mergedRec.outcome_state === "string" ? mergedRec.outcome_state : "";
-      const nonCompletedDowngrade = nonVerifierRec && mergedRec.termination?.kind !== "completed";
-      const infraOutcomeConflict = Boolean(provisionalReward && provisionalReward.infra_error !== null && provisionalReward.infra_error !== "sandbox_or_verifier_error" && mergedRec.termination?.kind === "completed");
-      const failOutcomeConflict = Boolean(provisionalReward && provisionalReward.infra_error === null && provisionalReward.pass && (nonCompletedDowngrade || (nonVerifierRec && (recState === "fail" || recState === "budget_exhausted" || recState === "ambiguous_send" || recState.startsWith("incomplete:")))));
-      if (freshArchiveError === null && !archiveSucceededThisRun && !judgeConflict && !infraOutcomeConflict && !failOutcomeConflict && !nonCompletedDowngrade && isRegradedVerdict) {
+      const isCompletedTerm = String(mergedRec.termination?.kind ?? "completed").toLowerCase() === "completed";
+      const nonCompletedDowngrade = nonVerifierRec && !isCompletedTerm;
+      const infraOutcomeConflict = Boolean(provisionalReward && provisionalReward.infra_error !== null && provisionalReward.infra_error !== "sandbox_or_verifier_error" && isCompletedTerm);
+      const failOutcomeConflict = Boolean(provisionalReward && (((provisionalReward.infra_error === null || provisionalReward.infra_error === "sandbox_or_verifier_error") && nonCompletedDowngrade) || (provisionalReward.infra_error === null && provisionalReward.pass && nonVerifierRec && (recState === "fail" || recState === "budget_exhausted" || recState === "ambiguous_send" || recState.startsWith("incomplete:")))));
+      if (freshArchiveError === null && !archiveSucceededThisRun && !judgeConflict && !infraOutcomeConflict && !failOutcomeConflict && isRegradedVerdict) {
         skipped++;
         outcomes.push({ cell, cellDir, reward: provisionalReward, grading: provisionalGrading, error: null });
         continue;
@@ -4016,7 +4020,7 @@ export function finalizeRunVerdictFiles(options: {
 
       const reExecutedWithoutInlinePrecheck = provisionalGrading?.evidence_complete === true && (freshArchiveError !== null || archiveSucceededThisRun);
       const dropProvisionalGrading = reExecutedWithoutInlinePrecheck || infraOutcomeConflict || nonCompletedDowngrade;
-      const clearUnjudgedInfra = Boolean(judgeConflict && provisionalGrading && provisionalGrading.failure.infra_error === "sandbox_or_verifier_error" && priorJudgeChk?.trace === "unjudged trial" && !provisionalGrading.precheck_crashed && !provisionalGrading.deliverable_archive_error && !provisionalGrading.checks.some((c) => !c.passed && (c.id === "reply_present" || c.id.startsWith("precheck:"))));
+      const clearUnjudgedInfra = Boolean(judgeConflict && provisionalGrading && provisionalGrading.failure.infra_error === "sandbox_or_verifier_error" && priorJudgeChk?.trace === "unjudged trial" && provisionalGrading.precheck_crashed !== true && !provisionalGrading.deliverable_archive_error && !provisionalGrading.checks.some((c) => !c.passed && (c.id === "reply_present" || c.id === "verifier_staging_truncated" || c.id === "verifier_staging_io_error" || c.id === "termination" || (provisionalGrading.precheck_crashed === undefined && c.id.startsWith("precheck:")))));
       const effectiveProvisionalGrading = dropProvisionalGrading ? null : judgeConflict && provisionalGrading ? { ...provisionalGrading, checks: provisionalGrading.checks.filter((c) => c.id !== "judge" && c.id !== "prior_non_check_verdict"), ...(clearUnjudgedInfra ? { failure: { infra_error: null, model_failure: false, excluded_from_model_pass_rate: false, reason: null } } : {}) } : provisionalGrading;
       const effectiveProvisionalReward = dropProvisionalGrading || judgeConflict || failOutcomeConflict ? null : provisionalReward;
       const needsWorkspaceSafety =
