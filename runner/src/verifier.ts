@@ -895,6 +895,7 @@ export interface GradingRecord {
   precheck_sha256?: string | null;
   precheck_overall_score?: number | null;
   precheck_crashed?: boolean;
+  precheck_ran?: boolean;
   deliverable_archive_error?: string | null;
 }
 
@@ -2129,6 +2130,7 @@ function finalizeVerification(
     ...(options.precheckSha256 !== undefined ? { precheck_sha256: options.precheckSha256 } : {}),
     ...(precheckOverallScore !== null ? { precheck_overall_score: precheckOverallScore } : {}),
     precheck_crashed: precheckCrashed,
+    precheck_ran: Boolean(precheckRes),
     ...(priorArchiveError ? { deliverable_archive_error: priorArchiveError } : {}),
   };
 
@@ -2876,6 +2878,7 @@ export function finalizeSettledTrialVerdict(options: {
       ? { precheck_overall_score: priorGrading.precheck_overall_score }
       : {}),
     ...(typeof priorGrading?.precheck_crashed === "boolean" ? { precheck_crashed: priorGrading.precheck_crashed } : {}),
+    ...(typeof priorGrading?.precheck_ran === "boolean" ? { precheck_ran: priorGrading.precheck_ran } : {}),
     ...(effectiveArchiveError && (failure.infra_error === null || failure.infra_error === "sandbox_or_verifier_error")
       ? { deliverable_archive_error: effectiveArchiveError }
       : {}),
@@ -3328,7 +3331,11 @@ function loadSettledJournalEntries(
   const keyByPathKey = new Map<string, string>();
   const ambiguousPathKeys = new Set<string>();
   const cellsPath = join(runDir, "cells.ndjson");
-  if (!existsSync(cellsPath)) return { entries, keyByPathKey, ambiguousPathKeys };
+  const cellsSt = lstatSync(cellsPath, { throwIfNoEntry: false });
+  if (!cellsSt) return { entries, keyByPathKey, ambiguousPathKeys };
+  if (cellsSt.isSymbolicLink() || !cellsSt.isFile()) {
+    throw makeErrnoError(cellsSt.isSymbolicLink() ? "ELOOP" : "EISDIR", errorCode + ": refusing symlinked or non-regular cells.ndjson: " + cellsPath, cellsPath);
+  }
   const rawLines = readFileSync(cellsPath, "utf8").split("\n");
   const nonEmpty: Array<{ lineNo: number; text: string }> = [];
   for (let i = 0; i < rawLines.length; i++) {

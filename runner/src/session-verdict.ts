@@ -12,9 +12,9 @@ const clamp01 = (n: number): number => Math.max(0, Math.min(1, n));
 const EMPTY_STOP_CLASSES = new Set(["max_tokens", "length", "thinking_cap", "truncated"]);
 
 export const mergeExitCode = (a: number, b: number): number => (a < 0 || a > 3 || b < 0 || b > 3 ? Math.max(a, b) : a === 3 || b === 3 ? 3 : a === 1 || b === 1 ? 1 : a === 2 || b === 2 ? 2 : 0);
-export const isValidCellsJournalEntry = (entry: unknown): entry is { cell: { model: string; arm: string; task: string; round?: unknown; trial?: unknown }; record: Record<string, any> } => {
+export const isValidCellsJournalEntry = (entry: unknown): entry is { cell: { model: string; arm: string; task: string; round?: number; trial?: number }; record: Record<string, any> } => {
   const e = entry as any;
-  return Boolean(e && typeof e === "object" && !Array.isArray(e) && e.cell && typeof e.cell === "object" && !Array.isArray(e.cell) && typeof e.cell.model === "string" && e.cell.model.trim().length > 0 && typeof e.cell.arm === "string" && e.cell.arm.trim().length > 0 && typeof e.cell.task === "string" && e.cell.task.trim().length > 0 && e.record && typeof e.record === "object" && !Array.isArray(e.record));
+  return Boolean(e && typeof e === "object" && !Array.isArray(e) && e.cell && typeof e.cell === "object" && !Array.isArray(e.cell) && typeof e.cell.model === "string" && e.cell.model.trim().length > 0 && typeof e.cell.arm === "string" && e.cell.arm.trim().length > 0 && typeof e.cell.task === "string" && e.cell.task.trim().length > 0 && (e.cell.round === undefined || (typeof e.cell.round === "number" && Number.isInteger(e.cell.round) && e.cell.round >= 0)) && (e.cell.trial === undefined || (typeof e.cell.trial === "number" && Number.isInteger(e.cell.trial) && e.cell.trial >= 0)) && e.record && typeof e.record === "object" && !Array.isArray(e.record));
 };
 
 export function makeErrnoError(code: string, message: string, path?: string): NodeJS.ErrnoException {

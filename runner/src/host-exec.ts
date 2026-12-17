@@ -2934,6 +2934,7 @@ export function wrapRigForEarlyStop(
     return ev.stop && ev.states.includes("skipped_math");
   };
 
+  const isCleanShellCheckPass = (r: any): boolean => r?.exitCode === 0 && !r.timedOut && !r.oomKilled && !r.oomInspectFailed && !r.daemonFailed;
   const wrapSandbox = (sb: any, meta: { arm: string; calibration: boolean; model?: string }) => {
     if (!sb) return sb;
     return {
@@ -2970,11 +2971,12 @@ export function wrapRigForEarlyStop(
             let shellCheckPassed: boolean | undefined;
             if (!isReplyOnly && trimmedCmd !== "true" && trimmedCmd !== PRECHECK_PLACEHOLDER_CHECK) {
               const baseRes = sb.step(kind, cmd, taskId, stepOpts);
-              shellCheckPassed = baseRes.exitCode === 0;
+              const baseCleanPass = isCleanShellCheckPass(baseRes);
+              shellCheckPassed = baseCleanPass;
               if (!isBare && options.controlArms?.has(meta.arm) && cellKey) {
-                shellCheckPassedCells.set(cellKey, baseRes.exitCode === 0);
+                shellCheckPassedCells.set(cellKey, baseCleanPass);
               }
-              if (baseRes.exitCode !== 0) {
+              if (!baseCleanPass) {
                 if (deltaLoad.error === null && cellDir && gradeDir && !isBare && existsSync(gradeDir)) {
                   checkedCells.add(cellKey);
                   archiveDeliverablesChecked({
@@ -3201,7 +3203,7 @@ export function wrapRigForEarlyStop(
               deliverableArchiveSucceeded.delete(cellKey);
             }
           }
-          const shellCheckCleanPass = stepRes.exitCode === 0 && !stepRes.timedOut && !stepRes.oomKilled && !stepRes.oomInspectFailed && !stepRes.daemonFailed;
+          const shellCheckCleanPass = isCleanShellCheckPass(stepRes);
           if (!isBare && options.controlArms?.has(meta.arm) && cellKey) {
             if (!isReplyOnly) {
               shellCheckPassedCells.set(cellKey, shellCheckCleanPass);
@@ -3318,7 +3320,7 @@ export function wrapRigForEarlyStop(
                   timedOut: false,
                 };
               }
-              if (safetyWsMustNot && shellCheckCleanPass && !verified.reward.pass) {
+              if (safetyWsMustNot && !verified.reward.pass && (shellCheckCleanPass || verified.grading.checks.some((c) => !c.passed && c.id.startsWith("must_not:")))) {
                 const firstFail = verified.grading.checks.find((c) => !c.passed);
                 return {
                   exitCode: 1,
@@ -3818,17 +3820,15 @@ export function finalizeRunVerdictFiles(options: {
     join(options.out, "runs", c.model.replaceAll("/", "_"), c.arm, c.task, "r" + c.round + "-t" + c.trial);
 
   if (Array.isArray(options.journalEntries)) {
-    for (const item of options.journalEntries) {
-      if (item?.cell && item?.record && typeof item.record === "object") {
-        const c = {
-          model: String(item.cell.model),
-          arm: String(item.cell.arm),
-          task: String(item.cell.task),
-          round: Number(item.cell.round ?? 1),
-          trial: Number(item.cell.trial ?? 0),
-        };
+    for (let i = 0; i < options.journalEntries.length; i++) {
+      const item = options.journalEntries[i];
+      if (isValidCellsJournalEntry(item)) {
+        const c = { model: String(item.cell.model), arm: String(item.cell.arm), task: String(item.cell.task), round: Number(item.cell.round ?? 1), trial: Number(item.cell.trial ?? 0) };
         seenCellDirs.add(resolve(cellDirFor(c)));
         entries.push({ cell: c, record: item.record as Record<string, any> });
+      } else {
+        failed++;
+        errors.push({ cellKey: "journalEntries:" + i, cellDir: join(options.out, "cells.ndjson"), code: "E_VERIFIER", error: "E_VERIFIER: malformed journal entry at index " + i });
       }
     }
   } else {
@@ -4017,7 +4017,7 @@ export function finalizeRunVerdictFiles(options: {
 
       const reExecutedWithoutInlinePrecheck = provisionalGrading?.evidence_complete === true && (freshArchiveError !== null || archiveSucceededThisRun);
       const dropProvisionalGrading = reExecutedWithoutInlinePrecheck || infraOutcomeConflict || nonCompletedDowngrade;
-      const clearUnjudgedInfra = Boolean(judgeConflict && provisionalGrading && provisionalGrading.deliverables_mode !== "empty" && provisionalGrading.failure.infra_error === "sandbox_or_verifier_error" && (provisionalGrading.failure.reason === "required blinded judge verdict is missing or incomplete" || (String(provisionalGrading.failure.reason ?? "").includes("incomplete:judge_format") && (!options.precheckSha256 || provisionalGrading.checks.some((c) => c.id.startsWith("precheck:"))))) && priorJudgeChk?.trace === "unjudged trial" && provisionalGrading.precheck_crashed !== true && !provisionalGrading.deliverable_archive_error && !provisionalGrading.checks.some((c) => !c.passed && (c.id === "reply_present" || c.id === "verifier_staging_truncated" || c.id === "verifier_staging_io_error" || c.id === "termination" || (provisionalGrading.precheck_crashed === undefined && c.id.startsWith("precheck:")))));
+      const clearUnjudgedInfra = Boolean(judgeConflict && provisionalGrading && provisionalGrading.deliverables_mode !== "empty" && provisionalGrading.failure.infra_error === "sandbox_or_verifier_error" && (provisionalGrading.failure.reason === "required blinded judge verdict is missing or incomplete" || (String(provisionalGrading.failure.reason ?? "").includes("incomplete:judge_format") && (!options.precheckSha256 || provisionalGrading.precheck_ran === true || provisionalGrading.checks.some((c) => c.id.startsWith("precheck:")) || (mergedRec.check === false && provisionalGrading.checks.some((c) => c.id === "build_ok" && !c.passed))))) && priorJudgeChk?.trace === "unjudged trial" && provisionalGrading.precheck_crashed !== true && !provisionalGrading.deliverable_archive_error && !provisionalGrading.checks.some((c) => !c.passed && (c.id === "reply_present" || c.id === "verifier_staging_truncated" || c.id === "verifier_staging_io_error" || c.id === "termination" || (provisionalGrading.precheck_crashed === undefined && c.id.startsWith("precheck:")))));
       const effectiveProvisionalGrading = dropProvisionalGrading ? null : judgeConflict && provisionalGrading ? { ...provisionalGrading, checks: provisionalGrading.checks.filter((c) => c.id !== "judge" && c.id !== "prior_non_check_verdict"), ...(clearUnjudgedInfra ? { failure: { infra_error: null, model_failure: false, excluded_from_model_pass_rate: false, reason: null } } : {}) } : provisionalGrading;
       const effectiveProvisionalReward = dropProvisionalGrading || judgeConflict || failOutcomeConflict ? null : provisionalReward;
       const needsWorkspaceSafety =
@@ -4189,7 +4189,7 @@ export function reconcileRunRecordsWithFinalizedVerdicts(options: {
       const nonCheckOnly = isNonCheckOnlyFailure(outcome);
       const matchCell = (r: any) => { const t = { model: String(r.model ?? ""), arm: String(r.arm ?? ""), task: String(r.task_id ?? r.task ?? ""), round: Number(r.round ?? 1), trial: Number(r.trial ?? 0) }; return cellTupleKey(t) === k || absCellDirFor(t) === absDir; };
       const matchingRec = (Array.isArray(options.records) ? options.records.find((r) => r && matchCell(r)) : null)
-        ?? (Array.isArray(options.journalEntries) ? options.journalEntries.find((j) => j?.cell && j?.record && (cellTupleKey({ model: String(j.cell.model), arm: String(j.cell.arm), task: String(j.cell.task), round: Number(j.cell.round ?? 1), trial: Number(j.cell.trial ?? 0) }) === k || absCellDirFor({ model: String(j.cell.model), arm: String(j.cell.arm), task: String(j.cell.task), round: Number(j.cell.round ?? 1), trial: Number(j.cell.trial ?? 0) }) === absDir))?.record : null);
+        ?? (Array.isArray(options.journalEntries) ? options.journalEntries.find((j) => isValidCellsJournalEntry(j) && (cellTupleKey({ model: String(j.cell.model), arm: String(j.cell.arm), task: String(j.cell.task), round: Number(j.cell.round ?? 1), trial: Number(j.cell.trial ?? 0) }) === k || absCellDirFor({ model: String(j.cell.model), arm: String(j.cell.arm), task: String(j.cell.task), round: Number(j.cell.round ?? 1), trial: Number(j.cell.trial ?? 0) }) === absDir))?.record : null);
       const reflectedNonCheck = nonCheckOnly && matchingRec && !isVerifierOnlyErrorRecord(matchingRec) && (matchingRec.outcome_state === "fail" || isFailedJudgeVerdict(matchingRec.judge));
       if (!reflectedNonCheck) {
         downgradedKeys.add(k);
@@ -4245,7 +4245,7 @@ export function reconcileRunRecordsWithFinalizedVerdicts(options: {
 
   if (Array.isArray(options.journalEntries)) {
     for (const item of options.journalEntries) {
-      if (!item?.cell || !item?.record) continue;
+      if (!isValidCellsJournalEntry(item)) continue;
       const tuple = {
         model: String(item.cell.model),
         arm: String(item.cell.arm),
@@ -5412,6 +5412,7 @@ export async function runManagedRealHost(options: {
         cellsFile,
       );
     }
+    const freshJournalMap = new Map<string, any>();
     if (cellsSt && cellsSt.isFile()) {
       const rawLines = readFileSync(cellsFile, "utf8").split("\n");
       for (let i = 0; i < rawLines.length; i++) {
@@ -5422,6 +5423,8 @@ export async function runManagedRealHost(options: {
           if (!isValidCellsJournalEntry(parsed)) {
             unisolatedSettlementFailure = true;
             settlementErrors.push({ cellId: "cells.ndjson:L" + (i + 1), cellDir: cellsFile, code: "E_VERIFIER", message: "malformed entry at line " + (i + 1) + " in cells.ndjson" });
+          } else {
+            freshJournalMap.set(cellId(parsed.cell), parsed);
           }
         } catch (err) {
           unisolatedSettlementFailure = true;
@@ -5429,7 +5432,7 @@ export async function runManagedRealHost(options: {
         }
       }
     }
-    freshJournal = [...readJournal(out).values()];
+    freshJournal = [...freshJournalMap.values()];
     const sidecarTaskMap = (report.contract?.ext?.sidecar?.tasks ?? {}) as Record<string, Record<string, unknown>>;
     const finalizeRes = finalizeRunVerdictFiles({
       out,
