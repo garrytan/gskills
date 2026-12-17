@@ -17,7 +17,8 @@ import {
   rollbackOps,
   writeJournal,
 } from '../../lib/install/journal.mjs';
-import { buildRollbackDeps, takeLock } from '../../lib/install/main.mjs';
+import { inspectFolderInventory, inventoryDigest } from '../../lib/install/folder-host.mjs';
+import { buildRollbackDeps, parseArgs, takeLock } from '../../lib/install/main.mjs';
 import { doctor } from '../../lib/install/receipt.mjs';
 import { pruneResolverBundles } from '../../lib/install/resolver.mjs';
 import { pruneGenerations } from '../../lib/install/sync-state.mjs';
@@ -132,8 +133,10 @@ describe('7-state classifyJournal, strict shape validation, and fail-closed cons
       JSON.stringify({ id: 'x', status: 'bogus', touched: [] }),
       JSON.stringify({ id: '', status: 'complete', touched: [] }),
       JSON.stringify({ id: 'x', status: 'complete' }),
-      JSON.stringify({ id: 'x', status: 'rolled_back', rollback_phase: 'in_progress', touched: [] }),
-      JSON.stringify({ id: 'x', status: 'complete', rollback_stage: 'P2_HOST_OPS', touched: [] }),
+      JSON.stringify({ id: 'x', status: 'rolled_back', rollback_incomplete: true, touched: [] }),
+      JSON.stringify({ id: 'x', status: 'complete', rollback_incomplete: true, touched: [] }),
+      JSON.stringify({ id: 'x', status: 'failed', rollback_incomplete: true, unhandled_ops: [null] }),
+      JSON.stringify({ id: 'x', status: 'failed', rollback_incomplete: true, unhandled_ops: [{ id: '' }] }),
     ]) {
       fs.writeFileSync(paths.journal, bad);
       expect(classifyJournal(paths).state, bad).toBe('untrusted');
@@ -144,9 +147,17 @@ describe('7-state classifyJournal, strict shape validation, and fail-closed cons
     fs.rmSync(paths.journal, { force: true });
     fs.symlinkSync(decoy, paths.journal);
     expect(classifyJournal(paths)).toMatchObject({ state: 'untrusted', reason: 'symlink' });
+    expect(() => writeJournal(paths, { schema_version: 1, id: 'sym', status: 'complete', touched: [] })).toThrow(/not a regular file/);
     fs.unlinkSync(paths.journal);
     fs.mkdirSync(paths.journal);
     expect(classifyJournal(paths)).toMatchObject({ state: 'untrusted', reason: 'directory' });
+    fs.rmdirSync(paths.journal);
+
+    // v1.0.2 downgrade recovery: older binary committing terminal status without clearing rollback_phase/stage stays trusted
+    writeJournal(paths, { schema_version: 1, id: 'j-v102-rb', status: 'rolled_back', rollback_phase: 'in_progress', rollback_stage: ROLLBACK_PHASES.P5_HERMES, touched: [] });
+    expect(classifyJournal(paths).state).toBe('rolled_back');
+    writeJournal(paths, { schema_version: 1, id: 'j-v102-res', status: 'complete', rollback_phase: 'in_progress', rollback_stage: ROLLBACK_PHASES.P3_CATALOG_AND_TOUCHED, touched: [] });
+    expect(classifyJournal(paths).state).toBe('complete');
   });
 
   test('canRecoverInterruptedCodexMigration prevents undefined-collapse (R5) and doctor/prune fail closed on untrusted journals (R4)', () => {
@@ -220,6 +231,7 @@ describe('4-policy lock matrix, withLocks propagation, and bare OpenClaw host ca
     const t0 = Date.now();
     let caught = null;
     try { await withLocks(fp, () => {}); } catch (e) { caught = e; }
+    // gstack-timing-ok: regression guard proving withLocks aborts immediately instead of spinning its 60s busy-wait
     expect(Date.now() - t0).toBeLessThan(5000);
     expect(caught?.code).toBe('GSKILLS_PARTIAL_INSTALL');
   });
@@ -475,6 +487,56 @@ describe('P0-P7 rollback state machine, crash-resume, v1.0.2 downgrade safety & 
     expect(cleanupCalls).toEqual(['step_one', 'step_two', 'step_two_retry']);
     expect(seenMeta[1]).toEqual({ pinned: { agentA: ['s1'] }, launcher_existed_before: true });
     expect(classifyJournal(paths).state).toBe('rolled_back');
+  });
+
+  test('P3 resume handles double-crash monotonic rollback_stage, external_restore_parent V2 inventory digest, and parseArgs/buildRollbackDeps baseline', () => {
+    const { root, env, paths } = makePaths('p3-double-crash-v2');
+    const skillDir = path.join(root, 'external-host', 'my-skill');
+    const backupDir = path.join(paths.journalDir, 'j-v2', 'backup', '0');
+    fs.mkdirSync(skillDir, { recursive: true });
+    fs.mkdirSync(backupDir, { recursive: true });
+    fs.writeFileSync(path.join(backupDir, 'SKILL.md'), '---\nname: my-skill\ndescription: before\n---\n');
+    fs.writeFileSync(path.join(skillDir, 'SKILL.md'), '---\nname: my-skill\ndescription: before\n---\n');
+
+    writeJournal(paths, {
+      schema_version: 1,
+      id: 'j-v2',
+      status: 'failed',
+      rollback_phase: 'in_progress',
+      rollback_stage: ROLLBACK_PHASES.P3_CATALOG_AND_TOUCHED,
+      steps: [],
+      touched: [{
+        path: skillDir,
+        existed: true,
+        backup: backupDir,
+        external_restore_parent: path.dirname(skillDir),
+        after: sha256('stale-after'),
+      }],
+    });
+
+    // Double-crash between P2 and P3 must NOT regress rollback_stage from P3 back to P2
+    expect(() => rollback(paths, {
+      env,
+      onPhase: (phase) => { if (phase === ROLLBACK_PHASES.P2_HOST_OPS) throw new Error('second-crash-at-p2'); },
+    })).toThrow('second-crash-at-p2');
+    expect(readJson(paths.journal).rollback_stage).toBe(ROLLBACK_PHASES.P3_CATALOG_AND_TOUCHED);
+
+    // Retry reconciles external_restore_parent directory via matching V2 inventoryDigest without GSKILLS_ROLLBACK_BLOCKED
+    expect(inventoryDigest(inspectFolderInventory(skillDir))).toBe(inventoryDigest(inspectFolderInventory(backupDir)));
+    const done = rollback(paths, { env });
+    expect(done.id).toBe('j-v2');
+    expect(classifyJournal(paths).state).toBe('rolled_back');
+
+    // parseArgs negative validation & buildRollbackDeps plugin_hosts_baseline persistence
+    expect(() => parseArgs(['--host-steps-done', 'op:1'])).toThrow(/requires --rollback/);
+    expect(() => parseArgs(['--quarantine-journal'])).toThrow(/requires --rollback/);
+    expect(() => parseArgs(['--rollback', '--quarantine-journal', '--force'])).toThrow(/Cannot combine/);
+    expect(() => parseArgs(['--rollback', '--quarantine-journal', '--host-steps-done', 'op:1'])).toThrow(/Cannot combine/);
+    const deps = buildRollbackDeps(paths, env, {
+      includePostCleanup: true,
+      preRollbackState: { harnesses: { grok: { installed_path: '/g/grok', package_digest: 'abc' }, codex: { version: '1' } } },
+    });
+    expect(deps.postCleanupMeta.plugin_hosts_baseline).toEqual({ grok: { installed_path: '/g/grok', package_digest: 'abc' } });
   });
 });
 
