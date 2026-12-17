@@ -404,6 +404,21 @@ describe('Slice 1: mine opt-outs, JSON5, partial-scan exit 4, linkedEnvironment,
     expect(leakRes.skills.some((r) => r.slug === 'depth0-skill')).toBe(true);
     expect(leakRes.skills.some((r) => r.slug === 'references')).toBe(false);
     expect(leakRes.skills.some((r) => r.path.startsWith(paths.mine) || r.path.startsWith(paths.held) || r.slug === 'mine-internal-leak' || r.slug === 'held-internal-leak')).toBe(false);
+    // Cross-skill symlink inside extraDirs surfaces as broken_or_symlinked (name_mismatch), direct $GSKILLS_HOME internal subdir is rejected, and real vs symlinked installed slots match unmapped host-keep-local opt-out rules.
+    const crossExtra = path.join(root, 'cross-extra'); fs.mkdirSync(crossExtra, { recursive: true });
+    fs.symlinkSync(path.join(paths.skills, 'fixture-meeting-prep'), path.join(crossExtra, 'fixture-plain-helper'));
+    fs.writeFileSync(path.join(ocState, 'openclaw.json'), JSON.stringify({ skills: { load: { extraDirs: [crossExtra] } } }));
+    expect(reconcileStatus(paths, env).skills.find((r) => r.slug === 'fixture-plain-helper' && r.root_kind === 'openclaw-extra')).toMatchObject({ state: 'broken_or_symlinked', non_proposable_reason: 'name_mismatch' });
+    const disDir = path.join(paths.gskills, 'disabled'); writeSkill(path.join(disDir, 'secret-disabled'), 'secret-disabled');
+    expect(reconcileStatus(paths, { ...env, GSKILLS_DISCOVERY_ROOTS: disDir }).skills.some((r) => r.slug === 'secret-disabled')).toBe(false);
+    fs.rmSync(disDir, { recursive: true, force: true });
+    const klUnmap = path.join(paths.gskills, 'private', 'host-keep-local.json'), extOpt = path.join(root, 'ext-opt'), slotDir = path.join(paths.skills, 'fixture-plain-helper'), slotBak = path.join(root, 'slot-bak');
+    fs.cpSync(slotDir, extOpt, { recursive: true }); fs.appendFileSync(path.join(slotDir, 'SKILL.md'), '\nReal installed edit.\n');
+    writeJson(klUnmap, { schema: 1, skills: { 'host/gone-ws/fixture-plain-helper': { added_at: '2026-12-17T00:00:00Z' } } }, 0o600);
+    expect(reconcileStatus(paths, env, { skill: 'fixture-plain-helper', from: slotDir }).skills[0]).toMatchObject({ kept_local_or_excluded: false, proposable: true });
+    fs.renameSync(slotDir, slotBak); fs.symlinkSync(extOpt, slotDir);
+    expect(reconcileStatus(paths, env).skills.find((r) => r.slug === 'fixture-plain-helper' && r.root_kind === 'installed')).toMatchObject({ kept_local_or_excluded: true, non_proposable_reason: 'kept_local_or_excluded' });
+    fs.rmSync(slotDir); fs.renameSync(slotBak, slotDir); fs.rmSync(klUnmap);
     fs.rmSync(paths.mine, { recursive: true, force: true }); fs.rmSync(paths.held, { recursive: true, force: true });
     // host-roots.json kind:'extra' overlap + overlapping workspace extraDir preserves missing-SKILL.md broken detection.
     fs.writeFileSync(path.join(ocState, 'openclaw.json'), '{}');
