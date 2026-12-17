@@ -16,6 +16,7 @@ tools:
 mutating: false
 proactive: on-request
 env:
+  - GSKILLS_TRACES_DIR
   - OPENAI_API_KEY
 credentials:
   - provider: openai
@@ -38,6 +39,17 @@ the clip's length can never show.
 
 Work only on video the user has and may post: their own recordings, or
 material they have the rights to clip.
+
+Optional local checks (no media opened, no API calls):
+
+- `node scripts/probe-encoder.mjs --json` lists support for the encoders
+  and vertical filters used below. It doesn't test an encode.
+- `node scripts/timeline-pack.mjs cuts.json --duration 8 --svg strip.svg --json`
+  checks a cut sheet such as `[{"start":1,"end":3.5,"text":"Open"}]`.
+  Use seconds to millisecond precision, in order, without overlaps.
+  Plain SRT or WebVTT cues work too. Omit `--duration` to use the last
+  end time. Omit `--svg` to write nothing. The strip shows gaps and cuts,
+  not the words. See [errors](ERRORS.md) for limits and exit codes.
 
 ## 1. Pick the in and out points
 
