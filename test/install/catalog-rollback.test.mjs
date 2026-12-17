@@ -368,6 +368,8 @@ describe('v1.0.2 legacy backup/digest compatibility and unified catalogDigest re
     expect(catchErr(() => rollback(pJ, { dryRun: true }))?.code).toBe('GSKILLS_ROLLBACK_BLOCKED');
     fs.writeFileSync(path.join(jsonCat, 'stat-check'), '{"verdict":"fresh","cursor":0}');
     writeJson(pJ.journal, { schema_version: 1, id: 'v102-json', status: 'complete', steps: [], touched: [{ path: jsonCat, existed: false, after: pathDigest(jsonCat) }] });
+    fs.writeFileSync(path.join(jsonCat, 'lock'), JSON.stringify({ v: 1, token: 'expired', host: 'h', pid: 1, purpose: 'build', acquired_ms: 1, expires_ms: 2 }));
+    expect(() => rollback(pJ, { dryRun: true })).not.toThrow();
     rollback(pJ);
     expect(fs.existsSync(jsonCat)).toBe(false);
   });
@@ -391,6 +393,9 @@ describe('v1.0.2 legacy backup/digest compatibility and unified catalogDigest re
     rollback(paths);
     const j2 = Journal.open(paths); j2.touch(staleDir); fs.rmSync(staleDir, { recursive: true, force: true }); j2.finish();
     expect(readJson(paths.journal).touched[0].after).toBeNull();
+    let expClk = 1_000_000, expCalls = 0;
+    expect(catchErr(() => rollback(paths, { catalogOpts: { leaseMs: 100, now: () => (++expCalls > 3 ? expClk + 500 : expClk) } }))?.code).toBe('GSKILLS_ROLLBACK_BUSY');
+    expect(readJson(paths.journal).touched[0].catalog_restore_state).toBeUndefined();
     rollback(paths);
     expect(fs.existsSync(path.join(staleDir, 'receipt.json'))).toBe(true);
     expect(fs.existsSync(path.join(staleDir, 'lock'))).toBe(false);
