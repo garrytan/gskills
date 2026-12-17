@@ -4475,7 +4475,30 @@ describe("strict reply_only grading contract, empty-turns classification, and as
       expect(afterResumePersist.entry?.payload?.workspace_archive?.files?.["helper.txt"]).toBeDefined();
       expect(afterResumePersist.entry?.payload?.host_evidence?.files?.["host/transcript.ndjson"]).toBeDefined();
       expect(afterResumePersist.entry?.payload?.shell_check_passed).toBe(true);
-      // Different execution on --resume (e.g. Run 1 ran --no-control-cache while another worker populated cache) MUST NOT clobber healthy full cache entry
+      // Key-reordered nested usage/delta objects still match sameExecution via canonicalJson
+      const reorderedUsageRec = { ...reuseRec, usage: { output_tokens: 5, input_tokens: 10 } };
+      const reorderedUsageCacheDir = join(dir, "reuse-cache-keyorder");
+      const reorderedUsageCtx: ControlCacheContext = { ...reuseCtx, cacheDir: reorderedUsageCacheDir };
+      expect(
+        persistControlCacheEntries({
+          ctx: reorderedUsageCtx,
+          journalEntries: [{ ...reuseEntry, record: { ...reuseRec, usage: { input_tokens: 10, output_tokens: 5 } } }],
+          taskById: new Map([[reuseTask.id, reuseTask as any]]),
+          archivedControlWorkspaces: new Map([[resolve(run1Cell), afterResumePersist.entry!.payload!.workspace_archive as any]]),
+          shellCheckPassedCells: run1ShellPassed,
+          out: run1,
+        }).writes,
+      ).toBe(1);
+      expect(
+        persistControlCacheEntries({
+          ctx: reorderedUsageCtx,
+          journalEntries: [{ ...reuseEntry, record: reorderedUsageRec, delta: { changed: [], added: ["out.txt", "helper.txt"] } }],
+          taskById: new Map([[reuseTask.id, reuseTask as any]]),
+          resumedReuseCells: resumedTupleSet,
+          out: run1,
+        }).writes,
+      ).toBe(1);
+      // Different execution on --resume, on reused_from_control_cache without resumedReuseCells, or on missing cellDir MUST NOT clobber healthy cache entry
       const diffExecRec = { ...reuseRec, wall_ms: 9999, turns: ["Other execution."] };
       expect(
         persistControlCacheEntries({
@@ -4486,7 +4509,52 @@ describe("strict reply_only grading contract, empty-turns classification, and as
           out: run1,
         }).writes,
       ).toBe(0);
+      expect(
+        persistControlCacheEntries({
+          ctx: { ...reuseCtx, mode: { read: false, write: true } },
+          journalEntries: [{ ...reuseEntry, record: diffExecRec }],
+          taskById: new Map([[reuseTask.id, reuseTask as any]]),
+          out: run2,
+        }).writes,
+      ).toBe(0);
+      expect(
+        persistControlCacheEntries({
+          ctx: reuseCtx,
+          journalEntries: [{ ...reuseEntry, record: diffExecRec }],
+          taskById: new Map([[reuseTask.id, reuseTask as any]]),
+          out: run2,
+        }).writes,
+      ).toBe(0);
+      expect(
+        persistControlCacheEntries({
+          ctx: reuseCtx,
+          journalEntries: [{ ...reuseEntry, record: diffExecRec }],
+          taskById: new Map([[reuseTask.id, reuseTask as any]]),
+          out: join(dir, "missing-cell-dir-run"),
+        }).writes,
+      ).toBe(0);
       expect(readReuseEntry().entry?.payload?.record?.wall_ms).toBe(1234);
+      // Resumed / reused cell on cache MISS (e.g. Run 1 ran --no-control-cache or cache was purged) MUST NOT fabricate a stripped deliverables-only archive
+      const purgedCacheDir = join(dir, "reuse-cache-purged");
+      const purgedCtx: ControlCacheContext = { ...reuseCtx, cacheDir: purgedCacheDir };
+      const singleDelivDelta = { added: ["out.txt"], changed: [] };
+      expect(
+        persistControlCacheEntries({
+          ctx: purgedCtx,
+          journalEntries: [{ ...reuseEntry, delta: singleDelivDelta }],
+          taskById: new Map([[reuseTask.id, reuseTask as any]]),
+          resumedReuseCells: resumedTupleSet,
+          out: run1,
+        }).writes,
+      ).toBe(0);
+      expect(
+        persistControlCacheEntries({
+          ctx: purgedCtx,
+          journalEntries: [{ ...reuseEntry, delta: singleDelivDelta }],
+          taskById: new Map([[reuseTask.id, reuseTask as any]]),
+          out: run2,
+        }).writes,
+      ).toBe(0);
 
       // Run 3 MUST still hit cleanly with untruncated workspace_archive containing helper.txt
       const run3 = join(dir, "reuse-run-3");

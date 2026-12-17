@@ -1686,9 +1686,20 @@ export function hydrateControlCacheReuse<R extends number = 1 | 2>(options: {
   return { reuse, hits, misses, bypassed: false, regraded, hydratedCells };
 }
 
+function canonicalJson(value: unknown): string {
+  if (value === undefined || value === null) return "null";
+  if (typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return "[" + value.map(canonicalJson).join(",") + "]";
+  const obj = value as Record<string, unknown>;
+  const keys = Object.keys(obj)
+    .filter((k) => obj[k] !== undefined)
+    .sort();
+  return "{" + keys.map((k) => JSON.stringify(k) + ":" + canonicalJson(obj[k])).join(",") + "}";
+}
+
 function controlCacheExecutionFingerprint(record: any, delta: any): string {
   const r = record && typeof record === "object" ? record : {};
-  return JSON.stringify({
+  return canonicalJson({
     turns: Array.isArray(r.turns) ? r.turns : null,
     opened: r.opened ?? null,
     files_read: Array.isArray(r.files_read) ? r.files_read : null,
@@ -1820,10 +1831,6 @@ export function persistControlCacheEntries(options: {
     });
     const hydratedHit = hydratedByTuple.get(tupleKey);
     const isResumedReuse = Boolean(options.resumedReuseCells?.has(tupleKey));
-    const hasFreshWorkspace = Boolean(workspaceArchive);
-    if (isResumedReuse && !hasFreshWorkspace && !options.ctx.mode.read) {
-      continue;
-    }
     const cellDirExists = Boolean(cellDir && existsSync(cellDir));
     let reusedFromCache = Boolean(hydratedHit);
     if (!reusedFromCache && !isResumedReuse && cellDirExists && cellDir) {
@@ -1835,6 +1842,8 @@ export function persistControlCacheEntries(options: {
         if (trialMeta?.reused_from_control_cache === true) reusedFromCache = true;
       } catch {}
     }
+    const hasFreshWorkspace = Boolean(workspaceArchive);
+    const nonFreshReuse = !hasFreshWorkspace && !hydratedHit && (isResumedReuse || reusedFromCache || !cellDirExists);
     if (!hasFreshWorkspace && hydratedHit) {
       if (hydratedHit.workspaceArchive) {
         workspaceArchive = hydratedHit.workspaceArchive;
@@ -1845,11 +1854,10 @@ export function persistControlCacheEntries(options: {
       if (shellCheckPassed === undefined && typeof hydratedHit.shellCheckPassed === "boolean") {
         shellCheckPassed = hydratedHit.shellCheckPassed;
       }
-    } else if (
-      !hasFreshWorkspace &&
-      (reusedFromCache || isResumedReuse || !cellDirExists) &&
-      options.ctx.mode.read
-    ) {
+    } else if (nonFreshReuse) {
+      if (!options.ctx.mode.read) {
+        continue;
+      }
       const existing = readControlCache<{
         record?: any;
         delta?: any;
@@ -1861,23 +1869,23 @@ export function persistControlCacheEntries(options: {
         const sameExecution =
           controlCacheExecutionFingerprint(existing.entry.payload.record, existing.entry.payload.delta) ===
           controlCacheExecutionFingerprint(rec, effectiveDelta);
-        if (isResumedReuse && !sameExecution) {
+        if (!sameExecution) {
           continue;
         }
-        if (sameExecution) {
-          if (!workspaceArchive && existing.entry.payload.workspace_archive) {
-            workspaceArchive = existing.entry.payload.workspace_archive;
-          }
-          if (!hostEvidence && existing.entry.payload.host_evidence) {
-            hostEvidence = existing.entry.payload.host_evidence;
-          }
-          if (shellCheckPassed === undefined && typeof existing.entry.payload.shell_check_passed === "boolean") {
-            shellCheckPassed = existing.entry.payload.shell_check_passed;
-          }
+        if (!workspaceArchive && existing.entry.payload.workspace_archive) {
+          workspaceArchive = existing.entry.payload.workspace_archive;
         }
+        if (!hostEvidence && existing.entry.payload.host_evidence) {
+          hostEvidence = existing.entry.payload.host_evidence;
+        }
+        if (shellCheckPassed === undefined && typeof existing.entry.payload.shell_check_passed === "boolean") {
+          shellCheckPassed = existing.entry.payload.shell_check_passed;
+        }
+      } else if (isResumedReuse || reusedFromCache) {
+        continue;
       }
     }
-    if (!workspaceArchive && cellDir) {
+    if (!workspaceArchive && cellDir && !isResumedReuse && !reusedFromCache) {
       const delivPath = join(cellDir, "deliverables");
       const delivSt = lstatSync(delivPath, { throwIfNoEntry: false });
       if (delivSt && !delivSt.isSymbolicLink() && delivSt.isDirectory()) {
