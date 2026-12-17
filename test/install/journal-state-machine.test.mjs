@@ -537,6 +537,34 @@ describe('P0-P7 rollback state machine, crash-resume, v1.0.2 downgrade safety & 
       preRollbackState: { harnesses: { grok: { installed_path: '/g/grok', package_digest: 'abc' }, codex: { version: '1' } } },
     });
     expect(deps.postCleanupMeta.plugin_hosts_baseline).toEqual({ grok: { installed_path: '/g/grok', package_digest: 'abc' } });
+
+    // Symlink safety: dangling symlink at protect_unstamped !existed path blocks instead of deleting symlink;
+    // symlink at t.path matching t.backup bytes is NOT treated as alreadyMatchesBefore on P3 resume
+    const symDangle = path.join(paths.gskills, 'user-dangle');
+    fs.symlinkSync(path.join(root, 'nonexistent-target'), symDangle);
+    writeJournal(paths, { schema_version: 1, id: 'j-sym-1', status: 'running', steps: [], touched: [{ path: symDangle, existed: false, protect_unstamped: true }] });
+    expect(() => rollback(paths, { env })).toThrow(/GSKILLS_ROLLBACK_BLOCKED|changed after gskills/);
+    expect(fs.lstatSync(symDangle).isSymbolicLink()).toBe(true);
+
+    const regTarget = path.join(paths.gskills, 'reg-file');
+    const regBackup = path.join(paths.journalDir, 'j-sym-2', 'backup', '0');
+    fs.mkdirSync(path.dirname(regBackup), { recursive: true });
+    fs.writeFileSync(regBackup, 'backup-bytes\n');
+    fs.symlinkSync(regBackup, regTarget);
+    writeJournal(paths, { schema_version: 1, id: 'j-sym-2', status: 'failed', rollback_phase: 'in_progress', rollback_stage: ROLLBACK_PHASES.P3_CATALOG_AND_TOUCHED, steps: [], touched: [{ path: regTarget, existed: true, backup: regBackup, after: sha256('after\n') }] });
+    expect(() => rollback(paths, { env })).toThrow(/GSKILLS_ROLLBACK_BLOCKED|changed after gskills/);
+    expect(fs.lstatSync(regTarget).isSymbolicLink()).toBe(true);
+
+    // Fresh rollback on a v1.0.2-recovered complete journal resets stale rollback_stage instead of retaining P5_HERMES
+    writeJournal(paths, { schema_version: 1, id: 'j-v102-stale', status: 'complete', rollback_phase: 'in_progress', rollback_stage: ROLLBACK_PHASES.P5_HERMES, steps: ['runtime'], touched: [] });
+    expect(() => rollback(paths, { env, onPhase: (p) => { if (p === ROLLBACK_PHASES.P1_MARK_ROLLING_BACK) throw new Error('stop-p1'); } })).toThrow('stop-p1');
+    expect(readJson(paths.journal).rollback_stage).toBe(ROLLBACK_PHASES.P1_MARK_ROLLING_BACK);
+
+    // P6 plugin_hosts_refresh step runs cleanly with persisted meta.plugin_hosts_baseline when preRollbackState is null
+    fs.writeFileSync(paths.state, JSON.stringify({ schema_version: 1, level: 0, skills: {}, harnesses: {} }));
+    const depsNoPre = buildRollbackDeps(paths, env, { includePostCleanup: true, preRollbackState: null });
+    const p6Steps = depsNoPre.postCleanup({ mine: true, restoredPluginHosts: [] }, { rollback_cleanup: { meta: { plugin_hosts_baseline: { grok: { installed_path: '/g/grok', package_digest: 'abc' } } } } });
+    expect(() => p6Steps.find((s) => s.id === 'plugin_hosts_refresh').run()).not.toThrow();
   });
 });
 
