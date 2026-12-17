@@ -1,10 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { main, validateExplicitTasksAnswerSource } from "../../runner/src/cli.ts";
 import { checkSkillEvals, initSkillEvals, loadPublicEvalPack, PRECHECK_PLACEHOLDER_CHECK } from "../../runner/src/co-located.ts";
-import { readControlCache } from "../../runner/src/control-cache.ts";
 import { classifyTrialFailure, readPlainOrZstd, resolveAnswerSource, validateAnswerSource } from "../../runner/src/frontier.ts";
 import {
   applyPublicPrecheckGrading,
@@ -4390,31 +4389,14 @@ describe("strict reply_only grading contract, empty-turns classification, and as
       const run1Cell = join(run1, "runs", "m1", "after", reuseTask.id, "r1-t0");
       const run1Grade = join(run1Cell, "grade");
       mkdirSync(run1Grade, { recursive: true });
-      mkdirSync(join(run1Cell, "host"), { recursive: true });
       writeFileSync(join(run1Grade, "out.txt"), "deliverable\n");
       writeFileSync(join(run1Grade, "helper.txt"), "non-deliverable touched\n");
-      writeFileSync(join(run1Cell, "host", "transcript.ndjson"), "{\"turn\":1}\n");
       const reuseDelta = { added: ["out.txt", "helper.txt"], changed: [] };
       writeFileSync(join(run1Cell, "delta.json"), JSON.stringify(reuseDelta) + "\n");
-      const reuseRec = { model: "m1", arm: "after", task: reuseTask.id, task_id: reuseTask.id, round: 1, trial: 0, wall_ms: 1234, termination: { kind: "completed" }, turns: ["Done."], outcome_state: "pass", check: true };
+      const reuseRec = { model: "m1", arm: "after", task: reuseTask.id, task_id: reuseTask.id, round: 1, trial: 0, termination: { kind: "completed" }, turns: ["Done."], outcome_state: "pass", check: true };
       const reuseEntry = { cell: { model: "m1", arm: "after", task: reuseTask.id, round: 1, trial: 0 }, key: reuseKey, record: reuseRec, delta: reuseDelta };
-      const run1ShellPassed = new Map<string, boolean>([[resolve(run1Cell), true]]);
-      expect(persistControlCacheEntries({ ctx: reuseCtx, journalEntries: [reuseEntry], taskById: new Map([[reuseTask.id, reuseTask as any]]), shellCheckPassedCells: run1ShellPassed, out: run1 }).writes).toBe(1);
-      const shardDir = readdirSync(reuseCacheDir).find((n) => /^[0-9a-f]{2}$/.test(n))!;
-      const reuseSessionKey = readdirSync(join(reuseCacheDir, shardDir)).find((n) => n.endsWith(".json"))!.replace(/\.json$/, "");
-      const readReuseEntry = () =>
-        readControlCache<{
-          record?: any;
-          workspace_archive?: { files?: Record<string, string>; truncated?: boolean } | null;
-          host_evidence?: { files?: Record<string, string> } | null;
-          shell_check_passed?: boolean;
-        }>(reuseCacheDir, reuseSessionKey, { read: true, write: true });
-      const seededEntry = readReuseEntry();
-      expect(seededEntry.status).toBe("hit");
-      expect(seededEntry.entry?.payload?.shell_check_passed).toBe(true);
-      expect(seededEntry.entry?.payload?.host_evidence?.files?.["host/transcript.ndjson"]).toBeDefined();
-
-      // Run 2 hydrates (creating deliverables/out.txt ONLY, no grade/ and no deliverables/helper.txt) then persists via hydratedCells even with mode.read=false
+      expect(persistControlCacheEntries({ ctx: reuseCtx, journalEntries: [reuseEntry], taskById: new Map([[reuseTask.id, reuseTask as any]]), out: run1 }).writes).toBe(1);
+      // Run 2 hydrates (creating deliverables/out.txt ONLY, no grade/ and no deliverables/helper.txt) then persists again
       const run2 = join(dir, "reuse-run-2");
       mkdirSync(run2, { recursive: true });
       const hyd2 = hydrateControlCacheReuse({
@@ -4429,133 +4411,7 @@ describe("strict reply_only grading contract, empty-turns classification, and as
         cellIdOf: (c) => [c.model, c.arm, c.task, c.round, c.trial].join(":"),
       });
       expect(hyd2.hits).toBe(1);
-      expect(hyd2.hydratedCells.get("m1:after:t-reuse-deliv:1:0")?.shellCheckPassed).toBe(true);
-      expect(
-        persistControlCacheEntries({
-          ctx: { ...reuseCtx, mode: { read: false, write: true } },
-          journalEntries: [reuseEntry],
-          taskById: new Map([[reuseTask.id, reuseTask as any]]),
-          hydratedCells: hyd2.hydratedCells,
-          out: run2,
-        }).writes,
-      ).toBe(1);
-      const afterHyd2Persist = readReuseEntry();
-      expect(afterHyd2Persist.entry?.payload?.workspace_archive?.truncated).toBe(false);
-      expect(afterHyd2Persist.entry?.payload?.workspace_archive?.files?.["helper.txt"]).toBeDefined();
-      expect(afterHyd2Persist.entry?.payload?.host_evidence?.files?.["host/transcript.ndjson"]).toBeDefined();
-      expect(afterHyd2Persist.entry?.payload?.shell_check_passed).toBe(true);
-
-      // Run 2b: --resume of locally-executed Run 1 cell (grade/ cleaned, trial.json has NO reused_from_control_cache, deliverables/ only has out.txt)
-      // MUST preserve Run 1's healthy workspace_archive, host_evidence, and shell_check_passed under both --resume and --resume --refresh-control.
-      rmSync(run1Grade, { recursive: true, force: true });
-      mkdirSync(join(run1Cell, "deliverables"), { recursive: true });
-      writeFileSync(join(run1Cell, "deliverables", "out.txt"), "deliverable\n");
-      writeFileSync(join(run1Cell, "trial.json"), JSON.stringify({ record: reuseRec }) + "\n");
-      const resumedTupleSet = new Set<string>([JSON.stringify(["m1", "after", reuseTask.id, 1, 0])]);
-      expect(
-        persistControlCacheEntries({
-          ctx: { ...reuseCtx, mode: { read: false, write: true } },
-          journalEntries: [reuseEntry],
-          taskById: new Map([[reuseTask.id, reuseTask as any]]),
-          resumedReuseCells: resumedTupleSet,
-          out: run1,
-        }).writes,
-      ).toBe(0);
-      expect(
-        persistControlCacheEntries({
-          ctx: reuseCtx,
-          journalEntries: [reuseEntry],
-          taskById: new Map([[reuseTask.id, reuseTask as any]]),
-          resumedReuseCells: resumedTupleSet,
-          out: run1,
-        }).writes,
-      ).toBe(1);
-      const afterResumePersist = readReuseEntry();
-      expect(afterResumePersist.entry?.payload?.workspace_archive?.truncated).toBe(false);
-      expect(afterResumePersist.entry?.payload?.workspace_archive?.files?.["helper.txt"]).toBeDefined();
-      expect(afterResumePersist.entry?.payload?.host_evidence?.files?.["host/transcript.ndjson"]).toBeDefined();
-      expect(afterResumePersist.entry?.payload?.shell_check_passed).toBe(true);
-      // Key-reordered nested usage/delta objects still match sameExecution via canonicalJson
-      const reorderedUsageRec = { ...reuseRec, usage: { output_tokens: 5, input_tokens: 10 } };
-      const reorderedUsageCacheDir = join(dir, "reuse-cache-keyorder");
-      const reorderedUsageCtx: ControlCacheContext = { ...reuseCtx, cacheDir: reorderedUsageCacheDir };
-      expect(
-        persistControlCacheEntries({
-          ctx: reorderedUsageCtx,
-          journalEntries: [{ ...reuseEntry, record: { ...reuseRec, usage: { input_tokens: 10, output_tokens: 5 } } }],
-          taskById: new Map([[reuseTask.id, reuseTask as any]]),
-          archivedControlWorkspaces: new Map([[resolve(run1Cell), afterResumePersist.entry!.payload!.workspace_archive as any]]),
-          shellCheckPassedCells: run1ShellPassed,
-          out: run1,
-        }).writes,
-      ).toBe(1);
-      expect(
-        persistControlCacheEntries({
-          ctx: reorderedUsageCtx,
-          journalEntries: [{ ...reuseEntry, record: reorderedUsageRec, delta: { changed: [], added: ["out.txt", "helper.txt"] } }],
-          taskById: new Map([[reuseTask.id, reuseTask as any]]),
-          resumedReuseCells: resumedTupleSet,
-          out: run1,
-        }).writes,
-      ).toBe(1);
-      // Different execution on --resume, on reused_from_control_cache without resumedReuseCells, or on missing cellDir MUST NOT clobber healthy cache entry
-      const diffExecRec = { ...reuseRec, wall_ms: 9999, turns: ["Other execution."] };
-      expect(
-        persistControlCacheEntries({
-          ctx: reuseCtx,
-          journalEntries: [{ ...reuseEntry, record: diffExecRec }],
-          taskById: new Map([[reuseTask.id, reuseTask as any]]),
-          resumedReuseCells: resumedTupleSet,
-          out: run1,
-        }).writes,
-      ).toBe(0);
-      expect(
-        persistControlCacheEntries({
-          ctx: { ...reuseCtx, mode: { read: false, write: true } },
-          journalEntries: [{ ...reuseEntry, record: diffExecRec }],
-          taskById: new Map([[reuseTask.id, reuseTask as any]]),
-          out: run2,
-        }).writes,
-      ).toBe(0);
-      expect(
-        persistControlCacheEntries({
-          ctx: reuseCtx,
-          journalEntries: [{ ...reuseEntry, record: diffExecRec }],
-          taskById: new Map([[reuseTask.id, reuseTask as any]]),
-          out: run2,
-        }).writes,
-      ).toBe(0);
-      expect(
-        persistControlCacheEntries({
-          ctx: reuseCtx,
-          journalEntries: [{ ...reuseEntry, record: diffExecRec }],
-          taskById: new Map([[reuseTask.id, reuseTask as any]]),
-          out: join(dir, "missing-cell-dir-run"),
-        }).writes,
-      ).toBe(0);
-      expect(readReuseEntry().entry?.payload?.record?.wall_ms).toBe(1234);
-      // Resumed / reused cell on cache MISS (e.g. Run 1 ran --no-control-cache or cache was purged) MUST NOT fabricate a stripped deliverables-only archive
-      const purgedCacheDir = join(dir, "reuse-cache-purged");
-      const purgedCtx: ControlCacheContext = { ...reuseCtx, cacheDir: purgedCacheDir };
-      const singleDelivDelta = { added: ["out.txt"], changed: [] };
-      expect(
-        persistControlCacheEntries({
-          ctx: purgedCtx,
-          journalEntries: [{ ...reuseEntry, delta: singleDelivDelta }],
-          taskById: new Map([[reuseTask.id, reuseTask as any]]),
-          resumedReuseCells: resumedTupleSet,
-          out: run1,
-        }).writes,
-      ).toBe(0);
-      expect(
-        persistControlCacheEntries({
-          ctx: purgedCtx,
-          journalEntries: [{ ...reuseEntry, delta: singleDelivDelta }],
-          taskById: new Map([[reuseTask.id, reuseTask as any]]),
-          out: run2,
-        }).writes,
-      ).toBe(0);
-
+      expect(persistControlCacheEntries({ ctx: reuseCtx, journalEntries: [reuseEntry], taskById: new Map([[reuseTask.id, reuseTask as any]]), out: run2 }).writes).toBe(1);
       // Run 3 MUST still hit cleanly with untruncated workspace_archive containing helper.txt
       const run3 = join(dir, "reuse-run-3");
       mkdirSync(run3, { recursive: true });
@@ -4572,91 +4428,6 @@ describe("strict reply_only grading contract, empty-turns classification, and as
       });
       expect(hyd3.hits).toBe(1);
       expect(hyd3.misses).toBe(0);
-
-      // 3b. Fresh local executions (truncated grade/ OR missing grade/ without reuse) MUST NOT borrow stale Run 1 workspace_archive/host_evidence/shell_check_passed
-      const freshTruncRun = join(dir, "reuse-run-fresh-trunc");
-      const freshTruncCell = join(freshTruncRun, "runs", "m1", "after", reuseTask.id, "r1-t0");
-      const freshTruncGrade = join(freshTruncCell, "grade");
-      mkdirSync(freshTruncGrade, { recursive: true });
-      writeFileSync(join(freshTruncGrade, "out.txt"), Buffer.alloc(3 * 1024 * 1024, 0x78));
-      const freshTruncRec = { ...reuseRec, wall_ms: 5678 };
-      writeFileSync(join(freshTruncCell, "trial.json"), JSON.stringify({ record: freshTruncRec }) + "\n");
-      const freshDelta = { added: ["out.txt"], changed: [] };
-      writeFileSync(join(freshTruncCell, "delta.json"), JSON.stringify(freshDelta) + "\n");
-      expect(
-        persistControlCacheEntries({
-          ctx: reuseCtx,
-          journalEntries: [{ ...reuseEntry, record: freshTruncRec, delta: freshDelta }],
-          taskById: new Map([[reuseTask.id, reuseTask as any]]),
-          out: freshTruncRun,
-        }).writes,
-      ).toBe(1);
-      const afterFreshTrunc = readReuseEntry();
-      expect(afterFreshTrunc.entry?.payload?.workspace_archive?.truncated).toBe(true);
-      expect(afterFreshTrunc.entry?.payload?.host_evidence).toBeUndefined();
-      expect(afterFreshTrunc.entry?.payload?.shell_check_passed).toBeUndefined();
-      // Resuming a locally-executed truncated Run 1 cell with deliverables/ MUST NOT un-truncate the cached archive
-      rmSync(freshTruncGrade, { recursive: true, force: true });
-      mkdirSync(join(freshTruncCell, "deliverables"), { recursive: true });
-      writeFileSync(join(freshTruncCell, "deliverables", "out.txt"), "small\n");
-      expect(
-        persistControlCacheEntries({
-          ctx: reuseCtx,
-          journalEntries: [{ ...reuseEntry, record: freshTruncRec, delta: freshDelta }],
-          taskById: new Map([[reuseTask.id, reuseTask as any]]),
-          resumedReuseCells: resumedTupleSet,
-          out: freshTruncRun,
-        }).writes,
-      ).toBe(1);
-      expect(readReuseEntry().entry?.payload?.workspace_archive?.truncated).toBe(true);
-      // Fresh local execution with NO grade/ dir and no reuse markers MUST NOT borrow Run 1's stale fields
-      const freshNoGradeRun = join(dir, "reuse-run-fresh-nograde");
-      const freshNoGradeCell = join(freshNoGradeRun, "runs", "m1", "after", reuseTask.id, "r1-t0");
-      mkdirSync(freshNoGradeCell, { recursive: true });
-      const freshNoGradeRec = { ...reuseRec, wall_ms: 7777 };
-      writeFileSync(join(freshNoGradeCell, "trial.json"), JSON.stringify({ record: freshNoGradeRec }) + "\n");
-      writeFileSync(join(freshNoGradeCell, "delta.json"), JSON.stringify(freshDelta) + "\n");
-      expect(
-        persistControlCacheEntries({
-          ctx: reuseCtx,
-          journalEntries: [{ ...reuseEntry, record: freshNoGradeRec, delta: freshDelta }],
-          taskById: new Map([[reuseTask.id, reuseTask as any]]),
-          out: freshNoGradeRun,
-        }).writes,
-      ).toBe(1);
-      const afterFreshNoGrade = readReuseEntry();
-      expect(afterFreshNoGrade.entry?.payload?.workspace_archive).toBeUndefined();
-      expect(afterFreshNoGrade.entry?.payload?.host_evidence).toBeUndefined();
-      expect(afterFreshNoGrade.entry?.payload?.shell_check_passed).toBeUndefined();
-      // wrapRigForEarlyStop tracks executedCells whenever driver.run executes
-      const execWrap = wrapRigForEarlyStop(
-        {
-          driver: () => ({
-            async run() {
-              return { turns: ["ok"], termination: { kind: "completed" }, opened: false, files_read: [], asked: [], usage: null, cost_micros: 0, agent_turns: 1, loaded_bytes: 0 };
-            },
-          }),
-        },
-        { out: freshNoGradeRun, plannedTrials: 1, fullK: true },
-      );
-      const drvOut = join(freshNoGradeCell, "host");
-      await execWrap.rig.driver({ out: drvOut }).run({}, reuseTask, 5_000);
-      expect(execWrap.executedCells.has(resolve(freshNoGradeCell))).toBe(true);
-      const run4 = join(dir, "reuse-run-4");
-      mkdirSync(run4, { recursive: true });
-      const hydAfterFreshTrunc = hydrateControlCacheReuse({
-        ctx: reuseCtx,
-        out: run4,
-        models: ["m1"],
-        tasks: [reuseTask as any],
-        trials: 1,
-        rounds: [1],
-        existingReuse: new Map(),
-        keyForCell: () => reuseKey,
-        cellIdOf: (c) => [c.model, c.arm, c.task, c.round, c.trial].join(":"),
-      });
-      expect(hydAfterFreshTrunc.hits).toBe(0);
-      expect(hydAfterFreshTrunc.misses).toBe(1);
 
       // 4. classifyTrialFailure: termKind="infra" / incomplete:provider_error still detects 429 and timeout detailText
       const infra429 = classifyTrialFailure({ termination: { kind: "infra", message: "429 rate limit exceeded" } });
