@@ -166,6 +166,7 @@ Every install writes a journal to `~/.gskills/install-journal.json` before it ch
 | GSKILLS_FOLLOW_SAFETY_BLOCKED | 5 | none | 0 |
 | GSKILLS_FOLLOW_SAFETY_AUDIT_FAILED | 8 | none | 1 |
 | GSKILLS_COMPOSE_NOT_FOUND | 1 | none | 0 |
+| GSKILLS_METADATA_UNREADABLE | 1 | none | 0 |
 | GSKILLS_RESOLVER_INSPECT_FAILED | 1 | none | 1 |
 | GSKILLS_INDEX_INCOMPATIBLE | 1 | none | 0 |
 | GSKILLS_INDEX_CORRUPT | 1 | none | 0 |
@@ -546,7 +547,7 @@ After gskills itself was updated, it checked every followed skill again, offline
 
 ## gskills_unexpected
 
-The installer hit an error it does not have a name for. The trace file has the details. `install.mjs --rollback` restores every file the journal recorded. From `gskills follow` or `gskills check` the same code means nothing installed changed, so there is nothing to roll back: run the command again, and report it if it fails the same way.
+The installer hit an error it does not have a name for. For commands that change the install, the trace file under `~/.gskills/traces/` has the scrubbed details, and `install.mjs --rollback` restores every file the journal recorded. Read-only commands (`gskills doctor`, `status`, `sets`, `updates`, `check`, `skills resolve`, `skills tree`, read-only `guard`/`mine`/`follow`/`origin` subcommands, and `--dry-run` previews) never write a trace file or change anything on disk: they report `Changes made: none`, print scrubbed inline details (without suggesting `--rollback` or `--resume`), and can be reported as a bug if they keep failing.
 
 ## gskills_release_manifest_mismatch
 
@@ -718,7 +719,11 @@ The operator-run OpenClaw host put-back or undo script failed partway (for examp
 
 ## gskills_compose_not_found
 
-`gskills skills resolve` or `gskills skills tree` could not find the requested skill slug or skills folder. Nothing was changed (both commands are read-only and never touch the install journal). Run `gskills skills tree` to list installed skills, or pass `--dir <skills-folder>` to inspect a local directory.
+`gskills skills resolve` or `gskills skills tree` could not find the requested skill slug or skills folder. Nothing was changed (both commands are read-only and never touch the install journal). When the requested slug is a known skill in the catalog, the error names the active harness/catalog, install profile, and exact recovery command (`gskills skills on <slug>`, `gskills add <set> --yes`, `gskills link-brain --yes`, or `install.mjs --harness grok-bot --with-brain` on Grok Bot-only installs); for unknown slugs, run `gskills sets --skills` or pass `--dir <skills-folder>`.
+
+## gskills_metadata_unreadable
+
+A read-only availability, sets, or inspection command (`gskills sets`, `gskills skills resolve`, or `gskills skills tree`) encountered malformed, unreadable, or invalid metadata in `state.json`, `sets.json`, or `brain-modes.json` (for example, corrupt JSON, invalid top-level schema, oversized file, permission error, or a symbolic link or non-regular file). Nothing was changed and no trace or journal files were written. Inspect and repair the file named in the error context (for `state.json`, note that journal backups are pre-install snapshots and can revert later changes), or restore the metadata file / reinstall from a clean gskills checkout with `install.mjs --yes` (passing explicit `--harness <list>` flags if repairing `state.json`), then re-run the command.
 
 ## gskills_resolver_inspect_failed
 

@@ -8,6 +8,7 @@ Sets exist because of how skills are found. GBrain's resolver picks skills by ma
 
 ```bash
 gskills sets              # every set, what it is for, how many skills, and whether it is installed
+gskills sets --skills     # include every skill name in each set (with --json, adds skill_names)
 gskills add writing       # add a set
 gskills remove writing    # remove it again
 ```
