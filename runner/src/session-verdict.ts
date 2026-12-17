@@ -370,3 +370,111 @@ export function readRegularJsonObject(
   if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed as Record<string, any>;
   throw makeErrnoError(code, code + ": expected JSON object in " + filePath, filePath);
 }
+
+/** Key-order-independent recursive deep equality for JSON-compatible values. */
+export function deepEqualCanonical(a: unknown, b: unknown, depth = 0): boolean {
+  if (Object.is(a, b)) return true;
+  if (depth > 32) return false;
+  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      if (!deepEqualCanonical(a[i], b[i], depth + 1)) return false;
+    }
+    return true;
+  }
+  const aObj = a as Record<string, unknown>;
+  const bObj = b as Record<string, unknown>;
+  const aKeys = Object.keys(aObj).filter((k) => aObj[k] !== undefined);
+  const bKeys = Object.keys(bObj).filter((k) => bObj[k] !== undefined);
+  if (aKeys.length !== bKeys.length) return false;
+  for (const k of aKeys) {
+    if (!Object.prototype.hasOwnProperty.call(bObj, k)) return false;
+    if (!deepEqualCanonical(aObj[k], bObj[k], depth + 1)) return false;
+  }
+  return true;
+}
+
+/**
+ * Full [termination, turns] + transport/provider attempt identity check across trial.json,
+ * cells.ndjson, and control-cache records. Never relies on key order or turns.length.
+ */
+export function isSameTrialAttempt(
+  a: Record<string, any> | null | undefined,
+  b: Record<string, any> | null | undefined,
+): boolean {
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  if (!deepEqualCanonical(a.termination ?? null, b.termination ?? null)) return false;
+  if (!deepEqualCanonical(a.turns ?? null, b.turns ?? null)) return false;
+  if (!deepEqualCanonical(a.http_status ?? null, b.http_status ?? null)) return false;
+  if ((a.empty_200 === true) !== (b.empty_200 === true)) return false;
+  if (!deepEqualCanonical(a.provider_stop ?? null, b.provider_stop ?? null)) return false;
+  if (!deepEqualCanonical(a.error_message ?? null, b.error_message ?? null)) return false;
+  if (!deepEqualCanonical(a.output_caps ?? null, b.output_caps ?? null)) return false;
+  return true;
+}
+
+const SETTLED_OVERRIDE_STATES = new Set(["fail", "skipped_math", "budget_exhausted", "ambiguous_send"]);
+const AUX_TELEMETRY_KEYS = ["usage", "calls", "opened", "asked", "wall_ms", "agent_turns", "checkpoints", "envelope", "offering_summary", "artifacts", "started_at_utc", "session_end"] as const;
+
+function applyCellIdentity(
+  base: Record<string, any>,
+  j: Record<string, any> | null,
+  ctx?: { model?: string; arm?: string; task?: string; round?: number; trial?: number },
+): Record<string, any> {
+  const model = base.model ?? j?.model ?? ctx?.model;
+  const arm = base.arm ?? j?.arm ?? ctx?.arm;
+  const task = base.task ?? base.task_id ?? j?.task ?? j?.task_id ?? ctx?.task;
+  const taskId = base.task_id ?? base.task ?? j?.task_id ?? j?.task ?? ctx?.task;
+  const round = base.round ?? j?.round ?? ctx?.round;
+  const trial = base.trial ?? j?.trial ?? ctx?.trial;
+  return { ...base, ...(model !== undefined ? { model } : {}), ...(arm !== undefined ? { arm } : {}), ...(task !== undefined ? { task } : {}), ...(taskId !== undefined ? { task_id: taskId } : {}), ...(round !== undefined ? { round } : {}), ...(trial !== undefined ? { trial } : {}) };
+}
+
+/**
+ * Merges a settled cells.ndjson journal record onto a trial.json record ONLY when both represent
+ * the exact same attempt under full [termination, turns] + transport deep equality. On mismatch,
+ * discards the foreign journal record completely and returns trialRecord unchanged.
+ */
+export function mergeSessionRecord(
+  trialRecord: Record<string, any> | null | undefined,
+  journalRecord: Record<string, any> | null | undefined,
+  ctx?: { model?: string; arm?: string; task?: string; round?: number; trial?: number },
+): { record: Record<string, any>; matched: boolean } {
+  if (!trialRecord || typeof trialRecord !== "object") {
+    return {
+      record: applyCellIdentity(journalRecord && typeof journalRecord === "object" ? journalRecord : {}, null, ctx),
+      matched: false,
+    };
+  }
+  if (!journalRecord || typeof journalRecord !== "object") {
+    return { record: applyCellIdentity(trialRecord, null, ctx), matched: false };
+  }
+  if (!isSameTrialAttempt(trialRecord, journalRecord)) {
+    return { record: applyCellIdentity(trialRecord, null, ctx), matched: false };
+  }
+  const merged: Record<string, any> = { ...trialRecord };
+  if (journalRecord.judge !== undefined) merged.judge = journalRecord.judge;
+  if (journalRecord.judge_detail !== undefined) merged.judge_detail = journalRecord.judge_detail;
+  const jState = typeof journalRecord.outcome_state === "string" ? journalRecord.outcome_state : null;
+  const tState = typeof trialRecord.outcome_state === "string" ? trialRecord.outcome_state : null;
+  if (
+    jState !== null &&
+    (tState === null ||
+      (tState === "pass" && (SETTLED_OVERRIDE_STATES.has(jState) || jState.startsWith("incomplete:"))) ||
+      jState === "skipped_math")
+  ) {
+    merged.outcome_state = jState;
+  }
+  if (trialRecord.check === undefined && journalRecord.check !== undefined) {
+    merged.check = journalRecord.check;
+  } else if (trialRecord.check === true && (journalRecord.check === false || journalRecord.check === null)) {
+    merged.check = journalRecord.check;
+  }
+  for (const k of AUX_TELEMETRY_KEYS) {
+    if (merged[k] === undefined && journalRecord[k] !== undefined) {
+      merged[k] = journalRecord[k];
+    }
+  }
+  return { record: applyCellIdentity(merged, journalRecord, ctx), matched: true };
+}

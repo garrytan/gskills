@@ -55,6 +55,7 @@ import {
   extractPrecheckOverallScore,
   isVerifierOnlyErrorRecord,
   makeErrnoError,
+  mergeSessionRecord,
   planCellGrading,
   readRegularJsonObject,
   type CellGradingPlan,
@@ -3415,13 +3416,7 @@ function mergeSettledJournalRecord(
   if (!matchedKey) return rec;
   const entry = journal.entries.get(matchedKey)?.record;
   if (!entry) return rec;
-  const sameSession = JSON.stringify([entry.termination, entry.turns]) === JSON.stringify([rec.termination, rec.turns]);
-  if (!sameSession) return rec;
-  return {
-    ...rec,
-    ...(entry.judge !== undefined ? { judge: entry.judge } : {}),
-    ...(rec.outcome_state === undefined && entry.outcome_state !== undefined ? { outcome_state: entry.outcome_state } : {}),
-  };
+  return mergeSessionRecord(rec, entry).record;
 }
 
 function assertJournalCellsPresentOnDisk(
@@ -4457,7 +4452,11 @@ export function auditRunTranscripts(
     const isControlArm = CONTROL_ARM_KIND_SET.has(armKind) || CONTROL_ARM_KIND_SET.has(c.arm);
 
     const reconciledReward: RewardRecord =
-      rewardDoc && rewardDoc.pass === pass && rewardDoc.infra_error === effectiveFailure.infra_error && (pass || effectiveFailure.infra_error !== null || rewardDoc.overall_score < 1)
+      rewardDoc &&
+      rewardDoc.pass === pass &&
+      rewardDoc.infra_error === effectiveFailure.infra_error &&
+      rewardDoc.overall_score === overallScore &&
+      (pass || effectiveFailure.infra_error !== null || rewardDoc.overall_score < 1)
         ? rewardDoc
         : {
             schema_version: 1,

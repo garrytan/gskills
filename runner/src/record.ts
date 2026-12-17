@@ -24,7 +24,7 @@
 // The record reads the tasks and lock saved in the run's out directory (gskills-tasks/) and the models the call planned
 // (gskills-arms.json), never the checkout's current files or only the sessions that survived.
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { replaceFile } from "./custody.ts";
 import {
@@ -35,7 +35,13 @@ import {
   type InfraErrorKind,
   type TrialEnvelope,
 } from "./frontier.ts";
-import { isVerifierOnlyErrorRecord } from "./session-verdict.ts";
+import {
+  computeCanonicalOverallScore,
+  isSameTrialAttempt,
+  isVerifierOnlyErrorRecord,
+  makeErrnoError,
+  readRegularJsonObject,
+} from "./session-verdict.ts";
 import { pinProblems, runnerDir } from "./runner.ts";
 import {
   aggregateScorecards,
@@ -531,14 +537,34 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
   const costs = existsSync(journal) ? sessionCosts(readFileSync(journal, "utf8")) : new Map<string, number>();
   const cellsFile = join(out, "cells.ndjson");
   const judged = new Map<string, any>();
-  for (const line of existsSync(cellsFile) ? readFileSync(cellsFile, "utf8").split("\n") : []) {
-    let c;
-    try {
-      c = JSON.parse(line);
-    } catch {
-      continue;
+  const cellsSt = lstatSync(cellsFile, { throwIfNoEntry: false });
+  if (cellsSt) {
+    if (cellsSt.isSymbolicLink() || !cellsSt.isFile()) {
+      throw makeErrnoError(
+        cellsSt.isSymbolicLink() ? "ELOOP" : "EISDIR",
+        "E_VERIFIER: refusing symlinked or non-regular cells.ndjson: " + cellsFile,
+        cellsFile,
+      );
     }
-    if (c?.cell && c.record) judged.set([c.cell.model, c.cell.arm, c.cell.task, c.cell.round, c.cell.trial].join(" "), c.record);
+    const rawCellLines = readFileSync(cellsFile, "utf8").split("\n").map((l) => l.trim()).filter(Boolean);
+    for (let i = 0; i < rawCellLines.length; i++) {
+      let c: any;
+      try {
+        c = JSON.parse(rawCellLines[i]!);
+      } catch (err) {
+        if (i === rawCellLines.length - 1) continue;
+        throw makeErrnoError(
+          "E_VERIFIER",
+          "E_VERIFIER: corrupt JSON line " + (i + 1) + " in cells.ndjson: " + String((err as Error)?.message ?? err),
+          cellsFile,
+        );
+      }
+      if (c?.cell && c.record && typeof c.record === "object") {
+        const roundVal = c.cell.round ?? 1;
+        const trialVal = c.cell.trial ?? 0;
+        judged.set([c.cell.model, c.cell.arm, c.cell.task, roundVal, trialVal].join(" "), c.record);
+      }
+    }
   }
   const rawTasksById = new Map<string, Record<string, unknown>>();
   for (const candidate of [join(out, "gskills-grader", "raw-tasks.json"), join(out, "gskills-tasks", "raw-tasks.json")]) {
@@ -552,15 +578,42 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
       if (rawTasksById.size > 0) break;
     }
   }
+  const listRealSubdirs = (parentDir: string): string[] => {
+    const pst = lstatSync(parentDir, { throwIfNoEntry: false });
+    if (!pst) return [];
+    if (pst.isSymbolicLink() || !pst.isDirectory()) {
+      throw makeErrnoError(
+        pst.isSymbolicLink() ? "ELOOP" : "ENOTDIR",
+        "E_VERIFIER: refusing symlinked or non-directory path under runs/: " + parentDir,
+        parentDir,
+      );
+    }
+    const outDirs: string[] = [];
+    for (const name of readdirSync(parentDir).sort()) {
+      const child = join(parentDir, name);
+      const cst = lstatSync(child, { throwIfNoEntry: false });
+      if (!cst) continue;
+      if (cst.isSymbolicLink()) {
+        throw makeErrnoError("ELOOP", "E_VERIFIER: refusing symlink under runs/: " + child, child);
+      }
+      if (!cst.isDirectory()) continue;
+      outDirs.push(name);
+    }
+    return outDirs;
+  };
   const sessions: SessionRecord[] = [];
   const runs = join(out, "runs");
-  for (const model of existsSync(runs) ? readdirSync(runs).sort() : []) {
-    for (const arm of readdirSync(join(runs, model)).sort()) {
-      for (const task of readdirSync(join(runs, model, arm)).sort()) {
-        for (const cell of readdirSync(join(runs, model, arm, task)).sort()) {
+  for (const model of listRealSubdirs(runs)) {
+    for (const arm of listRealSubdirs(join(runs, model))) {
+      for (const task of listRealSubdirs(join(runs, model, arm))) {
+        for (const cell of listRealSubdirs(join(runs, model, arm, task))) {
           const dir = join(runs, model, arm, task, cell);
-          const trial = readJson(join(dir, "trial.json"));
-          if (!trial?.record) continue;
+          const trialPath = join(dir, "trial.json");
+          const trial = readRegularJsonObject(trialPath, { required: false, corruptCode: "E_VERIFIER" });
+          if (!trial) continue;
+          if (!trial.record || typeof trial.record !== "object" || Array.isArray(trial.record)) {
+            throw makeErrnoError("E_VERIFIER", "E_VERIFIER: malformed trial.json record at " + trialPath, trialPath);
+          }
           const r = trial.record;
           if (r.outcome_state === "skipped_math" || (r.termination?.kind === "missing" && r.termination?.code === "SKIPPED_MATH")) continue;
           const calls = decodeHostCalls(readJson(join(dir, "host", "calls.json"))) as Call[];
@@ -572,18 +625,46 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
           const byCalls = r.opened ?? (held[arm] ? openedByCalls(skill, calls) : false);
           const results = copies[arm] ? toolResults(join(dir, "host"), host) : null;
           const byOutput = results ? openedByOutput(copies[arm]!, results) : null;
-          const key = [r.model, arm, task, r.round, r.trial].join(" ");
+          const cellMatch = /^r(\d+)-t(\d+)$/.exec(cell);
+          const key = [
+            r.model,
+            arm,
+            task,
+            typeof r.round === "number" ? r.round : cellMatch ? Number(cellMatch[1]) : 1,
+            typeof r.trial === "number" ? r.trial : cellMatch ? Number(cellMatch[2]) : 0,
+          ].join(" ");
           const cost = costs.get(key);
           const entry = judged.get(key) as typeof r | undefined;
-          const ownEntry = entry && JSON.stringify([entry.termination, entry.turns]) === JSON.stringify([r.termination, r.turns]);
-          const passed = grade(task, { ...r, judge: ownEntry ? (entry.judge ?? null) : r.judge });
-          const rawRewardDoc = readJson(join(dir, "reward.json")) as RewardRecord | null;
-          const rawGradingDoc = readJson(join(dir, "grading.json")) as GradingRecord | null;
+          const ownEntry = Boolean(entry && isSameTrialAttempt(r, entry));
+          const passed = grade(task, { ...r, judge: ownEntry ? (entry!.judge ?? null) : r.judge });
+          const rewardPath = join(dir, "reward.json");
+          const gradingPath = join(dir, "grading.json");
+          const rawRewardDoc = readRegularJsonObject(rewardPath, { required: false, corruptCode: "E_VERIFIER" }) as RewardRecord | null;
+          const rawGradingDoc = readRegularJsonObject(gradingPath, { required: false, corruptCode: "E_VERIFIER" }) as GradingRecord | null;
           const verdictIsOverride =
             rawRewardDoc?.grader_override === true ||
             rawRewardDoc?.tasks_override === true ||
             rawGradingDoc?.grader_override === true ||
             rawGradingDoc?.tasks_override === true;
+          if (
+            !verdictIsOverride &&
+            rawRewardDoc !== null &&
+            (typeof rawRewardDoc.pass !== "boolean" ||
+              typeof rawRewardDoc.overall_score !== "number" ||
+              !Number.isFinite(rawRewardDoc.overall_score))
+          ) {
+            throw makeErrnoError("E_VERIFIER", "E_VERIFIER: malformed reward.json at " + rewardPath, rewardPath);
+          }
+          if (
+            !verdictIsOverride &&
+            rawGradingDoc !== null &&
+            (!rawGradingDoc.failure ||
+              typeof rawGradingDoc.failure !== "object" ||
+              Array.isArray(rawGradingDoc.failure) ||
+              !Array.isArray(rawGradingDoc.checks))
+          ) {
+            throw makeErrnoError("E_VERIFIER", "E_VERIFIER: malformed grading.json at " + gradingPath, gradingPath);
+          }
           const rewardDoc = verdictIsOverride ? null : rawRewardDoc;
           const gradingDoc = verdictIsOverride ? null : rawGradingDoc;
           const hasCompleteGrading = gradingDoc?.evidence_complete === true;
@@ -610,7 +691,7 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
             (Array.isArray(cellDelta?.added) ? cellDelta.added.length : 0) +
             (Array.isArray(cellDelta?.changed) ? cellDelta.changed.length : 0);
           const toolCallsCount = Math.max(calls.length, typeof r.calls === "number" ? r.calls : 0, deltaWrites);
-          const staleVerifierResolvedByGrading = hasCompleteGrading && isVerifierOnlyErrorRecord(r);
+          const staleVerifierResolvedByGrading = rewardAuthoritative && isVerifierOnlyErrorRecord(r);
           const finalPass: boolean | null =
             staleVerifierResolvedByGrading && rewardAuthoritative && gradingDoc!.failure.infra_error === null
               ? rewardDoc!.pass
@@ -695,33 +776,41 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
                 }),
               );
           const effectivePass = failure.infra_error === null && reconciledCheck === true;
-          const cappedFailScore =
-            rewardDoc ? Math.round(Math.min(rewardDoc.overall_score, 0.9999) * 10_000) / 10_000 : 0;
-          const effectiveOverallScore =
-            failure.infra_error !== null
-              ? 0
-              : effectivePass
-                ? (rewardDoc?.overall_score ?? 1)
-                : cappedFailScore;
+          const checksTotal =
+            Array.isArray(gradingDoc?.checks) && gradingDoc!.checks.length > 0
+              ? gradingDoc!.checks.length
+              : (rewardDoc?.checks_total ?? 1);
+          const checksPassed = effectivePass
+            ? (rewardDoc?.checks_passed ?? checksTotal)
+            : Array.isArray(gradingDoc?.checks) && gradingDoc!.checks.length > 0
+              ? Math.min(gradingDoc!.checks.filter((c: any) => c?.passed === true).length, Math.max(0, checksTotal - 1))
+              : rewardDoc
+                ? Math.min(rewardDoc.checks_passed, Math.max(0, checksTotal - 1))
+                : 0;
+          const effectiveOverallScore = computeCanonicalOverallScore({
+            infraError: failure.infra_error,
+            pass: effectivePass,
+            checksPassed,
+            checksTotal,
+            precheckOverallScore: gradingDoc?.precheck_overall_score ?? null,
+            priorOverallScore: rewardDoc?.overall_score ?? null,
+          });
           const rewardMatchesReconciled =
             Boolean(rewardDoc) &&
             rewardDoc!.pass === effectivePass &&
             rewardDoc!.infra_error === failure.infra_error &&
+            rewardDoc!.overall_score === effectiveOverallScore &&
             (effectivePass || failure.infra_error !== null || rewardDoc!.overall_score < 1);
           const effectiveReward: RewardRecord = rewardMatchesReconciled
             ? rewardDoc!
             : {
                 schema_version: 1,
-                reward: failure.infra_error !== null ? 0 : effectivePass ? 1 : cappedFailScore,
+                reward: failure.infra_error !== null ? 0 : effectivePass ? 1 : effectiveOverallScore,
                 pass: effectivePass,
                 submission_exists: rewardDoc?.submission_exists ?? (Array.isArray(r.turns) && String(r.turns.at(-1) ?? "").trim().length > 0),
                 build_ok: failure.infra_error === null && (rewardDoc?.build_ok ?? effectivePass) && passed !== false,
-                checks_passed: effectivePass
-                  ? (rewardDoc?.checks_passed ?? 1)
-                  : rewardDoc
-                    ? Math.min(rewardDoc.checks_passed, Math.max(0, rewardDoc.checks_total - 1))
-                    : 0,
-                checks_total: rewardDoc?.checks_total ?? 1,
+                checks_passed: checksPassed,
+                checks_total: checksTotal,
                 overall_score: effectiveOverallScore,
                 infra_error: failure.infra_error,
                 model_failure: failure.model_failure,
