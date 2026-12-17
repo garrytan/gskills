@@ -3972,8 +3972,8 @@ export function finalizeRunVerdictFiles(options: {
       const isCompletedTerm = String(mergedRec.termination?.kind ?? "completed").toLowerCase() === "completed";
       const nonCompletedDowngrade = nonVerifierRec && !isCompletedTerm;
       const infraOutcomeConflict = Boolean(provisionalReward && provisionalReward.infra_error !== null && provisionalReward.infra_error !== "sandbox_or_verifier_error" && isCompletedTerm);
-      const failOutcomeConflict = Boolean(provisionalReward && (((provisionalReward.infra_error === null || provisionalReward.infra_error === "sandbox_or_verifier_error") && nonCompletedDowngrade) || (provisionalReward.infra_error === null && provisionalReward.pass && nonVerifierRec && (recState === "fail" || recState === "budget_exhausted" || recState === "ambiguous_send" || recState.startsWith("incomplete:")))));
-      if (freshArchiveError === null && !archiveSucceededThisRun && !judgeConflict && !infraOutcomeConflict && !failOutcomeConflict && isRegradedVerdict) {
+      const failOutcomeConflict = Boolean(provisionalReward && provisionalReward.infra_error === null && provisionalReward.pass && nonVerifierRec && (recState === "fail" || recState === "budget_exhausted" || recState === "ambiguous_send" || recState.startsWith("incomplete:")));
+      if (freshArchiveError === null && !archiveSucceededThisRun && !judgeConflict && !infraOutcomeConflict && !failOutcomeConflict && !nonCompletedDowngrade && isRegradedVerdict) {
         skipped++;
         outcomes.push({ cell, cellDir, reward: provisionalReward, grading: provisionalGrading, error: null });
         continue;
@@ -4020,7 +4020,7 @@ export function finalizeRunVerdictFiles(options: {
 
       const reExecutedWithoutInlinePrecheck = provisionalGrading?.evidence_complete === true && (freshArchiveError !== null || archiveSucceededThisRun);
       const dropProvisionalGrading = reExecutedWithoutInlinePrecheck || infraOutcomeConflict || nonCompletedDowngrade;
-      const clearUnjudgedInfra = Boolean(judgeConflict && provisionalGrading && provisionalGrading.failure.infra_error === "sandbox_or_verifier_error" && priorJudgeChk?.trace === "unjudged trial" && provisionalGrading.precheck_crashed !== true && !provisionalGrading.deliverable_archive_error && !provisionalGrading.checks.some((c) => !c.passed && (c.id === "reply_present" || c.id === "verifier_staging_truncated" || c.id === "verifier_staging_io_error" || c.id === "termination" || (provisionalGrading.precheck_crashed === undefined && c.id.startsWith("precheck:")))));
+      const clearUnjudgedInfra = Boolean(judgeConflict && provisionalGrading && provisionalGrading.deliverables_mode !== "empty" && provisionalGrading.failure.infra_error === "sandbox_or_verifier_error" && provisionalGrading.failure.reason === "required blinded judge verdict is missing or incomplete" && priorJudgeChk?.trace === "unjudged trial" && provisionalGrading.precheck_crashed !== true && !provisionalGrading.deliverable_archive_error && !provisionalGrading.checks.some((c) => !c.passed && (c.id === "reply_present" || c.id === "verifier_staging_truncated" || c.id === "verifier_staging_io_error" || c.id === "termination" || (provisionalGrading.precheck_crashed === undefined && c.id.startsWith("precheck:")))));
       const effectiveProvisionalGrading = dropProvisionalGrading ? null : judgeConflict && provisionalGrading ? { ...provisionalGrading, checks: provisionalGrading.checks.filter((c) => c.id !== "judge" && c.id !== "prior_non_check_verdict"), ...(clearUnjudgedInfra ? { failure: { infra_error: null, model_failure: false, excluded_from_model_pass_rate: false, reason: null } } : {}) } : provisionalGrading;
       const effectiveProvisionalReward = dropProvisionalGrading || judgeConflict || failOutcomeConflict ? null : provisionalReward;
       const needsWorkspaceSafety =
