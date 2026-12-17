@@ -352,4 +352,60 @@ describe("skills/<slug>/RESEARCH.md has ZERO effect on resolver indexing, listin
     expect(refContracts.some((f) => f.message.includes(CODE_UNREGISTERED))).toBe(true);
     expect(refHygiene.some((f) => f.message.includes(CODE_RESEARCH_PLACEMENT))).toBe(true);
   });
+
+  test("validates answer_source, default_answer_source, misplaced fields, and reply_only conflicts in evals/", () => {
+    const clean = run({
+      "skills/demo/SKILL.md": skill("demo"),
+      "skills/demo/evals/manifest.json": JSON.stringify({
+        skill: "demo",
+        tier: 1,
+        default_answer_source: "reply_only",
+        tasks: [{ id: "t01", file: "tasks/t01.json" }],
+      }) + "\n",
+      "skills/demo/evals/tasks/t01.json": JSON.stringify({
+        id: "t01",
+        prompt: "Reply directly.",
+        check: "false # gskills-host-precheck",
+      }) + "\n",
+      "skills/demo/evals/precheck.mjs": VALID_PRECHECK,
+    }, RULE);
+    expect(clean).toEqual([]);
+
+    const bad = run({
+      "skills/demo/SKILL.md": skill("demo"),
+      "skills/demo/evals/manifest.json": JSON.stringify({
+        skill: "demo",
+        tier: 1,
+        default_answer_source: "bogus_mode",
+        tasks: [{ id: "t01", file: "tasks/t01.json", answer_source: "reply_only" }],
+      }) + "\n",
+      "skills/demo/evals/tasks.ext.json": JSON.stringify({
+        schema_version: 1,
+        tasks: {
+          t01: { answer_source: "reply_only", interactive: true },
+        },
+      }) + "\n",
+      "skills/demo/evals/tasks/t01.json": JSON.stringify({
+        id: "t01",
+        prompt: "Reply directly.",
+        answer_source: "reply_only",
+        deliverables: ["out.txt"],
+        check: "test -f out.txt",
+      }) + "\n",
+      "skills/demo/evals/tasks/t02.json": JSON.stringify({
+        id: "t02",
+        prompt: "Invalid value",
+        answer_source: "invalid_source",
+      }) + "\n",
+      "skills/demo/evals/precheck.mjs": VALID_PRECHECK,
+    }, RULE);
+    const msgs = bad.map((f) => f.path + ":" + f.message);
+    expect(msgs.some((m) => m.includes("manifest.json") && m.includes("default_answer_source"))).toBe(true);
+    expect(msgs.some((m) => m.includes("manifest.json") && m.includes("misplaced answer_source"))).toBe(true);
+    expect(msgs.some((m) => m.includes("tasks.ext.json") && m.includes("misplaced answer_source"))).toBe(true);
+    expect(msgs.some((m) => m.includes("t01.json") && m.includes("non-empty deliverables"))).toBe(true);
+    expect(msgs.some((m) => m.includes("t01.json") && m.includes("shell check command"))).toBe(true);
+    expect(msgs.some((m) => m.includes("t01.json") && m.includes("interactive/user"))).toBe(true);
+    expect(msgs.some((m) => m.includes("t02.json") && m.includes("invalid task answer_source"))).toBe(true);
+  });
 });

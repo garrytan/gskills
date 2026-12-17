@@ -36,7 +36,7 @@ stops the call with `CALIBRATION_NONE_LEAK`. The runner's calibration sessions t
 Try the co-located eval scaffold and keyless planted-bug check on a real skill such as `qr-code`:
 
 ```bash
-./runner/bin/gskills-eval init --skill qr-code       # scaffold skills/qr-code/evals/ (manifest, precheck.mjs, smoke task, fixture)
+./runner/bin/gskills-eval init --skill qr-code       # scaffold skills/qr-code/evals/ (defaults to reply_only; pass --workspace for file deliverables)
 ./runner/bin/gskills-eval check --skill qr-code      # validate schema, hygiene, static/grade modes, and two-sided selftest ($0)
 ./runner/bin/gskills-eval check --all                # run offline checks across every skill with skills/<skill>/evals/
 ./runner/bin/gskills-eval check --selftest           # run keyless 7-invariant frontier eval-loop selftest ($0 API cost)
@@ -48,6 +48,49 @@ Try the co-located eval scaffold and keyless planted-bug check on a real skill s
 
 `check-keys` also accepts `--policy <path>` (default `runner/policy.json`), `--judge-model <id>`, and `--no-judge` for
 judge-free runs; it fails closed with `E_JUDGE_POLICY` when no active cross-family judge can score the selected subjects.
+
+### Check the comparison with made-up data
+
+From a clean checkout on Linux with Bun 1.4.4, run this before `fetch`. No keys, model, Docker, installed catalog or network are needed.
+
+```sh
+./runner/bin/gskills-eval utility --fixture csv --json
+```
+
+This checks **how we measure**, not whether a skill helps. Each of two CSV jobs has three assignments:
+required rules only (A), an expert choice (B), and the bundled offline resolver's choice (C). B and C put
+unmodified text into the same simulated input slot. The conversion job needs instructions and the header
+job needs none. The check compares the serialized input hashes, grades the supplied CSVs rather than
+the explanation, and counts the failed conversion and a timeout before a successful retry. The costs
+are invented microdollars, not charges. `followed` remains unknown even when the input contains the text.
+
+`comparable_simulation` means the example worked. `sparse` demonstrates missing evidence:
+no paired comparison or cost per success is available for an incomplete arm. Both leave the skill in
+place (`preserve_provisionally`). Nothing here changes routing or takes real task files.
+
+### Utility errors
+
+Use `./runner/bin/gskills-eval utility --help` for the built-in names. Read a report only on exit 0.
+On failure, read the one JSON diagnostic on stderr, not stdout.
+
+| Exit | Code | What to do |
+| --- | --- | --- |
+| 2 | `E_UTILITY_USAGE` | Use the example command exactly. |
+| 3 | `E_UTILITY_INVALID` / `E_UTILITY_UNAVAILABLE` | `broken` intentionally changes the supplied bytes; `unavailable` simulates lost access. An `expected_refusal` is the point of those examples. Don't repair them. Otherwise stop and check the fixture and bundle pins. |
+| 1 | `E_UTILITY_RUNTIME` / `E_UTILITY_INTERNAL` | Check Bun, the committed bundle and a writable, private `TMPDIR` outside the checkout. If cleanup was interrupted, recover first. |
+| 3 | `E_UTILITY_RECLAIM` | Stop. The check cannot safely reclaim this folder. Never delete a guessed path. |
+
+After an interruption, use the same account and original `TMPDIR`. The first command lists verified
+inactive handles only. The second removes only the selected check's scratch folder:
+
+```sh
+./runner/bin/gskills-eval utility --reclaim --json
+./runner/bin/gskills-eval utility --reclaim HANDLE --json
+```
+
+Replace `HANDLE` with one exact handle. Recovery checks the owner, marker, directory identities and
+process status again. It refuses missing or changed evidence, a still-running process, and links.
+If no handle can be verified, stop. There is no sweep or resume. After verified cleanup, retry the demo once.
 
 ### Live behavioral runs (Layers 2–3)
 
@@ -100,10 +143,10 @@ Seven cost-engineering levers and forwarded runner flags:
 
 ### Frontier eval-loop reliability controls
 
-- **Artifact-only verifier boundary & multi-channel `reward.json` / `grading.json`:** after each trial finishes, only declared `deliverables` (or filtered non-grader workspace artifacts with symlinks, traversal, `.git`, tests, graders, and transcripts stripped) are staged into a clean verifier directory and archived under `deliverables/`. Each trial emits finalized `reward.json` (`{ reward, pass, submission_exists, build_ok, checks_passed, checks_total, overall_score }`, plus `infra_error` and `model_failure`) and `grading.json` (checks, 4-axis scorecard, trajectory checkpoints, verifier provenance, and host resource envelope) reconciled after journal settlement for both co-located and explicit `--tasks` runs (without running public prechecks on custody data).
+- **Artifact-only verifier boundary, `reply_only` contract & multi-channel `reward.json` / `grading.json`:** tasks opt into `answer_source: "reply_only"` (or inherit `default_answer_source` from `evals/manifest.json`, with `workspace_and_reply` as the legacy default) so positive grading reads only the assistant's final reply (`path: null`, `output: reply`) while `safety: true` `reply_only` tasks still asymmetrically scan workspace writes for forbidden `must_not` patterns. For `workspace_and_reply` tasks, only declared `deliverables` (or filtered non-grader workspace artifacts with symlinks, traversal, `.git`, tests, graders, and transcripts stripped) are staged into a clean verifier directory and archived under `deliverables/`. Each trial emits finalized `reward.json` (`{ reward, pass, submission_exists, build_ok, checks_passed, checks_total, overall_score }`, plus `infra_error` and `model_failure`) and `grading.json` (checks, 4-axis scorecard, trajectory checkpoints, verifier provenance, and host resource envelope) reconciled after journal settlement for both co-located and explicit `--tasks` runs (without running public prechecks on custody data).
 - **`$0` offline regrade:** `gskills-eval regrade <run-dir> [--precheck <path>] [--tasks <path>] [--json]` re-runs deterministic artifact-only prechecks against archived `deliverables/` and transcripts (`.ndjson`, `.jsonl`, and `.zst`) without calling any model API or mutating original generation transcripts, writing updated `reward.json`, `grading.json`, and `regrade-summary.json`. Fails closed with `E_REGRADE_INPUT` on missing explicit overrides, unknown task IDs, missing deterministic graders, or archived graders whose SHA-256 does not match `grader_lock` and the trusted repository grader.
 - **4-bucket invocation tags & 4-axis trial scorecard:** tasks may optionally declare `invocation_bucket` (`explicit | implicit | contextual | negative_control`), `should_trigger` (defaults to `false` for `negative_control`, `true` otherwise), `deliverables`, `protected_paths`, `positive.files`, and `mutant.files` / `mutant.expected_check_id`. Every trial records a 4-axis scorecard (`outcome`, `process`, `style_hygiene`, `efficiency`) including trajectory `regressive_flips` (pass-to-fail regressions across verification checkpoints).
-- **Infra-error vs model-failure separation & host envelope:** timeouts, rate limits, harness crashes, verifier crashes, and silent empty-200 / thinking-cap completions (`infra_error: "empty_200_or_thinking_cap"`) are recorded separately from `model_failure` and excluded from `model_pass_rate` denominators. Every trial stamps its host resource envelope (CPU count, RAM, timeout, UTC timestamps, optional `--cpu-floor` / `--mem-floor-mb` / `--cpu-ceiling` / `--mem-ceiling-mb`).
+- **Infra-error vs model-failure separation & host envelope:** timeouts, rate limits, harness crashes, verifier crashes, provider safety-filter stops (`infra_error: "provider_safety_filter"`), and silent empty-200 / thinking-cap completions (`infra_error: "empty_200_or_thinking_cap"`) are recorded separately from `model_failure` and excluded from `model_pass_rate` denominators. Every trial stamps its host resource envelope (CPU count, RAM, timeout, UTC timestamps, optional `--cpu-floor` / `--mem-floor-mb` / `--cpu-ceiling` / `--mem-ceiling-mb`).
 - **Interleaved paired-arm plan & Anthropic 5m prompt-cache TTL guard:** managed runs write an advisory task-by-task interleaved paired plan plus observed per-trial UTC dispatch timestamps (`gskills-schedule.json`). Under `--cost-eval`, cross-run control-cache reads are disabled, `cost_eval_policy` is pinned in `gskills-arms.json` and `run.json` across `--resume`, and runs with Anthropic models fail closed (`E_ANTHROPIC_CACHE_TTL_CONTAMINATION`) when paired arms would share a prompt cache within Anthropic's 5-minute (300s) TTL window unless run with `--sequential-cost-arms` and `--cache-cooldown-s` (default `310`, measured from the preceding session's completion and persisted across `--resume` in `gskills-cache-cooldown.json`). Passing `--arm-prefix-isolation` fails closed until request-level per-arm prefix injection is supported.
 - **Reasoning-model guards & Stage-0 transcript audit:** explicit `--timeout < 300s` on reasoning models is raised to the `300s` floor (leaving unset `--timeout` untouched to preserve the runner's `600s` default), and explicit Gemini 4 Neon / Carbon `--max-output-tokens <= 16384` fails closed with `E_REASONING_GUARD` while explicit values in `16385..24575` raise to `24576` (leaving unset `--max-output-tokens` untouched to preserve Gemini 4 Neon's pinned `28,672` default). `gskills-eval audit-transcripts <run-dir> [--limit 10] [--json]` surfaces top infra errors, negative-control overtriggers, unexpected control passes, regressive flips, and model failures for Stage-0 inspection.
 
@@ -255,6 +298,8 @@ reservation. Plan budgets for both.
 
 ## Stop codes
 
+The separate [utility errors](#utility-errors) cover synthetic comparisons and interrupted scratch recovery.
+
 | Code | Meaning |
 |---|---|
 | `E_EVAL_MANIFEST_MISSING` / `E_EVAL_MANIFEST_INVALID` / `E_EVAL_TASK_INVALID` | Co-located `evals/manifest.json` or task JSON is missing or failed schema validation. |
@@ -264,8 +309,8 @@ reservation. Plan budgets for both.
 | `E_SELFTEST_VACUOUS` / `E_SELFTEST_POSITIVE` / `E_SELFTEST_CHECK_MISMATCH` | Two-sided selftest failed: grader passed a planted-bug mutant (vacuous), rejected a declared gold-oracle fixture, or missed the mutant's `expected_check_id`. |
 | `E_ANTHROPIC_CACHE_TTL_CONTAMINATION` | `--cost-eval` with Anthropic models would share a prompt cache across paired arms inside the 5-minute (300s) TTL window without key/prefix isolation or `--sequential-cost-arms` cooldown (`>= 300s`). |
 | `E_REASONING_GUARD` | A Gemini 4 reasoning model was explicitly configured with an unsafe `--max-output-tokens <= 16384` budget (risking empty-200 thinking-cap truncation). |
-| `E_REGRADE_INPUT` / `E_AUDIT_INPUT` / `E_VERIFIER` | Invalid or missing `regrade` / `audit-transcripts` run directory, or verifier isolation error. |
-| `E_PRECHECK_ERROR` | `evals/precheck.mjs` crashed, was killed by a signal, exceeded its process-group timeout, or emitted invalid JSON (parent always synthesizes structured exit-2 JSON with `outcome_state: "incomplete:precheck_error"` and a redacted `trace_path`). |
+| `E_REGRADE_INPUT` / `E_AUDIT_INPUT` / `E_VERIFIER` | Invalid or missing `regrade` / `audit-transcripts` run directory, verifier isolation error, or missing verified reply on a `reply_only` task. |
+| `E_PRECHECK_ERROR` | `evals/precheck.mjs` exited 2, crashed, was killed by a signal, exceeded its process-group timeout, or emitted invalid JSON (parent always writes a `0o600` `trace_path`, preserves redacted structured exit-2 `message`/`fix`/`assertion` when valid non-`ok:true` JSON is printed, and pins `code: "E_PRECHECK_ERROR"`). |
 | `E_CONTROL_CACHE_CORRUPT` | Cached control-arm receipt failed JSON or SHA-256 content-digest verification and was rejected as corrupt. |
 | `E_EVAL_KEYS_MISSING` | Required API key env vars for the selected models/judges are unset (`check-keys` or `--require-keys`). |
 | `E_MODEL_POLICY` | Selected subject model is retired (`gpt-6.2-sol`, `gpt-6.1-sol`) or outside `runner/policy.json`. |

@@ -2,14 +2,17 @@
 name: cross-modal-eval
 version: 1.0.0
 description: |
-  Have models from several AI labs independently score a substantial piece of
-  work (a report, a plan, an agent skill, a document, a set of instructions)
-  against the task it was meant to do, on named dimensions, with evidence for
-  each score and a ranked list of fixes. It passes only when every judge
-  answered and every dimension clears the bar; a judge that fails or declines
-  makes the run incomplete, never a smaller panel. Keeps a receipt and can
-  compare against the previous run to catch regressions.
+  Crossfire (cross-modal-eval): have models from several AI labs independently
+  score a substantial piece of work (a report, a plan, an agent skill, a
+  document, a set of instructions) against the task it was meant to do, on
+  named dimensions, with evidence for each score and a ranked list of fixes.
+  It passes only when every judge answered and every dimension clears the bar;
+  a judge that fails or declines makes the run incomplete, never a smaller
+  panel. Keeps a receipt and can compare against the previous run to catch
+  regressions.
 triggers:
+  - "Crossfire this"
+  - "crossfire"
   - "cross-model eval"
   - "multi-model eval"
   - "have other models grade this"
@@ -70,12 +73,12 @@ credentials:
     env_fallback: XAI_API_KEY
 ---
 
-# Cross-model eval
+# Crossfire (cross-modal-eval)
 
-One model grading work it helped make tends to agree with itself. Judges from
-different labs, reading the same work independently against the same task,
-disagree in useful ways. This skill runs that panel, refuses to call a partial
-panel a pass, and turns the findings into a bounded fix loop.
+One model grading work it helped make tends to agree with itself. **Crossfire**
+(canonical slug `cross-modal-eval`) runs independent judges from different AI
+labs on the same work against the same task, refuses to call a partial panel a
+pass, and turns the findings into a bounded fix loop.
 
 Use it for substantial work where "is it good?" matters: a research report, a
 plan, an agent skill or prompt, a long document, a set of instructions someone

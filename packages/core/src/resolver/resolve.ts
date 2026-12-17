@@ -701,6 +701,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       nDirect: number,
       directMatches: number,
       bodyOnly: boolean,
+      nameHit: boolean,
     ): boolean => {
       const gate = input.top_gate;
       if (gate === undefined || gate <= 0) return true;
@@ -709,10 +710,11 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       const scale = gate / TOP_GATE_DEFAULT;
       if (bodyOnly && ratio < V4_GATE_BODY_ONLY_FLOOR * scale) return false;
       if (directMatches === 1) {
-        const singleFloor = nDirect >= V4_GATE_SINGLE_TERM_LONG_LEN
-          ? V4_GATE_SINGLE_TERM_LONG_FLOOR
-          : V4_GATE_SINGLE_TERM_FLOOR;
-        if (ratio < singleFloor * scale) return false;
+        if (nDirect >= V4_GATE_SINGLE_TERM_LONG_LEN) {
+          if (ratio < V4_GATE_SINGLE_TERM_LONG_FLOOR * scale) return false;
+        } else if (!(nameHit && nDirect <= 3) && ratio < V4_GATE_SINGLE_TERM_FLOOR * scale) {
+          return false;
+        }
       }
       const lenTerm = nDirect > V4_GATE_LEN_REF
         ? V4_GATE_LEN_SLOPE * Math.log(nDirect / V4_GATE_LEN_REF)
@@ -727,7 +729,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         if (!(x.ngramSim > NGRAM_FLOOR)) return false;
         if (input.top_gate === undefined) return x.ratio > 0;
         const gs = r.gateStats(x.doc);
-        return passesLexicalGate(c, x.ratio, x.ngramSim, r.nDirect, gs.directMatches, gs.bodyOnly);
+        return passesLexicalGate(c, x.ratio, x.ngramSim, r.nDirect, gs.directMatches, gs.bodyOnly, gs.nameHit);
       }),
     );
     let ranks = negatedAll
@@ -968,10 +970,22 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       if (cos[x.c]) return near(x);
       const r = ranks[x.c]!;
       const gs = r.gateStats(x.doc);
-      return passesLexicalGate(x.c, x.ratio, r.ngramSimOf(x.doc), r.nDirect, gs.directMatches, gs.bodyOnly);
+      return passesLexicalGate(x.c, x.ratio, r.ngramSimOf(x.doc), r.nDirect, gs.directMatches, gs.bodyOnly, gs.nameHit);
     };
-    const gated = !pick && input.top_gate !== undefined && picked.length > 0 && !picked.some(x => x.explicit) && !picked.some(passesGate);
-    if (gated) picked.length = 0;
+    let gated = false;
+    if (!pick && input.top_gate !== undefined && input.top_gate > 0 && picked.length > 0) {
+      const hasExplicit = picked.some(x => x.explicit);
+      const primaryPassing = picked.filter(x => x.explicit || passesGate(x));
+      if (primaryPassing.length === 0) {
+        gated = true;
+        picked.length = 0;
+      } else {
+        const topRatio = Math.max(...primaryPassing.map(x => x.ratio));
+        const secFloor = Math.max(topRatio * 0.28, input.top_gate * 0.25);
+        const kept = picked.filter(x => x.explicit || passesGate(x) || (!hasExplicit && x.ratio >= secFloor));
+        picked.splice(0, picked.length, ...kept);
+      }
+    }
     const isEligibleProject = (x: Cand) => loaded[x.c]!.receipt.catalog.scope === 'project' && x.ratio >= 0.25;
     if (!gated && !pick && !hasVectors && picked.some(isEligibleProject)) {
       const boostKey = (x: Cand) => x.ratio + (isEligibleProject(x) ? 0.25 : 0);
@@ -1201,13 +1215,26 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           block_tokens: 0,
           evicted_primaries: [],
         };
-      } else if (legacyDiagnostics.length > 0) {
-        composeReport = {
-          groups: [],
-          diagnostics: legacyDiagnostics,
-          block_tokens: 0,
-          evicted_primaries: [],
-        };
+      } else {
+        const keptComposable = !settings.compose.disabled
+          ? kept.filter(x => (loaded[x.c]!.receipt.catalog.composes ?? 0) > 0)
+          : [];
+        const evictedComposable = !settings.compose.disabled
+          ? picked.slice(r.kept).filter(x => (loaded[x.c]!.receipt.catalog.composes ?? 0) > 0)
+          : [];
+        if (legacyDiagnostics.length > 0 || keptComposable.length > 0 || evictedComposable.length > 0) {
+          composeReport = {
+            groups: keptComposable.map(x => ({
+              primary: displayPluginSkillId(metaOf(x.c, x.doc)),
+              status: 'runnable' as const,
+              required_children: [],
+              optional_children: [],
+            })),
+            diagnostics: legacyDiagnostics,
+            block_tokens: 0,
+            evicted_primaries: evictedComposable.map(x => displayPluginSkillId(metaOf(x.c, x.doc))),
+          };
+        }
       }
     }
 

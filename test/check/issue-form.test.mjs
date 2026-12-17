@@ -115,5 +115,11 @@ test("the repository's own form matches its tree", async () => {
   const { check } = await import("../../tools/check/run.mjs");
   const root = new URL("../..", import.meta.url).pathname;
   expect(check(root, { only: ["issue-form"] }).findings).toEqual([]);
-  expect(Bun.YAML.parse(readFileSync(root + FORM, "utf8")).body.at(-1).attributes.value).toBe(LAST_LINE);
+  const parsed = Bun.YAML.parse(readFileSync(root + FORM, "utf8"));
+  expect(parsed.body.at(-1).attributes.value).toBe(LAST_LINE);
+  for (const id of ["skills_shown", "skill_expected"]) {
+    const opts = parsed.body.find((el) => el.id === id).attributes.options;
+    expect(opts).toContain("cross-modal-eval (Crossfire)");
+    expect(opts).not.toContain("cross-modal-eval");
+  }
 });

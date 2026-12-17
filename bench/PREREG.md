@@ -3198,32 +3198,291 @@ On the clean commit containing this amendment, run both `--counted --engine core
 
 Require both 3-point wave gates (exit 0 or 3; report release bars separately), 40/40 parity with no errors in every setup, both receipts qualified and `bun bench/gate.ts bench/results/plain-english-v4 --sets-dir bench/results/plain-english-v4-all-sets` passing all 16 cells including carry against the unchanged `v4-gate-bridge-14` pair (1.00 point cumulative limit). Require exit 0 from `bun bench/recount.ts`. Preserve the measured commit and update the preregistration hash and inventory tests.
 
-## Amendment 167 (2026-12-13): Local layout and cut-sheet checks
+## Amendment 167 (2026-12-14): Optional unbranded Swiss editorial preset in page-layout
 
-### Behavior changes
+Everything above this heading and all prior measurements stay unchanged. This amendment precedes both counted runs. No held-out row was opened or scored to write it.
 
-| Optional command | Before | After |
-| --- | --- | --- |
-| `page-layout` screen audit | Print checks only | `dom-audit.mjs` checks source and optionally samples a trusted local page at 375 px. Unmeasured rules stay pending. |
-| `visual-design-eval` precheck | Rendered grades only | `css-precheck.mjs` checks one local HTML or CSS file without the print tools. |
-| `video-clip` checks | No separate feature list or cut preview | `probe-encoder.mjs` checks local encoder and filter listings. `timeline-pack.mjs` validates SRT, WebVTT or JSON and optionally writes an SVG strip. |
+### Scope
 
-No changes to existing commands, default skills, set membership, resolver, routing fields, benchmark rows or gates. Check whether these optional instructions alter routing before accepting them.
+Add an optional, unbranded `6 × 9 in` Swiss editorial layout preset inside `skills/page-layout/` (`assets/swiss-editorial.css`, `assets/swiss-editorial.md`, `scripts/pdf-fonts.mjs`, and opt-in flags/checks across `scripts/grid.mjs`, `scripts/render.mjs`, `scripts/checks.js`, `scripts/gridcheck.js`, `scripts/cdp.mjs`, `scripts/chart.mjs`) plus one reference block appended strictly after byte 4,096 of `skills/page-layout/SKILL.md` (bytes `0..4096` remain byte-identical). Non-preset pages keep existing rendering and exit codes. Add offline and live-Chrome tests in `test/skills/page-layout/page-layout.test.mjs`. No changes to skill frontmatter, descriptions, install sets, coverage, resolver core, catalog metadata, benchmark rows, or gate baselines.
 
 ### Counted runs and decision rule
 
-Commit this amendment with the inputs before both runs. Run `--counted --engine core --gskills skills --parity 40 --replay` on all 3,008 rows and four setups, with no model calls. Use `@gskills/core@1.2.0+r4` (`ddd57a7dc5c5fee17cd0187e35f22ece20852767ca603d40eca45f98571ff821`), GBrain `54bee78af91a07f14aee87af707d9a72a7592f32` skills tree `b018ddb3bbef6c9522c19d3b5d90496a1d443808` and installed gstack profiles `50cc296700977b64c8c37ac0dbcb7e6250d1f302`. Pair `local-checks-v4` and `local-checks-v4-all-sets` (`--sets all`) with `--previous bench/results/plain-english-v4` and its `-all-sets` partner respectively.
+On the clean commit containing this amendment, run both `--counted --engine core` installations with `--gskills skills`, all 3,008 rows, all four standard setups, `--parity 40 --replay`, no model router, and no paid calls. Keep `@gskills/core@1.2.0+r4` (`ddd57a7dc5c5fee17cd0187e35f22ece20852767ca603d40eca45f98571ff821`), GBrain `54bee78af91a07f14aee87af707d9a72a7592f32` skills tree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`, and installed gstack profiles `50cc296700977b64c8c37ac0dbcb7e6250d1f302`. Pair with `--previous bench/results/plain-english-v4` and its `-all-sets` partner. Archive `swiss-editorial-preset-v4` and `swiss-editorial-preset-v4-all-sets` (`--sets all`) under `bench/results/`.
 
-Require both receipts counted, 3-point wave gates passing (exit 0 or 3; report release bars separately), parity 40/40 and no errors in every setup. Require `bun bench/gate.ts bench/results/local-checks-v4 --sets-dir bench/results/local-checks-v4-all-sets` to pass all 16 cells including carry against the unchanged `v4-gate-bridge-14` pair (1.00 point limit) and `bun bench/recount.ts` to exit 0. Archive both under `bench/results/`, preserving the measured commit.
+Require both 3-point wave gates (exit 0 or 3; report release bars separately), 40/40 parity with no errors in every setup, both receipts qualified, and `bun bench/gate.ts bench/results/swiss-editorial-preset-v4 --sets-dir bench/results/swiss-editorial-preset-v4-all-sets` passing all 16 cells including carry against the unchanged `v4-gate-bridge-14` pair (1.00 point cumulative limit). Require exit 0 from `bun bench/recount.ts`. Preserve the measured commit and update the preregistration hash and inventory tests.
 
-## Amendment 168 (2026-12-13): Keep partial measurements without a scroll root
+## Amendment 168 (2026-12-14): Hardening updates for Swiss editorial preset scripts and styles
 
-### Behavior changes
+Everything above this heading and all prior measurements stay unchanged. This amendment precedes both counted runs. No held-out row was opened or scored to write it.
 
-`dom-audit.mjs --render` used to stop on a quirks-mode page with no document scrolling element. Leave overflow pending when there is no width to measure. Do not read the scroll root if that check is disabled. Keep the other samples. No routing, membership, row, threshold or resolver changes.
+### Scope
+
+Harden the optional Swiss editorial preset scripts and styles inside `skills/page-layout/` (`assets/swiss-editorial.css`, `scripts/cdp.mjs`, `scripts/chart.mjs`, `scripts/checks.js`, `scripts/pdf-fonts.mjs`, `scripts/render.mjs`) and add regression tests in `test/skills/page-layout/page-layout.test.mjs`:
+- Sanitize inlined SVG includes in an isolated world (removing active/embedded elements, `on*`/`srcdoc` attributes, and unsafe URL schemes including arbitrary namespace prefixes and non-raster `data:` URIs), and run render DOM evaluation/serialization steps in isolated worlds.
+- Bound `pdf-fonts.mjs` Form XObject and `/Pages` traversal, parse right-anchored `pdffonts` columns for long font names and OpenType suffixes, and add `pdfinfo` fallback plus fail-closed `pdf-font-inspect-unknown` and `pdftoppm` page-count reconciliation in `render.mjs`.
+- Align `.se-table` baseline snapping and `.se-list`/`.se-blockquote` `.se-accent` typography, clamp preset body floor checks to `>= 12 pt` across nested prose blocks and multi-page memos, and reject degenerate chart heights across `column`, `line`, and `scatter`.
+
+`skills/page-layout/SKILL.md`, frontmatter, descriptions, install sets, coverage, resolver core, catalog metadata, benchmark rows, and gate baselines stay unchanged. Because `skills/page-layout/` files are gate inputs, run a follow-up counted pair after committing this amendment.
 
 ### Counted runs and decision rule
 
-Commit this correction and amendment before measuring. Preserve both Amendment 167 runs and their measured commit. Repeat its exact engine, comparator pins, 3,008 rows, four setups, `--counted --engine core --gskills skills --parity 40 --replay` and no model calls. Use `--previous bench/results/local-checks-v4` and its `-all-sets` partner. Archive `local-checks-v4-r2` and `local-checks-v4-r2-all-sets` (`--sets all`).
+On the clean commit containing this amendment, run both `--counted --engine core` installations with `--gskills skills`, all 3,008 rows, all four standard setups, `--parity 40 --replay`, no model router, and no paid calls. Keep `@gskills/core@1.2.0+r4` (`ddd57a7dc5c5fee17cd0187e35f22ece20852767ca603d40eca45f98571ff821`), GBrain `54bee78af91a07f14aee87af707d9a72a7592f32` skills tree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`, and installed gstack profiles `50cc296700977b64c8c37ac0dbcb7e6250d1f302`. Pair with `--previous bench/results/swiss-editorial-preset-v4` and its `-all-sets` partner. Archive `swiss-editorial-preset-v4-r2` and `swiss-editorial-preset-v4-r2-all-sets` (`--sets all`) under `bench/results/`.
 
-Require both receipts counted, both 3-point wave gates passing (exit 0 or 3), parity 40/40 without errors per setup, and report the release bars separately. Require `bun bench/gate.ts bench/results/local-checks-v4-r2 --sets-dir bench/results/local-checks-v4-r2-all-sets` to pass all 16 cells including carry against the unchanged `v4-gate-bridge-14` pair (1.00 point limit), and `bun bench/recount.ts` to exit 0.
+Require both 3-point wave gates (exit 0 or 3; report release bars separately), 40/40 parity with no errors in every setup, both receipts qualified, and `bun bench/gate.ts bench/results/swiss-editorial-preset-v4-r2 --sets-dir bench/results/swiss-editorial-preset-v4-r2-all-sets` passing all 16 cells including carry against the unchanged `v4-gate-bridge-14` pair (1.00 point cumulative limit). Require exit 0 from `bun bench/recount.ts`. Preserve both measured commits and update the preregistration hash and inventory tests.
+
+## Amendment 169 (2026-12-14): Security and non-preset compatibility fixes for page-layout
+
+Everything above this heading and all prior measurements stay unchanged. This amendment precedes both counted runs. No held-out row was opened or scored to write it.
+
+### Scope
+
+Apply targeted hardening and compatibility fixes inside `skills/page-layout/` (`assets/swiss-editorial.css`, `scripts/cdp.mjs`, `scripts/chart.mjs`, `scripts/checks.js`, `scripts/copycheck.mjs`, `scripts/grid.mjs`, `scripts/pdf-fonts.mjs`, `scripts/render.mjs`) and add live regression coverage in `test/skills/page-layout/page-layout.test.mjs`:
+- Prevent mutation XSS across `cdp.mjs:inlineIncludes` and `.standalone.html` serialization by removing rawtext/RCDATA/scripting-sensitive elements (`noscript`, `noembed`, `noframes`, `xmp`, `plaintext`, `textarea`, `title`, `desc`, `link`, `math`, form controls) and non-SVG XHTML elements outside `<foreignObject>`, neutralizing `<` / `@import` / executable CSS URLs inside `<style>`, requiring the SVG namespace in XML mode so `xmlns`-less `<svg>` snippets fall back to HTML5 parsing without crashing `getScreenCTM()`, preserving benign `<style>` and `<foreignObject>` content on non-preset pages, and reusing one isolated world per navigation.
+- Eliminate raw `data-plf` interpolation in `render.mjs` by clearing pre-existing markers across the whole document, reading even-indexed attribute pairs, requiring numeric indices passed via `JSON.stringify`, isolating remaining evaluations, anchoring preset filename detection, pruning stale owned phone previews, preserving sparse `MediaBox` indices, and narrowing the `pdftoppm` error handler.
+- Inherit typography cleanly on `.se-accent` across all preset containers; fail closed in `pdf-fonts.mjs` on resource nesting overflow, dangling `/Font`/`/Resources`/`/XObject`/`/Pattern` references, and `/Pattern` fonts; parse Poppler `[none]` object IDs, empty-name Type 3 fonts, and `(OT)` suffixes; hoist the Page 1 memo guard outside per-page preset skips with ancestor visibility and inline-only block prose checks in `checks.js`; isolate `copycheck.mjs`; guard `bar` chart height and `scatter` fractional ticks in `chart.mjs`; and URL-encode preset stylesheet links in `grid.mjs`.
+
+`skills/page-layout/SKILL.md`, frontmatter, descriptions, install sets, coverage, resolver core, catalog metadata, benchmark rows, and gate baselines stay unchanged. Because `skills/page-layout/` files are gate inputs, run a follow-up counted pair after committing this amendment.
+
+### Counted runs and decision rule
+
+On the clean commit containing this amendment, run both `--counted --engine core` installations with `--gskills skills`, all 3,008 rows, all four standard setups, `--parity 40 --replay`, no model router, and no paid calls. Keep `@gskills/core@1.2.0+r4` (`ddd57a7dc5c5fee17cd0187e35f22ece20852767ca603d40eca45f98571ff821`), GBrain `54bee78af91a07f14aee87af707d9a72a7592f32` skills tree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`, and installed gstack profiles `50cc296700977b64c8c37ac0dbcb7e6250d1f302`. Pair with `--previous bench/results/swiss-editorial-preset-v4-r2` and its `-all-sets` partner. Archive `swiss-editorial-preset-v4-r3` and `swiss-editorial-preset-v4-r3-all-sets` (`--sets all`) under `bench/results/`.
+
+Require both 3-point wave gates (exit 0 or 3; report release bars separately), 40/40 parity with no errors in every setup, both receipts qualified, and `bun bench/gate.ts bench/results/swiss-editorial-preset-v4-r3 --sets-dir bench/results/swiss-editorial-preset-v4-r3-all-sets` passing all 16 cells including carry against the unchanged `v4-gate-bridge-14` pair (1.00 point cumulative limit). Require exit 0 from `bun bench/recount.ts`. Preserve all measured commits and update the preregistration hash and inventory tests.
+
+## Amendment 170 (2026-12-14): Narrow verification fixes for page-layout scripts
+
+Everything above this heading and all prior measurements stay unchanged. This amendment precedes both counted runs. No held-out row was opened or scored to write it.
+
+### Scope
+
+Apply five narrowly scoped script fixes inside `skills/page-layout/scripts/` (`checks.js`, `render.mjs`, `cdp.mjs`, `pdf-fonts.mjs`) and add live regression coverage in `test/skills/page-layout/page-layout.test.mjs`:
+- `checks.js`: check `visibility: hidden`/`collapse` on the element itself so CSS `visibility: visible` descendant overrides remain inspected while keeping ancestor `display: none` and `opacity <= 0` checks; treat atomic inline containers (`inline-block`/`inline-flex`/`inline-grid`/`inline-table`) as inspectable and keep uncovered inline/direct text runs in mixed inline+block containers without double-counting child blocks.
+- `render.mjs`: validate `.page-layout-outputs.json` entries as plain basenames without path separators and restrict phone-preview pruning to `^<escaped-stem>-phone-(?:p\d+|contact(?:-\d+)?)\.png$`.
+- `cdp.mjs`: fail-closed reject CSS backslash escapes and `image-set(` inside sanitized `<style>` and `style` attributes, and add multi-candidate `srcset` validation to `URL_ATTRS`.
+- `pdf-fonts.mjs`: fail closed with `parseError` inside `mergeDictEntry` whenever a present parent or child `/Font`, `/XObject`, or `/Pattern` resource entry fails to resolve to a dictionary.
+
+`skills/page-layout/SKILL.md`, `assets/swiss-editorial.css`, `assets/swiss-editorial.md`, `scripts/{grid,chart,copycheck}.mjs`, frontmatter, descriptions, install sets, coverage, resolver core, catalog metadata, benchmark rows, and gate baselines stay unchanged. Because `skills/page-layout/` script files are gate inputs, run a follow-up counted pair after committing this amendment.
+
+### Counted runs and decision rule
+
+On the clean commit containing this amendment, run both `--counted --engine core` installations with `--gskills skills`, all 3,008 rows, all four standard setups, `--parity 40 --replay`, no model router, and no paid calls. Keep `@gskills/core@1.2.0+r4` (`ddd57a7dc5c5fee17cd0187e35f22ece20852767ca603d40eca45f98571ff821`), GBrain `54bee78af91a07f14aee87af707d9a72a7592f32` skills tree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`, and installed gstack profiles `50cc296700977b64c8c37ac0dbcb7e6250d1f302`. Pair with `--previous bench/results/swiss-editorial-preset-v4-r3` and its `-all-sets` partner. Archive `swiss-editorial-preset-v4-r4` and `swiss-editorial-preset-v4-r4-all-sets` (`--sets all`) under `bench/results/`.
+
+Require both 3-point wave gates (exit 0 or 3; report release bars separately), 40/40 parity with no errors in every setup, both receipts qualified, and `bun bench/gate.ts bench/results/swiss-editorial-preset-v4-r4 --sets-dir bench/results/swiss-editorial-preset-v4-r4-all-sets` passing all 16 cells including carry against the unchanged `v4-gate-bridge-14` pair (1.00 point cumulative limit). Require exit 0 from `bun bench/recount.ts`. Preserve all measured commits and update the preregistration hash and inventory tests.
+
+## Amendment 171 (2026-12-15): Delete custom CSS/srcset parsers in cdp.mjs, closest prose guards, and Poppler-stubbed test
+
+Everything above this heading and all prior measurements stay unchanged. This amendment precedes both counted runs. No held-out row was opened or scored to write it.
+
+### Scope
+
+Apply three narrowly scoped fixes inside `skills/page-layout/scripts/` (`cdp.mjs`, `checks.js`) and `test/skills/page-layout/page-layout.test.mjs`:
+- `cdp.mjs`: delete `isBadSrcset` and strip `srcset` unconditionally on included nodes; replace the `sanitizeCss` `url()`/`@import`/`expression` regexes with a fail-closed check that drops any `<style>` element or `style` attribute matching `\\`, `/*`, `@`, `<`, `>`, `url(`, `image-set`, `expression`, `behavior`, or `-moz-binding` (case-insensitive) while preserving benign SVG styles.
+- `checks.js`: switch `isRunningProse` and `isBodyProse` from `.matches(...)` to `.closest(...)` so promoted `inline-block` and inline child `textEls` remain subject to `preset-shrink` and `data-fit`.
+- `test/skills/page-layout/page-layout.test.mjs`: PATH-stub `pdftoppm` in the phone-pruning regression test so Poppler-less CI runners pass identically, and add regression coverage for unconditional `srcset` stripping, fail-closed `sanitizeCss` drops, and `.closest()` prose guards.
+
+`skills/page-layout/SKILL.md`, `assets/swiss-editorial.css`, `assets/swiss-editorial.md`, `scripts/{grid,render,chart,copycheck,pdf-fonts}.mjs`, frontmatter, descriptions, install sets, coverage, resolver core, catalog metadata, benchmark rows, and gate baselines stay unchanged. Because `skills/page-layout/` script files are gate inputs, run a follow-up counted pair after committing this amendment.
+
+### Counted runs and decision rule
+
+On the clean commit containing this amendment, run both `--counted --engine core` installations with `--gskills skills`, all 3,008 rows, all four standard setups, `--parity 40 --replay`, no model router, and no paid calls. Keep `@gskills/core@1.2.0+r4` (`ddd57a7dc5c5fee17cd0187e35f22ece20852767ca603d40eca45f98571ff821`), GBrain `54bee78af91a07f14aee87af707d9a72a7592f32` skills tree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`, and installed gstack profiles `50cc296700977b64c8c37ac0dbcb7e6250d1f302`. Pair with `--previous bench/results/swiss-editorial-preset-v4-r4` and its `-all-sets` partner. Archive `swiss-editorial-preset-v4-r5` and `swiss-editorial-preset-v4-r5-all-sets` (`--sets all`) under `bench/results/`.
+
+Require both 3-point wave gates (exit 0 or 3; report release bars separately), 40/40 parity with no errors in every setup, both receipts qualified, and `bun bench/gate.ts bench/results/swiss-editorial-preset-v4-r5 --sets-dir bench/results/swiss-editorial-preset-v4-r5-all-sets` passing all 16 cells including carry against the unchanged `v4-gate-bridge-14` pair (1.00 point cumulative limit). Require exit 0 from `bun bench/recount.ts`. Preserve all measured commits and update the preregistration hash and inventory tests.
+
+## Amendment 172 (2026-12-15): Recopy locked GBrain-origin skills from stable GBrain `v0.60.849.0` and bump floor (v4 core gate)
+
+Everything above this heading and all prior measurements stay unchanged. This amendment precedes both counted runs. No held-out row was opened or scored to write it.
+
+### Scope of changes
+
+Recopy all 20 locked `disposition: "move"` GBrain-origin skills (2 changed across 3 files: `skills/daily-task-manager/SKILL.md` `8,429 -> 11,585 B`, `skills/daily-task-manager/hardening.md` `9,823 -> 17,272 B`, and `skills/bulk-ingestion/SKILL.md` `15,581 -> 16,053 B`; the other 18 locked skills, `skills/daily-task-manager/routing-eval.jsonl`, all 10 shared files, and `skills/fact-check/evals/` remain byte-identical) from stable `garrytan/gbrain@v0.60.849.0` (`d9b304079c281f1f9f91671d1c4e8782a638a359`, carrying `garrytan/gbrain#11444` and `garrytan/gbrain#11790`), and bump the required GBrain floor from `0.60.833.0` to `0.60.849.0` across `gskills.json`, `.github/workflows/coverage.yml`, `.github/workflows/hermes-wire-proof.yml`, `README.md`, `THIRD_PARTY_NOTICES.md`, `docs/install.md`, `tools/harness-proof/run.mjs`, `test/install/fixtures/gskills.json`, `test/install/codex-migration-and-setup.test.mjs`, `test/install/grok-bot.test.mjs`, and `test/skills/remote-helper-scripts.test.mjs`. Add focused checker, load-check, prefix-preservation, and `@gskills/core` resolver tests in `test/check/daily-task-manager-hardening.test.mjs` covering `hardening_docs` (`hardening.md` block and inline flow forms, `(also read: hardening.md)` rendering, `namesOnly` suppression, fail-closed missing-doc handling, and `[0, 4096)` Markdown-body prefix preservation). Markdown-body `[0, 4096)` prefixes, `description`, and `triggers` remain byte-identical on both updated skills (`firstBodyDiff = 5,751` on `daily-task-manager/SKILL.md` and `7,480` on `bulk-ingestion/SKILL.md`). All other 172 skills, `sets.json`, `brain-modes.json`, `docs/catalog.md`, `packages/core/`, `lib/core/`, `coverage/gbrain-skills.json`, `bench/gate.json`, all 3,008 benchmark row files, the `70%` / `20%` launch bars, `limit_points = 1`, and the archived `pub-7` table in `README.md` remain unchanged from Amendment 171.
+
+### Counted runs and decision rule
+
+On the clean commit containing this amendment, run both `--counted --engine core` installations with `--gskills skills`, all 3,008 rows, all four standard setups, `--parity 40 --replay`, no model router, and no paid calls. Keep `@gskills/core@1.2.0+r4` (`ddd57a7dc5c5fee17cd0187e35f22ece20852767ca603d40eca45f98571ff821`), GBrain `54bee78af91a07f14aee87af707d9a72a7592f32` skills tree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`, and installed gstack profiles `50cc296700977b64c8c37ac0dbcb7e6250d1f302`. Pair with `--previous bench/results/swiss-editorial-preset-v4-r5` and its `-all-sets` partner. Archive `locked-gbrain-recopy-849-v4` and `locked-gbrain-recopy-849-v4-all-sets` (`--sets all`) under `bench/results/`.
+
+Require both 3-point wave gates (exit 0 or 3; report release bars separately), 40/40 parity with no errors in every setup, both receipts qualified, and `bun bench/gate.ts bench/results/locked-gbrain-recopy-849-v4 --sets-dir bench/results/locked-gbrain-recopy-849-v4-all-sets` passing all 16 cells including carry against the unchanged `v4-gate-bridge-14` pair (1.00 point cumulative limit). Require exit 0 from `bun bench/recount.ts`. Preserve all measured commits and update the preregistration hash and inventory tests (`1,982` to `1,994`).
+
+
+## Amendment 173 (2026-12-15): SVG CSS compatibility, equal-scale bar padding, and visible-only memo decision count in page-layout scripts
+
+Everything above this heading and all prior measurements stay unchanged. This amendment precedes both counted runs. No held-out row was opened or scored to write it.
+
+### Scope
+
+Apply three narrowly scoped fixes inside `skills/page-layout/scripts/` (`cdp.mjs`, `render.mjs`, `chart.mjs`, `checks.js`) and add unit and Chrome regression coverage in `test/skills/page-layout/page-layout.test.mjs`:
+- `cdp.mjs` and `render.mjs`: replace the blanket `BAD_CSS_RE` pattern with a small, auditable, fail-closed `sanitizeSvgCss` guard that restores safe same-document fragment URLs (`url(#id)`, `url("#id")`, `url(#id)`), child combinators (`>`), stripped benign CSS comments (`/* ... */`), and non-external `@keyframes` inside `<style>` blocks while continuing to fail-closed block external `url(...)`, `image(...)`, `src(...)`, `javascript:`/`vbscript:`/`data:`, `image-set`, `expression`, `behavior`, `-moz-binding`, `@import`, `@font-face`, other `@`-rules, backslash escapes, NUL bytes, unclosed/stray comments, and `</style>`/`<` tag breakouts. Emit a non-fatal diagnostic warning when unsafe CSS is stripped (`include-css-stripped` warning issue in `render.mjs` reports; `stderr` warning when `inlineIncludes` is called without `onWarning`) while preserving the existing return value.
+- `chart.mjs`: include `fmt(max).length` in `maxValChars` for horizontal `bar` charts (`Math.max(fmt(max).length, ...d.map(x => fmt(x.value).length))`) so side-by-side comparison panels sharing `width`, `labelWidth`, `size`, and `max` reserve identical `rightPad` and render identical bar widths for equal values across formatted digit-length boundaries.
+- `checks.js`: count only rendered visible descendant text nodes inside `.se-decision` (`NodeFilter.SHOW_TEXT`, skipping `svg, style, script, title`, checking `visible(n.parentElement)` and non-degenerate `Range.getClientRects()`) instead of `dec.textContent`, so hidden children cannot satisfy the 10-word memo decision guard.
+
+`skills/page-layout/SKILL.md`, `assets/swiss-editorial.css`, `assets/swiss-editorial.md`, `scripts/{grid,copycheck,pdf-fonts,gridcheck,overlap,finish,compare,selftest}.*`, all other skills, frontmatter, descriptions, install sets, coverage, resolver core, catalog metadata, benchmark rows, and gate baselines stay unchanged. Because `skills/page-layout/scripts/` sits inside `GATE_INPUTS`, run a follow-up counted pair after committing this amendment.
+
+### Counted runs and decision rule
+
+On the clean commit containing this amendment, run both `--counted --engine core` installations with `--gskills skills`, all 3,008 rows, all four standard setups, `--parity 40 --replay`, no model router, and no paid calls. Keep `@gskills/core@1.2.0+r4` (`ddd57a7dc5c5fee17cd0187e35f22ece20852767ca603d40eca45f98571ff821`), GBrain `54bee78af91a07f14aee87af707d9a72a7592f32` skills tree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`, and installed gstack profiles `50cc296700977b64c8c37ac0dbcb7e6250d1f302`. Pair with `--previous bench/results/locked-gbrain-recopy-849-v4` and its `-all-sets` partner. Archive `page-layout-svg-css-chart-memo-v4` and `page-layout-svg-css-chart-memo-v4-all-sets` (`--sets all`) under `bench/results/`.
+
+Require both 3-point wave gates (exit 0 or 3; report release bars separately), 40/40 parity with no errors in every setup, both receipts qualified, and `bun bench/gate.ts bench/results/page-layout-svg-css-chart-memo-v4 --sets-dir bench/results/page-layout-svg-css-chart-memo-v4-all-sets` passing all 16 cells including carry against the unchanged `v4-gate-bridge-14` pair (1.00 point cumulative limit). Require exit 0 from `bun bench/recount.ts`. Preserve all measured commits and update the preregistration hash and inventory tests (`1,994` to `2,006`).
+
+
+
+## Amendment 174 (2026-12-15): Hardening review refinements for SVG CSS tokenization, visible-only memo word count, and bar-scale regression test
+
+Everything above this heading and all prior measurements stay unchanged. This amendment precedes both counted runs. No held-out row was opened or scored to write it.
+
+### Scope
+
+Apply five targeted review refinements inside `skills/page-layout/scripts/` (`cdp.mjs`, `checks.js`) and `test/skills/page-layout/page-layout.test.mjs`:
+- `cdp.mjs` (`sanitizeSvgCss`): anchor the scheme-colon check with a leading token boundary (`(?:^|[^A-Za-z0-9_.\-#])(?:javascript|vbscript|data)\s*:`) so valid CSS custom properties (`--chart-data:`, `--metadata:`) and class/id pseudo-classes (`.data:first-child`, `#data:hover`) are preserved rather than falsely dropped, and replace the string-unaware comment regex with a quote-aware comment stripper so `/*` inside quoted strings, unclosed strings, and comment-quote splice payloads fail closed with `dropped: true`.
+- `cdp.mjs` (`inlineIncludes`): guard `results[i]?.ref ?? ` when mapping unreadable include entries so a DOM mutation removing an include node between evaluations cannot throw a `TypeError`.
+- `checks.js` (`countVisibleWords`): accumulate visible descendant text nodes across inline elements and insert word breaks only at block-container boundaries (`!isPureInline`) and visible `<br>` elements, preventing punctuation after inline tags (`<strong>Decision</strong>:`, `<em>api</em>,`) or span-split words from inflating the `.se-decision` word count.
+- `test/skills/page-layout/page-layout.test.mjs`: tighten the formatted decimal bar-scale comparison to `decimals: 2` (`99.50%` vs `100.00%`, above the `34 * SZ / 7.5` floor so both panels assert exact bar width `94.5`), assert `dropped: true` on comment-quote splice and unclosed quote payloads, verify `--chart-data:`/`.data:first-child`/`#data:hover` preservation, and add a Chrome strict-render regression test for a 6-word inline-tagged `.se-decision`.
+
+`skills/page-layout/SKILL.md`, `assets/swiss-editorial.css`, `assets/swiss-editorial.md`, `scripts/chart.mjs`, `scripts/render.mjs`, all other skills, frontmatter, descriptions, install sets, coverage, resolver core, catalog metadata, benchmark rows, and gate baselines stay unchanged. Because `skills/page-layout/scripts/` sits inside `GATE_INPUTS`, run a follow-up counted pair after committing this amendment.
+
+### Counted runs and decision rule
+
+On the clean commit containing this amendment, run both `--counted --engine core` installations with `--gskills skills`, all 3,008 rows, all four standard setups, `--parity 40 --replay`, no model router, and no paid calls. Keep `@gskills/core@1.2.0+r4` (`ddd57a7dc5c5fee17cd0187e35f22ece20852767ca603d40eca45f98571ff821`), GBrain `54bee78af91a07f14aee87af707d9a72a7592f32` skills tree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`, and installed gstack profiles `50cc296700977b64c8c37ac0dbcb7e6250d1f302`. Pair with `--previous bench/results/page-layout-svg-css-chart-memo-v4` and its `-all-sets` partner. Archive `page-layout-svg-css-chart-memo-v4-r2` and `page-layout-svg-css-chart-memo-v4-r2-all-sets` (`--sets all`) under `bench/results/`.
+
+Require both 3-point wave gates (exit 0 or 3; report release bars separately), 40/40 parity with no errors in every setup, both receipts qualified, and `bun bench/gate.ts bench/results/page-layout-svg-css-chart-memo-v4-r2 --sets-dir bench/results/page-layout-svg-css-chart-memo-v4-r2-all-sets` passing all 16 cells including carry against the unchanged `v4-gate-bridge-14` pair (1.00 point cumulative limit). Require exit 0 from `bun bench/recount.ts`. Preserve all measured commits and update the preregistration hash and inventory tests (`2,006` to `2,018`).
+
+
+
+## Amendment 175 (2026-12-16): Crossfire user-facing naming, discovery, and crossfire CLI alias for cross-modal-eval
+
+Everything above this heading and all prior measurements stay unchanged. This amendment precedes both counted runs. No held-out row was opened or scored to write it.
+
+### Scope
+
+Surface **Crossfire** as the user-facing name and discoverable CLI alias for the existing `skills/cross-modal-eval/` skill while preserving canonical slug `cross-modal-eval` and leaving evaluator scoring and routing engine internals untouched:
+- `skills/cross-modal-eval/SKILL.md`: lead the heading and description with **Crossfire** while retaining `cross-modal-eval` and `multi-model eval` discoverability, keep `name: cross-modal-eval` and valid frontmatter keys unchanged, and add `"Crossfire this"` and `"crossfire"` triggers calibrated against idiom false positives (such as `"caught in the crossfire"`).
+- `skills/cross-modal-eval/routing-eval.jsonl`: keep all four legacy w4c dev rows and the existing null row verbatim; append Crossfire positive rows and idiom/unrelated negative controls.
+- `lib/install/skills.mjs`, `lib/install/main.mjs`, `lib/install/cli.mjs`, `lib/install/compose-cli.mjs`: add a frozen `SKILL_ALIASES` map (`crossfire -> cross-modal-eval`) and `resolveSkillAlias()` wired into `install.mjs --skill` / `--take-upstream-skill`, `gskills add`, `gskills skills off|on`, `gskills skills resolve`, `--explain-target`, and `gskills skills tree` without shadowing any direct skill directory or duplicating installed folders.
+- `tools/jobs/jobs.json`, `tools/issue-form/build.mjs`, `docs/catalog.md`, `docs/jobs.md`, `.github/ISSUE_TEMPLATE/wrong-skill.yml`, `test/skills/cross-modal-eval/cross-modal-eval.test.mjs`, `test/install/skill-alias.test.mjs`, `test/check/issue-form.test.mjs`: update generated discovery surfaces and offline routing, fresh-install, and working-example tests.
+
+`skills/cross-modal-eval/scripts/eval.mjs`, `sets.json`, `brain-modes.json`, `coverage/`, `packages/core/`, `lib/core/`, all other skills, benchmark rows under `bench/rows/` and `bench/routing/`, and `bench/gate.json` baselines stay unchanged. Because `skills/cross-modal-eval/SKILL.md` sits inside `GATE_INPUTS`, run a counted pair after committing this amendment.
+
+### Counted runs and decision rule
+
+On the clean commit containing this amendment, run both `--counted --engine core` installations with `--gskills skills`, all 3,008 rows, all four standard setups, `--parity 40 --replay`, no model router, and no paid calls. Keep `@gskills/core@1.2.0+r4` (`ddd57a7dc5c5fee17cd0187e35f22ece20852767ca603d40eca45f98571ff821`), GBrain `54bee78af91a07f14aee87af707d9a72a7592f32` skills tree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`, and installed gstack profiles `50cc296700977b64c8c37ac0dbcb7e6250d1f302`. Pair with `--previous bench/results/page-layout-svg-css-chart-memo-v4-r2` and its `-all-sets` partner. Archive `crossfire-discovery-v4` and `crossfire-discovery-v4-all-sets` (`--sets all`) under `bench/results/`.
+
+Require both 3-point wave gates (exit 0 or 3; report release bars separately), 40/40 parity with no errors in every setup, both receipts qualified, and `bun bench/gate.ts bench/results/crossfire-discovery-v4 --sets-dir bench/results/crossfire-discovery-v4-all-sets` passing all 16 cells including carry against the unchanged `v4-gate-bridge-14` pair (1.00 point cumulative limit). Require exit 0 from `bun bench/recount.ts`. Preserve all measured commits and update the preregistration hash and inventory tests (`2,018` to `2,030`).
+
+
+## Amendment 176 (2026-12-16): Add portable personalized-travel-atlas v1.4.1 to the default install set
+
+Everything above this heading and all prior measurements stay unchanged. This amendment precedes both counted runs. No held-out row was opened or scored to write it.
+
+### Scope
+
+Add the portable `personalized-travel-atlas` `v1.4.1` skill to the default install set (lean Markdown + references, zero new runtime JavaScript dependencies) and reconcile generated catalog, jobs, issue-form, documentation, and test surfaces:
+- `skills/personalized-travel-atlas/SKILL.md`, `references/production.md`, `references/exemplars.md`, `routing-eval.jsonl`: portable illustrated city and destination handbook workflow (`version: 1.4.1`, `mutating: true`, `proactive: on-request`, `audience: owner`) preserving all eight core release tests, masked cold-reader check, date-ranked uncapped experience cards keyed by immutable ID, phone-friendly PDF `Design for thumbs` hitbox and visual rules (`min_rect_pt = 44 * (W_pt / 390)` and explicit `DEGRADED — UNTESTED` reporting), safe-first read-only ticket probing with no transactions, explicit standalone vs. linked GBrain preflight, first-save consent disclosure, revision-aware `edit_page` writes, public web-linked exemplars with no local source archives, and explicit `## Boundaries` separating `personalized-travel-atlas` from `festival-guide`, `render-pdf`, and `page-layout`.
+- `sets.json` and `brain-modes.json`: add `personalized-travel-atlas` to `sets.default.skills` (`55 -> 56` default skills, `174 -> 175` total catalog skills) with `brain_mode: "optional"`, `remote_status: "pass"`, `required_ops: ["search", "get_page", "edit_page", "put_page"]`, and `optional_ops: ["query", "get_write_request"]` (`108 -> 109` default standalone, `129 -> 130` total standalone, `18 -> 19` optional).
+- `tools/jobs/jobs.json`, `tools/eval/trigger-matrix.mjs`, `docs/catalog.md`, `docs/jobs.md`, `.github/ISSUE_TEMPLATE/wrong-skill.yml`, `README.md`, `docs/{credentials,harnesses,install,release-manifest,skill-resolver,troubleshooting}.md`: regenerate catalog/jobs/issue-form surfaces and update live catalog counts (keeping historical `docs/evals-and-research.md` untouched).
+- `test/skills/personalized-travel-atlas/personalized-travel-atlas.test.mjs` and updated count assertions in `test/standalone/profile.test.mjs`, `test/install/codex-migration-and-setup.test.mjs`, `test/install/remote-profile-matrix.test.mjs`, and six `test/skills/` suites: verify isolated clean-checkout portability, behavioral/security contracts, and offline `@gskills/core` routing.
+
+`coverage/`, `packages/core/`, `lib/core/`, all other skills, benchmark rows under `bench/rows/` and `bench/routing/`, and `bench/gate.json` baselines stay unchanged. Because `skills/personalized-travel-atlas/` and `sets.json` sit inside `GATE_INPUTS`, run a counted pair after committing this amendment.
+
+### Counted runs and decision rule
+
+On the clean commit containing this amendment, run both `--counted --engine core` installations with `--gskills skills`, all 3,008 rows, all four standard setups, `--parity 40 --replay`, no model router, and no paid calls. Keep `@gskills/core@1.2.0+r4` (`ddd57a7dc5c5fee17cd0187e35f22ece20852767ca603d40eca45f98571ff821`), GBrain `54bee78af91a07f14aee87af707d9a72a7592f32` skills tree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`, and installed gstack profiles `50cc296700977b64c8c37ac0dbcb7e6250d1f302`. Pair with `--previous bench/results/crossfire-discovery-v4` and its `-all-sets` partner. Archive `personalized-travel-atlas-v4` and `personalized-travel-atlas-v4-all-sets` (`--sets all`) under `bench/results/`.
+
+Require both 3-point wave gates (exit 0 or 3; report release bars separately), 40/40 parity with no errors in every setup, both receipts qualified, and `bun bench/gate.ts bench/results/personalized-travel-atlas-v4 --sets-dir bench/results/personalized-travel-atlas-v4-all-sets` passing all 16 cells including carry against the unchanged `v4-gate-bridge-14` pair (1.00 point cumulative limit). Require exit 0 from `bun bench/recount.ts`. Preserve all measured commits and update the preregistration hash and inventory tests (`2,030` to `2,042`).
+
+
+## Amendment 177 (2026-12-17): Review hardening for personalized-travel-atlas preflight, render contract, draft sanitization, and exemplar hygiene
+
+Everything above this heading and all prior measurements stay unchanged. This amendment precedes both counted runs. No held-out row was opened or scored to write it.
+
+### Scope
+
+Apply bundled pre-landing review hardening fixes inside `skills/personalized-travel-atlas/` (zero changes to frontmatter, description, triggers, tools, `sets.json`, `brain-modes.json`, `coverage/`, `packages/core/`, `lib/core/`, or any other skill):
+- `skills/personalized-travel-atlas/references/production.md`: read `state.json` strictly from `${GSKILLS_HOME:-$HOME/.gskills}/state.json` (never `GSKILLS_STATE_ROOT`); honor `standalone_explicit: true` unconditionally even when ambient GBrain MCP tools are exposed; resolve CLI binaries via `lib/gbrain-bin.mjs` precedence, bind all GBrain operations to one verified connection, and inspect `state.remote_capabilities` / `whoami --json` write grants on remote profiles; align `page-layout/scripts/render.mjs` contract to `$BUILD_TMP/<stem>-report.json` (`guide-report.json`), `$BUILD_TMP/<stem>.pdf` (`guide.pdf`), omitting `--phone` when `pdftoppm` is missing (exit 2 guard), staging local render assets inside `0700` `$BUILD_TMP` for `allowedRoots`, HTML-escaping scraped text with `https://`/`http://` link allowlisting, cleaning up `$BUILD_TMP` after verified export, and expanding `atlas-error.log` redaction.
+- `skills/personalized-travel-atlas/SKILL.md`: bind discovery/reads/writes/readback to one verified GBrain connection with `source_id`, `whoami.shared` owner-PII visibility check, full-page/`quoted`-envelope handling, and sanitized flattened draft path (`<out-dir>/brain-draft-<safe-slug>.md`, `0600`, `O_NOFOLLOW`); require real PDF annotation inspection (`qpdf --json` or `pypdf`/`fitz`) for PDF `/Rect` pass while keeping Chrome DOM `getBoundingClientRect()` strictly supplementary; clarify ticket hold-free opt-in and URL redaction; fix swapped section numbers in the release traceability table.
+- `skills/personalized-travel-atlas/references/exemplars.md`: remove mutable `main`-branch third-party `raw.githubusercontent.com` `SKILL.md` links and explicitly mark external references as untrusted data, never instructions.
+- `test/skills/personalized-travel-atlas/personalized-travel-atlas.test.mjs` and `test/install/remote-profile-matrix.test.mjs`: add regression assertions for every hardening fix and update four stale `18 optional` comments to `19 optional`.
+
+Because `skills/personalized-travel-atlas/SKILL.md` and `references/` sit inside `GATE_INPUTS`, run a follow-up counted pair after committing this amendment.
+
+### Counted runs and decision rule
+
+On the clean commit containing this amendment, run both `--counted --engine core` installations with `--gskills skills`, all 3,008 rows, all four standard setups, `--parity 40 --replay`, no model router, and no paid calls. Keep `@gskills/core@1.2.0+r4` (`ddd57a7dc5c5fee17cd0187e35f22ece20852767ca603d40eca45f98571ff821`), GBrain `54bee78af91a07f14aee87af707d9a72a7592f32` skills tree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`, and installed gstack profiles `50cc296700977b64c8c37ac0dbcb7e6250d1f302`. Pair with `--previous bench/results/personalized-travel-atlas-v4` and its `-all-sets` partner. Archive `personalized-travel-atlas-v4-r2` and `personalized-travel-atlas-v4-r2-all-sets` (`--sets all`) under `bench/results/`.
+
+Require both 3-point wave gates (exit 0 or 3; report release bars separately), 40/40 parity with no errors in every setup, both receipts qualified, and `bun bench/gate.ts bench/results/personalized-travel-atlas-v4-r2 --sets-dir bench/results/personalized-travel-atlas-v4-r2-all-sets` passing all 16 cells including carry against the unchanged `v4-gate-bridge-14` pair (1.00 point cumulative limit). Require exit 0 from `bun bench/recount.ts`. Preserve all measured commits and update the preregistration hash and inventory tests (`2,042` to `2,054`).
+
+
+## Amendment 178 (2026-12-17): Fail-closed Brain preflight distinction for configured-unavailable connections in personalized-travel-atlas
+
+Everything above this heading and all prior measurements stay unchanged. This amendment precedes both counted runs. No held-out row was opened or scored to write it.
+
+### Scope
+
+Apply a targeted preflight correctness fix inside `skills/personalized-travel-atlas/` (zero changes to frontmatter, description, triggers, tools, `sets.json`, `brain-modes.json`, `coverage/`, `packages/core/`, `lib/core/`, or any other skill):
+- `skills/personalized-travel-atlas/references/production.md`: preserve `lib/gbrain-bin.mjs`'s fail-closed distinction during capability preflight between genuinely unconfigured / `standalone_explicit: true` installs (`brain_state: standalone_unconfigured`, `ATLAS_BRAIN_UNCONFIGURED`) and configured or attached GBrain connections whose launcher is missing/non-executable (`GSKILLS_REMOTE_LAUNCHER_BROKEN` / `GSKILLS_REMOTE_NOT_CONFIGURED` / `GSKILLS_USAGE`) or whose read-only identity probe fails (`brain_state: configured_unavailable`, `ATLAS_BRAIN_UNAVAILABLE`), never silently downgrading configured failures to `standalone_unconfigured`.
+- `skills/personalized-travel-atlas/SKILL.md`: require `brain_state: configured_unavailable` (`ATLAS_BRAIN_UNAVAILABLE`) runs to disclose unreadable Brain history, retain the sanitized private draft at `<out-dir>/brain-draft-<safe-slug>.md` (`0600`, `O_NOFOLLOW`), and report `Brain: FAIL — pending (<cause>)` rather than `N/A (standalone — verified unconfigured at preflight)`.
+- `test/skills/personalized-travel-atlas/personalized-travel-atlas.test.mjs`: add regression assertions covering `configured_unavailable`, `ATLAS_BRAIN_UNAVAILABLE`, and `GSKILLS_REMOTE_LAUNCHER_BROKEN`.
+
+Because `skills/personalized-travel-atlas/SKILL.md` and `references/production.md` sit inside `GATE_INPUTS`, run a follow-up counted pair after committing this amendment.
+
+### Counted runs and decision rule
+
+On the clean commit containing this amendment, run both `--counted --engine core` installations with `--gskills skills`, all 3,008 rows, all four standard setups, `--parity 40 --replay`, no model router, and no paid calls. Keep `@gskills/core@1.2.0+r4` (`ddd57a7dc5c5fee17cd0187e35f22ece20852767ca603d40eca45f98571ff821`), GBrain `54bee78af91a07f14aee87af707d9a72a7592f32` skills tree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`, and installed gstack profiles `50cc296700977b64c8c37ac0dbcb7e6250d1f302`. Pair with `--previous bench/results/personalized-travel-atlas-v4-r2` and its `-all-sets` partner. Archive `personalized-travel-atlas-v4-r3` and `personalized-travel-atlas-v4-r3-all-sets` (`--sets all`) under `bench/results/`.
+
+Require both 3-point wave gates (exit 0 or 3; report release bars separately), 40/40 parity with no errors in every setup, both receipts qualified, and `bun bench/gate.ts bench/results/personalized-travel-atlas-v4-r3 --sets-dir bench/results/personalized-travel-atlas-v4-r3-all-sets` passing all 16 cells including carry against the unchanged `v4-gate-bridge-14` pair (1.00 point cumulative limit). Require exit 0 from `bun bench/recount.ts`. Preserve all measured commits and update the preregistration hash and inventory tests (`2,054` to `2,066`).
+
+## Amendment 179 (2026-12-17): Core first-try routing, pointer footer, weak-guess suppression, and block-cap preservation bridge
+
+Everything above this heading and all prior measurements stay unchanged. This amendment was written before the Amendment 179 counted runs it describes and applies to runs after it. No held-out row was opened or scored to write it.
+
+### Scope and motivation
+
+Ship the focused `@gskills/core` first-try routing, pointer-footer, weak-guess suppression, and pathed block-cap preservation fixes. Because rebuilding `packages/core/` into `lib/core/` advances `engine_sha256` (`ddd57a7dc5c5 -> bbcbb0369724`), this amendment locks the candidate engine before running a counted dual bridge pair (`v4-gate-bridge-15` and `v4-gate-bridge-15-all-sets`) bridging from Amendment 178 (`personalized-travel-atlas-v4-r3`) against Amendment 162's active `v4-gate-bridge-14` baseline:
+
+1. **`packages/core/src/resolver/{tokenize,rank,resolve}.ts`:** waive the top gate on short prompts (`<= 8` tokens) with a direct skill-name hit, demote artifact-path token bleed, honor standalone `use <skill>` requests, and suppress weak secondary guesses below `Math.max(topRatio * 0.28, top_gate * 0.25)` while retaining `TOP_GATE_DEFAULT = 0.6`.
+2. **`packages/core/src/resolver/{block,pinned-block}.ts` and `hooks/render.mjs`:** emit the `<this-skill-dir> = dirname(path).` pointer footer across rendered blocks, pinned blocks, and hook output; add pathed compact-summary fallback (`[72, 16]`) before dropping `kept` skills in `renderBlock`; and gate `renderBlockGroups` Pass 1 Group 1 `full`-mode protection on `groups[0].requiredChildren.length > 0` so trailing primary skills are preserved under `BLOCK_TOKEN_CAP = 400`.
+3. **`packages/core/src/host.ts`, `packages/core/src/resolver/{hook-lane,index}.ts`, `packages/core/README.md`, `packages/core/test/wave2a-handoff.test.mjs`, and regenerated `lib/core/`:** add `supportsProjectCatalogBuild` host gating, standalone `compose` telemetry, a loader-less `@gskills/core` README snippet, unit/ReDoS/block-cap regression tests, and rebuilt `lib/core/` (`@gskills/core@1.2.0+r4`, `engine_sha256` `bbcbb03697240f178391b7b566b3b9ad169988508624da23fbd030a7b9a4ddc8`).
+4. **Untouched:** `skills/`, `sets.json`, `coverage/gbrain-skills.json`, all 25 locked upstream GBrain skills, `lib/install/`, `hooks/gskills-hook.mjs`, held-out rows, labels, release bars, and the archived `pub-7` table in `README.md`. Host-shadowed composition and negation/prohibition expansion stay deferred to a separate follow-up PR.
+
+### Counted bridge runs and decision rule
+
+On the clean commit containing this amendment (preserving all prior counted runs verbatim), run both `--counted --engine core` installations on rebuilt `@gskills/core@1.2.0+r4` (`engine_sha256` `bbcbb03697240f178391b7b566b3b9ad169988508624da23fbd030a7b9a4ddc8`) paired against Amendment 178 (`--previous bench/results/personalized-travel-atlas-v4-r3` and `--previous bench/results/personalized-travel-atlas-v4-r3-all-sets`) with pinned `gbrain@54bee78af91a/skills` (subtree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`) and pinned installed `gstack` `50cc296700977b64c8c37ac0dbcb7e6250d1f302` (65 Claude / 62 Codex skills), `--gskills skills`, unchanged `coverage/gbrain-skills.json`, all 3,008 rows, all four standard setups (`claude-code`, `claude-code+gstack`, `codex`, `codex+gstack`), `--parity 40`, `--replay`, and no model router (`$0` external API spend). Write default to `bench/results/v4-gate-bridge-15` (`--label v4-gate-bridge-15`) and all-sets to `bench/results/v4-gate-bridge-15-all-sets` (`--label v4-gate-bridge-15-all-sets --sets all`).
+
+Require both runs to pass the 3-point wave gate (exit code `0` or `3`; report release bars separately), `40/40` canonical `scoreRow` parity (`0` mismatches, `0` errors) across all 8 setups, qualification (`unqualified(...) === []`), exit `0` from `bun bench/gate.ts bench/results/v4-gate-bridge-15 --sets-dir bench/results/v4-gate-bridge-15-all-sets --bridge-base bench/results/v4-gate-bridge-14 --bridge-all-sets bench/results/v4-gate-bridge-14-all-sets` (`16/16` cells pass cumulative `<= 1.00`-point carry limit against `bench/gate.json`'s active `v4-gate-bridge-14` / `v4-gate-bridge-14-all-sets` baseline), and exit `0` from `bun bench/recount.ts`. Upon passing, archive `core-1.2.0-r4-ddd57a7dc5c5` into `archived_epochs[]`, append the closed `v4-gate-bridge-14 -> v4-gate-bridge-15` carry segment to `segments[]`, advance `bench/gate.json` baseline to `bench/results/v4-gate-bridge-15` and `bench/results/v4-gate-bridge-15-all-sets`, add `reset('personalized-travel-atlas-v4-r3', 'v4-gate-bridge-15', { heading: 'Amendment 179', filterCurrentRows: false })` to `bench/recount.ts`, update `bench/README.md` and `test/bench/{gate,prereg,recount}.test.ts` (`2,066` to `2,078`), and commit the receipts, summaries, and slimmed held-out rows preserving the measured commit.
+
+## Amendment 180 (2026-12-17): Review hardening for mixed-catalog compose telemetry, pathless footers, and project rebuild guard
+
+Everything above this heading and all prior measurements stay unchanged. This amendment precedes both Amendment 180 counted bridge runs. No held-out row was opened or scored to write it.
+
+### Scope and motivation
+
+Apply non-routing pre-landing review hardening fixes inside `packages/core/` and `hooks/render.mjs` (zero changes to ranking, scoring thresholds, tokenization, `skills/`, `sets.json`, or `coverage/gbrain-skills.json`). Also clarifies Amendment 179 item 1 prose: `packages/core/src/resolver/resolve.ts` enforces `ratio >= top_gate` and the compound v4 threshold on all prompts, waiving only `V4_GATE_SINGLE_TERM_FLOOR` (`0.9 * scale`) when `directMatches === 1 && nameHit && nDirect <= 3`. Because rebuilding `packages/core/` into `lib/core/` advances `engine_sha256` (`bbcbb0369724 -> fdef4814e1b5`), lock this candidate before running a score-invariant dual bridge pair (`v4-gate-bridge-16` and `v4-gate-bridge-16-all-sets`) bridging from Amendment 179 (`v4-gate-bridge-15`):
+
+1. **`packages/core/src/resolver/resolve.ts`:** in the standalone `composeReport` path, emit `status: 'runnable'` groups and `evicted_primaries` strictly for skills whose own catalog recorded composition metadata (`(loaded[x.c].receipt.catalog.composes ?? 0) > 0`), preventing mixed modern+legacy catalogs from marking a `composes_missing` skill as runnable while reporting truncated standalone primaries in `evicted_primaries`.
+2. **`packages/core/src/resolver/{block,pinned-block}.ts` and `hooks/render.mjs`:** gate OpenClaw's `<this-skill-dir>` footer note on rendered `path:` presence uniformly with other harnesses, and compute `hasPath` / `anyPath` over the surviving kept pin slice after token-cap truncation.
+3. **`packages/core/src/resolver/hook-lane.ts`:** skip project-scoped stale/incompatible rebuilds in `scheduleStaleRebuilds` when a host explicitly sets `supportsProjectCatalogBuild: false`.
+4. **Tests and regenerated `lib/core/`:** add regression tests in `packages/core/test/wave2a-handoff.test.mjs` (including relaxing the ReDoS linear-time guard to `< 250ms` with `gstack-timing-ok`) and rebuild `lib/core/` (`@gskills/core@1.2.0+r4`, `engine_sha256` `fdef4814e1b555b25c0e7023549cfecd3c08ea2a0137453abb6f24d1e82353f0`).
+
+### Counted bridge runs and decision rule
+
+On the clean commit containing this amendment (preserving `v4-gate-bridge-15` and all prior counted runs verbatim), run both `--counted --engine core` installations on rebuilt `@gskills/core@1.2.0+r4` (`engine_sha256` `fdef4814e1b555b25c0e7023549cfecd3c08ea2a0137453abb6f24d1e82353f0`) paired against Amendment 179 (`--previous bench/results/v4-gate-bridge-15` and `--previous bench/results/v4-gate-bridge-15-all-sets`) with pinned `gbrain@54bee78af91a/skills` (subtree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`) and pinned installed `gstack` `50cc296700977b64c8c37ac0dbcb7e6250d1f302`, `--gskills skills`, all 3,008 rows, all four standard setups, `--parity 40`, `--replay`, and no model router (`$0` API spend). Write default to `bench/results/v4-gate-bridge-16` (`--label v4-gate-bridge-16`) and all-sets to `bench/results/v4-gate-bridge-16-all-sets` (`--label v4-gate-bridge-16-all-sets --sets all`).
+
+Require both 3-point wave gates (exit 0 or 3), `40/40` parity with 0 errors across all 8 setups, qualification, exit `0` from `bun bench/gate.ts bench/results/v4-gate-bridge-16 --sets-dir bench/results/v4-gate-bridge-16-all-sets --bridge-base bench/results/v4-gate-bridge-15 --bridge-all-sets bench/results/v4-gate-bridge-15-all-sets` (`16/16` cells pass, expecting `0` rows moved), and exit `0` from `bun bench/recount.ts`. Upon passing, archive `core-1.2.0-r4-bbcbb0369724` into `archived_epochs[]`, append the closed `v4-gate-bridge-15 -> v4-gate-bridge-16` carry segment to `segments[]`, advance `bench/gate.json` baseline to `v4-gate-bridge-16` and `v4-gate-bridge-16-all-sets`, add `reset('v4-gate-bridge-15', 'v4-gate-bridge-16', { heading: 'Amendment 180', filterCurrentRows: false })` to `bench/recount.ts`, update `bench/README.md` and `test/bench/{gate,prereg,recount}.test.ts` (`2,078` to `2,090`), and commit the receipts, summaries, and slimmed held-out rows preserving the measured commit.
+
+## Amendment 181 (2026-12-17): Optional local CSS precheck in visual-design-eval and encoder/timeline checks in video-clip
+
+Everything above this heading and all prior measurements stay unchanged. This amendment precedes both Amendment 181 counted runs. No held-out row was opened or scored to write it.
+
+### Scope
+
+Add optional, local-only preflight tools to two optional skills while leaving `skills/page-layout/`, `sets.json`, `coverage/gbrain-skills.json`, `packages/core/`, `lib/core/`, and all 56 default skills unchanged:
+
+1. **`skills/visual-design-eval/` and shared CSS check helpers:** add standalone static precheck `skills/visual-design-eval/scripts/css-precheck.mjs`, `skills/visual-design-eval/ERRORS.md`, optional invocation guidance in `skills/visual-design-eval/SKILL.md`, static-only CLI wrapper `lib/css-check.mjs`, opt-in `keepStrongest = false` support in `lib/css-audit.mjs` (preserving existing default behavior), and unit tests in `test/skills/visual-design-eval/css-precheck.test.mjs`.
+2. **`skills/video-clip/`:** add offline encoder capability probe `skills/video-clip/scripts/probe-encoder.mjs`, offline cut-sheet validator and SVG strip preview `skills/video-clip/scripts/timeline-pack.mjs`, `skills/video-clip/ERRORS.md`, optional invocation guidance in `skills/video-clip/SKILL.md`, and unit tests in `test/skills/video-clip/local-checks.test.mjs`.
+3. **Preserved branch history:** earlier pre-narrowing runs on this branch (`local-checks-v4`, `local-checks-v4-all-sets`, `local-checks-v4-r2`, `local-checks-v4-r2-all-sets`) remain archived untouched under `bench/results/`; all `skills/page-layout/` edits from earlier commits on this branch are dropped.
+
+Because `skills/visual-design-eval/SKILL.md` and `skills/video-clip/SKILL.md` are counted routing inputs, run a counted pair after committing this amendment.
+
+### Counted runs and decision rule
+
+On the clean commit containing this amendment (preserving all prior counted runs verbatim), run both `--counted --engine core` installations on unchanged `@gskills/core@1.2.0+r4` (`engine_sha256` `fdef4814e1b555b25c0e7023549cfecd3c08ea2a0137453abb6f24d1e82353f0`) paired against Amendment 180 (`--previous bench/results/v4-gate-bridge-16` and `--previous bench/results/v4-gate-bridge-16-all-sets`) with pinned `gbrain@54bee78af91a/skills` (subtree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`) and pinned installed `gstack` `50cc296700977b64c8c37ac0dbcb7e6250d1f302`, `--gskills skills`, all 3,008 rows, all four standard setups, `--parity 40`, `--replay`, and no model router (`$0` external API spend). Archive `local-checks-v4-r3` and `local-checks-v4-r3-all-sets` (`--sets all`) under `bench/results/`.
+
+Require both 3-point wave gates (exit 0 or 3; report release bars separately), `40/40` parity with 0 errors across all 8 setups, both receipts qualified, `bun bench/gate.ts bench/results/local-checks-v4-r3 --sets-dir bench/results/local-checks-v4-r3-all-sets` passing all 16 cells including carry against the unchanged `v4-gate-bridge-16` / `v4-gate-bridge-16-all-sets` baseline (1.00-point cumulative limit), and exit 0 from `bun bench/recount.ts`. Preserve all measured commits and update the preregistration hash and recount inventory test (`2,090` on `main`, `2,114` with preserved branch runs, `2,126` after archiving Amendment 181).

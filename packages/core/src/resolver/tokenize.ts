@@ -183,8 +183,15 @@ export function stripNegatedClauses(text: string): string {
 }
 
 const CONTEXT_PREAMBLE_CUE = /\b(?:workspace\s+context|working\s+directory|open\s+files?|active\s+file|current\s+directory|files?\s+in\s+workspace|before\s+touching|project\s+sync|unit\s+test\s+suite|linter\s+warnings?|git\s+history|local\s+edits?)\b/i;
-// Match workspace paths while avoiding uppercase format/concept pairs like PDF/A, CI/CD, I/O, TCP/IP.
-const PATH_TOKEN_RE = /(?:^|[\s(,;'"`])((?:\.\.?(?:\/[A-Za-z0-9_.-]+)+|(?:[A-Za-z0-9_.-]+\/){2,}[A-Za-z0-9_.-]+(?:\.[A-Za-z0-9]{1,8})?|[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\.[A-Za-z0-9]{1,8}|[a-z][a-z0-9_.-]+\/[A-Za-z0-9_.-]+))(?=$|[\s),;:'"`])/g;
+// Match workspace, home (~/...), and multi-segment absolute paths while avoiding slash commands (/skill) and uppercase pairs (PDF/A, CI/CD, I/O, TCP/IP).
+const PATH_TOKEN_RE = /(?:^|[\s(,;'"`])((?:~(?:\/[A-Za-z0-9_.-]+)+|\/(?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+|\.\.?(?:\/[A-Za-z0-9_.-]+)+|(?:[A-Za-z0-9_.-]+\/){2,}[A-Za-z0-9_.-]+(?:\.[A-Za-z0-9]{1,10})?|[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\.[A-Za-z0-9]{1,10}|[a-z][a-z0-9_.-]+\/[A-Za-z0-9_.-]+))(?=$|[\s),;:'"`!?]|\.(?=\s|$))/g;
+// Document/media/artifact extensions kept as direct query terms when demoting a slash path's incidental directory/basename segments.
+const ARTIFACT_PATH_EXT_RE = /^(.+)\.([A-Za-z0-9_]{2,10})$/;
+const ARTIFACT_EXTS: ReadonlySet<string> = new Set([
+  'pdf', 'xlsx', 'xls', 'ods', 'csv', 'tsv', 'docx', 'doc', 'pptx', 'ppt',
+  'epub', 'svg', 'png', 'jpg', 'jpeg', 'webp', 'gif', 'mp4', 'mov', 'mp3',
+  'wav', 'm4a', 'zip', 'kicad_pcb', 'kicad_sch', 'stl', 'step', 'dxf', 'html', 'htm', 'rtf',
+]);
 // Match code filenames without demoting capitalized framework/library brand names (Next.js, Chart.js, Vue.js, Node.js).
 const CODE_FILENAME_RE = /(?:^|[\s(,;'"`])([A-Za-z0-9_.-]+\.(?:tsx|jsx|mjs|cjs|json|toml|ya?ml|lock|py|go|rs|rb|java|c|cpp|h|hpp|css|scss|sh|bash|zsh|env|sql|xml|ini|cfg)|[A-Za-z0-9_.-]+\.(?:test|spec|config)\.(?:ts|js)|[a-z0-9_][A-Za-z0-9_.-]*\.(?:ts|js))(?=$|[\s),;:'"`])/g;
 const MD_FILENAME_RE = /(?:^|[\s(,;'"`])([A-Za-z0-9_.-]+\.md)(?=$|[\s),;:'"`])/gi;
@@ -198,41 +205,69 @@ interface PartitionedQuery {
 }
 
 function extractInlinePassiveSpans(text: string): { cleaned: string; spans: string[] } {
-  const ranges: Array<[number, number, string]> = [];
-  const collect = (re: RegExp) => {
+  const ranges: Array<[number, number, string, boolean]> = [];
+  const collect = (re: RegExp, isSlashPath: boolean) => {
     re.lastIndex = 0;
     let m: RegExpExecArray | null;
     while ((m = re.exec(text)) !== null) {
-      const tok = m[1]!;
-      const start = m.index + m[0].length - tok.length;
-      ranges.push([start, start + tok.length, tok]);
+      const rawTok = m[1]!;
+      const start = m.index + m[0].length - rawTok.length;
+      let tok = rawTok;
+      if (isSlashPath) {
+        let end = tok.length;
+        while (end > 0 && tok.charCodeAt(end - 1) === 46) end--;
+        if (end !== tok.length) tok = tok.slice(0, end);
+      }
+      if (!tok || (isSlashPath && !tok.includes('/'))) continue;
+      ranges.push([start, start + tok.length, tok, isSlashPath]);
     }
   };
-  collect(PATH_TOKEN_RE);
-  collect(CODE_FILENAME_RE);
+  collect(PATH_TOKEN_RE, true);
+  collect(CODE_FILENAME_RE, false);
   if (ranges.length >= 1) {
-    collect(MD_FILENAME_RE);
+    collect(MD_FILENAME_RE, false);
   }
   if (ranges.length === 0) return { cleaned: text, spans: [] };
   ranges.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
-  const merged: Array<[number, number, string]> = [];
+  const merged: Array<[number, number, string, boolean]> = [];
   for (const r of ranges) {
     const prev = merged[merged.length - 1];
     if (prev && r[0] < prev[1]) continue;
     merged.push(r);
   }
-  let cleaned = '';
-  let cursor = 0;
-  const spans: string[] = [];
-  for (const [s, e, tok] of merged) {
-    cleaned += text.slice(cursor, s) + ' ';
-    spans.push(tok);
-    cursor = e;
-  }
-  cleaned += text.slice(cursor);
-  const proseTerms = new Set(lexWithWhole(cleaned));
-  if (proseTerms.size < 6) return { cleaned: text, spans: [] };
-  return { cleaned, spans };
+  const splitArtifactPath = (tok: string, isSlashPath: boolean): { keepExt: string | null; passivePart: string } => {
+    if (!isSlashPath || !tok.includes('/')) return { keepExt: null, passivePart: tok };
+    const m = ARTIFACT_PATH_EXT_RE.exec(tok);
+    if (!m) return { keepExt: null, passivePart: tok };
+    const ext = m[2]!.toLowerCase();
+    if (!ARTIFACT_EXTS.has(ext)) return { keepExt: null, passivePart: tok };
+    return { keepExt: ext, passivePart: m[1]! };
+  };
+  const applyMerged = (items: ReadonlyArray<[number, number, string, boolean]>): { cleaned: string; spans: string[] } => {
+    let cleaned = '';
+    let cursor = 0;
+    const spans: string[] = [];
+    for (const [s, e, tok, isSlashPath] of items) {
+      const { keepExt, passivePart } = splitArtifactPath(tok, isSlashPath);
+      cleaned += text.slice(cursor, s) + (keepExt ? ' ' + keepExt + ' ' : ' ');
+      spans.push(passivePart);
+      cursor = e;
+    }
+    cleaned += text.slice(cursor);
+    return { cleaned, spans };
+  };
+  const full = applyMerged(merged);
+  const fullProseTerms = new Set(lexWithWhole(full.cleaned));
+  if (fullProseTerms.size >= 6) return full;
+
+  // For shorter prompts (<6 prose terms), still demote incidental directory/basename segments
+  // of home/absolute/relative file paths carrying a known artifact extension (keeping the extension direct).
+  const artifactPaths = merged.filter(([, , tok, isSlashPath]) => splitArtifactPath(tok, isSlashPath).keepExt !== null);
+  if (artifactPaths.length === 0) return { cleaned: text, spans: [] };
+  const artOnly = applyMerged(artifactPaths);
+  const artProseTerms = new Set(lexWithWhole(artOnly.cleaned));
+  if (artProseTerms.size < 2) return { cleaned: text, spans: [] };
+  return artOnly;
 }
 
 function partitionWorkspaceNoise(text: string): PartitionedQuery {

@@ -23,7 +23,6 @@ mutating: false
 proactive: on-request
 env:
   - GSKILLS_BROWSER
-  - GSKILLS_TRACES_DIR
   - PAGE_LAYOUT_SCRATCH
   - PLAYWRIGHT_BROWSERS_PATH
 ---
@@ -118,14 +117,6 @@ And two that tell the checks what you meant:
 
 All are in `skills/page-layout/scripts/`, and every one that opens Chrome takes
 `--no-sandbox`.
-
-Optional screen check: `node scripts/dom-audit.mjs page.html --json` reads
-only that file. Add `--render` for trusted, self-contained local HTML to
-measure horizontal overflow at 375 px in Chrome with scripts off. It samples
-up to 30 paragraph, list, label and form elements and the first Tab stop.
-Check focus visibility yourself. `needs_render` is not a pass. This is not
-a print proof. Use `--disable RULE` or `--config thresholds.json` (for
-example `{"minFontPx":13}`). See [errors](ERRORS.md) for exit codes.
 
 | Tool | What it does |
 |---|---|
@@ -257,6 +248,10 @@ there is one) with its local files, and a short note: what you made, any copy
 you think is wrong (left as given), and anything the checks warned about that
 you kept on purpose. Sending the files to a printer or to anyone else is the
 user's call: ask first.
+
+## Swiss editorial preset (optional)
+
+For an unbranded `6 × 9 in` editorial PDF (Feature, Memo, Schedule, or Evidence), scaffold a grid and editable starter with `node skills/page-layout/scripts/grid.mjs --preset swiss-editorial [--body 12/16|13/18] --init <mode> --out DIR`. Linking [assets/swiss-editorial.css](assets/swiss-editorial.css) applies `36 pt` sides, `6 × 50 pt` tracks with `12 pt` gutters, paper `#fbfaf5`, ink `#181917`, accent `#b12b16`, and bundled static Inter Display `32/32`, Source Serif 4 `12/16` (or `13/18`), and Inter `9/12` notes, and automatically enables strict preset checks: anti-shrink reflow (`preset-shrink`), decision-first memos (`preset-mode-memo`), phone legibility (`preset-phone-size`), trim (`preset-trim`), structural PDF font embedding (`pdf-unembedded-font`, `pdf-font-inspect-unknown`), and `390 px` phone PDF rasterization via Poppler (`pdftoppm`/`pdffonts`; pass `--no-phone` if Poppler is absent, or ask the user before installing `poppler` / `poppler-utils`). See [assets/swiss-editorial.md](assets/swiss-editorial.md) for mode skeletons, span budgets, equal-scale `chart.mjs` recipes, and error anchors.
 
 ## Hardening notes
 

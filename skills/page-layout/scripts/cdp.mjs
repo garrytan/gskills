@@ -64,13 +64,155 @@ export function readBeside(page, url) {
   } catch { return { error: "unread" }; }
 }
 
+// Fail-closed CSS guard for inlined SVG/HTML <style> blocks and style attributes.
+// Keeps safe same-document fragment URLs, child combinators (>), stripped CSS comments, and non-external @keyframes.
+export function sanitizeSvgCss(cssText, { allowKeyframes = false } = {}) {
+  const raw = String(cssText || '');
+  if (/[\x00]|<\s*\/\s*style/i.test(raw)) return { css: '', dropped: true };
+  let stripped = '', quote = '';
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (quote) {
+      if (ch === '\\' || ch === '\n' || ch === '\r') return { css: '', dropped: true };
+      stripped += ch;
+      if (ch === quote) quote = '';
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+      stripped += ch;
+    } else if (ch === '/' && raw[i + 1] === '*') {
+      const end = raw.indexOf('*/', i + 2);
+      if (end < 0) return { css: '', dropped: true };
+      stripped += ' ';
+      i = end + 1;
+    } else {
+      stripped += ch;
+    }
+  }
+  if (quote) return { css: '', dropped: true };
+  if (!stripped.trim()) return { css: '', dropped: false };
+  let check = stripped.replace(/(^|[^A-Za-z0-9_-])url\(\s*(?:#[A-Za-z0-9_.-]+|"#[A-Za-z0-9_.-]+"|'#[A-Za-z0-9_.-]+')\s*\)/gi, '$1 ');
+  if (allowKeyframes) check = check.replace(/@(?:-webkit-)?keyframes(?=\s+[A-Za-z_-][A-Za-z0-9_-]*\s*\{)/gi, ' ');
+  if (/[\\]|\/\*|\*\/|[@<]|url\s*\(|(?:^|[^A-Za-z0-9_-])(?:image|src)\s*\(|(?:^|[^A-Za-z0-9_.\-#])(?:javascript|vbscript|data)\s*:|image-set|expression|behavior|-moz-binding/i.test(check)) {
+    return { css: '', dropped: true };
+  }
+  return { css: stripped, dropped: false };
+}
+
 // data-include="chart.svg": inline the file so its text uses the page's fonts (an <img> of an SVG cannot). Returns the
 // includes it could not read as { ref, remote, shown }; each is left on the page as MISSING and its address.
-export async function inlineIncludes(b, page) {
-  const asked = await b.evaluate("[...document.querySelectorAll('[data-include]')].map(el => { try { return new URL(el.dataset.include, document.baseURI).href; } catch { return 'invalid:'; } })");
+export async function inlineIncludes(b, page, { onWarning } = {}) {
+  const asked = await b.evaluate("[...document.querySelectorAll('[data-include]')].map(el => { try { return new URL(el.dataset.include, document.baseURI).href; } catch { return 'invalid:'; } })", { isolated: true });
   const got = asked.map((url) => readBeside(page, url));
-  const refs = await b.evaluate("(got => [...document.querySelectorAll('[data-include]')].map((el, i) => { const ref = el.dataset.include, g = got[i]; if (!g) return ref; if (g.text !== undefined) el.innerHTML = g.text; else el.textContent = 'MISSING ' + (g.shown || ref); return ref; }))(" + JSON.stringify(got) + ")");
-  return got.flatMap((g, i) => g.text !== undefined ? [] : [{ ref: refs[i], remote: g.error === "remote", shown: g.shown || refs[i] }]);
+  const results = await b.evaluate(`(got => {
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+    const HTML_NS = 'http://www.w3.org/1999/xhtml';
+    const BLOCKED_TAGS = new Set([
+      'script', 'iframe', 'object', 'embed', 'base', 'meta', 'template',
+      'animate', 'set', 'animatetransform', 'animatemotion',
+      'noscript', 'noembed', 'noframes', 'xmp', 'plaintext', 'textarea',
+      'title', 'desc', 'link', 'math', 'form', 'input', 'button', 'select',
+      'option', 'applet', 'frame', 'frameset', 'portal', 'fencedframe',
+    ]);
+    const URL_ATTRS = new Set(['href', 'src', 'data', 'action', 'formaction', 'poster']);
+    const SAFE_DATA = ['data:image/png;', 'data:image/png,', 'data:image/jpeg;', 'data:image/jpeg,', 'data:image/jpg;', 'data:image/jpg,', 'data:image/webp;', 'data:image/webp,', 'data:image/gif;', 'data:image/gif,', 'data:image/avif;', 'data:image/avif,'];
+    const sanitizeSvgCss = ${sanitizeSvgCss.toString()};
+    const isBadUrl = (val) => {
+      const compact = [...String(val || '')].filter(ch => ch.charCodeAt(0) > 32).join('').toLowerCase();
+      if (compact.startsWith('javascript:') || compact.startsWith('vbscript:')) return true;
+      if (compact.startsWith('data:')) return !SAFE_DATA.some(p => compact.startsWith(p));
+      return false;
+    };
+    const normalizeNonElements = (root) => {
+      const owner = root.nodeType === 9 ? root : (root.ownerDocument || document);
+      const w = owner.createTreeWalker(root, 128 | 64 | 8);
+      const nodes = [];
+      let n;
+      while ((n = w.nextNode())) nodes.push(n);
+      for (const node of nodes) {
+        if (node.nodeType === 4) node.replaceWith(owner.createTextNode(node.data));
+        else node.remove();
+      }
+    };
+    const sanitize = (root, xmlSvg, counts) => {
+      normalizeNonElements(root);
+      const walk = (el, inForeign) => {
+        for (const child of [...el.children]) {
+          const tag = (child.localName || child.nodeName || '').toLowerCase();
+          const ns = child.namespaceURI || '';
+          if (BLOCKED_TAGS.has(tag)) { child.remove(); continue; }
+          if (xmlSvg) {
+            if (ns !== SVG_NS && !(inForeign && ns === HTML_NS)) { child.remove(); continue; }
+          } else {
+            if (ns && ns !== HTML_NS && ns !== SVG_NS) { child.remove(); continue; }
+          }
+          for (const attr of [...child.attributes]) {
+            const n = attr.name.toLowerCase();
+            const ln = (attr.localName || attr.name).toLowerCase();
+            const base = ln.includes(':') ? ln.slice(ln.lastIndexOf(':') + 1) : ln;
+            if (n.startsWith('on') || ln.startsWith('on') || base.startsWith('on') || base === 'srcdoc' || base === 'srcset' || base === 'data-plf' || base === 'data-plprobe') {
+              child.removeAttributeNode(attr);
+              continue;
+            }
+            if (base === 'style') {
+              const res = sanitizeSvgCss(attr.value, { allowKeyframes: false });
+              if (res.css) attr.value = res.css;
+              else {
+                child.removeAttributeNode(attr);
+                if (res.dropped) counts.strippedAttrs++;
+              }
+              continue;
+            }
+            if (URL_ATTRS.has(base) && isBadUrl(attr.value)) child.removeAttributeNode(attr);
+          }
+          if (tag === 'style') {
+            const res = sanitizeSvgCss(child.textContent, { allowKeyframes: true });
+            if (res.css) child.textContent = res.css;
+            else {
+              child.remove();
+              if (res.dropped) counts.strippedStyles++;
+            }
+            continue;
+          }
+          walk(child, inForeign || (ns === SVG_NS && tag === 'foreignobject'));
+        }
+      };
+      walk(root, false);
+    };
+    const parseSafe = (text, counts) => {
+      const xml = new DOMParser().parseFromString(text, 'image/svg+xml');
+      if (xml.documentElement && xml.documentElement.localName === 'svg' && xml.documentElement.namespaceURI === SVG_NS && !xml.querySelector('parsererror')) {
+        sanitize(xml, true, counts);
+        return [document.importNode(xml.documentElement, true)];
+      }
+      const doc = document.implementation.createHTMLDocument('');
+      doc.body.innerHTML = text;
+      sanitize(doc.body, false, counts);
+      return [...doc.body.childNodes].map(n => document.importNode(n, true));
+    };
+    return [...document.querySelectorAll('[data-include]')].map((el, i) => {
+      const ref = el.dataset.include, g = got[i];
+      const counts = { strippedStyles: 0, strippedAttrs: 0 };
+      if (!g) return { ref, ...counts };
+      if (g.text !== undefined) el.replaceChildren(...parseSafe(g.text, counts));
+      else el.textContent = 'MISSING ' + (g.shown || ref);
+      return { ref, ...counts };
+    });
+  })(${JSON.stringify(got)})`, { isolated: true });
+  for (const item of results) {
+    if (item.strippedStyles || item.strippedAttrs) {
+      const parts = [];
+      if (item.strippedStyles) parts.push(item.strippedStyles + ' <style> block' + (item.strippedStyles === 1 ? '' : 's'));
+      if (item.strippedAttrs) parts.push(item.strippedAttrs + ' style attribute' + (item.strippedAttrs === 1 ? '' : 's'));
+      const msg = 'stripped unsafe CSS from data-include "' + item.ref + '" (' + parts.join(' and ') + ')';
+      if (typeof onWarning === 'function') onWarning({ ref: item.ref, strippedStyles: item.strippedStyles, strippedAttrs: item.strippedAttrs, msg });
+      else console.error('warn  inlineIncludes: ' + msg);
+    }
+  }
+  return got.flatMap((g, i) => {
+    if (g.text !== undefined) return [];
+    const ref = results[i]?.ref ?? '';
+    return [{ ref, remote: g.error === "remote", shown: g.shown || ref }];
+  });
 }
 
 // deadline: a DevTools call fails after that many ms instead of waiting forever on a page that stalls Chrome. The tools
@@ -171,14 +313,19 @@ export async function launch({ noSandbox = false, env = process.env, deadline = 
   });
   // isolated: run in a world of the tools' own, sharing the page's DOM but none of its scripts' globals, so a page
   // script cannot watch or change what the expression does.
+  let isolatedCtx = null;
   const evaluate = async (expression, { isolated = false } = {}) => {
-    const contextId = isolated ? (await page("Page.createIsolatedWorld", { frameId: targetId, worldName: "page-layout" })).executionContextId : undefined;
+    let contextId;
+    if (isolated) {
+      if (!isolatedCtx) isolatedCtx = (await page("Page.createIsolatedWorld", { frameId: targetId, worldName: "page-layout" })).executionContextId;
+      contextId = isolatedCtx;
+    }
     const r = await page("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true, ...(contextId ? { contextId } : {}) });
     if (r.exceptionDetails) throw new Error("page error: " + (r.exceptionDetails.exception?.description || r.exceptionDetails.text));
     return r.result.value;
   };
   await page("Page.enable", {}, Infinity); await page("Runtime.enable", {}, Infinity);
-  const goto = async (url) => { const loaded = once("Page.loadEventFired", 60000); await page("Page.navigate", { url }); await loaded; };
+  const goto = async (url) => { isolatedCtx = null; const loaded = once("Page.loadEventFired", 60000); await page("Page.navigate", { url }); await loaded; };
   return { page, evaluate, goto, close, blocked, styleSheets, chromeMajor };
 }
 

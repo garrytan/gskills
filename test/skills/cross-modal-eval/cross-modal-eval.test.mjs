@@ -191,3 +191,232 @@ describe("cross-modal-eval: loop-2 hardening (receipt safety, provider/served co
     expect(() => planEvaluate({ task: TASK, files: [f], dimensions: "CORRECTNESS: right|CLARITY: clear", baseline: partialBase, roster, env: {} })).toThrow(/missing aggregate\.means score for dimension: CLARITY/);
   });
 });
+
+describe("cross-modal-eval (Crossfire): discovery, load-check, and offline end-to-end example", () => {
+  const REPO = join(import.meta.dir, "..", "..", "..");
+  const SKILL_DIR = join(REPO, "skills", "cross-modal-eval");
+
+  test("SKILL.md passes lib/load-check with zero unknown frontmatter keys and exposes Crossfire", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { readFrontmatter, KEYS } = await import("../../../lib/load-check.mjs");
+    const md = readFileSync(join(SKILL_DIR, "SKILL.md"), "utf8");
+    const fm = readFrontmatter(md);
+    expect(fm.present).toBe(true);
+    expect(fm.problems).toEqual([]);
+    expect(fm.data.name).toBe("cross-modal-eval");
+    for (const key of Object.keys(fm.data)) {
+      expect(Object.hasOwn(KEYS, key)).toBe(true);
+    }
+    expect(fm.data.description).toMatch(/^Crossfire\b/);
+    expect(fm.data.description).toContain("cross-modal-eval");
+    expect(fm.data.triggers).toContain("Crossfire this");
+    expect(fm.data.triggers).toContain("crossfire");
+    expect(fm.data.triggers).toContain("cross-model eval");
+    expect(fm.data.triggers).toContain("multi-model eval");
+    expect(md).toContain("# Crossfire (cross-modal-eval)");
+  });
+
+  test("standalone and full-catalog routing resolves Crossfire and legacy triggers while blocking Crossfire idioms", async () => {
+    const { cpSync, mkdirSync, readFileSync, rmSync } = await import("node:fs");
+    const { buildSkillIndex, catalogStatus, resolveSkills } = await import("../../../lib/core/resolver.js");
+    const root = mkdtempSync(join(tmpdir(), "cme-routing-"));
+    try {
+      const standaloneDir = join(root, "standalone");
+      const fullDir = join(root, "full");
+      mkdirSync(standaloneDir, { recursive: true });
+      mkdirSync(fullDir, { recursive: true });
+
+      const modes = JSON.parse(readFileSync(join(REPO, "brain-modes.json"), "utf8")).skills;
+      const expectedFull = Object.keys(modes).length;
+      const expectedStandalone = Object.values(modes).filter((m) => m.brain_mode !== "required").length;
+      expect(expectedFull).toBeGreaterThanOrEqual(175);
+      expect(expectedStandalone).toBeGreaterThanOrEqual(130);
+      for (const name of Object.keys(modes)) {
+        cpSync(join(REPO, "skills", name), join(fullDir, name), { recursive: true });
+        if (modes[name].brain_mode !== "required") {
+          cpSync(join(REPO, "skills", name), join(standaloneDir, name), { recursive: true });
+        }
+      }
+
+      const stateRoot = join(root, "state");
+      mkdirSync(stateRoot, { recursive: true });
+      const runtime = {
+        hostId: "gskills",
+        hostVersion: "1.0.0",
+        rebuildCommandPrefix: ["gskills"],
+        allowedRebuildPrefixes: ["gskills"],
+        paths: {
+          stateRoot,
+          configFile: join(stateRoot, "config.json"),
+          claudeUserSettings: join(root, ".claude", "settings.json"),
+          claudeManagedSettings: [],
+          claudeUserSkillsDir: join(root, ".claude", "skills"),
+          codexHooksFile: join(root, ".codex", "hooks.json"),
+          codexConfigFile: join(root, ".codex", "config.toml"),
+          codexManagedHooks: [],
+        },
+      };
+
+      await buildSkillIndex({ catalog: "standalone-test", harness: "codex", dirs: [standaloneDir] }, { runtime });
+      await buildSkillIndex({ catalog: "full-test", harness: "codex", dirs: [fullDir] }, { runtime });
+      expect((await catalogStatus("standalone-test", { runtime })).receipt.skill_count).toBe(expectedStandalone);
+      expect((await catalogStatus("full-test", { runtime })).receipt.skill_count).toBe(expectedFull);
+
+      const rows = readFileSync(join(SKILL_DIR, "routing-eval.jsonl"), "utf8")
+        .split(/\r?\n/)
+        .filter((l) => l.trim() && !l.trim().startsWith("//"))
+        .map((l) => JSON.parse(l));
+      const positives = rows.filter((r) => r.expected_skill === "cross-modal-eval");
+      const negativeControls = rows.filter(
+        (r) => r.expected_skill === null && r.intent !== "which AI lab makes the Gemini models",
+      );
+      expect(positives.length).toBeGreaterThanOrEqual(9);
+      expect(negativeControls.length).toBeGreaterThanOrEqual(5);
+
+      for (const catalog of ["standalone-test", "full-test"]) {
+        for (const row of positives) {
+          const { output } = await resolveSkills(
+            { message: row.intent, harness: "codex" },
+            { runtime, catalogs: [catalog], router: false },
+          );
+          const ids = (output.suggestions ?? []).map((s) => s.id);
+          expect(ids[0], catalog + " positive: " + row.intent).toBe("cross-modal-eval");
+        }
+        for (const row of negativeControls) {
+          const { output } = await resolveSkills(
+            { message: row.intent, harness: "codex" },
+            { runtime, catalogs: [catalog], router: false },
+          );
+          const ids = (output.suggestions ?? []).map((s) => s.id);
+          expect(ids, catalog + " negative: " + row.intent).not.toContain("cross-modal-eval");
+        }
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("working offline end-to-end example: CLI --plan preview + stubbed 3-lab evaluate receipt + forward baseline round", async () => {
+    const { spawnSync } = await import("node:child_process");
+    const { existsSync, readFileSync, rmSync } = await import("node:fs");
+    const tmp = mkdtempSync(join(tmpdir(), "cme-offline-example-"));
+    try {
+      const artifactPath = join(tmp, "onboarding-plan.md");
+      writeFileSync(
+        artifactPath,
+        [
+          "# Newcomer Setup Guide",
+          "",
+          "## Prerequisites",
+          "- Install Git and Node.js 22+.",
+          "",
+          "## Steps",
+          "1. Clone the repository and run `npm test`.",
+          "2. Confirm all unit tests exit with code 0.",
+        ].join("\n") + "\n",
+      );
+      const rosterPath = join(tmp, "models.json");
+      const exampleRoster = {
+        models: {
+          "stub-claude-1": { provider: "anthropic", label: "Lab A" },
+          "stub-gpt-1": { provider: "openai", label: "Lab B" },
+          "stub-gemini-1": { provider: "google", label: "Lab C" },
+        },
+        roles: { writer: "stub-claude-1" },
+        panel: ["stub-claude-1", "stub-gpt-1", "stub-gemini-1"],
+      };
+      writeFileSync(rosterPath, JSON.stringify(exampleRoster, null, 2));
+
+      const r1Path = join(tmp, "receipt-round-1.json");
+      const r2Path = join(tmp, "receipt-round-2.json");
+      const dimsSpec = "CORRECTNESS: commands work as written|COMPLETENESS: covers setup end to end|CLARITY: newcomer can follow without help";
+
+      // Step 1: real offline CLI --plan invocation with zero API keys (proves $0 / no-network preflight)
+      const cliEnv = { PATH: process.env.PATH || "", HOME: tmp, GSKILLS_MODELS_FILE: rosterPath };
+      const planRun = spawnSync(
+        process.execPath,
+        [
+          join(SKILL_DIR, "scripts", "eval.mjs"),
+          "--plan",
+          "--task",
+          TASK,
+          "--work",
+          artifactPath,
+          "--dimensions",
+          dimsSpec,
+          "--bar",
+          "7",
+          "--receipt",
+          r1Path,
+        ],
+        { env: cliEnv, encoding: "utf8" },
+      );
+      expect(planRun.status, planRun.stderr).toBe(1);
+      const plan = JSON.parse(planRun.stdout);
+      expect(plan.ok).toBe(false);
+      expect(plan.missing_keys).toEqual(["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"]);
+      expect(plan.calls).toBe(3);
+      expect(plan.judges.map((j) => j.provider)).toEqual(["anthropic", "openai", "google"]);
+      expect(plan.plan_sha256).toMatch(/^[0-9a-f]{64}$/);
+      expect(plan.artifact_sha256).toMatch(/^[0-9a-f]{64}$/);
+      expect(existsSync(r1Path)).toBe(false);
+
+      // Step 2: offline 3-lab evaluation using the verified plan digest and writing a 0600 receipt
+      const stubVerdict = (c, m, k) => JSON.stringify({
+        scores: {
+          CORRECTNESS: { score: c, feedback: "Step 1 runs npm test and checks exit code 0." },
+          COMPLETENESS: { score: m, feedback: "Lists prerequisites and verification step." },
+          CLARITY: { score: k, feedback: "Concise numbered commands for a newcomer." },
+        },
+        strongest: "Concrete verification command in Step 2.",
+        weakest: "Could mention troubleshooting if Node.js is outdated.",
+        improvements: ["Prerequisites: add node -v check command"],
+      });
+      const r1 = await evaluate({
+        task: TASK,
+        files: [artifactPath],
+        dimensions: dimsSpec,
+        bar: 7,
+        receipt: r1Path,
+        expectSha256: plan.artifact_sha256,
+        expectPlanSha256: plan.plan_sha256,
+        roster: exampleRoster,
+        env: {},
+        ask: async (id) => ({
+          ok: true,
+          served: id,
+          text: id === "stub-claude-1" ? stubVerdict(8, 8, 8) : id === "stub-gpt-1" ? stubVerdict(9, 8, 8) : stubVerdict(8, 7, 8),
+        }),
+      });
+      expect(r1.aggregate).toMatchObject({ complete: true, pass: true, failing: [] });
+      expect(r1.aggregate.overall).toBeGreaterThanOrEqual(8);
+      expect(r1.judges.map((j) => j.served)).toEqual(["stub-claude-1", "stub-gpt-1", "stub-gemini-1"]);
+      expect(r1.plan_sha256).toBe(plan.plan_sha256);
+      expect(r1.top_fixes).toHaveLength(3);
+      writeFileSync(r1Path, JSON.stringify(r1, null, 2) + "\n", { flag: "wx", mode: 0o600 });
+
+      // Step 3: revise artifact and verify forward comparison against --baseline receipt
+      writeFileSync(artifactPath, readFileSync(artifactPath, "utf8") + "3. Verify `node -v` prints v22 or newer.\n");
+      const r2 = await evaluate({
+        task: TASK,
+        files: [artifactPath],
+        dimensions: dimsSpec,
+        bar: 7,
+        receipt: r2Path,
+        baseline: r1Path,
+        roster: exampleRoster,
+        env: {},
+        ask: async (id) => ({
+          ok: true,
+          served: id,
+          text: stubVerdict(9, 9, 9),
+        }),
+      });
+      const comparison = compareBaseline(r2, r1);
+      expect(r2.aggregate).toMatchObject({ complete: true, pass: true, overall: 9, failing: [] });
+      expect(comparison.status).toBe("forward");
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});

@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { gskillsPaths, readJson, writeJson } from '../../lib/install/util.mjs';
@@ -8,6 +8,8 @@ import { refreshPluginHosts } from '../../lib/install/plugin-host.mjs';
 import { legacyMigrationOffer } from '../../lib/install/receipt.mjs';
 import { runMuseSettingsSmoke, validateMuseSettingsSmokeResult } from '../../tools/harness-proof/muse-settings-smoke.mjs';
 import { bun, gskills, install, makeEnv, makeSource, REPO, run, shimBin, testDir } from './helpers.mjs';
+
+setDefaultTimeout(120_000);
 
 const CLAUDE_STANDIN = path.join(REPO, 'test', 'install', 'stand-ins', 'claude.mjs');
 

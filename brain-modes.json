@@ -1305,6 +1305,31 @@
         "reason": null
       }
     },
+    "personalized-travel-atlas": {
+      "brain_mode": "optional",
+      "brain_ops": [
+        "read",
+        "write"
+      ],
+      "remote_status": "pass",
+      "remote_mcp": {
+        "supported": true,
+        "requires_gbrain_cli": false,
+        "required_ops": [
+          "search",
+          "get_page",
+          "edit_page",
+          "put_page"
+        ],
+        "optional_ops": [
+          "query",
+          "get_write_request"
+        ],
+        "requires_unconstrained_write": true,
+        "expected_after": null,
+        "reason": null
+      }
+    },
     "phonetic-name-guard": {
       "brain_mode": "optional",
       "brain_ops": [

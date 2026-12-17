@@ -2,13 +2,12 @@
 
 ## Optional local checks
 
-The layout and video checks are original scripts. The optional rendered
-sample uses a browser already on the host. The encoder probe asks the
-host media encoder for its feature lists. Neither tool is bundled.
+The local CSS and video checks are original scripts. The encoder probe asks the
+host media encoder for its feature lists and does not bundle any encoder binary.
 
 ## GBrain
 
-These folders and files are copied unchanged from GBrain (https://github.com/garrytan/gbrain), release v0.60.833.0, and are covered by GBrain's licence below:
+These folders and files are copied unchanged from GBrain (https://github.com/garrytan/gbrain), release v0.60.849.0, and are covered by GBrain's licence below:
 
 - `skills/academic-verify/`
 - `skills/article-enrichment/`

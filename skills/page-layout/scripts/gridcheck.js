@@ -78,7 +78,8 @@
       const off = ls.filter(l => offBase(l.base - pr.top) > tol);
       st.linesOnGrid += ls.length - off.length;
       if (lh && Math.abs(lh - L) > 0.2 && ls.length > 1) {
-        const ok = [1, 2, 3].some(q => { const p = lh * q / L; return Math.abs(p - Math.round(p)) < 0.02; });
+        const mults = g.preset === 'swiss-editorial' ? [1, 2, 3, 4] : [1, 2, 3];
+        const ok = mults.some(q => { const p = lh * q / L; return Math.abs(p - Math.round(p)) < 0.02; });
         if (!ok) { add('grid-leading', el, 'its leading is ' + (lh * PT).toFixed(2) + ' pt on a ' + (L * PT).toFixed(2) + ' pt grid, so its lines never come back to the baseline grid; use a leading that does (grid.mjs lists them)', pnum); mark(el, 'grid-leading'); continue; }
         if (off.length === ls.length) { add('grid-baseline', el, 'none of its lines sits on the baseline grid (the nearest is ' + (Math.min(...ls.map(l => offBase(l.base - pr.top))) * PT).toFixed(1) + ' pt off); put it on whole lines, for example with class sit', pnum); mark(el, 'grid-baseline'); }
         continue;

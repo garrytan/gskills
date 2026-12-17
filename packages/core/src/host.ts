@@ -31,6 +31,8 @@ export interface HostRuntimeData {
   readonly hermesPathRouted?: boolean;
   readonly pathRouted?: boolean;
   readonly hiddenSkills?: readonly string[];
+  /** Whether this host's rebuild adapter supports on-demand project-scope catalog builds (--scope project). Defaults to hostId !== 'gskills'. */
+  readonly supportsProjectCatalogBuild?: boolean;
   readonly hostVersion: string;
   readonly hostCommit?: string | null;
   readonly rebuildCommandPrefix: readonly string[];

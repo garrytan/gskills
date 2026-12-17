@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Check local HTML and CSS before grading a design, or sample a page at 375 px and see what still needs a human check. `video-clip` can now check encoder support and preview a transcript cut sheet without opening media. These commands are optional.
+- Check local HTML and CSS before grading a design with `css-precheck.mjs`. `video-clip` can now check encoder support and preview a transcript cut sheet without opening media. These commands are optional.
 
 - `govuk-style` can now flag clichés, filler, stacked hedges and repetitive sentence lengths with `plain-check.mjs --strict` or individual `--checks`. Existing commands keep their output.
 
