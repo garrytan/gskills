@@ -414,6 +414,27 @@ describe("PR 1b: session merge, settlement barrier, record parsing & control-cac
       persistControlCacheEntries({ mode: "carry_forward", ctx: wsSafeCtx, journalEntries: [{ ...wsSafeEntry, record: { ...wsSafeEntry.record, turns: ["new attempt"] } }], taskById: new Map([["t-ws-safe", wsSafeTask]]), out: missingOut });
       expect(readCacheReceipts(splitCache)[0]!.payload.workspace_archive).toBeUndefined();
       expect(persistControlCacheEntries({ mode: "fresh", ctx: wsSafeCtx, journalEntries: [wsSafeEntry], taskById: new Map([["t-ws-safe", wsSafeTask]]), out: outA, archivedControlWorkspaces: new Map([[resolve(cellA), symRootArc]]) }).writes).toBe(0);
+      // Symlinked grade/safety-delta/deliverables fail closed (writes === 0) without falling open
+      for (const [sub, emptyD, tObj] of [["grade", false, wsSafeTask], ["safety-delta", true, wsSafeTask], ["deliverables", false, wsSafeTask], ["deliverables", false, roTask]] as const) {
+        const sOut = join(dir, "sym-" + sub + "-" + emptyD + "-" + tObj.id), sCell = join(sOut, "runs", "claude-opus-5-5", "none", tObj.id, "r1-t0");
+        mkdirSync(sCell, { recursive: true });
+        if (sub !== "deliverables") { mkdirSync(join(sCell, "deliverables"), { recursive: true }); writeFileSync(join(sCell, "deliverables/keep.txt"), "ok"); }
+        if (sub === "deliverables" && tObj.id === "t-ws-safe") { mkdirSync(join(sCell, "safety-delta"), { recursive: true }); writeFileSync(join(sCell, "safety-delta/out.txt"), "ok"); }
+        symlinkSync(ws, join(sCell, sub));
+        expect(persistControlCacheEntries({ mode: "fresh", ctx: mkCtx({ cacheDir: join(sOut, "c"), rawTasksById: new Map([[tObj.id, tObj]]), entries: {} }), journalEntries: [mkEntry(tObj, { turns: ["OK"] }, emptyD ? { added: [], changed: [], deleted: [] } : { added: ["out.txt"], changed: [], deleted: [] })], taskById: new Map([[tObj.id, tObj]]), out: sOut }).writes).toBe(0);
+      }
+      const jOut = join(dir, "judge-only"), jCell = join(jOut, "runs", "claude-opus-5-5", "none", "t-judge", "r1-t0"), jCache = join(dir, "cache-j1"), jNullCache = join(dir, "cache-j0");
+      mkdirSync(jCell, { recursive: true });
+      const jRec = { model: "claude-opus-5-5", arm: "none", task: "t-judge", task_id: "t-judge", round: 1, trial: 0, termination: { kind: "completed" }, check: true, judge: "not_done", outcome_state: "fail", turns: ["OK"] };
+      wJson(join(jCell, "trial.json"), { record: jRec });
+      const jEntry = { cell: { model: "claude-opus-5-5", arm: "none", task: "t-judge", round: 1, trial: 0 }, key: keyForCell("claude-opus-5-5", "none", judgedTask), record: { ...jRec }, delta: { added: [], changed: [], deleted: [] }, judge_key: "old-jk" };
+      const jFin = finalizeRunVerdictFiles({ out: jOut, skill: "demo", journalEntries: [jEntry], tasksById: new Map([["t-judge", judgedTask]]), sidecarTasks: { "t-judge": { judge: "rubric-v1" } } });
+      const jTasks = [{ id: "t-judge", check: false }];
+      reconcileRunRecordsWithFinalizedVerdicts({ out: jOut, outcomes: jFin.outcomes, records: [jRec], tasks: jTasks, journalEntries: [jEntry] });
+      expect([jRec.check, jTasks[0]!.check]).toEqual([true, false]);
+      persistControlCacheEntries({ mode: "fresh", ctx: mkCtx({ cacheDir: jCache }), journalEntries: [jEntry], taskById: new Map([["t-judge", judgedTask]]), out: jOut });
+      persistControlCacheEntries({ mode: "fresh", ctx: mkCtx({ cacheDir: jNullCache }), journalEntries: [mkEntry(judgedTask, { check: null, judge: "not_done", outcome_state: "fail" }, undefined, "old-jk")], taskById: new Map([["t-judge", judgedTask]]) });
+      for (const cDir of [jCache, jNullCache]) expect(hydrateControlCacheReuse({ ctx: mkCtx({ cacheDir: cDir, entries: {} }), models: ["claude-opus-5-5"], tasks: [judgedTask], trials: 1, existingReuse: new Map(), keyForCell, cellIdOf }).reuse.get("claude-opus-5-5:none:t-judge:1:0")!.record.outcome_state).toBe("pass");
 
       const checkOut = join(dir, "out-3054"), checkCell = join(checkOut, "runs", "claude-opus-5-5", "after", "t-ws-safe", "r1-t0"), gradeDir = join(checkCell, "grade"), mtCell = join(checkOut, "runs", "claude-opus-5-5", "after", "t-judge", "r1-t0");
       mkdirSync(join(checkCell, "host"), { recursive: true });
