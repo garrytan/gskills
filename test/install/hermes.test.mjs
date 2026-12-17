@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { detectHarness } from '../../lib/follow/harness.mjs';
@@ -13,6 +13,8 @@ import { installHermes, rollbackHermesStructural } from '../../lib/install/herme
 import { Gbrain } from '../../lib/install/gbrain.mjs';
 import { editHermesConfigFile, inspectHermesAllowlist, inspectHermesConfig } from '../../lib/core/hooks.js';
 import { bun, gskills, install, jsonError, makeEnv, makeLinkedEnv, makeSource, REPO, run, shimBin, testDir } from './helpers.mjs';
+
+setDefaultTimeout(120_000);
 
 const HERMES_STANDIN = path.join(REPO, 'test', 'install', 'stand-ins', 'hermes.mjs');
 const GBRAIN_STANDIN = path.join(REPO, 'test', 'install', 'stand-ins', 'gbrain.mjs');

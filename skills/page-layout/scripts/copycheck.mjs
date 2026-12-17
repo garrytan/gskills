@@ -59,7 +59,7 @@ try {
       }
       return s;
     }).join(" ");
-  })(` + JSON.stringify(sel) + ')');
+  })(` + JSON.stringify(sel) + ')', { isolated: true });
 } finally { await b.close(); }
 if (!text.trim()) { console.error('no text found in ' + sel); process.exit(2); }
 const pageN = spaced(text), pageLower = spaced(text.toLowerCase());
