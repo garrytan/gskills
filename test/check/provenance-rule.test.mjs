@@ -967,7 +967,7 @@ describe('provenance CI rule, Schema v1 validation, redaction, and inspect.mjs',
       const numTextOut = [];
       const rcNum = runInspect(['demo', '--root', root, '--diff'], { out: (s) => numTextOut.push(s), err: () => {} });
       expect(rcNum).toBe(0);
-      expect(numTextOut.join('')).toContain('STALE skill_sha256: stamped=12345');
+      expect(numTextOut.join('')).toContain('STALE skill_sha256: stamped=<invalid-digest>');
     }
 
     // E. Transitive closure: optional -> required missing does NOT fail A, while broken symlink target on disk fails closed
@@ -996,6 +996,105 @@ describe('provenance CI rule, Schema v1 validation, redaction, and inspect.mjs',
       const clBroken = computeClosureDigests(root, 'demo');
       expect(clBroken.ok).toBe(false);
       expect(clBroken.code).toBe(PROVENANCE_CODES.IO);
+    }
+
+    // F. Pass 2 regressions: duplicate JSON keys + shadowed secret, --diff secret redaction, --for-run skill_md_sha256,
+    //    .ts grader helper scanning, non-relative credential URL redaction, malformed composes detail, symlinked coverage/, and task DoS caps
+    {
+      const root = buildValidEvalFixtureTree();
+      const { doc: rec } = stampValidProvenance(root, 'demo');
+      const fakeTok = ['sk', 'ant', 'api03', 'ShadowedSecret1234567890ABCDEF'].join('-');
+
+      // 1. Duplicate JSON key shadowing a secret -> rejected with BOTH SENSITIVE and JSON without echoing secret
+      const dupJson = '{"schema_version":1,"authored_by":"' + fakeTok + '","authored_by":"human","updated_at":"2026-12-17"}\n';
+      fs.writeFileSync(path.join(root, 'provenance', 'demo.json'), dupJson);
+      const dupRes = readAndValidateProvenanceFile(root, 'demo', { nowUtc: fixedNow });
+      expect(dupRes.ok).toBe(false);
+      expect(dupRes.errors.some((e) => e.code === PROVENANCE_CODES.SENSITIVE)).toBe(true);
+      expect(dupRes.errors.some((e) => e.code === PROVENANCE_CODES.JSON && e.message.includes('duplicate object key'))).toBe(true);
+      expect(JSON.stringify(dupRes.errors)).not.toContain(fakeTok);
+
+      // 2. inspect --diff never echoes raw secret placed in eval.skill_sha256 (JSON or text)
+      fs.writeFileSync(path.join(root, 'provenance', 'demo.json'), JSON.stringify({ ...rec, eval: { ...rec.eval, skill_sha256: fakeTok } }) + '\n');
+      const diffJsonOut = [];
+      expect(runInspect(['demo', '--root', root, '--diff', '--json'], { out: (s) => diffJsonOut.push(s), err: () => {} })).toBe(0);
+      expect(diffJsonOut.join('')).not.toContain(fakeTok);
+      expect(diffJsonOut.join('')).toContain('<invalid-digest>');
+      const diffTxtOut = [];
+      expect(runInspect(['demo', '--root', root, '--diff'], { out: (s) => diffTxtOut.push(s), err: () => {} })).toBe(0);
+      expect(diffTxtOut.join('')).not.toContain(fakeTok.slice(0, 10));
+      expect(diffTxtOut.join('')).toContain('stamped=<invalid-digest>');
+
+      // 3. inspect --for-run verifies call.skill_md_sha256 and rejects missing/empty skill
+      const suiteNow = computeSuiteDigests(root, 'demo');
+      const manPath = path.join(root, 'gskills-arms.json');
+      fs.writeFileSync(manPath, JSON.stringify({
+        call: {
+          skill: 'demo',
+          skill_md_sha256: 'a'.repeat(64),
+          grader_lock: {
+            precheck_sha256: suiteNow.grader_tree_sha256,
+            raw_tasks_sha256: suiteNow.tasks_sha256,
+            sidecar_sha256: suiteNow.sidecar_sha256,
+          },
+        },
+      }) + '\n');
+      const badSkillMdOut = [];
+      expect(runInspect(['demo', '--root', root, '--for-run', manPath, '--json'], { out: (s) => badSkillMdOut.push(s), err: () => {} })).toBe(1);
+      expect(JSON.parse(badSkillMdOut.join('')).error.code).toBe('GSKILLS_PROVENANCE_INSPECT_MANIFEST_MISMATCH');
+
+      // Missing call.skill is also rejected
+      fs.writeFileSync(manPath, JSON.stringify({
+        call: {
+          grader_lock: {
+            precheck_sha256: suiteNow.grader_tree_sha256,
+            raw_tasks_sha256: suiteNow.tasks_sha256,
+            sidecar_sha256: suiteNow.sidecar_sha256,
+          },
+        },
+      }) + '\n');
+      const missingSkillOut = [];
+      expect(runInspect(['demo', '--root', root, '--for-run', manPath, '--json'], { out: (s) => missingSkillOut.push(s), err: () => {} })).toBe(1);
+      expect(JSON.parse(missingSkillOut.join('')).error.code).toBe('GSKILLS_PROVENANCE_INSPECT_MANIFEST_MISMATCH');
+
+      // 4. .ts grader helper undergoes transitive hashing & dynamic import checks
+      fs.mkdirSync(path.join(root, 'lib'), { recursive: true });
+      fs.writeFileSync(path.join(root, 'lib', 'ts-dep.mjs'), 'export const val = 1;\n');
+      fs.writeFileSync(path.join(root, 'skills', 'demo', 'evals', 'helper.ts'), 'import { val } from "../../../lib/ts-dep.mjs";\nexport const x: number = val;\n');
+      fs.writeFileSync(path.join(root, 'skills', 'demo', 'evals', 'precheck.mjs'), 'import { x } from "./helper.ts";\nconsole.log(x);\n');
+      const tsSuite = computeSuiteDigests(root, 'demo');
+      expect(tsSuite.available, JSON.stringify(tsSuite)).toBe(true);
+      expect(tsSuite.files.some((f) => f.path === 'lib/ts-dep.mjs')).toBe(true);
+
+      // 5. Non-relative credential URL import does not echo credentials in reason
+      const credUrl = 'https://user:' + fakeTok + '@example.invalid/mod.mjs';
+      fs.writeFileSync(path.join(root, 'skills', 'demo', 'evals', 'precheck.mjs'), 'import mod from "' + credUrl + '";\nconsole.log(mod);\n');
+      const credSuite = computeSuiteDigests(root, 'demo');
+      expect(credSuite.available).toBe(false);
+      expect(credSuite.reason).not.toContain(fakeTok);
+
+      // 6. Malformed composes frontmatter renders actual error text (never "(undefined)")
+      fs.writeFileSync(path.join(root, 'skills', 'demo', 'SKILL.md'), '---\nname: demo\ndescription: Bad composes.\ncomposes: 123\n---\n\n# Demo\n');
+      const badComp = computeClosureDigests(root, 'demo');
+      expect(badComp.ok).toBe(false);
+      expect(badComp.reason).not.toContain('(undefined)');
+
+      // 7. Symlinked coverage/ directory fails closed with LOCKED_REGISTRY
+      const symCovRoot = makeTmp('gskills-prov-symcov-');
+      try {
+        const extDir = path.join(symCovRoot, 'outside');
+        const repoDir = path.join(symCovRoot, 'repo');
+        fs.mkdirSync(extDir, { recursive: true });
+        fs.mkdirSync(path.join(repoDir, 'skills', 'demo'), { recursive: true });
+        fs.writeFileSync(path.join(extDir, 'gbrain-skills.json'), JSON.stringify({ skills: { a: { disposition: 'move' } } }));
+        fs.symlinkSync(extDir, path.join(repoDir, 'coverage'));
+        fs.writeFileSync(path.join(repoDir, 'gskills.json'), CONTRACT);
+        fs.writeFileSync(path.join(repoDir, 'skills', 'demo', 'SKILL.md'), '---\nname: demo\ndescription: Clean.\n---\n\n# Demo\n');
+        const symRes = check(repoDir, { only: ['provenance'] });
+        expect(symRes.findings.some((f) => f.code === PROVENANCE_CODES.LOCKED_REGISTRY)).toBe(true);
+      } finally {
+        fs.rmSync(symCovRoot, { recursive: true, force: true });
+      }
     }
   });
 });

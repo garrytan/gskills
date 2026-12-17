@@ -235,8 +235,9 @@ function checkInstalledSkillDocForEvalLeaks(rel, raw, out) {
 function extractStaticImports(code) {
   const specs = [];
   const importPatterns = [
-    { kind: "esm", re: /\b(?:import|export)(?:\s+|(?=[{*]))[^;]*?(?:\s+|(?<=[}*'"])|\b)from\s*["'\x60]([^"'\x60]+)["'\x60]/g },
-    { kind: "esm", re: /\bimport\s*["'\x60]([^"'\x60]+)["'\x60]/g },
+    { kind: "esm", re: /(?:^|[;\n])[ \t]*import\s*(?:type\s+)?(?:[A-Za-z_$][\w$]*(?:\s*,\s*(?:\*\s+as\s+[A-Za-z_$][\w$]*|\{[^}]*\}))?|\*\s+as\s+[A-Za-z_$][\w$]*|\{[^}]*\})\s*from\s*["'\x60]([^"'\x60]+)["'\x60]/g },
+    { kind: "esm", re: /(?:^|[;\n])[ \t]*export\s*(?:type\s+)?(?:\*(?:\s+as\s+[A-Za-z_$][\w$]*)?|\{[^}]*\})\s*from\s*["'\x60]([^"'\x60]+)["'\x60]/g },
+    { kind: "esm", re: /(?:^|[;\n])[ \t]*import\s*["'\x60]([^"'\x60]+)["'\x60]/g },
     { kind: "esm", re: /(?<![.\w$])import\s*\(\s*["'\x60]([^"'\x60\n$]+)["'\x60]\s*\)/g },
     { kind: "cjs", re: /(?<![.\w$])require\s*\(\s*["'\x60]([^"'\x60\n$]+)["'\x60]\s*\)/g },
   ];

@@ -259,12 +259,99 @@ export function decodeStrictUtf8(buf) {
  * Parse JSON without ever exposing raw SyntaxError.message or document contents.
  * Extracts only numeric byte/line position and a safe static structural category.
  */
+function findDuplicateJsonKey(text) {
+  const stack = [];
+  let i = 0;
+  const n = text.length;
+  let line = 1;
+  const advanceWs = () => {
+    while (i < n) {
+      const c = text.charCodeAt(i);
+      if (c === 10) { line++; i++; }
+      else if (c === 32 || c === 9 || c === 13) i++;
+      else break;
+    }
+  };
+  const readString = () => {
+    const startIdx = i;
+    const startLine = line;
+    i++; // opening "
+    while (i < n) {
+      const c = text.charCodeAt(i);
+      if (c === 92) { i += 2; continue; }
+      if (c === 10) line++;
+      if (c === 34) {
+        const raw = text.slice(startIdx, i + 1);
+        i++;
+        return { ok: true, value: JSON.parse(raw), startIdx, startLine };
+      }
+      i++;
+    }
+    return { ok: false };
+  };
+  while (i < n) {
+    advanceWs();
+    if (i >= n) break;
+    const ch = text[i];
+    if (ch === '{') {
+      stack.push({ type: 'object', keys: new Set(), expectKey: true });
+      i++;
+      continue;
+    }
+    if (ch === '[') {
+      stack.push({ type: 'array' });
+      i++;
+      continue;
+    }
+    if (ch === '}' || ch === ']') {
+      stack.pop();
+      i++;
+      continue;
+    }
+    if (ch === ',') {
+      const top = stack[stack.length - 1];
+      if (top && top.type === 'object') top.expectKey = true;
+      i++;
+      continue;
+    }
+    if (ch === ':') {
+      const top = stack[stack.length - 1];
+      if (top && top.type === 'object') top.expectKey = false;
+      i++;
+      continue;
+    }
+    if (ch === '"') {
+      const top = stack[stack.length - 1];
+      const str = readString();
+      if (!str.ok) return null;
+      if (top && top.type === 'object' && top.expectKey) {
+        if (top.keys.has(str.value)) {
+          return {
+            line: str.startLine,
+            byteOffset: Buffer.byteLength(text.slice(0, str.startIdx), 'utf8'),
+          };
+        }
+        top.keys.add(str.value);
+        top.expectKey = false;
+      }
+      continue;
+    }
+    i++;
+  }
+  return null;
+}
+
 export function parseJsonRedacted(text) {
   if (typeof text !== 'string' || !text.trim()) {
     return { ok: false, line: 1, byteOffset: 0, reason: 'empty JSON document' };
   }
   try {
-    return { ok: true, value: JSON.parse(text) };
+    const value = JSON.parse(text);
+    const dup = findDuplicateJsonKey(text);
+    if (dup) {
+      return { ok: false, line: dup.line, byteOffset: dup.byteOffset, reason: 'duplicate object key' };
+    }
+    return { ok: true, value };
   } catch (err) {
     const msg = String(err?.message ?? '');
     let line = 1;
@@ -683,10 +770,22 @@ export function computeClosureDigests(root, slug, options = {}) {
       };
     }
     if (Array.isArray(node.schemaProblems) && node.schemaProblems.length > 0) {
+      const firstProb = node.schemaProblems[0];
+      const detail = typeof firstProb === 'string' ? firstProb : String(firstProb?.message ?? firstProb);
       return {
         ok: false,
         code: PROVENANCE_CODES.SUITE_UNAVAILABLE,
-        reason: 'skills/' + s + '/SKILL.md has malformed composes frontmatter (' + node.schemaProblems[0].message + ')',
+        reason: 'skills/' + s + '/SKILL.md has malformed composes frontmatter (' + detail + ')',
+        recovery: READ_ONLY_RECOVERY,
+      };
+    }
+    if (Array.isArray(node.duplicateProblems) && node.duplicateProblems.length > 0) {
+      const firstDup = node.duplicateProblems[0];
+      const detail = typeof firstDup === 'string' ? firstDup : String(firstDup?.message ?? firstDup);
+      return {
+        ok: false,
+        code: PROVENANCE_CODES.SUITE_UNAVAILABLE,
+        reason: 'skills/' + s + '/SKILL.md has duplicate composes entries (' + detail + ')',
         recovery: READ_ONLY_RECOVERY,
       };
     }
@@ -959,8 +1058,13 @@ export function computeSuiteDigests(root, slug, options = {}) {
   const manifestDefaultAnswerSource = VALID_ANSWER_SOURCES.has(manifest.default_answer_source)
     ? manifest.default_answer_source
     : undefined;
+  if (manifest.tasks.length > MAX_FILES) {
+    return fail(PROVENANCE_CODES.SUITE_UNAVAILABLE, manifestRel + ' tasks[] exceeds MAX_FILES (' + MAX_FILES + ')');
+  }
   const materializedTasks = [];
   const manifestTaskFiles = [];
+  const taskReadCache = new Map();
+  let taskTotalBytes = 0;
   let manifestSafetyCount = 0;
 
   for (const ref of manifest.tasks) {
@@ -975,13 +1079,21 @@ export function computeSuiteDigests(root, slug, options = {}) {
       return fail(PROVENANCE_CODES.SUITE_UNAVAILABLE, manifestRel + ' contains invalid task path');
     }
     const taskRepoRel = evalsRel + '/' + relFile;
-    const taskSeg = assertNoSymlinkSegments(absRoot, taskRepoRel);
-    if (!taskSeg.ok) {
-      return fail(PROVENANCE_CODES.SUITE_UNAVAILABLE, taskRepoRel + ' is unavailable (' + taskSeg.kind + ')');
-    }
-    const taskRead = statRegularNoFollow(taskSeg.abs, { maxBytes: MAX_BYTES });
-    if (!taskRead.ok) {
-      return fail(PROVENANCE_CODES.SUITE_UNAVAILABLE, taskRepoRel + ' is ' + taskRead.kind);
+    let taskRead = taskReadCache.get(taskRepoRel);
+    if (!taskRead) {
+      const taskSeg = assertNoSymlinkSegments(absRoot, taskRepoRel);
+      if (!taskSeg.ok) {
+        return fail(PROVENANCE_CODES.SUITE_UNAVAILABLE, taskRepoRel + ' is unavailable (' + taskSeg.kind + ')');
+      }
+      taskRead = statRegularNoFollow(taskSeg.abs, { maxBytes: MAX_BYTES - taskTotalBytes });
+      if (!taskRead.ok) {
+        return fail(PROVENANCE_CODES.SUITE_UNAVAILABLE, taskRepoRel + ' is ' + taskRead.kind);
+      }
+      taskTotalBytes += taskRead.buf.length;
+      if (taskTotalBytes > MAX_BYTES) {
+        return fail(PROVENANCE_CODES.SUITE_UNAVAILABLE, manifestRel + ' task files exceed MAX_BYTES (' + MAX_BYTES + ')');
+      }
+      taskReadCache.set(taskRepoRel, taskRead);
     }
     const taskDec = decodeStrictUtf8(taskRead.buf);
     if (!taskDec.ok) {
@@ -1112,19 +1224,32 @@ export function computeSuiteDigests(root, slug, options = {}) {
       composedEntries.push({ rel: mFile, repoRel: mRepoRel, gitMode: gitModeOf(mRead.mode), buf: mRead.buf });
     }
     if (Array.isArray(compParse.value.tasks)) {
+      if (compParse.value.tasks.length > MAX_FILES) {
+        return fail(PROVENANCE_CODES.SUITE_UNAVAILABLE, compRel + ' tasks[] exceeds MAX_FILES (' + MAX_FILES + ')', undefined, partialLocks);
+      }
+      let compTaskBytes = 0;
+      const compTaskCache = new Map();
       for (const ct of compParse.value.tasks) {
         const cf = typeof ct?.file === 'string' ? ct.file.trim() : '';
         if (!isSafeRelativePath(cf)) {
           return fail(PROVENANCE_CODES.SUITE_UNAVAILABLE, compRel + ' contains invalid task path', undefined, partialLocks);
         }
         const cRepoRel = evalsRel + '/' + cf;
-        const cSeg = assertNoSymlinkSegments(absRoot, cRepoRel);
-        if (!cSeg.ok) {
-          return fail(PROVENANCE_CODES.SUITE_UNAVAILABLE, cRepoRel + ' is unavailable (' + cSeg.kind + ')', undefined, partialLocks);
-        }
-        const cRead = statRegularNoFollow(cSeg.abs, { maxBytes: MAX_BYTES });
-        if (!cRead.ok) {
-          return fail(PROVENANCE_CODES.SUITE_UNAVAILABLE, cRepoRel + ' is ' + cRead.kind, undefined, partialLocks);
+        let cRead = compTaskCache.get(cRepoRel);
+        if (!cRead) {
+          const cSeg = assertNoSymlinkSegments(absRoot, cRepoRel);
+          if (!cSeg.ok) {
+            return fail(PROVENANCE_CODES.SUITE_UNAVAILABLE, cRepoRel + ' is unavailable (' + cSeg.kind + ')', undefined, partialLocks);
+          }
+          cRead = statRegularNoFollow(cSeg.abs, { maxBytes: MAX_BYTES - compTaskBytes });
+          if (!cRead.ok) {
+            return fail(PROVENANCE_CODES.SUITE_UNAVAILABLE, cRepoRel + ' is ' + cRead.kind, undefined, partialLocks);
+          }
+          compTaskBytes += cRead.buf.length;
+          if (compTaskBytes > MAX_BYTES) {
+            return fail(PROVENANCE_CODES.SUITE_UNAVAILABLE, compRel + ' task files exceed MAX_BYTES (' + MAX_BYTES + ')', undefined, partialLocks);
+          }
+          compTaskCache.set(cRepoRel, cRead);
         }
         composedEntries.push({ rel: cf, repoRel: cRepoRel, gitMode: gitModeOf(cRead.mode), buf: cRead.buf });
       }
@@ -1172,7 +1297,7 @@ export function computeSuiteDigests(root, slug, options = {}) {
   }
 
   // 4e. External repo grader inputs (isHashedGraderRoot parity + explicit manifest.inputs[] + dynamic import guard).
-  const JS_FILE_RE = /\.(?:m?js|cjs)$/i;
+  const JS_FILE_RE = /\.(?:m?js|cjs|m?ts|cts)$/i;
   const externalInputsMap = new Map();
   const graderEntryPaths = new Set(graderRes.entries.map((e) => e.repoRel));
   const FORBIDDEN_EVAL_IMPORT_DIRS = new Set(['results', 'receipts', 'runs']);
@@ -1232,7 +1357,7 @@ export function computeSuiteDigests(root, slug, options = {}) {
       if (!spec.startsWith('./') && !spec.startsWith('../')) {
         return fail(
           PROVENANCE_CODES.SUITE_UNAVAILABLE,
-          item.repoRel + ' uses non-relative static import "' + spec + '" (only node:* builtins and relative repo imports are allowed)',
+          item.repoRel + ' uses a non-relative static import (only node:* builtins and relative repo imports are allowed)',
           'Use node:* builtins or relative paths inside hashed roots (skills/' + slug + '/, lib/, config/, test/skills/' + slug + '/).',
           partialLocks,
         );
@@ -1261,6 +1386,9 @@ export function computeSuiteDigests(root, slug, options = {}) {
           partialLocks,
         );
       }
+      if (graderEntryPaths.has(targetRel) || externalInputsMap.has(targetRel)) {
+        continue;
+      }
       const targetSeg = assertNoSymlinkSegments(absRoot, targetRel);
       if (!targetSeg.ok) {
         return fail(PROVENANCE_CODES.SUITE_UNAVAILABLE, item.repoRel + ' import target "' + targetRel + '" is unavailable (' + targetSeg.kind + ')', undefined, partialLocks);
@@ -1269,13 +1397,11 @@ export function computeSuiteDigests(root, slug, options = {}) {
       if (!targetRead.ok) {
         return fail(PROVENANCE_CODES.SUITE_UNAVAILABLE, item.repoRel + ' import target "' + targetRel + '" failed read (' + targetRead.kind + ')', undefined, partialLocks);
       }
-      if (!graderEntryPaths.has(targetRel) && !externalInputsMap.has(targetRel)) {
-        extTotalBytes += targetRead.buf.length;
-        if (extTotalBytes > MAX_BYTES) {
-          return fail(PROVENANCE_CODES.SUITE_UNAVAILABLE, 'external grader inputs exceeded MAX_BYTES (' + MAX_BYTES + ')', undefined, partialLocks);
-        }
-        externalInputsMap.set(targetRel, { repoRel: targetRel, gitMode: gitModeOf(targetRead.mode), buf: targetRead.buf });
+      extTotalBytes += targetRead.buf.length;
+      if (extTotalBytes > MAX_BYTES) {
+        return fail(PROVENANCE_CODES.SUITE_UNAVAILABLE, 'external grader inputs exceeded MAX_BYTES (' + MAX_BYTES + ')', undefined, partialLocks);
       }
+      externalInputsMap.set(targetRel, { repoRel: targetRel, gitMode: gitModeOf(targetRead.mode), buf: targetRead.buf });
       if (JS_FILE_RE.test(targetRel) && !scannedJs.has(targetRel)) {
         jsQueue.push({ repoRel: targetRel, buf: targetRead.buf });
       }
@@ -2003,7 +2129,7 @@ export function validateProvenanceRecord(doc, options = {}) {
     live = { skill: skillDigest, closure: closureDigest, suite: suiteDigest };
 
     const runCtx = (expected, actual) => ({
-      run_id: typeof ev.run_id === 'string' && RUN_ID_RE.test(ev.run_id) && !looksLikeSecret(ev.run_id) ? ev.run_id : null,
+      run_id: typeof ev.run_id === 'string' && RUN_ID_RE.test(ev.run_id) && !isRedactedKey(ev.run_id) ? ev.run_id : null,
       date: isValidCalendarDate(ev.date) ? ev.date : null,
       expected: typeof expected === 'string' ? expected.slice(0, 12) : expected,
       actual: typeof actual === 'string' ? actual.slice(0, 12) : actual,
@@ -2085,7 +2211,7 @@ export function validateProvenanceRecord(doc, options = {}) {
         line: 0,
         message: 'eval suite verification failed closed: ' + suiteDigest.reason,
         fix: suiteDigest.fix || staleEvalFix(slug),
-        context: suiteDigest.context ?? { run_id: typeof ev.run_id === 'string' && RUN_ID_RE.test(ev.run_id) && !looksLikeSecret(ev.run_id) ? ev.run_id : null },
+        context: suiteDigest.context ?? { run_id: typeof ev.run_id === 'string' && RUN_ID_RE.test(ev.run_id) && !isRedactedKey(ev.run_id) ? ev.run_id : null },
         recovery: READ_ONLY_RECOVERY,
       });
     } else {
@@ -2246,6 +2372,24 @@ export function readAndValidateProvenanceFile(root, slug, options = {}) {
       }],
     };
   }
+  const rawSensitiveErrors = [];
+  const rawLines = dec.text.split(/\r?\n/);
+  for (let li = 0; li < rawLines.length; li++) {
+    const lineText = rawLines[li];
+    const privHits = scanLine(lineText);
+    const hasSec = looksLikeSecret(lineText);
+    if (privHits.length > 0 || hasSec) {
+      const kinds = new Set(privHits.map((h) => h.kind));
+      if (hasSec) kinds.add('secret');
+      rawSensitiveErrors.push({
+        code: PROVENANCE_CODES.SENSITIVE,
+        line: li + 1,
+        message: provRel + ':' + (li + 1) + ' failed privacy/secret scan (kind: ' + [...kinds].sort(cmpPosix).join(', ') + ')',
+        fix: 'Remove secrets, tokens, or private contact/path data from ' + provRel + '.',
+        recovery: READ_ONLY_RECOVERY,
+      });
+    }
+  }
   const parsed = parseJsonRedacted(dec.text);
   if (!parsed.ok) {
     const posStr = parsed.byteOffset !== null ? 'line ' + parsed.line + ', byte ' + parsed.byteOffset : 'line ' + parsed.line;
@@ -2254,17 +2398,28 @@ export function readAndValidateProvenanceFile(root, slug, options = {}) {
       doc: null,
       live: null,
       warnings: [],
-      errors: [{
-        code: PROVENANCE_CODES.JSON,
-        line: parsed.line,
-        message: provRel + ' is not valid JSON (' + parsed.reason + ' at ' + posStr + ')',
-        fix: 'Fix JSON syntax in ' + provRel + ' near ' + posStr + '.',
-        recovery: READ_ONLY_RECOVERY,
-      }],
+      errors: [
+        ...rawSensitiveErrors,
+        {
+          code: PROVENANCE_CODES.JSON,
+          line: parsed.line,
+          message: provRel + ' is not valid JSON (' + parsed.reason + ' at ' + posStr + ')',
+          fix: 'Fix JSON syntax in ' + provRel + ' near ' + posStr + '.',
+          recovery: READ_ONLY_RECOVERY,
+        },
+      ],
     };
   }
 
   const res = validateProvenanceRecord(parsed.value, { ...options, root: absRoot, slug });
+  if (rawSensitiveErrors.length > 0 && !res.errors.some((e) => e.code === PROVENANCE_CODES.SENSITIVE)) {
+    return {
+      ...res,
+      ok: false,
+      errors: [...rawSensitiveErrors, ...res.errors],
+      doc: parsed.value,
+    };
+  }
   return { ...res, doc: parsed.value };
 }
 

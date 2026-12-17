@@ -190,6 +190,62 @@ describe('YAML description normalization and depends_on -> composes mapping', ()
     expect(mqNorm.ok).toBe(true);
     expect(mqNorm.text).toContain('when_to_use: Use when normalizing multiline quotes.');
     expect(inspectSkillDescriptionState(mqNorm.text).validSingleLine).toBe(true);
+
+    // Quoted "description" key rewrites cleanly without duplicate key
+    const quotedKeyMd = [
+      '---',
+      'name: quoted-key-skill',
+      '"description": "Does one helpful thing."',
+      '---',
+      '',
+      '# Body',
+    ].join('\n');
+    expect(inspectSkillDescriptionState(quotedKeyMd).validSingleLine).toBe(false);
+    const qkNorm = normalizeSkillMarkdown(quotedKeyMd, { slug: 'quoted-key-skill' });
+    expect(qkNorm.ok).toBe(true);
+    expect(qkNorm.text).not.toContain('"description":');
+    expect(inspectSkillDescriptionState(qkNorm.text).validSingleLine).toBe(true);
+
+    // Double-quoted escaped \n is detected and collapsed cleanly (never double-escaped into \\n)
+    const escNlMd = [
+      '---',
+      'name: esc-nl-skill',
+      'description: "First line\\nSecond line."',
+      '---',
+      '',
+      '# Body',
+    ].join('\n');
+    expect(inspectSkillDescriptionState(escNlMd).validSingleLine).toBe(false);
+    const enNorm = normalizeSkillMarkdown(escNlMd, { slug: 'esc-nl-skill' });
+    expect(enNorm.ok).toBe(true);
+    expect(enNorm.text).not.toContain('\\n');
+    expect(enNorm.text).toContain('First line Second line.');
+    expect(inspectSkillDescriptionState(enNorm.text).validSingleLine).toBe(true);
+
+    // YAML 1.2 indent-before-chomping (|2-), single-quoted continuation ending with '', and broken unclosed quote before depends_on
+    const indentChomp = '---\nname: ic\ndescription: |2-\n  Actual description.\n---\n\n# Body\n';
+    const icNorm = normalizeSkillMarkdown(indentChomp, { slug: 'ic' });
+    expect(icNorm.ok).toBe(true);
+    expect(icNorm.text).not.toContain('|2-');
+    expect(icNorm.text).toContain('Actual description.');
+
+    const singleEscQuote = [
+      '---',
+      'name: sq',
+      "description: 'Line ending with ''",
+      "still inside quote'",
+      '---',
+      '',
+      '# Body',
+    ].join('\n');
+    const sqNorm = normalizeSkillMarkdown(singleEscQuote, { slug: 'sq' });
+    expect(sqNorm.ok).toBe(true);
+    expect(inspectSkillDescriptionState(sqNorm.text).validSingleLine).toBe(true);
+
+    const brokenQuote = '---\nname: bq\ndescription: "Unclosed quote\ndepends_on: [helper-a]\n---\n\n# Body\n';
+    const bqNorm = normalizeSkillMarkdown(brokenQuote, { slug: 'bq' });
+    expect(bqNorm.ok).toBe(true);
+    expect(bqNorm.composes).toEqual(['helper-a']);
   });
 });
 

@@ -3,6 +3,7 @@
 // Never mutates files and never prints an eval block in starter templates
 // unless verified against a matching run manifest via --for-run <manifest.json>.
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -44,18 +45,19 @@ const USAGE = [
 
 const HEX64_RE = /^[0-9a-f]{64}$/;
 
-function scrubValue(val, depth = 0) {
-  if (depth > 4 || val === null || val === undefined) return val;
+function scrubValue(val, depth = 0, seen = new WeakSet()) {
+  if (val === null || val === undefined) return val;
+  if (depth > 4) return '[TRUNCATED]';
   if (typeof val === 'string') return scrubErrorText(val);
-  if (Array.isArray(val)) return val.map((v) => scrubValue(v, depth + 1));
-  if (typeof val === 'object') {
-    const out = {};
-    for (const [k, v] of Object.entries(val)) {
-      out[scrubErrorText(k)] = scrubValue(v, depth + 1);
-    }
-    return out;
+  if (typeof val !== 'object') return val;
+  if (seen.has(val)) return '[CIRCULAR]';
+  seen.add(val);
+  if (Array.isArray(val)) return val.map((v) => scrubValue(v, depth + 1, seen));
+  const out = {};
+  for (const [k, v] of Object.entries(val)) {
+    out[scrubErrorText(k)] = scrubValue(v, depth + 1, seen);
   }
-  return val;
+  return out;
 }
 
 function emitError(io, jsonMode, { code, what, fix, context = {}, trace = null, exitCode = 1 }) {
@@ -352,13 +354,13 @@ export function runInspect(argv, io = { out: (s) => console.log(s), err: (s) => 
       });
     }
     const doc = mParse.value;
-    const manifestSkill = doc.call?.skill ?? doc.skill ?? null;
-    if (manifestSkill && manifestSkill !== slug) {
+    const manifestSkill = doc.call?.skill !== undefined ? doc.call.skill : doc.skill;
+    if (typeof manifestSkill !== 'string' || !manifestSkill.trim() || manifestSkill !== slug) {
       return emitError(io, opts.json, {
         code: 'GSKILLS_PROVENANCE_INSPECT_MANIFEST_MISMATCH',
-        what: 'run manifest targets skill "' + String(manifestSkill) + '", expected "' + slug + '"',
+        what: 'run manifest targets skill "' + String(manifestSkill ?? '<missing>') + '", expected "' + slug + '"',
         fix: 'Pass the run manifest produced for skills/' + slug + '.',
-        context: { slug, manifest_skill: String(manifestSkill) },
+        context: { slug, manifest_skill: String(manifestSkill ?? '<missing>') },
         exitCode: 1,
       });
     }
@@ -400,17 +402,53 @@ export function runInspect(argv, io = { out: (s) => console.log(s), err: (s) => 
         current: suiteDigest.sidecar_sha256.slice(0, 12),
       });
     }
+    const liveSkillMdSha = createHash('sha256').update(skillMdRead.buf).digest('hex');
+    const recordedSkillMdShas = [];
+    let hasSkillMdLockKey = false;
+    if (doc.call && typeof doc.call === 'object' && Object.hasOwn(doc.call, 'skill_md_sha256')) {
+      hasSkillMdLockKey = true;
+      if (typeof doc.call.skill_md_sha256 === 'string' && HEX64_RE.test(doc.call.skill_md_sha256)) {
+        recordedSkillMdShas.push(doc.call.skill_md_sha256);
+      }
+    }
+    if (doc.arms && typeof doc.arms === 'object' && !Array.isArray(doc.arms)) {
+      for (const arm of Object.values(doc.arms)) {
+        if (arm && typeof arm === 'object' && Object.hasOwn(arm, 'skill_md_sha256')) {
+          hasSkillMdLockKey = true;
+          if (typeof arm.skill_md_sha256 === 'string' && HEX64_RE.test(arm.skill_md_sha256)) {
+            recordedSkillMdShas.push(arm.skill_md_sha256);
+          }
+        }
+      }
+    }
+    if (hasSkillMdLockKey && !recordedSkillMdShas.includes(liveSkillMdSha)) {
+      mismatches.push({
+        field: 'skill_md_sha256',
+        manifest: recordedSkillMdShas[0] ? recordedSkillMdShas[0].slice(0, 12) : 'null',
+        current: liveSkillMdSha.slice(0, 12),
+      });
+    }
     if (mismatches.length > 0) {
       return emitError(io, opts.json, {
         code: 'GSKILLS_PROVENANCE_INSPECT_MANIFEST_MISMATCH',
-        what: 'run manifest grader_lock does not match the current aligned evals tree (' + mismatches.map((m) => m.field).join(', ') + ')',
+        what: 'run manifest lock does not match the current aligned skill/evals tree (' + mismatches.map((m) => m.field).join(', ') + ')',
         fix: 'Re-run ./runner/bin/gskills-eval check --skill ' + slug + ' and the eval suite on the current tree before stamping provenance/' + slug + '.json.',
         context: { slug, mismatches },
         exitCode: 1,
       });
     }
+    const verifiedFields = ['grader_tree_sha256', 'tasks_sha256', 'sidecar_sha256', ...(hasSkillMdLockKey ? ['skill_md_sha256'] : [])];
+    const unverifiedCurrentTreeFields = [
+      'skill_sha256',
+      'required_closure_sha256',
+      'optional_closure_sha256',
+      'suite_inputs_sha256',
+      ...(hasSkillMdLockKey ? [] : ['skill_md_sha256']),
+    ];
     forRunResult = {
       verified_against_manifest: true,
+      verified_fields: verifiedFields,
+      unverified_current_tree_fields: unverifiedCurrentTreeFields,
       eval_digests: {
         skill_sha256: skillDigest.sha256,
         required_closure_sha256: closureDigest.required_closure_sha256,
@@ -526,13 +564,18 @@ export function runInspect(argv, io = { out: (s) => console.log(s), err: (s) => 
           evalsPresent ? suiteDigest.files.filter((f) => f.component.startsWith('suite_inputs:')).map((f) => f.path) : [],
         ],
       ];
-      const components = pairs.map(([name, stamped, current, paths]) => ({
-        component: name,
-        match: stamped === current,
-        stamped,
-        current,
-        affected_paths: stamped === current ? [] : [...new Set(paths)].sort(cmpPosix),
-      }));
+      const sanitizeDigest = (v) => (v === null || v === undefined ? null : typeof v === 'string' && HEX64_RE.test(v) ? v : '<invalid-digest>');
+      const components = pairs.map(([name, rawStamped, current, paths]) => {
+        const stamped = sanitizeDigest(rawStamped);
+        const match = rawStamped === current;
+        return {
+          component: name,
+          match,
+          stamped,
+          current,
+          affected_paths: match ? [] : [...new Set(paths)].sort(cmpPosix),
+        };
+      });
       const staleAffected = [...new Set(components.filter((c) => !c.match).flatMap((c) => c.affected_paths))].sort(cmpPosix);
       const gitPrefixes = [
         'skills/' + slug,
@@ -642,7 +685,7 @@ export function runInspect(argv, io = { out: (s) => console.log(s), err: (s) => 
     lines.push('Diff against ' + diffResult.provenance_path + ': ' + (diffResult.in_sync ? 'in sync' : 'STALE'));
     for (const c of diffResult.components) {
       if (!c.match) {
-        const fmtDigest = (v) => (typeof v === 'string' ? v.slice(0, 12) : v === null || v === undefined ? 'null' : scrubErrorText(String(v)).slice(0, 24));
+        const fmtDigest = (v) => (v === null || v === undefined ? 'null' : typeof v === 'string' && HEX64_RE.test(v) ? v.slice(0, 12) : '<invalid-digest>');
         lines.push('  STALE ' + c.component + ': stamped=' + fmtDigest(c.stamped) + ' current=' + fmtDigest(c.current));
         for (const p of c.affected_paths) lines.push('    - ' + p);
       }

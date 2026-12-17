@@ -6,6 +6,7 @@ import {
   PROVENANCE_CODES,
   PROVENANCE_DOCS_ANCHOR,
   READ_ONLY_RECOVERY,
+  assertNoSymlinkSegments,
   cmpPosix,
   decodeStrictUtf8,
   getGitTrackedSet,
@@ -15,18 +16,30 @@ import {
   statRegularNoFollow,
 } from '../../provenance/lib.mjs';
 import { finding, skillDirs } from '../lib.mjs';
-import { lockedUpstreamSkills } from './page-types.mjs';
 
 export const id = 'provenance';
 export const description = 'validates provenance/<slug>.json records, enforces single-line SKILL.md descriptions and when_to_use boundaries (skipping locked upstream GBrain skills), and verifies eval digest freshness fail-closed';
 
 function loadLockedRegistryFailClosed(ctx, out) {
   const rel = 'coverage/gbrain-skills.json';
-  const abs = join(ctx.root, rel);
-  const trackedOrPresent = ctx.files.includes(rel) || Boolean(fs.lstatSync(abs, { throwIfNoEntry: false }));
-  if (!trackedOrPresent) return new Set();
+  const seg = assertNoSymlinkSegments(ctx.root, rel);
+  if (!seg.ok) {
+    if (seg.kind === 'missing' && !ctx.files.includes(rel)) return new Set();
+    out.push({
+      ...finding(
+        id,
+        rel,
+        0,
+        PROVENANCE_CODES.LOCKED_REGISTRY + ': ' + rel + ' is present or tracked but cannot be accessed safely (' + seg.kind + '). Fix: Restore valid regular ' + rel + ' without symlinked parents. Docs: ' + PROVENANCE_DOCS_ANCHOR,
+      ),
+      code: PROVENANCE_CODES.LOCKED_REGISTRY,
+      fix: 'Restore valid regular non-symlink ' + rel + ' inside a non-symlink coverage/ directory.',
+      recovery: READ_ONLY_RECOVERY,
+    });
+    return null;
+  }
 
-  const readRes = statRegularNoFollow(abs, { maxBytes: 4 * 1024 * 1024 });
+  const readRes = statRegularNoFollow(seg.abs, { maxBytes: 4 * 1024 * 1024 });
   if (!readRes.ok) {
     out.push({
       ...finding(
@@ -72,7 +85,13 @@ function loadLockedRegistryFailClosed(ctx, out) {
     return null;
   }
 
-  const locked = lockedUpstreamSkills(ctx);
+  const locked = new Set();
+  const skillsMap = parsed.value && typeof parsed.value === 'object' && !Array.isArray(parsed.value) ? parsed.value.skills : null;
+  if (skillsMap && typeof skillsMap === 'object' && !Array.isArray(skillsMap)) {
+    for (const [name, entry] of Object.entries(skillsMap)) {
+      if (entry?.disposition === 'move' && entry?.maintained_in !== 'gskills') locked.add(name);
+    }
+  }
   if (locked.size === 0) {
     out.push({
       ...finding(
