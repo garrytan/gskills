@@ -159,8 +159,11 @@ describe('Slice 1: zero-write, zero-subprocess, FIFO O_NONBLOCK, and stale scan 
     expect(byKey.get('mismatch-skill@explicit-root')).toMatchObject({ state: 'broken_or_symlinked', non_proposable_reason: 'name_mismatch' });
     expect(byKey.get('linked-skill@explicit-root')).toMatchObject({ state: 'untracked_local', root_linked: true });
     expect(byKey.has('fixture-plain-helper@explicit-root')).toBe(false);
-    // Dangling ~/.claude/skills root triggers unread_roots exit 4 (not silent exit 0).
-    fs.mkdirSync(paths.claude, { recursive: true });
+    // Cross-skill symlink surfaces in full scan; dangling ~/.claude/skills root fails exit 4.
+    fs.mkdirSync(path.join(paths.claude, 'skills'), { recursive: true });
+    fs.symlinkSync(path.join(paths.skills, 'fixture-meeting-prep'), path.join(paths.claude, 'skills', 'fixture-plain-helper'));
+    expect(reconcileStatus(paths, env).skills.find((r) => r.slug === 'fixture-plain-helper' && r.root_kind === 'harness-claude')).toMatchObject({ state: 'broken_or_symlinked', non_proposable_reason: 'name_mismatch' });
+    fs.rmSync(path.join(paths.claude, 'skills'), { recursive: true, force: true });
     fs.symlinkSync(path.join(root, 'missing-target'), path.join(paths.claude, 'skills'));
     expect(reconcileStatus(paths, env)).toMatchObject({ complete: false, exit_code: 4 });
     fs.rmSync(path.join(paths.claude, 'skills'));
@@ -217,7 +220,7 @@ describe('Slice 1: 5-point doctor() coherence parity, lock inspection, and 6-sta
     restore(); const sWrong = JSON.parse(snapState); sWrong.receipt_id = 'different-id'; fs.writeFileSync(paths.state, JSON.stringify(sWrong));
     expect(doctor(paths, env).code).toBe('GSKILLS_DOCTOR_WRONG_RELEASE');
     expect(verifyInstallCoherence(paths, env)).toMatchObject({ install_coherent: false, coherence_reason: 'receipt_id_mismatch' });
-    restore(); fs.writeFileSync(paths.manifest, snapManifest + '\n ');
+    restore(); fs.writeFileSync(paths.manifest, '{"schema_version":1,"skills":{}}');
     expect(doctor(paths, env).code).toBe('GSKILLS_DOCTOR_WRONG_RELEASE');
     expect(reconcileStatus(paths, env)).toMatchObject({ install_coherent: false, coherence_reason: 'manifest_mismatch', complete: false, exit_code: 4 });
     // Tampering with app/skills/<slug> fails closed (exit 4, refuses --diff, does not misclassify unmodified copy).
@@ -274,6 +277,17 @@ describe('Slice 1: 5-point doctor() coherence parity, lock inspection, and 6-sta
     expect(find('my-own-skill', 'agents')).toMatchObject({ state: 'untracked_local', non_proposable_reason: 'not_in_upstream_catalog' });
     expect(() => reconcileStatus(paths, env, { skill: 'fixture-plain-helper', diff: true })).toThrow(/2 differing copies/);
     expect(reconcileStatus(paths, env, { skill: 'fixture-plain-helper', diff: true, from: agentCopy }).diff).toContain('+Agent copy edit.');
+    expect(reconcileStatus(paths, env, { skill: 'my-own-skill', diff: true })).toMatchObject({ diffable: false, diff_reason: 'not_in_upstream_catalog', exit_code: 0 });
+    const brkDiff = path.join(paths.home, '.agents', 'skills', 'brk-skill'); writeSkill(brkDiff, 'brk-skill'); fs.symlinkSync(path.join(brkDiff, 'SKILL.md'), path.join(brkDiff, 'l.md'));
+    expect(reconcileStatus(paths, env, { skill: 'brk-skill', diff: true })).toMatchObject({ diffable: false, diff_reason: 'contains_symlink' });
+    // Later journal with id !== receipt.id must not supply U2 backup for a legacy kept skill (base_unknown -> diverged).
+    const rDoc = JSON.parse(fs.readFileSync(paths.receipt, 'utf8')), bkState = path.join(root, 'stale-state-backup.json');
+    const fakeSt = JSON.parse(fs.readFileSync(paths.state, 'utf8')); fakeSt.skills['fixture-plain-helper'] = { digest: digestOf(upDir('fixture-plain-helper')) }; writeJson(bkState, fakeSt, 0o600);
+    delete st.skills['fixture-plain-helper'].base; writeJson(paths.state, st, 0o600);
+    rDoc.skills['fixture-plain-helper'] = { ...rDoc.skills['fixture-plain-helper'], status: 'kept' }; const { receipt_sha256: _rs, ...rRest } = rDoc;
+    writeJson(paths.receipt, { ...rRest, receipt_sha256: sha256(JSON.stringify(rRest)) }, 0o600);
+    writeJournal(paths, { schema_version: 1, id: 'later-mine-journal', status: 'complete', steps: [], touched: [{ path: paths.state, backup: bkState }] });
+    expect(reconcileStatus(paths, env).skills.find((r) => r.slug === 'fixture-plain-helper' && r.root_kind === 'installed')).toMatchObject({ state: 'diverged', base_status: 'unknown', proposable: false });
     const dTmp = testDir('diffability'), bDir = path.join(dTmp, 'base'), cDir = path.join(dTmp, 'copy');
     writeSkill(bDir, 'demo', 'Line 1\nLine 2\n');
     fs.writeFileSync(path.join(bDir, 'font.bin'), Buffer.from([0x00, 0x01, 0x02, 0xff]));
@@ -311,40 +325,47 @@ describe('Slice 1: mine opt-outs, JSON5, partial-scan exit 4, linkedEnvironment,
     fs.cpSync(path.join(paths.app, 'skills', 'fixture-follow-up-chaser'), extCopy, { recursive: true });
     fs.appendFileSync(path.join(extCopy, 'SKILL.md'), '\nHost edit.\n');
     writeJson(path.join(paths.gskills, 'private', 'host-keep-local.json'), { schema: 1, skills: { 'host/workspace-1/fixture-follow-up-chaser': { added_at: '2026-12-17T00:00:00Z', dir_real: fs.realpathSync(extCopy) } } }, 0o600);
-    // Append 3 revisions to refs/gskills/records and pack with git gc --aggressive to exercise applyGitDelta!
-    const recFile = path.join(root, 'recs.json'), pad = 'x'.repeat(2048);
-    let parent = git(paths.mine, 'rev-parse', 'refs/gskills/records');
-    for (let i = 0; i < 3; i++) {
-      const obj = { schema: 1, skills: { [slugC]: { kind: 'edited', local: { at: '2026-12-17T00:00:0' + i + 'Z', note: pad } }, [slugD]: { kind: 'edited', export: 'excluded', export_excluded_at: '2026-12-17T00:00:00Z' } }, sources: { 'lnk-1': { kind: 'linked', export: 'excluded' } } };
-      fs.writeFileSync(recFile, JSON.stringify(obj));
-      const blob = git(paths.mine, 'hash-object', '-w', recFile);
-      const tree = spawnSync('git', ['-C', paths.mine, 'mktree'], { input: '100644 blob ' + blob + '\trecords.json\n', encoding: 'utf8' }).stdout.trim();
+    // 25 shrinking revisions packed by standard git gc -> real >16-deep OFS_DELTA chain on tip records.json blob!
+    const recFile = path.join(root, 'recs.json');
+    const lines = Array.from({ length: 120 }, (_, k) => 'line-' + k + '-' + 'abcdef0123456789'.repeat(4));
+    let parent = git(paths.mine, 'rev-parse', 'refs/gskills/records'), tipBlob = '';
+    for (let i = 0; i < 25; i++) {
+      lines.pop(); lines[i] = 'mod-' + i + '-' + String(i).repeat(8);
+      fs.writeFileSync(recFile, JSON.stringify({ schema: 1, skills: { [slugC]: { kind: 'edited', local: { at: '2026-12-17T00:00:00Z', note: lines.join('\n') } }, [slugD]: { kind: 'edited', export: 'excluded', export_excluded_at: '2026-12-17T00:00:00Z' } }, sources: { 'lnk-1': { kind: 'linked', export: 'excluded' } } }));
+      tipBlob = git(paths.mine, 'hash-object', '-w', recFile);
+      const tree = spawnSync('git', ['-C', paths.mine, 'mktree'], { input: '100644 blob ' + tipBlob + '\trecords.json\n', encoding: 'utf8' }).stdout.trim();
       parent = git(paths.mine, 'commit-tree', tree, '-p', parent, '-m', 'rev ' + i);
       git(paths.mine, 'update-ref', 'refs/gskills/records', parent);
     }
-    git(paths.mine, 'gc', '--aggressive', '--prune=now', '--quiet');
+    git(paths.mine, 'gc', '--prune=now', '--quiet');
+    const packDir = path.join(paths.mine, '.git', 'objects', 'pack');
+    const idxFile = path.join(packDir, fs.readdirSync(packDir).find((f) => f.endsWith('.idx')));
+    const vpLine = git(paths.mine, 'verify-pack', '-v', idxFile).split('\n').find((l) => l.startsWith(tipBlob)) ?? '';
+    expect(Number(vpLine.trim().split(/\s+/)[5] ?? 0)).toBeGreaterThan(16);
     const noGitEnv = { ...env, PATH: isolatedPath([], { exclude: ['git', 'openclaw'] }) };
     const res = reconcileStatus(paths, noGitEnv, { roots: [extRoot, linkedRepo] });
     expect(res.complete).toBe(true);
     for (const s of [slugA, slugB, slugC, slugD]) expect(res.skills.find((r) => r.slug === s && r.root_kind === 'installed'), s).toMatchObject({ kept_local_or_excluded: true, proposable: false, non_proposable_reason: 'kept_local_or_excluded' });
     expect(res.skills.find((r) => r.slug === 'fixture-follow-up-chaser' && r.root_kind === 'explicit-root')).toMatchObject({ kept_local_or_excluded: true, proposable: false });
     expect(res.skills.find((r) => r.slug === 'fixture-since-last-time' && r.root_kind === 'explicit-root')).toMatchObject({ kept_local_or_excluded: true, proposable: false });
-    // Corrupt host-keep-local.json fails closed (proposable: false, privacy_opt_outs_unverified) on all local_ahead skills!
-    fs.writeFileSync(path.join(paths.gskills, 'private', 'host-keep-local.json'), '{corrupt');
+    // Corrupt inner shape, symlinked private/, and symlinked/file/no-.git paths.mine all fail closed (exit 4, privacy_opt_outs_unverified)!
     fs.appendFileSync(path.join(paths.skills, 'fixture-since-last-time', 'SKILL.md'), '\nFresh edit.\n');
-    const fcRes = reconcileStatus(paths, noGitEnv);
-    expect(fcRes).toMatchObject({ complete: false, exit_code: 4 });
-    expect(fcRes.skills.find((r) => r.slug === 'fixture-since-last-time' && r.root_kind === 'installed')).toMatchObject({ proposable: false, non_proposable_reason: 'privacy_opt_outs_unverified' });
-    // Truncated pack .idx & FIFO git ref fail cleanly (<1s, exit 4, no RangeError/hang).
-    const packDir = path.join(paths.mine, '.git', 'objects', 'pack');
-    const idxFile = path.join(packDir, fs.readdirSync(packDir).find((f) => f.endsWith('.idx')));
-    fs.chmodSync(idxFile, 0o600); fs.truncateSync(idxFile, 1040);
-    expect(reconcileStatus(paths, noGitEnv)).toMatchObject({ complete: false, exit_code: 4 });
+    const assertFailClosed = () => { const r = reconcileStatus(paths, noGitEnv); expect(r).toMatchObject({ complete: false, exit_code: 4 }); expect(r.skills.find((x) => x.slug === 'fixture-since-last-time' && x.root_kind === 'installed')).toMatchObject({ proposable: false, non_proposable_reason: 'privacy_opt_outs_unverified' }); };
+    const klPath = path.join(paths.gskills, 'private', 'host-keep-local.json');
+    fs.writeFileSync(klPath, '{"schema":1,"skills":["corrupt"]}'); assertFailClosed();
+    fs.rmSync(klPath);
+    const privDir = path.join(paths.gskills, 'private'), privBak = path.join(root, 'priv-bak');
+    fs.renameSync(privDir, privBak); fs.symlinkSync(path.join(root, 'missing-priv'), privDir); assertFailClosed();
+    fs.rmSync(privDir); fs.renameSync(privBak, privDir);
+    // Truncated pack .idx, FIFO git ref, and symlinked/file/empty paths.mine all fail closed (<1s, exit 4).
+    fs.chmodSync(idxFile, 0o600); fs.truncateSync(idxFile, 1040); assertFailClosed();
     fs.mkdirSync(path.join(paths.mine, '.git', 'refs', 'gskills'), { recursive: true });
     expect(spawnSync('mkfifo', [path.join(paths.mine, '.git', 'refs', 'gskills', 'records')]).status).toBe(0);
-    const tRef = Date.now(), refRes = reconcileStatus(paths, noGitEnv);
+    const tRef = Date.now(); assertFailClosed();
     expect(Date.now() - tRef).toBeLessThan(1000); // gstack-timing-ok: O_NONBLOCK git ref FIFO must not hang
-    expect(refRes).toMatchObject({ complete: false, exit_code: 4 });
+    for (const setupMine of [() => fs.symlinkSync(path.join(root, 'missing-mine'), paths.mine), () => fs.writeFileSync(paths.mine, 'x'), () => fs.mkdirSync(paths.mine, { recursive: true })]) {
+      fs.rmSync(paths.mine, { recursive: true, force: true }); setupMine(); assertFailClosed();
+    }
   });
 
   test('JSON5, $include/corrupt/EACCES/2000-dir exit 4, staging filter, GBRAIN_HOME preservation, locked upstream, and error scrubbing', () => {
@@ -384,6 +405,8 @@ describe('Slice 1: mine opt-outs, JSON5, partial-scan exit 4, linkedEnvironment,
     expect(reconcileStatus(paths, env)).toMatchObject({ complete: false, exit_code: 4 });
     fs.rmSync(path.join(paths.gskills, 'sync', 'state.json'));
     fs.mkdirSync(path.join(paths.gskills, 'private'), { recursive: true });
+    writeJson(path.join(paths.gskills, 'private', 'host-roots.json'), { schema: 1, setup: {}, roots: [{ label: 'absent', kind: 'workspace', path: path.join(root, 'absent-oc-candidate'), exists: false }] }, 0o600);
+    expect(reconcileStatus(paths, env)).toMatchObject({ complete: true, exit_code: 0 });
     fs.writeFileSync(path.join(paths.gskills, 'private', 'host-roots.json'), '{corrupt');
     expect(reconcileStatus(paths, env)).toMatchObject({ complete: false, exit_code: 4 });
     fs.rmSync(path.join(paths.gskills, 'private', 'host-roots.json'));
