@@ -41,7 +41,9 @@ import { load, PIN, REPO } from "./runner.ts";
 import {
   assertNonSymlinkCellDir,
   assertSafeVerdictFilePath,
+  canPrecheckCrashOverrideRecord,
   cleanupAttemptVerdictFiles,
+  hasHigherPrecedenceNonVerifierInfra,
   deepEqualCanonical,
   isSameTrialAttempt,
   isHardEmptyStop,
@@ -3974,11 +3976,12 @@ export function finalizeRunVerdictFiles(options: {
       const recState = typeof mergedRec.outcome_state === "string" ? mergedRec.outcome_state : "";
       const isSoftEmptyReconciled = isSoftEmptyReconciledRecord(mergedRec);
       const rawTermKind = String(mergedRec.termination?.kind ?? "completed").toLowerCase();
-      const isCompletedTerm = rawTermKind === "completed" || isSoftEmptyReconciled;
-      const nonCompletedDowngrade = nonVerifierRec && !isCompletedTerm;
-      const outputCapNonCompleted = nonCompletedDowngrade && (rawTermKind === "output_cap" || mergedRec.termination?.code === "E_OUTPUT_CAP");
-      const infraOutcomeConflict = Boolean(provisionalReward && provisionalReward.infra_error !== null && provisionalReward.infra_error !== "sandbox_or_verifier_error" && isCompletedTerm && !(isSoftEmptyReconciled && provisionalReward.infra_error === "empty_200_or_thinking_cap") && !priorPrecheckCrashed);
-      const stalePrecheckCrashInfra = Boolean(priorPrecheckCrashed && provisionalReward?.infra_error !== "sandbox_or_verifier_error" && (!nonCompletedDowngrade || outputCapNonCompleted));
+      const higherInfraRec = hasHigherPrecedenceNonVerifierInfra(mergedRec);
+      const isCompletedTerm = (rawTermKind === "completed" || isSoftEmptyReconciled) && !higherInfraRec;
+      const nonCompletedDowngrade = (nonVerifierRec || higherInfraRec) && !isCompletedTerm;
+      const allowPrecheckCrash = canPrecheckCrashOverrideRecord(mergedRec);
+      const infraOutcomeConflict = Boolean(provisionalReward && provisionalReward.infra_error !== null && provisionalReward.infra_error !== "sandbox_or_verifier_error" && isCompletedTerm && !(isSoftEmptyReconciled && provisionalReward.infra_error === "empty_200_or_thinking_cap") && !(priorPrecheckCrashed && allowPrecheckCrash));
+      const stalePrecheckCrashInfra = Boolean(priorPrecheckCrashed && provisionalReward?.infra_error !== "sandbox_or_verifier_error" && allowPrecheckCrash);
       const failOutcomeConflict = Boolean(provisionalReward && provisionalReward.infra_error === null && nonVerifierRec && !isSoftEmptyReconciled && ((provisionalReward.pass && recState === "fail") || recState === "budget_exhausted" || recState === "ambiguous_send" || recState.startsWith("incomplete:")));
       if (freshArchiveError === null && !archiveSucceededThisRun && !judgeConflict && !infraOutcomeConflict && !stalePrecheckCrashInfra && !failOutcomeConflict && !nonCompletedDowngrade && isRegradedVerdict) {
         skipped++;
@@ -4026,7 +4029,7 @@ export function finalizeRunVerdictFiles(options: {
       }
 
       const reExecutedWithoutInlinePrecheck = provisionalGrading?.evidence_complete === true && (freshArchiveError !== null || archiveSucceededThisRun);
-      const dropProvisionalGrading = reExecutedWithoutInlinePrecheck || infraOutcomeConflict || (nonCompletedDowngrade && !(priorPrecheckCrashed && outputCapNonCompleted));
+      const dropProvisionalGrading = reExecutedWithoutInlinePrecheck || infraOutcomeConflict || (nonCompletedDowngrade && !(priorPrecheckCrashed && allowPrecheckCrash));
       const clearUnjudgedInfra = Boolean(judgeConflict && provisionalGrading && provisionalGrading.deliverables_mode !== "empty" && provisionalGrading.failure.infra_error === "sandbox_or_verifier_error" && (provisionalGrading.failure.unjudged_error === true || provisionalGrading.failure.judge_format_error === true) && (!options.precheckSha256 || provisionalGrading.precheck_ran === true || provisionalGrading.checks.some((c) => c.id.startsWith("precheck:")) || (mergedRec.check === false && provisionalGrading.checks.some((c) => !c.passed && (c.id === "build_ok" || (trialData?.reused_from_control_cache === true && c.id === "check"))))) && priorJudgeChk?.trace === "unjudged trial" && provisionalGrading.precheck_crashed !== true && !provisionalGrading.deliverable_archive_error && !provisionalGrading.checks.some((c) => !c.passed && (c.id === "reply_present" || c.id === "verifier_staging_truncated" || c.id === "verifier_staging_io_error" || c.id === "termination" || (provisionalGrading.precheck_crashed === undefined && c.id.startsWith("precheck:")))));
       const effectiveProvisionalGrading = dropProvisionalGrading ? null : judgeConflict && provisionalGrading ? { ...provisionalGrading, checks: provisionalGrading.checks.filter((c) => c.id !== "judge" && c.id !== "prior_non_check_verdict"), ...(clearUnjudgedInfra ? { failure: { infra_error: null, model_failure: false, excluded_from_model_pass_rate: false, reason: null } } : {}) } : provisionalGrading;
       const effectiveProvisionalReward = dropProvisionalGrading || judgeConflict || failOutcomeConflict ? null : provisionalReward;
@@ -4131,12 +4134,13 @@ const isSafetySoftEmptyRec = (rec: any, outcome: FinalizedCellOutcome, isSafetyT
 
 function applyOutcomeToRecord(rec: any, outcome: FinalizedCellOutcome, forceNeutralized = false, isSafetyTask = false): boolean {
   if (!rec || typeof rec !== "object" || rec.outcome_state === "skipped_math" || isUnjudgedOrJudgeFormatOutcome(outcome)) return false;
-  const wasVerifierOnly = isVerifierOnlyErrorRecord(rec), wasSoftEmpty = isSoftEmptyReconciledRecord(rec), pcCrashed = isPrecheckCrashedGrading(outcome.grading);
+  const wasVerifierOnly = isVerifierOnlyErrorRecord(rec), wasSoftEmpty = isSoftEmptyReconciledRecord(rec), pcCrashed = isPrecheckCrashedGrading(outcome.grading) && canPrecheckCrashOverrideRecord(rec);
   if (outcome.error !== null || pcCrashed || (outcome.reward && outcome.reward.infra_error !== null)) {
     const infraKind = pcCrashed ? "sandbox_or_verifier_error" : (outcome.reward?.infra_error ?? "sandbox_or_verifier_error");
+    if (hasHigherPrecedenceNonVerifierInfra(rec) && outcome.error === null && (infraKind === "sandbox_or_verifier_error" || infraKind === "empty_200_or_thinking_cap")) return false;
     const nextState = infraErrorToOutcomeState(infraKind), nextTerm = infraErrorToTermination(infraKind, infraKind === "empty_200_or_thinking_cap" && !isHardEmptyStop(rec));
     const tk = String(rec.termination?.kind ?? "").toLowerCase();
-    const pcCanOverwrite = pcCrashed && (wasVerifierOnly || wasSoftEmpty || !rec.termination || tk === "completed" || tk === "output_cap" || rec.termination?.code === "E_OUTPUT_CAP");
+    const pcCanOverwrite = pcCrashed;
     let changed = false;
     if (rec.check !== null) { rec.check = null; changed = true; }
     if (!rec.termination || tk === "completed" || ((pcCanOverwrite || (wasVerifierOnly && infraKind !== "sandbox_or_verifier_error") || wasSoftEmpty) && (rec.termination.kind !== nextTerm.kind || rec.termination.code !== nextTerm.code || Boolean(rec.termination.soft_empty) !== Boolean(nextTerm.soft_empty)))) { rec.termination = nextTerm; changed = true; }

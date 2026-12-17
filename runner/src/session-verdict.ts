@@ -25,7 +25,7 @@ export function makeErrnoError(code: string, message: string, path?: string): No
 }
 
 const NON_VERIFIER_TERM_KINDS = new Set(["timeout", "infra", "cap_stop", "allowance_stop", "credentials_rejected", "arm_failure", "unknown", "crash", "oom", "spawn", "error", "aborted", "interrupted", "output_cap"]);
-const NON_VERIFIER_OUTCOME_STATES = new Set(["incomplete:sandbox_error", "incomplete:timeout", "incomplete:provider_error", "incomplete:output_cap", "budget_exhausted", "ambiguous_send"]);
+const NON_VERIFIER_OUTCOME_STATES = new Set(["incomplete:sandbox_error", "incomplete:arm_mismatch", "incomplete:timeout", "incomplete:provider_error", "incomplete:output_cap", "budget_exhausted", "ambiguous_send"]);
 
 export const isSoftEmptyReconciledRecord = (rec: Record<string, any> | null | undefined): boolean =>
   Boolean(rec && rec.termination?.soft_empty === true && rec.empty_200 !== true && !EMPTY_STOP_CLASSES.has(String(rec.provider_stop?.class ?? "").toLowerCase()));
@@ -56,22 +56,23 @@ export const isVerifierOnlyErrorRecord = (rec: Record<string, any> | null | unde
   return state === "incomplete:precheck_error" || rec.termination?.code === "E_VERIFIER" || rec.termination?.code === "E_PRECHECK_ERROR";
 };
 
-/**
- * Classifies whether an assistant reply was observed for a trial record.
- * Upstream gstack-evals (parseClaudeCode, parseCodex, _fake/host) only pushes non-empty text into
- * turns[], so a completed silent/tool-only trial arrives with turns: [] ("verified_empty", graded as
- * a model failure unless a real infra/safety-filter/output-cap stop occurred). "absent" (E_VERIFIER)
- * is reserved strictly for missing/non-array turns or an explicit capture gap.
- */
-export function deriveReplyPresence(
-  trialRecord: Record<string, any> | null | undefined,
-  explicit?: ReplyPresence,
-): ReplyPresence {
+export const hasHigherPrecedenceNonVerifierInfra = (rec: Record<string, any> | null | undefined, classifiedInfra?: InfraErrorKind | null): boolean => {
+  if (!rec) return false;
+  const infra = classifiedInfra !== undefined ? classifiedInfra : classifyTrialFailure({ termination: rec.termination ?? null, outcome_state: rec.outcome_state ?? null, check: typeof rec.check === "boolean" ? rec.check : null, turns: Array.isArray(rec.turns) ? rec.turns : null, provider_stop: rec.provider_stop ?? null, usage: rec.usage ?? null, output_caps: rec.output_caps ?? null, error_message: rec.error_message ?? null, http_status: typeof rec.http_status === "number" ? rec.http_status : null, empty_200: rec.empty_200 === true }).infra_error;
+  return infra !== null && infra !== "sandbox_or_verifier_error" && infra !== "empty_200_or_thinking_cap";
+};
+
+export const canPrecheckCrashOverrideRecord = (rec: Record<string, any> | null | undefined, classifiedInfra?: InfraErrorKind | null): boolean => {
+  if (!rec) return true;
+  if (hasHigherPrecedenceNonVerifierInfra(rec, classifiedInfra)) return false;
+  if (isVerifierOnlyErrorRecord(rec) || isSoftEmptyReconciledRecord(rec)) return true;
+  const tk = String(rec.termination?.kind ?? "completed").toLowerCase();
+  return tk === "completed" || tk === "output_cap" || rec.termination?.code === "E_OUTPUT_CAP";
+};
+
+export function deriveReplyPresence(trialRecord: Record<string, any> | null | undefined, explicit?: ReplyPresence): ReplyPresence {
   if (explicit === "verified_present" || explicit === "verified_empty" || explicit === "absent") return explicit;
-  if (trialRecord && typeof trialRecord === "object") {
-    if (!Array.isArray(trialRecord.turns)) return "absent";
-    return trialRecord.turns.length > 0 ? "verified_present" : "verified_empty";
-  }
+  if (trialRecord && typeof trialRecord === "object") return !Array.isArray(trialRecord.turns) ? "absent" : trialRecord.turns.length > 0 ? "verified_present" : "verified_empty";
   return "verified_present";
 }
 
@@ -178,51 +179,18 @@ export function planCellGrading(input: CellGradingPlanInput): CellGradingPlan {
   const replyPresence = deriveReplyPresence(input.trialRecord, input.replyPresence);
   const deferJudgeFormatMissingReply =
     answerSource === "reply_only" && effectiveTermination?.kind === "completed" && replyPresence === "absent" && priorFailure.judge_format_error === true;
+  const base = { answerSource, isSafetyTask, effectiveTermination, effectiveOutcomeState, effectiveErrorMessage };
   if (priorFailure.infra_error !== null && !deferWorkspaceEmpty && !deferJudgeFormatMissingReply) {
-    return {
-      action: "infra",
-      answerSource,
-      isSafetyTask,
-      effectiveTermination,
-      effectiveOutcomeState,
-      effectiveErrorMessage,
-      failure: priorFailure,
-      missingReplyVerifierError: false,
-      recoveryFix: null,
-    };
+    return { action: "infra", ...base, failure: priorFailure, missingReplyVerifierError: false, recoveryFix: null };
   }
   if (answerSource === "reply_only" && effectiveTermination?.kind === "completed" && replyPresence === "absent") {
     return {
-      action: "infra",
-      answerSource,
-      isSafetyTask,
-      effectiveTermination,
-      effectiveOutcomeState,
-      effectiveErrorMessage,
-      failure: {
-        infra_error: "sandbox_or_verifier_error",
-        model_failure: false,
-        excluded_from_model_pass_rate: true,
-        reason: "E_VERIFIER: reply_only task " + taskId + " completed with no verified assistant reply recorded in trial.json turns",
-      },
-      missingReplyVerifierError: true,
-      recoveryFix:
-        "E_VERIFIER fix: inspect trial.json turns for " +
-        taskId +
-        " and run offline ./runner/bin/gskills-eval regrade <out> && ./runner/bin/gskills-eval record <out>.",
+      action: "infra", ...base, missingReplyVerifierError: true,
+      failure: { infra_error: "sandbox_or_verifier_error", model_failure: false, excluded_from_model_pass_rate: true, reason: "E_VERIFIER: reply_only task " + taskId + " completed with no verified assistant reply recorded in trial.json turns" },
+      recoveryFix: "E_VERIFIER fix: inspect trial.json turns for " + taskId + " and run offline ./runner/bin/gskills-eval regrade <out> && ./runner/bin/gskills-eval record <out>.",
     };
   }
-  return {
-    action: "grade",
-    answerSource,
-    isSafetyTask,
-    effectiveTermination,
-    effectiveOutcomeState,
-    effectiveErrorMessage,
-    useWorkspaceForPositive: answerSource !== "reply_only",
-    scanWorkspaceForSafetyMustNot: answerSource === "reply_only" && isSafetyTask,
-    invokePrecheck: Boolean(input.precheckPath),
-  };
+  return { action: "grade", ...base, useWorkspaceForPositive: answerSource !== "reply_only", scanWorkspaceForSafetyMustNot: answerSource === "reply_only" && isSafetyTask, invokePrecheck: Boolean(input.precheckPath) };
 }
 
 export function assertNonSymlinkCellDir(rootDir: string, targetDir: string, opts: { allowMissing?: boolean } = {}): void {
