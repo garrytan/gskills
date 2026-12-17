@@ -86,7 +86,7 @@ async function simulate(home: string, example: string, pins: Record<string, unkn
   pins.ranker = { id: receipt.ranker.id, version: receipt.ranker.version, variant: receipt.ranker.variant, top_k: 5, top_gate: 0.6 };
   const units = new Map(fixture.skills.map(skill => [skill.id, skill.body]));
   const access = { at_cutoff: true, at_render: example !== "unavailable" };
-  const rows = [];
+  const rows: Array<{ task: string; arm: Arm; selected: string[]; context: ReturnType<typeof verifySlot>; followed: string } & ReturnType<typeof scoreSlot>> = [];
   for (const task of fixture.tasks) {
     const byArm = new Map<Arm, string>();
     for (const arm of arms) {
