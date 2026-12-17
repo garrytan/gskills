@@ -71,6 +71,7 @@ function makeStatefulOpenclawCli({ stateDir, inspectMode = 'config', inspectRoot
     "  if (inspectMode === 'crash_empty') process.exit(1);",
     "  if (inspectMode === 'hard_err_not_found') { process.stderr.write('Cannot read openclaw.json: file not found\\n'); process.exit(1); }",
     "  if (inspectMode && inspectMode.startsWith('stderr:')) { process.stderr.write(inspectMode.slice(7) + '\\n'); process.exit(1); }",
+    "  if (inspectMode && inspectMode.startsWith('json_err:')) { process.stdout.write(inspectMode.slice(9)); process.stderr.write('Plugin not found: ' + args[2] + '\\n'); process.exit(1); }",
     "  if (inspectMode === 'bad_json') { process.stdout.write('{bad'); process.exit(0); }",
     "  if (inspectMode === 'no_root') { process.stdout.write(JSON.stringify({ plugin: { id: args[2], enabled: true } })); process.exit(0); }",
     "  if (inspectMode === 'fixed_root') { process.stdout.write(JSON.stringify({ plugin: { id: args[2], rootDir: inspectRoot, enabled: true }, policy: { allowConversationAccess: true } })); process.exit(0); }",
@@ -221,7 +222,7 @@ describe('inspectOpenclawPluginRegistration — unified 4-state detector', () =>
     expect(inspCrash.notFound).toBe(false);
     expect(inspectOpenclawPluginRegistration({ env: fCrash.env, stateDir: fCrash.stateDir, pluginDir: fCrash.pluginDir }).reason).toBe('cli_error');
 
-    for (const [lbl, cliOpts] of [['noroot', { inspectMode: 'no_root' }], ['relroot', { inspectMode: 'fixed_root', inspectRoot: './relative/plugin' }]]) {
+    for (const [lbl, cliOpts] of [['noroot', { inspectMode: 'no_root' }], ['relroot', { inspectMode: 'fixed_root', inspectRoot: './relative/plugin' }], ['jsonerr-str', { inspectMode: 'json_err:{"ok":false,"found":false,"error":"db locked"}' }], ['jsonerr-obj', { inspectMode: 'json_err:{"ok":false,"error":{"message":"gateway socket error"}}' }]]) {
       const cf = makeFixture('reg-' + lbl, { cliScript: makeStatefulOpenclawCli({ stateDir: f.stateDir, ...cliOpts }) });
       writeOcConfig(cf.stateDir, { plugins: { entries: { [PLUGIN_ID]: { enabled: true } } } });
       expect(inspectOpenclawPluginRegistration({ env: cf.env, stateDir: cf.stateDir, pluginDir: cf.pluginDir }).verdict).toBe('unverifiable');
@@ -254,7 +255,7 @@ describe('inspectOpenclawPluginRegistration — unified 4-state detector', () =>
       const rPos = inspectOpenclawPluginRegistration({ env: fPos.env, stateDir: fPos.stateDir, pluginDir: fPos.pluginDir });
       expect(rPos.verdict).toBe('none'); expect(rPos.notFound).toBe(true);
     }
-    for (const msg of ['sh: 1: node: not found', 'Error: Config file /etc/openclaw.json not found', 'Error: Module openclaw-core not found', '/tmp/' + PLUGIN_ID + '/openclaw.plugin.json not found', PLUGIN_ID + '\nsh: 1: node: not found', 'Loading plugin\nnot found', 'Error: unknown plugin-config', 'Error: no such plugin/file', 'Error: $include target for ' + PLUGIN_ID + ' not found']) {
+    for (const msg of ['sh: 1: node: not found', 'Error: Config file /etc/openclaw.json not found', 'Error: Module openclaw-core not found', '/tmp/' + PLUGIN_ID + '/openclaw.plugin.json not found', PLUGIN_ID + '\nsh: 1: node: not found', 'Loading plugin\nnot found', 'Error: unknown plugin-config', 'Error: no such plugin/file', 'Error: $include target for ' + PLUGIN_ID + ' not found', 'Error: plugin manifest /x/openclaw.plugin.json not found', 'Error: plugin config file not found', 'Error loading plugin ' + PLUGIN_ID + ': dep x not installed', 'Error: unknown plugin: other-plugin', 'Warning: plugin ' + PLUGIN_ID + ' not found']) {
       const fMsg = makeFixture('reg-nf-neg', { cliScript: makeStatefulOpenclawCli({ stateDir: f.stateDir, inspectMode: 'stderr:' + msg }) });
       writeOcConfig(fMsg.stateDir, { plugins: { entries: { [PLUGIN_ID]: { enabled: true } } } });
       const rMsg = inspectOpenclawPluginRegistration({ env: fMsg.env, stateDir: fMsg.stateDir, pluginDir: fMsg.pluginDir });
@@ -340,6 +341,11 @@ describe('All OpenClaw plugin mutation sites fail closed with non-destructive fo
     writeOcConfig(fSym.stateDir, { plugins: { load: { paths: [fSym.pluginDir, decoyDir, keepDir] } } });
     expect(detachOpenclawPlugin(fSym.paths, fSym.env, { plugin_dir: fSym.pluginDir, state_dir: fSym.stateDir }, { force: true }).ok).toBe(true);
     expect(readCfg(fSym.stateDir).plugins.load.paths).toEqual([decoyDir, keepDir]);
+    // Offline forced detach succeeds without openclaw on PATH when config is absent or unrelated
+    fs.mkdirSync(path.dirname(fSym.pluginDir), { recursive: true }); fs.symlinkSync(decoyDir, fSym.pluginDir); fSym.env.PATH = isolatedPath([]);
+    expect(detachOpenclawPlugin(fSym.paths, fSym.env, { plugin_dir: fSym.pluginDir, state_dir: fSym.stateDir }, { force: true }).ok).toBe(true);
+    fs.rmSync(path.join(fSym.stateDir, 'openclaw.json'), { force: true }); writeManagedFiles(fSym.pluginDir, BASE_FILES);
+    expect(detachOpenclawPlugin(fSym.paths, fSym.env, { plugin_dir: fSym.pluginDir, state_dir: fSym.stateDir, openclaw_delivery: 'plugin' }, { force: true }).ok).toBe(true);
 
     // Non-zero uninstall exit fails closed both on CLI-only and when plugins.installs remains; parent container load.path still active also fails closed
     const fNoCfg = makeFixture('detach-cli-fail'), noCfgDigests = writeManagedFiles(fNoCfg.pluginDir, BASE_FILES);
@@ -408,9 +414,10 @@ describe('All OpenClaw plugin mutation sites fail closed with non-destructive fo
       expect(catchErr(() => rollbackOpenclawPluginOp({ ...baseOp, status: 'applied', digest: 'a'.repeat(64) }, { paths: f.paths, env: f.env }))?.code).toBe('GSKILLS_ROLLBACK_BLOCKED');
       expect(rollbackOpenclawPluginOp({ ...baseOp, status: 'applied', digest: 'a'.repeat(64) }, { paths: f.paths, env: f.env, force: true }).status).toBe('restored');
       expect(fs.lstatSync(badTmp, { throwIfNoEntry: false })).toBeUndefined();
-      // Direct readCurrentDigest catch when no symlink/unsafe path exists
-      const eDig = catchErr(() => rollbackOpenclawPluginOp({ ...baseOp, status: 'applied', digest: 'a'.repeat(64) }, { paths: f.paths, env: f.env }));
-      expect(eDig?.code).toBe('GSKILLS_ROLLBACK_BLOCKED'); expect(eDig?.message).toContain('Cannot inspect');
+      if (process.getuid?.() !== 0) {
+        const eDig = catchErr(() => rollbackOpenclawPluginOp({ ...baseOp, status: 'applied', digest: 'a'.repeat(64) }, { paths: f.paths, env: f.env }));
+        expect(eDig?.code).toBe('GSKILLS_ROLLBACK_BLOCKED'); expect(eDig?.message).toContain('Cannot inspect');
+      }
     } finally { try { fs.chmodSync(unreadable, 0o600); fs.chmodSync(unregUnreadable, 0o600); fs.rmSync(unregUnreadable, { force: true }); } catch {} }
     writeOcConfig(f.stateDir, { plugins: {} }); fs.writeFileSync(f.logFile, '');
     const absentOp = { ...baseOp, status: 'pending', before: { ...baseOp.before, had_prior_registration: true, entry_before: { enabled: false, hooks: { allowConversationAccess: false } } } };
