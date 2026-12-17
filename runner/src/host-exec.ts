@@ -1421,6 +1421,7 @@ export interface HydratedControlCell<R extends number = 1 | 2> {
   hostEvidence: HostEvidenceArchive | null;
   workspaceArchive?: WorkspaceArchive | null;
   delta?: unknown;
+  shellCheckPassed?: boolean;
 }
 
 /**
@@ -1658,7 +1659,15 @@ export function hydrateControlCacheReuse<R extends number = 1 | 2>(options: {
                 }
               }
               hits++;
-              hydratedCells.set(id, { cell, hostEvidence, workspaceArchive, delta: cachedDelta });
+              hydratedCells.set(id, {
+                cell,
+                hostEvidence,
+                workspaceArchive,
+                delta: cachedDelta,
+                ...(typeof read.entry.payload.shell_check_passed === "boolean"
+                  ? { shellCheckPassed: read.entry.payload.shell_check_passed }
+                  : {}),
+              });
               reuse.set(id, {
                 cell,
                 key: currentUpstreamKey,
@@ -1685,9 +1694,25 @@ export function persistControlCacheEntries(options: {
   archivedControlWorkspaces?: ReadonlyMap<string, WorkspaceArchive>;
   shellCheckPassedCells?: ReadonlyMap<string, boolean>;
   deliverableArchiveErrors?: ReadonlyMap<string, string>;
+  hydratedCells?: ReadonlyMap<string, HydratedControlCell<any>>;
   out?: string;
 }): { writes: number; bypassed: boolean } {
   if (!options.ctx.mode.write) return { writes: 0, bypassed: true };
+  const hydratedByTuple = new Map<string, HydratedControlCell<any>>();
+  if (options.hydratedCells) {
+    for (const item of options.hydratedCells.values()) {
+      hydratedByTuple.set(
+        cellTupleKey({
+          model: String(item.cell.model),
+          arm: String(item.cell.arm),
+          task: String(item.cell.task),
+          round: item.cell.round ?? 1,
+          trial: item.cell.trial ?? 0,
+        }),
+        item,
+      );
+    }
+  }
   const repoDir = options.ctx.repoDir ?? REPO;
   const sharedShas = {
     catalogMinusTargetSha: computeCatalogMinusTargetSha(repoDir, options.ctx.skill),
@@ -1766,10 +1791,46 @@ export function persistControlCacheEntries(options: {
         : cellDir && options.shellCheckPassedCells?.has(cellDir)
           ? options.shellCheckPassedCells.get(cellDir)
           : undefined;
-    // Carry forward existing healthy workspace_archive / host_evidence / shell_check_passed BEFORE falling back
-    // to cellDir/deliverables so cache-reused runs (whose deliverables/ is a filtered subset without grade/)
-    // never overwrite a healthy shared full-grade cache archive with a truncated or stripped subset.
-    if (options.ctx.mode.read && (!workspaceArchive || workspaceArchive.truncated || !hostEvidence || shellCheckPassed === undefined)) {
+    // Carry forward existing healthy workspace_archive / host_evidence / shell_check_passed ONLY for cells
+    // reused from that cached execution (hydratedCells, trial.json reused_from_control_cache, or absent local
+    // cellDir on re-judge/resume), never for fresh local executions whose archive is missing or truncated.
+    const hydratedHit = hydratedByTuple.get(
+      cellTupleKey({
+        model: String(cell.model),
+        arm: String(cell.arm),
+        task: String(cell.task),
+        round: cell.round ?? 1,
+        trial: cell.trial ?? 0,
+      }),
+    );
+    const cellDirExists = Boolean(cellDir && existsSync(cellDir));
+    let reusedFromCache = Boolean(hydratedHit);
+    if (!reusedFromCache && cellDirExists && cellDir) {
+      try {
+        const trialMeta = readRegularJsonObject(join(cellDir, "trial.json"), {
+          required: false,
+          corruptCode: "E_VERIFIER",
+        });
+        if (trialMeta?.reused_from_control_cache === true) reusedFromCache = true;
+      } catch {}
+    }
+    const hasFreshWorkspace = Boolean(workspaceArchive);
+    if (!hasFreshWorkspace && hydratedHit) {
+      if (hydratedHit.workspaceArchive && !hydratedHit.workspaceArchive.truncated) {
+        workspaceArchive = hydratedHit.workspaceArchive;
+      }
+      if (!hostEvidence && hydratedHit.hostEvidence) {
+        hostEvidence = hydratedHit.hostEvidence;
+      }
+      if (shellCheckPassed === undefined && typeof hydratedHit.shellCheckPassed === "boolean") {
+        shellCheckPassed = hydratedHit.shellCheckPassed;
+      }
+    } else if (
+      !hasFreshWorkspace &&
+      (reusedFromCache || !cellDirExists) &&
+      options.ctx.mode.read &&
+      (!workspaceArchive || !hostEvidence || shellCheckPassed === undefined)
+    ) {
       const existing = readControlCache<{
         workspace_archive?: WorkspaceArchive | null;
         host_evidence?: HostEvidenceArchive | null;
@@ -1777,7 +1838,7 @@ export function persistControlCacheEntries(options: {
       }>(options.ctx.cacheDir, sessionKey, options.ctx.mode);
       if (existing.status === "hit" && existing.entry?.payload) {
         if (
-          (!workspaceArchive || workspaceArchive.truncated) &&
+          !workspaceArchive &&
           existing.entry.payload.workspace_archive &&
           !existing.entry.payload.workspace_archive.truncated
         ) {
@@ -4964,6 +5025,7 @@ export async function runManagedRealHost(options: {
         archivedControlWorkspaces,
         shellCheckPassedCells,
         deliverableArchiveErrors,
+        hydratedCells: hydrated.hydratedCells,
         out,
       });
       persistedWrites = persisted.writes;

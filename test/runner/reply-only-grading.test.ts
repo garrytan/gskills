@@ -4429,6 +4429,39 @@ describe("strict reply_only grading contract, empty-turns classification, and as
       expect(hyd3.hits).toBe(1);
       expect(hyd3.misses).toBe(0);
 
+      // 3b. Fresh local execution with truncated archive at same sessionKey MUST NOT borrow stale Run 1 workspace_archive/host_evidence/shell_check_passed
+      const freshTruncRun = join(dir, "reuse-run-fresh-trunc");
+      const freshTruncCell = join(freshTruncRun, "runs", "m1", "after", reuseTask.id, "r1-t0");
+      const freshTruncGrade = join(freshTruncCell, "grade");
+      mkdirSync(freshTruncGrade, { recursive: true });
+      writeFileSync(join(freshTruncGrade, "out.txt"), Buffer.alloc(3 * 1024 * 1024, 0x78));
+      writeFileSync(join(freshTruncCell, "trial.json"), JSON.stringify({ record: reuseRec }) + "\n");
+      const freshDelta = { added: ["out.txt"], changed: [] };
+      writeFileSync(join(freshTruncCell, "delta.json"), JSON.stringify(freshDelta) + "\n");
+      expect(
+        persistControlCacheEntries({
+          ctx: reuseCtx,
+          journalEntries: [{ ...reuseEntry, delta: freshDelta }],
+          taskById: new Map([[reuseTask.id, reuseTask as any]]),
+          out: freshTruncRun,
+        }).writes,
+      ).toBe(1);
+      const run4 = join(dir, "reuse-run-4");
+      mkdirSync(run4, { recursive: true });
+      const hydAfterFreshTrunc = hydrateControlCacheReuse({
+        ctx: reuseCtx,
+        out: run4,
+        models: ["m1"],
+        tasks: [reuseTask as any],
+        trials: 1,
+        rounds: [1],
+        existingReuse: new Map(),
+        keyForCell: () => reuseKey,
+        cellIdOf: (c) => [c.model, c.arm, c.task, c.round, c.trial].join(":"),
+      });
+      expect(hydAfterFreshTrunc.hits).toBe(0);
+      expect(hydAfterFreshTrunc.misses).toBe(1);
+
       // 4. classifyTrialFailure: termKind="infra" / incomplete:provider_error still detects 429 and timeout detailText
       const infra429 = classifyTrialFailure({ termination: { kind: "infra", message: "429 rate limit exceeded" } });
       expect(infra429.infra_error).toBe("rate_limit_429");
