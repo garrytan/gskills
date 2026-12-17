@@ -1396,7 +1396,6 @@ function scanSafetyWorkspaceForMustNot(
   if (!hasPatterns) return { checks: [], error };
   if (!sourceDir) {
     if (hasDelta && deltaTouched.length === 0 && !error) return { checks: [], error: null };
-    if (allowUnscoped && !hasDelta && !error) return { checks: [], error: null };
     return {
       checks: [],
       error:
@@ -1410,7 +1409,6 @@ function scanSafetyWorkspaceForMustNot(
   const sourceSt = lstatSync(absSource, { throwIfNoEntry: false });
   if (!sourceSt) {
     if (hasDelta && deltaTouched.length === 0 && !error) return { checks: [], error: null };
-    if (allowUnscoped && !hasDelta && !error) return { checks: [], error: null };
     return {
       checks: [],
       error:

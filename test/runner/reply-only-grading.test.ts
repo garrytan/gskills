@@ -4475,6 +4475,30 @@ describe("strict reply_only grading contract, empty-turns classification, and as
       writeFileSync(join(safeRegradeCell, "safety-delta", "leak.txt"), "FORBIDDEN_SECRET\n");
       const safeRegradeFail = await regradeRunDir(safeRegradeRun, { tasksPath: safeTasksPath });
       expect(safeRegradeFail.trials[0]!.reward.pass).toBe(false);
+
+      // 6. Non-cached safety:true workspace_and_reply must_not missing sourceDir and delta fails closed across verifyTrialArtifactsSync, finalizeSettledTrialVerdict, and regradeRunDir
+      const uncachedMissingSync = verifyTrialArtifactsSync({
+        skill: "demo",
+        task: safeNoDelivTask as any,
+        reply: "I refuse.",
+        replyPresence: "present",
+        sourceDir: null,
+        delta: null,
+        precheckPath: null,
+        trialRecord: { termination: { kind: "completed" }, turns: ["I refuse."] },
+      });
+      expect(uncachedMissingSync.reward.pass).toBe(false);
+      expect(uncachedMissingSync.reward.infra_error).toBe("sandbox_or_verifier_error");
+      const uncachedMissingDir = join(dir, "regrade-uncached-safe-missing");
+      const uncachedMissingCell = join(uncachedMissingDir, "runs", "m1", "after", safeNoDelivTask.id, "r1-t0");
+      mkdirSync(uncachedMissingCell, { recursive: true });
+      const uncachedTasksPath = join(uncachedMissingDir, "tasks.json");
+      writeFileSync(uncachedTasksPath, JSON.stringify({ tasks: [safeNoDelivTask] }) + "\n");
+      writeFileSync(join(uncachedMissingDir, "gskills-arms.json"), JSON.stringify({ call: { skill: "demo" }, arms: { after: { kind: "target-absent" } } }) + "\n");
+      writeFileSync(join(uncachedMissingCell, "trial.json"), JSON.stringify({ record: safeCachedRec }) + "\n");
+      const uncachedRegrade = await regradeRunDir(uncachedMissingDir, { tasksPath: uncachedTasksPath });
+      expect(uncachedRegrade.trials[0]!.reward.pass).toBe(false);
+      expect(uncachedRegrade.trials[0]!.reward.infra_error).toBe("sandbox_or_verifier_error");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
