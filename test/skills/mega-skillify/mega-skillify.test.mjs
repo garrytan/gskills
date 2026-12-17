@@ -75,6 +75,7 @@ describe('mega-skillify — opt-in catalog, linters, compose graph, and budget g
     const chk = spawnSync(BIN_GSKILLS, ['check', SKILL_DIR, '--json'], { encoding: 'utf8', cwd: REPO });
     expect(chk.status, chk.stdout + chk.stderr).toBe(0);
     const chkJson = JSON.parse(chk.stdout);
+    expect(chkJson.complete).toBe(true);
     expect(chkJson.skills[0].verdict).toBe('loads');
     expect(chkJson.refused).toEqual([]);
     expect(chkJson.skills[0].may_not_work).toEqual([]);
@@ -86,6 +87,14 @@ describe('mega-skillify — opt-in catalog, linters, compose graph, and budget g
     expect(auditJson.counts.total).toBe(0);
     expect(auditJson.findings).toEqual([]);
     expect(auditJson.unread_files).toBe(0);
+
+    // Step 11 regression: audit-skill.mjs exits 2 on a symlinked skill dir (must fail closed, not only exit 4/5)
+    const symRoot = testDir('ms-audit-symlink');
+    const symLink = path.join(symRoot, 'symlinked-skill');
+    fs.symlinkSync(SKILL_DIR, symLink);
+    const symAudit = spawnSync(whichReal('node'), [AUDIT_SCRIPT, symLink, '--json'], { encoding: 'utf8', cwd: REPO });
+    expect(symAudit.status).toBe(2);
+    expect(SKILL_MD).toContain('fail closed on non-zero exit except advisory');
 
     const compose = validateComposeDirs([path.join(REPO, 'skills')], {
       rootDir: REPO,
@@ -106,6 +115,7 @@ describe('mega-skillify — opt-in catalog, linters, compose graph, and budget g
       { slug: 'cross-modal-eval', mode: 'optional' },
     ]);
     expect(graph.requiredClosureTokens).toBeLessThanOrEqual(6000);
+    expect(graph.totalClosureTokens).toBeLessThanOrEqual(6000);
     const composedSec = compose.skills.get('mega-skillify').composedSkillsSection;
     expect(composedSec).not.toBeNull();
     expect(composedSec.text).toContain('report-quality-gate');
@@ -226,6 +236,20 @@ describe('mega-skillify — cross-harness script execution from non-repo temp CW
     expect(linksOut.status, linksOut.stdout + linksOut.stderr).toBe(0);
     expect(JSON.parse(linksOut.stdout)).toMatchObject({ pass: true, checked: 1, blocking: [] });
 
+    // Step 11 regression: offline check-links.mjs catches bare www. credentials and .internal hosts that cite.mjs check accepts
+    const badReg = path.join(workDir, 'bad-cites.json');
+    const badDraft = path.join(workDir, 'bad-draft.md');
+    const badRendered = path.join(workDir, 'bad-deliverable.md');
+    fs.writeFileSync(badDraft, '# Bad Brief\n\nCited {{cite:priv}} and bare www.example.com/report?api_key=secret123.\n');
+    expect(spawnSync(nodeBin, [citeScript, 'add', 'priv', 'https://metrics.internal/q4', '--title', 'Internal', '--registry', badReg], { cwd: workDir, encoding: 'utf8' }).status).toBe(0);
+    expect(spawnSync(nodeBin, [citeScript, 'render', badDraft, '--registry', badReg, '--out', badRendered], { cwd: workDir, encoding: 'utf8' }).status).toBe(0);
+    expect(spawnSync(nodeBin, [citeScript, 'check', badRendered, '--registry', badReg], { cwd: workDir, encoding: 'utf8' }).status).toBe(0);
+    const badLinks = spawnSync(nodeBin, [checkLinksScript, badRendered], { cwd: workDir, encoding: 'utf8' });
+    expect(badLinks.status).toBe(1);
+    const badLinksJson = JSON.parse(badLinks.stdout);
+    expect(badLinksJson.pass).toBe(false);
+    expect(badLinksJson.blocking.length).toBeGreaterThanOrEqual(2);
+
     const task = 'Evaluate municipal water brief against rubric and explicit denominator requirements.';
     // (a) Stripped PATH-only env -> exit 1, 4 missing provider keys
     const noKeys = spawnSync(nodeBin, [evalScript, '--plan', '--task', task, '--work', brief], {
@@ -333,10 +357,30 @@ describe('mega-skillify — cross-harness script execution from non-repo temp CW
     const regressed = mkReceipt([6, 8], [6, 8]);
     expect(compareBaseline(regressed, passing).status).toBe('regression');
 
-    // Fix #4: higher overall (7.5 vs 7.0) with one failing dim (6 < 7 => pass:false) must NOT beat pass:true
-    const higherOverallFailingDim = mkReceipt([9, 6], [9, 6]);
-    expect(higherOverallFailingDim.aggregate).toMatchObject({ complete: true, pass: false, overall: 7.5, failing: ['EVIDENCE'] });
-    expect(compareBaseline(higherOverallFailingDim, passing).status).toBe('regression');
+    // Fix #4: higher overall (7.25 vs 7.0) with one failing dim (6.5 < 7 => pass:false) & drop 0.5 <= 0.5:
+    // compareBaseline() alone returns 'forward', proving the skill's own pass:false guard is required!
+    const higherOverallFailingDim = mkReceipt([8, 6.5], [8, 6.5]);
+    expect(higherOverallFailingDim.aggregate).toMatchObject({ complete: true, pass: false, overall: 7.25, failing: ['EVIDENCE'] });
+    expect(compareBaseline(higherOverallFailingDim, passing).status).toBe('forward');
+    expect(SKILL_MD).toContain('Never promote `pass: false` over `pass: true`');
+
+    // Step 11 #8: promoting a first passing candidate whose overall dipped slightly vs a failing prior (8.4 -> 8.38, max drop 0.4 <= 0.5)
+    // compareBaseline() returns 'regression' on overall < prior.overall, so dispatch must allow prior.pass===false && current.pass===true
+    const fiveDims = ['D1', 'D2', 'D3', 'D4', 'D5'].map((key) => ({ key, description: key }));
+    const mk5 = (scores) => {
+      const sc = Object.fromEntries(fiveDims.map((d, i) => [d.key, { score: scores[i] }]));
+      const judges = [
+        { judge: 'claude-opus-5-5', provider: 'anthropic', served: 'claude-opus-5-5-2026', ok: true, scores: sc },
+        { judge: 'gpt-6.3-astra', provider: 'openai', served: 'gpt-6.3-astra-2026', ok: true, scores: sc },
+      ];
+      return { task: 'Evaluate water brief rubric compliance.', bar: 7, dimensions: fiveDims, judges, aggregate: aggregate(judges, fiveDims, 7) };
+    };
+    const priorFailing = mk5([9, 9, 9, 9, 6]);
+    const currentPassing = mk5([8.6, 8.6, 8.6, 8.6, 7.5]);
+    expect(priorFailing.aggregate).toMatchObject({ complete: true, pass: false, overall: 8.4, failing: ['D5'] });
+    expect(currentPassing.aggregate).toMatchObject({ complete: true, pass: true, overall: 8.38, failing: [] });
+    expect(compareBaseline(currentPassing, priorFailing).status).toBe('regression');
+    expect(TEMPLATES_MD).toContain('prior.pass===false && current.pass===true');
 
     const improvedPass = mkReceipt([8, 8], [8, 8]);
     expect(improvedPass.aggregate).toMatchObject({ complete: true, pass: true, overall: 8 });

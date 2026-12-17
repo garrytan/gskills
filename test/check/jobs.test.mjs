@@ -213,7 +213,10 @@ test("standalone opt_in_only jobs document opt-in install instead of claiming de
   files["brain-modes.json"] = JSON.stringify({
     skills: { base: { brain_mode: "none" }, opt: { brain_mode: "none" } },
   });
-  const sec = section(render(files).markdown, "Study exemplars");
+  const md = render(files).markdown;
+  expect(md).toContain("- [Study exemplars](#study-exemplars) — standalone (opt-in)");
+  expect(md).toContain("jobs marked **standalone (opt-in)** are excluded");
+  const sec = section(md, "Study exemplars");
   expect(sec).toContain("standalone opt-in (no GBrain needed; excluded from a default 1-skill standalone install");
   expect(sec).toContain("upgrade, then run `gskills add opt-pack`.");
   expect(sec).toContain(INSTALL + " --set opt-pack");

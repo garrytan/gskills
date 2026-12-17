@@ -27,20 +27,20 @@ Allowed `status`: `CITED | CONFLICT | UNAVAILABLE`. Never average conflicting de
 
 | Stage | Exit | Condition | Code & Action |
 | --- | --- | --- | --- |
-| Preflight | n/a | `EVAL_SCRIPT` absent | `GSKILLS_MS_EVAL_MISSING` (`ERRORS.md#gskills_ms_eval_missing`): offer `gskills add publishing-checks`+restart or `RESEARCH_ONLY` |
-| `--plan` | 4 | stderr reports `400000`-char cap / `--max-chars` | `GSKILLS_MS_EVAL_TOO_LARGE` (`ERRORS.md#gskills_ms_eval_too_large`): interactive trim or confirm `--max-chars`; unattended `BLOCKED` or `RESEARCH_ONLY` |
+| Preflight | n/a | `EVAL_SCRIPT` absent | `GSKILLS_MS_EVAL_MISSING` (`ERRORS.md#gskills_ms_eval_missing`): `BLOCKED` if `hardened`; else offer `gskills add publishing-checks` or `RESEARCH_ONLY` |
+| `--plan` | 4 | stderr reports `400000`-char cap / `--max-chars` | `GSKILLS_MS_EVAL_TOO_LARGE` (`ERRORS.md#gskills_ms_eval_too_large`): trim or confirm `--max-chars`; unattended `BLOCKED` (or `RESEARCH_ONLY` in `auto`) |
 | `--plan` | 4 | other usage/flag/digest error | `GSKILLS_MS_EVAL_USAGE` (`ERRORS.md#gskills_ms_eval_usage`): fix args; never silently downgrade |
-| `--plan` | 1 | `missing_keys.length > 0` | `GSKILLS_MS_EVAL_KEYS_MISSING` (`ERRORS.md#gskills_ms_eval_keys_missing`): `>=2` labs keyed -> `--judges <subset>` (`panel_reduced`), else `RESEARCH_ONLY` |
+| `--plan` | 1 | `missing_keys.length > 0` | `GSKILLS_MS_EVAL_KEYS_MISSING` (`ERRORS.md#gskills_ms_eval_keys_missing`): `>=2` labs -> `--judges <subset>` (`panel_reduced`); else `BLOCKED` if `hardened`, `RESEARCH_ONLY` in `auto` |
 | Live | 4 | inspect stderr | `GSKILLS_MS_EVAL_USAGE` (`ERRORS.md#gskills_ms_eval_usage`): distinguish missing key on resume vs usage/plan mismatch; halt |
-| Live | 1,2 | `aggregate.complete === false` | `GSKILLS_MS_PANEL_INCOMPLETE` (`ERRORS.md#gskills_ms_panel_incomplete`): 1 retry to `-retry1.json` on transient network/HTTP only; never retry refusal/truncation/bad JSON; never baseline incomplete `C0` |
-| Live | 2 | `complete === true`, `baseline.reason` drift | `GSKILLS_MS_BASELINE_DRIFT` (`ERRORS.md#gskills_ms_baseline_drift`): interactive ask once; unattended halt `INCOMPLETE` |
-| Live | 2 | `complete === true`, overall or dim drop `>0.5` | `GSKILLS_MS_REGRESSION` (`ERRORS.md#gskills_ms_regression`): keep prior best |
-| Live | 1 | `complete === true && pass === false` | `GSKILLS_MS_BELOW_BAR` (`ERRORS.md#gskills_ms_below_bar`): never promote over `pass: true`; promote only if no passing candidate exists & `overall > prior.overall`; final `pass: false` -> `FAILED_BAR` |
-| Live | 0 | `complete === true && pass === true` | `GSKILLS_MS_OK` (`ERRORS.md#gskills_ms_ok`): promote if no passing candidate exists or `overall > prior.overall` with no dim drop `>0.5` |
+| Live | 1,2 | `aggregate.complete === false` | `GSKILLS_MS_PANEL_INCOMPLETE` (`ERRORS.md#gskills_ms_panel_incomplete`): max 1 transient retry/run (`-retry1.json`) within `max_calls`; never retry refusal/bad JSON or baseline incomplete `C0` |
+| Live | 2 | `complete === true`, `baseline.reason` drift | `GSKILLS_MS_BASELINE_DRIFT` (`ERRORS.md#gskills_ms_baseline_drift`): ask once interactively; unattended halt `INCOMPLETE` |
+| Live | 2 | `complete === true`, `overall < prior.overall` or dim drop `>0.5` | `GSKILLS_MS_REGRESSION` (`ERRORS.md#gskills_ms_regression`): promote if `prior.pass===false && current.pass===true` with no drift or dim drop `>0.5`; else keep prior best |
+| Live | 1 | `complete === true && pass === false` | `GSKILLS_MS_BELOW_BAR` (`ERRORS.md#gskills_ms_below_bar`): never promote over `pass: true`; promote only if no passing candidate & `overall > prior.overall`; final `pass: false` -> `FAILED_BAR` |
+| Live | 0 | `complete === true && pass === true` | `GSKILLS_MS_OK` (`ERRORS.md#gskills_ms_ok`): promote if no passing candidate or `overall > prior.overall` with no dim drop `>0.5` |
 
 ## 4. Synthetic Worked Example
 
 - **Prompt:** *"Run mega-skillify for municipal water annual briefs using 8 open-access city utility reports."*
-- **Preflight:** `mode=hardened`, `max_calls=16`, `est_usd=unknown`, targets `<out_dir>/water-brief-{playbook.md,skill/,deliverable.md}`.
-- **Law K-1:** State denominator beside every per-capita metric (7/8 exemplars; binary pass/fail check).
+- **Preflight:** `mode=hardened`, `max_calls=20`, `est_usd=unknown`, targets `<out_dir>/water-brief-{playbook.md,skill/,deliverable.md}`.
+- **Law K-1:** State denominator beside every per-capita metric (7/8 exemplars; binary check).
 - **Status:** `MEGA_SKILLIFY_STATUS: PASSED code=GSKILLS_MS_OK run=<run-dir>`

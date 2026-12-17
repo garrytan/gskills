@@ -22,10 +22,10 @@ Private input unattended | none sent | `RESEARCH_ONLY` or interactive | `RESEARC
 Failed `mine lint` or Layer-1 `gskills check` (2 repairs) | draft in `<run-dir>` | fix errors/warnings/refusals | `INCOMPLETE`
 
 ### GSKILLS_MS_THREAT_SCAN_FAILED
-Layer-2 `audit-skill.mjs` exit 4/5 | install blocked | fix redacted findings | fail closed
+Layer-2 `audit-skill.mjs` non-zero exit (except 3) or `ok!==true` | blocked | fix target/findings | fail closed
 
 ### GSKILLS_MS_INSTALL_REFUSED
-`gskills mine add --local-only` exit 1 | none | relay CLI `fix:` | fix admission error
+`gskills mine add --local-only` non-zero exit | none | relay CLI `fix:` | fix admission/collision error
 
 ### GSKILLS_MS_KLAW_FAIL
 Failed binary K-Laws (2 repairs) | 0 judge calls | satisfy failing checks | `INCOMPLETE`

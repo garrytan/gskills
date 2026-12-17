@@ -20,7 +20,7 @@ Pick the job you want done. Each one says whether it works standalone (without G
 - [Build a personalized illustrated travel guide](#build-a-personalized-illustrated-travel-guide) — standalone
 - [Plan your days at a festival](#plan-your-days-at-a-festival) — standalone
 - [Run Crossfire multi-model evaluation on a plan or report](#run-crossfire-multi-model-evaluation-on-a-plan-or-report) — standalone
-- [Study landmark exemplars, distill a skill, and write a cited deliverable](#study-landmark-exemplars-distill-a-skill-and-write-a-cited-deliverable) — standalone
+- [Study landmark exemplars, distill a skill, and write a cited deliverable](#study-landmark-exemplars-distill-a-skill-and-write-a-cited-deliverable) — standalone (opt-in)
 - [Audit open-source GitHub repos against your codebase](#audit-open-source-github-repos-against-your-codebase) — standalone
 
 ## Before your first save
@@ -43,7 +43,7 @@ Each job says whether and when it saves. Skills that save as they work tell you 
 
 ## Install
 
-Without a configured GBrain, a plain `install.mjs --yes` installs all 109 standalone skills across the default-enabled sets, including every job marked **standalone** below. Passing `--set <set>` on a standalone install narrows that first install to just the standalone skills in `default` and `<set>`, rather than adding on top of 109. Jobs marked **requires linked GBrain** need a configured GBrain (or `gskills link-brain` after a standalone install); without GBrain, `install.mjs --yes` skips brain-backed skills.
+Without a configured GBrain, a plain `install.mjs --yes` installs all 109 standalone skills across the default-enabled sets, including every job marked **standalone** below (jobs marked **standalone (opt-in)** are excluded unless you pass `--set <set>` or run `gskills add <set>`). Passing `--set <set>` on a standalone install narrows that first install to just the standalone skills in `default` and `<set>`, rather than adding on top of 109. Jobs marked **requires linked GBrain** need a configured GBrain (or `gskills link-brain` after a standalone install); without GBrain, `install.mjs --yes` skips brain-backed skills.
 
 Each job shows the command for a new install. It installs for every harness it finds (Claude Code, Codex or both); add `--harness claude-code` or `--harness codex` to pick one. [Install and upgrade](install.md) says what it changes.
 
