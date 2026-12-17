@@ -295,6 +295,26 @@ describe('All OpenClaw plugin mutation sites fail closed with non-destructive fo
     expect(mutateCalls).toBe(1);
     expect(fs.existsSync(oursDir)).toBe(false);
     expect(JSON.parse(fs.readFileSync(path.join(fOurs.stateDir, 'openclaw.json'), 'utf8')).plugins?.load?.paths).toBeUndefined();
+
+    // Relative load-path-only registration verified via CLI removes relative path before deleting pluginDir
+    const fRel = makeFixture('detach-rel-load');
+    const relDigests = writeManagedFiles(fRel.pluginDir, BASE_FILES);
+    const relFromState = path.relative(fRel.stateDir, fRel.pluginDir);
+    fRel.env.PATH = isolatedPath([shimBin(fRel.root, { openclaw: makeStatefulOpenclawCli({ stateDir: fRel.stateDir, inspectMode: 'fixed_root', inspectRoot: fRel.pluginDir })(fRel.root, fRel.logFile) })]);
+    writeOcConfig(fRel.stateDir, { plugins: { load: { paths: [relFromState] } } });
+    const rRel = detachOpenclawPlugin(fRel.paths, fRel.env, { plugin_dir: fRel.pluginDir, state_dir: fRel.stateDir, plugin_file_digests: relDigests });
+    expect(rRel.ok).toBe(true);
+    expect(fs.existsSync(fRel.pluginDir)).toBe(false);
+    expect(JSON.parse(fs.readFileSync(path.join(fRel.stateDir, 'openclaw.json'), 'utf8')).plugins?.load?.paths).toBeUndefined();
+
+    // Unresolvable relative load.path still active after cleanup refuses before deleting pluginDir
+    const fRelUnres = makeFixture('detach-rel-unres');
+    const relUnresDigests = writeManagedFiles(fRelUnres.pluginDir, BASE_FILES);
+    fRelUnres.env.PATH = isolatedPath([shimBin(fRelUnres.root, { openclaw: makeStatefulOpenclawCli({ stateDir: fRelUnres.stateDir, inspectMode: 'fixed_root', inspectRoot: fRelUnres.pluginDir })(fRelUnres.root, fRelUnres.logFile) })]);
+    writeOcConfig(fRelUnres.stateDir, { plugins: { load: { paths: ['./other-cwd/' + PLUGIN_ID] } } });
+    const rRelUnres = detachOpenclawPlugin(fRelUnres.paths, fRelUnres.env, { plugin_dir: fRelUnres.pluginDir, state_dir: fRelUnres.stateDir, plugin_file_digests: relUnresDigests });
+    expect(rRelUnres.ok).toBe(false);
+    expect(fs.existsSync(fRelUnres.pluginDir)).toBe(true);
   });
 
   test('rollbackOpenclawPluginOp guards foreign, preserves adjacent unmanaged files, cleans unsafe paths on --force, and reconciles crash retries', () => {
@@ -412,6 +432,21 @@ describe('All OpenClaw plugin mutation sites fail closed with non-destructive fo
     expect(rDone.reconciled).toBe(true);
     expect(mutates2).toBe(0);
     expect(readCliLog(f.logFile)).toEqual([]);
+
+    // Forced detach rollback over a symlinked target replaces symlink and relinks the restored target, NOT the old symlink destination
+    const decoyDir = path.join(f.root, 'decoy-dir');
+    fs.mkdirSync(decoyDir, { recursive: true });
+    fs.rmSync(f.pluginDir, { recursive: true, force: true });
+    fs.symlinkSync(decoyDir, f.pluginDir);
+    writeOcConfig(f.stateDir, { plugins: {} });
+    fs.writeFileSync(f.logFile, '');
+    const rSymForced = rollbackOpenclawPluginDetachOp(op, { paths: f.paths, env: f.env, force: true });
+    expect(rSymForced.status).toBe('restored');
+    expect(fs.lstatSync(f.pluginDir).isSymbolicLink()).toBe(false);
+    expect(fs.lstatSync(f.pluginDir).isDirectory()).toBe(true);
+    const cfgSym = JSON.parse(fs.readFileSync(path.join(f.stateDir, 'openclaw.json'), 'utf8'));
+    expect(cfgSym.plugins.installs[PLUGIN_ID].installPath).toBe(fs.realpathSync(f.pluginDir));
+    expect(cfgSym.plugins.installs[PLUGIN_ID].installPath).not.toBe(fs.realpathSync(decoyDir));
   });
 
   test('installOpenclawPlugin resume fails closed on foreign ~/ rootDir, missing rootDir, and CLI timeout', async () => {
