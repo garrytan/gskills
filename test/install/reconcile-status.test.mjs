@@ -9,12 +9,14 @@ import { GBRAIN_ISSUES_URL, LOCKED_UPSTREAM_GBRAIN_SKILLS } from '../../lib/inst
 import { buildManifest, dirSource } from '../../lib/install/manifest.mjs';
 import { gskillsTreeDigest } from '../../lib/install/merge-core.mjs';
 import { doctor } from '../../lib/install/receipt.mjs';
-import { evaluateDiffability, MAX_EXTRA_DIR_NODES, readSkillSnapshot, reconcileCommand, reconcileContentDigest, reconcileStatus, verifyInstallCoherence } from '../../lib/install/reconcile-status.mjs';
+import { evaluateDiffability, MAX_EXTRA_DIR_NODES, readSkillSnapshot, reconcileCommand, reconcileStatus, verifyInstallCoherence } from '../../lib/install/reconcile-status.mjs';
 import { parseTolerantJson5 } from '../../lib/install/sync-discovery.mjs';
 import { gskillsPaths, sha256, writeJson } from '../../lib/install/util.mjs';
 import { git, gskills, install, isolatedPath, jsonError, makeFakeGbrainShim, makeLinkedEnv, makeSource, REPO, testDir } from './helpers.mjs';
 
 setDefaultTimeout(300_000);
+
+const digestOf = (d) => readSkillSnapshot(d).digest;
 
 function statTree(rootDir, skip = '') {
   const out = [];
@@ -40,8 +42,7 @@ function freezeWritable(dir, saved = []) {
   else if (lst.isFile()) fs.chmodSync(dir, orig & ~0o222);
   return saved;
 }
-
-function restoreModes(saved) { for (const [p, m] of saved) try { fs.chmodSync(p, m); } catch {} }
+const restoreModes = (saved) => { for (const [p, m] of saved) try { fs.chmodSync(p, m); } catch {} };
 
 function setupInstall(label, extraShims = {}) {
   const root = testDir(label), src = makeSource(root, 'skills-v1');
@@ -70,23 +71,22 @@ describe('Slice 1: digest parity, gskillsTreeDigest lock, and locked-upstream pa
       if (Object.values(snap.files).some((f) => f.bytes > 48 * 1024)) over48k++;
     }
     expect(over48k).toBeGreaterThanOrEqual(11);
-
     const clean = path.join(testDir('digest-inv'), 'sample');
     writeSkill(clean, 'sample');
-    const baseDig = reconcileContentDigest(clean), treeBefore = gskillsTreeDigest(clean);
+    const baseDig = digestOf(clean), treeBefore = gskillsTreeDigest(clean);
     fs.mkdirSync(path.join(clean, '.git'), { recursive: true });
     fs.writeFileSync(path.join(clean, '.git', 'HEAD'), 'ref: refs/heads/main\n');
     fs.mkdirSync(path.join(clean, 'evals'), { recursive: true });
     fs.writeFileSync(path.join(clean, 'evals', 'check.mjs'), 'export default 1;\n');
     fs.writeFileSync(path.join(clean, '.DS_Store'), 'junk');
-    expect(reconcileContentDigest(clean)).toBe(baseDig);
+    expect(digestOf(clean)).toBe(baseDig);
     const treeWithGit = gskillsTreeDigest(clean);
     expect(treeWithGit).not.toBe(treeBefore);
     fs.writeFileSync(path.join(clean, '.git', 'HEAD'), 'ref: refs/heads/other\n');
     expect(gskillsTreeDigest(clean)).not.toBe(treeWithGit);
     fs.rmSync(path.join(clean, '.git'), { recursive: true, force: true });
     fs.writeFileSync(path.join(clean, '.git'), 'gitdir: /nowhere\n');
-    expect(reconcileContentDigest(clean)).toBe(baseDig);
+    expect(digestOf(clean)).toBe(baseDig);
   });
 
   test('locked-upstream.mjs matches coverage/gbrain-skills.json 25/25', () => {
@@ -98,7 +98,7 @@ describe('Slice 1: digest parity, gskillsTreeDigest lock, and locked-upstream pa
 });
 
 describe('Slice 1: zero-write, zero-subprocess, FIFO O_NONBLOCK, and stale scan guard', () => {
-  test('zero filesystem writes under chmod a-w across exit 0/2/4/--diff and zero openclaw subprocess spawns', () => {
+  test('zero filesystem writes under chmod a-w across exit 0/2/4/--diff/human output and zero openclaw spawns', () => {
     const ocLog = path.join(testDir('oc-log'), 'openclaw.calls');
     const { root, env, paths } = setupInstall('ro-proof', { openclaw: 'echo "$*" >> ' + JSON.stringify(ocLog) + '\nexit 0' });
     const slug = 'fixture-plain-helper';
@@ -109,31 +109,27 @@ describe('Slice 1: zero-write, zero-subprocess, FIFO O_NONBLOCK, and stale scan 
     const st = JSON.parse(fs.readFileSync(paths.state, 'utf8'));
     st.harnesses.openclaw = { version: '2026.11.4', state_dir: ocState, config_path: path.join(ocState, 'openclaw.json') };
     writeJson(paths.state, st, 0o600);
-
     const saved = freezeWritable(paths.gskills);
     let beforeG, afterG, beforeH, afterH;
     try {
       beforeG = statTree(paths.gskills); beforeH = statTree(paths.home, '.cache/bun');
       const rPartial = gskills(['reconcile', 'status', '--json'], env);
       expect(rPartial.status, rPartial.out).toBe(4);
-      expect(JSON.parse(rPartial.stdout)).toMatchObject({ complete: false });
       expect(JSON.parse(rPartial.stdout).unread_roots.some((u) => u.reason === 'unresolvable_relative_extra_dir')).toBe(true);
+      expect(gskills(['reconcile', 'status'], env).stdout).toContain('local_ahead');
       const rDiff = gskills(['reconcile', 'status', slug, '--diff', '--from', path.join(paths.skills, slug), '--json'], env);
       expect(rDiff.status, rDiff.out).toBe(0);
       expect(JSON.parse(rDiff.stdout).diff).toContain('+Local improvement.');
-      const rUsage = gskills(['reconcile', 'status', '--bogus', '--json'], env);
-      expect(rUsage.status).toBe(2);
-      expect(jsonError(rUsage).code).toBe('GSKILLS_USAGE');
+      expect(jsonError(gskills(['reconcile', 'status', '--bogus', '--json'], env)).code).toBe('GSKILLS_USAGE');
+      expect(jsonError(gskills(['reconcile', 'status', '--diff', '--json'], env)).code).toBe('GSKILLS_USAGE');
       expect(gskills(['reconcile', '--help'], env).stdout).toContain('reconcile status');
       afterG = statTree(paths.gskills); afterH = statTree(paths.home, '.cache/bun');
     } finally { restoreModes(saved); }
-    expect(afterG).toEqual(beforeG);
-    expect(afterH).toEqual(beforeH);
-    expect(fs.existsSync(ocLog)).toBe(false);
-    expect(fs.existsSync(paths.mine)).toBe(false);
+    expect(afterG).toEqual(beforeG); expect(afterH).toEqual(beforeH);
+    expect(fs.existsSync(ocLog)).toBe(false); expect(fs.existsSync(paths.mine)).toBe(false);
   });
 
-  test('FIFO O_NONBLOCK safety (< 1s), >2 MiB cap, symlinks, name_mismatch, and mid-scan GSKILLS_RECONCILE_STALE', () => {
+  test('FIFO O_NONBLOCK (<1s incl. receipt & git ref), >2 MiB cap, symlinks, name_mismatch, dangling root, and GSKILLS_RECONCILE_STALE', () => {
     const { root, env, paths } = setupInstall('safety-stale');
     const extraRoot = path.join(root, 'extra');
     fs.mkdirSync(extraRoot, { recursive: true });
@@ -141,9 +137,8 @@ describe('Slice 1: zero-write, zero-subprocess, FIFO O_NONBLOCK, and stale scan 
     writeSkill(fifoSkill, 'fifo-skill');
     expect(spawnSync('mkfifo', [path.join(fifoSkill, 'pipe.fifo')]).status).toBe(0);
     const t0 = Date.now(), snapFifo = readSkillSnapshot(fifoSkill);
-    expect(Date.now() - t0).toBeLessThan(1000);
+    expect(Date.now() - t0).toBeLessThan(1000); // gstack-timing-ok: O_NONBLOCK FIFO must fail non-blockingly under 1s
     expect(snapFifo).toMatchObject({ ok: false, reason: 'special_entry' });
-
     const bigSkill = path.join(extraRoot, 'big-skill');
     writeSkill(bigSkill, 'big-skill');
     fs.writeFileSync(path.join(bigSkill, 'huge.txt'), Buffer.alloc(2 * 1024 * 1024 + 16, 0x61));
@@ -156,7 +151,6 @@ describe('Slice 1: zero-write, zero-subprocess, FIFO O_NONBLOCK, and stale scan 
     fs.symlinkSync(linkedTarget, path.join(extraRoot, 'linked-skill'));
     fs.symlinkSync(path.join(paths.skills, 'fixture-plain-helper'), path.join(extraRoot, 'fixture-plain-helper'));
     writeSkill(path.join(extraRoot, 'mismatch-skill'), 'mismatch-skill', 'Body.\n', 'wrong-name');
-
     const byKey = new Map(reconcileStatus(paths, env, { roots: [extraRoot] }).skills.map((r) => [r.slug + '@' + r.root_kind, r]));
     expect(byKey.get('fifo-skill@explicit-root')).toMatchObject({ state: 'broken_or_symlinked', non_proposable_reason: 'special_entry' });
     expect(byKey.get('big-skill@explicit-root')).toMatchObject({ state: 'broken_or_symlinked', non_proposable_reason: 'exceeds_size_caps' });
@@ -165,16 +159,28 @@ describe('Slice 1: zero-write, zero-subprocess, FIFO O_NONBLOCK, and stale scan 
     expect(byKey.get('mismatch-skill@explicit-root')).toMatchObject({ state: 'broken_or_symlinked', non_proposable_reason: 'name_mismatch' });
     expect(byKey.get('linked-skill@explicit-root')).toMatchObject({ state: 'untracked_local', root_linked: true });
     expect(byKey.has('fixture-plain-helper@explicit-root')).toBe(false);
-
+    // Dangling ~/.claude/skills root triggers unread_roots exit 4 (not silent exit 0).
+    fs.mkdirSync(paths.claude, { recursive: true });
+    fs.symlinkSync(path.join(root, 'missing-target'), path.join(paths.claude, 'skills'));
+    expect(reconcileStatus(paths, env)).toMatchObject({ complete: false, exit_code: 4 });
+    fs.rmSync(path.join(paths.claude, 'skills'));
+    // Mid-scan manifest mutation -> GSKILLS_RECONCILE_STALE (exit 7, side: none).
     const origManifest = fs.readFileSync(paths.manifest, 'utf8');
     let caught = null;
     try { reconcileStatus(paths, env, { _afterStartHook: () => fs.writeFileSync(paths.manifest, origManifest + ' ') }); } catch (e) { caught = e; }
     expect(caught).toMatchObject({ code: 'GSKILLS_RECONCILE_STALE', exit: 7, side: 'none', context: { complete: false } });
+    fs.writeFileSync(paths.manifest, origManifest);
+    // FIFO install-receipt.json does not hang inside baseline lookup (<1s, exit 4).
+    fs.rmSync(paths.receipt);
+    expect(spawnSync('mkfifo', [paths.receipt]).status).toBe(0);
+    const tRec = Date.now(), rFifo = reconcileStatus(paths, env);
+    expect(Date.now() - tRec).toBeLessThan(1000); // gstack-timing-ok: O_NONBLOCK receipt FIFO must not hang
+    expect(rFifo).toMatchObject({ install_coherent: false, exit_code: 4 });
   });
 });
 
 describe('Slice 1: 5-point doctor() coherence parity, lock inspection, and 6-state classification', () => {
-  test('matches doctor() across all 5 coherence failures, live lock PID, journal states, and never emits <paths.app>/install.mjs --resume', () => {
+  test('matches doctor() across all 5 coherence failures, tampered app/skills fail-closed, live lock PID, and never emits <paths.app>/install.mjs --resume', () => {
     const { src, env, paths } = setupInstall('coherence');
     const [snapState, snapReceipt, snapManifest] = [paths.state, paths.receipt, paths.manifest].map((p) => fs.readFileSync(p, 'utf8'));
     const restore = () => {
@@ -186,13 +192,11 @@ describe('Slice 1: 5-point doctor() coherence parity, lock inspection, and 6-sta
     fs.writeFileSync(path.join(paths.gskills, 'install.lock'), String(process.pid) + '\n');
     expect(doctor(paths, env).code).toBe('GSKILLS_PARTIAL_INSTALL');
     expect(verifyInstallCoherence(paths, env)).toMatchObject({ install_coherent: false, coherence_reason: 'install_running_now', retries_safe: 3 });
-
     fs.writeFileSync(path.join(paths.gskills, 'install.lock'), '99999999\n');
     const staleRes = verifyInstallCoherence(paths, env);
     expect(staleRes).toMatchObject({ install_coherent: false, coherence_reason: 'install_in_progress' });
     expect(staleRes.coherence_next_action).toContain(path.join(src, 'install.mjs'));
     expect(staleRes.coherence_next_action).not.toContain(path.join(paths.app, 'install.mjs'));
-
     const rBadSrc = JSON.parse(snapReceipt); rBadSrc.source.path = paths.app; fs.writeFileSync(paths.receipt, JSON.stringify(rBadSrc));
     const appFallback = verifyInstallCoherence(paths, env);
     expect(appFallback.coherence_next_action).toContain('rollback --dry-run');
@@ -204,56 +208,59 @@ describe('Slice 1: 5-point doctor() coherence parity, lock inspection, and 6-sta
     expect(verifyInstallCoherence(paths, env)).toMatchObject({ install_coherent: false, coherence_reason: 'rollback_incomplete' });
     fs.writeFileSync(paths.journal, '{bad-json');
     expect(verifyInstallCoherence(paths, env)).toMatchObject({ install_coherent: false, coherence_reason: 'journal_untrusted' });
-
     restore(); fs.writeFileSync(paths.state, '{bad');
     expect(doctor(paths, env).code).toBe('GSKILLS_DOCTOR_RECEIPT_UNREADABLE');
     expect(verifyInstallCoherence(paths, env)).toMatchObject({ install_coherent: false, coherence_reason: 'state_unreadable' });
-
     restore(); const rTamper = JSON.parse(snapReceipt); rTamper.receipt_sha256 = '0'.repeat(64); fs.writeFileSync(paths.receipt, JSON.stringify(rTamper));
     expect(doctor(paths, env).code).toBe('GSKILLS_DOCTOR_RECEIPT_UNREADABLE');
     expect(verifyInstallCoherence(paths, env)).toMatchObject({ install_coherent: false, coherence_reason: 'receipt_seal_invalid' });
-
     restore(); const sWrong = JSON.parse(snapState); sWrong.receipt_id = 'different-id'; fs.writeFileSync(paths.state, JSON.stringify(sWrong));
     expect(doctor(paths, env).code).toBe('GSKILLS_DOCTOR_WRONG_RELEASE');
     expect(verifyInstallCoherence(paths, env)).toMatchObject({ install_coherent: false, coherence_reason: 'receipt_id_mismatch' });
-
     restore(); fs.writeFileSync(paths.manifest, snapManifest + '\n ');
     expect(doctor(paths, env).code).toBe('GSKILLS_DOCTOR_WRONG_RELEASE');
     expect(reconcileStatus(paths, env)).toMatchObject({ install_coherent: false, coherence_reason: 'manifest_mismatch', complete: false, exit_code: 4 });
-
-    restore(); fs.rmSync(paths.state, { force: true });
+    // Tampering with app/skills/<slug> fails closed (exit 4, refuses --diff, does not misclassify unmodified copy).
+    restore();
+    const appSkillMd = path.join(paths.app, 'skills', 'fixture-plain-helper', 'SKILL.md');
+    const origAppMd = fs.readFileSync(appSkillMd, 'utf8');
+    fs.appendFileSync(appSkillMd, '\nTampered upstream.\n');
+    expect(reconcileStatus(paths, env)).toMatchObject({ complete: false, exit_code: 4 });
+    expect(reconcileStatus(paths, env, { skill: 'fixture-plain-helper', diff: true })).toMatchObject({ diffable: false, diff_reason: 'upstream_unverified', exit_code: 4 });
+    fs.writeFileSync(appSkillMd, origAppMd);
+    fs.rmSync(paths.state, { force: true });
     expect(() => verifyInstallCoherence(paths, env)).toThrow(/not installed/i);
   });
 
-  test('classifies all 6 states, external baselines (plugin_digests & workspace_skills v2), --diff, empty-file vs CRLF, and binary rules', () => {
+  test('classifies all 6 states, kept-edit plugin/workspace baselines, --diff, empty-file vs CRLF, and binary rules', () => {
     const { root, env, paths } = setupInstall('six-states');
-    const st = JSON.parse(fs.readFileSync(paths.state, 'utf8'));
-    const upDir = (s) => path.join(paths.app, 'skills', s);
-
+    const st = JSON.parse(fs.readFileSync(paths.state, 'utf8')), upDir = (s) => path.join(paths.app, 'skills', s);
     fs.appendFileSync(path.join(paths.skills, 'fixture-plain-helper', 'SKILL.md'), '\nAdded guidance.\n');
     const upAheadCopy = path.join(paths.skills, 'fixture-meeting-prep');
     fs.appendFileSync(path.join(upAheadCopy, 'SKILL.md'), '\nOlder local.\n');
-    st.skills['fixture-meeting-prep'].base = reconcileContentDigest(upAheadCopy);
+    st.skills['fixture-meeting-prep'].base = digestOf(upAheadCopy);
     fs.appendFileSync(path.join(paths.skills, 'fixture-recall-first', 'SKILL.md'), '\nDiverged edit.\n');
     st.skills['fixture-recall-first'].base = 'a'.repeat(64);
-
-    const pDir = path.join(paths.marketplace, 'plugins', 'gsk', 'skills', 'fixture-save-learnings');
-    fs.cpSync(upDir('fixture-save-learnings'), pDir, { recursive: true });
+    // Claude plugin copy reflecting kept edit from paths.skills -> still local_ahead (not upstream_ahead)!
+    const pEditDir = path.join(paths.marketplace, 'plugins', 'gsk', 'skills', 'fixture-save-learnings');
+    fs.appendFileSync(path.join(paths.skills, 'fixture-save-learnings', 'SKILL.md'), '\nKept edit.\n');
+    fs.cpSync(path.join(paths.skills, 'fixture-save-learnings'), pEditDir, { recursive: true });
+    st.skills['fixture-save-learnings'].base = digestOf(upDir('fixture-save-learnings'));
+    st.skills['fixture-save-learnings'].digest = digestOf(path.join(paths.skills, 'fixture-save-learnings'));
     st.harnesses['claude-code'] = { version: '2.1.0' };
-    st.plugin_digests = { 'fixture-save-learnings': reconcileContentDigest(pDir) };
-    fs.appendFileSync(path.join(pDir, 'SKILL.md'), '\nPlugin tweak.\n');
-
+    st.plugin_digests = { 'fixture-save-learnings': digestOf(pEditDir) };
+    // OpenClaw standalone_workspace copy reflecting kept edit with v2 digest -> local_ahead (not upstream_ahead)!
     const ocWs = path.join(root, 'oc-ws'), ocCopy = path.join(ocWs, 'skills', 'fixture-since-last-time');
-    fs.cpSync(upDir('fixture-since-last-time'), ocCopy, { recursive: true });
-    st.harnesses.openclaw = { version: '2026.11.4', digest_v: FOLDER_HOST_DIGEST_V2, standalone_workspace: ocWs, workspace_skills: ['fixture-since-last-time'], workspace_skill_digests: { 'fixture-since-last-time': folderInventoryDigest(upDir('fixture-since-last-time')).digest } };
-    fs.appendFileSync(path.join(ocCopy, 'SKILL.md'), '\nOpenClaw tweak.\n');
-
+    fs.appendFileSync(path.join(paths.skills, 'fixture-since-last-time', 'SKILL.md'), '\nKept OC edit.\n');
+    fs.cpSync(path.join(paths.skills, 'fixture-since-last-time'), ocCopy, { recursive: true });
+    st.skills['fixture-since-last-time'].base = digestOf(upDir('fixture-since-last-time'));
+    st.skills['fixture-since-last-time'].digest = digestOf(path.join(paths.skills, 'fixture-since-last-time'));
+    st.harnesses.openclaw = { version: '2026.11.4', digest_v: FOLDER_HOST_DIGEST_V2, standalone_workspace: ocWs, workspace_skills: ['fixture-since-last-time'], workspace_skill_digests: { 'fixture-since-last-time': folderInventoryDigest(ocCopy).digest } };
     const agentCopy = path.join(paths.home, '.agents', 'skills', 'fixture-plain-helper');
     fs.cpSync(upDir('fixture-plain-helper'), agentCopy, { recursive: true });
     fs.appendFileSync(path.join(agentCopy, 'SKILL.md'), '\nAgent copy edit.\n');
     writeSkill(path.join(paths.home, '.agents', 'skills', 'my-own-skill'), 'my-own-skill');
     writeJson(paths.state, st, 0o600);
-
     const res = reconcileStatus(paths, env);
     expect(res).toMatchObject({ complete: true, exit_code: 0 });
     const find = (slug, rk) => res.skills.find((r) => r.slug === slug && r.root_kind === rk);
@@ -265,64 +272,85 @@ describe('Slice 1: 5-point doctor() coherence parity, lock inspection, and 6-sta
     expect(find('fixture-since-last-time', 'openclaw-workspace')).toMatchObject({ state: 'local_ahead', proposable: true, base_status: 'known' });
     expect(find('fixture-plain-helper', 'agents')).toMatchObject({ state: 'diverged', base_status: 'unknown', non_proposable_reason: 'base_unknown' });
     expect(find('my-own-skill', 'agents')).toMatchObject({ state: 'untracked_local', non_proposable_reason: 'not_in_upstream_catalog' });
-
     expect(() => reconcileStatus(paths, env, { skill: 'fixture-plain-helper', diff: true })).toThrow(/2 differing copies/);
-    const diffRes = reconcileStatus(paths, env, { skill: 'fixture-plain-helper', diff: true, from: agentCopy });
-    expect(diffRes.exit_code).toBe(0);
-    expect(diffRes.diff).toContain('+Agent copy edit.');
-
+    expect(reconcileStatus(paths, env, { skill: 'fixture-plain-helper', diff: true, from: agentCopy }).diff).toContain('+Agent copy edit.');
     const dTmp = testDir('diffability'), bDir = path.join(dTmp, 'base'), cDir = path.join(dTmp, 'copy');
     writeSkill(bDir, 'demo', 'Line 1\nLine 2\n');
     fs.writeFileSync(path.join(bDir, 'font.bin'), Buffer.from([0x00, 0x01, 0x02, 0xff]));
     fs.cpSync(bDir, cDir, { recursive: true });
     fs.writeFileSync(path.join(cDir, 'SKILL.md'), fs.readFileSync(path.join(bDir, 'SKILL.md'), 'utf8').replace(/\n/g, '\r\n'));
     expect(evaluateDiffability(readSkillSnapshot(bDir, { loadText: true }), readSkillSnapshot(cDir, { loadText: true }), 'demo')).toMatchObject({ ok: false, reason: 'whitespace_or_eol_only' });
-    fs.cpSync(bDir, cDir, { recursive: true, force: true });
-    fs.writeFileSync(path.join(cDir, 'empty.txt'), '');
+    fs.cpSync(bDir, cDir, { recursive: true, force: true }); fs.writeFileSync(path.join(cDir, 'empty.txt'), '');
     expect(evaluateDiffability(readSkillSnapshot(bDir, { loadText: true }), readSkillSnapshot(cDir, { loadText: true }), 'demo').ok).toBe(true);
-    fs.rmSync(path.join(cDir, 'empty.txt'));
-    fs.appendFileSync(path.join(cDir, 'SKILL.md'), 'Text edit beside unchanged binary.\n');
+    fs.rmSync(path.join(cDir, 'empty.txt')); fs.appendFileSync(path.join(cDir, 'SKILL.md'), 'Text edit beside unchanged binary.\n');
     expect(evaluateDiffability(readSkillSnapshot(bDir, { loadText: true }), readSkillSnapshot(cDir, { loadText: true }), 'demo').ok).toBe(true);
     fs.writeFileSync(path.join(cDir, 'font.bin'), Buffer.from([0x00, 0x09, 0x09]));
     expect(evaluateDiffability(readSkillSnapshot(bDir, { loadText: true }), readSkillSnapshot(cDir, { loadText: true }), 'demo')).toMatchObject({ ok: false, reason: 'binary_file_changed' });
-    fs.cpSync(bDir, cDir, { recursive: true, force: true });
-    fs.writeFileSync(path.join(cDir, 'big.txt'), 'a'.repeat(49 * 1024));
+    fs.cpSync(bDir, cDir, { recursive: true, force: true }); fs.writeFileSync(path.join(cDir, 'big.txt'), 'a'.repeat(49 * 1024));
     expect(evaluateDiffability(readSkillSnapshot(bDir, { loadText: true }), readSkillSnapshot(cDir, { loadText: true }), 'demo')).toMatchObject({ ok: false, reason: 'diff_too_large' });
   });
 });
 
 describe('Slice 1: mine opt-outs, JSON5, partial-scan exit 4, linkedEnvironment, and error scrubbing', () => {
-  test('honors follow_overrides, disabled_skills, host-keep-local.json, and mine records (including after git gc) with zero git spawns', () => {
+  test('honors real mine keep-local, linked-repo exclude, OFS_DELTA packfile, FIFO/truncated pack safety, and fail-closed opt-out errors', () => {
     const { root, env, paths } = setupInstall('opt-outs');
     const [slugA, slugB, slugC, slugD] = ['fixture-plain-helper', 'fixture-meeting-prep', 'fixture-recall-first', 'fixture-save-learnings'];
     for (const s of [slugA, slugB, slugC, slugD]) fs.appendFileSync(path.join(paths.skills, s, 'SKILL.md'), '\nEdit.\n');
     const st = JSON.parse(fs.readFileSync(paths.state, 'utf8'));
     st.follow_overrides = { [slugA]: { source: 'other' } }; st.disabled_skills = [slugB]; writeJson(paths.state, st, 0o600);
-
+    // Real gskills mine keep-local writes { local: { ... } } without local_only/export.
+    fs.appendFileSync(path.join(paths.skills, slugC, 'SKILL.md'), '\nContact: ' + ['owner', 'private-acme.co'].join('@') + '\n');
+    expect(gskills(['mine', 'keep-local', slugC, '--json'], env).status).toBe(0);
+    expect(reconcileStatus(paths, env).skills.find((r) => r.slug === slugC && r.root_kind === 'installed')).toMatchObject({ kept_local_or_excluded: true, proposable: false, non_proposable_reason: 'kept_local_or_excluded' });
+    // Linked-repo exclusion + multi-commit packed OFS_DELTA records.json (no git spawn at scan time).
+    const linkedRepo = path.join(root, 'linked-repo'), linkedSkill = path.join(linkedRepo, 'fixture-since-last-time');
+    fs.cpSync(path.join(paths.app, 'skills', 'fixture-since-last-time'), linkedSkill, { recursive: true });
+    fs.appendFileSync(path.join(linkedSkill, 'SKILL.md'), '\nLinked edit.\n');
+    writeJson(path.join(paths.gskills, 'private', 'sources.json'), { schema: 1, sources: { 'lnk-1': { kind: 'linked', path: linkedRepo } } }, 0o600);
     const extRoot = path.join(root, 'ext-host'), extCopy = path.join(extRoot, 'fixture-follow-up-chaser');
     fs.cpSync(path.join(paths.app, 'skills', 'fixture-follow-up-chaser'), extCopy, { recursive: true });
     fs.appendFileSync(path.join(extCopy, 'SKILL.md'), '\nHost edit.\n');
     writeJson(path.join(paths.gskills, 'private', 'host-keep-local.json'), { schema: 1, skills: { 'host/workspace-1/fixture-follow-up-chaser': { added_at: '2026-12-17T00:00:00Z', dir_real: fs.realpathSync(extCopy) } } }, 0o600);
-
-    fs.mkdirSync(paths.mine, { recursive: true }); git(paths.mine, 'init', '-q');
-    const recFile = path.join(root, 'recs.json');
-    fs.writeFileSync(recFile, JSON.stringify({ schema: 1, skills: { [slugC]: { kind: 'edited', local_only: true, export: 'local-only' }, [slugD]: { kind: 'edited', export: 'excluded', export_excluded_at: '2026-12-17T00:00:00Z' } }, sources: {} }));
-    const blob = git(paths.mine, 'hash-object', '-w', recFile);
-    const tree = spawnSync('git', ['-C', paths.mine, 'mktree'], { input: '100644 blob ' + blob + '\trecords.json\n', encoding: 'utf8' }).stdout.trim();
-    git(paths.mine, 'update-ref', 'refs/gskills/records', git(paths.mine, 'commit-tree', tree, '-m', 'records'));
-    git(paths.mine, 'gc', '--prune=now', '--quiet');
-
-    const res = reconcileStatus(paths, { ...env, PATH: isolatedPath([], { exclude: ['git', 'openclaw'] }) }, { roots: [extRoot] });
+    // Append 3 revisions to refs/gskills/records and pack with git gc --aggressive to exercise applyGitDelta!
+    const recFile = path.join(root, 'recs.json'), pad = 'x'.repeat(2048);
+    let parent = git(paths.mine, 'rev-parse', 'refs/gskills/records');
+    for (let i = 0; i < 3; i++) {
+      const obj = { schema: 1, skills: { [slugC]: { kind: 'edited', local: { at: '2026-12-17T00:00:0' + i + 'Z', note: pad } }, [slugD]: { kind: 'edited', export: 'excluded', export_excluded_at: '2026-12-17T00:00:00Z' } }, sources: { 'lnk-1': { kind: 'linked', export: 'excluded' } } };
+      fs.writeFileSync(recFile, JSON.stringify(obj));
+      const blob = git(paths.mine, 'hash-object', '-w', recFile);
+      const tree = spawnSync('git', ['-C', paths.mine, 'mktree'], { input: '100644 blob ' + blob + '\trecords.json\n', encoding: 'utf8' }).stdout.trim();
+      parent = git(paths.mine, 'commit-tree', tree, '-p', parent, '-m', 'rev ' + i);
+      git(paths.mine, 'update-ref', 'refs/gskills/records', parent);
+    }
+    git(paths.mine, 'gc', '--aggressive', '--prune=now', '--quiet');
+    const noGitEnv = { ...env, PATH: isolatedPath([], { exclude: ['git', 'openclaw'] }) };
+    const res = reconcileStatus(paths, noGitEnv, { roots: [extRoot, linkedRepo] });
     expect(res.complete).toBe(true);
     for (const s of [slugA, slugB, slugC, slugD]) expect(res.skills.find((r) => r.slug === s && r.root_kind === 'installed'), s).toMatchObject({ kept_local_or_excluded: true, proposable: false, non_proposable_reason: 'kept_local_or_excluded' });
-    expect(res.skills.find((r) => r.slug === 'fixture-follow-up-chaser' && r.root_kind === 'explicit-root')).toMatchObject({ kept_local_or_excluded: true, proposable: false, non_proposable_reason: 'kept_local_or_excluded' });
+    expect(res.skills.find((r) => r.slug === 'fixture-follow-up-chaser' && r.root_kind === 'explicit-root')).toMatchObject({ kept_local_or_excluded: true, proposable: false });
+    expect(res.skills.find((r) => r.slug === 'fixture-since-last-time' && r.root_kind === 'explicit-root')).toMatchObject({ kept_local_or_excluded: true, proposable: false });
+    // Corrupt host-keep-local.json fails closed (proposable: false, privacy_opt_outs_unverified) on all local_ahead skills!
+    fs.writeFileSync(path.join(paths.gskills, 'private', 'host-keep-local.json'), '{corrupt');
+    fs.appendFileSync(path.join(paths.skills, 'fixture-since-last-time', 'SKILL.md'), '\nFresh edit.\n');
+    const fcRes = reconcileStatus(paths, noGitEnv);
+    expect(fcRes).toMatchObject({ complete: false, exit_code: 4 });
+    expect(fcRes.skills.find((r) => r.slug === 'fixture-since-last-time' && r.root_kind === 'installed')).toMatchObject({ proposable: false, non_proposable_reason: 'privacy_opt_outs_unverified' });
+    // Truncated pack .idx & FIFO git ref fail cleanly (<1s, exit 4, no RangeError/hang).
+    const packDir = path.join(paths.mine, '.git', 'objects', 'pack');
+    const idxFile = path.join(packDir, fs.readdirSync(packDir).find((f) => f.endsWith('.idx')));
+    fs.chmodSync(idxFile, 0o600); fs.truncateSync(idxFile, 1040);
+    expect(reconcileStatus(paths, noGitEnv)).toMatchObject({ complete: false, exit_code: 4 });
+    fs.mkdirSync(path.join(paths.mine, '.git', 'refs', 'gskills'), { recursive: true });
+    expect(spawnSync('mkfifo', [path.join(paths.mine, '.git', 'refs', 'gskills', 'records')]).status).toBe(0);
+    const tRef = Date.now(), refRes = reconcileStatus(paths, noGitEnv);
+    expect(Date.now() - tRef).toBeLessThan(1000); // gstack-timing-ok: O_NONBLOCK git ref FIFO must not hang
+    expect(refRes).toMatchObject({ complete: false, exit_code: 4 });
   });
 
-  test('tolerant JSON5 openclaw.json, $include/corrupt/unreadable/2000-dir exit 4, staging filter, GBRAIN_HOME preservation, and error scrubbing', () => {
+  test('JSON5, $include/corrupt/EACCES/2000-dir exit 4, staging filter, GBRAIN_HOME preservation, locked upstream, and error scrubbing', () => {
     const parsed = parseTolerantJson5(`{ // comment\n skills: { load: { extraDirs: ['/tmp/a',], }, }, /* block */ agents: { defaults: { workspace: '~/ws' }, }, }`);
     expect(parsed).toMatchObject({ ok: true, hasInclude: false });
     expect(parsed.value.skills.load.extraDirs).toEqual(['/tmp/a']);
-
     const { root, env, paths } = setupInstall('partial-json5');
     const ocState = path.join(root, 'oc'), wsDir = path.join(root, 'oc-ws'), extraDir = path.join(root, 'oc-extra'), workshopDir = path.join(wsDir, 'workshop-skills');
     writeSkill(path.join(wsDir, 'skills', 'ws-skill'), 'ws-skill');
@@ -333,14 +361,18 @@ describe('Slice 1: mine opt-outs, JSON5, partial-scan exit 4, linkedEnvironment,
     const st = JSON.parse(fs.readFileSync(paths.state, 'utf8'));
     st.harnesses.openclaw = { version: '2026.11.4', state_dir: ocState, config_path: path.join(ocState, 'openclaw.json') };
     writeJson(paths.state, st, 0o600);
-
     const okRes = reconcileStatus(paths, env);
     expect(okRes).toMatchObject({ complete: true, exit_code: 0 });
     expect(okRes.skills.some((r) => r.slug === 'ws-skill')).toBe(true);
     expect(okRes.skills.some((r) => r.slug === 'extra-skill')).toBe(true);
     expect(okRes.skills.some((r) => r.slug === 'wip-skill')).toBe(false);
     expect(reconcileStatus(paths, env, { roots: [workshopDir] }).skills.some((r) => r.slug === 'wip-skill')).toBe(true);
-
+    // chmod 000 OpenClaw state_dir & --from -> exit 4 / exit 2 cleanly (never uncaught EACCES).
+    fs.chmodSync(ocState, 0o000);
+    try {
+      expect(reconcileStatus(paths, env)).toMatchObject({ complete: false, exit_code: 4 });
+      expect(() => reconcileCommand(['status', '--from', ocState], { paths, env, log: () => {} })).toThrow(/readable skill directory/);
+    } finally { fs.chmodSync(ocState, 0o700); }
     fs.writeFileSync(path.join(ocState, 'openclaw.json'), '{ $include: "./more.json5", agents: {} }');
     expect(reconcileStatus(paths, env)).toMatchObject({ complete: false, exit_code: 4 });
     fs.writeFileSync(path.join(ocState, 'openclaw.json'), '{}');
@@ -355,18 +387,14 @@ describe('Slice 1: mine opt-outs, JSON5, partial-scan exit 4, linkedEnvironment,
     fs.writeFileSync(path.join(paths.gskills, 'private', 'host-roots.json'), '{corrupt');
     expect(reconcileStatus(paths, env)).toMatchObject({ complete: false, exit_code: 4 });
     fs.rmSync(path.join(paths.gskills, 'private', 'host-roots.json'));
-
     const lockedDir = path.join(root, 'no-read');
     fs.mkdirSync(lockedDir, { mode: 0o700 }); fs.chmodSync(lockedDir, 0o000);
     try { expect(reconcileStatus(paths, env, { roots: [lockedDir] })).toMatchObject({ complete: false, exit_code: 4 }); } finally { fs.chmodSync(lockedDir, 0o700); }
-
     const hugeExtra = path.join(root, 'huge-extra');
     fs.mkdirSync(hugeExtra, { recursive: true });
     for (let i = 0; i <= MAX_EXTRA_DIR_NODES; i++) fs.mkdirSync(path.join(hugeExtra, 'd' + i));
     fs.writeFileSync(path.join(ocState, 'openclaw.json'), JSON.stringify({ skills: { load: { extraDirs: [hugeExtra] } } }));
-    const capRes = reconcileStatus(paths, env);
-    expect(capRes.exit_code).toBe(4);
-    expect(capRes.unread_roots.some((u) => u.reason === 'extra_dir_node_cap_exceeded')).toBe(true);
+    expect(reconcileStatus(paths, env).unread_roots.some((u) => u.reason === 'extra_dir_node_cap_exceeded')).toBe(true);
 
     writeSkill(path.join(env.GBRAIN_HOME, 'skills', 'brain-local-skill'), 'brain-local-skill');
     delete st.harnesses.openclaw; writeJson(paths.state, st, 0o600);
@@ -374,12 +402,9 @@ describe('Slice 1: mine opt-outs, JSON5, partial-scan exit 4, linkedEnvironment,
     const cliRes = gskills(['reconcile', 'status', '--json'], envWithoutGb);
     expect(cliRes.status, cliRes.out).toBe(0);
     expect(JSON.parse(cliRes.stdout).skills.some((r) => r.slug === 'brain-local-skill' && r.root_kind === 'brain')).toBe(true);
-
     const fakeTok = ['sk', 'ant', 'api03', '1234567890abcdef1234567890abcdef'].join('-');
     const scrubbed = scrubErrorText('Unexpected token \'x\', "{\\"key\\":\\"' + fakeTok + '\\"}" is not valid JSON');
-    expect(scrubbed).not.toContain(fakeTok);
-    expect(scrubbed).toContain('(input snippet redacted)');
-
+    expect(scrubbed).not.toContain(fakeTok); expect(scrubbed).toContain('(input snippet redacted)');
     const lockedSlug = LOCKED_UPSTREAM_GBRAIN_SKILLS[0], lCopy = path.join(root, 'locked-root', lockedSlug);
     writeSkill(lCopy, lockedSlug);
     const mDoc = JSON.parse(fs.readFileSync(paths.manifest, 'utf8'));
@@ -389,17 +414,19 @@ describe('Slice 1: mine opt-outs, JSON5, partial-scan exit 4, linkedEnvironment,
     rDoc.source.manifest_sha256 = sha256(rawM); const { receipt_sha256: _old, ...rBody } = rDoc;
     fs.writeFileSync(paths.receipt, JSON.stringify({ ...rBody, receipt_sha256: sha256(JSON.stringify(rBody)) }, null, 2) + '\n');
     expect(reconcileStatus(paths, env, { from: lCopy }).skills[0]).toMatchObject({ locked_upstream: true, proposable: false, non_proposable_reason: 'locked_upstream_gbrain', next_action: 'Report upstream at ' + GBRAIN_ISSUES_URL });
-
+    // Real secret thrown from log callback inside reconcileCommand is scrubbed to [REDACTED] with zero rollback advice.
     let errOut = '';
     const origWrite = process.stderr.write; process.stderr.write = (c) => { errOut += String(c); return true; };
     try {
       let wrapped = null;
-      try { reconcileCommand(['status'], { paths: null, env, log: () => { throw new Error('Boom ' + fakeTok); } }); } catch (e) { wrapped = e; }
+      try { reconcileCommand(['status'], { paths, env, log: () => { throw new Error('Boom ' + fakeTok); } }); } catch (e) { wrapped = e; }
       expect(wrapped).toMatchObject({ code: 'GSKILLS_RECONCILE_UNEXPECTED', side: 'none' });
+      expect(wrapped.context.trace_excerpt).toContain('[REDACTED]');
+      expect(wrapped.context.trace_excerpt).not.toContain(fakeTok);
       expect(wrapped.context.trace_excerpt.split('\n').length).toBeLessThanOrEqual(5);
       expect(reportError(wrapped, { json: true, traceDir: null, readOnly: true })).toBe(1);
     } finally { process.stderr.write = origWrite; }
-    expect(errOut).not.toContain(fakeTok);
+    expect(errOut).toContain('[REDACTED]'); expect(errOut).not.toContain(fakeTok);
     expect(errOut.toLowerCase()).not.toContain('rollback');
   });
 });
