@@ -192,6 +192,7 @@ export interface FailureClassification {
   excluded_from_model_pass_rate: boolean;
   reason: string | null;
   judge_format_error?: boolean;
+  unjudged_error?: boolean;
 }
 
 export interface TrialFailureInput {

@@ -723,8 +723,10 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
               ? gradingDoc!.failure.infra_error !== null
                 ? gradingDoc!.failure
                 : (diskDeltaInfra ?? gradingDoc!.failure)
-              : classifiedFailure.infra_error !== null
-                ? classifiedFailure
+              : gradingAuthoritative && gradingDoc!.precheck_crashed === true
+                ? (gradingDoc!.failure.infra_error === "sandbox_or_verifier_error" ? gradingDoc!.failure : { infra_error: "sandbox_or_verifier_error" as const, model_failure: false, excluded_from_model_pass_rate: true, reason: gradingDoc!.failure.reason || "precheck crashed" })
+                : classifiedFailure.infra_error !== null && !(gradingAuthoritative && gradingConfirmedSafety && classifiedFailure.judge_format_error === true)
+                  ? classifiedFailure
                 : gradingAuthoritative && gradingDoc!.failure.infra_error !== null
                   ? gradingDoc!.failure
                   : diskDeltaInfra !== null
