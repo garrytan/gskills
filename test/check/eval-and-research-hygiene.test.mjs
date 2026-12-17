@@ -408,4 +408,20 @@ describe("skills/<slug>/RESEARCH.md has ZERO effect on resolver indexing, listin
     expect(msgs.some((m) => m.includes("t01.json") && m.includes("interactive/user"))).toBe(true);
     expect(msgs.some((m) => m.includes("t02.json") && m.includes("invalid task answer_source"))).toBe(true);
   });
+
+  test("extractStaticImports catches valid ESM imports after }, do-while ), leading BOM, and quoted export bindings", async () => {
+    const { extractStaticImports, stripJsComments } = await import("../../tools/check/rules/eval-and-research-hygiene.mjs");
+    const samples = [
+      'function f(){} import h from "node:https";',
+      '{} import { x } from "../../../lib/compose-check.mjs";',
+      'do {} while (0) import h from "node:https";',
+      '\uFEFFimport h from "node:https";',
+      'function f(){} export { "a}b" as x } from "../../../runner/src/cli.ts";',
+      '}import "../evals/y.mjs";',
+    ];
+    for (const src of samples) {
+      const specs = extractStaticImports(stripJsComments(src));
+      expect(specs.length, src).toBeGreaterThan(0);
+    }
+  });
 });

@@ -246,6 +246,19 @@ describe('YAML description normalization and depends_on -> composes mapping', ()
     const bqNorm = normalizeSkillMarkdown(brokenQuote, { slug: 'bq' });
     expect(bqNorm.ok).toBe(true);
     expect(bqNorm.composes).toEqual(['helper-a']);
+
+    // Escaped backslash before n/r/t inside double-quoted single-line description is preserved (not corrupted to space)
+    const bsPath = '---\nname: bs\ndescription: "Handles C:\\\\new and C:\\\\rules paths."\n---\n\n# Body\n';
+    const bsNorm = normalizeSkillMarkdown(bsPath, { slug: 'bs' });
+    expect(bsNorm.ok).toBe(true);
+    expect(bsNorm.text).toContain('C:\\\\new');
+    expect(bsNorm.text).toContain('C:\\\\rules');
+
+    // Indented # comment immediately after a single-line description is NOT swallowed as a multiline continuation
+    const indentedComment = '---\nname: icom\ndescription: Single line summary.\n  # indented yaml comment\n---\n\n# Body\n';
+    const icState = inspectSkillDescriptionState(indentedComment);
+    expect(icState.validSingleLine).toBe(true);
+    expect(icState.multilineDescription).toBe(false);
   });
 });
 

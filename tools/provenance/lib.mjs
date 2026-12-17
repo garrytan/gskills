@@ -1516,19 +1516,62 @@ function allowedModelsByRole(policy, role) {
   return out.sort(cmpPosix);
 }
 
-function validateIdentifierNoSecret(value, fieldPath, errors) {
-  if (typeof value === 'string' && looksLikeSecret(value)) {
+function validateIdentifierNoSecret(value, fieldPath, errors, options = {}) {
+  if (typeof value !== 'string') return true;
+  const privHits = scanLine(value);
+  const heuristicHit = options.checkHeuristic === true && !isCanonicalModelId(value) && value !== 'human' && !value.startsWith('human+') && looksLikeSecret(value);
+  if (privHits.length > 0 || heuristicHit) {
+    const kinds = new Set(privHits.map((h) => h.kind));
+    if (heuristicHit) kinds.add('secret');
     errors.push({
       code: PROVENANCE_CODES.SENSITIVE,
       field: fieldPath,
       line: 0,
-      message: 'field ' + fieldPath + ' contains a secret-like value (kind: secret)',
-      fix: 'Remove the secret from ' + fieldPath + ' and replace it with a non-secret canonical identifier.',
+      message: 'field ' + fieldPath + ' contains a secret-like or private value (kind: ' + [...kinds].sort(cmpPosix).join(', ') + ')',
+      fix: 'Remove the secret or private data from ' + fieldPath + ' and replace it with a non-secret canonical identifier.',
       recovery: READ_ONLY_RECOVERY,
     });
     return false;
   }
   return true;
+}
+
+function scanDecodedJsonForSensitive(val, provRel, errors, depth = 0) {
+  if (depth > 16 || val === null || val === undefined) return;
+  if (typeof val === 'string') {
+    const hits = scanLine(val);
+    if (hits.length > 0) {
+      const kinds = [...new Set(hits.map((h) => h.kind))].sort(cmpPosix).join(', ');
+      errors.push({
+        code: PROVENANCE_CODES.SENSITIVE,
+        line: 0,
+        message: provRel + ' contains decoded string failing privacy/secret scan (kind: ' + kinds + ')',
+        fix: 'Remove secrets, tokens, or private contact/path data from ' + provRel + '.',
+        recovery: READ_ONLY_RECOVERY,
+      });
+    }
+    return;
+  }
+  if (Array.isArray(val)) {
+    for (const item of val) scanDecodedJsonForSensitive(item, provRel, errors, depth + 1);
+    return;
+  }
+  if (typeof val === 'object') {
+    for (const [k, v] of Object.entries(val)) {
+      const kHits = scanLine(k);
+      if (kHits.length > 0) {
+        const kinds = [...new Set(kHits.map((h) => h.kind))].sort(cmpPosix).join(', ');
+        errors.push({
+          code: PROVENANCE_CODES.SENSITIVE,
+          line: 0,
+          message: provRel + ' contains property key failing privacy/secret scan (kind: ' + kinds + ')',
+          fix: 'Remove secrets, tokens, or private contact/path data from ' + provRel + '.',
+          recovery: READ_ONLY_RECOVERY,
+        });
+      }
+      scanDecodedJsonForSensitive(v, provRel, errors, depth + 1);
+    }
+  }
 }
 
 function isCanonicalModelId(id) {
@@ -1691,11 +1734,8 @@ export function validateProvenanceRecord(doc, options = {}) {
           continue;
         }
         const privHits = scanLine(item);
-        const secretLike = looksLikeSecret(item);
-        if (privHits.length > 0 || secretLike) {
-          const kindSet = new Set(privHits.map((h) => h.kind));
-          if (secretLike) kindSet.add('secret');
-          const kinds = [...kindSet].sort(cmpPosix).join(', ');
+        if (privHits.length > 0) {
+          const kinds = [...new Set(privHits.map((h) => h.kind))].sort(cmpPosix).join(', ');
           errors.push({
             code: PROVENANCE_CODES.SENSITIVE,
             field: fPath,
@@ -2129,7 +2169,7 @@ export function validateProvenanceRecord(doc, options = {}) {
     live = { skill: skillDigest, closure: closureDigest, suite: suiteDigest };
 
     const runCtx = (expected, actual) => ({
-      run_id: typeof ev.run_id === 'string' && RUN_ID_RE.test(ev.run_id) && !isRedactedKey(ev.run_id) ? ev.run_id : null,
+      run_id: typeof ev.run_id === 'string' && RUN_ID_RE.test(ev.run_id) && scanLine(ev.run_id).length === 0 ? ev.run_id : null,
       date: isValidCalendarDate(ev.date) ? ev.date : null,
       expected: typeof expected === 'string' ? expected.slice(0, 12) : expected,
       actual: typeof actual === 'string' ? actual.slice(0, 12) : actual,
@@ -2211,7 +2251,7 @@ export function validateProvenanceRecord(doc, options = {}) {
         line: 0,
         message: 'eval suite verification failed closed: ' + suiteDigest.reason,
         fix: suiteDigest.fix || staleEvalFix(slug),
-        context: suiteDigest.context ?? { run_id: typeof ev.run_id === 'string' && RUN_ID_RE.test(ev.run_id) && !isRedactedKey(ev.run_id) ? ev.run_id : null },
+        context: suiteDigest.context ?? { run_id: typeof ev.run_id === 'string' && RUN_ID_RE.test(ev.run_id) && scanLine(ev.run_id).length === 0 ? ev.run_id : null },
         recovery: READ_ONLY_RECOVERY,
       });
     } else {
@@ -2377,14 +2417,12 @@ export function readAndValidateProvenanceFile(root, slug, options = {}) {
   for (let li = 0; li < rawLines.length; li++) {
     const lineText = rawLines[li];
     const privHits = scanLine(lineText);
-    const hasSec = looksLikeSecret(lineText);
-    if (privHits.length > 0 || hasSec) {
-      const kinds = new Set(privHits.map((h) => h.kind));
-      if (hasSec) kinds.add('secret');
+    if (privHits.length > 0) {
+      const kinds = [...new Set(privHits.map((h) => h.kind))].sort(cmpPosix).join(', ');
       rawSensitiveErrors.push({
         code: PROVENANCE_CODES.SENSITIVE,
         line: li + 1,
-        message: provRel + ':' + (li + 1) + ' failed privacy/secret scan (kind: ' + [...kinds].sort(cmpPosix).join(', ') + ')',
+        message: provRel + ':' + (li + 1) + ' failed privacy/secret scan (kind: ' + kinds + ')',
         fix: 'Remove secrets, tokens, or private contact/path data from ' + provRel + '.',
         recovery: READ_ONLY_RECOVERY,
       });
@@ -2411,12 +2449,15 @@ export function readAndValidateProvenanceFile(root, slug, options = {}) {
     };
   }
 
+  const decodedSensitiveErrors = [];
+  scanDecodedJsonForSensitive(parsed.value, provRel, decodedSensitiveErrors);
+  const allExtraSensitive = [...rawSensitiveErrors, ...decodedSensitiveErrors];
   const res = validateProvenanceRecord(parsed.value, { ...options, root: absRoot, slug });
-  if (rawSensitiveErrors.length > 0 && !res.errors.some((e) => e.code === PROVENANCE_CODES.SENSITIVE)) {
+  if (allExtraSensitive.length > 0 && !res.errors.some((e) => e.code === PROVENANCE_CODES.SENSITIVE)) {
     return {
       ...res,
       ok: false,
-      errors: [...rawSensitiveErrors, ...res.errors],
+      errors: [...allExtraSensitive, ...res.errors],
       doc: parsed.value,
     };
   }

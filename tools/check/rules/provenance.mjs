@@ -147,7 +147,22 @@ export function run(ctx) {
         recovery: READ_ONLY_RECOVERY,
       });
     } else {
-      const entries = fs.readdirSync(provRootAbs, { withFileTypes: true }).sort((a, b) => cmpPosix(a.name, b.name));
+      let entries = [];
+      try {
+        entries = fs.readdirSync(provRootAbs, { withFileTypes: true }).sort((a, b) => cmpPosix(a.name, b.name));
+      } catch (err) {
+        out.push({
+          ...finding(
+            id,
+            'provenance',
+            0,
+            PROVENANCE_CODES.IO + ': provenance/ could not be read (' + String(err?.code || 'io_error') + '). Fix: Restore readable permissions on provenance/. Docs: ' + PROVENANCE_DOCS_ANCHOR,
+          ),
+          code: PROVENANCE_CODES.IO,
+          fix: 'Restore readable permissions on provenance/.',
+          recovery: READ_ONLY_RECOVERY,
+        });
+      }
       for (const entry of entries) {
         if (JUNK.has(entry.name)) continue;
         const rel = 'provenance/' + entry.name;

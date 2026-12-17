@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { execFileSync, spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,6 +11,7 @@ import {
   computeSkillContentDigest,
   computeSuiteDigests,
   PROVENANCE_CODES,
+  buildStarterTemplate,
   readAndValidateProvenanceFile,
   validateProvenanceRecord,
 } from '../../tools/provenance/lib.mjs';
@@ -1095,6 +1097,53 @@ describe('provenance CI rule, Schema v1 validation, redaction, and inspect.mjs',
       } finally {
         fs.rmSync(symCovRoot, { recursive: true, force: true });
       }
+    }
+
+    // G. Pass 3 regressions: compact JSON starter, 45-char run_id, basic prose, Unicode-escaped secret, and real run.json + sibling gskills-arms.json
+    {
+      const root = buildValidEvalFixtureTree();
+      const { doc: rec } = stampValidProvenance(root, 'demo');
+
+      // Compact minified starter JSON passes without false SENSITIVE
+      const compactStarter = JSON.stringify(buildStarterTemplate('demo', { nowUtc: fixedNow }));
+      fs.writeFileSync(path.join(root, 'provenance', 'demo.json'), compactStarter + '\n');
+      const compactRes = readAndValidateProvenanceFile(root, 'demo', { nowUtc: fixedNow });
+      expect(compactRes.ok, JSON.stringify(compactRes.errors)).toBe(true);
+
+      // 45-char timestamped run_id + ordinary English "basic diagrams" do_not_use_when pass cleanly
+      const longRunRec = {
+        ...rec,
+        do_not_use_when: ['Do not use for basic diagrams or simple flowcharts'],
+        eval: { ...rec.eval, run_id: 'run-20261217T000000Z-spec-sheet-pdf-generator' },
+      };
+      fs.writeFileSync(path.join(root, 'provenance', 'demo.json'), JSON.stringify(longRunRec, null, 2) + '\n');
+      const longRunRes = readAndValidateProvenanceFile(root, 'demo', { nowUtc: fixedNow });
+      expect(longRunRes.ok, JSON.stringify(longRunRes.errors)).toBe(true);
+
+      // Unicode-escaped secret token inside JSON string IS caught by decoded-string scanLine
+      const escSecretRaw = '{"schema_version":1,"authored_by":"human","updated_at":"2026-12-17","do_not_use_when":["Avoid \\u0067hp_Q7mZ2kR9vT4wL1pX8nB3cH6jD5fG0sYaUeIo here"]}\n';
+      fs.writeFileSync(path.join(root, 'provenance', 'demo.json'), escSecretRaw);
+      const escRes = readAndValidateProvenanceFile(root, 'demo', { nowUtc: fixedNow });
+      expect(escRes.ok).toBe(false);
+      expect(escRes.errors.some((e) => e.code === PROVENANCE_CODES.SENSITIVE)).toBe(true);
+
+      // Real run.json (top-level grader_lock, no skill key) verifies via sibling gskills-arms.json (call.skill + skill_md_sha256)
+      const suiteNow = computeSuiteDigests(root, 'demo');
+      const liveSkillSha = crypto.createHash('sha256').update(fs.readFileSync(path.join(root, 'skills', 'demo', 'SKILL.md'))).digest('hex');
+      const runDir = path.join(root, 'run-out');
+      fs.mkdirSync(runDir, { recursive: true });
+      const runJsonPath = path.join(runDir, 'run.json');
+      const armsJsonPath = path.join(runDir, 'gskills-arms.json');
+      const glock = {
+        precheck_sha256: suiteNow.grader_tree_sha256,
+        raw_tasks_sha256: suiteNow.tasks_sha256,
+        sidecar_sha256: suiteNow.sidecar_sha256,
+      };
+      fs.writeFileSync(runJsonPath, JSON.stringify({ grader_lock: glock }) + '\n');
+      fs.writeFileSync(armsJsonPath, JSON.stringify({ call: { skill: 'demo', skill_md_sha256: liveSkillSha, grader_lock: glock } }) + '\n');
+      const runOkOut = [];
+      expect(runInspect(['demo', '--root', root, '--for-run', runJsonPath, '--json'], { out: (s) => runOkOut.push(s), err: () => {} })).toBe(0);
+      expect(JSON.parse(runOkOut.join('')).for_run.verified_fields).toContain('skill_md_sha256');
     }
   });
 });

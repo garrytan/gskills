@@ -234,18 +234,23 @@ function checkInstalledSkillDocForEvalLeaks(rel, raw, out) {
 
 function extractStaticImports(code) {
   const specs = [];
+  const ID = "[\\p{ID_Start}_$][\\p{ID_Continue}$]*";
+  const BRACED = "\\{(?:\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'|[^}'\"])*\\}";
+  const LEAD = "(?:^|[;})\\r\\n\\uFEFF])[ \\t]*";
   const importPatterns = [
-    { kind: "esm", re: /(?:^|[;\n])[ \t]*import\s*(?:type\s+)?(?:[A-Za-z_$][\w$]*(?:\s*,\s*(?:\*\s+as\s+[A-Za-z_$][\w$]*|\{[^}]*\}))?|\*\s+as\s+[A-Za-z_$][\w$]*|\{[^}]*\})\s*from\s*["'\x60]([^"'\x60]+)["'\x60]/g },
-    { kind: "esm", re: /(?:^|[;\n])[ \t]*export\s*(?:type\s+)?(?:\*(?:\s+as\s+[A-Za-z_$][\w$]*)?|\{[^}]*\})\s*from\s*["'\x60]([^"'\x60]+)["'\x60]/g },
-    { kind: "esm", re: /(?:^|[;\n])[ \t]*import\s*["'\x60]([^"'\x60]+)["'\x60]/g },
-    { kind: "esm", re: /(?<![.\w$])import\s*\(\s*["'\x60]([^"'\x60\n$]+)["'\x60]\s*\)/g },
-    { kind: "cjs", re: /(?<![.\w$])require\s*\(\s*["'\x60]([^"'\x60\n$]+)["'\x60]\s*\)/g },
+    { kind: "esm", re: new RegExp(LEAD + "(import\\s*(?:type\\s+)?(?:" + ID + "(?:\\s*,\\s*(?:\\*\\s+as\\s+" + ID + "|" + BRACED + "))?|\\*\\s+as\\s+" + ID + "|" + BRACED + ")\\s*from\\s*[\"'\x60]([^\"'\x60]+)[\"'\x60])", "gu"), hasLead: true },
+    { kind: "esm", re: new RegExp(LEAD + "(export\\s*(?:type\\s+)?(?:\\*(?:\\s+as\\s+" + ID + ")?|" + BRACED + ")\\s*from\\s*[\"'\x60]([^\"'\x60]+)[\"'\x60])", "gu"), hasLead: true },
+    { kind: "esm", re: new RegExp(LEAD + "(import\\s*[\"'\x60]([^\"'\x60]+)[\"'\x60])", "gu"), hasLead: true },
+    { kind: "esm", re: /(?<![.\w$])import\s*\(\s*["'\x60]([^"'\x60\n$]+)["'\x60]\s*\)/g, hasLead: false },
+    { kind: "cjs", re: /(?<![.\w$])require\s*\(\s*["'\x60]([^"'\x60\n$]+)["'\x60]\s*\)/g, hasLead: false },
   ];
-  for (const { kind, re } of importPatterns) {
+  for (const { kind, re, hasLead } of importPatterns) {
     re.lastIndex = 0;
     let m;
     while ((m = re.exec(code))) {
-      specs.push({ kind, spec: m[1], line: lineOf(code, m.index) });
+      const spec = hasLead ? m[2] : m[1];
+      const kwIdx = hasLead ? m.index + (m[0].length - m[1].length) : m.index;
+      specs.push({ kind, spec, line: lineOf(code, kwIdx) });
     }
   }
   return specs;

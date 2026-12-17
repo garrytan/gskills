@@ -5,7 +5,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { scrubErrorText } from '../../lib/install/errors.mjs';
 import {
@@ -354,12 +354,26 @@ export function runInspect(argv, io = { out: (s) => console.log(s), err: (s) => 
       });
     }
     const doc = mParse.value;
-    const manifestSkill = doc.call?.skill !== undefined ? doc.call.skill : doc.skill;
+    let skillSourceDoc = doc;
+    let manifestSkill = doc.call?.skill !== undefined ? doc.call.skill : doc.skill;
+    // Real gskills-eval run.json holds top-level grader_lock while skill identity & skill_md_sha256 live in sibling gskills-arms.json.
+    if (manifestSkill === undefined && !doc.call && doc.grader_lock) {
+      const siblingArmsPath = join(dirname(manifestPath), 'gskills-arms.json');
+      const sibRead = statRegularNoFollow(siblingArmsPath, { maxBytes: 4 * 1024 * 1024 });
+      if (sibRead.ok) {
+        const sibDec = decodeStrictUtf8(sibRead.buf);
+        const sibParse = sibDec.ok ? parseJsonRedacted(sibDec.text) : { ok: false };
+        if (sibParse.ok && sibParse.value && typeof sibParse.value === 'object' && !Array.isArray(sibParse.value)) {
+          skillSourceDoc = sibParse.value;
+          manifestSkill = skillSourceDoc.call?.skill !== undefined ? skillSourceDoc.call.skill : skillSourceDoc.skill;
+        }
+      }
+    }
     if (typeof manifestSkill !== 'string' || !manifestSkill.trim() || manifestSkill !== slug) {
       return emitError(io, opts.json, {
         code: 'GSKILLS_PROVENANCE_INSPECT_MANIFEST_MISMATCH',
         what: 'run manifest targets skill "' + String(manifestSkill ?? '<missing>') + '", expected "' + slug + '"',
-        fix: 'Pass the run manifest produced for skills/' + slug + '.',
+        fix: 'Pass gskills-arms.json (or a run.json beside its sibling gskills-arms.json) produced for skills/' + slug + '.',
         context: { slug, manifest_skill: String(manifestSkill ?? '<missing>') },
         exitCode: 1,
       });
@@ -405,14 +419,14 @@ export function runInspect(argv, io = { out: (s) => console.log(s), err: (s) => 
     const liveSkillMdSha = createHash('sha256').update(skillMdRead.buf).digest('hex');
     const recordedSkillMdShas = [];
     let hasSkillMdLockKey = false;
-    if (doc.call && typeof doc.call === 'object' && Object.hasOwn(doc.call, 'skill_md_sha256')) {
+    if (skillSourceDoc.call && typeof skillSourceDoc.call === 'object' && Object.hasOwn(skillSourceDoc.call, 'skill_md_sha256')) {
       hasSkillMdLockKey = true;
-      if (typeof doc.call.skill_md_sha256 === 'string' && HEX64_RE.test(doc.call.skill_md_sha256)) {
-        recordedSkillMdShas.push(doc.call.skill_md_sha256);
+      if (typeof skillSourceDoc.call.skill_md_sha256 === 'string' && HEX64_RE.test(skillSourceDoc.call.skill_md_sha256)) {
+        recordedSkillMdShas.push(skillSourceDoc.call.skill_md_sha256);
       }
     }
-    if (doc.arms && typeof doc.arms === 'object' && !Array.isArray(doc.arms)) {
-      for (const arm of Object.values(doc.arms)) {
+    if (skillSourceDoc.arms && typeof skillSourceDoc.arms === 'object' && !Array.isArray(skillSourceDoc.arms)) {
+      for (const arm of Object.values(skillSourceDoc.arms)) {
         if (arm && typeof arm === 'object' && Object.hasOwn(arm, 'skill_md_sha256')) {
           hasSkillMdLockKey = true;
           if (typeof arm.skill_md_sha256 === 'string' && HEX64_RE.test(arm.skill_md_sha256)) {
