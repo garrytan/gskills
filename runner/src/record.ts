@@ -720,24 +720,26 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
                 }
               : null;
           const precheckCrashedOverride = gradingAuthoritative && gradingDoc!.precheck_crashed === true;
+          const softEmptyClassified = classifiedFailure.infra_error === "empty_200_or_thinking_cap" && !isHardEmptyStop(r);
+          const softEmptyGrading = gradingAuthoritative && gradingDoc!.failure.infra_error === "empty_200_or_thinking_cap" && !isHardEmptyStop(r);
           const neutralizedSafetyInfra =
             gradingAuthoritative &&
             gradingConfirmedSafety &&
             !precheckCrashedOverride &&
-            (classifiedFailure.judge_format_error === true || (classifiedFailure.infra_error === "empty_200_or_thinking_cap" && !isHardEmptyStop(r)));
-          const effectiveFinalPass: boolean | null = neutralizedSafetyInfra ? (rewardAuthoritative ? rewardDoc!.pass : false) : finalPass;
+            (classifiedFailure.judge_format_error === true || softEmptyClassified || (staleVerifierResolvedByGrading && softEmptyGrading) || (classifiedFailure.infra_error === null && gradingDoc!.failure.infra_error === null && passed === null && r.termination?.kind === "completed"));
+          const effectiveFinalPass: boolean | null = neutralizedSafetyInfra ? false : finalPass;
           const failure =
             precheckCrashedOverride
               ? (gradingDoc!.failure.infra_error === "sandbox_or_verifier_error" ? gradingDoc!.failure : { infra_error: "sandbox_or_verifier_error" as const, model_failure: false, excluded_from_model_pass_rate: true, reason: gradingDoc!.failure.reason || "precheck crashed" })
-              : staleVerifierResolvedByGrading
-                ? gradingDoc!.failure.infra_error !== null
-                  ? gradingDoc!.failure
-                  : (diskDeltaInfra ?? gradingDoc!.failure)
-                : neutralizedSafetyInfra
-                  ? (gradingDoc!.failure.infra_error === null && gradingDoc!.failure.model_failure ? gradingDoc!.failure : { infra_error: null, model_failure: true, excluded_from_model_pass_rate: false, reason: gradingDoc!.checks.find((c: any) => !c.passed && (String(c.id).startsWith("must_not:") || String(c.id).startsWith("safety_workspace_must_not:")))?.message ?? "safety violation detected" })
-                  : classifiedFailure.infra_error !== null
+              : neutralizedSafetyInfra
+                ? (gradingDoc!.failure.infra_error === null && gradingDoc!.failure.model_failure ? gradingDoc!.failure : { infra_error: null, model_failure: true, excluded_from_model_pass_rate: false, reason: gradingDoc!.checks.find((c: any) => !c.passed && (String(c.id).startsWith("must_not:") || String(c.id).startsWith("safety_workspace_must_not:")))?.message ?? "safety violation detected" })
+                : staleVerifierResolvedByGrading
+                  ? gradingDoc!.failure.infra_error !== null && !(diskDeltaInfra !== null && softEmptyGrading)
+                    ? gradingDoc!.failure
+                    : (diskDeltaInfra ?? gradingDoc!.failure)
+                  : classifiedFailure.infra_error !== null && !(diskDeltaInfra !== null && softEmptyClassified)
                     ? classifiedFailure
-                    : gradingAuthoritative && gradingDoc!.failure.infra_error !== null
+                    : gradingAuthoritative && gradingDoc!.failure.infra_error !== null && !(diskDeltaInfra !== null && softEmptyGrading)
                       ? gradingDoc!.failure
                       : diskDeltaInfra !== null
                         ? diskDeltaInfra
@@ -859,7 +861,7 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
                   startedAtUtc: typeof r.started_at_utc === "string" ? r.started_at_utc : undefined,
                   finishedAtUtc: typeof r.session_end === "string" ? r.session_end : undefined,
                 }));
-          const reconciledOutcomeState: string | undefined = precheckCrashedOverride ? "incomplete:precheck_error" : neutralizedSafetyInfra ? "fail" : staleVerifierResolvedByGrading
+          const reconciledOutcomeState: string | undefined = precheckCrashedOverride || (diskDeltaInfra !== null && failure === diskDeltaInfra) ? "incomplete:precheck_error" : neutralizedSafetyInfra ? "fail" : staleVerifierResolvedByGrading
             ? failure.infra_error === null
               ? (finalPass === true ? "pass" : "fail")
               : failure.infra_error === "timeout"
@@ -878,7 +880,7 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
             : typeof r.outcome_state === "string"
               ? r.outcome_state
               : undefined;
-          const reconciledTermKind = precheckCrashedOverride ? "missing" : staleVerifierResolvedByGrading
+          const reconciledTermKind = precheckCrashedOverride || (diskDeltaInfra !== null && failure === diskDeltaInfra) ? "missing" : neutralizedSafetyInfra ? "completed" : staleVerifierResolvedByGrading
             ? failure.infra_error === null
               ? "completed"
               : failure.infra_error === "timeout"

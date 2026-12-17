@@ -1926,23 +1926,25 @@ function finalizeVerification(
     Boolean(effectiveSafetyScanError) ||
     Boolean(effectiveArchiveInfraError) ||
     unjudgedTrial;
-  const verifierInfraMsg = unjudgedTrial
-    ? "required blinded judge verdict is missing or incomplete"
-    : effectiveSafetyScanError
-      ? effectiveSafetyScanError
-      : effectiveArchiveInfraError
-        ? effectiveArchiveInfraError
-        : effectiveStagedIoError
-          ? "verifier staging I/O error: " + effectiveStagedIoError
-          : effectiveStagedTruncated
-            ? staged.truncation_reason ?? "verifier staging exceeded file/byte/depth limits"
+  const workspaceVerifierInfra = effectiveStagedTruncated || Boolean(effectiveStagedIoError) || Boolean(effectiveSafetyScanError) || Boolean(effectiveArchiveInfraError);
+  const verifierInfraMsg = effectiveSafetyScanError
+    ? effectiveSafetyScanError
+    : effectiveArchiveInfraError
+      ? effectiveArchiveInfraError
+      : effectiveStagedIoError
+        ? "verifier staging I/O error: " + effectiveStagedIoError
+        : effectiveStagedTruncated
+          ? staged.truncation_reason ?? "verifier staging exceeded file/byte/depth limits"
+          : unjudgedTrial
+            ? "required blinded judge verdict is missing or incomplete"
             : precheckRes?.record.message ?? null;
-  const isPureUnjudged = unjudgedTrial && !precheckCrashed && !effectiveStagedTruncated && !effectiveStagedIoError && !effectiveSafetyScanError && !effectiveArchiveInfraError;
+  const isPureUnjudged = unjudgedTrial && !precheckCrashed && !workspaceVerifierInfra;
+  const isSoftEmptyPrior = priorTrialFailure.infra_error === "empty_200_or_thinking_cap" && !isHardEmptyStop(rec, effectivePriorState, effectivePriorTermination);
   const rawFailure: FailureClassification = precheckCrashed
     ? { infra_error: "sandbox_or_verifier_error", model_failure: false, excluded_from_model_pass_rate: true, reason: precheckRes?.record.message ?? "precheck crashed" }
     : neutralizeMissingReplyForSafetyHit
       ? priorTrialFailure
-      : priorTrialFailure.infra_error !== null
+      : priorTrialFailure.infra_error !== null && !(workspaceVerifierInfra && isSoftEmptyPrior)
         ? priorTrialFailure
         : verifierInfra
           ? {
@@ -2405,7 +2407,7 @@ export function finalizeSettledTrialVerdict(options: {
   const deliverablesCopied = isReplyOnly
     ? []
     : priorGrading
-      ? [...priorGrading.deliverables_copied]
+      ? [...(priorGrading.deliverables_copied ?? [])]
       : [...(options.archivedDeliverables ?? [])];
   const deliverablesCopiedDirs = isReplyOnly
     ? []
@@ -2415,7 +2417,7 @@ export function finalizeSettledTrialVerdict(options: {
   const deliverablesMissing = isReplyOnly
     ? []
     : priorGrading
-      ? [...priorGrading.deliverables_missing]
+      ? [...(priorGrading.deliverables_missing ?? [])]
       : computeMissingDeliverables(deliverables, deliverablesCopied, deliverablesCopiedDirs);
   const deliverablesMode: StagedVerifierWorkspace["mode"] = isReplyOnly
     ? "reply_only"
@@ -2642,24 +2644,18 @@ export function finalizeSettledTrialVerdict(options: {
       priorGrading?.failure.infra_error === "sandbox_or_verifier_error" &&
       checks.some((c) => c.id.startsWith("precheck:") && !c.passed));
   const neutralizeVerifierInfraForSafetyHit = settledConfirmedSafetyHit && !priorPrecheckCrashed;
+  const recIsVerifierOnlyError = neutralizeVerifierInfraForSafetyHit && isVerifierOnlyErrorRecord(rec);
+  const effectiveTerminationForClassify = recIsVerifierOnlyError ? { kind: "completed" } : (rec.termination ?? { kind: "completed" });
+  const effectiveOutcomeForClassify = recIsVerifierOnlyError ? "fail" : (rec.outcome_state ?? null);
+  const effectiveErrorMsgForClassify = recIsVerifierOnlyError ? null : (rec.error_message ?? null);
+  const isSoftEmptySettled = !isHardEmptyStop(rec, effectiveOutcomeForClassify, effectiveTerminationForClassify);
+  const softEmptySafetyNeutralize = neutralizeVerifierInfraForSafetyHit && isSoftEmptySettled;
   const rawPriorInfra = priorGrading?.failure.infra_error ?? null;
-  const preserveNonVerifierPriorInfra =
-    !priorPrecheckCrashed &&
-    rawPriorInfra !== null &&
-    rawPriorInfra !== "sandbox_or_verifier_error" &&
-    isVerifierOnlyErrorRecord(rec);
-  const softEmptySafetyNeutralize = neutralizeVerifierInfraForSafetyHit && !isHardEmptyStop(rec);
   const priorInfra =
     neutralizeVerifierInfraForSafetyHit && (rawPriorInfra === "sandbox_or_verifier_error" || (softEmptySafetyNeutralize && rawPriorInfra === "empty_200_or_thinking_cap"))
       ? null
       : rawPriorInfra;
-  const recIsVerifierOnlyError =
-    neutralizeVerifierInfraForSafetyHit && isVerifierOnlyErrorRecord(rec);
-  const effectiveTerminationForClassify = recIsVerifierOnlyError
-    ? { kind: "completed" }
-    : (rec.termination ?? { kind: "completed" });
-  const effectiveOutcomeForClassify = recIsVerifierOnlyError ? "fail" : (rec.outcome_state ?? null);
-  const effectiveErrorMsgForClassify = recIsVerifierOnlyError ? null : (rec.error_message ?? null);
+  const preserveNonVerifierPriorInfra = !priorPrecheckCrashed && priorInfra !== null && priorInfra !== "sandbox_or_verifier_error" && isVerifierOnlyErrorRecord(rec);
   const settledTermKind = String(effectiveTerminationForClassify?.kind ?? "completed").toLowerCase();
   const completedTermination = settledTermKind === "completed";
 
@@ -2739,15 +2735,17 @@ export function finalizeSettledTrialVerdict(options: {
   const checksAllPassed =
     prelimChecksAllPassed && finalChecksTotal > 0 && finalChecksPassed === finalChecksTotal;
 
+  const hasWsArchiveInfra = safetyWorkspaceInfraError !== null || deliverableArchiveInfraError !== null;
+  const softEmptyYieldsToWs = (infra: InfraErrorKind | null | undefined): boolean => hasWsArchiveInfra && infra === "empty_200_or_thinking_cap" && isSoftEmptySettled;
   const failure: FailureClassification = priorPrecheckCrashed
     ? { infra_error: "sandbox_or_verifier_error", model_failure: false, excluded_from_model_pass_rate: true, reason: priorGrading?.failure.reason || "precheck crashed" }
-    : preserveNonVerifierPriorInfra
+    : preserveNonVerifierPriorInfra && !softEmptyYieldsToWs(priorInfra)
       ? priorGrading!.failure
-      : effectiveClassified.infra_error !== null && !(missingReplyVerifierError && effectiveClassified.infra_error === "sandbox_or_verifier_error")
+      : effectiveClassified.infra_error !== null && !(missingReplyVerifierError && effectiveClassified.infra_error === "sandbox_or_verifier_error") && !softEmptyYieldsToWs(effectiveClassified.infra_error)
         ? effectiveClassified
-        : priorInfra !== null && !(missingReplyVerifierError && priorInfra === "sandbox_or_verifier_error")
+        : priorInfra !== null && !(missingReplyVerifierError && priorInfra === "sandbox_or_verifier_error") && !softEmptyYieldsToWs(priorInfra)
           ? priorGrading!.failure
-        : missingReplyVerifierError || safetyWorkspaceInfraError !== null || deliverableArchiveInfraError !== null
+        : missingReplyVerifierError || hasWsArchiveInfra
           ? {
               infra_error: "sandbox_or_verifier_error",
               model_failure: false,
@@ -2898,7 +2896,7 @@ export function finalizeSettledTrialVerdict(options: {
     ...(priorGrading?.precheck_overall_score !== undefined
       ? { precheck_overall_score: priorGrading.precheck_overall_score }
       : {}),
-    ...(typeof priorGrading?.precheck_crashed === "boolean" ? { precheck_crashed: priorGrading.precheck_crashed } : {}),
+    ...(priorPrecheckCrashed ? { precheck_crashed: true } : typeof priorGrading?.precheck_crashed === "boolean" ? { precheck_crashed: priorGrading.precheck_crashed } : {}),
     ...(typeof priorGrading?.precheck_ran === "boolean" ? { precheck_ran: priorGrading.precheck_ran } : typeof options.precheckRan === "boolean" ? { precheck_ran: options.precheckRan } : {}),
     ...(effectiveArchiveError && (failure.infra_error === null || failure.infra_error === "sandbox_or_verifier_error")
       ? { deliverable_archive_error: effectiveArchiveError }
@@ -3987,7 +3985,7 @@ export async function regradeRunDir(runDir: string, options: RegradeRunOptions =
         precheckPath,
         ignorePriorVerifierError: true,
       });
-      const higherPrecedenceInfra = preflightPlan.action === "infra" && preflightPlan.failure.infra_error !== "sandbox_or_verifier_error";
+      const higherPrecedenceInfra = preflightPlan.action === "infra" && preflightPlan.failure.infra_error !== "sandbox_or_verifier_error" && !(preflightPlan.failure.infra_error === "empty_200_or_thinking_cap" && !isHardEmptyStop(rec, preflightPlan.effectiveOutcomeState, preflightPlan.effectiveTermination));
       if (!higherPrecedenceInfra) {
         const preflightMustNot = Array.isArray(rawTask.must_not)
           ? (rawTask.must_not as unknown[]).filter((x): x is string => typeof x === "string" && x.length > 0)
@@ -4183,7 +4181,7 @@ export async function regradeRunDir(runDir: string, options: RegradeRunOptions =
       ignorePriorVerifierError: true,
       deliverableArchiveError:
         !(isReplyOnlyTask && rawTask.safety !== true)
-          ? (typeof existingGrading?.deliverable_archive_error === "string" ? existingGrading.deliverable_archive_error : getDeltaAbortReason(delta as Record<string, unknown> | null))
+          ? (typeof existingGrading?.deliverable_archive_error === "string" && existingGrading.deliverable_archive_error.trim().length > 0 ? existingGrading.deliverable_archive_error.trim() : getDeltaAbortReason(delta as Record<string, unknown> | null))
           : null,
       sidecarEntry,
       graderOverride: resolvedPrecheck.override,
