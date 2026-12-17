@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -101,5 +101,24 @@ describe("generateRun", () => {
     assert.throws(() => execFileSync(process.execPath, [GEN_CLI, "--run-id", "x", "--stage", "1", "--seed"], { stdio: "pipe" }));
     assert.throws(() => execFileSync(process.execPath, [GEN_CLI, "--run-id", "x", "--stage", "1", "--seed", "--out", "/tmp/x"], { stdio: "pipe" }));
     assert.throws(() => execFileSync(process.execPath, [SIM_CLI, "--stage", "1", "--seed"], { stdio: "pipe" }));
+  });
+
+  it("drains >64 KiB stage-100 CLI JSON stdout cleanly under pipe backpressure", async () => {
+    const { code, out } = await new Promise((resolveDone, rejectDone) => {
+      const child = spawn(process.execPath, [GEN_CLI, "--run-id", "pipe-100", "--stage", "100", "--seed", "pipe-s"], { stdio: ["ignore", "pipe", "pipe"] });
+      const chunks = [];
+      child.on("error", rejectDone);
+      child.stdout.on("data", (chunk) => {
+        chunks.push(chunk);
+        child.stdout.pause();
+        setTimeout(() => child.stdout.resume(), 10);
+      });
+      child.on("close", (exitCode) => resolveDone({ code: exitCode, out: Buffer.concat(chunks).toString("utf8") }));
+    });
+    assert.equal(code, 0);
+    assert.ok(Buffer.byteLength(out, "utf8") > 65536);
+    const parsed = JSON.parse(out);
+    assert.equal(parsed.stage, 100);
+    assert.equal(parsed.tasks.length, 100);
   });
 });
