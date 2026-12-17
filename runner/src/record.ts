@@ -45,6 +45,7 @@ import {
   decodeHostCalls,
   evaluateStyleHygiene,
   extractVerificationCheckpoints,
+  getDeltaAbortReason,
   listArchivedDeliverables,
   readCellDeltaWithStopFallback,
   readCellTranscript,
@@ -602,6 +603,9 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
           const cellDelta = (trial?.delta && typeof trial.delta === "object" ? trial.delta : diskDelta) as
             | { added?: unknown[]; changed?: unknown[]; deleted?: unknown[] }
             | null;
+          if (diskDeltaErr === null) {
+            diskDeltaErr = getDeltaAbortReason(cellDelta as Record<string, unknown> | null);
+          }
           const deltaWrites =
             (Array.isArray(cellDelta?.added) ? cellDelta.added.length : 0) +
             (Array.isArray(cellDelta?.changed) ? cellDelta.changed.length : 0);

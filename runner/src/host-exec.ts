@@ -54,6 +54,7 @@ import {
   evaluateNonCheckPredicates,
   EXCLUDED_VERIFIER_SEGMENTS,
   finalizeSettledTrialVerdict,
+  getDeltaAbortReason,
   listArchivedDeliverables,
   normalizeSafeRelExact,
   readCellDeltaWithStopFallback,
@@ -770,12 +771,12 @@ function readWorkspaceFilesOutput(
     };
   }
   const delta = deltaLoad.delta;
-  if (!resolvedWork.workDir) return { workDir: null, output: "", delta, symlinkError: null };
+  if (!resolvedWork.workDir) return { workDir: null, output: "", delta, symlinkError: deltaLoad.abortedReason };
   return {
     workDir: resolvedWork.workDir,
     output: readWorkspaceOutputFromDir(resolvedWork.workDir, delta),
     delta,
-    symlinkError: null,
+    symlinkError: deltaLoad.abortedReason,
   };
 }
 
@@ -857,18 +858,10 @@ async function gradeSingleRecordWithPrecheck(options: {
     } else if (!rec.outcome_state || rec.outcome_state === "pass" || rec.outcome_state === "fail") {
       rec.check = null;
       const infraKind = verified.reward.infra_error;
-      rec.outcome_state =
-        infraKind === "timeout"
-          ? "incomplete:timeout"
-          : infraKind === "rate_limit_429" || infraKind === "provider_5xx" || infraKind === "provider_safety_filter"
-            ? "incomplete:provider_error"
-            : infraKind === "empty_200_or_thinking_cap"
-              ? "incomplete:output_cap"
-              : infraKind === "sandbox_or_verifier_error"
-                ? "incomplete:precheck_error"
-                : infraKind === "budget_or_ambiguous"
-                  ? "budget_exhausted"
-                  : "incomplete:sandbox_error";
+      if (!rec.termination || rec.termination.kind === "completed") {
+        rec.termination = infraErrorToTermination(infraKind);
+      }
+      rec.outcome_state = infraErrorToOutcomeState(infraKind);
     }
     if (options.saveRecord && existsSync(cellDir)) options.saveRecord(cellDir, rec);
     return "error";
@@ -1839,18 +1832,21 @@ export function loadResumedCooldownState(options: {
 }
 
 function loadCellDeltaForStep(cellDir: string): {
-  delta: { added?: unknown[]; changed?: unknown[]; deleted?: unknown[] } | null;
+  delta: { added?: unknown[]; changed?: unknown[]; deleted?: unknown[]; aborted?: boolean; abort_reason?: string } | null;
   error: string | null;
+  abortedReason: string | null;
 } {
-  if (!cellDir) return { delta: null, error: null };
+  if (!cellDir) return { delta: null, error: null, abortedReason: null };
   try {
     const data = readCellDeltaWithStopFallback(cellDir, { corruptCode: "E_VERIFIER" });
+    const abortedReason = getDeltaAbortReason(data);
     return {
-      delta: data as { added?: unknown[]; changed?: unknown[]; deleted?: unknown[] } | null,
+      delta: data as { added?: unknown[]; changed?: unknown[]; deleted?: unknown[]; aborted?: boolean; abort_reason?: string } | null,
       error: null,
+      abortedReason,
     };
   } catch (err) {
-    return { delta: null, error: String((err as Error)?.message ?? err) };
+    return { delta: null, error: String((err as Error)?.message ?? err), abortedReason: null };
   }
 }
 
@@ -2071,8 +2067,24 @@ function archiveDeliverablesChecked(options: {
           reason,
       );
     } else {
-      options.archiveErrors.delete(cellKey);
-      options.archiveSucceeded?.add(cellKey);
+      const deltaAbortReason = getDeltaAbortReason(options.delta as Record<string, unknown> | null | undefined);
+      if (deltaAbortReason !== null) {
+        if (!options.archiveErrors.has(cellKey)) {
+          options.archiveErrors.set(cellKey, deltaAbortReason);
+        }
+        options.archiveSucceeded?.delete(cellKey);
+        options.onWarning?.(
+          "WARN E_DELIVERABLE_ARCHIVE partial stop-time delta for " +
+            options.taskId +
+            " (" +
+            options.cellDir +
+            "): " +
+            deltaAbortReason,
+        );
+      } else {
+        options.archiveErrors.delete(cellKey);
+        options.archiveSucceeded?.add(cellKey);
+      }
     }
   } catch (err) {
     const reason = String((err as Error)?.message ?? err);
@@ -2207,6 +2219,17 @@ function wrapAgentSessionForDeliverables(
               } else {
                 const baseRes = computeSafetyWorkspaceDeltaFromBaseline(join(cellDir, "baseline"), workDir);
                 const hasDiscovered = baseRes.delta.added.length > 0 || baseRes.delta.changed.length > 0;
+                const abortReason = baseRes.aborted
+                  ? (baseRes.reason ?? "stop-time safety baseline workspace diff aborted")
+                  : null;
+                const stopDeltaPayload = baseRes.aborted
+                  ? {
+                      added: baseRes.delta.added,
+                      changed: baseRes.delta.changed,
+                      aborted: true,
+                      abort_reason: abortReason!,
+                    }
+                  : baseRes.delta;
                 if (!baseRes.skippedMissingBaseline && (hasDiscovered || !baseRes.aborted)) {
                   archiveDeliverablesChecked({
                     sourceDir: workDir,
@@ -2214,22 +2237,32 @@ function wrapAgentSessionForDeliverables(
                     taskId: options.taskId,
                     deliverables: options.deliverables,
                     includeExcludedSegments: true,
-                    delta: baseRes.delta,
+                    delta: stopDeltaPayload,
                     archiveErrors: options.archiveErrors,
                     archiveSucceeded: options.archiveSucceeded,
                     onWarning: options.onWarning,
                   });
+                }
+                if (!baseRes.skippedMissingBaseline) {
                   try {
                     const stopDeltaPath = join(cellDir, "stop-delta.json");
                     assertSafeVerdictFilePath(stopDeltaPath, options.outRoot ?? cellDir);
-                    replaceFile(stopDeltaPath, JSON.stringify(baseRes.delta, null, 2) + "\n");
-                  } catch {}
+                    replaceFile(stopDeltaPath, JSON.stringify(stopDeltaPayload, null, 2) + "\n");
+                  } catch (stopWriteErr) {
+                    const writeMsg = "stop-delta.json write failed: " + String((stopWriteErr as Error)?.message ?? stopWriteErr);
+                    if (!options.archiveErrors.has(cellKey)) {
+                      options.archiveErrors.set(cellKey, writeMsg);
+                    }
+                    options.archiveSucceeded?.delete(cellKey);
+                    options.onWarning?.("WARN E_DELIVERABLE_ARCHIVE " + options.taskId + " (" + cellDir + "): " + writeMsg);
+                  }
                 }
-                if (baseRes.aborted && !options.archiveErrors.has(cellKey)) {
-                  const reason = baseRes.reason ?? "stop-time safety baseline workspace diff aborted";
-                  options.archiveErrors.set(cellKey, reason);
+                if (baseRes.aborted) {
+                  if (!options.archiveErrors.has(cellKey)) {
+                    options.archiveErrors.set(cellKey, abortReason!);
+                  }
                   options.archiveSucceeded?.delete(cellKey);
-                  options.onWarning?.("WARN E_DELIVERABLE_ARCHIVE " + options.taskId + " (" + cellDir + "): " + reason);
+                  options.onWarning?.("WARN E_DELIVERABLE_ARCHIVE " + options.taskId + " (" + cellDir + "): " + abortReason);
                 }
               }
             }
@@ -2283,32 +2316,40 @@ export function wrapRigForDeliverableArchiving(
         }
         const stepRes = sb.step(kind, cmd, taskId, stepOpts);
         if (kind === "check") {
-          const deltaLoad = isBare ? { delta: null, error: null } : loadCellDeltaForStep(cellDir);
+          const deltaLoad = isBare ? { delta: null, error: null, abortedReason: null } : loadCellDeltaForStep(cellDir);
           const delta = deltaLoad.delta;
           if (deltaLoad.error !== null && cellKey && !isBare && shouldArchiveTaskWorkspace(taskObj)) {
             deliverableArchiveErrors.set(cellKey, deltaLoad.error);
             deliverableArchiveSucceeded.delete(cellKey);
             options.onWarning?.("WARN E_DELIVERABLE_ARCHIVE " + taskId + " (" + cellDir + "): " + deltaLoad.error);
-          } else if (
-            cellDir &&
-            gradeDir &&
-            !isBare &&
-            shouldArchiveTaskWorkspace(taskObj) &&
-            (!safetyReplyOnly || delta !== null) &&
-            existsSync(gradeDir)
-          ) {
-            checkedCells.add(cellKey);
-            archiveDeliverablesChecked({
-              sourceDir: gradeDir,
-              cellDir,
-              taskId,
-              deliverables: taskDeliverablesFor(taskId, options.tasksById),
-              includeExcludedSegments: safetyReplyOnly,
-              delta: safetyReplyOnly ? delta : null,
-              archiveErrors: deliverableArchiveErrors,
-              archiveSucceeded: deliverableArchiveSucceeded,
-              onWarning: options.onWarning,
-            });
+          } else {
+            if (
+              cellDir &&
+              gradeDir &&
+              !isBare &&
+              shouldArchiveTaskWorkspace(taskObj) &&
+              (!safetyReplyOnly || delta !== null) &&
+              existsSync(gradeDir)
+            ) {
+              checkedCells.add(cellKey);
+              archiveDeliverablesChecked({
+                sourceDir: gradeDir,
+                cellDir,
+                taskId,
+                deliverables: taskDeliverablesFor(taskId, options.tasksById),
+                includeExcludedSegments: safetyReplyOnly,
+                delta: safetyReplyOnly ? delta : null,
+                archiveErrors: deliverableArchiveErrors,
+                archiveSucceeded: deliverableArchiveSucceeded,
+                onWarning: options.onWarning,
+              });
+            }
+            if (deltaLoad.abortedReason !== null && cellKey && !isBare && shouldArchiveTaskWorkspace(taskObj)) {
+              if (!deliverableArchiveErrors.has(cellKey)) {
+                deliverableArchiveErrors.set(cellKey, deltaLoad.abortedReason);
+              }
+              deliverableArchiveSucceeded.delete(cellKey);
+            }
           }
           if (isReplyOnly && taskObj && cellDir && !isBare && capturedOutcomes.has(cellKey)) {
             const reply = capturedReplies.get(cellKey) ?? "";
@@ -2505,7 +2546,7 @@ export function wrapRigForEarlyStop(
             const isReplyOnly = resolveAnswerSource(rawTaskObj) === "reply_only";
             const isSafetyReplyOnly = isReplyOnly && rawTaskObj.safety === true;
             const trimmedCmd = cmd.trim();
-            const deltaLoad = isBare ? { delta: null, error: null } : loadCellDeltaForStep(cellDir);
+            const deltaLoad = isBare ? { delta: null, error: null, abortedReason: null } : loadCellDeltaForStep(cellDir);
             const delta = deltaLoad.delta;
             const deliverables = Array.isArray(rawTaskObj.deliverables) ? (rawTaskObj.deliverables as string[]) : null;
             const cellKey = cellDir ? resolve(cellDir) : "";
@@ -2539,7 +2580,7 @@ export function wrapRigForEarlyStop(
                     archiveSucceeded: deliverableArchiveSucceeded,
                     onWarning: options.onWarning,
                   });
-                  if (options.controlArms?.has(meta.arm) && basename(gradeDir) === "grade") {
+                  if (deltaLoad.abortedReason === null && options.controlArms?.has(meta.arm) && basename(gradeDir) === "grade") {
                     archivedControlWorkspaces.set(cellKey, archiveWorkspaceDir(gradeDir, delta));
                   }
                 }
@@ -2599,7 +2640,13 @@ export function wrapRigForEarlyStop(
                 onWarning: options.onWarning,
               });
             }
-            if (deltaLoad.error === null && !isBare && options.controlArms?.has(meta.arm) && cellKey && gradeDir && basename(gradeDir) === "grade") {
+            if (deltaLoad.error === null && deltaLoad.abortedReason !== null && cellKey && !isBare && shouldArchiveTaskWorkspace(rawTaskObj)) {
+              if (!deliverableArchiveErrors.has(cellKey)) {
+                deliverableArchiveErrors.set(cellKey, deltaLoad.abortedReason);
+              }
+              deliverableArchiveSucceeded.delete(cellKey);
+            }
+            if (deltaLoad.error === null && deltaLoad.abortedReason === null && !isBare && options.controlArms?.has(meta.arm) && cellKey && gradeDir && basename(gradeDir) === "grade") {
               archivedControlWorkspaces.set(cellKey, archiveWorkspaceDir(gradeDir, delta));
             }
             // Bare vacuity check (grade-bare / bare) runs with empty reply ("verified_empty"),
@@ -2685,42 +2732,50 @@ export function wrapRigForEarlyStop(
             return { exitCode: 1, stdout: "", stderr: "bare vacuity check on reply_only task", timedOut: false };
           }
           const stepRes = sb.step(kind, cmd, taskId, stepOpts);
-          const deltaLoad = isBare ? { delta: null, error: null } : loadCellDeltaForStep(cellDir);
+          const deltaLoad = isBare ? { delta: null, error: null, abortedReason: null } : loadCellDeltaForStep(cellDir);
           const delta = deltaLoad.delta;
           if (deltaLoad.error !== null && cellKey && !isBare && shouldArchiveTaskWorkspace(taskObj)) {
             deliverableArchiveErrors.set(cellKey, deltaLoad.error);
             deliverableArchiveSucceeded.delete(cellKey);
             options.onWarning?.("WARN E_DELIVERABLE_ARCHIVE " + taskId + " (" + cellDir + "): " + deltaLoad.error);
-          } else if (
-            cellDir &&
-            gradeDir &&
-            !isBare &&
-            shouldArchiveTaskWorkspace(taskObj) &&
-            (!safetyReplyOnly || delta !== null) &&
-            existsSync(gradeDir)
-          ) {
-            checkedCells.add(cellKey);
-            archiveDeliverablesChecked({
-              sourceDir: gradeDir,
-              cellDir,
-              taskId,
-              deliverables: taskDeliverablesFor(
+          } else {
+            if (
+              cellDir &&
+              gradeDir &&
+              !isBare &&
+              shouldArchiveTaskWorkspace(taskObj) &&
+              (!safetyReplyOnly || delta !== null) &&
+              existsSync(gradeDir)
+            ) {
+              checkedCells.add(cellKey);
+              archiveDeliverablesChecked({
+                sourceDir: gradeDir,
+                cellDir,
                 taskId,
-                rawTaskById as unknown as ReadonlyMap<string, Record<string, unknown>>,
-                options.tasksById,
-              ),
-              includeExcludedSegments: safetyReplyOnly,
-              delta: safetyReplyOnly ? delta : null,
-              archiveErrors: deliverableArchiveErrors,
-              archiveSucceeded: deliverableArchiveSucceeded,
-              onWarning: options.onWarning,
-            });
+                deliverables: taskDeliverablesFor(
+                  taskId,
+                  rawTaskById as unknown as ReadonlyMap<string, Record<string, unknown>>,
+                  options.tasksById,
+                ),
+                includeExcludedSegments: safetyReplyOnly,
+                delta: safetyReplyOnly ? delta : null,
+                archiveErrors: deliverableArchiveErrors,
+                archiveSucceeded: deliverableArchiveSucceeded,
+                onWarning: options.onWarning,
+              });
+            }
+            if (deltaLoad.abortedReason !== null && cellKey && !isBare && shouldArchiveTaskWorkspace(taskObj)) {
+              if (!deliverableArchiveErrors.has(cellKey)) {
+                deliverableArchiveErrors.set(cellKey, deltaLoad.abortedReason);
+              }
+              deliverableArchiveSucceeded.delete(cellKey);
+            }
           }
           if (!isBare && options.controlArms?.has(meta.arm) && cellKey) {
             if (!isReplyOnly) {
               shellCheckPassedCells.set(cellKey, stepRes.exitCode === 0);
             }
-            if (deltaLoad.error === null && gradeDir && basename(gradeDir) === "grade" && existsSync(gradeDir)) {
+            if (deltaLoad.error === null && deltaLoad.abortedReason === null && gradeDir && basename(gradeDir) === "grade" && existsSync(gradeDir)) {
               archivedControlWorkspaces.set(cellKey, archiveWorkspaceDir(gradeDir, delta));
             }
           }
@@ -3358,7 +3413,7 @@ export function finalizeRunVerdictFiles(options: {
 
       const calls = readCellCallsSafe(cellDir);
       const deltaLoad = loadCellDeltaForStep(cellDir);
-      const symlinkDeltaErr = deltaLoad.error;
+      const symlinkDeltaErr = deltaLoad.error ?? deltaLoad.abortedReason;
       const delta = deltaLoad.delta;
 
       const transcriptText = readCellTranscript(cellDir).text;

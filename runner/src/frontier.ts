@@ -370,7 +370,6 @@ export function classifyTrialFailure(input: TrialFailureInput): FailureClassific
 
   if (
     (typeof httpStatus === "number" && httpStatus >= 500 && httpStatus < 600) ||
-    termKind === "infra" ||
     termKind === "credentials_rejected" ||
     termCode === "UPSTREAM" ||
     termCode === "E_KEY_REJECTED" ||
@@ -404,7 +403,7 @@ export function classifyTrialFailure(input: TrialFailureInput): FailureClassific
     };
   }
 
-  if (state === "incomplete:provider_error") {
+  if (termKind === "infra" || state === "incomplete:provider_error") {
     return {
       infra_error: "provider_5xx",
       model_failure: false,
