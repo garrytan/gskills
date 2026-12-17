@@ -1239,4 +1239,62 @@ describe("essay-review: metadata sanitizer isolation and linear-time redaction",
 
     expect(performance.now() - t0).toBeLessThan(2000);
   });
+
+  test("checkedOutput canonicalizes macOS root-owned /tmp and /var ancestor symlinks while still rejecting all other symlinks", async () => {
+    const { checkedOutput } = await import("../../../skills/essay-review/scripts/review.mjs");
+    const dir = (uid = 0) => ({ isDirectory: () => true, isSymbolicLink: () => false, uid });
+    const link = (uid = 0) => ({ isDirectory: () => false, isSymbolicLink: () => true, uid });
+    const darwinFs = (overrides = {}, realpaths = {}) => {
+      const entries = new Map([
+        ["/tmp", link(0)],
+        ["/var", link(0)],
+        ["/private", dir(0)],
+        ["/private/tmp", dir(0)],
+        ["/private/var", dir(0)],
+        ["/private/var/folders", dir(0)],
+        ["/private/var/folders/ab", dir(501)],
+        ["/private/var/folders/ab/T", dir(501)],
+        ...Object.entries(overrides),
+      ]);
+      const targets = new Map([
+        ["/tmp", "/private/tmp"],
+        ["/var", "/private/var"],
+        ...Object.entries(realpaths),
+      ]);
+      return {
+        platform: "darwin",
+        lstat: (p) => entries.get(p),
+        realpath: (p) => {
+          const target = targets.get(p);
+          if (!target) throw new Error(`unexpected realpath ${p}`);
+          return target;
+        },
+      };
+    };
+
+    expect(checkedOutput("/tmp/essay-out", darwinFs())).toBe("/private/tmp/essay-out");
+    expect(checkedOutput("/./tmp/nested/essay-out", darwinFs())).toBe("/private/tmp/nested/essay-out");
+    expect(checkedOutput("/var/folders/ab/T/essay-out", darwinFs())).toBe("/private/var/folders/ab/T/essay-out");
+    expect(checkedOutput("/private/tmp/essay-out", darwinFs())).toBe("/private/tmp/essay-out");
+
+    for (const bare of ["/tmp", "/tmp/", "/tmp/.", "/var", "/tmp/..", "/var/../tmp/essay-out"]) {
+      expect(() => checkedOutput(bare, darwinFs())).toThrow("not a directory");
+    }
+
+    expect(() => checkedOutput("/tmp/evil-link/out", darwinFs({ "/private/tmp/evil-link": link(501) }))).toThrow("not a directory");
+    expect(() => checkedOutput("/tmp/evil-leaf", darwinFs({ "/private/tmp/evil-leaf": link(501) }))).toThrow("not a directory");
+    expect(() => checkedOutput("/var/folders/ab/T/evil-leaf", darwinFs({ "/private/var/folders/ab/T/evil-leaf": link(501) }))).toThrow("not a directory");
+
+    expect(() => checkedOutput("/tmp/essay-out", darwinFs({ "/tmp": link(501) }))).toThrow("not a directory");
+    expect(() => checkedOutput("/tmp/essay-out", darwinFs({}, { "/tmp": "/opt/elsewhere/tmp" }))).toThrow("not a directory");
+    expect(() => checkedOutput("/tmp/essay-out", darwinFs({ "/private": link(0) }))).toThrow("not a directory");
+    expect(() => checkedOutput("/tmp/essay-out", darwinFs({ "/private": dir(501) }))).toThrow("not a directory");
+    expect(() => checkedOutput("/tmp/essay-out", darwinFs({ "/private/tmp": link(0) }))).toThrow("not a directory");
+    expect(() => checkedOutput("/tmp/essay-out", darwinFs({ "/private/tmp": dir(501) }))).toThrow("not a directory");
+
+    const linuxFs = { ...darwinFs(), platform: "linux" };
+    expect(() => checkedOutput("/tmp/essay-out", linuxFs)).toThrow("not a directory");
+    expect(() => checkedOutput("/var/folders/ab/T/essay-out", linuxFs)).toThrow("not a directory");
+    expect(() => checkedOutput("tmp/essay-out", darwinFs({ tmp: link(0) }))).toThrow("not a directory");
+  });
 });

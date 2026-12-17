@@ -787,14 +787,28 @@ function record(essay, options) {
   return { ...plan, recorded_via: r.recorded_via, expires_at: r.expires_at };
 }
 
-function checkedOutput(path) {
+const DARWIN_ROOT_LINKS = new Set(["/tmp", "/var"]);
+
+export function checkedOutput(path, { platform = process.platform, lstat = stat, realpath = realpathSync } = {}) {
   const root = parse(path).root;
+  const parts = path.slice(root.length).split(sep === "\\" ? /[\\/]/ : "/").filter((part) => part && part !== ".");
   let out = root || ".";
-  for (const part of path.slice(root.length).split(sep === "\\" ? /[\\/]/ : "/")) {
-    if (!part || part === ".") continue;
-    out = join(out, part);
-    const entry = stat(out);
-    if (entry && !entry.isDirectory()) throw new Error("not a directory");
+  for (let i = 0; i < parts.length; i++) {
+    out = join(out, parts[i]);
+    const entry = lstat(out);
+    if (entry && !entry.isDirectory()) {
+      if (platform === "darwin" && i === 0 && i < parts.length - 1 && parts[1] !== ".." &&
+          DARWIN_ROOT_LINKS.has(out) && entry.isSymbolicLink() && entry.uid === 0) {
+        const canonical = `/private${out}`;
+        const priv = lstat("/private");
+        const target = lstat(canonical);
+        if (priv?.isDirectory() && priv.uid === 0 && target?.isDirectory() && target.uid === 0 && realpath(out) === canonical) {
+          out = canonical;
+          continue;
+        }
+      }
+      throw new Error("not a directory");
+    }
   }
   return out;
 }
