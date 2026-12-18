@@ -253,6 +253,35 @@ describe('outbound firewall: shipped privacy-check composition and 5 grammar-fre
     const manyUrls = Array.from({ length: 70 }, (_, i) => 'https://example.com/p/' + i).join(' ') + ' http://localhost/admin';
     expect(scanProposalText(manyUrls).ok).toBe(false);
 
+    // Pass 2 regressions: Markdown reference links, bold/strikethrough URLs, glued secondary URLs, case-insensitive/padded Bearer, and semicolon query capability tokens
+    for (const s of [
+      '[http://localhost][1]',
+      '[http://' + ip4(127, 0, 0, 1) + ':8080][local]',
+      '[http://' + ip4(169, 254, 169, 254) + '][imds]',
+      '[http://[::1]:8080][dev]',
+      '[http://[::1]][dev]',
+      '**http://' + ip4(127, 0, 0, 1) + ':8080**',
+      '~~http://localhost~~',
+      '[https://example.com:443][https://api.vendor.dev/dl?X-Amz-Signature=deadbeef]',
+      '(https://example.com),(http://localhost/admin)',
+      'a=https://example.com&b=http://' + ip4(127, 0, 0, 1) + '/admin',
+      'a=http://' + ip4(127, 0, 0, 1) + '&b=https://example.com',
+      'a=http://[::1]&b=https://example.com',
+      'a=http://[::1]:8080&b=https://example.com',
+      'Authorization: bearer ' + capTok,
+      'Authorization: BEARER ' + capTok,
+      'Authorization: Bearer ' + mk('dXNlcjpwYXNz', 'MTIzNDU='),
+      'https://proxy.vendor.dev/go?a=foo+bar;k=' + capTok,
+    ]) {
+      expect(scanProposalText(s).ok, s).toBe(false);
+    }
+
+    // Adversarial repeated glued schemes stay strictly O(N)
+    const t0 = performance.now();
+    scanProposalText('https://example.com/a/'.repeat(5_000));
+    // gstack-timing-ok: verifies O(N) non-quadratic bound on 5000 glued schemes
+    expect(performance.now() - t0).toBeLessThan(1000);
+
     // Symlinked private/ directory fails closed
     const dir = testDir('fw-priv-sym');
     const target = testDir('fw-priv-tgt');

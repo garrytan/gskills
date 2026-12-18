@@ -1038,5 +1038,37 @@ describe('Slice 2: steady-state return loop, convergence hint clearing, and unin
     expect(nrDsnRes.status, nrDsnRes.out).toBe(5);
     expect(jsonError(nrDsnRes).code).toBe('GSKILLS_PROPOSE_PRIVACY_BLOCKED');
     expect(nrDsnRes.out).not.toContain(dsnSecret);
+
+    // Non-release second upstream digest marker in touched/removed hunk is still caught when an earlier untouched marker exists
+    const { env: dm2Env, paths: dm2Paths } = setupInstall('propose-nr-second-digest-marker', { publicRelease: false });
+    const dm2Base = fs.readFileSync(path.join(dm2Paths.app, 'skills', accSlug, 'SKILL.md'), 'utf8');
+    const dm2Seed = dm2Base + '\n<!-- gskills-proposal-digest: aaaa -->\n' + 'spacer\n'.repeat(12) + '<!-- gskills-proposal-digest: bbbb -->\n';
+    fs.writeFileSync(path.join(dm2Paths.app, 'skills', accSlug, 'SKILL.md'), dm2Seed);
+    const dm2M = JSON.parse(fs.readFileSync(dm2Paths.manifest, 'utf8'));
+    const dm2UpSnap = readSkillSnapshot(path.join(dm2Paths.app, 'skills', accSlug), { excludeTopDirs: EXCLUDED_REPO_SKILL_DIRS });
+    dm2M.skills.find((s) => s.name === accSlug).distribution_digest = dm2UpSnap.digest;
+    const rawDm2M = JSON.stringify(dm2M, null, 2) + '\n';
+    fs.writeFileSync(dm2Paths.manifest, rawDm2M);
+    sealReceipt(dm2Paths, (doc) => {
+      doc.source.manifest_sha256 = sha256(rawDm2M);
+      if (doc.skills && typeof doc.skills === 'object' && accSlug in doc.skills) doc.skills[accSlug] = dm2UpSnap.digest;
+      if (doc.installed && typeof doc.installed === 'object' && accSlug in doc.installed) doc.installed[accSlug] = dm2UpSnap.digest;
+    });
+    fs.writeFileSync(path.join(dm2Paths.skills, accSlug, 'SKILL.md'), dm2Seed.replace('<!-- gskills-proposal-digest: bbbb -->', 'cleaned line'));
+    const dm2Res = gskills(['propose', accSlug, '--summary', 'Clean marker line', '--allow-diverged', '--json'], dm2Env);
+    expect(dm2Res.status, dm2Res.out).toBe(5);
+    expect(jsonError(dm2Res).code).toBe('GSKILLS_PROPOSE_PRIVACY_BLOCKED');
+
+    // listStagedProposals enforces maxEntries while ignoring .tmp-* dirs
+    const { paths: capPaths, env: capEnv } = setupInstall('propose-list-cap', { publicRelease: true });
+    const propRoot = path.join(capPaths.gskills, 'proposals');
+    fs.mkdirSync(path.join(propRoot, '.tmp-in-flight'), { recursive: true, mode: 0o700 });
+    for (const id of ['aaa111', 'bbb222', 'ccc333']) {
+      const bdir = path.join(propRoot, accSlug + '-' + id);
+      fs.mkdirSync(bdir, { recursive: true, mode: 0o700 });
+      fs.writeFileSync(path.join(bdir, 'bundle.json'), JSON.stringify({ schema_version: 1, slug: accSlug, content_digest: id, created_at: '2026-12-18T00:00:00Z' }));
+    }
+    const capped = listStagedProposals(capPaths, capEnv, { maxEntries: 2 });
+    expect(capped.proposals).toHaveLength(2);
   });
 });
