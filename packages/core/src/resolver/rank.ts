@@ -185,7 +185,7 @@ export function mentionsSkillNormalized(text: string, id: string, name: string, 
 }
 
 function trimStandaloneUse(text: string): string {
-  let s = text.replace(/^[\s,;—–-]+/, '').trimEnd();
+  let s = text.replace(/^[\s,;—–.!?:\-]+/, '').trimEnd();
   if (s.length > 0) {
     const last = s.charCodeAt(s.length - 1);
     if (last === 46 || last === 33 || last === 63) {

@@ -31,14 +31,16 @@ import {
 import { readReceipt } from './catalog-files.js';
 import { canonicalPluginSkillId, createDisabledClaudePluginChecker, displayPluginSkillId, expandStockSkillIds, findLiveDocInCatalog, isShadowedByLivePluginSibling } from './sources.js';
 import { isHostShadowedId, isTrustedHostShadowedSkill, isUnreceiptedProjectCatalog } from './host-shadowed.js';
-import { queryTermsWithIntent, stripNegatedClauses } from './tokenize.js';
+import { queryTermsWithIntent, stripNegatedClausesDetailed } from './tokenize.js';
 import {
+  bindComposeTarget,
   composeFixFor,
   expandComposedSkills,
   type ComposeCatalogView,
   type ComposeDiagnostic,
   type ComposeTurnReport,
 } from './compose.js';
+import { SKILL_COMPOSES_MAX } from './frontmatter.js';
 import {
   COMPOSE_MAX_CHILDREN_DEFAULT,
   COMPOSE_MAX_DEPTH_DEFAULT,
@@ -50,7 +52,7 @@ import {
 import { readHeadRegular } from './fsutil.js';
 import { IndexReader } from './index-format.js';
 import { catalogFile, CLAUDE_PLUGINS_CATALOG } from './paths.js';
-import { MATCH_STRENGTHS, RESUGGEST_AFTER_TURNS, type MatchStrength, type Suggestion, type TurnOutput } from './resolve.js';
+import { extractProhibitedSkillIds, isProhibitedSkillId, MATCH_STRENGTHS, RESUGGEST_AFTER_TURNS, type MatchStrength, type Suggestion, type TurnOutput } from './resolve.js';
 import { freshState, loadSession, type TurnDelta } from './session.js';
 import { lexTerms } from './tokenize.js';
 
@@ -821,9 +823,19 @@ function openCatalogsAndLookupSkills(
       try {
         for (const probeId of idsToProbe) {
           if (found.has(probeId)) continue;
-          const doc = singleView && (isDisabledPluginDoc || hostShadowed?.size)
+          let doc = singleView && (isDisabledPluginDoc || hostShadowed?.size)
             ? findLiveDocInCatalog(singleView, viewIndex, probeId, isSkippedDoc, checkDeadline)
             : reader.docOfId(probeId);
+          if (
+            doc < 0
+            && probeId.startsWith('gsk:')
+            && (receipt
+              ? (receipt.catalog.scope !== 'project' && (receipt.catalog.source.kind === 'claude_plugins' || receipt.catalog.source.kind === 'json'))
+              : catalog === CLAUDE_PLUGINS_CATALOG)
+          ) {
+            const localDoc = reader.docOfId(`gsk@gsk-local:${probeId.slice(4)}`, checkDeadline);
+            if (localDoc >= 0 && (!singleView || !isSkippedDoc(viewIndex, localDoc))) doc = localDoc;
+          }
           if (doc < 0) continue;
           if (!receipt && catalog === CLAUDE_PLUGINS_CATALOG && (disabledClaudePlugins?.length || hostShadowed?.size)) continue;
           const m = reader.meta(doc);
@@ -997,12 +1009,115 @@ export function applyBookIndexSurfacing(
       }
     }
 
-    // Mirror resolveSkills negation stripping: never surface a book for a pure prohibition.
-    const positivePrompt = stripNegatedClauses(params.prompt);
+    // Mirror resolveSkills negation stripping: never surface a book for a pure prohibition or prohibited skill.
+    const { text: positivePrompt, prohibited: prohibitedNegations } = stripNegatedClausesDetailed(params.prompt);
     const positiveTerms = queryTermsWithIntent(positivePrompt).terms;
     if (positivePrompt !== params.prompt && positiveTerms.length === 0 && !/[$@\/][A-Za-z0-9]/.test(positivePrompt)) {
       return { output: out, pending };
     }
+    const bookScopeDocs = new Map<number, Set<number>>();
+    if (prohibitedNegations) {
+      const MAX_BOOK_SCOPE_DOCS = 1024;
+      const queue: Array<{ cIdx: number; dIdx: number; depth: number }> = [];
+      let totalScopeDocs = 0;
+      const addScopeDoc = (cIdx: number, dIdx: number, depth: number) => {
+        if (totalScopeDocs >= MAX_BOOK_SCOPE_DOCS) return;
+        let set = bookScopeDocs.get(cIdx);
+        if (!set) { set = new Set(); bookScopeDocs.set(cIdx, set); }
+        if (set.has(dIdx)) return;
+        set.add(dIdx);
+        totalScopeDocs++;
+        queue.push({ cIdx, dIdx, depth });
+      };
+      for (const info of opened.found.values()) {
+        if (info.catalogIndex === undefined || info.docIndex === undefined) continue;
+        addScopeDoc(info.catalogIndex, info.docIndex, 0);
+      }
+      const maxScopeDepth = composeSettings.disabled ? 0 : composeSettings.maxDepth;
+      const isHostShadowedDoc = effectiveHostShadowed.size > 0
+        ? (c: number, doc: number) => isTrustedHostShadowedSkill(opened.views[c]!.ix.meta(doc), opened.views[c]!, effectiveHostShadowed)
+        : undefined;
+      const liveCheck = opened.isDisabledPluginDoc ?? (() => false);
+      for (let qi = 0; qi < queue.length; qi++) {
+        checkDeadline();
+        const cur = queue[qi]!;
+        if (cur.depth >= maxScopeDepth) continue;
+        const parentView = opened.views[cur.cIdx];
+        if (!parentView) continue;
+        const parentMeta = parentView.ix.meta(cur.dIdx);
+        const cmp = parentMeta.cmp;
+        if (!cmp?.length) continue;
+        const edgeLimit = Math.min(cmp.length, SKILL_COMPOSES_MAX);
+        for (let ei = 0; ei < edgeLimit; ei++) {
+          checkDeadline();
+          const child = cmp[ei]!;
+          const bound = bindComposeTarget(
+            opened.views,
+            parentMeta,
+            child.id,
+            params.harness,
+            false,
+            checkDeadline,
+            parentView,
+            undefined,
+            opened.isDisabledPluginDoc,
+          );
+          if (bound.ok) {
+            addScopeDoc(bound.target.c, bound.target.doc, cur.depth + 1);
+            if (isHostShadowedDoc?.(bound.target.c, bound.target.doc)) {
+              const retry = bindComposeTarget(
+                opened.views,
+                parentMeta,
+                child.id,
+                params.harness,
+                false,
+                checkDeadline,
+                parentView,
+                undefined,
+                opened.isDisabledPluginDoc,
+                isHostShadowedDoc,
+              );
+              if (retry.ok) addScopeDoc(retry.target.c, retry.target.doc, cur.depth + 1);
+            }
+            continue;
+          }
+          if (isHostShadowedDoc) {
+            const retry = bindComposeTarget(
+              opened.views,
+              parentMeta,
+              child.id,
+              params.harness,
+              false,
+              checkDeadline,
+              parentView,
+              undefined,
+              opened.isDisabledPluginDoc,
+              isHostShadowedDoc,
+            );
+            if (retry.ok) {
+              addScopeDoc(retry.target.c, retry.target.doc, cur.depth + 1);
+              continue;
+            }
+          }
+          const childIds = child.id.startsWith('gsk:')
+            ? [child.id, `gsk@gsk-local:${child.id.slice(4)}`, child.id.slice(4)]
+            : !child.id.includes(':')
+              ? [child.id, `gsk:${child.id}`, `gsk@gsk-local:${child.id}`]
+              : [child.id];
+          for (let vc = 0; vc < opened.views.length; vc++) {
+            const v = opened.views[vc]!;
+            const canScanPlugins = Boolean(opened.isDisabledPluginDoc) || v.ix.n <= MAX_BOOK_SCOPE_DOCS;
+            for (const cid of childIds) {
+              const cd = canScanPlugins
+                ? findLiveDocInCatalog(v, vc, cid, liveCheck, checkDeadline)
+                : v.ix.docOfId(cid, checkDeadline);
+              if (cd >= 0) addScopeDoc(vc, cd, cur.depth + 1);
+            }
+          }
+        }
+      }
+    }
+    const prohibitedIds = extractProhibitedSkillIds(prohibitedNegations, positivePrompt, opened.views, checkDeadline, bookScopeDocs);
 
     // Mirror resolveSkills 50% pacing:
     // past 50% session spend with no skill suggestions, only strong title/slug matches qualify.
@@ -1013,6 +1128,7 @@ export function applyBookIndexSurfacing(
       ...(bookSurfacing.excludedSkills ?? []),
       ...(params.hidden ?? []),
       ...(params.exclude ?? []),
+      ...prohibitedIds,
     ]) {
       if (typeof s === 'string' && s.trim()) matchDisabled.add(stripSkillPrefix(s));
     }
@@ -1100,7 +1216,7 @@ export function applyBookIndexSurfacing(
     });
 
     if (canExpandCompose) {
-      const preloadedSet = new Set(params.preloaded ?? []);
+      const preloadedSet = new Set((params.preloaded ?? []).filter(id => !isProhibitedSkillId(id, prohibitedIds)));
       const composeExcluded = new Set<string>();
       for (const s of [...(params.exclude ?? []), ...(bookSurfacing.excludedSkills ?? [])]) {
         if (typeof s !== 'string') continue;
@@ -1111,6 +1227,9 @@ export function applyBookIndexSurfacing(
         } else {
           for (const alias of expandStockSkillIds([t])) composeExcluded.add(alias);
         }
+      }
+      for (const id of prohibitedIds) {
+        composeExcluded.add(id);
       }
       const exp = expandComposedSkills({
         loaded: opened.views,

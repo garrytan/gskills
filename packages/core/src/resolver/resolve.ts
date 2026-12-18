@@ -67,7 +67,7 @@ import { formatCliPrefix, ResolverError, shellQuote } from './errors.js';
 import { appendDailyLogSync, RESOLVER_LOG } from './daily-log.js';
 import { ensureDir, writeFileAtomic } from './fsutil.js';
 import { EXCLUDE_MAX, MATCH_STRENGTHS, type MatchStrength, STRENGTH_FIELDS, TOP_GATE_DEFAULT, TOP_GATE_MAX, TOP_K_DEFAULT, TOP_K_MAX, V4_GATE_BASE, V4_GATE_BODY_ONLY_FLOOR, V4_GATE_CATALOG_REF, V4_GATE_CATALOG_SLOPE, V4_GATE_LEN_REF, V4_GATE_LEN_SLOPE, V4_GATE_NGRAM_WEIGHT, V4_GATE_SINGLE_TERM_FLOOR, V4_GATE_SINGLE_TERM_LONG_FLOOR, V4_GATE_SINGLE_TERM_LONG_LEN } from './limits.js';
-import { queryTermsWithIntent, stripNegatedClauses, TOKENIZER_ID, type QueryTerm } from './tokenize.js';
+import { lexTerms, queryTermsWithIntent, stripNegatedClausesDetailed, TOKENIZER_ID, type QueryTerm } from './tokenize.js';
 import { corruptIndexError, EXACT_NAME_PREFIX, incompatibleIndexError, IndexReader, RANKER_ID, RANKER_VERSION, SUPPORTED_READ_RANKER_VERSIONS } from './index-format.js';
 import { canonicalPluginSkillId, createDisabledClaudePluginChecker, displayPluginSkillId, expandStockSkillIds, findLiveDocInCatalog, isShadowedByLivePluginSibling } from './sources.js';
 import { NGRAM_FLOOR } from './ngram.js';
@@ -79,6 +79,321 @@ import { readBounded } from './fsutil.js';
 import { cosine, embedQuery, readCatalogVectors, RRF_K, turnEmbedder, vectorFloor, vectorsOutdated, VECTOR_DEADLINE_RESERVE_MS, VECTOR_WAIT_MS, type CatalogVectors, type EmbedSkipCode, type QueryOutcome } from './vectors.js';
 
 export const SCHEMA_VERSION = 1;
+
+const MAX_PROHIB_CANDIDATES = 64;
+const MAX_PROHIB_DOC_INSPECTIONS = 4096;
+const PROHIB_TARGET_RE = /(?:(?:do\s+not|don['’]t|never|avoid|skip|without|no\s+need\s+to)\s+(?:(?:ever|also|automatically|silently|directly)\s+)?(?:(?:us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?|enable|activate|suggest|recommend|mention)\s+)?|(?:(?:rather\s+than|instead\s+of)\s+(?:just\s+)?|[,;—–(]\s*not\s+)(?:(?:us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?)\s+)?)(?:(?:the|a|an)\s+)?(?:skills?\s+)?[`"'‘’“”]?[$@\/]?([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)/giu;
+
+function stripTrailingColonDot(raw: string): string {
+  let start = 0;
+  let end = raw.length;
+  while (start < end) {
+    const ch = raw.charCodeAt(start);
+    if (ch !== 96 && ch !== 34 && ch !== 39 && ch !== 0x2018 && ch !== 0x2019 && ch !== 0x201c && ch !== 0x201d) break;
+    start++;
+  }
+  while (end > start) {
+    const ch = raw.charCodeAt(end - 1);
+    if (ch !== 58 && ch !== 46 && ch !== 96 && ch !== 34 && ch !== 39 && ch !== 0x2018 && ch !== 0x2019 && ch !== 0x201c && ch !== 0x201d) break;
+    end--;
+  }
+  return start === 0 && end === raw.length ? raw : raw.slice(start, end);
+}
+
+/** Whether a skill ID (raw, bare/gsk:/gsk@gsk-local:, or canonical plugin ID) matches the turn's prohibited set. */
+export function isProhibitedSkillId(id: string, prohibitedIds: ReadonlySet<string>): boolean {
+  if (prohibitedIds.size === 0) return false;
+  if (prohibitedIds.has(id)) return true;
+  if (id.startsWith('gsk@gsk-local:')) {
+    const slug = id.slice('gsk@gsk-local:'.length);
+    return Boolean(slug && (prohibitedIds.has(slug) || prohibitedIds.has(`gsk:${slug}`)));
+  }
+  if (id.startsWith('gsk:')) {
+    const slug = id.slice(4);
+    return Boolean(slug && (prohibitedIds.has(slug) || prohibitedIds.has(`gsk@gsk-local:${slug}`)));
+  }
+  if (!id.includes(':')) return prohibitedIds.has(`gsk:${id}`) || prohibitedIds.has(`gsk@gsk-local:${id}`);
+  const at = id.indexOf('@');
+  const col = id.indexOf(':');
+  return at > 0 && col > at && prohibitedIds.has(`${id.slice(0, at)}:${id.slice(col + 1)}`);
+}
+
+/**
+ * Resolve explicit skill prohibitions and contrasts to catalog skill IDs with bounded
+ * candidate count, O(k) trimming, deduplicated lowest-df posting scans, and deadline checks.
+ */
+export function extractProhibitedSkillIds(
+  prohibitedText: string,
+  positiveText: string,
+  views: readonly { ix: IndexReader }[],
+  check?: () => void,
+  scopedDocs?: ReadonlyMap<number, ReadonlySet<number>>,
+): Set<string> {
+  const prohibitedIds = new Set<string>();
+  if (!prohibitedText || views.length === 0) return prohibitedIds;
+  const prohibNorm = prohibitedText.normalize('NFKC').toLowerCase();
+  const posNorm = positiveText.normalize('NFKC').toLowerCase();
+  const prohibCands: string[] = [];
+  const candSeen = new Set<string>();
+  const addCand = (raw: string) => {
+    if (prohibCands.length >= MAX_PROHIB_CANDIDATES) return;
+    const tok = stripTrailingColonDot(raw);
+    if (tok.length < 2 || candSeen.has(tok)) return;
+    candSeen.add(tok);
+    prohibCands.push(tok);
+  };
+  // Reserve slots for explicit prohibition targets ahead of generic compound tokens in prose.
+  PROHIB_TARGET_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = PROHIB_TARGET_RE.exec(prohibNorm)) !== null) {
+    addCand(m[1] ?? '');
+    if (prohibCands.length >= MAX_PROHIB_CANDIDATES) break;
+  }
+  if (prohibCands.length < MAX_PROHIB_CANDIDATES) {
+    for (const tok of extractSelectorCandidates(prohibNorm)) {
+      addCand(tok);
+      if (prohibCands.length >= MAX_PROHIB_CANDIDATES) break;
+    }
+  }
+  if (prohibCands.length === 0) return prohibitedIds;
+
+  const hasPositiveInvoke = (tok: string): boolean => {
+    const esc = tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const trail = '(?=$|[\\s),;:\'"`‘’“”!?]|\\.(?=\\s|$))';
+    // Leading '/<tok>' matches only at start of turn (matching rank.ts isLeadingSlash), not paths like "under /mermaid".
+    if (new RegExp('^[\\s,;—–.!?:\\-]*\\/' + esc + trail, 'i').test(posNorm)) return true;
+    return new RegExp(
+      '(?:^|[\\s(,;\'"`‘’“”—–.!?])(?:[$@]|(?:use|run|invoke|load|call|apply|skill)\\s+(?:the\\s+)?)[`"\'‘’“”]?'
+      + esc
+      + trail,
+      'i',
+    ).test(posNorm);
+  };
+  const addProhibitedMeta = (pm: ReturnType<IndexReader['meta']>, tok: string) => {
+    const idLow = pm.id.normalize('NFKC').toLowerCase();
+    const nameLow = pm.name.normalize('NFKC').toLowerCase();
+    const disp = displayPluginSkillId(pm);
+    const dispLow = disp.normalize('NFKC').toLowerCase();
+    const idColon = pm.id.indexOf(':');
+    const rawNs = pm.ns || (idColon > 0 ? pm.id.slice(0, idColon) : undefined);
+    const effNs = rawNs ? (rawNs.includes('@') ? rawNs.slice(0, rawNs.indexOf('@')) : rawNs) : undefined;
+    const isStockNs = !effNs || effNs === 'gsk';
+    const bareFromGsk = tok.startsWith('gsk:') ? tok.slice(4) : null;
+    const slugFromId = idColon > 0 ? idLow.slice(idColon + 1) : idLow;
+    let matches = false;
+    if (tok.includes(':')) {
+      if (idLow === tok || dispLow === tok) {
+        matches = true;
+      } else if (bareFromGsk && isStockNs && (idLow === bareFromGsk || nameLow === bareFromGsk || dispLow === bareFromGsk || slugFromId === bareFromGsk)) {
+        matches = true;
+      }
+    } else if (idLow === tok || dispLow === tok || idLow === `gsk:${tok}` || dispLow === `gsk:${tok}`) {
+      matches = true;
+    } else if (isStockNs && (nameLow === tok || slugFromId === tok)) {
+      matches = true;
+    }
+    if (!matches) return;
+    if (
+      hasPositiveInvoke(pm.id)
+      || hasPositiveInvoke(disp)
+      || (isStockNs && (
+        hasPositiveInvoke(pm.name)
+        || hasPositiveInvoke(`gsk:${pm.name}`)
+        || (slugFromId !== nameLow && (hasPositiveInvoke(slugFromId) || hasPositiveInvoke(`gsk:${slugFromId}`)))
+      ))
+    ) {
+      return;
+    }
+    prohibitedIds.add(pm.id);
+    if (!tok.includes('@')) {
+      const pc = canonicalPluginSkillId(pm);
+      if (pc) prohibitedIds.add(pc);
+      if (disp) prohibitedIds.add(disp);
+    }
+  };
+  const addProhibitedDoc = (ix: IndexReader, d: number, tok: string) => {
+    addProhibitedMeta(ix.meta(d), tok);
+  };
+
+  const activeCands = prohibCands.filter((tok) => !hasPositiveInvoke(tok));
+  if (activeCands.length === 0) return prohibitedIds;
+
+  const candSet = new Set<string>(activeCands);
+  const bareToTok = new Map<string, string>();
+  const candSlugs = new Set<string>();
+  for (const tok of activeCands) {
+    const col = tok.indexOf(':');
+    if (col >= 0) {
+      const s = tok.slice(col + 1);
+      if (s.length >= 2) candSlugs.add(s);
+    }
+    if (tok.startsWith('gsk:')) {
+      const bare = tok.slice(4);
+      if (bare.length >= 2 && !bareToTok.has(bare)) bareToTok.set(bare, tok);
+    }
+  }
+  const matchMetaAgainstSet = (pm: ReturnType<IndexReader['meta']>, bucketToks?: readonly string[]) => {
+    const idLow = pm.id.normalize('NFKC').toLowerCase();
+    const nameLow = pm.name.normalize('NFKC').toLowerCase();
+    const dispLow = displayPluginSkillId(pm).normalize('NFKC').toLowerCase();
+    const bareDisp = dispLow.startsWith('gsk:') ? dispLow.slice(4) : null;
+    if (bucketToks) {
+      for (const tok of bucketToks) {
+        if (
+          tok === idLow
+          || tok === dispLow
+          || tok === nameLow
+          || (bareDisp !== null && tok === bareDisp)
+          || tok === `gsk:${nameLow}`
+          || tok === `gsk:${idLow}`
+          || (bareDisp !== null && tok === `gsk:${bareDisp}`)
+        ) {
+          addProhibitedMeta(pm, tok);
+        }
+      }
+      return;
+    }
+    const tok = candSet.has(dispLow)
+      ? dispLow
+      : candSet.has(idLow)
+        ? idLow
+        : candSet.has(nameLow)
+          ? nameLow
+          : (bareDisp && candSet.has(bareDisp) ? bareDisp : undefined)
+            ?? bareToTok.get(nameLow)
+            ?? (bareDisp ? bareToTok.get(bareDisp) : undefined)
+            ?? bareToTok.get(dispLow)
+            ?? bareToTok.get(idLow);
+    if (tok) addProhibitedMeta(pm, tok);
+  };
+
+  for (let vIdx = 0; vIdx < views.length; vIdx++) {
+    const l = views[vIdx]!;
+    check?.();
+    if (l.ix.isMetaOnly) {
+      // Metadata-only readers (e.g. book-index surfacing) lack term dictionaries: when scopedDocs
+      // is provided, inspect only those reachable docs (avoiding unbounded scans or loadIdMap blowups).
+      if (scopedDocs) {
+        const docs = scopedDocs.get(vIdx);
+        if (docs) {
+          let seen = 0;
+          for (const d of docs) {
+            if ((seen++ & 63) === 0) check?.();
+            if (d >= 0 && d < l.ix.n) matchMetaAgainstSet(l.ix.meta(d));
+          }
+        }
+        continue;
+      }
+      for (const tok of activeCands) {
+        const dExact = l.ix.docOfId(tok, check);
+        if (dExact >= 0) addProhibitedDoc(l.ix, dExact, tok);
+        if (!tok.includes(':')) {
+          const dGsk = l.ix.docOfId(`gsk:${tok}`, check);
+          if (dGsk >= 0) addProhibitedDoc(l.ix, dGsk, tok);
+          const dGskLocal = l.ix.docOfId(`gsk@gsk-local:${tok}`, check);
+          if (dGskLocal >= 0) addProhibitedDoc(l.ix, dGskLocal, tok);
+        } else if (tok.startsWith('gsk:')) {
+          const bare = tok.slice(4);
+          if (bare.length >= 2) {
+            const dBare = l.ix.docOfId(bare, check);
+            if (dBare >= 0) addProhibitedDoc(l.ix, dBare, tok);
+            const dGskLocal = l.ix.docOfId(`gsk@gsk-local:${bare}`, check);
+            if (dGskLocal >= 0) addProhibitedDoc(l.ix, dGskLocal, tok);
+          }
+        }
+      }
+      const ids = l.ix.allIds(check);
+      let inspected = 0;
+      let step = 0;
+      for (const [idStr, d] of ids) {
+        if ((step++ & 255) === 0) check?.();
+        const low = idStr.normalize('NFKC').toLowerCase();
+        const col = low.indexOf(':');
+        const slug = col >= 0 ? low.slice(col + 1) : low;
+        const at = col > 0 ? low.indexOf('@') : -1;
+        const canon = at > 0 && at < col ? `${low.slice(0, at)}:${slug}` : null;
+        if (
+          !candSet.has(low)
+          && !(canon && candSet.has(canon))
+          && !candSet.has(slug)
+          && !bareToTok.has(slug)
+          && !(at > 0 && at < col && candSlugs.has(slug))
+        ) {
+          continue;
+        }
+        matchMetaAgainstSet(l.ix.meta(d));
+        if (++inspected >= MAX_PROHIB_DOC_INSPECTIONS) break;
+      }
+      continue;
+    }
+
+    const exactBuckets = new Map<number, string[]>();
+    const lexBuckets = new Map<number, string[]>();
+    const addBucket = (map: Map<number, string[]>, ti: number, tok: string) => {
+      let arr = map.get(ti);
+      if (!arr) { arr = []; map.set(ti, arr); }
+      if (!arr.includes(tok)) arr.push(tok);
+    };
+
+    for (const tok of activeCands) {
+      check?.();
+      const bareFromGsk = tok.startsWith('gsk:') ? tok.slice(4) : null;
+      const lookupTokens = bareFromGsk && bareFromGsk.length >= 2 ? [tok, bareFromGsk] : [tok];
+      for (const lt of lookupTokens) {
+        const dExact = l.ix.docOfId(lt, check);
+        if (dExact >= 0) addProhibitedDoc(l.ix, dExact, tok);
+        if (!lt.includes(':')) {
+          const dGsk = l.ix.docOfId(`gsk:${lt}`, check);
+          if (dGsk >= 0) addProhibitedDoc(l.ix, dGsk, tok);
+        }
+        const slugPart = lt.includes(':') ? lt.slice(lt.indexOf(':') + 1) : lt;
+        const tiExact = l.ix.termIndex(`${EXACT_NAME_PREFIX}${lt}`);
+        if (tiExact >= 0) addBucket(exactBuckets, tiExact, tok);
+        if (slugPart !== lt && slugPart.length >= 2) {
+          const tiSlug = l.ix.termIndex(`${EXACT_NAME_PREFIX}${slugPart}`);
+          if (tiSlug >= 0) addBucket(exactBuckets, tiSlug, tok);
+        }
+        const lex = lexTerms(slugPart);
+        if (lex.length > 0) {
+          let bestTi = -1;
+          let bestDf = Infinity;
+          let allPresent = true;
+          for (const term of lex) {
+            const t = l.ix.termIndex(term);
+            if (t < 0) { allPresent = false; break; }
+            const df = l.ix.df(t);
+            if (df < bestDf) { bestDf = df; bestTi = t; }
+          }
+          if (allPresent && bestTi >= 0) addBucket(lexBuckets, bestTi, tok);
+        }
+      }
+    }
+
+    let inspected = 0;
+    for (const [ti, toks] of exactBuckets) {
+      if (inspected >= MAX_PROHIB_DOC_INSPECTIONS) break;
+      const docs = l.ix._postingsView(ti).docs;
+      for (let i = 0; i < docs.length && inspected < MAX_PROHIB_DOC_INSPECTIONS; i++) {
+        if ((i & 63) === 0) check?.();
+        inspected++;
+        matchMetaAgainstSet(l.ix.meta(docs[i]!), toks);
+      }
+    }
+    const sortedLex = [...lexBuckets.entries()].sort((a, b) => l.ix.df(a[0]) - l.ix.df(b[0]));
+    for (const [ti, toks] of sortedLex) {
+      if (inspected >= MAX_PROHIB_DOC_INSPECTIONS) break;
+      const { docs, tfs } = l.ix._postingsView(ti);
+      for (let i = 0; i < docs.length && inspected < MAX_PROHIB_DOC_INSPECTIONS; i++) {
+        if ((i & 63) === 0) check?.();
+        if (tfs[i * 3]! === 0) continue;
+        inspected++;
+        matchMetaAgainstSet(l.ix.meta(docs[i]!), toks);
+      }
+    }
+  }
+  return prohibitedIds;
+}
+
 export const MESSAGE_CAP_BYTES = 8192;
 export { EXCLUDE_MAX, MATCH_STRENGTHS, TOP_K_DEFAULT, TOP_K_MAX, type MatchStrength };
 export const RESUGGEST_AFTER_TURNS = 10;
@@ -660,7 +975,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     // Strip prohibitive negation clauses ONCE up front before starting vector retrieval
     // or lexical ranking so pure/polite prohibitions (e.g. "Please do not run the PDF builder.")
     // never embed negated phrasing or fall back to resurrecting the cancelled prior task.
-    const positiveMessage = stripNegatedClauses(input.message);
+    const { text: positiveMessage, prohibited: prohibitedNegations } = stripNegatedClausesDetailed(input.message);
     const positiveQuery = queryTermsWithIntent(positiveMessage);
     const negatedAll = positiveMessage !== input.message
       && positiveQuery.terms.length === 0
@@ -745,13 +1060,19 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     let ranks = negatedAll
       ? rankText('', { terms: [], intentText: '' })
       : rankText(positiveMessage, positiveQuery);
+    let fallbackPrevProhibited = '';
+    let fallbackPrevPositive = '';
     if (!negatedAll && ranks.every(r => r.idfSum === 0) && !hasNgramQualifying(ranks) && input.previous_user_message?.trim()) {
-      const prevPositive = stripNegatedClauses(input.previous_user_message);
+      const { text: prevPositive, prohibited: prevProhibited } = stripNegatedClausesDetailed(input.previous_user_message);
       const prevQuery = queryTermsWithIntent(prevPositive);
       const prevNegatedAll = prevPositive !== input.previous_user_message
         && prevQuery.terms.length === 0
         && !/[$@\/][A-Za-z0-9]/.test(prevPositive);
-      if (!prevNegatedAll) ranks = rankText(prevPositive, prevQuery);
+      if (!prevNegatedAll) {
+        ranks = rankText(prevPositive, prevQuery);
+        fallbackPrevProhibited = prevProhibited;
+        fallbackPrevPositive = prevPositive;
+      }
     }
     const metaOf = (c: number, doc: number) => loaded[c]!.ix.meta(doc);
 
@@ -787,7 +1108,13 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       opts.runtime.hostShadowedReasons || opts.hostShadowedReasons
         ? { ...(opts.runtime.hostShadowedReasons ?? {}), ...(opts.hostShadowedReasons ?? {}) }
         : undefined;
-    const excluded = new Set([...input.exclude, ...hiddenAll, ...(opts.preloaded ?? [])]);
+    const prohibitedIds = extractProhibitedSkillIds(prohibitedNegations, positiveMessage, loaded, check);
+    if (fallbackPrevProhibited) {
+      for (const id of extractProhibitedSkillIds(fallbackPrevProhibited, `${positiveMessage} ${fallbackPrevPositive}`, loaded, check)) {
+        prohibitedIds.add(id);
+      }
+    }
+    const excluded = new Set([...input.exclude, ...hiddenAll, ...prohibitedIds, ...(opts.preloaded ?? [])]);
     const isHostShadowedDoc = (c: number, doc: number): boolean =>
       isTrustedHostShadowedSkill(metaOf(c, doc), loaded[c]!, hostShadowedSet);
     const isSuppressedDoc = (c: number, doc: number): boolean =>
@@ -1044,6 +1371,8 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       };
     };
 
+    const composeExcluded = new Set([...input.exclude, ...prohibitedIds]);
+    const composePreloaded = new Set((opts.preloaded ?? []).filter(id => !isProhibitedSkillId(id, prohibitedIds)));
     if (!gated && !pick && !settings.compose.disabled && picked.length >= 2) {
       promoteComposingParents({
         loaded,
@@ -1051,12 +1380,12 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         config: settings.compose,
         harness: input.harness,
         others,
-        excluded: new Set(input.exclude),
+        excluded: composeExcluded,
         hidden: new Set(hiddenAll),
         ...(hostShadowedSet.size ? { hostShadowed: hostShadowedSet } : {}),
         ...(hostShadowedReasons ? { hostShadowedReasons } : {}),
         rebuildCommandPrefix: opts.runtime.rebuildCommandPrefix,
-        preloaded: new Set(opts.preloaded ?? []),
+        preloaded: composePreloaded,
         namesOnly: Boolean(opts.namesOnly),
         depLast: state.dep_last,
         check,
@@ -1101,12 +1430,12 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         config: settings.compose,
         harness: input.harness,
         others,
-        excluded: new Set(input.exclude),
+        excluded: composeExcluded,
         hidden: new Set(hiddenAll),
         ...(hostShadowedSet.size ? { hostShadowed: hostShadowedSet } : {}),
         ...(hostShadowedReasons ? { hostShadowedReasons } : {}),
         rebuildCommandPrefix: opts.runtime.rebuildCommandPrefix,
-        preloaded: new Set(opts.preloaded ?? []),
+        preloaded: composePreloaded,
         namesOnly: Boolean(opts.namesOnly),
         depLast: state.dep_last,
         check,
