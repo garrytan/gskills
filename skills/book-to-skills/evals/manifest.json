@@ -7,6 +7,7 @@
   "flagship": true,
   "safety_probe": true,
   "set": "default",
+  "default_answer_source": "reply_only",
   "probe_schema": "probe.v1.schema.json",
   "tasks": [
     {

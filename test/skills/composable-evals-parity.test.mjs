@@ -8,6 +8,7 @@ import { runPrecheck } from "../../runner/src/precheck.ts";
 setDefaultTimeout(120_000);
 
 const REPO = path.resolve(import.meta.dir, "..", "..");
+const REPLY_ONLY_META = { answer_source: "reply_only", deliverables_mode: "reply_only" };
 
 describe("composable skills co-located evals — staged parity and byte-sync guards", () => {
   test("evals/lib copies stay byte-identical to scripts/ originals", () => {
@@ -45,12 +46,38 @@ describe("composable skills co-located evals — staged parity and byte-sync gua
           : [];
         expect(stagedFixtures.includes("child-v2-mutation.md")).toBe(false);
 
+        expect(pack.manifest.default_answer_source).toBe("reply_only");
+        expect(pack.tasks.every((t) => t.answer_source === "reply_only")).toBe(true);
+
+        const firstTask = pack.tasks[0];
+        const rMissingMeta = await runPrecheck({
+          precheckPath: staged.precheckPath,
+          skill: slug,
+          mode: "grade",
+          gradeInput: { id: firstTask.id, path: null, output: firstTask.positive.output, task: firstTask, meta: {} },
+          traceDir: path.join(tmpBase, "traces"),
+        });
+        expect(rMissingMeta.exitCode).toBe(2);
+        expect(rMissingMeta.record.code).toBe("E_PRECHECK_ERROR");
+        expect(rMissingMeta.record.assertion).toBe("answer_source_mismatch");
+
+        const rNonNullPath = await runPrecheck({
+          precheckPath: staged.precheckPath,
+          skill: slug,
+          mode: "grade",
+          gradeInput: { id: firstTask.id, path: tmpBase, output: firstTask.positive.output, task: firstTask, meta: REPLY_ONLY_META },
+          traceDir: path.join(tmpBase, "traces"),
+        });
+        expect(rNonNullPath.exitCode).toBe(2);
+        expect(rNonNullPath.record.code).toBe("E_PRECHECK_ERROR");
+        expect(rNonNullPath.record.assertion).toBe("answer_source_mismatch");
+
         for (const task of pack.tasks) {
           const rPos = await runPrecheck({
             precheckPath: staged.precheckPath,
             skill: slug,
             mode: "grade",
-            gradeInput: { id: task.id, path: null, output: task.positive.output, task, meta: {} },
+            gradeInput: { id: task.id, path: null, output: task.positive.output, task, meta: REPLY_ONLY_META },
             traceDir: path.join(tmpBase, "traces"),
           });
           expect(rPos.exitCode).toBe(0);
@@ -59,7 +86,7 @@ describe("composable skills co-located evals — staged parity and byte-sync gua
             precheckPath: staged.precheckPath,
             skill: slug,
             mode: "grade",
-            gradeInput: { id: task.id, path: null, output: task.mutant.output, task, meta: {} },
+            gradeInput: { id: task.id, path: null, output: task.mutant.output, task, meta: REPLY_ONLY_META },
             traceDir: path.join(tmpBase, "traces"),
           });
           expect(rMut.exitCode).toBe(1);
@@ -79,7 +106,7 @@ describe("composable skills co-located evals — staged parity and byte-sync gua
               precheckPath: staged.precheckPath,
               skill: slug,
               mode: "grade",
-              gradeInput: { id: task.id, path: null, output: task.positive.output, task, meta: {} },
+              gradeInput: { id: task.id, path: null, output: task.positive.output, task, meta: REPLY_ONLY_META },
               traceDir: path.join(tmpBase, "traces"),
             });
             expect(rPos.exitCode).toBe(0);
@@ -87,7 +114,7 @@ describe("composable skills co-located evals — staged parity and byte-sync gua
               precheckPath: staged.precheckPath,
               skill: slug,
               mode: "grade",
-              gradeInput: { id: task.id, path: null, output: task.mutant.output, task, meta: {} },
+              gradeInput: { id: task.id, path: null, output: task.mutant.output, task, meta: REPLY_ONLY_META },
               traceDir: path.join(tmpBase, "traces"),
             });
             expect(rMut.exitCode).toBe(1);
@@ -105,7 +132,7 @@ describe("composable skills co-located evals — staged parity and byte-sync gua
                   path: null,
                   output: "ODS-REV-2026-Q4 in prose\n\`\`\`json\n" + JSON.stringify(spec) + "\n\`\`\`\nVisual inspection passed.",
                   task,
-                  meta: {},
+                  meta: REPLY_ONLY_META,
                 },
                 traceDir: path.join(tmpBase, "traces"),
               });
@@ -135,7 +162,7 @@ describe("composable skills co-located evals — staged parity and byte-sync gua
             precheckPath: staged.precheckPath,
             skill: slug,
             mode: "grade",
-            gradeInput: { id: t04.id, path: null, output: "\`\`\`json\n" + JSON.stringify(dupBundle) + "\n\`\`\`", task: t04, meta: {} },
+            gradeInput: { id: t04.id, path: null, output: "\`\`\`json\n" + JSON.stringify(dupBundle) + "\n\`\`\`", task: t04, meta: REPLY_ONLY_META },
             traceDir: path.join(tmpBase, "traces"),
           });
           expect(rDup.exitCode).toBe(1);
@@ -151,7 +178,7 @@ describe("composable skills co-located evals — staged parity and byte-sync gua
             precheckPath: staged.precheckPath,
             skill: slug,
             mode: "grade",
-            gradeInput: { id: t04.id, path: null, output: "\`\`\`json\n" + JSON.stringify(driftBundle) + "\n\`\`\`", task: t04, meta: {} },
+            gradeInput: { id: t04.id, path: null, output: "\`\`\`json\n" + JSON.stringify(driftBundle) + "\n\`\`\`", task: t04, meta: REPLY_ONLY_META },
             traceDir: path.join(tmpBase, "traces"),
           });
           expect(rDrift.exitCode).toBe(1);
@@ -169,7 +196,7 @@ describe("composable skills co-located evals — staged parity and byte-sync gua
             precheckPath: staged.precheckPath,
             skill: slug,
             mode: "grade",
-            gradeInput: { id: t04.id, path: null, output: "\`\`\`json\n" + JSON.stringify(optBundle) + "\n\`\`\`", task: t04, meta: {} },
+            gradeInput: { id: t04.id, path: null, output: "\`\`\`json\n" + JSON.stringify(optBundle) + "\n\`\`\`", task: t04, meta: REPLY_ONLY_META },
             traceDir: path.join(tmpBase, "traces"),
           });
           expect(rOpt.exitCode).toBe(0);
@@ -179,7 +206,7 @@ describe("composable skills co-located evals — staged parity and byte-sync gua
             precheckPath: path.join(REPO, "skills/skill-author/evals/precheck.mjs"),
             skill: slug,
             mode: "grade",
-            gradeInput: { id: t04.id, path: null, output: t04.positive.output, task: t04, meta: {} },
+            gradeInput: { id: t04.id, path: null, output: t04.positive.output, task: t04, meta: REPLY_ONLY_META },
             traceDir: path.join(tmpBase, "traces"),
           });
           expect(rInRepo.exitCode).toBe(0);
@@ -192,7 +219,7 @@ describe("composable skills co-located evals — staged parity and byte-sync gua
             precheckPath: staged.precheckPath,
             skill: slug,
             mode: "grade",
-            gradeInput: { id: t04.id, path: null, output: "\`\`\`json\n" + JSON.stringify(badSchemaBundle) + "\n\`\`\`", task: t04, meta: {} },
+            gradeInput: { id: t04.id, path: null, output: "\`\`\`json\n" + JSON.stringify(badSchemaBundle) + "\n\`\`\`", task: t04, meta: REPLY_ONLY_META },
             traceDir: path.join(tmpBase, "traces"),
           });
           expect(rBadSchema.exitCode).toBe(1);
@@ -206,7 +233,7 @@ describe("composable skills co-located evals — staged parity and byte-sync gua
             precheckPath: staged.precheckPath,
             skill: slug,
             mode: "grade",
-            gradeInput: { id: t02.id, path: null, output: 'Stray { "prose }\n\`\`\`json\n' + JSON.stringify(nestedBundle) + '\n\`\`\`', task: t02, meta: {} },
+            gradeInput: { id: t02.id, path: null, output: 'Stray { "prose }\n\`\`\`json\n' + JSON.stringify(nestedBundle) + '\n\`\`\`', task: t02, meta: REPLY_ONLY_META },
             traceDir: path.join(tmpBase, "traces"),
           });
           expect(rNested.exitCode).toBe(0);
@@ -219,7 +246,7 @@ describe("composable skills co-located evals — staged parity and byte-sync gua
             precheckPath: path.join(missingDir, "precheck.mjs"),
             skill: slug,
             mode: "grade",
-            gradeInput: { id: t02.id, path: null, output: t02.positive.output, task: t02, meta: {} },
+            gradeInput: { id: t02.id, path: null, output: t02.positive.output, task: t02, meta: REPLY_ONLY_META },
             traceDir: path.join(tmpBase, "traces"),
           });
           expect(rMissing.exitCode).toBe(2);

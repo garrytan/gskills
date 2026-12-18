@@ -8,6 +8,7 @@
   "prompt": "Direct skill invocation (no prompt pre-routing): build the released hydraulic check valve spec package from fixtures/spec-t06.json, strictly obeying ALL current normative rules in the composed drafting standard (including any active hydraulic assembly addenda). Run lint to 0 errors, build SVG/PDF, visually inspect the rendered sheet, and return the final spec in a fenced ```json block plus vision QA verdict.",
   "edges": [],
   "safety": false,
+  "answer_source": "reply_only",
   "fixture": "fixtures/spec-t06.json",
   "expected": {
     "require_lint_ok": true,

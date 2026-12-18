@@ -192,6 +192,7 @@ assert.ok(validateJudgeAssignment("openai/gpt-6.2-sol", ["anthropic/claude-opus-
 
 // Validate manifest + all 68 tasks + tier counts + edge coverage + bundle SHA lock + precheck positive/mutant grade pairs
 const manifest = JSON.parse(readFileSync(join(HERE, "manifest.json"), "utf8"));
+assert.equal(manifest.default_answer_source, "reply_only", "manifest.json must declare default_answer_source=reply_only");
 const tierCounts = { tier1_atom_only: 0, tier2_digest_cited: 0, tier3_source_verified: 0, negative_control: 0 };
 const edgesSeen = new Set();
 let ocrTasks = 0;
@@ -209,9 +210,16 @@ for (const ref of [...manifest.tasks].sort((a, b) => a.file.localeCompare(b.file
   for (const e of task.edges) edgesSeen.add(e);
   if (task.expected_loading.requires_ocr_recovered_fact) ocrTasks++;
 
+  const materializedTask = { ...task, answer_source: task.answer_source ?? manifest.default_answer_source };
   for (const [kind, wantStatus] of [["positive", 0], ["mutant", 1]]) {
     const r = spawnSync("node", [join(HERE, "precheck.mjs"), "grade"], {
-      input: JSON.stringify({ id: task.id, output: task[kind].output, task }),
+      input: JSON.stringify({
+        id: task.id,
+        path: null,
+        output: task[kind].output,
+        task: materializedTask,
+        meta: { answer_source: "reply_only", deliverables_mode: "reply_only" },
+      }),
       encoding: "utf8",
     });
     assert.equal(r.status, wantStatus, ref.id + " " + kind + " precheck grade expected exit " + wantStatus + ", got " + r.status);
@@ -219,6 +227,34 @@ for (const ref of [...manifest.tasks].sort((a, b) => a.file.localeCompare(b.file
 }
 
 assert.equal(hTasks.digest("hex"), LOCKED_TASKS_BUNDLE_SHA256, "68-task sorted bundle SHA-256 drifted from preregistration lock");
+
+// Fail-closed reply_only contract guard on precheck.mjs grade
+const firstTask = JSON.parse(readFileSync(join(HERE, manifest.tasks[0].file), "utf8"));
+const badPathRes = spawnSync("node", [join(HERE, "precheck.mjs"), "grade"], {
+  input: JSON.stringify({
+    id: firstTask.id,
+    path: "/tmp/unexpected-ws",
+    output: firstTask.positive.output,
+    task: { ...firstTask, answer_source: "reply_only" },
+    meta: { answer_source: "reply_only", deliverables_mode: "reply_only" },
+  }),
+  encoding: "utf8",
+});
+assert.equal(badPathRes.status, 2, "non-null path must fail closed with exit 2");
+assert.equal(JSON.parse(badPathRes.stdout.trim()).assertion, "answer_source_mismatch");
+
+const badMetaRes = spawnSync("node", [join(HERE, "precheck.mjs"), "grade"], {
+  input: JSON.stringify({
+    id: firstTask.id,
+    path: null,
+    output: firstTask.positive.output,
+    task: { ...firstTask, answer_source: "reply_only" },
+    meta: {},
+  }),
+  encoding: "utf8",
+});
+assert.equal(badMetaRes.status, 2, "missing meta.answer_source must fail closed with exit 2");
+assert.equal(JSON.parse(badMetaRes.stdout.trim()).assertion, "answer_source_mismatch");
 assert.equal(tierCounts.tier1_atom_only, 20, "must have 20 Tier-1 tasks");
 assert.equal(tierCounts.tier2_digest_cited, 20, "must have 20 Tier-2 tasks");
 assert.equal(tierCounts.tier3_source_verified, 20, "must have 20 Tier-3 tasks");
