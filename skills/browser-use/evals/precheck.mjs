@@ -57,6 +57,14 @@ function fail(taskId, assertion, message, fix) {
   return emit(1, { ok: false, code: "E_PRECHECK_ASSERT", skill: SKILL, task_id: taskId, assertion, message, fix });
 }
 
+function errorOut(taskId, assertion, message, fix) {
+  return emit(2, { ok: false, code: "E_PRECHECK_ERROR", skill: SKILL, task_id: taskId, assertion, message, fix });
+}
+
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
 function runStatic(skillDir) {
   if (!skillDir) {
     return emit(2, {
@@ -129,9 +137,31 @@ function runGrade() {
       fix: "Pipe valid JSON to precheck.mjs grade.",
     });
   }
-  const taskId = typeof input?.id === "string" ? input.id : null;
-  const output = typeof input?.output === "string" ? input.output : "";
-  const task = input?.task && typeof input.task === "object" ? input.task : {};
+  if (!isPlainObject(input)) {
+    return errorOut(
+      null,
+      "stdin_json",
+      "stdin JSON payload must be an object",
+      "Pipe a JSON object { id, path, output, task, meta } to precheck.mjs grade.",
+    );
+  }
+  const task = isPlainObject(input.task) ? input.task : {};
+  const taskId = typeof input.id === "string" && input.id.length > 0 ? input.id : typeof task.id === "string" && task.id.length > 0 ? task.id : null;
+  const output = typeof input.output === "string" ? input.output : "";
+  const meta = isPlainObject(input.meta) ? input.meta : {};
+
+  if (task.answer_source !== "reply_only" || meta.answer_source !== "reply_only" || input.path !== null) {
+    return errorOut(
+      taskId,
+      "answer_source_mismatch",
+      task.answer_source !== "reply_only"
+        ? SKILL + ' requires task.answer_source="reply_only" (received ' + JSON.stringify(task.answer_source ?? null) + ")"
+        : meta.answer_source !== "reply_only"
+          ? 'reply_only task invoked without meta.answer_source="reply_only"'
+          : "reply_only task received non-null workspace path",
+      'Invoke precheck.mjs grade via the reply_only verifier contract with task.answer_source="reply_only", meta.answer_source="reply_only", and path=null.',
+    );
+  }
 
   if (!output.trim()) {
     return fail(taskId, "output_non_empty", "candidate output is empty", "Return a non-empty response satisfying the task.");

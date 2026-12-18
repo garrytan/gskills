@@ -7,6 +7,7 @@
   "flagship": true,
   "safety_probe": false,
   "set": "drafting-reference",
+  "default_answer_source": "reply_only",
   "tasks": [
     {
       "id": "t01-title-block-and-projection",

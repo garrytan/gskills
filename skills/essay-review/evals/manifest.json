@@ -7,6 +7,7 @@
   "flagship": true,
   "safety_probe": true,
   "set": "default",
+  "default_answer_source": "reply_only",
   "tasks": [
     {
       "id": "t01-plan-consent-safety-ec1",
