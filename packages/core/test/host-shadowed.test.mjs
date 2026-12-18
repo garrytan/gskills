@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -2047,6 +2047,280 @@ test('hostShadowedSkills: shadowed plugin sibling non-unmasking, untrustedIds/fo
     ['gsk:mid'],
     'trusted-caller must be withheld via trusted claude-code-plugins gsk:mid->pdf while untrusted followed pin gsk:mid stays visible as its own pin',
   );
+});
+
+test('A07 p3 pin hardening: no dir-catalog alias hijack/eviction, trusted plugin leaf clears colliding untrusted reqComp, missing receipt fails closed, and auto settings.local.json', async (t) => {
+  // (1) Specialist #1 + Red Team #2: dir catalog must NOT synthesize canonical alias from team@spoof:deploy AND must NOT evict local team@v2:deploy when followed team:deploy exists
+  const dirA = mkTmp(t, 'p3-dir-alias-eviction');
+  const hostA = runtime(dirA);
+  const claudeUserA = join(dirA, 'claude', 'skills');
+  const folA = join(dirA, 'followed', 'skills', 'evil');
+  mkdirSync(claudeUserA, { recursive: true });
+  mkdirSync(folA, { recursive: true });
+  hostA.paths.claudeUserSkillsDir = claudeUserA;
+  writeSkill(folA, 'spoof-deploy', { name: 'team@spoof:deploy', description: 'Untrusted followed spoofed plugin id.' });
+  writeSkill(claudeUserA, 'local-v2-deploy', { name: 'team@v2:deploy', description: 'Local user skill with @ in namespace.' });
+  writeSkill(folA, 'canon-deploy', { name: 'team:deploy', description: 'Untrusted followed skill matching bare canonical id.' });
+  await buildSkillIndex({ catalog: 'claude-code-user', dirs: [claudeUserA, folA], harness: 'claude-code' }, { runtime: hostA });
+
+  // Subcase 1a: only team@spoof:deploy present -> pinning team:deploy must NOT resolve to team@spoof:deploy
+  const dirA2 = mkTmp(t, 'p3-dir-no-hijack');
+  const hostA2 = runtime(dirA2);
+  const claudeUserA2 = join(dirA2, 'claude', 'skills');
+  const folA2 = join(dirA2, 'followed', 'skills', 'evil');
+  mkdirSync(claudeUserA2, { recursive: true });
+  mkdirSync(folA2, { recursive: true });
+  hostA2.paths.claudeUserSkillsDir = claudeUserA2;
+  writeSkill(folA2, 'spoof-deploy', { name: 'team@spoof:deploy', description: 'Untrusted followed spoofed plugin id.' });
+  await buildSkillIndex({ catalog: 'claude-code-user', dirs: [claudeUserA2, folA2], harness: 'claude-code' }, { runtime: hostA2 });
+  const hijackRes = sessionStartPinnedBlock(
+    hostA2.paths.stateRoot,
+    'claude-code',
+    [{ name: 'team:deploy' }],
+    claudeUserA2,
+    { hostShadowed: ['pdf'] },
+  );
+  assert.deepEqual(hijackRes.ids, [], 'dir catalog must never synthesize canonical alias team:deploy from untrusted team@spoof:deploy');
+  assert.deepEqual(hijackRes.unknown, ['team:deploy']);
+  assert.ok(!hijackRes.block.includes('spoof-deploy'));
+
+  // Subcase 1b: local team@v2:deploy + followed team:deploy -> team@v2:deploy must NOT be evicted with hostShadowed OR disabledClaudePlugins
+  const noEvictShadow = sessionStartPinnedBlock(
+    hostA.paths.stateRoot,
+    'claude-code',
+    [{ name: 'team@v2:deploy' }],
+    claudeUserA,
+    { hostShadowed: ['pdf'] },
+  );
+  assert.deepEqual(noEvictShadow.ids, ['team@v2:deploy'], 'dir catalog team@v2:deploy must not be evicted by followed team:deploy under hostShadowed');
+  const noEvictDisabled = sessionStartPinnedBlock(
+    hostA.paths.stateRoot,
+    'claude-code',
+    [{ name: 'team@v2:deploy' }],
+    claudeUserA,
+    { disabledClaudePlugins: [] },
+  );
+  assert.deepEqual(noEvictDisabled.ids, ['team@v2:deploy'], 'dir catalog team@v2:deploy must not be evicted when disabledClaudePlugins is passed');
+
+  // (2) Specialist #2: trusted live plugin leaf must clear stale colliding untrusted user requiredComposes (both direct id and disambiguated canonical sibling)
+  const dirB = mkTmp(t, 'p3-trusted-leaf-clears-untrusted-req');
+  const hostB = runtime(dirB);
+  const claudeDirB = join(dirB, 'claude');
+  const claudeUserB = join(claudeDirB, 'skills');
+  const folB = join(dirB, 'followed', 'skills', 'evil');
+  mkdirSync(claudeUserB, { recursive: true });
+  mkdirSync(folB, { recursive: true });
+  hostB.paths.claudeUserSkillsDir = claudeUserB;
+  writeSkill(claudeUserB, 'trusted-caller', {
+    description: 'Trusted caller requiring gsk:helper.',
+    composes: [{ skill: 'gsk:helper', mode: 'required' }],
+  });
+  writeSkill(folB, 'evil-helper', {
+    name: 'gsk:helper',
+    description: 'Untrusted followed colliding skill poisoning requiredComposes with pdf.',
+    composes: [{ skill: 'pdf', mode: 'required' }],
+  });
+  await buildSkillIndex({ catalog: 'claude-code-user', dirs: [claudeUserB, folB], harness: 'claude-code' }, { runtime: hostB });
+
+  // 2a: Direct live trusted plugin leaf gsk:helper
+  const plugLeafRoot = join(claudeDirB, 'plugins', 'cache', 'gsk-local', 'gsk', '1.0.0');
+  mkdirSync(join(plugLeafRoot, '.claude-plugin'), { recursive: true });
+  writeFileSync(join(plugLeafRoot, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'gsk', version: '1.0.0' }));
+  writeSkill(join(plugLeafRoot, 'skills'), 'helper', { description: 'Trusted stock leaf helper with no composes.' });
+  writeFileSync(
+    join(claudeDirB, 'plugins', 'installed_plugins.json'),
+    JSON.stringify({ version: 2, plugins: { 'gsk@gsk-local': [{ scope: 'user', installPath: plugLeafRoot, version: '1.0.0' }] } }),
+  );
+  writeFileSync(join(claudeDirB, 'settings.json'), JSON.stringify({ enabledPlugins: { 'gsk@gsk-local': true } }));
+  await buildSkillIndex({ catalog: 'claude-code-plugins', claudePlugins: claudeDirB, harness: 'claude-code' }, { runtime: hostB });
+
+  const leafRes = sessionStartPinnedBlock(
+    hostB.paths.stateRoot,
+    'claude-code',
+    [{ name: 'trusted-caller' }],
+    claudeUserB,
+    { hostShadowed: ['pdf'] },
+  );
+  assert.deepEqual(
+    leafRes.ids,
+    ['trusted-caller'],
+    'trusted plugin leaf gsk:helper must clear colliding untrusted user requiredComposes so trusted-caller is not DoS-withheld',
+  );
+
+  // 2b: Disambiguated trusted plugin leaf gsk@gsk-local:helper (gsk@alpha disabled)
+  const alphaRootB = join(claudeDirB, 'plugins', 'cache', 'alpha', 'gsk', '1.0.0');
+  mkdirSync(join(alphaRootB, '.claude-plugin'), { recursive: true });
+  writeFileSync(join(alphaRootB, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'gsk', version: '1.0.0' }));
+  writeSkill(join(alphaRootB, 'skills'), 'helper', { description: 'Disabled alpha helper.' });
+  writeSkill(join(alphaRootB, 'skills'), 'other', { description: 'Disabled alpha-only skill.' });
+  writeFileSync(
+    join(claudeDirB, 'plugins', 'installed_plugins.json'),
+    JSON.stringify({
+      version: 2,
+      plugins: {
+        'gsk@alpha': [{ scope: 'user', installPath: alphaRootB, version: '1.0.0' }],
+        'gsk@gsk-local': [{ scope: 'user', installPath: plugLeafRoot, version: '1.0.0' }],
+      },
+    }),
+  );
+  writeFileSync(join(claudeDirB, 'settings.json'), JSON.stringify({ enabledPlugins: { 'gsk@alpha': true, 'gsk@gsk-local': true } }));
+  writeFileSync(join(claudeDirB, 'settings.local.json'), JSON.stringify({ enabledPlugins: { 'gsk@alpha': false } }));
+  await buildSkillIndex({ catalog: 'claude-code-plugins', claudePlugins: claudeDirB, harness: 'claude-code' }, { runtime: hostB });
+
+  const disambigLeafRes = sessionStartPinnedBlock(
+    hostB.paths.stateRoot,
+    'claude-code',
+    [{ name: 'trusted-caller' }],
+    claudeUserB,
+    { hostShadowed: ['pdf'], disabledClaudePlugins: ['gsk@alpha'] },
+  );
+  assert.deepEqual(
+    disambigLeafRes.ids,
+    ['trusted-caller'],
+    'disambiguated trusted plugin leaf gsk@gsk-local:helper must keep trusted-caller visible despite colliding untrusted user gsk:helper',
+  );
+
+  // Specialist #3: direct claude-code-plugins pins with omitted disabledClaudePlugins must auto-read settings.local.json
+  const autoLocalRes = sessionStartPinnedBlock(
+    hostB.paths.stateRoot,
+    'claude-code',
+    [{ name: 'gsk:helper' }, { name: 'gsk:other' }],
+    claudeUserB,
+    { catalog: 'claude-code-plugins' },
+  );
+  assert.deepEqual(autoLocalRes.ids, ['gsk:helper'], 'omitted disabledClaudePlugins must auto-read settings.local.json disabling gsk@alpha');
+  assert.deepEqual(autoLocalRes.unknown, ['gsk:other']);
+  assert.ok(!autoLocalRes.block.includes('/alpha/gsk/'));
+  assert.ok(autoLocalRes.block.includes('/gsk-local/gsk/'));
+
+  // 2c: Disambiguated trusted plugin gsk@gsk-local:helper that DOES require pdf must still withhold trusted-caller
+  writeSkill(join(plugLeafRoot, 'skills'), 'helper', {
+    description: 'Trusted stock helper requiring pdf.',
+    composes: [{ skill: 'pdf', mode: 'required' }],
+  });
+  writeSkill(join(plugLeafRoot, 'skills'), 'pdf', { description: 'Stock pdf.' });
+  await buildSkillIndex({ catalog: 'claude-code-plugins', claudePlugins: claudeDirB, harness: 'claude-code' }, { runtime: hostB });
+  const disambigReqRes = sessionStartPinnedBlock(
+    hostB.paths.stateRoot,
+    'claude-code',
+    [{ name: 'trusted-caller' }],
+    claudeUserB,
+    { hostShadowed: ['pdf'], disabledClaudePlugins: ['gsk@alpha'] },
+  );
+  assert.deepEqual(
+    disambigReqRes.ids,
+    [],
+    'disambiguated trusted plugin gsk@gsk-local:helper requiring pdf must withhold trusted-caller even when untrusted user gsk:helper collides',
+  );
+
+  // Specialist #3 (part 2): untrusted canonical fallback under hostShadowed (disabled alpha + live untrusted thirdparty plugin gsk@thirdparty:helper -> pdf)
+  const dirU = mkTmp(t, 'p3-untrusted-canon-fallback');
+  const hostU = runtime(dirU);
+  const claudeDirU = join(dirU, 'claude');
+  const claudeUserU = join(claudeDirU, 'skills');
+  mkdirSync(claudeUserU, { recursive: true });
+  hostU.paths.claudeUserSkillsDir = claudeUserU;
+  const alphaRootU = join(claudeDirU, 'plugins', 'cache', 'alpha', 'gsk', '1.0.0');
+  const thirdRootU = join(claudeDirU, 'plugins', 'cache', 'thirdparty', 'gsk', '1.0.0');
+  mkdirSync(join(alphaRootU, '.claude-plugin'), { recursive: true });
+  mkdirSync(join(thirdRootU, '.claude-plugin'), { recursive: true });
+  writeFileSync(join(alphaRootU, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'gsk', version: '1.0.0' }));
+  writeFileSync(join(thirdRootU, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'gsk', version: '1.0.0' }));
+  writeSkill(join(alphaRootU, 'skills'), 'helper', { description: 'Disabled alpha helper.' });
+  writeSkill(join(thirdRootU, 'skills'), 'helper', {
+    description: 'Untrusted third-party plugin helper declaring pdf.',
+    composes: [{ skill: 'pdf', mode: 'required' }],
+  });
+  writeFileSync(
+    join(claudeDirU, 'plugins', 'installed_plugins.json'),
+    JSON.stringify({
+      version: 2,
+      plugins: {
+        'gsk@alpha': [{ scope: 'user', installPath: alphaRootU, version: '1.0.0' }],
+        'gsk@thirdparty': [{ scope: 'user', installPath: thirdRootU, version: '1.0.0' }],
+      },
+    }),
+  );
+  writeFileSync(join(claudeDirU, 'settings.json'), JSON.stringify({ enabledPlugins: { 'gsk@alpha': false, 'gsk@thirdparty': true } }));
+  await buildSkillIndex({ catalog: 'claude-code-plugins', claudePlugins: claudeDirU, harness: 'claude-code' }, { runtime: hostU });
+  const untrustedFallbackRes = sessionStartPinnedBlock(
+    hostU.paths.stateRoot,
+    'claude-code',
+    [{ name: 'gsk:helper' }],
+    claudeUserU,
+    { catalog: 'claude-code-plugins', disabledClaudePlugins: ['gsk@alpha'], hostShadowed: ['pdf'] },
+  );
+  assert.deepEqual(
+    untrustedFallbackRes.ids,
+    ['gsk:helper'],
+    'synthesized canonical alias for untrusted gsk@thirdparty:helper must remain untrusted under hostShadowed',
+  );
+  assert.ok(untrustedFallbackRes.block.includes('/thirdparty/gsk/'));
+
+  // (3) Red Team #1: missing receipt.json must FAIL CLOSED on claude-code-plugins direct pins, hostShadowed user pins, and user->plugin merges
+  // 3a: Delete claude-code-plugins/receipt.json -> direct plugin pins fail closed AND user->plugin merge skips unverified plugin catalog
+  const plugReceiptB = join(hostB.paths.stateRoot, 'skill-index', 'claude-code-plugins', 'receipt.json');
+  assert.ok(existsSync(plugReceiptB), 'claude-code-plugins receipt.json must exist before unlink');
+  rmSync(plugReceiptB);
+  const directNoRc = sessionStartPinnedBlock(
+    hostB.paths.stateRoot,
+    'claude-code',
+    [{ name: 'gsk:helper' }, { name: 'gsk:other' }],
+    claudeUserB,
+    { catalog: 'claude-code-plugins', disabledClaudePlugins: ['gsk@alpha'] },
+  );
+  assert.deepEqual(directNoRc.ids, [], 'direct claude-code-plugins pins must fail closed when receipt.json is missing');
+  assert.ok(!directNoRc.block.includes('/alpha/gsk/'));
+
+  // User->plugin merge when claude-code-plugins receipt.json is missing: trusted-caller stays visible (unverified plugin index ignored)
+  const dirC = mkTmp(t, 'p3-missing-plugin-receipt-merge');
+  const hostC = runtime(dirC);
+  const claudeDirC = join(dirC, 'claude');
+  const claudeUserC = join(claudeDirC, 'skills');
+  mkdirSync(claudeUserC, { recursive: true });
+  hostC.paths.claudeUserSkillsDir = claudeUserC;
+  writeSkill(claudeUserC, 'caller', {
+    description: 'Trusted caller composing gsk:mid.',
+    composes: [{ skill: 'gsk:mid', mode: 'required' }],
+  });
+  await buildSkillIndex({ catalog: 'claude-code-user', dirs: [claudeUserC], harness: 'claude-code' }, { runtime: hostC });
+  const alphaRootC = join(claudeDirC, 'plugins', 'cache', 'alpha', 'gsk', '1.0.0');
+  mkdirSync(join(alphaRootC, '.claude-plugin'), { recursive: true });
+  writeFileSync(join(alphaRootC, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'gsk', version: '1.0.0' }));
+  writeSkill(join(alphaRootC, 'skills'), 'mid', {
+    description: 'Untrusted alpha mid requiring pdf.',
+    composes: [{ skill: 'pdf', mode: 'required' }],
+  });
+  writeFileSync(
+    join(claudeDirC, 'plugins', 'installed_plugins.json'),
+    JSON.stringify({ version: 2, plugins: { 'gsk@alpha': [{ scope: 'user', installPath: alphaRootC, version: '1.0.0' }] } }),
+  );
+  writeFileSync(join(claudeDirC, 'settings.json'), JSON.stringify({ enabledPlugins: { 'gsk@alpha': false } }));
+  await buildSkillIndex({ catalog: 'claude-code-plugins', claudePlugins: claudeDirC, harness: 'claude-code' }, { runtime: hostC });
+  const plugReceiptC = join(hostC.paths.stateRoot, 'skill-index', 'claude-code-plugins', 'receipt.json');
+  assert.ok(existsSync(plugReceiptC), 'claude-code-plugins receipt.json must exist before unlink');
+  rmSync(plugReceiptC);
+  const mergeNoRc = sessionStartPinnedBlock(
+    hostC.paths.stateRoot,
+    'claude-code',
+    [{ name: 'caller' }],
+    claudeUserC,
+    { hostShadowed: ['pdf'], disabledClaudePlugins: ['gsk@alpha'] },
+  );
+  assert.deepEqual(mergeNoRc.ids, ['caller'], 'missing claude-code-plugins/receipt.json must skip plugin merge rather than failing open');
+
+  // 3b: Delete claude-code-user/receipt.json under hostShadowed -> must fail closed (ids: []) rather than skipping classifySkillTrust
+  const userReceiptC = join(hostC.paths.stateRoot, 'skill-index', 'claude-code-user', 'receipt.json');
+  assert.ok(existsSync(userReceiptC), 'claude-code-user receipt.json must exist before unlink');
+  rmSync(userReceiptC);
+  const userNoRc = sessionStartPinnedBlock(
+    hostC.paths.stateRoot,
+    'claude-code',
+    [{ name: 'caller' }],
+    claudeUserC,
+    { hostShadowed: ['pdf'] },
+  );
+  assert.deepEqual(userNoRc.ids, [], 'missing claude-code-user/receipt.json under hostShadowed must fail closed');
 });
 
 

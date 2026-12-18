@@ -339,6 +339,7 @@ function inspectCatalogForPins(
   preloaded?: ReturnType<typeof catalogSkills>,
   disabledClaudePlugins?: readonly string[],
 ): {
+  isClaudePlugins: boolean;
   liveIds: Set<string>;
   untrustedIds: Set<string>;
   requiredComposes: Map<string, string[]>;
@@ -347,6 +348,9 @@ function inspectCatalogForPins(
   const cat = preloaded ?? catalogSkills(home, catalogName);
   if (!cat) return null;
   const rc = readReceipt(home, catalogName);
+  if (!rc) return null;
+  const sourceKind = rc.catalog.source.kind;
+  const isClaudePlugins = sourceKind === 'claude_plugins';
   const metaList = [...cat.metas.values()];
   const idToDoc = new Map<string, number>();
   metaList.forEach((m, i) => { idToDoc.set(m.id, i); });
@@ -356,13 +360,13 @@ function inspectCatalogForPins(
     docOfId: (id: string) => idToDoc.get(id) ?? -1,
     claudePluginProvidersCache: undefined as Array<{ realRoot: string; provider: string }> | null | undefined,
   };
-  const catView = rc ? { name: catalogName, receipt: rc, ix: ixView as unknown as IndexReader } : null;
+  const catView = { name: catalogName, receipt: rc, ix: ixView as unknown as IndexReader };
   const disabledPlugins = disabledClaudePlugins !== undefined
     ? disabledClaudePlugins
-    : (rc?.catalog.source.kind === 'claude_plugins' && rc.catalog.source.claude_dir
+    : (isClaudePlugins && rc.catalog.source.claude_dir
         ? readDisabledClaudePlugins('', { claudeDir: rc.catalog.source.claude_dir })
         : []);
-  const isDisabled = catView && disabledPlugins.length
+  const isDisabled = disabledPlugins.length
     ? createDisabledClaudePluginChecker([catView], disabledPlugins)
     : undefined;
   const liveIds = new Set<string>();
@@ -372,19 +376,18 @@ function inspectCatalogForPins(
   for (let d = 0; d < metaList.length; d++) {
     const m = metaList[d]!;
     if (isDisabled?.(0, d)) continue;
-    if (catView && isShadowedByLivePluginSibling(catView, 0, d, isDisabled)) continue;
+    if (isClaudePlugins && isShadowedByLivePluginSibling(catView, 0, d, isDisabled)) continue;
     const canon = cat.canonicalIds.get(m.id);
-    // Also filter shadowed marketplace alternates in JSON/non-claude_plugins test catalogs when live canonical exists.
-    if (canon && canon !== m.id && idToDoc.has(canon) && !isDisabled?.(0, idToDoc.get(canon)!)) continue;
+    if (sourceKind === 'json' && canon && canon !== m.id && idToDoc.has(canon) && !isDisabled?.(0, idToDoc.get(canon)!)) continue;
     liveIds.add(m.id);
-    if (catView && !classifySkillTrust(m, catView).trusted) {
+    if (!classifySkillTrust(m, catView).trusted) {
       untrustedIds.add(m.id);
     }
     const req = cat.requiredComposes.get(m.id);
     if (req?.length) requiredComposes.set(m.id, req);
     if (canon) canonicalIds.set(m.id, canon);
   }
-  return { liveIds, untrustedIds, requiredComposes, canonicalIds };
+  return { isClaudePlugins, liveIds, untrustedIds, requiredComposes, canonicalIds };
 }
 
 export function sessionStartPinnedBlock(
@@ -398,11 +401,15 @@ export function sessionStartPinnedBlock(
   const cat = catalogSkills(home, catalog);
   const rawPaths = cat?.paths ?? null;
   const hostShadowed = opts.hostShadowed?.length ? new Set(opts.hostShadowed) : undefined;
-  const shouldInspect = Boolean(cat && (hostShadowed || opts.disabledClaudePlugins !== undefined || catalog === CLAUDE_PLUGINS_CATALOG));
+  const isDefaultUserCatalog = catalog === 'claude-code-user' || catalog === 'codex-user' || catalog === 'gskills-pi-user';
+  const isPluginCatalog = catalog === CLAUDE_PLUGINS_CATALOG
+    || Boolean(cat && readReceipt(home, catalog)?.catalog.source.kind === 'claude_plugins')
+    || Boolean(opts.disabledClaudePlugins !== undefined && !isDefaultUserCatalog);
+  const shouldInspect = Boolean(cat && (hostShadowed || isPluginCatalog));
   const inspected = shouldInspect ? inspectCatalogForPins(home, catalog, cat!, opts.disabledClaudePlugins) : null;
-  let paths: Map<string, string> | null = rawPaths;
+  let paths: Map<string, string> | null = shouldInspect && !inspected ? null : rawPaths;
   let reqComp = inspected ? new Map(inspected.requiredComposes) : undefined;
-  let canonicalIds = inspected ? new Map(inspected.canonicalIds) : cat?.canonicalIds;
+  let canonicalIds = inspected ? new Map(inspected.canonicalIds) : (shouldInspect ? undefined : cat?.canonicalIds);
   let depKnown: Set<string> | undefined = inspected ? new Set(inspected.liveIds) : undefined;
   const untrustedIds = inspected ? new Set(inspected.untrustedIds) : new Set<string>();
   const depUntrustedIds = new Set(untrustedIds);
@@ -411,24 +418,26 @@ export function sessionStartPinnedBlock(
     for (const id of inspected.liveIds) {
       livePaths.set(id, rawPaths.get(id) ?? '');
     }
-    for (const id of inspected.liveIds) {
-      const canon = inspected.canonicalIds.get(id);
-      if (!canon || canon === id || livePaths.has(canon)) continue;
-      livePaths.set(canon, rawPaths.get(id) ?? '');
-      depKnown?.add(canon);
-      if (inspected.untrustedIds.has(id)) {
-        untrustedIds.add(canon);
-        depUntrustedIds.add(canon);
+    if (inspected.isClaudePlugins) {
+      for (const id of inspected.liveIds) {
+        const canon = inspected.canonicalIds.get(id);
+        if (!canon || canon === id || livePaths.has(canon)) continue;
+        livePaths.set(canon, rawPaths.get(id) ?? '');
+        depKnown?.add(canon);
+        if (inspected.untrustedIds.has(id)) {
+          untrustedIds.add(canon);
+          depUntrustedIds.add(canon);
+        }
+        const req = inspected.requiredComposes.get(id);
+        if (req?.length && reqComp && !reqComp.has(canon)) reqComp.set(canon, req);
       }
-      const req = inspected.requiredComposes.get(id);
-      if (req?.length && reqComp && !reqComp.has(canon)) reqComp.set(canon, req);
     }
     paths = livePaths;
   }
-  if (harness === 'claude-code' && !opts.pathRouted && hostShadowed && catalog === 'claude-code-user') {
+  if (harness === 'claude-code' && !opts.pathRouted && hostShadowed && catalog === 'claude-code-user' && inspected) {
     const plugView = inspectCatalogForPins(home, CLAUDE_PLUGINS_CATALOG, undefined, opts.disabledClaudePlugins);
     if (plugView) {
-      const userTrusted = (id: string) => Boolean(inspected?.liveIds.has(id) && !inspected.untrustedIds.has(id));
+      const userTrusted = (id: string) => Boolean(inspected.liveIds.has(id) && !inspected.untrustedIds.has(id));
       if (plugView.liveIds.size) {
         depKnown = new Set(depKnown ?? paths?.keys() ?? []);
         for (const id of plugView.liveIds) depKnown.add(id);
@@ -436,6 +445,15 @@ export function sessionStartPinnedBlock(
       for (const id of plugView.liveIds) {
         if (!plugView.untrustedIds.has(id)) {
           depUntrustedIds.delete(id);
+          if (!userTrusted(id)) {
+            reqComp?.delete(id);
+            canonicalIds?.delete(id);
+          }
+          const plugCanon = plugView.canonicalIds.get(id);
+          if (plugCanon && plugCanon !== id && !plugView.liveIds.has(plugCanon) && !userTrusted(plugCanon)) {
+            reqComp?.delete(plugCanon);
+            canonicalIds?.delete(plugCanon);
+          }
         }
       }
       for (const id of plugView.untrustedIds) {
