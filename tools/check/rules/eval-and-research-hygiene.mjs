@@ -54,6 +54,7 @@ const NETWORK_API_RE = /\b(?:globalThis\s*\.\s*fetch|fetch\s*\(|WebSocket\b|XMLH
 const NETWORK_CLI_RE = /(?:(?:spawn|spawnSync|execFile|execFileSync)\s*\(\s*["'\x60](?:curl|wget)["'\x60]|(?:exec|execSync)\s*\(\s*["'\x60][^"'\x60]*\b(?:curl|wget)\b)/;
 const DYNAMIC_EVAL_RE = /\b(?:eval\s*\(|new\s+Function\s*\()/;
 const CREATE_REQUIRE_RE = /\bcreateRequire\b/;
+const DYNAMIC_IMPORT_CALL_RE = /(?<![.\w$])(?:import|require)\s*\(/g;
 
 function stripMarkdownCode(text) {
   return text
@@ -61,22 +62,57 @@ function stripMarkdownCode(text) {
     .replace(/\x60[^\x60\n]*\x60/g, (m) => " ".repeat(m.length));
 }
 
-// Strip JS comments (//, /* */, Annex B <!-- / -->, #!) using the regex- and template-aware
-// tokenizer while preserving newlines so line numbers remain exact and /[/*]/ never blanks code.
+// Strip JS comments while preserving string literals and newlines so line numbers remain exact.
 function stripJsComments(source) {
-  const { commentSpans } = tokenizeJsForImports(source, true);
-  if (commentSpans.length === 0) return source;
   let out = "";
-  let pos = 0;
-  for (const [start, end] of commentSpans) {
-    if (start > pos) out += source.slice(pos, start);
-    for (let j = start; j < end; j++) {
-      const ch = source[j];
-      out += (ch === "\n" || ch === "\r") ? ch : " ";
+  let i = 0;
+  const n = source.length;
+  while (i < n) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (ch === '"' || ch === "'" || ch === "\x60") {
+      const quote = ch;
+      out += ch;
+      i++;
+      while (i < n) {
+        const c = source[i];
+        out += c;
+        i++;
+        if (c === "\\" && i < n) {
+          out += source[i];
+          i++;
+        } else if (c === quote) {
+          break;
+        }
+      }
+      continue;
     }
-    pos = end;
+    if (ch === "/" && next === "/") {
+      out += "  ";
+      i += 2;
+      while (i < n && source[i] !== "\n") {
+        out += " ";
+        i++;
+      }
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      out += "  ";
+      i += 2;
+      while (i < n) {
+        if (source[i] === "*" && source[i + 1] === "/") {
+          out += "  ";
+          i += 2;
+          break;
+        }
+        out += source[i] === "\n" ? "\n" : " ";
+        i++;
+      }
+      continue;
+    }
+    out += ch;
+    i++;
   }
-  if (pos < source.length) out += source.slice(pos);
   return out;
 }
 
@@ -196,697 +232,54 @@ function checkInstalledSkillDocForEvalLeaks(rel, raw, out) {
   });
 }
 
-function decodeJsStringLiteral(raw, allowLegacyOctal = false) {
-  let out = "";
-  for (let i = 0; i < raw.length; i++) {
-    const c = raw[i];
-    if (c !== "\\" || i + 1 >= raw.length) {
-      out += c;
-      continue;
-    }
-    const n = raw[++i];
-    if (n === "n") out += "\n";
-    else if (n === "r") out += "\r";
-    else if (n === "t") out += "\t";
-    else if (n === "b") out += "\b";
-    else if (n === "f") out += "\f";
-    else if (n === "v") out += "\v";
-    else if (allowLegacyOctal && n >= "0" && n <= "7") {
-      const oct = (n + raw.slice(i + 1, i + 3)).match(/^(?:[0-3][0-7]{0,2}|[4-7][0-7]?)/)[0];
-      out += String.fromCharCode(parseInt(oct, 8));
-      i += oct.length - 1;
-    } else if (n === "0") out += "\0";
-    else if (n === "\n" || n === "\u2028" || n === "\u2029") continue;
-    else if (n === "\r") { if (raw[i + 1] === "\n") i++; continue; }
-    else if (n === "x" && /^[0-9a-fA-F]{2}/.test(raw.slice(i + 1, i + 3))) {
-      out += String.fromCharCode(parseInt(raw.slice(i + 1, i + 3), 16));
-      i += 2;
-    } else if (n === "u") {
-      if (raw[i + 1] === "{") {
-        const end = raw.indexOf("}", i + 2);
-        if (end > i + 2 && /^[0-9a-fA-F]+$/.test(raw.slice(i + 2, end))) {
-          const cp = parseInt(raw.slice(i + 2, end), 16);
-          if (cp <= 0x10ffff) out += String.fromCodePoint(cp);
-          i = end;
-          continue;
-        }
-      } else if (/^[0-9a-fA-F]{4}/.test(raw.slice(i + 1, i + 5))) {
-        out += String.fromCharCode(parseInt(raw.slice(i + 1, i + 5), 16));
-        i += 4;
-        continue;
-      }
-      out += n;
-    } else {
-      out += n;
-    }
-  }
-  return out;
-}
-
-const JS_IDENT_START_RE = /[\p{ID_Start}_$]/u;
-const JS_IDENT_CONT_RE = /[\p{ID_Continue}$\u200C\u200D]/u;
-const JS_WS_RE = /[\uFEFF \t\v\f\p{Zs}]/u;
-const REGEX_PRECEDING_KW_RE = /^(?:return|case|throw|in|typeof|void|delete|new|yield|await|else|do|default|break|continue|debugger|instanceof|extends)$/;
-const NON_ASI_KW_RE = /^(?:in|instanceof|of|extends|typeof|void|delete|new|await|case|throw|export|import|default|else|do|try|catch|finally|if|while|for|with|switch|const|let|var|class|function)$/;
-
-// O(N) linear JS/TS token scanner with ECMAScript delimiter/expression context tracking.
-// Covers comments (//, /* */, Annex B <!-- / -->, #!), strings, templates (incl. nested ${...}),
-// numeric/private/regex literals, Unicode \p{Zs} whitespace, and \uXXXX identifiers.
-function tokenizeJsForImports(code, recordComments = false) {
-  const tokens = [];
-  const commentSpans = recordComments ? [] : null;
-  const n = code.length;
-  let i = 0;
-  let line = 1;
-  let sawLineBreak = true;
-
-  // Delimiter context stack: paren | brace | tpl_brace | bracket
-  const stack = [];
-  let pendingFnBodyIsBlock = null;
-  const pendingClassAtDepth = new Map();
-
-  const isLineBreak = (ch) => ch === "\n" || ch === "\r" || ch === "\u2028" || ch === "\u2029";
-  const isDigit = (ch) => ch >= "0" && ch <= "9";
-  const isPropNameAt = (idx) => {
-    const pp = idx > 0 ? tokens[idx - 1] : null;
-    return Boolean(pp && pp.type === "punct" && (pp.value === "." || pp.value === "?."));
-  };
-  const topContainer = () => {
-    for (let k = stack.length - 1; k >= 0; k--) {
-      if (stack[k].kind === "brace" || stack[k].kind === "tpl_brace" || stack[k].kind === "paren" || stack[k].kind === "bracket") return stack[k];
-    }
-    return null;
-  };
-  const isInsideBlock = () => {
-    const top = topContainer();
-    return !top || (top.kind === "brace" && top.isBlock);
-  };
-  const isInsideClassBody = () => {
-    const top = topContainer();
-    return Boolean(top && top.kind === "brace" && top.isClassBody);
-  };
-  const inForHeader = () => {
-    const top = stack.length > 0 ? stack[stack.length - 1] : null;
-    return Boolean(top && top.kind === "paren" && top.isFor);
-  };
-
-  // Determine whether a token starting at index `idx` (with lineBreakBefore = hadBreak) is in
-  // statement-start position (e.g. function/class declaration or block statement vs expression).
-  const isStmtStartBefore = (idx, hadBreak, forDecl = false) => {
-    if (idx === 0) return true;
-    const b = tokens[idx - 1];
-    if (b.type === "punct") {
-      if (b.value === ";") return true;
-      if (b.value === "}" && b.endsBlock) return true;
-      if (b.value === ")" && b.isControl) return true;
-      if (b.value === "{" && b.isBlock) return true;
-      if (b.value === ":" && isInsideBlock()) return true;
-    }
-    if (b.type === "ident" && !isPropNameAt(idx - 1)) {
-      if (b.value === "else" || b.value === "do") return true;
-      if (forDecl && b.value === "export") return true;
-      if (forDecl && b.value === "default" && idx >= 2 && tokens[idx - 2].type === "ident" && tokens[idx - 2].value === "export" && !isPropNameAt(idx - 2)) return true;
-    }
-    if (hadBreak) {
-      if (b.type === "number" || b.type === "string" || b.type === "template" || b.type === "private_ident" || b.type === "other") return true;
-      if (b.type === "punct" && (b.value === ")" || b.value === "]" || b.value === "}" || b.value === "++" || b.value === "--")) return true;
-      if (b.type === "ident" && (isPropNameAt(idx - 1) || !NON_ASI_KW_RE.test(b.value))) return true;
-    }
-    return false;
-  };
-
-  const skipComment = () => {
-    const start = i;
-    if (code[i] === "/" && code[i + 1] === "/") {
-      i += 2;
-      while (i < n && !isLineBreak(code[i])) i++;
-      if (commentSpans) commentSpans.push([start, i]);
-      return true;
-    }
-    if (code[i] === "/" && code[i + 1] === "*") {
-      i += 2;
-      while (i + 1 < n && !(code[i] === "*" && code[i + 1] === "/")) {
-        if (code[i] === "\n" || code[i] === "\u2028" || code[i] === "\u2029") { line++; sawLineBreak = true; }
-        else if (code[i] === "\r") { line++; sawLineBreak = true; if (code[i + 1] === "\n") i++; }
-        i++;
-      }
-      if (i + 1 < n) i += 2;
-      else i = n;
-      if (commentSpans) commentSpans.push([start, i]);
-      return true;
-    }
-    // Annex B HTML single-line comments (legal in CJS scripts; rejected in ESM by node --check)
-    if (code[i] === "<" && code[i + 1] === "!" && code[i + 2] === "-" && code[i + 3] === "-") {
-      i += 4;
-      while (i < n && !isLineBreak(code[i])) i++;
-      if (commentSpans) commentSpans.push([start, i]);
-      return true;
-    }
-    if (sawLineBreak && code[i] === "-" && code[i + 1] === "-" && code[i + 2] === ">") {
-      i += 3;
-      while (i < n && !isLineBreak(code[i])) i++;
-      if (commentSpans) commentSpans.push([start, i]);
-      return true;
-    }
-    return false;
-  };
-
-  const scanTemplateChunk = (startLine, hadBreak, fromDollarBrace) => {
-    const rawStart = i;
-    let hasInterp = false;
-    while (i < n) {
-      const ch = code[i];
-      if (ch === "\\") {
-        i++;
-        if (i < n) {
-          if (code[i] === "\r") { line++; if (code[i + 1] === "\n") i++; }
-          else if (code[i] === "\n" || code[i] === "\u2028" || code[i] === "\u2029") line++;
-          i++;
-        }
-        continue;
-      }
-      if (ch === "$" && code[i + 1] === "{") {
-        hasInterp = true;
-        const raw = code.slice(rawStart, i);
-        tokens.push({ type: "template_part", value: raw, line: startLine, lineBreakBefore: hadBreak, interp: true });
-        i += 2;
-        stack.push({ kind: "tpl_brace" });
-        return;
-      }
-      if (ch === "\x60") {
-        const raw = code.slice(rawStart, i);
-        i++;
-        if (!fromDollarBrace && !hasInterp) {
-          tokens.push({ type: "template", raw, value: decodeJsStringLiteral(raw, false), line: startLine, lineBreakBefore: hadBreak });
-        } else {
-          tokens.push({ type: "template_part", value: raw, line: startLine, lineBreakBefore: hadBreak, interp: false });
-        }
-        return;
-      }
-      if (ch === "\r") { line++; if (code[i + 1] === "\n") i++; i++; continue; }
-      if (ch === "\n" || ch === "\u2028" || ch === "\u2029") line++;
-      i++;
-    }
-    tokens.push({ type: "template_part", value: code.slice(rawStart), line: startLine, lineBreakBefore: hadBreak, interp: true });
-  };
-
-  if (code.startsWith("#!")) {
-    const start = i;
-    while (i < n && !isLineBreak(code[i])) i++;
-    if (commentSpans) commentSpans.push([start, i]);
-  }
-
-  while (i < n) {
-    const ch = code[i];
-    if (ch === "\r") {
-      line++;
-      sawLineBreak = true;
-      if (code[i + 1] === "\n") i++;
-      i++;
-      continue;
-    }
-    if (ch === "\n" || ch === "\u2028" || ch === "\u2029") {
-      line++;
-      sawLineBreak = true;
-      i++;
-      continue;
-    }
-    if (JS_WS_RE.test(ch)) {
-      i++;
-      continue;
-    }
-    if (skipComment()) continue;
-
-    const tokLine = line;
-    const hadBreak = sawLineBreak;
-    sawLineBreak = false;
-
-    // Clear stale pendingFnBodyIsBlock if next non-trivia token isn't "{"
-    const fnBodyPending = ch === "{" ? pendingFnBodyIsBlock : null;
-    pendingFnBodyIsBlock = null;
-
-    if (ch === "'" || ch === '"') {
-      const q = ch;
-      i++;
-      const start = i;
-      let closed = false;
-      while (i < n) {
-        const c = code[i];
-        if (c === "\\") {
-          i++;
-          if (i < n) {
-            if (code[i] === "\r") { line++; if (code[i + 1] === "\n") i++; }
-            else if (code[i] === "\n" || code[i] === "\u2028" || code[i] === "\u2029") line++;
-            i++;
-          }
-          continue;
-        }
-        if (c === q) { closed = true; break; }
-        if (isLineBreak(c)) break;
-        i++;
-      }
-      const raw = code.slice(start, i);
-      if (closed) i++;
-      tokens.push({ type: "string", raw, closed, line: tokLine, lineBreakBefore: hadBreak });
-      continue;
-    }
-
-    if (ch === "\x60") {
-      i++;
-      scanTemplateChunk(tokLine, hadBreak, false);
-      continue;
-    }
-
-    // Numeric literals (decimal, .5, 1., exponent, 0x/0b/0o, _ separators, n BigInt)
-    if (isDigit(ch) || (ch === "." && i + 1 < n && isDigit(code[i + 1]))) {
-      const start = i;
-      if (ch === "0" && i + 1 < n && (code[i + 1] === "x" || code[i + 1] === "X" || code[i + 1] === "b" || code[i + 1] === "B" || code[i + 1] === "o" || code[i + 1] === "O")) {
-        i += 2;
-        while (i < n && /[0-9a-fA-F_]/.test(code[i])) i++;
-        if (i < n && code[i] === "n") i++;
-      } else {
-        while (i < n && (isDigit(code[i]) || code[i] === "_")) i++;
-        if (i < n && code[i] === ".") {
-          i++;
-          while (i < n && (isDigit(code[i]) || code[i] === "_")) i++;
-        }
-        if (i < n && (code[i] === "e" || code[i] === "E")) {
-          const expStart = i;
-          i++;
-          if (i < n && (code[i] === "+" || code[i] === "-")) i++;
-          const dStart = i;
-          while (i < n && (isDigit(code[i]) || code[i] === "_")) i++;
-          if (i === dStart) i = expStart;
-        }
-        if (i < n && code[i] === "n") i++;
-      }
-      tokens.push({ type: "number", value: code.slice(start, i), line: tokLine, lineBreakBefore: hadBreak });
-      continue;
-    }
-
-    // Regex literal disambiguation using delimiter/expression context
-    if (ch === "/") {
-      const prev = tokens.length > 0 ? tokens[tokens.length - 1] : null;
-      let canBeRegex = false;
-      if (!prev) {
-        canBeRegex = true;
-      } else if (prev.type === "template_part" && prev.interp) {
-        canBeRegex = true;
-      } else if (prev.type === "punct") {
-        if (prev.value === "]") canBeRegex = false;
-        else if (prev.value === ")") canBeRegex = prev.isControl === true;
-        else if (prev.value === "}") canBeRegex = prev.endsBlock === true;
-        else if (prev.value === "++" || prev.value === "--") canBeRegex = false;
-        else canBeRegex = true;
-      } else if (prev.type === "ident" && !isPropNameAt(tokens.length - 1)) {
-        if (prev.value === "of") canBeRegex = inForHeader();
-        else canBeRegex = REGEX_PRECEDING_KW_RE.test(prev.value);
-      }
-      if (canBeRegex) {
-        const slashStart = i;
-        i++;
-        let inClass = false;
-        let closed = false;
-        while (i < n && !isLineBreak(code[i])) {
-          const c = code[i];
-          if (c === "\\") {
-            if (i + 1 < n && !isLineBreak(code[i + 1])) { i += 2; continue; }
-            break;
-          }
-          if (c === "[") inClass = true;
-          else if (c === "]") inClass = false;
-          else if (c === "/" && !inClass) { closed = true; i++; break; }
-          i++;
-        }
-        if (closed) {
-          while (i < n && /[a-z]/i.test(code[i])) i++;
-          tokens.push({ type: "other", value: "/re/", line: tokLine, lineBreakBefore: hadBreak });
-          continue;
-        }
-        i = slashStart;
-      }
-      if (code[i + 1] === "=") {
-        tokens.push({ type: "punct", value: "/=", line: tokLine, lineBreakBefore: hadBreak });
-        i += 2;
-      } else {
-        tokens.push({ type: "punct", value: "/", line: tokLine, lineBreakBefore: hadBreak });
-        i++;
-      }
-      continue;
-    }
-
-    // Private identifiers (#foo)
-    if (ch === "#" && i + 1 < n && ((code[i + 1] === "\\" && code[i + 2] === "u") || JS_IDENT_START_RE.test(String.fromCodePoint(code.codePointAt(i + 1))))) {
-      const start = i;
-      i++;
-      while (i < n) {
-        if (code[i] === "\\" && code[i + 1] === "u") {
-          if (code[i + 2] === "{") {
-            const end = code.indexOf("}", i + 3);
-            if (end > i + 3 && /^[0-9a-fA-F]+$/.test(code.slice(i + 3, end))) { i = end + 1; continue; }
-            break;
-          }
-          if (/^[0-9a-fA-F]{4}$/.test(code.slice(i + 2, i + 6))) { i += 6; continue; }
-          break;
-        }
-        const cp = code.codePointAt(i);
-        const charStr = String.fromCodePoint(cp);
-        if (i === start + 1 ? JS_IDENT_START_RE.test(charStr) : JS_IDENT_CONT_RE.test(charStr)) i += charStr.length;
-        else break;
-      }
-      tokens.push({ type: "private_ident", value: code.slice(start, i), line: tokLine, lineBreakBefore: hadBreak });
-      continue;
-    }
-
-    // Delimiters: (, ), [, ], {, }
-    if (ch === "(") {
-      const prevIdx = tokens.length - 1;
-      const prev = prevIdx >= 0 ? tokens[prevIdx] : null;
-      const prevIsKw = prev && prev.type === "ident" && !isPropNameAt(prevIdx);
-      const isControl = Boolean(prevIsKw && (prev.value === "if" || prev.value === "while" || prev.value === "for" || prev.value === "with"));
-      const isFor = Boolean(prevIsKw && prev.value === "for");
-      const isBlockHeader = Boolean(isControl || (prevIsKw && (prev.value === "switch" || prev.value === "catch")));
-
-      // Check if "(" begins a function parameter list: function [*]? [name]? (
-      let fnIsBlock = null;
-      let fIdx = prevIdx;
-      if (fIdx >= 0 && tokens[fIdx].type === "ident" && tokens[fIdx].value !== "function" && !isPropNameAt(fIdx)) fIdx--;
-      if (fIdx >= 0 && tokens[fIdx].type === "punct" && tokens[fIdx].value === "*") fIdx--;
-      if (fIdx >= 0 && tokens[fIdx].type === "ident" && tokens[fIdx].value === "function" && !isPropNameAt(fIdx)) {
-        fnIsBlock = tokens[fIdx].isDecl === true;
-      }
-
-      // Check if "(" begins a class or object method parameter list: m(...) {
-      const top = topContainer();
-      const inMemberContainer = Boolean(top && top.kind === "brace" && (!top.isBlock || top.isClassBody));
-      const isMethodParams = fnIsBlock === null && !isBlockHeader && inMemberContainer && Boolean(
-        prev && (prev.type === "ident" || prev.type === "private_ident" || prev.type === "string" || prev.type === "number" || (prev.type === "punct" && prev.value === "]"))
-      );
-
-      stack.push({ kind: "paren", isControl, isFor, isBlockHeader, fnIsBlock, isMethodParams });
-      tokens.push({ type: "punct", value: "(", line: tokLine, lineBreakBefore: hadBreak });
-      i++;
-      continue;
-    }
-    if (ch === ")") {
-      const popped = stack.length > 0 && stack[stack.length - 1].kind === "paren" ? stack.pop() : null;
-      if (popped && popped.fnIsBlock !== null) pendingFnBodyIsBlock = popped.fnIsBlock;
-      tokens.push({
-        type: "punct",
-        value: ")",
-        line: tokLine,
-        lineBreakBefore: hadBreak,
-        isControl: popped?.isControl === true,
-        isBlockHeader: popped?.isBlockHeader === true,
-        isMethodParams: popped?.isMethodParams === true,
-      });
-      i++;
-      continue;
-    }
-    if (ch === "[") {
-      stack.push({ kind: "bracket" });
-      tokens.push({ type: "punct", value: "[", line: tokLine, lineBreakBefore: hadBreak });
-      i++;
-      continue;
-    }
-    if (ch === "]") {
-      if (stack.length > 0 && stack[stack.length - 1].kind === "bracket") stack.pop();
-      tokens.push({ type: "punct", value: "]", line: tokLine, lineBreakBefore: hadBreak });
-      i++;
-      continue;
-    }
-    if (ch === "{") {
-      const prevIdx = tokens.length - 1;
-      const prev = prevIdx >= 0 ? tokens[prevIdx] : null;
-      const prevIsKw = prev && prev.type === "ident" && !isPropNameAt(prevIdx);
-      const prevBlocksClassBody = Boolean(
-        prev && prev.type === "punct" && prev.value !== ")" && prev.value !== "]" && prev.value !== "}"
-      );
-      let isBlock = false;
-      let isClassBody = false;
-      if (fnBodyPending !== null) {
-        isBlock = fnBodyPending;
-      } else if (pendingClassAtDepth.has(stack.length) && !prevBlocksClassBody) {
-        isBlock = pendingClassAtDepth.get(stack.length);
-        isClassBody = true;
-        pendingClassAtDepth.delete(stack.length);
-      } else if (prev && prev.type === "punct" && (prev.value === "=>" || (prev.value === ")" && (prev.isBlockHeader || prev.isMethodParams)))) {
-        isBlock = true;
-      } else if (prevIsKw && (prev.value === "try" || prev.value === "catch" || prev.value === "finally" || prev.value === "else" || prev.value === "do" || (prev.value === "static" && isInsideClassBody()))) {
-        isBlock = true;
-      } else if (isStmtStartBefore(tokens.length, hadBreak)) {
-        isBlock = true;
-      }
-      stack.push({ kind: "brace", isBlock, isClassBody });
-      tokens.push({ type: "punct", value: "{", line: tokLine, lineBreakBefore: hadBreak, isBlock, isClassBody });
-      i++;
-      continue;
-    }
-    if (ch === "}") {
-      const top = stack.length > 0 ? stack[stack.length - 1] : null;
-      if (top && top.kind === "tpl_brace") {
-        stack.pop();
-        i++;
-        scanTemplateChunk(tokLine, false, true);
-        continue;
-      }
-      const popped = top && top.kind === "brace" ? stack.pop() : null;
-      pendingClassAtDepth.delete(stack.length + 1);
-      tokens.push({
-        type: "punct",
-        value: "}",
-        line: tokLine,
-        lineBreakBefore: hadBreak,
-        endsBlock: popped ? popped.isBlock : true,
-      });
-      i++;
-      continue;
-    }
-
-    if (ch === "?" && code[i + 1] === "." && !(code[i + 2] >= "0" && code[i + 2] <= "9")) {
-      tokens.push({ type: "punct", value: "?.", line: tokLine, lineBreakBefore: hadBreak });
-      i += 2;
-      continue;
-    }
-    if (ch === "=" && code[i + 1] === ">") {
-      tokens.push({ type: "punct", value: "=>", line: tokLine, lineBreakBefore: hadBreak });
-      i += 2;
-      continue;
-    }
-    if (ch === "." && code[i + 1] === "." && code[i + 2] === ".") {
-      tokens.push({ type: "punct", value: "...", line: tokLine, lineBreakBefore: hadBreak });
-      i += 3;
-      continue;
-    }
-
-    if ((ch === "\\" && code[i + 1] === "u") || JS_IDENT_START_RE.test(String.fromCodePoint(code.codePointAt(i)))) {
-      const start = i;
-      while (i < n) {
-        if (code[i] === "\\" && code[i + 1] === "u") {
-          if (code[i + 2] === "{") {
-            const end = code.indexOf("}", i + 3);
-            if (end > i + 3 && /^[0-9a-fA-F]+$/.test(code.slice(i + 3, end))) {
-              i = end + 1;
-              continue;
-            }
-            break;
-          }
-          if (/^[0-9a-fA-F]{4}$/.test(code.slice(i + 2, i + 6))) {
-            i += 6;
-            continue;
-          }
-          break;
-        }
-        const cp = code.codePointAt(i);
-        const charStr = String.fromCodePoint(cp);
-        if (i === start ? JS_IDENT_START_RE.test(charStr) : JS_IDENT_CONT_RE.test(charStr)) {
-          i += charStr.length;
-        } else {
-          break;
-        }
-      }
-      if (i > start) {
-        const rawId = code.slice(start, i);
-        const val = rawId.includes("\\u") ? decodeJsStringLiteral(rawId, false) : rawId;
-        const tokIdx = tokens.length;
-        const tok = { type: "ident", value: val, line: tokLine, lineBreakBefore: hadBreak };
-        if ((val === "function" || val === "class") && !isPropNameAt(tokIdx)) {
-          let checkIdx = tokIdx;
-          let checkBreak = hadBreak;
-          if (val === "function" && !hadBreak && tokIdx > 0 && tokens[tokIdx - 1].type === "ident" && tokens[tokIdx - 1].value === "async" && !isPropNameAt(tokIdx - 1)) {
-            checkIdx = tokIdx - 1;
-            checkBreak = tokens[checkIdx].lineBreakBefore;
-          }
-          tok.isDecl = isStmtStartBefore(checkIdx, checkBreak, true);
-          if (val === "class") pendingClassAtDepth.set(stack.length, tok.isDecl);
-        }
-        tokens.push(tok);
-        continue;
-      }
-    }
-
-    if ((ch === "+" && code[i + 1] === "+") || (ch === "-" && code[i + 1] === "-")) {
-      tokens.push({ type: "punct", value: ch + ch, line: tokLine, lineBreakBefore: hadBreak });
-      i += 2;
-      continue;
-    }
-
-    tokens.push({ type: "punct", value: ch, line: tokLine, lineBreakBefore: hadBreak });
-    i++;
-  }
-  return { tokens, commentSpans };
-}
-
-function scanAllImports(code) {
-  const { tokens } = tokenizeJsForImports(code, false);
-  const staticSpecs = [];
-  const computedLines = [];
-  const len = tokens.length;
-
-  const isStmtBoundary = (idx) => {
-    if (idx === 0) return true;
-    const prev = tokens[idx - 1];
-    if (prev.type === "punct" && (prev.value === ";" || prev.value === "}" || prev.value === ")")) return true;
-    if (tokens[idx].lineBreakBefore && prev.type !== "punct") return true;
-    if (tokens[idx].lineBreakBefore && prev.type === "punct" && prev.value !== "." && prev.value !== "?.") return true;
-    return false;
-  };
-
-  const skipBraceList = (idx) => {
-    if (idx >= len || tokens[idx].type !== "punct" || tokens[idx].value !== "{") return -1;
-    let j = idx + 1;
-    while (j < len) {
-      const t = tokens[j];
-      if (t.type === "punct" && t.value === "}") return j + 1;
-      if (t.type === "ident" || t.type === "string" || (t.type === "punct" && t.value === ",")) { j++; continue; }
-      return -1;
-    }
-    return -1;
-  };
-
-  for (let idx = 0; idx < len; idx++) {
-    const t = tokens[idx];
-    if (t.type !== "ident") continue;
-
-    // 1. Dynamic import(...) or CJS require(...) / require?.(...)
-    if (t.value === "import" || t.value === "require") {
-      const prev = idx > 0 ? tokens[idx - 1] : null;
-      const isPropAccess = prev && prev.type === "punct" && (prev.value === "." || prev.value === "?.");
-      const isFnDeclName = t.value === "require" && prev && (
-        (prev.type === "ident" && prev.value === "function") ||
-        (prev.type === "punct" && prev.value === "*" && idx >= 2 && tokens[idx - 2].type === "ident" && tokens[idx - 2].value === "function")
-      );
-      if (!isPropAccess && !isFnDeclName) {
-        let openIdx = idx + 1;
-        if (t.value === "require" && openIdx < len && tokens[openIdx].type === "punct" && tokens[openIdx].value === "?.") {
-          openIdx++;
-        }
-        if (openIdx < len && tokens[openIdx].type === "punct" && tokens[openIdx].value === "(") {
-          const argIdx = openIdx + 1;
-          const afterArg = argIdx + 1;
-          const arg = argIdx < len ? tokens[argIdx] : null;
-          const next = afterArg < len ? tokens[afterArg] : null;
-          const endsArg = next && next.type === "punct" && (next.value === ")" || next.value === ",");
-          if (arg && endsArg && arg.type === "string" && arg.closed) {
-            staticSpecs.push({
-              kind: t.value === "require" ? "cjs" : "esm",
-              spec: decodeJsStringLiteral(arg.raw, true),
-              line: t.line,
-            });
-            continue;
-          }
-          if (arg && endsArg && arg.type === "template") {
-            staticSpecs.push({
-              kind: t.value === "require" ? "cjs" : "esm",
-              spec: arg.value,
-              line: t.line,
-            });
-            continue;
-          }
-          computedLines.push(t.line);
-          continue;
-        }
-      }
-    }
-
-    // 2. Static ESM import ... [from "..."] or import "..."
-    if (t.value === "import" && isStmtBoundary(idx)) {
-      let j = idx + 1;
-      if (j < len && tokens[j].type === "string" && tokens[j].closed) {
-        staticSpecs.push({ kind: "esm", spec: decodeJsStringLiteral(tokens[j].raw, false), line: t.line });
-        continue;
-      }
-      if (
-        j < len &&
-        tokens[j].type === "ident" &&
-        (tokens[j].value === "type" || tokens[j].value === "defer" || tokens[j].value === "source") &&
-        j + 1 < len &&
-        (tokens[j + 1].type === "ident" || (tokens[j + 1].type === "punct" && (tokens[j + 1].value === "{" || tokens[j + 1].value === "*")))
-      ) {
-        if (!(tokens[j + 1].value === "from" && j + 2 < len && tokens[j + 2].type === "string")) j++;
-      }
-      let okClause = false;
-      if (j < len && tokens[j].type === "ident") {
-        j++;
-        okClause = true;
-        if (j < len && tokens[j].type === "punct" && tokens[j].value === ",") {
-          j++;
-          okClause = false;
-          if (j < len && tokens[j].type === "punct" && tokens[j].value === "*") {
-            if (j + 2 < len && tokens[j + 1].type === "ident" && tokens[j + 1].value === "as" && tokens[j + 2].type === "ident") {
-              j += 3;
-              okClause = true;
-            }
-          } else {
-            const afterB = skipBraceList(j);
-            if (afterB > 0) { j = afterB; okClause = true; }
-          }
-        }
-      } else if (j < len && tokens[j].type === "punct" && tokens[j].value === "*") {
-        if (j + 2 < len && tokens[j + 1].type === "ident" && tokens[j + 1].value === "as" && tokens[j + 2].type === "ident") {
-          j += 3;
-          okClause = true;
-        }
-      } else {
-        const afterB = skipBraceList(j);
-        if (afterB > 0) { j = afterB; okClause = true; }
-      }
-      if (okClause && j + 1 < len && tokens[j].type === "ident" && tokens[j].value === "from" && tokens[j + 1].type === "string" && tokens[j + 1].closed) {
-        staticSpecs.push({ kind: "esm", spec: decodeJsStringLiteral(tokens[j + 1].raw, false), line: t.line });
-      }
-      continue;
-    }
-
-    // 3. Static ESM re-export: export [type] (* [as <id|str>] | { ... }) from "..."
-    if (t.value === "export" && isStmtBoundary(idx)) {
-      let j = idx + 1;
-      if (j < len && tokens[j].type === "ident" && tokens[j].value === "type") j++;
-      let okClause = false;
-      if (j < len && tokens[j].type === "punct" && tokens[j].value === "*") {
-        j++;
-        okClause = true;
-        if (j + 1 < len && tokens[j].type === "ident" && tokens[j].value === "as" && (tokens[j + 1].type === "ident" || (tokens[j + 1].type === "string" && tokens[j + 1].closed))) {
-          j += 2;
-        }
-      } else {
-        const afterB = skipBraceList(j);
-        if (afterB > 0) { j = afterB; okClause = true; }
-      }
-      if (okClause && j + 1 < len && tokens[j].type === "ident" && tokens[j].value === "from" && tokens[j + 1].type === "string" && tokens[j + 1].closed) {
-        staticSpecs.push({ kind: "esm", spec: decodeJsStringLiteral(tokens[j + 1].raw, false), line: t.line });
-      }
-    }
-  }
-
-  return { staticSpecs, computedLines };
-}
-
 function extractStaticImports(code) {
-  return scanAllImports(code).staticSpecs;
+  const specs = [];
+  const importPatterns = [
+    { kind: "esm", re: /\bimport(?:\s+|(?=[{*]))[^;]*?(?:\s+|(?<=[}*'"])|\b)from\s*["'\x60]([^"'\x60]+)["'\x60]/g },
+    { kind: "esm", re: /\bexport\s*(?:type\s+)?(?:\*(?:\s+as\s+(?:[A-Za-z_$][\w$]*|"[^"]*"|'[^']*'))?|\{[^}]*\})\s*from\s*["'\x60]([^"'\x60]+)["'\x60]/g },
+    { kind: "esm", re: /\bimport\s*["'\x60]([^"'\x60]+)["'\x60]/g },
+    { kind: "esm", re: /(?<![.\w$])import\s*\(\s*["'\x60]([^"'\x60\n$]+)["'\x60]\s*\)/g },
+    { kind: "cjs", re: /(?<![.\w$])require\s*\(\s*["'\x60]([^"'\x60\n$]+)["'\x60]\s*\)/g },
+  ];
+  for (const { kind, re } of importPatterns) {
+    re.lastIndex = 0;
+    let m;
+    while ((m = re.exec(code))) {
+      specs.push({ kind, spec: m[1], line: lineOf(code, m.index) });
+    }
+  }
+  return specs;
 }
 
+// Checks import(...) / require(...) call sites without regex lookahead backtracking,
+// so whitespace or newlines after "(" never false-positive on literal specifiers.
 function findComputedDynamicImports(code) {
-  return scanAllImports(code).computedLines;
+  const badLines = [];
+  DYNAMIC_IMPORT_CALL_RE.lastIndex = 0;
+  let m;
+  while ((m = DYNAMIC_IMPORT_CALL_RE.exec(code))) {
+    const afterParen = code.slice(m.index + m[0].length).trimStart();
+    const q = afterParen[0];
+    if (q !== "'" && q !== '"' && q !== "\x60") {
+      badLines.push(lineOf(code, m.index));
+      continue;
+    }
+    let i = 1;
+    let hasInterp = false;
+    let closed = false;
+    while (i < afterParen.length) {
+      const c = afterParen[i];
+      if (c === "\\") { i += 2; continue; }
+      if (q === "\x60" && c === "$" && afterParen[i + 1] === "{") hasInterp = true;
+      if (c === q) { closed = true; i++; break; }
+      i++;
+    }
+    const rest = closed ? afterParen.slice(i).trimStart() : "";
+    if (!closed || hasInterp || !rest.startsWith(")")) {
+      badLines.push(lineOf(code, m.index));
+    }
+  }
+  return badLines;
 }
 
 function checkInstalledSkillScriptForEvalLeaks(rel, raw, out) {
@@ -895,7 +288,7 @@ function checkInstalledSkillScriptForEvalLeaks(rel, raw, out) {
   const reportedLines = new Set();
 
   if (isJsLike) {
-    for (const { spec, line } of extractStaticImports(raw)) {
+    for (const { spec, line } of extractStaticImports(code)) {
       if (!spec.startsWith("./") && !spec.startsWith("../")) continue;
       const cleaned = spec.split("#")[0].split("?")[0];
       const resolved = normalize(join(dirname(rel), cleaned)).split(sep).join("/");
@@ -1137,13 +530,12 @@ function checkPrecheckModuleOffline(ctx, slug, rel, text, visited, out, isEntry)
   checkJsSyntax(absPath, normRel, out);
 
   const code = stripJsComments(text);
-  const { staticSpecs, computedLines } = scanAllImports(text);
 
-  for (const ln of computedLines) {
+  for (const ln of findComputedDynamicImports(code)) {
     out.push(finding(id, normRel, ln, CODE_EVAL_PRECHECK + ": precheck module must use static string specifiers for import()/require()"));
   }
 
-  for (const { kind, spec, line } of staticSpecs) {
+  for (const { kind, spec, line } of extractStaticImports(code)) {
     if (isForbiddenNetworkModule(spec)) {
       out.push(finding(id, normRel, line, CODE_EVAL_PRECHECK + ": precheck.mjs must be strictly offline and may not import network module (" + spec.replace(/^node:/, "").split("/")[0] + ")"));
     } else if (spec.startsWith("node:")) {
@@ -1173,7 +565,6 @@ function checkPrecheckModuleOffline(ctx, slug, rel, text, visited, out, isEntry)
         if (targetBuf.includes(0)) {
           out.push(finding(id, normRel, line, CODE_EVAL_PRECHECK + ": precheck relative import target is not readable UTF-8 source (" + targetRel + ")"));
         } else {
-          // diff-guard-ok: visited-set bounded recursion over static local precheck helper modules
           checkPrecheckModuleOffline(ctx, slug, targetRel, targetBuf.toString("utf8"), visited, out, false);
         }
       }

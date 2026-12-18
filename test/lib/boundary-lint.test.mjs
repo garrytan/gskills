@@ -25,6 +25,8 @@ describe('lib/boundary-lint.mjs — canonical zero-I/O YAML scalar & boundary ch
     expect(checkSingleLineYamlDescription('name: demo\ndescription: "Quoted single line"')).toEqual({ ok: true, style: 'single_line' });
     expect(checkSingleLineYamlDescription('name: demo\ndescription: "Two\\nlines"')).toEqual({ ok: false, style: 'escaped_newline' });
     expect(checkSingleLineYamlDescription('name: demo\ndescription: "Single line." # trailing \\n comment')).toEqual({ ok: true, style: 'single_line' });
+    expect(checkSingleLineYamlDescription('name: demo\ndescription: "Say \\"hi\\"\\nnext"')).toEqual({ ok: false, style: 'escaped_newline' });
+    expect(checkSingleLineYamlDescription('name: demo\ndescription: "Trailing\\\\" # \\n')).toEqual({ ok: true, style: 'single_line' });
     expect(checkSingleLineYamlDescription("name: demo\ndescription: 'Single quoted'")).toEqual({ ok: true, style: 'single_line' });
     expect(checkSingleLineYamlDescription('name: demo\ndescription: >-\n  folded block')).toEqual({ ok: false, style: 'folded_block' });
     expect(checkSingleLineYamlDescription('name: demo\ndescription: |\n  literal block')).toEqual({ ok: false, style: 'literal_block' });

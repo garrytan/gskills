@@ -13,6 +13,7 @@ import {
   extractStaticImports,
   findComputedDynamicImports,
   isHashedGraderRoot,
+  stripJsComments,
 } from '../check/rules/eval-and-research-hygiene.mjs';
 
 export const PROVENANCE_SCHEMA_VERSION = 1;
@@ -1390,8 +1391,10 @@ export function computeSuiteDigests(root, slug, options = {}) {
     if (!dec.ok) {
       return fail(PROVENANCE_CODES.SUITE_UNAVAILABLE, item.repoRel + ': ' + dec.reason, undefined, partialLocks);
     }
+    const stripped = stripJsComments(dec.text);
+
     // Fail closed if any reachable eval or transitive grader script uses computed dynamic import()/require() without manifest inputs[].
-    const dynLines = findComputedDynamicImports(dec.text);
+    const dynLines = findComputedDynamicImports(stripped);
     if (dynLines.length > 0 && explicitInputs.length === 0) {
       return fail(
         PROVENANCE_CODES.DYNAMIC_IMPORT,
@@ -1405,7 +1408,7 @@ export function computeSuiteDigests(root, slug, options = {}) {
     }
 
     const fromAbs = join(absRoot, item.repoRel);
-    for (const { kind, spec } of extractStaticImports(dec.text)) {
+    for (const { kind, spec } of extractStaticImports(stripped)) {
       if (spec.startsWith('node:')) continue;
       if (!spec.startsWith('./') && !spec.startsWith('../')) {
         return fail(

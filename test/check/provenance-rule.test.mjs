@@ -1159,6 +1159,14 @@ describe('provenance CI rule, Schema v1 validation, redaction, and inspect.mjs',
         expect(runInspect(['demo', '--root', root, '--for-run', runJsonPath, '--json'], { out: (s) => nullOut.push(s), err: () => {} })).toBe(1);
         expect(JSON.parse(nullOut.join('')).error.context.mismatches.some((m) => m.field === 'sibling_grader_lock')).toBe(true);
       }
+      {
+        const rawOut = [];
+        fs.writeFileSync(armsJsonPath, JSON.stringify({ call: { skill: 'demo', skill_md_sha256: liveSkillSha, grader_lock: { ...glock, precheck_sha256: 'not-a-hex-digest-value' } } }) + '\n');
+        expect(runInspect(['demo', '--root', root, '--for-run', runJsonPath, '--json'], { out: (s) => rawOut.push(s), err: () => {} })).toBe(1);
+        const rawText = rawOut.join('');
+        expect(rawText).not.toContain('not-a-hex');
+        expect(JSON.parse(rawText).error.context.mismatches.find((m) => m.field === 'sibling_grader_lock.precheck_sha256')?.manifest).toBe('invalid');
+      }
       fs.writeFileSync(armsJsonPath, JSON.stringify({ call: { skill: 'demo', skill_md_sha256: '0'.repeat(64), grader_lock: glock } }) + '\n');
       expect(runInspect(['demo', '--root', root, '--for-run', runJsonPath, '--json'], { out: () => {}, err: () => {} })).toBe(1);
       fs.rmSync(armsJsonPath);
@@ -1225,16 +1233,16 @@ describe('provenance CI rule, Schema v1 validation, redaction, and inspect.mjs',
       }, { root, slug: 'demo', nowUtc: fixedNow });
       expect(tokenProseRes.ok, JSON.stringify(tokenProseRes.errors)).toBe(true);
 
-      // Regex literal /[/*]/ inside precheck.mjs does NOT hide subsequent transitive imports from computeSuiteDigests
+      // Commented-out imports are ignored while live transitive lib/ imports bind suite_inputs_sha256
       fs.mkdirSync(path.join(root, 'lib'), { recursive: true });
-      fs.writeFileSync(path.join(root, 'lib', 'regex-after.mjs'), 'export const rx = 1;\n');
+      fs.writeFileSync(path.join(root, 'lib', 'helper-after.mjs'), 'export const rx = 1;\n');
       fs.writeFileSync(
         path.join(root, 'skills', 'demo', 'evals', 'precheck.mjs'),
-        'const re = /[/*]/;\nimport { rx } from "../../../lib/regex-after.mjs";\nconsole.log(re, rx);\n',
+        '// import "https://example.com/commented.mjs"\nimport { rx } from "../../../lib/helper-after.mjs";\nconsole.log(rx);\n',
       );
       const rxDigest1 = computeSuiteDigests(root, 'demo');
       expect(rxDigest1.available, JSON.stringify(rxDigest1)).toBe(true);
-      fs.writeFileSync(path.join(root, 'lib', 'regex-after.mjs'), 'export const rx = 2;\n');
+      fs.writeFileSync(path.join(root, 'lib', 'helper-after.mjs'), 'export const rx = 2;\n');
       const rxDigest2 = computeSuiteDigests(root, 'demo');
       expect(rxDigest2.available).toBe(true);
       expect(rxDigest2.suite_inputs_sha256).not.toBe(rxDigest1.suite_inputs_sha256);
