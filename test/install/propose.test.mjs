@@ -998,5 +998,45 @@ describe('Slice 2: steady-state return loop, convergence hint clearing, and unin
       process.stderr.write = prevErr;
     }
     expect(fs.readdirSync(traceDir)).toEqual([]);
+
+    // Non-HTTP credential URI in --repro is blocked by scanProposalText (auditLayer1 never scans --repro)
+    const { env: reproEnv, paths: reproPaths } = setupInstall('propose-repro-dsn', { publicRelease: true });
+    const dsnSecret = ['LiveDsn', 'Pass9876!'].join('');
+    const dsnUri = ['postgresql+asyncpg://svc:', dsnSecret, '@', synthIp(203, 0, 113, 10), ':5432/prod'].join('');
+    fs.writeFileSync(path.join(reproPaths.skills, accSlug, 'SKILL.md'), fs.readFileSync(path.join(reproPaths.skills, accSlug, 'SKILL.md'), 'utf8') + '\nMinor docs polish.\n');
+    const dsnRepro = gskills(['propose', accSlug, '--summary', 'Clarify retry behavior', '--repro', 'Run against ' + dsnUri, '--json'], reproEnv);
+    expect(dsnRepro.status, dsnRepro.out).toBe(5);
+    expect(jsonError(dsnRepro).code).toBe('GSKILLS_PROPOSE_PRIVACY_BLOCKED');
+    expect(dsnRepro.out).not.toContain(dsnSecret);
+
+    // Long --repro alone omits repro from paste_prepared issue_form_url while keeping summary
+    const longRepro = 'Step: ' + 'verify retry handling with synthetic fixture. '.repeat(200);
+    const longReproRes = gskills(['propose', accSlug, '--summary', 'Short clean summary', '--repro', longRepro, '--dry-run', '--json'], reproEnv);
+    expect(longReproRes.status, longReproRes.out).toBe(0);
+    const longReproJson = JSON.parse(longReproRes.stdout);
+    expect(longReproJson.status).toBe('paste_prepared');
+    expect(longReproJson.issue_form_url.length).toBeLessThanOrEqual(URL_LIMIT);
+    expect(longReproJson.issue_form_url).not.toContain('repro=');
+    expect(longReproJson.issue_form_url).toContain('summary=');
+
+    // Non-release removed/context line containing a non-HTTP credential URI is blocked
+    const { env: nrDsnEnv, paths: nrDsnPaths } = setupInstall('propose-nr-removed-dsn', { publicRelease: false });
+    const nrDsnFile = path.join(nrDsnPaths.app, 'skills', accSlug, 'old-conn.md');
+    fs.writeFileSync(nrDsnFile, 'Legacy: ' + dsnUri + '\n');
+    const nrM = JSON.parse(fs.readFileSync(nrDsnPaths.manifest, 'utf8'));
+    const nrUpSnap = readSkillSnapshot(path.join(nrDsnPaths.app, 'skills', accSlug), { excludeTopDirs: EXCLUDED_REPO_SKILL_DIRS });
+    nrM.skills.find((s) => s.name === accSlug).distribution_digest = nrUpSnap.digest;
+    const rawNrM = JSON.stringify(nrM, null, 2) + '\n';
+    fs.writeFileSync(nrDsnPaths.manifest, rawNrM);
+    sealReceipt(nrDsnPaths, (doc) => {
+      doc.source.manifest_sha256 = sha256(rawNrM);
+      if (doc.skills && typeof doc.skills === 'object' && accSlug in doc.skills) doc.skills[accSlug] = nrUpSnap.digest;
+      if (doc.installed && typeof doc.installed === 'object' && accSlug in doc.installed) doc.installed[accSlug] = nrUpSnap.digest;
+    });
+    fs.writeFileSync(path.join(nrDsnPaths.skills, accSlug, 'SKILL.md'), fs.readFileSync(path.join(nrDsnPaths.skills, accSlug, 'SKILL.md'), 'utf8') + '\nDocs tweak.\n');
+    const nrDsnRes = gskills(['propose', accSlug, '--summary', 'Remove legacy conn doc', '--allow-diverged', '--json'], nrDsnEnv);
+    expect(nrDsnRes.status, nrDsnRes.out).toBe(5);
+    expect(jsonError(nrDsnRes).code).toBe('GSKILLS_PROPOSE_PRIVACY_BLOCKED');
+    expect(nrDsnRes.out).not.toContain(dsnSecret);
   });
 });

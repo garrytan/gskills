@@ -176,11 +176,87 @@ describe('outbound firewall: shipped privacy-check composition and 5 grammar-fre
     const start = performance.now();
     const adv = [
       'a'.repeat(100_000),
+      'a.b.'.repeat(25_000) + 'local',
+      'postgres://' + ':'.repeat(25_000),
       'https://example.com/' + ').'.repeat(25_000),
       'https://example.com/' + '%25'.repeat(5_000),
     ].join('\n');
     scanProposalText(adv);
     // gstack-timing-ok: verifies O(N) non-quadratic runtime bound on 100KB inputs
     expect(performance.now() - start).toBeLessThan(1000);
+  });
+
+  test('Pass 1 regressions: IPv6 URLs, trailing FQDN dots, public ::ffff:, non-HTTP DSNs, ws(s), delimiters, 2-hop URLs, fragment keys, C1/bidi parity, and leading BOM filenames', () => {
+    const pubV6 = '[2606:4700:4700::1111]';
+    const liveSecret = mk('Live', 'Pass987654321!');
+    const capTok = mk('k9P2mN7qR4tV8wX1yZ6bC3dF5gH0');
+
+    // Public vs private ::ffff: IPv4-mapped IPv6
+    expect(isPrivateHostname('::ffff:' + ip4(8, 8, 8, 8))).toBe(false);
+    expect(isPrivateHostname('::ffff:0808:0808')).toBe(false);
+    expect(validateSourceUrl('https://[::ffff:' + ip4(8, 8, 8, 8) + ']/doc').ok).toBe(true);
+    expect(isPrivateHostname('::ffff:' + ip4(127, 0, 0, 1))).toBe(true);
+    expect(isPrivateHostname('::ffff:7f00:1')).toBe(true);
+
+    // Trailing FQDN dots
+    for (const u of [
+      'https://localhost./admin',
+      'https://' + mk('api', '.internal.') + '/v1',
+      'https://' + mk('box.tail99b', '.ts.net.') + '/api',
+      'https://' + mk('printer', '.local.') + '/jobs',
+    ]) {
+      expect(isPrivateHostname(new URL(u).hostname), u).toBe(true);
+      expect(validateSourceUrl(u).ok, u).toBe(false);
+      expect(scanProposalText(u).ok, u).toBe(false);
+    }
+
+    // IPv6 literal URLs, bracketed REST queries, pipes, braces, adjacent links, comma/semicolon lists, ws(s)://, 2-hop nested URLs, semicolon queries, non-HTTP DSNs, Bearer, bare tailnet/internal, fragment capability keys
+    for (const bad of [
+      'Visit http://[::1]/admin',
+      'Visit https://[fd00::1]/internal',
+      'Visit https://[::ffff:' + ip4(169, 254, 169, 254) + ']/latest/meta-data',
+      'Visit https://alice:' + liveSecret + '@' + pubV6 + '/api',
+      'Visit https://' + pubV6 + '/dl?X-Amz-Signature=deadbeef',
+      'Visit https://' + pubV6 + '/share/' + capTok,
+      '|https://' + mk('api', '.internal') + '|',
+      '{url: https://' + mk('api', '.internal') + '}',
+      '[a](https://' + mk('api', '.internal') + ')[b](https://example.com)',
+      'https://example.com,https://' + mk('api', '.internal') + '/v1',
+      'https://example.com;https://' + mk('api', '.internal') + '/v1',
+      'https://api.acme-corp.org/v1/items?filter[status]=open&X-Amz-Signature=deadbeef',
+      'https://api.acme-corp.org/v1/items?filter[user]=alice%40corp-example.io',
+      'ws://' + ip4(127, 0, 0, 1) + ':18789/gateway',
+      'wss://' + mk('box.tail99b', '.ts.net') + '/gateway',
+      'wss://gateway.acme-corp.org/ws?token=shortsecret',
+      'https://example.com/go?u=https://docs.acme-corp.org/auth?next=http://localhost/admin',
+      'https://example.com/go?u=' + encodeURIComponent('https://docs.acme-corp.org/auth?next=' + encodeURIComponent('https://cdn.acme-corp.org/dl?X-Amz-Signature=deadbeef')),
+      'https://api.vendor.dev/v1?a=1;token=shortsecret',
+      'https://api.vendor.dev/v1?auth_token=' + liveSecret,
+      mk('postgresql+asyncpg://admin:', liveSecret, '@', ip4(203, 0, 113, 10), ':5432/prod'),
+      mk('redis://:', liveSecret, '@', ip4(198, 51, 100, 5), ':6379/0'),
+      'Authorization: Bearer ' + capTok,
+      'Host ' + mk('box.tail1234', '.ts.net') + ' online',
+      'https://app.acme-corp.io/share#' + capTok,
+      'Arabic mark \u061C here',
+      'C1 CSI \u009B here',
+    ]) {
+      expect(scanProposalText(bad).ok, bad).toBe(false);
+    }
+
+    // Allowed benign controls
+    expect(validateSourceUrl('https://' + pubV6 + '/users/alice%40corp-example.io').ok).toBe(false);
+    expect(scanProposalText(mk('ssh://git', '@example.com/repo.git')).ok).toBe(true);
+    expect(scanProposalText('postgres://user:<password>@docs.example.com/db').ok).toBe(true);
+    expect(scanProposalText('See (https://en.wikipedia.org/wiki/Foo_(bar)).').ok).toBe(true);
+    expect(scanProposalFilename('\uFEFFnotes.md').ok).toBe(false);
+    // >64 benign URLs on one line never disable scanning of URL #71
+    const manyUrls = Array.from({ length: 70 }, (_, i) => 'https://example.com/p/' + i).join(' ') + ' http://localhost/admin';
+    expect(scanProposalText(manyUrls).ok).toBe(false);
+
+    // Symlinked private/ directory fails closed
+    const dir = testDir('fw-priv-sym');
+    const target = testDir('fw-priv-tgt');
+    fs.symlinkSync(target, path.join(dir, 'private'));
+    expect(loadRedactionDenylist(dir).reason).toBe('denylist_symlink');
   });
 });
