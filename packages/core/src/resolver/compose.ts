@@ -320,7 +320,8 @@ export function bindComposeTarget(
   isDisabledPluginDoc?: (c: number, doc: number) => boolean,
 ): BindResult {
   if (!COMPOSE_SKILL_ID_RE.test(ref)) return { ok: false, reason: 'compose_invalid' };
-  const rawParentNs = parentMeta.ns || (parentMeta.id.indexOf(':') > 0 ? parentMeta.id.slice(0, parentMeta.id.indexOf(':')) : undefined);
+  const idParentNs = parentMeta.id.indexOf(':') > 0 ? parentMeta.id.slice(0, parentMeta.id.indexOf(':')) : undefined;
+  const rawParentNs = idParentNs ?? parentMeta.ns;
   const parentNs = namespaceOf(parentMeta, parentCatalog);
   const parentTrust = parentCatalog ? classifySkillTrust(parentMeta, parentCatalog) : null;
   const sameNsCandidates = rawParentNs && parentNs && rawParentNs !== parentNs
@@ -384,7 +385,10 @@ export function bindComposeTarget(
   // falling back to untrusted project/followed catalogs, preventing repo-level bare hijacking.
   if (parentTrust?.trusted) {
     for (const nsCandidate of sameNsCandidates) {
-      const sameNs = findExactInLoaded(loaded, `${nsCandidate}:${ref}`, check, trustedOnly, isDisabledPluginDoc);
+      const filter = nsCandidate.includes('@')
+        ? (t: BoundTarget) => trustedOnly(t) && !isShadowedByLivePluginSibling(t.catalog, t.c, t.doc, isDisabledPluginDoc, check)
+        : trustedOnly;
+      const sameNs = findExactInLoaded(loaded, `${nsCandidate}:${ref}`, check, filter, isDisabledPluginDoc);
       if (sameNs) return verifyShadowLoadable(sameNs);
     }
     const bareTrusted = findExactInLoaded(loaded, ref, check, trustedOnly, isDisabledPluginDoc);
@@ -396,14 +400,20 @@ export function bindComposeTarget(
   }
 
   // (a) Same-namespace binding when parent is namespaced (prefer exact marketplace/literal ns first;
-  // when falling back to stripped marketplace ns for an untrusted parent, require matching provider so
-  // acme@mktA never hijacks acme@mktB while uncollided same-provider siblings still bind).
+  // enforce provider isolation on untrusted marketplace plugins, skip shadowed claude_plugins siblings,
+  // and verify shadow-loadability whenever a filter narrows the lookup).
   for (const nsCandidate of sameNsCandidates) {
-    const filter = nsCandidate !== rawParentNs && parentTrust && !parentTrust.trusted
-      ? (t: BoundTarget) => classifySkillTrust(t.meta, t.catalog).provider === parentTrust.provider
+    const needProviderMatch = Boolean(
+      parentTrust && !parentTrust.trusted && (nsCandidate !== rawParentNs || parentTrust.provider.startsWith('plugin:')),
+    );
+    const rejectShadowedSibling = nsCandidate.includes('@');
+    const filter = needProviderMatch || rejectShadowedSibling
+      ? (t: BoundTarget) =>
+        (!needProviderMatch || classifySkillTrust(t.meta, t.catalog).provider === parentTrust!.provider)
+        && (!rejectShadowedSibling || !isShadowedByLivePluginSibling(t.catalog, t.c, t.doc, isDisabledPluginDoc, check))
       : undefined;
     const sameNs = findExactInLoaded(loaded, `${nsCandidate}:${ref}`, check, filter, isDisabledPluginDoc);
-    if (sameNs) return { ok: true, target: sameNs };
+    if (sameNs) return filter ? verifyShadowLoadable(sameNs) : { ok: true, target: sameNs };
   }
 
   // (b) Exact bare slug across loaded catalogs
@@ -551,7 +561,8 @@ function expandSinglePrimary(
   const isRawRefHidden = (parentMeta: SkillMeta, parentCatalog: ComposeCatalogView | undefined, ref: string): boolean => {
     if (!hidden?.size) return false;
     if (hidden.has(ref)) return true;
-    const rawNs = parentMeta.ns || (parentMeta.id.indexOf(':') > 0 ? parentMeta.id.slice(0, parentMeta.id.indexOf(':')) : undefined);
+    const idNs = parentMeta.id.indexOf(':') > 0 ? parentMeta.id.slice(0, parentMeta.id.indexOf(':')) : undefined;
+    const rawNs = idNs ?? parentMeta.ns;
     const pNs = namespaceOf(parentMeta, parentCatalog);
     if (!ref.includes(':')) {
       if (rawNs && hidden.has(`${rawNs}:${ref}`)) return true;

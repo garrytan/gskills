@@ -9,6 +9,7 @@ import {
   RESOLVER_FEATURES,
   buildSkillIndex,
   composeHostShadowedFix,
+  isHostShadowedId,
   isTrustedHostShadowedSkill,
   createInprocResolverWorker,
   expandComposedSkills,
@@ -2858,6 +2859,143 @@ test('Capy PR review regressions: literal @ directory namespaces in compose + un
   );
   const crossMktGrp = crossMktRes.output.compose?.groups.find(g => g.primary === 'acme:deploy' || g.primary === 'acme@mktA:deploy');
   assert.equal(crossMktGrp?.status, 'incomplete_required', 'untrusted acme@mktA:deploy must NOT bind acme:helper owned by different marketplace plugin:acme@mktB');
+
+  // (5) p8 security #1: filtered fallback in bindComposeTarget must verifyShadowLoadable on name-routed harnesses
+  const dirShadowFilter = mkTmp(t, 'p8-filtered-shadow-loadable');
+  const hostShadowFilter = runtime(dirShadowFilter);
+  const topCatJson = join(dirShadowFilter, 'cat-top.json');
+  const baseCatJson = join(dirShadowFilter, 'cat-base.json');
+  writeFileSync(
+    topCatJson,
+    JSON.stringify([
+      {
+        id: 'acme:helper',
+        name: 'acme:helper',
+        description: 'Top-catalog colliding helper owned by different marketplace mkt1.',
+        provider: 'plugin:acme@mkt1',
+        audience: 'owner',
+        mutating: true,
+      },
+    ]),
+  );
+  writeFileSync(
+    baseCatJson,
+    JSON.stringify([
+      {
+        id: 'acme@mkt2:deploy',
+        name: 'acme@mkt2:deploy',
+        namespace: 'acme',
+        description: 'Base-catalog mkt2 deploy requiring helper.',
+        triggers: ['base mkt2 shadow deploy'],
+        provider: 'plugin:acme@mkt2',
+        composes: [{ skill: 'helper', mode: 'required' }],
+      },
+      {
+        id: 'acme:helper',
+        name: 'acme:helper',
+        description: 'Base-catalog mkt2 helper shadowed by cat-top acme:helper.',
+        provider: 'plugin:acme@mkt2',
+      },
+    ]),
+  );
+  await buildSkillIndex({ catalog: 'cat-top', fromJson: topCatJson, harness: 'claude-code' }, { runtime: hostShadowFilter });
+  await buildSkillIndex({ catalog: 'cat-base', fromJson: baseCatJson, harness: 'claude-code' }, { runtime: hostShadowFilter });
+  const shadowFilterOwner = await resolveSkills(
+    { message: 'base mkt2 shadow deploy', harness: 'claude-code' },
+    { runtime: hostShadowFilter, catalogs: ['cat-top', 'cat-base'], offline: true },
+  );
+  const sfOwnerGrp = shadowFilterOwner.output.compose?.groups.find(g => g.primary === 'acme:deploy' || g.primary === 'acme@mkt2:deploy');
+  assert.equal(sfOwnerGrp?.status, 'incomplete_required', 'name-routed claude-code must not bind shadowed cat-base acme:helper behind colliding cat-top acme:helper');
+  const shadowFilterOthers = await resolveSkills(
+    { message: 'base mkt2 shadow deploy', harness: 'claude-code' },
+    { runtime: hostShadowFilter, catalogs: ['cat-top', 'cat-base'], offline: true, audience: 'others' },
+  );
+  const sfOthersGrp = shadowFilterOthers.output.compose?.groups.find(g => g.primary === 'acme:deploy' || g.primary === 'acme@mkt2:deploy');
+  assert.equal(sfOthersGrp?.status, 'incomplete_required', 'audience:others must block shadowed cat-base acme:helper behind owner-only cat-top acme:helper');
+
+  // (6) p8 state-machines #2 + adversarial #1: rawParentNs must prefer parentMeta.id prefix over bare meta.ns on JSON & claude_plugins
+  const dirNsPref = mkTmp(t, 'p8-rawparentns-id-first');
+  const hostNsPref = runtime(dirNsPref);
+  const nsPrefJson = join(dirNsPref, 'ns-pref.json');
+  writeFileSync(
+    nsPrefJson,
+    JSON.stringify([
+      {
+        id: 'acme:helper',
+        name: 'acme:helper',
+        namespace: 'acme',
+        description: 'Foreign mktA helper.',
+        provider: 'plugin:acme@mktA',
+      },
+      {
+        id: 'acme@mktB:deploy',
+        name: 'acme@mktB:deploy',
+        namespace: 'acme',
+        description: 'mktB deploy with bare namespace acme requiring helper.',
+        triggers: ['mktb id first deploy'],
+        provider: 'plugin:acme@mktB',
+        composes: [{ skill: 'helper', mode: 'required' }],
+      },
+      {
+        id: 'acme@mktB:helper',
+        name: 'acme@mktB:helper',
+        namespace: 'acme',
+        description: 'Own mktB helper.',
+        provider: 'plugin:acme@mktB',
+      },
+    ]),
+  );
+  await buildSkillIndex({ catalog: 'ns-pref', fromJson: nsPrefJson, harness: 'claude-code' }, { runtime: hostNsPref });
+  const nsPrefRes = await resolveSkills(
+    { message: 'mktb id first deploy', harness: 'claude-code' },
+    { runtime: hostNsPref, catalogs: ['ns-pref'], offline: true },
+  );
+  const nsPrefGrp = nsPrefRes.output.compose?.groups.find(g => g.primary === 'acme:deploy' || g.primary === 'acme@mktB:deploy');
+  assert.equal(nsPrefGrp?.status, 'runnable', 'acme@mktB:deploy with bare meta.ns="acme" must bind its own acme@mktB:helper');
+  assert.deepEqual(nsPrefGrp?.required_children, ['acme@mktB:helper'], 'must bind own acme@mktB:helper, never foreign acme@mktA acme:helper');
+
+  // (7) p8 adversarial #2: JSON literal @ skill team@v2:deploy must NOT be evicted from SessionStart pins by team:deploy under unrelated hostShadowed
+  const dirJsonPin = mkTmp(t, 'p8-json-literal-at-pin');
+  const hostJsonPin = runtime(dirJsonPin);
+  const jsonPinSkillsDir = join(dirJsonPin, 'skills');
+  mkdirSync(jsonPinSkillsDir, { recursive: true });
+  const teamPlainPath = writeSkill(jsonPinSkillsDir, 'team-deploy', { name: 'team:deploy', description: 'Plain team deploy.' });
+  const teamV2Path = writeSkill(jsonPinSkillsDir, 'team-v2-deploy', { name: 'team@v2:deploy', description: 'Team v2 deploy.' });
+  const qrPath = writeSkill(jsonPinSkillsDir, 'qr-code', { name: 'qr-code', description: 'Stock qr-code.' });
+  const jsonPinFile = join(dirJsonPin, 'openclaw.json');
+  writeFileSync(
+    jsonPinFile,
+    JSON.stringify([
+      { id: 'team:deploy', name: 'team:deploy', description: 'Plain team deploy.', path: teamPlainPath },
+      { id: 'team@v2:deploy', name: 'team@v2:deploy', description: 'Team v2 deploy.', path: teamV2Path },
+      { id: 'qr-code', name: 'qr-code', description: 'Stock qr-code.', path: qrPath },
+    ]),
+  );
+  await buildSkillIndex({ catalog: 'openclaw-user', fromJson: jsonPinFile, harness: 'openclaw' }, { runtime: hostJsonPin });
+  const pinJsonRes = sessionStartPinnedBlock(
+    hostJsonPin.paths.stateRoot,
+    'openclaw',
+    [{ name: 'team@v2:deploy' }],
+    jsonPinSkillsDir,
+    { catalog: 'openclaw-user', hostShadowed: ['qr-code'] },
+  );
+  assert.deepEqual(
+    pinJsonRes.ids,
+    ['team@v2:deploy'],
+    'JSON literal @ pin team@v2:deploy must not be evicted by team:deploy when unrelated stock skill qr-code is hostShadowed',
+  );
+
+  // (8) p8 testing #3: authoritative empty canonicalIds map in isHostShadowedId preserves literal gsk@v2:pdf
+  assert.equal(
+    isHostShadowedId('gsk@v2:pdf', new Set(['pdf', 'gsk:pdf']), new Map()),
+    false,
+    'authoritative empty canonicalIds map must not strip literal @ from gsk@v2:pdf',
+  );
+  assert.equal(
+    isHostShadowedId('gsk@gsk-local:pdf', new Set(['pdf', 'gsk:pdf']), new Map([['gsk@gsk-local:pdf', 'gsk:pdf']])),
+    true,
+    'explicit canonicalIds entry must still match hostShadowed set',
+  );
 });
 
 

@@ -17,7 +17,7 @@ import { estimateTokens, loadLine, OPENCLAW_SKILL_DIR_NOTE, quoted, SKILL_DIR_FO
 import { realpathSync } from 'node:fs';
 import { sep } from 'node:path';
 import { readReceipt } from './catalog-files.js';
-import { classifySkillTrust, isHostShadowedId } from './host-shadowed.js';
+import { classifySkillTrust, isHostShadowedId, isMarketplaceDisambiguatedRecord } from './host-shadowed.js';
 import { IndexReader, type SkillMeta } from './index-format.js';
 import { catalogFile, CLAUDE_PLUGINS_CATALOG, validCatalogName } from './paths.js';
 import { canonicalPluginSkillId, createDisabledClaudePluginChecker, expandStockSkillIds, isShadowedByLivePluginSibling, readDisabledClaudePlugins } from './sources.js';
@@ -380,9 +380,22 @@ function inspectCatalogForPins(
     if (isDisabled?.(0, d)) continue;
     if (isClaudePlugins && isShadowedByLivePluginSibling(catView, 0, d, isDisabled)) continue;
     const canon = cat.canonicalIds.get(m.id);
-    if (sourceKind === 'json' && canon && canon !== m.id && idToDoc.has(canon) && !isDisabled?.(0, idToDoc.get(canon)!)) continue;
-    liveIds.add(m.id);
     const trusted = classifySkillTrust(m, catView).trusted;
+    const isJsonMarketplaceAlt =
+      isMarketplaceDisambiguatedRecord(m, catView)
+      || (Boolean(m.name) && !m.name.includes('@') && (m.id.endsWith(`:${m.name}`) || Boolean(m.ns && !m.ns.includes('@'))));
+    if (
+      sourceKind === 'json'
+      && isJsonMarketplaceAlt
+      && canon
+      && canon !== m.id
+      && idToDoc.has(canon)
+    ) {
+      const canonDoc = idToDoc.get(canon)!;
+      const canonTrusted = classifySkillTrust(metaList[canonDoc]!, catView).trusted;
+      if (!isDisabled?.(0, canonDoc) && (!trusted || canonTrusted)) continue;
+    }
+    liveIds.add(m.id);
     if (!trusted) {
       untrustedIds.add(m.id);
     }

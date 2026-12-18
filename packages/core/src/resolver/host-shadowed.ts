@@ -18,6 +18,28 @@ export interface TrustCatalogView {
   };
 }
 
+/** Determine whether a catalog/record carries a Claude plugin marketplace disambiguator. */
+export function isMarketplaceDisambiguatedRecord(
+  meta: Pick<SkillMeta, 'prov' | 'path'>,
+  catalog?: TrustCatalogView | null,
+): boolean {
+  return (
+    catalog?.receipt.catalog.source.kind === 'claude_plugins'
+    || meta.prov === 'bundled:gsk'
+    || Boolean(meta.prov?.startsWith('plugin:'))
+    || Boolean(
+      (!catalog || catalog.receipt.catalog.source.kind === 'json')
+      && meta.path
+      && /(?:^|\/)plugins\/(?:cache|marketplaces)\//.test(meta.path.replace(/\\/g, '/')),
+    )
+  );
+}
+
+/** Determine whether an unreceipted catalog name matches a standard harness project catalog prefix. */
+export function isUnreceiptedProjectCatalog(catalog: string): boolean {
+  return /^(?:claude-code|codex|pi|cursor|gemini|muse|hermes|openclaw|gbrain)-project-/.test(catalog);
+}
+
 /**
  * Return a skill's namespace, stripping an `@<marketplace>` disambiguator only
  * when the catalog or provenance establishes a Claude plugin marketplace suffix
@@ -29,16 +51,7 @@ export function namespaceOf(
 ): string | undefined {
   const raw = meta.ns || (meta.id.indexOf(':') > 0 ? meta.id.slice(0, meta.id.indexOf(':')) : undefined);
   if (!raw) return undefined;
-  const isMarketplaceDisambiguated =
-    catalog?.receipt.catalog.source.kind === 'claude_plugins'
-    || meta.prov === 'bundled:gsk'
-    || Boolean(meta.prov?.startsWith('plugin:'))
-    || Boolean(
-      (!catalog || catalog.receipt.catalog.source.kind === 'json')
-      && meta.path
-      && /(?:^|\/)plugins\/(?:cache|marketplaces)\//.test(meta.path.replace(/\\/g, '/')),
-    );
-  if (isMarketplaceDisambiguated) {
+  if (isMarketplaceDisambiguatedRecord(meta, catalog)) {
     const at = raw.indexOf('@');
     if (at > 0) return raw.slice(0, at);
   }

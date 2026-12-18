@@ -20,7 +20,7 @@ import { catalogSkills } from './resolver/pinned-block.js';
 import { canonicalPluginSkillId, expandStockSkillIds } from './resolver/sources.js';
 import { readReceipt } from './resolver/catalog-files.js';
 import type { SkillMeta } from './resolver/index-format.js';
-import { isHostShadowedId, isTrustedHostShadowedSkill } from './resolver/host-shadowed.js';
+import { isHostShadowedId, isTrustedHostShadowedSkill, isUnreceiptedProjectCatalog } from './resolver/host-shadowed.js';
 export { resolveClaudeSkillActivation, type ClaudeActivationEvent, type ClaudeActivationOptions, type ClaudeActivationResult } from './resolver/compose.js';
 import { HOOK_FIELD_CAP, readHookFields } from './resolver/hook-input.js';
 import { dispatcherScript } from './util/lane-identity.js';
@@ -933,9 +933,11 @@ export async function recordPathSkillActivation(
   const normHostShadowed = opts.hostShadowedIds?.size ? expandStockSkillIds(opts.hostShadowedIds) : undefined;
   if (normHostShadowed?.size) {
     const rc = matchedCatalog ? readReceipt(stateRoot, matchedCatalog) : null;
-    const shadowed = matchedMeta
-      ? isTrustedHostShadowedSkill(matchedMeta, rc && matchedCatalog ? { name: matchedCatalog, receipt: rc } : null, normHostShadowed, [matchedCanon])
-      : (isHostShadowedId(matchedId, normHostShadowed) || isHostShadowedId(matchedCanon, normHostShadowed));
+    const shadowed = (!rc && matchedCatalog && isUnreceiptedProjectCatalog(matchedCatalog))
+      ? false
+      : matchedMeta
+        ? isTrustedHostShadowedSkill(matchedMeta, rc && matchedCatalog ? { name: matchedCatalog, receipt: rc } : null, normHostShadowed, [matchedCanon])
+        : (isHostShadowedId(matchedId, normHostShadowed) || isHostShadowedId(matchedCanon, normHostShadowed));
     if (shadowed) return { activated: false, id: null };
   }
   const now = opts.now ?? new Date();

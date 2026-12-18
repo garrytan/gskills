@@ -12,7 +12,7 @@ import { appendDailyLog } from './daily-log.js';
 import { logsDir } from './paths.js';
 import { openCatalog, type CatalogHandle } from './handle.js';
 import { MATCH_STRENGTHS, type MatchStrength } from './limits.js';
-import { isHostShadowedId, isTrustedHostShadowedSkill } from './host-shadowed.js';
+import { isHostShadowedId, isTrustedHostShadowedSkill, isUnreceiptedProjectCatalog } from './host-shadowed.js';
 import { catalogSkills, parsePins, sessionStartPinnedBlock, type PinnedBlock } from './pinned-block.js';
 import { expandStockSkillIds } from './sources.js';
 import type { TurnOutput } from './resolve.js';
@@ -435,9 +435,11 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
             const cCanon = catData.canonicalIds.get(rawId) ?? null;
             const cMeta = catData.metas.get(rawId) ?? null;
             const cOwnerOnly = catData.ownerOnly.has(rawId);
-            const cHostShadowed = cMeta
-              ? isTrustedHostShadowedSkill(cMeta, rc ? { name: cat, receipt: rc } : null, hostShadowedSet, [rawId, cCanon])
-              : isHostShadowedId(rawId, hostShadowedSet);
+            const cHostShadowed = (!rc && isUnreceiptedProjectCatalog(cat))
+              ? false
+              : cMeta
+                ? isTrustedHostShadowedSkill(cMeta, rc ? { name: cat, receipt: rc } : null, hostShadowedSet, [rawId, cCanon])
+                : isHostShadowedId(rawId, hostShadowedSet);
             if (cHostShadowed) {
               if (!shadowedFallback) {
                 shadowedFallback = { path: cPath, canon: cCanon, ownerOnly: cOwnerOnly };

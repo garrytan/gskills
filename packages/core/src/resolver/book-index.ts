@@ -30,7 +30,7 @@ import {
 } from './block.js';
 import { readReceipt } from './catalog-files.js';
 import { canonicalPluginSkillId, createDisabledClaudePluginChecker, displayPluginSkillId, expandStockSkillIds, findLiveDocInCatalog, isShadowedByLivePluginSibling } from './sources.js';
-import { isHostShadowedId, isTrustedHostShadowedSkill } from './host-shadowed.js';
+import { isHostShadowedId, isTrustedHostShadowedSkill, isUnreceiptedProjectCatalog } from './host-shadowed.js';
 import { queryTermsWithIntent, stripNegatedClauses } from './tokenize.js';
 import {
   composeFixFor,
@@ -831,10 +831,7 @@ function openCatalogsAndLookupSkills(
           if (m.dep) continue;
           if (audience === 'others' && m.aud) continue;
           if (hostShadowed?.size && !singleView) {
-            const isUnreceiptedProject =
-              catalog !== CLAUDE_PLUGINS_CATALOG
-              && /^(?:claude-code|codex|pi|cursor|gemini|muse|hermes|openclaw|gbrain)-project-/.test(catalog);
-            if (!isUnreceiptedProject && isTrustedHostShadowedSkill(m, null, hostShadowed, [probeId])) {
+            if (!isUnreceiptedProjectCatalog(catalog) && isTrustedHostShadowedSkill(m, null, hostShadowed, [probeId])) {
               continue;
             }
           }
