@@ -192,9 +192,8 @@ export function resolveActiveBookStoreId(
 
 function stripSkillPrefix(id: string): string {
   const s = id.trim();
-  const canon = canonicalPluginSkillId({ id: s, name: '' });
-  const eff = canon ?? s;
-  return eff.startsWith('gsk:') ? eff.slice(4) : eff;
+  if (s.startsWith('gsk@gsk-local:')) return s.slice('gsk@gsk-local:'.length);
+  return s.startsWith('gsk:') ? s.slice(4) : s;
 }
 
 function readGskillsStateSummary(stateRoot: string): {

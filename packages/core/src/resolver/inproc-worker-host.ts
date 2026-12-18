@@ -477,7 +477,7 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
           return;
         }
         if (foundPath === null) {
-          if (!others && (isHostShadowedId(rawId, hiddenSet) || isHostShadowedId(rawId, hostShadowedSet))) {
+          if (!others && (isHostShadowedId(rawId, hiddenSet, emptyCanon) || isHostShadowedId(rawId, hostShadowedSet, emptyCanon))) {
             replyHidden();
             return;
           }

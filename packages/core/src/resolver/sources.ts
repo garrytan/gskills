@@ -1217,7 +1217,7 @@ export function displayPluginSkillId(meta: DisabledPluginMetaView): string {
   return canonicalPluginSkillId(meta) ?? meta.id;
 }
 
-/** Expand stock/plugin skill IDs into raw, canonical `ns:slug`, and bare/`gsk:` aliases for consistent matching. */
+/** Expand stock `gsk:` / `gsk@gsk-local:` skill IDs into raw and bare/`gsk:` aliases without stripping foreign `@` prefixes. */
 export function expandStockSkillIds(items?: Iterable<string> | null): Set<string> {
   const set = new Set<string>();
   if (!items) return set;
@@ -1226,13 +1226,18 @@ export function expandStockSkillIds(items?: Iterable<string> | null): Set<string
     const t = s.trim();
     if (!t) continue;
     set.add(t);
-    const sc = canonicalPluginSkillId({ id: t, name: '' });
-    if (sc) {
-      set.add(sc);
-      if (sc.startsWith('gsk:')) set.add(sc.slice(4));
+    if (t.startsWith('gsk@gsk-local:')) {
+      const slug = t.slice('gsk@gsk-local:'.length);
+      if (slug) {
+        set.add(`gsk:${slug}`);
+        set.add(slug);
+      }
+    } else if (t.startsWith('gsk:')) {
+      const slug = t.slice(4);
+      if (slug) set.add(slug);
+    } else if (!t.includes(':')) {
+      set.add(`gsk:${t}`);
     }
-    if (t.startsWith('gsk:')) set.add(t.slice(4));
-    else if (!t.includes(':')) set.add(`gsk:${t}`);
   }
   return set;
 }

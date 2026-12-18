@@ -146,6 +146,10 @@ export function isHostShadowedId(
   if (!id || !shadowed?.size) return false;
   const checkOne = (candidate: string): boolean => {
     if (shadowed.has(candidate)) return true;
+    if (candidate.startsWith('gsk@gsk-local:')) {
+      const slug = candidate.slice('gsk@gsk-local:'.length);
+      if (slug && (shadowed.has(`gsk:${slug}`) || shadowed.has(slug))) return true;
+    }
     if (candidate.startsWith('gsk:') && shadowed.has(candidate.slice(4))) return true;
     if (!candidate.includes(':') && shadowed.has(`gsk:${candidate}`)) return true;
     return false;
@@ -199,8 +203,10 @@ export function lookupHostShadowedReason(
     if (Object.prototype.hasOwnProperty.call(reasons, key)) return reasons[key];
   }
   for (const [k, v] of Object.entries(reasons)) {
-    const kc = canonicalPluginSkillId({ id: k, name: '' });
-    if (kc && (wanted.has(kc) || (kc.startsWith('gsk:') && wanted.has(kc.slice(4))))) return v;
+    if (k.startsWith('gsk@gsk-local:')) {
+      const slug = k.slice('gsk@gsk-local:'.length);
+      if (slug && (wanted.has(`gsk:${slug}`) || wanted.has(slug))) return v;
+    }
   }
   return undefined;
 }

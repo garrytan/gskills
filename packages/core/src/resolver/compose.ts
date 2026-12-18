@@ -380,18 +380,48 @@ export function bindComposeTarget(
         return { ok: false, reason: 'compose_excluded', hidden: true, sameProvider: targetSameProvider };
       }
       if (trustedParent) {
-        for (let d = 0; d < target.doc; d++) {
-          if ((d & 63) === 0) check();
-          if (isDisabledPluginDoc?.(target.c, d)) continue;
-          const m = target.catalog.ix.meta(d);
-          if (m.id === dispId || canonicalPluginSkillId(m) === dispId) {
-            if (others && m.aud === 1) {
+        const probeIdsEarly = dispId !== target.meta.id ? [target.meta.id, dispId] : [target.meta.id];
+        for (const probeId of probeIdsEarly) {
+          for (let ec = 0; ec < target.c; ec++) {
+            const cat = loaded[ec]!;
+            const edoc = isDisabledPluginDoc
+              ? findLiveDocInCatalog(cat, ec, probeId, isDisabledPluginDoc, check)
+              : cat.ix.docOfId(probeId, check);
+            if (edoc < 0) continue;
+            if (isHostShadowedDoc?.(ec, edoc)) continue;
+            const em = cat.ix.meta(edoc);
+            if (others && em.aud === 1) {
               return { ok: false, reason: 'compose_audience_blocked', hidden: true, sameProvider: targetSameProvider };
             }
-            if (hidden?.has(m.id) || hidden?.has(dispId)) {
+            if (hidden?.has(em.id) || hidden?.has(displayPluginSkillId(em))) {
               return { ok: false, reason: 'compose_excluded', hidden: true, sameProvider: targetSameProvider };
             }
             break;
+          }
+        }
+        const primaryDoc = target.catalog.ix.docOfId(dispId, check);
+        if (primaryDoc >= 0 && primaryDoc !== target.doc && !isDisabledPluginDoc?.(target.c, primaryDoc)) {
+          const pm = target.catalog.ix.meta(primaryDoc);
+          if (others && pm.aud === 1) {
+            return { ok: false, reason: 'compose_audience_blocked', hidden: true, sameProvider: targetSameProvider };
+          }
+          if (hidden?.has(pm.id) || hidden?.has(dispId)) {
+            return { ok: false, reason: 'compose_excluded', hidden: true, sameProvider: targetSameProvider };
+          }
+        } else {
+          for (let d = 0; d < target.doc; d++) {
+            if ((d & 63) === 0) check();
+            if (isDisabledPluginDoc?.(target.c, d)) continue;
+            const m = target.catalog.ix.meta(d);
+            if (m.id === dispId || canonicalPluginSkillId(m) === dispId) {
+              if (others && m.aud === 1) {
+                return { ok: false, reason: 'compose_audience_blocked', hidden: true, sameProvider: targetSameProvider };
+              }
+              if (hidden?.has(m.id) || hidden?.has(dispId)) {
+                return { ok: false, reason: 'compose_excluded', hidden: true, sameProvider: targetSameProvider };
+              }
+              break;
+            }
           }
         }
       }
@@ -656,15 +686,26 @@ function expandSinglePrimary(
       : undefined;
     const refColon = ref.indexOf(':');
     if (hidden.has(ref)) {
-      if (refColon > 0 && instNs && ref.slice(0, refColon) === instNs) return 'same_provider';
+      if (
+        refColon > 0
+        && (
+          (instNs && ref.slice(0, refColon) === instNs)
+          || (!instNs && rawNs && ref.slice(0, refColon) === rawNs)
+        )
+      ) {
+        return 'same_provider';
+      }
       return 'other';
     }
     if (refColon < 0) {
-      if (instNs && hidden.has(`${instNs}:${ref}`)) return 'same_provider';
-      if (rawNs && hidden.has(`${rawNs}:${ref}`)) return rawNs === instNs ? 'same_provider' : 'other';
-      if (pNs) {
-        if (hidden.has(`${pNs}:${ref}`)) return 'other';
-      } else if (hidden.has(`gsk:${ref}`)) {
+      if (
+        (instNs && hidden.has(`${instNs}:${ref}`))
+        || (rawNs && hidden.has(`${rawNs}:${ref}`))
+        || (pNs && hidden.has(`${pNs}:${ref}`))
+      ) {
+        return 'same_provider';
+      }
+      if (!pNs && hidden.has(`gsk:${ref}`)) {
         return 'other';
       }
     } else if (ref.startsWith('gsk:') && hidden.has(ref.slice(4))) {
