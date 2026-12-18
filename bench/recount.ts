@@ -270,4 +270,5 @@ reset('v4-gate-bridge-27', 'v4-gate-bridge-28', { heading: 'Amendment 202', filt
 reset('v4-gate-bridge-28', 'v4-gate-bridge-29', { heading: 'Amendment 203', filterCurrentRows: false });
 reset('v4-gate-bridge-29', 'v4-gate-bridge-30', { heading: 'Amendment 204', filterCurrentRows: false });
 reset('v4-gate-bridge-30', 'v4-gate-bridge-31', { heading: 'Amendment 205', filterCurrentRows: false });
+reset('v4-gate-bridge-31', 'v4-gate-bridge-32', { heading: 'Amendment 206', filterCurrentRows: false });
 process.exit(bad ? 1 : 0);
