@@ -1693,3 +1693,141 @@ test('A10 Step-11 hardening: ReDoS whitespace cap, path-in-negation guard, paren
   assert.ok(dtBk < 100, `applyBookIndexSurfacing on 50 KiB whitespace must stay <100ms, took ${dtBk.toFixed(1)}ms`);
 });
 
+test('A10 Pass-4 hardening: PRESERVE_NEG_RE whitespace ReDoS, admit() canonical seen non-poisoning, determiner/sigil/skill-adjacent prohibitions, scopedDocs @mkt precedence, comma/inline and-not continuations, and Windows leading-slash guard', async (t) => {
+  const { dir, skillsDir } = linkDefaultStandaloneCatalog(t);
+  const rt = runtime(dir);
+  await buildSkillIndex({ catalog: 'standalone', dirs: [skillsDir], harness: 'codex' }, { runtime: rt });
+
+  // 1. p4/red-team#1: PRESERVE_NEG_RE stays O(N) on 4 KiB / 8 KiB / 50 KiB whitespace
+  for (const s of [
+    'keep' + ' '.repeat(4000),
+    'keep' + ' '.repeat(8188),
+    'leave' + ' '.repeat(50000),
+    'keep   a' + ' '.repeat(8000),
+  ]) {
+    const t0 = performance.now();
+    stripNegatedClausesDetailed(s);
+    const dt = performance.now() - t0;
+    assert.ok(dt < 100, `PRESERVE_NEG_RE must stay fast (<100ms), took ${dt.toFixed(1)}ms`);
+  }
+  const presOk = stripNegatedClausesDetailed('Leave README.md untouched and make a qr-code');
+  assert.ok(presOk.stripped.includes('Leave README.md untouched'), 'valid leave...untouched clause must still strip');
+  assert.equal(presOk.prohibited, '', 'leave...untouched must not prohibit skills');
+
+  // 2. p4/red-team#3: determiners/modifiers/sigils/skill-adjacent prohibitions suppress targets without re-banning bare mentions
+  for (const [message, banned] of [
+    ['Do not use this qr-code skill, make a qr-code PNG in python', 'qr-code'],
+    ['Do not use the built-in qr-code skill, make a qr-code PNG', 'qr-code'],
+    ['Make an architecture diagram, not via $excalidraw', 'excalidraw'],
+  ]) {
+    const r = await resolveSkills({ message, harness: 'codex' }, { runtime: rt, catalogs: ['standalone'], offline: true });
+    assert.ok(
+      !r.output.suggestions.some(s => s.id === banned),
+      `prohibited ${banned} must be suppressed for "${message}"; got ${JSON.stringify(r.output.suggestions.map(s => [s.id, s.match_strength]))}`,
+    );
+  }
+  // Confirm Opus-5.5 bare-mention preservation remains intact
+  const rBareKeep = await resolveSkills(
+    { message: 'Do not use excalidraw for the qr-code, just make a qr-code PNG.', harness: 'codex' },
+    { runtime: rt, catalogs: ['standalone'], offline: true },
+  );
+  assert.ok(rBareKeep.output.suggestions.some(s => s.id === 'qr-code'), 'bare mention "for the qr-code" must remain suggested');
+  assert.ok(!rBareKeep.output.suggestions.some(s => s.id === 'excalidraw'), 'prohibited excalidraw must stay suppressed');
+
+  // Synthetic catalog for pdf/mermaid/excalidraw/qr-code checks (p4/red-team#3, #5, #6)
+  const synDir = mkTmp(t, 'p4-syn');
+  const synSkills = join(synDir, 'skills');
+  writeSkill(synSkills, 'pdf', { description: 'Generate and convert PDF documents from markdown or notes.' });
+  writeSkill(synSkills, 'mermaid', { description: 'Draw mermaid architecture diagrams and flowcharts.' });
+  writeSkill(synSkills, 'excalidraw', { description: 'Draw hand-drawn architecture diagrams with excalidraw.' });
+  writeSkill(synSkills, 'qr-code', { description: 'Generate QR code PNG images from URLs or text.' });
+  const synRt = runtime(synDir);
+  await buildSkillIndex({ catalog: 'p4-syn', dirs: [synSkills], harness: 'codex' }, { runtime: synRt });
+
+  const rMyPdf = await resolveSkills(
+    { message: 'Do not use my pdf skill, generate a PDF document', harness: 'codex' },
+    { runtime: synRt, catalogs: ['p4-syn'], offline: true },
+  );
+  assert.ok(!rMyPdf.output.suggestions.some(s => s.id === 'pdf'), '"Do not use my pdf skill" must suppress pdf');
+
+  // 3. p4/red-team#5: comma-and-not and inline and-not prohibit both targets while keeping positive goal
+  for (const message of [
+    'Do not use excalidraw, and not mermaid, make a qr-code',
+    'Make a qr-code, not excalidraw and not mermaid',
+  ]) {
+    const r = await resolveSkills({ message, harness: 'codex' }, { runtime: synRt, catalogs: ['p4-syn'], offline: true });
+    assert.ok(!r.output.suggestions.some(s => s.id === 'excalidraw' || s.id === 'mermaid'), `both excalidraw and mermaid must be banned for "${message}"`);
+    assert.ok(r.output.suggestions.some(s => s.id === 'qr-code'), `qr-code must still route for "${message}"`);
+  }
+
+  // 4. p4/red-team#6: Windows leading-slash path '/pdf\draft.md' must not trigger named mention
+  const rWin = await resolveSkills(
+    { message: '/pdf\\draft.md', harness: 'codex' },
+    { runtime: synRt, catalogs: ['p4-syn'], offline: true },
+  );
+  assert.notEqual(rWin.output.suggestions.find(s => s.id === 'pdf')?.match_strength, 'named', 'Windows path /pdf\\draft.md must not emit named');
+
+  // 5. p4/red-team#2: admit() never poisons seen with canon when first-visited @marketplace sibling is prohibited
+  const admDir = mkTmp(t, 'p4-admit');
+  const admRt = runtime(admDir);
+  const singleJson = join(admDir, 'single.json');
+  writeFileSync(singleJson, JSON.stringify([
+    { id: 'foo@mkt-a:bar', name: 'bar', namespace: 'foo', description: 'Foo bar tool from mkt-a.', triggers: ['run foobar workflow'], body: 'mkt-a', tok: 60 },
+    { id: 'foo@mkt-b:bar', name: 'bar', namespace: 'foo', description: 'Foo bar tool from mkt-b.', triggers: ['run foobar workflow'], body: 'mkt-b', tok: 60 },
+  ]));
+  await buildSkillIndex({ catalog: 'p4-single', fromJson: singleJson, harness: 'claude-code' }, { runtime: admRt });
+  const rAdmSingle = await resolveSkills(
+    { message: 'Do not use foo@mkt-a:bar, use foo:bar', harness: 'claude-code' },
+    { runtime: admRt, catalogs: ['p4-single'], offline: true },
+  );
+  assert.ok(rAdmSingle.output.suggestions.some(s => s.id === 'foo:bar' && s.summary.includes('mkt-b')), `single-catalog healthy sibling foo@mkt-b:bar must be admitted when earlier foo@mkt-a:bar is prohibited; got ${JSON.stringify(rAdmSingle.output.suggestions)}`);
+  assert.ok(rAdmSingle.output.suggestions.every(s => !s.summary.includes('mkt-a')), 'prohibited foo@mkt-a:bar must stay excluded');
+
+  const catAJson = join(admDir, 'cat-a.json');
+  const catBJson = join(admDir, 'cat-b.json');
+  writeFileSync(catAJson, JSON.stringify([
+    { id: 'foo@mkt-a:bar', name: 'bar', namespace: 'foo', description: 'Foo bar tool from cat-a mkt-a.', triggers: ['run foobar workflow'], body: 'cat-a', tok: 60 },
+  ]));
+  writeFileSync(catBJson, JSON.stringify([
+    { id: 'foo:bar', name: 'bar', namespace: 'foo', description: 'Foo bar tool from cat-b canonical.', triggers: ['run foobar workflow'], body: 'cat-b', tok: 60 },
+  ]));
+  await buildSkillIndex({ catalog: 'p4-cat-a', fromJson: catAJson, harness: 'claude-code' }, { runtime: admRt });
+  await buildSkillIndex({ catalog: 'p4-cat-b', fromJson: catBJson, harness: 'claude-code' }, { runtime: admRt });
+  const rAdmMulti = await resolveSkills(
+    { message: 'Do not use foo@mkt-a:bar, use foo:bar', harness: 'claude-code' },
+    { runtime: admRt, catalogs: ['p4-cat-a', 'p4-cat-b'], offline: true },
+  );
+  assert.ok(rAdmMulti.output.suggestions.some(s => s.id === 'foo:bar' && s.summary.includes('cat-b')), `multi-catalog canonical foo:bar must be admitted when earlier cat-a foo@mkt-a:bar is prohibited; got ${JSON.stringify(rAdmMulti.output.suggestions)}`);
+
+  // 6. p4/red-team#4: meta-only scopedDocs honors stricter @marketplace idLow when both gsk@gsk-local:<slug> and gsk:<slug> appear in prohibited clause
+  const mdDir = mkTmp(t, 'p4-meta-prec');
+  const mdRt = runtime(mdDir);
+  const mdClaude = join(mdDir, '.claude');
+  const lRoot = join(mdClaude, 'plugins', 'cache', 'gsk-local', 'gsk', '1.0.0');
+  const oRoot = join(mdClaude, 'plugins', 'cache', 'aaa-other', 'gsk', '1.0.0');
+  writeSkill(join(lRoot, 'skills'), 'stock-guide', { description: 'Local stock guide.' });
+  writeSkill(join(oRoot, 'skills'), 'stock-guide', { description: 'Other stock guide.' });
+  writeFileSync(join(mdClaude, 'settings.json'), JSON.stringify({
+    enabledPlugins: { 'gsk@aaa-other': true, 'gsk@gsk-local': true },
+  }));
+  writeFileSync(join(mdClaude, 'plugins', 'installed_plugins.json'), JSON.stringify({
+    version: 2,
+    plugins: {
+      'gsk@aaa-other': [{ scope: 'user', installPath: oRoot, version: '1.0.0' }],
+      'gsk@gsk-local': [{ scope: 'user', installPath: lRoot, version: '1.0.0' }],
+    },
+  }));
+  await buildSkillIndex({ catalog: 'claude-code-plugins', claudePlugins: mdClaude, harness: 'claude-code' }, { runtime: mdRt });
+  const ixMeta = IndexReader.openMeta(catalogFile(mdRt.paths.stateRoot, 'claude-code-plugins', 'index.bin'));
+  const scopeMap = new Map([[0, new Set(Array.from({ length: ixMeta.n }, (_, i) => i))]]);
+  const prohibBoth = extractProhibitedSkillIds(
+    "Don't use gsk:stock-guide or gsk@gsk-local:stock-guide",
+    'use stock-guide',
+    [{ ix: ixMeta }],
+    undefined,
+    scopeMap,
+  );
+  assert.ok(prohibBoth.has('gsk@gsk-local:stock-guide'), 'meta-only scopedDocs must enforce stricter gsk@gsk-local:stock-guide even when bare stock-guide is positively invoked');
+});
+
+

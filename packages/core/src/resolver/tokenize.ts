@@ -161,8 +161,8 @@ const GERUND_NEG_RE = new RegExp(
   `\\b(?:without|avoid|skip)\\s+(?:(?:modifying|touching|editing|changing|updating|rewriting|creating|generating|rendering|building|exporting|producing|using|running|invoking|loading|calling|triggering|opening|sending|publishing|installing|committing|altering|refactoring|formatting|redrawing|deleting|removing|converting|compiling|deploying|pushing|printing|drawing|patching|rebuilding|migrating|regenerating|applying)\\b|[\`"'‘’“”]?[$@\\/][\\p{L}\\p{N}][\\p{L}\\p{N}:_@.-]*)${NEG_CLAUSE_TAIL}`,
   'giu',
 );
-const PRESERVE_NEG_RE = /\b(?:leave|keep)\s+(?:[^!?;—–\n,.]|,(?!\s*(?:and|but|just|only|instead|so|please|then)\b)|\.(?!\s|$)){1,120}?\s+(?:untouched|unchanged|alone|as\s+is)\b/gi;
-const CONTRAST_TAIL = `(?:[^!?;:—–\\r\\n,.()\\s]+|[ \\t]+(?!(?:but|however|when|while|and|then)\\b|to[ \\t]+(?:${NEG_GOAL_VERB})\\b)|[:.](?!\\s|$))*`;
+const PRESERVE_NEG_RE = /\b(?:leave|keep)\s+(?!\s)(?:[^!?;—–\n,.]|,(?!\s*(?:and|but|just|only|instead|so|please|then)\b)|\.(?!\s|$)){1,120}?(?<=\S)\s+(?!\s)(?:untouched|unchanged|alone|as\s+is)\b/gi;
+const CONTRAST_TAIL = `(?:[^!?;:—–\\r\\n,.()\\s]+|[ \\t]+(?!(?:but|however|when|while|then)\\b|and(?![ \\t]+not\\b)\\b|to[ \\t]+(?:${NEG_GOAL_VERB})\\b)|[:.](?!\\s|$))*`;
 const SKILL_TARGET_FOLLOW =
   '[ \\t]+(?:(?:the|a|an)[ \\t]+)?(?:'
   + 'skills?[ \\t]+'
@@ -183,11 +183,11 @@ const CONTRAST_ALT_RE = new RegExp(
 const BARE_CONTRAST_SKIP = 'only|just|merely|simply|necessarily|yet|even|sure|because|if|when|while|unless|until|since|though|although|that|whether|why|how|what|where|working|found|returning|matching|compiling|passing|failing';
 const BARE_CONTRAST_GUARD = `(?:(?:${BARE_CONTRAST_SKIP})\\b|(?:running|loading)\\b(?!${SKILL_TARGET_FOLLOW}))`;
 const BARE_CONTRAST_RE = new RegExp(
-  `[,;—–][ \\t]*not\\s+(?!\\s|${BARE_CONTRAST_GUARD})${CONTRAST_TAIL}`,
+  `[,;—–][ \\t]*(?![ \\t])(?:(?:and|or|nor)[ \\t]+(?![ \\t]))?not\\s+(?!\\s|${BARE_CONTRAST_GUARD})${CONTRAST_TAIL}`,
   'giu',
 );
 const PAREN_CONTRAST_RE = new RegExp(
-  `\\([ \\t]*not\\s+(?!\\s|${BARE_CONTRAST_GUARD})[^)\\r\\n]{1,120}\\)`,
+  `\\([ \\t]*(?![ \\t])not\\s+(?!\\s|${BARE_CONTRAST_GUARD})[^)\\r\\n]{1,120}\\)`,
   'giu',
 );
 

@@ -175,7 +175,7 @@ export function mentionsSkillNormalized(text: string, id: string, name: string, 
       const after = text[at + form.length];
       if (isWordCp(cpBefore(at)) || isWordCp(cpAt(at + form.length))) continue;
       if (((before === '.' || before === ':' || before === '@') && isWordCp(cpBefore(at - 1))) || ((after === '.' || after === ':' || after === '@') && isWordCp(cpAt(at + form.length + 1)))) continue;
-      if (compound || before === '$' || before === '@' || (isLeadingSlash(at) && after !== '/')) return true;
+      if (compound || before === '$' || before === '@' || (isLeadingSlash(at) && after !== '/' && after !== '\\')) return true;
       const pre = adjacentPreWord(at);
       if (pre === 'skill' || pre === 'skills') return true;
       const post = adjacentPostWord(at + form.length);

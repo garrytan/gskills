@@ -82,9 +82,12 @@ export const SCHEMA_VERSION = 1;
 
 const MAX_PROHIB_CANDIDATES = 64;
 const MAX_PROHIB_DOC_INSPECTIONS = 4096;
-const PROHIB_TARGET_RE = /(?:(?:do\s+not|don['’]t|never|avoid|skip|without|no\s+need\s+to)\s+(?:(?:ever|also|automatically|silently|directly)\s+)?(?:(?:us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?|enable|activate|suggest|recommend|mention)\s+)?|(?:(?:rather\s+than|instead\s+of)\s+(?:just\s+)?|(?:[,;—–(]\s*|\b(?:and|or|nor)\s+)not\s+)(?:(?:us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?)\s+)?)(?:(?:the|a|an)\s+)?(?:skills?\s+)?[`"'‘’“”]?[$@\/]?([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)(?![\p{L}\p{N}_:@.\/\\-])/giu;
-const PROHIB_CHAIN_RE = /^(?:[ \t]+skills?)?(?:[ \t]*,[ \t]*(?:(?:or|nor|and)[ \t]+)?|[ \t]+(?:or|nor|and)[ \t]+)(?!(?:not|never|no|do|don['’]t|avoid|skip|without|rather|instead)\b)(?:(?:us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?|enable|activate|suggest|recommend|mention)[ \t]+)?(?:(?:the|a|an)[ \t]+)?(?:skills?[ \t]+)?[`"'‘’“”]?[$@\/]?([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)(?![\p{L}\p{N}_:@.\/\\-])/iu;
+const PROHIB_TARGET_RE = /(?:(?:do\s+not|don['’]t|never|avoid|skip|without|no\s+need\s+to)\s+(?:(?:ever|also|automatically|silently|directly)\s+)?(?:(?:us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?|enable|activate|suggest|recommend|mention)\s+)?|(?:(?:rather\s+than|instead\s+of)\s+(?:just\s+)?|(?:[,;—–(]\s*|\b(?:and|or|nor)\s+)not\s+(?:(?:via|with)\s+)?)(?:(?:us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?)\s+)?)(?:(?:the|a|an|this|that|my|your|any|our)\s+)?(?:(?:built-in|builtin|bundled|stock|local|custom|default)\s+)?(?:skills?\s+)?[`"'‘’“”]?[$@\/]?([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)(?![\p{L}\p{N}_:@.\/\\-])/giu;
+const PROHIB_CHAIN_RE = /^(?:[ \t]+skills?)?(?:[ \t]*,[ \t]*(?:(?:or|nor|and)[ \t]+)?|[ \t]+(?:or|nor|and)[ \t]+)(?!(?:not|never|no|do|don['’]t|avoid|skip|without|rather|instead)\b)(?:(?:us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?|enable|activate|suggest|recommend|mention)[ \t]+)?(?:(?:the|a|an|this|that|my|your|any|our)[ \t]+)?(?:(?:built-in|builtin|bundled|stock|local|custom|default)[ \t]+)?(?:skills?[ \t]+)?[`"'‘’“”]?[$@\/]?([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)(?![\p{L}\p{N}_:@.\/\\-])/iu;
 const PROHIB_QUOTED_RE = /(?:[`"]([$@\/]?[\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)[`"]|'([$@\/]?[\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)'|“([$@\/]?[\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)”|‘([$@\/]?[\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)’)/gu;
+const PROHIB_SIGIL_RE = /(?:^|[\s(,;'"`‘’“”—–.!?])[$@]([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)(?![\p{L}\p{N}_:@.\/\\-])/gu;
+const PROHIB_SKILL_POST_RE = /(?:^|[\s(,;'"`‘’“”—–.!?])[$@\/]?([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)(?![\p{L}\p{N}_:@.\/\\-])[`"'‘’“”]?[ \t]+skills?\b/giu;
+const PROHIB_SKILL_PRE_RE = /\bskills?[ \t]+[`"'‘’“”]?[$@\/]?([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)(?![\p{L}\p{N}_:@.\/\\-])/giu;
 const LOCAL_NEG_BEFORE_INVOKE_RE = /\b(?:not|never|no|without|avoid|skip|cannot|can['’]t|won['’]t|wouldn['’]t|shouldn['’]t|mustn['’]t|don['’]t|doesn['’]t|didn['’]t|refuse(?:s|d|ing)?|rather\s+than|instead\s+of)\b(?![^.;!?]*\b(?:but|actually|instead(?!\s+of)|however)\b)/i;
 
 function stripTrailingColonDot(raw: string): string {
@@ -151,6 +154,15 @@ export function extractProhibitedSkillIds(
     while ((qm = PROHIB_QUOTED_RE.exec(prohibNorm)) !== null) {
       const rawTok = (qm[1] ?? qm[2] ?? qm[3] ?? qm[4] ?? '').replace(/^[$@\/]/, '');
       addCand(rawTok);
+      if (prohibCands.length >= MAX_PROHIB_CANDIDATES) break;
+    }
+  }
+  for (const re of [PROHIB_SIGIL_RE, PROHIB_SKILL_POST_RE, PROHIB_SKILL_PRE_RE]) {
+    if (prohibCands.length >= MAX_PROHIB_CANDIDATES) break;
+    re.lastIndex = 0;
+    let sm: RegExpExecArray | null;
+    while ((sm = re.exec(prohibNorm)) !== null) {
+      addCand(sm[1] ?? '');
       if (prohibCands.length >= MAX_PROHIB_CANDIDATES) break;
     }
   }
@@ -271,18 +283,20 @@ export function extractProhibitedSkillIds(
       }
       return;
     }
-    const tok = candSet.has(dispLow)
-      ? dispLow
-      : candSet.has(idLow)
-        ? idLow
-        : candSet.has(nameLow)
-          ? nameLow
-          : (bareDisp && candSet.has(bareDisp) ? bareDisp : undefined)
-            ?? bareToTok.get(nameLow)
-            ?? (bareDisp ? bareToTok.get(bareDisp) : undefined)
-            ?? bareToTok.get(dispLow)
-            ?? bareToTok.get(idLow);
-    if (tok) addProhibitedMeta(pm, tok);
+    const matched = new Set<string>();
+    if (candSet.has(idLow)) matched.add(idLow);
+    if (candSet.has(dispLow)) matched.add(dispLow);
+    if (candSet.has(nameLow)) matched.add(nameLow);
+    if (bareDisp && candSet.has(bareDisp)) matched.add(bareDisp);
+    const bName = bareToTok.get(nameLow);
+    if (bName) matched.add(bName);
+    const bDisp = bareDisp ? bareToTok.get(bareDisp) : undefined;
+    if (bDisp) matched.add(bDisp);
+    const bDispFull = bareToTok.get(dispLow);
+    if (bDispFull) matched.add(bDispFull);
+    const bId = bareToTok.get(idLow);
+    if (bId) matched.add(bId);
+    for (const tok of matched) addProhibitedMeta(pm, tok);
   };
 
   for (let vIdx = 0; vIdx < views.length; vIdx++) {
@@ -1253,8 +1267,10 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       const canon = canonicalPluginSkillId(m);
       if (canon && seen.has(canon)) return;
       seen.add(x.id);
-      if (canon) seen.add(canon);
-      if (window.length < kEff && !excluded.has(x.id) && (!canon || !excluded.has(canon)) && (x.explicit || !m.dep) && !(others && m.aud) && MATCH_STRENGTHS.indexOf(strengthOf(x)) <= floor) window.push(x);
+      if (window.length < kEff && !excluded.has(x.id) && (!canon || !excluded.has(canon)) && (x.explicit || !m.dep) && !(others && m.aud) && MATCH_STRENGTHS.indexOf(strengthOf(x)) <= floor) {
+        if (canon) seen.add(canon);
+        window.push(x);
+      }
     };
     loaded.forEach((_, c) => {
       let checked = 0;
