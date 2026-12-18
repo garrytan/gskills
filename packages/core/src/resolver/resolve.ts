@@ -83,7 +83,7 @@ export const SCHEMA_VERSION = 1;
 const MAX_PROHIB_CANDIDATES = 64;
 const MAX_PROHIB_DOC_INSPECTIONS = 4096;
 const PROHIB_TARGET_RE = /(?:(?:do\s+not|don['’]t|never|avoid|skip|without|no\s+need\s+to)\s+(?:(?:ever|also|automatically|silently|directly)\s+)?(?:(?:us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?|enable|activate|suggest|recommend|mention)\s+)?|(?:(?:rather\s+than|instead\s+of)\s+(?:just\s+)?|[,;—–(]\s*not\s+)(?:(?:us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?)\s+)?)(?:(?:the|a|an)\s+)?(?:skills?\s+)?[`"'‘’“”]?[$@\/]?([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)/giu;
-const PROHIB_CHAIN_RE = /^(?:[ \t]*,[ \t]*(?:(?:or|nor|and)[ \t]+)?|[ \t]+(?:or|nor|and)[ \t]+)(?:(?:the|a|an)[ \t]+)?(?:skills?[ \t]+)?[`"'‘’“”]?[$@\/]?([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)/iu;
+const PROHIB_CHAIN_RE = /^(?:[ \t]*,[ \t]*(?:(?:or|nor|and)[ \t]+)?|[ \t]+(?:or|nor|and)[ \t]+)(?!(?:not|never|no|do|don['’]t|avoid|skip|without|rather|instead)\b)(?:(?:us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?|enable|activate|suggest|recommend|mention)[ \t]+)?(?:(?:the|a|an)[ \t]+)?(?:skills?[ \t]+)?[`"'‘’“”]?[$@\/]?([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)/iu;
 const PROHIB_QUOTED_RE = /(?:[`"]([$@\/]?[\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)[`"]|'([$@\/]?[\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)'|“([$@\/]?[\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)”|‘([$@\/]?[\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)’)/gu;
 const LOCAL_NEG_BEFORE_INVOKE_RE = /\b(?:not|never|no|without|avoid|skip|cannot|can['’]t|won['’]t|wouldn['’]t|shouldn['’]t|mustn['’]t|don['’]t|doesn['’]t|didn['’]t|refuse(?:s|d|ing)?|rather\s+than|instead\s+of)\b(?![^.;!?]*\b(?:but|actually|instead(?!\s+of)|however)\b)/i;
 
@@ -101,24 +101,6 @@ function stripTrailingColonDot(raw: string): string {
     end--;
   }
   return start === 0 && end === raw.length ? raw : raw.slice(start, end);
-}
-
-/** Whether a skill ID (raw, bare/gsk:/gsk@gsk-local:, or canonical plugin ID) matches the turn's prohibited set. */
-export function isProhibitedSkillId(id: string, prohibitedIds: ReadonlySet<string>): boolean {
-  if (prohibitedIds.size === 0) return false;
-  if (prohibitedIds.has(id)) return true;
-  if (id.startsWith('gsk@gsk-local:')) {
-    const slug = id.slice('gsk@gsk-local:'.length);
-    return Boolean(slug && (prohibitedIds.has(slug) || prohibitedIds.has(`gsk:${slug}`)));
-  }
-  if (id.startsWith('gsk:')) {
-    const slug = id.slice(4);
-    return Boolean(slug && (prohibitedIds.has(slug) || prohibitedIds.has(`gsk@gsk-local:${slug}`)));
-  }
-  if (!id.includes(':')) return prohibitedIds.has(`gsk:${id}`) || prohibitedIds.has(`gsk@gsk-local:${id}`);
-  const at = id.indexOf('@');
-  const col = id.indexOf(':');
-  return at > 0 && col > at && prohibitedIds.has(`${id.slice(0, at)}:${id.slice(col + 1)}`);
 }
 
 /**
@@ -184,7 +166,7 @@ export function extractProhibitedSkillIds(
     const esc = tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const trail = '(?=$|[\\s),;:\'"`‘’“”!?]|\\.(?=\\s|$))';
     // Leading '/<tok>' matches only at start of turn (matching rank.ts isLeadingSlash), not paths like "under /mermaid".
-    if (new RegExp('^[\\s,;—–.!?:\\-]*\\/' + esc + trail, 'i').test(posNorm)) return true;
+    if (new RegExp('^(?:|[\\s,;—–.!?:\\-]*[\\s,;—–!?:\\-])\\/' + esc + trail, 'i').test(posNorm)) return true;
     const posRe = new RegExp(
       '(?:^|[\\s(,;\'"`‘’“”—–.!?])(?:[$@]|(?:use|run|invoke|load|call|apply|skill)\\s+(?:the\\s+)?)[`"\'‘’“”]?'
       + esc
@@ -1442,9 +1424,9 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     };
 
     const composeExcluded = new Set([...input.exclude, ...prohibitedIds]);
-    const composePreloaded = new Set((opts.preloaded ?? []).filter(id => !isProhibitedSkillId(id, prohibitedIds)));
+    const composePreloaded = new Set((opts.preloaded ?? []).filter(id => !prohibitedIds.has(id)));
     const isProhibitedTarget = prohibitedIds.size > 0
-      ? (m: ReturnType<IndexReader['meta']>) => isProhibitedSkillId(m.id, prohibitedIds) || isProhibitedSkillId(displayPluginSkillId(m), prohibitedIds)
+      ? (m: ReturnType<IndexReader['meta']>) => prohibitedIds.has(m.id) || prohibitedIds.has(displayPluginSkillId(m))
       : undefined;
     if (!gated && !pick && !settings.compose.disabled && picked.length >= 2) {
       promoteComposingParents({

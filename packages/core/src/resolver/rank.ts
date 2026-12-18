@@ -135,6 +135,7 @@ export function mentionsSkillNormalized(text: string, id: string, name: string, 
   const cpAt = (idx: number): number | undefined => (idx < text.length ? text.codePointAt(idx) : undefined);
   const isLeadingSlash = (idx: number): boolean => {
     if (text[idx - 1] !== '/') return false;
+    if (idx >= 2 && (text[idx - 2] === '.' || text[idx - 2] === '/')) return false;
     for (let i = idx - 2; i >= 0; i--) if (!/[\s,;—–.!?:\-]/.test(text[i]!)) return false;
     return true;
   };
@@ -173,8 +174,8 @@ export function mentionsSkillNormalized(text: string, id: string, name: string, 
       const before = text[at - 1];
       const after = text[at + form.length];
       if (isWordCp(cpBefore(at)) || isWordCp(cpAt(at + form.length))) continue;
-      if (((before === '.' || before === ':') && isWordCp(cpBefore(at - 1))) || ((after === '.' || after === ':') && isWordCp(cpAt(at + form.length + 1)))) continue;
-      if (compound || before === '$' || before === '@' || isLeadingSlash(at)) return true;
+      if (((before === '.' || before === ':' || before === '@') && isWordCp(cpBefore(at - 1))) || ((after === '.' || after === ':' || after === '@') && isWordCp(cpAt(at + form.length + 1)))) continue;
+      if (compound || before === '$' || before === '@' || (isLeadingSlash(at) && after !== '/')) return true;
       const pre = adjacentPreWord(at);
       if (pre === 'skill' || pre === 'skills') return true;
       const post = adjacentPostWord(at + form.length);
@@ -220,7 +221,7 @@ export function extractSelectorCandidates(text: string): string[] {
     seen.add(tok);
     list.push(tok);
   };
-  const lead = /^[\s,;—–.!?:\-]*\/([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)/u.exec(text);
+  const lead = /^(?:|[\s,;—–.!?:\-]*[\s,;—–!?:\-])\/([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)(?!\/)/u.exec(text);
   if (lead) push(sigil, sigilSeen, clean(lead[1]).tok);
   const trimmedUse = trimStandaloneUse(text);
   const standaloneUse = /^(?:please\s+)?use\s+([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)$/u.exec(trimmedUse);

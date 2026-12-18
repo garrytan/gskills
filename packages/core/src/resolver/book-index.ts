@@ -52,7 +52,7 @@ import {
 import { readHeadRegular } from './fsutil.js';
 import { IndexReader } from './index-format.js';
 import { catalogFile, CLAUDE_PLUGINS_CATALOG } from './paths.js';
-import { extractProhibitedSkillIds, isProhibitedSkillId, MATCH_STRENGTHS, RESUGGEST_AFTER_TURNS, type MatchStrength, type Suggestion, type TurnOutput } from './resolve.js';
+import { extractProhibitedSkillIds, MATCH_STRENGTHS, RESUGGEST_AFTER_TURNS, type MatchStrength, type Suggestion, type TurnOutput } from './resolve.js';
 import { freshState, loadSession, type TurnDelta } from './session.js';
 import { lexTerms } from './tokenize.js';
 
@@ -1049,9 +1049,18 @@ export function applyBookIndexSurfacing(
       ...(bookSurfacing.excludedSkills ?? []),
       ...(params.hidden ?? []),
       ...(params.exclude ?? []),
-      ...prohibitedIds,
     ]) {
       if (typeof s === 'string' && s.trim()) matchDisabled.add(stripSkillPrefix(s));
+    }
+    if (prohibitedIds.size > 0) {
+      for (const info of opened.found.values()) {
+        const rawId = info.readerIndex !== undefined && info.docIndex !== undefined
+          ? opened.readers[info.readerIndex]?.meta(info.docIndex).id
+          : undefined;
+        if ((rawId && prohibitedIds.has(rawId)) || prohibitedIds.has(info.id)) {
+          matchDisabled.add(stripSkillPrefix(info.id));
+        }
+      }
     }
     const match = matchBookIndex(positivePrompt, index, {
       defaultStoreId: bookSurfacing.defaultStoreId,
@@ -1239,9 +1248,9 @@ export function applyBookIndexSurfacing(
           prohibitedIds.add(id);
         }
       }
-      const preloadedSet = new Set((params.preloaded ?? []).filter(id => !isProhibitedSkillId(id, prohibitedIds)));
+      const preloadedSet = new Set((params.preloaded ?? []).filter(id => !prohibitedIds.has(id)));
       const isProhibitedTarget = prohibitedIds.size > 0
-        ? (m: ReturnType<IndexReader['meta']>) => isProhibitedSkillId(m.id, prohibitedIds) || isProhibitedSkillId(displayPluginSkillId(m), prohibitedIds)
+        ? (m: ReturnType<IndexReader['meta']>) => prohibitedIds.has(m.id) || prohibitedIds.has(displayPluginSkillId(m))
         : undefined;
       const composeExcluded = new Set<string>();
       for (const s of [...(params.exclude ?? []), ...(bookSurfacing.excludedSkills ?? [])]) {

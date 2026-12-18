@@ -1284,3 +1284,159 @@ test('A10 Pass-1 hardening: @mkt preloaded override, full-index gsk@gsk-local + 
   assert.equal(rMktBookPre.output.compose?.groups[0]?.status, 'incomplete_required');
   assert.equal(rMktBookPre.output.compose?.groups[0]?.reason, 'compose_excluded');
 });
+
+test('A10 Pass-2 hardening: foreign marketplace isolation, non-gsk-local book depth-0 prohibition, relative-path slash guard, @ email/namespace boundary, and nested/repeated-verb prohibition chains', async (t) => {
+  // 1. p2/red-team#3, #4, #5 on standalone-style catalog
+  const dir = mkTmp(t, 'p2-rank-chain');
+  const host = runtime(dir);
+  const catJson = join(dir, 'skills.json');
+  writeFileSync(catJson, JSON.stringify([
+    { id: 'pdf', name: 'pdf', description: 'Render PDF documents.', triggers: ['make a pdf'], body: 'PDF', tok: 80 },
+    { id: 'mermaid', name: 'mermaid', description: 'Render mermaid architecture diagrams.', triggers: ['draw a diagram'], body: 'Mermaid', tok: 80 },
+    { id: 'excalidraw', name: 'excalidraw', description: 'Draw hand-drawn whiteboard architecture diagrams.', triggers: ['draw a diagram'], body: 'Excalidraw', tok: 80 },
+    { id: 'graphviz', name: 'graphviz', description: 'Render graphviz dot diagrams.', triggers: ['draw a diagram'], body: 'Graphviz', tok: 80 },
+    { id: 'acme@mkt1:my-tool', name: 'my-tool', namespace: 'acme', description: 'Acme marketplace tool.', triggers: ['acme tool'], body: 'Acme', tok: 80 },
+    { id: 'mkt1:my-tool', name: 'my-tool', namespace: 'mkt1', description: 'Unrelated mkt1 tool.', triggers: ['mkt1 tool'], body: 'Mkt1', tok: 80 },
+  ]));
+  await buildSkillIndex({ catalog: 'p2-cat', fromJson: catJson }, { runtime: host });
+
+  // p2/red-team#3: relative paths ./pdf/..., ../mermaid/..., /pdf/... never trigger leading-slash named match or cancel prohibition
+  for (const [msg, slug] of [
+    ['./pdf/report.pdf has a typo in line 3', 'pdf'],
+    ['../mermaid/diagram.mmd is broken', 'mermaid'],
+    ['/pdf/report.pdf needs a review', 'pdf'],
+  ]) {
+    const r = await resolveSkills({ message: msg, harness: 'codex' }, { runtime: host, catalogs: ['p2-cat'], offline: true });
+    assert.notEqual(r.output.suggestions.find(s => s.id === slug)?.match_strength, 'named', `relative/multi-segment path must not promote ${slug} to named for "${msg}"`);
+  }
+  const rRelCancel = await resolveSkills(
+    { message: "Don't use pdf; ./pdf is broken", harness: 'codex' },
+    { runtime: host, catalogs: ['p2-cat'], offline: true },
+  );
+  assert.ok(!rRelCancel.output.suggestions.some(s => s.id === 'pdf'), './pdf must not cancel prohibition of pdf');
+  const rSlashOk = await resolveSkills(
+    { message: "Don't use mermaid. /excalidraw", harness: 'codex' },
+    { runtime: host, catalogs: ['p2-cat'], offline: true },
+  );
+  assert.equal(rSlashOk.output.suggestions[0]?.id, 'excalidraw');
+  assert.equal(rSlashOk.output.suggestions[0]?.match_strength, 'named');
+
+  // p2/red-team#4: @ adjacent-word guard prevents acme@mkt1:my-tool -> mkt1:my-tool and alice@mermaid -> mermaid named leakage
+  const rAtMkt = await resolveSkills(
+    { message: 'use acme@mkt1:my-tool', harness: 'codex' },
+    { runtime: host, catalogs: ['p2-cat'], offline: true },
+  );
+  assert.notEqual(rAtMkt.output.suggestions.find(s => s.id === 'mkt1:my-tool')?.match_strength, 'named', 'use acme@mkt1:my-tool must never promote unrelated mkt1:my-tool to named');
+  const rEmail = await resolveSkills(
+    { message: 'Send an email to alice@mermaid about the status', harness: 'codex' },
+    { runtime: host, catalogs: ['p2-cat'], offline: true },
+  );
+  assert.notEqual(rEmail.output.suggestions.find(s => s.id === 'mermaid')?.match_strength, 'named', 'email alice@mermaid must not promote mermaid to named');
+  const rAtSigil = await resolveSkills(
+    { message: 'Use @mermaid', harness: 'codex' },
+    { runtime: host, catalogs: ['p2-cat'], offline: true },
+  );
+  assert.equal(rAtSigil.output.suggestions[0]?.id, 'mermaid');
+  assert.equal(rAtSigil.output.suggestions[0]?.match_strength, 'named');
+
+  // p2/red-team#5: parenthetical double-negations and repeated-verb coordinated chains ban BOTH targets
+  for (const msg of [
+    'Draw a hand-drawn architecture diagram (not mermaid, not excalidraw)',
+    'Draw a hand-drawn architecture diagram (not mermaid, skip excalidraw)',
+    "Don't use mermaid or use excalidraw. Draw a hand-drawn architecture diagram.",
+    "Don't use mermaid, or invoke excalidraw. Draw a hand-drawn architecture diagram.",
+  ]) {
+    const r = await resolveSkills({ message: msg, harness: 'codex' }, { runtime: host, catalogs: ['p2-cat'], offline: true });
+    assert.ok(!r.output.suggestions.some(s => s.id === 'mermaid'), `mermaid must be banned for "${msg}"`);
+    assert.ok(!r.output.suggestions.some(s => s.id === 'excalidraw'), `excalidraw must be banned for "${msg}"`);
+    assert.ok(r.output.suggestions.some(s => s.id === 'graphviz'), `graphviz must stay eligible for "${msg}"`);
+  }
+
+  // 2. p2/specialist-batched#1/#2 + p2/red-team#1 (both alphabetical orderings) + p2/red-team#2 (non-gsk-local depth-0 book prohibition)
+  const mkGskPair = async (label, otherMkt) => {
+    const d = mkTmp(t, label);
+    const h = runtime(d);
+    const cDir = join(d, '.claude');
+    const otherRoot = join(cDir, 'plugins', 'cache', otherMkt, 'gsk', '1.0.0');
+    const localRoot = join(cDir, 'plugins', 'cache', 'gsk-local', 'gsk', '1.0.0');
+    writeSkill(join(otherRoot, 'skills'), 'stock-guide', { description: `Other marketplace ${otherMkt} stock guide.` });
+    writeSkill(join(otherRoot, 'skills'), 'foundry-guide', {
+      description: 'Foundry lithographic deck guide composing stock-guide.',
+      triggers: ['build lithographic deck'],
+      composes: [{ skill: 'stock-guide', mode: 'required' }],
+    });
+    writeSkill(join(localRoot, 'skills'), 'stock-guide', { description: 'Local bundled stock guide.' });
+    writeSkill(join(localRoot, 'skills'), 'foundry-guide', { description: 'Local bundled foundry guide.' });
+    writeFileSync(join(cDir, 'settings.json'), JSON.stringify({
+      enabledPlugins: { [`gsk@${otherMkt}`]: true, 'gsk@gsk-local': true },
+    }));
+    writeFileSync(join(cDir, 'plugins', 'installed_plugins.json'), JSON.stringify({
+      version: 2,
+      plugins: {
+        [`gsk@${otherMkt}`]: [{ scope: 'user', installPath: otherRoot, version: '1.0.0' }],
+        'gsk@gsk-local': [{ scope: 'user', installPath: localRoot, version: '1.0.0' }],
+      },
+    }));
+    await buildSkillIndex({ catalog: 'claude-code-plugins', claudePlugins: cDir, harness: 'claude-code' }, { runtime: h });
+    const store = join(h.paths.stateRoot, 'books', 'state', 'default');
+    mkdirSync(store, { recursive: true });
+    writeFileSync(join(store, 'book-index.json'), JSON.stringify({
+      store_id: 'default',
+      books: [
+        { shelf_slug: 'foundry-book', title: 'Foundry Lithographic Deck Guide', visibility: 'public', sensitivity: 'public', concepts: ['lithographic', 'foundrydeck'], skill_slug: 'foundry-guide' },
+      ],
+    }));
+    return h;
+  };
+
+  const baseBookGate = (h) => ({
+    enabled: true,
+    reason: null,
+    activeStoreId: null,
+    defaultStoreId: 'default',
+    booksStateRoots: [h.paths.stateRoot],
+    disabledSkills: [],
+    audience: 'owner',
+    initiativeLevel: 2,
+  });
+
+  // Case (a): gsk@aaa-other sorts BEFORE gsk@gsk-local -> prohibiting gsk@gsk-local:stock-guide must NOT block active gsk@aaa-other:stock-guide
+  const hostA = await mkGskPair('p2-aaa', 'aaa-other');
+  const rResA = await resolveSkills(
+    { message: "Don't use gsk@gsk-local:stock-guide; build lithographic deck", harness: 'claude-code' },
+    { runtime: hostA, catalogs: ['claude-code-plugins'], disabledClaudePlugins: ['gsk@gsk-local'], offline: true },
+  );
+  assert.equal(rResA.output.compose?.groups[0]?.status, 'runnable', 'gsk@aaa-other compose must stay runnable when only gsk@gsk-local is prohibited');
+
+  const emptyA = await resolveSkills({ message: 'unrelated qqqq', harness: 'claude-code', session_id: 'bk-a' }, { runtime: hostA, catalogs: ['claude-code-plugins'], offline: true });
+  const rBookA = applyBookIndexSurfacing(emptyA.output, emptyA.pending, {
+    stateRoot: hostA.paths.stateRoot,
+    runtime: hostA,
+    prompt: "Don't use gsk@gsk-local:stock-guide; lithographic foundrydeck guide",
+    harness: 'claude-code',
+    catalogs: ['claude-code-plugins'],
+    disabledClaudePlugins: ['gsk@gsk-local'],
+    bookSurfacing: baseBookGate(hostA),
+  });
+  assert.equal(rBookA.output.compose?.groups[0]?.status, 'runnable', 'book-index gsk@aaa-other compose must stay runnable when only gsk@gsk-local is prohibited');
+
+  // Case (b): gsk@zzz-other sorts AFTER gsk@gsk-local -> preloaded=['gsk:stock-guide'] + exclude=['gsk:stock-guide'] must stay runnable, AND prohibiting gsk@zzz-other:foundry-guide suppresses depth-0 book
+  const hostZ = await mkGskPair('p2-zzz', 'zzz-other');
+  const rResZ = await resolveSkills(
+    { message: "Don't use gsk@gsk-local:stock-guide; build lithographic deck", exclude: ['gsk:stock-guide'], harness: 'claude-code' },
+    { runtime: hostZ, catalogs: ['claude-code-plugins'], disabledClaudePlugins: ['gsk@gsk-local'], preloaded: ['gsk:stock-guide'], offline: true },
+  );
+  assert.equal(rResZ.output.compose?.groups[0]?.status, 'runnable', 'gsk@zzz-other with canonical preloaded+exclude must stay runnable when only gsk@gsk-local is prohibited');
+
+  const emptyZ = await resolveSkills({ message: 'unrelated qqqq', harness: 'claude-code', session_id: 'bk-z' }, { runtime: hostZ, catalogs: ['claude-code-plugins'], offline: true });
+  const rBookZProhib = applyBookIndexSurfacing(emptyZ.output, emptyZ.pending, {
+    stateRoot: hostZ.paths.stateRoot,
+    runtime: hostZ,
+    prompt: "Don't use gsk@zzz-other:foundry-guide; lithographic foundrydeck guide",
+    harness: 'claude-code',
+    catalogs: ['claude-code-plugins'],
+    disabledClaudePlugins: ['gsk@gsk-local'],
+    bookSurfacing: baseBookGate(hostZ),
+  });
+  assert.equal(rBookZProhib.output.suggestions.length, 0, 'explicitly prohibiting disambiguated gsk@zzz-other:foundry-guide must suppress depth-0 book suggestion');
+});
