@@ -12,7 +12,9 @@ import { appendDailyLog } from './daily-log.js';
 import { logsDir } from './paths.js';
 import { openCatalog, type CatalogHandle } from './handle.js';
 import { MATCH_STRENGTHS, type MatchStrength } from './limits.js';
+import { isHostShadowedId, isTrustedHostShadowedSkill } from './host-shadowed.js';
 import { catalogSkills, parsePins, sessionStartPinnedBlock, type PinnedBlock } from './pinned-block.js';
+import { expandStockSkillIds } from './sources.js';
 import type { TurnOutput } from './resolve.js';
 import { commitSessionAsync, resetSession, sessionKey, type TurnDelta } from './session.js';
 
@@ -221,7 +223,7 @@ function readSkillBounded(realSkillPath: string, maxBytes: number): { ok: true; 
 }
 
 function handleKey(catalogs: readonly string[], runtime: HostRuntimeData): string {
-  return JSON.stringify([catalogs, runtime.paths.stateRoot, runtime.paths.configFile, runtime.pathRouted ?? null, runtime.hiddenSkills ?? null]);
+  return JSON.stringify([catalogs, runtime.paths.stateRoot, runtime.paths.configFile, runtime.pathRouted ?? null, runtime.hiddenSkills ?? null, runtime.hostShadowedSkills ?? null, runtime.hostShadowedReasons ?? null]);
 }
 
 export function startInprocWorker(adapters: HostAdapters = {}): void {
@@ -341,7 +343,7 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
           h,
           parsePins(req.pins),
           rt.paths.claudeUserSkillsDir,
-          { pathRouted: effectivePathRouted(h, rt), ...(defaultCatalogs[0] ? { catalog: defaultCatalogs[0] } : {}) },
+          { pathRouted: effectivePathRouted(h, rt), ...(defaultCatalogs[0] ? { catalog: defaultCatalogs[0] } : {}), ...(rt.hostShadowedSkills?.length ? { hostShadowed: rt.hostShadowedSkills } : {}) },
         );
         port.postMessage({ ...base, ok: true, pinned } satisfies InprocWorkerResponse);
         return;
@@ -380,20 +382,6 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
           } satisfies InprocWorkerResponse);
           return;
         }
-        const hiddenSet = new Set([...(req.hidden ?? []), ...(rt.hiddenSkills ?? [])]);
-        if (hiddenSet.has(rawId)) {
-          port.postMessage({
-            ...base,
-            ok: true,
-            skillRead: {
-              ok: false,
-              code: 'GSKILLS_READ_HIDDEN',
-              error: `Skill "${rawId}" is disabled or hidden for this agent.`,
-              hint: 'Use only skills listed in <relevant_skills> for this turn, or re-enable the skill with gskills skills on.',
-            },
-          } satisfies InprocWorkerResponse);
-          return;
-        }
         if (req.authorizedIds && !req.authorizedIds.includes(rawId)) {
           port.postMessage({
             ...base,
@@ -407,25 +395,66 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
           } satisfies InprocWorkerResponse);
           return;
         }
+        const hiddenSet = expandStockSkillIds([...(req.hidden ?? []), ...(rt.hiddenSkills ?? [])]);
+        const hostShadowedSet = expandStockSkillIds(rt.hostShadowedSkills);
+        const isHiddenRaw = isHostShadowedId(rawId, hiddenSet);
         const others = req.audience !== 'owner';
+        const replyHidden = () => {
+          port.postMessage({
+            ...base,
+            ok: true,
+            skillRead: {
+              ok: false,
+              code: 'GSKILLS_READ_HIDDEN',
+              error: `Skill "${rawId}" is disabled or hidden for this agent.`,
+              hint: 'Use only skills listed in <relevant_skills> for this turn, or re-enable the skill with gskills skills on.',
+            },
+          } satisfies InprocWorkerResponse);
+        };
+        if (!others && isHiddenRaw) {
+          replyHidden();
+          return;
+        }
         let foundPath: string | null = null;
+        let foundCanon: string | null = null;
         let isOwnerOnly = false;
+        let isShadowedMatch = false;
+        let shadowedFallback: { path: string; canon: string | null; ownerOnly: boolean } | null = null;
         let audiencesMissing = false;
         for (const cat of cats) {
-          if (others) {
-            const rc = readReceipt(rt.paths.stateRoot, cat);
-            if (!rc || rc.catalog.audiences !== 1) {
-              audiencesMissing = true;
-              continue;
-            }
+          const rc = readReceipt(rt.paths.stateRoot, cat);
+          if (others && (!rc || rc.catalog.audiences !== 1)) {
+            audiencesMissing = true;
+            continue;
           }
           const catData = catalogSkills(rt.paths.stateRoot, cat);
           if (!catData) continue;
           if (catData.paths.has(rawId)) {
-            foundPath = catData.paths.get(rawId) || '';
-            isOwnerOnly = catData.ownerOnly.has(rawId);
+            const cPath = catData.paths.get(rawId) || '';
+            const cCanon = catData.canonicalIds.get(rawId) ?? null;
+            const cMeta = catData.metas.get(rawId) ?? null;
+            const cOwnerOnly = catData.ownerOnly.has(rawId);
+            const cHostShadowed = cMeta
+              ? isTrustedHostShadowedSkill(cMeta, rc ? { name: cat, receipt: rc } : null, hostShadowedSet, [rawId, cCanon])
+              : isHostShadowedId(rawId, hostShadowedSet);
+            if (cHostShadowed) {
+              if (!shadowedFallback) {
+                shadowedFallback = { path: cPath, canon: cCanon, ownerOnly: cOwnerOnly };
+              }
+              continue;
+            }
+            foundPath = cPath;
+            foundCanon = cCanon;
+            isOwnerOnly = cOwnerOnly;
+            isShadowedMatch = false;
             break;
           }
+        }
+        if (foundPath === null && shadowedFallback) {
+          foundPath = shadowedFallback.path;
+          foundCanon = shadowedFallback.canon;
+          isOwnerOnly = shadowedFallback.ownerOnly;
+          isShadowedMatch = true;
         }
         if (foundPath === null && audiencesMissing) {
           port.postMessage({
@@ -441,6 +470,10 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
           return;
         }
         if (foundPath === null) {
+          if (!others && isHostShadowedId(rawId, hostShadowedSet)) {
+            replyHidden();
+            return;
+          }
           port.postMessage({
             ...base,
             ok: true,
@@ -464,6 +497,11 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
               hint: 'Continue without this owner-only skill, or run the task in a verified owner-private session.',
             },
           } satisfies InprocWorkerResponse);
+          return;
+        }
+        const isHiddenMatch = isHiddenRaw || isHostShadowedId(foundCanon, hiddenSet);
+        if (!others && (isHiddenMatch || isShadowedMatch)) {
+          replyHidden();
           return;
         }
         let realRoot: string;
@@ -537,6 +575,10 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
             } satisfies InprocWorkerResponse);
             return;
           }
+          if (isHiddenMatch || isShadowedMatch) {
+            replyHidden();
+            return;
+          }
         }
         const now = new Date();
         const sid = typeof req.sessionId === 'string' && req.sessionId.trim() ? req.sessionId.trim() : null;
@@ -571,9 +613,12 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
         const rt = req.runtime ?? defaultRuntime;
         const h = req.harness ?? defaultHarness;
         const cats = req.catalogs ?? defaultCatalogs;
+        const expandedHidden = expandStockSkillIds([...(req.hiddenIds ?? []), ...(rt.hiddenSkills ?? [])]);
+        const expandedHostShadowed = expandStockSkillIds(rt.hostShadowedSkills);
         const res = await recordPathSkillActivation(rt.paths.stateRoot, h, cats, req.event, {
           authorizedIds: req.authorizedIds ? new Set(req.authorizedIds) : undefined,
-          hiddenIds: req.hiddenIds ? new Set(req.hiddenIds) : (rt.hiddenSkills?.length ? new Set(rt.hiddenSkills) : undefined),
+          hiddenIds: expandedHidden.size ? expandedHidden : undefined,
+          hostShadowedIds: expandedHostShadowed.size ? expandedHostShadowed : undefined,
           sessionSeen,
         });
         port.postMessage({ ...base, ok: true, activated: res } satisfies InprocWorkerResponse);
@@ -602,14 +647,14 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
       const shadowOutput = r.shadowOutput;
       let pending = req.shadow ? null : (r.pending ?? null);
 
-      if (req.bookSurfacing?.enabled) {
+      if (req.bookSurfacing?.enabled && req.audience !== 'others') {
         const remainingMs = req.deadlineMs - (performance.now() - t0);
         if (remainingMs >= 5) {
           try {
             const turnInput = req.input as { message?: unknown; harness?: unknown; exclude?: unknown; min_match_strength?: unknown } | null;
             const prompt = typeof turnInput?.message === 'string' ? turnInput.message : '';
             const harness = (typeof turnInput?.harness === 'string' ? turnInput.harness : defaultHarness) as Harness;
-            const pathRouted = effectivePathRouted(harness, rt);
+            const pathRouted = req.pathRouted ?? effectivePathRouted(harness, rt);
             const exclude = Array.isArray(turnInput?.exclude)
               ? turnInput.exclude.filter((x): x is string => typeof x === 'string')
               : undefined;
@@ -625,8 +670,10 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
               harness,
               catalogs: cats,
               pathRouted,
+              ...(req.readRoot !== undefined ? { readRoot: req.readRoot } : {}),
+              ...(req.loadHint !== undefined ? { loadHint: req.loadHint } : {}),
               exclude,
-              hidden: rt.hiddenSkills,
+              hidden: [...(req.hidden ?? []), ...(rt.hiddenSkills ?? [])],
               preloaded: req.preloaded,
               minMatchStrength,
               deadlineMs: Math.max(1, remainingMs - 2),

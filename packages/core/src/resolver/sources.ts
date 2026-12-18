@@ -1217,6 +1217,26 @@ export function displayPluginSkillId(meta: DisabledPluginMetaView): string {
   return canonicalPluginSkillId(meta) ?? meta.id;
 }
 
+/** Expand stock/plugin skill IDs into raw, canonical `ns:slug`, and bare/`gsk:` aliases for consistent matching. */
+export function expandStockSkillIds(items?: Iterable<string> | null): Set<string> {
+  const set = new Set<string>();
+  if (!items) return set;
+  for (const s of items) {
+    if (typeof s !== 'string') continue;
+    const t = s.trim();
+    if (!t) continue;
+    set.add(t);
+    const sc = canonicalPluginSkillId({ id: t, name: '' });
+    if (sc) {
+      set.add(sc);
+      if (sc.startsWith('gsk:')) set.add(sc.slice(4));
+    }
+    if (t.startsWith('gsk:')) set.add(t.slice(4));
+    else if (!t.includes(':')) set.add(`gsk:${t}`);
+  }
+  return set;
+}
+
 /** True when a marketplace-disambiguated plugin sibling is shadowed by an enabled earlier sibling of the same canonical `ns:slug`. */
 export function isShadowedByLivePluginSibling(
   catalog: DisabledPluginCatalogView,

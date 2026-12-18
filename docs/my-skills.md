@@ -237,6 +237,14 @@ gskills reconcile status --root ./extra-skills --json         # include an extra
 | `7` | Mid-scan change to `app`, manifest, or journal (`GSKILLS_RECONCILE_STALE`). |
 | `1` | gskills is not installed (`GSKILLS_NOT_INSTALLED`) or hit an unexpected read-only error (`GSKILLS_RECONCILE_UNEXPECTED`). |
 
+## Host-shadowed skills (`compose_host_shadowed`)
+
+When you keep a personal skill folder with the same name as a stock gskills skill in a harness's own folder, the resolver suppresses the stock duplicate on that host (`hostShadowedSkills`) so your personal skill is not overridden. A personal copy is never treated as a substitute for a stock skill's required `composes:` prerequisite: if another skill requires that stock helper, the resolver marks the parent `incomplete_required` with reason `compose_host_shadowed` and prints a runnable recovery command:
+
+- **Stock copy installed (multi-host install):** move or rename your personal folder outside host discovery, then run `gskills skills index build --catalog <catalog>`.
+- **Stock copy skipped at single-host install:** move or rename your personal folder outside host discovery, then run `gskills sync` to restore the stock helper and refresh the catalog.
+- Keeping your personal folder requires no action; the parent skill simply does not run with the stock helper. On non-owner turns (`audience: 'others'`), shadowed skill IDs and paths are redacted (`unavailable_prerequisite`).
+
 ## Error codes
 
 See [ERRORS.md](../lib/install/ERRORS.md) for every `GSKILLS_MINE_*` error code, exit status, and recovery step.

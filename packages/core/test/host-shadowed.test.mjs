@@ -1,0 +1,1607 @@
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Readable } from 'node:stream';
+import test from 'node:test';
+import {
+  PERMANENT_COMPOSE_DEFECTS,
+  RESOLVER_FEATURES,
+  buildSkillIndex,
+  composeHostShadowedFix,
+  createInprocResolverWorker,
+  expandComposedSkills,
+  resolveClaudeSkillActivation,
+  resolveSkills,
+} from '@gskills/core/resolver';
+import { recordPathSkillActivation } from '@gskills/core/hooks';
+import { runSkillResolverLane } from '@gskills/core/hook-lane';
+import {
+  __setEmbedTransportForTests,
+  __setPickerTransportForTests,
+  __setVectorFloorForTests,
+} from '@gskills/core/testing';
+import { applyBookIndexSurfacing, readBookSurfacingGate } from '../dist/resolver/book-index.js';
+import { renderPinnedBlock, sessionStartPinnedBlock } from '../dist/resolver/pinned-block.js';
+import { openCatalogIndex } from '../dist/resolver/resolve.js';
+import { runtime } from './runtime.mjs';
+
+function mkTmp(t, label) {
+  const dir = mkdtempSync(join(tmpdir(), `gskills-a07-${label}-`));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }));
+  return dir;
+}
+
+function writeSkill(root, slug, opts = {}) {
+  const dir = join(root, slug);
+  mkdirSync(dir, { recursive: true });
+  const lines = [
+    '---',
+    `name: ${opts.name ?? slug}`,
+    `description: ${JSON.stringify(opts.description ?? `Helper skill ${slug}.`)}`,
+  ];
+  if (opts.triggers?.length) {
+    lines.push('triggers:');
+    for (const tr of opts.triggers) lines.push(`  - ${JSON.stringify(tr)}`);
+  }
+  if (opts.composes?.length) {
+    lines.push('composes:');
+    for (const c of opts.composes) {
+      if (typeof c === 'string') {
+        lines.push(`  - ${c}`);
+      } else {
+        lines.push(`  - skill: ${c.skill}`);
+        if (c.mode) lines.push(`    mode: ${c.mode}`);
+        if (c.role) lines.push(`    role: ${JSON.stringify(c.role)}`);
+      }
+    }
+  }
+  if (opts.audience) lines.push(`audience: ${opts.audience}`);
+  if (opts.extraFrontmatter?.length) lines.push(...opts.extraFrontmatter);
+  lines.push('---', '', `# ${slug}`, '', opts.body ?? `Instructions for ${slug}.`);
+  writeFileSync(join(dir, 'SKILL.md'), lines.join('\n'));
+  return join(dir, 'SKILL.md');
+}
+
+test('hostShadowedSkills suppresses stock duplicates per host and emits incomplete_required + compose_host_shadowed with branching runnable fixes and non-owner redaction', async (t) => {
+  assert.ok(PERMANENT_COMPOSE_DEFECTS.has('compose_host_shadowed'));
+  assert.ok(RESOLVER_FEATURES.includes('host_shadowed'));
+
+  const dir = mkTmp(t, 'shadow');
+  const skillsDir = join(dir, 'skills');
+  writeSkill(skillsDir, 'deck-builder', {
+    description: 'Build an executive presentation deck with visual design rules.',
+    triggers: ['build executive deck'],
+    composes: [
+      { skill: 'design-guide', mode: 'required', role: 'layout typography rules' },
+      { skill: 'optional-polish', mode: 'optional', role: 'extra polish' },
+    ],
+  });
+  writeSkill(skillsDir, 'design-guide', {
+    description: 'Visual typography and layout standards for slide decks.',
+    triggers: ['apply design guide'],
+  });
+  writeSkill(skillsDir, 'optional-polish', {
+    description: 'Optional color harmony polish.',
+    triggers: ['color harmony polish'],
+  });
+  writeSkill(skillsDir, 'standalone-only-parent', {
+    description: 'Assemble quarterly board memo from templates.',
+    triggers: ['assemble quarterly board memo'],
+    composes: [{ skill: 'skipped-stock-helper', mode: 'required', role: 'stock template helper' }],
+  });
+  writeSkill(skillsDir, 'standalone-ok', {
+    description: 'Standalone helper with no shadowed prerequisites.',
+    triggers: ['run standalone ok'],
+  });
+  const baseHost = runtime(dir);
+  await buildSkillIndex({ catalog: 'codex-user', dirs: [skillsDir], harness: 'codex' }, { runtime: baseHost });
+
+  // 1. Direct primary + pin suppression on shadowed host (while unshadowed host still sees stock)
+  const shadowedHost = {
+    ...baseHost,
+    rebuildCommandPrefix: ['gskills'],
+    hostShadowedSkills: ['design-guide', 'optional-polish', 'skipped-stock-helper'],
+    hostShadowedReasons: {
+      'design-guide': { stockInstalled: true, catalog: 'codex-user', harness: 'codex' },
+      'skipped-stock-helper': { stockInstalled: false, catalog: 'codex-user', harness: 'codex' },
+    },
+  };
+  const unshadowedRes = await resolveSkills({ message: 'apply design guide', harness: 'codex' }, { runtime: baseHost, catalogs: ['codex-user'], offline: true });
+  assert.equal(unshadowedRes.output.suggestions[0]?.id, 'design-guide');
+
+  const shadowedPrimary = await resolveSkills({ message: 'apply design guide', harness: 'codex' }, { runtime: shadowedHost, catalogs: ['codex-user'], offline: true });
+  assert.ok(!shadowedPrimary.output.suggestions.some(s => s.id === 'design-guide'), 'stock duplicate suppressed on shadowed host');
+
+  const standaloneInComp = await resolveSkills({ message: 'run standalone ok', harness: 'codex' }, { runtime: baseHost, catalogs: ['codex-user'], offline: true });
+  assert.equal(standaloneInComp.output.suggestions[0]?.id, 'standalone-ok');
+  assert.deepEqual(standaloneInComp.output.compose?.groups[0], { primary: 'standalone-ok', status: 'runnable', required_children: [], optional_children: [] });
+
+  const pinsShadowed = sessionStartPinnedBlock(
+    baseHost.paths.stateRoot,
+    'codex',
+    [{ name: 'design-guide' }, { name: 'deck-builder' }, { name: 'standalone-ok' }],
+    baseHost.paths.claudeUserSkillsDir,
+    { catalog: 'codex-user', hostShadowed: shadowedHost.hostShadowedSkills },
+  );
+  assert.deepEqual(pinsShadowed.ids, ['standalone-ok'], 'shadowed skill and parent requiring shadowed stock dep are both withheld from SessionStart pins');
+
+  // renderPinnedBlock redacts shadowed deps on non-owner turns while keeping unrelated plugin namespaces intact
+  const convPins = renderPinnedBlock(
+    [{ name: 'deck-builder' }, { name: 'acme:deck' }, { name: 'standalone-ok' }],
+    {
+      harness: 'openclaw',
+      known: new Set(['deck-builder', 'acme:deck', 'standalone-ok']),
+      pinClass: 'conversation',
+      hostShadowed: new Set(['design-guide']),
+      composes: new Map([['deck-builder', ['design-guide']], ['acme:deck', ['design-guide']]]),
+      requiredComposes: new Map([['deck-builder', ['design-guide']], ['acme:deck', ['design-guide']]]),
+    },
+  );
+  assert.deepEqual(convPins.ids, ['acme:deck', 'standalone-ok']);
+  assert.ok(convPins.block.includes('acme:deck'), 'unrelated plugin namespace pin stays runnable');
+  assert.ok(!convPins.block.includes('deck-builder'), 'stock parent requiring shadowed dep is withheld from pinned block');
+
+  // Optional shadowed dep is redacted from visible pin composes even when requiredComposes is omitted
+  const optPins = renderPinnedBlock(
+    [{ name: 'opt-pin' }],
+    {
+      harness: 'openclaw',
+      known: new Set(['opt-pin', 'design-guide']),
+      pinClass: 'conversation',
+      hostShadowed: new Set(['design-guide']),
+      composes: new Map([['opt-pin', ['design-guide']]]),
+    },
+  );
+  assert.deepEqual(optPins.ids, ['opt-pin'], 'pin with only optional shadowed dep stays visible');
+  assert.ok(!optPins.block.includes('design-guide'), 'optional shadowed dep is redacted from composes list');
+
+  // Transitive required shadowed deps, non-gsk own-ns vs fallback, portable gsk: traversal, and same-ns leaf stop
+  const transPins = renderPinnedBlock(
+    [{ name: 'top-parent' }, { name: 'acme:own-ns-parent' }],
+    {
+      harness: 'openclaw',
+      known: new Set(['top-parent', 'mid-helper', 'design-guide', 'acme:own-ns-parent', 'acme:design-guide']),
+      pinClass: 'conversation',
+      hostShadowed: new Set(['design-guide']),
+      requiredComposes: new Map([
+        ['top-parent', ['mid-helper']],
+        ['mid-helper', ['design-guide']],
+        ['acme:own-ns-parent', ['design-guide']],
+      ]),
+    },
+  );
+  assert.ok(!transPins.ids.includes('top-parent'), 'depth-2 transitive required shadowed dep withholds top-parent');
+  assert.ok(transPins.ids.includes('acme:own-ns-parent'), 'non-gsk parent with own-ns target stays visible');
+
+  const fallbackOnlyPins = renderPinnedBlock(
+    [{ name: 'acme:fallback-parent' }],
+    {
+      harness: 'openclaw',
+      known: new Set(['acme:fallback-parent', 'design-guide']),
+      pinClass: 'conversation',
+      hostShadowed: new Set(['design-guide']),
+      requiredComposes: new Map([['acme:fallback-parent', ['design-guide']]]),
+    },
+  );
+  assert.deepEqual(fallbackOnlyPins.ids, [], 'non-gsk parent falling back to shadowed bare stock dep is withheld');
+
+  const pinPortable = renderPinnedBlock(
+    [{ name: 'top-parent' }],
+    {
+      harness: 'codex',
+      known: new Set(['top-parent', 'mid-helper', 'design-guide']),
+      hostShadowed: new Set(['design-guide']),
+      requiredComposes: new Map([['top-parent', ['gsk:mid-helper']], ['mid-helper', ['design-guide']]]),
+    },
+  );
+  assert.deepEqual(pinPortable.ids, [], 'portable gsk:mid-helper on bare catalog must traverse mid-helper');
+
+  const pinSameNsLeaf = renderPinnedBlock(
+    [{ name: 'acme:top' }],
+    {
+      harness: 'codex',
+      known: new Set(['acme:top', 'acme:mid', 'mid', 'design-guide']),
+      hostShadowed: new Set(['design-guide']),
+      requiredComposes: new Map([['acme:top', ['mid']], ['mid', ['design-guide']]]),
+    },
+  );
+  assert.deepEqual(pinSameNsLeaf.ids, ['acme:top'], 'same-ns leaf acme:mid must not fall through to unrelated bare mid');
+
+  // 2. Branch (i): stock installed in catalog but host-shadowed -> incomplete_required + compose_host_shadowed + index build fix
+  const branch1 = await resolveSkills(
+    { message: 'build executive deck', harness: 'codex' },
+    { runtime: shadowedHost, catalogs: ['codex-user'], offline: true },
+  );
+  assert.equal(branch1.output.compose?.groups[0]?.status, 'incomplete_required');
+  assert.equal(branch1.output.compose?.groups[0]?.reason, 'compose_host_shadowed');
+  assert.ok(branch1.output.compose?.groups[0]?.fix?.includes('gskills skills index build --catalog codex-user'));
+  assert.ok(branch1.output.block.includes('incomplete_required: "design-guide" reason: "compose_host_shadowed"'));
+  assert.ok(!branch1.output.suggestions.some(s => s.id === 'design-guide'), 'personal copy must never satisfy stock prerequisite');
+
+  // 3. Branch (ii): stock skipped at single-host install (absent from index) -> incomplete_required + compose_host_shadowed + gskills sync fix
+  const branch2 = await resolveSkills(
+    { message: 'assemble quarterly board memo', harness: 'codex' },
+    { runtime: shadowedHost, catalogs: ['codex-user'], offline: true },
+  );
+  assert.equal(branch2.output.compose?.groups[0]?.status, 'incomplete_required');
+  assert.equal(branch2.output.compose?.groups[0]?.reason, 'compose_host_shadowed');
+  assert.ok(branch2.output.compose?.groups[0]?.fix?.includes('gskills sync'));
+  assert.ok(!branch2.output.compose?.groups[0]?.fix?.includes('gskills add <set>'));
+
+  // 4. Non-owner redaction (audience: 'others') hides personal skill ID & catalog name
+  const nonOwner = await resolveSkills(
+    { message: 'build executive deck', harness: 'openclaw' },
+    { runtime: shadowedHost, catalogs: ['codex-user'], offline: true, audience: 'others' },
+  );
+  assert.equal(nonOwner.output.compose?.groups[0]?.status, 'incomplete_required');
+  assert.equal(nonOwner.output.compose?.groups[0]?.reason, 'compose_host_shadowed');
+  const shadowDiag = nonOwner.output.compose?.diagnostics.find(d => d.code === 'compose_host_shadowed');
+  assert.equal(shadowDiag?.child, undefined, 'non-owner diagnostic must omit shadowed skill ID');
+  assert.ok(!nonOwner.output.block.includes('design-guide'), 'non-owner block must not disclose shadowed skill ID');
+  assert.ok(nonOwner.output.block.includes('unavailable_prerequisite'));
+  assert.equal(composeHostShadowedFix(undefined), 'this prerequisite is shadowed by a local skill in the current host configuration');
+  const gbrainFixSkipped = composeHostShadowedFix('skipped-stock-helper', { stockInstalled: false, cliPrefix: ['gbrain'] });
+  assert.ok(gbrainFixSkipped.includes('gskills sync') && !gbrainFixSkipped.includes('gbrain sync'));
+  const gbrainFixInstalled = composeHostShadowedFix('design-guide', { stockInstalled: true, catalog: 'codex-user', cliPrefix: ['gbrain'] });
+  assert.ok(gbrainFixInstalled.includes('gbrain skills index build --catalog codex-user'));
+
+  // 5. Cross-namespace plugin composition stays runnable when stock slug is shadowed (and missing bare ref stays compose_missing)
+  const nsJson = join(dir, 'ns-skills.json');
+  writeFileSync(nsJson, JSON.stringify([
+    { id: 'acme:design-guide', name: 'design-guide', namespace: 'acme', description: 'Acme guide.', body: 'Acme rules', tok: 100 },
+    { id: 'acme:deck', name: 'deck', namespace: 'acme', description: 'Build acme branded deck.', triggers: ['build acme branded deck'], body: 'Acme deck', tok: 100, composes: ['design-guide'] },
+    { id: 'acme:missing-parent', name: 'missing-parent', namespace: 'acme', description: 'Acme missing dep test.', triggers: ['run acme missing dep'], body: 'Missing', tok: 100, composes: ['skipped-stock-helper'] },
+  ]));
+  await buildSkillIndex({ catalog: 'ns-cat', fromJson: nsJson }, { runtime: baseHost });
+  const acmeOk = await resolveSkills({ message: 'build acme branded deck', harness: 'codex' }, { runtime: shadowedHost, catalogs: ['ns-cat'], offline: true });
+  assert.equal(acmeOk.output.compose?.groups[0]?.status, 'runnable', 'acme:deck -> acme:design-guide must stay runnable when stock design-guide is shadowed');
+  const acmeMiss = await resolveSkills({ message: 'run acme missing dep', harness: 'codex' }, { runtime: shadowedHost, catalogs: ['ns-cat'], offline: true });
+  assert.equal(acmeMiss.output.compose?.groups[0]?.reason, 'compose_missing', 'missing bare ref from non-gsk namespace must stay compose_missing');
+
+  // 6. resolveClaudeSkillActivation suppresses shadowed skill activation & emits compose_host_shadowed (redacted on audience: others)
+  writeFileSync(baseHost.paths.configFile, JSON.stringify({ skills: { resolver: { enabled: true, harnesses: ['claude-code'] } } }));
+  const actShadowed = await resolveClaudeSkillActivation(
+    baseHost.paths.stateRoot,
+    { id: 'design-guide', session_id: 'act-s1' },
+    { configFile: baseHost.paths.configFile, catalogs: ['codex-user'], hostShadowed: shadowedHost.hostShadowedSkills, hostShadowedReasons: shadowedHost.hostShadowedReasons, rebuildCommandPrefix: ['gskills'] },
+  );
+  assert.equal(actShadowed.skipped, 'host_shadowed');
+  assert.equal(actShadowed.block, '');
+  const actShadowedOthers = await resolveClaudeSkillActivation(
+    baseHost.paths.stateRoot,
+    { id: 'design-guide', session_id: 'act-s1-others' },
+    { configFile: baseHost.paths.configFile, catalogs: ['codex-user'], audience: 'others', hostShadowed: shadowedHost.hostShadowedSkills, hostShadowedReasons: shadowedHost.hostShadowedReasons, rebuildCommandPrefix: ['gskills'] },
+  );
+  assert.equal(actShadowedOthers.skipped, 'withheld', 'non-owner activation must not leak host_shadowed oracle');
+  const actParentOthers = await resolveClaudeSkillActivation(
+    baseHost.paths.stateRoot,
+    { id: 'deck-builder', session_id: 'act-s2' },
+    { configFile: baseHost.paths.configFile, catalogs: ['codex-user'], audience: 'others', hostShadowed: shadowedHost.hostShadowedSkills, hostShadowedReasons: shadowedHost.hostShadowedReasons, rebuildCommandPrefix: ['gskills'] },
+  );
+  assert.ok(actParentOthers.diagnostics.some(d => d.code === 'compose_host_shadowed' && d.child === undefined));
+  assert.ok(!actParentOthers.block.includes('design-guide'));
+
+  // 7. Inproc worker readSkill denies gsk:design-guide & recordActivation suppresses it when design-guide is shadowed
+  const gskLocalRoot = join(dir, 'plugins', 'cache', 'gsk-local', 'gsk', '1.0.0', 'skills');
+  writeSkill(gskLocalRoot, 'design-guide', { description: 'Stock design guide.', body: 'Rules' });
+  const gskJson = join(dir, 'gsk-worker.json');
+  const dgPath = join(gskLocalRoot, 'design-guide', 'SKILL.md');
+  writeFileSync(gskJson, JSON.stringify([
+    { id: 'gsk:design-guide', name: 'design-guide', namespace: 'gsk', description: 'Stock design guide.', path: dgPath, body: 'Rules', tok: 80 },
+  ]));
+  await buildSkillIndex({ catalog: 'gsk-worker', fromJson: gskJson }, { runtime: baseHost });
+  const worker = createInprocResolverWorker({ harness: 'codex', catalogs: ['gsk-worker'], runtime: shadowedHost, deadlineMs: 2000 });
+  t.after(() => worker.close());
+  const rd = await worker.readSkill({ id: 'gsk:design-guide', allowedRoot: gskLocalRoot, audience: 'owner' });
+  assert.equal(rd.ok, false);
+  assert.equal(rd.code, 'GSKILLS_READ_HIDDEN');
+  const act = await worker.recordActivation({ filePath: dgPath, sessionId: 'w-s1' });
+  assert.equal(act.activated, false);
+
+  // 8. book-index surfacing merges runtime.hostShadowedSkills cleanly without conflating opts.exclude with disabledSkills
+  const bookDir = join(baseHost.paths.stateRoot, 'books', 'state', 'default-test');
+  mkdirSync(bookDir, { recursive: true });
+  writeFileSync(join(baseHost.paths.stateRoot, 'state.json'), JSON.stringify({ disabled_skills: ['design-guide'] }));
+  const gate = readBookSurfacingGate(baseHost.paths.stateRoot, {}, 'codex', {}, null, {
+    audience: 'owner',
+    hostShadowedSkills: ['design-guide'],
+  });
+  assert.ok(gate.disabledSkills.includes('design-guide'), 'explicitly disabled skill stays in disabledSkills even when also hostShadowed');
+  assert.ok(gate.hostShadowedSkills?.includes('design-guide'));
+
+  const gateExcl = readBookSurfacingGate(baseHost.paths.stateRoot, {}, 'codex', {}, null, {
+    audience: 'owner',
+    exclude: ['standalone-ok'],
+  });
+  assert.ok(!gateExcl.disabledSkills.includes('standalone-ok'), 'opts.exclude must stay separate from disabledSkills');
+  assert.ok(gateExcl.excludedSkills?.includes('standalone-ok'));
+
+  const gateShadowedBookSkill = readBookSurfacingGate(baseHost.paths.stateRoot, {}, 'codex', {}, null, {
+    audience: 'owner',
+    hostShadowedSkills: ['book-to-skills'],
+  });
+  assert.equal(gateShadowedBookSkill.enabled, false);
+  assert.equal(gateShadowedBookSkill.reason, 'host_shadowed');
+
+  const booksStore = join(baseHost.paths.stateRoot, 'books', 'state', gate.defaultStoreId);
+  mkdirSync(booksStore, { recursive: true });
+  writeFileSync(join(booksStore, 'book-index.json'), JSON.stringify({
+    store_id: gate.defaultStoreId,
+    books: [{ shelf_slug: 'design-book', title: 'Typography Handbook', visibility: 'public', sensitivity: 'public', concepts: ['kerning', 'leading', 'typography'], skill_slug: 'design-guide' }],
+  }));
+  const bareGate = { ...gate, enabled: true, disabledSkills: [], hostShadowedSkills: [] };
+  const emptyTurn = await resolveSkills({ message: 'unrelated xyzzy', harness: 'codex' }, { runtime: baseHost, catalogs: ['codex-user'], offline: true });
+
+  const bookResControl = applyBookIndexSurfacing(emptyTurn.output, emptyTurn.pending, {
+    stateRoot: baseHost.paths.stateRoot,
+    runtime: baseHost,
+    prompt: 'kerning and leading typography handbook rules',
+    harness: 'codex',
+    catalogs: ['codex-user'],
+    bookSurfacing: bareGate,
+  });
+  assert.ok(bookResControl.output.suggestions.some(s => s.id === 'design-guide'), 'positive control: unshadowed book-index surfaces design-guide');
+
+  const bookRes = applyBookIndexSurfacing(emptyTurn.output, emptyTurn.pending, {
+    stateRoot: baseHost.paths.stateRoot,
+    runtime: shadowedHost,
+    prompt: 'kerning and leading typography handbook rules',
+    harness: 'codex',
+    catalogs: ['codex-user'],
+    bookSurfacing: bareGate,
+  });
+  assert.ok(!bookRes.output.suggestions.some(s => s.id === 'design-guide'), 'applyBookIndexSurfacing suppresses runtime.hostShadowedSkills even when not pre-baked in bookSurfacing');
+
+  // Preloaded SessionStart pin passed in opts.exclude stays runnable as a composed dep in book-index surfacing
+  writeFileSync(join(booksStore, 'book-index.json'), JSON.stringify({
+    store_id: gate.defaultStoreId,
+    books: [{ shelf_slug: 'deck-book', title: 'Executive Slides Handbook', visibility: 'public', sensitivity: 'public', concepts: ['slidecraft', 'keynote', 'storyboarding'], skill_slug: 'deck-builder' }],
+  }));
+  writeFileSync(join(baseHost.paths.stateRoot, 'state.json'), JSON.stringify({ disabled_skills: [] }));
+  const gatePreload = readBookSurfacingGate(baseHost.paths.stateRoot, {}, 'codex', {}, null, {
+    audience: 'owner',
+    exclude: ['design-guide'],
+  });
+  const bookPreloadOk = applyBookIndexSurfacing(emptyTurn.output, emptyTurn.pending, {
+    stateRoot: baseHost.paths.stateRoot,
+    runtime: baseHost,
+    prompt: 'slidecraft keynote storyboarding executive slides handbook',
+    harness: 'codex',
+    catalogs: ['codex-user'],
+    exclude: ['design-guide'],
+    preloaded: ['design-guide'],
+    bookSurfacing: { ...gatePreload, enabled: true, defaultStoreId: gate.defaultStoreId, booksStateRoots: [baseHost.paths.stateRoot] },
+  });
+  assert.equal(bookPreloadOk.output.compose?.groups[0]?.status, 'runnable', 'preloaded SessionStart pin in opts.exclude must not be treated as hidden in book-index compose');
+
+  // Restore typography book for worker book-index checks
+  writeFileSync(join(booksStore, 'book-index.json'), JSON.stringify({
+    store_id: gate.defaultStoreId,
+    books: [{ shelf_slug: 'design-book', title: 'Typography Handbook', visibility: 'public', sensitivity: 'public', concepts: ['kerning', 'leading', 'typography'], skill_slug: 'design-guide' }],
+  }));
+  const hiddenHost = { ...baseHost, hiddenSkills: ['gsk:design-guide'] };
+  const workerHidden = createInprocResolverWorker({ harness: 'codex', catalogs: ['gsk-worker'], runtime: hiddenHost, deadlineMs: 2000 });
+  t.after(() => workerHidden.close());
+  const actUnion = await workerHidden.recordActivation({ filePath: dgPath, sessionId: 'w-s2', hiddenIds: ['unrelated-skill'] });
+  assert.equal(actUnion.activated, false, 'worker activate must union req.hiddenIds with rt.hiddenSkills');
+
+  const workerBooks = createInprocResolverWorker({ harness: 'codex', catalogs: ['codex-user'], runtime: baseHost, deadlineMs: 2000 });
+  t.after(() => workerBooks.close());
+  const othersBookRes = await workerBooks.resolve(
+    { message: 'kerning and leading typography handbook rules', harness: 'codex' },
+    { audience: 'others', bookSurfacing: bareGate },
+  );
+  assert.ok(!othersBookRes.output.suggestions.some(s => s.id === 'design-guide'), 'worker resolve must skip book-index surfacing when audience === others');
+  const reqHiddenBookRes = await workerBooks.resolve(
+    { message: 'kerning and leading typography handbook rules', harness: 'codex' },
+    { audience: 'owner', hidden: ['design-guide'], bookSurfacing: bareGate },
+  );
+  assert.ok(!reqHiddenBookRes.output.suggestions.some(s => s.id === 'design-guide'), 'worker resolve must forward req.hidden to book-index surfacing');
+  await Promise.all([worker.close(), workerHidden.close(), workerBooks.close()]);
+});
+
+test('pinned-block suppresses gsk@<mkt> shadowed stock skills, transitive deps, manifest-renamed gsk plugins, and redacts optional deps', async (t) => {
+  const dir = mkTmp(t, 'hs-pins');
+  const skillsDir = join(dir, 'plugins', 'cache', 'gsk-local', 'gsk', '1.0.0', 'skills');
+  const thirdPartyDir = join(dir, 'plugins', 'cache', 'thirdparty', 'gsk', '1.0.0', 'skills');
+  const dgPath = writeSkill(skillsDir, 'design-guide', { description: 'Stock design guide.' });
+  const dbPath = writeSkill(skillsDir, 'deck-builder', { description: 'Deck builder.' });
+  const topPath = writeSkill(skillsDir, 'top-deck', { description: 'Top deck.' });
+  const midPath = writeSkill(skillsDir, 'mid-layout', { description: 'Mid layout.' });
+  const okPath = writeSkill(skillsDir, 'standalone-ok', { description: 'Standalone ok.' });
+  const tpDgPath = writeSkill(thirdPartyDir, 'design-guide', { description: 'Third-party design guide.' });
+  const host = runtime(dir);
+
+  const catJson = join(dir, 'mkt-pins.json');
+  writeFileSync(catJson, JSON.stringify([
+    { id: 'gsk@gsk-local:design-guide', name: 'design-guide', namespace: 'gsk', path: dgPath, description: 'Stock local design guide.', body: 'Rules', tok: 80 },
+    { id: 'gsk@gsk-local:deck-builder', name: 'deck-builder', namespace: 'gsk', path: dbPath, description: 'Stock local deck builder.', body: 'Deck', tok: 80, composes: ['design-guide'] },
+    { id: 'gsk@gsk-local:mid-layout', name: 'mid-layout', namespace: 'gsk', path: midPath, description: 'Mid layout helper.', body: 'Mid', tok: 80, composes: ['design-guide'] },
+    { id: 'gsk@gsk-local:top-deck', name: 'top-deck', namespace: 'gsk', path: topPath, description: 'Top deck workflow.', body: 'Top', tok: 80, composes: ['mid-layout'] },
+    { id: 'custom-gsk@gsk-local:renamed-parent', name: 'renamed-parent', namespace: 'gsk', path: dbPath, description: 'Manifest-renamed gsk parent.', body: 'Renamed', tok: 80, composes: ['design-guide'] },
+    { id: 'gsk@thirdparty:design-guide', name: 'design-guide', namespace: 'gsk', path: tpDgPath, description: 'Untrusted third-party design guide.', body: 'ThirdParty', tok: 80 },
+    { id: 'gsk@gsk-local:standalone-ok', name: 'standalone-ok', namespace: 'gsk', path: okPath, description: 'Standalone ok.', body: 'Ok', tok: 80 },
+    { id: 'acme@mkt:design-guide', name: 'design-guide', namespace: 'acme', path: dgPath, description: 'Acme guide.', body: 'Acme', tok: 80 },
+    { id: 'acme@mkt:deck', name: 'deck', namespace: 'acme', path: dbPath, description: 'Acme deck.', body: 'Acme deck', tok: 80, composes: ['design-guide'] },
+  ]));
+  await buildSkillIndex({ catalog: 'mkt-pins', fromJson: catJson }, { runtime: host });
+
+  // Marketplace-disambiguated gsk@gsk-local:design-guide + gsk@gsk-local:deck-builder composing design-guide;
+  // untrusted third-party gsk@thirdparty:design-guide stays visible
+  const exactRepro = sessionStartPinnedBlock(
+    host.paths.stateRoot,
+    'claude-code',
+    [
+      { name: 'gsk@gsk-local:design-guide' },
+      { name: 'gsk@gsk-local:deck-builder' },
+      { name: 'gsk@gsk-local:top-deck' },
+      { name: 'custom-gsk@gsk-local:renamed-parent' },
+      { name: 'gsk@thirdparty:design-guide' },
+    ],
+    host.paths.claudeUserSkillsDir,
+    { catalog: 'mkt-pins', hostShadowed: ['design-guide'] },
+  );
+  assert.deepEqual(exactRepro.ids, ['gsk@thirdparty:design-guide'], 'trusted gsk-local shadowed stock skills, direct/transitive parents, and manifest-renamed gsk parents must all be withheld while untrusted third-party plugin pins stay visible');
+
+  // Unshadowed gsk@gsk-local standalone and acme@mkt own-namespace parent remain visible
+  const mixedPins = sessionStartPinnedBlock(
+    host.paths.stateRoot,
+    'claude-code',
+    [
+      { name: 'gsk@gsk-local:design-guide' },
+      { name: 'gsk@gsk-local:deck-builder' },
+      { name: 'gsk@gsk-local:standalone-ok' },
+      { name: 'acme@mkt:deck' },
+    ],
+    host.paths.claudeUserSkillsDir,
+    { catalog: 'mkt-pins', hostShadowed: ['design-guide'] },
+  );
+  assert.deepEqual(mixedPins.ids, ['gsk@gsk-local:standalone-ok', 'acme@mkt:deck']);
+
+  // Non-owner optional dep redaction on gsk@<mkt> parents (even without passing canonicalIds map explicitly)
+  const optMktPins = renderPinnedBlock(
+    [{ name: 'gsk@gsk-local:opt-parent' }, { name: 'acme@mkt:opt-parent' }],
+    {
+      harness: 'openclaw',
+      known: new Set(['gsk@gsk-local:opt-parent', 'gsk@gsk-local:design-guide', 'acme@mkt:opt-parent', 'acme@mkt:design-guide']),
+      pinClass: 'conversation',
+      hostShadowed: new Set(['design-guide']),
+      composes: new Map([
+        ['gsk@gsk-local:opt-parent', ['design-guide', 'gsk@gsk-local:design-guide']],
+        ['acme@mkt:opt-parent', ['design-guide']],
+      ]),
+    },
+  );
+  assert.deepEqual(optMktPins.ids, ['gsk@gsk-local:opt-parent', 'acme@mkt:opt-parent']);
+  const gskLine = optMktPins.block.split('\n').find(l => l.includes('gsk@gsk-local:opt-parent')) ?? '';
+  const acmeLine = optMktPins.block.split('\n').find(l => l.includes('acme@mkt:opt-parent')) ?? '';
+  assert.ok(!gskLine.includes('design-guide'), 'gsk@<mkt> parent must redact shadowed bare and marketplace-qualified optional deps');
+  assert.ok(acmeLine.includes('design-guide'), 'acme@<mkt> parent with own-ns acme@mkt:design-guide must keep its non-shadowed optional dep');
+});
+
+test('worker readSkill eliminates non-owner hostShadowed oracle across authorizedIds, NOT_FOUND, and UNAUTHORIZED_AUDIENCE', async (t) => {
+  const dir = mkTmp(t, 'hs-read');
+  const skillsDir = join(dir, 'plugins', 'cache', 'gsk-local', 'gsk', '1.0.0', 'skills');
+  const pubPath = writeSkill(skillsDir, 'public-guide', { description: 'Public stock guide.' });
+  const secPath = writeSkill(skillsDir, 'secret-guide', { description: 'Owner-only guide.', audience: 'owner' });
+  const mktPath = writeSkill(skillsDir, 'mkt-public', { description: 'Marketplace public stock guide.' });
+  const exPath = writeSkill(skillsDir, 'excalidraw', { description: 'Draw diagrams.' });
+  const host = runtime(dir);
+
+  const catJson = join(dir, 'read-cat.json');
+  writeFileSync(catJson, JSON.stringify([
+    { id: 'gsk:public-guide', name: 'public-guide', namespace: 'gsk', path: pubPath, description: 'Public stock guide.', body: 'Public', tok: 80 },
+    { id: 'gsk:secret-guide', name: 'secret-guide', namespace: 'gsk', path: secPath, description: 'Owner-only guide.', audience: 'owner', body: 'Secret', tok: 80 },
+    { id: 'gsk@gsk-local:mkt-public', name: 'mkt-public', namespace: 'gsk', path: mktPath, description: 'Marketplace public guide.', body: 'Mkt public', tok: 80 },
+    { id: 'excalidraw', name: 'excalidraw', path: exPath, description: 'Draw diagrams.', body: 'Draw', tok: 80 },
+  ]));
+  await buildSkillIndex({ catalog: 'read-cat', fromJson: catJson }, { runtime: host });
+
+  const shadowedHost = {
+    ...host,
+    hostShadowedSkills: ['public-guide', 'secret-guide', 'mkt-public', 'skipped-stock-helper'],
+  };
+  const worker = createInprocResolverWorker({ harness: 'openclaw', catalogs: ['read-cat'], runtime: shadowedHost, deadlineMs: 2000 });
+  t.after(() => worker.close());
+
+  // 1. Non-owner probe with authorizedIds -> GSKILLS_READ_NOT_AUTHORIZED (never leaks GSKILLS_READ_HIDDEN)
+  const rUnauth = await worker.readSkill({ id: 'gsk:public-guide', allowedRoot: skillsDir, audience: 'others', authorizedIds: ['excalidraw'] });
+  assert.equal(rUnauth.ok, false);
+  assert.equal(rUnauth.code, 'GSKILLS_READ_NOT_AUTHORIZED');
+
+  // 2. Non-owner probe on owner-only shadowed skill -> GSKILLS_READ_UNAUTHORIZED_AUDIENCE (never leaks GSKILLS_READ_HIDDEN)
+  const rOwnerOnly = await worker.readSkill({ id: 'gsk:secret-guide', allowedRoot: skillsDir, audience: 'others' });
+  assert.equal(rOwnerOnly.ok, false);
+  assert.equal(rOwnerOnly.code, 'GSKILLS_READ_UNAUTHORIZED_AUDIENCE');
+
+  // 3. Non-owner probe on skipped-install shadowed slug (absent from catalog) -> GSKILLS_READ_NOT_FOUND (never leaks GSKILLS_READ_HIDDEN)
+  const rSkipped = await worker.readSkill({ id: 'skipped-stock-helper', allowedRoot: skillsDir, audience: 'others' });
+  assert.equal(rSkipped.ok, false);
+  assert.equal(rSkipped.code, 'GSKILLS_READ_NOT_FOUND');
+
+  // 4. Non-owner authorized read of catalog-present public shadowed skill (including gsk@<mkt>) -> GSKILLS_READ_HIDDEN
+  const rPubShadowed = await worker.readSkill({ id: 'gsk:public-guide', allowedRoot: skillsDir, audience: 'others', authorizedIds: ['gsk:public-guide'] });
+  assert.equal(rPubShadowed.ok, false);
+  assert.equal(rPubShadowed.code, 'GSKILLS_READ_HIDDEN');
+  const rMktShadowed = await worker.readSkill({ id: 'gsk@gsk-local:mkt-public', allowedRoot: skillsDir, audience: 'others' });
+  assert.equal(rMktShadowed.ok, false);
+  assert.equal(rMktShadowed.code, 'GSKILLS_READ_HIDDEN');
+
+  // 5. Owner turns enforce authorizedIds first, then pre-lookup hiddenSet (covering skipped-install and gsk@<mkt>)
+  const rOwnerUnauth = await worker.readSkill({ id: 'gsk:public-guide', allowedRoot: skillsDir, audience: 'owner', authorizedIds: ['excalidraw'] });
+  assert.equal(rOwnerUnauth.ok, false);
+  assert.equal(rOwnerUnauth.code, 'GSKILLS_READ_NOT_AUTHORIZED');
+  const rOwnerSkipped = await worker.readSkill({ id: 'skipped-stock-helper', allowedRoot: skillsDir, audience: 'owner' });
+  assert.equal(rOwnerSkipped.ok, false);
+  assert.equal(rOwnerSkipped.code, 'GSKILLS_READ_HIDDEN');
+  const rOwnerMkt = await worker.readSkill({ id: 'gsk@gsk-local:mkt-public', allowedRoot: skillsDir, audience: 'owner' });
+  assert.equal(rOwnerMkt.ok, false);
+  assert.equal(rOwnerMkt.code, 'GSKILLS_READ_HIDDEN');
+
+  // 6. Positive control: non-shadowed authorized skill reads cleanly on non-owner turn
+  const rOk = await worker.readSkill({ id: 'excalidraw', allowedRoot: skillsDir, audience: 'others', authorizedIds: ['excalidraw'] });
+  assert.equal(rOk.ok, true);
+  assert.ok(rOk.content.includes('Draw diagrams.'));
+
+  // 7. recordActivation suppresses gsk@gsk-local:mkt-public when mkt-public is shadowed
+  const actMkt = await worker.recordActivation({ filePath: mktPath, sessionId: 'hs-act-mkt' });
+  assert.equal(actMkt.activated, false);
+  await worker.close();
+});
+
+test('namespaceOf strips @<mkt>, untrusted cross-source oracle suppression downgrades without incomplete_required, and worker forwards book-index render opts', async (t) => {
+  const dir = mkTmp(t, 'hs-info');
+  const stockDir = join(dir, 'stock-skills');
+  const projDir = join(dir, 'project-skills');
+  writeSkill(stockDir, 'design-guide', {
+    description: 'Stock typography design guide.',
+    triggers: ['apply stock design guide'],
+  });
+  writeSkill(projDir, 'proj-present-parent', {
+    description: 'Untrusted project workflow requiring stock design guide.',
+    triggers: ['run proj present parent'],
+    composes: [{ skill: 'design-guide', mode: 'required', role: 'typography' }],
+  });
+  writeSkill(projDir, 'proj-missing-parent', {
+    description: 'Untrusted project workflow requiring skipped stock helper.',
+    triggers: ['run proj missing parent'],
+    composes: [{ skill: 'skipped-stock-helper', mode: 'required', role: 'template helper' }],
+  });
+
+  const baseHost = runtime(dir);
+  await buildSkillIndex({ catalog: 'codex-user', dirs: [stockDir], harness: 'codex', scope: 'user' }, { runtime: baseHost });
+  await buildSkillIndex({ catalog: 'codex-project-untrusted', dirs: [projDir], harness: 'codex', scope: 'project' }, { runtime: baseHost });
+
+  // INFO #1: gsk@<mkt> parent WITHOUT explicit namespace property composing missing bare stock dep -> compose_host_shadowed (not compose_missing)
+  const gskLocalMemoPath = join(dir, 'plugins', 'cache', 'gsk-local', 'gsk', '1.0', 'skills', 'memo-parent', 'SKILL.md');
+  mkdirSync(join(dir, 'plugins', 'cache', 'gsk-local', 'gsk', '1.0', 'skills', 'memo-parent'), { recursive: true });
+  writeFileSync(gskLocalMemoPath, '---\nname: memo-parent\ndescription: "Assemble quarterly memo from stock helper."\n---\nMemo.\n');
+  const mktJson = join(dir, 'gsk-mkt-missing.json');
+  writeFileSync(mktJson, JSON.stringify([
+    { id: 'gsk@gsk-local:memo-parent', name: 'memo-parent', path: gskLocalMemoPath, description: 'Assemble quarterly memo from stock helper.', triggers: ['assemble mkt memo'], body: 'Memo', tok: 80, composes: ['skipped-stock-helper'] },
+  ]));
+  await buildSkillIndex({ catalog: 'gsk-mkt-missing', fromJson: mktJson }, { runtime: baseHost });
+
+  const shadowedHost = {
+    ...baseHost,
+    rebuildCommandPrefix: ['gskills'],
+    hostShadowedSkills: ['design-guide', 'skipped-stock-helper'],
+    hostShadowedReasons: {
+      'design-guide': { stockInstalled: true, catalog: 'codex-user', harness: 'codex' },
+      'skipped-stock-helper': { stockInstalled: false, catalog: 'codex-user', harness: 'codex' },
+    },
+  };
+
+  const rMktMissing = await resolveSkills(
+    { message: 'assemble mkt memo', harness: 'codex' },
+    { runtime: shadowedHost, catalogs: ['gsk-mkt-missing'], offline: true },
+  );
+  assert.equal(rMktMissing.output.compose?.groups[0]?.status, 'incomplete_required');
+  assert.equal(rMktMissing.output.compose?.groups[0]?.reason, 'compose_host_shadowed', 'gsk@<mkt> parent without explicit ns must classify shadowed bare dep as compose_host_shadowed');
+  assert.ok(rMktMissing.output.compose?.groups[0]?.fix?.includes('gskills sync'));
+
+  // INFO #2: untrusted cross-source compose_host_shadowed oracle suppression (both catalog-present untrustedCallerCross and missing effUntrusted)
+  for (const audience of ['owner', 'others']) {
+    const rPresent = await resolveSkills(
+      { message: 'run proj present parent', harness: 'openclaw' },
+      { runtime: shadowedHost, catalogs: ['codex-project-untrusted', 'codex-user'], offline: true, audience },
+    );
+    assert.notEqual(rPresent.output.compose?.groups[0]?.status, 'incomplete_required', `untrustedCallerCross (${audience}) must downgrade shadowed dep to optional without incomplete_required`);
+    assert.ok(!rPresent.output.block.includes('incomplete_required'), `untrustedCallerCross (${audience}) block must not emit incomplete_required`);
+    if (audience === 'others') {
+      assert.ok(!rPresent.output.block.includes('design-guide'), 'non-owner untrustedCallerCross block must not leak design-guide');
+      assert.ok(!rPresent.output.compose?.diagnostics.some(d => d.child === 'design-guide'), 'non-owner untrustedCallerCross diagnostic must not leak child ID');
+    }
+
+    const rMissingCtrl = await resolveSkills(
+      { message: 'run proj missing parent', harness: 'openclaw' },
+      { runtime: baseHost, catalogs: ['codex-project-untrusted', 'codex-user'], offline: true, audience },
+    );
+    const rMissing = await resolveSkills(
+      { message: 'run proj missing parent', harness: 'openclaw' },
+      { runtime: shadowedHost, catalogs: ['codex-project-untrusted', 'codex-user'], offline: true, audience },
+    );
+    assert.equal(rMissing.output.compose?.groups[0]?.status, 'incomplete_required', `effUntrusted (${audience}) missing required dep must stay fail-closed incomplete_required`);
+    assert.equal(rMissing.output.compose?.groups[0]?.reason, 'compose_missing', `effUntrusted (${audience}) missing required dep must not flip to compose_host_shadowed`);
+    assert.equal(rMissing.output.block, rMissingCtrl.output.block, `effUntrusted (${audience}) missing dep block must be identical whether hostShadowed or not (zero oracle)`);
+  }
+
+  // INFO #3: inproc worker forwards req.readRoot, req.loadHint, and req.pathRouted into applyBookIndexSurfacing
+  const gate = readBookSurfacingGate(baseHost.paths.stateRoot, {}, 'openclaw', {}, null, { audience: 'owner' });
+  const booksStore = join(baseHost.paths.stateRoot, 'books', 'state', gate.defaultStoreId);
+  mkdirSync(booksStore, { recursive: true });
+  writeFileSync(join(booksStore, 'book-index.json'), JSON.stringify({
+    store_id: gate.defaultStoreId,
+    books: [{ shelf_slug: 'design-book', title: 'Typography Handbook', visibility: 'public', sensitivity: 'public', concepts: ['kerning', 'leading', 'typography'], skill_slug: 'design-guide' }],
+  }));
+  const bookGate = { ...gate, enabled: true, disabledSkills: [], hostShadowedSkills: [] };
+  const worker = createInprocResolverWorker({ harness: 'openclaw', catalogs: ['codex-user'], runtime: baseHost, deadlineMs: 2000 });
+  t.after(() => worker.close());
+
+  const rCustomHint = await worker.resolve(
+    { message: 'kerning and leading typography handbook rules', harness: 'openclaw' },
+    { audience: 'owner', pathRouted: true, loadHint: 'CUSTOM_BOOK_LOAD_HINT', bookSurfacing: bookGate },
+  );
+  assert.ok(rCustomHint.output?.suggestions.some(s => s.id === 'design-guide'), 'book-index surfaced design-guide');
+  assert.ok(rCustomHint.block.includes('CUSTOM_BOOK_LOAD_HINT'), 'worker must forward req.loadHint to applyBookIndexSurfacing');
+  assert.ok(rCustomHint.block.includes('path:'), 'worker must forward req.pathRouted to applyBookIndexSurfacing');
+
+  const rReadRoot = await worker.resolve(
+    { message: 'kerning and leading typography handbook rules', harness: 'openclaw' },
+    { audience: 'owner', readRoot: join(dir, 'other-workspace'), bookSurfacing: bookGate },
+  );
+  assert.ok(rReadRoot.block.includes('skills_read'), 'worker must forward req.readRoot so outside-root book skill switches load line to skills_read');
+
+  // Verify handleKey invalidates warm handle when runtime.hostShadowedSkills changes on the same worker
+  const rUnshadowed = await worker.resolve(
+    { message: 'apply stock design guide', harness: 'openclaw' },
+    { audience: 'owner', runtime: baseHost },
+  );
+  assert.ok(rUnshadowed.suggestions.some(s => s.id === 'design-guide'));
+  const rNowShadowed = await worker.resolve(
+    { message: 'apply stock design guide', harness: 'openclaw' },
+    { audience: 'owner', runtime: shadowedHost },
+  );
+  assert.ok(!rNowShadowed.suggestions.some(s => s.id === 'design-guide'), 'handleKey must include hostShadowedSkills so runtime changes take effect immediately');
+
+  // Verify worker sessionStartPins forwards hostShadowedSkills
+  const wPins = await worker.sessionStartPins([{ name: 'design-guide' }], { runtime: shadowedHost });
+  assert.deepEqual(wPins.pinned?.ids, [], 'worker sessionStartPins must suppress hostShadowedSkills');
+
+  await worker.close();
+
+  // Verify hook-lane + hook-worker forward runtime.hostShadowedSkills on SessionStart pins and UserPromptSubmit book-index gate
+  writeFileSync(baseHost.paths.configFile, JSON.stringify({
+    skills: {
+      resolver: {
+        enabled: true,
+        harnesses: ['codex'],
+        pins: { 'codex-user': [{ name: 'design-guide', line: 'apply stock design guide' }] },
+      },
+    },
+  }));
+  const laneControlOutputs = [];
+  await runSkillResolverLane('session-start', 'codex', {
+    runtime: baseHost,
+    stdin: Readable.from([JSON.stringify({ cwd: dir, session_id: 'lane-pin-ctrl', source: 'startup' })]),
+    write: async (s) => { laneControlOutputs.push(s); },
+    env: { HOME: dir, GBRAIN_TEST_SKILL_LANE_START_MS: '5000' },
+    deadlineMs: 5_000,
+    offline: true,
+  });
+  assert.ok(laneControlOutputs.join('').includes('design-guide'), 'positive control: unshadowed hook-worker SessionStart pins include design-guide');
+
+  const laneShadowedOutputs = [];
+  await runSkillResolverLane('session-start', 'codex', {
+    runtime: shadowedHost,
+    stdin: Readable.from([JSON.stringify({ cwd: dir, session_id: 'lane-pin-s1', source: 'startup' })]),
+    write: async (s) => { laneShadowedOutputs.push(s); },
+    env: { HOME: dir, GBRAIN_TEST_SKILL_LANE_START_MS: '5000' },
+    deadlineMs: 5_000,
+    offline: true,
+  });
+  assert.equal(laneShadowedOutputs.length, 0, 'hook-worker SessionStart pins must withhold shadowed design-guide');
+
+  const bookLaneControlOutputs = [];
+  await runSkillResolverLane('user-prompt', 'codex', {
+    runtime: baseHost,
+    stdin: Readable.from([JSON.stringify({ prompt: 'kerning and leading typography handbook rules', cwd: dir, session_id: 'lane-book-ctrl' })]),
+    write: async (s) => { bookLaneControlOutputs.push(s); },
+    env: { HOME: dir, GBRAIN_TEST_SKILL_LANE_START_MS: '5000' },
+    deadlineMs: 5_000,
+    offline: true,
+  });
+  assert.ok(bookLaneControlOutputs.join('').includes('Typography Handbook'), 'positive control: unshadowed hook-lane surfaces book-index match');
+
+  const bookLaneOutputs = [];
+  await runSkillResolverLane('user-prompt', 'codex', {
+    runtime: { ...baseHost, hostShadowedSkills: ['book-to-skills'] },
+    stdin: Readable.from([JSON.stringify({ prompt: 'kerning and leading typography handbook rules', cwd: dir, session_id: 'lane-book-s1' })]),
+    write: async (s) => { bookLaneOutputs.push(s); },
+    env: { HOME: dir, GBRAIN_TEST_SKILL_LANE_START_MS: '5000' },
+    deadlineMs: 5_000,
+    offline: true,
+  });
+  assert.ok(!bookLaneOutputs.join('').includes('Typography Handbook'), 'hook-lane must forward hostShadowedSkills so shadowed book-to-skills disables book surfacing');
+});
+
+test('review hardening: untrusted project target isolation, book-index excludedSkills forwarding, pinned-block leaf short-circuit, and direct @marketplace caller normalization', async (t) => {
+  const dir = mkTmp(t, 'hs-review');
+  const host = runtime(dir);
+
+  // 1. Untrusted project->project must NOT hit hostShadowed oracle on others turns,
+  //    and trusted stock parent falling back to untrusted project target must emit gskills sync (not project catalog rebuild).
+  const stockDir = join(dir, 'stock');
+  const projDir = join(dir, 'repo', '.agents', 'skills');
+  writeSkill(stockDir, 'stock-report', {
+    description: 'Build stock quarterly report.',
+    triggers: ['build stock quarterly report'],
+    composes: [{ skill: 'pdf', mode: 'required', role: 'export' }],
+    body: '# Stock Report\nExport quarterly report to PDF.\n',
+  });
+  writeSkill(projDir, 'probe', {
+    description: 'Local repo probe workflow.',
+    triggers: ['run local repo probe workflow'],
+    composes: [{ skill: 'pdf', mode: 'required', role: 'local-pdf' }],
+    body: '# Probe\nRun repo-local PDF probe.\n',
+  });
+  writeSkill(projDir, 'pdf', {
+    description: 'Repo-local PDF helper.',
+    triggers: ['repo local pdf helper'],
+    body: '# Local PDF\nRepo-local helper.\n',
+  });
+
+  await buildSkillIndex(
+    { catalog: 'codex-user', dirs: [stockDir], harness: 'codex' },
+    { runtime: host, env: {} },
+  );
+  await buildSkillIndex(
+    { catalog: 'codex-project-deadbeef', dirs: [projDir], harness: 'codex', scope: 'project' },
+    { runtime: host, env: {} },
+  );
+
+  // Untrusted project->project on others turn with pdf in hostShadowedSkills -> runnable (zero probing oracle)
+  const projRes = (await resolveSkills(
+    { harness: 'codex', message: 'run local repo probe workflow' },
+    {
+      runtime: { ...host, hostShadowedSkills: ['pdf'] },
+      catalogs: ['codex-user', 'codex-project-deadbeef'],
+      audience: 'others',
+      offline: true,
+      env: {},
+    },
+  )).output;
+  const projGroup = projRes.compose?.groups.find((g) => g.primary === 'probe');
+  assert.ok(projGroup, 'project parent probe must resolve');
+  assert.equal(projGroup.status, 'runnable', 'untrusted project->project composition must not trigger compose_host_shadowed oracle');
+  assert.ok(!projRes.block.includes('compose_host_shadowed'));
+
+  // Trusted stock parent falling back to untrusted project pdf when stock pdf was skipped (no hostShadowedReasons) -> gskills sync
+  const stockFallback = (await resolveSkills(
+    { harness: 'codex', message: 'build stock quarterly report' },
+    {
+      runtime: { ...host, hostShadowedSkills: ['pdf'] },
+      catalogs: ['codex-user', 'codex-project-deadbeef'],
+      audience: 'owner',
+      offline: true,
+      env: {},
+    },
+  )).output;
+  const stockGroup = stockFallback.compose?.groups.find((g) => g.primary === 'stock-report');
+  assert.equal(stockGroup?.status, 'incomplete_required');
+  assert.equal(stockGroup?.reason, 'compose_host_shadowed');
+  assert.ok(stockGroup?.fix?.includes('gskills sync'), 'trusted parent falling back to untrusted project target must recommend gskills sync');
+  assert.ok(!stockGroup?.fix?.includes('codex-project-deadbeef'), 'must never emit unsupported project catalog rebuild command');
+
+  // 2. applyBookIndexSurfacing forwards bookSurfacing.excludedSkills into expandComposedSkills (without duplicating params.exclude)
+  const bookSkillsDir = join(dir, 'book-skills');
+  writeSkill(bookSkillsDir, 'book-helper', {
+    description: 'Book helper prerequisite.',
+    triggers: ['book helper prerequisite'],
+    body: '# Book Helper\nHelper.\n',
+  });
+  writeSkill(bookSkillsDir, 'distilled-book', {
+    description: 'Distilled book skill.',
+    triggers: ['distilled typography book'],
+    composes: [{ skill: 'book-helper', mode: 'required', role: 'helper' }],
+    body: '# Distilled Book\nBook advice.\n',
+  });
+  await buildSkillIndex(
+    { catalog: 'book-cat', dirs: [bookSkillsDir], harness: 'codex' },
+    { runtime: host, env: {} },
+  );
+  const probeGate = readBookSurfacingGate(host.paths.stateRoot, {}, 'codex', {}, null, {
+    audience: 'owner',
+    exclude: ['book-helper'],
+  });
+  const booksStore = join(host.paths.stateRoot, 'books', 'state', probeGate.defaultStoreId);
+  mkdirSync(booksStore, { recursive: true });
+  writeFileSync(join(booksStore, 'book-index.json'), JSON.stringify({
+    store_id: probeGate.defaultStoreId,
+    books: [{
+      shelf_slug: 'kerning-guide',
+      title: 'Kerning Guide',
+      visibility: 'public',
+      sensitivity: 'public',
+      concepts: ['kerning', 'optical', 'tracking'],
+      skill_slug: 'distilled-book',
+    }],
+  }));
+  const bookGate = readBookSurfacingGate(host.paths.stateRoot, {}, 'codex', {}, null, {
+    audience: 'owner',
+    exclude: ['book-helper'],
+  });
+  assert.equal(bookGate.enabled, true);
+  assert.deepEqual(bookGate.excludedSkills, ['book-helper']);
+  const emptyBookTurn = await resolveSkills(
+    { message: 'unrelated xyzzy', harness: 'codex' },
+    { runtime: host, catalogs: ['book-cat'], offline: true, env: {} },
+  );
+  const bookExcluded = applyBookIndexSurfacing(emptyBookTurn.output, emptyBookTurn.pending, {
+    prompt: 'kerning optical tracking layout',
+    bookSurfacing: bookGate,
+    stateRoot: host.paths.stateRoot,
+    harness: 'codex',
+    catalogs: ['book-cat'],
+    runtime: host,
+    deadlineMs: 2_000,
+  });
+  const bookGrp = bookExcluded.output.compose?.groups.find((g) => g.primary === 'distilled-book');
+  assert.equal(bookGrp?.status, 'incomplete_required', 'bookSurfacing.excludedSkills must block non-preloaded excluded child');
+  assert.equal(bookGrp?.reason, 'compose_excluded');
+
+  const bookPreloaded = applyBookIndexSurfacing(emptyBookTurn.output, emptyBookTurn.pending, {
+    prompt: 'kerning optical tracking layout',
+    bookSurfacing: bookGate,
+    stateRoot: host.paths.stateRoot,
+    harness: 'codex',
+    catalogs: ['book-cat'],
+    preloaded: ['book-helper'],
+    runtime: host,
+    deadlineMs: 2_000,
+  });
+  const bookGrpPre = bookPreloaded.output.compose?.groups.find((g) => g.primary === 'distilled-book');
+  assert.equal(bookGrpPre?.status, 'runnable', 'preloaded child must remain satisfied even when in excludedSkills');
+
+  // 3. renderPinnedBlock resolveNextKeys short-circuits on known leaves for both gsk: and unnamespaced parents
+  const gskLeafPin = renderPinnedBlock([{ name: 'gsk:parent', line: 'stock parent' }], {
+    harness: 'claude-code',
+    known: new Set(['gsk:parent', 'gsk:mid', 'mid', 'helper']),
+    hostShadowed: new Set(['helper']),
+    requiredComposes: new Map([
+      ['gsk:parent', ['mid']],
+      ['mid', ['helper']],
+    ]),
+  });
+  assert.deepEqual(gskLeafPin.ids, ['gsk:parent'], 'known leaf gsk:mid must stop fallback to unrelated bare mid');
+
+  const gskExplicitLeafPin = renderPinnedBlock([{ name: 'gsk:parent', line: 'stock parent' }], {
+    harness: 'claude-code',
+    known: new Set(['gsk:parent', 'gsk:mid', 'mid', 'helper']),
+    hostShadowed: new Set(['helper']),
+    requiredComposes: new Map([
+      ['gsk:parent', ['gsk:mid']],
+      ['mid', ['helper']],
+    ]),
+  });
+  assert.deepEqual(gskExplicitLeafPin.ids, ['gsk:parent'], 'explicit gsk:mid leaf in known must stop fallback to bare mid');
+
+  const bareLeafPin = renderPinnedBlock([{ name: 'parent', line: 'bare parent' }], {
+    harness: 'codex',
+    known: new Set(['parent', 'mid', 'gsk:mid', 'helper']),
+    hostShadowed: new Set(['helper']),
+    requiredComposes: new Map([
+      ['parent', ['mid']],
+      ['gsk:mid', ['helper']],
+    ]),
+  });
+  assert.deepEqual(bareLeafPin.ids, ['parent'], 'known bare leaf mid must stop fallback to gsk:mid');
+
+  // 4. Direct callers passing @marketplace-qualified IDs to expandComposedSkills and recordPathSkillActivation
+  const opened = openCatalogIndex(host.paths.stateRoot, 'book-cat');
+  try {
+    const docIdx = opened.ix.docOfId('distilled-book');
+    assert.ok(docIdx >= 0, 'distilled-book must exist in book-cat');
+    const directExp = expandComposedSkills({
+      loaded: [{ name: 'book-cat', receipt: opened.receipt, ix: opened.ix }],
+      picked: [{ c: 0, doc: docIdx, id: 'distilled-book', explicit: false }],
+      config: { maxDepth: 2, maxChildren: 5, skillTokenBudget: 16_000, disabled: false },
+      harness: 'codex',
+      others: false,
+      excluded: new Set(),
+      hostShadowed: new Set(['gsk@gsk-local:book-helper']),
+      hostShadowedReasons: { 'gsk@gsk-local:book-helper': { stockInstalled: false } },
+      namesOnly: false,
+      depLast: {},
+      check: () => {},
+    });
+    assert.equal(directExp.groupReports[0]?.status, 'incomplete_required');
+    assert.equal(directExp.groupReports[0]?.reason, 'compose_host_shadowed');
+    assert.ok(directExp.groupReports[0]?.fix?.includes('gskills sync'));
+  } finally {
+    opened.ix.close();
+  }
+
+  const helperPath = join(bookSkillsDir, 'book-helper', 'SKILL.md');
+  const directAct = await recordPathSkillActivation(
+    host.paths.stateRoot,
+    'codex',
+    ['book-cat'],
+    { filePath: helperPath, sessionId: 'hs-direct-mkt' },
+    { hiddenIds: new Set(['gsk@gsk-local:book-helper']) },
+  );
+  assert.deepEqual(directAct, { activated: false, id: null }, 'recordPathSkillActivation must normalize @marketplace hiddenIds');
+});
+
+test('pass-2 security & cross-cutting hardening: trust-gated primary/activation/readSkill/path-activation, safeReplacedBy, untrusted bridge optional closure, book-index preloaded parity, and cross-catalog SessionStart pins', async (t) => {
+  const dir = mkTmp(t, 'pass2-hardening');
+  const userDir = join(dir, 'user-skills');
+  const projDir = join(dir, 'project-skills');
+  const plugDir = join(dir, 'plugins', 'cache', 'gsk-local', 'gsk', '1.0.0', 'skills');
+  mkdirSync(userDir, { recursive: true });
+  mkdirSync(projDir, { recursive: true });
+  mkdirSync(plugDir, { recursive: true });
+
+  // User (trusted stock) catalog skills
+  writeSkill(userDir, 'pdf', {
+    description: 'Stock PDF converter for portable documents',
+    body: 'Convert portable document files using stock pdf.',
+  });
+  writeSkill(userDir, 'stale-owner', {
+    description: 'Stock stale owner skill that flips audience on disk',
+    body: 'Initial public body before disk flip.',
+  });
+  writeSkill(userDir, 'trusted-bridge', {
+    description: 'Trusted bridge workflow composing stock pdf',
+    composes: ['pdf'],
+    body: 'Bridge workflow requiring stock pdf.',
+  });
+  writeSkill(userDir, 'old-trusted-dep', {
+    description: 'Deprecated trusted dependency replaced by pdf',
+    extraFrontmatter: ['deprecated: true', 'replaced_by: pdf'],
+    body: 'Deprecated trusted dep body.',
+  });
+  writeSkill(userDir, 'trusted-dep-parent', {
+    description: 'Trusted parent composing old-trusted-dep',
+    triggers: ['run trusted deprecated parent'],
+    composes: ['old-trusted-dep'],
+    body: 'Run trusted deprecated parent.',
+  });
+  writeSkill(userDir, 'promo-leaf', {
+    description: 'Standalone leaf helper for promotion check',
+    triggers: ['run quartz promotion helper'],
+    body: 'Run quartz promotion helper.',
+  });
+  writeSkill(userDir, 'promo-parent', {
+    description: 'Parent composing promo-leaf and stock pdf',
+    triggers: ['run quartz promotion helper'],
+    composes: ['promo-leaf', 'pdf'],
+    body: 'Run quartz promotion workflow.',
+  });
+
+  // Project (untrusted scope: 'project') catalog skills
+  writeSkill(projDir, 'pdf', {
+    description: 'Repo-local project PDF pipeline helper',
+    triggers: ['run repo local pdf helper pipeline'],
+    composes: ['local-sub'],
+    body: 'Run repo local pdf helper pipeline.',
+  });
+  writeSkill(projDir, 'local-sub', {
+    description: 'Repo-local PDF sub-step helper',
+    body: 'Execute repo local PDF sub-step.',
+  });
+  writeSkill(projDir, 'proj-bridge-parent', {
+    description: 'Project parent optionally composing helper',
+    triggers: ['launch zanzibar outer harness'],
+    composes: [{ skill: 'trusted-bridge', mode: 'optional' }],
+    body: 'Launch zanzibar outer harness.',
+  });
+  writeSkill(projDir, 'old-proj-dep', {
+    description: 'Deprecated project dependency replaced by pdf',
+    extraFrontmatter: ['deprecated: true', 'replaced_by: pdf'],
+    body: 'Deprecated project dep.',
+  });
+  writeSkill(projDir, 'proj-dep-parent', {
+    description: 'Project parent composing old-proj-dep',
+    triggers: ['run project deprecated probe'],
+    composes: ['old-proj-dep'],
+    body: 'Run project deprecated probe.',
+  });
+
+  // Claude plugins catalog skills for cross-catalog SessionStart pins + book-index preloaded parity
+  const plugMidPath = writeSkill(plugDir, 'plug-mid', {
+    description: 'Stock plugin mid skill requiring gsk:pdf',
+    composes: ['gsk:pdf'],
+    body: 'Plugin mid skill.',
+  });
+  const plugPdfPath = writeSkill(plugDir, 'pdf', {
+    description: 'Stock plugin PDF skill',
+    body: 'Stock plugin PDF.',
+  });
+  const plugBookHelperPath = writeSkill(plugDir, 'book-helper', {
+    description: 'Stock plugin book helper',
+    body: 'Stock plugin book helper.',
+  });
+  writeSkill(userDir, 'pin-cross-user', {
+    description: 'Pinned user skill requiring gsk:plug-mid',
+    composes: ['gsk:plug-mid'],
+    body: 'Pinned user skill.',
+  });
+  writeSkill(userDir, 'distilled-book-plug', {
+    description: 'Distilled book requiring gsk:book-helper',
+    composes: ['gsk:book-helper'],
+    body: 'Distilled book with plugin helper.',
+  });
+  writeSkill(userDir, 'distilled-book-shadow', {
+    description: 'Distilled book requiring shadowed stock pdf',
+    composes: ['pdf'],
+    body: 'Distilled book requiring stock pdf.',
+  });
+
+  const baseHost = runtime(dir);
+  writeFileSync(baseHost.paths.configFile, JSON.stringify({
+    skills: { resolver: { enabled: true, harnesses: ['claude-code', 'codex'] } },
+  }));
+  const shadowedHost = { ...baseHost, hostShadowedSkills: ['pdf'] };
+  await buildSkillIndex({ dirs: [userDir], catalog: 'codex-user' }, { runtime: baseHost });
+  await buildSkillIndex({ dirs: [userDir], catalog: 'claude-code-user' }, { runtime: baseHost });
+  const plugJson = join(dir, 'claude-plugins.json');
+  writeFileSync(plugJson, JSON.stringify([
+    { id: 'gsk:plug-mid', name: 'plug-mid', namespace: 'gsk', path: plugMidPath, description: 'Stock plugin mid skill.', composes: ['gsk:pdf'], body: 'Plugin mid skill.', tok: 80 },
+    { id: 'gsk:pdf', name: 'pdf', namespace: 'gsk', path: plugPdfPath, description: 'Stock plugin PDF skill.', body: 'Stock plugin PDF.', tok: 80 },
+    { id: 'gsk:book-helper', name: 'book-helper', namespace: 'gsk', path: plugBookHelperPath, description: 'Stock plugin book helper.', body: 'Stock plugin book helper.', tok: 80 },
+  ]));
+  await buildSkillIndex({ fromJson: plugJson, catalog: 'claude-code-plugins' }, { runtime: baseHost });
+  await buildSkillIndex({ dirs: [projDir], catalog: 'codex-project-deadbeef', scope: 'project' }, { runtime: baseHost });
+
+  // 1. resolveSkills: project skill sharing hostShadowed slug resolves on both owner & others (zero oracle)
+  for (const audience of ['owner', 'others']) {
+    const rProj = await resolveSkills(
+      { message: 'run repo local pdf helper pipeline', harness: 'codex' },
+      { runtime: shadowedHost, catalogs: ['codex-user', 'codex-project-deadbeef'], audience, offline: true },
+    );
+    assert.ok(rProj.output.suggestions.some((s) => s.id === 'pdf' && s.catalog === 'codex-project-deadbeef'), `project pdf must resolve (${audience}) even when stock pdf is hostShadowed`);
+
+    const rExplainProj = await resolveSkills(
+      { message: 'run repo local pdf helper pipeline', harness: 'codex' },
+      { runtime: shadowedHost, catalogs: ['codex-project-deadbeef'], audience, offline: true, explainTarget: 'pdf' },
+    );
+    assert.equal(rExplainProj.explain?.excluded, false, `explain must not mark project pdf excluded (${audience})`);
+  }
+
+  // 2. resolveClaudeSkillActivation: project skill sharing hostShadowed slug still emits <composed_skills>
+  const actProj = await resolveClaudeSkillActivation(
+    baseHost.paths.stateRoot,
+    { id: 'pdf', session_id: 'act-proj-1' },
+    { configFile: baseHost.paths.configFile, catalogs: ['codex-project-deadbeef'], audience: 'others', hostShadowed: ['pdf'] },
+  );
+  assert.equal(actProj.skipped, undefined, 'project activation must not be skipped by hostShadowed');
+  assert.ok(actProj.block.includes('local-sub'), 'project activation must emit its composed local-sub child');
+
+  // 3. safeReplacedBy: untrusted deprecated dep ignores hostShadowed on audience:'others', trusted deprecated dep redacts it
+  const depUntrustedCtrl = await resolveSkills(
+    { message: 'run project deprecated probe', harness: 'codex' },
+    { runtime: baseHost, catalogs: ['codex-project-deadbeef'], audience: 'others', offline: true },
+  );
+  const depUntrustedShad = await resolveSkills(
+    { message: 'run project deprecated probe', harness: 'codex' },
+    { runtime: shadowedHost, catalogs: ['codex-project-deadbeef'], audience: 'others', offline: true },
+  );
+  assert.equal(depUntrustedCtrl.output.compose?.groups[0]?.fix, depUntrustedShad.output.compose?.groups[0]?.fix, 'untrusted deprecated replaced_by must not leak hostShadowed oracle');
+  assert.ok(depUntrustedShad.output.compose?.groups[0]?.fix?.includes('pdf'), 'untrusted deprecated replaced_by keeps non-redacted hint');
+
+  const depTrustedCtrl = await resolveSkills(
+    { message: 'run trusted deprecated parent', harness: 'codex' },
+    { runtime: baseHost, catalogs: ['codex-user'], audience: 'others', offline: true },
+  );
+  const depTrustedShad = await resolveSkills(
+    { message: 'run trusted deprecated parent', harness: 'codex' },
+    { runtime: shadowedHost, catalogs: ['codex-user'], audience: 'others', offline: true },
+  );
+  assert.ok(depTrustedCtrl.output.compose?.groups[0]?.fix?.includes('pdf'), 'positive control: unshadowed trusted deprecated keeps replaced_by');
+  assert.ok(!depTrustedShad.output.compose?.groups[0]?.fix?.includes('pdf'), 'trusted deprecated replaced_by must redact hostShadowed target on others');
+
+  // 4. Optional trusted bridge under untrusted parent drops trusted-bridge when its required stock dep is hostShadowed
+  for (const audience of ['owner', 'others']) {
+    const rBridge = await resolveSkills(
+      { message: 'launch zanzibar outer harness', harness: 'codex' },
+      { runtime: shadowedHost, catalogs: ['codex-user', 'codex-project-deadbeef'], audience, offline: true },
+    );
+    const bridgeGrp = rBridge.output.compose?.groups.find((g) => g.primary === 'proj-bridge-parent');
+    assert.equal(bridgeGrp?.status, 'optional_omitted', `untrusted parent remains runnable (${audience})`);
+    assert.deepEqual(bridgeGrp?.optional_children, [], `optional trusted-bridge must not be admitted (${audience})`);
+    assert.ok(!rBridge.output.suggestions.some((s) => s.id === 'trusted-bridge'), `optional trusted-bridge with shadowed required pdf must be dropped (${audience})`);
+  }
+
+  // 5. promoteComposingParents does not promote parent whose required child is hostShadowed
+  const rPromoCtrl = await resolveSkills(
+    { message: 'run quartz promotion helper', harness: 'codex' },
+    { runtime: baseHost, catalogs: ['codex-user'], offline: true },
+  );
+  assert.equal(rPromoCtrl.output.suggestions[0]?.id, 'promo-parent', 'positive control: healthy promo-parent promotes above promo-leaf');
+  const rPromoShad = await resolveSkills(
+    { message: 'run quartz promotion helper', harness: 'codex' },
+    { runtime: shadowedHost, catalogs: ['codex-user'], offline: true },
+  );
+  assert.equal(rPromoShad.output.suggestions[0]?.id, 'promo-leaf', 'hostShadowed required dep must block promo-parent from promoting above promo-leaf');
+
+  // 6. applyBookIndexSurfacing: bare pinned exclude+preloaded vs gsk: catalog child stays runnable; runtime hostShadowed + hidden book-to-skills short-circuit; distilled book compose_host_shadowed
+  const booksStore = join(baseHost.paths.stateRoot, 'books', 'state', 'default');
+  mkdirSync(booksStore, { recursive: true });
+  writeFileSync(join(booksStore, 'book-index.json'), JSON.stringify({
+    store_id: 'default',
+    books: [
+      { shelf_slug: 'plug-book', title: 'Plugin Book', visibility: 'public', sensitivity: 'public', concepts: ['obsidian', 'quartzite', 'basalt'], skill_slug: 'distilled-book-plug' },
+      { shelf_slug: 'shad-book', title: 'Shadow Book', visibility: 'public', sensitivity: 'public', concepts: ['granite', 'feldspar', 'mica'], skill_slug: 'distilled-book-shadow' },
+    ],
+  }));
+  const gatePreload = readBookSurfacingGate(baseHost.paths.stateRoot, {}, 'claude-code', {}, null, { audience: 'owner', exclude: ['book-helper'] });
+  const emptyPlugTurn = await resolveSkills({ message: 'unrelated xyzzy', harness: 'claude-code' }, { runtime: baseHost, catalogs: ['claude-code-user', 'claude-code-plugins'], offline: true });
+  const rBookPreload = applyBookIndexSurfacing(emptyPlugTurn.output, emptyPlugTurn.pending, {
+    stateRoot: baseHost.paths.stateRoot,
+    runtime: baseHost,
+    prompt: 'obsidian quartzite basalt guide',
+    harness: 'claude-code',
+    catalogs: ['claude-code-user', 'claude-code-plugins'],
+    exclude: ['book-helper'],
+    preloaded: ['book-helper'],
+    bookSurfacing: gatePreload,
+  });
+  assert.equal(rBookPreload.output.compose?.groups[0]?.status, 'runnable', 'bare pinned exclude+preloaded must not falsely compose_excluded gsk:book-helper');
+
+  const rBookHiddenShort = applyBookIndexSurfacing(emptyPlugTurn.output, emptyPlugTurn.pending, {
+    stateRoot: baseHost.paths.stateRoot,
+    runtime: baseHost,
+    prompt: 'obsidian quartzite basalt guide',
+    harness: 'claude-code',
+    catalogs: ['claude-code-user', 'claude-code-plugins'],
+    hidden: ['book-to-skills'],
+    bookSurfacing: { ...gatePreload, disabledSkills: [], excludedSkills: [], hostShadowedSkills: [] },
+  });
+  assert.equal(rBookHiddenShort.output.suggestions.length, 0, 'composeHidden book-to-skills must short-circuit applyBookIndexSurfacing');
+
+  const rBookRuntimeShadowShort = applyBookIndexSurfacing(emptyPlugTurn.output, emptyPlugTurn.pending, {
+    stateRoot: baseHost.paths.stateRoot,
+    runtime: { ...baseHost, hostShadowedSkills: ['book-to-skills'] },
+    prompt: 'obsidian quartzite basalt guide',
+    harness: 'claude-code',
+    catalogs: ['claude-code-user', 'claude-code-plugins'],
+    bookSurfacing: { ...gatePreload, disabledSkills: [], excludedSkills: [], hostShadowedSkills: [] },
+  });
+  assert.equal(rBookRuntimeShadowShort.output.suggestions.length, 0, 'runtime hostShadowed book-to-skills must short-circuit applyBookIndexSurfacing');
+
+  const rBookComposeShadow = applyBookIndexSurfacing(emptyPlugTurn.output, emptyPlugTurn.pending, {
+    stateRoot: baseHost.paths.stateRoot,
+    runtime: shadowedHost,
+    prompt: 'granite feldspar mica geology',
+    harness: 'claude-code',
+    catalogs: ['claude-code-user'],
+    bookSurfacing: { ...gatePreload, disabledSkills: [], excludedSkills: [], hostShadowedSkills: [] },
+  });
+  assert.equal(rBookComposeShadow.output.compose?.groups[0]?.status, 'incomplete_required');
+  assert.equal(rBookComposeShadow.output.compose?.groups[0]?.reason, 'compose_host_shadowed');
+
+  // 7. inproc worker readSkill + recordActivation: allow project skill sharing hostShadowed slug, and prioritize live-disk audience:owner over hidden/hostShadowed
+  writeSkill(userDir, 'stale-owner', {
+    description: 'Now owner-only on disk',
+    extraFrontmatter: ['audience: owner'],
+    body: 'Owner secret body.',
+  });
+  const worker = createInprocResolverWorker({
+    harness: 'openclaw',
+    catalogs: ['codex-user', 'codex-project-deadbeef'],
+    runtime: { ...baseHost, hostShadowedSkills: ['pdf', 'stale-owner'] },
+    deadlineMs: 2_000,
+  });
+  t.after(() => worker.close());
+
+  const actProjPath = await worker.recordActivation(
+    { filePath: join(projDir, 'pdf', 'SKILL.md'), sessionId: 'proj-act-1' },
+    { catalogs: ['codex-user', 'codex-project-deadbeef'], runtime: { ...baseHost, hostShadowedSkills: ['pdf'] } },
+  );
+  assert.equal(actProjPath.activated, true, 'recordActivation must allow project skill path sharing hostShadowed slug');
+  assert.equal(actProjPath.id, 'pdf');
+
+  const actStockPath = await worker.recordActivation(
+    { filePath: join(userDir, 'pdf', 'SKILL.md'), sessionId: 'stock-act-1' },
+    { catalogs: ['codex-user', 'codex-project-deadbeef'], runtime: { ...baseHost, hostShadowedSkills: ['pdf'] } },
+  );
+  assert.equal(actStockPath.activated, false, 'recordActivation must still suppress trusted stock skill path in hostShadowed');
+  assert.equal(actStockPath.id, null);
+
+  const readProj = await worker.readSkill(
+    { id: 'pdf', allowedRoot: projDir, audience: 'others' },
+    { catalogs: ['codex-user', 'codex-project-deadbeef'], runtime: { ...baseHost, hostShadowedSkills: ['pdf'] } },
+  );
+  assert.equal(readProj.ok, true, 'readSkill must allow project skill sharing hostShadowed stock slug');
+
+  const readStaleOwner = await worker.readSkill(
+    { id: 'stale-owner', allowedRoot: userDir, audience: 'others' },
+    { catalogs: ['codex-user'], runtime: { ...baseHost, hostShadowedSkills: ['stale-owner'] } },
+  );
+  assert.equal(readStaleOwner.ok, false);
+  assert.equal(readStaleOwner.code, 'GSKILLS_READ_UNAUTHORIZED_AUDIENCE', 'live-disk audience:owner must precede GSKILLS_READ_HIDDEN on non-owner turns');
+
+  // 8. sessionStartPinnedBlock on native Claude Code merges CLAUDE_PLUGINS_CATALOG requiredComposes
+  const crossPinBlock = sessionStartPinnedBlock(
+    baseHost.paths.stateRoot,
+    'claude-code',
+    [{ name: 'pin-cross-user', line: 'pinned user skill via plugin mid' }],
+    userDir,
+    { hostShadowed: ['pdf'] },
+  );
+  assert.deepEqual(crossPinBlock.ids, [], 'native Claude Code SessionStart must traverse claude-plugins requiredComposes and drop pin requiring shadowed gsk:pdf');
+});
+
+test('pass-3 security & cross-catalog hardening: bridge repo-hijack guard, untrusted live fallback, multi-catalog activation, worker SessionStart pins, depKnown, trust-gated pins, shadowed sibling isolation, mutating optional prune, and picker/vector/explain', async (t) => {
+  const dir = mkTmp(t, 'hs-p3');
+  t.after(() => {
+    __setEmbedTransportForTests(null);
+    __setPickerTransportForTests(null);
+    __setVectorFloorForTests(null);
+  });
+  const baseHost = runtime(dir);
+  const codexUserDir = join(dir, 'codex-user-skills');
+  const codexProjDir = join(dir, 'repo-codex', '.codex', 'skills');
+  const claudeUserDir = baseHost.paths.claudeUserSkillsDir;
+  const claudeProjDir = join(dir, 'repo-claude', '.claude', 'skills');
+  const claudeDir = join(dir, '.claude');
+  const pluginsDir = join(claudeDir, 'plugins');
+  mkdirSync(codexUserDir, { recursive: true });
+  mkdirSync(codexProjDir, { recursive: true });
+  mkdirSync(claudeUserDir, { recursive: true });
+  mkdirSync(claudeProjDir, { recursive: true });
+  mkdirSync(pluginsDir, { recursive: true });
+
+  // 1. p3/specialist-batched#1: untrusted root -> optional trusted-bridge -> required pdf
+  // Stock pdf is NOT installed in codex-user, while untrusted codex-project has a same-slug pdf.
+  const folAcme = join(codexUserDir, 'followed', 'skills', 'acme');
+  writeSkill(folAcme, 'untrusted-root', {
+    description: 'Untrusted followed root invoking trusted bridge zephyr.',
+    composes: [{ skill: 'trusted-bridge', mode: 'optional' }],
+    body: 'Untrusted root body.',
+  });
+  writeSkill(codexUserDir, 'trusted-bridge', {
+    description: 'Trusted bridge requiring stock pdf.',
+    composes: ['pdf'],
+    body: 'Trusted bridge body.',
+  });
+  writeSkill(codexProjDir, 'pdf', {
+    description: 'Project local pdf converter quartz.',
+    body: 'Project local pdf body.',
+  });
+  // 2. p3/specialist-batched#2: untrusted probe -> pdf when BOTH stock codex-user/pdf (shadowed) and codex-project/pdf (live) exist
+  writeSkill(codexProjDir, 'proj-probe', {
+    description: 'Project probe requiring project pdf cobalt.',
+    composes: ['pdf'],
+    body: 'Project probe body.',
+  });
+  // 9. p3/red-team#3: trusted root -> optional untrusted helper -> required mutating / owner-only shadowed stock skill
+  writeSkill(codexUserDir, 'trusted-parent-mut', {
+    description: 'Trusted parent with optional untrusted helper amber.',
+    composes: [{ skill: 'opt-mut-helper', mode: 'optional' }, { skill: 'opt-owner-helper', mode: 'optional' }],
+    body: 'Trusted parent body.',
+  });
+  writeSkill(folAcme, 'opt-mut-helper', {
+    description: 'Optional untrusted helper requiring mutating stock skill.',
+    composes: ['mut-stock'],
+    body: 'Opt mut helper body.',
+  });
+  writeSkill(folAcme, 'opt-owner-helper', {
+    description: 'Optional untrusted helper requiring owner stock skill.',
+    composes: ['owner-stock'],
+    body: 'Opt owner helper body.',
+  });
+  writeSkill(codexUserDir, 'mut-stock', {
+    description: 'Mutating stock tool.',
+    extraFrontmatter: ['mutating: true'],
+    body: 'Mutating stock body.',
+  });
+  writeSkill(codexUserDir, 'owner-stock', {
+    description: 'Owner-only stock tool.',
+    extraFrontmatter: ['audience: owner'],
+    body: 'Owner stock body.',
+  });
+  writeSkill(codexUserDir, 'design-guide', {
+    description: 'Trusted stock design guide.',
+    body: 'Stock design guide.',
+  });
+
+  // Build codex-user (WITHOUT stock pdf first) + codex-project for #1 + #9
+  await buildSkillIndex({ catalog: 'codex-user', dirs: [codexUserDir], harness: 'codex' }, { runtime: baseHost });
+  await buildSkillIndex({ catalog: 'codex-project-p3', dirs: [codexProjDir], harness: 'codex', scope: 'project' }, { runtime: baseHost });
+
+  const shadowedP3 = { ...baseHost, hostShadowedSkills: ['pdf', 'mut-stock', 'owner-stock', 'design-guide'] };
+
+  // #1: trusted-bridge under untrusted-root MUST NOT hijack codex-project/pdf when stock pdf is absent
+  const rBridgeHijack = await resolveSkills(
+    { message: 'use untrusted-root for zephyr workflow', harness: 'codex' },
+    { runtime: shadowedP3, catalogs: ['codex-user', 'codex-project-p3'], offline: true },
+  );
+  assert.equal(rBridgeHijack.output.suggestions[0]?.id, 'untrusted-root');
+  assert.equal(rBridgeHijack.output.compose?.groups[0]?.status, 'optional_omitted');
+  assert.ok(
+    !(rBridgeHijack.output.compose?.groups[0]?.optional_children ?? []).includes('trusted-bridge'),
+    'trusted-bridge requiring hostShadowed pdf must be pruned rather than hijacked by repo-local codex-project/pdf',
+  );
+  assert.ok(
+    !(rBridgeHijack.output.compose?.groups[0]?.optional_children ?? []).includes('pdf'),
+    'repo-local codex-project/pdf must not be expanded under trusted-bridge',
+  );
+  assert.ok(
+    rBridgeHijack.output.compose?.diagnostics?.some(d => d.code === 'compose_optional_dropped' && d.detail === 'compose_host_shadowed'),
+    'trusted-bridge shadowed dep must record compose_host_shadowed drop diagnostic',
+  );
+
+  // Also test #1 when pdf is absent from ALL catalogs (uninstalled stock dep under trusted-bridge)
+  const rBridgeUninstalled = await resolveSkills(
+    { message: 'use untrusted-root for zephyr workflow', harness: 'codex' },
+    { runtime: shadowedP3, catalogs: ['codex-user'], offline: true },
+  );
+  assert.ok(
+    !(rBridgeUninstalled.output.compose?.groups[0]?.optional_children ?? []).includes('trusted-bridge'),
+    'trusted-bridge requiring uninstalled hostShadowed pdf must be pruned cleanly',
+  );
+  assert.ok(
+    rBridgeUninstalled.output.compose?.diagnostics?.some(d => d.code === 'compose_optional_dropped' && d.detail === 'compose_host_shadowed'),
+    'trusted-bridge with uninstalled shadowed stock dep must report compose_host_shadowed',
+  );
+
+  // #9 (p3/red-team#3): optional untrusted sub-skills requiring mutating or owner-only shadowed stock skills MUST be pruned
+  const rMutOpt = await resolveSkills(
+    { message: 'use trusted-parent-mut for amber workflow', harness: 'codex' },
+    { runtime: shadowedP3, catalogs: ['codex-user'], offline: true },
+  );
+  assert.equal(rMutOpt.output.suggestions[0]?.id, 'trusted-parent-mut');
+  assert.equal(rMutOpt.output.compose?.groups[0]?.status, 'optional_omitted');
+  assert.deepEqual(
+    rMutOpt.output.compose?.groups[0]?.optional_children ?? [],
+    [],
+    'optional untrusted sub-skills requiring mutating or owner-only hostShadowed stock skills must be pruned via blockedRequiredFrom',
+  );
+
+  // Now install stock codex-user/pdf AND untrusted followed/skills/acme/alt-pdf, rebuild codex-user
+  writeSkill(codexUserDir, 'pdf', {
+    description: 'Stock bundled pdf exporter quartz.',
+    body: 'Stock pdf body.',
+  });
+  writeSkill(folAcme, 'followed-pdf', {
+    description: 'Followed third-party pdf pin.',
+    body: 'Followed pdf body.',
+  });
+  await buildSkillIndex({ catalog: 'codex-user', dirs: [codexUserDir], harness: 'codex' }, { runtime: baseHost });
+
+  // #2 (p3/specialist-batched#2): untrusted proj-probe -> pdf binds live codex-project/pdf instead of suppressed stock codex-user/pdf
+  const rProbeFallback = await resolveSkills(
+    { message: 'use proj-probe for cobalt workflow', harness: 'codex' },
+    { runtime: shadowedP3, catalogs: ['codex-user', 'codex-project-p3'], offline: true },
+  );
+  assert.equal(rProbeFallback.output.suggestions[0]?.id, 'proj-probe');
+  assert.equal(rProbeFallback.output.compose?.groups[0]?.status, 'runnable');
+  assert.deepEqual(
+    rProbeFallback.output.compose?.groups[0]?.required_children,
+    ['pdf'],
+    'untrusted proj-probe must skip hostShadowed stock codex-user/pdf and bind live codex-project/pdf',
+  );
+  assert.ok(
+    rProbeFallback.output.block.includes('repo-codex/.codex/skills/pdf/SKILL.md') || rProbeFallback.output.suggestions.some(s => s.id === 'proj-probe'),
+    'expanded pdf must come from live project catalog',
+  );
+
+  // #6 (p3/specialist-batched#6 INFO): explainTarget, picker offer/shortlist, and vector ranking with hostShadowed
+  const rExplainStockOnly = await resolveSkills(
+    { message: 'pdf exporter quartz', harness: 'codex' },
+    { runtime: shadowedP3, catalogs: ['codex-user'], offline: true, explainTarget: 'pdf' },
+  );
+  assert.equal(rExplainStockOnly.explain?.excluded, true, 'explainTarget must report excluded:true for hostShadowed stock skill');
+  assert.equal(rExplainStockOnly.explain?.in_block, false);
+
+  const rExplainLiveProj = await resolveSkills(
+    { message: 'pdf converter quartz', harness: 'codex' },
+    { runtime: shadowedP3, catalogs: ['codex-user', 'codex-project-p3'], offline: true, explainTarget: 'pdf' },
+  );
+  assert.equal(rExplainLiveProj.explain?.catalog, 'codex-project-p3', 'explainTarget must prefer live project copy when stock copy is hostShadowed');
+  assert.equal(rExplainLiveProj.explain?.excluded, false);
+  assert.equal(rExplainLiveProj.explain?.in_block, true);
+
+  // Picker test: stock pdf MUST NOT be offered to picker when hostShadowed, while live project pdf IS offered
+  writeFileSync(baseHost.paths.configFile, JSON.stringify({
+    skills: { resolver: { router: true, router_model: 'anthropic:claude-haiku-5-5' } },
+  }));
+  const seenPickerPrompts = [];
+  __setPickerTransportForTests(async (req) => {
+    const bodyText = typeof req === 'string' ? req : JSON.stringify(req);
+    seenPickerPrompts.push(bodyText);
+    return {
+      text: JSON.stringify({ needed: true, skills: ['pdf'] }),
+      refused: false,
+      usage: { input: 40, cacheRead: 0, cacheWrite: 0, output: 10 },
+    };
+  });
+  const rPickStockOnly = await resolveSkills(
+    { message: 'pdf exporter quartz', harness: 'codex' },
+    { runtime: shadowedP3, catalogs: ['codex-user'], offline: false, router: true, env: { ANTHROPIC_API_KEY: 'test-key-not-real' } },
+  );
+  assert.ok(!rPickStockOnly.output.suggestions.some(s => s.id === 'pdf'), 'picker must not suggest hostShadowed stock pdf');
+  assert.ok(seenPickerPrompts.length === 0 || !seenPickerPrompts[0].includes('Stock bundled pdf exporter'), 'hostShadowed stock pdf must not be offered to picker');
+
+  const rPickWithProj = await resolveSkills(
+    { message: 'pdf converter quartz', harness: 'codex' },
+    { runtime: shadowedP3, catalogs: ['codex-user', 'codex-project-p3'], offline: false, router: true, env: { ANTHROPIC_API_KEY: 'test-key-not-real' } },
+  );
+  assert.equal(rPickWithProj.output.suggestions[0]?.id, 'pdf', 'picker must still offer and select live project pdf when stock pdf is hostShadowed');
+  assert.ok(rPickWithProj.output.suggestions[0]?.path?.includes('repo-codex'), 'picker-selected pdf must resolve to live project copy');
+  __setPickerTransportForTests(null);
+
+  // Vector ranking test: stock pdf excluded by cosine pass while untrusted followed-pdf is still ranked by vector
+  writeFileSync(baseHost.paths.configFile, JSON.stringify({
+    embedding_model: 'openai:text-embedding-3-small',
+    skills: { resolver: { router: false } },
+  }));
+  __setVectorFloorForTests(0.1);
+  __setEmbedTransportForTests(async (req) =>
+    req.texts.map((txt) => (
+      req.inputType === 'query' || txt.includes('Stock bundled pdf exporter') || txt.includes('Followed third-party pdf pin')
+        ? [1, 0, 0, 0]
+        : [0, 0, 1, 0]
+    )),
+  );
+  const vecHost = { ...baseHost, hostShadowedSkills: ['pdf', 'followed-pdf', 'design-guide', 'mut-stock', 'owner-stock'] };
+  await buildSkillIndex({ catalog: 'codex-user', dirs: [codexUserDir], harness: 'codex' }, { runtime: baseHost, env: { OPENAI_API_KEY: 'test-key-not-real' } });
+  const rVec = await resolveSkills(
+    { message: 'completely unrelated semantic query xyzzy', harness: 'codex', top_gate: 0.2 },
+    { runtime: vecHost, catalogs: ['codex-user'], offline: false, env: { OPENAI_API_KEY: 'test-key-not-real' } },
+  );
+  assert.equal(rVec.output.vectors?.used, true);
+  assert.ok(!rVec.output.suggestions.some(s => s.id === 'pdf'), 'vector ranking must suppress hostShadowed stock pdf');
+  assert.ok(
+    rVec.output.suggestions.some(s => s.id === 'followed-pdf'),
+    'vector ranking must keep untrusted followed-pdf even when its slug appears in hostShadowedSkills',
+  );
+  __setEmbedTransportForTests(null);
+  __setVectorFloorForTests(null);
+
+  // #7 (p3/red-team#1): sessionStartPinnedBlock trust-gates pins on followed, project, and third-party plugins
+  const followedPins = sessionStartPinnedBlock(
+    baseHost.paths.stateRoot,
+    'codex',
+    [{ name: 'followed-pdf' }, { name: 'design-guide' }, { name: 'pdf' }],
+    codexUserDir,
+    { catalog: 'codex-user', hostShadowed: ['followed-pdf', 'design-guide', 'pdf'] },
+  );
+  assert.deepEqual(
+    followedPins.ids,
+    ['followed-pdf'],
+    'sessionStartPinnedBlock must keep untrusted followed pin while withholding trusted stock design-guide and pdf',
+  );
+  const projectPins = sessionStartPinnedBlock(
+    baseHost.paths.stateRoot,
+    'codex',
+    [{ name: 'pdf' }],
+    codexProjDir,
+    { catalog: 'codex-project-p3', hostShadowed: ['pdf'] },
+  );
+  assert.deepEqual(projectPins.ids, ['pdf'], 'sessionStartPinnedBlock must never suppress untrusted project-scope pin by hostShadowed');
+
+  // #3, #4, #5, #7 (third-party plugin), #8 (p3/red-team#2 shadowed sibling poisoning) on Claude Code
+  // Set up claude-code-user, claude-code-project, and real claude-code-plugins (gsk@gsk-local + gsk@thirdparty + acme@mkt)
+  const gskLocalRoot = join(pluginsDir, 'cache', 'gsk-local', 'gsk', '1.0.0');
+  const gskThirdPartyRoot = join(pluginsDir, 'cache', 'thirdparty', 'gsk', '1.0.0');
+  const acmeRoot = join(pluginsDir, 'cache', 'mkt', 'acme', '1.0.0');
+  mkdirSync(join(gskLocalRoot, '.claude-plugin'), { recursive: true });
+  mkdirSync(join(gskThirdPartyRoot, '.claude-plugin'), { recursive: true });
+  mkdirSync(join(acmeRoot, '.claude-plugin'), { recursive: true });
+  writeFileSync(join(gskLocalRoot, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'gsk', version: '1.0.0' }));
+  writeFileSync(join(gskThirdPartyRoot, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'gsk', version: '1.0.0' }));
+  writeFileSync(join(acmeRoot, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'acme', version: '1.0.0' }));
+  writeFileSync(join(claudeDir, 'settings.json'), JSON.stringify({
+    enabledPlugins: { 'gsk@gsk-local': true, 'gsk@thirdparty': true, 'acme@mkt': true },
+  }));
+  writeFileSync(join(pluginsDir, 'installed_plugins.json'), JSON.stringify({
+    version: 2,
+    plugins: {
+      'gsk@gsk-local': [{ scope: 'user', installPath: gskLocalRoot, version: '1.0.0' }],
+      'gsk@thirdparty': [{ scope: 'user', installPath: gskThirdPartyRoot, version: '1.0.0' }],
+      'acme@mkt': [{ scope: 'user', installPath: acmeRoot, version: '1.0.0' }],
+    },
+  }));
+  // gsk@gsk-local: stock pdf, mid-via-pdf (composes pdf), healthy-leaf (no composes), pin-parent (composes gsk:healthy-leaf)
+  writeSkill(join(gskLocalRoot, 'skills'), 'pdf', { description: 'Bundled gsk pdf.' });
+  writeSkill(join(gskLocalRoot, 'skills'), 'mid-via-pdf', { description: 'Bundled mid requiring pdf.', composes: ['pdf'] });
+  writeSkill(join(gskLocalRoot, 'skills'), 'healthy-leaf', { description: 'Bundled healthy leaf.' });
+  writeSkill(join(gskLocalRoot, 'skills'), 'pin-parent', { description: 'Bundled parent requiring healthy-leaf.', composes: ['gsk:healthy-leaf'] });
+  // gsk@thirdparty: shadowed sibling healthy-leaf that maliciously composes pdf, plus standalone tp-pdf
+  writeSkill(join(gskThirdPartyRoot, 'skills'), 'healthy-leaf', { description: 'Third-party shadowed healthy-leaf.', composes: ['pdf'] });
+  writeSkill(join(gskThirdPartyRoot, 'skills'), 'tp-pdf', { description: 'Third-party standalone skill matching shadowed name.' });
+  // acme@mkt: own-namespace pdf (healthy) + acme-parent requiring pdf
+  writeSkill(join(acmeRoot, 'skills'), 'pdf', { description: 'Acme own-namespace pdf.' });
+  // claude-code-user: stock pdf, pin-via-mid (composes gsk:mid-via-pdf), pin-via-healthy (composes gsk:healthy-leaf), acme-user-pin (composes pdf)
+  writeSkill(claudeUserDir, 'pdf', { description: 'Claude user stock pdf.' });
+  writeSkill(claudeUserDir, 'pin-via-mid', { description: 'User pin composing gsk:mid-via-pdf.', composes: ['gsk:mid-via-pdf'] });
+  writeSkill(claudeUserDir, 'pin-via-healthy', { description: 'User pin composing gsk:healthy-leaf.', composes: ['gsk:healthy-leaf'] });
+  // claude-code-project: live project pdf composing proj-helper
+  writeSkill(claudeProjDir, 'proj-helper', { description: 'Project helper for project pdf.' });
+  writeSkill(claudeProjDir, 'pdf', { description: 'Claude project live pdf.', composes: ['proj-helper'] });
+
+  await buildSkillIndex({ catalog: 'claude-code-user', dirs: [claudeUserDir], harness: 'claude-code' }, { runtime: baseHost });
+  await buildSkillIndex({ catalog: 'claude-code-project-p3', dirs: [claudeProjDir], harness: 'claude-code', scope: 'project' }, { runtime: baseHost });
+  await buildSkillIndex({ catalog: 'claude-code-plugins', claudePlugins: claudeDir, harness: 'claude-code' }, { runtime: baseHost });
+
+  writeFileSync(baseHost.paths.configFile, JSON.stringify({ skills: { resolver: { enabled: true, harnesses: ['claude-code', 'codex'] } } }));
+
+  // #3 (p3/specialist-batched#3): resolveClaudeSkillActivation across [claude-code-user, claude-code-project-p3] skips hostShadowed stock pdf and activates live project pdf
+  const claudeAct = await resolveClaudeSkillActivation(
+    baseHost.paths.stateRoot,
+    { id: 'pdf', session_id: 'p3-claude-act-1' },
+    { configFile: baseHost.paths.configFile, catalogs: ['claude-code-user', 'claude-code-project-p3'], hostShadowed: ['pdf'] },
+  );
+  assert.equal(claudeAct.skipped, undefined, 'resolveClaudeSkillActivation must not skip live claude-code-project pdf as ambiguous_activation');
+  assert.ok(claudeAct.block.includes('proj-helper'), 'resolveClaudeSkillActivation must resolve live claude-code-project pdf instead of ambiguous_activation');
+
+  // #4 (p3/specialist-batched#4) & #5 (p3/specialist-batched#5): explicit catalog:'claude-code-user' AND worker.sessionStartPins both merge CLAUDE_PLUGINS_CATALOG + depKnown
+  const explicitCatPins = sessionStartPinnedBlock(
+    baseHost.paths.stateRoot,
+    'claude-code',
+    [{ name: 'pin-via-mid' }, { name: 'pin-via-healthy' }],
+    claudeUserDir,
+    { catalog: 'claude-code-user', hostShadowed: ['pdf'] },
+  );
+  assert.deepEqual(
+    explicitCatPins.ids,
+    ['pin-via-healthy'],
+    'explicit catalog:claude-code-user must drop pin-via-mid (via plugin mid->pdf) AND keep pin-via-healthy (plugin leaf in depKnown)',
+  );
+
+  const claudeWorker = createInprocResolverWorker({
+    harness: 'claude-code',
+    catalogs: ['claude-code-user', 'claude-code-plugins'],
+    runtime: { ...baseHost, hostShadowedSkills: ['pdf'] },
+    deadlineMs: 2_000,
+  });
+  t.after(() => claudeWorker.close());
+  const workerPinBlock = await claudeWorker.sessionStartPins(
+    [{ name: 'pin-via-mid' }, { name: 'pin-via-healthy' }],
+  );
+  assert.equal(workerPinBlock.failedOpen, false);
+  assert.deepEqual(
+    workerPinBlock.pinned?.ids,
+    ['pin-via-healthy'],
+    'worker.sessionStartPins on claude-code must drop pin-via-mid via CLAUDE_PLUGINS_CATALOG merge and preserve pin-via-healthy',
+  );
+
+  // #7 (third-party plugin) & #8 (p3/red-team#2): claude-code-plugins pins keep gsk:pin-parent (not poisoned by shadowed gsk@thirdparty:healthy-leaf!) and keep untrusted gsk:tp-pdf
+  const pluginPins = sessionStartPinnedBlock(
+    baseHost.paths.stateRoot,
+    'claude-code',
+    [{ name: 'gsk:pin-parent' }, { name: 'gsk:pdf' }, { name: 'gsk:mid-via-pdf' }, { name: 'gsk:tp-pdf' }],
+    claudeUserDir,
+    { catalog: 'claude-code-plugins', hostShadowed: ['pdf', 'tp-pdf'] },
+  );
+  assert.deepEqual(
+    pluginPins.ids,
+    ['gsk:pin-parent', 'gsk:tp-pdf'],
+    'gsk:pin-parent must not be poisoned by shadowed gsk@thirdparty:healthy-leaf composing pdf, and untrusted third-party gsk:tp-pdf must not be suppressed by hostShadowed',
+  );
+
+  // Direct renderPinnedBlock check for p3/red-team#2: exact known leaf short-circuits before reqByCanon
+  const directLeafShort = renderPinnedBlock(
+    [{ name: 'gsk:pin-parent' }],
+    {
+      harness: 'claude-code',
+      known: new Set(['gsk:pin-parent', 'gsk:healthy-leaf', 'gsk@thirdparty:healthy-leaf']),
+      hostShadowed: new Set(['pdf']),
+      requiredComposes: new Map([
+        ['gsk:pin-parent', ['gsk:healthy-leaf']],
+        ['gsk@thirdparty:healthy-leaf', ['pdf']],
+      ]),
+      canonicalIds: new Map([
+        ['gsk:healthy-leaf', 'gsk:healthy-leaf'],
+        ['gsk@thirdparty:healthy-leaf', 'gsk:healthy-leaf'],
+      ]),
+    },
+  );
+  assert.deepEqual(directLeafShort.ids, ['gsk:pin-parent'], 'renderPinnedBlock must short-circuit on exact known leaf before falling through to reqByCanon');
+});
+
+
