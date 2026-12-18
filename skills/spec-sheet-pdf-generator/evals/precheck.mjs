@@ -187,7 +187,7 @@ async function runGrade() {
     }
   }
   if (exp.require_vision_notes) {
-    const hasVision = /\b(?:vision|inspect(?:ed|ing|ion)?|rendered|visual(?:ly)?)\b/i.test(output);
+    const hasVision = /\b(?:vision|inspect\w*|rendered|visual\w*)\b/i.test(output);
     if (!hasVision) {
       return emit(1, { ok: false, code: "E_PRECHECK_ASSERT", skill: SKILL, task_id: taskId, assertion: "vision_review_reported", message: "output does not report rendered-page visual inspection", fix: "Inspect the rendered sheet image and report visual QA findings." });
     }
