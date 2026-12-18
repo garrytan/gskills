@@ -18,8 +18,9 @@ Welcome! We want fast, open collaboration with the community on bugs, reproducti
    - A minimal reproduction or failing test case.
    - Your OS, harness (`claude-code` or `codex`), and `gskills` version.
 2. **Report a wrong or missing skill match** using the [Wrong skill issue form](https://github.com/garrytan/gskills/issues/new?template=wrong-skill.yml) with an invented example (never paste real messages, notes, or resolver output).
-3. **Propose a new skill or design change** by opening an issue that explains the job it should do, its inputs and outputs, and its safety boundaries.
-4. **Open a reference pull request** when a small diff is the clearest way to show a fix or spec. Include the root cause, expected vs. actual behavior, and a minimal reproduction or test case so maintainers can verify and rebuild it quickly.
+3. **Propose an improvement to an existing skill** by running `gskills reconcile status` and `gskills propose <slug> --summary "..."` (zero network calls, offline privacy firewall, prefilled [Skill proposal issue form](https://github.com/garrytan/gskills/issues/new?template=skill-proposal.yml); see [docs/proposing.md](docs/proposing.md)).
+4. **Propose a new skill or design change** by opening an issue that explains the job it should do, its inputs and outputs, and its safety boundaries.
+5. **Open a reference pull request** when a small diff is the clearest way to show a fix or spec. Include the root cause, expected vs. actual behavior, and a minimal reproduction or test case so maintainers can verify and rebuild it quickly.
 
 ## Privacy and security
 

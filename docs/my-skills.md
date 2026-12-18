@@ -237,6 +237,8 @@ gskills reconcile status --root ./extra-skills --json         # include an extra
 | `7` | Mid-scan change to `app`, manifest, or journal (`GSKILLS_RECONCILE_STALE`). |
 | `1` | gskills is not installed (`GSKILLS_NOT_INSTALLED`) or hit an unexpected read-only error (`GSKILLS_RECONCILE_UNEXPECTED`). |
 
+Once `gskills reconcile status` marks a copy `proposable: true`, run `gskills propose <slug> --summary "..."` to screen the diff offline and prepare a prefilled public GitHub Issue link (see [Proposing local skill improvements upstream](proposing.md)).
+
 ## Host-shadowed skills (`compose_host_shadowed`)
 
 When a host runtime passes `hostShadowedSkills` (and optional `hostShadowedReasons`) to `@gskills/core` because you kept a personal skill folder with the same name as a stock gskills skill in a harness's own folder, the resolver suppresses that slug across suggestions, pins, activation, and `read_skill` on that host so the host loads your personal skill natively without a stock duplicate competing with it. A personal copy is never treated as a substitute for a stock skill's required `composes:` prerequisite: if another skill requires that stock helper, the resolver marks the parent `incomplete_required` with reason `compose_host_shadowed` and prints a runnable recovery command:
@@ -247,4 +249,4 @@ When a host runtime passes `hostShadowedSkills` (and optional `hostShadowedReaso
 
 ## Error codes
 
-See [ERRORS.md](../lib/install/ERRORS.md) for every `GSKILLS_MINE_*` error code, exit status, and recovery step.
+See [ERRORS.md](../lib/install/ERRORS.md) for every `GSKILLS_MINE_*`, `GSKILLS_RECONCILE_*`, and `GSKILLS_PROPOSE_*` error code, exit status, and recovery step.

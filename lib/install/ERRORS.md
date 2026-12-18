@@ -27,6 +27,8 @@ Following other people's skills, and later sharing your own, use one set of exit
 
 `gskills reconcile status` is read-only and uses `0` when the scan is complete and install-coherent, `2` on usage errors (`GSKILLS_USAGE`), `4` when the scan is partial or the install is incoherent, `7` when the install changes mid-scan (`GSKILLS_RECONCILE_STALE`), and `1` when gskills is not installed or hits an unexpected read-only error (`GSKILLS_RECONCILE_UNEXPECTED`).
 
+`gskills propose` runs offline (zero network calls) and uses `0` when a proposal is prepared (`url_prepared` or `paste_prepared`) or listed (`--list`), `2` on usage errors or ambiguous copies (`GSKILLS_USAGE`, `GSKILLS_PROPOSE_AMBIGUOUS_COPY`), `5` on deterministic refusals (privacy/safety blocks, unverified base, kept-local/locked-upstream/diverged/no-changes/too-large, or `--security` redirect), `6` when security-report confirmation is required (`GSKILLS_PROPOSE_SECURITY_CONFIRM`), `7` on mid-scan install changes (`GSKILLS_RECONCILE_STALE`), and `1` on staging write or unexpected failures (`GSKILLS_PROPOSE_BUNDLE_WRITE_FAILED`, `GSKILLS_PROPOSE_UNEXPECTED`).
+
 `gskills mine lint` is read-only and uses `0` when clean or warnings-only (duplicate paragraphs or token budget warnings), `1` when any lint error is found (broken local links, path or symlink escapes, symlink/FIFO refusals, or `load-check` safety refusals), and `2` on usage errors (`GSKILLS_USAGE`).
 
 `gskills follow fetch` and `gskills follow review` use the same codes: fetch exits 0 when every source was checked, 4 when some couldn't be, and the code of the failure when none could; review exits 0 after your yes, 5 after a no and 6 when it needs a terminal. None of these failures touches the install journal, so their fixes never point at `install.mjs --resume` or `--rollback`; a follow that stops part way has a journal of its own (see gskills_follow_incomplete). [Following other people's skills](../../docs/following.md) explains following.
@@ -200,6 +202,21 @@ Every install writes a journal to `~/.gskills/install-journal.json` before it ch
 | GSKILLS_OPENCLAW_PLUGIN_DENIED | 1 | none | 0 |
 | GSKILLS_RECONCILE_STALE | 7 | none | 1 |
 | GSKILLS_RECONCILE_UNEXPECTED | 1 | none | 0 |
+| GSKILLS_PROPOSE_BASE_UNVERIFIED | 5 | none | 0 |
+| GSKILLS_PROPOSE_KEPT_LOCAL | 5 | none | 0 |
+| GSKILLS_PROPOSE_LOCKED_UPSTREAM | 5 | none | 0 |
+| GSKILLS_PROPOSE_NOT_UPSTREAM | 5 | none | 0 |
+| GSKILLS_PROPOSE_NO_CHANGES | 5 | none | 0 |
+| GSKILLS_PROPOSE_DIVERGED | 5 | none | 0 |
+| GSKILLS_PROPOSE_INVALID_COPY | 5 | none | 0 |
+| GSKILLS_PROPOSE_TOO_LARGE | 5 | none | 0 |
+| GSKILLS_PROPOSE_PRIVACY_BLOCKED | 5 | none | 0 |
+| GSKILLS_PROPOSE_SAFETY_BLOCKED | 5 | none | 0 |
+| GSKILLS_PROPOSE_SECURITY_REDIRECT | 5 | none | 0 |
+| GSKILLS_PROPOSE_SECURITY_CONFIRM | 6 | none | 0 |
+| GSKILLS_PROPOSE_AMBIGUOUS_COPY | 2 | none | 0 |
+| GSKILLS_PROPOSE_BUNDLE_WRITE_FAILED | 1 | none | 0 |
+| GSKILLS_PROPOSE_UNEXPECTED | 1 | unknown | 0 |
 | GSKILLS_UNEXPECTED | 1 | unknown | 0 |
 
 ## gskills_bun_missing
@@ -900,6 +917,67 @@ The installed runtime (`~/.gskills/app`), release manifest, or install journal c
 ## gskills_reconcile_unexpected
 
 `gskills reconcile status` encountered an unexpected error while reading local files or metadata. **Fix:** inspect the scrubbed `trace_excerpt` and your local config or metadata files, then re-run `gskills reconcile status`. **Recovery:** nothing was changed and no trace file was written; this command only reads. **Retries:** not safe to retry unchanged (`retries_safe: 0`).
+
+## gskills_propose_base_unverified
+
+`gskills propose` refused because the install failed 5-point coherence verification or verified upstream `app/skills/<slug>` did not match the sealed release manifest. **Fix:** follow the printed recovery command (for example `gskills rollback --dry-run`, `gskills doctor`, or re-running `install.mjs` from a checkout or release tarball), then re-run `gskills propose`. **Recovery:** nothing was written or staged (`Changes made: none`). **Retries:** not safe to retry unchanged (`retries_safe: 0`).
+
+## gskills_propose_kept_local
+
+`gskills propose` refused because the skill or its source is marked keep-local, disabled, or excluded in `mine` / `state.json` / `host-keep-local.json`, or local privacy opt-out metadata could not be verified. **Fix:** leave the skill local-only, or remove its opt-out explicitly before proposing (or repair corrupt privacy opt-out metadata under `~/.gskills/private/` or `~/.gskills/mine`). **Recovery:** nothing was written or staged (`Changes made: none`). **Retries:** not safe to retry unchanged (`retries_safe: 0`).
+
+## gskills_propose_locked_upstream
+
+`gskills propose` refused because the named skill is an upstream-locked GBrain skill maintained outside `garrytan/gskills`. **Fix:** report improvements upstream at `https://github.com/garrytan/gbrain/issues/new`. **Recovery:** nothing was written or staged (`Changes made: none`). **Retries:** not safe to retry unchanged (`retries_safe: 0`).
+
+## gskills_propose_not_upstream
+
+`gskills propose` refused because the skill slug is not part of the installed `garrytan/gskills` catalog (`untracked_local`). **Fix:** check the slug name with `gskills reconcile status`, or open a new-skill design issue directly in `garrytan/gskills`. **Recovery:** nothing was written or staged (`Changes made: none`). **Retries:** not safe to retry unchanged (`retries_safe: 0`).
+
+## gskills_propose_no_changes
+
+`gskills propose` refused because the local copy matches verified upstream (`in_sync`) or differs only in line endings or trailing whitespace (`whitespace_or_eol_only`). **Fix:** edit the skill copy first or verify differences with `gskills reconcile status <slug> --diff`. **Recovery:** nothing was written or staged (`Changes made: none`). **Retries:** not safe to retry unchanged (`retries_safe: 0`).
+
+## gskills_propose_diverged
+
+`gskills propose` refused because upstream has also changed since your edit base (`upstream_also_changed`), your local copy is behind upstream (`upstream_ahead`), or no edit base is recorded (`base_unknown`), so proposing directly could revert newer upstream changes. **Fix:** inspect the diff with `gskills reconcile status <slug> --diff` (or run `gskills sync` / `gskills mine merge <slug>`), or re-run with `--allow-diverged` to stage the proposal with a visible `may-revert-upstream` warning banner. **Recovery:** nothing was written or staged (`Changes made: none`). **Retries:** not safe to retry unchanged (`retries_safe: 0`).
+
+## gskills_propose_invalid_copy
+
+`gskills propose` refused because the local skill copy is not cleanly diffable (for example: nested symbolic link, modified binary file, frontmatter `name:` mismatch, missing `SKILL.md`, special file/FIFO, snapshot cap overflow, or malformed skill input). **Fix:** repair the local folder issue named in the error message, verify with `gskills reconcile status <slug>`, and re-run `gskills propose`. **Recovery:** nothing was written or staged (`Changes made: none`). **Retries:** not safe to retry unchanged (`retries_safe: 0`).
+
+## gskills_propose_too_large
+
+`gskills propose` refused because a changed or added text file exceeds 48 KiB, the unified diff exceeds 52,000 characters, or the rendered `proposal.md` exceeds 60,000 characters (safely below GitHub's 65,536-character issue body cap). **Fix:** split or trim the change so each changed text file is `<= 48 KiB` and the diff fits under 52,000 characters, then retry. **Recovery:** nothing was written or staged (`Changes made: none`). **Retries:** not safe to retry unchanged (`retries_safe: 0`).
+
+## gskills_propose_privacy_blocked
+
+`gskills propose` refused because the outbound firewall detected private or sensitive material (such as credentials, tokens, private keys, emails, phone numbers, personal home paths, private/tailnet hostnames or IPs, opaque capability URLs, hidden/bidi Unicode directives, a spoofed `gskills-proposal-digest` marker, or a match from `~/.gskills/private/redaction-terms.txt`), or because `redaction-terms.txt` had insecure permissions or was symlinked. Matched values are never printed. **Fix:** remove or replace the flagged lines/filenames with synthetic examples (or run `chmod 600` on `redaction-terms.txt` when prompted) and retry. **Recovery:** nothing was written or staged (`Changes made: none`). **Retries:** not safe to retry unchanged (`retries_safe: 0`).
+
+## gskills_propose_safety_blocked
+
+`gskills propose` refused because the offline Layer-1 safety-diff audit (`lib/gate/safety-diff.mjs`) flagged advisory safety changes in the diff (such as new script capabilities, new outbound hosts, removed guards, or frontmatter escalations). Raw diff snippets are never echoed. **Fix:** inspect the flagged rule IDs, remove any unintended behavior changes, or re-run with `--ack-safety-review` if the changes are intentional and reviewed. **Recovery:** nothing was written or staged (`Changes made: none`). **Retries:** not safe to retry unchanged (`retries_safe: 0`).
+
+## gskills_propose_security_redirect
+
+`gskills propose` stopped because `--security` was passed; security vulnerabilities must not be filed in public issues. **Fix:** report the vulnerability privately at `https://github.com/garrytan/gskills/security/advisories/new`. **Recovery:** nothing was written or staged (`Changes made: none`). **Retries:** not safe to retry unchanged (`retries_safe: 0`).
+
+## gskills_propose_security_confirm
+
+`gskills propose` paused because your `--summary` or `--repro` text mentions security-vulnerability terms and neither `--security` nor `--not-a-security-report` was specified. **Fix:** re-run with `--security` if you are reporting a security vulnerability (redirects to GitHub Security Advisories), or pass `--not-a-security-report` to continue drafting a public skill improvement. **Recovery:** nothing was written or staged (`Changes made: none`). **Retries:** not safe to retry unchanged (`retries_safe: 0`).
+
+## gskills_propose_ambiguous_copy
+
+`gskills propose` refused because more than one differing local copy of the named skill exists across discovered roots and `--from` was omitted. **Fix:** re-run with `--from <skill-dir>` using one of the paths printed in the error output. **Recovery:** nothing was written or staged (`Changes made: none`). **Retries:** not safe to retry unchanged (`retries_safe: 0`).
+
+## gskills_propose_bundle_write_failed
+
+`gskills propose` could not safely stage the local bundle under `~/.gskills/proposals/` (for example, `~/.gskills/proposals` is a symbolic link, is not writable, or atomic directory staging failed). **Fix:** ensure `~/.gskills/proposals` is a plain user-owned directory (not a symbolic link) with write permissions, then retry. **Recovery:** inspect `~/.gskills/proposals/` for any leftover temporary staging folders and retry. **Retries:** not safe to retry unchanged (`retries_safe: 0`).
+
+## gskills_propose_unexpected
+
+`gskills propose` hit an unexpected internal error. **Fix:** inspect the `0600` scrubbed trace file under `~/.gskills/traces/` (or scrubbed inline detail under `--dry-run` / `--list`), verify local config and permissions, and retry. **Recovery:** read-only invocations (`--dry-run`, `--list`) write nothing; non-dry-run failures leave existing bundles untouched (`side_effects: unknown` on unexpected crash). **Retries:** not safe to retry unchanged (`retries_safe: 0`).
+
 
 ## gskills_doctor_resolver_health
 

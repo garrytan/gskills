@@ -1,7 +1,7 @@
 import { test, expect } from "bun:test";
 import { readFileSync } from "node:fs";
 import { run, seed } from "./_import.mjs";
-import { buildForm, renderForm, FORM, FIELDS, FREE_TEXT, LAST_LINE } from "../../tools/issue-form/build.mjs";
+import { buildForm, buildProposalForm, renderForm, renderProposalForm, FORM, PROPOSAL_FORM, FIELDS, PROPOSAL_FIELDS, FREE_TEXT, LAST_LINE, PROPOSAL_LAST_LINE } from "../../tools/issue-form/build.mjs";
 
 const SETS = JSON.stringify({ sets: { default: { description: "Every install.", skills: ["brain-pdf", "catch-up"] }, documents: { description: "Files.", skills: ["make-doc"] } } });
 const COVERAGE = JSON.stringify({ skills: { capture: { disposition: "keep" }, cold: { disposition: "move" } } });
@@ -102,13 +102,34 @@ test("a dropdown with no options is refused before GitHub would refuse the form"
   expect(() => buildForm({ text: text(none) })).toThrow(/sets list is empty/);
 });
 
-test("a missing or stale form fails the check, and the generated one passes", () => {
-  expect(run(FILES, "issue-form").map((f) => f.message)).toEqual([FORM + " is missing; run: node tools/issue-form/build.mjs"]);
+test("a missing or stale form fails the check, and the generated forms pass", () => {
+  expect(run(FILES, "issue-form").map((f) => f.message)).toEqual([
+    FORM + " is missing; run: node tools/issue-form/build.mjs",
+    PROPOSAL_FORM + " is missing; run: node tools/issue-form/build.mjs",
+  ]);
   const good = renderForm({ text: text(FILES) });
-  expect(run({ ...FILES, [FORM]: good }, "issue-form")).toEqual([]);
+  const goodProposal = renderProposalForm();
+  expect(run({ ...FILES, [FORM]: good, [PROPOSAL_FORM]: goodProposal }, "issue-form")).toEqual([]);
   const raw = good.replace('  - type: "markdown"\n    attributes:\n      value: "Use', '  - type: "textarea"\n    id: "resolver_output"\n    attributes:\n      label: "Paste the resolver output"\n  - type: "markdown"\n    attributes:\n      value: "Use');
   expect(raw).not.toBe(good);
-  expect(run({ ...FILES, [FORM]: raw }, "issue-form")).toHaveLength(1);
+  expect(run({ ...FILES, [FORM]: raw, [PROPOSAL_FORM]: goodProposal }, "issue-form")).toHaveLength(1);
+  expect(run({ ...FILES, [FORM]: good, [PROPOSAL_FORM]: goodProposal + "# drift\n" }, "issue-form")).toHaveLength(1);
+});
+
+test("the skill-proposal form uses exact 1:1 field IDs, labels skill-proposal, omits render: diff, and parses as valid YAML", () => {
+  const proposal = buildProposalForm();
+  const parsed = Bun.YAML.parse(renderProposalForm());
+  expect(parsed).toEqual(proposal);
+  expect(parsed.labels).toEqual(["skill-proposal"]);
+  const pFields = parsed.body.filter((el) => el.type !== "markdown");
+  expect(pFields.map((f) => f.id)).toEqual(PROPOSAL_FIELDS);
+  const diffField = pFields.find((f) => f.id === "diff");
+  expect(diffField.type).toBe("textarea");
+  expect(diffField.attributes.render).toBeUndefined();
+  const ackField = pFields.find((f) => f.id === "public_privacy_ack");
+  expect(ackField.type).toBe("checkboxes");
+  expect(ackField.attributes.options.every((o) => o.required === true)).toBe(true);
+  expect(parsed.body.at(-1)).toEqual({ type: "markdown", attributes: { value: PROPOSAL_LAST_LINE } });
 });
 
 test("the repository's own form matches its tree", async () => {

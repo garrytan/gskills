@@ -51,6 +51,8 @@ export const SECONDS = {
   "test/install/mine-lint.test.mjs": 7,
   "test/install/errors.test.mjs": 2,
   "test/install/reconcile-status.test.mjs": 15,
+  "test/install/propose.test.mjs": 15,
+  "test/install/outbound-firewall.test.mjs": 5,
   "test/install/journal-state-machine.test.mjs": 3,
   "test/install/catalog-rollback.test.mjs": 3,
   "test/install/openclaw-plugin-rollback.test.mjs": 2,
