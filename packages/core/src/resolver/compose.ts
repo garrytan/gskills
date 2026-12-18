@@ -554,7 +554,9 @@ function expandSinglePrimary(
   const isTrustedHostShadowedDoc = (c: number, doc: number): boolean =>
     isTrustedHostShadowedSkill(loaded[c]!.ix.meta(doc), loaded[c]!, normHostShadowed);
   const isDisabledOrHostShadowedDoc = (c: number, doc: number): boolean =>
-    Boolean(opts.isDisabledPluginDoc?.(c, doc)) || isTrustedHostShadowedDoc(c, doc);
+    Boolean(opts.isDisabledPluginDoc?.(c, doc))
+    || isTrustedHostShadowedDoc(c, doc)
+    || isShadowedByLivePluginSibling(loaded[c]!, c, doc, opts.isDisabledPluginDoc, check);
   const safeReplacedBy = (depMeta: SkillMeta, depTrust: SkillTrust): string | undefined => {
     const rep = depMeta.rep;
     if (!rep) return undefined;

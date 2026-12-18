@@ -20,7 +20,7 @@ export interface LaneWorkerTurn {
   disabledClaudePlugins?: readonly string[];
   bookSurfacing?: BookSurfacingContext;
 }
-export interface LaneWorkerPins { pins: unknown; harness: LaneHarness; runtime: HostRuntimeData }
+export interface LaneWorkerPins { pins: unknown; harness: LaneHarness; runtime: HostRuntimeData; disabledClaudePlugins?: readonly string[] }
 export interface HookWorkerOptions { bookIndexSurfacing?: boolean }
 
 export async function startHookWorker(adapters: HostAdapters = {}, opts: HookWorkerOptions = {}): Promise<void> {
@@ -44,7 +44,7 @@ export async function startHookWorker(adapters: HostAdapters = {}, opts: HookWor
           message.harness,
           parsePins(message.pins),
           message.runtime.paths.claudeUserSkillsDir,
-          { pathRouted: effectivePathRouted(message.harness, message.runtime), ...(message.runtime.hostShadowedSkills?.length ? { hostShadowed: message.runtime.hostShadowedSkills } : {}) },
+          { pathRouted: effectivePathRouted(message.harness, message.runtime), ...(message.runtime.hostShadowedSkills?.length ? { hostShadowed: message.runtime.hostShadowedSkills } : {}), ...(message.disabledClaudePlugins !== undefined ? { disabledClaudePlugins: message.disabledClaudePlugins } : {}) },
         ).block,
       });
     } else {

@@ -86,6 +86,7 @@ export type InprocWorkerRequest =
       pins: unknown;
       harness?: Harness;
       runtime?: HostRuntimeData;
+      disabledClaudePlugins?: readonly string[];
     }
   | {
       generation: number;
@@ -343,7 +344,7 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
           h,
           parsePins(req.pins),
           rt.paths.claudeUserSkillsDir,
-          { pathRouted: effectivePathRouted(h, rt), ...(defaultCatalogs[0] ? { catalog: defaultCatalogs[0] } : {}), ...(rt.hostShadowedSkills?.length ? { hostShadowed: rt.hostShadowedSkills } : {}) },
+          { pathRouted: effectivePathRouted(h, rt), ...(defaultCatalogs[0] ? { catalog: defaultCatalogs[0] } : {}), ...(rt.hostShadowedSkills?.length ? { hostShadowed: rt.hostShadowedSkills } : {}), ...(req.disabledClaudePlugins !== undefined ? { disabledClaudePlugins: req.disabledClaudePlugins } : {}) },
         );
         port.postMessage({ ...base, ok: true, pinned } satisfies InprocWorkerResponse);
         return;

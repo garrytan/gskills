@@ -179,7 +179,6 @@ export function renderPinnedBlock(pins: readonly Pin[], opts: { harness?: string
     if (!expandedShadowed?.size) return false;
     if (parentId && untrustedIds?.has(parentId)) return false;
     if (dep.includes(':')) {
-      if (untrustedIds?.has(dep)) return false;
       return isHostShadowedId(dep, expandedShadowed, opts.canonicalIds);
     }
     const rawNs = parentId ? rawNsOf(parentId) : undefined;
@@ -190,36 +189,52 @@ export function renderPinnedBlock(pins: readonly Pin[], opts: { harness?: string
     return isHostShadowedId(dep, expandedShadowed, opts.canonicalIds);
   };
   const reqMap = opts.requiredComposes;
-  const reqByCanon = new Map<string, string[]>();
+  const isTrustedReq = (k: string): boolean => Boolean(reqMap?.has(k) && !untrustedIds?.has(k));
+  const isTrustedKnown = (k: string): boolean => depKnown.has(k) && !untrustedIds?.has(k);
+  const trustedDepKnownByCanon = new Set<string>();
+  for (const k of depKnown) {
+    if (untrustedIds?.has(k)) continue;
+    const c = canonOf(k);
+    if (c) trustedDepKnownByCanon.add(c);
+  }
+  const trustedReqByCanon = new Map<string, string[]>();
   if (reqMap?.size) {
     for (const k of reqMap.keys()) {
+      if (untrustedIds?.has(k)) continue;
       const c = canonOf(k);
       if (!c) continue;
-      let arr = reqByCanon.get(c);
-      if (!arr) { arr = []; reqByCanon.set(c, arr); }
+      let arr = trustedReqByCanon.get(c);
+      if (!arr) { arr = []; trustedReqByCanon.set(c, arr); }
       arr.push(k);
     }
   }
+  const hasTrustedKnownInNs = (rawNs: string | undefined, bareNs: string | undefined, dep: string): boolean => {
+    if (rawNs && isTrustedKnown(`${rawNs}:${dep}`)) return true;
+    if (bareNs && (isTrustedKnown(`${bareNs}:${dep}`) || trustedDepKnownByCanon.has(`${bareNs}:${dep}`))) return true;
+    return false;
+  };
   const resolveNextKeys = (dep: string, curId?: string): string[] => {
     if (!reqMap) return [];
     if (dep.includes(':')) {
-      if (reqMap.has(dep)) return [dep];
-      if (depKnown.has(dep)) return [];
-      const byC = reqByCanon.get(dep);
+      if (isTrustedReq(dep)) return [dep];
+      if (isTrustedKnown(dep)) return [];
+      const byC = trustedReqByCanon.get(dep);
       if (byC?.length) return byC;
       const depCanon = canonOf(dep);
       if (depCanon) {
-        if (reqMap.has(depCanon)) return [depCanon];
-        if (depKnown.has(depCanon)) return [];
-        const byDepC = reqByCanon.get(depCanon);
+        if (isTrustedReq(depCanon)) return [depCanon];
+        if (isTrustedKnown(depCanon)) return [];
+        const byDepC = trustedReqByCanon.get(depCanon);
         if (byDepC?.length) return byDepC;
-        if (depKnownByCanon.has(dep) || depKnownByCanon.has(depCanon)) return [];
-        if (depCanon.startsWith('gsk:') && reqMap.has(depCanon.slice(4))) return [depCanon.slice(4)];
+        if (trustedDepKnownByCanon.has(dep) || trustedDepKnownByCanon.has(depCanon)) return [];
+        if (depKnown.has(dep) || depKnown.has(depCanon) || depKnownByCanon.has(dep) || depKnownByCanon.has(depCanon)) return [];
+        if (depCanon.startsWith('gsk:') && isTrustedReq(depCanon.slice(4))) return [depCanon.slice(4)];
       }
-      if (depKnownByCanon.has(dep)) return [];
+      if (trustedDepKnownByCanon.has(dep)) return [];
+      if (depKnown.has(dep) || depKnownByCanon.has(dep)) return [];
       if (dep.startsWith('gsk:')) {
         const bare = dep.slice(4);
-        if (reqMap.has(bare)) return [bare];
+        if (isTrustedReq(bare)) return [bare];
       }
       return [];
     }
@@ -228,33 +243,33 @@ export function renderPinnedBlock(pins: readonly Pin[], opts: { harness?: string
     if (bareNs && bareNs !== 'gsk') {
       if (rawNs) {
         const sameRaw = `${rawNs}:${dep}`;
-        if (reqMap.has(sameRaw)) return [sameRaw];
-        if (depKnown.has(sameRaw)) return [];
+        if (isTrustedReq(sameRaw)) return [sameRaw];
+        if (isTrustedKnown(sameRaw)) return [];
       }
       const sameBare = `${bareNs}:${dep}`;
-      if (reqMap.has(sameBare)) return [sameBare];
-      if (depKnown.has(sameBare)) return [];
-      const bySame = reqByCanon.get(sameBare);
+      if (isTrustedReq(sameBare)) return [sameBare];
+      if (isTrustedKnown(sameBare)) return [];
+      const bySame = trustedReqByCanon.get(sameBare);
       if (bySame?.length) return bySame;
-      if (hasKnownInNs(rawNs, bareNs, dep)) return [];
+      if (hasTrustedKnownInNs(rawNs, bareNs, dep)) return [];
     } else if (bareNs === 'gsk') {
       if (rawNs) {
         const sameRaw = `${rawNs}:${dep}`;
-        if (reqMap.has(sameRaw)) return [sameRaw];
-        if (depKnown.has(sameRaw)) return [];
+        if (isTrustedReq(sameRaw)) return [sameRaw];
+        if (isTrustedKnown(sameRaw)) return [];
       }
-      if (reqMap.has(`gsk:${dep}`)) return [`gsk:${dep}`];
-      if (depKnown.has(`gsk:${dep}`)) return [];
-      const byGsk = reqByCanon.get(`gsk:${dep}`);
+      if (isTrustedReq(`gsk:${dep}`)) return [`gsk:${dep}`];
+      if (isTrustedKnown(`gsk:${dep}`)) return [];
+      const byGsk = trustedReqByCanon.get(`gsk:${dep}`);
       if (byGsk?.length) return byGsk;
-      if (hasKnownInNs(rawNs, bareNs, dep)) return [];
+      if (hasTrustedKnownInNs(rawNs, bareNs, dep)) return [];
     }
-    if (reqMap.has(dep)) return [dep];
+    if (isTrustedReq(dep)) return [dep];
     if (!bareNs) {
-      if (depKnown.has(dep)) return [];
-      if (reqMap.has(`gsk:${dep}`)) return [`gsk:${dep}`];
-      if (depKnown.has(`gsk:${dep}`)) return [];
-      const byGsk = reqByCanon.get(`gsk:${dep}`);
+      if (isTrustedKnown(dep)) return [];
+      if (isTrustedReq(`gsk:${dep}`)) return [`gsk:${dep}`];
+      if (isTrustedKnown(`gsk:${dep}`)) return [];
+      const byGsk = trustedReqByCanon.get(`gsk:${dep}`);
       if (byGsk?.length) return byGsk;
     }
     return [];
@@ -321,6 +336,7 @@ function inspectCatalogForPins(
   home: string,
   catalogName: string,
   preloaded?: ReturnType<typeof catalogSkills>,
+  disabledClaudePlugins?: readonly string[],
 ): {
   liveIds: Set<string>;
   untrustedIds: Set<string>;
@@ -340,9 +356,11 @@ function inspectCatalogForPins(
     claudePluginProvidersCache: undefined as Array<{ realRoot: string; provider: string }> | null | undefined,
   };
   const catView = rc ? { name: catalogName, receipt: rc, ix: ixView as unknown as IndexReader } : null;
-  const disabledPlugins = rc?.catalog.source.kind === 'claude_plugins' && rc.catalog.source.claude_dir
-    ? readDisabledClaudePlugins('', { claudeDir: rc.catalog.source.claude_dir })
-    : [];
+  const disabledPlugins = disabledClaudePlugins !== undefined
+    ? disabledClaudePlugins
+    : (rc?.catalog.source.kind === 'claude_plugins' && rc.catalog.source.claude_dir
+        ? readDisabledClaudePlugins('', { claudeDir: rc.catalog.source.claude_dir })
+        : []);
   const isDisabled = catView && disabledPlugins.length
     ? createDisabledClaudePluginChecker([catView], disabledPlugins)
     : undefined;
@@ -352,15 +370,15 @@ function inspectCatalogForPins(
   const canonicalIds = new Map<string, string>();
   for (let d = 0; d < metaList.length; d++) {
     const m = metaList[d]!;
-    if (catView && !classifySkillTrust(m, catView).trusted) {
-      untrustedIds.add(m.id);
-    }
     if (isDisabled?.(0, d)) continue;
     if (catView && isShadowedByLivePluginSibling(catView, 0, d, isDisabled)) continue;
     const canon = cat.canonicalIds.get(m.id);
     // Also filter shadowed marketplace alternates in JSON/non-claude_plugins test catalogs when live canonical exists.
     if (canon && canon !== m.id && idToDoc.has(canon) && !isDisabled?.(0, idToDoc.get(canon)!)) continue;
     liveIds.add(m.id);
+    if (catView && !classifySkillTrust(m, catView).trusted) {
+      untrustedIds.add(m.id);
+    }
     const req = cat.requiredComposes.get(m.id);
     if (req?.length) requiredComposes.set(m.id, req);
     if (canon) canonicalIds.set(m.id, canon);
@@ -373,20 +391,21 @@ export function sessionStartPinnedBlock(
   harness: Harness,
   pins: readonly Pin[],
   dir: string,
-  opts: { pathRouted?: boolean; catalog?: string; hostShadowed?: readonly string[] } = {},
+  opts: { pathRouted?: boolean; catalog?: string; hostShadowed?: readonly string[]; disabledClaudePlugins?: readonly string[] } = {},
 ): PinnedBlock {
   const catalog = opts.catalog ?? (harness === 'pi' ? 'gskills-pi-user' : `${harness}-user`);
   const cat = catalogSkills(home, catalog);
   const paths = cat?.paths ?? null;
   const hostShadowed = opts.hostShadowed?.length ? new Set(opts.hostShadowed) : undefined;
-  const inspected = hostShadowed && cat ? inspectCatalogForPins(home, catalog, cat) : null;
+  const inspected = hostShadowed && cat ? inspectCatalogForPins(home, catalog, cat, opts.disabledClaudePlugins) : null;
   let reqComp = inspected ? inspected.requiredComposes : undefined;
   let canonicalIds = inspected ? inspected.canonicalIds : cat?.canonicalIds;
   let depKnown: Set<string> | undefined = inspected ? new Set(inspected.liveIds) : undefined;
   const untrustedIds = inspected ? new Set(inspected.untrustedIds) : new Set<string>();
-  if (harness === 'claude-code' && hostShadowed && catalog === 'claude-code-user') {
-    const plugView = inspectCatalogForPins(home, CLAUDE_PLUGINS_CATALOG);
+  if (harness === 'claude-code' && !opts.pathRouted && hostShadowed && catalog === 'claude-code-user') {
+    const plugView = inspectCatalogForPins(home, CLAUDE_PLUGINS_CATALOG, undefined, opts.disabledClaudePlugins);
     if (plugView) {
+      const userTrusted = (id: string) => Boolean(inspected?.liveIds.has(id) && !inspected.untrustedIds.has(id));
       if (plugView.liveIds.size) {
         depKnown = new Set(depKnown ?? paths?.keys() ?? []);
         for (const id of plugView.liveIds) depKnown.add(id);
@@ -397,14 +416,14 @@ export function sessionStartPinnedBlock(
       if (plugView.requiredComposes.size) {
         const mergedReq = new Map(reqComp ?? []);
         for (const [k, v] of plugView.requiredComposes) {
-          if (!mergedReq.has(k)) mergedReq.set(k, v);
+          if (!userTrusted(k) && !mergedReq.has(k)) mergedReq.set(k, v);
         }
         reqComp = mergedReq;
       }
       if (plugView.canonicalIds.size) {
         const mergedCanon = new Map(canonicalIds ?? []);
         for (const [k, v] of plugView.canonicalIds) {
-          if (!mergedCanon.has(k)) mergedCanon.set(k, v);
+          if (!userTrusted(k) && !mergedCanon.has(k)) mergedCanon.set(k, v);
         }
         canonicalIds = mergedCanon;
       }
