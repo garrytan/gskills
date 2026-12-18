@@ -24,6 +24,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
+import type { HostShadowedReason } from '../host.js';
 import type { BlockGroup, BlockLine, ComposeGroupStatus, IncompleteAnnotation } from './block.js';
 import { BLOCK_TOKEN_CAP, estimateTokens, quoted } from './block.js';
 import type { BuildReceipt } from './build.js';
@@ -35,7 +36,18 @@ import { readHeadRegular, writeFileAtomic } from './fsutil.js';
 import { IndexReader, type SkillMeta } from './index-format.js';
 import { catalogFile, CLAUDE_PLUGINS_CATALOG } from './paths.js';
 import { readReceipt } from './catalog-files.js';
-import { canonicalPluginSkillId, claudePluginRoots, createDisabledClaudePluginChecker, displayPluginSkillId, findLiveDocInCatalog, isShadowedByLivePluginSibling, readDisabledClaudePlugins } from './sources.js';
+import { canonicalPluginSkillId, createDisabledClaudePluginChecker, displayPluginSkillId, expandStockSkillIds, findLiveDocInCatalog, isShadowedByLivePluginSibling, readDisabledClaudePlugins } from './sources.js';
+import {
+  classifySkillTrust,
+  composeHostShadowedFix,
+  isHostShadowedId,
+  isMarketplaceDisambiguatedRecord,
+  isTrustedHostShadowedSkill,
+  lookupHostShadowedReason,
+  namespaceOf,
+  type SkillTrust,
+} from './host-shadowed.js';
+export { classifySkillTrust, composeHostShadowedFix, isHostShadowedId, isTrustedHostShadowedSkill };
 import { commitSession, freshState, loadSession, reserveActivationSession, sessionKey, type SessionState } from './session.js';
 import { readLaneSettings } from '../util/carriers.js';
 
@@ -46,6 +58,7 @@ export type ComposeDiagnosticCode =
   | 'compose_missing'
   | 'compose_audience_blocked'
   | 'compose_excluded'
+  | 'compose_host_shadowed'
   | 'compose_deprecated'
   | 'compose_ambiguous'
   | 'compose_invalid'
@@ -68,6 +81,7 @@ export const PERMANENT_COMPOSE_DEFECTS: ReadonlySet<ComposeDiagnosticCode> = new
   'compose_missing',
   'compose_audience_blocked',
   'compose_excluded',
+  'compose_host_shadowed',
   'compose_deprecated',
   'compose_ambiguous',
   'compose_invalid',
@@ -115,6 +129,10 @@ export function composeFixFor(code: ComposeDiagnosticCode, target?: string, extr
       return 'unavailable in this session';
     case 'compose_excluded':
       return target ? `remove ${target} from exclude or load it manually` : 'this prerequisite is unavailable in the current host configuration';
+    case 'compose_host_shadowed':
+      return target
+        ? composeHostShadowedFix(target, { catalog: extra })
+        : 'this prerequisite is shadowed by a local skill in the current host configuration';
     case 'compose_deprecated':
       return extra ? `update composes: to use ${extra} instead` : target ? `update composes: to remove deprecated dependency ${target}` : 'remove the deprecated dependency from composes:';
     case 'compose_ambiguous':
@@ -146,6 +164,8 @@ export function composeFixFor(code: ComposeDiagnosticCode, target?: string, extr
       return '';
   }
 }
+
+
 
 export interface ComposeCatalogView {
   name: string;
@@ -180,6 +200,9 @@ export interface ExpandComposeOptions {
   others: boolean;
   excluded: ReadonlySet<string>;
   hidden?: ReadonlySet<string>;
+  hostShadowed?: ReadonlySet<string>;
+  hostShadowedReasons?: Readonly<Record<string, HostShadowedReason>>;
+  rebuildCommandPrefix?: readonly string[];
   preloaded?: ReadonlySet<string>;
   /** Optional record-level preloaded predicate (used by Claude activation to verify exact catalog/generation/doc identity). */
   preloadedMatch?: (target: { catalog: ComposeCatalogView; doc: number; meta: SkillMeta }) => boolean;
@@ -205,87 +228,7 @@ export interface ExpandComposeResult {
   error?: { code: 'compose_deadline' | 'compose_internal'; message: string };
 }
 
-interface SkillTrust {
-  trusted: boolean;
-  provider: string;
-}
 
-/**
- * Determine a skill's provider and trust class. Works on both namespaced
- * (Claude Code plugins) and namespace-less (Codex/Hermes) catalogs by
- * combining explicit `meta.prov`, on-disk followed paths, catalog scope,
- * and plugin namespace.
- */
-export function classifySkillTrust(meta: SkillMeta, catalog: ComposeCatalogView): SkillTrust {
-  // Host-controlled project scope always wins: record metadata can never elevate trust.
-  if (catalog.receipt.catalog.scope === 'project') {
-    return { trusted: false, provider: `project:${catalog.name}` };
-  }
-  if (meta.prov && meta.prov.startsWith('followed:')) {
-    return { trusted: false, provider: meta.prov };
-  }
-  if (meta.path) {
-    const norm = meta.path.replace(/\\/g, '/');
-    const fol = /(?:^|\/)((?:hermes-)?followed)\/skills\/([^/]+)\//.exec(norm);
-    if (fol) return { trusted: false, provider: `followed:${fol[2]}` };
-    const mkt = /(?:^|\/)follow\/claude-marketplace\/(?:plugins\/)?([^/]+)\//.exec(norm);
-    if (mkt) return { trusted: false, provider: `followed:${meta.ns ?? mkt[1]}` };
-  }
-  if (meta.prov) {
-    // Allowlist only host-verified bundled gskills provenance; every other explicit tag stays untrusted.
-    if (meta.prov === 'bundled:gsk') return { trusted: true, provider: 'bundled:gsk' };
-    return { trusted: false, provider: meta.prov };
-  }
-  if (catalog.receipt.catalog.source.kind === 'bundled') {
-    return { trusted: true, provider: 'bundled:gsk' };
-  }
-  // For leaf-only claude_plugins catalogs (where meta.prov is omitted for index parity),
-  // lazily map each skill path against installed_plugins.json so gsk@gsk-local trust and
-  // distinct plugin@marketplace identities work identically to composable catalogs.
-  if (catalog.receipt.catalog.source.kind === 'claude_plugins' && catalog.receipt.catalog.source.claude_dir && meta.path) {
-    if (catalog.ix.claudePluginProvidersCache === undefined) {
-      try {
-        const { roots, providers } = claudePluginRoots(catalog.receipt.catalog.source.claude_dir);
-        const entries: Array<{ realRoot: string; provider: string }> = [];
-        for (let i = 0; i < roots.length; i++) {
-          const prov = providers[i];
-          if (!prov) continue;
-          let realRoot = roots[i]!;
-          try { realRoot = realpathSync(realRoot); } catch { /* keep given root */ }
-          entries.push({ realRoot: realRoot.replace(/\\/g, '/').replace(/\/+$/, ''), provider: prov });
-        }
-        entries.sort((a, b) => b.realRoot.length - a.realRoot.length);
-        catalog.ix.claudePluginProvidersCache = entries;
-      } catch {
-        catalog.ix.claudePluginProvidersCache = null;
-      }
-    }
-    if (catalog.ix.claudePluginProvidersCache?.length) {
-      let normPath = meta.path;
-      try { normPath = realpathSync(normPath); } catch { /* keep indexed path */ }
-      normPath = normPath.replace(/\\/g, '/');
-      for (const entry of catalog.ix.claudePluginProvidersCache) {
-        if (normPath === entry.realRoot || normPath.startsWith(`${entry.realRoot}/`)) {
-          return entry.provider === 'bundled:gsk'
-            ? { trusted: true, provider: 'bundled:gsk' }
-            : { trusted: false, provider: entry.provider };
-        }
-      }
-    }
-  }
-  const ns = meta.ns ?? (meta.id.includes(':') ? meta.id.slice(0, meta.id.indexOf(':')) : undefined);
-  if (ns) {
-    // Fallback if installed_plugins.json is unavailable: trust gsk only from gskills' local marketplace path.
-    if (ns === 'gsk' && meta.path) {
-      const norm = meta.path.replace(/\\/g, '/');
-      if (/(?:^|\/)plugins\/(?:cache|marketplaces)\/gsk-local\//.test(norm)) {
-        return { trusted: true, provider: 'bundled:gsk' };
-      }
-    }
-    return { trusted: false, provider: `plugin:${ns}` };
-  }
-  return { trusted: true, provider: `local:${catalog.name}` };
-}
 
 /**
  * Determine whether a cross-source target skill declares `mutating: true` or has
@@ -331,7 +274,14 @@ interface BoundTarget {
 
 type BindResult =
   | { ok: true; target: BoundTarget }
-  | { ok: false; reason: 'compose_missing' | 'compose_ambiguous' | 'compose_invalid' | 'compose_audience_blocked' | 'compose_excluded'; hidden?: true };
+  | {
+      ok: false;
+      reason: 'compose_missing' | 'compose_ambiguous' | 'compose_invalid' | 'compose_audience_blocked' | 'compose_excluded';
+      hidden?: true;
+      sameProvider?: boolean;
+      shadowedBy?: { c: number; doc: number };
+      targetRec?: { c: number; doc: number };
+    };
 
 function findExactInLoaded(
   loaded: readonly ComposeCatalogView[],
@@ -339,6 +289,7 @@ function findExactInLoaded(
   check: () => void,
   filter?: (t: BoundTarget) => boolean,
   isDisabledPluginDoc?: (c: number, doc: number) => boolean,
+  isHostShadowedDoc?: (c: number, doc: number) => boolean,
 ): BoundTarget | null {
   for (let c = 0; c < loaded.length; c++) {
     const catalog = loaded[c]!;
@@ -346,6 +297,7 @@ function findExactInLoaded(
       ? findLiveDocInCatalog(catalog, c, id, isDisabledPluginDoc, check)
       : catalog.ix.docOfId(id, check);
     if (doc >= 0) {
+      if (isHostShadowedDoc?.(c, doc)) continue;
       const target: BoundTarget = { c, doc, meta: catalog.ix.meta(doc), catalog };
       if (!filter || filter(target)) return target;
     }
@@ -353,11 +305,7 @@ function findExactInLoaded(
   return null;
 }
 
-function namespaceOf(meta: SkillMeta): string | undefined {
-  if (meta.ns) return meta.ns;
-  const i = meta.id.indexOf(':');
-  return i > 0 ? meta.id.slice(0, i) : undefined;
-}
+
 
 /**
  * Namespace-relative provider binding across loaded catalogs in shadowing order:
@@ -380,10 +328,24 @@ export function bindComposeTarget(
   parentCatalog?: ComposeCatalogView,
   hidden?: ReadonlySet<string>,
   isDisabledPluginDoc?: (c: number, doc: number) => boolean,
+  isHostShadowedDoc?: (c: number, doc: number) => boolean,
 ): BindResult {
   if (!COMPOSE_SKILL_ID_RE.test(ref)) return { ok: false, reason: 'compose_invalid' };
-  const parentNs = namespaceOf(parentMeta);
+  const idParentNs = parentMeta.id.indexOf(':') > 0 ? parentMeta.id.slice(0, parentMeta.id.indexOf(':')) : undefined;
+  const rawParentNs = idParentNs ?? parentMeta.ns;
+  const parentNs = namespaceOf(parentMeta, parentCatalog);
   const parentTrust = parentCatalog ? classifySkillTrust(parentMeta, parentCatalog) : null;
+  const installNs = Boolean(rawParentNs || parentNs) && parentTrust && isMarketplaceDisambiguatedRecord(parentMeta, parentCatalog)
+    ? parentTrust.provider === 'bundled:gsk'
+      ? 'gsk@gsk-local'
+      : parentTrust.provider.startsWith('plugin:') && parentTrust.provider.includes('@')
+        ? parentTrust.provider.slice('plugin:'.length)
+        : undefined
+    : undefined;
+  const sameNsCandidates: string[] = [];
+  for (const candNs of [installNs, rawParentNs, parentNs]) {
+    if (candNs && !sameNsCandidates.includes(candNs)) sameNsCandidates.push(candNs);
+  }
   const trustedOnly = (t: BoundTarget) => classifySkillTrust(t.meta, t.catalog).trusted;
   const checkDisabledOnly = (id: string): boolean => {
     if (!isDisabledPluginDoc) return false;
@@ -399,17 +361,102 @@ export function bindComposeTarget(
     return sawDisabled;
   };
   const verifyShadowLoadable = (target: BoundTarget): BindResult => {
-    const first = findExactInLoaded(loaded, target.meta.id, check, undefined, isDisabledPluginDoc);
-    if (first && (first.c !== target.c || first.doc !== target.doc)) {
-      const canLoadByPath = Boolean(target.meta.path) && harness !== undefined && PATH_LOAD_HARNESSES.has(harness);
-      if (!canLoadByPath) {
-        if (others && (target.meta.aud === 1 || first.meta.aud === 1)) {
-          return { ok: false, reason: 'compose_audience_blocked', hidden: true };
+    const dispId = displayPluginSkillId(target.meta);
+    const canLoadByPath = Boolean(target.meta.path) && harness !== undefined && PATH_LOAD_HARNESSES.has(harness);
+    const targetSameProvider = Boolean(
+      parentTrust && classifySkillTrust(target.meta, target.catalog).provider === parentTrust.provider,
+    );
+    const targetHidden = Boolean(hidden?.has(target.meta.id) || hidden?.has(dispId));
+    const targetAudBlocked = Boolean(others && target.meta.aud === 1);
+    const trustedParent = Boolean(parentTrust?.trusted);
+    if (
+      !canLoadByPath
+      && isShadowedByLivePluginSibling(target.catalog, target.c, target.doc, isDisabledPluginDoc, check)
+    ) {
+      if (targetAudBlocked) {
+        return { ok: false, reason: 'compose_audience_blocked', hidden: true, sameProvider: targetSameProvider };
+      }
+      if (targetHidden) {
+        return { ok: false, reason: 'compose_excluded', hidden: true, sameProvider: targetSameProvider };
+      }
+      if (trustedParent) {
+        const probeIdsEarly = dispId !== target.meta.id ? [target.meta.id, dispId] : [target.meta.id];
+        for (const probeId of probeIdsEarly) {
+          for (let ec = 0; ec < target.c; ec++) {
+            const cat = loaded[ec]!;
+            const edoc = isDisabledPluginDoc
+              ? findLiveDocInCatalog(cat, ec, probeId, isDisabledPluginDoc, check)
+              : cat.ix.docOfId(probeId, check);
+            if (edoc < 0) continue;
+            if (isHostShadowedDoc?.(ec, edoc)) continue;
+            const em = cat.ix.meta(edoc);
+            if (others && em.aud === 1) {
+              return { ok: false, reason: 'compose_audience_blocked', hidden: true, sameProvider: targetSameProvider };
+            }
+            if (hidden?.has(em.id) || hidden?.has(displayPluginSkillId(em))) {
+              return { ok: false, reason: 'compose_excluded', hidden: true, sameProvider: targetSameProvider };
+            }
+            break;
+          }
         }
-        if (hidden?.has(target.meta.id) || hidden?.has(first.meta.id)) {
-          return { ok: false, reason: 'compose_excluded', hidden: true };
+        const primaryDoc = target.catalog.ix.docOfId(dispId, check);
+        if (primaryDoc >= 0 && primaryDoc !== target.doc && !isDisabledPluginDoc?.(target.c, primaryDoc)) {
+          const pm = target.catalog.ix.meta(primaryDoc);
+          if (others && pm.aud === 1) {
+            return { ok: false, reason: 'compose_audience_blocked', hidden: true, sameProvider: targetSameProvider };
+          }
+          if (hidden?.has(pm.id) || hidden?.has(dispId)) {
+            return { ok: false, reason: 'compose_excluded', hidden: true, sameProvider: targetSameProvider };
+          }
+        } else {
+          for (let d = 0; d < target.doc; d++) {
+            if ((d & 63) === 0) check();
+            if (isDisabledPluginDoc?.(target.c, d)) continue;
+            const m = target.catalog.ix.meta(d);
+            if (m.id === dispId || canonicalPluginSkillId(m) === dispId) {
+              if (others && m.aud === 1) {
+                return { ok: false, reason: 'compose_audience_blocked', hidden: true, sameProvider: targetSameProvider };
+              }
+              if (hidden?.has(m.id) || hidden?.has(dispId)) {
+                return { ok: false, reason: 'compose_excluded', hidden: true, sameProvider: targetSameProvider };
+              }
+              break;
+            }
+          }
         }
-        return { ok: false, reason: 'compose_ambiguous' };
+      }
+      return { ok: false, reason: 'compose_ambiguous' };
+    }
+    const probeIds = dispId !== target.meta.id ? [target.meta.id, dispId] : [target.meta.id];
+    for (const probeId of probeIds) {
+      const first = findExactInLoaded(loaded, probeId, check, undefined, isDisabledPluginDoc, isHostShadowedDoc);
+      if (first && (first.c !== target.c || first.doc !== target.doc)) {
+        if (!canLoadByPath) {
+          if (targetAudBlocked) {
+            return { ok: false, reason: 'compose_audience_blocked', hidden: true, sameProvider: targetSameProvider };
+          }
+          if (targetHidden) {
+            return { ok: false, reason: 'compose_excluded', hidden: true, sameProvider: targetSameProvider };
+          }
+          const firstSameProvider = Boolean(
+            parentTrust && classifySkillTrust(first.meta, first.catalog).provider === parentTrust.provider,
+          );
+          if (trustedParent || firstSameProvider) {
+            if (others && first.meta.aud === 1) {
+              return { ok: false, reason: 'compose_audience_blocked', hidden: true, sameProvider: targetSameProvider };
+            }
+            if (hidden?.has(first.meta.id) || hidden?.has(displayPluginSkillId(first.meta))) {
+              return { ok: false, reason: 'compose_excluded', hidden: true, sameProvider: targetSameProvider };
+            }
+          }
+          return {
+            ok: false,
+            reason: 'compose_ambiguous',
+            ...(first.c !== target.c
+              ? { shadowedBy: { c: first.c, doc: first.doc }, targetRec: { c: target.c, doc: target.doc } }
+              : {}),
+          };
+        }
       }
     }
     return { ok: true, target };
@@ -418,19 +465,30 @@ export function bindComposeTarget(
 
   if (colon > 0) {
     if (parentTrust?.trusted) {
-      const exactTrusted = findExactInLoaded(loaded, ref, check, trustedOnly, isDisabledPluginDoc);
+      const exactTrusted = findExactInLoaded(loaded, ref, check, trustedOnly, isDisabledPluginDoc, isHostShadowedDoc);
       if (exactTrusted) return verifyShadowLoadable(exactTrusted);
+      if (ref.startsWith('gsk:')) {
+        const gskLocalTrusted = findExactInLoaded(
+          loaded,
+          `gsk@gsk-local:${ref.slice(4)}`,
+          check,
+          trustedOnly,
+          isDisabledPluginDoc,
+          isHostShadowedDoc,
+        );
+        if (gskLocalTrusted) return verifyShadowLoadable(gskLocalTrusted);
+      }
     }
-    const exact = findExactInLoaded(loaded, ref, check, undefined, isDisabledPluginDoc);
-    if (exact) return { ok: true, target: exact };
+    const exact = findExactInLoaded(loaded, ref, check, undefined, isDisabledPluginDoc, isHostShadowedDoc);
+    if (exact) return verifyShadowLoadable(exact);
     // Cross-harness portable spelling: gsk:slug -> bare slug on namespace-less catalogs (e.g. Codex).
     if (ref.startsWith('gsk:') && (harness === 'codex' || (!parentNs && !loaded.some(l => l.name === CLAUDE_PLUGINS_CATALOG)))) {
       if (parentTrust?.trusted) {
-        const bareTrusted = findExactInLoaded(loaded, ref.slice(4), check, trustedOnly, isDisabledPluginDoc);
+        const bareTrusted = findExactInLoaded(loaded, ref.slice(4), check, trustedOnly, isDisabledPluginDoc, isHostShadowedDoc);
         if (bareTrusted) return verifyShadowLoadable(bareTrusted);
       }
-      const bare = findExactInLoaded(loaded, ref.slice(4), check, undefined, isDisabledPluginDoc);
-      if (bare) return { ok: true, target: bare };
+      const bare = findExactInLoaded(loaded, ref.slice(4), check, undefined, isDisabledPluginDoc, isHostShadowedDoc);
+      if (bare) return verifyShadowLoadable(bare);
     }
     if (checkDisabledOnly(ref)) return { ok: false, reason: 'compose_excluded', hidden: true };
     return { ok: false, reason: 'compose_missing' };
@@ -439,34 +497,47 @@ export function bindComposeTarget(
   // Trusted parents prefer trusted catalogs (same-ns, bare, and gsk: bundled fallback) BEFORE
   // falling back to untrusted project/followed catalogs, preventing repo-level bare hijacking.
   if (parentTrust?.trusted) {
-    if (parentNs) {
-      const sameNs = findExactInLoaded(loaded, `${parentNs}:${ref}`, check, trustedOnly, isDisabledPluginDoc);
+    for (const nsCandidate of sameNsCandidates) {
+      const sameNs = findExactInLoaded(loaded, `${nsCandidate}:${ref}`, check, trustedOnly, isDisabledPluginDoc, isHostShadowedDoc);
       if (sameNs) return verifyShadowLoadable(sameNs);
     }
-    const bareTrusted = findExactInLoaded(loaded, ref, check, trustedOnly, isDisabledPluginDoc);
+    const bareTrusted = findExactInLoaded(loaded, ref, check, trustedOnly, isDisabledPluginDoc, isHostShadowedDoc);
     if (bareTrusted) return verifyShadowLoadable(bareTrusted);
     if (!parentNs) {
-      const gskTrusted = findExactInLoaded(loaded, `gsk:${ref}`, check, trustedOnly, isDisabledPluginDoc);
+      const gskTrusted = findExactInLoaded(loaded, `gsk:${ref}`, check, trustedOnly, isDisabledPluginDoc, isHostShadowedDoc);
       if (gskTrusted) return verifyShadowLoadable(gskTrusted);
+      const gskLocalTrusted = findExactInLoaded(loaded, `gsk@gsk-local:${ref}`, check, trustedOnly, isDisabledPluginDoc, isHostShadowedDoc);
+      if (gskLocalTrusted) return verifyShadowLoadable(gskLocalTrusted);
     }
   }
 
-  // (a) Same-namespace binding when parent is namespaced
-  if (parentNs) {
-    const sameNs = findExactInLoaded(loaded, `${parentNs}:${ref}`, check, undefined, isDisabledPluginDoc);
-    if (sameNs) return { ok: true, target: sameNs };
+  // (a) Same-namespace binding when parent is namespaced (prefer exact marketplace/literal ns first;
+  // enforce provider isolation on untrusted marketplace plugins, and verify shadow-loadability
+  // including rendered canonical IDs and live plugin siblings so shadowed targets fail closed).
+  for (const nsCandidate of sameNsCandidates) {
+    const needProviderMatch = Boolean(
+      parentTrust && !parentTrust.trusted && (nsCandidate !== rawParentNs || parentTrust.provider.startsWith('plugin:')),
+    );
+    const filter = needProviderMatch
+      ? (t: BoundTarget) => classifySkillTrust(t.meta, t.catalog).provider === parentTrust!.provider
+      : undefined;
+    const sameNs = findExactInLoaded(loaded, `${nsCandidate}:${ref}`, check, filter, isDisabledPluginDoc, isHostShadowedDoc);
+    if (sameNs) return verifyShadowLoadable(sameNs);
   }
 
   // (b) Exact bare slug across loaded catalogs
-  const bare = findExactInLoaded(loaded, ref, check, undefined, isDisabledPluginDoc);
+  const bare = findExactInLoaded(loaded, ref, check, undefined, isDisabledPluginDoc, isHostShadowedDoc);
   if (bare) return { ok: true, target: bare };
 
   // (c) Unnamespaced personal/mine parent targeting bundled gskills (gsk:<slug>)
   if (!parentNs) {
-    const gsk = findExactInLoaded(loaded, `gsk:${ref}`, check, undefined, isDisabledPluginDoc);
+    const gsk = findExactInLoaded(loaded, `gsk:${ref}`, check, undefined, isDisabledPluginDoc, isHostShadowedDoc);
     if (gsk) return { ok: true, target: gsk };
   }
-  if ((parentNs && checkDisabledOnly(`${parentNs}:${ref}`)) || (!parentNs && checkDisabledOnly(`gsk:${ref}`))) {
+  if (
+    sameNsCandidates.some(nsCandidate => checkDisabledOnly(`${nsCandidate}:${ref}`))
+    || (!parentNs && checkDisabledOnly(`gsk:${ref}`))
+  ) {
     return { ok: false, reason: 'compose_excluded', hidden: true };
   }
 
@@ -518,6 +589,8 @@ interface UnresolvedEdge {
   reason: ComposeDiagnosticCode;
   hidden?: boolean;
   replacedBy?: string;
+  shadowStockInstalled?: boolean;
+  shadowCatalog?: string;
 }
 
 interface SingleGroupExpansion {
@@ -594,30 +667,61 @@ function expandSinglePrimary(
   let hadCrossSourceBlocked = false;
   const queue: string[] = [rootId];
 
-  const isRawRefHidden = (parentMeta: SkillMeta, ref: string): boolean => {
+  const isRawRefHidden = (
+    parentMeta: SkillMeta,
+    parentCatalog: ComposeCatalogView | undefined,
+    ref: string,
+  ): 'same_provider' | 'other' | false => {
     if (!hidden?.size) return false;
-    if (hidden.has(ref)) return true;
-    const pNs = namespaceOf(parentMeta);
-    if (!ref.includes(':')) {
-      if (pNs) {
-        if (hidden.has(`${pNs}:${ref}`)) return true;
-      } else if (hidden.has(`gsk:${ref}`)) {
-        return true;
+    const idNs = parentMeta.id.indexOf(':') > 0 ? parentMeta.id.slice(0, parentMeta.id.indexOf(':')) : undefined;
+    const rawNs = idNs ?? parentMeta.ns;
+    const pNs = namespaceOf(parentMeta, parentCatalog);
+    const pTrust = parentCatalog ? classifySkillTrust(parentMeta, parentCatalog) : null;
+    const instNs = Boolean(rawNs || pNs) && pTrust && isMarketplaceDisambiguatedRecord(parentMeta, parentCatalog)
+      ? pTrust.provider === 'bundled:gsk'
+        ? 'gsk@gsk-local'
+        : pTrust.provider.startsWith('plugin:') && pTrust.provider.includes('@')
+          ? pTrust.provider.slice('plugin:'.length)
+          : undefined
+      : undefined;
+    const refColon = ref.indexOf(':');
+    if (hidden.has(ref)) {
+      const refNs = refColon > 0 ? ref.slice(0, refColon) : undefined;
+      if (refNs && (refNs === instNs || refNs === rawNs || refNs === pNs)) {
+        return 'same_provider';
+      }
+      return 'other';
+    }
+    if (refColon < 0) {
+      if (
+        (instNs && hidden.has(`${instNs}:${ref}`))
+        || (rawNs && hidden.has(`${rawNs}:${ref}`))
+        || (pNs && hidden.has(`${pNs}:${ref}`))
+      ) {
+        return 'same_provider';
+      }
+      if (!pNs && hidden.has(`gsk:${ref}`)) {
+        return 'other';
       }
     } else if (ref.startsWith('gsk:') && hidden.has(ref.slice(4))) {
-      return true;
+      return 'other';
     }
     return false;
   };
 
-  const safeReplacedBy = (depMeta: SkillMeta): string | undefined => {
+  const normHostShadowed = opts.hostShadowed?.size ? expandStockSkillIds(opts.hostShadowed) : undefined;
+  const isTrustedHostShadowedDoc = (c: number, doc: number): boolean =>
+    isTrustedHostShadowedSkill(loaded[c]!.ix.meta(doc), loaded[c]!, normHostShadowed);
+  const safeReplacedBy = (depMeta: SkillMeta, depTrust: SkillTrust, depCatalog?: ComposeCatalogView): string | undefined => {
     const rep = depMeta.rep;
     if (!rep) return undefined;
-    if (hidden?.has(rep) || isRawRefHidden(depMeta, rep)) return undefined;
-    const boundRep = bindComposeTarget(loaded, depMeta, rep, harness, false, check, undefined, hidden);
+    if (hidden?.has(rep) || isRawRefHidden(depMeta, depCatalog, rep)) return undefined;
+    if (others && depTrust.trusted && isHostShadowedId(rep, normHostShadowed)) return undefined;
+    const boundRep = bindComposeTarget(loaded, depMeta, rep, harness, false, check, depCatalog, hidden);
     if (boundRep.ok) {
       if (hidden?.has(boundRep.target.meta.id)) return undefined;
       if (others && boundRep.target.meta.aud === 1) return undefined;
+      if (others && depTrust.trusted && isTrustedHostShadowedSkill(boundRep.target.meta, boundRep.target.catalog, normHostShadowed)) return undefined;
       return rep;
     }
     if (boundRep.hidden) return undefined;
@@ -650,16 +754,84 @@ function expandSinglePrimary(
       const rawEdge = cmp[ei]!;
       let edgeReq = rawEdge.req === 1;
 
-      const bound = bindComposeTarget(loaded, uNode.meta, rawEdge.id, harness, others, check, uNode.catalog, hidden, opts.isDisabledPluginDoc);
+      let bound = bindComposeTarget(loaded, uNode.meta, rawEdge.id, harness, others, check, uNode.catalog, hidden, opts.isDisabledPluginDoc);
+      if (!uNode.trust.trusted && normHostShadowed?.size) {
+        if (bound.ok && isTrustedHostShadowedDoc(bound.target.c, bound.target.doc)) {
+          const retry = bindComposeTarget(
+            loaded,
+            uNode.meta,
+            rawEdge.id,
+            harness,
+            others,
+            check,
+            uNode.catalog,
+            hidden,
+            opts.isDisabledPluginDoc,
+            isTrustedHostShadowedDoc,
+          );
+          if (retry.ok) bound = retry;
+        } else if (
+          !bound.ok
+          && bound.reason === 'compose_ambiguous'
+          && !bound.hidden
+          && bound.shadowedBy !== undefined
+          && isTrustedHostShadowedDoc(bound.shadowedBy.c, bound.shadowedBy.doc)
+        ) {
+          const retry = bindComposeTarget(
+            loaded,
+            uNode.meta,
+            rawEdge.id,
+            harness,
+            others,
+            check,
+            uNode.catalog,
+            hidden,
+            opts.isDisabledPluginDoc,
+            isTrustedHostShadowedDoc,
+          );
+          if (
+            retry.ok
+            && (!bound.targetRec || (retry.target.c === bound.targetRec.c && retry.target.doc === bound.targetRec.doc))
+          ) {
+            bound = retry;
+          }
+        }
+      }
       if (!bound.ok) {
         const effUntrusted = !uNode.trust.trusted || !uNode.governingTrust.trusted;
+        const untrustedCrossOrigin = !uNode.governingTrust.trusted && uNode.governingTrust.provider !== uNode.trust.provider;
         if (bound.hidden) {
-          unresolved.push({ from: u, rawRef: '', req: effUntrusted && bound.reason === 'compose_excluded' ? false : edgeReq, reason: bound.reason, hidden: true });
-        } else if (isRawRefHidden(uNode.meta, rawEdge.id)) {
-          const reason = bound.reason === 'compose_missing' ? 'compose_excluded' : bound.reason;
-          unresolved.push({ from: u, rawRef: '', req: effUntrusted && reason === 'compose_excluded' ? false : edgeReq, reason, hidden: true });
+          const downgradeHiddenExcluded = effUntrusted
+            && (bound.reason === 'compose_excluded' || bound.reason === 'compose_audience_blocked')
+            && (!bound.sameProvider || untrustedCrossOrigin);
+          unresolved.push({ from: u, rawRef: '', req: downgradeHiddenExcluded ? false : edgeReq, reason: bound.reason, hidden: true });
         } else {
-          unresolved.push({ from: u, rawRef: rawEdge.id, req: edgeReq, reason: bound.reason });
+          const rawHidden = isRawRefHidden(uNode.meta, uNode.catalog, rawEdge.id);
+          if (rawHidden) {
+            const reason = bound.reason === 'compose_missing' ? 'compose_excluded' : bound.reason;
+            const downgradeRawHidden = effUntrusted
+              && reason === 'compose_excluded'
+              && (rawHidden !== 'same_provider' || untrustedCrossOrigin);
+            unresolved.push({ from: u, rawRef: '', req: downgradeRawHidden ? false : edgeReq, reason, hidden: true });
+          } else if (
+            uNode.trust.trusted
+            && bound.reason === 'compose_missing'
+            && (rawEdge.id.includes(':') || !namespaceOf(uNode.meta, uNode.catalog) || namespaceOf(uNode.meta, uNode.catalog) === 'gsk')
+            && isHostShadowedId(rawEdge.id, normHostShadowed)
+          ) {
+            const sReason = lookupHostShadowedReason(opts.hostShadowedReasons, rawEdge.id);
+            unresolved.push({
+              from: u,
+              rawRef: others ? '' : rawEdge.id,
+              req: edgeReq,
+              reason: 'compose_host_shadowed',
+              hidden: others,
+              shadowStockInstalled: sReason?.stockInstalled ?? false,
+              shadowCatalog: sReason?.catalog ?? rootCatalog.name,
+            });
+          } else {
+            unresolved.push({ from: u, rawRef: rawEdge.id, req: edgeReq, reason: bound.reason });
+          }
         }
         continue;
       }
@@ -674,7 +846,7 @@ function expandSinglePrimary(
       // (3) trusted parent binding an untrusted project/followed/third-party skill (blocks repo hijack).
       const crossImmediate = !uNode.trust.trusted && vTrust.provider !== uNode.trust.provider;
       const crossOrigin = !uNode.governingTrust.trusted && vTrust.provider !== uNode.governingTrust.provider;
-      const crossTrustedToUntrusted = uNode.trust.trusted && uNode.governingTrust.trusted && !vTrust.trusted;
+      const crossTrustedToUntrusted = uNode.trust.trusted && !vTrust.trusted;
       const isCrossSourceUntrusted = crossImmediate || crossOrigin || crossTrustedToUntrusted;
       const restrictingProv = crossImmediate ? uNode.trust.provider : crossOrigin ? uNode.governingTrust.provider : vTrust.provider;
 
@@ -689,6 +861,26 @@ function expandSinglePrimary(
       const vCanon = canonicalPluginSkillId(vMeta);
       if (hidden?.has(vId) || (vCanon !== null && hidden?.has(vCanon)) || opts.isDisabledPluginDoc?.(target.c, target.doc)) {
         unresolved.push({ from: u, rawRef: '', req: untrustedCallerCross ? false : edgeReq, reason: 'compose_excluded', hidden: true });
+        continue;
+      }
+      if (
+        (vTrust.trusted || uNode.trust.trusted)
+        && (isHostShadowedId(vId, normHostShadowed) || (vCanon !== null && isHostShadowedId(vCanon, normHostShadowed)))
+      ) {
+        if (!uNode.trust.trusted && isCrossSourceUntrusted && edgeReq && (vMeta.aud === 1 || isTargetMutatingOrUnknown(target))) {
+          hadCrossSourceBlocked = true;
+          blockedRequiredFrom.add(u);
+        }
+        const sReason = lookupHostShadowedReason(opts.hostShadowedReasons, vId, vCanon);
+        unresolved.push({
+          from: u,
+          rawRef: others ? '' : displayPluginSkillId(vMeta),
+          req: !uNode.trust.trusted ? false : edgeReq,
+          reason: 'compose_host_shadowed',
+          hidden: others,
+          shadowStockInstalled: sReason?.stockInstalled ?? vTrust.trusted,
+          shadowCatalog: sReason?.catalog ?? (vTrust.trusted ? target.catalog.name : rootCatalog.name),
+        });
         continue;
       }
 
@@ -749,7 +941,7 @@ function expandSinglePrimary(
       }
 
       if (vMeta.dep === 1) {
-        unresolved.push({ from: u, rawRef: vId, req: edgeReq, reason: 'compose_deprecated', replacedBy: safeReplacedBy(vMeta) });
+        unresolved.push({ from: u, rawRef: vId, req: edgeReq, reason: 'compose_deprecated', replacedBy: safeReplacedBy(vMeta, vTrust, target.catalog) });
         continue;
       }
 
@@ -878,7 +1070,9 @@ function expandSinglePrimary(
       continue;
     }
     if (isReq) {
-      const fix = composeFixFor(ue.reason, ue.rawRef, ue.replacedBy);
+      const fix = ue.reason === 'compose_host_shadowed'
+        ? composeHostShadowedFix(ue.rawRef, { stockInstalled: ue.shadowStockInstalled, catalog: ue.shadowCatalog, cliPrefix: opts.rebuildCommandPrefix, parent: basePrimaryLine.id })
+        : composeFixFor(ue.reason, ue.rawRef, ue.replacedBy);
       diagnostics.push({ code: ue.reason, parent: rootId, child: ue.rawRef, fix });
       if (PERMANENT_COMPOSE_DEFECTS.has(ue.reason)) {
         if (!permanentDefect) permanentDefect = { code: ue.reason, childLabel: ue.rawRef, fix };
@@ -1222,6 +1416,9 @@ export interface PromoteComposingParentsOptions<T extends { c: number; doc: numb
   others: boolean;
   excluded: ReadonlySet<string>;
   hidden: ReadonlySet<string>;
+  hostShadowed?: ReadonlySet<string>;
+  hostShadowedReasons?: Readonly<Record<string, HostShadowedReason>>;
+  rebuildCommandPrefix?: readonly string[];
   preloaded?: ReadonlySet<string>;
   namesOnly?: boolean;
   depLast?: Readonly<Record<string, number>>;
@@ -1280,6 +1477,9 @@ export function promoteComposingParents<T extends { c: number; doc: number; rati
     others,
     excluded,
     hidden,
+    hostShadowed: opts.hostShadowed,
+    hostShadowedReasons: opts.hostShadowedReasons,
+    rebuildCommandPrefix: opts.rebuildCommandPrefix,
     preloaded: opts.preloaded,
     namesOnly: Boolean(opts.namesOnly),
     depLast: opts.depLast,
@@ -1453,6 +1653,12 @@ export interface ClaudeActivationOptions {
   reserve?: boolean;
   /** Claude Code plugins disabled in effective user/project/local/managed settings. */
   disabledClaudePlugins?: readonly string[];
+  /** Stock skill slugs shadowed by personal folders in this host. */
+  hostShadowed?: readonly string[] | ReadonlySet<string>;
+  /** Per-skill shadowing metadata (catalog + whether stock copy is installed). */
+  hostShadowedReasons?: Readonly<Record<string, HostShadowedReason>>;
+  /** Host CLI prefix for runnable rebuild hints (defaults to ['gskills']). */
+  rebuildCommandPrefix?: readonly string[];
   /** Test/fault-injection hook invoked before expansion. */
   beforeExpand?: (skillId: string) => void;
 }
@@ -1671,11 +1877,18 @@ export async function resolveClaudeSkillActivation(
       }
       return hits;
     };
+    const hostShadowedSet = expandStockSkillIds(opts.hostShadowed);
+    const isTargetTrustedHostShadowed = (t: BoundTarget): boolean =>
+      isTrustedHostShadowedSkill(t.meta, t.catalog, hostShadowedSet);
     let exactMatches: BoundTarget[] = [];
     if (event.id) {
       exactMatches = findAllExact(event.id);
       if (exactMatches.length === 0 && !event.id.includes(':')) {
         exactMatches = findAllExact(`gsk:${event.id}`);
+      }
+      if (exactMatches.length > 1 && hostShadowedSet.size) {
+        const liveMatches = exactMatches.filter(t => !isTargetTrustedHostShadowed(t));
+        if (liveMatches.length > 0) exactMatches = liveMatches;
       }
     } else if (event.file_path) {
       exactMatches = findAllByPath(event.file_path);
@@ -1701,9 +1914,11 @@ export async function resolveClaudeSkillActivation(
       }
       return { block, tokens, diagnostics, commit: recordCommit(tokens) };
     };
-
     if (found && others && found.meta.aud === 1) {
       return { block: '', tokens: 0, skipped: 'withheld', diagnostics: [], commit: noop };
+    }
+    if (found && isTargetTrustedHostShadowed(found)) {
+      return { block: '', tokens: 0, skipped: others ? 'withheld' : 'host_shadowed', diagnostics: [], commit: noop };
     }
     if (!found || !found.meta.cmp?.length) {
       return { block: '', tokens: 0, skipped: 'no_composes', diagnostics: [], commit: recordCommit(0) };
@@ -1715,6 +1930,9 @@ export async function resolveClaudeSkillActivation(
       harness: 'claude-code',
       others,
       excluded: new Set(),
+      ...(hostShadowedSet.size ? { hostShadowed: hostShadowedSet } : {}),
+      ...(opts.hostShadowedReasons ? { hostShadowedReasons: opts.hostShadowedReasons } : {}),
+      ...(opts.rebuildCommandPrefix ? { rebuildCommandPrefix: opts.rebuildCommandPrefix } : {}),
       preloadedMatch: (target) => alreadyActivated.has(activationRecordToken(target)),
       namesOnly: found.catalog.receipt.catalog.hints === 'names_only',
       check,

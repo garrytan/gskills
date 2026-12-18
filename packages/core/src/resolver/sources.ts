@@ -1217,6 +1217,31 @@ export function displayPluginSkillId(meta: DisabledPluginMetaView): string {
   return canonicalPluginSkillId(meta) ?? meta.id;
 }
 
+/** Expand stock `gsk:` / `gsk@gsk-local:` skill IDs into raw and bare/`gsk:` aliases without stripping foreign `@` prefixes. */
+export function expandStockSkillIds(items?: Iterable<string> | null): Set<string> {
+  const set = new Set<string>();
+  if (!items) return set;
+  for (const s of items) {
+    if (typeof s !== 'string') continue;
+    const t = s.trim();
+    if (!t) continue;
+    set.add(t);
+    if (t.startsWith('gsk@gsk-local:')) {
+      const slug = t.slice('gsk@gsk-local:'.length);
+      if (slug) {
+        set.add(`gsk:${slug}`);
+        set.add(slug);
+      }
+    } else if (t.startsWith('gsk:')) {
+      const slug = t.slice(4);
+      if (slug) set.add(slug);
+    } else if (!t.includes(':')) {
+      set.add(`gsk:${t}`);
+    }
+  }
+  return set;
+}
+
 /** True when a marketplace-disambiguated plugin sibling is shadowed by an enabled earlier sibling of the same canonical `ns:slug`. */
 export function isShadowedByLivePluginSibling(
   catalog: DisabledPluginCatalogView,

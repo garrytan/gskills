@@ -56,9 +56,10 @@
  */
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { effectivePathRouted, type HostAdapters, type HostRuntimeData } from '../host.js';
+import { effectivePathRouted, type HostAdapters, type HostRuntimeData, type HostShadowedReason } from '../host.js';
 import { BLOCK_TOKEN_CAP, BLOCK_TOKENIZER, estimateTokens, HARNESSES, renderBlock, renderBlockGroups, suggestionLine, type BlockLine } from './block.js';
 import { catalogRebuildCommand, composeFixFor, expandComposedSkills, hasDiskComposesOnLegacyIndex, promoteComposingParents, type ComposeDiagnostic, type ComposeTurnReport } from './compose.js';
+import { isTrustedHostShadowedSkill } from './host-shadowed.js';
 import type { BuildReceipt } from './build.js';
 import { bundledContentHash, bundledStaleness, canHostRebuild, hostVersionStale, pickerVersionMatches, dirFingerprintSlice, listCatalogs, readReceipt } from './catalog-files.js';
 import { readResolverSettings, type ResolverSettings, validateSessionTokenBudget } from './config.js';
@@ -68,7 +69,7 @@ import { ensureDir, writeFileAtomic } from './fsutil.js';
 import { EXCLUDE_MAX, MATCH_STRENGTHS, type MatchStrength, STRENGTH_FIELDS, TOP_GATE_DEFAULT, TOP_GATE_MAX, TOP_K_DEFAULT, TOP_K_MAX, V4_GATE_BASE, V4_GATE_BODY_ONLY_FLOOR, V4_GATE_CATALOG_REF, V4_GATE_CATALOG_SLOPE, V4_GATE_LEN_REF, V4_GATE_LEN_SLOPE, V4_GATE_NGRAM_WEIGHT, V4_GATE_SINGLE_TERM_FLOOR, V4_GATE_SINGLE_TERM_LONG_FLOOR, V4_GATE_SINGLE_TERM_LONG_LEN } from './limits.js';
 import { queryTermsWithIntent, stripNegatedClauses, TOKENIZER_ID, type QueryTerm } from './tokenize.js';
 import { corruptIndexError, EXACT_NAME_PREFIX, incompatibleIndexError, IndexReader, RANKER_ID, RANKER_VERSION, SUPPORTED_READ_RANKER_VERSIONS } from './index-format.js';
-import { canonicalPluginSkillId, createDisabledClaudePluginChecker, displayPluginSkillId, findLiveDocInCatalog, isShadowedByLivePluginSibling } from './sources.js';
+import { canonicalPluginSkillId, createDisabledClaudePluginChecker, displayPluginSkillId, expandStockSkillIds, findLiveDocInCatalog, isShadowedByLivePluginSibling } from './sources.js';
 import { NGRAM_FLOOR } from './ngram.js';
 import { assertCatalogName, catalogFile, logsDir } from './paths.js';
 import { extractSelectorCandidates, isAcknowledgement, mentionsSkillNormalized, rankIndex, reasonText, type CorpusStats, type RankResult } from './rank.js';
@@ -161,6 +162,10 @@ export interface ResolveOptions {
   audience?: 'owner' | 'others';
   /** Skill ids the host hides from the agent (the caller's own list, not the turn's, so EXCLUDE_MAX does not cut it). Never disclosed in composition output. */
   hidden?: readonly string[];
+  /** Host-scoped skills suppressed because a personal skill shadows the stock duplicate (never satisfies compose prerequisites). */
+  hostShadowed?: readonly string[];
+  /** Per-skill shadowing metadata used for branching compose_host_shadowed remediation. */
+  hostShadowedReasons?: Readonly<Record<string, HostShadowedReason>>;
   /** Skill ids already loaded by the host (e.g. SessionStart pins); excluded as standalone primaries but satisfied as composed prerequisites. */
   preloaded?: readonly string[];
   /** Claude Code plugin install ids (`plugin@marketplace`) disabled via project/local/managed settings for this turn. */
@@ -440,6 +445,7 @@ function selectPickerShortlist(
   others: boolean,
   excluded: ReadonlySet<string>,
   isShadowed: (id: string, c: number) => boolean,
+  isSuppressedDoc: (c: number, doc: number) => boolean,
   offer: (c: number, doc: number) => void,
   offeredSize: () => number,
   check: () => void,
@@ -451,8 +457,10 @@ function selectPickerShortlist(
   loaded.forEach((l, c) => {
     for (const r of ranks[c]!.ranked) {
       if ((++checked & 255) === 0) check();
+      if (isSuppressedDoc(c, r.doc)) continue;
       const m = l.ix.meta(r.doc);
-      if (m.dep || (others && m.aud) || excluded.has(m.id) || isShadowed(m.id, c)) continue;
+      const dispId = displayPluginSkillId(m);
+      if (m.dep || (others && m.aud) || excluded.has(m.id) || excluded.has(dispId) || isShadowed(dispId, c)) continue;
       lexical.push({ c, doc: r.doc, score: r.ratio, name: m.name, id: m.id });
     }
   });
@@ -472,8 +480,10 @@ function selectPickerShortlist(
     for (let d = 0; d < l.ix.n; d++) {
       if ((++checked & 255) === 0) check();
       if (a[d]! < 0) continue;
+      if (isSuppressedDoc(c, d)) continue;
       const m = l.ix.meta(d);
-      if (m.dep || (others && m.aud) || excluded.has(m.id) || isShadowed(m.id, c)) continue;
+      const dispId = displayPluginSkillId(m);
+      if (m.dep || (others && m.aud) || excluded.has(m.id) || excluded.has(dispId) || isShadowed(dispId, c)) continue;
       vecCands.push({ c, doc: d, score: a[d]!, name: m.name, id: m.id });
     }
   });
@@ -772,11 +782,21 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       (disabledPluginChecker?.(c, doc) ?? false)
       || isShadowedByLivePluginSibling(loaded[c]!, c, doc, disabledPluginChecker, check);
     const hiddenAll = [...(opts.hidden ?? []), ...(opts.runtime.hiddenSkills ?? [])];
+    const hostShadowedSet = expandStockSkillIds([...(opts.hostShadowed ?? []), ...(opts.runtime.hostShadowedSkills ?? [])]);
+    const hostShadowedReasons: Readonly<Record<string, HostShadowedReason>> | undefined =
+      opts.runtime.hostShadowedReasons || opts.hostShadowedReasons
+        ? { ...(opts.runtime.hostShadowedReasons ?? {}), ...(opts.hostShadowedReasons ?? {}) }
+        : undefined;
     const excluded = new Set([...input.exclude, ...hiddenAll, ...(opts.preloaded ?? [])]);
+    const isHostShadowedDoc = (c: number, doc: number): boolean =>
+      isTrustedHostShadowedSkill(metaOf(c, doc), loaded[c]!, hostShadowedSet);
+    const isSuppressedDoc = (c: number, doc: number): boolean =>
+      isDisabledPluginDoc(c, doc) || isHostShadowedDoc(c, doc);
+    const shadowPred = disabledPluginChecker || hostShadowedSet.size > 0 ? isSuppressedDoc : undefined;
     const isShadowed = (id: string, c: number): boolean => {
       const mId = id;
       for (let k = 0; k < c; k++) {
-        if (findLiveDocInCatalog(loaded[k]!, k, mId, disabledPluginChecker, check) >= 0) return true;
+        if (findLiveDocInCatalog(loaded[k]!, k, mId, shadowPred, check) >= 0) return true;
       }
       return false;
     };
@@ -785,7 +805,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     if (pickerOn) {
       const descriptions = loaded.map(l => readPickerDescriptions(home, l));
       const offer = (c: number, doc: number) => {
-        if (isDisabledPluginDoc(c, doc)) return;
+        if (isSuppressedDoc(c, doc)) return;
         const m = metaOf(c, doc);
         const dispId = displayPluginSkillId(m);
         if (!m.dep && !(others && m.aud) && !excluded.has(m.id) && !excluded.has(dispId) && !isShadowed(dispId, c) && !offered.has(dispId)) {
@@ -796,7 +816,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       if (fullCatalog) loaded.forEach((l, c) => { for (let d = 0; d < l.ix.n; d++) offer(c, d); });
       else {
         await awaitVectors();
-        selectPickerShortlist(loaded, ranks, cos, others, excluded, isShadowed, offer, () => offered.size, check);
+        selectPickerShortlist(loaded, ranks, cos, others, excluded, isShadowed, isSuppressedDoc, offer, () => offered.size, check);
       }
       const skills: PickerSkill[] = [...offered].map(([id, { c, doc }]) => {
         const m = metaOf(c, doc);
@@ -853,7 +873,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     const window: Cand[] = [];
     const seen = new Set<string>();
     const admit = (x: Cand) => {
-      if (isDisabledPluginDoc(x.c, x.doc)) return;
+      if (isSuppressedDoc(x.c, x.doc)) return;
       const m = metaOf(x.c, x.doc);
       const canon = canonicalPluginSkillId(m);
       if (canon && seen.has(canon)) return;
@@ -867,14 +887,14 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         if (window.length >= kEff) break;
         if (!ranks[c]!.nameHits.has(r.doc)) continue;
         if ((++checked & 63) === 0) check();
-        if (isDisabledPluginDoc(c, r.doc)) continue;
+        if (isSuppressedDoc(c, r.doc)) continue;
         const m = metaOf(c, r.doc);
         if (!seen.has(m.id) && !isShadowed(displayPluginSkillId(m), c) && mentionsSkillNormalized(normMsg, m.id, m.name, m.ns)) admit({ c, doc: r.doc, score: r.score, ratio: r.ratio, id: m.id, explicit: true });
       }
       for (const d of exactDocs[c]!) {
         if (window.length >= kEff) break;
         if ((++checked & 63) === 0) check();
-        if (isDisabledPluginDoc(c, d)) continue;
+        if (isSuppressedDoc(c, d)) continue;
         const m = metaOf(c, d);
         if (!seen.has(m.id) && !isShadowed(displayPluginSkillId(m), c) && mentionsSkillNormalized(normMsg, m.id, m.name, m.ns)) admit({ c, doc: d, score: 0, ratio: 0, id: m.id, explicit: true });
       }
@@ -899,7 +919,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       loaded.forEach((_, c) => {
         for (const r of ranks[c]!.ranked) {
           if ((++mergeChecked & 255) === 0) check();
-          if (isDisabledPluginDoc(c, r.doc)) continue;
+          if (isSuppressedDoc(c, r.doc)) continue;
           const m = metaOf(c, r.doc);
           if (isShadowed(displayPluginSkillId(m), c)) continue;
           lexEntries.push({ c, doc: r.doc, score: r.score, ratio: r.ratio, id: m.id, name: m.name });
@@ -923,9 +943,9 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           for (let d = 0; d < l.ix.n; d++) {
             if ((++mergeChecked & 255) === 0) check();
             if (a[d]! < floorFor) continue;
-            if (isDisabledPluginDoc(c, d)) continue;
+            if (isSuppressedDoc(c, d)) continue;
             const m = metaOf(c, d);
-            if (isShadowed(m.id, c)) continue;
+            if (isShadowed(displayPluginSkillId(m), c)) continue;
             vecEntries.push({ c, doc: d, cosVal: a[d]!, id: m.id, name: m.name });
           }
         });
@@ -1033,6 +1053,9 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         others,
         excluded: new Set(input.exclude),
         hidden: new Set(hiddenAll),
+        ...(hostShadowedSet.size ? { hostShadowed: hostShadowedSet } : {}),
+        ...(hostShadowedReasons ? { hostShadowedReasons } : {}),
+        rebuildCommandPrefix: opts.runtime.rebuildCommandPrefix,
         preloaded: new Set(opts.preloaded ?? []),
         namesOnly: Boolean(opts.namesOnly),
         depLast: state.dep_last,
@@ -1080,6 +1103,9 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         others,
         excluded: new Set(input.exclude),
         hidden: new Set(hiddenAll),
+        ...(hostShadowedSet.size ? { hostShadowed: hostShadowedSet } : {}),
+        ...(hostShadowedReasons ? { hostShadowedReasons } : {}),
+        rebuildCommandPrefix: opts.runtime.rebuildCommandPrefix,
         preloaded: new Set(opts.preloaded ?? []),
         namesOnly: Boolean(opts.namesOnly),
         depLast: state.dep_last,
@@ -1244,13 +1270,22 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     if (opts.explainTarget !== undefined) {
       const target = opts.explainTarget;
       let found: { c: number; doc: number } | null = null;
-      loaded.forEach((l, c) => { if (found) return; for (let d = 0; d < l.ix.n; d++) if (l.ix.meta(d).id === target) { found = { c, doc: d }; break; } });
+      let suppressedFallback: { c: number; doc: number } | null = null;
+      loaded.forEach((l, c) => {
+        if (found) return;
+        for (let d = 0; d < l.ix.n; d++) {
+          if (l.ix.meta(d).id !== target) continue;
+          if (!isSuppressedDoc(c, d)) { found = { c, doc: d }; break; }
+          if (!suppressedFallback) suppressedFallback = { c, doc: d };
+        }
+      });
+      if (!found) found = suppressedFallback;
       const f = found as { c: number; doc: number } | null;
       const pos = f ? ranks[f.c]!.ranked.findIndex(x => x.doc === f.doc) : -1;
       const skip = loaded.map(l => l.receipt.catalog.skipped.find(s => s.id === target)).find(Boolean);
       explain = {
         target, indexed: Boolean(f), catalog: f ? loaded[f.c]!.name : null, rank: pos >= 0 ? pos + 1 : null, score: pos >= 0 ? round4(ranks[f!.c]!.ranked[pos]!.score) : null,
-        fields: f ? ranks[f.c]!.matchedFields(f.doc).fields : {}, excluded: excluded.has(target), deduped: deduped.includes(target), in_block: suggestions.some(s => s.id === target),
+        fields: f ? ranks[f.c]!.matchedFields(f.doc).fields : {}, excluded: excluded.has(target) || Boolean(f && (isHostShadowedDoc(f.c, f.doc) || (() => { const c = canonicalPluginSkillId(metaOf(f.c, f.doc)); return c !== null && excluded.has(c); })())), deduped: deduped.includes(target), in_block: suggestions.some(s => s.id === target),
         skip_reason: skip?.reason ?? null, session: key ? { turn: state.turn, spent: state.spent, budget, remaining } : null,
         ...(f && cos[f.c] ? { vector: { cosine: round4(cos[f.c]![f.doc]!), floor: floorFor } } : {}),
       };

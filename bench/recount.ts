@@ -255,4 +255,18 @@ reset('v4-gate-bridge-12', 'v4-gate-bridge-13', { heading: 'Amendment 156', filt
 reset('wave2-editable-triggers-v4-r5', 'v4-gate-bridge-14', { heading: 'Amendment 162', filterCurrentRows: false });
 reset('personalized-travel-atlas-v4-r3', 'v4-gate-bridge-15', { heading: 'Amendment 179', filterCurrentRows: false });
 reset('v4-gate-bridge-15', 'v4-gate-bridge-16', { heading: 'Amendment 180', filterCurrentRows: false });
+reset('mega-skillify-opt-in-v4-r6', 'v4-gate-bridge-17', { heading: 'Amendment 191', filterCurrentRows: false });
+reset('v4-gate-bridge-17', 'v4-gate-bridge-18', { heading: 'Amendment 192', filterCurrentRows: false });
+reset('v4-gate-bridge-18', 'v4-gate-bridge-19', { heading: 'Amendment 193', filterCurrentRows: false });
+reset('v4-gate-bridge-19', 'v4-gate-bridge-20', { heading: 'Amendment 194', filterCurrentRows: false });
+reset('v4-gate-bridge-20', 'v4-gate-bridge-21', { heading: 'Amendment 195', filterCurrentRows: false });
+reset('v4-gate-bridge-21', 'v4-gate-bridge-22', { heading: 'Amendment 196', filterCurrentRows: false });
+reset('v4-gate-bridge-22', 'v4-gate-bridge-23', { heading: 'Amendment 197', filterCurrentRows: false });
+reset('v4-gate-bridge-23', 'v4-gate-bridge-24', { heading: 'Amendment 198', filterCurrentRows: false });
+reset('v4-gate-bridge-24', 'v4-gate-bridge-25', { heading: 'Amendment 199', filterCurrentRows: false });
+reset('v4-gate-bridge-25', 'v4-gate-bridge-26', { heading: 'Amendment 200', filterCurrentRows: false });
+reset('v4-gate-bridge-26', 'v4-gate-bridge-27', { heading: 'Amendment 201', filterCurrentRows: false });
+reset('v4-gate-bridge-27', 'v4-gate-bridge-28', { heading: 'Amendment 202', filterCurrentRows: false });
+reset('v4-gate-bridge-28', 'v4-gate-bridge-29', { heading: 'Amendment 203', filterCurrentRows: false });
+reset('v4-gate-bridge-29', 'v4-gate-bridge-30', { heading: 'Amendment 204', filterCurrentRows: false });
 process.exit(bad ? 1 : 0);

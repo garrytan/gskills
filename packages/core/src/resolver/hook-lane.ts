@@ -419,7 +419,14 @@ async function laneTurn(event: 'user-prompt' | 'session-start', harness: LaneHar
     if (Array.isArray(pins) && pins.length > 0) {
       const worker = ctl.worker;
       if (!worker || laneWorkerFailed(worker)) return { outcome: 'error', code: 'skill_resolver_internal' };
-      const posted = await askWorker(worker, { pins, harness, runtime: io.runtime });
+      const disabledClaudePlugins = harness === 'claude-code' && !claudePathRouted
+        ? readDisabledClaudePlugins(env.CLAUDE_PROJECT_DIR || cwd, {
+            claudeDir: dirname(io.runtime.paths.claudeUserSkillsDir),
+            userHome: env.HOME || env.USERPROFILE || homedir(),
+            managedSettingsPath: env.CLAUDE_MANAGED_SETTINGS_PATH === '' ? null : env.CLAUDE_MANAGED_SETTINGS_PATH,
+          })
+        : undefined;
+      const posted = await askWorker(worker, { pins, harness, runtime: io.runtime, ...(disabledClaudePlugins !== undefined ? { disabledClaudePlugins } : {}) });
       if (posted.error || posted.pinned === undefined) return { outcome: 'error', code: posted.error?.code ?? 'skill_resolver_internal' };
       pinned = posted.pinned;
     }
@@ -464,6 +471,7 @@ async function laneTurn(event: 'user-prompt' | 'session-start', harness: LaneHar
     bookSurfacing = readBookSurfacingGate(home, settings.section, harness, hookEvent, owners, {
       audience: io.audience,
       hiddenSkills: io.runtime.hiddenSkills,
+      hostShadowedSkills: io.runtime.hostShadowedSkills,
       exclude: turnSettings.exclude,
       cwd,
       env,

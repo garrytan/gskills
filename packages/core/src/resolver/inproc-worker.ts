@@ -115,7 +115,7 @@ export interface InprocResolverWorker {
       runtime?: HostRuntimeData;
     },
   ): Promise<InprocResolveResult>;
-  sessionStartPins(pins: unknown, opts?: { deadlineMs?: number; runtime?: HostRuntimeData }): Promise<{ block: string; pinned: PinnedBlock | null; failedOpen: boolean }>;
+  sessionStartPins(pins: unknown, opts?: { deadlineMs?: number; runtime?: HostRuntimeData; disabledClaudePlugins?: readonly string[] }): Promise<{ block: string; pinned: PinnedBlock | null; failedOpen: boolean }>;
   recordActivation(
     event: PathActivationEvent,
     opts?: { deadlineMs?: number; catalogs?: string[]; runtime?: HostRuntimeData; authorizedIds?: readonly string[]; hiddenIds?: readonly string[] },
@@ -682,6 +682,7 @@ export function createInprocResolverWorker(opts: InprocResolverWorkerOptions): I
           pins,
           harness: opts.harness,
           ...(callOpts.runtime ? { runtime: callOpts.runtime } : {}),
+          ...(callOpts.disabledClaudePlugins !== undefined ? { disabledClaudePlugins: callOpts.disabledClaudePlugins } : {}),
         }),
         deadline,
       );
