@@ -1,6 +1,7 @@
 {
   "schema_version": 1,
   "skill": "spec-sheet-pdf-generator",
+  "default_answer_source": "reply_only",
   "requires_harness": "child-mutation",
   "mutation_file": "mutations/child-v2-mutation.md",
   "mutation_target_skill": "open-drafting-standard",

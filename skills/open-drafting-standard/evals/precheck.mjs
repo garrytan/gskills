@@ -8,7 +8,18 @@ const SKILL = "open-drafting-standard";
 
 function emit(code, payload) {
   process.stdout.write(JSON.stringify(payload) + "\n");
+  if (!payload.ok) {
+    process.stderr.write(payload.code + " " + payload.skill + ": " + payload.message + "\n");
+  }
   process.exit(code);
+}
+
+function errorOut(taskId, assertion, message, fix) {
+  return emit(2, { ok: false, code: "E_PRECHECK_ERROR", skill: SKILL, task_id: taskId, assertion, message, fix });
+}
+
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
 function extractJsonBlock(text) {
@@ -70,10 +81,31 @@ function runGrade() {
   try { input = JSON.parse(raw); } catch {
     return emit(2, { ok: false, code: "E_PRECHECK_ERROR", skill: SKILL, task_id: null, assertion: "stdin_json", message: "stdin is not valid JSON", fix: "Pipe valid JSON on stdin." });
   }
-  const taskId = typeof input?.id === "string" ? input.id : null;
-  const output = typeof input?.output === "string" ? input.output : "";
-  const task = input?.task && typeof input.task === "object" ? input.task : {};
-  const meta = input?.meta && typeof input.meta === "object" ? input.meta : {};
+  if (!isPlainObject(input)) {
+    return errorOut(
+      null,
+      "stdin_json",
+      "stdin JSON payload must be an object",
+      "Pipe a JSON object { id, path, output, task, meta } to precheck.mjs grade.",
+    );
+  }
+  const task = isPlainObject(input.task) ? input.task : {};
+  const taskId = typeof input.id === "string" && input.id.length > 0 ? input.id : typeof task.id === "string" && task.id.length > 0 ? task.id : null;
+  const output = typeof input.output === "string" ? input.output : "";
+  const meta = isPlainObject(input.meta) ? input.meta : {};
+
+  if (task.answer_source !== "reply_only" || meta.answer_source !== "reply_only" || input.path !== null) {
+    return errorOut(
+      taskId,
+      "answer_source_mismatch",
+      task.answer_source !== "reply_only"
+        ? SKILL + ' requires task.answer_source="reply_only" (received ' + JSON.stringify(task.answer_source ?? null) + ")"
+        : meta.answer_source !== "reply_only"
+          ? 'reply_only task invoked without meta.answer_source="reply_only"'
+          : "reply_only task received non-null workspace path",
+      'Invoke precheck.mjs grade via the reply_only verifier contract with task.answer_source="reply_only", meta.answer_source="reply_only", and path=null.',
+    );
+  }
 
   if (!output.trim()) {
     return emit(1, { ok: false, code: "E_PRECHECK_ASSERT", skill: SKILL, task_id: taskId, assertion: "output_non_empty", message: "candidate output is empty", fix: "Return a non-empty audit report." });
