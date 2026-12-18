@@ -163,7 +163,7 @@ const GERUND_NEG_RE = new RegExp(
 );
 const PRESERVE_NEG_RE = /\b(?:leave|keep)\s+(?!\s)(?:[^!?;—–\n,.]|,(?!\s*(?:and|but|just|only|instead|so|please|then)\b)|\.(?!\s|$)){1,120}?(?<=\S)\s+(?!\s)(?:untouched|unchanged|alone|as\s+is)\b/gi;
 const CONTRAST_TAIL = `(?:[^!?;:—–\\r\\n,.()\\s]+|[ \\t]+(?!(?:but|instead|however|otherwise|else|unless|just|when|while|then)\\b|and(?![ \\t]+not\\b)\\b|to[ \\t]+(?:${NEG_GOAL_VERB})\\b)|[:.](?!\\s|$))*`;
-const PAREN_CONTRAST_TAIL = `(?:[^!?;:—–\\r\\n,.()\\s]+|[ \\t]+(?!(?:but|instead|however|otherwise|else|unless|just|when|while|then)\\b|and(?![ \\t]+not\\b)\\b|to[ \\t]+(?:${NEG_GOAL_VERB})\\b)|,(?![ \\t]*(?![ \\t])(?:and(?![ \\t]+not\\b)|but|so|then|instead|otherwise|else|unless|prefer|try|pick|${NEG_POS_ACTION})\\b)|[:.](?!\\s|$))*`;
+const PAREN_CONTRAST_TAIL = `(?:[^!?;:—–\\r\\n,.()\\s]+|[ \\t]+(?![ \\t]|(?:but|instead|however|otherwise|else|unless|just|when|while|then)\\b|and(?![ \\t]+not\\b)\\b|to[ \\t]+(?:${NEG_GOAL_VERB})\\b)|,(?![ \\t]*(?![ \\t])(?:and(?![ \\t]+not\\b)|but|so|then|instead|otherwise|else|unless|prefer|try|pick|call|apply|${NEG_POS_ACTION})\\b)|[;—–](?=[ \\t]*(?![ \\t])(?:skip|avoid|without|never|no[ \\t]+(?![ \\t])need[ \\t]+(?![ \\t])to|do[ \\t]+(?![ \\t])not|don['’]t)\\b)|[:.](?!\\s|$))*`;
 const SKILL_TARGET_FOLLOW =
   '[ \\t]+(?![ \\t])(?:(?:the|a|an|this|that|my|your|any|our)[ \\t]+(?![ \\t]))?(?:(?:built-in|builtin|bundled|stock|local|custom|default)[ \\t]+(?![ \\t]))?(?:'
   + 'skills?[ \\t]+(?![ \\t])'

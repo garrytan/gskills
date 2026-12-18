@@ -1249,7 +1249,19 @@ export function applyBookIndexSurfacing(
             }
           }
         }
-        const isSuppressedBookDoc = (c: number, doc: number): boolean => Boolean(opened.isDisabledPluginDoc?.(c, doc)) || Boolean(isHostShadowedDoc?.(c, doc));
+        const isLocalSuppressedBookDoc = (c: number, doc: number): boolean =>
+          Boolean(opened.isDisabledPluginDoc?.(c, doc))
+          || Boolean(isHostShadowedDoc?.(c, doc))
+          || isShadowedByLivePluginSibling(opened.views[c]!, c, doc, opened.isDisabledPluginDoc, checkDeadline);
+        const isSuppressedBookDoc = (c: number, doc: number): boolean | 'exact_only' => {
+          if (Boolean(opened.isDisabledPluginDoc?.(c, doc)) || Boolean(isHostShadowedDoc?.(c, doc))) return true;
+          const disp = displayPluginSkillId(opened.views[c]!.ix.meta(doc));
+          for (let k = 0; k < c; k++) {
+            if (findLiveDocInCatalog(opened.views[k]!, k, disp, isLocalSuppressedBookDoc, checkDeadline) >= 0) return true;
+          }
+          if (isShadowedByLivePluginSibling(opened.views[c]!, c, doc, opened.isDisabledPluginDoc, checkDeadline)) return 'exact_only';
+          return false;
+        };
         for (const id of extractProhibitedSkillIds(prohibitedNegations, positivePrompt, opened.views, checkDeadline, composeScopeDocs, isSuppressedBookDoc)) {
           prohibitedIds.add(id);
         }

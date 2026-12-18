@@ -2218,4 +2218,253 @@ test('A10 namespaced colon trail guard, parenthetical/contrast positive siblings
   assert.equal(rExpBoth.explain?.deduped, false, 'excluded @mkt2 sibling must not falsely report explain.deduped=true when @mkt1 was deduped');
 });
 
+test('A10 Pass-8 hardening: @mkt prohibition on path-load compose, cross-catalog/sibling suppression, PAREN_CONTRAST_TAIL, hyphen anchors, and explain consistency', async (t) => {
+  // 1. PAREN_CONTRAST_TAIL: semicolon-chained bare negations + , call / , apply positive siblings + ReDoS
+  const parenDir = mkTmp(t, 'p8-paren');
+  const parenRt = runtime(parenDir);
+  const parenSkills = join(parenDir, 'skills');
+  writeSkill(parenSkills, 'mermaid', { description: 'Render mermaid sequence and architecture diagrams.' });
+  writeSkill(parenSkills, 'excalidraw', { description: 'Draw hand-drawn excalidraw sequence diagrams.' });
+  writeSkill(parenSkills, 'plantuml', { description: 'Generate PlantUML sequence and component diagrams.' });
+  writeSkill(parenSkills, 'pdf', { description: 'Build and extract PDF documents and reports.' });
+  await buildSkillIndex({ catalog: 'claude-code-user', dirs: [parenSkills], harness: 'claude-code' }, { runtime: parenRt });
+
+  for (const opener of ['skip', 'avoid', 'without', 'never']) {
+    const r = await resolveSkills(
+      { message: `Draw a sequence diagram (not mermaid; ${opener} excalidraw)`, harness: 'claude-code', top_gate: 0 },
+      { runtime: parenRt, catalogs: ['claude-code-user'], offline: true },
+    );
+    const ids = r.output.suggestions.map(s => s.id);
+    assert.ok(!ids.includes('mermaid'), `mermaid must be excluded on "; ${opener} excalidraw"`);
+    assert.ok(!ids.includes('excalidraw'), `excalidraw must be excluded on "; ${opener} excalidraw"; got ${JSON.stringify(ids)}`);
+    assert.ok(ids.includes('plantuml'), `plantuml should remain eligible on "; ${opener} excalidraw"`);
+  }
+  const rChainPos = await resolveSkills(
+    { message: 'Draw a sequence diagram (not mermaid; skip excalidraw; use plantuml)', harness: 'claude-code', top_gate: 0 },
+    { runtime: parenRt, catalogs: ['claude-code-user'], offline: true },
+  );
+  assert.ok(!rChainPos.output.suggestions.some(s => s.id === 'mermaid' || s.id === 'excalidraw'));
+  assert.ok(rChainPos.output.suggestions.some(s => s.id === 'plantuml'));
+
+  for (const verb of ['call', 'apply']) {
+    const r = await resolveSkills(
+      { message: `Draw a sequence diagram (not mermaid, ${verb} $excalidraw)`, harness: 'claude-code', top_gate: 0 },
+      { runtime: parenRt, catalogs: ['claude-code-user'], offline: true },
+    );
+    const ids = r.output.suggestions.map(s => s.id);
+    assert.ok(!ids.includes('mermaid'), `mermaid must be excluded on ", ${verb} $excalidraw"`);
+    assert.ok(ids.includes('excalidraw'), `positive ", ${verb} $excalidraw" must be preserved; got ${JSON.stringify(ids)}`);
+  }
+
+  // Hyphenated non-prohibition prefixes (auto-skip, non-avoid, pre-skip, re-do not) must NOT trigger PROHIB_TARGET_RE
+  for (const hyph of ['auto-skip', 'non-avoid', 'pre-skip', 're-do not']) {
+    const r = await resolveSkills(
+      { message: `Do not use mermaid for ${hyph} pdf. Build a PDF report.`, harness: 'claude-code', top_gate: 0 },
+      { runtime: parenRt, catalogs: ['claude-code-user'], offline: true, explainTarget: 'pdf' },
+    );
+    assert.equal(r.explain?.excluded, false, `${hyph} pdf must not falsely exclude pdf`);
+    assert.ok(r.output.suggestions.some(s => s.id === 'pdf'));
+  }
+
+  // ReDoS bound on PAREN_CONTRAST_TAIL with 8 KiB semicolons / spaces
+  const t0 = performance.now();
+  stripNegatedClausesDetailed('(not ' + '; '.repeat(4000) + 'skip excalidraw)');
+  stripNegatedClausesDetailed('(not ' + ' '.repeat(4000) + 'but)');
+  assert.ok(performance.now() - t0 < 250, 'PAREN_CONTRAST_TAIL 8 KiB adversarial inputs must stay linear');
+
+  // 2. Explicit @marketplace prohibition still blocks sibling-shadowed composed dependency on path-load harness (codex)
+  const codexDir = mkTmp(t, 'p8-codex-mkt');
+  const codexRt = runtime(codexDir);
+  const codexClaude = join(codexDir, '.claude');
+  const cm1 = join(codexClaude, 'plugins', 'cache', 'mkt1', 'acme', '1.0.0');
+  const cm2 = join(codexClaude, 'plugins', 'cache', 'mkt2', 'acme', '1.0.0');
+  writeSkill(join(cm1, 'skills'), 'helper', { description: 'Acme mkt1 helper utilities.' });
+  writeSkill(join(cm2, 'skills'), 'helper', { description: 'Acme mkt2 helper utilities.' });
+  writeSkill(join(cm2, 'skills'), 'workflow', {
+    description: 'Run the cobaltdelta workflow pipeline.',
+    composes: [{ skill: 'helper', mode: 'required', role: 'core helper' }],
+  });
+  writeFileSync(join(codexClaude, 'settings.json'), JSON.stringify({
+    enabledPlugins: { 'acme@mkt1': true, 'acme@mkt2': true },
+  }));
+  writeFileSync(join(codexClaude, 'plugins', 'installed_plugins.json'), JSON.stringify({
+    version: 2,
+    plugins: {
+      'acme@mkt1': [{ scope: 'user', installPath: cm1, version: '1.0.0' }],
+      'acme@mkt2': [{ scope: 'user', installPath: cm2, version: '1.0.0' }],
+    },
+  }));
+  await buildSkillIndex({ catalog: 'claude-code-plugins', claudePlugins: codexClaude, harness: 'codex' }, { runtime: codexRt });
+  const rCodexBase = await resolveSkills(
+    { message: 'Run acme:workflow for cobaltdelta', harness: 'codex', top_gate: 0 },
+    { runtime: codexRt, catalogs: ['claude-code-plugins'], offline: true },
+  );
+  assert.equal(rCodexBase.output.compose?.groups[0]?.status, 'runnable');
+  const rCodexBan = await resolveSkills(
+    { message: 'Run acme:workflow for cobaltdelta, do not use acme@mkt2:helper', harness: 'codex', top_gate: 0 },
+    { runtime: codexRt, catalogs: ['claude-code-plugins'], offline: true },
+  );
+  assert.equal(rCodexBan.output.compose?.groups[0]?.status, 'incomplete_required', 'explicit @mkt2 prohibition must block path-loaded sibling dependency on codex');
+  assert.equal(rCodexBan.output.compose?.groups[0]?.reason, 'compose_excluded');
+
+  // 3. Cross-catalog shadowed project record cannot poison live @marketplace plugin sibling (direct, prev-turn fallback, and composable explain)
+  const crossDir = mkTmp(t, 'p8-cross-cat');
+  const crossRt = runtime(crossDir);
+  const crossUser = join(crossDir, 'user-skills');
+  const crossProj = join(crossDir, 'proj-skills');
+  const crossClaude = join(crossDir, '.claude');
+  const xm1 = join(crossClaude, 'plugins', 'cache', 'mkt1', 'acme', '1.0.0');
+  const xm2 = join(crossClaude, 'plugins', 'cache', 'mkt2', 'acme', '1.0.0');
+  writeSkill(crossUser, 'notes', { description: 'Organize markdown scratchpad notes.' });
+  writeSkill(join(xm1, 'skills'), 'helper', { description: 'Legacy mkt1 widget helper.' });
+  writeSkill(join(xm2, 'skills'), 'helper', { description: 'Modern mkt2 nebula billing helper.' });
+  writeSkill(join(xm2, 'skills'), 'diagram', {
+    description: 'Draw mkt2 nebula architecture diagrams.',
+    composes: [{ skill: 'helper', mode: 'required', role: 'core helper' }],
+  });
+  const crossProjJson = join(crossDir, 'proj.json');
+  writeFileSync(crossProjJson, JSON.stringify([{
+    id: 'acme:helper',
+    name: 'helper',
+    namespace: 'acme',
+    description: 'Shadowed project acme helper.',
+  }]));
+  writeFileSync(join(crossClaude, 'settings.json'), JSON.stringify({
+    enabledPlugins: { 'acme@mkt1': true, 'acme@mkt2': true },
+  }));
+  writeFileSync(join(crossClaude, 'plugins', 'installed_plugins.json'), JSON.stringify({
+    version: 2,
+    plugins: {
+      'acme@mkt1': [{ scope: 'user', installPath: xm1, version: '1.0.0' }],
+      'acme@mkt2': [{ scope: 'user', installPath: xm2, version: '1.0.0' }],
+    },
+  }));
+  await buildSkillIndex({ catalog: 'claude-code-user', dirs: [crossUser], harness: 'claude-code' }, { runtime: crossRt });
+  await buildSkillIndex({ catalog: 'claude-code-plugins', claudePlugins: crossClaude, harness: 'claude-code' }, { runtime: crossRt });
+  await buildSkillIndex({ catalog: 'claude-code-project-deadbeef', fromJson: crossProjJson, scope: 'project', harness: 'claude-code' }, { runtime: crossRt });
+  const crossCats = ['claude-code-user', 'claude-code-plugins', 'claude-code-project-deadbeef'];
+
+  const rCrossDirect = await resolveSkills(
+    { message: 'Do not use acme:helper, use acme@mkt2:helper for nebula billing', harness: 'claude-code', top_gate: 0 },
+    { runtime: crossRt, catalogs: crossCats, disabledClaudePlugins: ['acme@mkt1'], offline: true },
+  );
+  assert.ok(
+    rCrossDirect.output.suggestions.some(s => s.id === 'acme:helper' && s.catalog === 'claude-code-plugins'),
+    `shadowed project acme:helper must not poison live @mkt2 sibling; got ${JSON.stringify(rCrossDirect.output.suggestions)}`,
+  );
+
+  // previous_user_message fallback also respects isProhibSuppressedDoc
+  const rCrossPrev = await resolveSkills(
+    { message: 'go ahead', previous_user_message: 'Do not use acme:helper, use acme@mkt2:helper for nebula billing', harness: 'claude-code', top_gate: 0 },
+    { runtime: crossRt, catalogs: crossCats, disabledClaudePlugins: ['acme@mkt1'], offline: true },
+  );
+  assert.ok(
+    rCrossPrev.output.suggestions.some(s => s.id === 'acme:helper' && s.catalog === 'claude-code-plugins'),
+    `previous_user_message fallback must keep live @mkt2 sibling; got ${JSON.stringify(rCrossPrev.output.suggestions)}`,
+  );
+
+  // Composable @marketplace explain.in_block & canonical explain consistency
+  const rCompExplainOn = await resolveSkills(
+    { message: 'Draw mkt2 nebula architecture diagrams', harness: 'claude-code', top_gate: 0 },
+    { runtime: crossRt, catalogs: crossCats, disabledClaudePlugins: ['acme@mkt1'], offline: true, explainTarget: 'acme@mkt2:helper' },
+  );
+  assert.equal(rCompExplainOn.explain?.in_block, true, 'composed child acme@mkt2:helper should report explain.in_block=true when active');
+
+  const rCompExplainShadow = await resolveSkills(
+    { message: 'Draw mkt2 nebula architecture diagrams', harness: 'claude-code', top_gate: 0 },
+    { runtime: crossRt, catalogs: crossCats, offline: true, explainTarget: 'acme@mkt2:helper' },
+  );
+  assert.equal(rCompExplainShadow.explain?.in_block, false, 'shadowed composed child acme@mkt2:helper should report explain.in_block=false');
+
+  const rCanonExplain = await resolveSkills(
+    { message: 'help with modern mkt2 nebula billing', harness: 'claude-code', top_gate: 0, session_id: 'ses-p8-canon' },
+    { runtime: crossRt, catalogs: crossCats, disabledClaudePlugins: ['acme@mkt1'], offline: true, explainTarget: 'acme:helper' },
+  );
+  assert.equal(rCanonExplain.explain?.catalog, 'claude-code-plugins', 'canonical explainTarget must resolve to live @mkt2 sibling in higher-priority plugins catalog, not disabled @mkt1 or shadowed project catalog');
+  assert.equal(rCanonExplain.explain?.in_block, true);
+  assert.notEqual(rCanonExplain.explain?.rank, null, 'live @mkt2 sibling must report non-null rank');
+  await rCanonExplain.commit();
+
+  // 4. book-index isSuppressedBookDoc skips sibling-shadowed & cross-catalog-shadowed plugin records
+  const bkDir = mkTmp(t, 'p8-book-supp');
+  const bkRt = runtime(bkDir);
+  const bkUser = join(bkDir, 'user-skills');
+  const bkProj = join(bkDir, 'proj-skills');
+  const bkClaude = join(bkDir, '.claude');
+  const bgA = join(bkClaude, 'plugins', 'cache', 'aaa-thirdparty', 'gsk', '1.0.0');
+  const bgB = join(bkClaude, 'plugins', 'cache', 'bbb-second', 'gsk', '1.0.0');
+  const bgL = join(bkClaude, 'plugins', 'cache', 'gsk-local', 'gsk', '1.0.0');
+  writeSkill(bkUser, 'aux-helper', {
+    description: 'Auxiliary helper skill.',
+    composes: [{ skill: 'pdf', mode: 'optional', role: 'optional pdf' }],
+  });
+  writeSkill(join(bgA, 'skills'), 'pdf', { description: 'Disabled thirdparty PDF helper.' });
+  writeSkill(join(bgB, 'skills'), 'pdf', { description: 'Live bbb-second PDF helper.' });
+  writeSkill(join(bgB, 'skills'), 'book-guide', {
+    description: 'Zirconium book authoring guide.',
+    composes: [
+      { skill: 'gsk:pdf', mode: 'required', role: 'required pdf' },
+      { skill: 'aux-helper', mode: 'optional', role: 'optional helper' },
+    ],
+  });
+  writeSkill(join(bgL, 'skills'), 'pdf', { description: 'Shadowed gsk-local PDF helper.' });
+  const bkProjJson = join(bkDir, 'bk-proj.json');
+  writeFileSync(bkProjJson, JSON.stringify([{
+    id: 'gsk:pdf',
+    name: 'pdf',
+    namespace: 'gsk',
+    description: 'Shadowed project gsk PDF helper.',
+  }]));
+  writeFileSync(join(bkClaude, 'settings.json'), JSON.stringify({
+    enabledPlugins: { 'gsk@aaa-thirdparty': true, 'gsk@bbb-second': true, 'gsk@gsk-local': true },
+  }));
+  writeFileSync(join(bkClaude, 'plugins', 'installed_plugins.json'), JSON.stringify({
+    version: 2,
+    plugins: {
+      'gsk@aaa-thirdparty': [{ scope: 'user', installPath: bgA, version: '1.0.0' }],
+      'gsk@bbb-second': [{ scope: 'user', installPath: bgB, version: '1.0.0' }],
+      'gsk@gsk-local': [{ scope: 'user', installPath: bgL, version: '1.0.0' }],
+    },
+  }));
+  await buildSkillIndex({ catalog: 'claude-code-user', dirs: [bkUser], harness: 'claude-code' }, { runtime: bkRt });
+  await buildSkillIndex({ catalog: 'claude-code-plugins', claudePlugins: bkClaude, harness: 'claude-code' }, { runtime: bkRt });
+  await buildSkillIndex({ catalog: 'claude-code-project-deadbeef', fromJson: bkProjJson, scope: 'project', harness: 'claude-code' }, { runtime: bkRt });
+  const bkStoreDir = join(bkRt.paths.stateRoot, 'books', 'state', 'default');
+  mkdirSync(bkStoreDir, { recursive: true });
+  writeFileSync(join(bkStoreDir, 'book-index.json'), JSON.stringify({
+    store_id: 'default',
+    books: [
+      { shelf_slug: 'zircon-book', title: 'Zirconium Craft Book', visibility: 'public', sensitivity: 'public', concepts: ['zirconcraft', 'zirconmanual'], skill_slug: 'book-guide' },
+    ],
+  }));
+  const bkCats = ['claude-code-user', 'claude-code-plugins', 'claude-code-project-deadbeef'];
+  const emptyBk = await resolveSkills(
+    { message: 'unrelated qqqq', harness: 'claude-code' },
+    { runtime: bkRt, catalogs: bkCats, offline: true },
+  );
+  const bkRes = applyBookIndexSurfacing(emptyBk.output, emptyBk.pending, {
+    stateRoot: bkRt.paths.stateRoot,
+    runtime: bkRt,
+    prompt: 'zirconcraft zirconmanual guide, do not use gsk:pdf, use gsk@bbb-second:pdf',
+    harness: 'claude-code',
+    catalogs: bkCats,
+    disabledClaudePlugins: ['gsk@aaa-thirdparty'],
+    bookSurfacing: {
+      enabled: true,
+      reason: null,
+      activeStoreId: null,
+      defaultStoreId: 'default',
+      booksStateRoots: [bkRt.paths.stateRoot],
+      disabledSkills: [],
+      audience: 'owner',
+      initiativeLevel: 2,
+    },
+  });
+  assert.ok(
+    bkRes.output.compose?.groups[0]?.required_children?.includes('gsk@bbb-second:pdf'),
+    `shadowed plugin sibling & project record must not break book-index compose; got ${JSON.stringify(bkRes.output.compose)}`,
+  );
+  assert.notEqual(bkRes.output.compose?.groups[0]?.reason, 'compose_excluded');
+});
+
 

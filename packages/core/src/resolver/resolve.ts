@@ -83,7 +83,7 @@ export const SCHEMA_VERSION = 1;
 const MAX_PROHIB_CANDIDATES = 64;
 const MAX_PROHIB_CANDIDATE_LEN = 256;
 const MAX_PROHIB_DOC_INSPECTIONS = 4096;
-const PROHIB_TARGET_RE = /(?:\b(?:do\s+(?!\s)not|don['’]t|never|avoid|skip|without|no\s+(?!\s)need\s+(?!\s)to)\s+(?!\s)(?:(?:ever|also|automatically|silently|directly)\s+(?!\s))?(?:(?:us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?|enable|activate|suggest|recommend|mention)\s+(?!\s))?|(?:\b(?:rather\s+(?!\s)than|instead\s+(?!\s)of)\s+(?!\s)(?:just\s+(?!\s))?|(?:[,;—–(]\s*(?!\s)|\b(?:and|or|nor)\s+(?!\s))not\s+(?!\s)(?:(?:via|with)\s+(?!\s))?)(?:(?:us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?)\s+(?!\s))?)(?:(?:the|a|an|this|that|my|your|any|our)\s+(?!\s))?(?:(?:built-in|builtin|bundled|stock|local|custom|default)\s+(?!\s))?(?:skills?\s+(?!\s))?[`"'‘’“”]?[$@\/]?([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)(?![\p{L}\p{N}_:@.\/\\-])/giu;
+const PROHIB_TARGET_RE = /(?:(?<![\p{L}\p{N}_-])(?:do\s+(?!\s)not|don['’]t|never|avoid|skip|without|no\s+(?!\s)need\s+(?!\s)to)\s+(?!\s)(?:(?:ever|also|automatically|silently|directly)\s+(?!\s))?(?:(?:us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?|enable|activate|suggest|recommend|mention)\s+(?!\s))?|(?:(?<![\p{L}\p{N}_-])(?:rather\s+(?!\s)than|instead\s+(?!\s)of)\s+(?!\s)(?:just\s+(?!\s))?|(?:[,;—–(]\s*(?!\s)|(?<![\p{L}\p{N}_-])(?:and|or|nor)\s+(?!\s))not\s+(?!\s)(?:(?:via|with)\s+(?!\s))?)(?:(?:us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?)\s+(?!\s))?)(?:(?:the|a|an|this|that|my|your|any|our)\s+(?!\s))?(?:(?:built-in|builtin|bundled|stock|local|custom|default)\s+(?!\s))?(?:skills?\s+(?!\s))?[`"'‘’“”]?[$@\/]?([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)(?![\p{L}\p{N}_:@.\/\\-])/giu;
 const PROHIB_CHAIN_RE = /^(?:[ \t]+(?![ \t])skills?)?(?:[ \t]*(?![ \t]),[ \t]*(?![ \t])(?:(?:or|nor|and)[ \t]+(?![ \t]))?|[ \t]+(?![ \t])(?:or|nor|and)[ \t]+(?![ \t]))(?!(?:not|never|no|do|don['’]t|avoid|skip|without|rather|instead)\b)(?:(?:us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?|enable|activate|suggest|recommend|mention)[ \t]+(?![ \t]))?(?:(?:the|a|an|this|that|my|your|any|our)[ \t]+(?![ \t]))?(?:(?:built-in|builtin|bundled|stock|local|custom|default)[ \t]+(?![ \t]))?(?:skills?[ \t]+(?![ \t]))?[`"'‘’“”]?[$@\/]?([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)(?![\p{L}\p{N}_:@.\/\\-])/iu;
 const PROHIB_QUOTED_RE = /(?:[`"]([$@\/]?[\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)[`"]|'([$@\/]?[\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)'|“([$@\/]?[\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)”|‘([$@\/]?[\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)’)/gu;
 const PROHIB_SIGIL_RE = /(?<=^|[\s(,;'"`‘’“”—–])[$@]([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)(?![\p{L}\p{N}_:@.\/\\-])/gu;
@@ -117,7 +117,7 @@ export function extractProhibitedSkillIds(
   views: readonly { ix: IndexReader }[],
   check?: () => void,
   scopedDocs?: ReadonlyMap<number, ReadonlySet<number>>,
-  isSuppressed?: (viewIdx: number, doc: number) => boolean,
+  isSuppressed?: (viewIdx: number, doc: number) => boolean | 'exact_only',
 ): Set<string> {
   const prohibitedIds = new Set<string>();
   if (!prohibitedText || views.length === 0) return prohibitedIds;
@@ -201,7 +201,7 @@ export function extractProhibitedSkillIds(
     }
     return false;
   };
-  const addProhibitedMeta = (pm: ReturnType<IndexReader['meta']>, tok: string) => {
+  const addProhibitedMeta = (vIdx: number, d: number, pm: ReturnType<IndexReader['meta']>, tok: string) => {
     const idLow = pm.id.normalize('NFKC').toLowerCase();
     const nameLow = pm.name.normalize('NFKC').toLowerCase();
     const disp = displayPluginSkillId(pm);
@@ -225,6 +225,8 @@ export function extractProhibitedSkillIds(
       matches = true;
     }
     if (!matches) return;
+    const sup = isSuppressed?.(vIdx, d);
+    if (!tok.includes('@') && sup === true) return;
     if (tok.includes('@')) {
       if (hasPositiveInvoke(pm.id)) return;
     } else if (
@@ -239,15 +241,14 @@ export function extractProhibitedSkillIds(
       return;
     }
     prohibitedIds.add(pm.id);
-    if (!tok.includes('@')) {
+    if (!tok.includes('@') && sup !== 'exact_only') {
       const pc = canonicalPluginSkillId(pm);
       if (pc) prohibitedIds.add(pc);
       if (disp) prohibitedIds.add(disp);
     }
   };
   const addProhibitedDoc = (vIdx: number, ix: IndexReader, d: number, tok: string) => {
-    if (isSuppressed?.(vIdx, d)) return;
-    addProhibitedMeta(ix.meta(d), tok);
+    addProhibitedMeta(vIdx, d, ix.meta(d), tok);
   };
 
   const activeCands = prohibCands.filter((tok) => !hasPositiveInvoke(tok));
@@ -267,7 +268,7 @@ export function extractProhibitedSkillIds(
       if (bare.length >= 2 && !bareToTok.has(bare)) bareToTok.set(bare, tok);
     }
   }
-  const matchMetaAgainstSet = (pm: ReturnType<IndexReader['meta']>, bucketToks?: readonly string[]) => {
+  const matchMetaAgainstSet = (vIdx: number, d: number, pm: ReturnType<IndexReader['meta']>, bucketToks?: readonly string[]) => {
     const idLow = pm.id.normalize('NFKC').toLowerCase();
     const nameLow = pm.name.normalize('NFKC').toLowerCase();
     const dispLow = displayPluginSkillId(pm).normalize('NFKC').toLowerCase();
@@ -283,7 +284,7 @@ export function extractProhibitedSkillIds(
           || tok === `gsk:${idLow}`
           || (bareDisp !== null && tok === `gsk:${bareDisp}`)
         ) {
-          addProhibitedMeta(pm, tok);
+          addProhibitedMeta(vIdx, d, pm, tok);
         }
       }
       return;
@@ -301,11 +302,10 @@ export function extractProhibitedSkillIds(
     if (bDispFull) matched.add(bDispFull);
     const bId = bareToTok.get(idLow);
     if (bId) matched.add(bId);
-    for (const tok of matched) addProhibitedMeta(pm, tok);
+    for (const tok of matched) addProhibitedMeta(vIdx, d, pm, tok);
   };
   const matchDocAgainstSet = (vIdx: number, ix: IndexReader, d: number, bucketToks?: readonly string[]) => {
-    if (isSuppressed?.(vIdx, d)) return;
-    matchMetaAgainstSet(ix.meta(d), bucketToks);
+    matchMetaAgainstSet(vIdx, d, ix.meta(d), bucketToks);
   };
 
   for (let vIdx = 0; vIdx < views.length; vIdx++) {
@@ -1183,13 +1183,6 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       isTrustedHostShadowedSkill(metaOf(c, doc), loaded[c]!, hostShadowedSet);
     const isSuppressedDoc = (c: number, doc: number): boolean =>
       isDisabledPluginDoc(c, doc) || isHostShadowedDoc(c, doc);
-    const prohibitedIds = extractProhibitedSkillIds(prohibitedNegations, positiveMessage, loaded, check, undefined, isSuppressedDoc);
-    if (fallbackPrevProhibited) {
-      for (const id of extractProhibitedSkillIds(fallbackPrevProhibited, `${positiveMessage} ${fallbackPrevPositive}`, loaded, check, undefined, isSuppressedDoc)) {
-        prohibitedIds.add(id);
-      }
-    }
-    const excluded = new Set([...input.exclude, ...hiddenAll, ...prohibitedIds, ...(opts.preloaded ?? [])]);
     const shadowPred = disabledPluginChecker || hostShadowedSet.size > 0 ? isSuppressedDoc : undefined;
     const isShadowed = (id: string, c: number): boolean => {
       const mId = id;
@@ -1198,6 +1191,22 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       }
       return false;
     };
+    const isProhibSuppressedDoc = (c: number, doc: number): boolean | 'exact_only' => {
+      if ((disabledPluginChecker?.(c, doc) ?? false) || isHostShadowedDoc(c, doc)) return true;
+      const disp = displayPluginSkillId(metaOf(c, doc));
+      for (let k = 0; k < c; k++) {
+        if (findLiveDocInCatalog(loaded[k]!, k, disp, isSuppressedDoc, check) >= 0) return true;
+      }
+      if (isShadowedByLivePluginSibling(loaded[c]!, c, doc, disabledPluginChecker, check)) return 'exact_only';
+      return false;
+    };
+    const prohibitedIds = extractProhibitedSkillIds(prohibitedNegations, positiveMessage, loaded, check, undefined, isProhibSuppressedDoc);
+    if (fallbackPrevProhibited) {
+      for (const id of extractProhibitedSkillIds(fallbackPrevProhibited, `${positiveMessage} ${fallbackPrevPositive}`, loaded, check, undefined, isProhibSuppressedDoc)) {
+        prohibitedIds.add(id);
+      }
+    }
+    const excluded = new Set([...input.exclude, ...hiddenAll, ...prohibitedIds, ...(opts.preloaded ?? [])]);
     const offered = new Map<string, { c: number; doc: number }>();
     let pick: Extract<PickOutcome, { ok: true }> | null = null;
     if (pickerOn && !negatedAll) {
@@ -1683,16 +1692,21 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     if (opts.explainTarget !== undefined) {
       const target = opts.explainTarget;
       let found: { c: number; doc: number } | null = null;
+      let displayFallback: { c: number; doc: number } | null = null;
       let suppressedFallback: { c: number; doc: number } | null = null;
       loaded.forEach((l, c) => {
-        if (found) return;
+        if (found || displayFallback) return;
         for (let d = 0; d < l.ix.n; d++) {
-          if (l.ix.meta(d).id !== target) continue;
-          if (!isSuppressedDoc(c, d)) { found = { c, doc: d }; break; }
-          if (!suppressedFallback) suppressedFallback = { c, doc: d };
+          const m = l.ix.meta(d);
+          if (m.id === target) {
+            if (!isSuppressedDoc(c, d)) { found = { c, doc: d }; break; }
+            if (!suppressedFallback) suppressedFallback = { c, doc: d };
+          } else if (!displayFallback && !isSuppressedDoc(c, d) && displayPluginSkillId(m) === target) {
+            displayFallback = { c, doc: d };
+          }
         }
       });
-      if (!found) found = suppressedFallback;
+      if (!found) found = displayFallback ?? suppressedFallback;
       const f = found as { c: number; doc: number } | null;
       const pos = f ? ranks[f.c]!.ranked.findIndex(x => x.doc === f.doc) : -1;
       const skip = loaded.map(l => l.receipt.catalog.skipped.find(s => s.id === target)).find(Boolean);
