@@ -22,7 +22,7 @@ import {
   __setVectorFloorForTests,
 } from '@gskills/core/testing';
 import { applyBookIndexSurfacing, readBookSurfacingGate } from '../dist/resolver/book-index.js';
-import { renderPinnedBlock, sessionStartPinnedBlock } from '../dist/resolver/pinned-block.js';
+import { catalogSkills, renderPinnedBlock, sessionStartPinnedBlock } from '../dist/resolver/pinned-block.js';
 import { openCatalogIndex } from '../dist/resolver/resolve.js';
 import { runtime } from './runtime.mjs';
 
@@ -1736,11 +1736,16 @@ test('hostShadowedSkills: shadowed plugin sibling non-unmasking, untrustedIds/fo
     composes: [{ skill: 'gsk:mid', mode: 'required' }],
   });
   writeSkill(claudeUserDirB, 'other', { description: 'Harmless helper.' });
-  const folAcmeB = join(claudeUserDirB, 'followed', 'acme');
+  const folAcmeB = join(dirB, 'followed', 'skills', 'acme');
   mkdirSync(folAcmeB, { recursive: true });
   writeSkill(folAcmeB, 'mid', { description: 'Untrusted followed leaf mid.' });
 
-  await buildSkillIndex({ catalog: 'claude-code-user', dirs: [claudeUserDirB], harness: 'claude-code' }, { runtime: hostB });
+  await buildSkillIndex({ catalog: 'claude-code-user', dirs: [claudeUserDirB, folAcmeB], harness: 'claude-code' }, { runtime: hostB });
+  assert.equal(
+    catalogSkills(hostB.paths.stateRoot, 'claude-code-user')?.metas.get('mid')?.prov,
+    'followed:acme',
+    'followed:acme/mid must actually be indexed as untrusted in claude-code-user',
+  );
   await buildSkillIndex({ catalog: 'claude-code-plugins', claudePlugins: claudeDirB, harness: 'claude-code' }, { runtime: hostB });
 
   // Specialist #2: trusted-deck requiring gsk:pdf MUST be withheld both when gsk@alpha is enabled and when disabled in settings.local.json
@@ -1776,7 +1781,12 @@ test('hostShadowedSkills: shadowed plugin sibling non-unmasking, untrustedIds/fo
     description: 'Untrusted followed mid composing harmless other.',
     composes: [{ skill: 'other', mode: 'required' }],
   });
-  await buildSkillIndex({ catalog: 'claude-code-user', dirs: [claudeUserDirB], harness: 'claude-code' }, { runtime: hostB });
+  await buildSkillIndex({ catalog: 'claude-code-user', dirs: [claudeUserDirB, folAcmeB], harness: 'claude-code' }, { runtime: hostB });
+  assert.equal(
+    catalogSkills(hostB.paths.stateRoot, 'claude-code-user')?.metas.get('mid')?.prov,
+    'followed:acme',
+    'composing followed:acme/mid must remain indexed as untrusted in claude-code-user',
+  );
   const pinsFollowedComposing = sessionStartPinnedBlock(
     hostB.paths.stateRoot,
     'claude-code',
@@ -1842,18 +1852,57 @@ test('hostShadowedSkills: shadowed plugin sibling non-unmasking, untrustedIds/fo
     deadlineMs: 5_000,
     offline: true,
   });
+  assert.equal(sessionStartOut, '', 'SessionStart must withhold trusted-gsk-mid when project .claude/settings.json disables gsk@alpha');
+
+  // Unpinned UserPromptSubmit check (so pins do not pre-exclude trusted-gsk-mid) proves compose_host_shadowed parity
+  writeFileSync(
+    hostB.paths.configFile,
+    JSON.stringify({ skills: { resolver: { enabled: true, harnesses: ['claude-code'], auto_rebuild: false } } }),
+  );
   let userPromptOut = '';
   await runSkillResolverLane('user-prompt', 'claude-code', {
     runtime: shadowedLaneHost,
     cwd: projDir,
     env: laneEnv,
-    event: { prompt: 'use trusted-gsk-mid right now', cwd: projDir, sessionId: 'sess-p1-proj' },
+    event: { prompt: 'use trusted-gsk-mid right now', cwd: projDir, sessionId: 'sess-p1-proj-up' },
     write: async (s) => { userPromptOut += s; },
     deadlineMs: 5_000,
     offline: true,
   });
-  assert.equal(sessionStartOut, '', 'SessionStart must withhold trusted-gsk-mid when project .claude/settings.json disables gsk@alpha');
-  assert.ok(userPromptOut.includes('incomplete_required') || !userPromptOut.includes('trusted-gsk-mid'), 'UserPromptSubmit must also flag/withhold trusted-gsk-mid');
+  assert.ok(
+    userPromptOut.includes('incomplete_required') && userPromptOut.includes('compose_host_shadowed'),
+    'UserPromptSubmit must emit incomplete_required + compose_host_shadowed when project .claude/settings.json disables gsk@alpha',
+  );
+
+  // Restore pins config for subsequent CLAUDE_MANAGED_SETTINGS_PATH check
+  writeFileSync(
+    hostB.paths.configFile,
+    JSON.stringify({
+      skills: {
+        resolver: {
+          enabled: true,
+          harnesses: ['claude-code'],
+          auto_rebuild: false,
+          pins: { 'claude-code-user': [{ name: 'trusted-gsk-mid', line: 'trusted gsk mid workflow' }] },
+        },
+      },
+    }),
+  );
+
+  // Direct createInprocResolverWorker().sessionStartPins disabledClaudePlugins forwarding (control [] vs ['gsk@alpha'])
+  const disabledWorker = createInprocResolverWorker({
+    harness: 'claude-code',
+    catalogs: ['claude-code-user', 'claude-code-plugins'],
+    runtime: shadowedLaneHost,
+    deadlineMs: 2_000,
+  });
+  t.after(() => disabledWorker.close());
+  const wCtrl = await disabledWorker.sessionStartPins([{ name: 'trusted-gsk-mid' }], { disabledClaudePlugins: [] });
+  assert.equal(wCtrl.failedOpen, false);
+  assert.deepEqual(wCtrl.pinned?.ids, ['trusted-gsk-mid'], 'worker.sessionStartPins control with gsk@alpha enabled keeps trusted-gsk-mid');
+  const wDisabled = await disabledWorker.sessionStartPins([{ name: 'trusted-gsk-mid' }], { disabledClaudePlugins: ['gsk@alpha'] });
+  assert.equal(wDisabled.failedOpen, false);
+  assert.deepEqual(wDisabled.pinned?.ids, [], 'worker.sessionStartPins with disabledClaudePlugins:[gsk@alpha] withholds trusted-gsk-mid');
 
   // Verify CLAUDE_MANAGED_SETTINGS_PATH override is honored by SessionStart too
   rmSync(join(projDir, '.claude', 'settings.json'), { force: true });
@@ -1912,6 +1961,91 @@ test('hostShadowedSkills: shadowed plugin sibling non-unmasking, untrustedIds/fo
     pathRoutedPins.ids,
     ['healthy-pin'],
     'pathRouted: true must not merge stale claude-code-plugins and falsely withhold healthy-pin',
+  );
+
+  // (f) adversarial-native #1: claude-code-plugins pins must drop disabled/shadowed plugin pins (with & without hostShadowed) and map canonical gsk:mid to live sibling
+  writeSkill(join(alphaRoot, 'skills'), 'other', { description: 'Alpha-only disabled skill.' });
+  await buildSkillIndex({ catalog: 'claude-code-plugins', claudePlugins: claudeDirB, harness: 'claude-code' }, { runtime: hostB });
+
+  // Case 1: disabledClaudePlugins:['gsk@alpha'] + hostShadowed:['pdf'] -> gsk:other dropped (no disabled path!), gsk:mid maps to live gsk@gsk-local:mid->pdf and is withheld!
+  const plugDisabledWithShadow = sessionStartPinnedBlock(
+    hostB.paths.stateRoot,
+    'claude-code',
+    [{ name: 'gsk:mid' }, { name: 'gsk:other' }],
+    claudeUserDirB,
+    { catalog: 'claude-code-plugins', disabledClaudePlugins: ['gsk@alpha'], hostShadowed: ['pdf'] },
+  );
+  assert.deepEqual(plugDisabledWithShadow.ids, [], 'disabled gsk@alpha pins must not emit and gsk:mid must resolve to live shadowed gsk@gsk-local:mid');
+  assert.ok(!plugDisabledWithShadow.block.includes('/alpha/gsk/'), 'disabled gsk@alpha SKILL.md path must never appear in pinned block');
+  assert.deepEqual(plugDisabledWithShadow.unknown, ['gsk:other'], 'disabled-only plugin pin must be treated as unknown');
+
+  // Case 2: disabledClaudePlugins:['gsk@alpha'] WITHOUT hostShadowed -> gsk:other dropped, gsk:mid resolves to live gsk@gsk-local:mid path (not alpha!)
+  const plugDisabledNoShadow = sessionStartPinnedBlock(
+    hostB.paths.stateRoot,
+    'claude-code',
+    [{ name: 'gsk:mid' }, { name: 'gsk:other' }],
+    claudeUserDirB,
+    { catalog: 'claude-code-plugins', disabledClaudePlugins: ['gsk@alpha'] },
+  );
+  assert.deepEqual(plugDisabledNoShadow.ids, ['gsk:mid'], 'gsk:mid falls back to enabled gsk@gsk-local sibling while disabled gsk:other is dropped');
+  assert.ok(!plugDisabledNoShadow.block.includes('/alpha/gsk/'), 'disabled gsk@alpha path must never emit when hostShadowed is unset');
+  assert.ok(plugDisabledNoShadow.block.includes('/gsk-local/gsk/'), 'canonical gsk:mid must emit live gsk@gsk-local SKILL.md path');
+
+  // Case 3: both plugins enabled + hostShadowed:['pdf'] -> pinning shadowed sibling gsk@gsk-local:mid must be dropped as unknown
+  const plugShadowedSibling = sessionStartPinnedBlock(
+    hostB.paths.stateRoot,
+    'claude-code',
+    [{ name: 'gsk@gsk-local:mid' }],
+    claudeUserDirB,
+    { catalog: 'claude-code-plugins', disabledClaudePlugins: [], hostShadowed: ['pdf'] },
+  );
+  assert.deepEqual(plugShadowedSibling.ids, [], 'shadowed plugin sibling gsk@gsk-local:mid must never emit as a pin');
+  assert.deepEqual(plugShadowedSibling.unknown, ['gsk@gsk-local:mid']);
+
+  // (g) adversarial-native #2: untrusted followed skill with exact colliding ID 'gsk:mid' in claude-code-user must not nullify trusted claude-code-plugins requiredComposes merge
+  const dirG = mkTmp(t, 'p1-dep-untrusted-collision');
+  const hostG = runtime(dirG);
+  const claudeDirG = join(dirG, 'claude');
+  const claudeUserDirG = join(claudeDirG, 'skills');
+  const folCollide = join(dirG, 'followed', 'skills', 'acme');
+  mkdirSync(claudeUserDirG, { recursive: true });
+  mkdirSync(folCollide, { recursive: true });
+  hostG.paths.claudeUserSkillsDir = claudeUserDirG;
+  writeSkill(claudeUserDirG, 'trusted-caller', {
+    description: 'Trusted caller requiring gsk:mid.',
+    composes: [{ skill: 'gsk:mid', mode: 'required' }],
+  });
+  writeSkill(folCollide, 'gsk-mid-collision', {
+    name: 'gsk:mid',
+    description: 'Untrusted followed skill colliding on exact id gsk:mid.',
+  });
+  await buildSkillIndex({ catalog: 'claude-code-user', dirs: [claudeUserDirG, folCollide], harness: 'claude-code' }, { runtime: hostG });
+  const localRootG = join(claudeDirG, 'plugins', 'cache', 'gsk-local', 'gsk', '1.0.0');
+  mkdirSync(join(localRootG, '.claude-plugin'), { recursive: true });
+  writeFileSync(join(localRootG, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'gsk', version: '1.0.0' }));
+  writeSkill(join(localRootG, 'skills'), 'mid', {
+    description: 'Trusted stock gsk:mid requiring pdf.',
+    composes: [{ skill: 'pdf', mode: 'required' }],
+  });
+  writeSkill(join(localRootG, 'skills'), 'pdf', { description: 'Trusted stock pdf.' });
+  writeFileSync(
+    join(claudeDirG, 'plugins', 'installed_plugins.json'),
+    JSON.stringify({ version: 2, plugins: { 'gsk@gsk-local': [{ scope: 'user', installPath: localRootG, version: '1.0.0' }] } }),
+  );
+  writeFileSync(join(claudeDirG, 'settings.json'), JSON.stringify({ enabledPlugins: { 'gsk@gsk-local': true } }));
+  await buildSkillIndex({ catalog: 'claude-code-plugins', claudePlugins: claudeDirG, harness: 'claude-code' }, { runtime: hostG });
+
+  const collisionPins = sessionStartPinnedBlock(
+    hostG.paths.stateRoot,
+    'claude-code',
+    [{ name: 'trusted-caller' }, { name: 'gsk:mid' }],
+    claudeUserDirG,
+    { hostShadowed: ['pdf'] },
+  );
+  assert.deepEqual(
+    collisionPins.ids,
+    ['gsk:mid'],
+    'trusted-caller must be withheld via trusted claude-code-plugins gsk:mid->pdf while untrusted followed pin gsk:mid stays visible as its own pin',
   );
 });
 

@@ -100,12 +100,13 @@ export function catalogSkills(home: string, catalog: string): { paths: Map<strin
  * that loads a skill by reading its file. With brief, it renders OpenClaw's
  * once-per-session list (<session_brief>) instead of the every-turn block.
  */
-export function renderPinnedBlock(pins: readonly Pin[], opts: { harness?: string; known: Set<string> | null; depKnown?: ReadonlySet<string> | null; cap?: number; paths?: ReadonlyMap<string, string>; readRoot?: string; pathRouted?: boolean; brief?: boolean; pinClass?: PinClass; ownerOnly?: ReadonlySet<string>; hostShadowed?: ReadonlySet<string>; untrustedIds?: ReadonlySet<string>; composes?: ReadonlyMap<string, readonly string[]>; requiredComposes?: ReadonlyMap<string, readonly string[]>; canonicalIds?: ReadonlyMap<string, string> }): PinnedBlock {
+export function renderPinnedBlock(pins: readonly Pin[], opts: { harness?: string; known: Set<string> | null; depKnown?: ReadonlySet<string> | null; cap?: number; paths?: ReadonlyMap<string, string>; readRoot?: string; pathRouted?: boolean; brief?: boolean; pinClass?: PinClass; ownerOnly?: ReadonlySet<string>; hostShadowed?: ReadonlySet<string>; untrustedIds?: ReadonlySet<string>; depUntrustedIds?: ReadonlySet<string>; composes?: ReadonlyMap<string, readonly string[]>; requiredComposes?: ReadonlyMap<string, readonly string[]>; canonicalIds?: ReadonlyMap<string, string> }): PinnedBlock {
   const cap = opts.cap ?? PIN_BLOCK_TOKEN_CAP;
   if (!opts.known) return { block: '', tokens: 0, ids: [], unknown: pins.map((p) => p.name), cut: [] };
   const nonOwner = opts.pinClass === 'conversation';
   const depKnown = opts.depKnown ?? opts.known;
   const untrustedIds = opts.untrustedIds;
+  const depUntrustedIds = opts.depUntrustedIds ?? opts.untrustedIds;
   const canonOf = (id: string): string | null =>
     opts.canonicalIds?.get(id) ?? canonicalPluginSkillId({ id, name: '' });
   const rawNsOf = (id: string): string | undefined => {
@@ -175,9 +176,9 @@ export function renderPinnedBlock(pins: readonly Pin[], opts: { harness?: string
     if (bareNs && (depKnown.has(`${bareNs}:${dep}`) || depKnownByCanon.has(`${bareNs}:${dep}`))) return true;
     return false;
   };
-  const isDepHostShadowed = (dep: string, parentId?: string): boolean => {
+  const isDepHostShadowed = (dep: string, parentId?: string, parentUntrusted?: ReadonlySet<string>): boolean => {
     if (!expandedShadowed?.size) return false;
-    if (parentId && untrustedIds?.has(parentId)) return false;
+    if (parentId && parentUntrusted?.has(parentId)) return false;
     if (dep.includes(':')) {
       return isHostShadowedId(dep, expandedShadowed, opts.canonicalIds);
     }
@@ -189,18 +190,18 @@ export function renderPinnedBlock(pins: readonly Pin[], opts: { harness?: string
     return isHostShadowedId(dep, expandedShadowed, opts.canonicalIds);
   };
   const reqMap = opts.requiredComposes;
-  const isTrustedReq = (k: string): boolean => Boolean(reqMap?.has(k) && !untrustedIds?.has(k));
-  const isTrustedKnown = (k: string): boolean => depKnown.has(k) && !untrustedIds?.has(k);
+  const isTrustedReq = (k: string): boolean => Boolean(reqMap?.has(k) && !depUntrustedIds?.has(k));
+  const isTrustedKnown = (k: string): boolean => depKnown.has(k) && !depUntrustedIds?.has(k);
   const trustedDepKnownByCanon = new Set<string>();
   for (const k of depKnown) {
-    if (untrustedIds?.has(k)) continue;
+    if (depUntrustedIds?.has(k)) continue;
     const c = canonOf(k);
     if (c) trustedDepKnownByCanon.add(c);
   }
   const trustedReqByCanon = new Map<string, string[]>();
   if (reqMap?.size) {
     for (const k of reqMap.keys()) {
-      if (untrustedIds?.has(k)) continue;
+      if (depUntrustedIds?.has(k)) continue;
       const c = canonOf(k);
       if (!c) continue;
       let arr = trustedReqByCanon.get(c);
@@ -284,7 +285,7 @@ export function renderPinnedBlock(pins: readonly Pin[], opts: { harness?: string
       for (const d of reqMap.get(cur) ?? []) {
         if (isDepHostShadowed(d, cur)) return true;
         for (const nextKey of resolveNextKeys(d, cur)) {
-          if (untrustedIds?.has(nextKey)) continue;
+          if (depUntrustedIds?.has(nextKey)) continue;
           if (!visited.has(nextKey)) {
             visited.add(nextKey);
             stack.push(nextKey);
@@ -303,7 +304,7 @@ export function renderPinnedBlock(pins: readonly Pin[], opts: { harness?: string
   const unknown = pins.filter((p) => !opts.known!.has(p.name)).map((p) => p.name);
   const lines = valid.map((p) => {
     const rawDeps = opts.composes?.get(p.name) ?? [];
-    const unshadowedDeps = untrustedIds?.has(p.name) ? rawDeps : rawDeps.filter((d) => !isDepHostShadowed(d, p.name));
+    const unshadowedDeps = untrustedIds?.has(p.name) ? rawDeps : rawDeps.filter((d) => !isDepHostShadowed(d, p.name, untrustedIds));
     const safeDeps = nonOwner ? unshadowedDeps.filter((d) => !isOwnerOnly(d, p.name)) : unshadowedDeps;
     const depPart = safeDeps.length ? ` composes: [${safeDeps.map(quoted).join(',')}]` : '';
     return `- id: ${quoted(p.name)}${p.line ? ` when: ${quoted(p.line)}` : ''}${opts.paths?.get(p.name) ? ` path: ${quoted(opts.paths.get(p.name)!)}` : ''}${depPart}`;
@@ -395,13 +396,35 @@ export function sessionStartPinnedBlock(
 ): PinnedBlock {
   const catalog = opts.catalog ?? (harness === 'pi' ? 'gskills-pi-user' : `${harness}-user`);
   const cat = catalogSkills(home, catalog);
-  const paths = cat?.paths ?? null;
+  const rawPaths = cat?.paths ?? null;
   const hostShadowed = opts.hostShadowed?.length ? new Set(opts.hostShadowed) : undefined;
-  const inspected = hostShadowed && cat ? inspectCatalogForPins(home, catalog, cat, opts.disabledClaudePlugins) : null;
-  let reqComp = inspected ? inspected.requiredComposes : undefined;
-  let canonicalIds = inspected ? inspected.canonicalIds : cat?.canonicalIds;
+  const shouldInspect = Boolean(cat && (hostShadowed || opts.disabledClaudePlugins !== undefined || catalog === CLAUDE_PLUGINS_CATALOG));
+  const inspected = shouldInspect ? inspectCatalogForPins(home, catalog, cat!, opts.disabledClaudePlugins) : null;
+  let paths: Map<string, string> | null = rawPaths;
+  let reqComp = inspected ? new Map(inspected.requiredComposes) : undefined;
+  let canonicalIds = inspected ? new Map(inspected.canonicalIds) : cat?.canonicalIds;
   let depKnown: Set<string> | undefined = inspected ? new Set(inspected.liveIds) : undefined;
   const untrustedIds = inspected ? new Set(inspected.untrustedIds) : new Set<string>();
+  const depUntrustedIds = new Set(untrustedIds);
+  if (inspected && rawPaths) {
+    const livePaths = new Map<string, string>();
+    for (const id of inspected.liveIds) {
+      livePaths.set(id, rawPaths.get(id) ?? '');
+    }
+    for (const id of inspected.liveIds) {
+      const canon = inspected.canonicalIds.get(id);
+      if (!canon || canon === id || livePaths.has(canon)) continue;
+      livePaths.set(canon, rawPaths.get(id) ?? '');
+      depKnown?.add(canon);
+      if (inspected.untrustedIds.has(id)) {
+        untrustedIds.add(canon);
+        depUntrustedIds.add(canon);
+      }
+      const req = inspected.requiredComposes.get(id);
+      if (req?.length && reqComp && !reqComp.has(canon)) reqComp.set(canon, req);
+    }
+    paths = livePaths;
+  }
   if (harness === 'claude-code' && !opts.pathRouted && hostShadowed && catalog === 'claude-code-user') {
     const plugView = inspectCatalogForPins(home, CLAUDE_PLUGINS_CATALOG, undefined, opts.disabledClaudePlugins);
     if (plugView) {
@@ -410,48 +433,53 @@ export function sessionStartPinnedBlock(
         depKnown = new Set(depKnown ?? paths?.keys() ?? []);
         for (const id of plugView.liveIds) depKnown.add(id);
       }
+      for (const id of plugView.liveIds) {
+        if (!plugView.untrustedIds.has(id)) {
+          depUntrustedIds.delete(id);
+        }
+      }
       for (const id of plugView.untrustedIds) {
-        if (!paths?.has(id)) untrustedIds.add(id);
+        if (!paths?.has(id)) depUntrustedIds.add(id);
       }
       if (plugView.requiredComposes.size) {
         const mergedReq = new Map(reqComp ?? []);
         for (const [k, v] of plugView.requiredComposes) {
-          if (!userTrusted(k) && !mergedReq.has(k)) mergedReq.set(k, v);
+          const plugTrusted = !plugView.untrustedIds.has(k);
+          if (!userTrusted(k) && (!mergedReq.has(k) || plugTrusted)) mergedReq.set(k, v);
         }
         reqComp = mergedReq;
       }
       if (plugView.canonicalIds.size) {
         const mergedCanon = new Map(canonicalIds ?? []);
         for (const [k, v] of plugView.canonicalIds) {
-          if (!userTrusted(k) && !mergedCanon.has(k)) mergedCanon.set(k, v);
+          const plugTrusted = !plugView.untrustedIds.has(k);
+          if (!userTrusted(k) && (!mergedCanon.has(k) || plugTrusted)) mergedCanon.set(k, v);
         }
         canonicalIds = mergedCanon;
       }
     }
   }
+  const sharedOpts = {
+    harness,
+    known: paths ? new Set(paths.keys()) : null,
+    ...(depKnown ? { depKnown } : {}),
+    ...(hostShadowed ? { hostShadowed } : {}),
+    ...(untrustedIds.size ? { untrustedIds } : {}),
+    ...(untrustedIds.size || depUntrustedIds.size ? { depUntrustedIds } : {}),
+    ...(reqComp ? { requiredComposes: reqComp } : {}),
+    ...(canonicalIds?.size ? { canonicalIds } : {}),
+  };
   if (harness === 'claude-code' && !opts.pathRouted) {
     const native = (() => { try { return realpathSync(dir); } catch { return dir; } })() + sep;
     const outside = paths ? new Map([...paths].filter(([, path]) => path && !path.startsWith(native))) : null;
     return renderPinnedBlock(pins, {
-      harness,
-      known: paths ? new Set(paths.keys()) : null,
-      ...(depKnown ? { depKnown } : {}),
+      ...sharedOpts,
       ...(outside?.size ? { paths: outside } : {}),
-      ...(hostShadowed ? { hostShadowed } : {}),
-      ...(untrustedIds.size ? { untrustedIds } : {}),
-      ...(reqComp ? { requiredComposes: reqComp } : {}),
-      ...(canonicalIds?.size ? { canonicalIds } : {}),
     });
   }
   return renderPinnedBlock(pins, {
-    harness,
-    known: paths ? new Set(paths.keys()) : null,
-    ...(depKnown ? { depKnown } : {}),
+    ...sharedOpts,
     ...(paths ? { paths } : {}),
     ...(opts.pathRouted ? { pathRouted: true } : {}),
-    ...(hostShadowed ? { hostShadowed } : {}),
-    ...(untrustedIds.size ? { untrustedIds } : {}),
-    ...(reqComp ? { requiredComposes: reqComp } : {}),
-    ...(canonicalIds?.size ? { canonicalIds } : {}),
   });
 }
