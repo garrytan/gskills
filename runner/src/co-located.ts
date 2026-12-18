@@ -10,7 +10,7 @@ import { setsForSkill } from "./arms.ts";
 import { isAnswerSource, resolveAnswerSource, validateAnswerSource, validateTaskFrontierFields, type AnswerSource, type InvocationBucket } from "./frontier.ts";
 import { DEFAULT_PRECHECK_TIMEOUT_MS, precheckEnv, redactDiagnosticText, runPrecheck, type PrecheckRunResult } from "./precheck.ts";
 import { REPO } from "./runner.ts";
-import { hashGraderTree, verifyTrialArtifacts } from "./verifier.ts";
+import { GRADER_TREE_SKIP_TOP_LEVEL, hashGraderTree, verifyTrialArtifacts } from "./verifier.ts";
 
 export const MAX_SKILL_FIXTURE_BYTES = 256 * 1024;
 export const MAX_REPO_FIXTURE_BYTES = 10 * 1024 * 1024;
@@ -1738,9 +1738,9 @@ export function stagePublicEvalPack(
   }
   mkdirSync(graderDir, { recursive: true });
   if (existsSync(pack.evalsDir)) {
-    for (const entry of readdirSync(pack.evalsDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    for (const entry of readdirSync(pack.evalsDir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
       if (entry.isSymbolicLink()) continue;
-      if (entry.name === "tasks" || entry.name === "fixtures" || entry.name === "manifest.json" || entry.name === "tasks.ext.json") continue;
+      if (GRADER_TREE_SKIP_TOP_LEVEL.has(entry.name)) continue;
       const src = join(pack.evalsDir, entry.name);
       const dst = join(graderDir, entry.name);
       if (entry.isDirectory()) copyNonSymlinkTree(src, dst);

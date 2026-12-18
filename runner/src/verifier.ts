@@ -126,25 +126,36 @@ export const GRADER_TREE_SKIP_TOP_LEVEL: ReadonlySet<string> = new Set([
   "manifest.json",
   "tasks.ext.json",
   "raw-tasks.json",
+  "results",
+  "receipts",
+  "runs",
 ]);
+
+const GRADER_TREE_SKIP_TOP_LEVEL_V1: ReadonlySet<string> = new Set([
+  "tasks",
+  "fixtures",
+  "manifest.json",
+  "tasks.ext.json",
+  "raw-tasks.json",
+]);
+
+const cmpPosix = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 export function isValidSkillSlug(slug: string): boolean {
   return typeof slug === "string" && SKILL_SLUG_RE.test(slug);
 }
 
 /**
- * Canonical SHA-256 over a grader directory tree (relative paths, mode bits, and file bytes),
- * skipping symlinks and non-grader top-level entries (tasks, fixtures, manifest.json, tasks.ext.json,
- * raw-tasks.json). Shared by stagePublicEvalPack and offline regrade so grader_lock.precheck_sha256
- * matches identically across staged, archived, and repository evals directories.
+ * Legacy v1 grader tree SHA-256 (raw 0o777 mode bits, localeCompare sort, pre-results skip set),
+ * retained strictly for offline regrade verification of archived runs sealed before v2 normalization.
  */
-export function hashGraderTree(rootDir: string): string {
+export function hashGraderTreeLegacyV1(rootDir: string): string {
   const h = createHash("sha256");
   const walk = (absDir: string, rel: string) => {
     if (!existsSync(absDir)) return;
     for (const entry of readdirSync(absDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
       if (entry.isSymbolicLink()) continue;
-      if (!rel && GRADER_TREE_SKIP_TOP_LEVEL.has(entry.name)) continue;
+      if (!rel && GRADER_TREE_SKIP_TOP_LEVEL_V1.has(entry.name)) continue;
       const abs = join(absDir, entry.name);
       const childRel = rel ? rel + "/" + entry.name : entry.name;
       if (entry.isDirectory()) {
@@ -158,6 +169,41 @@ export function hashGraderTree(rootDir: string): string {
     }
   };
   walk(rootDir, "");
+  return h.digest("hex");
+}
+
+/**
+ * Canonical SHA-256 over a grader directory tree (relative paths, git-portable owner-exec mode
+ * 100755/100644, POSIX code-point sort, and file bytes), skipping symlinks and non-grader top-level
+ * entries (tasks, fixtures, manifest.json, tasks.ext.json, raw-tasks.json, results, receipts, runs).
+ * Shared by stagePublicEvalPack, offline regrade, and provenance checks.
+ */
+export function hashGraderTree(rootDir: string): string {
+  const files: Array<{ rel: string; abs: string }> = [];
+  const walk = (absDir: string, rel: string) => {
+    if (!existsSync(absDir)) return;
+    for (const entry of readdirSync(absDir, { withFileTypes: true }).sort((a, b) => cmpPosix(a.name, b.name))) {
+      if (entry.isSymbolicLink()) continue;
+      if (!rel && GRADER_TREE_SKIP_TOP_LEVEL.has(entry.name)) continue;
+      const abs = join(absDir, entry.name);
+      const childRel = rel ? rel + "/" + entry.name : entry.name;
+      if (entry.isDirectory()) {
+        walk(abs, childRel);
+      } else if (entry.isFile()) {
+        files.push({ rel: childRel, abs });
+      }
+    }
+  };
+  walk(rootDir, "");
+  files.sort((a, b) => cmpPosix(a.rel, b.rel));
+  const h = createHash("sha256");
+  for (const f of files) {
+    const st = lstatSync(f.abs);
+    const gitMode = (st.mode & 0o100) ? "100755" : "100644";
+    h.update(f.rel + "\0mode=" + gitMode + "\0");
+    h.update(readFileSync(f.abs));
+    h.update("\0");
+  }
   return h.digest("hex");
 }
 
@@ -3690,26 +3736,41 @@ function resolvePrecheckForRun(
 
   if (hasArchived) {
     const archivedSha = hashGraderTree(archivedDir);
+    let matchedLockSha = archivedSha;
+    let usedLegacyV1 = false;
     if (graderLockPrecheckSha && archivedSha !== graderLockPrecheckSha) {
-      throw new Error(
-        "E_REGRADE_INPUT: archived gskills-grader tree SHA-256 (" +
-          archivedSha.slice(0, 12) +
-          ") does not match grader_lock (" +
-          graderLockPrecheckSha.slice(0, 12) +
-          "); pass an explicit trusted --precheck <path> to override",
-      );
+      const archivedV1 = hashGraderTreeLegacyV1(archivedDir);
+      if (archivedV1 === graderLockPrecheckSha) {
+        matchedLockSha = archivedV1;
+        usedLegacyV1 = true;
+      } else {
+        throw new Error(
+          "E_REGRADE_INPUT: archived gskills-grader tree SHA-256 (" +
+            archivedSha.slice(0, 12) +
+            ") does not match grader_lock (" +
+            graderLockPrecheckSha.slice(0, 12) +
+            "); pass an explicit trusted --precheck <path> to override",
+        );
+      }
     }
-    if (!repoPrecheck || !repoGraderSha || archivedSha !== repoGraderSha) {
+    const repoMatchesArchive =
+      Boolean(repoPrecheck && repoGraderSha && archivedSha === repoGraderSha) ||
+      Boolean(usedLegacyV1 && repoPrecheck && repoEvalsDir && matchedLockSha === hashGraderTreeLegacyV1(repoEvalsDir));
+    if (!repoPrecheck || !repoMatchesArchive) {
       throw new Error(
         "E_REGRADE_INPUT: refusing to auto-execute unverified archived gskills-grader/precheck.mjs (does not match trusted repository grader); pass an explicit trusted --precheck <path>",
       );
     }
     // Execute the verified trusted repository copy rather than an archive-selected script path.
-    return { path: repoPrecheck, override: false, sha256: repoGraderSha };
+    return { path: repoPrecheck, override: false, sha256: usedLegacyV1 ? matchedLockSha : repoGraderSha };
   }
 
   if (repoPrecheck && repoGraderSha) {
     if (graderLockPrecheckSha && repoGraderSha !== graderLockPrecheckSha) {
+      const repoV1 = repoEvalsDir ? hashGraderTreeLegacyV1(repoEvalsDir) : null;
+      if (repoV1 === graderLockPrecheckSha) {
+        return { path: repoPrecheck, override: false, sha256: repoV1 };
+      }
       throw new Error(
         "E_REGRADE_INPUT: repository grader tree SHA-256 (" +
           repoGraderSha.slice(0, 12) +

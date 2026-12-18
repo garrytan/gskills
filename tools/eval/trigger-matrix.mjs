@@ -30,7 +30,10 @@ import {
   extractFrontmatter,
   parseSkillDoc,
 } from '../../lib/core/yaml.js';
+import { checkSingleLineYamlDescription } from '../../lib/boundary-lint.mjs';
 import { DEFAULT_COMPOSE_LIMITS, validateComposeGraph } from '../../lib/compose-check.mjs';
+
+export { checkSingleLineYamlDescription };
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(HERE, '..', '..');
@@ -241,31 +244,6 @@ function validateExpectedSkill(row, filePath, line) {
     throw new Error(`Invalid expected_skill at ${filePath}:${line} (expected non-empty string or null)`);
   }
   return row.expected_skill.trim();
-}
-
-/** Check whether the raw YAML frontmatter declares description: as a single-line scalar. */
-export function checkSingleLineYamlDescription(rawFrontmatter) {
-  if (typeof rawFrontmatter !== 'string' || !rawFrontmatter) {
-    return { ok: false, style: 'missing' };
-  }
-  const lines = rawFrontmatter.replace(/\r\n/g, '\n').split('\n');
-  for (let i = 0; i < lines.length; i++) {
-    const m = /^description:[ \t]*(.*)$/.exec(lines[i]);
-    if (!m) continue;
-    const inline = m[1].trim();
-    if (!inline) {
-      return { ok: false, style: 'multiline_empty_header' };
-    }
-    if (/^[|>][+-]?\d*$/.test(inline)) {
-      return { ok: false, style: inline.startsWith('|') ? 'literal_block' : 'folded_block' };
-    }
-    const next = lines[i + 1];
-    if (next !== undefined && /^[ \t]+\S/.test(next) && !/^[ \t]+#/.test(next)) {
-      return { ok: false, style: 'multiline_wrapped' };
-    }
-    return { ok: true, style: 'single_line' };
-  }
-  return { ok: false, style: 'missing' };
 }
 
 /** Measure token and structural density within the resolver's [0, 4096)-byte indexed body prefix. */

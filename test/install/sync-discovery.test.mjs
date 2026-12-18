@@ -153,6 +153,119 @@ describe('YAML description normalization and depends_on -> composes mapping', ()
     expect(flatNorm.ok).toBe(true);
     expect(flatNorm.slug).toBe('morning-checklist');
     expect(inspectSkillDescriptionState(flatNorm.text).validSingleLine).toBe(true);
+
+    // Commented block scalar header (>- # comment) and blank-line wrapped continuations normalize cleanly without losing sibling keys
+    const commentedBlock = [
+      '---',
+      'name: commented-block-skill',
+      'description: >- # keep short',
+      '  First block line',
+      '',
+      '  Second block line after blank.',
+      'when_to_use: Use when normalizing YAML headers.',
+      '---',
+      '',
+      '# Body',
+    ].join('\n');
+    expect(inspectSkillDescriptionState(commentedBlock).multilineDescription).toBe(true);
+    const cbNorm = normalizeSkillMarkdown(commentedBlock, { slug: 'commented-block-skill' });
+    expect(cbNorm.ok).toBe(true);
+    expect(cbNorm.text).toContain('when_to_use: Use when normalizing YAML headers.');
+    expect(inspectSkillDescriptionState(cbNorm.text).validSingleLine).toBe(true);
+
+    // Unclosed double-quoted multiline description spanning blank line
+    const multilineQuoted = [
+      '---',
+      'name: quoted-multi-skill',
+      'description: "First quoted line',
+      '',
+      '  second quoted line."',
+      'when_to_use: Use when normalizing multiline quotes.',
+      '---',
+      '',
+      '# Body',
+    ].join('\n');
+    expect(inspectSkillDescriptionState(multilineQuoted).multilineDescription).toBe(true);
+    const mqNorm = normalizeSkillMarkdown(multilineQuoted, { slug: 'quoted-multi-skill' });
+    expect(mqNorm.ok).toBe(true);
+    expect(mqNorm.text).toContain('when_to_use: Use when normalizing multiline quotes.');
+    expect(inspectSkillDescriptionState(mqNorm.text).validSingleLine).toBe(true);
+
+    // Quoted "description" key rewrites cleanly without duplicate key
+    const quotedKeyMd = [
+      '---',
+      'name: quoted-key-skill',
+      '"description": "Does one helpful thing."',
+      '---',
+      '',
+      '# Body',
+    ].join('\n');
+    expect(inspectSkillDescriptionState(quotedKeyMd).validSingleLine).toBe(false);
+    const qkNorm = normalizeSkillMarkdown(quotedKeyMd, { slug: 'quoted-key-skill' });
+    expect(qkNorm.ok).toBe(true);
+    expect(qkNorm.text).not.toContain('"description":');
+    expect(inspectSkillDescriptionState(qkNorm.text).validSingleLine).toBe(true);
+
+    // Double-quoted escaped \n is detected and collapsed cleanly (never double-escaped into \\n)
+    const escNlMd = [
+      '---',
+      'name: esc-nl-skill',
+      'description: "First line\\nSecond line."',
+      '---',
+      '',
+      '# Body',
+    ].join('\n');
+    expect(inspectSkillDescriptionState(escNlMd).validSingleLine).toBe(false);
+    const enNorm = normalizeSkillMarkdown(escNlMd, { slug: 'esc-nl-skill' });
+    expect(enNorm.ok).toBe(true);
+    expect(enNorm.text).not.toContain('\\n');
+    expect(enNorm.text).toContain('First line Second line.');
+    expect(inspectSkillDescriptionState(enNorm.text).validSingleLine).toBe(true);
+
+    // YAML 1.2 indent-before-chomping (|2-), single-quoted continuation ending with '', and broken unclosed quote before depends_on
+    const indentChomp = '---\nname: ic\ndescription: |2-\n  Actual description.\n---\n\n# Body\n';
+    const icNorm = normalizeSkillMarkdown(indentChomp, { slug: 'ic' });
+    expect(icNorm.ok).toBe(true);
+    expect(icNorm.text).not.toContain('|2-');
+    expect(icNorm.text).toContain('Actual description.');
+
+    const singleEscQuote = [
+      '---',
+      'name: sq',
+      "description: 'Line ending with ''",
+      "still inside quote'",
+      '---',
+      '',
+      '# Body',
+    ].join('\n');
+    const sqNorm = normalizeSkillMarkdown(singleEscQuote, { slug: 'sq' });
+    expect(sqNorm.ok).toBe(true);
+    expect(inspectSkillDescriptionState(sqNorm.text).validSingleLine).toBe(true);
+
+    const brokenQuote = '---\nname: bq\ndescription: "Unclosed quote\ndepends_on: [helper-a]\n---\n\n# Body\n';
+    const bqNorm = normalizeSkillMarkdown(brokenQuote, { slug: 'bq' });
+    expect(bqNorm.ok).toBe(true);
+    expect(bqNorm.composes).toEqual(['helper-a']);
+
+    // Escaped backslash before n/r/t inside double-quoted single-line description is preserved (not corrupted to space)
+    const bsPath = '---\nname: bs\ndescription: "Handles C:\\\\new and C:\\\\rules paths."\n---\n\n# Body\n';
+    const bsNorm = normalizeSkillMarkdown(bsPath, { slug: 'bs' });
+    expect(bsNorm.ok).toBe(true);
+    expect(bsNorm.text).toContain('C:\\\\new');
+    expect(bsNorm.text).toContain('C:\\\\rules');
+
+    // Indented # comment immediately after a single-line description is NOT swallowed as a multiline continuation
+    const indentedComment = '---\nname: icom\ndescription: Single line summary.\n  # indented yaml comment\n---\n\n# Body\n';
+    const icState = inspectSkillDescriptionState(indentedComment);
+    expect(icState.validSingleLine).toBe(true);
+    expect(icState.multilineDescription).toBe(false);
+
+    // Indented # content inside explicit block scalar (description: |) is preserved as description content,
+    // while a less-indented # comment terminates the block scalar per YAML 1.2
+    const hashBlock = '---\nname: hb\ndescription: |\n    # Handles C# builds.\n  # trailing yaml comment\n---\n\n# Body\n';
+    const hbNorm = normalizeSkillMarkdown(hashBlock, { slug: 'hb' });
+    expect(hbNorm.ok).toBe(true);
+    expect(hbNorm.text).toContain('description: "# Handles C# builds."\n  # trailing yaml comment');
   });
 });
 
