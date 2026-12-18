@@ -127,6 +127,13 @@
       "needs": "The file or files to evaluate, the task brief they should satisfy, and API keys for models from at least two AI labs (or run scripts/eval.mjs --plan offline first to preview the panel and digests)."
     },
     {
+      "title": "Study landmark exemplars, distill a skill, and write a cited deliverable",
+      "mode": "standalone",
+      "say": "Study 8 landmark municipal water reports to extract writing laws, build a reusable domain skill, and draft a source-cited annual brief.",
+      "skill": "mega-skillify",
+      "needs": "5-10 full-text local or open-access exemplars and your deliverable brief (opt-in set research-workflows; uses $0 external judge API spend in Research-Only mode, or optional Crossfire multi-lab evaluation when publishing-checks and 2+ lab API keys are configured)."
+    },
+    {
       "title": "Audit open-source GitHub repos against your codebase",
       "mode": "standalone",
       "say": "Run an OSS radar for my repo at ~/code/example-repo, or show me the offline demo first.",

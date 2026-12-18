@@ -201,6 +201,28 @@ test("jobs marked standalone or linked are validated against brain-modes.json an
   expect(() => render(wrong)).toThrow(/marked standalone, but brain-modes\.json classifies notes as required/);
 });
 
+test("standalone opt_in_only jobs document opt-in install instead of claiming default inclusion", () => {
+  const files = fixture({
+    jobs: [{ ...job("Study exemplars", "opt"), mode: "standalone" }],
+    sets: {
+      default: { description: "Default.", skills: ["base"] },
+      "opt-pack": { description: "Opt-in.", opt_in_only: true, skills: ["opt"] },
+    },
+    skills: { base: skill("base"), opt: skill("opt") },
+  });
+  files["brain-modes.json"] = JSON.stringify({
+    skills: { base: { brain_mode: "none" }, opt: { brain_mode: "none" } },
+  });
+  const md = render(files).markdown;
+  expect(md).toContain("- [Study exemplars](#study-exemplars) — standalone (opt-in)");
+  expect(md).toContain("jobs marked **standalone (opt-in)** are excluded");
+  const sec = section(md, "Study exemplars");
+  expect(sec).toContain("standalone opt-in (no GBrain needed; excluded from a default 1-skill standalone install");
+  expect(sec).toContain("upgrade, then run `gskills add opt-pack`.");
+  expect(sec).toContain(INSTALL + " --set opt-pack");
+  expect(sec).not.toContain("includes opt");
+});
+
 test("the repository's docs/jobs.md matches its tree and links only skills that ship", async () => {
   const { check } = await import("../../tools/check/run.mjs");
   const root = new URL("../..", import.meta.url).pathname;

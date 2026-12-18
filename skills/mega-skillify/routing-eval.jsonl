@@ -1,0 +1,25 @@
+// Routing eval fixtures for skills/mega-skillify. Natural-language positives (no literal slug), 14 neighbor decoys, and null controls.
+{"intent":"study eight landmark engineering memos to extract testable writing laws, distill a reusable domain skill, and write a source-cited report","expected_skill":"mega-skillify"}
+{"intent":"dissect ten classic postmortems into an exemplar compendium, build a lint-checked domain skill from the patterns, and draft a cited flagship brief","expected_skill":"mega-skillify"}
+{"intent":"compendium then skill then report: analyze full-text landmark policy briefs, codify a reusable writing skill, and produce a link-checked deliverable","expected_skill":"mega-skillify"}
+{"intent":"study exemplars build a domain skill and write a report on municipal water planning using local PDFs and open web sources","expected_skill":"mega-skillify"}
+{"intent":"build an exemplar compendium and reusable writing skill from six benchmark shareholder letters then draft our annual letter with a claim ledger","expected_skill":"mega-skillify"}
+{"intent":"dissect landmark examples into a playbook and draft with reusable domain rules and link verification","expected_skill":"mega-skillify"}
+{"intent":"deep research and write up a comprehensive guide archiving every primary source into a compendium page","expected_skill":"research-compendium"}
+{"intent":"convert this epub book into verified technical atoms and a personal skill via gskills mine","expected_skill":"book-to-skills"}
+{"intent":"author a composable skill with composes frontmatter and section anchors","expected_skill":"skill-author"}
+{"intent":"review my essay before I publish and tell me what critics would say about this draft","expected_skill":"essay-review"}
+{"intent":"fact-check this draft claim by claim against live sources and verify every fact","expected_skill":"fact-check"}
+{"intent":"track citations while you research and footnote every source using a citation registry","expected_skill":"citation-gate"}
+{"intent":"check every link in this report before sending to make sure all links are direct and live","expected_skill":"report-quality-gate"}
+{"intent":"crossfire this architecture plan with multi-model eval judges from several AI labs","expected_skill":"cross-modal-eval"}
+{"intent":"teach me this hard paper step by step as a prerequisite ladder from the basics","expected_skill":"eli5-compendium"}
+{"intent":"rewrite this briefing in plain English against the gov.uk style guide","expected_skill":"govuk-style"}
+{"intent":"turn advice from my mentoring and coaching sessions into anonymised lesson posts","expected_skill":"lesson-extractor"}
+{"intent":"reorder this memo for a busy reader with recommendation first and move research notes into an errata section","expected_skill":"compendium-format"}
+{"intent":"stop narrating your process, open with the conclusions, and move the method into a closing methodology appendix","expected_skill":"declarative-document-voice"}
+{"intent":"export the compendium research folder into one self-contained PDF and docx file","expected_skill":"compendium-export"}
+{"intent":"thanks, that looks good to me","expected_skill":null}
+{"intent":"what is 14 percent of 320","expected_skill":null}
+{"intent":"convert 212 degrees Fahrenheit to Celsius","expected_skill":null}
+{"intent":"what time zone is Lisbon in","expected_skill":null}
