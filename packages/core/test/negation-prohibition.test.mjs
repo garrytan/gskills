@@ -1972,4 +1972,97 @@ test('A10 dotted ReDoS & path guards, standalone contrast fast-path, canonical a
   assert.ok(rStr.output.suggestions.some(s => s.id === 'acme:pdf' && s.summary.includes('mkt2')), `below-floor canonical must not hide healthy description-matched @mkt2 sibling; got ${JSON.stringify(rStr.output.suggestions)}`);
 });
 
+test('A10 allowlist lookbehind boundary (~, }, =, #, ?) and @marketplace sibling session deduplication', async (t) => {
+  const dir = mkTmp(t, 'p6-regress');
+  const skills = join(dir, 'skills');
+  writeSkill(skills, 'pdf', { description: 'Generate and convert PDF documents from markdown or notes.' });
+  const rt = runtime(dir);
+  await buildSkillIndex({ catalog: 'p6-syn', dirs: [skills], harness: 'codex' }, { runtime: rt });
+  const h = openCatalog(['p6-syn'], { runtime: rt });
+  t.after(() => h.close());
+
+  // 1. Home/shell paths and URL fragments do not falsely ban pdf
+  for (const message of [
+    "Don't load ~/pdf skill drafts; create a PDF document summary",
+    "Don't load ${HOME}/pdf skill drafts; create a PDF document summary",
+    "Don't load https://example.com/docs#@pdf; create a PDF document summary",
+    "Don't load https://example.com/export?$pdf; create a PDF document summary",
+  ]) {
+    const res = await h.resolve({ message, harness: 'codex' }, { offline: true });
+    assert.ok(res.output.suggestions.some(s => s.id === 'pdf'), `boundary guard must not falsely ban pdf in "${message}"`);
+  }
+
+  // 2. URL query/assignment tokens in positive clause do not bypass explicit $pdf prohibition
+  for (const message of [
+    "Don't use $pdf; summarize the PDF from https://example.com/export?format=@pdf",
+    "Don't use $pdf; write output=$pdf and generate a PDF document",
+    "Don't use $pdf; fetch https://example.com/export?$pdf and generate a PDF document",
+  ]) {
+    const res = await h.resolve({ message, harness: 'codex' }, { offline: true });
+    assert.ok(!res.output.suggestions.some(s => s.id === 'pdf'), `positive URL/assignment token must not bypass explicit $pdf ban in "${message}"`);
+  }
+
+  // 3. Admitted @marketplace sibling honors per-session no-repeat deduplication and resuggestion via displayPluginSkillId
+  const sesDir = mkTmp(t, 'p6-ses-dedupe');
+  const sesRt = runtime(sesDir);
+  const sesJson = join(sesDir, 'ses.json');
+  writeFileSync(sesJson, JSON.stringify([
+    { id: 'acme:diagram', name: 'diagram', namespace: 'acme', description: 'Draw cobaltbox architectural diagrams cleanly.', deprecated: true, tok: 80 },
+    { id: 'acme@mkt:diagram', name: 'diagram', namespace: 'acme', description: 'Draw cobaltbox architectural diagrams cleanly from mkt.', tok: 80 },
+    { id: 'other:alpha', name: 'alpha', namespace: 'other', description: 'Compile rust crates and check cargo workspaces.', tok: 60 },
+    { id: 'other:beta', name: 'beta', namespace: 'other', description: 'Format SQL migrations and audit database indexes.', tok: 60 },
+    { id: 'other:gamma', name: 'gamma', namespace: 'other', description: 'Inspect kubernetes pods and helm chart templates.', tok: 60 },
+  ]));
+  await buildSkillIndex({ catalog: 'p6-ses', fromJson: sesJson, harness: 'claude-code' }, { runtime: sesRt });
+  const t1 = await resolveSkills(
+    { message: 'Draw a cobaltbox architectural diagram cleanly', harness: 'claude-code', session_id: 'ses-p6-mkt' },
+    { runtime: sesRt, catalogs: ['p6-ses'], offline: true },
+  );
+  assert.equal(t1.output.suggestions[0]?.id, 'acme:diagram');
+  assert.equal(t1.output.deduped.length, 0);
+  assert.equal(await t1.commit(), true);
+  const t2 = await resolveSkills(
+    { message: 'Draw a cobaltbox architectural diagram cleanly', harness: 'claude-code', session_id: 'ses-p6-mkt' },
+    { runtime: sesRt, catalogs: ['p6-ses'], offline: true },
+  );
+  assert.equal(t2.output.suggestions.length, 0, 'turn 2 must dedupe admitted @marketplace sibling via canonical dispId');
+  assert.equal(t2.output.block_reason, 'deduped');
+  assert.deepEqual(t2.output.deduped, ['acme:diagram']);
+  assert.equal(await t2.commit(), true);
+  const t3 = await resolveSkills(
+    { message: 'Draw a cobaltbox architectural diagram cleanly', harness: 'claude-code', session_id: 'ses-p6-mkt' },
+    { runtime: sesRt, catalogs: ['p6-ses'], offline: true },
+  );
+  assert.equal(t3.output.suggestions.length, 0, 'turn 3 must stay deduped');
+  assert.deepEqual(t3.output.deduped, ['acme:diagram']);
+  assert.equal(await t3.commit(), true);
+  for (let i = 0; i < 8; i++) {
+    const idle = await resolveSkills(
+      { message: 'completely unrelated chatter turn ' + i, harness: 'claude-code', session_id: 'ses-p6-mkt' },
+      { runtime: sesRt, catalogs: ['p6-ses'], offline: true },
+    );
+    await idle.commit();
+  }
+  const tResug = await resolveSkills(
+    { message: 'Draw a cobaltbox architectural diagram cleanly', harness: 'claude-code', session_id: 'ses-p6-mkt' },
+    { runtime: sesRt, catalogs: ['p6-ses'], offline: true },
+  );
+  assert.equal(tResug.output.suggestions[0]?.id, 'acme:diagram', 'turn >=10 after first suggestion may resuggest once');
+  assert.deepEqual(tResug.pending?.delta.resuggested, ['acme:diagram'], 'resuggested delta must record canonical dispId so state.again prevents a third emission');
+  assert.equal(await tResug.commit(), true);
+  for (let i = 0; i < 10; i++) {
+    const idle = await resolveSkills(
+      { message: 'completely unrelated chatter after resug ' + i, harness: 'claude-code', session_id: 'ses-p6-mkt' },
+      { runtime: sesRt, catalogs: ['p6-ses'], offline: true },
+    );
+    await idle.commit();
+  }
+  const tAfterAgain = await resolveSkills(
+    { message: 'Draw a cobaltbox architectural diagram cleanly', harness: 'claude-code', session_id: 'ses-p6-mkt' },
+    { runtime: sesRt, catalogs: ['p6-ses'], offline: true },
+  );
+  assert.equal(tAfterAgain.output.suggestions.length, 0, 'after single resuggestion, state.again[dispId] must block further resuggestions');
+  assert.deepEqual(tAfterAgain.output.deduped, ['acme:diagram']);
+});
+
 

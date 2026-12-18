@@ -86,8 +86,8 @@ const MAX_PROHIB_DOC_INSPECTIONS = 4096;
 const PROHIB_TARGET_RE = /(?:(?:do\s+(?!\s)not|don['’]t|never|avoid|skip|without|no\s+(?!\s)need\s+(?!\s)to)\s+(?!\s)(?:(?:ever|also|automatically|silently|directly)\s+(?!\s))?(?:(?:us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?|enable|activate|suggest|recommend|mention)\s+(?!\s))?|(?:(?:rather\s+(?!\s)than|instead\s+(?!\s)of)\s+(?!\s)(?:just\s+(?!\s))?|(?:[,;—–(]\s*(?!\s)|\b(?:and|or|nor)\s+(?!\s))not\s+(?!\s)(?:(?:via|with)\s+(?!\s))?)(?:(?:us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?)\s+(?!\s))?)(?:(?:the|a|an|this|that|my|your|any|our)\s+(?!\s))?(?:(?:built-in|builtin|bundled|stock|local|custom|default)\s+(?!\s))?(?:skills?\s+(?!\s))?[`"'‘’“”]?[$@\/]?([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)(?![\p{L}\p{N}_:@.\/\\-])/giu;
 const PROHIB_CHAIN_RE = /^(?:[ \t]+(?![ \t])skills?)?(?:[ \t]*(?![ \t]),[ \t]*(?![ \t])(?:(?:or|nor|and)[ \t]+(?![ \t]))?|[ \t]+(?![ \t])(?:or|nor|and)[ \t]+(?![ \t]))(?!(?:not|never|no|do|don['’]t|avoid|skip|without|rather|instead)\b)(?:(?:us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?|enable|activate|suggest|recommend|mention)[ \t]+(?![ \t]))?(?:(?:the|a|an|this|that|my|your|any|our)[ \t]+(?![ \t]))?(?:(?:built-in|builtin|bundled|stock|local|custom|default)[ \t]+(?![ \t]))?(?:skills?[ \t]+(?![ \t]))?[`"'‘’“”]?[$@\/]?([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)(?![\p{L}\p{N}_:@.\/\\-])/iu;
 const PROHIB_QUOTED_RE = /(?:[`"]([$@\/]?[\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)[`"]|'([$@\/]?[\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)'|“([$@\/]?[\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)”|‘([$@\/]?[\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)’)/gu;
-const PROHIB_SIGIL_RE = /(?<![\p{L}\p{N}_:@.\/\\-])[$@]([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)(?![\p{L}\p{N}_:@.\/\\-])/gu;
-const PROHIB_SKILL_POST_RE = /(?<![\p{L}\p{N}_:@.\/\\-])[$@\/]?([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)(?![\p{L}\p{N}_:@.\/\\-])[`"'‘’“”]?[ \t]+(?![ \t])skills?\b/giu;
+const PROHIB_SIGIL_RE = /(?<=^|[\s(,;'"`‘’“”—–])[$@]([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)(?![\p{L}\p{N}_:@.\/\\-])/gu;
+const PROHIB_SKILL_POST_RE = /(?<=^|[\s(,;'"`‘’“”—–])[$@\/]?([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)(?![\p{L}\p{N}_:@.\/\\-])[`"'‘’“”]?[ \t]+(?![ \t])skills?\b/giu;
 const PROHIB_SKILL_PRE_RE = /\bskills?[ \t]+(?![ \t])[`"'‘’“”]?[$@\/]?([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)(?![\p{L}\p{N}_:@.\/\\-])/giu;
 const LOCAL_NEG_BEFORE_INVOKE_RE = /\b(?:not|never|no|without|avoid|skip|cannot|can['’]t|won['’]t|wouldn['’]t|shouldn['’]t|mustn['’]t|don['’]t|doesn['’]t|didn['’]t|refuse(?:s|d|ing)?|rather\s+than|instead\s+of)\b(?![^.;!?]*\b(?:but|actually|instead(?!\s+of)|however)\b)/i;
 
@@ -177,7 +177,7 @@ export function extractProhibitedSkillIds(
     // Leading '/<tok>' matches only at start of turn (matching rank.ts isLeadingSlash), not paths like "under /mermaid".
     if (new RegExp('^(?:[\\s,;—–.!?:\\-]*(?![\\s,;—–.!?:\\-])(?<!\\.))\\/' + esc + trail, 'i').test(posNorm)) return true;
     const posRe = new RegExp(
-      '(?<![\\p{L}\\p{N}_:@.\\/\\\\-])(?:[$@]|(?:use|run|invoke|load|call|apply|skill)\\s+(?!\\s)(?:the\\s+(?!\\s))?)[`"\'‘’“”]?'
+      '(?<=^|[\\s(,;\'"`‘’“”—–])(?:[$@]|(?:use|run|invoke|load|call|apply|skill)\\s+(?!\\s)(?:the\\s+(?!\\s))?)[`"\'‘’“”]?'
       + esc
       + trail,
       'giu',
@@ -1371,11 +1371,12 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     if (budget > 0 && window.length && spentFrac >= 0.5 && !strong(window[0]!)) paced = true;
     if (!paced) {
       window.forEach((x, i) => {
-        const last = state.last[x.id];
+        const dispId = displayPluginSkillId(metaOf(x.c, x.doc));
+        const last = state.last[dispId] ?? state.last[x.id];
         if (last !== undefined) {
-          const again = x.explicit || (i === 0 && strong(x) && turnNo - last >= RESUGGEST_AFTER_TURNS && !state.again[x.id]);
-          if (!again) { deduped.push(x.id); return; }
-          if (!x.explicit) resuggested.push(x.id);
+          const again = x.explicit || (i === 0 && strong(x) && turnNo - last >= RESUGGEST_AFTER_TURNS && !state.again[dispId] && !state.again[x.id]);
+          if (!again) { deduped.push(dispId); return; }
+          if (!x.explicit) resuggested.push(dispId);
         }
         picked.push(x);
       });
@@ -1686,7 +1687,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       const skip = loaded.map(l => l.receipt.catalog.skipped.find(s => s.id === target)).find(Boolean);
       explain = {
         target, indexed: Boolean(f), catalog: f ? loaded[f.c]!.name : null, rank: pos >= 0 ? pos + 1 : null, score: pos >= 0 ? round4(ranks[f!.c]!.ranked[pos]!.score) : null,
-        fields: f ? ranks[f.c]!.matchedFields(f.doc).fields : {}, excluded: excluded.has(target) || Boolean(f && (isHostShadowedDoc(f.c, f.doc) || (() => { const c = canonicalPluginSkillId(metaOf(f.c, f.doc)); return c !== null && excluded.has(c); })())), deduped: deduped.includes(target), in_block: suggestions.some(s => s.id === target),
+        fields: f ? ranks[f.c]!.matchedFields(f.doc).fields : {}, excluded: excluded.has(target) || Boolean(f && (isHostShadowedDoc(f.c, f.doc) || (() => { const c = canonicalPluginSkillId(metaOf(f.c, f.doc)); return c !== null && excluded.has(c); })())), deduped: deduped.includes(target) || Boolean(f && deduped.includes(displayPluginSkillId(metaOf(f.c, f.doc)))), in_block: suggestions.some(s => s.id === target),
         skip_reason: skip?.reason ?? null, session: key ? { turn: state.turn, spent: state.spent, budget, remaining } : null,
         ...(f && cos[f.c] ? { vector: { cosine: round4(cos[f.c]![f.doc]!), floor: floorFor } } : {}),
       };
