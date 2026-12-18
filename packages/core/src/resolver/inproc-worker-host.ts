@@ -12,7 +12,7 @@ import { appendDailyLog } from './daily-log.js';
 import { logsDir } from './paths.js';
 import { openCatalog, type CatalogHandle } from './handle.js';
 import { MATCH_STRENGTHS, type MatchStrength } from './limits.js';
-import { isHostShadowedId, isTrustedHostShadowedSkill, isUnreceiptedProjectCatalog } from './host-shadowed.js';
+import { isHostShadowedId, isMarketplaceDisambiguatedRecord, isTrustedHostShadowedSkill, isUnreceiptedProjectCatalog } from './host-shadowed.js';
 import { catalogSkills, parsePins, sessionStartPinnedBlock, type PinnedBlock } from './pinned-block.js';
 import { expandStockSkillIds } from './sources.js';
 import type { TurnOutput } from './resolve.js';
@@ -396,9 +396,10 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
           } satisfies InprocWorkerResponse);
           return;
         }
+        const emptyCanon = new Map<string, string>();
         const hiddenSet = expandStockSkillIds([...(req.hidden ?? []), ...(rt.hiddenSkills ?? [])]);
         const hostShadowedSet = expandStockSkillIds(rt.hostShadowedSkills);
-        const isHiddenRaw = isHostShadowedId(rawId, hiddenSet);
+        const isHiddenRaw = isHostShadowedId(rawId, hiddenSet, emptyCanon);
         const others = req.audience !== 'owner';
         const replyHidden = () => {
           port.postMessage({
@@ -432,14 +433,17 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
           if (!catData) continue;
           if (catData.paths.has(rawId)) {
             const cPath = catData.paths.get(rawId) || '';
-            const cCanon = catData.canonicalIds.get(rawId) ?? null;
             const cMeta = catData.metas.get(rawId) ?? null;
+            const catView = rc ? { name: cat, receipt: rc } : null;
+            const cCanon = cMeta && isMarketplaceDisambiguatedRecord(cMeta, catView)
+              ? (catData.canonicalIds.get(rawId) ?? null)
+              : null;
             const cOwnerOnly = catData.ownerOnly.has(rawId);
             const cHostShadowed = (!rc && isUnreceiptedProjectCatalog(cat))
               ? false
               : cMeta
-                ? isTrustedHostShadowedSkill(cMeta, rc ? { name: cat, receipt: rc } : null, hostShadowedSet, [rawId, cCanon])
-                : isHostShadowedId(rawId, hostShadowedSet);
+                ? isTrustedHostShadowedSkill(cMeta, catView, hostShadowedSet, [rawId, cCanon])
+                : isHostShadowedId(rawId, hostShadowedSet, emptyCanon);
             if (cHostShadowed) {
               if (!shadowedFallback) {
                 shadowedFallback = { path: cPath, canon: cCanon, ownerOnly: cOwnerOnly };
@@ -473,7 +477,7 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
           return;
         }
         if (foundPath === null) {
-          if (!others && isHostShadowedId(rawId, hostShadowedSet)) {
+          if (!others && (isHostShadowedId(rawId, hiddenSet) || isHostShadowedId(rawId, hostShadowedSet))) {
             replyHidden();
             return;
           }
@@ -502,7 +506,7 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
           } satisfies InprocWorkerResponse);
           return;
         }
-        const isHiddenMatch = isHiddenRaw || isHostShadowedId(foundCanon, hiddenSet);
+        const isHiddenMatch = isHiddenRaw || (foundCanon !== null && isHostShadowedId(foundCanon, hiddenSet, emptyCanon));
         if (!others && (isHiddenMatch || isShadowedMatch)) {
           replyHidden();
           return;

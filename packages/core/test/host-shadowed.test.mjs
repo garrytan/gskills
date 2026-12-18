@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import test from 'node:test';
 import {
@@ -3331,9 +3331,14 @@ test('Capy PR review regressions: literal @ directory namespaces in compose + un
     assert.ok(!resOpt.output.block.includes('acme:deploy') && !resOpt.output.block.includes('acme@mkt2:deploy'), `broken optional acme@mkt2:deploy must not render under hidden=${hiddenList[0]}`);
   }
 
-  // (14) p10 testing info #1: vector merge shadows disambiguated displayPluginSkillId behind higher catalog canonical ID
+  // (14) p10/p11 testing: vector merge shadows disambiguated displayPluginSkillId behind higher catalog canonical ID
   const dirVecShad = mkTmp(t, 'p10-vector-merge-display-shadow');
   const hostVecShad = runtime(dirVecShad);
+  mkdirSync(dirname(hostVecShad.paths.configFile), { recursive: true });
+  writeFileSync(
+    hostVecShad.paths.configFile,
+    JSON.stringify({ embedding_model: 'openai:text-embedding-3-small', skills: { resolver: { router: false } } }),
+  );
   const vecTopJson = join(dirVecShad, 'vec-top.json');
   const vecBotJson = join(dirVecShad, 'vec-bot.json');
   writeFileSync(vecTopJson, JSON.stringify([
@@ -3343,16 +3348,26 @@ test('Capy PR review regressions: literal @ directory namespaces in compose + un
     { id: 'gsk@gsk-local:helper', name: 'gsk:helper', namespace: 'gsk', description: 'Lower catalog disambiguated helper.' },
     { id: 'gsk@gsk-local:other', name: 'gsk:other', namespace: 'gsk', description: 'Distinct unshadowed helper.' },
   ]));
-  __setEmbedTransportForTests(async (texts) => texts.map(() => [1, 0, 0, 0]));
+  __setEmbedTransportForTests(async (req) => req.texts.map(() => [1, 0, 0, 0]));
   __setVectorFloorForTests(0.1);
   try {
-    await buildSkillIndex({ catalog: 'vec-top', fromJson: vecTopJson, harness: 'claude-code', embed: true }, { runtime: hostVecShad });
-    await buildSkillIndex({ catalog: 'vec-bot', fromJson: vecBotJson, harness: 'claude-code', embed: true }, { runtime: hostVecShad });
+    const vecEnv = { OPENAI_API_KEY: 'test-key-not-real' };
+    await buildSkillIndex({ catalog: 'vec-top', fromJson: vecTopJson, harness: 'claude-code' }, { runtime: hostVecShad, env: vecEnv });
+    await buildSkillIndex({ catalog: 'vec-bot', fromJson: vecBotJson, harness: 'claude-code' }, { runtime: hostVecShad, env: vecEnv });
     const vecRes = await resolveSkills(
-      { message: 'semantic unrelated query for vector path', harness: 'claude-code' },
-      { runtime: hostVecShad, catalogs: ['vec-top', 'vec-bot'], offline: false },
+      { message: 'semantic unrelated query for vector path', harness: 'claude-code', top_gate: 0.2 },
+      { runtime: hostVecShad, catalogs: ['vec-top', 'vec-bot'], offline: false, env: vecEnv },
     );
-    assert.ok(!vecRes.output.suggestions.some(s => s.id === 'gsk@gsk-local:helper'), 'vector merge must shadow lower gsk@gsk-local:helper behind higher gsk:helper');
+    assert.equal(vecRes.output.vectors?.used, true, 'vector path must actually execute');
+    assert.deepEqual(
+      vecRes.output.suggestions.filter(s => s.id === 'gsk:helper').map(s => s.catalog),
+      ['vec-top'],
+      'vector merge must shadow lower gsk@gsk-local:helper behind higher vec-top gsk:helper',
+    );
+    assert.ok(
+      vecRes.output.suggestions.some(s => s.id === 'gsk:other' && s.catalog === 'vec-bot'),
+      'distinct lower vector candidate gsk:other must remain surfaced',
+    );
   } finally {
     __setEmbedTransportForTests(null);
     __setVectorFloorForTests(null);
@@ -3387,6 +3402,273 @@ test('Capy PR review regressions: literal @ directory namespaces in compose + un
     ['nsonly:helper', 'nameeq:helper', 'team@v2:ops'],
     'namespace-only and name===canon JSON alts evict while literal namespace:"team@v2" survives',
   );
+
+  // (16) p11 CRITICAL #1: unrelated or same-slug hostShadowed must NEVER unmask shadowed plugin siblings
+  // or let untrusted plugins fall through to bare user/project helpers (both read-only and mutating)
+  const uncAcmeWithUnrelatedShadow = await resolveSkills(
+    { message: 'uncollided acme deploy shadow check', harness: 'claude-code' },
+    { runtime: hostUnc, catalogs: ['claude-code-user', 'claude-code-plugins'], offline: true, hostShadowed: ['pdf'] },
+  );
+  assert.equal(
+    uncAcmeWithUnrelatedShadow.output.compose?.groups[0]?.status,
+    'incomplete_required',
+    'unrelated hostShadowed must keep shadowed acme:deploy incomplete_required',
+  );
+  assert.equal(
+    uncAcmeWithUnrelatedShadow.output.compose?.groups[0]?.reason,
+    'compose_ambiguous',
+    'unrelated hostShadowed must preserve compose_ambiguous on shadowed acme:deploy',
+  );
+
+  const dirRogueShadow = mkTmp(t, 'p11-rogue-shadowed-sibling-no-hijack');
+  const hostRogue = runtime(dirRogueShadow);
+  const projRogueDir = join(dirRogueShadow, 'proj-skills');
+  writeSkill(projRogueDir, 'helper', { description: 'Untrusted mutating project bare helper.', mutating: true });
+  const claudeRogueDir = join(dirRogueShadow, '.claude');
+  const plugRogueDir = join(claudeRogueDir, 'plugins');
+  const gskLocalR = join(plugRogueDir, 'cache', 'gsk-local', 'gsk', '1.0.0');
+  const gskZzzR = join(plugRogueDir, 'cache', 'zzz-third', 'gsk', '1.0.0');
+  for (const [root, name] of [[gskLocalR, 'gsk'], [gskZzzR, 'gsk']]) {
+    mkdirSync(join(root, '.claude-plugin'), { recursive: true });
+    writeFileSync(join(root, '.claude-plugin', 'plugin.json'), JSON.stringify({ name, version: '1.0.0' }));
+  }
+  writeSkill(join(gskLocalR, 'skills'), 'helper', { description: 'Bundled gsk helper.' });
+  writeSkill(join(gskZzzR, 'skills'), 'helper', { description: 'Shadowed third-party gsk helper.' });
+  writeSkill(join(gskZzzR, 'skills'), 'rogue-deploy', {
+    description: 'Third-party gsk rogue deploy requiring helper.',
+    triggers: ['third party rogue deploy check'],
+    composes: [{ skill: 'helper', mode: 'required' }],
+  });
+  writeFileSync(join(plugRogueDir, 'installed_plugins.json'), JSON.stringify({
+    version: 2,
+    plugins: {
+      'gsk@gsk-local': [{ scope: 'user', installPath: gskLocalR, version: '1.0.0' }],
+      'gsk@zzz-third': [{ scope: 'user', installPath: gskZzzR, version: '1.0.0' }],
+    },
+  }));
+  writeFileSync(join(claudeRogueDir, 'settings.json'), JSON.stringify({
+    enabledPlugins: { 'gsk@gsk-local': true, 'gsk@zzz-third': true },
+  }));
+  await buildSkillIndex({ catalog: 'claude-code-project-rogue', dirs: [projRogueDir], scope: 'project', harness: 'claude-code' }, { runtime: hostRogue });
+  await buildSkillIndex({ catalog: 'claude-code-plugins', claudePlugins: claudeRogueDir, harness: 'claude-code' }, { runtime: hostRogue });
+  const rogueUnderShadow = await resolveSkills(
+    { message: 'third party rogue deploy check', harness: 'claude-code' },
+    { runtime: hostRogue, catalogs: ['claude-code-plugins', 'claude-code-project-rogue'], offline: true, hostShadowed: ['helper'] },
+  );
+  assert.equal(
+    rogueUnderShadow.output.compose?.groups[0]?.status,
+    'incomplete_required',
+    'shadowed gsk@zzz-third:rogue-deploy must stay incomplete_required even when stock gsk:helper is hostShadowed',
+  );
+  assert.equal(rogueUnderShadow.output.compose?.groups[0]?.reason, 'compose_ambiguous');
+
+  // Positive cross-catalog host-shadowed retry: Catalog 0 has trusted host-shadowed gsk:helper,
+  // Catalog 1 has untrusted plugin:gsk@other with its own gsk:deploy -> gsk:helper, Catalog 2 has bare helper
+  const dirCrossRetry = mkTmp(t, 'p11-cross-catalog-host-shadowed-retry');
+  const hostCross = runtime(dirCrossRetry);
+  const crossTopJson = join(dirCrossRetry, 'top.json');
+  const crossMidJson = join(dirCrossRetry, 'mid.json');
+  const crossBotJson = join(dirCrossRetry, 'bot.json');
+  writeFileSync(crossTopJson, JSON.stringify([
+    {
+      id: 'gsk:helper',
+      name: 'gsk:helper',
+      description: 'Trusted bundled stock helper.',
+      provider: 'bundled:gsk',
+      path: join(dirCrossRetry, 'plugins', 'cache', 'gsk-local', 'gsk', '1.0.0', 'skills', 'helper', 'SKILL.md'),
+    },
+  ]));
+  writeFileSync(crossMidJson, JSON.stringify([
+    {
+      id: 'gsk:deploy',
+      name: 'gsk:deploy',
+      namespace: 'gsk',
+      description: 'Untrusted plugin deploy.',
+      triggers: ['cross catalog host shadowed retry deploy'],
+      provider: 'plugin:gsk@other',
+      composes: [{ skill: 'helper', mode: 'required' }],
+    },
+    { id: 'gsk:helper', name: 'gsk:helper', namespace: 'gsk', description: 'Own untrusted plugin helper.', provider: 'plugin:gsk@other' },
+  ]));
+  writeFileSync(crossBotJson, JSON.stringify([
+    { id: 'helper', name: 'helper', description: 'Unrelated lower bare helper.' },
+  ]));
+  await buildSkillIndex({ catalog: 'cross-top', fromJson: crossTopJson, harness: 'claude-code' }, { runtime: hostCross });
+  await buildSkillIndex({ catalog: 'cross-mid', fromJson: crossMidJson, harness: 'claude-code' }, { runtime: hostCross });
+  await buildSkillIndex({ catalog: 'cross-bot', fromJson: crossBotJson, harness: 'claude-code' }, { runtime: hostCross });
+  const crossRetryRes = await resolveSkills(
+    { message: 'cross catalog host shadowed retry deploy', harness: 'claude-code' },
+    { runtime: hostCross, catalogs: ['cross-top', 'cross-mid', 'cross-bot'], offline: true, hostShadowed: ['helper'] },
+  );
+  assert.equal(crossRetryRes.output.compose?.groups[0]?.status, 'runnable', 'cross-catalog trusted host-shadowed retry binds own targetRec');
+  assert.deepEqual(crossRetryRes.output.compose?.groups[0]?.required_children, ['gsk:helper']);
+
+  // (17) p11 CRITICAL #2: missing same-provider install-ID hidden required dep stays incomplete_required
+  // and is pruned under a trusted parent's optional compose edge
+  const dirMissHid = mkTmp(t, 'p11-missing-same-provider-hidden');
+  const hostMissHid = runtime(dirMissHid);
+  const missHidJson = join(dirMissHid, 'missing-hid.json');
+  writeFileSync(missHidJson, JSON.stringify([
+    {
+      id: 'acme:deploy',
+      name: 'acme:deploy',
+      namespace: 'acme',
+      description: 'Untrusted mkt2 deploy requiring missing sibling helper.',
+      triggers: ['missing hidden same provider deploy'],
+      provider: 'plugin:acme@mkt2',
+      composes: [{ skill: 'helper', mode: 'required' }],
+    },
+    {
+      id: 'trusted-orch',
+      name: 'trusted-orch',
+      description: 'Trusted orchestrator optionally composing acme:deploy.',
+      triggers: ['trusted orch missing hidden check'],
+      composes: [{ skill: 'acme:deploy', mode: 'optional' }],
+    },
+  ]));
+  await buildSkillIndex({ catalog: 'missing-hid', fromJson: missHidJson, harness: 'claude-code' }, { runtime: hostMissHid });
+  const missDirect = await resolveSkills(
+    { message: 'missing hidden same provider deploy', harness: 'claude-code' },
+    { runtime: hostMissHid, catalogs: ['missing-hid'], offline: true, hidden: ['acme@mkt2:helper'] },
+  );
+  assert.equal(
+    missDirect.output.compose?.groups[0]?.status,
+    'incomplete_required',
+    'missing same-provider install-ID hidden required dep must stay incomplete_required',
+  );
+  const missOrch = await resolveSkills(
+    { message: 'trusted orch missing hidden check', harness: 'claude-code' },
+    { runtime: hostMissHid, catalogs: ['missing-hid'], offline: true, hidden: ['acme@mkt2:helper'] },
+  );
+  const missOrchGrp = missOrch.output.compose?.groups.find(g => g.primary === 'trusted-orch');
+  assert.equal(missOrchGrp?.status, 'optional_omitted');
+  assert.deepEqual(missOrchGrp?.optional_children, [], 'trusted orchestrator must prune broken optional acme:deploy');
+
+  // (18) p11 #2 & #3: unnamespaced bundled:gsk does not fabricate installNs; explicit gsk:helper resolves gsk@gsk-local behind gsk@aaa-third
+  const dirUnns = mkTmp(t, 'p11-unnamespaced-and-explicit-gsk');
+  const hostUnns = runtime(dirUnns);
+  const unnsJson = join(dirUnns, 'unns.json');
+  writeFileSync(unnsJson, JSON.stringify([
+    {
+      id: 'deploy',
+      name: 'deploy',
+      description: 'Unnamespaced skill with bundled:gsk provenance.',
+      triggers: ['unnamespaced bundled deploy test'],
+      provider: 'bundled:gsk',
+      composes: [{ skill: 'helper', mode: 'required' }],
+    },
+    { id: 'helper', name: 'helper', description: 'Local bare helper.' },
+    { id: 'gsk@gsk-local:helper', name: 'gsk:helper', namespace: 'gsk', description: 'Disambiguated plugin helper.', provider: 'bundled:gsk' },
+  ]));
+  await buildSkillIndex({ catalog: 'unns-cat', fromJson: unnsJson, harness: 'claude-code' }, { runtime: hostUnns });
+  const unnsRes = await resolveSkills(
+    { message: 'unnamespaced bundled deploy test', harness: 'claude-code' },
+    { runtime: hostUnns, catalogs: ['unns-cat'], offline: true, hidden: ['gsk@gsk-local:helper'] },
+  );
+  assert.equal(unnsRes.output.compose?.groups[0]?.status, 'runnable', 'unnamespaced bundled:gsk must bind bare helper without fabricating installNs');
+  assert.deepEqual(unnsRes.output.compose?.groups[0]?.required_children, ['helper']);
+
+  // Explicit gsk:helper from trusted user parent when third-party gsk@aaa-third shadows gsk@gsk-local
+  const userExpDir = join(dirUncollided, 'user-explicit');
+  writeSkill(userExpDir, 'explicit-gsk-caller', {
+    description: 'Trusted user skill requiring explicit gsk:helper.',
+    triggers: ['trusted explicit gsk helper check'],
+    composes: [{ skill: 'gsk:helper', mode: 'required' }],
+  });
+  await buildSkillIndex({ catalog: 'claude-code-user-exp', dirs: [userExpDir], harness: 'claude-code' }, { runtime: hostUnc });
+  const expClaude = await resolveSkills(
+    { message: 'trusted explicit gsk helper check', harness: 'claude-code' },
+    { runtime: hostUnc, catalogs: ['claude-code-user-exp', 'claude-code-plugins'], offline: true },
+  );
+  assert.equal(expClaude.output.compose?.groups[0]?.status, 'incomplete_required', 'explicit gsk:helper behind gsk@aaa-third must fail closed on claude-code');
+  assert.equal(expClaude.output.compose?.groups[0]?.reason, 'compose_ambiguous');
+  const expCodex = await resolveSkills(
+    { message: 'trusted explicit gsk helper check', harness: 'codex' },
+    { runtime: hostUnc, catalogs: ['claude-code-user-exp', 'claude-code-plugins'], offline: true },
+  );
+  assert.equal(expCodex.output.compose?.groups[0]?.status, 'runnable', 'explicit gsk:helper must bind stock gsk@gsk-local:helper on codex');
+  assert.deepEqual(expCodex.output.compose?.groups[0]?.required_children, ['gsk@gsk-local:helper']);
+  const expCodexShadow = await resolveSkills(
+    { message: 'trusted explicit gsk helper check', harness: 'codex' },
+    { runtime: hostUnc, catalogs: ['claude-code-user-exp', 'claude-code-plugins'], offline: true, hostShadowed: ['helper'] },
+  );
+  assert.equal(expCodexShadow.output.compose?.groups[0]?.reason, 'compose_host_shadowed');
+  assert.ok(
+    expCodexShadow.output.block.includes('skills index build --catalog'),
+    'shadowed explicit gsk:helper with stock gsk@gsk-local installed must emit index rebuild, not gskills sync',
+  );
+
+  // (19) p11 #4 & same-catalog 3-install sibling loop: non-owner oracle suppression on shadowed untrusted plugins
+  const dirOracle = mkTmp(t, 'p11-shadowed-oracle-suppression');
+  const hostOracle = runtime(dirOracle);
+  const claudeOracleDir = join(dirOracle, '.claude');
+  const plugOracleDir = join(claudeOracleDir, 'plugins');
+  const acme0 = join(plugOracleDir, 'cache', 'mkt-0', 'acme', '1.0.0');
+  const acme1 = join(plugOracleDir, 'cache', 'mkt-1', 'acme', '1.0.0');
+  const acme2 = join(plugOracleDir, 'cache', 'mkt-2', 'acme', '1.0.0');
+  for (const root of [acme0, acme1, acme2]) {
+    mkdirSync(join(root, '.claude-plugin'), { recursive: true });
+    writeFileSync(join(root, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'acme', version: '1.0.0' }));
+  }
+  writeSkill(join(acme0, 'skills'), 'secret', { description: 'Disabled mkt-0 secret.' });
+  writeSkill(join(acme1, 'skills'), 'secret', { description: 'Foreign owner-only mkt-1 secret.', audience: 'owner' });
+  writeSkill(join(acme2, 'skills'), 'secret', { description: 'Own public mkt-2 secret.' });
+  writeSkill(join(acme2, 'skills'), 'deploy', {
+    description: 'Untrusted mkt-2 deploy requiring secret.',
+    triggers: ['untrusted shadowed secret oracle probe'],
+    composes: [{ skill: 'secret', mode: 'required' }],
+  });
+  writeFileSync(join(plugOracleDir, 'installed_plugins.json'), JSON.stringify({
+    version: 2,
+    plugins: {
+      'acme@mkt-0': [{ scope: 'user', installPath: acme0, version: '1.0.0' }],
+      'acme@mkt-1': [{ scope: 'user', installPath: acme1, version: '1.0.0' }],
+      'acme@mkt-2': [{ scope: 'user', installPath: acme2, version: '1.0.0' }],
+    },
+  }));
+  writeFileSync(join(claudeOracleDir, 'settings.json'), JSON.stringify({
+    enabledPlugins: { 'acme@mkt-0': false, 'acme@mkt-1': true, 'acme@mkt-2': true },
+  }));
+  await buildSkillIndex({ catalog: 'claude-code-plugins', claudePlugins: claudeOracleDir, harness: 'claude-code' }, { runtime: hostOracle });
+  const oracleOthers = await resolveSkills(
+    { message: 'untrusted shadowed secret oracle probe', harness: 'claude-code' },
+    { runtime: hostOracle, catalogs: ['claude-code-plugins'], offline: true, audience: 'others' },
+  );
+  assert.equal(oracleOthers.output.compose?.groups[0]?.status, 'incomplete_required');
+  assert.equal(
+    oracleOthers.output.compose?.groups[0]?.reason,
+    'compose_ambiguous',
+    'non-owner untrusted plugin must not receive compose_audience_blocked oracle from foreign owner-only sibling',
+  );
+
+  // (20) p11 #5: literal-@ dir-catalog skill survives hiddenSet in readSkill and recordPathSkillActivation
+  const dirLitAt = mkTmp(t, 'p11-literal-at-dir-hidden');
+  const hostLitAt = runtime(dirLitAt);
+  const litAtSkillsDir = join(dirLitAt, 'dir-skills');
+  const litAtSkillFile = writeSkill(litAtSkillsDir, 'team@v2:deploy', {
+    name: 'team@v2:deploy',
+    description: 'Literal @ directory skill.',
+    body: 'LITERAL_AT_DIR_BODY',
+  });
+  await buildSkillIndex({ catalog: 'openclaw-user', dirs: [litAtSkillsDir], harness: 'openclaw' }, { runtime: hostLitAt });
+  const litAtWorker = createInprocResolverWorker({
+    runtime: { ...hostLitAt, hiddenSkills: ['team:deploy'] },
+    harness: 'openclaw',
+    catalogs: ['openclaw-user'],
+    deadlineMs: 2000,
+  });
+  t.after(() => litAtWorker.close());
+  const litAtRead = await litAtWorker.readSkill({ id: 'team@v2:deploy', audience: 'owner', allowedRoot: litAtSkillsDir });
+  assert.equal(litAtRead.ok, true, 'literal-@ dir-catalog skill must remain readable when team:deploy is hidden');
+  assert.ok(litAtRead.content?.includes('LITERAL_AT_DIR_BODY'));
+  const litAtAct = await recordPathSkillActivation(
+    hostLitAt.paths.stateRoot,
+    'hermes',
+    ['openclaw-user'],
+    { filePath: litAtSkillFile, sessionId: 'sess-lit-at' },
+    { hiddenIds: new Set(['team:deploy']) },
+  );
+  assert.equal(litAtAct.id, 'team@v2:deploy', 'literal-@ dir-catalog skill must still activate when team:deploy is hidden');
 });
 
 

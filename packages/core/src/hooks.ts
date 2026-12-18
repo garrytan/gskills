@@ -20,7 +20,7 @@ import { catalogSkills } from './resolver/pinned-block.js';
 import { canonicalPluginSkillId, expandStockSkillIds } from './resolver/sources.js';
 import { readReceipt } from './resolver/catalog-files.js';
 import type { SkillMeta } from './resolver/index-format.js';
-import { isHostShadowedId, isTrustedHostShadowedSkill, isUnreceiptedProjectCatalog } from './resolver/host-shadowed.js';
+import { isHostShadowedId, isMarketplaceDisambiguatedRecord, isTrustedHostShadowedSkill, isUnreceiptedProjectCatalog } from './resolver/host-shadowed.js';
 export { resolveClaudeSkillActivation, type ClaudeActivationEvent, type ClaudeActivationOptions, type ClaudeActivationResult } from './resolver/compose.js';
 import { HOOK_FIELD_CAP, readHookFields } from './resolver/hook-input.js';
 import { dispatcherScript } from './util/lane-identity.js';
@@ -926,18 +926,26 @@ export async function recordPathSkillActivation(
   }
   if (!matchedId) return { activated: false, id: null };
   if (opts.authorizedIds && !opts.authorizedIds.has(matchedId)) return { activated: false, id: null };
+  const rc = matchedCatalog ? readReceipt(stateRoot, matchedCatalog) : null;
+  const catView = rc && matchedCatalog ? { name: matchedCatalog, receipt: rc } : null;
+  const disambigCanon = matchedMeta
+    ? (isMarketplaceDisambiguatedRecord(matchedMeta, catView) ? matchedCanon : null)
+    : null;
+  const emptyCanon = new Map<string, string>();
   const normHidden = opts.hiddenIds?.size ? expandStockSkillIds(opts.hiddenIds) : undefined;
-  if (isHostShadowedId(matchedId, normHidden) || isHostShadowedId(matchedCanon, normHidden)) {
+  if (
+    isHostShadowedId(matchedId, normHidden, emptyCanon)
+    || (disambigCanon !== null && isHostShadowedId(disambigCanon, normHidden, emptyCanon))
+  ) {
     return { activated: false, id: null };
   }
   const normHostShadowed = opts.hostShadowedIds?.size ? expandStockSkillIds(opts.hostShadowedIds) : undefined;
   if (normHostShadowed?.size) {
-    const rc = matchedCatalog ? readReceipt(stateRoot, matchedCatalog) : null;
     const shadowed = (!rc && matchedCatalog && isUnreceiptedProjectCatalog(matchedCatalog))
       ? false
       : matchedMeta
-        ? isTrustedHostShadowedSkill(matchedMeta, rc && matchedCatalog ? { name: matchedCatalog, receipt: rc } : null, normHostShadowed, [matchedCanon])
-        : (isHostShadowedId(matchedId, normHostShadowed) || isHostShadowedId(matchedCanon, normHostShadowed));
+        ? isTrustedHostShadowedSkill(matchedMeta, catView, normHostShadowed, [disambigCanon])
+        : (isHostShadowedId(matchedId, normHostShadowed, emptyCanon) || (disambigCanon !== null && isHostShadowedId(disambigCanon, normHostShadowed, emptyCanon)));
     if (shadowed) return { activated: false, id: null };
   }
   const now = opts.now ?? new Date();
