@@ -135,7 +135,7 @@ export function mentionsSkillNormalized(text: string, id: string, name: string, 
   const cpAt = (idx: number): number | undefined => (idx < text.length ? text.codePointAt(idx) : undefined);
   const isLeadingSlash = (idx: number): boolean => {
     if (text[idx - 1] !== '/') return false;
-    for (let i = idx - 2; i >= 0; i--) if (!/\s/.test(text[i]!)) return false;
+    for (let i = idx - 2; i >= 0; i--) if (!/[\s,;—–.!?:\-]/.test(text[i]!)) return false;
     return true;
   };
   const adjacentPreWord = (at: number): string => {
@@ -220,21 +220,24 @@ export function extractSelectorCandidates(text: string): string[] {
     seen.add(tok);
     list.push(tok);
   };
-  const lead = /^\s*\/([\p{L}\p{N}_-][\p{L}\p{N}_:.-]*)/u.exec(text);
+  const lead = /^[\s,;—–.!?:\-]*\/([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)/u.exec(text);
   if (lead) push(sigil, sigilSeen, clean(lead[1]).tok);
   const trimmedUse = trimStandaloneUse(text);
-  const standaloneUse = /^(?:please\s+)?use\s+([\p{L}\p{N}_-][\p{L}\p{N}_:.-]*)$/u.exec(trimmedUse);
+  const standaloneUse = /^(?:please\s+)?use\s+([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)$/u.exec(trimmedUse);
   if (standaloneUse) push(adj, adjSeen, clean(standaloneUse[1]).tok);
   let prev = '';
   let prevEnd = -1;
   let prevWasSkill = false;
-  for (const m of text.matchAll(/[\p{L}\p{N}_-][\p{L}\p{N}_:.-]*/gu)) {
+  for (const m of text.matchAll(/[\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*/gu)) {
     const { tok, trimmed } = clean(m[0]);
     if (!tok) continue;
     const start = m.index;
     const end = start + m[0].length - trimmed;
     const before = start > 0 ? text[start - 1] : undefined;
-    if (before === '$' || before === '@') push(sigil, sigilSeen, tok);
+    const beforeBefore = start > 1 ? text[start - 2] : undefined;
+    if (before === '$' || (before === '@' && !(beforeBefore && /[\p{L}\p{N}_-]/u.test(beforeBefore)))) {
+      push(sigil, sigilSeen, tok);
+    }
     if (/[-_:]/.test(tok)) push(compound, compoundSeen, tok);
     if (prevEnd >= 0 && isAdjGap(text.slice(prevEnd, start))) {
       if (prevWasSkill) push(adj, adjSeen, tok);

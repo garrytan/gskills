@@ -12,6 +12,8 @@ import {
   stripNegatedClauses,
 } from '@gskills/core/resolver';
 import { stripNegatedClausesDetailed } from '@gskills/core/resolver/tokenize';
+import { __setPickerTransportForTests } from '@gskills/core/testing';
+import { extractSelectorCandidates } from '../dist/resolver/rank.js';
 import { extractProhibitedSkillIds } from '../dist/resolver/resolve.js';
 import { applyBookIndexSurfacing, readBookSurfacingGate } from '../dist/resolver/book-index.js';
 import { catalogFile } from '../dist/resolver/paths.js';
@@ -827,4 +829,458 @@ test('A10 linear-time ReDoS & 2,000-10,000 shared-prefix catalog bounds (<= 250m
   assert.ok(rBook64.output.suggestions.some(s => s.id === 'skill-5'));
   // gstack-timing-ok: 10,000-skill book-index 64-prohibition scoped lookup guard
   assert.ok(msBook64 <= 250, `10k book-index 64 prohibitions took ${msBook64.toFixed(1)}ms (expected <= 250ms)`);
+});
+
+test('A10 Pass-1 hardening: -ing hyphenated contrasts, chained negations, multiline pronouns, coordinated lists, Unicode sigils, selector isolation, leading slash, and picker exclusion', async (t) => {
+  const dir = mkTmp(t, 'p1-parse-rank');
+  t.after(() => __setPickerTransportForTests(null));
+  const host = runtime(dir);
+  const catJson = join(dir, 'skills.json');
+  writeFileSync(catJson, JSON.stringify([
+    { id: 'pricing-model', name: 'pricing-model', description: 'Build SaaS pricing models and revenue forecasts.', triggers: ['build a forecast', 'pricing model'], body: 'Pricing model', tok: 80 },
+    { id: 'engineering-blueprint-pdf', name: 'engineering-blueprint-pdf', description: 'Generate engineering blueprint PDF diagrams.', triggers: ['make a diagram', 'engineering blueprint'], body: 'Blueprint', tok: 80 },
+    { id: 'landing-page-cro', name: 'landing-page-cro', description: 'Optimize landing page conversion rates.', triggers: ['build a page', 'landing page'], body: 'CRO', tok: 80 },
+    { id: 'briefing', name: 'briefing', description: 'Write executive briefing memos.', triggers: ['draft a memo', 'executive briefing'], body: 'Briefing', tok: 80 },
+    { id: 'memo-writer', name: 'memo-writer', description: 'Draft crisp business memos and forecasts.', triggers: ['draft a memo', 'build a forecast', 'build a page'], body: 'Memo writer', tok: 80 },
+    { id: 'mermaid', name: 'mermaid', description: 'Render mermaid architecture diagrams.', triggers: ['draw a diagram', 'make a diagram'], body: 'Mermaid', tok: 80 },
+    { id: 'excalidraw', name: 'excalidraw', description: 'Draw whiteboard architecture diagrams.', triggers: ['draw a diagram', 'make a diagram'], body: 'Excalidraw', tok: 80 },
+    { id: 'graphviz', name: 'graphviz', description: 'Render graphviz dot diagrams.', triggers: ['draw a diagram', 'make a diagram'], body: 'Graphviz', tok: 80 },
+    { id: 'plantuml', name: 'plantuml', description: 'Render plantuml diagrams.', triggers: ['draw a diagram', 'make a diagram'], body: 'PlantUML', tok: 80 },
+    { id: 'acme@mkt1:my-tool', name: 'my-tool', namespace: 'acme', description: 'Acme marketplace tool.', triggers: ['run my tool'], body: 'Acme tool', tok: 80 },
+    { id: 'mkt1:my-tool', name: 'my-tool', namespace: 'mkt1', description: 'Unrelated mkt1 tool.', triggers: ['run my tool'], body: 'Mkt1 tool', tok: 80 },
+    { id: 'café-guide', name: 'café-guide', description: 'Brewing espresso and café guide.', triggers: ['brew coffee guide'], body: 'Cafe guide', tok: 80 },
+  ]));
+  await buildSkillIndex({ catalog: 'p1-cat', fromJson: catJson }, { runtime: host });
+
+  // red-team#1: hyphenated -ing skills and "<gerund> skill" in CONTRAST_ALT_RE are prohibited while ordinary gerunds remain intact
+  for (const [message, banned] of [
+    ['Build a forecast rather than pricing-model', 'pricing-model'],
+    ['Make a diagram instead of engineering-blueprint-pdf', 'engineering-blueprint-pdf'],
+    ['Build a page rather than landing-page-cro', 'landing-page-cro'],
+    ['Draft a memo instead of briefing skill', 'briefing'],
+  ]) {
+    const r = await resolveSkills({ message, harness: 'codex' }, { runtime: host, catalogs: ['p1-cat'], offline: true });
+    assert.ok(!r.output.suggestions.some(s => s.id === banned), `expected ${banned} prohibited for "${message}"`);
+  }
+  assert.equal(stripNegatedClausesDetailed('Check logs instead of running tests').prohibited, '');
+  assert.equal(stripNegatedClausesDetailed('Write SQL rather than parsing JSON').prohibited, '');
+
+  // red-team#2: file-mutation negation chained with skill prohibition or contrast never swallows the skill prohibition
+  for (const message of [
+    "Don't edit README.md, don't use mermaid; draw a diagram",
+    "Don't edit README.md and don't use mermaid; draw a diagram",
+    "Don't touch README.md, avoid using mermaid; draw a diagram",
+    "Don't modify README.md (not mermaid); draw a diagram",
+    "Don't modify README.md, not mermaid; draw a diagram",
+  ]) {
+    const r = await resolveSkills({ message, harness: 'codex' }, { runtime: host, catalogs: ['p1-cat'], offline: true });
+    assert.ok(!r.output.suggestions.some(s => s.id === 'mermaid'), `chained prohibition must ban mermaid for "${message}"`);
+    assert.ok(r.output.suggestions.some(s => s.id === 'excalidraw'), `valid alternative must survive for "${message}"`);
+  }
+
+  // red-team#3: newline before imperative prohibition prevents previous-line pronoun from triggering SUBJECT_BEFORE_NEG
+  for (const message of [
+    "Read it\nDon't use mermaid; draw a diagram",
+    "Fix what you did to it\nNever use $mermaid; draw a diagram",
+  ]) {
+    const r = await resolveSkills({ message, harness: 'codex' }, { runtime: host, catalogs: ['p1-cat'], offline: true });
+    assert.ok(!r.output.suggestions.some(s => s.id === 'mermaid'), `multiline prohibition must ban mermaid for "${message}"`);
+  }
+  assert.equal(stripNegatedClausesDetailed("I don't use mermaid").stripped, '', 'same-line descriptive subject pronoun stays intact');
+
+  // specialist-batched#4: coordinated multi-skill prohibitions (or/nor/and/comma & quoted targets)
+  for (const [message, bannedList] of [
+    ["Don't use mermaid, excalidraw, or graphviz; draw a diagram", ['mermaid', 'excalidraw', 'graphviz']],
+    ['Never use mermaid or excalidraw; draw a diagram', ['mermaid', 'excalidraw']],
+    ['Avoid using mermaid and excalidraw; draw a diagram', ['mermaid', 'excalidraw']],
+    ['Don\'t use "mermaid" or "excalidraw"; draw a diagram', ['mermaid', 'excalidraw']],
+    ['Don\'t use any diagramming skill like `mermaid` or `excalidraw`; draw a diagram', ['mermaid', 'excalidraw']],
+  ]) {
+    const r = await resolveSkills({ message, harness: 'codex' }, { runtime: host, catalogs: ['p1-cat'], offline: true });
+    for (const banned of bannedList) {
+      assert.ok(!r.output.suggestions.some(s => s.id === banned), `coordinated prohibition must ban ${banned} for "${message}"`);
+    }
+    assert.ok(r.output.suggestions.some(s => s.id === 'plantuml'), `unprohibited alternative plantuml must survive for "${message}"`);
+  }
+
+  // red-team#5 & specialist-batched#5: unstripped negated re-mentions cannot bypass prohibition, while genuine positive overrides succeed
+  for (const message of [
+    "Don't use mermaid. I don't want to use mermaid either. Draw a diagram.",
+    'Avoid using mermaid; I cannot use mermaid here. Draw a diagram.',
+    "Don't use mermaid. We should not use mermaid. Draw a diagram.",
+    "Don't use mermaid. I won't invoke mermaid. Draw a diagram.",
+  ]) {
+    const r = await resolveSkills({ message, harness: 'codex' }, { runtime: host, catalogs: ['p1-cat'], offline: true });
+    assert.ok(!r.output.suggestions.some(s => s.id === 'mermaid'), `unstripped negated re-mention must keep mermaid banned for "${message}"`);
+  }
+  const rOverride = await resolveSkills(
+    { message: "Avoid using mermaid for the overview, but use mermaid for the sequence diagram.", harness: 'codex' },
+    { runtime: host, catalogs: ['p1-cat'], offline: true },
+  );
+  assert.equal(rOverride.output.suggestions[0]?.id, 'mermaid', 'explicit positive override must allow mermaid');
+  const rOverrideAfterNeg = await resolveSkills(
+    { message: "Don't use mermaid for charts. I don't want boilerplate, but use mermaid for the diagram.", harness: 'codex' },
+    { runtime: host, catalogs: ['p1-cat'], offline: true },
+  );
+  assert.equal(rOverrideAfterNeg.output.suggestions[0]?.id, 'mermaid', 'contrastive "but use mermaid" after another negation must allow mermaid');
+
+  // red-team#6: acme@mkt1:my-tool selector candidate must never split into wrong-namespace mkt1:my-tool
+  const cands = extractSelectorCandidates('acme@mkt1:my-tool');
+  assert.ok(cands.includes('acme@mkt1:my-tool'), 'full marketplace ID preserved');
+  assert.ok(!cands.includes('mkt1:my-tool'), `must not split into mkt1:my-tool: ${JSON.stringify(cands)}`);
+  const rMktIso = await resolveSkills(
+    { message: "Don't use acme@mkt1:my-tool; run my tool", harness: 'codex' },
+    { runtime: host, catalogs: ['p1-cat'], offline: true },
+  );
+  assert.ok(!rMktIso.output.suggestions.some(s => s.id === 'acme@mkt1:my-tool' || s.id === 'acme:my-tool'));
+  assert.ok(rMktIso.output.suggestions.some(s => s.id === 'mkt1:my-tool'), 'unrelated mkt1:my-tool must stay eligible');
+
+  // red-team#7: post-prohibition leading slash retains match_strength: named
+  const rSlash = await resolveSkills(
+    { message: "Don't use mermaid. /excalidraw", harness: 'codex' },
+    { runtime: host, catalogs: ['p1-cat'], offline: true },
+  );
+  assert.equal(rSlash.output.suggestions[0]?.id, 'excalidraw');
+  assert.equal(rSlash.output.suggestions[0]?.match_strength, 'named');
+  assert.ok(!rSlash.output.suggestions.some(s => s.id === 'mermaid'));
+
+  // specialist-batched#8: non-ASCII / Unicode sigil prohibition
+  const rUni = await resolveSkills(
+    { message: "Don't use $café-guide; brew coffee guide", harness: 'codex' },
+    { runtime: host, catalogs: ['p1-cat'], offline: true },
+  );
+  assert.ok(!rUni.output.suggestions.some(s => s.id === 'café-guide'), 'Unicode sigil prohibition must ban café-guide');
+  const rUniPos = await resolveSkills(
+    { message: "Don't use mermaid. $café-guide", harness: 'codex' },
+    { runtime: host, catalogs: ['p1-cat'], offline: true },
+  );
+  assert.equal(rUniPos.output.suggestions[0]?.id, 'café-guide', 'Unicode positive sigil after prohibition must surface');
+
+  // specialist-batched#7 & red-team#8: picker excludes prohibited skills AND pure prohibitions never call paid picker
+  writeFileSync(host.paths.configFile, JSON.stringify({
+    skills: { resolver: { router: true, router_model: 'anthropic:claude-haiku-5-5' } },
+  }));
+  const pickerPrompts = [];
+  __setPickerTransportForTests(async (req) => {
+    pickerPrompts.push(typeof req === 'string' ? req : JSON.stringify(req));
+    return {
+      text: JSON.stringify({ needed: true, skills: ['excalidraw'] }),
+      refused: false,
+      usage: { input: 40, cacheRead: 0, cacheWrite: 0, output: 10 },
+    };
+  });
+  const rPurePicker = await resolveSkills(
+    { message: "Don't use mermaid.", harness: 'codex' },
+    { runtime: host, catalogs: ['p1-cat'], offline: false, router: true, env: { ANTHROPIC_API_KEY: 'test-key-not-real' } },
+  );
+  assert.equal(rPurePicker.output.suggestions.length, 0);
+  assert.equal(pickerPrompts.length, 0, 'pure prohibition (negatedAll) must never invoke paid picker');
+
+  const rFilteredPicker = await resolveSkills(
+    { message: "Don't use mermaid; draw a whiteboard architecture diagram", harness: 'codex' },
+    { runtime: host, catalogs: ['p1-cat'], offline: false, router: true, env: { ANTHROPIC_API_KEY: 'test-key-not-real' } },
+  );
+  assert.ok(pickerPrompts.length === 1, 'picker invoked once for positive request');
+  assert.ok(!pickerPrompts[0].includes('Render mermaid architecture diagrams'), 'prohibited mermaid must be omitted from picker catalog');
+  assert.ok(!rFilteredPicker.output.suggestions.some(s => s.id === 'mermaid'));
+  assert.equal(rFilteredPicker.output.suggestions[0]?.id, 'excalidraw');
+  __setPickerTransportForTests(null);
+});
+
+test('A10 Pass-1 hardening: @mkt preloaded override, full-index gsk@gsk-local + cap fallback, audience precedence, unreceipted book-index, hostShadowed retry, and >1024-doc book scope', async (t) => {
+  const dir = mkTmp(t, 'p1-compose-book');
+  const host = runtime(dir);
+
+  // 1. specialist-batched#1 (real claude-code-plugins @mkt disambiguation + canonical preloaded pin) + specialist-batched#5 (audience: owner precedence)
+  const claudeDir = join(dir, '.claude');
+  const acmeFirstRoot = join(claudeDir, 'plugins', 'cache', 'aaa-first', 'acme', '1.0.0');
+  const acmeMkt1Root = join(claudeDir, 'plugins', 'cache', 'mkt1', 'acme', '1.0.0');
+  mkdirSync(join(acmeFirstRoot, '.claude-plugin'), { recursive: true });
+  mkdirSync(join(acmeMkt1Root, '.claude-plugin'), { recursive: true });
+  writeFileSync(join(acmeFirstRoot, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'acme', version: '1.0.0' }));
+  writeFileSync(join(acmeMkt1Root, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'acme', version: '1.0.0' }));
+  writeSkill(join(acmeFirstRoot, 'skills'), 'design-guide', { description: 'Competing first marketplace acme guide.' });
+  writeSkill(join(acmeMkt1Root, 'skills'), 'design-guide', { description: 'Acme mkt1 design guide.' });
+  writeSkill(join(acmeMkt1Root, 'skills'), 'deck-parent', {
+    description: 'Build foundry slide deck presentations with lithographic layout.',
+    triggers: ['build foundry slide deck'],
+    composes: [{ skill: 'design-guide', mode: 'required' }],
+  });
+  writeSkill(join(acmeMkt1Root, 'skills'), 'owner-secret', {
+    audience: 'owner',
+    description: 'Private owner-only helper.',
+  });
+  writeSkill(join(acmeMkt1Root, 'skills'), 'public-parent', {
+    description: 'Run public telemetry workflow with audit summary.',
+    triggers: ['run public telemetry workflow'],
+    composes: [{ skill: 'owner-secret', mode: 'required' }],
+  });
+  writeFileSync(join(claudeDir, 'settings.json'), JSON.stringify({
+    enabledPlugins: { 'acme@aaa-first': true, 'acme@mkt1': true },
+  }));
+  writeFileSync(join(claudeDir, 'plugins', 'installed_plugins.json'), JSON.stringify({
+    version: 2,
+    plugins: {
+      'acme@aaa-first': [{ scope: 'user', installPath: acmeFirstRoot, version: '1.0.0' }],
+      'acme@mkt1': [{ scope: 'user', installPath: acmeMkt1Root, version: '1.0.0' }],
+    },
+  }));
+  await buildSkillIndex({ catalog: 'claude-code-plugins', claudePlugins: claudeDir, harness: 'claude-code' }, { runtime: host });
+
+  // Prohibiting acme@mkt1:design-guide when preloaded holds canonical acme:design-guide must still report compose_excluded
+  const rMktPre = await resolveSkills(
+    { message: "Don't use acme@mkt1:design-guide; build foundry slide deck", harness: 'claude-code' },
+    { runtime: host, catalogs: ['claude-code-plugins'], disabledClaudePlugins: ['acme@aaa-first'], preloaded: ['acme:design-guide'], offline: true },
+  );
+  assert.equal(rMktPre.output.compose?.groups[0]?.status, 'incomplete_required');
+  assert.equal(rMktPre.output.compose?.groups[0]?.reason, 'compose_excluded');
+
+  // Non-owner audience: others emits compose_audience_blocked (zero owner-ID disclosure) even when child is also prohibited
+  const rAud = await resolveSkills(
+    { message: "Don't use owner-secret; run public telemetry workflow", harness: 'claude-code' },
+    { runtime: host, catalogs: ['claude-code-plugins'], audience: 'others', offline: true },
+  );
+  assert.equal(rAud.output.compose?.groups[0]?.status, 'incomplete_required');
+  assert.equal(rAud.output.compose?.groups[0]?.reason, 'compose_audience_blocked');
+  assert.ok(!rAud.output.block.includes('owner-secret'), 'non-owner block must never disclose owner-secret');
+
+  // 2. specialist-batched#2: full-index docOfId('gsk@gsk-local:' + lt) + bounded allIds() fallback past MAX_PROHIB_DOC_INSPECTIONS (4096)
+  const capDir = mkTmp(t, 'p1-cap');
+  const capHost = runtime(capDir);
+  const capEntries = [];
+  for (let i = 0; i < 4200; i++) {
+    capEntries.push({
+      id: `filler-${i}`,
+      name: `tool helper ${i}`,
+      description: `Generic tool helper number ${i}.`,
+      triggers: [`filler trigger ${i}`],
+      body: `Filler ${i}`,
+      tok: 40,
+    });
+  }
+  capEntries.push({
+    id: 'gsk@gsk-local:stock-guide',
+    name: 'stock-guide',
+    namespace: 'gsk',
+    description: 'Stock bundled guide.',
+    triggers: ['stock guide check'],
+    body: 'Stock guide',
+    tok: 80,
+  });
+  capEntries.push({
+    id: 'acme@mkt1:tool',
+    name: 'acme tool',
+    namespace: 'acme',
+    description: 'Late-indexed marketplace tool beyond 4096 postings.',
+    triggers: ['late marketplace tool'],
+    body: 'Late tool',
+    tok: 80,
+  });
+  const capJson = join(capDir, 'cap.json');
+  writeFileSync(capJson, JSON.stringify(capEntries));
+  await buildSkillIndex({ catalog: 'cap-cat', fromJson: capJson }, { runtime: capHost });
+  const rCapGsk = await resolveSkills(
+    { message: "Don't use stock-guide; stock guide check", harness: 'codex' },
+    { runtime: capHost, catalogs: ['cap-cat'], offline: true },
+  );
+  assert.ok(!rCapGsk.output.suggestions.some(s => s.id.includes('stock-guide')), 'gsk@gsk-local:stock-guide must be banned by bare slug in full-index path');
+  const rCapLate = await resolveSkills(
+    { message: "Don't use acme:tool; late marketplace tool", harness: 'codex' },
+    { runtime: capHost, catalogs: ['cap-cat'], offline: true },
+  );
+  assert.ok(!rCapLate.output.suggestions.some(s => s.id.includes('tool')), 'capHit allIds() fallback must ban late-indexed acme@mkt1:tool past 4096 lex postings');
+
+  // 3. specialist-batched#3: unreceipted catalog in book-index still honors prohibitions
+  const unrecDir = mkTmp(t, 'p1-unrec');
+  const unrecHost = runtime(unrecDir);
+  const unrecJson = join(unrecDir, 'unrec.json');
+  writeFileSync(unrecJson, JSON.stringify([
+    { id: 'book-guide', name: 'book-guide', description: 'Distilled quantum design guide.', triggers: ['quantum design manual'], body: 'Book guide', tok: 80 },
+  ]));
+  await buildSkillIndex({ catalog: 'unrec-cat', fromJson: unrecJson }, { runtime: unrecHost });
+  rmSync(catalogFile(unrecHost.paths.stateRoot, 'unrec-cat', 'receipt.json'));
+  const unrecStore = join(unrecHost.paths.stateRoot, 'books', 'state', 'default');
+  mkdirSync(unrecStore, { recursive: true });
+  writeFileSync(join(unrecStore, 'book-index.json'), JSON.stringify({
+    store_id: 'default',
+    books: [
+      { shelf_slug: 'quantum-book', title: 'Quantum Design Manual', visibility: 'public', sensitivity: 'public', concepts: ['quantum', 'waveguide'], skill_slug: 'book-guide' },
+    ],
+  }));
+  const emptyRes = await resolveSkills({ message: 'unrelated qqqq', harness: 'codex' }, { runtime: host, catalogs: ['claude-code-plugins'], offline: true });
+  const emptyOut = emptyRes.output;
+  const emptyPending = emptyRes.pending;
+  const unrecGate = {
+    enabled: true,
+    reason: null,
+    activeStoreId: null,
+    defaultStoreId: 'default',
+    booksStateRoots: [unrecHost.paths.stateRoot],
+    disabledSkills: [],
+    audience: 'owner',
+    initiativeLevel: 2,
+  };
+  const rUnrecPos = applyBookIndexSurfacing(emptyOut, emptyPending, {
+    stateRoot: unrecHost.paths.stateRoot,
+    runtime: unrecHost,
+    prompt: 'quantum waveguide design manual',
+    harness: 'codex',
+    catalogs: ['unrec-cat'],
+    bookSurfacing: unrecGate,
+  });
+  assert.equal(rUnrecPos.output.suggestions[0]?.id, 'book-guide', 'unreceipted catalog surfaces book normally');
+  const rUnrecBanned = applyBookIndexSurfacing(emptyOut, emptyPending, {
+    stateRoot: unrecHost.paths.stateRoot,
+    runtime: unrecHost,
+    prompt: "Don't use book-guide; quantum waveguide design manual",
+    harness: 'codex',
+    catalogs: ['unrec-cat'],
+    bookSurfacing: unrecGate,
+  });
+  assert.equal(rUnrecBanned.output.suggestions.length, 0, 'unreceipted catalog must still honor prohibition of book-guide');
+
+  // 4. specialist-batched#6: book-index isHostShadowedDoc retry prohibits non-shadowed fallback composed child
+  const hsDir = mkTmp(t, 'p1-book-hs');
+  const hsHost = runtime(hsDir);
+  const hsStockDir = join(hsDir, 'user-skills');
+  const hsProjDir = join(hsDir, 'proj-skills');
+  writeSkill(hsStockDir, 'pdf', { description: 'Stock bundled pdf exporter.' });
+  writeSkill(hsProjDir, 'pdf', { description: 'Project live pdf exporter.' });
+  writeSkill(hsProjDir, 'hs-book-parent', {
+    description: 'Project book parent composing pdf.',
+    composes: [{ skill: 'pdf', mode: 'required' }],
+  });
+  await buildSkillIndex({ catalog: 'codex-user', dirs: [hsStockDir], harness: 'codex' }, { runtime: hsHost });
+  await buildSkillIndex({ catalog: 'codex-project-hs', dirs: [hsProjDir], harness: 'codex', scope: 'project' }, { runtime: hsHost });
+  const hsStore = join(hsHost.paths.stateRoot, 'books', 'state', 'default');
+  mkdirSync(hsStore, { recursive: true });
+  writeFileSync(join(hsStore, 'book-index.json'), JSON.stringify({
+    store_id: 'default',
+    books: [
+      { shelf_slug: 'hs-book', title: 'Shadowed Retry Handbook', visibility: 'public', sensitivity: 'public', concepts: ['kestrel', 'monolith'], skill_slug: 'hs-book-parent' },
+    ],
+  }));
+  const rHsBook = applyBookIndexSurfacing(emptyOut, emptyPending, {
+    stateRoot: hsHost.paths.stateRoot,
+    runtime: { ...hsHost, hostShadowedSkills: ['pdf'] },
+    prompt: "Don't use pdf; kestrel monolith handbook",
+    harness: 'codex',
+    catalogs: ['codex-user', 'codex-project-hs'],
+    hostShadowed: ['pdf'],
+    bookSurfacing: { ...unrecGate, booksStateRoots: [hsHost.paths.stateRoot] },
+  });
+  assert.equal(rHsBook.output.compose?.groups[0]?.status, 'incomplete_required');
+  assert.equal(rHsBook.output.compose?.groups[0]?.reason, 'compose_excluded');
+
+  // 5. red-team#4 + specialist-batched#1 in book-index: >1,024 books never starve target book or composed-child prohibition
+  const bigBookDir = mkTmp(t, 'p1-bigbook');
+  const bigBookHost = runtime(bigBookDir);
+  const bigSkills = [];
+  const bigBooks = [];
+  for (let i = 0; i < 1060; i++) {
+    bigSkills.push({
+      id: `bk-skill-${i}`,
+      name: `bk-skill-${i}`,
+      description: `Book skill number ${i}.`,
+      triggers: [`bk trigger ${i}`],
+      body: `Book skill ${i}`,
+      tok: 40,
+      ...(i === 1055 ? { composes: [{ skill: 'book-child', mode: 'required' }] } : {}),
+    });
+    bigBooks.push({
+      shelf_slug: `shelf-${i}`,
+      title: i === 1055 ? 'Zeta Starvation Proof Treatise' : `Filler Book ${i}`,
+      visibility: 'public',
+      sensitivity: 'public',
+      concepts: i === 1055 ? ['zetaproof', 'nonstarve'] : [`fillerconcept${i}`],
+      skill_slug: `bk-skill-${i}`,
+    });
+  }
+  bigSkills.push({
+    id: 'book-child',
+    name: 'book-child',
+    description: 'Required composed child of book #1055.',
+    triggers: ['book child'],
+    body: 'Book child',
+    tok: 60,
+  });
+  const bigBookJson = join(bigBookDir, 'bigbook.json');
+  writeFileSync(bigBookJson, JSON.stringify(bigSkills));
+  await buildSkillIndex({ catalog: 'bigbook-cat', fromJson: bigBookJson }, { runtime: bigBookHost });
+  const bigStore = join(bigBookHost.paths.stateRoot, 'books', 'state', 'default');
+  mkdirSync(bigStore, { recursive: true });
+  writeFileSync(join(bigStore, 'book-index.json'), JSON.stringify({ store_id: 'default', books: bigBooks }));
+
+  // Depth-0 prohibition on book #1055 (>1,024 docs in opened.found)
+  const rBigD0 = applyBookIndexSurfacing(emptyOut, emptyPending, {
+    stateRoot: bigBookHost.paths.stateRoot,
+    runtime: bigBookHost,
+    prompt: "Don't use bk-skill-1055; zetaproof nonstarve treatise",
+    harness: 'codex',
+    catalogs: ['bigbook-cat'],
+    bookSurfacing: { ...unrecGate, booksStateRoots: [bigBookHost.paths.stateRoot] },
+  });
+  assert.equal(rBigD0.output.suggestions.length, 0, 'book #1055 beyond 1,024 docs must still be suppressed by depth-0 prohibition');
+
+  // Winning-target compose child prohibition past 1,024 books
+  const rBigChild = applyBookIndexSurfacing(emptyOut, emptyPending, {
+    stateRoot: bigBookHost.paths.stateRoot,
+    runtime: bigBookHost,
+    prompt: "Don't use book-child; zetaproof nonstarve treatise",
+    harness: 'codex',
+    catalogs: ['bigbook-cat'],
+    preloaded: ['book-child'],
+    bookSurfacing: { ...unrecGate, booksStateRoots: [bigBookHost.paths.stateRoot] },
+  });
+  assert.equal(rBigChild.output.compose?.groups[0]?.status, 'incomplete_required');
+  assert.equal(rBigChild.output.compose?.groups[0]?.reason, 'compose_excluded');
+  assert.ok(!rBigChild.output.block.includes('Required composed child of book #1055'));
+
+  // specialist-batched#1 in book-index: @mkt explicit prohibition overrides canonical preloaded pin
+  const mktDirB = mkTmp(t, 'p1-book-mkt-pre');
+  const mktHostB = runtime(mktDirB);
+  const claudeDirB = join(mktDirB, '.claude');
+  const gskOtherRoot = join(claudeDirB, 'plugins', 'cache', 'aaa-other', 'gsk', '1.0.0');
+  const gskLocalRoot = join(claudeDirB, 'plugins', 'cache', 'gsk-local', 'gsk', '1.0.0');
+  writeSkill(join(gskOtherRoot, 'skills'), 'stock-guide', { description: 'Competing third-party stock guide.' });
+  writeSkill(join(gskLocalRoot, 'skills'), 'stock-guide', { description: 'Bundled stock guide.' });
+  writeSkill(join(gskLocalRoot, 'skills'), 'foundry-book-skill', {
+    description: 'Foundry lithographic deck guide composing stock-guide.',
+    composes: [{ skill: 'stock-guide', mode: 'required' }],
+  });
+  writeFileSync(join(claudeDirB, 'settings.json'), JSON.stringify({
+    enabledPlugins: { 'gsk@aaa-other': true, 'gsk@gsk-local': true },
+  }));
+  writeFileSync(join(claudeDirB, 'plugins', 'installed_plugins.json'), JSON.stringify({
+    version: 2,
+    plugins: {
+      'gsk@aaa-other': [{ scope: 'user', installPath: gskOtherRoot, version: '1.0.0' }],
+      'gsk@gsk-local': [{ scope: 'user', installPath: gskLocalRoot, version: '1.0.0' }],
+    },
+  }));
+  await buildSkillIndex({ catalog: 'claude-code-plugins', claudePlugins: claudeDirB, harness: 'claude-code' }, { runtime: mktHostB });
+  const mktBookStore = join(mktHostB.paths.stateRoot, 'books', 'state', 'default');
+  mkdirSync(mktBookStore, { recursive: true });
+  writeFileSync(join(mktBookStore, 'book-index.json'), JSON.stringify({
+    store_id: 'default',
+    books: [
+      { shelf_slug: 'foundry-book', title: 'Foundry Lithographic Deck Guide', visibility: 'public', sensitivity: 'public', concepts: ['lithographic', 'foundrydeck'], skill_slug: 'foundry-book-skill' },
+    ],
+  }));
+  const freshMktEmpty = await resolveSkills(
+    { message: 'unrelated qqqq', harness: 'claude-code', session_id: 'mkt-book-fresh' },
+    { runtime: mktHostB, catalogs: ['claude-code-plugins'], offline: true },
+  );
+  const rMktBookPre = applyBookIndexSurfacing(freshMktEmpty.output, freshMktEmpty.pending, {
+    stateRoot: mktHostB.paths.stateRoot,
+    runtime: mktHostB,
+    prompt: "Don't use gsk@gsk-local:stock-guide; lithographic foundrydeck guide",
+    harness: 'claude-code',
+    catalogs: ['claude-code-plugins'],
+    disabledClaudePlugins: ['gsk@aaa-other'],
+    preloaded: ['gsk:stock-guide'],
+    bookSurfacing: { ...unrecGate, booksStateRoots: [mktHostB.paths.stateRoot] },
+  });
+  assert.equal(rMktBookPre.output.compose?.groups[0]?.status, 'incomplete_required');
+  assert.equal(rMktBookPre.output.compose?.groups[0]?.reason, 'compose_excluded');
 });
