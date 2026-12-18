@@ -944,7 +944,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
             if (a[d]! < floorFor) continue;
             if (isSuppressedDoc(c, d)) continue;
             const m = metaOf(c, d);
-            if (isShadowed(m.id, c)) continue;
+            if (isShadowed(displayPluginSkillId(m), c)) continue;
             vecEntries.push({ c, doc: d, cosVal: a[d]!, id: m.id, name: m.name });
           }
         });

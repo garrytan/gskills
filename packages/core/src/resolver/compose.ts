@@ -344,18 +344,49 @@ export function bindComposeTarget(
     return sawDisabled;
   };
   const verifyShadowLoadable = (target: BoundTarget): BindResult => {
-    const first = findExactInLoaded(loaded, target.meta.id, check, undefined, isDisabledPluginDoc);
-    if (first && (first.c !== target.c || first.doc !== target.doc)) {
-      const canLoadByPath = Boolean(target.meta.path) && harness !== undefined && PATH_LOAD_HARNESSES.has(harness);
-      if (!canLoadByPath) {
-        if (others && (target.meta.aud === 1 || first.meta.aud === 1)) {
-          return { ok: false, reason: 'compose_audience_blocked', hidden: true };
+    const dispId = displayPluginSkillId(target.meta);
+    const canLoadByPath = Boolean(target.meta.path) && harness !== undefined && PATH_LOAD_HARNESSES.has(harness);
+    const probeIds = dispId !== target.meta.id ? [target.meta.id, dispId] : [target.meta.id];
+    for (const probeId of probeIds) {
+      const first = findExactInLoaded(loaded, probeId, check, undefined, isDisabledPluginDoc);
+      if (first && (first.c !== target.c || first.doc !== target.doc)) {
+        if (!canLoadByPath) {
+          if (others && (target.meta.aud === 1 || first.meta.aud === 1)) {
+            return { ok: false, reason: 'compose_audience_blocked', hidden: true };
+          }
+          if (
+            hidden?.has(target.meta.id)
+            || hidden?.has(dispId)
+            || hidden?.has(first.meta.id)
+            || hidden?.has(displayPluginSkillId(first.meta))
+          ) {
+            return { ok: false, reason: 'compose_excluded', hidden: true };
+          }
+          return { ok: false, reason: 'compose_ambiguous' };
         }
-        if (hidden?.has(target.meta.id) || hidden?.has(first.meta.id)) {
-          return { ok: false, reason: 'compose_excluded', hidden: true };
-        }
-        return { ok: false, reason: 'compose_ambiguous' };
       }
+    }
+    if (
+      !canLoadByPath
+      && isShadowedByLivePluginSibling(target.catalog, target.c, target.doc, isDisabledPluginDoc, check)
+    ) {
+      if (others && target.meta.aud === 1) {
+        return { ok: false, reason: 'compose_audience_blocked', hidden: true };
+      }
+      if (hidden?.has(target.meta.id) || hidden?.has(dispId)) {
+        return { ok: false, reason: 'compose_excluded', hidden: true };
+      }
+      for (let d = 0; d < target.doc; d++) {
+        if ((d & 63) === 0) check();
+        if (isDisabledPluginDoc?.(target.c, d)) continue;
+        const m = target.catalog.ix.meta(d);
+        if (m.id === dispId || canonicalPluginSkillId(m) === dispId) {
+          if (others && m.aud === 1) return { ok: false, reason: 'compose_audience_blocked', hidden: true };
+          if (hidden?.has(m.id) || hidden?.has(dispId)) return { ok: false, reason: 'compose_excluded', hidden: true };
+          break;
+        }
+      }
+      return { ok: false, reason: 'compose_ambiguous' };
     }
     return { ok: true, target };
   };
@@ -367,7 +398,7 @@ export function bindComposeTarget(
       if (exactTrusted) return verifyShadowLoadable(exactTrusted);
     }
     const exact = findExactInLoaded(loaded, ref, check, undefined, isDisabledPluginDoc);
-    if (exact) return { ok: true, target: exact };
+    if (exact) return verifyShadowLoadable(exact);
     // Cross-harness portable spelling: gsk:slug -> bare slug on namespace-less catalogs (e.g. Codex).
     if (ref.startsWith('gsk:') && (harness === 'codex' || (!parentNs && !loaded.some(l => l.name === CLAUDE_PLUGINS_CATALOG)))) {
       if (parentTrust?.trusted) {
@@ -375,7 +406,7 @@ export function bindComposeTarget(
         if (bareTrusted) return verifyShadowLoadable(bareTrusted);
       }
       const bare = findExactInLoaded(loaded, ref.slice(4), check, undefined, isDisabledPluginDoc);
-      if (bare) return { ok: true, target: bare };
+      if (bare) return verifyShadowLoadable(bare);
     }
     if (checkDisabledOnly(ref)) return { ok: false, reason: 'compose_excluded', hidden: true };
     return { ok: false, reason: 'compose_missing' };
@@ -385,10 +416,7 @@ export function bindComposeTarget(
   // falling back to untrusted project/followed catalogs, preventing repo-level bare hijacking.
   if (parentTrust?.trusted) {
     for (const nsCandidate of sameNsCandidates) {
-      const filter = nsCandidate.includes('@')
-        ? (t: BoundTarget) => trustedOnly(t) && !isShadowedByLivePluginSibling(t.catalog, t.c, t.doc, isDisabledPluginDoc, check)
-        : trustedOnly;
-      const sameNs = findExactInLoaded(loaded, `${nsCandidate}:${ref}`, check, filter, isDisabledPluginDoc);
+      const sameNs = findExactInLoaded(loaded, `${nsCandidate}:${ref}`, check, trustedOnly, isDisabledPluginDoc);
       if (sameNs) return verifyShadowLoadable(sameNs);
     }
     const bareTrusted = findExactInLoaded(loaded, ref, check, trustedOnly, isDisabledPluginDoc);
@@ -400,20 +428,17 @@ export function bindComposeTarget(
   }
 
   // (a) Same-namespace binding when parent is namespaced (prefer exact marketplace/literal ns first;
-  // enforce provider isolation on untrusted marketplace plugins, skip shadowed claude_plugins siblings,
-  // and verify shadow-loadability whenever a filter narrows the lookup).
+  // enforce provider isolation on untrusted marketplace plugins, and verify shadow-loadability
+  // including rendered canonical IDs and live plugin siblings so shadowed targets fail closed).
   for (const nsCandidate of sameNsCandidates) {
     const needProviderMatch = Boolean(
       parentTrust && !parentTrust.trusted && (nsCandidate !== rawParentNs || parentTrust.provider.startsWith('plugin:')),
     );
-    const rejectShadowedSibling = nsCandidate.includes('@');
-    const filter = needProviderMatch || rejectShadowedSibling
-      ? (t: BoundTarget) =>
-        (!needProviderMatch || classifySkillTrust(t.meta, t.catalog).provider === parentTrust!.provider)
-        && (!rejectShadowedSibling || !isShadowedByLivePluginSibling(t.catalog, t.c, t.doc, isDisabledPluginDoc, check))
+    const filter = needProviderMatch
+      ? (t: BoundTarget) => classifySkillTrust(t.meta, t.catalog).provider === parentTrust!.provider
       : undefined;
     const sameNs = findExactInLoaded(loaded, `${nsCandidate}:${ref}`, check, filter, isDisabledPluginDoc);
-    if (sameNs) return filter ? verifyShadowLoadable(sameNs) : { ok: true, target: sameNs };
+    if (sameNs) return verifyShadowLoadable(sameNs);
   }
 
   // (b) Exact bare slug across loaded catalogs

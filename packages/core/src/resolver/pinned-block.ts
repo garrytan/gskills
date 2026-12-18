@@ -383,7 +383,8 @@ function inspectCatalogForPins(
     const trusted = classifySkillTrust(m, catView).trusted;
     const isJsonMarketplaceAlt =
       isMarketplaceDisambiguatedRecord(m, catView)
-      || (Boolean(m.name) && !m.name.includes('@') && (m.id.endsWith(`:${m.name}`) || Boolean(m.ns && !m.ns.includes('@'))));
+      || Boolean(m.ns && !m.ns.includes('@'))
+      || Boolean(canon && m.name === canon);
     if (
       sourceKind === 'json'
       && isJsonMarketplaceAlt
@@ -401,7 +402,7 @@ function inspectCatalogForPins(
     }
     const req = cat.requiredComposes.get(m.id);
     if (req?.length) requiredComposes.set(m.id, req);
-    if (canon && (isClaudePlugins || (sourceKind === 'json' && trusted))) canonicalIds.set(m.id, canon);
+    if (canon && (isClaudePlugins || (sourceKind === 'json' && isJsonMarketplaceAlt && trusted))) canonicalIds.set(m.id, canon);
   }
   return { isClaudePlugins, liveIds, untrustedIds, requiredComposes, canonicalIds };
 }

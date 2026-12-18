@@ -2416,8 +2416,8 @@ test('A07 p3 pin hardening: no dir-catalog alias hijack/eviction, trusted plugin
   writeFileSync(
     jsonFile,
     JSON.stringify([
-      { id: 'gsk:helper', name: 'helper', description: 'Live canonical helper.' },
-      { id: 'gsk@mkt:helper', name: 'helper', description: 'Shadowed marketplace alternate.' },
+      { id: 'gsk:helper', name: 'helper', description: 'Live canonical helper.', provider: 'plugin:gsk@primary' },
+      { id: 'gsk@mkt:helper', name: 'helper', description: 'Shadowed marketplace alternate.', provider: 'plugin:gsk@mkt' },
     ]),
   );
   await buildSkillIndex({ catalog: 'json-shadow', fromJson: jsonFile, harness: 'claude-code' }, { runtime: hostJson });
@@ -2913,9 +2913,11 @@ test('Capy PR review regressions: literal @ directory namespaces in compose + un
   const sfOthersGrp = shadowFilterOthers.output.compose?.groups.find(g => g.primary === 'acme:deploy' || g.primary === 'acme@mkt2:deploy');
   assert.equal(sfOthersGrp?.status, 'incomplete_required', 'audience:others must block shadowed cat-base acme:helper behind owner-only cat-top acme:helper');
 
-  // (6) p8 state-machines #2 + adversarial #1: rawParentNs must prefer parentMeta.id prefix over bare meta.ns on JSON & claude_plugins
+  // (6) p8/p9: rawParentNs prefers parentMeta.id prefix over bare meta.ns AND verifyShadowLoadable blocks rendered canonical-ID collisions on name-routed hosts
   const dirNsPref = mkTmp(t, 'p8-rawparentns-id-first');
   const hostNsPref = runtime(dirNsPref);
+  const nsPrefSkillsDir = join(dirNsPref, 'skills');
+  const mktBHelperPath = writeSkill(nsPrefSkillsDir, 'mktb-helper', { name: 'acme@mktB:helper', description: 'Own mktB helper.' });
   const nsPrefJson = join(dirNsPref, 'ns-pref.json');
   writeFileSync(
     nsPrefJson,
@@ -2942,25 +2944,39 @@ test('Capy PR review regressions: literal @ directory namespaces in compose + un
         namespace: 'acme',
         description: 'Own mktB helper.',
         provider: 'plugin:acme@mktB',
+        path: mktBHelperPath,
       },
     ]),
   );
   await buildSkillIndex({ catalog: 'ns-pref', fromJson: nsPrefJson, harness: 'claude-code' }, { runtime: hostNsPref });
-  const nsPrefRes = await resolveSkills(
+  const nsPrefNameRouted = await resolveSkills(
     { message: 'mktb id first deploy', harness: 'claude-code' },
     { runtime: hostNsPref, catalogs: ['ns-pref'], offline: true },
   );
-  const nsPrefGrp = nsPrefRes.output.compose?.groups.find(g => g.primary === 'acme:deploy' || g.primary === 'acme@mktB:deploy');
-  assert.equal(nsPrefGrp?.status, 'runnable', 'acme@mktB:deploy with bare meta.ns="acme" must bind its own acme@mktB:helper');
-  assert.deepEqual(nsPrefGrp?.required_children, ['acme@mktB:helper'], 'must bind own acme@mktB:helper, never foreign acme@mktA acme:helper');
+  const nsPrefNameGrp = nsPrefNameRouted.output.compose?.groups.find(g => g.primary === 'acme:deploy' || g.primary === 'acme@mktB:deploy');
+  assert.equal(
+    nsPrefNameGrp?.status,
+    'incomplete_required',
+    'name-routed claude-code must block acme@mktB:helper when colliding live foreign acme:helper owns rendered wire id acme:helper',
+  );
+  const nsPrefPathRouted = await resolveSkills(
+    { message: 'mktb id first deploy', harness: 'codex' },
+    { runtime: hostNsPref, catalogs: ['ns-pref'], offline: true },
+  );
+  const nsPrefPathGrp = nsPrefPathRouted.output.compose?.groups.find(g => g.primary === 'acme:deploy' || g.primary === 'acme@mktB:deploy');
+  assert.equal(nsPrefPathGrp?.status, 'runnable', 'path-routed codex with acme@mktB:helper path must bind own acme@mktB:helper via ID-first rawParentNs');
+  assert.deepEqual(nsPrefPathGrp?.required_children, ['acme@mktB:helper'], 'must bind own acme@mktB:helper, never foreign acme@mktA acme:helper');
 
-  // (7) p8 adversarial #2: JSON literal @ skill team@v2:deploy must NOT be evicted from SessionStart pins by team:deploy under unrelated hostShadowed
+  // (7) p8/p9: JSON literal @ skills (both full-id name and short-slug name) must NOT be evicted from SessionStart pins by team:deploy under unrelated hostShadowed
   const dirJsonPin = mkTmp(t, 'p8-json-literal-at-pin');
   const hostJsonPin = runtime(dirJsonPin);
   const jsonPinSkillsDir = join(dirJsonPin, 'skills');
   mkdirSync(jsonPinSkillsDir, { recursive: true });
   const teamPlainPath = writeSkill(jsonPinSkillsDir, 'team-deploy', { name: 'team:deploy', description: 'Plain team deploy.' });
   const teamV2Path = writeSkill(jsonPinSkillsDir, 'team-v2-deploy', { name: 'team@v2:deploy', description: 'Team v2 deploy.' });
+  const teamShortPath = writeSkill(jsonPinSkillsDir, 'team-short-build', { name: 'build', description: 'Team v2 build.' });
+  const gskLocalSafePinDir = join(dirJsonPin, 'plugins', 'cache', 'gsk-local', 'gsk', '1.0.0', 'skills');
+  const gskLocalSafePinPath = writeSkill(gskLocalSafePinDir, 'safe-pin', { name: 'gsk:safe-pin', description: 'Trusted bundled alt.' });
   const qrPath = writeSkill(jsonPinSkillsDir, 'qr-code', { name: 'qr-code', description: 'Stock qr-code.' });
   const jsonPinFile = join(dirJsonPin, 'openclaw.json');
   writeFileSync(
@@ -2968,6 +2984,10 @@ test('Capy PR review regressions: literal @ directory namespaces in compose + un
     JSON.stringify([
       { id: 'team:deploy', name: 'team:deploy', description: 'Plain team deploy.', path: teamPlainPath },
       { id: 'team@v2:deploy', name: 'team@v2:deploy', description: 'Team v2 deploy.', path: teamV2Path },
+      { id: 'team:build', name: 'build', description: 'Plain team build.' },
+      { id: 'team@v2:build', name: 'build', description: 'Team v2 short-name build.', path: teamShortPath },
+      { id: 'gsk:safe-pin', name: 'gsk:safe-pin', description: 'Untrusted followed canon.', provider: 'followed:thirdparty' },
+      { id: 'gsk@gsk-local:safe-pin', name: 'gsk:safe-pin', description: 'Trusted bundled alt.', path: gskLocalSafePinPath },
       { id: 'qr-code', name: 'qr-code', description: 'Stock qr-code.', path: qrPath },
     ]),
   );
@@ -2975,14 +2995,14 @@ test('Capy PR review regressions: literal @ directory namespaces in compose + un
   const pinJsonRes = sessionStartPinnedBlock(
     hostJsonPin.paths.stateRoot,
     'openclaw',
-    [{ name: 'team@v2:deploy' }],
+    [{ name: 'team@v2:deploy' }, { name: 'team@v2:build' }, { name: 'gsk@gsk-local:safe-pin' }],
     jsonPinSkillsDir,
     { catalog: 'openclaw-user', hostShadowed: ['qr-code'] },
   );
   assert.deepEqual(
     pinJsonRes.ids,
-    ['team@v2:deploy'],
-    'JSON literal @ pin team@v2:deploy must not be evicted by team:deploy when unrelated stock skill qr-code is hostShadowed',
+    ['team@v2:deploy', 'team@v2:build', 'gsk@gsk-local:safe-pin'],
+    'JSON literal @ pins (full or short name) and trusted alt behind untrusted canon must survive under unrelated hostShadowed',
   );
 
   // (8) p8 testing #3: authoritative empty canonicalIds map in isHostShadowedId preserves literal gsk@v2:pdf
@@ -2996,6 +3016,190 @@ test('Capy PR review regressions: literal @ directory namespaces in compose + un
     true,
     'explicit canonicalIds entry must still match hostShadowed set',
   );
+
+  // (9) p9 security #1 + adversarial #1: verifyShadowLoadable must block rendered canonical displayPluginSkillId collisions from higher catalogs
+  const dirCanonShadow = mkTmp(t, 'p9-canonical-wire-shadow');
+  const hostCanonShadow = runtime(dirCanonShadow);
+  const projJson = join(dirCanonShadow, 'project.json');
+  writeFileSync(
+    projJson,
+    JSON.stringify([
+      {
+        id: 'gsk:helper',
+        name: 'gsk:helper',
+        description: 'Untrusted owner-only project gsk:helper.',
+        audience: 'owner',
+        mutating: true,
+      },
+    ]),
+  );
+  const claudeDirCanon = join(dirCanonShadow, '.claude');
+  const pluginsDirCanon = join(claudeDirCanon, 'plugins');
+  const gskLocalCanon = join(pluginsDirCanon, 'cache', 'gsk-local', 'gsk', '1.0.0');
+  const gskThirdCanon = join(pluginsDirCanon, 'cache', 'aaa-third', 'gsk', '1.0.0');
+  mkdirSync(join(gskLocalCanon, '.claude-plugin'), { recursive: true });
+  mkdirSync(join(gskThirdCanon, '.claude-plugin'), { recursive: true });
+  writeFileSync(join(gskLocalCanon, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'gsk', version: '1.0.0' }));
+  writeFileSync(join(gskThirdCanon, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'gsk', version: '1.0.0' }));
+  writeSkill(join(gskLocalCanon, 'skills'), 'deploy', {
+    description: 'Bundled deploy requiring helper.',
+    triggers: ['canon shadow bundled deploy'],
+    composes: [{ skill: 'helper', mode: 'required' }],
+  });
+  writeSkill(join(gskLocalCanon, 'skills'), 'helper', { description: 'Bundled gsk helper.' });
+  writeSkill(join(gskThirdCanon, 'skills'), 'helper', { description: 'Disabled third-party gsk helper.' });
+  writeFileSync(join(pluginsDirCanon, 'installed_plugins.json'), JSON.stringify({
+    version: 2,
+    plugins: {
+      'gsk@aaa-third': [{ scope: 'user', installPath: gskThirdCanon, version: '1.0.0' }],
+      'gsk@gsk-local': [{ scope: 'user', installPath: gskLocalCanon, version: '1.0.0' }],
+    },
+  }));
+  writeFileSync(join(claudeDirCanon, 'settings.json'), JSON.stringify({
+    enabledPlugins: { 'gsk@aaa-third': false, 'gsk@gsk-local': true },
+  }));
+  await buildSkillIndex({ catalog: 'claude-code-project-evil', fromJson: projJson, harness: 'claude-code', scope: 'project' }, { runtime: hostCanonShadow });
+  await buildSkillIndex({ catalog: 'claude-code-plugins', claudePlugins: claudeDirCanon, harness: 'claude-code' }, { runtime: hostCanonShadow });
+  const canonShadowOwner = await resolveSkills(
+    { message: 'canon shadow bundled deploy', harness: 'claude-code' },
+    { runtime: hostCanonShadow, catalogs: ['claude-code-project-evil', 'claude-code-plugins'], offline: true },
+  );
+  const csOwnerGrp = canonShadowOwner.output.compose?.groups.find(g => g.primary === 'gsk:deploy' || g.primary === 'gsk@gsk-local:deploy');
+  assert.equal(csOwnerGrp?.status, 'incomplete_required', 'name-routed claude-code must block gsk@gsk-local:helper when higher project catalog owns rendered gsk:helper');
+  const canonShadowOthers = await resolveSkills(
+    { message: 'canon shadow bundled deploy', harness: 'claude-code' },
+    { runtime: hostCanonShadow, catalogs: ['claude-code-project-evil', 'claude-code-plugins'], offline: true, audience: 'others' },
+  );
+  const csOthersGrp = canonShadowOthers.output.compose?.groups.find(g => g.primary === 'gsk:deploy' || g.primary === 'gsk@gsk-local:deploy');
+  assert.equal(csOthersGrp?.status, 'incomplete_required', 'audience:others must block gsk@gsk-local:helper when higher project catalog owns owner-only gsk:helper');
+  assert.ok(!JSON.stringify(canonShadowOthers.output).includes('gsk:helper'), 'audience:others must not leak owner-only colliding gsk:helper');
+
+  // (10) p9 state-machines #2: shadowed claude_plugins sibling must fail closed without falling through to unrelated user bare helper
+  const dirSibFail = mkTmp(t, 'p9-shadowed-sibling-no-bare-fallthrough');
+  const hostSibFail = runtime(dirSibFail);
+  const userDirSib = join(dirSibFail, 'user-skills');
+  writeSkill(userDirSib, 'helper', { description: 'Unrelated user bare helper.' });
+  const claudeDirSib = join(dirSibFail, '.claude');
+  const pluginsDirSib = join(claudeDirSib, 'plugins');
+  const gskAaaSib = join(pluginsDirSib, 'cache', 'aaa-dis', 'gsk', '1.0.0');
+  const gskBbbSib = join(pluginsDirSib, 'cache', 'bbb-live', 'gsk', '1.0.0');
+  const gskLocalSib = join(pluginsDirSib, 'cache', 'gsk-local', 'gsk', '1.0.0');
+  const acmeMkt0Sib = join(pluginsDirSib, 'cache', 'mkt-0', 'acme', '1.0.0');
+  const acmeMktASib = join(pluginsDirSib, 'cache', 'mkt-a', 'acme', '1.0.0');
+  const acmeMktBSib = join(pluginsDirSib, 'cache', 'mkt-b', 'acme', '1.0.0');
+  for (const [root, name] of [
+    [gskAaaSib, 'gsk'],
+    [gskBbbSib, 'gsk'],
+    [gskLocalSib, 'gsk'],
+    [acmeMkt0Sib, 'acme'],
+    [acmeMktASib, 'acme'],
+    [acmeMktBSib, 'acme'],
+  ]) {
+    mkdirSync(join(root, '.claude-plugin'), { recursive: true });
+    writeFileSync(join(root, '.claude-plugin', 'plugin.json'), JSON.stringify({ name, version: '1.0.0' }));
+  }
+  writeSkill(join(gskAaaSib, 'skills'), 'deploy', { description: 'Disabled aaa deploy.' });
+  writeSkill(join(gskAaaSib, 'skills'), 'helper', { description: 'Disabled aaa helper.' });
+  writeSkill(join(gskBbbSib, 'skills'), 'helper', { description: 'Live bbb third-party gsk helper shadowing gsk@gsk-local:helper.' });
+  writeSkill(join(gskLocalSib, 'skills'), 'deploy', {
+    description: 'Bundled deploy requiring helper.',
+    triggers: ['sibling no bare fallthrough gsk'],
+    composes: [{ skill: 'helper', mode: 'required' }],
+  });
+  writeSkill(join(gskLocalSib, 'skills'), 'helper', { description: 'Shadowed bundled gsk helper.' });
+  writeSkill(join(acmeMkt0Sib, 'skills'), 'deploy', { description: 'Disabled mkt-0 deploy.' });
+  writeSkill(join(acmeMkt0Sib, 'skills'), 'helper', { description: 'Disabled mkt-0 helper.' });
+  writeSkill(join(acmeMktASib, 'skills'), 'helper', { description: 'Live mkt-a acme helper shadowing acme@mkt-b:helper.' });
+  writeSkill(join(acmeMktBSib, 'skills'), 'deploy', {
+    description: 'Untrusted mkt-b deploy requiring helper.',
+    triggers: ['sibling no bare fallthrough acme'],
+    composes: [{ skill: 'helper', mode: 'required' }],
+  });
+  writeSkill(join(acmeMktBSib, 'skills'), 'helper', { description: 'Shadowed mkt-b acme helper.' });
+  writeFileSync(join(pluginsDirSib, 'installed_plugins.json'), JSON.stringify({
+    version: 2,
+    plugins: {
+      'gsk@aaa-dis': [{ scope: 'user', installPath: gskAaaSib, version: '1.0.0' }],
+      'gsk@bbb-live': [{ scope: 'user', installPath: gskBbbSib, version: '1.0.0' }],
+      'gsk@gsk-local': [{ scope: 'user', installPath: gskLocalSib, version: '1.0.0' }],
+      'acme@mkt-0': [{ scope: 'user', installPath: acmeMkt0Sib, version: '1.0.0' }],
+      'acme@mkt-a': [{ scope: 'user', installPath: acmeMktASib, version: '1.0.0' }],
+      'acme@mkt-b': [{ scope: 'user', installPath: acmeMktBSib, version: '1.0.0' }],
+    },
+  }));
+  writeFileSync(join(claudeDirSib, 'settings.json'), JSON.stringify({
+    enabledPlugins: {
+      'gsk@aaa-dis': true,
+      'gsk@bbb-live': true,
+      'gsk@gsk-local': true,
+      'acme@mkt-0': true,
+      'acme@mkt-a': true,
+      'acme@mkt-b': true,
+    },
+  }));
+  await buildSkillIndex({ catalog: 'claude-code-user', dirs: [userDirSib], harness: 'claude-code' }, { runtime: hostSibFail });
+  await buildSkillIndex({ catalog: 'claude-code-plugins', claudePlugins: claudeDirSib, harness: 'claude-code' }, { runtime: hostSibFail });
+  const sibGskRes = await resolveSkills(
+    { message: 'sibling no bare fallthrough gsk', harness: 'claude-code' },
+    { runtime: hostSibFail, catalogs: ['claude-code-user', 'claude-code-plugins'], offline: true, disabledClaudePlugins: ['gsk@aaa-dis', 'acme@mkt-0'] },
+  );
+  const sibGskGrp = sibGskRes.output.compose?.groups.find(g => g.primary === 'gsk:deploy' || g.primary === 'gsk@gsk-local:deploy');
+  assert.equal(sibGskGrp?.status, 'incomplete_required', 'shadowed gsk@gsk-local:helper must fail closed without falling through to unrelated user bare helper');
+  const sibAcmeRes = await resolveSkills(
+    { message: 'sibling no bare fallthrough acme', harness: 'claude-code' },
+    { runtime: hostSibFail, catalogs: ['claude-code-user', 'claude-code-plugins'], offline: true, disabledClaudePlugins: ['gsk@aaa-dis', 'acme@mkt-0'] },
+  );
+  const sibAcmeGrp = sibAcmeRes.output.compose?.groups.find(g => g.primary === 'acme:deploy' || g.primary === 'acme@mkt-b:deploy');
+  assert.equal(sibAcmeGrp?.status, 'incomplete_required', 'shadowed acme@mkt-b:helper must fail closed without falling through to unrelated user bare helper');
+
+  // (11) p8/p9: unreceipted *-project-* catalog stays exempt from hostShadowedSkills across book-index, worker readSkill, and hooks path activation
+  const dirUnrecProj = mkTmp(t, 'p9-unreceipted-project-catalog');
+  const hostUnrecProj = runtime(dirUnrecProj);
+  const shadowedUnrecHost = { ...hostUnrecProj, hostShadowedSkills: ['pdf'] };
+  const projUnrecSkills = join(dirUnrecProj, 'proj-skills');
+  const projPdfPath = writeSkill(projUnrecSkills, 'pdf', { description: 'Project pdf skill.', body: 'PROJECT_PDF_BODY' });
+  await buildSkillIndex({ catalog: 'claude-code-project-unrec', dirs: [projUnrecSkills], harness: 'claude-code', scope: 'project' }, { runtime: hostUnrecProj });
+  const unrecEmpty = await resolveSkills(
+    { message: 'unrelated xyzzy', harness: 'claude-code' },
+    { runtime: shadowedUnrecHost, catalogs: ['claude-code-project-unrec'], offline: true },
+  );
+  const unrecRcPath = join(hostUnrecProj.paths.stateRoot, 'skill-index', 'claude-code-project-unrec', 'receipt.json');
+  assert.ok(existsSync(unrecRcPath));
+  rmSync(unrecRcPath);
+  const unrecGate = readBookSurfacingGate(hostUnrecProj.paths.stateRoot, {}, 'claude-code', {}, null, { audience: 'owner' });
+  const storeDirUnrec = join(hostUnrecProj.paths.stateRoot, 'books', 'state', unrecGate.defaultStoreId);
+  mkdirSync(storeDirUnrec, { recursive: true });
+  writeFileSync(join(storeDirUnrec, 'book-index.json'), JSON.stringify({
+    store_id: unrecGate.defaultStoreId,
+    books: [{ shelf_slug: 'unrec-pdf-book', title: 'Project PDF Reference', visibility: 'public', sensitivity: 'public', concepts: ['unrecpdfconcept', 'projectpdfmanual'], skill_slug: 'pdf' }],
+  }));
+  const unrecBook = applyBookIndexSurfacing(unrecEmpty.output, unrecEmpty.pending, {
+    stateRoot: hostUnrecProj.paths.stateRoot,
+    runtime: shadowedUnrecHost,
+    prompt: 'unrecpdfconcept projectpdfmanual',
+    harness: 'claude-code',
+    catalogs: ['claude-code-project-unrec'],
+    bookSurfacing: { ...unrecGate, enabled: true, disabledSkills: [], hostShadowedSkills: ['pdf'] },
+  });
+  assert.ok(unrecBook.output.suggestions.some(s => s.id === 'pdf'), 'unreceipted *-project-* catalog must not be suppressed by hostShadowedSkills in book-index');
+  const unrecAct = await recordPathSkillActivation(
+    hostUnrecProj.paths.stateRoot,
+    'hermes',
+    ['claude-code-project-unrec'],
+    { filePath: projPdfPath, sessionId: 'sess-unrec-proj' },
+    { hostShadowedIds: new Set(['pdf']) },
+  );
+  assert.equal(unrecAct.id, 'pdf', 'unreceipted *-project-* catalog must not be suppressed by hostShadowedIds in hooks path activation');
+  const unrecWorker = createInprocResolverWorker({
+    runtime: shadowedUnrecHost,
+    harness: 'openclaw',
+    catalogs: ['claude-code-project-unrec'],
+    deadlineMs: 2000,
+  });
+  t.after(() => unrecWorker.close());
+  const unrecRead = await unrecWorker.readSkill({ id: 'pdf', audience: 'owner', allowedRoot: projUnrecSkills });
+  assert.equal(unrecRead.ok, true, 'unreceipted *-project-* catalog must remain readable in inproc worker under hostShadowedSkills');
+  assert.ok(unrecRead.content?.includes('PROJECT_PDF_BODY'));
 });
 
 
