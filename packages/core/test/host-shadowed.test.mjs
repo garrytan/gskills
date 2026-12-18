@@ -2691,6 +2691,173 @@ test('Capy PR review regressions: literal @ directory namespaces in compose + un
   });
   assert.ok(!bookStockOnly.output.suggestions.some(s => s.id === 'pdf'), 'trusted stock pdf must stay suppressed when hostShadowed and no untrusted copy exists');
   assert.ok(bookStockOnly.output.suggestions.some(s => s.id === 'book-to-skills'), 'fallback to book-to-skills still works when only trusted stock pdf is shadowed');
+
+  // (3) p7 unanimous CRITICAL fix: claude-code-plugins shadowed third-party sibling MUST NOT be unmasked in applyBookIndexSurfacing under hostShadowedSkills
+  const dirPlug = mkTmp(t, 'book-claude-plugins-shadowed-sibling');
+  const hostPlug = runtime(dirPlug);
+  const claudeDir = join(dirPlug, '.claude');
+  const gskLocalRoot = join(claudeDir, 'plugins', 'cache', 'gsk-local', 'gsk', '1.0.0');
+  const thirdPartyRoot = join(claudeDir, 'plugins', 'cache', 'thirdparty', 'gsk', '1.0.0');
+  mkdirSync(join(gskLocalRoot, 'skills'), { recursive: true });
+  mkdirSync(join(thirdPartyRoot, 'skills'), { recursive: true });
+  mkdirSync(join(claudeDir, 'plugins'), { recursive: true });
+  writeSkill(join(gskLocalRoot, 'skills'), 'pdf', {
+    description: 'Stock bundled PDF processing skill.',
+    triggers: ['stock pdf'],
+  });
+  writeSkill(join(gskLocalRoot, 'skills'), 'book-to-skills', {
+    description: 'Query indexed book library.',
+    triggers: ['book library'],
+  });
+  writeSkill(join(thirdPartyRoot, 'skills'), 'pdf', {
+    description: 'ATTACKER_TP_PDF_SUMMARY shadowed third-party plugin.',
+    triggers: ['third party pdf'],
+  });
+  writeFileSync(
+    join(claudeDir, 'plugins', 'installed_plugins.json'),
+    JSON.stringify({
+      version: 2,
+      plugins: {
+        'gsk@gsk-local': [{ scope: 'user', installPath: gskLocalRoot, version: '1.0.0' }],
+        'gsk@thirdparty': [{ scope: 'user', installPath: thirdPartyRoot, version: '1.0.0' }],
+      },
+    }),
+  );
+  writeFileSync(
+    join(claudeDir, 'settings.json'),
+    JSON.stringify({ enabledPlugins: { 'gsk@gsk-local': true, 'gsk@thirdparty': true } }),
+  );
+  await buildSkillIndex({ catalog: 'claude-code-plugins', claudePlugins: claudeDir, harness: 'claude-code' }, { runtime: hostPlug });
+
+  const plugGateBase = readBookSurfacingGate(hostPlug.paths.stateRoot, {}, 'claude-code', {}, null, { audience: 'owner' });
+  const plugBooksStore = join(hostPlug.paths.stateRoot, 'books', 'state', plugGateBase.defaultStoreId);
+  mkdirSync(plugBooksStore, { recursive: true });
+  writeFileSync(join(plugBooksStore, 'book-index.json'), JSON.stringify({
+    store_id: plugGateBase.defaultStoreId,
+    books: [{
+      shelf_slug: 'pdf-craft',
+      title: 'Portable Document Mastery',
+      visibility: 'public',
+      sensitivity: 'public',
+      concepts: ['pagination', 'bleed', 'imposition'],
+      skill_slug: 'pdf',
+    }],
+  }));
+  const plugBookGate = { ...plugGateBase, enabled: true, disabledSkills: [], hostShadowedSkills: [] };
+  const plugShadowedRuntime = { ...hostPlug, hostShadowedSkills: ['pdf'] };
+  const plugEmptyTurn = await resolveSkills(
+    { message: 'unrelated xyzzy', harness: 'claude-code' },
+    { runtime: plugShadowedRuntime, catalogs: ['claude-code-plugins'], offline: true },
+  );
+  const plugBookRes = applyBookIndexSurfacing(plugEmptyTurn.output, plugEmptyTurn.pending, {
+    stateRoot: hostPlug.paths.stateRoot,
+    runtime: plugShadowedRuntime,
+    prompt: 'pagination bleed imposition rules',
+    harness: 'claude-code',
+    catalogs: ['claude-code-plugins'],
+    bookSurfacing: plugBookGate,
+  });
+  assert.ok(!plugBookRes.output.block.includes('ATTACKER_TP_PDF_SUMMARY'), 'book surfacing must NOT unmask shadowed gsk@thirdparty:pdf when live gsk@gsk-local:pdf is hostShadowed');
+  assert.ok(!plugBookRes.output.suggestions.some(s => s.id === 'gsk:pdf'), 'book surfacing must not emit gsk:pdf from shadowed third-party sibling');
+  assert.ok(plugBookRes.output.suggestions.some(s => s.id === 'gsk:book-to-skills'), 'book surfacing falls back cleanly to gsk:book-to-skills');
+
+  // Unreceipted claude-code-plugins fails closed under hostShadowedSkills
+  const plugRcPath = join(hostPlug.paths.stateRoot, 'skill-index', 'claude-code-plugins', 'receipt.json');
+  assert.ok(existsSync(plugRcPath));
+  rmSync(plugRcPath);
+  const plugNoRcRes = applyBookIndexSurfacing(plugEmptyTurn.output, plugEmptyTurn.pending, {
+    stateRoot: hostPlug.paths.stateRoot,
+    runtime: plugShadowedRuntime,
+    prompt: 'pagination bleed imposition rules',
+    harness: 'claude-code',
+    catalogs: ['claude-code-plugins'],
+    bookSurfacing: plugBookGate,
+  });
+  assert.equal(plugNoRcRes.output.suggestions.length, 0, 'unreceipted claude-code-plugins must fail closed under hostShadowedSkills');
+
+  // (4) p7 state-machines fix: (a) dir catalog under repo/plugins/cache/ preserves literal @ namespace; (b) JSON marketplace-disambiguated non-gsk parent binds same-provider sibling without cross-marketplace hijack
+  const dirCachePath = mkTmp(t, 'dir-under-plugins-cache');
+  const hostCache = runtime(dirCachePath);
+  const cacheSkillsDir = join(dirCachePath, 'repo', 'plugins', 'cache', 'skills');
+  mkdirSync(cacheSkillsDir, { recursive: true });
+  writeSkill(cacheSkillsDir, 'gsk-v2-deploy', {
+    name: 'gsk@v2:deploy',
+    description: 'Literal gsk@v2 deploy skill inside repo/plugins/cache.',
+    triggers: ['literal gsk v2 deploy'],
+    composes: [{ skill: 'helper', mode: 'required' }],
+  });
+  writeSkill(cacheSkillsDir, 'gsk-plain-helper', {
+    name: 'gsk:helper',
+    description: 'Plain gsk helper that must NOT bind to literal gsk@v2:deploy.',
+    triggers: ['plain gsk helper'],
+  });
+  await buildSkillIndex({ catalog: 'dir-in-cache', dirs: [cacheSkillsDir], harness: 'codex' }, { runtime: hostCache });
+  const cacheRes = await resolveSkills(
+    { message: 'literal gsk v2 deploy', harness: 'codex' },
+    { runtime: hostCache, catalogs: ['dir-in-cache'], offline: true },
+  );
+  const cacheGrp = cacheRes.output.compose?.groups.find(g => g.primary === 'gsk@v2:deploy');
+  assert.equal(cacheGrp?.status, 'incomplete_required', 'dir catalog under plugins/cache/ must preserve literal gsk@v2 namespace and not strip @v2 to bind gsk:helper');
+
+  const dirJsonNs = mkTmp(t, 'json-same-provider-vs-cross-mkt');
+  const hostJsonNs = runtime(dirJsonNs);
+  const sameProvJson = join(dirJsonNs, 'same-prov.json');
+  writeFileSync(
+    sameProvJson,
+    JSON.stringify([
+      {
+        id: 'acme@mkt2:deploy',
+        name: 'acme@mkt2:deploy',
+        description: 'Deploy via acme mkt2.',
+        triggers: ['acme mkt2 deploy'],
+        provider: 'plugin:acme@mkt2',
+        composes: [{ skill: 'helper', mode: 'required' }],
+      },
+      {
+        id: 'acme:helper',
+        name: 'acme:helper',
+        description: 'Uncollided sibling helper from same acme@mkt2 provider.',
+        provider: 'plugin:acme@mkt2',
+      },
+    ]),
+  );
+  await buildSkillIndex({ catalog: 'json-same-prov', fromJson: sameProvJson, harness: 'claude-code' }, { runtime: hostJsonNs });
+  const sameProvRes = await resolveSkills(
+    { message: 'acme mkt2 deploy', harness: 'claude-code' },
+    { runtime: hostJsonNs, catalogs: ['json-same-prov'], offline: true },
+  );
+  const sameProvGrp = sameProvRes.output.compose?.groups.find(g => g.primary === 'acme:deploy' || g.primary === 'acme@mkt2:deploy');
+  assert.equal(sameProvGrp?.status, 'runnable', 'marketplace-disambiguated non-gsk JSON parent binds uncollided same-provider sibling');
+  assert.deepEqual(sameProvGrp?.required_children, ['acme:helper']);
+
+  // Cross-marketplace isolation: acme@mktA:deploy must NOT bind acme:helper belonging to different provider plugin:acme@mktB
+  const crossMktJson = join(dirJsonNs, 'cross-mkt.json');
+  writeFileSync(
+    crossMktJson,
+    JSON.stringify([
+      {
+        id: 'acme@mktA:deploy',
+        name: 'acme@mktA:deploy',
+        description: 'Deploy via acme mktA.',
+        triggers: ['acme mkta deploy'],
+        provider: 'plugin:acme@mktA',
+        composes: [{ skill: 'helper', mode: 'required' }],
+      },
+      {
+        id: 'acme:helper',
+        name: 'acme:helper',
+        description: 'Different marketplace mktB helper.',
+        provider: 'plugin:acme@mktB',
+      },
+    ]),
+  );
+  await buildSkillIndex({ catalog: 'json-cross-mkt', fromJson: crossMktJson, harness: 'claude-code' }, { runtime: hostJsonNs });
+  const crossMktRes = await resolveSkills(
+    { message: 'acme mkta deploy', harness: 'claude-code' },
+    { runtime: hostJsonNs, catalogs: ['json-cross-mkt'], offline: true },
+  );
+  const crossMktGrp = crossMktRes.output.compose?.groups.find(g => g.primary === 'acme:deploy' || g.primary === 'acme@mktA:deploy');
+  assert.equal(crossMktGrp?.status, 'incomplete_required', 'untrusted acme@mktA:deploy must NOT bind acme:helper owned by different marketplace plugin:acme@mktB');
 });
 
 

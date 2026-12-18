@@ -123,6 +123,7 @@ export function renderPinnedBlock(pins: readonly Pin[], opts: { harness?: string
     }
     const raw = rawNsOf(id);
     if (!raw) return undefined;
+    if (opts.canonicalIds !== undefined) return raw;
     const at = raw.indexOf('@');
     return at > 0 ? raw.slice(0, at) : raw;
   };

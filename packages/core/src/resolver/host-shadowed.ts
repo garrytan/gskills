@@ -33,7 +33,11 @@ export function namespaceOf(
     catalog?.receipt.catalog.source.kind === 'claude_plugins'
     || meta.prov === 'bundled:gsk'
     || Boolean(meta.prov?.startsWith('plugin:'))
-    || Boolean(meta.path && /(?:^|\/)plugins\/(?:cache|marketplaces)\//.test(meta.path.replace(/\\/g, '/')));
+    || Boolean(
+      (!catalog || catalog.receipt.catalog.source.kind === 'json')
+      && meta.path
+      && /(?:^|\/)plugins\/(?:cache|marketplaces)\//.test(meta.path.replace(/\\/g, '/')),
+    );
   if (isMarketplaceDisambiguated) {
     const at = raw.indexOf('@');
     if (at > 0) return raw.slice(0, at);
@@ -136,8 +140,10 @@ export function isHostShadowedId(
   if (checkOne(id)) return true;
   const mappedCanon = canonicalIds?.get(id);
   if (mappedCanon && checkOne(mappedCanon)) return true;
-  const parsedCanon = canonicalPluginSkillId({ id, name: '' });
-  if (parsedCanon && parsedCanon !== mappedCanon && checkOne(parsedCanon)) return true;
+  if (canonicalIds === undefined) {
+    const parsedCanon = canonicalPluginSkillId({ id, name: '' });
+    if (parsedCanon && checkOne(parsedCanon)) return true;
+  }
   return false;
 }
 

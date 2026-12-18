@@ -323,7 +323,7 @@ export function bindComposeTarget(
   const rawParentNs = parentMeta.ns || (parentMeta.id.indexOf(':') > 0 ? parentMeta.id.slice(0, parentMeta.id.indexOf(':')) : undefined);
   const parentNs = namespaceOf(parentMeta, parentCatalog);
   const parentTrust = parentCatalog ? classifySkillTrust(parentMeta, parentCatalog) : null;
-  const sameNsCandidates = rawParentNs && parentNs && rawParentNs !== parentNs && (parentTrust?.trusted || parentNs === 'gsk')
+  const sameNsCandidates = rawParentNs && parentNs && rawParentNs !== parentNs
     ? [rawParentNs, parentNs]
     : rawParentNs
       ? [rawParentNs]
@@ -395,9 +395,14 @@ export function bindComposeTarget(
     }
   }
 
-  // (a) Same-namespace binding when parent is namespaced (prefer exact marketplace/literal ns first)
+  // (a) Same-namespace binding when parent is namespaced (prefer exact marketplace/literal ns first;
+  // when falling back to stripped marketplace ns for an untrusted parent, require matching provider so
+  // acme@mktA never hijacks acme@mktB while uncollided same-provider siblings still bind).
   for (const nsCandidate of sameNsCandidates) {
-    const sameNs = findExactInLoaded(loaded, `${nsCandidate}:${ref}`, check, undefined, isDisabledPluginDoc);
+    const filter = nsCandidate !== rawParentNs && parentTrust && !parentTrust.trusted
+      ? (t: BoundTarget) => classifySkillTrust(t.meta, t.catalog).provider === parentTrust.provider
+      : undefined;
+    const sameNs = findExactInLoaded(loaded, `${nsCandidate}:${ref}`, check, filter, isDisabledPluginDoc);
     if (sameNs) return { ok: true, target: sameNs };
   }
 
@@ -884,7 +889,7 @@ function expandSinglePrimary(
     }
     if (isReq) {
       const fix = ue.reason === 'compose_host_shadowed'
-        ? composeHostShadowedFix(ue.rawRef, { stockInstalled: ue.shadowStockInstalled, catalog: ue.shadowCatalog, cliPrefix: opts.rebuildCommandPrefix, parent: rootId })
+        ? composeHostShadowedFix(ue.rawRef, { stockInstalled: ue.shadowStockInstalled, catalog: ue.shadowCatalog, cliPrefix: opts.rebuildCommandPrefix, parent: basePrimaryLine.id })
         : composeFixFor(ue.reason, ue.rawRef, ue.replacedBy);
       diagnostics.push({ code: ue.reason, parent: rootId, child: ue.rawRef, fix });
       if (PERMANENT_COMPOSE_DEFECTS.has(ue.reason)) {

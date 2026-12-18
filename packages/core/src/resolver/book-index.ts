@@ -29,7 +29,7 @@ import {
   type Harness,
 } from './block.js';
 import { readReceipt } from './catalog-files.js';
-import { canonicalPluginSkillId, createDisabledClaudePluginChecker, displayPluginSkillId, expandStockSkillIds, findLiveDocInCatalog } from './sources.js';
+import { canonicalPluginSkillId, createDisabledClaudePluginChecker, displayPluginSkillId, expandStockSkillIds, findLiveDocInCatalog, isShadowedByLivePluginSibling } from './sources.js';
 import { isHostShadowedId, isTrustedHostShadowedSkill } from './host-shadowed.js';
 import { queryTermsWithIntent, stripNegatedClauses } from './tokenize.js';
 import {
@@ -814,7 +814,8 @@ function openCatalogsAndLookupSkills(
     const isDisabledPluginDoc = createDisabledClaudePluginChecker(views, disabledClaudePlugins);
     const isSkippedDoc = (c: number, doc: number): boolean =>
       Boolean(isDisabledPluginDoc?.(c, doc))
-      || Boolean(hostShadowed?.size && isTrustedHostShadowedSkill(views[c]!.ix.meta(doc), views[c]!, hostShadowed));
+      || Boolean(hostShadowed?.size && isTrustedHostShadowedSkill(views[c]!.ix.meta(doc), views[c]!, hostShadowed))
+      || isShadowedByLivePluginSibling(views[c]!, c, doc, isDisabledPluginDoc, checkDeadline);
     for (const entry of openedEntries) {
       const { catalog, reader, receipt, viewIndex, namesOnly } = entry;
       const singleView = viewIndex >= 0 ? views[viewIndex]! : null;
@@ -825,12 +826,14 @@ function openCatalogsAndLookupSkills(
             ? findLiveDocInCatalog(singleView, viewIndex, probeId, isSkippedDoc, checkDeadline)
             : reader.docOfId(probeId);
           if (doc < 0) continue;
-          if (!receipt && catalog === CLAUDE_PLUGINS_CATALOG && disabledClaudePlugins?.length) continue;
+          if (!receipt && catalog === CLAUDE_PLUGINS_CATALOG && (disabledClaudePlugins?.length || hostShadowed?.size)) continue;
           const m = reader.meta(doc);
           if (m.dep) continue;
           if (audience === 'others' && m.aud) continue;
           if (hostShadowed?.size && !singleView) {
-            const isUnreceiptedProject = catalog !== CLAUDE_PLUGINS_CATALOG && catalog.includes('-project-');
+            const isUnreceiptedProject =
+              catalog !== CLAUDE_PLUGINS_CATALOG
+              && /^(?:claude-code|codex|pi|cursor|gemini|muse|hermes|openclaw|gbrain)-project-/.test(catalog);
             if (!isUnreceiptedProject && isTrustedHostShadowedSkill(m, null, hostShadowed, [probeId])) {
               continue;
             }
