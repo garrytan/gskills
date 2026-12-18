@@ -221,7 +221,7 @@ export function extractSelectorCandidates(text: string): string[] {
     seen.add(tok);
     list.push(tok);
   };
-  const lead = /^(?:|[\s,;—–.!?:\-]*[\s,;—–!?:\-])\/([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)(?!\/)/u.exec(text);
+  const lead = /^(?:|[\s,;—–.!?:\-]*[\s,;—–!?:\-])\/([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)(?![\p{L}\p{N}_:@.\/\\-])/u.exec(text);
   if (lead) push(sigil, sigilSeen, clean(lead[1]).tok);
   const trimmedUse = trimStandaloneUse(text);
   const standaloneUse = /^(?:please\s+)?use\s+([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)$/u.exec(trimmedUse);

@@ -52,7 +52,7 @@ import {
 import { readHeadRegular } from './fsutil.js';
 import { IndexReader } from './index-format.js';
 import { catalogFile, CLAUDE_PLUGINS_CATALOG } from './paths.js';
-import { extractProhibitedSkillIds, MATCH_STRENGTHS, RESUGGEST_AFTER_TURNS, type MatchStrength, type Suggestion, type TurnOutput } from './resolve.js';
+import { capUtf8, extractProhibitedSkillIds, MATCH_STRENGTHS, MESSAGE_CAP_BYTES, RESUGGEST_AFTER_TURNS, type MatchStrength, type Suggestion, type TurnOutput } from './resolve.js';
 import { freshState, loadSession, type TurnDelta } from './session.js';
 import { lexTerms } from './tokenize.js';
 
@@ -1013,10 +1013,11 @@ export function applyBookIndexSurfacing(
       }
     }
 
-    // Mirror resolveSkills negation stripping: never surface a book for a pure prohibition or prohibited skill.
-    const { text: positivePrompt, prohibited: prohibitedNegations } = stripNegatedClausesDetailed(params.prompt);
+    // Mirror resolveSkills message cap & negation stripping: never stall on uncapped whitespace or surface a book for a pure prohibition.
+    const boundedPrompt = capUtf8(params.prompt, MESSAGE_CAP_BYTES);
+    const { text: positivePrompt, prohibited: prohibitedNegations } = stripNegatedClausesDetailed(boundedPrompt);
     const positiveTerms = queryTermsWithIntent(positivePrompt).terms;
-    if (positivePrompt !== params.prompt && positiveTerms.length === 0 && !/[$@\/][\p{L}\p{N}]/u.test(positivePrompt)) {
+    if (positivePrompt !== boundedPrompt && positiveTerms.length === 0 && !/[$@\/][\p{L}\p{N}]/u.test(positivePrompt)) {
       return { output: out, pending };
     }
     // Check depth-0 prohibitions across ALL opened catalogs (receipted and unreceipted) without
@@ -1052,20 +1053,24 @@ export function applyBookIndexSurfacing(
     ]) {
       if (typeof s === 'string' && s.trim()) matchDisabled.add(stripSkillPrefix(s));
     }
+    let availableForMatch: ReadonlyMap<string, CatalogSkillInfo> = opened.found;
     if (prohibitedIds.size > 0) {
-      for (const info of opened.found.values()) {
+      const filtered = new Map<string, CatalogSkillInfo>();
+      for (const [key, info] of opened.found.entries()) {
         const rawId = info.readerIndex !== undefined && info.docIndex !== undefined
           ? opened.readers[info.readerIndex]?.meta(info.docIndex).id
           : undefined;
         if ((rawId && prohibitedIds.has(rawId)) || prohibitedIds.has(info.id)) {
-          matchDisabled.add(stripSkillPrefix(info.id));
+          continue;
         }
+        filtered.set(key, info);
       }
+      availableForMatch = filtered;
     }
     const match = matchBookIndex(positivePrompt, index, {
       defaultStoreId: bookSurfacing.defaultStoreId,
       disabledSkills: [...matchDisabled],
-      availableSkills: opened.found,
+      availableSkills: availableForMatch,
       requireStrong,
       checkDeadline,
     });

@@ -152,7 +152,7 @@ const NEG_POS_ACTION = 'use|run|invoke|load|build|fix|write|create|generate|rend
 const NEG_GOAL_VERB = 'turn|convert|make|build|create|generate|render|export|compile|format|produce|transform|draft|write|summarize|summarise|extract|parse|read|process|save|analyze|analyse';
 // Never consume \r or \n inside a prohibition clause: a line break always terminates the clause.
 const NEG_CHAIN_OPEN = "(?:do\\s+not|don['’]t|never|no\\s+need\\s+to|avoid|without|skip|rather\\s+than|instead\\s+of)";
-const NEG_CLAUSE_TAIL = `(?:[^!?;—–\\r\\n,.(\\s]+|[ \\t]+(?!(?:but|instead|however|just|when|while|${NEG_CHAIN_OPEN})\\b|(?:and|then)[ \\t]+(?:(?:${NEG_POS_ACTION}|${NEG_CHAIN_OPEN})\\b|[\`"'‘’“”]?[$@\\/][\\p{L}\\p{N}])|to[ \\t]+(?:${NEG_GOAL_VERB})\\b|\\([ \\t]*not\\b)|,(?![ \\t]*(?:and|but|so|then|not|${NEG_POS_ACTION}|${NEG_CHAIN_OPEN})\\b)|\\((?![ \\t]*not\\b)|\\.(?!\\s|$))*`;
+const NEG_CLAUSE_TAIL = `(?:[^!?;:—–\\r\\n,.()\\s]+|[ \\t]+(?!(?:but|instead|however|otherwise|else|unless|just|when|while|${NEG_CHAIN_OPEN})\\b|(?:and|then)[ \\t]+(?:(?:${NEG_POS_ACTION}|${NEG_CHAIN_OPEN})\\b|[\`"'‘’“”]?[$@\\/][\\p{L}\\p{N}])|to[ \\t]+(?:${NEG_GOAL_VERB})\\b)|,(?![ \\t]*(?:and|but|so|then|not|otherwise|else|unless|${NEG_POS_ACTION}|${NEG_CHAIN_OPEN})\\b)|[:.](?!\\s|$))*`;
 const IMPERATIVE_NEG_RE = new RegExp(
   `(?<![A-Za-z])([A-Za-z]+[ \\t]+)?\\b(?:do\\s+not|don['’]t|never|no\\s+need\\s+to)\\s+(?:(?:ever|also|automatically|silently|directly)\\s+)?(?:(?:modif(?:y|ying)|touch(?:ing)?|edit(?:ing)?|chang(?:e|ing)|updat(?:e|ing)|rewrit(?:e|ing)|writ(?:e|ing)|creat(?:e|ing)|generat(?:e|ing)|render(?:ing)?|build(?:ing)?|export(?:ing)?|produc(?:e|ing)|mak(?:e|ing)|us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?|open(?:ing)?|send(?:ing)?|publish(?:ing)?|install(?:ing)?|commit(?:ting)?|alter(?:ing)?|refactor(?:ing)?|format(?:ting)?|redraw(?:ing)?|add(?:ing)?|delet(?:e|ing)|remov(?:e|ing)|convert(?:ing)?|compil(?:e|ing)|deploy(?:ing)?|push(?:ing)?|print(?:ing)?|draw(?:ing)?|patch(?:ing)?|rebuild(?:ing)?|migrat(?:e|ing)|regenerat(?:e|ing)|overwrit(?:e|ing)|mutat(?:e|ing)|apply(?:ing)?|enable|activate|suggest|recommend|mention)\\b|[\`"'‘’“”]?[$@\\/][\\p{L}\\p{N}][\\p{L}\\p{N}:_@.-]*)${NEG_CLAUSE_TAIL}`,
   'giu',
@@ -177,17 +177,17 @@ const SKILL_TARGET_FOLLOW =
   + '|‘[\\p{L}\\p{N}_:@.-]{2,128}’'
   + ')';
 const CONTRAST_ALT_RE = new RegExp(
-  `\\b(?:rather\\s+than|instead\\s+of)\\s+(?!(?:just\\s+)?(?!using\\b|invoking\\b|(?:running|loading|calling|triggering)\\b(?=${SKILL_TARGET_FOLLOW}))[a-z]+ing(?=$|[\\s,;.!?])(?![ \\t]+skills?\\b)|(?:on|in|at|by|for|from|with|to|of|under|over|about|into|through)\\b|[^\\s:]+:(?=\\s|$))${CONTRAST_TAIL}`,
+  `\\b(?:rather\\s+than|instead\\s+of)\\s+(?!\\s|(?:just\\s+)?(?!using\\b|invoking\\b|(?:running|loading|calling|triggering)\\b(?=${SKILL_TARGET_FOLLOW}))[a-z]+ing(?=$|[\\s,;.!?])(?![ \\t]+skills?\\b)|(?:on|in|at|by|for|from|with|to|of|under|over|about|into|through)\\b|[^\\s:]+:(?=\\s|$))${CONTRAST_TAIL}`,
   'giu',
 );
 const BARE_CONTRAST_SKIP = 'only|just|merely|simply|necessarily|yet|even|sure|because|if|when|while|unless|until|since|though|although|that|whether|why|how|what|where|working|found|returning|matching|compiling|passing|failing';
 const BARE_CONTRAST_GUARD = `(?:(?:${BARE_CONTRAST_SKIP})\\b|(?:running|loading)\\b(?!${SKILL_TARGET_FOLLOW}))`;
 const BARE_CONTRAST_RE = new RegExp(
-  `[ \\t]*[,;—–][ \\t]*not\\s+(?!${BARE_CONTRAST_GUARD})${CONTRAST_TAIL}`,
+  `[,;—–][ \\t]*not\\s+(?!\\s|${BARE_CONTRAST_GUARD})${CONTRAST_TAIL}`,
   'giu',
 );
 const PAREN_CONTRAST_RE = new RegExp(
-  `[ \\t]*\\([ \\t]*not\\s+(?!${BARE_CONTRAST_GUARD})[^)\\r\\n]{1,120}\\)`,
+  `\\([ \\t]*not\\s+(?!\\s|${BARE_CONTRAST_GUARD})[^)\\r\\n]{1,120}\\)`,
   'giu',
 );
 

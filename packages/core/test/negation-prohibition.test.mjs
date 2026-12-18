@@ -1440,3 +1440,256 @@ test('A10 Pass-2 hardening: foreign marketplace isolation, non-gsk-local book de
   });
   assert.equal(rBookZProhib.output.suggestions.length, 0, 'explicitly prohibiting disambiguated gsk@zzz-other:foundry-guide must suppress depth-0 book suggestion');
 });
+
+test('A10 Step-11 hardening: ReDoS whitespace cap, path-in-negation guard, paren/colon/conditional clause bounds, skill-noun chains, non-prohibited mention preservation, marketplace override, and book-index personal-skill isolation', async (t) => {
+  const { dir, skillsDir } = linkDefaultStandaloneCatalog(t);
+  const rt = runtime(dir);
+  await buildSkillIndex({ catalog: 'standalone', dirs: [skillsDir], harness: 'codex' }, { runtime: rt });
+
+  // 1. outside-voice#1: non-prohibited skill mentioned inside a prohibition clause is NOT banned
+  for (const [message, mustContain, mustExclude] of [
+    ['Do not use excalidraw for the qr-code, just make a qr-code PNG.', 'qr-code', 'excalidraw'],
+    ['Do not run tests on the render-pdf output; just render the PDF with render-pdf.', 'render-pdf', null],
+    ['Do not use mermaid for the slide-deck; build the slide-deck with images.', 'slide-deck', 'mermaid'],
+    ['Make a qr-code PNG, not an excalidraw sketch of a qr-code.', 'qr-code', 'excalidraw'],
+  ]) {
+    const r = await resolveSkills({ message, harness: 'codex' }, { runtime: rt, catalogs: ['standalone'], offline: true });
+    assert.ok(
+      r.output.suggestions.some(s => s.id === mustContain),
+      `expected ${mustContain} to remain suggested for "${message}"; got ${JSON.stringify(r.output.suggestions.map(s => s.id))}`,
+    );
+    if (mustExclude) {
+      assert.ok(
+        !r.output.suggestions.some(s => s.id === mustExclude),
+        `expected ${mustExclude} to be prohibited for "${message}"`,
+      );
+    }
+  }
+
+  // 2. adversarial-native#1: O(N) performance on 8 KiB & 50 KiB whitespace prompts (zero WARM_DEADLINE_MS timeout)
+  for (const prompt of [
+    "don't edit README.md. Generate a PDF document." + ' '.repeat(8000),
+    "I don't know how to generate a PDF document " + ' '.repeat(8000),
+    "don't edit README.md. Generate a PDF document." + ' '.repeat(50000),
+  ]) {
+    const t0 = performance.now();
+    const res = stripNegatedClausesDetailed(prompt);
+    const dt = performance.now() - t0;
+    assert.ok(dt < 100, `stripNegatedClausesDetailed must finish fast (<100ms), took ${dt.toFixed(1)}ms`);
+    assert.ok(typeof res.text === 'string');
+  }
+  const tRes0 = performance.now();
+  const rWs = await resolveSkills(
+    { message: "don't edit README.md. Generate a PDF document." + ' '.repeat(8000), harness: 'codex' },
+    { runtime: rt, catalogs: ['standalone'], offline: true },
+  );
+  const dtRes = performance.now() - tRes0;
+  assert.equal(rWs.output.error, undefined, `8 KiB whitespace prompt must not timeout (got ${JSON.stringify(rWs.output.error)})`);
+  assert.ok(dtRes < 250, `resolveSkills on 8 KiB whitespace prompt must stay fast, took ${dtRes.toFixed(1)}ms`);
+
+  // Synthetic catalog with pdf, mermaid, excalidraw, d2, graphviz for exact Step-11 repros
+  const synDir = mkTmp(t, 's11-syn');
+  const synSkills = join(synDir, 'skills');
+  writeSkill(synSkills, 'pdf', { description: 'Generate and convert PDF documents from markdown or notes.' });
+  writeSkill(synSkills, 'mermaid', { description: 'Draw mermaid architecture diagrams and flowcharts.' });
+  writeSkill(synSkills, 'excalidraw', { description: 'Draw hand-drawn architecture diagrams and flowcharts with excalidraw.' });
+  writeSkill(synSkills, 'd2', { description: 'Draw architecture diagrams and flowcharts using d2.' });
+  writeSkill(synSkills, 'graphviz', { description: 'Draw hand-drawn architecture diagrams and flowcharts with graphviz.', triggers: ['make a flowchart', 'make a hand-drawn architecture diagram', 'make a diagram'] });
+  const synRt = runtime(synDir);
+  await buildSkillIndex({ catalog: 's11-syn', dirs: [synSkills], harness: 'codex' }, { runtime: synRt });
+
+  // 3. adversarial-native#2: multi-segment file paths in negation/contrast clauses never ban matching skills
+  for (const [message, mustContain] of [
+    ['Generate a PDF document from /docs/input.md rather than /pdf/draft.md', 'pdf'],
+    ["Don't use pdf/old-template.html, generate a PDF document", 'pdf'],
+    ['Convert /docs/notes.md, not /pdf/draft.md, into a PDF document', 'pdf'],
+    ["Don't use `pdf/old.pdf`, generate a PDF document", 'pdf'],
+    ["Don't use pdf\\old.pdf, generate a PDF document", 'pdf'],
+    ["Don't use /mermaid/old.mmd; draw a mermaid diagram", 'mermaid'],
+  ]) {
+    const r = await resolveSkills({ message, harness: 'codex' }, { runtime: synRt, catalogs: ['s11-syn'], offline: true });
+    assert.ok(
+      r.output.suggestions.some(s => s.id === mustContain),
+      `file path in negation must not ban ${mustContain} for "${message}"; got ${JSON.stringify(r.output.suggestions.map(s => s.id))}`,
+    );
+  }
+  const rRealPath = await resolveSkills(
+    { message: "Don't use /render-pdf/old.html, render the document with render-pdf", harness: 'codex' },
+    { runtime: rt, catalogs: ['standalone'], offline: true },
+  );
+  assert.ok(rRealPath.output.suggestions.some(s => s.id === 'render-pdf'), 'real standalone render-pdf must not be banned by /render-pdf/old.html');
+
+  // 4. adversarial-native#3 + outside-voice#2: NEG_CLAUSE_TAIL stops at ')', '(', ': ', and 'otherwise'
+  for (const [message, mustContain, mustExclude] of [
+    ["(Don't use mermaid) draw an architecture diagram with excalidraw", 'excalidraw', 'mermaid'],
+    ["Don't use mermaid (use excalidraw)", 'excalidraw', 'mermaid'],
+    ["Don't use mermaid: draw an architecture diagram with excalidraw", 'excalidraw', 'mermaid'],
+    ["Draw a flowchart (don't use mermaid) using excalidraw", 'excalidraw', 'mermaid'],
+    ["Don't use mermaid if excalidraw is available, otherwise use mermaid.", 'mermaid', null],
+  ]) {
+    const r = await resolveSkills({ message, harness: 'codex' }, { runtime: synRt, catalogs: ['s11-syn'], offline: true });
+    assert.ok(
+      r.output.suggestions.some(s => s.id === mustContain),
+      `clause boundary must preserve ${mustContain} for "${message}"; got ${JSON.stringify(r.output.suggestions.map(s => s.id))}`,
+    );
+    if (mustExclude) {
+      assert.ok(
+        !r.output.suggestions.some(s => s.id === mustExclude),
+        `prohibited ${mustExclude} must stay excluded for "${message}"`,
+      );
+    }
+  }
+
+  // 5. adversarial-native#4 + red-team#1: "<name> skill" chains and conjunction-joined nested "not" in parentheticals
+  const rChain1 = await resolveSkills(
+    { message: "Don't use the mermaid skill or excalidraw, make a hand-drawn architecture diagram", harness: 'codex' },
+    { runtime: synRt, catalogs: ['s11-syn'], offline: true },
+  );
+  assert.ok(!rChain1.output.suggestions.some(s => s.id === 'mermaid' || s.id === 'excalidraw'), 'both mermaid and excalidraw must be prohibited after "mermaid skill or excalidraw"');
+  assert.ok(rChain1.output.suggestions.some(s => s.id === 'graphviz' || s.id === 'd2'), 'non-prohibited diagram skill must still route');
+
+  const rChain2 = await resolveSkills(
+    { message: "Don't use the mermaid skill, excalidraw, or d2, make a flowchart", harness: 'codex' },
+    { runtime: synRt, catalogs: ['s11-syn'], offline: true },
+  );
+  assert.ok(!rChain2.output.suggestions.some(s => ['mermaid', 'excalidraw', 'd2'].includes(s.id)), 'all three targets must be prohibited after "mermaid skill, excalidraw, or d2"');
+  assert.ok(rChain2.output.suggestions.some(s => s.id === 'graphviz'), 'graphviz must still route when mermaid/excalidraw/d2 prohibited');
+
+  for (const prompt of [
+    'Make a diagram (not mermaid and not excalidraw)',
+    'Make a diagram (not mermaid, and not excalidraw)',
+    'Make a diagram (not mermaid or not excalidraw)',
+  ]) {
+    const rConj = await resolveSkills({ message: prompt, harness: 'codex' }, { runtime: synRt, catalogs: ['s11-syn'], offline: true });
+    assert.ok(!rConj.output.suggestions.some(s => s.id === 'mermaid' || s.id === 'excalidraw'), `conjunction-joined parenthetical must prohibit both for "${prompt}"`);
+    assert.ok(rConj.output.suggestions.some(s => s.id === 'graphviz' || s.id === 'd2'), `unprohibited diagram skill must remain for "${prompt}"`);
+  }
+
+  // 6. adversarial-native#5 + specialist-batched#1: extractSelectorCandidates rejects multi-segment paths without backtracking
+  assert.deepEqual(extractSelectorCandidates('/pdf/report.pdf'), []);
+  assert.deepEqual(extractSelectorCandidates('/pdfs/report.pdf'), []);
+  assert.deepEqual(extractSelectorCandidates('/excalidraw/foo.png'), []);
+  assert.deepEqual(extractSelectorCandidates('/pdf\\report.pdf'), []);
+  assert.deepEqual(extractSelectorCandidates('. /excalidraw'), ['excalidraw']);
+  assert.deepEqual(extractSelectorCandidates('/pdf.'), ['pdf']);
+
+  // 7. adversarial-native#6: double-space benign contrast phrases stay intact
+  assert.equal(stripNegatedClausesDetailed('Write notes, not  only a PDF document').prohibited, '');
+  assert.equal(stripNegatedClausesDetailed('(not  running)').prohibited, '');
+  assert.equal(stripNegatedClausesDetailed('rather than  reading files').prohibited, '');
+  const rDblSp = await resolveSkills(
+    { message: 'Write notes, not  only a PDF document', harness: 'codex' },
+    { runtime: synRt, catalogs: ['s11-syn'], offline: true },
+  );
+  assert.ok(rDblSp.output.suggestions.some(s => s.id === 'pdf'), 'double-spaced "not  only a PDF document" must keep pdf');
+
+  // 8. adversarial-native#7: explicit @marketplace prohibition is not canceled by bare ns:slug positive invoke
+  const mktDir = mkTmp(t, 's11-mkt');
+  const hostMkt = runtime(mktDir);
+  const mktClaude = join(mktDir, '.claude');
+  const mkt1Root = join(mktClaude, 'plugins', 'cache', 'mkt1', 'acme', '1.0.0');
+  const mkt2Root = join(mktClaude, 'plugins', 'cache', 'mkt2', 'acme', '1.0.0');
+  writeSkill(join(mkt1Root, 'skills'), 'my-tool', { name: 'my-tool', description: 'Mkt1 widget formatter tool for widgets.' });
+  writeSkill(join(mkt2Root, 'skills'), 'my-tool', { name: 'my-tool', description: 'Mkt2 widget formatter tool for widgets.', triggers: ['widget formatting'] });
+  writeFileSync(join(mktClaude, 'settings.json'), JSON.stringify({
+    enabledPlugins: { 'acme@mkt1': true, 'acme@mkt2': true },
+  }));
+  writeFileSync(join(mktClaude, 'plugins', 'installed_plugins.json'), JSON.stringify({
+    version: 2,
+    plugins: {
+      'acme@mkt1': [{ scope: 'user', installPath: mkt1Root, version: '1.0.0' }],
+      'acme@mkt2': [{ scope: 'user', installPath: mkt2Root, version: '1.0.0' }],
+    },
+  }));
+  await buildSkillIndex({ catalog: 'claude-code-plugins', claudePlugins: mktClaude, harness: 'claude-code' }, { runtime: hostMkt });
+  const rMkt = await resolveSkills(
+    { message: "Don't use acme@mkt2:my-tool, run acme:my-tool for widget formatting", harness: 'claude-code' },
+    { runtime: hostMkt, catalogs: ['claude-code-plugins'], offline: true },
+  );
+  assert.ok(rMkt.output.suggestions.every(s => !s.path?.includes('/mkt2/')), 'explicit @marketplace prohibition must survive bare ns:slug positive invoke');
+  assert.ok(rMkt.output.suggestions.some(s => s.path?.includes('/mkt1/')), 'sibling marketplace skill must still route');
+
+  // 9. red-team#2 + adversarial-native#1 defense-in-depth: book-index filters prohibited entry without polluting personal bare slug & caps 50 KiB prompt
+  const bkDir = mkTmp(t, 's11-bk');
+  const hostBk = runtime(bkDir);
+  const userSkills = join(bkDir, 'user-skills');
+  writeSkill(userSkills, 'stock-guide', { name: 'stock-guide', description: 'Personal lithographic book skill.' });
+  await buildSkillIndex({ catalog: 'claude-code-user', dirs: [userSkills], harness: 'claude-code' }, { runtime: hostBk });
+  const bkClaude = join(bkDir, '.claude');
+  const localPlugRoot = join(bkClaude, 'plugins', 'cache', 'gsk-local', 'gsk', '1.0.0');
+  const otherPlugRoot = join(bkClaude, 'plugins', 'cache', 'zzz-other', 'gsk', '1.0.0');
+  writeSkill(join(localPlugRoot, 'skills'), 'stock-guide', { name: 'stock-guide', description: 'Local plugin lithographic book skill.' });
+  writeSkill(join(otherPlugRoot, 'skills'), 'stock-guide', { name: 'stock-guide', description: 'Other plugin lithographic book skill.' });
+  writeFileSync(join(bkClaude, 'settings.json'), JSON.stringify({
+    enabledPlugins: { 'gsk@gsk-local': true, 'gsk@zzz-other': true },
+  }));
+  writeFileSync(join(bkClaude, 'plugins', 'installed_plugins.json'), JSON.stringify({
+    version: 2,
+    plugins: {
+      'gsk@gsk-local': [{ scope: 'user', installPath: localPlugRoot, version: '1.0.0' }],
+      'gsk@zzz-other': [{ scope: 'user', installPath: otherPlugRoot, version: '1.0.0' }],
+    },
+  }));
+  await buildSkillIndex({ catalog: 'claude-code-plugins', claudePlugins: bkClaude, harness: 'claude-code' }, { runtime: hostBk });
+  const storeDir = join(hostBk.paths.stateRoot, 'books', 'state', 'default');
+  mkdirSync(storeDir, { recursive: true });
+  writeFileSync(join(storeDir, 'book-index.json'), JSON.stringify({
+    store_id: 'default',
+    books: [{
+      shelf_slug: 'craft/litho',
+      title: 'Lithographic Foundry Manual',
+      skill_slug: 'stock-guide',
+      visibility: 'public',
+      sensitivity: 'public',
+      concepts: ['lithographic', 'foundrydeck'],
+    }],
+  }));
+  const emptyBk = await resolveSkills({ message: 'unrelated qqqq', harness: 'claude-code', session_id: 's11-bk-1' }, { runtime: hostBk, catalogs: ['claude-code-user', 'claude-code-plugins'], offline: true });
+  const bkGate = {
+    enabled: true,
+    reason: null,
+    activeStoreId: null,
+    defaultStoreId: 'default',
+    booksStateRoots: [hostBk.paths.stateRoot],
+    disabledSkills: [],
+    audience: 'owner',
+    initiativeLevel: 2,
+  };
+
+  // Explicitly prohibiting gsk@zzz-other:stock-guide preserves unprohibited personal stock-guide
+  const rBkKeep = applyBookIndexSurfacing(emptyBk.output, emptyBk.pending, {
+    stateRoot: hostBk.paths.stateRoot,
+    runtime: hostBk,
+    prompt: "Don't use gsk@zzz-other:stock-guide; explain lithographic foundrydeck",
+    harness: 'claude-code',
+    catalogs: ['claude-code-user', 'claude-code-plugins'],
+    disabledClaudePlugins: ['gsk@gsk-local'],
+    bookSurfacing: bkGate,
+  });
+  assert.ok(rBkKeep.output.suggestions.some(s => s.id === 'stock-guide'), 'prohibiting disambiguated plugin must preserve colliding personal bare stock-guide');
+
+  // Prohibiting bare stock-guide suppresses both
+  const rBkBan = applyBookIndexSurfacing(emptyBk.output, emptyBk.pending, {
+    stateRoot: hostBk.paths.stateRoot,
+    runtime: hostBk,
+    prompt: "Don't use stock-guide; explain lithographic foundrydeck",
+    harness: 'claude-code',
+    catalogs: ['claude-code-user', 'claude-code-plugins'],
+    bookSurfacing: bkGate,
+  });
+  assert.equal(rBkBan.output.suggestions.length, 0, 'prohibiting bare stock-guide must suppress both personal and plugin entries');
+
+  // 50 KiB whitespace prompt in applyBookIndexSurfacing stays fast (bounded by MESSAGE_CAP_BYTES)
+  const tBk0 = performance.now();
+  applyBookIndexSurfacing(emptyBk.output, emptyBk.pending, {
+    stateRoot: hostBk.paths.stateRoot,
+    runtime: hostBk,
+    prompt: "Don't edit README.md; explain lithographic foundrydeck" + ' '.repeat(50000),
+    harness: 'claude-code',
+    catalogs: ['claude-code-user', 'claude-code-plugins'],
+    bookSurfacing: bkGate,
+  });
+  const dtBk = performance.now() - tBk0;
+  assert.ok(dtBk < 100, `applyBookIndexSurfacing on 50 KiB whitespace must stay <100ms, took ${dtBk.toFixed(1)}ms`);
+});
+

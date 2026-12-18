@@ -82,8 +82,8 @@ export const SCHEMA_VERSION = 1;
 
 const MAX_PROHIB_CANDIDATES = 64;
 const MAX_PROHIB_DOC_INSPECTIONS = 4096;
-const PROHIB_TARGET_RE = /(?:(?:do\s+not|don['’]t|never|avoid|skip|without|no\s+need\s+to)\s+(?:(?:ever|also|automatically|silently|directly)\s+)?(?:(?:us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?|enable|activate|suggest|recommend|mention)\s+)?|(?:(?:rather\s+than|instead\s+of)\s+(?:just\s+)?|[,;—–(]\s*not\s+)(?:(?:us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?)\s+)?)(?:(?:the|a|an)\s+)?(?:skills?\s+)?[`"'‘’“”]?[$@\/]?([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)/giu;
-const PROHIB_CHAIN_RE = /^(?:[ \t]*,[ \t]*(?:(?:or|nor|and)[ \t]+)?|[ \t]+(?:or|nor|and)[ \t]+)(?!(?:not|never|no|do|don['’]t|avoid|skip|without|rather|instead)\b)(?:(?:us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?|enable|activate|suggest|recommend|mention)[ \t]+)?(?:(?:the|a|an)[ \t]+)?(?:skills?[ \t]+)?[`"'‘’“”]?[$@\/]?([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)/iu;
+const PROHIB_TARGET_RE = /(?:(?:do\s+not|don['’]t|never|avoid|skip|without|no\s+need\s+to)\s+(?:(?:ever|also|automatically|silently|directly)\s+)?(?:(?:us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?|enable|activate|suggest|recommend|mention)\s+)?|(?:(?:rather\s+than|instead\s+of)\s+(?:just\s+)?|(?:[,;—–(]\s*|\b(?:and|or|nor)\s+)not\s+)(?:(?:us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?)\s+)?)(?:(?:the|a|an)\s+)?(?:skills?\s+)?[`"'‘’“”]?[$@\/]?([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)(?![\p{L}\p{N}_:@.\/\\-])/giu;
+const PROHIB_CHAIN_RE = /^(?:[ \t]+skills?)?(?:[ \t]*,[ \t]*(?:(?:or|nor|and)[ \t]+)?|[ \t]+(?:or|nor|and)[ \t]+)(?!(?:not|never|no|do|don['’]t|avoid|skip|without|rather|instead)\b)(?:(?:us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?|enable|activate|suggest|recommend|mention)[ \t]+)?(?:(?:the|a|an)[ \t]+)?(?:skills?[ \t]+)?[`"'‘’“”]?[$@\/]?([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)(?![\p{L}\p{N}_:@.\/\\-])/iu;
 const PROHIB_QUOTED_RE = /(?:[`"]([$@\/]?[\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)[`"]|'([$@\/]?[\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)'|“([$@\/]?[\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)”|‘([$@\/]?[\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)’)/gu;
 const LOCAL_NEG_BEFORE_INVOKE_RE = /\b(?:not|never|no|without|avoid|skip|cannot|can['’]t|won['’]t|wouldn['’]t|shouldn['’]t|mustn['’]t|don['’]t|doesn['’]t|didn['’]t|refuse(?:s|d|ing)?|rather\s+than|instead\s+of)\b(?![^.;!?]*\b(?:but|actually|instead(?!\s+of)|however)\b)/i;
 
@@ -154,12 +154,6 @@ export function extractProhibitedSkillIds(
       if (prohibCands.length >= MAX_PROHIB_CANDIDATES) break;
     }
   }
-  if (prohibCands.length < MAX_PROHIB_CANDIDATES) {
-    for (const tok of extractSelectorCandidates(prohibNorm)) {
-      addCand(tok);
-      if (prohibCands.length >= MAX_PROHIB_CANDIDATES) break;
-    }
-  }
   if (prohibCands.length === 0) return prohibitedIds;
 
   const hasPositiveInvoke = (tok: string): boolean => {
@@ -215,7 +209,9 @@ export function extractProhibitedSkillIds(
       matches = true;
     }
     if (!matches) return;
-    if (
+    if (tok.includes('@')) {
+      if (hasPositiveInvoke(pm.id)) return;
+    } else if (
       hasPositiveInvoke(pm.id)
       || hasPositiveInvoke(disp)
       || (isStockNs && (
@@ -588,7 +584,7 @@ function invalid(message: string, suggestion: string): ResolverError {
   return new ResolverError('skill_resolve_invalid_input', message, { suggestion });
 }
 
-function capUtf8(s: string, max: number): string {
+export function capUtf8(s: string, max: number): string {
   const b = Buffer.from(s, 'utf8');
   return b.length <= max ? s : b.subarray(0, max).toString('utf8').replace(/\uFFFD+$/, '');
 }
