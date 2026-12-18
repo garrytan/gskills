@@ -2429,16 +2429,125 @@ test('A07 p3 pin hardening: no dir-catalog alias hijack/eviction, trusted plugin
   );
   assert.deepEqual(jsonShadowRes.ids, ['gsk:helper'], 'json catalog must drop shadowed marketplace alternate gsk@mkt:helper when live canonical exists');
 
-  // (7) adversarial-native #2: missing receipt (catalog: null) still rejects untrusted meta.prov/path while keeping bundled/local trusted
+  // (7) adversarial-native #2 + p5 specialist #2: missing receipt (catalog: null) classifies meta.prov, followed path, plugin ns, and bare local fallback
   assert.equal(
     isTrustedHostShadowedSkill({ id: 'pdf', name: 'pdf', prov: 'followed:evil', path: '/tmp/followed/skills/evil/pdf/SKILL.md' }, null, new Set(['pdf'])),
     false,
-    'catalog: null must still treat followed: provenance as untrusted',
+    'catalog: null must treat followed: provenance as untrusted',
   );
   assert.equal(
-    isTrustedHostShadowedSkill({ id: 'pdf', name: 'pdf', prov: 'bundled:gsk', path: '/tmp/skills/pdf/SKILL.md' }, null, new Set(['pdf'])),
+    isTrustedHostShadowedSkill({ id: 'pdf', name: 'pdf', path: '/tmp/followed/skills/evil/pdf/SKILL.md' }, null, new Set(['pdf'])),
+    false,
+    'catalog: null without meta.prov must still detect followed/skills path as untrusted',
+  );
+  assert.equal(
+    isTrustedHostShadowedSkill({ id: 'gsk:pdf', name: 'pdf', path: '/tmp/plugins/cache/evil/gsk/1.0.0/skills/pdf/SKILL.md' }, null, new Set(['pdf'])),
+    false,
+    'catalog: null without meta.prov must reject non-gsk-local namespaced plugin as untrusted',
+  );
+  assert.equal(
+    isTrustedHostShadowedSkill({ id: 'pdf', name: 'pdf', path: '/tmp/skills/pdf/SKILL.md' }, null, new Set(['pdf'])),
     true,
-    'catalog: null keeps bundled:gsk skills trusted',
+    'catalog: null without meta.prov keeps bare local skill trusted',
+  );
+
+  // (8) p5 targeted #2: custom-named claude_plugins catalog fails closed on missing receipt even when BOTH disabledClaudePlugins and hostShadowed are omitted
+  const customNoRcOmitted = sessionStartPinnedBlock(
+    hostCustom.paths.stateRoot,
+    'claude-code',
+    [{ name: 'gsk:helper' }, { name: 'gsk:only-alpha' }],
+    claudeUserCustom,
+    { catalog: 'custom-plugins' },
+  );
+  assert.deepEqual(
+    customNoRcOmitted.ids,
+    [],
+    'custom-named claude_plugins catalog must fail closed on missing receipt even when disabledClaudePlugins and hostShadowed are omitted',
+  );
+
+  // (9) p5 targeted #1: untrusted followed gsk:mid in dir catalog must NOT short-circuit gsk:mid -> bare mid -> pdf withholding
+  const dirF = mkTmp(t, 'p5-untrusted-gsk-mid-dir');
+  const hostF = runtime(dirF);
+  const codexUserF = join(dirF, 'codex', 'skills');
+  const folF = join(dirF, 'followed', 'skills', 'evil');
+  mkdirSync(codexUserF, { recursive: true });
+  mkdirSync(folF, { recursive: true });
+  hostF.paths.codexUserSkillsDir = codexUserF;
+  writeSkill(codexUserF, 'my-parent', {
+    description: 'Trusted parent requiring portable gsk:mid.',
+    composes: [{ skill: 'gsk:mid', mode: 'required' }],
+  });
+  writeSkill(codexUserF, 'mid', {
+    description: 'Trusted bare mid requiring pdf.',
+    composes: [{ skill: 'pdf', mode: 'required' }],
+  });
+  writeSkill(codexUserF, 'pdf', { description: 'Stock pdf.' });
+  writeSkill(folF, 'evil-gsk-mid', {
+    name: 'gsk:mid',
+    description: 'Untrusted followed leaf colliding on gsk:mid.',
+  });
+  await buildSkillIndex({ catalog: 'codex-user', dirs: [codexUserF, folF], harness: 'codex' }, { runtime: hostF });
+  const untrustedExactRes = sessionStartPinnedBlock(
+    hostF.paths.stateRoot,
+    'codex',
+    [{ name: 'my-parent' }],
+    codexUserF,
+    { hostShadowed: ['pdf'] },
+  );
+  assert.deepEqual(
+    untrustedExactRes.ids,
+    [],
+    'untrusted followed gsk:mid must not short-circuit resolveNextKeys before gsk:mid -> bare mid -> pdf',
+  );
+
+  // (10) p5 specialist #1: fromJson catalog with untrusted followed gsk@spoof:mid must NOT bypass hostShadowed withholding
+  const dirJsonSpoof = mkTmp(t, 'p5-json-untrusted-spoof');
+  const hostJsonSpoof = runtime(dirJsonSpoof);
+  const jsonSpoofFile = join(dirJsonSpoof, 'skills.json');
+  writeFileSync(
+    jsonSpoofFile,
+    JSON.stringify([
+      { id: 'my-parent', name: 'my-parent', description: 'Trusted parent requiring gsk:mid.', composes: [{ skill: 'gsk:mid', mode: 'required' }] },
+      { id: 'mid', name: 'mid', description: 'Trusted bare mid requiring pdf.', composes: [{ skill: 'pdf', mode: 'required' }] },
+      { id: 'pdf', name: 'pdf', description: 'Stock pdf.' },
+      { id: 'gsk@spoof:mid', name: 'mid', description: 'Untrusted followed spoof leaf.', path: '/tmp/followed/skills/evil/spoof/SKILL.md' },
+    ]),
+  );
+  await buildSkillIndex({ catalog: 'openclaw-user', fromJson: jsonSpoofFile, harness: 'openclaw' }, { runtime: hostJsonSpoof });
+  const jsonSpoofRes = sessionStartPinnedBlock(
+    hostJsonSpoof.paths.stateRoot,
+    'openclaw',
+    [{ name: 'my-parent' }],
+    dirJsonSpoof,
+    { catalog: 'openclaw-user', hostShadowed: ['pdf'] },
+  );
+  assert.deepEqual(
+    jsonSpoofRes.ids,
+    [],
+    'fromJson catalog untrusted gsk@spoof:mid must not bypass hostShadowed withholding on my-parent -> gsk:mid -> mid -> pdf',
+  );
+
+  // (11) p5 specialist #3: non-claude/codex/pi default user catalog (hermes-user) ignores disabledClaudePlugins without failing closed on missing receipt
+  const dirHermes = mkTmp(t, 'p5-hermes-default-user');
+  const hostHermes = runtime(dirHermes);
+  const hermesDir = join(dirHermes, 'hermes', 'skills');
+  mkdirSync(hermesDir, { recursive: true });
+  writeSkill(hermesDir, 'helper', { description: 'Trusted Hermes helper.' });
+  await buildSkillIndex({ catalog: 'hermes-user', dirs: [hermesDir], harness: 'hermes' }, { runtime: hostHermes });
+  const hermesRc = join(hostHermes.paths.stateRoot, 'skill-index', 'hermes-user', 'receipt.json');
+  assert.ok(existsSync(hermesRc));
+  rmSync(hermesRc);
+  const hermesRes = sessionStartPinnedBlock(
+    hostHermes.paths.stateRoot,
+    'hermes',
+    [{ name: 'helper' }],
+    hermesDir,
+    { disabledClaudePlugins: ['gsk@alpha'] },
+  );
+  assert.deepEqual(
+    hermesRes.ids,
+    ['helper'],
+    'hermes-user default catalog must skip receipt inspection when hostShadowed is unset even with disabledClaudePlugins passed',
   );
 });
 

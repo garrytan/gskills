@@ -229,10 +229,10 @@ export function renderPinnedBlock(pins: readonly Pin[], opts: { harness?: string
         if (isTrustedKnown(depCanon)) return [];
         const byDepC = trustedReqByCanon.get(depCanon);
         if (byDepC?.length) return byDepC;
-        if (depKnown.has(dep) || depKnown.has(depCanon) || depKnownByCanon.has(dep) || depKnownByCanon.has(depCanon)) return [];
+        if (trustedDepKnownByCanon.has(dep) || trustedDepKnownByCanon.has(depCanon)) return [];
         if (depCanon.startsWith('gsk:') && isTrustedReq(depCanon.slice(4))) return [depCanon.slice(4)];
       }
-      if (depKnown.has(dep) || depKnownByCanon.has(dep)) return [];
+      if (trustedDepKnownByCanon.has(dep)) return [];
       if (dep.startsWith('gsk:')) {
         const bare = dep.slice(4);
         if (isTrustedReq(bare)) return [bare];
@@ -381,12 +381,13 @@ function inspectCatalogForPins(
     const canon = cat.canonicalIds.get(m.id);
     if (sourceKind === 'json' && canon && canon !== m.id && idToDoc.has(canon) && !isDisabled?.(0, idToDoc.get(canon)!)) continue;
     liveIds.add(m.id);
-    if (!classifySkillTrust(m, catView).trusted) {
+    const trusted = classifySkillTrust(m, catView).trusted;
+    if (!trusted) {
       untrustedIds.add(m.id);
     }
     const req = cat.requiredComposes.get(m.id);
     if (req?.length) requiredComposes.set(m.id, req);
-    if (canon && (isClaudePlugins || sourceKind === 'json')) canonicalIds.set(m.id, canon);
+    if (canon && (isClaudePlugins || (sourceKind === 'json' && trusted))) canonicalIds.set(m.id, canon);
   }
   return { isClaudePlugins, liveIds, untrustedIds, requiredComposes, canonicalIds };
 }
@@ -409,7 +410,7 @@ export function sessionStartPinnedBlock(
   const isPluginCatalog = catalog === CLAUDE_PLUGINS_CATALOG
     || preloadedReceipt?.catalog.source.kind === 'claude_plugins'
     || Boolean(opts.disabledClaudePlugins !== undefined && !isDefaultUserCatalog);
-  const shouldInspect = Boolean(cat && (hostShadowed || isPluginCatalog));
+  const shouldInspect = Boolean(cat && (hostShadowed || isPluginCatalog || (needReceiptCheck && !preloadedReceipt)));
   const inspected = shouldInspect ? inspectCatalogForPins(home, catalog, cat!, opts.disabledClaudePlugins, preloadedReceipt) : null;
   let paths: Map<string, string> | null = shouldInspect && !inspected ? null : rawPaths;
   let reqComp = inspected ? new Map(inspected.requiredComposes) : undefined;
