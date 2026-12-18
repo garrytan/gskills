@@ -93,7 +93,7 @@ export function renderJobs({ files, text }) {
   const featured = listed.filter((j) => j.featured);
   const rest = listed.filter((j) => !j.featured);
   const ordered = [...featured, ...rest];
-  const tocTag = (j) => (j.mode === "standalone" ? " — standalone" : j.mode === "linked" ? " — requires linked GBrain" : "");
+  const tocTag = (j) => (j.mode === "standalone" ? (optInSkills.has(j.skill) ? " — standalone (opt-in)" : " — standalone") : j.mode === "linked" ? " — requires linked GBrain" : "");
   const out = [
     "# Jobs gskills does today",
     "",
@@ -123,7 +123,7 @@ export function renderJobs({ files, text }) {
     "",
     "## Install",
     "",
-    "Without a configured GBrain, a plain `install.mjs --yes` installs " + standalonePhrase + " across the default-enabled sets, including every job marked **standalone** below. Passing `--set <set>` on a standalone install narrows that first install to just the standalone skills in `default` and `<set>`, rather than adding on top of " + (standaloneCount == null ? "the full standalone catalog" : String(standaloneCount)) + ". Jobs marked **requires linked GBrain** need a configured GBrain (or `gskills link-brain` after a standalone install); without GBrain, `install.mjs --yes` skips brain-backed skills.",
+    "Without a configured GBrain, a plain `install.mjs --yes` installs " + standalonePhrase + " across the default-enabled sets, including every job marked **standalone** below (jobs marked **standalone (opt-in)** are excluded unless you pass `--set <set>` or run `gskills add <set>`). Passing `--set <set>` on a standalone install narrows that first install to just the standalone skills in `default` and `<set>`, rather than adding on top of " + (standaloneCount == null ? "the full standalone catalog" : String(standaloneCount)) + ". Jobs marked **requires linked GBrain** need a configured GBrain (or `gskills link-brain` after a standalone install); without GBrain, `install.mjs --yes` skips brain-backed skills.",
     "",
     "Each job shows the command for a new install. It installs for every harness it finds (Claude Code, Codex or both); add `--harness claude-code` or `--harness codex` to pick one. [Install and upgrade](install.md) says what it changes.",
     "",
@@ -139,30 +139,42 @@ export function renderJobs({ files, text }) {
   ];
   const pushJob = (j) => {
     const optional = j.set !== "default";
+    const optIn = optInSkills.has(j.skill);
     const worksLine = j.mode === "standalone"
-      ? ["- **Works:** standalone (no GBrain needed; included in a default " + standaloneLabel + " install)."]
+      ? optIn
+        ? ["- **Works:** standalone opt-in (no GBrain needed; excluded from a default " + standaloneLabel + " install — add with `--set " + j.set + "` or `gskills add " + j.set + "`)."]
+        : ["- **Works:** standalone (no GBrain needed; included in a default " + standaloneLabel + " install)."]
       : j.mode === "linked"
         ? ["- **Works:** requires a linked [GBrain](install.md#install) (not installed by a standalone install until you configure GBrain and run `gskills link-brain`)."]
         : [];
     const alreadyLine = j.already_installed
       ? flat(j.already_installed)
-      : j.mode === "standalone" && optional
-        ? "included in a full standalone install; if you narrowed sets or linked GBrain, upgrade then run `gskills add " + j.set + "`."
-        : j.mode === "linked" && optional
-          ? "upgrade, link GBrain (`gskills link-brain`), then run `gskills add " + j.set + "`."
-          : j.mode === "linked"
-            ? "upgrade; with a linked GBrain it is in the default set (on a standalone install, run `gskills link-brain`)."
-            : optional
-              ? "upgrade, then run `gskills add " + j.set + "`."
-              : "upgrade; it is in every install.";
-    const installBlock = j.mode === "standalone" && optional
+      : j.mode === "standalone" && optIn
+        ? "upgrade, then run `gskills add " + j.set + "`."
+        : j.mode === "standalone" && optional
+          ? "included in a full standalone install; if you narrowed sets or linked GBrain, upgrade then run `gskills add " + j.set + "`."
+          : j.mode === "linked" && optional
+            ? "upgrade, link GBrain (`gskills link-brain`), then run `gskills add " + j.set + "`."
+            : j.mode === "linked"
+              ? "upgrade; with a linked GBrain it is in the default set (on a standalone install, run `gskills link-brain`)."
+              : optional
+                ? "upgrade, then run `gskills add " + j.set + "`."
+                : "upgrade; it is in every install.";
+    const installBlock = j.mode === "standalone" && optIn
       ? [
-          "# Full standalone install (" + standalonePhrase + ", includes " + j.skill + "):",
-          INSTALL,
-          "# Or narrower standalone first install (only default + " + j.set + " standalone skills):",
+          "# Opt-in standalone install (default + " + j.set + " standalone skills):",
           INSTALL + " --set " + j.set,
+          "# Or add to an existing install:",
+          "gskills add " + j.set,
         ]
-      : j.mode === "linked"
+      : j.mode === "standalone" && optional
+        ? [
+            "# Full standalone install (" + standalonePhrase + ", includes " + j.skill + "):",
+            INSTALL,
+            "# Or narrower standalone first install (only default + " + j.set + " standalone skills):",
+            INSTALL + " --set " + j.set,
+          ]
+        : j.mode === "linked"
         ? [
             "# Requires a configured GBrain (on an existing standalone install, run: gskills link-brain" + (optional ? " && gskills add " + j.set : "") + "):",
             INSTALL + (optional ? " --set " + j.set : ""),

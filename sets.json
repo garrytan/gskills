@@ -288,6 +288,13 @@
         "open-drafting-standard",
         "spec-sheet-pdf-generator"
       ]
+    },
+    "research-workflows": {
+      "description": "Opt-in end-to-end research-to-skill workflows: study full-text landmark exemplars, distill a lint-checked reusable domain skill, and produce a source-cited deliverable.",
+      "opt_in_only": true,
+      "skills": [
+        "mega-skillify"
+      ]
     }
   }
 }

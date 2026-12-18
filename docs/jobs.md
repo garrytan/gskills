@@ -20,6 +20,7 @@ Pick the job you want done. Each one says whether it works standalone (without G
 - [Build a personalized illustrated travel guide](#build-a-personalized-illustrated-travel-guide) — standalone
 - [Plan your days at a festival](#plan-your-days-at-a-festival) — standalone
 - [Run Crossfire multi-model evaluation on a plan or report](#run-crossfire-multi-model-evaluation-on-a-plan-or-report) — standalone
+- [Study landmark exemplars, distill a skill, and write a cited deliverable](#study-landmark-exemplars-distill-a-skill-and-write-a-cited-deliverable) — standalone (opt-in)
 - [Audit open-source GitHub repos against your codebase](#audit-open-source-github-repos-against-your-codebase) — standalone
 
 ## Before your first save
@@ -42,7 +43,7 @@ Each job says whether and when it saves. Skills that save as they work tell you 
 
 ## Install
 
-Without a configured GBrain, a plain `install.mjs --yes` installs all 109 standalone skills across the default-enabled sets, including every job marked **standalone** below. Passing `--set <set>` on a standalone install narrows that first install to just the standalone skills in `default` and `<set>`, rather than adding on top of 109. Jobs marked **requires linked GBrain** need a configured GBrain (or `gskills link-brain` after a standalone install); without GBrain, `install.mjs --yes` skips brain-backed skills.
+Without a configured GBrain, a plain `install.mjs --yes` installs all 109 standalone skills across the default-enabled sets, including every job marked **standalone** below (jobs marked **standalone (opt-in)** are excluded unless you pass `--set <set>` or run `gskills add <set>`). Passing `--set <set>` on a standalone install narrows that first install to just the standalone skills in `default` and `<set>`, rather than adding on top of 109. Jobs marked **requires linked GBrain** need a configured GBrain (or `gskills link-brain` after a standalone install); without GBrain, `install.mjs --yes` skips brain-backed skills.
 
 Each job shows the command for a new install. It installs for every harness it finds (Claude Code, Codex or both); add `--harness claude-code` or `--harness codex` to pick one. [Install and upgrade](install.md) says what it changes.
 
@@ -326,6 +327,24 @@ Say something like: "Crossfire this onboarding plan against what the team asked 
 git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes
 # Or narrower standalone first install (only default + publishing-checks standalone skills):
 git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes --set publishing-checks
+```
+
+### Study landmark exemplars, distill a skill, and write a cited deliverable
+
+Say something like: "Study 8 landmark municipal water reports to extract writing laws, build a reusable domain skill, and draft a source-cited annual brief."
+
+- **Skill:** [mega-skillify](../skills/mega-skillify/SKILL.md), in the research-workflows set. Study 5-10 full-text landmark exemplars (local files or open web) to extract testable writing laws, distill a lint-checked reusable domain skill, and produce a source-cited...
+- **Works:** standalone opt-in (no GBrain needed; excluded from a default 109-skill standalone install — add with `--set research-workflows` or `gskills add research-workflows`).
+- **It needs:** 5-10 full-text local or open-access exemplars and your deliverable brief (opt-in set research-workflows; uses $0 external judge API spend in Research-Only mode, or optional Crossfire multi-lab evaluation when publishing-checks and 2+ lab API keys are configured).
+- **Saves to your brain:** no.
+- **If the agent doesn't pick it:** say "use mega-skillify".
+- **Already installed:** upgrade, then run `gskills add research-workflows`.
+
+```bash
+# Opt-in standalone install (default + research-workflows standalone skills):
+git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes --set research-workflows
+# Or add to an existing install:
+gskills add research-workflows
 ```
 
 ### Audit open-source GitHub repos against your codebase
