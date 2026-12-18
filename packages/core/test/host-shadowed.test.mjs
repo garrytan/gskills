@@ -2551,4 +2551,146 @@ test('A07 p3 pin hardening: no dir-catalog alias hijack/eviction, trusted plugin
   );
 });
 
+test('Capy PR review regressions: literal @ directory namespaces in compose + untrusted book-index targets under hostShadowedSkills', async (t) => {
+  // (1) Literal @ directory namespace: team@v2:deploy composing unqualified helper binds team@v2:helper (never team:helper or compose_missing)
+  const dirNs = mkTmp(t, 'literal-at-dir-ns');
+  const hostNs = runtime(dirNs);
+  const teamV2Dir = join(dirNs, 'skills-team-v2');
+  const teamPlainDir = join(dirNs, 'skills-team');
+  mkdirSync(teamV2Dir, { recursive: true });
+  mkdirSync(teamPlainDir, { recursive: true });
+  writeSkill(teamV2Dir, 'team-v2-helper', {
+    name: 'team@v2:helper',
+    description: 'Team v2 release helper.',
+    triggers: ['team v2 helper'],
+  });
+  writeSkill(teamV2Dir, 'team-v2-deploy', {
+    name: 'team@v2:deploy',
+    description: 'Deploy team v2 service using helper.',
+    triggers: ['deploy team v2 service'],
+    composes: [{ skill: 'helper', mode: 'required' }],
+  });
+  writeSkill(teamPlainDir, 'team-helper', {
+    name: 'team:helper',
+    description: 'Unrelated plain team helper.',
+    triggers: ['plain team helper'],
+  });
+
+  // Case 1a: only team@v2 catalog present (no bare helper, no team:helper) -> must stay runnable, NOT incomplete_required/compose_missing
+  await buildSkillIndex(
+    { catalog: 'dir-at-only', dirs: [teamV2Dir], harness: 'codex' },
+    { runtime: hostNs },
+  );
+  const resAtOnly = await resolveSkills(
+    { message: 'deploy team v2 service', harness: 'codex' },
+    { runtime: hostNs, catalogs: ['dir-at-only'], offline: true },
+  );
+  const grpAtOnly = resAtOnly.output.compose?.groups.find(g => g.primary === 'team@v2:deploy');
+  assert.equal(grpAtOnly?.status, 'runnable', 'team@v2:deploy must bind team@v2:helper in dir catalog without losing @v2 suffix');
+  assert.deepEqual(grpAtOnly?.required_children, ['team@v2:helper']);
+
+  // Case 1b: colliding team:helper ALSO present -> team@v2:deploy must still bind team@v2:helper, NOT team:helper
+  await buildSkillIndex(
+    { catalog: 'dir-at-colliding', dirs: [teamPlainDir, teamV2Dir], harness: 'codex' },
+    { runtime: hostNs },
+  );
+  const resAtColliding = await resolveSkills(
+    { message: 'deploy team v2 service', harness: 'codex' },
+    { runtime: hostNs, catalogs: ['dir-at-colliding'], offline: true },
+  );
+  const grpAtColliding = resAtColliding.output.compose?.groups.find(g => g.primary === 'team@v2:deploy');
+  assert.equal(grpAtColliding?.status, 'runnable', 'team@v2:deploy must stay runnable alongside colliding team:helper');
+  assert.deepEqual(grpAtColliding?.required_children, ['team@v2:helper'], 'team@v2:deploy must bind team@v2:helper instead of colliding team:helper');
+
+  // (2) Book surfacing with runtime.hostShadowedSkills: ['pdf'] must preserve untrusted project-scope and followed pdf skills
+  const dirBook = mkTmp(t, 'book-untrusted-shadowed');
+  const hostBook = runtime(dirBook);
+  const stockDir = join(dirBook, 'stock-skills');
+  const projDir = join(dirBook, 'project-skills');
+  const followedDir = join(dirBook, 'followed', 'skills', 'acme');
+  mkdirSync(stockDir, { recursive: true });
+  mkdirSync(projDir, { recursive: true });
+  mkdirSync(followedDir, { recursive: true });
+  writeSkill(stockDir, 'pdf', {
+    description: 'Stock bundled PDF processing skill.',
+    triggers: ['stock pdf'],
+  });
+  writeSkill(stockDir, 'book-to-skills', {
+    description: 'Query indexed book library.',
+    triggers: ['book library'],
+  });
+  writeSkill(projDir, 'pdf', {
+    description: 'Project-local PDF layout guide.',
+    triggers: ['project pdf layout'],
+  });
+  writeSkill(followedDir, 'pdf', {
+    description: 'Followed vendor PDF typography skill.',
+    triggers: ['followed pdf typography'],
+  });
+
+  await buildSkillIndex({ catalog: 'codex-user', dirs: [stockDir], harness: 'codex', scope: 'user' }, { runtime: hostBook });
+  await buildSkillIndex({ catalog: 'codex-project-demo', dirs: [projDir], harness: 'codex', scope: 'project' }, { runtime: hostBook });
+  await buildSkillIndex({ catalog: 'codex-followed', dirs: [followedDir], harness: 'codex', scope: 'user' }, { runtime: hostBook });
+
+  const gate = readBookSurfacingGate(hostBook.paths.stateRoot, {}, 'codex', {}, null, { audience: 'owner' });
+  const booksStore = join(hostBook.paths.stateRoot, 'books', 'state', gate.defaultStoreId);
+  mkdirSync(booksStore, { recursive: true });
+  writeFileSync(join(booksStore, 'book-index.json'), JSON.stringify({
+    store_id: gate.defaultStoreId,
+    books: [{
+      shelf_slug: 'pdf-craft',
+      title: 'Portable Document Mastery',
+      visibility: 'public',
+      sensitivity: 'public',
+      concepts: ['pagination', 'bleed', 'imposition'],
+      skill_slug: 'pdf',
+    }],
+  }));
+  const bookGate = { ...gate, enabled: true, disabledSkills: [], hostShadowedSkills: [] };
+  const shadowedRuntime = { ...hostBook, hostShadowedSkills: ['pdf'] };
+  const emptyTurn = await resolveSkills(
+    { message: 'unrelated xyzzy', harness: 'codex' },
+    { runtime: shadowedRuntime, catalogs: ['codex-user', 'codex-project-demo'], offline: true },
+  );
+
+  // Case 2a: trusted stock pdf ahead of untrusted project-scope pdf -> project pdf is surfaced (NOT book-to-skills fallback)
+  const bookProject = applyBookIndexSurfacing(emptyTurn.output, emptyTurn.pending, {
+    stateRoot: hostBook.paths.stateRoot,
+    runtime: shadowedRuntime,
+    prompt: 'pagination bleed imposition rules',
+    harness: 'codex',
+    catalogs: ['codex-user', 'codex-project-demo'],
+    bookSurfacing: bookGate,
+  });
+  const projSug = bookProject.output.suggestions.find(s => s.id === 'pdf');
+  assert.ok(projSug, 'untrusted project-scope pdf must remain eligible for book surfacing when stock pdf is hostShadowed');
+  assert.equal(projSug.catalog, 'codex-project-demo', 'book surfacing must select the live untrusted project-scope pdf, not the shadowed stock copy');
+  assert.ok(!bookProject.output.suggestions.some(s => s.id === 'book-to-skills'), 'must not fall back to book-to-skills when untrusted project pdf is live');
+
+  // Case 2b: untrusted followed pdf (in a user-scope catalog under followed/skills/<repo>/) -> followed pdf is surfaced
+  const bookFollowed = applyBookIndexSurfacing(emptyTurn.output, emptyTurn.pending, {
+    stateRoot: hostBook.paths.stateRoot,
+    runtime: shadowedRuntime,
+    prompt: 'pagination bleed imposition rules',
+    harness: 'codex',
+    catalogs: ['codex-user', 'codex-followed'],
+    bookSurfacing: bookGate,
+  });
+  const folSug = bookFollowed.output.suggestions.find(s => s.id === 'pdf');
+  assert.ok(folSug, 'untrusted followed pdf must remain eligible for book surfacing when stock pdf is hostShadowed');
+  assert.equal(folSug.catalog, 'codex-followed', 'book surfacing must select the live untrusted followed pdf');
+
+  // Case 2c: negative control — only trusted stock pdf (no project/followed copy) -> stock pdf stays suppressed, falls back to book-to-skills
+  const bookStockOnly = applyBookIndexSurfacing(emptyTurn.output, emptyTurn.pending, {
+    stateRoot: hostBook.paths.stateRoot,
+    runtime: shadowedRuntime,
+    prompt: 'pagination bleed imposition rules',
+    harness: 'codex',
+    catalogs: ['codex-user'],
+    bookSurfacing: bookGate,
+  });
+  assert.ok(!bookStockOnly.output.suggestions.some(s => s.id === 'pdf'), 'trusted stock pdf must stay suppressed when hostShadowed and no untrusted copy exists');
+  assert.ok(bookStockOnly.output.suggestions.some(s => s.id === 'book-to-skills'), 'fallback to book-to-skills still works when only trusted stock pdf is shadowed');
+});
+
 

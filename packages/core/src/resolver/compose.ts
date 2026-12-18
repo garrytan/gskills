@@ -320,8 +320,14 @@ export function bindComposeTarget(
   isDisabledPluginDoc?: (c: number, doc: number) => boolean,
 ): BindResult {
   if (!COMPOSE_SKILL_ID_RE.test(ref)) return { ok: false, reason: 'compose_invalid' };
-  const parentNs = namespaceOf(parentMeta);
+  const rawParentNs = parentMeta.ns || (parentMeta.id.indexOf(':') > 0 ? parentMeta.id.slice(0, parentMeta.id.indexOf(':')) : undefined);
+  const parentNs = namespaceOf(parentMeta, parentCatalog);
   const parentTrust = parentCatalog ? classifySkillTrust(parentMeta, parentCatalog) : null;
+  const sameNsCandidates = rawParentNs && parentNs && rawParentNs !== parentNs && (parentTrust?.trusted || parentNs === 'gsk')
+    ? [rawParentNs, parentNs]
+    : rawParentNs
+      ? [rawParentNs]
+      : [];
   const trustedOnly = (t: BoundTarget) => classifySkillTrust(t.meta, t.catalog).trusted;
   const checkDisabledOnly = (id: string): boolean => {
     if (!isDisabledPluginDoc) return false;
@@ -377,8 +383,8 @@ export function bindComposeTarget(
   // Trusted parents prefer trusted catalogs (same-ns, bare, and gsk: bundled fallback) BEFORE
   // falling back to untrusted project/followed catalogs, preventing repo-level bare hijacking.
   if (parentTrust?.trusted) {
-    if (parentNs) {
-      const sameNs = findExactInLoaded(loaded, `${parentNs}:${ref}`, check, trustedOnly, isDisabledPluginDoc);
+    for (const nsCandidate of sameNsCandidates) {
+      const sameNs = findExactInLoaded(loaded, `${nsCandidate}:${ref}`, check, trustedOnly, isDisabledPluginDoc);
       if (sameNs) return verifyShadowLoadable(sameNs);
     }
     const bareTrusted = findExactInLoaded(loaded, ref, check, trustedOnly, isDisabledPluginDoc);
@@ -389,9 +395,9 @@ export function bindComposeTarget(
     }
   }
 
-  // (a) Same-namespace binding when parent is namespaced
-  if (parentNs) {
-    const sameNs = findExactInLoaded(loaded, `${parentNs}:${ref}`, check, undefined, isDisabledPluginDoc);
+  // (a) Same-namespace binding when parent is namespaced (prefer exact marketplace/literal ns first)
+  for (const nsCandidate of sameNsCandidates) {
+    const sameNs = findExactInLoaded(loaded, `${nsCandidate}:${ref}`, check, undefined, isDisabledPluginDoc);
     if (sameNs) return { ok: true, target: sameNs };
   }
 
@@ -404,7 +410,10 @@ export function bindComposeTarget(
     const gsk = findExactInLoaded(loaded, `gsk:${ref}`, check, undefined, isDisabledPluginDoc);
     if (gsk) return { ok: true, target: gsk };
   }
-  if ((parentNs && checkDisabledOnly(`${parentNs}:${ref}`)) || (!parentNs && checkDisabledOnly(`gsk:${ref}`))) {
+  if (
+    sameNsCandidates.some(nsCandidate => checkDisabledOnly(`${nsCandidate}:${ref}`))
+    || (!parentNs && checkDisabledOnly(`gsk:${ref}`))
+  ) {
     return { ok: false, reason: 'compose_excluded', hidden: true };
   }
 
@@ -534,11 +543,13 @@ function expandSinglePrimary(
   let hadCrossSourceBlocked = false;
   const queue: string[] = [rootId];
 
-  const isRawRefHidden = (parentMeta: SkillMeta, ref: string): boolean => {
+  const isRawRefHidden = (parentMeta: SkillMeta, parentCatalog: ComposeCatalogView | undefined, ref: string): boolean => {
     if (!hidden?.size) return false;
     if (hidden.has(ref)) return true;
-    const pNs = namespaceOf(parentMeta);
+    const rawNs = parentMeta.ns || (parentMeta.id.indexOf(':') > 0 ? parentMeta.id.slice(0, parentMeta.id.indexOf(':')) : undefined);
+    const pNs = namespaceOf(parentMeta, parentCatalog);
     if (!ref.includes(':')) {
+      if (rawNs && hidden.has(`${rawNs}:${ref}`)) return true;
       if (pNs) {
         if (hidden.has(`${pNs}:${ref}`)) return true;
       } else if (hidden.has(`gsk:${ref}`)) {
@@ -557,12 +568,12 @@ function expandSinglePrimary(
     Boolean(opts.isDisabledPluginDoc?.(c, doc))
     || isTrustedHostShadowedDoc(c, doc)
     || isShadowedByLivePluginSibling(loaded[c]!, c, doc, opts.isDisabledPluginDoc, check);
-  const safeReplacedBy = (depMeta: SkillMeta, depTrust: SkillTrust): string | undefined => {
+  const safeReplacedBy = (depMeta: SkillMeta, depTrust: SkillTrust, depCatalog?: ComposeCatalogView): string | undefined => {
     const rep = depMeta.rep;
     if (!rep) return undefined;
-    if (hidden?.has(rep) || isRawRefHidden(depMeta, rep)) return undefined;
+    if (hidden?.has(rep) || isRawRefHidden(depMeta, depCatalog, rep)) return undefined;
     if (others && depTrust.trusted && isHostShadowedId(rep, normHostShadowed)) return undefined;
-    const boundRep = bindComposeTarget(loaded, depMeta, rep, harness, false, check, undefined, hidden);
+    const boundRep = bindComposeTarget(loaded, depMeta, rep, harness, false, check, depCatalog, hidden);
     if (boundRep.ok) {
       if (hidden?.has(boundRep.target.meta.id)) return undefined;
       if (others && boundRep.target.meta.aud === 1) return undefined;
@@ -613,13 +624,13 @@ function expandSinglePrimary(
         const effUntrusted = !uNode.trust.trusted || !uNode.governingTrust.trusted;
         if (bound.hidden) {
           unresolved.push({ from: u, rawRef: '', req: effUntrusted && bound.reason === 'compose_excluded' ? false : edgeReq, reason: bound.reason, hidden: true });
-        } else if (isRawRefHidden(uNode.meta, rawEdge.id)) {
+        } else if (isRawRefHidden(uNode.meta, uNode.catalog, rawEdge.id)) {
           const reason = bound.reason === 'compose_missing' ? 'compose_excluded' : bound.reason;
           unresolved.push({ from: u, rawRef: '', req: effUntrusted && reason === 'compose_excluded' ? false : edgeReq, reason, hidden: true });
         } else if (
           uNode.trust.trusted
           && bound.reason === 'compose_missing'
-          && (rawEdge.id.includes(':') || !namespaceOf(uNode.meta) || namespaceOf(uNode.meta) === 'gsk')
+          && (rawEdge.id.includes(':') || !namespaceOf(uNode.meta, uNode.catalog) || namespaceOf(uNode.meta, uNode.catalog) === 'gsk')
           && isHostShadowedId(rawEdge.id, normHostShadowed)
         ) {
           const sReason = lookupHostShadowedReason(opts.hostShadowedReasons, rawEdge.id);
@@ -743,7 +754,7 @@ function expandSinglePrimary(
       }
 
       if (vMeta.dep === 1) {
-        unresolved.push({ from: u, rawRef: vId, req: edgeReq, reason: 'compose_deprecated', replacedBy: safeReplacedBy(vMeta, vTrust) });
+        unresolved.push({ from: u, rawRef: vId, req: edgeReq, reason: 'compose_deprecated', replacedBy: safeReplacedBy(vMeta, vTrust, target.catalog) });
         continue;
       }
 

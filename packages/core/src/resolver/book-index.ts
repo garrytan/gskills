@@ -30,7 +30,7 @@ import {
 } from './block.js';
 import { readReceipt } from './catalog-files.js';
 import { canonicalPluginSkillId, createDisabledClaudePluginChecker, displayPluginSkillId, expandStockSkillIds, findLiveDocInCatalog } from './sources.js';
-import { isHostShadowedId } from './host-shadowed.js';
+import { isHostShadowedId, isTrustedHostShadowedSkill } from './host-shadowed.js';
 import { queryTermsWithIntent, stripNegatedClauses } from './tokenize.js';
 import {
   composeFixFor,
@@ -773,6 +773,7 @@ function openCatalogsAndLookupSkills(
   audience: 'owner' | 'others',
   checkDeadline: () => void = () => {},
   disabledClaudePlugins?: readonly string[],
+  hostShadowed?: ReadonlySet<string>,
 ): OpenedBookCatalogs {
   const found = new Map<string, CatalogSkillInfo>();
   const views: ComposeCatalogView[] = [];
@@ -811,20 +812,29 @@ function openCatalogsAndLookupSkills(
       }
     }
     const isDisabledPluginDoc = createDisabledClaudePluginChecker(views, disabledClaudePlugins);
+    const isSkippedDoc = (c: number, doc: number): boolean =>
+      Boolean(isDisabledPluginDoc?.(c, doc))
+      || Boolean(hostShadowed?.size && isTrustedHostShadowedSkill(views[c]!.ix.meta(doc), views[c]!, hostShadowed));
     for (const entry of openedEntries) {
       const { catalog, reader, receipt, viewIndex, namesOnly } = entry;
       const singleView = viewIndex >= 0 ? views[viewIndex]! : null;
       try {
         for (const probeId of idsToProbe) {
           if (found.has(probeId)) continue;
-          const doc = singleView && isDisabledPluginDoc
-            ? findLiveDocInCatalog(singleView, viewIndex, probeId, isDisabledPluginDoc, checkDeadline)
+          const doc = singleView && (isDisabledPluginDoc || hostShadowed?.size)
+            ? findLiveDocInCatalog(singleView, viewIndex, probeId, isSkippedDoc, checkDeadline)
             : reader.docOfId(probeId);
           if (doc < 0) continue;
           if (!receipt && catalog === CLAUDE_PLUGINS_CATALOG && disabledClaudePlugins?.length) continue;
           const m = reader.meta(doc);
           if (m.dep) continue;
           if (audience === 'others' && m.aud) continue;
+          if (hostShadowed?.size && !singleView) {
+            const isUnreceiptedProject = catalog !== CLAUDE_PLUGINS_CATALOG && catalog.includes('-project-');
+            if (!isUnreceiptedProject && isTrustedHostShadowedSkill(m, null, hostShadowed, [probeId])) {
+              continue;
+            }
+          }
           const displayId = displayPluginSkillId(m);
           if (!found.has(probeId)) {
             found.set(probeId, {
@@ -951,6 +961,21 @@ export function applyBookIndexSurfacing(
     if (isEligiblePublicBook(b) && b.skill_slug) candidateSlugs.add(b.skill_slug);
   }
 
+  const effectiveHostShadowed = expandStockSkillIds([
+    ...(bookSurfacing.hostShadowedSkills ?? []),
+    ...(params.runtime?.hostShadowedSkills ?? []),
+  ]);
+  if (isHostShadowedId('book-to-skills', effectiveHostShadowed)) {
+    return { output: out, pending };
+  }
+  const composeHidden = expandStockSkillIds([
+    ...(params.hidden ?? []),
+    ...bookSurfacing.disabledSkills,
+  ]);
+  if (isHostShadowedId('book-to-skills', composeHidden)) {
+    return { output: out, pending };
+  }
+
   const opened = openCatalogsAndLookupSkills(
     params.stateRoot,
     params.catalogs,
@@ -958,6 +983,7 @@ export function applyBookIndexSurfacing(
     bookSurfacing.audience,
     checkDeadline,
     params.disabledClaudePlugins,
+    effectiveHostShadowed,
   );
   try {
     if (opened.found.size === 0) return { output: out, pending };
@@ -983,26 +1009,11 @@ export function applyBookIndexSurfacing(
     // past 50% session spend with no skill suggestions, only strong title/slug matches qualify.
     const requireStrong =
       sessionTokenBudget > 0 && spentFrac >= 0.5 && out.suggestions.length === 0;
-    const effectiveHostShadowed = expandStockSkillIds([
-      ...(bookSurfacing.hostShadowedSkills ?? []),
-      ...(params.runtime?.hostShadowedSkills ?? []),
-    ]);
-    if (isHostShadowedId('book-to-skills', effectiveHostShadowed)) {
-      return { output: out, pending };
-    }
-    const composeHidden = expandStockSkillIds([
-      ...(params.hidden ?? []),
-      ...bookSurfacing.disabledSkills,
-    ]);
-    if (isHostShadowedId('book-to-skills', composeHidden)) {
-      return { output: out, pending };
-    }
     const matchDisabled = new Set<string>(bookSurfacing.disabledSkills.map(stripSkillPrefix));
     for (const s of [
       ...(bookSurfacing.excludedSkills ?? []),
       ...(params.hidden ?? []),
       ...(params.exclude ?? []),
-      ...effectiveHostShadowed,
     ]) {
       if (typeof s === 'string' && s.trim()) matchDisabled.add(stripSkillPrefix(s));
     }

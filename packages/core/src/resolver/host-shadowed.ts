@@ -18,12 +18,27 @@ export interface TrustCatalogView {
   };
 }
 
-/** Normalize a skill's namespace, stripping any `@<marketplace>` disambiguator. */
-export function namespaceOf(meta: Pick<SkillMeta, 'id' | 'ns'>): string | undefined {
+/**
+ * Return a skill's namespace, stripping an `@<marketplace>` disambiguator only
+ * when the catalog or provenance establishes a Claude plugin marketplace suffix
+ * (preserving literal `@` directory namespaces such as `team@v2:deploy`).
+ */
+export function namespaceOf(
+  meta: Pick<SkillMeta, 'id' | 'ns' | 'prov' | 'path'>,
+  catalog?: TrustCatalogView | null,
+): string | undefined {
   const raw = meta.ns || (meta.id.indexOf(':') > 0 ? meta.id.slice(0, meta.id.indexOf(':')) : undefined);
   if (!raw) return undefined;
-  const at = raw.indexOf('@');
-  return at > 0 ? raw.slice(0, at) : raw;
+  const isMarketplaceDisambiguated =
+    catalog?.receipt.catalog.source.kind === 'claude_plugins'
+    || meta.prov === 'bundled:gsk'
+    || Boolean(meta.prov?.startsWith('plugin:'))
+    || Boolean(meta.path && /(?:^|\/)plugins\/(?:cache|marketplaces)\//.test(meta.path.replace(/\\/g, '/')));
+  if (isMarketplaceDisambiguated) {
+    const at = raw.indexOf('@');
+    if (at > 0) return raw.slice(0, at);
+  }
+  return raw;
 }
 
 /**
@@ -94,7 +109,7 @@ export function classifySkillTrust(meta: SkillMeta, catalog: TrustCatalogView | 
   const ns = meta.ns ?? (meta.id.includes(':') ? meta.id.slice(0, meta.id.indexOf(':')) : undefined);
   if (ns) {
     // Fallback if installed_plugins.json is unavailable: trust gsk only from gskills' local marketplace path.
-    if (namespaceOf(meta) === 'gsk' && meta.path) {
+    if (namespaceOf(meta, catalog) === 'gsk' && meta.path) {
       const norm = meta.path.replace(/\\/g, '/');
       if (/(?:^|\/)plugins\/(?:cache|marketplaces)\/gsk-local\//.test(norm)) {
         return { trusted: true, provider: 'bundled:gsk' };
