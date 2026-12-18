@@ -108,7 +108,9 @@ export function renderPinnedBlock(pins: readonly Pin[], opts: { harness?: string
   const untrustedIds = opts.untrustedIds;
   const depUntrustedIds = opts.depUntrustedIds ?? opts.untrustedIds;
   const canonOf = (id: string): string | null =>
-    opts.canonicalIds?.get(id) ?? canonicalPluginSkillId({ id, name: '' });
+    opts.canonicalIds !== undefined
+      ? (opts.canonicalIds.get(id) ?? null)
+      : canonicalPluginSkillId({ id, name: '' });
   const rawNsOf = (id: string): string | undefined => {
     const col = id.indexOf(':');
     return col > 0 ? id.slice(0, col) : undefined;
@@ -227,11 +229,9 @@ export function renderPinnedBlock(pins: readonly Pin[], opts: { harness?: string
         if (isTrustedKnown(depCanon)) return [];
         const byDepC = trustedReqByCanon.get(depCanon);
         if (byDepC?.length) return byDepC;
-        if (trustedDepKnownByCanon.has(dep) || trustedDepKnownByCanon.has(depCanon)) return [];
         if (depKnown.has(dep) || depKnown.has(depCanon) || depKnownByCanon.has(dep) || depKnownByCanon.has(depCanon)) return [];
         if (depCanon.startsWith('gsk:') && isTrustedReq(depCanon.slice(4))) return [depCanon.slice(4)];
       }
-      if (trustedDepKnownByCanon.has(dep)) return [];
       if (depKnown.has(dep) || depKnownByCanon.has(dep)) return [];
       if (dep.startsWith('gsk:')) {
         const bare = dep.slice(4);
@@ -338,6 +338,7 @@ function inspectCatalogForPins(
   catalogName: string,
   preloaded?: ReturnType<typeof catalogSkills>,
   disabledClaudePlugins?: readonly string[],
+  preloadedReceipt?: ReturnType<typeof readReceipt>,
 ): {
   isClaudePlugins: boolean;
   liveIds: Set<string>;
@@ -347,7 +348,7 @@ function inspectCatalogForPins(
 } | null {
   const cat = preloaded ?? catalogSkills(home, catalogName);
   if (!cat) return null;
-  const rc = readReceipt(home, catalogName);
+  const rc = preloadedReceipt !== undefined ? preloadedReceipt : readReceipt(home, catalogName);
   if (!rc) return null;
   const sourceKind = rc.catalog.source.kind;
   const isClaudePlugins = sourceKind === 'claude_plugins';
@@ -385,7 +386,7 @@ function inspectCatalogForPins(
     }
     const req = cat.requiredComposes.get(m.id);
     if (req?.length) requiredComposes.set(m.id, req);
-    if (canon) canonicalIds.set(m.id, canon);
+    if (canon && (isClaudePlugins || sourceKind === 'json')) canonicalIds.set(m.id, canon);
   }
   return { isClaudePlugins, liveIds, untrustedIds, requiredComposes, canonicalIds };
 }
@@ -397,19 +398,25 @@ export function sessionStartPinnedBlock(
   dir: string,
   opts: { pathRouted?: boolean; catalog?: string; hostShadowed?: readonly string[]; disabledClaudePlugins?: readonly string[] } = {},
 ): PinnedBlock {
-  const catalog = opts.catalog ?? (harness === 'pi' ? 'gskills-pi-user' : `${harness}-user`);
+  const defaultUserCatalog = harness === 'pi' ? 'gskills-pi-user' : `${harness}-user`;
+  const catalog = opts.catalog ?? defaultUserCatalog;
   const cat = catalogSkills(home, catalog);
   const rawPaths = cat?.paths ?? null;
   const hostShadowed = opts.hostShadowed?.length ? new Set(opts.hostShadowed) : undefined;
-  const isDefaultUserCatalog = catalog === 'claude-code-user' || catalog === 'codex-user' || catalog === 'gskills-pi-user';
+  const isDefaultUserCatalog = catalog === defaultUserCatalog;
+  const needReceiptCheck = Boolean(cat && (hostShadowed || catalog === CLAUDE_PLUGINS_CATALOG || !isDefaultUserCatalog));
+  const preloadedReceipt = needReceiptCheck ? readReceipt(home, catalog) : undefined;
   const isPluginCatalog = catalog === CLAUDE_PLUGINS_CATALOG
-    || Boolean(cat && readReceipt(home, catalog)?.catalog.source.kind === 'claude_plugins')
+    || preloadedReceipt?.catalog.source.kind === 'claude_plugins'
     || Boolean(opts.disabledClaudePlugins !== undefined && !isDefaultUserCatalog);
   const shouldInspect = Boolean(cat && (hostShadowed || isPluginCatalog));
-  const inspected = shouldInspect ? inspectCatalogForPins(home, catalog, cat!, opts.disabledClaudePlugins) : null;
+  const inspected = shouldInspect ? inspectCatalogForPins(home, catalog, cat!, opts.disabledClaudePlugins, preloadedReceipt) : null;
   let paths: Map<string, string> | null = shouldInspect && !inspected ? null : rawPaths;
   let reqComp = inspected ? new Map(inspected.requiredComposes) : undefined;
-  let canonicalIds = inspected ? new Map(inspected.canonicalIds) : (shouldInspect ? undefined : cat?.canonicalIds);
+  const keepRawCanonical = preloadedReceipt?.catalog.source.kind === 'json' || preloadedReceipt?.catalog.source.kind === 'claude_plugins';
+  let canonicalIds = inspected
+    ? new Map(inspected.canonicalIds)
+    : (shouldInspect ? undefined : (keepRawCanonical ? cat?.canonicalIds : new Map<string, string>()));
   let depKnown: Set<string> | undefined = inspected ? new Set(inspected.liveIds) : undefined;
   const untrustedIds = inspected ? new Set(inspected.untrustedIds) : new Set<string>();
   const depUntrustedIds = new Set(untrustedIds);
@@ -485,7 +492,7 @@ export function sessionStartPinnedBlock(
     ...(untrustedIds.size ? { untrustedIds } : {}),
     ...(untrustedIds.size || depUntrustedIds.size ? { depUntrustedIds } : {}),
     ...(reqComp ? { requiredComposes: reqComp } : {}),
-    ...(canonicalIds?.size ? { canonicalIds } : {}),
+    ...(canonicalIds !== undefined ? { canonicalIds } : {}),
   };
   if (harness === 'claude-code' && !opts.pathRouted) {
     const native = (() => { try { return realpathSync(dir); } catch { return dir; } })() + sep;

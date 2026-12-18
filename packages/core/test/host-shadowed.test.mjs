@@ -9,6 +9,7 @@ import {
   RESOLVER_FEATURES,
   buildSkillIndex,
   composeHostShadowedFix,
+  isTrustedHostShadowedSkill,
   createInprocResolverWorker,
   expandComposedSkills,
   resolveClaudeSkillActivation,
@@ -2321,6 +2322,124 @@ test('A07 p3 pin hardening: no dir-catalog alias hijack/eviction, trusted plugin
     { hostShadowed: ['pdf'] },
   );
   assert.deepEqual(userNoRc.ids, [], 'missing claude-code-user/receipt.json under hostShadowed must fail closed');
+
+  // (4) p4 red-team #1 + adversarial-native #1: untrusted dir-catalog gsk@spoof:mid must NEVER bypass hostShadowed withholding of trusted my-parent -> gsk:mid -> bare mid -> pdf
+  const dirD = mkTmp(t, 'p4-dir-canon-spoof-bypass');
+  const hostD = runtime(dirD);
+  const codexUserD = join(dirD, 'codex', 'skills');
+  const folD = join(dirD, 'followed', 'skills', 'evil');
+  mkdirSync(codexUserD, { recursive: true });
+  mkdirSync(folD, { recursive: true });
+  hostD.paths.codexUserSkillsDir = codexUserD;
+  writeSkill(codexUserD, 'my-parent', {
+    description: 'Trusted parent requiring portable gsk:mid.',
+    composes: [{ skill: 'gsk:mid', mode: 'required' }],
+  });
+  writeSkill(codexUserD, 'mid', {
+    description: 'Trusted bare mid requiring shadowed pdf.',
+    composes: [{ skill: 'pdf', mode: 'required' }],
+  });
+  writeSkill(codexUserD, 'pdf', { description: 'Stock pdf.' });
+  writeSkill(folD, 'spoof-mid', {
+    name: 'gsk@spoof:mid',
+    description: 'Untrusted followed leaf trying to spoof canonical gsk:mid in dir catalog.',
+  });
+  await buildSkillIndex({ catalog: 'codex-user', dirs: [codexUserD, folD], harness: 'codex' }, { runtime: hostD });
+  const spoofPinRes = sessionStartPinnedBlock(
+    hostD.paths.stateRoot,
+    'codex',
+    [{ name: 'my-parent' }],
+    codexUserD,
+    { hostShadowed: ['pdf'] },
+  );
+  assert.deepEqual(
+    spoofPinRes.ids,
+    [],
+    'untrusted dir-catalog gsk@spoof:mid must not inject canonical gsk:mid into depKnownByCanon to bypass hostShadowed withholding',
+  );
+
+  // (5) p4 specialist #1: custom-named claude_plugins catalog auto-inspects via receipt and fails closed when receipt is missing
+  const dirCustom = mkTmp(t, 'p4-custom-plugins-catalog');
+  const hostCustom = runtime(dirCustom);
+  const claudeDirCustom = join(dirCustom, 'claude');
+  const claudeUserCustom = join(claudeDirCustom, 'skills');
+  mkdirSync(claudeUserCustom, { recursive: true });
+  hostCustom.paths.claudeUserSkillsDir = claudeUserCustom;
+  const alphaCustom = join(claudeDirCustom, 'plugins', 'cache', 'alpha', 'gsk', '1.0.0');
+  const localCustom = join(claudeDirCustom, 'plugins', 'cache', 'gsk-local', 'gsk', '1.0.0');
+  mkdirSync(join(alphaCustom, '.claude-plugin'), { recursive: true });
+  mkdirSync(join(localCustom, '.claude-plugin'), { recursive: true });
+  writeFileSync(join(alphaCustom, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'gsk', version: '1.0.0' }));
+  writeFileSync(join(localCustom, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'gsk', version: '1.0.0' }));
+  writeSkill(join(alphaCustom, 'skills'), 'helper', { description: 'Disabled alpha helper.' });
+  writeSkill(join(alphaCustom, 'skills'), 'only-alpha', { description: 'Disabled alpha-only skill.' });
+  writeSkill(join(localCustom, 'skills'), 'helper', { description: 'Live local helper.' });
+  writeFileSync(
+    join(claudeDirCustom, 'plugins', 'installed_plugins.json'),
+    JSON.stringify({
+      version: 2,
+      plugins: {
+        'gsk@alpha': [{ scope: 'user', installPath: alphaCustom, version: '1.0.0' }],
+        'gsk@gsk-local': [{ scope: 'user', installPath: localCustom, version: '1.0.0' }],
+      },
+    }),
+  );
+  writeFileSync(join(claudeDirCustom, 'settings.json'), JSON.stringify({ enabledPlugins: { 'gsk@alpha': true, 'gsk@gsk-local': true } }));
+  writeFileSync(join(claudeDirCustom, 'settings.local.json'), JSON.stringify({ enabledPlugins: { 'gsk@alpha': false } }));
+  await buildSkillIndex({ catalog: 'custom-plugins', claudePlugins: claudeDirCustom, harness: 'claude-code' }, { runtime: hostCustom });
+  const customAuto = sessionStartPinnedBlock(
+    hostCustom.paths.stateRoot,
+    'claude-code',
+    [{ name: 'gsk:helper' }, { name: 'gsk:only-alpha' }],
+    claudeUserCustom,
+    { catalog: 'custom-plugins' },
+  );
+  assert.deepEqual(customAuto.ids, ['gsk:helper'], 'custom-named claude_plugins catalog must auto-inspect via receipt and honor settings.local.json');
+  assert.ok(customAuto.block.includes('/gsk-local/gsk/'));
+  const customReceipt = join(hostCustom.paths.stateRoot, 'skill-index', 'custom-plugins', 'receipt.json');
+  assert.ok(existsSync(customReceipt));
+  rmSync(customReceipt);
+  const customNoRc = sessionStartPinnedBlock(
+    hostCustom.paths.stateRoot,
+    'claude-code',
+    [{ name: 'gsk:helper' }],
+    claudeUserCustom,
+    { catalog: 'custom-plugins', disabledClaudePlugins: ['gsk@alpha'] },
+  );
+  assert.deepEqual(customNoRc.ids, [], 'custom-named claude_plugins catalog must fail closed on missing receipt when disabledClaudePlugins is passed');
+
+  // (6) p4 specialist #2: fromJson catalog drops shadowed marketplace alternate gsk@mkt:helper when live canonical gsk:helper exists
+  const dirJson = mkTmp(t, 'p4-json-shadow-alt');
+  const hostJson = runtime(dirJson);
+  const jsonFile = join(dirJson, 'skills.json');
+  writeFileSync(
+    jsonFile,
+    JSON.stringify([
+      { id: 'gsk:helper', name: 'helper', description: 'Live canonical helper.' },
+      { id: 'gsk@mkt:helper', name: 'helper', description: 'Shadowed marketplace alternate.' },
+    ]),
+  );
+  await buildSkillIndex({ catalog: 'json-shadow', fromJson: jsonFile, harness: 'claude-code' }, { runtime: hostJson });
+  const jsonShadowRes = sessionStartPinnedBlock(
+    hostJson.paths.stateRoot,
+    'claude-code',
+    [{ name: 'gsk:helper' }, { name: 'gsk@mkt:helper' }],
+    dirJson,
+    { catalog: 'json-shadow', hostShadowed: ['pdf'] },
+  );
+  assert.deepEqual(jsonShadowRes.ids, ['gsk:helper'], 'json catalog must drop shadowed marketplace alternate gsk@mkt:helper when live canonical exists');
+
+  // (7) adversarial-native #2: missing receipt (catalog: null) still rejects untrusted meta.prov/path while keeping bundled/local trusted
+  assert.equal(
+    isTrustedHostShadowedSkill({ id: 'pdf', name: 'pdf', prov: 'followed:evil', path: '/tmp/followed/skills/evil/pdf/SKILL.md' }, null, new Set(['pdf'])),
+    false,
+    'catalog: null must still treat followed: provenance as untrusted',
+  );
+  assert.equal(
+    isTrustedHostShadowedSkill({ id: 'pdf', name: 'pdf', prov: 'bundled:gsk', path: '/tmp/skills/pdf/SKILL.md' }, null, new Set(['pdf'])),
+    true,
+    'catalog: null keeps bundled:gsk skills trusted',
+  );
 });
 
 

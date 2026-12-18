@@ -32,9 +32,9 @@ export function namespaceOf(meta: Pick<SkillMeta, 'id' | 'ns'>): string | undefi
  * combining explicit `meta.prov`, on-disk followed paths, catalog scope,
  * and plugin namespace.
  */
-export function classifySkillTrust(meta: SkillMeta, catalog: TrustCatalogView): SkillTrust {
+export function classifySkillTrust(meta: SkillMeta, catalog: TrustCatalogView | null): SkillTrust {
   // Host-controlled project scope always wins: record metadata can never elevate trust.
-  if (catalog.receipt.catalog.scope === 'project') {
+  if (catalog?.receipt.catalog.scope === 'project') {
     return { trusted: false, provider: `project:${catalog.name}` };
   }
   if (meta.prov && meta.prov.startsWith('followed:')) {
@@ -52,13 +52,13 @@ export function classifySkillTrust(meta: SkillMeta, catalog: TrustCatalogView): 
     if (meta.prov === 'bundled:gsk') return { trusted: true, provider: 'bundled:gsk' };
     return { trusted: false, provider: meta.prov };
   }
-  if (catalog.receipt.catalog.source.kind === 'bundled') {
+  if (catalog?.receipt.catalog.source.kind === 'bundled') {
     return { trusted: true, provider: 'bundled:gsk' };
   }
   // For leaf-only claude_plugins catalogs (where meta.prov is omitted for index parity),
   // lazily map each skill path against installed_plugins.json so gsk@gsk-local trust and
   // distinct plugin@marketplace identities work identically to composable catalogs.
-  if (catalog.receipt.catalog.source.kind === 'claude_plugins' && catalog.receipt.catalog.source.claude_dir && meta.path) {
+  if (catalog?.receipt.catalog.source.kind === 'claude_plugins' && catalog.receipt.catalog.source.claude_dir && meta.path) {
     let entries = catalog.ix?.claudePluginProvidersCache;
     if (entries === undefined) {
       try {
@@ -102,7 +102,7 @@ export function classifySkillTrust(meta: SkillMeta, catalog: TrustCatalogView): 
     }
     return { trusted: false, provider: `plugin:${ns}` };
   }
-  return { trusted: true, provider: `local:${catalog.name}` };
+  return { trusted: true, provider: catalog ? `local:${catalog.name}` : 'local:unknown' };
 }
 
 /** Check whether a skill ID (raw, canonical `ns:slug`, or bare/`gsk:` alias) matches an expanded host-shadowed set. */
@@ -139,16 +139,18 @@ export function isTrustedHostShadowedSkill(
   extraIds?: readonly (string | null | undefined)[],
 ): boolean {
   if (!shadowed?.size) return false;
-  if (catalog && !classifySkillTrust(meta, catalog).trusted) return false;
-  if (isHostShadowedId(meta.id, shadowed)) return true;
-  const canon = canonicalPluginSkillId(meta);
-  if (canon !== null && isHostShadowedId(canon, shadowed)) return true;
-  if (extraIds) {
+  let matched = isHostShadowedId(meta.id, shadowed);
+  if (!matched) {
+    const canon = canonicalPluginSkillId(meta);
+    if (canon !== null && isHostShadowedId(canon, shadowed)) matched = true;
+  }
+  if (!matched && extraIds) {
     for (const extra of extraIds) {
-      if (isHostShadowedId(extra, shadowed)) return true;
+      if (isHostShadowedId(extra, shadowed)) { matched = true; break; }
     }
   }
-  return false;
+  if (!matched) return false;
+  return classifySkillTrust(meta, catalog).trusted;
 }
 
 /** Look up per-skill host-shadowed metadata by raw, canonical, or bare/`gsk:` alias. */
