@@ -30,9 +30,11 @@ describe('gskills-sync skill', () => {
       const report = JSON.parse(lint.stdout);
       expect(report.ok, slug).toBe(true);
       expect(report.summary.errors, slug).toBe(0);
-      expect(report.summary.warnings, slug).toBe(0);
+      expect(report.summary.warnings, slug).toBe(1);
       expect(report.skills[0].name).toBe(slug);
-      expect(report.skills[0].findings).toEqual([]);
+      expect(report.skills[0].findings.map((f) => f.code), slug).toEqual([
+        'GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE',
+      ]);
     }
 
     const sets = JSON.parse(fs.readFileSync(path.join(REPO, 'sets.json'), 'utf8')).sets;

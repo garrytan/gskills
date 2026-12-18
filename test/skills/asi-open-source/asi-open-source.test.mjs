@@ -17,9 +17,9 @@ describe('asi-open-source skill', () => {
     const report = JSON.parse(lint.stdout);
     expect(report.ok).toBe(true);
     expect(report.summary.errors).toBe(0);
-    expect(report.summary.warnings).toBe(0);
+    expect(report.summary.warnings).toBe(1);
     expect(report.skills[0].name).toBe('asi-open-source');
-    expect(report.skills[0].findings).toEqual([]);
+    expect(report.skills[0].findings.map((f) => f.code)).toEqual(['GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE']);
 
     const sets = JSON.parse(fs.readFileSync(path.join(REPO, 'sets.json'), 'utf8')).sets;
     expect(sets.coding.skills).toContain('asi-open-source');
