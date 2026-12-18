@@ -409,8 +409,8 @@ describe("skills/<slug>/RESEARCH.md has ZERO effect on resolver indexing, listin
     expect(msgs.some((m) => m.includes("t02.json") && m.includes("invalid task answer_source"))).toBe(true);
   });
 
-  test("extractStaticImports catches valid ESM imports after }, do-while ), leading BOM, and quoted export bindings", async () => {
-    const { extractStaticImports, stripJsComments } = await import("../../tools/check/rules/eval-and-research-hygiene.mjs");
+  test("extractStaticImports, findComputedDynamicImports, and stripJsComments handle raw JS/TS syntax, regexes, numeric division, Annex B comments, and Unicode whitespace", async () => {
+    const { extractStaticImports, findComputedDynamicImports, stripJsComments } = await import("../../tools/check/rules/eval-and-research-hygiene.mjs");
     const samples = [
       ['function f(){} import h from "node:https";', 'node:https'],
       ['{} import { x } from "../../../lib/compose-check.mjs";', '../../../lib/compose-check.mjs'],
@@ -431,14 +431,45 @@ describe("skills/<slug>/RESEARCH.md has ZERO effect on resolver indexing, listin
       ['export * as"ns" from "node:https";', 'node:https'],
       ['export*as"ns"from"../../../lib/a.mjs";', '../../../lib/a.mjs'],
       ['require("node:\\150ttps");', 'node:https'],
+      ['import("node:\\150ttps");', 'node:https'],
+      ['import("../\\145vals/manifest.json");', '../evals/manifest.json'],
       ['require?.("node:https");', 'node:https'],
       ['import("../\\x65vals/manifest.json", { with: { type: "json" } });', '../evals/manifest.json'],
+      ['import from from "node:https";', 'node:https'],
+      ['import from, { get } from "node:https";', 'node:https'],
+      ['import type from from "node:https";', 'node:https'],
+      ['const x = 1 / 2; import("node:https"); // ok', 'node:https'],
+      ['const a = 1 / 2; import("node:https"); const b = 3 / 4;', 'node:https'],
+      ['const x = 1.\nimport h from "node:https";', 'node:https'],
+      ['function a() {\n  const s = `${/`/}`;\n}\nimport h from "node:https";', 'node:https'],
+      ['export default /"/; import("node:https");', 'node:https'],
+      ['export default {} / 2; import("node:https"); // ok', 'node:https'],
+      ['if (1) /"/; import("node:https");', 'node:https'],
+      ['const x = {} / 2; import("node:https"); // ok', 'node:https'],
+      ['const x = function() {} / 2; import("node:https"); // ok', 'node:https'],
+      ['const x = class {} / 2; import("node:https"); // ok', 'node:https'],
+      ['const x = obj.in / 2; import("node:https"); // ok', 'node:https'],
+      ['const of = 4; const x = of / 2; import("node:https"); // ok', 'node:https'],
+      ['while (false) { break\n/`/.test("x") }\nimport h from "node:https";', 'node:https'],
+      ['class C extends /`/.constructor {}\nimport h from "node:https";', 'node:https'],
+      ['import\u2000"node:https";', 'node:https'],
+      ['import\u3000("node:https");', 'node:https'],
+      ['<!-- `\nrequire("node:https");', 'node:https'],
+      ['const x = 1;\n--> `\nrequire("node:https");', 'node:https'],
+      ['const re = /[/*]/;\nimport h from "node:https";', 'node:https'],
     ];
     for (const [src, expectedSpec] of samples) {
-      const specs = extractStaticImports(stripJsComments(src)).map((s) => s.spec);
+      const specs = extractStaticImports(src).map((s) => s.spec);
       expect(specs, src).toContain(expectedSpec);
     }
-    // Template prose "imported from ..." does NOT false-positive
-    expect(extractStaticImports(stripJsComments('const msg = `\nimported from "example-source"`;'))).toEqual([]);
+    // Comments and template prose do not false-positive
+    expect(extractStaticImports('// import "node:http"\n/* export * from "node:https" */\nconst msg = `\nimported from "example-source"`;')).toEqual([]);
+    // Computed dynamic calls (including Unicode Zs whitespace and optional chaining) are caught
+    expect(findComputedDynamicImports('const x = require?.(modName);')).toEqual([1]);
+    expect(findComputedDynamicImports('const m = "x"; import\u2000(m);')).toEqual([1]);
+    // Unified stripJsComments preserves code after /[/*]/ and strips Annex B HTML comments
+    expect(stripJsComments('const re = /[/*]/;\nfetch("https://example.com");')).toContain('fetch("https://example.com")');
+    expect(stripJsComments('<!-- /*\nfetch("https://example.com");')).toContain('fetch("https://example.com")');
+    expect(stripJsComments('<!-- /*\nfetch("https://example.com");')).not.toContain('<!--');
   });
 });

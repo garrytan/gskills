@@ -429,7 +429,7 @@ export function runInspect(argv, io = { out: (s) => console.log(s), err: (s) => 
           if (sibLock[k] !== lock[k]) {
             mismatches.push({
               field: 'sibling_grader_lock.' + k,
-              manifest: typeof sibLock[k] === 'string' ? sibLock[k].slice(0, 12) : 'invalid',
+              manifest: typeof sibLock[k] === 'string' && /^[0-9a-f]{64}$/.test(sibLock[k]) ? sibLock[k].slice(0, 12) : 'invalid',
               current: lock[k].slice(0, 12),
             });
           }

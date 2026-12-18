@@ -13,7 +13,6 @@ import {
   extractStaticImports,
   findComputedDynamicImports,
   isHashedGraderRoot,
-  stripJsComments,
 } from '../check/rules/eval-and-research-hygiene.mjs';
 
 export const PROVENANCE_SCHEMA_VERSION = 1;
@@ -101,7 +100,7 @@ const HIGH_PRECISION_SECRET_RES = [
 ];
 
 const BEARER_CANDIDATE_RE = /\bbearer\s+([A-Za-z0-9._~+\/-]{8,})/gi;
-const BARE_TOKEN_COLON_RE = /(?<![A-Za-z0-9_-])(?:password|token):([A-Za-z0-9._~+\/=-]{8,})/gi;
+const BARE_TOKEN_COLON_RE = /(?<![A-Za-z0-9_-])(password|token)\s*:\s*(["']?)([A-Za-z0-9._~+\/=-]{8,})/gi;
 
 function hasHighPrecisionSecret(text) {
   if (typeof text !== 'string' || !text) return false;
@@ -120,9 +119,14 @@ function hasHighPrecisionSecret(text) {
   BARE_TOKEN_COLON_RE.lastIndex = 0;
   let tm;
   while ((tm = BARE_TOKEN_COLON_RE.exec(text))) {
-    const val = tm[1];
-    if (/^20\d{6}(?:[-T_]|$)/.test(val)) continue;
-    if (/^[a-z]+$/.test(val) && val.length < 20) continue;
+    const kind = tm[1].toLowerCase();
+    const quote = tm[2];
+    const val = tm[3];
+    if (!quote) {
+      if (kind === 'token' && /^20\d{6}(?:[-T_]|$)/.test(val)) continue;
+      if (AUTH_PROSE_WORDS.has(val.toLowerCase())) continue;
+      if (/^[a-z]+$/.test(val) && val.length < 20) continue;
+    }
     return true;
   }
   return false;
@@ -1386,10 +1390,8 @@ export function computeSuiteDigests(root, slug, options = {}) {
     if (!dec.ok) {
       return fail(PROVENANCE_CODES.SUITE_UNAVAILABLE, item.repoRel + ': ' + dec.reason, undefined, partialLocks);
     }
-    const stripped = stripJsComments(dec.text);
-
     // Fail closed if any reachable eval or transitive grader script uses computed dynamic import()/require() without manifest inputs[].
-    const dynLines = findComputedDynamicImports(stripped);
+    const dynLines = findComputedDynamicImports(dec.text);
     if (dynLines.length > 0 && explicitInputs.length === 0) {
       return fail(
         PROVENANCE_CODES.DYNAMIC_IMPORT,
@@ -1403,7 +1405,7 @@ export function computeSuiteDigests(root, slug, options = {}) {
     }
 
     const fromAbs = join(absRoot, item.repoRel);
-    for (const { kind, spec } of extractStaticImports(stripped)) {
+    for (const { kind, spec } of extractStaticImports(dec.text)) {
       if (spec.startsWith('node:')) continue;
       if (!spec.startsWith('./') && !spec.startsWith('../')) {
         return fail(

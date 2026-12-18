@@ -1145,9 +1145,20 @@ describe('provenance CI rule, Schema v1 validation, redaction, and inspect.mjs',
       expect(runInspect(['demo', '--root', root, '--for-run', runJsonPath, '--json'], { out: (s) => runOkOut.push(s), err: () => {} })).toBe(0);
       expect(JSON.parse(runOkOut.join('')).for_run.verified_fields).toContain('skill_md_sha256');
 
-      // Negative paths for sibling gskills-arms.json fallback: mismatched grader_lock, mismatched skill_md_sha256, and missing sibling
-      fs.writeFileSync(armsJsonPath, JSON.stringify({ call: { skill: 'demo', skill_md_sha256: liveSkillSha, grader_lock: { ...glock, precheck_sha256: '0'.repeat(64) } } }) + '\n');
-      expect(runInspect(['demo', '--root', root, '--for-run', runJsonPath, '--json'], { out: () => {}, err: () => {} })).toBe(1);
+      // Negative paths for sibling gskills-arms.json fallback: per-key grader_lock mismatches, non-object grader_lock, mismatched skill_md_sha256, and missing sibling
+      for (const lockKey of ['precheck_sha256', 'raw_tasks_sha256', 'sidecar_sha256']) {
+        const badOut = [];
+        fs.writeFileSync(armsJsonPath, JSON.stringify({ call: { skill: 'demo', skill_md_sha256: liveSkillSha, grader_lock: { ...glock, [lockKey]: '0'.repeat(64) } } }) + '\n');
+        expect(runInspect(['demo', '--root', root, '--for-run', runJsonPath, '--json'], { out: (s) => badOut.push(s), err: () => {} })).toBe(1);
+        const badDoc = JSON.parse(badOut.join(''));
+        expect(badDoc.error.context.mismatches.some((m) => m.field === 'sibling_grader_lock.' + lockKey)).toBe(true);
+      }
+      {
+        const nullOut = [];
+        fs.writeFileSync(armsJsonPath, JSON.stringify({ call: { skill: 'demo', skill_md_sha256: liveSkillSha, grader_lock: null } }) + '\n');
+        expect(runInspect(['demo', '--root', root, '--for-run', runJsonPath, '--json'], { out: (s) => nullOut.push(s), err: () => {} })).toBe(1);
+        expect(JSON.parse(nullOut.join('')).error.context.mismatches.some((m) => m.field === 'sibling_grader_lock')).toBe(true);
+      }
       fs.writeFileSync(armsJsonPath, JSON.stringify({ call: { skill: 'demo', skill_md_sha256: '0'.repeat(64), grader_lock: glock } }) + '\n');
       expect(runInspect(['demo', '--root', root, '--for-run', runJsonPath, '--json'], { out: () => {}, err: () => {} })).toBe(1);
       fs.rmSync(armsJsonPath);
@@ -1195,6 +1206,38 @@ describe('provenance CI rule, Schema v1 validation, redaction, and inspect.mjs',
       const quotedApiKeyRes = validateProvenanceRecord({ ...rec, do_not_use_when: ['Never paste ' + syntheticApiKeyJson + ' here'] }, { root, slug: 'demo', nowUtc: fixedNow });
       expect(quotedApiKeyRes.ok).toBe(false);
       expect(quotedApiKeyRes.errors.some((e) => e.code === PROVENANCE_CODES.SENSITIVE)).toBe(true);
+
+      // Colon-delimited password:/token: secrets (with spaces/quotes/date-prefixed password) and Bearer tokens rejected, while token: authentication prose passes
+      const secretExamples = [
+        ['Avoid ', 'pass', 'word: examplePass99'].join(''),
+        ['Avoid ', 'tok', 'en: aB3dE6fG9hI2jK5lM8nO1pQ4rS7tU0vW'].join(''),
+        ['Avoid ', 'pass', 'word: "examplePass99"'].join(''),
+        ['Avoid ', 'pass', 'word:20261217-ExampleSecret99'].join(''),
+        ['Avoid ', 'Bear', 'er a1b2c3d4e5f6g7h8'].join(''),
+      ];
+      for (const sample of secretExamples) {
+        const sRes = validateProvenanceRecord({ ...rec, do_not_use_when: [sample] }, { root, slug: 'demo', nowUtc: fixedNow });
+        expect(sRes.errors.some((e) => e.code === PROVENANCE_CODES.SENSITIVE), sample).toBe(true);
+      }
+      const tokenProseRes = validateProvenanceRecord({
+        ...rec,
+        do_not_use_when: ['Do not use for token: authentication workflows.'],
+      }, { root, slug: 'demo', nowUtc: fixedNow });
+      expect(tokenProseRes.ok, JSON.stringify(tokenProseRes.errors)).toBe(true);
+
+      // Regex literal /[/*]/ inside precheck.mjs does NOT hide subsequent transitive imports from computeSuiteDigests
+      fs.mkdirSync(path.join(root, 'lib'), { recursive: true });
+      fs.writeFileSync(path.join(root, 'lib', 'regex-after.mjs'), 'export const rx = 1;\n');
+      fs.writeFileSync(
+        path.join(root, 'skills', 'demo', 'evals', 'precheck.mjs'),
+        'const re = /[/*]/;\nimport { rx } from "../../../lib/regex-after.mjs";\nconsole.log(re, rx);\n',
+      );
+      const rxDigest1 = computeSuiteDigests(root, 'demo');
+      expect(rxDigest1.available, JSON.stringify(rxDigest1)).toBe(true);
+      fs.writeFileSync(path.join(root, 'lib', 'regex-after.mjs'), 'export const rx = 2;\n');
+      const rxDigest2 = computeSuiteDigests(root, 'demo');
+      expect(rxDigest2.available).toBe(true);
+      expect(rxDigest2.suite_inputs_sha256).not.toBe(rxDigest1.suite_inputs_sha256);
     }
   });
 });
