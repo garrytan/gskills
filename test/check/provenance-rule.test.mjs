@@ -1246,6 +1246,29 @@ describe('provenance CI rule, Schema v1 validation, redaction, and inspect.mjs',
       const rxDigest2 = computeSuiteDigests(root, 'demo');
       expect(rxDigest2.available).toBe(true);
       expect(rxDigest2.suite_inputs_sha256).not.toBe(rxDigest1.suite_inputs_sha256);
+
+      // Literal import()/require() specifiers containing '$' bind into suite_inputs_sha256,
+      // and escaped dynamic import literals fail closed with DYNAMIC_IMPORT.
+      fs.writeFileSync(path.join(root, 'lib', '$grader.mjs'), 'export const g = 1;\n');
+      fs.writeFileSync(path.join(root, 'lib', '$helper.cjs'), 'module.exports = { h: 1 };\n');
+      fs.writeFileSync(
+        path.join(root, 'skills', 'demo', 'evals', 'precheck.mjs'),
+        "const a = await import('../../../lib/$grader.mjs');\nconst b = require('../../../lib/$helper.cjs');\nconsole.log(a, b);\n",
+      );
+      const dollarDigest1 = computeSuiteDigests(root, 'demo');
+      expect(dollarDigest1.available, JSON.stringify(dollarDigest1)).toBe(true);
+      fs.writeFileSync(path.join(root, 'lib', '$grader.mjs'), 'export const g = 2;\n');
+      const dollarDigest2 = computeSuiteDigests(root, 'demo');
+      expect(dollarDigest2.available, JSON.stringify(dollarDigest2)).toBe(true);
+      expect(dollarDigest2.suite_inputs_sha256).not.toBe(dollarDigest1.suite_inputs_sha256);
+
+      fs.writeFileSync(
+        path.join(root, 'skills', 'demo', 'evals', 'precheck.mjs'),
+        "const a = await import('../../../lib/\\x24grader.mjs');\nconsole.log(a);\n",
+      );
+      const escapedDyn = computeSuiteDigests(root, 'demo');
+      expect(escapedDyn.available).toBe(false);
+      expect(escapedDyn.code).toBe(PROVENANCE_CODES.DYNAMIC_IMPORT);
     }
   });
 });

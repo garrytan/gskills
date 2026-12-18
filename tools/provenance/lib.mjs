@@ -1393,8 +1393,10 @@ export function computeSuiteDigests(root, slug, options = {}) {
     }
     const stripped = stripJsComments(dec.text);
 
-    // Fail closed if any reachable eval or transitive grader script uses computed dynamic import()/require() without manifest inputs[].
-    const dynLines = findComputedDynamicImports(stripped);
+    // Partition every import()/require() call site into either a clean extracted literal
+    // (including '$' and opposite quotes) or a fail-closed dynamic-import error.
+    const dynScan = scanDynamicImportCalls(stripped);
+    const dynLines = [...new Set([...findComputedDynamicImports(stripped), ...dynScan.badLines])].sort((a, b) => a - b);
     if (dynLines.length > 0 && explicitInputs.length === 0) {
       return fail(
         PROVENANCE_CODES.DYNAMIC_IMPORT,
@@ -1407,8 +1409,17 @@ export function computeSuiteDigests(root, slug, options = {}) {
       );
     }
 
+    const allImports = [];
+    const seenImportKeys = new Set();
+    for (const entry of [...extractStaticImports(stripped), ...dynScan.literalSpecs]) {
+      const k = entry.kind + '\0' + entry.spec;
+      if (seenImportKeys.has(k)) continue;
+      seenImportKeys.add(k);
+      allImports.push(entry);
+    }
+
     const fromAbs = join(absRoot, item.repoRel);
-    for (const { kind, spec } of extractStaticImports(stripped)) {
+    for (const { kind, spec } of allImports) {
       if (spec.startsWith('node:')) continue;
       if (!spec.startsWith('./') && !spec.startsWith('../')) {
         return fail(
@@ -2520,4 +2531,48 @@ export function buildStarterTemplate(slug, options = {}) {
     authored_by: options.authoredBy ?? 'human',
     updated_at: today,
   };
+}
+
+function scanDynamicImportCalls(code) {
+  const re = /(?<![.\w$])(import|require)\s*\(/g;
+  const literalSpecs = [];
+  const badLines = [];
+  let m;
+  while ((m = re.exec(code))) {
+    const kind = m[1] === 'require' ? 'cjs' : 'esm';
+    const line = code.slice(0, m.index).split('\n').length;
+    const afterParen = code.slice(m.index + m[0].length).trimStart();
+    const q = afterParen[0];
+    if (q !== "'" && q !== '"' && q !== '`') {
+      badLines.push(line);
+      continue;
+    }
+    let i = 1;
+    let invalid = false;
+    let closed = false;
+    while (i < afterParen.length) {
+      const c = afterParen[i];
+      if (c === '\\' || c === '\n' || c === '\r') {
+        invalid = true;
+        break;
+      }
+      if (q === '`' && c === '$' && afterParen[i + 1] === '{') {
+        invalid = true;
+        break;
+      }
+      if (c === q) {
+        closed = true;
+        break;
+      }
+      i++;
+    }
+    const spec = closed && !invalid ? afterParen.slice(1, i) : '';
+    const rest = closed && !invalid ? afterParen.slice(i + 1).trimStart() : '';
+    if (!closed || invalid || !spec || !rest.startsWith(')')) {
+      badLines.push(line);
+      continue;
+    }
+    literalSpecs.push({ kind, spec });
+  }
+  return { literalSpecs, badLines };
 }

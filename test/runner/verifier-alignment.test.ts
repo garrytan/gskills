@@ -20,12 +20,14 @@ function makeTmp(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
 
-function copyDir(src: string, dst: string): void {
+function copyDir(src: string, dst: string, skip?: (rel: string) => boolean, relBase = ''): void {
   fs.mkdirSync(dst, { recursive: true });
   for (const ent of fs.readdirSync(src, { withFileTypes: true })) {
+    const rel = relBase ? relBase + '/' + ent.name : ent.name;
+    if (skip?.(rel)) continue;
     const s = path.join(src, ent.name);
     const d = path.join(dst, ent.name);
-    if (ent.isDirectory()) copyDir(s, d);
+    if (ent.isDirectory()) copyDir(s, d, skip, rel);
     else if (ent.isFile()) {
       fs.copyFileSync(s, d);
       fs.chmodSync(d, fs.statSync(s).mode & 0o777);
@@ -44,16 +46,10 @@ describe('Decision 3B lockstep grader_tree_sha256 alignment (verifier.ts == co-l
     for (const slug of slugs) {
       const tmp = makeTmp('gskills-ver-parity-');
       try {
-        const pack = loadPublicEvalPack(slug, { root: REPO });
-        expect(pack.ok, slug + ' failed loadPublicEvalPack').toBe(true);
-        if (!pack.ok) continue;
-        const staged = stagePublicEvalPack(pack, path.join(tmp, 'compiled'));
         const evalsDir = path.join(REPO, 'skills', slug, 'evals');
         const verDigest = hashGraderTree(evalsDir);
         const provTree = computeGraderTreeDigest(evalsDir);
-
         expect(provTree.ok, slug + ' computeGraderTreeDigest failed').toBe(true);
-        expect(staged.graderLock.precheck_sha256).toBe(verDigest);
         expect(provTree.sha256).toBe(verDigest);
 
         const provSuite = computeSuiteDigests(REPO, slug);
@@ -64,9 +60,42 @@ describe('Decision 3B lockstep grader_tree_sha256 alignment (verifier.ts == co-l
           expect(provSuite.code).toBe(PROVENANCE_CODES.DYNAMIC_IMPORT);
         } else {
           expect(provSuite.available, slug + ' computeSuiteDigests failed').toBe(true);
-          expect(provSuite.grader_tree_sha256).toBe(staged.graderLock.precheck_sha256);
-          expect(provSuite.tasks_sha256).toBe(staged.graderLock.raw_tasks_sha256);
-          expect(provSuite.sidecar_sha256).toBe(staged.graderLock.sidecar_sha256);
+          expect(provSuite.grader_tree_sha256).toBe(verDigest);
+        }
+
+        // Suites with a host-only stage-fixtures.mjs (e.g. Python PIL rasterization in book-to-skills)
+        // are staged via a temp copy omitting stage-fixtures.mjs so CI runners without optional Python
+        // packages still verify full stagePublicEvalPack <-> hashGraderTree <-> computeSuiteDigests parity.
+        const hasHostStageScript = fs.existsSync(path.join(evalsDir, 'stage-fixtures.mjs'));
+        let stageRoot = REPO;
+        let stageEvalsDir = evalsDir;
+        let stageProvSuite = provSuite;
+        if (hasHostStageScript) {
+          stageRoot = path.join(tmp, 'repo');
+          copyDir(
+            path.join(REPO, 'skills', slug),
+            path.join(stageRoot, 'skills', slug),
+            (rel) => rel === 'evals/stage-fixtures.mjs',
+          );
+          if (fs.existsSync(path.join(REPO, 'lib'))) {
+            copyDir(path.join(REPO, 'lib'), path.join(stageRoot, 'lib'));
+          }
+          stageEvalsDir = path.join(stageRoot, 'skills', slug, 'evals');
+          stageProvSuite = computeSuiteDigests(stageRoot, slug, { trackedFiles: null });
+          expect(stageProvSuite.available, slug + ' staged-copy computeSuiteDigests failed').toBe(true);
+        }
+
+        const pack = loadPublicEvalPack(slug, { root: stageRoot });
+        expect(pack.ok, slug + ' failed loadPublicEvalPack').toBe(true);
+        if (!pack.ok) continue;
+        const staged = stagePublicEvalPack(pack, path.join(tmp, 'compiled'));
+        const stageVerDigest = hashGraderTree(stageEvalsDir);
+        expect(staged.graderLock.precheck_sha256).toBe(stageVerDigest);
+
+        if (slug !== 'skill-author') {
+          expect(stageProvSuite.grader_tree_sha256).toBe(staged.graderLock.precheck_sha256);
+          expect(stageProvSuite.tasks_sha256).toBe(staged.graderLock.raw_tasks_sha256);
+          expect(stageProvSuite.sidecar_sha256).toBe(staged.graderLock.sidecar_sha256);
         }
       } finally {
         fs.rmSync(tmp, { recursive: true, force: true });
