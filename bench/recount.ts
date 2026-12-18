@@ -258,4 +258,5 @@ reset('v4-gate-bridge-15', 'v4-gate-bridge-16', { heading: 'Amendment 180', filt
 reset('mega-skillify-opt-in-v4-r6', 'v4-gate-bridge-17', { heading: 'Amendment 191', filterCurrentRows: false });
 reset('v4-gate-bridge-17', 'v4-gate-bridge-18', { heading: 'Amendment 192', filterCurrentRows: false });
 reset('v4-gate-bridge-18', 'v4-gate-bridge-19', { heading: 'Amendment 193', filterCurrentRows: false });
+reset('v4-gate-bridge-19', 'v4-gate-bridge-20', { heading: 'Amendment 194', filterCurrentRows: false });
 process.exit(bad ? 1 : 0);
