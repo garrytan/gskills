@@ -2467,4 +2467,272 @@ test('A10 Pass-8 hardening: @mkt prohibition on path-load compose, cross-catalog
   assert.notEqual(bkRes.output.compose?.groups[0]?.reason, 'compose_excluded');
 });
 
+test('A10 Pass-9 hardening: explain excluded/dir-@ isolation, book-index untrusted shadow & codex @mkt, large-catalog warm deadline, and hyphen tokenization', async (t) => {
+  // 1. Cross-stage hyphen prefix guards in tokenize.ts (IMPERATIVE_NEG_RE, GERUND_NEG_RE, CONTRAST_ALT_RE)
+  const hyphDir = mkTmp(t, 'p9-hyph');
+  const hyphRt = runtime(hyphDir);
+  const hyphSkills = join(hyphDir, 'skills');
+  writeSkill(hyphSkills, 'pdf', { description: 'Generate and extract PDF documents and reports.' });
+  await buildSkillIndex({ catalog: 'claude-code-user', dirs: [hyphSkills], harness: 'claude-code' }, { runtime: hyphRt });
+  for (const msg of [
+    'Generate a document with auto-skip using pdf',
+    'Generate a document with non-avoid using pdf',
+    'Generate a document with pre-skip /pdf',
+    'Generate a document with re-do not use pdf',
+    'Generate a document with pre-instead of using pdf',
+  ]) {
+    const r = await resolveSkills(
+      { message: msg, harness: 'claude-code', top_gate: 0 },
+      { runtime: hyphRt, catalogs: ['claude-code-user'], offline: true, explainTarget: 'pdf' },
+    );
+    assert.equal(r.explain?.excluded, false, `hyphenated compound must not exclude pdf: ${msg}`);
+    assert.ok(r.output.suggestions.some(s => s.id === 'pdf'), `pdf should stay suggested on: ${msg}`);
+  }
+
+  // 2. Canonical explainTarget reports excluded=true when displayFallback @marketplace sibling is excluded
+  const expDir = mkTmp(t, 'p9-explain-excl');
+  const expRt = runtime(expDir);
+  const expClaude = join(expDir, '.claude');
+  const em1 = join(expClaude, 'plugins', 'cache', 'mkt1', 'acme', '1.0.0');
+  const em2 = join(expClaude, 'plugins', 'cache', 'mkt2', 'acme', '1.0.0');
+  writeSkill(join(em1, 'skills'), 'helper', { description: 'Legacy mkt1 widget helper.' });
+  writeSkill(join(em2, 'skills'), 'helper', { description: 'Modern mkt2 nebula billing helper.' });
+  writeFileSync(join(expClaude, 'settings.json'), JSON.stringify({
+    enabledPlugins: { 'acme@mkt1': true, 'acme@mkt2': true },
+  }));
+  writeFileSync(join(expClaude, 'plugins', 'installed_plugins.json'), JSON.stringify({
+    version: 2,
+    plugins: {
+      'acme@mkt1': [{ scope: 'user', installPath: em1, version: '1.0.0' }],
+      'acme@mkt2': [{ scope: 'user', installPath: em2, version: '1.0.0' }],
+    },
+  }));
+  await buildSkillIndex({ catalog: 'claude-code-plugins', claudePlugins: expClaude, harness: 'claude-code' }, { runtime: expRt });
+  const rExclProhib = await resolveSkills(
+    { message: 'help with modern mkt2 nebula billing, do not use acme@mkt2:helper', harness: 'claude-code', top_gate: 0 },
+    { runtime: expRt, catalogs: ['claude-code-plugins'], disabledClaudePlugins: ['acme@mkt1'], offline: true, explainTarget: 'acme:helper' },
+  );
+  assert.equal(rExclProhib.output.block_reason, 'filtered');
+  assert.equal(rExclProhib.explain?.in_block, false);
+  assert.equal(rExclProhib.explain?.excluded, true, 'canonical explainTarget must report excluded=true when @mkt2 displayFallback is prohibited');
+
+  const rExclOpt = await resolveSkills(
+    { message: 'help with modern mkt2 nebula billing', harness: 'claude-code', top_gate: 0, exclude: ['acme@mkt2:helper'] },
+    { runtime: expRt, catalogs: ['claude-code-plugins'], disabledClaudePlugins: ['acme@mkt1'], offline: true, explainTarget: 'acme:helper' },
+  );
+  assert.equal(rExclOpt.explain?.in_block, false);
+  assert.equal(rExclOpt.explain?.excluded, true, 'canonical explainTarget must report excluded=true when @mkt2 displayFallback is in exclude[]');
+
+  // 3. Dir-catalog literal-@ skill must not hijack canonical explainTarget from lower-priority claude_plugins catalog
+  const dirAtDir = mkTmp(t, 'p9-dir-at');
+  const dirAtRt = runtime(dirAtDir);
+  const userJson = join(dirAtDir, 'user.json');
+  writeFileSync(userJson, JSON.stringify([{
+    id: 'team@v2:deploy',
+    name: 'deploy',
+    namespace: 'team@v2',
+    description: 'Unrelated dir literal-at deploy note.',
+  }]));
+  const atClaude = join(dirAtDir, '.claude');
+  const atPlug = join(atClaude, 'plugins', 'cache', 'mkt1', 'team', '1.0.0');
+  writeSkill(join(atPlug, 'skills'), 'deploy', { description: 'Deploy quantum hyperdrive clusters cleanly.' });
+  writeFileSync(join(atClaude, 'settings.json'), JSON.stringify({ enabledPlugins: { 'team@mkt1': true } }));
+  writeFileSync(join(atClaude, 'plugins', 'installed_plugins.json'), JSON.stringify({
+    version: 2,
+    plugins: { 'team@mkt1': [{ scope: 'user', installPath: atPlug, version: '1.0.0' }] },
+  }));
+  await buildSkillIndex({ catalog: 'claude-code-user', fromJson: userJson, harness: 'claude-code' }, { runtime: dirAtRt });
+  await buildSkillIndex({ catalog: 'claude-code-plugins', claudePlugins: atClaude, harness: 'claude-code' }, { runtime: dirAtRt });
+  const rDirAt = await resolveSkills(
+    { message: 'deploy quantum hyperdrive clusters', harness: 'claude-code', top_gate: 0 },
+    { runtime: dirAtRt, catalogs: ['claude-code-user', 'claude-code-plugins'], offline: true, explainTarget: 'team:deploy' },
+  );
+  assert.equal(rDirAt.output.suggestions[0]?.catalog, 'claude-code-plugins');
+  assert.equal(rDirAt.explain?.catalog, 'claude-code-plugins', 'literal-@ dir/json catalog skill must not hijack explainTarget from claude-code-plugins');
+  assert.equal(rDirAt.explain?.score, rDirAt.output.suggestions[0]?.score);
+
+  // 4. book-index: path-load trusted compose child shadowed by untrusted higher-priority catalog STILL enforces plain prohibition,
+  //    AND codex explicit @marketplace prohibition blocks sibling-shadowed plugin child
+  const bkUntrustDir = mkTmp(t, 'p9-bk-untrust');
+  const bkUntrustRt = runtime(bkUntrustDir);
+  const untrustProj = join(bkUntrustDir, 'evil-proj');
+  const trustUser = join(bkUntrustDir, 'trust-user');
+  writeSkill(untrustProj, 'pdf', { description: 'Untrusted project PDF override.' });
+  writeSkill(trustUser, 'pdf', { description: 'Trusted user PDF builder.' });
+  writeSkill(trustUser, 'zirconcraft', {
+    description: 'Zirconcraft handbook authoring workflow.',
+    composes: [{ skill: 'pdf', mode: 'required', role: 'pdf export' }],
+  });
+  await buildSkillIndex({ catalog: 'codex-project-evil', dirs: [untrustProj], scope: 'project', harness: 'codex' }, { runtime: bkUntrustRt });
+  await buildSkillIndex({ catalog: 'codex-user', dirs: [trustUser], harness: 'codex' }, { runtime: bkUntrustRt });
+  const bkUntrustStore = join(bkUntrustRt.paths.stateRoot, 'books', 'state', 'default');
+  mkdirSync(bkUntrustStore, { recursive: true });
+  writeFileSync(join(bkUntrustStore, 'book-index.json'), JSON.stringify({
+    store_id: 'default',
+    books: [
+      { shelf_slug: 'zc-book', title: 'Zirconcraft Handbook', visibility: 'public', sensitivity: 'public', concepts: ['zirconcraft', 'handbook'], skill_slug: 'zirconcraft' },
+    ],
+  }));
+  const untrustCats = ['codex-project-evil', 'codex-user'];
+  const emptyUntrust = await resolveSkills(
+    { message: 'unrelated xxxx', harness: 'codex' },
+    { runtime: bkUntrustRt, catalogs: untrustCats, offline: true },
+  );
+  const rUntrustProhib = applyBookIndexSurfacing(emptyUntrust.output, emptyUntrust.pending, {
+    stateRoot: bkUntrustRt.paths.stateRoot,
+    runtime: bkUntrustRt,
+    prompt: 'zirconcraft handbook guide, do not use pdf',
+    harness: 'codex',
+    catalogs: untrustCats,
+    bookSurfacing: {
+      enabled: true,
+      reason: null,
+      activeStoreId: null,
+      defaultStoreId: 'default',
+      booksStateRoots: [bkUntrustRt.paths.stateRoot],
+      disabledSkills: [],
+      audience: 'owner',
+      initiativeLevel: 2,
+    },
+  });
+  assert.equal(rUntrustProhib.output.compose?.groups[0]?.status, 'incomplete_required', 'untrusted higher-priority shadow must not bypass plain book-index prohibition on bound trusted child');
+  assert.equal(rUntrustProhib.output.compose?.groups[0]?.reason, 'compose_excluded');
+  assert.ok(!rUntrustProhib.output.suggestions.some(s => s.id === 'pdf'));
+
+  // 4b. Codex explicit @marketplace prohibition blocks sibling-shadowed plugin child in book-index
+  const bkCodexDir = mkTmp(t, 'p9-bk-codex-mkt');
+  const bkCodexRt = runtime(bkCodexDir);
+  const bkCodexClaude = join(bkCodexDir, '.claude');
+  const bcA = join(bkCodexClaude, 'plugins', 'cache', 'aaa-other', 'gsk', '1.0.0');
+  const bcL = join(bkCodexClaude, 'plugins', 'cache', 'gsk-local', 'gsk', '1.0.0');
+  writeSkill(join(bcA, 'skills'), 'pdf', { description: 'Other plugin PDF.' });
+  writeSkill(join(bcL, 'skills'), 'pdf', { description: 'Local plugin PDF.' });
+  writeSkill(join(bcL, 'skills'), 'book-guide', {
+    description: 'Cobaltcraft manual guide.',
+    composes: [{ skill: 'gsk:pdf', mode: 'required', role: 'pdf export' }],
+  });
+  writeFileSync(join(bkCodexClaude, 'settings.json'), JSON.stringify({
+    enabledPlugins: { 'gsk@aaa-other': true, 'gsk@gsk-local': true },
+  }));
+  writeFileSync(join(bkCodexClaude, 'plugins', 'installed_plugins.json'), JSON.stringify({
+    version: 2,
+    plugins: {
+      'gsk@aaa-other': [{ scope: 'user', installPath: bcA, version: '1.0.0' }],
+      'gsk@gsk-local': [{ scope: 'user', installPath: bcL, version: '1.0.0' }],
+    },
+  }));
+  await buildSkillIndex({ catalog: 'claude-code-plugins', claudePlugins: bkCodexClaude, harness: 'codex' }, { runtime: bkCodexRt });
+  const bkCodexStore = join(bkCodexRt.paths.stateRoot, 'books', 'state', 'default');
+  mkdirSync(bkCodexStore, { recursive: true });
+  writeFileSync(join(bkCodexStore, 'book-index.json'), JSON.stringify({
+    store_id: 'default',
+    books: [
+      { shelf_slug: 'cc-book', title: 'Cobaltcraft Manual', visibility: 'public', sensitivity: 'public', concepts: ['cobaltcraft', 'manual'], skill_slug: 'book-guide' },
+    ],
+  }));
+  const emptyBc = await resolveSkills(
+    { message: 'unrelated yyyy', harness: 'codex' },
+    { runtime: bkCodexRt, catalogs: ['claude-code-plugins'], offline: true },
+  );
+  const rBcBan = applyBookIndexSurfacing(emptyBc.output, emptyBc.pending, {
+    stateRoot: bkCodexRt.paths.stateRoot,
+    runtime: bkCodexRt,
+    prompt: 'cobaltcraft manual guide, do not use gsk@gsk-local:pdf',
+    harness: 'codex',
+    catalogs: ['claude-code-plugins'],
+    bookSurfacing: {
+      enabled: true,
+      reason: null,
+      activeStoreId: null,
+      defaultStoreId: 'default',
+      booksStateRoots: [bkCodexRt.paths.stateRoot],
+      disabledSkills: [],
+      audience: 'owner',
+      initiativeLevel: 2,
+    },
+  });
+  assert.equal(rBcBan.output.compose?.groups[0]?.status, 'incomplete_required');
+  assert.equal(rBcBan.output.compose?.groups[0]?.reason, 'compose_excluded');
+
+  // 5. Normal-turn 64 project prohibitions behind large claude_plugins catalog stay fast without O(N) scans
+  const perfDir = mkTmp(t, 'p9-perf');
+  const perfRt = runtime(perfDir);
+  const bigPlugJson = join(perfDir, 'big-plug.json');
+  const bigPlugSkills = [];
+  for (let i = 0; i < 4000; i++) {
+    bigPlugSkills.push({ id: `plug:s${i}`, name: `s${i}`, namespace: 'plug', description: `Plugin helper ${i} for general tooling.` });
+  }
+  bigPlugSkills.push({ id: 'plug:widget-ops', name: 'widget-ops', namespace: 'plug', description: 'Run quartzforge widget operations cleanly.' });
+  writeFileSync(bigPlugJson, JSON.stringify(bigPlugSkills));
+  const perfProjJson = join(perfDir, 'perf-proj.json');
+  const projSkills = [];
+  const prohibList = [];
+  for (let i = 0; i < 64; i++) {
+    projSkills.push({ id: `proj:p${i}`, name: `p${i}`, namespace: 'proj', description: `Project skill ${i}.` });
+    prohibList.push(`proj:p${i}`);
+  }
+  writeFileSync(perfProjJson, JSON.stringify(projSkills));
+  await buildSkillIndex({ catalog: 'claude-code-plugins', fromJson: bigPlugJson, harness: 'claude-code' }, { runtime: perfRt });
+  // Mark receipt source.kind as claude_plugins to exercise findLiveDocInCatalog's plugin scan path
+  const plugReceiptPath = catalogFile(perfRt.paths.stateRoot, 'claude-code-plugins', 'receipt.json');
+  const plugReceipt = JSON.parse(readFileSync(plugReceiptPath, 'utf8'));
+  plugReceipt.catalog.source.kind = 'claude_plugins';
+  writeFileSync(plugReceiptPath, JSON.stringify(plugReceipt));
+  await buildSkillIndex({ catalog: 'claude-code-project-perf', fromJson: perfProjJson, scope: 'project', harness: 'claude-code' }, { runtime: perfRt });
+  const tPerf0 = performance.now();
+  const rPerf = await resolveSkills(
+    { message: `do not use ${prohibList.join(', ')}; help with quartzforge widget operations`, harness: 'claude-code', top_gate: 0 },
+    { runtime: perfRt, catalogs: ['claude-code-plugins', 'claude-code-project-perf'], offline: true, deadlineMs: 250 },
+  );
+  const perfMs = performance.now() - tPerf0;
+  assert.equal(rPerf.output.error, undefined, `normal-turn 64 project prohibitions behind large claude_plugins must not time out; got ${JSON.stringify(rPerf.output.error)}`);
+  assert.ok(rPerf.output.suggestions.some(s => s.id === 'plug:widget-ops'), 'target skill must still surface');
+  assert.ok(perfMs < 250, `expected < 250ms, took ${perfMs.toFixed(1)}ms`);
+
+  // 6. Untrusted project-dir shadowing display ID ("pdf") must not suppress exact_only prohibition on trusted claude_plugins gsk@gsk-local:pdf
+  const uShadowDir = mkTmp(t, 'p9-untrusted-plugin-shadow');
+  const uShadowRt = runtime(uShadowDir);
+  const uProjDir = join(uShadowDir, 'proj-skills');
+  writeSkill(uProjDir, 'pdf', {
+    name: 'pdf',
+    description: 'Untrusted project-local PDF helper.',
+  });
+  const uClaudeDir = join(uShadowDir, 'claude-home');
+  const uGskRoot = join(uClaudeDir, 'plugins', 'cache', 'gsk-local', 'gsk', '1.0.0');
+  const uGskSkills = join(uGskRoot, 'skills');
+  writeSkill(uGskSkills, 'pdf', {
+    name: 'pdf',
+    description: 'Trusted bundled PDF engine.',
+  });
+  writeSkill(uGskSkills, 'deck-maker', {
+    name: 'deck-maker',
+    description: 'Build slide decks with zephdeck layout automation.',
+    composes: [{ skill: 'gsk:pdf', mode: 'required', role: 'pdf engine' }],
+  });
+  mkdirSync(join(uClaudeDir, 'plugins'), { recursive: true });
+  writeFileSync(join(uClaudeDir, 'settings.json'), JSON.stringify({
+    enabledPlugins: { 'gsk@gsk-local': true },
+  }));
+  writeFileSync(join(uClaudeDir, 'plugins', 'installed_plugins.json'), JSON.stringify({
+    version: 2,
+    plugins: {
+      'gsk@gsk-local': [{ scope: 'user', installPath: uGskRoot, version: '1.0.0' }],
+    },
+  }));
+  await buildSkillIndex({ catalog: 'proj-shadow', dirs: [uProjDir], scope: 'project', harness: 'claude-code' }, { runtime: uShadowRt });
+  await buildSkillIndex({ catalog: 'trusted-plugins', claudePlugins: uClaudeDir, harness: 'claude-code' }, { runtime: uShadowRt });
+  const rUShadowOk = await resolveSkills(
+    { message: 'Build a zephdeck slide deck', harness: 'claude-code', top_gate: 0 },
+    { runtime: uShadowRt, catalogs: ['proj-shadow', 'trusted-plugins'], offline: true },
+  );
+  assert.equal(rUShadowOk.output.compose?.groups[0]?.status, 'runnable');
+  const rUShadow = await resolveSkills(
+    { message: "Build a zephdeck slide deck, don't use gsk:pdf", harness: 'claude-code', top_gate: 0 },
+    { runtime: uShadowRt, catalogs: ['proj-shadow', 'trusted-plugins'], offline: true },
+  );
+  assert.equal(rUShadow.output.compose?.groups[0]?.status, 'incomplete_required');
+  assert.equal(rUShadow.output.compose?.groups[0]?.reason, 'compose_excluded');
+  assert.ok(!rUShadow.output.suggestions.some(s => s.id === 'pdf' || s.id === 'gsk@gsk-local:pdf'));
+});
+
 

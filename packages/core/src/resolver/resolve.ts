@@ -1193,10 +1193,9 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     };
     const isProhibSuppressedDoc = (c: number, doc: number): boolean | 'exact_only' => {
       if ((disabledPluginChecker?.(c, doc) ?? false) || isHostShadowedDoc(c, doc)) return true;
-      const disp = displayPluginSkillId(metaOf(c, doc));
-      for (let k = 0; k < c; k++) {
-        if (findLiveDocInCatalog(loaded[k]!, k, disp, isSuppressedDoc, check) >= 0) return true;
-      }
+      const m = metaOf(c, doc);
+      const disp = displayPluginSkillId(m);
+      if (isShadowed(disp, c)) return m.id !== disp ? 'exact_only' : true;
       if (isShadowedByLivePluginSibling(loaded[c]!, c, doc, disabledPluginChecker, check)) return 'exact_only';
       return false;
     };
@@ -1701,7 +1700,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           if (m.id === target) {
             if (!isSuppressedDoc(c, d)) { found = { c, doc: d }; break; }
             if (!suppressedFallback) suppressedFallback = { c, doc: d };
-          } else if (!displayFallback && !isSuppressedDoc(c, d) && displayPluginSkillId(m) === target) {
+          } else if (!displayFallback && l.receipt.catalog.source.kind === 'claude_plugins' && !isSuppressedDoc(c, d) && displayPluginSkillId(m) === target) {
             displayFallback = { c, doc: d };
           }
         }
@@ -1712,7 +1711,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       const skip = loaded.map(l => l.receipt.catalog.skipped.find(s => s.id === target)).find(Boolean);
       explain = {
         target, indexed: Boolean(f), catalog: f ? loaded[f.c]!.name : null, rank: pos >= 0 ? pos + 1 : null, score: pos >= 0 ? round4(ranks[f!.c]!.ranked[pos]!.score) : null,
-        fields: f ? ranks[f.c]!.matchedFields(f.doc).fields : {}, excluded: excluded.has(target) || Boolean(f && (isHostShadowedDoc(f.c, f.doc) || (() => { const c = canonicalPluginSkillId(metaOf(f.c, f.doc)); return c !== null && excluded.has(c); })())), deduped: deduped.includes(target) || Boolean(f && dedupedDocs.has(`${f.c}:${f.doc}`)), in_block: suggestions.some(s => s.id === target) || Boolean(f && keptDocs.has(`${f.c}:${f.doc}`)),
+        fields: f ? ranks[f.c]!.matchedFields(f.doc).fields : {}, excluded: excluded.has(target) || Boolean(f && (excluded.has(metaOf(f.c, f.doc).id) || isHostShadowedDoc(f.c, f.doc) || (() => { const c = canonicalPluginSkillId(metaOf(f.c, f.doc)); return c !== null && excluded.has(c); })())), deduped: deduped.includes(target) || Boolean(f && dedupedDocs.has(`${f.c}:${f.doc}`)), in_block: suggestions.some(s => s.id === target) || Boolean(f && keptDocs.has(`${f.c}:${f.doc}`)),
         skip_reason: skip?.reason ?? null, session: key ? { turn: state.turn, spent: state.spent, budget, remaining } : null,
         ...(f && cos[f.c] ? { vector: { cosine: round4(cos[f.c]![f.doc]!), floor: floorFor } } : {}),
       };

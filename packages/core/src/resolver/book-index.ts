@@ -1154,9 +1154,11 @@ export function applyBookIndexSurfacing(
       if (prohibitedNegations) {
         const MAX_BOOK_SCOPE_DOCS = 1024;
         const composeScopeDocs = new Map<number, Set<number>>();
+        const boundTargets = new Set<string>();
         const queue: Array<{ cIdx: number; dIdx: number; depth: number }> = [];
         let totalScopeDocs = 0;
-        const addScopeDoc = (cIdx: number, dIdx: number, depth: number) => {
+        const addScopeDoc = (cIdx: number, dIdx: number, depth: number, boundTarget = false) => {
+          if (boundTarget) boundTargets.add(`${cIdx}:${dIdx}`);
           if (totalScopeDocs >= MAX_BOOK_SCOPE_DOCS) return;
           let set = composeScopeDocs.get(cIdx);
           if (!set) { set = new Set(); composeScopeDocs.set(cIdx, set); }
@@ -1165,7 +1167,7 @@ export function applyBookIndexSurfacing(
           totalScopeDocs++;
           queue.push({ cIdx, dIdx, depth });
         };
-        addScopeDoc(match.targetSkill.catalogIndex!, match.targetSkill.docIndex!, 0);
+        addScopeDoc(match.targetSkill.catalogIndex!, match.targetSkill.docIndex!, 0, true);
         const maxScopeDepth = composeSettings.maxDepth;
         const isHostShadowedDoc = effectiveHostShadowed.size > 0
           ? (c: number, doc: number) => isTrustedHostShadowedSkill(opened.views[c]!.ix.meta(doc), opened.views[c]!, effectiveHostShadowed)
@@ -1196,7 +1198,7 @@ export function applyBookIndexSurfacing(
               opened.isDisabledPluginDoc,
             );
             if (bound.ok) {
-              addScopeDoc(bound.target.c, bound.target.doc, cur.depth + 1);
+              addScopeDoc(bound.target.c, bound.target.doc, cur.depth + 1, true);
               if (isHostShadowedDoc?.(bound.target.c, bound.target.doc)) {
                 const retry = bindComposeTarget(
                   opened.views,
@@ -1210,7 +1212,7 @@ export function applyBookIndexSurfacing(
                   opened.isDisabledPluginDoc,
                   isHostShadowedDoc,
                 );
-                if (retry.ok) addScopeDoc(retry.target.c, retry.target.doc, cur.depth + 1);
+                if (retry.ok) addScopeDoc(retry.target.c, retry.target.doc, cur.depth + 1, true);
               }
               continue;
             }
@@ -1228,7 +1230,7 @@ export function applyBookIndexSurfacing(
                 isHostShadowedDoc,
               );
               if (retry.ok) {
-                addScopeDoc(retry.target.c, retry.target.doc, cur.depth + 1);
+                addScopeDoc(retry.target.c, retry.target.doc, cur.depth + 1, true);
                 continue;
               }
             }
@@ -1253,11 +1255,17 @@ export function applyBookIndexSurfacing(
           Boolean(opened.isDisabledPluginDoc?.(c, doc))
           || Boolean(isHostShadowedDoc?.(c, doc))
           || isShadowedByLivePluginSibling(opened.views[c]!, c, doc, opened.isDisabledPluginDoc, checkDeadline);
+        const bookShadowPred = opened.isDisabledPluginDoc || isHostShadowedDoc ? isLocalSuppressedBookDoc : undefined;
         const isSuppressedBookDoc = (c: number, doc: number): boolean | 'exact_only' => {
           if (Boolean(opened.isDisabledPluginDoc?.(c, doc)) || Boolean(isHostShadowedDoc?.(c, doc))) return true;
-          const disp = displayPluginSkillId(opened.views[c]!.ix.meta(doc));
+          const docKey = `${c}:${doc}`;
+          const m = opened.views[c]!.ix.meta(doc);
+          const disp = displayPluginSkillId(m);
           for (let k = 0; k < c; k++) {
-            if (findLiveDocInCatalog(opened.views[k]!, k, disp, isLocalSuppressedBookDoc, checkDeadline) >= 0) return true;
+            const liveDoc = findLiveDocInCatalog(opened.views[k]!, k, disp, bookShadowPred, checkDeadline);
+            if (liveDoc >= 0 && (!boundTargets.has(docKey) || boundTargets.has(`${k}:${liveDoc}`))) {
+              return m.id !== disp ? 'exact_only' : true;
+            }
           }
           if (isShadowedByLivePluginSibling(opened.views[c]!, c, doc, opened.isDisabledPluginDoc, checkDeadline)) return 'exact_only';
           return false;
