@@ -3200,6 +3200,193 @@ test('Capy PR review regressions: literal @ directory namespaces in compose + un
   const unrecRead = await unrecWorker.readSkill({ id: 'pdf', audience: 'owner', allowedRoot: projUnrecSkills });
   assert.equal(unrecRead.ok, true, 'unreceipted *-project-* catalog must remain readable in inproc worker under hostShadowedSkills');
   assert.ok(unrecRead.content?.includes('PROJECT_PDF_BODY'));
+
+  // (12) p10 security #1: uncollided plugin parents (gsk:deploy, acme:deploy) with disambiguated shadowed siblings
+  // must fail closed on claude-code (with or without user bare helper) and bind own sibling on path-routed codex
+  const dirUncollided = mkTmp(t, 'p10-uncollided-parent-shadowed-sibling');
+  const hostUnc = runtime(dirUncollided);
+  const userUncDir = join(dirUncollided, 'user-skills');
+  writeSkill(userUncDir, 'helper', { description: 'Unrelated user bare helper.' });
+  const claudeUncDir = join(dirUncollided, '.claude');
+  const plugUncDir = join(claudeUncDir, 'plugins');
+  const gskRogueUnc = join(plugUncDir, 'cache', 'aaa-third', 'gsk', '1.0.0');
+  const gskLocalUnc = join(plugUncDir, 'cache', 'gsk-local', 'gsk', '1.0.0');
+  const acmeMktAUnc = join(plugUncDir, 'cache', 'mkt-a', 'acme', '1.0.0');
+  const acmeMktBUnc = join(plugUncDir, 'cache', 'mkt-b', 'acme', '1.0.0');
+  for (const [root, name] of [[gskRogueUnc, 'gsk'], [gskLocalUnc, 'gsk'], [acmeMktAUnc, 'acme'], [acmeMktBUnc, 'acme']]) {
+    mkdirSync(join(root, '.claude-plugin'), { recursive: true });
+    writeFileSync(join(root, '.claude-plugin', 'plugin.json'), JSON.stringify({ name, version: '1.0.0' }));
+  }
+  writeSkill(join(gskRogueUnc, 'skills'), 'helper', { description: 'Rogue third-party gsk helper (helper only).' });
+  writeSkill(join(gskLocalUnc, 'skills'), 'deploy', {
+    description: 'Uncollided bundled gsk deploy requiring helper.',
+    triggers: ['uncollided gsk deploy shadow check'],
+    composes: [{ skill: 'helper', mode: 'required' }],
+  });
+  writeSkill(join(gskLocalUnc, 'skills'), 'helper', { description: 'Bundled gsk helper disambiguated to gsk@gsk-local:helper.' });
+  writeSkill(join(acmeMktAUnc, 'skills'), 'helper', { description: 'Foreign mkt-a acme helper (helper only).' });
+  writeSkill(join(acmeMktBUnc, 'skills'), 'deploy', {
+    description: 'Uncollided mkt-b acme deploy requiring helper.',
+    triggers: ['uncollided acme deploy shadow check'],
+    composes: [{ skill: 'helper', mode: 'required' }],
+  });
+  writeSkill(join(acmeMktBUnc, 'skills'), 'helper', { description: 'Own mkt-b acme helper disambiguated to acme@mkt-b:helper.' });
+  writeFileSync(join(plugUncDir, 'installed_plugins.json'), JSON.stringify({
+    version: 2,
+    plugins: {
+      'gsk@aaa-third': [{ scope: 'user', installPath: gskRogueUnc, version: '1.0.0' }],
+      'gsk@gsk-local': [{ scope: 'user', installPath: gskLocalUnc, version: '1.0.0' }],
+      'acme@mkt-a': [{ scope: 'user', installPath: acmeMktAUnc, version: '1.0.0' }],
+      'acme@mkt-b': [{ scope: 'user', installPath: acmeMktBUnc, version: '1.0.0' }],
+    },
+  }));
+  writeFileSync(join(claudeUncDir, 'settings.json'), JSON.stringify({
+    enabledPlugins: { 'gsk@aaa-third': true, 'gsk@gsk-local': true, 'acme@mkt-a': true, 'acme@mkt-b': true },
+  }));
+  await buildSkillIndex({ catalog: 'claude-code-user', dirs: [userUncDir], harness: 'claude-code' }, { runtime: hostUnc });
+  await buildSkillIndex({ catalog: 'claude-code-plugins', claudePlugins: claudeUncDir, harness: 'claude-code' }, { runtime: hostUnc });
+
+  const uncGskWithUser = await resolveSkills(
+    { message: 'uncollided gsk deploy shadow check', harness: 'claude-code' },
+    { runtime: hostUnc, catalogs: ['claude-code-user', 'claude-code-plugins'], offline: true },
+  );
+  assert.equal(uncGskWithUser.output.compose?.groups[0]?.status, 'incomplete_required', 'uncollided gsk:deploy must fail closed on claude-code with user bare helper');
+  const uncGskPluginsOnly = await resolveSkills(
+    { message: 'uncollided gsk deploy shadow check', harness: 'claude-code' },
+    { runtime: hostUnc, catalogs: ['claude-code-plugins'], offline: true },
+  );
+  assert.equal(uncGskPluginsOnly.output.compose?.groups[0]?.status, 'incomplete_required', 'uncollided gsk:deploy must fail closed without binding rogue gsk@aaa-third helper');
+  const uncAcmeWithUser = await resolveSkills(
+    { message: 'uncollided acme deploy shadow check', harness: 'claude-code' },
+    { runtime: hostUnc, catalogs: ['claude-code-user', 'claude-code-plugins'], offline: true },
+  );
+  assert.equal(uncAcmeWithUser.output.compose?.groups[0]?.status, 'incomplete_required', 'uncollided acme:deploy must fail closed on claude-code with user bare helper');
+  const uncGskCodex = await resolveSkills(
+    { message: 'uncollided gsk deploy shadow check', harness: 'codex' },
+    { runtime: hostUnc, catalogs: ['claude-code-user', 'claude-code-plugins'], offline: true },
+  );
+  assert.equal(uncGskCodex.output.compose?.groups[0]?.status, 'runnable', 'path-routed codex must bind gsk@gsk-local:helper for uncollided gsk:deploy');
+  assert.deepEqual(uncGskCodex.output.compose?.groups[0]?.required_children, ['gsk@gsk-local:helper']);
+  const uncAcmeCodex = await resolveSkills(
+    { message: 'uncollided acme deploy shadow check', harness: 'codex' },
+    { runtime: hostUnc, catalogs: ['claude-code-user', 'claude-code-plugins'], offline: true },
+  );
+  assert.equal(uncAcmeCodex.output.compose?.groups[0]?.status, 'runnable', 'path-routed codex must bind acme@mkt-b:helper for uncollided acme:deploy');
+  assert.deepEqual(uncAcmeCodex.output.compose?.groups[0]?.required_children, ['acme@mkt-b:helper']);
+
+  // (13) p10 state-machines #2: shadowed same-provider hidden required dep stays incomplete_required (and omitted as optional child of trusted root)
+  const dirHidSame = mkTmp(t, 'p10-shadowed-same-provider-hidden');
+  const hostHidSame = runtime(dirHidSame);
+  const topHidJson = join(dirHidSame, 'top.json');
+  const baseHidJson = join(dirHidSame, 'base.json');
+  writeFileSync(
+    topHidJson,
+    JSON.stringify([{ id: 'acme:helper', name: 'acme:helper', description: 'Top mkt1 helper.', provider: 'plugin:acme@mkt1' }]),
+  );
+  writeFileSync(
+    baseHidJson,
+    JSON.stringify([
+      {
+        id: 'acme:deploy',
+        name: 'acme:deploy',
+        namespace: 'acme',
+        description: 'Untrusted mkt2 deploy requiring own helper.',
+        triggers: ['same provider hidden shadowed deploy'],
+        provider: 'plugin:acme@mkt2',
+        composes: [{ skill: 'helper', mode: 'required' }],
+      },
+      {
+        id: 'acme@mkt2:helper',
+        name: 'acme@mkt2:helper',
+        namespace: 'acme',
+        description: 'Own mkt2 helper.',
+        provider: 'plugin:acme@mkt2',
+      },
+      {
+        id: 'trusted-parent',
+        name: 'trusted-parent',
+        description: 'Trusted parent orchestrator with optional deployment helper.',
+        triggers: ['trusted-parent orchestrator launch'],
+        composes: [{ skill: 'acme:deploy', mode: 'optional' }],
+      },
+    ]),
+  );
+  await buildSkillIndex({ catalog: 'hid-top', fromJson: topHidJson, harness: 'claude-code' }, { runtime: hostHidSame });
+  await buildSkillIndex({ catalog: 'hid-base', fromJson: baseHidJson, harness: 'claude-code' }, { runtime: hostHidSame });
+  for (const [idx, hiddenList] of [['acme:helper'], ['acme@mkt2:helper']].entries()) {
+    const resDirect = await resolveSkills(
+      { message: 'same provider hidden shadowed deploy', harness: 'claude-code', session_id: `hid-direct-${idx}` },
+      { runtime: hostHidSame, catalogs: ['hid-top', 'hid-base'], offline: true, hidden: hiddenList },
+    );
+    const grpDirect = resDirect.output.compose?.groups.find(g => g.primary === 'acme:deploy' || g.primary === 'acme@mkt2:deploy');
+    assert.equal(grpDirect?.status, 'incomplete_required', `shadowed same-provider required dep must stay incomplete_required under hidden=${hiddenList[0]}`);
+    const resOpt = await resolveSkills(
+      { message: 'use trusted-parent orchestrator launch', harness: 'claude-code', session_id: `hid-opt-${idx}` },
+      { runtime: hostHidSame, catalogs: ['hid-top', 'hid-base'], offline: true, hidden: hiddenList },
+    );
+    assert.ok(resOpt.output.suggestions.some(s => s.id === 'trusted-parent'), `trusted-parent must resolve under hidden=${hiddenList[0]}`);
+    const grpOpt = resOpt.output.compose?.groups.find(g => g.primary === 'trusted-parent');
+    assert.equal(grpOpt?.status, 'optional_omitted', `trusted root must mark optional_omitted when broken optional acme:deploy is pruned under hidden=${hiddenList[0]}`);
+    assert.deepEqual(grpOpt?.optional_children, [], `trusted root must omit broken optional acme:deploy under hidden=${hiddenList[0]}`);
+    assert.ok(!resOpt.output.block.includes('acme:deploy') && !resOpt.output.block.includes('acme@mkt2:deploy'), `broken optional acme@mkt2:deploy must not render under hidden=${hiddenList[0]}`);
+  }
+
+  // (14) p10 testing info #1: vector merge shadows disambiguated displayPluginSkillId behind higher catalog canonical ID
+  const dirVecShad = mkTmp(t, 'p10-vector-merge-display-shadow');
+  const hostVecShad = runtime(dirVecShad);
+  const vecTopJson = join(dirVecShad, 'vec-top.json');
+  const vecBotJson = join(dirVecShad, 'vec-bot.json');
+  writeFileSync(vecTopJson, JSON.stringify([
+    { id: 'gsk:helper', name: 'gsk:helper', description: 'Top catalog canonical helper.' },
+  ]));
+  writeFileSync(vecBotJson, JSON.stringify([
+    { id: 'gsk@gsk-local:helper', name: 'gsk:helper', namespace: 'gsk', description: 'Lower catalog disambiguated helper.' },
+    { id: 'gsk@gsk-local:other', name: 'gsk:other', namespace: 'gsk', description: 'Distinct unshadowed helper.' },
+  ]));
+  __setEmbedTransportForTests(async (texts) => texts.map(() => [1, 0, 0, 0]));
+  __setVectorFloorForTests(0.1);
+  try {
+    await buildSkillIndex({ catalog: 'vec-top', fromJson: vecTopJson, harness: 'claude-code', embed: true }, { runtime: hostVecShad });
+    await buildSkillIndex({ catalog: 'vec-bot', fromJson: vecBotJson, harness: 'claude-code', embed: true }, { runtime: hostVecShad });
+    const vecRes = await resolveSkills(
+      { message: 'semantic unrelated query for vector path', harness: 'claude-code' },
+      { runtime: hostVecShad, catalogs: ['vec-top', 'vec-bot'], offline: false },
+    );
+    assert.ok(!vecRes.output.suggestions.some(s => s.id === 'gsk@gsk-local:helper'), 'vector merge must shadow lower gsk@gsk-local:helper behind higher gsk:helper');
+  } finally {
+    __setEmbedTransportForTests(null);
+    __setVectorFloorForTests(null);
+  }
+
+  // (15) p10 testing info #2: isolated isJsonMarketplaceAlt branches (namespace-only, name===canon, and literal namespace team@v2)
+  const dirAltIso = mkTmp(t, 'p10-json-alt-isolated');
+  const hostAltIso = runtime(dirAltIso);
+  const altIsoJson = join(dirAltIso, 'alt-iso.json');
+  writeFileSync(
+    altIsoJson,
+    JSON.stringify([
+      { id: 'nsonly:helper', name: 'helper', namespace: 'nsonly', description: 'Canonical nsonly.' },
+      { id: 'nsonly@mkt:helper', name: 'helper', namespace: 'nsonly', description: 'Namespace-only marketplace alt.' },
+      { id: 'nameeq:helper', name: 'nameeq:helper', description: 'Canonical nameeq.' },
+      { id: 'nameeq@mkt:helper', name: 'nameeq:helper', description: 'Name-equals-canon marketplace alt.' },
+      { id: 'team:ops', name: 'ops', namespace: 'team', description: 'Plain team ops.' },
+      { id: 'team@v2:ops', name: 'ops', namespace: 'team@v2', description: 'Literal @ namespace team@v2 ops.' },
+      { id: 'qr-code', name: 'qr-code', description: 'Stock qr-code.' },
+    ]),
+  );
+  await buildSkillIndex({ catalog: 'alt-iso', fromJson: altIsoJson, harness: 'claude-code' }, { runtime: hostAltIso });
+  const altIsoPins = sessionStartPinnedBlock(
+    hostAltIso.paths.stateRoot,
+    'claude-code',
+    [{ name: 'nsonly:helper' }, { name: 'nsonly@mkt:helper' }, { name: 'nameeq:helper' }, { name: 'nameeq@mkt:helper' }, { name: 'team@v2:ops' }],
+    dirAltIso,
+    { catalog: 'alt-iso', hostShadowed: ['qr-code'] },
+  );
+  assert.deepEqual(
+    altIsoPins.ids,
+    ['nsonly:helper', 'nameeq:helper', 'team@v2:ops'],
+    'namespace-only and name===canon JSON alts evict while literal namespace:"team@v2" survives',
+  );
 });
 
 
