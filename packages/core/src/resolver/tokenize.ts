@@ -144,7 +144,7 @@ export interface QueryTerm { term: string; weight: number; direct: boolean; pass
 export const EXPANSION_WEIGHT = 0.55;
 export const PASSIVE_CONTEXT_WEIGHT = 0.05;
 
-const NEGATION_FAST_RE = /\b(?:do\s+not|don['’]t|never|avoid|without|no\s+need\s+to|leave|keep|skip|rather\s+than|instead\s+of)\b|(?:[,;—–(][ \t]*not\b)/i;
+const NEGATION_FAST_RE = /\b(?:do\s+not|don['’]t|never|avoid|without|no\s+need\s+to|leave|keep|skip|rather\s+than|instead\s+of)\b|(?:[,;—–][ \t]*(?![ \t])(?:(?:and|or|nor)[ \t]+(?![ \t]))?not\b|\([ \t]*(?![ \t])not\b)/i;
 const SUBJECT_BEFORE_NEG: ReadonlySet<string> = new Set([
   'i', 'we', 'you', 'they', 'he', 'she', 'it', 'who', 'that', 'which',
 ]);
@@ -164,12 +164,12 @@ const GERUND_NEG_RE = new RegExp(
 const PRESERVE_NEG_RE = /\b(?:leave|keep)\s+(?!\s)(?:[^!?;—–\n,.]|,(?!\s*(?:and|but|just|only|instead|so|please|then)\b)|\.(?!\s|$)){1,120}?(?<=\S)\s+(?!\s)(?:untouched|unchanged|alone|as\s+is)\b/gi;
 const CONTRAST_TAIL = `(?:[^!?;:—–\\r\\n,.()\\s]+|[ \\t]+(?!(?:but|however|when|while|then)\\b|and(?![ \\t]+not\\b)\\b|to[ \\t]+(?:${NEG_GOAL_VERB})\\b)|[:.](?!\\s|$))*`;
 const SKILL_TARGET_FOLLOW =
-  '[ \\t]+(?:(?:the|a|an)[ \\t]+)?(?:'
-  + 'skills?[ \\t]+'
+  '[ \\t]+(?![ \\t])(?:(?:the|a|an|this|that|my|your|any|our)[ \\t]+(?![ \\t]))?(?:(?:built-in|builtin|bundled|stock|local|custom|default)[ \\t]+(?![ \\t]))?(?:'
+  + 'skills?[ \\t]+(?![ \\t])'
   + '|[`"\'‘’“”]?[$@][\\p{L}\\p{N}]'
   + '|[`"\'‘’“”]?/[\\p{L}\\p{N}_:@.-]{2,128}(?=$|[\\s),;:\'"`‘’“”!?]|\\.(?=\\s|$))'
   + '|[`"\'‘’“”]?[\\p{L}\\p{N}]{1,64}(?:@[\\p{L}\\p{N}_-]{1,64})?[-_:][\\p{L}\\p{N}]'
-  + '|[`"\'‘’“”]?[\\p{L}\\p{N}]{1,64}[`"\'‘’“”]?[ \\t]+skills?\\b'
+  + '|[`"\'‘’“”]?[\\p{L}\\p{N}]{1,64}[`"\'‘’“”]?[ \\t]+(?![ \\t])skills?\\b'
   + '|`[\\p{L}\\p{N}_:@.-]{2,128}`'
   + '|"[\\p{L}\\p{N}_:@.-]{2,128}"'
   + "|'[\\p{L}\\p{N}_:@.-]{2,128}'"

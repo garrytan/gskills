@@ -81,13 +81,14 @@ import { cosine, embedQuery, readCatalogVectors, RRF_K, turnEmbedder, vectorFloo
 export const SCHEMA_VERSION = 1;
 
 const MAX_PROHIB_CANDIDATES = 64;
+const MAX_PROHIB_CANDIDATE_LEN = 256;
 const MAX_PROHIB_DOC_INSPECTIONS = 4096;
-const PROHIB_TARGET_RE = /(?:(?:do\s+not|don['’]t|never|avoid|skip|without|no\s+need\s+to)\s+(?:(?:ever|also|automatically|silently|directly)\s+)?(?:(?:us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?|enable|activate|suggest|recommend|mention)\s+)?|(?:(?:rather\s+than|instead\s+of)\s+(?:just\s+)?|(?:[,;—–(]\s*|\b(?:and|or|nor)\s+)not\s+(?:(?:via|with)\s+)?)(?:(?:us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?)\s+)?)(?:(?:the|a|an|this|that|my|your|any|our)\s+)?(?:(?:built-in|builtin|bundled|stock|local|custom|default)\s+)?(?:skills?\s+)?[`"'‘’“”]?[$@\/]?([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)(?![\p{L}\p{N}_:@.\/\\-])/giu;
-const PROHIB_CHAIN_RE = /^(?:[ \t]+skills?)?(?:[ \t]*,[ \t]*(?:(?:or|nor|and)[ \t]+)?|[ \t]+(?:or|nor|and)[ \t]+)(?!(?:not|never|no|do|don['’]t|avoid|skip|without|rather|instead)\b)(?:(?:us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?|enable|activate|suggest|recommend|mention)[ \t]+)?(?:(?:the|a|an|this|that|my|your|any|our)[ \t]+)?(?:(?:built-in|builtin|bundled|stock|local|custom|default)[ \t]+)?(?:skills?[ \t]+)?[`"'‘’“”]?[$@\/]?([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)(?![\p{L}\p{N}_:@.\/\\-])/iu;
+const PROHIB_TARGET_RE = /(?:(?:do\s+(?!\s)not|don['’]t|never|avoid|skip|without|no\s+(?!\s)need\s+(?!\s)to)\s+(?!\s)(?:(?:ever|also|automatically|silently|directly)\s+(?!\s))?(?:(?:us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?|enable|activate|suggest|recommend|mention)\s+(?!\s))?|(?:(?:rather\s+(?!\s)than|instead\s+(?!\s)of)\s+(?!\s)(?:just\s+(?!\s))?|(?:[,;—–(]\s*(?!\s)|\b(?:and|or|nor)\s+(?!\s))not\s+(?!\s)(?:(?:via|with)\s+(?!\s))?)(?:(?:us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?)\s+(?!\s))?)(?:(?:the|a|an|this|that|my|your|any|our)\s+(?!\s))?(?:(?:built-in|builtin|bundled|stock|local|custom|default)\s+(?!\s))?(?:skills?\s+(?!\s))?[`"'‘’“”]?[$@\/]?([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)(?![\p{L}\p{N}_:@.\/\\-])/giu;
+const PROHIB_CHAIN_RE = /^(?:[ \t]+(?![ \t])skills?)?(?:[ \t]*(?![ \t]),[ \t]*(?![ \t])(?:(?:or|nor|and)[ \t]+(?![ \t]))?|[ \t]+(?![ \t])(?:or|nor|and)[ \t]+(?![ \t]))(?!(?:not|never|no|do|don['’]t|avoid|skip|without|rather|instead)\b)(?:(?:us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?|enable|activate|suggest|recommend|mention)[ \t]+(?![ \t]))?(?:(?:the|a|an|this|that|my|your|any|our)[ \t]+(?![ \t]))?(?:(?:built-in|builtin|bundled|stock|local|custom|default)[ \t]+(?![ \t]))?(?:skills?[ \t]+(?![ \t]))?[`"'‘’“”]?[$@\/]?([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)(?![\p{L}\p{N}_:@.\/\\-])/iu;
 const PROHIB_QUOTED_RE = /(?:[`"]([$@\/]?[\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)[`"]|'([$@\/]?[\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)'|“([$@\/]?[\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)”|‘([$@\/]?[\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)’)/gu;
-const PROHIB_SIGIL_RE = /(?:^|[\s(,;'"`‘’“”—–.!?])[$@]([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)(?![\p{L}\p{N}_:@.\/\\-])/gu;
-const PROHIB_SKILL_POST_RE = /(?:^|[\s(,;'"`‘’“”—–.!?])[$@\/]?([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)(?![\p{L}\p{N}_:@.\/\\-])[`"'‘’“”]?[ \t]+skills?\b/giu;
-const PROHIB_SKILL_PRE_RE = /\bskills?[ \t]+[`"'‘’“”]?[$@\/]?([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)(?![\p{L}\p{N}_:@.\/\\-])/giu;
+const PROHIB_SIGIL_RE = /(?<![\p{L}\p{N}_:@.\/\\-])[$@]([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)(?![\p{L}\p{N}_:@.\/\\-])/gu;
+const PROHIB_SKILL_POST_RE = /(?<![\p{L}\p{N}_:@.\/\\-])[$@\/]?([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)(?![\p{L}\p{N}_:@.\/\\-])[`"'‘’“”]?[ \t]+(?![ \t])skills?\b/giu;
+const PROHIB_SKILL_PRE_RE = /\bskills?[ \t]+(?![ \t])[`"'‘’“”]?[$@\/]?([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)(?![\p{L}\p{N}_:@.\/\\-])/giu;
 const LOCAL_NEG_BEFORE_INVOKE_RE = /\b(?:not|never|no|without|avoid|skip|cannot|can['’]t|won['’]t|wouldn['’]t|shouldn['’]t|mustn['’]t|don['’]t|doesn['’]t|didn['’]t|refuse(?:s|d|ing)?|rather\s+than|instead\s+of)\b(?![^.;!?]*\b(?:but|actually|instead(?!\s+of)|however)\b)/i;
 
 function stripTrailingColonDot(raw: string): string {
@@ -126,7 +127,7 @@ export function extractProhibitedSkillIds(
   const addCand = (raw: string) => {
     if (prohibCands.length >= MAX_PROHIB_CANDIDATES) return;
     const tok = stripTrailingColonDot(raw);
-    if (tok.length < 2 || candSeen.has(tok)) return;
+    if (tok.length < 2 || tok.length > MAX_PROHIB_CANDIDATE_LEN || candSeen.has(tok)) return;
     candSeen.add(tok);
     prohibCands.push(tok);
   };
@@ -169,15 +170,17 @@ export function extractProhibitedSkillIds(
   if (prohibCands.length === 0) return prohibitedIds;
 
   const hasPositiveInvoke = (tok: string): boolean => {
-    const esc = tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const tokNorm = tok.normalize('NFKC').toLowerCase();
+    if (!posNorm || tokNorm.length < 2 || tokNorm.length > MAX_PROHIB_CANDIDATE_LEN || !posNorm.includes(tokNorm)) return false;
+    const esc = tokNorm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const trail = '(?=$|[\\s),;:\'"`‘’“”!?]|\\.(?=\\s|$))';
     // Leading '/<tok>' matches only at start of turn (matching rank.ts isLeadingSlash), not paths like "under /mermaid".
-    if (new RegExp('^(?:|[\\s,;—–.!?:\\-]*[\\s,;—–!?:\\-])\\/' + esc + trail, 'i').test(posNorm)) return true;
+    if (new RegExp('^(?:[\\s,;—–.!?:\\-]*(?![\\s,;—–.!?:\\-])(?<!\\.))\\/' + esc + trail, 'i').test(posNorm)) return true;
     const posRe = new RegExp(
-      '(?:^|[\\s(,;\'"`‘’“”—–.!?])(?:[$@]|(?:use|run|invoke|load|call|apply|skill)\\s+(?:the\\s+)?)[`"\'‘’“”]?'
+      '(?<![\\p{L}\\p{N}_:@.\\/\\\\-])(?:[$@]|(?:use|run|invoke|load|call|apply|skill)\\s+(?!\\s)(?:the\\s+(?!\\s))?)[`"\'‘’“”]?'
       + esc
       + trail,
-      'gi',
+      'giu',
     );
     let pm: RegExpExecArray | null;
     while ((pm = posRe.exec(posNorm)) !== null) {
@@ -1265,9 +1268,9 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       if (isSuppressedDoc(x.c, x.doc)) return;
       const m = metaOf(x.c, x.doc);
       const canon = canonicalPluginSkillId(m);
-      if (canon && seen.has(canon)) return;
-      seen.add(x.id);
+      if (seen.has(x.id) || (canon && seen.has(canon))) return;
       if (window.length < kEff && !excluded.has(x.id) && (!canon || !excluded.has(canon)) && (x.explicit || !m.dep) && !(others && m.aud) && MATCH_STRENGTHS.indexOf(strengthOf(x)) <= floor) {
+        seen.add(x.id);
         if (canon) seen.add(canon);
         window.push(x);
       }

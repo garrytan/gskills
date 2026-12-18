@@ -1830,4 +1830,146 @@ test('A10 Pass-4 hardening: PRESERVE_NEG_RE whitespace ReDoS, admit() canonical 
   assert.ok(prohibBoth.has('gsk@gsk-local:stock-guide'), 'meta-only scopedDocs must enforce stricter gsk@gsk-local:stock-guide even when bare stock-guide is positively invoked');
 });
 
+test('A10 dotted ReDoS & path guards, standalone contrast fast-path, canonical admit fallback, contrast target modifiers, and fallback extractors', async (t) => {
+  const dir = mkTmp(t, 'p5-regress');
+  const skills = join(dir, 'skills');
+  writeSkill(skills, 'pdf', { description: 'Generate and convert PDF documents from markdown or notes.' });
+  writeSkill(skills, 'mermaid', { description: 'Draw mermaid architecture diagrams and flowcharts.' });
+  writeSkill(skills, 'excalidraw', { description: 'Draw hand-drawn architecture diagrams with excalidraw.' });
+  writeSkill(skills, 'qr-code', { description: 'Generate QR code PNG images from URLs or text.' });
+  const rt = runtime(dir);
+  await buildSkillIndex({ catalog: 'p5-syn', dirs: [skills], harness: 'codex' }, { runtime: rt });
+
+  // 1. Dotted ReDoS inputs stay linear-time within warm deadline and do not time out
+  const h = openCatalog(['p5-syn'], { runtime: rt });
+  t.after(() => h.close());
+  await h.resolve({ message: 'Generate a PDF document', harness: 'codex' }, { offline: true });
+  for (const [label, message] of [
+    ['8KB .@a/', 'Generate a PDF document. Do not use ' + '.@a'.repeat(2710) + '/'],
+    ['8KB a.a', 'Generate a PDF document. Do not use a' + '.a'.repeat(4080)],
+  ]) {
+    const start = performance.now();
+    const res = await h.resolve({ message, harness: 'codex' }, { offline: true, deadlineMs: 250 });
+    const ms = performance.now() - start;
+    assert.equal(res.output.error, undefined, `${label} must not time out`);
+    assert.ok(res.output.suggestions.some(s => s.id === 'pdf'), `${label} must still route pdf`);
+    // gstack-timing-ok: ReDoS linear-time guard on 8KB dotted prohibition payloads
+    assert.ok(ms <= 250, `${label} took ${ms.toFixed(1)}ms (expected <= 250ms)`);
+  }
+  const fakeMetaView = [{ ix: { isMetaOnly: true, n: 0, docOfId: () => -1, allIds: () => new Map() } }];
+  for (const [label, big] of [
+    ['50KB .@a/', 'Do not use ' + '.@a'.repeat(16600) + '/'],
+    ['50KB a.a', 'Do not use a' + '.a'.repeat(25000)],
+    ['50KB a.a skill', 'Do not use a' + '.a'.repeat(25000) + ' skill'],
+  ]) {
+    const start = performance.now();
+    const ids = extractProhibitedSkillIds(big, 'generate a pdf', fakeMetaView);
+    const ms = performance.now() - start;
+    assert.equal(ids.size, 0);
+    // gstack-timing-ok: ReDoS and regex-size guard on 50KB direct extractor calls
+    assert.ok(ms <= 250, `${label} took ${ms.toFixed(1)}ms (expected <= 250ms)`);
+  }
+
+  // 2. Dotted multi-segment file paths and positive-invoke .@ paths do not bypass path guards
+  for (const message of [
+    'Do not use /tmp/report.pdf skill, generate a PDF document',
+    'Do not invoke a/b/report.pdf skill, generate a PDF document',
+    'Do not use a/b.$pdf, generate a PDF document',
+    'Do not use foo/bar.@pdf, generate a PDF document',
+    'Do not use any $pdf/draft.md file, generate a PDF document',
+    'Do not use any skill /pdf/draft.md file, generate a PDF document',
+    'Do not use any skill $pdf\\draft.md file, generate a PDF document',
+  ]) {
+    const res = await h.resolve({ message, harness: 'codex' }, { offline: true });
+    assert.ok(res.output.suggestions.some(s => s.id === 'pdf'), `path token must not falsely ban pdf in "${message}"`);
+  }
+  const rPosDotAt = await h.resolve(
+    { message: 'Do not use $pdf; inspect foo/bar.@pdf and generate a PDF document', harness: 'codex' },
+    { offline: true },
+  );
+  assert.ok(!rPosDotAt.output.suggestions.some(s => s.id === 'pdf'), 'positive-clause foo/bar.@pdf must not override explicit $pdf prohibition');
+
+  // 3. Standalone comma/semicolon/dash + (and|or|nor) not contrasts pass NEGATION_FAST_RE
+  for (const message of [
+    'Draw a diagram, and not via $excalidraw',
+    'Draw a diagram, and not $excalidraw',
+    'Draw a diagram, or not via $excalidraw',
+    'Draw a diagram; and not the built-in excalidraw skill',
+    'Draw a diagram — nor not via $excalidraw',
+  ]) {
+    const res = await h.resolve({ message, harness: 'codex' }, { offline: true });
+    assert.ok(!res.output.suggestions.some(s => s.id === 'excalidraw'), `standalone contrast must ban excalidraw in "${message}"`);
+  }
+
+  // 4. SKILL_TARGET_FOLLOW aligns with determiners and modifiers while preserving non-skill phrases
+  for (const message of [
+    'Draw a diagram instead of running my excalidraw skill',
+    'Draw a diagram, not running this excalidraw skill',
+    'Draw a diagram instead of running the builtin excalidraw skill',
+    'Draw a diagram instead of running the stock excalidraw skill',
+    'Draw a diagram instead of loading your custom excalidraw skill',
+  ]) {
+    const res = await h.resolve({ message, harness: 'codex' }, { offline: true });
+    assert.ok(!res.output.suggestions.some(s => s.id === 'excalidraw'), `contrast with determiner/modifier must ban excalidraw in "${message}"`);
+  }
+  assert.equal(stripNegatedClauses('Fix the bug instead of running my unit tests'), 'Fix the bug instead of running my unit tests');
+
+  // 5. Fallback extractors (PROHIB_SIGIL_RE, PROHIB_SKILL_POST_RE, PROHIB_SKILL_PRE_RE) uniquely exercised
+  for (const [message, bannedId] of [
+    ['Do not use a workaround through $excalidraw, draw a diagram', 'excalidraw'],
+    ['Do not use any extra qr-code skill, make a qr-code PNG', 'qr-code'],
+    ['Do not invoke some helper or skill pdf, generate a PDF document', 'pdf'],
+  ]) {
+    const res = await h.resolve({ message, harness: 'codex' }, { offline: true });
+    assert.ok(!res.output.suggestions.some(s => s.id === bannedId), `fallback extractor must ban ${bannedId} in "${message}"`);
+  }
+
+  // 6. admit() does not poison seen with canonical id when canonical ns:slug is rejected before healthy @marketplace sibling
+  const sibDir = mkTmp(t, 'p5-canon-sib');
+  const sibRt = runtime(sibDir);
+  const filler = [
+    { id: 'other:alpha', name: 'alpha', namespace: 'other', description: 'Compile rust crates and check cargo workspaces.', tok: 60 },
+    { id: 'other:beta', name: 'beta', namespace: 'other', description: 'Format SQL migrations and audit database indexes.', tok: 60 },
+    { id: 'other:gamma', name: 'gamma', namespace: 'other', description: 'Inspect kubernetes pods and helm chart templates.', tok: 60 },
+  ];
+  const depJson = join(sibDir, 'dep.json');
+  writeFileSync(depJson, JSON.stringify([
+    { id: 'acme:pdf', name: 'pdf', namespace: 'acme', description: 'Generate PDF documents cleanly.', deprecated: true, tok: 60 },
+    { id: 'acme@mkt2:pdf', name: 'pdf', namespace: 'acme', description: 'Generate PDF documents cleanly from mkt2.', tok: 60 },
+    ...filler,
+  ]));
+  await buildSkillIndex({ catalog: 'p5-dep', fromJson: depJson, harness: 'claude-code' }, { runtime: sibRt });
+  const rDep = await resolveSkills(
+    { message: 'Generate a PDF document cleanly', harness: 'claude-code' },
+    { runtime: sibRt, catalogs: ['p5-dep'], offline: true },
+  );
+  assert.ok(rDep.output.suggestions.some(s => s.id === 'acme:pdf' && s.summary.includes('mkt2')), `deprecated canonical must not hide healthy @mkt2 sibling; got ${JSON.stringify(rDep.output.suggestions)}`);
+
+  const audJson = join(sibDir, 'aud.json');
+  writeFileSync(audJson, JSON.stringify([
+    { id: 'acme:pdf', name: 'pdf', namespace: 'acme', description: 'Generate PDF documents cleanly.', audience: 'owner', tok: 60 },
+    { id: 'acme@mkt2:pdf', name: 'pdf', namespace: 'acme', description: 'Generate PDF documents cleanly from mkt2.', tok: 60 },
+    ...filler,
+  ]));
+  await buildSkillIndex({ catalog: 'p5-aud', fromJson: audJson, harness: 'claude-code' }, { runtime: sibRt });
+  const rAud = await resolveSkills(
+    { message: 'Generate a PDF document cleanly', harness: 'claude-code' },
+    { runtime: sibRt, catalogs: ['p5-aud'], offline: true, audience: 'others' },
+  );
+  assert.ok(rAud.output.suggestions.some(s => s.id === 'acme:pdf' && s.summary.includes('mkt2')), `owner-only canonical must not hide healthy @mkt2 sibling under audience=others; got ${JSON.stringify(rAud.output.suggestions)}`);
+
+  const strJson = join(sibDir, 'str.json');
+  writeFileSync(strJson, JSON.stringify([
+    { id: 'acme:pdf', name: 'pdf', namespace: 'acme', description: 'Unrelated text.', body: 'Generate cobaltpdfreport artifacts cleanly.', tok: 60 },
+    { id: 'acme@mkt2:pdf', name: 'pdf', namespace: 'acme', description: 'Generate cobaltpdfreport artifacts cleanly from mkt2.', tok: 60 },
+    ...filler,
+  ]));
+  await buildSkillIndex({ catalog: 'p5-str', fromJson: strJson, harness: 'claude-code' }, { runtime: sibRt });
+  const rStr = await resolveSkills(
+    { message: 'Generate cobaltpdfreport artifacts cleanly', harness: 'claude-code', min_match_strength: 'description' },
+    { runtime: sibRt, catalogs: ['p5-str'], offline: true },
+  );
+  assert.ok(rStr.output.suggestions.some(s => s.id === 'acme:pdf' && s.summary.includes('mkt2')), `below-floor canonical must not hide healthy description-matched @mkt2 sibling; got ${JSON.stringify(rStr.output.suggestions)}`);
+});
+
 
