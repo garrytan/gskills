@@ -157,10 +157,6 @@ export function isHostShadowedId(
   if (checkOne(id)) return true;
   const mappedCanon = canonicalIds?.get(id);
   if (mappedCanon && checkOne(mappedCanon)) return true;
-  if (canonicalIds === undefined) {
-    const parsedCanon = canonicalPluginSkillId({ id, name: '' });
-    if (parsedCanon && checkOne(parsedCanon)) return true;
-  }
   return false;
 }
 

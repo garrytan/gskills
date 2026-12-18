@@ -3555,6 +3555,30 @@ test('Capy PR review regressions: literal @ directory namespaces in compose + un
       triggers: ['non marketplace literal at missing helper deploy'],
       composes: [{ skill: 'helper', mode: 'required' }],
     },
+    {
+      id: 'acme:qual-deploy',
+      name: 'acme:qual-deploy',
+      namespace: 'acme',
+      description: 'Untrusted marketplace plugin requiring qualified acme:helper.',
+      triggers: ['qualified marketplace missing hidden deploy'],
+      provider: 'plugin:acme@mkt2',
+      composes: [{ skill: 'acme:helper', mode: 'required' }],
+    },
+    {
+      id: 'trusted-orch-qual',
+      name: 'trusted-orch-qual',
+      description: 'Trusted orchestrator optionally composing acme:qual-deploy.',
+      triggers: ['trusted orch qualified missing hidden'],
+      composes: [{ skill: 'acme:qual-deploy', mode: 'optional' }],
+    },
+    {
+      id: 'team:qual-deploy',
+      name: 'team:qual-deploy',
+      namespace: 'team',
+      description: 'Non-marketplace namespaced skill requiring qualified team:helper.',
+      triggers: ['non marketplace qualified missing helper deploy'],
+      composes: [{ skill: 'team:helper', mode: 'required' }],
+    },
   ]));
   await buildSkillIndex({ catalog: 'missing-lit-at', fromJson: missLitAtJson, harness: 'claude-code' }, { runtime: hostMissHid });
   const missLitRes = await resolveSkills(
@@ -3565,6 +3589,31 @@ test('Capy PR review regressions: literal @ directory namespaces in compose + un
     missLitRes.output.compose?.groups[0]?.status,
     'incomplete_required',
     'non-marketplace literal-@ missing same-provider hidden required dep must stay incomplete_required',
+  );
+  const missQualMkt = await resolveSkills(
+    { message: 'qualified marketplace missing hidden deploy', harness: 'claude-code' },
+    { runtime: hostMissHid, catalogs: ['missing-lit-at'], offline: true, hidden: ['acme:helper'] },
+  );
+  assert.equal(
+    missQualMkt.output.compose?.groups[0]?.status,
+    'incomplete_required',
+    'qualified same-namespace missing hidden required dep on marketplace plugin must stay incomplete_required',
+  );
+  const missQualOrch = await resolveSkills(
+    { message: 'trusted orch qualified missing hidden', harness: 'claude-code' },
+    { runtime: hostMissHid, catalogs: ['missing-lit-at'], offline: true, hidden: ['acme:helper'] },
+  );
+  const missQualOrchGrp = missQualOrch.output.compose?.groups.find(g => g.primary === 'trusted-orch-qual');
+  assert.equal(missQualOrchGrp?.status, 'optional_omitted');
+  assert.deepEqual(missQualOrchGrp?.optional_children, [], 'trusted orchestrator must prune acme:qual-deploy when acme:helper is hidden');
+  const missQualNonMkt = await resolveSkills(
+    { message: 'non marketplace qualified missing helper deploy', harness: 'claude-code' },
+    { runtime: hostMissHid, catalogs: ['missing-lit-at'], offline: true, hidden: ['team:helper'] },
+  );
+  assert.equal(
+    missQualNonMkt.output.compose?.groups[0]?.status,
+    'incomplete_required',
+    'qualified non-marketplace missing same-provider hidden required dep must stay incomplete_required',
   );
 
   // (18) p11 #2 & #3: unnamespaced bundled:gsk does not fabricate installNs; explicit gsk:helper resolves gsk@gsk-local behind gsk@aaa-third
@@ -3702,10 +3751,20 @@ test('Capy PR review regressions: literal @ directory namespaces in compose + un
     { hiddenIds: new Set(['team:deploy']) },
   );
   assert.equal(litAtAct.id, 'team@v2:deploy', 'literal-@ dir-catalog skill must still activate when team:deploy is hidden');
-  // Absent literal-@ skill under hidden:['team:deploy'] must report NOT_FOUND, not HIDDEN
-  const absentLitRead = await litAtWorker.readSkill({ id: 'team@v2:absent', audience: 'owner', allowedRoot: litAtSkillsDir });
+  // Absent literal-@ skill under matching-slug hidden:['team:absent'] and hostShadowedSkills:['team:absent'] must report NOT_FOUND, not HIDDEN
+  const absentLitRead = await litAtWorker.readSkill({ id: 'team@v2:absent', hidden: ['team:absent'], audience: 'owner', allowedRoot: litAtSkillsDir });
   assert.equal(absentLitRead.ok, false);
-  assert.equal(absentLitRead.code, 'GSKILLS_READ_NOT_FOUND', 'absent literal-@ id must not be misreported as hidden');
+  assert.equal(absentLitRead.code, 'GSKILLS_READ_NOT_FOUND', 'absent literal-@ id must not be misreported as hidden under matching-slug hidden');
+  const shadowAbsentWorker = createInprocResolverWorker({
+    runtime: { ...hostLitAt, hostShadowedSkills: ['team:absent'] },
+    harness: 'openclaw',
+    catalogs: ['openclaw-user'],
+    deadlineMs: 2000,
+  });
+  t.after(() => shadowAbsentWorker.close());
+  const absentShadowRead = await shadowAbsentWorker.readSkill({ id: 'team@v2:absent', audience: 'owner', allowedRoot: litAtSkillsDir });
+  assert.equal(absentShadowRead.ok, false);
+  assert.equal(absentShadowRead.code, 'GSKILLS_READ_NOT_FOUND', 'absent literal-@ id must not be misreported as hidden under matching-slug hostShadowedSkills');
   // Companion negative check: marketplace-disambiguated plugin record team@mkt:deploy IS hidden by hiddenSkills:['team:deploy']
   const claudeTeamDir = join(dirLitAt, '.claude');
   const plugTeamDir = join(claudeTeamDir, 'plugins');
@@ -3794,7 +3853,9 @@ test('Capy PR review regressions: literal @ directory namespaces in compose + un
   );
   assert.ok(!audOrderRes.output.block.includes('gsk:helper'), 'redacted owner-only prerequisite must not leak raw child id');
 
-  // Higher-precedence catalog holds owner-only gsk:helper while lower claude-code-plugins has public gsk:helper + gsk@gsk-local:helper
+  // Higher-precedence catalog holds owner-only gsk:helper while lower claude-code-plugins has PUBLIC primary gsk:helper + gsk@gsk-local:helper
+  writeSkill(join(gskOwner, 'skills'), 'helper', { description: 'Public primary gsk:helper.' });
+  await buildSkillIndex({ catalog: 'claude-code-plugins', claudePlugins: claudeAudDir, harness: 'claude-code' }, { runtime: hostAudOrder });
   const topAudJson = join(dirAudOrder, 'top-aud.json');
   writeFileSync(topAudJson, JSON.stringify([
     { id: 'gsk:helper', name: 'gsk:helper', description: 'Higher-catalog owner-only gsk helper.', audience: 'owner' },
@@ -3805,6 +3866,7 @@ test('Capy PR review regressions: literal @ directory namespaces in compose + un
     { runtime: hostAudOrder, catalogs: ['top-aud', 'claude-code-user', 'claude-code-plugins'], offline: true, audience: 'others' },
   );
   assert.equal(audHigherRes.output.compose?.groups[0]?.reason, 'compose_audience_blocked', 'trustedParent must inspect earlier catalogs for owner-only dispId');
+  assert.ok(!audHigherRes.output.block.includes('gsk:helper'), 'higher-catalog owner-only prerequisite must be redacted in block');
 
   // (22) p12 CRITICAL #3 (sources.ts:1229): hiding gsk@evil:qr-code, foo@alpha:deploy, or team@v2:deploy must NOT strip
   // foreign @-prefixes or suppress unrelated stock qr-code / foo@beta:deploy / team:deploy across readSkill and path activation
@@ -3843,6 +3905,46 @@ test('Capy PR review regressions: literal @ directory namespaces in compose + un
     { hiddenIds: new Set(['team@v2:deploy']) },
   );
   assert.equal(teamPlainAct.id, 'team:deploy', 'hiding team@v2:deploy must NOT drop dormancy activation for team:deploy');
+
+  // Verify stripSkillPrefix, isHostShadowedId, and renderPinnedBlock foreign-@ isolation directly
+  const evilGateState = join(dirNoStrip, 'gate-state');
+  mkdirSync(join(evilGateState, 'books'), { recursive: true });
+  writeFileSync(join(evilGateState, 'books', 'state.json'), JSON.stringify({ version: 1, stores: {} }));
+  assert.equal(
+    readBookSurfacingGate(evilGateState, {}, 'claude-code', {}, null, { hiddenSkills: ['gsk@evil:book-to-skills'] }).enabled,
+    true,
+    'hiding gsk@evil:book-to-skills must keep book surfacing enabled',
+  );
+  assert.equal(
+    readBookSurfacingGate(evilGateState, {}, 'claude-code', {}, null, { hiddenSkills: ['gsk@gsk-local:book-to-skills'] }).enabled,
+    false,
+    'hiding gsk@gsk-local:book-to-skills must disable book surfacing',
+  );
+  assert.equal(
+    isHostShadowedId('gsk@evil:qr-code', new Set(['qr-code', 'gsk:qr-code'])),
+    false,
+    'isHostShadowedId without canonicalIds must not strip foreign gsk@evil: prefix',
+  );
+  assert.equal(
+    isHostShadowedId('gsk@gsk-local:qr-code', new Set(['qr-code', 'gsk:qr-code']), new Map()),
+    true,
+    'isHostShadowedId must match stock gsk@gsk-local: even with empty canonicalIds map',
+  );
+  const evilPinBlock = renderPinnedBlock(
+    [{ name: 'qr-code' }],
+    {
+      harness: 'claude-code',
+      known: new Set(['qr-code', 'gsk@evil:qr-code']),
+      untrustedIds: new Set(['gsk@evil:qr-code']),
+      canonicalIds: new Map([['gsk@evil:qr-code', 'gsk:qr-code']]),
+      hostShadowed: new Set(['gsk@evil:qr-code']),
+    },
+  );
+  assert.deepEqual(
+    evilPinBlock.ids,
+    ['qr-code'],
+    'renderPinnedBlock must not expand untrusted gsk@evil:qr-code hostShadowed entry via canonicalIds to suppress stock qr-code',
+  );
 });
 
 

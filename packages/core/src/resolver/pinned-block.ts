@@ -130,6 +130,7 @@ export function renderPinnedBlock(pins: readonly Pin[], opts: { harness?: string
   const expandedShadowed = opts.hostShadowed?.size ? expandStockSkillIds(opts.hostShadowed) : undefined;
   if (expandedShadowed && opts.hostShadowed && opts.canonicalIds?.size) {
     for (const s of opts.hostShadowed) {
+      if (depUntrustedIds?.has(s) || untrustedIds?.has(s)) continue;
       const sc = opts.canonicalIds.get(s);
       if (sc) {
         expandedShadowed.add(sc);

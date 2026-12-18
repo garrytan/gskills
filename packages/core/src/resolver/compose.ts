@@ -686,13 +686,8 @@ function expandSinglePrimary(
       : undefined;
     const refColon = ref.indexOf(':');
     if (hidden.has(ref)) {
-      if (
-        refColon > 0
-        && (
-          (instNs && ref.slice(0, refColon) === instNs)
-          || (!instNs && rawNs && ref.slice(0, refColon) === rawNs)
-        )
-      ) {
+      const refNs = refColon > 0 ? ref.slice(0, refColon) : undefined;
+      if (refNs && (refNs === instNs || refNs === rawNs || refNs === pNs)) {
         return 'same_provider';
       }
       return 'other';

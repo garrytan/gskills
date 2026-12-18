@@ -792,10 +792,11 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       isTrustedHostShadowedSkill(metaOf(c, doc), loaded[c]!, hostShadowedSet);
     const isSuppressedDoc = (c: number, doc: number): boolean =>
       isDisabledPluginDoc(c, doc) || isHostShadowedDoc(c, doc);
+    const shadowPred = disabledPluginChecker || hostShadowedSet.size > 0 ? isSuppressedDoc : undefined;
     const isShadowed = (id: string, c: number): boolean => {
       const mId = id;
       for (let k = 0; k < c; k++) {
-        if (findLiveDocInCatalog(loaded[k]!, k, mId, isSuppressedDoc, check) >= 0) return true;
+        if (findLiveDocInCatalog(loaded[k]!, k, mId, shadowPred, check) >= 0) return true;
       }
       return false;
     };
