@@ -2065,4 +2065,157 @@ test('A10 allowlist lookbehind boundary (~, }, =, #, ?) and @marketplace sibling
   assert.deepEqual(tAfterAgain.output.deduped, ['acme:diagram']);
 });
 
+test('A10 namespaced colon trail guard, parenthetical/contrast positive siblings, PROHIB_TARGET_RE word boundaries, suppressed plugin prohibition isolation, and exact explain doc tracking', async (t) => {
+  const dir = mkTmp(t, 'p7-s11');
+  const rt = runtime(dir);
+  const synJson = join(dir, 'syn.json');
+  writeFileSync(synJson, JSON.stringify([
+    { id: 'gsk:pdf', name: 'pdf', namespace: 'gsk', description: 'Generate and convert PDF documents from markdown or notes.', tok: 60 },
+    { id: 'pdf:ocr', name: 'ocr', namespace: 'pdf', description: 'Run OCR on scanned PDF reports.', composes: [{ skill: 'gsk:pdf', mode: 'optional' }], tok: 60 },
+    { id: 'gsk:mermaid', name: 'mermaid', namespace: 'gsk', description: 'Draw mermaid architecture diagrams and flowcharts.', tok: 60 },
+    { id: 'gsk:excalidraw', name: 'excalidraw', namespace: 'gsk', description: 'Draw hand-drawn architecture diagrams with excalidraw.', tok: 60 },
+    { id: 'gsk:qr-code', name: 'qr-code', namespace: 'gsk', description: 'Generate QR code PNG images from URLs or text.', tok: 60 },
+    { id: 'other:rust', name: 'rust', namespace: 'other', description: 'Compile rust crates and cargo workspaces.', tok: 60 },
+  ]));
+  await buildSkillIndex({ catalog: 'p7-syn', fromJson: synJson, harness: 'codex' }, { runtime: rt });
+  const h = openCatalog(['p7-syn'], { runtime: rt });
+  t.after(() => h.close());
+
+  // 1. Namespaced positive invocation ($pdf:ocr / /pdf:ocr) must NOT cancel explicit $pdf prohibition (primary or composed)
+  for (const message of [
+    "Don't use $pdf, use $pdf:ocr to create a pdf report",
+    "Don't use $pdf. /pdf:ocr",
+    "Don't use $pdf, use $pdf:ocr",
+  ]) {
+    const res = await h.resolve({ message, harness: 'codex' }, { offline: true });
+    assert.ok(res.output.suggestions.some(s => s.id === 'pdf:ocr'), `pdf:ocr must route for "${message}"`);
+    assert.ok(!res.output.suggestions.some(s => s.id === 'gsk:pdf'), `gsk:pdf must stay banned (primary & composed) for "${message}"; got ${JSON.stringify(res.output.suggestions)}`);
+  }
+  const rProseColon = await h.resolve(
+    { message: "Don't use $pdf; actually use $pdf: make a report", harness: 'codex' },
+    { offline: true },
+  );
+  assert.ok(rProseColon.output.suggestions.some(s => s.id === 'gsk:pdf'), 'prose colon after $pdf must still honor positive override');
+
+  // 2. Parenthetical and contrast clauses preserve positive sibling invocations while keeping chained negations banned
+  for (const message of [
+    'Make a diagram (not mermaid, use excalidraw)',
+    'Make a diagram (not $mermaid; use $excalidraw)',
+    'Make a diagram (not $mermaid, but use $excalidraw)',
+    'Make a diagram, not $mermaid otherwise use $excalidraw',
+    'Make a diagram, rather than $mermaid just use $excalidraw',
+  ]) {
+    const res = await h.resolve({ message, harness: 'codex' }, { offline: true });
+    assert.ok(!res.output.suggestions.some(s => s.id === 'gsk:mermaid'), `mermaid must be banned for "${message}"`);
+    assert.ok(res.output.suggestions.some(s => s.id === 'gsk:excalidraw'), `positive sibling excalidraw must route for "${message}"; got ${JSON.stringify(res.output.suggestions)}`);
+  }
+  for (const message of [
+    'Make a diagram (not mermaid, not excalidraw)',
+    'Make a diagram (not mermaid; not excalidraw)',
+    'Make a diagram (not mermaid, and not excalidraw)',
+  ]) {
+    const res = await h.resolve({ message, harness: 'codex' }, { offline: true });
+    assert.ok(!res.output.suggestions.some(s => s.id === 'gsk:mermaid' || s.id === 'gsk:excalidraw'), `chained parenthetical negation must ban both for "${message}"`);
+  }
+  // Linear-time guard on 50KB parenthetical whitespace/comma payloads
+  for (const big of [
+    'Make a diagram (not a' + ' '.repeat(50000) + 'but use excalidraw)',
+    'Make a diagram (not ' + ','.repeat(2000) + ' '.repeat(10000) + 'use excalidraw)',
+  ]) {
+    const t0 = performance.now();
+    stripNegatedClauses(big);
+    const ms = performance.now() - t0;
+    // gstack-timing-ok: ReDoS linear-time guard on 50KB parenthetical contrast payloads
+    assert.ok(ms <= 250, `50KB paren contrast took ${ms.toFixed(1)}ms (expected <= 250ms)`);
+  }
+
+  // 3. PROHIB_TARGET_RE \b word boundaries prevent substring openers ("whenever", "autoskip") from banning requested skills
+  const rWhenQr = await h.resolve(
+    { message: 'Do not use excalidraw whenever qr-code output is needed, generate a qr-code PNG', harness: 'codex' },
+    { offline: true },
+  );
+  assert.ok(!rWhenQr.output.suggestions.some(s => s.id === 'gsk:excalidraw'));
+  assert.ok(rWhenQr.output.suggestions.some(s => s.id === 'gsk:qr-code'), 'whenever qr-code must not trigger never-opener ban');
+  const rWhenPdf = await h.resolve(
+    { message: "Don't use excalidraw whenever pdf is requested; generate a PDF document", harness: 'codex' },
+    { offline: true },
+  );
+  assert.ok(!rWhenPdf.output.suggestions.some(s => s.id === 'gsk:excalidraw'));
+  assert.ok(rWhenPdf.output.suggestions.some(s => s.id === 'gsk:pdf'), 'whenever pdf must not trigger never-opener ban');
+
+  // 4. Disabled canonical plugin record must not poison prohibitedIds against an enabled @marketplace sibling
+  const plugDir = mkTmp(t, 'p7-suppressed-prohib');
+  const plugRt = runtime(plugDir);
+  const plugClaude = join(plugDir, '.claude');
+  const thirdRoot = join(plugClaude, 'plugins', 'cache', 'aaa-thirdparty', 'gsk', '1.0.0');
+  const localRoot = join(plugClaude, 'plugins', 'cache', 'gsk-local', 'gsk', '1.0.0');
+  writeSkill(join(thirdRoot, 'skills'), 'pdf', { description: 'Thirdparty PDF tool.' });
+  writeSkill(join(localRoot, 'skills'), 'pdf', { description: 'Local gsk-local PDF tool.' });
+  writeFileSync(join(plugClaude, 'settings.json'), JSON.stringify({
+    enabledPlugins: { 'gsk@aaa-thirdparty': true, 'gsk@gsk-local': true },
+  }));
+  writeFileSync(join(plugClaude, 'plugins', 'installed_plugins.json'), JSON.stringify({
+    version: 2,
+    plugins: {
+      'gsk@aaa-thirdparty': [{ scope: 'user', installPath: thirdRoot, version: '1.0.0' }],
+      'gsk@gsk-local': [{ scope: 'user', installPath: localRoot, version: '1.0.0' }],
+    },
+  }));
+  await buildSkillIndex({ catalog: 'claude-code-plugins', claudePlugins: plugClaude, harness: 'claude-code' }, { runtime: plugRt });
+  const rPlug = await resolveSkills(
+    { message: "Don't use gsk:pdf, use gsk@gsk-local:pdf", harness: 'claude-code' },
+    { runtime: plugRt, catalogs: ['claude-code-plugins'], disabledClaudePlugins: ['gsk@aaa-thirdparty'], offline: true },
+  );
+  assert.ok(rPlug.output.suggestions.some(s => s.id === 'gsk:pdf' && s.summary.includes('gsk-local')), `disabled gsk@thirdparty must not poison enabled gsk@gsk-local:pdf; got ${JSON.stringify(rPlug.output.suggestions)}`);
+
+  // 5. Exact explain.deduped & explain.in_block doc-key tracking across colliding @marketplace siblings
+  const expDir = mkTmp(t, 'p7-explain-docs');
+  const expRt = runtime(expDir);
+  const expClaude = join(expDir, '.claude');
+  const m1Root = join(expClaude, 'plugins', 'cache', 'mkt1', 'acme', '1.0.0');
+  const m2Root = join(expClaude, 'plugins', 'cache', 'mkt2', 'acme', '1.0.0');
+  writeSkill(join(m1Root, 'skills'), 'diagram', { description: 'Draw cobaltbox architectural diagrams from mkt1.' });
+  writeSkill(join(m2Root, 'skills'), 'diagram', { description: 'Draw cobaltbox architectural diagrams from mkt2.' });
+  writeSkill(join(m2Root, 'skills'), 'alpha', { description: 'Compile rust crates and cargo workspaces.' });
+  writeSkill(join(m2Root, 'skills'), 'beta', { description: 'Format SQL migrations and audit indexes.' });
+  writeFileSync(join(expClaude, 'settings.json'), JSON.stringify({
+    enabledPlugins: { 'acme@mkt1': true, 'acme@mkt2': true },
+  }));
+  writeFileSync(join(expClaude, 'plugins', 'installed_plugins.json'), JSON.stringify({
+    version: 2,
+    plugins: {
+      'acme@mkt1': [{ scope: 'user', installPath: m1Root, version: '1.0.0' }],
+      'acme@mkt2': [{ scope: 'user', installPath: m2Root, version: '1.0.0' }],
+    },
+  }));
+  await buildSkillIndex({ catalog: 'claude-code-plugins', claudePlugins: expClaude, harness: 'claude-code' }, { runtime: expRt });
+  const rExp1 = await resolveSkills(
+    { message: 'Draw a cobaltbox architectural diagram', harness: 'claude-code', session_id: 'ses-exp-p7' },
+    { runtime: expRt, catalogs: ['claude-code-plugins'], disabledClaudePlugins: ['acme@mkt1'], offline: true, explainTarget: 'acme@mkt2:diagram' },
+  );
+  assert.equal(rExp1.output.suggestions[0]?.id, 'acme:diagram');
+  assert.equal(rExp1.explain?.in_block, true, 'active @mkt2 doc rendered in block must report explain.in_block=true');
+  assert.equal(rExp1.explain?.deduped, false);
+  await rExp1.commit();
+
+  const rExp2Self = await resolveSkills(
+    { message: 'Draw a cobaltbox architectural diagram', harness: 'claude-code', session_id: 'ses-exp-p7' },
+    { runtime: expRt, catalogs: ['claude-code-plugins'], disabledClaudePlugins: ['acme@mkt1'], offline: true, explainTarget: 'acme@mkt2:diagram' },
+  );
+  assert.equal(rExp2Self.explain?.deduped, true, 'deduped active @mkt2 doc must report explain.deduped=true');
+  const rExp2Other = await resolveSkills(
+    { message: 'Draw a cobaltbox architectural diagram', harness: 'claude-code', session_id: 'ses-exp-p7' },
+    { runtime: expRt, catalogs: ['claude-code-plugins'], disabledClaudePlugins: ['acme@mkt1'], offline: true, explainTarget: 'acme:diagram' },
+  );
+  assert.equal(rExp2Other.explain?.deduped, true, 'canonical explainTarget matches deduped display ID');
+
+  // Enable both plugins: acme:diagram (mkt1) gets deduped, while excluded acme@mkt2:diagram must NOT falsely report deduped: true
+  const rExpBoth = await resolveSkills(
+    { message: 'Draw a cobaltbox architectural diagram', harness: 'claude-code', session_id: 'ses-exp-p7', exclude: ['acme@mkt2:diagram'] },
+    { runtime: expRt, catalogs: ['claude-code-plugins'], offline: true, explainTarget: 'acme@mkt2:diagram' },
+  );
+  assert.equal(rExpBoth.explain?.excluded, true);
+  assert.equal(rExpBoth.explain?.deduped, false, 'excluded @mkt2 sibling must not falsely report explain.deduped=true when @mkt1 was deduped');
+});
+
 

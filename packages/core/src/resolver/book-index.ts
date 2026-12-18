@@ -1249,7 +1249,8 @@ export function applyBookIndexSurfacing(
             }
           }
         }
-        for (const id of extractProhibitedSkillIds(prohibitedNegations, positivePrompt, opened.views, checkDeadline, composeScopeDocs)) {
+        const isSuppressedBookDoc = (c: number, doc: number): boolean => Boolean(opened.isDisabledPluginDoc?.(c, doc)) || Boolean(isHostShadowedDoc?.(c, doc));
+        for (const id of extractProhibitedSkillIds(prohibitedNegations, positivePrompt, opened.views, checkDeadline, composeScopeDocs, isSuppressedBookDoc)) {
           prohibitedIds.add(id);
         }
       }

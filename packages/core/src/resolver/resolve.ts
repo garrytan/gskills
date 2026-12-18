@@ -83,7 +83,7 @@ export const SCHEMA_VERSION = 1;
 const MAX_PROHIB_CANDIDATES = 64;
 const MAX_PROHIB_CANDIDATE_LEN = 256;
 const MAX_PROHIB_DOC_INSPECTIONS = 4096;
-const PROHIB_TARGET_RE = /(?:(?:do\s+(?!\s)not|don['’]t|never|avoid|skip|without|no\s+(?!\s)need\s+(?!\s)to)\s+(?!\s)(?:(?:ever|also|automatically|silently|directly)\s+(?!\s))?(?:(?:us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?|enable|activate|suggest|recommend|mention)\s+(?!\s))?|(?:(?:rather\s+(?!\s)than|instead\s+(?!\s)of)\s+(?!\s)(?:just\s+(?!\s))?|(?:[,;—–(]\s*(?!\s)|\b(?:and|or|nor)\s+(?!\s))not\s+(?!\s)(?:(?:via|with)\s+(?!\s))?)(?:(?:us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?)\s+(?!\s))?)(?:(?:the|a|an|this|that|my|your|any|our)\s+(?!\s))?(?:(?:built-in|builtin|bundled|stock|local|custom|default)\s+(?!\s))?(?:skills?\s+(?!\s))?[`"'‘’“”]?[$@\/]?([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)(?![\p{L}\p{N}_:@.\/\\-])/giu;
+const PROHIB_TARGET_RE = /(?:\b(?:do\s+(?!\s)not|don['’]t|never|avoid|skip|without|no\s+(?!\s)need\s+(?!\s)to)\s+(?!\s)(?:(?:ever|also|automatically|silently|directly)\s+(?!\s))?(?:(?:us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?|enable|activate|suggest|recommend|mention)\s+(?!\s))?|(?:\b(?:rather\s+(?!\s)than|instead\s+(?!\s)of)\s+(?!\s)(?:just\s+(?!\s))?|(?:[,;—–(]\s*(?!\s)|\b(?:and|or|nor)\s+(?!\s))not\s+(?!\s)(?:(?:via|with)\s+(?!\s))?)(?:(?:us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?)\s+(?!\s))?)(?:(?:the|a|an|this|that|my|your|any|our)\s+(?!\s))?(?:(?:built-in|builtin|bundled|stock|local|custom|default)\s+(?!\s))?(?:skills?\s+(?!\s))?[`"'‘’“”]?[$@\/]?([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)(?![\p{L}\p{N}_:@.\/\\-])/giu;
 const PROHIB_CHAIN_RE = /^(?:[ \t]+(?![ \t])skills?)?(?:[ \t]*(?![ \t]),[ \t]*(?![ \t])(?:(?:or|nor|and)[ \t]+(?![ \t]))?|[ \t]+(?![ \t])(?:or|nor|and)[ \t]+(?![ \t]))(?!(?:not|never|no|do|don['’]t|avoid|skip|without|rather|instead)\b)(?:(?:us(?:e|ing)|run(?:ning)?|invok(?:e|ing)|load(?:ing)?|call(?:ing)?|trigger(?:ing)?|enable|activate|suggest|recommend|mention)[ \t]+(?![ \t]))?(?:(?:the|a|an|this|that|my|your|any|our)[ \t]+(?![ \t]))?(?:(?:built-in|builtin|bundled|stock|local|custom|default)[ \t]+(?![ \t]))?(?:skills?[ \t]+(?![ \t]))?[`"'‘’“”]?[$@\/]?([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)(?![\p{L}\p{N}_:@.\/\\-])/iu;
 const PROHIB_QUOTED_RE = /(?:[`"]([$@\/]?[\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)[`"]|'([$@\/]?[\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)'|“([$@\/]?[\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)”|‘([$@\/]?[\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)’)/gu;
 const PROHIB_SIGIL_RE = /(?<=^|[\s(,;'"`‘’“”—–])[$@]([\p{L}\p{N}_-][\p{L}\p{N}_:@.-]*)(?![\p{L}\p{N}_:@.\/\\-])/gu;
@@ -117,6 +117,7 @@ export function extractProhibitedSkillIds(
   views: readonly { ix: IndexReader }[],
   check?: () => void,
   scopedDocs?: ReadonlyMap<number, ReadonlySet<number>>,
+  isSuppressed?: (viewIdx: number, doc: number) => boolean,
 ): Set<string> {
   const prohibitedIds = new Set<string>();
   if (!prohibitedText || views.length === 0) return prohibitedIds;
@@ -173,7 +174,7 @@ export function extractProhibitedSkillIds(
     const tokNorm = tok.normalize('NFKC').toLowerCase();
     if (!posNorm || tokNorm.length < 2 || tokNorm.length > MAX_PROHIB_CANDIDATE_LEN || !posNorm.includes(tokNorm)) return false;
     const esc = tokNorm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const trail = '(?=$|[\\s),;:\'"`‘’“”!?]|\\.(?=\\s|$))';
+    const trail = '(?=$|[\\s),;\'"`‘’“”!?]|[:.](?=\\s|$))';
     // Leading '/<tok>' matches only at start of turn (matching rank.ts isLeadingSlash), not paths like "under /mermaid".
     if (new RegExp('^(?:[\\s,;—–.!?:\\-]*(?![\\s,;—–.!?:\\-])(?<!\\.))\\/' + esc + trail, 'i').test(posNorm)) return true;
     const posRe = new RegExp(
@@ -244,7 +245,8 @@ export function extractProhibitedSkillIds(
       if (disp) prohibitedIds.add(disp);
     }
   };
-  const addProhibitedDoc = (ix: IndexReader, d: number, tok: string) => {
+  const addProhibitedDoc = (vIdx: number, ix: IndexReader, d: number, tok: string) => {
+    if (isSuppressed?.(vIdx, d)) return;
     addProhibitedMeta(ix.meta(d), tok);
   };
 
@@ -301,6 +303,10 @@ export function extractProhibitedSkillIds(
     if (bId) matched.add(bId);
     for (const tok of matched) addProhibitedMeta(pm, tok);
   };
+  const matchDocAgainstSet = (vIdx: number, ix: IndexReader, d: number, bucketToks?: readonly string[]) => {
+    if (isSuppressed?.(vIdx, d)) return;
+    matchMetaAgainstSet(ix.meta(d), bucketToks);
+  };
 
   for (let vIdx = 0; vIdx < views.length; vIdx++) {
     const l = views[vIdx]!;
@@ -314,26 +320,26 @@ export function extractProhibitedSkillIds(
           let seen = 0;
           for (const d of docs) {
             if ((seen++ & 63) === 0) check?.();
-            if (d >= 0 && d < l.ix.n) matchMetaAgainstSet(l.ix.meta(d));
+            if (d >= 0 && d < l.ix.n) matchDocAgainstSet(vIdx, l.ix, d);
           }
         }
         continue;
       }
       for (const tok of activeCands) {
         const dExact = l.ix.docOfId(tok, check);
-        if (dExact >= 0) addProhibitedDoc(l.ix, dExact, tok);
+        if (dExact >= 0) addProhibitedDoc(vIdx, l.ix, dExact, tok);
         if (!tok.includes(':')) {
           const dGsk = l.ix.docOfId(`gsk:${tok}`, check);
-          if (dGsk >= 0) addProhibitedDoc(l.ix, dGsk, tok);
+          if (dGsk >= 0) addProhibitedDoc(vIdx, l.ix, dGsk, tok);
           const dGskLocal = l.ix.docOfId(`gsk@gsk-local:${tok}`, check);
-          if (dGskLocal >= 0) addProhibitedDoc(l.ix, dGskLocal, tok);
+          if (dGskLocal >= 0) addProhibitedDoc(vIdx, l.ix, dGskLocal, tok);
         } else if (tok.startsWith('gsk:')) {
           const bare = tok.slice(4);
           if (bare.length >= 2) {
             const dBare = l.ix.docOfId(bare, check);
-            if (dBare >= 0) addProhibitedDoc(l.ix, dBare, tok);
+            if (dBare >= 0) addProhibitedDoc(vIdx, l.ix, dBare, tok);
             const dGskLocal = l.ix.docOfId(`gsk@gsk-local:${bare}`, check);
-            if (dGskLocal >= 0) addProhibitedDoc(l.ix, dGskLocal, tok);
+            if (dGskLocal >= 0) addProhibitedDoc(vIdx, l.ix, dGskLocal, tok);
           }
         }
       }
@@ -356,7 +362,7 @@ export function extractProhibitedSkillIds(
         ) {
           continue;
         }
-        matchMetaAgainstSet(l.ix.meta(d));
+        matchDocAgainstSet(vIdx, l.ix, d);
         if (++inspected >= MAX_PROHIB_DOC_INSPECTIONS) break;
       }
       continue;
@@ -376,12 +382,12 @@ export function extractProhibitedSkillIds(
       const lookupTokens = bareFromGsk && bareFromGsk.length >= 2 ? [tok, bareFromGsk] : [tok];
       for (const lt of lookupTokens) {
         const dExact = l.ix.docOfId(lt, check);
-        if (dExact >= 0) addProhibitedDoc(l.ix, dExact, tok);
+        if (dExact >= 0) addProhibitedDoc(vIdx, l.ix, dExact, tok);
         if (!lt.includes(':')) {
           const dGsk = l.ix.docOfId(`gsk:${lt}`, check);
-          if (dGsk >= 0) addProhibitedDoc(l.ix, dGsk, tok);
+          if (dGsk >= 0) addProhibitedDoc(vIdx, l.ix, dGsk, tok);
           const dGskLocal = l.ix.docOfId(`gsk@gsk-local:${lt}`, check);
-          if (dGskLocal >= 0) addProhibitedDoc(l.ix, dGskLocal, tok);
+          if (dGskLocal >= 0) addProhibitedDoc(vIdx, l.ix, dGskLocal, tok);
         }
         const slugPart = lt.includes(':') ? lt.slice(lt.indexOf(':') + 1) : lt;
         const tiExact = l.ix.termIndex(`${EXACT_NAME_PREFIX}${lt}`);
@@ -415,7 +421,7 @@ export function extractProhibitedSkillIds(
         if (inspected >= MAX_PROHIB_DOC_INSPECTIONS) { capHit = true; break; }
         if ((i & 63) === 0) check?.();
         inspected++;
-        matchMetaAgainstSet(l.ix.meta(docs[i]!), toks);
+        matchDocAgainstSet(vIdx, l.ix, docs[i]!, toks);
       }
     }
     const sortedLex = [...lexBuckets.entries()].sort((a, b) => l.ix.df(a[0]) - l.ix.df(b[0]));
@@ -427,7 +433,7 @@ export function extractProhibitedSkillIds(
         if (tfs[i * 3]! === 0) continue;
         if (inspected >= MAX_PROHIB_DOC_INSPECTIONS) { capHit = true; break; }
         inspected++;
-        matchMetaAgainstSet(l.ix.meta(docs[i]!), toks);
+        matchDocAgainstSet(vIdx, l.ix, docs[i]!, toks);
       }
     }
     if (capHit) {
@@ -451,7 +457,7 @@ export function extractProhibitedSkillIds(
         ) {
           continue;
         }
-        matchMetaAgainstSet(l.ix.meta(d));
+        matchDocAgainstSet(vIdx, l.ix, d);
         if (++matched >= MAX_PROHIB_DOC_INSPECTIONS) break;
       }
     }
@@ -1173,17 +1179,17 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       opts.runtime.hostShadowedReasons || opts.hostShadowedReasons
         ? { ...(opts.runtime.hostShadowedReasons ?? {}), ...(opts.hostShadowedReasons ?? {}) }
         : undefined;
-    const prohibitedIds = extractProhibitedSkillIds(prohibitedNegations, positiveMessage, loaded, check);
-    if (fallbackPrevProhibited) {
-      for (const id of extractProhibitedSkillIds(fallbackPrevProhibited, `${positiveMessage} ${fallbackPrevPositive}`, loaded, check)) {
-        prohibitedIds.add(id);
-      }
-    }
-    const excluded = new Set([...input.exclude, ...hiddenAll, ...prohibitedIds, ...(opts.preloaded ?? [])]);
     const isHostShadowedDoc = (c: number, doc: number): boolean =>
       isTrustedHostShadowedSkill(metaOf(c, doc), loaded[c]!, hostShadowedSet);
     const isSuppressedDoc = (c: number, doc: number): boolean =>
       isDisabledPluginDoc(c, doc) || isHostShadowedDoc(c, doc);
+    const prohibitedIds = extractProhibitedSkillIds(prohibitedNegations, positiveMessage, loaded, check, undefined, isSuppressedDoc);
+    if (fallbackPrevProhibited) {
+      for (const id of extractProhibitedSkillIds(fallbackPrevProhibited, `${positiveMessage} ${fallbackPrevPositive}`, loaded, check, undefined, isSuppressedDoc)) {
+        prohibitedIds.add(id);
+      }
+    }
+    const excluded = new Set([...input.exclude, ...hiddenAll, ...prohibitedIds, ...(opts.preloaded ?? [])]);
     const shadowPred = disabledPluginChecker || hostShadowedSet.size > 0 ? isSuppressedDoc : undefined;
     const isShadowed = (id: string, c: number): boolean => {
       const mId = id;
@@ -1367,6 +1373,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     const picked: Cand[] = [];
     const resuggested: string[] = [];
     const deduped: string[] = [];
+    const dedupedDocs = new Set<string>();
     let paced = false;
     if (budget > 0 && window.length && spentFrac >= 0.5 && !strong(window[0]!)) paced = true;
     if (!paced) {
@@ -1375,7 +1382,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         const last = state.last[dispId] ?? state.last[x.id];
         if (last !== undefined) {
           const again = x.explicit || (i === 0 && strong(x) && turnNo - last >= RESUGGEST_AFTER_TURNS && !state.again[dispId] && !state.again[x.id]);
-          if (!again) { deduped.push(dispId); return; }
+          if (!again) { deduped.push(dispId); dedupedDocs.add(`${x.c}:${x.doc}`); return; }
           if (!x.explicit) resuggested.push(dispId);
         }
         picked.push(x);
@@ -1492,6 +1499,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     let suggestions: Suggestion[] = [];
     let keptPrimaryIds: string[] = [];
     let keptDepOnlyIds: string[] = [];
+    const keptDocs = new Set<string>();
     let skipCommit = false;
     let composeReport: ComposeTurnReport | undefined;
 
@@ -1578,12 +1586,14 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         const primary = line.recordKey ? pickedByKey.get(line.recordKey) : pickedById.get(line.id);
         if (primary) {
           keptPrimaryIds.push(displayPluginSkillId(metaOf(primary.c, primary.doc)));
+          keptDocs.add(`${primary.c}:${primary.doc}`);
           return buildPrimarySuggestion(primary, line.namesOnly, line.composedBy);
         }
         const cm = exp.childMetaById.get(line.id)
           ?? [...exp.childMetaById.values()].find(v => line.recordKey === `${v.c}:${v.doc}`)!;
         const dispChildId = displayPluginSkillId(cm.meta);
         keptDepOnlyIds.push(dispChildId);
+        keptDocs.add(`${cm.c}:${cm.doc}`);
         const parents = line.composedBy ?? cm.composedFor;
         const mode = line.composeMode ?? cm.mode;
         return {
@@ -1630,6 +1640,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       const kept = picked.slice(0, r.kept);
       block = r.block;
       blockTokens = r.tokens;
+      for (const x of kept) keptDocs.add(`${x.c}:${x.doc}`);
       keptPrimaryIds = kept.map(x => displayPluginSkillId(metaOf(x.c, x.doc)));
       suggestions = kept.map((x, idx) => buildPrimarySuggestion(x, lines[idx]!.namesOnly));
       if (settings.compose.explicitlyDisabled || settings.compose.invalid !== null) {
@@ -1687,7 +1698,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       const skip = loaded.map(l => l.receipt.catalog.skipped.find(s => s.id === target)).find(Boolean);
       explain = {
         target, indexed: Boolean(f), catalog: f ? loaded[f.c]!.name : null, rank: pos >= 0 ? pos + 1 : null, score: pos >= 0 ? round4(ranks[f!.c]!.ranked[pos]!.score) : null,
-        fields: f ? ranks[f.c]!.matchedFields(f.doc).fields : {}, excluded: excluded.has(target) || Boolean(f && (isHostShadowedDoc(f.c, f.doc) || (() => { const c = canonicalPluginSkillId(metaOf(f.c, f.doc)); return c !== null && excluded.has(c); })())), deduped: deduped.includes(target) || Boolean(f && deduped.includes(displayPluginSkillId(metaOf(f.c, f.doc)))), in_block: suggestions.some(s => s.id === target),
+        fields: f ? ranks[f.c]!.matchedFields(f.doc).fields : {}, excluded: excluded.has(target) || Boolean(f && (isHostShadowedDoc(f.c, f.doc) || (() => { const c = canonicalPluginSkillId(metaOf(f.c, f.doc)); return c !== null && excluded.has(c); })())), deduped: deduped.includes(target) || Boolean(f && dedupedDocs.has(`${f.c}:${f.doc}`)), in_block: suggestions.some(s => s.id === target) || Boolean(f && keptDocs.has(`${f.c}:${f.doc}`)),
         skip_reason: skip?.reason ?? null, session: key ? { turn: state.turn, spent: state.spent, budget, remaining } : null,
         ...(f && cos[f.c] ? { vector: { cosine: round4(cos[f.c]![f.doc]!), floor: floorFor } } : {}),
       };
