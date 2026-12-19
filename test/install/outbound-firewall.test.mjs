@@ -166,7 +166,7 @@ describe('outbound firewall: shipped privacy-check composition and 5 grammar-fre
       const baseKeys = new Set(checkBytes(rel, buf).map((h) => h.line + ':' + h.kind));
       buf.toString('utf8').split('\n').forEach((ln, idx) => {
         for (const m of ln.matchAll(/https?:\/\/[^\s<>"'\x60)}\]\[,;]+/gi)) {
-          try { const r = checkParsedUrlSafety(new URL(m[0])); if (!r.ok) baseKeys.add((idx + 1) + ':' + r.kind); } catch {}
+          try { const r = checkParsedUrlSafety(new URL(m[0].replace(/^((?:https?|wss?):\/\/[^/?#:@]+):\$\{[^/?#]+/i, '$1'))); if (!r.ok) baseKeys.add((idx + 1) + ':' + r.kind); } catch {}
         }
       });
       const extra = scanProposalBytes(rel, buf).findings.filter((h) => !baseKeys.has(h.line + ':' + h.kind));
@@ -414,6 +414,8 @@ describe('outbound firewall: shipped privacy-check composition and 5 grammar-fre
       'Authorization: Basic ' + Buffer.from('your_api_key:').toString('base64'),
       'Authorization: Token your_example_token',
       'https://example.com/search?q=foo%26bar&page=2',
+      'https://example.com:' + '$' + '{PORT}/docs',
+      mk('Set-', 'Cookie: ') + 'pref=dark; Expires=Thu, 01 Jan 2026 00:00:00 GMT; Path=/',
     ]) {
       expect(scanProposalText(okLine).ok, okLine).toBe(true);
     }
@@ -498,6 +500,17 @@ describe('outbound firewall: shipped privacy-check composition and 5 grammar-fre
       'Cookie: id=42; connect.sid=s%3A' + synHdrTok,
       'curl -H "Cookie: a=1" -H "Cookie: sid=' + synHdrTok + '" https://api.example.com',
       'Cookie: a=1; session="' + synHdrTok + '"',
+      mk('Set-', 'Cookie: ') + 'theme=dark; Path=/, sid=' + synHdrTok + '; Path=/; HttpOnly',
+      mk('Set-', 'Cookie: ') + 'theme=dark; Path=/, ' + mk('Set-', 'Cookie: ') + 'sid=' + synHdrTok + '; Path=/',
+      'const cookie = req.headers.cookie; headers.' + mk('Coo', 'kie') + ' = "sid=' + synHdrTok + '";',
+      'curl -H ' + mk('Coo', 'kie:') + 'a=1 -H ' + mk('Coo', 'kie:') + 'sid=' + synHdrTok + ' https://api.example.com',
+      'http://' + mk('my-nas', '.local') + ':' + '$' + '{PORT}/dashboard',
+      'https://[fd00::1]:' + '$' + '{PORT}/api',
+      'https://[fe80::1%25eth0]:' + '$' + '{PORT}/api',
+      'https://api.mycorp.com:' + '$' + '{PORT}/dl?X-Amz-Signature=' + synHdrTok,
+      'https://api.mycorp.com:{port}/files/' + mk('AbCdEfGhIjKl', 'MnOpQrStUvWx1234'),
+      'https://api.mycorp.com:99999/cb#access_token=' + synHdrTok,
+      'https://' + ip4(127, 0, 0, 1) + ':8080:ECONNREFUSED',
       'Set-Cookie: sid=' + synHdrTok + '; Path=/; HttpOnly; Secure',
     ]) {
       expect(scanProposalText(badLine).ok, badLine).toBe(false);
