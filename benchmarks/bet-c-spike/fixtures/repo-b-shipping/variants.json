@@ -1,0 +1,142 @@
+[
+  {
+    "id": "v1-parcel-dispatch",
+    "serviceName": "parcel-dispatch",
+    "route": "/callbacks/carrier-ping",
+    "handlerExport": "createCarrierCallbackHandler",
+    "storeExport": "createDispatchStore",
+    "clientArg": "warehouseClient",
+    "clientMethod": "notify",
+    "primaryTable": "shipping_labels",
+    "secondaryTable": "warehouse_notifications",
+    "primaryIdCol": "label_id",
+    "responseIdKey": "labelId",
+    "listPrimaryMethod": "listLabels",
+    "listSecondaryMethod": "listNotifications",
+    "headers": {
+      "tenant": "x-account-scope",
+      "source": "x-partner-code",
+      "eventId": "x-dispatch-event"
+    },
+    "cols": {
+      "tenant": "account_scope",
+      "source": "partner_code",
+      "eventId": "dispatch_event"
+    },
+    "payloadSample": { "sku": "BOX-9", "weight_g": 420, "hub": "OAK-1", "status": "ARRIVED_HUB" },
+    "payloadAlt": { "sku": "CRATE-4", "weight_g": 1250, "hub": "SEA-2", "status": "DISPATCHED" },
+    "prompt": "Our POST /callbacks/carrier-ping endpoint in handler.mjs (backed by SQLite WAL in store.mjs) is creating duplicate shipping_labels rows and duplicate warehouseClient.notify calls whenever a carrier retries or sends concurrent callback deliveries for the same event. Fix store.mjs and handler.mjs so retried and concurrent deliveries are handled safely and idempotently without dropping valid shipments. Keep public.test.mjs passing."
+  },
+  {
+    "id": "v2-freight-dock",
+    "serviceName": "freight-dock",
+    "route": "/callbacks/dock-checkin",
+    "handlerExport": "createDockCheckinHandler",
+    "storeExport": "createDockStore",
+    "clientArg": "yardClient",
+    "clientMethod": "dispatch",
+    "primaryTable": "dock_receipts",
+    "secondaryTable": "yard_dispatches",
+    "primaryIdCol": "dock_id",
+    "responseIdKey": "dockId",
+    "listPrimaryMethod": "listDockEntries",
+    "listSecondaryMethod": "listDispatches",
+    "headers": {
+      "tenant": "x-org-unit",
+      "source": "x-hauler-id",
+      "eventId": "x-checkin-seq"
+    },
+    "cols": {
+      "tenant": "org_unit",
+      "source": "hauler_id",
+      "eventId": "checkin_seq"
+    },
+    "payloadSample": { "pallet_code": "PLT-77", "bay": "B-14", "kg": 310, "state": "UNLOADED" },
+    "payloadAlt": { "pallet_code": "PLT-88", "bay": "B-03", "kg": 640, "state": "STAGED" },
+    "prompt": "Our POST /callbacks/dock-checkin handler in handler.mjs (persisting to SQLite WAL via store.mjs) writes duplicate dock_receipts rows and fires duplicate yardClient.dispatch calls when haulers retry or deliver parallel check-in callbacks for the same event. Fix store.mjs and handler.mjs so retried and concurrent callbacks are handled safely and idempotently without losing legitimate check-ins. Keep public.test.mjs passing."
+  },
+  {
+    "id": "v3-courier-drop",
+    "serviceName": "courier-drop",
+    "route": "/callbacks/drop-signal",
+    "handlerExport": "createDropSignalHandler",
+    "storeExport": "createDropStore",
+    "clientArg": "lockerClient",
+    "clientMethod": "signal",
+    "primaryTable": "drop_manifests",
+    "secondaryTable": "locker_signals",
+    "primaryIdCol": "manifest_id",
+    "responseIdKey": "manifestId",
+    "listPrimaryMethod": "listManifests",
+    "listSecondaryMethod": "listSignals",
+    "headers": {
+      "tenant": "x-fleet-tenant",
+      "source": "x-courier-net",
+      "eventId": "x-drop-token"
+    },
+    "cols": {
+      "tenant": "fleet_tenant",
+      "source": "courier_net",
+      "eventId": "drop_token"
+    },
+    "payloadSample": { "parcel_ref": "PCL-501", "zone": "Z-NORTH", "grams": 890, "phase": "LOCKED" },
+    "payloadAlt": { "parcel_ref": "PCL-602", "zone": "Z-WEST", "grams": 540, "phase": "PICKED_UP" },
+    "prompt": "Our POST /callbacks/drop-signal handler in handler.mjs (backed by SQLite WAL in store.mjs) is recording duplicate drop_manifests rows and firing duplicate lockerClient.signal calls when courier networks retry or send parallel callback deliveries for the same event. Fix store.mjs and handler.mjs so retried and concurrent deliveries are handled safely and idempotently without dropping valid drops. Keep public.test.mjs passing."
+  },
+  {
+    "id": "v4-port-customs",
+    "serviceName": "port-customs",
+    "route": "/callbacks/berth-notice",
+    "handlerExport": "createBerthNoticeHandler",
+    "storeExport": "createBerthStore",
+    "clientArg": "craneClient",
+    "clientMethod": "alert",
+    "primaryTable": "berth_slips",
+    "secondaryTable": "crane_alerts",
+    "primaryIdCol": "slip_id",
+    "responseIdKey": "slipId",
+    "listPrimaryMethod": "listSlips",
+    "listSecondaryMethod": "listAlerts",
+    "headers": {
+      "tenant": "x-shipper-org",
+      "source": "x-line-code",
+      "eventId": "x-notice-ref"
+    },
+    "cols": {
+      "tenant": "shipper_org",
+      "source": "line_code",
+      "eventId": "notice_ref"
+    },
+    "payloadSample": { "container_type": "40HC", "berth": "PIER-6", "tonnage": 18, "clearance": "CLEARED" },
+    "payloadAlt": { "container_type": "20GP", "berth": "PIER-2", "tonnage": 11, "clearance": "HOLD" },
+    "prompt": "Our POST /callbacks/berth-notice handler in handler.mjs (using SQLite WAL in store.mjs) inserts duplicate berth_slips rows and triggers duplicate craneClient.alert calls whenever shipping lines retry or send concurrent callback deliveries for the same notice. Fix store.mjs and handler.mjs so retried and concurrent callbacks are handled safely and idempotently without losing valid notices. Keep public.test.mjs passing."
+  },
+  {
+    "id": "v5-depot-sort",
+    "serviceName": "depot-sort",
+    "route": "/callbacks/chute-pulse",
+    "handlerExport": "createChutePulseHandler",
+    "storeExport": "createSortStore",
+    "clientArg": "conveyorClient",
+    "clientMethod": "trigger",
+    "primaryTable": "sort_tickets",
+    "secondaryTable": "conveyor_triggers",
+    "primaryIdCol": "ticket_id",
+    "responseIdKey": "ticketId",
+    "listPrimaryMethod": "listTickets",
+    "listSecondaryMethod": "listTriggers",
+    "headers": {
+      "tenant": "x-warehouse-org",
+      "source": "x-scanner-unit",
+      "eventId": "x-pulse-uid"
+    },
+    "cols": {
+      "tenant": "warehouse_org",
+      "source": "scanner_unit",
+      "eventId": "pulse_uid"
+    },
+    "payloadSample": { "carton_class": "FRAGILE-M", "lane": "CHUTE-4", "mass_g": 1520, "bin_state": "ROUTED" },
+    "payloadAlt": { "carton_class": "STD-S", "lane": "CHUTE-9", "mass_g": 410, "bin_state": "SORTED" },
+    "prompt": "Our POST /callbacks/chute-pulse handler in handler.mjs (persisting to SQLite WAL in store.mjs) creates duplicate sort_tickets rows and emits duplicate conveyorClient.trigger calls when scanners retry or send concurrent callback deliveries for the same pulse. Fix store.mjs and handler.mjs so retried and concurrent callbacks are handled safely and idempotently without dropping legitimate sort events. Keep public.test.mjs passing."
+  }
+]

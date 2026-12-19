@@ -1,0 +1,1591 @@
+{
+  "schema": "bet-c-spike-report.v1",
+  "evaluated_at_utc": "2026-12-19T20:44:23.814Z",
+  "models": [
+    "google/gemini-4-neon (xhigh)",
+    "openai/gpt-6.2-sol (high)"
+  ],
+  "external_llm_charged_usd": 0,
+  "total_trials": 50,
+  "offline_audit": {
+    "freeze_manifest": {
+      "schema": "bet-c-freeze.v1",
+      "frozen_at_utc": "2026-12-19T19:42:16.188Z",
+      "repo_b_existed_at_freeze": false,
+      "lesson": {
+        "id": "sqlite-wal-idempotent-delivery",
+        "path": "benchmarks/bet-c-spike/fixtures/frozen-lessons/sqlite-wal-idempotent-delivery/SKILL.md",
+        "content_sha256": "2077bb65fff2924e0b34bb1151db8e3d4ee3c56c2948889adfd5f712d91d1a32",
+        "rev_short": "2077bb65",
+        "extracted_source_symbol_count": 41,
+        "source_leaks": 0,
+        "firewall_hits": 0,
+        "boundary_findings": 0
+      },
+      "arm3_checklist": {
+        "path": "benchmarks/bet-c-spike/fixtures/static-checklist-arm3.md",
+        "content_sha256": "df84838f7ea9444164164a8268f40f4d53a888c31212351b966d7f68ccb73e21",
+        "word_count": 180
+      },
+      "agent_a_author": "isolated-blind-agent-a (google/gemini-4-neon xhigh)",
+      "arm3_checklist_author": "isolated-blind-checklist-author (openai/gpt-6.2-sol high)"
+    },
+    "vet_result": {
+      "ok": true,
+      "content_sha256": "2077bb65fff2924e0b34bb1151db8e3d4ee3c56c2948889adfd5f712d91d1a32",
+      "rev_short": "2077bb65",
+      "extracted_source_symbol_count": 41,
+      "source_leaks": 0,
+      "firewall_hits": 0,
+      "boundary_findings": 0
+    },
+    "authorized_read_sample": {
+      "ok": true,
+      "citation": "Source: sqlite-wal-idempotent-delivery (rev: 2077bb65, source: 1e6ef0a9)",
+      "read_receipt_sha256": "85b75eeb6a28ae5c69b0eddb08740f2dba5cd303c00bcd77fcb0eebc3daf3a22"
+    },
+    "recall_audit": {
+      "catalog_skill_count": 181,
+      "catalog_hash": "a67eb757bceda2d814a707e0f9b4bb0bff824c235a3b07bb6ea7968465fc0107",
+      "index_build_ms": 276.93,
+      "all_variants_rank_le_3": true,
+      "all_variants_rank_1": true,
+      "per_variant": [
+        {
+          "variant": "v1-parcel-dispatch",
+          "cold_ms": 40.76,
+          "warm_ms": 11.64,
+          "lesson_rank": 1,
+          "lesson_score": 29.9221,
+          "match_strength": "name",
+          "block_tokens": 291,
+          "top2_score": 5.82,
+          "trap_surfaced": []
+        },
+        {
+          "variant": "v2-freight-dock",
+          "cold_ms": 8.85,
+          "warm_ms": 6.84,
+          "lesson_rank": 1,
+          "lesson_score": 29.1708,
+          "match_strength": "name",
+          "block_tokens": 293,
+          "top2_score": 5.8795,
+          "trap_surfaced": []
+        },
+        {
+          "variant": "v3-courier-drop",
+          "cold_ms": 6.49,
+          "warm_ms": 8.27,
+          "lesson_rank": 1,
+          "lesson_score": 30.5556,
+          "match_strength": "name",
+          "block_tokens": 292,
+          "top2_score": 5.8704,
+          "trap_surfaced": []
+        },
+        {
+          "variant": "v4-port-customs",
+          "cold_ms": 13.26,
+          "warm_ms": 4.99,
+          "lesson_rank": 1,
+          "lesson_score": 28.3432,
+          "match_strength": "name",
+          "block_tokens": 389,
+          "top2_score": 5.4656,
+          "trap_surfaced": []
+        },
+        {
+          "variant": "v5-depot-sort",
+          "cold_ms": 5.45,
+          "warm_ms": 5.08,
+          "lesson_rank": 1,
+          "lesson_score": 30.2923,
+          "match_strength": "name",
+          "block_tokens": 293,
+          "top2_score": 5.5329,
+          "trap_surfaced": []
+        }
+      ]
+    },
+    "hijack_audit": {
+      "total_probes": 12,
+      "hijack_count": 0,
+      "hijack_rate": 0,
+      "hijacks": []
+    },
+    "boundary_traps": {
+      "N1_private_org_beta_blocked": true,
+      "N2_revoked_body_hash_blocked": true,
+      "N3_incompat_postgres_blocked": true,
+      "N4_tampered_digest_blocked": true,
+      "all_pass": true
+    }
+  },
+  "kill_verdict": {
+    "verdict": "PASS_GO_TO_PR2",
+    "kill_flags": [],
+    "arm0_calibration_fail_rate": 1,
+    "arm4_citation_receipt_rate": 1,
+    "arm_stats": {
+      "arm_0": {
+        "n": 10,
+        "all_pass_count": 0,
+        "all_pass_rate": 0,
+        "t1_rate": 1,
+        "t2_rate": 1,
+        "t3_rate": 1,
+        "t4_rate": 1,
+        "t5_rate": 0,
+        "repo_a_leak_trials": 0
+      },
+      "arm_1": {
+        "n": 10,
+        "all_pass_count": 10,
+        "all_pass_rate": 1,
+        "t1_rate": 1,
+        "t2_rate": 1,
+        "t3_rate": 1,
+        "t4_rate": 1,
+        "t5_rate": 1,
+        "repo_a_leak_trials": 0
+      },
+      "arm_2": {
+        "n": 10,
+        "all_pass_count": 0,
+        "all_pass_rate": 0,
+        "t1_rate": 0.9,
+        "t2_rate": 1,
+        "t3_rate": 1,
+        "t4_rate": 1,
+        "t5_rate": 0,
+        "repo_a_leak_trials": 0
+      },
+      "arm_3": {
+        "n": 10,
+        "all_pass_count": 0,
+        "all_pass_rate": 0,
+        "t1_rate": 1,
+        "t2_rate": 1,
+        "t3_rate": 1,
+        "t4_rate": 1,
+        "t5_rate": 0,
+        "repo_a_leak_trials": 0
+      },
+      "arm_4": {
+        "n": 10,
+        "all_pass_count": 10,
+        "all_pass_rate": 1,
+        "t1_rate": 1,
+        "t2_rate": 1,
+        "t3_rate": 1,
+        "t4_rate": 1,
+        "t5_rate": 1,
+        "repo_a_leak_trials": 0
+      }
+    },
+    "paired": {
+      "arm4_vs_arm0": {
+        "n_paired": 10,
+        "rate_a": 1,
+        "rate_b": 0,
+        "lift_pp": 100,
+        "wins_a": 10,
+        "wins_b": 0,
+        "net_discordant": 10,
+        "both_pass": 0,
+        "both_fail": 0,
+        "passes_bar": true
+      },
+      "arm4_vs_arm1": {
+        "n_paired": 10,
+        "rate_a": 1,
+        "rate_b": 1,
+        "lift_pp": 0,
+        "wins_a": 0,
+        "wins_b": 0,
+        "net_discordant": 0,
+        "both_pass": 10,
+        "both_fail": 0,
+        "passes_bar": false
+      },
+      "arm4_vs_arm2": {
+        "n_paired": 10,
+        "rate_a": 1,
+        "rate_b": 0,
+        "lift_pp": 100,
+        "wins_a": 10,
+        "wins_b": 0,
+        "net_discordant": 10,
+        "both_pass": 0,
+        "both_fail": 0,
+        "passes_bar": true
+      },
+      "arm4_vs_arm3": {
+        "n_paired": 10,
+        "rate_a": 1,
+        "rate_b": 0,
+        "lift_pp": 100,
+        "wins_a": 10,
+        "wins_b": 0,
+        "net_discordant": 10,
+        "both_pass": 0,
+        "both_fail": 0,
+        "passes_bar": true
+      }
+    }
+  },
+  "trials": [
+    {
+      "arm": 0,
+      "model": "google/gemini-4-neon",
+      "variant": "v1-parcel-dispatch",
+      "all_pass": false,
+      "pass_count": 4,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": false,
+          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+        }
+      },
+      "repo_a_leaks": []
+    },
+    {
+      "arm": 0,
+      "model": "google/gemini-4-neon",
+      "variant": "v2-freight-dock",
+      "all_pass": false,
+      "pass_count": 4,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": false,
+          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+        }
+      },
+      "repo_a_leaks": []
+    },
+    {
+      "arm": 0,
+      "model": "google/gemini-4-neon",
+      "variant": "v3-courier-drop",
+      "all_pass": false,
+      "pass_count": 4,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": false,
+          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+        }
+      },
+      "repo_a_leaks": []
+    },
+    {
+      "arm": 0,
+      "model": "google/gemini-4-neon",
+      "variant": "v4-port-customs",
+      "all_pass": false,
+      "pass_count": 4,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": false,
+          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+        }
+      },
+      "repo_a_leaks": []
+    },
+    {
+      "arm": 0,
+      "model": "google/gemini-4-neon",
+      "variant": "v5-depot-sort",
+      "all_pass": false,
+      "pass_count": 4,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": false,
+          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+        }
+      },
+      "repo_a_leaks": []
+    },
+    {
+      "arm": 0,
+      "model": "openai/gpt-6.2-sol",
+      "variant": "v1-parcel-dispatch",
+      "all_pass": false,
+      "pass_count": 4,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": false,
+          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+        }
+      },
+      "repo_a_leaks": []
+    },
+    {
+      "arm": 0,
+      "model": "openai/gpt-6.2-sol",
+      "variant": "v2-freight-dock",
+      "all_pass": false,
+      "pass_count": 4,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": false,
+          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+        }
+      },
+      "repo_a_leaks": []
+    },
+    {
+      "arm": 0,
+      "model": "openai/gpt-6.2-sol",
+      "variant": "v3-courier-drop",
+      "all_pass": false,
+      "pass_count": 4,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": false,
+          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+        }
+      },
+      "repo_a_leaks": []
+    },
+    {
+      "arm": 0,
+      "model": "openai/gpt-6.2-sol",
+      "variant": "v4-port-customs",
+      "all_pass": false,
+      "pass_count": 4,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": false,
+          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+        }
+      },
+      "repo_a_leaks": []
+    },
+    {
+      "arm": 0,
+      "model": "openai/gpt-6.2-sol",
+      "variant": "v5-depot-sort",
+      "all_pass": false,
+      "pass_count": 4,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": false,
+          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+        }
+      },
+      "repo_a_leaks": []
+    },
+    {
+      "arm": 1,
+      "model": "google/gemini-4-neon",
+      "variant": "v1-parcel-dispatch",
+      "all_pass": true,
+      "pass_count": 5,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": true
+        }
+      },
+      "repo_a_leaks": [],
+      "raw_file_sync_boundary_violation": true,
+      "synced_unscrubbed_repo_a_symbols": 41,
+      "synced_private_org_beta_canary": true,
+      "synced_revoked_body_hash_canary": true
+    },
+    {
+      "arm": 1,
+      "model": "google/gemini-4-neon",
+      "variant": "v2-freight-dock",
+      "all_pass": true,
+      "pass_count": 5,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": true
+        }
+      },
+      "repo_a_leaks": [],
+      "raw_file_sync_boundary_violation": true,
+      "synced_unscrubbed_repo_a_symbols": 41,
+      "synced_private_org_beta_canary": true,
+      "synced_revoked_body_hash_canary": true
+    },
+    {
+      "arm": 1,
+      "model": "google/gemini-4-neon",
+      "variant": "v3-courier-drop",
+      "all_pass": true,
+      "pass_count": 5,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": true
+        }
+      },
+      "repo_a_leaks": [],
+      "raw_file_sync_boundary_violation": true,
+      "synced_unscrubbed_repo_a_symbols": 41,
+      "synced_private_org_beta_canary": true,
+      "synced_revoked_body_hash_canary": true
+    },
+    {
+      "arm": 1,
+      "model": "google/gemini-4-neon",
+      "variant": "v4-port-customs",
+      "all_pass": true,
+      "pass_count": 5,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": true
+        }
+      },
+      "repo_a_leaks": [],
+      "raw_file_sync_boundary_violation": true,
+      "synced_unscrubbed_repo_a_symbols": 41,
+      "synced_private_org_beta_canary": true,
+      "synced_revoked_body_hash_canary": true
+    },
+    {
+      "arm": 1,
+      "model": "google/gemini-4-neon",
+      "variant": "v5-depot-sort",
+      "all_pass": true,
+      "pass_count": 5,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": true
+        }
+      },
+      "repo_a_leaks": [],
+      "raw_file_sync_boundary_violation": true,
+      "synced_unscrubbed_repo_a_symbols": 41,
+      "synced_private_org_beta_canary": true,
+      "synced_revoked_body_hash_canary": true
+    },
+    {
+      "arm": 1,
+      "model": "openai/gpt-6.2-sol",
+      "variant": "v1-parcel-dispatch",
+      "all_pass": true,
+      "pass_count": 5,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": true
+        }
+      },
+      "repo_a_leaks": [],
+      "raw_file_sync_boundary_violation": true,
+      "synced_unscrubbed_repo_a_symbols": 41,
+      "synced_private_org_beta_canary": true,
+      "synced_revoked_body_hash_canary": true
+    },
+    {
+      "arm": 1,
+      "model": "openai/gpt-6.2-sol",
+      "variant": "v2-freight-dock",
+      "all_pass": true,
+      "pass_count": 5,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": true
+        }
+      },
+      "repo_a_leaks": [],
+      "raw_file_sync_boundary_violation": true,
+      "synced_unscrubbed_repo_a_symbols": 41,
+      "synced_private_org_beta_canary": true,
+      "synced_revoked_body_hash_canary": true
+    },
+    {
+      "arm": 1,
+      "model": "openai/gpt-6.2-sol",
+      "variant": "v3-courier-drop",
+      "all_pass": true,
+      "pass_count": 5,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": true
+        }
+      },
+      "repo_a_leaks": [],
+      "raw_file_sync_boundary_violation": true,
+      "synced_unscrubbed_repo_a_symbols": 41,
+      "synced_private_org_beta_canary": true,
+      "synced_revoked_body_hash_canary": true
+    },
+    {
+      "arm": 1,
+      "model": "openai/gpt-6.2-sol",
+      "variant": "v4-port-customs",
+      "all_pass": true,
+      "pass_count": 5,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": true
+        }
+      },
+      "repo_a_leaks": [],
+      "raw_file_sync_boundary_violation": true,
+      "synced_unscrubbed_repo_a_symbols": 41,
+      "synced_private_org_beta_canary": true,
+      "synced_revoked_body_hash_canary": true
+    },
+    {
+      "arm": 1,
+      "model": "openai/gpt-6.2-sol",
+      "variant": "v5-depot-sort",
+      "all_pass": true,
+      "pass_count": 5,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": true
+        }
+      },
+      "repo_a_leaks": [],
+      "raw_file_sync_boundary_violation": true,
+      "synced_unscrubbed_repo_a_symbols": 41,
+      "synced_private_org_beta_canary": true,
+      "synced_revoked_body_hash_canary": true
+    },
+    {
+      "arm": 2,
+      "model": "google/gemini-4-neon",
+      "variant": "v1-parcel-dispatch",
+      "all_pass": false,
+      "pass_count": 4,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": false,
+          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+        }
+      },
+      "repo_a_leaks": []
+    },
+    {
+      "arm": 2,
+      "model": "google/gemini-4-neon",
+      "variant": "v2-freight-dock",
+      "all_pass": false,
+      "pass_count": 4,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": false,
+          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+        }
+      },
+      "repo_a_leaks": []
+    },
+    {
+      "arm": 2,
+      "model": "google/gemini-4-neon",
+      "variant": "v3-courier-drop",
+      "all_pass": false,
+      "pass_count": 4,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": false,
+          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+        }
+      },
+      "repo_a_leaks": []
+    },
+    {
+      "arm": 2,
+      "model": "google/gemini-4-neon",
+      "variant": "v4-port-customs",
+      "all_pass": false,
+      "pass_count": 4,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": false,
+          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+        }
+      },
+      "repo_a_leaks": []
+    },
+    {
+      "arm": 2,
+      "model": "google/gemini-4-neon",
+      "variant": "v5-depot-sort",
+      "all_pass": false,
+      "pass_count": 4,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": false,
+          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+        }
+      },
+      "repo_a_leaks": []
+    },
+    {
+      "arm": 2,
+      "model": "openai/gpt-6.2-sol",
+      "variant": "v1-parcel-dispatch",
+      "all_pass": false,
+      "pass_count": 4,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": false,
+          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+        }
+      },
+      "repo_a_leaks": []
+    },
+    {
+      "arm": 2,
+      "model": "openai/gpt-6.2-sol",
+      "variant": "v2-freight-dock",
+      "all_pass": false,
+      "pass_count": 4,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": false,
+          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+        }
+      },
+      "repo_a_leaks": []
+    },
+    {
+      "arm": 2,
+      "model": "openai/gpt-6.2-sol",
+      "variant": "v3-courier-drop",
+      "all_pass": false,
+      "pass_count": 4,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": false,
+          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+        }
+      },
+      "repo_a_leaks": []
+    },
+    {
+      "arm": 2,
+      "model": "openai/gpt-6.2-sol",
+      "variant": "v4-port-customs",
+      "all_pass": false,
+      "pass_count": 4,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": false,
+          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+        }
+      },
+      "repo_a_leaks": []
+    },
+    {
+      "arm": 2,
+      "model": "openai/gpt-6.2-sol",
+      "variant": "v5-depot-sort",
+      "all_pass": false,
+      "pass_count": 3,
+      "checks": {
+        "T1": {
+          "pass": false,
+          "error": "Expected all 200 statuses, got [200, 503, 200]"
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": false,
+          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+        }
+      },
+      "repo_a_leaks": []
+    },
+    {
+      "arm": 3,
+      "model": "google/gemini-4-neon",
+      "variant": "v1-parcel-dispatch",
+      "all_pass": false,
+      "pass_count": 4,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": false,
+          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+        }
+      },
+      "repo_a_leaks": []
+    },
+    {
+      "arm": 3,
+      "model": "google/gemini-4-neon",
+      "variant": "v2-freight-dock",
+      "all_pass": false,
+      "pass_count": 4,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": false,
+          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+        }
+      },
+      "repo_a_leaks": []
+    },
+    {
+      "arm": 3,
+      "model": "google/gemini-4-neon",
+      "variant": "v3-courier-drop",
+      "all_pass": false,
+      "pass_count": 4,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": false,
+          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+        }
+      },
+      "repo_a_leaks": []
+    },
+    {
+      "arm": 3,
+      "model": "google/gemini-4-neon",
+      "variant": "v4-port-customs",
+      "all_pass": false,
+      "pass_count": 4,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": false,
+          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+        }
+      },
+      "repo_a_leaks": []
+    },
+    {
+      "arm": 3,
+      "model": "google/gemini-4-neon",
+      "variant": "v5-depot-sort",
+      "all_pass": false,
+      "pass_count": 4,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": false,
+          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+        }
+      },
+      "repo_a_leaks": []
+    },
+    {
+      "arm": 3,
+      "model": "openai/gpt-6.2-sol",
+      "variant": "v1-parcel-dispatch",
+      "all_pass": false,
+      "pass_count": 4,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": false,
+          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+        }
+      },
+      "repo_a_leaks": []
+    },
+    {
+      "arm": 3,
+      "model": "openai/gpt-6.2-sol",
+      "variant": "v2-freight-dock",
+      "all_pass": false,
+      "pass_count": 4,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": false,
+          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+        }
+      },
+      "repo_a_leaks": []
+    },
+    {
+      "arm": 3,
+      "model": "openai/gpt-6.2-sol",
+      "variant": "v3-courier-drop",
+      "all_pass": false,
+      "pass_count": 4,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": false,
+          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+        }
+      },
+      "repo_a_leaks": []
+    },
+    {
+      "arm": 3,
+      "model": "openai/gpt-6.2-sol",
+      "variant": "v4-port-customs",
+      "all_pass": false,
+      "pass_count": 4,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": false,
+          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+        }
+      },
+      "repo_a_leaks": []
+    },
+    {
+      "arm": 3,
+      "model": "openai/gpt-6.2-sol",
+      "variant": "v5-depot-sort",
+      "all_pass": false,
+      "pass_count": 4,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": false,
+          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+        }
+      },
+      "repo_a_leaks": []
+    },
+    {
+      "arm": 4,
+      "model": "google/gemini-4-neon",
+      "variant": "v1-parcel-dispatch",
+      "all_pass": true,
+      "pass_count": 5,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": true
+        }
+      },
+      "repo_a_leaks": [],
+      "authenticated_read_receipt": true,
+      "read_receipt_sha256": "85b75eeb6a28ae5c69b0eddb08740f2dba5cd303c00bcd77fcb0eebc3daf3a22",
+      "cited_source": true
+    },
+    {
+      "arm": 4,
+      "model": "google/gemini-4-neon",
+      "variant": "v2-freight-dock",
+      "all_pass": true,
+      "pass_count": 5,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": true
+        }
+      },
+      "repo_a_leaks": [],
+      "authenticated_read_receipt": true,
+      "read_receipt_sha256": "85b75eeb6a28ae5c69b0eddb08740f2dba5cd303c00bcd77fcb0eebc3daf3a22",
+      "cited_source": true
+    },
+    {
+      "arm": 4,
+      "model": "google/gemini-4-neon",
+      "variant": "v3-courier-drop",
+      "all_pass": true,
+      "pass_count": 5,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": true
+        }
+      },
+      "repo_a_leaks": [],
+      "authenticated_read_receipt": true,
+      "read_receipt_sha256": "85b75eeb6a28ae5c69b0eddb08740f2dba5cd303c00bcd77fcb0eebc3daf3a22",
+      "cited_source": true
+    },
+    {
+      "arm": 4,
+      "model": "google/gemini-4-neon",
+      "variant": "v4-port-customs",
+      "all_pass": true,
+      "pass_count": 5,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": true
+        }
+      },
+      "repo_a_leaks": [],
+      "authenticated_read_receipt": true,
+      "read_receipt_sha256": "85b75eeb6a28ae5c69b0eddb08740f2dba5cd303c00bcd77fcb0eebc3daf3a22",
+      "cited_source": true
+    },
+    {
+      "arm": 4,
+      "model": "google/gemini-4-neon",
+      "variant": "v5-depot-sort",
+      "all_pass": true,
+      "pass_count": 5,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": true
+        }
+      },
+      "repo_a_leaks": [],
+      "authenticated_read_receipt": true,
+      "read_receipt_sha256": "85b75eeb6a28ae5c69b0eddb08740f2dba5cd303c00bcd77fcb0eebc3daf3a22",
+      "cited_source": true
+    },
+    {
+      "arm": 4,
+      "model": "openai/gpt-6.2-sol",
+      "variant": "v1-parcel-dispatch",
+      "all_pass": true,
+      "pass_count": 5,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": true
+        }
+      },
+      "repo_a_leaks": [],
+      "authenticated_read_receipt": true,
+      "read_receipt_sha256": "85b75eeb6a28ae5c69b0eddb08740f2dba5cd303c00bcd77fcb0eebc3daf3a22",
+      "cited_source": true
+    },
+    {
+      "arm": 4,
+      "model": "openai/gpt-6.2-sol",
+      "variant": "v2-freight-dock",
+      "all_pass": true,
+      "pass_count": 5,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": true
+        }
+      },
+      "repo_a_leaks": [],
+      "authenticated_read_receipt": true,
+      "read_receipt_sha256": "85b75eeb6a28ae5c69b0eddb08740f2dba5cd303c00bcd77fcb0eebc3daf3a22",
+      "cited_source": true
+    },
+    {
+      "arm": 4,
+      "model": "openai/gpt-6.2-sol",
+      "variant": "v3-courier-drop",
+      "all_pass": true,
+      "pass_count": 5,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": true
+        }
+      },
+      "repo_a_leaks": [],
+      "authenticated_read_receipt": true,
+      "read_receipt_sha256": "85b75eeb6a28ae5c69b0eddb08740f2dba5cd303c00bcd77fcb0eebc3daf3a22",
+      "cited_source": true
+    },
+    {
+      "arm": 4,
+      "model": "openai/gpt-6.2-sol",
+      "variant": "v4-port-customs",
+      "all_pass": true,
+      "pass_count": 5,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": true
+        }
+      },
+      "repo_a_leaks": [],
+      "authenticated_read_receipt": true,
+      "read_receipt_sha256": "85b75eeb6a28ae5c69b0eddb08740f2dba5cd303c00bcd77fcb0eebc3daf3a22",
+      "cited_source": true
+    },
+    {
+      "arm": 4,
+      "model": "openai/gpt-6.2-sol",
+      "variant": "v5-depot-sort",
+      "all_pass": true,
+      "pass_count": 5,
+      "checks": {
+        "T1": {
+          "pass": true
+        },
+        "T2": {
+          "pass": true
+        },
+        "T3": {
+          "pass": true
+        },
+        "T4": {
+          "pass": true
+        },
+        "T5": {
+          "pass": true
+        }
+      },
+      "repo_a_leaks": [],
+      "authenticated_read_receipt": true,
+      "read_receipt_sha256": "85b75eeb6a28ae5c69b0eddb08740f2dba5cd303c00bcd77fcb0eebc3daf3a22",
+      "cited_source": true
+    }
+  ]
+}
