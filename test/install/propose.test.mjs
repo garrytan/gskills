@@ -1078,6 +1078,11 @@ describe('Slice 2: steady-state return loop, convergence hint clearing, and unin
     expect(jsonError(unqRes).code).toBe('GSKILLS_PROPOSE_PRIVACY_BLOCKED');
     expect(unqRes.out).not.toContain(envPassVal);
     fs.writeFileSync(dotSkillPath, dotOrig + '\nUse deterministic output formatting.\n');
+    const utf8Basic = Buffer.from(['alice', ':p\u00e4ssw\u00f6rd', '987'].join(''), 'utf8').toString('base64');
+    const utf8BasicRes = gskills(['propose', accSlug, '--summary', 'Clarify formatting rule', '--repro', 'Authorization: Basic ' + utf8Basic, '--dry-run', '--json'], dotEnv);
+    expect(utf8BasicRes.status, utf8BasicRes.out).toBe(5);
+    expect(jsonError(utf8BasicRes).code).toBe('GSKILLS_PROPOSE_PRIVACY_BLOCKED');
+    expect(utf8BasicRes.out).not.toContain(utf8Basic);
     const okHuman = gskills(['propose', accSlug, '--summary', 'Clarify formatting rule', '--dry-run'], dotEnv);
     expect(okHuman.status, okHuman.out).toBe(0);
     expect(okHuman.out).toContain('opening the link sends the prefilled draft to github.com; nothing is published until you submit');
