@@ -1083,6 +1083,11 @@ describe('Slice 2: steady-state return loop, convergence hint clearing, and unin
     expect(utf8BasicRes.status, utf8BasicRes.out).toBe(5);
     expect(jsonError(utf8BasicRes).code).toBe('GSKILLS_PROPOSE_PRIVACY_BLOCKED');
     expect(utf8BasicRes.out).not.toContain(utf8Basic);
+    const tabBasic = Buffer.from(['alice', ':pa\tss', '987'].join(''), 'utf8').toString('base64');
+    const tabBasicRes = gskills(['propose', accSlug, '--summary', 'Clarify formatting rule', '--repro', 'Authorization: Basic ' + tabBasic, '--dry-run', '--json'], dotEnv);
+    expect(tabBasicRes.status, tabBasicRes.out).toBe(5);
+    expect(jsonError(tabBasicRes).code).toBe('GSKILLS_PROPOSE_PRIVACY_BLOCKED');
+    expect(tabBasicRes.out).not.toContain(tabBasic);
     const okHuman = gskills(['propose', accSlug, '--summary', 'Clarify formatting rule', '--dry-run'], dotEnv);
     expect(okHuman.status, okHuman.out).toBe(0);
     expect(okHuman.out).toContain('opening the link sends the prefilled draft to github.com; nothing is published until you submit');
