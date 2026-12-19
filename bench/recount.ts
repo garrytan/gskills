@@ -269,4 +269,14 @@ reset('v4-gate-bridge-26', 'v4-gate-bridge-27', { heading: 'Amendment 201', filt
 reset('v4-gate-bridge-27', 'v4-gate-bridge-28', { heading: 'Amendment 202', filterCurrentRows: false });
 reset('v4-gate-bridge-28', 'v4-gate-bridge-29', { heading: 'Amendment 203', filterCurrentRows: false });
 reset('v4-gate-bridge-29', 'v4-gate-bridge-30', { heading: 'Amendment 204', filterCurrentRows: false });
+reset('v4-gate-bridge-30', 'v4-gate-bridge-31', { heading: 'Amendment 205', filterCurrentRows: false });
+reset('v4-gate-bridge-31', 'v4-gate-bridge-32', { heading: 'Amendment 206', filterCurrentRows: false });
+reset('v4-gate-bridge-32', 'v4-gate-bridge-33', { heading: 'Amendment 207', filterCurrentRows: false });
+reset('v4-gate-bridge-33', 'v4-gate-bridge-34', { heading: 'Amendment 208', filterCurrentRows: false });
+reset('v4-gate-bridge-34', 'v4-gate-bridge-35', { heading: 'Amendment 209', filterCurrentRows: false });
+reset('v4-gate-bridge-35', 'v4-gate-bridge-36', { heading: 'Amendment 210', filterCurrentRows: false });
+reset('v4-gate-bridge-36', 'v4-gate-bridge-37', { heading: 'Amendment 211', filterCurrentRows: false });
+reset('v4-gate-bridge-37', 'v4-gate-bridge-38', { heading: 'Amendment 212', filterCurrentRows: false });
+reset('v4-gate-bridge-38', 'v4-gate-bridge-39', { heading: 'Amendment 213', filterCurrentRows: false });
+reset('v4-gate-bridge-39', 'v4-gate-bridge-40', { heading: 'Amendment 214', filterCurrentRows: false });
 process.exit(bad ? 1 : 0);
