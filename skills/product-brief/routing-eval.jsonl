@@ -1,0 +1,23 @@
+// Routing eval fixtures for skills/product-brief. Natural-language positives (no literal slug), neighbor decoys, and null controls.
+{"intent":"turn today's PR and CI activity stream into a product-first summary separating real user impact from CI noise","expected_skill":"product-brief"}
+{"intent":"triage our engineering updates into now daily and weekly buckets for the product owner and separate work priority from notification timing","expected_skill":"product-brief"}
+{"intent":"summarize these deploys, QA probes, telemetry alerts, and customer interviews into a human product update with Friday Pacific weekly triage","expected_skill":"product-brief"}
+{"intent":"split 10 flaky Playwright retries and 1 non-urgent customer workflow discovery into an immediate human insight and a grouped daily CI note","expected_skill":"product-brief"}
+{"intent":"compile my personal morning briefing from calendar meetings, active deals, and open loops in my brain","expected_skill":"briefing"}
+{"intent":"catch me up on my inbox, calendar, and messages since I was last here","expected_skill":"catch-up"}
+{"intent":"draft a short message to calm anxious leadership after my one-on-one review","expected_skill":"leadership-confidence-update"}
+{"intent":"rewrite this finished policy memo in plain English following the GOV.UK style guide","expected_skill":"govuk-style"}
+{"intent":"restructure this completed analysis so findings lead and the procedure moves to a closing Methodology appendix","expected_skill":"declarative-document-voice"}
+{"intent":"probe the live production deployment right now to verify the intended commit is serving traffic","expected_skill":"verify-release"}
+{"intent":"open a clean pull request on this repository with tests and a concise reviewer summary","expected_skill":"code-pr"}
+{"intent":"edit our recurring cron digest script to fix a noisy threshold after a user complaint","expected_skill":"cron-feedback-loop"}
+{"intent":"scan our Slack channels for unread mentions and questions waiting on me","expected_skill":"slack-scan"}
+{"intent":"Thanks, got it!","expected_skill":null}
+{"intent":"What is the time complexity of binary search?","expected_skill":null}
+{"intent":"Can you explain the difference between TCP and UDP?","expected_skill":null}
+{"intent":"debug why CI is failing on my PR","expected_skill":"code-pr"}
+{"intent":"merge my PR after CI passes","expected_skill":"code-pr"}
+{"intent":"rerun the flaky CI job on PR #42","expected_skill":null}
+{"intent":"check the QA test results for this release","expected_skill":null}
+{"intent":"write a unit test for the telemetry logger","expected_skill":null}
+{"intent":"my Playwright test is flaky in CI, help me stabilize it","expected_skill":null}
