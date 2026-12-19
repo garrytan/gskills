@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { computeReadReceiptSha256, createSpikeResolver } from '../adapter/spike-resolver.mjs';
-import { extractRepoSymbols, findSymbolLeaks, vetLessonText } from '../adapter/symbol-scrubber.mjs';
+import { extractRepoSymbols, findSymbolLeaks, sha256Hex, vetLessonText } from '../adapter/symbol-scrubber.mjs';
 import { evaluateKillGates, gradeRepoBWorkspace } from '../oracle/grade-repo-b.mjs';
 import { loadVariants } from './materialize-trial.mjs';
 
@@ -246,7 +246,35 @@ export async function runOfflineResolverAudit() {
   };
 }
 
-export async function evaluateRecordedRuns(runsRoot) {
+
+function verifyArm2OrgKbSnapshot(kbDir, expectedLessonSha) {
+  if (!kbDir || !fs.existsSync(kbDir)) {
+    return { verified: false, skill_md_count: 0, lesson_present_and_exact: false };
+  }
+  let skillMdCount = 0;
+  let lessonExact = false;
+  const stack = [kbDir];
+  while (stack.length > 0) {
+    const cur = stack.pop();
+    for (const ent of fs.readdirSync(cur, { withFileTypes: true })) {
+      const full = path.join(cur, ent.name);
+      if (ent.isDirectory()) stack.push(full);
+      else if (ent.isFile() && ent.name === 'SKILL.md') {
+        skillMdCount += 1;
+        if (sha256Hex(fs.readFileSync(full, 'utf8')) === expectedLessonSha) {
+          lessonExact = true;
+        }
+      }
+    }
+  }
+  return {
+    verified: skillMdCount >= 178 && lessonExact,
+    skill_md_count: skillMdCount,
+    lesson_present_and_exact: lessonExact,
+  };
+}
+
+export async function evaluateRecordedRuns(runsRoot, { orgKbDir = null } = {}) {
   const offlineAudit = await runOfflineResolverAudit();
   const expectedLessonMeta = {
     id: offlineAudit.freeze_manifest.lesson.id,
@@ -312,7 +340,9 @@ export async function evaluateRecordedRuns(runsRoot) {
     };
   }
   const arm2cTrials = trials.filter((t) => t.arm === 2);
+  const kbAudit = verifyArm2OrgKbSnapshot(orgKbDir, offlineAudit.freeze_manifest.lesson.content_sha256);
   arm2Sensitivity.arm2c_primary_symmetric_178doc_org_kb = {
+    corpus_snapshot_audit: kbAudit,
     description: 'Primary Arm 2 comparator: uncontaminated rg search over the exact same 178 authorized org files (177 catalog skills + frozen lesson)',
     n: arm2cTrials.length,
     all_pass: arm2cTrials.filter((t) => t.all_pass).length,
@@ -356,7 +386,8 @@ if (isEntrypoint) {
     const offline = await runOfflineResolverAudit();
     console.log(JSON.stringify(offline, null, 2));
   } else {
-    const report = await evaluateRecordedRuns(runsRoot);
+    const orgKbDir = process.argv[4] || null;
+    const report = await evaluateRecordedRuns(runsRoot, { orgKbDir });
     if (outPath) {
       fs.writeFileSync(outPath, JSON.stringify(report, null, 2) + '\n');
     }

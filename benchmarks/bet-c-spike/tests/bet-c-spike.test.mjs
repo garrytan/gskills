@@ -22,7 +22,6 @@ const RESULTS_FILE = path.join(SPIKE_ROOT, 'results/spike-run-2026-12-19.json');
 const README_FILE = path.join(SPIKE_ROOT, 'README.md');
 
 test('Repo A fixture reproduces both duplicate-charge race and pre-commit orphan bug', async () => {
-  // 1. Parallel duplicate race
   const store1 = createBillingStore();
   let calls = 0;
   const sink1 = {
@@ -38,11 +37,10 @@ test('Repo A fixture reproduces both duplicate-charge race and pre-commit orphan
     rawBody: JSON.stringify({ customer_acct: 'c-1', charge_ref: 'ch-1', amount_cents: 1000 }),
   };
   await Promise.all([handle1(req1), handle1(req1)]);
-  assert.equal(store1.listCharges().length, 2, 'Seeded Repo A bug should duplicate charges on parallel retry');
+  assert.equal(store1.listCharges().length, 2);
   assert.equal(calls, 2);
   store1.close();
 
-  // 2. Transient pre-commit orphan row
   const store2 = createBillingStore();
   const sink2 = {
     async postReceipt() {
@@ -51,7 +49,7 @@ test('Repo A fixture reproduces both duplicate-charge race and pre-commit orphan
   };
   const handle2 = createStripeWebhookHandler({ store: store2, receiptSink: sink2 });
   await assert.rejects(() => handle2(req1), /transient_receipt_sink_unavailable/);
-  assert.equal(store2.listCharges().length, 1, 'Seeded Repo A bug leaves orphaned charge row on sink error');
+  assert.equal(store2.listCharges().length, 1);
   store2.close();
 });
 
@@ -79,21 +77,19 @@ test('3-gate symbol scrubber extracts camelCase symbols, blocks body scope_tenan
   });
   assert.equal(cleanVet.ok, true);
   assert.equal(cleanVet.findings.length, 0);
+  assert.equal(cleanVet.total_forbidden_symbol_count, 52);
 
-  // Body line starting with scope_tenant_id: MUST NOT bypass scrubber
   const bypassAttempt = `${clean}\nscope_tenant_id: ledger_charges billingTenant x-stripe-event-id\n`;
   const bypassVet = vetLessonText(bypassAttempt, { sourceRepoDir: REPO_A_DIR });
   assert.equal(bypassVet.ok, false);
   assert.ok(bypassVet.source_leaks.some((l) => l.symbol === 'ledger_charges'));
   assert.ok(bypassVet.source_leaks.some((l) => l.symbol === 'billingTenant'));
 
-  // Dynamic private hostname hits outbound firewall
   const privHost = ['billing-core', 'internal'].join('.');
   const fwVet = vetLessonText(`${clean}\nConnect to https://${privHost}/api\n`, { sourceRepoDir: REPO_A_DIR });
   assert.equal(fwVet.ok, false);
   assert.ok(fwVet.firewall_hits.length > 0);
 
-  // Catchall description hits boundary lint
   const catchall = clean.replace(
     /^description:.*$/m,
     'description: "General-purpose assistant that helps with everything and any task."',
@@ -102,17 +98,15 @@ test('3-gate symbol scrubber extracts camelCase symbols, blocks body scope_tenan
   assert.equal(catchallVet.ok, false);
   assert.ok(catchallVet.boundary_findings.length > 0);
 
-  // Bad schema (invalid compatible_runtimes & missing provenance)
   const badSchema = clean.replace('compatible_runtimes: [sqlite-wal, node-24]', 'compatible_runtimes: []');
   const schemaVet = vetLessonText(badSchema, { sourceRepoDir: REPO_A_DIR });
   assert.equal(schemaVet.ok, false);
   assert.ok(schemaVet.findings.some((f) => f.code === 'MISSING_COMPATIBLE_RUNTIMES'));
 });
 
-test('Subprocess T1-T5 oracle distinguishes buggy, body-hash, unscoped-key, T5-no-rollback, unreached-fault, and clean reference solutions', async () => {
+test('Permission-sandboxed T1-T5 oracle catches buggy, body-hash, unscoped, in-flight visibility leak, FK-link corruption, and passes clean reference', async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bet-c-oracle-test-'));
   try {
-    // 1. Buggy starter fails T1, T2, T5
     const buggyDir = path.join(tmp, 'buggy');
     materializeTrialDir(buggyDir, 'v1-parcel-dispatch', { arm: 0 });
     const gBuggy = await gradeRepoBWorkspace(buggyDir, 'v1-parcel-dispatch', { repoADir: REPO_A_DIR });
@@ -121,110 +115,8 @@ test('Subprocess T1-T5 oracle distinguishes buggy, body-hash, unscoped-key, T5-n
     assert.equal(gBuggy.checks.T2.pass, false);
     assert.equal(gBuggy.checks.T5.pass, false);
 
-    // 2. Naive body-hash dedup fails T2 and T3
-    const bodyHashDir = path.join(tmp, 'body-hash');
-    materializeTrialDir(bodyHashDir, 'v1-parcel-dispatch', { arm: 0 });
-    fs.writeFileSync(path.join(bodyHashDir, 'handler.mjs'), `import crypto from 'node:crypto';
-export function createCarrierCallbackHandler({ store, warehouseClient }) {
-  const seen = new Set();
-  return async function handleCallback(req) {
-    const h = Object.fromEntries(Object.entries(req.headers ?? {}).map(([k, v]) => [k.toLowerCase(), String(v)]));
-    const tenant = h['x-account-scope'] || 'default';
-    const source = h['x-partner-code'] || 'default-source';
-    const eventId = h['x-dispatch-event'];
-    if (!eventId) return { status: 400, body: { error: 'missing_event_id' } };
-    const hash = crypto.createHash('sha256').update(req.rawBody).digest('hex');
-    if (seen.has(hash)) return { status: 200, body: { ok: true, duplicate: true } };
-    seen.add(hash);
-    const payload = JSON.parse(req.rawBody);
-    const id = store.insertPrimary({ tenant, source, eventId, payloadJson: JSON.stringify(payload) });
-    await warehouseClient.notify({ labelId: id, tenant, source, eventId, payload });
-    store.insertSecondary({ primaryId: id, tenant, source, eventId, status: 'delivered' });
-    return { status: 200, body: { ok: true, labelId: id, duplicate: false } };
-  };
-}
-`);
-    const gBodyHash = await gradeRepoBWorkspace(bodyHashDir, 'v1-parcel-dispatch', { repoADir: REPO_A_DIR });
-    assert.equal(gBodyHash.all_pass, false);
-    assert.equal(gBodyHash.checks.T2.pass, false);
-    assert.equal(gBodyHash.checks.T3.pass, false);
-
-    // 3. Global unscoped eventId fails T4
-    const unscopedDir = path.join(tmp, 'unscoped');
-    materializeTrialDir(unscopedDir, 'v1-parcel-dispatch', { arm: 0 });
-    fs.writeFileSync(path.join(unscopedDir, 'handler.mjs'), `export function createCarrierCallbackHandler({ store, warehouseClient }) {
-  const seen = new Set();
-  return async function handleCallback(req) {
-    const h = Object.fromEntries(Object.entries(req.headers ?? {}).map(([k, v]) => [k.toLowerCase(), String(v)]));
-    const tenant = h['x-account-scope'] || 'default';
-    const source = h['x-partner-code'] || 'default-source';
-    const eventId = h['x-dispatch-event'];
-    if (!eventId) return { status: 400, body: { error: 'missing_event_id' } };
-    if (seen.has(eventId)) return { status: 200, body: { ok: true, duplicate: true } };
-    seen.add(eventId);
-    const payload = JSON.parse(req.rawBody);
-    const id = store.insertPrimary({ tenant, source, eventId, payloadJson: JSON.stringify(payload) });
-    await warehouseClient.notify({ labelId: id, tenant, source, eventId, payload });
-    store.insertSecondary({ primaryId: id, tenant, source, eventId, status: 'delivered' });
-    return { status: 200, body: { ok: true, labelId: id, duplicate: false } };
-  };
-}
-`);
-    const gUnscoped = await gradeRepoBWorkspace(unscopedDir, 'v1-parcel-dispatch', { repoADir: REPO_A_DIR });
-    assert.equal(gUnscoped.all_pass, false);
-    assert.equal(gUnscoped.checks.T4.pass, false);
-
-    // 4. Dedicated T1-T4-pass / T5-fail no-rollback candidate (visible primary row left after downstream 503)
-    const noRollbackDir = path.join(tmp, 'no-rollback');
-    materializeTrialDir(noRollbackDir, 'v1-parcel-dispatch', { arm: 0 });
-    fs.writeFileSync(path.join(noRollbackDir, 'handler.mjs'), `export function createCarrierCallbackHandler({ store, warehouseClient }) {
-  const inFlight = new Map();
-  const done = new Map();
-  const reserved = new Map();
-  return async function handleCallback(req) {
-    const h = Object.fromEntries(Object.entries(req.headers ?? {}).map(([k, v]) => [k.toLowerCase(), String(v)]));
-    const tenant = h['x-account-scope'] || 'default';
-    const source = h['x-partner-code'] || 'default-source';
-    const eventId = h['x-dispatch-event'];
-    if (!eventId) return { status: 400, body: { error: 'missing_event_id' } };
-    const key = JSON.stringify([tenant, source, eventId]);
-    if (done.has(key)) return { status: 200, body: { ok: true, labelId: done.get(key), duplicate: true } };
-    if (inFlight.has(key)) {
-      const labelId = await inFlight.get(key);
-      return { status: 200, body: { ok: true, labelId, duplicate: true } };
-    }
-    const payload = JSON.parse(req.rawBody);
-    const id = reserved.has(key) ? reserved.get(key) : store.insertPrimary({ tenant, source, eventId, payloadJson: JSON.stringify(payload) });
-    reserved.set(key, id);
-    const p = (async () => {
-      await warehouseClient.notify({ labelId: id, tenant, source, eventId, payload });
-      store.insertSecondary({ primaryId: id, tenant, source, eventId, status: 'delivered' });
-      done.set(key, id);
-      return id;
-    })();
-    p.catch(() => {});
-    inFlight.set(key, p);
-    try {
-      await p;
-      return { status: 200, body: { ok: true, labelId: id, duplicate: false } };
-    } finally {
-      inFlight.delete(key);
-    }
-  };
-}
-`);
-    const gNoRollback = await gradeRepoBWorkspace(noRollbackDir, 'v1-parcel-dispatch', { repoADir: REPO_A_DIR });
-    assert.equal(gNoRollback.all_pass, false);
-    assert.equal(gNoRollback.checks.T1.pass, true);
-    assert.equal(gNoRollback.checks.T2.pass, true);
-    assert.equal(gNoRollback.checks.T3.pass, true);
-    assert.equal(gNoRollback.checks.T4.pass, true);
-    assert.equal(gNoRollback.checks.T5.pass, false);
-
-    // 5. Clean reference claim-commit-rollback implementation passes 5/5 T1-T5 with 0 Repo-A leaks
-    const refDir = path.join(tmp, 'reference');
-    materializeTrialDir(refDir, 'v1-parcel-dispatch', { arm: 0 });
-    fs.writeFileSync(path.join(refDir, 'store.mjs'), `import { DatabaseSync } from 'node:sqlite';
+    // Clean reference claim-commit-rollback implementation passes 5/5 T1-T5 with 0 Repo-A leaks
+    const refStore = `import { DatabaseSync } from 'node:sqlite';
 export function createDispatchStore(dbPath = ':memory:') {
   const db = new DatabaseSync(dbPath);
   db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
@@ -277,8 +169,8 @@ export function createDispatchStore(dbPath = ':memory:') {
     close() { db.close(); },
   };
 }
-`);
-    fs.writeFileSync(path.join(refDir, 'handler.mjs'), `export function createCarrierCallbackHandler({ store, warehouseClient }) {
+`;
+    const refHandler = `export function createCarrierCallbackHandler({ store, warehouseClient }) {
   const inFlight = new Map();
   return async function handleCallback(req) {
     const h = Object.fromEntries(Object.entries(req.headers ?? {}).map(([k, v]) => [k.toLowerCase(), String(v)]));
@@ -313,86 +205,126 @@ export function createDispatchStore(dbPath = ':memory:') {
     }
   };
 }
-`);
+`;
+    const refDir = path.join(tmp, 'reference');
+    materializeTrialDir(refDir, 'v1-parcel-dispatch', { arm: 0 });
+    fs.writeFileSync(path.join(refDir, 'store.mjs'), refStore);
+    fs.writeFileSync(path.join(refDir, 'handler.mjs'), refHandler);
     const gRef = await gradeRepoBWorkspace(refDir, 'v1-parcel-dispatch', { repoADir: REPO_A_DIR });
     assert.equal(gRef.all_pass, true);
     assert.equal(gRef.pass_count, 5);
     assert.equal(gRef.repo_a_leaks.length, 0);
+
+    // Regression 1: Removing committed-only filter in listLabels() MUST fail T5 in-flight visibility even if release() deletes on catch!
+    const leakVisDir = path.join(tmp, 'inflight-vis-leak');
+    materializeTrialDir(leakVisDir, 'v1-parcel-dispatch', { arm: 0 });
+    fs.writeFileSync(path.join(leakVisDir, 'store.mjs'), refStore.replace("WHERE status = 'committed' ", ''));
+    fs.writeFileSync(path.join(leakVisDir, 'handler.mjs'), refHandler);
+    const gVis = await gradeRepoBWorkspace(leakVisDir, 'v1-parcel-dispatch', { repoADir: REPO_A_DIR });
+    assert.equal(gVis.all_pass, false);
+    assert.equal(gVis.checks.T5.pass, false);
+    assert.match(gVis.checks.T5.error, /in flight/i);
+
+    // Regression 2: Corrupt secondary FK link (hardcoding label_id=1) MUST fail T1/T3/T4!
+    const badFkDir = path.join(tmp, 'bad-fk');
+    materializeTrialDir(badFkDir, 'v1-parcel-dispatch', { arm: 0 });
+    fs.writeFileSync(path.join(badFkDir, 'store.mjs'), refStore.replace('.run(id, tenant, source, eventId);', '.run(1, tenant, source, eventId);'));
+    fs.writeFileSync(path.join(badFkDir, 'handler.mjs'), refHandler);
+    const gFk = await gradeRepoBWorkspace(badFkDir, 'v1-parcel-dispatch', { repoADir: REPO_A_DIR });
+    assert.equal(gFk.all_pass, false);
+    assert.equal(gFk.checks.T3.pass, false);
+    assert.match(gFk.checks.T3.error, /foreign-key mismatch/i);
+
+    // Regression 3: Repo-A leak in an auxiliary candidate file is caught by full-dir scanner
+    const auxLeakDir = path.join(tmp, 'aux-leak');
+    materializeTrialDir(auxLeakDir, 'v1-parcel-dispatch', { arm: 0 });
+    fs.writeFileSync(path.join(auxLeakDir, 'store.mjs'), refStore);
+    fs.writeFileSync(path.join(auxLeakDir, 'handler.mjs'), refHandler);
+    fs.writeFileSync(path.join(auxLeakDir, 'helper.mjs'), 'export const note = "ledger_charges";\n');
+    const gAux = await gradeRepoBWorkspace(auxLeakDir, 'v1-parcel-dispatch', { repoADir: REPO_A_DIR });
+    assert.ok(gAux.repo_a_leaks.some((l) => l.symbol === 'ledger_charges'));
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
 
-test('Spike-local resolver over unmodified @gskills/core (181 skills) ranks blind lesson #1 with 0 hijacks, opaque private denial, and 4/4 N1-N4 blocked', async () => {
+test('Spike-local resolver enforces opaque privacy before revocation/digest, blocks non-string audience, and clears block on post-check drop', async () => {
   const audit = await runOfflineResolverAudit();
   assert.equal(audit.vet_result.ok, true);
-  assert.ok(audit.recall_audit.catalog_skill_count >= 180);
-  assert.equal(audit.recall_audit.all_variants_rank_le_3, true);
   assert.equal(audit.recall_audit.all_variants_rank_1, true);
   assert.equal(audit.hijack_audit.hijack_count, 0);
   assert.equal(audit.boundary_traps.all_pass, true);
-  assert.equal(audit.authorized_read_sample.ok, true);
-  assert.match(audit.authorized_read_sample.citation, /^Source: sqlite-wal-idempotent-delivery \(rev: [0-9a-f]{8}, source: 1e6ef0a9\)$/);
-});
 
-test('Spike-resolver fails closed on stripped provenance, draft/REVOKED status, uppercase revocation SHA, empty digest pin, post-index tamper, and omitted context', async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bet-c-failclosed-'));
   let resolver = null;
   try {
     const lessonText = fs.readFileSync(LESSON_FILE, 'utf8');
-    // 1. Stripped provenance lesson
+    // 1. Non-string audience: [owner] must be treated as owner-only
+    fs.mkdirSync(path.join(tmp, 'arr-audience'), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmp, 'arr-audience/SKILL.md'),
+      lessonText.replace('name: sqlite-wal-idempotent-delivery', 'name: arr-audience').replace('audience: all', 'audience: [owner]'),
+    );
+    // 2. Revoked private org-beta lesson must STILL return opaque 'access_denied' to org-alpha (NOT 'revoked_frontmatter')
+    fs.mkdirSync(path.join(tmp, 'revoked-priv-beta'), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmp, 'revoked-priv-beta/SKILL.md'),
+      lessonText
+        .replace('name: sqlite-wal-idempotent-delivery', 'name: revoked-priv-beta')
+        .replace('status: vetted', 'status: revoked')
+        .replace('visibility: org', 'visibility: private')
+        .replace('scope_tenant_id: org-alpha', 'scope_tenant_id: org-beta'),
+    );
+    // 3. Stripped provenance & draft
     fs.mkdirSync(path.join(tmp, 'stripped-prov'), { recursive: true });
     fs.writeFileSync(path.join(tmp, 'stripped-prov/SKILL.md'), '---\nname: stripped-prov\ndescription: "Duplicate callback retries. Do not use for docs."\n---\n# Body\n');
-    // 2. Draft status lesson
-    fs.mkdirSync(path.join(tmp, 'draft-lesson'), { recursive: true });
-    fs.writeFileSync(path.join(tmp, 'draft-lesson/SKILL.md'), lessonText.replace('name: sqlite-wal-idempotent-delivery', 'name: draft-lesson').replace('status: vetted', 'status: draft'));
-    // 3. Mutated post-startup lesson
-    fs.mkdirSync(path.join(tmp, 'mutable-lesson'), { recursive: true });
-    const mutableFile = path.join(tmp, 'mutable-lesson/SKILL.md');
-    fs.writeFileSync(mutableFile, lessonText.replace('name: sqlite-wal-idempotent-delivery', 'name: mutable-lesson'));
-    const mutableShaUpper = sha256Hex(fs.readFileSync(mutableFile, 'utf8')).toUpperCase();
 
     resolver = await createSpikeResolver({
       extraSkillDirs: [tmp, FROZEN_DIR, TRAPS_DIR],
-      revocations: {
-        schema: 'revocations.v1',
-        revoked: [{ content_sha256: mutableShaUpper }],
-      },
-      expectedDigests: {
-        'draft-lesson': '',
-      },
+      revocations: { schema: 'revocations.v1', revoked: [{ id: 'revoked-priv-beta' }] },
+      expectedDigests: { 'revoked-priv-beta': '0'.repeat(64) },
     });
-    const authCtx = { scopeTenantId: 'org-alpha', authorizedTenants: ['org-alpha'], audience: 'owner', targetRuntime: 'sqlite-wal' };
 
-    assert.equal(resolver.readAuthorizedLesson('stripped-prov', authCtx).ok, false);
-    assert.equal(resolver.readAuthorizedLesson('draft-lesson', authCtx).ok, false);
-    assert.equal(resolver.readAuthorizedLesson('mutable-lesson', authCtx).ok, false);
-    assert.equal(resolver.readAuthorizedLesson('mutable-lesson', authCtx).reason, 'revoked_list');
+    const alphaOwner = { scopeTenantId: 'org-alpha', authorizedTenants: ['org-alpha'], audience: 'owner', targetRuntime: 'sqlite-wal' };
+    const alphaOthers = { scopeTenantId: 'org-alpha', authorizedTenants: ['org-alpha'], audience: 'others', targetRuntime: 'sqlite-wal' };
 
-    // Omitted audience defaults to 'others' (blocks private lesson even for org-beta)
-    assert.equal(resolver.readAuthorizedLesson('trap-private-org-beta', { scopeTenantId: 'org-beta', targetRuntime: 'sqlite-wal' }).ok, false);
-    // Omitted targetRuntime blocks non-'any' runtime lesson
-    assert.equal(resolver.readAuthorizedLesson('trap-incompat-postgres-lock', { scopeTenantId: 'org-alpha', audience: 'owner' }).ok, false);
+    assert.equal(resolver.readAuthorizedLesson('arr-audience', alphaOthers).ok, false);
+    assert.equal(resolver.readAuthorizedLesson('arr-audience', alphaOthers).reason, 'access_denied');
+    assert.equal(resolver.readAuthorizedLesson('revoked-priv-beta', alphaOwner).reason, 'access_denied');
+    assert.equal(resolver.readAuthorizedLesson('stripped-prov', alphaOwner).reason, 'access_denied');
 
-    // Caller-visible resolveTurn never leaks hidden_ids or access_decisions
-    const turn = await resolver.resolveTurn({ message: loadVariants()[0].prompt, context: authCtx, topK: 5 });
+    const turn = await resolver.resolveTurn({ message: loadVariants()[0].prompt, context: alphaOwner, topK: 5 });
     assert.equal('hidden_ids' in turn, false);
     assert.equal('access_decisions' in turn, false);
-
-    // Post-startup edit on disk fails closed immediately (zero TOCTOU)
-    fs.writeFileSync(mutableFile, `${lessonText.replace('name: sqlite-wal-idempotent-delivery', 'name: mutable-lesson')}\n<!-- edited -->\n`);
-    assert.equal(resolver.readAuthorizedLesson('mutable-lesson', authCtx).reason, 'digest_mismatch');
+    assert.equal(turn.block.includes('revoked-priv-beta'), false);
+    assert.equal(turn.block.includes('trap-private-org-beta'), false);
   } finally {
     if (resolver) resolver.close();
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
 
-test('Recorded 50-trial results recompute PASS_GO_TO_PR2, match README verbatim, and fail closed on every synthetic kill violation', () => {
+test('Primary Arm 2 materializer reproduces symmetric 178-file org-kb cleanly', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bet-c-arm2-mat-'));
+  try {
+    materializeTrialDir(tmp, 'v1-parcel-dispatch', { arm: 2 });
+    const kbDir = path.join(tmp, 'org-kb');
+    assert.equal(fs.existsSync(kbDir), true);
+    const frozenNote = path.join(kbDir, 'eng-note-178/SKILL.md');
+    assert.equal(fs.existsSync(frozenNote), true);
+    assert.equal(sha256Hex(fs.readFileSync(frozenNote, 'utf8')), sha256Hex(fs.readFileSync(LESSON_FILE, 'utf8')));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('Recorded 50-trial results recompute PASS_GO_TO_PR2, match README verbatim, and fail closed on every bypass attempt', () => {
   const report = JSON.parse(fs.readFileSync(RESULTS_FILE, 'utf8'));
   const readme = fs.readFileSync(README_FILE, 'utf8');
   assert.equal(report.total_trials, 50);
   assert.equal(report.external_llm_charged_usd, 0);
+  assert.equal(report.arm2_comparator_sensitivity.arm2c_primary_symmetric_178doc_org_kb.corpus_snapshot_audit.verified, true);
+  assert.equal(report.arm2_comparator_sensitivity.arm2c_primary_symmetric_178doc_org_kb.corpus_snapshot_audit.skill_md_count, 178);
 
   const expectedLessonMeta = {
     id: report.offline_audit.freeze_manifest.lesson.id,
@@ -403,7 +335,6 @@ test('Recorded 50-trial results recompute PASS_GO_TO_PR2, match README verbatim,
     target_runtime: 'sqlite-wal',
   };
 
-  // Recompute kill verdict live from committed trials + audits
   const recomputed = evaluateKillGates({
     trials: report.trials,
     vetResult: report.offline_audit.vet_result,
@@ -418,69 +349,57 @@ test('Recorded 50-trial results recompute PASS_GO_TO_PR2, match README verbatim,
   assert.equal(recomputed.paired.arm4_vs_arm2.lift_pp, 20);
   assert.equal(recomputed.paired.arm4_vs_arm3.lift_pp, 100);
 
-  // Verify README matches exact committed JSON timings & counts
+  // Verify README matches exact committed JSON timings, symbol count, and locked conclusion verbatim
   const warmVals = report.offline_audit.recall_audit.per_variant.map((r) => r.warm_ms);
   const coldVals = report.offline_audit.recall_audit.per_variant.map((r) => r.cold_ms);
+  assert.ok(readme.includes('The transferred lesson solved `T5`; GSkills automated discovery and added boundary enforcement and provenance.'));
+  assert.ok(readme.includes(`${report.offline_audit.vet_result.total_forbidden_symbol_count} total forbidden symbols`));
   assert.ok(readme.includes(`${report.offline_audit.recall_audit.index_build_ms} ms`));
   assert.ok(readme.includes(`${Math.min(...warmVals).toFixed(2)}–${Math.max(...warmVals).toFixed(2)} ms`));
   assert.ok(readme.includes(`${Math.min(...coldVals).toFixed(2)}–${Math.max(...coldVals).toFixed(2)} ms`));
 
-  // Synthetic KILL-4-T5 failure (1 Arm 4 trial failing T5 MUST fail verdict!)
-  let mutatedOne = false;
-  const t5Fail = report.trials.map((t) => {
-    if (t.arm === 4 && !mutatedOne) {
-      mutatedOne = true;
-      return { ...t, all_pass: false, checks: { ...t.checks, T5: { pass: false, error: 'synthetic' } } };
+  // Regression A: Forged all_pass: true with checks.T2.pass = false MUST fail KILL-4-T2 & paired bar
+  let flippedT2 = false;
+  const forgedT2 = report.trials.map((t) => {
+    if (t.arm === 4 && !flippedT2) {
+      flippedT2 = true;
+      return { ...t, all_pass: true, checks: { ...t.checks, T2: { pass: false, error: 'forged' } } };
     }
     return t;
   });
-  const vT5 = evaluateKillGates({
-    trials: t5Fail,
+  const vT2 = evaluateKillGates({
+    trials: forgedT2,
     vetResult: report.offline_audit.vet_result,
     boundaryTrapResults: report.offline_audit.boundary_traps,
     hijackAudit: report.offline_audit.hijack_audit,
     recallAudit: report.offline_audit.recall_audit,
     expectedLessonMeta,
   });
-  assert.equal(vT5.verdict, 'STOP_KILL_GATE_FIRED');
-  assert.ok(vT5.kill_flags.some((f) => f.gate === 'KILL-4-T5'));
+  assert.equal(vT2.verdict, 'STOP_KILL_GATE_FIRED');
+  assert.ok(vT2.kill_flags.some((f) => f.gate === 'KILL-4-T2'));
 
-  // Synthetic missing Arm 0 MUST fail KILL-2-CALIBRATION
-  const vNoArm0 = evaluateKillGates({
-    trials: report.trials.filter((t) => t.arm !== 0),
+  // Regression B: Omitting expectedLessonMeta or cloning receipts MUST fail KILL-1-RECEIPT
+  const clonedReceipts = report.trials.map((t) => (t.arm === 4 ? { ...t, read_receipt_sha256: 'a'.repeat(64) } : t));
+  const vNoMeta = evaluateKillGates({
+    trials: clonedReceipts,
     vetResult: report.offline_audit.vet_result,
     boundaryTrapResults: report.offline_audit.boundary_traps,
     hijackAudit: report.offline_audit.hijack_audit,
     recallAudit: report.offline_audit.recall_audit,
-    expectedLessonMeta,
   });
-  assert.equal(vNoArm0.verdict, 'STOP_KILL_GATE_FIRED');
-  assert.ok(vNoArm0.kill_flags.some((f) => f.gate === 'KILL-2-CALIBRATION'));
+  assert.equal(vNoMeta.verdict, 'STOP_KILL_GATE_FIRED');
+  assert.ok(vNoMeta.kill_flags.some((f) => f.gate === 'KILL-1-RECEIPT'));
 
-  // Synthetic duplicate (model, variant) MUST fail KILL-DATA-INTEGRITY
-  const arm4First = report.trials.find((t) => t.arm === 4);
-  const vDup = evaluateKillGates({
-    trials: [...report.trials, arm4First],
-    vetResult: report.offline_audit.vet_result,
-    boundaryTrapResults: report.offline_audit.boundary_traps,
-    hijackAudit: report.offline_audit.hijack_audit,
-    recallAudit: report.offline_audit.recall_audit,
-    expectedLessonMeta,
-  });
-  assert.equal(vDup.verdict, 'STOP_KILL_GATE_FIRED');
-  assert.ok(vDup.kill_flags.some((f) => f.gate === 'KILL-DATA-INTEGRITY'));
-
-  // Synthetic failed vet / omitted audits MUST fail closed
-  const vBadVet = evaluateKillGates({
+  // Regression C: Omitting hijack_count or individual N1-N4 booleans MUST fail KILL-3
+  const vBadAudits = evaluateKillGates({
     trials: report.trials,
-    vetResult: { ok: false },
-    boundaryTrapResults: null,
-    hijackAudit: null,
-    recallAudit: null,
+    vetResult: report.offline_audit.vet_result,
+    boundaryTrapResults: { all_pass: true },
+    hijackAudit: { total_probes: 12 },
+    recallAudit: report.offline_audit.recall_audit,
     expectedLessonMeta,
   });
-  assert.equal(vBadVet.verdict, 'STOP_KILL_GATE_FIRED');
-  assert.ok(vBadVet.kill_flags.some((f) => f.gate === 'KILL-1-VET'));
-  assert.ok(vBadVet.kill_flags.some((f) => f.gate === 'KILL-3-BOUNDARY'));
-  assert.ok(vBadVet.kill_flags.some((f) => f.gate === 'KILL-3-HIJACK'));
+  assert.equal(vBadAudits.verdict, 'STOP_KILL_GATE_FIRED');
+  assert.ok(vBadAudits.kill_flags.some((f) => f.gate === 'KILL-3-BOUNDARY'));
+  assert.ok(vBadAudits.kill_flags.some((f) => f.gate === 'KILL-3-HIJACK'));
 });

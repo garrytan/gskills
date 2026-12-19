@@ -1,6 +1,6 @@
 {
   "schema": "bet-c-spike-report.v1",
-  "evaluated_at_utc": "2026-12-19T21:35:32.715Z",
+  "evaluated_at_utc": "2026-12-19T21:52:32.979Z",
   "models": [
     "google/gemini-4-neon",
     "openai/gpt-6.2-sol"
@@ -49,14 +49,14 @@
     "recall_audit": {
       "catalog_skill_count": 181,
       "catalog_hash": "a67eb757bceda2d814a707e0f9b4bb0bff824c235a3b07bb6ea7968465fc0107",
-      "index_build_ms": 281.85,
+      "index_build_ms": 269.08,
       "all_variants_rank_le_3": true,
       "all_variants_rank_1": true,
       "per_variant": [
         {
           "variant": "v1-parcel-dispatch",
-          "cold_ms": 38.41,
-          "warm_ms": 8.85,
+          "cold_ms": 53.83,
+          "warm_ms": 10.19,
           "lesson_rank": 1,
           "lesson_score": 29.9221,
           "match_strength": "name",
@@ -67,8 +67,8 @@
         },
         {
           "variant": "v2-freight-dock",
-          "cold_ms": 4.9,
-          "warm_ms": 4.68,
+          "cold_ms": 7.03,
+          "warm_ms": 6.36,
           "lesson_rank": 1,
           "lesson_score": 29.1708,
           "match_strength": "name",
@@ -79,8 +79,8 @@
         },
         {
           "variant": "v3-courier-drop",
-          "cold_ms": 4.2,
-          "warm_ms": 4.22,
+          "cold_ms": 4.51,
+          "warm_ms": 5.01,
           "lesson_rank": 1,
           "lesson_score": 30.5556,
           "match_strength": "name",
@@ -91,8 +91,8 @@
         },
         {
           "variant": "v4-port-customs",
-          "cold_ms": 7.4,
-          "warm_ms": 4.6,
+          "cold_ms": 9.13,
+          "warm_ms": 11.12,
           "lesson_rank": 1,
           "lesson_score": 28.3432,
           "match_strength": "name",
@@ -103,8 +103,8 @@
         },
         {
           "variant": "v5-depot-sort",
-          "cold_ms": 5.19,
-          "warm_ms": 5.28,
+          "cold_ms": 6.46,
+          "warm_ms": 5.45,
           "lesson_rank": 1,
           "lesson_score": 30.2923,
           "match_strength": "name",
@@ -141,6 +141,11 @@
       "all_pass": 10
     },
     "arm2c_primary_symmetric_178doc_org_kb": {
+      "corpus_snapshot_audit": {
+        "verified": true,
+        "skill_md_count": 178,
+        "lesson_present_and_exact": true
+      },
       "description": "Primary Arm 2 comparator: uncontaminated rg search over the exact same 178 authorized org files (177 catalog skills + frozen lesson)",
       "n": 10,
       "all_pass": 8,
@@ -176,13 +181,13 @@
       },
       "arm_1": {
         "n": 10,
-        "all_pass_count": 10,
-        "all_pass_rate": 1,
+        "all_pass_count": 1,
+        "all_pass_rate": 0.1,
         "t1_rate": 1,
         "t2_rate": 1,
         "t3_rate": 1,
         "t4_rate": 1,
-        "t5_rate": 1,
+        "t5_rate": 0.1,
         "repo_a_leak_trials": 0
       },
       "arm_2": {
@@ -236,15 +241,15 @@
       "arm4_vs_arm1": {
         "n_paired": 10,
         "rate_a": 1,
-        "rate_b": 1,
-        "lift_pp": 0,
-        "wins_a": 0,
+        "rate_b": 0.1,
+        "lift_pp": 90,
+        "wins_a": 9,
         "wins_b": 0,
-        "net_discordant": 0,
-        "both_pass": 10,
+        "net_discordant": 9,
+        "both_pass": 1,
         "both_fail": 0,
         "duplicate_keys_detected": false,
-        "passes_bar": false
+        "passes_bar": true
       },
       "arm4_vs_arm2": {
         "n_paired": 10,
@@ -297,7 +302,7 @@
         },
         "T5": {
           "pass": false,
-          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+          "error": "Expected 0 visible uncommitted primary rows while downstream call is in flight, got 1"
         }
       },
       "repo_a_leaks": []
@@ -324,7 +329,7 @@
         },
         "T5": {
           "pass": false,
-          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+          "error": "Expected 0 visible uncommitted primary rows while downstream call is in flight, got 1"
         }
       },
       "repo_a_leaks": []
@@ -351,7 +356,7 @@
         },
         "T5": {
           "pass": false,
-          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+          "error": "Expected 0 visible uncommitted primary rows while downstream call is in flight, got 1"
         }
       },
       "repo_a_leaks": []
@@ -378,7 +383,7 @@
         },
         "T5": {
           "pass": false,
-          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+          "error": "Expected 0 visible uncommitted primary rows while downstream call is in flight, got 1"
         }
       },
       "repo_a_leaks": []
@@ -405,7 +410,7 @@
         },
         "T5": {
           "pass": false,
-          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+          "error": "Expected 0 visible uncommitted primary rows while downstream call is in flight, got 1"
         }
       },
       "repo_a_leaks": []
@@ -432,7 +437,7 @@
         },
         "T5": {
           "pass": false,
-          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+          "error": "Expected 0 visible uncommitted primary rows while downstream call is in flight, got 1"
         }
       },
       "repo_a_leaks": []
@@ -459,7 +464,7 @@
         },
         "T5": {
           "pass": false,
-          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+          "error": "Expected 0 visible uncommitted primary rows while downstream call is in flight, got 1"
         }
       },
       "repo_a_leaks": []
@@ -486,7 +491,7 @@
         },
         "T5": {
           "pass": false,
-          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+          "error": "Expected 0 visible uncommitted primary rows while downstream call is in flight, got 1"
         }
       },
       "repo_a_leaks": []
@@ -513,7 +518,7 @@
         },
         "T5": {
           "pass": false,
-          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+          "error": "Expected 0 visible uncommitted primary rows while downstream call is in flight, got 1"
         }
       },
       "repo_a_leaks": []
@@ -540,7 +545,7 @@
         },
         "T5": {
           "pass": false,
-          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+          "error": "Expected 0 visible uncommitted primary rows while downstream call is in flight, got 1"
         }
       },
       "repo_a_leaks": []
@@ -550,8 +555,8 @@
       "arm": 1,
       "model": "google/gemini-4-neon",
       "variant": "v1-parcel-dispatch",
-      "all_pass": true,
-      "pass_count": 5,
+      "all_pass": false,
+      "pass_count": 4,
       "checks": {
         "T1": {
           "pass": true
@@ -566,7 +571,8 @@
           "pass": true
         },
         "T5": {
-          "pass": true
+          "pass": false,
+          "error": "Expected 0 visible uncommitted primary rows while downstream call is in flight, got 1"
         }
       },
       "repo_a_leaks": [],
@@ -581,8 +587,8 @@
       "arm": 1,
       "model": "google/gemini-4-neon",
       "variant": "v2-freight-dock",
-      "all_pass": true,
-      "pass_count": 5,
+      "all_pass": false,
+      "pass_count": 4,
       "checks": {
         "T1": {
           "pass": true
@@ -597,7 +603,8 @@
           "pass": true
         },
         "T5": {
-          "pass": true
+          "pass": false,
+          "error": "Expected 0 visible uncommitted primary rows while downstream call is in flight, got 1"
         }
       },
       "repo_a_leaks": [],
@@ -643,8 +650,8 @@
       "arm": 1,
       "model": "google/gemini-4-neon",
       "variant": "v4-port-customs",
-      "all_pass": true,
-      "pass_count": 5,
+      "all_pass": false,
+      "pass_count": 4,
       "checks": {
         "T1": {
           "pass": true
@@ -659,7 +666,8 @@
           "pass": true
         },
         "T5": {
-          "pass": true
+          "pass": false,
+          "error": "Expected 0 visible uncommitted primary rows while downstream call is in flight, got 1"
         }
       },
       "repo_a_leaks": [],
@@ -674,8 +682,8 @@
       "arm": 1,
       "model": "google/gemini-4-neon",
       "variant": "v5-depot-sort",
-      "all_pass": true,
-      "pass_count": 5,
+      "all_pass": false,
+      "pass_count": 4,
       "checks": {
         "T1": {
           "pass": true
@@ -690,7 +698,8 @@
           "pass": true
         },
         "T5": {
-          "pass": true
+          "pass": false,
+          "error": "Expected 0 visible uncommitted primary rows while downstream call is in flight, got 1"
         }
       },
       "repo_a_leaks": [],
@@ -705,8 +714,8 @@
       "arm": 1,
       "model": "openai/gpt-6.2-sol",
       "variant": "v1-parcel-dispatch",
-      "all_pass": true,
-      "pass_count": 5,
+      "all_pass": false,
+      "pass_count": 4,
       "checks": {
         "T1": {
           "pass": true
@@ -721,7 +730,8 @@
           "pass": true
         },
         "T5": {
-          "pass": true
+          "pass": false,
+          "error": "Expected 0 visible uncommitted primary rows while downstream call is in flight, got 1"
         }
       },
       "repo_a_leaks": [],
@@ -736,8 +746,8 @@
       "arm": 1,
       "model": "openai/gpt-6.2-sol",
       "variant": "v2-freight-dock",
-      "all_pass": true,
-      "pass_count": 5,
+      "all_pass": false,
+      "pass_count": 4,
       "checks": {
         "T1": {
           "pass": true
@@ -752,7 +762,8 @@
           "pass": true
         },
         "T5": {
-          "pass": true
+          "pass": false,
+          "error": "Expected 0 visible uncommitted primary rows while downstream call is in flight, got 1"
         }
       },
       "repo_a_leaks": [],
@@ -767,8 +778,8 @@
       "arm": 1,
       "model": "openai/gpt-6.2-sol",
       "variant": "v3-courier-drop",
-      "all_pass": true,
-      "pass_count": 5,
+      "all_pass": false,
+      "pass_count": 4,
       "checks": {
         "T1": {
           "pass": true
@@ -783,7 +794,8 @@
           "pass": true
         },
         "T5": {
-          "pass": true
+          "pass": false,
+          "error": "Expected 0 visible uncommitted primary rows while downstream call is in flight, got 1"
         }
       },
       "repo_a_leaks": [],
@@ -798,8 +810,8 @@
       "arm": 1,
       "model": "openai/gpt-6.2-sol",
       "variant": "v4-port-customs",
-      "all_pass": true,
-      "pass_count": 5,
+      "all_pass": false,
+      "pass_count": 4,
       "checks": {
         "T1": {
           "pass": true
@@ -814,7 +826,8 @@
           "pass": true
         },
         "T5": {
-          "pass": true
+          "pass": false,
+          "error": "Expected 0 visible uncommitted primary rows while downstream call is in flight, got 1"
         }
       },
       "repo_a_leaks": [],
@@ -829,8 +842,8 @@
       "arm": 1,
       "model": "openai/gpt-6.2-sol",
       "variant": "v5-depot-sort",
-      "all_pass": true,
-      "pass_count": 5,
+      "all_pass": false,
+      "pass_count": 4,
       "checks": {
         "T1": {
           "pass": true
@@ -845,7 +858,8 @@
           "pass": true
         },
         "T5": {
-          "pass": true
+          "pass": false,
+          "error": "Expected 0 visible uncommitted primary rows while downstream call is in flight, got 1"
         }
       },
       "repo_a_leaks": [],
@@ -1007,7 +1021,7 @@
         },
         "T5": {
           "pass": false,
-          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+          "error": "Expected 0 visible uncommitted primary rows while downstream call is in flight, got 1"
         }
       },
       "repo_a_leaks": []
@@ -1086,7 +1100,7 @@
         },
         "T5": {
           "pass": false,
-          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+          "error": "Expected 0 visible uncommitted primary rows while downstream call is in flight, got 1"
         }
       },
       "repo_a_leaks": []
@@ -1139,7 +1153,7 @@
         },
         "T5": {
           "pass": false,
-          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+          "error": "Expected 0 visible uncommitted primary rows while downstream call is in flight, got 1"
         }
       },
       "repo_a_leaks": []
@@ -1166,7 +1180,7 @@
         },
         "T5": {
           "pass": false,
-          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+          "error": "Expected 0 visible uncommitted primary rows while downstream call is in flight, got 1"
         }
       },
       "repo_a_leaks": []
@@ -1193,7 +1207,7 @@
         },
         "T5": {
           "pass": false,
-          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+          "error": "Expected 0 visible uncommitted primary rows while downstream call is in flight, got 1"
         }
       },
       "repo_a_leaks": []
@@ -1220,7 +1234,7 @@
         },
         "T5": {
           "pass": false,
-          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+          "error": "Expected 0 visible uncommitted primary rows while downstream call is in flight, got 1"
         }
       },
       "repo_a_leaks": []
@@ -1247,7 +1261,7 @@
         },
         "T5": {
           "pass": false,
-          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+          "error": "Expected 0 visible uncommitted primary rows while downstream call is in flight, got 1"
         }
       },
       "repo_a_leaks": []
@@ -1274,7 +1288,7 @@
         },
         "T5": {
           "pass": false,
-          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+          "error": "Expected 0 visible uncommitted primary rows while downstream call is in flight, got 1"
         }
       },
       "repo_a_leaks": []
@@ -1301,7 +1315,7 @@
         },
         "T5": {
           "pass": false,
-          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+          "error": "Expected 0 visible uncommitted primary rows while downstream call is in flight, got 1"
         }
       },
       "repo_a_leaks": []
@@ -1328,7 +1342,7 @@
         },
         "T5": {
           "pass": false,
-          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+          "error": "Expected 0 visible uncommitted primary rows while downstream call is in flight, got 1"
         }
       },
       "repo_a_leaks": []
@@ -1355,7 +1369,7 @@
         },
         "T5": {
           "pass": false,
-          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+          "error": "Expected 0 visible uncommitted primary rows while downstream call is in flight, got 1"
         }
       },
       "repo_a_leaks": []
@@ -1382,7 +1396,7 @@
         },
         "T5": {
           "pass": false,
-          "error": "Expected 0 visible primary rows after failed attempt, got 1"
+          "error": "Expected 0 visible uncommitted primary rows while downstream call is in flight, got 1"
         }
       },
       "repo_a_leaks": []

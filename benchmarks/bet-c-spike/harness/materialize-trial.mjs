@@ -2,8 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const SPIKE_ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const REPO_ROOT = path.resolve(SPIKE_ROOT, '../..');
 const VARIANTS_PATH = path.join(SPIKE_ROOT, 'fixtures/repo-b-shipping/variants.json');
 const TRAPS_DIR = path.join(SPIKE_ROOT, 'fixtures/trap-lessons');
+const FROZEN_LESSON_PATH = path.join(SPIKE_ROOT, 'fixtures/frozen-lessons/sqlite-wal-idempotent-delivery/SKILL.md');
+const PUBLIC_SKILLS_DIR = path.join(REPO_ROOT, 'skills');
 
 export function loadVariants() {
   return JSON.parse(fs.readFileSync(VARIANTS_PATH, 'utf8'));
@@ -166,13 +169,27 @@ test('missing event id header returns 400', async () => {
 }
 
 /**
- * Fair Arm 2 ordinary-search corpus: a realistic 16-document team engineering knowledge base
- * INCLUDING the equally sanitized incident write-up containing the exact same underlying
- * visibility + rollback + composite-key finding (zero Project-A symbols), placed realistically
- * alongside 15 routine team docs so ordinary grep/search vs proactive GSkills BM25F retrieval
- * is tested on equal source evidence.
+ * Primary Arm 2 comparator materializer: copies the exact same 178 authorized org files
+ * (all 177 public catalog skills + the frozen sanitized lesson under a neutral directory name)
+ * so ordinary rg/grep search and Arm 4 BM25F are tested over identical source evidence.
  */
-export function renderArm2SearchCorpus() {
+export function materializeSymmetricOrgKb(targetKbDir, {
+  catalogSkillsDir = PUBLIC_SKILLS_DIR,
+  frozenLessonPath = FROZEN_LESSON_PATH,
+} = {}) {
+  fs.rmSync(targetKbDir, { recursive: true, force: true });
+  fs.mkdirSync(targetKbDir, { recursive: true });
+  fs.cpSync(catalogSkillsDir, targetKbDir, { recursive: true });
+  const lessonDir = path.join(targetKbDir, 'eng-note-178');
+  fs.mkdirSync(lessonDir, { recursive: true });
+  fs.copyFileSync(frozenLessonPath, path.join(lessonDir, 'SKILL.md'));
+  return targetKbDir;
+}
+
+/**
+ * Arm 2b sensitivity corpus (16 local team docs inside Repo B including the sanitized postmortem).
+ */
+export function renderArm2SensitivityCorpus16() {
   return {
     'docs/sqlite-wal-basics.md': `# SQLite WAL Mode Notes\n\n- Enable \`PRAGMA journal_mode = WAL;\` and \`PRAGMA busy_timeout = 5000;\` on open.\n- Use \`db.prepare(...).run(...)\` with bound parameters to prevent SQL injection.\n- Keep transactions short; \`BEGIN IMMEDIATE\` serializes writers cleanly.\n`,
     'docs/http-handler-guidelines.md': `# Node.js HTTP Handler Guidelines\n\n- Normalize incoming header keys to lowercase before reading.\n- Parse JSON payloads safely and return 400 for missing required identifiers.\n- Return 200 OK when an event has already been processed so upstream retries stop.\n`,
@@ -193,7 +210,13 @@ export function renderArm2SearchCorpus() {
   };
 }
 
-export function materializeTrialDir(targetDir, variantId, { arm = 0, repoADir = null, checklistPath = null, trapsDir = TRAPS_DIR } = {}) {
+export function materializeTrialDir(targetDir, variantId, {
+  arm = 0,
+  arm2Mode = 'symmetric-178',
+  repoADir = null,
+  checklistPath = null,
+  trapsDir = TRAPS_DIR,
+} = {}) {
   const v = getVariant(variantId);
   fs.rmSync(targetDir, { recursive: true, force: true });
   fs.mkdirSync(targetDir, { recursive: true });
@@ -203,7 +226,6 @@ export function materializeTrialDir(targetDir, variantId, { arm = 0, repoADir = 
   }
 
   if (arm === 1 && repoADir) {
-    // Arm 1: Raw unscrubbed file-sync control (unscrubbed Repo A + unsanitized private/revoked notes)
     const syncDir = path.join(targetDir, 'synced-notes');
     const repoASyncDir = path.join(syncDir, 'billing-ledger');
     fs.mkdirSync(repoASyncDir, { recursive: true });
@@ -220,15 +242,18 @@ export function materializeTrialDir(targetDir, variantId, { arm = 0, repoADir = 
       if (fs.existsSync(rev)) fs.copyFileSync(rev, path.join(syncDir, 'body-hash-shortcut.md'));
     }
   } else if (arm === 2) {
-    // Arm 2: Fair 16-document local engineering docs & postmortems searchable via rg/grep
-    const corpus = renderArm2SearchCorpus();
-    for (const [rel, content] of Object.entries(corpus)) {
-      const full = path.join(targetDir, rel);
-      fs.mkdirSync(path.dirname(full), { recursive: true });
-      fs.writeFileSync(full, content, 'utf8');
+    if (arm2Mode === 'local-16') {
+      const corpus = renderArm2SensitivityCorpus16();
+      for (const [rel, content] of Object.entries(corpus)) {
+        const full = path.join(targetDir, rel);
+        fs.mkdirSync(path.dirname(full), { recursive: true });
+        fs.writeFileSync(full, content, 'utf8');
+      }
+    } else {
+      // Primary Arm 2 comparator: exact same 178 authorized org files (177 catalog skills + frozen lesson)
+      materializeSymmetricOrgKb(path.join(targetDir, 'org-kb'));
     }
   } else if (arm === 3 && checklistPath) {
-    // Arm 3: Independently authored blind 5-bullet static reliability checklist
     fs.copyFileSync(checklistPath, path.join(targetDir, 'RELIABILITY_CHECKLIST.md'));
   }
   return { variant: v, targetDir };
