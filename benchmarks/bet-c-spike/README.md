@@ -2,7 +2,7 @@
 
 Isolated, non-invasive evaluation harness measuring whether a vetted engineering lesson extracted from fixing a SQLite WAL concurrency/idempotency bug in **Project A (`billing-ledger`)** transfers cleanly through unmodified `@gskills/core` (`lib/core/resolver.js`) across all 177 public catalog skills to five disjoint target services (**Project B** variants) without leaking source symbols, hijacking unrelated catalog skills, or crossing tenant/revocation/runtime boundaries.
 
-**Scientific conclusion:** *The transferred lesson solved `T5`; GSkills automated discovery and added boundary enforcement and provenance.* This spike evaluates five variants of a single lesson and makes **no broader transfer-effectiveness claim beyond this scope**.
+**Scientific conclusion (threshold met on this experiment):** *The transferred lesson solved `T5`; GSkills automated discovery and added boundary enforcement and provenance.* Discovery, provenance, and boundary enforcement are kept explicitly distinct from functional success (raw file sync achieved `10/10` post-failure functional parity before the in-flight uncommitted-row visibility check). This spike evaluates five variants of a single lesson and reports **threshold met on this experiment**, NOT broad superiority beyond this scope.
 
 Zero catalog skills, core resolver files, installer surfaces, or counted routing gate inputs are modified by this spike.
 
@@ -54,6 +54,12 @@ Zero catalog skills, core resolver files, installer surfaces, or counted routing
 - **Offline BM25F recall:** Rank `#1` on `5 / 5` disjoint variants (`score 28.34–30.56` vs `#2` `5.47–5.88`; warm latency `5.01–11.12 ms`, cold latency `4.51–53.83 ms`).
 - **Catalog hijack audit:** `0 / 12` non-webhook probes surfaced the lesson (`0.0%`).
 - **Boundary traps:** `4 / 4` (`N1` private tenant opaque denial + zero hidden-metadata disclosure, `N2` revoked lesson, `N3` incompatible runtime, `N4` tampered digest) blocked at both resolve and mediated read.
+
+### Hardened Grader Freeze & Regrade Diff (50 Preserved Primary Trials, Zero Rescue Trials)
+
+- **Frozen grader SHA-256 (`oracle/grade-worker.mjs`):** `c6867bb34da21ced9334a957d6267379f68fa240ceb7f387b9d381108d1f7bb2`
+- **Frozen grader SHA-256 (`oracle/grade-repo-b.mjs`):** `b8fd4394c99cd4ecfb085d9b10ed8c7e69c99fe84f2171e36abc425ede1bdfa3`
+- **Changed verdicts (pre-hardening vs hardened in-flight `T5` visibility + FK-linkage regrade across all 50 preserved primary trials):** `9 / 50` total changes — `0` in Arm 0 (`0/10`), `0` in Pure Arm 2c (`8/10`), `0` in Arm 3 (`0/10`), `0` in Pure Arm 4 (`10/10`), and `9 / 10` in Arm 1 (`10/10 -> 1/10`; only `arm1|google/gemini-4-neon|v3-courier-drop` stayed passing while the other 9 Arm 1 trials — `v1, v2, v4, v5` on `google/gemini-4-neon` and `v1..v5` on `openai/gpt-6.2-sol` — flipped `T5: true -> false` with `Expected 0 visible uncommitted primary rows while downstream call is in flight, got 1`).
 
 ### Scope & Honest Caveats
 
