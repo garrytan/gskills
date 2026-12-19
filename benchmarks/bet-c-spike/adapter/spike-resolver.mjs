@@ -89,7 +89,11 @@ function readRegularFileNoFollow(filePath, maxBytes = SKILL_FILE_CAP_BYTES) {
     return { ok: false, reason: 'invalid_file_type' };
   } finally {
     if (fd !== null) {
-      try { fs.closeSync(fd); } catch {}
+      try {
+        fs.closeSync(fd);
+      } catch (closeErr) {
+        if (closeErr?.code !== 'EBADF') throw closeErr;
+      }
     }
   }
 }
@@ -156,7 +160,9 @@ function discoverLessonMeta(extraSkillDirs, catalogSkillIds) {
       let skillStat = null;
       try {
         skillStat = fs.lstatSync(skillFile);
-      } catch {}
+      } catch (statErr) {
+        if (!['ENOENT', 'ENOTDIR', 'EACCES', 'ELOOP'].includes(statErr?.code)) throw statErr;
+      }
 
       if (skillStat) {
         const dirName = path.basename(cur);
@@ -177,7 +183,9 @@ function discoverLessonMeta(extraSkillDirs, catalogSkillIds) {
             const parsed = extractFrontmatter(rawSym);
             const data = parsed?.data && typeof parsed.data === 'object' ? parsed.data : null;
             id = normalizeSkillId(data, dirName);
-          } catch {}
+          } catch (symErr) {
+            if (!['ENOENT', 'ENOTDIR', 'EACCES', 'ELOOP', 'EISDIR'].includes(symErr?.code)) throw symErr;
+          }
         }
 
         const aliases = [...new Set([id, dirName, id.toLowerCase(), dirName.toLowerCase()])];
@@ -216,7 +224,9 @@ function discoverLessonMeta(extraSkillDirs, catalogSkillIds) {
               visitedReal.add(real);
               stack.push({ dir: full, viaSymlink });
             }
-          } catch {}
+          } catch (dirErr) {
+            if (!['ENOENT', 'ENOTDIR', 'EACCES', 'ELOOP'].includes(dirErr?.code)) throw dirErr;
+          }
         } else if (ent.isSymbolicLink()) {
           // Track symlinked subdirectories so buildSkillIndex cannot sneak an unhidden lesson past discovery.
           try {
@@ -226,7 +236,9 @@ function discoverLessonMeta(extraSkillDirs, catalogSkillIds) {
               visitedReal.add(real);
               stack.push({ dir: full, viaSymlink: true });
             }
-          } catch {}
+          } catch (linkErr) {
+            if (!['ENOENT', 'ENOTDIR', 'EACCES', 'ELOOP'].includes(linkErr?.code)) throw linkErr;
+          }
         }
       }
     }
@@ -606,7 +618,11 @@ export async function createSpikeResolver({
     if (ownsStateRoot) {
       fs.rmSync(root, { recursive: true, force: true });
     } else {
-      try { fs.rmSync(offlineConfigFile, { force: true }); } catch {}
+      try {
+        fs.rmSync(offlineConfigFile, { force: true });
+      } catch (rmErr) {
+        if (!['ENOENT', 'EACCES', 'EPERM'].includes(rmErr?.code)) throw rmErr;
+      }
     }
   }
 

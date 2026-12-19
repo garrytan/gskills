@@ -51,7 +51,9 @@ function collectCandidateFiles(trialDir) {
           } else if (st.isFile() && /\.(?:mjs|cjs|js|ts|json|sql|md)$/i.test(ent.name)) {
             out.push(full);
           }
-        } catch {}
+        } catch (linkErr) {
+          if (!['ENOENT', 'ENOTDIR', 'EACCES', 'ELOOP'].includes(linkErr?.code)) throw linkErr;
+        }
       }
     }
   }
