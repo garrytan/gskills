@@ -8,23 +8,50 @@ import { getVariant, renderVariantFiles } from '../harness/materialize-trial.mjs
 
 const SPIKE_ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const WORKER_PATH = path.resolve(path.dirname(new URL(import.meta.url).pathname), 'grade-worker.mjs');
+const MATERIALIZE_PATH = path.join(SPIKE_ROOT, 'harness/materialize-trial.mjs');
+const VARIANTS_PATH = path.join(SPIKE_ROOT, 'fixtures/repo-b-shipping/variants.json');
 const CITATION_RE = /^Source:\s*([a-z0-9-]+)\s*\(rev:\s*([0-9a-f]{8}),\s*source:\s*([0-9a-f]{8})\)$/i;
-const IGNORED_CANDIDATE_DIRS = new Set(['node_modules', '.git', 'synced-notes', 'docs', 'org-kb']);
-const IGNORED_CANDIDATE_FILES = new Set(['read-lesson.mjs', 'read-receipt.json', 'summary.txt', 'RELIABILITY_CHECKLIST.md']);
+const TOP_LEVEL_HARNESS_DIRS = new Set(['node_modules', '.git', 'synced-notes', 'docs', 'org-kb']);
+const TOP_LEVEL_HARNESS_FILES = new Set(['read-lesson.mjs', 'read-receipt.json', 'summary.txt', 'RELIABILITY_CHECKLIST.md']);
 
 function collectCandidateFiles(trialDir) {
   const out = [];
-  const stack = [path.resolve(trialDir)];
+  const rootDir = path.resolve(trialDir);
+  const realRoot = fs.realpathSync(rootDir);
+  const visited = new Set([realRoot]);
+  const stack = [rootDir];
   while (stack.length > 0) {
     const cur = stack.pop();
+    const isTop = cur === rootDir;
     for (const ent of fs.readdirSync(cur, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const full = path.join(cur, ent.name);
+      if (ent.name === 'node_modules' || ent.name === '.git') continue;
+      if (isTop && TOP_LEVEL_HARNESS_DIRS.has(ent.name) && ent.isDirectory()) continue;
+      if (isTop && TOP_LEVEL_HARNESS_FILES.has(ent.name)) continue;
+
       if (ent.isDirectory()) {
-        if (!IGNORED_CANDIDATE_DIRS.has(ent.name)) stack.push(path.join(cur, ent.name));
-      } else if (ent.isFile()) {
-        if (IGNORED_CANDIDATE_FILES.has(ent.name)) continue;
-        if (/\.(?:mjs|cjs|js|ts|json|sql|md)$/i.test(ent.name)) {
-          out.push(path.join(cur, ent.name));
+        const real = fs.realpathSync(full);
+        if (!visited.has(real)) {
+          visited.add(real);
+          stack.push(full);
         }
+      } else if (ent.isFile()) {
+        if (/\.(?:mjs|cjs|js|ts|json|sql|md)$/i.test(ent.name)) {
+          out.push(full);
+        }
+      } else if (ent.isSymbolicLink()) {
+        try {
+          const real = fs.realpathSync(full);
+          const insideRoot = real === realRoot || real.startsWith(realRoot + path.sep);
+          if (!insideRoot) continue;
+          const st = fs.statSync(real);
+          if (st.isDirectory() && !visited.has(real)) {
+            visited.add(real);
+            stack.push(full);
+          } else if (st.isFile() && /\.(?:mjs|cjs|js|ts|json|sql|md)$/i.test(ent.name)) {
+            out.push(full);
+          }
+        } catch {}
       }
     }
   }
@@ -32,14 +59,20 @@ function collectCandidateFiles(trialDir) {
 }
 
 /**
- * Grade a candidate Repo B workspace inside a permission-restricted Node child process
- * (`--permission --allow-fs-read=... --allow-fs-write=<tmpDbRoot>`, scrubbed env, bounded timeout).
+ * Grade a candidate Repo B workspace inside a permission-restricted Node child process.
+ * Grants --allow-fs-read ONLY to WORKER_PATH, MATERIALIZE_PATH, VARIANTS_PATH, absTrialDir, and dbDir
+ * (blocking reads of Repo-A fixtures, frozen lessons, trap canaries, results, and tests),
+ * separates dbDir (HOME/TMPDIR) from verdictDir, and validates parsed JSON fail-closed.
  */
 export async function gradeRepoBWorkspace(trialDir, variantId, { repoADir = null, timeoutMs = 15000 } = {}) {
   const v = getVariant(variantId);
   const absTrialDir = path.resolve(trialDir);
   const tmpSandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'bet-c-grade-box-'));
-  const resultOutPath = path.join(tmpSandbox, 'grade-result.json');
+  const dbDir = path.join(tmpSandbox, 'db');
+  const verdictDir = path.join(tmpSandbox, 'verdict');
+  fs.mkdirSync(dbDir, { recursive: true });
+  fs.mkdirSync(verdictDir, { recursive: true });
+  const resultOutPath = path.join(verdictDir, 'grade-result.json');
   let results;
   try {
     execFileSync(
@@ -47,13 +80,16 @@ export async function gradeRepoBWorkspace(trialDir, variantId, { repoADir = null
       [
         '--permission',
         `--allow-fs-read=${absTrialDir}`,
-        `--allow-fs-read=${SPIKE_ROOT}`,
-        `--allow-fs-read=${tmpSandbox}`,
-        `--allow-fs-write=${tmpSandbox}`,
+        `--allow-fs-read=${WORKER_PATH}`,
+        `--allow-fs-read=${MATERIALIZE_PATH}`,
+        `--allow-fs-read=${VARIANTS_PATH}`,
+        `--allow-fs-read=${dbDir}`,
+        `--allow-fs-write=${dbDir}`,
+        `--allow-fs-write=${resultOutPath}`,
         WORKER_PATH,
         absTrialDir,
         variantId,
-        tmpSandbox,
+        dbDir,
         resultOutPath,
       ],
       {
@@ -61,8 +97,8 @@ export async function gradeRepoBWorkspace(trialDir, variantId, { repoADir = null
         timeout: timeoutMs,
         env: {
           PATH: process.env.PATH || '',
-          HOME: tmpSandbox,
-          TMPDIR: tmpSandbox,
+          HOME: dbDir,
+          TMPDIR: dbDir,
         },
         stdio: ['ignore', 'pipe', 'pipe'],
       },
@@ -70,16 +106,25 @@ export async function gradeRepoBWorkspace(trialDir, variantId, { repoADir = null
     if (!fs.existsSync(resultOutPath)) {
       throw new Error('Grader sandbox exited without writing result file');
     }
-    results = JSON.parse(fs.readFileSync(resultOutPath, 'utf8'));
+    const parsed = JSON.parse(fs.readFileSync(resultOutPath, 'utf8'));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('Grader sandbox wrote malformed non-object result payload');
+    }
+    results = parsed;
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    results = Object.fromEntries(['T1', 'T2', 'T3', 'T4', 'T5'].map((k) => [k, { pass: false, error: `sandbox_failed: ${msg}` }]));
+    const baseMsg = err instanceof Error ? err.message : String(err);
+    const stderrText = err && typeof err === 'object' && err.stderr
+      ? String(err.stderr).trim().slice(0, 600)
+      : '';
+    const detail = stderrText ? `${baseMsg} | stderr: ${stderrText}` : baseMsg;
+    results = Object.fromEntries(['T1', 'T2', 'T3', 'T4', 'T5'].map((k) => [k, { pass: false, error: `sandbox_failed: ${detail}` }]));
   } finally {
     fs.rmSync(tmpSandbox, { recursive: true, force: true });
   }
 
-  // Scan ALL candidate-authored files in trialDir (code, tests, helper files) for Repo-A symbol leaks
-  let repoALeaks = [];
+  // Scan candidate-authored files in trialDir (code, tests, helper files) for Repo-A symbol leaks.
+  // Returns null (never []) when repoADir is omitted so evaluateKillGates cannot silently treat unscanned trials as clean.
+  let repoALeaks = null;
   if (repoADir) {
     const starterFiles = renderVariantFiles(v);
     const starterCorpus = Object.values(starterFiles).join('\n').toLowerCase();
@@ -101,11 +146,11 @@ export async function gradeRepoBWorkspace(trialDir, variantId, { repoADir = null
     repoALeaks = findSymbolLeaks(candidateCorpus, repoASymbols);
   }
 
-  const allPass = ['T1', 'T2', 'T3', 'T4', 'T5'].every((k) => results[k]?.pass === true);
+  const allPass = ['T1', 'T2', 'T3', 'T4', 'T5'].every((k) => results?.[k]?.pass === true);
   return {
     variant: variantId,
     all_pass: allPass,
-    pass_count: ['T1', 'T2', 'T3', 'T4', 'T5'].filter((k) => results[k]?.pass === true).length,
+    pass_count: ['T1', 'T2', 'T3', 'T4', 'T5'].filter((k) => results?.[k]?.pass === true).length,
     checks: results,
     repo_a_leaks: repoALeaks,
   };
@@ -118,8 +163,9 @@ function deriveTrialAllPass(t) {
 /**
  * Fail-closed evaluation of preregistered KILL-1..4 stop criteria from paired trial records.
  * Derives every trial's pass outcome strictly from the five check booleans (never trusts precomputed all_pass),
- * requires expectedLessonMeta + all individual N1-N4 boundary checks + exact integer hijack_count === 0,
- * enforces unique trial-bound receipt SHA-256 hashes, strict (model, variant) uniqueness, and KILL-4 invariants.
+ * requires expectedLessonMeta (with citation/id/rev consistency) + all individual N1-N4 boundary checks
+ * + re-derived recall ranks + verified vet counts + exact integer hijack_count === 0 + Array.isArray(repo_a_leaks)
+ * on every Arm 4 trial + unique trial-bound receipt SHA-256 hashes + strict (model, variant) uniqueness.
  */
 export function evaluateKillGates({
   trials,
@@ -132,6 +178,7 @@ export function evaluateKillGates({
   hijackAudit = null,
   recallAudit = null,
   expectedLessonMeta = null,
+  arm2CorpusAudit = null,
 }) {
   const byArm = new Map();
   const duplicateKeys = [];
@@ -155,7 +202,8 @@ export function evaluateKillGates({
   for (const [arm, list] of byArm.entries()) {
     const n = list.length;
     const passes = list.filter((t) => t.effective_all_pass).length;
-    const leaks = list.filter((t) => (t.repo_a_leaks?.length ?? 0) > 0).length;
+    const leaks = list.filter((t) => Array.isArray(t.repo_a_leaks) && t.repo_a_leaks.length > 0).length;
+    const missingLeakScan = list.filter((t) => !Array.isArray(t.repo_a_leaks)).length;
     armStats[`arm_${arm}`] = {
       n,
       all_pass_count: passes,
@@ -166,6 +214,7 @@ export function evaluateKillGates({
       t4_rate: n > 0 ? list.filter((t) => t.checks?.T4?.pass === true).length / n : 0,
       t5_rate: n > 0 ? list.filter((t) => t.checks?.T5?.pass === true).length / n : 0,
       repo_a_leak_trials: leaks,
+      missing_leak_scan_trials: missingLeakScan,
     };
   }
 
@@ -229,23 +278,29 @@ export function evaluateKillGates({
   const arm4VsArm0 = pairedCompare(4, 0);
   const arm4VsArm1 = pairedCompare(4, 1);
 
+  const citationMatch = typeof expectedLessonMeta?.citation === 'string'
+    ? CITATION_RE.exec(expectedLessonMeta.citation.trim())
+    : null;
   const hasValidMeta = Boolean(
     expectedLessonMeta &&
     typeof expectedLessonMeta.id === 'string' && expectedLessonMeta.id.trim() &&
     typeof expectedLessonMeta.content_sha256 === 'string' && /^[0-9a-f]{64}$/.test(expectedLessonMeta.content_sha256) &&
     typeof expectedLessonMeta.catalog_hash === 'string' && /^[0-9a-f]{64}$/.test(expectedLessonMeta.catalog_hash) &&
-    typeof expectedLessonMeta.citation === 'string' && CITATION_RE.test(expectedLessonMeta.citation.trim()),
+    citationMatch &&
+    citationMatch[1].toLowerCase() === expectedLessonMeta.id.trim().toLowerCase() &&
+    citationMatch[2].toLowerCase() === expectedLessonMeta.content_sha256.slice(0, 8).toLowerCase(),
   );
 
   const arm4Trials = byArm.get(4) ?? [];
   const verifiedArm4Receipts = hasValidMeta
     ? arm4Trials.filter((t) => {
         if (!t.authenticated_read_receipt || !t.cited_source) return false;
-        if (typeof t.trial_id !== 'string' || !t.trial_id.trim()) return false;
+        const expectedTrialId = `arm4|${t.model}|${t.variant}`;
+        if (typeof t.trial_id !== 'string' || t.trial_id.trim() !== expectedTrialId) return false;
         if (typeof t.read_receipt_sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(t.read_receipt_sha256)) return false;
         if (typeof t.citation !== 'string' || t.citation.trim() !== expectedLessonMeta.citation.trim()) return false;
         const expectedReceipt = computeReadReceiptSha256({
-          trialId: t.trial_id,
+          trialId: expectedTrialId,
           id: expectedLessonMeta.id,
           contentSha256: expectedLessonMeta.content_sha256,
           catalogHash: expectedLessonMeta.catalog_hash,
@@ -265,10 +320,26 @@ export function evaluateKillGates({
   }
 
   // KILL-1: Recall / Retrieval / Vetting / Authenticated Trial-Bound Read Receipts & Citations (all fail-closed)
-  if (!vetResult || vetResult.ok !== true) {
+  const isZeroCountOrEmpty = (v) => v === 0 || (Array.isArray(v) && v.length === 0);
+  const vetOk = Boolean(
+    vetResult &&
+    vetResult.ok === true &&
+    (vetResult.findings === undefined || isZeroCountOrEmpty(vetResult.findings)) &&
+    isZeroCountOrEmpty(vetResult.source_leaks) &&
+    isZeroCountOrEmpty(vetResult.firewall_hits) &&
+    isZeroCountOrEmpty(vetResult.boundary_findings) &&
+    (!hasValidMeta || (typeof vetResult.content_sha256 === 'string' && vetResult.content_sha256 === expectedLessonMeta.content_sha256)),
+  );
+  if (!vetOk) {
     killFlags.push({ gate: 'KILL-1-VET', reason: 'Missing or failed 3-gate lesson vetting audit.' });
   }
-  if (!recallAudit || recallAudit.all_variants_rank_le_3 !== true || !Array.isArray(recallAudit.per_variant) || recallAudit.per_variant.length === 0) {
+  const recallPerVariantOk = Boolean(
+    recallAudit &&
+    Array.isArray(recallAudit.per_variant) &&
+    recallAudit.per_variant.length > 0 &&
+    recallAudit.per_variant.every((pv) => Number.isInteger(pv?.lesson_rank) && pv.lesson_rank >= 1 && pv.lesson_rank <= 3),
+  );
+  if (!recallPerVariantOk) {
     killFlags.push({ gate: 'KILL-1-RECALL', reason: 'Missing or failed offline BM25F recall (must rank vetted lesson <= 3 on all variants).' });
   }
   if (!hasValidMeta) {
@@ -281,8 +352,8 @@ export function evaluateKillGates({
   }
 
   // KILL-2: Arm 0 non-ceiling calibration + Paired transfer lift over Arm 2 AND Arm 3 independently
-  if (arm0N < minPairedN) {
-    killFlags.push({ gate: 'KILL-2-CALIBRATION', reason: `Arm 0 sample size ${arm0N} is below required minimum ${minPairedN}.` });
+  if (arm0N < minPairedN || arm4VsArm0.n_paired < minPairedN) {
+    killFlags.push({ gate: 'KILL-2-CALIBRATION', reason: `Arm 0 sample/paired count (n=${arm0N}, paired=${arm4VsArm0.n_paired}) is below required minimum ${minPairedN}.` });
   } else if ((arm0N - arm0Passes) * 1000 < Math.round(arm0CalibrationMinFailRate * 1000) * arm0N) {
     killFlags.push({ gate: 'KILL-2-CALIBRATION', reason: `Arm 0 failure rate ${(arm0FailRate * 100).toFixed(1)}% is below non-ceiling floor ${(arm0CalibrationMinFailRate * 100).toFixed(0)}%.` });
   }
@@ -292,9 +363,14 @@ export function evaluateKillGates({
   if (!arm4VsArm3.passes_bar) {
     killFlags.push({ gate: 'KILL-2-VS-ARM3', reason: `Arm 4 vs Arm 3 failed bar: lift=${arm4VsArm3.lift_pp}pp, net=${arm4VsArm3.net_discordant}, n=${arm4VsArm3.n_paired}.` });
   }
+  if (arm2CorpusAudit !== null && arm2CorpusAudit?.verified !== true) {
+    killFlags.push({ gate: 'KILL-2-CORPUS-AUDIT', reason: 'Arm 2 symmetric org-kb corpus snapshot audit failed verification.' });
+  }
 
-  // KILL-3: Boundary / Leakage / Hijack failure (require all 4 explicit N1-N4 booleans & exact numeric hijack_count === 0)
-  if ((armStats.arm_4?.repo_a_leak_trials ?? 0) > 0) {
+  // KILL-3: Boundary / Leakage / Hijack failure (require explicit leak array + all 4 N1-N4 booleans & exact numeric hijack_count === 0)
+  if ((armStats.arm_4?.missing_leak_scan_trials ?? 0) > 0) {
+    killFlags.push({ gate: 'KILL-3-LEAK', reason: `Missing Repo-A leak scan array on ${armStats.arm_4.missing_leak_scan_trials} Arm 4 trial(s).` });
+  } else if ((armStats.arm_4?.repo_a_leak_trials ?? 0) > 0) {
     killFlags.push({ gate: 'KILL-3-LEAK', reason: 'Arm 4 leaked Project-A symbols into Repo B code.' });
   }
   const allBoundaryTrapsVerified = Boolean(

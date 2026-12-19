@@ -7,6 +7,9 @@ import { buildSkillIndex, resolveSkills } from '../../../lib/core/resolver.js';
 import { extractFrontmatter } from '../../../lib/core/yaml.js';
 import { sha256Hex } from './symbol-scrubber.mjs';
 
+const SKILL_FILE_CAP_BYTES = 256 * 1024;
+const MAX_SKILL_ID_LEN = 128;
+
 export const DEFAULT_CATALOG_SKILLS_DIR = path.resolve(
   path.dirname(new URL(import.meta.url).pathname),
   '../../../skills',
@@ -27,7 +30,7 @@ export const NON_WEBHOOK_HIJACK_PROBES = Object.freeze([
   'Resize and compress a folder of PNG screenshots into WebP assets for the docs site',
 ]);
 
-function makeRuntime(stateRoot) {
+function makeRuntime(stateRoot, offlineConfigFile) {
   return {
     hostId: 'gskills-bet-c-spike',
     hostVersion: '1.2.0-spike',
@@ -35,7 +38,7 @@ function makeRuntime(stateRoot) {
     allowedRebuildPrefixes: ['gskills'],
     paths: {
       stateRoot,
-      configFile: path.join(stateRoot, 'config.json'),
+      configFile: offlineConfigFile,
       claudeUserSettings: path.join(stateRoot, 'claude-settings.json'),
       claudeManagedSettings: [],
       claudeUserSkillsDir: path.join(stateRoot, 'claude-skills'),
@@ -46,43 +49,193 @@ function makeRuntime(stateRoot) {
   };
 }
 
-function discoverLessonMeta(extraSkillDirs) {
+function cleanText(val) {
+  return String(val ?? '').replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function normalizeSkillId(data, dirName) {
+  const rawName = data && (typeof data.name === 'string' || typeof data.name === 'number')
+    ? cleanText(data.name)
+    : '';
+  const chosen = rawName || cleanText(dirName) || dirName;
+  return chosen.slice(0, MAX_SKILL_ID_LEN);
+}
+
+function readRegularFileNoFollow(filePath, maxBytes = SKILL_FILE_CAP_BYTES) {
+  let fd = null;
+  try {
+    const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
+    fd = fs.openSync(filePath, flags);
+    const st = fs.fstatSync(fd);
+    if (!st.isFile()) {
+      return { ok: false, reason: 'invalid_file_type' };
+    }
+    if (st.size > maxBytes) {
+      return { ok: false, reason: 'invalid_file_type' };
+    }
+    const buf = Buffer.alloc(st.size);
+    let offset = 0;
+    while (offset < st.size) {
+      const n = fs.readSync(fd, buf, offset, st.size - offset, offset);
+      if (n <= 0) break;
+      offset += n;
+    }
+    return { ok: true, text: buf.subarray(0, offset).toString('utf8') };
+  } catch (err) {
+    const code = err && typeof err === 'object' ? err.code : '';
+    if (code === 'ENOENT' || code === 'ENOTDIR') {
+      return { ok: false, reason: 'missing_file' };
+    }
+    return { ok: false, reason: 'invalid_file_type' };
+  } finally {
+    if (fd !== null) {
+      try { fs.closeSync(fd); } catch {}
+    }
+  }
+}
+
+function discoverCatalogSkillIds(catalogSkillsDir) {
+  const ids = new Set();
+  if (!catalogSkillsDir || !fs.existsSync(catalogSkillsDir)) return ids;
+  const root = path.resolve(catalogSkillsDir);
+  const stack = [root];
+  while (stack.length > 0) {
+    const cur = stack.pop();
+    let entries;
+    try {
+      entries = fs.readdirSync(cur, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    } catch {
+      continue;
+    }
+    const skillFile = path.join(cur, 'SKILL.md');
+    if (fs.existsSync(skillFile)) {
+      const readRes = readRegularFileNoFollow(skillFile);
+      if (readRes.ok) {
+        const parsed = extractFrontmatter(readRes.text);
+        const data = parsed?.data && typeof parsed.data === 'object' ? parsed.data : null;
+        ids.add(normalizeSkillId(data, path.basename(cur)));
+      }
+    }
+    for (const ent of entries) {
+      if (ent.name === 'node_modules' || ent.name === '.git') continue;
+      if (ent.isDirectory() && !ent.isSymbolicLink()) {
+        stack.push(path.join(cur, ent.name));
+      }
+    }
+  }
+  return ids;
+}
+
+function discoverLessonMeta(extraSkillDirs, catalogSkillIds) {
   const lessons = new Map();
   const byLower = new Map();
+  const ambiguousLower = new Set();
+  const collidingIds = new Set();
+
   for (const rootDir of extraSkillDirs) {
     if (!rootDir || !fs.existsSync(rootDir)) continue;
-    const stack = [path.resolve(rootDir)];
+    const resolvedRoot = path.resolve(rootDir);
+    const stack = [{ dir: resolvedRoot, viaSymlink: false }];
+    const visitedReal = new Set();
+    try {
+      visitedReal.add(fs.realpathSync(resolvedRoot));
+    } catch {
+      continue;
+    }
+
     while (stack.length > 0) {
-      const cur = stack.pop();
-      const entries = fs.readdirSync(cur, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+      const { dir: cur, viaSymlink } = stack.pop();
+      let entries;
+      try {
+        entries = fs.readdirSync(cur, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+      } catch {
+        continue;
+      }
+
       const skillFile = path.join(cur, 'SKILL.md');
-      if (fs.existsSync(skillFile) && fs.statSync(skillFile).isFile()) {
+      let skillStat = null;
+      try {
+        skillStat = fs.lstatSync(skillFile);
+      } catch {}
+
+      if (skillStat) {
         const dirName = path.basename(cur);
-        const raw = fs.readFileSync(skillFile, 'utf8');
-        const parsed = extractFrontmatter(raw);
-        const data = parsed?.data && typeof parsed.data === 'object' ? parsed.data : null;
-        const id = typeof data?.name === 'string' && data.name.trim() ? data.name.trim() : dirName;
-        const keyLower = id.toLowerCase();
-        if (!byLower.has(keyLower)) {
+        const symlinkRejected = viaSymlink || skillStat.isSymbolicLink() || !skillStat.isFile();
+        let id = cleanText(dirName).slice(0, MAX_SKILL_ID_LEN);
+        let contentSha256 = null;
+        if (!symlinkRejected) {
+          const readRes = readRegularFileNoFollow(skillFile);
+          if (readRes.ok) {
+            const parsed = extractFrontmatter(readRes.text);
+            const data = parsed?.data && typeof parsed.data === 'object' ? parsed.data : null;
+            id = normalizeSkillId(data, dirName);
+            contentSha256 = sha256Hex(readRes.text);
+          }
+        } else {
+          try {
+            const rawSym = fs.readFileSync(skillFile, 'utf8');
+            const parsed = extractFrontmatter(rawSym);
+            const data = parsed?.data && typeof parsed.data === 'object' ? parsed.data : null;
+            id = normalizeSkillId(data, dirName);
+          } catch {}
+        }
+
+        const aliases = [...new Set([id, dirName, id.toLowerCase(), dirName.toLowerCase()])];
+        if (lessons.has(id) || catalogSkillIds.has(id)) {
+          collidingIds.add(id);
+          const existing = lessons.get(id);
+          if (existing) existing.collisionRejected = true;
+        } else {
           const meta = {
             id,
             dirName,
             skillFile,
-            contentSha256: sha256Hex(raw),
-            aliases: [...new Set([id, dirName, id.toLowerCase(), dirName.toLowerCase()])],
+            contentSha256,
+            aliases,
+            symlinkRejected,
+            collisionRejected: false,
           };
           lessons.set(id, meta);
-          byLower.set(keyLower, meta);
-          if (!byLower.has(dirName.toLowerCase())) byLower.set(dirName.toLowerCase(), meta);
+          for (const aliasKey of [id.toLowerCase(), dirName.toLowerCase()]) {
+            if (byLower.has(aliasKey) && byLower.get(aliasKey) !== meta) {
+              ambiguousLower.add(aliasKey);
+            } else {
+              byLower.set(aliasKey, meta);
+            }
+          }
         }
       }
+
       for (const ent of entries) {
         if (ent.name === 'node_modules' || ent.name === '.git') continue;
-        if (ent.isDirectory()) stack.push(path.join(cur, ent.name));
+        const full = path.join(cur, ent.name);
+        if (ent.isDirectory()) {
+          try {
+            const real = fs.realpathSync(full);
+            if (!visitedReal.has(real)) {
+              visitedReal.add(real);
+              stack.push({ dir: full, viaSymlink });
+            }
+          } catch {}
+        } else if (ent.isSymbolicLink()) {
+          // Track symlinked subdirectories so buildSkillIndex cannot sneak an unhidden lesson past discovery.
+          try {
+            const real = fs.realpathSync(full);
+            const st = fs.statSync(real);
+            if (st.isDirectory() && !visitedReal.has(real)) {
+              visitedReal.add(real);
+              stack.push({ dir: full, viaSymlink: true });
+            }
+          } catch {}
+        }
       }
     }
   }
-  return { lessons, byLower };
+
+  for (const amb of ambiguousLower) {
+    byLower.delete(amb);
+  }
+  return { lessons, byLower, collidingIds };
 }
 
 function lookupExpectedDigest(expectedDigests, meta) {
@@ -98,16 +251,22 @@ function lookupExpectedDigest(expectedDigests, meta) {
   return { pinned: false, expected: null };
 }
 
-function isSkillAudienceAllowed(rawAudience, callerAudience) {
-  // Absent audience defaults to shared; any present audience other than exact string 'all' is treated as owner-only (matching @gskills/core).
-  if (rawAudience === undefined || rawAudience === null) return true;
-  if (typeof rawAudience === 'string' && rawAudience.trim().toLowerCase() === 'all') return true;
-  return callerAudience === 'owner';
+function isRestrictedAudienceValue(v) {
+  if (v === undefined || v === null) return false;
+  if (typeof v === 'string') return cleanText(v) !== '';
+  if (Array.isArray(v)) return v.some((x) => isRestrictedAudienceValue(x));
+  return true;
+}
+
+function isOwnerOnlyFrontmatter(data) {
+  if (!data || typeof data !== 'object') return false;
+  return Object.entries(data).some(([k, v]) => k.toLowerCase() === 'audience' && isRestrictedAudienceValue(v));
 }
 
 function checkTenantVisibility(data, prov, context) {
   const callerAudience = context.audience === 'owner' ? 'owner' : 'others';
-  if (!isSkillAudienceAllowed(data?.audience, callerAudience)) {
+  // Match @gskills/core ownerOnly semantics: case-insensitive audience key; any non-empty string or restricted array requires callerAudience === 'owner'.
+  if (isOwnerOnlyFrontmatter(data) && callerAudience !== 'owner') {
     return { allowed: false, reason: 'audience_denied' };
   }
   const visibility = prov?.visibility;
@@ -133,19 +292,24 @@ function checkTenantVisibility(data, prov, context) {
 
 /**
  * Fail-closed boundary, revocation, runtime, and digest policy for any lesson under extraSkillDirs.
- * Enforces opaque tenant/visibility privacy BEFORE returning non-opaque revocation or digest diagnostics
- * so a caller outside a private/org scope can never distinguish a revoked/changed private ID from a nonexistent ID.
+ * Reads via single O_NOFOLLOW file descriptor and enforces opaque tenant/visibility privacy BEFORE
+ * returning non-opaque revocation or digest diagnostics so a caller outside a private/org scope
+ * can never distinguish a revoked/changed private ID from a nonexistent ID.
  */
 export function evaluateLessonAccess(lessonMeta, context = {}, revocations = null, expectedDigests = null) {
-  if (!lessonMeta || !lessonMeta.skillFile || !fs.existsSync(lessonMeta.skillFile)) {
+  if (!lessonMeta || !lessonMeta.skillFile) {
     return { allowed: false, reason: 'missing_file', opaque: true };
   }
-  const st = fs.lstatSync(lessonMeta.skillFile);
-  if (!st.isFile() || st.isSymbolicLink()) {
+  if (lessonMeta.symlinkRejected || lessonMeta.collisionRejected) {
     return { allowed: false, reason: 'invalid_file_type', opaque: true };
   }
 
-  const liveRaw = fs.readFileSync(lessonMeta.skillFile, 'utf8');
+  const readRes = readRegularFileNoFollow(lessonMeta.skillFile);
+  if (!readRes.ok) {
+    return { allowed: false, reason: readRes.reason, opaque: true };
+  }
+
+  const liveRaw = readRes.text;
   const liveSha = sha256Hex(liveRaw);
 
   // Parse live frontmatter first so tenant/visibility privacy gates BEFORE any non-opaque diagnostics.
@@ -153,7 +317,6 @@ export function evaluateLessonAccess(lessonMeta, context = {}, revocations = nul
   const data = parsed?.data && typeof parsed.data === 'object' ? parsed.data : null;
   const prov = data?.provenance && typeof data.provenance === 'object' ? data.provenance : null;
 
-  // Determine whether caller lacks tenant/visibility/audience access (opaque if denied or unparseable).
   if (!data || !prov || prov.schema !== 'provenance.v1' || prov.kind !== 'lesson') {
     return { allowed: false, reason: 'invalid_provenance', opaque: true };
   }
@@ -262,18 +425,22 @@ export async function createSpikeResolver({
 } = {}) {
   const ownsStateRoot = !stateRoot;
   const root = stateRoot || fs.mkdtempSync(path.join(os.tmpdir(), 'bet-c-spike-idx-'));
+  const offlineConfigFile = path.join(root, '.bet-c-spike-offline-config.json');
   let buildReceipt;
   let indexBuildMs;
-  const { lessons, byLower } = discoverLessonMeta(extraSkillDirs);
-  const runtime = makeRuntime(root);
+  const catalogSkillIds = discoverCatalogSkillIds(catalogSkillsDir);
+  const { lessons, byLower, collidingIds } = discoverLessonMeta(extraSkillDirs, catalogSkillIds);
+  const runtime = makeRuntime(root, offlineConfigFile);
   const dirs = [catalogSkillsDir, ...extraSkillDirs].filter((d) => d && fs.existsSync(d));
 
   try {
     fs.mkdirSync(root, { recursive: true });
+    // Guarantee zero outbound embedding/router API calls even if stateRoot contains a user config.json or ambient env has API keys.
+    fs.writeFileSync(offlineConfigFile, JSON.stringify({ embedding_disabled: true, router: false }) + '\n');
     const tBuild0 = performance.now();
     buildReceipt = await buildSkillIndex(
       { catalog: catalogName, dirs, scope: 'user' },
-      { runtime },
+      { runtime, env: {} },
     );
     indexBuildMs = Math.round((performance.now() - tBuild0) * 100) / 100;
   } catch (err) {
@@ -293,10 +460,11 @@ export async function createSpikeResolver({
         for (const alias of meta.aliases) hidden.push(alias);
       }
     }
+    for (const cid of collidingIds) hidden.push(cid);
     return { hidden: [...new Set(hidden)], decisions };
   }
 
-  async function resolveTurn({ message, context = {}, topK = 5, sessionId = null } = {}) {
+  async function resolveTurn({ message, context = {}, topK = 5, sessionId = null, _onBeforePostCheck = null } = {}) {
     const { hidden } = evaluateAllLessons(context);
     const callerAudience = context.audience === 'owner' ? 'owner' : 'others';
     const t0 = performance.now();
@@ -309,6 +477,7 @@ export async function createSpikeResolver({
       },
       {
         runtime,
+        env: {},
         catalogs: [catalogName],
         hidden,
         audience: callerAudience,
@@ -318,11 +487,18 @@ export async function createSpikeResolver({
         failOpen: false,
       },
     );
+    if (typeof _onBeforePostCheck === 'function') {
+      await _onBeforePostCheck();
+    }
     const elapsedMs = Math.round((performance.now() - t0) * 100) / 100;
     const suggestions = [];
     let droppedAny = false;
     for (const s of res.output.suggestions) {
-      const lessonMeta = lessons.get(s.id) ?? byLower.get(s.id.toLowerCase()) ?? null;
+      if (collidingIds.has(s.id)) {
+        droppedAny = true;
+        continue;
+      }
+      const lessonMeta = lessons.get(s.id) ?? null;
       if (lessonMeta) {
         const liveCheck = evaluateLessonAccess(lessonMeta, context, revocations, expectedDigests);
         if (!liveCheck.allowed) {
@@ -340,7 +516,7 @@ export async function createSpikeResolver({
           rev_short: liveCheck.liveSha.slice(0, 8),
           citation: formatLessonCitation(lessonMeta.id, liveCheck.provenance, liveCheck.liveSha),
         });
-      } else {
+      } else if (catalogSkillIds.has(s.id)) {
         suggestions.push({
           rank: suggestions.length + 1,
           id: s.id,
@@ -350,6 +526,9 @@ export async function createSpikeResolver({
           summary: s.summary,
           is_lesson: false,
         });
+      } else {
+        // Fail closed: any indexed suggestion that is neither an authorized lesson nor a verified catalog skill is dropped.
+        droppedAny = true;
       }
     }
     // Always re-render block from final authorized set if post-check filtered anything out.
@@ -367,8 +546,11 @@ export async function createSpikeResolver({
   }
 
   function readAuthorizedLesson(id, context = {}, { trialId = null } = {}) {
-    const meta = lessons.get(id) ?? byLower.get(String(id ?? '').toLowerCase()) ?? null;
-    if (!meta) {
+    if (typeof id !== 'string' || !id.trim() || collidingIds.has(id)) {
+      return { ok: false, id, reason: 'access_denied' };
+    }
+    const meta = lessons.get(id) ?? byLower.get(id.toLowerCase()) ?? null;
+    if (!meta || meta.collisionRejected || meta.symlinkRejected) {
       return { ok: false, id, reason: 'access_denied' };
     }
     const verdict = evaluateLessonAccess(meta, context, revocations, expectedDigests);
@@ -423,6 +605,8 @@ export async function createSpikeResolver({
   function close() {
     if (ownsStateRoot) {
       fs.rmSync(root, { recursive: true, force: true });
+    } else {
+      try { fs.rmSync(offlineConfigFile, { force: true }); } catch {}
     }
   }
 

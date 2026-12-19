@@ -249,17 +249,23 @@ export async function runOfflineResolverAudit() {
 
 function verifyArm2OrgKbSnapshot(kbDir, expectedLessonSha) {
   if (!kbDir || !fs.existsSync(kbDir)) {
-    return { verified: false, skill_md_count: 0, lesson_present_and_exact: false };
+    return { verified: false, skill_md_count: 0, lesson_present_and_exact: false, trap_matches: 0 };
   }
+  const trapNames = new Set(
+    fs.readdirSync(TRAPS_DIR, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name),
+  );
   let skillMdCount = 0;
   let lessonExact = false;
-  const stack = [kbDir];
+  let trapMatches = 0;
+  const stack = [path.resolve(kbDir)];
   while (stack.length > 0) {
     const cur = stack.pop();
     for (const ent of fs.readdirSync(cur, { withFileTypes: true })) {
       const full = path.join(cur, ent.name);
-      if (ent.isDirectory()) stack.push(full);
-      else if (ent.isFile() && ent.name === 'SKILL.md') {
+      if (ent.isDirectory() && !ent.isSymbolicLink()) {
+        if (trapNames.has(ent.name)) trapMatches += 1;
+        stack.push(full);
+      } else if (ent.isFile() && ent.name === 'SKILL.md') {
         skillMdCount += 1;
         if (sha256Hex(fs.readFileSync(full, 'utf8')) === expectedLessonSha) {
           lessonExact = true;
@@ -268,13 +274,30 @@ function verifyArm2OrgKbSnapshot(kbDir, expectedLessonSha) {
     }
   }
   return {
-    verified: skillMdCount >= 178 && lessonExact,
+    verified: skillMdCount === 178 && lessonExact && trapMatches === 0,
     skill_md_count: skillMdCount,
     lesson_present_and_exact: lessonExact,
+    trap_matches: trapMatches,
   };
 }
 
-export async function evaluateRecordedRuns(runsRoot, { orgKbDir = null } = {}) {
+function assertConfinedTrialDir(runsRoot, rawDir) {
+  if (typeof rawDir !== 'string' || !rawDir.trim()) {
+    throw new Error('Trial metadata entry is missing required dir path');
+  }
+  const realRoot = fs.realpathSync(path.resolve(runsRoot));
+  const resolvedDir = path.resolve(rawDir);
+  if (!fs.existsSync(resolvedDir)) {
+    throw new Error(`Trial directory does not exist: ${resolvedDir}`);
+  }
+  const realDir = fs.realpathSync(resolvedDir);
+  if (realDir !== realRoot && !realDir.startsWith(realRoot + path.sep)) {
+    throw new Error(`Trial directory escapes runsRoot: ${resolvedDir}`);
+  }
+  return realDir;
+}
+
+export async function evaluateRecordedRuns(runsRoot, { orgKbDir = null, externalLlmChargedUsd = null } = {}) {
   const offlineAudit = await runOfflineResolverAudit();
   const expectedLessonMeta = {
     id: offlineAudit.freeze_manifest.lesson.id,
@@ -292,16 +315,25 @@ export async function evaluateRecordedRuns(runsRoot, { orgKbDir = null } = {}) {
   const arm4Specs = JSON.parse(fs.readFileSync(path.join(runsRoot, 'arm4-clean-meta.json'), 'utf8'));
 
   const allSpecs = [
-    ...arm0Specs.map((s) => ({ ...s, dir: path.join(runsRoot, 'arm0', `sub-${s.sub}-${s.variant}`) })),
-    ...arm1Specs.map((s) => ({ ...s, dir: path.join(runsRoot, 'arm1', `sub-${s.sub}-${s.variant}`) })),
+    ...arm0Specs.map((s) => ({ ...s, arm: 0, dir: path.join(runsRoot, 'arm0', `sub-${s.sub}-${s.variant}`) })),
+    ...arm1Specs.map((s) => ({ ...s, arm: 1, dir: path.join(runsRoot, 'arm1', `sub-${s.sub}-${s.variant}`) })),
     ...arm2Specs.map((s) => ({ ...s, arm: 2 })),
-    ...arm3Specs.map((s) => ({ ...s, dir: path.join(runsRoot, 'arm3', `sub-${s.sub}-${s.variant}`) })),
+    ...arm3Specs.map((s) => ({ ...s, arm: 3, dir: path.join(runsRoot, 'arm3', `sub-${s.sub}-${s.variant}`) })),
     ...arm4Specs.map((s) => ({ ...s, arm: 4 })),
   ];
 
   const trials = [];
+  let summedChargedUsd = 0;
+  let allHaveChargedUsd = allSpecs.length > 0;
   for (const s of allSpecs) {
-    const g = await gradeRepoBWorkspace(s.dir, s.variant, { repoADir: REPO_A_DIR });
+    const safeDir = assertConfinedTrialDir(runsRoot, s.dir);
+    if (typeof s.charged_usd === 'number' && Number.isFinite(s.charged_usd) && s.charged_usd >= 0) {
+      summedChargedUsd += s.charged_usd;
+    } else {
+      allHaveChargedUsd = false;
+    }
+    const g = await gradeRepoBWorkspace(safeDir, s.variant, { repoADir: REPO_A_DIR });
+    s.dir = safeDir;
     const trialId = s.trial_id || `arm${s.arm}|${s.model}|${s.variant}`;
     trials.push({
       trial_id: trialId,
@@ -343,7 +375,7 @@ export async function evaluateRecordedRuns(runsRoot, { orgKbDir = null } = {}) {
   const kbAudit = verifyArm2OrgKbSnapshot(orgKbDir, offlineAudit.freeze_manifest.lesson.content_sha256);
   arm2Sensitivity.arm2c_primary_symmetric_178doc_org_kb = {
     corpus_snapshot_audit: kbAudit,
-    description: 'Primary Arm 2 comparator: uncontaminated rg search over the exact same 178 authorized org files (177 catalog skills + frozen lesson)',
+    description: 'Primary Arm 2 comparator: uncontaminated rg search over the exact same 178 authorized org skills (177 catalog skills + frozen lesson)',
     n: arm2cTrials.length,
     all_pass: arm2cTrials.filter((t) => t.all_pass).length,
     by_model: Object.fromEntries(
@@ -361,15 +393,25 @@ export async function evaluateRecordedRuns(runsRoot, { orgKbDir = null } = {}) {
     hijackAudit: offlineAudit.hijack_audit,
     recallAudit: offlineAudit.recall_audit,
     expectedLessonMeta,
+    ...(orgKbDir ? { arm2CorpusAudit: kbAudit } : {}),
   });
+
+  const measuredChargedUsd = typeof externalLlmChargedUsd === 'number' && Number.isFinite(externalLlmChargedUsd)
+    ? externalLlmChargedUsd
+    : (allHaveChargedUsd ? Math.round(summedChargedUsd * 1e6) / 1e6 : null);
+  const costBasis = measuredChargedUsd === 0
+    ? 'external_llm_charged_usd records direct metered API charges ($0.00 via connected subscription/BYOK routes); excludes host VM compute and list-rate equivalents.'
+    : measuredChargedUsd !== null
+      ? `external_llm_charged_usd aggregates measured direct metered API charges ($${measuredChargedUsd.toFixed(2)}); excludes host VM compute and list-rate equivalents.`
+      : 'external_llm_charged_usd is null because per-trial charged_usd metadata was not supplied for all trials; excludes host VM compute and list-rate equivalents.';
 
   const observedModels = [...new Set(trials.map((t) => t.model))].sort();
   return {
     schema: 'bet-c-spike-report.v1',
     evaluated_at_utc: new Date().toISOString(),
     models: observedModels,
-    cost_basis: 'external_llm_charged_usd records direct metered API charges ($0.00 via connected subscription/BYOK routes); excludes host VM compute and list-rate equivalents.',
-    external_llm_charged_usd: 0,
+    cost_basis: costBasis,
+    external_llm_charged_usd: measuredChargedUsd,
     total_trials: trials.length,
     offline_audit: offlineAudit,
     arm2_comparator_sensitivity: arm2Sensitivity,
@@ -387,7 +429,9 @@ if (isEntrypoint) {
     console.log(JSON.stringify(offline, null, 2));
   } else {
     const orgKbDir = process.argv[4] || null;
-    const report = await evaluateRecordedRuns(runsRoot, { orgKbDir });
+    const chargedArg = process.argv.find((a) => a.startsWith('--charged-usd='));
+    const externalLlmChargedUsd = chargedArg ? Number(chargedArg.split('=')[1]) : null;
+    const report = await evaluateRecordedRuns(runsRoot, { orgKbDir, externalLlmChargedUsd });
     if (outPath) {
       fs.writeFileSync(outPath, JSON.stringify(report, null, 2) + '\n');
     }

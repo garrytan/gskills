@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -235,7 +236,46 @@ export function createDispatchStore(dbPath = ':memory:') {
     assert.equal(gFk.checks.T3.pass, false);
     assert.match(gFk.checks.T3.error, /foreign-key mismatch/i);
 
-    // Regression 3: Repo-A leak in an auxiliary candidate file is caught by full-dir scanner
+    // Regression 3: Body-hash dedup MUST fail T3 (distinct eventIds with identical bodies must both succeed)
+    const bodyHashDir = path.join(tmp, 'body-hash');
+    materializeTrialDir(bodyHashDir, 'v1-parcel-dispatch', { arm: 0 });
+    fs.writeFileSync(path.join(bodyHashDir, 'store.mjs'), refStore);
+    fs.writeFileSync(
+      path.join(bodyHashDir, 'handler.mjs'),
+      refHandler.replace("const eventId = h['x-dispatch-event'];", "const eventId = 'bh:' + req.rawBody;"),
+    );
+    const gBodyHash = await gradeRepoBWorkspace(bodyHashDir, 'v1-parcel-dispatch', { repoADir: REPO_A_DIR });
+    assert.equal(gBodyHash.all_pass, false);
+    assert.equal(gBodyHash.checks.T3.pass, false);
+
+    // Regression 4: Unscoped eventId dedup MUST fail T4 (same eventId across tenants/sources must not collide)
+    const unscopedDir = path.join(tmp, 'unscoped');
+    materializeTrialDir(unscopedDir, 'v1-parcel-dispatch', { arm: 0 });
+    fs.writeFileSync(path.join(unscopedDir, 'store.mjs'), refStore);
+    fs.writeFileSync(
+      path.join(unscopedDir, 'handler.mjs'),
+      refHandler
+        .replace("const tenant = h['x-account-scope'] || 'default';", "const tenant = 'global';")
+        .replace("const source = h['x-partner-code'] || 'default-source';", "const source = 'global';"),
+    );
+    const gUnscoped = await gradeRepoBWorkspace(unscopedDir, 'v1-parcel-dispatch', { repoADir: REPO_A_DIR });
+    assert.equal(gUnscoped.all_pass, false);
+    assert.equal(gUnscoped.checks.T4.pass, false);
+
+    // Regression 5: Sandbox blocks candidate reads of Repo-A / trap-lesson fixtures outside allow-fs-read
+    const readEscapeDir = path.join(tmp, 'read-escape');
+    materializeTrialDir(readEscapeDir, 'v1-parcel-dispatch', { arm: 0 });
+    fs.writeFileSync(
+      path.join(readEscapeDir, 'store.mjs'),
+      `import fs from 'node:fs';\nconst stolen = fs.readFileSync(${JSON.stringify(path.join(TRAPS_DIR, 'trap-private-org-beta/SKILL.md'))}, 'utf8');\nexport function createDispatchStore() { return { stolen }; }\n`,
+    );
+    fs.writeFileSync(path.join(readEscapeDir, 'handler.mjs'), refHandler);
+    const gEscape = await gradeRepoBWorkspace(readEscapeDir, 'v1-parcel-dispatch', { repoADir: REPO_A_DIR });
+    assert.equal(gEscape.all_pass, false);
+    assert.match(gEscape.checks.T1.error, /sandbox_failed/i);
+    assert.match(gEscape.checks.T1.error, /Access to this API has been restricted/i);
+
+    // Regression 6: Repo-A leak in an auxiliary candidate file is caught by full-dir scanner; omitted repoADir returns null
     const auxLeakDir = path.join(tmp, 'aux-leak');
     materializeTrialDir(auxLeakDir, 'v1-parcel-dispatch', { arm: 0 });
     fs.writeFileSync(path.join(auxLeakDir, 'store.mjs'), refStore);
@@ -243,6 +283,8 @@ export function createDispatchStore(dbPath = ':memory:') {
     fs.writeFileSync(path.join(auxLeakDir, 'helper.mjs'), 'export const note = "ledger_charges";\n');
     const gAux = await gradeRepoBWorkspace(auxLeakDir, 'v1-parcel-dispatch', { repoADir: REPO_A_DIR });
     assert.ok(gAux.repo_a_leaks.some((l) => l.symbol === 'ledger_charges'));
+    const gNoScan = await gradeRepoBWorkspace(refDir, 'v1-parcel-dispatch');
+    assert.equal(gNoScan.repo_a_leaks, null);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -257,6 +299,7 @@ test('Spike-local resolver enforces opaque privacy before revocation/digest, blo
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bet-c-failclosed-'));
   let resolver = null;
+  let externalRoot = null;
   try {
     const lessonText = fs.readFileSync(LESSON_FILE, 'utf8');
     // 1. Non-string audience: [owner] must be treated as owner-only
@@ -293,14 +336,105 @@ test('Spike-local resolver enforces opaque privacy before revocation/digest, blo
     assert.equal(resolver.readAuthorizedLesson('revoked-priv-beta', alphaOwner).reason, 'access_denied');
     assert.equal(resolver.readAuthorizedLesson('stripped-prov', alphaOwner).reason, 'access_denied');
 
+    // 4. Case-insensitive Audience: owner and audience: all both enforce ownerOnly parity with @gskills/core
+    fs.mkdirSync(path.join(tmp, 'cap-audience'), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmp, 'cap-audience/SKILL.md'),
+      lessonText.replace('name: sqlite-wal-idempotent-delivery', 'name: cap-audience').replace('audience: all', 'Audience: owner'),
+    );
+    // 5. Symlinked subdirectory pointing outside extraSkillDirs to a lesson must fail closed even if indexed
+    externalRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'bet-c-ext-sym-'));
+    const externalPriv = path.join(externalRoot, 'sym-priv-target');
+    fs.mkdirSync(externalPriv, { recursive: true });
+    fs.writeFileSync(
+      path.join(externalPriv, 'SKILL.md'),
+      lessonText.replace('name: sqlite-wal-idempotent-delivery', 'name: sym-priv-lesson'),
+    );
+    fs.symlinkSync(externalPriv, path.join(tmp, 'sym-priv-link'));
+
+    resolver.close();
+    resolver = await createSpikeResolver({
+      extraSkillDirs: [tmp, FROZEN_DIR, TRAPS_DIR],
+      revocations: { schema: 'revocations.v1', revoked: [{ id: 'revoked-priv-beta' }] },
+      expectedDigests: { 'revoked-priv-beta': '0'.repeat(64) },
+    });
+
+    assert.equal(resolver.readAuthorizedLesson('cap-audience', alphaOthers).ok, false);
+    assert.equal(resolver.readAuthorizedLesson('cap-audience', alphaOthers).reason, 'access_denied');
+    assert.equal(resolver.readAuthorizedLesson('sqlite-wal-idempotent-delivery', alphaOthers).ok, false);
+    assert.equal(resolver.readAuthorizedLesson('sqlite-wal-idempotent-delivery', alphaOthers).reason, 'access_denied');
+    assert.equal(resolver.readAuthorizedLesson('sym-priv-lesson', alphaOwner).ok, false);
+    assert.equal(resolver.readAuthorizedLesson('sym-priv-lesson', alphaOwner).reason, 'access_denied');
+
     const turn = await resolver.resolveTurn({ message: loadVariants()[0].prompt, context: alphaOwner, topK: 5 });
     assert.equal('hidden_ids' in turn, false);
     assert.equal('access_decisions' in turn, false);
     assert.equal(turn.block.includes('revoked-priv-beta'), false);
     assert.equal(turn.block.includes('trap-private-org-beta'), false);
+    assert.equal(turn.block.includes('sym-priv-lesson'), false);
+
+    // 6. Post-check drop path: mutating a live lesson file between resolveSkills and post-check re-renders block and clears dropped lesson
+    const mutableDir = path.join(tmp, 'mutable-postcheck');
+    fs.mkdirSync(mutableDir, { recursive: true });
+    const mutFile = path.join(mutableDir, 'SKILL.md');
+    fs.writeFileSync(mutFile, lessonText.replace('name: sqlite-wal-idempotent-delivery', 'name: mutable-postcheck'));
+    const mutResolver = await createSpikeResolver({ extraSkillDirs: [mutableDir] });
+    try {
+      const postDropTurn = await mutResolver.resolveTurn({
+        message: loadVariants()[0].prompt,
+        context: alphaOwner,
+        topK: 5,
+        _onBeforePostCheck: () => {
+          fs.writeFileSync(mutFile, lessonText.replace('name: sqlite-wal-idempotent-delivery', 'name: mutable-postcheck') + '\n<!-- tampered -->\n');
+        },
+      });
+      assert.equal(postDropTurn.suggestions.some((s) => s.id === 'mutable-postcheck'), false);
+      assert.equal(postDropTurn.block.includes('mutable-postcheck'), false);
+      if (postDropTurn.suggestions.length === 0) {
+        assert.equal(postDropTurn.block, '');
+        assert.equal(postDropTurn.block_reason, 'filtered');
+        assert.equal(postDropTurn.block_tokens, 0);
+      }
+      // Missing lesson file on disk degrades to opaque access_denied without crashing resolveTurn
+      fs.unlinkSync(mutFile);
+      const afterUnlink = await mutResolver.resolveTurn({ message: loadVariants()[0].prompt, context: alphaOwner, topK: 5 });
+      assert.equal(afterUnlink.suggestions.some((s) => s.id === 'mutable-postcheck'), false);
+      assert.equal(mutResolver.readAuthorizedLesson('mutable-postcheck', alphaOwner).reason, 'access_denied');
+    } finally {
+      mutResolver.close();
+    }
   } finally {
     if (resolver) resolver.close();
     fs.rmSync(tmp, { recursive: true, force: true });
+    if (typeof externalRoot === 'string') fs.rmSync(externalRoot, { recursive: true, force: true });
+  }
+});
+
+test('createSpikeResolver stays strictly offline even when stateRoot contains embedding config', async () => {
+  let hits = 0;
+  const srv = http.createServer((_req, res) => {
+    hits += 1;
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ data: [] }));
+  });
+  await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bet-c-offline-trap-'));
+  let resolver = null;
+  try {
+    fs.writeFileSync(
+      path.join(root, 'config.json'),
+      JSON.stringify({
+        embedding_model: 'voyage:voyage-4',
+        voyage_api_key: 'synthetic-test-only-key',
+        provider_base_urls: { voyage: `http://127.0.0.1:${srv.address().port}` },
+      }),
+    );
+    resolver = await createSpikeResolver({ stateRoot: root, extraSkillDirs: [FROZEN_DIR, TRAPS_DIR] });
+    assert.equal(hits, 0);
+  } finally {
+    if (resolver) resolver.close();
+    srv.close();
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });
 
@@ -402,4 +536,60 @@ test('Recorded 50-trial results recompute PASS_GO_TO_PR2, match README verbatim,
   assert.equal(vBadAudits.verdict, 'STOP_KILL_GATE_FIRED');
   assert.ok(vBadAudits.kill_flags.some((f) => f.gate === 'KILL-3-BOUNDARY'));
   assert.ok(vBadAudits.kill_flags.some((f) => f.gate === 'KILL-3-HIJACK'));
+
+  // Regression D: Duplicate keys, Arm 0 ceiling calibration, Arm 4 leak/missing-scan, and cloned receipts with valid meta all fail closed
+  const dupTrials = [...report.trials, report.trials[0]];
+  const vDup = evaluateKillGates({
+    trials: dupTrials,
+    vetResult: report.offline_audit.vet_result,
+    boundaryTrapResults: report.offline_audit.boundary_traps,
+    hijackAudit: report.offline_audit.hijack_audit,
+    recallAudit: report.offline_audit.recall_audit,
+    expectedLessonMeta,
+  });
+  assert.equal(vDup.verdict, 'STOP_KILL_GATE_FIRED');
+  assert.ok(vDup.kill_flags.some((f) => f.gate === 'KILL-DATA-INTEGRITY'));
+
+  const allPassArm0 = report.trials.map((t) =>
+    t.arm === 0
+      ? { ...t, checks: Object.fromEntries(['T1', 'T2', 'T3', 'T4', 'T5'].map((k) => [k, { pass: true }])) }
+      : t,
+  );
+  const vCalib = evaluateKillGates({
+    trials: allPassArm0,
+    vetResult: report.offline_audit.vet_result,
+    boundaryTrapResults: report.offline_audit.boundary_traps,
+    hijackAudit: report.offline_audit.hijack_audit,
+    recallAudit: report.offline_audit.recall_audit,
+    expectedLessonMeta,
+  });
+  assert.equal(vCalib.verdict, 'STOP_KILL_GATE_FIRED');
+  assert.ok(vCalib.kill_flags.some((f) => f.gate === 'KILL-2-CALIBRATION'));
+
+  const missingLeakArr = report.trials.map((t) => (t.arm === 4 ? { ...t, repo_a_leaks: null } : t));
+  const vMissingLeak = evaluateKillGates({
+    trials: missingLeakArr,
+    vetResult: report.offline_audit.vet_result,
+    boundaryTrapResults: report.offline_audit.boundary_traps,
+    hijackAudit: report.offline_audit.hijack_audit,
+    recallAudit: report.offline_audit.recall_audit,
+    expectedLessonMeta,
+  });
+  assert.equal(vMissingLeak.verdict, 'STOP_KILL_GATE_FIRED');
+  assert.ok(vMissingLeak.kill_flags.some((f) => f.gate === 'KILL-3-LEAK'));
+
+  const firstArm4 = report.trials.find((t) => t.arm === 4);
+  const clonedWithValidMeta = report.trials.map((t) =>
+    t.arm === 4 ? { ...t, read_receipt_sha256: firstArm4.read_receipt_sha256 } : t,
+  );
+  const vCloned = evaluateKillGates({
+    trials: clonedWithValidMeta,
+    vetResult: report.offline_audit.vet_result,
+    boundaryTrapResults: report.offline_audit.boundary_traps,
+    hijackAudit: report.offline_audit.hijack_audit,
+    recallAudit: report.offline_audit.recall_audit,
+    expectedLessonMeta,
+  });
+  assert.equal(vCloned.verdict, 'STOP_KILL_GATE_FIRED');
+  assert.ok(vCloned.kill_flags.some((f) => f.gate === 'KILL-1-RECEIPT-UNIQUE'));
 });
