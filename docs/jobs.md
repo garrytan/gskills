@@ -352,7 +352,7 @@ gskills add research-workflows
 
 Say something like: "Turn today's PRs, CI reruns, telemetry, and customer feedback into a product brief separating NOW, DAILY, and Friday Pacific WEEKLY triage."
 
-- **Skill:** [product-brief](../skills/product-brief/SKILL.md), in the writing set. Turn PR, CI, deploy, QA, telemetry, and user-feedback streams into concise, deeply human product briefs: separate work priority from notification timing, surface real user...
+- **Skill:** [product-brief](../skills/product-brief/SKILL.md), in the writing set. Distill activity streams into concise, deeply human product-first briefs: separate work priority from notification timing, surface real user outcomes, regressions, discoveries,...
 - **Works:** standalone (no GBrain needed; included in a default 110-skill standalone install).
 - **It needs:** Your engineering activity stream (PRs, CI runs, releases, QA checks, telemetry, or customer feedback). Works standalone with zero GBrain, credentials, daemons, or external dependencies; reads optional GStack landing-report receipts when available.
 - **Saves to your brain:** no.

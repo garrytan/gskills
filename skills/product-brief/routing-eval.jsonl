@@ -15,3 +15,9 @@
 {"intent":"Thanks, got it!","expected_skill":null}
 {"intent":"What is the time complexity of binary search?","expected_skill":null}
 {"intent":"Can you explain the difference between TCP and UDP?","expected_skill":null}
+{"intent":"debug why CI is failing on my PR","expected_skill":"code-pr"}
+{"intent":"merge my PR after CI passes","expected_skill":"code-pr"}
+{"intent":"rerun the flaky CI job on PR #42","expected_skill":null}
+{"intent":"check the QA test results for this release","expected_skill":null}
+{"intent":"write a unit test for the telemetry logger","expected_skill":null}
+{"intent":"my Playwright test is flaky in CI, help me stabilize it","expected_skill":null}
