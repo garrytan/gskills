@@ -475,6 +475,39 @@ describe('outbound firewall: shipped privacy-check composition and 5 grammar-fre
     expect(validateSourceUrl('https://docs.vendor.dev/search?q=why%3Ftoken').ok).toBe(true);
     expect(redactUrlForError('https://firebasestorage.googleapis.com/v0/b/myproj/o/' + capTok + '%2Fmy%20report.pdf')).toBe('https://firebasestorage.googleapis.com/[redacted]');
 
+    // Pass 8 regressions: fail-closed URL budget/nesting cap, quoted #/;/, & backtick secrets, and multi-pair Cookie/Set-Cookie headers
+    const q33 = 'https://example.com/r?' + Array.from({ length: 33 }, (_, i) => 'u' + i + '=https://example.org/' + i).join('&') + '&real=http://' + privLoop + '/admin';
+    const d5 = 'https://a.example.com?u=https://b.example.com?u=https://c.example.com?u=https://d.example.com?u=https://e.example.com?u=http://' + privLoop + '/admin';
+    for (const badLine of [
+      Array.from({ length: 35 }, (_, i) => 'https://example.com/p' + i).join(',') + ',http://' + privLoop + '/admin',
+      q33,
+      d5,
+      'DB_PASSWORD="' + mk('my#Secret', 'Pass99') + '"',
+      'API_KEY="' + mk('ab;cd', '12a34b56c78dEF') + '"',
+      'WEBHOOK_SECRET="' + mk('v1,', synHdrTok) + '"',
+      "WEBHOOK_SECRET='" + mk('v1,', synHdrTok) + "'",
+      'const API_KEY = `' + synHdrTok + '`;',
+      'Authorization: `Basic ' + synBasic + '`',
+      'Authorization: `Bearer ' + mk('AbCd1234', 'EfGh5678') + '`',
+      'Cookie: session_id=' + synHdrTok,
+      'Cookie: id=42; connect.sid=s%3A' + synHdrTok,
+      'curl -H "Cookie: a=1" -H "Cookie: sid=' + synHdrTok + '" https://api.example.com',
+      'Cookie: a=1; session="' + synHdrTok + '"',
+      'Set-Cookie: sid=' + synHdrTok + '; Path=/; HttpOnly; Secure',
+    ]) {
+      expect(scanProposalText(badLine).ok, badLine).toBe(false);
+    }
+    expect(validateSourceUrl(q33).ok).toBe(false);
+    expect(validateSourceUrl(d5).ok).toBe(false);
+    for (const okLine of [
+      mk('Set-Cook', 'ie: theme=dark; Path=/; Expires=Wed, 21 Oct 2026 07:28:00 GMT; Domain=docs.example.com; SameSite=Strict'),
+      mk('Cookie: id=42; session_', 'id=example_session_123'),
+      'const API_KEY = `${process.env.API_KEY}`;',
+      'const API_KEY = "Enter your API key here";',
+    ]) {
+      expect(scanProposalText(okLine).ok, okLine).toBe(true);
+    }
+
     // Symlinked private/ directory fails closed
     const dir = testDir('fw-priv-sym');
     const target = testDir('fw-priv-tgt');
