@@ -282,6 +282,60 @@ describe('outbound firewall: shipped privacy-check composition and 5 grammar-fre
     // gstack-timing-ok: verifies O(N) non-quadratic bound on 5000 glued schemes
     expect(performance.now() - t0).toBeLessThan(1000);
 
+    // Pass 3 regressions: underscore hostnames, pipe/brace URLs, glued (/[ / = host suffixes, RFC 6874 IPv6 zone-IDs,
+    // valueless/key query capability tokens, SIIT/6to4/deprecated IPv6, and dotted .internal.* false-positive guard
+    const privImds = ip4(169, 254, 169, 254);
+    const privLoop = ip4(127, 0, 0, 1);
+    const fakeMail = ['alice', 'corp-example.io'].join('@');
+    for (const s of [
+      'https://' + 'my_service' + '.' + 'local/admin',
+      'https://dev_box.localhost:8080/secret',
+      'https://my_bucket.s3.amazonaws.com/private.pdf?X-Amz-Signature=deadbeef1234567890&X-Amz-Credential=AKIA',
+      'https://team_docs.vendor.dev/s/' + capTok,
+      'wss://rt_prod.vendor.dev/s/' + capTok,
+      'https://alice_admin@my_host.vendor.dev/secret',
+      'https://alice_bob@' + privLoop + ',foo',
+      'http://dev.' + 'local[1]',
+      'http://localhost[1]',
+      'http://' + privLoop + '(local)',
+      'http://' + privImds + '(imds)',
+      'http://localhost:8080(dev)',
+      'http://[::1](local)',
+      'http://[::1][1]',
+      'http://[::1]:8080(dev)',
+      'http://' + privLoop + '=foo',
+      'http://[::1]=foo',
+      'http://[fe80::1%25eth0]/',
+      'https://api.vendor.dev/v1?fields=id|name&X-Amz-Signature=deadbeef',
+      'https://api.vendor.dev/v1?query={job=api}&api_key=live9876543210',
+      'https://api.vendor.dev/share/a|b/' + capTok,
+      '|https://api.vendor.dev/s/' + capTok + '|next|',
+      '[a](https://api.vendor.dev/path?q=' + capTok + ')(https://example.com)',
+      'https://api.vendor.dev/v1?fields=id|name&email=' + encodeURIComponent(fakeMail),
+      'https://api.vendor.dev/v1?fields=id|name&next=' + encodeURIComponent('http://' + privLoop + '/admin'),
+      'https://hooks.vendor.dev/run?' + capTok,
+      'https://hooks.vendor.dev/run?' + capTok + '=1',
+      'http://[::ffff:0:' + privLoop + ']/',
+      'http://[::ffff:0:' + privImds + ']/',
+      'http://[::' + privLoop + ']/',
+      'http://[2002:7f00:0001::1]/',
+      'http://[fec0::1]/',
+      'http://[ff02::1]/',
+    ]) {
+      expect(scanProposalText(s).ok, s).toBe(false);
+    }
+    expect(scanProposalText('https://app_v2.vendor.dev/doc?q=%61%63%6d%65%2d%73%65%63%72%65%74', { denylist: ['acme-secret'] }).ok).toBe(false);
+    expect(validateSourceUrl('https://proxy_1.vendor.dev/r?u=' + encodeURIComponent('https://' + privImds + '/latest')).ok).toBe(false);
+    expect(validateSourceUrl('https://api.vendor.dev/v1?fields=id|name&next=' + encodeURIComponent('http://' + privLoop + '/admin')).ok).toBe(false);
+    expect(validateSourceUrl('https://api.vendor.dev/v1?fields=id|name&email=' + encodeURIComponent(fakeMail)).ok).toBe(false);
+    expect(isPrivateHostname('0:0:0:0:0:ffff:' + privLoop)).toBe(true);
+    expect(isPrivateHostname('0:0:0:0:0:ffff:7f00:1')).toBe(true);
+    expect(isPrivateHostname('2002:0808:0808::1')).toBe(false);
+    expect(isPrivateHostname('::ffff:0:' + ip4(8, 8, 8, 8))).toBe(false);
+    expect(scanProposalText('https://localhost_guide.example.com/page').ok).toBe(true);
+    expect(scanProposalText('See pkg.' + 'internal.js and sun.misc.' + 'internal.Unsafe for details.').ok).toBe(true);
+    expect(scanProposalText('Connect to app.' + 'corp.' + 'internal.').ok).toBe(false);
+
     // Symlinked private/ directory fails closed
     const dir = testDir('fw-priv-sym');
     const target = testDir('fw-priv-tgt');
