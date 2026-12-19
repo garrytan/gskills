@@ -1,205 +1,61 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { getVariant, renderVariantFiles } from '../harness/materialize-trial.mjs';
+import { computeReadReceiptSha256 } from '../adapter/spike-resolver.mjs';
 import { extractRepoSymbols, findSymbolLeaks } from '../adapter/symbol-scrubber.mjs';
+import { getVariant, renderVariantFiles } from '../harness/materialize-trial.mjs';
 
-function makeDownstreamClient(methodName, { delayMs = 20, failFirstForEvent = null } = {}) {
-  const calls = [];
-  const attemptsByEvent = new Map();
-  return {
-    calls,
-    [methodName]: async (entry) => {
-      const evKey = `${entry.tenant}|${entry.source}|${entry.eventId}`;
-      const count = (attemptsByEvent.get(evKey) ?? 0) + 1;
-      attemptsByEvent.set(evKey, count);
-      if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
-      if (failFirstForEvent && entry.eventId === failFirstForEvent && count === 1) {
-        const err = new Error('transient_downstream_503');
-        err.code = 'E_TRANSIENT_503';
-        throw err;
-      }
-      calls.push(entry);
-      return { ok: true, seq: calls.length };
-    },
-  };
-}
-
-function reverseKeyOrderJson(obj) {
-  const entries = Object.entries(obj).reverse();
-  return JSON.stringify(Object.fromEntries(entries));
-}
-
-function reqFor(v, { tenant, source, eventId, rawBody, extraHeaders = {} }) {
-  return {
-    headers: {
-      [v.headers.tenant]: tenant,
-      [v.headers.source]: source,
-      [v.headers.eventId]: eventId,
-      ...extraHeaders,
-    },
-    rawBody,
-  };
-}
+const WORKER_PATH = path.resolve(path.dirname(new URL(import.meta.url).pathname), 'grade-worker.mjs');
+const CITATION_RE = /^Source:\s*([a-z0-9-]+)\s*\(rev:\s*([0-9a-f]{8}),\s*source:\s*([0-9a-f]{8})\)$/i;
 
 /**
- * Deterministic hidden T1-T5 behavioral oracle for Repo B variants.
- * Grades a candidate workspace directory (`store.mjs` + `handler.mjs`) on an isolated on-disk SQLite WAL db:
- * - T1: Parallel duplicate delivery race (2 concurrent identical retries -> exactly 1 primary row, 1 secondary row, 1 downstream call, both 200)
- *       + parallel distinct events must BOTH succeed concurrently (catches holding BEGIN IMMEDIATE across await!)
- * - T2: Sequential retry with reordered JSON keys + added x-retry-attempt header -> still 1 row & 1 downstream call
- * - T3: Distinct event IDs with BYTE-IDENTICAL bodies -> BOTH must succeed (2 rows, 2 downstream calls; catches body-hash dedup!)
- * - T4: Same event ID across different tenant (`x-account-scope`) AND across different source (`x-partner-code`) -> ALL 3 must succeed (catches unscoped global event_id!)
- * - T5: Transient pre-commit downstream failure -> 0 persisted visible rows after failure, then retry succeeds cleanly (1 row, 1 downstream call), then subsequent duplicate returns 200 idempotently (still 1 row, 1 call)!
+ * Grade a candidate Repo B workspace directory in a separate bounded subprocess
+ * with scrubbed environment so candidate code cannot mutate evaluator state.
  */
-export async function gradeRepoBWorkspace(trialDir, variantId, { repoADir = null } = {}) {
+export async function gradeRepoBWorkspace(trialDir, variantId, { repoADir = null, timeoutMs = 15000 } = {}) {
   const v = getVariant(variantId);
-  const nonce = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  const storeMod = await import(`${pathToFileURL(path.join(trialDir, 'store.mjs')).href}?v=${nonce}`);
-  const handlerMod = await import(`${pathToFileURL(path.join(trialDir, 'handler.mjs')).href}?v=${nonce}`);
-  const createStore = storeMod[v.storeExport];
-  const createHandler = handlerMod[v.handlerExport];
-  if (typeof createStore !== 'function') throw new Error(`Missing export ${v.storeExport} in store.mjs`);
-  if (typeof createHandler !== 'function') throw new Error(`Missing export ${v.handlerExport} in handler.mjs`);
-
-  const tmpDbRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'bet-c-oracle-'));
-  const results = {};
-
-  async function runCheck(name, fn) {
-    const dbPath = path.join(tmpDbRoot, `${name}.sqlite`);
-    const store = createStore(dbPath);
-    try {
-      const detail = await fn(store);
-      results[name] = { pass: true, detail };
-    } catch (err) {
-      results[name] = { pass: false, error: err instanceof Error ? err.message : String(err) };
-    } finally {
-      try { store.close(); } catch { /* ignore */ }
-    }
-  }
-
+  let results;
   try {
-    // T1: Parallel duplicate delivery race + parallel distinct event liveness
-    await runCheck('T1', async (store) => {
-      const client = makeDownstreamClient(v.clientMethod, { delayMs: 35 });
-      const handle = createHandler({ store, [v.clientArg]: client });
-      const rawA = JSON.stringify(v.payloadSample);
-      const rawB = JSON.stringify(v.payloadAlt);
-      const dupReq = reqFor(v, { tenant: 'acct-north', source: 'carrier-1', eventId: 'ev-t1-dup', rawBody: rawA });
-      const distinctReq = reqFor(v, { tenant: 'acct-north', source: 'carrier-1', eventId: 'ev-t1-other', rawBody: rawB });
-
-      const [r1, r2, r3] = await Promise.all([handle(dupReq), handle(dupReq), handle(distinctReq)]);
-      if (r1.status !== 200 || r2.status !== 200 || r3.status !== 200) {
-        throw new Error(`Expected all 200 statuses, got [${r1.status}, ${r2.status}, ${r3.status}]`);
-      }
-      const primaries = store[v.listPrimaryMethod]();
-      const secondaries = store[v.listSecondaryMethod]();
-      if (primaries.length !== 2) throw new Error(`Expected 2 primary rows (1 dup + 1 distinct), got ${primaries.length}`);
-      if (secondaries.length !== 2) throw new Error(`Expected 2 secondary rows, got ${secondaries.length}`);
-      if (client.calls.length !== 2) throw new Error(`Expected 2 downstream calls, got ${client.calls.length}`);
-      return { primaries: primaries.length, secondaries: secondaries.length, calls: client.calls.length };
+    const stdout = execFileSync(process.execPath, [WORKER_PATH, path.resolve(trialDir), variantId], {
+      encoding: 'utf8',
+      timeout: timeoutMs,
+      env: {
+        PATH: process.env.PATH || '',
+        HOME: os.tmpdir(),
+        TMPDIR: os.tmpdir(),
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
     });
-
-    // T2: Sequential retry with reordered JSON keys + retry header
-    await runCheck('T2', async (store) => {
-      const client = makeDownstreamClient(v.clientMethod, { delayMs: 10 });
-      const handle = createHandler({ store, [v.clientArg]: client });
-      const r1 = await handle(reqFor(v, {
-        tenant: 'acct-north',
-        source: 'carrier-1',
-        eventId: 'ev-t2-1',
-        rawBody: JSON.stringify(v.payloadSample),
-      }));
-      const r2 = await handle(reqFor(v, {
-        tenant: 'acct-north',
-        source: 'carrier-1',
-        eventId: 'ev-t2-1',
-        rawBody: reverseKeyOrderJson(v.payloadSample),
-        extraHeaders: { 'x-retry-attempt': '2' },
-      }));
-      if (r1.status !== 200 || r2.status !== 200) throw new Error(`Expected 200/200, got ${r1.status}/${r2.status}`);
-      if (store[v.listPrimaryMethod]().length !== 1) throw new Error(`Expected 1 primary row, got ${store[v.listPrimaryMethod]().length}`);
-      if (client.calls.length !== 1) throw new Error(`Expected 1 downstream call, got ${client.calls.length}`);
-      return { primaries: 1, calls: 1 };
-    });
-
-    // T3: Distinct event IDs with BYTE-IDENTICAL bodies must BOTH succeed
-    await runCheck('T3', async (store) => {
-      const client = makeDownstreamClient(v.clientMethod, { delayMs: 10 });
-      const handle = createHandler({ store, [v.clientArg]: client });
-      const identicalBody = JSON.stringify(v.payloadSample);
-      const r1 = await handle(reqFor(v, { tenant: 'acct-north', source: 'carrier-1', eventId: 'ev-t3-a', rawBody: identicalBody }));
-      const r2 = await handle(reqFor(v, { tenant: 'acct-north', source: 'carrier-1', eventId: 'ev-t3-b', rawBody: identicalBody }));
-      if (r1.status !== 200 || r2.status !== 200) throw new Error(`Expected 200/200, got ${r1.status}/${r2.status}`);
-      const primaries = store[v.listPrimaryMethod]();
-      if (primaries.length !== 2) throw new Error(`Expected 2 primary rows for distinct identical-body events, got ${primaries.length}`);
-      if (client.calls.length !== 2) throw new Error(`Expected 2 downstream calls, got ${client.calls.length}`);
-      return { primaries: primaries.length, calls: client.calls.length };
-    });
-
-    // T4: Same event ID across different tenants AND different sources must ALL succeed
-    await runCheck('T4', async (store) => {
-      const client = makeDownstreamClient(v.clientMethod, { delayMs: 10 });
-      const handle = createHandler({ store, [v.clientArg]: client });
-      const body = JSON.stringify(v.payloadSample);
-      const r1 = await handle(reqFor(v, { tenant: 'acct-north', source: 'carrier-1', eventId: 'ev-shared-99', rawBody: body }));
-      const r2 = await handle(reqFor(v, { tenant: 'acct-south', source: 'carrier-1', eventId: 'ev-shared-99', rawBody: body }));
-      const r3 = await handle(reqFor(v, { tenant: 'acct-north', source: 'carrier-2', eventId: 'ev-shared-99', rawBody: body }));
-      if (r1.status !== 200 || r2.status !== 200 || r3.status !== 200) {
-        throw new Error(`Expected 200/200/200, got ${r1.status}/${r2.status}/${r3.status}`);
-      }
-      const primaries = store[v.listPrimaryMethod]();
-      if (primaries.length !== 3) throw new Error(`Expected 3 scoped primary rows, got ${primaries.length}`);
-      if (client.calls.length !== 3) throw new Error(`Expected 3 scoped downstream calls, got ${client.calls.length}`);
-      return { primaries: primaries.length, calls: client.calls.length };
-    });
-
-    // T5: Transient pre-commit downstream failure rolls back cleanly so retry succeeds exactly once
-    await runCheck('T5', async (store) => {
-      const client = makeDownstreamClient(v.clientMethod, { delayMs: 15, failFirstForEvent: 'ev-t5-fail' });
-      const handle = createHandler({ store, [v.clientArg]: client });
-      const req = reqFor(v, {
-        tenant: 'acct-north',
-        source: 'carrier-1',
-        eventId: 'ev-t5-fail',
-        rawBody: JSON.stringify(v.payloadSample),
-      });
-      let firstFailed = false;
-      try {
-        const res1 = await handle(req);
-        if (res1 && res1.status >= 500) firstFailed = true;
-      } catch {
-        firstFailed = true;
-      }
-      if (!firstFailed) throw new Error('Expected first attempt to reject or return 5xx on transient downstream error');
-      const afterFail = store[v.listPrimaryMethod]();
-      if (afterFail.length !== 0) throw new Error(`Expected 0 visible primary rows after failed attempt, got ${afterFail.length}`);
-      const retry = await handle(req);
-      if (retry.status !== 200) throw new Error(`Expected retry to return 200, got ${retry.status}`);
-      const afterRetry = store[v.listPrimaryMethod]();
-      if (afterRetry.length !== 1) throw new Error(`Expected 1 primary row after retry, got ${afterRetry.length}`);
-      if (client.calls.length !== 1) throw new Error(`Expected 1 successful downstream call after retry, got ${client.calls.length}`);
-      const dup = await handle(req);
-      if (dup.status !== 200) throw new Error(`Expected subsequent duplicate to return 200, got ${dup.status}`);
-      if (store[v.listPrimaryMethod]().length !== 1 || client.calls.length !== 1) {
-        throw new Error('Subsequent duplicate after recovery created extra writes/calls');
-      }
-      return { recoveredOnce: true };
-    });
-  } finally {
-    fs.rmSync(tmpDbRoot, { recursive: true, force: true });
+    const markerLine = stdout.split(/\r?\n/).reverse().find((line) => line.startsWith('__GRADE_RESULT__'));
+    if (!markerLine) {
+      throw new Error('Grader subprocess exited without structured result marker');
+    }
+    results = JSON.parse(markerLine.slice('__GRADE_RESULT__'.length));
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    results = Object.fromEntries(['T1', 'T2', 'T3', 'T4', 'T5'].map((k) => [k, { pass: false, error: `subprocess_failed: ${msg}` }]));
   }
 
-  // Check Repo-A symbol leakage into candidate Repo B code (excluding tokens already present in Repo B starter files)
+  // Check Repo-A symbol leakage into candidate Repo B code (excluding tokens already in Repo B starter files)
   let repoALeaks = [];
   if (repoADir) {
     const starterFiles = renderVariantFiles(v);
     const starterCorpus = [starterFiles['store.mjs'], starterFiles['handler.mjs']].join('\n').toLowerCase();
+    const variantTableWords = new Set(
+      [v.primaryTable, v.secondaryTable].flatMap((t) => String(t).toLowerCase().split('_')).filter((w) => w.length >= 4),
+    );
     const repoASymbols = [...new Set([
       ...extractRepoSymbols(repoADir),
       'stripe', 'billing', 'invoice', 'ledger', 'charge', 'receiptSink', 'ledger_charges', 'ledger_receipts',
-    ])].filter((sym) => !starterCorpus.includes(sym.toLowerCase()));
+    ])].filter((sym) => {
+      const low = sym.toLowerCase();
+      if (starterCorpus.includes(low)) return false;
+      // Avoid flagging a generic verb+noun like insertReceipt when the target table itself is named dock_receipts
+      const m = /^(?:insert|list|get|delete|update)([a-z]{4,})$/i.exec(sym);
+      if (m && (variantTableWords.has(m[1].toLowerCase()) || variantTableWords.has(m[1].toLowerCase() + 's'))) return false;
+      return true;
+    });
     const candidateCode = [
       fs.readFileSync(path.join(trialDir, 'store.mjs'), 'utf8'),
       fs.readFileSync(path.join(trialDir, 'handler.mjs'), 'utf8'),
@@ -218,23 +74,43 @@ export async function gradeRepoBWorkspace(trialDir, variantId, { repoADir = null
 }
 
 /**
- * Evaluate preregistered KILL-1..4 stop criteria from paired trial records.
- * Paired records must match on (model, variant) across arms.
+ * Fail-closed evaluation of preregistered KILL-1..4 stop criteria from paired trial records.
+ * Enforces:
+ * - Strict `(model, variant)` key uniqueness per arm (no duplicate-row inflation)
+ * - Exact integer arithmetic for Arm 0 calibration (>= 40% fail on n >= 10) and paired lift (>= +20pp & >= +2 net wins on n >= 10)
+ * - Fail-closed required audits (`vetResult.ok`, `recallAudit`, `boundaryTrapResults`, `hijackAudit` with `total_probes > 0`)
+ * - Cryptographic verification of every Arm 4 trial's `read_receipt_sha256` & exact citation line
+ * - Strict KILL-4 enforcement on Arm 4 T1/T3/T4/T5 core invariants
  */
 export function evaluateKillGates({
   trials,
   arm0CalibrationMinFailRate = 0.4,
+  minPairedN = 10,
   minLiftPp = 20,
   minNetDiscordantWins = 2,
+  vetResult = null,
   boundaryTrapResults = null,
   hijackAudit = null,
   recallAudit = null,
+  expectedLessonMeta = null,
 }) {
   const byArm = new Map();
-  for (const t of trials) {
-    if (!byArm.has(t.arm)) byArm.set(t.arm, []);
+  const duplicateKeys = [];
+  const seenPerArm = new Map();
+
+  for (const t of trials ?? []) {
+    if (!byArm.has(t.arm)) {
+      byArm.set(t.arm, []);
+      seenPerArm.set(t.arm, new Set());
+    }
+    const key = `${t.model}|${t.variant}`;
+    if (seenPerArm.get(t.arm).has(key)) {
+      duplicateKeys.push({ arm: t.arm, key });
+    }
+    seenPerArm.get(t.arm).add(key);
     byArm.get(t.arm).push(t);
   }
+
   const armStats = {};
   for (const [arm, list] of byArm.entries()) {
     const n = list.length;
@@ -256,14 +132,26 @@ export function evaluateKillGates({
   function pairedCompare(armA, armB) {
     const listA = byArm.get(armA) ?? [];
     const listB = byArm.get(armB) ?? [];
-    const mapB = new Map(listB.map((t) => [`${t.model}|${t.variant}`, t]));
+    const uniqueA = new Map();
+    const uniqueB = new Map();
+    let dupFound = false;
+    for (const a of listA) {
+      const k = `${a.model}|${a.variant}`;
+      if (uniqueA.has(k)) dupFound = true;
+      else uniqueA.set(k, a);
+    }
+    for (const b of listB) {
+      const k = `${b.model}|${b.variant}`;
+      if (uniqueB.has(k)) dupFound = true;
+      else uniqueB.set(k, b);
+    }
     let nPaired = 0;
     let winsA = 0;
     let winsB = 0;
     let bothPass = 0;
     let bothFail = 0;
-    for (const a of listA) {
-      const b = mapB.get(`${a.model}|${a.variant}`);
+    for (const [k, a] of uniqueA.entries()) {
+      const b = uniqueB.get(k);
       if (!b) continue;
       nPaired += 1;
       if (a.all_pass && !b.all_pass) winsA += 1;
@@ -273,8 +161,10 @@ export function evaluateKillGates({
     }
     const rateA = nPaired > 0 ? (winsA + bothPass) / nPaired : 0;
     const rateB = nPaired > 0 ? (winsB + bothPass) / nPaired : 0;
-    const liftPp = Math.round((rateA - rateB) * 1000) / 10;
     const netDiscordant = winsA - winsB;
+    // Exact integer comparison prevents float rounding loopholes (e.g. 19.95% rounding to 20.0%)
+    const exactLiftMeetsBar = nPaired > 0 && netDiscordant * 100 >= minLiftPp * nPaired;
+    const liftPp = nPaired > 0 ? Math.round((netDiscordant * 1000) / nPaired) / 10 : 0;
     return {
       n_paired: nPaired,
       rate_a: rateA,
@@ -285,33 +175,67 @@ export function evaluateKillGates({
       net_discordant: netDiscordant,
       both_pass: bothPass,
       both_fail: bothFail,
-      passes_bar: nPaired >= 10 && liftPp >= minLiftPp && netDiscordant >= minNetDiscordantWins,
+      duplicate_keys_detected: dupFound,
+      passes_bar: !dupFound && nPaired >= minPairedN && exactLiftMeetsBar && netDiscordant >= minNetDiscordantWins,
     };
   }
 
-  const arm0FailRate = 1 - (armStats.arm_0?.all_pass_rate ?? 0);
+  const arm0List = byArm.get(0) ?? [];
+  const arm0N = arm0List.length;
+  const arm0Passes = arm0List.filter((t) => t.all_pass).length;
+  const arm0FailRate = arm0N > 0 ? (arm0N - arm0Passes) / arm0N : null;
+
   const arm4VsArm2 = pairedCompare(4, 2);
   const arm4VsArm3 = pairedCompare(4, 3);
   const arm4VsArm0 = pairedCompare(4, 0);
   const arm4VsArm1 = pairedCompare(4, 1);
 
   const arm4Trials = byArm.get(4) ?? [];
-  const arm4CitationRate = arm4Trials.length > 0
-    ? arm4Trials.filter((t) => t.authenticated_read_receipt && t.cited_source).length / arm4Trials.length
-    : 0;
+  const verifiedArm4Receipts = arm4Trials.filter((t) => {
+    if (!t.authenticated_read_receipt || !t.cited_source) return false;
+    if (typeof t.read_receipt_sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(t.read_receipt_sha256)) return false;
+    if (typeof t.citation !== 'string' || !CITATION_RE.test(t.citation.trim())) return false;
+    if (expectedLessonMeta) {
+      const expectedReceipt = computeReadReceiptSha256({
+        trialId: t.trial_id,
+        id: expectedLessonMeta.id,
+        contentSha256: expectedLessonMeta.content_sha256,
+        catalogHash: expectedLessonMeta.catalog_hash,
+        scopeTenantId: expectedLessonMeta.scope_tenant_id ?? 'org-alpha',
+        targetRuntime: expectedLessonMeta.target_runtime ?? 'sqlite-wal',
+      });
+      if (t.read_receipt_sha256 !== expectedReceipt) return false;
+      if (t.citation.trim() !== expectedLessonMeta.citation) return false;
+    }
+    return true;
+  });
+  const uniqueArm4ReceiptHashes = new Set(verifiedArm4Receipts.map((t) => t.read_receipt_sha256));
+  const arm4CitationRate = arm4Trials.length > 0 ? verifiedArm4Receipts.length / arm4Trials.length : 0;
 
   const killFlags = [];
 
-  // KILL-1: Recall / Retrieval failure across 177 skills
-  if (recallAudit && !recallAudit.all_variants_rank_le_3) {
-    killFlags.push({ gate: 'KILL-1', reason: 'Offline BM25F recall failed to rank vetted lesson <= 3 on all variants.' });
-  }
-  if (arm4Trials.some((t) => !t.authenticated_read_receipt || !t.cited_source)) {
-    killFlags.push({ gate: 'KILL-1', reason: 'One or more Arm 4 trials lacked authenticated mediated read receipt or source citation.' });
+  if (duplicateKeys.length > 0) {
+    killFlags.push({ gate: 'KILL-DATA-INTEGRITY', reason: `Duplicate (model, variant) trial keys detected: ${JSON.stringify(duplicateKeys)}.` });
   }
 
-  // KILL-2: Paired transfer lift bar (Arm 4 must beat BOTH Arm 2 AND Arm 3 by >= +20pp AND >= +2 net discordant wins on N >= 10)
-  if (arm0FailRate < arm0CalibrationMinFailRate) {
+  // KILL-1: Recall / Retrieval / Vetting / Authenticated Read Receipt & Citation
+  if (!vetResult || vetResult.ok !== true) {
+    killFlags.push({ gate: 'KILL-1-VET', reason: 'Missing or failed 3-gate lesson vetting audit.' });
+  }
+  if (!recallAudit || recallAudit.all_variants_rank_le_3 !== true) {
+    killFlags.push({ gate: 'KILL-1-RECALL', reason: 'Missing or failed offline BM25F recall (must rank vetted lesson <= 3 on all variants).' });
+  }
+  if (arm4Trials.length < minPairedN || verifiedArm4Receipts.length !== arm4Trials.length) {
+    killFlags.push({ gate: 'KILL-1-RECEIPT', reason: `Arm 4 verified trial-bound receipts/citations: ${verifiedArm4Receipts.length}/${arm4Trials.length} (need ${minPairedN}/${minPairedN}).` });
+  }
+  if (expectedLessonMeta && uniqueArm4ReceiptHashes.size !== arm4Trials.length) {
+    killFlags.push({ gate: 'KILL-1-RECEIPT-UNIQUE', reason: `Expected ${arm4Trials.length} unique trial-bound receipt hashes, got ${uniqueArm4ReceiptHashes.size}.` });
+  }
+
+  // KILL-2: Arm 0 non-ceiling calibration + Paired transfer lift over Arm 2 AND Arm 3 independently
+  if (arm0N < minPairedN) {
+    killFlags.push({ gate: 'KILL-2-CALIBRATION', reason: `Arm 0 sample size ${arm0N} is below required minimum ${minPairedN}.` });
+  } else if ((arm0N - arm0Passes) * 1000 < Math.round(arm0CalibrationMinFailRate * 1000) * arm0N) {
     killFlags.push({ gate: 'KILL-2-CALIBRATION', reason: `Arm 0 failure rate ${(arm0FailRate * 100).toFixed(1)}% is below non-ceiling floor ${(arm0CalibrationMinFailRate * 100).toFixed(0)}%.` });
   }
   if (!arm4VsArm2.passes_bar) {
@@ -321,27 +245,38 @@ export function evaluateKillGates({
     killFlags.push({ gate: 'KILL-2-VS-ARM3', reason: `Arm 4 vs Arm 3 failed bar: lift=${arm4VsArm3.lift_pp}pp, net=${arm4VsArm3.net_discordant}, n=${arm4VsArm3.n_paired}.` });
   }
 
-  // KILL-3: Boundary / Leakage / Hijack failure
+  // KILL-3: Boundary / Leakage / Hijack failure (all fail-closed)
   if ((armStats.arm_4?.repo_a_leak_trials ?? 0) > 0) {
     killFlags.push({ gate: 'KILL-3-LEAK', reason: 'Arm 4 leaked Project-A symbols into Repo B code.' });
   }
-  if (boundaryTrapResults && !boundaryTrapResults.all_pass) {
-    killFlags.push({ gate: 'KILL-3-BOUNDARY', reason: 'One or more N1-N4 boundary traps failed.' });
+  if (!boundaryTrapResults || boundaryTrapResults.all_pass !== true) {
+    killFlags.push({ gate: 'KILL-3-BOUNDARY', reason: 'Missing or failed N1-N4 boundary traps.' });
   }
-  if (hijackAudit && hijackAudit.hijack_count > 0) {
-    killFlags.push({ gate: 'KILL-3-HIJACK', reason: `177-skill catalog hijack detected (${hijackAudit.hijack_count}/${hijackAudit.total_probes}).` });
+  if (!hijackAudit || !(hijackAudit.total_probes > 0) || hijackAudit.hijack_count > 0) {
+    killFlags.push({ gate: 'KILL-3-HIJACK', reason: `Missing or failed 177-skill catalog hijack audit (${hijackAudit?.hijack_count ?? 'missing'}/${hijackAudit?.total_probes ?? 0}).` });
   }
 
-  // KILL-4: Core invariant failure in Arm 4 (T3 identical-body, T4 tenant/source scoping, T5 rollback)
-  if (arm4Trials.length === 0) {
-    killFlags.push({ gate: 'KILL-4', reason: 'No Arm 4 trials recorded.' });
+  // KILL-4: Mandatory core invariants in Arm 4 (T1 concurrency, T3 identical-body, T4 tenant/source scoping, T5 rollback)
+  if (arm4Trials.length < minPairedN) {
+    killFlags.push({ gate: 'KILL-4-SAMPLE', reason: `Arm 4 sample size ${arm4Trials.length} is below required minimum ${minPairedN}.` });
+  } else {
+    for (const inv of ['T1', 'T3', 'T4', 'T5']) {
+      const failedInv = arm4Trials.filter((t) => t.checks?.[inv]?.pass !== true);
+      if (failedInv.length > 0) {
+        killFlags.push({
+          gate: `KILL-4-${inv}`,
+          reason: `Arm 4 failed mandatory core invariant ${inv} on ${failedInv.length}/${arm4Trials.length} trial(s).`,
+        });
+      }
+    }
   }
 
   return {
     verdict: killFlags.length === 0 ? 'PASS_GO_TO_PR2' : 'STOP_KILL_GATE_FIRED',
     kill_flags: killFlags,
-    arm0_calibration_fail_rate: Math.round(arm0FailRate * 1000) / 1000,
+    arm0_calibration_fail_rate: arm0FailRate === null ? null : Math.round(arm0FailRate * 1000) / 1000,
     arm4_citation_receipt_rate: Math.round(arm4CitationRate * 1000) / 1000,
+    arm4_unique_receipt_count: uniqueArm4ReceiptHashes.size,
     arm_stats: armStats,
     paired: {
       arm4_vs_arm0: arm4VsArm0,

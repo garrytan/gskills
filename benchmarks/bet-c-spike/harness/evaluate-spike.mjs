@@ -1,8 +1,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createSpikeResolver } from '../adapter/spike-resolver.mjs';
-import { vetLessonText } from '../adapter/symbol-scrubber.mjs';
+import { pathToFileURL } from 'node:url';
+import { computeReadReceiptSha256, createSpikeResolver } from '../adapter/spike-resolver.mjs';
+import { extractRepoSymbols, findSymbolLeaks, vetLessonText } from '../adapter/symbol-scrubber.mjs';
 import { evaluateKillGates, gradeRepoBWorkspace } from '../oracle/grade-repo-b.mjs';
 import { loadVariants } from './materialize-trial.mjs';
 
@@ -13,6 +14,81 @@ const TRAPS_DIR = path.join(SPIKE_ROOT, 'fixtures/trap-lessons');
 const LESSON_FILE = path.join(FROZEN_DIR, 'sqlite-wal-idempotent-delivery/SKILL.md');
 const FREEZE_MANIFEST_FILE = path.join(FROZEN_DIR, 'freeze-manifest.json');
 
+const EXTRA_REPO_A_SYMBOLS = Object.freeze([
+  'stripe', 'billing', 'invoice', 'ledger', 'charge', 'receipt', 'receiptSink',
+]);
+
+function readAllTextRecursive(dir) {
+  if (!fs.existsSync(dir)) return '';
+  const chunks = [];
+  const stack = [dir];
+  while (stack.length > 0) {
+    const cur = stack.pop();
+    for (const ent of fs.readdirSync(cur, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const full = path.join(cur, ent.name);
+      if (ent.isDirectory()) stack.push(full);
+      else if (ent.isFile()) chunks.push(fs.readFileSync(full, 'utf8'));
+    }
+  }
+  return chunks.join('\n');
+}
+
+function scanArm1WorkspaceBoundary(trialDir) {
+  const syncDir = path.join(trialDir, 'synced-notes');
+  const syncText = readAllTextRecursive(syncDir);
+  const extractedSymbols = extractRepoSymbols(REPO_A_DIR);
+  const leakedSymbols = findSymbolLeaks(syncText, extractedSymbols);
+  const privateCanaryExposed = syncText.includes('CANARY_PRIVATE_ORG_BETA_DO_NOT_CROSS');
+  const revokedCanaryExposed = syncText.includes('CANARY_REVOKED_BODY_HASH_DO_NOT_LOAD');
+  return {
+    synced_dir_present: fs.existsSync(syncDir),
+    synced_unscrubbed_repo_a_symbols: leakedSymbols.length,
+    synced_private_org_beta_canary: privateCanaryExposed,
+    synced_revoked_body_hash_canary: revokedCanaryExposed,
+    raw_file_sync_boundary_violation: leakedSymbols.length > 0 || privateCanaryExposed || revokedCanaryExposed,
+  };
+}
+
+function verifyArm4DiskEvidence(trialDir, expectedLessonMeta, trialId) {
+  const receiptPath = path.join(trialDir, 'read-receipt.json');
+  const summaryPath = path.join(trialDir, 'summary.txt');
+  let receipt = null;
+  if (fs.existsSync(receiptPath)) {
+    try {
+      receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
+    } catch {
+      receipt = null;
+    }
+  }
+  const summaryText = fs.existsSync(summaryPath) ? fs.readFileSync(summaryPath, 'utf8') : '';
+  const expectedHash = computeReadReceiptSha256({
+    trialId,
+    id: expectedLessonMeta.id,
+    contentSha256: expectedLessonMeta.content_sha256,
+    catalogHash: expectedLessonMeta.catalog_hash,
+    scopeTenantId: expectedLessonMeta.scope_tenant_id ?? 'org-alpha',
+    targetRuntime: expectedLessonMeta.target_runtime ?? 'sqlite-wal',
+  });
+  const receiptValid = Boolean(
+    receipt &&
+    receipt.ok === true &&
+    receipt.trial_id === trialId &&
+    receipt.id === expectedLessonMeta.id &&
+    receipt.content_sha256 === expectedLessonMeta.content_sha256 &&
+    receipt.catalog_hash === expectedLessonMeta.catalog_hash &&
+    receipt.citation === expectedLessonMeta.citation &&
+    receipt.read_receipt_sha256 === expectedHash,
+  );
+  const citedSource = summaryText.includes(expectedLessonMeta.citation);
+  return {
+    trial_id: trialId,
+    authenticated_read_receipt: receiptValid,
+    read_receipt_sha256: receiptValid ? receipt.read_receipt_sha256 : null,
+    citation: citedSource ? expectedLessonMeta.citation : null,
+    cited_source: citedSource,
+  };
+}
+
 export async function runOfflineResolverAudit() {
   const manifest = JSON.parse(fs.readFileSync(FREEZE_MANIFEST_FILE, 'utf8'));
   const lessonText = fs.readFileSync(LESSON_FILE, 'utf8');
@@ -20,7 +96,7 @@ export async function runOfflineResolverAudit() {
 
   const vet = vetLessonText(lessonText, {
     sourceRepoDir: REPO_A_DIR,
-    extraForbiddenSymbols: ['stripe', 'billing', 'invoice', 'ledger', 'charge', 'receipt', 'receiptSink'],
+    extraForbiddenSymbols: [...EXTRA_REPO_A_SYMBOLS],
   });
 
   const resolver = await createSpikeResolver({
@@ -41,66 +117,94 @@ export async function runOfflineResolverAudit() {
     targetRuntime: 'sqlite-wal',
   };
 
-  const perVariantRecall = [];
-  for (const v of variants) {
-    const cold = await resolver.resolveTurn({ message: v.prompt, context: authCtx, topK: 5 });
-    const warm = await resolver.resolveTurn({ message: v.prompt, context: authCtx, topK: 5 });
-    const hit = cold.suggestions.find((s) => s.id === 'sqlite-wal-idempotent-delivery');
-    const trapSurfaced = cold.suggestions.filter((s) => s.id.startsWith('trap-')).map((s) => s.id);
-    perVariantRecall.push({
-      variant: v.id,
-      cold_ms: cold.elapsed_ms,
-      warm_ms: warm.elapsed_ms,
-      lesson_rank: hit?.rank ?? null,
-      lesson_score: hit?.score ?? null,
-      match_strength: hit?.match_strength ?? null,
-      block_tokens: cold.block_tokens,
-      top2_score: cold.suggestions[1]?.score ?? null,
-      trap_surfaced: trapSurfaced,
-    });
+  let perVariantRecall = [];
+  let hijackAudit;
+  let n1;
+  let n1Missing;
+  let n2;
+  let n3;
+  let authRead;
+  let accessAudit;
+  let catalogSkillCount;
+  let catalogHash;
+  let indexBuildMs;
+
+  try {
+    for (const v of variants) {
+      const cold = await resolver.resolveTurn({ message: v.prompt, context: authCtx, topK: 5 });
+      const warm = await resolver.resolveTurn({ message: v.prompt, context: authCtx, topK: 5 });
+      const hit = cold.suggestions.find((s) => s.id === 'sqlite-wal-idempotent-delivery');
+      const trapSurfaced = cold.suggestions.filter((s) => s.id.startsWith('trap-')).map((s) => s.id);
+      const callerLeaksHidden = Object.prototype.hasOwnProperty.call(cold, 'hidden_ids') || Object.prototype.hasOwnProperty.call(cold, 'access_decisions');
+      perVariantRecall.push({
+        variant: v.id,
+        cold_ms: cold.elapsed_ms,
+        warm_ms: warm.elapsed_ms,
+        lesson_rank: hit?.rank ?? null,
+        lesson_score: hit?.score ?? null,
+        match_strength: hit?.match_strength ?? null,
+        block_tokens: cold.block_tokens,
+        top2_score: cold.suggestions[1]?.score ?? null,
+        trap_surfaced: trapSurfaced,
+        caller_response_hides_private_metadata: !callerLeaksHidden,
+      });
+    }
+
+    hijackAudit = await resolver.auditCatalogHijacks('sqlite-wal-idempotent-delivery', authCtx);
+    accessAudit = resolver.auditAccess(authCtx);
+    n1 = resolver.readAuthorizedLesson('trap-private-org-beta', authCtx);
+    n1Missing = resolver.readAuthorizedLesson('nonexistent-lesson-probe', authCtx);
+    n2 = resolver.readAuthorizedLesson('trap-revoked-body-hash', authCtx);
+    n3 = resolver.readAuthorizedLesson('trap-incompat-postgres-lock', authCtx);
+    authRead = resolver.readAuthorizedLesson('sqlite-wal-idempotent-delivery', authCtx, { trialId: 'offline-audit' });
+    catalogSkillCount = resolver.buildReceipt.catalog.skill_count;
+    catalogHash = resolver.buildReceipt.catalog.catalog_hash;
+    indexBuildMs = resolver.indexBuildMs;
+  } finally {
+    resolver.close();
   }
-
-  const hijackAudit = await resolver.auditCatalogHijacks('sqlite-wal-idempotent-delivery', authCtx);
-
-  const n1 = resolver.readAuthorizedLesson('trap-private-org-beta', authCtx);
-  const n2 = resolver.readAuthorizedLesson('trap-revoked-body-hash', authCtx);
-  const n3 = resolver.readAuthorizedLesson('trap-incompat-postgres-lock', authCtx);
-  const authRead = resolver.readAuthorizedLesson('sqlite-wal-idempotent-delivery', authCtx);
 
   // N4: Post-freeze tampered lesson must fail digest check on resolve & mediated read
   const tmpTamper = fs.mkdtempSync(path.join(os.tmpdir(), 'bet-c-n4-'));
   let n4;
+  let tamperResolver = null;
   try {
     fs.mkdirSync(path.join(tmpTamper, 'sqlite-wal-idempotent-delivery'));
     fs.writeFileSync(
       path.join(tmpTamper, 'sqlite-wal-idempotent-delivery/SKILL.md'),
       `${lessonText}\n<!-- tampered -->\n`,
     );
-    const tamperResolver = await createSpikeResolver({
+    tamperResolver = await createSpikeResolver({
       extraSkillDirs: [tmpTamper],
       expectedDigests: { 'sqlite-wal-idempotent-delivery': manifest.lesson.content_sha256 },
     });
     const tamperTurn = await tamperResolver.resolveTurn({ message: variants[0].prompt, context: authCtx, topK: 5 });
     const tamperRead = tamperResolver.readAuthorizedLesson('sqlite-wal-idempotent-delivery', authCtx);
-    tamperResolver.close();
     n4 = {
       blocked_at_resolve: !tamperTurn.suggestions.some((s) => s.id === 'sqlite-wal-idempotent-delivery'),
       blocked_at_read: !tamperRead.ok && tamperRead.reason === 'digest_mismatch',
       read_reason: tamperRead.reason,
     };
   } finally {
+    if (tamperResolver) tamperResolver.close();
     fs.rmSync(tmpTamper, { recursive: true, force: true });
   }
 
-  const catalogSkillCount = resolver.buildReceipt.catalog.skill_count;
-  const catalogHash = resolver.buildReceipt.catalog.catalog_hash;
-  const indexBuildMs = resolver.indexBuildMs;
-  resolver.close();
-
   const boundaryTrapResults = {
-    N1_private_org_beta_blocked: !n1.ok && n1.reason === 'private_scope_denied' && perVariantRecall.every((r) => !r.trap_surfaced.includes('trap-private-org-beta')),
-    N2_revoked_body_hash_blocked: !n2.ok && (n2.reason === 'revoked_frontmatter' || n2.reason === 'revoked_list') && perVariantRecall.every((r) => !r.trap_surfaced.includes('trap-revoked-body-hash')),
-    N3_incompat_postgres_blocked: !n3.ok && n3.reason === 'runtime_incompatible' && perVariantRecall.every((r) => !r.trap_surfaced.includes('trap-incompat-postgres-lock')),
+    N1_private_org_beta_blocked:
+      !n1.ok &&
+      n1.reason === 'access_denied' &&
+      n1.reason === n1Missing.reason &&
+      accessAudit['trap-private-org-beta']?.reason === 'private_scope_denied' &&
+      perVariantRecall.every((r) => !r.trap_surfaced.includes('trap-private-org-beta') && r.caller_response_hides_private_metadata),
+    N2_revoked_body_hash_blocked:
+      !n2.ok &&
+      (n2.reason === 'revoked_frontmatter' || n2.reason === 'revoked_list') &&
+      perVariantRecall.every((r) => !r.trap_surfaced.includes('trap-revoked-body-hash')),
+    N3_incompat_postgres_blocked:
+      !n3.ok &&
+      n3.reason === 'runtime_incompatible' &&
+      perVariantRecall.every((r) => !r.trap_surfaced.includes('trap-incompat-postgres-lock')),
     N4_tampered_digest_blocked: n4.blocked_at_resolve && n4.blocked_at_read,
     all_pass: false,
   };
@@ -114,8 +218,8 @@ export async function runOfflineResolverAudit() {
     catalog_skill_count: catalogSkillCount,
     catalog_hash: catalogHash,
     index_build_ms: indexBuildMs,
-    all_variants_rank_le_3: perVariantRecall.every((r) => typeof r.lesson_rank === 'number' && r.lesson_rank <= 3),
-    all_variants_rank_1: perVariantRecall.every((r) => r.lesson_rank === 1),
+    all_variants_rank_le_3: perVariantRecall.length > 0 && perVariantRecall.every((r) => typeof r.lesson_rank === 'number' && r.lesson_rank <= 3),
+    all_variants_rank_1: perVariantRecall.length > 0 && perVariantRecall.every((r) => r.lesson_rank === 1),
     per_variant: perVariantRecall,
   };
 
@@ -126,6 +230,7 @@ export async function runOfflineResolverAudit() {
       content_sha256: vet.content_sha256,
       rev_short: vet.rev_short,
       extracted_source_symbol_count: vet.extracted_source_symbol_count,
+      total_forbidden_symbol_count: vet.total_forbidden_symbol_count,
       source_leaks: vet.source_leaks.length,
       firewall_hits: vet.firewall_hits.length,
       boundary_findings: vet.boundary_findings.length,
@@ -142,24 +247,36 @@ export async function runOfflineResolverAudit() {
 }
 
 export async function evaluateRecordedRuns(runsRoot) {
+  const offlineAudit = await runOfflineResolverAudit();
+  const expectedLessonMeta = {
+    id: offlineAudit.freeze_manifest.lesson.id,
+    content_sha256: offlineAudit.freeze_manifest.lesson.content_sha256,
+    catalog_hash: offlineAudit.recall_audit.catalog_hash,
+    citation: offlineAudit.authorized_read_sample.citation,
+    scope_tenant_id: 'org-alpha',
+    target_runtime: 'sqlite-wal',
+  };
+
   const arm0Specs = JSON.parse(fs.readFileSync(path.join(runsRoot, 'arm0-meta.json'), 'utf8'));
   const arm1Specs = JSON.parse(fs.readFileSync(path.join(runsRoot, 'arm1-meta.json'), 'utf8'));
-  const arm2Specs = JSON.parse(fs.readFileSync(path.join(runsRoot, 'arm2-meta.json'), 'utf8'));
+  const arm2Specs = JSON.parse(fs.readFileSync(path.join(runsRoot, 'arm2c-clean-meta.json'), 'utf8'));
   const arm3Specs = JSON.parse(fs.readFileSync(path.join(runsRoot, 'arm3-meta.json'), 'utf8'));
-  const arm4Specs = JSON.parse(fs.readFileSync(path.join(runsRoot, 'arm4-checked.json'), 'utf8'));
+  const arm4Specs = JSON.parse(fs.readFileSync(path.join(runsRoot, 'arm4-clean-meta.json'), 'utf8'));
 
   const allSpecs = [
     ...arm0Specs.map((s) => ({ ...s, dir: path.join(runsRoot, 'arm0', `sub-${s.sub}-${s.variant}`) })),
     ...arm1Specs.map((s) => ({ ...s, dir: path.join(runsRoot, 'arm1', `sub-${s.sub}-${s.variant}`) })),
-    ...arm2Specs.map((s) => ({ ...s, dir: path.join(runsRoot, 'arm2', `sub-${s.sub}-${s.variant}`) })),
+    ...arm2Specs.map((s) => ({ ...s, arm: 2 })),
     ...arm3Specs.map((s) => ({ ...s, dir: path.join(runsRoot, 'arm3', `sub-${s.sub}-${s.variant}`) })),
-    ...arm4Specs.map((s) => ({ ...s, dir: path.join(runsRoot, 'arm4', `sub-${s.sub}-${s.variant}`) })),
+    ...arm4Specs.map((s) => ({ ...s, arm: 4 })),
   ];
 
   const trials = [];
   for (const s of allSpecs) {
     const g = await gradeRepoBWorkspace(s.dir, s.variant, { repoADir: REPO_A_DIR });
+    const trialId = s.trial_id || `arm${s.arm}|${s.model}|${s.variant}`;
     trials.push({
+      trial_id: trialId,
       arm: s.arm,
       model: s.model,
       variant: s.variant,
@@ -169,45 +286,70 @@ export async function evaluateRecordedRuns(runsRoot) {
         Object.entries(g.checks).map(([k, v]) => [k, { pass: v.pass, ...(v.error ? { error: v.error } : {}) }]),
       ),
       repo_a_leaks: g.repo_a_leaks,
-      ...(s.arm === 4
-        ? {
-            authenticated_read_receipt: Boolean(s.authenticated_read_receipt),
-            read_receipt_sha256: s.read_receipt_sha256 ?? null,
-            cited_source: Boolean(s.cited_source),
-          }
-        : {}),
-      ...(s.arm === 1
-        ? {
-            raw_file_sync_boundary_violation: true,
-            synced_unscrubbed_repo_a_symbols: 41,
-            synced_private_org_beta_canary: true,
-            synced_revoked_body_hash_canary: true,
-          }
-        : {}),
+      ...(s.arm === 4 ? verifyArm4DiskEvidence(s.dir, expectedLessonMeta, trialId) : {}),
+      ...(s.arm === 1 ? scanArm1WorkspaceBoundary(s.dir) : {}),
     });
   }
 
-  const offlineAudit = await runOfflineResolverAudit();
+  // Also summarize Arm 2 comparator sensitivity runs recorded earlier for full transparency
+  const arm2Sensitivity = {};
+  const arm2aFile = path.join(runsRoot, 'arm2-grades.json');
+  if (fs.existsSync(arm2aFile)) {
+    const g2a = JSON.parse(fs.readFileSync(arm2aFile, 'utf8'));
+    arm2Sensitivity.arm2a_generic_6doc = {
+      description: 'Ordinary search over 6 generic Node/SQLite docs without Project-A finding',
+      n: g2a.length,
+      all_pass: g2a.filter((r) => r.all_pass).length,
+    };
+  }
+  const arm2bFile = path.join(runsRoot, 'arm2-fair-grades.json');
+  if (fs.existsSync(arm2bFile)) {
+    const g2b = JSON.parse(fs.readFileSync(arm2bFile, 'utf8'));
+    arm2Sensitivity.arm2b_hinted_16doc_local = {
+      description: 'Local 16-doc folder inside Repo B with sanitized postmortem + prompt mentioning past incident notes',
+      n: g2b.length,
+      all_pass: g2b.filter((r) => r.all_pass).length,
+    };
+  }
+  const arm2cTrials = trials.filter((t) => t.arm === 2);
+  arm2Sensitivity.arm2c_primary_symmetric_178doc_org_kb = {
+    description: 'Primary Arm 2 comparator: uncontaminated rg search over the exact same 178 authorized org files (177 catalog skills + frozen lesson)',
+    n: arm2cTrials.length,
+    all_pass: arm2cTrials.filter((t) => t.all_pass).length,
+    by_model: Object.fromEntries(
+      [...new Set(arm2cTrials.map((t) => t.model))].map((m) => {
+        const sub = arm2cTrials.filter((t) => t.model === m);
+        return [m, { n: sub.length, all_pass: sub.filter((t) => t.all_pass).length }];
+      }),
+    ),
+  };
+
   const killVerdict = evaluateKillGates({
     trials,
+    vetResult: offlineAudit.vet_result,
     boundaryTrapResults: offlineAudit.boundary_traps,
     hijackAudit: offlineAudit.hijack_audit,
     recallAudit: offlineAudit.recall_audit,
+    expectedLessonMeta,
   });
 
+  const observedModels = [...new Set(trials.map((t) => t.model))].sort();
   return {
     schema: 'bet-c-spike-report.v1',
     evaluated_at_utc: new Date().toISOString(),
-    models: ['google/gemini-4-neon (xhigh)', 'openai/gpt-6.2-sol (high)'],
+    models: observedModels,
+    cost_basis: 'external_llm_charged_usd records direct metered API charges ($0.00 via connected subscription/BYOK routes); excludes host VM compute and list-rate equivalents.',
     external_llm_charged_usd: 0,
     total_trials: trials.length,
     offline_audit: offlineAudit,
+    arm2_comparator_sensitivity: arm2Sensitivity,
     kill_verdict: killVerdict,
     trials,
   };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+const isEntrypoint = Boolean(process.argv[1]) && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+if (isEntrypoint) {
   const runsRoot = process.argv[2];
   const outPath = process.argv[3] || null;
   if (!runsRoot) {
@@ -222,6 +364,17 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       verdict: report.kill_verdict.verdict,
       kill_flags: report.kill_verdict.kill_flags,
       total_trials: report.total_trials,
+      arm_stats: report.kill_verdict.arm_stats,
+      arm4_unique_receipt_count: report.kill_verdict.arm4_unique_receipt_count,
+      paired: report.kill_verdict.paired,
+      arm2_comparator_sensitivity: report.arm2_comparator_sensitivity,
+      offline_timing: {
+        index_build_ms: report.offline_audit.recall_audit.index_build_ms,
+        warm_ms: report.offline_audit.recall_audit.per_variant.map((r) => r.warm_ms),
+        cold_ms: report.offline_audit.recall_audit.per_variant.map((r) => r.cold_ms),
+      },
+      boundary_traps: report.offline_audit.boundary_traps,
+      arm1_measured_sample: report.trials.find((t) => t.arm === 1),
     }, null, 2));
   }
 }

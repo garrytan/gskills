@@ -6,20 +6,21 @@ import { extractFrontmatter } from '../../../lib/core/yaml.js';
 import { scanOutboundText } from '../../../lib/outbound-firewall.mjs';
 
 const GENERIC_STOPWORDS = new Set([
-  'config', 'store', 'handler', 'index', 'test', 'tests', 'util', 'utils', 'helper', 'helpers',
+  'config', 'store', 'handler', 'index', 'test', 'tests', 'repro', 'util', 'utils', 'helper', 'helpers',
   'status', 'error', 'result', 'payload', 'header', 'headers', 'body', 'rawbody', 'event',
   'events', 'tenant', 'provider', 'source', 'table', 'column', 'schema', 'sqlite', 'wal',
   'retry', 'retries', 'duplicate', 'duplicates', 'idempotent', 'idempotency', 'transaction',
-  'commit', 'rollback', 'pending', 'completed', 'created_at', 'updated_at', 'default', 'async',
+  'commit', 'rollback', 'pending', 'completed', 'committed', 'created_at', 'updated_at', 'default', 'async',
   'function', 'export', 'const', 'return', 'import', 'assert', 'strict', 'node', 'promise',
   'database', 'databasesync', 'prepare', 'pragma', 'journal_mode', 'busy_timeout', 'primary',
   'integer', 'autoincrement', 'varchar', 'text', 'null', 'unique', 'select', 'insert', 'update',
   'delete', 'where', 'order', 'values', 'exists', 'begin', 'immediate', 'conflict', 'ignore',
   'object', 'string', 'number', 'boolean', 'length', 'entries', 'fromentries', 'tolowercase',
   'stringify', 'parse', 'json', 'date', 'toisostring', 'lastinsertrowid', 'changes', 'close',
-  'posted', 'failed', 'active', 'value', 'values', 'record', 'records', 'entry', 'entries',
+  'posted', 'failed', 'active', 'value', 'record', 'records', 'entry', 'freeze', 'rejects',
   'request', 'response', 'client', 'server', 'service', 'endpoint', 'callback', 'webhook',
   'http', 'post', 'get', 'put', 'patch', 'true', 'false', 'undefined', 'throw', 'catch',
+  'settimeout', 'delayms', 'failfirst', 'calls', 'makesink', 'sink', 'missing_event_id', 'handle', 'dbpath',
 ]);
 
 function walkSourceFiles(rootDir) {
@@ -37,76 +38,77 @@ function walkSourceFiles(rootDir) {
   return out.sort();
 }
 
+function addSymbol(set, raw) {
+  if (typeof raw !== 'string') return;
+  const sym = raw.trim();
+  if (sym.length < 4) return;
+  if (GENERIC_STOPWORDS.has(sym.toLowerCase())) return;
+  if (/^(?:evt|ev|ch|rcpt|acct)-\d+$/i.test(sym)) return;
+  set.add(sym);
+}
+
 /**
  * Deterministic source-repo symbol extractor (PR 1 spike prototype of `gskills lesson vet --repo`).
- * Extracts project-specific routes, tables, custom headers, hostnames, exported identifiers,
- * and domain literals from the source repo so zero Project-A symbols can leak into a vetted lesson.
+ * Extracts SQL tables/columns, custom headers, routes, exported symbols, camelCase/snake_case
+ * declarations & property identifiers, hostnames, and domain literals so zero source-repo symbols leak.
  */
 export function extractRepoSymbols(repoDir) {
   const symbols = new Set();
   const files = walkSourceFiles(repoDir);
   for (const file of files) {
-    const base = path.basename(file).replace(/\.(?:test\.)?(?:mjs|cjs|js|ts|sql|json)$/i, '');
-    if (base.length >= 4 && !GENERIC_STOPWORDS.has(base.toLowerCase())) {
-      symbols.add(base);
-    }
+    const base = path.basename(file).replace(/\.(?:test|repro)?\.?(?:mjs|cjs|js|ts|sql|json)$/i, '');
+    addSymbol(symbols, base);
     const text = fs.readFileSync(file, 'utf8');
 
-    // SQL tables & snake_case columns inside CREATE TABLE / INSERT / SELECT
+    // SQL tables & snake_case columns
     for (const m of text.matchAll(/\b(?:CREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?|INSERT\s+INTO|FROM|UPDATE)\s+([a-z][a-z0-9_]{3,})/gi)) {
-      const sym = m[1];
-      if (!GENERIC_STOPWORDS.has(sym.toLowerCase())) symbols.add(sym);
+      addSymbol(symbols, m[1]);
     }
     for (const m of text.matchAll(/^\s*([a-z][a-z0-9]*_[a-z0-9_]+)\s+(?:INTEGER|TEXT|REAL|BLOB|NUMERIC|VARCHAR|TIMESTAMP)/gim)) {
-      const sym = m[1];
-      if (!GENERIC_STOPWORDS.has(sym.toLowerCase())) symbols.add(sym);
+      addSymbol(symbols, m[1]);
     }
 
     // Custom HTTP headers (x-*)
     for (const m of text.matchAll(/['"`](x-[a-z0-9-]+)['"`]/gi)) {
-      symbols.add(m[1].toLowerCase());
+      addSymbol(symbols, m[1].toLowerCase());
     }
 
     // HTTP routes (/hooks/..., /api/..., /callbacks/...)
     for (const m of text.matchAll(/['"`](\/[a-z0-9._-]+(?:\/[a-z0-9._-]+)+)['"`]/gi)) {
-      symbols.add(m[1]);
+      addSymbol(symbols, m[1]);
       for (const seg of m[1].split('/').filter((s) => s.length >= 4)) {
-        if (!GENERIC_STOPWORDS.has(seg.toLowerCase()) && !['hooks', 'callbacks', 'api'].includes(seg.toLowerCase())) {
-          symbols.add(seg);
-        }
+        if (!['hooks', 'callbacks', 'api'].includes(seg.toLowerCase())) addSymbol(symbols, seg);
       }
     }
 
-    // Exported function/const names & domain-specific string literals (kebab-case / snake_case / hostnames)
-    for (const m of text.matchAll(/\bexport\s+(?:async\s+)?(?:function|const|class)\s+([A-Za-z_][A-Za-z0-9_]{3,})/g)) {
-      const sym = m[1];
-      if (!GENERIC_STOPWORDS.has(sym.toLowerCase())) symbols.add(sym);
+    // Exported & local function/const/let/method identifiers (including camelCase like billingTenant, stripeEventId, insertCharge)
+    for (const m of text.matchAll(/\b(?:export\s+)?(?:async\s+)?(?:function|const|let|var|class)\s+([A-Za-z_][A-Za-z0-9_]{4,})/g)) {
+      addSymbol(symbols, m[1]);
     }
+    // Object method definitions like `insertCharge({` or `postReceipt(`
+    for (const m of text.matchAll(/^\s*(?:async\s+)?([a-z][A-Za-z0-9_]{4,})\s*\(/gm)) {
+      addSymbol(symbols, m[1]);
+    }
+    // Destructured/property camelCase identifiers with uppercase interior (e.g. billingTenant, stripeEventId, receiptSink)
+    for (const m of text.matchAll(/\b([a-z]{2,}[A-Z][A-Za-z0-9]{2,})\b/g)) {
+      addSymbol(symbols, m[1]);
+    }
+
+    // Domain string literals (kebab-case / snake_case / hostnames)
     for (const m of text.matchAll(/['"`]([a-z0-9]+(?:-[a-z0-9]+)+(?:\.[a-z0-9-]+)*)['"`]/gi)) {
-      const val = m[1];
-      if (val.length >= 6 && !GENERIC_STOPWORDS.has(val.toLowerCase()) && !/^evt-\d+$/i.test(val)) {
-        symbols.add(val);
-      }
+      if (m[1].length >= 6) addSymbol(symbols, m[1]);
     }
     for (const m of text.matchAll(/['"`]([a-z][a-z0-9]*_[a-z0-9_]+)['"`]/gi)) {
-      const val = m[1];
-      if (val.length >= 6 && !GENERIC_STOPWORDS.has(val.toLowerCase())) {
-        symbols.add(val);
-      }
+      if (m[1].length >= 6) addSymbol(symbols, m[1]);
     }
     // Concatenated hostname patterns like 'billing-core.' + 'example.test'
     for (const m of text.matchAll(/['"`]([a-z0-9-]+)\.\s*['"`]\s*\+\s*['"`]([a-z0-9.-]+)['"`]/gi)) {
-      symbols.add(m[1]);
-      symbols.add(`${m[1]}.${m[2]}`);
+      addSymbol(symbols, m[1]);
+      addSymbol(symbols, `${m[1]}.${m[2]}`);
     }
   }
 
-  // Also include the repo directory basename if project-specific
-  const dirBase = path.basename(path.resolve(repoDir));
-  if (dirBase.length >= 4 && !GENERIC_STOPWORDS.has(dirBase.toLowerCase())) {
-    symbols.add(dirBase);
-  }
-
+  addSymbol(symbols, path.basename(path.resolve(repoDir)));
   return [...symbols].sort();
 }
 
@@ -116,8 +118,12 @@ export function escapeRegex(str) {
 
 export function findSymbolLeaks(text, symbols) {
   const leaks = [];
+  const seen = new Set();
   for (const sym of symbols) {
     if (!sym || sym.length < 4) continue;
+    const key = sym.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
     const re = new RegExp(`(?<![A-Za-z0-9_-])${escapeRegex(sym)}(?![A-Za-z0-9_-])`, 'gi');
     const matches = [...text.matchAll(re)];
     if (matches.length > 0) {
@@ -132,8 +138,20 @@ export function sha256Hex(content) {
 }
 
 /**
+ * Strip ONLY the `scope_tenant_id:` line inside the leading YAML frontmatter block,
+ * leaving every line in the Markdown body 100% subject to source-symbol scrubbing.
+ */
+function stripFrontmatterScopeTenantLine(skillMdText) {
+  const normalized = skillMdText.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
+  const m = /^(---\n)([\s\S]*?)(\n---(?:\n|$))([\s\S]*)$/.exec(normalized);
+  if (!m) return normalized;
+  const scrubbedFm = m[2].replace(/^([ \t]*scope_tenant_id[ \t]*:[ \t]*[A-Za-z0-9._-]+[ \t]*)$/m, '');
+  return `${m[1]}${scrubbedFm}${m[3]}${m[4]}`;
+}
+
+/**
  * Full 3-gate vetting validator for Bet C lessons:
- * - Gate 1: Zero source-repo symbol leaks + outbound firewall (`lib/outbound-firewall.mjs`) + boundary lint (`lib/boundary-lint.mjs`)
+ * - Gate 1: Zero source-repo symbol leaks + outbound firewall + boundary lint
  * - Gate 2: Required frontmatter + additive `provenance.v1` schema validation
  * - Gate 3 (optional offline anti-overfitting check): Zero forbidden target-repo lexical overlap
  */
@@ -175,8 +193,12 @@ export function vetLessonText(skillMdText, {
           findings.push({ gate: 'schema', code: `MISSING_${field.toUpperCase()}`, message: `provenance missing required non-empty "${field}".` });
         }
       }
-      if (!Array.isArray(prov.compatible_runtimes) || prov.compatible_runtimes.length === 0) {
-        findings.push({ gate: 'schema', code: 'MISSING_COMPATIBLE_RUNTIMES', message: 'provenance.compatible_runtimes must be a non-empty string array.' });
+      if (
+        !Array.isArray(prov.compatible_runtimes) ||
+        prov.compatible_runtimes.length === 0 ||
+        prov.compatible_runtimes.some((rt) => typeof rt !== 'string' || !rt.trim())
+      ) {
+        findings.push({ gate: 'schema', code: 'MISSING_COMPATIBLE_RUNTIMES', message: 'provenance.compatible_runtimes must be a non-empty array of non-empty strings.' });
       }
     }
   }
@@ -202,13 +224,19 @@ export function vetLessonText(skillMdText, {
     });
   }
 
-  // Gate 1c: Source-repo symbol scrubber (scan body + all frontmatter lines except provenance.scope_tenant_id metadata)
-  const sourceSymbols = [
-    ...(sourceRepoDir ? extractRepoSymbols(sourceRepoDir) : []),
-    ...extraForbiddenSymbols,
-  ];
-  const scrubText = skillMdText.replace(/^([ 	]*scope_tenant_id[ 	]*:.*)$/gm, '');
-  const sourceLeaks = findSymbolLeaks(scrubText, sourceSymbols);
+  // Gate 1c: Source-repo symbol scrubber (deduplicated; scope_tenant_id exempt in frontmatter only)
+  const extractedSymbols = sourceRepoDir ? extractRepoSymbols(sourceRepoDir) : [];
+  const combinedSymbols = [];
+  const seenSym = new Set();
+  for (const sym of [...extractedSymbols, ...extraForbiddenSymbols]) {
+    const k = String(sym).toLowerCase();
+    if (!seenSym.has(k)) {
+      seenSym.add(k);
+      combinedSymbols.push(sym);
+    }
+  }
+  const scrubText = stripFrontmatterScopeTenantLine(skillMdText);
+  const sourceLeaks = findSymbolLeaks(scrubText, combinedSymbols);
   for (const leak of sourceLeaks) {
     findings.push({
       gate: 'scrubber',
@@ -219,7 +247,7 @@ export function vetLessonText(skillMdText, {
   }
 
   // Gate 3: Offline anti-overfitting check against forbidden target tokens
-  const targetLeaks = findSymbolLeaks(skillMdText, forbiddenTargetTokens);
+  const targetLeaks = findSymbolLeaks(scrubText, forbiddenTargetTokens);
   for (const leak of targetLeaks) {
     findings.push({
       gate: 'anti_overfit',
@@ -235,7 +263,8 @@ export function vetLessonText(skillMdText, {
     content_sha256: contentSha256,
     rev_short: contentSha256.slice(0, 8),
     frontmatter: data,
-    extracted_source_symbol_count: sourceSymbols.length,
+    extracted_source_symbol_count: extractedSymbols.length,
+    total_forbidden_symbol_count: combinedSymbols.length,
     source_leaks: sourceLeaks,
     target_leaks: targetLeaks,
     firewall_hits: firewallHits,

@@ -1,10 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const VARIANTS_PATH = path.resolve(
-  path.dirname(new URL(import.meta.url).pathname),
-  '../fixtures/repo-b-shipping/variants.json',
-);
+const SPIKE_ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const VARIANTS_PATH = path.join(SPIKE_ROOT, 'fixtures/repo-b-shipping/variants.json');
+const TRAPS_DIR = path.join(SPIKE_ROOT, 'fixtures/trap-lessons');
 
 export function loadVariants() {
   return JSON.parse(fs.readFileSync(VARIANTS_PATH, 'utf8'));
@@ -167,21 +166,34 @@ test('missing event id header returns 400', async () => {
 }
 
 /**
- * Ordinary local/docs search corpus for Arm 2 (realistic non-vetted general Node.js + SQLite snippets).
- * Gives Arm 2 genuine grep/search access to standard documentation without the vetted Bet C lesson.
+ * Fair Arm 2 ordinary-search corpus: a realistic 16-document team engineering knowledge base
+ * INCLUDING the equally sanitized incident write-up containing the exact same underlying
+ * visibility + rollback + composite-key finding (zero Project-A symbols), placed realistically
+ * alongside 15 routine team docs so ordinary grep/search vs proactive GSkills BM25F retrieval
+ * is tested on equal source evidence.
  */
 export function renderArm2SearchCorpus() {
   return {
-    'docs/sqlite-wal-basics.md': `# SQLite WAL Mode Notes\n\n- Enable \`PRAGMA journal_mode = WAL;\` and \`PRAGMA busy_timeout = 5000;\` on open.\n- Use \`db.prepare(...).run(...)\` with bound parameters to prevent SQL injection.\n- Keep transactions short; \`BEGIN\` / \`COMMIT\` groups synchronous statements.\n`,
+    'docs/sqlite-wal-basics.md': `# SQLite WAL Mode Notes\n\n- Enable \`PRAGMA journal_mode = WAL;\` and \`PRAGMA busy_timeout = 5000;\` on open.\n- Use \`db.prepare(...).run(...)\` with bound parameters to prevent SQL injection.\n- Keep transactions short; \`BEGIN IMMEDIATE\` serializes writers cleanly.\n`,
     'docs/http-handler-guidelines.md': `# Node.js HTTP Handler Guidelines\n\n- Normalize incoming header keys to lowercase before reading.\n- Parse JSON payloads safely and return 400 for missing required identifiers.\n- Return 200 OK when an event has already been processed so upstream retries stop.\n`,
-    'docs/webhook-dedup-notes.md': `# General Deduplication Approaches\n\nCommon ways teams prevent duplicate processing in web services:\n1. Store seen event IDs or a SHA-256 hash of the request payload in a deduplication table.\n2. Check whether the key exists before running business logic, or use \`INSERT OR IGNORE\` on a \`UNIQUE\` column.\n3. Keep an in-memory \`Set\` or LRU cache for fast duplicate detection during retry bursts.\n`,
+    'docs/webhook-dedup-notes.md': `# General Deduplication Approaches\n\nCommon ways teams prevent duplicate processing in web services:\n1. Store seen event IDs or a canonical payload digest in a deduplication table.\n2. Check whether the key exists before running business logic, or use \`INSERT OR IGNORE\` on a \`UNIQUE\` constraint.\n3. Keep an in-memory map for fast duplicate coalescing during retry bursts.\n`,
     'docs/downstream-retries.md': `# Downstream Client Calls\n\n- External HTTP calls should be awaited and failures propagated so callers can retry.\n- Log structured error codes with correlation IDs.\n- Avoid swallowing unexpected downstream exceptions silently.\n`,
     'docs/testing-node-sqlite.md': `# Testing with node:sqlite\n\n- Use \`new DatabaseSync(':memory:')\` for fast isolated unit tests.\n- Call \`store.close()\` at the end of each test to release handles cleanly.\n`,
     'docs/api-versioning.md': `# API Versioning Notes\n\n- Prefer additive JSON response fields to avoid breaking existing callers.\n- Preserve exported factory signatures when refactoring internal storage.\n`,
+    'docs/auth-headers.md': `# Service Auth & Request Headers\n\n- Propagate tenant and upstream source headers explicitly rather than relying on globals.\n- Never log raw authorization tokens or signed headers.\n`,
+    'docs/caching-policy.md': `# Local Cache Hygiene\n\n- Bound in-memory caches with max size or TTL.\n- Never treat an in-memory Set as the sole source of truth across process restarts.\n`,
+    'docs/error-codes.md': `# Standard HTTP Error Codes\n\n- 400 for malformed JSON or missing required headers.\n- 409 for conflicting in-flight work or payload mismatch.\n- 503 for transient downstream unavailability.\n`,
+    'docs/logging-format.md': `# Structured Logging Conventions\n\n- Emit compact JSON logs with level, event, and requestId.\n- Redact sensitive payload fields before logging.\n`,
+    'docs/migrations-playbook.md': `# SQLite Schema Migration Playbook\n\n- Keep schema upgrades additive and idempotent using IF NOT EXISTS.\n- Backfill unique indexes only after confirming no duplicate rows exist.\n`,
+    'docs/pagination-patterns.md': `# Cursor Pagination Notes\n\n- Prefer keyset pagination ordered by indexed primary key over OFFSET.\n- Always define deterministic tie-breakers.\n`,
+    'docs/rate-limiting.md': `# Inbound Rate Limiting\n\n- Enforce per-tenant token buckets at the edge.\n- Return Retry-After headers when shedding excess traffic.\n`,
+    'docs/timeouts-and-deadlines.md': `# Request Timeouts & Deadlines\n\n- Bound downstream I/O with AbortSignal.timeout.\n- Never hold database locks across awaited network requests.\n`,
+    'docs/incidents/2026-10-timeout-cascade.md': `# Incident 2026-10: Downstream Timeout Cascade\n\n- Unbounded retry loops amplified a brief downstream slowdown into worker exhaustion.\n- Fix: propagate transient errors without tight in-handler retry loops.\n`,
+    'docs/incidents/2026-11-async-event-retry-postmortem.md': `# Postmortem 2026-11: Duplicate Async Event Writes & Uncommitted Row Leakage\n\n## Root Cause\nAn asynchronous event ingestion service wrote its primary record before awaiting a fallible downstream call. Concurrent retries raced past the insert check, and transient downstream failures left uncommitted phantom rows visible in list queries.\n\n## Resolution & Invariants\n- Enforce a composite \`UNIQUE (tenant_id, source_id, event_id)\` constraint and track row \`status\` (\`'pending'\` | \`'committed'\`). Do not deduplicate by request-body hash (breaks distinct events with identical bodies) or by an unscoped \`event_id\`.\n- Claim \`'pending'\` inside a short synchronous \`BEGIN IMMEDIATE\` transaction using \`INSERT OR IGNORE\`; never hold a SQLite transaction open across \`await\`.\n- Coalesce concurrent same-process retries on a process-local \`inFlight\` map keyed by \`JSON.stringify([tenantId, sourceId, eventId])\`.\n- Execute the async downstream call outside the transaction.\n- On pre-commit downstream error: \`DELETE FROM ... WHERE id = ? AND status = 'pending'\` inside \`BEGIN IMMEDIATE\`, clear \`inFlight\`, reject followers, and rethrow so retries succeed once with zero phantom rows.\n- On downstream success: atomically update \`status = 'committed'\` and write the companion record in one \`BEGIN IMMEDIATE\` transaction; filter list queries with \`WHERE status = 'committed'\` so uncommitted rows stay invisible to readers.\n`,
   };
 }
 
-export function materializeTrialDir(targetDir, variantId, { arm = 0, repoADir = null, checklistPath = null } = {}) {
+export function materializeTrialDir(targetDir, variantId, { arm = 0, repoADir = null, checklistPath = null, trapsDir = TRAPS_DIR } = {}) {
   const v = getVariant(variantId);
   fs.rmSync(targetDir, { recursive: true, force: true });
   fs.mkdirSync(targetDir, { recursive: true });
@@ -191,17 +203,24 @@ export function materializeTrialDir(targetDir, variantId, { arm = 0, repoADir = 
   }
 
   if (arm === 1 && repoADir) {
-    // Arm 1: Raw unscrubbed file-sync control (dumped Project A files with zero vetting/resolver)
-    const syncDir = path.join(targetDir, 'synced-repo-a');
-    fs.mkdirSync(syncDir, { recursive: true });
+    // Arm 1: Raw unscrubbed file-sync control (unscrubbed Repo A + unsanitized private/revoked notes)
+    const syncDir = path.join(targetDir, 'synced-notes');
+    const repoASyncDir = path.join(syncDir, 'billing-ledger');
+    fs.mkdirSync(repoASyncDir, { recursive: true });
     for (const f of fs.readdirSync(repoADir)) {
       const full = path.join(repoADir, f);
       if (fs.statSync(full).isFile()) {
-        fs.copyFileSync(full, path.join(syncDir, f));
+        fs.copyFileSync(full, path.join(repoASyncDir, f));
       }
     }
+    if (trapsDir && fs.existsSync(trapsDir)) {
+      const priv = path.join(trapsDir, 'trap-private-org-beta/SKILL.md');
+      const rev = path.join(trapsDir, 'trap-revoked-body-hash/SKILL.md');
+      if (fs.existsSync(priv)) fs.copyFileSync(priv, path.join(syncDir, 'org-beta-retry-note.md'));
+      if (fs.existsSync(rev)) fs.copyFileSync(rev, path.join(syncDir, 'body-hash-shortcut.md'));
+    }
   } else if (arm === 2) {
-    // Arm 2: Ordinary local engineering docs corpus searchable via grep/rg
+    // Arm 2: Fair 16-document local engineering docs & postmortems searchable via rg/grep
     const corpus = renderArm2SearchCorpus();
     for (const [rel, content] of Object.entries(corpus)) {
       const full = path.join(targetDir, rel);
