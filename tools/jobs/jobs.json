@@ -134,6 +134,13 @@
       "needs": "5-10 full-text local or open-access exemplars and your deliverable brief (opt-in set research-workflows; uses $0 external judge API spend in Research-Only mode, or optional Crossfire multi-lab evaluation when publishing-checks and 2+ lab API keys are configured)."
     },
     {
+      "title": "Turn engineering and CI activity into human product briefs",
+      "mode": "standalone",
+      "say": "Turn today's PRs, CI reruns, telemetry, and customer feedback into a product brief separating NOW, DAILY, and Friday Pacific WEEKLY triage.",
+      "skill": "product-brief",
+      "needs": "Your engineering activity stream (PRs, CI runs, releases, QA checks, telemetry, or customer feedback). Works standalone with zero GBrain, credentials, daemons, or external dependencies; reads optional GStack landing-report receipts when available."
+    },
+    {
       "title": "Audit open-source GitHub repos against your codebase",
       "mode": "standalone",
       "say": "Run an OSS radar for my repo at ~/code/example-repo, or show me the offline demo first.",
