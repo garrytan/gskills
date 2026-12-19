@@ -163,10 +163,12 @@ describe('outbound firewall: shipped privacy-check composition and 5 grammar-fre
       if (buf.includes(0)) continue;
       checked += 1;
       const rel = path.relative(REPO_ROOT, f);
-      const baseKeys = new Set([
-        ...checkBytes(rel, buf).map((h) => h.line + ':' + h.kind),
-        ...scanOutboundText(buf.toString('utf8')).findings.map((h) => h.line + ':' + h.kind),
-      ]);
+      const baseKeys = new Set(checkBytes(rel, buf).map((h) => h.line + ':' + h.kind));
+      buf.toString('utf8').split('\n').forEach((ln, idx) => {
+        for (const m of ln.matchAll(/https?:\/\/[^\s<>"'\x60)}\]\[,;]+/gi)) {
+          try { const r = checkParsedUrlSafety(new URL(m[0])); if (!r.ok) baseKeys.add((idx + 1) + ':' + r.kind); } catch {}
+        }
+      });
       const extra = scanProposalBytes(rel, buf).findings.filter((h) => !baseKeys.has(h.line + ':' + h.kind));
       if (extra.length) extraFps.push({ file: rel, findings: extra });
     }
@@ -409,9 +411,50 @@ describe('outbound firewall: shipped privacy-check composition and 5 grammar-fre
       'API_KEY=$MY_API_KEY',
       'const token = crypto.randomBytes(24).toString("hex");',
       'Authorization: Basic ' + Buffer.from('user:pass').toString('base64'),
+      'Authorization: Basic ' + Buffer.from('your_api_key:').toString('base64'),
+      'Authorization: Token your_example_token',
+      'https://example.com/search?q=foo%26bar&page=2',
     ]) {
       expect(scanProposalText(okLine).ok, okLine).toBe(true);
     }
+
+    // Pass 6 regressions: RFC 7617 single-sided/JSON/newline/base64url Basic auth, Token|ApiKey headers, SECRET_KEY/AUTH_KEY, hyphenated headers/CLI flags, encoded query delimiters, and encoded fragment/query capability delimiters
+    const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
+    const synHdrTok = mk('AbCdEf', '12a34b56c78d90');
+    const synWh = mk('whsec', '_') + mk('AbCdEf1234', '567890GhIj');
+    for (const badLine of [
+      'Authorization: Basic ' + b64(synStripe + ':'),
+      'Authorization: Basic ' + b64(':' + mk('pat_', 'AbCdEf1234567890')),
+      '{"Authorization": "Basic ' + synBasic + '"}',
+      'headers["Authorization"] = "Basic ' + synBasic + '"',
+      'Authorization: Basic ' + b64(mk('alice', ':') + mk('S3cretP@ss', '99') + '\n'),
+      'Authorization: Basic ' + b64(mk('prod_user', ':') + mk('password_live_', '9876')),
+      'Authorization: Basic ' + b64(mk('alice', ':') + mk('S3cret+P/ss', '99')).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''),
+      'Authorization: Token ' + synHdrTok,
+      '{"Authorization": "ApiKey ' + synHdrTok + '"}',
+      'curl -H "X-API-Key: ' + synHdrTok + '" https://api.example.com',
+      'PRIVATE-TOKEN: ' + synHdrTok,
+      'X-Auth-Token: ' + synHdrTok,
+      'mytool --api-key=' + synHdrTok,
+      'mytool --token=' + synHdrTok,
+      'access-token: ' + synHdrTok,
+      'prod-db-password: ' + synHdrTok,
+      'SECRET_KEY=' + synHdrTok,
+      'STRIPE_SECRET_KEY=' + synWh,
+      'AWS_SECRET_KEY=' + synHdrTok,
+      'JWT_SECRET_KEY=' + synHdrTok,
+      'AUTH_KEY=' + synHdrTok,
+      'https://api.vendor.dev/cb?access_token%3D' + mk('secret', '123'),
+      'https://api.vendor.dev/cb?a=1%26x-amz-signature=deadbeef',
+      'https://app.vendor.dev/p#example%2F' + capTok,
+      'https://app.vendor.dev/p#k%3Dexample%26s%3D' + capTok,
+      'https://app.vendor.dev/p?k%3Dexample%26s%3D' + capTok,
+      'https://app.vendor.dev/p?next=example%2F' + capTok,
+    ]) {
+      expect(scanProposalText(badLine).ok, badLine).toBe(false);
+    }
+    expect(validateSourceUrl('https://api.vendor.dev/cb?access_token%3D' + mk('secret', '123')).ok).toBe(false);
+    expect(validateSourceUrl('https://api.vendor.dev/cb?a=1%26x-amz-signature=deadbeef').ok).toBe(false);
 
     // Symlinked private/ directory fails closed
     const dir = testDir('fw-priv-sym');
