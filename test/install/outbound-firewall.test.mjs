@@ -336,6 +336,45 @@ describe('outbound firewall: shipped privacy-check composition and 5 grammar-fre
     expect(scanProposalText('See pkg.' + 'internal.js and sun.misc.' + 'internal.Unsafe for details.').ok).toBe(true);
     expect(scanProposalText('Connect to app.' + 'corp.' + 'internal.').ok).toBe(false);
 
+    // Pass 4 regressions: RFC 5952 compressed 6to4, ::0.0.0.x, numeric IPv6 normalization, base64 +/== query/fragment capability tokens,
+    // percent-encoded hostnames, .internal_* identifiers, seenRaw dedup on comma-joined URLs, and whitespace-padded query keys
+    const b64Plus = mk('aB3cD4eF5gH6', '+iJ7kL8mN9oP0qR1sT2u');
+    const b64Pad = mk('k9X2mPq7R4vN', '8wL3zB6cFw==');
+    for (const u of [
+      'http://[2002:7f00::1]/',
+      'http://[2002:a00::1]/',
+      'http://[2002:c0a8::1]/',
+      'http://[2002:a9fe::1]/',
+      'http://[2002:ac10::1]/',
+      'http://[2002:6440::1]/',
+      'http://[2002::1]/',
+      'http://[::' + ip4(0, 0, 0, 2) + ']/',
+      'http://[::' + ip4(0, 0, 127, 1) + ']/',
+      'http://[::ffff:' + privLoop + ']/',
+      'http://[fe80::1%25eth0]/',
+      'https://hooks.vendor.dev/trigger?invite=' + b64Plus,
+      'https://hooks.vendor.dev/trigger?invite=' + b64Pad,
+      'https://hooks.vendor.dev/trigger?' + b64Pad,
+      'https://hooks.vendor.dev/trigger#' + b64Pad,
+      'https://hooks.vendor.dev/trigger#invite=' + b64Pad,
+      'https://hooks.vendor.dev/trigger?%20token=live9876543210',
+      'https://hooks.vendor.dev/trigger?+token=live9876543210',
+      Array.from({ length: 22 }, (_, i) => 'https://example.com/p' + i).join(',') + ',http://' + privLoop + ':8080/admin',
+    ]) {
+      expect(scanProposalText(u).ok, u).toBe(false);
+    }
+    for (const u of ['http://[2002:7f00::1]/', 'http://[2002::1]/', 'http://[::' + ip4(0, 0, 0, 2) + ']/', 'http://[::' + ip4(0, 0, 127, 1) + ']/']) {
+      expect(validateSourceUrl(u).ok, u).toBe(false);
+      expect(redactUrlForError(u), u).toBe('[redacted-url]');
+    }
+    expect(isPrivateHostname('2002:0808::1')).toBe(false);
+    expect(isPrivateHostname('2002:' + privLoop + '::1')).toBe(false);
+    expect(isPrivateHostname('not:an:ipv6')).toBe(false);
+    expect(isPrivateHostname('fe80::1%25eth0')).toBe(true);
+    expect(scanProposalText('https://%61%63%6d%65-corp.com/docs', { denylist: ['acme-corp'] }).ok).toBe(false);
+    expect(scanOutboundText('https://' + ['%67%68%70', 'abcdefghijklmnopqrstuvwxyz123456'].join('_') + '.com/').ok).toBe(false);
+    expect(scanProposalText('Check self.' + 'internal_id and egress.' + 'internal_network.').ok).toBe(true);
+
     // Symlinked private/ directory fails closed
     const dir = testDir('fw-priv-sym');
     const target = testDir('fw-priv-tgt');
