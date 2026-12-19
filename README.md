@@ -119,6 +119,7 @@ This public repository starts at `v1.0.0` as a single clean export from a privat
 - [Install and upgrade](docs/install.md) (all harnesses, QM, OpenClaw, pinned releases)
 - [Supported harnesses and proof matrix](docs/harnesses.md) and [Real-world production receipts](docs/production-receipts.md)
 - [Automatic sync and OS scheduling](docs/sync.md) (`gskills sync`, recurring schedules, local discovery)
+- [Proposing local skill improvements upstream](docs/proposing.md) (`gskills reconcile status`, zero-network privacy-firewalled `gskills propose`)
 - [Core resolver library (`@gskills/core`)](packages/core/README.md) and [Skill resolver](docs/skill-resolver.md)
 - [Levels](docs/levels.md), [Sets](docs/sets.md), [Guard](docs/guard.md), and [Connect your mail and calendar](docs/mail-and-calendar.md)
 - [Roll back or uninstall](docs/uninstall.md), [Troubleshooting](docs/troubleshooting.md), and [All docs](docs/README.md)

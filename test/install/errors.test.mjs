@@ -449,4 +449,27 @@ describe('the error contract', () => {
     expect(fs.existsSync(path.join(gskillsDir, 'traces'))).toBe(false);
     expect(snapshot(gskillsDir)).toEqual(before);
   });
+
+  test('GSKILLS_PROPOSE_UNEXPECTED writes a scrubbed 0600 trace when readOnly is false while non-propose GSKILLS_UNEXPECTED does not', () => {
+    const nonPropDir = path.join(testDir('err-trace-gate-nonprop'), 'traces');
+    const propDir = path.join(testDir('err-trace-gate-prop'), 'traces');
+    const secretVal = ['live', 'Secret987654321'].join('_');
+    const chunks = [];
+    const origWrite = process.stderr.write;
+    process.stderr.write = (s) => { chunks.push(String(s)); return true; };
+    try {
+      reportError(new GskillsError('GSKILLS_UNEXPECTED', 'non-propose boom Bearer ' + secretVal), { readOnly: false, traceDir: nonPropDir, json: true });
+      reportError(new GskillsError('GSKILLS_PROPOSE_UNEXPECTED', 'propose boom Bearer ' + secretVal), { readOnly: false, traceDir: propDir, json: true });
+    } finally {
+      process.stderr.write = origWrite;
+    }
+    expect(fs.existsSync(nonPropDir)).toBe(false);
+    const traces = fs.readdirSync(propDir);
+    expect(traces.length).toBe(1);
+    const traceFile = path.join(propDir, traces[0]);
+    expect(fs.statSync(traceFile).mode & 0o077).toBe(0);
+    const traceBody = fs.readFileSync(traceFile, 'utf8');
+    expect(traceBody).not.toContain(secretVal);
+    expect(chunks.join('')).not.toContain(secretVal);
+  });
 });
