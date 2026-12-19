@@ -31,14 +31,16 @@ import {
 import { readReceipt } from './catalog-files.js';
 import { canonicalPluginSkillId, createDisabledClaudePluginChecker, displayPluginSkillId, expandStockSkillIds, findLiveDocInCatalog, isShadowedByLivePluginSibling } from './sources.js';
 import { isHostShadowedId, isTrustedHostShadowedSkill, isUnreceiptedProjectCatalog } from './host-shadowed.js';
-import { queryTermsWithIntent, stripNegatedClauses } from './tokenize.js';
+import { queryTermsWithIntent, stripNegatedClausesDetailed } from './tokenize.js';
 import {
+  bindComposeTarget,
   composeFixFor,
   expandComposedSkills,
   type ComposeCatalogView,
   type ComposeDiagnostic,
   type ComposeTurnReport,
 } from './compose.js';
+import { SKILL_COMPOSES_MAX } from './frontmatter.js';
 import {
   COMPOSE_MAX_CHILDREN_DEFAULT,
   COMPOSE_MAX_DEPTH_DEFAULT,
@@ -50,7 +52,7 @@ import {
 import { readHeadRegular } from './fsutil.js';
 import { IndexReader } from './index-format.js';
 import { catalogFile, CLAUDE_PLUGINS_CATALOG } from './paths.js';
-import { MATCH_STRENGTHS, RESUGGEST_AFTER_TURNS, type MatchStrength, type Suggestion, type TurnOutput } from './resolve.js';
+import { capUtf8, extractProhibitedSkillIds, MATCH_STRENGTHS, MESSAGE_CAP_BYTES, RESUGGEST_AFTER_TURNS, type MatchStrength, type Suggestion, type TurnOutput } from './resolve.js';
 import { freshState, loadSession, type TurnDelta } from './session.js';
 import { lexTerms } from './tokenize.js';
 
@@ -133,6 +135,7 @@ export interface CatalogSkillInfo {
   readonly dep?: 1;
   readonly hasComposes?: boolean;
   readonly catalogIndex?: number;
+  readonly readerIndex?: number;
   readonly docIndex?: number;
 }
 
@@ -786,7 +789,7 @@ function openCatalogsAndLookupSkills(
   }
 
   try {
-    const openedEntries: Array<{ catalog: string; reader: IndexReader; receipt: ReturnType<typeof readReceipt>; viewIndex: number; namesOnly: boolean }> = [];
+    const openedEntries: Array<{ catalog: string; reader: IndexReader; receipt: ReturnType<typeof readReceipt>; viewIndex: number; readerIndex: number; namesOnly: boolean }> = [];
     for (const catalog of catalogs) {
       checkDeadline();
       const idxPath = catalogFile(stateRoot, catalog, 'index.bin');
@@ -796,6 +799,7 @@ function openCatalogsAndLookupSkills(
         reader = IndexReader.openMeta(idxPath);
         const receipt = readReceipt(stateRoot, catalog);
         const viewIndex = receipt ? views.length : -1;
+        const readerIndex = readers.length;
         const namesOnly =
           receipt?.catalog.hints === 'names_only' ||
           (catalog !== CLAUDE_PLUGINS_CATALOG && catalog.includes('-project-'));
@@ -803,7 +807,7 @@ function openCatalogsAndLookupSkills(
         if (receipt) {
           views.push({ name: catalog, receipt, ix: reader });
         }
-        openedEntries.push({ catalog, reader, receipt, viewIndex, namesOnly });
+        openedEntries.push({ catalog, reader, receipt, viewIndex, readerIndex, namesOnly });
       } catch {
         if (reader) {
           try { reader.close(); } catch { /* ignore */ }
@@ -816,14 +820,24 @@ function openCatalogsAndLookupSkills(
       || Boolean(hostShadowed?.size && isTrustedHostShadowedSkill(views[c]!.ix.meta(doc), views[c]!, hostShadowed))
       || isShadowedByLivePluginSibling(views[c]!, c, doc, isDisabledPluginDoc, checkDeadline);
     for (const entry of openedEntries) {
-      const { catalog, reader, receipt, viewIndex, namesOnly } = entry;
+      const { catalog, reader, receipt, viewIndex, readerIndex, namesOnly } = entry;
       const singleView = viewIndex >= 0 ? views[viewIndex]! : null;
       try {
         for (const probeId of idsToProbe) {
           if (found.has(probeId)) continue;
-          const doc = singleView && (isDisabledPluginDoc || hostShadowed?.size)
+          let doc = singleView && (isDisabledPluginDoc || hostShadowed?.size)
             ? findLiveDocInCatalog(singleView, viewIndex, probeId, isSkippedDoc, checkDeadline)
             : reader.docOfId(probeId);
+          if (
+            doc < 0
+            && probeId.startsWith('gsk:')
+            && (receipt
+              ? (receipt.catalog.scope !== 'project' && (receipt.catalog.source.kind === 'claude_plugins' || receipt.catalog.source.kind === 'json'))
+              : catalog === CLAUDE_PLUGINS_CATALOG)
+          ) {
+            const localDoc = reader.docOfId(`gsk@gsk-local:${probeId.slice(4)}`, checkDeadline);
+            if (localDoc >= 0 && (!singleView || !isSkippedDoc(viewIndex, localDoc))) doc = localDoc;
+          }
           if (doc < 0) continue;
           if (!receipt && catalog === CLAUDE_PLUGINS_CATALOG && (disabledClaudePlugins?.length || hostShadowed?.size)) continue;
           const m = reader.meta(doc);
@@ -845,7 +859,9 @@ function openCatalogsAndLookupSkills(
               namesOnly,
               ...(m.aud ? { aud: m.aud } : {}),
               ...(m.cmp?.length ? { hasComposes: true } : {}),
-              ...(viewIndex >= 0 ? { catalogIndex: viewIndex, docIndex: doc } : {}),
+              readerIndex,
+              docIndex: doc,
+              ...(viewIndex >= 0 ? { catalogIndex: viewIndex } : {}),
             });
           }
         }
@@ -997,12 +1013,33 @@ export function applyBookIndexSurfacing(
       }
     }
 
-    // Mirror resolveSkills negation stripping: never surface a book for a pure prohibition.
-    const positivePrompt = stripNegatedClauses(params.prompt);
+    // Mirror resolveSkills message cap & negation stripping: never stall on uncapped whitespace or surface a book for a pure prohibition.
+    const boundedPrompt = capUtf8(params.prompt, MESSAGE_CAP_BYTES);
+    const { text: positivePrompt, prohibited: prohibitedNegations } = stripNegatedClausesDetailed(boundedPrompt);
     const positiveTerms = queryTermsWithIntent(positivePrompt).terms;
-    if (positivePrompt !== params.prompt && positiveTerms.length === 0 && !/[$@\/][A-Za-z0-9]/.test(positivePrompt)) {
+    if (positivePrompt !== boundedPrompt && positiveTerms.length === 0 && !/[$@\/][\p{L}\p{N}]/u.test(positivePrompt)) {
       return { output: out, pending };
     }
+    // Check depth-0 prohibitions across ALL opened catalogs (receipted and unreceipted) without
+    // running compose BFS over unrelated books (avoiding starvation past 1,024 scope docs).
+    const depth0ScopeDocs = new Map<number, Set<number>>();
+    if (prohibitedNegations) {
+      for (const info of opened.found.values()) {
+        if (info.readerIndex === undefined || info.docIndex === undefined) continue;
+        let set = depth0ScopeDocs.get(info.readerIndex);
+        if (!set) { set = new Set(); depth0ScopeDocs.set(info.readerIndex, set); }
+        set.add(info.docIndex);
+      }
+    }
+    const prohibitedIds = prohibitedNegations
+      ? extractProhibitedSkillIds(
+          prohibitedNegations,
+          positivePrompt,
+          opened.readers.map(ix => ({ ix })),
+          checkDeadline,
+          depth0ScopeDocs,
+        )
+      : new Set<string>();
 
     // Mirror resolveSkills 50% pacing:
     // past 50% session spend with no skill suggestions, only strong title/slug matches qualify.
@@ -1016,10 +1053,24 @@ export function applyBookIndexSurfacing(
     ]) {
       if (typeof s === 'string' && s.trim()) matchDisabled.add(stripSkillPrefix(s));
     }
+    let availableForMatch: ReadonlyMap<string, CatalogSkillInfo> = opened.found;
+    if (prohibitedIds.size > 0) {
+      const filtered = new Map<string, CatalogSkillInfo>();
+      for (const [key, info] of opened.found.entries()) {
+        const rawId = info.readerIndex !== undefined && info.docIndex !== undefined
+          ? opened.readers[info.readerIndex]?.meta(info.docIndex).id
+          : undefined;
+        if ((rawId && prohibitedIds.has(rawId)) || prohibitedIds.has(info.id)) {
+          continue;
+        }
+        filtered.set(key, info);
+      }
+      availableForMatch = filtered;
+    }
     const match = matchBookIndex(positivePrompt, index, {
       defaultStoreId: bookSurfacing.defaultStoreId,
       disabledSkills: [...matchDisabled],
-      availableSkills: opened.found,
+      availableSkills: availableForMatch,
       requireStrong,
       checkDeadline,
     });
@@ -1100,7 +1151,133 @@ export function applyBookIndexSurfacing(
     });
 
     if (canExpandCompose) {
-      const preloadedSet = new Set(params.preloaded ?? []);
+      if (prohibitedNegations) {
+        const MAX_BOOK_SCOPE_DOCS = 1024;
+        const composeScopeDocs = new Map<number, Set<number>>();
+        const boundTargets = new Set<string>();
+        const queue: Array<{ cIdx: number; dIdx: number; depth: number }> = [];
+        let totalScopeDocs = 0;
+        const addScopeDoc = (cIdx: number, dIdx: number, depth: number, boundTarget = false) => {
+          if (boundTarget) boundTargets.add(`${cIdx}:${dIdx}`);
+          if (totalScopeDocs >= MAX_BOOK_SCOPE_DOCS) return;
+          let set = composeScopeDocs.get(cIdx);
+          if (!set) { set = new Set(); composeScopeDocs.set(cIdx, set); }
+          if (set.has(dIdx)) return;
+          set.add(dIdx);
+          totalScopeDocs++;
+          queue.push({ cIdx, dIdx, depth });
+        };
+        addScopeDoc(match.targetSkill.catalogIndex!, match.targetSkill.docIndex!, 0, true);
+        const maxScopeDepth = composeSettings.maxDepth;
+        const isHostShadowedDoc = effectiveHostShadowed.size > 0
+          ? (c: number, doc: number) => isTrustedHostShadowedSkill(opened.views[c]!.ix.meta(doc), opened.views[c]!, effectiveHostShadowed)
+          : undefined;
+        const liveCheck = opened.isDisabledPluginDoc ?? (() => false);
+        for (let qi = 0; qi < queue.length; qi++) {
+          checkDeadline();
+          const cur = queue[qi]!;
+          if (cur.depth >= maxScopeDepth) continue;
+          const parentView = opened.views[cur.cIdx];
+          if (!parentView) continue;
+          const parentMeta = parentView.ix.meta(cur.dIdx);
+          const cmp = parentMeta.cmp;
+          if (!cmp?.length) continue;
+          const edgeLimit = Math.min(cmp.length, SKILL_COMPOSES_MAX);
+          for (let ei = 0; ei < edgeLimit; ei++) {
+            checkDeadline();
+            const child = cmp[ei]!;
+            const bound = bindComposeTarget(
+              opened.views,
+              parentMeta,
+              child.id,
+              params.harness,
+              false,
+              checkDeadline,
+              parentView,
+              undefined,
+              opened.isDisabledPluginDoc,
+            );
+            if (bound.ok) {
+              addScopeDoc(bound.target.c, bound.target.doc, cur.depth + 1, true);
+              if (isHostShadowedDoc?.(bound.target.c, bound.target.doc)) {
+                const retry = bindComposeTarget(
+                  opened.views,
+                  parentMeta,
+                  child.id,
+                  params.harness,
+                  false,
+                  checkDeadline,
+                  parentView,
+                  undefined,
+                  opened.isDisabledPluginDoc,
+                  isHostShadowedDoc,
+                );
+                if (retry.ok) addScopeDoc(retry.target.c, retry.target.doc, cur.depth + 1, true);
+              }
+              continue;
+            }
+            if (isHostShadowedDoc) {
+              const retry = bindComposeTarget(
+                opened.views,
+                parentMeta,
+                child.id,
+                params.harness,
+                false,
+                checkDeadline,
+                parentView,
+                undefined,
+                opened.isDisabledPluginDoc,
+                isHostShadowedDoc,
+              );
+              if (retry.ok) {
+                addScopeDoc(retry.target.c, retry.target.doc, cur.depth + 1, true);
+                continue;
+              }
+            }
+            const childIds = child.id.startsWith('gsk:')
+              ? [child.id, `gsk@gsk-local:${child.id.slice(4)}`, child.id.slice(4)]
+              : !child.id.includes(':')
+                ? [child.id, `gsk:${child.id}`, `gsk@gsk-local:${child.id}`]
+                : [child.id];
+            for (let vc = 0; vc < opened.views.length; vc++) {
+              const v = opened.views[vc]!;
+              const canScanPlugins = Boolean(opened.isDisabledPluginDoc) || v.ix.n <= MAX_BOOK_SCOPE_DOCS;
+              for (const cid of childIds) {
+                const cd = canScanPlugins
+                  ? findLiveDocInCatalog(v, vc, cid, liveCheck, checkDeadline)
+                  : v.ix.docOfId(cid, checkDeadline);
+                if (cd >= 0) addScopeDoc(vc, cd, cur.depth + 1);
+              }
+            }
+          }
+        }
+        const isLocalSuppressedBookDoc = (c: number, doc: number): boolean =>
+          Boolean(opened.isDisabledPluginDoc?.(c, doc))
+          || Boolean(isHostShadowedDoc?.(c, doc))
+          || isShadowedByLivePluginSibling(opened.views[c]!, c, doc, opened.isDisabledPluginDoc, checkDeadline);
+        const bookShadowPred = opened.isDisabledPluginDoc || isHostShadowedDoc ? isLocalSuppressedBookDoc : undefined;
+        const isSuppressedBookDoc = (c: number, doc: number): boolean | 'exact_only' => {
+          if (Boolean(opened.isDisabledPluginDoc?.(c, doc)) || Boolean(isHostShadowedDoc?.(c, doc))) return true;
+          const docKey = `${c}:${doc}`;
+          const m = opened.views[c]!.ix.meta(doc);
+          const disp = displayPluginSkillId(m);
+          for (let k = 0; k < c; k++) {
+            const liveDoc = findLiveDocInCatalog(opened.views[k]!, k, disp, bookShadowPred, checkDeadline);
+            if (liveDoc >= 0 && (!boundTargets.has(docKey) || boundTargets.has(`${k}:${liveDoc}`))) {
+              return m.id !== disp ? 'exact_only' : true;
+            }
+          }
+          if (isShadowedByLivePluginSibling(opened.views[c]!, c, doc, opened.isDisabledPluginDoc, checkDeadline)) return 'exact_only';
+          return false;
+        };
+        for (const id of extractProhibitedSkillIds(prohibitedNegations, positivePrompt, opened.views, checkDeadline, composeScopeDocs, isSuppressedBookDoc)) {
+          prohibitedIds.add(id);
+        }
+      }
+      const preloadedSet = new Set((params.preloaded ?? []).filter(id => !prohibitedIds.has(id)));
+      const isProhibitedTarget = prohibitedIds.size > 0
+        ? (m: ReturnType<IndexReader['meta']>) => prohibitedIds.has(m.id) || prohibitedIds.has(displayPluginSkillId(m))
+        : undefined;
       const composeExcluded = new Set<string>();
       for (const s of [...(params.exclude ?? []), ...(bookSurfacing.excludedSkills ?? [])]) {
         if (typeof s !== 'string') continue;
@@ -1111,6 +1288,9 @@ export function applyBookIndexSurfacing(
         } else {
           for (const alias of expandStockSkillIds([t])) composeExcluded.add(alias);
         }
+      }
+      for (const id of prohibitedIds) {
+        composeExcluded.add(id);
       }
       const exp = expandComposedSkills({
         loaded: opened.views,
@@ -1129,6 +1309,7 @@ export function applyBookIndexSurfacing(
         ...(params.runtime?.hostShadowedReasons ? { hostShadowedReasons: params.runtime.hostShadowedReasons } : {}),
         ...(params.runtime?.rebuildCommandPrefix ? { rebuildCommandPrefix: params.runtime.rebuildCommandPrefix } : {}),
         preloaded: preloadedSet,
+        ...(isProhibitedTarget ? { isProhibitedTarget } : {}),
         namesOnly: false,
         depLast: sessionState.dep_last,
         check: checkDeadline,

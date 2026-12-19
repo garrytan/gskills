@@ -206,6 +206,8 @@ export interface ExpandComposeOptions {
   preloaded?: ReadonlySet<string>;
   /** Optional record-level preloaded predicate (used by Claude activation to verify exact catalog/generation/doc identity). */
   preloadedMatch?: (target: { catalog: ComposeCatalogView; doc: number; meta: SkillMeta }) => boolean;
+  /** Optional record-level explicit prohibition predicate; overrides preloaded satisfaction and triggers compose_excluded. */
+  isProhibitedTarget?: (meta: SkillMeta) => boolean;
   namesOnly: boolean;
   depLast?: Readonly<Record<string, number>>;
   check: () => void;
@@ -931,11 +933,14 @@ function expandSinglePrimary(
         }
         return count === 1;
       };
-      const isPreloaded = opts.preloadedMatch
-        ? opts.preloadedMatch(target)
-        : Boolean((preloaded?.has(vId) && isIdUniqueInLoaded(vId)) || (vCanon !== null && preloaded?.has(vCanon) && isIdUniqueInLoaded(vId)));
-      // Explicit caller exclusion (excluding already-preloaded SessionStart pins).
-      if (!isPreloaded && (excluded.has(vId) || (vCanon !== null && excluded.has(vCanon)))) {
+      const isProhibited = Boolean(opts.isProhibitedTarget?.(vMeta));
+      const isPreloaded = isProhibited
+        ? false
+        : opts.preloadedMatch
+          ? opts.preloadedMatch(target)
+          : Boolean((preloaded?.has(vId) && isIdUniqueInLoaded(vId)) || (vCanon !== null && preloaded?.has(vCanon) && isIdUniqueInLoaded(vId)));
+      // Explicit caller exclusion (excluding already-preloaded SessionStart pins, unless explicitly prohibited).
+      if (!isPreloaded && (isProhibited || excluded.has(vId) || (vCanon !== null && excluded.has(vCanon)))) {
         unresolved.push({ from: u, rawRef: vCanon ?? vId, req: edgeReq, reason: 'compose_excluded' });
         continue;
       }
@@ -1420,6 +1425,7 @@ export interface PromoteComposingParentsOptions<T extends { c: number; doc: numb
   hostShadowedReasons?: Readonly<Record<string, HostShadowedReason>>;
   rebuildCommandPrefix?: readonly string[];
   preloaded?: ReadonlySet<string>;
+  isProhibitedTarget?: (meta: SkillMeta) => boolean;
   namesOnly?: boolean;
   depLast?: Readonly<Record<string, number>>;
   check: () => void;
@@ -1481,6 +1487,7 @@ export function promoteComposingParents<T extends { c: number; doc: number; rati
     hostShadowedReasons: opts.hostShadowedReasons,
     rebuildCommandPrefix: opts.rebuildCommandPrefix,
     preloaded: opts.preloaded,
+    ...(opts.isProhibitedTarget ? { isProhibitedTarget: opts.isProhibitedTarget } : {}),
     namesOnly: Boolean(opts.namesOnly),
     depLast: opts.depLast,
     check,

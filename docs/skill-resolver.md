@@ -1,6 +1,6 @@
 # Which skills the agent sees, and why
 
-gskills doesn't dump all 176 skills from the catalog into every turn. On each message, the agent sees your message plus up to three short blocks:
+gskills doesn't dump all 177 skills from the catalog into every turn. On each message, the agent sees your message plus up to three short blocks:
 
 1. **Skill suggestions.** On a standalone install, gskills' local offline matcher (or GBrain's resolver on linked installs) compares the words of your message with each installed skill's name, trigger phrases and description, and shows the agent up to five skills that fit. When even the best match is weak, it shows none. A skill already suggested in this session isn't suggested again, and all suggestions in a session share a token budget (8,000 tokens after a gskills install, unless you set your own); once half is spent, it shows fewer skills.
 2. **The pinned block**, at [level](levels.md) 1 and up: short always-on habits (`context-now`, `live-state-check` and `tool-loop-breaker` even on standalone installs) and the rule to ask before sending, spending, deleting or publishing. These pins can repeat even when no task skill is suggested.
@@ -89,6 +89,7 @@ Other reasons a skill doesn't show (standalone and linked):
 - **Its set isn't installed, it's switched off, or it needs a connection.** Run `gskills skills resolve brain-pdf` (substitute the skill name) to see what's missing and what to do for this installation. Use `gskills sets --skills` to find the exact name. With `--json`, each set keeps its numeric `skills` count and adds `skill_names` when you request `--skills`. A Grok Bot-only install uses `--with-brain` on the installer, not `gskills link-brain`.
 - **A tool is missing.** A routing match doesn't mean the tool can run. For example, `gskills skills resolve render-pdf` checks for `pandoc` and the configured PDF engine (`GSKILLS_PDF_ENGINE`, default `typst`) on your path. It doesn't install them.
 - **It was already suggested** earlier in the session, or the session's budget is spent. A new session starts fresh.
+- **You prohibited or contrasted it out.** On `@gskills/core`, clause-scoped prohibitions (*"don't use ..."*, *"avoid ..."*, *"without ..."*, *"skip ..."*) and explicit contrasts (*"rather than ..."*, *"instead of ..."*, *", not ..."*, *"(not ...)"*) strip those terms from matching and exclude explicitly prohibited skills from suggestions and `composes:` expansion (reporting `compose_excluded` for required dependencies, even if preloaded); an entirely negated message also skips the optional model picker and prior-turn fallback.
 - **You didn't name it.** Naming a skill ("use qr-code" or "use brain-pdf") gets it shown even when the match is weak or it was shown earlier in the session, so it is the quickest way to get one.
 
 ## Why a skill showed when you didn't need one
