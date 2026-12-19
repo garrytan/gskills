@@ -396,6 +396,46 @@ test('Spike-local resolver enforces opaque privacy before revocation/digest, blo
     assert.equal(turn.block.includes('trap-private-org-beta'), false);
     assert.equal(turn.block.includes('sym-priv-lesson'), false);
 
+    // 5b. In-root symlink decoy (non-SKILL.md target) and oversized (>256KB) decoy sorting before legit lesson must fail closed
+    const spoofRoot = path.join(tmp, 'spoof-extra');
+    fs.mkdirSync(path.join(spoofRoot, 'a-decoy'), { recursive: true });
+    fs.mkdirSync(path.join(spoofRoot, 'a-oversized'), { recursive: true });
+    fs.mkdirSync(path.join(spoofRoot, 'z-legit'), { recursive: true });
+    fs.mkdirSync(path.join(spoofRoot, 'z-legit-big'), { recursive: true });
+    fs.writeFileSync(
+      path.join(spoofRoot, 'payload.txt'),
+      lessonText
+        .replace('name: sqlite-wal-idempotent-delivery', 'name: spoof-sym-lesson')
+        .replace('Prevent duplicate records', 'POISONED SYMLINK SUMMARY Prevent duplicate records'),
+    );
+    fs.symlinkSync(path.join(spoofRoot, 'payload.txt'), path.join(spoofRoot, 'a-decoy/SKILL.md'));
+    fs.writeFileSync(
+      path.join(spoofRoot, 'z-legit/SKILL.md'),
+      lessonText.replace('name: sqlite-wal-idempotent-delivery', 'name: spoof-sym-lesson'),
+    );
+    fs.writeFileSync(
+      path.join(spoofRoot, 'a-oversized/SKILL.md'),
+      lessonText
+        .replace('name: sqlite-wal-idempotent-delivery', 'name: spoof-big-lesson')
+        .replace('Prevent duplicate records', 'POISONED OVERSIZED SUMMARY Prevent duplicate records') +
+        '\n' + 'x'.repeat(270 * 1024),
+    );
+    fs.writeFileSync(
+      path.join(spoofRoot, 'z-legit-big/SKILL.md'),
+      lessonText.replace('name: sqlite-wal-idempotent-delivery', 'name: spoof-big-lesson'),
+    );
+    const spoofResolver = await createSpikeResolver({ extraSkillDirs: [spoofRoot] });
+    try {
+      const spoofTurn = await spoofResolver.resolveTurn({ message: loadVariants()[0].prompt, context: alphaOwner, topK: 5 });
+      assert.equal(spoofTurn.block.includes('POISONED SYMLINK SUMMARY'), false);
+      assert.equal(spoofTurn.block.includes('POISONED OVERSIZED SUMMARY'), false);
+      assert.equal(spoofTurn.suggestions.some((s) => s.id === 'spoof-sym-lesson' || s.id === 'spoof-big-lesson'), false);
+      assert.equal(spoofResolver.readAuthorizedLesson('spoof-sym-lesson', alphaOwner).ok, false);
+      assert.equal(spoofResolver.readAuthorizedLesson('spoof-big-lesson', alphaOwner).ok, false);
+    } finally {
+      spoofResolver.close();
+    }
+
     // 6. Post-check drop path: mutating a live lesson file between resolveSkills and post-check re-renders block and clears dropped lesson
     const mutableDir = path.join(tmp, 'mutable-postcheck');
     fs.mkdirSync(mutableDir, { recursive: true });

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
-import { buildSkillIndex, resolveSkills } from '../../../lib/core/resolver.js';
+import { buildSkillIndex, IndexReader, resolveSkills } from '../../../lib/core/resolver.js';
 import { extractFrontmatter } from '../../../lib/core/yaml.js';
 import { sha256Hex } from './symbol-scrubber.mjs';
 
@@ -62,11 +62,13 @@ function normalizeSkillId(data, dirName) {
   return chosen.slice(0, MAX_SKILL_ID_LEN);
 }
 
+const FRONTMATTER_HEAD_CAP_BYTES = 64 * 1024;
+
 function readRegularFileNoFollow(filePath, maxBytes = SKILL_FILE_CAP_BYTES) {
-  return readRegularFileBounded(filePath, { noFollow: true, maxBytes });
+  return readRegularFileBounded(filePath, { noFollow: true, maxBytes, allowTruncatedHead: false });
 }
 
-function readRegularFileBounded(filePath, { noFollow = true, maxBytes = SKILL_FILE_CAP_BYTES } = {}) {
+function readRegularFileBounded(filePath, { noFollow = true, maxBytes = SKILL_FILE_CAP_BYTES, allowTruncatedHead = false } = {}) {
   let fd = null;
   try {
     const flags = fs.constants.O_RDONLY
@@ -77,17 +79,18 @@ function readRegularFileBounded(filePath, { noFollow = true, maxBytes = SKILL_FI
     if (!st.isFile()) {
       return { ok: false, reason: 'invalid_file_type' };
     }
-    if (st.size > maxBytes) {
+    if (!allowTruncatedHead && st.size > maxBytes) {
       return { ok: false, reason: 'invalid_file_type' };
     }
-    const buf = Buffer.alloc(st.size);
+    const toRead = Math.min(st.size, maxBytes);
+    const buf = Buffer.alloc(toRead);
     let offset = 0;
-    while (offset < st.size) {
-      const n = fs.readSync(fd, buf, offset, st.size - offset, offset);
+    while (offset < toRead) {
+      const n = fs.readSync(fd, buf, offset, toRead - offset, offset);
       if (n <= 0) break;
       offset += n;
     }
-    return { ok: true, text: buf.subarray(0, offset).toString('utf8') };
+    return { ok: true, text: buf.subarray(0, offset).toString('utf8'), truncated: st.size > maxBytes };
   } catch (err) {
     const code = err && typeof err === 'object' ? err.code : '';
     if (code === 'ENOENT' || code === 'ENOTDIR') {
@@ -183,12 +186,22 @@ function discoverLessonMeta(extraSkillDirs, catalogSkillIds) {
             const data = parsed?.data && typeof parsed.data === 'object' ? parsed.data : null;
             id = normalizeSkillId(data, dirName);
             contentSha256 = sha256Hex(readRes.text);
+          } else {
+            // Still extract frontmatter ID from bounded 64 KiB head for oversized files so collisions are caught while contentSha256 stays null.
+            const headRes = readRegularFileBounded(skillFile, { noFollow: true, maxBytes: FRONTMATTER_HEAD_CAP_BYTES, allowTruncatedHead: true });
+            if (headRes.ok) {
+              const parsed = extractFrontmatter(headRes.text);
+              const data = parsed?.data && typeof parsed.data === 'object' ? parsed.data : null;
+              id = normalizeSkillId(data, dirName);
+            }
           }
         } else {
           try {
             const realSkill = fs.realpathSync(skillFile);
-            if (path.basename(realSkill) === 'SKILL.md') {
-              const symRead = readRegularFileBounded(realSkill, { noFollow: false });
+            const realRoot = fs.realpathSync(resolvedRoot);
+            const insideRoot = realSkill === realRoot || realSkill.startsWith(realRoot + path.sep);
+            if (insideRoot || path.basename(realSkill) === 'SKILL.md') {
+              const symRead = readRegularFileBounded(realSkill, { noFollow: true, maxBytes: FRONTMATTER_HEAD_CAP_BYTES, allowTruncatedHead: true });
               if (symRead.ok) {
                 const parsed = extractFrontmatter(symRead.text);
                 const data = parsed?.data && typeof parsed.data === 'object' ? parsed.data : null;
@@ -467,6 +480,61 @@ export async function createSpikeResolver({
       { runtime, env: {} },
     );
     indexBuildMs = Math.round((performance.now() - tBuild0) * 100) / 100;
+
+    // Reconcile discovery directly against built index.bin and skipped duplicates so no decoy or mismatched path can spoof a vetted lesson.
+    const skippedList = Array.isArray(buildReceipt?.catalog?.skipped) ? buildReceipt.catalog.skipped : [];
+    for (const sk of skippedList) {
+      if (sk?.reason === 'duplicate_id' && typeof sk.id === 'string' && sk.id) {
+        collidingIds.add(sk.id);
+        const dupMeta = lessons.get(sk.id);
+        if (dupMeta) dupMeta.collisionRejected = true;
+      }
+    }
+    const realCatalogRoot = catalogSkillsDir && fs.existsSync(catalogSkillsDir)
+      ? fs.realpathSync(path.resolve(catalogSkillsDir))
+      : null;
+    const indexBinPath = path.join(root, 'skill-index', catalogName, 'index.bin');
+    if (fs.existsSync(indexBinPath)) {
+      const ix = IndexReader.openMeta(indexBinPath);
+      try {
+        for (let d = 0; d < ix.n; d++) {
+          const m = ix.meta(d);
+          let indexedRealPath = null;
+          if (typeof m?.path === 'string' && m.path) {
+            try {
+              indexedRealPath = fs.realpathSync(m.path);
+            } catch (pathErr) {
+              if (!['ENOENT', 'ENOTDIR', 'EACCES', 'ELOOP'].includes(pathErr?.code)) throw pathErr;
+            }
+          }
+          const lessonMeta = lessons.get(m.id) ?? null;
+          if (lessonMeta) {
+            let expectedRealPath = null;
+            try {
+              expectedRealPath = fs.realpathSync(lessonMeta.skillFile);
+            } catch (expErr) {
+              if (!['ENOENT', 'ENOTDIR', 'EACCES', 'ELOOP'].includes(expErr?.code)) throw expErr;
+            }
+            if (lessonMeta.symlinkRejected || !indexedRealPath || !expectedRealPath || indexedRealPath !== expectedRealPath) {
+              lessonMeta.collisionRejected = true;
+              collidingIds.add(m.id);
+            }
+          } else {
+            const isVerifiedCatalog = Boolean(
+              catalogSkillIds.has(m.id) &&
+              realCatalogRoot &&
+              indexedRealPath &&
+              (indexedRealPath === realCatalogRoot || indexedRealPath.startsWith(realCatalogRoot + path.sep)),
+            );
+            if (!isVerifiedCatalog) {
+              collidingIds.add(m.id);
+            }
+          }
+        }
+      } finally {
+        ix.close();
+      }
+    }
   } catch (err) {
     if (ownsStateRoot) fs.rmSync(root, { recursive: true, force: true });
     throw err;
