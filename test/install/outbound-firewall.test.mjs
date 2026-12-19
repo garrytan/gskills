@@ -456,6 +456,25 @@ describe('outbound firewall: shipped privacy-check composition and 5 grammar-fre
     expect(validateSourceUrl('https://api.vendor.dev/cb?access_token%3D' + mk('secret', '123')).ok).toBe(false);
     expect(validateSourceUrl('https://api.vendor.dev/cb?a=1%26x-amz-signature=deadbeef').ok).toBe(false);
 
+    // Pass 7 regressions: case-sensitive Token/ApiKey allowlist, Authorization: Bearer precedence, decoded pathname capability splits, and relative redirect ?-split
+    for (const badLine of [
+      'Authorization: Token ' + mk('Live_', 'AbCdEfGhIjKlMnOpQr'),
+      'Authorization: ApiKey ' + mk('Prod-', 'AbCdEfGhIjKlMnOpQr'),
+      'Authorization: ApiKey ' + mk('PROD_', 'SECRET_TOKEN'),
+      'Authorization: Bearer ' + mk('AbCd1234', 'EfGh5678'),
+      'https://firebasestorage.googleapis.com/v0/b/myproj/o/' + capTok + '%2Fmy%20report.pdf',
+      'https://hooks.vendor.dev/share/example%2F' + capTok,
+      'https://files.vendor.dev/open/Shared%20Folder%2F' + capTok,
+      'https://app.vendor.dev/login?next=/cb?k=' + capTok,
+      'https://app.vendor.dev/login?next=%2Fdl%3Fx-amz-signature%3Ddeadbeef',
+    ]) {
+      expect(scanProposalText(badLine).ok, badLine).toBe(false);
+    }
+    expect(validateSourceUrl('https://app.vendor.dev/login?next=%2Fdl%3Fx-amz-signature%3Ddeadbeef').ok).toBe(false);
+    expect(validateSourceUrl('https://app.vendor.dev/login?next=/cb?token=live12345').ok).toBe(false);
+    expect(validateSourceUrl('https://docs.vendor.dev/search?q=why%3Ftoken').ok).toBe(true);
+    expect(redactUrlForError('https://firebasestorage.googleapis.com/v0/b/myproj/o/' + capTok + '%2Fmy%20report.pdf')).toBe('https://firebasestorage.googleapis.com/[redacted]');
+
     // Symlinked private/ directory fails closed
     const dir = testDir('fw-priv-sym');
     const target = testDir('fw-priv-tgt');
