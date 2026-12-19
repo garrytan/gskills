@@ -1059,6 +1059,30 @@ describe('Slice 2: steady-state return loop, convergence hint clearing, and unin
     expect(dm2Res.status, dm2Res.out).toBe(5);
     expect(jsonError(dm2Res).code).toBe('GSKILLS_PROPOSE_PRIVACY_BLOCKED');
 
+    // Pass 5 regressions: .env file + unquoted secrets block end-to-end without leaking values, and human URL hint states link transmission accurately
+    const { env: dotEnv, paths: dotPaths } = setupInstall('propose-dotenv-block', { publicRelease: true });
+    const envPassVal = ['Xy7p9kLm', '2nQr4sTv'].join('');
+    const envStripeVal = ['sk', '_live_', 'AbCdEfGhIj', 'KlMnOpQrStUvWx'].join('');
+    fs.writeFileSync(path.join(dotPaths.skills, accSlug, '.env'), 'DATABASE_PASSWORD=' + envPassVal + '\nSTRIPE_KEY=' + envStripeVal + '\n');
+    const dotRes = gskills(['propose', accSlug, '--summary', 'Tighten prompt', '--dry-run', '--json'], dotEnv);
+    expect(dotRes.status, dotRes.out).toBe(5);
+    expect(jsonError(dotRes).code).toBe('GSKILLS_PROPOSE_PRIVACY_BLOCKED');
+    expect(dotRes.out).not.toContain(envPassVal);
+    expect(dotRes.out).not.toContain(envStripeVal);
+    fs.unlinkSync(path.join(dotPaths.skills, accSlug, '.env'));
+    const dotSkillPath = path.join(dotPaths.skills, accSlug, 'SKILL.md');
+    const dotOrig = fs.readFileSync(dotSkillPath, 'utf8');
+    fs.writeFileSync(dotSkillPath, dotOrig + '\nDATABASE_PASSWORD=' + envPassVal + '\n');
+    const unqRes = gskills(['propose', accSlug, '--summary', 'Add config note', '--dry-run', '--json'], dotEnv);
+    expect(unqRes.status, unqRes.out).toBe(5);
+    expect(jsonError(unqRes).code).toBe('GSKILLS_PROPOSE_PRIVACY_BLOCKED');
+    expect(unqRes.out).not.toContain(envPassVal);
+    fs.writeFileSync(dotSkillPath, dotOrig + '\nUse deterministic output formatting.\n');
+    const okHuman = gskills(['propose', accSlug, '--summary', 'Clarify formatting rule', '--dry-run'], dotEnv);
+    expect(okHuman.status, okHuman.out).toBe(0);
+    expect(okHuman.out).toContain('opening the link sends the prefilled draft to github.com; nothing is published until you submit');
+    expect(okHuman.out).toContain('Your configured AI provider may process private skill content to draft this proposal. Nothing is published until you approve the exact text.');
+
     // listStagedProposals enforces maxEntries while ignoring .tmp-* dirs
     const { paths: capPaths, env: capEnv } = setupInstall('propose-list-cap', { publicRelease: true });
     const propRoot = path.join(capPaths.gskills, 'proposals');

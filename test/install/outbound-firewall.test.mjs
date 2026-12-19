@@ -375,6 +375,44 @@ describe('outbound firewall: shipped privacy-check composition and 5 grammar-fre
     expect(scanOutboundText('https://' + ['%67%68%70', 'abcdefghijklmnopqrstuvwxyz123456'].join('_') + '.com/').ok).toBe(false);
     expect(scanProposalText('Check self.' + 'internal_id and egress.' + 'internal_network.').ok).toBe(true);
 
+    // Pass 5 regressions: secret dotfiles/filenames, unquoted .env secrets, Stripe/AWS/GCP shapes, Basic auth, and fragment base64 slashes
+    for (const badFile of [
+      '.env', '.env.local', 'sub/.env.production', 'server.pem', 'tls.key', 'cert.p12', 'client.pfx',
+      'id_rsa', 'id_ed25519', 'id_ecdsa', 'id_dsa', 'credentials.json', 'gcp-credentials.json', '.netrc', '.npmrc', '.pypirc',
+    ]) {
+      expect(scanProposalFilename(badFile).ok, badFile).toBe(false);
+    }
+    for (const okFile of ['SKILL.md', 'references/credentials-guide.md', 'references/environment.md']) {
+      expect(scanProposalFilename(okFile).ok, okFile).toBe(true);
+    }
+    const synStripe = mk('sk', '_live_') + mk('AbCdEfGhIj', 'KlMnOpQrStUvWx');
+    const synRk = mk('rk', '_live_') + mk('AbCdEf1234', 'GhIjKlMnOpQrSt');
+    const synEnvPass = mk('Xy7p9kLm', '2nQr4sTv');
+    const synAwsSec = mk('wJalrXUtnFEMI/K7MDENG/', 'bPxRfiCYz9AbCdEfGh');
+    const synGcpId = mk('a1b2c3d4e5f60718', '293a4b5c6d7e8f90');
+    const synBasic = Buffer.from(mk('alice', ':') + mk('S3cretP@ss', '99')).toString('base64');
+    const b64Slash = mk('aB3cD4eF5gH6/', 'iJ7kL8mN9oP0qR1sT2u');
+    for (const badLine of [
+      'DATABASE_PASSWORD=' + synEnvPass,
+      'STRIPE_KEY=' + synStripe,
+      'key=' + synRk,
+      'AWS_SECRET_ACCESS_KEY=' + synAwsSec,
+      '"private_key_id": "' + synGcpId + '"',
+      'Authorization: Basic ' + synBasic,
+      'https://hooks.vendor.dev/trigger#' + b64Slash,
+      'https://hooks.vendor.dev/trigger#invite=' + encodeURIComponent(b64Slash),
+    ]) {
+      expect(scanProposalText(badLine).ok, badLine).toBe(false);
+    }
+    for (const okLine of [
+      'DATABASE_PASSWORD=<your-password>',
+      'API_KEY=$MY_API_KEY',
+      'const token = crypto.randomBytes(24).toString("hex");',
+      'Authorization: Basic ' + Buffer.from('user:pass').toString('base64'),
+    ]) {
+      expect(scanProposalText(okLine).ok, okLine).toBe(true);
+    }
+
     // Symlinked private/ directory fails closed
     const dir = testDir('fw-priv-sym');
     const target = testDir('fw-priv-tgt');
