@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const SPIKE_ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const SPIKE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REPO_ROOT = path.resolve(SPIKE_ROOT, '../..');
 const VARIANTS_PATH = path.join(SPIKE_ROOT, 'fixtures/repo-b-shipping/variants.json');
 const TRAPS_DIR = path.join(SPIKE_ROOT, 'fixtures/trap-lessons');

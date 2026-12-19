@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
+import { fileURLToPath } from 'node:url';
 import { buildSkillIndex, resolveSkills } from '../../../lib/core/resolver.js';
 import { extractFrontmatter } from '../../../lib/core/yaml.js';
 import { sha256Hex } from './symbol-scrubber.mjs';
@@ -11,7 +12,7 @@ const SKILL_FILE_CAP_BYTES = 256 * 1024;
 const MAX_SKILL_ID_LEN = 128;
 
 export const DEFAULT_CATALOG_SKILLS_DIR = path.resolve(
-  path.dirname(new URL(import.meta.url).pathname),
+  path.dirname(fileURLToPath(import.meta.url)),
   '../../../skills',
 );
 
@@ -62,9 +63,15 @@ function normalizeSkillId(data, dirName) {
 }
 
 function readRegularFileNoFollow(filePath, maxBytes = SKILL_FILE_CAP_BYTES) {
+  return readRegularFileBounded(filePath, { noFollow: true, maxBytes });
+}
+
+function readRegularFileBounded(filePath, { noFollow = true, maxBytes = SKILL_FILE_CAP_BYTES } = {}) {
   let fd = null;
   try {
-    const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
+    const flags = fs.constants.O_RDONLY
+      | (fs.constants.O_NONBLOCK ?? 0)
+      | (noFollow ? (fs.constants.O_NOFOLLOW ?? 0) : 0);
     fd = fs.openSync(filePath, flags);
     const st = fs.fstatSync(fd);
     if (!st.isFile()) {
@@ -179,10 +186,15 @@ function discoverLessonMeta(extraSkillDirs, catalogSkillIds) {
           }
         } else {
           try {
-            const rawSym = fs.readFileSync(skillFile, 'utf8');
-            const parsed = extractFrontmatter(rawSym);
-            const data = parsed?.data && typeof parsed.data === 'object' ? parsed.data : null;
-            id = normalizeSkillId(data, dirName);
+            const realSkill = fs.realpathSync(skillFile);
+            if (path.basename(realSkill) === 'SKILL.md') {
+              const symRead = readRegularFileBounded(realSkill, { noFollow: false });
+              if (symRead.ok) {
+                const parsed = extractFrontmatter(symRead.text);
+                const data = parsed?.data && typeof parsed.data === 'object' ? parsed.data : null;
+                id = normalizeSkillId(data, dirName);
+              }
+            }
           } catch (symErr) {
             if (!['ENOENT', 'ENOTDIR', 'EACCES', 'ELOOP', 'EISDIR'].includes(symErr?.code)) throw symErr;
           }
@@ -344,7 +356,7 @@ export function evaluateLessonAccess(lessonMeta, context = {}, revocations = nul
       return { allowed: false, reason: 'digest_mismatch', opaque: false };
     }
   }
-  if (lessonMeta.contentSha256 && liveSha !== lessonMeta.contentSha256) {
+  if (!lessonMeta.contentSha256 || liveSha !== lessonMeta.contentSha256) {
     return { allowed: false, reason: 'digest_mismatch', opaque: false };
   }
 

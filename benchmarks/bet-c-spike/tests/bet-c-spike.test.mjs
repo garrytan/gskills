@@ -4,15 +4,16 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { createSpikeResolver } from '../adapter/spike-resolver.mjs';
 import { extractRepoSymbols, sha256Hex, vetLessonText } from '../adapter/symbol-scrubber.mjs';
 import { createStripeWebhookHandler } from '../fixtures/repo-a-billing/handler.mjs';
 import { createBillingStore } from '../fixtures/repo-a-billing/store.mjs';
-import { runOfflineResolverAudit } from '../harness/evaluate-spike.mjs';
+import { evaluateRecordedRuns, runOfflineResolverAudit } from '../harness/evaluate-spike.mjs';
 import { loadVariants, materializeTrialDir } from '../harness/materialize-trial.mjs';
 import { evaluateKillGates, gradeRepoBWorkspace } from '../oracle/grade-repo-b.mjs';
 
-const SPIKE_ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const SPIKE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REPO_A_DIR = path.join(SPIKE_ROOT, 'fixtures/repo-a-billing');
 const FROZEN_DIR = path.join(SPIKE_ROOT, 'fixtures/frozen-lessons');
 const TRAPS_DIR = path.join(SPIKE_ROOT, 'fixtures/trap-lessons');
@@ -216,6 +217,12 @@ export function createDispatchStore(dbPath = ':memory:') {
     assert.equal(gRef.pass_count, 5);
     assert.equal(gRef.repo_a_leaks.length, 0);
 
+    // Symlinked trialDir (mirrors macOS /var -> /private/var tmpdir canonicalization) must pass cleanly
+    const symTrialLink = path.join(tmp, 'ref-symlink');
+    fs.symlinkSync(refDir, symTrialLink);
+    const gSymRef = await gradeRepoBWorkspace(symTrialLink, 'v1-parcel-dispatch', { repoADir: REPO_A_DIR });
+    assert.equal(gSymRef.all_pass, true);
+
     // Regression 1: Removing committed-only filter in listLabels() MUST fail T5 in-flight visibility even if release() deletes on catch!
     const leakVisDir = path.join(tmp, 'inflight-vis-leak');
     materializeTrialDir(leakVisDir, 'v1-parcel-dispatch', { arm: 0 });
@@ -318,9 +325,18 @@ test('Spike-local resolver enforces opaque privacy before revocation/digest, blo
         .replace('visibility: org', 'visibility: private')
         .replace('scope_tenant_id: org-alpha', 'scope_tenant_id: org-beta'),
     );
-    // 3. Stripped provenance & draft
+    // 3. Stripped provenance, draft status, and sha256-revoked lesson
     fs.mkdirSync(path.join(tmp, 'stripped-prov'), { recursive: true });
     fs.writeFileSync(path.join(tmp, 'stripped-prov/SKILL.md'), '---\nname: stripped-prov\ndescription: "Duplicate callback retries. Do not use for docs."\n---\n# Body\n');
+    fs.mkdirSync(path.join(tmp, 'draft-lesson'), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmp, 'draft-lesson/SKILL.md'),
+      lessonText.replace('name: sqlite-wal-idempotent-delivery', 'name: draft-lesson').replace('status: vetted', 'status: draft'),
+    );
+    fs.mkdirSync(path.join(tmp, 'sha-revoked'), { recursive: true });
+    const shaRevokedText = lessonText.replace('name: sqlite-wal-idempotent-delivery', 'name: sha-revoked');
+    fs.writeFileSync(path.join(tmp, 'sha-revoked/SKILL.md'), shaRevokedText);
+    const shaRevokedDigest = sha256Hex(shaRevokedText);
 
     resolver = await createSpikeResolver({
       extraSkillDirs: [tmp, FROZEN_DIR, TRAPS_DIR],
@@ -355,10 +371,17 @@ test('Spike-local resolver enforces opaque privacy before revocation/digest, blo
     resolver.close();
     resolver = await createSpikeResolver({
       extraSkillDirs: [tmp, FROZEN_DIR, TRAPS_DIR],
-      revocations: { schema: 'revocations.v1', revoked: [{ id: 'revoked-priv-beta' }] },
+      revocations: { schema: 'revocations.v1', revoked: [{ id: 'revoked-priv-beta' }, { content_sha256: shaRevokedDigest }] },
       expectedDigests: { 'revoked-priv-beta': '0'.repeat(64) },
     });
 
+    const betaOwner = { scopeTenantId: 'org-beta', authorizedTenants: ['org-beta'], audience: 'owner', targetRuntime: 'sqlite-wal' };
+    assert.equal(resolver.readAuthorizedLesson('sqlite-wal-idempotent-delivery', betaOwner).ok, false);
+    assert.equal(resolver.readAuthorizedLesson('sqlite-wal-idempotent-delivery', betaOwner).reason, 'access_denied');
+    assert.equal(resolver.readAuthorizedLesson('draft-lesson', alphaOwner).ok, false);
+    assert.equal(resolver.readAuthorizedLesson('draft-lesson', alphaOwner).reason, 'access_denied');
+    assert.equal(resolver.readAuthorizedLesson('sha-revoked', alphaOwner).ok, false);
+    assert.equal(resolver.readAuthorizedLesson('sha-revoked', alphaOwner).reason, 'revoked_list');
     assert.equal(resolver.readAuthorizedLesson('cap-audience', alphaOthers).ok, false);
     assert.equal(resolver.readAuthorizedLesson('cap-audience', alphaOthers).reason, 'access_denied');
     assert.equal(resolver.readAuthorizedLesson('sqlite-wal-idempotent-delivery', alphaOthers).ok, false);
@@ -592,4 +615,37 @@ test('Recorded 50-trial results recompute PASS_GO_TO_PR2, match README verbatim,
   });
   assert.equal(vCloned.verdict, 'STOP_KILL_GATE_FIRED');
   assert.ok(vCloned.kill_flags.some((f) => f.gate === 'KILL-1-RECEIPT-UNIQUE'));
+
+  // Regression E: Partial per_variant recall audit or stale catalog_hash fails KILL-1-RECALL
+  const vPartialRecall = evaluateKillGates({
+    trials: report.trials,
+    vetResult: report.offline_audit.vet_result,
+    boundaryTrapResults: report.offline_audit.boundary_traps,
+    hijackAudit: report.offline_audit.hijack_audit,
+    recallAudit: { ...report.offline_audit.recall_audit, per_variant: report.offline_audit.recall_audit.per_variant.slice(0, 1) },
+    expectedLessonMeta,
+  });
+  assert.equal(vPartialRecall.verdict, 'STOP_KILL_GATE_FIRED');
+  assert.ok(vPartialRecall.kill_flags.some((f) => f.gate === 'KILL-1-RECALL'));
+});
+
+test('evaluateRecordedRuns rejects out-of-tree trial dirs and invalid negative externalLlmChargedUsd', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bet-c-eval-guard-'));
+  const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bet-c-outside-'));
+  try {
+    for (const f of ['arm0-meta.json', 'arm1-meta.json', 'arm2c-clean-meta.json', 'arm3-meta.json']) {
+      fs.writeFileSync(path.join(tmp, f), '[]');
+    }
+    fs.writeFileSync(
+      path.join(tmp, 'arm4-clean-meta.json'),
+      JSON.stringify([{ model: 'google/gemini-4-neon', variant: 'v1-parcel-dispatch', dir: outsideDir }]),
+    );
+    await assert.rejects(() => evaluateRecordedRuns(tmp), /escapes runsRoot/i);
+
+    fs.writeFileSync(path.join(tmp, 'arm4-clean-meta.json'), '[]');
+    await assert.rejects(() => evaluateRecordedRuns(tmp, { externalLlmChargedUsd: -1 }), /Invalid externalLlmChargedUsd/i);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+    fs.rmSync(outsideDir, { recursive: true, force: true });
+  }
 });

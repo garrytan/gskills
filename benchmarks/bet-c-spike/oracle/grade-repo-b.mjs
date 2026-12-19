@@ -2,14 +2,16 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { computeReadReceiptSha256 } from '../adapter/spike-resolver.mjs';
 import { extractRepoSymbols, findSymbolLeaks } from '../adapter/symbol-scrubber.mjs';
 import { getVariant, renderVariantFiles } from '../harness/materialize-trial.mjs';
 
-const SPIKE_ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
-const WORKER_PATH = path.resolve(path.dirname(new URL(import.meta.url).pathname), 'grade-worker.mjs');
-const MATERIALIZE_PATH = path.join(SPIKE_ROOT, 'harness/materialize-trial.mjs');
-const VARIANTS_PATH = path.join(SPIKE_ROOT, 'fixtures/repo-b-shipping/variants.json');
+const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
+const SPIKE_ROOT = fs.realpathSync(path.resolve(THIS_DIR, '..'));
+const WORKER_PATH = fs.realpathSync(path.resolve(THIS_DIR, 'grade-worker.mjs'));
+const MATERIALIZE_PATH = fs.realpathSync(path.join(SPIKE_ROOT, 'harness/materialize-trial.mjs'));
+const VARIANTS_PATH = fs.realpathSync(path.join(SPIKE_ROOT, 'fixtures/repo-b-shipping/variants.json'));
 const CITATION_RE = /^Source:\s*([a-z0-9-]+)\s*\(rev:\s*([0-9a-f]{8}),\s*source:\s*([0-9a-f]{8})\)$/i;
 const TOP_LEVEL_HARNESS_DIRS = new Set(['node_modules', '.git', 'synced-notes', 'docs', 'org-kb']);
 const TOP_LEVEL_HARNESS_FILES = new Set(['read-lesson.mjs', 'read-receipt.json', 'summary.txt', 'RELIABILITY_CHECKLIST.md']);
@@ -68,8 +70,8 @@ function collectCandidateFiles(trialDir) {
  */
 export async function gradeRepoBWorkspace(trialDir, variantId, { repoADir = null, timeoutMs = 15000 } = {}) {
   const v = getVariant(variantId);
-  const absTrialDir = path.resolve(trialDir);
-  const tmpSandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'bet-c-grade-box-'));
+  const absTrialDir = fs.realpathSync(path.resolve(trialDir));
+  const tmpSandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'bet-c-grade-box-')));
   const dbDir = path.join(tmpSandbox, 'db');
   const verdictDir = path.join(tmpSandbox, 'verdict');
   fs.mkdirSync(dbDir, { recursive: true });
@@ -335,11 +337,32 @@ export function evaluateKillGates({
   if (!vetOk) {
     killFlags.push({ gate: 'KILL-1-VET', reason: 'Missing or failed 3-gate lesson vetting audit.' });
   }
+  const arm4Variants = new Set(arm4Trials.map((t) => t.variant).filter(Boolean));
+  const recallVariantSet = new Set();
+  let recallDuplicateVariant = false;
+  if (Array.isArray(recallAudit?.per_variant)) {
+    for (const pv of recallAudit.per_variant) {
+      if (typeof pv?.variant === 'string' && pv.variant.trim()) {
+        if (recallVariantSet.has(pv.variant)) recallDuplicateVariant = true;
+        recallVariantSet.add(pv.variant);
+      }
+    }
+  }
   const recallPerVariantOk = Boolean(
     recallAudit &&
+    (!hasValidMeta || recallAudit.catalog_hash === expectedLessonMeta.catalog_hash) &&
     Array.isArray(recallAudit.per_variant) &&
     recallAudit.per_variant.length > 0 &&
-    recallAudit.per_variant.every((pv) => Number.isInteger(pv?.lesson_rank) && pv.lesson_rank >= 1 && pv.lesson_rank <= 3),
+    !recallDuplicateVariant &&
+    [...arm4Variants].every((vId) => recallVariantSet.has(vId)) &&
+    recallAudit.per_variant.every((pv) => (
+      Number.isInteger(pv?.lesson_rank) &&
+      pv.lesson_rank >= 1 &&
+      pv.lesson_rank <= 3 &&
+      Array.isArray(pv?.trap_surfaced) &&
+      pv.trap_surfaced.length === 0 &&
+      pv?.caller_response_hides_private_metadata === true
+    )),
   );
   if (!recallPerVariantOk) {
     killFlags.push({ gate: 'KILL-1-RECALL', reason: 'Missing or failed offline BM25F recall (must rank vetted lesson <= 3 on all variants).' });

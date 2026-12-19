@@ -57,8 +57,8 @@ Zero catalog skills, core resolver files, installer surfaces, or counted routing
 
 ### Hardened Grader Freeze & Regrade Diff (50 Preserved Primary Trials, Zero Rescue Trials)
 
-- **Frozen grader SHA-256 (`oracle/grade-worker.mjs`):** `c6867bb34da21ced9334a957d6267379f68fa240ceb7f387b9d381108d1f7bb2`
-- **Frozen grader SHA-256 (`oracle/grade-repo-b.mjs`):** `b8fd4394c99cd4ecfb085d9b10ed8c7e69c99fe84f2171e36abc425ede1bdfa3`
+- **Frozen behavioral oracle SHA-256 (`oracle/grade-worker.mjs`, unchanged since freeze):** `c6867bb34da21ced9334a957d6267379f68fa240ceb7f387b9d381108d1f7bb2`
+- **Grader runner SHA-256 (`oracle/grade-repo-b.mjs`):** regrade-time freeze `b8fd4394c99cd4ecfb085d9b10ed8c7e69c99fe84f2171e36abc425ede1bdfa3`; post-review sandbox-hardened HEAD `3b25596cfbd14baf0af8b524bd263dbad0b0db75bb01bf362ed9fe1dd8dd865c` (narrowed `--allow-fs-read` + `realpathSync` canonicalization + fail-closed `evaluateKillGates` checks; verified `0 / 50` verdict diffs across all 50 preserved primary trials, adding diagnostic fields `missing_leak_scan_trials`, `expected_skill_md_count`, and `trap_matches` relative to `results/spike-run-2026-12-19.json`).
 - **Changed verdicts (pre-hardening vs hardened in-flight `T5` visibility + FK-linkage regrade across all 50 preserved primary trials):** `9 / 50` total changes — `0` in Arm 0 (`0/10`), `0` in Pure Arm 2c (`8/10`), `0` in Arm 3 (`0/10`), `0` in Pure Arm 4 (`10/10`), and `9 / 10` in Arm 1 (`10/10 -> 1/10`; only `arm1|google/gemini-4-neon|v3-courier-drop` stayed passing while the other 9 Arm 1 trials — `v1, v2, v4, v5` on `google/gemini-4-neon` and `v1..v5` on `openai/gpt-6.2-sol` — flipped `T5: true -> false` with `Expected 0 visible uncommitted primary rows while downstream call is in flight, got 1`).
 
 ### Scope & Honest Caveats

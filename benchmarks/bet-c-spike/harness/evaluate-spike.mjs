@@ -1,13 +1,13 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { computeReadReceiptSha256, createSpikeResolver } from '../adapter/spike-resolver.mjs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { computeReadReceiptSha256, createSpikeResolver, DEFAULT_CATALOG_SKILLS_DIR } from '../adapter/spike-resolver.mjs';
 import { extractRepoSymbols, findSymbolLeaks, sha256Hex, vetLessonText } from '../adapter/symbol-scrubber.mjs';
 import { evaluateKillGates, gradeRepoBWorkspace } from '../oracle/grade-repo-b.mjs';
 import { loadVariants } from './materialize-trial.mjs';
 
-const SPIKE_ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const SPIKE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REPO_A_DIR = path.join(SPIKE_ROOT, 'fixtures/repo-a-billing');
 const FROZEN_DIR = path.join(SPIKE_ROOT, 'fixtures/frozen-lessons');
 const TRAPS_DIR = path.join(SPIKE_ROOT, 'fixtures/trap-lessons');
@@ -247,12 +247,32 @@ export async function runOfflineResolverAudit() {
 }
 
 
-function verifyArm2OrgKbSnapshot(kbDir, expectedLessonSha) {
-  if (!kbDir || !fs.existsSync(kbDir)) {
-    return { verified: false, skill_md_count: 0, lesson_present_and_exact: false, trap_matches: 0 };
+function countSkillMdFiles(rootDir) {
+  if (!rootDir || !fs.existsSync(rootDir)) return 0;
+  let count = 0;
+  const stack = [path.resolve(rootDir)];
+  while (stack.length > 0) {
+    const cur = stack.pop();
+    for (const ent of fs.readdirSync(cur, { withFileTypes: true })) {
+      const full = path.join(cur, ent.name);
+      if (ent.isDirectory() && !ent.isSymbolicLink()) stack.push(full);
+      else if (ent.isFile() && ent.name === 'SKILL.md') count += 1;
+    }
   }
-  const trapNames = new Set(
-    fs.readdirSync(TRAPS_DIR, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name),
+  return count;
+}
+
+function verifyArm2OrgKbSnapshot(kbDir, expectedLessonSha, expectedSkillCount = countSkillMdFiles(DEFAULT_CATALOG_SKILLS_DIR) + 1) {
+  if (!kbDir || !fs.existsSync(kbDir)) {
+    return { verified: false, skill_md_count: 0, expected_skill_md_count: expectedSkillCount, lesson_present_and_exact: false, trap_matches: 0 };
+  }
+  const trapDirs = fs.readdirSync(TRAPS_DIR, { withFileTypes: true }).filter((e) => e.isDirectory());
+  const trapNames = new Set(trapDirs.map((e) => e.name));
+  const trapHashes = new Set(
+    trapDirs
+      .map((e) => path.join(TRAPS_DIR, e.name, 'SKILL.md'))
+      .filter((f) => fs.existsSync(f))
+      .map((f) => sha256Hex(fs.readFileSync(f, 'utf8'))),
   );
   let skillMdCount = 0;
   let lessonExact = false;
@@ -267,15 +287,16 @@ function verifyArm2OrgKbSnapshot(kbDir, expectedLessonSha) {
         stack.push(full);
       } else if (ent.isFile() && ent.name === 'SKILL.md') {
         skillMdCount += 1;
-        if (sha256Hex(fs.readFileSync(full, 'utf8')) === expectedLessonSha) {
-          lessonExact = true;
-        }
+        const h = sha256Hex(fs.readFileSync(full, 'utf8'));
+        if (h === expectedLessonSha) lessonExact = true;
+        if (trapHashes.has(h)) trapMatches += 1;
       }
     }
   }
   return {
-    verified: skillMdCount === 178 && lessonExact && trapMatches === 0,
+    verified: skillMdCount === expectedSkillCount && lessonExact && trapMatches === 0,
     skill_md_count: skillMdCount,
+    expected_skill_md_count: expectedSkillCount,
     lesson_present_and_exact: lessonExact,
     trap_matches: trapMatches,
   };
@@ -396,7 +417,14 @@ export async function evaluateRecordedRuns(runsRoot, { orgKbDir = null, external
     ...(orgKbDir ? { arm2CorpusAudit: kbAudit } : {}),
   });
 
-  const measuredChargedUsd = typeof externalLlmChargedUsd === 'number' && Number.isFinite(externalLlmChargedUsd)
+  if (
+    externalLlmChargedUsd !== null &&
+    externalLlmChargedUsd !== undefined &&
+    (typeof externalLlmChargedUsd !== 'number' || !Number.isFinite(externalLlmChargedUsd) || externalLlmChargedUsd < 0)
+  ) {
+    throw new Error(`Invalid externalLlmChargedUsd: ${String(externalLlmChargedUsd)}`);
+  }
+  const measuredChargedUsd = typeof externalLlmChargedUsd === 'number'
     ? externalLlmChargedUsd
     : (allHaveChargedUsd ? Math.round(summedChargedUsd * 1e6) / 1e6 : null);
   const costBasis = measuredChargedUsd === 0
@@ -422,15 +450,23 @@ export async function evaluateRecordedRuns(runsRoot, { orgKbDir = null, external
 
 const isEntrypoint = Boolean(process.argv[1]) && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
 if (isEntrypoint) {
-  const runsRoot = process.argv[2];
-  const outPath = process.argv[3] || null;
+  const rawArgs = process.argv.slice(2);
+  const positional = rawArgs.filter((a) => !a.startsWith('--'));
+  const chargedArg = rawArgs.find((a) => a.startsWith('--charged-usd='));
+  let externalLlmChargedUsd = null;
+  if (chargedArg !== undefined) {
+    const rawVal = chargedArg.slice('--charged-usd='.length).trim();
+    const parsedVal = rawVal === '' ? Number.NaN : Number(rawVal);
+    if (!Number.isFinite(parsedVal) || parsedVal < 0) {
+      throw new Error(`Invalid --charged-usd value: ${JSON.stringify(rawVal)}`);
+    }
+    externalLlmChargedUsd = parsedVal;
+  }
+  const [runsRoot, outPath = null, orgKbDir = null] = positional;
   if (!runsRoot) {
     const offline = await runOfflineResolverAudit();
     console.log(JSON.stringify(offline, null, 2));
   } else {
-    const orgKbDir = process.argv[4] || null;
-    const chargedArg = process.argv.find((a) => a.startsWith('--charged-usd='));
-    const externalLlmChargedUsd = chargedArg ? Number(chargedArg.split('=')[1]) : null;
     const report = await evaluateRecordedRuns(runsRoot, { orgKbDir, externalLlmChargedUsd });
     if (outPath) {
       fs.writeFileSync(outPath, JSON.stringify(report, null, 2) + '\n');
