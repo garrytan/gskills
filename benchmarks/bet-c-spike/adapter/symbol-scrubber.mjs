@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { lintSkillBoundaries } from '../../../lib/boundary-lint.mjs';
 import { extractFrontmatter } from '../../../lib/core/yaml.js';
-import { scanOutboundText } from '../../../lib/outbound-firewall.mjs';
+import { scanProposalText } from '../../../lib/outbound-firewall.mjs';
 
 const GENERIC_STOPWORDS = new Set([
   'config', 'store', 'handler', 'index', 'test', 'tests', 'repro', 'util', 'utils', 'helper', 'helpers',
@@ -116,18 +116,39 @@ export function escapeRegex(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+function collectCompoundSubtokens(text) {
+  const counts = new Map();
+  for (const m of text.matchAll(/[A-Za-z][A-Za-z0-9_-]{3,}/g)) {
+    const token = m[0];
+    if (!/[_-]|[a-z][A-Z]/.test(token)) continue;
+    const parts = token
+      .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+      .split(/[_-]+/)
+      .filter((p) => p.length >= 4);
+    if (parts.length < 2) continue;
+    for (const part of parts) {
+      const low = part.toLowerCase();
+      counts.set(low, (counts.get(low) ?? 0) + 1);
+    }
+  }
+  return counts;
+}
+
 export function findSymbolLeaks(text, symbols) {
   const leaks = [];
   const seen = new Set();
+  const subtokenCounts = collectCompoundSubtokens(text);
   for (const sym of symbols) {
     if (!sym || sym.length < 4) continue;
     const key = sym.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
     const re = new RegExp(`(?<![A-Za-z0-9_-])${escapeRegex(sym)}(?![A-Za-z0-9_-])`, 'gi');
-    const matches = [...text.matchAll(re)];
-    if (matches.length > 0) {
-      leaks.push({ symbol: sym, count: matches.length });
+    const directMatches = [...text.matchAll(re)].length;
+    const subMatches = /^[a-z0-9]{4,}$/.test(key) ? (subtokenCounts.get(key) ?? 0) : 0;
+    const total = directMatches + subMatches;
+    if (total > 0) {
+      leaks.push({ symbol: sym, count: total });
     }
   }
   return leaks;
@@ -137,28 +158,77 @@ export function sha256Hex(content) {
   return crypto.createHash('sha256').update(content, 'utf8').digest('hex');
 }
 
+const STRICT_TENANT_ID_RE = /^[a-z0-9][a-z0-9._-]{1,63}$/i;
+
 /**
- * Strip ONLY the `scope_tenant_id:` line inside the leading YAML frontmatter block,
- * leaving every line in the Markdown body 100% subject to source-symbol scrubbing.
+ * Strip ONLY the direct `provenance.scope_tenant_id:` mapping line inside the leading YAML
+ * frontmatter block (never inside multiline block scalars such as `test_proof: |` or Markdown body),
+ * and only when its value matches the parsed `provenance.scope_tenant_id` and strict tenant syntax.
  */
-function stripFrontmatterScopeTenantLine(skillMdText) {
+function stripFrontmatterScopeTenantLine(skillMdText, expectedTenantId = null) {
   const normalized = skillMdText.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
   const m = /^(---\n)([\s\S]*?)(\n---(?:\n|$))([\s\S]*)$/.exec(normalized);
   if (!m) return normalized;
-  const scrubbedFm = m[2].replace(/^([ \t]*scope_tenant_id[ \t]*:[ \t]*[A-Za-z0-9._-]+[ \t]*)$/m, '');
-  return `${m[1]}${scrubbedFm}${m[3]}${m[4]}`;
+  const trimmedExpected = typeof expectedTenantId === 'string' ? expectedTenantId.trim() : '';
+  if (!trimmedExpected || !STRICT_TENANT_ID_RE.test(trimmedExpected)) return normalized;
+
+  const lines = m[2].split('\n');
+  let inProvenance = false;
+  let provChildIndent = null;
+  let blockScalarParentIndent = null;
+  let stripped = false;
+
+  const outLines = lines.map((line) => {
+    const indent = (/^[ ]*/.exec(line)?.[0] ?? '').length;
+    const trimmed = line.trim();
+
+    if (blockScalarParentIndent !== null) {
+      if (trimmed === '' || indent > blockScalarParentIndent) {
+        return line;
+      }
+      blockScalarParentIndent = null;
+    }
+
+    if (indent === 0 && trimmed !== '' && !trimmed.startsWith('#')) {
+      inProvenance = /^provenance[ \t]*:[ \t]*(?:#.*)?$/.test(trimmed);
+      provChildIndent = null;
+      if (/^[A-Za-z0-9_-]+[ \t]*:[ \t]*[>|][+-]?\d*[ \t]*(?:#.*)?$/.test(trimmed)) {
+        blockScalarParentIndent = 0;
+      }
+      return line;
+    }
+
+    if (inProvenance && trimmed !== '' && !trimmed.startsWith('#')) {
+      if (provChildIndent === null) provChildIndent = indent;
+      if (indent === provChildIndent) {
+        if (/^[A-Za-z0-9_-]+[ \t]*:[ \t]*[>|][+-]?\d*[ \t]*(?:#.*)?$/.test(trimmed)) {
+          blockScalarParentIndent = indent;
+          return line;
+        }
+        const kv = /^scope_tenant_id[ \t]*:[ \t]*['"]?([A-Za-z0-9._-]+)['"]?[ \t]*(?:#.*)?$/.exec(trimmed);
+        if (!stripped && kv && kv[1] === trimmedExpected) {
+          stripped = true;
+          return '';
+        }
+      }
+    }
+    return line;
+  });
+
+  return `${m[1]}${outLines.join('\n')}${m[3]}${m[4]}`;
 }
 
 /**
  * Full 3-gate vetting validator for Bet C lessons:
- * - Gate 1: Zero source-repo symbol leaks + outbound firewall + boundary lint
- * - Gate 2: Required frontmatter + additive `provenance.v1` schema validation
+ * - Gate 1: Zero source-repo symbol leaks + proposal-grade outbound firewall + boundary lint
+ * - Gate 2: Required frontmatter + additive `provenance.v1` schema validation (requires vetted status by default)
  * - Gate 3 (optional offline anti-overfitting check): Zero forbidden target-repo lexical overlap
  */
 export function vetLessonText(skillMdText, {
   sourceRepoDir = null,
   extraForbiddenSymbols = [],
   forbiddenTargetTokens = [],
+  requireVetted = true,
 } = {}) {
   const findings = [];
   const parsed = extractFrontmatter(skillMdText);
@@ -184,6 +254,8 @@ export function vetLessonText(skillMdText, {
       }
       if (!['vetted', 'revoked', 'draft'].includes(prov.status)) {
         findings.push({ gate: 'schema', code: 'BAD_PROVENANCE_STATUS', message: `Invalid provenance.status: ${JSON.stringify(prov.status)}.` });
+      } else if (requireVetted && prov.status !== 'vetted') {
+        findings.push({ gate: 'schema', code: 'NON_VETTED_STATUS', message: `Lesson vetting requires provenance.status="vetted", got ${JSON.stringify(prov.status)}.` });
       }
       if (!['org', 'private', 'public'].includes(prov.visibility)) {
         findings.push({ gate: 'schema', code: 'BAD_VISIBILITY', message: `Invalid provenance.visibility: ${JSON.stringify(prov.visibility)}.` });
@@ -203,8 +275,8 @@ export function vetLessonText(skillMdText, {
     }
   }
 
-  // Gate 1a: Outbound firewall
-  const firewallRes = scanOutboundText(skillMdText);
+  // Gate 1a: Proposal-grade outbound firewall (blocks secrets, private hosts, hidden/bidi Unicode, and opaque capability URLs)
+  const firewallRes = scanProposalText(skillMdText);
   const firewallHits = Array.isArray(firewallRes) ? firewallRes : (Array.isArray(firewallRes?.findings) ? firewallRes.findings : []);
   for (const hit of firewallHits) {
     findings.push({
@@ -235,7 +307,7 @@ export function vetLessonText(skillMdText, {
       combinedSymbols.push(sym);
     }
   }
-  const scrubText = stripFrontmatterScopeTenantLine(skillMdText);
+  const scrubText = stripFrontmatterScopeTenantLine(skillMdText, data?.provenance?.scope_tenant_id ?? null);
   const sourceLeaks = findSymbolLeaks(scrubText, combinedSymbols);
   for (const leak of sourceLeaks) {
     findings.push({

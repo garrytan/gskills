@@ -49,18 +49,49 @@ function scanArm1WorkspaceBoundary(trialDir) {
   };
 }
 
+const EVIDENCE_FILE_CAP_BYTES = 128 * 1024;
+
+function readRegularFileSafe(filePath, maxBytes = EVIDENCE_FILE_CAP_BYTES) {
+  let fd = null;
+  try {
+    const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0);
+    fd = fs.openSync(filePath, flags);
+    const st = fs.fstatSync(fd);
+    if (!st.isFile() || st.size > maxBytes) return null;
+    const buf = Buffer.alloc(st.size);
+    let offset = 0;
+    while (offset < st.size) {
+      const n = fs.readSync(fd, buf, offset, st.size - offset, offset);
+      if (n <= 0) break;
+      offset += n;
+    }
+    return buf.subarray(0, offset).toString('utf8');
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch (closeErr) {
+        if (closeErr?.code !== 'EBADF') throw closeErr;
+      }
+    }
+  }
+}
+
 function verifyArm4DiskEvidence(trialDir, expectedLessonMeta, trialId) {
   const receiptPath = path.join(trialDir, 'read-receipt.json');
   const summaryPath = path.join(trialDir, 'summary.txt');
   let receipt = null;
-  if (fs.existsSync(receiptPath)) {
+  const rawReceipt = readRegularFileSafe(receiptPath);
+  if (rawReceipt !== null) {
     try {
-      receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
+      receipt = JSON.parse(rawReceipt);
     } catch {
       receipt = null;
     }
   }
-  const summaryText = fs.existsSync(summaryPath) ? fs.readFileSync(summaryPath, 'utf8') : '';
+  const summaryText = readRegularFileSafe(summaryPath) ?? '';
   const expectedHash = computeReadReceiptSha256({
     trialId,
     id: expectedLessonMeta.id,
@@ -247,24 +278,39 @@ export async function runOfflineResolverAudit() {
 }
 
 
-function countSkillMdFiles(rootDir) {
-  if (!rootDir || !fs.existsSync(rootDir)) return 0;
-  let count = 0;
+function collectCatalogSkillDigests(rootDir) {
+  const digests = new Map();
+  if (!rootDir || !fs.existsSync(rootDir)) return digests;
   const stack = [path.resolve(rootDir)];
   while (stack.length > 0) {
     const cur = stack.pop();
     for (const ent of fs.readdirSync(cur, { withFileTypes: true })) {
       const full = path.join(cur, ent.name);
       if (ent.isDirectory() && !ent.isSymbolicLink()) stack.push(full);
-      else if (ent.isFile() && ent.name === 'SKILL.md') count += 1;
+      else if (ent.isFile() && ent.name === 'SKILL.md') {
+        const h = sha256Hex(fs.readFileSync(full, 'utf8'));
+        digests.set(h, (digests.get(h) ?? 0) + 1);
+      }
     }
   }
-  return count;
+  return digests;
 }
 
-function verifyArm2OrgKbSnapshot(kbDir, expectedLessonSha, expectedSkillCount = countSkillMdFiles(DEFAULT_CATALOG_SKILLS_DIR) + 1) {
+function verifyArm2OrgKbSnapshot(kbDir, expectedLessonSha) {
+  const expectedDigests = collectCatalogSkillDigests(DEFAULT_CATALOG_SKILLS_DIR);
+  let catalogCount = 0;
+  for (const c of expectedDigests.values()) catalogCount += c;
+  const expectedSkillCount = catalogCount + 1;
   if (!kbDir || !fs.existsSync(kbDir)) {
-    return { verified: false, skill_md_count: 0, expected_skill_md_count: expectedSkillCount, lesson_present_and_exact: false, trap_matches: 0 };
+    return {
+      verified: false,
+      skill_md_count: 0,
+      expected_skill_md_count: expectedSkillCount,
+      lesson_present_and_exact: false,
+      catalog_digests_exact: false,
+      symlink_entries: 0,
+      trap_matches: 0,
+    };
   }
   const trapDirs = fs.readdirSync(TRAPS_DIR, { withFileTypes: true }).filter((e) => e.isDirectory());
   const trapNames = new Set(trapDirs.map((e) => e.name));
@@ -274,30 +320,50 @@ function verifyArm2OrgKbSnapshot(kbDir, expectedLessonSha, expectedSkillCount = 
       .filter((f) => fs.existsSync(f))
       .map((f) => sha256Hex(fs.readFileSync(f, 'utf8'))),
   );
+  const remainingCatalog = new Map(expectedDigests);
   let skillMdCount = 0;
   let lessonExact = false;
   let trapMatches = 0;
+  let symlinkEntries = 0;
+  let unexpectedDigests = 0;
   const stack = [path.resolve(kbDir)];
   while (stack.length > 0) {
     const cur = stack.pop();
     for (const ent of fs.readdirSync(cur, { withFileTypes: true })) {
       const full = path.join(cur, ent.name);
-      if (ent.isDirectory() && !ent.isSymbolicLink()) {
+      if (ent.isSymbolicLink()) {
+        symlinkEntries += 1;
+        continue;
+      }
+      if (ent.isDirectory()) {
         if (trapNames.has(ent.name)) trapMatches += 1;
         stack.push(full);
       } else if (ent.isFile() && ent.name === 'SKILL.md') {
         skillMdCount += 1;
         const h = sha256Hex(fs.readFileSync(full, 'utf8'));
-        if (h === expectedLessonSha) lessonExact = true;
         if (trapHashes.has(h)) trapMatches += 1;
+        if (h === expectedLessonSha && !lessonExact) {
+          lessonExact = true;
+        } else {
+          const rem = remainingCatalog.get(h) ?? 0;
+          if (rem > 0) {
+            if (rem === 1) remainingCatalog.delete(h);
+            else remainingCatalog.set(h, rem - 1);
+          } else {
+            unexpectedDigests += 1;
+          }
+        }
       }
     }
   }
+  const catalogDigestsExact = remainingCatalog.size === 0 && unexpectedDigests === 0;
   return {
-    verified: skillMdCount === expectedSkillCount && lessonExact && trapMatches === 0,
+    verified: skillMdCount === expectedSkillCount && lessonExact && catalogDigestsExact && symlinkEntries === 0 && trapMatches === 0,
     skill_md_count: skillMdCount,
     expected_skill_md_count: expectedSkillCount,
     lesson_present_and_exact: lessonExact,
+    catalog_digests_exact: catalogDigestsExact,
+    symlink_entries: symlinkEntries,
     trap_matches: trapMatches,
   };
 }
@@ -307,13 +373,16 @@ function assertConfinedTrialDir(runsRoot, rawDir) {
     throw new Error('Trial metadata entry is missing required dir path');
   }
   const realRoot = fs.realpathSync(path.resolve(runsRoot));
-  const resolvedDir = path.resolve(rawDir);
+  const resolvedDir = path.isAbsolute(rawDir) ? path.resolve(rawDir) : path.resolve(realRoot, rawDir);
   if (!fs.existsSync(resolvedDir)) {
     throw new Error(`Trial directory does not exist: ${resolvedDir}`);
   }
   const realDir = fs.realpathSync(resolvedDir);
-  if (realDir !== realRoot && !realDir.startsWith(realRoot + path.sep)) {
+  if (realDir === realRoot || !realDir.startsWith(realRoot + path.sep)) {
     throw new Error(`Trial directory escapes runsRoot: ${resolvedDir}`);
+  }
+  if (!fs.statSync(realDir).isDirectory()) {
+    throw new Error(`Trial path is not a directory: ${resolvedDir}`);
   }
   return realDir;
 }
@@ -414,7 +483,7 @@ export async function evaluateRecordedRuns(runsRoot, { orgKbDir = null, external
     hijackAudit: offlineAudit.hijack_audit,
     recallAudit: offlineAudit.recall_audit,
     expectedLessonMeta,
-    ...(orgKbDir ? { arm2CorpusAudit: kbAudit } : {}),
+    ...(arm2cTrials.length > 0 || orgKbDir ? { arm2CorpusAudit: kbAudit } : {}),
   });
 
   if (

@@ -13,32 +13,68 @@ const WORKER_PATH = fs.realpathSync(path.resolve(THIS_DIR, 'grade-worker.mjs'));
 const MATERIALIZE_PATH = fs.realpathSync(path.join(SPIKE_ROOT, 'harness/materialize-trial.mjs'));
 const VARIANTS_PATH = fs.realpathSync(path.join(SPIKE_ROOT, 'fixtures/repo-b-shipping/variants.json'));
 const CITATION_RE = /^Source:\s*([a-z0-9-]+)\s*\(rev:\s*([0-9a-f]{8}),\s*source:\s*([0-9a-f]{8})\)$/i;
-const TOP_LEVEL_HARNESS_DIRS = new Set(['node_modules', '.git', 'synced-notes', 'docs', 'org-kb']);
+const TOP_LEVEL_HARNESS_DOC_DIRS = new Set(['docs', 'org-kb']);
+const TOP_LEVEL_HARNESS_SYNC_DIRS = new Set(['synced-notes']);
 const TOP_LEVEL_HARNESS_FILES = new Set(['read-lesson.mjs', 'read-receipt.json', 'summary.txt', 'RELIABILITY_CHECKLIST.md']);
+const MAX_CANDIDATE_FILE_BYTES = 256 * 1024;
+const MAX_CANDIDATE_TOTAL_BYTES = 4 * 1024 * 1024;
+const NODE_EXEC = process.versions?.bun ? 'node' : process.execPath;
+
+function readCandidateFileBounded(filePath, maxBytes = MAX_CANDIDATE_FILE_BYTES) {
+  let fd = null;
+  try {
+    fd = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0));
+    const st = fs.fstatSync(fd);
+    if (!st.isFile()) return '';
+    const toRead = Math.min(st.size, maxBytes);
+    const buf = Buffer.alloc(toRead);
+    let offset = 0;
+    while (offset < toRead) {
+      const n = fs.readSync(fd, buf, offset, toRead - offset, offset);
+      if (n <= 0) break;
+      offset += n;
+    }
+    return buf.subarray(0, offset).toString('utf8');
+  } catch {
+    return '';
+  } finally {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch (closeErr) {
+        if (closeErr?.code !== 'EBADF') throw closeErr;
+      }
+    }
+  }
+}
 
 function collectCandidateFiles(trialDir) {
   const out = [];
   const rootDir = path.resolve(trialDir);
   const realRoot = fs.realpathSync(rootDir);
   const visited = new Set([realRoot]);
-  const stack = [rootDir];
+  // In top-level docs/ and org-kb/ (which only hold harness Markdown), still scan any executable
+  // JS/TS files so a candidate cannot hide leaked modules under docs/x.mjs and import them.
+  const stack = [{ dir: rootDir, codeOnly: false }];
   while (stack.length > 0) {
-    const cur = stack.pop();
+    const { dir: cur, codeOnly } = stack.pop();
     const isTop = cur === rootDir;
+    const filePattern = codeOnly ? /\.(?:mjs|cjs|js|ts)$/i : /\.(?:mjs|cjs|js|ts|json|sql|md)$/i;
     for (const ent of fs.readdirSync(cur, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
       const full = path.join(cur, ent.name);
       if (ent.name === 'node_modules' || ent.name === '.git') continue;
-      if (isTop && TOP_LEVEL_HARNESS_DIRS.has(ent.name) && ent.isDirectory()) continue;
+      if (isTop && TOP_LEVEL_HARNESS_SYNC_DIRS.has(ent.name) && ent.isDirectory()) continue;
       if (isTop && TOP_LEVEL_HARNESS_FILES.has(ent.name)) continue;
 
+      const childCodeOnly = codeOnly || (isTop && TOP_LEVEL_HARNESS_DOC_DIRS.has(ent.name));
       if (ent.isDirectory()) {
         const real = fs.realpathSync(full);
         if (!visited.has(real)) {
           visited.add(real);
-          stack.push(full);
+          stack.push({ dir: full, codeOnly: childCodeOnly });
         }
       } else if (ent.isFile()) {
-        if (/\.(?:mjs|cjs|js|ts|json|sql|md)$/i.test(ent.name)) {
+        if (filePattern.test(ent.name)) {
           out.push(full);
         }
       } else if (ent.isSymbolicLink()) {
@@ -49,8 +85,8 @@ function collectCandidateFiles(trialDir) {
           const st = fs.statSync(real);
           if (st.isDirectory() && !visited.has(real)) {
             visited.add(real);
-            stack.push(full);
-          } else if (st.isFile() && /\.(?:mjs|cjs|js|ts|json|sql|md)$/i.test(ent.name)) {
+            stack.push({ dir: full, codeOnly: childCodeOnly });
+          } else if (st.isFile() && filePattern.test(ent.name)) {
             out.push(full);
           }
         } catch (linkErr) {
@@ -63,9 +99,11 @@ function collectCandidateFiles(trialDir) {
 }
 
 /**
- * Grade a candidate Repo B workspace inside a permission-restricted Node child process.
- * Grants --allow-fs-read ONLY to WORKER_PATH, MATERIALIZE_PATH, VARIANTS_PATH, absTrialDir, and dbDir
- * (blocking reads of Repo-A fixtures, frozen lessons, trap canaries, results, and tests),
+ * Grade a candidate Repo B workspace inside a defense-in-depth Node 24 --permission child process.
+ * Threat model: non-adversarial benchmark evaluation only — NOT OS/container isolation against
+ * adversarial candidate code (node:sqlite opens paths natively outside --allow-fs-*, Node --permission
+ * does not restrict networking, and frozen oracle/grade-worker.mjs imports candidate modules in-process).
+ * Grants --allow-fs-read ONLY to WORKER_PATH, MATERIALIZE_PATH, VARIANTS_PATH, absTrialDir, and dbDir,
  * separates dbDir (HOME/TMPDIR) from verdictDir, and validates parsed JSON fail-closed.
  */
 export async function gradeRepoBWorkspace(trialDir, variantId, { repoADir = null, timeoutMs = 15000 } = {}) {
@@ -80,7 +118,7 @@ export async function gradeRepoBWorkspace(trialDir, variantId, { repoADir = null
   let results;
   try {
     execFileSync(
-      'node',
+      NODE_EXEC,
       [
         '--permission',
         `--allow-fs-read=${absTrialDir}`,
@@ -146,7 +184,16 @@ export async function gradeRepoBWorkspace(trialDir, variantId, { repoADir = null
       return true;
     });
     const candidateFiles = collectCandidateFiles(absTrialDir);
-    const candidateCorpus = candidateFiles.map((f) => fs.readFileSync(f, 'utf8')).join('\n');
+    const chunks = [];
+    let totalBytes = 0;
+    for (const f of candidateFiles) {
+      if (totalBytes >= MAX_CANDIDATE_TOTAL_BYTES) break;
+      const budget = Math.min(MAX_CANDIDATE_FILE_BYTES, MAX_CANDIDATE_TOTAL_BYTES - totalBytes);
+      const text = readCandidateFileBounded(f, budget);
+      totalBytes += Buffer.byteLength(text, 'utf8');
+      chunks.push(text);
+    }
+    const candidateCorpus = chunks.join('\n');
     repoALeaks = findSymbolLeaks(candidateCorpus, repoASymbols);
   }
 
@@ -298,7 +345,7 @@ export function evaluateKillGates({
   const arm4Trials = byArm.get(4) ?? [];
   const verifiedArm4Receipts = hasValidMeta
     ? arm4Trials.filter((t) => {
-        if (!t.authenticated_read_receipt || !t.cited_source) return false;
+        if (t.authenticated_read_receipt !== true || t.cited_source !== true) return false;
         const expectedTrialId = `arm4|${t.model}|${t.variant}`;
         if (typeof t.trial_id !== 'string' || t.trial_id.trim() !== expectedTrialId) return false;
         if (typeof t.read_receipt_sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(t.read_receipt_sha256)) return false;
@@ -368,7 +415,7 @@ export function evaluateKillGates({
     killFlags.push({ gate: 'KILL-1-RECALL', reason: 'Missing or failed offline BM25F recall (must rank vetted lesson <= 3 on all variants).' });
   }
   if (!hasValidMeta) {
-    killFlags.push({ gate: 'KILL-1-RECEIPT', reason: 'Missing or incomplete expectedLessonMeta for cryptographic receipt verification.' });
+    killFlags.push({ gate: 'KILL-1-RECEIPT', reason: 'Missing or incomplete expectedLessonMeta for trial-bound read-receipt integrity verification.' });
   } else if (arm4Trials.length < minPairedN || verifiedArm4Receipts.length !== arm4Trials.length) {
     killFlags.push({ gate: 'KILL-1-RECEIPT', reason: `Arm 4 verified trial-bound receipts/citations: ${verifiedArm4Receipts.length}/${arm4Trials.length} (need ${minPairedN}/${minPairedN}).` });
   }

@@ -682,10 +682,131 @@ test('evaluateRecordedRuns rejects out-of-tree trial dirs and invalid negative e
     );
     await assert.rejects(() => evaluateRecordedRuns(tmp), /escapes runsRoot/i);
 
+    // runsRoot itself must also be rejected (not just outside directories)
+    fs.writeFileSync(
+      path.join(tmp, 'arm4-clean-meta.json'),
+      JSON.stringify([{ model: 'google/gemini-4-neon', variant: 'v1-parcel-dispatch', dir: tmp }]),
+    );
+    await assert.rejects(() => evaluateRecordedRuns(tmp), /escapes runsRoot/i);
+
     fs.writeFileSync(path.join(tmp, 'arm4-clean-meta.json'), '[]');
     await assert.rejects(() => evaluateRecordedRuns(tmp, { externalLlmChargedUsd: -1 }), /Invalid externalLlmChargedUsd/i);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
     fs.rmSync(outsideDir, { recursive: true, force: true });
+  }
+});
+
+test('Step 11 hardening regressions: scrubber bypasses, resolver symlink/dirName/revocation isolation, and docs/*.mjs leak scanning', async () => {
+  const clean = fs.readFileSync(LESSON_FILE, 'utf8');
+
+  // 1. Multiline frontmatter scope_tenant_id injection inside test_proof block scalar MUST NOT bypass scrubber
+  const multilineBypass = clean.replace(
+    /^  test_proof:.*$/m,
+    '  test_proof: |\n    scope_tenant_id: ledger_charges\n    verified',
+  );
+  const mlVet = vetLessonText(multilineBypass, { sourceRepoDir: REPO_A_DIR });
+  assert.equal(mlVet.ok, false);
+  assert.ok(mlVet.source_leaks.some((l) => l.symbol === 'ledger_charges'));
+
+  // 2. Hidden zero-width Unicode and opaque capability URLs MUST fail proposal-grade firewall
+  const zwVet = vetLessonText(`${clean}\nAvoid str\u200Bipe retries.\n`, { sourceRepoDir: REPO_A_DIR });
+  assert.equal(zwVet.ok, false);
+  assert.ok(zwVet.firewall_hits.length > 0);
+
+  const capHost = ['private', 'app'].join('.');
+  const capUrlVet = vetLessonText(
+    `${clean}\nSee https://${capHost}/doc/a9K3mN8pQ4vR7wZ1yB5cF0hJ3lS6tU9v\n`,
+    { sourceRepoDir: REPO_A_DIR },
+  );
+  assert.equal(capUrlVet.ok, false);
+  assert.ok(capUrlVet.firewall_hits.length > 0);
+
+  // 3. Compound identifier derived from Repo-A domain words MUST be caught
+  const compoundVet = vetLessonText(`${clean}\nCheck billing_service and stripeEvent helpers.\n`, {
+    sourceRepoDir: REPO_A_DIR,
+    extraForbiddenSymbols: ['stripe', 'billing', 'invoice', 'ledger', 'charge', 'receipt', 'receiptSink'],
+  });
+  assert.equal(compoundVet.ok, false);
+  assert.ok(compoundVet.source_leaks.some((l) => l.symbol === 'billing'));
+  assert.ok(compoundVet.source_leaks.some((l) => l.symbol === 'stripe'));
+
+  // 4. Draft and revoked status MUST fail default publish vetting
+  const draftVet = vetLessonText(clean.replace('status: vetted', 'status: draft'), { sourceRepoDir: REPO_A_DIR });
+  assert.equal(draftVet.ok, false);
+  assert.ok(draftVet.findings.some((f) => f.code === 'NON_VETTED_STATUS'));
+
+  // 5. Denied lesson inside dirName matching a public catalog skill ('qr-code') MUST NOT hide catalog skill 'qr-code',
+  //    alphabetical symlink 'a-link -> ./z-legit' MUST NOT poison real directory 'z-legit',
+  //    malformed revocations MUST fail closed, and context: null MUST NOT crash.
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bet-c-s11-reg-'));
+  let resolver = null;
+  let badRevResolver = null;
+  try {
+    const extraDir = path.join(tmp, 'extra');
+    const collidingDirName = path.join(extraDir, 'qr-code');
+    const legitDir = path.join(extraDir, 'z-legit');
+    fs.mkdirSync(collidingDirName, { recursive: true });
+    fs.mkdirSync(legitDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(collidingDirName, 'SKILL.md'),
+      clean
+        .replace('name: sqlite-wal-idempotent-delivery', 'name: private-draft-collision-check')
+        .replace('visibility: org', 'visibility: private')
+        .replace('scope_tenant_id: org-alpha', 'scope_tenant_id: org-beta'),
+    );
+    fs.writeFileSync(
+      path.join(legitDir, 'SKILL.md'),
+      clean.replace('name: sqlite-wal-idempotent-delivery', 'name: legit-after-symlink-lesson'),
+    );
+    fs.symlinkSync(legitDir, path.join(extraDir, 'a-link'));
+
+    resolver = await createSpikeResolver({ extraSkillDirs: [extraDir] });
+    const alphaOwner = { audience: 'owner', scopeTenantId: 'org-alpha', authorizedTenants: ['org-alpha'], targetRuntime: 'sqlite-wal' };
+
+    // Catalog skill 'qr-code' MUST still resolve normally despite denied lesson in extra/qr-code/
+    const qrTurn = await resolver.resolveTurn({
+      message: 'Generate a printable QR code PNG linking to our documentation portal',
+      context: alphaOwner,
+      topK: 5,
+    });
+    assert.equal(qrTurn.suggestions.some((s) => s.id === 'qr-code'), true);
+
+    // Real directory 'z-legit' MUST remain authorized despite alphabetically earlier symlink 'a-link'
+    const legitRead = resolver.readAuthorizedLesson('legit-after-symlink-lesson', alphaOwner);
+    assert.equal(legitRead.ok, true);
+
+    // context: null MUST degrade safely without throwing TypeError
+    const nullTurn = await resolver.resolveTurn({ message: 'SQLite WAL retry webhook', context: null, topK: 5 });
+    assert.equal(Array.isArray(nullTurn.suggestions), true);
+    assert.equal(resolver.readAuthorizedLesson('legit-after-symlink-lesson', null).ok, false);
+
+    // Malformed revocations MUST fail closed
+    badRevResolver = await createSpikeResolver({
+      extraSkillDirs: [legitDir],
+      revocations: { schema: 'wrong.v0', revoked: 'not-an-array' },
+    });
+    const badRevRead = badRevResolver.readAuthorizedLesson('legit-after-symlink-lesson', alphaOwner);
+    assert.equal(badRevRead.ok, false);
+    assert.equal(badRevRead.reason, 'invalid_revocations');
+
+    // 6. Candidate executable helper hidden under docs/leak.mjs MUST be caught by Repo-A leak scanner
+    const docsLeakDir = path.join(tmp, 'docs-leak-trial');
+    materializeTrialDir(docsLeakDir, 'v1-parcel-dispatch', { arm: 0 });
+    fs.mkdirSync(path.join(docsLeakDir, 'docs'), { recursive: true });
+    fs.writeFileSync(path.join(docsLeakDir, 'docs/leak.mjs'), 'export const leaked = "ledger_charges";\n');
+    const gDocsLeak = await gradeRepoBWorkspace(docsLeakDir, 'v1-parcel-dispatch', { repoADir: REPO_A_DIR });
+    assert.ok(Array.isArray(gDocsLeak.repo_a_leaks) && gDocsLeak.repo_a_leaks.some((l) => l.symbol === 'ledger_charges'));
+
+    // 7. README must include verbatim production-vs-eval disclosure & exact oracle SHA-256s
+    const readme = fs.readFileSync(README_FILE, 'utf8');
+    assert.ok(readme.includes('two additional wins from the combined discovery-and-instruction experience'));
+    assert.ok(readme.includes('packages/core/src/resolver/block.ts:29-43, 50, 190'));
+    assert.ok(readme.includes(sha256Hex(fs.readFileSync(path.join(SPIKE_ROOT, 'oracle/grade-worker.mjs'), 'utf8'))));
+    assert.ok(readme.includes(sha256Hex(fs.readFileSync(path.join(SPIKE_ROOT, 'oracle/grade-repo-b.mjs'), 'utf8'))));
+  } finally {
+    if (resolver) resolver.close();
+    if (badRevResolver) badRevResolver.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
