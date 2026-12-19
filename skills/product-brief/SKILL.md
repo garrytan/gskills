@@ -1,15 +1,15 @@
 ---
 name: product-brief
 version: 1.0.0
-description: "Turn software engineering and factory activity streams into concise, deeply human product briefs: separate work priority from notification timing, route real user outcomes, failures, discoveries, and decisions immediately, group CI logistics daily, defer isolated quirks to Friday Pacific weekly triage, and separate release landing from verified real-world adoption."
-when_to_use: "Triaging and summarizing software engineering updates, PRs, CI runs, deploys, QA probes, telemetry, or user feedback into product-first briefs that separate engineering work priority from reader notification timing across immediate, daily, and weekly cadences."
+description: "Turn PR, CI, deploy, QA, telemetry, and user-feedback streams into concise, deeply human product briefs: separate work priority from notification timing, surface real user outcomes, regressions, discoveries, and decisions immediately, batch CI logistics daily, route isolated quirks to weekly triage, and distinguish release landing from verified adoption."
+when_to_use: "Distilling PR, CI, deploy, QA probe, telemetry, or customer-feedback streams into product-first briefs across now, daily, and weekly cadences while separating work priority from reader notification timing."
 triggers:
   - "product brief"
-  - "product-first summary"
-  - "summarize engineering updates for product"
-  - "turn PR and CI activity into a product update"
+  - "product-first brief"
+  - "turn PR and CI activity into a product brief"
   - "separate product signal from CI noise"
-  - "triage engineering updates into now daily weekly"
+  - "triage PR and CI updates into now daily weekly"
+  - "product-first update from deploys and QA"
 tools:
   - read
 mutating: false

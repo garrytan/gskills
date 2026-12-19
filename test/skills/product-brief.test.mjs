@@ -164,7 +164,8 @@ describe('skills/product-brief: contract, boundary lint, registration, portabili
 
       await buildSkillIndex({ catalog: 'pb-standalone', harness: 'codex', dirs: [standaloneDir] }, { runtime });
       const status = await catalogStatus('pb-standalone', { runtime });
-      expect(status.receipt.skill_count).toBe(132);
+      const expectedStandalone = Object.values(modes).filter((m) => m.brain_mode !== 'required').length;
+      expect(status.receipt.skill_count).toBe(expectedStandalone);
 
       const explicit = await resolveSkills(
         { message: 'Use /product-brief on these release notes', harness: 'codex' },
@@ -204,6 +205,18 @@ describe('skills/product-brief: contract, boundary lint, registration, portabili
         const res = await resolveSkills({ message: row.intent, harness: 'codex' }, { runtime, catalogs: ['pb-standalone'], router: false });
         expect(res.output.suggestions.map((s) => s.id), row.intent).not.toContain('product-brief');
       }
+
+      const fullDir = path.join(tmp, 'full');
+      fs.mkdirSync(fullDir, { recursive: true });
+      for (const slug of Object.keys(modes)) {
+        fs.cpSync(path.join(REPO, 'skills', slug), path.join(fullDir, slug), { recursive: true });
+      }
+      await buildSkillIndex({ catalog: 'pb-full', harness: 'codex', dirs: [fullDir] }, { runtime });
+      const brainPlanProbe = await resolveSkills(
+        { message: 'write a software engineering implementation plan for our new auth service', harness: 'codex' },
+        { runtime, catalogs: ['pb-full'], router: false },
+      );
+      expect(brainPlanProbe.output.suggestions[0]?.id).toBe('brain-plan');
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
