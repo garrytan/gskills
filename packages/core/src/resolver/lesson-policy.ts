@@ -786,7 +786,7 @@ export function loadRevocationStore(
   const revRd = readRegularBoundedNoFollow(revFile, MAX_REVOCATIONS_BYTES, { rejectGroupWorldWrite: true });
   if (!revRd.ok) {
     if (revRd.missing) {
-      if (hwm) {
+      if (hwm && hwm.min_policy_gen > 0) {
         return {
           status: 'rollback_detected',
           path: revFile,
@@ -1061,6 +1061,15 @@ export async function mutateRevocationStore(
       updated_at: nowIso,
     };
 
+    if (current.status === 'unconfigured') {
+      const initHwm: PolicyGenDoc = {
+        schema_version: 1,
+        authority_id: authorityId,
+        min_policy_gen: 0,
+        updated_at: nowIso,
+      };
+      writeFileDurable(hwmFile, JSON.stringify(initHwm, null, 2) + '\n', 0o600);
+    }
     writeFileDurable(revFile, JSON.stringify(nextDoc, null, 2) + '\n', 0o600);
     writeFileDurable(hwmFile, JSON.stringify(nextHwm, null, 2) + '\n', 0o600);
     return { doc: nextDoc, policyGen: nextHwm };
@@ -1117,7 +1126,6 @@ export async function revokeLesson(
           revoked_at: nowIso,
           ...(opts.reason ? { reason: opts.reason.slice(0, 256) } : {}),
           policy_gen: nextGen,
-          lesson_id: lessonId,
         };
       } else {
         const prev = doc.revoked_lessons[lessonId];

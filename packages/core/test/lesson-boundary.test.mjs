@@ -666,6 +666,33 @@ test('Review regressions: missing .policy-gen fail-closed, watcher floor, collis
     assert.equal(snap.status, 'ok');
     assert.equal(isLessonRevoked(snap, 'webhook-idempotency-lesson', shaA), false);
 
+    // 2b. Whole-lesson revoke -> separate rev-specific revoke -> whole-lesson unrevoke MUST keep the explicitly revoked revision blocked!
+    const shaB = 'b'.repeat(64);
+    const shaC = 'c'.repeat(64);
+    await revokeLesson(stateRoot, 'webhook-idempotency-lesson', { reason: 'whole-first' });
+    await revokeLesson(stateRoot, 'webhook-idempotency-lesson', { revSha256: shaB, reason: 'pin-bad-rev' });
+    const unrevWhole = await unrevokeLesson(stateRoot, 'webhook-idempotency-lesson');
+    assert.equal(unrevWhole.removed, true);
+    snap = loadRevocationStore(stateRoot);
+    assert.equal(snap.status, 'ok');
+    assert.equal(isLessonRevoked(snap, 'webhook-idempotency-lesson', shaB), true, 'Separately revoked revision must remain tombstoned after whole-lesson unrevoke');
+    assert.equal(isLessonRevoked(snap, 'webhook-idempotency-lesson', shaC), false, 'Other revisions must be admitted after whole-lesson unrevoke');
+    // Explicitly unrevoking shaB clears it cleanly
+    await unrevokeLesson(stateRoot, 'webhook-idempotency-lesson', { revSha256: shaB });
+    snap = loadRevocationStore(stateRoot);
+    assert.equal(isLessonRevoked(snap, 'webhook-idempotency-lesson', shaB), false);
+
+    // 2c. Interrupted first init (min_policy_gen: 0 without revocations.json) stays unconfigured and repairable, while enrolled min_policy_gen >= 1 without revocations.json fails closed
+    const crashRoot = path.join(root, 'crash-init');
+    fs.mkdirSync(path.dirname(policyGenPath(crashRoot)), { recursive: true });
+    fs.writeFileSync(policyGenPath(crashRoot), JSON.stringify({ schema_version: 1, authority_id: DEFAULT_AUTHORITY_ID, min_policy_gen: 0, updated_at: new Date().toISOString() }) + '\n', { mode: 0o600 });
+    assert.equal(loadRevocationStore(crashRoot).status, 'unconfigured');
+    await refreshRevocationStore(crashRoot);
+    assert.equal(loadRevocationStore(crashRoot).status, 'ok');
+    fs.unlinkSync(revocationsPath(crashRoot));
+    assert.equal(loadRevocationStore(crashRoot).status, 'rollback_detected');
+    assert.equal(loadRevocationStore(crashRoot).reason, 'revocations_deleted_after_enrollment');
+
     // 3. Missing .policy-gen fails closed AND watcher retains monotonic generation floor across reloads
     const watcher = createRevocationWatcher(stateRoot);
     const sBefore = watcher.current();
