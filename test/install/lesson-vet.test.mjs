@@ -620,4 +620,63 @@ describe('gskills lesson vet + repo-symbol extractor + additive provenance.v1', 
     expect(seedRes.status).toBe(0);
     expect(JSON.parse(seedRes.stdout.trim()).provenance.lesson.vetted_by).toBe('human+gemini-4-neon');
   });
+
+  test('fails closed on incomplete --repo scans (file/depth/byte/unreadable limits) and never misclassifies generated provenance keys as repo leaks', () => {
+    // 1. Source repo declaring ordinary identifiers matching generated provenance keys ("content", "origin", "vetted", "lesson")
+    //    must NOT falsely block a clean generalized lesson on generated keys like content_sha256 / origin_digest / vetted_by / lesson_id
+    const schemaWordRepo = path.join(root, 'schema-word-repo');
+    fs.mkdirSync(schemaWordRepo, { recursive: true });
+    fs.writeFileSync(path.join(schemaWordRepo, 'index.mjs'), [
+      'export function handleDoc() {',
+      '  const content = "ok";',
+      '  const origin = "upstream";',
+      '  const vetted = true;',
+      '  const lesson = "none";',
+      '  return { content, origin, vetted, lesson };',
+      '}',
+    ].join('\n') + '\n');
+    const cleanForSchemaWords = makeLessonDir(root, 'clean-schema-words');
+    const rSchemaWords = runLessonCli([
+      'vet', cleanForSchemaWords,
+      '--repo', schemaWordRepo,
+      '--visibility', 'scoped',
+      '--allow-tenant', 'org-alpha',
+      '--requires', 'durable_unique_key',
+      '--invariant', 'Deduplicate atomically on UNIQUE (tenant_id, source_id, event_id) in BEGIN IMMEDIATE.',
+      '--counterexample', CLEAN_COUNTEREXAMPLE,
+      '--dry-run', '--json',
+    ], freshEnv());
+    expect(rSchemaWords.status).toBe(0);
+    expect(JSON.parse(rSchemaWords.stdout.trim()).ok).toBe(true);
+
+    // 2. Incomplete repo scans MUST fail closed (never approve partial denylist!)
+    const multiFileRepo = path.join(root, 'multi-file-repo');
+    fs.mkdirSync(multiFileRepo, { recursive: true });
+    fs.writeFileSync(path.join(multiFileRepo, 'a.mjs'), 'export const alphaToken = 1;\n');
+    fs.writeFileSync(path.join(multiFileRepo, 'b.mjs'), 'export const betaToken = 2;\n');
+    fs.writeFileSync(path.join(multiFileRepo, 'z-private.mjs'), 'export const secretVendorRoute = "/hooks/vendor-z";\n');
+    expect(() => extractRepoSymbols(multiFileRepo, { maxFiles: 2 })).toThrow(/incomplete.*repo_file_limit_exceeded/i);
+
+    const deepRepo = path.join(root, 'deep-repo');
+    fs.mkdirSync(path.join(deepRepo, 'a', 'b', 'c'), { recursive: true });
+    fs.writeFileSync(path.join(deepRepo, 'a', 'b', 'c', 'leaf.mjs'), 'export const deepSecret = 1;\n');
+    expect(() => extractRepoSymbols(deepRepo, { maxDepth: 1 })).toThrow(/incomplete.*repo_depth_exceeded/i);
+
+    const bigFileRepo = path.join(root, 'big-file-repo');
+    fs.mkdirSync(bigFileRepo, { recursive: true });
+    fs.writeFileSync(path.join(bigFileRepo, 'huge.mjs'), '// ' + 'x'.repeat(2048) + '\n');
+    expect(() => extractRepoSymbols(bigFileRepo, { maxFileBytes: 512 })).toThrow(/incomplete.*repo_file_too_large/i);
+
+    const totalBytesRepo = path.join(root, 'total-bytes-repo');
+    fs.mkdirSync(totalBytesRepo, { recursive: true });
+    fs.writeFileSync(path.join(totalBytesRepo, 'one.mjs'), '// ' + 'a'.repeat(400) + '\n');
+    fs.writeFileSync(path.join(totalBytesRepo, 'two.mjs'), '// ' + 'b'.repeat(400) + '\n');
+    expect(() => extractRepoSymbols(totalBytesRepo, { maxTotalBytes: 500 })).toThrow(/incomplete.*repo_total_bytes_exceeded/i);
+
+    const badUtf8Repo = path.join(root, 'bad-utf8-repo');
+    fs.mkdirSync(badUtf8Repo, { recursive: true });
+    fs.writeFileSync(path.join(badUtf8Repo, 'good.mjs'), 'export const good = 1;\n');
+    fs.writeFileSync(path.join(badUtf8Repo, 'corrupt.mjs'), Buffer.from([0xff, 0xfe, 0x00, 0x61]));
+    expect(() => extractRepoSymbols(badUtf8Repo)).toThrow(/incomplete.*repo_file_invalid_utf8/i);
+  });
 });
