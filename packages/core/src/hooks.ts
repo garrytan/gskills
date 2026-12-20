@@ -718,7 +718,7 @@ export function editCodexHooks(hooks: string, config: string, target: HookInstal
 export { scanRouterCarriers } from './util/carriers.js';
 
 export const HERMES_POST_TOOL_FIELDS = {
-  strings: ['hook_event_name', 'session_id', 'tool_name', 'tool_input.name', 'tool_input.path', 'tool_input.file_path', 'extra.status', 'extra.result'],
+  strings: ['hook_event_name', 'session_id', 'tool_name', 'tool_input.name', 'tool_input.path', 'tool_input.file_path', 'extra.status', 'extra.result', 'extra.sender_id'],
 };
 
 /** Build gskills' canonical shell-hook command string for Hermes (reusing the shared env + bun dialect). */
@@ -734,6 +734,8 @@ export interface HermesPostToolEvent {
   filePath?: string;
   status?: string;
   result?: string;
+  senderId?: string;
+  actorId?: string;
 }
 
 function isHermesSkillViewError(status?: string, result?: string): boolean {
@@ -810,6 +812,7 @@ export async function recordHermesActivation(
       filePath: f['tool_input.path'] || f['tool_input.file_path'],
       status: f['extra.status'],
       result: f['extra.result'],
+      senderId: f['extra.sender_id'],
     };
   } else {
     ev = (eventOrStream ?? {}) as HermesPostToolEvent;
@@ -831,12 +834,16 @@ export async function recordHermesActivation(
   const now = opts.now ?? new Date();
   const activated = await noteActivated(stateRoot, rawName, 'hermes', now);
   const sid = typeof ev.sessionId === 'string' && ev.sessionId.trim() ? ev.sessionId.trim() : null;
+  const effectiveActorId =
+    (typeof opts.actorId === 'string' && opts.actorId.trim() ? opts.actorId.trim() : undefined)
+    ?? (typeof ev.actorId === 'string' && ev.actorId.trim() ? ev.actorId.trim() : undefined)
+    ?? (typeof ev.senderId === 'string' && ev.senderId.trim() ? ev.senderId.trim() : undefined);
   if (sid) {
     try {
       const appSettings = readResolverSettings(opts.configFile ?? join(stateRoot, 'config.json'), opts.env ?? process.env);
       if (appSettings.applicability.mode === 'on' && appSettings.applicability.invalid === null) {
         await confirmSessionTaskRead(stateRoot, sessionKey('on', 'hermes', sid), rawName, {
-          ...(opts.actorId ? { actorId: opts.actorId } : {}),
+          ...(effectiveActorId ? { actorId: effectiveActorId } : {}),
           ...(opts.audience ? { audience: opts.audience } : {}),
           now: now.getTime(),
         });

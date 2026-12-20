@@ -2486,3 +2486,199 @@ test('Step 0 Pre-Turn Hygiene: deferred active_task, confirmed-only <mandatory_c
   assert.equal(getSessionActiveTask(home, sdkKey, clock + 300)?.skill_id, 'doc-reader-flow');
 });
 
+test('Step 0 Round-1 review regressions: post-suggestion constraint preservation, pending/constraint CAS rev advancement, and Hermes sender_id actor propagation', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'core-step0-r1-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const skillsDir = path.join(dir, 'skills');
+  const home = path.join(dir, 'home');
+  writeSkill(
+    skillsDir,
+    'doc-reader-flow',
+    `---
+name: doc-reader-flow
+description: Read documents on reader-portal.example.test via aside without saving or purchasing unless asked.
+triggers:
+  - reader-portal.example.test
+  - read doc on aside
+---
+# Doc Reader Flow
+Read documents safely on reader-portal.example.test via aside.
+`,
+  );
+  const rt = makeRuntime(home);
+  await buildSkillIndex({ catalog: 'r1-cat', dirs: [skillsDir], harness: 'openclaw' }, { runtime: rt, env: {} });
+  await buildSkillIndex({ catalog: 'r1-hermes', dirs: [skillsDir], harness: 'hermes' }, { runtime: rt, env: {} });
+  let clock = 1_775_000_000_000;
+
+  // 1a. Post-suggestion constraint added before read confirmation survives promotion (read_only -> +no_download)
+  const sC1 = 'r1-post-suggest-c1';
+  const kC1 = sessionKey('on', 'openclaw', sC1);
+  const c1a = await resolveSkills(
+    { message: 'reader-portal.example.test on aside — read only please', harness: 'openclaw', session_id: sC1 },
+    { runtime: rt, catalogs: ['r1-cat'], offline: true, actorId: 'actor-a', now: () => clock },
+  );
+  assert.equal(c1a.output.suggestions[0]?.id, 'doc-reader-flow');
+  await c1a.commit();
+  clock += 1_000;
+  const c1b = await resolveSkills(
+    { message: 'also do not download anything', harness: 'openclaw', session_id: sC1 },
+    { runtime: rt, catalogs: ['r1-cat'], offline: true, actorId: 'actor-a', now: () => clock },
+  );
+  await c1b.commit();
+  assert.equal(
+    await confirmSessionTaskRead(home, kC1, 'doc-reader-flow', { catalog: 'r1-cat', actorId: 'actor-a', now: clock + 500 }),
+    true,
+  );
+  const actC1 = getSessionActiveTask(home, kC1, clock + 600);
+  assert.ok(actC1?.constraints?.includes('read_only'), 'must preserve suggestion-time read_only');
+  assert.ok(actC1?.constraints?.includes('no_download'), 'must preserve post-suggestion no_download on promotion');
+  const c1Follow = await resolveSkills(
+    { message: 'are you still reading it?', harness: 'openclaw', session_id: sC1 },
+    { runtime: rt, catalogs: ['r1-cat'], offline: true, actorId: 'actor-a', now: () => clock + 2_000 },
+  );
+  assert.ok(c1Follow.output.active_task?.constraints.includes('read_only'));
+  assert.ok(c1Follow.output.active_task?.constraints.includes('no_download'));
+
+  // 1b. Empty suggestion-time constraints + post-suggestion no_download MUST NOT wipe session_constraints on promotion
+  const sC2 = 'r1-post-suggest-c2';
+  const kC2 = sessionKey('on', 'openclaw', sC2);
+  const c2a = await resolveSkills(
+    { message: 'reader-portal.example.test on aside', harness: 'openclaw', session_id: sC2 },
+    { runtime: rt, catalogs: ['r1-cat'], offline: true, actorId: 'actor-a', now: () => clock },
+  );
+  await c2a.commit();
+  clock += 1_000;
+  const c2b = await resolveSkills(
+    { message: 'do not download anything', harness: 'openclaw', session_id: sC2 },
+    { runtime: rt, catalogs: ['r1-cat'], offline: true, actorId: 'actor-a', now: () => clock },
+  );
+  await c2b.commit();
+  assert.equal(
+    await confirmSessionTaskRead(home, kC2, 'doc-reader-flow', { catalog: 'r1-cat', actorId: 'actor-a', now: clock + 500 }),
+    true,
+  );
+  const actC2 = getSessionActiveTask(home, kC2, clock + 600);
+  assert.ok(actC2?.constraints?.includes('no_download'), 'promotion with empty pending constraints must carry newer session_constraints');
+  const c2After = await resolveSkills(
+    { message: 'download it now', harness: 'openclaw', session_id: sC2 },
+    { runtime: rt, catalogs: ['r1-cat'], offline: true, actorId: 'actor-a', now: () => clock + 1_500 },
+  );
+  assert.equal(c2After.output.execution_authority, 'none', 'preserved no_download constraint must deny execution authority on download request');
+  assert.ok(c2After.output.active_task?.constraints.includes('no_download'));
+  assert.ok(c2After.output.active_constraints?.includes('no_download'));
+  assert.ok(c2After.output.block.includes('grants_execution_authority="false"'));
+  assert.ok(c2After.output.block.includes('read_confirmed: true'));
+
+  // 2a. Pending-only pause advances active_task_rev so a delayed suggestion commit cannot resurrect the paused pending task
+  const sCas1 = 'r1-cas-pending-pause';
+  const kCas1 = sessionKey('on', 'openclaw', sCas1);
+  const pInit = await resolveSkills(
+    { message: 'reader-portal.example.test on aside', harness: 'openclaw', session_id: sCas1 },
+    { runtime: rt, catalogs: ['r1-cat'], offline: true, actorId: 'actor-a', now: () => clock },
+  );
+  await pInit.commit();
+  clock += 1_000;
+  // Resolve a suggestion at rev=1 but delay its commit
+  const delayedSug = await resolveSkills(
+    { message: 'read doc on aside at reader-portal.example.test', harness: 'openclaw', session_id: sCas1 },
+    { runtime: rt, catalogs: ['r1-cat'], offline: true, actorId: 'actor-a', now: () => clock },
+  );
+  // Commit a pending-only pause turn first (clears pending_task without active_task)
+  const pauseTurn = await resolveSkills(
+    { message: 'pause it for now', harness: 'openclaw', session_id: sCas1 },
+    { runtime: rt, catalogs: ['r1-cat'], offline: true, actorId: 'actor-a', now: () => clock + 500 },
+  );
+  await pauseTurn.commit();
+  // Now commit the stale delayed suggestion -> CAS must reject restoring pending_task
+  await delayedSug.commit();
+  assert.equal(
+    await confirmSessionTaskRead(home, kCas1, 'doc-reader-flow', { catalog: 'r1-cat', actorId: 'actor-a', now: clock + 1_000 }),
+    false,
+    'delayed suggestion commit must not resurrect paused pending_task',
+  );
+  assert.equal(getSessionActiveTask(home, kCas1, clock + 1_100), null);
+
+  // 2b. Constraint-only mutation advances active_task_rev so stale constraint commit cannot drop newer restrictions
+  const sCas2 = 'r1-cas-constraint-stale';
+  const kCas2 = sessionKey('on', 'openclaw', sCas2);
+  const scInit = await resolveSkills(
+    { message: 'keep it read only', harness: 'openclaw', session_id: sCas2 },
+    { runtime: rt, catalogs: ['r1-cat'], offline: true, actorId: 'actor-a', now: () => clock },
+  );
+  await scInit.commit();
+  clock += 1_000;
+  const staleScTurn = await resolveSkills(
+    { message: 'still keep it read only', harness: 'openclaw', session_id: sCas2 },
+    { runtime: rt, catalogs: ['r1-cat'], offline: true, actorId: 'actor-a', now: () => clock },
+  );
+  const newerScTurn = await resolveSkills(
+    { message: 'also do not download anything', harness: 'openclaw', session_id: sCas2 },
+    { runtime: rt, catalogs: ['r1-cat'], offline: true, actorId: 'actor-a', now: () => clock + 500 },
+  );
+  await newerScTurn.commit();
+  await staleScTurn.commit();
+  const checkSc = await resolveSkills(
+    { message: 'download it now', harness: 'openclaw', session_id: sCas2 },
+    { runtime: rt, catalogs: ['r1-cat'], offline: true, actorId: 'actor-a', now: () => clock + 1_000 },
+  );
+  assert.ok(checkSc.output.active_constraints?.includes('no_download'), 'stale constraint-only commit must not overwrite newer no_download');
+  assert.ok(checkSc.output.active_constraints?.includes('read_only'), 'stale constraint-only commit must preserve existing read_only');
+  assert.equal(checkSc.output.active_task, undefined, 'constraint-only session must never emit a phantom active_task');
+  assert.equal(getSessionActiveTask(home, kCas2, clock + 1_100), null);
+
+  // 3. Hermes recordHermesActivation propagates extra.sender_id from stream & event objects into confirmSessionTaskRead
+  const { Readable } = await import('node:stream');
+  const sHActor = 'r1-hermes-sender';
+  const kHActor = sessionKey('on', 'hermes', sHActor);
+  const hTurn = await resolveSkills(
+    { message: 'reader-portal.example.test on aside', harness: 'hermes', session_id: sHActor },
+    { runtime: rt, catalogs: ['r1-hermes'], offline: true, actorId: 'sender-alice', now: () => clock },
+  );
+  assert.equal(hTurn.output.suggestions[0]?.id, 'doc-reader-flow');
+  await hTurn.commit();
+  assert.equal(getSessionActiveTask(home, kHActor, clock + 100), null);
+
+  // Foreign sender & missing sender must NOT promote sender-alice's pending task
+  await recordHermesActivation(
+    home,
+    Readable.from([JSON.stringify({
+      hook_event_name: 'post_tool_call',
+      session_id: sHActor,
+      tool_name: 'skill_view',
+      tool_input: { name: 'doc-reader-flow' },
+      extra: { status: 'ok', sender_id: 'sender-bob' },
+    })]),
+    { now: new Date(clock + 200) },
+  );
+  assert.equal(getSessionActiveTask(home, kHActor, clock + 250), null, 'foreign Hermes sender_id must not promote pending_task');
+
+  await recordHermesActivation(
+    home,
+    Readable.from([JSON.stringify({
+      hook_event_name: 'post_tool_call',
+      session_id: sHActor,
+      tool_name: 'skill_view',
+      tool_input: { name: 'doc-reader-flow' },
+      extra: { status: 'ok' },
+    })]),
+    { now: new Date(clock + 300) },
+  );
+  assert.equal(getSessionActiveTask(home, kHActor, clock + 350), null, 'missing Hermes sender_id must not promote actor-scoped pending_task');
+
+  // Matching extra.sender_id promotes pending_task -> active_task
+  await recordHermesActivation(
+    home,
+    Readable.from([JSON.stringify({
+      hook_event_name: 'post_tool_call',
+      session_id: sHActor,
+      tool_name: 'skill_view',
+      tool_input: { name: 'doc-reader-flow' },
+      extra: { status: 'ok', sender_id: 'sender-alice' },
+    })]),
+    { now: new Date(clock + 400) },
+  );
+  const hAct = getSessionActiveTask(home, kHActor, clock + 450);
+  assert.equal(hAct?.skill_id, 'doc-reader-flow');
+  assert.equal(hAct?.read_confirmed, true);
+});
+

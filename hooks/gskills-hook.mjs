@@ -375,6 +375,7 @@ async function handleHermes(event, home, state, resolverKillSwitch = false) {
         filePath: f['tool_input.path'] || f['tool_input.file_path'],
         status: f['extra.status'],
         result: f['extra.result'],
+        senderId: f['extra.sender_id'],
       }, { installedSet, shadowSet, disabledSet, skillRoots, homeDir: process.env.HOME || os.homedir() });
       return;
     }

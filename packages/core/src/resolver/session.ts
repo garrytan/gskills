@@ -580,6 +580,7 @@ function applyDelta(s: SessionState, delta: TurnDelta): SessionState {
   const currentRev = s.active_task_rev ?? 0;
   const revMatches = delta.expected_active_task_rev === undefined || delta.expected_active_task_rev === currentRev;
   let casAllowed = revMatches;
+  let protectedMutated = false;
   if (delta.active_task !== undefined) {
     const incoming = delta.active_task;
     const diskTask = s.active_task;
@@ -600,7 +601,7 @@ function applyDelta(s: SessionState, delta: TurnDelta): SessionState {
     if (casAllowed) {
       if (incoming === null) {
         delete s.active_task;
-        s.active_task_rev = currentRev + 1;
+        protectedMutated = true;
       } else {
         const mergedIncoming =
           isMonotonicStopUpgrade && diskTask?.read_confirmed && !incoming.read_confirmed
@@ -609,7 +610,7 @@ function applyDelta(s: SessionState, delta: TurnDelta): SessionState {
         const cleanTask = sanitizeActiveTask(mergedIncoming);
         if (cleanTask) {
           s.active_task = cleanTask;
-          s.active_task_rev = currentRev + 1;
+          protectedMutated = true;
         }
       }
     }
@@ -617,18 +618,29 @@ function applyDelta(s: SessionState, delta: TurnDelta): SessionState {
   if (casAllowed && delta.pending_task !== undefined) {
     if (delta.pending_task === null) {
       delete s.pending_task;
+      protectedMutated = true;
     } else {
       const cleanPending = sanitizePendingTask(delta.pending_task);
-      if (cleanPending) s.pending_task = cleanPending;
+      if (cleanPending) {
+        s.pending_task = cleanPending;
+        protectedMutated = true;
+      }
     }
   }
   if (casAllowed && delta.session_constraints !== undefined) {
     if (delta.session_constraints === null) {
       delete s.session_constraints;
+      protectedMutated = true;
     } else {
       const cleanSc = sanitizeSessionConstraints(delta.session_constraints);
-      if (cleanSc) s.session_constraints = cleanSc;
+      if (cleanSc) {
+        s.session_constraints = cleanSc;
+        protectedMutated = true;
+      }
     }
+  }
+  if (protectedMutated) {
+    s.active_task_rev = currentRev + 1;
   }
   if (delta.picker_cache) s.picker_cache = delta.picker_cache;
   if (delta.history !== undefined) s.history = delta.history;
@@ -809,9 +821,15 @@ export async function confirmSessionTaskRead(
 
     const promotePending = (cand: PendingTaskCandidate, pend: PendingTaskState): boolean => {
       const guardrails = cand.guardrails?.length ? cand.guardrails : (opts.guardrails?.length ? opts.guardrails : []);
-      const constraints = pend.constraints?.length
-        ? pend.constraints
-        : (matchingSc?.constraints?.length && pend.turn === matchingSc.turn ? matchingSc.constraints : []);
+      const constraints = [...new Set([
+        ...(pend.constraints ?? []),
+        ...(matchingSc?.constraints ?? []),
+      ])];
+      const mergedTopics = [...new Set([
+        ...(pend.topic_hashes ?? []),
+        ...(matchingSc?.topic_hashes ?? []),
+      ])];
+      const scTurn = Math.max(pend.turn, matchingSc?.turn ?? pend.turn);
       const nextTask: ActiveTaskState = {
         skill_id: cand.skill_id,
         ...(opts.catalog ?? cand.catalog ? { catalog: opts.catalog ?? cand.catalog } : {}),
@@ -821,7 +839,7 @@ export async function confirmSessionTaskRead(
         status: 'active',
         ...(guardrails.length ? { guardrails } : {}),
         ...(constraints.length ? { constraints } : {}),
-        ...(pend.topic_hashes?.length ? { topic_hashes: pend.topic_hashes } : {}),
+        ...(mergedTopics.length ? { topic_hashes: mergedTopics } : {}),
         read_confirmed: true,
         confirmed_skills: [cand.skill_id],
         cohort_skills: pend.candidates.map(c => c.skill_id).slice(0, 8),
@@ -829,21 +847,25 @@ export async function confirmSessionTaskRead(
         ...(pend.actor_hash ? { actor_hash: pend.actor_hash } : {}),
         ...(pend.audience ? { audience: pend.audience } : {}),
       };
-      const nextSc: SessionConstraintsState | null | undefined = constraints.length
+      const nextSc: SessionConstraintsState | undefined = constraints.length
         ? {
             constraints,
-            ...(pend.topic_hashes?.length ? { topic_hashes: pend.topic_hashes } : {}),
-            turn: pend.turn,
+            ...(mergedTopics.length ? { topic_hashes: mergedTopics } : {}),
+            turn: scTurn,
             updated_at: now,
-            ttl_ms: nextTask.ttl_ms,
+            ttl_ms: Math.max(nextTask.ttl_ms, matchingSc?.ttl_ms ?? 0),
             ...(pend.actor_hash ? { actor_hash: pend.actor_hash } : {}),
             ...(pend.audience ? { audience: pend.audience } : {}),
           }
-        : (matchingSc ? null : undefined);
+        : undefined;
       return writeConfirmed(nextTask, true, nextSc);
     };
 
     if (liveTask && liveTask.status === 'active' && liveTask.read_confirmed === true && liveTask.skill_id) {
+      const mergedLiveConstraints = [...new Set([
+        ...(liveTask.constraints ?? []),
+        ...(matchingSc?.constraints ?? []),
+      ])];
       if (liveTask.skill_id === cleanId) {
         const mergedConfirmed = [...new Set([...(liveTask.confirmed_skills ?? [liveTask.skill_id]), cleanId])].slice(0, 8);
         const nextTask: ActiveTaskState = {
@@ -851,6 +873,7 @@ export async function confirmSessionTaskRead(
           read_confirmed: true,
           updated_at: now,
           confirmed_skills: mergedConfirmed,
+          ...(mergedLiveConstraints.length ? { constraints: mergedLiveConstraints } : {}),
           ...(opts.mandatoryCheck || pendingCand?.mandatory_check || liveTask.confirmed_mandatory ? { confirmed_mandatory: true } : {}),
           ...(opts.guardrails?.length && !liveTask.guardrails?.length ? { guardrails: opts.guardrails } : {}),
         };
@@ -863,6 +886,7 @@ export async function confirmSessionTaskRead(
           read_confirmed: true,
           updated_at: now,
           confirmed_skills: mergedConfirmed,
+          ...(mergedLiveConstraints.length ? { constraints: mergedLiveConstraints } : {}),
           ...(opts.mandatoryCheck || pendingCand?.mandatory_check || liveTask.confirmed_mandatory ? { confirmed_mandatory: true } : {}),
         };
         return writeConfirmed(nextTask, Boolean(pendingCand));
