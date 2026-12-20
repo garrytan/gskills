@@ -68,6 +68,8 @@ export interface BuildReceipt {
     routing: { file: string; rows: number; unmatched: number; stat: [string, number, number] } | null;
     /** 1 when the index records each skill's `audience: owner` (a catalog built before that is treated as stale for a turn outside the owner's sessions). */
     audiences?: 1;
+    /** 1 when the index records verified lesson provenance metadata (`SkillMeta.les`) for fail-closed boundary enforcement. */
+    lesson_policy?: 1;
     /** How many skills declare `gbrain_jobs`; absent when none does (or the catalog was built before jobs were recorded). */
     declared_jobs?: number;
     /** 1 when the catalog contains composable skills and records `cmp`/`tok` metadata; absent on non-composable catalogs. */
@@ -96,7 +98,8 @@ export function catalogHash(skills: readonly SkillRecord[], skipped: readonly Sk
     ...(hasComposes && s.tok !== undefined ? [{ tok: s.tok, ...(s.tokTrunc ? { tokTrunc: true } : {}) }] : []),
     ...((hasComposes && s.mutating !== undefined) || s.mutating === true ? [{ mutating: s.mutating }] : []),
     ...(s.hardeningDocs?.length ? [{ hardeningDocs: s.hardeningDocs }] : []),
-    ...(s.provider ? [{ provider: s.provider }] : [])]);
+    ...(s.provider ? [{ provider: s.provider }] : []),
+    ...(s.lesson ? [{ lesson: s.lesson }] : [])]);
   const skips = skipped.map(k => (k.detail !== undefined ? [k.reason, k.id ?? '', k.path ?? '', k.kept ?? '', k.detail] : [k.reason, k.id ?? '', k.path ?? '', k.kept ?? ''])).sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1));
   return sha(JSON.stringify({ v: 1, skills: rows, skipped: skips, routing_rows: routingRows, scope }));
 }
@@ -240,7 +243,7 @@ export async function buildSkillIndex(input: BuildInput, opts: { runtime: HostRu
           : p.source.kind === 'claude_plugins' ? { kind: 'claude_plugins', claude_dir: resolve(input.claudePlugins!) }
           : { kind: 'json', snapshot: 'source.json', ...(input.fromJsonStdin ? { stdin: true } : { file: resolve(input.fromJson!) }), ...(input.dirs?.length ? { dirs: input.dirs.map(d => resolve(d)) } : {}) },
         fingerprint_sha256: p.source.fingerprint ? sha(JSON.stringify(p.source.fingerprint)) : null,
-        skill_count: p.records.length, skipped: p.skipped, scope, hints: scope === 'project' ? 'names_only' : 'shown', harness: input.harness ?? null, routing: p.routing, audiences: 1,
+        skill_count: p.records.length, skipped: p.skipped, scope, hints: scope === 'project' ? 'names_only' : 'shown', harness: input.harness ?? null, routing: p.routing, audiences: 1, lesson_policy: 1,
         ...(p.records.some(s => s.jobs) ? { declared_jobs: p.records.filter(s => s.jobs).length } : {}),
         ...(p.records.some(s => Boolean(s.composes?.length)) ? { composes: 1 as const } : {}),
       },

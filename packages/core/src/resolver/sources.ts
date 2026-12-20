@@ -37,6 +37,7 @@ import { ResolverError } from './errors.js';
 import { readBounded, readHeadRegular } from './fsutil.js';
 import { estimateTokens } from './block.js';
 import { boundBody, cleanText, parseComposes, parseHardeningDocs, parseReferenceDoc, parseSkillDoc, parseSkillJobs, REF_FILE_CAP_BYTES, restricted, SKILL_FILE_CAP_BYTES, type ReferenceDoc, type SkillCompose, type SkillJob } from './frontmatter.js';
+import { readLessonMetaForSkillDir, type LessonMeta } from './lesson-policy.js';
 import { parseRoutingTable } from './routing.js';
 import { listingKey, skippedEntry } from './catalog-files.js';
 export { fingerprintChanged } from './catalog-files.js';
@@ -98,6 +99,8 @@ export interface SkillRecord {
   hardeningDocs?: string[];
   /** Provider/trust identity (e.g. followed source identity on namespace-less catalogs). */
   provider?: string;
+  /** Verified additive provenance.v1 lesson metadata (absent for normal public skills). */
+  lesson?: LessonMeta;
 }
 
 export type SkipReason = 'duplicate_id' | 'not_model_invocable' | 'ineligible' | 'symlink_outside_root' | 'unreadable' | 'invalid_entry' | 'invalid_composes';
@@ -581,11 +584,17 @@ export function readDirSources(dirs: readonly string[], rootNamespaces: readonly
           const hardeningDocs = doc.hardeningDocs?.length
             ? validateHardeningDocsOnDisk(realSkillDir, insideForHdocs, doc.hardeningDocs, fp)
             : [];
+          const provFile = join(realSkillDir, 'provenance.json');
+          try {
+            const pSt = lstatSync(provFile);
+            if (pSt.isFile()) fp.files.push([provFile, pSt.size, pSt.mtimeMs]);
+          } catch { /* no provenance.json */ }
+          const lesson = readLessonMetaForSkillDir(realSkillDir);
           const tok = doc.body.trim() ? estimateTokens(text) : undefined;
           const tokTrunc = tok !== undefined && head.size > SKILL_FILE_CAP_BYTES ? (true as const) : undefined;
           skills.push({ id: effectiveId, name: name0, description: cut(doc.description, MAX_DESCRIPTION), ...(doc.whenToUse ? { whenToUse: cut(doc.whenToUse, MAX_DESCRIPTION) } : {}),
             triggers: boundTriggers(doc.triggers), routing: [], body: doc.body, ...refs, path: real, ...(ns ? { namespace: ns } : {}), ...deprecation(doc.deprecated, doc.replacedBy), ...(doc.audience ? { audience: doc.audience } : {}), ...(doc.jobs ? { jobs: doc.jobs } : {}),
-            ...(doc.composes?.length ? { composes: doc.composes } : {}), ...(tok !== undefined ? { tok } : {}), ...(tokTrunc ? { tokTrunc } : {}), ...(doc.mutating !== undefined ? { mutating: doc.mutating } : {}), ...(hardeningDocs.length ? { hardeningDocs } : {}), ...(provider ? { provider } : {}) });
+            ...(doc.composes?.length ? { composes: doc.composes } : {}), ...(tok !== undefined ? { tok } : {}), ...(tokTrunc ? { tokTrunc } : {}), ...(doc.mutating !== undefined ? { mutating: doc.mutating } : {}), ...(hardeningDocs.length ? { hardeningDocs } : {}), ...(provider ? { provider } : {}), ...(lesson ? { lesson } : {}) });
         }
       }
       level = next.sort();
@@ -745,7 +754,7 @@ export function readJsonSource(text: string): SourceRead {
       routing: ((o.routing as string[] | undefined) ?? []).map(cleanText).filter(Boolean).slice(0, MAX_ROUTING_ROWS),
       body: typeof o.body === 'string' ? bodyOf(o.body) : '', ...at, ...(ns ? { namespace: ns } : {}), ...deprecation(o.deprecated === true, typeof o.replaced_by === 'string' ? cleanText(o.replaced_by) : undefined),
       ...(restricted(o.audience) ? { audience: 'owner' as const } : {}), ...(jobs.length ? { jobs } : {}),
-      ...(composes.length ? { composes } : {}), ...(tok !== undefined ? { tok } : {}), ...(tokTrunc ? { tokTrunc } : {}), ...(mutating !== undefined ? { mutating } : {}), ...(hardeningDocs.length ? { hardeningDocs } : {}), ...(provider ? { provider } : {}) });
+      ...(composes.length ? { composes } : {}), ...(tok !== undefined ? { tok } : {}), ...(tokTrunc ? { tokTrunc } : {}), ...(mutating !== undefined ? { mutating } : {}), ...(hardeningDocs.length ? { hardeningDocs } : {}), ...(provider ? { provider } : {}), ...((() => { const dLes = at.path ? readLessonMetaForSkillDir(dirname(at.path)) : undefined; if (dLes) return { lesson: dLes }; if (Object.hasOwn(o, 'lesson')) return { lesson: { id, sha: '', vis: 'private' as const, inv: true as const } }; return {}; })()) });
   });
   if (bytes <= JSON_SOURCE_CAP_BYTES) return { kind: 'json', skills, skipped, snapshot: text };
   const skillById = new Map(skills.map(s => [s.id, s]));

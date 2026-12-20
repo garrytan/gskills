@@ -12,6 +12,7 @@
  */
 import { statSync } from 'node:fs';
 import { readResolverSettings, type ResolverSettings } from './config.js';
+import { createRevocationWatcher, type RevocationWatcher } from './lesson-policy.js';
 import { catalogFile } from './paths.js';
 import { openCatalogIndex, runTurn, type OpenedCatalog, type ResolveOptions, type ResolveResult, type TurnInput, type TurnSource } from './resolve.js';
 
@@ -33,6 +34,7 @@ interface KeptCatalog { id: string; c: OpenedCatalog; refs: number; retired: boo
 export function openCatalog(catalogs: string[], opts: CatalogHandleOptions): CatalogHandle {
   const kept = new Map<string, KeptCatalog>();
   const entryOf = new WeakMap<OpenedCatalog['ix'], KeptCatalog>();
+  const revWatchers = new Map<string, RevocationWatcher>();
   let settings: { key: string; value?: ResolverSettings; error?: unknown } | null = null;
   const retire = (name: string) => {
     const e = kept.get(name);
@@ -72,7 +74,25 @@ export function openCatalog(catalogs: string[], opts: CatalogHandleOptions): Cat
     },
   };
   return {
-    resolve: (input, turn = {}) => runTurn(input, { ...opts, ...turn, catalogs }, source),
-    close: () => { for (const name of [...kept.keys()]) retire(name); },
+    resolve: (input, turn = {}) => {
+      const merged: ResolveOptions = { ...opts, ...turn, catalogs };
+      if (merged.revocations === undefined) {
+        const home = merged.runtime.paths.stateRoot;
+        const rPath = merged.callerScope?.revocations_path;
+        const authId = merged.callerScope?.authority_id;
+        const wKey = `${home}|${rPath ?? ''}|${authId ?? ''}`;
+        let watcher = revWatchers.get(wKey);
+        if (!watcher) {
+          watcher = createRevocationWatcher(home, { ...(rPath ? { path: rPath } : {}), ...(authId ? { authorityId: authId } : {}) });
+          revWatchers.set(wKey, watcher);
+        }
+        merged.revocations = watcher.current((merged.now ?? Date.now)(), merged.callerScope?.revocations_max_age_s);
+      }
+      return runTurn(input, merged, source);
+    },
+    close: () => {
+      for (const name of [...kept.keys()]) retire(name);
+      revWatchers.clear();
+    },
   };
 }

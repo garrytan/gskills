@@ -26,7 +26,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import type { HostShadowedReason } from '../host.js';
 import type { BlockGroup, BlockLine, ComposeGroupStatus, IncompleteAnnotation } from './block.js';
-import { BLOCK_TOKEN_CAP, estimateTokens, quoted } from './block.js';
+import { BLOCK_TOKEN_CAP, estimateTokens, LESSON_CITE_FOOTER, quoted } from './block.js';
 import type { BuildReceipt } from './build.js';
 import { COMPOSE_MAX_CHILDREN_DEFAULT, COMPOSE_MAX_DEPTH_DEFAULT, COMPOSE_SKILL_TOKEN_BUDGET_DEFAULT, readResolverSettings, type ComposeSettings, UNKNOWN_SKILL_TOKENS_CONSERVATIVE } from './config.js';
 import { COMPOSE_PARENT_PROMOTE_MIN_RATIO_FRAC } from './limits.js';
@@ -48,6 +48,7 @@ import {
   type SkillTrust,
 } from './host-shadowed.js';
 export { classifySkillTrust, composeHostShadowedFix, isHostShadowedId, isTrustedHostShadowedSkill };
+import { evaluateLessonBoundary, loadRevocationStore, resolveCallerScopeForWorkspace, type CallerScope, type LessonBoundaryDecision, type RevocationSnapshot } from './lesson-policy.js';
 import { commitSession, freshState, loadSession, reserveActivationSession, sessionKey, type SessionState } from './session.js';
 import { readLaneSettings } from '../util/carriers.js';
 
@@ -214,6 +215,8 @@ export interface ExpandComposeOptions {
   onInternalError?: (err: unknown) => void;
   /** Optional predicate identifying (catalogIndex, doc) records belonging to disabled Claude Code plugins. */
   isDisabledPluginDoc?: (c: number, doc: number) => boolean;
+  /** Shared fail-closed lesson boundary evaluator for (catalogIndex, doc). */
+  lessonDecisionOf?: (c: number, doc: number) => LessonBoundaryDecision;
   /** Test/fault-injection hook invoked per primary expansion. */
   beforeExpandPrimary?: (primaryId: string) => void;
 }
@@ -624,11 +627,17 @@ function expandSinglePrimary(
   const rootMeta = rootCatalog.ix.meta(cand.doc);
   const rootId = rootMeta.id;
   const rootNamesOnly = namesOnly || rootCatalog.receipt.catalog.hints === 'names_only';
+  const lessonDec = opts.lessonDecisionOf ?? ((c: number, doc: number): LessonBoundaryDecision =>
+    evaluateLessonBoundary(loaded[c]!.ix.meta(doc), { audience: others ? 'others' : 'owner', receipt: loaded[c]!.receipt }));
+  const rootLesDec = lessonDec(cand.c, cand.doc);
+  const rootIsLes = rootLesDec.allow && rootLesDec.isLesson;
+  const rootVaulted = rootIsLes && rootLesDec.vaulted;
   const basePrimaryLine: BlockLine = {
     id: displayPluginSkillId(rootMeta),
     name: rootMeta.name,
     summary: rootMeta.summary,
-    ...(rootMeta.path ? { path: rootMeta.path } : {}),
+    ...(!rootVaulted && rootMeta.path ? { path: rootMeta.path } : {}),
+    ...(rootIsLes ? { rev: rootLesDec.rev, ...(rootVaulted ? { vaulted: true } : {}) } : {}),
     namesOnly: rootNamesOnly,
     ...(!rootNamesOnly && rootMeta.hdocs?.length ? { hardeningDocs: rootMeta.hdocs } : {}),
     recordKey: `${cand.c}:${cand.doc}`,
@@ -723,6 +732,7 @@ function expandSinglePrimary(
     if (boundRep.ok) {
       if (hidden?.has(boundRep.target.meta.id)) return undefined;
       if (others && boundRep.target.meta.aud === 1) return undefined;
+      if (!lessonDec(boundRep.target.c, boundRep.target.doc).allow) return undefined;
       if (others && depTrust.trusted && isTrustedHostShadowedSkill(boundRep.target.meta, boundRep.target.catalog, normHostShadowed)) return undefined;
       return rep;
     }
@@ -856,7 +866,7 @@ function expandSinglePrimary(
       // Untrusted callers never get a required-failure oracle on owner/hidden targets;
       // trusted parents requiring an untrusted owner/hidden target still mark incomplete_required.
       const untrustedCallerCross = crossImmediate || crossOrigin;
-      if (others && vMeta.aud === 1) {
+      if ((others && vMeta.aud === 1) || !lessonDec(target.c, target.doc).allow) {
         unresolved.push({ from: u, rawRef: '', req: untrustedCallerCross ? false : edgeReq, reason: 'compose_audience_blocked', hidden: true });
         continue;
       }
@@ -1291,11 +1301,15 @@ function expandSinglePrimary(
       const n = nodes.get(pid);
       return n ? displayPluginSkillId(n.meta) : pid;
     });
+    const cLesDec = lessonDec(cm.c, cm.doc);
+    const cIsLes = cLesDec.allow && cLesDec.isLesson;
+    const cVaulted = cIsLes && cLesDec.vaulted;
     return {
       id: dispChildId,
       name: cm.meta.name,
       summary: cm.meta.summary,
-      ...(cm.meta.path ? { path: cm.meta.path } : {}),
+      ...(!cVaulted && cm.meta.path ? { path: cm.meta.path } : {}),
+      ...(cIsLes ? { rev: cLesDec.rev, ...(cVaulted ? { vaulted: true } : {}) } : {}),
       namesOnly: childNamesOnly,
       composedBy: renderBy,
       composeMode: renderMode,
@@ -1431,6 +1445,7 @@ export interface PromoteComposingParentsOptions<T extends { c: number; doc: numb
   check: () => void;
   onInternalError?: (err: unknown) => void;
   isDisabledPluginDoc?: (c: number, doc: number) => boolean;
+  lessonDecisionOf?: (c: number, doc: number) => LessonBoundaryDecision;
   minRatioFrac?: number;
 }
 
@@ -1492,6 +1507,7 @@ export function promoteComposingParents<T extends { c: number; doc: number; rati
     depLast: opts.depLast,
     check,
     isDisabledPluginDoc,
+    ...(opts.lessonDecisionOf ? { lessonDecisionOf: opts.lessonDecisionOf } : {}),
   };
   const emptyBodyIds = new Set<string>();
 
@@ -1666,6 +1682,10 @@ export interface ClaudeActivationOptions {
   hostShadowedReasons?: Readonly<Record<string, HostShadowedReason>>;
   /** Host CLI prefix for runnable rebuild hints (defaults to ['gskills']). */
   rebuildCommandPrefix?: readonly string[];
+  /** Trusted host-derived caller scope for fail-closed lesson boundary checks. */
+  callerScope?: CallerScope;
+  /** Optional pre-loaded revocation snapshot. */
+  revocations?: RevocationSnapshot;
   /** Test/fault-injection hook invoked before expansion. */
   beforeExpand?: (skillId: string) => void;
 }
@@ -1921,7 +1941,30 @@ export async function resolveClaudeSkillActivation(
       }
       return { block, tokens, diagnostics, commit: recordCommit(tokens) };
     };
-    if (found && others && found.meta.aud === 1) {
+    const effectiveCallerScope = opts.callerScope ?? resolveCallerScopeForWorkspace(stateRoot, projectRoot || event.cwd || '', { env }).scope;
+    let revocationsSnap: RevocationSnapshot | undefined = opts.revocations;
+    const getActivationRevocations = (): RevocationSnapshot => {
+      if (!revocationsSnap) {
+        revocationsSnap = loadRevocationStore(stateRoot, {
+          path: effectiveCallerScope.revocations_path,
+          maxAgeS: effectiveCallerScope.revocations_max_age_s,
+          authorityId: effectiveCallerScope.authority_id,
+        });
+      }
+      return revocationsSnap;
+    };
+    const activationLessonDecisionOf = (c: number, doc: number): LessonBoundaryDecision => {
+      const m = opened[c]!.ix.meta(doc);
+      if (!m.les) return { allow: true, isLesson: false };
+      return evaluateLessonBoundary(m, {
+        callerScope: effectiveCallerScope,
+        audience: opts.audience,
+        revocations: getActivationRevocations(),
+        receipt: opened[c]!.receipt,
+        env,
+      });
+    };
+    if (found && ((others && found.meta.aud === 1) || !activationLessonDecisionOf(found.c, found.doc).allow)) {
       return { block: '', tokens: 0, skipped: 'withheld', diagnostics: [], commit: noop };
     }
     if (found && isTargetTrustedHostShadowed(found)) {
@@ -1944,6 +1987,7 @@ export async function resolveClaudeSkillActivation(
       namesOnly: found.catalog.receipt.catalog.hints === 'names_only',
       check,
       ...(isDisabledPluginDoc ? { isDisabledPluginDoc } : {}),
+      lessonDecisionOf: activationLessonDecisionOf,
       beforeExpandPrimary: opts.beforeExpand,
     });
 
@@ -1993,14 +2037,17 @@ export async function resolveClaudeSkillActivation(
     }
 
     const formatPtr = (c: BlockLine, compact: boolean): string => {
-      const pathPart = c.path ? ` path: ${quoted(c.path)}` : '';
+      const revPart = c.rev ? ` rev: ${quoted(c.rev)}` : '';
+      const pathPart = !c.vaulted && c.path ? ` path: ${quoted(c.path)}` : '';
       const secPart = !compact && !c.namesOnly && c.sections?.length ? ` sections: [${c.sections.map(quoted).join(',')}]` : '';
-      return `- id: ${quoted(c.id)}${pathPart}${secPart}`;
+      return `- id: ${quoted(c.id)}${revPart}${pathPart}${secPart}`;
     };
+    const hasLessonRev = unactivated.some(c => Boolean(c.rev));
     const wrap = (lines: string[]) => [
       `<composed_skills parent=${quoted(found!.meta.id)}>`,
       'Load required composed skills before following parent rules:',
       ...lines,
+      ...(hasLessonRev ? [LESSON_CITE_FOOTER] : []),
       '</composed_skills>',
     ].join('\n');
 

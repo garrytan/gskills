@@ -29,6 +29,7 @@ import {
   type Harness,
 } from './block.js';
 import { readReceipt } from './catalog-files.js';
+import { evaluateLessonBoundary, loadRevocationStore, type CallerScope, type LessonBoundaryDecision, type RevocationSnapshot } from './lesson-policy.js';
 import { canonicalPluginSkillId, createDisabledClaudePluginChecker, displayPluginSkillId, expandStockSkillIds, findLiveDocInCatalog, isShadowedByLivePluginSibling } from './sources.js';
 import { isHostShadowedId, isTrustedHostShadowedSkill, isUnreceiptedProjectCatalog } from './host-shadowed.js';
 import { queryTermsWithIntent, stripNegatedClausesDetailed } from './tokenize.js';
@@ -776,6 +777,7 @@ function openCatalogsAndLookupSkills(
   checkDeadline: () => void = () => {},
   disabledClaudePlugins?: readonly string[],
   hostShadowed?: ReadonlySet<string>,
+  lessonBoundaryOpts?: { callerScope?: CallerScope; revocations?: RevocationSnapshot; env?: NodeJS.ProcessEnv; now?: () => number },
 ): OpenedBookCatalogs {
   const found = new Map<string, CatalogSkillInfo>();
   const views: ComposeCatalogView[] = [];
@@ -843,6 +845,23 @@ function openCatalogsAndLookupSkills(
           const m = reader.meta(doc);
           if (m.dep) continue;
           if (audience === 'others' && m.aud) continue;
+          if (m.les) {
+            const revSnap = lessonBoundaryOpts?.revocations ?? loadRevocationStore(stateRoot, {
+              path: lessonBoundaryOpts?.callerScope?.revocations_path,
+              maxAgeS: lessonBoundaryOpts?.callerScope?.revocations_max_age_s,
+              authorityId: lessonBoundaryOpts?.callerScope?.authority_id,
+              now: lessonBoundaryOpts?.now,
+            });
+            const lDec = evaluateLessonBoundary(m, {
+              callerScope: lessonBoundaryOpts?.callerScope,
+              audience,
+              revocations: revSnap,
+              receipt,
+              env: lessonBoundaryOpts?.env,
+              now: lessonBoundaryOpts?.now,
+            });
+            if (!lDec.allow) continue;
+          }
           if (hostShadowed?.size && !singleView) {
             if (!isUnreceiptedProjectCatalog(catalog) && isTrustedHostShadowedSkill(m, null, hostShadowed, [probeId])) {
               continue;
@@ -918,6 +937,9 @@ export function applyBookIndexSurfacing(
     hidden?: readonly string[];
     preloaded?: readonly string[];
     disabledClaudePlugins?: readonly string[];
+    callerScope?: CallerScope;
+    revocations?: RevocationSnapshot;
+    now?: () => number;
     minMatchStrength?: MatchStrength;
     deadlineMs?: number;
     bookSurfacing: BookSurfacingContext;
@@ -991,6 +1013,18 @@ export function applyBookIndexSurfacing(
     return { output: out, pending };
   }
 
+  let bookRevSnap: RevocationSnapshot | undefined = params.revocations;
+  const getBookRevocations = (): RevocationSnapshot => {
+    if (!bookRevSnap) {
+      bookRevSnap = loadRevocationStore(params.stateRoot, {
+        path: params.callerScope?.revocations_path,
+        maxAgeS: params.callerScope?.revocations_max_age_s,
+        authorityId: params.callerScope?.authority_id,
+        now: params.now,
+      });
+    }
+    return bookRevSnap;
+  };
   const opened = openCatalogsAndLookupSkills(
     params.stateRoot,
     params.catalogs,
@@ -999,7 +1033,20 @@ export function applyBookIndexSurfacing(
     checkDeadline,
     params.disabledClaudePlugins,
     effectiveHostShadowed,
+    { callerScope: params.callerScope, revocations: params.revocations, env: params.env, now: params.now },
   );
+  const bookLessonDecisionOf = (c: number, doc: number): LessonBoundaryDecision => {
+    const m = opened.views[c]!.ix.meta(doc);
+    if (!m.les) return { allow: true, isLesson: false };
+    return evaluateLessonBoundary(m, {
+      callerScope: params.callerScope,
+      audience: bookSurfacing.audience,
+      revocations: getBookRevocations(),
+      receipt: opened.views[c]!.receipt,
+      env: params.env,
+      now: params.now,
+    });
+  };
   try {
     if (opened.found.size === 0) return { output: out, pending };
 
@@ -1312,6 +1359,7 @@ export function applyBookIndexSurfacing(
         ...(isProhibitedTarget ? { isProhibitedTarget } : {}),
         namesOnly: false,
         depLast: sessionState.dep_last,
+        lessonDecisionOf: bookLessonDecisionOf,
         check: checkDeadline,
         ...(opened.isDisabledPluginDoc ? { isDisabledPluginDoc: opened.isDisabledPluginDoc } : {}),
       });

@@ -44,6 +44,9 @@ export const OPENCLAW_PATH_GSKILLS_READ_LINE = 'Load: read(path); else gskills_r
 export const SKILL_DIR_FOOTER_NOTE = '<this-skill-dir> = dirname(path).';
 export const SKILL_DIR_FOOTER_NOTE_NATIVE = '<this-skill-dir> = loaded skill dir.';
 export const OPENCLAW_SKILL_DIR_NOTE = '<this-skill-dir> = dirname(path).';
+export const LESSON_CITE_FOOTER = 'Cite id@rev if applied.';
+export const VAULTED_LESSON_LOAD_LINE = 'To use a vaulted lesson, load it by id via gskills lesson read <id> before acting.';
+export const MIXED_VAULTED_PATH_LOAD_LINE = 'Load skills at path; load vaulted lessons by id via gskills lesson read <id>.';
 const OPENCLAW_SKILLS_READ_FIRST = 'Load: skills_read({name}) (via dispatch_action if unlisted).';
 const PATH_HARNESSES = new Set<string>(['codex', 'openclaw', 'pi', 'cursor', 'gemini', 'muse']);
 const COMPOSE_PATH_HARNESSES = new Set<string>(['codex', 'openclaw', 'pi', 'cursor', 'claude-code', 'gemini', 'muse']);
@@ -105,6 +108,10 @@ export interface BlockLine {
   hardeningDocs?: readonly string[];
   /** Bound catalog/document identity (`<catalogIndex>:<doc>`) preventing cross-record merge. */
   recordKey?: string;
+  /** Short 8-hex revision prefix of a verified lesson's canonical content_sha256. */
+  rev?: string;
+  /** True for isolated vaulted lessons: suppresses raw path: and forces mediated load line. */
+  vaulted?: boolean;
 }
 
 export interface BlockGroup {
@@ -123,8 +130,9 @@ export function suggestionLine(
 ): string {
   const omitDupName = harness === 'openclaw' && s.name === s.id;
   const name = omitDupName ? '' : ` name: ${quoted(s.name)}`;
+  const rev = s.rev ? ` rev: ${quoted(s.rev)}` : '';
   const isComposed = Boolean(s.composedBy?.length || s.isComposedParent || s.incompleteRequired);
-  const showPath = Boolean(s.path && (opts?.includePath || (harness && (isComposed ? COMPOSE_PATH_HARNESSES.has(harness) : PATH_HARNESSES.has(harness)))));
+  const showPath = !s.vaulted && Boolean(s.path && (opts?.includePath || (harness && (isComposed ? COMPOSE_PATH_HARNESSES.has(harness) : PATH_HARNESSES.has(harness)))));
   const path = showPath ? ` path: ${quoted(s.path!)}` : '';
   const rel = s.composedBy?.length
     ? ` ${s.composeMode === 'optional' ? 'optional_for' : 'required_by'}: ${quoted(s.composedBy.join(','))}`
@@ -133,16 +141,16 @@ export function suggestionLine(
     ? ` ${s.incompleteRequired.kind === 'deferred' ? 'deferred_required' : 'incomplete_required'}: ${quoted(s.incompleteRequired.childLabel)} reason: ${quoted(s.incompleteRequired.reason)} fix: ${quoted(s.incompleteRequired.fix)}`
     : '';
   const compact = s.namesOnly || Boolean(s.compactDep) || summaryChars === 0;
-  if (compact) return `- id: ${quoted(s.id)}${name}${path}${rel}${inc}`;
+  if (compact) return `- id: ${quoted(s.id)}${name}${rev}${path}${rel}${inc}`;
   const sec = s.sections?.length ? ` sections: [${s.sections.map(quoted).join(',')}]` : '';
   const role = s.role ? ` role: ${quoted(s.role)}` : '';
   const hdocs = s.hardeningDocs?.length ? ` (also read: ${s.hardeningDocs.join(', ')})` : '';
   if (summaryChars !== undefined) {
     const summary = trimSummary(s.summary, summaryChars);
     const sumPart = summary ? ` summary: ${quoted(summary)}` : '';
-    return `- id: ${quoted(s.id)}${name}${path}${rel}${sec}${role}${sumPart}${hdocs}${inc}`;
+    return `- id: ${quoted(s.id)}${name}${rev}${path}${rel}${sec}${role}${sumPart}${hdocs}${inc}`;
   }
-  return `- id: ${quoted(s.id)}${name}${path}${rel}${sec}${role} summary: ${quoted(s.summary)}${hdocs}${inc}`;
+  return `- id: ${quoted(s.id)}${name}${rev}${path}${rel}${sec}${role} summary: ${quoted(s.summary)}${hdocs}${inc}`;
 }
 
 function inside(path: string, root: string): boolean {
@@ -155,9 +163,14 @@ function inside(path: string, root: string): boolean {
 export function loadLine(
   harness: string | undefined,
   loadHint?: string,
-  opts: { readRoot?: string; paths?: readonly (string | undefined)[]; pathRouted?: boolean } = {},
+  opts: { readRoot?: string; paths?: readonly (string | undefined)[]; pathRouted?: boolean; hasVaultedLesson?: boolean; hasPathSkill?: boolean } = {},
 ): string {
   if (loadHint) return loadHint.replace(/[\u0000-\u001f\u007f<>]+/g, ' ').trim().slice(0, 200);
+  if (opts.hasVaultedLesson) {
+    if (harness === 'openclaw') return OPENCLAW_GSKILLS_READ_LINE;
+    const usesPath = Boolean(opts.pathRouted || (harness && PATH_HARNESSES.has(harness)));
+    if (usesPath) return opts.hasPathSkill ? MIXED_VAULTED_PATH_LOAD_LINE : VAULTED_LESSON_LOAD_LINE;
+  }
   if (harness === 'claude-code' && opts.pathRouted) return CLAUDE_PATH_LOAD_LINE;
   if (harness === 'hermes' && opts.pathRouted) return HERMES_PATH_LOAD_LINE;
   if (harness === 'openclaw') {
@@ -169,6 +182,7 @@ export function loadLine(
 }
 
 function lineShowsPath(s: BlockLine, harness: string | undefined, pathRouted?: boolean): boolean {
+  if (s.vaulted) return false;
   if (!s.path) return false;
   if (pathRouted) return true;
   if (!harness) return false;
@@ -181,9 +195,10 @@ function withSkillDirFooter(
   lines: readonly BlockLine[],
   opts: { harness?: string; loadHint?: string; pathRouted?: boolean },
 ): string {
-  if (opts.loadHint) return baseLoad;
+  const cite = lines.some(l => Boolean(l.rev)) ? ` ${LESSON_CITE_FOOTER}` : '';
+  if (opts.loadHint) return `${baseLoad}${cite}`;
   const hasPath = lines.some(l => lineShowsPath(l, opts.harness, opts.pathRouted));
-  return `${baseLoad} ${hasPath ? SKILL_DIR_FOOTER_NOTE : SKILL_DIR_FOOTER_NOTE_NATIVE}`;
+  return `${baseLoad} ${hasPath ? SKILL_DIR_FOOTER_NOTE : SKILL_DIR_FOOTER_NOTE_NATIVE}${cite}`;
 }
 
 function formatEnvelope(rendered: readonly string[], load: string, header: string = HEADER): string {
@@ -239,7 +254,7 @@ export function renderBlock(
     const target = Math.min(opts.cap, OPENCLAW_BLOCK_TOKEN_TARGET);
     for (let kept = lines.length; kept > 0; kept--) {
       const slice = lines.slice(0, kept);
-      const load = withSkillDirFooter(loadLine(opts.harness, opts.loadHint, { readRoot: opts.readRoot, paths: slice.map(l => l.path), pathRouted: opts.pathRouted }), slice, opts);
+      const load = withSkillDirFooter(loadLine(opts.harness, opts.loadHint, { readRoot: opts.readRoot, paths: slice.map(l => (l.vaulted ? undefined : l.path)), pathRouted: opts.pathRouted, hasVaultedLesson: slice.some(l => Boolean(l.vaulted)), hasPathSkill: slice.some(l => lineShowsPath(l, opts.harness, opts.pathRouted)) }), slice, opts);
       const fit = fitOpenclawBlock(slice, load, target, opts.cap, kept === 1);
       if (fit) return { ...fit, kept };
     }
@@ -250,7 +265,7 @@ export function renderBlock(
   const isPathHarness = Boolean(opts.pathRouted || (opts.harness && PATH_HARNESSES.has(opts.harness)));
   for (let kept = rendered.length; kept > 0; kept--) {
     const slice = lines.slice(0, kept);
-    const load = withSkillDirFooter(loadLine(opts.harness, opts.loadHint, { readRoot: opts.readRoot, paths: slice.map(l => l.path), pathRouted: opts.pathRouted }), slice, opts);
+    const load = withSkillDirFooter(loadLine(opts.harness, opts.loadHint, { readRoot: opts.readRoot, paths: slice.map(l => (l.vaulted ? undefined : l.path)), pathRouted: opts.pathRouted, hasVaultedLesson: slice.some(l => Boolean(l.vaulted)), hasPathSkill: slice.some(l => lineShowsPath(l, opts.harness, opts.pathRouted)) }), slice, opts);
     const block = formatEnvelope(rendered.slice(0, kept), load);
     const tokens = estimateTokens(block);
     if (tokens <= opts.cap) return { block, tokens, kept };
@@ -264,7 +279,7 @@ export function renderBlock(
   }
   if (isPathHarness && lines.length > 0) {
     const first = lines[0]!;
-    const load = withSkillDirFooter(loadLine(opts.harness, opts.loadHint, { readRoot: opts.readRoot, paths: [first.path], pathRouted: opts.pathRouted }), [first], opts);
+    const load = withSkillDirFooter(loadLine(opts.harness, opts.loadHint, { readRoot: opts.readRoot, paths: [first.vaulted ? undefined : first.path], pathRouted: opts.pathRouted, hasVaultedLesson: Boolean(first.vaulted), hasPathSkill: lineShowsPath(first, opts.harness, opts.pathRouted) }), [first], opts);
     const block = formatEnvelope([suggestionLine(first, opts.harness, 0, lineOpts)], load);
     const tokens = estimateTokens(block);
     if (tokens <= opts.cap) return { block, tokens, kept: 1 };
@@ -307,6 +322,8 @@ function flattenBlockGroups(groups: readonly BlockGroup[], includeOptional: bool
       existing.sections = [...secs];
     }
     if (line.role && !existing.role) existing.role = line.role;
+    if (line.rev && !existing.rev) existing.rev = line.rev;
+    if (line.vaulted) existing.vaulted = true;
     if (line.compactDep === false) existing.compactDep = false;
   };
   for (const g of groups) {
@@ -325,7 +342,7 @@ function composedLoadLine(
   lines: readonly BlockLine[],
   opts: { harness?: string; loadHint?: string; readRoot?: string; pathRouted?: boolean },
 ): string {
-  const base = withSkillDirFooter(loadLine(opts.harness, opts.loadHint, { readRoot: opts.readRoot, paths: lines.map(l => l.path), pathRouted: opts.pathRouted }), lines, opts);
+  const base = withSkillDirFooter(loadLine(opts.harness, opts.loadHint, { readRoot: opts.readRoot, paths: lines.map(l => (l.vaulted ? undefined : l.path)), pathRouted: opts.pathRouted, hasVaultedLesson: lines.some(l => Boolean(l.vaulted)), hasPathSkill: lines.some(l => lineShowsPath(l, opts.harness, opts.pathRouted)) }), lines, opts);
   const hasRequiredChild = lines.some(l => Boolean(l.composedBy?.length) && l.composeMode === 'required');
   const hasIncomplete = lines.some(l => Boolean(l.incompleteRequired));
   const parts = [base];

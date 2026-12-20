@@ -7,6 +7,7 @@ import { resolveSkills } from './resolve.js';
 
 import { effectivePathRouted, type HostAdapters, type HostRuntimeData } from '../host.js';
 import type { LaneHarness } from './hook-lane.js';
+import type { CallerScope } from './lesson-policy.js';
 
 export interface LaneWorkerData { stall?: string }
 export interface LaneWorkerTurn {
@@ -16,11 +17,13 @@ export interface LaneWorkerTurn {
   deadlineMs: number;
   router: boolean;
   offline?: boolean;
+  audience?: 'owner' | 'others';
+  callerScope?: CallerScope;
   preloaded?: readonly string[];
   disabledClaudePlugins?: readonly string[];
   bookSurfacing?: BookSurfacingContext;
 }
-export interface LaneWorkerPins { pins: unknown; harness: LaneHarness; runtime: HostRuntimeData; disabledClaudePlugins?: readonly string[] }
+export interface LaneWorkerPins { pins: unknown; harness: LaneHarness; runtime: HostRuntimeData; disabledClaudePlugins?: readonly string[]; callerScope?: CallerScope }
 export interface HookWorkerOptions { bookIndexSurfacing?: boolean }
 
 export async function startHookWorker(adapters: HostAdapters = {}, opts: HookWorkerOptions = {}): Promise<void> {
@@ -44,7 +47,7 @@ export async function startHookWorker(adapters: HostAdapters = {}, opts: HookWor
           message.harness,
           parsePins(message.pins),
           message.runtime.paths.claudeUserSkillsDir,
-          { pathRouted: effectivePathRouted(message.harness, message.runtime), ...(message.runtime.hostShadowedSkills?.length ? { hostShadowed: message.runtime.hostShadowedSkills } : {}), ...(message.disabledClaudePlugins !== undefined ? { disabledClaudePlugins: message.disabledClaudePlugins } : {}) },
+          { pathRouted: effectivePathRouted(message.harness, message.runtime), ...(message.runtime.hostShadowedSkills?.length ? { hostShadowed: message.runtime.hostShadowedSkills } : {}), ...(message.disabledClaudePlugins !== undefined ? { disabledClaudePlugins: message.disabledClaudePlugins } : {}), ...(message.callerScope ? { callerScope: message.callerScope } : {}) },
         ).block,
       });
     } else {
@@ -57,6 +60,8 @@ export async function startHookWorker(adapters: HostAdapters = {}, opts: HookWor
         failOpen: true,
         router: message.offline ? false : message.router,
         ...(message.offline ? { offline: true } : {}),
+        ...(message.audience ? { audience: message.audience } : {}),
+        ...(message.callerScope ? { callerScope: message.callerScope } : {}),
         ...(message.preloaded?.length ? { preloaded: message.preloaded } : {}),
         ...(message.disabledClaudePlugins?.length ? { disabledClaudePlugins: message.disabledClaudePlugins } : {}),
       });
@@ -89,6 +94,7 @@ export async function startHookWorker(adapters: HostAdapters = {}, opts: HookWor
               hidden: message.runtime.hiddenSkills,
               preloaded: message.preloaded,
               ...(message.disabledClaudePlugins?.length ? { disabledClaudePlugins: message.disabledClaudePlugins } : {}),
+              ...(message.callerScope ? { callerScope: message.callerScope } : {}),
               minMatchStrength,
               deadlineMs: Math.max(1, remainingMs - 2),
               bookSurfacing: message.bookSurfacing,

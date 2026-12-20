@@ -4,6 +4,12 @@
 // renders pins on Claude Code and Codex itself.
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  evaluateLessonBoundary,
+  isPathWithinVault,
+  loadRevocationStore,
+  readLessonMetaForSkillDir,
+} from '../lib/core/resolver.js';
 
 export const PIN_BLOCK_TOKEN_CAP = 600;
 export const estimateTokens = (s) => Math.ceil(s.length / 4);
@@ -42,17 +48,47 @@ function skillLine(s, { skillsDir = null, includePath = false } = {}) {
 }
 
 // Only skills whose SKILL.md is on disk (and not disabled by the harness) reach
-// the model: a disabled or missing skill is never shown.
-function present(state, list, disabledSet = null) {
+// the model: a disabled, missing, or unauthorized/revoked lesson is never shown.
+function present(state, list, disabledSet = null, opts = null) {
+  const stateRoot = opts?.stateRoot ?? state?.resolver_state_root ?? (state?.skills_dir ? path.dirname(state.skills_dir) : undefined);
+  let revSnap = opts?.revocations ?? undefined;
+  const getRev = () => {
+    if (!revSnap && stateRoot) {
+      revSnap = loadRevocationStore(stateRoot, {
+        path: opts?.callerScope?.revocations_path,
+        maxAgeS: opts?.callerScope?.revocations_max_age_s,
+        authorityId: opts?.callerScope?.authority_id,
+      });
+    }
+    return revSnap;
+  };
   return (list ?? []).filter((s) => {
     if (disabledSet && (disabledSet.has(s.name) || disabledSet.has(s.id))) return false;
-    try { return fs.statSync(path.join(state.skills_dir, s.name, 'SKILL.md')).isFile(); } catch { return false; }
+    let skillDir;
+    let skillMd;
+    try {
+      skillDir = s.path ? path.dirname(s.path) : path.join(state.skills_dir, s.name);
+      skillMd = s.path || path.join(skillDir, 'SKILL.md');
+      if (!fs.statSync(skillMd).isFile()) return false;
+    } catch { return false; }
+    // Fast path for non-lesson skills: only inspect provenance.json if present or inside lessons/vault/.
+    const provPath = path.join(skillDir, 'provenance.json');
+    const inVault = Boolean(stateRoot && isPathWithinVault(skillDir, stateRoot));
+    if (!inVault && !fs.existsSync(provPath)) return true;
+    const les = readLessonMetaForSkillDir(skillDir, { stateRoot, skipDigestCheck: true });
+    if (!les) return true;
+    // Fail closed for lessons in pins / session-start briefs unless explicitly authorized by callerScope + valid revocations.
+    const decision = evaluateLessonBoundary(
+      { id: s.id || s.name, path: skillMd, les },
+      { callerScope: opts?.callerScope, revocations: getRev(), audience: opts?.audience },
+    );
+    return decision.allow;
   });
 }
 
 export function sessionStartSkills(state, harness, opts = null) {
   if (!state?.level) return [];
-  return present(state, state.session_start?.[harness], opts?.disabledSet ?? null);
+  return present(state, state.session_start?.[harness], opts?.disabledSet ?? null, opts);
 }
 
 function alreadyNotifiedIntro(prior) {
@@ -66,7 +102,7 @@ function alreadyNotifiedIntro(prior) {
 
 export function renderPinned(state, harness, levels, opts = null) {
   if (!state?.level) return '';
-  const pins = present(state, state.pins?.[harness], opts?.disabledSet ?? null);
+  const pins = present(state, state.pins?.[harness], opts?.disabledSet ?? null, opts);
   const rule = 'gskills level ' + state.level + ': ' + (levels?.rule ?? 'Ask the user before you send, spend, delete or publish anything.');
   const ruleOnly = state.level >= 2 ? ['<pinned_skills>', rule, '</pinned_skills>'].join('\n') : '';
   if (!pins.length) return ruleOnly;

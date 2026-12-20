@@ -24,6 +24,7 @@ import { extractRebuildSubcommand, isValidReceiptShape, RECEIPT_CAP_BYTES } from
 import { RANKER_ID, RANKER_VERSION, SUPPORTED_READ_RANKER_VERSIONS } from './index-format.js';
 import { TOKENIZER_ID } from './tokenize.js';
 import { readBookSurfacingGate } from './book-index.js';
+import { resolveCallerScopeForWorkspace, type CallerScope } from './lesson-policy.js';
 import { readDisabledClaudePlugins } from './sources.js';
 
 export { startLaneWorker } from './lane-worker.js';
@@ -312,6 +313,8 @@ export interface LaneIo {
   workerEntryUrl?: URL | string;
   /** Optional explicit audience override ('owner' | 'others'); Hermes defaults fail-closed unless owner_sender_ids authenticates the sender. */
   audience?: 'owner' | 'others';
+  /** Optional trusted host-derived caller scope override; otherwise derived from 0600 scope-bindings.json + cwd. */
+  callerScope?: CallerScope;
   /** Force strictly offline lexical matching (offline: true, router: false) regardless of config or stray API keys. */
   offline?: boolean;
 }
@@ -426,7 +429,8 @@ async function laneTurn(event: 'user-prompt' | 'session-start', harness: LaneHar
             managedSettingsPath: env.CLAUDE_MANAGED_SETTINGS_PATH === '' ? null : env.CLAUDE_MANAGED_SETTINGS_PATH,
           })
         : undefined;
-      const posted = await askWorker(worker, { pins, harness, runtime: io.runtime, ...(disabledClaudePlugins !== undefined ? { disabledClaudePlugins } : {}) });
+      const pinCallerScope = io.callerScope ?? resolveCallerScopeForWorkspace(home, cwd, { env }).scope;
+      const posted = await askWorker(worker, { pins, harness, runtime: io.runtime, ...(disabledClaudePlugins !== undefined ? { disabledClaudePlugins } : {}), callerScope: pinCallerScope });
       if (posted.error || posted.pinned === undefined) return { outcome: 'error', code: posted.error?.code ?? 'skill_resolver_internal' };
       pinned = posted.pinned;
     }
@@ -490,7 +494,8 @@ async function laneTurn(event: 'user-prompt' | 'session-start', harness: LaneHar
 
   const worker = ctl.worker;
   if (!worker || laneWorkerFailed(worker)) return { outcome: 'error', code: 'skill_resolver_internal', catalogs };
-  const posted = await askWorker(worker, { input: { message: prompt, harness, ...turnSettings, ...(sessionId ? { session_id: sessionId } : {}), ...(reset ? { reset_session: true } : {}) }, runtime: io.runtime, catalogs, deadlineMs: Math.max(1, turnLeft() - COMMIT_RESERVE_MS), router, ...(offline ? { offline: true } : {}), ...(turnSettings.exclude?.length ? { preloaded: turnSettings.exclude } : {}), ...(disabledClaudePlugins.length ? { disabledClaudePlugins } : {}), ...(bookSurfacing?.enabled ? { bookSurfacing } : {}) });
+  const turnCallerScope = io.callerScope ?? resolveCallerScopeForWorkspace(home, cwd, { env }).scope;
+  const posted = await askWorker(worker, { input: { message: prompt, harness, ...turnSettings, ...(sessionId ? { session_id: sessionId } : {}), ...(reset ? { reset_session: true } : {}) }, runtime: io.runtime, catalogs, deadlineMs: Math.max(1, turnLeft() - COMMIT_RESERVE_MS), router, ...(offline ? { offline: true } : {}), ...(io.audience ? { audience: io.audience } : {}), callerScope: turnCallerScope, ...(turnSettings.exclude?.length ? { preloaded: turnSettings.exclude } : {}), ...(disabledClaudePlugins.length ? { disabledClaudePlugins } : {}), ...(bookSurfacing?.enabled ? { bookSurfacing } : {}) });
   if (posted.error || !posted.output) return { outcome: 'error', code: posted.error?.code ?? 'skill_resolver_internal', catalogs };
   const out = posted.output;
   if ((out.meta.index_stale || out.error?.code === 'skill_index_incompatible') && settings.autoRebuild && io.adapters?.spawn) {
