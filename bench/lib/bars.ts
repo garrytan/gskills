@@ -37,6 +37,11 @@ export function labelChange(current: RowResult, previous: RowResult): string | n
   if (current.kind !== previous.kind) return 'kind changed';
   if (current.expected !== previous.expected) return 'expected skill changed';
   if (!current.accepted || !previous.accepted) return 'accepted alternates unknown';
+  if (current.accepted === previous.accepted) return null;
+  if (current.accepted.length === 0 && previous.accepted.length === 0) return null;
+  if (current.accepted.length === 1 && previous.accepted.length === 1) {
+    return current.accepted[0] === previous.accepted[0] ? null : 'accepted alternates changed';
+  }
   const key = (r: RowResult) => [...new Set(r.accepted)].sort().join('\n');
   return key(current) === key(previous) ? null : 'accepted alternates changed';
 }
@@ -47,27 +52,32 @@ export function labelChange(current: RowResult, previous: RowResult): string | n
  * between the runs is left out and counted by reason, so a label change is never scored as a routing change.
  */
 export function regression(current: RowResult[], previous: RowResult[]): Regression {
-  const now = new Map(current.map(r => [r.id, r]));
+  const now = new Map<string, RowResult>();
+  for (const r of current) now.set(r.id, r);
   const left: LeftOut = { count: 0, reasons: {} };
-  const paired: { kind: 'skill' | 'no-skill'; c: RowResult; p: RowResult }[] = [];
+  const skillPairs: [boolean, boolean][] = [];
+  const noSkillPairs: [boolean, boolean][] = [];
+  let beforeSkill = 0;
+  let beforeNoSkill = 0;
   for (const p of previous) {
-    if (p.half !== 'heldout' || (p.kind !== 'skill' && p.kind !== 'no-skill')) continue;
+    if (p.half !== 'heldout') continue;
+    if (p.kind === 'skill') beforeSkill++;
+    else if (p.kind === 'no-skill') beforeNoSkill++;
+    else continue;
     const c = now.get(p.id);
     if (!c || c.half !== 'heldout') continue;
     const why = labelChange(c, p);
     if (why) { left.count++; left.reasons[why] = (left.reasons[why] ?? 0) + 1; continue; }
-    paired.push({ kind: p.kind, c, p });
+    if (p.kind === 'skill') skillPairs.push([c.hit, p.hit]);
+    else noSkillPairs.push([c.block, p.block]);
   }
-  const pairs = (kind: 'skill' | 'no-skill', ok: (r: RowResult) => boolean) =>
-    paired.filter(x => x.kind === kind).map(x => [ok(x.c), ok(x.p)] as [boolean, boolean]);
-  const skill = pairedDiff(pairs('skill', r => r.hit));
-  const noSkill = pairedDiff(pairs('no-skill', r => r.block));
+  const skill = pairedDiff(skillPairs);
+  const noSkill = pairedDiff(noSkillPairs);
   const reasons: string[] = [];
   const limit = BARS.maxRegressionPoints / 100;
-  const before = (kind: 'skill' | 'no-skill') => previous.filter(p => p.half === 'heldout' && p.kind === kind).length;
-  if (before('skill') + before('no-skill') === 0) reasons.push('the previous run has no held-out rows to compare with');
-  if (before('skill') > 0 && skill.n === 0) reasons.push('no held-out skill rows pair with the previous run');
-  if (before('no-skill') > 0 && noSkill.n === 0) reasons.push('no held-out no-skill rows pair with the previous run');
+  if (beforeSkill + beforeNoSkill === 0) reasons.push('the previous run has no held-out rows to compare with');
+  if (beforeSkill > 0 && skill.n === 0) reasons.push('no held-out skill rows pair with the previous run');
+  if (beforeNoSkill > 0 && noSkill.n === 0) reasons.push('no held-out no-skill rows pair with the previous run');
   if (skill.n && skill.diff < -limit - 1e-12) reasons.push(`right-skill rate fell ${(-skill.diff * 100).toFixed(1)} points on ${skill.n} paired rows`);
   if (noSkill.n && noSkill.diff > limit + 1e-12) reasons.push(`no-skill block rate rose ${(noSkill.diff * 100).toFixed(1)} points on ${noSkill.n} paired rows`);
   return { skill, noSkill, pass: reasons.length === 0, reasons, left_out: left };

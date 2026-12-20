@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { regression } from '../../bench/lib/bars.ts';
+import { labelChange, regression } from '../../bench/lib/bars.ts';
 import { previousWasCounted } from '../../bench/run.ts';
 import { loadRows } from '../../bench/lib/rows.ts';
 
@@ -41,20 +41,60 @@ test('a catalog that moved after pub-1 skips its re-scoring instead of failing t
   expect(run.stdout.toString()).toContain('Amendment 5, item 4: not re-scored');
 });
 
+test('labelChange preserves missing-alternates check, order-independence, and duplicate-insensitivity', () => {
+  const row = (overrides: Record<string, unknown> = {}) => ({
+    id: 'r1',
+    half: 'heldout',
+    source: 'skill-text',
+    expected: 'a',
+    accepted: ['a'],
+    block: true,
+    suggested: ['a'],
+    block_reason: null,
+    block_tokens: 10,
+    kind: 'skill',
+    hit: true,
+    rank: 1,
+    ...overrides,
+  }) as any;
+  // Safeguard 1: undefined/missing accepted checked strictly BEFORE identical-reference shortcut
+  expect(labelChange(row({ accepted: undefined }), row({ accepted: undefined }))).toBe('accepted alternates unknown');
+  expect(labelChange(row({ accepted: undefined }), row({ accepted: ['a'] }))).toBe('accepted alternates unknown');
+  expect(labelChange(row({ accepted: ['a'] }), row({ accepted: undefined }))).toBe('accepted alternates unknown');
+  // Identical reference fast path (when defined)
+  const shared = ['a', 'b'];
+  expect(labelChange(row({ accepted: shared }), row({ accepted: shared }))).toBeNull();
+  // Empty and 1-element fast paths
+  expect(labelChange(row({ expected: null, kind: 'no-skill', accepted: [] }), row({ expected: null, kind: 'no-skill', accepted: [] }))).toBeNull();
+  expect(labelChange(row({ accepted: ['a'] }), row({ accepted: ['a'] }))).toBeNull();
+  expect(labelChange(row({ accepted: ['a'] }), row({ accepted: ['b'] }))).toBe('accepted alternates changed');
+  // Safeguard 2: order-independent & duplicate-insensitive for distinct multi-element arrays
+  expect(labelChange(row({ accepted: ['b', 'a'] }), row({ accepted: ['a', 'b'] }))).toBeNull();
+  expect(labelChange(row({ accepted: ['a', 'b', 'a'] }), row({ accepted: ['b', 'a'] }))).toBeNull();
+  expect(labelChange(row({ accepted: ['a', 'a'] }), row({ accepted: ['a'] }))).toBeNull();
+  expect(labelChange(row({ accepted: ['a', 'b'] }), row({ accepted: ['a', 'c'] }))).toBe('accepted alternates changed');
+  expect(labelChange(row({ kind: 'no-skill' }), row({ kind: 'skill' }))).toBe('kind changed');
+  expect(labelChange(row({ expected: 'b' }), row({ expected: 'a' }))).toBe('expected skill changed');
+});
+
 test('every committed full run can be the --previous run of a later counted run', () => {
-  const labels = new Map(loadRows(rowFiles()).map(r => [r.id, r]));
+  const EMPTY: string[] = [];
+  const acceptedById = new Map<string, string[]>();
+  for (const r of loadRows(rowFiles())) {
+    acceptedById.set(r.id, r.expected_skill === null ? EMPTY : [r.expected_skill, ...(r.ambiguous_with ?? [])]);
+  }
   const results = join(ROOT, 'bench', 'results');
   let checked = 0;
   for (const run of readdirSync(results)) {
     for (const f of readdirSync(join(results, run)).filter(x => /^rows-.+\.jsonl$/.test(x))) {
       const rows = readFileSync(join(results, run, f), 'utf8').trim().split('\n').map(l => JSON.parse(l));
+      let heldCount = 0;
       for (const r of rows) {
-        const label = labels.get(r.id);
-        r.accepted = !label || label.expected_skill === null ? [] : [label.expected_skill, ...(label.ambiguous_with ?? [])];
+        r.accepted = acceptedById.get(r.id) ?? EMPTY;
+        if (r.kind === 'skill' || r.kind === 'no-skill') heldCount++;
       }
-      const held = rows.filter(r => r.kind === 'skill' || r.kind === 'no-skill');
       const reg = regression(rows, rows);
-      expect({ run, f, paired: reg.skill.n + reg.noSkill.n }).toEqual({ run, f, paired: held.length });
+      expect({ run, f, paired: reg.skill.n + reg.noSkill.n }).toEqual({ run, f, paired: heldCount });
       checked++;
     }
   }
