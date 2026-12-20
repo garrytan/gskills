@@ -36,7 +36,7 @@ failure_modes:
       - "toggle lock"
       - "sits down"
       - "sitting"
-      - "joint constraints"
+      - "mechanism"
   - id: overconstraint-binding
     invariant: "Check exact constraint independence to prevent tolerance binding"
     signals:

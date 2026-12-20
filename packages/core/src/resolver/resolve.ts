@@ -61,12 +61,21 @@ import {
   ACTIVE_TASK_MAX_TURNS,
   ACTIVE_TASK_TTL_MS,
   APPLICABILITY_SIDECAR_FILE,
+  classifyStandaloneAbstention,
   classifyTaskLifecycleIntent,
+  evaluateCatalogDomainAndCommerceVeto,
   evaluateSkillApplicability,
+  hasNonActionFraming,
   extractSkillGuardrails,
+  extractTopicHashes,
+  extractTurnConstraints,
   formatFailureModeReason,
+  hasTopicHashOverlap,
+  isAnaphoricContinuationAttempt,
+  isConstraintViolatingImperative,
   isContextualAnaphoricFollowUp,
   isStatusFollowUpQuestion,
+  isTransientInterruption,
   MANDATORY_CHECK_RESURFACE_CAP,
   manifestLabelForCheck,
   matchOptInSetDescriptor,
@@ -528,6 +537,8 @@ export interface ActiveTaskReport {
   grants_execution_authority: false;
   read_confirmed: boolean;
   guardrails?: string[];
+  /** Normalized non-PII turn-scoped user constraints carried forward (omitted when empty). */
+  constraints?: string[];
   reason:
     | 'established'
     | 'refreshed'
@@ -537,6 +548,7 @@ export interface ActiveTaskReport {
     | 'paused'
     | 'paused_no_auto_resume'
     | 'cancelled'
+    | 'cancelled_no_auto_resume'
     | 'expired'
     | 'topic_switched';
 }
@@ -592,6 +604,10 @@ export interface TurnOutput {
   opt_in_hint?: { set: string; representative_skill: string; command: string; preview_command?: string };
   /** Bounded active-task continuity & lifecycle state (advisory only; omitted when applicability is off or no task transition). */
   active_task?: ActiveTaskReport;
+  /** Normalized non-PII turn-scoped user constraints active for this session turn (omitted when empty or off). */
+  active_constraints?: string[];
+  /** Advisory execution authority ceiling for this turn ('none' | 'inspect_only'; NEVER 'execute' or 'authorized'; omitted when off or unscoped). */
+  execution_authority?: 'none' | 'inspect_only';
   meta: { timing_ms: number; index_age_s: number | null; index_stale: boolean; applicability_config_invalid?: string };
 }
 
@@ -1232,8 +1248,10 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       return finish({ ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match' }, { tokens: 0, suggested: [], resuggested: [] });
     }
 
-    // Bounded active-task continuity & fail-closed lifecycle checks (strictly bypassed when applicability_layer === 'off').
-    const currentActorHash = appActive ? actorDigest(opts.actorId ?? input.actor_id) : undefined;
+    // Bounded active-task continuity, turn-scoped constraints & fail-closed lifecycle checks
+    // (strictly bypassed when applicability_layer === 'off').
+    const effectiveActorId = opts.actorId ?? opts.callerScope?.authority_id ?? input.actor_id;
+    const currentActorHash = appActive ? actorDigest(effectiveActorId) : undefined;
     const currentAudience: 'owner' | 'others' = others ? 'others' : 'owner';
     const rawActiveTask: ActiveTaskState | undefined = appActive && key ? state.active_task : undefined;
     const activeTaskActorMismatch = Boolean(
@@ -1244,24 +1262,108 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       ),
     );
     const rawActiveTaskExpired = Boolean(
-      rawActiveTask
-      && rawActiveTask.status === 'active'
-      && (now - rawActiveTask.updated_at > rawActiveTask.ttl_ms || state.turn - rawActiveTask.turn > ACTIVE_TASK_MAX_TURNS),
+      rawActiveTask && (
+        now - rawActiveTask.updated_at > rawActiveTask.ttl_ms
+        || (rawActiveTask.status === 'active' && state.turn - rawActiveTask.turn > ACTIVE_TASK_MAX_TURNS)
+      ),
     );
     const activeTaskExpired = Boolean(rawActiveTaskExpired && !activeTaskActorMismatch);
-    // Strict shared-session isolation: a different user/audience in the same session NEVER sees, inherits, or mutates another user's active_task.
+    // Strict shared-session isolation: a different user/audience in the same session NEVER sees, inherits,
+    // or mutates another user's active_task or authority; ONLY restrictive safety constraints propagate with authority='none'.
     const liveActiveTask: ActiveTaskState | null = rawActiveTask && !activeTaskActorMismatch && !activeTaskExpired && rawActiveTask.status !== 'cancelled'
       ? rawActiveTask
       : null;
+    const cancelledTombstoneActive = Boolean(
+      rawActiveTask && !activeTaskActorMismatch && !activeTaskExpired && rawActiveTask.status === 'cancelled',
+    );
+    const crossUserRestrictiveConstraints: string[] = (
+      activeTaskActorMismatch && rawActiveTask && !rawActiveTaskExpired && rawActiveTask.status === 'active' && rawActiveTask.constraints?.length
+    )
+      ? [...rawActiveTask.constraints]
+      : [];
+    const turnConstraints = appActive && key ? extractTurnConstraints(input.message) : [];
+    const turnTopicHashes = appActive && key ? extractTopicHashes(input.message) : [];
     const taskLifecycleIntent = appActive && key
       ? (input.task_lifecycle ?? classifyTaskLifecycleIntent(input.message))
       : null;
-    const isStatusQ = appActive && key ? isStatusFollowUpQuestion(input.message) : false;
+    const hasKnownCatalogSlug = (slug: string): boolean => {
+      for (const l of loaded) {
+        if (l.ix.docOfId(slug, check) >= 0) return true;
+      }
+      return false;
+    };
+    const isStatusQ = appActive && key ? isStatusFollowUpQuestion(input.message, hasKnownCatalogSlug) : false;
     const isAnaphoricFollowUp = appActive && key ? isContextualAnaphoricFollowUp(input.message) : false;
+    const isAnaphoricContAttempt = appActive && key ? isAnaphoricContinuationAttempt(input.message) : false;
+    const isTransientTurn = appActive && key ? isTransientInterruption(input.message) : false;
     const isScheduledResume = Boolean(appActive && key && input.scheduled_resume === true);
+    const activeTopicOverlap = Boolean(liveActiveTask?.status === 'active' && hasTopicHashOverlap(input.message, liveActiveTask.topic_hashes));
+    const activeStoredConstraints = liveActiveTask?.status === 'active' ? (liveActiveTask.constraints ?? []) : [];
+    const constraintViolationAttempt = Boolean(
+      liveActiveTask?.status === 'active'
+      && !isTransientTurn
+      && activeStoredConstraints.length > 0
+      && isConstraintViolatingImperative(input.message, activeStoredConstraints),
+    );
+    const relatesToActiveTask = Boolean(
+      liveActiveTask?.status === 'active'
+      && !isTransientTurn
+      && (isStatusQ || isAnaphoricFollowUp || taskLifecycleIntent === 'retry' || isScheduledResume || activeTopicOverlap || constraintViolationAttempt),
+    );
+    const mergedActiveConstraints: string[] = relatesToActiveTask
+      ? [...new Set([...activeStoredConstraints, ...turnConstraints])].slice(0, 12)
+      : turnConstraints;
+    const blockPrevMessage = Boolean(
+      appActive && key && (
+        activeTaskActorMismatch
+        || cancelledTombstoneActive
+        || liveActiveTask?.status === 'paused'
+        || rawActiveTaskExpired
+        || isTransientTurn
+      ),
+    );
+    const sessionConstraintFields = (forCrossUser: boolean, forRelatedActive: boolean, forViolation: boolean): { active_constraints?: string[]; execution_authority?: 'none' | 'inspect_only' } => {
+      if (!appActive || !key) return {};
+      if (forCrossUser) {
+        return crossUserRestrictiveConstraints.length > 0
+          ? { active_constraints: crossUserRestrictiveConstraints, execution_authority: 'none' }
+          : {};
+      }
+      if (forRelatedActive) {
+        if (mergedActiveConstraints.length === 0) return {};
+        return {
+          active_constraints: mergedActiveConstraints,
+          execution_authority: forViolation ? 'none' : 'inspect_only',
+        };
+      }
+      return turnConstraints.length > 0 ? { active_constraints: turnConstraints } : {};
+    };
 
     if (appActive && key) {
+      // Cross-user anaphoric/status attempt in a shared session: fail closed with ZERO owner skill or authority leak,
+      // while propagating restrictive session safety constraints with execution_authority='none'.
+      if (activeTaskActorMismatch && rawActiveTask && !rawActiveTaskExpired && rawActiveTask.status === 'active' && (isAnaphoricContAttempt || isAnaphoricFollowUp || isStatusQ || isScheduledResume)) {
+        return finish(
+          {
+            ...base,
+            no_skill: true,
+            no_skill_reason: 'no_match',
+            block_reason: 'weak_top_match',
+            ...sessionConstraintFields(true, false, false),
+          },
+          { tokens: 0, suggested: [], resuggested: [] },
+        );
+      }
       if (taskLifecycleIntent === 'cancel' && liveActiveTask) {
+        const tombstone: ActiveTaskState = {
+          skill_id: '',
+          turn: turnNo,
+          updated_at: now,
+          ttl_ms: liveActiveTask.ttl_ms,
+          status: 'cancelled',
+          ...(currentActorHash ? { actor_hash: currentActorHash } : {}),
+          audience: currentAudience,
+        };
         const rep: ActiveTaskReport = {
           id: liveActiveTask.skill_id,
           catalog: liveActiveTask.catalog ?? null,
@@ -1273,8 +1375,8 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           reason: 'cancelled',
         };
         return finish(
-          { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match', active_task: rep },
-          { tokens: 0, suggested: [], resuggested: [], active_task: null },
+          { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match', active_task: rep, execution_authority: 'none' },
+          { tokens: 0, suggested: [], resuggested: [], active_task: tombstone },
         );
       }
       if (taskLifecycleIntent === 'pause' && liveActiveTask) {
@@ -1288,14 +1390,40 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           grants_execution_authority: false,
           read_confirmed: Boolean(pausedState.read_confirmed),
           ...(pausedState.guardrails?.length ? { guardrails: pausedState.guardrails } : {}),
+          ...(pausedState.constraints?.length ? { constraints: pausedState.constraints } : {}),
           reason: 'paused',
         };
         return finish(
-          { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match', active_task: rep },
+          {
+            ...base,
+            no_skill: true,
+            no_skill_reason: 'no_match',
+            block_reason: 'no_match',
+            active_task: rep,
+            execution_authority: 'none',
+            ...(pausedState.constraints?.length ? { active_constraints: pausedState.constraints } : {}),
+          },
           { tokens: 0, suggested: [], resuggested: [], active_task: pausedState },
         );
       }
-      if (liveActiveTask?.status === 'paused' && (isScheduledResume || taskLifecycleIntent === 'retry' || isStatusQ || isAnaphoricFollowUp)) {
+      if (cancelledTombstoneActive && (isScheduledResume || taskLifecycleIntent === 'retry' || isStatusQ || isAnaphoricFollowUp || isAnaphoricContAttempt)) {
+        // Fail closed: explicit cancellation tombstone NEVER auto-resumes on anaphoric/stopped follow-ups or scheduled ticks.
+        const rep: ActiveTaskReport = {
+          id: rawActiveTask!.skill_id || 'cancelled',
+          catalog: null,
+          status: 'cancelled',
+          continuity_applied: false,
+          advisory_only: true,
+          grants_execution_authority: false,
+          read_confirmed: false,
+          reason: 'cancelled_no_auto_resume',
+        };
+        return finish(
+          { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'weak_top_match', active_task: rep, execution_authority: 'none' },
+          { tokens: 0, suggested: [], resuggested: [] },
+        );
+      }
+      if (liveActiveTask?.status === 'paused' && (isScheduledResume || taskLifecycleIntent === 'retry' || isStatusQ || isAnaphoricFollowUp || isAnaphoricContAttempt)) {
         // Fail closed: NEVER auto-resume a paused task on scheduled ticks, retries, or pronoun/status follow-ups.
         const rep: ActiveTaskReport = {
           id: liveActiveTask.skill_id,
@@ -1306,10 +1434,19 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           grants_execution_authority: false,
           read_confirmed: Boolean(liveActiveTask.read_confirmed),
           ...(liveActiveTask.guardrails?.length ? { guardrails: liveActiveTask.guardrails } : {}),
+          ...(liveActiveTask.constraints?.length ? { constraints: liveActiveTask.constraints } : {}),
           reason: 'paused_no_auto_resume',
         };
         return finish(
-          { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'weak_top_match', active_task: rep },
+          {
+            ...base,
+            no_skill: true,
+            no_skill_reason: 'no_match',
+            block_reason: 'weak_top_match',
+            active_task: rep,
+            execution_authority: 'none',
+            ...(liveActiveTask.constraints?.length ? { active_constraints: liveActiveTask.constraints } : {}),
+          },
           { tokens: 0, suggested: [], resuggested: [] },
         );
       }
@@ -1328,8 +1465,40 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
             }
           : undefined;
         return finish(
+          { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'weak_top_match', execution_authority: 'none', ...(expiredRep ? { active_task: expiredRep } : {}) },
+          { tokens: 0, suggested: [], resuggested: [], ...(activeTaskExpired ? { active_task: null } : {}) },
+        );
+      }
+    }
+
+    // FM-3: Pre-retrieval turn-level speech-act abstention on standalone turns (no live active task).
+    // Runs BEFORE explicit-slug admission and lexical retrieval so status questions naming a skill
+    // slug (e.g. "is render-pdf compiling ...?") or ultra-short unscoped bare imperatives abstain
+    // with block_reason='weak_top_match' instead of triggering false activation.
+    if (appActive && !liveActiveTask && !activeTaskActorMismatch) {
+      const standaloneAbstain = classifyStandaloneAbstention(input.message, hasKnownCatalogSlug);
+      if (standaloneAbstain) {
+        const expiredRep: ActiveTaskReport | undefined = activeTaskExpired && rawActiveTask
+          ? {
+              id: rawActiveTask.skill_id,
+              catalog: rawActiveTask.catalog ?? null,
+              status: 'cancelled',
+              continuity_applied: false,
+              advisory_only: true,
+              grants_execution_authority: false,
+              read_confirmed: Boolean(rawActiveTask.read_confirmed),
+              reason: 'expired',
+            }
+          : undefined;
+        return finish(
           { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'weak_top_match', ...(expiredRep ? { active_task: expiredRep } : {}) },
           { tokens: 0, suggested: [], resuggested: [], ...(activeTaskExpired ? { active_task: null } : {}) },
+        );
+      }
+      if (hasNonActionFraming(input.message)) {
+        return finish(
+          { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'weak_top_match' },
+          { tokens: 0, suggested: [], resuggested: [] },
         );
       }
     }
@@ -1424,7 +1593,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       : rankText(positiveMessage, positiveQuery);
     let fallbackPrevProhibited = '';
     let fallbackPrevPositive = '';
-    if (!negatedAll && ranks.every(r => r.idfSum === 0) && !hasNgramQualifying(ranks) && input.previous_user_message?.trim()) {
+    if (!negatedAll && !blockPrevMessage && ranks.every(r => r.idfSum === 0) && !hasNgramQualifying(ranks) && input.previous_user_message?.trim()) {
       const { text: prevPositive, prohibited: prevProhibited } = stripNegatedClausesDetailed(input.previous_user_message);
       const prevQuery = queryTermsWithIntent(prevPositive);
       const prevNegatedAll = prevPositive !== input.previous_user_message
@@ -1629,9 +1798,10 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       loaded.forEach((l, c) => {
         const sc = l.applicability;
         if (!sc) return;
+        if (l.receipt.catalog.scope === 'project' || l.receipt.catalog.hints === 'names_only') return;
         for (const [skillId, entry] of Object.entries(sc.skills)) {
           if (!entry.failure_modes?.length) continue;
-          if (!entry.trusted_bundled || entry.check_profile?.class !== 'mandatory_check') continue;
+          if (!entry.trusted_bundled && entry.check_profile?.class === 'mandatory_check') continue;
           const doc = l.ix.docOfId(skillId, check);
           if (doc < 0 || isSuppressedDoc(c, doc)) continue;
           const m = metaOf(c, doc);
@@ -1719,6 +1889,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         catalog: live.catalog,
         ...(!namesOnly && live.meta.hdocs?.length ? { hardening_docs: live.meta.hdocs } : {}),
       };
+      const carriedConstraints = mergedActiveConstraints.length ? mergedActiveConstraints : (liveActiveTask.constraints ?? []);
       const nextTask: ActiveTaskState = {
         ...liveActiveTask,
         skill_id: dispId,
@@ -1727,6 +1898,8 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         updated_at: now,
         status: 'active',
         ...(guardrails.length ? { guardrails } : {}),
+        ...(carriedConstraints.length ? { constraints: carriedConstraints } : {}),
+        ...(liveActiveTask.topic_hashes?.length ? { topic_hashes: liveActiveTask.topic_hashes } : {}),
         ...(currentActorHash ? { actor_hash: currentActorHash } : {}),
         audience: currentAudience,
       };
@@ -1739,6 +1912,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         grants_execution_authority: false,
         read_confirmed: Boolean(liveActiveTask.read_confirmed),
         ...(guardrails.length ? { guardrails } : {}),
+        ...(carriedConstraints.length ? { constraints: carriedConstraints } : {}),
         reason,
       };
       return {
@@ -1751,6 +1925,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           block_tokens: rendered.tokens,
           deduped: [],
           active_task: rep,
+          ...(carriedConstraints.length ? { active_constraints: carriedConstraints, execution_authority: constraintViolationAttempt ? 'none' as const : 'inspect_only' as const } : {}),
         },
         delta: {
           tokens: rendered.tokens,
@@ -1763,6 +1938,13 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
 
     const finishNoMatch = (rem0: number): ResolveResult => {
       if (liveActiveTask?.status === 'active' && !negatedAll) {
+        if (isTransientTurn) {
+          // Transient unrelated side-question: preserve active_task and inherited constraints untouched.
+          return finish(
+            { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match' },
+            { tokens: 0, suggested: [], resuggested: [] },
+          );
+        }
         const contReason = taskLifecycleIntent === 'retry'
           ? 'retry_continuity'
           : isStatusQ
@@ -1770,32 +1952,67 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
             : (isAnaphoricFollowUp || isScheduledResume)
               ? 'contextual_followup'
               : null;
-        if (contReason) {
+        if (contReason && liveActiveTask.skill_id) {
           const cont = tryBuildActiveTaskContinuity(contReason, rem0);
           if (cont) return finish(cont.out, cont.delta);
-        } else {
-          const swRep: ActiveTaskReport = {
-            id: liveActiveTask.skill_id,
-            catalog: liveActiveTask.catalog ?? null,
-            status: 'cancelled',
-            continuity_applied: false,
-            advisory_only: true,
-            grants_execution_authority: false,
-            read_confirmed: Boolean(liveActiveTask.read_confirmed),
-            reason: 'topic_switched',
+        }
+        if (relatesToActiveTask && mergedActiveConstraints.length > 0) {
+          // Related turn (status check, constraint-bound imperative, or constraint-only task): keep active_task & carry constraints.
+          const keepTask: ActiveTaskState = {
+            ...liveActiveTask,
+            turn: turnNo,
+            updated_at: now,
+            constraints: mergedActiveConstraints,
           };
-          const hintRes = tryBuildOptInHint('no_match', rem0);
-          if (hintRes) {
-            return finish(
-              { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match', block: hintRes.block, block_tokens: hintRes.tokens, opt_in_hint: hintRes.hint, active_task: swRep },
-              { tokens: hintRes.tokens, suggested: [], resuggested: [], hinted_set: hintRes.hint.set, active_task: null },
-            );
-          }
           return finish(
-            { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match', active_task: swRep },
-            { tokens: 0, suggested: [], resuggested: [], active_task: null },
+            {
+              ...base,
+              no_skill: true,
+              no_skill_reason: 'no_match',
+              block_reason: 'no_match',
+              ...sessionConstraintFields(false, true, constraintViolationAttempt),
+            },
+            { tokens: 0, suggested: [], resuggested: [], active_task: keepTask },
           );
         }
+        const swRep: ActiveTaskReport = {
+          id: liveActiveTask.skill_id,
+          catalog: liveActiveTask.catalog ?? null,
+          status: 'cancelled',
+          continuity_applied: false,
+          advisory_only: true,
+          grants_execution_authority: false,
+          read_confirmed: Boolean(liveActiveTask.read_confirmed),
+          reason: 'topic_switched',
+        };
+        const hintRes = tryBuildOptInHint('no_match', rem0);
+        if (hintRes) {
+          return finish(
+            { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match', block: hintRes.block, block_tokens: hintRes.tokens, opt_in_hint: hintRes.hint, active_task: swRep },
+            { tokens: hintRes.tokens, suggested: [], resuggested: [], hinted_set: hintRes.hint.set, active_task: null },
+          );
+        }
+        return finish(
+          { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match', active_task: swRep },
+          { tokens: 0, suggested: [], resuggested: [], active_task: null },
+        );
+      }
+      // Cross-user turn in shared session with an active owner task: propagate restrictive constraints ONLY with authority='none'.
+      const crossFields = sessionConstraintFields(activeTaskActorMismatch, false, false);
+      // Turn 1 with explicit constraints even when no skill matched: persist constraint-scoped active_task so Turn 2+ inherits them.
+      let newConstraintTask: ActiveTaskState | null | undefined = activeTaskExpired ? null : undefined;
+      if (appActive && key && !negatedAll && turnConstraints.length > 0 && !isScheduledResume && (!activeTaskActorMismatch || rawActiveTaskExpired)) {
+        newConstraintTask = {
+          skill_id: '',
+          turn: turnNo,
+          updated_at: now,
+          ttl_ms: input.active_task_ttl_ms ?? ACTIVE_TASK_TTL_MS,
+          status: 'active',
+          constraints: turnConstraints,
+          ...(turnTopicHashes.length ? { topic_hashes: turnTopicHashes } : {}),
+          ...(currentActorHash ? { actor_hash: currentActorHash } : {}),
+          audience: currentAudience,
+        };
       }
       const expiredRep: ActiveTaskReport | undefined = activeTaskExpired && rawActiveTask
         ? {
@@ -1812,13 +2029,13 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       const hintRes = tryBuildOptInHint('no_match', rem0);
       if (hintRes) {
         return finish(
-          { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match', block: hintRes.block, block_tokens: hintRes.tokens, opt_in_hint: hintRes.hint, ...(expiredRep ? { active_task: expiredRep } : {}) },
-          { tokens: hintRes.tokens, suggested: [], resuggested: [], hinted_set: hintRes.hint.set, ...(activeTaskExpired ? { active_task: null } : {}) },
+          { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match', block: hintRes.block, block_tokens: hintRes.tokens, opt_in_hint: hintRes.hint, ...crossFields, ...(expiredRep ? { active_task: expiredRep } : {}) },
+          { tokens: hintRes.tokens, suggested: [], resuggested: [], hinted_set: hintRes.hint.set, ...(newConstraintTask !== undefined ? { active_task: newConstraintTask } : {}) },
         );
       }
       return finish(
-        { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match', ...(expiredRep ? { active_task: expiredRep } : {}) },
-        { tokens: 0, suggested: [], resuggested: [], ...(activeTaskExpired ? { active_task: null } : {}) },
+        { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match', ...crossFields, ...(expiredRep ? { active_task: expiredRep } : {}) },
+        { tokens: 0, suggested: [], resuggested: [], ...(newConstraintTask !== undefined ? { active_task: newConstraintTask } : {}) },
       );
     };
 
@@ -1874,26 +2091,51 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     if (!pick && noLexOrNgram && !nearHit && window.length === 0 && rescueByDoc.size === 0) {
       return finishNoMatch(Math.max(0, budget - state.spent));
     }
+    const hasDownstreamExportCandidate = Boolean(
+      appActive
+      && loaded.some((_, c) => ranks[c]!.ranked.slice(0, 6).some(r => /(?:^|-)(?:export|convert|format)$/.test(metaOf(c, r.doc).id))),
+    );
     const checkApplicabilityForCandidate = (
       item: { c: number; doc: number; score: number; ratio: number; id: string; rescued?: boolean },
       isPicker = false,
     ): boolean => {
       if (!appActive) return true;
-      const appEntry = appEntryOf(item.c, item.id);
-      if (!appEntry) return true;
       const dk = `${item.c}:${item.doc}`;
       const r = ranks[item.c]!;
+      const m = metaOf(item.c, item.doc);
       const gsPre = r.gateStats(item.doc);
       const directHit = r.nameHits.has(item.doc) || gsPre.nameOrTrigger;
       const weakBodyOnlyHit = isPicker ? false : (!directHit && gsPre.bodyOnly && gsPre.directMatches <= 1);
-      const ev = evaluateSkillApplicability(appEntry, scoredText, {
-        explicit: false,
-        directNameOrTriggerHit: directHit,
-        weakBodyOnlyHit,
-        userSkipChecks,
-      });
-      if (ev.failureMode) fmByDoc.set(dk, ev.failureMode);
-      if (!ev.vetoed) return true;
+      const appEntry = appEntryOf(item.c, item.id);
+      let vetoReason: ApplicabilityVeto['reason'] | undefined;
+      let vetoMatched: string[] | undefined;
+      let mixedPreserved = false;
+      if (appEntry) {
+        const ev = evaluateSkillApplicability(appEntry, scoredText, {
+          explicit: false,
+          directNameOrTriggerHit: directHit,
+          weakBodyOnlyHit,
+          userSkipChecks,
+        });
+        if (ev.failureMode) fmByDoc.set(dk, ev.failureMode);
+        if (ev.mixedIntentPreserved) mixedPreserved = true;
+        if (ev.vetoed) {
+          vetoReason = ev.vetoReason;
+          vetoMatched = ev.vetoMatched;
+        }
+      }
+      if (!vetoReason && !mixedPreserved && scoredText) {
+        const dc = evaluateCatalogDomainAndCommerceVeto(
+          { id: displayPluginSkillId(m), name: m.name, summary: m.summary },
+          scoredText,
+          { explicit: false, hasDownstreamExportSibling: hasDownstreamExportCandidate },
+        );
+        if (dc.vetoed) {
+          vetoReason = dc.reason;
+          vetoMatched = dc.matched;
+        }
+      }
+      if (!vetoReason) return true;
       const gs = r.gateStats(item.doc);
       const wouldPassGate = Boolean(
         isPicker
@@ -1902,10 +2144,10 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       );
       if (wouldPassGate) hadGatePassingVeto = true;
       const veto: ApplicabilityVeto = {
-        id: displayPluginSkillId(metaOf(item.c, item.doc)),
+        id: displayPluginSkillId(m),
         catalog: loaded[item.c]!.name,
-        reason: ev.vetoReason!,
-        ...(ev.vetoMatched?.length ? { matched: ev.vetoMatched } : {}),
+        reason: vetoReason,
+        ...(vetoMatched?.length ? { matched: vetoMatched } : {}),
         score: round4(item.score),
       };
       if (!vetoByDoc.has(dk)) {
@@ -2483,116 +2725,173 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     const domainAbstained = suggestions.length === 0 && appActive && hadGatePassingVeto && !exhausted;
     let activeTaskReport: ActiveTaskReport | undefined;
     let nextActiveTaskDelta: ActiveTaskState | null | undefined;
+    let turnActiveConstraints: string[] | undefined;
+    let turnExecutionAuthority: 'none' | 'inspect_only' | undefined;
 
-    if (appActive && key && !negatedAll) {
-      const explicitOtherSkill = window.some(x => x.explicit && displayPluginSkillId(metaOf(x.c, x.doc)) !== liveActiveTask?.skill_id);
-      const hasStrongNewSkill = suggestions.length > 0
-        && suggestions[0]!.id !== liveActiveTask?.skill_id
-        && (suggestions[0]!.match_strength === 'named' || suggestions[0]!.match_strength === 'name' || suggestions[0]!.match_strength === 'triggers');
+    if (appActive && key) {
+      if (activeTaskActorMismatch && !rawActiveTaskExpired) {
+        // Strict cross-user isolation in shared session: propagate restrictive constraints ONLY with authority='none'; never mutate owner active_task.
+        if (crossUserRestrictiveConstraints.length > 0) {
+          turnActiveConstraints = crossUserRestrictiveConstraints;
+          turnExecutionAuthority = 'none';
+        }
+      } else if (!negatedAll) {
+        const explicitOtherSkill = window.some(x => x.explicit && displayPluginSkillId(metaOf(x.c, x.doc)) !== liveActiveTask?.skill_id);
+        const hasStrongNewSkill = suggestions.length > 0
+          && suggestions[0]!.id !== liveActiveTask?.skill_id
+          && (suggestions[0]!.match_strength === 'named' || suggestions[0]!.match_strength === 'name' || suggestions[0]!.match_strength === 'triggers');
 
-      if (liveActiveTask?.status === 'active') {
-        const contReason: 'status_followup' | 'contextual_followup' | 'retry_continuity' | null =
-          !explicitOtherSkill
-            ? (taskLifecycleIntent === 'retry'
-                ? 'retry_continuity'
-                : isStatusQ
-                  ? 'status_followup'
-                  : ((isAnaphoricFollowUp || isScheduledResume) && !domainAbstained && !hasStrongNewSkill)
-                    ? 'contextual_followup'
-                    : null)
-            : null;
+        if (liveActiveTask?.status === 'active') {
+          if (isTransientTurn) {
+            // Brief unrelated/transient interruption: keep active_task and constraints intact without clearing or refreshing.
+            nextActiveTaskDelta = undefined;
+          } else {
+            const contReason: 'status_followup' | 'contextual_followup' | 'retry_continuity' | null =
+              !explicitOtherSkill && liveActiveTask.skill_id
+                ? (taskLifecycleIntent === 'retry'
+                    ? 'retry_continuity'
+                    : isStatusQ
+                      ? 'status_followup'
+                      : ((isAnaphoricFollowUp || isScheduledResume) && !domainAbstained && !hasStrongNewSkill)
+                        ? 'contextual_followup'
+                        : null)
+                : null;
 
-        if (contReason) {
-          const cont = tryBuildActiveTaskContinuity(contReason, remaining);
-          if (cont) {
-            suggestions = cont.out.suggestions;
-            block = cont.out.block;
-            blockTokens = cont.out.block_tokens;
-            deduped.length = 0;
-            exhausted = false;
-            keptPrimaryIds = [];
-            keptDepOnlyIds = [];
-            activeTaskReport = cont.out.active_task;
-            nextActiveTaskDelta = cont.delta.active_task;
+            if (contReason) {
+              const cont = tryBuildActiveTaskContinuity(contReason, remaining);
+              if (cont) {
+                suggestions = cont.out.suggestions;
+                block = cont.out.block;
+                blockTokens = cont.out.block_tokens;
+                deduped.length = 0;
+                exhausted = false;
+                keptPrimaryIds = [];
+                keptDepOnlyIds = [];
+                activeTaskReport = cont.out.active_task;
+                nextActiveTaskDelta = cont.delta.active_task;
+                if (cont.out.active_constraints?.length) {
+                  turnActiveConstraints = cont.out.active_constraints;
+                  turnExecutionAuthority = cont.out.execution_authority;
+                }
+              } else if (mergedActiveConstraints.length > 0) {
+                turnActiveConstraints = mergedActiveConstraints;
+                turnExecutionAuthority = constraintViolationAttempt ? 'none' : 'inspect_only';
+                nextActiveTaskDelta = { ...liveActiveTask, turn: turnNo, updated_at: now, constraints: mergedActiveConstraints };
+              }
+            } else if (relatesToActiveTask && mergedActiveConstraints.length > 0 && !(hasStrongNewSkill && !isStatusQ && !constraintViolationAttempt && !isAnaphoricFollowUp && !isAnaphoricContAttempt)) {
+              // Related status check, constraint-bound imperative, or constraint-only follow-up:
+              // preserve active_task and emit inherited constraints with authority <= inspect_only (none on violation).
+              turnActiveConstraints = mergedActiveConstraints;
+              turnExecutionAuthority = constraintViolationAttempt ? 'none' : 'inspect_only';
+              nextActiveTaskDelta = {
+                ...liveActiveTask,
+                turn: turnNo,
+                updated_at: now,
+                constraints: mergedActiveConstraints,
+              };
+            } else if (suggestions.length > 0) {
+              const topSug = suggestions[0]!;
+              const topLive = findLiveActiveSkill(topSug.id, topSug.catalog);
+              const gr = topLive?.guardrails ?? [];
+              if (topSug.id === liveActiveTask.skill_id) {
+                const keepC = [...new Set([...(liveActiveTask.constraints ?? []), ...turnConstraints])].slice(0, 12);
+                nextActiveTaskDelta = {
+                  ...liveActiveTask,
+                  turn: turnNo,
+                  updated_at: now,
+                  ...(gr.length ? { guardrails: gr } : {}),
+                  ...(keepC.length ? { constraints: keepC } : {}),
+                };
+                if (keepC.length) turnActiveConstraints = keepC;
+              } else {
+                nextActiveTaskDelta = {
+                  skill_id: topSug.id,
+                  catalog: topSug.catalog,
+                  turn: turnNo,
+                  updated_at: now,
+                  ttl_ms: input.active_task_ttl_ms ?? ACTIVE_TASK_TTL_MS,
+                  status: 'active',
+                  ...(gr.length ? { guardrails: gr } : {}),
+                  ...(turnConstraints.length ? { constraints: turnConstraints } : {}),
+                  ...(turnTopicHashes.length ? { topic_hashes: turnTopicHashes } : {}),
+                  read_confirmed: false,
+                  ...(currentActorHash ? { actor_hash: currentActorHash } : {}),
+                  audience: currentAudience,
+                };
+                if (turnConstraints.length) turnActiveConstraints = turnConstraints;
+                activeTaskReport = {
+                  id: topSug.id,
+                  catalog: topSug.catalog,
+                  status: 'active',
+                  continuity_applied: false,
+                  advisory_only: true,
+                  grants_execution_authority: false,
+                  read_confirmed: false,
+                  ...(gr.length ? { guardrails: gr } : {}),
+                  ...(turnConstraints.length ? { constraints: turnConstraints } : {}),
+                  reason: 'established',
+                };
+              }
+            } else if (!dedupedCands.some(x => displayPluginSkillId(metaOf(x.c, x.doc)) === liveActiveTask.skill_id && (x.explicit || passesGate(x)))) {
+              // Genuine topic switch (or domain-abstained negative): drop active_task immediately with zero stale leakage.
+              nextActiveTaskDelta = null;
+              activeTaskReport = {
+                id: liveActiveTask.skill_id,
+                catalog: liveActiveTask.catalog ?? null,
+                status: 'cancelled',
+                continuity_applied: false,
+                advisory_only: true,
+                grants_execution_authority: false,
+                read_confirmed: Boolean(liveActiveTask.read_confirmed),
+                reason: 'topic_switched',
+              };
+            }
           }
-        } else if (suggestions.length > 0) {
+        } else if (suggestions.length > 0 && !isScheduledResume && (!activeTaskActorMismatch || rawActiveTaskExpired)) {
           const topSug = suggestions[0]!;
           const topLive = findLiveActiveSkill(topSug.id, topSug.catalog);
           const gr = topLive?.guardrails ?? [];
-          if (topSug.id === liveActiveTask.skill_id) {
-            nextActiveTaskDelta = {
-              ...liveActiveTask,
-              turn: turnNo,
-              updated_at: now,
-              ...(gr.length ? { guardrails: gr } : {}),
-            };
-          } else {
-            nextActiveTaskDelta = {
-              skill_id: topSug.id,
-              catalog: topSug.catalog,
-              turn: turnNo,
-              updated_at: now,
-              ttl_ms: input.active_task_ttl_ms ?? ACTIVE_TASK_TTL_MS,
-              status: 'active',
-              ...(gr.length ? { guardrails: gr } : {}),
-              read_confirmed: false,
-              ...(currentActorHash ? { actor_hash: currentActorHash } : {}),
-              audience: currentAudience,
-            };
-            activeTaskReport = {
-              id: topSug.id,
-              catalog: topSug.catalog,
-              status: 'active',
-              continuity_applied: false,
-              advisory_only: true,
-              grants_execution_authority: false,
-              read_confirmed: false,
-              ...(gr.length ? { guardrails: gr } : {}),
-              reason: 'established',
-            };
-          }
-        } else if (!dedupedCands.some(x => displayPluginSkillId(metaOf(x.c, x.doc)) === liveActiveTask.skill_id && (x.explicit || passesGate(x)))) {
-          // Genuine topic switch (or domain-abstained negative): drop active_task immediately with zero stale leakage.
+          nextActiveTaskDelta = {
+            skill_id: topSug.id,
+            catalog: topSug.catalog,
+            turn: turnNo,
+            updated_at: now,
+            ttl_ms: input.active_task_ttl_ms ?? ACTIVE_TASK_TTL_MS,
+            status: 'active',
+            ...(gr.length ? { guardrails: gr } : {}),
+            ...(turnConstraints.length ? { constraints: turnConstraints } : {}),
+            ...(turnTopicHashes.length ? { topic_hashes: turnTopicHashes } : {}),
+            read_confirmed: false,
+            ...(currentActorHash ? { actor_hash: currentActorHash } : {}),
+            audience: currentAudience,
+          };
+          if (turnConstraints.length) turnActiveConstraints = turnConstraints;
+        } else if (turnConstraints.length > 0 && !isScheduledResume && (!activeTaskActorMismatch || rawActiveTaskExpired)) {
+          nextActiveTaskDelta = {
+            skill_id: '',
+            turn: turnNo,
+            updated_at: now,
+            ttl_ms: input.active_task_ttl_ms ?? ACTIVE_TASK_TTL_MS,
+            status: 'active',
+            constraints: turnConstraints,
+            ...(turnTopicHashes.length ? { topic_hashes: turnTopicHashes } : {}),
+            ...(currentActorHash ? { actor_hash: currentActorHash } : {}),
+            audience: currentAudience,
+          };
+          turnActiveConstraints = turnConstraints;
+        } else if (activeTaskExpired && rawActiveTask) {
           nextActiveTaskDelta = null;
           activeTaskReport = {
-            id: liveActiveTask.skill_id,
-            catalog: liveActiveTask.catalog ?? null,
+            id: rawActiveTask.skill_id,
+            catalog: rawActiveTask.catalog ?? null,
             status: 'cancelled',
             continuity_applied: false,
             advisory_only: true,
             grants_execution_authority: false,
-            read_confirmed: Boolean(liveActiveTask.read_confirmed),
-            reason: 'topic_switched',
+            read_confirmed: Boolean(rawActiveTask.read_confirmed),
+            reason: 'expired',
           };
         }
-      } else if (suggestions.length > 0 && !isScheduledResume && (!activeTaskActorMismatch || rawActiveTaskExpired)) {
-        const topSug = suggestions[0]!;
-        const topLive = findLiveActiveSkill(topSug.id, topSug.catalog);
-        const gr = topLive?.guardrails ?? [];
-        nextActiveTaskDelta = {
-          skill_id: topSug.id,
-          catalog: topSug.catalog,
-          turn: turnNo,
-          updated_at: now,
-          ttl_ms: input.active_task_ttl_ms ?? ACTIVE_TASK_TTL_MS,
-          status: 'active',
-          ...(gr.length ? { guardrails: gr } : {}),
-          read_confirmed: false,
-          ...(currentActorHash ? { actor_hash: currentActorHash } : {}),
-          audience: currentAudience,
-        };
-      } else if (activeTaskExpired && rawActiveTask) {
-        nextActiveTaskDelta = null;
-        activeTaskReport = {
-          id: rawActiveTask.skill_id,
-          catalog: rawActiveTask.catalog ?? null,
-          status: 'cancelled',
-          continuity_applied: false,
-          advisory_only: true,
-          grants_execution_authority: false,
-          read_confirmed: Boolean(rawActiveTask.read_confirmed),
-          reason: 'expired',
-        };
       }
     }
 
@@ -2633,6 +2932,8 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       ...(appActive && vetoes.length > 0 ? { vetoes } : {}),
       ...(optInHint ? { opt_in_hint: optInHint } : {}),
       ...(activeTaskReport ? { active_task: activeTaskReport } : {}),
+      ...(turnActiveConstraints?.length ? { active_constraints: turnActiveConstraints } : {}),
+      ...(turnExecutionAuthority ? { execution_authority: turnExecutionAuthority } : {}),
     };
     let explain: Explain | undefined;
     if (opts.explainTarget !== undefined) {

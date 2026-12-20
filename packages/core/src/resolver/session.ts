@@ -44,8 +44,9 @@ const STATE_CAP_BYTES = 2 * 1024 * 1024;
 
 export type ActiveTaskStatus = 'active' | 'paused' | 'cancelled';
 
-/** Bounded per-session active workflow pointer (canonical ids + manifest guardrails only; NEVER raw prompt text). */
+/** Bounded per-session active workflow pointer (canonical ids, normalized constraint tags, opaque topic hashes & manifest guardrails only; NEVER raw prompt text). */
 export interface ActiveTaskState {
+  /** Canonical skill id, or '' when holding turn-scoped constraints without a matched skill or a cancelled tombstone. */
   skill_id: string;
   catalog?: string;
   turn: number;
@@ -53,6 +54,10 @@ export interface ActiveTaskState {
   ttl_ms: number;
   status: ActiveTaskStatus;
   guardrails?: string[];
+  /** Normalized non-PII turn-scoped user constraint tags (e.g. read_only, no_purchase). */
+  constraints?: string[];
+  /** Opaque 12-hex SHA-256 digests of significant topic terms (never raw user words). */
+  topic_hashes?: string[];
   read_confirmed?: boolean;
   /** Opaque SHA-256 prefix scoping the task to its originating actor in shared sessions (never raw PII). */
   actor_hash?: string;
@@ -149,9 +154,22 @@ function sanitizeActiveTask(raw: unknown): ActiveTaskState | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
   const o = raw as Record<string, unknown>;
   const skillId = typeof o.skill_id === 'string' ? o.skill_id.trim() : '';
-  if (!skillId || skillId.length > 256 || /[\u0000-\u001f\u007f<>]/.test(skillId)) return undefined;
+  if (skillId.length > 256 || /[\u0000-\u001f\u007f<>]/.test(skillId)) return undefined;
   const status = o.status === 'active' || o.status === 'paused' || o.status === 'cancelled' ? o.status : null;
   if (!status) return undefined;
+  const constraints = Array.isArray(o.constraints)
+    ? [...new Set(
+        o.constraints
+          .filter((x): x is string => typeof x === 'string' && /^[a-z][a-z0-9_]{1,39}$/.test(x.trim().toLowerCase()))
+          .map(x => x.trim().toLowerCase()),
+      )].slice(0, 12)
+    : [];
+  if (!skillId && status !== 'cancelled' && constraints.length === 0) return undefined;
+  const topicHashes = Array.isArray(o.topic_hashes)
+    ? [...new Set(
+        o.topic_hashes.filter((x): x is string => typeof x === 'string' && /^[0-9a-f]{12}$/.test(x)),
+      )].slice(0, 24)
+    : [];
   const turn = typeof o.turn === 'number' && Number.isSafeInteger(o.turn) && o.turn >= 0 ? o.turn : 0;
   const updatedAt = typeof o.updated_at === 'number' && Number.isFinite(o.updated_at) && o.updated_at >= 0 ? o.updated_at : 0;
   const ttlMs = typeof o.ttl_ms === 'number' && Number.isFinite(o.ttl_ms) && o.ttl_ms > 0 ? Math.min(o.ttl_ms, SESSION_TTL_MS) : 30 * 60 * 1000;
@@ -174,6 +192,8 @@ function sanitizeActiveTask(raw: unknown): ActiveTaskState | undefined {
     ttl_ms: ttlMs,
     status,
     ...(guardrails.length ? { guardrails } : {}),
+    ...(constraints.length ? { constraints } : {}),
+    ...(topicHashes.length ? { topic_hashes: topicHashes } : {}),
     ...(o.read_confirmed === true ? { read_confirmed: true } : {}),
     ...(actorHash ? { actor_hash: actorHash } : {}),
     ...(audience ? { audience } : {}),
@@ -427,8 +447,17 @@ export async function setSessionActiveTaskStatus(
     const cur = loadSession(home, key);
     if (!cur.active_task) return false;
     const expectedRev = cur.active_task_rev ?? 0;
+    const cancelledTombstone: ActiveTaskState = {
+      skill_id: '',
+      turn: cur.turn,
+      updated_at: now,
+      ttl_ms: cur.active_task.ttl_ms,
+      status: 'cancelled',
+      ...(cur.active_task.actor_hash ? { actor_hash: cur.active_task.actor_hash } : {}),
+      ...(cur.active_task.audience ? { audience: cur.active_task.audience } : {}),
+    };
     const next = status === 'cancelled'
-      ? applyDelta(cur, { tokens: 0, suggested: [], resuggested: [], activationOnly: true, reset: false, active_task: null, expected_active_task_rev: expectedRev })
+      ? applyDelta(cur, { tokens: 0, suggested: [], resuggested: [], activationOnly: true, reset: false, active_task: cancelledTombstone, expected_active_task_rev: expectedRev })
       : applyDelta(cur, { tokens: 0, suggested: [], resuggested: [], activationOnly: true, reset: false, active_task: { ...cur.active_task, status: 'paused', updated_at: now }, expected_active_task_rev: expectedRev });
     writeFileDurable(p, JSON.stringify(next));
     return true;

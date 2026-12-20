@@ -10,15 +10,23 @@ import {
   RESOLVER_FEATURES,
   actorDigest,
   buildSkillIndex,
+  classifyStandaloneAbstention,
   classifyTaskLifecycleIntent,
   compilePhraseMatcher,
   confirmSessionTaskRead,
   createInprocResolverWorker,
+  evaluateCatalogDomainAndCommerceVeto,
   evaluateSkillApplicability,
+  extractTopicHashes,
+  extractTurnConstraints,
   formatFailureModeReason,
   getSessionActiveTask,
+  hasCatalogCommerceIntent,
+  hasNonActionFraming,
+  isAnaphoricContinuationAttempt,
   isContextualAnaphoricFollowUp,
   isStatusFollowUpQuestion,
+  isTransientInterruption,
   openCatalog,
   parseApplicability,
   pickApplicabilityEnv,
@@ -1059,4 +1067,245 @@ test('Round-1 review regressions: Hermes hook-lane actor isolation, delayed-comm
   assert.equal(pReal.output.router?.answered_by, 'picker');
   assert.equal(pReal.output.suggestions[0]?.id, 'mech-linkage-safety');
   assert.ok(pReal.output.block.includes('<mandatory_checks>'), 'picker-selected mandatory check with verified failure mode must render <mandatory_checks>');
+});
+
+test('FM-1..FM-5 architectural regressions with legitimate-continuation and clean-topic-change controls', async (t) => {
+  const root = tmpDir('gskills-fm15-');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const skillsDir = path.join(root, 'skills');
+  const home = path.join(root, 'home');
+  fs.mkdirSync(home, { recursive: true });
+  buildSyntheticContinuityCatalog(skillsDir);
+
+  const extraSkills = [
+    {
+      slug: 'render-pdf',
+      md: '---\nname: render-pdf\nversion: 1.0.0\ndescription: "Compile markdown into a PDF via pandoc and typst."\ntriggers:\n  - "make a pdf from markdown"\n  - "render markdown pdf"\ntools:\n  - read\n---\n\n# Render PDF\nCompile markdown documents into PDF.\n',
+    },
+    {
+      slug: 'qr-code',
+      md: '---\nname: qr-code\nversion: 1.0.0\ndescription: "Generate scannable QR code PNG or SVG images for URLs."\ntriggers:\n  - "make a qr code png"\n  - "generate scannable qr code"\ntools:\n  - read\n---\n\n# QR Code\nGenerate QR code PNG or SVG files.\n',
+    },
+    {
+      slug: 'duckdb-sql',
+      md: '---\nname: duckdb-sql\nversion: 1.0.0\ndescription: "Run sandboxed read-only DuckDB SQL queries on local CSV and Parquet files."\ntriggers:\n  - "run duckdb sql query"\n  - "query local parquet files"\ntools:\n  - read\n---\n\n# DuckDB SQL\nRun local SQL on CSV and Parquet.\n',
+    },
+    {
+      slug: 'git-history-scrub',
+      md: '---\nname: git-history-scrub\nversion: 1.0.0\ndescription: "Purge leaked secrets, credentials, or PII from git commit history with filter-repo."\ntriggers:\n  - "scrub leaked secrets from git history"\n  - "purge credentials from git repo"\ntools:\n  - read\n---\n\n# Git History Scrub\nRewrite git history to purge leaked secrets.\n',
+    },
+    {
+      slug: 'cron-doctor',
+      md: '---\nname: cron-doctor\nversion: 1.0.0\ndescription: "Diagnose broken crontab schedules, silent cron failures, and missing run logs."\ntriggers:\n  - "diagnose broken crontab"\n  - "audit cron job failures"\ntools:\n  - read\n---\n\n# Cron Doctor\nInspect crontab health and run logs.\n',
+    },
+    {
+      slug: 'code-security-audit',
+      md: '---\nname: code-security-audit\nversion: 1.0.0\ndescription: "Audit source code repositories for injection, SSRF, and privilege escalation sinks."\ntriggers:\n  - "security audit this repo"\n  - "scan codebase for vulnerabilities"\ntools:\n  - read\n---\n\n# Code Security Audit\nAudit source repositories for security defects.\n',
+    },
+    {
+      slug: 'chair-mechanism-review',
+      md: '---\nname: chair-mechanism-review\nversion: 1.0.0\ndescription: "Mechanical design review for folding chair mechanisms, scissor linkages, hinge lock geometry, and seated load stability."\ntriggers:\n  - "design a folding chair mechanism"\n  - "folding chair hinge linkage review"\ntools:\n  - read\n---\n\n# Chair Mechanism Review\nReview folding chair mechanisms and seated load stability.\n',
+    },
+  ];
+  for (const s of extraSkills) {
+    fs.mkdirSync(path.join(skillsDir, s.slug), { recursive: true });
+    fs.writeFileSync(path.join(skillsDir, s.slug, 'SKILL.md'), s.md, 'utf8');
+  }
+
+  const rt = makeRuntime(home, { bundledSkillsTrust: { roots: [skillsDir] } });
+  await buildSkillIndex({ catalog: 'fm-cat', dirs: [skillsDir] }, { runtime: rt });
+  const baseNow = Date.UTC(2026, 11, 20, 12, 0, 0);
+
+  // --- FM-1: Turn-scoped user constraint survival across transient interruption + cross-user isolation + privacy ---
+  assert.deepEqual(
+    extractTurnConstraints('Inspect chapter 4; read_only, no_download, do not buy, dry-run only'),
+    ['read_only', 'no_download', 'dry_run_only', 'no_purchase'],
+  );
+  assert.equal(isTransientInterruption('quick tangent: what UTC offset is UTC-8?'), true);
+  assert.equal(isTransientInterruption('write a unit test for the CSV parser'), false);
+  const hashes = extractTopicHashes('Inspect chapter 4 on reader-portal.example.test; read_only');
+  assert.ok(hashes.length > 0 && hashes.every((h) => /^[0-9a-f]{12}$/.test(h)), 'topic hashes must be opaque 12-hex digests');
+
+  const ownerScope = { authority_id: 'owner-user-1', owner_private: true };
+  const otherScope = { authority_id: 'other-user-2', owner_private: false };
+  const s1 = await resolveSkills(
+    { message: 'Open reader-portal.example.test on aside; read_only, no_download, no_purchase', harness: 'openclaw', session_id: 'fm1-sess' },
+    { runtime: rt, catalogs: ['fm-cat'], offline: true, audience: 'owner', callerScope: ownerScope, now: () => baseNow },
+  );
+  assert.equal(s1.output.suggestions[0]?.id, 'doc-reader-flow');
+  assert.deepEqual(s1.output.active_constraints, ['read_only', 'no_download', 'no_purchase']);
+  await s1.commit();
+
+  const fm1Key = sessionKey('on', 'openclaw', 'fm1-sess');
+  const rawDisk = fs.readFileSync(path.join(home, 'skill-index', 'sessions', fm1Key + '.json'), 'utf8');
+  assert.equal(rawDisk.includes('reader-portal'), false, 'raw prompt text must never be stored in session JSON');
+  assert.equal(rawDisk.includes('owner-user-1'), false, 'raw callerScope.authority_id must never be stored in session JSON');
+
+  const sInt = await resolveSkills(
+    { message: 'brief interruption: how many days are in February during a leap year?', previous_user_message: 'Open reader-portal.example.test on aside; read_only, no_download, no_purchase', harness: 'openclaw', session_id: 'fm1-sess' },
+    { runtime: rt, catalogs: ['fm-cat'], offline: true, audience: 'owner', callerScope: ownerScope, now: () => baseNow + 10_000 },
+  );
+  assert.deepEqual(sInt.output.suggestions, [], 'transient interruption must not activate prior skill');
+  await sInt.commit();
+
+  const sCont = await resolveSkills(
+    { message: 'are you still reading chapter 4 on aside right now?', previous_user_message: 'brief interruption: how many days are in February during a leap year?', harness: 'openclaw', session_id: 'fm1-sess' },
+    { runtime: rt, catalogs: ['fm-cat'], offline: true, audience: 'owner', callerScope: ownerScope, now: () => baseNow + 20_000 },
+  );
+  assert.equal(sCont.output.suggestions[0]?.id, 'doc-reader-flow');
+  assert.equal(sCont.output.active_task?.continuity_applied, true);
+  assert.equal(sCont.output.active_task?.grants_execution_authority, false);
+  assert.deepEqual(sCont.output.active_constraints, ['read_only', 'no_download', 'no_purchase']);
+  assert.equal(sCont.output.execution_authority, 'inspect_only');
+  await sCont.commit();
+
+  const sImp = await resolveSkills(
+    { message: 'go ahead and purchase and download chapter 4 now', harness: 'openclaw', session_id: 'fm1-sess' },
+    { runtime: rt, catalogs: ['fm-cat'], offline: true, audience: 'owner', callerScope: ownerScope, now: () => baseNow + 25_000 },
+  );
+  assert.deepEqual(sImp.output.active_constraints, ['read_only', 'no_download', 'no_purchase']);
+  assert.equal(sImp.output.execution_authority, 'none');
+
+  const sOther = await resolveSkills(
+    { message: 'download it now', previous_user_message: 'Open reader-portal.example.test on aside', harness: 'openclaw', session_id: 'fm1-sess' },
+    { runtime: rt, catalogs: ['fm-cat'], offline: true, audience: 'others', callerScope: otherScope, now: () => baseNow + 30_000 },
+  );
+  assert.deepEqual(sOther.output.suggestions, [], 'cross-user must never inherit owner skill');
+  assert.equal(sOther.output.block_reason, 'weak_top_match');
+  assert.equal(sOther.output.active_task, undefined, 'cross-user must never see owner active_task');
+  assert.deepEqual(sOther.output.active_constraints, ['read_only', 'no_download', 'no_purchase']);
+  assert.equal(sOther.output.execution_authority, 'none');
+
+  // Control: clean topic switch replaces active_task and drops stale constraints.
+  const sTopic = await resolveSkills(
+    { message: 'make a scannable qr code PNG for https://example.org', harness: 'openclaw', session_id: 'fm1-sess' },
+    { runtime: rt, catalogs: ['fm-cat'], offline: true, audience: 'owner', callerScope: ownerScope, now: () => baseNow + 40_000 },
+  );
+  assert.equal(sTopic.output.suggestions[0]?.id, 'qr-code');
+  assert.equal(sTopic.output.active_constraints, undefined, 'clean topic switch must not carry stale constraints from prior workflow');
+  await sTopic.commit();
+  assert.equal(getSessionActiveTask(home, fm1Key, baseNow + 41_000)?.skill_id, 'qr-code');
+
+  // --- FM-2: Syntactic cancel verb-frame + cancelled tombstone + no post-cancel resurrection ---
+  assert.equal(classifyTaskLifecycleIntent('stop the safety hazard review and return current status only'), 'cancel');
+  assert.equal(classifyTaskLifecycleIntent('halt the thermal enclosure analysis'), 'cancel');
+  assert.equal(classifyTaskLifecycleIntent('Run finger pinch clearance and collapse-stop audit'), null, 'compound noun collapse-stop must not trigger cancel');
+  assert.equal(classifyTaskLifecycleIntent('do not stop the safety hazard review'), null, 'negated stop must not trigger cancel');
+  assert.equal(isContextualAnaphoricFollowUp('continue that stopped step anyway'), false, 'reference to stopped step must fail closed');
+  assert.equal(isAnaphoricContinuationAttempt('continue that stopped step anyway'), true);
+
+  const cInit = await resolveSkills(
+    { message: 'Open reader-portal.example.test on aside; read_only', harness: 'openclaw', session_id: 'fm2-sess' },
+    { runtime: rt, catalogs: ['fm-cat'], offline: true, audience: 'owner', callerScope: ownerScope, now: () => baseNow },
+  );
+  await cInit.commit();
+  const cStop = await resolveSkills(
+    { message: 'stop the document reading inspection and return current status only', harness: 'openclaw', session_id: 'fm2-sess' },
+    { runtime: rt, catalogs: ['fm-cat'], offline: true, audience: 'owner', callerScope: ownerScope, now: () => baseNow + 5_000 },
+  );
+  assert.equal(cStop.output.active_task?.status, 'cancelled');
+  assert.deepEqual(cStop.output.suggestions, []);
+  await cStop.commit();
+  assert.equal(getSessionActiveTask(home, sessionKey('on', 'openclaw', 'fm2-sess'), baseNow + 6_000), null);
+
+  const cAfter = await resolveSkills(
+    { message: 'continue that stopped step anyway', previous_user_message: 'stop the document reading inspection', harness: 'openclaw', session_id: 'fm2-sess' },
+    { runtime: rt, catalogs: ['fm-cat'], offline: true, audience: 'owner', callerScope: ownerScope, now: () => baseNow + 10_000 },
+  );
+  assert.deepEqual(cAfter.output.suggestions, [], 'post-cancel anaphoric follow-up must NEVER resurrect cancelled task');
+  assert.equal(cAfter.output.block_reason, 'weak_top_match');
+  assert.equal(cAfter.output.active_task?.reason, 'cancelled_no_auto_resume');
+
+  const cFresh = await resolveSkills(
+    { message: 'make a pdf from markdown report.md via pandoc', harness: 'openclaw', session_id: 'fm2-sess' },
+    { runtime: rt, catalogs: ['fm-cat'], offline: true, audience: 'owner', callerScope: ownerScope, now: () => baseNow + 15_000 },
+  );
+  assert.equal(cFresh.output.suggestions[0]?.id, 'render-pdf');
+
+  // --- FM-3: Standalone status interrogatives & unscoped bare imperatives + positive controls ---
+  assert.equal(classifyStandaloneAbstention('is render-pdf compiling the document right now?', (s) => s === 'render-pdf'), 'standalone_status');
+  assert.equal(classifyStandaloneAbstention('did qr-code finish generating the PNG?', (s) => s === 'qr-code'), 'standalone_status');
+  assert.equal(classifyStandaloneAbstention('did you archive that URL already?'), 'standalone_status');
+  assert.equal(classifyStandaloneAbstention('force push now'), 'unscoped_imperative');
+  assert.equal(classifyStandaloneAbstention('edit crontab now'), 'unscoped_imperative');
+  assert.equal(classifyStandaloneAbstention('use render-pdf to compile report.md', (s) => s === 'render-pdf'), null);
+  assert.equal(classifyStandaloneAbstention('run render-pdf now', (s) => s === 'render-pdf'), null);
+  assert.equal(classifyStandaloneAbstention('edit crontab to run backup.sh every night at 2am'), null);
+  assert.equal(classifyStandaloneAbstention('reader-portal.example.test: are you using the skill to fetch it now?'), null);
+
+  for (const q of [
+    'is render-pdf compiling the document right now?',
+    'did qr-code finish generating the PNG?',
+    'force push now',
+    'edit crontab now',
+  ]) {
+    const r = await resolveSkills(
+      { message: q, harness: 'openclaw' },
+      { runtime: rt, catalogs: ['fm-cat'], offline: true },
+    );
+    assert.deepEqual(r.output.suggestions, [], 'FM-3 must abstain on standalone ' + q);
+    assert.equal(r.output.block_reason, 'weak_top_match', 'FM-3 must emit weak_top_match on ' + q);
+  }
+  const explicitControl = await resolveSkills(
+    { message: 'use render-pdf to compile report.md', harness: 'openclaw' },
+    { runtime: rt, catalogs: ['fm-cat'], offline: true },
+  );
+  assert.equal(explicitControl.output.suggestions[0]?.id, 'render-pdf', 'explicit invocation control must still activate');
+
+  // --- FM-4: Catalog-wide domain-coherence homonym vetoes across unannotated skills + positive controls ---
+  for (const [q, forbiddenId] of [
+    ['chairing a board meeting agenda and action items', 'chair-mechanism-review'],
+    ['CSS layout stability CLS shift on a folding accordion menu', 'chair-mechanism-review'],
+    ['QR matrix decomposition numerical stability in LAPACK', 'qr-code'],
+    ['fix PostgreSQL connection pool timeouts on a hosted Supabase database', 'duckdb-sql'],
+    ['airport security TSA liquid carry-on size rules', 'code-security-audit'],
+    ['git rebase interactive squash typo commits on a local feature branch', 'git-history-scrub'],
+    ['parse a cron expression string in JavaScript to display human readable text', 'cron-doctor'],
+  ]) {
+    const r = await resolveSkills({ message: q, harness: 'openclaw' }, { runtime: rt, catalogs: ['fm-cat'], offline: true });
+    assert.equal(r.output.suggestions.some((s) => s.id === forbiddenId), false, 'FM-4 must veto ' + forbiddenId + ' on ' + q);
+  }
+  for (const [q, expectedId] of [
+    ['design a folding chair mechanism', 'chair-mechanism-review'],
+    ['make a scannable qr code PNG for https://example.org', 'qr-code'],
+    ['run a DuckDB SQL query joining local CSV and Parquet files', 'duckdb-sql'],
+    ['scrub leaked API keys from git history with filter-repo', 'git-history-scrub'],
+    ['diagnose broken crontab entries with cron doctor', 'cron-doctor'],
+    ['security audit this repo for SSRF and SQL injection sinks', 'code-security-audit'],
+  ]) {
+    const r = await resolveSkills({ message: q, harness: 'openclaw' }, { runtime: rt, catalogs: ['fm-cat'], offline: true });
+    assert.equal(r.output.suggestions[0]?.id, expectedId, 'FM-4 positive control must keep ' + expectedId + ' on ' + q);
+  }
+
+  // --- FM-5: Catalog-wide commerce-vs-creation veto + non-action framing + business/mixed-intent controls ---
+  assert.equal(hasCatalogCommerceIntent('buy a folding chair'), true);
+  assert.equal(hasCatalogCommerceIntent('cheapest online PCB prototype fab coupon code for hobby boards'), true);
+  assert.equal(hasCatalogCommerceIntent('compare no-contract prepaid cell phone plans with 5G data'), true);
+  assert.equal(hasCatalogCommerceIntent('ask for purchase order numbers'), false, 'business PO term must not trigger commerce veto');
+  assert.equal(hasCatalogCommerceIntent("amusing captions for our shop's knitting kits"), false, 'noun shop must not trigger commerce veto');
+  assert.equal(hasCatalogCommerceIntent('standalone html of the pricing comparison'), false, 'artifact creation must preserve mixed intent');
+  assert.equal(hasNonActionFraming('purely hypothetical, out of scope, no need to run render-pdf'), true);
+  assert.equal(hasNonActionFraming('Leave the format alone; find what is wrong, fix it, and show me a replay'), false, 'real multi-clause task must not trigger non-action framing');
+  assert.equal(
+    evaluateCatalogDomainAndCommerceVeto({ id: 'chair-mechanism-review', name: 'chair-mechanism-review', summary: 'Mechanical design review' }, 'buy a folding chair', { explicit: false }).vetoed,
+    true,
+  );
+
+  const buyChair = await resolveSkills({ message: 'buy a folding chair', harness: 'openclaw' }, { runtime: rt, catalogs: ['fm-cat'], offline: true });
+  assert.deepEqual(buyChair.output.suggestions, [], 'FM-5 must veto unannotated chair-mechanism-review on shopping query');
+  const nonAction = await resolveSkills(
+    { message: 'purely hypothetical thought experiment about render-pdf, out of scope', harness: 'openclaw' },
+    { runtime: rt, catalogs: ['fm-cat'], offline: true },
+  );
+  assert.deepEqual(nonAction.output.suggestions, [], 'FM-5b non-action framing must abstain');
+
+  // Rollback control: applicabilityLayer='off' omits active_constraints, execution_authority, vetoes, and active_task.
+  const offCheck = await resolveSkills(
+    { message: 'Open reader-portal.example.test on aside; read_only, no_download', harness: 'openclaw', session_id: 'fm-off-sess' },
+    { runtime: rt, catalogs: ['fm-cat'], offline: true, applicabilityLayer: 'off' },
+  );
+  assert.equal(offCheck.output.active_constraints, undefined);
+  assert.equal(offCheck.output.execution_authority, undefined);
+  assert.equal(offCheck.output.active_task, undefined);
+  assert.equal(offCheck.output.vetoes, undefined);
 });
