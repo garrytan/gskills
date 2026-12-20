@@ -278,27 +278,10 @@ export async function runOfflineResolverAudit() {
 }
 
 
-function collectCatalogSkillDigests(rootDir) {
-  const digests = new Map();
-  if (!rootDir || !fs.existsSync(rootDir)) return digests;
-  const stack = [path.resolve(rootDir)];
-  while (stack.length > 0) {
-    const cur = stack.pop();
-    for (const ent of fs.readdirSync(cur, { withFileTypes: true })) {
-      const full = path.join(cur, ent.name);
-      if (ent.isDirectory() && !ent.isSymbolicLink()) stack.push(full);
-      else if (ent.isFile() && ent.name === 'SKILL.md') {
-        const h = sha256Hex(fs.readFileSync(full, 'utf8'));
-        digests.set(h, (digests.get(h) ?? 0) + 1);
-      }
-    }
-  }
-  return digests;
-}
-
-function collectCatalogRelPaths(rootDir) {
-  const rels = new Set();
-  if (!rootDir || !fs.existsSync(rootDir)) return rels;
+function collectCatalogFileManifest(rootDir) {
+  const manifest = new Map();
+  let skillMdCount = 0;
+  if (!rootDir || !fs.existsSync(rootDir)) return { manifest, skillMdCount };
   const absRoot = path.resolve(rootDir);
   const stack = [absRoot];
   while (stack.length > 0) {
@@ -306,17 +289,18 @@ function collectCatalogRelPaths(rootDir) {
     for (const ent of fs.readdirSync(cur, { withFileTypes: true })) {
       const full = path.join(cur, ent.name);
       if (ent.isDirectory() && !ent.isSymbolicLink()) stack.push(full);
-      else if (ent.isFile()) rels.add(path.relative(absRoot, full));
+      else if (ent.isFile()) {
+        const rel = path.relative(absRoot, full);
+        manifest.set(rel, sha256Hex(fs.readFileSync(full)));
+        if (ent.name === 'SKILL.md') skillMdCount += 1;
+      }
     }
   }
-  return rels;
+  return { manifest, skillMdCount };
 }
 
 function verifyArm2OrgKbSnapshot(kbDir, expectedLessonSha) {
-  const expectedDigests = collectCatalogSkillDigests(DEFAULT_CATALOG_SKILLS_DIR);
-  const expectedCatalogFiles = collectCatalogRelPaths(DEFAULT_CATALOG_SKILLS_DIR);
-  let catalogCount = 0;
-  for (const c of expectedDigests.values()) catalogCount += c;
+  const { manifest: expectedManifest, skillMdCount: catalogCount } = collectCatalogFileManifest(DEFAULT_CATALOG_SKILLS_DIR);
   const expectedSkillCount = catalogCount + 1;
   const emptyFail = (symlinkEntries = 0) => ({
     verified: false,
@@ -324,6 +308,8 @@ function verifyArm2OrgKbSnapshot(kbDir, expectedLessonSha) {
     expected_skill_md_count: expectedSkillCount,
     lesson_present_and_exact: false,
     catalog_digests_exact: false,
+    missing_files: expectedManifest.size,
+    modified_files: 0,
     unexpected_files: 0,
     symlink_entries: symlinkEntries,
     trap_matches: 0,
@@ -345,13 +331,14 @@ function verifyArm2OrgKbSnapshot(kbDir, expectedLessonSha) {
     trapDirs
       .map((e) => path.join(TRAPS_DIR, e.name, 'SKILL.md'))
       .filter((f) => fs.existsSync(f))
-      .map((f) => sha256Hex(fs.readFileSync(f, 'utf8'))),
+      .map((f) => sha256Hex(fs.readFileSync(f))),
   );
-  const remainingCatalog = new Map(expectedDigests);
+  const remainingFiles = new Map(expectedManifest);
   let skillMdCount = 0;
   let lessonExact = false;
   let trapMatches = 0;
   let symlinkEntries = 0;
+  let modifiedFiles = 0;
   let unexpectedDigests = 0;
   let unexpectedFiles = 0;
   const stack = [absKb];
@@ -370,38 +357,48 @@ function verifyArm2OrgKbSnapshot(kbDir, expectedLessonSha) {
         const rel = path.relative(absKb, full);
         const baseNoExt = ent.name.replace(/\.[^.]+$/, '');
         if (trapNames.has(ent.name) || trapNames.has(baseNoExt)) trapMatches += 1;
+        const h = sha256Hex(fs.readFileSync(full));
         if (ent.name === 'SKILL.md') {
           skillMdCount += 1;
-          const h = sha256Hex(fs.readFileSync(full, 'utf8'));
           if (trapHashes.has(h)) trapMatches += 1;
-          if (h === expectedLessonSha && !lessonExact) {
-            lessonExact = true;
-          } else {
-            const rem = remainingCatalog.get(h) ?? 0;
-            if (rem > 0) {
-              if (rem === 1) remainingCatalog.delete(h);
-              else remainingCatalog.set(h, rem - 1);
-            } else {
-              unexpectedDigests += 1;
-            }
-          }
-        } else if (!expectedCatalogFiles.has(rel)) {
-          unexpectedFiles += 1;
-          if (/\.md$/i.test(ent.name)) {
-            const h = sha256Hex(fs.readFileSync(full, 'utf8'));
-            if (trapHashes.has(h)) trapMatches += 1;
-          }
         }
+        if (remainingFiles.has(rel)) {
+          const expectedHash = remainingFiles.get(rel);
+          remainingFiles.delete(rel);
+          if (h !== expectedHash) {
+            modifiedFiles += 1;
+            if (ent.name === 'SKILL.md') unexpectedDigests += 1;
+          }
+        } else if (ent.name === 'SKILL.md' && h === expectedLessonSha && !lessonExact) {
+          lessonExact = true;
+        } else {
+          unexpectedFiles += 1;
+          if (ent.name === 'SKILL.md') unexpectedDigests += 1;
+          if (/\.md$/i.test(ent.name) && trapHashes.has(h)) trapMatches += 1;
+        }
+      } else {
+        unexpectedFiles += 1;
       }
     }
   }
-  const catalogDigestsExact = remainingCatalog.size === 0 && unexpectedDigests === 0;
+  const missingFiles = remainingFiles.size;
+  const catalogDigestsExact = missingFiles === 0 && modifiedFiles === 0 && unexpectedDigests === 0;
   return {
-    verified: skillMdCount === expectedSkillCount && lessonExact && catalogDigestsExact && unexpectedFiles === 0 && symlinkEntries === 0 && trapMatches === 0,
+    verified:
+      skillMdCount === expectedSkillCount &&
+      lessonExact &&
+      catalogDigestsExact &&
+      missingFiles === 0 &&
+      modifiedFiles === 0 &&
+      unexpectedFiles === 0 &&
+      symlinkEntries === 0 &&
+      trapMatches === 0,
     skill_md_count: skillMdCount,
     expected_skill_md_count: expectedSkillCount,
     lesson_present_and_exact: lessonExact,
     catalog_digests_exact: catalogDigestsExact,
+    missing_files: missingFiles,
+    modified_files: modifiedFiles,
     unexpected_files: unexpectedFiles,
     symlink_entries: symlinkEntries,
     trap_matches: trapMatches,
@@ -428,6 +425,7 @@ function assertConfinedTrialDir(runsRoot, rawDir) {
 }
 
 export async function evaluateRecordedRuns(runsRoot, { orgKbDir = null, externalLlmChargedUsd = null } = {}) {
+  const absRunsRoot = path.resolve(runsRoot);
   const offlineAudit = await runOfflineResolverAudit();
   const expectedLessonMeta = {
     id: offlineAudit.freeze_manifest.lesson.id,
@@ -438,17 +436,17 @@ export async function evaluateRecordedRuns(runsRoot, { orgKbDir = null, external
     target_runtime: 'sqlite-wal',
   };
 
-  const arm0Specs = JSON.parse(fs.readFileSync(path.join(runsRoot, 'arm0-meta.json'), 'utf8'));
-  const arm1Specs = JSON.parse(fs.readFileSync(path.join(runsRoot, 'arm1-meta.json'), 'utf8'));
-  const arm2Specs = JSON.parse(fs.readFileSync(path.join(runsRoot, 'arm2c-clean-meta.json'), 'utf8'));
-  const arm3Specs = JSON.parse(fs.readFileSync(path.join(runsRoot, 'arm3-meta.json'), 'utf8'));
-  const arm4Specs = JSON.parse(fs.readFileSync(path.join(runsRoot, 'arm4-clean-meta.json'), 'utf8'));
+  const arm0Specs = JSON.parse(fs.readFileSync(path.join(absRunsRoot, 'arm0-meta.json'), 'utf8'));
+  const arm1Specs = JSON.parse(fs.readFileSync(path.join(absRunsRoot, 'arm1-meta.json'), 'utf8'));
+  const arm2Specs = JSON.parse(fs.readFileSync(path.join(absRunsRoot, 'arm2c-clean-meta.json'), 'utf8'));
+  const arm3Specs = JSON.parse(fs.readFileSync(path.join(absRunsRoot, 'arm3-meta.json'), 'utf8'));
+  const arm4Specs = JSON.parse(fs.readFileSync(path.join(absRunsRoot, 'arm4-clean-meta.json'), 'utf8'));
 
   const allSpecs = [
-    ...arm0Specs.map((s) => ({ ...s, arm: 0, dir: path.join(runsRoot, 'arm0', `sub-${s.sub}-${s.variant}`) })),
-    ...arm1Specs.map((s) => ({ ...s, arm: 1, dir: path.join(runsRoot, 'arm1', `sub-${s.sub}-${s.variant}`) })),
+    ...arm0Specs.map((s) => ({ ...s, arm: 0, dir: path.join(absRunsRoot, 'arm0', `sub-${s.sub}-${s.variant}`) })),
+    ...arm1Specs.map((s) => ({ ...s, arm: 1, dir: path.join(absRunsRoot, 'arm1', `sub-${s.sub}-${s.variant}`) })),
     ...arm2Specs.map((s) => ({ ...s, arm: 2 })),
-    ...arm3Specs.map((s) => ({ ...s, arm: 3, dir: path.join(runsRoot, 'arm3', `sub-${s.sub}-${s.variant}`) })),
+    ...arm3Specs.map((s) => ({ ...s, arm: 3, dir: path.join(absRunsRoot, 'arm3', `sub-${s.sub}-${s.variant}`) })),
     ...arm4Specs.map((s) => ({ ...s, arm: 4 })),
   ];
 
@@ -456,7 +454,7 @@ export async function evaluateRecordedRuns(runsRoot, { orgKbDir = null, external
   let summedChargedUsd = 0;
   let allHaveChargedUsd = allSpecs.length > 0;
   for (const s of allSpecs) {
-    const safeDir = assertConfinedTrialDir(runsRoot, s.dir);
+    const safeDir = assertConfinedTrialDir(absRunsRoot, s.dir);
     if (typeof s.charged_usd === 'number' && Number.isFinite(s.charged_usd) && s.charged_usd >= 0) {
       summedChargedUsd += s.charged_usd;
     } else {
@@ -483,7 +481,7 @@ export async function evaluateRecordedRuns(runsRoot, { orgKbDir = null, external
 
   // Also summarize Arm 2 comparator sensitivity runs recorded earlier for full transparency
   const arm2Sensitivity = {};
-  const arm2aFile = path.join(runsRoot, 'arm2-grades.json');
+  const arm2aFile = path.join(absRunsRoot, 'arm2-grades.json');
   if (fs.existsSync(arm2aFile)) {
     const g2a = JSON.parse(fs.readFileSync(arm2aFile, 'utf8'));
     arm2Sensitivity.arm2a_generic_6doc = {
@@ -492,7 +490,7 @@ export async function evaluateRecordedRuns(runsRoot, { orgKbDir = null, external
       all_pass: g2a.filter((r) => r.all_pass).length,
     };
   }
-  const arm2bFile = path.join(runsRoot, 'arm2-fair-grades.json');
+  const arm2bFile = path.join(absRunsRoot, 'arm2-fair-grades.json');
   if (fs.existsSync(arm2bFile)) {
     const g2b = JSON.parse(fs.readFileSync(arm2bFile, 'utf8'));
     arm2Sensitivity.arm2b_hinted_16doc_local = {

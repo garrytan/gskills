@@ -10,7 +10,7 @@ import { extractRepoSymbols, findSymbolLeaks, sha256Hex, vetLessonText } from '.
 import { createStripeWebhookHandler } from '../fixtures/repo-a-billing/handler.mjs';
 import { createBillingStore } from '../fixtures/repo-a-billing/store.mjs';
 import { evaluateRecordedRuns, runOfflineResolverAudit } from '../harness/evaluate-spike.mjs';
-import { loadVariants, materializeTrialDir } from '../harness/materialize-trial.mjs';
+import { loadVariants, materializeSymmetricOrgKb, materializeTrialDir } from '../harness/materialize-trial.mjs';
 import { evaluateKillGates, gradeRepoBWorkspace } from '../oracle/grade-repo-b.mjs';
 
 const SPIKE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -880,6 +880,68 @@ test('Step 11 hardening regressions: scrubber bypasses, resolver symlink/dirName
   } finally {
     if (resolver) resolver.close();
     if (badRevResolver) badRevResolver.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('Corpus audit verifies companion file digests/deletions and relative runsRoot resolves once', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bet-c-corpus-rel-'));
+  try {
+    const fakeRuns = path.join(tmp, 'fake-runs');
+    const t2Dir = path.join(fakeRuns, 'arm2-t1');
+    materializeTrialDir(t2Dir, 'v1-parcel-dispatch', { arm: 0 });
+    fs.writeFileSync(path.join(fakeRuns, 'arm0-meta.json'), '[]');
+    fs.writeFileSync(path.join(fakeRuns, 'arm1-meta.json'), '[]');
+    fs.writeFileSync(path.join(fakeRuns, 'arm3-meta.json'), '[]');
+    fs.writeFileSync(path.join(fakeRuns, 'arm4-clean-meta.json'), '[]');
+    fs.writeFileSync(path.join(fakeRuns, 'arm2c-clean-meta.json'), JSON.stringify([{ model: 'google/gemini-4-neon', variant: 'v1-parcel-dispatch', dir: t2Dir }]));
+
+    const exactKb = path.join(tmp, 'kb-exact');
+    materializeSymmetricOrgKb(exactKb);
+    const companionRel = 'art-of-electronics/references/power-supplies-and-clocking.md';
+    const companionAbs = path.join(exactKb, companionRel);
+    assert.equal(fs.existsSync(companionAbs), true);
+    const repExactKb = await evaluateRecordedRuns(fakeRuns, { orgKbDir: exactKb });
+    const exactAudit = repExactKb.arm2_comparator_sensitivity.arm2c_primary_symmetric_178doc_org_kb.corpus_snapshot_audit;
+    assert.equal(exactAudit.verified, true);
+    assert.equal(exactAudit.missing_files, 0);
+    assert.equal(exactAudit.modified_files, 0);
+
+    const origCompanion = fs.readFileSync(companionAbs);
+    fs.writeFileSync(companionAbs, Buffer.concat([origCompanion, Buffer.from('\n<!-- tampered -->\n')]));
+    const repModKb = await evaluateRecordedRuns(fakeRuns, { orgKbDir: exactKb });
+    const modAudit = repModKb.arm2_comparator_sensitivity.arm2c_primary_symmetric_178doc_org_kb.corpus_snapshot_audit;
+    assert.equal(modAudit.verified, false);
+    assert.equal(modAudit.modified_files, 1);
+    assert.equal(modAudit.catalog_digests_exact, false);
+    assert.ok(repModKb.kill_verdict.kill_flags.some((f) => f.gate === 'KILL-2-CORPUS-AUDIT'));
+
+    fs.rmSync(companionAbs);
+    const repDelKb = await evaluateRecordedRuns(fakeRuns, { orgKbDir: exactKb });
+    const delAudit = repDelKb.arm2_comparator_sensitivity.arm2c_primary_symmetric_178doc_org_kb.corpus_snapshot_audit;
+    assert.equal(delAudit.verified, false);
+    assert.equal(delAudit.missing_files, 1);
+    assert.equal(delAudit.catalog_digests_exact, false);
+    assert.ok(repDelKb.kill_verdict.kill_flags.some((f) => f.gate === 'KILL-2-CORPUS-AUDIT'));
+
+    const relRuns = path.join(tmp, 'rel-runs');
+    const a0Dir = path.join(relRuns, 'arm0', 'sub-1-v1-parcel-dispatch');
+    const a1Dir = path.join(relRuns, 'arm1', 'sub-2-v1-parcel-dispatch');
+    const a3Dir = path.join(relRuns, 'arm3', 'sub-3-v1-parcel-dispatch');
+    materializeTrialDir(a0Dir, 'v1-parcel-dispatch', { arm: 0 });
+    materializeTrialDir(a1Dir, 'v1-parcel-dispatch', { arm: 1, repoADir: REPO_A_DIR });
+    materializeTrialDir(a3Dir, 'v1-parcel-dispatch', { arm: 3 });
+    fs.writeFileSync(path.join(relRuns, 'arm0-meta.json'), JSON.stringify([{ sub: 1, model: 'google/gemini-4-neon', variant: 'v1-parcel-dispatch' }]));
+    fs.writeFileSync(path.join(relRuns, 'arm1-meta.json'), JSON.stringify([{ sub: 2, model: 'google/gemini-4-neon', variant: 'v1-parcel-dispatch' }]));
+    fs.writeFileSync(path.join(relRuns, 'arm2c-clean-meta.json'), '[]');
+    fs.writeFileSync(path.join(relRuns, 'arm3-meta.json'), JSON.stringify([{ sub: 3, model: 'google/gemini-4-neon', variant: 'v1-parcel-dispatch' }]));
+    fs.writeFileSync(path.join(relRuns, 'arm4-clean-meta.json'), '[]');
+    const relArg = path.relative(process.cwd(), relRuns);
+    assert.equal(path.isAbsolute(relArg), false);
+    const repRel = await evaluateRecordedRuns(relArg);
+    assert.equal(repRel.total_trials, 3);
+    assert.deepEqual(repRel.trials.map((t) => t.arm), [0, 1, 3]);
+  } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
