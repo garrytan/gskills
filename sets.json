@@ -181,9 +181,10 @@
       ]
     },
     "coding": {
-      "description": "For agents that also build software: tidy pull requests, open-source repo stewardship, auditing outside repos for ideas worth reusing, repository security audits, CSS and UI craft audits, a worktree per task, refactors that ask first, pixel-matching a design, and a cloud browser for web tasks.",
+      "description": "For agents that also build software: tidy pull requests, open-source repo stewardship, auditing outside repos for ideas worth reusing, repository security audits, CSS and UI craft audits, a worktree per task, refactors that ask first, pixel-matching a design, Aside website procedural memory, and a cloud browser for web tasks.",
       "skills": [
         "asi-open-source",
+        "aside-memory",
         "browser-use",
         "code-pr",
         "code-security-audit",

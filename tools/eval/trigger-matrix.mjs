@@ -1259,7 +1259,7 @@ function scoreRecords(records, shouldTrigger) {
  * Evaluate counterfactual gating rules (length-normalized score + top-1/top-2 margin)
  * strictly on recorded dev/co-located resolver scores without modifying core code.
  */
-export function evaluateCounterfactualGates(records, catalogSize = 180) {
+export function evaluateCounterfactualGates(records, catalogSize = 181) {
   const denom = catalogSize > 0 ? Math.log(1 + (catalogSize - 0.5) / 1.5) : 1;
   const ratioOf = (score) => (denom > 0 ? score / denom : score);
   const marginOf = (r) => (r.top1_score > 0 && r.top2_score > 0 ? (r.top1_score - r.top2_score) / r.top1_score : 1);

@@ -4357,3 +4357,31 @@ All frontmatter descriptions, triggers, `sets.json`, `coverage/`, `packages/core
 ### Counted runs and decision rule
 
 On the clean commit containing this amendment (preserving `mech-pack-v4`, `mech-pack-v4-all-sets`, `v4-gate-bridge-43`, and all prior counted runs verbatim), re-run both `--counted --engine core` installations on unchanged `@gskills/core@1.2.0+r4` (`engine_sha256` `8bee363350bd93b900996a2c160dd6583ad249b266d846e45b1e889bf38eb173`) paired against `--previous bench/results/v4-gate-bridge-43` and `--previous bench/results/v4-gate-bridge-43-all-sets` with pinned `gbrain@54bee78af91a/skills` (subtree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`) and pinned installed `gstack` `50cc296700977b64c8c37ac0dbcb7e6250d1f302`, `--parity 40`, `--replay`, and `$0` external API spend. Archive `mech-pack-v4-r2` and `mech-pack-v4-r2-all-sets` under `bench/results/`, verify `16/16` change-gate pass via `bun bench/gate.ts bench/results/mech-pack-v4-r2 --sets-dir bench/results/mech-pack-v4-r2-all-sets`, verify `bun bench/recount.ts`, and update `test/bench/recount.test.ts` (`2,714` -> `2,726`).
+## Amendment 223 (2026-12-20): Add standalone aside-memory skill in coding set
+
+Everything above this heading and all prior measurements (including `mech-pack-v4-r2`, `mech-pack-v4-r2-all-sets`, `v4-gate-bridge-43`, and `v4-gate-bridge-43-all-sets`) stay unchanged. This amendment was written before any counted run it describes and applies to runs after it. No held-out row was opened or scored to write it.
+
+### Scope of changes
+
+Add one clean-room standalone website procedural-memory skill under the existing non-opt-in `coding` set (`mutating: true`, `proactive: on-request`, `brain_mode: "none"`), with **zero `packages/core/` or `lib/core/` edits**:
+
+1. **New portable skill, provenance, and co-located routing evals:**
+   - `skills/aside-memory/SKILL.md`: recalls, live-verifies, and safely retains verified website workflow lessons via Aside `memory_search` / `memory_read` / `exec` MCP tools or the `aside` CLI, enforcing exact hostname + workflow + UI/error query discipline, live DOM verification before acting, strict read-only and scope boundaries, prompt-injection immunity, graceful direct-browser fallback without auto-install when Aside is absent, and supported retention without direct memory file edits or ephemeral data leaks.
+   - `skills/aside-memory/routing-eval.jsonl` and `provenance/aside-memory.json`: co-located positive, decoy, and negative routing fixtures plus public Schema v1 clean-room provenance ledger.
+2. **Independent pre-draft test suite and synthetic simulator:**
+   - `test/skills/aside-memory/{frozen-tests-v1.json,sim.mjs,sim.test.mjs,aside-memory.test.mjs}`: SHA-256 frozen 7-case independent test spec (`2c6ad21b0790a73f1aca4370fbe54f0e07691e90006369ba3213fcd492e00952`), deterministic synthetic browser + Aside simulator, contract/boundary-lint assertions, and `@gskills/core` offline routing verification.
+3. **Catalog, docs, and inventory count registration:**
+   - `sets.json`, `brain-modes.json`, `tools/jobs/jobs.json`, `docs/catalog.md`, `docs/jobs.md`, `.github/ISSUE_TEMPLATE/wrong-skill.yml`, `README.md`, `docs/{credentials,harnesses,install,release-manifest,skill-resolver,troubleshooting}.md`, `tools/eval/trigger-matrix.mjs`, and catalog-count expectations in `test/standalone/profile.test.mjs`, `test/install/codex-migration-and-setup.test.mjs`, and `test/skills/mega-skillify/mega-skillify.test.mjs` (`181` total catalog skills, `136` standalone, `111` default-enabled standalone, `117` `brain_mode: "none"`, `45` linked-only unchanged).
+
+`coverage/`, `packages/core/`, `lib/core/`, `lib/install/`, `runner/`, all 3,008 canonical benchmark rows under `bench/rows/` and `bench/routing/`, and `bench/gate.json` baselines stay unchanged from `main` (`807e333d2b18`).
+
+### Dev-half calibration (`--half dev` only)
+
+Evaluated strictly on `--half dev` with pinned `gbrain@54bee78af91a/skills` (subtree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`) and pinned installed `gstack` `50cc296700977b64c8c37ac0dbcb7e6250d1f302`: all four default setups match `mech-pack-v4-r2` bit-for-bit (`claude-code` `288/555` and `90/421`, `claude-code+gstack` `277/555` and `89/421`, `codex` `288/555` and `90/421`, `codex+gstack` `281/555` and `89/421`); all-sets dev totals are `673/993` (`-2`) and `83/421` (`-1`) for `claude-code`/`codex`, `665/993` (`-1`) and `77/421` (`+0`) for `claude-code+gstack`, and `663/993` (`+0`) and `78/421` (`+0`) for `codex+gstack`.
+
+### Counted runs and decision rule
+
+On the clean commit containing this amendment (preserving `mech-pack-v4-r2`, `mech-pack-v4-r2-all-sets`, `v4-gate-bridge-43`, and all prior counted runs verbatim), run both `--counted --engine core` installations on unchanged `@gskills/core@1.2.0+r4` (`engine_sha256` `8bee363350bd93b900996a2c160dd6583ad249b266d846e45b1e889bf38eb173`) paired against `--previous bench/results/mech-pack-v4-r2` and `--previous bench/results/mech-pack-v4-r2-all-sets` with pinned `gbrain@54bee78af91a/skills` (subtree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`) and pinned installed `gstack` `50cc296700977b64c8c37ac0dbcb7e6250d1f302`, `--gskills skills`, unchanged `coverage/gbrain-skills.json`, all 3,008 rows, all four standard setups (`claude-code`, `claude-code+gstack`, `codex`, `codex+gstack`), `--parity 40`, `--replay`, and no model router (`$0` API spend). Archive `aside-memory-v4` (`--label aside-memory-v4`) and `aside-memory-v4-all-sets` (`--label aside-memory-v4-all-sets --sets all`) under `bench/results/`.
+
+Require both 3-point wave gates (exit code `0` or `3`; report release bars separately), `40/40` canonical `scoreRow` parity (`0` mismatches, `0` errors) across all 12 setup tables, both receipts qualified, exit `0` from `bun bench/gate.ts bench/results/aside-memory-v4 --sets-dir bench/results/aside-memory-v4-all-sets` passing all 16 cells including carry against the unchanged `v4-gate-bridge-43` / `v4-gate-bridge-43-all-sets` baseline (`<= 1.00`-point cumulative carry limit), and exit `0` from `bun bench/recount.ts`. Preserve the measured commit and update the preregistration hash and inventory tests (`2,726` before archiving, to `2,738` after archiving).
+

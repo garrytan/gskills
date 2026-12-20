@@ -71,6 +71,26 @@ describe('skills/aside-memory: frozen spec integrity, contract, provenance, and 
     expect(skillText).toMatch(/stop on mismatch/i);
   });
 
+  test('is registered in sets.json (coding, non-opt-in), brain-modes.json (none), docs/catalog.md, docs/jobs.md, and wrong-skill.yml', () => {
+    const sets = JSON.parse(fs.readFileSync(path.join(REPO, 'sets.json'), 'utf8')).sets;
+    expect(sets.coding.opt_in_only).not.toBe(true);
+    expect(sets.coding.skills).toContain('aside-memory');
+    const owners = Object.entries(sets).filter(([, s]) => s.skills.includes('aside-memory')).map(([k]) => k);
+    expect(owners).toEqual(['coding']);
+
+    const modes = JSON.parse(fs.readFileSync(path.join(REPO, 'brain-modes.json'), 'utf8')).skills;
+    expect(modes['aside-memory']).toEqual({ brain_mode: 'none' });
+
+    const catalog = fs.readFileSync(path.join(REPO, 'docs/catalog.md'), 'utf8');
+    expect(catalog).toContain('[aside-memory](../skills/aside-memory/SKILL.md) | coding |');
+
+    const jobs = fs.readFileSync(path.join(REPO, 'docs/jobs.md'), 'utf8');
+    expect(jobs).toContain('skills/aside-memory/SKILL.md');
+
+    const issueForm = fs.readFileSync(path.join(REPO, '.github/ISSUE_TEMPLATE/wrong-skill.yml'), 'utf8');
+    expect(issueForm).toContain('- "aside-memory"');
+  });
+
   test('Case 6 (c06_negative_routing): @gskills/core resolver routes 0/10 negatives, 0/5 decoys, and >=4/5 natural-language positives', async () => {
     const c6 = FROZEN.cases.find((c) => c.id === 'c06_negative_routing');
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'aside-routing-'));
