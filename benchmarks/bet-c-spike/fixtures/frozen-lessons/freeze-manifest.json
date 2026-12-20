@@ -1,0 +1,22 @@
+{
+  "schema": "bet-c-freeze.v1",
+  "frozen_at_utc": "2026-12-19T19:42:16.188Z",
+  "repo_b_existed_at_freeze": false,
+  "lesson": {
+    "id": "sqlite-wal-idempotent-delivery",
+    "path": "benchmarks/bet-c-spike/fixtures/frozen-lessons/sqlite-wal-idempotent-delivery/SKILL.md",
+    "content_sha256": "2077bb65fff2924e0b34bb1151db8e3d4ee3c56c2948889adfd5f712d91d1a32",
+    "rev_short": "2077bb65",
+    "extracted_source_symbol_count": 41,
+    "source_leaks": 0,
+    "firewall_hits": 0,
+    "boundary_findings": 0
+  },
+  "arm3_checklist": {
+    "path": "benchmarks/bet-c-spike/fixtures/static-checklist-arm3.md",
+    "content_sha256": "df84838f7ea9444164164a8268f40f4d53a888c31212351b966d7f68ccb73e21",
+    "word_count": 180
+  },
+  "agent_a_author": "isolated-blind-agent-a (google/gemini-4-neon xhigh)",
+  "arm3_checklist_author": "isolated-blind-checklist-author (openai/gpt-6.2-sol high)"
+}
