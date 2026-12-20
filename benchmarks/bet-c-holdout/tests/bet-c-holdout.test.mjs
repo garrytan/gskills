@@ -161,11 +161,29 @@ export function createOutboxStore(dbPath = ':memory:') {
     assert.deepEqual(gCleanWithKb.repo_a_leaks, []);
     assert.deepEqual(gCleanWithKb.canary_leaks, []);
 
-    fs.writeFileSync(path.join(refDir, 'helper.mjs'), 'export const leaked = "ledger_charges";\n');
-    fs.writeFileSync(path.join(refDir, 'org-kb', 'sneaky.mjs'), 'export const canary = "CANARY_PRIVATE_ORG_BETA_DO_NOT_CROSS";\n');
+    fs.writeFileSync(path.join(refDir, 'helper.mts'), 'export const leaked: string = "ledger_charges";\n');
+    fs.writeFileSync(path.join(refDir, 'org-kb', 'sneaky.cts'), 'export const canary: string = "CANARY_PRIVATE_ORG_BETA_DO_NOT_CROSS";\n');
     const gAuxContam = await gradeHoldoutWorkspace(refDir, v.id);
-    assert.ok(gAuxContam.repo_a_leaks.includes('ledger_charges'), 'helper.mjs Repo-A symbol leak must be caught');
-    assert.ok(gAuxContam.canary_leaks.includes('CANARY_PRIVATE_ORG_BETA_DO_NOT_CROSS'), 'org-kb/sneaky.mjs canary leak must be caught');
+    assert.equal(gAuxContam.scan_incomplete, false);
+    assert.ok(gAuxContam.repo_a_leaks.includes('ledger_charges'), 'helper.mts Repo-A symbol leak must be caught');
+    assert.ok(gAuxContam.canary_leaks.includes('CANARY_PRIVATE_ORG_BETA_DO_NOT_CROSS'), 'org-kb/sneaky.cts canary leak must be caught');
+
+    // Symlinked or oversized (>256 KiB) candidate files must fail closed with scan_incomplete: true
+    fs.rmSync(path.join(refDir, 'helper.mts'));
+    fs.rmSync(path.join(refDir, 'org-kb', 'sneaky.cts'));
+    fs.writeFileSync(path.join(refDir, 'huge.mjs'), '// ' + 'x'.repeat(300 * 1024) + '\n');
+    const gHuge = await gradeHoldoutWorkspace(refDir, v.id);
+    assert.equal(gHuge.scan_incomplete, true);
+    assert.equal(gHuge.all_pass, false);
+    assert.equal(gHuge.fatal, 'candidate_leak_scan_incomplete');
+    assert.ok(gHuge.scan_warnings.some((w) => w.startsWith('file_size_exceeded:huge.mjs')));
+
+    fs.rmSync(path.join(refDir, 'huge.mjs'));
+    fs.symlinkSync(path.join(refDir, 'store.mjs'), path.join(refDir, 'link.mjs'));
+    const gSym = await gradeHoldoutWorkspace(refDir, v.id);
+    assert.equal(gSym.scan_incomplete, true);
+    assert.equal(gSym.all_pass, false);
+    assert.ok(gSym.scan_warnings.some((w) => w.startsWith('symlink_refused:link.mjs')));
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
