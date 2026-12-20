@@ -3389,9 +3389,11 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
             ? 'weak_top_match'
             : paced
               ? 'paced'
-              : window.length
-                ? 'deduped'
-                : 'filtered';
+              : composeReport?.error
+                ? 'error'
+                : window.length
+                  ? 'deduped'
+                  : 'filtered';
     let optInHint: TurnOutput['opt_in_hint'];
     let hintedSet: string | undefined;
     if (suggestions.length === 0 && !block && blockReason === 'weak_top_match') {

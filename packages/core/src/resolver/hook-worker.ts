@@ -41,7 +41,12 @@ export async function startHookWorker(adapters: HostAdapters = {}, opts: HookWor
   if (stall === 'block') { const end = Date.now() + 10_000; while (Date.now() < end) { /* forced synchronous stall */ } }
   if (stall === 'hang') await new Promise(() => setInterval(() => {}, 60_000));
   if (stall === 'exit') await new Promise(() => {});
-  if (stall === 'late') await new Promise(r => setTimeout(r, 300));
+  if (stall === 'late') {
+    const dl = 'deadlineMs' in message && typeof message.deadlineMs === 'number' && Number.isFinite(message.deadlineMs)
+      ? Math.ceil(message.deadlineMs) + 250
+      : 750;
+    await new Promise(r => setTimeout(r, Math.max(300, dl)));
+  }
 
   try {
     if ('pins' in message) {
