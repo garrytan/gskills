@@ -1,6 +1,6 @@
 # Resolver bench: v4-gate-bridge-51-all-sets
 
-@gskills/core@1.2.0+r4 (c5b90ec2fe5b), top_k 5, top_gate 0.6, engine core.
+@gskills/core@1.2.0+r4 (80cee1cb1a75), top_k 5, top_gate 0.6, engine core.
 
 | Setup | Skills present (GBrain, gskills) | Rows left out (skill absent) | Right skill in block (held-out) | 95% CI | Block on no-skill rows | 95% CI | Paired change vs previous run (wave gate) | Release bars |
 |---|---|---|---|---|---|---|---|---|

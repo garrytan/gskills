@@ -3699,7 +3699,7 @@
     },
     {
       "amendment": "Amendment 232, 2026-12-20",
-      "reason": "closed at 28dc080f224b (counted bridge runs v4-gate-bridge-51 and v4-gate-bridge-51-all-sets on @gskills/core@1.2.0+r4 c5b90ec2fe5b) against v4-gate-bridge-50 and v4-gate-bridge-50-all-sets (@gskills/core@1.2.0+r4 cc00ab5f14ef); 16/16 cells passed cumulative carry gate (0 rows moved across all 8 setups)",
+      "reason": "closed at 0d23c59da175 (counted bridge runs v4-gate-bridge-51 and v4-gate-bridge-51-all-sets on @gskills/core@1.2.0+r4 80cee1cb1a75) against v4-gate-bridge-50 and v4-gate-bridge-50-all-sets (@gskills/core@1.2.0+r4 cc00ab5f14ef); 16/16 cells passed cumulative carry gate (0 rows moved across all 8 setups)",
       "carry": {
         "default": {
           "claude-code": {
@@ -79068,7 +79068,7 @@
     {
       "epoch": "core-1.2.0-r4-cc00ab5f14ef",
       "amendment": "Amendment 232, 2026-12-20",
-      "reason": "closed at 28dc080f224b (counted bridge runs v4-gate-bridge-51 and v4-gate-bridge-51-all-sets on @gskills/core@1.2.0+r4 c5b90ec2fe5b) against v4-gate-bridge-50 and v4-gate-bridge-50-all-sets (@gskills/core@1.2.0+r4 cc00ab5f14ef) for the Amendment 232 opt-in structural disambiguator and parser follow-ups bridge",
+      "reason": "closed at 0d23c59da175 (counted bridge runs v4-gate-bridge-51 and v4-gate-bridge-51-all-sets on @gskills/core@1.2.0+r4 80cee1cb1a75) against v4-gate-bridge-50 and v4-gate-bridge-50-all-sets (@gskills/core@1.2.0+r4 cc00ab5f14ef) for the Amendment 232 opt-in structural disambiguator and parser follow-ups bridge",
       "baseline": {
         "default": "bench/results/v4-gate-bridge-50",
         "all_sets": "bench/results/v4-gate-bridge-50-all-sets",
