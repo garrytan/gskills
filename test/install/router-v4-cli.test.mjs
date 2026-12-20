@@ -108,6 +108,8 @@ describe('router v4 CLI diagnostics and doctor integration', () => {
 
     const origBin = fs.readFileSync(path.join(catDir, 'index.bin'));
     const origRec = fs.readFileSync(path.join(catDir, 'receipt.json'));
+    const origAppPath = path.join(catDir, 'skills-applicability.json');
+    const origApp = fs.existsSync(origAppPath) ? fs.readFileSync(origAppPath) : null;
 
     // 1. Convert standalone catalog to v3: skills resolve works cleanly via dual-read AND doctor reports stale_ranker
     convertBinToV3(catDir, { ownerPrefix: 'gskills' });
@@ -279,6 +281,7 @@ describe('router v4 CLI diagnostics and doctor integration', () => {
     fs.mkdirSync(hermesCatDir, { recursive: true });
     fs.writeFileSync(path.join(hermesCatDir, 'index.bin'), origBin);
     fs.writeFileSync(path.join(hermesCatDir, 'receipt.json'), origRec);
+    if (origApp) fs.writeFileSync(path.join(hermesCatDir, 'skills-applicability.json'), origApp);
     const gbCodexDir = path.join(gbrainStateRoot, 'skill-index', 'codex-user');
     fs.mkdirSync(gbCodexDir, { recursive: true });
     fs.writeFileSync(path.join(gbCodexDir, 'index.bin'), origBin);

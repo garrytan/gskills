@@ -314,6 +314,8 @@ export interface LaneIo {
   workerEntryUrl?: URL | string;
   /** Optional explicit audience override ('owner' | 'others'); Hermes defaults fail-closed unless owner_sender_ids authenticates the sender. */
   audience?: 'owner' | 'others';
+  /** Optional explicit host-derived actor identity override for shared-session active-task isolation (defaults to hookEvent.senderId when present). */
+  actorId?: string;
   /** Optional explicit owner gate for opt-in set discovery hints (Hermes defaults fail-closed unless owner session). */
   allowOptInHint?: boolean;
   /** Optional trusted host-derived caller scope override; otherwise derived from 0600 scope-bindings.json + cwd. */
@@ -519,7 +521,10 @@ async function laneTurn(event: 'user-prompt' | 'session-start', harness: LaneHar
   } else {
     allowOptInHint = true;
   }
-  const posted = await askWorker(worker, { input: { message: prompt, harness, ...turnSettings, ...(sessionId ? { session_id: sessionId } : {}), ...(reset ? { reset_session: true } : {}) }, runtime: io.runtime, catalogs, deadlineMs: Math.max(1, turnLeft() - COMMIT_RESERVE_MS), router, ...(offline ? { offline: true } : {}), ...(io.audience ? { audience: io.audience } : {}), callerScope: turnCallerScope, ...(turnSettings.exclude?.length ? { preloaded: turnSettings.exclude } : {}), ...(disabledClaudePlugins.length ? { disabledClaudePlugins } : {}), ...(bookSurfacing?.enabled ? { bookSurfacing } : {}), ...(applicabilityEnv ? { applicabilityEnv } : {}), allowOptInHint });
+  const turnActorId = (typeof io.actorId === 'string' && io.actorId.trim())
+    ? io.actorId.trim()
+    : (typeof hookEvent.senderId === 'string' && hookEvent.senderId.trim() ? hookEvent.senderId.trim() : undefined);
+  const posted = await askWorker(worker, { input: { message: prompt, harness, ...turnSettings, ...(sessionId ? { session_id: sessionId } : {}), ...(reset ? { reset_session: true } : {}) }, runtime: io.runtime, catalogs, deadlineMs: Math.max(1, turnLeft() - COMMIT_RESERVE_MS), router, ...(offline ? { offline: true } : {}), ...(io.audience ? { audience: io.audience } : {}), ...(turnActorId ? { actorId: turnActorId } : {}), callerScope: turnCallerScope, ...(turnSettings.exclude?.length ? { preloaded: turnSettings.exclude } : {}), ...(disabledClaudePlugins.length ? { disabledClaudePlugins } : {}), ...(bookSurfacing?.enabled ? { bookSurfacing } : {}), ...(applicabilityEnv ? { applicabilityEnv } : {}), allowOptInHint });
   if (posted.error || !posted.output) return { outcome: 'error', code: posted.error?.code ?? 'skill_resolver_internal', catalogs };
   const out = posted.output;
   if ((out.meta.index_stale || out.error?.code === 'skill_index_incompatible') && settings.autoRebuild && io.adapters?.spawn) {

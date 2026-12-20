@@ -20,21 +20,6 @@ tools:
   - write
 mutating: false
 proactive: event
-failure_modes:
-  - id: unverified-source-urls
-    invariant: "Register every fetched URL before citing; never cite from memory"
-    signals:
-      - "citation"
-      - "footnote"
-      - "source url"
-      - "cite every"
-      - "research write-up"
-      - "placeholder"
-anti_triggers:
-  - "traffic citation"
-  - "parking ticket"
-  - "legal summons"
-  - "court citation"
 ---
 
 # Citation gate: capture links while researching, fill them in at the end

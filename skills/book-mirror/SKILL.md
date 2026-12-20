@@ -16,24 +16,6 @@ writes_to:
 proactive: on-request
 env:
   - GSKILLS_PDF_ENGINE
-failure_modes:
-  - id: chapter-personal-mirror
-    invariant: "Produce chapter-by-chapter quotes mirrored to reader context"
-    signals:
-      - "book"
-      - "chapter"
-      - "mirror"
-      - "epub"
-      - "apply this book"
-      - "personalized"
-anti_triggers:
-  - "buy a book"
-  - "buy a mirror"
-  - "amazon review"
-  - "mirror repository"
-  - "git mirror"
-  - "docker mirror"
-  - "bathroom mirror"
 ---
 
 # book-mirror — Personalized Chapter-by-Chapter Book Analysis

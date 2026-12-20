@@ -1210,7 +1210,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
               ...(checks_surfaced?.length ? { checks_surfaced } : {}),
               ...(checks_resurfaced_inc ? { checks_resurfaced_inc } : {}),
               ...(hinted_set ? { hinted_set } : {}),
-              ...(active_task !== undefined ? { active_task } : {}),
+              ...(active_task !== undefined ? { active_task, expected_active_task_rev: input.reset_session ? 0 : (state.active_task_rev ?? 0) } : {}),
               reset: input.reset_session,
               ...(cacheReceipt ? { picker_cache: cacheReceipt } : {}),
             },
@@ -1874,6 +1874,47 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     if (!pick && noLexOrNgram && !nearHit && window.length === 0 && rescueByDoc.size === 0) {
       return finishNoMatch(Math.max(0, budget - state.spent));
     }
+    const checkApplicabilityForCandidate = (
+      item: { c: number; doc: number; score: number; ratio: number; id: string; rescued?: boolean },
+      isPicker = false,
+    ): boolean => {
+      if (!appActive) return true;
+      const appEntry = appEntryOf(item.c, item.id);
+      if (!appEntry) return true;
+      const dk = `${item.c}:${item.doc}`;
+      const r = ranks[item.c]!;
+      const gsPre = r.gateStats(item.doc);
+      const directHit = r.nameHits.has(item.doc) || gsPre.nameOrTrigger;
+      const weakBodyOnlyHit = isPicker ? false : (!directHit && gsPre.bodyOnly && gsPre.directMatches <= 1);
+      const ev = evaluateSkillApplicability(appEntry, scoredText, {
+        explicit: false,
+        directNameOrTriggerHit: directHit,
+        weakBodyOnlyHit,
+        userSkipChecks,
+      });
+      if (ev.failureMode) fmByDoc.set(dk, ev.failureMode);
+      if (!ev.vetoed) return true;
+      const gs = r.gateStats(item.doc);
+      const wouldPassGate = Boolean(
+        isPicker
+        || item.rescued
+        || (cos[item.c] ? near(item) : passesLexicalGate(item.c, item.ratio, r.ngramSimOf(item.doc), r.nDirect, gs.directMatches, gs.bodyOnly, gs.nameHit)),
+      );
+      if (wouldPassGate) hadGatePassingVeto = true;
+      const veto: ApplicabilityVeto = {
+        id: displayPluginSkillId(metaOf(item.c, item.doc)),
+        catalog: loaded[item.c]!.name,
+        reason: ev.vetoReason!,
+        ...(ev.vetoMatched?.length ? { matched: ev.vetoMatched } : {}),
+        score: round4(item.score),
+      };
+      if (!vetoByDoc.has(dk)) {
+        vetoByDoc.set(dk, veto);
+        if (vetoes.length < 16) vetoes.push(veto);
+      }
+      return false;
+    };
+
     if (appActive && scoredText) {
       for (const x of window) {
         if (!x.explicit) continue;
@@ -1888,7 +1929,9 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       const m = metaOf(at.c, at.doc);
       if (!seen.has(id) && !seen.has(m.id)) {
         const hit = ranks[at.c]!.ranked.find(r => r.doc === at.doc);
-        admit({ ...at, score: hit?.score ?? 0, ratio: hit?.ratio ?? 0, id: m.id, explicit: false, picked: true });
+        const cand = { ...at, score: hit?.score ?? 0, ratio: hit?.ratio ?? 0, id: m.id };
+        if (!checkApplicabilityForCandidate(cand, true)) continue;
+        admit({ ...cand, explicit: false, picked: true });
       }
     }
     if (pick && window.length === 0 && pick.ids.length === 0) return finish({ ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match' }, { tokens: 0, suggested: [], resuggested: [] });
@@ -1954,43 +1997,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       }
       check();
 
-      // Evaluate Check A & Check B inside the sorted lexEntries admission loop (BEFORE kEff capping & dedupe).
-      const checkApplicabilityForItem = (item: LexEntry): boolean => {
-        if (!appActive) return true;
-        const appEntry = appEntryOf(item.c, item.id);
-        if (!appEntry) return true;
-        const dk = `${item.c}:${item.doc}`;
-        const r = ranks[item.c]!;
-        const gsPre = r.gateStats(item.doc);
-        const directHit = r.nameHits.has(item.doc) || gsPre.nameOrTrigger;
-        const weakBodyOnlyHit = !directHit && gsPre.bodyOnly && gsPre.directMatches <= 1;
-        const ev = evaluateSkillApplicability(appEntry, scoredText, {
-          explicit: false,
-          directNameOrTriggerHit: directHit,
-          weakBodyOnlyHit,
-          userSkipChecks,
-        });
-        if (ev.failureMode) fmByDoc.set(dk, ev.failureMode);
-        if (!ev.vetoed) return true;
-        const gs = r.gateStats(item.doc);
-        const wouldPassGate = Boolean(
-          item.rescued
-          || (cos[item.c] ? near(item) : passesLexicalGate(item.c, item.ratio, r.ngramSimOf(item.doc), r.nDirect, gs.directMatches, gs.bodyOnly, gs.nameHit)),
-        );
-        if (wouldPassGate) hadGatePassingVeto = true;
-        const veto: ApplicabilityVeto = {
-          id: displayPluginSkillId(metaOf(item.c, item.doc)),
-          catalog: loaded[item.c]!.name,
-          reason: ev.vetoReason!,
-          ...(ev.vetoMatched?.length ? { matched: ev.vetoMatched } : {}),
-          score: round4(item.score),
-        };
-        if (!vetoByDoc.has(dk)) {
-          vetoByDoc.set(dk, veto);
-          if (vetoes.length < 16) vetoes.push(veto);
-        }
-        return false;
-      };
+      const checkApplicabilityForItem = (item: LexEntry): boolean => checkApplicabilityForCandidate(item, false);
 
       if (!hasVectors) {
         for (const item of lexEntries) {

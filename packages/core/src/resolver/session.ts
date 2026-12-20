@@ -94,6 +94,8 @@ export interface SessionState {
   hinted_sets?: string[];
   /** Bounded active-task continuity state (omitted when absent or cleared). */
   active_task?: ActiveTaskState;
+  /** Monotonic compare-and-set revision counter for active_task mutations (omitted when 0). */
+  active_task_rev?: number;
 }
 
 export const freshState = (): SessionState => ({ v: 1, turn: 0, spent: 0, last: {}, again: {} });
@@ -134,6 +136,8 @@ export interface TurnDelta {
   hinted_set?: string;
   /** Active-task continuity state update (null explicitly clears active_task). */
   active_task?: ActiveTaskState | null;
+  /** Expected active_task_rev observed when computing active_task; mismatches skip the stale active_task write under lease. */
+  expected_active_task_rev?: number;
 }
 
 const MAX_ACTIVATED_CONTEXTS = 64;
@@ -176,8 +180,8 @@ function sanitizeActiveTask(raw: unknown): ActiveTaskState | undefined {
   };
 }
 
-function applicabilitySessionOf(s: { checks_seen?: unknown; checks_resurfaced?: unknown; hinted_sets?: unknown; active_task?: unknown }): Pick<SessionState, 'checks_seen' | 'checks_resurfaced' | 'hinted_sets' | 'active_task'> {
-  const out: Pick<SessionState, 'checks_seen' | 'checks_resurfaced' | 'hinted_sets' | 'active_task'> = {};
+function applicabilitySessionOf(s: { checks_seen?: unknown; checks_resurfaced?: unknown; hinted_sets?: unknown; active_task?: unknown; active_task_rev?: unknown }): Pick<SessionState, 'checks_seen' | 'checks_resurfaced' | 'hinted_sets' | 'active_task' | 'active_task_rev'> {
+  const out: Pick<SessionState, 'checks_seen' | 'checks_resurfaced' | 'hinted_sets' | 'active_task' | 'active_task_rev'> = {};
   if (s.checks_seen && typeof s.checks_seen === 'object' && !Array.isArray(s.checks_seen)) {
     const clean: Record<string, string[]> = {};
     let count = 0;
@@ -197,6 +201,9 @@ function applicabilitySessionOf(s: { checks_seen?: unknown; checks_resurfaced?: 
   }
   const activeTask = sanitizeActiveTask(s.active_task);
   if (activeTask) out.active_task = activeTask;
+  if (typeof s.active_task_rev === 'number' && Number.isSafeInteger(s.active_task_rev) && s.active_task_rev > 0) {
+    out.active_task_rev = s.active_task_rev;
+  }
   return out;
 }
 
@@ -366,11 +373,21 @@ function applyDelta(s: SessionState, delta: TurnDelta): SessionState {
     const sets = (s.hinted_sets ??= []);
     if (!sets.includes(delta.hinted_set) && sets.length < 32) sets.push(delta.hinted_set);
   }
-  if (delta.active_task === null) {
-    delete s.active_task;
-  } else if (delta.active_task !== undefined) {
-    const cleanTask = sanitizeActiveTask(delta.active_task);
-    if (cleanTask) s.active_task = cleanTask;
+  if (delta.active_task !== undefined) {
+    const currentRev = s.active_task_rev ?? 0;
+    const revMatches = delta.expected_active_task_rev === undefined || delta.expected_active_task_rev === currentRev;
+    if (revMatches) {
+      if (delta.active_task === null) {
+        delete s.active_task;
+        s.active_task_rev = currentRev + 1;
+      } else {
+        const cleanTask = sanitizeActiveTask(delta.active_task);
+        if (cleanTask) {
+          s.active_task = cleanTask;
+          s.active_task_rev = currentRev + 1;
+        }
+      }
+    }
   }
   if (delta.picker_cache) s.picker_cache = delta.picker_cache;
   if (delta.history !== undefined) s.history = delta.history;
@@ -409,9 +426,10 @@ export async function setSessionActiveTaskStatus(
   try {
     const cur = loadSession(home, key);
     if (!cur.active_task) return false;
+    const expectedRev = cur.active_task_rev ?? 0;
     const next = status === 'cancelled'
-      ? applyDelta(cur, { tokens: 0, suggested: [], resuggested: [], activationOnly: true, reset: false, active_task: null })
-      : applyDelta(cur, { tokens: 0, suggested: [], resuggested: [], activationOnly: true, reset: false, active_task: { ...cur.active_task, status: 'paused', updated_at: now } });
+      ? applyDelta(cur, { tokens: 0, suggested: [], resuggested: [], activationOnly: true, reset: false, active_task: null, expected_active_task_rev: expectedRev })
+      : applyDelta(cur, { tokens: 0, suggested: [], resuggested: [], activationOnly: true, reset: false, active_task: { ...cur.active_task, status: 'paused', updated_at: now }, expected_active_task_rev: expectedRev });
     writeFileDurable(p, JSON.stringify(next));
     return true;
   } finally {
@@ -453,7 +471,7 @@ export async function confirmSessionTaskRead(
       updated_at: now,
       ...(opts.guardrails?.length && !task.guardrails?.length ? { guardrails: opts.guardrails } : {}),
     };
-    const next = applyDelta(cur, { tokens: 0, suggested: [], resuggested: [], activationOnly: true, reset: false, active_task: nextTask });
+    const next = applyDelta(cur, { tokens: 0, suggested: [], resuggested: [], activationOnly: true, reset: false, active_task: nextTask, expected_active_task_rev: cur.active_task_rev ?? 0 });
     writeFileDurable(p, JSON.stringify(next));
     return true;
   } finally {

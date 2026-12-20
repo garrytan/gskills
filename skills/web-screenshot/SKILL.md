@@ -55,6 +55,22 @@ credentials:
     optional: true
     via: direct
     env_fallback: XAI_API_KEY
+failure_modes:
+  - id: headless-url-capture
+    invariant: "Capture readable headless PNG of a live URL and verify clarity"
+    signals:
+      - "screenshot"
+      - "webpage"
+      - "public dashboard"
+      - "headless"
+      - "capture"
+      - "url"
+anti_triggers:
+  - "iphone screenshot"
+  - "macos screenshot"
+  - "screen recording"
+  - "video screenshot"
+  - "terminal screenshot"
 ---
 
 # Web screenshot: capture, check, retake

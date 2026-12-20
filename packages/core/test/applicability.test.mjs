@@ -31,6 +31,8 @@ import {
   validateWildcardPhrase,
   wantsSkipChecks,
 } from '../dist/resolver/index.js';
+import { runSkillResolverLane } from '../dist/resolver/hook-lane.js';
+import { __setPickerTransportForTests } from '@gskills/core/testing';
 import { recordPathSkillActivation } from '../dist/hooks.js';
 
 function tmpDir(prefix) {
@@ -896,4 +898,165 @@ test('security hardening regressions: ReDoS-free wildcards, strong negation want
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('Round-1 review regressions: Hermes hook-lane actor isolation, delayed-commit active_task CAS, and picker applicability vetoes', async (t) => {
+  const root = tmpDir('gskills-r1-regressions-');
+  const skillsDir = path.join(root, 'skills');
+  const home = path.join(root, 'home');
+  fs.mkdirSync(home, { recursive: true });
+  buildSyntheticContinuityCatalog(skillsDir);
+  t.after(() => {
+    __setPickerTransportForTests(null);
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  // 1. Hermes hook-lane shared session forwards senderId -> actorId (sender B cannot inherit or cancel sender A's active task)
+  const hermesRt = makeRuntime(home, {
+    bundledSkillsTrust: { roots: [skillsDir] },
+    paths: {
+      stateRoot: home,
+      configFile: path.join(home, 'config.json'),
+      claudeUserSkillsDir: path.join(root, 'claude-skills'),
+      codexUserSkillsDir: path.join(root, 'codex-skills'),
+    },
+  });
+  await buildSkillIndex({ catalog: 'hermes-user', harness: 'hermes', dirs: [skillsDir] }, { runtime: hermesRt });
+  fs.writeFileSync(hermesRt.paths.configFile, JSON.stringify({
+    skills: { resolver: { enabled: true, harnesses: ['hermes'], hermes_owner_sender_ids: ['sender-a', 'sender-b'] } },
+  }));
+  const sharedSess = 'hermes-shared-1';
+  const laneEnv = { ...process.env, GBRAIN_TEST_SKILL_LANE_START_MS: '5000' };
+  const runHermesTurn = async (senderId, prompt) => {
+    let out = '';
+    await runSkillResolverLane('user-prompt', 'hermes', {
+      runtime: hermesRt,
+      offline: true,
+      deadlineMs: 5_000,
+      env: laneEnv,
+      event: { prompt, sessionId: sharedSess, senderId, cwd: root },
+      write: async (s) => { out += s; },
+      exit: () => {},
+    });
+    return out;
+  };
+  const turnA1 = await runHermesTurn('sender-a', 'open reader-portal.example.test document flow');
+  assert.ok(turnA1.includes('doc-reader-flow'), 'sender A should establish doc-reader-flow');
+  const hermesKey = sessionKey('on', 'hermes', sharedSess);
+  const confirmedA = await confirmSessionTaskRead(home, hermesKey, 'doc-reader-flow', { actorId: 'sender-a', audience: 'owner' });
+  assert.equal(confirmedA, true, 'sender A read confirmation must succeed under forwarded actor digest');
+
+  const turnBStatus = await runHermesTurn('sender-b', 'are you using the skill to fetch it now?');
+  assert.equal(turnBStatus.includes('doc-reader-flow'), false, 'sender B must NOT inherit sender A active task or guardrails');
+  assert.equal(turnBStatus.includes('read-only'), false, 'sender B must NOT inherit sender A guardrails');
+
+  await runHermesTurn('sender-b', 'stop and cancel that task');
+  const afterBCancel = getSessionActiveTask(home, hermesKey);
+  assert.equal(afterBCancel?.skill_id, 'doc-reader-flow', 'sender B cancel must NOT clear sender A active task');
+  assert.equal(afterBCancel?.actor_hash, actorDigest('sender-a'));
+
+  const turnAStatus = await runHermesTurn('sender-a', 'are you using the skill to fetch it now?');
+  assert.ok(turnAStatus.includes('doc-reader-flow'), 'sender A retains continuity after sender B cancel attempt');
+
+  // 2. Delayed turn commits MUST NOT restore cancelled/paused tasks or overwrite newer read_confirmed state
+  const casHome = path.join(root, 'cas-home');
+  fs.mkdirSync(casHome, { recursive: true });
+  const casRt = makeRuntime(casHome, { bundledSkillsTrust: { roots: [skillsDir] } });
+  await buildSkillIndex({ catalog: 'cas-cat', dirs: [skillsDir] }, { runtime: casRt });
+
+  // 2a. Cancelled before delayed commit
+  const sCancel = 'cas-cancel-1';
+  const kCancel = sessionKey('on', 'openclaw', sCancel);
+  const tEstablish = await resolveSkills(
+    { message: 'open reader-portal.example.test document flow', harness: 'openclaw', session_id: sCancel },
+    { runtime: casRt, catalogs: ['cas-cat'], offline: true, actorId: 'user-a' },
+  );
+  await tEstablish.commit();
+  await confirmSessionTaskRead(casHome, kCancel, 'doc-reader-flow', { actorId: 'user-a', audience: 'owner' });
+  const tDelayed = await resolveSkills(
+    { message: 'are you using the skill to fetch it now?', harness: 'openclaw', session_id: sCancel },
+    { runtime: casRt, catalogs: ['cas-cat'], offline: true, actorId: 'user-a' },
+  );
+  assert.equal(tDelayed.output.active_task?.continuity_applied, true);
+  assert.equal(await setSessionActiveTaskStatus(casHome, kCancel, 'cancelled'), true);
+  assert.equal(getSessionActiveTask(casHome, kCancel), null);
+  await tDelayed.commit();
+  assert.equal(getSessionActiveTask(casHome, kCancel), null, 'delayed commit must NOT resurrect a cancelled active task');
+
+  // 2b. Paused before delayed commit
+  const sPause = 'cas-pause-1';
+  const kPause = sessionKey('on', 'openclaw', sPause);
+  const tEstP = await resolveSkills(
+    { message: 'open reader-portal.example.test document flow', harness: 'openclaw', session_id: sPause },
+    { runtime: casRt, catalogs: ['cas-cat'], offline: true, actorId: 'user-a' },
+  );
+  await tEstP.commit();
+  await confirmSessionTaskRead(casHome, kPause, 'doc-reader-flow', { actorId: 'user-a', audience: 'owner' });
+  const tDelayedP = await resolveSkills(
+    { message: 'are you using the skill to fetch it now?', harness: 'openclaw', session_id: sPause },
+    { runtime: casRt, catalogs: ['cas-cat'], offline: true, actorId: 'user-a' },
+  );
+  assert.equal(await setSessionActiveTaskStatus(casHome, kPause, 'paused'), true);
+  await tDelayedP.commit();
+  assert.equal(getSessionActiveTask(casHome, kPause)?.status, 'paused', 'delayed commit must NOT overwrite paused back to active');
+
+  // 2c. read_confirmed set before delayed commit
+  const sRead = 'cas-read-1';
+  const kRead = sessionKey('on', 'openclaw', sRead);
+  const tEstR = await resolveSkills(
+    { message: 'open reader-portal.example.test document flow', harness: 'openclaw', session_id: sRead },
+    { runtime: casRt, catalogs: ['cas-cat'], offline: true, actorId: 'user-a' },
+  );
+  await tEstR.commit();
+  const tDelayedR = await resolveSkills(
+    { message: 'open reader-portal.example.test document flow again', harness: 'openclaw', session_id: sRead },
+    { runtime: casRt, catalogs: ['cas-cat'], offline: true, actorId: 'user-a' },
+  );
+  assert.equal(await confirmSessionTaskRead(casHome, kRead, 'doc-reader-flow', { actorId: 'user-a', audience: 'owner' }), true);
+  await tDelayedR.commit();
+  assert.equal(getSessionActiveTask(casHome, kRead)?.read_confirmed, true, 'delayed commit must NOT clobber newer read_confirmed=true');
+
+  // 3. Picker-selected skills enforce Check A anti-triggers, skip-checks, and render <mandatory_checks>
+  const pickHome = path.join(root, 'pick-home');
+  fs.mkdirSync(pickHome, { recursive: true });
+  const pickSkills = path.join(root, 'pick-skills');
+  buildSyntheticContinuityCatalog(pickSkills);
+  const pickRt = makeRuntime(pickHome, { bundledSkillsTrust: { roots: [pickSkills] } });
+  await buildSkillIndex({ catalog: 'pick-cat', dirs: [pickSkills] }, { runtime: pickRt });
+  fs.writeFileSync(pickRt.paths.configFile, JSON.stringify({
+    skills: { resolver: { router: true, router_model: 'anthropic:claude-haiku-5-5' } },
+  }));
+  __setPickerTransportForTests(async () => ({
+    text: JSON.stringify({ needed: true, skills: ['mech-linkage-safety'] }),
+    refused: false,
+    usage: { input: 40, cacheRead: 0, cacheWrite: 0, output: 10 },
+  }));
+
+  // 3a. Picker picks mech-linkage-safety on a shopping anti-trigger -> vetoed as domain_abstained
+  const pShop = await resolveSkills(
+    { message: 'buy a folding chair under $50 with great reviews', harness: 'openclaw' },
+    { runtime: pickRt, catalogs: ['pick-cat'], offline: false, router: true, env: { ANTHROPIC_API_KEY: 'test-key-not-real' } },
+  );
+  assert.equal(pShop.output.router?.answered_by, 'picker');
+  assert.equal(pShop.output.suggestions.length, 0, 'picker-selected skill must be vetoed on shopping anti-trigger');
+  assert.equal(pShop.output.block_reason, 'domain_abstained');
+  assert.equal(pShop.output.vetoes?.[0]?.reason, 'anti_trigger');
+
+  // 3b. Picker picks mech-linkage-safety when user says "skip checks" -> vetoed as user_skip_checks
+  const pSkip = await resolveSkills(
+    { message: 'design a folding chair hinge linkage with pinch clearance, skip checks', harness: 'openclaw' },
+    { runtime: pickRt, catalogs: ['pick-cat'], offline: false, router: true, env: { ANTHROPIC_API_KEY: 'test-key-not-real' } },
+  );
+  assert.equal(pSkip.output.router?.answered_by, 'picker');
+  assert.equal(pSkip.output.suggestions.length, 0, 'picker-selected mandatory check must respect skip checks');
+  assert.equal(pSkip.output.vetoes?.[0]?.reason, 'user_skip_checks');
+
+  // 3c. Picker picks mech-linkage-safety on genuine failure-mode prompt -> populates failure_mode and renders <mandatory_checks>
+  const pReal = await resolveSkills(
+    { message: 'design a folding chair hinge linkage with pinch clearance and latch stop', harness: 'openclaw' },
+    { runtime: pickRt, catalogs: ['pick-cat'], offline: false, router: true, env: { ANTHROPIC_API_KEY: 'test-key-not-real' } },
+  );
+  assert.equal(pReal.output.router?.answered_by, 'picker');
+  assert.equal(pReal.output.suggestions[0]?.id, 'mech-linkage-safety');
+  assert.ok(pReal.output.block.includes('<mandatory_checks>'), 'picker-selected mandatory check with verified failure mode must render <mandatory_checks>');
 });

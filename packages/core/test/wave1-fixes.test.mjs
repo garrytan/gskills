@@ -397,7 +397,8 @@ test('Fix #4: skip Claude Code plugins disabled via project/local/managed settin
       cwd: subDir,
       runtime: host,
       offline: true,
-      env: { HOME: userHome, CLAUDE_MANAGED_SETTINGS_PATH: '' },
+      deadlineMs: 5_000,
+      env: { HOME: userHome, CLAUDE_MANAGED_SETTINGS_PATH: '', GBRAIN_TEST_SKILL_LANE_START_MS: '5000' },
       write: async (s) => { outs.push(s); },
       exit: () => {},
     });
@@ -410,7 +411,8 @@ test('Fix #4: skip Claude Code plugins disabled via project/local/managed settin
       cwd: subDir,
       runtime: host,
       offline: true,
-      env: { HOME: userHome, CLAUDE_MANAGED_SETTINGS_PATH: '' },
+      deadlineMs: 5_000,
+      env: { HOME: userHome, CLAUDE_MANAGED_SETTINGS_PATH: '', GBRAIN_TEST_SKILL_LANE_START_MS: '5000' },
       write: async (s) => { outs2.push(s); },
       exit: () => {},
     });
