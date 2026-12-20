@@ -2632,12 +2632,12 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           });
         }
       }
-      let rg = renderBlockGroups(exp.groups, { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, pathRouted, cap: advisoryCap });
+      let rg = renderBlockGroups(exp.groups, { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, pathRouted, cap: advisoryCap, canonicalPathBudget: appActive });
       if (mandatoryTokens === 0) {
         exhausted = budget === 0 || remaining === 0 || (exp.groups.length > 0 && rg.keptGroups === 0 && remaining < BLOCK_TOKEN_CAP);
         const namedGroups = exp.groups.filter(g => g.explicit);
         if (budget > 0 && rg.keptGroups === 0 && namedGroups.length > 0) {
-          rg = renderBlockGroups(namedGroups, { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, pathRouted, cap: BLOCK_TOKEN_CAP });
+          rg = renderBlockGroups(namedGroups, { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, pathRouted, cap: BLOCK_TOKEN_CAP, canonicalPathBudget: appActive });
         }
       }
       block = mandatoryBlock && rg.block ? `${mandatoryBlock}\n\n${rg.block}` : (mandatoryBlock || rg.block);
@@ -2729,12 +2729,12 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         return { id: displayPluginSkillId(m), name: m.name, summary: m.summary, ...(!vaulted && m.path ? { path: m.path } : {}), ...(isLes ? { rev: lDec.rev, ...(vaulted ? { vaulted: true } : {}) } : {}), namesOnly, ...(!namesOnly && m.hdocs?.length ? { hardeningDocs: m.hdocs } : {}), recordKey: `${x.c}:${x.doc}` };
       });
       let r = advisoryCap > 0 && lines.length > 0
-        ? renderBlock(lines, { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, pathRouted, cap: advisoryCap })
+        ? renderBlock(lines, { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, pathRouted, cap: advisoryCap, canonicalPathBudget: appActive })
         : { block: '', tokens: 0, kept: 0 };
       if (mandatoryTokens === 0) {
         exhausted = budget === 0 || remaining === 0 || (advisoryPicked.length > 0 && r.kept === 0 && remaining < BLOCK_TOKEN_CAP);
         const named = advisoryPicked.filter(x => x.explicit).length;
-        if (budget > 0 && r.kept === 0 && named > 0) r = renderBlock(lines.slice(0, named), { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, pathRouted, cap: BLOCK_TOKEN_CAP });
+        if (budget > 0 && r.kept === 0 && named > 0) r = renderBlock(lines.slice(0, named), { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, pathRouted, cap: BLOCK_TOKEN_CAP, canonicalPathBudget: appActive });
       }
       const kept = advisoryPicked.slice(0, r.kept);
       block = mandatoryBlock && r.block ? `${mandatoryBlock}\n\n${r.block}` : (mandatoryBlock || r.block);

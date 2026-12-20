@@ -280,7 +280,50 @@ function renderRealOpenclawCandidate(
   return null;
 }
 
-function fitOpenclawBlock(slice: readonly BlockLine[], load: string, target: number, cap: number, allowOverTarget: boolean): { block: string; tokens: number } | null {
+function fitLegacyOpenclawBlock(slice: readonly BlockLine[], load: string, target: number, cap: number, allowOverTarget: boolean): { block: string; tokens: number } | null {
+  const full = formatEnvelope(slice.map(l => suggestionLine(l, 'openclaw', OPENCLAW_SUMMARY_MAX_CHARS)), load, OPENCLAW_HEADER);
+  const fullTokens = estimateTokens(full);
+  if (fullTokens <= target) return { block: full, tokens: fullTokens };
+  const bare = formatEnvelope(slice.map(l => suggestionLine(l, 'openclaw', 0)), load, OPENCLAW_HEADER);
+  const bareTokens = estimateTokens(bare);
+  if (bareTokens <= target) {
+    if (!slice.some(l => !l.namesOnly && l.summary)) return { block: bare, tokens: bareTokens };
+    let lo = OPENCLAW_SUMMARY_MIN_CHARS;
+    let hi = OPENCLAW_SUMMARY_MAX_CHARS - 1;
+    let best: { block: string; tokens: number } | null = null;
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      const candidate = formatEnvelope(slice.map(l => suggestionLine(l, 'openclaw', mid)), load, OPENCLAW_HEADER);
+      const tokens = estimateTokens(candidate);
+      if (tokens <= target) { best = { block: candidate, tokens }; lo = mid + 1; }
+      else hi = mid - 1;
+    }
+    return best ?? { block: bare, tokens: bareTokens };
+  }
+  if (allowOverTarget) {
+    if (fullTokens <= cap) return { block: full, tokens: fullTokens };
+    if (bareTokens <= cap) {
+      if (!slice.some(l => !l.namesOnly && !l.compactDep && l.summary)) return { block: bare, tokens: bareTokens };
+      let lo = OPENCLAW_SUMMARY_MIN_CHARS;
+      let hi = OPENCLAW_SUMMARY_MAX_CHARS - 1;
+      let best: { block: string; tokens: number } | null = null;
+      while (lo <= hi) {
+        const mid = (lo + hi) >>> 1;
+        const candidate = formatEnvelope(slice.map(l => suggestionLine(l, 'openclaw', mid)), load, OPENCLAW_HEADER);
+        const tokens = estimateTokens(candidate);
+        if (tokens <= cap) { best = { block: candidate, tokens }; lo = mid + 1; }
+        else hi = mid - 1;
+      }
+      return best ?? { block: bare, tokens: bareTokens };
+    }
+  }
+  return null;
+}
+
+function fitOpenclawBlock(slice: readonly BlockLine[], load: string, target: number, cap: number, allowOverTarget: boolean, canonicalPathBudget: boolean = true): { block: string; tokens: number } | null {
+  if (!canonicalPathBudget) {
+    return fitLegacyOpenclawBlock(slice, load, target, cap, allowOverTarget);
+  }
   const budgetSlice = normalizeBlockLinesForOpenclawBudget(slice);
   const fullBudget = formatEnvelope(budgetSlice.map(l => suggestionLine(l, 'openclaw', OPENCLAW_SUMMARY_MAX_CHARS)), load, OPENCLAW_HEADER);
   const fullBudgetTokens = estimateTokens(fullBudget);
@@ -318,14 +361,15 @@ function fitOpenclawBlock(slice: readonly BlockLine[], load: string, target: num
 /** Render whole lines into a block of at most `cap` tokens; kept = how many suggestions fit. */
 export function renderBlock(
   lines: readonly BlockLine[],
-  opts: { harness?: string; loadHint?: string; readRoot?: string; pathRouted?: boolean; cap: number },
+  opts: { harness?: string; loadHint?: string; readRoot?: string; pathRouted?: boolean; cap: number; canonicalPathBudget?: boolean },
 ): { block: string; tokens: number; kept: number } {
   if (opts.harness === 'openclaw') {
     const target = Math.min(opts.cap, OPENCLAW_BLOCK_TOKEN_TARGET);
+    const canonicalPathBudget = opts.canonicalPathBudget ?? true;
     for (let kept = lines.length; kept > 0; kept--) {
       const slice = lines.slice(0, kept);
       const load = withSkillDirFooter(loadLine(opts.harness, opts.loadHint, { readRoot: opts.readRoot, paths: slice.map(l => (l.vaulted ? undefined : l.path)), pathRouted: opts.pathRouted, hasVaultedLesson: slice.some(l => Boolean(l.vaulted)), hasPathSkill: slice.some(l => lineShowsPath(l, opts.harness, opts.pathRouted)) }), slice, opts);
-      const fit = fitOpenclawBlock(slice, load, target, opts.cap, kept === 1);
+      const fit = fitOpenclawBlock(slice, load, target, opts.cap, kept === 1, canonicalPathBudget);
       if (fit) return { ...fit, kept };
     }
     return { block: '', tokens: 0, kept: 0 };
@@ -438,12 +482,13 @@ export interface RenderGroupsResult {
  */
 export function renderBlockGroups(
   groups: readonly BlockGroup[],
-  opts: { harness?: string; loadHint?: string; readRoot?: string; pathRouted?: boolean; cap: number },
+  opts: { harness?: string; loadHint?: string; readRoot?: string; pathRouted?: boolean; cap: number; canonicalPathBudget?: boolean },
 ): RenderGroupsResult {
   if (groups.length === 0 || opts.cap <= 0) {
     return { block: '', tokens: 0, keptGroups: 0, keptLines: [], evictedPrimaries: groups.map(g => g.primary.id), droppedOptionalIds: [], blockCapDeferredPrimaries: [] };
   }
   const isOpenclaw = opts.harness === 'openclaw';
+  const canonicalPathBudget = opts.canonicalPathBudget ?? true;
   const target = Math.min(opts.cap, OPENCLAW_BLOCK_TOKEN_TARGET);
   const lineOpts = opts.pathRouted ? { includePath: true } : undefined;
 
@@ -476,7 +521,7 @@ export function renderBlockGroups(
       const { lines, droppedOptionalIds } = flattenBlockGroups(sub, withOpt);
       const load = composedLoadLine(lines, opts);
       const fit = isOpenclaw
-        ? fitOpenclawBlock(lines, load, target, opts.cap, keptGroups === 1)
+        ? fitOpenclawBlock(lines, load, target, opts.cap, keptGroups === 1, canonicalPathBudget)
         : (protectPrimaryCompose ? tryFitNonOpenclawFull(lines, load) : tryFitNonOpenclaw(lines, load));
       if (fit) {
         return {
@@ -527,7 +572,7 @@ export function renderBlockGroups(
     };
     const load = composedLoadLine([deferredLine], opts);
     const fit = isOpenclaw
-      ? fitOpenclawBlock([deferredLine], load, target, opts.cap, true)
+      ? fitOpenclawBlock([deferredLine], load, target, opts.cap, true, canonicalPathBudget)
       : tryFitNonOpenclaw([deferredLine], load);
     if (fit) {
       return {

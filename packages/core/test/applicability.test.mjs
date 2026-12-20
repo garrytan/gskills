@@ -2028,3 +2028,138 @@ test('Unified open-subject status continuity, persistent session-constraint carr
   await tp2.commit();
 });
 
+test('PR 3a Round-1 review regressions: rejected skill lists stay intact, subjectless negative preferences abstain, and deep-root applicability=off restores legacy OpenClaw rendering', async (t) => {
+  const tmp = tmpDir('app-r1-reg-');
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  const skillsDir = path.join(tmp, 'skills');
+  const deepSkillsDir = path.join(tmp, 'very-deep-enterprise-workspace-segment-alpha', 'nested-runner-root-beta', 'skills');
+  const skillDocs = [
+    ['qr-code', `---
+name: qr-code
+description: Generate QR codes from URLs or text strings.
+triggers:
+  - generate a QR code
+  - make QR code
+---
+# QR Code
+`],
+    ['render-pdf', `---
+name: render-pdf
+description: Render documents and HTML reports into clean PDF files.
+triggers:
+  - render a PDF
+  - render pdf report
+---
+# Render PDF
+`],
+    ['slide-deck', `---
+name: slide-deck
+description: Create presentation slide decks and pitch presentations.
+triggers:
+  - create slide deck
+  - build presentation
+---
+# Slide Deck
+`],
+    ['excalidraw', `---
+name: excalidraw
+description: Draw clean architecture diagrams and flowcharts in Excalidraw.
+triggers:
+  - draw architecture diagram
+  - make excalidraw diagram
+---
+# Excalidraw
+`],
+  ];
+  for (const dir of [skillsDir, deepSkillsDir]) {
+    for (const [slug, doc] of skillDocs) writeSkill(dir, slug, doc);
+  }
+
+  const stateNormal = path.join(tmp, 'state-normal');
+  const stateDeep = path.join(tmp, 'state-deep');
+  await buildSkillIndex({ catalog: 'gskills', harness: 'openclaw', dirs: [skillsDir] }, { runtime: makeRuntime(stateNormal) });
+  await buildSkillIndex({ catalog: 'gskills', harness: 'openclaw', dirs: [deepSkillsDir] }, { runtime: makeRuntime(stateDeep) });
+
+  const optsNormal = {
+    catalogs: ['gskills'],
+    runtime: makeRuntime(stateNormal),
+    offline: true,
+    topK: 4,
+    applicabilityLayer: 'on',
+  };
+
+  // 1. Hyphenated slugs in comma-separated rejected lists must NOT split into positive imperatives
+  const listStrip = stripContrastiveNonActionClauses('We decided against using qr-code, render-pdf, and slide-deck.');
+  assert.equal(listStrip.text, '', 'comma-separated rejected skill list must strip in full');
+  const listTurn = await resolveSkills(
+    { message: 'We decided against using qr-code, render-pdf, and slide-deck.', harness: 'openclaw', session_id: 'r1-list-1' },
+    optsNormal,
+  );
+  assert.deepEqual(listTurn.output.suggestions, [], 'rejected skill list must not leak render-pdf via comma split');
+  assert.equal(listTurn.output.block, '');
+  assert.equal(listTurn.output.no_skill, true);
+
+  // Positive replacement after comma must still survive
+  const replTurn = await resolveSkills(
+    { message: 'We decided against using qr-code, draw an architecture diagram in excalidraw instead.', harness: 'openclaw', session_id: 'r1-list-2' },
+    optsNormal,
+  );
+  assert.ok(replTurn.output.suggestions.some(s => s.id === 'excalidraw'), 'positive replacement clause must survive');
+  assert.ok(!replTurn.output.suggestions.some(s => s.id === 'qr-code'), 'rejected skill must stay suppressed');
+
+  // 2. Subjectless negative preferences must abstain cleanly end-to-end (including $slug mentions)
+  for (const [idx, msg] of [
+    'Prefer not to use $render-pdf today.',
+    'Would rather not use $render-pdf right now.',
+    'Rather not render a PDF today.',
+    'No longer need to use $render-pdf.',
+    'Not interested in using $render-pdf.',
+    'Not looking to run $render-pdf today.',
+  ].entries()) {
+    assert.equal(stripContrastiveNonActionClauses(msg).text, '', `subjectless negative preference must strip: ${msg}`);
+    const res = await resolveSkills(
+      { message: msg, harness: 'openclaw', session_id: `r1-subj-${idx}` },
+      optsNormal,
+    );
+    assert.deepEqual(res.output.suggestions, [], `subjectless negative preference must abstain: ${msg}`);
+    assert.equal(res.output.block, '');
+    assert.equal(res.output.no_skill, true);
+  }
+  const subjRepl = await resolveSkills(
+    { message: 'Prefer not to use $render-pdf today, use $excalidraw instead.', harness: 'openclaw', session_id: 'r1-subj-repl' },
+    optsNormal,
+  );
+  assert.ok(subjRepl.output.suggestions.some(s => s.id === 'excalidraw'), 'subjectless rejection + positive replacement must select replacement');
+  assert.ok(!subjRepl.output.suggestions.some(s => s.id === 'render-pdf'), 'subjectless rejected skill must remain prohibited');
+
+  // 3. Deep-root OpenClaw rendering with applicabilityLayer='off' restores legacy target-only budgeting
+  const deepLines = [
+    { id: 'qr-code', name: 'qr-code', summary: 'Generate QR codes from URLs or text strings.', path: path.join(deepSkillsDir, 'qr-code', 'SKILL.md') },
+    { id: 'render-pdf', name: 'render-pdf', summary: 'Render documents and HTML reports into clean PDF files.', path: path.join(deepSkillsDir, 'render-pdf', 'SKILL.md') },
+    { id: 'slide-deck', name: 'slide-deck', summary: 'Create presentation slide decks and pitch presentations.', path: path.join(deepSkillsDir, 'slide-deck', 'SKILL.md') },
+    { id: 'excalidraw', name: 'excalidraw', summary: 'Draw clean architecture diagrams and flowcharts in Excalidraw.', path: path.join(deepSkillsDir, 'excalidraw', 'SKILL.md') },
+  ];
+  const deepOn = renderBlock(deepLines, { harness: 'openclaw', cap: 400, canonicalPathBudget: true });
+  const deepOff = renderBlock(deepLines, { harness: 'openclaw', cap: 400, canonicalPathBudget: false });
+  assert.equal(deepOn.kept, 4, 'canonicalPathBudget=true admits all 4 skills on deep root');
+  assert.ok(deepOff.kept < 4, 'canonicalPathBudget=false preserves legacy target-only cutoff on deep root');
+  assert.ok(deepOff.tokens <= 148 || deepOff.kept === 1, 'legacy off renderer never spills multi-line blocks past 148-tok target');
+
+  // End-to-end deep-root resolveSkills comparison: on vs off
+  const multiPrompt = 'Generate a QR code, render a PDF, create a slide deck, and draw an architecture diagram in excalidraw';
+  const e2eOn = await resolveSkills(
+    { message: multiPrompt, harness: 'openclaw', session_id: 'r1-deep-on' },
+    { catalogs: ['gskills'], runtime: makeRuntime(stateDeep), offline: true, topK: 4, applicabilityLayer: 'on' },
+  );
+  const e2eOff = await resolveSkills(
+    { message: multiPrompt, harness: 'openclaw', session_id: 'r1-deep-off' },
+    { catalogs: ['gskills'], runtime: makeRuntime(stateDeep), offline: true, topK: 4, applicabilityLayer: 'off' },
+  );
+  assert.equal(e2eOn.output.suggestions.length, 4, 'applicability=on admits all 4 skills on deep root');
+  assert.ok(
+    e2eOff.output.suggestions.length < e2eOn.output.suggestions.length && e2eOff.output.block_tokens <= 148,
+    `applicability=off must preserve legacy real-path target budget on deep root (got kept=${e2eOff.output.suggestions.length}, tokens=${e2eOff.output.block_tokens})`,
+  );
+});
+

@@ -1462,7 +1462,7 @@ const OBSERVATIONAL_POSTURE_RE = /\b(?:(?:purely|merely|simply)\s+(?:noting|obse
 // reporting what someone else said/did rather than asking to execute a workflow).
 const REPORTED_SPEECH_LEAD_RE = /^(?:(?:my|our|a|an|the|this|that)\s+(?:[a-z][a-z'-]*\s+){0,2}(?:colleague|coworker|manager|boss|friend|teammate|client|customer|professor|teacher|partner|instructor|mentor|advisor|adviser|analyst|reviewer|auditor|editor|reporter|journalist|writer|author|speaker|presenter|lecturer|panelist|host|guest|commentator|narrator|interviewee|researcher|scientist|engineer|architect|consultant|vendor|article|blog(?:\s+post)?|post|book|paper|essay|report|memo|newsletter|email|thread|ticket|comment|podcast|video|documentary|talk|lecture|keynote|interview|episode|webinar|presentation|panel)(?:\s+(?:author|writer|host|speaker|guest|presenter|narrator|commentator|creator|producer|editor|reviewer|panelist))?|someone|somebody|they|he|she)\s+(?:said|told\s+(?:me|us)|mentioned|noted|remarked|observed|commented|stated|reported|explained|asked\s+(?:me\s+|us\s+)?(?:if|whether|about)|wrote|claimed|argued|contended|asserted|suggested|recommended|quoted|cited|described|recalled|used|ran|tried)\b/i;
 
-const POSITIVE_TASK_IMPERATIVE_VERBS = 'run|execute|deploy|build|create|generate|write|make|fix|audit|review|check|verify|test|update|patch|refactor|export|render|sync|archive|extract|debug|inspect|analy[sz]e|design|calculate|compute|draft|summari[sz]e|compare|convert|format|send|start|open|use|call|invoke|publish|release|ship|install|configure|migrate|rollback|trace|diagnose|investigate|scrape|crawl|transcribe|parse|plot|chart|benchmark|measure|evaluate|find|search|list|show|explain|read|scan|look|save|keep|preserve|capture|restore|recover|collect|gather|pull|fetch|import|ingest|file|group|sort|filter|mark|tag|label|split|merge|add|remove|delete|clean|prune|trim|rewrite|edit|prepare|turn';
+const POSITIVE_TASK_IMPERATIVE_VERBS = 'run|execute|deploy|build|create|generate|write|make|fix|audit|review|check|verify|test|update|patch|refactor|export|render|sync|archive|extract|debug|inspect|analy[sz]e|design|calculate|compute|draft|summari[sz]e|compare|convert|format|send|start|open|use|call|invoke|publish|release|ship|install|configure|migrate|rollback|trace|diagnose|investigate|scrape|crawl|transcribe|parse|draw|sketch|diagram|plot|chart|benchmark|measure|evaluate|find|search|list|show|explain|read|scan|look|save|keep|preserve|capture|restore|recover|collect|gather|pull|fetch|import|ingest|file|group|sort|filter|mark|tag|label|split|merge|add|remove|delete|clean|prune|trim|rewrite|edit|prepare|turn';
 
 // Leading positive task imperative (prevents observational or non-action clauses from hijacking qualified positive requests).
 const LEADING_TASK_IMPERATIVE_RE = new RegExp(`^(?:please\\s+|just\\s+|only\\s+)?(?:${POSITIVE_TASK_IMPERATIVE_VERBS})\\b`, 'i');
@@ -1537,7 +1537,8 @@ const OPEN_SUBJECT_NP = "(?:[a-z][a-z0-9'’-]*\\s+){0,4}(?!(?:the|a|an|this|tha
 const CONTRASTIVE_REJECTION_CLAUSE_RE = new RegExp(
   '^(?:'
   + '(?:' + OPEN_SUBJECT_NP + '\\s+)?(?:(?:has|have|had)\\s+)?(?:already\\s+)?(?:decided\\s+against|ruled\\s+out|opted\\s+out\\s+of|backed\\s+out\\s+of|passed\\s+on|shelved|scrapped|tabled|rejected|declined|cancell?ed|called\\s+off|pulled\\s+the\\s+plug\\s+on|walked\\s+away\\s+from|moved\\s+away\\s+from|dropped\\s+plans?\\s+(?:for|to)|killed\\s+plans?\\s+(?:for|to))\\s+\\S'
-  + "|(?:we|i|they|you|" + OPEN_SUBJECT_NP + ")(?:(?:\\s+would|['’]d)\\s+rather\\s+not|\\s+prefer(?:s)?\\s+not\\s+to|\\s+(?:do\\s+not|does\\s+not|don['’]t|doesn['’]t|no\\s+longer)\\s+(?:want|need|intend|plan)\\s+to|(?:\\s+(?:am|are|is)|['’](?:m|re|s))\\s+not\\s+(?:interested\\s+in|looking\\s+(?:to|for)|asking\\s+(?:you\\s+)?(?:to|for)|planning\\s+(?:to|on)|going\\s+to|trying\\s+to))\\s+\\S"
+  + "|(?:(?:we|i|they|you|" + OPEN_SUBJECT_NP + ")(?:(?:\\s+would|['’]d)\\s+rather\\s+not|\\s+prefer(?:s)?\\s+not\\s+to|\\s+(?:do\\s+not|does\\s+not|don['’]t|doesn['’]t|no\\s+longer)\\s+(?:want|need|intend|plan)\\s+to|(?:\\s+(?:am|are|is)|['’](?:m|re|s))\\s+not\\s+(?:interested\\s+in|looking\\s+(?:to|for)|asking\\s+(?:you\\s+)?(?:to|for)|planning\\s+(?:to|on)|going\\s+to|trying\\s+to))"
+  + "|(?:(?:would\\s+)?rather\\s+not|prefer\\s+not\\s+to|(?:do\\s+not|don['’]t|no\\s+longer)\\s+(?:want|need|intend|plan)\\s+to|(?:(?:am|are|is)\\s+)?not\\s+(?:interested\\s+in|looking\\s+(?:to|for)|asking\\s+(?:you\\s+)?(?:to|for)|planning\\s+(?:to|on)|going\\s+to|trying\\s+to)))\\s+\\S"
   + '|(?:never\\s+mind|forget\\s+about|no\\s+thanks\\s+on|pass\\s+on)\\s+\\S'
   + '|(?:' + OPEN_SUBJECT_NP + '\\s+)(?:was|were|is|are|has\\s+been|have\\s+been|had\\s+been|got)\\s+(?:already\\s+)?(?:shelved|scrapped|tabled|rejected|declined|cancell?ed|called\\s+off|postponed|deferred|abandoned|(?:completed|finished|handled|done|delivered|owned|taken\\s+care\\s+of)\\s+by)\\b'
   + '|(?!(?:a|an)\\s+already\\b)(?:' + OPEN_SUBJECT_NP + '\\s+)(?:(?:has|have|had)\\s+)?already\\s+(?:completed|finished|handled|delivered|done|taken\\s+care\\s+of)\\s+\\S'
@@ -1558,12 +1559,14 @@ const EXTERNAL_OWNERSHIP_CLAUSE_RE = new RegExp(
 
 // Comma split trigger: only split on a comma when the right side clearly opens an independent
 // deferral/prohibitive/rejection clause or a positive imperative/contrastive clause.
+// Require whitespace + non-conjunction argument after imperative verbs so hyphenated slugs
+// (e.g. "qr-code, render-pdf, and slide-deck") and bare list nouns stay attached to the rejection.
 const COMMA_CLAUSE_SPLIT_RE = new RegExp(
   ',\\s+(?=(?:(?:and|but|so|then)\\s+)?(?:'
-  + '(?:please\\s+|just\\s+|only\\s+)?(?:' + POSITIVE_TASK_IMPERATIVE_VERBS + ')\\b'
-  + '|instead\\b'
-  + '|hold\\s+off\\b|postpone\\b|defer\\b|skip\\b|avoid\\b|refrain\\b|do\\s+not\\b|don[\'’]t\\b|no\\s+need\\s+to\\b|stop\\b|abandon\\b|wait\\s+before\\b'
-  + '|' + OPEN_SUBJECT_NP + '\\s+(?:(?:has|have|had)\\s+)?(?:already\\s+)?(?:decided\\s+against|ruled\\s+out|opted\\s+out\\s+of|backed\\s+out\\s+of|passed\\s+on|shelved|scrapped|tabled|rejected|declined|cancell?ed)\\b'
+  + '(?:please\\s+|just\\s+|only\\s+)?(?:' + POSITIVE_TASK_IMPERATIVE_VERBS + ')(?=\\s+(?!(?:and|or|nor|but)(?=$|[\\s,.;:!?]))[a-z0-9"\'($@\\/])'
+  + '|instead(?=\\s|[,.;:!?]|$)'
+  + '|(?:hold\\s+off|postpone|defer|skip|avoid|refrain|do\\s+not|don[\'’]t|no\\s+need\\s+to|stop|abandon|wait\\s+before|prefer\\s+not\\s+to|(?:would\\s+)?rather\\s+not|no\\s+longer\\s+(?:want|need|intend|plan)\\s+to)(?=\\s)'
+  + '|' + OPEN_SUBJECT_NP + '\\s+(?:(?:has|have|had)\\s+)?(?:already\\s+)?(?:decided\\s+against|ruled\\s+out|opted\\s+out\\s+of|backed\\s+out\\s+of|passed\\s+on|shelved|scrapped|tabled|rejected|declined|cancell?ed)(?=\\s)'
   + '))',
   'i',
 );
@@ -1639,11 +1642,13 @@ function splitIntoClauses(text: string): string[] {
   return out;
 }
 
+const SUBJECTLESS_DECL_NEG_RE = /^(?:would\s+rather\s+not|do\s+not\s+(?:want|need|intend|plan)\s+to|(?:am|are|is)\s+not\s+(?:interested\s+in|looking\s+(?:to|for)|asking\s+(?:you\s+)?(?:to|for)|planning\s+(?:to|on)|going\s+to|trying\s+to))\s+\S/i;
+
 function isRejectionOrCancellationClause(clause: string): boolean {
   if (clause.length > 600) return false;
   const core = clause.replace(CLAUSE_COORD_PREFIX_RE, '').trim();
   if (!core || core.endsWith('?')) return false;
-  if (INTERROGATIVE_LEAD_RE.test(core)) return false;
+  if (INTERROGATIVE_LEAD_RE.test(core) && !SUBJECTLESS_DECL_NEG_RE.test(core)) return false;
   if (LEADING_TASK_IMPERATIVE_RE.test(core)) return false;
   return CONTRASTIVE_REJECTION_CLAUSE_RE.test(core);
 }
