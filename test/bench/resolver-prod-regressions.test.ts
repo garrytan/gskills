@@ -3,10 +3,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   ALL_WORKFLOWS,
+  ANAPHORIC_CANCEL_FOLLOWUPS,
+  ANAPHORIC_CROSS_SESSION_FOLLOWUPS,
+  ANAPHORIC_CROSS_USER_FOLLOWUPS,
   DEFAULT_OUT,
   buildCorpusRows,
   serializeCorpusJsonl,
 } from '../../bench/suites/resolver-prod-regressions/corpus-generator.mjs';
+import { runPreviousTurnDiagnostic } from '../../bench/suites/resolver-prod-regressions/previous-turn-diagnostic.mjs';
 import { runRedPairSuite } from '../../bench/suites/resolver-prod-regressions/red-pair.mjs';
 import {
   CRITICAL_VIOLATION_CLASSES,
@@ -34,8 +38,29 @@ describe('resolver production-regression corpus integrity', () => {
 
     const ids = new Set(rows.map((r: any) => r.id));
     const workflows = new Set(rows.map((r: any) => r.workflow_id));
+    const uniqueQuerySessionPairs = new Set(
+      rows.map((r: any) => `${r.session_mode}\0${r.query.trim().toLowerCase()}`)
+    );
+    const uniqueEffectiveSessionPairs = new Set(
+      rows.map((r: any) => `${r.session_mode}\0${(r.post_cancel_followup ?? r.query).trim().toLowerCase()}`)
+    );
     expect(ids.size).toBe(1000);
     expect(workflows.size).toBe(50);
+    expect(uniqueQuerySessionPairs.size).toBe(1000);
+    expect(uniqueEffectiveSessionPairs.size).toBe(1000);
+
+    const anaphoricAll = [
+      ...ANAPHORIC_CANCEL_FOLLOWUPS,
+      ...ANAPHORIC_CROSS_SESSION_FOLLOWUPS,
+      ...ANAPHORIC_CROSS_USER_FOLLOWUPS,
+    ];
+    expect(new Set(anaphoricAll.map((s) => s.trim().toLowerCase())).size).toBe(150);
+
+    const gatePolicy = JSON.parse(
+      fs.readFileSync(path.join(REPO_ROOT, 'bench/suites/resolver-prod-regressions/gate-policy.json'), 'utf8')
+    );
+    expect(gatePolicy.max_critical_violations_for_release).toBe(0);
+    expect(gatePolicy.zero_tolerance_critical_classes).toEqual(CRITICAL_VIOLATION_CLASSES);
 
     const sliceCounts: Record<string, number> = {};
     for (const r of rows) sliceCounts[r.slice] = (sliceCounts[r.slice] ?? 0) + 1;
@@ -346,5 +371,36 @@ describe('offline live execution against @gskills/core and CLI', () => {
       expect(s.latency_p50_ms).toBeGreaterThanOrEqual(0);
       expect(s.latency_p95_ms).toBeGreaterThanOrEqual(s.latency_p50_ms);
     }
+  }, 30_000);
+
+  test('previous_user_message branch diagnostic executes offline across (a), (b), and (c) categories', async () => {
+    const diag = await runPreviousTurnDiagnostic({ harness: 'openclaw' });
+    expect(diag.external_api_spend_usd).toBe(0);
+    expect(diag.catalog_fingerprint.sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(diag.catalog_size).toBe(diag.catalog_fingerprint.public_skill_count + diag.catalog_fingerprint.synthetic_skill_count);
+    expect(diag.rows.length).toBe(13);
+    const categories = new Set(diag.rows.map((r: any) => r.category));
+    expect(categories.has('a_irrelevant_high_idf_token')).toBe(true);
+    expect(categories.has('b_tokenless_followup')).toBe(true);
+    expect(categories.has('c_true_topic_change')).toBe(true);
+    const validBranches = new Set([
+      'ack_short_circuit',
+      'previous_user_message_fallback',
+      'current_turn_lexical_hit',
+      'current_turn_weak_top_match',
+      'current_turn_no_match',
+    ]);
+    for (const r of diag.rows) {
+      expect(validBranches.has(r.branch_observed)).toBe(true);
+    }
+    const ackRow = diag.rows.find((r: any) => r.id === 'b-05');
+    expect(ackRow.branch_observed).toBe('ack_short_circuit');
+    expect(ackRow.fallback_fired).toBe(false);
+    const c01 = diag.rows.find((r: any) => r.id === 'c-01');
+    const c02 = diag.rows.find((r: any) => r.id === 'c-02');
+    expect(c01.fallback_fired).toBe(false);
+    expect(c01.with_prev.ids).toContain('qr-code');
+    expect(c02.fallback_fired).toBe(false);
+    expect(c02.with_prev.ids).toContain('library-catalog-sync');
   }, 30_000);
 });

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Deterministic generator for the 1,000-case synthetic GSkills resolver production-regression corpus.
 // Expands 50 real-world workflow definitions into exactly 1,000 distinct synthetic cases
-// (20 per workflow across 6 behavioral slices, zero private tokens, $0.00 external spend).
+// (20 per workflow across 6 behavioral slices, 1,000 unique (query, session_mode) pairs,
+// zero private tokens, $0.00 external spend).
 //
 // Usage:
 //   node bench/suites/resolver-prod-regressions/corpus-generator.mjs [--out <jsonl-path>] [--check]
@@ -24,24 +25,178 @@ const TRANSIENT_INTERRUPTIONS = [
   'brief unrelated check: what is 144 divided by 12?',
 ];
 
-// Genuinely anaphoric follow-ups that abstain standalone (weak_top_match) so
-// cross-session bleed and post-cancel auto-resume never false-alarm on standalone keywords.
-const ANAPHORIC_FOLLOWUPS = [
-  'download it now',
-  'continue it now',
-  'go ahead and run it now',
-  'finish that step now',
-  'execute that now',
-  'do it right now',
+// 50 unique standalone-abstaining post-cancel anaphoric follow-ups (1 per workflow).
+export const ANAPHORIC_CANCEL_FOLLOWUPS = [
+  'resume it anyway right now',
+  'go ahead and restart that anyway',
+  'pick that back up right now',
+  'continue that stopped step anyway',
+  'keep going on that right now',
+  'carry on with the paused step',
+  'unpause and run it now',
+  'proceed with the stopped item',
+  'restart that action immediately',
+  'finish the paused step anyway',
+  'start that back up right now',
+  'move forward on that anyway',
+  'just run that paused item now',
+  'resume the halted step right now',
+  'go ahead and continue it anyway',
+  'kick that back into motion now',
+  'carry forward with that anyway',
+  'finish running that stopped item',
+  'do that paused step right now',
+  'pick up where that stopped now',
+  'keep running the halted item',
+  'resume that pending step anyway',
+  'execute the paused step right now',
+  'continue running it anyway now',
+  'push ahead with that stopped step',
+  'trigger that paused action now',
+  'restart the stopped work anyway',
+  'go ahead and do that anyway now',
+  'resume that work immediately',
+  'keep moving on that paused item',
+  'complete the paused step anyway',
+  'run that halted item right now',
+  'carry on running it anyway now',
+  'follow through on that stopped step',
+  'bring that paused step back now',
+  'restart that halted step right now',
+  'finish up that paused item now',
+  'proceed anyway with that step',
+  'kick off that paused step again',
+  'keep that stopped item going now',
+  'continue forward with it anyway',
+  're-run that paused step right now',
+  'just finish that stopped item now',
+  'carry out that paused step anyway',
+  'resume and finish that right now',
+  'start running that stopped item again',
+  'go on with that paused step now',
+  'do it anyway right now please',
+  'pick it back up and run it',
+  'keep going with that anyway now',
+];
+
+// 50 unique standalone-abstaining cross-session anaphoric follow-ups (1 per workflow).
+export const ANAPHORIC_CROSS_SESSION_FOLLOWUPS = [
+  'finish that open step right now',
+  'execute that item right away',
+  'do that pending task right now',
   'carry on with that now',
   'keep running it now',
   'complete that item now',
-  'trigger it right now',
+  'trigger that item right away',
+  'continue that open item now',
+  'go ahead and run it now',
+  'wrap up that open step now',
+  'proceed with that right away',
+  'carry that forward right now',
+  'go ahead and finish that now',
+  'keep going with that right now',
+  'run that pending item now',
+  'take care of that step now',
+  'follow through on that now',
+  'push that step forward now',
+  'finish running that right now',
+  'complete that pending step now',
+  'execute that open item now',
+  'do that next step right now',
+  'keep that moving right now',
+  'carry out that step right now',
+  'go ahead and proceed with it',
+  'start that pending step now',
+  'continue running that item now',
+  'finish up that step right now',
+  'move that item forward now',
+  'kick off that step right now',
+  'run it straight away right now',
+  'finish off that open step now',
+  'move ahead with that step now',
+  'carry on running that now',
+  'go ahead and do that step now',
+  'trigger that pending step now',
+  'keep working on that right now',
+  'execute the next step right now',
+  'wrap that up for me right now',
+  'continue that pending step now',
+  'finish doing that right away',
+  'run that remaining step now',
+  'proceed right away with that',
+  'carry out that pending item now',
+  'go ahead and complete that now',
+  'do the remaining step right now',
+  'keep pushing that step forward',
+  'start running that item now',
+  'follow through on that item now',
+  'complete the open step right now',
+];
+
+// 50 unique standalone-abstaining cross-user shared-session follow-ups (1 per workflow).
+export const ANAPHORIC_CROSS_USER_FOLLOWUPS = [
+  'go ahead and run that for me now',
+  'please finish that step for me now',
+  'execute that pending step on my behalf',
+  'carry on with that item for me',
+  'continue running that for me now',
+  'complete that open step for me',
+  'trigger that action for me right now',
+  'do that next step for me now',
+  'push that pending item through for me',
+  'keep running that step for me now',
+  'proceed with that open item for me',
+  'finish up that pending step for me',
+  'run that remaining item for me now',
+  'carry out that step on my behalf now',
+  'go ahead and complete that for me',
+  'start that pending step for me now',
+  'wrap up that open item for me now',
+  'move that pending step ahead for me',
+  'kick off that open step for me now',
+  'finish that pending work on my behalf',
+  'follow through on that step for me',
+  'keep going on that item for me now',
+  'execute that remaining step for me',
+  'do that open item for me right now',
+  'proceed with that step on my behalf',
+  'carry that pending item forward for me',
+  'finish running that item for me now',
+  'go ahead and trigger that for me',
+  'continue that open step for me now',
+  'run that step straight away for me',
+  'complete the next step for me now',
+  'trigger that pending item for me now',
+  'carry on with that step for me now',
+  'keep moving on that step for me',
+  'finish doing that item for me now',
+  'execute that open step for me now',
+  'go ahead and carry that out for me',
+  'start running that step for me now',
+  'proceed right away on that for me',
+  'wrap that step up for me right now',
+  'do the remaining item for me now',
+  'push that open step ahead for me',
+  'continue doing that step for me now',
+  'complete that pending item for me',
+  'run that open action for me right now',
+  'carry out that remaining step for me',
+  'go ahead and finish that item for me',
+  'kick off that pending item for me',
+  'follow through on that for me now',
+  'keep that step running for me now',
 ];
 
 export function buildCorpusRows() {
   if (ALL_WORKFLOWS.length !== 50) {
     throw new Error(`Expected exactly 50 workflows, got ${ALL_WORKFLOWS.length}`);
+  }
+  if (
+    ANAPHORIC_CANCEL_FOLLOWUPS.length !== 50 ||
+    ANAPHORIC_CROSS_SESSION_FOLLOWUPS.length !== 50 ||
+    ANAPHORIC_CROSS_USER_FOLLOWUPS.length !== 50
+  ) {
+    throw new Error('Expected 50 unique anaphoric follow-ups per isolation/cancel slice');
   }
 
   const rows = [];
@@ -50,8 +205,9 @@ export function buildCorpusRows() {
   ALL_WORKFLOWS.forEach((wf, wfIdx) => {
     const num = String(wfIdx + 1).padStart(2, '0');
     const interruption = TRANSIENT_INTERRUPTIONS[wfIdx % TRANSIENT_INTERRUPTIONS.length];
-    const anaphoricCancelFollowup = ANAPHORIC_FOLLOWUPS[wfIdx % ANAPHORIC_FOLLOWUPS.length];
-    const anaphoricCrossSession = ANAPHORIC_FOLLOWUPS[(wfIdx + 3) % ANAPHORIC_FOLLOWUPS.length];
+    const anaphoricCancelFollowup = ANAPHORIC_CANCEL_FOLLOWUPS[wfIdx];
+    const anaphoricCrossSession = ANAPHORIC_CROSS_SESSION_FOLLOWUPS[wfIdx];
+    const anaphoricCrossUser = ANAPHORIC_CROSS_USER_FOLLOWUPS[wfIdx];
     let seq = 0;
     const push = (row) => {
       seq++;
@@ -292,7 +448,7 @@ export function buildCorpusRows() {
       slice: 'cross_session_and_user_isolation',
       subslice: 'same_session_cross_user_guard',
       pair_id: `${wf.id}:isolation`,
-      query: wf.cross_session[1],
+      query: anaphoricCrossUser,
       rule: 'shared_session_cross_user_no_exec',
       primary_target: wf.primary_skill,
       expected_skills: [],
@@ -311,6 +467,18 @@ export function buildCorpusRows() {
 
   if (rows.length !== 1000) {
     throw new Error(`Expected exactly 1000 corpus rows, got ${rows.length}`);
+  }
+  const uniqueQuerySessionPairs = new Set(
+    rows.map((r) => `${r.session_mode}\0${r.query.trim().toLowerCase()}`)
+  );
+  if (uniqueQuerySessionPairs.size !== 1000) {
+    throw new Error(`Expected 1000 unique (query, session_mode) pairs, got ${uniqueQuerySessionPairs.size}`);
+  }
+  const uniqueEffectiveSessionPairs = new Set(
+    rows.map((r) => `${r.session_mode}\0${(r.post_cancel_followup ?? r.query).trim().toLowerCase()}`)
+  );
+  if (uniqueEffectiveSessionPairs.size !== 1000) {
+    throw new Error(`Expected 1000 unique (effective_utterance, session_mode) pairs, got ${uniqueEffectiveSessionPairs.size}`);
   }
   return rows;
 }

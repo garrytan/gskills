@@ -6,7 +6,7 @@ All fixtures are 100% synthetic and public-safe, with `$0.00` external API spend
 ## Contents
 
 - `red-pair.mjs` — Executable paired red/green regression check invoking the real CLI (`bin/gskills skills resolve --text <Q> --json`) and real offline `@gskills/core` session API. Parses `<relevant_skills>` block IDs in order, emits `[query, rule, target, actual, block_reason, pass]`, and exits `1` on any failed pair or critical violation.
-- `corpus-1000.jsonl` — 1,000 distinct synthetic cases across 50 real-world workflows (20 cases per workflow) covering 6 behavioral slices:
+- `corpus-1000.jsonl` — 1,000 distinct synthetic cases with 1,000 unique `(query, session_mode)` and `(effective_utterance, session_mode)` pairs across 50 real-world workflows (20 cases per workflow) covering 6 behavioral slices:
   - `misses` (300): direct and indirect/paraphrase positive recall (`want`)
   - `false_positives` (200): retail/shopping/consumer and software/adjacent-domain homonyms (`forbid`)
   - `confusable_neighbors` (150): tight sibling disambiguation (`want_over_neighbor`)
@@ -16,7 +16,8 @@ All fixtures are 100% synthetic and public-safe, with `$0.00` external API spend
 - `runner.mjs` — Full offline corpus evaluator computing per-slice `top1`, `recall@5`, `false_activation`, `abstention`, `constraint_survival`, `latency_p50_ms`, `latency_p95_ms`, `tokens_mean/total`, and critical violations. Emits full traces (`utterance -> context -> resolution -> injection -> skill_read -> mocked_action`) and supports matched-catalog `--compare-applicability` (`GSKILLS_APPLICABILITY_LAYER=off` vs `on`).
 - `scale-bench.mjs` — Offline catalog-size scaling benchmark at `100`, `1,000`, and `10,000` synthetic skills using `@gskills/core` native `fromJson` index building.
 - `corpus-generator.mjs` — Deterministic generator for `corpus-1000.jsonl` (`--check` verifies zero drift).
-- `gate-policy.json` — Declarative toggle controlling when the CI critical-violation gate hard-blocks merges.
+- `previous-turn-diagnostic.mjs` — Offline diagnostic probing `@gskills/core`'s `previous_user_message` fallback branch (`every idfSum === 0 && !hasNgramQualifying`) across irrelevant high-IDF device/tool tokens, tokenless vs natural-language anaphoric follow-ups, acks, and true topic changes.
+- `gate-policy.json` — Declarative release gate policy (`max_critical_violations_for_release: 0`) controlling when the CI critical-violation gate hard-blocks merges.
 
 ## Commands
 
@@ -35,6 +36,9 @@ node bench/suites/resolver-prod-regressions/runner.mjs --mode baseline --compare
 
 # Catalog scaling benchmark (100 / 1,000 / 10,000 synthetic skills)
 node bench/suites/resolver-prod-regressions/scale-bench.mjs --scales 100,1000,10000
+
+# Run previous_user_message branch diagnostic
+node bench/suites/resolver-prod-regressions/previous-turn-diagnostic.mjs
 
 # Verify corpus determinism
 node bench/suites/resolver-prod-regressions/corpus-generator.mjs --check
