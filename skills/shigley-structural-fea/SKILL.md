@@ -1,17 +1,21 @@
 ---
 name: shigley-structural-fea
 version: 1.0.0
-description: "Mechanical structural sizing, durability, and solver-agnostic 3D FEA verification grounded in Shigley's Mechanical Engineering Design and Roark's Formulas: anisotropic 3D-printed polymer (Z-layer) vs. CNC alloy properties, beam and plate deflection, buckling, stress concentration, static/handling/drop shock safety factors, Marin/Goodman fatigue life, bolted-joint preload, threaded brass insert pull-out tables, and 2nd-order tetrahedral mesh convergence."
+description: "Finite element analysis (FEA), boundary conditions (BCs), buckling, and structural sizing: Euler and Johnson column buckling, BC/contact/2nd-order mesh convergence audit, ductile vs brittle and 3D-printed Z-layer anisotropy, beam and plate deflection, shock safety factors, Marin/Goodman fatigue, bolted-joint preload, and heat-set insert pull-out."
 triggers:
+  - "finite element analysis boundary conditions"
+  - "fea boundary conditions and contact setup"
   - "structural fea check"
+  - "euler and johnson column buckling"
   - "beam deflection and bending stress"
+  - "ductile vs brittle failure criterion"
+  - "anisotropic 3d print z-layer yield"
   - "threaded brass insert pull-out strength"
   - "drop shock safety factor"
   - "marin goodman fatigue calculation"
   - "bolted joint preload and separation"
-  - "anisotropic 3d print z-layer yield"
-  - "euler column buckling"
   - "3d tetrahedral mesh convergence"
+  - "fea singularity and rigid clamp audit"
 tools:
   - read
 mutating: false
@@ -94,11 +98,11 @@ Run closed-form checks before 3D FEA as an independent sanity baseline.
 | M4 | 6.4–8.1 | 1,000–1,200 | 1,600–2,000 | 2.2 |
 | 1/4-20 UNC | 9.5–12.7 | 1,300–1,400 | 2,200–2,800 | 3.0 |
 
-## Section 5. Solver-Agnostic 3D Mesh FEA Verification Protocol
-Escalate to 3D quadratic FEA for ribbed, eccentric, or coupled load paths:
-1. **B-Rep & Mesh:** Import `STEP`/`IGES`; mesh with **2nd-order (10-node quadratic) tetrahedral elements** (never 1st-order tets in bending—shear locking). Keep **`>= 2` elements across min wall** (`<= wall/2`); refine fillets/bosses.
-2. **BCs & Singularities:** Constrain at washer/datum pads; couple remote payloads at CG via kinematic/distributing couplings (no point loads or oversized rigid clamps). Model fillets or exclude sharp singularities.
-3. **Gates:** (a) match Sec 2 calcs; (b) **mesh convergence** (`<= 5%` on halved local mesh); (c) reaction balance `< 1%`; (d) FDM/FFF: `sigma_zz` vs `sigma_y,z` (`K_t >= 1.6`) **and** `sqrt(tau_xz^2 + tau_yz^2)` (or directional criterion) vs shear strength.
+## Section 5. Solver-Agnostic 3D Finite Element Analysis (FEA)
+Escalate to 3D FEA for ribbed, eccentric, or coupled load paths:
+1. **Mesh:** Import `STEP`/`IGES`; use **2nd-order (10-node quadratic) tetrahedral elements** (never 1st-order tets—shear locking), **`>= 2` elements across min wall** (`<= wall/2`).
+2. **Boundary Conditions (BCs):** Clamp at washer/datum pads; couple remote CG loads via distributing couplings (no point loads/oversized rigid clamps); model fillets or exclude singularities.
+3. **Gates:** (a) match Sec 2; (b) **mesh convergence** (`<= 5%` on halved mesh); (c) reaction balance `< 1%`; (d) FDM/FFF: `sigma_zz` vs `sigma_y,z` (`K_t >= 1.6`) and interlayer shear. Optional `ghw >= 0.2.0`: `ghw gate --check fea.bc_sanity|fea.mesh_convergence [--input <path|->] --json` (if absent/older/exit `2`, run (a)–(d) manually).
 
 ## Section 6. Pre-Release Structural Sign-Off Checklist
 - [ ] Anisotropic properties (`sigma_y,z`, `K_t >= 1.6`, interlayer shear; creep check if `T_op >= HDT - 20 C`, conditioned `E`).

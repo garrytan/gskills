@@ -30,12 +30,13 @@ import * as pageTypes from "./rules/page-types.mjs";
 import * as evalAndResearchHygiene from "./rules/eval-and-research-hygiene.mjs";
 import * as composes from "./rules/composes.mjs";
 import * as provenance from "./rules/provenance.mjs";
+import * as mechCleanRoom from "./rules/mech-clean-room.mjs";
 import * as catalog from "../catalog/rule.mjs";
 import * as guard from "../guard/rule.mjs";
 import * as jobs from "../jobs/rule.mjs";
 import * as issueForm from "../issue-form/rule.mjs";
 
-export const RULES = [contract, frontmatter, composes, provenance, helperClosure, linkClosure, skillLocalRefs, gfmTables, envKeys, sensitiveData, ownerPhrasing, datedIncident, contentPolicy, installSets, brainModes, actionPins, catalog, guard, jobs, issueForm, contractLines, releaseManifest, harnessTernary, installProfile, pageTypes, evalAndResearchHygiene];
+export const RULES = [contract, frontmatter, composes, provenance, mechCleanRoom, helperClosure, linkClosure, skillLocalRefs, gfmTables, envKeys, sensitiveData, ownerPhrasing, datedIncident, contentPolicy, installSets, brainModes, actionPins, catalog, guard, jobs, issueForm, contractLines, releaseManifest, harnessTernary, installProfile, pageTypes, evalAndResearchHygiene];
 
 const USAGE = "usage: node tools/check/run.mjs [--root DIR] [--only rule,rule] [--warnings summary|all|off] [--release] [--require-gbrain] [--gbrain PATH] [--manifest FILE] [--list-keys] [--json] [--list-rules]";
 const VALID_WARNINGS = new Set(["summary", "all", "off"]);

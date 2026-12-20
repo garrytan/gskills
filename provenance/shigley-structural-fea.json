@@ -1,0 +1,12 @@
+{
+  "$schema": "../docs/schemas/provenance.v1.schema.json",
+  "schema_version": 1,
+  "authored_by": "human+google/gemini-4-neon",
+  "updated_at": "2026-12-20",
+  "do_not_use_when": [
+    "Do not use for Wi-Fi mesh networks, Kubernetes service meshes, or 3D graphics/game asset polygon meshes.",
+    "Do not use for software load testing, API traffic buckling metaphors, or finite-state machine modeling.",
+    "Do not use for consumer shopping, product reviews, or marketing copy mentioning physical materials.",
+    "Do not use for bare electronics reliability or DFMEA tables when no structural stress, buckling, or FEA audit is requested."
+  ]
+}

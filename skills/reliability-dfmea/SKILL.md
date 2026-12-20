@@ -1,9 +1,10 @@
 ---
 name: reliability-dfmea
 version: 1.0.0
-description: "Hardware reliability and failure-mode engineering standard: AIAG & VDA 7-step DFMEA/PFMEA with Severity-Occurrence-Detection and Action Priority (H/M/L), Fault Tree Analysis (FTA) and reliability block diagrams (RBD), physics-of-failure acceleration models (Arrhenius, Coffin-Manson, Norris-Landzberg, Peck, Palmgren-Miner), Weibull life modeling (B10 and zero-failure test sample sizing), HALT/HASS/ALT screening, and component derating matrices."
+description: "Hardware failure-mode review (DFMEA/PFMEA), fault trees, Weibull B10, and reliability testing: AIAG & VDA 7-step Action Priority (H/M/L), FTA minimal cut sets, reliability block diagrams, physics-of-failure acceleration (Arrhenius, Coffin-Manson, Norris-Landzberg, Peck, Miner), zero-failure qualification sizing, HALT/HASS/ALT screening, and component derating."
 triggers:
   - "dfmea action priority"
+  - "pfmea failure mode review"
   - "fault tree analysis minimal cut sets"
   - "arrhenius coffin manson acceleration factor"
   - "weibull b10 sample size"
@@ -11,6 +12,7 @@ triggers:
   - "electronic component derating matrix"
   - "reliability block diagram mtbf"
   - "norris landzberg solder fatigue"
+  - "hardware physics of failure life test"
 tools:
   - read
 mutating: false

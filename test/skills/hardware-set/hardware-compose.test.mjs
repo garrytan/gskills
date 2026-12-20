@@ -37,6 +37,9 @@ const HARDWARE_SLUGS = [
   'incropera-thermal-design',
   'injection-molding-malloy',
   'kicad-atopile-pcb',
+  'mech-human-safety-hazards',
+  'mech-kinematics-constraints',
+  'mech-statics-stability',
   'parametric-cad-prototype',
   'precision-machine-design',
   'printed-circuits-coombs',
@@ -51,6 +54,9 @@ const LEAF_SLUGS = [
   'blender-cad-render',
   'bms-andrea',
   'dfm-bralla',
+  'mech-human-safety-hazards',
+  'mech-kinematics-constraints',
+  'mech-statics-stability',
   'printed-circuits-coombs',
   'technical-drawing-giesecke',
 ];
@@ -72,7 +78,7 @@ function loadHardwareSkills() {
   });
 }
 
-describe('hardware composable skill set (19 skills, full registration & offline verification)', () => {
+describe('hardware composable skill set (22 skills, full registration & offline verification)', () => {
   test('hardware set is registered in sets.json (not default) and brain-modes.json with validateComposeGraph returning 0 errors and 0 warnings', () => {
     const skills = loadHardwareSkills();
     const sets = JSON.parse(fs.readFileSync(path.join(REPO, 'sets.json'), 'utf8')).sets;
@@ -238,7 +244,7 @@ describe('hardware composable skill set (19 skills, full registration & offline 
     expect(await checkDk({ DIGIKEY_CLIENT_ID: 'id', DIGIKEY_CLIENT_SECRET: 'secret' })).toEqual({ overall: 'not_required', pairReadiness: 'ready' });
   });
 
-  test('all 19 skills have single-line YAML descriptions, valid frontmatter, brain_mode: none, accurate mutating flags, zero env leaks, and clean credentials', () => {
+  test('all 22 skills have single-line YAML descriptions, valid frontmatter, brain_mode: none, accurate mutating flags, zero env leaks, and clean credentials', () => {
     const MUTATING_SLUGS = new Set([
       'blender-cad-render',
       'engineering-blueprint-pdf',
@@ -337,7 +343,7 @@ describe('hardware composable skill set (19 skills, full registration & offline 
     }
   }, 30000);
 
-  test('routing-eval.jsonl schema (20 rows x 19 skills = 380 rows) and offline full-catalog discovery check', async () => {
+  test('routing-eval.jsonl schema (20 rows x 22 skills = 440 rows) and offline full-catalog discovery check', async () => {
     const allRows = [];
     for (const slug of HARDWARE_SLUGS) {
       const raw = fs.readFileSync(path.join(REPO, 'skills', slug, 'routing-eval.jsonl'), 'utf8');
@@ -446,11 +452,11 @@ describe('hardware composable skill set (19 skills, full registration & offline 
         expect(perSkillUngated.get(slug), slug + ' ungated positive hits').toBeGreaterThanOrEqual(7);
         expect(perSkillPos.get(slug), slug + ' gated positive hits').toBeGreaterThanOrEqual(6);
       }
-      expect(ungatedPosHits).toBeGreaterThanOrEqual(175);
-      expect(posHits).toBeGreaterThanOrEqual(165);
-      expect(posTop1).toBeGreaterThanOrEqual(145);
-      expect(nbHits).toBeGreaterThanOrEqual(120);
-      expect(nullEmpty).toBeGreaterThanOrEqual(52);
+      expect(ungatedPosHits).toBeGreaterThanOrEqual(200);
+      expect(posHits).toBeGreaterThanOrEqual(190);
+      expect(posTop1).toBeGreaterThanOrEqual(170);
+      expect(nbHits).toBeGreaterThanOrEqual(140);
+      expect(nullEmpty).toBeGreaterThanOrEqual(60);
       expect(nullHardwareTop1).toBeLessThanOrEqual(2);
 
       for (const msg of [

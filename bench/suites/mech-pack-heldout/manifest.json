@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "suite_id": "mech-pack-blind-heldout-v1",
+  "created_at": "2026-12-20",
+  "writer_model": "anthropic/claude-opus-5-5",
+  "blinding": "strictly blind to skills/*/SKILL.md frontmatter, triggers, bodies, docs/catalog.md, and provenance/",
+  "counts": {
+    "total_rows": 160,
+    "unique_intents_case_insensitive": 160,
+    "hw-recall.jsonl": {
+      "total": 60,
+      "single_skill": 52,
+      "multi_skill": 8,
+      "single_skill_by_primary": {
+        "mech-statics-stability": 9,
+        "mech-kinematics-constraints": 9,
+        "mech-human-safety-hazards": 9,
+        "shigley-structural-fea": 9,
+        "precision-machine-design": 8,
+        "reliability-dfmea": 8
+      }
+    },
+    "hard-neg-mixed.jsonl": {
+      "total": 60,
+      "hard_negative": 45,
+      "mixed_intent_positive": 15,
+      "by_subcategory": {
+        "shopping": 15,
+        "software_homonym": 15,
+        "marketing": 10,
+        "trivia_decor": 5,
+        "mixed_budget_engineering": 15
+      }
+    },
+    "default-non-hw.jsonl": {
+      "total": 40,
+      "default_positive": 25,
+      "default_hard_negative": 15,
+      "default_skills_covered": 18
+    }
+  },
+  "files": {
+    "hw-recall.jsonl": {
+      "rows": 60,
+      "sha256": "4c9d598f5ae577c128f6446b93f524ce8b869c3bb2defc3c3295cd8ebeb8e478"
+    },
+    "hard-neg-mixed.jsonl": {
+      "rows": 60,
+      "sha256": "5aae94cf9d33207807ff5b66b1b53237b45b2b7d2802b9cb67acc978a1b1e92e"
+    },
+    "default-non-hw.jsonl": {
+      "rows": 40,
+      "sha256": "1914f84fa95e661ce81fc11ba7add2e158d0c94273eb8873fdbeab06bda9fce0"
+    }
+  }
+}
