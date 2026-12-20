@@ -27,6 +27,7 @@ export const OPENCLAW_MANDATORY_TOKEN_TARGET = 142;
 export const OPENCLAW_MANDATORY_NONOWNER_TOKEN_TARGET = 76;
 const OPENCLAW_SUMMARY_MAX_CHARS = 72;
 const OPENCLAW_SUMMARY_MIN_CHARS = 16;
+export const OPENCLAW_CANONICAL_PATH_ROOT = '/gskills/installed/skills';
 
 export const LOAD_LINES: Record<Harness | 'default', string> = {
   'openclaw': 'Load: read(path); else skills_read({name}) (via dispatch_action if unlisted).',
@@ -208,7 +209,78 @@ function formatEnvelope(rendered: readonly string[], load: string, header: strin
   return ['<relevant_skills>', header, ...rendered, load, '</relevant_skills>'].join('\n');
 }
 
-function fitOpenclawBlock(slice: readonly BlockLine[], load: string, target: number, cap: number, allowOverTarget: boolean): { block: string; tokens: number } | null {
+export function normalizePathForOpenclawBudget(rawPath: string): string {
+  const norm = rawPath.replace(/\\/g, '/');
+  const parts = norm.split('/').filter(Boolean);
+  if (parts.length === 0) return OPENCLAW_CANONICAL_PATH_ROOT;
+  const isSkillMd = parts.length >= 2 && parts[parts.length - 1]!.toLowerCase() === 'skill.md';
+  const maxSkillsIdx = isSkillMd ? parts.length - 3 : parts.length - 2;
+  let skillsIdx = -1;
+  for (let i = maxSkillsIdx; i >= 0; i--) {
+    if (parts[i]!.toLowerCase() === 'skills') {
+      skillsIdx = i;
+      break;
+    }
+  }
+  let rel: string;
+  if (skillsIdx >= 0) {
+    rel = parts.slice(skillsIdx + 1).join('/');
+  } else if (isSkillMd) {
+    rel = `${parts[parts.length - 2]!}/${parts[parts.length - 1]!}`;
+  } else {
+    rel = parts[parts.length - 1]!;
+  }
+  return `${OPENCLAW_CANONICAL_PATH_ROOT}/${rel}`;
+}
+
+function normalizeBlockLinesForOpenclawBudget(slice: readonly BlockLine[]): BlockLine[] {
+  return slice.map(l => (l.path && !l.vaulted ? { ...l, path: normalizePathForOpenclawBudget(l.path) } : l));
+}
+
+function fitRealOpenclawToLimit(
+  slice: readonly BlockLine[],
+  load: string,
+  summaryChars: number,
+  limit: number,
+): { block: string; tokens: number } | null {
+  const real = formatEnvelope(slice.map(l => suggestionLine(l, 'openclaw', summaryChars)), load, OPENCLAW_HEADER);
+  const tokens = estimateTokens(real);
+  if (tokens <= limit) return { block: real, tokens };
+  if (summaryChars > 0) {
+    const bare = formatEnvelope(slice.map(l => suggestionLine(l, 'openclaw', 0)), load, OPENCLAW_HEADER);
+    const bareTokens = estimateTokens(bare);
+    if (bareTokens <= limit) {
+      if (!slice.some(l => !l.namesOnly && !l.compactDep && l.summary)) return { block: bare, tokens: bareTokens };
+      let lo = OPENCLAW_SUMMARY_MIN_CHARS;
+      let hi = Math.min(summaryChars - 1, OPENCLAW_SUMMARY_MAX_CHARS - 1);
+      let best: { block: string; tokens: number } | null = null;
+      while (lo <= hi) {
+        const mid = (lo + hi) >>> 1;
+        const candidate = formatEnvelope(slice.map(l => suggestionLine(l, 'openclaw', mid)), load, OPENCLAW_HEADER);
+        const candTokens = estimateTokens(candidate);
+        if (candTokens <= limit) { best = { block: candidate, tokens: candTokens }; lo = mid + 1; }
+        else hi = mid - 1;
+      }
+      return best ?? { block: bare, tokens: bareTokens };
+    }
+  }
+  return null;
+}
+
+function renderRealOpenclawCandidate(
+  slice: readonly BlockLine[],
+  load: string,
+  summaryChars: number,
+  target: number,
+  cap: number,
+): { block: string; tokens: number } | null {
+  const atTarget = fitRealOpenclawToLimit(slice, load, summaryChars, target);
+  if (atTarget) return atTarget;
+  if (cap > target) return fitRealOpenclawToLimit(slice, load, summaryChars, cap);
+  return null;
+}
+
+function fitLegacyOpenclawBlock(slice: readonly BlockLine[], load: string, target: number, cap: number, allowOverTarget: boolean): { block: string; tokens: number } | null {
   const full = formatEnvelope(slice.map(l => suggestionLine(l, 'openclaw', OPENCLAW_SUMMARY_MAX_CHARS)), load, OPENCLAW_HEADER);
   const fullTokens = estimateTokens(full);
   if (fullTokens <= target) return { block: full, tokens: fullTokens };
@@ -248,17 +320,56 @@ function fitOpenclawBlock(slice: readonly BlockLine[], load: string, target: num
   return null;
 }
 
+function fitOpenclawBlock(slice: readonly BlockLine[], load: string, target: number, cap: number, allowOverTarget: boolean, canonicalPathBudget: boolean = true): { block: string; tokens: number } | null {
+  if (!canonicalPathBudget) {
+    return fitLegacyOpenclawBlock(slice, load, target, cap, allowOverTarget);
+  }
+  const budgetSlice = normalizeBlockLinesForOpenclawBudget(slice);
+  const fullBudget = formatEnvelope(budgetSlice.map(l => suggestionLine(l, 'openclaw', OPENCLAW_SUMMARY_MAX_CHARS)), load, OPENCLAW_HEADER);
+  const fullBudgetTokens = estimateTokens(fullBudget);
+  if (fullBudgetTokens <= target) {
+    const real = renderRealOpenclawCandidate(slice, load, OPENCLAW_SUMMARY_MAX_CHARS, target, cap);
+    if (real) return real;
+  }
+  const bareBudget = formatEnvelope(budgetSlice.map(l => suggestionLine(l, 'openclaw', 0)), load, OPENCLAW_HEADER);
+  const bareBudgetTokens = estimateTokens(bareBudget);
+  if (bareBudgetTokens <= target) {
+    if (!slice.some(l => !l.namesOnly && !l.compactDep && l.summary)) {
+      const real = renderRealOpenclawCandidate(slice, load, 0, target, cap);
+      if (real) return real;
+    } else {
+      let lo = OPENCLAW_SUMMARY_MIN_CHARS;
+      let hi = OPENCLAW_SUMMARY_MAX_CHARS - 1;
+      let bestMid: number | null = null;
+      while (lo <= hi) {
+        const mid = (lo + hi) >>> 1;
+        const candidate = formatEnvelope(budgetSlice.map(l => suggestionLine(l, 'openclaw', mid)), load, OPENCLAW_HEADER);
+        const tokens = estimateTokens(candidate);
+        if (tokens <= target) { bestMid = mid; lo = mid + 1; }
+        else hi = mid - 1;
+      }
+      const real = renderRealOpenclawCandidate(slice, load, bestMid ?? 0, target, cap);
+      if (real) return real;
+    }
+  }
+  if (allowOverTarget) {
+    return fitRealOpenclawToLimit(slice, load, OPENCLAW_SUMMARY_MAX_CHARS, cap);
+  }
+  return null;
+}
+
 /** Render whole lines into a block of at most `cap` tokens; kept = how many suggestions fit. */
 export function renderBlock(
   lines: readonly BlockLine[],
-  opts: { harness?: string; loadHint?: string; readRoot?: string; pathRouted?: boolean; cap: number },
+  opts: { harness?: string; loadHint?: string; readRoot?: string; pathRouted?: boolean; cap: number; canonicalPathBudget?: boolean },
 ): { block: string; tokens: number; kept: number } {
   if (opts.harness === 'openclaw') {
     const target = Math.min(opts.cap, OPENCLAW_BLOCK_TOKEN_TARGET);
+    const canonicalPathBudget = opts.canonicalPathBudget ?? true;
     for (let kept = lines.length; kept > 0; kept--) {
       const slice = lines.slice(0, kept);
       const load = withSkillDirFooter(loadLine(opts.harness, opts.loadHint, { readRoot: opts.readRoot, paths: slice.map(l => (l.vaulted ? undefined : l.path)), pathRouted: opts.pathRouted, hasVaultedLesson: slice.some(l => Boolean(l.vaulted)), hasPathSkill: slice.some(l => lineShowsPath(l, opts.harness, opts.pathRouted)) }), slice, opts);
-      const fit = fitOpenclawBlock(slice, load, target, opts.cap, kept === 1);
+      const fit = fitOpenclawBlock(slice, load, target, opts.cap, kept === 1, canonicalPathBudget);
       if (fit) return { ...fit, kept };
     }
     return { block: '', tokens: 0, kept: 0 };
@@ -371,12 +482,13 @@ export interface RenderGroupsResult {
  */
 export function renderBlockGroups(
   groups: readonly BlockGroup[],
-  opts: { harness?: string; loadHint?: string; readRoot?: string; pathRouted?: boolean; cap: number },
+  opts: { harness?: string; loadHint?: string; readRoot?: string; pathRouted?: boolean; cap: number; canonicalPathBudget?: boolean },
 ): RenderGroupsResult {
   if (groups.length === 0 || opts.cap <= 0) {
     return { block: '', tokens: 0, keptGroups: 0, keptLines: [], evictedPrimaries: groups.map(g => g.primary.id), droppedOptionalIds: [], blockCapDeferredPrimaries: [] };
   }
   const isOpenclaw = opts.harness === 'openclaw';
+  const canonicalPathBudget = opts.canonicalPathBudget ?? true;
   const target = Math.min(opts.cap, OPENCLAW_BLOCK_TOKEN_TARGET);
   const lineOpts = opts.pathRouted ? { includePath: true } : undefined;
 
@@ -409,7 +521,7 @@ export function renderBlockGroups(
       const { lines, droppedOptionalIds } = flattenBlockGroups(sub, withOpt);
       const load = composedLoadLine(lines, opts);
       const fit = isOpenclaw
-        ? fitOpenclawBlock(lines, load, target, opts.cap, keptGroups === 1)
+        ? fitOpenclawBlock(lines, load, target, opts.cap, keptGroups === 1, canonicalPathBudget)
         : (protectPrimaryCompose ? tryFitNonOpenclawFull(lines, load) : tryFitNonOpenclaw(lines, load));
       if (fit) {
         return {
@@ -460,7 +572,7 @@ export function renderBlockGroups(
     };
     const load = composedLoadLine([deferredLine], opts);
     const fit = isOpenclaw
-      ? fitOpenclawBlock([deferredLine], load, target, opts.cap, true)
+      ? fitOpenclawBlock([deferredLine], load, target, opts.cap, true, canonicalPathBudget)
       : tryFitNonOpenclaw([deferredLine], load);
     if (fit) {
       return {

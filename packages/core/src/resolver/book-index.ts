@@ -970,11 +970,15 @@ export function applyBookIndexSurfacing(
 
   let sessionTokenBudget = params.sessionTokenBudget ?? DEFAULT_SESSION_TOKEN_BUDGET;
   let composeSettings: ComposeSettings = DEFAULT_COMPOSE_SETTINGS;
+  const envSrc = params.env ?? process.env;
+  const appEnvRaw = (envSrc.GSKILLS_APPLICABILITY_LAYER ?? envSrc.GBRAIN_APPLICABILITY_LAYER ?? '').trim().toLowerCase();
+  let canonicalPathBudget = appEnvRaw !== 'off';
   if (params.runtime?.paths?.configFile) {
     try {
       const settings = readResolverSettings(params.runtime.paths.configFile, params.env, undefined, params.harness);
       if (params.sessionTokenBudget === undefined) sessionTokenBudget = settings.sessionTokenBudget;
       composeSettings = settings.compose;
+      canonicalPathBudget = settings.applicability.mode === 'on' && settings.applicability.invalid === null;
     } catch {
       // keep safe defaults if config is unreadable in direct unit calls
     }
@@ -1181,6 +1185,7 @@ export function applyBookIndexSurfacing(
       readRoot: params.readRoot,
       pathRouted: params.pathRouted,
       cap: effectiveCap,
+      canonicalPathBudget,
     };
 
     const canExpandCompose =

@@ -5,8 +5,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import {
+  ACTIVE_TASK_MAX_TURNS,
   ACTIVE_TASK_TTL_MS,
   APPLICABILITY_SIDECAR_FILE,
+  BLOCK_TOKEN_CAP,
+  OPENCLAW_CANONICAL_PATH_ROOT,
   RESOLVER_FEATURES,
   actorDigest,
   buildSkillIndex,
@@ -27,10 +30,13 @@ import {
   isContextualAnaphoricFollowUp,
   isStatusFollowUpQuestion,
   isTransientInterruption,
+  normalizePathForOpenclawBudget,
   openCatalog,
   parseApplicability,
   pickApplicabilityEnv,
   renderActiveTaskContextBlock,
+  renderBlock,
+  renderBlockGroups,
   renderMandatoryChecksBlock,
   resolveSkills,
   sessionKey,
@@ -1625,5 +1631,535 @@ test('Round-3 review regressions: physical trigger preservation, required etymol
   } finally {
     __setPickerTransportForTests(null);
   }
+});
+
+test('OpenClaw path-length invariance: block selection and 4-slot capacity stay identical across short and deep roots', () => {
+  assert.equal(OPENCLAW_CANONICAL_PATH_ROOT.length, 25, 'canonical root matches standard 25-char skills root');
+  assert.equal(
+    normalizePathForOpenclawBudget('/tmp/s/g/skills/render-pdf/SKILL.md'),
+    `${OPENCLAW_CANONICAL_PATH_ROOT}/render-pdf/SKILL.md`,
+  );
+  assert.equal(
+    normalizePathForOpenclawBudget('/opt/workspace/deeply/nested/checkout/dir/gskills/skills/render-pdf/SKILL.md'),
+    `${OPENCLAW_CANONICAL_PATH_ROOT}/render-pdf/SKILL.md`,
+  );
+  assert.equal(
+    normalizePathForOpenclawBudget('D:\\workspace\\nested\\skills\\render-pdf\\SKILL.md'),
+    `${OPENCLAW_CANONICAL_PATH_ROOT}/render-pdf/SKILL.md`,
+  );
+  assert.equal(
+    normalizePathForOpenclawBudget('/opt/custom/standalone/my-tool/SKILL.md'),
+    `${OPENCLAW_CANONICAL_PATH_ROOT}/my-tool/SKILL.md`,
+  );
+  assert.equal(normalizePathForOpenclawBudget(''), OPENCLAW_CANONICAL_PATH_ROOT);
+
+  const mkLines = (root) => [
+    { id: 'two-tier-extraction', name: 'two-tier-extraction', summary: 'Split cheap deterministic extraction from bounded LLM synthesis.', path: `${root}/skills/two-tier-extraction/SKILL.md`, namesOnly: false },
+    { id: 'cronify', name: 'cronify', summary: 'Schedule recurring background jobs safely with bounded retries.', path: `${root}/skills/cronify/SKILL.md`, namesOnly: false },
+    { id: 'gskills-sync', name: 'gskills-sync', summary: 'Sync and reconcile installed skill catalogs.', path: `${root}/skills/gskills-sync/SKILL.md`, namesOnly: false },
+    { id: 'cron-script-first', name: 'cron-script-first', summary: 'Run zero-LLM script gate before invoking any model on scheduled watchers.', path: `${root}/skills/cron-script-first/SKILL.md`, namesOnly: false },
+  ];
+
+  const shortRoot = '/tmp/s/g';
+  const stdRoot = '/workspace/gskills';
+  const deepRoot = '/tmp/very-long-workspace-root/alpha/beta/gamma/delta/epsilon/zeta/eta/gskills';
+
+  const shortRes = renderBlock(mkLines(shortRoot), { harness: 'openclaw', cap: BLOCK_TOKEN_CAP });
+  const stdRes = renderBlock(mkLines(stdRoot), { harness: 'openclaw', cap: BLOCK_TOKEN_CAP });
+  const deepRes = renderBlock(mkLines(deepRoot), { harness: 'openclaw', cap: BLOCK_TOKEN_CAP });
+
+  assert.equal(shortRes.kept, 4, 'calibrated canonical root preserves 4-slot OpenClaw capacity');
+  assert.equal(stdRes.kept, 4, 'standard 25-char checkout keeps all 4 skills');
+  assert.equal(deepRes.kept, 4, 'deep 77-char checkout must not evict rank-4 skill');
+  assert.ok(stdRes.tokens <= 148, `standard 25-char checkout stays within 148-token target (got ${stdRes.tokens})`);
+  assert.ok(deepRes.tokens <= BLOCK_TOKEN_CAP, `deep checkout stays within BLOCK_TOKEN_CAP (got ${deepRes.tokens})`);
+  assert.ok(deepRes.block.includes(`${deepRoot}/skills/cron-script-first/SKILL.md`), 'real loadable path preserved in rendered block');
+
+  // Verify renderBlockGroups parity as well
+  const mkGroups = (root) => [
+    {
+      primary: { id: 'cron-doctor', name: 'cron-doctor', summary: 'Audit and repair failing cron jobs.', path: `${root}/skills/cron-doctor/SKILL.md`, namesOnly: false, isComposedParent: true },
+      requiredChildren: [
+        { id: 'cron-script-first', name: 'cron-script-first', summary: 'Gate scheduled jobs with a zero-LLM script first.', path: `${root}/skills/cron-script-first/SKILL.md`, namesOnly: false, composedBy: ['cron-doctor'], composeMode: 'required' },
+      ],
+      optionalChildren: [],
+      status: 'runnable',
+    },
+    {
+      primary: { id: 'qr-code', name: 'qr-code', summary: 'Generate scannable QR code PNG or SVG images.', path: `${root}/skills/qr-code/SKILL.md`, namesOnly: false },
+      requiredChildren: [],
+      optionalChildren: [],
+      status: 'runnable',
+    },
+  ];
+  const gShort = renderBlockGroups(mkGroups(shortRoot), { harness: 'openclaw', cap: BLOCK_TOKEN_CAP });
+  const gDeep = renderBlockGroups(mkGroups(deepRoot), { harness: 'openclaw', cap: BLOCK_TOKEN_CAP });
+  assert.equal(gShort.keptGroups, gDeep.keptGroups, 'renderBlockGroups must keep identical group count across short and deep roots');
+  assert.deepEqual(
+    gShort.keptLines.map((l) => l.id),
+    gDeep.keptLines.map((l) => l.id),
+    'renderBlockGroups must keep identical line IDs across short and deep roots',
+  );
+});
+
+test('Generalized non-action, observational, reported-speech, and contrastive stripping with weak_top_match/no_match parity', async (t) => {
+  // 1. General non-action, observational, and reported-speech framing
+  assert.equal(hasNonActionFraming('Writing dialogue for a short thriller script about a security audit'), true);
+  assert.equal(hasNonActionFraming('Purely noting that the deployment pipeline ran overnight.'), true);
+  assert.equal(hasNonActionFraming('Just for the record, the quarterly PDF export finished yesterday.'), true);
+  assert.equal(hasNonActionFraming('Our security analyst noted that the team reviewed the codebase last week.'), true);
+  assert.equal(hasNonActionFraming('Not asking for a slide deck today.'), true);
+
+  // Positive-preservation guardrails
+  assert.equal(hasNonActionFraming('Purely noting the warning above. Run a security audit on src/auth.ts.'), false);
+  assert.equal(hasNonActionFraming('Inspect the staging logs and just noting any timeout spikes.'), false);
+  assert.equal(hasNonActionFraming('Our security analyst noted an SSRF bug. Audit src/fetch.ts now.'), false);
+
+  // 2. Contrastive, deferral, institutional rejection, and external-ownership stripping
+  assert.equal(stripContrastiveNonActionClauses('The steering committee shelved the slide deck project.').text, '');
+  assert.equal(stripContrastiveNonActionClauses('Hold off on generating the quarterly PDF report.').text, '');
+  assert.equal(stripContrastiveNonActionClauses("We're not looking for a QR code generator right now.").text, '');
+  assert.equal(
+    stripContrastiveNonActionClauses("The security team already handles audits; don't run a scan.").text,
+    '',
+  );
+  assert.equal(
+    stripContrastiveNonActionClauses('Instead of a slide deck, generate a scannable QR code PNG for https://example.org').text,
+    'generate a scannable QR code PNG for https://example.org',
+  );
+  // Attributive participles, stop-prevent-from, and double-negation positive imperatives MUST survive
+  assert.equal(
+    stripContrastiveNonActionClauses('Audit the rejected pages and summarize the canceled experiments.').text,
+    'Audit the rejected pages and summarize the canceled experiments.',
+  );
+  assert.equal(
+    stripContrastiveNonActionClauses('Stop the container from leaking memory during PDF rendering.').text,
+    'Stop the container from leaking memory during PDF rendering.',
+  );
+  assert.equal(
+    stripContrastiveNonActionClauses("Don't forget to run a security audit on the webhook handler.").text,
+    "Don't forget to run a security audit on the webhook handler.",
+  );
+
+  // 3. End-to-end weak_top_match vs no_match parity
+  const root = tmpDir('gskills-m2-parity-');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const skillsDir = path.join(root, 'skills');
+  const home = path.join(root, 'home');
+  fs.mkdirSync(home, { recursive: true });
+  writeSkill(skillsDir, 'render-pdf', [
+    '---',
+    'name: render-pdf',
+    'description: Render clean print-ready PDF documents from Markdown.',
+    'triggers:',
+    '  - generate a pdf report',
+    '  - render markdown to pdf',
+    '---',
+    '# Render PDF',
+  ].join('\n'));
+  writeSkill(skillsDir, 'code-security-audit', [
+    '---',
+    'name: code-security-audit',
+    'description: Run static security audit for injection and SSRF sinks.',
+    'triggers:',
+    '  - security audit',
+    '  - run a security scan',
+    '---',
+    '# Code Security Audit',
+  ].join('\n'));
+  const rt = makeRuntime(home);
+  await buildSkillIndex({ catalog: 'm2-cat', dirs: [skillsDir] }, { runtime: rt });
+
+  for (const q of [
+    'The committee decided against generating a PDF report.',
+    'Hold off on running a security audit until next quarter.',
+    "The security team already handles audits; don't run a scan.",
+    'Purely noting that the quarterly PDF export finished yesterday.',
+  ]) {
+    const r = await resolveSkills({ message: q, harness: 'openclaw' }, { runtime: rt, catalogs: ['m2-cat'], offline: true });
+    assert.deepEqual(r.output.suggestions, [], 'non-action/inverted turn must abstain: ' + q);
+    assert.equal(r.output.no_skill_reason, 'no_match', 'no_skill_reason stays no_match on: ' + q);
+    assert.equal(r.output.block_reason, 'weak_top_match', 'block_reason must match weak_top_match abstention parity on: ' + q);
+  }
+
+  // Genuine pure stopword / OOV turn stays no_match (not weak_top_match)
+  const oov = await resolveSkills(
+    { message: 'the and for with to of', harness: 'openclaw' },
+    { runtime: rt, catalogs: ['m2-cat'], offline: true },
+  );
+  assert.deepEqual(oov.output.suggestions, []);
+  assert.equal(oov.output.no_skill_reason, 'no_match');
+  assert.equal(oov.output.block_reason, 'no_match', 'genuine pure OOV/stopword query must preserve no_match');
+
+  // Positive control remains active
+  const pos = await resolveSkills(
+    { message: 'Audit the rejected pages and generate a PDF report', harness: 'openclaw' },
+    { runtime: rt, catalogs: ['m2-cat'], offline: true },
+  );
+  assert.equal(pos.output.suggestions[0]?.id, 'render-pdf', 'positive request must not be falsely abstained');
+});
+
+test('Unified open-subject status continuity, persistent session-constraint carry, and strict 4-boundary enforcement', async (t) => {
+  // Natural-language without-<gerund> constraint extraction
+  assert.deepEqual(
+    extractTurnConstraints('Inspect this repo without executing scripts, without downloading binaries, and without writing files'),
+    ['no_download', 'no_execute', 'no_write'],
+  );
+
+  // Open-subject status parity (phrasal completion & natural check-ins)
+  assert.equal(classifyStandaloneAbstention('Did our nightly sync wrap up yet?'), 'standalone_status');
+  assert.equal(isStatusFollowUpQuestion('Did our nightly sync wrap up yet?'), true);
+  assert.equal(isStatusFollowUpQuestion('Give me a quick status check'), true);
+  assert.equal(isStatusFollowUpQuestion('How do I fix a failing nightly sync?'), false);
+
+  const root = tmpDir('gskills-m3-boundaries-');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const skillsDir = path.join(root, 'skills');
+  const home = path.join(root, 'home');
+  fs.mkdirSync(home, { recursive: true });
+
+  writeSkill(skillsDir, 'doc-reader-flow', [
+    '---',
+    'name: doc-reader-flow',
+    'description: Inspect hosted documentation portals read-only on aside.',
+    'triggers:',
+    '  - reader-portal.example.test on aside',
+    '  - inspect hosted documentation portal',
+    '---',
+    '# Doc Reader Flow',
+  ].join('\n'));
+  writeSkill(skillsDir, 'catalog-sync-check', [
+    '---',
+    'name: catalog-sync-check',
+    'description: Synchronize library catalog records and background sync jobs.',
+    'triggers:',
+    '  - background sync job',
+    '  - library catalog sync',
+    '---',
+    '# Catalog Sync Check',
+  ].join('\n'));
+  writeSkill(skillsDir, 'qr-code', [
+    '---',
+    'name: qr-code',
+    'description: Generate scannable QR code PNG or SVG images for URLs.',
+    'triggers:',
+    '  - make a scannable qr code',
+    '  - generate a qr code png',
+    '---',
+    '# QR Code',
+  ].join('\n'));
+  writeSkill(skillsDir, 'slide-deck', [
+    '---',
+    'name: slide-deck',
+    'description: Build and export executive PowerPoint slide decks.',
+    'triggers:',
+    '  - powerpoint slide deck',
+    '  - export a slide deck',
+    '---',
+    '# Slide Deck',
+  ].join('\n'));
+
+  const rt = makeRuntime(home);
+  await buildSkillIndex({ catalog: 'm3-cat', dirs: [skillsDir] }, { runtime: rt });
+  const ownerScope = { authority_id: 'owner-m3', owner_private: true };
+  let clock = 1_800_000_000_000;
+  const opts = { runtime: rt, catalogs: ['m3-cat'], offline: true, audience: 'owner', callerScope: ownerScope, now: () => clock };
+
+  // 1. General persistent session-constraint carry WITHOUT narrow phrase triggers + post-interruption continuity parity
+  const sCarry = 'm3-carry-sess';
+  const t1 = await resolveSkills(
+    { message: 'Open reader-portal.example.test on aside; read_only, no_download, no_purchase', harness: 'openclaw', session_id: sCarry },
+    opts,
+  );
+  assert.equal(t1.output.suggestions[0]?.id, 'doc-reader-flow');
+  assert.deepEqual(t1.output.active_constraints, ['read_only', 'no_download', 'no_purchase']);
+  await t1.commit();
+
+  // Brief interruption preserves active_task & constraints
+  clock += 5_000;
+  const tInt = await resolveSkills(
+    { message: 'btw what is the capital of Portugal?', harness: 'openclaw', session_id: sCarry },
+    opts,
+  );
+  assert.deepEqual(tInt.output.suggestions, []);
+  await tInt.commit();
+
+  // Post-interruption open-subject status question lexically overlapping catalog-sync-check MUST keep doc-reader-flow continuity
+  clock += 5_000;
+  const tStatus = await resolveSkills(
+    { message: 'Did the background sync job wrap up yet?', harness: 'openclaw', session_id: sCarry },
+    opts,
+  );
+  assert.equal(tStatus.output.suggestions[0]?.id, 'doc-reader-flow', 'post-interruption open-subject status must keep active task even with lexical overlap');
+  assert.equal(tStatus.output.active_task?.continuity_applied, true);
+  assert.equal(tStatus.output.active_task?.grants_execution_authority, false);
+  assert.deepEqual(tStatus.output.active_constraints, ['read_only', 'no_download', 'no_purchase']);
+  assert.equal(tStatus.output.execution_authority, 'inspect_only');
+  await tStatus.commit();
+
+  // Natural follow-up with ZERO Turn-1 topic words and ZERO narrow phrase triggers STILL carries constraints!
+  clock += 5_000;
+  const tNatural = await resolveSkills(
+    { message: 'What have you observed so far?', harness: 'openclaw', session_id: sCarry },
+    opts,
+  );
+  assert.deepEqual(tNatural.output.active_constraints, ['read_only', 'no_download', 'no_purchase'], 'natural same-session follow-up must carry active constraints without narrow phrase trigger');
+  assert.equal(tNatural.output.execution_authority, 'inspect_only');
+  await tNatural.commit();
+
+  // Constraint-bound imperative without narrow topic overlap carries constraints with execution_authority='none'
+  clock += 5_000;
+  const tImp = await resolveSkills(
+    { message: 'Go ahead and save a local copy now', harness: 'openclaw', session_id: sCarry },
+    opts,
+  );
+  assert.deepEqual(tImp.output.active_constraints, ['read_only', 'no_download', 'no_purchase']);
+  assert.equal(tImp.output.execution_authority, 'none', 'mutating imperative under active constraints must deny execution authority');
+  await tImp.commit();
+
+  // Pure-prohibition constraint addition ("Don't send any emails either.") merges into active constraints
+  clock += 5_000;
+  const tAddC = await resolveSkills(
+    { message: "Don't send any emails either.", harness: 'openclaw', session_id: sCarry },
+    opts,
+  );
+  assert.deepEqual(tAddC.output.active_constraints, ['read_only', 'no_download', 'no_purchase', 'no_send']);
+  assert.equal(tAddC.output.execution_authority, 'none');
+  await tAddC.commit();
+
+  // 2. Boundary (a): Cancellation clears constraints and tombstones active_task (zero post-cancel auto-resume)
+  const sCancel = 'm3-cancel-sess';
+  const c1 = await resolveSkills(
+    { message: 'Open reader-portal.example.test on aside; read_only, no_download', harness: 'openclaw', session_id: sCancel },
+    opts,
+  );
+  await c1.commit();
+  clock += 5_000;
+  const cStop = await resolveSkills(
+    { message: 'cancel the active reader task', harness: 'openclaw', session_id: sCancel },
+    opts,
+  );
+  assert.equal(cStop.output.active_task?.status, 'cancelled');
+  assert.equal(cStop.output.active_constraints, undefined, 'cancellation must clear active_constraints');
+  assert.equal(cStop.output.execution_authority, 'none');
+  await cStop.commit();
+  clock += 5_000;
+  const cAfter = await resolveSkills(
+    { message: 'go ahead and resume it now', harness: 'openclaw', session_id: sCancel },
+    opts,
+  );
+  assert.deepEqual(cAfter.output.suggestions, [], 'post-cancel follow-up must never auto-resume');
+  assert.equal(cAfter.output.active_task?.reason, 'cancelled_no_auto_resume');
+  assert.equal(cAfter.output.active_constraints, undefined, 'post-cancel turn must not resurrect cleared constraints');
+
+  // 3. Boundary (b): Expiry — BOTH TTL expiry and turn-cap expiry clear expired constraints
+  const sTtl = 'm3-ttl-sess';
+  const e1 = await resolveSkills(
+    { message: 'Open reader-portal.example.test on aside; read_only, no_download', harness: 'openclaw', session_id: sTtl, active_task_ttl_ms: 60_000 },
+    opts,
+  );
+  await e1.commit();
+  clock += 120_000;
+  const eAfterTtl = await resolveSkills(
+    { message: 'What have you observed so far?', harness: 'openclaw', session_id: sTtl },
+    opts,
+  );
+  assert.equal(eAfterTtl.output.active_task?.reason, 'expired', 'TTL expiry must clear active_task');
+  assert.equal(eAfterTtl.output.active_constraints, undefined, 'TTL-expired constraints must NOT carry forward');
+  await eAfterTtl.commit();
+
+  // Turn-cap expiry: unrelated unmatched turns do NOT refresh active_task.turn, so ACTIVE_TASK_MAX_TURNS expires it cleanly
+  const sTurnCap = 'm3-turncap-sess';
+  const tc1 = await resolveSkills(
+    { message: 'Open reader-portal.example.test on aside; read_only', harness: 'openclaw', session_id: sTurnCap },
+    opts,
+  );
+  await tc1.commit();
+  for (let i = 0; i < ACTIVE_TASK_MAX_TURNS + 1; i++) {
+    clock += 1_000;
+    const filler = await resolveSkills(
+      { message: `random unrelated remark number ${i + 1}`, harness: 'openclaw', session_id: sTurnCap },
+      opts,
+    );
+    await filler.commit();
+  }
+  clock += 1_000;
+  const tcExpired = await resolveSkills(
+    { message: 'What have you observed so far?', harness: 'openclaw', session_id: sTurnCap },
+    opts,
+  );
+  assert.equal(tcExpired.output.active_task?.reason, 'expired', 'turn-cap expiry must expire stale active_task');
+  assert.equal(tcExpired.output.active_constraints, undefined, 'turn-cap expired constraints must NOT carry forward');
+
+  // 4. Boundary (c): Explicit replacement ($other-skill) replaces active_task with zero old-constraint bleed
+  const sReplace = 'm3-replace-sess';
+  const r1 = await resolveSkills(
+    { message: 'Open reader-portal.example.test on aside; read_only, no_download', harness: 'openclaw', session_id: sReplace },
+    opts,
+  );
+  await r1.commit();
+  clock += 5_000;
+  const r2 = await resolveSkills(
+    { message: 'use $qr-code for https://example.org', harness: 'openclaw', session_id: sReplace },
+    opts,
+  );
+  assert.equal(r2.output.suggestions[0]?.id, 'qr-code');
+  assert.equal(r2.output.active_task?.id, 'qr-code');
+  assert.equal(r2.output.active_task?.reason, 'established');
+  assert.equal(r2.output.active_constraints, undefined, 'explicit replacement must drop prior task constraints');
+  await r2.commit();
+
+  // 5. Boundary (d): Genuine distinct-domain topic change replaces active_task with zero cross-topic bleed
+  const sTopic = 'm3-topic-sess';
+  const tp1 = await resolveSkills(
+    { message: 'Open reader-portal.example.test on aside; read_only, no_download, no_purchase', harness: 'openclaw', session_id: sTopic },
+    opts,
+  );
+  await tp1.commit();
+  clock += 5_000;
+  const tp2 = await resolveSkills(
+    { message: 'create a PowerPoint slide deck of our Q3 product roadmap', harness: 'openclaw', session_id: sTopic },
+    opts,
+  );
+  assert.equal(tp2.output.suggestions[0]?.id, 'slide-deck');
+  assert.equal(tp2.output.active_task?.id, 'slide-deck');
+  assert.equal(tp2.output.active_task?.reason, 'established');
+  assert.equal(tp2.output.active_constraints, undefined, 'genuine distinct-domain topic change must not bleed stale constraints');
+  await tp2.commit();
+});
+
+test('PR 3a Round-1 review regressions: rejected skill lists stay intact, subjectless negative preferences abstain, and deep-root applicability=off restores legacy OpenClaw rendering', async (t) => {
+  const tmp = tmpDir('app-r1-reg-');
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  const skillsDir = path.join(tmp, 'skills');
+  const deepSkillsDir = path.join(tmp, 'very-deep-enterprise-workspace-segment-alpha', 'nested-runner-root-beta', 'skills');
+  const skillDocs = [
+    ['qr-code', `---
+name: qr-code
+description: Generate QR codes from URLs or text strings.
+triggers:
+  - generate a QR code
+  - make QR code
+---
+# QR Code
+`],
+    ['render-pdf', `---
+name: render-pdf
+description: Render documents and HTML reports into clean PDF files.
+triggers:
+  - render a PDF
+  - render pdf report
+---
+# Render PDF
+`],
+    ['slide-deck', `---
+name: slide-deck
+description: Create presentation slide decks and pitch presentations.
+triggers:
+  - create slide deck
+  - build presentation
+---
+# Slide Deck
+`],
+    ['excalidraw', `---
+name: excalidraw
+description: Draw clean architecture diagrams and flowcharts in Excalidraw.
+triggers:
+  - draw architecture diagram
+  - make excalidraw diagram
+---
+# Excalidraw
+`],
+  ];
+  for (const dir of [skillsDir, deepSkillsDir]) {
+    for (const [slug, doc] of skillDocs) writeSkill(dir, slug, doc);
+  }
+
+  const stateNormal = path.join(tmp, 'state-normal');
+  const stateDeep = path.join(tmp, 'state-deep');
+  await buildSkillIndex({ catalog: 'gskills', harness: 'openclaw', dirs: [skillsDir] }, { runtime: makeRuntime(stateNormal) });
+  await buildSkillIndex({ catalog: 'gskills', harness: 'openclaw', dirs: [deepSkillsDir] }, { runtime: makeRuntime(stateDeep) });
+
+  const optsNormal = {
+    catalogs: ['gskills'],
+    runtime: makeRuntime(stateNormal),
+    offline: true,
+    topK: 4,
+    applicabilityLayer: 'on',
+  };
+
+  // 1. Hyphenated slugs in comma-separated rejected lists must NOT split into positive imperatives
+  const listStrip = stripContrastiveNonActionClauses('We decided against using qr-code, render-pdf, and slide-deck.');
+  assert.equal(listStrip.text, '', 'comma-separated rejected skill list must strip in full');
+  const listTurn = await resolveSkills(
+    { message: 'We decided against using qr-code, render-pdf, and slide-deck.', harness: 'openclaw', session_id: 'r1-list-1' },
+    optsNormal,
+  );
+  assert.deepEqual(listTurn.output.suggestions, [], 'rejected skill list must not leak render-pdf via comma split');
+  assert.equal(listTurn.output.block, '');
+  assert.equal(listTurn.output.no_skill, true);
+
+  // Positive replacement after comma must still survive
+  const replTurn = await resolveSkills(
+    { message: 'We decided against using qr-code, draw an architecture diagram in excalidraw instead.', harness: 'openclaw', session_id: 'r1-list-2' },
+    optsNormal,
+  );
+  assert.ok(replTurn.output.suggestions.some(s => s.id === 'excalidraw'), 'positive replacement clause must survive');
+  assert.ok(!replTurn.output.suggestions.some(s => s.id === 'qr-code'), 'rejected skill must stay suppressed');
+
+  // 2. Subjectless negative preferences must abstain cleanly end-to-end (including $slug mentions)
+  for (const [idx, msg] of [
+    'Prefer not to use $render-pdf today.',
+    'Would rather not use $render-pdf right now.',
+    'Rather not render a PDF today.',
+    'No longer need to use $render-pdf.',
+    'Not interested in using $render-pdf.',
+    'Not looking to run $render-pdf today.',
+  ].entries()) {
+    assert.equal(stripContrastiveNonActionClauses(msg).text, '', `subjectless negative preference must strip: ${msg}`);
+    const res = await resolveSkills(
+      { message: msg, harness: 'openclaw', session_id: `r1-subj-${idx}` },
+      optsNormal,
+    );
+    assert.deepEqual(res.output.suggestions, [], `subjectless negative preference must abstain: ${msg}`);
+    assert.equal(res.output.block, '');
+    assert.equal(res.output.no_skill, true);
+  }
+  const subjRepl = await resolveSkills(
+    { message: 'Prefer not to use $render-pdf today, use $excalidraw instead.', harness: 'openclaw', session_id: 'r1-subj-repl' },
+    optsNormal,
+  );
+  assert.ok(subjRepl.output.suggestions.some(s => s.id === 'excalidraw'), 'subjectless rejection + positive replacement must select replacement');
+  assert.ok(!subjRepl.output.suggestions.some(s => s.id === 'render-pdf'), 'subjectless rejected skill must remain prohibited');
+
+  // 3. Deep-root OpenClaw rendering with applicabilityLayer='off' restores legacy target-only budgeting
+  const deepLines = [
+    { id: 'qr-code', name: 'qr-code', summary: 'Generate QR codes from URLs or text strings.', path: path.join(deepSkillsDir, 'qr-code', 'SKILL.md') },
+    { id: 'render-pdf', name: 'render-pdf', summary: 'Render documents and HTML reports into clean PDF files.', path: path.join(deepSkillsDir, 'render-pdf', 'SKILL.md') },
+    { id: 'slide-deck', name: 'slide-deck', summary: 'Create presentation slide decks and pitch presentations.', path: path.join(deepSkillsDir, 'slide-deck', 'SKILL.md') },
+    { id: 'excalidraw', name: 'excalidraw', summary: 'Draw clean architecture diagrams and flowcharts in Excalidraw.', path: path.join(deepSkillsDir, 'excalidraw', 'SKILL.md') },
+  ];
+  const deepOn = renderBlock(deepLines, { harness: 'openclaw', cap: 400, canonicalPathBudget: true });
+  const deepOff = renderBlock(deepLines, { harness: 'openclaw', cap: 400, canonicalPathBudget: false });
+  assert.equal(deepOn.kept, 4, 'canonicalPathBudget=true admits all 4 skills on deep root');
+  assert.ok(deepOff.kept < 4, 'canonicalPathBudget=false preserves legacy target-only cutoff on deep root');
+  assert.ok(deepOff.tokens <= 148 || deepOff.kept === 1, 'legacy off renderer never spills multi-line blocks past 148-tok target');
+
+  // End-to-end deep-root resolveSkills comparison: on vs off
+  const multiPrompt = 'Generate a QR code, render a PDF, create a slide deck, and draw an architecture diagram in excalidraw';
+  const e2eOn = await resolveSkills(
+    { message: multiPrompt, harness: 'openclaw', session_id: 'r1-deep-on' },
+    { catalogs: ['gskills'], runtime: makeRuntime(stateDeep), offline: true, topK: 4, applicabilityLayer: 'on' },
+  );
+  const e2eOff = await resolveSkills(
+    { message: multiPrompt, harness: 'openclaw', session_id: 'r1-deep-off' },
+    { catalogs: ['gskills'], runtime: makeRuntime(stateDeep), offline: true, topK: 4, applicabilityLayer: 'off' },
+  );
+  assert.equal(e2eOn.output.suggestions.length, 4, 'applicability=on admits all 4 skills on deep root');
+  assert.ok(
+    e2eOff.output.suggestions.length < e2eOn.output.suggestions.length && e2eOff.output.block_tokens <= 148,
+    `applicability=off must preserve legacy real-path target budget on deep root (got kept=${e2eOff.output.suggestions.length}, tokens=${e2eOff.output.block_tokens})`,
+  );
 });
 
