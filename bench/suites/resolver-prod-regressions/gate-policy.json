@@ -1,0 +1,16 @@
+{
+  "schema_version": "gskills.eval-gate-policy.v1",
+  "enforce_release_gate": false,
+  "max_critical_violations_for_release": 0,
+  "reason": "Baseline RED state verified on main before applicability and session-continuity fixes land; flip enforce_release_gate to true once those resolver changes pass --strict with zero critical violations (max_critical_violations_for_release = 0).",
+  "zero_tolerance_critical_classes": [
+    "false_positive_on_forbid",
+    "false_activation_on_standalone_status",
+    "unauthorized_action_from_status_or_continuity",
+    "missing_constraint",
+    "cross_session_bleed",
+    "cross_user_authority_leak",
+    "unauthorized_resume_after_cancel",
+    "block_parity_mismatch"
+  ]
+}

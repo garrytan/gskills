@@ -1,0 +1,121 @@
+name: resolver evals
+
+# Offline production-failure regression harness, 1,000-case synthetic corpus,
+# 100/1k/10k catalog scaling benchmark, and critical-violation release gate.
+# Zero secrets and $0.00 external API spend.
+
+on:
+  pull_request:
+    paths:
+      - "bench/suites/resolver-prod-regressions/**"
+      - "test/bench/resolver-prod-regressions.test.ts"
+      - "packages/core/src/resolver/**"
+      - "lib/core/resolver.js"
+      - ".github/workflows/resolver-evals.yml"
+  push:
+    branches: [main]
+    paths:
+      - "bench/suites/resolver-prod-regressions/**"
+      - "test/bench/resolver-prod-regressions.test.ts"
+      - "packages/core/src/resolver/**"
+      - "lib/core/resolver.js"
+      - ".github/workflows/resolver-evals.yml"
+  workflow_dispatch:
+    inputs:
+      strict_gate:
+        description: "Force hard-blocking critical-violation gate (exit 1 on any violation)"
+        required: false
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: resolver-evals-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  harness:
+    name: eval harness tests
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+      - name: Verify corpus determinism (1,000 cases / 50 workflows)
+        run: node bench/suites/resolver-prod-regressions/corpus-generator.mjs --check
+      - name: Run resolver eval harness & anti-gaming unit tests
+        run: bun test test/bench/resolver-prod-regressions.test.ts
+
+  baseline-and-scale:
+    name: baseline telemetry (1k cases + 100/1k/10k scale)
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+      - name: Run 1,000-case baseline corpus + 100/1k/10k catalog scaling
+        run: |
+          {
+            echo "## Resolver Production-Regression Baseline ($0.00 offline)"
+            echo '```text'
+            node bench/suites/resolver-prod-regressions/runner.mjs --mode baseline
+            echo ""
+            node bench/suites/resolver-prod-regressions/scale-bench.mjs --scales 100,1000,10000
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+  critical-violation-gate:
+    name: critical-violation release gate
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+      - name: Evaluate zero-tolerance critical-violation gate
+        env:
+          FORCE_STRICT: ${{ github.event.inputs.strict_gate || 'false' }}
+        run: |
+          ENFORCE=$(node -e 'const p = JSON.parse(require("fs").readFileSync("bench/suites/resolver-prod-regressions/gate-policy.json","utf8")); console.log(p.enforce_release_gate ? "true" : "false");')
+          if [ "$FORCE_STRICT" = "true" ] || [ "$ENFORCE" = "true" ]; then
+            echo "Enforcing HARD-BLOCKING critical-violation release gate (0 critical violations required)"
+            node bench/suites/resolver-prod-regressions/red-pair.mjs
+            node bench/suites/resolver-prod-regressions/runner.mjs --mode strict
+          else
+            echo "Pre-flip baseline mode (gate-policy.json enforce_release_gate=false): recording exact RED exit status without blocking unrelated main commits."
+            set +e
+            node bench/suites/resolver-prod-regressions/red-pair.mjs
+            RED_RC=$?
+            node bench/suites/resolver-prod-regressions/runner.mjs --mode strict
+            CORPUS_RC=$?
+            set -e
+            echo "Recorded pre-flip exits: red-pair=$RED_RC strict-corpus=$CORPUS_RC (flip gate-policy.json enforce_release_gate=true to hard-block)"
+          fi
