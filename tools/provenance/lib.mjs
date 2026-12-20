@@ -7,6 +7,7 @@ import { dirname, join, normalize, relative, resolve, sep } from 'node:path';
 import { parseSkillComposeMeta, resolveTargetSlug } from '../../lib/compose-check.mjs';
 import { looksLikeSecret } from '../../lib/core/credentials.js';
 import { extractFrontmatter } from '../../lib/core/yaml.js';
+import { validateLessonBlock } from '../../lib/install/lesson-schema.mjs';
 import { JUNK } from '../../lib/install/util.mjs';
 import { scanLine } from '../../lib/privacy-check.mjs';
 import {
@@ -152,6 +153,7 @@ const TOP_LEVEL_KEYS = new Set([
   'updated_at',
   'do_not_use_when',
   'eval',
+  'lesson',
 ]);
 
 const EVAL_KEYS = new Set([
@@ -1677,7 +1679,7 @@ export function validateProvenanceRecord(doc, options = {}) {
         code: PROVENANCE_CODES.SCHEMA,
         line: 0,
         message: 'unknown top-level property ' + safeKey + ' (additionalProperties: false)',
-        fix: 'Remove unknown top-level keys; allowed keys are $schema, schema_version, authored_by, updated_at, do_not_use_when, eval.',
+        fix: 'Remove unknown top-level keys; allowed keys are $schema, schema_version, authored_by, updated_at, do_not_use_when, eval, lesson.',
         recovery: READ_ONLY_RECOVERY,
       });
     }
@@ -1826,6 +1828,22 @@ export function validateProvenanceRecord(doc, options = {}) {
           });
         }
       }
+    }
+  }
+
+  if (doc.lesson !== undefined) {
+    const lessonRes = validateLessonBlock(doc.lesson, {
+      expectedSlug: slug ?? null,
+      nowUtc,
+      isCanonicalModelId,
+      checkDateNotFuture,
+      isRedactedKey,
+      sensitiveKindsFor,
+      codes: PROVENANCE_CODES,
+      recovery: READ_ONLY_RECOVERY,
+    });
+    if (!lessonRes.ok) {
+      errors.push(...lessonRes.errors);
     }
   }
 
