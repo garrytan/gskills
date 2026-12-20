@@ -7,8 +7,46 @@ name: custody
 
 on:
   pull_request:
+    paths:
+      - "tools/custody/**"
+      - "test/custody/**"
+      - "test/install/helpers.mjs"
+      - "lib/install/manifest.mjs"
+      - "lib/install/util.mjs"
+      - "lib/install/errors.mjs"
+      - "lib/install/profile.mjs"
+      - "lib/privacy-check.mjs"
+      - "runner/src/**"
+      - "runner/policy.json"
+      - "runner/pin.json"
+      - "cases/*/script-input.json"
+      - "skills/*/script-input.json"
+      - "skills/atom-keep-delete/**"
+      - "skills/brain-librarian/**"
+      - "skills/content-atom-extractor/**"
+      - "package.json"
+      - ".github/workflows/custody.yml"
   push:
     branches: [main]
+    paths:
+      - "tools/custody/**"
+      - "test/custody/**"
+      - "test/install/helpers.mjs"
+      - "lib/install/manifest.mjs"
+      - "lib/install/util.mjs"
+      - "lib/install/errors.mjs"
+      - "lib/install/profile.mjs"
+      - "lib/privacy-check.mjs"
+      - "runner/src/**"
+      - "runner/policy.json"
+      - "runner/pin.json"
+      - "cases/*/script-input.json"
+      - "skills/*/script-input.json"
+      - "skills/atom-keep-delete/**"
+      - "skills/brain-librarian/**"
+      - "skills/content-atom-extractor/**"
+      - "package.json"
+      - ".github/workflows/custody.yml"
 
 permissions:
   contents: read
