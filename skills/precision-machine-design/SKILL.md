@@ -1,16 +1,19 @@
 ---
 name: precision-machine-design
 version: 1.0.0
-description: "Precision machine and optomechanical design rules distilled from Alexander Slocum: 4x4 HTM 21-error budgets, Abbe and Bryan offset elimination, deterministic/hysteresis/random error combination, thermal loops and diffusivity, Maxwell kinematic couplings versus elastic averaging, linear guideway aspect ratios, flexures, rolling/hydrostatic/aerostatic bearings, dynamic actuator-sensor matching, Hertzian contact, Dither Paradox, and 180-degree reversal calibration."
+description: "Mechanism review, structural load paths, precision stages, and error budgets: 4x4 HTM 21-error budgets, Abbe and Bryan offset elimination, thermal loops and diffusivity, Maxwell kinematic couplings vs elastic averaging, linear guideway walking ratios, flexures, rolling/fluid bearings, dynamic actuator-sensor matching, Hertzian contact, Dither Paradox, and 180-degree reversal calibration."
 triggers:
+  - "mechanism review structural load paths"
+  - "precision machine structural loop"
   - "htm error budget"
   - "abbe error calculation"
   - "maxwell kinematic coupling"
   - "parallel flexure sizing"
   - "linear guideway walking ratio"
   - "180 degree reversal calibration"
-  - "precision machine structural loop"
   - "hertzian contact subsurface shear"
+  - "thermal gradient structural loop"
+  - "exact constraint vs elastic averaging"
 tools:
   - read
 mutating: false

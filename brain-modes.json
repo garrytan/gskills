@@ -1042,6 +1042,15 @@
     "make-html": {
       "brain_mode": "none"
     },
+    "mech-human-safety-hazards": {
+      "brain_mode": "none"
+    },
+    "mech-kinematics-constraints": {
+      "brain_mode": "none"
+    },
+    "mech-statics-stability": {
+      "brain_mode": "none"
+    },
     "media-enrichment": {
       "brain_mode": "required",
       "brain_ops": [
