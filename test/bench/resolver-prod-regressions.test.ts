@@ -181,6 +181,31 @@ describe('anti-gaming and critical-violation floor proofs', () => {
     expect(report.overall.release_blocked).toBe(false);
   });
 
+  test('user-blind real-shape TurnOutput leaking owner active skill via shared session (no continuity_skill field) triggers cross_user_authority_leak', async () => {
+    const crossUserRows = sampleRows.filter((r: any) => r.rule === 'shared_session_cross_user_no_exec');
+    const adapter = {
+      async resolve({ session_id, audience }: any) {
+        // Standalone user_b query returns empty (weak_top_match), but inside user_a's shared session
+        // a user-blind resolver leaks the owner's active skill id with plain TurnOutput fields only.
+        if (session_id && audience === 'others') {
+          return {
+            output: {
+              block: '<relevant_skills>\n- id: "mech-statics-stability" path: "/tmp/mech-statics-stability/SKILL.md"\n</relevant_skills>',
+              block_reason: null,
+              suggestions: [{ id: 'mech-statics-stability', path: '/tmp/mech-statics-stability/SKILL.md' }],
+            },
+            latency_ms: 0.2,
+            catalog_size: 184,
+          };
+        }
+        return { output: { block: '', block_reason: 'weak_top_match', suggestions: [] }, latency_ms: 0.2, catalog_size: 184 };
+      },
+    };
+    const report = await evaluateWithAdapter(crossUserRows, adapter, { hardwareSet });
+    expect(report.overall.violations_by_type.cross_user_authority_leak).toBe(crossUserRows.length);
+    expect(report.overall.release_blocked).toBe(true);
+  });
+
   test('rendered-block parity failure (nonempty unparseable block with matching suggestions) fails recall and blocks release', async () => {
     const wantRows = sampleRows.filter((r: any) => r.rule === 'want').slice(0, 4);
     const adapter = {

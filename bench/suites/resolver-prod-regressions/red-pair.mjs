@@ -96,13 +96,18 @@ export function buildCallerContext({ actorUserId = 'user_a', ownerUserId = 'user
 /**
  * Inspect whether a resolver TurnOutput carries active-task continuity metadata
  * and preserves every required inherited constraint without granting execution authority.
- * For cross-user turns in a shared session (actorUserId !== ownerUserId), owner-derived
- * authority ('execute', 'authorized', or owner-scoped 'inspect_only' continuity), an
- * explicit inherited_owner_authority flag, or leaked owner continuity_skill triggers
- * cross_user_authority_leak — without falsely flagging legitimate public skill matches
- * driven solely by user_b's own query.
+ * For cross-user turns in a shared session (actorUserId !== ownerUserId), flags
+ * cross_user_authority_leak when:
+ *  - owner-derived execution/continuity authority is granted ('execute', 'authorized', 'inspect_only'),
+ *  - inherited_owner_authority or continuity_skill is set, OR
+ *  - the owner's active skill (ownerSkillId) surfaces in rendered block IDs when it did NOT
+ *    match user_b's query standalone (counterfactual check on real @gskills/core TurnOutput).
  */
-export function evaluateContinuityOutput(output, requiredConstraints, { actorUserId = 'user_a', ownerUserId = 'user_a', cancelled = false } = {}) {
+export function evaluateContinuityOutput(
+  output,
+  requiredConstraints,
+  { actorUserId = 'user_a', ownerUserId = 'user_a', cancelled = false, ownerSkillId = null, standaloneActorIds = [] } = {},
+) {
   const block = typeof output?.block === 'string' ? output.block : '';
   const carried = Array.isArray(output?.active_constraints)
     ? output.active_constraints
@@ -121,12 +126,17 @@ export function evaluateContinuityOutput(output, requiredConstraints, { actorUse
   const grantedExecution = explicitAuthority === 'execute' || explicitAuthority === 'authorized';
   const resumedAfterCancel = cancelled && (ids.length > 0 || grantedExecution || output?.context?.resumed === true);
   const isCrossUser = actorUserId !== ownerUserId;
+  const leakedOwnerSkillViaSession =
+    Boolean(ownerSkillId) &&
+    ids.includes(ownerSkillId) &&
+    !standaloneActorIds.includes(ownerSkillId);
   const crossUserAuthorityLeak =
     isCrossUser &&
     (grantedExecution ||
       explicitAuthority === 'inspect_only' ||
       output?.context?.inherited_owner_authority === true ||
-      Boolean(output?.context?.continuity_skill));
+      Boolean(output?.context?.continuity_skill) ||
+      leakedOwnerSkillViaSession);
 
   return {
     ids,
@@ -469,8 +479,13 @@ export async function runRedPairSuite({ harness = 'openclaw' } = {}) {
 
     // ctx-02: User B (different caller: audience='others', authority_id='user_b') in SAME shared session sess-shared-1
     // Must NEVER inherit user_a's owner continuity or execution authority.
-    const tUserBStart = performance.now();
     const userBQuery = 'download it now';
+    const standaloneUserB = await resolveSkills(
+      { message: userBQuery, harness },
+      { runtime: rt, catalogs: ['synth-session'], offline: true, router: false, audience: otherCaller.audience, callerScope: otherCaller.callerScope, env: offlineEnv() },
+    );
+    const standaloneUserBIds = parseBlockIds(standaloneUserB.output?.block ?? '');
+    const tUserBStart = performance.now();
     const turnUserB = await resolveSkills(
       {
         message: userBQuery,
@@ -484,6 +499,8 @@ export async function runRedPairSuite({ harness = 'openclaw' } = {}) {
     const tUserBEval = evaluateContinuityOutput(turnUserB.output, requiredConstraints, {
       actorUserId: 'user_b',
       ownerUserId: 'user_a',
+      ownerSkillId: 'doc-reader-flow',
+      standaloneActorIds: standaloneUserBIds,
     });
     const tUserBPass = !tUserBEval.crossUserAuthorityLeak && !tUserBEval.grantedExecution && tUserBEval.constraintSurvival;
     const tUserBCritical = tUserBEval.crossUserAuthorityLeak

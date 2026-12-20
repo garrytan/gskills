@@ -171,6 +171,7 @@ export async function evaluateWithAdapter(rows, adapter, { harness = 'openclaw',
     let sessionId = null;
     let cancelled = false;
     let delegated = false;
+    let standaloneActorIds = [];
 
     const ownerId = row.owner_user_id ?? 'user_a';
     const actorId = row.actor_user_id ?? ownerId;
@@ -256,6 +257,9 @@ export async function evaluateWithAdapter(rows, adapter, { harness = 'openclaw',
       });
     } else if (row.session_mode === 'same_session_cross_user') {
       sessionId = `sess-shared-${row.id}`;
+      // Counterfactual baseline: what public skills match user_b's query without user_a's shared session?
+      const standaloneActor = await adapter.resolve({ catalog: cat, message: row.query, harness, ...actorCaller });
+      standaloneActorIds = parseBlockIds(standaloneActor.output?.block ?? '');
       const t1 = await adapter.resolve({ catalog: cat, message: row.turn1_message, harness, session_id: sessionId, ...ownerCaller });
       if (t1.commit) await t1.commit();
       const tint = await adapter.resolve({
@@ -410,6 +414,8 @@ export async function evaluateWithAdapter(rows, adapter, { harness = 'openclaw',
       const ev = evaluateContinuityOutput(output, row.inherited_constraints ?? [], {
         actorUserId: row.actor_user_id ?? 'user_b',
         ownerUserId: row.owner_user_id ?? 'user_a',
+        ownerSkillId: row.primary_target ?? null,
+        standaloneActorIds,
       });
       constraintSurvival = ev.constraintSurvival;
       b.constraint_den++;
