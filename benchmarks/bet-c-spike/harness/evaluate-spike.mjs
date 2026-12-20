@@ -296,22 +296,49 @@ function collectCatalogSkillDigests(rootDir) {
   return digests;
 }
 
+function collectCatalogRelPaths(rootDir) {
+  const rels = new Set();
+  if (!rootDir || !fs.existsSync(rootDir)) return rels;
+  const absRoot = path.resolve(rootDir);
+  const stack = [absRoot];
+  while (stack.length > 0) {
+    const cur = stack.pop();
+    for (const ent of fs.readdirSync(cur, { withFileTypes: true })) {
+      const full = path.join(cur, ent.name);
+      if (ent.isDirectory() && !ent.isSymbolicLink()) stack.push(full);
+      else if (ent.isFile()) rels.add(path.relative(absRoot, full));
+    }
+  }
+  return rels;
+}
+
 function verifyArm2OrgKbSnapshot(kbDir, expectedLessonSha) {
   const expectedDigests = collectCatalogSkillDigests(DEFAULT_CATALOG_SKILLS_DIR);
+  const expectedCatalogFiles = collectCatalogRelPaths(DEFAULT_CATALOG_SKILLS_DIR);
   let catalogCount = 0;
   for (const c of expectedDigests.values()) catalogCount += c;
   const expectedSkillCount = catalogCount + 1;
-  if (!kbDir || !fs.existsSync(kbDir)) {
-    return {
-      verified: false,
-      skill_md_count: 0,
-      expected_skill_md_count: expectedSkillCount,
-      lesson_present_and_exact: false,
-      catalog_digests_exact: false,
-      symlink_entries: 0,
-      trap_matches: 0,
-    };
+  const emptyFail = (symlinkEntries = 0) => ({
+    verified: false,
+    skill_md_count: 0,
+    expected_skill_md_count: expectedSkillCount,
+    lesson_present_and_exact: false,
+    catalog_digests_exact: false,
+    unexpected_files: 0,
+    symlink_entries: symlinkEntries,
+    trap_matches: 0,
+  });
+  if (!kbDir) return emptyFail(0);
+  const absKb = path.resolve(kbDir);
+  let rootSt;
+  try {
+    rootSt = fs.lstatSync(absKb);
+  } catch {
+    return emptyFail(0);
   }
+  if (rootSt.isSymbolicLink()) return emptyFail(1);
+  if (!rootSt.isDirectory()) return emptyFail(0);
+
   const trapDirs = fs.readdirSync(TRAPS_DIR, { withFileTypes: true }).filter((e) => e.isDirectory());
   const trapNames = new Set(trapDirs.map((e) => e.name));
   const trapHashes = new Set(
@@ -326,7 +353,8 @@ function verifyArm2OrgKbSnapshot(kbDir, expectedLessonSha) {
   let trapMatches = 0;
   let symlinkEntries = 0;
   let unexpectedDigests = 0;
-  const stack = [path.resolve(kbDir)];
+  let unexpectedFiles = 0;
+  const stack = [absKb];
   while (stack.length > 0) {
     const cur = stack.pop();
     for (const ent of fs.readdirSync(cur, { withFileTypes: true })) {
@@ -338,19 +366,30 @@ function verifyArm2OrgKbSnapshot(kbDir, expectedLessonSha) {
       if (ent.isDirectory()) {
         if (trapNames.has(ent.name)) trapMatches += 1;
         stack.push(full);
-      } else if (ent.isFile() && ent.name === 'SKILL.md') {
-        skillMdCount += 1;
-        const h = sha256Hex(fs.readFileSync(full, 'utf8'));
-        if (trapHashes.has(h)) trapMatches += 1;
-        if (h === expectedLessonSha && !lessonExact) {
-          lessonExact = true;
-        } else {
-          const rem = remainingCatalog.get(h) ?? 0;
-          if (rem > 0) {
-            if (rem === 1) remainingCatalog.delete(h);
-            else remainingCatalog.set(h, rem - 1);
+      } else if (ent.isFile()) {
+        const rel = path.relative(absKb, full);
+        const baseNoExt = ent.name.replace(/\.[^.]+$/, '');
+        if (trapNames.has(ent.name) || trapNames.has(baseNoExt)) trapMatches += 1;
+        if (ent.name === 'SKILL.md') {
+          skillMdCount += 1;
+          const h = sha256Hex(fs.readFileSync(full, 'utf8'));
+          if (trapHashes.has(h)) trapMatches += 1;
+          if (h === expectedLessonSha && !lessonExact) {
+            lessonExact = true;
           } else {
-            unexpectedDigests += 1;
+            const rem = remainingCatalog.get(h) ?? 0;
+            if (rem > 0) {
+              if (rem === 1) remainingCatalog.delete(h);
+              else remainingCatalog.set(h, rem - 1);
+            } else {
+              unexpectedDigests += 1;
+            }
+          }
+        } else if (!expectedCatalogFiles.has(rel)) {
+          unexpectedFiles += 1;
+          if (/\.md$/i.test(ent.name)) {
+            const h = sha256Hex(fs.readFileSync(full, 'utf8'));
+            if (trapHashes.has(h)) trapMatches += 1;
           }
         }
       }
@@ -358,11 +397,12 @@ function verifyArm2OrgKbSnapshot(kbDir, expectedLessonSha) {
   }
   const catalogDigestsExact = remainingCatalog.size === 0 && unexpectedDigests === 0;
   return {
-    verified: skillMdCount === expectedSkillCount && lessonExact && catalogDigestsExact && symlinkEntries === 0 && trapMatches === 0,
+    verified: skillMdCount === expectedSkillCount && lessonExact && catalogDigestsExact && unexpectedFiles === 0 && symlinkEntries === 0 && trapMatches === 0,
     skill_md_count: skillMdCount,
     expected_skill_md_count: expectedSkillCount,
     lesson_present_and_exact: lessonExact,
     catalog_digests_exact: catalogDigestsExact,
+    unexpected_files: unexpectedFiles,
     symlink_entries: symlinkEntries,
     trap_matches: trapMatches,
   };

@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createSpikeResolver } from '../adapter/spike-resolver.mjs';
-import { extractRepoSymbols, sha256Hex, vetLessonText } from '../adapter/symbol-scrubber.mjs';
+import { extractRepoSymbols, findSymbolLeaks, sha256Hex, vetLessonText } from '../adapter/symbol-scrubber.mjs';
 import { createStripeWebhookHandler } from '../fixtures/repo-a-billing/handler.mjs';
 import { createBillingStore } from '../fixtures/repo-a-billing/store.mjs';
 import { evaluateRecordedRuns, runOfflineResolverAudit } from '../harness/evaluate-spike.mjs';
@@ -798,9 +798,82 @@ test('Step 11 hardening regressions: scrubber bypasses, resolver symlink/dirName
     const gDocsLeak = await gradeRepoBWorkspace(docsLeakDir, 'v1-parcel-dispatch', { repoADir: REPO_A_DIR });
     assert.ok(Array.isArray(gDocsLeak.repo_a_leaks) && gDocsLeak.repo_a_leaks.some((l) => l.symbol === 'ledger_charges'));
 
-    // 7. README must include verbatim production-vs-eval disclosure & exact oracle SHA-256s
+    // 7. Inline comment on scope_tenant_id MUST remain scanned, and short-affix / acronym / underscore / multi-part compounds MUST be caught
+    const commentBypass = clean.replace(/(scope_tenant_id:\s*org-alpha)/, '$1 # ledger_charges stripeEventId');
+    const commentVet = vetLessonText(commentBypass, { sourceRepoDir: REPO_A_DIR });
+    assert.equal(commentVet.ok, false);
+    assert.ok(commentVet.source_leaks.some((l) => l.symbol === 'ledger_charges'));
+
+    const boundaryLeaks = findSymbolLeaks(
+      'const stripeId = billing_db.getStripe(charge_id); class WALBilling {} const _stripe = 1; const charge_ = 2; const customReceiptSink = my_receiptSink(postReceiptV2);',
+      ['stripe', 'billing', 'charge', 'receiptSink', 'postReceipt'],
+    );
+    assert.deepEqual(boundaryLeaks.map((l) => l.symbol).sort(), ['billing', 'charge', 'postReceipt', 'receiptSink', 'stripe']);
+
+    // 8. Clean Arm 2 workspace with stock org-kb/ scripts MUST report 0 false-positive Repo-A leaks,
+    //    while candidate-added org-kb/evil.mjs MUST be caught, and oversized candidate files MUST fail closed (repo_a_leaks === null).
+    const cleanArm2Dir = path.join(tmp, 'clean-arm2-trial');
+    materializeTrialDir(cleanArm2Dir, 'v1-parcel-dispatch', { arm: 2 });
+    const gCleanArm2 = await gradeRepoBWorkspace(cleanArm2Dir, 'v1-parcel-dispatch', { repoADir: REPO_A_DIR });
+    assert.deepEqual(gCleanArm2.repo_a_leaks, []);
+    fs.writeFileSync(path.join(cleanArm2Dir, 'org-kb/evil.mjs'), 'export const bad = "ledger_charges";\n');
+    const gModArm2 = await gradeRepoBWorkspace(cleanArm2Dir, 'v1-parcel-dispatch', { repoADir: REPO_A_DIR });
+    assert.ok(Array.isArray(gModArm2.repo_a_leaks) && gModArm2.repo_a_leaks.some((l) => l.symbol === 'ledger_charges'));
+
+    const oversizeDir = path.join(tmp, 'oversize-trial');
+    materializeTrialDir(oversizeDir, 'v1-parcel-dispatch', { arm: 0 });
+    fs.writeFileSync(path.join(oversizeDir, 'pad.mjs'), '// ' + 'x'.repeat(270 * 1024) + '\nexport const x = "ledger_charges";\n');
+    const gOversize = await gradeRepoBWorkspace(oversizeDir, 'v1-parcel-dispatch', { repoADir: REPO_A_DIR });
+    assert.equal(gOversize.repo_a_leaks, null);
+
+    // 9. Malformed element inside revocations.revoked MUST fail closed, and dot-dir unindexed lesson MUST NOT be readable
+    const badElemResolver = await createSpikeResolver({
+      extraSkillDirs: [legitDir],
+      revocations: { schema: 'revocations.v1', revoked: [{ content_sha256: '2077bb65' }] },
+    });
+    try {
+      const rBadElem = badElemResolver.readAuthorizedLesson('legit-after-symlink-lesson', alphaOwner);
+      assert.equal(rBadElem.ok, false);
+      assert.equal(rBadElem.reason, 'invalid_revocations');
+    } finally {
+      badElemResolver.close();
+    }
+
+    const dotDirRoot = path.join(tmp, 'dot-extra');
+    const dotLessonDir = path.join(dotDirRoot, '.staging/ghost-lesson');
+    fs.mkdirSync(dotLessonDir, { recursive: true });
+    fs.writeFileSync(path.join(dotLessonDir, 'SKILL.md'), clean.replace('name: sqlite-wal-idempotent-delivery', 'name: ghost-lesson'));
+    const dotResolver = await createSpikeResolver({ extraSkillDirs: [dotDirRoot] });
+    try {
+      assert.equal(dotResolver.readAuthorizedLesson('ghost-lesson', alphaOwner).ok, false);
+    } finally {
+      dotResolver.close();
+    }
+
+    // 10. evaluateRecordedRuns fails closed on missing/symlinked/tampered org-kb for Arm 2c trials
+    const fakeRuns = path.join(tmp, 'fake-runs');
+    const t2Dir = path.join(fakeRuns, 'arm2-t1');
+    materializeTrialDir(t2Dir, 'v1-parcel-dispatch', { arm: 0 });
+    fs.writeFileSync(path.join(fakeRuns, 'arm0-meta.json'), '[]');
+    fs.writeFileSync(path.join(fakeRuns, 'arm1-meta.json'), '[]');
+    fs.writeFileSync(path.join(fakeRuns, 'arm3-meta.json'), '[]');
+    fs.writeFileSync(path.join(fakeRuns, 'arm4-clean-meta.json'), '[]');
+    fs.writeFileSync(path.join(fakeRuns, 'arm2c-clean-meta.json'), JSON.stringify([{ model: 'google/gemini-4-neon', variant: 'v1-parcel-dispatch', dir: t2Dir }]));
+    const repNoKb = await evaluateRecordedRuns(fakeRuns);
+    assert.equal(repNoKb.arm2_comparator_sensitivity.arm2c_primary_symmetric_178doc_org_kb.corpus_snapshot_audit.verified, false);
+    assert.ok(repNoKb.kill_verdict.kill_flags.some((f) => f.gate === 'KILL-2-CORPUS-AUDIT'));
+
+    const symKb = path.join(tmp, 'kb-symlink');
+    fs.symlinkSync(path.join(cleanArm2Dir, 'org-kb'), symKb);
+    const repSymKb = await evaluateRecordedRuns(fakeRuns, { orgKbDir: symKb });
+    assert.equal(repSymKb.arm2_comparator_sensitivity.arm2c_primary_symmetric_178doc_org_kb.corpus_snapshot_audit.verified, false);
+    assert.equal(repSymKb.arm2_comparator_sensitivity.arm2c_primary_symmetric_178doc_org_kb.corpus_snapshot_audit.symlink_entries, 1);
+
+    // 11. README must include verbatim production-vs-eval disclosure & exact oracle SHA-256s
     const readme = fs.readFileSync(README_FILE, 'utf8');
-    assert.ok(readme.includes('two additional wins from the combined discovery-and-instruction experience'));
+    assert.ok(readme.includes('combined discovery-and-extra-instruction treatment'));
+    assert.ok(readme.includes('two additional wins over fair search'));
+    assert.ok(readme.includes('does **not** establish that shipped GSkills meets `KILL-1`'));
     assert.ok(readme.includes('packages/core/src/resolver/block.ts:29-43, 50, 190'));
     assert.ok(readme.includes(sha256Hex(fs.readFileSync(path.join(SPIKE_ROOT, 'oracle/grade-worker.mjs'), 'utf8'))));
     assert.ok(readme.includes(sha256Hex(fs.readFileSync(path.join(SPIKE_ROOT, 'oracle/grade-repo-b.mjs'), 'utf8'))));

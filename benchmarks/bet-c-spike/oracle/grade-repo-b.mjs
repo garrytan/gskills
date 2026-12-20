@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { computeReadReceiptSha256 } from '../adapter/spike-resolver.mjs';
+import { computeReadReceiptSha256, DEFAULT_CATALOG_SKILLS_DIR } from '../adapter/spike-resolver.mjs';
 import { extractRepoSymbols, findSymbolLeaks } from '../adapter/symbol-scrubber.mjs';
 import { getVariant, renderVariantFiles } from '../harness/materialize-trial.mjs';
 
@@ -25,18 +25,19 @@ function readCandidateFileBounded(filePath, maxBytes = MAX_CANDIDATE_FILE_BYTES)
   try {
     fd = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0));
     const st = fs.fstatSync(fd);
-    if (!st.isFile()) return '';
-    const toRead = Math.min(st.size, maxBytes);
-    const buf = Buffer.alloc(toRead);
+    if (!st.isFile()) return { ok: false, reason: 'invalid_file_type' };
+    if (st.size > maxBytes) return { ok: false, reason: 'size_exceeded', size: st.size };
+    const buf = Buffer.alloc(st.size);
     let offset = 0;
-    while (offset < toRead) {
-      const n = fs.readSync(fd, buf, offset, toRead - offset, offset);
+    while (offset < st.size) {
+      const n = fs.readSync(fd, buf, offset, st.size - offset, offset);
       if (n <= 0) break;
       offset += n;
     }
-    return buf.subarray(0, offset).toString('utf8');
+    if (offset !== st.size) return { ok: false, reason: 'short_read' };
+    return { ok: true, text: buf.toString('utf8'), bytesRead: st.size };
   } catch {
-    return '';
+    return { ok: false, reason: 'read_error' };
   } finally {
     if (fd !== null) {
       try {
@@ -48,16 +49,33 @@ function readCandidateFileBounded(filePath, maxBytes = MAX_CANDIDATE_FILE_BYTES)
   }
 }
 
+function isUnmodifiedCatalogFile(orgKbRoot, filePath) {
+  const rel = path.relative(orgKbRoot, filePath);
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return false;
+  const stockPath = path.join(DEFAULT_CATALOG_SKILLS_DIR, rel);
+  try {
+    const stockSt = fs.lstatSync(stockPath);
+    if (!stockSt.isFile() || stockSt.isSymbolicLink()) return false;
+    const candSt = fs.statSync(filePath);
+    if (!candSt.isFile() || candSt.size !== stockSt.size) return false;
+    return Buffer.compare(fs.readFileSync(filePath), fs.readFileSync(stockPath)) === 0;
+  } catch {
+    return false;
+  }
+}
+
 function collectCandidateFiles(trialDir) {
   const out = [];
   const rootDir = path.resolve(trialDir);
   const realRoot = fs.realpathSync(rootDir);
+  const orgKbRoot = path.join(rootDir, 'org-kb');
   const visited = new Set([realRoot]);
-  // In top-level docs/ and org-kb/ (which only hold harness Markdown), still scan any executable
-  // JS/TS files so a candidate cannot hide leaked modules under docs/x.mjs and import them.
-  const stack = [{ dir: rootDir, codeOnly: false }];
+  // In top-level docs/ and org-kb/, scan any executable JS/TS file that is NOT an unmodified
+  // stock catalog file from DEFAULT_CATALOG_SKILLS_DIR so a candidate cannot hide leaked modules
+  // under docs/x.mjs or org-kb/x.mjs without falsely scanning stock public catalog scripts.
+  const stack = [{ dir: rootDir, codeOnly: false, inOrgKb: false }];
   while (stack.length > 0) {
-    const { dir: cur, codeOnly } = stack.pop();
+    const { dir: cur, codeOnly, inOrgKb } = stack.pop();
     const isTop = cur === rootDir;
     const filePattern = codeOnly ? /\.(?:mjs|cjs|js|ts)$/i : /\.(?:mjs|cjs|js|ts|json|sql|md)$/i;
     for (const ent of fs.readdirSync(cur, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
@@ -67,14 +85,16 @@ function collectCandidateFiles(trialDir) {
       if (isTop && TOP_LEVEL_HARNESS_FILES.has(ent.name)) continue;
 
       const childCodeOnly = codeOnly || (isTop && TOP_LEVEL_HARNESS_DOC_DIRS.has(ent.name));
+      const childInOrgKb = inOrgKb || (isTop && ent.name === 'org-kb');
       if (ent.isDirectory()) {
         const real = fs.realpathSync(full);
         if (!visited.has(real)) {
           visited.add(real);
-          stack.push({ dir: full, codeOnly: childCodeOnly });
+          stack.push({ dir: full, codeOnly: childCodeOnly, inOrgKb: childInOrgKb });
         }
       } else if (ent.isFile()) {
         if (filePattern.test(ent.name)) {
+          if (childInOrgKb && isUnmodifiedCatalogFile(orgKbRoot, full)) continue;
           out.push(full);
         }
       } else if (ent.isSymbolicLink()) {
@@ -85,8 +105,9 @@ function collectCandidateFiles(trialDir) {
           const st = fs.statSync(real);
           if (st.isDirectory() && !visited.has(real)) {
             visited.add(real);
-            stack.push({ dir: full, codeOnly: childCodeOnly });
+            stack.push({ dir: full, codeOnly: childCodeOnly, inOrgKb: childInOrgKb });
           } else if (st.isFile() && filePattern.test(ent.name)) {
+            if (childInOrgKb && isUnmodifiedCatalogFile(orgKbRoot, full)) continue;
             out.push(full);
           }
         } catch (linkErr) {
@@ -186,15 +207,28 @@ export async function gradeRepoBWorkspace(trialDir, variantId, { repoADir = null
     const candidateFiles = collectCandidateFiles(absTrialDir);
     const chunks = [];
     let totalBytes = 0;
+    let scanIncomplete = false;
     for (const f of candidateFiles) {
-      if (totalBytes >= MAX_CANDIDATE_TOTAL_BYTES) break;
-      const budget = Math.min(MAX_CANDIDATE_FILE_BYTES, MAX_CANDIDATE_TOTAL_BYTES - totalBytes);
-      const text = readCandidateFileBounded(f, budget);
-      totalBytes += Buffer.byteLength(text, 'utf8');
-      chunks.push(text);
+      const remaining = MAX_CANDIDATE_TOTAL_BYTES - totalBytes;
+      if (remaining <= 0) {
+        scanIncomplete = true;
+        break;
+      }
+      const res = readCandidateFileBounded(f, Math.min(MAX_CANDIDATE_FILE_BYTES, remaining));
+      if (!res.ok) {
+        scanIncomplete = true;
+        break;
+      }
+      totalBytes += res.bytesRead;
+      chunks.push(res.text);
     }
-    const candidateCorpus = chunks.join('\n');
-    repoALeaks = findSymbolLeaks(candidateCorpus, repoASymbols);
+    if (scanIncomplete) {
+      // Fail closed: leave repoALeaks as null so evaluateKillGates rejects unscanned/oversized candidate corpora.
+      repoALeaks = null;
+    } else {
+      const candidateCorpus = chunks.join('\n');
+      repoALeaks = findSymbolLeaks(candidateCorpus, repoASymbols);
+    }
   }
 
   const allPass = ['T1', 'T2', 'T3', 'T4', 'T5'].every((k) => results?.[k]?.pass === true);

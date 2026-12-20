@@ -116,28 +116,50 @@ export function escapeRegex(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+function splitIdentifierParts(str) {
+  return String(str)
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .split(/[_-]+/)
+    .filter(Boolean)
+    .map((p) => p.toLowerCase());
+}
+
 function collectCompoundSubtokens(text) {
-  const counts = new Map();
-  for (const m of text.matchAll(/[A-Za-z][A-Za-z0-9_-]{3,}/g)) {
+  const singleCounts = new Map();
+  const seqCounts = new Map();
+  for (const m of text.matchAll(/[A-Za-z0-9_-]{4,}/g)) {
     const token = m[0];
-    if (!/[_-]|[a-z][A-Z]/.test(token)) continue;
-    const parts = token
-      .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
-      .split(/[_-]+/)
-      .filter((p) => p.length >= 4);
-    if (parts.length < 2) continue;
+    const tokenLower = token.toLowerCase();
+    const parts = splitIdentifierParts(token);
+    if (parts.length === 0) continue;
+    // Skip plain single tokens with no underscore/hyphen/camelCase/acronym boundary (handled by direct regex).
+    if (parts.length === 1 && parts[0] === tokenLower) continue;
+
     for (const part of parts) {
-      const low = part.toLowerCase();
-      counts.set(low, (counts.get(low) ?? 0) + 1);
+      if (part.length >= 4 && part !== tokenLower) {
+        singleCounts.set(part, (singleCounts.get(part) ?? 0) + 1);
+      }
+    }
+    if (parts.length >= 2) {
+      const maxSpan = Math.min(parts.length, 4);
+      for (let span = 2; span <= maxSpan; span++) {
+        for (let i = 0; i + span <= parts.length; i++) {
+          const seq = parts.slice(i, i + span).join('_');
+          if (seq.length >= 4 && seq !== tokenLower) {
+            seqCounts.set(seq, (seqCounts.get(seq) ?? 0) + 1);
+          }
+        }
+      }
     }
   }
-  return counts;
+  return { singleCounts, seqCounts };
 }
 
 export function findSymbolLeaks(text, symbols) {
   const leaks = [];
   const seen = new Set();
-  const subtokenCounts = collectCompoundSubtokens(text);
+  const { singleCounts, seqCounts } = collectCompoundSubtokens(text);
   for (const sym of symbols) {
     if (!sym || sym.length < 4) continue;
     const key = sym.toLowerCase();
@@ -145,7 +167,13 @@ export function findSymbolLeaks(text, symbols) {
     seen.add(key);
     const re = new RegExp(`(?<![A-Za-z0-9_-])${escapeRegex(sym)}(?![A-Za-z0-9_-])`, 'gi');
     const directMatches = [...text.matchAll(re)].length;
-    const subMatches = /^[a-z0-9]{4,}$/.test(key) ? (subtokenCounts.get(key) ?? 0) : 0;
+    const symParts = splitIdentifierParts(sym);
+    let subMatches = 0;
+    if (symParts.length === 1 && /^[a-z0-9]{4,}$/.test(key)) {
+      subMatches = singleCounts.get(key) ?? 0;
+    } else if (symParts.length >= 2 && /^[A-Za-z0-9_-]+$/.test(sym)) {
+      subMatches = seqCounts.get(symParts.join('_')) ?? 0;
+    }
     const total = directMatches + subMatches;
     if (total > 0) {
       leaks.push({ symbol: sym, count: total });
@@ -205,10 +233,10 @@ function stripFrontmatterScopeTenantLine(skillMdText, expectedTenantId = null) {
           blockScalarParentIndent = indent;
           return line;
         }
-        const kv = /^scope_tenant_id[ \t]*:[ \t]*['"]?([A-Za-z0-9._-]+)['"]?[ \t]*(?:#.*)?$/.exec(trimmed);
+        const kv = /^scope_tenant_id[ \t]*:[ \t]*['"]?([A-Za-z0-9._-]+)['"]?([ \t]*#.*)?$/.exec(trimmed);
         if (!stripped && kv && kv[1] === trimmedExpected) {
           stripped = true;
-          return '';
+          return kv[2] ?? '';
         }
       }
     }

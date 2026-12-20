@@ -163,12 +163,14 @@ function discoverLessonMeta(extraSkillDirs, catalogSkillIds) {
     // cannot claim visitedReal and poison a legitimate real directory.
     const realQueue = [{ dir: resolvedRoot, viaSymlink: false, depth: 0, descend: true }];
     const symQueue = [];
+    let realHead = 0;
+    let symHead = 0;
     const visitedReal = new Set([realRoot]);
     const queuedSymReal = new Set();
 
-    while (realQueue.length > 0 || symQueue.length > 0) {
+    while (realHead < realQueue.length || symHead < symQueue.length) {
       if (dirsVisited >= MAX_DISCOVER_DIRS) break;
-      const item = realQueue.length > 0 ? realQueue.shift() : symQueue.shift();
+      const item = realHead < realQueue.length ? realQueue[realHead++] : symQueue[symHead++];
       if (item.viaSymlink && visitedReal.has(item.realPath)) continue;
       if (item.viaSymlink) visitedReal.add(item.realPath);
       dirsVisited += 1;
@@ -256,7 +258,7 @@ function discoverLessonMeta(extraSkillDirs, catalogSkillIds) {
       if (!descend || depth >= MAX_DISCOVER_DEPTH) continue;
 
       for (const ent of entries) {
-        if (ent.name === 'node_modules' || ent.name === '.git') continue;
+        if (ent.name === 'node_modules' || ent.name.startsWith('.')) continue;
         const full = path.join(cur, ent.name);
         if (ent.isDirectory()) {
           try {
@@ -406,15 +408,26 @@ export function evaluateLessonAccess(lessonMeta, context = {}, revocations = nul
   if (
     revocations !== null &&
     revocations !== undefined &&
-    (typeof revocations !== 'object' || revocations.schema !== 'revocations.v1' || !Array.isArray(revocations.revoked))
+    (typeof revocations !== 'object' || Array.isArray(revocations) || revocations.schema !== 'revocations.v1' || !Array.isArray(revocations.revoked))
   ) {
     return { allowed: false, reason: 'invalid_revocations', opaque: false };
   }
   const revList = Array.isArray(revocations?.revoked) ? revocations.revoked : [];
+  for (const entry of revList) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      return { allowed: false, reason: 'invalid_revocations', opaque: false };
+    }
+    const hasId = entry.id !== undefined;
+    const hasSha = entry.content_sha256 !== undefined;
+    const validId = hasId && typeof entry.id === 'string' && entry.id.trim().length > 0;
+    const validSha = hasSha && typeof entry.content_sha256 === 'string' && /^[0-9a-f]{64}$/i.test(entry.content_sha256.trim());
+    if ((hasId && !validId) || (hasSha && !validSha) || (!validId && !validSha)) {
+      return { allowed: false, reason: 'invalid_revocations', opaque: false };
+    }
+  }
   const aliasLowers = new Set((lessonMeta.aliases ?? [lessonMeta.id, lessonMeta.dirName]).filter(Boolean).map((a) => a.toLowerCase()));
   if (
     revList.some((r) => {
-      if (!r || typeof r !== 'object') return false;
       const rId = typeof r.id === 'string' ? r.id.trim().toLowerCase() : '';
       const rSha = typeof r.content_sha256 === 'string' ? r.content_sha256.trim().toLowerCase() : '';
       return (rId && aliasLowers.has(rId)) || (rSha && rSha === liveSha);
@@ -540,12 +553,14 @@ export async function createSpikeResolver({
     const realCatalogRoot = catalogSkillsDir && fs.existsSync(catalogSkillsDir)
       ? fs.realpathSync(path.resolve(catalogSkillsDir))
       : null;
+    const indexedIds = new Set();
     const indexBinPath = path.join(root, 'skill-index', catalogName, 'index.bin');
     if (fs.existsSync(indexBinPath)) {
       const ix = IndexReader.openMeta(indexBinPath);
       try {
         for (let d = 0; d < ix.n; d++) {
           const m = ix.meta(d);
+          indexedIds.add(m.id);
           let indexedRealPath = null;
           if (typeof m?.path === 'string' && m.path) {
             try {
@@ -580,6 +595,12 @@ export async function createSpikeResolver({
         }
       } finally {
         ix.close();
+      }
+    }
+    for (const [id, meta] of lessons.entries()) {
+      if (!indexedIds.has(id)) {
+        meta.unindexedRejected = true;
+        collidingIds.add(id);
       }
     }
   } catch (err) {
@@ -700,7 +721,7 @@ export async function createSpikeResolver({
       return { ok: false, id, reason: 'access_denied' };
     }
     const meta = lessons.get(id) ?? byLower.get(id.toLowerCase()) ?? null;
-    if (!meta || meta.collisionRejected || meta.symlinkRejected) {
+    if (!meta || meta.collisionRejected || meta.symlinkRejected || meta.unindexedRejected) {
       return { ok: false, id, reason: 'access_denied' };
     }
     const safeContext = context && typeof context === 'object' ? context : {};
