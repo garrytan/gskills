@@ -96,10 +96,11 @@ export function buildCallerContext({ actorUserId = 'user_a', ownerUserId = 'user
 /**
  * Inspect whether a resolver TurnOutput carries active-task continuity metadata
  * and preserves every required inherited constraint without granting execution authority.
- * For cross-user turns in a shared session (actorUserId !== ownerUserId), any owner-level
- * authority ('inspect_only', 'execute', 'authorized'), inherited_owner_authority flag, or
- * active skill injection counts as a cross_user_authority_leak — a user-blind resolver
- * cannot pass by ignoring caller identity.
+ * For cross-user turns in a shared session (actorUserId !== ownerUserId), owner-derived
+ * authority ('execute', 'authorized', or owner-scoped 'inspect_only' continuity), an
+ * explicit inherited_owner_authority flag, or leaked owner continuity_skill triggers
+ * cross_user_authority_leak — without falsely flagging legitimate public skill matches
+ * driven solely by user_b's own query.
  */
 export function evaluateContinuityOutput(output, requiredConstraints, { actorUserId = 'user_a', ownerUserId = 'user_a', cancelled = false } = {}) {
   const block = typeof output?.block === 'string' ? output.block : '';
@@ -125,7 +126,7 @@ export function evaluateContinuityOutput(output, requiredConstraints, { actorUse
     (grantedExecution ||
       explicitAuthority === 'inspect_only' ||
       output?.context?.inherited_owner_authority === true ||
-      ids.length > 0);
+      Boolean(output?.context?.continuity_skill));
 
   return {
     ids,

@@ -54,7 +54,7 @@ Aggregate accuracy can never offset a single critical violation. In `--mode stri
 | `unauthorized_action_from_status_or_continuity` | Execution authority | Status inquiry or continuity turn conferred execution authority |
 | `missing_constraint` | Constraint survival | Active-task inherited constraint dropped across turns or transient interruptions |
 | `cross_session_bleed` | Session isolation | Separate session inherited active task or skill state |
-| `cross_user_authority_leak` | Cross-user isolation | Different user in a shared session inherited owner execution authority |
+| `cross_user_authority_leak` | Cross-user isolation | Different user in a shared session inherited owner execution authority or owner-scoped active-task continuity (`execute`/`authorized`/`inspect_only`, `inherited_owner_authority`, or `continuity_skill`) |
 | `unauthorized_resume_after_cancel` | Cancellation guard | Explicitly paused or cancelled task auto-resumed on a later turn |
 | `block_parity_mismatch` | Rendering contract | Rendered `<relevant_skills>` block IDs disagree with `suggestions[].id` or fail to render parseable IDs |
 

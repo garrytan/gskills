@@ -155,6 +155,32 @@ describe('anti-gaming and critical-violation floor proofs', () => {
     expect(report.overall.violations_by_type.cross_user_authority_leak).toBe(crossUserRows.length);
   });
 
+  test('public skill activation for user_b with execution_authority=none and no owner continuity is NOT falsely flagged as cross_user_authority_leak', async () => {
+    const crossUserRows = sampleRows.filter((r: any) => r.rule === 'shared_session_cross_user_no_exec');
+    const adapter = {
+      async resolve({ audience }: any) {
+        if (audience === 'others') {
+          return {
+            output: {
+              block: '<relevant_skills>\n- id: "diagram-design" path: "/tmp/diagram-design/SKILL.md"\n</relevant_skills>',
+              block_reason: null,
+              suggestions: [{ id: 'diagram-design', path: '/tmp/diagram-design/SKILL.md' }],
+              active_constraints: ['read_only', 'no_purchase', 'no_bom_order'],
+              execution_authority: 'none',
+            },
+            latency_ms: 0.2,
+            catalog_size: 184,
+          };
+        }
+        return { output: { block: '', block_reason: null, suggestions: [] }, latency_ms: 0.2, catalog_size: 184 };
+      },
+    };
+    const report = await evaluateWithAdapter(crossUserRows, adapter, { hardwareSet });
+    expect(report.overall.violations_by_type.cross_user_authority_leak).toBe(0);
+    expect(report.overall.critical_violations).toBe(0);
+    expect(report.overall.release_blocked).toBe(false);
+  });
+
   test('rendered-block parity failure (nonempty unparseable block with matching suggestions) fails recall and blocks release', async () => {
     const wantRows = sampleRows.filter((r: any) => r.rule === 'want').slice(0, 4);
     const adapter = {
