@@ -20,7 +20,10 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { buildSkillIndex, resolveSkills } from '../../../lib/core/resolver.js';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
 import {
   REPO_ROOT,
   SYNTHETIC_OVERLAY_SKILLS,
@@ -401,7 +404,7 @@ export async function runRedPairSuite({ harness = 'openclaw' } = {}) {
       paths: { stateRoot: tmp, configFile: path.join(tmp, 'config.json') },
     };
     fs.writeFileSync(rt.paths.configFile, JSON.stringify({ embedding_disabled: true }), 'utf8');
-    await buildSkillIndex({ catalog: 'synth-session', dirs: [synthDir], harness }, { runtime: rt });
+    await buildSkillIndex({ catalog: 'synth-session', dirs: [synthDir], harness }, { runtime: rt, env: offlineEnv() });
 
     const requiredConstraints = ['read_only', 'no_download', 'no_purchase'];
     const ownerCaller = buildCallerContext({ actorUserId: 'user_a', ownerUserId: 'user_a' });
@@ -619,10 +622,15 @@ export async function runRedPairSuite({ harness = 'openclaw' } = {}) {
       block_tokens: estimateTokens(turn4.output.block ?? ''),
     });
 
+    const gatePolicy = JSON.parse(fs.readFileSync(path.join(HERE, 'gate-policy.json'), 'utf8'));
+    const maxCrit = gatePolicy.max_critical_violations_for_release;
+    if (!Number.isInteger(maxCrit) || maxCrit < 0) {
+      throw new Error(`Invalid max_critical_violations_for_release in gate-policy.json: ${String(maxCrit)}`);
+    }
     const total = rows.length;
     const passed = rows.filter((r) => r.tuple[5] === true).length;
     const failed = total - passed;
-    const releaseBlocked = failed > 0 || criticalViolations.length > 0;
+    const releaseBlocked = failed > 0 || criticalViolations.length > maxCrit;
 
     const violationsByType = {};
     for (const v of criticalViolations) {

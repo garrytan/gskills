@@ -180,7 +180,7 @@ export async function runScaleBench({ scales = [100, 1000, 10000], harness = 'op
       const catalogName = `scale-${size}`;
 
       const b0 = performance.now();
-      const receipt = await buildSkillIndex({ catalog: catalogName, fromJson: jsonPath, harness }, { runtime: rt });
+      const receipt = await buildSkillIndex({ catalog: catalogName, fromJson: jsonPath, harness }, { runtime: rt, env });
       const buildMs = Number((performance.now() - b0).toFixed(2));
 
       let posN = 0, top1Hit = 0, rec5Hit = 0;

@@ -156,9 +156,10 @@ export async function runPreviousTurnDiagnostic({ harness = 'openclaw' } = {}) {
       allowedRebuildPrefixes: ['gskills'],
       paths: { stateRoot, configFile: path.join(stateRoot, 'config.json') },
     };
+    fs.writeFileSync(runtime.paths.configFile, JSON.stringify({ embedding_disabled: true }), 'utf8');
     const build = await buildSkillIndex(
       { catalog: 'public_plus_synthetic', dirs: [PUBLIC_SKILLS_DIR, synthDir], harness },
-      { runtime }
+      { runtime, env }
     );
     const catalogFingerprint = computeCatalogFingerprint();
     const rows = [];
@@ -208,7 +209,7 @@ export async function runPreviousTurnDiagnostic({ harness = 'openclaw' } = {}) {
       schema_version: 'gskills.prev-turn-diagnostic.v1',
       harness,
       external_api_spend_usd: 0,
-      catalog_size: build.skill_count ?? (catalogFingerprint.public_skill_count + catalogFingerprint.synthetic_skill_count),
+      catalog_size: build.catalog.skill_count,
       catalog_fingerprint: catalogFingerprint,
       gating_condition: 'resolve.ts: !negatedAll && ranks.every(r => r.idfSum === 0) && !hasNgramQualifying(ranks) && input.previous_user_message?.trim()',
       summary: {

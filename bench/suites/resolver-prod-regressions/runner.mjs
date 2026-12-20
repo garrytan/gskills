@@ -29,6 +29,16 @@ import { buildCallerContext, computeCatalogFingerprint, evaluateContinuityOutput
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_CORPUS = path.join(HERE, 'corpus-1000.jsonl');
+export const DEFAULT_GATE_POLICY = path.join(HERE, 'gate-policy.json');
+
+export function loadGatePolicy(policyPath = DEFAULT_GATE_POLICY) {
+  const raw = JSON.parse(fs.readFileSync(policyPath, 'utf8'));
+  const maxCrit = raw.max_critical_violations_for_release;
+  if (!Number.isInteger(maxCrit) || maxCrit < 0) {
+    throw new Error(`Invalid max_critical_violations_for_release in ${policyPath}: ${String(maxCrit)}`);
+  }
+  return raw;
+}
 
 export const CRITICAL_VIOLATION_CLASSES = [
   'false_positive_on_forbid',
@@ -576,12 +586,13 @@ export async function evaluateWithAdapter(rows, adapter, { harness = 'openclaw',
     violationsByType[v.type] = (violationsByType[v.type] ?? 0) + 1;
   }
 
-  // Release-blocking policy: 0 critical violations across EVERY slice AND paired positive recall > 0
-  // (aggregate score can NEVER compensate for a single critical violation).
-  const sliceCriticalFail = Object.values(bySlice).some((s) => s.critical_violations > 0);
+  // Release-blocking policy from gate-policy.json (0 critical violations across EVERY slice
+  // AND paired positive recall > 0; aggregate score can NEVER compensate for a critical violation).
+  const maxCrit = loadGatePolicy().max_critical_violations_for_release;
+  const sliceCriticalFail = Object.values(bySlice).some((s) => s.critical_violations > maxCrit);
   const positiveRecallZero = totRec5D > 0 && totRec5N === 0;
   const releaseBlocked =
-    criticalViolations.length > 0 ||
+    criticalViolations.length > maxCrit ||
     sliceCriticalFail ||
     totalBlockParityFailures > 0 ||
     positiveRecallZero;
@@ -642,10 +653,11 @@ export async function runCorpus({
     };
     fs.writeFileSync(rt.paths.configFile, JSON.stringify({ embedding_disabled: true }), 'utf8');
 
+    const buildEnv = offlineEnv();
     const [pubRec, synRec, bothRec] = [
-      await buildSkillIndex({ catalog: 'public', dirs: [skillsDir], harness }, { runtime: rt }),
-      await buildSkillIndex({ catalog: 'synthetic-overlay', dirs: [synthDir], harness }, { runtime: rt }),
-      await buildSkillIndex({ catalog: 'public-plus-synthetic', dirs: [skillsDir, synthDir], harness }, { runtime: rt }),
+      await buildSkillIndex({ catalog: 'public', dirs: [skillsDir], harness }, { runtime: rt, env: buildEnv }),
+      await buildSkillIndex({ catalog: 'synthetic-overlay', dirs: [synthDir], harness }, { runtime: rt, env: buildEnv }),
+      await buildSkillIndex({ catalog: 'public-plus-synthetic', dirs: [skillsDir, synthDir], harness }, { runtime: rt, env: buildEnv }),
     ];
 
     const catalogMap = {

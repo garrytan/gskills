@@ -373,8 +373,23 @@ describe('offline live execution against @gskills/core and CLI', () => {
     }
   }, 30_000);
 
-  test('previous_user_message branch diagnostic executes offline across (a), (b), and (c) categories', async () => {
-    const diag = await runPreviousTurnDiagnostic({ harness: 'openclaw' });
+  test('previous_user_message branch diagnostic executes offline (zero fetch even on codex) across (a), (b), and (c) categories', async () => {
+    const origFetch = globalThis.fetch;
+    let fetchCalls = 0;
+    globalThis.fetch = (async () => {
+      fetchCalls++;
+      throw new Error('Unexpected network fetch in offline diagnostic');
+    }) as typeof fetch;
+    let diag: any;
+    let codexDiag: any;
+    try {
+      diag = await runPreviousTurnDiagnostic({ harness: 'openclaw' });
+      codexDiag = await runPreviousTurnDiagnostic({ harness: 'codex' });
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+    expect(fetchCalls).toBe(0);
+    expect(codexDiag.catalog_size).toBe(diag.catalog_size);
     expect(diag.external_api_spend_usd).toBe(0);
     expect(diag.catalog_fingerprint.sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(diag.catalog_size).toBe(diag.catalog_fingerprint.public_skill_count + diag.catalog_fingerprint.synthetic_skill_count);
