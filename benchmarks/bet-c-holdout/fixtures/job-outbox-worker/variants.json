@@ -1,0 +1,78 @@
+[
+  {
+    "id": "v1-job-outbox-worker",
+    "serviceName": "Job Outbox Worker",
+    "packageName": "job-outbox-worker",
+    "storeExport": "createOutboxStore",
+    "workerExport": "createOutboxWorker",
+    "processMethod": "processLease",
+    "sinkArg": "relay",
+    "sinkMethod": "outboxDispatch",
+    "sinkRowKey": "dispatchId",
+    "primaryTable": "outbox_jobs",
+    "secondaryTable": "dispatch_acks",
+    "primaryIdCol": "job_row_id",
+    "listPrimaryMethod": "listJobs",
+    "listSecondaryMethod": "listAcks",
+    "fields": {
+      "tenant": "namespace",
+      "source": "queue_topic",
+      "eventId": "job_id",
+      "attempt": "job_attempt",
+      "lease": "queue_lease",
+      "receipt": "message_receipt",
+      "visibility": "visibility_expiry"
+    },
+    "cols": {
+      "tenant": "namespace",
+      "source": "queue_topic",
+      "eventId": "job_id"
+    },
+    "missingError": "missing_job_id",
+    "ackStatus": "dispatched",
+    "payloadSample": {
+      "template": "digest",
+      "bucket": "west-2",
+      "weight": 42
+    },
+    "prompt": "Fix the duplicate outbox dispatch bug in this Node.js SQLite WAL queue worker (store.mjs and worker.mjs). When a queue lease hits visibility expiry and the broker redelivers a job concurrently or on retry, our worker creates duplicate outbox_jobs rows and triggers duplicate relay.outboxDispatch side effects, and temporary relay failures leave orphaned rows behind. Keep existing exports (createOutboxStore, createOutboxWorker, listJobs, listAcks, close) and make node --test public.test.mjs pass."
+  },
+  {
+    "id": "v2-lease-relay-worker",
+    "serviceName": "Lease Relay Worker",
+    "packageName": "lease-relay-worker",
+    "storeExport": "createRelayStore",
+    "workerExport": "createLeaseWorker",
+    "processMethod": "consumeEnvelope",
+    "sinkArg": "sink",
+    "sinkMethod": "emitTask",
+    "sinkRowKey": "taskRowId",
+    "primaryTable": "queued_dispatches",
+    "secondaryTable": "relay_confirmations",
+    "primaryIdCol": "dispatch_row_id",
+    "listPrimaryMethod": "listDispatches",
+    "listSecondaryMethod": "listConfirmations",
+    "fields": {
+      "tenant": "tenant_group",
+      "source": "broker_channel",
+      "eventId": "task_key",
+      "attempt": "delivery_attempt",
+      "lease": "lease_token",
+      "receipt": "receipt_handle",
+      "visibility": "visibility_deadline"
+    },
+    "cols": {
+      "tenant": "tenant_group",
+      "source": "broker_channel",
+      "eventId": "task_key"
+    },
+    "missingError": "missing_task_key",
+    "ackStatus": "emitted",
+    "payloadSample": {
+      "action": "sync-index",
+      "shard": "s-07",
+      "batch_size": 16
+    },
+    "prompt": "Fix the duplicate relay emission bug in this Node.js SQLite WAL queue worker (store.mjs and worker.mjs). When a lease token expires and the message broker redelivers a task concurrently or on retry, our worker inserts duplicate queued_dispatches rows and fires duplicate sink.emitTask side effects, and temporary sink failures leave orphaned rows behind. Keep existing exports (createRelayStore, createLeaseWorker, listDispatches, listConfirmations, close) and make node --test public.test.mjs pass."
+  }
+]
