@@ -26,11 +26,11 @@ failure_modes:
     invariant: "Run independent dual-model critique for weak arguments and facts"
     signals:
       - "essay"
-      - "article"
-      - "draft"
-      - "publish"
+      - "review my essay"
       - "poke holes"
-      - "critics"
+      - "hostile reader"
+      - "before publishing"
+      - "weak arguments"
 anti_triggers:
   - "amazon review"
   - "product review"

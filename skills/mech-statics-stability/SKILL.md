@@ -33,19 +33,19 @@ failure_modes:
     signals:
       - "load path"
       - "equilibrium"
-      - "mechanism"
-      - "folding"
-      - "design a *"
+      - "folding chair"
+      - "folding table"
       - "cantilever"
+      - "structural frame"
   - id: eccentric-human-load
     invariant: "Check unilateral floor contact under eccentric human loading"
     signals:
       - "human load"
       - "eccentric"
-      - "frame"
-      - "folding"
-      - "sitting"
-      - "stand"
+      - "unilateral contact"
+      - "chair"
+      - "stool"
+      - "bench"
 anti_triggers:
   - "buy a *"
   - "amazon review"
@@ -69,23 +69,26 @@ check_profile:
 
 ## Trigger & Negative Scope
 
-Load when designing or auditing a physical frame, stand, bracket, shelf, ladder, cart, or human-loaded structure for static equilibrium, CG tipping margin, foot lift-off, or continuous load paths to ground.
+Load when designing or auditing a physical frame, stand, bracket, shelf, ladder, cart, ramp, tripod, or human-loaded structure for static equilibrium, center-of-gravity tipping margin, foot lift-off, or continuous load paths to ground.
 
-- **Optional `ghw` seam:** Run `ghw gate --check <id> [--input <path|->] --json` for `statics.equilibrium` and `stability.tipping` (`0` pass; `1` fail -> exit `5`; `2` incomplete or `ghw < 0.2.0` -> exit `4` manual fallback without hanging stdin).
-- **Negative scope:** Exclude non-physical digital, commercial, or editorial topics (see `provenance/mech-statics-stability.json`).
+- **Optional `ghw` seam:** Run `ghw gate --check <id> [--input <path|->] --json` for `statics.equilibrium` and `stability.tipping` (`0` pass; `1` fail witness -> exit `5`; `2` incomplete -> exit `4`). If `ghw` is absent, older than `0.2.0` (missing `--check`), or exits `2` (`incomplete` when `--input` is omitted without hanging stdin), run the inline Python template below.
+- **Negative scope:** Exclude non-physical digital, commercial, or editorial topics; see the concrete exclusion ledger in `provenance/mech-statics-stability.json`.
 
 ## Physical Invariant
 
-1. **Rigid-body equilibrium & unilateral contact:** `||sum(F_i)|| <= eps_F`, `||sum(r_i x F_i + M_i)|| <= eps_M`, every unbolted floor contact `N_i >= 0` and `||T_i|| <= mu_s * N_i`.
-2. **Support-polygon overturning margin:** Combined `p_CG` projects inside `Conv({p_foot_i})` with signed edge clearance `d_min > 0` and `SF_tip = M_restore / M_overturn >= SF_req`.
-3. **Unbroken load path:** Trace every external load through tension, compression, shear, bending, and joints to ground with no unbraced collapse mode or missing tie.
+Every load-bearing assembly must satisfy three falsifiable SI invariants across worst-case eccentric payload placement and foreseeable horizontal push/pull forces:
+
+1. **Rigid-body equilibrium with unilateral ground contact:** `||sum(F_i)|| <= eps_F` and `||sum(r_i x F_i + M_i)|| <= eps_M`, with every unbolted floor contact obeying `N_i >= 0` (zero phantom downward tension) and `||T_i|| <= mu_s * N_i`.
+2. **Support-polygon overturning margin:** The combined center of gravity `p_CG` (structure plus payload) projects strictly inside the convex hull `Conv({p_foot_i})` of active ground contacts with minimum signed edge clearance `d_min > 0` and overturning safety factor `SF_tip = M_restoring / M_overturning >= SF_req` under both vertical eccentricity and applied lateral force `F_h`.
+3. **Unbroken load path to ground:** Every external force and moment traces an explicit continuous path of axial tension, axial compression, shear, bending, and fastener/joint reactions to ground without an unbraced four-bar collapse mode or missing tension tie.
 
 ## Governing Equation
 
-- **Equilibrium & CG (SI m, kg):** `sum(F_i) = 0`, `sum(r_i x F_i + M_i) = 0`, `p_CG = sum(m_k * p_k) / sum(m_k)`, `W_tot = g * sum(m_k)` (`g = 9.80665 m/s^2`).
-- **Tipping about hull edge `(a -> b)`:** Inward normal `n_hat`, `d_edge = (p_CG_xy - a) . n_hat`, `M_restore = W_tot * d_edge`, `M_overturn = F_h * z_h`, `SF_tip = M_restore / M_overturn`, `F_h_crit = W_tot * d_edge / z_h`.
-- **Splayed strut reaction:** At angle `theta` from horizontal under vertical load `V`, `F_leg = V / (2 * sin(theta))` and outward thrust `H = V / (2 * tan(theta))` (resist with a tension tie or verified `mu_s_min * (V / 2) >= H`).
-- **Standards (identifiers only):** `ASME Y14.5`, `ISO 7173`, `ISO 7174`, `ANSI/BIFMA X5.1`, `ISO 14122`.
+- **3D static equilibrium:** `sum(F_i) = 0`, `sum(r_i x F_i + M_i) = 0`.
+- **Combined center of gravity (SI meters, kg):** `p_CG = sum(m_k * p_k) / sum(m_k)`, total gravity load `W_tot = g * sum(m_k)` (`g = 9.80665 m/s^2`).
+- **Tipping moment about convex support-hull edge `(a -> b)`:** With inward unit normal `n_hat` in the ground plane, restoring moment is `M_restore = W_tot * d_edge` where `d_edge = (p_CG_xy - a) . n_hat`; overturning moment from horizontal force `F_h` at height `z_h` directed outward is `M_overturn = F_h * z_h`; tipping factor is `SF_tip = M_restore / M_overturn` and critical lateral tip force is `F_h_crit = W_tot * d_edge / z_h`.
+- **Inclined strut / tie-bar reaction:** For a symmetric splayed leg pair at angle `theta` from horizontal carrying vertical load `V`, axial leg compression is `F_leg = V / (2 * sin(theta))` and outward horizontal thrust is `H = V / (2 * tan(theta))`, which MUST be resisted by a structural tension tie or verified minimum floor friction `mu_s_min * (V / 2) >= H`.
+- **Referenced public standard identifiers (consult official texts for product-specific test loads; zero copied tables):** `ASME Y14.5`, `ISO 7173`, `ISO 7174`, `ANSI/BIFMA X5.1`, `ISO 14122`.
 
 Inline offline Python 3 check template (pure stdlib, SI units — use when `ghw` is absent):
 
@@ -126,11 +129,10 @@ print(json.dumps(check_tipping([(-0.25,-0.25),(0.25,-0.25),(0.25,0.25),(-0.25,0.
 
 ## Validity Limits
 
-- **Elastic CG drift:** Rigid-body formulas overstate tipping margin when frame deflection shifts `p_CG` outward by `delta_x >= 0.05 * d_min`; recompute equilibrium on the deflected coordinates.
-- **Unilateral lift-off:** Linear reaction solvers that yield `N_i < 0` at an unbolted foot are physically invalid; drop the lifted contact and re-solve on the active contacts only.
-- **Friction uncertainty & dynamic loads:** Never rely on floor friction alone to restrain leg splay on smooth tile/wood (`mu_s` can fall below `0.15`), and account for dynamic amplification (`DAF > 1`) when humans sit, step, or bump loads suddenly.
-- **Indeterminate supports:** Frames with more than 3 non-collinear feet on uneven floors settle onto a 3-point subset; evaluate worst-case 3-foot tipping envelopes.
+- **Elastic drift:** Recompute if deflection shifts `p_CG` `>= 0.05 * d_min`.
+- **Lift-off:** Drop `N_i < 0` feet; re-solve active ones.
+- **Friction/dynamics:** Avoid `mu_s < 0.15` reliance; apply `DAF > 1`; check 3-foot envelopes.
 
 ## Synthetic Counterexample
 
-A wheeled workshop cart (`0.50 m` square wheelbase, `m_cart = 20 kg` at `z = 0.60 m`) has an upper pull-out shelf holding `m_load = 12 kg` extended to `x = +0.35 m` at `z = 1.00 m`. Because combined `x_CG = 0.131 m` stays inside the `0.25 m` half-wheelbase (`d_min = +0.119 m`), a vertical-only static check falsely passes. Adding a routine `38 N` horizontal pull at `z = 1.00 m` applies `M_overturn = 38.0 N*m > M_restore = 37.27 N*m` (`SF_tip = 0.981 < 1.0`), tipping the cart forward immediately. **Fix:** widen the front wheel stance or mechanically interlock upper shelves so `d_min` maintains `SF_tip >= 1.5` under horizontal pull.
+Cart (`0.50 m` base, `20 kg`) extends `12 kg` shelf to `x=+0.35 m`: vertical passes (`d_min=0.119 m`), `38 N` pull gives `SF_tip=0.981`. **Fix:** widen base or interlock (`SF_tip >= 1.5`).

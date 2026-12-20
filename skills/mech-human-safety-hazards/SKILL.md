@@ -31,21 +31,21 @@ failure_modes:
   - id: human-loading-hazard
     invariant: "Run STPA unsafe control action check under human loading"
     signals:
-      - "human"
+      - "human load"
       - "sits down"
       - "sitting"
-      - "folding"
-      - "stability"
-      - "design a *"
+      - "folding chair"
+      - "folding table"
+      - "hand-operated"
   - id: accidental-release
     invariant: "Guard recessed release against accidental trip under load"
     signals:
       - "accidental release"
       - "interlock"
-      - "safety"
+      - "shear point"
       - "stpa"
       - "entrapment"
-      - "misuse"
+      - "guarded release"
 anti_triggers:
   - "buy a *"
   - "amazon review"
@@ -69,23 +69,27 @@ check_profile:
 
 ## Trigger & Negative Scope
 
-Load when designing or auditing human-contact mechanical hardware (folding, hinged, telescoping, lifting, clamping, or load-bearing) for pinch/shear/crush clearances, unintended collapse, latch guards, positive hard stops, or STPA unsafe control actions.
+Load when designing or auditing human-contact mechanical hardware—folding, hinged, telescoping, lifting, clamping, or load-bearing mechanisms—for pinch/shear/crush clearances, unintended collapse under human loading, latch guards, positive hard stops, or STPA unsafe control actions.
 
-- **Optional `ghw` seam:** Run `ghw gate --check <id> [--input <path|->] --json` for `safety.pinch_clearance` and `safety.latch_stop` (`0` pass; `1` fail -> exit `5`; `2` incomplete or `ghw < 0.2.0` -> exit `4` manual fallback without hanging stdin).
-- **Negative scope:** Exclude non-physical digital, commercial, or editorial topics (see `provenance/mech-human-safety-hazards.json`).
+- **Optional `ghw` seam:** Run `ghw gate --check <id> [--input <path|->] --json` for `safety.pinch_clearance` and `safety.latch_stop` (`0` pass; `1` fail witness -> exit `5`; `2` incomplete -> exit `4`). If `ghw` is absent, older than `0.2.0` (missing `--check`), or exits `2` (`incomplete` when `--input` is omitted without hanging stdin), run the inline Python template below.
+- **Negative scope:** Exclude non-physical digital, commercial, or editorial topics; see the concrete exclusion ledger in `provenance/mech-human-safety-hazards.json`.
 
 ## Physical Invariant
 
-1. **Pinch/shear/crush exclusion:** Every reachable closing gap `g(q) +/- delta_tol` across `q in [q_min, q_max]` must satisfy `g_max <= g_entry_max` (no entry) OR `g_min >= g_crush_min` (no crush), else shroud/interlock.
-2. **Fail-safe STPA transition under human loading:** Foreseeable misuse (eccentric leaning, partial latch, bumped release) must seat load **into** a positive hard stop, never uncommanded collapse.
-3. **Positive undercut latch (`beta <= 0`):** Never rely on friction alone; require recessed or two-step release that cannot trip while loaded.
+Every human-facing mechanism must enforce three falsifiable physical safety invariants by geometry before relying on warnings or user instructions:
+
+1. **Full-sweep pinch/shear/crush exclusion:** Every human-reachable gap `g(q)` between closing rigid edges across the entire travel `q in [q_min, q_max]` plus tolerance stack `+/- delta_tol` must either stay strictly below entry clearance (`g_max <= g_entry_max`, no finger entry) OR stay strictly above crush clearance (`g_min >= g_crush_min`, no compression), unless fully shrouded or positively interlocked.
+2. **Fail-safe state transition under human loading (STPA):** No single foreseeable human action—eccentric leaning, partial latch engagement, bumping an exposed release, or sudden weight shift—may transition a load-bearing mechanism into uncommanded collapse. Applied gravity/human load must seat the mechanism **into** a positive mechanical hard stop rather than back-driving it toward release.
+3. **Positive geometric latch engagement (zero friction-only locks):** Load-bearing latches must resist worst-case shear/bearing loads via positive geometric undercut (`beta <= 0`) with tactile/visual lock confirmation and recessed or two-step release that cannot be tripped unintentionally while loaded.
 
 ## Governing Equation
 
-- **STPA chain:** Losses (L) -> Hazards (H) -> Unsafe Control Actions (not provided, unsafe, wrong timing/order, too short/long) -> Physical Safety Constraints (SC).
-- **Closing gap & lever amplification:** `g_min = min_q d - delta_tol`, `g_max = max_q d + delta_tol`; hazard when `g_max > g_entry_max` and `g_min < g_crush_min`; `F_pinch = F_load * (r_load / r_pinch)`.
-- **Latch back-drive:** Ramp angle `beta > 0` back-drives when `tan(beta) >= mu_s_min`; enforce `beta <= 0` so release stays impossible at `mu_s_min = 0`.
-- **Standards (identifiers only):** `ISO 12100`, `ISO 13854`, `ISO 13857`, `IEC 62368-1`, `ANSI/BIFMA X5.1`, `ASTM F1487`.
+- **STPA hazard chain:** Define unacceptable **Losses (L)** -> **System Hazards (H)** -> **Unsafe Control Actions (UCA)** across four failure modes (not provided, provided unsafely, wrong timing/order, stopped too soon / applied too long) -> **Physical Safety Constraints (SC)** enforced in hardware.
+- **Worst-case closing-gap envelope & lever amplification:**
+  `g_min = min_q d(Edge_A(q), Edge_B(q)) - delta_tol`, `g_max = max_q d(Edge_A(q), Edge_B(q)) + delta_tol`;
+  pinch/shear hazard exists whenever `g_max > g_entry_max` AND `g_min < g_crush_min`. Near a pivot at radius `r_pinch`, an external load `F_load` at lever arm `r_load` amplifies closing force to `F_pinch = F_load * (r_load / r_pinch)`.
+- **Self-locking vs back-driving ramp angle:** An angled latch/cam face at positive ramp angle `beta > 0` from normal under static friction `mu_s_min` back-drives whenever `tan(beta) >= mu_s_min`. For human-supporting stops, enforce geometric undercut `beta <= 0` so release stays impossible even at `mu_s_min = 0`.
+- **Referenced public standard identifiers (consult official texts for population-specific clearances and loads; zero copied tables):** `ISO 12100`, `ISO 13854`, `ISO 13857`, `IEC 62368-1`, `ANSI/BIFMA X5.1`, `ASTM F1487`.
 
 Inline offline Python 3 check template (pure stdlib, SI units — use when `ghw` is absent):
 
@@ -111,11 +115,11 @@ print(json.dumps(audit_pinch_and_latch([0.040, 0.018, 0.006], 0.001, 0.005, 0.02
 
 ## Validity Limits
 
-- **Population-specific clearance bounds:** Finger, hand, and limb entry/crush limits differ sharply between children, adults, and gloved operators; always pull exact numerical clearance bounds from the governing external safety standard (cited by identifier above) for the target user population.
-- **Loaded elastic gap narrowing:** Nominal CAD clearances open wider than real loaded assemblies—include bracket flex, hinge play, and manufacturing tolerances (`delta_tol`) when checking `g_min`.
-- **Hierarchy of controls:** Warning labels and manual instructions never cure a preventable pinch point or unguarded single-action collapse latch (eliminate by geometry first, guard second, warn last per `ISO 12100`).
-- **Zero-friction collapse check:** Sweat, grease, wear polishing, and powder coatings slash friction; verify latch retention assuming `mu_s_min = 0`.
+- **Population bounds:** Entry/crush limits vary across children, adults, and gloved hands; pull exact bounds from the cited standard.
+- **Loaded flex:** Include bracket flex, hinge play, and `delta_tol` in `g_min`.
+- **Hierarchy:** Eliminate by geometry first, guard second, warn last (`ISO 12100`).
+- **Zero friction:** Verify latch retention at `mu_s_min = 0`.
 
 ## Synthetic Counterexample
 
-A wall-mounted fold-down workbench uses spring-loaded friction detents and an exposed front-edge thumb lever to hold its `18 kg` tabletop horizontal. Nominal static checks pass when nobody touches the lever. Under foreseeable misuse—an operator leaning on the front edge while reaching underneath and brushing the unguarded thumb lever—the single lever trips under load, driving the support strut past the wall bracket through a scissor gap at a `6:1` lever ratio (`1,080 N` amplified shear right where fingers grip). **Fix:** seat the load onto a gravity-engaged positive undercut hard stop (`beta <= 0`), require unloaded dual-action release recessed away from natural hand holds, and guard or widen the strut-to-bracket gap outside the pinch zone across the full sweep.
+A fold-down bench holds `18 kg` via friction detents and an exposed lever; leaning trips it under load through a `6:1` scissor gap (`1,080 N`). **Fix:** undercut stop (`beta <= 0`), recessed unloaded dual-action release, guarded gap.

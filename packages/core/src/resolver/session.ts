@@ -272,7 +272,12 @@ export async function reserveActivationSession(
   try {
     const cur = loadSession(home, key);
     if (opts.tokens > 0 && cur.spent + opts.tokens > opts.budget) return { ok: false, rollback: noop };
-    const readMatch = Boolean(cur.active_task && cur.active_task.status === 'active' && opts.ids.includes(cur.active_task.skill_id));
+    const readMatch = Boolean(
+      cur.active_task
+      && cur.active_task.status === 'active'
+      && cur.active_task.actor_hash === undefined
+      && opts.ids.includes(cur.active_task.skill_id),
+    );
     const next = applyDelta(cur, {
       tokens: opts.tokens,
       suggested: [],
@@ -415,50 +420,38 @@ export async function setSessionActiveTaskStatus(
 }
 
 /**
- * Record confirmed SKILL.md read/activation for the session's active task (separating actual reading
- * from selection/injection). Does NOT resurrect a paused or cancelled task.
+ * Record confirmed SKILL.md read/activation for an EXISTING matching active task
+ * (separating actual reading from selection/injection). Strictly actor- and audience-scoped:
+ * NEVER creates an unscoped active_task, NEVER overwrites a different skill's active_task,
+ * NEVER touches another actor's or owner-only task, and NEVER resurrects a paused/cancelled task.
  */
 export async function confirmSessionTaskRead(
   home: string,
   key: string,
   skillId: string,
-  opts: { catalog?: string; guardrails?: string[]; now?: number; ttlMs?: number } = {},
+  opts: { catalog?: string; guardrails?: string[]; now?: number; actorId?: string; audience?: 'owner' | 'others' } = {},
 ): Promise<boolean> {
   const dir = sessionsDir(home);
-  ensureDir(dir);
   const p = statePath(home, key);
   let exists = true;
   try { statSync(p); } catch { exists = false; }
-  if (!exists) { try { if (readdirSync(dir).length >= MAX_SESSION_FILES) return false; } catch { return false; } }
+  if (!exists) return false;
   let lease;
   try { lease = await acquireLease(`${p}.lock`, { purpose: 'session-task-read', leaseMs: 2000, retries: 5, waitMs: 5 }); } catch { return false; }
   try {
     const cur = loadSession(home, key);
+    const task = cur.active_task;
+    if (!task || task.status !== 'active' || task.skill_id !== skillId) return false;
+    if (task.audience === 'owner' && opts.audience === 'others') return false;
+    const reqActorHash = actorDigest(opts.actorId);
+    if (task.actor_hash !== undefined && reqActorHash !== task.actor_hash) return false;
+    if (task.actor_hash === undefined && reqActorHash !== undefined) return false;
     const now = opts.now ?? Date.now();
-    if (cur.active_task) {
-      if (cur.active_task.skill_id === skillId) {
-        if (cur.active_task.status !== 'active') return false;
-        const nextTask: ActiveTaskState = {
-          ...cur.active_task,
-          read_confirmed: true,
-          updated_at: now,
-          ...(opts.guardrails?.length && !cur.active_task.guardrails?.length ? { guardrails: opts.guardrails } : {}),
-        };
-        const next = applyDelta(cur, { tokens: 0, suggested: [], resuggested: [], activationOnly: true, reset: false, active_task: nextTask });
-        writeFileDurable(p, JSON.stringify(next));
-        return true;
-      }
-      if (cur.active_task.status === 'paused') return false;
-    }
     const nextTask: ActiveTaskState = {
-      skill_id: skillId,
-      ...(opts.catalog ? { catalog: opts.catalog } : {}),
-      turn: cur.turn,
-      updated_at: now,
-      ttl_ms: opts.ttlMs ?? 30 * 60 * 1000,
-      status: 'active',
-      ...(opts.guardrails?.length ? { guardrails: opts.guardrails } : {}),
+      ...task,
       read_confirmed: true,
+      updated_at: now,
+      ...(opts.guardrails?.length && !task.guardrails?.length ? { guardrails: opts.guardrails } : {}),
     };
     const next = applyDelta(cur, { tokens: 0, suggested: [], resuggested: [], activationOnly: true, reset: false, active_task: nextTask });
     writeFileDurable(p, JSON.stringify(next));

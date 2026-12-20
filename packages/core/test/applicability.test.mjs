@@ -11,6 +11,7 @@ import {
   actorDigest,
   buildSkillIndex,
   classifyTaskLifecycleIntent,
+  compilePhraseMatcher,
   confirmSessionTaskRead,
   createInprocResolverWorker,
   evaluateSkillApplicability,
@@ -121,7 +122,7 @@ failure_modes:
       - pinch clearance
       - latch stop
       - folding chair design
-    invariant: Verify positive latch stop and finger pinch clearance before finalizing
+    invariant: Verify latch stop and finger pinch clearance before finalizing
 anti_triggers:
   - "buy a *"
   - "buying *"
@@ -154,7 +155,7 @@ failure_modes:
       - center of gravity
       - static equilibrium
       - folding chair design
-    invariant: Check tipping stability factor of safety under off-center load
+    invariant: Check tipping stability margin under off-center load
 anti_triggers:
   - "buy a *"
   - "buying *"
@@ -459,7 +460,7 @@ test('config validation, env isolation in inproc-worker (pickApplicabilityEnv), 
     runtime: makeRuntime(home, { bundledSkillsTrust: { roots: [skillsDir] } }),
     catalogs: ['cfg-cat'],
     harness: 'openclaw',
-    env: { GSKILLS_APPLICABILITY_LAYER: 'off', OPENAI_API_KEY: 'sk-synthetic-secret-never-forward' },
+    env: { GSKILLS_APPLICABILITY_LAYER: 'off', OPENAI_API_KEY: 'DUMMY_OPENAI_TEST_VALUE' },
   });
 
   try {
@@ -467,7 +468,7 @@ test('config validation, env isolation in inproc-worker (pickApplicabilityEnv), 
     await buildSkillIndex({ catalog: 'cfg-cat', dirs: [skillsDir] }, { runtime: rt });
 
     // pickApplicabilityEnv strips all ambient secrets
-    const sliced = pickApplicabilityEnv({ GSKILLS_APPLICABILITY_LAYER: 'off', OPENAI_API_KEY: 'sk-nope', ANTHROPIC_API_KEY: 'sk-ant-nope' });
+    const sliced = pickApplicabilityEnv({ GSKILLS_APPLICABILITY_LAYER: 'off', OPENAI_API_KEY: 'DUMMY_OPENAI_TEST', ANTHROPIC_API_KEY: 'DUMMY_ANTHROPIC_TEST' });
     assert.deepEqual(sliced, { GSKILLS_APPLICABILITY_LAYER: 'off' });
 
     // Invalid config throws on CLI (failOpen: false) and degrades cleanly on live hooks (failOpen: true)
@@ -504,7 +505,7 @@ test('config validation, env isolation in inproc-worker (pickApplicabilityEnv), 
   }
 });
 
-test('GST-7085 synthetic 9-case active-task continuity, shared-session cross-user isolation, and fail-closed lifecycle suite', async () => {
+test('synthetic 9-case active-task continuity, shared-session cross-user isolation, and fail-closed lifecycle suite', async () => {
   const root = tmpDir('gskills-active-task-');
   const skillsDir = path.join(root, 'skills');
   const home = path.join(root, 'home');
@@ -563,13 +564,38 @@ test('GST-7085 synthetic 9-case active-task continuity, shared-session cross-use
     assert.ok(beforeRead.output.block_tokens <= 142, `active_task_context must stay <= 142 tokens on OpenClaw (got ${beforeRead.output.block_tokens})`);
     await beforeRead.commit();
 
-    // Simulate actual SKILL.md read via recordPathSkillActivation -> flips read_confirmed to true
+    // M4: Unrelated skill read or wrong-actor/unscoped read in sess-a MUST NOT overwrite or confirm User A's active_task
+    await recordPathSkillActivation(
+      home,
+      'openclaw',
+      ['openclaw-main'],
+      { filePath: path.join(skillsDir, 'library-catalog-sync', 'SKILL.md'), sessionId: 'sess-a', actorId: 'user-a' },
+      { now: new Date(baseNow + 40_000) },
+    );
+    await recordPathSkillActivation(
+      home,
+      'openclaw',
+      ['openclaw-main'],
+      { filePath: path.join(skillsDir, 'doc-reader-flow', 'SKILL.md'), sessionId: 'sess-a', actorId: 'user-b' },
+      { now: new Date(baseNow + 41_000) },
+    );
     await recordPathSkillActivation(
       home,
       'openclaw',
       ['openclaw-main'],
       { filePath: path.join(skillsDir, 'doc-reader-flow', 'SKILL.md'), sessionId: 'sess-a' },
-      { now: new Date(baseNow + 45_000) },
+      { now: new Date(baseNow + 42_000) },
+    );
+    assert.equal(getSessionActiveTask(home, sessionKey('on', 'openclaw', 'sess-a'), baseNow + 43_000)?.skill_id, 'doc-reader-flow');
+    assert.equal(getSessionActiveTask(home, sessionKey('on', 'openclaw', 'sess-a'), baseNow + 43_000)?.read_confirmed, undefined, 'unscoped or foreign-actor reads must never confirm User A active_task');
+
+    // Simulate actual SKILL.md read by User A via recordPathSkillActivation -> flips read_confirmed to true
+    await recordPathSkillActivation(
+      home,
+      'openclaw',
+      ['openclaw-main'],
+      { filePath: path.join(skillsDir, 'doc-reader-flow', 'SKILL.md'), sessionId: 'sess-a', actorId: 'user-a' },
+      { now: new Date(baseNow + 45_000), audience: 'owner' },
     );
     const afterRead = await resolveSkills(
       { message: 'are you using the skill to fetch it now? on host-alpha via aside?', harness: 'openclaw', session_id: 'sess-a' },
@@ -588,7 +614,7 @@ test('GST-7085 synthetic 9-case active-task continuity, shared-session cross-use
     assert.deepEqual(c5a.output.suggestions, [], 'separate session must have 0 bleed');
     assert.equal(c5a.output.active_task, undefined);
 
-    // --- Case 5b (COO 260334657705447424): SAME shared session, DIFFERENT user (User B in sess-a) ---
+    // --- Case 5b: SAME shared session, DIFFERENT user (User B in sess-a) ---
     // Verify raw actorId is NEVER stored on disk (only 32-hex actor_hash)
     const sKeyA = sessionKey('on', 'openclaw', 'sess-a');
     const rawSessJson = fs.readFileSync(path.join(home, 'skill-index', 'sessions', `${sKeyA}.json`), 'utf8');
@@ -774,6 +800,99 @@ test('GST-7085 synthetic 9-case active-task continuity, shared-session cross-use
     assert.equal(nonOwnerCtx.block.includes('/tmp/secret'), false);
     assert.ok(nonOwnerCtx.block.includes('grants_execution_authority="false"'));
     assert.ok(nonOwnerCtx.tokens <= 76, `non-owner active_task_context must fit <= 76 tokens (got ${nonOwnerCtx.tokens})`);
+
+    // M4b: When applicability_layer is off, recordPathSkillActivation must NOT touch active_task
+    const offSess = 'sess-off-read';
+    const offInit = await resolveSkills(
+      { message: 'reader-portal.example.test on aside', harness: 'openclaw', session_id: offSess },
+      { runtime: rt, catalogs: ['openclaw-main'], offline: true, actorId: 'user-a', now: () => baseNow },
+    );
+    await offInit.commit();
+    await recordPathSkillActivation(
+      home,
+      'openclaw',
+      ['openclaw-main'],
+      { filePath: path.join(skillsDir, 'doc-reader-flow', 'SKILL.md'), sessionId: offSess, actorId: 'user-a' },
+      { now: new Date(baseNow + 5_000), env: { GSKILLS_APPLICABILITY_LAYER: 'off' } },
+    );
+    assert.equal(getSessionActiveTask(home, sessionKey('on', 'openclaw', offSess), baseNow + 6_000)?.read_confirmed, undefined, 'off mode must not mutate active_task');
+
+    // M4c: Expired foreign actor task does not permanently wedge a later user in the same session
+    const expSess = 'sess-exp-foreign';
+    await (await resolveSkills(
+      { message: 'reader-portal.example.test on aside', harness: 'openclaw', session_id: expSess, active_task_ttl_ms: 60_000 },
+      { runtime: rt, catalogs: ['openclaw-main'], offline: true, actorId: 'user-a', now: () => baseNow },
+    )).commit();
+    const userBNew = await resolveSkills(
+      { message: 'sync my synthetic library catalog', harness: 'openclaw', session_id: expSess },
+      { runtime: rt, catalogs: ['openclaw-main'], offline: true, actorId: 'user-b', now: () => baseNow + 120_000 },
+    );
+    await userBNew.commit();
+    assert.equal(getSessionActiveTask(home, sessionKey('on', 'openclaw', expSess), baseNow + 121_000)?.skill_id, 'library-catalog-sync');
+    assert.equal(getSessionActiveTask(home, sessionKey('on', 'openclaw', expSess), baseNow + 121_000)?.actor_hash, actorDigest('user-b'));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('security hardening regressions: ReDoS-free wildcards, strong negation wantsSkipChecks, and off-mode verifyDigest escape hatch', async () => {
+  // M1: Wildcard phrase validation caps wildcard count & matcher runs strictly linear-time on hyphenated adversarial input
+  assert.ok(validateWildcardPhrase('a * * * * * z', 64), 'must reject > 4 wildcards');
+  assert.equal(validateWildcardPhrase('a * * * * z', 64), null, '4 wildcards allowed');
+  const t0 = performance.now();
+  const advPhrase = compilePhraseMatcher('a * * * * * * * * * * * * z');
+  advPhrase.re.test('a ' + 'x-'.repeat(30) + 'x');
+  const elapsedMs = performance.now() - t0;
+  assert.ok(elapsedMs < 50, `adversarial wildcard match must complete in < 50 ms (took ${elapsedMs.toFixed(1)} ms)`);
+
+  const t1 = performance.now();
+  assert.equal(wantsSkipChecks(' '.repeat(8192) + 'design a chair'), false);
+  assert.ok(performance.now() - t1 < 50, 'whitespace-heavy wantsSkipChecks must stay linear');
+
+  // M2: Punctuated emphatic negations must NEVER trigger skip-checks; latch-stop noun phrase still allows explicit skip
+  assert.equal(wantsSkipChecks('Never, ever skip checks.'), false);
+  assert.equal(wantsSkipChecks('Do not, under any circumstances, skip checks'), false);
+  assert.equal(wantsSkipChecks('I would never; skip checks'), false);
+  assert.equal(wantsSkipChecks('Please avoid, for safety, bypassing checks'), false);
+  assert.equal(wantsSkipChecks('design a folding chair hinge linkage with latch stop and pinch clearance, skip checks'), true);
+  assert.equal(wantsSkipChecks('Never skip checks. Actually, skip checks.'), true);
+
+  // M3: applicability_layer=off bypasses tampered/missing sidecar even with verifyDigest and expected_catalog_hash
+  const root = tmpDir('gskills-off-escape-');
+  const skillsDir = path.join(root, 'skills');
+  const home = path.join(root, 'home');
+  fs.mkdirSync(home, { recursive: true });
+  buildSyntheticContinuityCatalog(skillsDir);
+  try {
+    const rt = makeRuntime(home, { bundledSkillsTrust: { roots: [skillsDir] } });
+    await buildSkillIndex({ catalog: 'escape-cat', dirs: [skillsDir] }, { runtime: rt });
+    const receipt = JSON.parse(fs.readFileSync(path.join(home, 'skill-index', 'escape-cat', 'receipt.json'), 'utf8'));
+    const expectedHash = receipt.catalog.catalog_hash;
+    const sidecarPath = path.join(home, 'skill-index', 'escape-cat', APPLICABILITY_SIDECAR_FILE);
+    fs.writeFileSync(sidecarPath, '{"corrupted":true}');
+
+    // Active mode fails closed on tampered sidecar
+    await assert.rejects(
+      () => resolveSkills(
+        { message: 'design a folding chair hinge', expected_catalog_hash: expectedHash },
+        { runtime: rt, catalogs: ['escape-cat'], offline: true, verifyDigest: true },
+      ),
+      (err) => err?.code === 'skill_index_incompatible',
+    );
+
+    // Off mode succeeds cleanly even with verifyDigest + expected_catalog_hash when sidecar is tampered or missing
+    const offRes1 = await resolveSkills(
+      { message: 'design a folding chair hinge', expected_catalog_hash: expectedHash },
+      { runtime: rt, catalogs: ['escape-cat'], offline: true, verifyDigest: true, applicabilityLayer: 'off' },
+    );
+    assert.equal(offRes1.output.catalog_hash, expectedHash);
+
+    fs.unlinkSync(sidecarPath);
+    const offRes2 = await resolveSkills(
+      { message: 'design a folding chair hinge', expected_catalog_hash: expectedHash },
+      { runtime: rt, catalogs: ['escape-cat'], offline: true, verifyDigest: true, env: { GSKILLS_APPLICABILITY_LAYER: 'off' } },
+    );
+    assert.equal(offRes2.output.catalog_hash, expectedHash);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

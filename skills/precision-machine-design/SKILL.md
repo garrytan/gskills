@@ -43,12 +43,12 @@ failure_modes:
   - id: structural-loop-error
     invariant: "Audit structural load paths, Abbe offsets, and HTM error budget"
     signals:
-      - "mechanism"
-      - "load path"
       - "structural loop"
+      - "load path"
       - "abbe"
       - "error budget"
       - "flexure"
+      - "datum"
   - id: kinematic-coupling
     invariant: "Check kinematic coupling contact stress and walking ratio"
     signals:

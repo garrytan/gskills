@@ -24,11 +24,11 @@ failure_modes:
     invariant: "Verify every report link resolves directly to the primary item"
     signals:
       - "check the links"
-      - "report"
       - "direct link"
       - "broken link"
+      - "indirect link"
+      - "link quality"
       - "before sending"
-      - "digest"
 anti_triggers:
   - "bug report"
   - "crash report"

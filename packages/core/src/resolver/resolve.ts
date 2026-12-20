@@ -846,8 +846,8 @@ function loadAndVerifySidecar(home: string, entry: OpenedCatalog, prefix?: reado
   }
 }
 
-/** Verify an opened catalog's index.bin (and applicability sidecar if present) match receipt.json (no second-path TOCTOU). */
-function verifyOpenedCatalogDigest(home: string, entry: OpenedCatalog, prefix?: readonly string[], check?: () => void): void {
+/** Verify an opened catalog's index.bin (and applicability sidecar when active) match receipt.json (no second-path TOCTOU). */
+function verifyOpenedCatalogDigest(home: string, entry: OpenedCatalog, prefix?: readonly string[], check?: () => void, verifySidecar = true): void {
   const { size, sha256: actual } = entry.ix.fileDigest(check);
   const matches = (r: BuildReceipt | null): boolean =>
     Boolean(r && typeof r.index?.index_hash === 'string' && SHA256_HEX_RE.test(r.index.index_hash)
@@ -855,14 +855,14 @@ function verifyOpenedCatalogDigest(home: string, entry: OpenedCatalog, prefix?: 
       && r.index.size === size
       && r.ranker?.version === entry.ix.header.ranker.version);
   if (matches(entry.receipt)) {
-    loadAndVerifySidecar(home, entry, prefix);
+    if (verifySidecar) loadAndVerifySidecar(home, entry, prefix);
     return;
   }
   const again = readReceipt(home, entry.name);
   if (again && matches(again)) {
     entry.receipt = again;
     entry.publishing = false;
-    loadAndVerifySidecar(home, entry, prefix);
+    if (verifySidecar) loadAndVerifySidecar(home, entry, prefix);
     return;
   }
   const prevHash = typeof entry.receipt.index?.index_hash === 'string' ? entry.receipt.index.index_hash.toLowerCase() : '';
@@ -1115,7 +1115,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         const allowReopenRetry = Boolean(opts.verifyDigest && input.expected_catalog_hash === undefined);
         let needsReopen = false;
         try {
-          verifyOpenedCatalogDigest(home, l, opts.runtime.rebuildCommandPrefix, check);
+          verifyOpenedCatalogDigest(home, l, opts.runtime.rebuildCommandPrefix, check, appActive);
           if (allowReopenRetry && l.publishing) needsReopen = true;
         } catch (err) {
           if (allowReopenRetry && err instanceof ResolverError && err.code === 'skill_index_incompatible' && err.context?.reason === 'corrupt') {
@@ -1131,7 +1131,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           check();
           l = { ...source.open(home, n, opts.runtime.rebuildCommandPrefix), stale: null };
           loaded.push(l);
-          verifyOpenedCatalogDigest(home, l, opts.runtime.rebuildCommandPrefix, check);
+          verifyOpenedCatalogDigest(home, l, opts.runtime.rebuildCommandPrefix, check, appActive);
           if (l.publishing) {
             const lFix = l.receipt.build?.rebuild_argv ?? undefined;
             const lHint = !lFix && l.receipt.catalog?.source?.kind === 'json' && l.receipt.catalog.source.stdin === true
@@ -1243,12 +1243,12 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         || (rawActiveTask.actor_hash === undefined && currentActorHash !== undefined)
       ),
     );
-    const activeTaskExpired = Boolean(
+    const rawActiveTaskExpired = Boolean(
       rawActiveTask
-      && !activeTaskActorMismatch
       && rawActiveTask.status === 'active'
       && (now - rawActiveTask.updated_at > rawActiveTask.ttl_ms || state.turn - rawActiveTask.turn > ACTIVE_TASK_MAX_TURNS),
     );
+    const activeTaskExpired = Boolean(rawActiveTaskExpired && !activeTaskActorMismatch);
     // Strict shared-session isolation: a different user/audience in the same session NEVER sees, inherits, or mutates another user's active_task.
     const liveActiveTask: ActiveTaskState | null = rawActiveTask && !activeTaskActorMismatch && !activeTaskExpired && rawActiveTask.status !== 'cancelled'
       ? rawActiveTask
@@ -1631,6 +1631,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         if (!sc) return;
         for (const [skillId, entry] of Object.entries(sc.skills)) {
           if (!entry.failure_modes?.length) continue;
+          if (!entry.trusted_bundled || entry.check_profile?.class !== 'mandatory_check') continue;
           const doc = l.ix.docOfId(skillId, check);
           if (doc < 0 || isSuppressedDoc(c, doc)) continue;
           const m = metaOf(c, doc);
@@ -1911,15 +1912,15 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       if (appActive && rescueByDoc.size > 0) {
         const gateBase = Math.max(input.top_gate ?? TOP_GATE_DEFAULT, TOP_GATE_DEFAULT);
         for (const [dk, rc] of rescueByDoc) {
-          const rescueRatio = gateBase + 0.05 + 0.02 * Math.min(Math.max(0, rc.fm.matched.length - 2), 3);
+          const rescueRatio = round4(gateBase + 0.0001 + 0.0001 * Math.min(Math.max(0, rc.fm.matched.length - 2), 3));
           const rescueScore = round4(rescueRatio * 10);
           const existing = lexByKey.get(dk);
           if (existing) {
-            if (rescueRatio > existing.ratio) {
+            if (existing.ratio < gateBase) {
               existing.ratio = rescueRatio;
               existing.score = Math.max(existing.score, rescueScore);
+              existing.rescued = true;
             }
-            existing.rescued = true;
           } else {
             const added: LexEntry = { c: rc.c, doc: rc.doc, score: rescueScore, ratio: rescueRatio, id: rc.id, name: rc.name, rescued: true };
             lexEntries.push(added);
@@ -1929,7 +1930,27 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         }
       }
       if (loaded.length > 1 || loaded[0]?.ix.hasNgrams || (appActive && rescueByDoc.size > 0)) {
-        lexEntries.sort((a, b) => b.ratio - a.ratio || cmpMetaTie(a, b));
+        const gateFloor = Math.max(input.top_gate ?? TOP_GATE_DEFAULT, TOP_GATE_DEFAULT);
+        let maxNativeGateRatio = 0;
+        if (appActive && rescueByDoc.size > 0) {
+          for (const e of lexEntries) {
+            if (e.rescued) continue;
+            const r = ranks[e.c]!;
+            const gs = r.gateStats(e.doc);
+            if (cos[e.c] ? near(e) : passesLexicalGate(e.c, e.ratio, r.ngramSimOf(e.doc), r.nDirect, gs.directMatches, gs.bodyOnly, gs.nameHit)) {
+              if (e.ratio > maxNativeGateRatio) maxNativeGateRatio = e.ratio;
+            }
+          }
+        }
+        const nativePriorityFloor = maxNativeGateRatio > 0
+          ? Math.max(maxNativeGateRatio * 0.28, (input.top_gate ?? TOP_GATE_DEFAULT) * 0.25)
+          : gateFloor;
+        lexEntries.sort((a, b) => {
+          const aNativePrio = !a.rescued && a.ratio >= nativePriorityFloor ? 1 : 0;
+          const bNativePrio = !b.rescued && b.ratio >= nativePriorityFloor ? 1 : 0;
+          if (bNativePrio !== aNativePrio) return bNativePrio - aNativePrio;
+          return b.ratio - a.ratio || cmpMetaTie(a, b);
+        });
       }
       check();
 
@@ -1940,10 +1961,13 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         if (!appEntry) return true;
         const dk = `${item.c}:${item.doc}`;
         const r = ranks[item.c]!;
-        const directHit = r.nameHits.has(item.doc) || Boolean(r.matchedFields(item.doc).strong);
+        const gsPre = r.gateStats(item.doc);
+        const directHit = r.nameHits.has(item.doc) || gsPre.nameOrTrigger;
+        const weakBodyOnlyHit = !directHit && gsPre.bodyOnly && gsPre.directMatches <= 1;
         const ev = evaluateSkillApplicability(appEntry, scoredText, {
           explicit: false,
           directNameOrTriggerHit: directHit,
+          weakBodyOnlyHit,
           userSkipChecks,
         });
         if (ev.failureMode) fmByDoc.set(dk, ev.failureMode);
@@ -2017,7 +2041,8 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       const entry = appEntryOf(x.c, x.id);
       if (!entry?.trusted_bundled || entry.check_profile?.class !== 'mandatory_check') return false;
       const namesOnly = Boolean(opts.namesOnly) || loaded[x.c]!.receipt.catalog.hints === 'names_only';
-      return !namesOnly && loaded[x.c]!.receipt.catalog.scope !== 'project';
+      if (namesOnly || loaded[x.c]!.receipt.catalog.scope === 'project') return false;
+      return x.explicit || fmByDoc.has(`${x.c}:${x.doc}`);
     };
     const strong = (x: Cand) => x.explicit || x.picked === true || x.rescued === true || ranks[x.c]!.matchedFields(x.doc).strong;
     const picked: Cand[] = [];
@@ -2257,7 +2282,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     }
 
     const advisoryCap = mandatoryTokens > 0
-      ? Math.max(0, (input.harness === 'openclaw' ? Math.min(BLOCK_TOKEN_CAP, remaining, OPENCLAW_MANDATORY_TOKEN_TARGET + 6) : Math.min(BLOCK_TOKEN_CAP, remaining)) - mandatoryTokens - 2)
+      ? Math.max(0, (input.harness === 'openclaw' ? Math.min(BLOCK_TOKEN_CAP, remaining, OPENCLAW_MANDATORY_TOKEN_TARGET) : Math.min(BLOCK_TOKEN_CAP, remaining)) - mandatoryTokens - 2)
       : Math.min(BLOCK_TOKEN_CAP, remaining);
     const hasComposablePicked = !settings.compose.disabled && advisoryPicked.some(x => Boolean(metaOf(x.c, x.doc).cmp?.length));
 
@@ -2533,7 +2558,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
             reason: 'topic_switched',
           };
         }
-      } else if (suggestions.length > 0 && !isScheduledResume && !activeTaskActorMismatch) {
+      } else if (suggestions.length > 0 && !isScheduledResume && (!activeTaskActorMismatch || rawActiveTaskExpired)) {
         const topSug = suggestions[0]!;
         const topLive = findLiveActiveSkill(topSug.id, topSug.catalog);
         const gr = topLive?.guardrails ?? [];
@@ -2631,9 +2656,12 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       if (appActive && f && scoredText && !explainVeto && !explainFm) {
         const entry = appEntryOf(f.c, metaOf(f.c, f.doc).id);
         if (entry) {
+          const fGs = ranks[f.c]!.gateStats(f.doc);
+          const fDirectHit = ranks[f.c]!.nameHits.has(f.doc) || fGs.nameOrTrigger;
           const ev = evaluateSkillApplicability(entry, scoredText, {
             explicit: false,
-            directNameOrTriggerHit: ranks[f.c]!.nameHits.has(f.doc) || Boolean(ranks[f.c]!.matchedFields(f.doc).strong),
+            directNameOrTriggerHit: fDirectHit,
+            weakBodyOnlyHit: !fDirectHit && fGs.bodyOnly && fGs.directMatches <= 1,
             userSkipChecks,
           });
           if (ev.failureMode) explainFm = ev.failureMode;

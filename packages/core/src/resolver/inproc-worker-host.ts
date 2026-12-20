@@ -19,7 +19,8 @@ import { isHostShadowedId, isMarketplaceDisambiguatedRecord, isTrustedHostShadow
 import { catalogSkills, parsePins, sessionStartPinnedBlock, type PinnedBlock } from './pinned-block.js';
 import { expandStockSkillIds } from './sources.js';
 import type { TurnOutput } from './resolve.js';
-import { commitSessionAsync, resetSession, sessionKey, type TurnDelta } from './session.js';
+import { commitSessionAsync, confirmSessionTaskRead, resetSession, sessionKey, type TurnDelta } from './session.js';
+import { readResolverSettings } from './config.js';
 
 export interface InprocWorkerData {
   generation: number;
@@ -113,6 +114,7 @@ export type InprocWorkerRequest =
       runtime?: HostRuntimeData;
       authorizedIds?: string[];
       hiddenIds?: string[];
+      audience?: 'owner' | 'others';
     }
   | {
       generation: number;
@@ -127,6 +129,7 @@ export type InprocWorkerRequest =
       authorizedIds?: readonly string[];
       maxBytes?: number;
       sessionId?: string;
+      actorId?: string;
       catalogs?: string[];
       harness?: Harness;
       runtime?: HostRuntimeData;
@@ -780,7 +783,9 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
             sessionSeen.add(dedupeKey);
           }
         }
-        if (foundCatalog) {
+        const appSettings = readResolverSettings(rt.paths.configFile, {});
+        const appOn = appSettings.applicability.mode === 'on' && appSettings.applicability.invalid === null;
+        if (appOn && foundCatalog) {
           const checkInfo = lookupTrustedMandatoryCheck(rt.paths.stateRoot, foundCatalog, rawId);
           if (checkInfo.mandatory) {
             await recordMandatoryCheckTelemetry(rt.paths.stateRoot, h, {
@@ -790,6 +795,16 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
               ...(sid ? { session_id: sid } : {}),
             }, now);
           }
+        }
+        if (appOn && sid) {
+          try {
+            await confirmSessionTaskRead(rt.paths.stateRoot, sessionKey('on', h, sid), rawId, {
+              ...(foundCatalog ? { catalog: foundCatalog } : {}),
+              ...(req.actorId ? { actorId: req.actorId } : {}),
+              ...(req.audience ? { audience: req.audience } : {}),
+              now: now.getTime(),
+            });
+          } catch { /* never fail skill read on session task confirmation */ }
         }
         port.postMessage({
           ...base,
@@ -818,6 +833,9 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
           hiddenIds: expandedHidden.size ? expandedHidden : undefined,
           hostShadowedIds: expandedHostShadowed.size ? expandedHostShadowed : undefined,
           sessionSeen,
+          configFile: rt.paths.configFile,
+          env: {},
+          ...(req.audience ? { audience: req.audience } : {}),
         });
         port.postMessage({ ...base, ok: true, activated: res } satisfies InprocWorkerResponse);
         return;

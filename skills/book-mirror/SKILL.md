@@ -27,7 +27,8 @@ failure_modes:
       - "apply this book"
       - "personalized"
 anti_triggers:
-  - "buy a *"
+  - "buy a book"
+  - "buy a mirror"
   - "amazon review"
   - "mirror repository"
   - "git mirror"

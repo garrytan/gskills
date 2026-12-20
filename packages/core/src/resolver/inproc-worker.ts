@@ -124,7 +124,7 @@ export interface InprocResolverWorker {
   sessionStartPins(pins: unknown, opts?: { deadlineMs?: number; runtime?: HostRuntimeData; disabledClaudePlugins?: readonly string[]; callerScope?: CallerScope }): Promise<{ block: string; pinned: PinnedBlock | null; failedOpen: boolean }>;
   recordActivation(
     event: PathActivationEvent,
-    opts?: { deadlineMs?: number; catalogs?: string[]; runtime?: HostRuntimeData; authorizedIds?: readonly string[]; hiddenIds?: readonly string[] },
+    opts?: { deadlineMs?: number; catalogs?: string[]; runtime?: HostRuntimeData; authorizedIds?: readonly string[]; hiddenIds?: readonly string[]; audience?: 'owner' | 'others' },
   ): Promise<{ activated: boolean; id: string | null; failedOpen: boolean }>;
   readSkill(
     req: {
@@ -136,6 +136,7 @@ export interface InprocResolverWorker {
       authorizedIds?: readonly string[];
       maxBytes?: number;
       sessionId?: string;
+      actorId?: string;
     },
     opts?: { deadlineMs?: number; catalogs?: string[]; runtime?: HostRuntimeData },
   ): Promise<InprocSkillReadResult | InprocSkillReadError>;
@@ -721,6 +722,7 @@ export function createInprocResolverWorker(opts: InprocResolverWorkerOptions): I
           ...(callOpts.runtime ? { runtime: callOpts.runtime } : {}),
           ...(callOpts.authorizedIds ? { authorizedIds: [...callOpts.authorizedIds] } : {}),
           ...(callOpts.hiddenIds ? { hiddenIds: [...callOpts.hiddenIds] } : {}),
+          ...(callOpts.audience ? { audience: callOpts.audience } : {}),
         }),
         deadline,
       );
@@ -747,6 +749,7 @@ export function createInprocResolverWorker(opts: InprocResolverWorkerOptions): I
           ...(req.authorizedIds ? { authorizedIds: [...req.authorizedIds] } : {}),
           ...(req.maxBytes !== undefined ? { maxBytes: req.maxBytes } : {}),
           ...(req.sessionId ? { sessionId: req.sessionId } : {}),
+          ...(req.actorId ? { actorId: req.actorId } : {}),
           harness: opts.harness,
           ...(callOpts.catalogs ? { catalogs: callOpts.catalogs } : {}),
           ...(callOpts.runtime ? { runtime: callOpts.runtime } : {}),

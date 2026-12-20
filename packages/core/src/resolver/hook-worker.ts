@@ -67,7 +67,7 @@ export async function startHookWorker(adapters: HostAdapters = {}, opts: HookWor
         ...(message.callerScope ? { callerScope: message.callerScope } : {}),
         ...(message.preloaded?.length ? { preloaded: message.preloaded } : {}),
         ...(message.disabledClaudePlugins?.length ? { disabledClaudePlugins: message.disabledClaudePlugins } : {}),
-        ...(message.applicabilityEnv ? { env: message.applicabilityEnv } : {}),
+        ...(message.applicabilityEnv ? { env: { ...process.env, ...message.applicabilityEnv } } : {}),
         ...(message.allowOptInHint !== undefined ? { allowOptInHint: message.allowOptInHint } : {}),
       });
       let output = r.output;

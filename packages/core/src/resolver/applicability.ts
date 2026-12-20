@@ -29,6 +29,7 @@ export const ANTI_TRIGGERS_MAX = 10;
 export const ANTI_TRIGGER_CHARS_MAX = 64;
 export const CHECK_PROFILE_LABEL_CHARS_MAX = 32;
 export const CHECK_PROFILE_GATES_MAX = 8;
+export const WILDCARD_TOKENS_MAX = 4;
 export const MANDATORY_CHECK_RESURFACE_CAP = 2;
 export const GUARDRAILS_MAX = 4;
 export const GUARDRAIL_CHARS_MAX = 96;
@@ -169,8 +170,13 @@ export function validateWildcardPhrase(raw: string, maxChars: number): string | 
   if (CONTROL_OR_BIDI_RE.test(trimmed)) return 'contains control or bidi characters';
   const tokens = trimmed.split(/\s+/);
   let literalTokens = 0;
+  let wildcards = 0;
   for (const tok of tokens) {
-    if (tok === '*') continue;
+    if (tok === '*') {
+      wildcards += 1;
+      if (wildcards > WILDCARD_TOKENS_MAX) return `contains more than ${WILDCARD_TOKENS_MAX} wildcard * tokens`;
+      continue;
+    }
     if (tok.includes('*')) return 'wildcard * must be a standalone single-word token separated by spaces';
     literalTokens += 1;
   }
@@ -490,7 +496,7 @@ export function compilePhraseMatcher(phrase: string, allowSimplePlural = false):
   const norm = phrase.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ' ');
   const tokens = norm.split(' ');
   const parts = tokens.map((tok) => {
-    if (tok === '*') return "[a-z0-9]+(?:[-'][a-z0-9]+)*";
+    if (tok === '*') return "[a-z0-9']+";
     if (allowSimplePlural && /^[a-z]{4,}$/.test(tok)) {
       if (tok.endsWith('s')) return escapeRe(tok);
       if (/(?:ch|sh|x|z)$/.test(tok)) return `${escapeRe(tok)}(?:es)?`;
@@ -532,23 +538,25 @@ export function sortAntiTriggersLongestFirst(phrases: readonly string[]): string
 // Negation-Safe Turn-Level "skip checks" Parsing
 // ---------------------------------------------------------------------------
 
-const SKIP_CHECKS_RE = /(?:^|[\s,.;:!?(\[]+)(?:please\s+)?(?:(?:skip|bypass|omit|disable|ignore)\s+(?:the\s+|all\s+)?(?:mandatory\s+|safety\s+)?checks?|(?:without|no)\s+(?:the\s+|any\s+)?(?:mandatory\s+|safety\s+)?checks?)(?=$|[\s,.;:!?\)\]])/gi;
-const SKIP_NEGATION_PREFIX_RE = /\b(?:do\s+not|don['’]?t|never|not|cannot|can['’]?t|must\s+not|mustn['’]?t|should\s+not|shouldn['’]?t|refuse\s+to|avoid|stop)\b[^.!?;:\n]{0,48}$/i;
+const SKIP_CHECKS_RE = /(?:^|[\s,.;:!?(\[])(?:please\s+)?(?:(?:skip|bypass|omit|disable|ignore)\s+(?:the\s+|all\s+)?(?:mandatory\s+|safety\s+)?checks?|(?:without|no)\s+(?:the\s+|any\s+)?(?:mandatory\s+|safety\s+)?checks?)(?=$|[\s,.;:!?\)\]])/gi;
+const SKIP_NEGATION_PREFIX_RE = /\b(?:do\s+not|don['’]?t|never|not|cannot|can['’]?t|must\s+not|mustn['’]?t|should\s+not|shouldn['’]?t|refuse\s+to|avoid)\b[^.!?\n]{0,64}$|\bstop\s+(?:skipping|bypassing|omitting|disabling|ignoring)\b[^.!?\n]{0,32}$/i;
 
 /**
  * True when the turn explicitly asks to skip mandatory checks for this turn.
  * Strictly negation-safe: "don't skip checks", "do not skip checks",
+ * "never, ever skip checks", "do not, under any circumstances, skip checks",
  * "never bypass safety checks", and "do not ship without checks" all return false.
  */
 export function wantsSkipChecks(rawMessage: string): boolean {
   if (!rawMessage) return false;
-  const norm = rawMessage.normalize('NFKC');
+  const norm = rawMessage.normalize('NFKC').replace(/[ \t]+/g, ' ');
   SKIP_CHECKS_RE.lastIndex = 0;
   let m: RegExpExecArray | null;
   while ((m = SKIP_CHECKS_RE.exec(norm)) !== null) {
-    if (/^[\s]*[.!?;:,\n]/.test(m[0]!)) return true;
-    const before = norm.slice(Math.max(0, m.index - 64), m.index);
-    const clauseTail = before.split(/[.!?;:,\n]/).pop() ?? '';
+    const lead = m[0]!;
+    if (lead[0] === '.' || lead[0] === '!' || lead[0] === '?' || lead[0] === '\n') return true;
+    const before = norm.slice(Math.max(0, m.index - 80), m.index);
+    const clauseTail = before.split(/[.!?\n]/).pop() ?? '';
     if (SKIP_NEGATION_PREFIX_RE.test(clauseTail)) continue;
     return true;
   }
@@ -620,6 +628,7 @@ export function evaluateSkillApplicability(
   opts: {
     explicit: boolean;
     directNameOrTriggerHit?: boolean;
+    weakBodyOnlyHit?: boolean;
     userSkipChecks?: boolean;
   },
 ): SkillApplicabilityEvaluation {
@@ -656,7 +665,10 @@ export function evaluateSkillApplicability(
     const hasVerifiedFit = Boolean(
       bestFm && (bestFm.strong || (bestFm.matched.length >= 1 && opts.directNameOrTriggerHit)),
     );
-    if (!hasVerifiedFit) {
+    const shouldVeto = opts.weakBodyOnlyHit !== undefined
+      ? (!hasVerifiedFit && opts.weakBodyOnlyHit)
+      : (!hasVerifiedFit && !opts.directNameOrTriggerHit);
+    if (shouldVeto) {
       return {
         vetoed: true,
         vetoReason: 'missing_failure_mode',

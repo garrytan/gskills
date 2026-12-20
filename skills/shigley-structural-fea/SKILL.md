@@ -57,12 +57,12 @@ failure_modes:
   - id: structural-frame-sizing
     invariant: "Size load-bearing struts and joints against yield and buckling"
     signals:
-      - "design a *"
-      - "sitting"
-      - "folding"
       - "load path"
       - "cantilever"
       - "anisotropic"
+      - "tube wall"
+      - "strut"
+      - "yield stress"
 anti_triggers:
   - "buy a *"
   - "amazon review"
