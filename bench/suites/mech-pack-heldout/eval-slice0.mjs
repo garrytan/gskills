@@ -204,7 +204,7 @@ async function main() {
     }
 
     await buildSkillIndex({ catalog: 'default', harness: opts.harness, dirs: [defDir] }, { runtime: rt });
-    await buildSkillIndex({ catalog: 'default+hw', harness: opts.harness, dirs: [defHwDir] }, { runtime: rt });
+    await buildSkillIndex({ catalog: 'default-hw', harness: opts.harness, dirs: [defHwDir] }, { runtime: rt });
     await buildSkillIndex({ catalog: 'all-sets', harness: opts.harness, dirs: [opts.skillsDir] }, { runtime: rt });
 
     const out = {
@@ -212,7 +212,7 @@ async function main() {
       skills_dir: opts.skillsDir,
       hardware_skills_count: sets.hardware.skills.length,
       default: await evaluateCatalog(rt, 'default', opts.harness, hwSet, suites),
-      default_plus_hw: await evaluateCatalog(rt, 'default+hw', opts.harness, hwSet, suites),
+      default_plus_hw: await evaluateCatalog(rt, 'default-hw', opts.harness, hwSet, suites),
       all_sets: await evaluateCatalog(rt, 'all-sets', opts.harness, hwSet, suites),
     };
 
