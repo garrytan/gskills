@@ -3879,7 +3879,7 @@
     },
     {
       "amendment": "Amendment 234, 2026-12-20",
-      "reason": "closed at 2199f29a44e8 (counted bridge runs v4-gate-bridge-53 and v4-gate-bridge-53-all-sets on @gskills/core@1.2.0+r4 08fba8d1394d) against v4-gate-bridge-52 and v4-gate-bridge-52-all-sets (@gskills/core@1.2.0+r4 e20152fdb16d); 16/16 cells passed cumulative carry gate (0 rows moved across all 8 setups)",
+      "reason": "closed at 780f99da36de (counted bridge runs v4-gate-bridge-53 and v4-gate-bridge-53-all-sets on @gskills/core@1.2.0+r4 ee78afd1acd8) against v4-gate-bridge-52 and v4-gate-bridge-52-all-sets (@gskills/core@1.2.0+r4 e20152fdb16d); 16/16 cells passed cumulative carry gate (0 rows moved across all 8 setups)",
       "carry": {
         "default": {
           "claude-code": {
@@ -86742,7 +86742,7 @@
     {
       "epoch": "core-1.2.0-r4-e20152fdb16d",
       "amendment": "Amendment 234, 2026-12-20",
-      "reason": "closed at 2199f29a44e8 (counted bridge runs v4-gate-bridge-53 and v4-gate-bridge-53-all-sets on @gskills/core@1.2.0+r4 08fba8d1394d) against v4-gate-bridge-52 and v4-gate-bridge-52-all-sets (@gskills/core@1.2.0+r4 e20152fdb16d) for the Amendment 234 Step 0 pre-turn hygiene bridge",
+      "reason": "closed at 780f99da36de (counted bridge runs v4-gate-bridge-53 and v4-gate-bridge-53-all-sets on @gskills/core@1.2.0+r4 ee78afd1acd8) against v4-gate-bridge-52 and v4-gate-bridge-52-all-sets (@gskills/core@1.2.0+r4 e20152fdb16d) for the Amendment 234 Step 0 pre-turn hygiene bridge",
       "baseline": {
         "default": "bench/results/v4-gate-bridge-52",
         "all_sets": "bench/results/v4-gate-bridge-52-all-sets",

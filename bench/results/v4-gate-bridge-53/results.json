@@ -3,7 +3,7 @@
     "label": "v4-gate-bridge-53",
     "engine_kind": "core",
     "engine_version": "@gskills/core@1.2.0+r4",
-    "engine_sha256": "08fba8d1394dafd65fdccd9bb82dd5fa3d531ef9a12e14919254050250853f0c",
+    "engine_sha256": "ee78afd1acd8a0434851731c466be2f9941739cc4f73753d2e4d958c91d953ec",
     "gbrain_version": null,
     "gbrain_cli_version": null,
     "engine": "core",
@@ -18,9 +18,9 @@
     "not_counted_reason": null,
     "first": false,
     "prereg": {
-      "sha256": "9ead15d39f593a3de157278866359da556b3b6dda7661c97443e5a269ca2a359",
-      "committed_in": "2199f29a44e81072ea6ceb084b4187d81d4050bf",
-      "head": "2199f29a44e81072ea6ceb084b4187d81d4050bf",
+      "sha256": "63a37ff790e38d811efca01f81fde5fa0fee2ed19e37fa28a462db14722c460b",
+      "committed_in": "780f99da36de223fbcd5bc47b012b32078a7daf4",
+      "head": "780f99da36de223fbcd5bc47b012b32078a7daf4",
       "bench_clean": true
     },
     "rows": {
@@ -491,7 +491,7 @@
         "claude-code-plugins",
         "claude-code-project-bench"
       ],
-      "catalog_hash": "648a91b60aad9a37026713fc3f20987388be4f7fe91702f9d892a4bf212515ca",
+      "catalog_hash": "d1cff825382510fcb7d10b32f6e74b1867586d6689eb9741381769ac342c6120",
       "present": {
         "gbrain": 50,
         "gskills": 56,
@@ -1798,7 +1798,7 @@
         "claude-code-plugins",
         "claude-code-project-bench"
       ],
-      "catalog_hash": "26a96060a31bb949fd1cad9441128366b0bd5beaac1cf8376b58a92a065d3405",
+      "catalog_hash": "b2c2f4e171403b2d1aeb40ce43313d8c91930c0f710ad10a4333388a9c608bee",
       "present": {
         "gbrain": 50,
         "gskills": 56,
@@ -3122,7 +3122,7 @@
         "codex-user",
         "codex-project-bench"
       ],
-      "catalog_hash": "0214c94516e93ca17c14b81e70078376b19fa192aa328247cc1f7435b1ab10b7",
+      "catalog_hash": "68f0a1d884728dc901bcd96fa40e803a11012d4a3e6fcd1543476f964bfa512d",
       "present": {
         "gbrain": 50,
         "gskills": 56,
@@ -4408,7 +4408,7 @@
         "codex-user",
         "codex-project-bench"
       ],
-      "catalog_hash": "e762a1372a27976965a905a9ce0724c3057480ca706910e1d1c316af607330d7",
+      "catalog_hash": "64fc9d16af769d7a6a46ced1e3b00671c819c65f48f093063cc66a9167b5acec",
       "present": {
         "gbrain": 50,
         "gskills": 56,
