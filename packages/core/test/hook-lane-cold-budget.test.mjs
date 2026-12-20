@@ -108,7 +108,7 @@ test('cold one-shot hook-lane budget separates cold worker bounds from WARM_DEAD
   assert.equal(WARM_DEADLINE_MS, 50);
   assert.equal(LARGE_CATALOG_DEADLINE_MS, 100);
   assert.equal(warmDeadlineMs(LARGE_CATALOG_SKILLS + 1) - WARM_DEADLINE_MS, 50);
-  assert.ok(LANE_DEADLINE_MS >= 250, `LANE_DEADLINE_MS (${LANE_DEADLINE_MS}) must cover cold one-shot worker resolve + commit`);
+  assert.ok(LANE_DEADLINE_MS >= 250, `LANE_DEADLINE_MS (${LANE_DEADLINE_MS}) must cover cold one-shot worker resolve + commit`); // pregate-literal: LANE_WORKER_START_MS=250 floor for cold one-shot LANE_DEADLINE_MS, not the old worker-start constant
   assert.ok(LANE_WORKER_START_MS >= 750 && LANE_WORKER_START_MS < 1500, `LANE_WORKER_START_MS (${LANE_WORKER_START_MS}) must cover contended cold worker boot while staying below 1500 ms slow-start stall`);
 });
 
@@ -132,11 +132,11 @@ test('deterministic cold-worker startup + cold first-turn resolve delivers compo
       "import { parentPort } from 'node:worker_threads';",
       "import { resolveSkills } from " + JSON.stringify(resolveUrl) + ";",
       "const sleep = (ms) => new Promise((r) => setTimeout(r, ms));",
-      "// Deterministically simulate contended cold worker boot (> old 250 ms LANE_WORKER_START_MS)",
+      "// Deterministically simulate contended cold worker boot",
       "await sleep(320);",
       "parentPort.postMessage({ ready: true });",
       "const msg = await new Promise((resolve) => parentPort.once('message', resolve));",
-      "// Deterministically simulate contended cold first-turn JIT + index + compose (> old 50 ms LANE_DEADLINE_MS)",
+      "// Deterministically simulate contended cold first-turn JIT + index + compose",
       "await sleep(110);",
       "const res = await resolveSkills(msg.input, {",
       "  runtime: msg.runtime,",
