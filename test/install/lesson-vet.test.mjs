@@ -678,5 +678,30 @@ describe('gskills lesson vet + repo-symbol extractor + additive provenance.v1', 
     fs.writeFileSync(path.join(badUtf8Repo, 'good.mjs'), 'export const good = 1;\n');
     fs.writeFileSync(path.join(badUtf8Repo, 'corrupt.mjs'), Buffer.from([0xff, 0xfe, 0x00, 0x61]));
     expect(() => extractRepoSymbols(badUtf8Repo)).toThrow(/incomplete.*repo_file_invalid_utf8/i);
+
+    // 3. Symlinked directory with non-text extension (e.g. api.v2 -> ../shared-src) or symlink to eligible source MUST fail closed,
+    //    while extensionless symlink to ignored non-source file (e.g. LICENSE -> NOTICE.txt) is allowed cleanly
+    const sharedSrc = path.join(root, 'shared-src-target');
+    fs.mkdirSync(sharedSrc, { recursive: true });
+    fs.writeFileSync(path.join(sharedSrc, 'secret.mjs'), 'export const hiddenVendorApi = "/hooks/hidden-v2";\n');
+
+    const symDirExtRepo = path.join(root, 'sym-dir-ext-repo');
+    fs.mkdirSync(symDirExtRepo, { recursive: true });
+    fs.writeFileSync(path.join(symDirExtRepo, 'index.mjs'), 'export const ok = 1;\n');
+    fs.symlinkSync(sharedSrc, path.join(symDirExtRepo, 'api.v2'));
+    expect(() => extractRepoSymbols(symDirExtRepo)).toThrow(/incomplete.*repo_symlink_entry/i);
+
+    const symFileTargetRepo = path.join(root, 'sym-file-target-repo');
+    fs.mkdirSync(symFileTargetRepo, { recursive: true });
+    fs.writeFileSync(path.join(symFileTargetRepo, 'index.mjs'), 'export const ok = 1;\n');
+    fs.symlinkSync(path.join(sharedSrc, 'secret.mjs'), path.join(symFileTargetRepo, 'alias.bin'));
+    expect(() => extractRepoSymbols(symFileTargetRepo)).toThrow(/incomplete.*repo_symlink_entry/i);
+
+    const symLicenseRepo = path.join(root, 'sym-license-repo');
+    fs.mkdirSync(symLicenseRepo, { recursive: true });
+    fs.writeFileSync(path.join(symLicenseRepo, 'index.mjs'), 'export const billingHelper = 1;\n');
+    fs.writeFileSync(path.join(symLicenseRepo, 'NOTICE.txt'), 'MIT License\n');
+    fs.symlinkSync(path.join(symLicenseRepo, 'NOTICE.txt'), path.join(symLicenseRepo, 'LICENSE'));
+    expect(extractRepoSymbols(symLicenseRepo).scannedFiles).toBe(1);
   });
 });
