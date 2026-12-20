@@ -1472,3 +1472,92 @@ Export quarterly invoice ledgers to CSV.
   assert.equal(getSessionActiveTask(stateRoot, keyNew, now + 700)?.skill_id, 'invoice-export', 'stale cancel of deploy-audit must not kill newer invoice-export');
 });
 
+test('Round-3 review regressions: physical trigger preservation, required etymology/origin noun, reported-speech explicit slug & imperative, and strong FM-4a bypass', async (t) => {
+  // 1. Required noun on origin/spelling-of avoids false abstention on ordinary engineering tasks
+  assert.equal(hasNonActionFraming('Trace the origin of the login bug and write a postmortem.'), false);
+  assert.equal(hasNonActionFraming('Check the spelling of the product names in the deck and update the slides'), false);
+  assert.equal(hasNonActionFraming('What is the etymology of the word benchmark?'), true);
+  assert.equal(hasNonActionFraming('Tell me the origin of the phrase bite the bullet.'), true);
+
+  // 2. Reported-speech lead with follow-up imperative sentence or explicit known slug does NOT falsely abstain
+  assert.equal(hasNonActionFraming('My manager said the build is green. Run verify-release now.'), false);
+  assert.equal(hasNonActionFraming('My manager said we should invoke verify-release', (s) => s === 'verify-release'), false);
+  assert.equal(hasNonActionFraming('My manager said the build finished yesterday.'), true);
+
+  // 3. FM-4a admits physical-engineering skills' own multi-term triggers while keeping 1-term everyday collisions and software contradictions vetoed
+  const bmsVeto = evaluateCatalogDomainAndCommerceVeto(
+    { id: 'bms-andrea', name: 'BMS Architecture', summary: 'Battery management design review.' },
+    'battery pack topology',
+    { explicit: false, hasNameOrTriggerHit: true, nameOrTriggerTerms: ['battery', 'pack', 'topology'], matchedTerms: ['battery', 'pack', 'topology'], hasFailureModeMatch: false },
+  );
+  assert.equal(bmsVeto.vetoed, false, 'multi-term declared physical trigger must not be vetoed');
+  const embVeto = evaluateCatalogDomainAndCommerceVeto(
+    { id: 'embedded-systems-white', name: 'Embedded Systems', summary: 'Embedded firmware and microcontroller patterns.' },
+    'embedded firmware architecture',
+    { explicit: false, hasNameOrTriggerHit: true, nameOrTriggerTerms: ['embedded', 'firmware', 'architecture'], matchedTerms: ['embedded', 'firmware', 'architecture'], hasFailureModeMatch: false },
+  );
+  assert.equal(embVeto.vetoed, false, 'multi-term embedded trigger must not be vetoed');
+  const chairVeto = evaluateCatalogDomainAndCommerceVeto(
+    { id: 'chair-mechanism-review', name: 'Chair Mechanism Review', summary: 'Mechanical design review for chairs.' },
+    'chairing a board meeting agenda and action items',
+    { explicit: false, hasNameOrTriggerHit: true, nameOrTriggerTerms: ['chair'], matchedTerms: ['chair'], hasFailureModeMatch: false },
+  );
+  assert.equal(chairVeto.vetoed, true, 'single-term non-physical collision must stay vetoed');
+  const swVeto = evaluateCatalogDomainAndCommerceVeto(
+    { id: 'embedded-systems-white', name: 'Embedded Systems', summary: 'Embedded systems architecture.' },
+    'kubernetes service mesh systems architecture',
+    { explicit: false, hasNameOrTriggerHit: true, nameOrTriggerTerms: ['systems', 'architecture'], matchedTerms: ['systems', 'architecture'], hasFailureModeMatch: false },
+  );
+  assert.equal(swVeto.vetoed, true, 'contradictory software/infra query without physical anchor must stay vetoed');
+
+  // 4. End-to-end resolver proof: explicit slug after reported speech + weak 1-signal FM does not bypass FM-4a
+  const tmpRoot = tmpDir('gskills-r3-');
+  t.after(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
+  const skillsDir = path.join(tmpRoot, 'skills');
+  const stateRoot = path.join(tmpRoot, 'state');
+  fs.mkdirSync(stateRoot, { recursive: true });
+  writeSkill(skillsDir, 'verify-release', [
+    '---',
+    'name: verify-release',
+    'description: Verify release artifacts and checksums before publishing.',
+    'triggers:',
+    '  - verify release artifacts',
+    '---',
+    '# Verify Release',
+  ].join('\n'));
+  writeSkill(skillsDir, 'bms-pack-check', [
+    '---',
+    'name: bms-pack-check',
+    'description: Battery management system design and balancing checks.',
+    'triggers:',
+    '  - battery pack topology',
+    'failure_modes:',
+    '  - id: weak-single-word-fm',
+    '    signals:',
+    '      - pack',
+    '    invariant: Check pack voltage balance',
+    '---',
+    '# BMS Pack Check',
+  ].join('\n'));
+  const rt = makeRuntime(stateRoot, { bundledSkillsTrust: { roots: [skillsDir] } });
+  await buildSkillIndex({ catalog: 'r3-cat', dirs: [skillsDir] }, { runtime: rt });
+
+  const expTurn = await resolveSkills(
+    { message: 'My manager said the build is green. Run verify-release now.', harness: 'openclaw', session_id: 'r3-exp' },
+    { runtime: rt, catalogs: ['r3-cat'], offline: true },
+  );
+  assert.equal(expTurn.output.suggestions[0]?.id, 'verify-release', 'explicit slug after reported-speech lead must resolve');
+
+  const trigTurn = await resolveSkills(
+    { message: 'battery pack topology', harness: 'openclaw', session_id: 'r3-trig' },
+    { runtime: rt, catalogs: ['r3-cat'], offline: true },
+  );
+  assert.equal(trigTurn.output.suggestions[0]?.id, 'bms-pack-check', 'own declared multi-term trigger must resolve');
+
+  const weakFmTurn = await resolveSkills(
+    { message: 'what should I pack for my weekend vacation trip', harness: 'openclaw', session_id: 'r3-weak-fm' },
+    { runtime: rt, catalogs: ['r3-cat'], offline: true },
+  );
+  assert.deepEqual(weakFmTurn.output.suggestions, [], 'weak 1-word failure_modes match must not bypass FM-4a');
+});
+

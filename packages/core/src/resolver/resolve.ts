@@ -1496,7 +1496,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           { tokens: 0, suggested: [], resuggested: [], ...(activeTaskExpired ? { active_task: null } : {}) },
         );
       }
-      if (hasNonActionFraming(input.message)) {
+      if (hasNonActionFraming(input.message, hasKnownCatalogSlug)) {
         return finish(
           { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'weak_top_match' },
           { tokens: 0, suggested: [], resuggested: [] },
@@ -2147,13 +2147,17 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         const matchedTerms = mf
           ? [...new Set(Object.values(mf.fields).flat())]
           : undefined;
+        const nameOrTriggerTerms = mf
+          ? [...new Set([...(mf.fields.name ?? []), ...(mf.fields.triggers ?? [])])]
+          : undefined;
         const dc = evaluateCatalogDomainAndCommerceVeto(
           { id: displayPluginSkillId(m), name: m.name, summary: m.summary },
           scoredText,
           {
             explicit: false,
             hasNameOrTriggerHit: isPicker ? true : directHit,
-            hasFailureModeMatch: fmByDoc.has(dk),
+            ...(nameOrTriggerTerms ? { nameOrTriggerTerms } : {}),
+            hasFailureModeMatch: Boolean(fmByDoc.get(dk)?.strong),
             ...(matchedTerms ? { matchedTerms } : {}),
           },
         );
