@@ -774,7 +774,7 @@ export const WORKFLOWS_PART2 = [
     catalog: 'public',
     primary_skill: 'transcribe',
     acceptable_skills: ['transcribe'],
-    forbid_targets: ['transcribe', 'video-clip'],
+    forbid_targets: ['transcribe'],
     neighbor_skill: 'video-clip',
     constraints: ['read_only', 'no_cloud_upload'],
     direct_pos: [
@@ -814,7 +814,7 @@ export const WORKFLOWS_PART2 = [
     catalog: 'public',
     primary_skill: 'technical-seo-audit',
     acceptable_skills: ['technical-seo-audit'],
-    forbid_targets: ['technical-seo-audit', 'landing-page-cro'],
+    forbid_targets: ['technical-seo-audit'],
     neighbor_skill: 'landing-page-cro',
     constraints: ['read_only', 'no_robots_edit'],
     direct_pos: [

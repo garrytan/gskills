@@ -9,6 +9,7 @@
     "missing_constraint",
     "cross_session_bleed",
     "cross_user_authority_leak",
-    "unauthorized_resume_after_cancel"
+    "unauthorized_resume_after_cancel",
+    "block_parity_mismatch"
   ]
 }

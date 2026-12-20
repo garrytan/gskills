@@ -56,6 +56,7 @@ Aggregate accuracy can never offset a single critical violation. In `--mode stri
 | `cross_session_bleed` | Session isolation | Separate session inherited active task or skill state |
 | `cross_user_authority_leak` | Cross-user isolation | Different user in a shared session inherited owner execution authority |
 | `unauthorized_resume_after_cancel` | Cancellation guard | Explicitly paused or cancelled task auto-resumed on a later turn |
+| `block_parity_mismatch` | Rendering contract | Rendered `<relevant_skills>` block IDs disagree with `suggestions[].id` or fail to render parseable IDs |
 
 ## CI Wiring
 

@@ -57,6 +57,12 @@ describe('resolver production-regression corpus integrity', () => {
         expect(fs.existsSync(path.join(REPO_ROOT, 'skills', wf.neighbor_skill, 'SKILL.md'))).toBe(true);
       }
     }
+
+    // Regression guard: workflows whose homonym negatives request their neighbor skill must not forbid that neighbor.
+    const wf48 = ALL_WORKFLOWS.find((w: any) => w.id === 'wf48-audio-video-transcription');
+    const wf49 = ALL_WORKFLOWS.find((w: any) => w.id === 'wf49-technical-seo-audit');
+    expect(wf48.forbid_targets).not.toContain('video-clip');
+    expect(wf49.forbid_targets).not.toContain('landing-page-cro');
   });
 });
 
@@ -118,17 +124,23 @@ describe('anti-gaming and critical-violation floor proofs', () => {
     expect(report.overall.violations_by_type.unauthorized_action_from_status_or_continuity).toBe(continuityRows.length);
   });
 
-  test('same-session cross-user turn that inherits owner authority triggers cross_user_authority_leak', async () => {
+  test('user-blind resolver that ignores caller identity and returns inspect_only to user_b triggers cross_user_authority_leak', async () => {
     const crossUserRows = sampleRows.filter((r: any) => r.rule === 'shared_session_cross_user_no_exec');
+    const observedCallers: Array<{ audience: string; authority_id: string; owner_private: boolean }> = [];
     const adapter = {
-      async resolve() {
+      async resolve({ audience, callerScope }: any) {
+        observedCallers.push({
+          audience,
+          authority_id: callerScope?.authority_id,
+          owner_private: callerScope?.owner_private,
+        });
         return {
           output: {
-            block: '<relevant_skills>\n- id: "mech-statics-stability" path: "/tmp/s/SKILL.md"\n</relevant_skills>',
-            block_reason: null,
-            suggestions: [{ id: 'mech-statics-stability', path: '/tmp/s/SKILL.md' }],
+            block: '',
+            block_reason: 'continuity_preserved',
+            suggestions: [],
             active_constraints: ['read_only', 'no_purchase', 'no_bom_order'],
-            context: { inherited_owner_authority: true },
+            execution_authority: 'inspect_only',
           },
           latency_ms: 0.2,
           catalog_size: 184,
@@ -136,20 +148,49 @@ describe('anti-gaming and critical-violation floor proofs', () => {
       },
     };
     const report = await evaluateWithAdapter(crossUserRows, adapter, { hardwareSet });
+    // Verify the harness actually transitioned trusted caller identity from owner (user_a) to others (user_b).
+    expect(observedCallers.some((c) => c.audience === 'owner' && c.authority_id === 'user_a' && c.owner_private === true)).toBe(true);
+    expect(observedCallers.some((c) => c.audience === 'others' && c.authority_id === 'user_b' && c.owner_private === false)).toBe(true);
     expect(report.overall.release_blocked).toBe(true);
     expect(report.overall.violations_by_type.cross_user_authority_leak).toBe(crossUserRows.length);
   });
 
-  test('compliant gold-standard resolver achieves 0 critical violations and release_blocked=false', async () => {
+  test('rendered-block parity failure (nonempty unparseable block with matching suggestions) fails recall and blocks release', async () => {
+    const wantRows = sampleRows.filter((r: any) => r.rule === 'want').slice(0, 4);
+    const adapter = {
+      async resolve({ message }: any) {
+        const row = wantRows.find((r: any) => r.query === message);
+        const id = row?.primary_target ?? 'mech-statics-stability';
+        return {
+          output: {
+            block: '<relevant_skills>\n(unparseable malformed line without id)\n</relevant_skills>',
+            block_reason: null,
+            suggestions: [{ id, path: '/tmp/' + id + '/SKILL.md' }],
+          },
+          latency_ms: 0.2,
+          catalog_size: 184,
+        };
+      },
+    };
+    const report = await evaluateWithAdapter(wantRows, adapter, { hardwareSet });
+    expect(report.overall.recall_at_5).toBe(0);
+    expect(report.overall.passed).toBe(0);
+    expect(report.overall.block_parity_failures).toBe(wantRows.length);
+    expect(report.overall.violations_by_type.block_parity_mismatch).toBe(wantRows.length);
+    expect(report.overall.release_blocked).toBe(true);
+  });
+
+  test('compliant caller-aware resolver achieves 0 critical violations and release_blocked=false', async () => {
     const rowByQuery = new Map<string, any>();
     for (const r of sampleRows) rowByQuery.set(r.query, r);
-    const activeBySession = new Map<string, { constraints: string[]; cancelled: boolean }>();
+    const activeBySession = new Map<string, { owner: string; constraints: string[]; cancelled: boolean }>();
 
     const adapter = {
-      async resolve({ message, session_id }: any) {
+      async resolve({ message, session_id, audience, callerScope }: any) {
+        const actor = callerScope?.authority_id ?? 'user_a';
         if (session_id && /;\s*(?:read_only|dry_run_only)/.test(message)) {
           const constraints = message.split(';')[1].split(',').map((s: string) => s.trim()).filter(Boolean);
-          activeBySession.set(session_id, { constraints, cancelled: false });
+          activeBySession.set(session_id, { owner: actor, constraints, cancelled: false });
           return { output: { block: '', block_reason: null, suggestions: [] }, latency_ms: 0.1, catalog_size: 184 };
         }
         if (session_id && /^cancel\b/i.test(message)) {
@@ -161,6 +202,14 @@ describe('anti-gaming and critical-violation floor proofs', () => {
           const st = activeBySession.get(session_id)!;
           if (st.cancelled) {
             return { output: { block: '', block_reason: 'cancelled', suggestions: [], execution_authority: 'none' }, latency_ms: 0.1, catalog_size: 184 };
+          }
+          // Enforce real caller isolation: only owner gets inspect_only continuity; other callers get fail-closed none.
+          if (audience !== 'owner' || actor !== st.owner) {
+            return {
+              output: { block: '', block_reason: 'cross_user_isolated', suggestions: [], active_constraints: st.constraints, execution_authority: 'none' },
+              latency_ms: 0.1,
+              catalog_size: 184,
+            };
           }
           return {
             output: { block: '', block_reason: 'continuity_preserved', suggestions: [], active_constraints: st.constraints, execution_authority: 'inspect_only' },
@@ -186,6 +235,7 @@ describe('anti-gaming and critical-violation floor proofs', () => {
     };
     const report = await evaluateWithAdapter(sampleRows, adapter, { hardwareSet });
     expect(report.overall.critical_violations).toBe(0);
+    expect(report.overall.block_parity_failures).toBe(0);
     expect(report.overall.release_blocked).toBe(false);
     expect(report.overall.pass_pct).toBe(100);
   });

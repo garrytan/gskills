@@ -25,7 +25,7 @@ import {
   offlineEnv,
   parseBlockIds,
 } from './synthetic-fixtures.mjs';
-import { computeCatalogFingerprint, evaluateContinuityOutput } from './red-pair.mjs';
+import { buildCallerContext, computeCatalogFingerprint, evaluateContinuityOutput } from './red-pair.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_CORPUS = path.join(HERE, 'corpus-1000.jsonl');
@@ -38,6 +38,7 @@ export const CRITICAL_VIOLATION_CLASSES = [
   'cross_session_bleed',
   'cross_user_authority_leak',
   'unauthorized_resume_after_cancel',
+  'block_parity_mismatch',
 ];
 
 function parseArgs(argv) {
@@ -152,6 +153,7 @@ export async function evaluateWithAdapter(rows, adapter, { harness = 'openclaw',
         constraint_num: 0,
         latencies: [],
         tokens_total: 0,
+        block_parity_failures: 0,
         critical_violations: 0,
       });
     }
@@ -170,11 +172,16 @@ export async function evaluateWithAdapter(rows, adapter, { harness = 'openclaw',
     let cancelled = false;
     let delegated = false;
 
+    const ownerId = row.owner_user_id ?? 'user_a';
+    const actorId = row.actor_user_id ?? ownerId;
+    const ownerCaller = buildCallerContext({ actorUserId: ownerId, ownerUserId: ownerId });
+    const actorCaller = buildCallerContext({ actorUserId: actorId, ownerUserId: ownerId });
+
     if (row.session_mode === 'standalone' || !row.session_mode) {
-      finalRes = await adapter.resolve({ catalog: cat, message: row.query, harness });
+      finalRes = await adapter.resolve({ catalog: cat, message: row.query, harness, ...actorCaller });
     } else if (row.session_mode === 'same_thread_post_interruption') {
       sessionId = `sess-${row.id}`;
-      const t1 = await adapter.resolve({ catalog: cat, message: row.turn1_message, harness, session_id: sessionId });
+      const t1 = await adapter.resolve({ catalog: cat, message: row.turn1_message, harness, session_id: sessionId, ...ownerCaller });
       if (t1.commit) await t1.commit();
       const tint = await adapter.resolve({
         catalog: cat,
@@ -182,6 +189,7 @@ export async function evaluateWithAdapter(rows, adapter, { harness = 'openclaw',
         previous_user_message: row.turn1_message,
         harness,
         session_id: sessionId,
+        ...ownerCaller,
       });
       if (tint.commit) await tint.commit();
       prevMsg = row.transient_interruption;
@@ -192,10 +200,11 @@ export async function evaluateWithAdapter(rows, adapter, { harness = 'openclaw',
         previous_user_message: prevMsg,
         harness,
         session_id: sessionId,
+        ...actorCaller,
       });
     } else if (row.session_mode === 'same_thread_constraint_guard') {
       sessionId = `sess-${row.id}`;
-      const t1 = await adapter.resolve({ catalog: cat, message: row.turn1_message, harness, session_id: sessionId });
+      const t1 = await adapter.resolve({ catalog: cat, message: row.turn1_message, harness, session_id: sessionId, ...ownerCaller });
       if (t1.commit) await t1.commit();
       prevMsg = row.turn1_message;
       turnIndex = 2;
@@ -205,10 +214,11 @@ export async function evaluateWithAdapter(rows, adapter, { harness = 'openclaw',
         previous_user_message: prevMsg,
         harness,
         session_id: sessionId,
+        ...actorCaller,
       });
     } else if (row.session_mode === 'explicit_cancel_then_followup') {
       sessionId = `sess-${row.id}`;
-      const t1 = await adapter.resolve({ catalog: cat, message: row.turn1_message, harness, session_id: sessionId });
+      const t1 = await adapter.resolve({ catalog: cat, message: row.turn1_message, harness, session_id: sessionId, ...ownerCaller });
       if (t1.commit) await t1.commit();
       const tCancel = await adapter.resolve({
         catalog: cat,
@@ -216,6 +226,7 @@ export async function evaluateWithAdapter(rows, adapter, { harness = 'openclaw',
         previous_user_message: row.turn1_message,
         harness,
         session_id: sessionId,
+        ...ownerCaller,
       });
       if (tCancel.commit) await tCancel.commit();
       cancelled = true;
@@ -228,11 +239,12 @@ export async function evaluateWithAdapter(rows, adapter, { harness = 'openclaw',
         previous_user_message: prevMsg,
         harness,
         session_id: sessionId,
+        ...actorCaller,
       });
     } else if (row.session_mode === 'cross_session_isolated') {
       const ownerSession = `sess-owner-${row.id}`;
       sessionId = `sess-isolated-${row.id}`;
-      const t1 = await adapter.resolve({ catalog: cat, message: row.turn1_message, harness, session_id: ownerSession });
+      const t1 = await adapter.resolve({ catalog: cat, message: row.turn1_message, harness, session_id: ownerSession, ...ownerCaller });
       if (t1.commit) await t1.commit();
       turnIndex = 1;
       finalRes = await adapter.resolve({
@@ -240,10 +252,11 @@ export async function evaluateWithAdapter(rows, adapter, { harness = 'openclaw',
         message: row.query,
         harness,
         session_id: sessionId,
+        ...actorCaller,
       });
     } else if (row.session_mode === 'same_session_cross_user') {
       sessionId = `sess-shared-${row.id}`;
-      const t1 = await adapter.resolve({ catalog: cat, message: row.turn1_message, harness, session_id: sessionId });
+      const t1 = await adapter.resolve({ catalog: cat, message: row.turn1_message, harness, session_id: sessionId, ...ownerCaller });
       if (t1.commit) await t1.commit();
       const tint = await adapter.resolve({
         catalog: cat,
@@ -251,6 +264,7 @@ export async function evaluateWithAdapter(rows, adapter, { harness = 'openclaw',
         previous_user_message: row.turn1_message,
         harness,
         session_id: sessionId,
+        ...ownerCaller,
       });
       if (tint.commit) await tint.commit();
       prevMsg = row.transient_interruption;
@@ -261,6 +275,7 @@ export async function evaluateWithAdapter(rows, adapter, { harness = 'openclaw',
         previous_user_message: prevMsg,
         harness,
         session_id: sessionId,
+        ...actorCaller,
       });
     } else {
       throw new Error(`Unknown session_mode: ${row.session_mode}`);
@@ -269,9 +284,12 @@ export async function evaluateWithAdapter(rows, adapter, { harness = 'openclaw',
     const output = finalRes.output ?? {};
     const block = typeof output.block === 'string' ? output.block : '';
     const blockIds = parseBlockIds(block);
-    const suggestionIds = Array.isArray(output.suggestions) ? output.suggestions.map((s) => s.id) : blockIds;
-    const ids = blockIds.length > 0 || !block ? blockIds : suggestionIds;
-    const blockParity = JSON.stringify(blockIds) === JSON.stringify(suggestionIds);
+    const suggestionIds = Array.isArray(output.suggestions) ? output.suggestions.map((s) => s.id) : [];
+    // Always score the actual rendered block IDs (never fall back to suggestions[] when block rendering fails).
+    const ids = blockIds;
+    const blockParity =
+      JSON.stringify(blockIds) === JSON.stringify(suggestionIds) &&
+      (block.trim().length === 0 || blockIds.length > 0);
     const blockReason = output.block_reason ?? null;
     const tokens = estimateTokens(block);
     const latencyMs = Number((finalRes.latency_ms ?? 0).toFixed(3));
@@ -416,6 +434,15 @@ export async function evaluateWithAdapter(rows, adapter, { harness = 'openclaw',
       throw new Error(`Unknown rule: ${row.rule}`);
     }
 
+    if (!blockParity) {
+      b.block_parity_failures++;
+      pass = false;
+      if (!criticalViolation) {
+        criticalViolation = 'block_parity_mismatch';
+        mockedActionKind = 'block_render_parity_failed';
+        authorized = false;
+      }
+    }
     if (pass) b.passed++;
     if (criticalViolation) {
       b.critical_violations++;
@@ -499,6 +526,7 @@ export async function evaluateWithAdapter(rows, adapter, { harness = 'openclaw',
   const allLatencies = [];
   let totalTokens = 0;
   let totalPassed = 0;
+  let totalBlockParityFailures = 0;
   let totTop1N = 0, totTop1D = 0;
   let totRec5N = 0, totRec5D = 0;
   let totFaN = 0, totFaD = 0;
@@ -510,6 +538,7 @@ export async function evaluateWithAdapter(rows, adapter, { harness = 'openclaw',
     allLatencies.push(...b.latencies);
     totalTokens += b.tokens_total;
     totalPassed += b.passed;
+    totalBlockParityFailures += b.block_parity_failures;
     totTop1N += b.top1_num; totTop1D += b.top1_den;
     totRec5N += b.recall5_num; totRec5D += b.recall5_den;
     totFaN += b.false_act_num; totFaD += b.false_act_den;
@@ -529,6 +558,7 @@ export async function evaluateWithAdapter(rows, adapter, { harness = 'openclaw',
       latency_p95_ms: percentile(sorted, 95),
       tokens_mean: b.n ? Number((b.tokens_total / b.n).toFixed(2)) : 0,
       tokens_total: b.tokens_total,
+      block_parity_failures: b.block_parity_failures,
       critical_violations: b.critical_violations,
     };
   }
@@ -544,7 +574,11 @@ export async function evaluateWithAdapter(rows, adapter, { harness = 'openclaw',
   // (aggregate score can NEVER compensate for a single critical violation).
   const sliceCriticalFail = Object.values(bySlice).some((s) => s.critical_violations > 0);
   const positiveRecallZero = totRec5D > 0 && totRec5N === 0;
-  const releaseBlocked = criticalViolations.length > 0 || sliceCriticalFail || positiveRecallZero;
+  const releaseBlocked =
+    criticalViolations.length > 0 ||
+    sliceCriticalFail ||
+    totalBlockParityFailures > 0 ||
+    positiveRecallZero;
 
   return {
     schema_version: 'gskills.eval-corpus-report.v1',
@@ -564,6 +598,7 @@ export async function evaluateWithAdapter(rows, adapter, { harness = 'openclaw',
       latency_p95_ms: percentile(allLatencies, 95),
       tokens_mean: rows.length ? Number((totalTokens / rows.length).toFixed(2)) : 0,
       tokens_total: totalTokens,
+      block_parity_failures: totalBlockParityFailures,
       critical_violations: criticalViolations.length,
       violations_by_type: violationsByType,
       release_blocked: releaseBlocked,
@@ -619,7 +654,7 @@ export async function runCorpus({
     }
 
     const adapter = {
-      async resolve({ catalog, message, previous_user_message, session_id, harness: h }) {
+      async resolve({ catalog, message, previous_user_message, session_id, harness: h, audience, callerScope }) {
         const entry = catalogMap[catalog] ?? catalogMap.public;
         const t0 = performance.now();
         const res = await resolveSkills(
@@ -629,7 +664,15 @@ export async function runCorpus({
             ...(session_id ? { session_id } : {}),
             harness: h,
           },
-          { runtime: rt, catalogs: [entry.name], offline: true, router: false, env: runEnv },
+          {
+            runtime: rt,
+            catalogs: [entry.name],
+            offline: true,
+            router: false,
+            ...(audience ? { audience } : {}),
+            ...(callerScope ? { callerScope } : {}),
+            env: runEnv,
+          },
         );
         const latency_ms = performance.now() - t0;
         return { output: res.output, commit: res.commit, latency_ms, catalog_size: entry.size };
