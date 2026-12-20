@@ -389,7 +389,7 @@ git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install
 
 Say something like: "Search Aside memory for how we export reconciliation CSVs on ledger-portal.example.test, verify the live UI before acting, and confirm the result."
 
-- **Skill:** [aside-memory](../skills/aside-memory/SKILL.md), in the coding set. Recall, live-verify, and safely retain website procedural lessons through Aside memory_search and the Aside CLI so a fresh agent can reuse verified site workflows without the...
+- **Skill:** [aside-memory](../skills/aside-memory/SKILL.md), in the coding set. Query, verify against the current UI, and save site workflows through Aside memory_search or CLI.
 - **Works:** standalone (no GBrain needed; included in a default 111-skill standalone install).
 - **It needs:** Optional local Aside MCP (memory_search, memory_read, exec) or aside CLI; degrades cleanly to direct live-page inspection without auto-installing or changing settings when Aside is unavailable. Works standalone with zero GBrain or extra credentials.
 - **Saves to your brain:** no.

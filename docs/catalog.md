@@ -164,7 +164,7 @@ These set descriptions apply to linked installations. Standalone installs select
 | [transcribe](../skills/transcribe/SKILL.md) | media | Transcribe an audio or video file the user has (a call, an interview, a lecture, a podcast episode they saved) into timestamped Markdown with speaker labels. | no |
 | [tweet-media-analysis](../skills/tweet-media-analysis/SKILL.md) | media | Look at the images and video stills attached to an X post before summarising, quoting, judging or filing it. | on a matching input, any level |
 | [asi-open-source](../skills/asi-open-source/SKILL.md) | coding | Stewardship, triage, and grading standard for ASI-era open source repositories: stay fast and generous with community issues and outside contributions while maintaining a closed,... | no |
-| [aside-memory](../skills/aside-memory/SKILL.md) | coding | Recall, live-verify, and safely retain website procedural lessons through Aside memory_search and the Aside CLI so a fresh agent can reuse verified site workflows without the... | no |
+| [aside-memory](../skills/aside-memory/SKILL.md) | coding | Query, verify against the current UI, and save site workflows through Aside memory_search or CLI. | no |
 | [browser-use](../skills/browser-use/SKILL.md) | coding | Pick the lightest way to get something done on the web, and when a task really needs a browser that clicks and types across several pages, run it in Browser Use's cloud browser... | no |
 | [code-pr](../skills/code-pr/SKILL.md) | coding | Open a pull request someone can review and merge with confidence. | no |
 | [code-security-audit](../skills/code-security-audit/SKILL.md) | coding | Deterministic-first defensive security audit for a software repository or application codebase. | no |
