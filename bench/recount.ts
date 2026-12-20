@@ -283,4 +283,5 @@ reset('product-brief-v4-r3', 'v4-gate-bridge-41', { heading: 'Amendment 218', fi
 reset('v4-gate-bridge-41', 'v4-gate-bridge-42', { heading: 'Amendment 219', filterCurrentRows: false });
 reset('v4-gate-bridge-42', 'v4-gate-bridge-43', { heading: 'Amendment 220', filterCurrentRows: false });
 reset('aside-memory-v4-r2', 'v4-gate-bridge-44', { heading: 'Amendment 225', filterCurrentRows: false });
+reset('v4-gate-bridge-44', 'v4-gate-bridge-45', { heading: 'Amendment 226', filterCurrentRows: false });
 process.exit(bad ? 1 : 0);
