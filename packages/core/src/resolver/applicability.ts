@@ -118,7 +118,8 @@ export type ApplicabilityVetoReason =
   | 'user_skip_checks'
   | 'commerce_intent'
   | 'domain_incoherent'
-  | 'non_action_framing';
+  | 'non_action_framing'
+  | 'structural_weak_support';
 
 export interface ApplicabilityVeto {
   id: string;
@@ -946,6 +947,7 @@ export interface ApplicabilityEnvSlice {
   [key: string]: string | undefined;
   GSKILLS_APPLICABILITY_LAYER?: string;
   GBRAIN_APPLICABILITY_LAYER?: string;
+  GSKILLS_STRUCTURAL_DISAMBIGUATOR?: string;
 }
 
 /**
@@ -961,10 +963,14 @@ export function pickApplicabilityEnv(env?: NodeJS.ProcessEnv): ApplicabilityEnvS
   const gbrain = typeof env.GBRAIN_APPLICABILITY_LAYER === 'string' && env.GBRAIN_APPLICABILITY_LAYER.trim() !== ''
     ? env.GBRAIN_APPLICABILITY_LAYER.trim().slice(0, 32)
     : undefined;
-  if (gskills === undefined && gbrain === undefined) return undefined;
+  const structDisamb = typeof env.GSKILLS_STRUCTURAL_DISAMBIGUATOR === 'string' && env.GSKILLS_STRUCTURAL_DISAMBIGUATOR.trim() !== ''
+    ? env.GSKILLS_STRUCTURAL_DISAMBIGUATOR.trim().slice(0, 32)
+    : undefined;
+  if (gskills === undefined && gbrain === undefined && structDisamb === undefined) return undefined;
   return {
     ...(gskills !== undefined ? { GSKILLS_APPLICABILITY_LAYER: gskills } : {}),
     ...(gbrain !== undefined ? { GBRAIN_APPLICABILITY_LAYER: gbrain } : {}),
+    ...(structDisamb !== undefined ? { GSKILLS_STRUCTURAL_DISAMBIGUATOR: structDisamb } : {}),
   };
 }
 
@@ -1534,9 +1540,10 @@ const STOP_PREVENT_FROM_RE = /^(?:please\s+)?stop\s+(?:the|this|that|my|our|your
 // Final word of the subject NP cannot be a determiner/preposition (prevents attributive participles
 // like "the rejected pages" or "our canceled experiments" from matching as active-verb predicates).
 const OPEN_SUBJECT_NP = "(?:[a-z][a-z0-9'’-]*\\s+){0,4}(?!(?:the|a|an|this|that|these|those|my|our|your|his|her|its|their|some|any|no|every|each|all|such|both|of|for|in|on|to|with|from|by|as|at)\\b)[a-z][a-z0-9'’-]*";
+const REJECTION_ACTIVE_PREDICATE = '(?:decided\\s+against|ruled\\s+out|opted\\s+out\\s+of|backed\\s+out\\s+of|passed\\s+on|shelved|scrapped|tabled|rejected|declined|cancell?ed|called\\s+off|pulled\\s+the\\s+plug\\s+on|walked\\s+away\\s+from|moved\\s+away\\s+from|dropped\\s+plans?\\s+(?:for|to)|killed\\s+plans?\\s+(?:for|to))';
 const CONTRASTIVE_REJECTION_CLAUSE_RE = new RegExp(
   '^(?:'
-  + '(?:' + OPEN_SUBJECT_NP + '\\s+)?(?:(?:has|have|had)\\s+)?(?:already\\s+)?(?:decided\\s+against|ruled\\s+out|opted\\s+out\\s+of|backed\\s+out\\s+of|passed\\s+on|shelved|scrapped|tabled|rejected|declined|cancell?ed|called\\s+off|pulled\\s+the\\s+plug\\s+on|walked\\s+away\\s+from|moved\\s+away\\s+from|dropped\\s+plans?\\s+(?:for|to)|killed\\s+plans?\\s+(?:for|to))\\s+\\S'
+  + '(?:' + OPEN_SUBJECT_NP + '\\s+)?(?:(?:has|have|had)\\s+)?(?:already\\s+)?' + REJECTION_ACTIVE_PREDICATE + '\\s+\\S'
   + "|(?:(?:we|i|they|you|" + OPEN_SUBJECT_NP + ")(?:(?:\\s+would|['’]d)\\s+rather\\s+not|\\s+prefer(?:s)?\\s+not\\s+to|\\s+(?:do\\s+not|does\\s+not|don['’]t|doesn['’]t|no\\s+longer)\\s+(?:want|need|intend|plan)\\s+to|(?:\\s+(?:am|are|is)|['’](?:m|re|s))\\s+not\\s+(?:interested\\s+in|looking\\s+(?:to|for)|asking\\s+(?:you\\s+)?(?:to|for)|planning\\s+(?:to|on)|going\\s+to|trying\\s+to))"
   + "|(?:(?:would\\s+)?rather\\s+not|prefer\\s+not\\s+to|(?:do\\s+not|don['’]t|no\\s+longer)\\s+(?:want|need|intend|plan)\\s+to|(?:(?:am|are|is)\\s+)?not\\s+(?:interested\\s+in|looking\\s+(?:to|for)|asking\\s+(?:you\\s+)?(?:to|for)|planning\\s+(?:to|on)|going\\s+to|trying\\s+to)))\\s+\\S"
   + '|(?:never\\s+mind|forget\\s+about|no\\s+thanks\\s+on|pass\\s+on)\\s+\\S'
@@ -1557,19 +1564,87 @@ const EXTERNAL_OWNERSHIP_CLAUSE_RE = new RegExp(
   'i',
 );
 
-// Comma split trigger: only split on a comma when the right side clearly opens an independent
-// deferral/prohibitive/rejection clause or a positive imperative/contrastive clause.
-// Require whitespace + non-conjunction argument after imperative verbs so hyphenated slugs
-// (e.g. "qr-code, render-pdf, and slide-deck") and bare list nouns stay attached to the rejection.
-const COMMA_CLAUSE_SPLIT_RE = new RegExp(
-  ',\\s+(?=(?:(?:and|but|so|then)\\s+)?(?:'
-  + '(?:please\\s+|just\\s+|only\\s+)?(?:' + POSITIVE_TASK_IMPERATIVE_VERBS + ')(?=\\s+(?!(?:and|or|nor|but)(?=$|[\\s,.;:!?]))[a-z0-9"\'($@\\/])'
-  + '|instead(?=\\s|[,.;:!?]|$)'
-  + '|(?:hold\\s+off|postpone|defer|skip|avoid|refrain|do\\s+not|don[\'’]t|no\\s+need\\s+to|stop|abandon|wait\\s+before|prefer\\s+not\\s+to|(?:would\\s+)?rather\\s+not|no\\s+longer\\s+(?:want|need|intend|plan)\\s+to)(?=\\s)'
-  + '|' + OPEN_SUBJECT_NP + '\\s+(?:(?:has|have|had)\\s+)?(?:already\\s+)?(?:decided\\s+against|ruled\\s+out|opted\\s+out\\s+of|backed\\s+out\\s+of|passed\\s+on|shelved|scrapped|tabled|rejected|declined|cancell?ed)(?=\\s)'
-  + '))',
+const COMMA_RIGHT_IMPERATIVE_RE = new RegExp(
+  '^(?:(and|but|so|then)\\s+)?(?:(please|just|only)\\s+)?(?:' + POSITIVE_TASK_IMPERATIVE_VERBS + ')(?=\\s+(?!(?:and|or|nor|but)(?=$|[\\s,.;:!?]))[a-z0-9"\'($@\\/])',
   'i',
 );
+const COMMA_RIGHT_NON_IMPERATIVE_CLAUSE_RE = new RegExp(
+  '^(?:(?:and|but|so|then)\\s+)?(?:'
+  + 'instead(?=\\s|[,.;:!?]|$)'
+  + '|(?:hold\\s+off|postpone|defer|skip|avoid|refrain|do\\s+not|don[\'’]t|no\\s+need\\s+to|stop|abandon|wait\\s+before|prefer\\s+not\\s+to|(?:would\\s+)?rather\\s+not|no\\s+longer\\s+(?:want|need|intend|plan)\\s+to)(?=\\s)'
+  + '|(?:' + OPEN_SUBJECT_NP + '\\s+)?(?:(?:has|have|had)\\s+)?(?:already\\s+)?' + REJECTION_ACTIVE_PREDICATE + '(?=\\s)'
+  + ')',
+  'i',
+);
+const SERIAL_LIST_CONTINUATION_RE = /^,\s+(?:[^,]+,\s+)*(?:and|or|nor)\s+\S/i;
+const CONTRASTIVE_TAIL_COMMA_RE = /^,\s+(?:but|so|then|however|yet|instead)\b/i;
+const LIST_ITEM_NON_NOUN_WORDS: ReadonlySet<string> = new Set([
+  'a', 'an', 'the', 'this', 'that', 'these', 'those', 'my', 'our', 'your', 'his', 'her', 'its', 'their',
+  'some', 'any', 'all', 'every', 'each', 'no', 'another', 'such',
+  'it', 'them', 'me', 'us', 'him', 'you', 'myself', 'ourselves', 'yourself', 'everything', 'something', 'anything', 'nothing',
+  'to', 'from', 'in', 'into', 'on', 'onto', 'at', 'by', 'for', 'with', 'without', 'about', 'of', 'as', 'via',
+  'over', 'under', 'out', 'up', 'down', 'off', 'away', 'back', 'here', 'there', 'now', 'today', 'tomorrow',
+  'immediately', 'asap', 'first', 'next', 'instead', 'again', 'already', 'only', 'just', 'still', 'please',
+  'before', 'after', 'during', 'until', 'when', 'where', 'while', 'if', 'whether', 'which', 'who',
+  'and', 'or', 'nor', 'but', 'so', 'yet', 'then',
+]);
+
+function isBareCompoundNounListItem(itemText: string): boolean {
+  const trimmed = itemText.replace(/[.!]+$/, '').trim();
+  if (!trimmed) return false;
+  const words = trimmed.split(/\s+/);
+  if (words.length < 2 || words.length > 3) return false;
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i]!.toLowerCase();
+    if (!/^[a-z][a-z0-9]*$/.test(w)) return false;
+    if (i > 0 && LIST_ITEM_NON_NOUN_WORDS.has(w)) return false;
+  }
+  return true;
+}
+
+function splitCommaClauses(seg: string): string[] {
+  const out: string[] = [];
+  let start = 0;
+  for (let idx = seg.indexOf(','); idx >= 0; idx = seg.indexOf(',', idx + 1)) {
+    if (idx + 1 >= seg.length || !/\s/.test(seg[idx + 1]!)) continue;
+    const right = seg.slice(idx + 1).trim();
+    if (!right) continue;
+    if (COMMA_RIGHT_NON_IMPERATIVE_CLAUSE_RE.test(right)) {
+      const piece = seg.slice(start, idx).trim();
+      if (piece) out.push(piece);
+      start = idx + 1;
+      continue;
+    }
+    const imp = COMMA_RIGHT_IMPERATIVE_RE.exec(right);
+    if (!imp) continue;
+    const coord = (imp[1] ?? '').toLowerCase();
+    const polite = (imp[2] ?? '').toLowerCase();
+    if (!polite && (coord === '' || coord === 'and')) {
+      const body = coord ? right.slice(coord.length).trimStart() : right;
+      const nextComma = body.indexOf(',');
+      const itemText = (nextComma >= 0 ? body.slice(0, nextComma) : body).trim();
+      const restAfterItem = nextComma >= 0 ? body.slice(nextComma) : '';
+      const left = seg.slice(start, idx).trim();
+      const restRight = restAfterItem ? restAfterItem.slice(1).trim() : '';
+      const isMiddleSerialListItem = coord === '' && nextComma >= 0 && SERIAL_LIST_CONTINUATION_RE.test(restAfterItem);
+      const isFinalSerialListItem = coord === 'and' && left.includes(',') && (
+        !restAfterItem
+        || CONTRASTIVE_TAIL_COMMA_RE.test(restAfterItem)
+        || COMMA_RIGHT_IMPERATIVE_RE.test(restRight)
+        || COMMA_RIGHT_NON_IMPERATIVE_CLAUSE_RE.test(restRight)
+      );
+      if ((isMiddleSerialListItem || isFinalSerialListItem) && isBareCompoundNounListItem(itemText)) {
+        continue;
+      }
+    }
+    const piece = seg.slice(start, idx).trim();
+    if (piece) out.push(piece);
+    start = idx + 1;
+  }
+  const tail = seg.slice(start).trim();
+  if (tail) out.push(tail);
+  return out;
+}
 
 function splitMajorClausesLinear(text: string): string[] {
   // Strict O(N) single-pass splitter (ReDoS-immune on 8KB+ dots/spaces):
@@ -1636,13 +1711,20 @@ function splitIntoClauses(text: string): string[] {
       out.push(seg);
       continue;
     }
-    const sub = seg.split(COMMA_CLAUSE_SPLIT_RE).map(s => s.trim()).filter(Boolean);
-    out.push(...sub);
+    out.push(...splitCommaClauses(seg));
   }
   return out;
 }
 
-const SUBJECTLESS_DECL_NEG_RE = /^(?:would\s+rather\s+not|do\s+not\s+(?:want|need|intend|plan)\s+to|(?:am|are|is)\s+not\s+(?:interested\s+in|looking\s+(?:to|for)|asking\s+(?:you\s+)?(?:to|for)|planning\s+(?:to|on)|going\s+to|trying\s+to))\s+\S/i;
+const SUBJECTLESS_DECL_NEG_RE = new RegExp(
+  '^(?:'
+  + '(?:have|has)\\s+(?:already\\s+)?' + REJECTION_ACTIVE_PREDICATE
+  + '|would\\s+rather\\s+not'
+  + '|do\\s+not\\s+(?:want|need|intend|plan)\\s+to'
+  + '|(?:am|are|is)\\s+not\\s+(?:interested\\s+in|looking\\s+(?:to|for)|asking\\s+(?:you\\s+)?(?:to|for)|planning\\s+(?:to|on)|going\\s+to|trying\\s+to)'
+  + ')\\s+\\S',
+  'i',
+);
 
 function isRejectionOrCancellationClause(clause: string): boolean {
   if (clause.length > 600) return false;

@@ -88,6 +88,16 @@ export { parseComposes, parseHardeningDocs, HARDENING_DOCS_MAX, HARDENING_DOC_CH
 export { composeSettings, COMPOSE_MAX_DEPTH_DEFAULT, COMPOSE_MAX_DEPTH_OPENCLAW_DEFAULT, COMPOSE_MAX_DEPTH_MAX, COMPOSE_MAX_CHILDREN_DEFAULT, COMPOSE_MAX_CHILDREN_OPENCLAW_DEFAULT, COMPOSE_MAX_CHILDREN_MIN, COMPOSE_MAX_CHILDREN_MAX, COMPOSE_SKILL_TOKEN_BUDGET_DEFAULT, COMPOSE_SKILL_TOKEN_BUDGET_MIN, COMPOSE_SKILL_TOKEN_BUDGET_MAX, UNKNOWN_SKILL_TOKENS_CONSERVATIVE, type ComposeSettings } from './config.js';
 export { bindComposeTarget, catalogRebuildCommand, classifySkillTrust, composeFixFor, composeHostShadowedFix, isHostShadowedId, isTrustedHostShadowedSkill, diagnoseLegacyComposeIndex, expandComposedSkills, promoteComposingParents, resolveClaudeSkillActivation, PERMANENT_COMPOSE_DEFECTS, type ClaudeActivationEvent, type ClaudeActivationOptions, type ClaudeActivationResult, type ComposeDiagnostic, type ComposeDiagnosticCode, type ComposeGroupReport, type ComposeTurnReport, type PromoteComposingParentsOptions } from './compose.js';
 export { stripNegatedClauses } from './tokenize.js';
+export {
+  STRUCTURAL_DISAMBIGUATOR_CONFIG,
+  extractStructuralQueryGroups,
+  inspectStructuralCandidate,
+  isInStructuralAmbiguityBand,
+  isStructurallyWeakSupport,
+  resolveStructuralDisambiguatorEnabled,
+  type StructuralCandidateFeatures,
+  type StructuralQueryGroup,
+} from './structural-disambiguator.js';
 import type { HostRuntimeData } from '../host.js';
 import { gcSessionsAsync, resetSession, sessionKey } from './session.js';
 
