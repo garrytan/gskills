@@ -27,6 +27,8 @@ Following other people's skills, and later sharing your own, use one set of exit
 
 `gskills reconcile status` is read-only and uses `0` when the scan is complete and install-coherent, `2` on usage errors (`GSKILLS_USAGE`), `4` when the scan is partial or the install is incoherent, `7` when the install changes mid-scan (`GSKILLS_RECONCILE_STALE`), and `1` when gskills is not installed or hits an unexpected read-only error (`GSKILLS_RECONCILE_UNEXPECTED`).
 
+`gskills lesson vet` runs offline (zero network calls) and uses `0` when a lesson is vetted and staged (or checked with `--dry-run`), `2` on usage or schema/boundary validation errors (`GSKILLS_USAGE`, `GSKILLS_LESSON_SCHEMA_INVALID`), `5` on fail-closed privacy, missing `--repo`/denylist, or Layer-1 safety refusals (`GSKILLS_LESSON_PRIVACY_BLOCKED`, `GSKILLS_LESSON_DENYLIST_MISSING`, `GSKILLS_LESSON_SAFETY_BLOCKED`), and `1` on staging write or unexpected failures (`GSKILLS_LESSON_BUNDLE_WRITE_FAILED`, `GSKILLS_LESSON_UNEXPECTED`).
+
 `gskills propose` runs offline (zero network calls) and uses `0` when a proposal is prepared (`url_prepared` or `paste_prepared`) or listed (`--list`), `2` on usage errors or ambiguous copies (`GSKILLS_USAGE`, `GSKILLS_PROPOSE_AMBIGUOUS_COPY`), `5` on deterministic refusals (privacy/safety blocks, unverified base, kept-local/locked-upstream/diverged/no-changes/too-large, or `--security` redirect), `6` when security-report confirmation is required (`GSKILLS_PROPOSE_SECURITY_CONFIRM`), `7` on mid-scan install changes (`GSKILLS_RECONCILE_STALE`), and `1` on staging write or unexpected failures (`GSKILLS_PROPOSE_BUNDLE_WRITE_FAILED`, `GSKILLS_PROPOSE_UNEXPECTED`).
 
 `gskills mine lint` is read-only and uses `0` when clean or warnings-only (duplicate paragraphs or token budget warnings), `1` when any lint error is found (broken local links, path or symlink escapes, symlink/FIFO refusals, or `load-check` safety refusals), and `2` on usage errors (`GSKILLS_USAGE`).
@@ -217,6 +219,15 @@ Every install writes a journal to `~/.gskills/install-journal.json` before it ch
 | GSKILLS_PROPOSE_AMBIGUOUS_COPY | 2 | none | 0 |
 | GSKILLS_PROPOSE_BUNDLE_WRITE_FAILED | 1 | none | 0 |
 | GSKILLS_PROPOSE_UNEXPECTED | 1 | unknown | 0 |
+| GSKILLS_LESSON_PRIVACY_BLOCKED | 5 | none | 0 |
+| GSKILLS_LESSON_DENYLIST_MISSING | 5 | none | 0 |
+| GSKILLS_LESSON_SCHEMA_INVALID | 2 | none | 0 |
+| GSKILLS_LESSON_SAFETY_BLOCKED | 5 | none | 0 |
+| GSKILLS_LESSON_BUNDLE_WRITE_FAILED | 1 | none | 0 |
+| GSKILLS_LESSON_AMBIGUOUS_REV | 2 | none | 0 |
+| GSKILLS_REVOCATION_STORE_INVALID | 7 | none | 0 |
+| GSKILLS_LESSON_SCOPE_UNBOUND | 5 | none | 0 |
+| GSKILLS_LESSON_UNEXPECTED | 1 | unknown | 0 |
 | GSKILLS_UNEXPECTED | 1 | unknown | 0 |
 
 ## gskills_bun_missing
@@ -977,6 +988,42 @@ The installed runtime (`~/.gskills/app`), release manifest, or install journal c
 ## gskills_propose_unexpected
 
 `gskills propose` hit an unexpected internal error. **Fix:** inspect the `0600` scrubbed trace file under `~/.gskills/traces/` (or scrubbed inline detail under `--dry-run` / `--list`), verify local config and permissions, and retry. **Recovery:** read-only invocations (`--dry-run`, `--list`) write nothing; non-dry-run failures leave existing bundles untouched (`side_effects: unknown` on unexpected crash). **Retries:** not safe to retry unchanged (`retries_safe: 0`).
+
+## gskills_lesson_privacy_blocked
+
+`gskills lesson vet` refused because the outbound firewall, extracted `--repo` symbol scan, or `0600` redaction denylist matched source-repo identifiers, routes, tables, env vars, internal hosts, credentials, hidden/bidi Unicode, or sensitive filenames, or because a configured denylist file was symlinked, had permissions looser than `0600`, or could not be decoded as UTF-8. Matched values and sensitive filenames (`[redacted-file-#N]`) are never echoed. **Fix:** remove or generalize the flagged lines/filenames (or `chmod 600` the denylist file when prompted) and retry. **Recovery:** nothing was written or staged (`Changes made: none`). **Retries:** not safe to retry unchanged (`retries_safe: 0`).
+
+## gskills_lesson_denylist_missing
+
+`gskills lesson vet` refused because the mandatory `--repo <project-root>` source repository was omitted, missing, symlinked, empty, or unreadable, or because an explicitly passed `--denylist <file>` was missing. `gskills lesson vet` never fails open without source-repo symbol extraction. **Fix:** pass `--repo <project-root>` pointing at a readable non-symlink source repository (and verify any `--denylist` path exists as a regular `0600` file) and retry. **Recovery:** nothing was written or staged (`Changes made: none`). **Retries:** not safe to retry unchanged (`retries_safe: 0`).
+
+## gskills_lesson_schema_invalid
+
+`gskills lesson vet` refused because the lesson folder, `SKILL.md` frontmatter, `lib/boundary-lint.mjs` boundary check (multiline description, negative clause in `when_to_use`, or catch-all phrasing), or additive `provenance.v1` `lesson` metadata (`invariant`, `counterexample`, `compatibility`, `access_scope`) failed validation. **Fix:** repair the flagged frontmatter, boundary, or CLI metadata fields and retry. **Recovery:** nothing was written or staged (`Changes made: none`). **Retries:** not safe to retry unchanged (`retries_safe: 0`).
+
+## gskills_lesson_safety_blocked
+
+`gskills lesson vet` refused because the offline Layer-1 safety-diff audit (`lib/gate/safety-diff.mjs`) flagged unsafe structural, prompt-injection, or script-capability findings in the lesson bundle. Raw snippets are never echoed. **Fix:** inspect the flagged rule IDs, remove the unsafe content or script capability, and retry. **Recovery:** nothing was written or staged (`Changes made: none`). **Retries:** not safe to retry unchanged (`retries_safe: 0`).
+
+## gskills_lesson_bundle_write_failed
+
+`gskills lesson vet` could not safely stage the inert lesson bundle under `~/.gskills/lessons/staged/` (for example, a parent directory is a symbolic link, is not writable, or atomic staging failed). **Fix:** ensure `~/.gskills/lessons/staged` is a plain user-owned directory (not a symbolic link) with write permissions, then retry. **Recovery:** inspect `~/.gskills/lessons/staged/` for any leftover temporary staging folders and retry. **Retries:** not safe to retry unchanged (`retries_safe: 0`).
+
+## gskills_lesson_ambiguous_rev
+
+A lesson revision prefix matched more than one revision or was too short to disambiguate safely. **Fix:** specify the full 64-character `content_sha256` or a longer unique hex prefix and retry. **Recovery:** nothing was changed (`Changes made: none`). **Retries:** not safe to retry unchanged (`retries_safe: 0`).
+
+## gskills_revocation_store_invalid
+
+The local lesson revocation store (`~/.gskills/lessons/revocations.json`) is missing, corrupt, symlinked, or stale past its freshness TTL, so scoped lessons fail closed while public catalog skills remain available. **Fix:** repair or refresh `~/.gskills/lessons/revocations.json` and retry. **Recovery:** scoped lessons remain blocked until the revocation store is valid (`Changes made: none`). **Retries:** not safe to retry unchanged (`retries_safe: 0`).
+
+## gskills_lesson_scope_unbound
+
+The current repository workspace is not bound to an authorized tenant for scoped lesson access. **Fix:** bind the workspace to an authorized tenant before requesting scoped lessons. **Recovery:** nothing was changed (`Changes made: none`). **Retries:** not safe to retry unchanged (`retries_safe: 0`).
+
+## gskills_lesson_unexpected
+
+`gskills lesson` hit an unexpected internal error. **Fix:** inspect the `0600` scrubbed trace file under `~/.gskills/traces/` (or scrubbed inline detail under `--dry-run`), verify local config and permissions, and retry. **Recovery:** read-only invocations (`--dry-run`) write nothing; non-dry-run failures leave existing staged bundles untouched (`side_effects: unknown` on unexpected crash). **Retries:** not safe to retry unchanged (`retries_safe: 0`).
 
 
 ## gskills_doctor_resolver_health
