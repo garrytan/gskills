@@ -55,9 +55,14 @@ Inline offline Python 3 check template (pure stdlib, SI units — use when `ghw`
 import json, math
 
 def sweep_four_bar(L1, L2, L3, L4, deg_min, deg_max, step_deg=2.0, mu_min_req=30.0):
-    min_mu, max_mu, broken_angles = 180.0, 0.0, []
-    deg = deg_min
-    while deg <= deg_max + 1e-9:
+    assert step_deg > 0.0 and deg_max >= deg_min
+    min_mu, max_mu, broken_angles, angles = 180.0, 0.0, [], []
+    deg = float(deg_min)
+    while deg < deg_max - 1e-9:
+        angles.append(deg)
+        deg += step_deg
+    angles.append(float(deg_max))
+    for deg in angles:
         t2 = math.radians(deg)
         s = math.hypot(L1 - L2 * math.cos(t2), L2 * math.sin(t2))
         cos_mu = (L3 * L3 + L4 * L4 - s * s) / (2.0 * L3 * L4)
@@ -67,7 +72,6 @@ def sweep_four_bar(L1, L2, L3, L4, deg_min, deg_max, step_deg=2.0, mu_min_req=30
             mu = math.degrees(math.acos(max(-1.0, min(1.0, cos_mu))))
             min_mu = min(min_mu, mu)
             max_mu = max(max_mu, mu)
-        deg += step_deg
     dev = min(min_mu, 180.0 - max_mu)
     ok = (not broken_angles) and (dev >= mu_min_req)
     return {

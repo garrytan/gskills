@@ -43,7 +43,7 @@ Every human-facing mechanism must enforce three falsifiable physical safety inva
 - **Worst-case closing-gap envelope & lever amplification:**
   `g_min = min_q d(Edge_A(q), Edge_B(q)) - delta_tol`, `g_max = max_q d(Edge_A(q), Edge_B(q)) + delta_tol`;
   pinch/shear hazard exists whenever `g_max > g_entry_max` AND `g_min < g_crush_min`. Near a pivot at radius `r_pinch`, an external load `F_load` at lever arm `r_load` amplifies closing force to `F_pinch = F_load * (r_load / r_pinch)`.
-- **Self-locking vs back-driving ramp angle:** An angled latch/cam face at angle `beta` from normal under coefficient of static friction `mu_s_min` back-drives and releases under load whenever `tan(beta) >= mu_s_min`. For human-supporting stops, enforce geometric undercut `beta <= 0` so release stays impossible even at `mu_s_min = 0`.
+- **Self-locking vs back-driving ramp angle:** An angled latch/cam face at positive ramp angle `beta > 0` from normal under static friction `mu_s_min` back-drives whenever `tan(beta) >= mu_s_min`. For human-supporting stops, enforce geometric undercut `beta <= 0` so release stays impossible even at `mu_s_min = 0`.
 - **Referenced public standard identifiers (consult official texts for population-specific clearances and loads; zero copied tables):** `ISO 12100`, `ISO 13854`, `ISO 13857`, `IEC 62368-1`, `ANSI/BIFMA X5.1`, `ASTM F1487`.
 
 Inline offline Python 3 check template (pure stdlib, SI units — use when `ghw` is absent):
@@ -56,8 +56,8 @@ def audit_pinch_and_latch(gaps_m, tol_m, entry_max_m, crush_min_m, load_N, r_loa
     g_max = max(gaps_m) + tol_m
     pinch_hazard = (g_max > entry_max_m) and (g_min < crush_min_m)
     f_pinch = load_N * (r_load_m / max(r_pinch_m, 1e-6))
-    back_drives = math.tan(math.radians(latch_ramp_deg)) >= mu_min
     positive_stop = latch_ramp_deg <= 0.0
+    back_drives = (latch_ramp_deg > 0.0) and (math.tan(math.radians(latch_ramp_deg)) >= mu_min)
     status = "pass" if (not pinch_hazard and not back_drives and positive_stop) else "fail"
     return {
         "units": "SI", "status": status, "g_min_m": round(g_min, 5), "g_max_m": round(g_max, 5),

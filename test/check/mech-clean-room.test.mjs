@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test';
+import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { check, CONTRACT, tree } from './_import.mjs';
 
 const REPO = path.resolve(import.meta.dir, '../..');
@@ -90,5 +92,36 @@ describe('mech-clean-room check rule', () => {
     expect(msgs.some((m) => m.includes('L####'))).toBe(true);
     expect(msgs.some((m) => m.includes('CC BY-NC-SA'))).toBe(true);
     expect(msgs.some((m) => m.includes('no chair/X-frame/sling'))).toBe(true);
+  });
+
+  test('inline Python fallback templates execute cleanly and handle sweep endpoint and zero-angle stop boundaries', () => {
+    const extractPy = (slug) => {
+      const md = fs.readFileSync(path.join(REPO, 'skills', slug, 'SKILL.md'), 'utf8');
+      const m = md.match(/\`\`\`python\n([\s\S]*?)\n\`\`\`/);
+      if (!m) throw new Error('missing python block in ' + slug);
+      return m[1];
+    };
+    const runPy = (code) => JSON.parse(execFileSync('python3', ['-c', code], { encoding: 'utf8' }).trim().split('\n').pop());
+
+    const kinCode = extractPy('mech-kinematics-constraints');
+    const nonStepAligned = runPy(kinCode + '\nprint(json.dumps(sweep_four_bar(1.0, 1.0, 0.011, 0.011, 1.0, 2.0)))');
+    expect(nonStepAligned.status).toBe('fail');
+    expect(nonStepAligned.broken_angles_deg).toContain(2.0);
+    const alignedPass = runPy(kinCode + '\nprint(json.dumps(sweep_four_bar(0.30, 0.12, 0.28, 0.22, 0.0, 120.0)))');
+    expect(alignedPass.status).toBe('pass');
+
+    const safCode = extractPy('mech-human-safety-hazards');
+    const zeroStopPass = runPy(safCode + '\nprint(json.dumps(audit_pinch_and_latch([0.040, 0.030], 0.001, 0.005, 0.025, 180.0, 0.45, 0.075, 0.0, mu_min=0.0)))');
+    expect(zeroStopPass.status).toBe('pass');
+    expect(zeroStopPass.positive_undercut_stop).toBe(true);
+    expect(zeroStopPass.latch_back_drives).toBe(false);
+    const positiveRampFail = runPy(safCode + '\nprint(json.dumps(audit_pinch_and_latch([0.040, 0.030], 0.001, 0.005, 0.025, 180.0, 0.45, 0.075, 0.5, mu_min=0.0)))');
+    expect(positiveRampFail.status).toBe('fail');
+    expect(positiveRampFail.latch_back_drives).toBe(true);
+
+    const statCode = extractPy('mech-statics-stability');
+    const tipFail = runPy(statCode);
+    expect(tipFail.status).toBe('fail');
+    expect(tipFail.sf_tip).toBeLessThan(1.0);
   });
 });
