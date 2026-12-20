@@ -624,6 +624,8 @@ test('Surfaces 4 & 5 (hook-lane, pinned-block, book-index) + scope-bindings 0600
     await runSkillResolverLane('user-prompt', 'claude-code', {
       runtime: rt,
       offline: true,
+      deadlineMs: 5_000,
+      env: { ...process.env, GBRAIN_TEST_SKILL_LANE_START_MS: '5000' },
       event: { prompt: 'implement webhook replay deduplication idempotency keys', cwd: wsRepo, sessionId: 'lane-s1' },
       exit: () => {},
       write: async (line) => { outputs.push(line); },

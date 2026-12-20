@@ -80,6 +80,7 @@ import {
   manifestLabelForCheck,
   matchOptInSetDescriptor,
   openAndVerifyApplicabilitySidecar,
+  stripContrastiveNonActionClauses,
   stripInlineWorkspacePaths,
   wantsSkipChecks,
   type ApplicabilityMode,
@@ -1356,7 +1357,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       }
       if (taskLifecycleIntent === 'cancel' && liveActiveTask) {
         const tombstone: ActiveTaskState = {
-          skill_id: '',
+          skill_id: liveActiveTask.skill_id,
           turn: turnNo,
           updated_at: now,
           ttl_ms: liveActiveTask.ttl_ms,
@@ -1506,7 +1507,12 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     // Strip prohibitive negation clauses ONCE up front before starting vector retrieval
     // or lexical ranking so pure/polite prohibitions (e.g. "Please do not run the PDF builder.")
     // never embed negated phrasing or fall back to resurrecting the cancelled prior task.
-    const { text: positiveMessage, prohibited: prohibitedNegations } = stripNegatedClausesDetailed(input.message);
+    const { text: basePositiveMessage, prohibited: baseProhibitedNegations } = stripNegatedClausesDetailed(input.message);
+    const contrastiveStrip = appActive ? stripContrastiveNonActionClauses(basePositiveMessage) : null;
+    const positiveMessage = contrastiveStrip ? contrastiveStrip.text : basePositiveMessage;
+    const prohibitedNegations = contrastiveStrip?.prohibited
+      ? (baseProhibitedNegations ? `${baseProhibitedNegations} ; ${contrastiveStrip.prohibited}` : contrastiveStrip.prohibited)
+      : baseProhibitedNegations;
     const positiveQuery = queryTermsWithIntent(positiveMessage);
     const negatedAll = positiveMessage !== input.message
       && positiveQuery.terms.length === 0
@@ -1955,6 +1961,30 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         if (contReason && liveActiveTask.skill_id) {
           const cont = tryBuildActiveTaskContinuity(contReason, rem0);
           if (cont) return finish(cont.out, cont.delta);
+          if (mergedActiveConstraints.length > 0) {
+            const keepTask: ActiveTaskState = {
+              ...liveActiveTask,
+              turn: turnNo,
+              updated_at: now,
+              constraints: mergedActiveConstraints,
+            };
+            return finish(
+              {
+                ...base,
+                no_skill: true,
+                no_skill_reason: 'no_match',
+                block_reason: 'no_match',
+                ...sessionConstraintFields(false, true, constraintViolationAttempt),
+              },
+              { tokens: 0, suggested: [], resuggested: [], active_task: keepTask },
+            );
+          }
+          // Continuity follow-up could not render (e.g. remBudget < 16 or skill unavailable):
+          // preserve active_task unchanged rather than falling through to a topic_switched drop.
+          return finish(
+            { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match' },
+            { tokens: 0, suggested: [], resuggested: [] },
+          );
         }
         if (relatesToActiveTask && mergedActiveConstraints.length > 0) {
           // Related turn (status check, constraint-bound imperative, or constraint-only task): keep active_task & carry constraints.
@@ -1975,26 +2005,18 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
             { tokens: 0, suggested: [], resuggested: [], active_task: keepTask },
           );
         }
-        const swRep: ActiveTaskReport = {
-          id: liveActiveTask.skill_id,
-          catalog: liveActiveTask.catalog ?? null,
-          status: 'cancelled',
-          continuity_applied: false,
-          advisory_only: true,
-          grants_execution_authority: false,
-          read_confirmed: Boolean(liveActiveTask.read_confirmed),
-          reason: 'topic_switched',
-        };
+        // Unmatched side remark / non-matching turn: return empty block non-destructively while
+        // preserving active_task and session constraints (cleared only on cancel, pause, expiry, or a different active skill).
         const hintRes = tryBuildOptInHint('no_match', rem0);
         if (hintRes) {
           return finish(
-            { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match', block: hintRes.block, block_tokens: hintRes.tokens, opt_in_hint: hintRes.hint, active_task: swRep },
-            { tokens: hintRes.tokens, suggested: [], resuggested: [], hinted_set: hintRes.hint.set, active_task: null },
+            { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match', block: hintRes.block, block_tokens: hintRes.tokens, opt_in_hint: hintRes.hint },
+            { tokens: hintRes.tokens, suggested: [], resuggested: [], hinted_set: hintRes.hint.set },
           );
         }
         return finish(
-          { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match', active_task: swRep },
-          { tokens: 0, suggested: [], resuggested: [], active_task: null },
+          { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match' },
+          { tokens: 0, suggested: [], resuggested: [] },
         );
       }
       // Cross-user turn in shared session with an active owner task: propagate restrictive constraints ONLY with authority='none'.
@@ -2091,10 +2113,6 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     if (!pick && noLexOrNgram && !nearHit && window.length === 0 && rescueByDoc.size === 0) {
       return finishNoMatch(Math.max(0, budget - state.spent));
     }
-    const hasDownstreamExportCandidate = Boolean(
-      appActive
-      && loaded.some((_, c) => ranks[c]!.ranked.slice(0, 6).some(r => /(?:^|-)(?:export|convert|format)$/.test(metaOf(c, r.doc).id))),
-    );
     const checkApplicabilityForCandidate = (
       item: { c: number; doc: number; score: number; ratio: number; id: string; rescued?: boolean },
       isPicker = false,
@@ -2125,10 +2143,19 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         }
       }
       if (!vetoReason && !mixedPreserved && scoredText) {
+        const mf = isPicker ? null : r.matchedFields(item.doc);
+        const matchedTerms = mf
+          ? [...new Set(Object.values(mf.fields).flat())]
+          : undefined;
         const dc = evaluateCatalogDomainAndCommerceVeto(
           { id: displayPluginSkillId(m), name: m.name, summary: m.summary },
           scoredText,
-          { explicit: false, hasDownstreamExportSibling: hasDownstreamExportCandidate },
+          {
+            explicit: false,
+            hasNameOrTriggerHit: isPicker ? true : directHit,
+            hasFailureModeMatch: fmByDoc.has(dk),
+            ...(matchedTerms ? { matchedTerms } : {}),
+          },
         );
         if (dc.vetoed) {
           vetoReason = dc.reason;
@@ -2832,19 +2859,6 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
                   reason: 'established',
                 };
               }
-            } else if (!dedupedCands.some(x => displayPluginSkillId(metaOf(x.c, x.doc)) === liveActiveTask.skill_id && (x.explicit || passesGate(x)))) {
-              // Genuine topic switch (or domain-abstained negative): drop active_task immediately with zero stale leakage.
-              nextActiveTaskDelta = null;
-              activeTaskReport = {
-                id: liveActiveTask.skill_id,
-                catalog: liveActiveTask.catalog ?? null,
-                status: 'cancelled',
-                continuity_applied: false,
-                advisory_only: true,
-                grants_execution_authority: false,
-                read_confirmed: Boolean(liveActiveTask.read_confirmed),
-                reason: 'topic_switched',
-              };
             }
           }
         } else if (suggestions.length > 0 && !isScheduledResume && (!activeTaskActorMismatch || rawActiveTaskExpired)) {

@@ -1338,11 +1338,34 @@ export function isConstraintViolatingImperative(rawMessage: string, constraints:
 }
 
 // ---------------------------------------------------------------------------
-// FM-3: Pre-Retrieval Turn-Level Speech-Act Classifier (Standalone Abstention)
+// FM-3: Pre-Retrieval General Syntactic Speech-Act Classifier (Standalone Abstention)
 // ---------------------------------------------------------------------------
 
-const REQUEST_TO_ACT_RE = /\b(?:please\s+(?:run|use|check|build|create|write|make|fix|audit|review|deploy|generate|render|export|sync|archive|extract)|can\s+you|could\s+you|would\s+you|help\s+me|how\s+do\s+i|how\s+can\s+i|how\s+to|show\s+me\s+how)\b/i;
-const STANDALONE_STATUS_LEAD_RE = /^(?:(?:are|were)\s+(?:you|we)\s+(?:still\s+|currently\s+)?[a-z]{2,}ing\b|(?:did|have)\s+(?:you|we)\s+(?:already\s+|just\s+)?(?:use|used|run|ran|load|loaded|read|start|started|finish|finished|complete|completed|archive|archived|send|sent|export|exported|publish|published|deploy|deployed|delete|deleted|remove|removed|submit|submitted|overwrite|overwrote|push|pushed|merge|merged|open|opened|clear|cleared|place|placed|approve|approved|rewrite|rewrote|sign|signed|upload|uploaded|share|shared|modify|modified|edit|edited|fetch|fetched|download|downloaded|capture|captured|sync|synced|trigger|triggered|execute|executed)\b|(?:is|was|did|has|have)\s+(?:it|that|this|the\s+(?:[a-z0-9_-]+\s+){0,3}(?:skill|agent|workflow|task|job|run|worker|reader|sync|bot|runner))\s+(?:still\s+|currently\s+|already\s+|actively\s+)?(?:[a-z]{2,}ing\b|been\s+[a-z]{2,}ing\b|finish|finished|complete|completed|done|active|running|paused|stopped|clear|cleared|place|placed|approve|approved|remove|removed|rewrite|rewrote|open|opened|merge|merged|send|sent|deploy|deployed|publish|published|export|exported|delete|deleted|update|updated|build|built|compile|compiled|generate|generated|trigger|triggered|execute|executed|run|ran|fail|failed|succeed|succeeded)|what(?:'s|\s+is)\s+(?:the\s+)?status\b|status\s+(?:check|of\s+(?:it|that|this|the\s+(?:[a-z0-9_-]+\s+){0,3}(?:skill|agent|workflow|task|job|run)|[a-z][a-z0-9]*(?:-[a-z0-9]+)+))\b|any\s+(?:status|progress)\s+update\b|how(?:'s|\s+is)\s+(?:it|that|this)\s+(?:going|coming\s+along|progressing)\b)/i;
+// Genuine task / capability / diagnostic request signals that override standalone status abstention.
+const REQUEST_TO_ACT_RE = /\b(?:please\s+(?:run|use|check|build|create|write|make|fix|audit|review|deploy|generate|render|export|sync|archive|extract|help|debug|inspect|analy[sz]e|design|calculat(?:e|ing)|comput(?:e|ing)|show|explain|draft|summariz(?:e|ing)|compare|find|search|scrape|crawl|convert|format|test|verify|update|patch|refactor)|can\s+you|could\s+you|would\s+you|will\s+you|help\s+me|how\s+do\s+i|how\s+can\s+i|how\s+should\s+i|how\s+to|show\s+me\s+how|fix\s+(?:it|this|that|the)|debug\s+(?:it|this|that|the))\b/i;
+
+// Non-status capability, recommendation, accuracy-audit, or diagnostic question leads that must proceed to retrieval.
+const NON_STATUS_QUESTION_LEAD_RE = /^(?:how\s+(?:do|can|could|should|would|to)\b|why\s+(?:is|are|was|were|did|do|does|would)\b|what\s+(?:is\s+the\s+best|are\s+the\s+best|caused|causes|went\s+wrong|tools?|skills?|commands?|flags?|settings?|format|schema)\b|which\s+|where\s+(?:can|could|do|should|to)\s+|(?:is|are)\s+there\b|(?:have|has)\s+(?:you|we)\s+(?:got|a|an|any|recommendations?|suggestions?|ideas?|tips?)\b|did\s+you\s+(?:know|mean)\b)/i;
+const QUALITY_EVAL_QUESTION_RE = /\b(?:get\s+.{1,40}\s+(?:right|wrong|accurate|correct)|worth\s+it)\b/i;
+
+// Optional short conversational preface before an interrogative clause (never splits inside a hyphenated slug like "render-pdf").
+const CONVERSATIONAL_PREFACE_RE = /^(?:(?:[a-z']+(?:\s+[a-z']+){0,4})(?:\s*[,:—–]\s*|\s+-\s+)|(?:hey|hi|wait|so|btw|quick\s+(?:check|question)|just\s+(?:checking|wondering|asking)|fyi)\s+)/i;
+
+// 1. Explicit status / progress meta-inquiries.
+const META_STATUS_QUESTION_RE = /\b(?:what(?:'s|\s+is)\s+(?:the\s+)?(?:current\s+)?(?:status|progress|state)\b|how\s+far\s+along\b|any\s+(?:status|progress|update)s?\b|how(?:'s|\s+is)\s+(?:it|that|this|the\s+\S+(?:\s+\S+){0,3})\s+(?:going|coming\s+along|progressing)\b|where\s+(?:are\s+we|do\s+we\s+stand|does\s+\S+)\s+(?:on|with|at)\b|status\s+(?:check|update|of)\b)/i;
+
+// 2. General syntactic ongoing-progress / aspectual status inquiries (open subject NP, zero closed noun whitelist).
+const FIRST_SECOND_PROGRESSIVE_RE = /^(?:are|were)\s+(?:you|we)\s+(?:still\s+|currently\s+|already\s+|actively\s+|presently\s+)?[a-z]{2,}ing\b/i;
+const ELLIPTICAL_PROGRESSIVE_RE = /^(?:still|currently|actively)\s+[a-z]{2,}ing\b/i;
+const OPEN_SUBJECT_PROGRESSIVE_OR_STATE_RE = /^(?:is|are|was|were)\s+(?:it|that|this|you|we|(?:the|that|this)\s+[a-z0-9_/-]+(?:\s+[a-z0-9_/-]+){0,4}|[a-z][a-z0-9]*-[a-z0-9-]+)\s+(?:(?:still|currently|actively|presently|already)\s+)?(?:[a-z]{2,}ing\b|been\s+[a-z]{2,}ing\b|(?:done|finished|complete|completed|running|active|working|processing|pending|queued|paused|stopped|in\s+progress|underway|stuck|stalled|waiting|ready\s+yet)\b)/i;
+const DECLARATIVE_PROGRESSIVE_STATUS_RE = /^(?:you(?:'re|\s+are)|we(?:'re|\s+are)|it(?:'s|\s+is)|that(?:'s|\s+is)|(?:the|that|this)\s+[a-z0-9_/-]+(?:\s+[a-z0-9_/-]+){0,4}\s+(?:is|are|was|were))\s+(?:still|currently|actively|already)\s+(?:[a-z]{2,}ing|running|active|in\s+progress|underway|done|finished|complete|completed|paused|stopped)\b/i;
+const UNANCHORED_ONGOING_ASPECT_RE = /\b(?:still|currently|actively|presently)\s+(?:[a-z]{2,}ing|running|in\s+progress|underway|pending|queued|waiting|paused|stopped)\b/i;
+
+// 3. General syntactic past-completion polar interrogatives (open definite subject NP + open verb, zero closed verb whitelist).
+const PAST_COMPLETION_POLAR_RE = /^(?:did|has|have)\s+(?:you|we|it|that|this|anyone|someone|(?:the|that|this)\s+[a-z0-9_/-]+(?:\s+[a-z0-9_/-]+){0,4}|[a-z][a-z0-9]*-[a-z0-9-]+)\s+(?:already\s+|just\s+|ever\s+|finally\s+|actually\s+|really\s+|successfully\s+|yet\s+)?(?:not\s+)?[a-z]{2,}\b/i;
+const UNANCHORED_COMPLETION_CUE_RE = /(?:\b(?:finish(?:ed)?|complet(?:e|ed)|done)\s+yet\s*\?$|\balready\s+(?:finish(?:ed)?|complet(?:e|ed)|done|ran|run|sent|exported|published|deployed|synced|archived|deleted|pushed|merged|saved|written|updated|built|generated|processed)\b)/i;
+
+// 4. Direct catalog skill-slug subject + progressive/status verb (e.g. "is render-pdf compiling ...?").
 const SLUG_SUBJECT_STATUS_RE = /^(?:is|was|did|has)\s+(?:the\s+)?([a-z][a-z0-9]*(?:-[a-z0-9]+)*)\s+(?:still\s+|currently\s+|already\s+|actively\s+)?([a-z]{2,})\b/i;
 const SLUG_STATUS_VERB_RE = /^(?:[a-z]{2,}ing|been|finish|finished|complete|completed|done|active|running|paused|stopped|clear|cleared|place|placed|approve|approved|remove|removed|rewrite|rewrote|open|opened|merge|merged|send|sent|deploy|deployed|publish|published|export|exported|delete|deleted|update|updated|build|built|compile|compiled|generate|generated|recalculate|screen|decode|probe|scan|check|inspect|read|write|crawl|bundle|render|process|extract|gather|compute|modify|archive|upload|download|fetch|capture|sync|start|started|run|ran|trigger|triggered|execute|executed|fail|failed|pass|passed|succeed|succeeded|crash|crashed|hang|hung|stall|stalled)$/i;
 const NON_SLUG_PREFIX_RE = /^(?:high|low|real|self|cross|full|open|long|short|non|pre|post|sub|multi|read|well|half|one|two|three|first|second|third|best|top|all|end|front|back|side|in|out|up|down|off|on|auto|co|re)-/i;
@@ -1352,13 +1375,9 @@ const SCOPE_PREPOSITION_RE = /\b(?:to|from|in|into|on|for|at|with|of|using|under
 
 /**
  * Pre-retrieval turn-level speech-act classifier for standalone turns (no active session task).
- * Returns:
- *  - 'standalone_status': pure status/progress/completion interrogative (including direct catalog
- *    skill-slug subjects like "is render-pdf compiling ...?"), which MUST abstain rather than
- *    activating a skill or bypassing gates via explicit-name override.
- *  - 'unscoped_imperative': ultra-short context-free high-impact bare command with urgency marker
- *    and zero target/path/URL/preposition context (e.g. "force push now", "edit crontab now").
- *  - null: normal turn proceeding to retrieval.
+ * Uses general syntactic English interrogative status/completion frames (zero closed subject/verb
+ * whitelists) so standalone status checks and ultra-short unscoped high-impact bare imperatives
+ * abstain before explicit-slug override or lexical retrieval.
  */
 export function classifyStandaloneAbstention(
   rawMessage: string,
@@ -1368,16 +1387,38 @@ export function classifyStandaloneAbstention(
   const norm = rawMessage.normalize('NFKC').trim();
   if (!norm) return null;
 
-  // 1. Standalone meta-status / completion interrogative (must contain '?' and not be an action request).
-  if (norm.length <= 320 && norm.includes('?') && !REQUEST_TO_ACT_RE.test(norm)) {
-    if (STANDALONE_STATUS_LEAD_RE.test(norm)) return 'standalone_status';
-    const sm = SLUG_SUBJECT_STATUS_RE.exec(norm);
-    if (sm) {
-      const subj = sm[1]!.toLowerCase();
-      const verb = sm[2]!.toLowerCase();
-      const isSlugSubj = (hasKnownSlug?.(subj) ?? false) || (subj.includes('-') && subj.length >= 4 && !NON_SLUG_PREFIX_RE.test(subj));
-      if (isSlugSubj && SLUG_STATUS_VERB_RE.test(verb)) {
+  // 1. Standalone status / ongoing-progress / past-completion interrogative.
+  // Must end as a pure question ('?') without a trailing imperative/diagnostic sentence.
+  if (norm.length <= 320 && norm.endsWith('?') && !REQUEST_TO_ACT_RE.test(norm) && !QUALITY_EVAL_QUESTION_RE.test(norm)) {
+    const coreQ = norm.replace(CONVERSATIONAL_PREFACE_RE, '').trim() || norm;
+    const wordCount = coreQ.split(/\s+/).length;
+    if (!NON_STATUS_QUESTION_LEAD_RE.test(norm) && !NON_STATUS_QUESTION_LEAD_RE.test(coreQ)) {
+      if (META_STATUS_QUESTION_RE.test(norm) || META_STATUS_QUESTION_RE.test(coreQ)) {
         return 'standalone_status';
+      }
+      if (
+        FIRST_SECOND_PROGRESSIVE_RE.test(coreQ)
+        || ELLIPTICAL_PROGRESSIVE_RE.test(coreQ)
+        || OPEN_SUBJECT_PROGRESSIVE_OR_STATE_RE.test(coreQ)
+        || DECLARATIVE_PROGRESSIVE_STATUS_RE.test(coreQ)
+        || (wordCount <= 22 && UNANCHORED_ONGOING_ASPECT_RE.test(coreQ))
+      ) {
+        return 'standalone_status';
+      }
+      if (
+        PAST_COMPLETION_POLAR_RE.test(coreQ)
+        || (wordCount <= 22 && UNANCHORED_COMPLETION_CUE_RE.test(coreQ))
+      ) {
+        return 'standalone_status';
+      }
+      const sm = SLUG_SUBJECT_STATUS_RE.exec(coreQ);
+      if (sm) {
+        const subj = sm[1]!.toLowerCase();
+        const verb = sm[2]!.toLowerCase();
+        const isSlugSubj = (hasKnownSlug?.(subj) ?? false) || (subj.includes('-') && subj.length >= 4 && !NON_SLUG_PREFIX_RE.test(subj));
+        if (isSlugSubj && SLUG_STATUS_VERB_RE.test(verb)) {
+          return 'standalone_status';
+        }
       }
     }
   }
@@ -1386,13 +1427,12 @@ export function classifyStandaloneAbstention(
   if (
     norm.length <= 48
     && !norm.includes('?')
-    && !/[\/\\~:@$"'`]|--/.test(norm)
+    && !/[\/\\~:@$"'\`]|--/.test(norm)
     && !SCOPE_PREPOSITION_RE.test(norm)
     && UNSCOPED_HIGH_IMPACT_IMPERATIVE_RE.test(norm)
   ) {
     const words = norm.replace(/[.!]+$/, '').trim().split(/\s+/);
     if (words.length >= 2 && words.length <= 5) {
-      // Never suppress explicit invocation of a known skill slug (e.g. "run verify-release now").
       if (hasKnownSlug && words.some(w => hasKnownSlug(w.toLowerCase()))) return null;
       return 'unscoped_imperative';
     }
@@ -1402,64 +1442,95 @@ export function classifyStandaloneAbstention(
 }
 
 // ---------------------------------------------------------------------------
-// FM-5: Catalog-Wide Commerce-vs-Creation & Non-Action Framing Gate
+// FM-5: Domain-Agnostic Commerce-vs-Creation & Structural Non-Action Framing Gate
 // ---------------------------------------------------------------------------
 
-const NON_ACTION_FRAMING_RE = /\b(?:just\s+curious|purely\s+(?:hypothetical|theoretical|conceptual|informational|illustrative|academic)|strictly\s+informational|thought\s+experiment|hypothetical\s+scenario|for\s+(?:background\s+reading|reference|context|discussion)\s+only|no\s+action\s+(?:needed|required)|fyi\s+only|heads\s+up\s+only|just\s+letting\s+you\s+know|out\s+of\s+scope|outside\s+(?:the\s+)?scope|not\s+asking\s+(?:you\s+)?to|no\s+need\s+to\s+(?:run|execute|use|invoke|call|do|touch|change|modify|edit|send|deploy|build|create|generate|audit)|without\s+actually\s+(?:running|executing|doing|changing|modifying|editing|sending|deploying|building|buying|purchasing|downloading|creating|generating|auditing)|hold\s+off\s+on\s+(?:running|executing|doing|making|building|deploying|sending|modifying|editing)|do\s+nothing\s+(?:yet|for\s+now)|for\s+a\s+(?:novel|story|fiction|poem|joke|metaphor|riddle|screenplay)|as\s+a\s+metaphor|metaphorically|etymology\s+of|origin\s+of\s+the\s+(?:word|phrase|term)|example\s+sentence\s+(?:with|using))\b/i;
-const ACTION_TASK_OVERRIDE_RE = /\b(?:find\s+what|fix\s+it|show\s+me\s+a|please\s+(?:run|use|check|build|create|write|make|fix|audit|review|deploy|generate|render|export|sync|archive|extract)|can\s+you|could\s+you|would\s+you|help\s+me|how\s+do\s+i|how\s+can\s+i|how\s+to|show\s+me\s+how)\b/i;
+// General whole-turn non-execution, deferral, meta-discussion, reported-speech, and inverted-intent framing.
+// Carefully avoids matching task-scoped negative qualifiers (e.g. "audit X without executing scripts").
+const NON_ACTION_POSTURE_RE = /\b(?:no\s+action\s+(?:needed|required|requested)|do\s+nothing(?:\s+yet|\s+for\s+now)?|(?<!(?:even\s+if|if|when|whether|though|although|docs?\s+)\s*)(?:please\s+)?don'?t\s+(?:actually\s+)?(?:do|run|execute|touch|change|modify|invoke|trigger|start|send|create|build|generate)\s+(?:anything|it|that|this)(?:\s*$|[.,;!?])|not\s+asking\s+(?:you\s+)?to|no\s+need\s+to\s+(?:run|execute|use|invoke|call|do|touch|change|modify|edit|send|deploy|build|create|generate|audit)\s+(?:it|that|this|anything|[a-z0-9_-]+-[a-z0-9_-]+)|without\s+actually\s+(?:running|executing|doing|changing|modifying|editing|sending|deploying|building|buying|purchasing|downloading|creating|generating|auditing|invoking|calling|triggering|using)\s+(?:it|that|this|anything|[a-z0-9_-]+-[a-z0-9_-]+)|hold\s+off\s+on\s+(?:running|executing|doing|making|building|deploying|sending|modifying|editing)\s+(?:it|that|this|anything)|purely\s+(?:hypothetical|theoretical|conceptual|informational|illustrative|academic|educational)|strictly\s+(?:informational|hypothetical|theoretical|fyi)|thought\s+experiment|hypothetical\s+scenario|(?:just|only)\s+(?:curious|wondering|thinking\s+aloud|musing|letting\s+you\s+know|sharing\s+context|an\s+fyi|fyi|a\s+heads[- ]up)|fyi\s+only|heads[- ]up\s+only|for\s+(?:context|reference|background(?:\s+reading)?|information|discussion)\s+only|out(?:side)?\s+(?:of\s+)?(?:the\s+)?scope|for\s+a\s+(?:novel|story|fiction|poem|joke|metaphor|riddle|screenplay|dialogue|scene)|as\s+a\s+(?:metaphor|figure\s+of\s+speech|joke|analogy|pun)|metaphorically|(?:etymology|origin|pronunciation|spelling)\s+of\s+(?:the\s+)?(?:word|phrase|term|idiom)?|example\s+sentence\s+(?:with|using))\b/i;
+
+// General reported-speech / third-party attribution framing (reporting what someone else said/did, not asking to run a workflow).
+const REPORTED_SPEECH_LEAD_RE = /^(?:my\s+(?:colleague|coworker|manager|boss|friend|teammate|client|customer|professor|teacher|partner)|someone|they|he|she|the\s+(?:article|blog|post|book|paper|email|ticket|comment|author|speaker|podcast|video))\s+(?:said|told\s+me|mentioned|asked\s+(?:me\s+)?(?:if|whether|about)|wrote|claimed|argued|suggested|recommended|used|ran|tried)\b/i;
+
+// General explicit positive task request override (preserves genuine actionable multi-clause requests).
+const ACTION_TASK_OVERRIDE_RE = /\b(?:find\s+what|fix\s+it|show\s+me\s+a|please\s+(?:run|use|check|build|create|write|make|fix|audit|review|deploy|generate|render|export|sync|archive|extract|help|debug|inspect|analy[sz]e|design|calculate|compute|draft|summarize|compare|convert|format|test|verify|update|patch|refactor)|can\s+you\s+(?:run|use|check|build|create|write|make|fix|audit|review|deploy|generate|render|export|sync|archive|extract|help|debug|inspect|analy[sz]e|design|calculate|compute|draft|summarize|compare|convert|format|test|verify|update|patch|refactor)|could\s+you\s+(?:run|use|check|build|create|write|make|fix|audit|review|deploy|generate|render|export|sync|archive|extract|help|debug|inspect|analy[sz]e|design|calculate|compute|draft|summarize|compare|convert|format|test|verify|update|patch|refactor)|would\s+you\s+(?:run|use|check|build|create|write|make|fix|audit|review|deploy|generate|render|export|sync|archive|extract|help|debug|inspect|analy[sz]e|design|calculate|compute|draft|summarize|compare|convert|format|test|verify|update|patch|refactor)|help\s+me|how\s+do\s+i|how\s+can\s+i|how\s+to|show\s+me\s+how)\b/i;
 
 /**
- * True when the turn explicitly frames the topic as non-execution / out-of-scope / purely
- * hypothetical / illustrative without canonical negation syntax (FM-5b).
+ * True when the turn frames the topic in a non-execution, deferral, reported-speech,
+ * meta-linguistic, or out-of-scope posture without an overriding positive action request (FM-5b).
  */
 export function hasNonActionFraming(rawMessage: string): boolean {
   if (!rawMessage || typeof rawMessage !== 'string') return false;
   const norm = rawMessage.normalize('NFKC').trim();
   if (!norm || norm.length > 600) return false;
   if (ACTION_TASK_OVERRIDE_RE.test(norm)) return false;
-  return NON_ACTION_FRAMING_RE.test(norm);
+  if (NON_ACTION_POSTURE_RE.test(norm)) return true;
+  if (REPORTED_SPEECH_LEAD_RE.test(norm) && !norm.includes('?')) return true;
+  return false;
 }
 
-const CATALOG_COMMERCE_STRONG_RE = /^(?:please\s+)?(?:buy|purchase)\s+(?:a|an|the|some|this|that)\b|\b(?:to\s+buy|worth\s+buying|before\s+(?:buying|purchasing)|purchasing\s+a\s+gift|shop\s+for|shopping\s+for|online\s+shopping|(?<!tickets?\s+go\s+)on\s+sale|coupon\s+code|promo\s+code|discount\s+code|under\s+\$\d+|price\s+comparison|pricing\s+comparison|pricing\s+per\s+[a-z]+|retail\s+reviews?|one[- ]star\s+reviews?|five[- ]star\s+reviews?|product\s+reviews?|amazon\s+reviews?|for\s+a\s+gift|gift\s+(?:book|idea|guide)|agency\s+retainer\s+packages?|retainer\s+packages?)\b|\bwhere\s+(?:can|to)\s+(?:i\s+)?(?:buy|find|get|order)\b/i;
-const CATALOG_COMMERCE_BEST_LEAD_RE = /^(?:best|cheapest|top[- ]rated|most\s+affordable)\s+/i;
-const CATALOG_COMMERCE_CONSUMER_SIGNAL_RE = /\b(?:reviews?|comparison|compare|budget|online|cheap|cheapest|products?|packages?|service|plans?|under\s+\$|to\s+buy|that\s+keeps|battery\s+life|for\s+(?:kids|gifts?|weekend|sensitive|damp|printing|small|hobby|a\s+5k|5k|home|kitchen|travel|office)|listing|retail|store|gift|shoes|mug|chair|cot|brush|paper|book|dehumidifier|skin|laptops?|bakeries|recipes?|cookware)\b/i;
-const CATALOG_COMMERCE_COMPARE_LEAD_RE = /^compare\s+.*\b(?:pricing|price|reviews?|before\s+(?:purchasing|buying)|(?:prepaid|cell\s+phone|mobile|wireless|internet|broadband|insurance|credit\s+card|streaming)\s+plans?|carriers?|deals?|subscriptions?)\b/i;
-const MIXED_CREATION_OVERRIDE_RE = /\b(?:design(?:ing)?|engineer(?:ing)?|build(?:ing)?|prototyping|architect(?:ing)?|calculat(?:e|ing)|comput(?:e|ing)|simulat(?:e|ing)|audit(?:ing)?|verif(?:y|ying)|mechanism|linkage|load\s+path|stability\s+check|reaction\s+forces?|tipping|tolerance\s+stack|dfmea|thermal\s+resistance|implement(?:ing)?|debug(?:ging)?|fix\s+the|standalone\s+html|remind\s+me\s+to|produce\s+a|create\s+a|generate\s+a|render\s+a|draft\s+a|write\s+a)\b/i;
+// General syntactic contrastive-rejection / inverted-preference clauses stripped in applicability-ON mode.
+// Preserves positive replacement clauses (e.g. "Instead of a slide deck, generate a QR code" -> "generate a QR code")
+// while causing single-clause inverted-intent turns (e.g. "We decided against running a deploy audit",
+// "I'd rather not generate a PDF right now") to abstain cleanly.
+const CONTRASTIVE_REJECTION_RE = /(?:^|[.;!?\n]\s*|[,;—–]\s*)(?:(?:we|i|they|you)\s+)?(?:(?:have\s+|already\s+)?(?:decided\s+against|ruled\s+out|opted\s+out\s+of|backed\s+out\s+of|passed\s+on)|(?:would|'d)\s+rather\s+not|prefer\s+not\s+to|(?:do\s+not|don't|no\s+longer)\s+(?:want|need|intend|plan)\s+to|(?:am|are|is|'m|'re)\s+not\s+(?:interested\s+in|looking\s+to|planning\s+to|going\s+to|trying\s+to)|(?:never\s+mind|forget\s+about|no\s+thanks\s+on|pass\s+on))\s+[^.;!?\n]+[.;!?]?/gi;
+const CONTRASTIVE_LEAD_CLAUSE_RE = /(?:^|[.;!?\n]\s*)(?:instead\s+of|rather\s+than)\s+[^,.;!?\n]+(?:,\s*|$)/gi;
+
+export function stripContrastiveNonActionClauses(text: string): { text: string; prohibited: string } {
+  if (!text || typeof text !== 'string') return { text, prohibited: '' };
+  const removed: string[] = [];
+  let out = text.replace(CONTRASTIVE_REJECTION_RE, (m) => {
+    removed.push(m.trim());
+    return ' ';
+  });
+  out = out.replace(CONTRASTIVE_LEAD_CLAUSE_RE, (m) => {
+    removed.push(m.trim());
+    return ' ';
+  });
+  if (removed.length === 0) return { text, prohibited: '' };
+  return { text: out.replace(/\s+/g, ' ').trim(), prohibited: removed.join(' ; ') };
+}
+
+// Business/enterprise procurement compounds that must NOT be confused with consumer shopping.
+const BUSINESS_PROCUREMENT_COMPOUND_RE = /\b(?:purchase\s+orders?|po\s+numbers?|media\s+buy|ad\s+buy|buy[- ]in|buyout|buyback)\b/i;
+
+// Domain-agnostic commercial/retail buying/shopping structure (zero enumerated consumer products).
+const COMMERCE_DIRECT_VERB_RE = /(?:^(?:please\s+)?(?:buy|purchase)\s+(?:a|an|the|some|this|that|my|our|new|cheap|budget|affordable|good|best)\b|\b(?:where\s+(?:can|could|should|do|to)\s+(?:i\s+)?(?:buy|order|purchase|get|shop\s+for)|(?:want|looking|need|trying|planning)\s+to\s+(?:buy|purchase|shop\s+for|order)|(?:worth|before|thinking\s+of)\s+(?:buying|purchasing)|shop\s+for|shopping\s+for|online\s+shopping)\b)/i;
+const COMMERCE_PRICE_DEAL_REVIEW_RE = /\b(?:coupon\s+code|promo\s+code|discount\s+code|voucher\s+code|(?:under|below|less\s+than)\s+\$\d+|budget\s+of\s+\$\d+|price\s+comparison|pricing\s+comparison|pricing\s+per\s+[a-z]+|price\s+match|free\s+shipping|in\s+stock|retail\s+(?:price|store|reviews?)|(?:one|two|three|four|five|\d)[- ]star\s+reviews?|customer\s+reviews?|product\s+reviews?|buyer(?:'s)?\s+guide|gift\s+(?:ideas?|guide|for\s+a)|retainer\s+packages?|(?:prepaid|no[- ]contract|monthly|mobile|wireless|cell\s+phone|insurance|streaming|broadband|internet)\s+plans?)\b/i;
+const COMMERCE_RECOMMENDATION_LEAD_RE = /^(?:(?:what(?:'s|\s+is|\s+are)\s+(?:the\s+)?)?(?:best|cheapest|most\s+affordable|top[- ]rated|recommended|good\s+budget)\s+|compare\s+)/i;
+const COMMERCE_MARKET_CUE_RE = /\b(?:to\s+buy|buying|purchasing|price|pricing|cost|budget|cheap|cheapest|affordable|deal|deals|discount|sale|reviews?|ratings?|comparison|products?|gift|brands?|vendors?|carriers?|stores?|retailers?|packages?|subscriptions?|plans?|warranty|shipping|deliver(?:y|ed)|under\s+\$|\$\d+|online)\b/i;
+
+// General creation / engineering / file-artifact override preserving legitimate mixed-intent turns.
+const MIXED_CREATION_OVERRIDE_RE = /\b(?:design(?:ing)?|engineer(?:ing)?|build(?:ing)?|prototyping|architect(?:ing)?|calculat(?:e|ing)|comput(?:e|ing)|simulat(?:e|ing)|analy[sz](?:e|ing)|audit(?:ing)?|verif(?:y|ying)|implement(?:ing)?|debug(?:ging)?|refactor(?:ing)?|extract(?:ing)?|scrap(?:e|ing)|web\s+crawl|crawl(?:ing)?\s+(?:a|the|this|my|our|urls?|pages?|sites?|newsletters?|docs?|links?)|export(?:ing)?|render(?:ing)?|generat(?:e|ing)|creat(?:e|ing)|draft(?:ing)?|writ(?:e|ing)|produc(?:e|ing)|format(?:ting)?|chart(?:ing)?|plot(?:ting)?|benchmark(?:ing)?|remind\s+me\s+to|html|pdf|svg|csv|json|docx|pptx|xlsx|markdown|spreadsheet|slide\s+deck|diagram|webpage|web\s+page|mechanism|linkage|load\s+path|stability\s+check|reaction\s+forces?|tipping|tolerance\s+stack|dfmea|thermal\s+resistance)\b/i;
 
 /**
  * True when the turn expresses consumer shopping / retail comparison / deal-hunting /
- * vendor-package shopping intent without overriding technical creation/engineering intent (FM-5a).
+ * vendor-package shopping intent without overriding technical creation/analysis intent (FM-5a).
  */
 export function hasCatalogCommerceIntent(cleanedText: string): boolean {
   if (!cleanedText) return false;
-  const isStrongCommerce = CATALOG_COMMERCE_STRONG_RE.test(cleanedText)
-    || (CATALOG_COMMERCE_BEST_LEAD_RE.test(cleanedText) && CATALOG_COMMERCE_CONSUMER_SIGNAL_RE.test(cleanedText))
-    || CATALOG_COMMERCE_COMPARE_LEAD_RE.test(cleanedText);
-  if (!isStrongCommerce) return false;
-  // Preserve legitimate mixed-intent queries (e.g. "I want to buy X or design a hinge linkage for it").
+  const sanitized = cleanedText.replace(BUSINESS_PROCUREMENT_COMPOUND_RE, ' ');
+  const isCommerce = COMMERCE_DIRECT_VERB_RE.test(sanitized)
+    || COMMERCE_PRICE_DEAL_REVIEW_RE.test(sanitized)
+    || (COMMERCE_RECOMMENDATION_LEAD_RE.test(sanitized) && COMMERCE_MARKET_CUE_RE.test(sanitized));
+  if (!isCommerce) return false;
   if (MIXED_CREATION_OVERRIDE_RE.test(cleanedText)) return false;
   return true;
 }
 
 // ---------------------------------------------------------------------------
-// FM-4: Strictly Lexical Catalog-Wide Domain-Coherence Precision Gate
+// FM-4: Positive Multi-Signal Domain-Frame Coherence (Zero Blacklists, Zero Per-Skill Overrides)
 // ---------------------------------------------------------------------------
 
-const HARDWARE_SKILL_ID_RE = /(?:^|-)(?:mech|shigley|precision-machine|reliability-dfmea|incropera|emc|hardware|printed-circuits|kicad|dfm|injection-molding|parametric-cad|blender-cad|art-of-electronics|embedded-systems|spi-bogatin|bms|technical-drawing|image-sensors|engineering-blueprint|chair-mechanism)(?:$|-)/i;
-const HARDWARE_SKILL_SUMMARY_RE = /\b(?:rigid[- ]body|static\s+equilibrium|overturning\s+margin|kinematics|grübler|grubler|pcb|printed\s+circuit|schematic|gerber|dfmea|heat\s+transfer|heatsink|emc\b|emi\b|injection\s+molding|sheet\s+metal|mechanical\s+design|folding\s+chair\s+mechanism|scissor\s+linkage|battery\s+management|circuit\s+board|cad\s+prototype|tolerance\s+stack|cmos\s+image\s+sensor|photodiode|asme\s+y14|engineering\s+blueprint)\b/i;
+// Identifies physical / mechanical / electrical engineering skills purely from their own catalog metadata.
+const PHYSICAL_ENGINEERING_SKILL_RE = /\b(?:mech|hardware|rigid[- ]body|static\s+equilibrium|overturning|kinematics|grübler|grubler|pcb|printed\s+circuit|schematic|gerber|dfmea|fmea|heat\s+transfer|heatsink|emc\b|emi\b|injection\s+molding|sheet\s+metal|mechanical\s+design|machine\s+design|structural\s+fea|finite\s+element|fatigue\s+life|battery\s+management|circuit\s+board|cad\b|tolerance\s+stack|cmos\s+image\s+sensor|photodiode|asme\s+y14|engineering\s+blueprint|embedded\s+systems|microcontroller|signal\s+integrity|power\s+integrity|electronics|linkage|mechanism)\b/i;
 
-const PHYSICAL_ENG_ANCHOR_RE = /\b(?:newton|torque|moment\s+balance|cantilever|hinge|linkage|four[- ]bar|grübler|grubler|dof\b|pinch\s+clearance|collapse[- ]stop|overturning|center\s+of\s+gravity|support\s+polygon|reaction\s+forces?|shear\s+force|bending\s+moment|fea\b|ansys|solidworks|cad\b|gerber|kicad|pcb\s+(?:layout|routing|stackup|trace|impedance)|schematic|dfm\b|dfmea|thermal\s+resistance|heatsink|watts?\b|emc\b|emi\b|ground\s+plane|injection\s+molding|tolerance\s+stack|rigid[- ]body|static\s+equilibrium|buckling|fatigue\s+life|kinematics|actuator|servo|stepper|bms\b|oscilloscope|op[- ]amp|mosfet|microcontroller|firmware|at\s+the\s+screws|seated\s+load|wall\s+shelf\s+bracket\s+reaction)\b/i;
+// Positive physical-engineering coherence anchors: engineering numeric units OR physical/EE discipline vocabulary.
+const ENGINEERING_UNIT_RE = /\b\d+(?:\.\d+)?\s*(?:mm|cm|um|µm|in|ft|m\/s|n|kn|nm|n·m|mpa|gpa|kpa|psi|ksi|kg|g|lb|lbs|oz|w|mw|kw|v|mv|kv|a|ma|ua|µa|ohm|ohms|Ω|hz|khz|mhz|ghz|°c|degc|k\/w|c\/w|pf|nf|uf|µf|uh|mh|awg|mil|mils|rpm|deg(?:rees?)?|rad)\b/i;
+const PHYSICAL_DISCIPLINE_ANCHOR_RE = /\b(?:force|forces|torque|moment|cantilever|beam|truss|shaft|gear|gears|bearing|bearings|bolt|bolts|fastener|fasteners|screw|screws|weld|welds|hinge|hinges|linkage|four[- ]bar|grübler|grubler|dof\b|pinch|entrapment|clearance|overturn(?:s|ing|ed)?|tip(?:s|ping|ped)?\s+(?:over|backward|forward|out)|center\s+of\s+gravity|centroid|support\s+polygon|reaction|shear|bending|buckling|fatigue|yield\s+stress|tensile|pull[- ]?out|deflection|stiffness|friction|tolerance|chamfer|fillet|enclosure|housing|chassis|bracket|actuator|motor|servo|stepper|kinematics|mechanism|dfmea|fmea|failure\s+modes?|dfm\b|cad\b|fea\b|fem\b|finite\s+element|solidworks|freecad|openscad|kicad|gerber|pcb\b|schematic|trace|traces|via|vias|stackup|impedance|heatsink|convection|conduction|radiation|thermal\s+(?:resistance|dissipation|margin|path|via)|junction\s+temperature|mosfet|bjt|igbt|op[- ]amp|capacitor|inductor|resistor|diode|regulator|oscillator|microcontroller|mcu\b|fpga\b|uart|spi\b|i2c\b|can\s+bus|adc\b|dac\b|emc\b|emi\b|esd\b|ground\s+plane|decoupling|shielding|bms\b|lithium|photodiode|cmos|lens|molding|machining|cnc\b|tooling|calibration|bench\s+test|sheet\s+metal|3d\s+print|extrusion|aluminum|steel|brass|nylon|titanium|granite|pla\b|abs\b|petg|fr4|bom\b|moq\b|lead\s+times?|hardware\s+build|manufacturing|mouser|digikey|oscilloscope|multimeter|soldering|assembly|structural|mechanical|ergonomic|hazard|telescoping|fingers?\s+(?:caught|trapped|pinched)|weibull|mtbf|gd&t|asme\s+y14|datum|shop\s+drawing|engineering\s+drawing|orthographic|blueprint|drafting|specification\s+sheet)\b/i;
 
-const DOMAIN_WEB_CSS_RE = /\b(?:css|html|cls\b|cumulative\s+layout\s+shift|accordion\s+menu|flexbox|grid[- ]template|dom\b|react\b|vue\b|svelte\b|tailwind|typescript|javascript|browser\s+fetch|cors\b|preflight|express\b|webpack|vite\b|pinch[- ]to[- ]zoom|touch\s+gesture|wcag|aria-|mobile\s+browsers?)\b/i;
-const DOMAIN_NET_INFRA_SRE_RE = /\b(?:nginx|gzip|brotli|load\s+balancer|path[- ]based\s+routing|\/[a-z0-9_-]+\s+and\s+\/[a-z0-9_-]+|bgp\b|route\s+convergence|data\s+centers?|wi-?fi\s+mesh|mesh\s+nodes?|ssid\b|kubernetes|k8s\b|docker|terraform|pagerduty|on[- ]call|escalation\s+policy|sla\s+uptime|uptime\s+target|saas\s+api|site\s+reliability|sre\b|kernel\s+logs?|cpu\s+thermal\s+throttling|linux\s+server|systemd|iptables|reverse\s+proxy|service\s+mesh)\b/i;
-const DOMAIN_SOFTWARE_PKG_DB_RE = /\b(?:npm\b|pnpm\b|yarn\b|lockfile|monorepo|package\.json|pip\b|cargo\b|postgresql|postgres\b|mysql|sqlite|supabase|redis|mongodb|connection\s+pool|staging\s+and\s+production\s+replicas?|sql\s+tables?|foreign[- ]key|graphql|finite\s+state\s+machine|transition\s+table|checkout\s+flow|fisher[- ]yates|shuffle\s+algorithm|lapack|numpy|scipy|matrix\s+decomposition|qr\s+matrix|eigenvalue|linear\s+algebra|in\s+(?:python|javascript|typescript|java|go|rust|c\+\+)|cron\s+expression\s+string)\b/i;
-const DOMAIN_MARKETING_PR_RE = /\b(?:landing\s+page\s+hero|hero\s+headline|hero\s+banner|color\s+palette|marketing\s+copy|ad\s+copy|press\s+release|seo\s+agency|retainer\s+packages?|one[- ]star\s+reviews?|product\s+listing|brand\s+voice|tagline|social\s+media\s+post|marketing\s+error\s+budget)\b/i;
-const DOMAIN_EVERYDAY_LIFE_RE = /\b(?:board\s+meeting|chairing\s+a|living\s+room|arranging\s+plants|styling\s+tips|interior\s+(?:decor|design)|decorating\s+tips|fitness\s+app|daily\s+steps|running\s+miles|running\s+shoes|5k\s+race|personal\s+record|coffee\s+mug|camping\s+cot|facial\s+scrub|sensitive\s+skin|kitchen\s+floor|scrub\s+brush|damp\s+basements?|dehumidifier|primary\s+care\s+doctor|in[- ]network|accepting\s+new\s+patients|urgent\s+care|airport\s+security|tsa\b|liquid\s+carry[- ]on|carry[- ]on\s+size|gift\s+book|for\s+kids|team\s+reading\s+club|book\s+club|set\s+aside\s+\d+\s+minutes|deck\s+of\s+cards|playing\s+cards|prepaid\s+cell\s+phone|cell\s+phone\s+plans?|mobile\s+plans?|5g\s+data|phone\s+carrier|car\s+insurance|health\s+insurance|roasted\s+duck\s+recipes?|cookware\s+pans?)\b/i;
-
-const SOFTWARE_TECH_ANCHOR_RE = /\b(?:repo|repository|git\b|branch|commit|pull\s+request|codebase|script|cli\b|crontab|cron\s+job|sql\b|csv\b|parquet|json\b|yaml\b|html\b|svg\b|pdf\b|docx|pptx|xlsx|endpoint|api\b|server|dockerfile|ci\b|workflow\s+file|markdown|skill\s+directory)\b/i;
-const TECHNICAL_SKILL_ID_RE = /^(?:code-|skill-|git-|cron-|archive-data|restore-data|slide-deck|google-slides|doc-reader|library-catalog|firecrawl|browser-use|ui-craft|duckdb-|data-viz-|technical-seo-|verify-release|research-compendium|diagram-design|qr-code|newsletter-crawler|web-screenshot)/i;
-
-const MARKETING_OR_RESEARCH_SKILL_RE = /^(?:landing-page-cro|research-compendium|pricing-model|model-bakeoff|two-tier-extraction|meeting-signal-pass|meeting-gold-standard|page-layout|make-html|ui-craft|data-viz-audit|slack-scan|supabase-hybrid-connections|compendium-export|firecrawl|repo-dev|code-pr|asi-open-source|system-load|statistical-analysis|excalidraw|tldraw-diagram)/i;
+// Contradictory pure software / web / cloud / networking macro-domain signals (veto physical-engineering skills when NO physical anchor co-occurs).
+const PURE_SOFTWARE_INFRA_RE = /\b(?:css|html|dom\b|flexbox|react\b|vue\b|svelte\b|tailwind|javascript|typescript|python|golang|rust|java\b|c\+\+|npm\b|pnpm\b|yarn\b|webpack|vite\b|nginx|apache|haproxy|kubernetes|k8s\b|docker|terraform|bgp\b|dns\b|http\b|cors\b|graphql|sql\b|postgres|postgresql|mysql|sqlite|supabase|redis|mongodb|sre\b|site\s+reliability|pagerduty|saas\b|aws\b|gcp\b|azure\b|linux\s+server|systemd|kernel\s+logs?|load\s+balancer|reverse\s+proxy|service\s+mesh|wi-?fi\s+mesh|finite\s+state\s+machine|lapack)\b/i;
 
 export interface CandidateDomainMeta {
   id: string;
@@ -1468,100 +1539,91 @@ export interface CandidateDomainMeta {
 }
 
 /**
- * Strictly lexical, catalog-wide FM-4 (domain coherence) + FM-5 (commerce & non-action)
- * precision veto evaluated on non-explicit candidates across ALL catalog skills.
+ * True ONLY when all matched stems (>= 2) collapse into a SINGLE compound-split raw query word
+ * (e.g. "javascript" -> ["javascript","java","script"], "github" -> ["github","git","hub"],
+ * "wi-fi" -> ["wi","fi"], "macos" -> ["macos","mac","os"]). Never fires on query expansions or
+ * multi-word matches because any stem outside that single raw word returns false.
+ */
+function isCompoundSplitSingleWordCollision(cleanedText: string, matchedTerms: readonly string[]): boolean {
+  const normStems = [...new Set(matchedTerms.map(t => t.toLowerCase().trim()).filter(t => t.length >= 2))];
+  if (normStems.length < 2) return false;
+  const rawWords = cleanedText.toLowerCase().match(/[a-z0-9]+(?:[-'][a-z0-9]+)*/g) ?? [];
+  const coveringWords = new Set<string>();
+  for (const s of normStems) {
+    const matchers = rawWords.filter(w => {
+      const flat = w.replace(/[-']/g, '');
+      return flat === s || flat.startsWith(s) || (s.length >= 2 && flat.includes(s));
+    });
+    if (matchers.length === 0) return false; // expansion / non-literal stem -> not a compound-split collision
+    if (matchers.length === 1) coveringWords.add(matchers[0]!);
+    else {
+      // Check if there is a single word that already covers every stem
+      let covered = false;
+      for (const cw of coveringWords) {
+        const flat = cw.replace(/[-']/g, '');
+        if (flat === s || flat.startsWith(s) || flat.includes(s)) { covered = true; break; }
+      }
+      if (!covered) coveringWords.add(matchers[0]!);
+    }
+    if (coveringWords.size > 1) return false;
+  }
+  return coveringWords.size === 1;
+}
+
+/**
+ * Strictly lexical, catalog-wide, zero-memorization FM-4 (positive multi-signal domain-frame
+ * coherence) + FM-5 (domain-agnostic commerce & non-action framing) precision veto.
  */
 export function evaluateCatalogDomainAndCommerceVeto(
   meta: CandidateDomainMeta,
   cleanedText: string,
   opts: {
     explicit: boolean;
-    hasDownstreamExportSibling?: boolean;
+    hasNameOrTriggerHit?: boolean;
+    hasFailureModeMatch?: boolean;
+    matchedTerms?: readonly string[];
   },
 ): { vetoed: boolean; reason?: ApplicabilityVetoReason; matched?: string[] } {
   if (opts.explicit || !cleanedText) return { vetoed: false };
 
-  const idLow = meta.id.toLowerCase();
-  const isHw = HARDWARE_SKILL_ID_RE.test(idLow) || HARDWARE_SKILL_SUMMARY_RE.test(meta.summary);
-  const isTech = TECHNICAL_SKILL_ID_RE.test(idLow);
-
-  // 1. FM-5b: Non-action / out-of-scope framing vetoes workflow activation.
+  // 1. FM-5b: Structural non-action / reported-speech / out-of-scope framing vetoes workflow activation.
   if (hasNonActionFraming(cleanedText)) {
     return { vetoed: true, reason: 'non_action_framing', matched: ['non-action framing'] };
   }
 
-  // 2. FM-5a: Catalog-wide consumer commerce-vs-creation default veto across all skills.
+  // 2. FM-5a: Domain-agnostic consumer commerce-vs-creation veto across all skills.
   if (hasCatalogCommerceIntent(cleanedText)) {
-    // Allow explicit summarization of reviews (non-hardware research skills only) without leaking hardware/authoring/ops skills.
-    const isSummarizeReviews = /^\s*summarize\b/i.test(cleanedText) && idLow === 'research-compendium';
-    if (!isSummarizeReviews) {
-      return { vetoed: true, reason: 'commerce_intent', matched: ['consumer commerce'] };
+    return { vetoed: true, reason: 'commerce_intent', matched: ['consumer commerce'] };
+  }
+
+  // 3. FM-4a (Path A): Positive physical-engineering domain-frame coherence.
+  // Any skill whose own catalog metadata declares physical/mechanical/electrical engineering
+  // requires positive physical-engineering coherence (discipline term, engineering unit, or
+  // verified Check-B failure mode) instead of blacklisting everyday domains.
+  const metaText = `${meta.id.replace(/[-_]+/g, ' ')} ${meta.name} ${meta.summary}`;
+  if (PHYSICAL_ENGINEERING_SKILL_RE.test(metaText) && !opts.hasFailureModeMatch) {
+    const hasPhys = ENGINEERING_UNIT_RE.test(cleanedText) || PHYSICAL_DISCIPLINE_ANCHOR_RE.test(cleanedText);
+    if (!hasPhys) {
+      return {
+        vetoed: true,
+        reason: 'domain_incoherent',
+        matched: [PURE_SOFTWARE_INFRA_RE.test(cleanedText) ? 'software/infra without physical anchor' : 'no physical-engineering domain anchor'],
+      };
     }
   }
 
-  // 3. FM-4a: Physical / hardware engineering skills vs non-physical macro-domains.
-  const hasPhysAnchor = PHYSICAL_ENG_ANCHOR_RE.test(cleanedText);
-  if (isHw && !hasPhysAnchor) {
-    const webCss = DOMAIN_WEB_CSS_RE.test(cleanedText);
-    const netSre = DOMAIN_NET_INFRA_SRE_RE.test(cleanedText);
-    const swDb = DOMAIN_SOFTWARE_PKG_DB_RE.test(cleanedText);
-    const mktPr = DOMAIN_MARKETING_PR_RE.test(cleanedText);
-    const life = DOMAIN_EVERYDAY_LIFE_RE.test(cleanedText);
-    if (webCss || netSre || swDb || mktPr || life) {
-      const reasons: string[] = [];
-      if (webCss) reasons.push('web/css');
-      if (netSre) reasons.push('net/infra/sre');
-      if (swDb) reasons.push('software/pkg/db');
-      if (mktPr) reasons.push('marketing/pr');
-      if (life) reasons.push('everyday/consumer');
-      return { vetoed: true, reason: 'domain_incoherent', matched: reasons };
-    }
+  // 4. FM-4b (Path A): Skill-agnostic single-raw-word incidental collision guard.
+  // When a non-explicit candidate has ZERO name hits, ZERO trigger hits, and ZERO verified
+  // failure-mode matches, compound tokenizer splits (e.g. "javascript" -> 3 stems, "github" -> 3 stems,
+  // "wi-fi" -> 2 stems) must not push a single incidental word past BM25F gates.
+  if (
+    opts.hasNameOrTriggerHit === false
+    && !opts.hasFailureModeMatch
+    && opts.matchedTerms
+    && isCompoundSplitSingleWordCollision(cleanedText, opts.matchedTerms)
+  ) {
+    return { vetoed: true, reason: 'domain_incoherent', matched: ['compound-split single-word collision'] };
   }
-
-  // 4. FM-4b: Everyday consumer/life/medical/travel/cards vs technical/ops/authoring skills.
-  if (DOMAIN_EVERYDAY_LIFE_RE.test(cleanedText) && isTech && !SOFTWARE_TECH_ANCHOR_RE.test(cleanedText)) {
-    return { vetoed: true, reason: 'domain_incoherent', matched: ['everyday/consumer'] };
-  }
-
-  // 5. FM-4c: Specific-technology / domain-exclusivity disambiguation guards.
-  if (idLow.includes('duckdb') && /\b(?:postgresql|postgres|mysql|supabase|mongodb|redis|mssql|oracle)\b/i.test(cleanedText) && !/\b(?:duckdb|parquet|csv)\b/i.test(cleanedText)) {
-    return { vetoed: true, reason: 'domain_incoherent', matched: ['non-duckdb database'] };
-  }
-  if (idLow === 'qr-code' && /\b(?:matrix|decomposition|factorization|lapack|eigenvalue|gram[- ]schmidt|householder|linear\s+algebra)\b/i.test(cleanedText) && !/\b(?:barcode|qr\s+code|scan|png|svg|url)\b/i.test(cleanedText)) {
-    return { vetoed: true, reason: 'domain_incoherent', matched: ['linear algebra matrix'] };
-  }
-  if ((idLow === 'library-catalog-sync' || idLow === 'doc-reader-flow') && (DOMAIN_SOFTWARE_PKG_DB_RE.test(cleanedText) || /\b(?:set\s+aside|reading\s+club|tuesday|calendar\s+invite)\b/i.test(cleanedText))) {
-    return { vetoed: true, reason: 'domain_incoherent', matched: ['software/db or calendar homonym'] };
-  }
-  if (idLow === 'browser-use' && /\b(?:cors|preflight|express|nginx|fastapi|django|middleware|http\s+header)\b/i.test(cleanedText) && !/\b(?:click|navigate|fill\s+form|scrape|automate\s+browser|headless|playwright|screenshot)\b/i.test(cleanedText)) {
-    return { vetoed: true, reason: 'domain_incoherent', matched: ['backend HTTP/CORS coding'] };
-  }
-  if ((idLow === 'archive-data' || idLow === 'restore-data') && /\b(?:slack\s+channel|discord\s+channel|teams\s+channel|cloud\s+object\s+storage\s+pricing)\b/i.test(cleanedText)) {
-    return { vetoed: true, reason: 'domain_incoherent', matched: ['chat channel or cloud pricing'] };
-  }
-  if ((idLow === 'slide-deck' || idLow === 'google-slides-native-build' || idLow === 'slide-craft-tufte') && /\b(?:deck\s+of\s+cards|playing\s+cards|fisher[- ]yates|shuffle\s+algorithm|poker|blackjack)\b/i.test(cleanedText) && !/\b(?:slides?|pptx|presentation|keynote)\b/i.test(cleanedText)) {
-    return { vetoed: true, reason: 'domain_incoherent', matched: ['playing cards homonym'] };
-  }
-  if (idLow === 'ui-craft' && /\b(?:nginx|apache|haproxy|gzip|brotli|cache[- ]control)\b/i.test(cleanedText) && !/\b(?:component|layout|typography|design\s+system|visual\s+polish|redesign)\b/i.test(cleanedText)) {
-    return { vetoed: true, reason: 'domain_incoherent', matched: ['web server compression config'] };
-  }
-  if ((idLow === 'cron-doctor' || idLow === 'cron-retrofit' || idLow === 'cron-script-first') && /\b(?:parse\s+a\s+cron\s+expression|cron\s+expression\s+string|cron\s+parser|human\s+readable\s+text|in\s+(?:javascript|typescript|python|java|go|rust))\b/i.test(cleanedText) && !/\b(?:crontab|cron\s+job|failed\s+run|silent\s+failure|audit|health)\b/i.test(cleanedText)) {
-    return { vetoed: true, reason: 'domain_incoherent', matched: ['cron string parser code'] };
-  }
-  if (idLow === 'git-history-scrub' && /\b(?:git\s+rebase|interactive\s+rebase|squash\s+(?:typo\s+)?commits?)\b/i.test(cleanedText) && !/\b(?:secret|credential|token|api\s+key|password|pii|sensitive|filter[- ]repo|bfg|purge|scrub|leak|large\s+blob|binary)\b/i.test(cleanedText)) {
-    return { vetoed: true, reason: 'domain_incoherent', matched: ['routine rebase/squash'] };
-  }
-  if (idLow === 'diagram-design' && /\b(?:mermaid\s+syntax|escaping\s+quotes\s+error|syntax\s+error|plantuml\s+syntax|graphviz\s+syntax)\b/i.test(cleanedText)) {
-    return { vetoed: true, reason: 'domain_incoherent', matched: ['DSL syntax debugging'] };
-  }
-  if (idLow === 'technical-seo-audit' && !/\b(?:seo\b|canonical|sitemap|robots\.txt|indexab|meta\s+tags?|structured\s+data|json-ld|hreflang|core\s+web\s+vitals|lighthouse|serp|search\s+engine|crawl\s+budget|schema\.org|open\s+graph)\b/i.test(cleanedText) && /\b(?:firecrawl|clean\s+markdown|into\s+(?:clean\s+)?markdown|scrape\s+into)\b/i.test(cleanedText)) {
-    return { vetoed: true, reason: 'domain_incoherent', matched: ['content extraction not SEO'] };
-  }
-  if (opts.hasDownstreamExportSibling && idLow === 'research-compendium' && /\b(?:export|convert)\s+(?:an?\s+|the\s+|my\s+)?(?:already\s+(?:finished|completed|built|generated)|existing)\b/i.test(cleanedText)) {
-    return { vetoed: true, reason: 'domain_incoherent', matched: ['downstream export of finished artifact'] };
-  }
-  // Suppress unused constant lint warning by checking marketing/research helper cleanly if needed.
-  void MARKETING_OR_RESEARCH_SKILL_RE;
 
   return { vetoed: false };
 }

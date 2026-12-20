@@ -396,12 +396,31 @@ function applyDelta(s: SessionState, delta: TurnDelta): SessionState {
   if (delta.active_task !== undefined) {
     const currentRev = s.active_task_rev ?? 0;
     const revMatches = delta.expected_active_task_rev === undefined || delta.expected_active_task_rev === currentRev;
-    if (revMatches) {
-      if (delta.active_task === null) {
+    const incoming = delta.active_task;
+    const diskTask = s.active_task;
+    const sameTaskScope =
+      Boolean(diskTask)
+      && incoming !== null
+      && diskTask!.skill_id === incoming.skill_id
+      && (diskTask!.actor_hash ?? '') === (incoming.actor_hash ?? '');
+    const isMonotonicStopUpgrade =
+      !revMatches
+      && sameTaskScope
+      && incoming !== null
+      && (
+        (incoming.status === 'cancelled' && (diskTask!.status === 'active' || diskTask!.status === 'paused'))
+        || (incoming.status === 'paused' && diskTask!.status === 'active')
+      );
+    if (revMatches || isMonotonicStopUpgrade) {
+      if (incoming === null) {
         delete s.active_task;
         s.active_task_rev = currentRev + 1;
       } else {
-        const cleanTask = sanitizeActiveTask(delta.active_task);
+        const mergedIncoming =
+          isMonotonicStopUpgrade && diskTask?.read_confirmed && !incoming.read_confirmed
+            ? { ...incoming, read_confirmed: true }
+            : incoming;
+        const cleanTask = sanitizeActiveTask(mergedIncoming);
         if (cleanTask) {
           s.active_task = cleanTask;
           s.active_task_rev = currentRev + 1;

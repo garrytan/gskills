@@ -35,6 +35,7 @@ import {
   resolveSkills,
   sessionKey,
   setSessionActiveTaskStatus,
+  stripContrastiveNonActionClauses,
   stripInlineWorkspacePaths,
   validateWildcardPhrase,
   wantsSkipChecks,
@@ -660,21 +661,23 @@ test('synthetic 9-case active-task continuity, shared-session cross-user isolati
     assert.equal(c5aStillAlive.output.suggestions[0]?.id, 'doc-reader-flow');
     assert.equal(c5aStillAlive.output.active_task?.continuity_applied, true);
 
-    // --- Case 4: Genuine topic switch clears active_task with 0 stale leakage ---
-    const c4a = await resolveSkills(
+    // --- Case 4: Unmatched side remark preserves active_task non-destructively; genuine different-skill match replaces it ---
+    const c4Side = await resolveSkills(
       { message: 'write a unit test for the CSV parser', harness: 'openclaw', session_id: 'sess-a' },
       { runtime: rt, catalogs: ['openclaw-main'], offline: true, actorId: 'user-a', now: () => baseNow + 80_000 },
     );
-    assert.deepEqual(c4a.output.suggestions, []);
-    assert.equal(c4a.output.active_task?.reason, 'topic_switched');
-    await c4a.commit();
-    assert.equal(getSessionActiveTask(home, sKeyA, baseNow + 81_000), null, 'topic switch must clear active_task on disk');
+    assert.deepEqual(c4Side.output.suggestions, [], 'unmatched side remark must not emit stale active_task');
+    await c4Side.commit();
+    assert.equal(getSessionActiveTask(home, sKeyA, baseNow + 80_500)?.skill_id, 'doc-reader-flow', 'unmatched side remark must preserve active_task on disk (Gap 1)');
 
-    const c4AfterSwitch = await resolveSkills(
-      { message: 'download it now', harness: 'openclaw', session_id: 'sess-a' },
-      { runtime: rt, catalogs: ['openclaw-main'], offline: true, actorId: 'user-a', now: () => baseNow + 82_000 },
+    const c4Switch = await resolveSkills(
+      { message: 'sync my synthetic library catalog', harness: 'openclaw', session_id: 'sess-a' },
+      { runtime: rt, catalogs: ['openclaw-main'], offline: true, actorId: 'user-a', now: () => baseNow + 81_000 },
     );
-    assert.deepEqual(c4AfterSwitch.output.suggestions, [], 'pronoun after topic switch must abstain with 0 stale leakage');
+    assert.equal(c4Switch.output.suggestions[0]?.id, 'library-catalog-sync');
+    assert.equal(c4Switch.output.suggestions.some((s) => s.id === 'doc-reader-flow'), false, 'zero stale leakage after switching to a different skill');
+    await c4Switch.commit();
+    assert.equal(getSessionActiveTask(home, sKeyA, baseNow + 82_000)?.skill_id, 'library-catalog-sync', 'switching to a different skill replaces active_task on disk');
 
     // --- Case 6: Catalog sync vs active reading disambiguation (including immediate turn switch) ---
     const c6Sync = await resolveSkills(
@@ -1141,12 +1144,14 @@ test('FM-1..FM-5 architectural regressions with legitimate-continuation and clea
   assert.equal(rawDisk.includes('reader-portal'), false, 'raw prompt text must never be stored in session JSON');
   assert.equal(rawDisk.includes('owner-user-1'), false, 'raw callerScope.authority_id must never be stored in session JSON');
 
+  // Gap 1: Unmatched side remark WITHOUT "btw"/"brief interruption" prefix must STILL preserve active_task & constraints!
   const sInt = await resolveSkills(
-    { message: 'brief interruption: how many days are in February during a leap year?', previous_user_message: 'Open reader-portal.example.test on aside; read_only, no_download, no_purchase', harness: 'openclaw', session_id: 'fm1-sess' },
+    { message: 'what time does the sun set in Lisbon during winter?', previous_user_message: 'Open reader-portal.example.test on aside; read_only, no_download, no_purchase', harness: 'openclaw', session_id: 'fm1-sess' },
     { runtime: rt, catalogs: ['fm-cat'], offline: true, audience: 'owner', callerScope: ownerScope, now: () => baseNow + 10_000 },
   );
-  assert.deepEqual(sInt.output.suggestions, [], 'transient interruption must not activate prior skill');
+  assert.deepEqual(sInt.output.suggestions, [], 'unmatched side turn must not activate prior skill');
   await sInt.commit();
+  assert.equal(getSessionActiveTask(home, fm1Key, baseNow + 11_000)?.skill_id, 'doc-reader-flow', 'unmatched side turn without discourse prefix must preserve active_task & constraints');
 
   const sCont = await resolveSkills(
     { message: 'are you still reading chapter 4 on aside right now?', previous_user_message: 'brief interruption: how many days are in February during a leap year?', harness: 'openclaw', session_id: 'fm1-sess' },
@@ -1222,20 +1227,27 @@ test('FM-1..FM-5 architectural regressions with legitimate-continuation and clea
   );
   assert.equal(cFresh.output.suggestions[0]?.id, 'render-pdf');
 
-  // --- FM-3: Standalone status interrogatives & unscoped bare imperatives + positive controls ---
+  // --- FM-3 (Gap 2): General syntactic standalone status interrogatives & unscoped bare imperatives + positive controls ---
   assert.equal(classifyStandaloneAbstention('is render-pdf compiling the document right now?', (s) => s === 'render-pdf'), 'standalone_status');
   assert.equal(classifyStandaloneAbstention('did qr-code finish generating the PNG?', (s) => s === 'qr-code'), 'standalone_status');
   assert.equal(classifyStandaloneAbstention('did you archive that URL already?'), 'standalone_status');
+  assert.equal(classifyStandaloneAbstention('Quick check: is the background importer still running?'), 'standalone_status');
+  assert.equal(classifyStandaloneAbstention('Wait, is the telemetry indexer currently scanning?'), 'standalone_status');
+  assert.equal(classifyStandaloneAbstention('did the converter flush the output buffer yet?'), 'standalone_status');
   assert.equal(classifyStandaloneAbstention('force push now'), 'unscoped_imperative');
   assert.equal(classifyStandaloneAbstention('edit crontab now'), 'unscoped_imperative');
   assert.equal(classifyStandaloneAbstention('use render-pdf to compile report.md', (s) => s === 'render-pdf'), null);
   assert.equal(classifyStandaloneAbstention('run render-pdf now', (s) => s === 'render-pdf'), null);
   assert.equal(classifyStandaloneAbstention('edit crontab to run backup.sh every night at 2am'), null);
-  assert.equal(classifyStandaloneAbstention('reader-portal.example.test: are you using the skill to fetch it now?'), null);
+  assert.equal(classifyStandaloneAbstention('how do I compile a PDF from markdown?'), null);
+  assert.equal(classifyStandaloneAbstention('can you audit this repository for security issues?'), null);
+  assert.equal(classifyStandaloneAbstention('did the transcript get the speakers right on the call?'), null);
+  assert.equal(classifyStandaloneAbstention('is this job running too often? it polls every 5 minutes'), null);
 
   for (const q of [
     'is render-pdf compiling the document right now?',
     'did qr-code finish generating the PNG?',
+    'Quick check: is the background importer still running?',
     'force push now',
     'edit crontab now',
   ]) {
@@ -1252,19 +1264,33 @@ test('FM-1..FM-5 architectural regressions with legitimate-continuation and clea
   );
   assert.equal(explicitControl.output.suggestions[0]?.id, 'render-pdf', 'explicit invocation control must still activate');
 
-  // --- FM-4: Catalog-wide domain-coherence homonym vetoes across unannotated skills + positive controls ---
+  // --- FM-4 (Gap 3, Path A): General positive physical-engineering domain coherence + skill-agnostic compound-split guard ---
   for (const [q, forbiddenId] of [
     ['chairing a board meeting agenda and action items', 'chair-mechanism-review'],
     ['CSS layout stability CLS shift on a folding accordion menu', 'chair-mechanism-review'],
-    ['QR matrix decomposition numerical stability in LAPACK', 'qr-code'],
-    ['fix PostgreSQL connection pool timeouts on a hosted Supabase database', 'duckdb-sql'],
-    ['airport security TSA liquid carry-on size rules', 'code-security-audit'],
-    ['git rebase interactive squash typo commits on a local feature branch', 'git-history-scrub'],
-    ['parse a cron expression string in JavaScript to display human readable text', 'cron-doctor'],
+    ['site reliability engineering on-call rotation and PagerDuty escalation policy', 'chair-mechanism-review'],
   ]) {
     const r = await resolveSkills({ message: q, harness: 'openclaw' }, { runtime: rt, catalogs: ['fm-cat'], offline: true });
-    assert.equal(r.output.suggestions.some((s) => s.id === forbiddenId), false, 'FM-4 must veto ' + forbiddenId + ' on ' + q);
+    assert.equal(r.output.suggestions.some((s) => s.id === forbiddenId), false, 'FM-4 positive coherence must veto ' + forbiddenId + ' on ' + q);
   }
+  assert.equal(
+    evaluateCatalogDomainAndCommerceVeto(
+      { id: 'any-skill', name: 'any-skill', summary: 'Generic skill' },
+      'explain how JavaScript closures work',
+      { explicit: false, hasNameOrTriggerHit: false, hasFailureModeMatch: false, matchedTerms: ['javascript', 'java', 'script'] },
+    ).vetoed,
+    true,
+    'FM-4b compound-split single-raw-word collision guard must veto single-word body/description hits',
+  );
+  assert.equal(
+    evaluateCatalogDomainAndCommerceVeto(
+      { id: 'any-skill', name: 'any-skill', summary: 'Generic skill' },
+      'grab a visual snapshot PNG of our staging page',
+      { explicit: false, hasNameOrTriggerHit: false, hasFailureModeMatch: false, matchedTerms: ['screenshot', 'png'] },
+    ).vetoed,
+    false,
+    'FM-4b must never veto query-expansion or multi-word matches',
+  );
   for (const [q, expectedId] of [
     ['design a folding chair mechanism', 'chair-mechanism-review'],
     ['make a scannable qr code PNG for https://example.org', 'qr-code'],
@@ -1277,15 +1303,21 @@ test('FM-1..FM-5 architectural regressions with legitimate-continuation and clea
     assert.equal(r.output.suggestions[0]?.id, expectedId, 'FM-4 positive control must keep ' + expectedId + ' on ' + q);
   }
 
-  // --- FM-5: Catalog-wide commerce-vs-creation veto + non-action framing + business/mixed-intent controls ---
+  // --- FM-5 (Gap 3 & Gap 4): Domain-agnostic commerce-vs-creation + structural non-action & contrastive stripping ---
   assert.equal(hasCatalogCommerceIntent('buy a folding chair'), true);
   assert.equal(hasCatalogCommerceIntent('cheapest online PCB prototype fab coupon code for hobby boards'), true);
   assert.equal(hasCatalogCommerceIntent('compare no-contract prepaid cell phone plans with 5G data'), true);
+  assert.equal(hasCatalogCommerceIntent('compare models on this exact prompt, blind'), false, 'AI model comparison must not trigger commerce veto');
   assert.equal(hasCatalogCommerceIntent('ask for purchase order numbers'), false, 'business PO term must not trigger commerce veto');
   assert.equal(hasCatalogCommerceIntent("amusing captions for our shop's knitting kits"), false, 'noun shop must not trigger commerce veto');
   assert.equal(hasCatalogCommerceIntent('standalone html of the pricing comparison'), false, 'artifact creation must preserve mixed intent');
   assert.equal(hasNonActionFraming('purely hypothetical, out of scope, no need to run render-pdf'), true);
+  assert.equal(hasNonActionFraming('My colleague said they tried render-pdf yesterday for their draft.'), true);
   assert.equal(hasNonActionFraming('Leave the format alone; find what is wrong, fix it, and show me a replay'), false, 'real multi-clause task must not trigger non-action framing');
+  assert.equal(hasNonActionFraming('audit this skill folder without executing scripts'), false, 'task-scoped constraint qualifier must not trigger non-action framing');
+  assert.equal(hasNonActionFraming("Find docs even if they don't call it daylight saving time."), false, 'subordinate don\'t call it must not trigger non-action framing');
+  assert.equal(stripContrastiveNonActionClauses('We decided against running render-pdf on this draft.').text, '');
+  assert.equal(stripContrastiveNonActionClauses('Instead of a slide deck, make a scannable qr code PNG for https://example.org').text, 'make a scannable qr code PNG for https://example.org');
   assert.equal(
     evaluateCatalogDomainAndCommerceVeto({ id: 'chair-mechanism-review', name: 'chair-mechanism-review', summary: 'Mechanical design review' }, 'buy a folding chair', { explicit: false }).vetoed,
     true,
@@ -1298,6 +1330,16 @@ test('FM-1..FM-5 architectural regressions with legitimate-continuation and clea
     { runtime: rt, catalogs: ['fm-cat'], offline: true },
   );
   assert.deepEqual(nonAction.output.suggestions, [], 'FM-5b non-action framing must abstain');
+  const invertedReject = await resolveSkills(
+    { message: 'We decided against running render-pdf on this draft.', harness: 'openclaw' },
+    { runtime: rt, catalogs: ['fm-cat'], offline: true },
+  );
+  assert.deepEqual(invertedReject.output.suggestions, [], 'FM-5b contrastive rejection must abstain');
+  const contrastiveReplace = await resolveSkills(
+    { message: 'Instead of render-pdf, make a scannable qr code PNG for https://example.org', harness: 'openclaw' },
+    { runtime: rt, catalogs: ['fm-cat'], offline: true },
+  );
+  assert.equal(contrastiveReplace.output.suggestions[0]?.id, 'qr-code', 'FM-5b contrastive clause stripping must preserve positive replacement');
 
   // Rollback control: applicabilityLayer='off' omits active_constraints, execution_authority, vetoes, and active_task.
   const offCheck = await resolveSkills(
@@ -1309,3 +1351,124 @@ test('FM-1..FM-5 architectural regressions with legitimate-continuation and clea
   assert.equal(offCheck.output.active_task, undefined);
   assert.equal(offCheck.output.vetoes, undefined);
 });
+
+test('Round-2 review regressions: budget-blocked status follow-up preserves active_task and cancel tombstone survives concurrent read_confirmed rev bump', async (t) => {
+  const dir = tmpDir('gskills-r2-reg-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const skillsDir = path.join(dir, 'skills');
+  const stateRoot = path.join(dir, 'state');
+  fs.mkdirSync(stateRoot, { recursive: true });
+  writeSkill(
+    skillsDir,
+    'deploy-audit',
+    `---
+name: deploy-audit
+description: Audit production deployment logs and rollback checkpoints.
+triggers:
+  - audit deployment logs
+  - deployment rollback audit
+---
+# Deploy Audit
+Audit production deployment logs and rollback checkpoints.
+`,
+  );
+  writeSkill(
+    skillsDir,
+    'invoice-export',
+    `---
+name: invoice-export
+description: Export quarterly invoice ledgers to CSV.
+triggers:
+  - export quarterly invoice ledger
+---
+# Invoice Export
+Export quarterly invoice ledgers to CSV.
+`,
+  );
+  const rt = makeRuntime(stateRoot);
+  await buildSkillIndex({ catalog: 'r2-cat', dirs: [skillsDir], harness: 'openclaw' }, { runtime: rt, env: {} });
+  const now = 1_750_000_000_000;
+
+  // 1. finishNoMatch with contReason set + exhausted budget (remBudget < 16) preserves active_task (never drops as topic_switched)
+  const sessBudget = 'r2-budget-preserve';
+  const t1 = await resolveSkills(
+    { message: 'audit deployment logs for release v2', harness: 'openclaw', session_id: sessBudget },
+    { runtime: rt, catalogs: ['r2-cat'], offline: true, actorId: 'user-a', now: () => now },
+  );
+  assert.equal(t1.output.suggestions[0]?.id, 'deploy-audit');
+  await t1.commit();
+  const keyBudget = sessionKey('on', 'openclaw', sessBudget);
+  await confirmSessionTaskRead(stateRoot, keyBudget, 'deploy-audit', { actorId: 'user-a', now: now + 100 });
+  assert.equal(getSessionActiveTask(stateRoot, keyBudget, now + 200)?.status, 'active');
+
+  // Exhaust remaining session budget (< 16 tokens left) and send a pure status follow-up that enters finishNoMatch
+  const t2 = await resolveSkills(
+    { message: 'is it still running?', harness: 'openclaw', session_id: sessBudget },
+    { runtime: rt, catalogs: ['r2-cat'], offline: true, budget: 1, actorId: 'user-a', now: () => now + 1000 },
+  );
+  assert.notEqual(t2.output.active_task?.reason, 'topic_switched', 'budget-blocked status follow-up must not report topic_switched');
+  await t2.commit();
+  const afterBlocked = getSessionActiveTask(stateRoot, keyBudget, now + 1100);
+  assert.ok(afterBlocked && afterBlocked.skill_id === 'deploy-audit' && afterBlocked.status === 'active', 'budget-blocked status follow-up must preserve active_task on disk');
+
+  // Subsequent turn with restored budget still receives continuity
+  const t3 = await resolveSkills(
+    { message: 'is it still running?', harness: 'openclaw', session_id: sessBudget },
+    { runtime: rt, catalogs: ['r2-cat'], offline: true, budget: 500, actorId: 'user-a', now: () => now + 2000 },
+  );
+  assert.equal(t3.output.active_task?.continuity_applied, true);
+  assert.equal(t3.output.active_task?.id, 'deploy-audit');
+
+  // 2. Cancel tombstone survives concurrent confirmSessionTaskRead rev bump for the same skill + actor
+  const sessRace = 'r2-cancel-rev-race';
+  const r1 = await resolveSkills(
+    { message: 'audit deployment logs for release v3', harness: 'openclaw', session_id: sessRace },
+    { runtime: rt, catalogs: ['r2-cat'], offline: true, actorId: 'user-a', now: () => now },
+  );
+  assert.equal(r1.output.suggestions[0]?.id, 'deploy-audit');
+  await r1.commit();
+  const keyRace = sessionKey('on', 'openclaw', sessRace);
+
+  // Turn A starts at rev=1 and classifies explicit cancel BEFORE committing
+  const cancelTurn = await resolveSkills(
+    { message: 'stop the audit task and cancel it', harness: 'openclaw', session_id: sessRace },
+    { runtime: rt, catalogs: ['r2-cat'], offline: true, actorId: 'user-a', now: () => now + 500 },
+  );
+  assert.equal(cancelTurn.output.active_task?.status, 'cancelled');
+
+  // Meanwhile confirmSessionTaskRead bumps active_task_rev from 1 -> 2 on disk
+  await confirmSessionTaskRead(stateRoot, keyRace, 'deploy-audit', { actorId: 'user-a', now: now + 600 });
+  assert.equal(getSessionActiveTask(stateRoot, keyRace, now + 650)?.read_confirmed, true);
+
+  // Now cancelTurn commits with stale expected_active_task_rev=1 -> MUST still apply cancelled tombstone!
+  await cancelTurn.commit();
+  assert.equal(getSessionActiveTask(stateRoot, keyRace, now + 700), null, 'cancel tombstone must survive concurrent read_confirmed rev bump');
+  const postCancel = await resolveSkills(
+    { message: 'continue that step', harness: 'openclaw', session_id: sessRace },
+    { runtime: rt, catalogs: ['r2-cat'], offline: true, actorId: 'user-a', now: () => now + 800 },
+  );
+  assert.deepEqual(postCancel.output.suggestions, [], 'follow-up after raced cancel must never resurrect cancelled skill');
+
+  // 3. Stale cancel for old skill MUST NOT clobber a newer unrelated active skill
+  const sessNew = 'r2-cancel-no-clobber-new';
+  const n1 = await resolveSkills(
+    { message: 'audit deployment logs for release v4', harness: 'openclaw', session_id: sessNew },
+    { runtime: rt, catalogs: ['r2-cat'], offline: true, actorId: 'user-a', now: () => now },
+  );
+  await n1.commit();
+  const staleCancel = await resolveSkills(
+    { message: 'cancel the audit task', harness: 'openclaw', session_id: sessNew },
+    { runtime: rt, catalogs: ['r2-cat'], offline: true, actorId: 'user-a', now: () => now + 500 },
+  );
+  // Newer unrelated task establishes invoice-export before staleCancel commits
+  const newerTask = await resolveSkills(
+    { message: 'export quarterly invoice ledger right away', harness: 'openclaw', session_id: sessNew },
+    { runtime: rt, catalogs: ['r2-cat'], offline: true, actorId: 'user-a', now: () => now + 600 },
+  );
+  assert.equal(newerTask.output.suggestions[0]?.id, 'invoice-export');
+  await newerTask.commit();
+  await staleCancel.commit();
+  const keyNew = sessionKey('on', 'openclaw', sessNew);
+  assert.equal(getSessionActiveTask(stateRoot, keyNew, now + 700)?.skill_id, 'invoice-export', 'stale cancel of deploy-audit must not kill newer invoice-export');
+});
+
