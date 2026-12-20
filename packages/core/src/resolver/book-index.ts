@@ -20,6 +20,7 @@ import { dirname, join, resolve } from 'node:path';
 import { gskillsStateRoot, type HostRuntimeData } from '../host.js';
 import {
   BLOCK_TOKEN_CAP,
+  LESSON_CITE_FOOTER,
   estimateTokens,
   loadLine,
   renderBlock,
@@ -134,6 +135,8 @@ export interface CatalogSkillInfo {
   readonly namesOnly: boolean;
   readonly aud?: 1;
   readonly dep?: 1;
+  readonly rev?: string;
+  readonly vaulted?: boolean;
   readonly hasComposes?: boolean;
   readonly catalogIndex?: number;
   readonly readerIndex?: number;
@@ -713,8 +716,10 @@ export function matchBookIndex(
       id: targetSkill.id,
       name: targetSkill.name,
       summary,
-      ...(targetSkill.path ? { path: targetSkill.path } : {}),
+      ...(!targetSkill.vaulted && targetSkill.path ? { path: targetSkill.path } : {}),
       namesOnly: targetSkill.namesOnly,
+      ...(targetSkill.rev ? { rev: targetSkill.rev } : {}),
+      ...(targetSkill.vaulted ? { vaulted: true } : {}),
     };
 
     const candidate: BookSurfacingMatch = {
@@ -845,6 +850,7 @@ function openCatalogsAndLookupSkills(
           const m = reader.meta(doc);
           if (m.dep) continue;
           if (audience === 'others' && m.aud) continue;
+          let lDec: LessonBoundaryDecision | null = null;
           if (m.les) {
             const revSnap = lessonBoundaryOpts?.revocations ?? loadRevocationStore(stateRoot, {
               path: lessonBoundaryOpts?.callerScope?.revocations_path,
@@ -852,7 +858,7 @@ function openCatalogsAndLookupSkills(
               authorityId: lessonBoundaryOpts?.callerScope?.authority_id,
               now: lessonBoundaryOpts?.now,
             });
-            const lDec = evaluateLessonBoundary(m, {
+            lDec = evaluateLessonBoundary(m, {
               callerScope: lessonBoundaryOpts?.callerScope,
               audience,
               revocations: revSnap,
@@ -868,15 +874,19 @@ function openCatalogsAndLookupSkills(
             }
           }
           const displayId = displayPluginSkillId(m);
+          const lessonRev = lDec && lDec.allow && lDec.isLesson ? lDec.rev : undefined;
+          const isVaultedLesson = Boolean(lDec && lDec.allow && lDec.isLesson && lDec.vaulted);
           if (!found.has(probeId)) {
             found.set(probeId, {
               id: displayId,
               name: m.name,
               summary: m.summary,
-              ...(m.path ? { path: m.path } : {}),
+              ...(!isVaultedLesson && m.path ? { path: m.path } : {}),
               catalog,
               namesOnly,
               ...(m.aud ? { aud: m.aud } : {}),
+              ...(lessonRev ? { rev: lessonRev } : {}),
+              ...(isVaultedLesson ? { vaulted: true } : {}),
               ...(m.cmp?.length ? { hasComposes: true } : {}),
               readerIndex,
               docIndex: doc,
@@ -1192,7 +1202,7 @@ export function applyBookIndexSurfacing(
       summary: namesOnly ? '' : match.line.summary,
       reason: `book-index: ${cleanTextForBlock(match.book.title, 64)}`,
       match_strength: emittedStrength,
-      ...(match.line.path ? { path: match.line.path } : {}),
+      ...(!match.targetSkill.vaulted && match.line.path ? { path: match.line.path } : {}),
       catalog: match.targetSkill.catalog,
       ...(extraComposedFor?.length ? { composed_for: extraComposedFor } : {}),
     });
@@ -1371,6 +1381,8 @@ export function applyBookIndexSurfacing(
       const primaryWithBookSummary: BlockLine = {
         ...group.primary,
         summary: group.primary.namesOnly ? '' : match.line.summary,
+        ...(match.line.rev && !group.primary.rev ? { rev: match.line.rev } : {}),
+        ...(match.line.vaulted ? { vaulted: true, path: undefined } : {}),
       };
       const bookGroup = { ...group, primary: primaryWithBookSummary };
       const groupReports = exp.groupReports.map(gr => ({
@@ -1422,12 +1434,24 @@ export function applyBookIndexSurfacing(
           const candidateLines = [bookGroup.primary, ...newReq, ...(includeOpt ? newOpt : [])];
           const hasRequiredChild = bookGroup.requiredChildren.length > 0;
           const hasIncomplete = Boolean(bookGroup.primary.incompleteRequired);
-          const loadParts = [baseLoad];
-          if (hasRequiredChild && !baseLoad.includes('Load required composed skills alongside their parent before acting.')) {
+          const hasVaultedAdded = candidateLines.some(l => Boolean(l.vaulted));
+          const hasLessonAdded = candidateLines.some(l => Boolean(l.rev));
+          const effectiveBaseLoad = hasVaultedAdded
+            ? loadLine(params.harness, params.loadHint, {
+                pathRouted: params.pathRouted,
+                hasVaultedLesson: true,
+                hasPathSkill: out.suggestions.some(s => Boolean(s.path)) || candidateLines.some(l => Boolean(l.path) && !l.vaulted),
+              })
+            : baseLoad;
+          const loadParts = [effectiveBaseLoad];
+          if (hasRequiredChild && !effectiveBaseLoad.includes('Load required composed skills alongside their parent before acting.')) {
             loadParts.push('Load required composed skills alongside their parent before acting.');
           }
-          if (hasIncomplete && !baseLoad.includes('Do not execute normative steps of an incomplete skill until its required dependency is loaded or installed.')) {
+          if (hasIncomplete && !effectiveBaseLoad.includes('Do not execute normative steps of an incomplete skill until its required dependency is loaded or installed.')) {
             loadParts.push('Do not execute normative steps of an incomplete skill until its required dependency is loaded or installed.');
+          }
+          if (hasLessonAdded && !effectiveBaseLoad.includes(LESSON_CITE_FOOTER)) {
+            loadParts.push(LESSON_CITE_FOOTER);
           }
           const renderedRows = candidateLines.map(l => suggestionLine(l, params.harness, undefined, lineOpts));
           const combined = [
@@ -1485,7 +1509,7 @@ export function applyBookIndexSurfacing(
             summary: line.namesOnly ? '' : cm.meta.summary,
             reason: `composed (${mode}) by ${parents.join(', ')}`,
             match_strength: 'composed',
-            ...(cm.meta.path ? { path: cm.meta.path } : {}),
+            ...(!line.vaulted && cm.meta.path ? { path: cm.meta.path } : {}),
             catalog: cm.catalog,
             composed_for: parents,
             compose_mode: mode,
@@ -1527,11 +1551,21 @@ export function applyBookIndexSurfacing(
         const blockLines = out.block.split('\n');
         const closeIdx = blockLines.lastIndexOf('</relevant_skills>');
         if (closeIdx < 2) return { output: out, pending };
-        const existingLoad = blockLines[closeIdx - 1] ?? loadLine(params.harness, params.loadHint, { pathRouted: params.pathRouted });
+        let mergedLoad = blockLines[closeIdx - 1] ?? loadLine(params.harness, params.loadHint, { pathRouted: params.pathRouted });
+        if (match.line.vaulted) {
+          mergedLoad = loadLine(params.harness, params.loadHint, {
+            pathRouted: params.pathRouted,
+            hasVaultedLesson: true,
+            hasPathSkill: out.suggestions.some(s => Boolean(s.path)),
+          });
+        }
+        if (match.line.rev && !mergedLoad.includes(LESSON_CITE_FOOTER)) {
+          mergedLoad = `${mergedLoad} ${LESSON_CITE_FOOTER}`;
+        }
         const combined = [
           ...blockLines.slice(0, closeIdx - 1),
           renderedRow,
-          existingLoad,
+          mergedLoad,
           '</relevant_skills>',
         ].join('\n');
         const tokens = estimateTokens(combined);

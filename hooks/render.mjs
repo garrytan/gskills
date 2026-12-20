@@ -4,12 +4,13 @@
 // renders pins on Claude Code and Codex itself.
 import fs from 'node:fs';
 import path from 'node:path';
-import {
-  evaluateLessonBoundary,
-  isPathWithinVault,
-  loadRevocationStore,
-  readLessonMetaForSkillDir,
-} from '../lib/core/resolver.js';
+
+let lessonCore = null;
+try {
+  lessonCore = await import('../lib/core/resolver.js');
+} catch {
+  lessonCore = null;
+}
 
 export const PIN_BLOCK_TOKEN_CAP = 600;
 export const estimateTokens = (s) => Math.ceil(s.length / 4);
@@ -53,8 +54,8 @@ function present(state, list, disabledSet = null, opts = null) {
   const stateRoot = opts?.stateRoot ?? state?.resolver_state_root ?? (state?.skills_dir ? path.dirname(state.skills_dir) : undefined);
   let revSnap = opts?.revocations ?? undefined;
   const getRev = () => {
-    if (!revSnap && stateRoot) {
-      revSnap = loadRevocationStore(stateRoot, {
+    if (!revSnap && stateRoot && lessonCore) {
+      revSnap = lessonCore.loadRevocationStore(stateRoot, {
         path: opts?.callerScope?.revocations_path,
         maxAgeS: opts?.callerScope?.revocations_max_age_s,
         authorityId: opts?.callerScope?.authority_id,
@@ -73,12 +74,23 @@ function present(state, list, disabledSet = null, opts = null) {
     } catch { return false; }
     // Fast path for non-lesson skills: only inspect provenance.json if present or inside lessons/vault/.
     const provPath = path.join(skillDir, 'provenance.json');
-    const inVault = Boolean(stateRoot && isPathWithinVault(skillDir, stateRoot));
+    const inVault = lessonCore
+      ? Boolean(stateRoot && lessonCore.isPathWithinVault(skillDir, stateRoot))
+      : path.normalize(skillDir).split(path.sep).join('/').includes('/lessons/vault');
     if (!inVault && !fs.existsSync(provPath)) return true;
-    const les = readLessonMetaForSkillDir(skillDir, { stateRoot, skipDigestCheck: true });
+    if (!lessonCore) {
+      if (inVault) return false;
+      try {
+        const parsed = JSON.parse(fs.readFileSync(provPath, 'utf8'));
+        return !(parsed && typeof parsed === 'object' && parsed.lesson !== undefined);
+      } catch {
+        return false;
+      }
+    }
+    const les = lessonCore.readLessonMetaForSkillDir(skillDir, { stateRoot, skipDigestCheck: true });
     if (!les) return true;
     // Fail closed for lessons in pins / session-start briefs unless explicitly authorized by callerScope + valid revocations.
-    const decision = evaluateLessonBoundary(
+    const decision = lessonCore.evaluateLessonBoundary(
       { id: s.id || s.name, path: skillMd, les },
       { callerScope: opts?.callerScope, revocations: getRev(), audience: opts?.audience },
     );

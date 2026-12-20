@@ -311,11 +311,45 @@ describe('gskills lesson operator lifecycle, OpenClaw vault mediation, Surface 6
       await hUnrestricted.close();
     }
 
-    // B. Isolated workspaceOnly agent (vault outside wsAcme) -> OS isolation is TRUE -> vaulted lesson resolves & reads cleanly!
+    // B0. Non-sandboxed workspaceOnly / read-denied agents still cannot establish OS vault isolation (fail closed)
+    const vaultRoot = path.join(gskillsHome, 'lessons', 'vault');
+    expect(mod.isVaultOsIsolated('ws-only', { agents: { list: [{ id: 'ws-only', workspace: wsAcme, tools: { fs: { workspaceOnly: true } } }] } }, { workspaceDir: wsAcme }, vaultRoot)).toBe(false);
+    expect(mod.isVaultOsIsolated('read-deny', { agents: { list: [{ id: 'read-deny', workspace: wsAcme, tools: { deny: ['read'] } }] } }, { workspaceDir: wsAcme }, vaultRoot)).toBe(false);
+    expect(mod.isVaultOsIsolated('sb-host-bind', { agents: { list: [{ id: 'sb-host-bind', workspace: wsAcme, sandbox: { mode: 'all', docker: { binds: [gskillsHome + ':/mnt/gskills:ro'] } } }] } }, { workspaceDir: wsAcme }, vaultRoot)).toBe(false);
+    expect(mod.isVaultOsIsolated('sb-host-ws', { agents: { list: [{ id: 'sb-host-ws', workspace: wsAcme, sandbox: { mode: 'all', workspaceAccess: 'host' } }] } }, { workspaceDir: wsAcme }, vaultRoot)).toBe(false);
+    expect(mod.isVaultOsIsolated('iso-agent', { agents: { list: [{ id: 'iso-agent', workspace: wsAcme, sandbox: { mode: 'all' } }] } }, { workspaceDir: wsAcme }, vaultRoot)).toBe(true);
+
+    const hWsOnly = mod.createPluginHandlers({
+      openclawConfig: {
+        agents: {
+          list: [{ id: 'ws-only', workspace: wsAcme, tools: { fs: { workspaceOnly: true } } }],
+        },
+      },
+      env,
+      preWarm: false,
+    });
+    try {
+      const rWsPrompt = await hWsOnly.beforePromptBuild(
+        { currentUserMessage: 'implement webhook replay deduplication idempotency keys' },
+        { agentId: 'ws-only', workspaceDir: wsAcme, sessionId: 's-ws-only', oneShotCliRun: true },
+      );
+      expect(rWsPrompt?.appendContext ?? '').not.toContain('webhook-replay-guard');
+      const rWsRead = await hWsOnly.executeGskillsRead(
+        { id: 'webhook-replay-guard' },
+        { agentId: 'ws-only', workspaceDir: wsAcme, sessionId: 's-ws-only', oneShotCliRun: true },
+      );
+      expect(rWsRead.isError).toBe(true);
+      expect(rWsRead.details.side_effects).toBe('none');
+      expect(rWsRead.details.retry).toBe('none');
+    } finally {
+      await hWsOnly.close();
+    }
+
+    // B. Verified OS-sandboxed agent (sandbox.mode: 'all', vault outside wsAcme) -> vaulted lesson resolves & reads cleanly!
     const hIsolated = mod.createPluginHandlers({
       openclawConfig: {
         agents: {
-          list: [{ id: 'iso-agent', workspace: wsAcme, tools: { fs: { workspaceOnly: true } } }],
+          list: [{ id: 'iso-agent', workspace: wsAcme, sandbox: { mode: 'all' } }],
         },
       },
       env,

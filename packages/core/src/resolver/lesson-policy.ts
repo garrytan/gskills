@@ -110,6 +110,7 @@ export interface RevocationDigestRecord {
   revoked_at: string;
   reason?: string;
   policy_gen: number;
+  lesson_id?: string;
 }
 
 export interface RevocationStoreDoc {
@@ -288,7 +289,9 @@ export const lessonVaultCatalogName = (tenantId: string): string => {
       suggestion: 'Pass a lowercase tenant slug matching ^[a-z0-9][a-z0-9._-]{1,63}$.',
     });
   }
-  return 'lesson-vault-' + tenantId.replace(/[^a-z0-9_-]/g, '-');
+  const slug = tenantId.replace(/[^a-z0-9-]/g, '-').slice(0, 32).replace(/-+$/g, '') || 't';
+  const digest = createHash('sha256').update(tenantId, 'utf8').digest('hex').slice(0, 12);
+  return `lesson-vault-${slug}-${digest}`;
 };
 
 export function resolveEffectiveCatalogsWithVault(
@@ -675,10 +678,12 @@ function validateRevocationDoc(raw: unknown): RevocationStoreDoc | null {
     if (typeof rec.revoked_at !== 'string' || !Number.isFinite(Date.parse(rec.revoked_at))) return null;
     if (!Number.isInteger(rec.policy_gen) || (rec.policy_gen as number) < 0) return null;
     if (rec.reason !== undefined && typeof rec.reason !== 'string') return null;
+    if (rec.lesson_id !== undefined && !isValidLessonId(rec.lesson_id)) return null;
     revokedDigests[k] = {
       revoked_at: rec.revoked_at,
       ...(rec.reason !== undefined ? { reason: rec.reason.slice(0, 256) } : {}),
       policy_gen: rec.policy_gen as number,
+      ...(rec.lesson_id !== undefined ? { lesson_id: rec.lesson_id } : {}),
     };
   }
 
@@ -823,7 +828,18 @@ export function loadRevocationStore(
     };
   }
 
-  if (hwm && doc.policy_gen < hwm.min_policy_gen) {
+  if (!hwm) {
+    return {
+      status: 'rollback_detected',
+      path: revFile,
+      policyGenPath: hwmFile,
+      doc,
+      policyGen: doc.policy_gen,
+      reason: 'policy_gen_missing',
+    };
+  }
+
+  if (doc.policy_gen < hwm.min_policy_gen) {
     return {
       status: 'rollback_detected',
       path: revFile,
@@ -841,7 +857,7 @@ export function loadRevocationStore(
     policyGenPath: hwmFile,
     doc,
     policyGen: doc.policy_gen,
-    hwmPolicyGen: hwm ? hwm.min_policy_gen : doc.policy_gen,
+    hwmPolicyGen: hwm.min_policy_gen,
   };
   return evaluateRevocationStaleness(base, nowMs, opts.maxAgeS);
 }
@@ -869,22 +885,51 @@ export function createRevocationWatcher(
   const hwmFile = opts.path ? join(dirname(revFile), POLICY_GEN_FILENAME) : policyGenPath(stateRoot);
   let cachedKey: string | null = null;
   let cachedBase: RevocationSnapshot | null = null;
+  let observedMaxGen = 0;
 
   return {
     current(nowMs = Date.now(), maxAgeSOverride?: number): RevocationSnapshot {
       const key = `${statKeyOf(revFile)}|${statKeyOf(hwmFile)}`;
-      if (cachedBase === null || cachedKey !== key) {
-        const fresh = loadRevocationStore(stateRoot, {
+      if (cachedBase === null || cachedKey !== key || (cachedBase.status !== 'ok' && cachedBase.status !== 'unconfigured')) {
+        const loaded = loadRevocationStore(stateRoot, {
           path: opts.path,
           authorityId: opts.authorityId,
           now: () => nowMs,
           maxAgeS: maxAgeSOverride,
         });
+        let effective: RevocationSnapshot = loaded;
+        if (observedMaxGen > 0) {
+          if (loaded.status === 'unconfigured') {
+            effective = {
+              status: 'rollback_detected',
+              path: revFile,
+              policyGenPath: hwmFile,
+              hwmPolicyGen: observedMaxGen,
+              reason: 'revocations_deleted_in_process',
+            };
+          } else if (
+            (loaded.status === 'ok' || loaded.status === 'stale') &&
+            loaded.doc &&
+            loaded.doc.policy_gen < observedMaxGen
+          ) {
+            effective = {
+              status: 'rollback_detected',
+              path: revFile,
+              policyGenPath: hwmFile,
+              doc: loaded.doc,
+              policyGen: loaded.doc.policy_gen,
+              hwmPolicyGen: Math.max(loaded.hwmPolicyGen ?? 0, observedMaxGen),
+              reason: 'policy_gen_rollback_in_process',
+            };
+          }
+        }
+        const seenGen = Math.max(loaded.policyGen ?? 0, loaded.hwmPolicyGen ?? 0);
+        if (seenGen > observedMaxGen) observedMaxGen = seenGen;
         cachedKey = key;
-        cachedBase = fresh.status === 'stale' && fresh.doc
-          ? { ...fresh, status: 'ok', reason: undefined }
-          : fresh;
-        return fresh;
+        cachedBase = effective.status === 'stale' && effective.doc
+          ? { ...effective, status: 'ok', reason: undefined }
+          : effective;
+        return effective;
       }
       return evaluateRevocationStaleness(cachedBase, nowMs, maxAgeSOverride);
     },
@@ -1072,8 +1117,18 @@ export async function revokeLesson(
           revoked_at: nowIso,
           ...(opts.reason ? { reason: opts.reason.slice(0, 256) } : {}),
           policy_gen: nextGen,
+          lesson_id: lessonId,
         };
       } else {
+        const prev = doc.revoked_lessons[lessonId];
+        if (prev?.revisions) {
+          for (const sha of prev.revisions) {
+            const dRec = doc.revoked_digests[sha];
+            if (dRec && !dRec.lesson_id) {
+              doc.revoked_digests[sha] = { ...dRec, lesson_id: lessonId };
+            }
+          }
+        }
         doc.revoked_lessons[lessonId] = {
           revoked_at: nowIso,
           ...(opts.reason ? { reason: opts.reason.slice(0, 256) } : {}),
@@ -1117,12 +1172,20 @@ export async function unrevokeLesson(
           else doc.revoked_lessons[lessonId] = { ...existing, revisions: rest, policy_gen: nextGen, revoked_at: nowIso };
           removed = true;
         }
-      } else if (existing) {
-        if (existing.revisions) {
-          for (const sha of existing.revisions) delete doc.revoked_digests[sha];
+      } else {
+        if (existing) {
+          if (existing.revisions) {
+            for (const sha of existing.revisions) delete doc.revoked_digests[sha];
+          }
+          delete doc.revoked_lessons[lessonId];
+          removed = true;
         }
-        delete doc.revoked_lessons[lessonId];
-        removed = true;
+        for (const [sha, dRec] of Object.entries(doc.revoked_digests)) {
+          if (dRec.lesson_id === lessonId) {
+            delete doc.revoked_digests[sha];
+            removed = true;
+          }
+        }
       }
       return doc;
     },
