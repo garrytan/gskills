@@ -68,6 +68,7 @@
  */
 import { readFileSync, statSync } from 'node:fs';
 import { isAbsolute, resolve, sep } from 'node:path';
+import type { ApplicabilityMode } from './applicability.js';
 import { estimateTokens, HARNESSES } from './block.js';
 import { ResolverError } from './errors.js';
 import { EXCLUDE_MAX, MATCH_STRENGTHS, type MatchStrength, TOP_GATE_DEFAULT, TOP_GATE_MAX, TOP_K_MAX } from './limits.js';
@@ -103,11 +104,20 @@ export interface ComposeSettings {
   invalid: string | null;
 }
 
+export interface ApplicabilitySettings {
+  mode: ApplicabilityMode;
+  source: 'cli' | 'env' | 'per_harness' | 'global' | 'default';
+  invalid: string | null;
+  invalidKey?: string;
+  fix?: string;
+}
+
 export interface ResolverSettings {
   sessionTokenBudget: number;
   autoRebuild: boolean;
   router: RouterSettings;
   compose: ComposeSettings;
+  applicability: ApplicabilitySettings;
 }
 
 export const ROUTER_TIMEOUT_MS_MIN = 200;
@@ -296,11 +306,95 @@ export function composeSettings(section: Record<string, unknown>, harness?: stri
   }
 }
 
+/**
+ * Resolve applicability_layer setting with strict precedence:
+ *   CLI --applicability on|off
+ *   > GSKILLS_APPLICABILITY_LAYER / GBRAIN_APPLICABILITY_LAYER
+ *   > skills.resolver.per_harness.<harness>.applicability_layer
+ *   > skills.resolver.applicability_layer
+ *   > "on"
+ *
+ * Never throws on its own: invalid values return `mode: 'off'` with `invalid` + `fix`
+ * so live hooks degrade safely to v4-only + log `skill_resolver_config_invalid`,
+ * while CLI/doctor/strict callers call `assertValidApplicabilitySettings()`.
+ */
+export function applicabilitySettings(
+  section: Record<string, unknown>,
+  env: NodeJS.ProcessEnv = process.env,
+  harness?: string,
+  cliOverride?: unknown,
+): ApplicabilitySettings {
+  const checkVal = (
+    raw: unknown,
+    source: ApplicabilitySettings['source'],
+    key: string,
+    fix: string,
+  ): ApplicabilitySettings => {
+    if (raw === 'on' || raw === 'off') return { mode: raw, source, invalid: null };
+    return {
+      mode: 'off',
+      source,
+      invalid: `${key} must be "on" or "off" (got ${JSON.stringify(raw)}).`,
+      invalidKey: key,
+      fix,
+    };
+  };
+
+  if (cliOverride !== undefined) {
+    return checkVal(cliOverride, 'cli', '--applicability', 'Pass --applicability on or --applicability off.');
+  }
+
+  const gskillsEnv = env.GSKILLS_APPLICABILITY_LAYER;
+  if (gskillsEnv !== undefined && gskillsEnv !== '') {
+    return checkVal(
+      gskillsEnv.trim(),
+      'env',
+      'GSKILLS_APPLICABILITY_LAYER',
+      'Set GSKILLS_APPLICABILITY_LAYER=on or GSKILLS_APPLICABILITY_LAYER=off (or unset GSKILLS_APPLICABILITY_LAYER).',
+    );
+  }
+  const gbrainEnv = env.GBRAIN_APPLICABILITY_LAYER;
+  if (gbrainEnv !== undefined && gbrainEnv !== '') {
+    return checkVal(
+      gbrainEnv.trim(),
+      'env',
+      'GBRAIN_APPLICABILITY_LAYER',
+      'Set GBRAIN_APPLICABILITY_LAYER=on or GBRAIN_APPLICABILITY_LAYER=off (or unset GBRAIN_APPLICABILITY_LAYER).',
+    );
+  }
+
+  const per = section.per_harness;
+  const mine = harness && per && typeof per === 'object' && !Array.isArray(per)
+    ? (per as Record<string, unknown>)[harness]
+    : undefined;
+  const rec = mine && typeof mine === 'object' && !Array.isArray(mine) ? (mine as Record<string, unknown>) : null;
+  if (rec && Object.hasOwn(rec, 'applicability_layer') && rec.applicability_layer !== undefined) {
+    const key = `skills.resolver.per_harness.${harness}.applicability_layer`;
+    return checkVal(rec.applicability_layer, 'per_harness', key, `Set ${key} to "on" or "off" in config.json (or remove it).`);
+  }
+  if (Object.hasOwn(section, 'applicability_layer') && section.applicability_layer !== undefined) {
+    const key = 'skills.resolver.applicability_layer';
+    return checkVal(section.applicability_layer, 'global', key, `Set ${key} to "on" or "off" in config.json (or remove it).`);
+  }
+  return { mode: 'on', source: 'default', invalid: null };
+}
+
+export function assertValidApplicabilitySettings(settings: ApplicabilitySettings): void {
+  if (!settings.invalid) return;
+  throw new ResolverError(
+    'skill_resolver_config_invalid',
+    settings.invalid,
+    { suggestion: settings.fix ?? 'Set applicability_layer to "on" or "off" in config.json or unset the environment override.' },
+    ...(settings.invalidKey ? [{ key: settings.invalidKey }] : []),
+  );
+}
+
 export function readResolverSettings(
   configFile: string,
   env: NodeJS.ProcessEnv = process.env,
   harness?: string,
   composeHarness?: string,
+  cliApplicability?: unknown,
 ): ResolverSettings {
   const section = readResolverSection(configFile);
   const budget = section.session_token_budget === undefined ? DEFAULT_SESSION_TOKEN_BUDGET
@@ -311,6 +405,7 @@ export function readResolverSettings(
     autoRebuild,
     router: routerSettings(section, harness),
     compose: composeSettings(section, composeHarness ?? harness),
+    applicability: applicabilitySettings(section, env, harness ?? composeHarness, cliApplicability),
   };
 }
 

@@ -21,6 +21,11 @@ import {
 } from '../credentials.js';
 import { oneLineDescription } from '../util/skill-description.js';
 import {
+  parseApplicability,
+  type CheckProfile,
+  type FailureMode,
+} from './applicability.js';
+import {
   SKILL_COMPOSES_MAX,
   SKILL_COMPOSES_SECTIONS_MAX,
   SKILL_COMPOSES_SECTION_CHARS_MAX,
@@ -73,6 +78,11 @@ export interface SkillDoc {
   credentialsProblems?: string[];
   composes?: SkillCompose[];
   composesProblems?: string[];
+  failureModes?: FailureMode[];
+  antiTriggers?: string[];
+  checkProfile?: CheckProfile;
+  guardrails?: string[];
+  applicabilityProblems?: string[];
   hardeningDocs?: string[];
   body: string;
 }
@@ -327,6 +337,11 @@ export function parseSkillDoc(input: string): SkillDoc {
   } else if ((m || unclosedFence) && COMPOSES_LINE.test(raw)) {
     composesProblems = ['composes frontmatter failed YAML parsing (malformed YAML, alias, or unclosed frontmatter fence); fix composes: syntax.'];
   }
+  const parsedApp = fm
+    ? parseApplicability(fm, raw)
+    : (m || unclosedFence) && /^\s*(?:failure_modes|anti_triggers|check_profile)\s*:/m.test(raw)
+      ? { problems: ['applicability frontmatter failed YAML parsing (malformed YAML, alias, or unclosed frontmatter fence); fix failure_modes/anti_triggers/check_profile syntax.'] }
+      : { problems: [] };
   const modelInvocable = fmRejectedByLimit
     ? false
     : fm
@@ -357,6 +372,11 @@ export function parseSkillDoc(input: string): SkillDoc {
     ...(credentialsProblems.length ? { credentialsProblems } : {}),
     ...(composes.length ? { composes } : {}),
     ...(composesProblems.length ? { composesProblems } : {}),
+    ...(parsedApp.failureModes?.length ? { failureModes: parsedApp.failureModes } : {}),
+    ...(parsedApp.antiTriggers?.length ? { antiTriggers: parsedApp.antiTriggers } : {}),
+    ...(parsedApp.checkProfile ? { checkProfile: parsedApp.checkProfile } : {}),
+    ...(parsedApp.guardrails?.length ? { guardrails: parsedApp.guardrails } : {}),
+    ...(parsedApp.problems.length ? { applicabilityProblems: parsedApp.problems } : {}),
     ...(hardeningDocs.length ? { hardeningDocs } : {}),
     body: boundBody(text),
   };

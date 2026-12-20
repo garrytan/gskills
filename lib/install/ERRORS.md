@@ -78,6 +78,7 @@ Every install writes a journal to `~/.gskills/install-journal.json` before it ch
 | GSKILLS_NOT_INSTALLED | 1 | none | 0 |
 | GSKILLS_ROLLBACK_BLOCKED | 1 | none | 0 |
 | GSKILLS_ROLLBACK_BUSY | 1 | none | 3 |
+| GSKILLS_RESOLVER_CONFIG_INVALID | 2 | none | 0 |
 | GSKILLS_USAGE | 2 | none | 0 |
 | GSKILLS_GUARD_BUSY | 1 | none | 3 |
 | GSKILLS_GUARD_PARTIAL | 3 | partial | 0 |
@@ -394,6 +395,10 @@ An unknown option, command or set name, or a request the installer refuses befor
 ## gskills_guard_busy
 
 Claude Code's `settings.json` kept changing while `gskills guard` was writing its ask-first rules: gskills read the file, planned, and found it different just before writing, four times in a row. Nothing was written. Something else is rewriting the file, such as Claude Code itself during a plugin change; wait a moment, then run `gskills guard sync`.
+
+## gskills_resolver_config_invalid
+
+The resolver's applicability configuration in `~/.gskills/config.json` (or `GSKILLS_APPLICABILITY_LAYER` / `GBRAIN_APPLICABILITY_LAYER`) is not `"on"` or `"off"`. Fix: set `skills.resolver.applicability_layer` to `"on"` or `"off"` (or unset the invalid environment variable) and retry. Live hooks fail open to bare v4-only behavior when this occurs, while direct CLI calls exit non-zero without changing state.
 
 ## gskills_guard_partial
 

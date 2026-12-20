@@ -35,6 +35,51 @@ composes:
       - "Section 3"
       - "Section 4"
     role: "polymer creep modulus, rib sizing, and threaded insert retention"
+failure_modes:
+  - id: fea-bc-mesh-audit
+    invariant: "Audit FEA boundary conditions, contact, and mesh convergence"
+    signals:
+      - "finite element"
+      - "fea"
+      - "boundary conditions"
+      - "mesh convergence"
+      - "contact"
+      - "singularity"
+  - id: buckling-deflection
+    invariant: "Check Euler/Johnson buckling, bending stress, and deflection"
+    signals:
+      - "buckling"
+      - "deflection"
+      - "bending stress"
+      - "fatigue"
+      - "bolted joint"
+      - "safety factor"
+  - id: structural-frame-sizing
+    invariant: "Size load-bearing struts and joints against yield and buckling"
+    signals:
+      - "design a *"
+      - "sitting"
+      - "folding"
+      - "load path"
+      - "cantilever"
+      - "anisotropic"
+anti_triggers:
+  - "buy a *"
+  - "amazon review"
+  - "under $"
+  - "wi-fi mesh"
+  - "service mesh"
+  - "polygon mesh"
+  - "load testing"
+  - "finite-state machine"
+  - "marketing copy"
+  - "product review"
+check_profile:
+  class: mandatory_check
+  label: "FEA and buckling"
+  gate_ids:
+    - fea.bc_sanity
+    - fea.mesh_convergence
 ---
 
 # Structural Sizing & 3D FEA Standard (Shigley & Roark)

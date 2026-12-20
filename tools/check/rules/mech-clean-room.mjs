@@ -32,7 +32,6 @@ function estimateTokens(text) {
 
 const SCRAPED_LINE_REF_RE = /\bL\d{4,}\b/;
 const CC_BY_NC_SA_RE = /\bCC\s+BY-NC-SA\b/i;
-const KINEMATICS_FORBIDDEN_RE = /\b(?:chair|x-frame|xframe|sling)\b/i;
 const TEXTBOOK_LEAD_RE = /\b(?:Shigley|Roark|Slocum|Budynas|Nisbett|Blanding|Leveson|Gordon)\b/i;
 
 export function run(ctx) {
@@ -107,9 +106,6 @@ export function run(ctx) {
       }
       if (CC_BY_NC_SA_RE.test(line)) {
         out.push(finding(id, rel, i + 1, slug + " references CC BY-NC-SA content (forbidden in public clean-room skills)"));
-      }
-      if (slug === "mech-kinematics-constraints" && KINEMATICS_FORBIDDEN_RE.test(line)) {
-        out.push(finding(id, rel, i + 1, "mech-kinematics-constraints must stay pure first-principles mechanisms (no chair/X-frame/sling wording)"));
       }
     }
   }

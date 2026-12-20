@@ -2,6 +2,7 @@ import { basename, dirname, join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import type { PathActivationEvent } from '../hooks.js';
 import type { HostRuntimeData } from '../host.js';
+import { pickApplicabilityEnv } from './applicability.js';
 import type { Harness } from './block.js';
 import type { BookSurfacingContext } from './book-index.js';
 import type { CallerScope } from './lesson-policy.js';
@@ -115,6 +116,9 @@ export interface InprocResolverWorker {
       bookSurfacing?: BookSurfacingContext;
       catalogs?: string[];
       runtime?: HostRuntimeData;
+      applicabilityLayer?: 'on' | 'off';
+      allowOptInHint?: boolean;
+      actorId?: string;
     },
   ): Promise<InprocResolveResult>;
   sessionStartPins(pins: unknown, opts?: { deadlineMs?: number; runtime?: HostRuntimeData; disabledClaudePlugins?: readonly string[]; callerScope?: CallerScope }): Promise<{ block: string; pinned: PinnedBlock | null; failedOpen: boolean }>;
@@ -562,6 +566,7 @@ export function createInprocResolverWorker(opts: InprocResolverWorkerOptions): I
       const shadow = Boolean(callOpts.shadow);
       const tStart = performance.now();
       const payload = { harness: opts.harness, ...input };
+      const applicabilityEnv = pickApplicabilityEnv(getEnv());
       const { slot, generation: reqGen, response, timedOut, superseded, blockedBy } = await sendRequest(
         turnId,
         (gen, seq, tid) => ({
@@ -582,6 +587,10 @@ export function createInprocResolverWorker(opts: InprocResolverWorkerOptions): I
           ...(callOpts.bookSurfacing ? { bookSurfacing: callOpts.bookSurfacing } : {}),
           ...(callOpts.catalogs ? { catalogs: callOpts.catalogs } : {}),
           ...(callOpts.runtime ? { runtime: callOpts.runtime } : {}),
+          ...(applicabilityEnv ? { applicabilityEnv } : {}),
+          ...(callOpts.applicabilityLayer ? { applicabilityLayer: callOpts.applicabilityLayer } : {}),
+          ...(callOpts.allowOptInHint !== undefined ? { allowOptInHint: callOpts.allowOptInHint } : {}),
+          ...(callOpts.actorId ? { actorId: callOpts.actorId } : {}),
         }),
         deadline,
       );

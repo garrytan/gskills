@@ -44,16 +44,17 @@ export function openCatalog(catalogs: string[], opts: CatalogHandleOptions): Cat
     if (e.refs <= 0) { entryOf.delete(e.c.ix); e.c.ix.close(); }
   };
   const source: TurnSource = {
-    settings(configFile, env, harness, composeHarness) {
-      const key = `${configFile}|${fileId(configFile)}|${(env ?? process.env).GSKILLS_SKILLS_NO_AUTOREBUILD}|${(env ?? process.env).GBRAIN_SKILLS_NO_AUTOREBUILD}|${harness ?? ''}|${composeHarness ?? ''}`;
+    settings(configFile, env, harness, composeHarness, cliApplicability) {
+      const e = env ?? process.env;
+      const key = `${configFile}|${fileId(configFile)}|${e.GSKILLS_SKILLS_NO_AUTOREBUILD ?? ''}|${e.GBRAIN_SKILLS_NO_AUTOREBUILD ?? ''}|${e.GSKILLS_APPLICABILITY_LAYER ?? ''}|${e.GBRAIN_APPLICABILITY_LAYER ?? ''}|${harness ?? ''}|${composeHarness ?? ''}|${String(cliApplicability ?? '')}`;
       if (settings?.key !== key) {
-        try { settings = { key, value: readResolverSettings(configFile, env, harness, composeHarness) }; } catch (error) { settings = { key, error }; }
+        try { settings = { key, value: readResolverSettings(configFile, env, harness, composeHarness, cliApplicability) }; } catch (error) { settings = { key, error }; }
       }
       if (settings.error !== undefined) throw settings.error;
       return settings.value!;
     },
     open(home, name, prefix) {
-      const id = `${home}|${fileId(catalogFile(home, name, 'receipt.json'))}|${fileId(catalogFile(home, name, 'index.bin'))}`;
+      const id = `${home}|${fileId(catalogFile(home, name, 'receipt.json'))}|${fileId(catalogFile(home, name, 'index.bin'))}|${fileId(catalogFile(home, name, 'skills-applicability.json'))}`;
       const k = kept.get(name);
       if (k?.id === id) { k.refs += 1; return k.c; }
       retire(name);

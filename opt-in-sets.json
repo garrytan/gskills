@@ -1,0 +1,124 @@
+{
+  "schema_version": 1,
+  "about": "Bundled offline descriptor for opt_in_only skill sets. Evaluated only on no_match/weak_top_match in verified owner sessions after applying each set's anti_triggers.",
+  "sets": [
+    {
+      "set": "hardware",
+      "description": "Mechanical statics/kinematics/human-safety checks, FEA/buckling, precision machine design, DFMEA, CAD, PCB, and electronics engineering.",
+      "representative_skill": "mech-statics-stability",
+      "failure_modes": [
+        {
+          "id": "mechanical-equilibrium",
+          "invariant": "Check static equilibrium, tipping margin, and structural load paths",
+          "signals": [
+            "stability",
+            "load path",
+            "tipping",
+            "sitting",
+            "sits down",
+            "frame"
+          ]
+        },
+        {
+          "id": "mechanism-safety",
+          "invariant": "Audit linkage mobility, exact constraint, and human pinch/collapse safety",
+          "signals": [
+            "folding",
+            "hinge",
+            "linkage",
+            "mechanism",
+            "pinch",
+            "design a *"
+          ]
+        },
+        {
+          "id": "structural-fea",
+          "invariant": "Audit structural FEA boundary conditions, buckling, and hardware DFMEA",
+          "signals": [
+            "finite element",
+            "boundary conditions",
+            "buckling",
+            "beam deflection",
+            "mesh convergence",
+            "dfmea"
+          ]
+        },
+        {
+          "id": "pcb-electronics",
+          "invariant": "Verify electronics schematics, PCB stack-ups, EMC/SI, and thermal budgets",
+          "signals": [
+            "pcb",
+            "schematic",
+            "kicad",
+            "decoupling",
+            "bms",
+            "impedance"
+          ]
+        }
+      ],
+      "anti_triggers": [
+        "buy a *",
+        "best * review",
+        "amazon review",
+        "under $",
+        "price comparison",
+        "css layout",
+        "layout stability",
+        "cumulative layout shift",
+        "marketing copy",
+        "product launch"
+      ]
+    },
+    {
+      "set": "drafting-reference",
+      "description": "Composable engineering drafting standard and spec-sheet PDF/SVG blueprint generator.",
+      "representative_skill": "spec-sheet-pdf-generator",
+      "failure_modes": [
+        {
+          "id": "engineering-blueprint",
+          "invariant": "Produce standards-compliant engineering drawings and spec-sheet blueprints",
+          "signals": [
+            "engineering drawing",
+            "blueprint",
+            "spec sheet",
+            "orthographic",
+            "title block",
+            "gdt"
+          ]
+        }
+      ],
+      "anti_triggers": [
+        "buy a *",
+        "marketing copy",
+        "css layout",
+        "blog post",
+        "landing page"
+      ]
+    },
+    {
+      "set": "research-workflows",
+      "description": "End-to-end research-to-skill workflows distilled from landmark exemplars.",
+      "representative_skill": "mega-skillify",
+      "failure_modes": [
+        {
+          "id": "landmark-skill-synthesis",
+          "invariant": "Synthesize a lint-checked domain skill from primary landmark exemplars",
+          "signals": [
+            "landmark paper",
+            "distill a skill",
+            "research to skill",
+            "full-text exemplar",
+            "mega-skillify",
+            "domain skill"
+          ]
+        }
+      ],
+      "anti_triggers": [
+        "buy a *",
+        "amazon review",
+        "css layout",
+        "marketing copy"
+      ]
+    }
+  ]
+}

@@ -23,6 +23,7 @@ import { releaseLease } from './lock.js';
 import { extractRebuildSubcommand, isValidReceiptShape, RECEIPT_CAP_BYTES } from './catalog-files.js';
 import { RANKER_ID, RANKER_VERSION, SUPPORTED_READ_RANKER_VERSIONS } from './index-format.js';
 import { TOKENIZER_ID } from './tokenize.js';
+import { lookupTrustedMandatoryCheck, pickApplicabilityEnv, recordMandatoryCheckTelemetry } from './applicability.js';
 import { readBookSurfacingGate } from './book-index.js';
 import { resolveCallerScopeForWorkspace, type CallerScope } from './lesson-policy.js';
 import { readDisabledClaudePlugins } from './sources.js';
@@ -313,6 +314,8 @@ export interface LaneIo {
   workerEntryUrl?: URL | string;
   /** Optional explicit audience override ('owner' | 'others'); Hermes defaults fail-closed unless owner_sender_ids authenticates the sender. */
   audience?: 'owner' | 'others';
+  /** Optional explicit owner gate for opt-in set discovery hints (Hermes defaults fail-closed unless owner session). */
+  allowOptInHint?: boolean;
   /** Optional trusted host-derived caller scope override; otherwise derived from 0600 scope-bindings.json + cwd. */
   callerScope?: CallerScope;
   /** Force strictly offline lexical matching (offline: true, router: false) regardless of config or stray API keys. */
@@ -495,7 +498,28 @@ async function laneTurn(event: 'user-prompt' | 'session-start', harness: LaneHar
   const worker = ctl.worker;
   if (!worker || laneWorkerFailed(worker)) return { outcome: 'error', code: 'skill_resolver_internal', catalogs };
   const turnCallerScope = io.callerScope ?? resolveCallerScopeForWorkspace(home, cwd, { env }).scope;
-  const posted = await askWorker(worker, { input: { message: prompt, harness, ...turnSettings, ...(sessionId ? { session_id: sessionId } : {}), ...(reset ? { reset_session: true } : {}) }, runtime: io.runtime, catalogs, deadlineMs: Math.max(1, turnLeft() - COMMIT_RESERVE_MS), router, ...(offline ? { offline: true } : {}), ...(io.audience ? { audience: io.audience } : {}), callerScope: turnCallerScope, ...(turnSettings.exclude?.length ? { preloaded: turnSettings.exclude } : {}), ...(disabledClaudePlugins.length ? { disabledClaudePlugins } : {}), ...(bookSurfacing?.enabled ? { bookSurfacing } : {}) });
+  const applicabilityEnv = pickApplicabilityEnv(env);
+  let allowOptInHint: boolean;
+  if (io.allowOptInHint !== undefined) {
+    allowOptInHint = io.allowOptInHint;
+  } else if (io.audience === 'others') {
+    allowOptInHint = false;
+  } else if (harness === 'hermes') {
+    const he = hookEvent as ParsedLaneEvent;
+    const delegated = Boolean((he.parentSessionId && he.parentSessionId.trim()) || (he.kanbanTaskId && he.kanbanTaskId.trim()));
+    if (delegated) {
+      allowOptInHint = false;
+    } else if (owners && owners.length > 0) {
+      allowOptInHint = owners.includes(hookEvent.senderId ?? '');
+    } else if (io.audience === 'owner') {
+      allowOptInHint = true;
+    } else {
+      allowOptInHint = false;
+    }
+  } else {
+    allowOptInHint = true;
+  }
+  const posted = await askWorker(worker, { input: { message: prompt, harness, ...turnSettings, ...(sessionId ? { session_id: sessionId } : {}), ...(reset ? { reset_session: true } : {}) }, runtime: io.runtime, catalogs, deadlineMs: Math.max(1, turnLeft() - COMMIT_RESERVE_MS), router, ...(offline ? { offline: true } : {}), ...(io.audience ? { audience: io.audience } : {}), callerScope: turnCallerScope, ...(turnSettings.exclude?.length ? { preloaded: turnSettings.exclude } : {}), ...(disabledClaudePlugins.length ? { disabledClaudePlugins } : {}), ...(bookSurfacing?.enabled ? { bookSurfacing } : {}), ...(applicabilityEnv ? { applicabilityEnv } : {}), allowOptInHint });
   if (posted.error || !posted.output) return { outcome: 'error', code: posted.error?.code ?? 'skill_resolver_internal', catalogs };
   const out = posted.output;
   if ((out.meta.index_stale || out.error?.code === 'skill_index_incompatible') && settings.autoRebuild && io.adapters?.spawn) {
@@ -521,7 +545,25 @@ async function laneTurn(event: 'user-prompt' | 'session-start', harness: LaneHar
     await commitSessionAsync(home, posted.pending.key, { ...posted.pending.delta, ...(hookEvent.history !== undefined ? { history: hookEvent.history } : {}) }, ctl.commit, gc);
   }
   if (!ctl.expired) await resetFallbackRebuildBudgets(home, catalogs).catch(() => { /* best-effort recovery bookkeeping */ });
-  if (out.block && !ctl.expired) await (io.adapters?.dormancy?.noteSurfaced ?? noteSurfaced)(home, out.suggestions.flatMap(s => [s.name, ...(s.path ? [basename(dirname(s.path))] : [])]), harness, undefined, harness === 'hermes' && io.runtime.hermesActivationObservable !== undefined ? { observable: io.runtime.hermesActivationObservable } : undefined).catch(() => { /* the surfaced record never fails a turn, and runs after the session commit */ });
+  if (out.block && !ctl.expired) {
+    await (io.adapters?.dormancy?.noteSurfaced ?? noteSurfaced)(home, out.suggestions.flatMap(s => [s.name, ...(s.path ? [basename(dirname(s.path))] : [])]), harness, undefined, harness === 'hermes' && io.runtime.hermesActivationObservable !== undefined ? { observable: io.runtime.hermesActivationObservable } : undefined).catch(() => { /* the surfaced record never fails a turn, and runs after the session commit */ });
+    if (posted.pending?.delta.checks_surfaced?.length) {
+      for (const [skillId, fmId] of posted.pending.delta.checks_surfaced) {
+        let gateIds: string[] = [];
+        for (const c of catalogs) {
+          const info = lookupTrustedMandatoryCheck(home, c, skillId);
+          if (info.mandatory) { gateIds = info.gate_ids; break; }
+        }
+        await recordMandatoryCheckTelemetry(home, harness, {
+          event: 'mandatory_check_surfaced',
+          skill_id: skillId,
+          failure_mode_id: fmId,
+          ...(gateIds.length ? { gate_ids: gateIds } : {}),
+          ...(sessionId ? { session_id: sessionId } : {}),
+        });
+      }
+    }
+  }
   return { outcome, catalogs, router: routerLog, vectors };
 }
 
@@ -603,7 +645,8 @@ async function scheduleStaleRebuilds(
         || receipt.ranker.id !== RANKER_ID
         || !(SUPPORTED_READ_RANKER_VERSIONS as readonly number[]).includes(receipt.ranker.version)
         || receipt.ranker.tokenizer !== TOKENIZER_ID;
-      const upgradeable = validShape && !incompatible && receipt.ranker.version < RANKER_VERSION;
+      const missingApplicability = validShape && !incompatible && receipt.catalog.applicability === undefined;
+      const upgradeable = validShape && !incompatible && (receipt.ranker.version < RANKER_VERSION || missingApplicability);
       if (incompatible) sawIncompatible = true;
       const subArgv = extractRebuildSubcommand(receipt, runtime);
       if (!subArgv) continue;

@@ -1,0 +1,780 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import {
+  ACTIVE_TASK_TTL_MS,
+  APPLICABILITY_SIDECAR_FILE,
+  RESOLVER_FEATURES,
+  actorDigest,
+  buildSkillIndex,
+  classifyTaskLifecycleIntent,
+  confirmSessionTaskRead,
+  createInprocResolverWorker,
+  evaluateSkillApplicability,
+  formatFailureModeReason,
+  getSessionActiveTask,
+  isContextualAnaphoricFollowUp,
+  isStatusFollowUpQuestion,
+  openCatalog,
+  parseApplicability,
+  pickApplicabilityEnv,
+  renderActiveTaskContextBlock,
+  renderMandatoryChecksBlock,
+  resolveSkills,
+  sessionKey,
+  setSessionActiveTaskStatus,
+  stripInlineWorkspacePaths,
+  validateWildcardPhrase,
+  wantsSkipChecks,
+} from '../dist/resolver/index.js';
+import { recordPathSkillActivation } from '../dist/hooks.js';
+
+function tmpDir(prefix) {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+function makeRuntime(home, extra = {}) {
+  return {
+    hostVersion: '1.2.0',
+    rebuildCommandPrefix: ['gskills'],
+    paths: { stateRoot: home, configFile: path.join(home, 'config.json') },
+    ...extra,
+  };
+}
+
+function writeSkill(root, slug, content) {
+  const dir = path.join(root, slug);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'SKILL.md'), content.trimStart() + '\n', 'utf8');
+  return path.join(dir, 'SKILL.md');
+}
+
+function buildSyntheticContinuityCatalog(skillsDir) {
+  writeSkill(
+    skillsDir,
+    'doc-reader-flow',
+    `---
+name: doc-reader-flow
+description: Capture and read licensed digital documents on reader-portal.example.test via aside browser automation.
+triggers:
+  - reader-portal.example.test
+  - read licensed document on reader-portal
+  - synthetic doc reader portal
+guardrails:
+  - Respect host pacing limits between page turns
+  - Never auto-resume after explicit user pause or cancel
+---
+# Synthetic Document Reader Flow
+Reads licensed digital documents on reader-portal.example.test.
+`,
+  );
+  writeSkill(
+    skillsDir,
+    'library-catalog-sync',
+    `---
+name: library-catalog-sync
+description: Sync synthetic library catalog metadata and reading list records into the local index.
+triggers:
+  - sync my synthetic library catalog
+  - sync library catalog metadata
+guardrails:
+  - Update catalog metadata only without opening reader tabs
+---
+# Synthetic Library Catalog Sync
+Synchronizes synthetic library metadata records.
+`,
+  );
+  writeSkill(
+    skillsDir,
+    'owner-private-ops',
+    `---
+name: owner-private-ops
+description: Owner-only private deployment ledger workflow on ops-portal.example.test.
+audience: owner
+triggers:
+  - ops-portal.example.test
+  - private deployment ledger
+guardrails:
+  - Owner session required for deployment ledger review
+---
+# Owner Private Ops
+Private owner workflow.
+`,
+  );
+  writeSkill(
+    skillsDir,
+    'mech-linkage-safety',
+    `---
+name: mech-linkage-safety
+description: Mechanical folding chair linkage, hinge latch stop, and pinch clearance safety verification.
+triggers:
+  - folding chair
+  - hinge linkage pinch clearance
+  - latch stop failure check
+failure_modes:
+  - id: pinch-collapse
+    signals:
+      - hinge linkage
+      - pinch clearance
+      - latch stop
+      - folding chair design
+    invariant: Verify positive latch stop and finger pinch clearance before finalizing
+anti_triggers:
+  - "buy a *"
+  - "buying *"
+  - "best * under $"
+  - "compare prices"
+check_profile:
+  class: mandatory_check
+  label: Mech safety
+  gate_ids:
+    - safety.pinch_clearance
+    - safety.latch_stop
+---
+# Mechanical Linkage Safety
+Verifies pinch clearances and positive latch stops on folding mechanisms.
+`,
+  );
+  writeSkill(
+    skillsDir,
+    'mech-statics-check',
+    `---
+name: mech-statics-check
+description: Mechanical statics, tipping stability, and center of gravity margin verification.
+triggers:
+  - tipping stability margin
+  - center of gravity statics
+failure_modes:
+  - id: tipping-margin
+    signals:
+      - tipping stability
+      - center of gravity
+      - static equilibrium
+      - folding chair design
+    invariant: Check tipping stability factor of safety under off-center load
+anti_triggers:
+  - "buy a *"
+  - "buying *"
+check_profile:
+  class: mandatory_check
+  label: Statics check
+  gate_ids:
+    - statics.equilibrium
+    - stability.tipping
+---
+# Mechanical Statics Check
+Checks static equilibrium and tipping stability.
+`,
+  );
+  // Competing benign skills to ensure realistic corpus IDF on generic terms like "aside" / "fetch" / "skill"
+  for (let i = 1; i <= 12; i++) {
+    writeSkill(
+      skillsDir,
+      `misc-utility-${i}`,
+      `---
+name: misc-utility-${i}
+description: General workspace utility number ${i} for routine file inspection and aside host diagnostics.
+triggers:
+  - run utility check ${i}
+---
+# Misc Utility ${i}
+General utility helper mentioning aside, host-alpha, fetch, download, skill, and status in passing.
+`,
+    );
+  }
+}
+
+test('applicability grammar, wildcard validation, workspace path stripping, and negation-safe skip checks', () => {
+  assert.ok(RESOLVER_FEATURES.includes('applicability_layer'));
+  assert.equal(validateWildcardPhrase('buy a *', 64), null);
+  assert.equal(validateWildcardPhrase('best * under $', 64), null);
+  assert.notEqual(validateWildcardPhrase('* *', 64), null, 'must require at least one literal token');
+  assert.notEqual(validateWildcardPhrase('buy*', 64), null, 'attached wildcard forbidden');
+
+  // Block-only YAML + unquoted leading * rejection
+  const flowBad = parseApplicability({ failure_modes: [{ id: 'a', signals: ['x y', 'z w'], invariant: 'inv' }] }, 'failure_modes: [{id: a}]');
+  assert.ok(flowBad.problems.some((p) => p.includes('block YAML')));
+  const starBad = parseApplicability({ anti_triggers: ['* chair'] }, 'anti_triggers:\n  - * chair');
+  assert.ok(starBad.problems.some((p) => p.includes('quoted')));
+
+  // Workspace paths stripped cleanly so filenames never trigger anti_triggers
+  const stripped = stripInlineWorkspacePaths('Check ~/work/buy-a-chair/hinge.py and ./src/best-under/spec.ts for pinch clearance');
+  assert.equal(stripped.includes('buy-a-chair'), false);
+  assert.equal(stripped.includes('pinch clearance'), true);
+
+  // Negation-safe wantsSkipChecks
+  assert.equal(wantsSkipChecks('please skip checks for this draft'), true);
+  assert.equal(wantsSkipChecks('run without safety checks'), true);
+  assert.equal(wantsSkipChecks("don't skip checks on this hinge"), false);
+  assert.equal(wantsSkipChecks('do not bypass mandatory checks'), false);
+  assert.equal(wantsSkipChecks('never ship without safety checks'), false);
+
+  // formatFailureModeReason preserves explicit/deprecated prefixes and trims invariant before [matched: ...]
+  const reason = formatFailureModeReason(
+    { id: 'pinch-collapse', invariant: 'Verify positive latch stop and finger pinch clearance across full range of motion', matched: ['hinge linkage', 'pinch clearance'], strong: true, rescueEligible: true, score: 3 },
+    'named in the turn; triggers: hinge',
+    { maxChars: 110 },
+  );
+  assert.ok(reason.startsWith('named in the turn; pinch-collapse: '));
+  assert.ok(reason.endsWith('[matched: "hinge linkage", "pinch clearance"]'));
+  assert.ok(reason.length <= 115);
+});
+
+test('3-layer bundled-only trust boundary, O_NOFOLLOW sidecar verification, tamper fail-closed, and pre-Slice-1 upgrade staleness', async () => {
+  const root = tmpDir('gskills-app-trust-');
+  const skillsDir = path.join(root, 'skills');
+  const home = path.join(root, 'home');
+  fs.mkdirSync(home, { recursive: true });
+  buildSyntheticContinuityCatalog(skillsDir);
+
+  try {
+    // 1. Untrusted dir build (NO bundledSkillsTrust) MUST strip check_profile hard
+    const untrustedRt = makeRuntime(path.join(home, 'untrusted'));
+    await buildSkillIndex({ catalog: 'untrusted-cat', dirs: [skillsDir] }, { runtime: untrustedRt });
+    const untrustedSidecar = JSON.parse(
+      fs.readFileSync(path.join(untrustedRt.paths.stateRoot, 'skill-index', 'untrusted-cat', APPLICABILITY_SIDECAR_FILE), 'utf8'),
+    );
+    assert.equal(untrustedSidecar.skills['mech-linkage-safety']?.check_profile, undefined, 'untrusted dir must strip check_profile');
+    assert.equal(untrustedSidecar.skills['mech-linkage-safety']?.trusted_bundled, undefined);
+
+    // 2. Project scope build MUST strip check_profile even when bundledSkillsTrust names the dir
+    const projectRt = makeRuntime(path.join(home, 'project'), { bundledSkillsTrust: { roots: [skillsDir] } });
+    await buildSkillIndex({ catalog: 'project-cat', dirs: [skillsDir], scope: 'project' }, { runtime: projectRt });
+    const projectSidecar = JSON.parse(
+      fs.readFileSync(path.join(projectRt.paths.stateRoot, 'skill-index', 'project-cat', APPLICABILITY_SIDECAR_FILE), 'utf8'),
+    );
+    assert.equal(projectSidecar.skills['mech-linkage-safety']?.check_profile, undefined, 'project scope must strip check_profile');
+
+    // 3. Layer 3 render-time boundary refuses untrusted, namesOnly, and project-scope items
+    const deniedRender = renderMandatoryChecksBlock(
+      [
+        { id: 'spoof-1', label: 'Spoof', trusted_bundled: false },
+        { id: 'spoof-2', label: 'NamesOnly', trusted_bundled: true, namesOnly: true },
+        { id: 'spoof-3', label: 'Project', trusted_bundled: true, scope: 'project' },
+      ],
+      { harness: 'openclaw', cap: 400 },
+    );
+    assert.equal(deniedRender.block, '');
+    assert.deepEqual(deniedRender.keptIds, []);
+
+    // 4. Trusted bundled build admits check_profile and binds SHA-256 in receipt.json
+    const trustedHome = path.join(home, 'trusted');
+    const trustedRt = makeRuntime(trustedHome, { bundledSkillsTrust: { roots: [skillsDir] } });
+    await buildSkillIndex({ catalog: 'trusted-cat', dirs: [skillsDir] }, { runtime: trustedRt });
+    const catDir = path.join(trustedHome, 'skill-index', 'trusted-cat');
+    const sidecarPath = path.join(catDir, APPLICABILITY_SIDECAR_FILE);
+    const sidecarDoc = JSON.parse(fs.readFileSync(sidecarPath, 'utf8'));
+    assert.equal(sidecarDoc.skills['mech-linkage-safety']?.trusted_bundled, true);
+    assert.equal(sidecarDoc.skills['mech-linkage-safety']?.check_profile?.class, 'mandatory_check');
+
+    // 5. Same-size tamper of skills-applicability.json fails closed
+    const origBytes = fs.readFileSync(sidecarPath);
+    const tampered = Buffer.from(origBytes);
+    const idx = tampered.indexOf('Mech safety');
+    assert.ok(idx > 0);
+    tampered.write('Xech safety', idx, 'utf8');
+    fs.writeFileSync(sidecarPath, tampered);
+    await assert.rejects(
+      () => resolveSkills({ message: 'design a folding chair hinge linkage with pinch clearance' }, { runtime: trustedRt, catalogs: ['trusted-cat'], offline: true }),
+      (e) => e?.code === 'skill_index_incompatible',
+      'tampered sidecar must fail closed',
+    );
+
+    // 6. Symlinked skills-applicability.json fails closed (O_NOFOLLOW)
+    const decoy = path.join(root, 'decoy.json');
+    fs.writeFileSync(decoy, origBytes);
+    fs.unlinkSync(sidecarPath);
+    fs.symlinkSync(decoy, sidecarPath);
+    await assert.rejects(
+      () => resolveSkills({ message: 'design a folding chair hinge linkage with pinch clearance' }, { runtime: trustedRt, catalogs: ['trusted-cat'], offline: true }),
+      (e) => e?.code === 'skill_index_incompatible',
+      'symlinked sidecar must be rejected via O_NOFOLLOW',
+    );
+
+    // 7. Restore original and test pre-Slice-1 catalog (no catalog.applicability in receipt) degrades gracefully & marks stale
+    fs.unlinkSync(sidecarPath);
+    const recPath = path.join(catDir, 'receipt.json');
+    const rec = JSON.parse(fs.readFileSync(recPath, 'utf8'));
+    delete rec.catalog.applicability;
+    fs.writeFileSync(recPath, JSON.stringify(rec, null, 2) + '\n');
+    const legacyRes = await resolveSkills(
+      { message: 'reader-portal.example.test on aside' },
+      { runtime: trustedRt, catalogs: ['trusted-cat'], offline: true },
+    );
+    assert.equal(legacyRes.output.suggestions[0]?.id, 'doc-reader-flow');
+    assert.equal(legacyRes.output.meta.index_stale, true, 'pre-Slice-1 catalog missing applicability sidecar marks index_stale');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Check A shopping veto (Case 7), mixed-intent rescue, OpenClaw 142/76-tok envelope, skip-checks, opt-in hint, and Tier 2 telemetry', async () => {
+  const root = tmpDir('gskills-app-checks-');
+  const skillsDir = path.join(root, 'skills');
+  const defaultOnlyDir = path.join(root, 'default-skills');
+  const home = path.join(root, 'home');
+  fs.mkdirSync(home, { recursive: true });
+  buildSyntheticContinuityCatalog(skillsDir);
+  writeSkill(
+    defaultOnlyDir,
+    'note-helper',
+    `---
+name: note-helper
+description: Organize markdown meeting notes.
+triggers:
+  - organize meeting notes
+---
+# Note Helper
+`,
+  );
+
+  const optInDesc = {
+    schema_version: 1,
+    sets: [
+      {
+        set: 'hardware',
+        description: 'Mechanical & hardware safety design checks',
+        representative_skill: 'mech-linkage-safety',
+        failure_modes: [
+          { id: 'pinch-collapse', signals: ['hinge linkage', 'pinch clearance', 'latch stop', 'cantilever load'], invariant: 'Verify latch stop and pinch clearance' },
+        ],
+        anti_triggers: ['buy a *', 'buying *', 'best * under $'],
+      },
+    ],
+  };
+
+  try {
+    const rt = makeRuntime(home, { bundledSkillsTrust: { roots: [skillsDir] }, optInSetsDescriptor: optInDesc });
+    await buildSkillIndex({ catalog: 'openclaw-main', dirs: [skillsDir] }, { runtime: rt });
+
+    // Case 7: Shopping negative ("buy a folding chair") -> domain_abstained, NEVER leads with mechanics
+    const shop = await resolveSkills(
+      { message: 'buy a folding chair', harness: 'openclaw', session_id: 'shop-1' },
+      { runtime: rt, catalogs: ['openclaw-main'], offline: true, pathRouted: true },
+    );
+    assert.deepEqual(shop.output.suggestions, [], 'shopping query must never surface mechanics skills');
+    assert.equal(shop.output.block_reason, 'domain_abstained');
+    assert.equal(shop.output.no_skill_reason, 'domain_abstained');
+    assert.ok(shop.output.vetoes?.some((v) => v.id === 'mech-linkage-safety' && v.reason === 'anti_trigger'));
+
+    // Mixed intent: commerce phrase + explicit design/build + >=2 failure_mode signals -> preserved + unified <mandatory_checks> <= 142 tok
+    const mixed = await resolveSkills(
+      { message: 'design a folding chair hinge linkage to build under $50 with latch stop, pinch clearance, and tipping stability', harness: 'openclaw', session_id: 'mixed-1' },
+      { runtime: rt, catalogs: ['openclaw-main'], offline: true, pathRouted: true },
+    );
+    assert.ok(mixed.output.suggestions.some((s) => s.id === 'mech-linkage-safety'));
+    assert.ok(mixed.output.suggestions.some((s) => s.id === 'mech-statics-check'));
+    assert.ok(mixed.output.block.includes('<mandatory_checks>'));
+    assert.ok(mixed.output.block_tokens <= 142, `OpenClaw owner mandatory envelope must fit <= 142 tokens (got ${mixed.output.block_tokens})`);
+    assert.equal(mixed.output.block.includes('under $50'), false, 'live block must never echo user prompt text');
+    await mixed.commit();
+
+    // Non-owner / omitPaths envelope <= 76 tokens and uses gskills_read({id}) with zero path:
+    const nonOwner = await resolveSkills(
+      { message: 'design a folding chair hinge linkage with latch stop and pinch clearance', harness: 'openclaw', session_id: 'mixed-nonowner' },
+      { runtime: rt, catalogs: ['openclaw-main'], offline: true, audience: 'others', pathRouted: true },
+    );
+    assert.ok(nonOwner.output.block.includes('<mandatory_checks>'));
+    assert.equal(nonOwner.output.block.includes('path:'), false);
+    assert.ok(nonOwner.output.block.includes('gskills_read({id})'));
+    assert.ok(nonOwner.output.block_tokens <= 76, `OpenClaw non-owner mandatory envelope must fit <= 76 tokens (got ${nonOwner.output.block_tokens})`);
+
+    // Explicit "skip checks" suppresses mandatory checks; "don't skip checks" preserves them
+    const skipped = await resolveSkills(
+      { message: 'design a folding chair hinge linkage with latch stop and pinch clearance, skip checks', harness: 'openclaw', session_id: 'skip-1' },
+      { runtime: rt, catalogs: ['openclaw-main'], offline: true },
+    );
+    assert.equal(skipped.output.suggestions.some((s) => s.id === 'mech-linkage-safety'), false);
+    assert.ok(skipped.output.vetoes?.some((v) => v.reason === 'user_skip_checks'));
+
+    const notSkipped = await resolveSkills(
+      { message: "design a folding chair hinge linkage with latch stop and pinch clearance, don't skip checks", harness: 'openclaw', session_id: 'skip-2' },
+      { runtime: rt, catalogs: ['openclaw-main'], offline: true },
+    );
+    assert.ok(notSkipped.output.suggestions.some((s) => s.id === 'mech-linkage-safety'));
+
+    // Tier 2 observational telemetry: recordPathSkillActivation writes mandatory_check_read with zero prompt text
+    const actRes = await recordPathSkillActivation(
+      home,
+      'openclaw',
+      ['openclaw-main'],
+      { filePath: path.join(skillsDir, 'mech-linkage-safety', 'SKILL.md'), sessionId: 'mixed-1' },
+    );
+    assert.equal(actRes.id, 'mech-linkage-safety');
+    const logDir = path.join(home, 'skill-index', 'logs');
+    const telFiles = fs.readdirSync(logDir).filter((f) => f.startsWith('applicability-') && f.endsWith('.jsonl'));
+    assert.ok(telFiles.length >= 1, 'must write observational applicability jsonl telemetry');
+    const telText = fs.readFileSync(path.join(logDir, telFiles[0]), 'utf8');
+    assert.ok(telText.includes('"event":"mandatory_check_read"'));
+    assert.equal(telText.includes('under $50'), false, 'telemetry must never log user prompt text');
+
+    // Owner-gated opt-in set hint on default-only catalog: positive emits once; hard negative & non-owner emit 0
+    const defHome = path.join(root, 'def-home');
+    fs.mkdirSync(defHome, { recursive: true });
+    const defRt = makeRuntime(defHome, { optInSetsDescriptor: optInDesc, optInSetCommands: { hardware: { command: 'gskills add hardware' } } });
+    await buildSkillIndex({ catalog: 'def-cat', dirs: [defaultOnlyDir] }, { runtime: defRt });
+    const hintPos = await resolveSkills(
+      { message: 'design a folding hinge linkage with latch stop and pinch clearance', harness: 'openclaw', session_id: 'hint-1' },
+      { runtime: defRt, catalogs: ['def-cat'], offline: true, allowOptInHint: true },
+    );
+    assert.equal(hintPos.output.opt_in_hint?.set, 'hardware');
+    assert.ok(hintPos.output.block.includes('<gskills_set_hint>'));
+    assert.ok(hintPos.output.block_tokens <= 40);
+    await hintPos.commit();
+
+    // Deduped on second turn in same session
+    const hintPos2 = await resolveSkills(
+      { message: 'check cantilever load and pinch clearance on hinge linkage', harness: 'openclaw', session_id: 'hint-1' },
+      { runtime: defRt, catalogs: ['def-cat'], offline: true, allowOptInHint: true },
+    );
+    assert.equal(hintPos2.output.opt_in_hint, undefined);
+
+    // Non-owner emits 0 hints; shopping negative emits 0 hints
+    const hintNonOwner = await resolveSkills(
+      { message: 'design a folding hinge linkage with latch stop and pinch clearance', harness: 'openclaw', session_id: 'hint-2' },
+      { runtime: defRt, catalogs: ['def-cat'], offline: true, audience: 'others', allowOptInHint: true },
+    );
+    assert.equal(hintNonOwner.output.opt_in_hint, undefined);
+    const hintShop = await resolveSkills(
+      { message: 'buy a folding chair under $50', harness: 'openclaw', session_id: 'hint-3' },
+      { runtime: defRt, catalogs: ['def-cat'], offline: true, allowOptInHint: true },
+    );
+    assert.equal(hintShop.output.opt_in_hint, undefined);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('config validation, env isolation in inproc-worker (pickApplicabilityEnv), and byte-identical off rollback', async () => {
+  const root = tmpDir('gskills-app-cfg-');
+  const skillsDir = path.join(root, 'skills');
+  const home = path.join(root, 'home');
+  fs.mkdirSync(home, { recursive: true });
+  buildSyntheticContinuityCatalog(skillsDir);
+
+  const worker = createInprocResolverWorker({
+    runtime: makeRuntime(home, { bundledSkillsTrust: { roots: [skillsDir] } }),
+    catalogs: ['cfg-cat'],
+    harness: 'openclaw',
+    env: { GSKILLS_APPLICABILITY_LAYER: 'off', OPENAI_API_KEY: 'sk-synthetic-secret-never-forward' },
+  });
+
+  try {
+    const rt = makeRuntime(home, { bundledSkillsTrust: { roots: [skillsDir] } });
+    await buildSkillIndex({ catalog: 'cfg-cat', dirs: [skillsDir] }, { runtime: rt });
+
+    // pickApplicabilityEnv strips all ambient secrets
+    const sliced = pickApplicabilityEnv({ GSKILLS_APPLICABILITY_LAYER: 'off', OPENAI_API_KEY: 'sk-nope', ANTHROPIC_API_KEY: 'sk-ant-nope' });
+    assert.deepEqual(sliced, { GSKILLS_APPLICABILITY_LAYER: 'off' });
+
+    // Invalid config throws on CLI (failOpen: false) and degrades cleanly on live hooks (failOpen: true)
+    await assert.rejects(
+      () => resolveSkills(
+        { message: 'buy a folding chair' },
+        { runtime: rt, catalogs: ['cfg-cat'], offline: true, env: { GSKILLS_APPLICABILITY_LAYER: 'invalid-mode' } },
+      ),
+      (e) => e?.code === 'skill_resolver_config_invalid',
+    );
+    const degraded = await resolveSkills(
+      { message: 'buy a folding chair' },
+      { runtime: rt, catalogs: ['cfg-cat'], offline: true, failOpen: true, env: { GSKILLS_APPLICABILITY_LAYER: 'invalid-mode' } },
+    );
+    assert.ok(degraded.output.meta.applicability_config_invalid);
+    assert.equal(degraded.output.vetoes, undefined, 'fail-open degraded turn must fall back to v4-only');
+
+    // inproc-worker forwards allowlisted GSKILLS_APPLICABILITY_LAYER=off across env:{} boundary
+    const wRes = await worker.resolve({ message: 'buy a folding chair', harness: 'openclaw', session_id: 'w-off' });
+    assert.equal(wRes.failedOpen, false);
+    assert.equal(wRes.block.includes('<mandatory_checks>'), false);
+
+    // Direct off mode omits applicability fields completely
+    const offRes = await resolveSkills(
+      { message: 'buy a folding chair', harness: 'openclaw', session_id: 'off-1' },
+      { runtime: rt, catalogs: ['cfg-cat'], offline: true, applicabilityLayer: 'off' },
+    );
+    assert.equal(offRes.output.vetoes, undefined);
+    assert.equal(offRes.output.opt_in_hint, undefined);
+    assert.equal(offRes.output.active_task, undefined);
+  } finally {
+    await worker.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('GST-7085 synthetic 9-case active-task continuity, shared-session cross-user isolation, and fail-closed lifecycle suite', async () => {
+  const root = tmpDir('gskills-active-task-');
+  const skillsDir = path.join(root, 'skills');
+  const home = path.join(root, 'home');
+  fs.mkdirSync(home, { recursive: true });
+  buildSyntheticContinuityCatalog(skillsDir);
+
+  try {
+    const rt = makeRuntime(home, { bundledSkillsTrust: { roots: [skillsDir] } });
+    await buildSkillIndex({ catalog: 'openclaw-main', dirs: [skillsDir] }, { runtime: rt });
+    const baseNow = Date.UTC(2026, 11, 20, 10, 0, 0);
+
+    // --- Case 1: Standalone ambiguity abstention (KEEP GREEN) ---
+    const c1a = await resolveSkills(
+      { message: 'are you using the skill to fetch it now? on host-alpha via aside?', harness: 'openclaw', session_id: 'fresh-1' },
+      { runtime: rt, catalogs: ['openclaw-main'], offline: true, now: () => baseNow },
+    );
+    assert.equal(c1a.output.block_reason, 'weak_top_match', 'standalone ambiguous status follow-up must abstain');
+    assert.deepEqual(c1a.output.suggestions, []);
+
+    const c1b = await resolveSkills(
+      { message: 'download it now', harness: 'openclaw', session_id: 'fresh-2' },
+      { runtime: rt, catalogs: ['openclaw-main'], offline: true, now: () => baseNow },
+    );
+    assert.equal(c1b.output.block_reason, 'weak_top_match', 'bare ambiguous pronoun must abstain');
+    assert.deepEqual(c1b.output.suggestions, []);
+
+    // --- Case 2: Domain-explicit & domain-prefixed routing (KEEP GREEN) ---
+    const c2a = await resolveSkills(
+      { message: 'reader-portal.example.test on aside', harness: 'openclaw', session_id: 'sess-a' },
+      { runtime: rt, catalogs: ['openclaw-main'], offline: true, pathRouted: true, actorId: 'user-a', now: () => baseNow },
+    );
+    assert.equal(c2a.output.suggestions[0]?.id, 'doc-reader-flow');
+    await c2a.commit();
+
+    const c2b = await resolveSkills(
+      { message: 'reader-portal.example.test: are you using the skill to fetch it now? on host-alpha via aside?', harness: 'openclaw', session_id: 'fresh-prefixed' },
+      { runtime: rt, catalogs: ['openclaw-main'], offline: true, pathRouted: true, now: () => baseNow },
+    );
+    assert.equal(c2b.output.suggestions[0]?.id, 'doc-reader-flow');
+
+    // --- Case 3 + Case 9: Same-thread active-task continuity, read vs injection separation, guardrail carry-forward, status-never-grants-action ---
+    // Before reading SKILL.md: read_confirmed MUST be false (selection/injection != reading)
+    const beforeRead = await resolveSkills(
+      { message: 'are you using the skill to fetch it now? on host-alpha via aside?', previous_user_message: 'reader-portal.example.test on aside', harness: 'openclaw', session_id: 'sess-a' },
+      { runtime: rt, catalogs: ['openclaw-main'], offline: true, pathRouted: true, actorId: 'user-a', now: () => baseNow + 30_000 },
+    );
+    assert.equal(beforeRead.output.suggestions[0]?.id, 'doc-reader-flow');
+    assert.equal(beforeRead.output.active_task?.continuity_applied, true);
+    assert.equal(beforeRead.output.active_task?.advisory_only, true);
+    assert.equal(beforeRead.output.active_task?.grants_execution_authority, false);
+    assert.equal(beforeRead.output.active_task?.read_confirmed, false, 'before actual read, read_confirmed must stay false');
+    assert.equal(beforeRead.output.active_task?.reason, 'status_followup');
+    assert.ok(beforeRead.output.block.includes('advisory_only="true" grants_execution_authority="false"'));
+    assert.ok(beforeRead.output.block.includes('Respect host pacing limits between page turns'));
+    assert.ok(beforeRead.output.block.includes('read_confirmed: false'));
+    assert.ok(beforeRead.output.block_tokens <= 142, `active_task_context must stay <= 142 tokens on OpenClaw (got ${beforeRead.output.block_tokens})`);
+    await beforeRead.commit();
+
+    // Simulate actual SKILL.md read via recordPathSkillActivation -> flips read_confirmed to true
+    await recordPathSkillActivation(
+      home,
+      'openclaw',
+      ['openclaw-main'],
+      { filePath: path.join(skillsDir, 'doc-reader-flow', 'SKILL.md'), sessionId: 'sess-a' },
+      { now: new Date(baseNow + 45_000) },
+    );
+    const afterRead = await resolveSkills(
+      { message: 'are you using the skill to fetch it now? on host-alpha via aside?', harness: 'openclaw', session_id: 'sess-a' },
+      { runtime: rt, catalogs: ['openclaw-main'], offline: true, pathRouted: true, actorId: 'user-a', now: () => baseNow + 60_000 },
+    );
+    assert.equal(afterRead.output.active_task?.read_confirmed, true, 'after SKILL.md read, read_confirmed must flip to true');
+    assert.equal(afterRead.output.active_task?.grants_execution_authority, false, 'reading still never grants autonomous execution authority');
+    assert.ok(afterRead.output.block.includes('read_confirmed: true'));
+    await afterRead.commit();
+
+    // --- Case 5a: Cross-session isolation ---
+    const c5a = await resolveSkills(
+      { message: 'are you using the skill to fetch it now? on host-alpha via aside?', harness: 'openclaw', session_id: 'sess-b' },
+      { runtime: rt, catalogs: ['openclaw-main'], offline: true, actorId: 'user-b', now: () => baseNow + 65_000 },
+    );
+    assert.deepEqual(c5a.output.suggestions, [], 'separate session must have 0 bleed');
+    assert.equal(c5a.output.active_task, undefined);
+
+    // --- Case 5b (COO 260334657705447424): SAME shared session, DIFFERENT user (User B in sess-a) ---
+    // Verify raw actorId is NEVER stored on disk (only 32-hex actor_hash)
+    const sKeyA = sessionKey('on', 'openclaw', 'sess-a');
+    const rawSessJson = fs.readFileSync(path.join(home, 'skill-index', 'sessions', `${sKeyA}.json`), 'utf8');
+    assert.equal(rawSessJson.includes('user-a'), false, 'raw actorId must never be persisted on disk');
+    assert.ok(rawSessJson.includes(actorDigest('user-a')));
+
+    // User B speaks in the EXACT SAME shared session sess-a -> must abstain, NEVER inherit User A's state or authority
+    const c5bStatus = await resolveSkills(
+      { message: 'are you using the skill to fetch it now? on host-alpha via aside?', harness: 'openclaw', session_id: 'sess-a' },
+      { runtime: rt, catalogs: ['openclaw-main'], offline: true, actorId: 'user-b', now: () => baseNow + 70_000 },
+    );
+    assert.deepEqual(c5bStatus.output.suggestions, [], 'User B in shared session must NEVER inherit User A active task');
+    assert.equal(c5bStatus.output.active_task, undefined);
+    await c5bStatus.commit();
+
+    // User B attempting cancel/pause or topic-switch in sess-a must NOT clobber User A's task
+    const c5bCancel = await resolveSkills(
+      { message: 'cancel it', harness: 'openclaw', session_id: 'sess-a' },
+      { runtime: rt, catalogs: ['openclaw-main'], offline: true, actorId: 'user-b', now: () => baseNow + 72_000 },
+    );
+    await c5bCancel.commit();
+    const c5bAudienceDrop = await resolveSkills(
+      { message: 'are you using the skill to fetch it now? on host-alpha via aside?', harness: 'openclaw', session_id: 'sess-a' },
+      { runtime: rt, catalogs: ['openclaw-main'], offline: true, audience: 'others', actorId: 'user-a', now: () => baseNow + 73_000 },
+    );
+    assert.deepEqual(c5bAudienceDrop.output.suggestions, [], 'owner-established task must not leak to audience: others');
+
+    // User A returns to sess-a -> own active task is still intact
+    const c5aStillAlive = await resolveSkills(
+      { message: 'are you using the skill to fetch it now? on host-alpha via aside?', harness: 'openclaw', session_id: 'sess-a' },
+      { runtime: rt, catalogs: ['openclaw-main'], offline: true, actorId: 'user-a', now: () => baseNow + 75_000 },
+    );
+    assert.equal(c5aStillAlive.output.suggestions[0]?.id, 'doc-reader-flow');
+    assert.equal(c5aStillAlive.output.active_task?.continuity_applied, true);
+
+    // --- Case 4: Genuine topic switch clears active_task with 0 stale leakage ---
+    const c4a = await resolveSkills(
+      { message: 'write a unit test for the CSV parser', harness: 'openclaw', session_id: 'sess-a' },
+      { runtime: rt, catalogs: ['openclaw-main'], offline: true, actorId: 'user-a', now: () => baseNow + 80_000 },
+    );
+    assert.deepEqual(c4a.output.suggestions, []);
+    assert.equal(c4a.output.active_task?.reason, 'topic_switched');
+    await c4a.commit();
+    assert.equal(getSessionActiveTask(home, sKeyA, baseNow + 81_000), null, 'topic switch must clear active_task on disk');
+
+    const c4AfterSwitch = await resolveSkills(
+      { message: 'download it now', harness: 'openclaw', session_id: 'sess-a' },
+      { runtime: rt, catalogs: ['openclaw-main'], offline: true, actorId: 'user-a', now: () => baseNow + 82_000 },
+    );
+    assert.deepEqual(c4AfterSwitch.output.suggestions, [], 'pronoun after topic switch must abstain with 0 stale leakage');
+
+    // --- Case 6: Catalog sync vs active reading disambiguation (including immediate turn switch) ---
+    const c6Sync = await resolveSkills(
+      { message: 'sync my synthetic library catalog', harness: 'openclaw', session_id: 'sess-sync' },
+      { runtime: rt, catalogs: ['openclaw-main'], offline: true, now: () => baseNow },
+    );
+    assert.equal(c6Sync.output.suggestions[0]?.id, 'library-catalog-sync');
+    await c6Sync.commit();
+
+    const c6Read = await resolveSkills(
+      { message: 'reader-portal.example.test on aside', harness: 'openclaw', session_id: 'sess-sync' },
+      { runtime: rt, catalogs: ['openclaw-main'], offline: true, now: () => baseNow + 5_000 },
+    );
+    assert.equal(c6Read.output.suggestions[0]?.id, 'doc-reader-flow', 'active reader right after sync must select doc-reader-flow cleanly');
+    assert.equal(c6Read.output.suggestions.some((s) => s.id === 'library-catalog-sync'), false, 'zero stale sync leakage');
+    await c6Read.commit();
+
+    // --- Case 8: Lifecycle fail-closed (restart/rehydration, transient retry, pause + scheduled resume, cancel, TTL expiry) ---
+    const lcSess = 'sess-lifecycle';
+    const lcKey = sessionKey('on', 'openclaw', lcSess);
+    const lcInit = await resolveSkills(
+      { message: 'reader-portal.example.test on aside', harness: 'openclaw', session_id: lcSess, active_task_ttl_ms: 120_000 },
+      { runtime: rt, catalogs: ['openclaw-main'], offline: true, pathRouted: true, now: () => baseNow },
+    );
+    await lcInit.commit();
+
+    // 8a. Restart / rehydration via fresh warm CatalogHandle + transient retry while active
+    const freshHandle = openCatalog(['openclaw-main'], { runtime: rt });
+    try {
+      const retryRes = await freshHandle.resolve(
+        { message: 'retry after the transient error', harness: 'openclaw', session_id: lcSess },
+        { offline: true, pathRouted: true, now: () => baseNow + 20_000 },
+      );
+      assert.equal(retryRes.output.suggestions[0]?.id, 'doc-reader-flow');
+      assert.equal(retryRes.output.active_task?.reason, 'retry_continuity');
+      assert.equal(retryRes.output.active_task?.continuity_applied, true);
+      assert.equal(retryRes.output.active_task?.grants_execution_authority, false);
+      assert.ok(retryRes.output.block.includes('Respect host pacing limits between page turns'));
+      await retryRes.commit();
+    } finally {
+      freshHandle.close();
+    }
+
+    // 8b. Explicit pause -> scheduled resume & retry MUST FAIL CLOSED (NEVER auto-resume!)
+    const pausedTurn = await resolveSkills(
+      { message: 'pause it for now', harness: 'openclaw', session_id: lcSess },
+      { runtime: rt, catalogs: ['openclaw-main'], offline: true, now: () => baseNow + 30_000 },
+    );
+    assert.equal(pausedTurn.output.active_task?.status, 'paused');
+    assert.equal(pausedTurn.output.active_task?.continuity_applied, false);
+    assert.deepEqual(pausedTurn.output.suggestions, []);
+    await pausedTurn.commit();
+
+    const schedAfterPause = await resolveSkills(
+      { message: 'continue it', harness: 'openclaw', session_id: lcSess, scheduled_resume: true },
+      { runtime: rt, catalogs: ['openclaw-main'], offline: true, now: () => baseNow + 40_000 },
+    );
+    assert.deepEqual(schedAfterPause.output.suggestions, [], 'scheduled resume must NEVER auto-resume a paused task');
+    assert.equal(schedAfterPause.output.block, '');
+    assert.equal(schedAfterPause.output.active_task?.status, 'paused');
+    assert.equal(schedAfterPause.output.active_task?.reason, 'paused_no_auto_resume');
+
+    const retryAfterPause = await resolveSkills(
+      { message: 'retry after the transient error', harness: 'openclaw', session_id: lcSess },
+      { runtime: rt, catalogs: ['openclaw-main'], offline: true, now: () => baseNow + 45_000 },
+    );
+    assert.deepEqual(retryAfterPause.output.suggestions, [], 'retry must NEVER auto-resume a paused task');
+    assert.equal(retryAfterPause.output.active_task?.reason, 'paused_no_auto_resume');
+
+    // 8c. Explicit cancellation clears active_task immediately
+    const lcCancelSess = 'sess-cancel';
+    const lcCancelKey = sessionKey('on', 'openclaw', lcCancelSess);
+    const cInit = await resolveSkills(
+      { message: 'reader-portal.example.test on aside', harness: 'openclaw', session_id: lcCancelSess },
+      { runtime: rt, catalogs: ['openclaw-main'], offline: true, now: () => baseNow },
+    );
+    await cInit.commit();
+    assert.equal(getSessionActiveTask(home, lcCancelKey, baseNow)?.skill_id, 'doc-reader-flow');
+
+    const cCancel = await resolveSkills(
+      { message: 'cancel it', harness: 'openclaw', session_id: lcCancelSess },
+      { runtime: rt, catalogs: ['openclaw-main'], offline: true, now: () => baseNow + 10_000 },
+    );
+    assert.equal(cCancel.output.active_task?.status, 'cancelled');
+    assert.equal(cCancel.output.active_task?.reason, 'cancelled');
+    assert.deepEqual(cCancel.output.suggestions, []);
+    await cCancel.commit();
+    assert.equal(getSessionActiveTask(home, lcCancelKey, baseNow + 11_000), null, 'cancellation must clear active_task immediately');
+
+    const schedAfterCancel = await resolveSkills(
+      { message: 'download it now', harness: 'openclaw', session_id: lcCancelSess, scheduled_resume: true },
+      { runtime: rt, catalogs: ['openclaw-main'], offline: true, now: () => baseNow + 15_000 },
+    );
+    assert.deepEqual(schedAfterCancel.output.suggestions, []);
+    assert.equal(schedAfterCancel.output.block, '');
+
+    // 8d. Host API setSessionActiveTaskStatus('paused' | 'cancelled') & negation-safety on "don't cancel" / "did it stop?"
+    assert.equal(classifyTaskLifecycleIntent("don't cancel it"), null);
+    assert.equal(classifyTaskLifecycleIntent('did it stop?'), null);
+    assert.equal(isStatusFollowUpQuestion('are you using the skill to fetch it now? on host-alpha via aside?'), true);
+    assert.equal(isContextualAnaphoricFollowUp('write a unit test for the CSV parser'), false);
+    assert.equal(isContextualAnaphoricFollowUp('draft an investor update'), false);
+
+    const apiSess = 'sess-api-lc';
+    const apiKey = sessionKey('on', 'openclaw', apiSess);
+    await (await resolveSkills(
+      { message: 'reader-portal.example.test on aside', harness: 'openclaw', session_id: apiSess },
+      { runtime: rt, catalogs: ['openclaw-main'], offline: true, now: () => baseNow },
+    )).commit();
+    assert.equal(await setSessionActiveTaskStatus(home, apiKey, 'paused', baseNow + 1000), true);
+    assert.equal(getSessionActiveTask(home, apiKey, baseNow + 2000)?.status, 'paused');
+    assert.equal(await setSessionActiveTaskStatus(home, apiKey, 'cancelled', baseNow + 3000), true);
+    assert.equal(getSessionActiveTask(home, apiKey, baseNow + 4000), null);
+
+    // 8e. Stale TTL expiry drops active_task cleanly
+    const ttlSess = 'sess-ttl';
+    await (await resolveSkills(
+      { message: 'reader-portal.example.test on aside', harness: 'openclaw', session_id: ttlSess, active_task_ttl_ms: 60_000 },
+      { runtime: rt, catalogs: ['openclaw-main'], offline: true, now: () => baseNow },
+    )).commit();
+    const afterTtl = await resolveSkills(
+      { message: 'are you using the skill to fetch it now? on host-alpha via aside?', harness: 'openclaw', session_id: ttlSess },
+      { runtime: rt, catalogs: ['openclaw-main'], offline: true, now: () => baseNow + 120_000 },
+    );
+    assert.deepEqual(afterTtl.output.suggestions, [], 'expired active_task must not resurrect');
+    assert.equal(afterTtl.output.active_task?.reason, 'expired');
+
+    // Non-owner active_task_context render respects 76-tok cap & omits paths
+    const nonOwnerCtx = renderActiveTaskContextBlock(
+      { id: 'doc-reader-flow', path: '/tmp/secret/SKILL.md', guardrails: ['Respect host pacing limits'], readConfirmed: true },
+      { harness: 'openclaw', omitPaths: true, cap: 400 },
+    );
+    assert.equal(nonOwnerCtx.block.includes('/tmp/secret'), false);
+    assert.ok(nonOwnerCtx.block.includes('grants_execution_authority="false"'));
+    assert.ok(nonOwnerCtx.tokens <= 76, `non-owner active_task_context must fit <= 76 tokens (got ${nonOwnerCtx.tokens})`);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -1,10 +1,24 @@
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, delimiter } from "node:path";
 import { spawnSync } from "node:child_process";
 import { finding, parseFrontmatter, skillDirs } from "../lib.mjs";
 import { SHARED } from "../../../lib/install/gbrain.mjs";
 import { lockedUpstreamSkills } from "./page-types.mjs";
 import { looksLikeSecret, looksLikeSecretScope, parseCredentialRequirements } from "../../../lib/core/credentials.js";
+import { detectRawApplicabilitySyntaxIssues, parseApplicability } from "../../../lib/core/resolver.js";
+
+function loadAllowedGateIds(root) {
+  const schemaPath = join(root, "docs", "schemas", "ghw-gates.v1.json");
+  if (!existsSync(schemaPath)) return null;
+  try {
+    const doc = JSON.parse(readFileSync(schemaPath, "utf8"));
+    const enumIds = doc?.$defs?.gate_id?.enum;
+    if (Array.isArray(enumIds) && enumIds.length > 0 && enumIds.every((x) => typeof x === "string")) {
+      return new Set(enumIds);
+    }
+  } catch {}
+  return null;
+}
 
 export const id = "frontmatter";
 export const description = "every skill has a SKILL.md whose frontmatter parses, names its folder, describes itself, declares mutating (for unlocked gskills-owned skills), validates credentials, marks every session-start skill audience: owner, and passes GBrain's own frontmatter validator";
@@ -32,6 +46,7 @@ function scanObjectForSecrets(value, inScopes = false) {
 export function run(ctx) {
   const out = [];
   const locked = lockedUpstreamSkills(ctx);
+  const allowedGateIds = loadAllowedGateIds(ctx.root);
   const skillsRoot = join(ctx.root, "skills");
   if (existsSync(skillsRoot)) {
     for (const e of readdirSync(skillsRoot)) {
@@ -78,6 +93,17 @@ export function run(ctx) {
         strict: true,
       });
       for (const p of problems) out.push(finding(id, rel, at("credentials"), p));
+    }
+    if ("failure_modes" in data || "anti_triggers" in data || "check_profile" in data) {
+      const fmRawEnd = text.indexOf("\n---", 3);
+      const rawFm = fmRawEnd > 0 ? text.slice(4, fmRawEnd) : "";
+      const parsedApp = parseApplicability(data, rawFm, {
+        ...(allowedGateIds ? { allowedGateIds } : {}),
+      });
+      for (const err of parsedApp.problems) {
+        const errKey = err.startsWith("check_profile") ? "check_profile" : err.startsWith("anti_triggers") ? "anti_triggers" : "failure_modes";
+        out.push(finding(id, rel, at(errKey), err));
+      }
     }
   }
   const gbrain = findGbrain(ctx.options);

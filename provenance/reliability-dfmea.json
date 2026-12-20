@@ -5,8 +5,8 @@
   "updated_at": "2026-12-20",
   "do_not_use_when": [
     "Do not use for bare finite element analysis (FEA) boundary conditions, mesh convergence, or structural beam sizing.",
-    "Do not use for software SRE reliability engineering, cloud uptime SLOs, incident postmortems, or CI reliability.",
-    "Do not use for consumer product reliability ratings, retail reviews, or warranty shopping comparisons.",
+    "Do not use for software SRE reliability engineering, cloud uptime SLO tracking, incident postmortem write-ups, or CI reliability.",
+    "Do not use for consumer shopping (buy a *, under $), amazon review, retail review, warranty shopping, or marketing copy.",
     "Do not use for general statistical CSV analysis unrelated to hardware failure modes, FTA, Weibull B10, or derating."
   ]
 }

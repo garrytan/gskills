@@ -19,6 +19,22 @@ tools:
   - read
 mutating: false
 proactive: event
+failure_modes:
+  - id: indirect-broken-links
+    invariant: "Verify every report link resolves directly to the primary item"
+    signals:
+      - "check the links"
+      - "report"
+      - "direct link"
+      - "broken link"
+      - "before sending"
+      - "digest"
+anti_triggers:
+  - "bug report"
+  - "crash report"
+  - "credit report"
+  - "expense report"
+  - "weather report"
 ---
 
 # Report quality gate: every link goes to the exact thing

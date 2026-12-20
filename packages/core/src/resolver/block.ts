@@ -15,6 +15,7 @@
  */
 import { CJK_SLUG_CHARS } from '../util/cjk.js';
 import { isAbsolute, relative, sep } from 'node:path';
+import { mandatoryCheckLoadLine, type MandatoryCheckRenderItem } from './applicability.js';
 
 export const BLOCK_TOKEN_CAP = 400;
 export const HARNESSES = ['openclaw', 'claude-code', 'codex', 'hermes', 'qm', 'pi', 'cursor', 'gemini', 'muse'] as const;
@@ -22,6 +23,8 @@ export type Harness = (typeof HARNESSES)[number];
 export const BLOCK_TOKENIZER = 'gbrain-estimate-tokens-v1';
 
 const OPENCLAW_BLOCK_TOKEN_TARGET = 148;
+export const OPENCLAW_MANDATORY_TOKEN_TARGET = 142;
+export const OPENCLAW_MANDATORY_NONOWNER_TOKEN_TARGET = 76;
 const OPENCLAW_SUMMARY_MAX_CHARS = 72;
 const OPENCLAW_SUMMARY_MIN_CHARS = 16;
 
@@ -480,4 +483,191 @@ export function renderBlockGroups(
     droppedOptionalIds: [],
     blockCapDeferredPrimaries: first.requiredChildren.length > 0 ? [first.primary.id] : [],
   };
+}
+
+/**
+ * Layer 3 render-time trust boundary + unified compact `<mandatory_checks>` envelope.
+ *
+ * Strictly enforces:
+ * - Only bundled-verified `trusted_bundled === true` items NOT in `namesOnly` / `scope === 'project'`.
+ * - Manifest-only short labels (`<= 32` chars, ZERO user-turn text echoed, obeying block.ts never-echo).
+ * - Measured OpenClaw envelope `<= 142` tokens (owner path-routed) / `<= 76` tokens (non-owner / `readRoot`).
+ * - Harness-aware load line (`gskills_read`, `Skill`, `skill_view`, `read_file`).
+ */
+export function renderMandatoryChecksBlock(
+  items: readonly MandatoryCheckRenderItem[],
+  opts: {
+    harness?: string;
+    loadHint?: string;
+    readRoot?: string;
+    pathRouted?: boolean;
+    omitPaths?: boolean;
+    cap: number;
+    suppressedCount?: number;
+  },
+): { block: string; tokens: number; keptIds: string[] } {
+  const trusted = items.filter(
+    it => it.trusted_bundled === true && !it.namesOnly && it.scope !== 'project',
+  );
+  if (trusted.length === 0 || opts.cap <= 0) {
+    return { block: '', tokens: 0, keptIds: [] };
+  }
+
+  const isOpenclaw = opts.harness === 'openclaw';
+  const readRootBlocked = opts.readRoot !== undefined && trusted.some(it => !it.path || !opts.readRoot || !inside(it.path, opts.readRoot));
+  const openclawPathless = isOpenclaw && (
+    Boolean(opts.omitPaths)
+    || readRootBlocked
+    || Boolean(opts.loadHint?.includes('gskills_read') && !opts.loadHint?.includes('read(path)'))
+  );
+  const target = isOpenclaw
+    ? Math.min(opts.cap, openclawPathless ? OPENCLAW_MANDATORY_NONOWNER_TOKEN_TARGET : OPENCLAW_MANDATORY_TOKEN_TARGET)
+    : opts.cap;
+  const showPath = !opts.omitPaths && !openclawPathless && Boolean(opts.pathRouted || (opts.harness && PATH_HARNESSES.has(opts.harness)));
+
+  const sanitizeLabel = (raw: string): string =>
+    raw.replace(/[^A-Za-z0-9 _/.,:+-]/g, '').trim().slice(0, 32) || 'mandatory-check';
+
+  const formatOne = (it: MandatoryCheckRenderItem, includePath: boolean): string => {
+    const lbl = sanitizeLabel(it.label);
+    const p = includePath && it.path ? ` path: ${quoted(it.path)}` : '';
+    return `- ${it.id} [CHECK: ${lbl}]${p}`;
+  };
+
+  const buildEnvelope = (slice: readonly MandatoryCheckRenderItem[], includePath: boolean, includeNotice: boolean): string => {
+    const hasPath = includePath && slice.some(it => Boolean(it.path));
+    const load = mandatoryCheckLoadLine(opts.harness, {
+      loadHint: opts.loadHint,
+      ...(openclawPathless ? { readRoot: opts.readRoot ?? '' } : {}),
+      pathRouted: opts.pathRouted,
+      hasPath,
+    });
+    const rows = slice.map(it => formatOne(it, includePath));
+    const notice = includeNotice && opts.suppressedCount && opts.suppressedCount > 0
+      ? [`Note: ${opts.suppressedCount} further check${opts.suppressedCount === 1 ? '' : 's'} suppressed.`]
+      : [];
+    return ['<mandatory_checks>', 'Required checks before finalizing:', ...rows, ...notice, load, '</mandatory_checks>'].join('\n');
+  };
+
+  for (let kept = trusted.length; kept > 0; kept--) {
+    const slice = trusted.slice(0, kept);
+    const cand = buildEnvelope(slice, showPath, true);
+    const tok = estimateTokens(cand);
+    if (tok <= target) return { block: cand, tokens: tok, keptIds: slice.map(it => it.id) };
+    if (opts.suppressedCount) {
+      const noNotice = buildEnvelope(slice, showPath, false);
+      const tokNN = estimateTokens(noNotice);
+      if (tokNN <= target) return { block: noNotice, tokens: tokNN, keptIds: slice.map(it => it.id) };
+    }
+    if (showPath && isOpenclaw) {
+      // Allow single-group/mandatory block up to opts.cap if paths push slightly over 142, else fall back to pathless.
+      if (tok <= opts.cap && kept === 1) return { block: cand, tokens: tok, keptIds: slice.map(it => it.id) };
+      const pathless = buildEnvelope(slice, false, true);
+      const tokPL = estimateTokens(pathless);
+      if (tokPL <= target) return { block: pathless, tokens: tokPL, keptIds: slice.map(it => it.id) };
+    }
+  }
+  return { block: '', tokens: 0, keptIds: [] };
+}
+
+/**
+ * Render compact ~24-token owner-only opt-in set discovery hint (never echoes user text).
+ */
+export interface ActiveTaskRenderItem {
+  id: string;
+  path?: string;
+  guardrails?: readonly string[];
+  readConfirmed: boolean;
+  namesOnly?: boolean;
+}
+
+/**
+ * Render a compact, strictly advisory active-task continuity block.
+ * Explicitly carries advisory_only="true" grants_execution_authority="false" so
+ * remembering an active task NEVER independently authorizes execution or resumption.
+ * All metadata is quoted/sanitized; user prompt text is never echoed.
+ */
+export function renderActiveTaskContextBlock(
+  item: ActiveTaskRenderItem,
+  opts: {
+    harness?: string;
+    loadHint?: string;
+    readRoot?: string;
+    pathRouted?: boolean;
+    omitPaths?: boolean;
+    cap: number;
+  },
+): { block: string; tokens: number } {
+  if (!item.id || opts.cap <= 0) return { block: '', tokens: 0 };
+  const isOpenclaw = opts.harness === 'openclaw';
+  const readRootBlocked = opts.readRoot !== undefined && (!item.path || !inside(item.path, opts.readRoot));
+  const openclawPathless = isOpenclaw && (
+    Boolean(opts.omitPaths)
+    || readRootBlocked
+    || Boolean(opts.loadHint?.includes('gskills_read') && !opts.loadHint?.includes('read(path)'))
+  );
+  const target = isOpenclaw
+    ? Math.min(opts.cap, openclawPathless ? OPENCLAW_MANDATORY_NONOWNER_TOKEN_TARGET : OPENCLAW_MANDATORY_TOKEN_TARGET)
+    : opts.cap;
+  const showPath = !opts.omitPaths && !openclawPathless && Boolean(item.path) && Boolean(opts.pathRouted || (opts.harness && PATH_HARNESSES.has(opts.harness)));
+  const cleanGuardrails = item.namesOnly
+    ? []
+    : (item.guardrails ?? [])
+        .map(g => g.replace(/[\u0000-\u001f\u007f-\u009f<>]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 96))
+        .filter(Boolean)
+        .slice(0, 4);
+
+  const build = (includePath: boolean, grCount: number, compactHeader: boolean): string => {
+    const p = includePath && item.path ? ` path: ${quoted(item.path)}` : '';
+    const load = loadLine(opts.harness, opts.loadHint, {
+      readRoot: opts.readRoot,
+      paths: includePath ? [item.path] : [],
+      pathRouted: opts.pathRouted,
+      hasPathSkill: includePath && Boolean(item.path),
+    });
+    const header = compactHeader
+      ? 'Advisory context only (never authorizes execution/resumption):'
+      : 'Active task context (status/guardrail reference only; NEVER authorizes starting, continuing, or resuming actions):';
+    const lines = [
+      '<active_task_context advisory_only="true" grants_execution_authority="false">',
+      header,
+      `- id: ${quoted(item.id)}${p} read_confirmed: ${item.readConfirmed ? 'true' : 'false'}`,
+    ];
+    if (grCount > 0) {
+      lines.push(compactHeader ? 'Guardrails (host-enforced):' : 'Guardrails (manifest metadata; host enforces execution limits):');
+      for (const g of cleanGuardrails.slice(0, grCount)) {
+        lines.push(`- ${quoted(g)}`);
+      }
+    }
+    lines.push(load, '</active_task_context>');
+    return lines.join('\n');
+  };
+
+  for (const compactHeader of [false, true]) {
+    for (const includePath of (showPath ? [true, false] : [false])) {
+      for (let gr = cleanGuardrails.length; gr >= 0; gr--) {
+        const cand = build(includePath, gr, compactHeader);
+        const tokens = estimateTokens(cand);
+        if (tokens <= target) return { block: cand, tokens };
+      }
+    }
+  }
+  const minimal = build(false, 0, true);
+  const minTok = estimateTokens(minimal);
+  if (minTok <= opts.cap) return { block: minimal, tokens: minTok };
+  return { block: '', tokens: 0 };
+}
+
+export function renderOptInSetHintBlock(
+  hint: { set: string; command: string },
+  cap: number,
+): { block: string; tokens: number } {
+  if (!hint.set || !hint.command || cap <= 0) return { block: '', tokens: 0 };
+  const safeSet = hint.set.replace(/[^a-z0-9_-]/gi, '').slice(0, 48);
+  const safeCmd = hint.command.replace(/[\u0000-\u001f\u007f<>]+/g, ' ').trim().slice(0, 160);
+  if (!safeSet || !safeCmd) return { block: '', tokens: 0 };
+  const block = `<gskills_set_hint>\nOptional "${safeSet}" set may help: ${safeCmd}\n</gskills_set_hint>`;
+  const tokens = estimateTokens(block);
+  if (tokens > cap) return { block: '', tokens: 0 };
+  return { block, tokens };
 }

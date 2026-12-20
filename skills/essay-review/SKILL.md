@@ -21,6 +21,22 @@ tools:
   - write
 mutating: false
 proactive: on-request
+failure_modes:
+  - id: pre-publish-critique
+    invariant: "Run independent dual-model critique for weak arguments and facts"
+    signals:
+      - "essay"
+      - "article"
+      - "draft"
+      - "publish"
+      - "poke holes"
+      - "critics"
+anti_triggers:
+  - "amazon review"
+  - "product review"
+  - "code review"
+  - "pull request review"
+  - "performance review"
 env:
   - ANTHROPIC_API_KEY
   - OPENAI_API_KEY

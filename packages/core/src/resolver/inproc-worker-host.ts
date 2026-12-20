@@ -12,6 +12,7 @@ import { assertNoSymlinkPath, computeCanonicalLessonTreeSha256, createRevocation
 import { parseSkillDoc } from './frontmatter.js';
 import { appendDailyLog } from './daily-log.js';
 import { logsDir } from './paths.js';
+import { lookupTrustedMandatoryCheck, recordMandatoryCheckTelemetry, type ApplicabilityEnvSlice } from './applicability.js';
 import { openCatalog, type CatalogHandle } from './handle.js';
 import { MATCH_STRENGTHS, type MatchStrength } from './limits.js';
 import { isHostShadowedId, isMarketplaceDisambiguatedRecord, isTrustedHostShadowedSkill, isUnreceiptedProjectCatalog } from './host-shadowed.js';
@@ -73,6 +74,11 @@ export type InprocWorkerRequest =
       bookSurfacing?: BookSurfacingContext;
       catalogs?: string[];
       runtime?: HostRuntimeData;
+      /** Allowlisted non-secret applicability env toggle only (worker still spawns with env: {}). */
+      applicabilityEnv?: ApplicabilityEnvSlice;
+      applicabilityLayer?: 'on' | 'off';
+      allowOptInHint?: boolean;
+      actorId?: string;
     }
   | {
       generation: number;
@@ -323,6 +329,21 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
             if (!commitErr) commitErr = err;
           }
         }
+        if (req.pending?.delta.checks_surfaced?.length) {
+          for (const [skillId, fmId] of req.pending.delta.checks_surfaced) {
+            let gateIds: string[] = [];
+            for (const c of defaultCatalogs) {
+              const info = lookupTrustedMandatoryCheck(rt.paths.stateRoot, c, skillId);
+              if (info.mandatory) { gateIds = info.gate_ids; break; }
+            }
+            await recordMandatoryCheckTelemetry(rt.paths.stateRoot, h, {
+              event: 'mandatory_check_surfaced',
+              skill_id: skillId,
+              failure_mode_id: fmId,
+              ...(gateIds.length ? { gate_ids: gateIds } : {}),
+            });
+          }
+        }
         if (req.logRow) {
           const dir = logsDir(rt.paths.stateRoot);
           mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -441,6 +462,7 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
           return;
         }
         let foundPath: string | null = null;
+        let foundCatalog: string | null = null;
         let foundCanon: string | null = null;
         let foundMeta: SkillMeta | null = null;
         let foundReceipt: BuildReceipt | null = null;
@@ -476,6 +498,7 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
               continue;
             }
             foundPath = cPath;
+            foundCatalog = cat;
             foundCanon = cCanon;
             foundMeta = cMeta;
             foundReceipt = rc ?? null;
@@ -757,6 +780,17 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
             sessionSeen.add(dedupeKey);
           }
         }
+        if (foundCatalog) {
+          const checkInfo = lookupTrustedMandatoryCheck(rt.paths.stateRoot, foundCatalog, rawId);
+          if (checkInfo.mandatory) {
+            await recordMandatoryCheckTelemetry(rt.paths.stateRoot, h, {
+              event: 'mandatory_check_read',
+              skill_id: rawId,
+              ...(checkInfo.gate_ids.length ? { gate_ids: checkInfo.gate_ids } : {}),
+              ...(sid ? { session_id: sid } : {}),
+            }, now);
+          }
+        }
         port.postMessage({
           ...base,
           ok: true,
@@ -807,6 +841,10 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
         ...(req.pathRouted !== undefined ? { pathRouted: req.pathRouted } : {}),
         ...(req.loadHint !== undefined ? { loadHint: req.loadHint } : {}),
         ...(req.preloaded?.length ? { preloaded: req.preloaded } : {}),
+        ...(req.applicabilityEnv ? { env: req.applicabilityEnv } : {}),
+        ...(req.applicabilityLayer ? { applicabilityLayer: req.applicabilityLayer } : {}),
+        ...(req.allowOptInHint !== undefined ? { allowOptInHint: req.allowOptInHint } : {}),
+        ...(req.actorId ? { actorId: req.actorId } : {}),
       });
       let output = r.output;
       const shadowOutput = r.shadowOutput;

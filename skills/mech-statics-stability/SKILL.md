@@ -18,32 +18,74 @@ tools:
   - read
 mutating: false
 proactive: on-request
+failure_modes:
+  - id: tipping-overturn
+    invariant: "Verify CG inside support polygon with overturning safety margin"
+    signals:
+      - "tipping"
+      - "stability"
+      - "sits down"
+      - "sitting"
+      - "overturning"
+      - "center of gravity"
+  - id: load-path-equilibrium
+    invariant: "Trace unbroken load path and force-moment balance to ground"
+    signals:
+      - "load path"
+      - "equilibrium"
+      - "mechanism"
+      - "folding"
+      - "design a *"
+      - "cantilever"
+  - id: eccentric-human-load
+    invariant: "Check unilateral floor contact under eccentric human loading"
+    signals:
+      - "human load"
+      - "eccentric"
+      - "frame"
+      - "folding"
+      - "sitting"
+      - "stand"
+anti_triggers:
+  - "buy a *"
+  - "amazon review"
+  - "under $"
+  - "price comparison"
+  - "css layout"
+  - "layout stability"
+  - "cumulative layout shift"
+  - "load balancing"
+  - "marketing copy"
+  - "interior decor"
+check_profile:
+  class: mandatory_check
+  label: "statics and tipping"
+  gate_ids:
+    - statics.equilibrium
+    - stability.tipping
 ---
 
 # Mechanical Statics, Tipping Stability & Load-Path Audit
 
 ## Trigger & Negative Scope
 
-Load when designing or auditing a physical frame, stand, bracket, shelf, ladder, cart, ramp, tripod, or human-loaded structure for static equilibrium, center-of-gravity tipping margin, foot lift-off, or continuous load paths to ground.
+Load when designing or auditing a physical frame, stand, bracket, shelf, ladder, cart, or human-loaded structure for static equilibrium, CG tipping margin, foot lift-off, or continuous load paths to ground.
 
-- **Optional `ghw` seam:** Run `ghw gate --check <id> [--input <path|->] --json` for `statics.equilibrium` and `stability.tipping` (`0` pass; `1` fail witness -> exit `5`; `2` incomplete -> exit `4`). If `ghw` is absent, older than `0.2.0` (missing `--check`), or exits `2` (`incomplete` when `--input` is omitted without hanging stdin), run the inline Python template below.
-- **Negative scope:** Exclude non-physical digital, commercial, or editorial topics; see the concrete exclusion ledger in `provenance/mech-statics-stability.json`.
+- **Optional `ghw` seam:** Run `ghw gate --check <id> [--input <path|->] --json` for `statics.equilibrium` and `stability.tipping` (`0` pass; `1` fail -> exit `5`; `2` incomplete or `ghw < 0.2.0` -> exit `4` manual fallback without hanging stdin).
+- **Negative scope:** Exclude non-physical digital, commercial, or editorial topics (see `provenance/mech-statics-stability.json`).
 
 ## Physical Invariant
 
-Every load-bearing assembly must satisfy three falsifiable SI invariants across worst-case eccentric payload placement and foreseeable horizontal push/pull forces:
-
-1. **Rigid-body equilibrium with unilateral ground contact:** `||sum(F_i)|| <= eps_F` and `||sum(r_i x F_i + M_i)|| <= eps_M`, with every unbolted floor contact obeying `N_i >= 0` (zero phantom downward tension) and `||T_i|| <= mu_s * N_i`.
-2. **Support-polygon overturning margin:** The combined center of gravity `p_CG` (structure plus payload) projects strictly inside the convex hull `Conv({p_foot_i})` of active ground contacts with minimum signed edge clearance `d_min > 0` and overturning safety factor `SF_tip = M_restoring / M_overturning >= SF_req` under both vertical eccentricity and applied lateral force `F_h`.
-3. **Unbroken load path to ground:** Every external force and moment traces an explicit continuous path of axial tension, axial compression, shear, bending, and fastener/joint reactions to ground without an unbraced four-bar collapse mode or missing tension tie.
+1. **Rigid-body equilibrium & unilateral contact:** `||sum(F_i)|| <= eps_F`, `||sum(r_i x F_i + M_i)|| <= eps_M`, every unbolted floor contact `N_i >= 0` and `||T_i|| <= mu_s * N_i`.
+2. **Support-polygon overturning margin:** Combined `p_CG` projects inside `Conv({p_foot_i})` with signed edge clearance `d_min > 0` and `SF_tip = M_restore / M_overturn >= SF_req`.
+3. **Unbroken load path:** Trace every external load through tension, compression, shear, bending, and joints to ground with no unbraced collapse mode or missing tie.
 
 ## Governing Equation
 
-- **3D static equilibrium:** `sum(F_i) = 0`, `sum(r_i x F_i + M_i) = 0`.
-- **Combined center of gravity (SI meters, kg):** `p_CG = sum(m_k * p_k) / sum(m_k)`, total gravity load `W_tot = g * sum(m_k)` (`g = 9.80665 m/s^2`).
-- **Tipping moment about convex support-hull edge `(a -> b)`:** With inward unit normal `n_hat` in the ground plane, restoring moment is `M_restore = W_tot * d_edge` where `d_edge = (p_CG_xy - a) . n_hat`; overturning moment from horizontal force `F_h` at height `z_h` directed outward is `M_overturn = F_h * z_h`; tipping factor is `SF_tip = M_restore / M_overturn` and critical lateral tip force is `F_h_crit = W_tot * d_edge / z_h`.
-- **Inclined strut / tie-bar reaction:** For a symmetric splayed leg pair at angle `theta` from horizontal carrying vertical load `V`, axial leg compression is `F_leg = V / (2 * sin(theta))` and outward horizontal thrust is `H = V / (2 * tan(theta))`, which MUST be resisted by a structural tension tie or verified minimum floor friction `mu_s_min * (V / 2) >= H`.
-- **Referenced public standard identifiers (consult official texts for product-specific test loads; zero copied tables):** `ASME Y14.5`, `ISO 7173`, `ISO 7174`, `ANSI/BIFMA X5.1`, `ISO 14122`.
+- **Equilibrium & CG (SI m, kg):** `sum(F_i) = 0`, `sum(r_i x F_i + M_i) = 0`, `p_CG = sum(m_k * p_k) / sum(m_k)`, `W_tot = g * sum(m_k)` (`g = 9.80665 m/s^2`).
+- **Tipping about hull edge `(a -> b)`:** Inward normal `n_hat`, `d_edge = (p_CG_xy - a) . n_hat`, `M_restore = W_tot * d_edge`, `M_overturn = F_h * z_h`, `SF_tip = M_restore / M_overturn`, `F_h_crit = W_tot * d_edge / z_h`.
+- **Splayed strut reaction:** At angle `theta` from horizontal under vertical load `V`, `F_leg = V / (2 * sin(theta))` and outward thrust `H = V / (2 * tan(theta))` (resist with a tension tie or verified `mu_s_min * (V / 2) >= H`).
+- **Standards (identifiers only):** `ASME Y14.5`, `ISO 7173`, `ISO 7174`, `ANSI/BIFMA X5.1`, `ISO 14122`.
 
 Inline offline Python 3 check template (pure stdlib, SI units — use when `ghw` is absent):
 

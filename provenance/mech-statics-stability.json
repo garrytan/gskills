@@ -4,8 +4,8 @@
   "authored_by": "human+google/gemini-4-neon",
   "updated_at": "2026-12-20",
   "do_not_use_when": [
-    "Do not use for consumer shopping, price comparisons, or retail product reviews (e.g., buy a folding chair, amazon review, under $100).",
-    "Do not use for CSS/web layout stability, cumulative layout shift (CLS), or frontend rendering jitter.",
+    "Do not use for consumer shopping, price comparison, or retail product reviews (e.g., buy a *, amazon review, under $).",
+    "Do not use for CSS layout stability, cumulative layout shift (CLS), or frontend rendering jitter.",
     "Do not use for cloud or network load balancing, traffic routing paths, or software system stability.",
     "Do not use for marketing copy, product launch announcements, or interior decor advice."
   ]

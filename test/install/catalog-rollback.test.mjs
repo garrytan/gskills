@@ -22,13 +22,13 @@ function makeJournalPaths(root) {
   return { home: root, gskills: gs, app: path.join(gs, 'app'), state: path.join(gs, 'state.json'), journal: path.join(gs, 'install-journal.json'), journalDir: path.join(gs, 'journal'), bunBin: path.join(root, '.bun', 'bin') };
 }
 describe('cross-boundary contract with packages/core/src/resolver/{lock,paths,catalog-files,build}.ts', () => {
-  test('isCatalogDirPath matches paths.ts validCatalogName and 10-file catalogFile union', () => {
+  test('isCatalogDirPath matches paths.ts validCatalogName and 11-file catalogFile union', () => {
     const root = testDir('cat-contract-paths');
     for (const name of ['codex-user', 'claude-code-plugins', 'a', 'z9_test-1', 'sessions', 'logs', 'BadUpper', '-bad', 'has.dot', '']) expect(isCatalogDirPath(path.join(root, 'skill-index', name))).toBe(validCatalogName(name));
     expect(isCatalogDirPath(path.join(root, 'not-skill-index', 'codex-user'))).toBe(false);
     const pathsSrc = fs.readFileSync(path.join(REPO, 'packages/core/src/resolver/paths.ts'), 'utf8');
     const coreFiles = [...pathsSrc.match(/file:\s*([^)]+)\)/)[1].matchAll(/'([^']+)'/g)].map((x) => x[1]).sort();
-    expect(coreFiles).toEqual(['build.log', 'fingerprint.json', 'index.bin', 'lock', 'picker.json', 'receipt.json', 'source.json', 'stale.stamp', 'stat-check', 'vectors.bin']);
+    expect(coreFiles).toEqual(['build.log', 'fingerprint.json', 'index.bin', 'lock', 'picker.json', 'receipt.json', 'skills-applicability.json', 'source.json', 'stale.stamp', 'stat-check', 'vectors.bin']);
     for (const f of coreFiles) expect(path.basename(catalogFile(root, 'codex-user', f))).toBe(f);
   });
   test('O_EXCL lease interop with lock.ts, BUILD_LEASE_MS, UNPARSABLE_GRACE_MS, and token re-check', () => {

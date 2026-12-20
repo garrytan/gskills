@@ -12,9 +12,17 @@
  * triggered skill near the line does not reorder a live session.
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { closeSync, existsSync, openSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
-import { join, resolve } from 'node:path';
-import type { HostAdapters, HostRuntimeData } from '../host.js';
+import { closeSync, existsSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs';
+import { join, resolve, sep } from 'node:path';
+import type { BundledSkillsTrust, HostAdapters, HostRuntimeData } from '../host.js';
+import {
+  APPLICABILITY_SIDECAR_FILE,
+  isValidApplicabilityReceipt,
+  openAndVerifyApplicabilitySidecar,
+  serializeApplicabilitySidecar,
+  type ApplicabilityReceipt,
+  type SkillApplicabilityEntry,
+} from './applicability.js';
 import { formatCliPrefix, ResolverError } from './errors.js';
 import { ensureDir, readBounded, writeFileDurable } from './fsutil.js';
 import { CALIBRATION_SPLIT_SHA256, encodeIndex, HINT_CHARS, RANKER_ID, RANKER_VERSION, SUPPORTED_READ_RANKER_VERSIONS, VARIANT_PARAMS, type Variant } from './index-format.js';
@@ -74,6 +82,8 @@ export interface BuildReceipt {
     declared_jobs?: number;
     /** 1 when the catalog contains composable skills and records `cmp`/`tok` metadata; absent on non-composable catalogs. */
     composes?: 1;
+    /** Hash-bound offline applicability & negative-scope sidecar (absent on legacy/linked catalogs). */
+    applicability?: ApplicabilityReceipt;
   };
   ranker: { id: string; version: number; variant: Variant; params: (typeof VARIANT_PARAMS)[Variant]; calibration_split_sha256: string; tokenizer: string; k: number; hint_chars: number; trigger_share: number };
   index: { file: 'index.bin'; index_hash: string; size: number; n_terms: number; n_postings: number; truncated_skills: number };
@@ -99,7 +109,10 @@ export function catalogHash(skills: readonly SkillRecord[], skipped: readonly Sk
     ...((hasComposes && s.mutating !== undefined) || s.mutating === true ? [{ mutating: s.mutating }] : []),
     ...(s.hardeningDocs?.length ? [{ hardeningDocs: s.hardeningDocs }] : []),
     ...(s.provider ? [{ provider: s.provider }] : []),
-    ...(s.lesson ? [{ lesson: s.lesson }] : [])]);
+    ...(s.lesson ? [{ lesson: s.lesson }] : []),
+    ...(s.failureModes?.length ? [{ failureModes: s.failureModes }] : []),
+    ...(s.antiTriggers?.length ? [{ antiTriggers: s.antiTriggers }] : []),
+    ...(s.checkProfile ? [{ checkProfile: s.checkProfile }] : [])]);
   const skips = skipped.map(k => (k.detail !== undefined ? [k.reason, k.id ?? '', k.path ?? '', k.kept ?? '', k.detail] : [k.reason, k.id ?? '', k.path ?? '', k.kept ?? ''])).sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1));
   return sha(JSON.stringify({ v: 1, skills: rows, skipped: skips, routing_rows: routingRows, scope }));
 }
@@ -157,7 +170,77 @@ async function readSource(input: BuildInput, adapters?: HostAdapters): Promise<S
   return input.dirs?.length ? mergeSkillFolders(json, readDirSources(input.dirs)) : json;
 }
 
-interface Prepared { bundledHash?:string; records: SkillRecord[]; skipped: SkippedSkill[]; source: SourceRead; routing: BuildReceipt['catalog']['routing']; catalog_hash: string }
+interface Prepared { bundledHash?:string; records: SkillRecord[]; skipped: SkippedSkill[]; source: SourceRead; routing: BuildReceipt['catalog']['routing']; catalog_hash: string; applicabilityMap: Map<string, SkillApplicabilityEntry> }
+
+/**
+ * Layer 2 bundled-only trust boundary for `check_profile`:
+ * Hard-strips `check_profile` on EVERY project, json, followed, third-party plugin,
+ * user-dropped, and unverified --dir skill. Admits `mandatory_check` ONLY when verified
+ * against bundled source, host-verified `bundled:gsk`, or an explicit installed-package
+ * root (+ optional SHA-256) allowlist — NEVER `local:<catalog>` fallback.
+ */
+function isVerifiedBundledCheckProfile(
+  s: SkillRecord,
+  sourceKind: SourceRead['kind'],
+  scope: 'user' | 'project',
+  trust?: BundledSkillsTrust,
+): boolean {
+  if (scope === 'project' || sourceKind === 'json') return false;
+  if (s.provider?.startsWith('followed:') || s.provider?.startsWith('plugin:')) return false;
+  if (s.path) {
+    const norm = s.path.replace(/\\/g, '/');
+    if (/(?:^|\/)((?:hermes-)?followed\/skills\/|follow\/claude-marketplace\/)/.test(norm)) return false;
+  }
+  if (sourceKind === 'bundled' || s.provider === 'bundled:gsk') return true;
+  if (sourceKind !== 'dir' || !s.path || !trust?.roots?.length) return false;
+  let realPath: string;
+  try { realPath = realpathSync(s.path); } catch { return false; }
+  let inRoot = false;
+  for (const r of trust.roots) {
+    try {
+      const rr = realpathSync(r);
+      if (realPath === rr || realPath.startsWith(rr + sep)) { inRoot = true; break; }
+    } catch { /* ignore unreadable root */ }
+  }
+  if (!inRoot) return false;
+  if (trust.skillSha256) {
+    const bare = s.id.includes(':') ? s.id.slice(s.id.indexOf(':') + 1) : s.id;
+    const want = trust.skillSha256[s.name] ?? trust.skillSha256[bare] ?? trust.skillSha256[s.id];
+    if (!want || !s.skillSha256 || want.toLowerCase() !== s.skillSha256.toLowerCase()) return false;
+  }
+  return true;
+}
+
+function sanitizeAndCollectApplicability(
+  records: readonly SkillRecord[],
+  sourceKind: SourceRead['kind'],
+  scope: 'user' | 'project',
+  trust?: BundledSkillsTrust,
+): { sanitized: SkillRecord[]; applicabilityMap: Map<string, SkillApplicabilityEntry> } {
+  const applicabilityMap = new Map<string, SkillApplicabilityEntry>();
+  const sanitized = records.map((s) => {
+    const trustedCheck = Boolean(s.checkProfile && isVerifiedBundledCheckProfile(s, sourceKind, scope, trust));
+    const entry: SkillApplicabilityEntry = {};
+    if (s.failureModes?.length) entry.failure_modes = s.failureModes;
+    if (s.antiTriggers?.length) entry.anti_triggers = s.antiTriggers;
+    if (s.guardrails?.length) entry.guardrails = s.guardrails;
+    if (trustedCheck && s.checkProfile) {
+      entry.check_profile = s.checkProfile;
+      entry.trusted_bundled = true;
+      if (s.skillSha256) entry.skill_sha256 = s.skillSha256;
+    }
+    if (entry.failure_modes || entry.anti_triggers || entry.guardrails || entry.check_profile) {
+      applicabilityMap.set(s.id, entry);
+    }
+    if (s.checkProfile && !trustedCheck) {
+      const copy = { ...s };
+      delete copy.checkProfile;
+      return copy;
+    }
+    return s;
+  });
+  return { sanitized, applicabilityMap };
+}
 
 /**
  * File mtimes come from a coarse clock (one kernel tick, 4 ms on most Linux
@@ -176,7 +259,7 @@ function newestStat(source: SourceRead, routing: [string, number, number] | unde
   return newest;
 }
 
-async function prepare(input: BuildInput, adapters?: HostAdapters): Promise<Prepared> {
+async function prepare(input: BuildInput, adapters?: HostAdapters, trust?: BundledSkillsTrust): Promise<Prepared> {
   let source = await readSource(input, adapters);
   const bundledHash = source.kind === 'bundled' ? bundledContentHash(source.skills) : undefined;
   let routingInfo = input.routing ? applyRouting(source.skills, input.routing) : null;
@@ -188,10 +271,11 @@ async function prepare(input: BuildInput, adapters?: HostAdapters): Promise<Prep
     source = await readSource(input, adapters);
     routingInfo = input.routing ? applyRouting(source.skills, input.routing) : null;
   }
-  const records = [...source.skills].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const scope = input.scope ?? 'user';
+  const sorted = [...source.skills].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const { sanitized: records, applicabilityMap } = sanitizeAndCollectApplicability(sorted, source.kind, scope, trust);
   return {
-    bundledHash, records, skipped: source.skipped, source,
+    bundledHash, records, skipped: source.skipped, source, applicabilityMap,
     routing: routingInfo ? { file: routingInfo.stat[0], rows: routingInfo.rows, unmatched: routingInfo.unmatched, stat: routingInfo.stat } : null,
     catalog_hash: catalogHash(records, source.skipped, routingInfo?.rows ?? 0, scope),
   };
@@ -218,7 +302,7 @@ export async function buildSkillIndex(input: BuildInput, opts: { runtime: HostRu
   let earlyVectors: Awaited<ReturnType<typeof embedCatalog>> | null = null;
   let lease: Awaited<ReturnType<typeof acquireLease>>;
   try {
-    early = ineligible === null && !('skip' in turnEmbedder(opts.runtime.paths.configFile, env)) ? await prepare(input, opts.adapters).catch(() => null) : null;
+    early = ineligible === null && !('skip' in turnEmbedder(opts.runtime.paths.configFile, env)) ? await prepare(input, opts.adapters, opts.runtime.bundledSkillsTrust).catch(() => null) : null;
     earlyVectors = early ? await embedCatalog(early.records, early.catalog_hash, ineligible, opts.runtime.paths.configFile, env) : null;
     lease = await acquireLease(join(dir, 'lock'), { purpose: 'build', leaseMs: BUILD_LEASE_MS, generation: (previous?.build.generation ?? 0) + 1, retries: 3, waitMs: 250, now: opts.now });
   } catch (e) {
@@ -228,11 +312,12 @@ export async function buildSkillIndex(input: BuildInput, opts: { runtime: HostRu
   if (dirId() !== born) { releaseLease(lease); unpin(); throw removedError(); }
   const { args, fix } = buildArgs(input, opts.runtime.rebuildCommandPrefix);
   try {
-    const p = await prepare(input, opts.adapters);
+    const p = await prepare(input, opts.adapters, opts.runtime.bundledSkillsTrust);
     const { variant, share } = chooseVariant(p.records, previous?.ranker.variant);
     const { bytes, truncatedSkills } = encodeIndex(p.records, variant);
     const header = JSON.parse(new TextDecoder().decode(bytes.subarray(44, 44 + new DataView(bytes.buffer).getUint32(8, true))));
     const vectors = earlyVectors && early!.catalog_hash === p.catalog_hash ? earlyVectors : await embedCatalog(p.records, p.catalog_hash, ineligible, opts.runtime.paths.configFile, env);
+    const appSidecar = serializeApplicabilitySidecar(p.catalog_hash, p.applicabilityMap);
     const receipt: BuildReceipt = {
       ...(p.bundledHash ? {bundled_content_hash:p.bundledHash, picker_prompt_version:PICKER_PROMPT_VERSION}:{}),
       schema_version: RECEIPT_SCHEMA_VERSION, gbrain_version: opts.runtime.hostVersion, gbrain_commit: opts.runtime.hostCommit ?? null,
@@ -246,6 +331,7 @@ export async function buildSkillIndex(input: BuildInput, opts: { runtime: HostRu
         skill_count: p.records.length, skipped: p.skipped, scope, hints: scope === 'project' ? 'names_only' : 'shown', harness: input.harness ?? null, routing: p.routing, audiences: 1, lesson_policy: 1,
         ...(p.records.some(s => s.jobs) ? { declared_jobs: p.records.filter(s => s.jobs).length } : {}),
         ...(p.records.some(s => Boolean(s.composes?.length)) ? { composes: 1 as const } : {}),
+        applicability: appSidecar.receipt,
       },
       ranker: { id: RANKER_ID, version: RANKER_VERSION, variant, params: VARIANT_PARAMS[variant], calibration_split_sha256: CALIBRATION_SPLIT_SHA256, tokenizer: TOKENIZER_ID, k: 5, hint_chars: HINT_CHARS, trigger_share: share },
       index: { file: 'index.bin', index_hash: sha(bytes), size: bytes.length, n_terms: header.n_terms, n_postings: header.n_postings, truncated_skills: truncatedSkills },
@@ -260,6 +346,7 @@ export async function buildSkillIndex(input: BuildInput, opts: { runtime: HostRu
       writeFileDurable(join(dir, 'index.bin'), bytes);
       if ('bytes' in vectors) writeFileDurable(join(dir, 'vectors.bin'), vectors.bytes); else rmSync(join(dir, 'vectors.bin'), { force: true });
       writeFileDurable(join(dir, 'picker.json'), `${JSON.stringify({ v: 1, catalog_hash: p.catalog_hash, prompt_version: PICKER_PROMPT_VERSION, skills: p.records.map(s => [s.id, pickerDescription(s.description)]) })}\n`);
+      writeFileDurable(join(dir, APPLICABILITY_SIDECAR_FILE), appSidecar.bytes);
       receipt.build.ms = Math.round(performance.now() - started);
       writeFileDurable(join(dir, 'receipt.json'), `${JSON.stringify(receipt, null, 2)}\n`);
     } catch (e) {
@@ -333,13 +420,33 @@ export async function catalogStatus(name: string, opts: { runtime: HostRuntimeDa
       || r.ranker?.tokenizer !== TOKENIZER_ID
     )
   ) staleReason = 'ranker_changed';
+  if (!staleReason && r.catalog.applicability !== undefined) {
+    if (!isValidApplicabilityReceipt(r.catalog.applicability)) {
+      staleReason = 'applicability_corrupt';
+      indexVerified = false;
+    } else {
+      try {
+        openAndVerifyApplicabilitySidecar(
+          join(dir, APPLICABILITY_SIDECAR_FILE),
+          r.catalog.applicability,
+          r.catalog.catalog_hash,
+          { catalog: name, fixArgv: r.build?.rebuild_argv ?? undefined, prefix: opts.runtime.rebuildCommandPrefix },
+        );
+      } catch {
+        staleReason = 'applicability_corrupt';
+        indexVerified = false;
+      }
+    }
+  } else if (!staleReason && hostOwnsCatalog && r.catalog.applicability === undefined) {
+    staleReason = 'applicability_missing';
+  }
   if (!staleReason && !pickerVersionMatches(home,name,r)) staleReason = 'picker_prompt_changed';
   if (!staleReason && hostVersionStale(r, opts.runtime)) staleReason = 'gbrain_version_changed';
   if (!staleReason) {
     try {
       const src = r.catalog.source;
       const input: BuildInput = { catalog: name, ...(src.kind === 'dir' ? { dirs: src.dirs } : src.kind === 'bundled' ? { bundled: true } : src.kind === 'claude_plugins' ? { claudePlugins: src.claude_dir } : { fromJson: join(dir, 'source.json'), ...(src.dirs?.length ? { dirs: src.dirs } : {}) }), ...(r.catalog.routing ? { routing: r.catalog.routing.file } : {}), ...(r.catalog.harness ? { harness: r.catalog.harness } : {}), scope: r.catalog.scope };
-      const p = await prepare(input, opts.adapters);
+      const p = await prepare(input, opts.adapters, opts.runtime.bundledSkillsTrust);
       staleReason = bundledStaleness(home,name,r,opts.runtime.hostVersion,p.bundledHash);
       if (!staleReason && p.catalog_hash !== r.catalog.catalog_hash) staleReason = src.kind === 'json' ? 'snapshot_changed' : 'source_changed';
     } catch (e) {

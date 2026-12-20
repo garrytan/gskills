@@ -171,32 +171,56 @@ const childEnv = (gbrainHome: string) => ({
   NO_COLOR: '1',
 });
 
+const APPLICABILITY_ENV_KEYS = new Set(['GSKILLS_APPLICABILITY_LAYER', 'GBRAIN_APPLICABILITY_LAYER']);
+
 /** Offline, secret-stripped environment for @gskills/core in-process and cold-worker invocations. */
-export function coreChildEnv(gbrainHome: string): NodeJS.ProcessEnv {
+export function coreChildEnv(gbrainHome: string, applicabilityLayer: 'on' | 'off' = 'on'): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const [k, v] of Object.entries(process.env)) {
     if (v === undefined) continue;
     if (SECRET_ENV_KEY.test(k)) continue;
+    if (APPLICABILITY_ENV_KEYS.has(k)) continue;
     env[k] = v;
   }
   env.GBRAIN_HOME = gbrainHome;
   env.GSKILLS_STATE_ROOT = join(gbrainHome, '.gbrain');
   env.GBRAIN_SKILLS_NO_AUTOREBUILD = '1';
   env.GSKILLS_SKILLS_NO_AUTOREBUILD = '1';
+  env.GSKILLS_APPLICABILITY_LAYER = applicabilityLayer;
   env.NO_COLOR = '1';
   return env;
 }
 
+function repoBundledSkillDigests(repo: string): Record<string, string> {
+  const skillsDir = join(repo, 'skills');
+  const digests: Record<string, string> = {};
+  if (!existsSync(skillsDir)) return digests;
+  try {
+    for (const ent of readdirSync(skillsDir, { withFileTypes: true })) {
+      if (!ent.isDirectory() || ent.name.startsWith('.') || ent.name.startsWith('_')) continue;
+      const md = join(skillsDir, ent.name, 'SKILL.md');
+      try {
+        if (statSync(md).isFile()) {
+          digests[ent.name] = createHash('sha256').update(readFileSync(md)).digest('hex');
+        }
+      } catch { /* ignore unreadable */ }
+    }
+  } catch { /* ignore */ }
+  return digests;
+}
+
 /** Isolated HostRuntimeData pointing @gskills/core at a bench setup's gbrainHome/.gbrain root. */
-export function coreBenchRuntime(gbrainHome: string, hostVersion: string) {
+export function coreBenchRuntime(gbrainHome: string, hostVersion: string, repo = REPO) {
   const stateRoot = join(gbrainHome, '.gbrain');
   const fakeClaude = join(gbrainHome, '.claude');
   const fakeCodex = join(gbrainHome, '.codex');
+  const skillSha256 = repoBundledSkillDigests(repo);
   return {
     hostId: 'gskills',
     hostVersion,
     rebuildCommandPrefix: ['gskills'],
     allowedRebuildPrefixes: ['gskills'],
+    ...(Object.keys(skillSha256).length ? { bundledSkillsTrust: { roots: [gbrainHome, join(repo, 'skills')], skillSha256 } } : {}),
     paths: {
       stateRoot,
       configFile: join(stateRoot, 'config.json'),
@@ -458,8 +482,9 @@ function readConfigKey(gbrainHome: string): string {
  * Native warm in-process @gskills/core resolver engine loading the shipped
  * lib/core/resolver.js bundle via openCatalog(...).resolve(...).
  */
-export async function coreEngine(repo = REPO): Promise<Engine> {
+export async function coreEngine(repo = REPO, opts: { applicabilityLayer?: 'on' | 'off' } = {}): Promise<Engine> {
   const { mod, engineVersion, engineSha } = await loadCoreResolverBundle(repo);
+  const applicabilityLayer: 'on' | 'off' = opts.applicabilityLayer ?? 'on';
   const handles = new Map<string, { resolve(input: TurnInput): Promise<{ output: TurnOutput; commit(): Promise<boolean> }>; close(): void }>();
 
   const closeAll = () => {
@@ -481,9 +506,9 @@ export async function coreEngine(repo = REPO): Promise<Engine> {
         }
       }
       const buildInput = parseBuildArgs(args);
-      const runtime = coreBenchRuntime(gbrainHome, engineVersion);
+      const runtime = coreBenchRuntime(gbrainHome, engineVersion, repo);
       try {
-        await mod.buildSkillIndex(buildInput, { runtime, env: coreChildEnv(gbrainHome) });
+        await mod.buildSkillIndex(buildInput, { runtime, env: coreChildEnv(gbrainHome, applicabilityLayer) });
       } catch (err) {
         const code = typeof (err as { code?: unknown })?.code === 'string' ? (err as { code: string }).code : 'BENCH_ENGINE_BUILD_FAILED';
         throw new Error(formatEngineDiagnostic({
@@ -508,8 +533,8 @@ export async function coreEngine(repo = REPO): Promise<Engine> {
             handles.delete(k);
           }
         }
-        const runtime = coreBenchRuntime(gbrainHome, engineVersion);
-        handle = mod.openCatalog(catalogs, { runtime, offline: true, env: coreChildEnv(gbrainHome) });
+        const runtime = coreBenchRuntime(gbrainHome, engineVersion, repo);
+        handle = mod.openCatalog(catalogs, { runtime, offline: true, applicabilityLayer, env: coreChildEnv(gbrainHome, applicabilityLayer) });
         handles.set(key, handle!);
       }
       try {
@@ -548,21 +573,22 @@ export async function coreEngine(repo = REPO): Promise<Engine> {
  */
 export async function coreColdEngine(
   repo = REPO,
-  opts: { workerPath?: string; nodeBin?: string; timeoutMs?: number } = {},
+  opts: { workerPath?: string; nodeBin?: string; timeoutMs?: number; applicabilityLayer?: 'on' | 'off' } = {},
 ): Promise<Engine> {
   const { mod, engineVersion, engineSha } = await loadCoreResolverBundle(repo);
   const workerPath = opts.workerPath ?? COLD_WORKER;
   const nodeBin = opts.nodeBin ?? 'node';
   const timeoutMs = opts.timeoutMs ?? COLD_WORKER_TIMEOUT_MS;
+  const applicabilityLayer: 'on' | 'off' = opts.applicabilityLayer ?? 'on';
 
   return {
     kind: 'core',
     engineKind: 'core',
     async build(gbrainHome, args) {
       const buildInput = parseBuildArgs(args);
-      const runtime = coreBenchRuntime(gbrainHome, engineVersion);
+      const runtime = coreBenchRuntime(gbrainHome, engineVersion, repo);
       try {
-        await mod.buildSkillIndex(buildInput, { runtime, env: coreChildEnv(gbrainHome) });
+        await mod.buildSkillIndex(buildInput, { runtime, env: coreChildEnv(gbrainHome, applicabilityLayer) });
       } catch (err) {
         const code = typeof (err as { code?: unknown })?.code === 'string' ? (err as { code: string }).code : 'BENCH_ENGINE_BUILD_FAILED';
         throw new Error(formatEngineDiagnostic({
@@ -581,9 +607,10 @@ export async function coreColdEngine(
         hostVersion: engineVersion,
         catalogs,
         input,
+        applicabilityLayer,
       });
       const r = spawnSync(nodeBin, [workerPath], {
-        env: coreChildEnv(gbrainHome),
+        env: coreChildEnv(gbrainHome, applicabilityLayer),
         input: payload,
         encoding: 'utf8',
         maxBuffer: 64 * 1024 * 1024,
