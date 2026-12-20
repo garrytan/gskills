@@ -2016,4 +2016,117 @@ describe('Hermes Agent native Tier 1 installer', () => {
     const st6After = readJson(st6Path);
     expect(st6After.pending_detach?.hermes?.gbrain_reindex_pending).toBe(true);
   });
+
+  test('sender-scoped Hermes post-tool-call carries extra.sender_id so matching sender promotes active_task and foreign sender cannot', () => {
+    const root = testDir('hermes-sender-confirm');
+    const env = hermesEnv(root);
+    const src = makeHermesSource(root, 'skills-v1');
+    fs.mkdirSync(path.join(src, 'skills', 'fixture-sender-flow'), { recursive: true });
+    fs.writeFileSync(
+      path.join(src, 'skills', 'fixture-sender-flow', 'SKILL.md'),
+      [
+        '---',
+        'name: fixture-sender-flow',
+        'description: Audit quarterly ledger checkpoints on sender-portal.example.test.',
+        'triggers:',
+        '  - audit quarterly ledger checkpoints',
+        '  - sender-portal.example.test',
+        '---',
+        '# fixture-sender-flow',
+        'Audit quarterly ledger checkpoints safely.',
+        '',
+      ].join('\n'),
+    );
+    const bm = readJson(path.join(src, 'brain-modes.json'));
+    bm.skills['fixture-sender-flow'] = { brain_mode: 'none' };
+    writeJson(path.join(src, 'brain-modes.json'), bm);
+
+    expect(install(src, ['--harness', 'hermes', '--resolver-only', '--yes'], env).status).toBe(0);
+    const hookScript = path.join(env.HOME, '.gskills', 'app', 'hooks', 'gskills-hook.mjs');
+    const hookEnv = { ...env, GSKILLS_HOME: path.join(env.HOME, '.gskills') };
+    const skillMd = path.join(env.HOME, '.gskills', 'skills', 'fixture-sender-flow', 'SKILL.md');
+    const sessId = 'sender-scoped-1';
+
+    // 1. Pre-turn suggestion with extra.sender_id = alice stages actor-scoped pending_task
+    const pre1 = run(bun(), ['--no-env-file', '--config=/dev/null', hookScript, 'pre-llm-call', '--harness', 'hermes'], hookEnv, {
+      input: JSON.stringify({
+        event: 'pre_llm_call',
+        session_id: sessId,
+        cwd: root,
+        extra: {
+          user_message: 'audit quarterly ledger checkpoints on sender-portal.example.test',
+          is_first_turn: true,
+          platform: 'cli',
+          sender_id: 'alice',
+          conversation_history: [],
+        },
+      }),
+    });
+    expect(pre1.status).toBe(0);
+    expect(JSON.parse(pre1.stdout).context ?? '').toContain('fixture-sender-flow');
+
+    // 2. Foreign sender post-tool-call must NOT promote alice's pending_task
+    const postForeign = run(bun(), ['--no-env-file', '--config=/dev/null', hookScript, 'post-tool-call', '--harness', 'hermes'], hookEnv, {
+      input: JSON.stringify({
+        hook_event_name: 'post_tool_call',
+        session_id: sessId,
+        tool_name: 'read_file',
+        tool_input: { path: skillMd },
+        extra: { status: 'ok', result: '# fixture-sender-flow', sender_id: 'bob' },
+      }),
+    });
+    expect(postForeign.status).toBe(0);
+    const preAfterForeign = run(bun(), ['--no-env-file', '--config=/dev/null', hookScript, 'pre-llm-call', '--harness', 'hermes'], hookEnv, {
+      input: JSON.stringify({
+        event: 'pre_llm_call',
+        session_id: sessId,
+        cwd: root,
+        extra: {
+          user_message: 'are you still working on it?',
+          is_first_turn: false,
+          platform: 'cli',
+          sender_id: 'alice',
+          conversation_history: [{ role: 'user', content: 'audit quarterly ledger checkpoints' }],
+        },
+      }),
+    });
+    expect(preAfterForeign.status).toBe(0);
+    const ctxAfterForeign = preAfterForeign.stdout.trim() ? (JSON.parse(preAfterForeign.stdout).context ?? '') : '';
+    expect(ctxAfterForeign).not.toContain('<active_task_context');
+
+    // 3. Matching extra.sender_id = alice promotes pending_task -> confirmed active_task
+    const postMatch = run(bun(), ['--no-env-file', '--config=/dev/null', hookScript, 'post-tool-call', '--harness', 'hermes'], hookEnv, {
+      input: JSON.stringify({
+        hook_event_name: 'post_tool_call',
+        session_id: sessId,
+        tool_name: 'read_file',
+        tool_input: { path: skillMd },
+        extra: { status: 'ok', result: '# fixture-sender-flow', sender_id: 'alice' },
+      }),
+    });
+    expect(postMatch.status).toBe(0);
+
+    // 4. Subsequent status follow-up from alice receives active_task continuity
+    const preFollow = run(bun(), ['--no-env-file', '--config=/dev/null', hookScript, 'pre-llm-call', '--harness', 'hermes'], hookEnv, {
+      input: JSON.stringify({
+        event: 'pre_llm_call',
+        session_id: sessId,
+        cwd: root,
+        extra: {
+          user_message: 'are you still working on it?',
+          is_first_turn: false,
+          platform: 'cli',
+          sender_id: 'alice',
+          conversation_history: [
+            { role: 'user', content: 'audit quarterly ledger checkpoints' },
+            { role: 'assistant', content: 'Checking now.' },
+          ],
+        },
+      }),
+    });
+    expect(preFollow.status).toBe(0);
+    const ctxFollow = preFollow.stdout.trim() ? (JSON.parse(preFollow.stdout).context ?? '') : '';
+    expect(ctxFollow).toContain('<active_task_context');
+    expect(ctxFollow).toContain('fixture-sender-flow');
+  });
 });

@@ -785,9 +785,11 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
         }
         const appSettings = readResolverSettings(rt.paths.configFile, {});
         const appOn = appSettings.applicability.mode === 'on' && appSettings.applicability.invalid === null;
+        let mandatoryCheck = false;
         if (appOn && foundCatalog) {
           const checkInfo = lookupTrustedMandatoryCheck(rt.paths.stateRoot, foundCatalog, rawId);
           if (checkInfo.mandatory) {
+            mandatoryCheck = true;
             await recordMandatoryCheckTelemetry(rt.paths.stateRoot, h, {
               event: 'mandatory_check_read',
               skill_id: rawId,
@@ -800,6 +802,7 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
           try {
             await confirmSessionTaskRead(rt.paths.stateRoot, sessionKey('on', h, sid), rawId, {
               ...(foundCatalog ? { catalog: foundCatalog } : {}),
+              ...(mandatoryCheck ? { mandatoryCheck: true } : {}),
               ...(req.actorId ? { actorId: req.actorId } : {}),
               ...(req.audience ? { audience: req.audience } : {}),
               now: now.getTime(),

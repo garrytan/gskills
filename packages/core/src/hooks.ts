@@ -718,7 +718,7 @@ export function editCodexHooks(hooks: string, config: string, target: HookInstal
 export { scanRouterCarriers } from './util/carriers.js';
 
 export const HERMES_POST_TOOL_FIELDS = {
-  strings: ['hook_event_name', 'session_id', 'tool_name', 'tool_input.name', 'tool_input.path', 'tool_input.file_path', 'extra.status', 'extra.result'],
+  strings: ['hook_event_name', 'session_id', 'tool_name', 'tool_input.name', 'tool_input.path', 'tool_input.file_path', 'extra.status', 'extra.result', 'extra.sender_id'],
 };
 
 /** Build gskills' canonical shell-hook command string for Hermes (reusing the shared env + bun dialect). */
@@ -734,6 +734,8 @@ export interface HermesPostToolEvent {
   filePath?: string;
   status?: string;
   result?: string;
+  senderId?: string;
+  actorId?: string;
 }
 
 function isHermesSkillViewError(status?: string, result?: string): boolean {
@@ -792,6 +794,10 @@ export async function recordHermesActivation(
     skillRoots?: readonly string[];
     homeDir?: string;
     now?: Date;
+    configFile?: string;
+    env?: NodeJS.ProcessEnv;
+    actorId?: string;
+    audience?: 'owner' | 'others';
   } = {},
 ): Promise<boolean> {
   let ev: HermesPostToolEvent;
@@ -806,6 +812,7 @@ export async function recordHermesActivation(
       filePath: f['tool_input.path'] || f['tool_input.file_path'],
       status: f['extra.status'],
       result: f['extra.result'],
+      senderId: f['extra.sender_id'],
     };
   } else {
     ev = (eventOrStream ?? {}) as HermesPostToolEvent;
@@ -824,7 +831,26 @@ export async function recordHermesActivation(
   if (opts.installedSet && !opts.installedSet.has(rawName)) return false;
   if (opts.shadowSet?.has(rawName)) return false;
   if (opts.disabledSet?.has(rawName)) return false;
-  return await noteActivated(stateRoot, rawName, 'hermes', opts.now ?? new Date());
+  const now = opts.now ?? new Date();
+  const activated = await noteActivated(stateRoot, rawName, 'hermes', now);
+  const sid = typeof ev.sessionId === 'string' && ev.sessionId.trim() ? ev.sessionId.trim() : null;
+  const effectiveActorId =
+    (typeof opts.actorId === 'string' && opts.actorId.trim() ? opts.actorId.trim() : undefined)
+    ?? (typeof ev.actorId === 'string' && ev.actorId.trim() ? ev.actorId.trim() : undefined)
+    ?? (typeof ev.senderId === 'string' && ev.senderId.trim() ? ev.senderId.trim() : undefined);
+  if (sid) {
+    try {
+      const appSettings = readResolverSettings(opts.configFile ?? join(stateRoot, 'config.json'), opts.env ?? process.env);
+      if (appSettings.applicability.mode === 'on' && appSettings.applicability.invalid === null) {
+        await confirmSessionTaskRead(stateRoot, sessionKey('on', 'hermes', sid), rawName, {
+          ...(effectiveActorId ? { actorId: effectiveActorId } : {}),
+          ...(opts.audience ? { audience: opts.audience } : {}),
+          now: now.getTime(),
+        });
+      }
+    } catch { /* never fail Hermes activation on session read confirmation */ }
+  }
+  return activated;
 }
 
 export interface PathActivationEvent {
@@ -969,9 +995,11 @@ export async function recordPathSkillActivation(
   }
   const appSettings = readResolverSettings(opts.configFile ?? join(stateRoot, 'config.json'), opts.env ?? process.env);
   const appOn = appSettings.applicability.mode === 'on' && appSettings.applicability.invalid === null;
+  let mandatoryCheck = false;
   if (appOn && matchedCatalog) {
     const checkInfo = lookupTrustedMandatoryCheck(stateRoot, matchedCatalog, matchedId);
     if (checkInfo.mandatory) {
+      mandatoryCheck = true;
       await recordMandatoryCheckTelemetry(stateRoot, harness, {
         event: 'mandatory_check_read',
         skill_id: matchedId,
@@ -985,6 +1013,7 @@ export async function recordPathSkillActivation(
       const sKey = sessionKey('on', harness, sessionId);
       await confirmSessionTaskRead(stateRoot, sKey, matchedId, {
         ...(matchedCatalog ? { catalog: matchedCatalog } : {}),
+        ...(mandatoryCheck ? { mandatoryCheck: true } : {}),
         ...(event.actorId ? { actorId: event.actorId } : {}),
         ...(opts.audience ? { audience: opts.audience } : {}),
         now: now.getTime(),
@@ -995,26 +1024,55 @@ export async function recordPathSkillActivation(
 }
 
 /**
- * Tier 2 strictly observational telemetry when Claude PostToolUse:Skill activates a trusted mandatory_check skill.
+ * Tier 2 strictly observational telemetry + confirmed session active-task promotion when
+ * Claude PostToolUse:Skill activates a skill (returns true iff a trusted mandatory_check matched).
  */
 export async function recordMandatoryCheckSkillActivation(
   stateRoot: string,
   harness: string,
   catalogs: readonly string[],
   skillId: string,
-  opts: { sessionId?: string; now?: Date } = {},
+  opts: {
+    sessionId?: string;
+    now?: Date;
+    configFile?: string;
+    env?: NodeJS.ProcessEnv;
+    actorId?: string;
+    audience?: 'owner' | 'others';
+    allowEstablish?: boolean;
+  } = {},
 ): Promise<boolean> {
+  let matchedMandatory = false;
+  let matchedCatalog: string | undefined;
   for (const cat of catalogs) {
     const info = lookupTrustedMandatoryCheck(stateRoot, cat, skillId);
     if (info.mandatory) {
+      matchedMandatory = true;
+      matchedCatalog = cat;
       await recordMandatoryCheckTelemetry(stateRoot, harness, {
         event: 'mandatory_check_read',
         skill_id: skillId,
         ...(info.gate_ids.length ? { gate_ids: info.gate_ids } : {}),
         ...(opts.sessionId ? { session_id: opts.sessionId } : {}),
       }, opts.now);
-      return true;
+      break;
     }
   }
-  return false;
+  const sid = typeof opts.sessionId === 'string' && opts.sessionId.trim() ? opts.sessionId.trim() : null;
+  if (sid) {
+    try {
+      const appSettings = readResolverSettings(opts.configFile ?? join(stateRoot, 'config.json'), opts.env ?? process.env);
+      if (appSettings.applicability.mode === 'on' && appSettings.applicability.invalid === null) {
+        await confirmSessionTaskRead(stateRoot, sessionKey('on', harness, sid), skillId, {
+          ...(matchedCatalog ? { catalog: matchedCatalog } : {}),
+          ...(matchedMandatory ? { mandatoryCheck: true } : {}),
+          ...(opts.actorId ? { actorId: opts.actorId } : {}),
+          ...(opts.audience ? { audience: opts.audience } : {}),
+          ...(opts.allowEstablish ? { allowEstablish: true } : {}),
+          now: (opts.now ?? new Date()).getTime(),
+        });
+      }
+    } catch { /* never fail skill activation on session read confirmation */ }
+  }
+  return matchedMandatory;
 }

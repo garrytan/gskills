@@ -375,6 +375,7 @@ async function handleHermes(event, home, state, resolverKillSwitch = false) {
         filePath: f['tool_input.path'] || f['tool_input.file_path'],
         status: f['extra.status'],
         result: f['extra.result'],
+        senderId: f['extra.sender_id'],
       }, { installedSet, shadowSet, disabledSet, skillRoots, homeDir: process.env.HOME || os.homedir() });
       return;
     }
@@ -693,7 +694,7 @@ async function handlePostToolActivation(event, harness, home, state, resolverKil
       const { hookEnv, stateRoot, configFile } = await resolveHarnessHookRuntime(home, state, 'claude-code');
       await noteActivated(stateRoot, ev.id, 'claude-code').catch((e) => logHookError(home, 'claude-code', 'post-tool-use', e));
       const claudeCats = [state.harnesses?.['claude-code']?.catalog || 'claude-code-user', 'claude-code-plugins'];
-      await recordMandatoryCheckSkillActivation?.(stateRoot, 'claude-code', claudeCats, ev.id, { sessionId: ev.session_id }).catch(() => {});
+      await recordMandatoryCheckSkillActivation?.(stateRoot, 'claude-code', claudeCats, ev.id, { sessionId: ev.session_id, configFile, env: hookEnv, allowEstablish: true }).catch(() => {});
       if (resolverKillSwitch || !state.install_profile) return;
       let routingAllowed = false;
       try {
@@ -763,7 +764,7 @@ async function handlePostToolActivation(event, harness, home, state, resolverKil
         toolStatus,
         sessionId: f.session_id,
       },
-      { homeDir: process.env.HOME || os.homedir() },
+      { homeDir: process.env.HOME || os.homedir(), configFile, env: hookEnv },
     );
 
     if (!resolverKillSwitch && harness === 'claude-code' && act.id && state.install_profile) {
