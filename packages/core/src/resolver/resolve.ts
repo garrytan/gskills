@@ -2822,6 +2822,12 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     }
 
     const domainAbstainedBeforeStructural = suggestions.length === 0 && appActive && hadGatePassingVeto && !exhausted;
+    const preStructuralHadStrongNewSkill = Boolean(
+      suggestions.length > 0
+      && liveActiveTask?.skill_id
+      && suggestions[0]!.id !== liveActiveTask.skill_id
+      && (suggestions[0]!.match_strength === 'named' || suggestions[0]!.match_strength === 'name' || suggestions[0]!.match_strength === 'triggers'),
+    );
     const willApplyContinuity = Boolean(
       appActive
       && key
@@ -2836,11 +2842,10 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         || isStatusQ
         || ((isAnaphoricFollowUp || isScheduledResume)
           && !domainAbstainedBeforeStructural
-          && !(suggestions.length > 0
-            && suggestions[0]!.id !== liveActiveTask.skill_id
-            && (suggestions[0]!.match_strength === 'named' || suggestions[0]!.match_strength === 'name' || suggestions[0]!.match_strength === 'triggers')))
+          && !preStructuralHadStrongNewSkill)
       ),
     );
+    let structuralPrunedAny = false;
 
     const structuralEnabled = resolveStructuralDisambiguatorEnabled({
       appActive,
@@ -2924,6 +2929,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         }
 
         if (droppedAdvKeys.size > 0) {
+          structuralPrunedAny = true;
           const mandatoryDocKeys = new Set<string>();
           if (mandatoryKeptSuggestions.length > 0) {
             const keptMIdSet = new Set(mandatoryKeptSuggestions.map(s => s.id));
@@ -2981,33 +2987,70 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
               }
             }
           } else if (advRenderedComposed) {
+            const lineKeyOf = (l: BlockLine) => (l.recordKey ? `${l.id}\0${l.recordKey}` : l.id);
+            const origRenderedLineKeys = new Set<string>();
             const origKeptChildForParent = new Set<string>();
             for (const l of advRenderedComposed.keptLines) {
+              const lk = lineKeyOf(l);
+              origRenderedLineKeys.add(lk);
               if (!l.composedBy?.length) continue;
-              const lk = l.recordKey ? `${l.id}\0${l.recordKey}` : l.id;
               for (const parentId of l.composedBy) {
                 origKeptChildForParent.add(`${parentId}\0${lk}`);
               }
             }
+            const pruneGroupChildren = (
+              children: readonly BlockLine[],
+              reachableIds: Set<string>,
+              allowDropOptional: boolean,
+            ): BlockLine[] => {
+              const keptIdx = new Set<number>();
+              const keptParents = new Map<number, string[]>();
+              let changed = true;
+              while (changed) {
+                changed = false;
+                for (let i = 0; i < children.length; i++) {
+                  if (keptIdx.has(i)) continue;
+                  const c = children[i]!;
+                  const lk = lineKeyOf(c);
+                  if (!origRenderedLineKeys.has(lk)) continue;
+                  if (
+                    allowDropOptional
+                    && c.composeMode === 'optional'
+                    && ((c.recordKey && droppedAdvKeys.has(c.recordKey)) || droppedAdvIds.has(c.id))
+                  ) {
+                    continue;
+                  }
+                  const parents = (c.composedBy ?? []).filter(
+                    p => reachableIds.has(p) && origKeptChildForParent.has(`${p}\0${lk}`),
+                  );
+                  if (parents.length === 0) continue;
+                  keptIdx.add(i);
+                  keptParents.set(i, parents);
+                  reachableIds.add(c.id);
+                  changed = true;
+                }
+              }
+              const out: BlockLine[] = [];
+              for (let i = 0; i < children.length; i++) {
+                if (!keptIdx.has(i)) continue;
+                const c = children[i]!;
+                const parents = keptParents.get(i)!;
+                out.push(parents.length === (c.composedBy?.length ?? 0) ? c : { ...c, composedBy: parents });
+              }
+              return out;
+            };
             const survivingGroups: BlockGroup[] = [];
             for (const g of advRenderedComposed.groups) {
               const pk = g.primary.recordKey;
               if (pk && droppedAdvKeys.has(pk)) continue;
               if (!pk && droppedAdvIds.has(g.primary.id)) continue;
-              const keepChild = (l: BlockLine) => {
-                const lk = l.recordKey ? `${l.id}\0${l.recordKey}` : l.id;
-                return origKeptChildForParent.has(`${g.primary.id}\0${lk}`);
-              };
-              const keepOptChild = (l: BlockLine) => {
-                if (!keepChild(l)) return false;
-                if (l.recordKey && droppedAdvKeys.has(l.recordKey)) return false;
-                if (droppedAdvIds.has(l.id)) return false;
-                return true;
-              };
+              const reachableIds = new Set<string>([g.primary.id]);
+              const requiredChildren = pruneGroupChildren(g.requiredChildren, reachableIds, false);
+              const optionalChildren = pruneGroupChildren(g.optionalChildren, reachableIds, true);
               survivingGroups.push({
                 ...g,
-                requiredChildren: g.requiredChildren.filter(keepChild),
-                optionalChildren: g.optionalChildren.filter(keepOptChild),
+                requiredChildren,
+                optionalChildren,
               });
             }
             const rg2 = survivingGroups.length > 0
@@ -3027,9 +3070,12 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
             keptPrimaryIds = mandatoryKeptSuggestions.map(s => s.id);
             keptDepOnlyIds = [];
             const advSuggestions2 = rg2.keptLines.map(line => {
-              const primary = line.recordKey
+              const rawPrimary = line.recordKey
                 ? advRenderedComposed!.pickedByKey.get(line.recordKey)
                 : advRenderedComposed!.pickedById.get(line.id);
+              const primary = rawPrimary && !droppedAdvKeys.has(`${rawPrimary.c}:${rawPrimary.doc}`) && !droppedAdvIds.has(line.id)
+                ? rawPrimary
+                : undefined;
               if (primary) {
                 keptPrimaryIds.push(displayPluginSkillId(metaOf(primary.c, primary.doc)));
                 keptDocs.add(`${primary.c}:${primary.doc}`);
@@ -3062,13 +3108,31 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
               };
             });
             suggestions = [...mandatoryKeptSuggestions, ...advSuggestions2];
+            const survivingGroupByPrimary = new Map(survivingGroups.slice(0, rg2.keptGroups).map(g => [g.primary.id, g]));
             const depLinesText2 = rg2.keptLines
-              .filter(l => !(l.recordKey ? advRenderedComposed!.pickedByKey.has(l.recordKey) : advRenderedComposed!.pickedById.has(l.id)))
+              .filter(l => {
+                const rawP = l.recordKey ? advRenderedComposed!.pickedByKey.get(l.recordKey) : advRenderedComposed!.pickedById.get(l.id);
+                const isSurvivingP = Boolean(rawP && !droppedAdvKeys.has(`${rawP.c}:${rawP.doc}`) && !droppedAdvIds.has(l.id));
+                return !isSurvivingP;
+              })
               .map(l => suggestionLine(l, input.harness, undefined, pathRouted ? { includePath: true } : undefined))
               .join('\n');
             const composeBlockTokens2 = depLinesText2 ? Math.min(rg2.tokens, estimateTokens(depLinesText2)) : 0;
             const keptPrimaryIdSet = new Set(keptPrimaryIds);
-            const keptGroupReports = advRenderedComposed.groupReports.filter(gr => keptPrimaryIdSet.has(gr.primary));
+            const droppedOptSet2 = new Set(rg2.droppedOptionalIds);
+            const keptGroupReports = advRenderedComposed.groupReports
+              .filter(gr => keptPrimaryIdSet.has(gr.primary))
+              .map(gr => {
+                const sg = survivingGroupByPrimary.get(gr.primary);
+                if (!sg) return gr;
+                const keepReqIds = new Set(sg.requiredChildren.map(c => c.id));
+                const keepOptIds = new Set(sg.optionalChildren.filter(c => !droppedOptSet2.has(c.id)).map(c => c.id));
+                return {
+                  ...gr,
+                  required_children: gr.required_children.filter(id => keepReqIds.has(id)),
+                  optional_children: gr.optional_children.filter(id => keepOptIds.has(id)),
+                };
+              });
             if (keptGroupReports.length > 0 || advRenderedComposed.diagnostics.length > 0 || rg2.evictedPrimaries.length > 0) {
               composeReport = {
                 groups: keptGroupReports,
@@ -3116,7 +3180,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
                     ? 'retry_continuity'
                     : isStatusQ
                       ? 'status_followup'
-                      : ((isAnaphoricFollowUp || isScheduledResume) && !domainAbstainedBeforeStructural && !hasStrongNewSkill)
+                      : ((isAnaphoricFollowUp || isScheduledResume) && !domainAbstained && !hasStrongNewSkill && !preStructuralHadStrongNewSkill && !structuralPrunedAny)
                         ? 'contextual_followup'
                         : null)
                 : null;

@@ -85,6 +85,16 @@ test('parser follow-up 1 (default-on): rejected serial comma lists keep unhyphen
   const r8 = stripContrastiveNonActionClauses('We decided against qr code, send it now.');
   assert.equal(r8.text, 'send it now');
 
+  // Round-1 review regression: 3-word verb-object-adverb positive imperative tails must NOT be swallowed as bare compound nouns
+  const r9 = stripContrastiveNonActionClauses('We decided against qr code, render PDF locally, and export HTML remotely.');
+  assert.ok(r9.text.includes('render PDF locally'), 'positive command "render PDF locally" must survive');
+  assert.ok(r9.text.includes('export HTML remotely'), 'positive command "export HTML remotely" must survive');
+  assert.ok(!r9.text.toLowerCase().includes('qr code'), 'rejected qr code clause must be stripped');
+
+  const r10 = stripContrastiveNonActionClauses('We decided against qr code, render locally, and export remotely.');
+  assert.ok(r10.text.includes('render locally'), '2-word verb+adverb "render locally" must survive');
+  assert.ok(r10.text.includes('export remotely'), '2-word verb+adverb "export remotely" must survive');
+
   // End-to-end resolver check across default (unset), explicit off, and all major hosts: parser fix works by default
   const root = tmpDir('gskills-parser-list-');
   try {
@@ -98,6 +108,18 @@ test('parser follow-up 1 (default-on): rejected serial comma lists keep unhyphen
 
     const rt = makeRuntime(home);
     await buildSkillIndex({ catalog: 'c', dirs: [skillsDir] }, { runtime: rt });
+
+    // End-to-end Round-1 review regression: positive verb-object-adverb tails after rejected item still route to render-pdf by default
+    const posTailRes = await resolveSkills(
+      { message: 'We decided against qr code, render PDF locally, and export HTML remotely.', harness: 'openclaw', top_k: 5 },
+      { runtime: rt, catalogs: ['c'], offline: true, env: {} },
+    );
+    assert.ok(
+      posTailRes.output.suggestions.some(s => s.id === 'render-pdf'),
+      `expected render-pdf to route on positive verb-object-adverb tail, got ${JSON.stringify(posTailRes.output.suggestions.map(s => s.id))}`,
+    );
+    assert.equal(posTailRes.output.suggestions.some(s => s.id === 'qr-code'), false, 'rejected qr-code must remain suppressed');
+
     for (const harness of ['openclaw', 'claude-code', 'codex']) {
       for (const env of [{}, { GSKILLS_STRUCTURAL_DISAMBIGUATOR: 'off' }]) {
         const res = await resolveSkills(
@@ -506,6 +528,157 @@ test('structural disambiguator: pickApplicabilityEnv allowlist, handle cache iso
   } finally {
     await workerDefault.close();
     await workerOptIn.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Round-1 review regression (opt-in): composition cleanup preserves required prerequisites of surviving optional branches (A -> opt B -> req C)', async () => {
+  const root = tmpDir('gskills-struct-opt-closure-');
+  try {
+    const skillsDir = path.join(root, 'skills');
+    const home = path.join(root, 'home');
+    fs.mkdirSync(home, { recursive: true });
+    writeSkill(
+      skillsDir,
+      'prereq-c',
+      `name: prereq-c
+description: Mandatory verification protocol for cryptographic checksum signatures`,
+      '# prereq-c\nVerification protocol.',
+    );
+    writeSkill(
+      skillsDir,
+      'opt-b',
+      `name: opt-b
+description: Optional telemetry exporter for structured JSON audit logs
+composes:
+  - skill: prereq-c
+    mode: required`,
+      '# opt-b\nOptional telemetry exporter.',
+    );
+    writeSkill(
+      skillsDir,
+      'root-a',
+      `name: root-a
+description: Orchestrate basketball tournament seeding schedule and round robin pairings
+triggers:
+  - tournament seeding schedule
+composes:
+  - skill: opt-b
+    mode: optional`,
+      '# root-a\nTournament seeding.',
+    );
+    writeSkill(
+      skillsDir,
+      'weak-d',
+      `name: weak-d
+description: Compute aluminum enclosure bracket tolerances for CNC sheet metal milling
+triggers:
+  - cantilever wall bracket`,
+      '# weak-d\nBracket tolerances.',
+    );
+    addPaddingSkills(skillsDir, 45);
+
+    const rt = makeRuntime(home);
+    await buildSkillIndex({ catalog: 'c', dirs: [skillsDir] }, { runtime: rt });
+
+    // Query strongly hits root-a (two corroborating terms) and weakly collides with weak-d ("bracket") inside the relative score window
+    const q = 'build a basketball tournament seeding bracket for eight weekend teams';
+    const baseRes = await resolveSkills(
+      { message: q, harness: 'claude-code', top_k: 5 },
+      { runtime: rt, catalogs: ['c'], offline: true, env: {} },
+    );
+    const optInRes = await resolveSkills(
+      { message: q, harness: 'claude-code', top_k: 5 },
+      { runtime: rt, catalogs: ['c'], offline: true, env: { GSKILLS_STRUCTURAL_DISAMBIGUATOR: 'on' } },
+    );
+
+    // Baseline includes root-a, opt-b, prereq-c, and weak-d
+    assert.ok(baseRes.output.suggestions.some(s => s.id === 'root-a'));
+    assert.ok(baseRes.output.suggestions.some(s => s.id === 'opt-b'));
+    assert.ok(baseRes.output.suggestions.some(s => s.id === 'prereq-c'));
+    assert.ok(baseRes.output.suggestions.some(s => s.id === 'weak-d'));
+
+    // Opt-in prunes weak-d while keeping root-a, opt-b, AND opt-b's required prerequisite prereq-c intact
+    assert.equal(optInRes.output.suggestions.some(s => s.id === 'weak-d'), false, 'weak-d must be pruned');
+    assert.ok(optInRes.output.suggestions.some(s => s.id === 'root-a'), 'surviving root-a must stay');
+    assert.ok(optInRes.output.suggestions.some(s => s.id === 'opt-b'), 'surviving optional child opt-b must stay');
+    const cSug = optInRes.output.suggestions.find(s => s.id === 'prereq-c');
+    assert.ok(cSug, 'required prerequisite prereq-c of surviving opt-b must NOT be discarded');
+    assert.equal(cSug.compose_mode, 'required');
+    assert.deepEqual(cSug.composed_for, ['opt-b']);
+    assert.ok(optInRes.output.block.includes('prereq-c'), 'rendered block must preserve prereq-c');
+    assert.ok(
+      optInRes.output.block.includes('Load required composed skills alongside their parent before acting.'),
+      'rendered block must preserve required-load instruction',
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Round-1 review regression (opt-in): pruning a candidate never newly activates continuity or resurrects an unselected prior task', async () => {
+  const root = tmpDir('gskills-struct-cont-');
+  try {
+    const skillsDir = path.join(root, 'skills');
+    const home = path.join(root, 'home');
+    fs.mkdirSync(home, { recursive: true });
+    writeSkill(
+      skillsDir,
+      'prior-task-a',
+      `name: prior-task-a
+description: Inspect remote cloud infrastructure deployment health and rollout status
+triggers:
+  - deployment rollout health`,
+      '# prior-task-a\nDeployment rollout inspection.',
+    );
+    writeSkill(
+      skillsDir,
+      'bracket-calc-b',
+      `name: bracket-calc-b
+description: Aluminum bracket milling tolerances
+triggers:
+  - bracket tolerances`,
+      '# bracket-calc-b\nAluminum bracket milling.',
+    );
+    addPaddingSkills(skillsDir, 45);
+
+    const rt = makeRuntime(home);
+    await buildSkillIndex({ catalog: 'c', dirs: [skillsDir] }, { runtime: rt });
+
+    // Seed two identical sessions (one for default-OFF, one for opt-in ON) with active task prior-task-a
+    for (const sid of ['s-base', 's-optin']) {
+      const t1 = await resolveSkills(
+        { message: 'check deployment rollout health on staging', harness: 'openclaw', session_id: sid, actor_id: 'owner-1', top_k: 5 },
+        { runtime: rt, catalogs: ['c'], offline: true, env: {} },
+      );
+      assert.equal(t1.output.suggestions[0]?.id, 'prior-task-a');
+      t1.commit();
+    }
+
+    // Turn 2: same-actor anaphoric follow-up where partial name/trigger word ("bracket") weakly matches bracket-calc-b (ratio < 1.0)
+    // Default-OFF selects bracket-calc-b (strong match_strength='name'|'triggers' prevents continuity for prior-task-a)
+    const turn2Msg = 'continue that basketball tournament bracket';
+    const baseT2 = await resolveSkills(
+      { message: turn2Msg, harness: 'openclaw', session_id: 's-base', actor_id: 'owner-1', top_k: 5 },
+      { runtime: rt, catalogs: ['c'], offline: true, env: {} },
+    );
+    const optInT2 = await resolveSkills(
+      { message: turn2Msg, harness: 'openclaw', session_id: 's-optin', actor_id: 'owner-1', top_k: 5 },
+      { runtime: rt, catalogs: ['c'], offline: true, env: { GSKILLS_STRUCTURAL_DISAMBIGUATOR: 'on' } },
+    );
+
+    assert.equal(baseT2.output.suggestions[0]?.id, 'bracket-calc-b', 'baseline turn 2 must select bracket-calc-b');
+    assert.equal(baseT2.output.suggestions.some(s => s.id === 'prior-task-a'), false, 'baseline turn 2 must NOT select prior-task-a');
+
+    // Opt-in prunes bracket-calc-b and MUST abstain (strict subsequence of baseline) instead of resurrecting prior-task-a via continuity
+    assert.deepEqual(
+      optInT2.output.suggestions.map(s => s.id),
+      [],
+      `opt-in must abstain rather than resurrect prior-task-a, got ${JSON.stringify(optInT2.output.suggestions.map(s => s.id))}`,
+    );
+    assert.equal(optInT2.output.block, '');
+    assert.notEqual(optInT2.output.active_task?.reason, 'contextual_followup');
+  } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });

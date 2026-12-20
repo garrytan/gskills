@@ -1587,17 +1587,23 @@ const LIST_ITEM_NON_NOUN_WORDS: ReadonlySet<string> = new Set([
   'immediately', 'asap', 'first', 'next', 'instead', 'again', 'already', 'only', 'just', 'still', 'please',
   'before', 'after', 'during', 'until', 'when', 'where', 'while', 'if', 'whether', 'which', 'who',
   'and', 'or', 'nor', 'but', 'so', 'yet', 'then',
+  'offline', 'online', 'inline', 'upfront', 'fast', 'well', 'twice', 'once', 'soon', 'later',
+  'alone', 'together', 'inside', 'outside', 'home', 'abroad', 'everywhere', 'anywhere', 'somewhere', 'nowhere',
+]);
+const LY_NOUN_EXCEPTIONS: ReadonlySet<string> = new Set([
+  'supply', 'reply', 'assembly', 'family', 'ally', 'tally', 'rally', 'anomaly',
+  'monopoly', 'homily', 'poly', 'fly', 'jelly', 'belly', 'lily', 'folly', 'bully', 'july', 'italy',
 ]);
 
 function isBareCompoundNounListItem(itemText: string): boolean {
   const trimmed = itemText.replace(/[.!]+$/, '').trim();
   if (!trimmed) return false;
   const words = trimmed.split(/\s+/);
-  if (words.length < 2 || words.length > 3) return false;
+  if (words.length !== 2) return false;
   for (let i = 0; i < words.length; i++) {
     const w = words[i]!.toLowerCase();
     if (!/^[a-z][a-z0-9]*$/.test(w)) return false;
-    if (i > 0 && LIST_ITEM_NON_NOUN_WORDS.has(w)) return false;
+    if (i > 0 && (LIST_ITEM_NON_NOUN_WORDS.has(w) || (w.endsWith('ly') && !LY_NOUN_EXCEPTIONS.has(w)))) return false;
   }
   return true;
 }
