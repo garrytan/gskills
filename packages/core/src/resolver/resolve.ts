@@ -60,6 +60,7 @@ import { effectivePathRouted, type HostAdapters, type HostRuntimeData, type Host
 import { BLOCK_TOKEN_CAP, BLOCK_TOKENIZER, estimateTokens, HARNESSES, renderBlock, renderBlockGroups, suggestionLine, type BlockLine } from './block.js';
 import { catalogRebuildCommand, composeFixFor, expandComposedSkills, hasDiskComposesOnLegacyIndex, promoteComposingParents, type ComposeDiagnostic, type ComposeTurnReport } from './compose.js';
 import { isTrustedHostShadowedSkill } from './host-shadowed.js';
+import { evaluateLessonBoundary, loadRevocationStore, resolveEffectiveCatalogsWithVault, type CallerScope, type LessonBoundaryDecision, type RevocationSnapshot } from './lesson-policy.js';
 import type { BuildReceipt } from './build.js';
 import { bundledContentHash, bundledStaleness, canHostRebuild, hostVersionStale, pickerVersionMatches, dirFingerprintSlice, listCatalogs, readReceipt } from './catalog-files.js';
 import { readResolverSettings, type ResolverSettings, validateSessionTokenBudget } from './config.js';
@@ -500,6 +501,8 @@ export interface Suggestion {
   sections?: string[];
   role?: string;
   hardening_docs?: string[];
+  /** Short 8-hex revision prefix of a verified lesson's canonical content_sha256. */
+  rev?: string;
 }
 export interface TurnError { code: string; message: string; fix: { suggestion: string; command?: string } }
 /** Why a block is empty; null when it has a suggestion. */
@@ -546,6 +549,10 @@ export interface ResolveOptions {
   pathRouted?: boolean;
   /** OpenClaw: 'others' for a turn outside the agent owner's own sessions. An `audience: owner` skill is never offered then, and a catalog built before audiences were recorded offers nothing until it is rebuilt. */
   audience?: 'owner' | 'others';
+  /** Trusted host-derived caller scope (from 0600 scope-bindings.json + auto-detected runtime_tags). Never accepted from TurnInput. */
+  callerScope?: CallerScope;
+  /** Optional pre-loaded or stat-cached revocation snapshot (supplied by warm CatalogHandle). */
+  revocations?: RevocationSnapshot;
   /** Skill ids the host hides from the agent (the caller's own list, not the turn's, so EXCLUDE_MAX does not cut it). Never disclosed in composition output. */
   hidden?: readonly string[];
   /** Host-scoped skills suppressed because a personal skill shadows the stock duplicate (never satisfies compose prerequisites). */
@@ -943,7 +950,8 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
   const routerScope = opts.router === 'openclaw' ? 'openclaw' : undefined;
   const settings = source.settings(opts.runtime.paths.configFile, opts.env, routerScope, input.harness);
   const budget = opts.sessionTokenBudget === undefined ? settings.sessionTokenBudget : validateSessionTokenBudget(opts.sessionTokenBudget, 'sessionTokenBudget');
-  const names = opts.catalogs?.length ? [...new Set(opts.catalogs.map(assertCatalogName))] : defaultCatalogs(home, opts.runtime.rebuildCommandPrefix);
+  const baseNames = opts.catalogs?.length ? [...new Set(opts.catalogs.map(assertCatalogName))] : defaultCatalogs(home, opts.runtime.rebuildCommandPrefix);
+  const names = input.expected_catalog_hash !== undefined ? baseNames : resolveEffectiveCatalogsWithVault(home, baseNames, opts.callerScope);
   const loaded: Loaded[] = [];
   const env = opts.env ?? process.env;
   let wanted: string | null | undefined;
@@ -1179,11 +1187,42 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       opts.runtime.hostShadowedReasons || opts.hostShadowedReasons
         ? { ...(opts.runtime.hostShadowedReasons ?? {}), ...(opts.hostShadowedReasons ?? {}) }
         : undefined;
+    let revocationsSnap: RevocationSnapshot | undefined = opts.revocations;
+    const getRevocations = (): RevocationSnapshot => {
+      if (!revocationsSnap) {
+        revocationsSnap = loadRevocationStore(home, {
+          path: opts.callerScope?.revocations_path,
+          maxAgeS: opts.callerScope?.revocations_max_age_s,
+          authorityId: opts.callerScope?.authority_id,
+          now: opts.now,
+        });
+      }
+      return revocationsSnap;
+    };
+    const lessonDecisionCache = new Map<string, LessonBoundaryDecision>();
+    const lessonDecisionOf = (c: number, doc: number): LessonBoundaryDecision => {
+      const m = metaOf(c, doc);
+      if (!m.les) return { allow: true, isLesson: false };
+      const ck = `${c}:${doc}`;
+      const cached = lessonDecisionCache.get(ck);
+      if (cached) return cached;
+      const dec = evaluateLessonBoundary(m, {
+        callerScope: opts.callerScope,
+        audience: opts.audience,
+        revocations: getRevocations(),
+        receipt: loaded[c]!.receipt,
+        env,
+        now: opts.now,
+      });
+      lessonDecisionCache.set(ck, dec);
+      return dec;
+    };
+    const isLessonDeniedDoc = (c: number, doc: number): boolean => !lessonDecisionOf(c, doc).allow;
     const isHostShadowedDoc = (c: number, doc: number): boolean =>
       isTrustedHostShadowedSkill(metaOf(c, doc), loaded[c]!, hostShadowedSet);
     const isSuppressedDoc = (c: number, doc: number): boolean =>
-      isDisabledPluginDoc(c, doc) || isHostShadowedDoc(c, doc);
-    const shadowPred = disabledPluginChecker || hostShadowedSet.size > 0 ? isSuppressedDoc : undefined;
+      isDisabledPluginDoc(c, doc) || isHostShadowedDoc(c, doc) || isLessonDeniedDoc(c, doc);
+    const shadowPred = isSuppressedDoc;
     const isShadowed = (id: string, c: number): boolean => {
       const mId = id;
       for (let k = 0; k < c; k++) {
@@ -1192,7 +1231,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       return false;
     };
     const isProhibSuppressedDoc = (c: number, doc: number): boolean | 'exact_only' => {
-      if ((disabledPluginChecker?.(c, doc) ?? false) || isHostShadowedDoc(c, doc)) return true;
+      if ((disabledPluginChecker?.(c, doc) ?? false) || isHostShadowedDoc(c, doc) || isLessonDeniedDoc(c, doc)) return true;
       const m = metaOf(c, doc);
       const disp = displayPluginSkillId(m);
       if (isShadowed(disp, c)) return m.id !== disp ? 'exact_only' : true;
@@ -1440,6 +1479,8 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         ngramSim > NGRAM_FLOOR ? `ngram: ${ngramSim.toFixed(2)}` : '',
         near(x) ? `meaning: cosine ${cos[x.c]![x.doc]!.toFixed(3)}` : '',
       ].filter(Boolean).join('; ');
+      const lDec = lessonDecisionOf(x.c, x.doc);
+      const vaulted = lDec.allow && lDec.isLesson && lDec.vaulted;
       return {
         id: displayPluginSkillId(m),
         name: m.name,
@@ -1447,7 +1488,8 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         summary: namesOnly ? '' : m.summary,
         reason: x.explicit ? `named in the turn; ${m.dep ? `deprecated${m.rep ? `, use ${m.rep} instead` : ''}; ` : ''}${words}` : x.picked ? 'picked by the model picker' : words,
         match_strength,
-        ...(m.path ? { path: m.path } : {}),
+        ...(!vaulted && m.path ? { path: m.path } : {}),
+        ...(lDec.allow && lDec.isLesson ? { rev: lDec.rev } : {}),
         catalog: loaded[x.c]!.name,
         ...(extraComposedFor?.length ? { composed_for: extraComposedFor } : {}),
         ...(!namesOnly && m.hdocs?.length ? { hardening_docs: m.hdocs } : {}),
@@ -1478,6 +1520,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         check,
         onInternalError: (e) => logUnexpected(home, opts.runtime.hostVersion, e),
         ...(disabledPluginChecker ? { isDisabledPluginDoc: disabledPluginChecker } : {}),
+        lessonDecisionOf,
       });
     }
 
@@ -1530,6 +1573,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         check,
         onInternalError: (e) => logUnexpected(home, opts.runtime.hostVersion, e),
         ...(disabledPluginChecker ? { isDisabledPluginDoc: disabledPluginChecker } : {}),
+        lessonDecisionOf,
         beforeExpandPrimary: opts.beforeExpandCompose,
       });
       skipCommit = exp.timedOut;
@@ -1604,6 +1648,8 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         keptDocs.add(`${cm.c}:${cm.doc}`);
         const parents = line.composedBy ?? cm.composedFor;
         const mode = line.composeMode ?? cm.mode;
+        const cDec = lessonDecisionOf(cm.c, cm.doc);
+        const cVaulted = cDec.allow && cDec.isLesson && cDec.vaulted;
         return {
           id: dispChildId,
           name: cm.meta.name,
@@ -1611,7 +1657,8 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           summary: line.namesOnly ? '' : cm.meta.summary,
           reason: `composed (${mode}) by ${parents.join(', ')}`,
           match_strength: 'composed' as const,
-          ...(cm.meta.path ? { path: cm.meta.path } : {}),
+          ...(!cVaulted && cm.meta.path ? { path: cm.meta.path } : {}),
+          ...(cDec.allow && cDec.isLesson ? { rev: cDec.rev } : {}),
           catalog: cm.catalog,
           composed_for: parents,
           compose_mode: mode,
@@ -1638,7 +1685,10 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       const lines: BlockLine[] = picked.map(x => {
         const m = metaOf(x.c, x.doc);
         const namesOnly = Boolean(opts.namesOnly) || loaded[x.c]!.receipt.catalog.hints === 'names_only';
-        return { id: displayPluginSkillId(m), name: m.name, summary: m.summary, ...(m.path ? { path: m.path } : {}), namesOnly, ...(!namesOnly && m.hdocs?.length ? { hardeningDocs: m.hdocs } : {}), recordKey: `${x.c}:${x.doc}` };
+        const lDec = lessonDecisionOf(x.c, x.doc);
+        const isLes = lDec.allow && lDec.isLesson;
+        const vaulted = isLes && lDec.vaulted;
+        return { id: displayPluginSkillId(m), name: m.name, summary: m.summary, ...(!vaulted && m.path ? { path: m.path } : {}), ...(isLes ? { rev: lDec.rev, ...(vaulted ? { vaulted: true } : {}) } : {}), namesOnly, ...(!namesOnly && m.hdocs?.length ? { hardeningDocs: m.hdocs } : {}), recordKey: `${x.c}:${x.doc}` };
       });
       const pathRouted = opts.pathRouted ?? effectivePathRouted(input.harness, opts.runtime);
       let r = renderBlock(lines, { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, pathRouted, cap: Math.min(BLOCK_TOKEN_CAP, remaining) });
@@ -1697,6 +1747,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         if (found || displayFallback) return;
         for (let d = 0; d < l.ix.n; d++) {
           const m = l.ix.meta(d);
+          if ((others && m.aud === 1) || isLessonDeniedDoc(c, d)) continue;
           if (m.id === target) {
             if (!isSuppressedDoc(c, d)) { found = { c, doc: d }; break; }
             if (!suppressedFallback) suppressedFallback = { c, doc: d };
@@ -1708,7 +1759,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       if (!found) found = displayFallback ?? suppressedFallback;
       const f = found as { c: number; doc: number } | null;
       const pos = f ? ranks[f.c]!.ranked.findIndex(x => x.doc === f.doc) : -1;
-      const skip = loaded.map(l => l.receipt.catalog.skipped.find(s => s.id === target)).find(Boolean);
+      const skip = loaded.map(l => l.receipt.catalog.skipped.find(s => s.id === target && !(s.path && /[\\/]lessons[\\/]vault[\\/]/.test(s.path)))).find(Boolean);
       explain = {
         target, indexed: Boolean(f), catalog: f ? loaded[f.c]!.name : null, rank: pos >= 0 ? pos + 1 : null, score: pos >= 0 ? round4(ranks[f!.c]!.ranked[pos]!.score) : null,
         fields: f ? ranks[f.c]!.matchedFields(f.doc).fields : {}, excluded: excluded.has(target) || Boolean(f && (excluded.has(metaOf(f.c, f.doc).id) || isHostShadowedDoc(f.c, f.doc) || (() => { const c = canonicalPluginSkillId(metaOf(f.c, f.doc)); return c !== null && excluded.has(c); })())), deduped: deduped.includes(target) || Boolean(f && dedupedDocs.has(`${f.c}:${f.doc}`)), in_block: suggestions.some(s => s.id === target) || Boolean(f && keptDocs.has(`${f.c}:${f.doc}`)),

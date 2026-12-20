@@ -47,6 +47,7 @@ import { buildDocNgramBuckets, NGRAM_BUCKETS, ngramBucketIdf, ngramSkillText } f
 import { lexTerms, TOKENIZER_ID } from './tokenize.js';
 import type { SkillRecord } from './sources.js';
 import type { ReferenceDoc, SkillJob } from './frontmatter.js';
+import type { LessonMeta } from './lesson-policy.js';
 
 export const INDEX_FORMAT = 1;
 export const RANKER_ID = 'bm25f-a5';
@@ -151,7 +152,7 @@ export function splitRoutingPhrases(raw: string): string[] {
 
 export interface SkillMetaCompose { id: string; req: 0 | 1; sec?: string[]; role?: string }
 /** aud: 1 marks an `audience: owner` skill, never offered outside its owner's sessions; jobs is its `gbrain_jobs`, written only when it declares some; cmp/tok/tok_trunc/mut/prov are additive fields emitted only in composable catalogs. */
-export interface SkillMeta { id: string; name: string; summary: string; path?: string; ns?: string; t: 0 | 1; dep?: 1; rep?: string; aud?: 1; jobs?: SkillJob[]; cmp?: SkillMetaCompose[]; tok?: number; tok_trunc?: 1; mut?: 1; prov?: string; hdocs?: string[] }
+export interface SkillMeta { id: string; name: string; summary: string; path?: string; ns?: string; t: 0 | 1; dep?: 1; rep?: string; aud?: 1; jobs?: SkillJob[]; cmp?: SkillMetaCompose[]; tok?: number; tok_trunc?: 1; mut?: 1; prov?: string; hdocs?: string[]; les?: LessonMeta }
 
 export type BaseSectionName =
   | 'avg' | 'lens' | 'termOff' | 'termDf' | 'postOff' | 'postDoc' | 'postTf'
@@ -467,6 +468,7 @@ export function encodeIndex(records: readonly SkillRecord[], variant: Variant): 
     ...(s.mutating === true ? { mut: 1 as const } : {}),
     ...(s.provider ? { prov: s.provider } : {}),
     ...(s.hardeningDocs?.length ? { hdocs: s.hardeningDocs } : {}),
+    ...(s.lesson ? { les: s.lesson } : {}),
   }));
   const enc = new TextEncoder();
   const metaParts = metaLines.map(l => enc.encode(l));

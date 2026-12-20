@@ -6,7 +6,9 @@ import { recordPathSkillActivation, type PathActivationEvent } from '../hooks.js
 import { effectivePathRouted, type HostAdapters, type HostRuntimeData } from '../host.js';
 import type { Harness } from './block.js';
 import { applyBookIndexSurfacing, type BookSurfacingContext } from './book-index.js';
-import { readReceipt } from './build.js';
+import { readReceipt, type BuildReceipt } from './build.js';
+import type { SkillMeta } from './index-format.js';
+import { assertNoSymlinkPath, computeCanonicalLessonTreeSha256, createRevocationWatcher, evaluateLessonBoundary, lessonsTenantVaultDir, readLessonMetaForSkillDir, resolveEffectiveCatalogsWithVault, type CallerScope, type RevocationWatcher } from './lesson-policy.js';
 import { parseSkillDoc } from './frontmatter.js';
 import { appendDailyLog } from './daily-log.js';
 import { logsDir } from './paths.js';
@@ -39,6 +41,8 @@ export interface InprocSkillReadResult {
   content: string;
   bytes: number;
   activated: boolean;
+  rev?: string;
+  content_sha256?: string;
 }
 
 export interface InprocSkillReadError {
@@ -46,6 +50,8 @@ export interface InprocSkillReadError {
   error: string;
   code: string;
   hint: string;
+  side_effects?: 'none';
+  retry?: 'none';
 }
 
 export type InprocWorkerRequest =
@@ -59,6 +65,7 @@ export type InprocWorkerRequest =
       shadow?: boolean;
       readRoot?: string;
       audience?: 'owner' | 'others';
+      callerScope?: CallerScope;
       hidden?: readonly string[];
       pathRouted?: boolean;
       loadHint?: string;
@@ -87,6 +94,7 @@ export type InprocWorkerRequest =
       harness?: Harness;
       runtime?: HostRuntimeData;
       disabledClaudePlugins?: readonly string[];
+      callerScope?: CallerScope;
     }
   | {
       generation: number;
@@ -108,6 +116,7 @@ export type InprocWorkerRequest =
       id: string;
       allowedRoot: string;
       audience?: 'owner' | 'others';
+      callerScope?: CallerScope;
       hidden?: readonly string[];
       authorizedIds?: readonly string[];
       maxBytes?: number;
@@ -242,6 +251,18 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
   let currentKey = '';
   let handle: CatalogHandle | null = null;
   const sessionSeen = new Set<string>();
+  const revWatchers = new Map<string, RevocationWatcher>();
+  const getRevocations = (stateRoot: string, scope?: CallerScope) => {
+    const rPath = scope?.revocations_path;
+    const authId = scope?.authority_id;
+    const wKey = `${stateRoot}|${rPath ?? ''}|${authId ?? ''}`;
+    let watcher = revWatchers.get(wKey);
+    if (!watcher) {
+      watcher = createRevocationWatcher(stateRoot, { ...(rPath ? { path: rPath } : {}), ...(authId ? { authorityId: authId } : {}) });
+      revWatchers.set(wKey, watcher);
+    }
+    return watcher.current(Date.now(), scope?.revocations_max_age_s);
+  };
 
   const ensureHandle = (catalogs: readonly string[], runtime: HostRuntimeData): CatalogHandle => {
     const key = handleKey(catalogs, runtime);
@@ -266,6 +287,7 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
     if (req.type === 'close') {
       handle?.close();
       handle = null;
+      revWatchers.clear();
       port.postMessage({ ...base, ok: true, drained: true } satisfies InprocWorkerResponse);
       return;
     }
@@ -273,6 +295,7 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
     if (req.type === 'retire') {
       handle?.close();
       handle = null;
+      revWatchers.clear();
       port.postMessage({ ...base, ok: true, drained: true } satisfies InprocWorkerResponse);
       return;
     }
@@ -344,7 +367,7 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
           h,
           parsePins(req.pins),
           rt.paths.claudeUserSkillsDir,
-          { pathRouted: effectivePathRouted(h, rt), ...(defaultCatalogs[0] ? { catalog: defaultCatalogs[0] } : {}), ...(rt.hostShadowedSkills?.length ? { hostShadowed: rt.hostShadowedSkills } : {}), ...(req.disabledClaudePlugins !== undefined ? { disabledClaudePlugins: req.disabledClaudePlugins } : {}) },
+          { pathRouted: effectivePathRouted(h, rt), ...(defaultCatalogs[0] ? { catalog: defaultCatalogs[0] } : {}), ...(rt.hostShadowedSkills?.length ? { hostShadowed: rt.hostShadowedSkills } : {}), ...(req.disabledClaudePlugins !== undefined ? { disabledClaudePlugins: req.disabledClaudePlugins } : {}), ...(req.callerScope ? { callerScope: req.callerScope } : {}) },
         );
         port.postMessage({ ...base, ok: true, pinned } satisfies InprocWorkerResponse);
         return;
@@ -368,7 +391,7 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
       if (req.type === 'read_skill') {
         const rt = req.runtime ?? defaultRuntime;
         const h = req.harness ?? defaultHarness;
-        const cats = req.catalogs ?? defaultCatalogs;
+        const cats = resolveEffectiveCatalogsWithVault(rt.paths.stateRoot, req.catalogs ?? defaultCatalogs, req.callerScope);
         const rawId = typeof req.id === 'string' ? req.id.trim() : '';
         if (!rawId || rawId.includes('/') || rawId.includes('\\') || rawId.includes('..') || rawId.includes('\0')) {
           port.postMessage({
@@ -419,9 +442,11 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
         }
         let foundPath: string | null = null;
         let foundCanon: string | null = null;
+        let foundMeta: SkillMeta | null = null;
+        let foundReceipt: BuildReceipt | null = null;
         let isOwnerOnly = false;
         let isShadowedMatch = false;
-        let shadowedFallback: { path: string; canon: string | null; ownerOnly: boolean } | null = null;
+        let shadowedFallback: { path: string; canon: string | null; ownerOnly: boolean; meta: SkillMeta | null; receipt: BuildReceipt | null } | null = null;
         let audiencesMissing = false;
         for (const cat of cats) {
           const rc = readReceipt(rt.paths.stateRoot, cat);
@@ -446,12 +471,14 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
                 : isHostShadowedId(rawId, hostShadowedSet, emptyCanon);
             if (cHostShadowed) {
               if (!shadowedFallback) {
-                shadowedFallback = { path: cPath, canon: cCanon, ownerOnly: cOwnerOnly };
+                shadowedFallback = { path: cPath, canon: cCanon, ownerOnly: cOwnerOnly, meta: cMeta, receipt: rc ?? null };
               }
               continue;
             }
             foundPath = cPath;
             foundCanon = cCanon;
+            foundMeta = cMeta;
+            foundReceipt = rc ?? null;
             isOwnerOnly = cOwnerOnly;
             isShadowedMatch = false;
             break;
@@ -460,6 +487,8 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
         if (foundPath === null && shadowedFallback) {
           foundPath = shadowedFallback.path;
           foundCanon = shadowedFallback.canon;
+          foundMeta = shadowedFallback.meta;
+          foundReceipt = shadowedFallback.receipt;
           isOwnerOnly = shadowedFallback.ownerOnly;
           isShadowedMatch = true;
         }
@@ -493,6 +522,55 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
           } satisfies InprocWorkerResponse);
           return;
         }
+        const diskLes = foundPath ? readLessonMetaForSkillDir(dirname(foundPath), { stateRoot: rt.paths.stateRoot, skipDigestCheck: true }) : undefined;
+        const effectiveLes = foundMeta?.les ?? diskLes;
+        let lessonReceipt: { rev: string; sha256: string; vaulted: boolean } | null = null;
+        if (effectiveLes) {
+          const revSnap = getRevocations(rt.paths.stateRoot, req.callerScope);
+          const lDec = evaluateLessonBoundary(
+            { id: rawId, path: foundPath, les: effectiveLes },
+            {
+              callerScope: req.callerScope,
+              audience: req.audience,
+              revocations: revSnap,
+              receipt: foundReceipt,
+              verifyDiskDigest: true,
+            },
+          );
+          if (!lDec.allow) {
+            if (!lDec.authorizedCaller) {
+              port.postMessage({
+                ...base,
+                ok: true,
+                skillRead: {
+                  ok: false,
+                  code: 'GSKILLS_READ_NOT_FOUND',
+                  error: `Skill "${rawId}" was not found in the active OpenClaw gskills catalog.`,
+                  hint: 'Pass an exact id from <relevant_skills> or run gskills skills list to verify installed skill ids.',
+                  side_effects: 'none',
+                  retry: 'none',
+                },
+              } satisfies InprocWorkerResponse);
+              return;
+            }
+            port.postMessage({
+              ...base,
+              ok: true,
+              skillRead: {
+                ok: false,
+                code: 'GSKILLS_LESSON_UNAVAILABLE',
+                error: `Lesson "${rawId}" is currently unavailable (revoked, incompatible, unmediated, or failed integrity verification).`,
+                hint: 'Continue without this lesson, or run gskills lesson status to inspect revocation and binding health.',
+                side_effects: 'none',
+                retry: 'none',
+              },
+            } satisfies InprocWorkerResponse);
+            return;
+          }
+          if (lDec.isLesson) {
+            lessonReceipt = { rev: lDec.rev, sha256: lDec.sha256, vaulted: lDec.vaulted };
+          }
+        }
         if (others && isOwnerOnly) {
           port.postMessage({
             ...base,
@@ -502,6 +580,8 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
               code: 'GSKILLS_READ_UNAUTHORIZED_AUDIENCE',
               error: `Skill "${rawId}" is restricted to owner sessions and cannot be read in this session.`,
               hint: 'Continue without this owner-only skill, or run the task in a verified owner-private session.',
+              side_effects: 'none',
+              retry: 'none',
             },
           } satisfies InprocWorkerResponse);
           return;
@@ -513,34 +593,110 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
         }
         let realRoot: string;
         let realSkill: string;
-        try {
-          realRoot = realpathSync(req.allowedRoot);
-          realSkill = realpathSync(foundPath);
-        } catch {
-          port.postMessage({
-            ...base,
-            ok: true,
-            skillRead: {
-              ok: false,
-              code: 'GSKILLS_READ_UNAVAILABLE',
-              error: `Skill file for "${rawId}" could not be resolved on disk.`,
-              hint: 'Run gskills doctor to verify GSKILLS_HOME/skills and rebuild the openclaw-user catalog.',
-            },
-          } satisfies InprocWorkerResponse);
-          return;
-        }
-        if (!isWithinRoot(realSkill, realRoot)) {
-          port.postMessage({
-            ...base,
-            ok: true,
-            skillRead: {
-              ok: false,
-              code: 'GSKILLS_READ_OUTSIDE_ROOT',
-              error: `Skill "${rawId}" resolves outside the allowed gskills skills directory.`,
-              hint: 'Refused for safety: replace symlinks escaping GSKILLS_HOME/skills with regular skill files.',
-            },
-          } satisfies InprocWorkerResponse);
-          return;
+        if (lessonReceipt?.vaulted) {
+          const tenant = req.callerScope?.tenant_id;
+          if (!tenant) {
+            port.postMessage({
+              ...base,
+              ok: true,
+              skillRead: {
+                ok: false,
+                code: 'GSKILLS_READ_NOT_FOUND',
+                error: `Skill "${rawId}" was not found in the active OpenClaw gskills catalog.`,
+                hint: 'Pass an exact id from <relevant_skills> or run gskills skills list to verify installed skill ids.',
+                side_effects: 'none',
+                retry: 'none',
+              },
+            } satisfies InprocWorkerResponse);
+            return;
+          }
+          let tenantVaultDir: string;
+          try {
+            tenantVaultDir = lessonsTenantVaultDir(rt.paths.stateRoot, tenant);
+            const symChk = assertNoSymlinkPath(tenantVaultDir, foundPath);
+            if (!symChk.ok) throw new Error(symChk.reason);
+            realRoot = realpathSync(tenantVaultDir);
+            realSkill = realpathSync(foundPath);
+          } catch {
+            port.postMessage({
+              ...base,
+              ok: true,
+              skillRead: {
+                ok: false,
+                code: 'GSKILLS_LESSON_UNAVAILABLE',
+                error: `Lesson "${rawId}" failed vault containment verification.`,
+                hint: 'Run gskills doctor to inspect the lessons vault.',
+                side_effects: 'none',
+                retry: 'none',
+              },
+            } satisfies InprocWorkerResponse);
+            return;
+          }
+          if (!isWithinRoot(realSkill, realRoot)) {
+            port.postMessage({
+              ...base,
+              ok: true,
+              skillRead: {
+                ok: false,
+                code: 'GSKILLS_LESSON_UNAVAILABLE',
+                error: `Lesson "${rawId}" resolves outside the authorized tenant vault.`,
+                hint: 'Run gskills doctor to inspect the lessons vault.',
+                side_effects: 'none',
+                retry: 'none',
+              },
+            } satisfies InprocWorkerResponse);
+            return;
+          }
+          const liveTree = computeCanonicalLessonTreeSha256(dirname(realSkill));
+          if (!liveTree.ok || liveTree.sha256 !== lessonReceipt.sha256) {
+            port.postMessage({
+              ...base,
+              ok: true,
+              skillRead: {
+                ok: false,
+                code: 'GSKILLS_LESSON_UNAVAILABLE',
+                error: `Lesson "${rawId}" failed canonical SHA-256 verification on disk.`,
+                hint: 'Re-admit or revoke the affected lesson with gskills lesson status.',
+                side_effects: 'none',
+                retry: 'none',
+              },
+            } satisfies InprocWorkerResponse);
+            return;
+          }
+        } else {
+          try {
+            realRoot = realpathSync(req.allowedRoot);
+            realSkill = realpathSync(foundPath);
+          } catch {
+            port.postMessage({
+              ...base,
+              ok: true,
+              skillRead: {
+                ok: false,
+                code: 'GSKILLS_READ_UNAVAILABLE',
+                error: `Skill file for "${rawId}" could not be resolved on disk.`,
+                hint: 'Run gskills doctor to verify GSKILLS_HOME/skills and rebuild the openclaw-user catalog.',
+                side_effects: 'none',
+                retry: 'none',
+              },
+            } satisfies InprocWorkerResponse);
+            return;
+          }
+          if (!isWithinRoot(realSkill, realRoot)) {
+            port.postMessage({
+              ...base,
+              ok: true,
+              skillRead: {
+                ok: false,
+                code: 'GSKILLS_READ_OUTSIDE_ROOT',
+                error: `Skill "${rawId}" resolves outside the allowed gskills skills directory.`,
+                hint: 'Refused for safety: replace symlinks escaping GSKILLS_HOME/skills with regular skill files.',
+                side_effects: 'none',
+                retry: 'none',
+              },
+            } satisfies InprocWorkerResponse);
+            return;
+          }
         }
         const maxBytes = typeof req.maxBytes === 'number' && req.maxBytes > 0 ? Math.min(req.maxBytes, SKILL_READ_DEFAULT_MAX_BYTES) : SKILL_READ_DEFAULT_MAX_BYTES;
         const readRes = readSkillBounded(realSkill, maxBytes);
@@ -611,6 +767,7 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
             content: readRes.content,
             bytes: readRes.bytes,
             activated,
+            ...(lessonReceipt ? { rev: lessonReceipt.rev, content_sha256: lessonReceipt.sha256 } : {}),
           },
         } satisfies InprocWorkerResponse);
         return;
@@ -645,6 +802,7 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
         ...(req.shadow ? { shadow: true } : {}),
         ...(req.readRoot !== undefined ? { readRoot: req.readRoot } : {}),
         ...(req.audience ? { audience: req.audience } : {}),
+        ...(req.callerScope ? { callerScope: req.callerScope } : {}),
         ...(req.hidden ? { hidden: req.hidden } : {}),
         ...(req.pathRouted !== undefined ? { pathRouted: req.pathRouted } : {}),
         ...(req.loadHint !== undefined ? { loadHint: req.loadHint } : {}),
@@ -682,6 +840,7 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
               exclude,
               hidden: [...(req.hidden ?? []), ...(rt.hiddenSkills ?? [])],
               preloaded: req.preloaded,
+              ...(req.callerScope ? { callerScope: req.callerScope } : {}),
               minMatchStrength,
               deadlineMs: Math.max(1, remainingMs - 2),
               bookSurfacing: req.bookSurfacing,

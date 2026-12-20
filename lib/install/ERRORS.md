@@ -226,7 +226,9 @@ Every install writes a journal to `~/.gskills/install-journal.json` before it ch
 | GSKILLS_LESSON_BUNDLE_WRITE_FAILED | 1 | none | 0 |
 | GSKILLS_LESSON_AMBIGUOUS_REV | 2 | none | 0 |
 | GSKILLS_REVOCATION_STORE_INVALID | 7 | none | 0 |
+| GSKILLS_SCOPE_BINDINGS_INVALID | 5 | none | 0 |
 | GSKILLS_LESSON_SCOPE_UNBOUND | 5 | none | 0 |
+| GSKILLS_LESSON_UNAVAILABLE | 7 | none | 0 |
 | GSKILLS_LESSON_UNEXPECTED | 1 | unknown | 0 |
 | GSKILLS_UNEXPECTED | 1 | unknown | 0 |
 
@@ -1017,9 +1019,17 @@ A lesson revision prefix matched more than one revision or was too short to disa
 
 The local lesson revocation store (`~/.gskills/lessons/revocations.json`) is missing, corrupt, symlinked, or stale past its freshness TTL, so scoped lessons fail closed while public catalog skills remain available. **Fix:** repair or refresh `~/.gskills/lessons/revocations.json` and retry. **Recovery:** scoped lessons remain blocked until the revocation store is valid (`Changes made: none`). **Retries:** not safe to retry unchanged (`retries_safe: 0`).
 
+## gskills_scope_bindings_invalid
+
+The local workspace scope bindings file (`~/.gskills/private/scope-bindings.json`) is corrupt, symlinked, unreadable, or has permissions looser than `0600`, so scoped lessons fail closed while public catalog skills remain available. **Fix:** restore `0600` permissions or repair JSON syntax in `~/.gskills/private/scope-bindings.json` and retry. **Recovery:** scoped lessons remain blocked while public catalog skills remain available (`Changes made: none`). **Retries:** not safe to retry unchanged (`retries_safe: 0`).
+
 ## gskills_lesson_scope_unbound
 
 The current repository workspace is not bound to an authorized tenant for scoped lesson access. **Fix:** bind the workspace to an authorized tenant before requesting scoped lessons. **Recovery:** nothing was changed (`Changes made: none`). **Retries:** not safe to retry unchanged (`retries_safe: 0`).
+
+## gskills_lesson_unavailable
+
+The requested lesson could not be served safely at load time (for example, its on-disk canonical digest no longer matches its vetted `provenance.json` digest, its vault path failed symlink containment, or the revocation store is invalid/stale). **Fix:** re-admit or re-index the lesson, or run `gskills lesson refresh-revocations`, then retry. **Recovery:** nothing was changed (`Changes made: none`). **Retries:** not safe to retry unchanged (`retries_safe: 0`).
 
 ## gskills_lesson_unexpected
 

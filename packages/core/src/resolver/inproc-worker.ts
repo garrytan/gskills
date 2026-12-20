@@ -4,6 +4,7 @@ import type { PathActivationEvent } from '../hooks.js';
 import type { HostRuntimeData } from '../host.js';
 import type { Harness } from './block.js';
 import type { BookSurfacingContext } from './book-index.js';
+import type { CallerScope } from './lesson-policy.js';
 import type { InprocPendingCommit, InprocSkillReadError, InprocSkillReadResult, InprocWorkerData, InprocWorkerRequest, InprocWorkerResponse } from './inproc-worker-host.js';
 import type { PinnedBlock } from './pinned-block.js';
 import type { Suggestion, TurnInput, TurnOutput } from './resolve.js';
@@ -105,6 +106,7 @@ export interface InprocResolverWorker {
       shadow?: boolean;
       readRoot?: string;
       audience?: 'owner' | 'others';
+      callerScope?: CallerScope;
       hidden?: readonly string[];
       pathRouted?: boolean;
       loadHint?: string;
@@ -115,7 +117,7 @@ export interface InprocResolverWorker {
       runtime?: HostRuntimeData;
     },
   ): Promise<InprocResolveResult>;
-  sessionStartPins(pins: unknown, opts?: { deadlineMs?: number; runtime?: HostRuntimeData; disabledClaudePlugins?: readonly string[] }): Promise<{ block: string; pinned: PinnedBlock | null; failedOpen: boolean }>;
+  sessionStartPins(pins: unknown, opts?: { deadlineMs?: number; runtime?: HostRuntimeData; disabledClaudePlugins?: readonly string[]; callerScope?: CallerScope }): Promise<{ block: string; pinned: PinnedBlock | null; failedOpen: boolean }>;
   recordActivation(
     event: PathActivationEvent,
     opts?: { deadlineMs?: number; catalogs?: string[]; runtime?: HostRuntimeData; authorizedIds?: readonly string[]; hiddenIds?: readonly string[] },
@@ -125,6 +127,7 @@ export interface InprocResolverWorker {
       id: string;
       allowedRoot: string;
       audience?: 'owner' | 'others';
+      callerScope?: CallerScope;
       hidden?: readonly string[];
       authorizedIds?: readonly string[];
       maxBytes?: number;
@@ -571,6 +574,7 @@ export function createInprocResolverWorker(opts: InprocResolverWorkerOptions): I
           ...(shadow ? { shadow: true } : {}),
           ...(callOpts.readRoot !== undefined ? { readRoot: callOpts.readRoot } : {}),
           ...(callOpts.audience ? { audience: callOpts.audience } : {}),
+          ...(callOpts.callerScope ? { callerScope: callOpts.callerScope } : {}),
           ...(callOpts.hidden ? { hidden: callOpts.hidden } : {}),
           ...(callOpts.pathRouted !== undefined ? { pathRouted: callOpts.pathRouted } : {}),
           ...(callOpts.loadHint !== undefined ? { loadHint: callOpts.loadHint } : {}),
@@ -683,6 +687,7 @@ export function createInprocResolverWorker(opts: InprocResolverWorkerOptions): I
           harness: opts.harness,
           ...(callOpts.runtime ? { runtime: callOpts.runtime } : {}),
           ...(callOpts.disabledClaudePlugins !== undefined ? { disabledClaudePlugins: callOpts.disabledClaudePlugins } : {}),
+          ...(callOpts.callerScope ? { callerScope: callOpts.callerScope } : {}),
         }),
         deadline,
       );
@@ -728,6 +733,7 @@ export function createInprocResolverWorker(opts: InprocResolverWorkerOptions): I
           id: req.id,
           allowedRoot: req.allowedRoot,
           ...(req.audience ? { audience: req.audience } : {}),
+          ...(req.callerScope ? { callerScope: req.callerScope } : {}),
           ...(req.hidden ? { hidden: req.hidden } : {}),
           ...(req.authorizedIds ? { authorizedIds: [...req.authorizedIds] } : {}),
           ...(req.maxBytes !== undefined ? { maxBytes: req.maxBytes } : {}),

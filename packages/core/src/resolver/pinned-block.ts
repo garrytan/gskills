@@ -13,7 +13,8 @@
  * lines to PIN_BLOCK_TOKEN_CAP. The same pins always render the same bytes,
  * which keeps the host's prompt cache warm.
  */
-import { estimateTokens, loadLine, OPENCLAW_SKILL_DIR_NOTE, quoted, SKILL_DIR_FOOTER_NOTE, SKILL_DIR_FOOTER_NOTE_NATIVE, type Harness } from './block.js';
+import { estimateTokens, LESSON_CITE_FOOTER, loadLine, OPENCLAW_SKILL_DIR_NOTE, quoted, SKILL_DIR_FOOTER_NOTE, SKILL_DIR_FOOTER_NOTE_NATIVE, type Harness } from './block.js';
+import { evaluateLessonBoundary, loadRevocationStore, type CallerScope, type RevocationSnapshot } from './lesson-policy.js';
 import { realpathSync } from 'node:fs';
 import { sep } from 'node:path';
 import { readReceipt } from './catalog-files.js';
@@ -100,7 +101,7 @@ export function catalogSkills(home: string, catalog: string): { paths: Map<strin
  * that loads a skill by reading its file. With brief, it renders OpenClaw's
  * once-per-session list (<session_brief>) instead of the every-turn block.
  */
-export function renderPinnedBlock(pins: readonly Pin[], opts: { harness?: string; known: Set<string> | null; depKnown?: ReadonlySet<string> | null; cap?: number; paths?: ReadonlyMap<string, string>; readRoot?: string; pathRouted?: boolean; brief?: boolean; pinClass?: PinClass; ownerOnly?: ReadonlySet<string>; hostShadowed?: ReadonlySet<string>; untrustedIds?: ReadonlySet<string>; depUntrustedIds?: ReadonlySet<string>; composes?: ReadonlyMap<string, readonly string[]>; requiredComposes?: ReadonlyMap<string, readonly string[]>; canonicalIds?: ReadonlyMap<string, string> }): PinnedBlock {
+export function renderPinnedBlock(pins: readonly Pin[], opts: { harness?: string; known: Set<string> | null; depKnown?: ReadonlySet<string> | null; cap?: number; paths?: ReadonlyMap<string, string>; readRoot?: string; pathRouted?: boolean; brief?: boolean; pinClass?: PinClass; ownerOnly?: ReadonlySet<string>; hostShadowed?: ReadonlySet<string>; untrustedIds?: ReadonlySet<string>; depUntrustedIds?: ReadonlySet<string>; composes?: ReadonlyMap<string, readonly string[]>; requiredComposes?: ReadonlyMap<string, readonly string[]>; canonicalIds?: ReadonlyMap<string, string>; lessonRevs?: ReadonlyMap<string, string>; vaultedIds?: ReadonlySet<string>; lessonDenied?: ReadonlySet<string> }): PinnedBlock {
   const cap = opts.cap ?? PIN_BLOCK_TOKEN_CAP;
   if (!opts.known) return { block: '', tokens: 0, ids: [], unknown: pins.map((p) => p.name), cut: [] };
   const nonOwner = opts.pinClass === 'conversation';
@@ -299,17 +300,22 @@ export function renderPinnedBlock(pins: readonly Pin[], opts: { harness?: string
   };
   const visible = (p: Pin) =>
     opts.known!.has(p.name)
+    && !opts.lessonDenied?.has(p.name)
     && (untrustedIds?.has(p.name) || !isHostShadowedId(p.name, expandedShadowed, opts.canonicalIds))
     && !hasShadowedRequiredDep(p)
     && !(nonOwner && isOwnerOnly(p.name));
   const valid = pins.filter(visible);
-  const unknown = pins.filter((p) => !opts.known!.has(p.name)).map((p) => p.name);
+  const unknown = pins.filter((p) => !opts.known!.has(p.name) || Boolean(opts.lessonDenied?.has(p.name))).map((p) => p.name);
   const lines = valid.map((p) => {
     const rawDeps = opts.composes?.get(p.name) ?? [];
     const unshadowedDeps = untrustedIds?.has(p.name) ? rawDeps : rawDeps.filter((d) => !isDepHostShadowed(d, p.name, untrustedIds));
-    const safeDeps = nonOwner ? unshadowedDeps.filter((d) => !isOwnerOnly(d, p.name)) : unshadowedDeps;
+    const lessonSafeDeps = opts.lessonDenied?.size ? unshadowedDeps.filter((d) => !opts.lessonDenied!.has(d)) : unshadowedDeps;
+    const safeDeps = nonOwner ? lessonSafeDeps.filter((d) => !isOwnerOnly(d, p.name)) : lessonSafeDeps;
     const depPart = safeDeps.length ? ` composes: [${safeDeps.map(quoted).join(',')}]` : '';
-    return `- id: ${quoted(p.name)}${p.line ? ` when: ${quoted(p.line)}` : ''}${opts.paths?.get(p.name) ? ` path: ${quoted(opts.paths.get(p.name)!)}` : ''}${depPart}`;
+    const rev = opts.lessonRevs?.get(p.name);
+    const revPart = rev ? ` rev: ${quoted(rev)}` : '';
+    const showPath = !opts.vaultedIds?.has(p.name) && Boolean(opts.paths?.get(p.name));
+    return `- id: ${quoted(p.name)}${revPart}${p.line ? ` when: ${quoted(p.line)}` : ''}${showPath ? ` path: ${quoted(opts.paths!.get(p.name)!)}` : ''}${depPart}`;
   });
   const tag = opts.brief ? 'session_brief' : 'pinned_skills';
   const intro = opts.brief
@@ -317,10 +323,13 @@ export function renderPinnedBlock(pins: readonly Pin[], opts: { harness?: string
     : 'Always-available skills, chosen by this agent\'s operator, whether or not a skill list shows them.';
   const wrap = (idxs: readonly number[]) => {
     const slice = idxs.map((k) => valid[k]!);
-    const anyPath = slice.some((p) => Boolean(opts.paths?.get(p.name)));
+    const anyVaulted = slice.some((p) => Boolean(opts.vaultedIds?.has(p.name)));
+    const anyRev = slice.some((p) => Boolean(opts.lessonRevs?.has(p.name)));
+    const anyPath = slice.some((p) => !opts.vaultedIds?.has(p.name) && Boolean(opts.paths?.get(p.name)));
     const pathed = opts.harness === 'claude-code' && !opts.pathRouted && anyPath;
     const dirNote = anyPath ? SKILL_DIR_FOOTER_NOTE : SKILL_DIR_FOOTER_NOTE_NATIVE;
-    const head = `${intro} ${loadLine(opts.harness, undefined, { readRoot: opts.readRoot, paths: slice.map((p) => opts.paths?.get(p.name)), pathRouted: opts.pathRouted })} ${dirNote}${pathed ? ' A skill listed with a path is outside Claude Code\'s skills folder: read the SKILL.md at its path instead.' : ''}`;
+    const citeNote = anyRev ? ` ${LESSON_CITE_FOOTER}` : '';
+    const head = `${intro} ${loadLine(opts.harness, undefined, { readRoot: opts.readRoot, paths: slice.map((p) => (opts.vaultedIds?.has(p.name) ? undefined : opts.paths?.get(p.name))), pathRouted: opts.pathRouted, hasVaultedLesson: anyVaulted, hasPathSkill: anyPath })} ${dirNote}${citeNote}${pathed ? ' A skill listed with a path is outside Claude Code\'s skills folder: read the SKILL.md at its path instead.' : ''}`;
     return [`<${tag}>`, head, ...idxs.map((k) => lines[k]!), `</${tag}>`].join('\n');
   };
   const kept: number[] = [];
@@ -413,7 +422,7 @@ export function sessionStartPinnedBlock(
   harness: Harness,
   pins: readonly Pin[],
   dir: string,
-  opts: { pathRouted?: boolean; catalog?: string; hostShadowed?: readonly string[]; disabledClaudePlugins?: readonly string[] } = {},
+  opts: { pathRouted?: boolean; catalog?: string; hostShadowed?: readonly string[]; disabledClaudePlugins?: readonly string[]; callerScope?: CallerScope; audience?: 'owner' | 'others'; revocations?: RevocationSnapshot; env?: NodeJS.ProcessEnv; now?: () => number } = {},
 ): PinnedBlock {
   const defaultUserCatalog = harness === 'pi' ? 'gskills-pi-user' : `${harness}-user`;
   const catalog = opts.catalog ?? defaultUserCatalog;
@@ -501,6 +510,43 @@ export function sessionStartPinnedBlock(
       }
     }
   }
+  const lessonRevs = new Map<string, string>();
+  const vaultedIds = new Set<string>();
+  const lessonDenied = new Set<string>();
+  if (cat) {
+    const hasAnyLesson = [...cat.metas.values()].some(m => Boolean(m.les));
+    if (hasAnyLesson) {
+      const pinReceipt = preloadedReceipt !== undefined ? preloadedReceipt : readReceipt(home, catalog);
+      const revSnap = opts.revocations ?? loadRevocationStore(home, {
+        path: opts.callerScope?.revocations_path,
+        maxAgeS: opts.callerScope?.revocations_max_age_s,
+        authorityId: opts.callerScope?.authority_id,
+        now: opts.now,
+      });
+      for (const [id, m] of cat.metas) {
+        if (!m.les) continue;
+        const dec = evaluateLessonBoundary(m, {
+          callerScope: opts.callerScope,
+          audience: opts.audience,
+          revocations: revSnap,
+          receipt: pinReceipt,
+          env: opts.env,
+          now: opts.now,
+        });
+        if (!dec.allow) {
+          lessonDenied.add(id);
+          paths?.delete(id);
+          depKnown?.delete(id);
+        } else if (dec.isLesson) {
+          lessonRevs.set(id, dec.rev);
+          if (dec.vaulted) {
+            vaultedIds.add(id);
+            paths?.set(id, '');
+          }
+        }
+      }
+    }
+  }
   const sharedOpts = {
     harness,
     known: paths ? new Set(paths.keys()) : null,
@@ -510,6 +556,9 @@ export function sessionStartPinnedBlock(
     ...(untrustedIds.size || depUntrustedIds.size ? { depUntrustedIds } : {}),
     ...(reqComp ? { requiredComposes: reqComp } : {}),
     ...(canonicalIds !== undefined ? { canonicalIds } : {}),
+    ...(lessonRevs.size ? { lessonRevs } : {}),
+    ...(vaultedIds.size ? { vaultedIds } : {}),
+    ...(lessonDenied.size ? { lessonDenied } : {}),
   };
   if (harness === 'claude-code' && !opts.pathRouted) {
     const native = (() => { try { return realpathSync(dir); } catch { return dir; } })() + sep;
