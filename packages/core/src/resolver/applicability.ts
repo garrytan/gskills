@@ -1510,7 +1510,7 @@ const BUSINESS_PROCUREMENT_COMPOUND_RE = /\b(?:purchase\s+orders?|po\s+numbers?|
 const COMMERCE_DIRECT_VERB_RE = /(?:^(?:please\s+)?(?:buy|purchase)\s+(?:a|an|the|some|this|that|my|our|new|cheap|budget|affordable|good|best)\b|\b(?:where\s+(?:can|could|should|do|to)\s+(?:i\s+)?(?:buy|order|purchase|get|shop\s+for)|(?:want|looking|need|trying|planning)\s+to\s+(?:buy|purchase|shop\s+for|order)|(?:worth|before|thinking\s+of)\s+(?:buying|purchasing)|shop\s+for|shopping\s+for|online\s+shopping)\b)/i;
 const COMMERCE_PRICE_DEAL_REVIEW_RE = /\b(?:coupon\s+code|promo\s+code|discount\s+code|voucher\s+code|(?:under|below|less\s+than)\s+\$\d+|budget\s+of\s+\$\d+|price\s+comparison|pricing\s+comparison|pricing\s+per\s+[a-z]+|price\s+match|free\s+shipping|in\s+stock|retail\s+(?:price|store|reviews?)|(?:one|two|three|four|five|\d)[- ]star\s+reviews?|customer\s+reviews?|product\s+reviews?|buyer(?:'s)?\s+guide|gift\s+(?:ideas?|guide|for\s+a)|retainer\s+packages?|(?:prepaid|no[- ]contract|monthly|mobile|wireless|cell\s+phone|insurance|streaming|broadband|internet)\s+plans?)\b/i;
 const COMMERCE_RECOMMENDATION_LEAD_RE = /^(?:(?:what(?:'s|\s+is|\s+are)\s+(?:the\s+)?)?(?:best|cheapest|most\s+affordable|top[- ]rated|recommended|good\s+budget)\s+|compare\s+)/i;
-const COMMERCE_MARKET_CUE_RE = /\b(?:to\s+buy|buying|purchasing|price|pricing|cheap|cheapest|affordable|deal|deals|discount|sale|reviews?|ratings?|comparison|products?|gift|brands?|vendors?|carriers?|stores?|retailers?|packages?|subscriptions?|plans?|warranty|shipping|deliver(?:y|ed)|under\s+\$|\$\d+|online)\b/i;
+const COMMERCE_MARKET_CUE_RE = /\b(?:to\s+buy|buying|purchasing|price|pricing|cheap|cheapest|affordable|(?:best|cheapest|good|top|tight|low|on\s+a)\s+budget|deal|deals|discount|sale|reviews?|ratings?|comparison|products?|gift|brands?|vendors?|carriers?|stores?|retailers?|packages?|subscriptions?|plans?|warranty|shipping|deliver(?:y|ed)|under\s+\$|\$\d+|online)\b/i;
 
 // General creation / engineering / file-artifact override preserving legitimate mixed-intent turns.
 const MIXED_CREATION_OVERRIDE_RE = /\b(?:design(?:ing)?|engineer(?:ing)?|build(?:ing)?|prototyping|architect(?:ing)?|calculat(?:e|ing)|comput(?:e|ing)|simulat(?:e|ing)|analy[sz](?:e|ing)|audit(?:ing)?|verif(?:y|ying)|implement(?:ing)?|debug(?:ging)?|refactor(?:ing)?|extract(?:ing)?|scrap(?:e|ing)|web\s+crawl|crawl(?:ing)?\s+(?:a|the|this|my|our|urls?|pages?|sites?|newsletters?|docs?|links?)|export(?:ing)?|render(?:ing)?|generat(?:e|ing)|creat(?:e|ing)|draft(?:ing)?|writ(?:e|ing)|produc(?:e|ing)|format(?:ting)?|chart(?:ing)?|plot(?:ting)?|benchmark(?:ing)?|remind\s+me\s+to|html|pdf|svg|csv|json|docx|pptx|xlsx|markdown|spreadsheet|slide\s+deck|diagram|webpage|web\s+page|mechanism|linkage|load\s+path|stability\s+check|reaction\s+forces?|tipping|tolerance\s+stack|dfmea|thermal\s+resistance)\b/i;
@@ -1593,6 +1593,7 @@ export function evaluateCatalogDomainAndCommerceVeto(
     explicit: boolean;
     hasNameOrTriggerHit?: boolean;
     nameOrTriggerTerms?: readonly string[];
+    matchRatio?: number;
     hasFailureModeMatch?: boolean;
     matchedTerms?: readonly string[];
   },
@@ -1622,8 +1623,13 @@ export function evaluateCatalogDomainAndCommerceVeto(
       ? (
           opts.nameOrTriggerTerms.length >= 2
           && !isCompoundSplitSingleWordCollision(cleanedText, opts.nameOrTriggerTerms)
+          && (
+            opts.nameOrTriggerTerms.length >= 3
+            || opts.matchRatio === undefined
+            || opts.matchRatio >= 1.0
+          )
         )
-      : Boolean(opts.hasNameOrTriggerHit);
+      : false;
     if (!hasPhys && (hasSoftwareContra || !hasMultiTermNameOrTriggerHit)) {
       return {
         vetoed: true,

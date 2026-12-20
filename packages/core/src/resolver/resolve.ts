@@ -2157,6 +2157,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
             explicit: false,
             hasNameOrTriggerHit: isPicker ? true : directHit,
             ...(nameOrTriggerTerms ? { nameOrTriggerTerms } : {}),
+            ...(!isPicker ? { matchRatio: item.ratio } : {}),
             hasFailureModeMatch: Boolean(fmByDoc.get(dk)?.strong),
             ...(matchedTerms ? { matchedTerms } : {}),
           },

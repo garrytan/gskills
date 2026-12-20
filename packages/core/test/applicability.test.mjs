@@ -1559,5 +1559,71 @@ test('Round-3 review regressions: physical trigger preservation, required etymol
     { runtime: rt, catalogs: ['r3-cat'], offline: true },
   );
   assert.deepEqual(weakFmTurn.output.suggestions, [], 'weak 1-word failure_modes match must not bypass FM-4a');
+
+  // 5. Round-4 regressions: picker-selected physical skills keep no-anchor veto, and best/good budget shopping vetoes while insertion-loss budget does not
+  const pickerNoAnchor = evaluateCatalogDomainAndCommerceVeto(
+    { id: 'mech-statics-stability', name: 'Rigid-Body Statics & Stability', summary: 'Static equilibrium and overturning checks for hardware.' },
+    'review my wedding seating chart and tipping plan for the caterer',
+    { explicit: false, hasNameOrTriggerHit: true, hasFailureModeMatch: false },
+  );
+  assert.equal(pickerNoAnchor.vetoed, true, 'picker-selected physical skill without nameOrTriggerTerms or physical anchor must be vetoed');
+  assert.equal(pickerNoAnchor.reason, 'domain_incoherent');
+
+  assert.equal(hasCatalogCommerceIntent("What's the best budget laptop for coding?"), true);
+  assert.equal(hasCatalogCommerceIntent('best budget laptop for coding'), true);
+  assert.equal(hasCatalogCommerceIntent('good budget laptop for coding'), true);
+  assert.equal(
+    hasCatalogCommerceIntent('Compare dielectric loss and copper loss for this serial channel. Which dominates the insertion-loss budget at the top of the band?'),
+    false,
+    'technical insertion-loss budget comparison must not trigger commerce veto',
+  );
+
+  // Weak 2-term overlap (matchRatio < 1.1) without physical anchor is vetoed; strong 2-term (>= 1.1) or 3-term trigger is admitted
+  const weakTwoTerm = evaluateCatalogDomainAndCommerceVeto(
+    { id: 'injection-molding-malloy', name: 'Injection Molding', summary: 'Injection molding plastic design rules.' },
+    'plastic design for my website',
+    { explicit: false, hasNameOrTriggerHit: true, nameOrTriggerTerms: ['plastic', 'design'], matchRatio: 0.8, matchedTerms: ['plastic', 'design'], hasFailureModeMatch: false },
+  );
+  assert.equal(weakTwoTerm.vetoed, true, 'weak 2-term generic overlap without physical anchor must be vetoed');
+  const strongTwoTerm = evaluateCatalogDomainAndCommerceVeto(
+    { id: 'art-of-electronics', name: 'Art of Electronics', summary: 'Analog and digital electronics circuit design.' },
+    'art of electronics',
+    { explicit: false, hasNameOrTriggerHit: true, nameOrTriggerTerms: ['art', 'electronic'], matchRatio: 1.27, matchedTerms: ['art', 'electronic'], hasFailureModeMatch: false },
+  );
+  assert.equal(strongTwoTerm.vetoed, false, 'high-specificity 2-term trigger match must be admitted');
+
+  // End-to-end picker transport test: picker choosing physical skill on non-physical wedding seating query is vetoed as domain_incoherent
+  writeSkill(skillsDir, 'mech-statics-check', [
+    '---',
+    'name: mech-statics-check',
+    'description: Rigid-body static equilibrium and overturning checks for hardware designs.',
+    'triggers:',
+    '  - static equilibrium overturning check',
+    '---',
+    '# Mech Statics Check',
+  ].join('\n'));
+  await buildSkillIndex({ catalog: 'r3-cat', dirs: [skillsDir] }, { runtime: rt });
+  fs.writeFileSync(rt.paths.configFile, JSON.stringify({
+    skills: { resolver: { router: true, router_model: 'anthropic:claude-haiku-5-5' } },
+  }));
+  __setPickerTransportForTests(async () => ({
+    text: JSON.stringify({ needed: true, skills: ['mech-statics-check'] }),
+    refused: false,
+    usage: { input: 40, cacheRead: 0, cacheWrite: 0, output: 10 },
+  }));
+  try {
+    const pickerRes = await resolveSkills(
+      { message: 'review my wedding seating chart and tipping plan for the caterer', harness: 'openclaw', session_id: 'r4-picker-veto' },
+      { runtime: rt, catalogs: ['r3-cat'], offline: false, router: true, env: { ANTHROPIC_API_KEY: 'test-key-not-real' } },
+    );
+    assert.equal(pickerRes.output.router?.answered_by, 'picker');
+    assert.deepEqual(pickerRes.output.suggestions, [], 'picker-selected physical skill without physical anchor must be vetoed end-to-end');
+    assert.ok(
+      (pickerRes.output.vetoes ?? []).some((v) => v.id === 'mech-statics-check' && v.reason === 'domain_incoherent'),
+      'picker veto must record domain_incoherent for mech-statics-check',
+    );
+  } finally {
+    __setPickerTransportForTests(null);
+  }
 });
 
