@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { labelChange, regression } from '../../bench/lib/bars.ts';
@@ -29,16 +29,31 @@ test('the recount of the committed runs gives the numbers the main README publis
   expect(section).toContain('flips the result of at most ' + flipped + ' requests of one kind');
 });
 
+function stageBenchTree(dir: string): void {
+  const benchDst = join(dir, 'bench');
+  mkdirSync(benchDst, { recursive: true });
+  for (const name of readdirSync(join(ROOT, 'bench'))) {
+    const src = join(ROOT, 'bench', name);
+    const dst = join(benchDst, name);
+    if (name === 'results' || name === 'suites') symlinkSync(src, dst, 'dir');
+    else cpSync(src, dst, { recursive: true });
+  }
+  cpSync(join(ROOT, 'coverage'), join(dir, 'coverage'), { recursive: true });
+}
+
 test('a catalog that moved after pub-1 skips its re-scoring instead of failing the recount', () => {
   const dir = mkdtempSync(join(tmpdir(), 'recount-'));
-  cpSync(join(ROOT, 'bench'), join(dir, 'bench'), { recursive: true });
-  cpSync(join(ROOT, 'coverage'), join(dir, 'coverage'), { recursive: true });
-  const sets = JSON.parse(readFileSync(join(ROOT, 'sets.json'), 'utf8'));
-  sets.sets.default.skills.push('a-skill-added-later');
-  writeFileSync(join(dir, 'sets.json'), JSON.stringify(sets));
-  const run = Bun.spawnSync(['bun', join(dir, 'bench', 'recount.ts')], { cwd: dir });
-  expect(run.exitCode).toBe(0);
-  expect(run.stdout.toString()).toContain('Amendment 5, item 4: not re-scored');
+  try {
+    stageBenchTree(dir);
+    const sets = JSON.parse(readFileSync(join(ROOT, 'sets.json'), 'utf8'));
+    sets.sets.default.skills.push('a-skill-added-later');
+    writeFileSync(join(dir, 'sets.json'), JSON.stringify(sets));
+    const run = Bun.spawnSync(['bun', join(dir, 'bench', 'recount.ts')], { cwd: dir });
+    expect(run.exitCode).toBe(0);
+    expect(run.stdout.toString()).toContain('Amendment 5, item 4: not re-scored');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('labelChange preserves missing-alternates check, order-independence, and duplicate-insensitivity', () => {
@@ -291,8 +306,7 @@ test('gate-excluded picker runs are rejected as --previous runs while plain chec
 test('Amendment 22 reset recount pairs recorded ids directly even when later row edits remove a held-out row', () => {
   const dir = mkdtempSync(join(tmpdir(), 'recount-a22-'));
   try {
-    cpSync(join(ROOT, 'bench'), join(dir, 'bench'), { recursive: true });
-    cpSync(join(ROOT, 'coverage'), join(dir, 'coverage'), { recursive: true });
+    stageBenchTree(dir);
     cpSync(join(ROOT, 'sets.json'), join(dir, 'sets.json'));
     const targetId = 'g-ingest-6';
     const scoredRow = readFileSync(join(dir, 'bench', 'results', 'recopy-781', 'rows-claude-code.jsonl'), 'utf8')
