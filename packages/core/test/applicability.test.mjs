@@ -48,7 +48,8 @@ import {
 } from '../dist/resolver/index.js';
 import { runSkillResolverLane } from '../dist/resolver/hook-lane.js';
 import { __setPickerTransportForTests } from '@gskills/core/testing';
-import { recordPathSkillActivation } from '../dist/hooks.js';
+import { recordHermesActivation, recordMandatoryCheckSkillActivation, recordPathSkillActivation } from '../dist/hooks.js';
+import { observable } from '../dist/dormancy.js';
 
 function tmpDir(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -378,10 +379,22 @@ triggers:
     assert.equal(shop.output.no_skill_reason, 'domain_abstained');
     assert.ok(shop.output.vetoes?.some((v) => v.id === 'mech-linkage-safety' && v.reason === 'anti_trigger'));
 
-    // Mixed intent: commerce phrase + explicit design/build + >=2 failure_mode signals -> preserved + unified <mandatory_checks> <= 142 tok
-    const mixed = await resolveSkills(
+    // Mixed intent (unconfirmed Turn 1): preserved in advisory <relevant_skills> (NEVER imperative <mandatory_checks> before read confirmation)
+    const mixedUnconfirmed = await resolveSkills(
       { message: 'design a folding chair hinge linkage to build under $50 with latch stop, pinch clearance, and tipping stability', harness: 'openclaw', session_id: 'mixed-1' },
       { runtime: rt, catalogs: ['openclaw-main'], offline: true, pathRouted: true },
+    );
+    assert.ok(mixedUnconfirmed.output.suggestions.some((s) => s.id === 'mech-linkage-safety'));
+    assert.ok(mixedUnconfirmed.output.suggestions.some((s) => s.id === 'mech-statics-check'));
+    assert.equal(mixedUnconfirmed.output.block.includes('<mandatory_checks>'), false, 'unconfirmed Turn 1 must not emit imperative <mandatory_checks>');
+    assert.ok(mixedUnconfirmed.output.block.includes('<relevant_skills>'));
+    assert.equal(mixedUnconfirmed.output.block.includes('under $50'), false, 'live block must never echo user prompt text');
+    await mixedUnconfirmed.commit();
+
+    // Confirmed read (explicit confirmedRead: true): unified <mandatory_checks> fits <= 142 tok owner envelope
+    const mixed = await resolveSkills(
+      { message: 'design a folding chair hinge linkage to build under $50 with latch stop, pinch clearance, and tipping stability', harness: 'openclaw', session_id: 'mixed-confirmed' },
+      { runtime: rt, catalogs: ['openclaw-main'], offline: true, pathRouted: true, confirmedRead: true },
     );
     assert.ok(mixed.output.suggestions.some((s) => s.id === 'mech-linkage-safety'));
     assert.ok(mixed.output.suggestions.some((s) => s.id === 'mech-statics-check'));
@@ -390,10 +403,10 @@ triggers:
     assert.equal(mixed.output.block.includes('under $50'), false, 'live block must never echo user prompt text');
     await mixed.commit();
 
-    // Non-owner / omitPaths envelope <= 76 tokens and uses gskills_read({id}) with zero path:
+    // Non-owner / omitPaths envelope <= 76 tokens when confirmed and uses gskills_read({id}) with zero path:
     const nonOwner = await resolveSkills(
       { message: 'design a folding chair hinge linkage with latch stop and pinch clearance', harness: 'openclaw', session_id: 'mixed-nonowner' },
-      { runtime: rt, catalogs: ['openclaw-main'], offline: true, audience: 'others', pathRouted: true },
+      { runtime: rt, catalogs: ['openclaw-main'], offline: true, audience: 'others', pathRouted: true, confirmedRead: true },
     );
     assert.ok(nonOwner.output.block.includes('<mandatory_checks>'));
     assert.equal(nonOwner.output.block.includes('path:'), false);
@@ -563,25 +576,18 @@ test('synthetic 9-case active-task continuity, shared-session cross-user isolati
     );
     assert.equal(c2b.output.suggestions[0]?.id, 'doc-reader-flow');
 
-    // --- Case 3 + Case 9: Same-thread active-task continuity, read vs injection separation, guardrail carry-forward, status-never-grants-action ---
-    // Before reading SKILL.md: read_confirmed MUST be false (selection/injection != reading)
+    // --- Case 3 + Case 9: Pre-turn suggestion hygiene -> confirmed-read active-task continuity, guardrail carry-forward, status-never-grants-action ---
+    // Before reading SKILL.md: NO phantom active_task is persisted and status follow-up must abstain cleanly
+    assert.equal(getSessionActiveTask(home, sessionKey('on', 'openclaw', 'sess-a'), baseNow + 10_000), null, 'unconfirmed pre-turn suggestion must not persist active_task');
     const beforeRead = await resolveSkills(
       { message: 'are you using the skill to fetch it now? on host-alpha via aside?', previous_user_message: 'reader-portal.example.test on aside', harness: 'openclaw', session_id: 'sess-a' },
       { runtime: rt, catalogs: ['openclaw-main'], offline: true, pathRouted: true, actorId: 'user-a', now: () => baseNow + 30_000 },
     );
-    assert.equal(beforeRead.output.suggestions[0]?.id, 'doc-reader-flow');
-    assert.equal(beforeRead.output.active_task?.continuity_applied, true);
-    assert.equal(beforeRead.output.active_task?.advisory_only, true);
-    assert.equal(beforeRead.output.active_task?.grants_execution_authority, false);
-    assert.equal(beforeRead.output.active_task?.read_confirmed, false, 'before actual read, read_confirmed must stay false');
-    assert.equal(beforeRead.output.active_task?.reason, 'status_followup');
-    assert.ok(beforeRead.output.block.includes('advisory_only="true" grants_execution_authority="false"'));
-    assert.ok(beforeRead.output.block.includes('Respect host pacing limits between page turns'));
-    assert.ok(beforeRead.output.block.includes('read_confirmed: false'));
-    assert.ok(beforeRead.output.block_tokens <= 142, `active_task_context must stay <= 142 tokens on OpenClaw (got ${beforeRead.output.block_tokens})`);
+    assert.deepEqual(beforeRead.output.suggestions, [], 'unconfirmed suggestion must not inject active_task continuity');
+    assert.equal(beforeRead.output.active_task, undefined);
     await beforeRead.commit();
 
-    // M4: Unrelated skill read or wrong-actor/unscoped read in sess-a MUST NOT overwrite or confirm User A's active_task
+    // M4: Unrelated skill read or wrong-actor/unscoped read in sess-a MUST NOT promote or confirm User A's pending suggestion
     await recordPathSkillActivation(
       home,
       'openclaw',
@@ -603,10 +609,9 @@ test('synthetic 9-case active-task continuity, shared-session cross-user isolati
       { filePath: path.join(skillsDir, 'doc-reader-flow', 'SKILL.md'), sessionId: 'sess-a' },
       { now: new Date(baseNow + 42_000) },
     );
-    assert.equal(getSessionActiveTask(home, sessionKey('on', 'openclaw', 'sess-a'), baseNow + 43_000)?.skill_id, 'doc-reader-flow');
-    assert.equal(getSessionActiveTask(home, sessionKey('on', 'openclaw', 'sess-a'), baseNow + 43_000)?.read_confirmed, undefined, 'unscoped or foreign-actor reads must never confirm User A active_task');
+    assert.equal(getSessionActiveTask(home, sessionKey('on', 'openclaw', 'sess-a'), baseNow + 43_000), null, 'unrelated, unscoped, or foreign-actor reads must never confirm User A active_task');
 
-    // Simulate actual SKILL.md read by User A via recordPathSkillActivation -> flips read_confirmed to true
+    // Simulate actual SKILL.md read by User A via recordPathSkillActivation -> promotes pending_task to confirmed active_task
     await recordPathSkillActivation(
       home,
       'openclaw',
@@ -614,13 +619,23 @@ test('synthetic 9-case active-task continuity, shared-session cross-user isolati
       { filePath: path.join(skillsDir, 'doc-reader-flow', 'SKILL.md'), sessionId: 'sess-a', actorId: 'user-a' },
       { now: new Date(baseNow + 45_000), audience: 'owner' },
     );
+    assert.equal(getSessionActiveTask(home, sessionKey('on', 'openclaw', 'sess-a'), baseNow + 46_000)?.skill_id, 'doc-reader-flow');
+    assert.equal(getSessionActiveTask(home, sessionKey('on', 'openclaw', 'sess-a'), baseNow + 46_000)?.read_confirmed, true);
+
     const afterRead = await resolveSkills(
       { message: 'are you using the skill to fetch it now? on host-alpha via aside?', harness: 'openclaw', session_id: 'sess-a' },
       { runtime: rt, catalogs: ['openclaw-main'], offline: true, pathRouted: true, actorId: 'user-a', now: () => baseNow + 60_000 },
     );
-    assert.equal(afterRead.output.active_task?.read_confirmed, true, 'after SKILL.md read, read_confirmed must flip to true');
+    assert.equal(afterRead.output.suggestions[0]?.id, 'doc-reader-flow');
+    assert.equal(afterRead.output.active_task?.continuity_applied, true);
+    assert.equal(afterRead.output.active_task?.advisory_only, true);
+    assert.equal(afterRead.output.active_task?.read_confirmed, true, 'after SKILL.md read, read_confirmed must be true');
     assert.equal(afterRead.output.active_task?.grants_execution_authority, false, 'reading still never grants autonomous execution authority');
+    assert.equal(afterRead.output.active_task?.reason, 'status_followup');
+    assert.ok(afterRead.output.block.includes('advisory_only="true" grants_execution_authority="false"'));
+    assert.ok(afterRead.output.block.includes('Respect host pacing limits between page turns'));
     assert.ok(afterRead.output.block.includes('read_confirmed: true'));
+    assert.ok(afterRead.output.block_tokens <= 142, `active_task_context must stay <= 142 tokens on OpenClaw (got ${afterRead.output.block_tokens})`);
     await afterRead.commit();
 
     // --- Case 5a: Cross-session isolation ---
@@ -682,8 +697,11 @@ test('synthetic 9-case active-task continuity, shared-session cross-user isolati
     );
     assert.equal(c4Switch.output.suggestions[0]?.id, 'library-catalog-sync');
     assert.equal(c4Switch.output.suggestions.some((s) => s.id === 'doc-reader-flow'), false, 'zero stale leakage after switching to a different skill');
+    assert.equal(c4Switch.output.active_task?.reason, 'topic_switched');
     await c4Switch.commit();
-    assert.equal(getSessionActiveTask(home, sKeyA, baseNow + 82_000)?.skill_id, 'library-catalog-sync', 'switching to a different skill replaces active_task on disk');
+    assert.equal(getSessionActiveTask(home, sKeyA, baseNow + 82_000), null, 'switching topics clears prior active_task and waits for confirmed read of new skill');
+    assert.equal(await confirmSessionTaskRead(home, sKeyA, 'library-catalog-sync', { actorId: 'user-a', audience: 'owner', now: baseNow + 82_500 }), true);
+    assert.equal(getSessionActiveTask(home, sKeyA, baseNow + 83_000)?.skill_id, 'library-catalog-sync', 'confirming the new skill establishes it as active_task on disk');
 
     // --- Case 6: Catalog sync vs active reading disambiguation (including immediate turn switch) ---
     const c6Sync = await resolveSkills(
@@ -709,6 +727,7 @@ test('synthetic 9-case active-task continuity, shared-session cross-user isolati
       { runtime: rt, catalogs: ['openclaw-main'], offline: true, pathRouted: true, now: () => baseNow },
     );
     await lcInit.commit();
+    assert.equal(await confirmSessionTaskRead(home, lcKey, 'doc-reader-flow', { now: baseNow + 5_000 }), true);
 
     // 8a. Restart / rehydration via fresh warm CatalogHandle + transient retry while active
     const freshHandle = openCatalog(['openclaw-main'], { runtime: rt });
@@ -761,7 +780,8 @@ test('synthetic 9-case active-task continuity, shared-session cross-user isolati
       { runtime: rt, catalogs: ['openclaw-main'], offline: true, now: () => baseNow },
     );
     await cInit.commit();
-    assert.equal(getSessionActiveTask(home, lcCancelKey, baseNow)?.skill_id, 'doc-reader-flow');
+    assert.equal(await confirmSessionTaskRead(home, lcCancelKey, 'doc-reader-flow', { now: baseNow + 1_000 }), true);
+    assert.equal(getSessionActiveTask(home, lcCancelKey, baseNow + 2_000)?.skill_id, 'doc-reader-flow');
 
     const cCancel = await resolveSkills(
       { message: 'cancel it', harness: 'openclaw', session_id: lcCancelSess },
@@ -793,6 +813,7 @@ test('synthetic 9-case active-task continuity, shared-session cross-user isolati
       { message: 'reader-portal.example.test on aside', harness: 'openclaw', session_id: apiSess },
       { runtime: rt, catalogs: ['openclaw-main'], offline: true, now: () => baseNow },
     )).commit();
+    assert.equal(await confirmSessionTaskRead(home, apiKey, 'doc-reader-flow', { now: baseNow + 500 }), true);
     assert.equal(await setSessionActiveTaskStatus(home, apiKey, 'paused', baseNow + 1000), true);
     assert.equal(getSessionActiveTask(home, apiKey, baseNow + 2000)?.status, 'paused');
     assert.equal(await setSessionActiveTaskStatus(home, apiKey, 'cancelled', baseNow + 3000), true);
@@ -800,10 +821,12 @@ test('synthetic 9-case active-task continuity, shared-session cross-user isolati
 
     // 8e. Stale TTL expiry drops active_task cleanly
     const ttlSess = 'sess-ttl';
+    const ttlKey = sessionKey('on', 'openclaw', ttlSess);
     await (await resolveSkills(
       { message: 'reader-portal.example.test on aside', harness: 'openclaw', session_id: ttlSess, active_task_ttl_ms: 60_000 },
       { runtime: rt, catalogs: ['openclaw-main'], offline: true, now: () => baseNow },
     )).commit();
+    assert.equal(await confirmSessionTaskRead(home, ttlKey, 'doc-reader-flow', { now: baseNow + 1000 }), true);
     const afterTtl = await resolveSkills(
       { message: 'are you using the skill to fetch it now? on host-alpha via aside?', harness: 'openclaw', session_id: ttlSess },
       { runtime: rt, catalogs: ['openclaw-main'], offline: true, now: () => baseNow + 120_000 },
@@ -838,17 +861,21 @@ test('synthetic 9-case active-task continuity, shared-session cross-user isolati
 
     // M4c: Expired foreign actor task does not permanently wedge a later user in the same session
     const expSess = 'sess-exp-foreign';
+    const expKey = sessionKey('on', 'openclaw', expSess);
     await (await resolveSkills(
       { message: 'reader-portal.example.test on aside', harness: 'openclaw', session_id: expSess, active_task_ttl_ms: 60_000 },
       { runtime: rt, catalogs: ['openclaw-main'], offline: true, actorId: 'user-a', now: () => baseNow },
     )).commit();
+    assert.equal(await confirmSessionTaskRead(home, expKey, 'doc-reader-flow', { actorId: 'user-a', now: baseNow + 1_000 }), true);
     const userBNew = await resolveSkills(
       { message: 'sync my synthetic library catalog', harness: 'openclaw', session_id: expSess },
       { runtime: rt, catalogs: ['openclaw-main'], offline: true, actorId: 'user-b', now: () => baseNow + 120_000 },
     );
     await userBNew.commit();
-    assert.equal(getSessionActiveTask(home, sessionKey('on', 'openclaw', expSess), baseNow + 121_000)?.skill_id, 'library-catalog-sync');
-    assert.equal(getSessionActiveTask(home, sessionKey('on', 'openclaw', expSess), baseNow + 121_000)?.actor_hash, actorDigest('user-b'));
+    assert.equal(getSessionActiveTask(home, expKey, baseNow + 120_500), null, 'expired foreign task must stay cleared until User B confirms read');
+    assert.equal(await confirmSessionTaskRead(home, expKey, 'library-catalog-sync', { actorId: 'user-b', now: baseNow + 120_800 }), true);
+    assert.equal(getSessionActiveTask(home, expKey, baseNow + 121_000)?.skill_id, 'library-catalog-sync');
+    assert.equal(getSessionActiveTask(home, expKey, baseNow + 121_000)?.actor_hash, actorDigest('user-b'));
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -1068,14 +1095,22 @@ test('Round-1 review regressions: Hermes hook-lane actor isolation, delayed-comm
   assert.equal(pSkip.output.suggestions.length, 0, 'picker-selected mandatory check must respect skip checks');
   assert.equal(pSkip.output.vetoes?.[0]?.reason, 'user_skip_checks');
 
-  // 3c. Picker picks mech-linkage-safety on genuine failure-mode prompt -> populates failure_mode and renders <mandatory_checks>
-  const pReal = await resolveSkills(
+  // 3c. Picker picks mech-linkage-safety on genuine failure-mode prompt -> advisory when unconfirmed, <mandatory_checks> when confirmed
+  const pRealUnconfirmed = await resolveSkills(
     { message: 'design a folding chair hinge linkage with pinch clearance and latch stop', harness: 'openclaw' },
     { runtime: pickRt, catalogs: ['pick-cat'], offline: false, router: true, env: { ANTHROPIC_API_KEY: 'test-key-not-real' } },
   );
+  assert.equal(pRealUnconfirmed.output.router?.answered_by, 'picker');
+  assert.equal(pRealUnconfirmed.output.suggestions[0]?.id, 'mech-linkage-safety');
+  assert.equal(pRealUnconfirmed.output.block.includes('<mandatory_checks>'), false, 'unconfirmed picker suggestion must not emit imperative <mandatory_checks>');
+
+  const pReal = await resolveSkills(
+    { message: 'design a folding chair hinge linkage with pinch clearance and latch stop', harness: 'openclaw' },
+    { runtime: pickRt, catalogs: ['pick-cat'], offline: false, router: true, confirmedRead: true, env: { ANTHROPIC_API_KEY: 'test-key-not-real' } },
+  );
   assert.equal(pReal.output.router?.answered_by, 'picker');
   assert.equal(pReal.output.suggestions[0]?.id, 'mech-linkage-safety');
-  assert.ok(pReal.output.block.includes('<mandatory_checks>'), 'picker-selected mandatory check with verified failure mode must render <mandatory_checks>');
+  assert.ok(pReal.output.block.includes('<mandatory_checks>'), 'confirmed picker-selected mandatory check with verified failure mode must render <mandatory_checks>');
 });
 
 test('FM-1..FM-5 architectural regressions with legitimate-continuation and clean-topic-change controls', async (t) => {
@@ -1146,11 +1181,13 @@ test('FM-1..FM-5 architectural regressions with legitimate-continuation and clea
   await s1.commit();
 
   const fm1Key = sessionKey('on', 'openclaw', 'fm1-sess');
+  assert.equal(getSessionActiveTask(home, fm1Key, baseNow + 1_000), null, 'unconfirmed Turn 1 must not persist active_task yet');
+  assert.equal(await confirmSessionTaskRead(home, fm1Key, 'doc-reader-flow', { actorId: ownerScope.authority_id, audience: 'owner', now: baseNow + 2_000 }), true);
   const rawDisk = fs.readFileSync(path.join(home, 'skill-index', 'sessions', fm1Key + '.json'), 'utf8');
   assert.equal(rawDisk.includes('reader-portal'), false, 'raw prompt text must never be stored in session JSON');
   assert.equal(rawDisk.includes('owner-user-1'), false, 'raw callerScope.authority_id must never be stored in session JSON');
 
-  // Gap 1: Unmatched side remark WITHOUT "btw"/"brief interruption" prefix must STILL preserve active_task & constraints!
+  // Gap 1: Unmatched side remark WITHOUT "btw"/"brief interruption" prefix must STILL preserve confirmed active_task & constraints!
   const sInt = await resolveSkills(
     { message: 'what time does the sun set in Lisbon during winter?', previous_user_message: 'Open reader-portal.example.test on aside; read_only, no_download, no_purchase', harness: 'openclaw', session_id: 'fm1-sess' },
     { runtime: rt, catalogs: ['fm-cat'], offline: true, audience: 'owner', callerScope: ownerScope, now: () => baseNow + 10_000 },
@@ -1195,7 +1232,9 @@ test('FM-1..FM-5 architectural regressions with legitimate-continuation and clea
   assert.equal(sTopic.output.suggestions[0]?.id, 'qr-code');
   assert.equal(sTopic.output.active_constraints, undefined, 'clean topic switch must not carry stale constraints from prior workflow');
   await sTopic.commit();
-  assert.equal(getSessionActiveTask(home, fm1Key, baseNow + 41_000)?.skill_id, 'qr-code');
+  assert.equal(getSessionActiveTask(home, fm1Key, baseNow + 41_000), null, 'clean topic switch clears prior active_task until new skill is confirmed');
+  assert.equal(await confirmSessionTaskRead(home, fm1Key, 'qr-code', { actorId: ownerScope.authority_id, audience: 'owner', now: baseNow + 41_500 }), true);
+  assert.equal(getSessionActiveTask(home, fm1Key, baseNow + 42_000)?.skill_id, 'qr-code');
 
   // --- FM-2: Syntactic cancel verb-frame + cancelled tombstone + no post-cancel resurrection ---
   assert.equal(classifyTaskLifecycleIntent('stop the safety hazard review and return current status only'), 'cancel');
@@ -1455,26 +1494,28 @@ Export quarterly invoice ledgers to CSV.
   );
   assert.deepEqual(postCancel.output.suggestions, [], 'follow-up after raced cancel must never resurrect cancelled skill');
 
-  // 3. Stale cancel for old skill MUST NOT clobber a newer unrelated active skill
+  // 3. Stale cancel for old skill MUST NOT clobber a newer unrelated confirmed active skill
   const sessNew = 'r2-cancel-no-clobber-new';
+  const keyNew = sessionKey('on', 'openclaw', sessNew);
   const n1 = await resolveSkills(
     { message: 'audit deployment logs for release v4', harness: 'openclaw', session_id: sessNew },
     { runtime: rt, catalogs: ['r2-cat'], offline: true, actorId: 'user-a', now: () => now },
   );
   await n1.commit();
+  await confirmSessionTaskRead(stateRoot, keyNew, 'deploy-audit', { actorId: 'user-a', now: now + 100 });
   const staleCancel = await resolveSkills(
     { message: 'cancel the audit task', harness: 'openclaw', session_id: sessNew },
     { runtime: rt, catalogs: ['r2-cat'], offline: true, actorId: 'user-a', now: () => now + 500 },
   );
-  // Newer unrelated task establishes invoice-export before staleCancel commits
+  // Newer unrelated task switches to and confirms invoice-export before staleCancel commits
   const newerTask = await resolveSkills(
     { message: 'export quarterly invoice ledger right away', harness: 'openclaw', session_id: sessNew },
     { runtime: rt, catalogs: ['r2-cat'], offline: true, actorId: 'user-a', now: () => now + 600 },
   );
   assert.equal(newerTask.output.suggestions[0]?.id, 'invoice-export');
   await newerTask.commit();
+  await confirmSessionTaskRead(stateRoot, keyNew, 'invoice-export', { actorId: 'user-a', now: now + 650 });
   await staleCancel.commit();
-  const keyNew = sessionKey('on', 'openclaw', sessNew);
   assert.equal(getSessionActiveTask(stateRoot, keyNew, now + 700)?.skill_id, 'invoice-export', 'stale cancel of deploy-audit must not kill newer invoice-export');
 });
 
@@ -1874,6 +1915,7 @@ test('Unified open-subject status continuity, persistent session-constraint carr
   assert.equal(t1.output.suggestions[0]?.id, 'doc-reader-flow');
   assert.deepEqual(t1.output.active_constraints, ['read_only', 'no_download', 'no_purchase']);
   await t1.commit();
+  assert.equal(await confirmSessionTaskRead(home, sessionKey('on', 'openclaw', sCarry), 'doc-reader-flow', { actorId: ownerScope.authority_id, audience: 'owner', now: clock + 500 }), true);
 
   // Brief interruption preserves active_task & constraints
   clock += 5_000;
@@ -1959,6 +2001,7 @@ test('Unified open-subject status continuity, persistent session-constraint carr
     opts,
   );
   await e1.commit();
+  assert.equal(await confirmSessionTaskRead(home, sessionKey('on', 'openclaw', sTtl), 'doc-reader-flow', { actorId: ownerScope.authority_id, audience: 'owner', now: clock + 500 }), true);
   clock += 120_000;
   const eAfterTtl = await resolveSkills(
     { message: 'What have you observed so far?', harness: 'openclaw', session_id: sTtl },
@@ -1975,6 +2018,7 @@ test('Unified open-subject status continuity, persistent session-constraint carr
     opts,
   );
   await tc1.commit();
+  assert.equal(await confirmSessionTaskRead(home, sessionKey('on', 'openclaw', sTurnCap), 'doc-reader-flow', { actorId: ownerScope.authority_id, audience: 'owner', now: clock + 500 }), true);
   for (let i = 0; i < ACTIVE_TASK_MAX_TURNS + 1; i++) {
     clock += 1_000;
     const filler = await resolveSkills(
@@ -1991,41 +2035,43 @@ test('Unified open-subject status continuity, persistent session-constraint carr
   assert.equal(tcExpired.output.active_task?.reason, 'expired', 'turn-cap expiry must expire stale active_task');
   assert.equal(tcExpired.output.active_constraints, undefined, 'turn-cap expired constraints must NOT carry forward');
 
-  // 4. Boundary (c): Explicit replacement ($other-skill) replaces active_task with zero old-constraint bleed
+  // 4. Boundary (c): Explicit replacement ($other-skill) clears prior active_task with zero old-constraint bleed and waits for confirmation
   const sReplace = 'm3-replace-sess';
   const r1 = await resolveSkills(
     { message: 'Open reader-portal.example.test on aside; read_only, no_download', harness: 'openclaw', session_id: sReplace },
     opts,
   );
   await r1.commit();
+  assert.equal(await confirmSessionTaskRead(home, sessionKey('on', 'openclaw', sReplace), 'doc-reader-flow', { actorId: ownerScope.authority_id, audience: 'owner', now: clock + 500 }), true);
   clock += 5_000;
   const r2 = await resolveSkills(
     { message: 'use $qr-code for https://example.org', harness: 'openclaw', session_id: sReplace },
     opts,
   );
   assert.equal(r2.output.suggestions[0]?.id, 'qr-code');
-  assert.equal(r2.output.active_task?.id, 'qr-code');
-  assert.equal(r2.output.active_task?.reason, 'established');
+  assert.equal(r2.output.active_task?.reason, 'topic_switched');
   assert.equal(r2.output.active_constraints, undefined, 'explicit replacement must drop prior task constraints');
   await r2.commit();
+  assert.equal(getSessionActiveTask(home, sessionKey('on', 'openclaw', sReplace), clock + 500), null);
 
-  // 5. Boundary (d): Genuine distinct-domain topic change replaces active_task with zero cross-topic bleed
+  // 5. Boundary (d): Genuine distinct-domain topic change clears prior active_task with zero cross-topic bleed and waits for confirmation
   const sTopic = 'm3-topic-sess';
   const tp1 = await resolveSkills(
     { message: 'Open reader-portal.example.test on aside; read_only, no_download, no_purchase', harness: 'openclaw', session_id: sTopic },
     opts,
   );
   await tp1.commit();
+  assert.equal(await confirmSessionTaskRead(home, sessionKey('on', 'openclaw', sTopic), 'doc-reader-flow', { actorId: ownerScope.authority_id, audience: 'owner', now: clock + 500 }), true);
   clock += 5_000;
   const tp2 = await resolveSkills(
     { message: 'create a PowerPoint slide deck of our Q3 product roadmap', harness: 'openclaw', session_id: sTopic },
     opts,
   );
   assert.equal(tp2.output.suggestions[0]?.id, 'slide-deck');
-  assert.equal(tp2.output.active_task?.id, 'slide-deck');
-  assert.equal(tp2.output.active_task?.reason, 'established');
+  assert.equal(tp2.output.active_task?.reason, 'topic_switched');
   assert.equal(tp2.output.active_constraints, undefined, 'genuine distinct-domain topic change must not bleed stale constraints');
   await tp2.commit();
+  assert.equal(getSessionActiveTask(home, sessionKey('on', 'openclaw', sTopic), clock + 500), null);
 });
 
 test('PR 3a Round-1 review regressions: rejected skill lists stay intact, subjectless negative preferences abstain, and deep-root applicability=off restores legacy OpenClaw rendering', async (t) => {
@@ -2161,5 +2207,282 @@ triggers:
     e2eOff.output.suggestions.length < e2eOn.output.suggestions.length && e2eOff.output.block_tokens <= 148,
     `applicability=off must preserve legacy real-path target budget on deep root (got kept=${e2eOff.output.suggestions.length}, tokens=${e2eOff.output.block_tokens})`,
   );
+});
+
+test('Step 0 Pre-Turn Hygiene: deferred active_task, confirmed-only <mandatory_checks>, cancellation, isolation, hook confirmations, and SDK README', async (t) => {
+  const root = tmpDir('gskills-step0-hygiene-');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const skillsDir = path.join(root, 'skills');
+  const home = path.join(root, 'home');
+  fs.mkdirSync(home, { recursive: true });
+  buildSyntheticContinuityCatalog(skillsDir);
+
+  const rt = makeRuntime(home, { bundledSkillsTrust: { roots: [skillsDir] } });
+  await buildSkillIndex({ catalog: 'step0-cat', dirs: [skillsDir] }, { runtime: rt });
+  let clock = Date.UTC(2026, 11, 20, 15, 0, 0);
+
+  // 1. Layer-3 renderer defense-in-depth: renderMandatoryChecksBlock fails closed without readConfirmed/confirmed
+  const unconfirmedRender = renderMandatoryChecksBlock(
+    [
+      {
+        id: 'mech-linkage-safety',
+        label: 'Verify pinch clearance',
+        path: path.join(skillsDir, 'mech-linkage-safety', 'SKILL.md'),
+        trusted_bundled: true,
+        scope: 'user',
+      },
+    ],
+    { harness: 'openclaw', cap: 200 },
+  );
+  assert.equal(unconfirmedRender.block, '', 'unconfirmed item must never render <mandatory_checks>');
+  assert.equal(unconfirmedRender.tokens, 0);
+  assert.deepEqual(unconfirmedRender.keptIds, []);
+
+  const confirmedRender = renderMandatoryChecksBlock(
+    [
+      {
+        id: 'mech-linkage-safety',
+        label: 'Verify pinch clearance',
+        path: path.join(skillsDir, 'mech-linkage-safety', 'SKILL.md'),
+        trusted_bundled: true,
+        scope: 'user',
+        readConfirmed: true,
+      },
+    ],
+    { harness: 'openclaw', cap: 200, confirmed: true },
+  );
+  assert.ok(confirmedRender.block.includes('<mandatory_checks>'));
+  assert.deepEqual(confirmedRender.keptIds, ['mech-linkage-safety']);
+
+  // 2. Cancellation precedence: compound "pause and cancel ..." classifies as 'cancel', while "stop for now" stays 'pause'
+  assert.equal(classifyTaskLifecycleIntent('pause and cancel the deployment audit'), 'cancel');
+  assert.equal(classifyTaskLifecycleIntent('stop for now'), 'pause');
+  assert.equal(classifyTaskLifecycleIntent("don't cancel it"), null);
+
+  // 3. Unconfirmed Turn 1: zero phantom active_task, zero imperative <mandatory_checks>, preserves state.last/spent dedupe
+  const sUnconf = 'step0-unconfirmed';
+  const kUnconf = sessionKey('on', 'openclaw', sUnconf);
+  const u1 = await resolveSkills(
+    { message: 'design a folding chair hinge linkage with latch stop and pinch clearance', harness: 'openclaw', session_id: sUnconf },
+    { runtime: rt, catalogs: ['step0-cat'], offline: true, pathRouted: true, actorId: 'actor-a', now: () => clock },
+  );
+  assert.ok(u1.output.suggestions.some((s) => s.id === 'mech-linkage-safety'));
+  assert.equal(u1.output.block.includes('<mandatory_checks>'), false, 'unconfirmed Turn 1 must never emit imperative <mandatory_checks>');
+  assert.ok(u1.output.block.includes('<relevant_skills>'), 'unconfirmed Turn 1 stays in calm advisory <relevant_skills>');
+  await u1.commit();
+
+  assert.equal(getSessionActiveTask(home, kUnconf, clock + 100), null, 'unconfirmed pre-turn commit must NOT persist active_task');
+  const u1Disk = JSON.parse(fs.readFileSync(path.join(home, 'skill-index', 'sessions', kUnconf + '.json'), 'utf8'));
+  assert.equal(u1Disk.active_task, undefined);
+  assert.ok(u1Disk.pending_task?.candidates?.some((c) => c.skill_id === 'mech-linkage-safety'));
+  assert.ok(u1Disk.spent > 0 && u1Disk.last['mech-linkage-safety'] === 1, 'session dedupe and token budget tracking must stay intact');
+  assert.equal(u1Disk.checks_seen, undefined, 'unconfirmed suggestion must not record checks_seen');
+
+  // Unconfirmed Turn 2 follow-ups (anaphoric, status, retry, scheduled_resume) MUST NOT fabricate continuity
+  clock += 5_000;
+  for (const [msg, extra] of [
+    ['continue it', {}],
+    ['are you using the skill to fetch it now?', {}],
+    ['retry after the transient error', {}],
+    ['continue it', { scheduled_resume: true }],
+  ]) {
+    const f = await resolveSkills(
+      { message: msg, harness: 'openclaw', session_id: sUnconf, ...extra },
+      { runtime: rt, catalogs: ['step0-cat'], offline: true, actorId: 'actor-a', now: () => clock },
+    );
+    assert.deepEqual(f.output.suggestions, [], 'unconfirmed follow-up must not activate continuity: ' + msg);
+    assert.equal(f.output.active_task, undefined);
+  }
+
+  // Unconfirmed Turn 2 hitting the same mandatory skill MUST NOT bypass dedupe or emit <mandatory_checks>
+  clock += 5_000;
+  const u2 = await resolveSkills(
+    { message: 'check hinge linkage pinch clearance and lock geometry', harness: 'openclaw', session_id: sUnconf },
+    { runtime: rt, catalogs: ['step0-cat'], offline: true, pathRouted: true, actorId: 'actor-a', now: () => clock },
+  );
+  assert.equal(u2.output.block.includes('<mandatory_checks>'), false, 'unconfirmed Turn 2 must still never emit <mandatory_checks>');
+
+  // Pausing an unconfirmed pending suggestion clears pending_task WITHOUT creating a phantom paused active_task
+  clock += 5_000;
+  const uPause = await resolveSkills(
+    { message: 'pause it for now', harness: 'openclaw', session_id: sUnconf },
+    { runtime: rt, catalogs: ['step0-cat'], offline: true, actorId: 'actor-a', now: () => clock },
+  );
+  assert.deepEqual(uPause.output.suggestions, []);
+  assert.equal(uPause.output.execution_authority, 'none');
+  await uPause.commit();
+  assert.equal(getSessionActiveTask(home, kUnconf, clock + 100), null, 'pausing unconfirmed suggestion must not create phantom paused active_task');
+
+  // 4. Legitimate confirmed activation: confirmSessionTaskRead promotes pending_task -> confirmed active_task & unlocks <mandatory_checks>
+  const sConf = 'step0-confirmed';
+  const kConf = sessionKey('on', 'openclaw', sConf);
+  const c1 = await resolveSkills(
+    { message: 'design a folding chair hinge linkage with latch stop, pinch clearance, and tipping stability', harness: 'openclaw', session_id: sConf },
+    { runtime: rt, catalogs: ['step0-cat'], offline: true, pathRouted: true, actorId: 'actor-a', now: () => clock },
+  );
+  assert.equal(c1.output.block.includes('<mandatory_checks>'), false);
+  await c1.commit();
+
+  // Confirm ONLY mech-linkage-safety via real path activation (simulating tool read)
+  clock += 2_000;
+  const act = await recordPathSkillActivation(
+    home,
+    'openclaw',
+    ['step0-cat'],
+    { filePath: path.join(skillsDir, 'mech-linkage-safety', 'SKILL.md'), sessionId: sConf, actorId: 'actor-a' },
+    { now: new Date(clock), audience: 'owner' },
+  );
+  assert.equal(act.id, 'mech-linkage-safety');
+  const activeConf = getSessionActiveTask(home, kConf, clock + 100);
+  assert.equal(activeConf?.skill_id, 'mech-linkage-safety');
+  assert.equal(activeConf?.read_confirmed, true);
+  assert.equal(activeConf?.confirmed_mandatory, true);
+
+  // Turn 2 by actor-a: confirmed mech-linkage-safety now renders <mandatory_checks> (and does NOT promote unconfirmed mech-statics-check)
+  clock += 5_000;
+  const c2 = await resolveSkills(
+    { message: 'design a folding chair hinge linkage with latch stop, pinch clearance, and tipping stability', harness: 'openclaw', session_id: sConf },
+    { runtime: rt, catalogs: ['step0-cat'], offline: true, pathRouted: true, actorId: 'actor-a', now: () => clock },
+  );
+  assert.ok(c2.output.block.includes('<mandatory_checks>'), 'confirmed active mandatory_check skill must emit <mandatory_checks>');
+  assert.ok(c2.output.suggestions.some((s) => s.id === 'mech-linkage-safety'));
+  await c2.commit();
+
+  // Explicit per-skill confirmedSkills option gates <mandatory_checks> strictly to the named confirmed skill
+  const cScoped = await resolveSkills(
+    { message: 'design a folding chair hinge linkage with latch stop, pinch clearance, and tipping stability', harness: 'openclaw', session_id: 'step0-scoped-skills' },
+    { runtime: rt, catalogs: ['step0-cat'], offline: true, pathRouted: true, confirmedSkills: ['mech-linkage-safety'], now: () => clock },
+  );
+  assert.ok(cScoped.output.block.includes('<mandatory_checks>'));
+  const mSection = cScoped.output.block.slice(cScoped.output.block.indexOf('<mandatory_checks>'), cScoped.output.block.indexOf('</mandatory_checks>'));
+  assert.ok(mSection.includes('mech-linkage-safety'));
+  assert.equal(mSection.includes('mech-statics-check'), false, 'unconfirmed sibling skill must stay out of <mandatory_checks>');
+
+  // 5. Cross-user & cross-session isolation for confirmed <mandatory_checks> and unconfirmed constraints
+  // Actor B in the EXACT SAME shared session sConf MUST NOT inherit actor A's confirmed <mandatory_checks> or active_task
+  clock += 5_000;
+  const cCrossUser = await resolveSkills(
+    { message: 'design a folding chair hinge linkage with latch stop and pinch clearance', harness: 'openclaw', session_id: sConf },
+    { runtime: rt, catalogs: ['step0-cat'], offline: true, pathRouted: true, actorId: 'actor-b', now: () => clock },
+  );
+  assert.equal(cCrossUser.output.block.includes('<mandatory_checks>'), false, 'User B in shared session must never inherit User A confirmed <mandatory_checks>');
+  assert.equal(cCrossUser.output.active_task, undefined);
+
+  // Separate session MUST NOT inherit sConf confirmation
+  const cCrossSess = await resolveSkills(
+    { message: 'design a folding chair hinge linkage with latch stop and pinch clearance', harness: 'openclaw', session_id: 'step0-other-sess' },
+    { runtime: rt, catalogs: ['step0-cat'], offline: true, pathRouted: true, actorId: 'actor-a', now: () => clock },
+  );
+  assert.equal(cCrossSess.output.block.includes('<mandatory_checks>'), false, 'separate session must not inherit <mandatory_checks> confirmation');
+
+  // Unconfirmed session_constraints isolation: User A states read_only/no_purchase without confirming any skill;
+  // User B gets restrictive constraints with execution_authority='none' and zero phantom active_task
+  const sConstr = 'step0-constraints-only';
+  const kConstr = sessionKey('on', 'openclaw', sConstr);
+  const sc1 = await resolveSkills(
+    { message: 'Open reader-portal.example.test on aside; read_only, no_purchase', harness: 'openclaw', session_id: sConstr },
+    { runtime: rt, catalogs: ['step0-cat'], offline: true, actorId: 'actor-a', now: () => clock },
+  );
+  assert.deepEqual(sc1.output.active_constraints, ['read_only', 'no_purchase']);
+  await sc1.commit();
+  assert.equal(getSessionActiveTask(home, kConstr, clock + 100), null, 'constraints-only unconfirmed turn must not create phantom active_task');
+  const scUserB = await resolveSkills(
+    { message: 'download it now', harness: 'openclaw', session_id: sConstr },
+    { runtime: rt, catalogs: ['step0-cat'], offline: true, actorId: 'actor-b', now: () => clock + 1_000 },
+  );
+  assert.deepEqual(scUserB.output.suggestions, []);
+  assert.deepEqual(scUserB.output.active_constraints, ['read_only', 'no_purchase']);
+  assert.equal(scUserB.output.execution_authority, 'none');
+
+  // 6. Cancellation invalidates confirmed <mandatory_checks> and blocks resurrection on follow-ups & scheduled_resume
+  clock += 5_000;
+  const cCancel = await resolveSkills(
+    { message: 'pause and cancel this check task', harness: 'openclaw', session_id: sConf },
+    { runtime: rt, catalogs: ['step0-cat'], offline: true, actorId: 'actor-a', now: () => clock },
+  );
+  assert.equal(cCancel.output.active_task?.status, 'cancelled');
+  assert.deepEqual(cCancel.output.suggestions, []);
+  await cCancel.commit();
+  assert.equal(getSessionActiveTask(home, kConf, clock + 100), null);
+
+  clock += 5_000;
+  const cPostCancelMandatory = await resolveSkills(
+    { message: 'design a folding chair hinge linkage with latch stop and pinch clearance', harness: 'openclaw', session_id: sConf },
+    { runtime: rt, catalogs: ['step0-cat'], offline: true, pathRouted: true, actorId: 'actor-a', now: () => clock },
+  );
+  assert.equal(cPostCancelMandatory.output.block.includes('<mandatory_checks>'), false, 'cancelled task must lose confirmed <mandatory_checks> status');
+
+  const cPostCancelSched = await resolveSkills(
+    { message: 'continue it', harness: 'openclaw', session_id: sConf, scheduled_resume: true },
+    { runtime: rt, catalogs: ['step0-cat'], offline: true, actorId: 'actor-a', now: () => clock + 1_000 },
+  );
+  assert.deepEqual(cPostCancelSched.output.suggestions, []);
+  assert.equal(cPostCancelSched.output.block, '');
+
+  // 7. Hermes & Claude hook confirmations promote staged pending_task; Codex stays safely unobservable by default
+  const sHermes = 'step0-hermes';
+  const kHermes = sessionKey('on', 'hermes', sHermes);
+  const h1 = await resolveSkills(
+    { message: 'reader-portal.example.test on aside', harness: 'hermes', session_id: sHermes },
+    { runtime: rt, catalogs: ['step0-cat'], offline: true, now: () => clock },
+  );
+  await h1.commit();
+  assert.equal(getSessionActiveTask(home, kHermes, clock + 100), null);
+  assert.equal(
+    await recordHermesActivation(
+      home,
+      { sessionId: sHermes, toolName: 'read_file', filePath: path.join(skillsDir, 'doc-reader-flow', 'SKILL.md'), status: 'ok' },
+      { skillRoots: [skillsDir], now: new Date(clock + 500) },
+    ),
+    true,
+  );
+  assert.equal(getSessionActiveTask(home, kHermes, clock + 600)?.skill_id, 'doc-reader-flow');
+  assert.equal(getSessionActiveTask(home, kHermes, clock + 600)?.read_confirmed, true);
+
+  const sClaude = 'step0-claude';
+  const kClaude = sessionKey('on', 'claude-code', sClaude);
+  const clMand = await recordMandatoryCheckSkillActivation(
+    home,
+    'claude-code',
+    ['step0-cat'],
+    'mech-linkage-safety',
+    { sessionId: sClaude, now: new Date(clock + 1_000), allowEstablish: true },
+  );
+  assert.equal(clMand, true);
+  assert.equal(getSessionActiveTask(home, kClaude, clock + 1_100)?.skill_id, 'mech-linkage-safety');
+  assert.equal(getSessionActiveTask(home, kClaude, clock + 1_100)?.read_confirmed, true);
+
+  // Codex default behavior unchanged (observable=false, no PostToolUse activation recorded by default)
+  assert.equal(observable('codex'), false, 'Codex must remain unobservable by default under Step 0');
+  const codexAct = await recordPathSkillActivation(
+    home,
+    'codex',
+    ['step0-cat'],
+    { filePath: path.join(skillsDir, 'doc-reader-flow', 'SKILL.md'), sessionId: 'step0-codex' },
+    { now: new Date(clock + 2_000) },
+  );
+  assert.deepEqual(codexAct, { activated: false, id: null });
+
+  // 8. SDK README hygiene: zero eager readFileSync(s.path) loop, documents confirmSessionTaskRead, and omitted-harness sessionKey matches end-to-end
+  const coreReadme = fs.readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  assert.equal(/readFileSync\(\s*s\.path/.test(coreReadme), false, 'packages/core/README.md must not show eager readFileSync(s.path)');
+  assert.ok(coreReadme.includes('confirmSessionTaskRead'), 'packages/core/README.md must document confirmSessionTaskRead');
+  assert.ok(coreReadme.includes("sessionKey('on', undefined, sessionId)"), 'loader-less SDK snippet must pass undefined harness to sessionKey');
+
+  const sdkSess = 'step0-sdk-omitted-harness';
+  const sdkKey = sessionKey('on', undefined, sdkSess);
+  const sdkTurn = await resolveSkills(
+    { message: 'reader-portal.example.test on aside', session_id: sdkSess },
+    { runtime: rt, catalogs: ['step0-cat'], offline: true, now: () => clock },
+  );
+  assert.equal(sdkTurn.output.suggestions[0]?.id, 'doc-reader-flow');
+  await sdkTurn.commit();
+  assert.equal(getSessionActiveTask(home, sdkKey, clock + 100), null);
+  assert.equal(
+    await confirmSessionTaskRead(home, sdkKey, 'doc-reader-flow', { catalog: 'step0-cat', now: clock + 200 }),
+    true,
+    'omitted-harness SDK confirmSessionTaskRead must match sessionKey(on, undefined, sessionId)',
+  );
+  assert.equal(getSessionActiveTask(home, sdkKey, clock + 300)?.skill_id, 'doc-reader-flow');
 });
 

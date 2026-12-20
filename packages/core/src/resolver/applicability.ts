@@ -163,6 +163,8 @@ export interface MandatoryCheckRenderItem {
   path?: string;
   gate_ids?: string[];
   trusted_bundled: boolean;
+  /** True only when skill use/read has been confirmed (never true on unconfirmed pre-turn suggestions). */
+  readConfirmed?: boolean;
   namesOnly?: boolean;
   scope?: 'user' | 'project';
 }
@@ -1233,16 +1235,17 @@ export function classifyTaskLifecycleIntent(rawMessage: string): 'cancel' | 'pau
   if (!norm || norm.length > 400) return null;
   const isQuestion = norm.endsWith('?') && QUESTION_START_RE.test(norm);
   if (!isQuestion) {
-    // Pause takes precedence on "stop for now" before generic "stop ...".
-    if (matchNonNegatedLifecycle(norm, PAUSE_INTENT_RE)) return 'pause';
+    // Explicit hard-cancel verbs/idioms/read-only delegation win over "pause" (e.g. "pause and cancel ...");
+    // "stop for now" still hits pause before generic "stop ...".
     if (
       matchNonNegatedLifecycle(norm, CANCEL_HARD_VERB_RE)
-      || matchNonNegatedLifecycle(norm, CANCEL_STOP_VERB_FRAME_RE)
       || matchNonNegatedLifecycle(norm, CANCEL_IDIOM_RE)
       || matchNonNegatedLifecycle(norm, DELEGATE_STATUS_ONLY_RE)
     ) {
       return 'cancel';
     }
+    if (matchNonNegatedLifecycle(norm, PAUSE_INTENT_RE)) return 'pause';
+    if (matchNonNegatedLifecycle(norm, CANCEL_STOP_VERB_FRAME_RE)) return 'cancel';
   }
   if (matchNonNegatedLifecycle(norm, RETRY_INTENT_RE)) return 'retry';
   return null;

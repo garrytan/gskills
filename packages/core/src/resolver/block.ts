@@ -602,6 +602,8 @@ export function renderBlockGroups(
  *
  * Strictly enforces:
  * - Only bundled-verified `trusted_bundled === true` items NOT in `namesOnly` / `scope === 'project'`.
+ * - Only confirmed skill use (`it.readConfirmed === true || opts.confirmed === true`); unconfirmed
+ *   pre-turn suggestions fail closed and NEVER emit imperative `Required checks before finalizing:` directives.
  * - Manifest-only short labels (`<= 32` chars, ZERO user-turn text echoed, obeying block.ts never-echo).
  * - Measured OpenClaw envelope `<= 142` tokens (owner path-routed) / `<= 76` tokens (non-owner / `readRoot`).
  * - Harness-aware load line (`gskills_read`, `Skill`, `skill_view`, `read_file`).
@@ -616,10 +618,16 @@ export function renderMandatoryChecksBlock(
     omitPaths?: boolean;
     cap: number;
     suppressedCount?: number;
+    /** Explicit confirmed-read state authorizing imperative `<mandatory_checks>` rendering. */
+    confirmed?: boolean;
   },
 ): { block: string; tokens: number; keptIds: string[] } {
   const trusted = items.filter(
-    it => it.trusted_bundled === true && !it.namesOnly && it.scope !== 'project',
+    it =>
+      it.trusted_bundled === true
+      && !it.namesOnly
+      && it.scope !== 'project'
+      && (it.readConfirmed === true || opts.confirmed === true),
   );
   if (trusted.length === 0 || opts.cap <= 0) {
     return { block: '', tokens: 0, keptIds: [] };

@@ -6,21 +6,37 @@ Use `buildSkillIndex(input, { runtime })` for a directory or JSON catalog, then 
 
 ### Loader-less embedding (`suggestions[].path` + `composed_for`)
 
-Omit `harness` (an unlisted `harness` value is rejected) to resolve offline and read each matched `SKILL.md` directly from `suggestions[].path` — including any required composed helpers (`composed_for`) without writing a custom host adapter:
+Omit `harness` (an unlisted `harness` value is rejected) to resolve offline and pass `suggestions[].path` pointers — including any required composed helpers (`composed_for`) — to the agent without writing a custom host adapter. Treat pre-turn suggestions as advisory pointers: read a `SKILL.md` lazily only when the agent actually chooses that skill, then record confirmed skill use with `confirmSessionTaskRead`:
 
 ```js
-import { readFileSync } from 'node:fs';
-import { buildSkillIndex, resolveSkills } from '@gskills/core/resolver';
+import { readFile } from 'node:fs/promises';
+import {
+  buildSkillIndex,
+  confirmSessionTaskRead,
+  resolveSkills,
+  sessionKey,
+} from '@gskills/core/resolver';
 
 await buildSkillIndex({ catalog: 'my-skills', dirs: ['./skills'] }, { runtime });
-const { output } = await resolveSkills(
-  { message: 'Make a spreadsheet' },
+const sessionId = 'session-1';
+const { output, commit } = await resolveSkills(
+  { message: 'Make a spreadsheet', session_id: sessionId },
   { runtime, catalogs: ['my-skills'], offline: true },
 );
-for (const s of output.suggestions) {
-  if (!s.path) continue; // path points to SKILL.md; s.composed_for names parent skills if composed
-  const skillText = readFileSync(s.path, 'utf8');
-  console.log(s.id, s.composed_for ?? [], skillText.length);
+// Deliver output.block as advisory pointers (do NOT eagerly read every suggested SKILL.md).
+await commit();
+
+// Later, when the agent confirms/opens a specific skill on demand:
+async function openSkill(selected) {
+  if (!selected.path) return null;
+  const skillText = await readFile(selected.path, 'utf8');
+  await confirmSessionTaskRead(
+    runtime.paths.stateRoot,
+    sessionKey('on', undefined, sessionId),
+    selected.id,
+    { catalog: selected.catalog },
+  );
+  return skillText;
 }
 ```
 
@@ -30,9 +46,9 @@ Staleness reason codes reported by `catalogStatus` and recorded in `stale.stamp`
 
 ### Offline applicability sidecar and active-task continuity
 
-`buildSkillIndex` writes an additive, SHA-256-bound `skills-applicability.json` sidecar verified fd-pinned (`O_NOFOLLOW`) against `receipt.json`, keeping `index.bin` v4 byte-identical. Pass `runtime.bundledSkillsTrust` (`{ roots, skillSha256? }`) when building bundled directory catalogs so trusted bundled `check_profile: { class: 'mandatory_check' }` skills render in `<mandatory_checks>`; untrusted, project, JSON, followed, and plugin skills are hard-stripped at build time and rejected at render time. Set `applicabilityLayer: 'off'` (or `GSKILLS_APPLICABILITY_LAYER=off` / `skills.resolver.applicability_layer: "off"`) for byte-identical v4 rollback; `inproc-worker` forwards only the allowlisted toggle via `pickApplicabilityEnv`.
+`buildSkillIndex` writes an additive, SHA-256-bound `skills-applicability.json` sidecar verified fd-pinned (`O_NOFOLLOW`) against `receipt.json`, keeping `index.bin` v4 byte-identical. Pass `runtime.bundledSkillsTrust` (`{ roots, skillSha256? }`) when building bundled directory catalogs so trusted bundled `check_profile: { class: 'mandatory_check' }` skills can render in `<mandatory_checks>` once skill use is confirmed (via `confirmSessionTaskRead` or explicit `confirmedRead` / `confirmedSkills` options); unconfirmed pre-turn suggestions remain in advisory `<relevant_skills>`, and untrusted, project, JSON, followed, and plugin skills are hard-stripped at build time and rejected at render time. Set `applicabilityLayer: 'off'` (or `GSKILLS_APPLICABILITY_LAYER=off` / `skills.resolver.applicability_layer: "off"`) for byte-identical v4 rollback; `inproc-worker` forwards only the allowlisted toggle via `pickApplicabilityEnv`.
 
-Per-session active-task continuity (`getSessionActiveTask`, `setSessionActiveTaskStatus`, `confirmSessionTaskRead`, `actorDigest`) scopes active workflow context and manifest `guardrails` by session key and opaque `actor_hash` / `audience` (never persisting raw prompt text or raw actor IDs). Continuity emits strictly advisory `<active_task_context advisory_only="true" grants_execution_authority="false">` blocks, distinguishes selection/injection from confirmed reads (`read_confirmed`), clears immediately on topic switches or explicit cancellation, and fails closed on `paused` tasks against scheduled resumes. Host runtimes own actual tool pacing, worker-brief limits, and hard stop/pause enforcement.
+Per-session active-task continuity (`getSessionActiveTask`, `setSessionActiveTaskStatus`, `confirmSessionTaskRead`, `actorDigest`) defers `active_task` persistence until confirmed skill read/activation (staging non-active candidates on pre-turn suggestion and keeping explicit user safety constraints decoupled in `session_constraints`), scoped by session key and opaque `actor_hash` / `audience` (never persisting raw prompt text or raw actor IDs). Continuity emits strictly advisory `<active_task_context advisory_only="true" grants_execution_authority="false">` blocks only for confirmed active skills (`read_confirmed: true`), clears immediately on topic switches or explicit cancellation, and fails closed on `paused` tasks against scheduled resumes. Host runtimes own actual tool pacing, worker-brief limits, and hard stop/pause enforcement.
 
 The model picker reserves an estimated charge against its daily limit before dispatch. It settles reported usage when available. For a dispatched timeout it estimates the system block, uncached user input and 32 output tokens; it uses the cache-read rate only with a recent session receipt for that model and prompt. This is a local budget estimate, not an invoice limit. Older clients still see holds in the v1 spend file.
 

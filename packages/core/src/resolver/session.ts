@@ -44,9 +44,9 @@ const STATE_CAP_BYTES = 2 * 1024 * 1024;
 
 export type ActiveTaskStatus = 'active' | 'paused' | 'cancelled';
 
-/** Bounded per-session active workflow pointer (canonical ids, normalized constraint tags, opaque topic hashes & manifest guardrails only; NEVER raw prompt text). */
+/** Bounded per-session confirmed active workflow pointer (canonical ids, normalized constraint tags, opaque topic hashes & manifest guardrails only; NEVER raw prompt text). */
 export interface ActiveTaskState {
-  /** Canonical skill id, or '' when holding turn-scoped constraints without a matched skill or a cancelled tombstone. */
+  /** Canonical skill id of a confirmed active/paused skill, or '' for a cancelled tombstone. */
   skill_id: string;
   catalog?: string;
   turn: number;
@@ -59,9 +59,46 @@ export interface ActiveTaskState {
   /** Opaque 12-hex SHA-256 digests of significant topic terms (never raw user words). */
   topic_hashes?: string[];
   read_confirmed?: boolean;
+  /** Bounded list of canonical skill ids confirmed-read during this active task (max 8). */
+  confirmed_skills?: string[];
+  /** Bounded list of canonical skill ids co-suggested on the turn that originated this active task (max 8). */
+  cohort_skills?: string[];
+  /** True when a trusted bundled mandatory_check skill was confirmed-read in this task. */
+  confirmed_mandatory?: boolean;
   /** Opaque SHA-256 prefix scoping the task to its originating actor in shared sessions (never raw PII). */
   actor_hash?: string;
   /** Audience scope ('owner' | 'others') under which the task was established. */
+  audience?: 'owner' | 'others';
+}
+
+/** Non-active pre-turn candidate staged solely so confirmed tool-read activation can promote it into active_task. */
+export interface PendingTaskCandidate {
+  skill_id: string;
+  catalog?: string;
+  guardrails?: string[];
+  mandatory_check?: boolean;
+}
+
+/** Bounded non-active pre-turn suggestion staging record (NEVER confers active_task continuity until read-confirmed). */
+export interface PendingTaskState {
+  candidates: PendingTaskCandidate[];
+  turn: number;
+  updated_at: number;
+  ttl_ms: number;
+  constraints?: string[];
+  topic_hashes?: string[];
+  actor_hash?: string;
+  audience?: 'owner' | 'others';
+}
+
+/** Bounded turn-scoped user safety constraints (decoupled from skill active_task so unconfirmed suggestions never persist phantom tasks). */
+export interface SessionConstraintsState {
+  constraints: string[];
+  topic_hashes?: string[];
+  turn: number;
+  updated_at: number;
+  ttl_ms: number;
+  actor_hash?: string;
   audience?: 'owner' | 'others';
 }
 
@@ -97,8 +134,12 @@ export interface SessionState {
   checks_resurfaced?: number;
   /** Opt-in set names already hinted in this session (omitted when empty). */
   hinted_sets?: string[];
-  /** Bounded active-task continuity state (omitted when absent or cleared). */
+  /** Bounded confirmed active-task continuity state (omitted when absent or cleared). */
   active_task?: ActiveTaskState;
+  /** Non-active pre-turn suggestion staging state promoted to active_task ONLY upon confirmed skill read (omitted when absent). */
+  pending_task?: PendingTaskState;
+  /** Bounded user-stated session safety constraints decoupled from active_task (omitted when absent). */
+  session_constraints?: SessionConstraintsState;
   /** Monotonic compare-and-set revision counter for active_task mutations (omitted when 0). */
   active_task_rev?: number;
 }
@@ -139,9 +180,13 @@ export interface TurnDelta {
   checks_resurfaced_inc?: number;
   /** Opt-in set hinted this turn (deduped in hinted_sets). */
   hinted_set?: string;
-  /** Active-task continuity state update (null explicitly clears active_task). */
+  /** Confirmed active-task continuity state update (null explicitly clears active_task). */
   active_task?: ActiveTaskState | null;
-  /** Expected active_task_rev observed when computing active_task; mismatches skip the stale active_task write under lease. */
+  /** Non-active pre-turn suggestion staging update (null explicitly clears pending_task). */
+  pending_task?: PendingTaskState | null;
+  /** User-stated session safety constraint state update (null explicitly clears session_constraints). */
+  session_constraints?: SessionConstraintsState | null;
+  /** Expected active_task_rev observed when computing active_task/pending_task/session_constraints; mismatches skip stale writes under lease. */
   expected_active_task_rev?: number;
 }
 
@@ -150,6 +195,48 @@ const MAX_ACTIVATED_IDS_PER_CTX = 256;
 
 const historyOf = (s: { history?: unknown }) => (Number.isSafeInteger(s.history) && (s.history as number) >= 0 ? { history: s.history as number } : {});
 
+function sanitizeSkillId(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const s = raw.trim();
+  if (s.length > 256 || /[\u0000-\u001f\u007f<>]/.test(s)) return '';
+  return s;
+}
+
+function sanitizeSkillIdList(raw: unknown, maxLen = 8): string[] {
+  if (!Array.isArray(raw)) return [];
+  return [...new Set(raw.map(sanitizeSkillId).filter(Boolean))].slice(0, maxLen);
+}
+
+function sanitizeConstraints(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return [...new Set(
+    raw
+      .filter((x): x is string => typeof x === 'string' && /^[a-z][a-z0-9_]{1,39}$/.test(x.trim().toLowerCase()))
+      .map(x => x.trim().toLowerCase()),
+  )].slice(0, 12);
+}
+
+function sanitizeTopicHashes(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return [...new Set(
+    raw.filter((x): x is string => typeof x === 'string' && /^[0-9a-f]{12}$/.test(x)),
+  )].slice(0, 24);
+}
+
+function sanitizeGuardrails(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((x): x is string => typeof x === 'string' && x.trim().length > 0 && x.trim().length <= 96 && !/[\u0000-\u001f\u007f<>]/.test(x))
+    .map(x => x.trim())
+    .slice(0, 4);
+}
+
+function sanitizeCatalogName(raw: unknown): string | undefined {
+  return typeof raw === 'string' && raw.length > 0 && raw.length <= 128 && !/[\u0000-\u001f\u007f<>]/.test(raw)
+    ? raw
+    : undefined;
+}
+
 function sanitizeActiveTask(raw: unknown): ActiveTaskState | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
   const o = raw as Record<string, unknown>;
@@ -157,31 +244,16 @@ function sanitizeActiveTask(raw: unknown): ActiveTaskState | undefined {
   if (skillId.length > 256 || /[\u0000-\u001f\u007f<>]/.test(skillId)) return undefined;
   const status = o.status === 'active' || o.status === 'paused' || o.status === 'cancelled' ? o.status : null;
   if (!status) return undefined;
-  const constraints = Array.isArray(o.constraints)
-    ? [...new Set(
-        o.constraints
-          .filter((x): x is string => typeof x === 'string' && /^[a-z][a-z0-9_]{1,39}$/.test(x.trim().toLowerCase()))
-          .map(x => x.trim().toLowerCase()),
-      )].slice(0, 12)
-    : [];
+  const constraints = sanitizeConstraints(o.constraints);
   if (!skillId && status !== 'cancelled' && constraints.length === 0) return undefined;
-  const topicHashes = Array.isArray(o.topic_hashes)
-    ? [...new Set(
-        o.topic_hashes.filter((x): x is string => typeof x === 'string' && /^[0-9a-f]{12}$/.test(x)),
-      )].slice(0, 24)
-    : [];
+  const topicHashes = sanitizeTopicHashes(o.topic_hashes);
   const turn = typeof o.turn === 'number' && Number.isSafeInteger(o.turn) && o.turn >= 0 ? o.turn : 0;
   const updatedAt = typeof o.updated_at === 'number' && Number.isFinite(o.updated_at) && o.updated_at >= 0 ? o.updated_at : 0;
   const ttlMs = typeof o.ttl_ms === 'number' && Number.isFinite(o.ttl_ms) && o.ttl_ms > 0 ? Math.min(o.ttl_ms, SESSION_TTL_MS) : 30 * 60 * 1000;
-  const catalog = typeof o.catalog === 'string' && o.catalog.length > 0 && o.catalog.length <= 128 && !/[\u0000-\u001f\u007f<>]/.test(o.catalog)
-    ? o.catalog
-    : undefined;
-  const guardrails = Array.isArray(o.guardrails)
-    ? o.guardrails
-        .filter((x): x is string => typeof x === 'string' && x.trim().length > 0 && x.trim().length <= 96 && !/[\u0000-\u001f\u007f<>]/.test(x))
-        .map(x => x.trim())
-        .slice(0, 4)
-    : [];
+  const catalog = sanitizeCatalogName(o.catalog);
+  const guardrails = sanitizeGuardrails(o.guardrails);
+  const confirmedSkills = sanitizeSkillIdList(o.confirmed_skills, 8);
+  const cohortSkills = sanitizeSkillIdList(o.cohort_skills, 8);
   const actorHash = typeof o.actor_hash === 'string' && /^[0-9a-f]{32}$/.test(o.actor_hash) ? o.actor_hash : undefined;
   const audience = o.audience === 'owner' || o.audience === 'others' ? o.audience : undefined;
   return {
@@ -195,13 +267,80 @@ function sanitizeActiveTask(raw: unknown): ActiveTaskState | undefined {
     ...(constraints.length ? { constraints } : {}),
     ...(topicHashes.length ? { topic_hashes: topicHashes } : {}),
     ...(o.read_confirmed === true ? { read_confirmed: true } : {}),
+    ...(confirmedSkills.length ? { confirmed_skills: confirmedSkills } : {}),
+    ...(cohortSkills.length ? { cohort_skills: cohortSkills } : {}),
+    ...(o.confirmed_mandatory === true ? { confirmed_mandatory: true } : {}),
     ...(actorHash ? { actor_hash: actorHash } : {}),
     ...(audience ? { audience } : {}),
   };
 }
 
-function applicabilitySessionOf(s: { checks_seen?: unknown; checks_resurfaced?: unknown; hinted_sets?: unknown; active_task?: unknown; active_task_rev?: unknown }): Pick<SessionState, 'checks_seen' | 'checks_resurfaced' | 'hinted_sets' | 'active_task' | 'active_task_rev'> {
-  const out: Pick<SessionState, 'checks_seen' | 'checks_resurfaced' | 'hinted_sets' | 'active_task' | 'active_task_rev'> = {};
+function sanitizePendingTask(raw: unknown): PendingTaskState | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const o = raw as Record<string, unknown>;
+  if (!Array.isArray(o.candidates)) return undefined;
+  const seen = new Set<string>();
+  const candidates: PendingTaskCandidate[] = [];
+  for (const item of o.candidates) {
+    if (candidates.length >= 8) break;
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const rec = item as Record<string, unknown>;
+    const skillId = sanitizeSkillId(rec.skill_id);
+    if (!skillId || seen.has(skillId)) continue;
+    seen.add(skillId);
+    const catalog = sanitizeCatalogName(rec.catalog);
+    const guardrails = sanitizeGuardrails(rec.guardrails);
+    candidates.push({
+      skill_id: skillId,
+      ...(catalog ? { catalog } : {}),
+      ...(guardrails.length ? { guardrails } : {}),
+      ...(rec.mandatory_check === true ? { mandatory_check: true } : {}),
+    });
+  }
+  if (candidates.length === 0) return undefined;
+  const turn = typeof o.turn === 'number' && Number.isSafeInteger(o.turn) && o.turn >= 0 ? o.turn : 0;
+  const updatedAt = typeof o.updated_at === 'number' && Number.isFinite(o.updated_at) && o.updated_at >= 0 ? o.updated_at : 0;
+  const ttlMs = typeof o.ttl_ms === 'number' && Number.isFinite(o.ttl_ms) && o.ttl_ms > 0 ? Math.min(o.ttl_ms, SESSION_TTL_MS) : 30 * 60 * 1000;
+  const constraints = sanitizeConstraints(o.constraints);
+  const topicHashes = sanitizeTopicHashes(o.topic_hashes);
+  const actorHash = typeof o.actor_hash === 'string' && /^[0-9a-f]{32}$/.test(o.actor_hash) ? o.actor_hash : undefined;
+  const audience = o.audience === 'owner' || o.audience === 'others' ? o.audience : undefined;
+  return {
+    candidates,
+    turn,
+    updated_at: updatedAt,
+    ttl_ms: ttlMs,
+    ...(constraints.length ? { constraints } : {}),
+    ...(topicHashes.length ? { topic_hashes: topicHashes } : {}),
+    ...(actorHash ? { actor_hash: actorHash } : {}),
+    ...(audience ? { audience } : {}),
+  };
+}
+
+function sanitizeSessionConstraints(raw: unknown): SessionConstraintsState | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const o = raw as Record<string, unknown>;
+  const constraints = sanitizeConstraints(o.constraints);
+  if (constraints.length === 0) return undefined;
+  const topicHashes = sanitizeTopicHashes(o.topic_hashes);
+  const turn = typeof o.turn === 'number' && Number.isSafeInteger(o.turn) && o.turn >= 0 ? o.turn : 0;
+  const updatedAt = typeof o.updated_at === 'number' && Number.isFinite(o.updated_at) && o.updated_at >= 0 ? o.updated_at : 0;
+  const ttlMs = typeof o.ttl_ms === 'number' && Number.isFinite(o.ttl_ms) && o.ttl_ms > 0 ? Math.min(o.ttl_ms, SESSION_TTL_MS) : 30 * 60 * 1000;
+  const actorHash = typeof o.actor_hash === 'string' && /^[0-9a-f]{32}$/.test(o.actor_hash) ? o.actor_hash : undefined;
+  const audience = o.audience === 'owner' || o.audience === 'others' ? o.audience : undefined;
+  return {
+    constraints,
+    ...(topicHashes.length ? { topic_hashes: topicHashes } : {}),
+    turn,
+    updated_at: updatedAt,
+    ttl_ms: ttlMs,
+    ...(actorHash ? { actor_hash: actorHash } : {}),
+    ...(audience ? { audience } : {}),
+  };
+}
+
+function applicabilitySessionOf(s: { checks_seen?: unknown; checks_resurfaced?: unknown; hinted_sets?: unknown; active_task?: unknown; pending_task?: unknown; session_constraints?: unknown; active_task_rev?: unknown }): Pick<SessionState, 'checks_seen' | 'checks_resurfaced' | 'hinted_sets' | 'active_task' | 'pending_task' | 'session_constraints' | 'active_task_rev'> {
+  const out: Pick<SessionState, 'checks_seen' | 'checks_resurfaced' | 'hinted_sets' | 'active_task' | 'pending_task' | 'session_constraints' | 'active_task_rev'> = {};
   if (s.checks_seen && typeof s.checks_seen === 'object' && !Array.isArray(s.checks_seen)) {
     const clean: Record<string, string[]> = {};
     let count = 0;
@@ -221,6 +360,10 @@ function applicabilitySessionOf(s: { checks_seen?: unknown; checks_resurfaced?: 
   }
   const activeTask = sanitizeActiveTask(s.active_task);
   if (activeTask) out.active_task = activeTask;
+  const pendingTask = sanitizePendingTask(s.pending_task);
+  if (pendingTask) out.pending_task = pendingTask;
+  const sessionConstraints = sanitizeSessionConstraints(s.session_constraints);
+  if (sessionConstraints) out.session_constraints = sessionConstraints;
   if (typeof s.active_task_rev === 'number' && Number.isSafeInteger(s.active_task_rev) && s.active_task_rev > 0) {
     out.active_task_rev = s.active_task_rev;
   }
@@ -299,18 +442,59 @@ export async function reserveActivationSession(
   try {
     const cur = loadSession(home, key);
     if (opts.tokens > 0 && cur.spent + opts.tokens > opts.budget) return { ok: false, rollback: noop };
+    const now = Date.now();
     const readMatch = Boolean(
       cur.active_task
       && cur.active_task.status === 'active'
       && cur.active_task.actor_hash === undefined
       && opts.ids.includes(cur.active_task.skill_id),
     );
+    const pendingMatch = !readMatch
+      && cur.pending_task
+      && cur.pending_task.actor_hash === undefined
+      && now - cur.pending_task.updated_at <= cur.pending_task.ttl_ms
+      && (!cur.active_task || cur.active_task.status === 'active' || (cur.pending_task.turn > cur.active_task.turn))
+      ? cur.pending_task.candidates.find(c => opts.ids.includes(c.skill_id)) ?? null
+      : null;
+    const promotedTask: ActiveTaskState | undefined = pendingMatch && cur.pending_task
+      ? {
+          skill_id: pendingMatch.skill_id,
+          ...(pendingMatch.catalog ? { catalog: pendingMatch.catalog } : {}),
+          turn: cur.pending_task.turn,
+          updated_at: now,
+          ttl_ms: cur.pending_task.ttl_ms,
+          status: 'active',
+          ...(pendingMatch.guardrails?.length ? { guardrails: pendingMatch.guardrails } : {}),
+          ...(cur.pending_task.constraints?.length ? { constraints: cur.pending_task.constraints } : {}),
+          ...(cur.pending_task.topic_hashes?.length ? { topic_hashes: cur.pending_task.topic_hashes } : {}),
+          read_confirmed: true,
+          confirmed_skills: [pendingMatch.skill_id],
+          cohort_skills: cur.pending_task.candidates.map(c => c.skill_id),
+          ...(pendingMatch.mandatory_check ? { confirmed_mandatory: true } : {}),
+          ...(cur.pending_task.audience ? { audience: cur.pending_task.audience } : {}),
+        }
+      : undefined;
     const next = applyDelta(cur, {
       tokens: opts.tokens,
       suggested: [],
       resuggested: [],
       activated: { ctx: opts.ctx, ids: opts.ids },
-      ...(readMatch && cur.active_task ? { active_task: { ...cur.active_task, read_confirmed: true } } : {}),
+      ...(readMatch && cur.active_task
+        ? {
+            active_task: {
+              ...cur.active_task,
+              read_confirmed: true,
+              confirmed_skills: [...new Set([...(cur.active_task.confirmed_skills ?? []), cur.active_task.skill_id])].slice(0, 8),
+            },
+            expected_active_task_rev: cur.active_task_rev ?? 0,
+          }
+        : promotedTask
+          ? {
+              active_task: promotedTask,
+              pending_task: null,
+              expected_active_task_rev: cur.active_task_rev ?? 0,
+            }
+          : {}),
       activationOnly: true,
       reset: false,
     });
@@ -393,9 +577,10 @@ function applyDelta(s: SessionState, delta: TurnDelta): SessionState {
     const sets = (s.hinted_sets ??= []);
     if (!sets.includes(delta.hinted_set) && sets.length < 32) sets.push(delta.hinted_set);
   }
+  const currentRev = s.active_task_rev ?? 0;
+  const revMatches = delta.expected_active_task_rev === undefined || delta.expected_active_task_rev === currentRev;
+  let casAllowed = revMatches;
   if (delta.active_task !== undefined) {
-    const currentRev = s.active_task_rev ?? 0;
-    const revMatches = delta.expected_active_task_rev === undefined || delta.expected_active_task_rev === currentRev;
     const incoming = delta.active_task;
     const diskTask = s.active_task;
     const sameTaskScope =
@@ -411,7 +596,8 @@ function applyDelta(s: SessionState, delta: TurnDelta): SessionState {
         (incoming.status === 'cancelled' && (diskTask!.status === 'active' || diskTask!.status === 'paused'))
         || (incoming.status === 'paused' && diskTask!.status === 'active')
       );
-    if (revMatches || isMonotonicStopUpgrade) {
+    casAllowed = revMatches || isMonotonicStopUpgrade;
+    if (casAllowed) {
       if (incoming === null) {
         delete s.active_task;
         s.active_task_rev = currentRev + 1;
@@ -428,25 +614,42 @@ function applyDelta(s: SessionState, delta: TurnDelta): SessionState {
       }
     }
   }
+  if (casAllowed && delta.pending_task !== undefined) {
+    if (delta.pending_task === null) {
+      delete s.pending_task;
+    } else {
+      const cleanPending = sanitizePendingTask(delta.pending_task);
+      if (cleanPending) s.pending_task = cleanPending;
+    }
+  }
+  if (casAllowed && delta.session_constraints !== undefined) {
+    if (delta.session_constraints === null) {
+      delete s.session_constraints;
+    } else {
+      const cleanSc = sanitizeSessionConstraints(delta.session_constraints);
+      if (cleanSc) s.session_constraints = cleanSc;
+    }
+  }
   if (delta.picker_cache) s.picker_cache = delta.picker_cache;
   if (delta.history !== undefined) s.history = delta.history;
   return s;
 }
 
-/** Read the current session's active_task state (returns null if missing, cancelled, or expired past TTL). */
+/** Read the current session's confirmed active_task state (returns null if missing, unconfirmed, cancelled, or expired past TTL). */
 export function getSessionActiveTask(home: string, key: string, now: number = Date.now()): ActiveTaskState | null {
   const s = loadSession(home, key);
   const t = s.active_task;
   if (!t) return null;
   if (t.status === 'cancelled') return null;
+  if (t.status === 'active' && (t.read_confirmed !== true || !t.skill_id)) return null;
   if (t.status === 'active' && now - t.updated_at > t.ttl_ms) return null;
   return t;
 }
 
 /**
  * Host lifecycle transition for a session's active task under the session lease:
- * - 'paused' transitions the task to status='paused' (fail-closed against scheduled auto-resume).
- * - 'cancelled' clears active_task immediately so follow-ups and scheduled ticks see zero active state.
+ * - 'paused' transitions a confirmed active task to status='paused' (fail-closed against scheduled auto-resume).
+ * - 'cancelled' clears active_task, pending_task, and session_constraints immediately and writes a cancelled tombstone.
  */
 export async function setSessionActiveTaskStatus(
   home: string,
@@ -464,20 +667,45 @@ export async function setSessionActiveTaskStatus(
   try { lease = await acquireLease(`${p}.lock`, { purpose: 'session-task-status', leaseMs: 2000, retries: 5, waitMs: 5 }); } catch { return false; }
   try {
     const cur = loadSession(home, key);
-    if (!cur.active_task) return false;
     const expectedRev = cur.active_task_rev ?? 0;
+    if (status === 'paused') {
+      const t = cur.active_task;
+      if (!t || t.status !== 'active' || t.read_confirmed !== true || !t.skill_id) return false;
+      const next = applyDelta(cur, {
+        tokens: 0,
+        suggested: [],
+        resuggested: [],
+        activationOnly: true,
+        reset: false,
+        active_task: { ...t, status: 'paused', updated_at: now },
+        pending_task: null,
+        expected_active_task_rev: expectedRev,
+      });
+      writeFileDurable(p, JSON.stringify(next));
+      return true;
+    }
+    const scopeSrc = cur.active_task ?? cur.pending_task ?? cur.session_constraints;
+    if (!scopeSrc) return false;
     const cancelledTombstone: ActiveTaskState = {
-      skill_id: '',
+      skill_id: cur.active_task?.skill_id ?? cur.pending_task?.candidates[0]?.skill_id ?? '',
       turn: cur.turn,
       updated_at: now,
-      ttl_ms: cur.active_task.ttl_ms,
+      ttl_ms: scopeSrc.ttl_ms,
       status: 'cancelled',
-      ...(cur.active_task.actor_hash ? { actor_hash: cur.active_task.actor_hash } : {}),
-      ...(cur.active_task.audience ? { audience: cur.active_task.audience } : {}),
+      ...(scopeSrc.actor_hash ? { actor_hash: scopeSrc.actor_hash } : {}),
+      ...(scopeSrc.audience ? { audience: scopeSrc.audience } : {}),
     };
-    const next = status === 'cancelled'
-      ? applyDelta(cur, { tokens: 0, suggested: [], resuggested: [], activationOnly: true, reset: false, active_task: cancelledTombstone, expected_active_task_rev: expectedRev })
-      : applyDelta(cur, { tokens: 0, suggested: [], resuggested: [], activationOnly: true, reset: false, active_task: { ...cur.active_task, status: 'paused', updated_at: now }, expected_active_task_rev: expectedRev });
+    const next = applyDelta(cur, {
+      tokens: 0,
+      suggested: [],
+      resuggested: [],
+      activationOnly: true,
+      reset: false,
+      active_task: cancelledTombstone,
+      pending_task: null,
+      session_constraints: null,
+      expected_active_task_rev: expectedRev,
+    });
     writeFileDurable(p, JSON.stringify(next));
     return true;
   } finally {
@@ -485,43 +713,189 @@ export async function setSessionActiveTaskStatus(
   }
 }
 
+export interface ConfirmSessionTaskReadOptions {
+  catalog?: string;
+  guardrails?: string[];
+  mandatoryCheck?: boolean;
+  now?: number;
+  actorId?: string;
+  audience?: 'owner' | 'others';
+  ttlMs?: number;
+  /** Allow establishing a confirmed active_task directly without a staged pending pre-turn suggestion (e.g., direct /skill invocation or explicit SDK activation). Still fails closed on foreign-actor or paused/cancelled conflicts. */
+  allowEstablish?: boolean;
+}
+
 /**
- * Record confirmed SKILL.md read/activation for an EXISTING matching active task
- * (separating actual reading from selection/injection). Strictly actor- and audience-scoped:
- * NEVER creates an unscoped active_task, NEVER overwrites a different skill's active_task,
- * NEVER touches another actor's or owner-only task, and NEVER resurrects a paused/cancelled task.
+ * Confirm SKILL.md read/activation and persist or refresh `active_task` (`read_confirmed: true`).
+ *
+ * Strictly actor- and audience-scoped:
+ * - Promotes a matching staged `pending_task` candidate (written on pre-turn suggestion without
+ *   creating an active task) into a confirmed `active_task` (`status: 'active', read_confirmed: true`).
+ * - Refreshes an already-confirmed matching `active_task` or records a co-suggested sibling read.
+ * - NEVER creates an unscoped/foreign `active_task`, NEVER overwrites an active task on an unrelated
+ *   stray file read, NEVER touches another actor's or owner-only task, and NEVER resurrects a
+ *   paused/cancelled task unless superseded by a newer turn's staged suggestion.
  */
 export async function confirmSessionTaskRead(
   home: string,
   key: string,
   skillId: string,
-  opts: { catalog?: string; guardrails?: string[]; now?: number; actorId?: string; audience?: 'owner' | 'others' } = {},
+  opts: ConfirmSessionTaskReadOptions = {},
 ): Promise<boolean> {
+  const cleanId = sanitizeSkillId(skillId);
+  if (!cleanId) return false;
   const dir = sessionsDir(home);
   const p = statePath(home, key);
   let exists = true;
   try { statSync(p); } catch { exists = false; }
-  if (!exists) return false;
+  if (!exists) {
+    if (!opts.allowEstablish) return false;
+    ensureDir(dir);
+    try { if (readdirSync(dir).length >= MAX_SESSION_FILES) return false; } catch { return false; }
+  }
   let lease;
   try { lease = await acquireLease(`${p}.lock`, { purpose: 'session-task-read', leaseMs: 2000, retries: 5, waitMs: 5 }); } catch { return false; }
   try {
-    const cur = loadSession(home, key);
-    const task = cur.active_task;
-    if (!task || task.status !== 'active' || task.skill_id !== skillId) return false;
-    if (task.audience === 'owner' && opts.audience === 'others') return false;
-    const reqActorHash = actorDigest(opts.actorId);
-    if (task.actor_hash !== undefined && reqActorHash !== task.actor_hash) return false;
-    if (task.actor_hash === undefined && reqActorHash !== undefined) return false;
+    const cur = exists ? loadSession(home, key) : freshState();
     const now = opts.now ?? Date.now();
-    const nextTask: ActiveTaskState = {
-      ...task,
-      read_confirmed: true,
-      updated_at: now,
-      ...(opts.guardrails?.length && !task.guardrails?.length ? { guardrails: opts.guardrails } : {}),
+    const reqActorHash = actorDigest(opts.actorId);
+    const reqAudience = opts.audience;
+
+    const actorMatches = (rec: { actor_hash?: string; audience?: 'owner' | 'others' }): boolean => {
+      if (rec.audience === 'owner' && reqAudience === 'others') return false;
+      if (rec.actor_hash !== undefined && reqActorHash !== rec.actor_hash) return false;
+      if (rec.actor_hash === undefined && reqActorHash !== undefined) return false;
+      return true;
     };
-    const next = applyDelta(cur, { tokens: 0, suggested: [], resuggested: [], activationOnly: true, reset: false, active_task: nextTask, expected_active_task_rev: cur.active_task_rev ?? 0 });
-    writeFileDurable(p, JSON.stringify(next));
-    return true;
+    const isExpired = (rec: { updated_at: number; ttl_ms: number }): boolean => now - rec.updated_at > rec.ttl_ms;
+
+    const task = cur.active_task;
+    const liveTask = task && !isExpired(task) ? task : null;
+    const pending = cur.pending_task;
+    const livePending = pending && !isExpired(pending) ? pending : null;
+    const sc = cur.session_constraints;
+    const liveSc = sc && !isExpired(sc) ? sc : null;
+
+    if (liveTask && !actorMatches(liveTask)) return false;
+
+    const pendingMatchesActor = Boolean(livePending && actorMatches(livePending));
+    const pendingCand = pendingMatchesActor
+      ? livePending!.candidates.find(c => c.skill_id === cleanId) ?? null
+      : null;
+    const pendingForeignConflict = Boolean(livePending && !actorMatches(livePending));
+    const scForeignConflict = Boolean(liveSc && !actorMatches(liveSc));
+    const matchingSc = liveSc && actorMatches(liveSc) ? liveSc : null;
+
+    if (liveTask && (liveTask.status === 'cancelled' || liveTask.status === 'paused')) {
+      if (!pendingCand || !livePending || livePending.turn <= liveTask.turn) return false;
+    }
+
+    const expectedRev = cur.active_task_rev ?? 0;
+    const writeConfirmed = (nextTask: ActiveTaskState, clearPending: boolean, nextSc?: SessionConstraintsState | null) => {
+      const next = applyDelta(cur, {
+        tokens: 0,
+        suggested: [],
+        resuggested: [],
+        activationOnly: true,
+        reset: false,
+        active_task: nextTask,
+        ...(clearPending ? { pending_task: null } : {}),
+        ...(nextSc !== undefined ? { session_constraints: nextSc } : {}),
+        expected_active_task_rev: expectedRev,
+      });
+      writeFileDurable(p, JSON.stringify(next));
+      return true;
+    };
+
+    const promotePending = (cand: PendingTaskCandidate, pend: PendingTaskState): boolean => {
+      const guardrails = cand.guardrails?.length ? cand.guardrails : (opts.guardrails?.length ? opts.guardrails : []);
+      const constraints = pend.constraints?.length
+        ? pend.constraints
+        : (matchingSc?.constraints?.length && pend.turn === matchingSc.turn ? matchingSc.constraints : []);
+      const nextTask: ActiveTaskState = {
+        skill_id: cand.skill_id,
+        ...(opts.catalog ?? cand.catalog ? { catalog: opts.catalog ?? cand.catalog } : {}),
+        turn: pend.turn,
+        updated_at: now,
+        ttl_ms: opts.ttlMs ?? pend.ttl_ms,
+        status: 'active',
+        ...(guardrails.length ? { guardrails } : {}),
+        ...(constraints.length ? { constraints } : {}),
+        ...(pend.topic_hashes?.length ? { topic_hashes: pend.topic_hashes } : {}),
+        read_confirmed: true,
+        confirmed_skills: [cand.skill_id],
+        cohort_skills: pend.candidates.map(c => c.skill_id).slice(0, 8),
+        ...(opts.mandatoryCheck || cand.mandatory_check ? { confirmed_mandatory: true } : {}),
+        ...(pend.actor_hash ? { actor_hash: pend.actor_hash } : {}),
+        ...(pend.audience ? { audience: pend.audience } : {}),
+      };
+      const nextSc: SessionConstraintsState | null | undefined = constraints.length
+        ? {
+            constraints,
+            ...(pend.topic_hashes?.length ? { topic_hashes: pend.topic_hashes } : {}),
+            turn: pend.turn,
+            updated_at: now,
+            ttl_ms: nextTask.ttl_ms,
+            ...(pend.actor_hash ? { actor_hash: pend.actor_hash } : {}),
+            ...(pend.audience ? { audience: pend.audience } : {}),
+          }
+        : (matchingSc ? null : undefined);
+      return writeConfirmed(nextTask, true, nextSc);
+    };
+
+    if (liveTask && liveTask.status === 'active' && liveTask.read_confirmed === true && liveTask.skill_id) {
+      if (liveTask.skill_id === cleanId) {
+        const mergedConfirmed = [...new Set([...(liveTask.confirmed_skills ?? [liveTask.skill_id]), cleanId])].slice(0, 8);
+        const nextTask: ActiveTaskState = {
+          ...liveTask,
+          read_confirmed: true,
+          updated_at: now,
+          confirmed_skills: mergedConfirmed,
+          ...(opts.mandatoryCheck || pendingCand?.mandatory_check || liveTask.confirmed_mandatory ? { confirmed_mandatory: true } : {}),
+          ...(opts.guardrails?.length && !liveTask.guardrails?.length ? { guardrails: opts.guardrails } : {}),
+        };
+        return writeConfirmed(nextTask, Boolean(pendingCand));
+      }
+      if (liveTask.cohort_skills?.includes(cleanId)) {
+        const mergedConfirmed = [...new Set([...(liveTask.confirmed_skills ?? [liveTask.skill_id]), cleanId])].slice(0, 8);
+        const nextTask: ActiveTaskState = {
+          ...liveTask,
+          read_confirmed: true,
+          updated_at: now,
+          confirmed_skills: mergedConfirmed,
+          ...(opts.mandatoryCheck || pendingCand?.mandatory_check || liveTask.confirmed_mandatory ? { confirmed_mandatory: true } : {}),
+        };
+        return writeConfirmed(nextTask, Boolean(pendingCand));
+      }
+      if (pendingCand && livePending && livePending.turn >= liveTask.turn) {
+        return promotePending(pendingCand, livePending);
+      }
+      return false;
+    }
+
+    if (pendingCand && livePending) {
+      return promotePending(pendingCand, livePending);
+    }
+    if (pendingForeignConflict || scForeignConflict) return false;
+    if (!opts.allowEstablish) return false;
+
+    const establishedTask: ActiveTaskState = {
+      skill_id: cleanId,
+      ...(opts.catalog ? { catalog: opts.catalog } : {}),
+      turn: cur.turn,
+      updated_at: now,
+      ttl_ms: opts.ttlMs ?? 30 * 60 * 1000,
+      status: 'active',
+      ...(opts.guardrails?.length ? { guardrails: opts.guardrails } : {}),
+      ...(matchingSc?.constraints?.length ? { constraints: matchingSc.constraints } : {}),
+      ...(matchingSc?.topic_hashes?.length ? { topic_hashes: matchingSc.topic_hashes } : {}),
+      read_confirmed: true,
+      confirmed_skills: [cleanId],
+      ...(opts.mandatoryCheck ? { confirmed_mandatory: true } : {}),
+      ...(reqActorHash ? { actor_hash: reqActorHash } : {}),
+      ...(reqAudience ? { audience: reqAudience } : {}),
+    };
+    return writeConfirmed(establishedTask, false);
   } finally {
     releaseLease(lease);
   }
