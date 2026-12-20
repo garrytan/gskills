@@ -1,9 +1,9 @@
 {
   "limit_points": 1,
   "baseline": {
-    "default": "bench/results/v4-gate-bridge-48",
-    "all_sets": "bench/results/v4-gate-bridge-48-all-sets",
-    "amendment": "Amendment 229, 2026-12-20"
+    "default": "bench/results/v4-gate-bridge-49",
+    "all_sets": "bench/results/v4-gate-bridge-49-all-sets",
+    "amendment": "Amendment 230, 2026-12-20"
   },
   "renames": {},
   "segments": [
@@ -3430,6 +3430,96 @@
     {
       "amendment": "Amendment 229, 2026-12-20",
       "reason": "closed at 856bfdc73755 (counted bridge runs v4-gate-bridge-48 and v4-gate-bridge-48-all-sets on @gskills/core@1.2.0+r4 eca94625ee92) against v4-gate-bridge-47 and v4-gate-bridge-47-all-sets (@gskills/core@1.2.0+r4 88bb23d35d8a); 16/16 cells passed cumulative carry gate (0 rows moved across all 8 setups)",
+      "carry": {
+        "default": {
+          "claude-code": {
+            "right_skill": {
+              "away_rows": 0,
+              "rows": 633
+            },
+            "shown_when_none": {
+              "away_rows": 0,
+              "rows": 456
+            }
+          },
+          "claude-code+gstack": {
+            "right_skill": {
+              "away_rows": 0,
+              "rows": 633
+            },
+            "shown_when_none": {
+              "away_rows": 0,
+              "rows": 456
+            }
+          },
+          "codex": {
+            "right_skill": {
+              "away_rows": 0,
+              "rows": 633
+            },
+            "shown_when_none": {
+              "away_rows": 0,
+              "rows": 456
+            }
+          },
+          "codex+gstack": {
+            "right_skill": {
+              "away_rows": 0,
+              "rows": 633
+            },
+            "shown_when_none": {
+              "away_rows": 0,
+              "rows": 456
+            }
+          }
+        },
+        "all-sets": {
+          "claude-code": {
+            "right_skill": {
+              "away_rows": 0,
+              "rows": 1076
+            },
+            "shown_when_none": {
+              "away_rows": 0,
+              "rows": 456
+            }
+          },
+          "claude-code+gstack": {
+            "right_skill": {
+              "away_rows": 0,
+              "rows": 1076
+            },
+            "shown_when_none": {
+              "away_rows": 0,
+              "rows": 456
+            }
+          },
+          "codex": {
+            "right_skill": {
+              "away_rows": 0,
+              "rows": 1076
+            },
+            "shown_when_none": {
+              "away_rows": 0,
+              "rows": 456
+            }
+          },
+          "codex+gstack": {
+            "right_skill": {
+              "away_rows": 0,
+              "rows": 1076
+            },
+            "shown_when_none": {
+              "away_rows": 0,
+              "rows": 456
+            }
+          }
+        }
+      }
+    },
+    {
+      "amendment": "Amendment 230, 2026-12-20",
+      "reason": "closed at 8f192d9654f0 (counted bridge runs v4-gate-bridge-49 and v4-gate-bridge-49-all-sets on @gskills/core@1.2.0+r4 64ab637ed094) against v4-gate-bridge-48 and v4-gate-bridge-48-all-sets (@gskills/core@1.2.0+r4 eca94625ee92); 16/16 cells passed cumulative carry gate (0 rows moved across all 8 setups)",
       "carry": {
         "default": {
           "claude-code": {
@@ -71572,6 +71662,3528 @@
         {
           "amendment": "Amendment 228, 2026-12-20",
           "reason": "closed at 9bc1f5503a75 (counted bridge runs v4-gate-bridge-47 and v4-gate-bridge-47-all-sets on @gskills/core@1.2.0+r4 88bb23d35d8a) against v4-gate-bridge-46 and v4-gate-bridge-46-all-sets (@gskills/core@1.2.0+r4 13b36fa8b6f5); 16/16 cells passed cumulative carry gate (0 rows moved across all 8 setups)",
+          "carry": {
+            "default": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            },
+            "all-sets": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "epoch": "core-1.2.0-r4-eca94625ee92",
+      "amendment": "Amendment 230, 2026-12-20",
+      "reason": "closed at 8f192d9654f0 (counted bridge runs v4-gate-bridge-49 and v4-gate-bridge-49-all-sets on @gskills/core@1.2.0+r4 64ab637ed094) against v4-gate-bridge-48 and v4-gate-bridge-48-all-sets (@gskills/core@1.2.0+r4 eca94625ee92) for the Amendment 230 path-length invariance, intent-inversion, and session-constraint continuity bridge",
+      "baseline": {
+        "default": "bench/results/v4-gate-bridge-48",
+        "all_sets": "bench/results/v4-gate-bridge-48-all-sets",
+        "amendment": "Amendment 229, 2026-12-20"
+      },
+      "segments": [
+        {
+          "amendment": "Amendment 131, 2026-12-10",
+          "reason": "closed at main 254ba0ca7571 (counted runs wave2-optional-skills-v4-15 and wave2-optional-skills-v4-15-all-sets on @gskills/core@1.1.0+r4 5f3e7d608725) against v4-gate-bridge-4 and v4-gate-bridge-4-all-sets before the score-invariant resolver-only foundation build reset (@gskills/core@1.1.0+r4 5db912ee6a7c)",
+          "carry": {
+            "default": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            },
+            "all-sets": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 5,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 1,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": -3,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 4,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 5,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 1,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": -5,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 4,
+                  "rows": 456
+                }
+              }
+            }
+          }
+        },
+        {
+          "amendment": "Amendment 154, 2026-12-11",
+          "reason": "closed at 4bd40874faa2 (counted bridge runs v4-gate-bridge-11 and v4-gate-bridge-11-all-sets on @gskills/core@1.2.0+r4 4e4c8fe85d42) against v4-gate-bridge-10 and v4-gate-bridge-10-all-sets (bridged through Amendment 153 hardware-public-sources-v4-r3 on @gskills/core@1.1.1+r4 53814a28240f); 16/16 cells passed cumulative carry gate",
+          "carry": {
+            "default": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 3,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": -19,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 5,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": -23,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 3,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": -19,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 3,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": -24,
+                  "rows": 456
+                }
+              }
+            },
+            "all-sets": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 2,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": -26,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 7,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": -33,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 2,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": -26,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 7,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": -29,
+                  "rows": 456
+                }
+              }
+            }
+          }
+        },
+        {
+          "amendment": "Amendment 155, 2026-12-11",
+          "reason": "closed at ca6c8c37acbe (counted bridge runs v4-gate-bridge-12 and v4-gate-bridge-12-all-sets on @gskills/core@1.2.0+r4 813dcbdc0ca7) against v4-gate-bridge-11 and v4-gate-bridge-11-all-sets (@gskills/core@1.2.0+r4 4e4c8fe85d42); 16/16 cells passed cumulative carry gate with 0 rows moved",
+          "carry": {
+            "default": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            },
+            "all-sets": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            }
+          }
+        },
+        {
+          "amendment": "Amendment 156, 2026-12-11",
+          "reason": "closed at 449d4d140dc3 (counted bridge runs v4-gate-bridge-13 and v4-gate-bridge-13-all-sets on @gskills/core@1.2.0+r4 8d53e37bedc8) against v4-gate-bridge-12 and v4-gate-bridge-12-all-sets (@gskills/core@1.2.0+r4 813dcbdc0ca7); 16/16 cells passed cumulative carry gate with 0 rows moved",
+          "carry": {
+            "default": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            },
+            "all-sets": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            }
+          }
+        },
+        {
+          "amendment": "Amendment 162, 2026-12-12",
+          "reason": "closed at e2e44096db87 (counted bridge runs v4-gate-bridge-14 and v4-gate-bridge-14-all-sets on @gskills/core@1.2.0+r4 ddd57a7dc5c5) against v4-gate-bridge-13 and v4-gate-bridge-13-all-sets (bridged through Amendment 161 wave2-editable-triggers-v4-r5 on @gskills/core@1.2.0+r4 8d53e37bedc8, 0 rows moved vs wave2-editable-triggers-v4-r5); 16/16 cells passed cumulative carry gate",
+          "carry": {
+            "default": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": -2,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 5,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": -2,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": -2,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 5,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 1,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 3,
+                  "rows": 456
+                }
+              }
+            },
+            "all-sets": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 1,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 1,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": -1,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 4,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 1,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 1,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            }
+          }
+        },
+        {
+          "amendment": "Amendment 179, 2026-12-17",
+          "reason": "closed at 85eae3a759f8 (counted bridge runs v4-gate-bridge-15 and v4-gate-bridge-15-all-sets on @gskills/core@1.2.0+r4 bbcbb0369724) against v4-gate-bridge-14 and v4-gate-bridge-14-all-sets (bridged through Amendment 178 personalized-travel-atlas-v4-r3 on @gskills/core@1.2.0+r4 ddd57a7dc5c5); 16/16 cells passed cumulative carry gate",
+          "carry": {
+            "default": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": -1,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": -1,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": -1,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": -1,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": -1,
+                  "rows": 456
+                }
+              }
+            },
+            "all-sets": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": -1,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": -1,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 2,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": -3,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": -1,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": -1,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 3,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": -5,
+                  "rows": 456
+                }
+              }
+            }
+          }
+        },
+        {
+          "amendment": "Amendment 180, 2026-12-17",
+          "reason": "closed at ace7341b15d1 (counted bridge runs v4-gate-bridge-16 and v4-gate-bridge-16-all-sets on @gskills/core@1.2.0+r4 fdef4814e1b5) against v4-gate-bridge-15 and v4-gate-bridge-15-all-sets (@gskills/core@1.2.0+r4 bbcbb0369724); 16/16 cells passed cumulative carry gate with 0 rows moved",
+          "carry": {
+            "default": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            },
+            "all-sets": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            }
+          }
+        },
+        {
+          "amendment": "Amendment 191, 2026-12-18",
+          "reason": "closed at fc7b9317bcc3 (counted bridge runs v4-gate-bridge-17 and v4-gate-bridge-17-all-sets on @gskills/core@1.2.0+r4 5df137063461) against v4-gate-bridge-16 and v4-gate-bridge-16-all-sets (@gskills/core@1.2.0+r4 fdef4814e1b5); 16/16 cells passed cumulative carry gate",
+          "carry": {
+            "default": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 1,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 1,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": -1,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            },
+            "all-sets": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": -3,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 1,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": -2,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": -3,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 1,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": -2,
+                  "rows": 456
+                }
+              }
+            }
+          }
+        },
+        {
+          "amendment": "Amendment 192, 2026-12-18",
+          "reason": "closed at fee6ebad555c (counted bridge runs v4-gate-bridge-18 and v4-gate-bridge-18-all-sets on @gskills/core@1.2.0+r4 bed039806dab) against v4-gate-bridge-17 and v4-gate-bridge-17-all-sets (@gskills/core@1.2.0+r4 5df137063461); 16/16 cells passed cumulative carry gate with 0 rows moved",
+          "carry": {
+            "default": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            },
+            "all-sets": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            }
+          }
+        },
+        {
+          "amendment": "Amendment 193, 2026-12-18",
+          "reason": "closed at 19807dd8c86b (counted bridge runs v4-gate-bridge-19 and v4-gate-bridge-19-all-sets on @gskills/core@1.2.0+r4 de4cfe8bbe46) against v4-gate-bridge-18 and v4-gate-bridge-18-all-sets (@gskills/core@1.2.0+r4 bed039806dab); 16/16 cells passed cumulative carry gate with 0 rows moved",
+          "carry": {
+            "default": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            },
+            "all-sets": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            }
+          }
+        },
+        {
+          "amendment": "Amendment 194, 2026-12-18",
+          "reason": "closed at a8f2a5f7abcd (counted bridge runs v4-gate-bridge-20 and v4-gate-bridge-20-all-sets on @gskills/core@1.2.0+r4 362471896e85) against v4-gate-bridge-19 and v4-gate-bridge-19-all-sets (@gskills/core@1.2.0+r4 de4cfe8bbe46); 16/16 cells passed cumulative carry gate with 0 rows moved",
+          "carry": {
+            "default": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            },
+            "all-sets": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            }
+          }
+        },
+        {
+          "amendment": "Amendment 195, 2026-12-18",
+          "reason": "closed at d862feaf74c2 (counted bridge runs v4-gate-bridge-21 and v4-gate-bridge-21-all-sets on @gskills/core@1.2.0+r4 a6fdd204c4aa) against v4-gate-bridge-20 and v4-gate-bridge-20-all-sets (@gskills/core@1.2.0+r4 362471896e85); 16/16 cells passed cumulative carry gate with 0 rows moved",
+          "carry": {
+            "default": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            },
+            "all-sets": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            }
+          }
+        },
+        {
+          "amendment": "Amendment 196, 2026-12-18",
+          "reason": "closed at f9ab49722ca7 (counted bridge runs v4-gate-bridge-22 and v4-gate-bridge-22-all-sets on @gskills/core@1.2.0+r4 aeabdf404d55) against v4-gate-bridge-21 and v4-gate-bridge-21-all-sets (@gskills/core@1.2.0+r4 a6fdd204c4aa); 16/16 cells passed cumulative carry gate with 0 rows moved",
+          "carry": {
+            "default": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            },
+            "all-sets": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            }
+          }
+        },
+        {
+          "amendment": "Amendment 197, 2026-12-18",
+          "reason": "closed at f109a7e937d6 (counted bridge runs v4-gate-bridge-23 and v4-gate-bridge-23-all-sets on @gskills/core@1.2.0+r4 22929424555d) against v4-gate-bridge-22 and v4-gate-bridge-22-all-sets (@gskills/core@1.2.0+r4 aeabdf404d55); 16/16 cells passed cumulative carry gate with 0 rows moved",
+          "carry": {
+            "default": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            },
+            "all-sets": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            }
+          }
+        },
+        {
+          "amendment": "Amendment 198, 2026-12-18",
+          "reason": "closed at 905bcf994ede (counted bridge runs v4-gate-bridge-24 and v4-gate-bridge-24-all-sets on @gskills/core@1.2.0+r4 587ef7028008) against v4-gate-bridge-23 and v4-gate-bridge-23-all-sets (@gskills/core@1.2.0+r4 22929424555d); 16/16 cells passed cumulative carry gate with 0 rows moved",
+          "carry": {
+            "default": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            },
+            "all-sets": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            }
+          }
+        },
+        {
+          "amendment": "Amendment 199, 2026-12-18",
+          "reason": "closed at 71af4722af9d (counted bridge runs v4-gate-bridge-25 and v4-gate-bridge-25-all-sets on @gskills/core@1.2.0+r4 19e514003fa3) against v4-gate-bridge-24 and v4-gate-bridge-24-all-sets (@gskills/core@1.2.0+r4 587ef7028008); 16/16 cells passed cumulative carry gate with 0 rows moved",
+          "carry": {
+            "default": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            },
+            "all-sets": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            }
+          }
+        },
+        {
+          "amendment": "Amendment 200, 2026-12-18",
+          "reason": "closed at 4891639f0f28 (counted bridge runs v4-gate-bridge-26 and v4-gate-bridge-26-all-sets on @gskills/core@1.2.0+r4 6d695a104fef) against v4-gate-bridge-25 and v4-gate-bridge-25-all-sets (@gskills/core@1.2.0+r4 19e514003fa3); 16/16 cells passed cumulative carry gate with 0 rows moved",
+          "carry": {
+            "default": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            },
+            "all-sets": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            }
+          }
+        },
+        {
+          "amendment": "Amendment 201, 2026-12-18",
+          "reason": "closed at c4316fc27ca0 (counted bridge runs v4-gate-bridge-27 and v4-gate-bridge-27-all-sets on @gskills/core@1.2.0+r4 0dccd7fb5b5a) against v4-gate-bridge-26 and v4-gate-bridge-26-all-sets (@gskills/core@1.2.0+r4 6d695a104fef); 16/16 cells passed cumulative carry gate with 0 rows moved",
+          "carry": {
+            "default": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            },
+            "all-sets": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            }
+          }
+        },
+        {
+          "amendment": "Amendment 202, 2026-12-18",
+          "reason": "closed at 2f15c3d8fb76 (counted bridge runs v4-gate-bridge-28 and v4-gate-bridge-28-all-sets on @gskills/core@1.2.0+r4 ddb8dcd3a1d5) against v4-gate-bridge-27 and v4-gate-bridge-27-all-sets (@gskills/core@1.2.0+r4 0dccd7fb5b5a); 16/16 cells passed cumulative carry gate with 0 rows moved",
+          "carry": {
+            "default": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            },
+            "all-sets": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            }
+          }
+        },
+        {
+          "amendment": "Amendment 203, 2026-12-18",
+          "reason": "closed at 1f6eecce8afe (counted bridge runs v4-gate-bridge-29 and v4-gate-bridge-29-all-sets on @gskills/core@1.2.0+r4 f2c9f05fe7cc) against v4-gate-bridge-28 and v4-gate-bridge-28-all-sets (@gskills/core@1.2.0+r4 ddb8dcd3a1d5); 16/16 cells passed cumulative carry gate with 0 rows moved",
+          "carry": {
+            "default": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            },
+            "all-sets": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            }
+          }
+        },
+        {
+          "amendment": "Amendment 204, 2026-12-18",
+          "reason": "closed at 5a407e724940 (counted bridge runs v4-gate-bridge-30 and v4-gate-bridge-30-all-sets on @gskills/core@1.2.0+r4 e51149c8932f) against v4-gate-bridge-29 and v4-gate-bridge-29-all-sets (@gskills/core@1.2.0+r4 f2c9f05fe7cc); 16/16 cells passed cumulative carry gate with 0 rows moved",
+          "carry": {
+            "default": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            },
+            "all-sets": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            }
+          }
+        },
+        {
+          "amendment": "Amendment 205, 2026-12-18",
+          "reason": "closed at 91cc77a97d29 (counted bridge runs v4-gate-bridge-31 and v4-gate-bridge-31-all-sets on @gskills/core@1.2.0+r4 854cec8bcc5e) against v4-gate-bridge-30 and v4-gate-bridge-30-all-sets (@gskills/core@1.2.0+r4 e51149c8932f); 16/16 cells passed cumulative carry gate",
+          "carry": {
+            "default": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 1,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 2,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 1,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 1,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            },
+            "all-sets": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 2,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 2,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 2,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 2,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            }
+          }
+        },
+        {
+          "amendment": "Amendment 206, 2026-12-18",
+          "reason": "closed at 0a1124d681c4 (counted bridge runs v4-gate-bridge-32 and v4-gate-bridge-32-all-sets on @gskills/core@1.2.0+r4 77cc35438357) against v4-gate-bridge-31 and v4-gate-bridge-31-all-sets (@gskills/core@1.2.0+r4 854cec8bcc5e); 16/16 cells passed cumulative carry gate (0 rows moved)",
+          "carry": {
+            "default": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            },
+            "all-sets": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            }
+          }
+        },
+        {
+          "amendment": "Amendment 207, 2026-12-18",
+          "reason": "closed at 3bb526583a9a (counted bridge runs v4-gate-bridge-33 and v4-gate-bridge-33-all-sets on @gskills/core@1.2.0+r4 15745c201c10) against v4-gate-bridge-32 and v4-gate-bridge-32-all-sets (@gskills/core@1.2.0+r4 77cc35438357); 16/16 cells passed cumulative carry gate (0 rows moved)",
+          "carry": {
+            "default": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            },
+            "all-sets": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            }
+          }
+        },
+        {
+          "amendment": "Amendment 208, 2026-12-18",
+          "reason": "closed at 85cd74c45759 (counted bridge runs v4-gate-bridge-34 and v4-gate-bridge-34-all-sets on @gskills/core@1.2.0+r4 2bcc11747d82) against v4-gate-bridge-33 and v4-gate-bridge-33-all-sets (@gskills/core@1.2.0+r4 15745c201c10); 16/16 cells passed cumulative carry gate (0 rows moved)",
+          "carry": {
+            "default": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            },
+            "all-sets": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            }
+          }
+        },
+        {
+          "amendment": "Amendment 209, 2026-12-18",
+          "reason": "closed at b0fdd08e8145 (counted bridge runs v4-gate-bridge-35 and v4-gate-bridge-35-all-sets on @gskills/core@1.2.0+r4 926544376aa0) against v4-gate-bridge-34 and v4-gate-bridge-34-all-sets (@gskills/core@1.2.0+r4 2bcc11747d82); 16/16 cells passed cumulative carry gate (0 rows moved)",
+          "carry": {
+            "default": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            },
+            "all-sets": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            }
+          }
+        },
+        {
+          "amendment": "Amendment 210, 2026-12-18",
+          "reason": "closed at 9a4b595f0894 (counted bridge runs v4-gate-bridge-36 and v4-gate-bridge-36-all-sets on @gskills/core@1.2.0+r4 48ef0eca242e) against v4-gate-bridge-35 and v4-gate-bridge-35-all-sets (@gskills/core@1.2.0+r4 926544376aa0); 16/16 cells passed cumulative carry gate (0 rows moved)",
+          "carry": {
+            "default": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            },
+            "all-sets": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            }
+          }
+        },
+        {
+          "amendment": "Amendment 211, 2026-12-18",
+          "reason": "closed at 0373eb79fc0d (counted bridge runs v4-gate-bridge-37 and v4-gate-bridge-37-all-sets on @gskills/core@1.2.0+r4 418c1ac2051e) against v4-gate-bridge-36 and v4-gate-bridge-36-all-sets (@gskills/core@1.2.0+r4 48ef0eca242e); 16/16 cells passed cumulative carry gate (0 rows moved)",
+          "carry": {
+            "default": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            },
+            "all-sets": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            }
+          }
+        },
+        {
+          "amendment": "Amendment 212, 2026-12-18",
+          "reason": "closed at 56bd7ead19ce (counted bridge runs v4-gate-bridge-38 and v4-gate-bridge-38-all-sets on @gskills/core@1.2.0+r4 70e75e3d8ea0) against v4-gate-bridge-37 and v4-gate-bridge-37-all-sets (@gskills/core@1.2.0+r4 418c1ac2051e); 16/16 cells passed cumulative carry gate (0 rows moved)",
+          "carry": {
+            "default": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            },
+            "all-sets": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            }
+          }
+        },
+        {
+          "amendment": "Amendment 213, 2026-12-18",
+          "reason": "closed at 24a9762f4494 (counted bridge runs v4-gate-bridge-39 and v4-gate-bridge-39-all-sets on @gskills/core@1.2.0+r4 d8aecb376a9b) against v4-gate-bridge-38 and v4-gate-bridge-38-all-sets (@gskills/core@1.2.0+r4 70e75e3d8ea0); 16/16 cells passed cumulative carry gate (0 rows moved)",
+          "carry": {
+            "default": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            },
+            "all-sets": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            }
+          }
+        },
+        {
+          "amendment": "Amendment 214, 2026-12-18",
+          "reason": "closed at 6c5dd15dd6c8 (counted bridge runs v4-gate-bridge-40 and v4-gate-bridge-40-all-sets on @gskills/core@1.2.0+r4 0f9977b9fc30) against v4-gate-bridge-39 and v4-gate-bridge-39-all-sets (@gskills/core@1.2.0+r4 d8aecb376a9b); 16/16 cells passed cumulative carry gate (0 rows moved)",
+          "carry": {
+            "default": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            },
+            "all-sets": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            }
+          }
+        },
+        {
+          "amendment": "Amendment 218, 2026-12-20",
+          "reason": "closed at 5d58b82d7dfb (counted bridge runs v4-gate-bridge-41 and v4-gate-bridge-41-all-sets on @gskills/core@1.2.0+r4 6db84742101e) against v4-gate-bridge-40 and v4-gate-bridge-40-all-sets (bridged through Amendment 217 product-brief-v4-r3 on @gskills/core@1.2.0+r4 0f9977b9fc30, 0 rows moved vs product-brief-v4-r3); 16/16 cells passed cumulative carry gate",
+          "carry": {
+            "default": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            },
+            "all-sets": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 2,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 1,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 1,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 2,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 1,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 1,
+                  "rows": 456
+                }
+              }
+            }
+          }
+        },
+        {
+          "amendment": "Amendment 219, 2026-12-20",
+          "reason": "closed at 9bd2a72a84fb (counted bridge runs v4-gate-bridge-42 and v4-gate-bridge-42-all-sets on @gskills/core@1.2.0+r4 899c9e3b074c) against v4-gate-bridge-41 and v4-gate-bridge-41-all-sets (@gskills/core@1.2.0+r4 6db84742101e); 16/16 cells passed cumulative carry gate (0 rows moved)",
+          "carry": {
+            "default": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            },
+            "all-sets": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            }
+          }
+        },
+        {
+          "amendment": "Amendment 220, 2026-12-20",
+          "reason": "closed at 06cd793251bd (counted bridge runs v4-gate-bridge-43 and v4-gate-bridge-43-all-sets on @gskills/core@1.2.0+r4 8bee363350bd) against v4-gate-bridge-42 and v4-gate-bridge-42-all-sets (@gskills/core@1.2.0+r4 899c9e3b074c); 16/16 cells passed cumulative carry gate (0 rows moved)",
+          "carry": {
+            "default": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            },
+            "all-sets": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            }
+          }
+        },
+        {
+          "amendment": "Amendment 225, 2026-12-20",
+          "reason": "closed at 516bd27f4ddb (counted bridge runs v4-gate-bridge-44 and v4-gate-bridge-44-all-sets on @gskills/core@1.2.0+r4 83a605f8acb6) against v4-gate-bridge-43 and v4-gate-bridge-43-all-sets (bridged through Amendment 224 aside-memory-v4-r2 on @gskills/core@1.2.0+r4 8bee363350bd, 0 rows moved vs aside-memory-v4-r2); 16/16 cells passed cumulative carry gate",
+          "carry": {
+            "default": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            },
+            "all-sets": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 1,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 5,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": -1,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 2,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 1,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 5,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": -1,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            }
+          }
+        },
+        {
+          "amendment": "Amendment 226, 2026-12-20",
+          "reason": "closed at c175c88fd869 (counted bridge runs v4-gate-bridge-45 and v4-gate-bridge-45-all-sets on @gskills/core@1.2.0+r4 b3d9516c6db6) against v4-gate-bridge-44 and v4-gate-bridge-44-all-sets (@gskills/core@1.2.0+r4 83a605f8acb6); 16/16 cells passed cumulative carry gate (0 right-skill rows moved, -1 no-skill rows across all 8 setups)",
+          "carry": {
+            "default": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": -1,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": -1,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": -1,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": -1,
+                  "rows": 456
+                }
+              }
+            },
+            "all-sets": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": -1,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": -1,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": -1,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": -1,
+                  "rows": 456
+                }
+              }
+            }
+          }
+        },
+        {
+          "amendment": "Amendment 227, 2026-12-20",
+          "reason": "closed at e6a593f10601 (counted bridge runs v4-gate-bridge-46 and v4-gate-bridge-46-all-sets on @gskills/core@1.2.0+r4 13b36fa8b6f5) against v4-gate-bridge-45 and v4-gate-bridge-45-all-sets (@gskills/core@1.2.0+r4 b3d9516c6db6); 16/16 cells passed cumulative carry gate (0 default rows moved, -2/-2/-2/-1 all-sets right-skill rows moved toward bar)",
+          "carry": {
+            "default": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            },
+            "all-sets": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": -2,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": -2,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": -2,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": -1,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            }
+          }
+        },
+        {
+          "amendment": "Amendment 228, 2026-12-20",
+          "reason": "closed at 9bc1f5503a75 (counted bridge runs v4-gate-bridge-47 and v4-gate-bridge-47-all-sets on @gskills/core@1.2.0+r4 88bb23d35d8a) against v4-gate-bridge-46 and v4-gate-bridge-46-all-sets (@gskills/core@1.2.0+r4 13b36fa8b6f5); 16/16 cells passed cumulative carry gate (0 rows moved across all 8 setups)",
+          "carry": {
+            "default": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 633
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            },
+            "all-sets": {
+              "claude-code": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "claude-code+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              },
+              "codex+gstack": {
+                "right_skill": {
+                  "away_rows": 0,
+                  "rows": 1076
+                },
+                "shown_when_none": {
+                  "away_rows": 0,
+                  "rows": 456
+                }
+              }
+            }
+          }
+        },
+        {
+          "amendment": "Amendment 229, 2026-12-20",
+          "reason": "closed at 856bfdc73755 (counted bridge runs v4-gate-bridge-48 and v4-gate-bridge-48-all-sets on @gskills/core@1.2.0+r4 eca94625ee92) against v4-gate-bridge-47 and v4-gate-bridge-47-all-sets (@gskills/core@1.2.0+r4 88bb23d35d8a); 16/16 cells passed cumulative carry gate (0 rows moved across all 8 setups)",
           "carry": {
             "default": {
               "claude-code": {
