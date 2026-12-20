@@ -6,6 +6,43 @@ name: skills
 
 on:
   pull_request:
+    paths:
+      - "skills/**"
+      - "test/skills/**"
+      - "lib/**"
+      - "config/**"
+      - "bin/**"
+      - "hooks/**"
+      - "install.mjs"
+      - "gskills.json"
+      - "sets.json"
+      - "brain-modes.json"
+      - "levels.json"
+      - "guard.json"
+      - "bench/lib/**"
+      - "runner/src/**"
+      - "runner/pin.json"
+      - "runner/policy.json"
+      - "tools/check/**"
+      - "tools/catalog/**"
+      - "tools/guard/rule.mjs"
+      - "tools/guard/table.mjs"
+      - "tools/issue-form/**"
+      - "tools/jobs/**"
+      - "tools/provenance/lib.mjs"
+      - "tools/release/**"
+      - "tools/research/hygiene.mjs"
+      - "tools/research/schema.mjs"
+      - "tools/research/errors.mjs"
+      - "test/install/helpers.mjs"
+      - "test/install/stand-ins/**"
+      - "README.md"
+      - "docs/catalog.md"
+      - "docs/jobs.md"
+      - ".github/ISSUE_TEMPLATE/wrong-skill.yml"
+      - "package.json"
+      - ".github/workflows/skills.yml"
+  # Kept unfiltered on main: release-train.yml requires "skill tests" on every main commit.
   push:
     branches: [main]
 

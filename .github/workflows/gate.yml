@@ -6,8 +6,30 @@ name: gate
 
 on:
   pull_request:
+    paths:
+      - "lib/gate/**"
+      - "lib/core/**"
+      - "lib/env.mjs"
+      - "lib/privacy-check.mjs"
+      - "lib/load-check.mjs"
+      - "lib/content-policy.mjs"
+      - "tools/safety-gate/**"
+      - "test/gate/**"
+      - "package.json"
+      - ".github/workflows/gate.yml"
   push:
     branches: [main]
+    paths:
+      - "lib/gate/**"
+      - "lib/core/**"
+      - "lib/env.mjs"
+      - "lib/privacy-check.mjs"
+      - "lib/load-check.mjs"
+      - "lib/content-policy.mjs"
+      - "tools/safety-gate/**"
+      - "test/gate/**"
+      - "package.json"
+      - ".github/workflows/gate.yml"
 
 permissions:
   contents: read
