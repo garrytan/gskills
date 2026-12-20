@@ -46,10 +46,10 @@ export {
 export { shouldDeliverHermesPins, HERMES_PIN_EPOCH_MAX, type HermesPinEpochDecision } from './session.js';
 export { HOOK_FIELD_CAP, readHookFields } from './hook-input.js';
 
-export const LANE_DEADLINE_MS = WARM_DEADLINE_MS;
+export const LANE_DEADLINE_MS = 500;
 /** Added to the picker's wait when the lane may call it: delivery, the commit and the exit after the reply. */
 export const LANE_ROUTER_MARGIN_MS = 150;
-export const LANE_WORKER_START_MS = 250;
+export const LANE_WORKER_START_MS = 1000;
 export const LANE_STDIN_CAP_BYTES = 256 * 1024;
 /** The fields a Hermes pre_llm_call turn is read for, in one streaming pass over a history of any size. */
 export const HERMES_HOOK_FIELDS = {
@@ -309,6 +309,7 @@ export interface LaneIo {
   env?: NodeJS.ProcessEnv;
   cwd?: string;
   deadlineMs?: number;
+  workerStartMs?: number;
   runtime: HostRuntimeData;
   adapters?: HostAdapters;
   workerEntryUrl?: URL | string;
@@ -339,7 +340,7 @@ export async function runSkillResolverLane(event: string, harness: LaneHarness, 
     return 0;
   }
   let deadlineMs = io.deadlineMs ?? (Number(env.GBRAIN_TEST_SKILL_LANE_DEADLINE_MS) || LANE_DEADLINE_MS);
-  const startMs = Number(env.GBRAIN_TEST_SKILL_LANE_START_MS) || LANE_WORKER_START_MS;
+  const startMs = io.workerStartMs ?? (Number(env.GBRAIN_TEST_SKILL_LANE_START_MS) || LANE_WORKER_START_MS);
   const elapsed = () => performance.now() - t0;
   const ctl: LaneCtl = {
     expired: false, worker: null, logged: false, commit: {}, inputRead: () => {},
@@ -469,7 +470,8 @@ async function laneTurn(event: 'user-prompt' | 'session-start', harness: LaneHar
   else if (project && allowProjectBuild && settings.autoRebuild && io.adapters?.spawn) await scheduleBuild(home, project.name, ['skills', 'index', 'build', '--catalog', project.name, ...project.dirs.flatMap(d => ['--dir', d]), '--scope', 'project', '--harness', harness], spawnFn, { generation: 'initial' });
   if (catalogs.length === 0) return { outcome: 'no_catalog' };
   const skills = (userSkills ?? 0) + (pluginsSkills ?? 0) + (project?.skills ?? 0);
-  if (warmDeadlineMs(skills) > LANE_DEADLINE_MS) ctl.extend(warmDeadlineMs(skills) - LANE_DEADLINE_MS);
+  const largeCatalogExtraMs = warmDeadlineMs(skills) - WARM_DEADLINE_MS;
+  if (largeCatalogExtraMs > 0) ctl.extend(largeCatalogExtraMs);
   const offline = io.offline ?? (harness === 'gemini' || harness === 'muse');
   const router = !offline && (harness === 'claude-code' || harness === 'codex') && settings.section.router === true;
   if (router) ctl.extend(routerTimeoutMs(harness, routerSettings(settings.section)) + LANE_ROUTER_MARGIN_MS);
@@ -536,6 +538,15 @@ async function laneTurn(event: 'user-prompt' | 'session-start', harness: LaneHar
   const vectors: LaneVectorsLog | undefined = out.vectors ? { used: out.vectors.used, ...(out.vectors.fallback ? { code: out.vectors.fallback.code } : {}), ms: out.vectors.ms } : undefined;
   if (out.error) return { outcome: 'error', code: out.error.code, catalogs, router: routerLog, vectors };
   if (ctl.expired) return { outcome: 'timeout', code: 'skill_resolve_timeout', catalogs, router: routerLog, vectors };
+  if (!out.block && out.compose?.error) {
+    return {
+      outcome: out.compose.error.code === 'compose_deadline' ? 'timeout' : 'error',
+      code: out.compose.error.code,
+      catalogs,
+      router: routerLog,
+      vectors,
+    };
+  }
 
   const outcome = out.block ? 'delivered' : out.budget_exhausted ? 'budget_exhausted' : out.no_skill ? 'no_skill' : 'empty';
   if (out.block) {
