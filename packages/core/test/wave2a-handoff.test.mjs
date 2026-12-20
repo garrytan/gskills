@@ -274,6 +274,8 @@ test('ADJ-4: supportsProjectCatalogBuild gates hook-lane project catalog builds 
     },
     event: { sessionId: 'adj4-1', prompt: 'make qr code', cwd: projDir },
     cwd: projDir,
+    deadlineMs: 5_000,
+    env: { ...process.env, GBRAIN_TEST_SKILL_LANE_START_MS: '5000' },
     write: async () => {},
     exit: () => {},
   });
@@ -291,6 +293,8 @@ test('ADJ-4: supportsProjectCatalogBuild gates hook-lane project catalog builds 
     },
     event: { sessionId: 'adj4-2', prompt: 'make qr code', cwd: projDir },
     cwd: projDir,
+    deadlineMs: 5_000,
+    env: { ...process.env, GBRAIN_TEST_SKILL_LANE_START_MS: '5000' },
     write: async () => {},
     exit: () => {},
   });
@@ -308,6 +312,8 @@ test('ADJ-4: supportsProjectCatalogBuild gates hook-lane project catalog builds 
     },
     event: { sessionId: 'adj4-3', prompt: 'make qr code', cwd: projDir },
     cwd: projDir,
+    deadlineMs: 5_000,
+    env: { ...process.env, GBRAIN_TEST_SKILL_LANE_START_MS: '5000' },
     write: async () => {},
     exit: () => {},
   });

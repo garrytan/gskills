@@ -399,6 +399,7 @@ async function main() {
   const { values } = parseArgs({
     options: {
       engine: { type: 'string' },
+      applicability: { type: 'string', default: 'on' },
       gbrain: { type: 'string' },
       'gbrain-src': { type: 'string' },
       'gbrain-skills': { type: 'string' },
@@ -458,9 +459,14 @@ async function main() {
   let engine: Engine;
   let parityEngine: Engine | null = null;
   let cliVersion: string | null = null;
+  const rawApplicability = String(values.applicability ?? 'on').trim().toLowerCase();
+  if (rawApplicability !== 'on' && rawApplicability !== 'off') {
+    throw new Error(`BENCH_USAGE_ERROR: invalid --applicability "${values.applicability}" (valid values: on, off)`);
+  }
+  const applicabilityLayer: 'on' | 'off' = rawApplicability;
   if (selection.engineKind === 'core') {
-    engine = await coreEngine(REPO);
-    parityEngine = parityCount > 0 ? await coreColdEngine(REPO) : null;
+    engine = await coreEngine(REPO, { applicabilityLayer });
+    parityEngine = parityCount > 0 ? await coreColdEngine(REPO, { applicabilityLayer }) : null;
   } else {
     const cmd = selection.gbrainCmd!;
     engine = selection.gbrainSrc ? await libEngine(cmd, resolve(selection.gbrainSrc)) : cliEngine(cmd);
@@ -702,7 +708,7 @@ async function main() {
     keep: { path: values.keep, sha256: fileHash(values.keep!), names: spec.gbrainKeep.length },
     gskills: spec.gskills, previous: prevDir ?? null, setups_left_out: leftOut,
     sets: { path: setsFile, sha256: setsSha, default_size: setsSha ? sets.default!.length : null, with_sets: extraSets },
-    settings: { top_k: BARS.topK, top_gate: BARS.topGate, ...(setups.some(s => s.harness === 'openclaw') ? { openclaw: { ...OPENCLAW_TURN, top_gate: BARS.topGate } } : {}) }, gstack_mode: spec.gstackMode,
+    settings: { top_k: BARS.topK, top_gate: BARS.topGate, ...(selection.engineKind === 'core' ? { applicability_layer: applicabilityLayer } : {}), ...(setups.some(s => s.harness === 'openclaw') ? { openclaw: { ...OPENCLAW_TURN, top_gate: BARS.topGate } } : {}) }, gstack_mode: spec.gstackMode,
     ...(setups.some(s => s.crowded) ? { distractors: spec.distractors } : {}),
   };
   writeFileSync(join(out, 'results.json'), JSON.stringify({ receipt, setups: report, with_sets: extraSets && (withSets || withSetsError) ? { sets: extraSets, gates: 'nothing', ...(withSetsError ? { error: withSetsError } : { setups: withSets }) } : null }, null, 2) + '\n');

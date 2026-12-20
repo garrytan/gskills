@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test';
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { regression } from '../../bench/lib/bars.ts';
+import { labelChange, regression } from '../../bench/lib/bars.ts';
 import { previousWasCounted } from '../../bench/run.ts';
 import { loadRows } from '../../bench/lib/rows.ts';
 
@@ -29,36 +29,91 @@ test('the recount of the committed runs gives the numbers the main README publis
   expect(section).toContain('flips the result of at most ' + flipped + ' requests of one kind');
 });
 
+function stageBenchTree(dir: string): void {
+  const benchDst = join(dir, 'bench');
+  mkdirSync(benchDst, { recursive: true });
+  for (const name of readdirSync(join(ROOT, 'bench'))) {
+    const src = join(ROOT, 'bench', name);
+    const dst = join(benchDst, name);
+    if (name === 'results' || name === 'suites') symlinkSync(src, dst, 'dir');
+    else cpSync(src, dst, { recursive: true });
+  }
+  cpSync(join(ROOT, 'coverage'), join(dir, 'coverage'), { recursive: true });
+}
+
 test('a catalog that moved after pub-1 skips its re-scoring instead of failing the recount', () => {
   const dir = mkdtempSync(join(tmpdir(), 'recount-'));
-  cpSync(join(ROOT, 'bench'), join(dir, 'bench'), { recursive: true });
-  cpSync(join(ROOT, 'coverage'), join(dir, 'coverage'), { recursive: true });
-  const sets = JSON.parse(readFileSync(join(ROOT, 'sets.json'), 'utf8'));
-  sets.sets.default.skills.push('a-skill-added-later');
-  writeFileSync(join(dir, 'sets.json'), JSON.stringify(sets));
-  const run = Bun.spawnSync(['bun', join(dir, 'bench', 'recount.ts')], { cwd: dir });
-  expect(run.exitCode).toBe(0);
-  expect(run.stdout.toString()).toContain('Amendment 5, item 4: not re-scored');
+  try {
+    stageBenchTree(dir);
+    const sets = JSON.parse(readFileSync(join(ROOT, 'sets.json'), 'utf8'));
+    sets.sets.default.skills.push('a-skill-added-later');
+    writeFileSync(join(dir, 'sets.json'), JSON.stringify(sets));
+    const run = Bun.spawnSync(['bun', join(dir, 'bench', 'recount.ts')], { cwd: dir });
+    expect(run.exitCode).toBe(0);
+    expect(run.stdout.toString()).toContain('Amendment 5, item 4: not re-scored');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('labelChange preserves missing-alternates check, order-independence, and duplicate-insensitivity', () => {
+  const row = (overrides: Record<string, unknown> = {}) => ({
+    id: 'r1',
+    half: 'heldout',
+    source: 'skill-text',
+    expected: 'a',
+    accepted: ['a'],
+    block: true,
+    suggested: ['a'],
+    block_reason: null,
+    block_tokens: 10,
+    kind: 'skill',
+    hit: true,
+    rank: 1,
+    ...overrides,
+  }) as any;
+  // Safeguard 1: undefined/missing accepted checked strictly BEFORE identical-reference shortcut
+  expect(labelChange(row({ accepted: undefined }), row({ accepted: undefined }))).toBe('accepted alternates unknown');
+  expect(labelChange(row({ accepted: undefined }), row({ accepted: ['a'] }))).toBe('accepted alternates unknown');
+  expect(labelChange(row({ accepted: ['a'] }), row({ accepted: undefined }))).toBe('accepted alternates unknown');
+  // Identical reference fast path (when defined)
+  const shared = ['a', 'b'];
+  expect(labelChange(row({ accepted: shared }), row({ accepted: shared }))).toBeNull();
+  // Empty and 1-element fast paths
+  expect(labelChange(row({ expected: null, kind: 'no-skill', accepted: [] }), row({ expected: null, kind: 'no-skill', accepted: [] }))).toBeNull();
+  expect(labelChange(row({ accepted: ['a'] }), row({ accepted: ['a'] }))).toBeNull();
+  expect(labelChange(row({ accepted: ['a'] }), row({ accepted: ['b'] }))).toBe('accepted alternates changed');
+  // Safeguard 2: order-independent & duplicate-insensitive for distinct multi-element arrays
+  expect(labelChange(row({ accepted: ['b', 'a'] }), row({ accepted: ['a', 'b'] }))).toBeNull();
+  expect(labelChange(row({ accepted: ['a', 'b', 'a'] }), row({ accepted: ['b', 'a'] }))).toBeNull();
+  expect(labelChange(row({ accepted: ['a', 'a'] }), row({ accepted: ['a'] }))).toBeNull();
+  expect(labelChange(row({ accepted: ['a', 'b'] }), row({ accepted: ['a', 'c'] }))).toBe('accepted alternates changed');
+  expect(labelChange(row({ kind: 'no-skill' }), row({ kind: 'skill' }))).toBe('kind changed');
+  expect(labelChange(row({ expected: 'b' }), row({ expected: 'a' }))).toBe('expected skill changed');
 });
 
 test('every committed full run can be the --previous run of a later counted run', () => {
-  const labels = new Map(loadRows(rowFiles()).map(r => [r.id, r]));
+  const EMPTY: string[] = [];
+  const acceptedById = new Map<string, string[]>();
+  for (const r of loadRows(rowFiles())) {
+    acceptedById.set(r.id, r.expected_skill === null ? EMPTY : [r.expected_skill, ...(r.ambiguous_with ?? [])]);
+  }
   const results = join(ROOT, 'bench', 'results');
   let checked = 0;
   for (const run of readdirSync(results)) {
     for (const f of readdirSync(join(results, run)).filter(x => /^rows-.+\.jsonl$/.test(x))) {
       const rows = readFileSync(join(results, run, f), 'utf8').trim().split('\n').map(l => JSON.parse(l));
+      let heldCount = 0;
       for (const r of rows) {
-        const label = labels.get(r.id);
-        r.accepted = !label || label.expected_skill === null ? [] : [label.expected_skill, ...(label.ambiguous_with ?? [])];
+        r.accepted = acceptedById.get(r.id) ?? EMPTY;
+        if (r.kind === 'skill' || r.kind === 'no-skill') heldCount++;
       }
-      const held = rows.filter(r => r.kind === 'skill' || r.kind === 'no-skill');
       const reg = regression(rows, rows);
-      expect({ run, f, paired: reg.skill.n + reg.noSkill.n }).toEqual({ run, f, paired: held.length });
+      expect({ run, f, paired: reg.skill.n + reg.noSkill.n }).toEqual({ run, f, paired: heldCount });
       checked++;
     }
   }
-  expect(checked).toBe(2750);
+  expect(checked).toBe(2810);
 });
 
 test('gate-excluded picker runs are rejected as --previous runs while plain checkpoint and router-v4 bridge runs are accepted', () => {
@@ -152,6 +207,16 @@ test('gate-excluded picker runs are rejected as --previous runs while plain chec
   expect(previousWasCounted(join(ROOT, 'bench', 'results', 'v4-gate-bridge-42-all-sets'))).toBe(true);
   expect(previousWasCounted(join(ROOT, 'bench', 'results', 'v4-gate-bridge-43'))).toBe(true);
   expect(previousWasCounted(join(ROOT, 'bench', 'results', 'v4-gate-bridge-43-all-sets'))).toBe(true);
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'v4-gate-bridge-44'))).toBe(true);
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'v4-gate-bridge-44-all-sets'))).toBe(true);
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'v4-gate-bridge-45'))).toBe(true);
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'v4-gate-bridge-45-all-sets'))).toBe(true);
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'v4-gate-bridge-46'))).toBe(true);
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'v4-gate-bridge-46-all-sets'))).toBe(true);
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'v4-gate-bridge-47'))).toBe(true);
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'v4-gate-bridge-47-all-sets'))).toBe(true);
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'v4-gate-bridge-48'))).toBe(true);
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'v4-gate-bridge-48-all-sets'))).toBe(true);
   expect(previousWasCounted(join(ROOT, 'bench', 'results', 'enrichment-privacy-fields-v4'))).toBe(true);
   expect(previousWasCounted(join(ROOT, 'bench', 'results', 'enrichment-privacy-fields-v4-all-sets'))).toBe(true);
   expect(previousWasCounted(join(ROOT, 'bench', 'results', 'edit-video-frames-v4'))).toBe(true);
@@ -249,8 +314,7 @@ test('gate-excluded picker runs are rejected as --previous runs while plain chec
 test('Amendment 22 reset recount pairs recorded ids directly even when later row edits remove a held-out row', () => {
   const dir = mkdtempSync(join(tmpdir(), 'recount-a22-'));
   try {
-    cpSync(join(ROOT, 'bench'), join(dir, 'bench'), { recursive: true });
-    cpSync(join(ROOT, 'coverage'), join(dir, 'coverage'), { recursive: true });
+    stageBenchTree(dir);
     cpSync(join(ROOT, 'sets.json'), join(dir, 'sets.json'));
     const targetId = 'g-ingest-6';
     const scoredRow = readFileSync(join(dir, 'bench', 'results', 'recopy-781', 'rows-claude-code.jsonl'), 'utf8')

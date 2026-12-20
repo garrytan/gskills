@@ -1,0 +1,329 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/garrytan/gskills/blob/main/docs/schemas/ghw-gates.v1.json",
+  "title": "gskills Hardware Math Gate Registry and ghw.witness.v1 Contract",
+  "description": "Bundled zero-collision check_profile.gate_ids registry, CLI invocation contract, exit-code translation table, and strict Draft 2020-12 schema for ghw.witness.v1.",
+  "schema_version": 1,
+  "min_ghw_version": "0.2.0",
+  "cli": {
+    "command": "ghw gate --check <gate_id> [--input <path|->] --json",
+    "mutually_exclusive_flags": [
+      "--instance",
+      "--steps",
+      "--pcb",
+      "--sch",
+      "--with-sim",
+      "--version"
+    ],
+    "omit_input_behavior": "Emits valid ghw.witness.v1 with status='incomplete' and exits 2 without reading stdin; gskills maps this to exit 4 (GSKILLS_GHW_INCOMPLETE).",
+    "bad_input_behavior": "Missing file or invalid JSON under --input writes empty stdout, error JSON on stderr, and exits 2; gskills maps this to exit 2.",
+    "upgrade_safety": "Tolerate plain-text stderr on pre-CLI exit 2; treat ghw absent, ghw < 0.2.0, or missing --check support as exit 4 (unavailable -> inline manual Python/Node fallback) instead of hard exit 2; fail closed with exit 1 on any (exit_code, witness.status, check_id) mismatch."
+  },
+  "exit_codes": {
+    "ghw_0_pass": {
+      "ghw_exit": 0,
+      "witness_status": "pass",
+      "gskills_exit": 0,
+      "code": "OK",
+      "meaning": "Deterministic check passed."
+    },
+    "ghw_1_fail": {
+      "ghw_exit": 1,
+      "witness_status": "fail",
+      "gskills_exit": 5,
+      "code": "GSKILLS_GHW_FINDINGS",
+      "meaning": "Deterministic check produced a valid fail witness with concrete margin/safety findings."
+    },
+    "ghw_2_incomplete": {
+      "ghw_exit": 2,
+      "witness_status": "incomplete",
+      "gskills_exit": 4,
+      "code": "GSKILLS_GHW_INCOMPLETE",
+      "meaning": "Check requires additional geometry, load, or boundary inputs listed in missing_inputs."
+    },
+    "ghw_unavailable": {
+      "ghw_exit": null,
+      "witness_status": null,
+      "gskills_exit": 4,
+      "code": "GSKILLS_GHW_UNAVAILABLE",
+      "meaning": "ghw binary absent, version < 0.2.0, or --check unsupported; run inline manual Python/Node fallback."
+    },
+    "ghw_2_usage": {
+      "ghw_exit": 2,
+      "witness_status": null,
+      "gskills_exit": 2,
+      "code": "GSKILLS_GHW_USAGE",
+      "meaning": "Invalid --input file/JSON or invalid invocation with non-witness stderr."
+    },
+    "ghw_1_mismatch_or_crash": {
+      "ghw_exit": 1,
+      "witness_status": null,
+      "gskills_exit": 1,
+      "code": "GSKILLS_GHW_WITNESS_MISMATCH",
+      "meaning": "Fail-closed error on non-witness crash or (exit_code, witness.status, check_id) mismatch."
+    }
+  },
+  "gates": {
+    "statics.equilibrium": {
+      "skill": "mech-statics-stability",
+      "summary": "Rigid-body 2D/3D force and moment static equilibrium and unilateral contact check.",
+      "units": "SI"
+    },
+    "stability.tipping": {
+      "skill": "mech-statics-stability",
+      "summary": "Support-polygon center-of-gravity overturning stability margin under eccentric loading.",
+      "units": "SI"
+    },
+    "kinematics.sweep": {
+      "skill": "mech-kinematics-constraints",
+      "summary": "Exact trigonometric linkage and hinge motion-sweep closure and dead-center check.",
+      "units": "SI"
+    },
+    "kinematics.constraints": {
+      "skill": "mech-kinematics-constraints",
+      "summary": "Grübler-Kutzbach mobility (DOF) and exact-constraint versus over-constrained binding check.",
+      "units": "SI"
+    },
+    "safety.pinch_clearance": {
+      "skill": "mech-human-safety-hazards",
+      "summary": "Human finger/limb pinch, shear, and crush clearance check across full motion travel.",
+      "units": "SI"
+    },
+    "safety.latch_stop": {
+      "skill": "mech-human-safety-hazards",
+      "summary": "Positive mechanical hard-stop, undercut geometry, and latch back-drive resistance check.",
+      "units": "SI"
+    },
+    "fea.bc_sanity": {
+      "skill": "shigley-structural-fea",
+      "summary": "Finite element boundary-condition rigid-body-mode, over-constraint, and contact sanity check.",
+      "units": "SI"
+    },
+    "fea.mesh_convergence": {
+      "skill": "shigley-structural-fea",
+      "summary": "Finite element element-order, through-thickness refinement, and stress convergence check.",
+      "units": "SI"
+    }
+  },
+  "witness_schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "ghw.witness.v1",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "schema",
+      "ghw_version",
+      "check_id",
+      "status",
+      "code",
+      "margins",
+      "missing_inputs",
+      "units",
+      "summary",
+      "fix",
+      "recovery",
+      "side_effects",
+      "retries_safe"
+    ],
+    "properties": {
+      "schema": {
+        "const": "ghw.witness.v1"
+      },
+      "ghw_version": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "check_id": {
+        "type": "string",
+        "enum": [
+          "statics.equilibrium",
+          "stability.tipping",
+          "kinematics.sweep",
+          "kinematics.constraints",
+          "safety.pinch_clearance",
+          "safety.latch_stop",
+          "fea.bc_sanity",
+          "fea.mesh_convergence"
+        ]
+      },
+      "status": {
+        "type": "string",
+        "enum": [
+          "pass",
+          "fail",
+          "incomplete"
+        ]
+      },
+      "code": {
+        "type": "string",
+        "pattern": "^[A-Z0-9_]+$"
+      },
+      "margins": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "value",
+            "limit",
+            "margin",
+            "unit",
+            "comparison",
+            "passed"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "value": {
+              "type": "number"
+            },
+            "limit": {
+              "type": "number"
+            },
+            "margin": {
+              "type": "number"
+            },
+            "unit": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32
+            },
+            "comparison": {
+              "type": "string",
+              "enum": [
+                ">=",
+                "<=",
+                "=="
+              ]
+            },
+            "passed": {
+              "type": "boolean"
+            }
+          }
+        }
+      },
+      "missing_inputs": {
+        "type": "array",
+        "uniqueItems": true,
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "units": {
+        "const": "SI"
+      },
+      "summary": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 512
+      },
+      "fix": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 512
+      },
+      "recovery": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 512
+      },
+      "side_effects": {
+        "const": "none"
+      },
+      "retries_safe": {
+        "type": "integer",
+        "const": 1
+      }
+    },
+    "allOf": [
+      {
+        "if": {
+          "properties": {
+            "status": {
+              "const": "pass"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        "then": {
+          "properties": {
+            "code": {
+              "const": "OK"
+            },
+            "missing_inputs": {
+              "maxItems": 0
+            },
+            "fix": {
+              "type": "null"
+            },
+            "recovery": {
+              "type": "null"
+            }
+          }
+        }
+      },
+      {
+        "if": {
+          "properties": {
+            "status": {
+              "const": "fail"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        "then": {
+          "properties": {
+            "missing_inputs": {
+              "maxItems": 0
+            },
+            "fix": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      },
+      {
+        "if": {
+          "properties": {
+            "status": {
+              "const": "incomplete"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        "then": {
+          "properties": {
+            "missing_inputs": {
+              "minItems": 1
+            },
+            "recovery": {
+              "type": "string",
+              "minLength": 1
+            },
+            "margins": {
+              "maxItems": 0
+            }
+          }
+        }
+      }
+    ]
+  }
+}

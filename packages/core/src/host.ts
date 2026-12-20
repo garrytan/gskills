@@ -1,4 +1,5 @@
 import { isAbsolute, join, normalize } from 'node:path';
+import type { OptInSetsDescriptor } from './resolver/applicability.js';
 import type { LaneHarness } from './resolver/hook-lane.js';
 import type { SourceRead } from './resolver/sources.js';
 import type { canonicalLookup, priceAtPromptSize } from './util/model-pricing.js';
@@ -33,8 +34,23 @@ export interface HostShadowedReason {
   readonly harness?: string;
 }
 
+export interface BundledSkillsTrust {
+  /** Verified realpath roots of installed bundled gskills skills (never user/project/followed dirs). */
+  readonly roots?: readonly string[];
+  /** Optional map of skill slug -> verified SKILL.md SHA-256 (or distribution manifest digest) required when validating --dir bundled skills. */
+  readonly skillSha256?: Readonly<Record<string, string>>;
+}
+
 export interface HostRuntimeData {
   readonly bundledContentHash?: string;
+  /** Explicit allowlist verifying which --dir skills are bundled gskills skills allowed to declare check_profile (never falls back to local:<catalog>). */
+  readonly bundledSkillsTrust?: BundledSkillsTrust;
+  /** Optional bundled read-only opt-in set descriptor (opt-in-sets.json) for owner-gated dead-end discovery hints. */
+  readonly optInSetsDescriptor?: OptInSetsDescriptor | null;
+  /** Set names already installed in this home (used to suppress hints for already-installed sets). */
+  readonly installedSets?: readonly string[];
+  /** Optional formatted install/preview commands per opt-in set (computed via inspectSkillAvailability/homeCommand; absent when skipDeadEndSetAdd applies). */
+  readonly optInSetCommands?: Readonly<Record<string, { command: string; previewCommand?: string }>>;
   readonly hostId: string;
   readonly hermesActivationObservable?: boolean;
   readonly hermesPathRouted?: boolean;

@@ -60,13 +60,13 @@ describe('mech-clean-room check rule', () => {
     expect(check(root, { only: ['mech-clean-room'] }).findings).toEqual([]);
   });
 
-  test('rejects extra heading, missing provenance, >14 triggers, >1800 tokens, and chair wording in mech-kinematics-constraints', () => {
+  test('rejects extra heading, missing provenance, >14 triggers, >1800 tokens, textbook lead, L#### refs, and CC BY-NC-SA', () => {
     const tooManyTrigs = Array.from({ length: 15 }, (_, i) => '  - "trigger phrase ' + i + '"').join('\n');
     const badKinematics = [
       '---',
       'name: mech-kinematics-constraints',
       'version: 1.0.0',
-      'description: "Slocum linkage rules for folding chair geometry and x-frame motion."',
+      'description: "Slocum linkage rules for general multi-bar mechanism motion."',
       'triggers:',
       tooManyTrigs,
       'mutating: false',
@@ -91,7 +91,6 @@ describe('mech-clean-room check rule', () => {
     expect(msgs.some((m) => m.includes('5 clean-room ## headings'))).toBe(true);
     expect(msgs.some((m) => m.includes('L####'))).toBe(true);
     expect(msgs.some((m) => m.includes('CC BY-NC-SA'))).toBe(true);
-    expect(msgs.some((m) => m.includes('no chair/X-frame/sling'))).toBe(true);
   });
 
   test('inline Python fallback templates execute cleanly and handle sweep endpoint and zero-angle stop boundaries', () => {

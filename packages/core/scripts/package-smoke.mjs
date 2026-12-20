@@ -154,6 +154,7 @@ assert.equal(readJsonSource(JSON.stringify(skills)).skills.length, skills.length
 assert.equal(RESOLVER_FEATURES.includes('composes'), true);
 assert.equal(RESOLVER_FEATURES.includes('path_routed'), true);
 assert.equal(RESOLVER_FEATURES.includes('inproc_worker'), true);
+assert.equal(RESOLVER_FEATURES.includes('applicability_layer'), true);
 assert.equal(typeof createInprocResolverWorker, 'function');
 assert.equal(typeof readHookFields, 'function');
 assert.equal(HOOK_FIELD_CAP, 8192);
@@ -228,6 +229,7 @@ if (!compiled) {
   writeFileSync(join(v3Dir, 'index.bin'), v3Bin);
   const v3Rec = JSON.parse(readFileSync(join(v4Dir, 'receipt.json'), 'utf8'));
   v3Rec.catalog.name = 'books-v3';
+  delete v3Rec.catalog.applicability;
   v3Rec.ranker.version = 3;
   v3Rec.ranker.params.w.body = 0.35;
   v3Rec.index.size = v3Bin.length;

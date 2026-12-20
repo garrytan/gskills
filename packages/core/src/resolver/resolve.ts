@@ -57,13 +57,46 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { effectivePathRouted, type HostAdapters, type HostRuntimeData, type HostShadowedReason } from '../host.js';
-import { BLOCK_TOKEN_CAP, BLOCK_TOKENIZER, estimateTokens, HARNESSES, renderBlock, renderBlockGroups, suggestionLine, type BlockLine } from './block.js';
+import {
+  ACTIVE_TASK_MAX_TURNS,
+  ACTIVE_TASK_TTL_MS,
+  APPLICABILITY_SIDECAR_FILE,
+  classifyStandaloneAbstention,
+  classifyTaskLifecycleIntent,
+  evaluateCatalogDomainAndCommerceVeto,
+  evaluateSkillApplicability,
+  hasNonActionFraming,
+  extractSkillGuardrails,
+  extractTopicHashes,
+  extractTurnConstraints,
+  formatFailureModeReason,
+  hasTopicHashOverlap,
+  isAnaphoricContinuationAttempt,
+  isConstraintViolatingImperative,
+  isContextualAnaphoricFollowUp,
+  isStatusFollowUpQuestion,
+  isTransientInterruption,
+  MANDATORY_CHECK_RESURFACE_CAP,
+  manifestLabelForCheck,
+  matchOptInSetDescriptor,
+  openAndVerifyApplicabilitySidecar,
+  stripContrastiveNonActionClauses,
+  stripInlineWorkspacePaths,
+  wantsSkipChecks,
+  type ApplicabilityMode,
+  type ApplicabilitySidecar,
+  type ApplicabilityVeto,
+  type FailureModeMatch,
+  type MandatoryCheckRenderItem,
+  type SkillApplicabilityEntry,
+} from './applicability.js';
+import { BLOCK_TOKEN_CAP, BLOCK_TOKENIZER, estimateTokens, HARNESSES, OPENCLAW_MANDATORY_TOKEN_TARGET, renderActiveTaskContextBlock, renderBlock, renderBlockGroups, renderMandatoryChecksBlock, renderOptInSetHintBlock, suggestionLine, type BlockLine } from './block.js';
 import { catalogRebuildCommand, composeFixFor, expandComposedSkills, hasDiskComposesOnLegacyIndex, promoteComposingParents, type ComposeDiagnostic, type ComposeTurnReport } from './compose.js';
 import { isTrustedHostShadowedSkill } from './host-shadowed.js';
 import { evaluateLessonBoundary, loadRevocationStore, resolveEffectiveCatalogsWithVault, type CallerScope, type LessonBoundaryDecision, type RevocationSnapshot } from './lesson-policy.js';
 import type { BuildReceipt } from './build.js';
 import { bundledContentHash, bundledStaleness, canHostRebuild, hostVersionStale, pickerVersionMatches, dirFingerprintSlice, listCatalogs, readReceipt } from './catalog-files.js';
-import { readResolverSettings, type ResolverSettings, validateSessionTokenBudget } from './config.js';
+import { assertValidApplicabilitySettings, readResolverSettings, type ResolverSettings, validateSessionTokenBudget } from './config.js';
 import { formatCliPrefix, ResolverError, shellQuote } from './errors.js';
 import { appendDailyLogSync, RESOLVER_LOG } from './daily-log.js';
 import { ensureDir, writeFileAtomic } from './fsutil.js';
@@ -74,7 +107,7 @@ import { canonicalPluginSkillId, createDisabledClaudePluginChecker, displayPlugi
 import { NGRAM_FLOOR } from './ngram.js';
 import { assertCatalogName, catalogFile, logsDir } from './paths.js';
 import { extractSelectorCandidates, isAcknowledgement, mentionsSkillNormalized, rankIndex, reasonText, type CorpusStats, type RankResult } from './rank.js';
-import { commitSession, freshState, loadSession, sessionKey, type SessionState, type TurnDelta } from './session.js';
+import { actorDigest, commitSession, freshState, loadSession, sessionKey, type ActiveTaskState, type ActiveTaskStatus, type SessionState, type TurnDelta } from './session.js';
 import { PICKER_FULL_CATALOG_MAX, PICKER_SHORTLIST, pickSkills, routerTimeoutMs, type PickerSkill, type PickOutcome, type RouterFallbackCode } from './router.js';
 import { readBounded } from './fsutil.js';
 import { cosine, embedQuery, readCatalogVectors, RRF_K, turnEmbedder, vectorFloor, vectorsOutdated, VECTOR_DEADLINE_RESERVE_MS, VECTOR_WAIT_MS, type CatalogVectors, type EmbedSkipCode, type QueryOutcome } from './vectors.js';
@@ -485,6 +518,40 @@ export interface TurnInput {
   reset_session?: boolean;
   min_match_strength?: MatchStrength;
   top_gate?: number;
+  /** True when invoked by a scheduled timer/cron wake (NEVER auto-resumes paused or cancelled tasks). */
+  scheduled_resume?: boolean;
+  /** Optional explicit host lifecycle signal for the session's active task. */
+  task_lifecycle?: 'pause' | 'cancel' | 'retry';
+  /** Optional override for active-task TTL in milliseconds (bounded to SESSION_TTL_MS). */
+  active_task_ttl_ms?: number;
+  /** Optional actor/sender identifier when multiple users share one session (host opts.actorId takes precedence). */
+  actor_id?: string;
+}
+
+/** Structured active-task continuity report (advisory only — NEVER grants execution authority). */
+export interface ActiveTaskReport {
+  id: string;
+  catalog: string | null;
+  status: ActiveTaskStatus;
+  continuity_applied: boolean;
+  advisory_only: true;
+  grants_execution_authority: false;
+  read_confirmed: boolean;
+  guardrails?: string[];
+  /** Normalized non-PII turn-scoped user constraints carried forward (omitted when empty). */
+  constraints?: string[];
+  reason:
+    | 'established'
+    | 'refreshed'
+    | 'status_followup'
+    | 'contextual_followup'
+    | 'retry_continuity'
+    | 'paused'
+    | 'paused_no_auto_resume'
+    | 'cancelled'
+    | 'cancelled_no_auto_resume'
+    | 'expired'
+    | 'topic_switched';
 }
 
 export interface Suggestion {
@@ -506,7 +573,7 @@ export interface Suggestion {
 }
 export interface TurnError { code: string; message: string; fix: { suggestion: string; command?: string } }
 /** Why a block is empty; null when it has a suggestion. */
-export type BlockReason = 'ack' | 'no_match' | 'filtered' | 'weak_top_match' | 'deduped' | 'paced' | 'budget_exhausted' | 'shadow' | 'error';
+export type BlockReason = 'ack' | 'no_match' | 'filtered' | 'weak_top_match' | 'domain_abstained' | 'deduped' | 'paced' | 'budget_exhausted' | 'shadow' | 'error';
 /** Set when the model picker was on for the turn: who answered, with which model, how long it waited, its estimated cost, and why it did not answer. */
 export interface RouterReport { mode: 'picker'; answered_by: 'picker' | 'words'; model: string | null; ms: number; est_usd: number; fallback: { code: RouterFallbackCode } | null }
 /** Set when a catalog of the turn has skill vectors: whether the turn ranked with them, the embedder, how long it waited for the message's vector, and why it did without. */
@@ -519,7 +586,7 @@ export interface TurnOutput {
   index_hash: string | null;
   ranker: { id: string; version: number; variant: string | null; k: number };
   no_skill: boolean;
-  no_skill_reason: 'ack' | 'no_match' | null;
+  no_skill_reason: 'ack' | 'no_match' | 'domain_abstained' | null;
   budget_exhausted: boolean;
   block_reason: BlockReason | null;
   suggestions: Suggestion[];
@@ -532,7 +599,17 @@ export interface TurnOutput {
   router?: RouterReport;
   vectors?: VectorsReport;
   compose?: ComposeTurnReport;
-  meta: { timing_ms: number; index_age_s: number | null; index_stale: boolean };
+  /** Vetoed candidates when the applicability layer is on (omitted when empty or off). */
+  vetoes?: ApplicabilityVeto[];
+  /** Owner-gated opt-in set hint emitted on dead-end no_match / weak_top_match (omitted when absent). */
+  opt_in_hint?: { set: string; representative_skill: string; command: string; preview_command?: string };
+  /** Bounded active-task continuity & lifecycle state (advisory only; omitted when applicability is off or no task transition). */
+  active_task?: ActiveTaskReport;
+  /** Normalized non-PII turn-scoped user constraints active for this session turn (omitted when empty or off). */
+  active_constraints?: string[];
+  /** Advisory execution authority ceiling for this turn ('none' | 'inspect_only'; NEVER 'execute' or 'authorized'; omitted when off or unscoped). */
+  execution_authority?: 'none' | 'inspect_only';
+  meta: { timing_ms: number; index_age_s: number | null; index_stale: boolean; applicability_config_invalid?: string };
 }
 
 export interface ResolveOptions {
@@ -549,6 +626,8 @@ export interface ResolveOptions {
   pathRouted?: boolean;
   /** OpenClaw: 'others' for a turn outside the agent owner's own sessions. An `audience: owner` skill is never offered then, and a catalog built before audiences were recorded offers nothing until it is rebuilt. */
   audience?: 'owner' | 'others';
+  /** Trusted host-derived actor/sender id for shared-session user isolation (hashed before persisting; never leaks raw PII). */
+  actorId?: string;
   /** Trusted host-derived caller scope (from 0600 scope-bindings.json + auto-detected runtime_tags). Never accepted from TurnInput. */
   callerScope?: CallerScope;
   /** Optional pre-loaded or stat-cached revocation snapshot (supplied by warm CatalogHandle). */
@@ -573,6 +652,10 @@ export interface ResolveOptions {
   verifyDigest?: boolean;
   env?: NodeJS.ProcessEnv;
   now?: () => number;
+  /** Explicit CLI/caller override for applicability_layer ("on" | "off"); highest precedence. */
+  applicabilityLayer?: ApplicabilityMode | string;
+  /** Host-authenticated gate for owner-only opt-in set discovery hints (defaults to true for owner, false for others). */
+  allowOptInHint?: boolean;
   /** Test/fault-injection hook invoked before expanding each composable primary. */
   beforeExpandCompose?: (primaryId: string) => void;
 }
@@ -591,6 +674,9 @@ export interface Explain {
   session: { turn: number; spent: number; budget: number; remaining: number } | null;
   /** With skill vectors in the turn: the target's cosine with the message and its catalog's floor. `rank` and `score` stay the word ranking's. */
   vector?: { cosine: number; floor: number };
+  /** Applicability verdict when the target was vetoed or matched a failure mode. */
+  veto?: ApplicabilityVeto;
+  failure_mode?: { id: string; invariant: string; matched: string[] };
 }
 
 export interface ResolveResult {
@@ -622,7 +708,7 @@ export function capUtf8(s: string, max: number): string {
 export function normalizeTurnInput(raw: unknown): Required<Pick<TurnInput, 'message' | 'top_k' | 'exclude' | 'shadow' | 'reset_session'>> & TurnInput {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw invalid('The turn input must be a JSON object.', 'Send {"message": "..."} (see docs/schemas/skill-resolver.v1.turn-input.json).');
   const o = raw as Record<string, unknown>;
-  const known = new Set(['message', 'previous_user_message', 'session_id', 'harness', 'top_k', 'exclude', 'shadow', 'expected_catalog_hash', 'reset_session', 'min_match_strength', 'top_gate']);
+  const known = new Set(['message', 'previous_user_message', 'session_id', 'harness', 'top_k', 'exclude', 'shadow', 'expected_catalog_hash', 'reset_session', 'min_match_strength', 'top_gate', 'scheduled_resume', 'task_lifecycle', 'active_task_ttl_ms', 'actor_id']);
   const extra = Object.keys(o).find(k => !known.has(k));
   if (extra) throw invalid(`Unknown turn input field "${extra}".`, 'Use only the fields in docs/schemas/skill-resolver.v1.turn-input.json.');
   if (typeof o.message !== 'string') throw invalid('message is required and must be a string.', 'Send the user message as "message".');
@@ -636,6 +722,10 @@ export function normalizeTurnInput(raw: unknown): Required<Pick<TurnInput, 'mess
   if (o.min_match_strength !== undefined && !(MATCH_STRENGTHS as readonly unknown[]).includes(o.min_match_strength)) throw invalid(`min_match_strength must be one of ${MATCH_STRENGTHS.join(', ')}.`, 'Omit it to keep every match, or pass description to drop body-only matches.');
   if (o.top_gate !== undefined && (typeof o.top_gate !== 'number' || !Number.isFinite(o.top_gate) || o.top_gate < 0 || o.top_gate > TOP_GATE_MAX)) throw invalid(`top_gate must be a number from 0 to ${TOP_GATE_MAX}.`, 'Omit it for the default gate, or pass 0 to turn the gate off.');
   if (o.expected_catalog_hash !== undefined && (typeof o.expected_catalog_hash !== 'string' || !/^[0-9a-f]{64}$/.test(o.expected_catalog_hash))) throw invalid('expected_catalog_hash must be a sha256 hex string.', 'Pass the catalog_hash from the build receipt.');
+  if (o.scheduled_resume !== undefined && typeof o.scheduled_resume !== 'boolean') throw invalid('scheduled_resume must be a boolean.', 'Pass true or false.');
+  if (o.actor_id !== undefined && (typeof o.actor_id !== 'string' || o.actor_id.length > 256)) throw invalid('actor_id must be a string up to 256 characters.', 'Pass the host actor/sender identifier or omit it.');
+  if (o.task_lifecycle !== undefined && o.task_lifecycle !== 'pause' && o.task_lifecycle !== 'cancel' && o.task_lifecycle !== 'retry') throw invalid('task_lifecycle must be pause, cancel, or retry.', 'Omit it or pass pause, cancel, or retry.');
+  if (o.active_task_ttl_ms !== undefined && (typeof o.active_task_ttl_ms !== 'number' || !Number.isFinite(o.active_task_ttl_ms) || o.active_task_ttl_ms <= 0)) throw invalid('active_task_ttl_ms must be a positive number of milliseconds.', 'Omit it for the 30-minute default.');
   return {
     message: capUtf8(o.message, MESSAGE_CAP_BYTES),
     ...(typeof o.previous_user_message === 'string' ? { previous_user_message: capUtf8(o.previous_user_message, MESSAGE_CAP_BYTES) } : {}),
@@ -645,6 +735,10 @@ export function normalizeTurnInput(raw: unknown): Required<Pick<TurnInput, 'mess
     exclude: (o.exclude as string[] | undefined) ?? [],
     shadow: o.shadow === true,
     reset_session: o.reset_session === true,
+    ...(o.scheduled_resume === true ? { scheduled_resume: true } : {}),
+    ...(o.task_lifecycle !== undefined ? { task_lifecycle: o.task_lifecycle as 'pause' | 'cancel' | 'retry' } : {}),
+    ...(o.active_task_ttl_ms !== undefined ? { active_task_ttl_ms: o.active_task_ttl_ms as number } : {}),
+    ...(typeof o.actor_id === 'string' && o.actor_id.trim() ? { actor_id: o.actor_id.trim().slice(0, 256) } : {}),
     ...(o.expected_catalog_hash !== undefined ? { expected_catalog_hash: o.expected_catalog_hash as string } : {}),
     ...(o.min_match_strength !== undefined ? { min_match_strength: o.min_match_strength as MatchStrength } : {}),
     ...(o.top_gate === undefined ? { top_gate: TOP_GATE_DEFAULT } : o.top_gate ? { top_gate: o.top_gate as number } : {}),
@@ -652,12 +746,12 @@ export function normalizeTurnInput(raw: unknown): Required<Pick<TurnInput, 'mess
 }
 
 /** A catalog's receipt and open index: what a turn reads once per catalog, and what a warm handle keeps between turns. */
-export interface OpenedCatalog { name: string; receipt: BuildReceipt; ix: IndexReader; publishing: boolean }
+export interface OpenedCatalog { name: string; receipt: BuildReceipt; ix: IndexReader; publishing: boolean; applicability?: ApplicabilitySidecar | null }
 interface Loaded extends OpenedCatalog { stale: string | null }
 
 /** Where a turn gets its settings and catalogs: the cold path reads them every turn, a warm handle (handle.ts) keeps them. */
 export interface TurnSource {
-  settings(home: string, env?: NodeJS.ProcessEnv, harness?: string, composeHarness?: string): ResolverSettings;
+  settings(home: string, env?: NodeJS.ProcessEnv, harness?: string, composeHarness?: string, cliApplicability?: unknown): ResolverSettings;
   open(home: string, name: string, prefix?: readonly string[]): OpenedCatalog;
   /** Called once per turn with every catalog it opened. */
   done(opened: OpenedCatalog[]): void;
@@ -721,19 +815,71 @@ export function openCatalogIndex(home: string, name: string, prefix?: readonly s
   return { name, receipt, ix, publishing };
 }
 
-/** Verify an opened catalog's index.bin bytes match receipt.index.index_hash (no second-path TOCTOU). */
-function verifyOpenedCatalogDigest(home: string, entry: OpenedCatalog, prefix?: readonly string[], check?: () => void): void {
+/** Load & verify skills-applicability.json fd-pinned (O_NOFOLLOW) against receipt.catalog.applicability. */
+function loadAndVerifySidecar(home: string, entry: OpenedCatalog, prefix?: readonly string[]): void {
+  const appMeta = entry.receipt.catalog.applicability;
+  if (appMeta === undefined) {
+    entry.applicability = null;
+    return;
+  }
+  if (entry.applicability && entry.applicability.catalog_hash === entry.receipt.catalog.catalog_hash) {
+    return;
+  }
+  const sidecarPath = catalogFile(home, entry.name, APPLICABILITY_SIDECAR_FILE);
+  try {
+    const opened = openAndVerifyApplicabilitySidecar(
+      sidecarPath,
+      appMeta,
+      entry.receipt.catalog.catalog_hash,
+      { catalog: entry.name, fixArgv: entry.receipt.build?.rebuild_argv ?? undefined, prefix },
+    );
+    entry.applicability = opened.sidecar;
+  } catch (err) {
+    // Handle mid-publish race cleanly just like index.bin.
+    const again = readReceipt(home, entry.name);
+    if (again && again.catalog.applicability && again.catalog.applicability.sha256 !== appMeta.sha256) {
+      entry.receipt = again;
+      try {
+        const retried = openAndVerifyApplicabilitySidecar(
+          sidecarPath,
+          again.catalog.applicability,
+          again.catalog.catalog_hash,
+          { catalog: entry.name, fixArgv: again.build?.rebuild_argv ?? undefined, prefix },
+        );
+        entry.applicability = retried.sidecar;
+        entry.publishing = false;
+        return;
+      } catch {
+        entry.publishing = true;
+        entry.applicability = null;
+        return;
+      }
+    }
+    if (entry.publishing) {
+      entry.applicability = null;
+      return;
+    }
+    throw err;
+  }
+}
+
+/** Verify an opened catalog's index.bin (and applicability sidecar when active) match receipt.json (no second-path TOCTOU). */
+function verifyOpenedCatalogDigest(home: string, entry: OpenedCatalog, prefix?: readonly string[], check?: () => void, verifySidecar = true): void {
   const { size, sha256: actual } = entry.ix.fileDigest(check);
   const matches = (r: BuildReceipt | null): boolean =>
     Boolean(r && typeof r.index?.index_hash === 'string' && SHA256_HEX_RE.test(r.index.index_hash)
       && r.index.index_hash.toLowerCase() === actual
       && r.index.size === size
       && r.ranker?.version === entry.ix.header.ranker.version);
-  if (matches(entry.receipt)) return;
+  if (matches(entry.receipt)) {
+    if (verifySidecar) loadAndVerifySidecar(home, entry, prefix);
+    return;
+  }
   const again = readReceipt(home, entry.name);
   if (again && matches(again)) {
     entry.receipt = again;
     entry.publishing = false;
+    if (verifySidecar) loadAndVerifySidecar(home, entry, prefix);
     return;
   }
   const prevHash = typeof entry.receipt.index?.index_hash === 'string' ? entry.receipt.index.index_hash.toLowerCase() : '';
@@ -763,6 +909,7 @@ async function turnStaleness(home: string, c: OpenedCatalog, now: number, autoRe
   const { name, receipt } = c;
   let stale: string | null = c.publishing ? 'publishing' : null;
   if (!stale && receipt.ranker.version < RANKER_VERSION && canHostRebuild(receipt, opts.runtime)) stale = 'ranker_changed';
+  if (!stale && receipt.catalog.applicability === undefined && canHostRebuild(receipt, opts.runtime)) stale = 'applicability_missing';
   if (!stale && receipt.ranker.tokenizer!==TOKENIZER_ID) stale='tokenizer_changed';
   if (!stale && !pickerVersionMatches(home,name,receipt)) stale='picker_prompt_changed';
   if (!stale && hostVersionStale(receipt, opts.runtime)) stale='gbrain_version_changed';
@@ -948,7 +1095,24 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     if (performance.now() - t0 > opts.deadlineMs!) throw new ResolverError('skill_resolve_timeout', `The resolver ran past its ${opts.deadlineMs} ms deadline; nothing was committed.`, { suggestion: `The turn proceeds without a block; check the index size with ${cli}skills index status.` });
   };
   const routerScope = opts.router === 'openclaw' ? 'openclaw' : undefined;
-  const settings = source.settings(opts.runtime.paths.configFile, opts.env, routerScope, input.harness);
+  const settings = source.settings(opts.runtime.paths.configFile, opts.env, routerScope, input.harness, opts.applicabilityLayer);
+  if (settings.applicability.invalid !== null) {
+    if (!opts.failOpen) {
+      assertValidApplicabilitySettings(settings.applicability);
+    } else {
+      // Live hook fail-open degradation: fall back safely to v4-only and log skill_resolver_config_invalid.
+      try {
+        const dir = logsDir(home);
+        ensureDir(dir);
+        appendDailyLogSync(
+          dir,
+          RESOLVER_LOG,
+          `${JSON.stringify({ at: new Date(now).toISOString(), code: 'skill_resolver_config_invalid', message: settings.applicability.invalid, fallback: 'v4_only' })}\n`,
+        );
+      } catch { /* logging never fails a turn */ }
+    }
+  }
+  const appActive = settings.applicability.mode === 'on' && settings.applicability.invalid === null;
   const budget = opts.sessionTokenBudget === undefined ? settings.sessionTokenBudget : validateSessionTokenBudget(opts.sessionTokenBudget, 'sessionTokenBudget');
   const baseNames = opts.catalogs?.length ? [...new Set(opts.catalogs.map(assertCatalogName))] : defaultCatalogs(home, opts.runtime.rebuildCommandPrefix);
   const names = input.expected_catalog_hash !== undefined ? baseNames : resolveEffectiveCatalogsWithVault(home, baseNames, opts.callerScope);
@@ -968,7 +1132,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         const allowReopenRetry = Boolean(opts.verifyDigest && input.expected_catalog_hash === undefined);
         let needsReopen = false;
         try {
-          verifyOpenedCatalogDigest(home, l, opts.runtime.rebuildCommandPrefix, check);
+          verifyOpenedCatalogDigest(home, l, opts.runtime.rebuildCommandPrefix, check, appActive);
           if (allowReopenRetry && l.publishing) needsReopen = true;
         } catch (err) {
           if (allowReopenRetry && err instanceof ResolverError && err.code === 'skill_index_incompatible' && err.context?.reason === 'corrupt') {
@@ -984,7 +1148,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           check();
           l = { ...source.open(home, n, opts.runtime.rebuildCommandPrefix), stale: null };
           loaded.push(l);
-          verifyOpenedCatalogDigest(home, l, opts.runtime.rebuildCommandPrefix, check);
+          verifyOpenedCatalogDigest(home, l, opts.runtime.rebuildCommandPrefix, check, appActive);
           if (l.publishing) {
             const lFix = l.receipt.build?.rebuild_argv ?? undefined;
             const lHint = !lFix && l.receipt.catalog?.source?.kind === 'json' && l.receipt.catalog.source.stdin === true
@@ -1001,6 +1165,9 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           }
         }
       }
+      if (appActive && !mustVerifyDigest) {
+        loadAndVerifySidecar(home, l, opts.runtime.rebuildCommandPrefix);
+      }
       l.stale = await turnStaleness(home, l, now, settings.autoRebuild && !opts.offline, opts, want);
       check();
     }
@@ -1016,7 +1183,12 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         { suggestion: `Retry once the index publish completes, or rebuild the catalog from the current skill list (an adapter passes its new snapshot to ${cli}skills index build --from-json -).` }, { catalog, catalog_hash: catalogHash });
     }
     const oldest = Math.min(...loaded.map(l => Date.parse(l.receipt.build.built_at)));
-    const meta = { timing_ms: 0, index_age_s: Number.isFinite(oldest) ? Math.max(0, Math.floor((now - oldest) / 1000)) : null, index_stale: loaded.some(l => l.stale !== null) };
+    const meta = {
+      timing_ms: 0,
+      index_age_s: Number.isFinite(oldest) ? Math.max(0, Math.floor((now - oldest) / 1000)) : null,
+      index_stale: loaded.some(l => l.stale !== null),
+      ...(settings.applicability.invalid ? { applicability_config_invalid: settings.applicability.invalid } : {}),
+    };
     const scope = input.shadow ? 'shadow' : 'on';
     const key = input.session_id ? sessionKey(scope, input.harness, input.session_id) : null;
     const state: SessionState = key && !input.reset_session ? loadSession(home, key) : freshState();
@@ -1029,11 +1201,37 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       ranker: { id: RANKER_ID, version: activeRankerVersion, variant, k: kEff }, meta, budget_exhausted: budget === 0 || state.spent >= budget,
     };
     let cacheReceipt: SessionState['picker_cache'];
-    const finish = (out: TurnOutput, delta: { tokens: number; suggested: string[]; resuggested: string[]; dep_suggested?: string[]; skipCommit?: boolean }, explain?: Explain): ResolveResult => {
+    const finish = (
+      out: TurnOutput,
+      delta: {
+        tokens: number;
+        suggested: string[];
+        resuggested: string[];
+        dep_suggested?: string[];
+        checks_surfaced?: Array<[string, string]>;
+        checks_resurfaced_inc?: number;
+        hinted_set?: string;
+        active_task?: ActiveTaskState | null;
+        skipCommit?: boolean;
+      },
+      explain?: Explain,
+    ): ResolveResult => {
       out.meta.timing_ms = round4(performance.now() - t0);
-      const { skipCommit, dep_suggested, ...baseDelta } = delta;
+      const { skipCommit, dep_suggested, checks_surfaced, checks_resurfaced_inc, hinted_set, active_task, ...baseDelta } = delta;
       const pending = key && !skipCommit
-        ? { key, delta: { ...baseDelta, ...(dep_suggested?.length ? { dep_suggested } : {}), reset: input.reset_session, ...(cacheReceipt ? { picker_cache: cacheReceipt } : {}) } }
+        ? {
+            key,
+            delta: {
+              ...baseDelta,
+              ...(dep_suggested?.length ? { dep_suggested } : {}),
+              ...(checks_surfaced?.length ? { checks_surfaced } : {}),
+              ...(checks_resurfaced_inc ? { checks_resurfaced_inc } : {}),
+              ...(hinted_set ? { hinted_set } : {}),
+              ...(active_task !== undefined ? { active_task, expected_active_task_rev: input.reset_session ? 0 : (state.active_task_rev ?? 0) } : {}),
+              reset: input.reset_session,
+              ...(cacheReceipt ? { picker_cache: cacheReceipt } : {}),
+            },
+          }
         : null;
       const commit = async () => (pending ? commitSession(home, pending.key, pending.delta) : false);
       if (!input.shadow) return { output: out, ...(explain ? { explain } : {}), commit, pending };
@@ -1051,10 +1249,270 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       return finish({ ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match' }, { tokens: 0, suggested: [], resuggested: [] });
     }
 
+    // Bounded active-task continuity, turn-scoped constraints & fail-closed lifecycle checks
+    // (strictly bypassed when applicability_layer === 'off').
+    const effectiveActorId = opts.actorId ?? opts.callerScope?.authority_id ?? input.actor_id;
+    const currentActorHash = appActive ? actorDigest(effectiveActorId) : undefined;
+    const currentAudience: 'owner' | 'others' = others ? 'others' : 'owner';
+    const rawActiveTask: ActiveTaskState | undefined = appActive && key ? state.active_task : undefined;
+    const activeTaskActorMismatch = Boolean(
+      rawActiveTask && (
+        (rawActiveTask.audience === 'owner' && others)
+        || (rawActiveTask.actor_hash !== undefined && currentActorHash !== rawActiveTask.actor_hash)
+        || (rawActiveTask.actor_hash === undefined && currentActorHash !== undefined)
+      ),
+    );
+    const rawActiveTaskExpired = Boolean(
+      rawActiveTask && (
+        now - rawActiveTask.updated_at > rawActiveTask.ttl_ms
+        || (rawActiveTask.status === 'active' && state.turn - rawActiveTask.turn > ACTIVE_TASK_MAX_TURNS)
+      ),
+    );
+    const activeTaskExpired = Boolean(rawActiveTaskExpired && !activeTaskActorMismatch);
+    // Strict shared-session isolation: a different user/audience in the same session NEVER sees, inherits,
+    // or mutates another user's active_task or authority; ONLY restrictive safety constraints propagate with authority='none'.
+    const liveActiveTask: ActiveTaskState | null = rawActiveTask && !activeTaskActorMismatch && !activeTaskExpired && rawActiveTask.status !== 'cancelled'
+      ? rawActiveTask
+      : null;
+    const cancelledTombstoneActive = Boolean(
+      rawActiveTask && !activeTaskActorMismatch && !activeTaskExpired && rawActiveTask.status === 'cancelled',
+    );
+    const crossUserRestrictiveConstraints: string[] = (
+      activeTaskActorMismatch && rawActiveTask && !rawActiveTaskExpired && rawActiveTask.status === 'active' && rawActiveTask.constraints?.length
+    )
+      ? [...rawActiveTask.constraints]
+      : [];
+    const turnConstraints = appActive && key ? extractTurnConstraints(input.message) : [];
+    const turnTopicHashes = appActive && key ? extractTopicHashes(input.message) : [];
+    const taskLifecycleIntent = appActive && key
+      ? (input.task_lifecycle ?? classifyTaskLifecycleIntent(input.message))
+      : null;
+    const hasKnownCatalogSlug = (slug: string): boolean => {
+      for (const l of loaded) {
+        if (l.ix.docOfId(slug, check) >= 0) return true;
+      }
+      return false;
+    };
+    const isStatusQ = appActive && key ? isStatusFollowUpQuestion(input.message, hasKnownCatalogSlug) : false;
+    const isAnaphoricFollowUp = appActive && key ? isContextualAnaphoricFollowUp(input.message) : false;
+    const isAnaphoricContAttempt = appActive && key ? isAnaphoricContinuationAttempt(input.message) : false;
+    const isTransientTurn = appActive && key ? isTransientInterruption(input.message) : false;
+    const isScheduledResume = Boolean(appActive && key && input.scheduled_resume === true);
+    const activeTopicOverlap = Boolean(liveActiveTask?.status === 'active' && hasTopicHashOverlap(input.message, liveActiveTask.topic_hashes));
+    const activeStoredConstraints = liveActiveTask?.status === 'active' ? (liveActiveTask.constraints ?? []) : [];
+    const constraintViolationAttempt = Boolean(
+      liveActiveTask?.status === 'active'
+      && !isTransientTurn
+      && activeStoredConstraints.length > 0
+      && isConstraintViolatingImperative(input.message, activeStoredConstraints),
+    );
+    const relatesToActiveTask = Boolean(
+      liveActiveTask?.status === 'active'
+      && !isTransientTurn
+      && (isStatusQ || isAnaphoricFollowUp || taskLifecycleIntent === 'retry' || isScheduledResume || activeTopicOverlap || constraintViolationAttempt),
+    );
+    const mergedActiveConstraints: string[] = relatesToActiveTask
+      ? [...new Set([...activeStoredConstraints, ...turnConstraints])].slice(0, 12)
+      : turnConstraints;
+    const blockPrevMessage = Boolean(
+      appActive && key && (
+        activeTaskActorMismatch
+        || cancelledTombstoneActive
+        || liveActiveTask?.status === 'paused'
+        || rawActiveTaskExpired
+        || isTransientTurn
+      ),
+    );
+    const sessionConstraintFields = (forCrossUser: boolean, forRelatedActive: boolean, forViolation: boolean): { active_constraints?: string[]; execution_authority?: 'none' | 'inspect_only' } => {
+      if (!appActive || !key) return {};
+      if (forCrossUser) {
+        return crossUserRestrictiveConstraints.length > 0
+          ? { active_constraints: crossUserRestrictiveConstraints, execution_authority: 'none' }
+          : {};
+      }
+      if (forRelatedActive) {
+        if (mergedActiveConstraints.length === 0) return {};
+        return {
+          active_constraints: mergedActiveConstraints,
+          execution_authority: forViolation ? 'none' : 'inspect_only',
+        };
+      }
+      return turnConstraints.length > 0 ? { active_constraints: turnConstraints } : {};
+    };
+
+    if (appActive && key) {
+      // Cross-user anaphoric/status attempt in a shared session: fail closed with ZERO owner skill or authority leak,
+      // while propagating restrictive session safety constraints with execution_authority='none'.
+      if (activeTaskActorMismatch && rawActiveTask && !rawActiveTaskExpired && rawActiveTask.status === 'active' && (isAnaphoricContAttempt || isAnaphoricFollowUp || isStatusQ || isScheduledResume)) {
+        return finish(
+          {
+            ...base,
+            no_skill: true,
+            no_skill_reason: 'no_match',
+            block_reason: 'weak_top_match',
+            ...sessionConstraintFields(true, false, false),
+          },
+          { tokens: 0, suggested: [], resuggested: [] },
+        );
+      }
+      if (taskLifecycleIntent === 'cancel' && liveActiveTask) {
+        const tombstone: ActiveTaskState = {
+          skill_id: liveActiveTask.skill_id,
+          turn: turnNo,
+          updated_at: now,
+          ttl_ms: liveActiveTask.ttl_ms,
+          status: 'cancelled',
+          ...(currentActorHash ? { actor_hash: currentActorHash } : {}),
+          audience: currentAudience,
+        };
+        const rep: ActiveTaskReport = {
+          id: liveActiveTask.skill_id,
+          catalog: liveActiveTask.catalog ?? null,
+          status: 'cancelled',
+          continuity_applied: false,
+          advisory_only: true,
+          grants_execution_authority: false,
+          read_confirmed: Boolean(liveActiveTask.read_confirmed),
+          reason: 'cancelled',
+        };
+        return finish(
+          { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match', active_task: rep, execution_authority: 'none' },
+          { tokens: 0, suggested: [], resuggested: [], active_task: tombstone },
+        );
+      }
+      if (taskLifecycleIntent === 'pause' && liveActiveTask) {
+        const pausedState: ActiveTaskState = { ...liveActiveTask, status: 'paused', updated_at: now };
+        const rep: ActiveTaskReport = {
+          id: pausedState.skill_id,
+          catalog: pausedState.catalog ?? null,
+          status: 'paused',
+          continuity_applied: false,
+          advisory_only: true,
+          grants_execution_authority: false,
+          read_confirmed: Boolean(pausedState.read_confirmed),
+          ...(pausedState.guardrails?.length ? { guardrails: pausedState.guardrails } : {}),
+          ...(pausedState.constraints?.length ? { constraints: pausedState.constraints } : {}),
+          reason: 'paused',
+        };
+        return finish(
+          {
+            ...base,
+            no_skill: true,
+            no_skill_reason: 'no_match',
+            block_reason: 'no_match',
+            active_task: rep,
+            execution_authority: 'none',
+            ...(pausedState.constraints?.length ? { active_constraints: pausedState.constraints } : {}),
+          },
+          { tokens: 0, suggested: [], resuggested: [], active_task: pausedState },
+        );
+      }
+      if (cancelledTombstoneActive && (isScheduledResume || taskLifecycleIntent === 'retry' || isStatusQ || isAnaphoricFollowUp || isAnaphoricContAttempt)) {
+        // Fail closed: explicit cancellation tombstone NEVER auto-resumes on anaphoric/stopped follow-ups or scheduled ticks.
+        const rep: ActiveTaskReport = {
+          id: rawActiveTask!.skill_id || 'cancelled',
+          catalog: null,
+          status: 'cancelled',
+          continuity_applied: false,
+          advisory_only: true,
+          grants_execution_authority: false,
+          read_confirmed: false,
+          reason: 'cancelled_no_auto_resume',
+        };
+        return finish(
+          { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'weak_top_match', active_task: rep, execution_authority: 'none' },
+          { tokens: 0, suggested: [], resuggested: [] },
+        );
+      }
+      if (liveActiveTask?.status === 'paused' && (isScheduledResume || taskLifecycleIntent === 'retry' || isStatusQ || isAnaphoricFollowUp || isAnaphoricContAttempt)) {
+        // Fail closed: NEVER auto-resume a paused task on scheduled ticks, retries, or pronoun/status follow-ups.
+        const rep: ActiveTaskReport = {
+          id: liveActiveTask.skill_id,
+          catalog: liveActiveTask.catalog ?? null,
+          status: 'paused',
+          continuity_applied: false,
+          advisory_only: true,
+          grants_execution_authority: false,
+          read_confirmed: Boolean(liveActiveTask.read_confirmed),
+          ...(liveActiveTask.guardrails?.length ? { guardrails: liveActiveTask.guardrails } : {}),
+          ...(liveActiveTask.constraints?.length ? { constraints: liveActiveTask.constraints } : {}),
+          reason: 'paused_no_auto_resume',
+        };
+        return finish(
+          {
+            ...base,
+            no_skill: true,
+            no_skill_reason: 'no_match',
+            block_reason: 'weak_top_match',
+            active_task: rep,
+            execution_authority: 'none',
+            ...(liveActiveTask.constraints?.length ? { active_constraints: liveActiveTask.constraints } : {}),
+          },
+          { tokens: 0, suggested: [], resuggested: [] },
+        );
+      }
+      if (isScheduledResume && (!liveActiveTask || liveActiveTask.status !== 'active')) {
+        // Fail closed: scheduled resume with no active task (cancelled, expired, or never established) never resurrects anything.
+        const expiredRep: ActiveTaskReport | undefined = activeTaskExpired && rawActiveTask
+          ? {
+              id: rawActiveTask.skill_id,
+              catalog: rawActiveTask.catalog ?? null,
+              status: 'cancelled',
+              continuity_applied: false,
+              advisory_only: true,
+              grants_execution_authority: false,
+              read_confirmed: Boolean(rawActiveTask.read_confirmed),
+              reason: 'expired',
+            }
+          : undefined;
+        return finish(
+          { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'weak_top_match', execution_authority: 'none', ...(expiredRep ? { active_task: expiredRep } : {}) },
+          { tokens: 0, suggested: [], resuggested: [], ...(activeTaskExpired ? { active_task: null } : {}) },
+        );
+      }
+    }
+
+    // FM-3: Pre-retrieval turn-level speech-act abstention on standalone turns (no live active task).
+    // Runs BEFORE explicit-slug admission and lexical retrieval so status questions naming a skill
+    // slug (e.g. "is render-pdf compiling ...?") or ultra-short unscoped bare imperatives abstain
+    // with block_reason='weak_top_match' instead of triggering false activation.
+    if (appActive && !liveActiveTask && !activeTaskActorMismatch) {
+      const standaloneAbstain = classifyStandaloneAbstention(input.message, hasKnownCatalogSlug);
+      if (standaloneAbstain) {
+        const expiredRep: ActiveTaskReport | undefined = activeTaskExpired && rawActiveTask
+          ? {
+              id: rawActiveTask.skill_id,
+              catalog: rawActiveTask.catalog ?? null,
+              status: 'cancelled',
+              continuity_applied: false,
+              advisory_only: true,
+              grants_execution_authority: false,
+              read_confirmed: Boolean(rawActiveTask.read_confirmed),
+              reason: 'expired',
+            }
+          : undefined;
+        return finish(
+          { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'weak_top_match', ...(expiredRep ? { active_task: expiredRep } : {}) },
+          { tokens: 0, suggested: [], resuggested: [], ...(activeTaskExpired ? { active_task: null } : {}) },
+        );
+      }
+      if (hasNonActionFraming(input.message, hasKnownCatalogSlug)) {
+        return finish(
+          { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'weak_top_match' },
+          { tokens: 0, suggested: [], resuggested: [] },
+        );
+      }
+    }
+
     // Strip prohibitive negation clauses ONCE up front before starting vector retrieval
     // or lexical ranking so pure/polite prohibitions (e.g. "Please do not run the PDF builder.")
     // never embed negated phrasing or fall back to resurrecting the cancelled prior task.
-    const { text: positiveMessage, prohibited: prohibitedNegations } = stripNegatedClausesDetailed(input.message);
+    const { text: basePositiveMessage, prohibited: baseProhibitedNegations } = stripNegatedClausesDetailed(input.message);
+    const contrastiveStrip = appActive ? stripContrastiveNonActionClauses(basePositiveMessage) : null;
+    const positiveMessage = contrastiveStrip ? contrastiveStrip.text : basePositiveMessage;
+    const prohibitedNegations = contrastiveStrip?.prohibited
+      ? (baseProhibitedNegations ? `${baseProhibitedNegations} ; ${contrastiveStrip.prohibited}` : contrastiveStrip.prohibited)
+      : baseProhibitedNegations;
     const positiveQuery = queryTermsWithIntent(positiveMessage);
     const negatedAll = positiveMessage !== input.message
       && positiveQuery.terms.length === 0
@@ -1141,7 +1599,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       : rankText(positiveMessage, positiveQuery);
     let fallbackPrevProhibited = '';
     let fallbackPrevPositive = '';
-    if (!negatedAll && ranks.every(r => r.idfSum === 0) && !hasNgramQualifying(ranks) && input.previous_user_message?.trim()) {
+    if (!negatedAll && !blockPrevMessage && ranks.every(r => r.idfSum === 0) && !hasNgramQualifying(ranks) && input.previous_user_message?.trim()) {
       const { text: prevPositive, prohibited: prevProhibited } = stripNegatedClausesDetailed(input.previous_user_message);
       const prevQuery = queryTermsWithIntent(prevPositive);
       const prevNegatedAll = prevPositive !== input.previous_user_message
@@ -1297,12 +1755,318 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       }
       return docs;
     });
-    const noLexOrNgram = ranks.every(r => r.idfSum === 0) && !hasNgramQualifying(ranks);
-    if (!pick && noLexOrNgram && !nearHit && exactDocs.every(d => d.length === 0)) {
-      return finish({ ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match' }, { tokens: 0, suggested: [], resuggested: [] });
+    // Applicability layer: exact text the ranker scored (stripped of passive inline workspace paths)
+    const scoredText = appActive ? stripInlineWorkspacePaths(fallbackPrevPositive || positiveMessage) : '';
+    const userSkipChecks = appActive ? wantsSkipChecks(input.message) : false;
+    const appEntryOf = (c: number, id: string): SkillApplicabilityEntry | undefined => {
+      if (!appActive) return undefined;
+      const sc = loaded[c]!.applicability;
+      if (!sc) return undefined;
+      return Object.prototype.hasOwnProperty.call(sc.skills, id) ? sc.skills[id] : undefined;
+    };
+    const tryBuildOptInHint = (
+      reason: BlockReason | null,
+      remBudget: number,
+    ): { block: string; tokens: number; hint: NonNullable<TurnOutput['opt_in_hint']> } | null => {
+      if (!appActive || others || opts.allowOptInHint === false || !scoredText || negatedAll) return null;
+      if (reason !== 'no_match' && reason !== 'weak_top_match') return null;
+      if (budget === 0 || remBudget < 16) return null;
+      const desc = opts.runtime.optInSetsDescriptor;
+      if (!desc) return null;
+      const hit = matchOptInSetDescriptor(desc, scoredText, {
+        installedSets: new Set(opts.runtime.installedSets ?? []),
+        alreadyHinted: new Set(state.hinted_sets ?? []),
+      });
+      if (!hit) return null;
+      const cmdInfo = opts.runtime.optInSetCommands?.[hit.set];
+      if (!cmdInfo?.command) return null;
+      const rendered = renderOptInSetHintBlock({ set: hit.set, command: cmdInfo.command }, Math.min(BLOCK_TOKEN_CAP, remBudget));
+      if (!rendered.block || rendered.tokens <= 0) return null;
+      return {
+        block: rendered.block,
+        tokens: rendered.tokens,
+        hint: {
+          set: hit.set,
+          representative_skill: hit.representative_skill,
+          command: cmdInfo.command,
+          ...(cmdInfo.previewCommand ? { preview_command: cmdInfo.previewCommand } : {}),
+        },
+      };
+    };
+
+    const fmByDoc = new Map<string, FailureModeMatch>();
+    const vetoes: ApplicabilityVeto[] = [];
+    const vetoByDoc = new Map<string, ApplicabilityVeto>();
+    const rescueByDoc = new Map<string, { c: number; doc: number; id: string; name: string; fm: FailureModeMatch }>();
+    let hadGatePassingVeto = false;
+
+    if (appActive && !negatedAll && !pick && scoredText) {
+      loaded.forEach((l, c) => {
+        const sc = l.applicability;
+        if (!sc) return;
+        if (l.receipt.catalog.scope === 'project' || l.receipt.catalog.hints === 'names_only') return;
+        for (const [skillId, entry] of Object.entries(sc.skills)) {
+          if (!entry.failure_modes?.length) continue;
+          if (!entry.trusted_bundled && entry.check_profile?.class === 'mandatory_check') continue;
+          const doc = l.ix.docOfId(skillId, check);
+          if (doc < 0 || isSuppressedDoc(c, doc)) continue;
+          const m = metaOf(c, doc);
+          const canon = canonicalPluginSkillId(m);
+          if (m.dep || (others && m.aud) || excluded.has(m.id) || (canon && excluded.has(canon)) || isShadowed(displayPluginSkillId(m), c)) continue;
+          const ev = evaluateSkillApplicability(entry, scoredText, {
+            explicit: false,
+            directNameOrTriggerHit: false,
+            userSkipChecks,
+          });
+          if (!ev.vetoed && ev.failureMode?.rescueEligible) {
+            rescueByDoc.set(`${c}:${doc}`, { c, doc, id: m.id, name: m.name, fm: ev.failureMode });
+          }
+        }
+      });
     }
 
-    interface Cand { c: number; doc: number; score: number; ratio: number; id: string; explicit: boolean; picked?: boolean }
+    const findLiveActiveSkill = (skillId: string, preferredCatalog?: string): { c: number; doc: number; meta: ReturnType<IndexReader['meta']>; catalog: string; guardrails: string[] } | null => {
+      if (!appActive) return null;
+      const hiddenAndExcluded = new Set([...input.exclude, ...hiddenAll, ...prohibitedIds]);
+      const order: number[] = [];
+      if (preferredCatalog) {
+        const prefIdx = loaded.findIndex(l => l.name === preferredCatalog);
+        if (prefIdx >= 0) order.push(prefIdx);
+      }
+      for (let c = 0; c < loaded.length; c++) if (!order.includes(c)) order.push(c);
+      for (const c of order) {
+        const l = loaded[c]!;
+        for (let d = 0; d < l.ix.n; d++) {
+          if (isSuppressedDoc(c, d)) continue;
+          const m = metaOf(c, d);
+          const dispId = displayPluginSkillId(m);
+          if (dispId !== skillId && m.id !== skillId) continue;
+          if (others && m.aud === 1) return null;
+          if (hiddenAndExcluded.has(m.id) || hiddenAndExcluded.has(dispId)) return null;
+          if (isShadowed(dispId, c)) continue;
+          const entry = appEntryOf(c, m.id);
+          const guardrails = extractSkillGuardrails(entry);
+          return { c, doc: d, meta: m, catalog: l.name, guardrails };
+        }
+      }
+      return null;
+    };
+
+    const tryBuildActiveTaskContinuity = (
+      reason: 'status_followup' | 'contextual_followup' | 'retry_continuity',
+      remBudget: number,
+    ): { out: TurnOutput; delta: { tokens: number; suggested: string[]; resuggested: string[]; active_task: ActiveTaskState } } | null => {
+      if (!appActive || !key || !liveActiveTask || liveActiveTask.status !== 'active' || negatedAll) return null;
+      const live = findLiveActiveSkill(liveActiveTask.skill_id, liveActiveTask.catalog);
+      if (!live) return null;
+      const guardrails = live.guardrails.length ? live.guardrails : (liveActiveTask.guardrails ?? []);
+      const dispId = displayPluginSkillId(live.meta);
+      const namesOnly = Boolean(opts.namesOnly) || loaded[live.c]!.receipt.catalog.hints === 'names_only';
+      const lDec = lessonDecisionOf(live.c, live.doc);
+      const vaulted = lDec.allow && lDec.isLesson && lDec.vaulted;
+      const pathRoutedLocal = opts.pathRouted ?? effectivePathRouted(input.harness, opts.runtime);
+      const rendered = renderActiveTaskContextBlock(
+        {
+          id: dispId,
+          ...(!vaulted && live.meta.path ? { path: live.meta.path } : {}),
+          ...(guardrails.length ? { guardrails } : {}),
+          readConfirmed: Boolean(liveActiveTask.read_confirmed),
+          namesOnly,
+        },
+        {
+          harness: input.harness,
+          loadHint: opts.loadHint,
+          readRoot: opts.readRoot,
+          pathRouted: pathRoutedLocal,
+          omitPaths: others,
+          cap: Math.min(BLOCK_TOKEN_CAP, Math.max(0, remBudget)),
+        },
+      );
+      if (!rendered.block) return null;
+      const sug: Suggestion = {
+        id: dispId,
+        name: live.meta.name,
+        score: 0,
+        summary: namesOnly ? '' : live.meta.summary,
+        reason: `active_task_continuity (${reason}; advisory only; does not grant execution authority)`,
+        match_strength: 'triggers',
+        ...(!vaulted && live.meta.path ? { path: live.meta.path } : {}),
+        ...(lDec.allow && lDec.isLesson ? { rev: lDec.rev } : {}),
+        catalog: live.catalog,
+        ...(!namesOnly && live.meta.hdocs?.length ? { hardening_docs: live.meta.hdocs } : {}),
+      };
+      const carriedConstraints = mergedActiveConstraints.length ? mergedActiveConstraints : (liveActiveTask.constraints ?? []);
+      const nextTask: ActiveTaskState = {
+        ...liveActiveTask,
+        skill_id: dispId,
+        catalog: live.catalog,
+        turn: turnNo,
+        updated_at: now,
+        status: 'active',
+        ...(guardrails.length ? { guardrails } : {}),
+        ...(carriedConstraints.length ? { constraints: carriedConstraints } : {}),
+        ...(liveActiveTask.topic_hashes?.length ? { topic_hashes: liveActiveTask.topic_hashes } : {}),
+        ...(currentActorHash ? { actor_hash: currentActorHash } : {}),
+        audience: currentAudience,
+      };
+      const rep: ActiveTaskReport = {
+        id: dispId,
+        catalog: live.catalog,
+        status: 'active',
+        continuity_applied: true,
+        advisory_only: true,
+        grants_execution_authority: false,
+        read_confirmed: Boolean(liveActiveTask.read_confirmed),
+        ...(guardrails.length ? { guardrails } : {}),
+        ...(carriedConstraints.length ? { constraints: carriedConstraints } : {}),
+        reason,
+      };
+      return {
+        out: {
+          ...base,
+          budget_exhausted: false,
+          block_reason: null,
+          suggestions: [sug],
+          block: rendered.block,
+          block_tokens: rendered.tokens,
+          deduped: [],
+          active_task: rep,
+          ...(carriedConstraints.length ? { active_constraints: carriedConstraints, execution_authority: constraintViolationAttempt ? 'none' as const : 'inspect_only' as const } : {}),
+        },
+        delta: {
+          tokens: rendered.tokens,
+          suggested: [],
+          resuggested: [],
+          active_task: nextTask,
+        },
+      };
+    };
+
+    const finishNoMatch = (rem0: number): ResolveResult => {
+      if (liveActiveTask?.status === 'active' && !negatedAll) {
+        if (isTransientTurn) {
+          // Transient unrelated side-question: preserve active_task and inherited constraints untouched.
+          return finish(
+            { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match' },
+            { tokens: 0, suggested: [], resuggested: [] },
+          );
+        }
+        const contReason = taskLifecycleIntent === 'retry'
+          ? 'retry_continuity'
+          : isStatusQ
+            ? 'status_followup'
+            : (isAnaphoricFollowUp || isScheduledResume)
+              ? 'contextual_followup'
+              : null;
+        if (contReason && liveActiveTask.skill_id) {
+          const cont = tryBuildActiveTaskContinuity(contReason, rem0);
+          if (cont) return finish(cont.out, cont.delta);
+          if (mergedActiveConstraints.length > 0) {
+            const keepTask: ActiveTaskState = {
+              ...liveActiveTask,
+              turn: turnNo,
+              updated_at: now,
+              constraints: mergedActiveConstraints,
+            };
+            return finish(
+              {
+                ...base,
+                no_skill: true,
+                no_skill_reason: 'no_match',
+                block_reason: 'no_match',
+                ...sessionConstraintFields(false, true, constraintViolationAttempt),
+              },
+              { tokens: 0, suggested: [], resuggested: [], active_task: keepTask },
+            );
+          }
+          // Continuity follow-up could not render (e.g. remBudget < 16 or skill unavailable):
+          // preserve active_task unchanged rather than falling through to a topic_switched drop.
+          return finish(
+            { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match' },
+            { tokens: 0, suggested: [], resuggested: [] },
+          );
+        }
+        if (relatesToActiveTask && mergedActiveConstraints.length > 0) {
+          // Related turn (status check, constraint-bound imperative, or constraint-only task): keep active_task & carry constraints.
+          const keepTask: ActiveTaskState = {
+            ...liveActiveTask,
+            turn: turnNo,
+            updated_at: now,
+            constraints: mergedActiveConstraints,
+          };
+          return finish(
+            {
+              ...base,
+              no_skill: true,
+              no_skill_reason: 'no_match',
+              block_reason: 'no_match',
+              ...sessionConstraintFields(false, true, constraintViolationAttempt),
+            },
+            { tokens: 0, suggested: [], resuggested: [], active_task: keepTask },
+          );
+        }
+        // Unmatched side remark / non-matching turn: return empty block non-destructively while
+        // preserving active_task and session constraints (cleared only on cancel, pause, expiry, or a different active skill).
+        const hintRes = tryBuildOptInHint('no_match', rem0);
+        if (hintRes) {
+          return finish(
+            { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match', block: hintRes.block, block_tokens: hintRes.tokens, opt_in_hint: hintRes.hint },
+            { tokens: hintRes.tokens, suggested: [], resuggested: [], hinted_set: hintRes.hint.set },
+          );
+        }
+        return finish(
+          { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match' },
+          { tokens: 0, suggested: [], resuggested: [] },
+        );
+      }
+      // Cross-user turn in shared session with an active owner task: propagate restrictive constraints ONLY with authority='none'.
+      const crossFields = sessionConstraintFields(activeTaskActorMismatch, false, false);
+      // Turn 1 with explicit constraints even when no skill matched: persist constraint-scoped active_task so Turn 2+ inherits them.
+      let newConstraintTask: ActiveTaskState | null | undefined = activeTaskExpired ? null : undefined;
+      if (appActive && key && !negatedAll && turnConstraints.length > 0 && !isScheduledResume && (!activeTaskActorMismatch || rawActiveTaskExpired)) {
+        newConstraintTask = {
+          skill_id: '',
+          turn: turnNo,
+          updated_at: now,
+          ttl_ms: input.active_task_ttl_ms ?? ACTIVE_TASK_TTL_MS,
+          status: 'active',
+          constraints: turnConstraints,
+          ...(turnTopicHashes.length ? { topic_hashes: turnTopicHashes } : {}),
+          ...(currentActorHash ? { actor_hash: currentActorHash } : {}),
+          audience: currentAudience,
+        };
+      }
+      const expiredRep: ActiveTaskReport | undefined = activeTaskExpired && rawActiveTask
+        ? {
+            id: rawActiveTask.skill_id,
+            catalog: rawActiveTask.catalog ?? null,
+            status: 'cancelled',
+            continuity_applied: false,
+            advisory_only: true,
+            grants_execution_authority: false,
+            read_confirmed: Boolean(rawActiveTask.read_confirmed),
+            reason: 'expired',
+          }
+        : undefined;
+      const hintRes = tryBuildOptInHint('no_match', rem0);
+      if (hintRes) {
+        return finish(
+          { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match', block: hintRes.block, block_tokens: hintRes.tokens, opt_in_hint: hintRes.hint, ...crossFields, ...(expiredRep ? { active_task: expiredRep } : {}) },
+          { tokens: hintRes.tokens, suggested: [], resuggested: [], hinted_set: hintRes.hint.set, ...(newConstraintTask !== undefined ? { active_task: newConstraintTask } : {}) },
+        );
+      }
+      return finish(
+        { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match', ...crossFields, ...(expiredRep ? { active_task: expiredRep } : {}) },
+        { tokens: 0, suggested: [], resuggested: [], ...(newConstraintTask !== undefined ? { active_task: newConstraintTask } : {}) },
+      );
+    };
+
+    const noLexOrNgram = ranks.every(r => r.idfSum === 0) && !hasNgramQualifying(ranks);
+    if (!pick && noLexOrNgram && !nearHit && exactDocs.every(d => d.length === 0) && rescueByDoc.size === 0) {
+      return finishNoMatch(Math.max(0, budget - state.spent));
+    }
+
+    interface Cand { c: number; doc: number; score: number; ratio: number; id: string; explicit: boolean; picked?: boolean; rescued?: boolean }
     const cmpMetaTie = (a: { c: number; name: string; id: string }, b: { c: number; name: string; id: string }): number =>
       (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
       || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
@@ -1312,7 +2076,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       if (x.explicit) return 'named';
       if (x.picked) return 'picked';
       const fields = ranks[x.c]!.matchedFields(x.doc).fields;
-      return STRENGTH_FIELDS.find(f => f !== 'body' && fields[f]?.length) ?? (near(x) ? 'vector' : 'body');
+      return STRENGTH_FIELDS.find(f => f !== 'body' && fields[f]?.length) ?? (x.rescued ? 'triggers' : near(x) ? 'vector' : 'body');
     };
     const floor = MATCH_STRENGTHS.indexOf(input.min_match_strength ?? 'body');
     const window: Cand[] = [];
@@ -1346,40 +2110,175 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         if (!seen.has(m.id) && !isShadowed(displayPluginSkillId(m), c) && mentionsSkillNormalized(normMsg, m.id, m.name, m.ns)) admit({ c, doc: d, score: 0, ratio: 0, id: m.id, explicit: true });
       }
     });
-    if (!pick && noLexOrNgram && !nearHit && window.length === 0) {
-      return finish({ ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match' }, { tokens: 0, suggested: [], resuggested: [] });
+    if (!pick && noLexOrNgram && !nearHit && window.length === 0 && rescueByDoc.size === 0) {
+      return finishNoMatch(Math.max(0, budget - state.spent));
+    }
+    const checkApplicabilityForCandidate = (
+      item: { c: number; doc: number; score: number; ratio: number; id: string; rescued?: boolean },
+      isPicker = false,
+    ): boolean => {
+      if (!appActive) return true;
+      const dk = `${item.c}:${item.doc}`;
+      const r = ranks[item.c]!;
+      const m = metaOf(item.c, item.doc);
+      const gsPre = r.gateStats(item.doc);
+      const directHit = r.nameHits.has(item.doc) || gsPre.nameOrTrigger;
+      const weakBodyOnlyHit = isPicker ? false : (!directHit && gsPre.bodyOnly && gsPre.directMatches <= 1);
+      const appEntry = appEntryOf(item.c, item.id);
+      let vetoReason: ApplicabilityVeto['reason'] | undefined;
+      let vetoMatched: string[] | undefined;
+      let mixedPreserved = false;
+      if (appEntry) {
+        const ev = evaluateSkillApplicability(appEntry, scoredText, {
+          explicit: false,
+          directNameOrTriggerHit: directHit,
+          weakBodyOnlyHit,
+          userSkipChecks,
+        });
+        if (ev.failureMode) fmByDoc.set(dk, ev.failureMode);
+        if (ev.mixedIntentPreserved) mixedPreserved = true;
+        if (ev.vetoed) {
+          vetoReason = ev.vetoReason;
+          vetoMatched = ev.vetoMatched;
+        }
+      }
+      if (!vetoReason && !mixedPreserved && scoredText) {
+        const mf = isPicker ? null : r.matchedFields(item.doc);
+        const matchedTerms = mf
+          ? [...new Set(Object.values(mf.fields).flat())]
+          : undefined;
+        const nameOrTriggerTerms = mf
+          ? [...new Set([...(mf.fields.name ?? []), ...(mf.fields.triggers ?? [])])]
+          : undefined;
+        const dc = evaluateCatalogDomainAndCommerceVeto(
+          { id: displayPluginSkillId(m), name: m.name, summary: m.summary },
+          scoredText,
+          {
+            explicit: false,
+            hasNameOrTriggerHit: isPicker ? true : directHit,
+            ...(nameOrTriggerTerms ? { nameOrTriggerTerms } : {}),
+            ...(!isPicker ? { matchRatio: item.ratio } : {}),
+            hasFailureModeMatch: Boolean(fmByDoc.get(dk)?.strong),
+            ...(matchedTerms ? { matchedTerms } : {}),
+          },
+        );
+        if (dc.vetoed) {
+          vetoReason = dc.reason;
+          vetoMatched = dc.matched;
+        }
+      }
+      if (!vetoReason) return true;
+      const gs = r.gateStats(item.doc);
+      const wouldPassGate = Boolean(
+        isPicker
+        || item.rescued
+        || (cos[item.c] ? near(item) : passesLexicalGate(item.c, item.ratio, r.ngramSimOf(item.doc), r.nDirect, gs.directMatches, gs.bodyOnly, gs.nameHit)),
+      );
+      if (wouldPassGate) hadGatePassingVeto = true;
+      const veto: ApplicabilityVeto = {
+        id: displayPluginSkillId(m),
+        catalog: loaded[item.c]!.name,
+        reason: vetoReason,
+        ...(vetoMatched?.length ? { matched: vetoMatched } : {}),
+        score: round4(item.score),
+      };
+      if (!vetoByDoc.has(dk)) {
+        vetoByDoc.set(dk, veto);
+        if (vetoes.length < 16) vetoes.push(veto);
+      }
+      return false;
+    };
+
+    if (appActive && scoredText) {
+      for (const x of window) {
+        if (!x.explicit) continue;
+        const entry = appEntryOf(x.c, x.id);
+        if (!entry) continue;
+        const ev = evaluateSkillApplicability(entry, scoredText, { explicit: true });
+        if (ev.failureMode) fmByDoc.set(`${x.c}:${x.doc}`, ev.failureMode);
+      }
     }
     for (const id of pick?.ids ?? []) {
       const at = offered.get(id)!;
       const m = metaOf(at.c, at.doc);
       if (!seen.has(id) && !seen.has(m.id)) {
         const hit = ranks[at.c]!.ranked.find(r => r.doc === at.doc);
-        admit({ ...at, score: hit?.score ?? 0, ratio: hit?.ratio ?? 0, id: m.id, explicit: false, picked: true });
+        const cand = { ...at, score: hit?.score ?? 0, ratio: hit?.ratio ?? 0, id: m.id };
+        if (!checkApplicabilityForCandidate(cand, true)) continue;
+        admit({ ...cand, explicit: false, picked: true });
       }
     }
     if (pick && window.length === 0 && pick.ids.length === 0) return finish({ ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match' }, { tokens: 0, suggested: [], resuggested: [] });
     const hasVectors = cos.some(Boolean);
     if (!pick && window.length < kEff) {
       let mergeChecked = 0;
-      interface LexEntry { c: number; doc: number; score: number; ratio: number; id: string; name: string }
+      interface LexEntry { c: number; doc: number; score: number; ratio: number; id: string; name: string; rescued?: boolean }
       const lexEntries: LexEntry[] = [];
+      const lexByKey = new Map<string, LexEntry>();
       loaded.forEach((_, c) => {
         for (const r of ranks[c]!.ranked) {
           if ((++mergeChecked & 255) === 0) check();
           if (isSuppressedDoc(c, r.doc)) continue;
           const m = metaOf(c, r.doc);
           if (isShadowed(displayPluginSkillId(m), c)) continue;
-          lexEntries.push({ c, doc: r.doc, score: r.score, ratio: r.ratio, id: m.id, name: m.name });
+          const entry: LexEntry = { c, doc: r.doc, score: r.score, ratio: r.ratio, id: m.id, name: m.name };
+          lexEntries.push(entry);
+          lexByKey.set(`${c}:${r.doc}`, entry);
         }
       });
-      if (loaded.length > 1 || loaded[0]?.ix.hasNgrams) {
-        lexEntries.sort((a, b) => b.ratio - a.ratio || cmpMetaTie(a, b));
+      if (appActive && rescueByDoc.size > 0) {
+        const gateBase = Math.max(input.top_gate ?? TOP_GATE_DEFAULT, TOP_GATE_DEFAULT);
+        for (const [dk, rc] of rescueByDoc) {
+          const rescueRatio = round4(gateBase + 0.0001 + 0.0001 * Math.min(Math.max(0, rc.fm.matched.length - 2), 3));
+          const rescueScore = round4(rescueRatio * 10);
+          const existing = lexByKey.get(dk);
+          if (existing) {
+            if (existing.ratio < gateBase) {
+              existing.ratio = rescueRatio;
+              existing.score = Math.max(existing.score, rescueScore);
+              existing.rescued = true;
+            }
+          } else {
+            const added: LexEntry = { c: rc.c, doc: rc.doc, score: rescueScore, ratio: rescueRatio, id: rc.id, name: rc.name, rescued: true };
+            lexEntries.push(added);
+            lexByKey.set(dk, added);
+          }
+          fmByDoc.set(dk, rc.fm);
+        }
+      }
+      if (loaded.length > 1 || loaded[0]?.ix.hasNgrams || (appActive && rescueByDoc.size > 0)) {
+        const gateFloor = Math.max(input.top_gate ?? TOP_GATE_DEFAULT, TOP_GATE_DEFAULT);
+        let maxNativeGateRatio = 0;
+        if (appActive && rescueByDoc.size > 0) {
+          for (const e of lexEntries) {
+            if (e.rescued) continue;
+            const r = ranks[e.c]!;
+            const gs = r.gateStats(e.doc);
+            if (cos[e.c] ? near(e) : passesLexicalGate(e.c, e.ratio, r.ngramSimOf(e.doc), r.nDirect, gs.directMatches, gs.bodyOnly, gs.nameHit)) {
+              if (e.ratio > maxNativeGateRatio) maxNativeGateRatio = e.ratio;
+            }
+          }
+        }
+        const nativePriorityFloor = maxNativeGateRatio > 0
+          ? Math.max(maxNativeGateRatio * 0.28, (input.top_gate ?? TOP_GATE_DEFAULT) * 0.25)
+          : gateFloor;
+        lexEntries.sort((a, b) => {
+          const aNativePrio = !a.rescued && a.ratio >= nativePriorityFloor ? 1 : 0;
+          const bNativePrio = !b.rescued && b.ratio >= nativePriorityFloor ? 1 : 0;
+          if (bNativePrio !== aNativePrio) return bNativePrio - aNativePrio;
+          return b.ratio - a.ratio || cmpMetaTie(a, b);
+        });
       }
       check();
+
+      const checkApplicabilityForItem = (item: LexEntry): boolean => checkApplicabilityForCandidate(item, false);
+
       if (!hasVectors) {
         for (const item of lexEntries) {
           if (window.length >= kEff) break;
-          if (!seen.has(item.id)) admit({ c: item.c, doc: item.doc, score: item.score, ratio: item.ratio, id: item.id, explicit: false });
+          if (seen.has(item.id)) continue;
+          if (!checkApplicabilityForItem(item)) continue;
+          admit({ c: item.c, doc: item.doc, score: item.score, ratio: item.ratio, id: item.id, explicit: false, ...(item.rescued ? { rescued: true } : {}) });
         }
       } else {
         interface VecEntry { c: number; doc: number; cosVal: number; id: string; name: string }
@@ -1398,7 +2297,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         });
         vecEntries.sort((a, b) => b.cosVal - a.cosVal || cmpMetaTie(a, b));
         check();
-        const rrfMap = new Map<string, { c: number; doc: number; score: number; ratio: number; id: string; name: string; rrf: number }>();
+        const rrfMap = new Map<string, { c: number; doc: number; score: number; ratio: number; id: string; name: string; rescued?: boolean; rrf: number }>();
         lexEntries.forEach((item, i) => {
           rrfMap.set(`${item.c}:${item.doc}`, { ...item, rrf: 1 / (RRF_K + i) });
         });
@@ -1412,15 +2311,28 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         const merged = [...rrfMap.values()].sort((a, b) => b.rrf - a.rrf || cmpMetaTie(a, b));
         for (const item of merged) {
           if (window.length >= kEff) break;
-          if (!seen.has(item.id)) admit({ c: item.c, doc: item.doc, score: item.score, ratio: item.ratio, id: item.id, explicit: false });
+          if (seen.has(item.id)) continue;
+          if (!checkApplicabilityForItem(item)) continue;
+          admit({ c: item.c, doc: item.doc, score: item.score, ratio: item.ratio, id: item.id, explicit: false, ...(item.rescued ? { rescued: true } : {}) });
         }
       }
     }
-    const strong = (x: Cand) => x.explicit || x.picked === true || ranks[x.c]!.matchedFields(x.doc).strong;
+    const isTrustedMandatoryCand = (x: Cand): boolean => {
+      if (!appActive) return false;
+      const entry = appEntryOf(x.c, x.id);
+      if (!entry?.trusted_bundled || entry.check_profile?.class !== 'mandatory_check') return false;
+      const namesOnly = Boolean(opts.namesOnly) || loaded[x.c]!.receipt.catalog.hints === 'names_only';
+      if (namesOnly || loaded[x.c]!.receipt.catalog.scope === 'project') return false;
+      return x.explicit || fmByDoc.has(`${x.c}:${x.doc}`);
+    };
+    const strong = (x: Cand) => x.explicit || x.picked === true || x.rescued === true || ranks[x.c]!.matchedFields(x.doc).strong;
     const picked: Cand[] = [];
     const resuggested: string[] = [];
     const deduped: string[] = [];
     const dedupedDocs = new Set<string>();
+    const dedupedCands: Cand[] = [];
+    let checksResurfacedThisTurn = 0;
+    let suppressedChecksCount = 0;
     let paced = false;
     if (budget > 0 && window.length && spentFrac >= 0.5 && !strong(window[0]!)) paced = true;
     if (!paced) {
@@ -1428,14 +2340,29 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         const dispId = displayPluginSkillId(metaOf(x.c, x.doc));
         const last = state.last[dispId] ?? state.last[x.id];
         if (last !== undefined) {
-          const again = x.explicit || (i === 0 && strong(x) && turnNo - last >= RESUGGEST_AFTER_TURNS && !state.again[dispId] && !state.again[x.id]);
-          if (!again) { deduped.push(dispId); dedupedDocs.add(`${x.c}:${x.doc}`); return; }
-          if (!x.explicit) resuggested.push(dispId);
+          let again = x.explicit || (i === 0 && strong(x) && turnNo - last >= RESUGGEST_AFTER_TURNS && !state.again[dispId] && !state.again[x.id]);
+          let checkResurface = false;
+          if (!again && isTrustedMandatoryCand(x)) {
+            const fm = fmByDoc.get(`${x.c}:${x.doc}`);
+            const seenFms = state.checks_seen?.[dispId] ?? state.checks_seen?.[x.id] ?? [];
+            if (fm && !seenFms.includes(fm.id)) {
+              if ((state.checks_resurfaced ?? 0) + checksResurfacedThisTurn < MANDATORY_CHECK_RESURFACE_CAP) {
+                again = true;
+                checkResurface = true;
+                checksResurfacedThisTurn += 1;
+              } else {
+                suppressedChecksCount += 1;
+              }
+            }
+          }
+          if (!again) { deduped.push(dispId); dedupedDocs.add(`${x.c}:${x.doc}`); dedupedCands.push(x); return; }
+          if (!x.explicit && !checkResurface) resuggested.push(dispId);
         }
         picked.push(x);
       });
     }
     const passesGate = (x: Cand) => {
+      if (x.rescued) return true;
       if (cos[x.c]) return near(x);
       const r = ranks[x.c]!;
       const gs = r.gateStats(x.doc);
@@ -1481,12 +2408,19 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       ].filter(Boolean).join('; ');
       const lDec = lessonDecisionOf(x.c, x.doc);
       const vaulted = lDec.allow && lDec.isLesson && lDec.vaulted;
+      const baseReason = x.explicit
+        ? `named in the turn; ${m.dep ? `deprecated${m.rep ? `, use ${m.rep} instead` : ''}; ` : ''}${words}`
+        : x.picked
+          ? 'picked by the model picker'
+          : words;
+      const fm = appActive ? fmByDoc.get(`${x.c}:${x.doc}`) : undefined;
+      const reason = fm ? formatFailureModeReason(fm, baseReason) : baseReason;
       return {
         id: displayPluginSkillId(m),
         name: m.name,
         score: round4(x.score),
         summary: namesOnly ? '' : m.summary,
-        reason: x.explicit ? `named in the turn; ${m.dep ? `deprecated${m.rep ? `, use ${m.rep} instead` : ''}; ` : ''}${words}` : x.picked ? 'picked by the model picker' : words,
+        reason,
         match_strength,
         ...(!vaulted && m.path ? { path: m.path } : {}),
         ...(lDec.allow && lDec.isLesson ? { rev: lDec.rev } : {}),
@@ -1543,7 +2477,23 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       }
     }
 
-    const hasComposablePicked = !settings.compose.disabled && picked.some(x => Boolean(metaOf(x.c, x.doc).cmp?.length));
+    const allowOptionalChild = appActive && scoredText
+      ? (childMeta: ReturnType<IndexReader['meta']>, c: number) => {
+          const entry = appEntryOf(c, childMeta.id);
+          if (!entry?.anti_triggers?.length) return true;
+          const ev = evaluateSkillApplicability(entry, scoredText, { explicit: false, directNameOrTriggerHit: false, userSkipChecks });
+          return !ev.vetoed;
+        }
+      : undefined;
+
+    const mandatoryPicked = appActive ? picked.filter(isTrustedMandatoryCand) : [];
+    const advisoryPicked = mandatoryPicked.length > 0 ? picked.filter(x => !isTrustedMandatoryCand(x)) : picked;
+    const checksSurfaced: Array<[string, string]> = [];
+    let mandatoryBlock = '';
+    let mandatoryTokens = 0;
+    let mandatoryKeptSuggestions: Suggestion[] = [];
+    const pathRouted = opts.pathRouted ?? effectivePathRouted(input.harness, opts.runtime);
+
     let block = '';
     let blockTokens = 0;
     let exhausted = false;
@@ -1554,10 +2504,73 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     let skipCommit = false;
     let composeReport: ComposeTurnReport | undefined;
 
-    if (hasComposablePicked) {
+    if (mandatoryPicked.length > 0) {
+      const mItems: MandatoryCheckRenderItem[] = mandatoryPicked.map((x) => {
+        const m = metaOf(x.c, x.doc);
+        const entry = appEntryOf(x.c, x.id)!;
+        const fm = fmByDoc.get(`${x.c}:${x.doc}`);
+        const namesOnly = Boolean(opts.namesOnly) || loaded[x.c]!.receipt.catalog.hints === 'names_only';
+        return {
+          id: displayPluginSkillId(m),
+          label: manifestLabelForCheck(entry, fm?.id),
+          ...(m.path ? { path: m.path } : {}),
+          ...(entry.check_profile?.gate_ids?.length ? { gate_ids: entry.check_profile.gate_ids } : {}),
+          trusted_bundled: Boolean(entry.trusted_bundled),
+          namesOnly,
+          scope: loaded[x.c]!.receipt.catalog.scope,
+        };
+      });
+      const mCap = Math.min(BLOCK_TOKEN_CAP, remaining);
+      let mRes = renderMandatoryChecksBlock(mItems, {
+        harness: input.harness,
+        loadHint: opts.loadHint,
+        readRoot: opts.readRoot,
+        pathRouted,
+        omitPaths: others,
+        cap: mCap,
+        suppressedCount: suppressedChecksCount,
+      });
+      const namedMandatory = mandatoryPicked.filter(x => x.explicit);
+      if (budget > 0 && mRes.keptIds.length === 0 && namedMandatory.length > 0) {
+        const namedSet = new Set(namedMandatory.map(x => displayPluginSkillId(metaOf(x.c, x.doc))));
+        mRes = renderMandatoryChecksBlock(mItems.filter(it => namedSet.has(it.id)), {
+          harness: input.harness,
+          loadHint: opts.loadHint,
+          readRoot: opts.readRoot,
+          pathRouted,
+          omitPaths: others,
+          cap: BLOCK_TOKEN_CAP,
+          suppressedCount: suppressedChecksCount,
+        });
+      }
+      if (budget === 0 || remaining === 0 || (mandatoryPicked.length > 0 && mRes.keptIds.length === 0 && remaining < BLOCK_TOKEN_CAP)) {
+        exhausted = true;
+      }
+      mandatoryBlock = mRes.block;
+      mandatoryTokens = mRes.tokens;
+      const keptMSet = new Set(mRes.keptIds);
+      for (const x of mandatoryPicked) {
+        const dispId = displayPluginSkillId(metaOf(x.c, x.doc));
+        if (!keptMSet.has(dispId)) continue;
+        keptDocs.add(`${x.c}:${x.doc}`);
+        keptPrimaryIds.push(dispId);
+        mandatoryKeptSuggestions.push(buildPrimarySuggestion(x, false));
+        const fm = fmByDoc.get(`${x.c}:${x.doc}`);
+        const entry = appEntryOf(x.c, x.id);
+        const fmId = fm?.id ?? entry?.failure_modes?.[0]?.id ?? 'default';
+        checksSurfaced.push([dispId, fmId]);
+      }
+    }
+
+    const advisoryCap = mandatoryTokens > 0
+      ? Math.max(0, (input.harness === 'openclaw' ? Math.min(BLOCK_TOKEN_CAP, remaining, OPENCLAW_MANDATORY_TOKEN_TARGET) : Math.min(BLOCK_TOKEN_CAP, remaining)) - mandatoryTokens - 2)
+      : Math.min(BLOCK_TOKEN_CAP, remaining);
+    const hasComposablePicked = !settings.compose.disabled && advisoryPicked.some(x => Boolean(metaOf(x.c, x.doc).cmp?.length));
+
+    if (hasComposablePicked && (advisoryCap > 0 || mandatoryTokens === 0)) {
       const exp = expandComposedSkills({
         loaded,
-        picked,
+        picked: advisoryPicked,
         config: settings.compose,
         harness: input.harness,
         others,
@@ -1574,6 +2587,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         onInternalError: (e) => logUnexpected(home, opts.runtime.hostVersion, e),
         ...(disabledPluginChecker ? { isDisabledPluginDoc: disabledPluginChecker } : {}),
         lessonDecisionOf,
+        ...(allowOptionalChild ? { allowOptionalChild } : {}),
         beforeExpandPrimary: opts.beforeExpandCompose,
       });
       skipCommit = exp.timedOut;
@@ -1596,15 +2610,16 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           });
         }
       }
-      const pathRouted = opts.pathRouted ?? effectivePathRouted(input.harness, opts.runtime);
-      let rg = renderBlockGroups(exp.groups, { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, pathRouted, cap: Math.min(BLOCK_TOKEN_CAP, remaining) });
-      exhausted = budget === 0 || remaining === 0 || (exp.groups.length > 0 && rg.keptGroups === 0 && remaining < BLOCK_TOKEN_CAP);
-      const namedGroups = exp.groups.filter(g => g.explicit);
-      if (budget > 0 && rg.keptGroups === 0 && namedGroups.length > 0) {
-        rg = renderBlockGroups(namedGroups, { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, pathRouted, cap: BLOCK_TOKEN_CAP });
+      let rg = renderBlockGroups(exp.groups, { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, pathRouted, cap: advisoryCap });
+      if (mandatoryTokens === 0) {
+        exhausted = budget === 0 || remaining === 0 || (exp.groups.length > 0 && rg.keptGroups === 0 && remaining < BLOCK_TOKEN_CAP);
+        const namedGroups = exp.groups.filter(g => g.explicit);
+        if (budget > 0 && rg.keptGroups === 0 && namedGroups.length > 0) {
+          rg = renderBlockGroups(namedGroups, { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, pathRouted, cap: BLOCK_TOKEN_CAP });
+        }
       }
-      block = rg.block;
-      blockTokens = rg.tokens;
+      block = mandatoryBlock && rg.block ? `${mandatoryBlock}\n\n${rg.block}` : (mandatoryBlock || rg.block);
+      blockTokens = block ? estimateTokens(block) : 0;
 
       const renderDiagnostics: ComposeDiagnostic[] = [];
       const groupReports = exp.groupReports.map(gr => ({ ...gr, required_children: [...gr.required_children], optional_children: [...gr.optional_children] }));
@@ -1632,9 +2647,9 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         }
       }
 
-      const pickedById = new Map(picked.map(x => [x.id, x]));
-      const pickedByKey = new Map(picked.map(x => [`${x.c}:${x.doc}`, x]));
-      suggestions = rg.keptLines.map(line => {
+      const pickedById = new Map(advisoryPicked.map(x => [x.id, x]));
+      const pickedByKey = new Map(advisoryPicked.map(x => [`${x.c}:${x.doc}`, x]));
+      const advSuggestions = rg.keptLines.map(line => {
         const primary = line.recordKey ? pickedByKey.get(line.recordKey) : pickedById.get(line.id);
         if (primary) {
           keptPrimaryIds.push(displayPluginSkillId(metaOf(primary.c, primary.doc)));
@@ -1667,6 +2682,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           ...(!line.namesOnly && cm.meta.hdocs?.length ? { hardening_docs: cm.meta.hdocs } : {}),
         };
       });
+      suggestions = [...mandatoryKeptSuggestions, ...advSuggestions];
 
       const depLinesText = rg.keptLines
         .filter(l => !(l.recordKey ? pickedByKey.has(l.recordKey) : pickedById.has(l.id)))
@@ -1682,7 +2698,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         ...(exp.error ? { error: exp.error } : {}),
       };
     } else {
-      const lines: BlockLine[] = picked.map(x => {
+      const lines: BlockLine[] = advisoryPicked.map(x => {
         const m = metaOf(x.c, x.doc);
         const namesOnly = Boolean(opts.namesOnly) || loaded[x.c]!.receipt.catalog.hints === 'names_only';
         const lDec = lessonDecisionOf(x.c, x.doc);
@@ -1690,17 +2706,20 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         const vaulted = isLes && lDec.vaulted;
         return { id: displayPluginSkillId(m), name: m.name, summary: m.summary, ...(!vaulted && m.path ? { path: m.path } : {}), ...(isLes ? { rev: lDec.rev, ...(vaulted ? { vaulted: true } : {}) } : {}), namesOnly, ...(!namesOnly && m.hdocs?.length ? { hardeningDocs: m.hdocs } : {}), recordKey: `${x.c}:${x.doc}` };
       });
-      const pathRouted = opts.pathRouted ?? effectivePathRouted(input.harness, opts.runtime);
-      let r = renderBlock(lines, { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, pathRouted, cap: Math.min(BLOCK_TOKEN_CAP, remaining) });
-      exhausted = budget === 0 || remaining === 0 || (picked.length > 0 && r.kept === 0 && remaining < BLOCK_TOKEN_CAP);
-      const named = picked.filter(x => x.explicit).length;
-      if (budget > 0 && r.kept === 0 && named > 0) r = renderBlock(lines.slice(0, named), { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, pathRouted, cap: BLOCK_TOKEN_CAP });
-      const kept = picked.slice(0, r.kept);
-      block = r.block;
-      blockTokens = r.tokens;
+      let r = advisoryCap > 0 && lines.length > 0
+        ? renderBlock(lines, { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, pathRouted, cap: advisoryCap })
+        : { block: '', tokens: 0, kept: 0 };
+      if (mandatoryTokens === 0) {
+        exhausted = budget === 0 || remaining === 0 || (advisoryPicked.length > 0 && r.kept === 0 && remaining < BLOCK_TOKEN_CAP);
+        const named = advisoryPicked.filter(x => x.explicit).length;
+        if (budget > 0 && r.kept === 0 && named > 0) r = renderBlock(lines.slice(0, named), { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, pathRouted, cap: BLOCK_TOKEN_CAP });
+      }
+      const kept = advisoryPicked.slice(0, r.kept);
+      block = mandatoryBlock && r.block ? `${mandatoryBlock}\n\n${r.block}` : (mandatoryBlock || r.block);
+      blockTokens = block ? estimateTokens(block) : 0;
       for (const x of kept) keptDocs.add(`${x.c}:${x.doc}`);
-      keptPrimaryIds = kept.map(x => displayPluginSkillId(metaOf(x.c, x.doc)));
-      suggestions = kept.map((x, idx) => buildPrimarySuggestion(x, lines[idx]!.namesOnly));
+      keptPrimaryIds = [...keptPrimaryIds, ...kept.map(x => displayPluginSkillId(metaOf(x.c, x.doc)))];
+      suggestions = [...mandatoryKeptSuggestions, ...kept.map((x, idx) => buildPrimarySuggestion(x, lines[idx]!.namesOnly))];
       if (settings.compose.explicitlyDisabled || settings.compose.invalid !== null) {
         composeReport = {
           disabled: true,
@@ -1717,7 +2736,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           ? kept.filter(x => (loaded[x.c]!.receipt.catalog.composes ?? 0) > 0)
           : [];
         const evictedComposable = !settings.compose.disabled
-          ? picked.slice(r.kept).filter(x => (loaded[x.c]!.receipt.catalog.composes ?? 0) > 0)
+          ? advisoryPicked.slice(r.kept).filter(x => (loaded[x.c]!.receipt.catalog.composes ?? 0) > 0)
           : [];
         if (legacyDiagnostics.length > 0 || keptComposable.length > 0 || evictedComposable.length > 0) {
           composeReport = {
@@ -1735,8 +2754,206 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       }
     }
 
-    const blockReason: BlockReason | null = suggestions.length ? null : exhausted ? 'budget_exhausted' : gated ? 'weak_top_match' : paced ? 'paced' : window.length ? 'deduped' : 'filtered';
-    const out: TurnOutput = { ...base, budget_exhausted: exhausted, block_reason: blockReason, suggestions, block, block_tokens: blockTokens, deduped, ...(composeReport ? { compose: composeReport } : {}) };
+    const domainAbstained = suggestions.length === 0 && appActive && hadGatePassingVeto && !exhausted;
+    let activeTaskReport: ActiveTaskReport | undefined;
+    let nextActiveTaskDelta: ActiveTaskState | null | undefined;
+    let turnActiveConstraints: string[] | undefined;
+    let turnExecutionAuthority: 'none' | 'inspect_only' | undefined;
+
+    if (appActive && key) {
+      if (activeTaskActorMismatch && !rawActiveTaskExpired) {
+        // Strict cross-user isolation in shared session: propagate restrictive constraints ONLY with authority='none'; never mutate owner active_task.
+        if (crossUserRestrictiveConstraints.length > 0) {
+          turnActiveConstraints = crossUserRestrictiveConstraints;
+          turnExecutionAuthority = 'none';
+        }
+      } else if (!negatedAll) {
+        const explicitOtherSkill = window.some(x => x.explicit && displayPluginSkillId(metaOf(x.c, x.doc)) !== liveActiveTask?.skill_id);
+        const hasStrongNewSkill = suggestions.length > 0
+          && suggestions[0]!.id !== liveActiveTask?.skill_id
+          && (suggestions[0]!.match_strength === 'named' || suggestions[0]!.match_strength === 'name' || suggestions[0]!.match_strength === 'triggers');
+
+        if (liveActiveTask?.status === 'active') {
+          if (isTransientTurn) {
+            // Brief unrelated/transient interruption: keep active_task and constraints intact without clearing or refreshing.
+            nextActiveTaskDelta = undefined;
+          } else {
+            const contReason: 'status_followup' | 'contextual_followup' | 'retry_continuity' | null =
+              !explicitOtherSkill && liveActiveTask.skill_id
+                ? (taskLifecycleIntent === 'retry'
+                    ? 'retry_continuity'
+                    : isStatusQ
+                      ? 'status_followup'
+                      : ((isAnaphoricFollowUp || isScheduledResume) && !domainAbstained && !hasStrongNewSkill)
+                        ? 'contextual_followup'
+                        : null)
+                : null;
+
+            if (contReason) {
+              const cont = tryBuildActiveTaskContinuity(contReason, remaining);
+              if (cont) {
+                suggestions = cont.out.suggestions;
+                block = cont.out.block;
+                blockTokens = cont.out.block_tokens;
+                deduped.length = 0;
+                exhausted = false;
+                keptPrimaryIds = [];
+                keptDepOnlyIds = [];
+                activeTaskReport = cont.out.active_task;
+                nextActiveTaskDelta = cont.delta.active_task;
+                if (cont.out.active_constraints?.length) {
+                  turnActiveConstraints = cont.out.active_constraints;
+                  turnExecutionAuthority = cont.out.execution_authority;
+                }
+              } else if (mergedActiveConstraints.length > 0) {
+                turnActiveConstraints = mergedActiveConstraints;
+                turnExecutionAuthority = constraintViolationAttempt ? 'none' : 'inspect_only';
+                nextActiveTaskDelta = { ...liveActiveTask, turn: turnNo, updated_at: now, constraints: mergedActiveConstraints };
+              }
+            } else if (relatesToActiveTask && mergedActiveConstraints.length > 0 && !(hasStrongNewSkill && !isStatusQ && !constraintViolationAttempt && !isAnaphoricFollowUp && !isAnaphoricContAttempt)) {
+              // Related status check, constraint-bound imperative, or constraint-only follow-up:
+              // preserve active_task and emit inherited constraints with authority <= inspect_only (none on violation).
+              turnActiveConstraints = mergedActiveConstraints;
+              turnExecutionAuthority = constraintViolationAttempt ? 'none' : 'inspect_only';
+              nextActiveTaskDelta = {
+                ...liveActiveTask,
+                turn: turnNo,
+                updated_at: now,
+                constraints: mergedActiveConstraints,
+              };
+            } else if (suggestions.length > 0) {
+              const topSug = suggestions[0]!;
+              const topLive = findLiveActiveSkill(topSug.id, topSug.catalog);
+              const gr = topLive?.guardrails ?? [];
+              if (topSug.id === liveActiveTask.skill_id) {
+                const keepC = [...new Set([...(liveActiveTask.constraints ?? []), ...turnConstraints])].slice(0, 12);
+                nextActiveTaskDelta = {
+                  ...liveActiveTask,
+                  turn: turnNo,
+                  updated_at: now,
+                  ...(gr.length ? { guardrails: gr } : {}),
+                  ...(keepC.length ? { constraints: keepC } : {}),
+                };
+                if (keepC.length) turnActiveConstraints = keepC;
+              } else {
+                nextActiveTaskDelta = {
+                  skill_id: topSug.id,
+                  catalog: topSug.catalog,
+                  turn: turnNo,
+                  updated_at: now,
+                  ttl_ms: input.active_task_ttl_ms ?? ACTIVE_TASK_TTL_MS,
+                  status: 'active',
+                  ...(gr.length ? { guardrails: gr } : {}),
+                  ...(turnConstraints.length ? { constraints: turnConstraints } : {}),
+                  ...(turnTopicHashes.length ? { topic_hashes: turnTopicHashes } : {}),
+                  read_confirmed: false,
+                  ...(currentActorHash ? { actor_hash: currentActorHash } : {}),
+                  audience: currentAudience,
+                };
+                if (turnConstraints.length) turnActiveConstraints = turnConstraints;
+                activeTaskReport = {
+                  id: topSug.id,
+                  catalog: topSug.catalog,
+                  status: 'active',
+                  continuity_applied: false,
+                  advisory_only: true,
+                  grants_execution_authority: false,
+                  read_confirmed: false,
+                  ...(gr.length ? { guardrails: gr } : {}),
+                  ...(turnConstraints.length ? { constraints: turnConstraints } : {}),
+                  reason: 'established',
+                };
+              }
+            }
+          }
+        } else if (suggestions.length > 0 && !isScheduledResume && (!activeTaskActorMismatch || rawActiveTaskExpired)) {
+          const topSug = suggestions[0]!;
+          const topLive = findLiveActiveSkill(topSug.id, topSug.catalog);
+          const gr = topLive?.guardrails ?? [];
+          nextActiveTaskDelta = {
+            skill_id: topSug.id,
+            catalog: topSug.catalog,
+            turn: turnNo,
+            updated_at: now,
+            ttl_ms: input.active_task_ttl_ms ?? ACTIVE_TASK_TTL_MS,
+            status: 'active',
+            ...(gr.length ? { guardrails: gr } : {}),
+            ...(turnConstraints.length ? { constraints: turnConstraints } : {}),
+            ...(turnTopicHashes.length ? { topic_hashes: turnTopicHashes } : {}),
+            read_confirmed: false,
+            ...(currentActorHash ? { actor_hash: currentActorHash } : {}),
+            audience: currentAudience,
+          };
+          if (turnConstraints.length) turnActiveConstraints = turnConstraints;
+        } else if (turnConstraints.length > 0 && !isScheduledResume && (!activeTaskActorMismatch || rawActiveTaskExpired)) {
+          nextActiveTaskDelta = {
+            skill_id: '',
+            turn: turnNo,
+            updated_at: now,
+            ttl_ms: input.active_task_ttl_ms ?? ACTIVE_TASK_TTL_MS,
+            status: 'active',
+            constraints: turnConstraints,
+            ...(turnTopicHashes.length ? { topic_hashes: turnTopicHashes } : {}),
+            ...(currentActorHash ? { actor_hash: currentActorHash } : {}),
+            audience: currentAudience,
+          };
+          turnActiveConstraints = turnConstraints;
+        } else if (activeTaskExpired && rawActiveTask) {
+          nextActiveTaskDelta = null;
+          activeTaskReport = {
+            id: rawActiveTask.skill_id,
+            catalog: rawActiveTask.catalog ?? null,
+            status: 'cancelled',
+            continuity_applied: false,
+            advisory_only: true,
+            grants_execution_authority: false,
+            read_confirmed: Boolean(rawActiveTask.read_confirmed),
+            reason: 'expired',
+          };
+        }
+      }
+    }
+
+    const blockReason: BlockReason | null = suggestions.length
+      ? null
+      : exhausted
+        ? 'budget_exhausted'
+        : domainAbstained
+          ? 'domain_abstained'
+          : gated
+            ? 'weak_top_match'
+            : paced
+              ? 'paced'
+              : window.length
+                ? 'deduped'
+                : 'filtered';
+    let optInHint: TurnOutput['opt_in_hint'];
+    let hintedSet: string | undefined;
+    if (suggestions.length === 0 && !block && blockReason === 'weak_top_match') {
+      const hintRes = tryBuildOptInHint(blockReason, remaining);
+      if (hintRes) {
+        block = hintRes.block;
+        blockTokens = hintRes.tokens;
+        optInHint = hintRes.hint;
+        hintedSet = hintRes.hint.set;
+      }
+    }
+    const out: TurnOutput = {
+      ...base,
+      ...(domainAbstained ? { no_skill: true, no_skill_reason: 'domain_abstained' as const } : {}),
+      budget_exhausted: exhausted,
+      block_reason: blockReason,
+      suggestions,
+      block,
+      block_tokens: blockTokens,
+      deduped,
+      ...(composeReport ? { compose: composeReport } : {}),
+      ...(appActive && vetoes.length > 0 ? { vetoes } : {}),
+      ...(optInHint ? { opt_in_hint: optInHint } : {}),
+      ...(activeTaskReport ? { active_task: activeTaskReport } : {}),
+      ...(turnActiveConstraints?.length ? { active_constraints: turnActiveConstraints } : {}),
+      ...(turnExecutionAuthority ? { execution_authority: turnExecutionAuthority } : {}),
+    };
     let explain: Explain | undefined;
     if (opts.explainTarget !== undefined) {
       const target = opts.explainTarget;
@@ -1760,14 +2977,51 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       const f = found as { c: number; doc: number } | null;
       const pos = f ? ranks[f.c]!.ranked.findIndex(x => x.doc === f.doc) : -1;
       const skip = loaded.map(l => l.receipt.catalog.skipped.find(s => s.id === target && !(s.path && /[\\/]lessons[\\/]vault[\\/]/.test(s.path)))).find(Boolean);
+      const fKey = f ? `${f.c}:${f.doc}` : null;
+      let explainVeto = fKey ? vetoByDoc.get(fKey) : undefined;
+      let explainFm = fKey ? fmByDoc.get(fKey) : undefined;
+      if (appActive && f && scoredText && !explainVeto && !explainFm) {
+        const entry = appEntryOf(f.c, metaOf(f.c, f.doc).id);
+        if (entry) {
+          const fGs = ranks[f.c]!.gateStats(f.doc);
+          const fDirectHit = ranks[f.c]!.nameHits.has(f.doc) || fGs.nameOrTrigger;
+          const ev = evaluateSkillApplicability(entry, scoredText, {
+            explicit: false,
+            directNameOrTriggerHit: fDirectHit,
+            weakBodyOnlyHit: !fDirectHit && fGs.bodyOnly && fGs.directMatches <= 1,
+            userSkipChecks,
+          });
+          if (ev.failureMode) explainFm = ev.failureMode;
+          if (ev.vetoed) {
+            explainVeto = {
+              id: displayPluginSkillId(metaOf(f.c, f.doc)),
+              catalog: loaded[f.c]!.name,
+              reason: ev.vetoReason!,
+              ...(ev.vetoMatched?.length ? { matched: ev.vetoMatched } : {}),
+            };
+          }
+        }
+      }
       explain = {
         target, indexed: Boolean(f), catalog: f ? loaded[f.c]!.name : null, rank: pos >= 0 ? pos + 1 : null, score: pos >= 0 ? round4(ranks[f!.c]!.ranked[pos]!.score) : null,
         fields: f ? ranks[f.c]!.matchedFields(f.doc).fields : {}, excluded: excluded.has(target) || Boolean(f && (excluded.has(metaOf(f.c, f.doc).id) || isHostShadowedDoc(f.c, f.doc) || (() => { const c = canonicalPluginSkillId(metaOf(f.c, f.doc)); return c !== null && excluded.has(c); })())), deduped: deduped.includes(target) || Boolean(f && dedupedDocs.has(`${f.c}:${f.doc}`)), in_block: suggestions.some(s => s.id === target) || Boolean(f && keptDocs.has(`${f.c}:${f.doc}`)),
         skip_reason: skip?.reason ?? null, session: key ? { turn: state.turn, spent: state.spent, budget, remaining } : null,
         ...(f && cos[f.c] ? { vector: { cosine: round4(cos[f.c]![f.doc]!), floor: floorFor } } : {}),
+        ...(explainVeto ? { veto: explainVeto } : {}),
+        ...(explainFm ? { failure_mode: { id: explainFm.id, invariant: explainFm.invariant, matched: explainFm.matched } } : {}),
       };
     }
-    return finish(out, { tokens: blockTokens, suggested: keptPrimaryIds, resuggested: resuggested.filter(id => keptPrimaryIds.includes(id)), ...(keptDepOnlyIds.length ? { dep_suggested: keptDepOnlyIds } : {}), ...(skipCommit ? { skipCommit: true } : {}) }, explain);
+    return finish(out, {
+      tokens: blockTokens,
+      suggested: keptPrimaryIds,
+      resuggested: resuggested.filter(id => keptPrimaryIds.includes(id)),
+      ...(keptDepOnlyIds.length ? { dep_suggested: keptDepOnlyIds } : {}),
+      ...(checksSurfaced.length ? { checks_surfaced: checksSurfaced } : {}),
+      ...(checksResurfacedThisTurn > 0 ? { checks_resurfaced_inc: checksResurfacedThisTurn } : {}),
+      ...(hintedSet ? { hinted_set: hintedSet } : {}),
+      ...(nextActiveTaskDelta !== undefined ? { active_task: nextActiveTaskDelta } : {}),
+      ...(skipCommit ? { skipCommit: true } : {}),
+    }, explain);
   } finally {
     source.done(loaded);
   }

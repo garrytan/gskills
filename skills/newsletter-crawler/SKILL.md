@@ -17,6 +17,22 @@ tools:
   - append_page
 mutating: true
 proactive: event
+failure_modes:
+  - id: newsletter-link-crawl
+    invariant: "Extract non-tracker newsletter links and summarize each piece"
+    signals:
+      - "newsletter"
+      - "roundup"
+      - "linked articles"
+      - ".eml"
+      - "forwarded"
+      - "crawl"
+anti_triggers:
+  - "unsubscribe newsletter"
+  - "write a newsletter"
+  - "design newsletter"
+  - "email template"
+  - "mailchimp"
 ---
 
 # Newsletter crawler

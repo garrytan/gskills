@@ -1701,6 +1701,10 @@ describe('skill availability remedies, sets --skills, PDF readiness, malformed m
     fs.mkdirSync(path.join(xPaths.gskills, 'skill-index', 'gemini-user'), { recursive: true });
     fs.writeFileSync(path.join(xPaths.gskills, 'skill-index', 'gemini-user', 'receipt.json'), origMixRec);
     fs.writeFileSync(path.join(xPaths.gskills, 'skill-index', 'gemini-user', 'index.bin'), origMixBin);
+    const origMixAppPath = path.join(mixPaths.gskills, 'skill-index', 'codex-user', 'skills-applicability.json');
+    if (fs.existsSync(origMixAppPath)) {
+      fs.writeFileSync(path.join(xPaths.gskills, 'skill-index', 'gemini-user', 'skills-applicability.json'), fs.readFileSync(origMixAppPath));
+    }
     writeJson(xPaths.state, {
       install_profile: 'gbrain',
       resolver_state_root: xGbrainDir,

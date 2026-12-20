@@ -42,6 +42,37 @@ export interface GcBound { files: number; until: number }
 const gcStamp = (home: string) => join(logsDir(home), 'session-gc.stamp');
 const STATE_CAP_BYTES = 2 * 1024 * 1024;
 
+export type ActiveTaskStatus = 'active' | 'paused' | 'cancelled';
+
+/** Bounded per-session active workflow pointer (canonical ids, normalized constraint tags, opaque topic hashes & manifest guardrails only; NEVER raw prompt text). */
+export interface ActiveTaskState {
+  /** Canonical skill id, or '' when holding turn-scoped constraints without a matched skill or a cancelled tombstone. */
+  skill_id: string;
+  catalog?: string;
+  turn: number;
+  updated_at: number;
+  ttl_ms: number;
+  status: ActiveTaskStatus;
+  guardrails?: string[];
+  /** Normalized non-PII turn-scoped user constraint tags (e.g. read_only, no_purchase). */
+  constraints?: string[];
+  /** Opaque 12-hex SHA-256 digests of significant topic terms (never raw user words). */
+  topic_hashes?: string[];
+  read_confirmed?: boolean;
+  /** Opaque SHA-256 prefix scoping the task to its originating actor in shared sessions (never raw PII). */
+  actor_hash?: string;
+  /** Audience scope ('owner' | 'others') under which the task was established. */
+  audience?: 'owner' | 'others';
+}
+
+/** Deterministic non-PII actor digest for shared-session user isolation. */
+export function actorDigest(actorId: string | undefined): string | undefined {
+  if (typeof actorId !== 'string') return undefined;
+  const trimmed = actorId.trim();
+  if (!trimmed) return undefined;
+  return createHash('sha256').update(JSON.stringify(['gbrain-skill-resolver-actor', 1, trimmed])).digest('hex').slice(0, 32);
+}
+
 export interface CacheReceipt { hash: string; at: number }
 export interface SessionState {
   picker_cache?: CacheReceipt;
@@ -60,6 +91,16 @@ export interface SessionState {
   activated?: Record<string, string[]>;
   /** Hermes: the conversation history length the last committed turn saw (a shorter one means Hermes compacted in place). */
   history?: number;
+  /** Mandatory check skill id -> failure_mode ids already surfaced in this session (omitted when empty). */
+  checks_seen?: Record<string, string[]>;
+  /** Number of mandatory-check resurfaces performed in this session (capped at 2; omitted when 0). */
+  checks_resurfaced?: number;
+  /** Opt-in set names already hinted in this session (omitted when empty). */
+  hinted_sets?: string[];
+  /** Bounded active-task continuity state (omitted when absent or cleared). */
+  active_task?: ActiveTaskState;
+  /** Monotonic compare-and-set revision counter for active_task mutations (omitted when 0). */
+  active_task_rev?: number;
 }
 
 export const freshState = (): SessionState => ({ v: 1, turn: 0, spent: 0, last: {}, again: {} });
@@ -76,7 +117,7 @@ export function loadSession(home: string, key: string): SessionState {
     if (statSync(p).size > STATE_CAP_BYTES) return freshState();
     const s = JSON.parse(readFileSync(p, 'utf8')) as SessionState;
     if (s?.v !== 1 || typeof s.turn !== 'number' || typeof s.spent !== 'number' || !s.last || typeof s.last !== 'object') return freshState();
-    return { v: 1, turn: s.turn, spent: s.spent, last: s.last, again: s.again && typeof s.again === 'object' ? s.again : {}, ...depLastOf(s), ...activatedOf(s), ...historyOf(s), picker_cache:s.picker_cache };
+    return { v: 1, turn: s.turn, spent: s.spent, last: s.last, again: s.again && typeof s.again === 'object' ? s.again : {}, ...depLastOf(s), ...activatedOf(s), ...historyOf(s), ...applicabilitySessionOf(s), picker_cache:s.picker_cache };
   } catch {
     return freshState();
   }
@@ -92,12 +133,99 @@ export interface TurnDelta {
   activationOnly?: boolean;
   reset: boolean;
   history?: number;
+  /** Mandatory checks surfaced this turn: [skillId, failureModeId] pairs. */
+  checks_surfaced?: Array<[string, string]>;
+  /** Number of resurfaces consumed this turn (incremented onto checks_resurfaced). */
+  checks_resurfaced_inc?: number;
+  /** Opt-in set hinted this turn (deduped in hinted_sets). */
+  hinted_set?: string;
+  /** Active-task continuity state update (null explicitly clears active_task). */
+  active_task?: ActiveTaskState | null;
+  /** Expected active_task_rev observed when computing active_task; mismatches skip the stale active_task write under lease. */
+  expected_active_task_rev?: number;
 }
 
 const MAX_ACTIVATED_CONTEXTS = 64;
 const MAX_ACTIVATED_IDS_PER_CTX = 256;
 
 const historyOf = (s: { history?: unknown }) => (Number.isSafeInteger(s.history) && (s.history as number) >= 0 ? { history: s.history as number } : {});
+
+function sanitizeActiveTask(raw: unknown): ActiveTaskState | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const o = raw as Record<string, unknown>;
+  const skillId = typeof o.skill_id === 'string' ? o.skill_id.trim() : '';
+  if (skillId.length > 256 || /[\u0000-\u001f\u007f<>]/.test(skillId)) return undefined;
+  const status = o.status === 'active' || o.status === 'paused' || o.status === 'cancelled' ? o.status : null;
+  if (!status) return undefined;
+  const constraints = Array.isArray(o.constraints)
+    ? [...new Set(
+        o.constraints
+          .filter((x): x is string => typeof x === 'string' && /^[a-z][a-z0-9_]{1,39}$/.test(x.trim().toLowerCase()))
+          .map(x => x.trim().toLowerCase()),
+      )].slice(0, 12)
+    : [];
+  if (!skillId && status !== 'cancelled' && constraints.length === 0) return undefined;
+  const topicHashes = Array.isArray(o.topic_hashes)
+    ? [...new Set(
+        o.topic_hashes.filter((x): x is string => typeof x === 'string' && /^[0-9a-f]{12}$/.test(x)),
+      )].slice(0, 24)
+    : [];
+  const turn = typeof o.turn === 'number' && Number.isSafeInteger(o.turn) && o.turn >= 0 ? o.turn : 0;
+  const updatedAt = typeof o.updated_at === 'number' && Number.isFinite(o.updated_at) && o.updated_at >= 0 ? o.updated_at : 0;
+  const ttlMs = typeof o.ttl_ms === 'number' && Number.isFinite(o.ttl_ms) && o.ttl_ms > 0 ? Math.min(o.ttl_ms, SESSION_TTL_MS) : 30 * 60 * 1000;
+  const catalog = typeof o.catalog === 'string' && o.catalog.length > 0 && o.catalog.length <= 128 && !/[\u0000-\u001f\u007f<>]/.test(o.catalog)
+    ? o.catalog
+    : undefined;
+  const guardrails = Array.isArray(o.guardrails)
+    ? o.guardrails
+        .filter((x): x is string => typeof x === 'string' && x.trim().length > 0 && x.trim().length <= 96 && !/[\u0000-\u001f\u007f<>]/.test(x))
+        .map(x => x.trim())
+        .slice(0, 4)
+    : [];
+  const actorHash = typeof o.actor_hash === 'string' && /^[0-9a-f]{32}$/.test(o.actor_hash) ? o.actor_hash : undefined;
+  const audience = o.audience === 'owner' || o.audience === 'others' ? o.audience : undefined;
+  return {
+    skill_id: skillId,
+    ...(catalog ? { catalog } : {}),
+    turn,
+    updated_at: updatedAt,
+    ttl_ms: ttlMs,
+    status,
+    ...(guardrails.length ? { guardrails } : {}),
+    ...(constraints.length ? { constraints } : {}),
+    ...(topicHashes.length ? { topic_hashes: topicHashes } : {}),
+    ...(o.read_confirmed === true ? { read_confirmed: true } : {}),
+    ...(actorHash ? { actor_hash: actorHash } : {}),
+    ...(audience ? { audience } : {}),
+  };
+}
+
+function applicabilitySessionOf(s: { checks_seen?: unknown; checks_resurfaced?: unknown; hinted_sets?: unknown; active_task?: unknown; active_task_rev?: unknown }): Pick<SessionState, 'checks_seen' | 'checks_resurfaced' | 'hinted_sets' | 'active_task' | 'active_task_rev'> {
+  const out: Pick<SessionState, 'checks_seen' | 'checks_resurfaced' | 'hinted_sets' | 'active_task' | 'active_task_rev'> = {};
+  if (s.checks_seen && typeof s.checks_seen === 'object' && !Array.isArray(s.checks_seen)) {
+    const clean: Record<string, string[]> = {};
+    let count = 0;
+    for (const [k, v] of Object.entries(s.checks_seen as Record<string, unknown>)) {
+      if (count >= 256 || !k || k.length > 256 || !Array.isArray(v)) continue;
+      const list = v.filter((x): x is string => typeof x === 'string' && x.length > 0 && x.length <= 64).slice(0, 32);
+      if (list.length) { clean[k] = list; count++; }
+    }
+    if (count > 0) out.checks_seen = clean;
+  }
+  if (typeof s.checks_resurfaced === 'number' && Number.isSafeInteger(s.checks_resurfaced) && s.checks_resurfaced > 0) {
+    out.checks_resurfaced = Math.min(s.checks_resurfaced, 64);
+  }
+  if (Array.isArray(s.hinted_sets)) {
+    const sets = [...new Set(s.hinted_sets.filter((x): x is string => typeof x === 'string' && x.length > 0 && x.length <= 64))].slice(0, 32);
+    if (sets.length) out.hinted_sets = sets;
+  }
+  const activeTask = sanitizeActiveTask(s.active_task);
+  if (activeTask) out.active_task = activeTask;
+  if (typeof s.active_task_rev === 'number' && Number.isSafeInteger(s.active_task_rev) && s.active_task_rev > 0) {
+    out.active_task_rev = s.active_task_rev;
+  }
+  return out;
+}
 
 function depLastOf(s: { dep_last?: unknown }): { dep_last?: Record<string, number> } {
   const raw = s.dep_last;
@@ -171,11 +299,18 @@ export async function reserveActivationSession(
   try {
     const cur = loadSession(home, key);
     if (opts.tokens > 0 && cur.spent + opts.tokens > opts.budget) return { ok: false, rollback: noop };
+    const readMatch = Boolean(
+      cur.active_task
+      && cur.active_task.status === 'active'
+      && cur.active_task.actor_hash === undefined
+      && opts.ids.includes(cur.active_task.skill_id),
+    );
     const next = applyDelta(cur, {
       tokens: opts.tokens,
       suggested: [],
       resuggested: [],
       activated: { ctx: opts.ctx, ids: opts.ids },
+      ...(readMatch && cur.active_task ? { active_task: { ...cur.active_task, read_confirmed: true } } : {}),
       activationOnly: true,
       reset: false,
     });
@@ -243,9 +378,153 @@ function applyDelta(s: SessionState, delta: TurnDelta): SessionState {
       }
     }
   }
+  if (delta.checks_surfaced?.length) {
+    const seen = (s.checks_seen ??= {});
+    for (const [id, fmId] of delta.checks_surfaced) {
+      if (!(id in seen) && Object.keys(seen).length >= 256) continue;
+      const list = (seen[id] ??= []);
+      if (!list.includes(fmId) && list.length < 32) list.push(fmId);
+    }
+  }
+  if (delta.checks_resurfaced_inc && delta.checks_resurfaced_inc > 0) {
+    s.checks_resurfaced = (s.checks_resurfaced ?? 0) + delta.checks_resurfaced_inc;
+  }
+  if (delta.hinted_set) {
+    const sets = (s.hinted_sets ??= []);
+    if (!sets.includes(delta.hinted_set) && sets.length < 32) sets.push(delta.hinted_set);
+  }
+  if (delta.active_task !== undefined) {
+    const currentRev = s.active_task_rev ?? 0;
+    const revMatches = delta.expected_active_task_rev === undefined || delta.expected_active_task_rev === currentRev;
+    const incoming = delta.active_task;
+    const diskTask = s.active_task;
+    const sameTaskScope =
+      Boolean(diskTask)
+      && incoming !== null
+      && diskTask!.skill_id === incoming.skill_id
+      && (diskTask!.actor_hash ?? '') === (incoming.actor_hash ?? '');
+    const isMonotonicStopUpgrade =
+      !revMatches
+      && sameTaskScope
+      && incoming !== null
+      && (
+        (incoming.status === 'cancelled' && (diskTask!.status === 'active' || diskTask!.status === 'paused'))
+        || (incoming.status === 'paused' && diskTask!.status === 'active')
+      );
+    if (revMatches || isMonotonicStopUpgrade) {
+      if (incoming === null) {
+        delete s.active_task;
+        s.active_task_rev = currentRev + 1;
+      } else {
+        const mergedIncoming =
+          isMonotonicStopUpgrade && diskTask?.read_confirmed && !incoming.read_confirmed
+            ? { ...incoming, read_confirmed: true }
+            : incoming;
+        const cleanTask = sanitizeActiveTask(mergedIncoming);
+        if (cleanTask) {
+          s.active_task = cleanTask;
+          s.active_task_rev = currentRev + 1;
+        }
+      }
+    }
+  }
   if (delta.picker_cache) s.picker_cache = delta.picker_cache;
   if (delta.history !== undefined) s.history = delta.history;
   return s;
+}
+
+/** Read the current session's active_task state (returns null if missing, cancelled, or expired past TTL). */
+export function getSessionActiveTask(home: string, key: string, now: number = Date.now()): ActiveTaskState | null {
+  const s = loadSession(home, key);
+  const t = s.active_task;
+  if (!t) return null;
+  if (t.status === 'cancelled') return null;
+  if (t.status === 'active' && now - t.updated_at > t.ttl_ms) return null;
+  return t;
+}
+
+/**
+ * Host lifecycle transition for a session's active task under the session lease:
+ * - 'paused' transitions the task to status='paused' (fail-closed against scheduled auto-resume).
+ * - 'cancelled' clears active_task immediately so follow-ups and scheduled ticks see zero active state.
+ */
+export async function setSessionActiveTaskStatus(
+  home: string,
+  key: string,
+  status: 'paused' | 'cancelled',
+  now: number = Date.now(),
+): Promise<boolean> {
+  const dir = sessionsDir(home);
+  ensureDir(dir);
+  const p = statePath(home, key);
+  let exists = true;
+  try { statSync(p); } catch { exists = false; }
+  if (!exists) return false;
+  let lease;
+  try { lease = await acquireLease(`${p}.lock`, { purpose: 'session-task-status', leaseMs: 2000, retries: 5, waitMs: 5 }); } catch { return false; }
+  try {
+    const cur = loadSession(home, key);
+    if (!cur.active_task) return false;
+    const expectedRev = cur.active_task_rev ?? 0;
+    const cancelledTombstone: ActiveTaskState = {
+      skill_id: '',
+      turn: cur.turn,
+      updated_at: now,
+      ttl_ms: cur.active_task.ttl_ms,
+      status: 'cancelled',
+      ...(cur.active_task.actor_hash ? { actor_hash: cur.active_task.actor_hash } : {}),
+      ...(cur.active_task.audience ? { audience: cur.active_task.audience } : {}),
+    };
+    const next = status === 'cancelled'
+      ? applyDelta(cur, { tokens: 0, suggested: [], resuggested: [], activationOnly: true, reset: false, active_task: cancelledTombstone, expected_active_task_rev: expectedRev })
+      : applyDelta(cur, { tokens: 0, suggested: [], resuggested: [], activationOnly: true, reset: false, active_task: { ...cur.active_task, status: 'paused', updated_at: now }, expected_active_task_rev: expectedRev });
+    writeFileDurable(p, JSON.stringify(next));
+    return true;
+  } finally {
+    releaseLease(lease);
+  }
+}
+
+/**
+ * Record confirmed SKILL.md read/activation for an EXISTING matching active task
+ * (separating actual reading from selection/injection). Strictly actor- and audience-scoped:
+ * NEVER creates an unscoped active_task, NEVER overwrites a different skill's active_task,
+ * NEVER touches another actor's or owner-only task, and NEVER resurrects a paused/cancelled task.
+ */
+export async function confirmSessionTaskRead(
+  home: string,
+  key: string,
+  skillId: string,
+  opts: { catalog?: string; guardrails?: string[]; now?: number; actorId?: string; audience?: 'owner' | 'others' } = {},
+): Promise<boolean> {
+  const dir = sessionsDir(home);
+  const p = statePath(home, key);
+  let exists = true;
+  try { statSync(p); } catch { exists = false; }
+  if (!exists) return false;
+  let lease;
+  try { lease = await acquireLease(`${p}.lock`, { purpose: 'session-task-read', leaseMs: 2000, retries: 5, waitMs: 5 }); } catch { return false; }
+  try {
+    const cur = loadSession(home, key);
+    const task = cur.active_task;
+    if (!task || task.status !== 'active' || task.skill_id !== skillId) return false;
+    if (task.audience === 'owner' && opts.audience === 'others') return false;
+    const reqActorHash = actorDigest(opts.actorId);
+    if (task.actor_hash !== undefined && reqActorHash !== task.actor_hash) return false;
+    if (task.actor_hash === undefined && reqActorHash !== undefined) return false;
+    const now = opts.now ?? Date.now();
+    const nextTask: ActiveTaskState = {
+      ...task,
+      read_confirmed: true,
+      updated_at: now,
+      ...(opts.guardrails?.length && !task.guardrails?.length ? { guardrails: opts.guardrails } : {}),
+    };
+    const next = applyDelta(cur, { tokens: 0, suggested: [], resuggested: [], activationOnly: true, reset: false, active_task: nextTask, expected_active_task_rev: cur.active_task_rev ?? 0 });
+    writeFileDurable(p, JSON.stringify(next));
+    return true;
+  } finally {
+    releaseLease(lease);
+  }
 }
 
 /**
@@ -282,7 +561,7 @@ async function commitAsync(home: string, key: string, delta: TurnDelta, hold: Co
         try {
           if ((await stat(p)).size <= STATE_CAP_BYTES) {
             const raw = JSON.parse(await readFile(p, 'utf8')) as SessionState;
-            if (raw?.v === 1 && typeof raw.turn === 'number' && typeof raw.spent === 'number' && raw.last && typeof raw.last === 'object') s = { v: 1, turn: raw.turn, spent: raw.spent, last: raw.last, again: raw.again && typeof raw.again === 'object' ? raw.again : {}, ...depLastOf(raw), ...activatedOf(raw), ...historyOf(raw), picker_cache:raw.picker_cache };
+            if (raw?.v === 1 && typeof raw.turn === 'number' && typeof raw.spent === 'number' && raw.last && typeof raw.last === 'object') s = { v: 1, turn: raw.turn, spent: raw.spent, last: raw.last, again: raw.again && typeof raw.again === 'object' ? raw.again : {}, ...depLastOf(raw), ...activatedOf(raw), ...historyOf(raw), ...applicabilitySessionOf(raw), picker_cache:raw.picker_cache };
           }
         } catch { /* none or unreadable: fresh */ }
       }

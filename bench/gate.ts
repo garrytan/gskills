@@ -106,6 +106,10 @@ export function unqualified(results: any, label: string): string[] {
     if (r?.gbrain_skills?.clean !== true || !COMMIT_RE.test(String(eng.gbrainSkillsCommit ?? '')) || !COMMIT_RE.test(String(eng.gbrainSkillsTree ?? ''))) {
       why.push(label + ' records no clean pinned gbrain_skills commit and subtree');
     }
+    const appLayer = r?.settings?.applicability_layer;
+    if (appLayer !== undefined && appLayer !== 'on') {
+      why.push(label + ' recorded applicability_layer=' + JSON.stringify(appLayer) + ' (counted default-ON runs must use applicability_layer: "on")');
+    }
     for (const s of allSetups) {
       if (!s.parity || typeof s.parity.checked !== 'number' || s.parity.checked < 40) {
         why.push(label + ' ' + s.setup + ' checked fewer than 40 parity rows (' + String(s.parity?.checked ?? 0) + ')');

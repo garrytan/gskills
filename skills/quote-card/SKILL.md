@@ -16,6 +16,23 @@ env:
   - GSKILLS_BROWSER
 hardening_docs:
   - hardening.md
+failure_modes:
+  - id: verbatim-quote-card
+    invariant: "Render exact verbatim quote in HTML fonts; never redraw text"
+    signals:
+      - "quote card"
+      - "exact quote"
+      - "quote image"
+      - "speaker"
+      - "highlight"
+      - "shareable image"
+anti_triggers:
+  - "insurance quote"
+  - "price quote"
+  - "shipping quote"
+  - "credit card"
+  - "gift card"
+  - "business card"
 ---
 
 # Quote card: an exact quote as an image

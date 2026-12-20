@@ -280,10 +280,18 @@ describe('hardware composable skill set (22 skills, full registration & offline 
 
       const verdict = checkSkill(
         { name: slug, dir: '', files: [{ path: 'SKILL.md', kind: 'file', size: Buffer.byteLength(text) }] },
-        { bytes: new Map([['SKILL.md', Buffer.from(text)]]) },
+        { bytes: new Map([['SKILL.md', Buffer.from(text)]]), bundled: true },
       );
       expect(verdict.verdict, slug + ': ' + JSON.stringify(verdict.refusals)).toBe('loads');
       expect(verdict.refusals, slug).toEqual([]);
+      if (/^check_profile:/m.test(text)) {
+        const thirdParty = checkSkill(
+          { name: slug, dir: '', files: [{ path: 'SKILL.md', kind: 'file', size: Buffer.byteLength(text) }] },
+          { bytes: new Map([['SKILL.md', Buffer.from(text)]]), bundled: false },
+        );
+        expect(thirdParty.verdict, slug + ' must refuse check_profile when untrusted').toBe('refused');
+        expect(thirdParty.refusals.some((r) => r.rule === 'b/frontmatter-refused-key'), slug).toBe(true);
+      }
 
       if (slug === 'hardware-supply-chain') {
         const parsedCreds = parseCredentialRequirements(data.credentials, { skillEnv: [], strict: true });

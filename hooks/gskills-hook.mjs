@@ -122,10 +122,9 @@ function packHermesContext(sections) {
   return { context: kept.join('\n\n'), included };
 }
 
-// Positive owner-only allowlist for private first-turn briefs, mine saves, and follow notices on Hermes.
+// Positive owner-only allowlist for private owner sessions on Hermes (shared by first-turn briefs and opt-in set hints).
 // Rejects cron, gateway (telegram/discord/slack/web/etc.), delegated subagents, kanban tasks, and non-owner senders by default.
-function allowHermesOwnerBrief(ev, state) {
-  if (ev.firstTurn !== true) return false;
+function isHermesOwnerSession(ev, state) {
   if (ev.parentSessionId && ev.parentSessionId.trim() !== '') return false;
   if (ev.kanbanTaskId && ev.kanbanTaskId.trim() !== '') return false;
   const platform = (ev.platform ?? '').trim().toLowerCase();
@@ -145,6 +144,10 @@ function allowHermesOwnerBrief(ev, state) {
     return false;
   }
   return true;
+}
+
+function allowHermesOwnerBrief(ev, state) {
+  return ev.firstTurn === true && isHermesOwnerSession(ev, state);
 }
 
 function spawnBackgroundFollowRefresh(home) {
@@ -464,7 +467,7 @@ async function handleHermes(event, home, state, resolverKillSwitch = false) {
     if (!suppressRouting && !resolverKillSwitch && state.install_profile) {
       try {
         const { routeTurn } = await import('../lib/install/router-hook.mjs');
-        relevant = await routeTurn(home, state, 'hermes', null, { event: laneEvent, hiddenSkills });
+        relevant = await routeTurn(home, state, 'hermes', null, { event: laneEvent, hiddenSkills, allowOptInHint: isHermesOwnerSession(laneEvent, state) });
       } catch (e) {
         logHookError(home, 'hermes', event, e);
       }
@@ -686,9 +689,11 @@ async function handlePostToolActivation(event, harness, home, state, resolverKil
       const rawAgent = f.agent_id || f.subagent_id;
       const agent_id = rawAgent && CLAUDE_SESSION_ID_RE.test(rawAgent) ? rawAgent : undefined;
       const ev = { id, ...(session_id ? { session_id } : {}), ...(cwd ? { cwd } : {}), ...(agent_id ? { agent_id } : {}) };
-      const { noteActivated, resolveClaudeSkillActivation } = await import('../lib/core/hooks.js');
+      const { noteActivated, recordMandatoryCheckSkillActivation, resolveClaudeSkillActivation } = await import('../lib/core/hooks.js');
       const { hookEnv, stateRoot, configFile } = await resolveHarnessHookRuntime(home, state, 'claude-code');
       await noteActivated(stateRoot, ev.id, 'claude-code').catch((e) => logHookError(home, 'claude-code', 'post-tool-use', e));
+      const claudeCats = [state.harnesses?.['claude-code']?.catalog || 'claude-code-user', 'claude-code-plugins'];
+      await recordMandatoryCheckSkillActivation?.(stateRoot, 'claude-code', claudeCats, ev.id, { sessionId: ev.session_id }).catch(() => {});
       if (resolverKillSwitch || !state.install_profile) return;
       let routingAllowed = false;
       try {

@@ -4,9 +4,9 @@
   "authored_by": "human+google/gemini-4-neon",
   "updated_at": "2026-12-20",
   "do_not_use_when": [
-    "Do not use for software finite-state machines, workflow state transitions, or animation easing curves.",
-    "Do not use for SQL database foreign-key constraints, schema constraints, or CSS/UI layout constraints.",
-    "Do not use for consumer shopping, retail comparisons, or product marketing copy.",
+    "Do not use for software finite-state machine workflows, state diagrams, or animation easing curves.",
+    "Do not use for SQL database foreign-key constraint definitions, CSS layout rules, or UI layout constraints.",
+    "Do not use for consumer shopping, retail comparison, amazon review, buy a * queries, under $ price filters, or marketing copy.",
     "Do not use for pure stress/FEA mesh sizing when joint mobility and kinematic sweep are not in question."
   ]
 }

@@ -957,7 +957,7 @@ export function applyBookIndexSurfacing(
 ): { output: TurnOutput; pending: { key: string; delta: TurnDelta } | null } {
   const { bookSurfacing } = params;
   if (!bookSurfacing.enabled || bookSurfacing.audience !== 'owner') return { output: out, pending };
-  if (out.error || out.shadow || out.budget_exhausted || out.no_skill_reason === 'ack') return { output: out, pending };
+  if (out.error || out.shadow || out.budget_exhausted || out.no_skill_reason === 'ack' || out.block_reason === 'domain_abstained') return { output: out, pending };
   const t0 = performance.now();
   const checkDeadline = params.deadlineMs === undefined
     ? () => {}
@@ -1421,7 +1421,20 @@ export function applyBookIndexSurfacing(
         if (out.block_tokens >= effectiveCap) return { output: out, pending };
         const blockLines = out.block.split('\n');
         const closeIdx = blockLines.lastIndexOf('</relevant_skills>');
-        if (closeIdx < 2) return { output: out, pending };
+        if (closeIdx < 2) {
+          if (!out.block.includes('</mandatory_checks>')) return { output: out, pending };
+          const remCap = effectiveCap - out.block_tokens;
+          if (remCap <= 0) return { output: out, pending };
+          const rg = renderBlockGroups([bookGroup], { ...renderOpts, cap: remCap });
+          if (rg.keptGroups === 0 || !rg.block) return { output: out, pending };
+          const combinedBlock = `${out.block}\n\n${rg.block}`;
+          const combinedTok = estimateTokens(combinedBlock);
+          if (combinedTok > effectiveCap) return { output: out, pending };
+          nextBlock = combinedBlock;
+          nextTokens = combinedTok;
+          keptLines = rg.keptLines;
+          droppedOptionalIds = rg.droppedOptionalIds;
+        } else {
         const existingIds = new Set(out.suggestions.map(s => s.id));
         const newReq = bookGroup.requiredChildren.filter(c => !existingIds.has(c.id));
         const newOpt = bookGroup.optionalChildren.filter(c => !existingIds.has(c.id));
@@ -1476,6 +1489,7 @@ export function applyBookIndexSurfacing(
         nextTokens = fitted.tokens;
         keptLines = fitted.lines;
         droppedOptionalIds = fitted.droppedOpt;
+        }
       }
 
       if (droppedOptionalIds.length > 0) {
@@ -1550,7 +1564,18 @@ export function applyBookIndexSurfacing(
         );
         const blockLines = out.block.split('\n');
         const closeIdx = blockLines.lastIndexOf('</relevant_skills>');
-        if (closeIdx < 2) return { output: out, pending };
+        if (closeIdx < 2) {
+          if (!out.block.includes('</mandatory_checks>')) return { output: out, pending };
+          const remCap = effectiveCap - out.block_tokens;
+          if (remCap <= 0) return { output: out, pending };
+          const rendered = renderBlock([match.line], { ...renderOpts, cap: remCap });
+          if (rendered.kept === 0 || !rendered.block) return { output: out, pending };
+          const combinedBlock = `${out.block}\n\n${rendered.block}`;
+          const combinedTok = estimateTokens(combinedBlock);
+          if (combinedTok > effectiveCap) return { output: out, pending };
+          nextBlock = combinedBlock;
+          nextTokens = combinedTok;
+        } else {
         let mergedLoad = blockLines[closeIdx - 1] ?? loadLine(params.harness, params.loadHint, { pathRouted: params.pathRouted });
         if (match.line.vaulted) {
           mergedLoad = loadLine(params.harness, params.loadHint, {
@@ -1572,6 +1597,7 @@ export function applyBookIndexSurfacing(
         if (tokens > effectiveCap) return { output: out, pending };
         nextBlock = combined;
         nextTokens = tokens;
+        }
       }
       addedSuggestions.push(bookPrimarySuggestion(match.line.namesOnly));
     }

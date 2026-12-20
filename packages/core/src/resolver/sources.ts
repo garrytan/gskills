@@ -31,11 +31,13 @@
  * frontmatter name (else its directory name), prefixed with `<plugin>:` when
  * an ancestor holds a Claude Code plugin manifest (.claude-plugin/plugin.json).
  */
+import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync, realpathSync, statSync, type Stats } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { ResolverError } from './errors.js';
 import { readBounded, readHeadRegular } from './fsutil.js';
 import { estimateTokens } from './block.js';
+import { parseApplicability, type CheckProfile, type FailureMode } from './applicability.js';
 import { boundBody, cleanText, parseComposes, parseHardeningDocs, parseReferenceDoc, parseSkillDoc, parseSkillJobs, REF_FILE_CAP_BYTES, restricted, SKILL_FILE_CAP_BYTES, type ReferenceDoc, type SkillCompose, type SkillJob } from './frontmatter.js';
 import { readLessonMetaForSkillDir, type LessonMeta } from './lesson-policy.js';
 import { parseRoutingTable } from './routing.js';
@@ -101,6 +103,16 @@ export interface SkillRecord {
   provider?: string;
   /** Verified additive provenance.v1 lesson metadata (absent for normal public skills). */
   lesson?: LessonMeta;
+  /** Optional offline applicability failure modes (compiled only into skills-applicability.json, never index.bin). */
+  failureModes?: FailureMode[];
+  /** Optional per-skill negative-scope exclusion phrases (compiled only into skills-applicability.json, never index.bin). */
+  antiTriggers?: string[];
+  /** Bundled-only trusted check profile (hard-stripped on untrusted/project/json/followed skills during build). */
+  checkProfile?: CheckProfile;
+  /** Optional concise manifest-derived guardrail metadata (compiled only into skills-applicability.json, never index.bin). */
+  guardrails?: string[];
+  /** SHA-256 of SKILL.md bytes when read from disk (used for bundled-only check_profile trust verification). */
+  skillSha256?: string;
 }
 
 export type SkipReason = 'duplicate_id' | 'not_model_invocable' | 'ineligible' | 'symlink_outside_root' | 'unreadable' | 'invalid_entry' | 'invalid_composes';
@@ -592,9 +604,11 @@ export function readDirSources(dirs: readonly string[], rootNamespaces: readonly
           const lesson = readLessonMetaForSkillDir(realSkillDir);
           const tok = doc.body.trim() ? estimateTokens(text) : undefined;
           const tokTrunc = tok !== undefined && head.size > SKILL_FILE_CAP_BYTES ? (true as const) : undefined;
+          const skillSha256 = createHash('sha256').update(head.bytes).digest('hex');
           skills.push({ id: effectiveId, name: name0, description: cut(doc.description, MAX_DESCRIPTION), ...(doc.whenToUse ? { whenToUse: cut(doc.whenToUse, MAX_DESCRIPTION) } : {}),
             triggers: boundTriggers(doc.triggers), routing: [], body: doc.body, ...refs, path: real, ...(ns ? { namespace: ns } : {}), ...deprecation(doc.deprecated, doc.replacedBy), ...(doc.audience ? { audience: doc.audience } : {}), ...(doc.jobs ? { jobs: doc.jobs } : {}),
-            ...(doc.composes?.length ? { composes: doc.composes } : {}), ...(tok !== undefined ? { tok } : {}), ...(tokTrunc ? { tokTrunc } : {}), ...(doc.mutating !== undefined ? { mutating: doc.mutating } : {}), ...(hardeningDocs.length ? { hardeningDocs } : {}), ...(provider ? { provider } : {}), ...(lesson ? { lesson } : {}) });
+            ...(doc.composes?.length ? { composes: doc.composes } : {}), ...(tok !== undefined ? { tok } : {}), ...(tokTrunc ? { tokTrunc } : {}), ...(doc.mutating !== undefined ? { mutating: doc.mutating } : {}), ...(hardeningDocs.length ? { hardeningDocs } : {}), ...(provider ? { provider } : {}), ...(lesson ? { lesson } : {}),
+            ...(doc.failureModes?.length ? { failureModes: doc.failureModes } : {}), ...(doc.antiTriggers?.length ? { antiTriggers: doc.antiTriggers } : {}), ...(doc.checkProfile ? { checkProfile: doc.checkProfile } : {}), ...(doc.guardrails?.length ? { guardrails: doc.guardrails } : {}), skillSha256 });
         }
       }
       level = next.sort();
@@ -749,12 +763,20 @@ export function readJsonSource(text: string): SourceRead {
     const hardeningDocs = rawHardeningDocs.length > 0 && at.path
       ? validateHardeningDocsOnDisk(dirname(at.path), () => true, rawHardeningDocs)
       : rawHardeningDocs;
+    // JSON sources may carry inert failure_modes/anti_triggers, NEVER check_profile (hard-stripped).
+    const parsedAppJson = (Object.hasOwn(o, 'failure_modes') || Object.hasOwn(o, 'anti_triggers'))
+      ? parseApplicability({ failure_modes: o.failure_modes, anti_triggers: o.anti_triggers })
+      : null;
     skills.push({ id, name: cut(cleanText(o.name), MAX_NAME), description: cut(cleanText(o.description ?? ''), MAX_DESCRIPTION), ...(whenToUse ? { whenToUse } : {}),
       triggers: boundTriggers(((o.triggers as string[] | undefined) ?? []).map(cleanText).filter(Boolean)),
       routing: ((o.routing as string[] | undefined) ?? []).map(cleanText).filter(Boolean).slice(0, MAX_ROUTING_ROWS),
       body: typeof o.body === 'string' ? bodyOf(o.body) : '', ...at, ...(ns ? { namespace: ns } : {}), ...deprecation(o.deprecated === true, typeof o.replaced_by === 'string' ? cleanText(o.replaced_by) : undefined),
       ...(restricted(o.audience) ? { audience: 'owner' as const } : {}), ...(jobs.length ? { jobs } : {}),
-      ...(composes.length ? { composes } : {}), ...(tok !== undefined ? { tok } : {}), ...(tokTrunc ? { tokTrunc } : {}), ...(mutating !== undefined ? { mutating } : {}), ...(hardeningDocs.length ? { hardeningDocs } : {}), ...(provider ? { provider } : {}), ...((() => { const dLes = at.path ? readLessonMetaForSkillDir(dirname(at.path)) : undefined; if (dLes) return { lesson: dLes }; if (Object.hasOwn(o, 'lesson')) return { lesson: { id, sha: '', vis: 'private' as const, inv: true as const } }; return {}; })()) });
+      ...(composes.length ? { composes } : {}), ...(tok !== undefined ? { tok } : {}), ...(tokTrunc ? { tokTrunc } : {}), ...(mutating !== undefined ? { mutating } : {}), ...(hardeningDocs.length ? { hardeningDocs } : {}), ...(provider ? { provider } : {}),
+      ...(parsedAppJson?.failureModes?.length ? { failureModes: parsedAppJson.failureModes } : {}),
+      ...(parsedAppJson?.antiTriggers?.length ? { antiTriggers: parsedAppJson.antiTriggers } : {}),
+      ...(parsedAppJson?.guardrails?.length ? { guardrails: parsedAppJson.guardrails } : {}),
+      ...((() => { const dLes = at.path ? readLessonMetaForSkillDir(dirname(at.path)) : undefined; if (dLes) return { lesson: dLes }; if (Object.hasOwn(o, 'lesson')) return { lesson: { id, sha: '', vis: 'private' as const, inv: true as const } }; return {}; })()) });
   });
   if (bytes <= JSON_SOURCE_CAP_BYTES) return { kind: 'json', skills, skipped, snapshot: text };
   const skillById = new Map(skills.map(s => [s.id, s]));
@@ -918,6 +940,10 @@ export function mergeSkillFolders(json: SourceRead, folders: SourceRead): Source
       ...(tokTrunc ? { tokTrunc } : {}),
       ...((s.mutating === true || f.mutating === true) ? { mutating: true } : (s.mutating ?? f.mutating) !== undefined ? { mutating: s.mutating ?? f.mutating } : {}),
       ...(s.provider ?? f.provider ? { provider: s.provider ?? f.provider } : {}),
+      ...(s.failureModes ?? f.failureModes ? { failureModes: s.failureModes ?? f.failureModes } : {}),
+      ...(s.antiTriggers ?? f.antiTriggers ? { antiTriggers: s.antiTriggers ?? f.antiTriggers } : {}),
+      ...(s.guardrails ?? f.guardrails ? { guardrails: s.guardrails ?? f.guardrails } : {}),
+      // Never admit checkProfile on kind='json' merged sources (hard-stripped).
     };
     if (mergedHdocs.length) mergedRecord.hardeningDocs = mergedHdocs;
     else delete mergedRecord.hardeningDocs;

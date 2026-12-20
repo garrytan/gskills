@@ -197,6 +197,8 @@ export interface ExpandComposeOptions {
   loaded: readonly ComposeCatalogView[];
   picked: readonly ComposeCandidate[];
   config: ComposeSettings;
+  /** Optional applicability Check A filter: returning false skips an optional composed child. */
+  allowOptionalChild?: (childMeta: SkillMeta, c: number, doc: number) => boolean;
   harness?: string;
   others: boolean;
   excluded: ReadonlySet<string>;
@@ -1215,6 +1217,11 @@ function expandSinglePrimary(
     // Skip descendants whose only incoming parents were omitted optional branches.
     const parents = parentMap.get(id);
     if (parents && ![...parents].some(p => admittedParents.has(p))) continue;
+    if (opts.allowOptionalChild && !opts.allowOptionalChild(optNode.meta, optNode.c, optNode.doc)) {
+      hadOptionalOmitted = true;
+      diagnostics.push({ code: 'compose_optional_dropped', parent: rootId, child: id, detail: 'anti_trigger' });
+      continue;
+    }
 
     const { branchNodes, broken } = requiredClosureOf(id);
     if (broken) {

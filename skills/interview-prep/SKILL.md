@@ -33,6 +33,22 @@ credentials:
     optional: true
     via: gbrain_connector
     env_fallback: null
+failure_modes:
+  - id: guest-crux-brief
+    invariant: "Build crux-first guest/host prep brief from notes and public bio"
+    signals:
+      - "interview prep"
+      - "podcast"
+      - "panel"
+      - "guest brief"
+      - "host"
+      - "investor call"
+anti_triggers:
+  - "leetcode"
+  - "coding interview"
+  - "whiteboard algorithm"
+  - "system design interview"
+  - "salary negotiation"
 ---
 
 # Interview and meeting prep

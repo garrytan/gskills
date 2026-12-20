@@ -118,6 +118,7 @@ async function main() {
     runtime,
     catalogs: req.catalogs,
     offline: true,
+    ...(req.applicabilityLayer ? { applicabilityLayer: req.applicabilityLayer } : {}),
     env: process.env,
   });
   if (req.input?.session_id && !res.output?.error) {

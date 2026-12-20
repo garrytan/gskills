@@ -519,7 +519,7 @@ describe('the commands', () => {
 });
 
 describe('the skills gskills and GBrain ship', () => {
-  test('every gskills release skill loads once share removes pin-line and level', async () => {
+  test('every gskills release skill loads once share removes pin-line, level, and check_profile', async () => {
     const root = testDir('own-skills');
     for (const rel of ['skills', 'lib', 'config']) fs.cpSync(path.join(REPO, rel), path.join(root, rel), { recursive: true });
     for (const name of fs.readdirSync(path.join(root, 'skills'))) {
@@ -527,7 +527,16 @@ describe('the skills gskills and GBrain ship', () => {
       if (!fs.existsSync(file)) continue;
       const text = fs.readFileSync(file, 'utf8');
       const end = text.indexOf('\n---', 4);
-      fs.writeFileSync(file, text.slice(0, end).split('\n').filter((l) => !/^(?:pin-line|level):/.test(l)).join('\n') + text.slice(end));
+      const fmLines = text.slice(0, end).split('\n');
+      const kept = [];
+      let skippingBlock = false;
+      for (const l of fmLines) {
+        if (/^(?:pin-line|level|check_profile):/.test(l)) { skippingBlock = true; continue; }
+        if (skippingBlock && (/^\s+/.test(l) || l.trim() === '')) continue;
+        skippingBlock = false;
+        kept.push(l);
+      }
+      fs.writeFileSync(file, kept.join('\n') + text.slice(end));
     }
     const { skills } = await reviewFolder(root);
     expect(skills.length).toBeGreaterThan(100);

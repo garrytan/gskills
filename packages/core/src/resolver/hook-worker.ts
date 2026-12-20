@@ -1,4 +1,5 @@
 import { parentPort, workerData } from 'node:worker_threads';
+import type { ApplicabilityEnvSlice } from './applicability.js';
 import { applyBookIndexSurfacing, type BookSurfacingContext } from './book-index.js';
 import type { Harness } from './block.js';
 import { MATCH_STRENGTHS, type MatchStrength } from './limits.js';
@@ -22,6 +23,9 @@ export interface LaneWorkerTurn {
   preloaded?: readonly string[];
   disabledClaudePlugins?: readonly string[];
   bookSurfacing?: BookSurfacingContext;
+  applicabilityEnv?: ApplicabilityEnvSlice;
+  allowOptInHint?: boolean;
+  actorId?: string;
 }
 export interface LaneWorkerPins { pins: unknown; harness: LaneHarness; runtime: HostRuntimeData; disabledClaudePlugins?: readonly string[]; callerScope?: CallerScope }
 export interface HookWorkerOptions { bookIndexSurfacing?: boolean }
@@ -64,6 +68,9 @@ export async function startHookWorker(adapters: HostAdapters = {}, opts: HookWor
         ...(message.callerScope ? { callerScope: message.callerScope } : {}),
         ...(message.preloaded?.length ? { preloaded: message.preloaded } : {}),
         ...(message.disabledClaudePlugins?.length ? { disabledClaudePlugins: message.disabledClaudePlugins } : {}),
+        ...(message.applicabilityEnv ? { env: { ...process.env, ...message.applicabilityEnv } } : {}),
+        ...(message.allowOptInHint !== undefined ? { allowOptInHint: message.allowOptInHint } : {}),
+        ...(message.actorId ? { actorId: message.actorId } : {}),
       });
       let output = r.output;
       let pending = r.pending ?? null;

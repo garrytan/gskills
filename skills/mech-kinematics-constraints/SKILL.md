@@ -18,6 +18,51 @@ tools:
   - read
 mutating: false
 proactive: on-request
+failure_modes:
+  - id: linkage-sweep-mobility
+    invariant: "Verify Grubler-Kutzbach DOF and non-singular sweep closure"
+    signals:
+      - "folding"
+      - "hinge"
+      - "linkage"
+      - "four-bar"
+      - "kinematics"
+      - "degrees of freedom"
+  - id: articulated-load-geometry
+    invariant: "Audit folding linkage sweep, toggle lock, and joint constraints"
+    signals:
+      - "folding chair"
+      - "folding table"
+      - "toggle lock"
+      - "sits down"
+      - "sitting"
+      - "mechanism"
+  - id: overconstraint-binding
+    invariant: "Check exact constraint independence to prevent tolerance binding"
+    signals:
+      - "exact constraint"
+      - "overconstraint"
+      - "over-constrained"
+      - "binding"
+      - "tolerance stack"
+      - "dead center"
+anti_triggers:
+  - "buy a *"
+  - "amazon review"
+  - "under $"
+  - "finite-state machine"
+  - "animation easing"
+  - "foreign-key constraint"
+  - "css layout"
+  - "layout constraints"
+  - "marketing copy"
+  - "retail comparison"
+check_profile:
+  class: mandatory_check
+  label: "kinematics and DOF"
+  gate_ids:
+    - kinematics.sweep
+    - kinematics.constraints
 ---
 
 # Mechanism Kinematics, Mobility & Exact-Constraint Audit
@@ -85,11 +130,10 @@ print(json.dumps(sweep_four_bar(0.30, 0.12, 0.28, 0.22, 0.0, 120.0)))
 
 ## Validity Limits
 
-- **Special-geometry redundant constraints:** Grübler-Kutzbach assumes generic link dimensions. Coaxial hinges, parallelogram arms, and Sarrus linkages move only while axis misalignment and thermal expansion remain smaller than diametral joint clearance—never trust nominal CAD freedom without a tolerance stack check.
-- **Large-angle exact trigonometry:** Small-angle approximations (`sin(theta) ~= theta`, `cos(theta) ~= 1`) miss cosine shortening and branch inversion beyond ~10 degrees; always evaluate exact trigonometry across the entire stroke plus worst-case link-length tolerances.
-- **Compliance near toggle:** Rigid-link equations break down near `alpha -> 0`, where small link stretch or pin slop triggers sudden snap-through unloading.
-- **Friction masking:** Dry bench prototypes can appear locked via friction while lubricated, vibrated, or worn joints drift out of position.
+- **Redundancy:** Coaxial hinges/parallelograms bind when bow or thermal growth exceeds clearance.
+- **Large angles:** Sweep exact trig across full stroke plus link tolerances.
+- **Toggle/friction:** Near `alpha -> 0`, compliance snaps through; dry tests mask lubricated drift.
 
 ## Synthetic Counterexample
 
-An industrial equipment enclosure lid is mounted on three collinear barrel hinges along a `600 mm` welded steel flange. Spatial mobility yields `M_GK = 6*(2 - 1) - 3*5 = -9`—ten redundant constraints beyond the single desired rotation axis. In nominal CAD the three axes align perfectly and the door swings cleanly; after `0.8 mm` weld bow shifts the center hinge axis, the pin binds hard and distorts the flange during closure. **Fix:** use two hinges—one axial-locating revolute hinge plus one axially floating spherical/slotted hinge—eliminating redundant axial and radial constraints so flange bow and thermal growth never jam the sweep.
+Three collinear hinges on a `600 mm` flange give `M_GK=-9` (10 redundant): `0.8 mm` weld bow binds the center pin. **Fix:** two hinges (locating revolute + floating slotted/spherical).

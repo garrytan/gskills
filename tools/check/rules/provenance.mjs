@@ -15,7 +15,7 @@ import {
   readAndValidateProvenanceFile,
   statRegularNoFollow,
 } from '../../provenance/lib.mjs';
-import { finding, skillDirs } from '../lib.mjs';
+import { finding, parseFrontmatter, skillDirs } from '../lib.mjs';
 
 export const id = 'provenance';
 export const description = 'validates provenance/<slug>.json records, enforces single-line SKILL.md descriptions and when_to_use boundaries (skipping locked upstream GBrain skills), and verifies eval digest freshness fail-closed';
@@ -292,6 +292,34 @@ export function run(ctx) {
       );
       if (hasEvalErr) stats.eval_stale++;
       else if (res.ok) stats.eval_fresh++;
+    }
+
+    if (typeof skillMdText === 'string' && res.doc && typeof res.doc === 'object') {
+      const fm = parseFrontmatter(skillMdText);
+      const rawAnti = !fm.error && Array.isArray(fm.data?.anti_triggers) ? fm.data.anti_triggers : [];
+      if (rawAnti.length > 0) {
+        const dnuRaw = Array.isArray(res.doc.do_not_use_when) ? res.doc.do_not_use_when : [];
+        const dnuLower = dnuRaw
+          .filter((x) => typeof x === 'string')
+          .map((x) => x.toLowerCase());
+        for (const phrase of rawAnti) {
+          if (typeof phrase !== 'string' || !phrase.trim()) continue;
+          const needle = phrase.trim().toLowerCase();
+          if (!dnuLower.some((line) => line.includes(needle))) {
+            out.push({
+              ...finding(
+                id,
+                provRel,
+                0,
+                'GSKILLS_CHECK_PROVENANCE_ANTI_TRIGGER_PARITY: SKILL.md anti_triggers phrase ' + JSON.stringify(phrase) + ' is not mirrored verbatim (case-insensitive) inside provenance/' + slug + '.json do_not_use_when. Fix: Add a do_not_use_when entry containing ' + JSON.stringify(phrase) + ' to ' + provRel + '. Docs: ' + PROVENANCE_DOCS_ANCHOR,
+              ),
+              code: 'GSKILLS_CHECK_PROVENANCE_ANTI_TRIGGER_PARITY',
+              fix: 'Add a do_not_use_when entry containing ' + JSON.stringify(phrase) + ' to ' + provRel + '.',
+              recovery: READ_ONLY_RECOVERY,
+            });
+          }
+        }
+      }
     }
 
     for (const err of res.errors) {

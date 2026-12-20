@@ -393,7 +393,7 @@ test('T8: offline: true zero-fetch spy on hook-lane (gemini/muse) & inproc-worke
   writeFileSync(rt.paths.configFile, JSON.stringify({
     skills: { resolver: { enabled: true, harnesses: ['gemini', 'muse', 'openclaw'], router: true, router_model: 'openai:gpt-6-luna' } },
   }));
-  const noisyEnv = { ...process.env, OPENAI_API_KEY: 'synthetic-zero-fetch-placeholder', ANTHROPIC_API_KEY: 'synthetic-provider-placeholder' };
+  const noisyEnv = { ...process.env, GBRAIN_TEST_SKILL_LANE_START_MS: '5000', OPENAI_API_KEY: 'synthetic-zero-fetch-placeholder', ANTHROPIC_API_KEY: 'synthetic-provider-placeholder' };
 
   let fetchCalls = 0;
   const origFetch = globalThis.fetch;
@@ -407,6 +407,7 @@ test('T8: offline: true zero-fetch spy on hook-lane (gemini/muse) & inproc-worke
   let gemOut = '';
   await runSkillResolverLane('user-prompt', 'gemini', {
     runtime: { ...rt, pathRouted: true },
+    deadlineMs: 5_000,
     env: noisyEnv,
     stdin: Readable.from([JSON.stringify({ prompt: '/qr-code make a QR code', session_id: 'g1' })]),
     write: async (line) => { gemOut += line; },
@@ -419,6 +420,7 @@ test('T8: offline: true zero-fetch spy on hook-lane (gemini/muse) & inproc-worke
   let museOut = '';
   await runSkillResolverLane('user-prompt', 'muse', {
     runtime: { ...rt, pathRouted: true },
+    deadlineMs: 5_000,
     env: noisyEnv,
     stdin: Readable.from([JSON.stringify({ prompt: '/qr-code make a QR code', session_id: 'm1' })]),
     write: async (line) => { museOut += line; },

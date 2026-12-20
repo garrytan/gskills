@@ -50,6 +50,36 @@ composes:
       - "Section 1"
       - "Section 4"
     role: "assembly poka-yoke, fastener count reduction, and process capability limits"
+failure_modes:
+  - id: hardware-dfmea-fta
+    invariant: "Score DFMEA Action Priority, FTA cut sets, and Weibull B10"
+    signals:
+      - "dfmea"
+      - "pfmea"
+      - "fault tree"
+      - "weibull"
+      - "derating"
+      - "physics of failure"
+  - id: accelerated-life-test
+    invariant: "Compute Arrhenius/Coffin-Manson acceleration and HALT/HASS plan"
+    signals:
+      - "arrhenius"
+      - "coffin-manson"
+      - "halt"
+      - "hass"
+      - "mtbf"
+      - "reliability"
+anti_triggers:
+  - "buy a *"
+  - "amazon review"
+  - "under $"
+  - "sre reliability"
+  - "uptime slo"
+  - "incident postmortem"
+  - "ci reliability"
+  - "warranty shopping"
+  - "retail review"
+  - "marketing copy"
 ---
 
 # Hardware Reliability, DFMEA & Physics-of-Failure Standard

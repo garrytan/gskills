@@ -12,13 +12,15 @@ import { assertNoSymlinkPath, computeCanonicalLessonTreeSha256, createRevocation
 import { parseSkillDoc } from './frontmatter.js';
 import { appendDailyLog } from './daily-log.js';
 import { logsDir } from './paths.js';
+import { lookupTrustedMandatoryCheck, recordMandatoryCheckTelemetry, type ApplicabilityEnvSlice } from './applicability.js';
 import { openCatalog, type CatalogHandle } from './handle.js';
 import { MATCH_STRENGTHS, type MatchStrength } from './limits.js';
 import { isHostShadowedId, isMarketplaceDisambiguatedRecord, isTrustedHostShadowedSkill, isUnreceiptedProjectCatalog } from './host-shadowed.js';
 import { catalogSkills, parsePins, sessionStartPinnedBlock, type PinnedBlock } from './pinned-block.js';
 import { expandStockSkillIds } from './sources.js';
 import type { TurnOutput } from './resolve.js';
-import { commitSessionAsync, resetSession, sessionKey, type TurnDelta } from './session.js';
+import { commitSessionAsync, confirmSessionTaskRead, resetSession, sessionKey, type TurnDelta } from './session.js';
+import { readResolverSettings } from './config.js';
 
 export interface InprocWorkerData {
   generation: number;
@@ -73,6 +75,11 @@ export type InprocWorkerRequest =
       bookSurfacing?: BookSurfacingContext;
       catalogs?: string[];
       runtime?: HostRuntimeData;
+      /** Allowlisted non-secret applicability env toggle only (worker still spawns with env: {}). */
+      applicabilityEnv?: ApplicabilityEnvSlice;
+      applicabilityLayer?: 'on' | 'off';
+      allowOptInHint?: boolean;
+      actorId?: string;
     }
   | {
       generation: number;
@@ -107,6 +114,7 @@ export type InprocWorkerRequest =
       runtime?: HostRuntimeData;
       authorizedIds?: string[];
       hiddenIds?: string[];
+      audience?: 'owner' | 'others';
     }
   | {
       generation: number;
@@ -121,6 +129,7 @@ export type InprocWorkerRequest =
       authorizedIds?: readonly string[];
       maxBytes?: number;
       sessionId?: string;
+      actorId?: string;
       catalogs?: string[];
       harness?: Harness;
       runtime?: HostRuntimeData;
@@ -323,6 +332,21 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
             if (!commitErr) commitErr = err;
           }
         }
+        if (req.pending?.delta.checks_surfaced?.length) {
+          for (const [skillId, fmId] of req.pending.delta.checks_surfaced) {
+            let gateIds: string[] = [];
+            for (const c of defaultCatalogs) {
+              const info = lookupTrustedMandatoryCheck(rt.paths.stateRoot, c, skillId);
+              if (info.mandatory) { gateIds = info.gate_ids; break; }
+            }
+            await recordMandatoryCheckTelemetry(rt.paths.stateRoot, h, {
+              event: 'mandatory_check_surfaced',
+              skill_id: skillId,
+              failure_mode_id: fmId,
+              ...(gateIds.length ? { gate_ids: gateIds } : {}),
+            });
+          }
+        }
         if (req.logRow) {
           const dir = logsDir(rt.paths.stateRoot);
           mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -441,6 +465,7 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
           return;
         }
         let foundPath: string | null = null;
+        let foundCatalog: string | null = null;
         let foundCanon: string | null = null;
         let foundMeta: SkillMeta | null = null;
         let foundReceipt: BuildReceipt | null = null;
@@ -476,6 +501,7 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
               continue;
             }
             foundPath = cPath;
+            foundCatalog = cat;
             foundCanon = cCanon;
             foundMeta = cMeta;
             foundReceipt = rc ?? null;
@@ -757,6 +783,29 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
             sessionSeen.add(dedupeKey);
           }
         }
+        const appSettings = readResolverSettings(rt.paths.configFile, {});
+        const appOn = appSettings.applicability.mode === 'on' && appSettings.applicability.invalid === null;
+        if (appOn && foundCatalog) {
+          const checkInfo = lookupTrustedMandatoryCheck(rt.paths.stateRoot, foundCatalog, rawId);
+          if (checkInfo.mandatory) {
+            await recordMandatoryCheckTelemetry(rt.paths.stateRoot, h, {
+              event: 'mandatory_check_read',
+              skill_id: rawId,
+              ...(checkInfo.gate_ids.length ? { gate_ids: checkInfo.gate_ids } : {}),
+              ...(sid ? { session_id: sid } : {}),
+            }, now);
+          }
+        }
+        if (appOn && sid) {
+          try {
+            await confirmSessionTaskRead(rt.paths.stateRoot, sessionKey('on', h, sid), rawId, {
+              ...(foundCatalog ? { catalog: foundCatalog } : {}),
+              ...(req.actorId ? { actorId: req.actorId } : {}),
+              ...(req.audience ? { audience: req.audience } : {}),
+              now: now.getTime(),
+            });
+          } catch { /* never fail skill read on session task confirmation */ }
+        }
         port.postMessage({
           ...base,
           ok: true,
@@ -784,6 +833,9 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
           hiddenIds: expandedHidden.size ? expandedHidden : undefined,
           hostShadowedIds: expandedHostShadowed.size ? expandedHostShadowed : undefined,
           sessionSeen,
+          configFile: rt.paths.configFile,
+          env: {},
+          ...(req.audience ? { audience: req.audience } : {}),
         });
         port.postMessage({ ...base, ok: true, activated: res } satisfies InprocWorkerResponse);
         return;
@@ -807,6 +859,10 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
         ...(req.pathRouted !== undefined ? { pathRouted: req.pathRouted } : {}),
         ...(req.loadHint !== undefined ? { loadHint: req.loadHint } : {}),
         ...(req.preloaded?.length ? { preloaded: req.preloaded } : {}),
+        ...(req.applicabilityEnv ? { env: req.applicabilityEnv } : {}),
+        ...(req.applicabilityLayer ? { applicabilityLayer: req.applicabilityLayer } : {}),
+        ...(req.allowOptInHint !== undefined ? { allowOptInHint: req.allowOptInHint } : {}),
+        ...(req.actorId ? { actorId: req.actorId } : {}),
       });
       let output = r.output;
       const shadowOutput = r.shadowOutput;

@@ -39,6 +39,36 @@ composes:
       - "Section 2"
       - "Section 5"
     role: "CNC manufacturability, tolerance-cost trade-offs, and precision datums"
+failure_modes:
+  - id: structural-loop-error
+    invariant: "Audit structural load paths, Abbe offsets, and HTM error budget"
+    signals:
+      - "structural loop"
+      - "load path"
+      - "abbe"
+      - "error budget"
+      - "flexure"
+      - "datum"
+  - id: kinematic-coupling
+    invariant: "Check kinematic coupling contact stress and walking ratio"
+    signals:
+      - "kinematic coupling"
+      - "guideway"
+      - "hertzian"
+      - "thermal loop"
+      - "exact constraint"
+      - "bearing"
+anti_triggers:
+  - "buy a *"
+  - "amazon review"
+  - "under $"
+  - "slo error budget"
+  - "latency budget"
+  - "precision/recall"
+  - "compiler optimization"
+  - "interior furniture"
+  - "marketing copy"
+  - "software architecture"
 ---
 
 # Precision Machine Design Standard (Alexander H. Slocum)

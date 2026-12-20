@@ -18,6 +18,51 @@ tools:
   - read
 mutating: false
 proactive: on-request
+failure_modes:
+  - id: pinch-crush-collapse
+    invariant: "Verify pinch/shear clearances and fail-safe collapse hard stops"
+    signals:
+      - "pinch"
+      - "crush"
+      - "folding"
+      - "collapse"
+      - "latch"
+      - "hard stop"
+  - id: human-loading-hazard
+    invariant: "Run STPA unsafe control action check under human loading"
+    signals:
+      - "human load"
+      - "sits down"
+      - "sitting"
+      - "folding chair"
+      - "folding table"
+      - "hand-operated"
+  - id: accidental-release
+    invariant: "Guard recessed release against accidental trip under load"
+    signals:
+      - "accidental release"
+      - "interlock"
+      - "shear point"
+      - "stpa"
+      - "entrapment"
+      - "guarded release"
+anti_triggers:
+  - "buy a *"
+  - "amazon review"
+  - "under $"
+  - "pinch-to-zoom"
+  - "wcag accessibility"
+  - "authentication guard"
+  - "css layout"
+  - "marketing copy"
+  - "product review"
+  - "retail comparison"
+check_profile:
+  class: mandatory_check
+  label: "pinch and safety"
+  gate_ids:
+    - safety.pinch_clearance
+    - safety.latch_stop
 ---
 
 # Mechanical Human Safety, Pinch/Crush & Fail-Safe Stop Audit
@@ -70,11 +115,11 @@ print(json.dumps(audit_pinch_and_latch([0.040, 0.018, 0.006], 0.001, 0.005, 0.02
 
 ## Validity Limits
 
-- **Population-specific clearance bounds:** Finger, hand, and limb entry/crush limits differ sharply between children, adults, and gloved operators; always pull exact numerical clearance bounds from the governing external safety standard (cited by identifier above) for the target user population.
-- **Loaded elastic gap narrowing:** Nominal CAD clearances open wider than real loaded assemblies—include bracket flex, hinge play, and manufacturing tolerances (`delta_tol`) when checking `g_min`.
-- **Hierarchy of controls:** Warning labels and manual instructions never cure a preventable pinch point or unguarded single-action collapse latch (eliminate by geometry first, guard second, warn last per `ISO 12100`).
-- **Zero-friction collapse check:** Sweat, grease, wear polishing, and powder coatings slash friction; verify latch retention assuming `mu_s_min = 0`.
+- **Population bounds:** Entry/crush limits vary across children, adults, and gloved hands; pull exact bounds from the cited standard.
+- **Loaded flex:** Include bracket flex, hinge play, and `delta_tol` in `g_min`.
+- **Hierarchy:** Eliminate by geometry first, guard second, warn last (`ISO 12100`).
+- **Zero friction:** Verify latch retention at `mu_s_min = 0`.
 
 ## Synthetic Counterexample
 
-A wall-mounted fold-down workbench uses spring-loaded friction detents and an exposed front-edge thumb lever to hold its `18 kg` tabletop horizontal. Nominal static checks pass when nobody touches the lever. Under foreseeable misuse—an operator leaning on the front edge while reaching underneath and brushing the unguarded thumb lever—the single lever trips under load, driving the support strut past the wall bracket through a scissor gap at a `6:1` lever ratio (`1,080 N` amplified shear right where fingers grip). **Fix:** seat the load onto a gravity-engaged positive undercut hard stop (`beta <= 0`), require unloaded dual-action release recessed away from natural hand holds, and guard or widen the strut-to-bracket gap outside the pinch zone across the full sweep.
+A fold-down bench holds `18 kg` via friction detents and an exposed lever; leaning trips it under load through a `6:1` scissor gap (`1,080 N`). **Fix:** undercut stop (`beta <= 0`), recessed unloaded dual-action release, guarded gap.

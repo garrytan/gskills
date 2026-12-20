@@ -18,6 +18,51 @@ tools:
   - read
 mutating: false
 proactive: on-request
+failure_modes:
+  - id: tipping-overturn
+    invariant: "Verify CG inside support polygon with overturning safety margin"
+    signals:
+      - "tipping"
+      - "stability"
+      - "sits down"
+      - "sitting"
+      - "overturning"
+      - "center of gravity"
+  - id: load-path-equilibrium
+    invariant: "Trace unbroken load path and force-moment balance to ground"
+    signals:
+      - "load path"
+      - "equilibrium"
+      - "folding chair"
+      - "folding table"
+      - "cantilever"
+      - "structural frame"
+  - id: eccentric-human-load
+    invariant: "Check unilateral floor contact under eccentric human loading"
+    signals:
+      - "human load"
+      - "eccentric"
+      - "unilateral contact"
+      - "chair"
+      - "stool"
+      - "bench"
+anti_triggers:
+  - "buy a *"
+  - "amazon review"
+  - "under $"
+  - "price comparison"
+  - "css layout"
+  - "layout stability"
+  - "cumulative layout shift"
+  - "load balancing"
+  - "marketing copy"
+  - "interior decor"
+check_profile:
+  class: mandatory_check
+  label: "statics and tipping"
+  gate_ids:
+    - statics.equilibrium
+    - stability.tipping
 ---
 
 # Mechanical Statics, Tipping Stability & Load-Path Audit
@@ -84,11 +129,10 @@ print(json.dumps(check_tipping([(-0.25,-0.25),(0.25,-0.25),(0.25,0.25),(-0.25,0.
 
 ## Validity Limits
 
-- **Elastic CG drift:** Rigid-body formulas overstate tipping margin when frame deflection shifts `p_CG` outward by `delta_x >= 0.05 * d_min`; recompute equilibrium on the deflected coordinates.
-- **Unilateral lift-off:** Linear reaction solvers that yield `N_i < 0` at an unbolted foot are physically invalid; drop the lifted contact and re-solve on the active contacts only.
-- **Friction uncertainty & dynamic loads:** Never rely on floor friction alone to restrain leg splay on smooth tile/wood (`mu_s` can fall below `0.15`), and account for dynamic amplification (`DAF > 1`) when humans sit, step, or bump loads suddenly.
-- **Indeterminate supports:** Frames with more than 3 non-collinear feet on uneven floors settle onto a 3-point subset; evaluate worst-case 3-foot tipping envelopes.
+- **Elastic drift:** Recompute if deflection shifts `p_CG` `>= 0.05 * d_min`.
+- **Lift-off:** Drop `N_i < 0` feet; re-solve active ones.
+- **Friction/dynamics:** Avoid `mu_s < 0.15` reliance; apply `DAF > 1`; check 3-foot envelopes.
 
 ## Synthetic Counterexample
 
-A wheeled workshop cart (`0.50 m` square wheelbase, `m_cart = 20 kg` at `z = 0.60 m`) has an upper pull-out shelf holding `m_load = 12 kg` extended to `x = +0.35 m` at `z = 1.00 m`. Because combined `x_CG = 0.131 m` stays inside the `0.25 m` half-wheelbase (`d_min = +0.119 m`), a vertical-only static check falsely passes. Adding a routine `38 N` horizontal pull at `z = 1.00 m` applies `M_overturn = 38.0 N*m > M_restore = 37.27 N*m` (`SF_tip = 0.981 < 1.0`), tipping the cart forward immediately. **Fix:** widen the front wheel stance or mechanically interlock upper shelves so `d_min` maintains `SF_tip >= 1.5` under horizontal pull.
+Cart (`0.50 m` base, `20 kg`) extends `12 kg` shelf to `x=+0.35 m`: vertical passes (`d_min=0.119 m`), `38 N` pull gives `SF_tip=0.981`. **Fix:** widen base or interlock (`SF_tip >= 1.5`).

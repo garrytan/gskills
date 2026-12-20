@@ -14,6 +14,13 @@ tools:
   - read
 mutating: false
 proactive: on-request
+anti_triggers:
+  - "folding chair"
+  - "sits down"
+  - "buy a *"
+  - "amazon review"
+  - "css layout"
+  - "marketing copy"
 ---
 
 # Practical Electronics & Interconnect Design Standard (Horowitz & Hill 3rd Ed.)

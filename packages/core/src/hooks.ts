@@ -18,6 +18,9 @@ import { noteActivated, observable } from './dormancy.js';
 export { noteActivated };
 import { catalogSkills } from './resolver/pinned-block.js';
 import { canonicalPluginSkillId, expandStockSkillIds } from './resolver/sources.js';
+import { lookupTrustedMandatoryCheck, recordMandatoryCheckTelemetry } from './resolver/applicability.js';
+import { confirmSessionTaskRead, sessionKey } from './resolver/session.js';
+import { readResolverSettings } from './resolver/config.js';
 import { readReceipt } from './resolver/catalog-files.js';
 import type { SkillMeta } from './resolver/index-format.js';
 import { isHostShadowedId, isMarketplaceDisambiguatedRecord, isTrustedHostShadowedSkill, isUnreceiptedProjectCatalog } from './resolver/host-shadowed.js';
@@ -832,6 +835,7 @@ export interface PathActivationEvent {
   toolStatus?: string;
   toolResult?: string;
   sessionId?: string;
+  actorId?: string;
 }
 
 export interface PathActivationOptions {
@@ -842,6 +846,9 @@ export interface PathActivationOptions {
   cwd?: string;
   homeDir?: string;
   now?: Date;
+  audience?: 'owner' | 'others';
+  configFile?: string;
+  env?: NodeJS.ProcessEnv;
 }
 
 function isFailedToolRead(ev: PathActivationEvent): boolean {
@@ -960,5 +967,54 @@ export async function recordPathSkillActivation(
     }
     opts.sessionSeen.add(dedupeKey);
   }
+  const appSettings = readResolverSettings(opts.configFile ?? join(stateRoot, 'config.json'), opts.env ?? process.env);
+  const appOn = appSettings.applicability.mode === 'on' && appSettings.applicability.invalid === null;
+  if (appOn && matchedCatalog) {
+    const checkInfo = lookupTrustedMandatoryCheck(stateRoot, matchedCatalog, matchedId);
+    if (checkInfo.mandatory) {
+      await recordMandatoryCheckTelemetry(stateRoot, harness, {
+        event: 'mandatory_check_read',
+        skill_id: matchedId,
+        ...(checkInfo.gate_ids.length ? { gate_ids: checkInfo.gate_ids } : {}),
+        ...(sessionId ? { session_id: sessionId } : {}),
+      }, now);
+    }
+  }
+  if (appOn && sessionId) {
+    try {
+      const sKey = sessionKey('on', harness, sessionId);
+      await confirmSessionTaskRead(stateRoot, sKey, matchedId, {
+        ...(matchedCatalog ? { catalog: matchedCatalog } : {}),
+        ...(event.actorId ? { actorId: event.actorId } : {}),
+        ...(opts.audience ? { audience: opts.audience } : {}),
+        now: now.getTime(),
+      });
+    } catch { /* never fail activation on session read confirmation */ }
+  }
   return { activated, id: matchedId };
+}
+
+/**
+ * Tier 2 strictly observational telemetry when Claude PostToolUse:Skill activates a trusted mandatory_check skill.
+ */
+export async function recordMandatoryCheckSkillActivation(
+  stateRoot: string,
+  harness: string,
+  catalogs: readonly string[],
+  skillId: string,
+  opts: { sessionId?: string; now?: Date } = {},
+): Promise<boolean> {
+  for (const cat of catalogs) {
+    const info = lookupTrustedMandatoryCheck(stateRoot, cat, skillId);
+    if (info.mandatory) {
+      await recordMandatoryCheckTelemetry(stateRoot, harness, {
+        event: 'mandatory_check_read',
+        skill_id: skillId,
+        ...(info.gate_ids.length ? { gate_ids: info.gate_ids } : {}),
+        ...(opts.sessionId ? { session_id: opts.sessionId } : {}),
+      }, opts.now);
+      return true;
+    }
+  }
+  return false;
 }
