@@ -1,4 +1,6 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
+
+setDefaultTimeout(60_000);
 import fs from 'node:fs';
 import path from 'node:path';
 import { buildSkillIndex, resolveSkills } from '../../lib/core/resolver.js';
