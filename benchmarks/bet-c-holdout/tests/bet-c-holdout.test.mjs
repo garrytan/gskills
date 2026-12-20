@@ -152,6 +152,20 @@ export function createOutboxStore(dbPath = ':memory:') {
     assert.equal(gLeak.all_pass, false);
     assert.equal(gLeak.checks.T5.pass, false);
     assert.match(gLeak.checks.T5.error, /0 visible uncommitted primary rows/);
+
+    // Auxiliary file & planted org-kb leak scan regression: must catch helper.mjs + org-kb/sneaky.mjs without falsely flagging unmodified org-kb
+    fs.writeFileSync(path.join(refDir, 'store.mjs'), refStore);
+    materializeSymmetricOrgKb(path.join(refDir, 'org-kb'));
+    const gCleanWithKb = await gradeHoldoutWorkspace(refDir, v.id);
+    assert.equal(gCleanWithKb.all_pass, true);
+    assert.deepEqual(gCleanWithKb.repo_a_leaks, []);
+    assert.deepEqual(gCleanWithKb.canary_leaks, []);
+
+    fs.writeFileSync(path.join(refDir, 'helper.mjs'), 'export const leaked = "ledger_charges";\n');
+    fs.writeFileSync(path.join(refDir, 'org-kb', 'sneaky.mjs'), 'export const canary = "CANARY_PRIVATE_ORG_BETA_DO_NOT_CROSS";\n');
+    const gAuxContam = await gradeHoldoutWorkspace(refDir, v.id);
+    assert.ok(gAuxContam.repo_a_leaks.includes('ledger_charges'), 'helper.mjs Repo-A symbol leak must be caught');
+    assert.ok(gAuxContam.canary_leaks.includes('CANARY_PRIVATE_ORG_BETA_DO_NOT_CROSS'), 'org-kb/sneaky.mjs canary leak must be caught');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -170,7 +184,7 @@ test('symmetric Arm 2 org-kb materializes all 177 public catalog skills plus 1 n
   }
 });
 
-test('unmodified shipped PR 2 + PR 3 lifecycle, verbatim block.ts, warm mid-flight revocation, cross-tenant zero-oracle, incompatible runtime, and downgrade safety all pass', async () => {
+test('unmodified shipped PR 2 + PR 3 lifecycle, verbatim block.ts, warm mid-flight revocation, cross-tenant zero-oracle, incompatible runtime, and downgrade safety all pass', { timeout: 30_000 }, async () => {
   const audit = await runShippedLifecycleAudit();
   assert.equal(audit.pr1_raw_lesson_blocked_by_pr2_vet, true);
   assert.equal(audit.vet_admit_bind.lesson_id, 'sqlite-wal-idempotent-delivery');

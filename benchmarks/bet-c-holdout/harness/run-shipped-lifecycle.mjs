@@ -67,7 +67,8 @@ function makeRuntime(gskillsHome) {
 
 function runCliRaw(args, env, cwd = REPO_ROOT) {
   try {
-    const stdout = execFileSync(process.execPath, [CLI_PATH, ...args], {
+    const nodeExec = process.versions?.bun ? 'node' : process.execPath;
+    const stdout = execFileSync(nodeExec, [CLI_PATH, ...args], {
       cwd,
       env,
       encoding: 'utf8',
