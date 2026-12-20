@@ -1,0 +1,16 @@
+// Routing eval fixtures for skills/aside-memory. Natural-language positives (no literal slug), neighbor decoys, and unrelated null controls.
+{"intent":"search Aside memory for how we export reconciliation CSVs on this billing portal before re-learning the site UI","expected_skill":"aside-memory"}
+{"intent":"check our remembered website workflow in Aside for handling the locked batch error on this portal","expected_skill":"aside-memory"}
+{"intent":"before clicking through this admin website again, look up any prior Aside procedural lessons for this hostname and verify them against the live page","expected_skill":"aside-memory"}
+{"intent":"save this verified website procedure to Aside memory using the supported flow so a fresh agent can reuse it later","expected_skill":"aside-memory"}
+{"intent":"recall prior website UI steps from Aside memory_search for this account and stop if the live controls changed","expected_skill":"aside-memory"}
+{"intent":"take a full-page screenshot of https://example.com at mobile width","expected_skill":"web-screenshot"}
+{"intent":"use browser use cloud browser to fill out this public contact form","expected_skill":"browser-use"}
+{"intent":"what did we do last time in my Claude Code sessions this week","expected_skill":"recall"}
+{"intent":"is this morning digest item still open or has someone already merged the PR","expected_skill":"live-state-check"}
+{"intent":"search the web with Exa for recent benchmarks on WebAssembly runtimes","expected_skill":"exa"}
+{"intent":"fix the off-by-one bug in src/parser.ts and run the unit tests","expected_skill":null}
+{"intent":"rebase my feature branch onto main and resolve the merge conflict in config.json","expected_skill":null}
+{"intent":"compare three ergonomic split mechanical keyboards under $250 for home office use","expected_skill":null}
+{"intent":"draft three launch headlines and a positioning paragraph for a developer analytics product","expected_skill":null}
+{"intent":"summarize my local markdown meeting notes in notes/standup.md into three action items","expected_skill":null}

@@ -1,0 +1,14 @@
+{
+  "$schema": "../docs/schemas/provenance.v1.schema.json",
+  "schema_version": 1,
+  "authored_by": "human+google/gemini-4-neon",
+  "updated_at": "2026-12-20",
+  "do_not_use_when": [
+    "Generic software coding, debugging, or unit-test work that does not involve a website workflow or Aside memory.",
+    "Local git history, rebasing, branching, or pull-request workflows.",
+    "Product shopping comparisons, marketing copywriting, or campaign drafting.",
+    "Summarizing or organizing local non-browser markdown or text notes.",
+    "Running a one-off cloud browser task with Browser Use or taking a standalone page screenshot without Aside procedural memory.",
+    "Searching local Claude Code or Codex session transcripts instead of Aside website procedural memory."
+  ]
+}
