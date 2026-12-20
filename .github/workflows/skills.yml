@@ -36,6 +36,7 @@ on:
       - "tools/research/errors.mjs"
       - "test/install/helpers.mjs"
       - "test/install/stand-ins/**"
+      - "README.md"
       - "docs/catalog.md"
       - "docs/jobs.md"
       - ".github/ISSUE_TEMPLATE/wrong-skill.yml"
