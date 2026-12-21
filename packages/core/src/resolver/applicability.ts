@@ -1388,7 +1388,7 @@ export function isExplicitRenewedRequestAfterCancel(
   let hasUnquotedSlash = false;
   let sm: RegExpExecArray | null;
   while ((sm = EXPLICIT_SLASH_CMD_RE.exec(unquoted)) !== null) {
-    const slug = (sm[1] ?? '').toLowerCase();
+    const slug = (sm[1] ?? '').replace(/[.:]+$/, '').toLowerCase();
     if (!slug || UNIX_ROOT_PATH_SEGMENTS.has(slug)) continue;
     if (hasKnownSlug && !hasKnownSlug(slug)) continue;
     hasUnquotedSlash = true;

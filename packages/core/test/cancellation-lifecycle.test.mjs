@@ -339,8 +339,12 @@ test('end-to-end 5-case paired post-cancellation lifecycle regression (fresh rer
         assert.deepEqual(tPath.output.suggestions, []);
         assert.equal(tPath.output.active_task?.reason, 'cancelled_no_auto_resume');
 
+        const hasKnown = (s) => s === 'repo-security-audit' || s === 'pdf-paper-ingest';
+        assert.equal(isExplicitRenewedRequestAfterCancel('/repo-security-audit.', hasKnown), true);
+        assert.equal(isExplicitRenewedRequestAfterCancel('Please /repo-security-audit: audit local Git repository.', hasKnown), true);
+        assert.equal(isExplicitRenewedRequestAfterCancel('/tmp.', hasKnown), false);
         const slashCmd = '/repo-security-audit audit local Git repository for architecture risks';
-        assert.equal(isExplicitRenewedRequestAfterCancel(slashCmd), true);
+        assert.equal(isExplicitRenewedRequestAfterCancel(slashCmd, hasKnown), true);
         const t3 = await handle.resolve({ message: slashCmd, harness: 'codex', session_id: sid, top_k: 5 }, { applicabilityLayer: 'on', env });
         await t3.commit();
         assert.equal(t3.output.suggestions[0]?.id, 'repo-security-audit');
