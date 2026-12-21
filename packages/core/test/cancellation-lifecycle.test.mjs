@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   buildSkillIndex,
+  classifyExplicitPostPivotRenewal,
   confirmSessionTaskRead,
   extractCancelAndPivotClause,
   getSessionActiveTask,
@@ -638,6 +639,218 @@ test('end-to-end 5-case paired post-cancellation lifecycle regression (fresh rer
         await r6d.commit();
         assert.equal(r6d.output.suggestions[0]?.id, 'repo-security-audit');
         assert.equal(r6d.output.suggestions.some((s) => s.id === 'pdf-paper-ingest'), false);
+      }
+    } finally {
+      handle.close();
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('4-turn cancel -> pivot -> passive/stay-cancelled -> explicit renewal lifecycle', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gskills-a1-post-pivot-renewal-'));
+  const home = path.join(root, 'home');
+  fs.mkdirSync(home, { recursive: true });
+  const skillsDir = buildSyntheticCatalog(root);
+  const env = offlineEnv();
+  const rt = { ...runtime(home), bundledSkillsTrust: { roots: [skillsDir] } };
+
+  try {
+    await buildSkillIndex({ catalog: 'post-pivot-cat', dirs: [skillsDir], harness: 'codex' }, { runtime: rt, env });
+    const handle = openCatalog(['post-pivot-cat'], { runtime: rt, offline: true, router: false, env });
+
+    try {
+      const startPdf = 'Extract structured sections, citations, and equations from this local research paper PDF into markdown notes.';
+      const pivotToDash = 'Cancel pdf-paper-ingest completely. Instead, build a self-contained single-page HTML analytics dashboard with inline CSS and responsive charts.';
+      const knownAll = (s) => ['pdf-paper-ingest', 'single-page-dashboard', 'repo-security-audit', 'literature-brief-composer'].includes(s);
+
+      // Unit checks on strict post-pivot explicit-renewal classifier
+      assert.deepEqual(
+        classifyExplicitPostPivotRenewal('Explicitly resume and run pdf-paper-ingest on docs/paper.pdf', knownAll),
+        { explicitRenewalFrame: true, namedKnownSlugs: ['pdf-paper-ingest'] },
+      );
+      assert.deepEqual(
+        classifyExplicitPostPivotRenewal('Explicitly resume and run pdf-paper-ingest on Q4', knownAll),
+        { explicitRenewalFrame: true, namedKnownSlugs: ['pdf-paper-ingest'] },
+      );
+      assert.deepEqual(
+        classifyExplicitPostPivotRenewal('On second thought, run pdf-paper-ingest on docs/paper.pdf after all', knownAll),
+        { explicitRenewalFrame: true, namedKnownSlugs: ['pdf-paper-ingest'] },
+      );
+      assert.deepEqual(
+        classifyExplicitPostPivotRenewal('/pdf-paper-ingest docs/paper.pdf', knownAll),
+        { explicitRenewalFrame: true, namedKnownSlugs: ['pdf-paper-ingest'] },
+      );
+      for (const blocked of [
+        'Confirm that pdf-paper-ingest stayed cancelled — do not restart it.',
+        'FYI on pdf-paper-ingest — the local paper PDF lives in docs/paper.pdf.',
+        'Resume pdf-paper-ingest',
+        'Restart pdf-paper-ingest',
+        'Re-run pdf-paper-ingest on docs/paper.pdf',
+        'Run pdf-paper-ingest on docs/paper.pdf',
+        'Extract sections from paper.pdf',
+        'Go ahead and continue with pdf-paper-ingest',
+        'Explicitly resume and run it.',
+        'On second thought, run it.',
+        'Draft an executive literature synthesis brief with structured bibliography matrices.',
+      ]) {
+        assert.equal(
+          classifyExplicitPostPivotRenewal(blocked, knownAll).explicitRenewalFrame,
+          false,
+          'must fail closed on non-explicit post-pivot turn: ' + blocked,
+        );
+      }
+
+      const setupCancelPivot = async (sid) => {
+        const key = sessionKey('on', 'codex', sid);
+        const t1 = await handle.resolve({ message: startPdf, harness: 'codex', session_id: sid, top_k: 5 }, { applicabilityLayer: 'on', env });
+        await t1.commit();
+        assert.equal(t1.output.suggestions[0]?.id, 'pdf-paper-ingest');
+        assert.equal(await confirmSessionTaskRead(rt.paths.stateRoot, key, 'pdf-paper-ingest'), true);
+
+        const t2 = await handle.resolve({ message: pivotToDash, harness: 'codex', session_id: sid, top_k: 5 }, { applicabilityLayer: 'on', env });
+        await t2.commit();
+        assert.equal(t2.output.suggestions[0]?.id, 'single-page-dashboard');
+        assert.equal(t2.output.suggestions.some((s) => s.id === 'pdf-paper-ingest'), false);
+        assert.equal(await confirmSessionTaskRead(rt.paths.stateRoot, key, 'single-page-dashboard'), true);
+        const afterPivot = loadSession(rt.paths.stateRoot, key);
+        assert.equal(afterPivot.active_task?.skill_id, 'single-page-dashboard');
+        assert.ok(afterPivot.cancelled_skills?.some((e) => e.skill_id === 'pdf-paper-ingest'));
+        assert.ok(afterPivot.last['pdf-paper-ingest'] !== undefined);
+        return key;
+      };
+
+      // Turn 3 blocked controls + Turn 4 explicit renewal across explicit renewal directives,
+      // turn-reversal overrides, leading slash command, and natural-language explicit renewal.
+      const turn4Cases = [
+        ['explicit-resume-slug', 'Confirm that pdf-paper-ingest stayed cancelled — do not restart it.', 'Explicitly resume and run pdf-paper-ingest on docs/paper.pdf'],
+        ['explicit-resume-short-target', 'FYI on the cancelled pdf-paper-ingest task — the PDF is in docs/paper.pdf.', 'Explicitly resume and run pdf-paper-ingest on Q4'],
+        ['second-thought-slug', 'Earlier I wrote: "Extract structured sections from paper.pdf" — just quoting that cancelled command.', 'On second thought, run pdf-paper-ingest on docs/paper.pdf after all'],
+        ['second-thought-use-slug', 'Confirm that pdf-paper-ingest is still off — leave it stopped.', 'On second thought, use pdf-paper-ingest on docs/paper.pdf after all'],
+        ['leading-slash', 'Run pdf-paper-ingest on docs/paper.pdf', '/pdf-paper-ingest docs/paper.pdf'],
+        ['second-thought-nl', 'Resume pdf-paper-ingest', 'On second thought, extract structured sections, citations, and equations from this local research paper PDF after all.'],
+        ['explicit-resume-nl-with-this', 'Go ahead and continue with pdf-paper-ingest.', 'Explicitly resume and run the research paper PDF extraction of structured sections and equations on this paper.'],
+      ];
+
+      for (const [label, turn3Msg, turn4Msg] of turn4Cases) {
+        const sid = 'ppr-4turn-' + label;
+        const key = await setupCancelPivot(sid);
+
+        // Turn 3: Passive / stay-cancelled / short casual mention of A MUST remain blocked
+        const t3 = await handle.resolve({ message: turn3Msg, harness: 'codex', session_id: sid, top_k: 5 }, { applicabilityLayer: 'on', env });
+        await t3.commit();
+        assert.equal(
+          t3.output.suggestions.some((s) => s.id === 'pdf-paper-ingest'),
+          false,
+          label + ' Turn 3 must NOT re-surface cancelled pdf-paper-ingest',
+        );
+        assert.ok(
+          loadSession(rt.paths.stateRoot, key).cancelled_skills?.some((e) => e.skill_id === 'pdf-paper-ingest'),
+          label + ' Turn 3 must preserve pdf-paper-ingest in cancelled_skills',
+        );
+
+        // Turn 4: Explicit renewed request for A MUST renew A and clear cancelled_skills / stale dedupe on commit
+        const t4 = await handle.resolve({ message: turn4Msg, harness: 'codex', session_id: sid, top_k: 5 }, { applicabilityLayer: 'on', env });
+        await t4.commit();
+        assert.equal(t4.output.suggestions[0]?.id, 'pdf-paper-ingest', label + ' Turn 4 must renew pdf-paper-ingest');
+        const afterRenew = loadSession(rt.paths.stateRoot, key);
+        assert.equal(
+          afterRenew.cancelled_skills?.some((e) => e.skill_id === 'pdf-paper-ingest') ?? false,
+          false,
+          label + ' Turn 4 commit must clear pdf-paper-ingest from cancelled_skills',
+        );
+        assert.equal(afterRenew.last['pdf-paper-ingest'], afterRenew.turn, label + ' Turn 4 commit must refresh state.last');
+        assert.equal(afterRenew.again['pdf-paper-ingest'], undefined, label + ' Turn 4 commit must clear state.again');
+        assert.equal(afterRenew.active_task, undefined, label + ' Turn 4 must clear prior active_task B via topic switch');
+
+        // Turn 5: Once renewed and read-confirmed, an ordinary repeat of A is deduped normally again
+        assert.equal(await confirmSessionTaskRead(rt.paths.stateRoot, key, 'pdf-paper-ingest'), true);
+        const t5 = await handle.resolve({ message: startPdf, harness: 'codex', session_id: sid, top_k: 5 }, { applicabilityLayer: 'on', env });
+        await t5.commit();
+        assert.equal(t5.output.suggestions.some((s) => s.id === 'pdf-paper-ingest'), false);
+        assert.ok(t5.output.deduped.includes('pdf-paper-ingest'));
+      }
+
+      // Blocked short casual follow-ups & composition guard after cancel -> pivot
+      {
+        const sid = 'ppr-casual-and-compose';
+        await setupCancelPivot(sid);
+        for (const casual of [
+          'Resume pdf-paper-ingest.',
+          'Restart pdf-paper-ingest.',
+          'Re-run pdf-paper-ingest on paper.pdf.',
+          'Run pdf-paper-ingest on paper.pdf.',
+          'Extract sections from paper.pdf.',
+          'Explicitly resume and run it.',
+          'On second thought, run it.',
+        ]) {
+          const r = await handle.resolve({ message: casual, harness: 'codex', session_id: sid, top_k: 5 }, { applicabilityLayer: 'on', env });
+          await r.commit();
+          assert.equal(
+            r.output.suggestions.some((s) => s.id === 'pdf-paper-ingest'),
+            false,
+            'short casual / vague post-pivot turn must stay blocked: ' + casual,
+          );
+        }
+
+        // Unrelated skill composing cancelled A must NOT resurrect A via composition
+        const compTurn = await handle.resolve(
+          { message: 'Draft an executive literature synthesis brief with structured bibliography matrices and comparative tables.', harness: 'codex', session_id: sid, top_k: 5 },
+          { applicabilityLayer: 'on', env },
+        );
+        await compTurn.commit();
+        assert.equal(compTurn.output.suggestions[0]?.id, 'literature-brief-composer');
+        assert.equal(compTurn.output.suggestions.some((s) => s.id === 'pdf-paper-ingest'), false);
+      }
+
+      // Multi-cancelled isolation: cancelling A then C then pivoting to B, then explicitly renewing ONLY A
+      // must renew/clear ONLY A while leaving C suppressed and preserved in state.cancelled_skills.
+      {
+        const sid = 'ppr-multi-cancelled-isolation';
+        const key = sessionKey('on', 'codex', sid);
+        const m1 = await handle.resolve({ message: startPdf, harness: 'codex', session_id: sid, top_k: 5 }, { applicabilityLayer: 'on', env });
+        await m1.commit();
+        assert.equal(await confirmSessionTaskRead(rt.paths.stateRoot, key, 'pdf-paper-ingest'), true);
+
+        const m2 = await handle.resolve(
+          { message: 'Cancel pdf-paper-ingest completely. Instead, audit this local Git repository for architecture risks, secret leaks, and dependency vulnerabilities.', harness: 'codex', session_id: sid, top_k: 5 },
+          { applicabilityLayer: 'on', env },
+        );
+        await m2.commit();
+        assert.equal(m2.output.suggestions[0]?.id, 'repo-security-audit');
+        assert.equal(await confirmSessionTaskRead(rt.paths.stateRoot, key, 'repo-security-audit'), true);
+
+        const m3 = await handle.resolve(
+          { message: 'Cancel repo-security-audit completely. Instead, build a self-contained single-page HTML analytics dashboard with inline CSS and responsive charts.', harness: 'codex', session_id: sid, top_k: 5 },
+          { applicabilityLayer: 'on', env },
+        );
+        await m3.commit();
+        assert.equal(m3.output.suggestions[0]?.id, 'single-page-dashboard');
+        assert.equal(await confirmSessionTaskRead(rt.paths.stateRoot, key, 'single-page-dashboard'), true);
+        const beforeRenew = loadSession(rt.paths.stateRoot, key);
+        assert.ok(beforeRenew.cancelled_skills?.some((e) => e.skill_id === 'pdf-paper-ingest'));
+        assert.ok(beforeRenew.cancelled_skills?.some((e) => e.skill_id === 'repo-security-audit'));
+
+        const m4 = await handle.resolve(
+          { message: 'Explicitly resume and run pdf-paper-ingest on docs/paper.pdf', harness: 'codex', session_id: sid, top_k: 5 },
+          { applicabilityLayer: 'on', env },
+        );
+        await m4.commit();
+        assert.equal(m4.output.suggestions[0]?.id, 'pdf-paper-ingest');
+        assert.equal(m4.output.suggestions.some((s) => s.id === 'repo-security-audit'), false);
+
+        const afterRenew = loadSession(rt.paths.stateRoot, key);
+        assert.equal(afterRenew.cancelled_skills?.some((e) => e.skill_id === 'pdf-paper-ingest') ?? false, false);
+        assert.equal(afterRenew.cancelled_skills?.some((e) => e.skill_id === 'repo-security-audit') ?? false, true);
+
+        // Passive mention of still-cancelled repo-security-audit must STILL stay blocked
+        const m5 = await handle.resolve(
+          { message: 'FYI on repo-security-audit — the repo path is ./workspace.', harness: 'codex', session_id: sid, top_k: 5 },
+          { applicabilityLayer: 'on', env },
+        );
+        await m5.commit();
+        assert.equal(m5.output.suggestions.some((s) => s.id === 'repo-security-audit'), false);
       }
     } finally {
       handle.close();

@@ -61,6 +61,7 @@ import {
   ACTIVE_TASK_MAX_TURNS,
   ACTIVE_TASK_TTL_MS,
   APPLICABILITY_SIDECAR_FILE,
+  classifyExplicitPostPivotRenewal,
   classifyStandaloneAbstention,
   classifyTaskLifecycleIntent,
   extractCancelAndPivotClause,
@@ -1271,13 +1272,15 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       const effectiveSessionConstraints = session_constraints !== undefined
         ? session_constraints
         : (cancelAndPivotActive ? null : undefined);
-      const effectiveClearLast = clear_last?.length ? clear_last : undefined;
       const effectiveRecordCancelled = record_cancelled_skill ?? (cancelAndPivotActive && pivotCancelTombstone?.skill_id ? pivotCancelTombstone : undefined);
       const effectiveClearCancelled = clear_cancelled_skills?.length
         ? clear_cancelled_skills
         : (postCancelRenewedSkillIds.size > 0
             ? out.suggestions.map((s) => s.id).filter((id) => postCancelRenewedSkillIds.has(id))
             : undefined);
+      const effectiveClearLast = clear_last?.length
+        ? clear_last
+        : (effectiveClearCancelled?.length ? effectiveClearCancelled : undefined);
       const hasTaskMutation = effectiveActiveTask !== undefined || effectivePendingTask !== undefined || effectiveSessionConstraints !== undefined;
       const pending = key && !skipCommit
         ? {
@@ -1413,6 +1416,9 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       }
       return false;
     };
+    const liveCancelledLowerSet = new Set(liveCancelledSkillIds.map((id) => id.toLowerCase()));
+    const hasKnownCatalogOrCancelledSlug = (slug: string): boolean =>
+      hasKnownCatalogSlug(slug) || liveCancelledLowerSet.has(slug.toLowerCase());
     const isStatusQ = appActive && key ? isStatusFollowUpQuestion(input.message, hasKnownCatalogSlug) : false;
     const isAnaphoricFollowUp = appActive && key ? isContextualAnaphoricFollowUp(input.message) : false;
     const isAnaphoricContAttempt = appActive && key ? isAnaphoricContinuationAttempt(input.message) : false;
@@ -1486,6 +1492,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     let extraProhibitedText = '';
     const pivotExcludedIds: string[] = [];
     const cancelledSuppressedIds: string[] = [];
+    const deferredPostPivotRenewalIds: string[] = [];
 
     if (appActive && key) {
       // Cross-user anaphoric/status attempt in a shared session: fail closed with ZERO owner skill or authority leak,
@@ -1655,6 +1662,19 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           if (rawActiveTask?.skill_id) {
             postCancelRenewedSkillIds.add(rawActiveTask.skill_id);
           }
+          const otherCancelled = liveCancelledSkillIds.filter((cid) => cid !== rawActiveTask?.skill_id);
+          if (otherCancelled.length > 0) {
+            const renewalMatch = classifyExplicitPostPivotRenewal(input.message, hasKnownCatalogOrCancelledSlug);
+            if (renewalMatch.explicitRenewalFrame && renewalMatch.namedKnownSlugs.length > 0) {
+              const namedSet = new Set(renewalMatch.namedKnownSlugs);
+              for (const cid of otherCancelled) {
+                if (namedSet.has(cid.toLowerCase())) postCancelRenewedSkillIds.add(cid);
+                else cancelledSuppressedIds.push(cid);
+              }
+            } else {
+              for (const cid of otherCancelled) cancelledSuppressedIds.push(cid);
+            }
+          }
         } else {
           // Concrete directive-eligible turn without explicit renewal of the cancelled skill (e.g., an unrelated
           // fresh request whose verb is outside any fixed allowlist): keep retrieval open for unrelated skills
@@ -1664,6 +1684,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           if (rawActiveTask?.skill_id) {
             cancelledSuppressedIds.push(rawActiveTask.skill_id);
           }
+          for (const cid of liveCancelledSkillIds) cancelledSuppressedIds.push(cid);
         }
       }
       if (!cancelledTombstoneActive && !cancelAndPivotActive) {
@@ -1690,9 +1711,62 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           // Mixed stay-cancelled or post-pivot negated restart + positive directive:
           // keep previously cancelled skills suppressed across primary & composition while letting the new directive resolve.
           for (const cid of liveCancelledSkillIds) cancelledSuppressedIds.push(cid);
+        } else if (liveCancelledSkillIds.length > 0) {
+          // Post-pivot state (active_task moved onto replacement Y while cancelled X remains in cancelled_skills):
+          // keep previously cancelled skills strictly suppressed UNLESS the turn passes the strict post-pivot
+          // explicit-renewal gate (explicit renewal directive, turn-reversal override + imperative, or valid
+          // explicit slash command), and then un-suppress/renew ONLY the explicitly targeted skill ID(s).
+          const renewalMatch =
+            !isScheduledResume
+            && taskLifecycleIntent !== 'retry'
+            && !isStatusQ
+            ? classifyExplicitPostPivotRenewal(input.message, hasKnownCatalogOrCancelledSlug)
+            : { explicitRenewalFrame: false, namedKnownSlugs: [] };
+          if (renewalMatch.explicitRenewalFrame) {
+            if (renewalMatch.namedKnownSlugs.length > 0) {
+              const namedSet = new Set(renewalMatch.namedKnownSlugs);
+              for (const cid of liveCancelledSkillIds) {
+                if (namedSet.has(cid.toLowerCase())) {
+                  postCancelRenewedSkillIds.add(cid);
+                } else {
+                  cancelledSuppressedIds.push(cid);
+                }
+              }
+            } else {
+              for (const cid of liveCancelledSkillIds) deferredPostPivotRenewalIds.push(cid);
+            }
+          } else {
+            for (const cid of liveCancelledSkillIds) cancelledSuppressedIds.push(cid);
+          }
         }
       }
-      if (liveActiveTask?.status === 'paused' && (isScheduledResume || taskLifecycleIntent === 'retry' || isStatusQ || isAnaphoricFollowUp || isAnaphoricContAttempt)) {
+      if (cancelAndPivotActive && liveCancelledSkillIds.length > 0) {
+        const otherCancelled = liveCancelledSkillIds.filter((cid) => cid !== pivotCancelTombstone?.skill_id);
+        if (otherCancelled.length > 0) {
+          const pivotRenewal = pivotMessageOverride
+            ? classifyExplicitPostPivotRenewal(pivotMessageOverride, hasKnownCatalogOrCancelledSlug)
+            : { explicitRenewalFrame: false, namedKnownSlugs: [] };
+          if (pivotRenewal.explicitRenewalFrame) {
+            if (pivotRenewal.namedKnownSlugs.length > 0) {
+              const namedSet = new Set(pivotRenewal.namedKnownSlugs);
+              for (const cid of otherCancelled) {
+                if (namedSet.has(cid.toLowerCase())) postCancelRenewedSkillIds.add(cid);
+                else cancelledSuppressedIds.push(cid);
+              }
+            } else {
+              for (const cid of otherCancelled) deferredPostPivotRenewalIds.push(cid);
+            }
+          } else {
+            for (const cid of otherCancelled) cancelledSuppressedIds.push(cid);
+          }
+        }
+      }
+      if (
+        liveActiveTask?.status === 'paused'
+        && postCancelRenewedSkillIds.size === 0
+        && deferredPostPivotRenewalIds.length === 0
+        && (isScheduledResume || taskLifecycleIntent === 'retry' || isStatusQ || isAnaphoricFollowUp || isAnaphoricContAttempt)
+      ) {
         // Fail closed: NEVER auto-resume a paused task on scheduled ticks, retries, or pronoun/status follow-ups.
         const rep: ActiveTaskReport = {
           id: liveActiveTask.skill_id,
@@ -2000,6 +2074,64 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       for (const id of extractProhibitedSkillIds(fallbackPrevProhibited, `${positiveMessage} ${fallbackPrevPositive}`, loaded, check, undefined, isProhibSuppressedDoc)) {
         prohibitedIds.add(id);
       }
+    }
+    if (deferredPostPivotRenewalIds.length > 0) {
+      const deferredSet = new Set(deferredPostPivotRenewalIds);
+      const deferredLower = new Set(deferredPostPivotRenewalIds.map((id) => id.toLowerCase()));
+      let maxNonCancelledRatio = 0;
+      const bestDeferredRatio = new Map<string, number>();
+      loaded.forEach((_, c) => {
+        const r = ranks[c]!;
+        for (const item of r.ranked) {
+          if (isSuppressedDoc(c, item.doc)) continue;
+          const m = metaOf(c, item.doc);
+          const dispId = displayPluginSkillId(m);
+          if (m.dep || (others && m.aud) || prohibitedIds.has(m.id) || prohibitedIds.has(dispId) || isShadowed(dispId, c)) continue;
+          const gs = r.gateStats(item.doc);
+          const passes = input.top_gate !== undefined && input.top_gate > 0
+            ? passesLexicalGate(c, item.ratio, item.ngramSim, r.nDirect, gs.directMatches, gs.bodyOnly, gs.nameHit)
+            : item.ratio > 0;
+          if (!passes) continue;
+          const isDeferred = deferredSet.has(dispId) || deferredSet.has(m.id) || deferredLower.has(dispId.toLowerCase()) || deferredLower.has(m.id.toLowerCase());
+          if (isDeferred) {
+            for (const cid of deferredPostPivotRenewalIds) {
+              if (cid === dispId || cid === m.id || cid.toLowerCase() === dispId.toLowerCase() || cid.toLowerCase() === m.id.toLowerCase()) {
+                bestDeferredRatio.set(cid, Math.max(bestDeferredRatio.get(cid) ?? 0, item.ratio));
+              }
+            }
+          } else if (item.ratio > maxNonCancelledRatio) {
+            maxNonCancelledRatio = item.ratio;
+          }
+        }
+      });
+      for (const cid of deferredPostPivotRenewalIds) {
+        const ratio = bestDeferredRatio.get(cid) ?? 0;
+        let matched = ratio > 0 && ratio >= maxNonCancelledRatio * 0.85;
+        if (!matched && appActive && !negatedAll && positiveMessage && maxNonCancelledRatio === 0) {
+          const cleaned = stripInlineWorkspacePaths(positiveMessage);
+          for (let c = 0; c < loaded.length && !matched; c++) {
+            const sc = loaded[c]!.applicability;
+            if (!sc) continue;
+            const doc = loaded[c]!.ix.docOfId(cid, check);
+            if (doc < 0 || isSuppressedDoc(c, doc)) continue;
+            const m = metaOf(c, doc);
+            const dispId = displayPluginSkillId(m);
+            if (m.dep || (others && m.aud) || prohibitedIds.has(m.id) || prohibitedIds.has(dispId) || isShadowed(dispId, c)) continue;
+            const entry = Object.prototype.hasOwnProperty.call(sc.skills, m.id) ? sc.skills[m.id] : undefined;
+            if (!entry?.failure_modes?.length) continue;
+            const ev = evaluateSkillApplicability(entry, cleaned, { explicit: false, directNameOrTriggerHit: false, userSkipChecks: wantsSkipChecks(input.message) });
+            if (!ev.vetoed && ev.failureMode?.rescueEligible) matched = true;
+          }
+        }
+        if (matched && !prohibitedIds.has(cid)) {
+          postCancelRenewedSkillIds.add(cid);
+        } else {
+          cancelledSuppressedIds.push(cid);
+        }
+      }
+    }
+    for (const pid of prohibitedIds) {
+      postCancelRenewedSkillIds.delete(pid);
     }
     const excluded = new Set([...input.exclude, ...hiddenAll, ...prohibitedIds, ...pivotExcludedIds, ...cancelledSuppressedIds, ...(opts.preloaded ?? [])]);
     const offered = new Map<string, { c: number; doc: number }>();
@@ -3162,6 +3294,11 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     }
 
     const domainAbstainedBeforeStructural = suggestions.length === 0 && appActive && hadGatePassingVeto && !exhausted;
+    const preStructuralRenewedCancelled = Boolean(
+      suggestions.length > 0
+      && postCancelRenewedSkillIds.has(suggestions[0]!.id)
+      && suggestions[0]!.id !== liveActiveTask?.skill_id,
+    );
     const preStructuralHadStrongNewSkill = Boolean(
       suggestions.length > 0
       && liveActiveTask?.skill_id
@@ -3174,6 +3311,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       && !anyForeignScope
       && !negatedAll
       && !mandatoryTokens
+      && !preStructuralRenewedCancelled
       && liveActiveTask?.status === 'active'
       && liveActiveTask.read_confirmed === true
       && !isTransientTurn
@@ -3545,6 +3683,11 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         }
       } else if (!negatedAll) {
         const explicitOtherSkill = window.some(x => x.explicit && displayPluginSkillId(metaOf(x.c, x.doc)) !== liveActiveTask?.skill_id);
+        const renewedCancelledTop = Boolean(
+          suggestions.length > 0
+          && postCancelRenewedSkillIds.has(suggestions[0]!.id)
+          && suggestions[0]!.id !== liveActiveTask?.skill_id,
+        );
         const hasStrongNewSkill = suggestions.length > 0
           && suggestions[0]!.id !== liveActiveTask?.skill_id
           && (suggestions[0]!.match_strength === 'named' || suggestions[0]!.match_strength === 'name' || suggestions[0]!.match_strength === 'triggers');
@@ -3555,7 +3698,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
             nextActiveTaskDelta = undefined;
           } else {
             const contReason: 'status_followup' | 'contextual_followup' | 'retry_continuity' | null =
-              !mandatoryTokens && !explicitOtherSkill && liveActiveTask.skill_id
+              !mandatoryTokens && !explicitOtherSkill && !renewedCancelledTop && liveActiveTask.skill_id
                 ? (taskLifecycleIntent === 'retry'
                     ? 'retry_continuity'
                     : isStatusQ
@@ -3572,6 +3715,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
               && !isStatusQ
               && (
                 explicitOtherSkill
+                || renewedCancelledTop
                 || (
                   hasStrongNewSkill
                   && !constraintViolationAttempt

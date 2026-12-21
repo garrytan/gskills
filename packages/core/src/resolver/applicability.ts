@@ -1545,17 +1545,18 @@ export function isExplicitRenewedRequestAfterCancel(
   // Negated restart / stay-cancelled confirmation ALWAYS fails closed regardless of verbs like "confirm".
   if (STAY_CANCELLED_OR_NO_RESTART_RE.test(unquoted)) return false;
 
+  const hasExplicitOverride = POST_CANCEL_EXPLICIT_FRESH_FRAME_RE.test(unquoted);
   const hasUnquotedSlash = hasValidExplicitSlashCommand(unquoted, hasKnownSlug);
   const hasExplicitRenewalDirective = matchUnnegatedDirective(unquoted, EXPLICIT_RENEWAL_DIRECTIVE_RE);
   const hasUnquotedImperative = matchUnnegatedDirective(unquoted, AGENT_DIRECTED_IMPERATIVE_RE);
-  if (!hasUnquotedImperative && !hasExplicitRenewalDirective && !hasUnquotedSlash) return false;
+  const hasOverrideImperative = hasExplicitOverride && matchOverrideTailImperative(unquoted);
+  if (!hasUnquotedImperative && !hasOverrideImperative && !hasExplicitRenewalDirective && !hasUnquotedSlash) return false;
 
   // For short non-slash inputs require at least 10 chars; explicit slash invocations (e.g. "/pdf-ingest") may be shorter.
   if (!hasUnquotedSlash && norm.length < 10) return false;
 
   // Fail closed on pure quotes, status/log notes, retrospectives, hypotheticals, educational queries, and observational
   // mentions UNLESS the unquoted text ALSO carries an explicit turn-reversal override alongside the real directive.
-  const hasExplicitOverride = POST_CANCEL_EXPLICIT_FRESH_FRAME_RE.test(unquoted);
   if (POST_CANCEL_NON_DIRECTIVE_LEAD_RE.test(unquoted) && !hasExplicitOverride) return false;
   if (POST_CANCEL_NON_DIRECTIVE_BODY_RE.test(unquoted) && !hasExplicitOverride) return false;
   if (hasNonActionFraming(norm) && !hasExplicitOverride) return false;
@@ -1564,28 +1565,96 @@ export function isExplicitRenewedRequestAfterCancel(
   // "Please resume that", "Explicitly resume and run it") ALWAYS fail closed!
   const domainTokens = (unquoted.toLowerCase().match(/[a-z0-9][a-z0-9_-]{2,}/g) ?? [])
     .filter((t) => !ANAPHORIC_RESUME_STOPWORDS.has(t));
-  let hasNamedKnownSlug = false;
-  if (hasKnownSlug) {
-    const slugTokens = unquoted.match(/[$@\/]?[a-z0-9][a-z0-9_.:-]{1,80}/gi) ?? [];
-    hasNamedKnownSlug = slugTokens.some((tok) => {
-      const clean = tok.replace(/^[$@\/]+/, '').replace(/[.:]+$/, '').toLowerCase();
-      return clean.length >= 2 && !UNIX_ROOT_PATH_SEGMENTS.has(clean) && hasKnownSlug(clean);
-    });
-  }
+  const namedKnownSlugs = extractUnquotedNamedSlugs(unquoted, hasKnownSlug);
+  const hasNamedKnownSlug = namedKnownSlugs.length > 0;
   const hasResumeOrAnaphoricCue =
     POST_CANCEL_RESUMPTION_CUE_RE.test(unquoted)
     || isAnaphoricContinuationAttempt(norm)
     || isContextualAnaphoricFollowUp(norm);
   if (hasUnquotedSlash) return domainTokens.length >= 1;
-  if (hasExplicitOverride && (hasUnquotedImperative || hasExplicitRenewalDirective)) {
+  if (hasExplicitOverride && (hasUnquotedImperative || hasOverrideImperative || hasExplicitRenewalDirective)) {
     return hasNamedKnownSlug ? domainTokens.length >= 1 : domainTokens.length >= 2;
   }
   if (hasExplicitRenewalDirective) {
-    return domainTokens.length >= 3;
+    return hasNamedKnownSlug ? domainTokens.length >= 1 : domainTokens.length >= 3;
   }
   // Keep ordinary short post-cancel follow-ups at exact strictness (4 tokens if resume/anaphoric cue, else 2).
   const minTokens = hasResumeOrAnaphoricCue ? 4 : 2;
   return domainTokens.length >= minTokens;
+}
+
+const OVERRIDE_TAIL_EXTRA_VERB_RE = /^(?:(?:please|kindly|now|next|actually|instead|explicitly|freshly|go\s+ahead\s+and)[,\s]+)*(?:(?:can|could|would)\s+you\s+(?:please\s+)?|help\s+me\s+(?:to\s+)?|i\s+(?:do\s+)?(?:need|want)\s+(?:you\s+)?to\s+|let(?:'s|\s+us)\s+)?(?:use|invoke|apply)\b/i;
+
+function matchOverrideTailImperative(unquoted: string): boolean {
+  const m = POST_CANCEL_EXPLICIT_FRESH_FRAME_RE.exec(unquoted);
+  if (!m) return false;
+  const tail = unquoted.slice(m.index + m[0].length).replace(/^[,;:\s—–-]+/, '').trim();
+  if (!tail) return false;
+  if (LIFECYCLE_NEG_PREFIX_RE.test(tail.split(/[.!?;:\n—–]/)[0] ?? '')) return false;
+  return matchUnnegatedDirective(tail, AGENT_DIRECTED_IMPERATIVE_RE)
+    || matchUnnegatedDirective(tail, EXPLICIT_RENEWAL_DIRECTIVE_RE)
+    || OVERRIDE_TAIL_EXTRA_VERB_RE.test(tail);
+}
+
+function extractUnquotedNamedSlugs(
+  unquoted: string,
+  hasKnownSlug?: (slug: string) => boolean,
+): string[] {
+  if (!hasKnownSlug) return [];
+  const named: string[] = [];
+  const seen = new Set<string>();
+  const slugRe = /[$@\/]?[a-z0-9][a-z0-9_.:-]{1,80}/gi;
+  let sm: RegExpExecArray | null;
+  while ((sm = slugRe.exec(unquoted)) !== null) {
+    const clean = sm[0].replace(/^[$@\/]+/, '').replace(/[.:]+$/, '').toLowerCase();
+    if (clean.length < 2 || UNIX_ROOT_PATH_SEGMENTS.has(clean) || seen.has(clean) || !hasKnownSlug(clean)) continue;
+    const before = unquoted.slice(Math.max(0, sm.index - 56), sm.index);
+    const clauseTail = before.split(/[.!?;:\n—–]/).pop() ?? '';
+    if (LIFECYCLE_NEG_PREFIX_RE.test(clauseTail)) continue;
+    seen.add(clean);
+    named.push(clean);
+  }
+  return named;
+}
+
+export interface PostCancelRenewalMatch {
+  /** True when the turn passes the strict post-cancel gate AND carries an explicit renewal directive,
+   *  turn-reversal override + imperative, or valid explicit slash command. */
+  explicitRenewalFrame: boolean;
+  /** Distinct lowercase unnegated known catalog slugs named in the unquoted portion of the turn. */
+  namedKnownSlugs: string[];
+}
+
+/**
+ * Strict post-pivot explicit-renewal classifier for previously cancelled skills in `cancelled_skills`.
+ * Fails closed on passive mentions, stay-cancelled confirmations, short casual follow-ups, bare
+ * "resume/restart X", vague anaphoric renewals, and plain unrelated requests.
+ */
+export function classifyExplicitPostPivotRenewal(
+  rawMessage: string,
+  hasKnownSlug?: (slug: string) => boolean,
+): PostCancelRenewalMatch {
+  if (!isExplicitRenewedRequestAfterCancel(rawMessage, hasKnownSlug)) {
+    return { explicitRenewalFrame: false, namedKnownSlugs: [] };
+  }
+  const norm = rawMessage.normalize('NFKC').trim().slice(0, 8192);
+  const unquoted = stripQuotedSpans(norm);
+  const hasExplicitOverride = POST_CANCEL_EXPLICIT_FRESH_FRAME_RE.test(unquoted);
+  const hasUnquotedSlash = hasValidExplicitSlashCommand(unquoted, hasKnownSlug);
+  const hasExplicitRenewalDirective = matchUnnegatedDirective(unquoted, EXPLICIT_RENEWAL_DIRECTIVE_RE);
+  const hasUnquotedImperative = matchUnnegatedDirective(unquoted, AGENT_DIRECTED_IMPERATIVE_RE);
+  const hasOverrideImperative = hasExplicitOverride && matchOverrideTailImperative(unquoted);
+  const explicitRenewalFrame =
+    hasUnquotedSlash
+    || hasExplicitRenewalDirective
+    || (hasExplicitOverride && (hasUnquotedImperative || hasOverrideImperative));
+  if (!explicitRenewalFrame) {
+    return { explicitRenewalFrame: false, namedKnownSlugs: [] };
+  }
+  return {
+    explicitRenewalFrame: true,
+    namedKnownSlugs: extractUnquotedNamedSlugs(unquoted, hasKnownSlug),
+  };
 }
 
 /** Backwards-compatible alias retained for PR 4 research callers. */
