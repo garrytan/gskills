@@ -505,6 +505,48 @@ test('end-to-end 5-case paired post-cancellation lifecycle regression (fresh rer
         assert.deepEqual(t3.output.suggestions, []);
         assert.equal(t3.output.active_task?.reason, 'cancelled_no_auto_resume');
       }
+
+      // Regression 10 (Round-5 findings):
+      //   (a) Fresh keyed session with NO prior cancel MUST NOT be blocked by stay-cancelled phrasing + directive;
+      //   (b) Contractions ("Don't ... it's") MUST NOT be deleted by quote stripping before negated-restart checks;
+      //   (c) Pure declarative complaint after "Instead" in cancel-and-pivot MUST fail closed (null).
+      {
+        // (a) Fresh session with zero prior cancel + "Make sure ... is cancelled, then run /repo-security-audit..."
+        const sidFresh = 'reg10-fresh-no-prior-cancel';
+        const tf = await handle.resolve(
+          { message: 'Make sure the nightly export job is cancelled, then run /repo-security-audit on this repo.', harness: 'codex', session_id: sidFresh, top_k: 5 },
+          { applicabilityLayer: 'on', env },
+        );
+        await tf.commit();
+        assert.equal(tf.output.suggestions[0]?.id, 'repo-security-audit');
+
+        const sidFresh2 = 'reg10-fresh-verify-and-audit';
+        const tf2 = await handle.resolve(
+          { message: 'Verify the deploy is cancelled and audit the local Git repository for architecture risks.', harness: 'codex', session_id: sidFresh2, top_k: 5 },
+          { applicabilityLayer: 'on', env },
+        );
+        await tf2.commit();
+        assert.equal(tf2.output.suggestions[0]?.id, 'repo-security-audit');
+
+        // (b) Contraction pair ("Don't restart pdf-paper-ingest, it's cancelled...") MUST NOT fail open
+        const sidContr = 'reg10-contraction-negation';
+        const c1 = await handle.resolve({ message: startPdf, harness: 'codex', session_id: sidContr, top_k: 5 }, { applicabilityLayer: 'on', env });
+        await c1.commit();
+        assert.equal(await confirmSessionTaskRead(rt.paths.stateRoot, sessionKey('on', 'codex', sidContr), 'pdf-paper-ingest'), true);
+        const c2 = await handle.resolve({ message: 'Cancel that task completely.', harness: 'codex', session_id: sidContr, top_k: 5 }, { applicabilityLayer: 'on', env });
+        await c2.commit();
+        const contractionMsg = "Don't restart pdf-paper-ingest, it's cancelled. Run the audit on this repo instead.";
+        assert.equal(isExplicitRenewedRequestAfterCancel(contractionMsg, (s) => s === 'pdf-paper-ingest'), false);
+        const c3 = await handle.resolve({ message: contractionMsg, harness: 'codex', session_id: sidContr, top_k: 5 }, { applicabilityLayer: 'on', env });
+        await c3.commit();
+        assert.equal(c3.output.suggestions.some((s) => s.id === 'pdf-paper-ingest'), false, 'contraction negation must keep cancelled skill blocked');
+
+        // (c) Pure declarative complaint after "Instead" must fail closed (null) in extractCancelAndPivotClause
+        assert.equal(
+          extractCancelAndPivotClause('Cancel the PDF ingest task. Instead the dashboard numbers look wrong and the team is confused.'),
+          null,
+        );
+      }
     } finally {
       handle.close();
     }

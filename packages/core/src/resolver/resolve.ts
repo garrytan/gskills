@@ -64,6 +64,7 @@ import {
   classifyStandaloneAbstention,
   classifyTaskLifecycleIntent,
   extractCancelAndPivotClause,
+  hasPositiveFollowUpAfterStayCancelled,
   isExplicitRenewedRequestAfterCancel,
   isNonDirectivePostCancelTurn,
   isStayCancelledConfirmationTurn,
@@ -1223,6 +1224,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     let pivotCancelTombstone: ActiveTaskState | null = null;
     let cancelledNonRenewedActive = false;
     let cancelledTombstoneSkillId = '';
+    const postCancelRenewedSkillIds = new Set<string>();
     const finish = (
       out: TurnOutput,
       delta: {
@@ -1237,6 +1239,8 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         active_task?: ActiveTaskState | null;
         pending_task?: PendingTaskState | null;
         session_constraints?: SessionConstraintsState | null;
+        record_cancelled_skill?: ActiveTaskState;
+        clear_cancelled_skills?: string[];
         skipCommit?: boolean;
       },
       explain?: Explain,
@@ -1255,7 +1259,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         };
         if (!out.execution_authority) out.execution_authority = 'none';
       }
-      const { skipCommit, clear_last, dep_suggested, checks_surfaced, checks_resurfaced_inc, hinted_set, active_task, pending_task, session_constraints, ...baseDelta } = delta;
+      const { skipCommit, clear_last, dep_suggested, checks_surfaced, checks_resurfaced_inc, hinted_set, active_task, pending_task, session_constraints, record_cancelled_skill, clear_cancelled_skills, ...baseDelta } = delta;
       const effectiveActiveTask = active_task !== undefined
         ? active_task
         : (cancelAndPivotActive
@@ -1268,6 +1272,12 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         ? session_constraints
         : (cancelAndPivotActive ? null : undefined);
       const effectiveClearLast = clear_last?.length ? clear_last : undefined;
+      const effectiveRecordCancelled = record_cancelled_skill ?? (cancelAndPivotActive && pivotCancelTombstone?.skill_id ? pivotCancelTombstone : undefined);
+      const effectiveClearCancelled = clear_cancelled_skills?.length
+        ? clear_cancelled_skills
+        : (postCancelRenewedSkillIds.size > 0
+            ? out.suggestions.map((s) => s.id).filter((id) => postCancelRenewedSkillIds.has(id))
+            : undefined);
       const hasTaskMutation = effectiveActiveTask !== undefined || effectivePendingTask !== undefined || effectiveSessionConstraints !== undefined;
       const pending = key && !skipCommit
         ? {
@@ -1282,6 +1292,8 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
               ...(effectiveActiveTask !== undefined ? { active_task: effectiveActiveTask } : {}),
               ...(effectivePendingTask !== undefined ? { pending_task: effectivePendingTask } : {}),
               ...(effectiveSessionConstraints !== undefined ? { session_constraints: effectiveSessionConstraints } : {}),
+              ...(effectiveRecordCancelled ? { record_cancelled_skill: effectiveRecordCancelled } : {}),
+              ...(effectiveClearCancelled?.length ? { clear_cancelled_skills: effectiveClearCancelled } : {}),
               ...(hasTaskMutation ? { expected_active_task_rev: input.reset_session ? 0 : (state.active_task_rev ?? 0) } : {}),
               reset: input.reset_session,
               ...(cacheReceipt ? { picker_cache: cacheReceipt } : {}),
@@ -1340,6 +1352,17 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     const cancelledTombstoneActive = Boolean(
       rawActiveTask && !activeTaskActorMismatch && !activeTaskExpired && rawActiveTask.status === 'cancelled',
     );
+    const liveCancelledSkillIds: string[] = appActive && key && state.cancelled_skills?.length
+      ? state.cancelled_skills
+          .filter((entry) =>
+            entry.status === 'cancelled'
+            && entry.skill_id.length > 0
+            && actorMatchesScope(entry)
+            && now - entry.updated_at <= entry.ttl_ms
+            && state.turn - entry.turn <= ACTIVE_TASK_MAX_TURNS,
+          )
+          .map((entry) => entry.skill_id)
+      : [];
     const rawPendingTask: PendingTaskState | undefined = appActive && key ? state.pending_task : undefined;
     const pendingTaskActorMismatch = Boolean(rawPendingTask && !actorMatchesScope(rawPendingTask));
     const rawPendingTaskExpired = Boolean(
@@ -1462,7 +1485,6 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     let pivotMessageOverride: string | null = null;
     const pivotExcludedIds: string[] = [];
     const cancelledSuppressedIds: string[] = [];
-    const postCancelRenewedSkillIds = new Set<string>();
 
     if (appActive && key) {
       // Cross-user anaphoric/status attempt in a shared session: fail closed with ZERO owner skill or authority leak,
@@ -1535,7 +1557,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           };
           return finish(
             { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match', active_task: rep, execution_authority: 'none' },
-            { tokens: 0, suggested: [], resuggested: [], active_task: tombstone, pending_task: null, session_constraints: null },
+            { tokens: 0, suggested: [], resuggested: [], active_task: tombstone, pending_task: null, session_constraints: null, ...(tombstone.skill_id ? { record_cancelled_skill: tombstone } : {}) },
           );
         }
       }
@@ -1632,19 +1654,25 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       if (
         !cancelledTombstoneActive
         && !cancelAndPivotActive
+        && liveCancelledSkillIds.length > 0
         && isStayCancelledConfirmationTurn(input.message)
         && !extractCancelAndPivotClause(input.message)
       ) {
-        return finish(
-          {
-            ...base,
-            no_skill: true,
-            no_skill_reason: 'no_match',
-            block_reason: 'weak_top_match',
-            execution_authority: 'none',
-          },
-          { tokens: 0, suggested: [], resuggested: [] },
-        );
+        if (!hasPositiveFollowUpAfterStayCancelled(input.message, hasKnownCatalogSlug)) {
+          return finish(
+            {
+              ...base,
+              no_skill: true,
+              no_skill_reason: 'no_match',
+              block_reason: 'weak_top_match',
+              execution_authority: 'none',
+            },
+            { tokens: 0, suggested: [], resuggested: [] },
+          );
+        }
+        // Mixed stay-cancelled confirmation + distinct positive follow-up directive:
+        // keep previously cancelled skills suppressed while letting the follow-up directive resolve.
+        for (const cid of liveCancelledSkillIds) cancelledSuppressedIds.push(cid);
       }
       if (liveActiveTask?.status === 'paused' && (isScheduledResume || taskLifecycleIntent === 'retry' || isStatusQ || isAnaphoricFollowUp || isAnaphoricContAttempt)) {
         // Fail closed: NEVER auto-resume a paused task on scheduled ticks, retries, or pronoun/status follow-ups.

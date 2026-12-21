@@ -140,6 +140,8 @@ export interface SessionState {
   pending_task?: PendingTaskState;
   /** Bounded user-stated session safety constraints decoupled from active_task (omitted when absent). */
   session_constraints?: SessionConstraintsState;
+  /** Bounded history of explicitly cancelled tasks in this session (preserves stay-cancelled guards after cancel-and-pivot). */
+  cancelled_skills?: ActiveTaskState[];
   /** Monotonic compare-and-set revision counter for active_task mutations (omitted when 0). */
   active_task_rev?: number;
 }
@@ -188,6 +190,10 @@ export interface TurnDelta {
   pending_task?: PendingTaskState | null;
   /** User-stated session safety constraint state update (null explicitly clears session_constraints). */
   session_constraints?: SessionConstraintsState | null;
+  /** Cancelled-skill tombstone entry to record in cancelled_skills history (survives pivot onto replacement task Y). */
+  record_cancelled_skill?: ActiveTaskState;
+  /** Skill ids explicitly renewed and re-activated, removing them from cancelled_skills history. */
+  clear_cancelled_skills?: string[];
   /** Expected active_task_rev observed when computing active_task/pending_task/session_constraints; mismatches skip stale writes under lease. */
   expected_active_task_rev?: number;
 }
@@ -341,8 +347,8 @@ function sanitizeSessionConstraints(raw: unknown): SessionConstraintsState | und
   };
 }
 
-function applicabilitySessionOf(s: { checks_seen?: unknown; checks_resurfaced?: unknown; hinted_sets?: unknown; active_task?: unknown; pending_task?: unknown; session_constraints?: unknown; active_task_rev?: unknown }): Pick<SessionState, 'checks_seen' | 'checks_resurfaced' | 'hinted_sets' | 'active_task' | 'pending_task' | 'session_constraints' | 'active_task_rev'> {
-  const out: Pick<SessionState, 'checks_seen' | 'checks_resurfaced' | 'hinted_sets' | 'active_task' | 'pending_task' | 'session_constraints' | 'active_task_rev'> = {};
+function applicabilitySessionOf(s: { checks_seen?: unknown; checks_resurfaced?: unknown; hinted_sets?: unknown; active_task?: unknown; pending_task?: unknown; session_constraints?: unknown; cancelled_skills?: unknown; active_task_rev?: unknown }): Pick<SessionState, 'checks_seen' | 'checks_resurfaced' | 'hinted_sets' | 'active_task' | 'pending_task' | 'session_constraints' | 'cancelled_skills' | 'active_task_rev'> {
+  const out: Pick<SessionState, 'checks_seen' | 'checks_resurfaced' | 'hinted_sets' | 'active_task' | 'pending_task' | 'session_constraints' | 'cancelled_skills' | 'active_task_rev'> = {};
   if (s.checks_seen && typeof s.checks_seen === 'object' && !Array.isArray(s.checks_seen)) {
     const clean: Record<string, string[]> = {};
     let count = 0;
@@ -366,6 +372,17 @@ function applicabilitySessionOf(s: { checks_seen?: unknown; checks_resurfaced?: 
   if (pendingTask) out.pending_task = pendingTask;
   const sessionConstraints = sanitizeSessionConstraints(s.session_constraints);
   if (sessionConstraints) out.session_constraints = sessionConstraints;
+  if (Array.isArray(s.cancelled_skills)) {
+    const cleanCancelled: ActiveTaskState[] = [];
+    for (const rawEntry of s.cancelled_skills) {
+      if (cleanCancelled.length >= 8) break;
+      const sanitized = sanitizeActiveTask(rawEntry);
+      if (sanitized && sanitized.status === 'cancelled' && sanitized.skill_id) {
+        cleanCancelled.push(sanitized);
+      }
+    }
+    if (cleanCancelled.length) out.cancelled_skills = cleanCancelled;
+  }
   if (typeof s.active_task_rev === 'number' && Number.isSafeInteger(s.active_task_rev) && s.active_task_rev > 0) {
     out.active_task_rev = s.active_task_rev;
   }
@@ -584,6 +601,20 @@ function applyDelta(s: SessionState, delta: TurnDelta): SessionState {
   if (delta.hinted_set) {
     const sets = (s.hinted_sets ??= []);
     if (!sets.includes(delta.hinted_set) && sets.length < 32) sets.push(delta.hinted_set);
+  }
+  if (delta.clear_cancelled_skills?.length && s.cancelled_skills?.length) {
+    const drop = new Set(delta.clear_cancelled_skills);
+    const remaining = s.cancelled_skills.filter((e) => !drop.has(e.skill_id));
+    if (remaining.length) s.cancelled_skills = remaining;
+    else delete s.cancelled_skills;
+  }
+  if (delta.record_cancelled_skill && delta.record_cancelled_skill.status === 'cancelled' && delta.record_cancelled_skill.skill_id) {
+    const sanitized = sanitizeActiveTask(delta.record_cancelled_skill);
+    if (sanitized) {
+      const prev = (s.cancelled_skills ?? []).filter((e) => e.skill_id !== sanitized.skill_id);
+      prev.push(sanitized);
+      s.cancelled_skills = prev.slice(-8);
+    }
   }
   const currentRev = s.active_task_rev ?? 0;
   const revMatches = delta.expected_active_task_rev === undefined || delta.expected_active_task_rev === currentRev;

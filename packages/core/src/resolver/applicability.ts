@@ -1318,6 +1318,14 @@ export function extractCancelAndPivotClause(rawMessage: string): string | null {
   if (isStatusFollowUpQuestion(finalClause)) return null;
   if (isStayCancelledOrNoRestartTurn(finalClause)) return null;
   if (isNonDirectivePostCancelTurn(finalClause)) return null;
+  // Reject pure declarative observation tails ("Instead the dashboard numbers look wrong...") that
+  // lack an explicit request frame or leading imperative verb (after stripping leading transition adverbs).
+  const corePivotClause = finalClause
+    .replace(/^(?:(?:instead|now|next|actually|on\s+a\s+(?:totally\s+)?new\s+track)[,:\s]+)+/i, '')
+    .trim();
+  if (!corePivotClause || (!PIVOT_REQUEST_FRAME_RE.test(corePivotClause) && DECLARATIVE_SUBJECT_LEAD_RE.test(corePivotClause))) {
+    return null;
+  }
 
   // Require substantive non-stopword domain content tokens so vague anaphoric tails ("do it instead",
   // "continue with that") fail closed while concrete new-topic requests (regardless of verb) succeed.
@@ -1341,8 +1349,15 @@ const ANAPHORIC_RESUME_STOPWORDS = new Set([
   'changed', 'mind', 'again', 'anyway', 'still', 'just', 'go', 'with', 'about', 'that', 'those', 'these',
 ]);
 
+const PIVOT_REQUEST_FRAME_RE = /^(?:(?:please|kindly|go\s+ahead\s+and)[,\s]+|\/[a-z]|(?:can|could|would)\s+you\b|help\s+me\b|i\s+(?:need|want)\s+(?:you\s+)?to\b|let(?:'s|\s+us)\b)/i;
+const DECLARATIVE_SUBJECT_LEAD_RE = /^(?:the|a|an|my|our|your|their|his|her|its|this|that|these|those|it|they|we|he|she|there|here|everyone|someone|nobody|nothing|everything)\b/i;
+
 function stripQuotedSpans(norm: string): string {
-  return norm.replace(/["“][^"”]{2,}["”]|'[^']{2,}'|`[^`]{2,}`/g, ' ').replace(/\s+/g, ' ').trim();
+  // Only strip single-quoted spans bounded by whitespace/punctuation so contractions ("Don't ... it's") stay intact.
+  return norm
+    .replace(/["“][^"”]{2,}["”]|`[^`]{2,}`|(?:^|(?<=[\s(\[{:,;—–-]))'[^']{2,}'(?=$|[\s)\]}.,;:!?—–-])/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 // Explicit stay-cancelled confirmation (e.g. "Confirm that X stayed cancelled — do not restart it.")
@@ -1422,12 +1437,35 @@ function hasValidExplicitSlashCommand(
  * True when a turn explicitly asks to confirm/verify/keep a task cancelled
  * (e.g. "Confirm that X stayed cancelled — do not restart it."), safe across any session state.
  */
+const STAY_CANCELLED_FOLLOWUP_DIRECTIVE_RE = /(?:(?:,|;|\.|\s+[—–]\s+|\s+--\s+)\s*(?:and\s+)?(?:then\s+)?|(?:\s+(?:and|then)\s+))(?:(?:please|kindly|now|next|instead|explicitly)[,\s]+)*(?:\/[a-z][a-z0-9_.:-]{1,63}(?=\s|$)|(?:run|execute|perform|build|create|generate|write|draft|compose|audit|review|check|verify|test|debug|fix|analyze|analyse|inspect|read|ingest|parse|extract|convert|export|render|design|upgrade|deploy|install|migrate|refactor|summarize|summarise|compare|compile|format|prepare|make|produce|scan|validate|lint|search|research|sync|clean|prune|trim|rewrite|document|diagram|draw|solve|evaluate|triage|bundle|package|trace|diagnose|patch|split|merge|automate|configure|monitor|optimize|optimise|start|use)\b)/i;
+
 export function isStayCancelledConfirmationTurn(rawMessage: string): boolean {
   if (!rawMessage || typeof rawMessage !== 'string') return false;
   const norm = rawMessage.normalize('NFKC').trim().slice(0, 8192);
   if (!norm) return false;
   const unquoted = stripQuotedSpans(norm);
   return STAY_CANCELLED_CONFIRMATION_RE.test(unquoted);
+}
+
+/**
+ * True when a stay-cancelled confirmation also carries a distinct positive follow-up directive
+ * (e.g. "Make sure X stayed cancelled, then run /repo-security-audit on this repo.").
+ */
+export function hasPositiveFollowUpAfterStayCancelled(
+  rawMessage: string,
+  hasKnownSlug?: (slug: string) => boolean,
+): boolean {
+  if (!rawMessage || typeof rawMessage !== 'string') return false;
+  const norm = rawMessage.normalize('NFKC').trim().slice(0, 8192);
+  if (!norm) return false;
+  const unquoted = stripQuotedSpans(norm);
+  const m = STAY_CANCELLED_CONFIRMATION_RE.exec(unquoted);
+  if (!m) return false;
+  const tail = unquoted.slice(m.index + m[0].length);
+  if (!tail || tail.trim().length < 4) return false;
+  if (NO_RESTART_RESUME_RE.test(tail) && !STAY_CANCELLED_FOLLOWUP_DIRECTIVE_RE.test(tail)) return false;
+  if (STAY_CANCELLED_FOLLOWUP_DIRECTIVE_RE.test(tail)) return true;
+  return hasValidExplicitSlashCommand(tail.replace(/^[,;.s—–-]+/, '').trim(), hasKnownSlug);
 }
 
 /**
