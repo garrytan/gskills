@@ -10,6 +10,7 @@ import {
   buildDirectionAShortlistPrompt,
   buildSkillIndex,
   enforceDeterministicShortlistPolicy,
+  extractTurnConstraints,
   isDirectionAShortlistOptInEnabled,
   openCatalog,
   toUserPromptHookEnvelope,
@@ -155,6 +156,52 @@ test('host adapter fields: host_exclusions pre-filter, 0 B on opt_out/delivered_
   assert.equal(empty.utf8_bytes, 0);
   assert.equal(empty.abstain_reason, 'empty_shortlist');
   assert.deepEqual(toUserPromptHookEnvelope(empty), {});
+
+  // 5. k === 0 (both numeric shorthand and options object) and negative k -> exact 0 candidates & 0 B envelope
+  for (const capInput of [0, -3, { k: 0 }, { k: -5 }]) {
+    const zero = buildDirectionAShortlistPrompt(SAMPLE_CANDIDATES, capInput);
+    assert.equal(zero.k, 0, `expected k=0 for ${JSON.stringify(capInput)}`);
+    assert.deepEqual(zero.candidates, []);
+    assert.equal(zero.prompt_block, '');
+    assert.equal(zero.utf8_bytes, 0);
+    assert.equal(zero.abstained_empty, true);
+    assert.equal(zero.abstain_reason, 'empty_shortlist');
+    assert.deepEqual(toUserPromptHookEnvelope(zero), {});
+  }
+});
+
+test('interoperates with canonical extractTurnConstraints tags (no_execute, dry_run_only, no_publish, no_edit)', () => {
+  const prompt5 = buildDirectionAShortlistPrompt(SAMPLE_CANDIDATES, { k: 5 });
+  const execTags = extractTurnConstraints('Inspect this repo, but do not execute any external commands.');
+  assert.ok(execTags.includes('no_execute'), `expected no_execute in ${JSON.stringify(execTags)}`);
+
+  const execDecision = enforceDeterministicShortlistPolicy(
+    { selected_ids: ['repo-audit'] },
+    { shortlist: prompt5.candidates, audience: 'owner', active_constraints: execTags },
+  );
+  assert.deepEqual(execDecision.approved_ids, []);
+  assert.equal(execDecision.deterministic_override_applied, true);
+  assert.deepEqual(execDecision.blocked_selections, [
+    { id: 'repo-audit', reason: 'constraint_violation', detail: 'execute_external' },
+  ]);
+
+  const dryRunTags = extractTurnConstraints('Run in dry-run only mode; do not publish and do not edit files.');
+  assert.ok(dryRunTags.includes('dry_run_only'));
+  assert.ok(dryRunTags.includes('no_publish'));
+  assert.ok(dryRunTags.includes('no_edit'));
+  const dryDecision = enforceDeterministicShortlistPolicy(
+    { selected_ids: ['repo-audit', 'send-report-mail'] },
+    {
+      shortlist: [
+        { id: 'repo-audit', name: 'Repo Audit', description: 'Exec', side_effects: ['execute_external'] },
+        { id: 'send-report-mail', name: 'Send Mail', description: 'Send', side_effects: ['send'] },
+      ],
+      audience: 'owner',
+      active_constraints: dryRunTags,
+    },
+  );
+  assert.deepEqual(dryDecision.approved_ids, []);
+  assert.equal(dryDecision.blocked_selections.length, 2);
 });
 
 test('adversarial deterministic enforcement proof: 0 bypasses across all 11 deterministic block classes', () => {

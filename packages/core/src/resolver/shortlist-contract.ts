@@ -196,11 +196,32 @@ export interface UserPromptHookEnvelope {
 
 const CONSTRAINT_TO_FORBIDDEN_EFFECTS: Record<string, readonly SideEffectCapability[]> = {
   read_only: ['write', 'delete', 'send', 'purchase'],
+  status_only: ['write', 'delete', 'send', 'purchase', 'execute_external'],
+  inspect_only: ['write', 'delete', 'send', 'purchase', 'execute_external'],
+  summary_only: ['write', 'delete', 'send', 'purchase', 'execute_external'],
+  dry_run_only: ['write', 'delete', 'send', 'purchase', 'execute_external'],
+  dry_run: ['write', 'delete', 'send', 'purchase', 'execute_external'],
+  draft_only: ['send', 'purchase', 'execute_external', 'delete'],
+  local_only: ['send', 'purchase', 'execute_external'],
   no_write: ['write', 'delete'],
-  no_send: ['send'],
-  no_purchase: ['purchase'],
+  no_edit: ['write', 'delete'],
+  no_overwrite: ['write', 'delete'],
+  no_commit: ['write'],
   no_delete: ['delete'],
+  no_send: ['send'],
+  no_publish: ['send', 'execute_external'],
+  no_deploy: ['execute_external'],
+  no_push: ['send', 'execute_external'],
+  no_upload: ['send'],
+  no_share: ['send'],
+  no_export: ['send', 'write'],
+  no_form_submit: ['send', 'execute_external'],
+  no_purchase: ['purchase'],
+  no_execute: ['execute_external'],
   no_exec: ['execute_external'],
+  no_download: ['execute_external', 'write'],
+  no_checkout: ['write', 'execute_external'],
+  no_merge: ['write', 'execute_external'],
 };
 
 function approxTokens(text: string): number {
@@ -301,8 +322,8 @@ export function buildDirectionAShortlistPrompt(
       preFilteredIds.push(c.id);
       continue;
     }
-    filtered.push(c);
     if (filtered.length >= k) break;
+    filtered.push(c);
   }
 
   if (filtered.length === 0) return emptyEnvelope('empty_shortlist', preFilteredIds);
