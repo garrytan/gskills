@@ -1483,6 +1483,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     };
 
     let pivotMessageOverride: string | null = null;
+    let extraProhibitedText = '';
     const pivotExcludedIds: string[] = [];
     const cancelledSuppressedIds: string[] = [];
 
@@ -1602,6 +1603,9 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           { tokens: 0, suggested: [], resuggested: [], pending_task: null },
         );
       }
+      const stayPivotClause = !cancelAndPivotActive && isStayCancelledOrNoRestartTurn(input.message)
+        ? extractCancelAndPivotClause(input.message)
+        : null;
       if (cancelledTombstoneActive) {
         const isStayCancelled = isStayCancelledOrNoRestartTurn(input.message);
         const explicitRenewed = !isScheduledResume
@@ -1609,16 +1613,16 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           && !isStatusQ
           && !isStayCancelled
           && isExplicitRenewedRequestAfterCancel(input.message, hasKnownCatalogSlug);
-        const isNonDirectivePostCancel = !explicitRenewed && isNonDirectivePostCancelTurn(input.message);
+        const isNonDirectivePostCancel = !explicitRenewed && !stayPivotClause && isNonDirectivePostCancelTurn(input.message);
         if (
           isScheduledResume
           || taskLifecycleIntent === 'retry'
           || isStatusQ
-          || isStayCancelled
+          || (isStayCancelled && !stayPivotClause)
           || isNonDirectivePostCancel
-          || ((isAnaphoricFollowUp || isAnaphoricContAttempt) && !explicitRenewed)
+          || ((isAnaphoricFollowUp || isAnaphoricContAttempt) && !explicitRenewed && !stayPivotClause)
         ) {
-          // Auto-resume triggers, stay-cancelled confirmations, non-directive notes/quotes/retrospectives,
+          // Auto-resume triggers, pure stay-cancelled confirmations, non-directive notes/quotes/retrospectives,
           // and vague anaphoric continuations always fail closed with cancelled_no_auto_resume.
           const rep: ActiveTaskReport = {
             id: rawActiveTask!.skill_id || 'cancelled',
@@ -1635,7 +1639,18 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
             { tokens: 0, suggested: [], resuggested: [] },
           );
         }
-        if (explicitRenewed) {
+        if (stayPivotClause) {
+          // "Keep X cancelled and instead use Y": suppress X across primary & composition while resolving Y.
+          cancelledNonRenewedActive = true;
+          cancelledTombstoneSkillId = rawActiveTask?.skill_id ?? '';
+          if (rawActiveTask?.skill_id) {
+            cancelledSuppressedIds.push(rawActiveTask.skill_id);
+          }
+          for (const cid of liveCancelledSkillIds) cancelledSuppressedIds.push(cid);
+          const cutIdx = input.message.toLowerCase().indexOf(stayPivotClause.toLowerCase());
+          if (cutIdx > 0) extraProhibitedText = input.message.slice(0, cutIdx).trim();
+          pivotMessageOverride = stayPivotClause;
+        } else if (explicitRenewed) {
           // Explicit renewed request: lift prior dedupe solely for the cancelled skill so it can reactivate cleanly.
           if (rawActiveTask?.skill_id) {
             postCancelRenewedSkillIds.add(rawActiveTask.skill_id);
@@ -1651,28 +1666,31 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           }
         }
       }
-      if (
-        !cancelledTombstoneActive
-        && !cancelAndPivotActive
-        && liveCancelledSkillIds.length > 0
-        && isStayCancelledConfirmationTurn(input.message)
-        && !extractCancelAndPivotClause(input.message)
-      ) {
-        if (!hasPositiveFollowUpAfterStayCancelled(input.message, hasKnownCatalogSlug)) {
-          return finish(
-            {
-              ...base,
-              no_skill: true,
-              no_skill_reason: 'no_match',
-              block_reason: 'weak_top_match',
-              execution_authority: 'none',
-            },
-            { tokens: 0, suggested: [], resuggested: [] },
-          );
+      if (!cancelledTombstoneActive && !cancelAndPivotActive) {
+        if (stayPivotClause && isStayCancelledConfirmationTurn(input.message)) {
+          // "Keep X cancelled and instead use Y" (even without a live tombstone, e.g. post-pivot or cold cancel):
+          // prohibit the stay-cancelled prefix target X while resolving replacement Y cleanly.
+          for (const cid of liveCancelledSkillIds) cancelledSuppressedIds.push(cid);
+          const cutIdx = input.message.toLowerCase().indexOf(stayPivotClause.toLowerCase());
+          if (cutIdx > 0) extraProhibitedText = input.message.slice(0, cutIdx).trim();
+          pivotMessageOverride = stayPivotClause;
+        } else if (liveCancelledSkillIds.length > 0 && isStayCancelledOrNoRestartTurn(input.message)) {
+          if (isStayCancelledConfirmationTurn(input.message) && !hasPositiveFollowUpAfterStayCancelled(input.message, hasKnownCatalogSlug)) {
+            return finish(
+              {
+                ...base,
+                no_skill: true,
+                no_skill_reason: 'no_match',
+                block_reason: 'weak_top_match',
+                execution_authority: 'none',
+              },
+              { tokens: 0, suggested: [], resuggested: [] },
+            );
+          }
+          // Mixed stay-cancelled or post-pivot negated restart + positive directive:
+          // keep previously cancelled skills suppressed across primary & composition while letting the new directive resolve.
+          for (const cid of liveCancelledSkillIds) cancelledSuppressedIds.push(cid);
         }
-        // Mixed stay-cancelled confirmation + distinct positive follow-up directive:
-        // keep previously cancelled skills suppressed while letting the follow-up directive resolve.
-        for (const cid of liveCancelledSkillIds) cancelledSuppressedIds.push(cid);
       }
       if (liveActiveTask?.status === 'paused' && (isScheduledResume || taskLifecycleIntent === 'retry' || isStatusQ || isAnaphoricFollowUp || isAnaphoricContAttempt)) {
         // Fail closed: NEVER auto-resume a paused task on scheduled ticks, retries, or pronoun/status follow-ups.
@@ -1789,9 +1807,10 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       ? stripContrastiveNonActionClauses(basePositiveMessage, { hadPriorNegation: Boolean(baseProhibitedNegations) })
       : null;
     const positiveMessage = contrastiveStrip ? contrastiveStrip.text : basePositiveMessage;
-    const prohibitedNegations = contrastiveStrip?.prohibited
-      ? (baseProhibitedNegations ? `${baseProhibitedNegations} ; ${contrastiveStrip.prohibited}` : contrastiveStrip.prohibited)
-      : baseProhibitedNegations;
+    const combinedProhibited = [baseProhibitedNegations, contrastiveStrip?.prohibited, extraProhibitedText]
+      .filter(Boolean)
+      .join(' ; ');
+    const prohibitedNegations = combinedProhibited;
     const strippedNonAction = Boolean(appActive && prohibitedNegations);
     const positiveQuery = queryTermsWithIntent(positiveMessage);
     const negatedAll = positiveMessage !== effectiveMessage

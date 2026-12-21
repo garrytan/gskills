@@ -1251,7 +1251,7 @@ export function classifyTaskLifecycleIntent(rawMessage: string): 'cancel' | 'pau
   return null;
 }
 
-const PIVOT_CONNECTOR_RE = /(?:^|[.!?;—–-]\s*|\s*,\s*)(?:(?:do\s+this|handle\s+this|run\s+this|execute\s+this|please\s+(?:do|run|handle|execute|pivot\s+and\s+execute)|switch\s+(?:over\s+)?(?:and\s+(?:run|do|execute|handle)|to)|pivot\s+(?:and\s+(?:execute|run|do|handle)|to)|instead\b[,:]?|now\s+(?:i\s+need\s+you\s+to|please|do|run|handle|execute)|on\s+a\s+(?:totally\s+)?new\s+track[,:]?))/i;
+const PIVOT_CONNECTOR_RE = /(?:(?:^|[.!?;—–-]\s*|\s*,\s*)(?:do\s+this|handle\s+this|run\s+this|execute\s+this|please\s+(?:do|run|handle|execute|pivot\s+and\s+execute)|switch\s+(?:over\s+)?(?:and\s+(?:run|do|execute|handle)|to)|pivot\s+(?:and\s+(?:execute|run|do|handle)|to)|instead\b[,:]?|now\s+(?:i\s+need\s+you\s+to|please|do|run|handle|execute)|on\s+a\s+(?:totally\s+)?new\s+track[,:]?)|\s+(?:and|but)\s+(?:instead\b[,:]?|switch\s+(?:over\s+)?(?:and\s+(?:run|do|execute|handle)|to)|pivot\s+(?:and\s+(?:execute|run|do|handle)|to)))/i;
 const CANCEL_CLAUSE_LEAD_RE = /\b(?:stop\s+(?:doing|working|that|this|the)\b|cancell?(?:ing|ed)?|abort(?:ing|ed)?|halt(?:ing|ed)?|abandon(?:ing|ed)?|terminat(?:e|ing|ed)|cease|call(?:ing)?\s+off|shut(?:ting)?\s+down|kill(?:ing|ed)?|forget\s+about|never\s+mind|scrap(?:ping|ped)?|drop(?:ping|ped)?)\b/i;
 const PIVOT_STOPWORDS = new Set([
   'the', 'a', 'an', 'and', 'or', 'to', 'of', 'in', 'on', 'for', 'with', 'this', 'that', 'it', 'them',
@@ -1299,7 +1299,7 @@ export function extractCancelAndPivotClause(rawMessage: string): string | null {
     const m = PIVOT_CONNECTOR_RE.exec(norm);
     if (m && m.index > 6) {
       const before = norm.slice(0, m.index).trim();
-      const after = norm.slice(m.index).replace(/^[.!?;,:\s—–-]+/, '').trim();
+      const after = norm.slice(m.index).replace(/^(?:[.!?;,:\s—–-]+|\s*(?:and|but)\s+)/i, '').trim();
       if (CANCEL_CLAUSE_LEAD_RE.test(before) && after.length >= 12) {
         pivotCandidate = after;
       }
@@ -1346,7 +1346,7 @@ const ANAPHORIC_RESUME_STOPWORDS = new Set([
   'pick', 'back', 'up', 'start', 'move', 'forward', 'proceed', 'ahead', 'wrap', 'finish', 'complete',
   'previous', 'prior', 'earlier', 'current', 'last', 'before', 'left', 'off', 'where', 'we', 'from',
   'ask', 'request', 'standalone', 'scratch', 'brand', 'explicit', 'explicitly', 'separate', 'completely', 'right',
-  'changed', 'mind', 'again', 'anyway', 'still', 'just', 'go', 'with', 'about', 'that', 'those', 'these',
+  'changed', 'mind', 'second', 'thought', 'again', 'anyway', 'still', 'just', 'go', 'with', 'about', 'that', 'those', 'these',
 ]);
 
 const PIVOT_REQUEST_FRAME_RE = /^(?:(?:please|kindly|go\s+ahead\s+and)[,\s]+|\/[a-z]|(?:can|could|would)\s+you\b|help\s+me\b|i\s+(?:need|want)\s+(?:you\s+)?to\b|let(?:'s|\s+us)\b)/i;
@@ -1360,10 +1360,22 @@ function stripQuotedSpans(norm: string): string {
     .trim();
 }
 
-// Explicit stay-cancelled confirmation (e.g. "Confirm that X stayed cancelled — do not restart it.")
-// MUST NEVER activate or re-surface a skill, even after a prior cancel-and-pivot switched active_task to Y.
-const STAY_CANCELLED_CONFIRMATION_RE = /(?:\b(?:confirm|verify|check|ensure|make\s+sure|note|reconfirm)\b[^.!?;:\n]{0,80}\b(?:stay(?:ed|s|ing)?|remain(?:ed|s|ing)?|is|was|still|kept?)\s+cancell?ed\b|\b(?:stay(?:ed|s|ing)?|remain(?:ed|s|ing)?)\s+cancell?ed\b|\b(?:keep(?:ing)?|leave|left)\s+(?:it|that|this|the\s+\S+(?:\s+\S+){0,4}|[a-z][a-z0-9]*(?:-[a-z0-9]+)+)\s+cancell?ed\b)/i;
-const NO_RESTART_RESUME_RE = /\b(?:do\s+not|don['’]?t|never|must\s+not|should\s+not|shouldn['’]?t)\s+(?:re-?start|re-?run|resume|re-?open|re-?activate|revive|unpause|continue|start\s+(?:it|that|this)\s+(?:back\s+)?up|run\s+(?:it|that|this)\s+again)\b/i;
+// Explicit stay-cancelled confirmation (e.g. "Confirm that X stayed cancelled — do not restart it.",
+// "still off / leave it stopped", "nothing restarted / keep it disabled", "didn't re-enable")
+// MUST NEVER activate or re-surface a cancelled skill.
+const CANCELLED_STATE_WORD = '(?:cancell?ed|stopped|aborted|halted|disabled|off|terminated|inactive)';
+const STAY_CANCELLED_CONFIRMATION_RE = new RegExp(
+  '(?:'
+  + '\\b(?:confirm|verify|check|ensure|make\\s+sure|note|reconfirm)\\b[^.!?;:\\n]{0,80}\\b(?:stay(?:ed|s|ing)?|remain(?:ed|s|ing)?|is|was|still|kept?)\\s+' + CANCELLED_STATE_WORD + '\\b'
+  + '|\\b(?:stay(?:ed|s|ing)?|remain(?:ed|s|ing)?)\\s+' + CANCELLED_STATE_WORD + '\\b'
+  + '|\\bstill\\s+(?:cancell?ed|stopped|aborted|halted|disabled|off)\\b'
+  + '|\\b(?:keep(?:ing)?|leave|left)\\s+(?:it|that|this|them|the\\s+\\S+(?:\\s+\\S+){0,4}|[a-z][a-z0-9]*(?:-[a-z0-9]+)+)\\s+' + CANCELLED_STATE_WORD + '\\b'
+  + '|\\b(?:nothing|none|it|that|this)\\s+(?:re-?started|resumed|re-?enabled|re-?ran)\\b'
+  + "|\\b(?:didn['’]?t|did\\s+not|wasn['’]?t|was\\s+not|hasn['’]?t|has\\s+not|not)\\s+(?:re-?enable(?:d)?|re-?start(?:ed)?|resume(?:d)?|re-?run)\\b"
+  + ')',
+  'i',
+);
+const NO_RESTART_RESUME_RE = /\b(?:do\s+not|don['’]?t|never|must\s+not|should\s+not|shouldn['’]?t)\s+(?:re-?start|re-?run|resume|re-?open|re-?activate|re-?enable|revive|unpause|continue|start\s+(?:it|that|this)\s+(?:back\s+)?up|run\s+(?:it|that|this)\s+again)\b/i;
 const STAY_CANCELLED_OR_NO_RESTART_RE = new RegExp(
   '(?:' + STAY_CANCELLED_CONFIRMATION_RE.source + '|' + NO_RESTART_RESUME_RE.source + ')',
   'i',
@@ -1383,15 +1395,18 @@ const UNIX_ROOT_PATH_SEGMENTS = new Set([
   'tmp', 'etc', 'var', 'usr', 'home', 'opt', 'dev', 'bin', 'sbin', 'lib', 'lib64', 'proc', 'sys', 'root', 'mnt', 'srv', 'run', 'boot', 'media',
 ]);
 
-// Explicit slash commands count ONLY in leading command position, directly after a directive verb, or
-// directly after an explicit fresh-request turn-reversal frame — never inside factual notes ("Quick status: /slug.").
-const LEADING_SLASH_CMD_RE = /^(?:(?:please|kindly|now|next|actually|instead|explicitly)[,\s]+)*\/([a-z][a-z0-9_.:-]{1,63})(?=\s|$)(?!\s+(?:is|was|are|were|has|had|seems?|looks?|filled|full|empty|missing|down|broken)\b)/i;
-const DIRECTIVE_SLASH_CMD_RE = /\b(?:run|execute|invoke|use|call|start|resume|re-?run|re-?start)\s+\/([a-z][a-z0-9_.:-]{1,63})(?=\s|$)/gi;
-const OVERRIDE_SLASH_CMD_RE = /(?:starting\s+(?:over|fresh)|start\s+(?:over|fresh)|changed\s+my\s+mind|from\s+scratch|on\s+second\s+thought|(?:fresh|new|brand[-\s]?new|separate|standalone)\s+(?:explicit\s+)?(?:standalone\s+)?(?:request|ask|run|task|job))\s*[:—–-]+\s*(?:(?:please|kindly|now|explicitly)[,\s]+)*\/([a-z][a-z0-9_.:-]{1,63})(?=\s|$)/gi;
+// Explicit slash commands count ONLY in leading command position, directly after an explicit directive
+// ("please run /slug", "explicitly resume /slug"), or directly after a turn-reversal frame — never inside
+// factual notes ("Quick status: /slug.") or bare mid-sentence resume mentions ("resume /slug").
+const LEADING_SLASH_CMD_RE = /^(?:(?:please|kindly|now|next|actually|instead|explicitly|on\s+second\s+thought)[,\s]+)*\/([a-z][a-z0-9_.:-]{1,63})(?=\s|$)(?!\s+(?:is|was|are|were|has|had|seems?|looks?|filled|full|empty|missing|down|broken)\b)/i;
+const DIRECTIVE_SLASH_CMD_RE = /(?:\b(?:please|kindly|now|actually|instead)\s+(?:run|execute|invoke|use|call|start)|\bexplicitly\s+(?:resume|re-?run|re-?start)(?:\s+and\s+(?:run|execute))?)\s+\/([a-z][a-z0-9_.:-]{1,63})(?=\s|$)/gi;
+const OVERRIDE_SLASH_CMD_RE = /(?:starting\s+(?:over|fresh)|start\s+(?:over|fresh)|changed\s+my\s+mind|from\s+scratch|on\s+second\s+thought|(?:fresh|new|brand[-\s]?new|separate|standalone)\s+(?:explicit\s+)?(?:standalone\s+)?(?:request|ask|run|task|job))\s*[,:—–-]+\s*(?:(?:please|kindly|now|explicitly|run|execute|invoke|use)[,\s]+)*\/([a-z][a-z0-9_.:-]{1,63})(?=\s|$)/gi;
 
-const EXPLICIT_RENEWAL_DIRECTIVE_RE = /(?:^|(?:[.!?;:]|\s+--?)\s+|\s*[—–]\s*)(?:(?:please|kindly|now|next|actually|instead|explicitly|freshly|go\s+ahead\s+and)[,\s]+)*(?:(?:can|could|would)\s+you\s+(?:please\s+)?|i\s+(?:need|want)\s+(?:you\s+)?to\s+|let(?:'s|\s+us)\s+)?(?:(?:explicitly\s+)?(?:resume|re-?start|re-?run|reopen)(?:\s+and\s+(?:run|execute|perform|use|invoke|start))?)\b/gi;
+// Strictly explicit renewal directives ONLY ("explicitly resume [and run] ..." or "resume/restart and run/execute ...").
+// Bare casual "resume <X>" / "restart <X>" / "re-run <X>" / "reopen <X>" MUST NEVER match here.
+const EXPLICIT_RENEWAL_DIRECTIVE_RE = /(?:^|(?:[.!?;:]|\s+--?)\s+|\s*[—–]\s*)(?:(?:please|kindly|now|next|actually|instead|on\s+second\s+thought|go\s+ahead\s+and)[,\s]+)*(?:(?:can|could|would)\s+you\s+(?:please\s+)?|i\s+(?:need|want)\s+(?:you\s+)?to\s+|let(?:'s|\s+us)\s+)?(?:explicitly\s+(?:resume|re-?start|re-?run|reopen)(?:\s+and\s+(?:run|execute|perform|use|invoke|start))?|(?:resume|re-?start)\s+and\s+(?:run|execute|perform|use|invoke|start))\b/gi;
 
-const AGENT_DIRECTED_IMPERATIVE_RE = /(?:^|(?:[.!?;:]|\s+--?)\s+|\s*[—–]\s*)(?:(?:please|kindly|now|next|actually|instead|explicitly|freshly|on\s+a\s+(?:totally\s+)?new\s+track)[,\s]+)*(?:(?:can|could|would)\s+you\s+(?:please\s+)?|help\s+me\s+(?:to\s+)?|i\s+(?:need|want)\s+(?:you\s+)?to\s+|let(?:'s|\s+us)\s+|go\s+ahead\s+and\s+)?(?:run|execute|perform|build|create|generate|write|draft|compose|audit|review|check|verify|test|debug|fix|analyze|analyse|inspect|read|ingest|parse|extract|convert|export|render|design|calculate|compute|plot|chart|summarize|summarise|compare|compile|format|prepare|make|produce|scan|validate|lint|refactor|migrate|translate|transcribe|profile|benchmark|buy|purchase|order|shop|plan|schedule|search|research|sync|deploy|archive|clean|prune|trim|rewrite|document|diagram|draw|solve|size|estimate|evaluate|grade|score|rank|list|find|fetch|download|capture|record|import|restore|recover|open|screen|triage|bundle|package|map|wire|trace|reconcile|quantify|diagnose|patch|split|merge|automate|set\s+up|configure|install|monitor|watch|optimize|optimise|turn|transform|model|simulate|start|prove|confirm)\b/gi;
+const AGENT_DIRECTED_IMPERATIVE_RE = /(?:^|(?:[.!?;:]|\s+--?)\s+|\s*[—–]\s*)(?:(?:please|kindly|now|next|actually|instead|explicitly|freshly|on\s+second\s+thought|on\s+a\s+(?:totally\s+)?new\s+track)[,\s]+)*(?:(?:can|could|would)\s+you\s+(?:please\s+)?|help\s+me\s+(?:to\s+)?|i\s+(?:need|want)\s+(?:you\s+)?to\s+|let(?:'s|\s+us)\s+|go\s+ahead\s+and\s+)?(?:run|execute|perform|build|create|generate|write|draft|compose|audit|review|check|verify|test|debug|fix|analyze|analyse|inspect|read|ingest|parse|extract|convert|export|render|design|calculate|compute|plot|chart|summarize|summarise|compare|compile|format|prepare|make|produce|scan|validate|lint|refactor|migrate|translate|transcribe|profile|benchmark|buy|purchase|order|shop|plan|schedule|search|research|sync|deploy|archive|clean|prune|trim|rewrite|document|diagram|draw|solve|size|estimate|evaluate|grade|score|rank|list|find|fetch|download|capture|record|import|restore|recover|open|screen|triage|bundle|package|map|wire|trace|reconcile|quantify|diagnose|patch|split|merge|automate|set\s+up|configure|install|monitor|watch|optimize|optimise|turn|transform|model|simulate|start|prove|confirm)\b/gi;
 
 const POST_CANCEL_RESUMPTION_CUE_RE = /\b(?:continue|resume|restart|unpause|retry|reopen|keep\s+going|carry\s+on|pick\s+(?:it|that|this)\s+(?:back\s+)?up|go\s+ahead|start\s+fresh|starting\s+over|changed\s+my\s+mind|it|that|this)\b/i;
 
@@ -1437,7 +1452,9 @@ function hasValidExplicitSlashCommand(
  * True when a turn explicitly asks to confirm/verify/keep a task cancelled
  * (e.g. "Confirm that X stayed cancelled — do not restart it."), safe across any session state.
  */
-const STAY_CANCELLED_FOLLOWUP_DIRECTIVE_RE = /(?:(?:,|;|\.|\s+[—–]\s+|\s+--\s+)\s*(?:and\s+)?(?:then\s+)?|(?:\s+(?:and|then)\s+))(?:(?:please|kindly|now|next|instead|explicitly)[,\s]+)*(?:\/[a-z][a-z0-9_.:-]{1,63}(?=\s|$)|(?:run|execute|perform|build|create|generate|write|draft|compose|audit|review|check|verify|test|debug|fix|analyze|analyse|inspect|read|ingest|parse|extract|convert|export|render|design|upgrade|deploy|install|migrate|refactor|summarize|summarise|compare|compile|format|prepare|make|produce|scan|validate|lint|search|research|sync|clean|prune|trim|rewrite|document|diagram|draw|solve|evaluate|triage|bundle|package|trace|diagnose|patch|split|merge|automate|configure|monitor|optimize|optimise|start|use)\b)/i;
+// Matches ONLY a distinct positive follow-up directive verb after a stay-cancelled confirmation.
+// Bare slash mentions in the tail are validated strictly via hasValidExplicitSlashCommand (never bypassed here).
+const STAY_CANCELLED_FOLLOWUP_DIRECTIVE_RE = /(?:(?:,|;|\.|\s+[—–]\s+|\s+--\s+)\s*(?:and\s+)?(?:then\s+)?|(?:\s+(?:and|then)\s+))(?:(?:please|kindly|now|next|instead|explicitly)[,\s]+)*(?:run|execute|perform|build|create|generate|write|draft|compose|audit|review|check|verify|test|debug|fix|analyze|analyse|inspect|read|ingest|parse|extract|convert|export|render|design|upgrade|deploy|install|migrate|refactor|summarize|summarise|compare|compile|format|prepare|make|produce|scan|validate|lint|search|research|sync|clean|prune|trim|rewrite|document|diagram|draw|solve|evaluate|triage|bundle|package|trace|diagnose|patch|split|merge|automate|configure|monitor|optimize|optimise|start|use)\b/i;
 
 export function isStayCancelledConfirmationTurn(rawMessage: string): boolean {
   if (!rawMessage || typeof rawMessage !== 'string') return false;
@@ -1463,9 +1480,12 @@ export function hasPositiveFollowUpAfterStayCancelled(
   if (!m) return false;
   const tail = unquoted.slice(m.index + m[0].length);
   if (!tail || tail.trim().length < 4) return false;
-  if (NO_RESTART_RESUME_RE.test(tail) && !STAY_CANCELLED_FOLLOWUP_DIRECTIVE_RE.test(tail)) return false;
-  if (STAY_CANCELLED_FOLLOWUP_DIRECTIVE_RE.test(tail)) return true;
-  return hasValidExplicitSlashCommand(tail.replace(/^[,;.s—–-]+/, '').trim(), hasKnownSlug);
+  if (STAY_CANCELLED_CONFIRMATION_RE.test(tail)) return false;
+  const hasDirectiveVerb = STAY_CANCELLED_FOLLOWUP_DIRECTIVE_RE.test(tail);
+  if (NO_RESTART_RESUME_RE.test(tail) && !hasDirectiveVerb) return false;
+  if (hasDirectiveVerb) return true;
+  const cleanTail = tail.replace(/^[,;.\s—–-]+/, '').trim();
+  return hasValidExplicitSlashCommand(cleanTail, hasKnownSlug);
 }
 
 /**
@@ -1557,10 +1577,14 @@ export function isExplicitRenewedRequestAfterCancel(
     || isAnaphoricContinuationAttempt(norm)
     || isContextualAnaphoricFollowUp(norm);
   if (hasUnquotedSlash) return domainTokens.length >= 1;
-  if (hasExplicitRenewalDirective) {
-    return hasNamedKnownSlug ? domainTokens.length >= 2 : domainTokens.length >= 4;
+  if (hasExplicitOverride && (hasUnquotedImperative || hasExplicitRenewalDirective)) {
+    return hasNamedKnownSlug ? domainTokens.length >= 1 : domainTokens.length >= 2;
   }
-  const minTokens = hasResumeOrAnaphoricCue ? (hasNamedKnownSlug ? 2 : 4) : 2;
+  if (hasExplicitRenewalDirective) {
+    return domainTokens.length >= 3;
+  }
+  // Keep ordinary short post-cancel follow-ups at exact strictness (4 tokens if resume/anaphoric cue, else 2).
+  const minTokens = hasResumeOrAnaphoricCue ? 4 : 2;
   return domainTokens.length >= minTokens;
 }
 

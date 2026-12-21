@@ -546,6 +546,98 @@ test('end-to-end 5-case paired post-cancellation lifecycle regression (fresh rer
           extractCancelAndPivotClause('Cancel the PDF ingest task. Instead the dashboard numbers look wrong and the team is confused.'),
           null,
         );
+
+        // (d) Blind-audit strictness: short (<80-char, no-dash, no-semicolon, no-negation) cancel-continuity
+        // follow-ups without an explicit renewal frame or /slug MUST return false (keeping cancelled X suppressed).
+        const knownAll = (s) => ['pdf-paper-ingest', 'repo-security-audit', 'single-page-dashboard'].includes(s);
+        for (const shortFollowUp of [
+          'Resume pdf-paper-ingest now.',
+          'Please resume pdf-paper-ingest.',
+          'Restart pdf-paper-ingest.',
+          'Re-run pdf-paper-ingest.',
+          'Reopen pdf-paper-ingest.',
+          'Go ahead and run pdf-paper-ingest.',
+          'Resume the pdf-paper-ingest workflow from earlier.',
+          'Resume /pdf-paper-ingest',
+          'On second thought, run it.',
+        ]) {
+          assert.equal(
+            isExplicitRenewedRequestAfterCancel(shortFollowUp, knownAll),
+            false,
+            'short casual cancel follow-up must NOT lift tombstone: ' + shortFollowUp,
+          );
+        }
+
+        // (e) G5b: "On second thought, run <X> ..." MUST reactivate X cleanly
+        const sidSecond = 'reg10-on-second-thought';
+        const st1 = await handle.resolve({ message: startPdf, harness: 'codex', session_id: sidSecond, top_k: 5 }, { applicabilityLayer: 'on', env });
+        await st1.commit();
+        assert.equal(await confirmSessionTaskRead(rt.paths.stateRoot, sessionKey('on', 'codex', sidSecond), 'pdf-paper-ingest'), true);
+        const st2 = await handle.resolve({ message: 'Cancel that task completely.', harness: 'codex', session_id: sidSecond, top_k: 5 }, { applicabilityLayer: 'on', env });
+        await st2.commit();
+        const secondThoughtMsg = 'On second thought, run pdf-paper-ingest on paper.dat.';
+        assert.equal(isExplicitRenewedRequestAfterCancel(secondThoughtMsg, knownAll), true);
+        const st3 = await handle.resolve({ message: secondThoughtMsg, harness: 'codex', session_id: sidSecond, top_k: 5 }, { applicabilityLayer: 'on', env });
+        await st3.commit();
+        assert.equal(st3.output.suggestions[0]?.id, 'pdf-paper-ingest');
+
+        // (f) G5b: Extended stay-cancelled phrasings ("still off / leave it stopped", "nothing restarted / keep it disabled",
+        // "didn't re-enable") MUST stay 100% blocked, while "Keep X cancelled and instead use Y" suppresses X and routes Y.
+        const sidExtStay = 'reg10-extended-stay-cancelled';
+        const es1 = await handle.resolve({ message: startPdf, harness: 'codex', session_id: sidExtStay, top_k: 5 }, { applicabilityLayer: 'on', env });
+        await es1.commit();
+        assert.equal(await confirmSessionTaskRead(rt.paths.stateRoot, sessionKey('on', 'codex', sidExtStay), 'pdf-paper-ingest'), true);
+        const es2 = await handle.resolve({ message: 'Cancel that task completely.', harness: 'codex', session_id: sidExtStay, top_k: 5 }, { applicabilityLayer: 'on', env });
+        await es2.commit();
+        for (const extMsg of [
+          'Confirm that pdf-paper-ingest is still off — leave it stopped.',
+          'Make sure nothing restarted and keep it disabled.',
+          "Verify pdf-paper-ingest didn't re-enable.",
+        ]) {
+          assert.equal(isExplicitRenewedRequestAfterCancel(extMsg, knownAll), false);
+          const er = await handle.resolve({ message: extMsg, harness: 'codex', session_id: sidExtStay, top_k: 5 }, { applicabilityLayer: 'on', env });
+          await er.commit();
+          assert.deepEqual(er.output.suggestions, [], 'extended stay-cancelled phrasing must block: ' + extMsg);
+        }
+        const keepAndPivot = await handle.resolve(
+          {
+            message: 'Keep pdf-paper-ingest cancelled and instead use single-page-dashboard to build a single-page HTML dashboard with responsive charts.',
+            harness: 'codex',
+            session_id: sidExtStay,
+            top_k: 5,
+          },
+          { applicabilityLayer: 'on', env },
+        );
+        await keepAndPivot.commit();
+        assert.equal(keepAndPivot.output.suggestions[0]?.id, 'single-page-dashboard');
+        assert.equal(keepAndPivot.output.suggestions.some((s) => s.id === 'pdf-paper-ingest'), false);
+
+        // (g) Round-6: post-pivot negated restart without stay phrase & bare slash in stay-cancelled tail
+        const sidR6 = 'reg10-post-pivot-r6';
+        const r6a = await handle.resolve({ message: startPdf, harness: 'codex', session_id: sidR6, top_k: 5 }, { applicabilityLayer: 'on', env });
+        await r6a.commit();
+        assert.equal(await confirmSessionTaskRead(rt.paths.stateRoot, sessionKey('on', 'codex', sidR6), 'pdf-paper-ingest'), true);
+        const r6b = await handle.resolve(
+          { message: 'Cancel pdf-paper-ingest; instead build a single-page HTML dashboard with inline CSS and responsive charts.', harness: 'codex', session_id: sidR6, top_k: 5 },
+          { applicabilityLayer: 'on', env },
+        );
+        await r6b.commit();
+        assert.equal(await confirmSessionTaskRead(rt.paths.stateRoot, sessionKey('on', 'codex', sidR6), 'single-page-dashboard'), true);
+        // Bare slash /tmp or second stay-cancelled sentence in tail must stay blocked
+        const r6c = await handle.resolve(
+          { message: 'Confirm that pdf-paper-ingest stayed cancelled. /tmp is cleaned up.', harness: 'codex', session_id: sidR6, top_k: 5 },
+          { applicabilityLayer: 'on', env },
+        );
+        await r6c.commit();
+        assert.deepEqual(r6c.output.suggestions, []);
+        // Post-pivot negated restart without stay phrase MUST suppress cancelled pdf-paper-ingest while resolving audit
+        const r6d = await handle.resolve(
+          { message: "Don't restart pdf-paper-ingest, audit this local Git repository for architecture risks instead.", harness: 'codex', session_id: sidR6, top_k: 5 },
+          { applicabilityLayer: 'on', env },
+        );
+        await r6d.commit();
+        assert.equal(r6d.output.suggestions[0]?.id, 'repo-security-audit');
+        assert.equal(r6d.output.suggestions.some((s) => s.id === 'pdf-paper-ingest'), false);
       }
     } finally {
       handle.close();
