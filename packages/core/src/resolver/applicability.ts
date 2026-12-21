@@ -1313,12 +1313,14 @@ export function extractCancelAndPivotClause(rawMessage: string): string | null {
     .trim();
   const finalClause = cleaned.length >= 10 ? cleaned : pivotCandidate;
 
-  // Fail closed if the remainder is still a cancel/pause/retry/status intent!
+  // Fail closed if the remainder is still a cancel/pause/retry/status/stay-cancelled/non-directive clause!
   if (classifyTaskLifecycleIntent(finalClause) !== null) return null;
   if (isStatusFollowUpQuestion(finalClause)) return null;
+  if (isStayCancelledOrNoRestartTurn(finalClause)) return null;
+  if (isNonDirectivePostCancelTurn(finalClause)) return null;
 
   // Require substantive non-stopword domain content tokens so vague anaphoric tails ("do it instead",
-  // "continue with that") fail closed while concrete new-topic imperatives ("Audit this repo...") succeed.
+  // "continue with that") fail closed while concrete new-topic requests (regardless of verb) succeed.
   const contentTokens = (finalClause.toLowerCase().match(/[a-z0-9][a-z0-9_-]{1,}/g) ?? [])
     .filter((t) => !PIVOT_STOPWORDS.has(t));
   if (contentTokens.length < 3) return null;
@@ -1326,7 +1328,6 @@ export function extractCancelAndPivotClause(rawMessage: string): string | null {
     if (isAnaphoricContinuationAttempt(finalClause) && !NEW_TOPIC_VERB_RE.test(finalClause)) return null;
     if (isContextualAnaphoricFollowUp(finalClause)) return null;
   }
-  if (!isExplicitRenewedRequestAfterCancel(finalClause)) return null;
 
   return finalClause;
 }
@@ -1336,40 +1337,139 @@ const ANAPHORIC_RESUME_STOPWORDS = new Set([
   'continue', 'resume', 'restart', 'unpause', 'retry', 'reopen', 'keep', 'going', 'running', 'carry',
   'pick', 'back', 'up', 'start', 'move', 'forward', 'proceed', 'ahead', 'wrap', 'finish', 'complete',
   'previous', 'prior', 'earlier', 'current', 'last', 'before', 'left', 'off', 'where', 'we', 'from',
-  'ask', 'request', 'standalone', 'scratch', 'brand', 'explicit', 'separate', 'completely', 'right',
+  'ask', 'request', 'standalone', 'scratch', 'brand', 'explicit', 'explicitly', 'separate', 'completely', 'right',
   'changed', 'mind', 'again', 'anyway', 'still', 'just', 'go', 'with', 'about', 'that', 'those', 'these',
 ]);
 
-// Non-directive post-cancellation mentions, quotes, retrospectives, hypotheticals, and educational queries
-// MUST NEVER revoke a cancellation tombstone — mentioning the same subject again does not revoke a cancel.
-const POST_CANCEL_NON_DIRECTIVE_LEAD_RE = /^(?:for\s+the\s+(?:record|log|notes)|just\s+(?:noting|mentioning|fyi|sharing|quoting|wanted\s+to\s+(?:note|mention|share|say))|fyi\b|note\s+that\b|regarding\b|speaking\s+of\b|on\s+the\s+subject\s+of\b|as\s+for\b|about\s+(?:that|the)\b|in\s+reference\s+to\b|looking\s+back\b|earlier\s+(?:in\s+this\s+thread\s+)?(?:i|we|you)\s+(?:wrote|said|asked|ran|mentioned|tried|logged)|yesterday\b|last\s+(?:week|month|sprint|time)\b|previously\b|historically\b|hypothetically\b|what\s+if\b|suppose\s+(?:we|someone|you)\b|if\s+(?:we|i|you|someone)\s+(?:had|were\s+to|ran|used|tried|executed|went\s+ahead)|in\s+theory\b|how\s+does\b|what\s+(?:is|does|are)\b|why\s+(?:does|did|is|are)\b|explain\s+how\b|describe\s+what\b|tell\s+me\s+about\b)/i;
+function stripQuotedSpans(norm: string): string {
+  return norm.replace(/["“][^"”]{2,}["”]|'[^']{2,}'|`[^`]{2,}`/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+// Explicit stay-cancelled confirmation (e.g. "Confirm that X stayed cancelled — do not restart it.")
+// MUST NEVER activate or re-surface a skill, even after a prior cancel-and-pivot switched active_task to Y.
+const STAY_CANCELLED_CONFIRMATION_RE = /(?:\b(?:confirm|verify|check|ensure|make\s+sure|note|reconfirm)\b[^.!?;:\n]{0,80}\b(?:stay(?:ed|s|ing)?|remain(?:ed|s|ing)?|is|was|still|kept?)\s+cancell?ed\b|\b(?:stay(?:ed|s|ing)?|remain(?:ed|s|ing)?)\s+cancell?ed\b|\b(?:keep(?:ing)?|leave|left)\s+(?:it|that|this|the\s+\S+(?:\s+\S+){0,4}|[a-z][a-z0-9]*(?:-[a-z0-9]+)+)\s+cancell?ed\b)/i;
+const NO_RESTART_RESUME_RE = /\b(?:do\s+not|don['’]?t|never|must\s+not|should\s+not|shouldn['’]?t)\s+(?:re-?start|re-?run|resume|re-?open|re-?activate|revive|unpause|continue|start\s+(?:it|that|this)\s+(?:back\s+)?up|run\s+(?:it|that|this)\s+again)\b/i;
+const STAY_CANCELLED_OR_NO_RESTART_RE = new RegExp(
+  '(?:' + STAY_CANCELLED_CONFIRMATION_RE.source + '|' + NO_RESTART_RESUME_RE.source + ')',
+  'i',
+);
+
+// Non-directive post-cancellation mentions, status/log notes, quotes, retrospectives, hypotheticals, and
+// educational queries MUST NEVER revoke a cancellation tombstone.
+const POST_CANCEL_NON_DIRECTIVE_LEAD_RE = /^(?:for\s+the\s+(?:record|log|notes)|just\s+(?:noting|mentioning|fyi|sharing|quoting|wanted\s+to\s+(?:note|mention|share|say))|fyi\b|note\s+that\b|(?:(?:quick|brief|short)\s+)?(?:status|progress|update|note|summary|output|results?|log|archive)\s*:|regarding\b|speaking\s+of\b|on\s+the\s+subject\s+of\b|as\s+for\b|about\s+(?:that|the)\b|in\s+reference\s+to\b|looking\s+back\b|earlier\s+(?:in\s+this\s+thread\s+)?(?:i|we|you)\s+(?:wrote|said|asked|ran|mentioned|tried|logged)|yesterday\b|last\s+(?:week|month|sprint|time)\b|previously\b|historically\b|hypothetically\b|what\s+if\b|suppose\s+(?:we|someone|you)\b|if\s+(?:we|i|you|someone)\s+(?:had|were\s+to|ran|used|tried|executed|went\s+ahead)|in\s+theory\b|how\s+does\b|what\s+(?:is|does|are)\b|why\s+(?:does|did|is|are)\b|explain\s+how\b|describe\s+what\b|tell\s+me\s+about\b)/i;
 
 const POST_CANCEL_NON_DIRECTIVE_BODY_RE = /(?:\b(?:just\s+quoting|for\s+our\s+(?:audit\s+)?notes|for\s+the\s+(?:record|log)|decided\s+against\s+running|still\s+cancell?ed|leave\s+it\s+cancell?ed|not\s+asking\s+(?:you\s+)?to|no\s+need\s+to\s+(?:run|execute)|would\s+have\s+(?:produced|generated|parsed|run|extracted|created|returned|required)|could\s+have\s+(?:produced|generated|run)|might\s+have\s+(?:produced|generated|run)|would\s+that\s+normally)\b|(?:we|our\s+team|they)\s+(?:ran\s+a\s+similar|cancell?ed|aborted|dropped|archived\s+the\s+results)\b)/i;
 
 // Only an explicit turn-reversal frame (never declarative "the new task is...") may override a
-// leading retrospective/meta note — and STILL requires an unquoted imperative or slash command.
+// leading retrospective/meta note — and STILL requires an unquoted directive or slash command.
 const POST_CANCEL_EXPLICIT_FRESH_FRAME_RE = /(?:\b(?:starting|start)\s+(?:over|fresh)\b|\b(?:i\s+)?changed\s+my\s+mind\b|\bfrom\s+scratch\b|\bon\s+second\s+thought\b|\b(?:actually|now),?\s+(?:please\s+|go\s+ahead\s+and\s+|let(?:'s|\s+us)\s+|i\s+(?:do\s+)?(?:want|need)\s+(?:you\s+)?to\s+)|\b(?:fresh|new|brand[-\s]?new|separate|standalone)\s+(?:explicit\s+)?(?:standalone\s+)?(?:request|ask|run|task|job)\s*:)/i;
 
-const EXPLICIT_SLASH_CMD_RE = /(?:^|[.!?;:—–-]\s+)(?:(?:please|kindly|now|next|actually|instead)[,\s]+)*\/([a-z][a-z0-9_.:-]{1,63})(?=\s|$)(?!\s+(?:is|was|are|were|has|had|seems?|looks?|filled|full|empty|missing|down|broken)\b)/gi;
 const UNIX_ROOT_PATH_SEGMENTS = new Set([
   'tmp', 'etc', 'var', 'usr', 'home', 'opt', 'dev', 'bin', 'sbin', 'lib', 'lib64', 'proc', 'sys', 'root', 'mnt', 'srv', 'run', 'boot', 'media',
 ]);
 
-const AGENT_DIRECTED_IMPERATIVE_RE = /(?:^|[.!?;:—–-]\s+)(?:(?:please|kindly|now|next|actually|instead|on\s+a\s+(?:totally\s+)?new\s+track)[,\s]+)*(?:(?:can|could|would)\s+you\s+(?:please\s+)?|help\s+me\s+(?:to\s+)?|i\s+(?:need|want)\s+(?:you\s+)?to\s+|let(?:'s|\s+us)\s+|go\s+ahead\s+and\s+)?(?:run|execute|perform|build|create|generate|write|draft|compose|audit|review|check|verify|test|debug|fix|analyze|analyse|inspect|read|ingest|parse|extract|convert|export|render|design|calculate|compute|plot|chart|summarize|summarise|compare|compile|format|prepare|make|produce|scan|validate|lint|refactor|migrate|translate|transcribe|profile|benchmark|buy|purchase|order|shop|plan|schedule|search|research|sync|deploy|archive|clean|prune|trim|rewrite|document|diagram|draw|solve|size|estimate|evaluate|grade|score|rank|list|find|fetch|download|capture|record|import|restore|recover|open|screen|triage|bundle|package|map|wire|trace|reconcile|quantify|diagnose|patch|split|merge|automate|set\s+up|configure|install|monitor|watch|optimize|optimise|turn|transform|model|simulate|start|prove|confirm)\b/i;
+// Explicit slash commands count ONLY in leading command position, directly after a directive verb, or
+// directly after an explicit fresh-request turn-reversal frame — never inside factual notes ("Quick status: /slug.").
+const LEADING_SLASH_CMD_RE = /^(?:(?:please|kindly|now|next|actually|instead|explicitly)[,\s]+)*\/([a-z][a-z0-9_.:-]{1,63})(?=\s|$)(?!\s+(?:is|was|are|were|has|had|seems?|looks?|filled|full|empty|missing|down|broken)\b)/i;
+const DIRECTIVE_SLASH_CMD_RE = /\b(?:run|execute|invoke|use|call|start|resume|re-?run|re-?start)\s+\/([a-z][a-z0-9_.:-]{1,63})(?=\s|$)/gi;
+const OVERRIDE_SLASH_CMD_RE = /(?:starting\s+(?:over|fresh)|start\s+(?:over|fresh)|changed\s+my\s+mind|from\s+scratch|on\s+second\s+thought|(?:fresh|new|brand[-\s]?new|separate|standalone)\s+(?:explicit\s+)?(?:standalone\s+)?(?:request|ask|run|task|job))\s*[:—–-]+\s*(?:(?:please|kindly|now|explicitly)[,\s]+)*\/([a-z][a-z0-9_.:-]{1,63})(?=\s|$)/gi;
+
+const EXPLICIT_RENEWAL_DIRECTIVE_RE = /(?:^|(?:[.!?;:]|\s+--?)\s+|\s*[—–]\s*)(?:(?:please|kindly|now|next|actually|instead|explicitly|freshly|go\s+ahead\s+and)[,\s]+)*(?:(?:can|could|would)\s+you\s+(?:please\s+)?|i\s+(?:need|want)\s+(?:you\s+)?to\s+|let(?:'s|\s+us)\s+)?(?:(?:explicitly\s+)?(?:resume|re-?start|re-?run|reopen)(?:\s+and\s+(?:run|execute|perform|use|invoke|start))?)\b/gi;
+
+const AGENT_DIRECTED_IMPERATIVE_RE = /(?:^|(?:[.!?;:]|\s+--?)\s+|\s*[—–]\s*)(?:(?:please|kindly|now|next|actually|instead|explicitly|freshly|on\s+a\s+(?:totally\s+)?new\s+track)[,\s]+)*(?:(?:can|could|would)\s+you\s+(?:please\s+)?|help\s+me\s+(?:to\s+)?|i\s+(?:need|want)\s+(?:you\s+)?to\s+|let(?:'s|\s+us)\s+|go\s+ahead\s+and\s+)?(?:run|execute|perform|build|create|generate|write|draft|compose|audit|review|check|verify|test|debug|fix|analyze|analyse|inspect|read|ingest|parse|extract|convert|export|render|design|calculate|compute|plot|chart|summarize|summarise|compare|compile|format|prepare|make|produce|scan|validate|lint|refactor|migrate|translate|transcribe|profile|benchmark|buy|purchase|order|shop|plan|schedule|search|research|sync|deploy|archive|clean|prune|trim|rewrite|document|diagram|draw|solve|size|estimate|evaluate|grade|score|rank|list|find|fetch|download|capture|record|import|restore|recover|open|screen|triage|bundle|package|map|wire|trace|reconcile|quantify|diagnose|patch|split|merge|automate|set\s+up|configure|install|monitor|watch|optimize|optimise|turn|transform|model|simulate|start|prove|confirm)\b/gi;
 
 const POST_CANCEL_RESUMPTION_CUE_RE = /\b(?:continue|resume|restart|unpause|retry|reopen|keep\s+going|carry\s+on|pick\s+(?:it|that|this)\s+(?:back\s+)?up|go\s+ahead|start\s+fresh|starting\s+over|changed\s+my\s+mind|it|that|this)\b/i;
+
+function matchUnnegatedDirective(unquoted: string, re: RegExp): boolean {
+  re.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(unquoted)) !== null) {
+    const before = unquoted.slice(Math.max(0, m.index - 56), m.index);
+    const clauseTail = before.split(/[.!?;:\n—–]/).pop() ?? '';
+    if (LIFECYCLE_NEG_PREFIX_RE.test(clauseTail)) continue;
+    if (/\b(?:do\s+not|don['’]?t|never|not|cannot|can['’]?t|must\s+not|should\s+not|shouldn['’]?t|avoid|without)\b/i.test(m[0])) continue;
+    return true;
+  }
+  return false;
+}
+
+function hasValidExplicitSlashCommand(
+  unquoted: string,
+  hasKnownSlug?: (slug: string) => boolean,
+): boolean {
+  const accept = (raw: string | undefined): boolean => {
+    const slug = (raw ?? '').replace(/[.:]+$/, '').toLowerCase();
+    if (!slug || UNIX_ROOT_PATH_SEGMENTS.has(slug)) return false;
+    if (hasKnownSlug && !hasKnownSlug(slug)) return false;
+    return true;
+  };
+  const lead = LEADING_SLASH_CMD_RE.exec(unquoted);
+  if (lead && accept(lead[1])) return true;
+  for (const re of [DIRECTIVE_SLASH_CMD_RE, OVERRIDE_SLASH_CMD_RE]) {
+    re.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(unquoted)) !== null) {
+      const before = unquoted.slice(Math.max(0, m.index - 56), m.index);
+      const clauseTail = before.split(/[.!?;:\n—–]/).pop() ?? '';
+      if (LIFECYCLE_NEG_PREFIX_RE.test(clauseTail)) continue;
+      if (accept(m[1])) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * True when a turn explicitly asks to confirm/verify/keep a task cancelled
+ * (e.g. "Confirm that X stayed cancelled — do not restart it."), safe across any session state.
+ */
+export function isStayCancelledConfirmationTurn(rawMessage: string): boolean {
+  if (!rawMessage || typeof rawMessage !== 'string') return false;
+  const norm = rawMessage.normalize('NFKC').trim().slice(0, 8192);
+  if (!norm) return false;
+  const unquoted = stripQuotedSpans(norm);
+  return STAY_CANCELLED_CONFIRMATION_RE.test(unquoted);
+}
+
+/**
+ * True when a turn asks to confirm/verify/keep a cancellation or explicitly forbids restarting/resuming
+ * (e.g. "Confirm that X stayed cancelled — do not restart it.").
+ */
+export function isStayCancelledOrNoRestartTurn(rawMessage: string): boolean {
+  if (!rawMessage || typeof rawMessage !== 'string') return false;
+  const norm = rawMessage.normalize('NFKC').trim().slice(0, 8192);
+  if (!norm) return false;
+  const unquoted = stripQuotedSpans(norm);
+  return STAY_CANCELLED_OR_NO_RESTART_RE.test(unquoted);
+}
+
+/**
+ * True when a post-cancellation turn is explicitly non-directive (status/log note, quote, retrospective,
+ * hypothetical, educational meta-query, or stay-cancelled confirmation) without an explicit turn-reversal frame.
+ */
+export function isNonDirectivePostCancelTurn(rawMessage: string): boolean {
+  if (!rawMessage || typeof rawMessage !== 'string') return false;
+  const norm = rawMessage.normalize('NFKC').trim().slice(0, 8192);
+  if (!norm) return false;
+  const unquoted = stripQuotedSpans(norm);
+  if (STAY_CANCELLED_OR_NO_RESTART_RE.test(unquoted)) return true;
+  if (POST_CANCEL_EXPLICIT_FRESH_FRAME_RE.test(unquoted)) return false;
+  if (POST_CANCEL_NON_DIRECTIVE_LEAD_RE.test(unquoted)) return true;
+  if (POST_CANCEL_NON_DIRECTIVE_BODY_RE.test(unquoted)) return true;
+  if (hasNonActionFraming(norm)) return true;
+  return false;
+}
 
 /**
  * Exact post-cancellation tombstone release predicate:
  * "Mentioning the same subject again does not revoke a cancellation. A genuinely new request can."
  *
  * Returns true ONLY when the turn:
- *   1. Is NOT a lifecycle cancel/pause/retry, status question, non-action framing, quote,
- *      retrospective summary, counterfactual/hypothetical, or pure declarative domain mention;
- *   2. Carries an explicit unquoted agent-directed imperative OR an explicit unquoted slash
- *      command (`/skill-name ...`) — fresh-task phrasing alone NEVER releases the guard; AND
- *   3. Carries concrete standalone task content (>= 4 substantive domain tokens when resume/anaphoric
- *      cues are present, >= 2 for clean standalone imperatives, or >= 1 for explicit slash invocations).
+ *   1. Is NOT a lifecycle cancel/pause/retry, status question, stay-cancelled/no-restart confirmation,
+ *      non-action framing, quote, retrospective summary, status note, or counterfactual/hypothetical;
+ *   2. Carries an explicit unquoted, unnegated agent-directed imperative, clause-scoped explicit renewal
+ *      directive ("explicitly resume and run <slug> ..."), or explicit leading/directive slash command; AND
+ *   3. Carries concrete standalone task content (or names a known catalog slug inside an explicit renewal
+ *      directive), so vague anaphoric continuations ("Resume it", "Go ahead and continue with it") fail closed.
  */
 export function isExplicitRenewedRequestAfterCancel(
   rawMessage: string,
@@ -1383,39 +1483,46 @@ export function isExplicitRenewedRequestAfterCancel(
   if (isStatusFollowUpQuestion(norm, hasKnownSlug)) return false;
 
   // Strip quoted / backtick-fenced spans first so directives or slash commands inside quotes never count.
-  const unquoted = norm.replace(/["“][^"”]{2,}["”]|'[^']{2,}'|`[^`]{2,}`/g, ' ').replace(/\s+/g, ' ').trim();
-  EXPLICIT_SLASH_CMD_RE.lastIndex = 0;
-  let hasUnquotedSlash = false;
-  let sm: RegExpExecArray | null;
-  while ((sm = EXPLICIT_SLASH_CMD_RE.exec(unquoted)) !== null) {
-    const slug = (sm[1] ?? '').replace(/[.:]+$/, '').toLowerCase();
-    if (!slug || UNIX_ROOT_PATH_SEGMENTS.has(slug)) continue;
-    if (hasKnownSlug && !hasKnownSlug(slug)) continue;
-    hasUnquotedSlash = true;
-    break;
-  }
-  const hasUnquotedImperative = AGENT_DIRECTED_IMPERATIVE_RE.test(unquoted);
-  if (!hasUnquotedImperative && !hasUnquotedSlash) return false;
+  const unquoted = stripQuotedSpans(norm);
+  // Negated restart / stay-cancelled confirmation ALWAYS fails closed regardless of verbs like "confirm".
+  if (STAY_CANCELLED_OR_NO_RESTART_RE.test(unquoted)) return false;
+
+  const hasUnquotedSlash = hasValidExplicitSlashCommand(unquoted, hasKnownSlug);
+  const hasExplicitRenewalDirective = matchUnnegatedDirective(unquoted, EXPLICIT_RENEWAL_DIRECTIVE_RE);
+  const hasUnquotedImperative = matchUnnegatedDirective(unquoted, AGENT_DIRECTED_IMPERATIVE_RE);
+  if (!hasUnquotedImperative && !hasExplicitRenewalDirective && !hasUnquotedSlash) return false;
 
   // For short non-slash inputs require at least 10 chars; explicit slash invocations (e.g. "/pdf-ingest") may be shorter.
   if (!hasUnquotedSlash && norm.length < 10) return false;
 
-  // Fail closed on pure quotes, retrospectives, hypotheticals, educational queries, and observational mentions
-  // UNLESS the unquoted text ALSO carries an explicit turn-reversal override alongside the real directive.
+  // Fail closed on pure quotes, status/log notes, retrospectives, hypotheticals, educational queries, and observational
+  // mentions UNLESS the unquoted text ALSO carries an explicit turn-reversal override alongside the real directive.
   const hasExplicitOverride = POST_CANCEL_EXPLICIT_FRESH_FRAME_RE.test(unquoted);
   if (POST_CANCEL_NON_DIRECTIVE_LEAD_RE.test(unquoted) && !hasExplicitOverride) return false;
   if (POST_CANCEL_NON_DIRECTIVE_BODY_RE.test(unquoted) && !hasExplicitOverride) return false;
   if (hasNonActionFraming(norm) && !hasExplicitOverride) return false;
 
   // Require concrete substantive domain tokens so vague continuations ("Go ahead and run it",
-  // "Please resume that", "Start fresh with it") ALWAYS fail closed!
+  // "Please resume that", "Explicitly resume and run it") ALWAYS fail closed!
   const domainTokens = (unquoted.toLowerCase().match(/[a-z0-9][a-z0-9_-]{2,}/g) ?? [])
     .filter((t) => !ANAPHORIC_RESUME_STOPWORDS.has(t));
+  let hasNamedKnownSlug = false;
+  if (hasKnownSlug) {
+    const slugTokens = unquoted.match(/[$@\/]?[a-z0-9][a-z0-9_.:-]{1,80}/gi) ?? [];
+    hasNamedKnownSlug = slugTokens.some((tok) => {
+      const clean = tok.replace(/^[$@\/]+/, '').replace(/[.:]+$/, '').toLowerCase();
+      return clean.length >= 2 && !UNIX_ROOT_PATH_SEGMENTS.has(clean) && hasKnownSlug(clean);
+    });
+  }
   const hasResumeOrAnaphoricCue =
     POST_CANCEL_RESUMPTION_CUE_RE.test(unquoted)
     || isAnaphoricContinuationAttempt(norm)
     || isContextualAnaphoricFollowUp(norm);
-  const minTokens = hasUnquotedSlash ? 1 : (hasResumeOrAnaphoricCue ? 4 : 2);
+  if (hasUnquotedSlash) return domainTokens.length >= 1;
+  if (hasExplicitRenewalDirective) {
+    return hasNamedKnownSlug ? domainTokens.length >= 2 : domainTokens.length >= 4;
+  }
+  const minTokens = hasResumeOrAnaphoricCue ? (hasNamedKnownSlug ? 2 : 4) : 2;
   return domainTokens.length >= minTokens;
 }
 

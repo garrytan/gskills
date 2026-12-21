@@ -65,6 +65,9 @@ import {
   classifyTaskLifecycleIntent,
   extractCancelAndPivotClause,
   isExplicitRenewedRequestAfterCancel,
+  isNonDirectivePostCancelTurn,
+  isStayCancelledConfirmationTurn,
+  isStayCancelledOrNoRestartTurn,
   evaluateCatalogDomainAndCommerceVeto,
   evaluateSkillApplicability,
   hasNonActionFraming,
@@ -1218,7 +1221,8 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     let cacheReceipt: SessionState['picker_cache'];
     let cancelAndPivotActive = false;
     let pivotCancelTombstone: ActiveTaskState | null = null;
-    const clearLastOnCancel: string[] = [];
+    let cancelledNonRenewedActive = false;
+    let cancelledTombstoneSkillId = '';
     const finish = (
       out: TurnOutput,
       delta: {
@@ -1238,6 +1242,19 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       explain?: Explain,
     ): ResolveResult => {
       out.meta.timing_ms = round4(performance.now() - t0);
+      if (cancelledNonRenewedActive && out.suggestions.length === 0 && !out.active_task && !cancelAndPivotActive) {
+        out.active_task = {
+          id: cancelledTombstoneSkillId || 'cancelled',
+          catalog: null,
+          status: 'cancelled',
+          continuity_applied: false,
+          advisory_only: true,
+          grants_execution_authority: false,
+          read_confirmed: false,
+          reason: 'cancelled_no_auto_resume',
+        };
+        if (!out.execution_authority) out.execution_authority = 'none';
+      }
       const { skipCommit, clear_last, dep_suggested, checks_surfaced, checks_resurfaced_inc, hinted_set, active_task, pending_task, session_constraints, ...baseDelta } = delta;
       const effectiveActiveTask = active_task !== undefined
         ? active_task
@@ -1250,9 +1267,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       const effectiveSessionConstraints = session_constraints !== undefined
         ? session_constraints
         : (cancelAndPivotActive ? null : undefined);
-      const effectiveClearLast = clear_last?.length
-        ? clear_last
-        : (cancelAndPivotActive && clearLastOnCancel.length ? clearLastOnCancel : undefined);
+      const effectiveClearLast = clear_last?.length ? clear_last : undefined;
       const hasTaskMutation = effectiveActiveTask !== undefined || effectivePendingTask !== undefined || effectiveSessionConstraints !== undefined;
       const pending = key && !skipCommit
         ? {
@@ -1446,6 +1461,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
 
     let pivotMessageOverride: string | null = null;
     const pivotExcludedIds: string[] = [];
+    const cancelledSuppressedIds: string[] = [];
     const postCancelRenewedSkillIds = new Set<string>();
 
     if (appActive && key) {
@@ -1491,7 +1507,8 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           persistentSessionConstraints = [...turnConstraints];
           mergedActiveConstraints = [...turnConstraints];
           if (cancelSkillId) {
-            clearLastOnCancel.push(cancelSkillId);
+            // Keep state.last[cancelSkillId] intact on cancel-and-pivot so X remains dedupe-protected
+            // even after replacement task Y takes over active_task.
             pivotExcludedIds.push(cancelSkillId);
           }
         } else {
@@ -1564,13 +1581,23 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         );
       }
       if (cancelledTombstoneActive) {
+        const isStayCancelled = isStayCancelledOrNoRestartTurn(input.message);
         const explicitRenewed = !isScheduledResume
           && taskLifecycleIntent !== 'retry'
           && !isStatusQ
+          && !isStayCancelled
           && isExplicitRenewedRequestAfterCancel(input.message, hasKnownCatalogSlug);
-        if (!explicitRenewed) {
-          // Mentioning the cancelled subject again (domain mentions, quotes, retrospectives, hypotheticals,
-          // status checks, or vague anaphoric/scheduled follow-ups) never revokes a cancellation tombstone.
+        const isNonDirectivePostCancel = !explicitRenewed && isNonDirectivePostCancelTurn(input.message);
+        if (
+          isScheduledResume
+          || taskLifecycleIntent === 'retry'
+          || isStatusQ
+          || isStayCancelled
+          || isNonDirectivePostCancel
+          || ((isAnaphoricFollowUp || isAnaphoricContAttempt) && !explicitRenewed)
+        ) {
+          // Auto-resume triggers, stay-cancelled confirmations, non-directive notes/quotes/retrospectives,
+          // and vague anaphoric continuations always fail closed with cancelled_no_auto_resume.
           const rep: ActiveTaskReport = {
             id: rawActiveTask!.skill_id || 'cancelled',
             catalog: null,
@@ -1586,11 +1613,38 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
             { tokens: 0, suggested: [], resuggested: [] },
           );
         }
-        // Explicit renewed request: lift prior dedupe solely for the cancelled skill so it can reactivate cleanly.
-        if (rawActiveTask?.skill_id) {
-          postCancelRenewedSkillIds.add(rawActiveTask.skill_id);
-          clearLastOnCancel.push(rawActiveTask.skill_id);
+        if (explicitRenewed) {
+          // Explicit renewed request: lift prior dedupe solely for the cancelled skill so it can reactivate cleanly.
+          if (rawActiveTask?.skill_id) {
+            postCancelRenewedSkillIds.add(rawActiveTask.skill_id);
+          }
+        } else {
+          // Concrete directive-eligible turn without explicit renewal of the cancelled skill (e.g., an unrelated
+          // fresh request whose verb is outside any fixed allowlist): keep retrieval open for unrelated skills
+          // while suppressing the cancelled skill across primary admission and composition.
+          cancelledNonRenewedActive = true;
+          cancelledTombstoneSkillId = rawActiveTask?.skill_id ?? '';
+          if (rawActiveTask?.skill_id) {
+            cancelledSuppressedIds.push(rawActiveTask.skill_id);
+          }
         }
+      }
+      if (
+        !cancelledTombstoneActive
+        && !cancelAndPivotActive
+        && isStayCancelledConfirmationTurn(input.message)
+        && !extractCancelAndPivotClause(input.message)
+      ) {
+        return finish(
+          {
+            ...base,
+            no_skill: true,
+            no_skill_reason: 'no_match',
+            block_reason: 'weak_top_match',
+            execution_authority: 'none',
+          },
+          { tokens: 0, suggested: [], resuggested: [] },
+        );
       }
       if (liveActiveTask?.status === 'paused' && (isScheduledResume || taskLifecycleIntent === 'retry' || isStatusQ || isAnaphoricFollowUp || isAnaphoricContAttempt)) {
         // Fail closed: NEVER auto-resume a paused task on scheduled ticks, retries, or pronoun/status follow-ups.
@@ -1900,7 +1954,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         prohibitedIds.add(id);
       }
     }
-    const excluded = new Set([...input.exclude, ...hiddenAll, ...prohibitedIds, ...pivotExcludedIds, ...(opts.preloaded ?? [])]);
+    const excluded = new Set([...input.exclude, ...hiddenAll, ...prohibitedIds, ...pivotExcludedIds, ...cancelledSuppressedIds, ...(opts.preloaded ?? [])]);
     const offered = new Map<string, { c: number; doc: number }>();
     let pick: Extract<PickOutcome, { ok: true }> | null = null;
     if (pickerOn && !negatedAll) {
@@ -2010,7 +2064,8 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           if (doc < 0 || isSuppressedDoc(c, doc)) continue;
           const m = metaOf(c, doc);
           const canon = canonicalPluginSkillId(m);
-          if (m.dep || (others && m.aud) || excluded.has(m.id) || (canon && excluded.has(canon)) || isShadowed(displayPluginSkillId(m), c)) continue;
+          const dispId = displayPluginSkillId(m);
+          if (m.dep || (others && m.aud) || excluded.has(m.id) || excluded.has(dispId) || (canon && excluded.has(canon)) || isShadowed(dispId, c)) continue;
           const ev = evaluateSkillApplicability(entry, scoredText, {
             explicit: false,
             directNameOrTriggerHit: false,
@@ -2330,9 +2385,10 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     const admit = (x: Cand) => {
       if (isSuppressedDoc(x.c, x.doc)) return;
       const m = metaOf(x.c, x.doc);
+      const dispId = displayPluginSkillId(m);
       const canon = canonicalPluginSkillId(m);
       if (seen.has(x.id) || (canon && seen.has(canon))) return;
-      if (window.length < kEff && !excluded.has(x.id) && (!canon || !excluded.has(canon)) && (x.explicit || !m.dep) && !(others && m.aud) && MATCH_STRENGTHS.indexOf(strengthOf(x)) <= floor) {
+      if (window.length < kEff && !excluded.has(x.id) && !excluded.has(dispId) && (!canon || !excluded.has(canon)) && (x.explicit || !m.dep) && !(others && m.aud) && MATCH_STRENGTHS.indexOf(strengthOf(x)) <= floor) {
         seen.add(x.id);
         if (canon) seen.add(canon);
         window.push(x);
@@ -2694,7 +2750,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       };
     };
 
-    const composeProhibitedIds = new Set([...prohibitedIds, ...pivotExcludedIds]);
+    const composeProhibitedIds = new Set([...prohibitedIds, ...pivotExcludedIds, ...cancelledSuppressedIds]);
     const composeExcluded = new Set([...input.exclude, ...composeProhibitedIds]);
     const composePreloaded = new Set((opts.preloaded ?? []).filter(id => !composeProhibitedIds.has(id)));
     const isProhibitedTarget = composeProhibitedIds.size > 0
@@ -3756,7 +3812,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       tokens: blockTokens,
       suggested: keptPrimaryIds,
       resuggested: resuggested.filter(id => keptPrimaryIds.includes(id)),
-      ...(clearLastOnCancel.length ? { clear_last: clearLastOnCancel } : {}),
+
       ...(keptDepOnlyIds.length ? { dep_suggested: keptDepOnlyIds } : {}),
       ...(checksSurfaced.length ? { checks_surfaced: checksSurfaced } : {}),
       ...(checksResurfacedThisTurn > 0 ? { checks_resurfaced_inc: checksResurfacedThisTurn } : {}),

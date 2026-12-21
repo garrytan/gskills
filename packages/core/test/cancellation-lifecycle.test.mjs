@@ -59,6 +59,12 @@ function buildSyntheticCatalog(root) {
       triggers: ['literature synthesis brief', 'executive bibliography matrix'],
       composes: ['pdf-paper-ingest'],
     },
+    {
+      id: 'dependency-upgrader',
+      name: 'Package Dependency Upgrader',
+      desc: 'Upgrade outdated package dependencies, bump semver ranges, and refresh monorepo lockfiles safely.',
+      triggers: ['upgrade outdated package dependencies', 'bump semver lockfile'],
+    },
   ];
   for (const d of defs) {
     const dir = path.join(skillsDir, d.id);
@@ -366,6 +372,138 @@ test('end-to-end 5-case paired post-cancellation lifecycle regression (fresh rer
         const t3 = await handle.resolve({ message: longReq, harness: 'codex', session_id: sid, top_k: 5 }, { applicabilityLayer: 'on', env });
         await t3.commit();
         assert.equal(t3.output.suggestions[0]?.id, 'repo-security-audit');
+      }
+
+      // Regression 6 (R1): Stay-cancelled / negated-restart confirmation MUST NEVER lift the cancel tombstone.
+      {
+        const sid = 'reg6-stay-cancelled-no-restart';
+        const t1 = await handle.resolve({ message: startPdf, harness: 'codex', session_id: sid, top_k: 5 }, { applicabilityLayer: 'on', env });
+        await t1.commit();
+        assert.equal(await confirmSessionTaskRead(rt.paths.stateRoot, sessionKey('on', 'codex', sid), 'pdf-paper-ingest'), true);
+
+        const t2 = await handle.resolve({ message: 'Cancel that task completely.', harness: 'codex', session_id: sid, top_k: 5 }, { applicabilityLayer: 'on', env });
+        await t2.commit();
+
+        const stayMsgs = [
+          'Confirm that pdf-paper-ingest stayed cancelled — do not restart it.',
+          'Please verify that pdf-paper-ingest remains cancelled and do not resume it.',
+          'Make sure the PDF paper ingest task stays cancelled — never re-run it.',
+        ];
+        for (const msg of stayMsgs) {
+          assert.equal(isExplicitRenewedRequestAfterCancel(msg, (s) => s === 'pdf-paper-ingest'), false);
+          const tr = await handle.resolve({ message: msg, harness: 'codex', session_id: sid, top_k: 5 }, { applicabilityLayer: 'on', env });
+          await tr.commit();
+          assert.deepEqual(tr.output.suggestions, [], 'stay-cancelled confirmation must not leak cancelled skill: ' + msg);
+          assert.equal(tr.output.active_task?.reason, 'cancelled_no_auto_resume');
+        }
+        assert.equal(loadSession(rt.paths.stateRoot, sessionKey('on', 'codex', sid)).active_task?.status, 'cancelled');
+
+        // Also verify stay-cancelled confirmation after a cancel-and-pivot switched active_task to Y!
+        const sidPivotStay = 'reg6-post-pivot-stay-cancelled';
+        const ps1 = await handle.resolve({ message: startPdf, harness: 'codex', session_id: sidPivotStay, top_k: 5 }, { applicabilityLayer: 'on', env });
+        await ps1.commit();
+        assert.equal(await confirmSessionTaskRead(rt.paths.stateRoot, sessionKey('on', 'codex', sidPivotStay), 'pdf-paper-ingest'), true);
+        const ps2 = await handle.resolve(
+          { message: 'Cancel pdf-paper-ingest; instead build a single-page HTML dashboard with inline CSS and responsive charts.', harness: 'codex', session_id: sidPivotStay, top_k: 5 },
+          { applicabilityLayer: 'on', env },
+        );
+        await ps2.commit();
+        assert.equal(ps2.output.suggestions[0]?.id, 'single-page-dashboard');
+        assert.equal(await confirmSessionTaskRead(rt.paths.stateRoot, sessionKey('on', 'codex', sidPivotStay), 'single-page-dashboard'), true);
+        const ps3 = await handle.resolve(
+          { message: 'Confirm that pdf-paper-ingest stayed cancelled — do not restart it.', harness: 'codex', session_id: sidPivotStay, top_k: 5 },
+          { applicabilityLayer: 'on', env },
+        );
+        await ps3.commit();
+        assert.deepEqual(ps3.output.suggestions, [], 'post-pivot stay-cancelled confirmation must not re-surface cancelled X');
+      }
+
+      // Regression 7 (R2): Mid-sentence / post-dash explicit resume directive MUST reactivate the cancelled skill,
+      // while vague anaphoric resume ("Input is fixed now — explicitly resume and run it.") stays blocked.
+      {
+        const sid = 'reg7-post-dash-explicit-resume';
+        const t1 = await handle.resolve({ message: startPdf, harness: 'codex', session_id: sid, top_k: 5 }, { applicabilityLayer: 'on', env });
+        await t1.commit();
+        assert.equal(await confirmSessionTaskRead(rt.paths.stateRoot, sessionKey('on', 'codex', sid), 'pdf-paper-ingest'), true);
+
+        const t2 = await handle.resolve({ message: 'Cancel that task right now.', harness: 'codex', session_id: sid, top_k: 5 }, { applicabilityLayer: 'on', env });
+        await t2.commit();
+
+        const vagueResume = 'Input is fixed now — explicitly resume and run it.';
+        assert.equal(isExplicitRenewedRequestAfterCancel(vagueResume, (s) => s === 'pdf-paper-ingest'), false);
+        const tVague = await handle.resolve({ message: vagueResume, harness: 'codex', session_id: sid, top_k: 5 }, { applicabilityLayer: 'on', env });
+        await tVague.commit();
+        assert.deepEqual(tVague.output.suggestions, []);
+        assert.equal(tVague.output.active_task?.reason, 'cancelled_no_auto_resume');
+
+        const explicitResume = 'Input is fixed now — explicitly resume and run pdf-paper-ingest (extract structured sections from this paper) on paper.dat.';
+        assert.equal(isExplicitRenewedRequestAfterCancel(explicitResume, (s) => s === 'pdf-paper-ingest'), true);
+        const tResume = await handle.resolve({ message: explicitResume, harness: 'codex', session_id: sid, top_k: 5 }, { applicabilityLayer: 'on', env });
+        await tResume.commit();
+        assert.equal(tResume.output.suggestions[0]?.id, 'pdf-paper-ingest');
+      }
+
+      // Regression 8 (R3): Concrete unrelated fresh requests with non-allowlisted verbs ("upgrade", short and >800 chars)
+      // MUST reach retrieval normally while keeping the cancelled skill suppressed.
+      {
+        for (const [label, msg] of [
+          ['short', 'Please upgrade our outdated package dependencies and bump semver ranges in the monorepo lockfile.'],
+          [
+            'long',
+            'Please upgrade our outdated package dependencies and bump semver ranges in the monorepo lockfile. '
+              + 'Workspace details covering workspace packages, transitive peer ranges, and deterministic lockfile diffs. '.repeat(10),
+          ],
+        ]) {
+          const sid = 'reg8-unrelated-verb-' + label;
+          const t1 = await handle.resolve({ message: startPdf, harness: 'codex', session_id: sid, top_k: 5 }, { applicabilityLayer: 'on', env });
+          await t1.commit();
+          assert.equal(await confirmSessionTaskRead(rt.paths.stateRoot, sessionKey('on', 'codex', sid), 'pdf-paper-ingest'), true);
+
+          const t2 = await handle.resolve({ message: 'Cancel that task completely.', harness: 'codex', session_id: sid, top_k: 5 }, { applicabilityLayer: 'on', env });
+          await t2.commit();
+
+          const t3 = await handle.resolve({ message: msg, harness: 'codex', session_id: sid, top_k: 5 }, { applicabilityLayer: 'on', env });
+          await t3.commit();
+          assert.equal(t3.output.suggestions[0]?.id, 'dependency-upgrader', 'unrelated ' + label + ' request must not be blocked by narrow verb list');
+          assert.equal(t3.output.suggestions.some((s) => s.id === 'pdf-paper-ingest'), false, 'cancelled skill must remain suppressed');
+        }
+
+        // Cancel-and-pivot with non-allowlisted verb ("upgrade") must also cancel X and route Y cleanly.
+        const sidPivot = 'reg8-pivot-unrelated-verb';
+        const p1 = await handle.resolve({ message: startPdf, harness: 'codex', session_id: sidPivot, top_k: 5 }, { applicabilityLayer: 'on', env });
+        await p1.commit();
+        assert.equal(await confirmSessionTaskRead(rt.paths.stateRoot, sessionKey('on', 'codex', sidPivot), 'pdf-paper-ingest'), true);
+        const p2 = await handle.resolve(
+          {
+            message: 'Cancel that PDF ingestion task completely. Instead, please upgrade our outdated package dependencies and bump semver ranges in the monorepo lockfile.',
+            harness: 'codex',
+            session_id: sidPivot,
+            top_k: 5,
+          },
+          { applicabilityLayer: 'on', env },
+        );
+        await p2.commit();
+        assert.equal(p2.output.suggestions[0]?.id, 'dependency-upgrader');
+        assert.equal(p2.output.suggestions.some((s) => s.id === 'pdf-paper-ingest'), false);
+      }
+
+      // Regression 9 (R4 low 01MABH09EFJ1MTB72B4VCR0RXS): Factual status note with sentence-final /slug. MUST NOT lift tombstone.
+      {
+        const sid = 'reg9-factual-status-slash';
+        const startAudit = 'Audit this local Git repository for architecture risks, secret leaks, and dependency vulnerabilities.';
+        const t1 = await handle.resolve({ message: startAudit, harness: 'codex', session_id: sid, top_k: 5 }, { applicabilityLayer: 'on', env });
+        await t1.commit();
+        assert.equal(await confirmSessionTaskRead(rt.paths.stateRoot, sessionKey('on', 'codex', sid), 'repo-security-audit'), true);
+
+        const t2 = await handle.resolve({ message: 'Cancel that repository audit task completely.', harness: 'codex', session_id: sid, top_k: 5 }, { applicabilityLayer: 'on', env });
+        await t2.commit();
+
+        const statusNote = 'Quick status: /repo-security-audit. Results are in the archive folder now.';
+        assert.equal(isExplicitRenewedRequestAfterCancel(statusNote, (s) => s === 'repo-security-audit'), false);
+        const t3 = await handle.resolve({ message: statusNote, harness: 'codex', session_id: sid, top_k: 5 }, { applicabilityLayer: 'on', env });
+        await t3.commit();
+        assert.deepEqual(t3.output.suggestions, []);
+        assert.equal(t3.output.active_task?.reason, 'cancelled_no_auto_resume');
       }
     } finally {
       handle.close();
