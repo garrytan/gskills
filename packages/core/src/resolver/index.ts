@@ -134,3 +134,31 @@ export { renderActiveTaskContextBlock, type ActiveTaskRenderItem } from './block
 export { createBudgetLedger, type BudgetLedgerAdapter, type LedgerTerminalReason, type ReserveRequest } from './budget-ledger.js';
 export { bundledContentHash } from './catalog-files.js';
 export { PickerHttpError, PICKER_PROMPT_VERSION, ROUTER_DEFAULT_MODELS, ROUTER_FALLBACK_CODES, readRouterSpend, routerModel, routerTimeoutMs, type PickOutcome, type PickerOptions, type PickerSkill, type RouterFallbackCode } from './router.js';
+export {
+  SHORTLIST_CONTRACT_VERSION,
+  SHORTLIST_DEFAULT_K,
+  SHORTLIST_DESC_CHAR_CAP,
+  SHORTLIST_OPT_IN_ENV_VAR,
+  SHORTLIST_OPT_OUT_ENV_VAR,
+  SHORTLIST_REPRESENTATION_MODES,
+  SHORTLIST_SELECTION_DEFAULT_OPT_IN,
+  buildDirectionAShortlistPrompt,
+  enforceDeterministicShortlistPolicy,
+  isDirectionAShortlistOptInEnabled,
+  toUserPromptHookEnvelope,
+  type BlockedSelectionRecord,
+  type CandidateIntentRole,
+  type ComposedRequiredHelper,
+  type DeterministicPolicyContext,
+  type EnforcedShortlistDecision,
+  type PolicyBlockReason,
+  type ShortlistAssemblyOptions,
+  type ShortlistCandidate,
+  type ShortlistModelSelection,
+  type ShortlistOutcomeContract,
+  type ShortlistRepresentationMode,
+  type ShortlistTurnOrigin,
+  type ShortlistTurnPrompt,
+  type SideEffectCapability,
+  type UserPromptHookEnvelope,
+} from './shortlist-contract.js';
