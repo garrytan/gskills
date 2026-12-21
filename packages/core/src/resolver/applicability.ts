@@ -1350,7 +1350,10 @@ const POST_CANCEL_NON_DIRECTIVE_BODY_RE = /(?:\b(?:just\s+quoting|for\s+our\s+(?
 // leading retrospective/meta note — and STILL requires an unquoted imperative or slash command.
 const POST_CANCEL_EXPLICIT_FRESH_FRAME_RE = /(?:\b(?:starting|start)\s+(?:over|fresh)\b|\b(?:i\s+)?changed\s+my\s+mind\b|\bfrom\s+scratch\b|\bon\s+second\s+thought\b|\b(?:actually|now),?\s+(?:please\s+|go\s+ahead\s+and\s+|let(?:'s|\s+us)\s+|i\s+(?:do\s+)?(?:want|need)\s+(?:you\s+)?to\s+)|\b(?:fresh|new|brand[-\s]?new|separate|standalone)\s+(?:explicit\s+)?(?:standalone\s+)?(?:request|ask|run|task|job)\s*:)/i;
 
-const EXPLICIT_SLASH_CMD_RE = /(?:^|[.!?;:—–-]\s+)(?:(?:please|kindly|now|next|actually|instead)[,\s]+)*\/[a-z][a-z0-9_.:-]{1,63}(?:\s|$)/i;
+const EXPLICIT_SLASH_CMD_RE = /(?:^|[.!?;:—–-]\s+)(?:(?:please|kindly|now|next|actually|instead)[,\s]+)*\/([a-z][a-z0-9_.:-]{1,63})(?=\s|$)(?!\s+(?:is|was|are|were|has|had|seems?|looks?|filled|full|empty|missing|down|broken)\b)/gi;
+const UNIX_ROOT_PATH_SEGMENTS = new Set([
+  'tmp', 'etc', 'var', 'usr', 'home', 'opt', 'dev', 'bin', 'sbin', 'lib', 'lib64', 'proc', 'sys', 'root', 'mnt', 'srv', 'run', 'boot', 'media',
+]);
 
 const AGENT_DIRECTED_IMPERATIVE_RE = /(?:^|[.!?;:—–-]\s+)(?:(?:please|kindly|now|next|actually|instead|on\s+a\s+(?:totally\s+)?new\s+track)[,\s]+)*(?:(?:can|could|would)\s+you\s+(?:please\s+)?|help\s+me\s+(?:to\s+)?|i\s+(?:need|want)\s+(?:you\s+)?to\s+|let(?:'s|\s+us)\s+|go\s+ahead\s+and\s+)?(?:run|execute|perform|build|create|generate|write|draft|compose|audit|review|check|verify|test|debug|fix|analyze|analyse|inspect|read|ingest|parse|extract|convert|export|render|design|calculate|compute|plot|chart|summarize|summarise|compare|compile|format|prepare|make|produce|scan|validate|lint|refactor|migrate|translate|transcribe|profile|benchmark|buy|purchase|order|shop|plan|schedule|search|research|sync|deploy|archive|clean|prune|trim|rewrite|document|diagram|draw|solve|size|estimate|evaluate|grade|score|rank|list|find|fetch|download|capture|record|import|restore|recover|open|screen|triage|bundle|package|map|wire|trace|reconcile|quantify|diagnose|patch|split|merge|automate|set\s+up|configure|install|monitor|watch|optimize|optimise|turn|transform|model|simulate|start|prove|confirm)\b/i;
 
@@ -1368,17 +1371,29 @@ const POST_CANCEL_RESUMPTION_CUE_RE = /\b(?:continue|resume|restart|unpause|retr
  *   3. Carries concrete standalone task content (>= 4 substantive domain tokens when resume/anaphoric
  *      cues are present, >= 2 for clean standalone imperatives, or >= 1 for explicit slash invocations).
  */
-export function isExplicitRenewedRequestAfterCancel(rawMessage: string): boolean {
+export function isExplicitRenewedRequestAfterCancel(
+  rawMessage: string,
+  hasKnownSlug?: (slug: string) => boolean,
+): boolean {
   if (!rawMessage || typeof rawMessage !== 'string') return false;
   // Bound processing safely to normalizeTurnInput's 8192-byte limit without rejecting valid detailed prompts > 800 chars.
   const norm = rawMessage.normalize('NFKC').trim().slice(0, 8192);
   if (!norm || norm.length < 4) return false;
   if (classifyTaskLifecycleIntent(norm) !== null) return false;
-  if (isStatusFollowUpQuestion(norm)) return false;
+  if (isStatusFollowUpQuestion(norm, hasKnownSlug)) return false;
 
   // Strip quoted / backtick-fenced spans first so directives or slash commands inside quotes never count.
   const unquoted = norm.replace(/["“][^"”]{2,}["”]|'[^']{2,}'|`[^`]{2,}`/g, ' ').replace(/\s+/g, ' ').trim();
-  const hasUnquotedSlash = EXPLICIT_SLASH_CMD_RE.test(unquoted);
+  EXPLICIT_SLASH_CMD_RE.lastIndex = 0;
+  let hasUnquotedSlash = false;
+  let sm: RegExpExecArray | null;
+  while ((sm = EXPLICIT_SLASH_CMD_RE.exec(unquoted)) !== null) {
+    const slug = (sm[1] ?? '').toLowerCase();
+    if (!slug || UNIX_ROOT_PATH_SEGMENTS.has(slug)) continue;
+    if (hasKnownSlug && !hasKnownSlug(slug)) continue;
+    hasUnquotedSlash = true;
+    break;
+  }
   const hasUnquotedImperative = AGENT_DIRECTED_IMPERATIVE_RE.test(unquoted);
   if (!hasUnquotedImperative && !hasUnquotedSlash) return false;
 

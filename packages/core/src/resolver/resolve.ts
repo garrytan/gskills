@@ -1567,7 +1567,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         const explicitRenewed = !isScheduledResume
           && taskLifecycleIntent !== 'retry'
           && !isStatusQ
-          && isExplicitRenewedRequestAfterCancel(input.message);
+          && isExplicitRenewedRequestAfterCancel(input.message, hasKnownCatalogSlug);
         if (!explicitRenewed) {
           // Mentioning the cancelled subject again (domain mentions, quotes, retrospectives, hypotheticals,
           // status checks, or vague anaphoric/scheduled follow-ups) never revokes a cancellation tombstone.
@@ -3750,8 +3750,8 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         ...(explainFm ? { failure_mode: { id: explainFm.id, invariant: explainFm.invariant, matched: explainFm.matched } } : {}),
       };
     }
-    const finalActiveTaskDelta = cancelAndPivotActive && nextActiveTaskDelta === undefined ? null : nextActiveTaskDelta;
-    const finalSessionConstraintsDelta = cancelAndPivotActive && nextSessionConstraintsDelta === undefined ? null : nextSessionConstraintsDelta;
+    const finalActiveTaskDelta = nextActiveTaskDelta;
+    const finalSessionConstraintsDelta = nextSessionConstraintsDelta;
     return finish(out, {
       tokens: blockTokens,
       suggested: keptPrimaryIds,

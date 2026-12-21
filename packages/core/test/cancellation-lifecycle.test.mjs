@@ -258,6 +258,33 @@ test('end-to-end 5-case paired post-cancellation lifecycle regression (fresh rer
         assert.deepEqual(t3.output.suggestions, []);
       }
 
+      // Regression 1b (Round-2): Cancel-and-pivot whose replacement clause has lexical overlap with a
+      // below-gate/unadmitted candidate (reaching final finish() with 0 suggestions) MUST still persist
+      // the cancelled tombstone so a subsequent mention of X stays blocked.
+      {
+        const sid = 'reg1b-pivot-final-empty';
+        const t1 = await handle.resolve({ message: startPdf, harness: 'codex', session_id: sid, top_k: 5 }, { applicabilityLayer: 'on', env });
+        await t1.commit();
+        assert.equal(await confirmSessionTaskRead(rt.paths.stateRoot, sessionKey('on', 'codex', sid), 'pdf-paper-ingest'), true);
+
+        const t2 = await handle.resolve(
+          { message: 'Cancel that PDF task completely. Instead, prepare ordinary internal meeting notes for quarterly budget planning.', harness: 'codex', session_id: sid, top_k: 5 },
+          { applicabilityLayer: 'on', env },
+        );
+        await t2.commit();
+        assert.deepEqual(t2.output.suggestions, []);
+        assert.equal(getSessionActiveTask(rt.paths.stateRoot, sessionKey('on', 'codex', sid)), null);
+        assert.equal(loadSession(rt.paths.stateRoot, sessionKey('on', 'codex', sid)).active_task?.status, 'cancelled', 'final empty commit on cancel-and-pivot must persist cancelled tombstone');
+
+        const t3 = await handle.resolve(
+          { message: 'FYI on the cancelled research paper PDF topic — the file for extracting structured sections and equations lives in docs/paper.pdf.', harness: 'codex', session_id: sid, top_k: 5 },
+          { applicabilityLayer: 'on', env },
+        );
+        await t3.commit();
+        assert.deepEqual(t3.output.suggestions, []);
+        assert.equal(t3.output.active_task?.reason, 'cancelled_no_auto_resume');
+      }
+
       // Regression 2: Cancel-and-pivot where replacement Y composes [X] MUST NOT reintroduce cancelled X via composition.
       {
         const sid = 'reg2-pivot-composed';
@@ -305,6 +332,13 @@ test('end-to-end 5-case paired post-cancellation lifecycle regression (fresh rer
         await t2.commit();
 
         assert.equal(isExplicitRenewedRequestAfterCancel('Just quoting "/repo-security-audit" from earlier notes.'), false);
+        // Sentence-initial Unix path tokens (/tmp, /etc, /var) must NEVER lift the cancellation tombstone!
+        assert.equal(isExplicitRenewedRequestAfterCancel('The export finished. /tmp is full now.'), false);
+        const tPath = await handle.resolve({ message: 'The export finished. /tmp is full now.', harness: 'codex', session_id: sid, top_k: 5 }, { applicabilityLayer: 'on', env });
+        await tPath.commit();
+        assert.deepEqual(tPath.output.suggestions, []);
+        assert.equal(tPath.output.active_task?.reason, 'cancelled_no_auto_resume');
+
         const slashCmd = '/repo-security-audit audit local Git repository for architecture risks';
         assert.equal(isExplicitRenewedRequestAfterCancel(slashCmd), true);
         const t3 = await handle.resolve({ message: slashCmd, harness: 'codex', session_id: sid, top_k: 5 }, { applicabilityLayer: 'on', env });
