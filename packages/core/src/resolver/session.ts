@@ -169,6 +169,8 @@ export interface TurnDelta {
   tokens: number;
   suggested: string[];
   resuggested: string[];
+  /** Skill ids explicitly cancelled this turn whose 10-turn dedupe entry should be cleared for genuine fresh re-requests. */
+  clear_last?: string[];
   dep_suggested?: string[];
   activated?: { ctx: string; ids: string[] };
   activationOnly?: boolean;
@@ -538,6 +540,12 @@ async function commitSync(home: string, key: string, delta: TurnDelta): Promise<
 function applyDelta(s: SessionState, delta: TurnDelta): SessionState {
   if (!delta.activationOnly) s.turn += 1;
   s.spent += delta.tokens;
+  if (delta.clear_last?.length) {
+    for (const id of delta.clear_last) {
+      delete s.last[id];
+      delete s.again[id];
+    }
+  }
   for (const id of delta.resuggested) s.again[id] = 1;
   for (const id of delta.suggested) if (id in s.last || Object.keys(s.last).length < MAX_SESSION_IDS) s.last[id] = s.turn;
   if (delta.dep_suggested?.length) {

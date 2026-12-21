@@ -63,6 +63,8 @@ import {
   APPLICABILITY_SIDECAR_FILE,
   classifyStandaloneAbstention,
   classifyTaskLifecycleIntent,
+  extractCancelAndPivotClause,
+  isExplicitRenewedRequestAfterCancel,
   evaluateCatalogDomainAndCommerceVeto,
   evaluateSkillApplicability,
   hasNonActionFraming,
@@ -1220,6 +1222,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         tokens: number;
         suggested: string[];
         resuggested: string[];
+        clear_last?: string[];
         dep_suggested?: string[];
         checks_surfaced?: Array<[string, string]>;
         checks_resurfaced_inc?: number;
@@ -1232,13 +1235,14 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       explain?: Explain,
     ): ResolveResult => {
       out.meta.timing_ms = round4(performance.now() - t0);
-      const { skipCommit, dep_suggested, checks_surfaced, checks_resurfaced_inc, hinted_set, active_task, pending_task, session_constraints, ...baseDelta } = delta;
+      const { skipCommit, clear_last, dep_suggested, checks_surfaced, checks_resurfaced_inc, hinted_set, active_task, pending_task, session_constraints, ...baseDelta } = delta;
       const hasTaskMutation = active_task !== undefined || pending_task !== undefined || session_constraints !== undefined;
       const pending = key && !skipCommit
         ? {
             key,
             delta: {
               ...baseDelta,
+              ...(clear_last?.length ? { clear_last } : {}),
               ...(dep_suggested?.length ? { dep_suggested } : {}),
               ...(checks_surfaced?.length ? { checks_surfaced } : {}),
               ...(checks_resurfaced_inc ? { checks_resurfaced_inc } : {}),
@@ -1423,6 +1427,12 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       return turnConstraints.length > 0 ? { active_constraints: turnConstraints } : {};
     };
 
+    let cancelAndPivotActive = false;
+    let pivotMessageOverride: string | null = null;
+    const clearLastOnCancel: string[] = [];
+    const pivotExcludedIds: string[] = [];
+    const postCancelRenewedSkillIds = new Set<string>();
+
     if (appActive && key) {
       // Cross-user anaphoric/status attempt in a shared session: fail closed with ZERO owner skill or authority leak,
       // while propagating restrictive session safety constraints with execution_authority='none'.
@@ -1441,29 +1451,43 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       if (taskLifecycleIntent === 'cancel' && (liveActiveTask || livePendingTask || liveSessionConstraints)) {
         const cancelSkillId = liveActiveTask?.skill_id ?? livePendingTask?.candidates[0]?.skill_id ?? '';
         const cancelTtl = liveActiveTask?.ttl_ms ?? livePendingTask?.ttl_ms ?? liveSessionConstraints?.ttl_ms ?? (input.active_task_ttl_ms ?? ACTIVE_TASK_TTL_MS);
-        const tombstone: ActiveTaskState = {
-          skill_id: cancelSkillId,
-          turn: turnNo,
-          updated_at: now,
-          ttl_ms: cancelTtl,
-          status: 'cancelled',
-          ...(currentActorHash ? { actor_hash: currentActorHash } : {}),
-          audience: currentAudience,
-        };
-        const rep: ActiveTaskReport = {
-          id: cancelSkillId || 'cancelled',
-          catalog: liveActiveTask?.catalog ?? livePendingTask?.candidates[0]?.catalog ?? null,
-          status: 'cancelled',
-          continuity_applied: false,
-          advisory_only: true,
-          grants_execution_authority: false,
-          read_confirmed: Boolean(liveActiveTask?.read_confirmed),
-          reason: 'cancelled',
-        };
-        return finish(
-          { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match', active_task: rep, execution_authority: 'none' },
-          { tokens: 0, suggested: [], resuggested: [], active_task: tombstone, pending_task: null, session_constraints: null },
-        );
+        const pivotClause = input.task_lifecycle === 'cancel' ? null : extractCancelAndPivotClause(input.message);
+        if (pivotClause) {
+          // Compound cancel-and-pivot ("Cancel X. Instead, do Y"): cancel X cleanly, exclude X on this turn,
+          // clear stale task/constraints, and resolve strictly against the validated replacement clause Y.
+          cancelAndPivotActive = true;
+          pivotMessageOverride = pivotClause;
+          if (cancelSkillId) {
+            clearLastOnCancel.push(cancelSkillId);
+            pivotExcludedIds.push(cancelSkillId);
+          }
+        } else {
+          // Standalone cancel: stamp cancelled tombstone and keep state.last intact so later mentions of the
+          // cancelled subject cannot bypass dedupe or reactivate without an explicit renewed request.
+          const tombstone: ActiveTaskState = {
+            skill_id: cancelSkillId,
+            turn: turnNo,
+            updated_at: now,
+            ttl_ms: cancelTtl,
+            status: 'cancelled',
+            ...(currentActorHash ? { actor_hash: currentActorHash } : {}),
+            audience: currentAudience,
+          };
+          const rep: ActiveTaskReport = {
+            id: cancelSkillId || 'cancelled',
+            catalog: liveActiveTask?.catalog ?? livePendingTask?.candidates[0]?.catalog ?? null,
+            status: 'cancelled',
+            continuity_applied: false,
+            advisory_only: true,
+            grants_execution_authority: false,
+            read_confirmed: Boolean(liveActiveTask?.read_confirmed),
+            reason: 'cancelled',
+          };
+          return finish(
+            { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match', active_task: rep, execution_authority: 'none' },
+            { tokens: 0, suggested: [], resuggested: [], active_task: tombstone, pending_task: null, session_constraints: null },
+          );
+        }
       }
       if (taskLifecycleIntent === 'pause' && liveActiveTask) {
         const pausedState: ActiveTaskState = { ...liveActiveTask, status: 'paused', updated_at: now };
@@ -1506,22 +1530,34 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           { tokens: 0, suggested: [], resuggested: [], pending_task: null },
         );
       }
-      if (cancelledTombstoneActive && (isScheduledResume || taskLifecycleIntent === 'retry' || isStatusQ || isAnaphoricFollowUp || isAnaphoricContAttempt)) {
-        // Fail closed: explicit cancellation tombstone NEVER auto-resumes on anaphoric/stopped follow-ups or scheduled ticks.
-        const rep: ActiveTaskReport = {
-          id: rawActiveTask!.skill_id || 'cancelled',
-          catalog: null,
-          status: 'cancelled',
-          continuity_applied: false,
-          advisory_only: true,
-          grants_execution_authority: false,
-          read_confirmed: false,
-          reason: 'cancelled_no_auto_resume',
-        };
-        return finish(
-          { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'weak_top_match', active_task: rep, execution_authority: 'none' },
-          { tokens: 0, suggested: [], resuggested: [] },
-        );
+      if (cancelledTombstoneActive) {
+        const explicitRenewed = !isScheduledResume
+          && taskLifecycleIntent !== 'retry'
+          && !isStatusQ
+          && isExplicitRenewedRequestAfterCancel(input.message);
+        if (!explicitRenewed) {
+          // Mentioning the cancelled subject again (domain mentions, quotes, retrospectives, hypotheticals,
+          // status checks, or vague anaphoric/scheduled follow-ups) never revokes a cancellation tombstone.
+          const rep: ActiveTaskReport = {
+            id: rawActiveTask!.skill_id || 'cancelled',
+            catalog: null,
+            status: 'cancelled',
+            continuity_applied: false,
+            advisory_only: true,
+            grants_execution_authority: false,
+            read_confirmed: false,
+            reason: 'cancelled_no_auto_resume',
+          };
+          return finish(
+            { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'weak_top_match', active_task: rep, execution_authority: 'none' },
+            { tokens: 0, suggested: [], resuggested: [] },
+          );
+        }
+        // Explicit renewed request: lift prior dedupe solely for the cancelled skill so it can reactivate cleanly.
+        if (rawActiveTask?.skill_id) {
+          postCancelRenewedSkillIds.add(rawActiveTask.skill_id);
+          clearLastOnCancel.push(rawActiveTask.skill_id);
+        }
       }
       if (liveActiveTask?.status === 'paused' && (isScheduledResume || taskLifecycleIntent === 'retry' || isStatusQ || isAnaphoricFollowUp || isAnaphoricContAttempt)) {
         // Fail closed: NEVER auto-resume a paused task on scheduled ticks, retries, or pronoun/status follow-ups.
@@ -1631,7 +1667,8 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     // Strip prohibitive negation clauses ONCE up front before starting vector retrieval
     // or lexical ranking so pure/polite prohibitions (e.g. "Please do not run the PDF builder.")
     // never embed negated phrasing or fall back to resurrecting the cancelled prior task.
-    const { text: basePositiveMessage, prohibited: baseProhibitedNegations } = stripNegatedClausesDetailed(input.message);
+    const effectiveMessage = pivotMessageOverride ?? input.message;
+    const { text: basePositiveMessage, prohibited: baseProhibitedNegations } = stripNegatedClausesDetailed(effectiveMessage);
     const contrastiveStrip = appActive
       ? stripContrastiveNonActionClauses(basePositiveMessage, { hadPriorNegation: Boolean(baseProhibitedNegations) })
       : null;
@@ -1641,7 +1678,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       : baseProhibitedNegations;
     const strippedNonAction = Boolean(appActive && prohibitedNegations);
     const positiveQuery = queryTermsWithIntent(positiveMessage);
-    const negatedAll = positiveMessage !== input.message
+    const negatedAll = positiveMessage !== effectiveMessage
       && positiveQuery.terms.length === 0
       && !/[$@\/][\p{L}\p{N}]/u.test(positiveMessage);
 
@@ -1829,7 +1866,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         prohibitedIds.add(id);
       }
     }
-    const excluded = new Set([...input.exclude, ...hiddenAll, ...prohibitedIds, ...(opts.preloaded ?? [])]);
+    const excluded = new Set([...input.exclude, ...hiddenAll, ...prohibitedIds, ...pivotExcludedIds, ...(opts.preloaded ?? [])]);
     const offered = new Map<string, { c: number; doc: number }>();
     let pick: Extract<PickOutcome, { ok: true }> | null = null;
     if (pickerOn && !negatedAll) {
@@ -2527,7 +2564,8 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     if (!paced) {
       window.forEach((x, i) => {
         const dispId = displayPluginSkillId(metaOf(x.c, x.doc));
-        const last = state.last[dispId] ?? state.last[x.id];
+        const bypassedAfterCancel = postCancelRenewedSkillIds.has(dispId) || postCancelRenewedSkillIds.has(x.id);
+        const last = bypassedAfterCancel ? undefined : (state.last[dispId] ?? state.last[x.id]);
         if (last !== undefined) {
           let again = x.explicit || (i === 0 && strong(x) && turnNo - last >= RESUGGEST_AFTER_TURNS && !state.again[dispId] && !state.again[x.id]);
           let checkResurface = false;
@@ -3677,17 +3715,20 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         ...(explainFm ? { failure_mode: { id: explainFm.id, invariant: explainFm.invariant, matched: explainFm.matched } } : {}),
       };
     }
+    const finalActiveTaskDelta = cancelAndPivotActive && nextActiveTaskDelta === undefined ? null : nextActiveTaskDelta;
+    const finalSessionConstraintsDelta = cancelAndPivotActive && nextSessionConstraintsDelta === undefined ? null : nextSessionConstraintsDelta;
     return finish(out, {
       tokens: blockTokens,
       suggested: keptPrimaryIds,
       resuggested: resuggested.filter(id => keptPrimaryIds.includes(id)),
+      ...(clearLastOnCancel.length ? { clear_last: clearLastOnCancel } : {}),
       ...(keptDepOnlyIds.length ? { dep_suggested: keptDepOnlyIds } : {}),
       ...(checksSurfaced.length ? { checks_surfaced: checksSurfaced } : {}),
       ...(checksResurfacedThisTurn > 0 ? { checks_resurfaced_inc: checksResurfacedThisTurn } : {}),
       ...(hintedSet ? { hinted_set: hintedSet } : {}),
-      ...(nextActiveTaskDelta !== undefined ? { active_task: nextActiveTaskDelta } : {}),
+      ...(finalActiveTaskDelta !== undefined ? { active_task: finalActiveTaskDelta } : {}),
       ...(nextPendingTaskDelta !== undefined ? { pending_task: nextPendingTaskDelta } : {}),
-      ...(nextSessionConstraintsDelta !== undefined ? { session_constraints: nextSessionConstraintsDelta } : {}),
+      ...(finalSessionConstraintsDelta !== undefined ? { session_constraints: finalSessionConstraintsDelta } : {}),
       ...(skipCommit ? { skipCommit: true } : {}),
     }, explain);
   } finally {

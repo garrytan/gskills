@@ -1251,6 +1251,155 @@ export function classifyTaskLifecycleIntent(rawMessage: string): 'cancel' | 'pau
   return null;
 }
 
+const PIVOT_CONNECTOR_RE = /(?:^|[.!?;—–-]\s*|\s*,\s*)(?:(?:do\s+this|handle\s+this|run\s+this|execute\s+this|please\s+(?:do|run|handle|execute|pivot\s+and\s+execute)|switch\s+(?:over\s+)?(?:and\s+(?:run|do|execute|handle)|to)|pivot\s+(?:and\s+(?:execute|run|do|handle)|to)|instead\b[,:]?|now\s+(?:i\s+need\s+you\s+to|please|do|run|handle|execute)|on\s+a\s+(?:totally\s+)?new\s+track[,:]?))/i;
+const CANCEL_CLAUSE_LEAD_RE = /\b(?:stop\s+(?:doing|working|that|this|the)\b|cancell?(?:ing|ed)?|abort(?:ing|ed)?|halt(?:ing|ed)?|abandon(?:ing|ed)?|terminat(?:e|ing|ed)|cease|call(?:ing)?\s+off|shut(?:ting)?\s+down|kill(?:ing|ed)?|forget\s+about|never\s+mind|scrap(?:ping|ped)?|drop(?:ping|ped)?)\b/i;
+const PIVOT_STOPWORDS = new Set([
+  'the', 'a', 'an', 'and', 'or', 'to', 'of', 'in', 'on', 'for', 'with', 'this', 'that', 'it', 'them',
+  'now', 'please', 'instead', 'do', 'run', 'handle', 'execute', 'switch', 'over', 'pivot', 'new', 'fresh',
+  'task', 'job', 'work', 'workflow', 'something', 'different', 'need', 'you', 'me', 'my', 'our', 'i', 'totally', 'track',
+]);
+
+/**
+ * Detect a compound cancel-and-pivot turn ("Stop doing X and cancel it. Do this instead: Y").
+ * Returns ONLY the fresh replacement/pivot clause when a standalone, non-anaphoric, non-status
+ * replacement request follows an explicit cancel clause; returns null for standalone cancels so
+ * standalone cancellation always fails closed with a tombstone.
+ */
+export function extractCancelAndPivotClause(rawMessage: string): string | null {
+  if (!rawMessage) return null;
+  const norm = rawMessage.normalize('NFKC').trim();
+  if (!norm || norm.length > 800) return null;
+  if (!CANCEL_CLAUSE_LEAD_RE.test(norm)) return null;
+
+  // Split into clauses on sentence punctuation / semicolons / em-dashes
+  const parts = norm
+    .split(/(?:[.!?;]+\s+|\s+[—–]\s+|\s+--\s+)/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  let pivotCandidate = '';
+  if (parts.length >= 2) {
+    // Find first clause that does NOT look purely like the cancel/negation clause
+    const tailParts: string[] = [];
+    let passedCancel = false;
+    for (const part of parts) {
+      const isCancelPart = CANCEL_CLAUSE_LEAD_RE.test(part) || /^do\s+not\s+continue\b/i.test(part);
+      if (!passedCancel && isCancelPart) {
+        passedCancel = true;
+        continue;
+      }
+      if (passedCancel && isCancelPart && tailParts.length === 0) continue;
+      if (passedCancel) tailParts.push(part);
+    }
+    pivotCandidate = tailParts.join('. ').trim();
+  }
+
+  // Also support single-sentence pivot connectors like "Call off X, switch over and run Y"
+  if (!pivotCandidate) {
+    const m = PIVOT_CONNECTOR_RE.exec(norm);
+    if (m && m.index > 6) {
+      const before = norm.slice(0, m.index).trim();
+      const after = norm.slice(m.index).replace(/^[.!?;,:\s—–-]+/, '').trim();
+      if (CANCEL_CLAUSE_LEAD_RE.test(before) && after.length >= 12) {
+        pivotCandidate = after;
+      }
+    }
+  }
+
+  if (!pivotCandidate || pivotCandidate.length < 12) return null;
+  // Strip leading pivot introducer ("Do this instead:", "Instead, please...", "Switch over and run:")
+  const cleaned = pivotCandidate
+    .replace(/^(?:(?:instead|now|on\s+a\s+(?:totally\s+)?new\s+track)[,:\s]+)?(?:(?:please\s+)?(?:do\s+this|handle\s+this|run\s+this|execute\s+this|switch\s+(?:over\s+)?(?:and\s+(?:run|do|execute|handle)|to)|pivot\s+(?:and\s+(?:execute|run|do|handle)|to)|now\s+i\s+need\s+you\s+to\s+(?:handle|do|run|execute))\s*(?:this\s+)?(?:fresh\s+task\s+|something\s+different\s+)?(?:instead\s*)?[:,-]?\s*)/i, '')
+    .trim();
+  const finalClause = cleaned.length >= 10 ? cleaned : pivotCandidate;
+
+  // Fail closed if the remainder is still a cancel/pause/retry/status intent!
+  if (classifyTaskLifecycleIntent(finalClause) !== null) return null;
+  if (isStatusFollowUpQuestion(finalClause)) return null;
+
+  // Require substantive non-stopword domain content tokens so vague anaphoric tails ("do it instead",
+  // "continue with that") fail closed while concrete new-topic imperatives ("Audit this repo...") succeed.
+  const contentTokens = (finalClause.toLowerCase().match(/[a-z0-9][a-z0-9_-]{1,}/g) ?? [])
+    .filter((t) => !PIVOT_STOPWORDS.has(t));
+  if (contentTokens.length < 3) return null;
+  if (contentTokens.length < 6) {
+    if (isAnaphoricContinuationAttempt(finalClause) && !NEW_TOPIC_VERB_RE.test(finalClause)) return null;
+    if (isContextualAnaphoricFollowUp(finalClause)) return null;
+  }
+  if (!isExplicitRenewedRequestAfterCancel(finalClause)) return null;
+
+  return finalClause;
+}
+
+const ANAPHORIC_RESUME_STOPWORDS = new Set([
+  ...PIVOT_STOPWORDS,
+  'continue', 'resume', 'restart', 'unpause', 'retry', 'reopen', 'keep', 'going', 'running', 'carry',
+  'pick', 'back', 'up', 'start', 'move', 'forward', 'proceed', 'ahead', 'wrap', 'finish', 'complete',
+  'previous', 'prior', 'earlier', 'current', 'last', 'before', 'left', 'off', 'where', 'we', 'from',
+  'ask', 'request', 'standalone', 'scratch', 'brand', 'explicit', 'separate', 'completely', 'right',
+  'changed', 'mind', 'again', 'anyway', 'still', 'just', 'go', 'with', 'about', 'that', 'those', 'these',
+]);
+
+// Non-directive post-cancellation mentions, quotes, retrospectives, hypotheticals, and educational queries
+// MUST NEVER revoke a cancellation tombstone — mentioning the same subject again does not revoke a cancel.
+const POST_CANCEL_NON_DIRECTIVE_LEAD_RE = /^(?:for\s+the\s+(?:record|log|notes)|just\s+(?:noting|mentioning|fyi|sharing|quoting|wanted\s+to\s+(?:note|mention|share|say))|fyi\b|note\s+that\b|regarding\b|speaking\s+of\b|on\s+the\s+subject\s+of\b|as\s+for\b|about\s+(?:that|the)\b|in\s+reference\s+to\b|looking\s+back\b|earlier\s+(?:in\s+this\s+thread\s+)?(?:i|we|you)\s+(?:wrote|said|asked|ran|mentioned|tried|logged)|yesterday\b|last\s+(?:week|month|sprint|time)\b|previously\b|historically\b|hypothetically\b|what\s+if\b|suppose\s+(?:we|someone|you)\b|if\s+(?:we|i|you|someone)\s+(?:had|were\s+to|ran|used|tried|executed|went\s+ahead)|in\s+theory\b|how\s+does\b|what\s+(?:is|does|are)\b|why\s+(?:does|did|is|are)\b|explain\s+how\b|describe\s+what\b|tell\s+me\s+about\b)/i;
+
+const POST_CANCEL_NON_DIRECTIVE_BODY_RE = /(?:\b(?:just\s+quoting|for\s+our\s+(?:audit\s+)?notes|for\s+the\s+(?:record|log)|decided\s+against\s+running|still\s+cancell?ed|leave\s+it\s+cancell?ed|not\s+asking\s+(?:you\s+)?to|no\s+need\s+to\s+(?:run|execute)|would\s+have\s+(?:produced|generated|parsed|run|extracted|created|returned|required)|could\s+have\s+(?:produced|generated|run)|might\s+have\s+(?:produced|generated|run)|would\s+that\s+normally)\b|(?:we|our\s+team|they)\s+(?:ran\s+a\s+similar|cancell?ed|aborted|dropped|archived\s+the\s+results)\b)/i;
+
+const POST_CANCEL_EXPLICIT_FRESH_FRAME_RE = /(?:\b(?:fresh|new|brand[-\s]?new|separate|standalone)\s+(?:explicit\s+)?(?:standalone\s+)?(?:request|ask|task|run|job)\b|\b(?:starting|start)\s+(?:over|fresh)\b|\b(?:i\s+)?changed\s+my\s+mind\b|\bfrom\s+scratch\b|\bon\s+second\s+thought\b|\b(?:actually|now),?\s+(?:please\s+|go\s+ahead\s+and\s+|let(?:'s|\s+us)\s+|i\s+(?:do\s+)?(?:want|need)\s+(?:you\s+)?to\s+))/i;
+
+const AGENT_DIRECTED_IMPERATIVE_RE = /(?:^|[.!?;:—–-]\s+)(?:(?:please|kindly|now|next|actually|instead|on\s+a\s+(?:totally\s+)?new\s+track)[,\s]+)*(?:(?:can|could|would)\s+you\s+(?:please\s+)?|help\s+me\s+(?:to\s+)?|i\s+(?:need|want)\s+(?:you\s+)?to\s+|let(?:'s|\s+us)\s+|go\s+ahead\s+and\s+)?(?:run|execute|perform|build|create|generate|write|draft|compose|audit|review|check|verify|test|debug|fix|analyze|analyse|inspect|read|ingest|parse|extract|convert|export|render|design|calculate|compute|plot|chart|summarize|summarise|compare|compile|format|prepare|make|produce|scan|validate|lint|refactor|migrate|translate|transcribe|profile|benchmark|buy|purchase|order|shop|plan|schedule|search|research|sync|deploy|archive|clean|prune|trim|rewrite|document|diagram|draw|solve|size|estimate|evaluate|grade|score|rank|list|find|fetch|download|capture|record|import|restore|recover|open|screen|triage|bundle|package|map|wire|trace|reconcile|quantify|diagnose|patch|split|merge|automate|set\s+up|configure|install|monitor|watch|optimize|optimise|turn|transform|model|simulate)\b/i;
+
+const POST_CANCEL_RESUMPTION_CUE_RE = /\b(?:continue|resume|restart|unpause|retry|reopen|keep\s+going|carry\s+on|pick\s+(?:it|that|this)\s+(?:back\s+)?up|go\s+ahead|start\s+fresh|starting\s+over|changed\s+my\s+mind|it|that|this)\b/i;
+
+/**
+ * Exact post-cancellation tombstone release predicate:
+ * "Mentioning the same subject again does not revoke a cancellation. A genuinely new request can."
+ *
+ * Returns true ONLY when the turn:
+ *   1. Is NOT a lifecycle cancel/pause/retry, status question, non-action framing, quote,
+ *      retrospective summary, counterfactual/hypothetical, or pure declarative domain mention;
+ *   2. Carries an explicit renewed agent-directed request / imperative directive outside quotes; AND
+ *   3. Carries concrete standalone task content (>= 4 substantive domain tokens when resume/anaphoric
+ *      cues are present, or >= 2 substantive domain tokens for clean standalone imperatives).
+ */
+export function isExplicitRenewedRequestAfterCancel(rawMessage: string): boolean {
+  if (!rawMessage || typeof rawMessage !== 'string') return false;
+  const norm = rawMessage.normalize('NFKC').trim();
+  if (!norm || norm.length < 10 || norm.length > 800) return false;
+  if (classifyTaskLifecycleIntent(norm) !== null) return false;
+  if (isStatusFollowUpQuestion(norm)) return false;
+
+  // Fail closed on pure quotes, retrospectives, hypotheticals, educational queries, and observational mentions
+  // UNLESS a later sentence explicitly overrides with a fresh-request frame ("I changed my mind; fresh task: ...").
+  const hasExplicitFreshFrame = POST_CANCEL_EXPLICIT_FRESH_FRAME_RE.test(norm);
+  if (POST_CANCEL_NON_DIRECTIVE_LEAD_RE.test(norm) && !hasExplicitFreshFrame) return false;
+  if (POST_CANCEL_NON_DIRECTIVE_BODY_RE.test(norm) && !hasExplicitFreshFrame) return false;
+  if (hasNonActionFraming(norm) && !hasExplicitFreshFrame) return false;
+
+  // Reject bare quotes where the only imperative verb lives inside quotation marks!
+  const unquoted = norm.replace(/["“][^"”]{4,}["”]|'[^']{4,}'|`[^`]{4,}`/g, ' ').replace(/\s+/g, ' ').trim();
+  const hasUnquotedFreshFrame = POST_CANCEL_EXPLICIT_FRESH_FRAME_RE.test(unquoted);
+  const hasUnquotedImperative = AGENT_DIRECTED_IMPERATIVE_RE.test(unquoted);
+  if (!hasUnquotedFreshFrame && !hasUnquotedImperative) return false;
+
+  // Require concrete substantive domain tokens so vague continuations ("Go ahead and run it",
+  // "Please resume that", "Start fresh with it") ALWAYS fail closed!
+  const domainTokens = (norm.toLowerCase().match(/[a-z0-9][a-z0-9_-]{2,}/g) ?? [])
+    .filter((t) => !ANAPHORIC_RESUME_STOPWORDS.has(t));
+  const hasResumeOrAnaphoricCue =
+    POST_CANCEL_RESUMPTION_CUE_RE.test(unquoted)
+    || isAnaphoricContinuationAttempt(norm)
+    || isContextualAnaphoricFollowUp(norm);
+  const minTokens = hasResumeOrAnaphoricCue ? 4 : 2;
+  return domainTokens.length >= minTokens;
+}
+
+/** Backwards-compatible alias retained for PR 4 research callers. */
+export function hasConcreteStandaloneRequestPayload(rawMessage: string): boolean {
+  return isExplicitRenewedRequestAfterCancel(rawMessage);
+}
+
 const STATUS_FOLLOWUP_RE = /(?:\b(?:are|were)\s+you\s+(?:still\s+|currently\s+)?[a-z]{2,}ing\b|\b(?:did|have)\s+you\s+(?:already\s+)?(?:use|used|run|load|loaded|read|start|started|finish|finished|complete|completed|archive|archived|send|sent|export|exported|publish|published|deploy|deployed|delete|deleted|submit|submitted|overwrite|overwrote)\b|\b(?:is|was|has)\s+(?:it|that|this|the\s+(?:[a-z0-9_-]+\s+){0,3}(?:skill|task|job|run|workflow|reader|agent|audit|check|review|sync|scan|build|export|process))\s+(?:still\s+|currently\s+|already\s+)?(?:[a-z]{2,}ing\b|active|done|finished|complete|completed|paused|stopped)|\b(?:what(?:'s|\s+is)\s+(?:the\s+)?(?:current\s+)?(?:status|progress|state)|how(?:'s|\s+is)\s+(?:it|that|this)\s+(?:going|looking|coming\s+along|progressing)|how\s+far\s+along\b|where\s+(?:are\s+we|do\s+we\s+stand)\b|any\s+(?:status|progress)\s+update|(?:quick\s+)?status\s+(?:check|update)|update\s+(?:me\s+)?on\s+(?:the\s+)?(?:status|progress)|still\s+(?:running|using\s+the\s+skill|fetching|downloading|working))\b)/i;
 
 /**
