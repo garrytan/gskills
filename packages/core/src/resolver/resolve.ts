@@ -102,6 +102,7 @@ import { appendDailyLogSync, RESOLVER_LOG } from './daily-log.js';
 import { ensureDir, writeFileAtomic } from './fsutil.js';
 import { EXCLUDE_MAX, MATCH_STRENGTHS, type MatchStrength, STRENGTH_FIELDS, TOP_GATE_DEFAULT, TOP_GATE_MAX, TOP_K_DEFAULT, TOP_K_MAX, V4_GATE_BASE, V4_GATE_BODY_ONLY_FLOOR, V4_GATE_CATALOG_REF, V4_GATE_CATALOG_SLOPE, V4_GATE_LEN_REF, V4_GATE_LEN_SLOPE, V4_GATE_NGRAM_WEIGHT, V4_GATE_SINGLE_TERM_FLOOR, V4_GATE_SINGLE_TERM_LONG_FLOOR, V4_GATE_SINGLE_TERM_LONG_LEN } from './limits.js';
 import { lexTerms, queryTermsWithIntent, stripNegatedClausesDetailed, TOKENIZER_ID, type QueryTerm } from './tokenize.js';
+import { NGRAM_BUCKETS, ngramBucketIdf } from './ngram.js';
 import { corruptIndexError, EXACT_NAME_PREFIX, incompatibleIndexError, IndexReader, RANKER_ID, RANKER_VERSION, SUPPORTED_READ_RANKER_VERSIONS } from './index-format.js';
 import { canonicalPluginSkillId, createDisabledClaudePluginChecker, displayPluginSkillId, expandStockSkillIds, findLiveDocInCatalog, isShadowedByLivePluginSibling } from './sources.js';
 import { NGRAM_FLOOR } from './ngram.js';
@@ -761,6 +762,132 @@ export function normalizeTurnInput(raw: unknown): Required<Pick<TurnInput, 'mess
 /** A catalog's receipt and open index: what a turn reads once per catalog, and what a warm handle keeps between turns. */
 export interface OpenedCatalog { name: string; receipt: BuildReceipt; ix: IndexReader; publishing: boolean; applicability?: ApplicabilitySidecar | null }
 interface Loaded extends OpenedCatalog { stale: string | null }
+
+/**
+ * Cached cross-shard global ranking statistics (keyed by `name:catalog_hash:n`).
+ * Reconciles sharded catalogs (e.g., 10 x 1k or 10 x 10k = 100k) to exact score parity with a
+ * single monolithic index while keeping existing single-catalog limits (MAX_SKILLS = 10,000) intact.
+ */
+interface MultiShardGlobalCacheEntry {
+  avg: Float64Array;
+  refAvg: Float64Array;
+  globalNgramBucketIdf: Float64Array;
+  globalNgramNormBySha: Map<string, Float32Array>;
+  globalPhraseIdfBySha: Map<string, Float64Array>;
+}
+const MULTI_SHARD_CACHE = new Map<string, MultiShardGlobalCacheEntry>();
+const MULTI_SHARD_CACHE_MAX = 8;
+
+function getOrComputeMultiShardStats(loaded: readonly OpenedCatalog[], totalN: number, ngramTotalN: number): MultiShardGlobalCacheEntry {
+  const shardKeyOf = (l: OpenedCatalog) => `${l.name}:${l.receipt.catalog.catalog_hash}:${l.ix.n}`;
+  const cacheKey = loaded.map(shardKeyOf).join('|');
+  const hit = MULTI_SHARD_CACHE.get(cacheKey);
+  if (hit) return hit;
+
+  // 1. Exact global core field-length mean (weighted by each shard's doc count)
+  const avg = new Float64Array(3);
+  if (totalN > 0) {
+    for (let f = 0; f < 3; f++) {
+      let sum = 0;
+      for (const l of loaded) sum += l.ix.n * l.ix.avg[f]!;
+      avg[f] = Math.max(1e-9, sum / totalN);
+    }
+  } else {
+    avg[0] = 1; avg[1] = 1; avg[2] = 1;
+  }
+
+  // 2. Exact global child-ref field-length mean (weighted by each shard's ref count)
+  const refAvg = new Float64Array(2);
+  let totalRefs = 0;
+  for (const l of loaded) totalRefs += l.ix.refCount;
+  if (totalRefs > 0) {
+    for (let f = 0; f < 2; f++) {
+      let sum = 0;
+      for (const l of loaded) sum += l.ix.refCount * l.ix.refAvg[f]!;
+      refAvg[f] = Math.max(1e-9, sum / totalRefs);
+    }
+  } else {
+    refAvg[0] = 1; refAvg[1] = 1;
+  }
+
+  // 3. Exact global n-gram bucket IDF + exact per-doc global L2 norm across all loaded shards
+  const globalNgramBucketIdf = new Float64Array(NGRAM_BUCKETS);
+  const globalNgramNormBySha = new Map<string, Float32Array>();
+  if (ngramTotalN > 0) {
+    for (let b = 0; b < NGRAM_BUCKETS; b++) {
+      let df = 0;
+      for (const l of loaded) if (l.ix.hasNgrams) df += l.ix.ngramDf(b);
+      globalNgramBucketIdf[b] = ngramBucketIdf(df, ngramTotalN);
+    }
+    for (const l of loaded) {
+      if (!l.ix.hasNgrams) continue;
+      const normSq = new Float64Array(l.ix.n);
+      const off = l.ix._ngramOff;
+      const docMem = l.ix._ngramDocMem;
+      const tfMem = l.ix._ngramTfMem;
+      for (let b = 0; b < NGRAM_BUCKETS; b++) {
+        const a = off[b]!;
+        const end = off[b + 1]!;
+        if (end <= a) continue;
+        const gIdf = globalNgramBucketIdf[b]!;
+        const gIdfSq = gIdf * gIdf;
+        if (docMem !== null && tfMem !== null) {
+          for (let k = a; k < end; k++) {
+            const d = docMem[k]!;
+            normSq[d] = normSq[d]! + tfMem[k]! * gIdfSq;
+          }
+        } else {
+          const { docs, tfs } = l.ix._ngramPostingsView(b);
+          for (let k = 0; k < docs.length; k++) {
+            const d = docs[k]!;
+            normSq[d] = normSq[d]! + tfs[k]! * gIdfSq;
+          }
+        }
+      }
+      const norm = new Float32Array(l.ix.n);
+      for (let d = 0; d < l.ix.n; d++) norm[d] = Math.sqrt(normSq[d]!);
+      globalNgramNormBySha.set(shardKeyOf(l), norm);
+    }
+  }
+
+  // 4. Exact global phraseIdf per shard (using global df across all loaded shards so evalPhrase matches 1xN identically)
+  const globalPhraseIdfBySha = new Map<string, Float64Array>();
+  if (totalN > 0 && loaded.some((l) => l.ix.phraseIdf.length > 0)) {
+    const globalDfMap = new Map<string, number>();
+    for (const l of loaded) {
+      const nt = l.ix.header.n_terms;
+      for (let ti = 0; ti < nt; ti++) {
+        const term = l.ix.termAt(ti);
+        globalDfMap.set(term, (globalDfMap.get(term) ?? 0) + l.ix.df(ti));
+      }
+    }
+    for (const l of loaded) {
+      const np = l.ix.phraseIdf.length;
+      if (np === 0) continue;
+      const gPhrase = new Float64Array(np);
+      const nt = l.ix.header.n_terms;
+      for (let ti = 0; ti < nt; ti++) {
+        const pIds = l.ix._phrasePostingsView(ti);
+        if (pIds.length === 0) continue;
+        const gDf = globalDfMap.get(l.ix.termAt(ti)) ?? l.ix.df(ti);
+        const gIdf = Math.log(1 + (totalN - gDf + 0.5) / (gDf + 0.5));
+        for (let k = 0; k < pIds.length; k++) {
+          const u = pIds[k]!;
+          gPhrase[u] = gPhrase[u]! + gIdf;
+        }
+      }
+      globalPhraseIdfBySha.set(shardKeyOf(l), gPhrase);
+    }
+  }
+
+  const entry: MultiShardGlobalCacheEntry = { avg, refAvg, globalNgramBucketIdf, globalNgramNormBySha, globalPhraseIdfBySha };
+  if (MULTI_SHARD_CACHE.size >= MULTI_SHARD_CACHE_MAX) {
+    const oldest = MULTI_SHARD_CACHE.keys().next().value;
+    if (oldest !== undefined) MULTI_SHARD_CACHE.delete(oldest);
+  }
+  MULTI_SHARD_CACHE.set(cacheKey, entry);
+  return entry;
+}
 
 /** Where a turn gets its settings and catalogs: the cold path reads them every turn, a warm handle (handle.ts) keeps them. */
 export interface TurnSource {
@@ -1666,9 +1793,27 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     }
 
     const ngramTotalN = loaded.reduce((n, l) => n + (l.ix.hasNgrams ? l.ix.n : 0), 0);
+    const multiStats = loaded.length > 1 ? getOrComputeMultiShardStats(loaded, total, ngramTotalN) : null;
+    const shardTopLimit = input.explain_skill
+      ? undefined
+      : Math.max(64, (kEff + input.exclude.length + 16) * 4);
     const corpus: CorpusStats = {
       totalN: total,
       ngramTotalN,
+      ...(multiStats ? {
+        avg: multiStats.avg,
+        refAvg: multiStats.refAvg,
+        globalNgramBucketIdf: multiStats.globalNgramBucketIdf,
+        globalNgramNormFor: (ix: IndexReader) => {
+          const match = loaded.find((l) => l.ix === ix);
+          return match ? (multiStats.globalNgramNormBySha.get(`${match.name}:${match.receipt.catalog.catalog_hash}:${match.ix.n}`) ?? null) : null;
+        },
+        globalPhraseIdfFor: (ix: IndexReader) => {
+          const match = loaded.find((l) => l.ix === ix);
+          return match ? (multiStats.globalPhraseIdfBySha.get(`${match.name}:${match.receipt.catalog.catalog_hash}:${match.ix.n}`) ?? null) : null;
+        },
+      } : {}),
+      ...(shardTopLimit !== undefined ? { topLimit: shardTopLimit } : {}),
       dfOf(term: string): number {
         let df = 0;
         for (const l of loaded) {

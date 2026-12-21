@@ -1140,6 +1140,16 @@ export class IndexReader {
   /** Whether this reader was opened via openMeta (no term/posting sections). */
   get isMetaOnly(): boolean { return this.metaOnly; }
 
+  /**
+   * Term string at dictionary index ti for cross-shard global IDF aggregation.
+   * Preserves native single-catalog limits (MAX_SKILLS = 10,000; 64 MiB JSON/vector caps)
+   * while enabling exact monolithic-equivalent scoring across sharded catalogs (e.g. 10 x 10k = 100k).
+   */
+  termAt(ti: number): string {
+    if (this.metaOnly) throw corruptIndexError('metadata-only index reader', this.errOpts);
+    return this.terms.slice(this.termOff[ti]!, this.termOff[ti + 1]! - 1);
+  }
+
   /** Index of a term in the sorted dictionary, or -1. */
   termIndex(term: string): number {
     if (this.metaOnly) throw corruptIndexError('metadata-only index reader', this.errOpts);
