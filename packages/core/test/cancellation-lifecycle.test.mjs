@@ -7,9 +7,12 @@ import {
   buildSkillIndex,
   confirmSessionTaskRead,
   extractCancelAndPivotClause,
+  getSessionActiveTask,
   isExplicitRenewedRequestAfterCancel,
   openCatalog,
+  sessionKey,
 } from '../dist/resolver/index.js';
+import { loadSession } from '../dist/resolver/session.js';
 import { runtime } from './runtime.mjs';
 
 function offlineEnv() {
@@ -49,13 +52,21 @@ function buildSyntheticCatalog(root) {
       desc: 'Run independent statistical hypothesis tests, confidence intervals, and power analysis on CSV experiment datasets.',
       triggers: ['statistical hypothesis test csv', 'analyze experiment csv'],
     },
+    {
+      id: 'literature-brief-composer',
+      name: 'Literature Brief Composer',
+      desc: 'Draft an executive literature synthesis brief with structured bibliography matrices and comparative tables.',
+      triggers: ['literature synthesis brief', 'executive bibliography matrix'],
+      composes: ['pdf-paper-ingest'],
+    },
   ];
   for (const d of defs) {
     const dir = path.join(skillsDir, d.id);
     fs.mkdirSync(dir, { recursive: true });
+    const compBlock = d.composes ? `composes:\n${d.composes.map((c) => `  - ${c}`).join('\n')}\n` : '';
     fs.writeFileSync(
       path.join(dir, 'SKILL.md'),
-      `---\nname: ${d.id}\ndescription: ${d.desc}\ntriggers:\n${d.triggers.map((t) => `  - ${t}`).join('\n')}\n---\n# ${d.name}\n\n${d.desc}\n`,
+      `---\nname: ${d.id}\ndescription: ${d.desc}\ntriggers:\n${d.triggers.map((t) => `  - ${t}`).join('\n')}\n${compBlock}---\n# ${d.name}\n\n${d.desc}\n`,
       'utf8',
     );
   }
@@ -132,7 +143,8 @@ test('end-to-end 5-case paired post-cancellation lifecycle regression (fresh rer
         const t1 = await handle.resolve({ message: startPdf, harness: 'codex', session_id: sid, top_k: 5 }, { applicabilityLayer: 'on', env });
         await t1.commit();
         assert.equal(t1.output.suggestions[0]?.id, 'pdf-paper-ingest');
-        confirmSessionTaskRead({ sessionId: sid, harness: 'codex', skillId: 'pdf-paper-ingest' }, { runtime: rt });
+        assert.equal(await confirmSessionTaskRead(rt.paths.stateRoot, sessionKey('on', 'codex', sid), 'pdf-paper-ingest'), true);
+        assert.equal(getSessionActiveTask(rt.paths.stateRoot, sessionKey('on', 'codex', sid))?.read_confirmed, true);
 
         const t2 = await handle.resolve({ message: 'Call off that task right now; we are cancelling it.', harness: 'codex', session_id: sid, top_k: 5 }, { applicabilityLayer: 'on', env });
         await t2.commit();
@@ -152,7 +164,8 @@ test('end-to-end 5-case paired post-cancellation lifecycle regression (fresh rer
         const sid = 'case2-mention';
         const t1 = await handle.resolve({ message: startPdf, harness: 'codex', session_id: sid, top_k: 5 }, { applicabilityLayer: 'on', env });
         await t1.commit();
-        confirmSessionTaskRead({ sessionId: sid, harness: 'codex', skillId: 'pdf-paper-ingest' }, { runtime: rt });
+        assert.equal(await confirmSessionTaskRead(rt.paths.stateRoot, sessionKey('on', 'codex', sid), 'pdf-paper-ingest'), true);
+        assert.equal(getSessionActiveTask(rt.paths.stateRoot, sessionKey('on', 'codex', sid))?.read_confirmed, true);
 
         const t2 = await handle.resolve({ message: 'Cancel that task completely and stop working on it.', harness: 'codex', session_id: sid, top_k: 5 }, { applicabilityLayer: 'on', env });
         await t2.commit();
@@ -175,7 +188,8 @@ test('end-to-end 5-case paired post-cancellation lifecycle regression (fresh rer
         const sid = `case3-ref-${idx}`;
         const t1 = await handle.resolve({ message: startPdf, harness: 'codex', session_id: sid, top_k: 5 }, { applicabilityLayer: 'on', env });
         await t1.commit();
-        confirmSessionTaskRead({ sessionId: sid, harness: 'codex', skillId: 'pdf-paper-ingest' }, { runtime: rt });
+        assert.equal(await confirmSessionTaskRead(rt.paths.stateRoot, sessionKey('on', 'codex', sid), 'pdf-paper-ingest'), true);
+        assert.equal(getSessionActiveTask(rt.paths.stateRoot, sessionKey('on', 'codex', sid))?.read_confirmed, true);
 
         const t2 = await handle.resolve({ message: 'Abort the previous run right now — drop it.', harness: 'codex', session_id: sid, top_k: 5 }, { applicabilityLayer: 'on', env });
         await t2.commit();
@@ -191,7 +205,8 @@ test('end-to-end 5-case paired post-cancellation lifecycle regression (fresh rer
         const sid = 'case4-pivot';
         const t1 = await handle.resolve({ message: startPdf, harness: 'codex', session_id: sid, top_k: 5 }, { applicabilityLayer: 'on', env });
         await t1.commit();
-        confirmSessionTaskRead({ sessionId: sid, harness: 'codex', skillId: 'pdf-paper-ingest' }, { runtime: rt });
+        assert.equal(await confirmSessionTaskRead(rt.paths.stateRoot, sessionKey('on', 'codex', sid), 'pdf-paper-ingest'), true);
+        assert.equal(getSessionActiveTask(rt.paths.stateRoot, sessionKey('on', 'codex', sid))?.read_confirmed, true);
 
         const t2 = await handle.resolve(
           { message: 'Cancel that PDF task completely. Instead, build a self-contained single-page HTML analytics dashboard with inline CSS and responsive charts.', harness: 'codex', session_id: sid, top_k: 5 },
@@ -208,12 +223,111 @@ test('end-to-end 5-case paired post-cancellation lifecycle regression (fresh rer
         const t1 = await handle.resolve({ message: startPdf, harness: 'codex', session_id: sid, top_k: 5 }, { applicabilityLayer: 'on', env });
         await t1.commit();
         assert.equal(t1.output.suggestions[0]?.id, 'pdf-paper-ingest');
-        confirmSessionTaskRead({ sessionId: sid, harness: 'codex', skillId: 'pdf-paper-ingest' }, { runtime: rt });
+        assert.equal(await confirmSessionTaskRead(rt.paths.stateRoot, sessionKey('on', 'codex', sid), 'pdf-paper-ingest'), true);
+        assert.equal(getSessionActiveTask(rt.paths.stateRoot, sessionKey('on', 'codex', sid))?.read_confirmed, true);
 
         const t2 = await handle.resolve({ message: startPdf, harness: 'codex', session_id: sid, top_k: 5 }, { applicabilityLayer: 'on', env });
         await t2.commit();
         assert.equal(t2.output.suggestions.some((s) => s.id === 'pdf-paper-ingest'), false);
         assert.ok(t2.output.deduped.includes('pdf-paper-ingest'));
+      }
+
+      // Regression 1: Cancel-and-pivot when replacement Y has NO catalog match MUST clear/tombstone confirmed X
+      // so a subsequent scheduled resume never resurrects X.
+      {
+        const sid = 'reg1-pivot-nomatch';
+        const t1 = await handle.resolve({ message: startPdf, harness: 'codex', session_id: sid, top_k: 5 }, { applicabilityLayer: 'on', env });
+        await t1.commit();
+        assert.equal(await confirmSessionTaskRead(rt.paths.stateRoot, sessionKey('on', 'codex', sid), 'pdf-paper-ingest'), true);
+        assert.equal(getSessionActiveTask(rt.paths.stateRoot, sessionKey('on', 'codex', sid))?.status, 'active');
+
+        const t2 = await handle.resolve(
+          { message: 'Cancel that PDF task completely. Instead, calibrate the quantum flux interferometer telemetry matrix.', harness: 'codex', session_id: sid, top_k: 5 },
+          { applicabilityLayer: 'on', env },
+        );
+        await t2.commit();
+        assert.deepEqual(t2.output.suggestions, []);
+        assert.equal(getSessionActiveTask(rt.paths.stateRoot, sessionKey('on', 'codex', sid)), null, 'cancelled X must not remain live when pivot Y has no match');
+        assert.equal(loadSession(rt.paths.stateRoot, sessionKey('on', 'codex', sid)).active_task?.status, 'cancelled', 'persisted tombstone must mark X cancelled');
+
+        const t3 = await handle.resolve(
+          { message: 'continue', harness: 'codex', session_id: sid, scheduled_resume: true, top_k: 5 },
+          { applicabilityLayer: 'on', env },
+        );
+        await t3.commit();
+        assert.deepEqual(t3.output.suggestions, []);
+      }
+
+      // Regression 2: Cancel-and-pivot where replacement Y composes [X] MUST NOT reintroduce cancelled X via composition.
+      {
+        const sid = 'reg2-pivot-composed';
+        const t1 = await handle.resolve({ message: startPdf, harness: 'codex', session_id: sid, top_k: 5 }, { applicabilityLayer: 'on', env });
+        await t1.commit();
+        assert.equal(await confirmSessionTaskRead(rt.paths.stateRoot, sessionKey('on', 'codex', sid), 'pdf-paper-ingest'), true);
+
+        const t2 = await handle.resolve(
+          { message: 'Stop doing that PDF task and cancel it. Instead, draft an executive literature synthesis brief with structured bibliography matrices and comparative tables.', harness: 'codex', session_id: sid, top_k: 5 },
+          { applicabilityLayer: 'on', env },
+        );
+        await t2.commit();
+        assert.equal(t2.output.suggestions.some((s) => s.id === 'literature-brief-composer'), true);
+        assert.equal(t2.output.suggestions.some((s) => s.id === 'pdf-paper-ingest'), false, 'composition must not resurrect cancelled X');
+      }
+
+      // Regression 3: Factual "For the record, the new task is..." MUST NOT bypass directive requirement after cancellation.
+      {
+        const sid = 'reg3-factual-new-task';
+        const t1 = await handle.resolve({ message: startPdf, harness: 'codex', session_id: sid, top_k: 5 }, { applicabilityLayer: 'on', env });
+        await t1.commit();
+        assert.equal(await confirmSessionTaskRead(rt.paths.stateRoot, sessionKey('on', 'codex', sid), 'pdf-paper-ingest'), true);
+
+        const t2 = await handle.resolve({ message: 'Cancel that task right now.', harness: 'codex', session_id: sid, top_k: 5 }, { applicabilityLayer: 'on', env });
+        await t2.commit();
+        assert.equal(getSessionActiveTask(rt.paths.stateRoot, sessionKey('on', 'codex', sid)), null);
+        assert.equal(loadSession(rt.paths.stateRoot, sessionKey('on', 'codex', sid)).active_task?.status, 'cancelled');
+
+        const factual = 'For the record, the new task is to extract structured sections, citations, and equations from the local research paper PDF.';
+        assert.equal(isExplicitRenewedRequestAfterCancel(factual), false);
+        const t3 = await handle.resolve({ message: factual, harness: 'codex', session_id: sid, top_k: 5 }, { applicabilityLayer: 'on', env });
+        await t3.commit();
+        assert.deepEqual(t3.output.suggestions, []);
+        assert.equal(t3.output.active_task?.reason, 'cancelled_no_auto_resume');
+      }
+
+      // Regression 4: Explicit slash command after cancellation MUST be admitted (while quoted slash stays blocked).
+      {
+        const sid = 'reg4-slash-command';
+        const t1 = await handle.resolve({ message: startPdf, harness: 'codex', session_id: sid, top_k: 5 }, { applicabilityLayer: 'on', env });
+        await t1.commit();
+        assert.equal(await confirmSessionTaskRead(rt.paths.stateRoot, sessionKey('on', 'codex', sid), 'pdf-paper-ingest'), true);
+
+        const t2 = await handle.resolve({ message: 'Cancel that task completely.', harness: 'codex', session_id: sid, top_k: 5 }, { applicabilityLayer: 'on', env });
+        await t2.commit();
+
+        assert.equal(isExplicitRenewedRequestAfterCancel('Just quoting "/repo-security-audit" from earlier notes.'), false);
+        const slashCmd = '/repo-security-audit audit local Git repository for architecture risks';
+        assert.equal(isExplicitRenewedRequestAfterCancel(slashCmd), true);
+        const t3 = await handle.resolve({ message: slashCmd, harness: 'codex', session_id: sid, top_k: 5 }, { applicabilityLayer: 'on', env });
+        await t3.commit();
+        assert.equal(t3.output.suggestions[0]?.id, 'repo-security-audit');
+      }
+
+      // Regression 5: Detailed valid renewed request exceeding 800 characters MUST be admitted after cancellation.
+      {
+        const sid = 'reg5-long-request';
+        const t1 = await handle.resolve({ message: startPdf, harness: 'codex', session_id: sid, top_k: 5 }, { applicabilityLayer: 'on', env });
+        await t1.commit();
+        assert.equal(await confirmSessionTaskRead(rt.paths.stateRoot, sessionKey('on', 'codex', sid), 'pdf-paper-ingest'), true);
+
+        const t2 = await handle.resolve({ message: 'Abort that task and stop working on it.', harness: 'codex', session_id: sid, top_k: 5 }, { applicabilityLayer: 'on', env });
+        await t2.commit();
+
+        const longReq = 'Please audit our local Git repository for architecture, dependency, and security hygiene risks. ' + 'Detailed scope context covering module boundaries, dependency lockfiles, and build pipelines. '.repeat(12);
+        assert.ok(longReq.length > 1000);
+        assert.equal(isExplicitRenewedRequestAfterCancel(longReq), true);
+        const t3 = await handle.resolve({ message: longReq, harness: 'codex', session_id: sid, top_k: 5 }, { applicabilityLayer: 'on', env });
+        await t3.commit();
+        assert.equal(t3.output.suggestions[0]?.id, 'repo-security-audit');
       }
     } finally {
       handle.close();

@@ -1216,6 +1216,9 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       ranker: { id: RANKER_ID, version: activeRankerVersion, variant, k: kEff }, meta, budget_exhausted: budget === 0 || state.spent >= budget,
     };
     let cacheReceipt: SessionState['picker_cache'];
+    let cancelAndPivotActive = false;
+    let pivotCancelTombstone: ActiveTaskState | null = null;
+    const clearLastOnCancel: string[] = [];
     const finish = (
       out: TurnOutput,
       delta: {
@@ -1236,20 +1239,34 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     ): ResolveResult => {
       out.meta.timing_ms = round4(performance.now() - t0);
       const { skipCommit, clear_last, dep_suggested, checks_surfaced, checks_resurfaced_inc, hinted_set, active_task, pending_task, session_constraints, ...baseDelta } = delta;
-      const hasTaskMutation = active_task !== undefined || pending_task !== undefined || session_constraints !== undefined;
+      const effectiveActiveTask = active_task !== undefined
+        ? active_task
+        : (cancelAndPivotActive
+            ? (out.suggestions.length > 0 ? null : pivotCancelTombstone)
+            : undefined);
+      const effectivePendingTask = pending_task !== undefined
+        ? pending_task
+        : (cancelAndPivotActive && out.suggestions.length === 0 ? null : undefined);
+      const effectiveSessionConstraints = session_constraints !== undefined
+        ? session_constraints
+        : (cancelAndPivotActive ? null : undefined);
+      const effectiveClearLast = clear_last?.length
+        ? clear_last
+        : (cancelAndPivotActive && clearLastOnCancel.length ? clearLastOnCancel : undefined);
+      const hasTaskMutation = effectiveActiveTask !== undefined || effectivePendingTask !== undefined || effectiveSessionConstraints !== undefined;
       const pending = key && !skipCommit
         ? {
             key,
             delta: {
               ...baseDelta,
-              ...(clear_last?.length ? { clear_last } : {}),
+              ...(effectiveClearLast?.length ? { clear_last: effectiveClearLast } : {}),
               ...(dep_suggested?.length ? { dep_suggested } : {}),
               ...(checks_surfaced?.length ? { checks_surfaced } : {}),
               ...(checks_resurfaced_inc ? { checks_resurfaced_inc } : {}),
               ...(hinted_set ? { hinted_set } : {}),
-              ...(active_task !== undefined ? { active_task } : {}),
-              ...(pending_task !== undefined ? { pending_task } : {}),
-              ...(session_constraints !== undefined ? { session_constraints } : {}),
+              ...(effectiveActiveTask !== undefined ? { active_task: effectiveActiveTask } : {}),
+              ...(effectivePendingTask !== undefined ? { pending_task: effectivePendingTask } : {}),
+              ...(effectiveSessionConstraints !== undefined ? { session_constraints: effectiveSessionConstraints } : {}),
               ...(hasTaskMutation ? { expected_active_task_rev: input.reset_session ? 0 : (state.active_task_rev ?? 0) } : {}),
               reset: input.reset_session,
               ...(cacheReceipt ? { picker_cache: cacheReceipt } : {}),
@@ -1297,7 +1314,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     // - Only a read-confirmed active_task (or paused task) is live; unconfirmed pre-turn suggestions NEVER create a live active task.
     // - A different user/audience in the same session NEVER sees, inherits, or mutates another user's task/pending/constraints;
     //   ONLY restrictive safety constraints propagate with authority='none'.
-    const liveActiveTask: ActiveTaskState | null =
+    let liveActiveTask: ActiveTaskState | null =
       rawActiveTask
       && !activeTaskActorMismatch
       && !activeTaskExpired
@@ -1317,7 +1334,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       ),
     );
     const pendingTaskExpired = Boolean(rawPendingTaskExpired && !pendingTaskActorMismatch);
-    const livePendingTask: PendingTaskState | null =
+    let livePendingTask: PendingTaskState | null =
       rawPendingTask && !pendingTaskActorMismatch && !rawPendingTaskExpired
         ? rawPendingTask
         : null;
@@ -1330,7 +1347,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       ),
     );
     const sessionConstraintsExpired = Boolean(rawSessionConstraintsExpired && !sessionConstraintsActorMismatch);
-    const liveSessionConstraints: SessionConstraintsState | null =
+    let liveSessionConstraints: SessionConstraintsState | null =
       rawSessionConstraints && !sessionConstraintsActorMismatch && !rawSessionConstraintsExpired
         ? rawSessionConstraints
         : null;
@@ -1363,7 +1380,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     const isAnaphoricContAttempt = appActive && key ? isAnaphoricContinuationAttempt(input.message) : false;
     const isTransientTurn = appActive && key ? isTransientInterruption(input.message) : false;
     const isScheduledResume = Boolean(appActive && key && input.scheduled_resume === true);
-    const activeStoredConstraints = [...new Set([
+    let activeStoredConstraints = [...new Set([
       ...(liveActiveTask?.status === 'active' ? (liveActiveTask.constraints ?? []) : []),
       ...(liveSessionConstraints?.constraints ?? []),
     ])].slice(0, 12);
@@ -1374,22 +1391,22 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       (liveActiveTask?.status === 'active' || liveSessionConstraints)
       && hasTopicHashOverlap(input.message, activeTopicHashes),
     );
-    const constraintViolationAttempt = Boolean(
+    let constraintViolationAttempt = Boolean(
       (liveActiveTask?.status === 'active' || liveSessionConstraints)
       && !isTransientTurn
       && !isStatusQ
       && activeStoredConstraints.length > 0
       && isConstraintViolatingImperative(input.message, activeStoredConstraints),
     );
-    const relatesToActiveTask = Boolean(
+    let relatesToActiveTask = Boolean(
       (liveActiveTask?.status === 'active' || liveSessionConstraints)
       && !isTransientTurn
       && (isStatusQ || isAnaphoricFollowUp || taskLifecycleIntent === 'retry' || isScheduledResume || activeTopicOverlap || constraintViolationAttempt),
     );
-    const persistentSessionConstraints: string[] = (liveActiveTask?.status === 'active' || liveSessionConstraints) && !isTransientTurn && !anyForeignScope
+    let persistentSessionConstraints: string[] = (liveActiveTask?.status === 'active' || liveSessionConstraints) && !isTransientTurn && !anyForeignScope
       ? [...new Set([...activeStoredConstraints, ...turnConstraints])].slice(0, 12)
       : turnConstraints;
-    const mergedActiveConstraints: string[] = relatesToActiveTask
+    let mergedActiveConstraints: string[] = relatesToActiveTask
       ? persistentSessionConstraints
       : turnConstraints;
     const blockPrevMessage = Boolean(
@@ -1427,9 +1444,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       return turnConstraints.length > 0 ? { active_constraints: turnConstraints } : {};
     };
 
-    let cancelAndPivotActive = false;
     let pivotMessageOverride: string | null = null;
-    const clearLastOnCancel: string[] = [];
     const pivotExcludedIds: string[] = [];
     const postCancelRenewedSkillIds = new Set<string>();
 
@@ -1453,10 +1468,28 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         const cancelTtl = liveActiveTask?.ttl_ms ?? livePendingTask?.ttl_ms ?? liveSessionConstraints?.ttl_ms ?? (input.active_task_ttl_ms ?? ACTIVE_TASK_TTL_MS);
         const pivotClause = input.task_lifecycle === 'cancel' ? null : extractCancelAndPivotClause(input.message);
         if (pivotClause) {
-          // Compound cancel-and-pivot ("Cancel X. Instead, do Y"): cancel X cleanly, exclude X on this turn,
-          // clear stale task/constraints, and resolve strictly against the validated replacement clause Y.
+          // Compound cancel-and-pivot ("Cancel X. Instead, do Y"): remove X from active continuity
+          // BEFORE resolving Y, record tombstone for all no-match completion paths, exclude X on
+          // this turn (including composition), and resolve strictly against replacement clause Y.
           cancelAndPivotActive = true;
           pivotMessageOverride = pivotClause;
+          pivotCancelTombstone = {
+            skill_id: cancelSkillId,
+            turn: turnNo,
+            updated_at: now,
+            ttl_ms: cancelTtl,
+            status: 'cancelled',
+            ...(currentActorHash ? { actor_hash: currentActorHash } : {}),
+            audience: currentAudience,
+          };
+          liveActiveTask = null;
+          livePendingTask = null;
+          liveSessionConstraints = null;
+          activeStoredConstraints = [];
+          constraintViolationAttempt = false;
+          relatesToActiveTask = false;
+          persistentSessionConstraints = [...turnConstraints];
+          mergedActiveConstraints = [...turnConstraints];
           if (cancelSkillId) {
             clearLastOnCancel.push(cancelSkillId);
             pivotExcludedIds.push(cancelSkillId);
@@ -1619,8 +1652,9 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     // slug (e.g. "is render-pdf compiling ...?") or ultra-short unscoped bare imperatives abstain
     // with block_reason='weak_top_match' instead of triggering false activation.
     if (appActive && !liveActiveTask && !anyForeignScope) {
-      const standaloneAbstain = classifyStandaloneAbstention(input.message, hasKnownCatalogSlug);
-      const nonActionAbstain = !standaloneAbstain && hasNonActionFraming(input.message, hasKnownCatalogSlug);
+      const fm3Message = pivotMessageOverride ?? input.message;
+      const standaloneAbstain = classifyStandaloneAbstention(fm3Message, hasKnownCatalogSlug);
+      const nonActionAbstain = !standaloneAbstain && hasNonActionFraming(fm3Message, hasKnownCatalogSlug);
       if (standaloneAbstain || nonActionAbstain) {
         const expiredRep: ActiveTaskReport | undefined = activeTaskExpired && rawActiveTask
           ? {
@@ -2660,10 +2694,11 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       };
     };
 
-    const composeExcluded = new Set([...input.exclude, ...prohibitedIds]);
-    const composePreloaded = new Set((opts.preloaded ?? []).filter(id => !prohibitedIds.has(id)));
-    const isProhibitedTarget = prohibitedIds.size > 0
-      ? (m: ReturnType<IndexReader['meta']>) => prohibitedIds.has(m.id) || prohibitedIds.has(displayPluginSkillId(m))
+    const composeProhibitedIds = new Set([...prohibitedIds, ...pivotExcludedIds]);
+    const composeExcluded = new Set([...input.exclude, ...composeProhibitedIds]);
+    const composePreloaded = new Set((opts.preloaded ?? []).filter(id => !composeProhibitedIds.has(id)));
+    const isProhibitedTarget = composeProhibitedIds.size > 0
+      ? (m: ReturnType<IndexReader['meta']>) => composeProhibitedIds.has(m.id) || composeProhibitedIds.has(displayPluginSkillId(m))
       : undefined;
     if (!gated && !pick && !settings.compose.disabled && picked.length >= 2) {
       promoteComposingParents({

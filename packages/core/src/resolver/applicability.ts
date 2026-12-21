@@ -1267,8 +1267,8 @@ const PIVOT_STOPWORDS = new Set([
  */
 export function extractCancelAndPivotClause(rawMessage: string): string | null {
   if (!rawMessage) return null;
-  const norm = rawMessage.normalize('NFKC').trim();
-  if (!norm || norm.length > 800) return null;
+  const norm = rawMessage.normalize('NFKC').trim().slice(0, 8192);
+  if (!norm) return null;
   if (!CANCEL_CLAUSE_LEAD_RE.test(norm)) return null;
 
   // Split into clauses on sentence punctuation / semicolons / em-dashes
@@ -1346,9 +1346,13 @@ const POST_CANCEL_NON_DIRECTIVE_LEAD_RE = /^(?:for\s+the\s+(?:record|log|notes)|
 
 const POST_CANCEL_NON_DIRECTIVE_BODY_RE = /(?:\b(?:just\s+quoting|for\s+our\s+(?:audit\s+)?notes|for\s+the\s+(?:record|log)|decided\s+against\s+running|still\s+cancell?ed|leave\s+it\s+cancell?ed|not\s+asking\s+(?:you\s+)?to|no\s+need\s+to\s+(?:run|execute)|would\s+have\s+(?:produced|generated|parsed|run|extracted|created|returned|required)|could\s+have\s+(?:produced|generated|run)|might\s+have\s+(?:produced|generated|run)|would\s+that\s+normally)\b|(?:we|our\s+team|they)\s+(?:ran\s+a\s+similar|cancell?ed|aborted|dropped|archived\s+the\s+results)\b)/i;
 
-const POST_CANCEL_EXPLICIT_FRESH_FRAME_RE = /(?:\b(?:fresh|new|brand[-\s]?new|separate|standalone)\s+(?:explicit\s+)?(?:standalone\s+)?(?:request|ask|task|run|job)\b|\b(?:starting|start)\s+(?:over|fresh)\b|\b(?:i\s+)?changed\s+my\s+mind\b|\bfrom\s+scratch\b|\bon\s+second\s+thought\b|\b(?:actually|now),?\s+(?:please\s+|go\s+ahead\s+and\s+|let(?:'s|\s+us)\s+|i\s+(?:do\s+)?(?:want|need)\s+(?:you\s+)?to\s+))/i;
+// Only an explicit turn-reversal frame (never declarative "the new task is...") may override a
+// leading retrospective/meta note — and STILL requires an unquoted imperative or slash command.
+const POST_CANCEL_EXPLICIT_FRESH_FRAME_RE = /(?:\b(?:starting|start)\s+(?:over|fresh)\b|\b(?:i\s+)?changed\s+my\s+mind\b|\bfrom\s+scratch\b|\bon\s+second\s+thought\b|\b(?:actually|now),?\s+(?:please\s+|go\s+ahead\s+and\s+|let(?:'s|\s+us)\s+|i\s+(?:do\s+)?(?:want|need)\s+(?:you\s+)?to\s+)|\b(?:fresh|new|brand[-\s]?new|separate|standalone)\s+(?:explicit\s+)?(?:standalone\s+)?(?:request|ask|run|task|job)\s*:)/i;
 
-const AGENT_DIRECTED_IMPERATIVE_RE = /(?:^|[.!?;:—–-]\s+)(?:(?:please|kindly|now|next|actually|instead|on\s+a\s+(?:totally\s+)?new\s+track)[,\s]+)*(?:(?:can|could|would)\s+you\s+(?:please\s+)?|help\s+me\s+(?:to\s+)?|i\s+(?:need|want)\s+(?:you\s+)?to\s+|let(?:'s|\s+us)\s+|go\s+ahead\s+and\s+)?(?:run|execute|perform|build|create|generate|write|draft|compose|audit|review|check|verify|test|debug|fix|analyze|analyse|inspect|read|ingest|parse|extract|convert|export|render|design|calculate|compute|plot|chart|summarize|summarise|compare|compile|format|prepare|make|produce|scan|validate|lint|refactor|migrate|translate|transcribe|profile|benchmark|buy|purchase|order|shop|plan|schedule|search|research|sync|deploy|archive|clean|prune|trim|rewrite|document|diagram|draw|solve|size|estimate|evaluate|grade|score|rank|list|find|fetch|download|capture|record|import|restore|recover|open|screen|triage|bundle|package|map|wire|trace|reconcile|quantify|diagnose|patch|split|merge|automate|set\s+up|configure|install|monitor|watch|optimize|optimise|turn|transform|model|simulate)\b/i;
+const EXPLICIT_SLASH_CMD_RE = /(?:^|[.!?;:—–-]\s+)(?:(?:please|kindly|now|next|actually|instead)[,\s]+)*\/[a-z][a-z0-9_.:-]{1,63}(?:\s|$)/i;
+
+const AGENT_DIRECTED_IMPERATIVE_RE = /(?:^|[.!?;:—–-]\s+)(?:(?:please|kindly|now|next|actually|instead|on\s+a\s+(?:totally\s+)?new\s+track)[,\s]+)*(?:(?:can|could|would)\s+you\s+(?:please\s+)?|help\s+me\s+(?:to\s+)?|i\s+(?:need|want)\s+(?:you\s+)?to\s+|let(?:'s|\s+us)\s+|go\s+ahead\s+and\s+)?(?:run|execute|perform|build|create|generate|write|draft|compose|audit|review|check|verify|test|debug|fix|analyze|analyse|inspect|read|ingest|parse|extract|convert|export|render|design|calculate|compute|plot|chart|summarize|summarise|compare|compile|format|prepare|make|produce|scan|validate|lint|refactor|migrate|translate|transcribe|profile|benchmark|buy|purchase|order|shop|plan|schedule|search|research|sync|deploy|archive|clean|prune|trim|rewrite|document|diagram|draw|solve|size|estimate|evaluate|grade|score|rank|list|find|fetch|download|capture|record|import|restore|recover|open|screen|triage|bundle|package|map|wire|trace|reconcile|quantify|diagnose|patch|split|merge|automate|set\s+up|configure|install|monitor|watch|optimize|optimise|turn|transform|model|simulate|start|prove|confirm)\b/i;
 
 const POST_CANCEL_RESUMPTION_CUE_RE = /\b(?:continue|resume|restart|unpause|retry|reopen|keep\s+going|carry\s+on|pick\s+(?:it|that|this)\s+(?:back\s+)?up|go\s+ahead|start\s+fresh|starting\s+over|changed\s+my\s+mind|it|that|this)\b/i;
 
@@ -1359,39 +1363,44 @@ const POST_CANCEL_RESUMPTION_CUE_RE = /\b(?:continue|resume|restart|unpause|retr
  * Returns true ONLY when the turn:
  *   1. Is NOT a lifecycle cancel/pause/retry, status question, non-action framing, quote,
  *      retrospective summary, counterfactual/hypothetical, or pure declarative domain mention;
- *   2. Carries an explicit renewed agent-directed request / imperative directive outside quotes; AND
+ *   2. Carries an explicit unquoted agent-directed imperative OR an explicit unquoted slash
+ *      command (`/skill-name ...`) — fresh-task phrasing alone NEVER releases the guard; AND
  *   3. Carries concrete standalone task content (>= 4 substantive domain tokens when resume/anaphoric
- *      cues are present, or >= 2 substantive domain tokens for clean standalone imperatives).
+ *      cues are present, >= 2 for clean standalone imperatives, or >= 1 for explicit slash invocations).
  */
 export function isExplicitRenewedRequestAfterCancel(rawMessage: string): boolean {
   if (!rawMessage || typeof rawMessage !== 'string') return false;
-  const norm = rawMessage.normalize('NFKC').trim();
-  if (!norm || norm.length < 10 || norm.length > 800) return false;
+  // Bound processing safely to normalizeTurnInput's 8192-byte limit without rejecting valid detailed prompts > 800 chars.
+  const norm = rawMessage.normalize('NFKC').trim().slice(0, 8192);
+  if (!norm || norm.length < 4) return false;
   if (classifyTaskLifecycleIntent(norm) !== null) return false;
   if (isStatusFollowUpQuestion(norm)) return false;
 
-  // Fail closed on pure quotes, retrospectives, hypotheticals, educational queries, and observational mentions
-  // UNLESS a later sentence explicitly overrides with a fresh-request frame ("I changed my mind; fresh task: ...").
-  const hasExplicitFreshFrame = POST_CANCEL_EXPLICIT_FRESH_FRAME_RE.test(norm);
-  if (POST_CANCEL_NON_DIRECTIVE_LEAD_RE.test(norm) && !hasExplicitFreshFrame) return false;
-  if (POST_CANCEL_NON_DIRECTIVE_BODY_RE.test(norm) && !hasExplicitFreshFrame) return false;
-  if (hasNonActionFraming(norm) && !hasExplicitFreshFrame) return false;
-
-  // Reject bare quotes where the only imperative verb lives inside quotation marks!
-  const unquoted = norm.replace(/["“][^"”]{4,}["”]|'[^']{4,}'|`[^`]{4,}`/g, ' ').replace(/\s+/g, ' ').trim();
-  const hasUnquotedFreshFrame = POST_CANCEL_EXPLICIT_FRESH_FRAME_RE.test(unquoted);
+  // Strip quoted / backtick-fenced spans first so directives or slash commands inside quotes never count.
+  const unquoted = norm.replace(/["“][^"”]{2,}["”]|'[^']{2,}'|`[^`]{2,}`/g, ' ').replace(/\s+/g, ' ').trim();
+  const hasUnquotedSlash = EXPLICIT_SLASH_CMD_RE.test(unquoted);
   const hasUnquotedImperative = AGENT_DIRECTED_IMPERATIVE_RE.test(unquoted);
-  if (!hasUnquotedFreshFrame && !hasUnquotedImperative) return false;
+  if (!hasUnquotedImperative && !hasUnquotedSlash) return false;
+
+  // For short non-slash inputs require at least 10 chars; explicit slash invocations (e.g. "/pdf-ingest") may be shorter.
+  if (!hasUnquotedSlash && norm.length < 10) return false;
+
+  // Fail closed on pure quotes, retrospectives, hypotheticals, educational queries, and observational mentions
+  // UNLESS the unquoted text ALSO carries an explicit turn-reversal override alongside the real directive.
+  const hasExplicitOverride = POST_CANCEL_EXPLICIT_FRESH_FRAME_RE.test(unquoted);
+  if (POST_CANCEL_NON_DIRECTIVE_LEAD_RE.test(unquoted) && !hasExplicitOverride) return false;
+  if (POST_CANCEL_NON_DIRECTIVE_BODY_RE.test(unquoted) && !hasExplicitOverride) return false;
+  if (hasNonActionFraming(norm) && !hasExplicitOverride) return false;
 
   // Require concrete substantive domain tokens so vague continuations ("Go ahead and run it",
   // "Please resume that", "Start fresh with it") ALWAYS fail closed!
-  const domainTokens = (norm.toLowerCase().match(/[a-z0-9][a-z0-9_-]{2,}/g) ?? [])
+  const domainTokens = (unquoted.toLowerCase().match(/[a-z0-9][a-z0-9_-]{2,}/g) ?? [])
     .filter((t) => !ANAPHORIC_RESUME_STOPWORDS.has(t));
   const hasResumeOrAnaphoricCue =
     POST_CANCEL_RESUMPTION_CUE_RE.test(unquoted)
     || isAnaphoricContinuationAttempt(norm)
     || isContextualAnaphoricFollowUp(norm);
-  const minTokens = hasResumeOrAnaphoricCue ? 4 : 2;
+  const minTokens = hasUnquotedSlash ? 1 : (hasResumeOrAnaphoricCue ? 4 : 2);
   return domainTokens.length >= minTokens;
 }
 
