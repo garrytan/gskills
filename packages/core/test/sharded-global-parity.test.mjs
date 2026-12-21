@@ -144,3 +144,157 @@ test('cross-shard global ranking parity + large-shard fast path (1x1200 vs 2x600
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('Round-1 regression: early topLimit truncation never drops eligible lower-ranked skills when top hits are preloaded/hidden', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gskills-a2-replenish-'));
+  const rt = runtime(tmp);
+  fs.writeFileSync(rt.paths.configFile, JSON.stringify({ embedding_disabled: true }), 'utf8');
+  const env = { GSKILLS_DISABLE_EMBEDDINGS: '1', GSKILLS_OFFLINE: '1' };
+  try {
+    const skills = [];
+    // 600 matching skills (> 512 fast-core threshold); first 120 score highest on "analytics telemetry"
+    // and will be marked preloaded; skill #121..#125 must still be surfaced via lossless replenishment!
+    for (let i = 0; i < 600; i++) {
+      const highTier = i < 120;
+      const targetTier = i >= 120 && i < 125;
+      skills.push({
+        id: `telemetry-skill-${String(i).padStart(3, '0')}`,
+        name: highTier ? `Analytics Telemetry Core ${i}` : targetTier ? `Analytics Telemetry Worker ${i}` : `Misc Utility ${i}`,
+        description: highTier
+          ? `analytics telemetry analytics telemetry pipeline diagnostics handler ${i}`
+          : targetTier
+            ? `analytics telemetry pipeline handler ${i}`
+            : `generic telemetry helper ${i}`,
+      });
+    }
+    const p = path.join(tmp, 'c600.json');
+    fs.writeFileSync(p, JSON.stringify(skills), 'utf8');
+    await buildSkillIndex({ catalog: 'c600', fromJson: p, harness: 'codex' }, { runtime: rt, env });
+
+    const preloadedTop120 = skills.slice(0, 120).map((s) => s.id);
+    const h = openCatalog(['c600'], { runtime: rt, offline: true, router: false, env });
+    try {
+      const r = await h.resolve(
+        { message: 'analytics telemetry pipeline diagnostics', harness: 'codex', top_k: 5, top_gate: 0 },
+        { applicabilityLayer: 'off', structuralDisambiguator: 'off', preloaded: preloadedTop120, env },
+      );
+      const ids = r.output.suggestions.map((s) => s.id);
+      assert.equal(ids.length, 5, `expected 5 replenished skills, got ${JSON.stringify(ids)}`);
+      assert.ok(ids.includes('telemetry-skill-120'), `expected telemetry-skill-120 in ${JSON.stringify(ids)}`);
+    } finally {
+      h.close();
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('Round-1 regression: asymmetric empty-body shards match monolithic 1xN positive-length BM25 averages identically', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gskills-a2-emptybody-'));
+  const rt = runtime(tmp);
+  fs.writeFileSync(rt.paths.configFile, JSON.stringify({ embedding_disabled: true }), 'utf8');
+  const env = { GSKILLS_DISABLE_EMBEDDINGS: '1', GSKILLS_OFFLINE: '1' };
+  try {
+    // Shard 0: 100 skills, only 1 has a long body (99 empty bodies).
+    // Shard 1: 100 skills, all 100 have short bodies.
+    const shard0 = [];
+    const shard1 = [];
+    for (let i = 0; i < 100; i++) {
+      shard0.push({
+        id: `asym-a-${String(i).padStart(3, '0')}`,
+        name: `Asymmetric Alpha ${i}`,
+        description: `alpha workflow orchestration tool ${i}`,
+        body: i === 0 ? 'kubernetes deployment manifest '.repeat(35) : '',
+      });
+      shard1.push({
+        id: `asym-b-${String(i).padStart(3, '0')}`,
+        name: `Asymmetric Beta ${i}`,
+        description: `beta workflow orchestration tool ${i}`,
+        body: `kubernetes deployment manifest short body ${i}`,
+      });
+    }
+    const all = [...shard0, ...shard1];
+    const pAll = path.join(tmp, 'all.json');
+    const p0 = path.join(tmp, 's0.json');
+    const p1 = path.join(tmp, 's1.json');
+    fs.writeFileSync(pAll, JSON.stringify(all), 'utf8');
+    fs.writeFileSync(p0, JSON.stringify(shard0), 'utf8');
+    fs.writeFileSync(p1, JSON.stringify(shard1), 'utf8');
+    await buildSkillIndex({ catalog: 'asym-mono', fromJson: pAll, harness: 'codex' }, { runtime: rt, env });
+    await buildSkillIndex({ catalog: 'asym-s0', fromJson: p0, harness: 'codex' }, { runtime: rt, env });
+    await buildSkillIndex({ catalog: 'asym-s1', fromJson: p1, harness: 'codex' }, { runtime: rt, env });
+
+    const hMono = openCatalog(['asym-mono'], { runtime: rt, offline: true, router: false, env });
+    const hShard = openCatalog(['asym-s0', 'asym-s1'], { runtime: rt, offline: true, router: false, env });
+    try {
+      const q = 'kubernetes deployment manifest workflow orchestration';
+      const r1 = await hMono.resolve({ message: q, harness: 'codex', top_k: 5, top_gate: 0 }, { applicabilityLayer: 'off', env });
+      const r2 = await hShard.resolve({ message: q, harness: 'codex', top_k: 5, top_gate: 0 }, { applicabilityLayer: 'off', env });
+      assert.deepEqual(r2.output.suggestions.map((s) => s.id), r1.output.suggestions.map((s) => s.id));
+      assert.deepEqual(r2.output.suggestions.map((s) => s.score), r1.output.suggestions.map((s) => s.score));
+    } finally {
+      hMono.close();
+      hShard.close();
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('Round-1 regression: >512 shard retains positive ngramSim <= NGRAM_FLOOR for lexical gate parity and honors deadlineMs during cold multi-shard scan', async () => {
+  const { IndexReader } = await import('../dist/resolver/index-format.js');
+  const { catalogFile } = await import('../dist/resolver/paths.js');
+  const { rankIndex } = await import('../dist/resolver/rank.js');
+  const { NGRAM_FLOOR } = await import('../dist/resolver/ngram.js');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gskills-a2-ngram-deadline-'));
+  const rt = runtime(tmp);
+  fs.writeFileSync(rt.paths.configFile, JSON.stringify({ embedding_disabled: true }), 'utf8');
+  const env = { GSKILLS_DISABLE_EMBEDDINGS: '1', GSKILLS_OFFLINE: '1' };
+  try {
+    const skills = [];
+    for (let i = 0; i < 600; i++) {
+      skills.push({
+        id: `ng-skill-${String(i).padStart(3, '0')}`,
+        name: i === 7 ? 'GraphQL Schema Validator' : `Background Worker ${i}`,
+        description: i === 7
+          ? 'Validate GraphQL schema syntax and inspect resolver federation mappings across local modules'
+          : `Generic background job runner number ${i} with unrelated payload tokens alpha${i} beta${i}`,
+      });
+    }
+    const p = path.join(tmp, 'ng600.json');
+    fs.writeFileSync(p, JSON.stringify(skills), 'utf8');
+    await buildSkillIndex({ catalog: 'ng600', fromJson: p, harness: 'codex' }, { runtime: rt, env });
+    const ix = IndexReader.open(catalogFile(rt.paths.stateRoot, 'ng600', 'index.bin'));
+    try {
+      // Partial query shares a few n-grams (0 < sim <= NGRAM_FLOOR) with doc 7
+      const res = rankIndex(ix, 'graphql notes about weather coffee music baking hiking travel photography gardening astronomy cooking', () => {});
+      const d7 = ix.docOfId('ng-skill-007');
+      const sim = res.ngramSimOf(d7);
+      assert.ok(sim > 0 && sim <= NGRAM_FLOOR, `expected 0 < ngramSim <= ${NGRAM_FLOOR} on >512 shard, got ${sim}`);
+    } finally {
+      ix.close();
+    }
+
+    // Cold multi-shard deadline check: expired deadlineMs must abort cleanly rather than hanging
+    const pA = path.join(tmp, 'dl-a.json');
+    const pB = path.join(tmp, 'dl-b.json');
+    fs.writeFileSync(pA, JSON.stringify(skills.slice(0, 300)), 'utf8');
+    fs.writeFileSync(pB, JSON.stringify(skills.slice(300)), 'utf8');
+    await buildSkillIndex({ catalog: 'dl-a', fromJson: pA, harness: 'codex' }, { runtime: rt, env });
+    await buildSkillIndex({ catalog: 'dl-b', fromJson: pB, harness: 'codex' }, { runtime: rt, env });
+    const h = openCatalog(['dl-a', 'dl-b'], { runtime: rt, offline: true, router: false, env });
+    try {
+      await assert.rejects(
+        () => h.resolve(
+          { message: 'validate graphql schema', harness: 'codex', top_k: 5 },
+          { applicabilityLayer: 'off', deadlineMs: 0, env },
+        ),
+        (err) => /deadline/i.test(String(err?.code ?? '')) || /deadline|timed? out/i.test(String(err?.message ?? err)),
+      );
+    } finally {
+      h.close();
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

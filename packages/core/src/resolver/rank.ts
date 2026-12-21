@@ -79,6 +79,10 @@ export interface RankResult {
   gateStats(doc: number): { directMatches: number; bodyOnly: boolean; nameHit: boolean; nameOrTrigger: boolean };
   /** Materialized n-gram cosine similarity for doc (0 on v3 or non-matching doc). */
   ngramSimOf(doc: number): number;
+  /** True when topLimit truncated positive-scoring candidates in this shard (eligible for uncapped replenishment). */
+  truncated?: boolean;
+  /** Ratio of the lowest retained candidate when truncated, used to test cross-shard competitiveness. */
+  cutoffRatio?: number;
 }
 
 const ACKS = new Set([
@@ -828,9 +832,9 @@ function scoreNgrams(ix: IndexReader, message: string, check: () => void, corpus
     const dn = dNorms[d]!;
     if (dn <= 0) continue;
     const sim = Math.fround((ngramDocDot[d]! * invQNorm) / dn);
-    if (sim > NGRAM_FLOOR) {
+    if (sim > 0) {
       simMap.set(d, sim);
-      boostedDocs.push(d);
+      if (sim > NGRAM_FLOOR) boostedDocs.push(d);
     }
   }
   return { simOf: (d: number) => simMap.get(d) ?? 0, boostedDocs };
@@ -1204,12 +1208,15 @@ function rankIndexLargeFast(
   const invIdfSum = idfSum > 0 ? 1 / idfSum : 0;
   const useRatio = ix.hasNgrams;
   const ranked: Ranked[] = [];
+  let truncated = false;
+  let cutoffRatio = 0;
 
   if (limit > 0) {
     // Maintain a min-heap of size `limit` on primary sort key (with exact tie-break cushion: retain all >= minKey)
     const heapKey = new Float64Array(limit);
     const heapDoc = new Uint32Array(limit);
     let hSize = 0;
+    let totalPositive = 0;
     const siftUp = (idx: number) => {
       let i = idx;
       while (i > 0) {
@@ -1239,6 +1246,7 @@ function rankIndexLargeFast(
       const sim = ngramRes ? ngramRes.simOf(d) : 0;
       const ngramBonus = sim > NGRAM_FLOOR ? hubNgramBonus(sim, ix.docParentPhraseCount[d]!) : 0;
       if (bestScore <= 0 && ngramBonus <= 0) continue;
+      totalPositive++;
       const bm25Ratio = denom > 0 ? bestScore * invDenom : 0;
       const ratio = bm25Ratio + ngramBonus;
       const fusedScore = denom > 0 ? ratio * denom : (bestScore > 0 ? bestScore : ratio);
@@ -1265,9 +1273,22 @@ function rankIndexLargeFast(
       const fusedScore = denom > 0 ? ratio * denom : (bestScore > 0 ? bestScore : ratio);
       const norm = idfSum > 0 ? fusedScore * invIdfSum : ratio;
       const key = useRatio ? ratio : norm;
-      if (key >= cutoff) {
+      if (key >= cutoff || nameHits.has(d)) {
         ranked.push({ doc: d, score: fusedScore, norm, ratio, bm25: bestScore, ngramSim: sim });
       }
+    }
+    const tie = byName(ix);
+    ranked.sort(useRatio ? (a, b) => b.ratio - a.ratio || tie(a, b) : (a, b) => b.norm - a.norm || tie(a, b));
+    if (ranked.length > limit) {
+      // Retain top `limit` plus any lower-ranked nameHits so explicit mention checks never miss a name hit
+      const tailNameHits = ranked.slice(limit).filter((x) => nameHits.has(x.doc));
+      cutoffRatio = ranked[limit - 1]!.ratio;
+      ranked.length = limit;
+      if (tailNameHits.length) ranked.push(...tailNameHits);
+      truncated = true;
+    } else if (totalPositive > ranked.length) {
+      cutoffRatio = ranked.length > 0 ? ranked[ranked.length - 1]!.ratio : 0;
+      truncated = true;
     }
   } else {
     for (let i = 0; i < touchedCount; i++) {
@@ -1282,18 +1303,16 @@ function rankIndexLargeFast(
       const norm = idfSum > 0 ? fusedScore * invIdfSum : ratio;
       ranked.push({ doc: d, score: fusedScore, norm, ratio, bm25: bestScore, ngramSim: sim });
     }
+    const tie = byName(ix);
+    ranked.sort(useRatio ? (a, b) => b.ratio - a.ratio || tie(a, b) : (a, b) => b.norm - a.norm || tie(a, b));
   }
-
-  const tie = byName(ix);
-  ranked.sort(useRatio ? (a, b) => b.ratio - a.ratio || tie(a, b) : (a, b) => b.norm - a.norm || tie(a, b));
-  if (limit > 0 && ranked.length > limit) ranked.length = limit;
 
   const defaultCoreWin: WinSpec = { mode: 'core', useCore: true, trigQis: [], routeQis: [], rdQis: [], rbQis: [] };
   const fieldCache = new Map<number, { fields: Record<string, string[]>; strong: boolean }>();
   const gateCache = new Map<number, { directMatches: number; bodyOnly: boolean; nameHit: boolean; nameOrTrigger: boolean }>();
 
   return {
-    ranked, idfSum, nDirect, nameHits,
+    ranked, idfSum, nDirect, nameHits, truncated, cutoffRatio,
     matchedFields(doc: number) {
       let res = fieldCache.get(doc);
       if (!res) {

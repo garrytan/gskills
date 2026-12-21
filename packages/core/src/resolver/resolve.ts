@@ -778,43 +778,70 @@ interface MultiShardGlobalCacheEntry {
 const MULTI_SHARD_CACHE = new Map<string, MultiShardGlobalCacheEntry>();
 const MULTI_SHARD_CACHE_MAX = 8;
 
-function getOrComputeMultiShardStats(loaded: readonly OpenedCatalog[], totalN: number, ngramTotalN: number): MultiShardGlobalCacheEntry {
+function getOrComputeMultiShardStats(
+  loaded: readonly OpenedCatalog[],
+  totalN: number,
+  ngramTotalN: number,
+  check: () => void,
+): MultiShardGlobalCacheEntry {
   const shardKeyOf = (l: OpenedCatalog) => `${l.name}:${l.receipt.catalog.catalog_hash}:${l.ix.n}`;
   const cacheKey = loaded.map(shardKeyOf).join('|');
   const hit = MULTI_SHARD_CACHE.get(cacheKey);
   if (hit) return hit;
 
-  // 1. Exact global core field-length mean (weighted by each shard's doc count)
+  check();
+
+  // 1. Exact global core field-length mean over positive lengths only (bit-exact match with encodeIndex()).
   const avg = new Float64Array(3);
   if (totalN > 0) {
+    const coreSum = new Float64Array(3);
+    const coreCount = new Uint32Array(3);
+    for (const l of loaded) {
+      const lens = l.ix.lens;
+      const n = l.ix.n;
+      for (let d = 0; d < n; d++) {
+        if ((d & 4095) === 0) check();
+        const base = d * 3;
+        const l0 = lens[base]!;
+        const l1 = lens[base + 1]!;
+        const l2 = lens[base + 2]!;
+        if (l0 > 0) { coreSum[0] = coreSum[0]! + l0; coreCount[0] = coreCount[0]! + 1; }
+        if (l1 > 0) { coreSum[1] = coreSum[1]! + l1; coreCount[1] = coreCount[1]! + 1; }
+        if (l2 > 0) { coreSum[2] = coreSum[2]! + l2; coreCount[2] = coreCount[2]! + 1; }
+      }
+    }
     for (let f = 0; f < 3; f++) {
-      let sum = 0;
-      for (const l of loaded) sum += l.ix.n * l.ix.avg[f]!;
-      avg[f] = Math.max(1e-9, sum / totalN);
+      avg[f] = Math.max(1e-9, coreCount[f]! > 0 ? coreSum[f]! / coreCount[f]! : 0);
     }
   } else {
     avg[0] = 1; avg[1] = 1; avg[2] = 1;
   }
 
-  // 2. Exact global child-ref field-length mean (weighted by each shard's ref count)
+  // 2. Exact global child-ref field-length mean over positive lengths only (matches encodeIndex()).
   const refAvg = new Float64Array(2);
-  let totalRefs = 0;
-  for (const l of loaded) totalRefs += l.ix.refCount;
-  if (totalRefs > 0) {
-    for (let f = 0; f < 2; f++) {
-      let sum = 0;
-      for (const l of loaded) sum += l.ix.refCount * l.ix.refAvg[f]!;
-      refAvg[f] = Math.max(1e-9, sum / totalRefs);
+  const refSum = new Float64Array(2);
+  const refPosCount = new Uint32Array(2);
+  for (const l of loaded) {
+    const rLens = l.ix.refLens;
+    const nRefs = rLens.length >>> 1;
+    for (let r = 0; r < nRefs; r++) {
+      if ((r & 4095) === 0) check();
+      const r0 = rLens[r * 2]!;
+      const r1 = rLens[r * 2 + 1]!;
+      if (r0 > 0) { refSum[0] = refSum[0]! + r0; refPosCount[0] = refPosCount[0]! + 1; }
+      if (r1 > 0) { refSum[1] = refSum[1]! + r1; refPosCount[1] = refPosCount[1]! + 1; }
     }
-  } else {
-    refAvg[0] = 1; refAvg[1] = 1;
+  }
+  for (let f = 0; f < 2; f++) {
+    refAvg[f] = Math.max(1e-9, refPosCount[f]! > 0 ? refSum[f]! / refPosCount[f]! : 0);
   }
 
-  // 3. Exact global n-gram bucket IDF + exact per-doc global L2 norm across all loaded shards
+  // 3. Exact global n-gram bucket IDF + exact per-doc global L2 norm across all loaded shards (polling check() in bounded batches).
   const globalNgramBucketIdf = new Float64Array(NGRAM_BUCKETS);
   const globalNgramNormBySha = new Map<string, Float32Array>();
   if (ngramTotalN > 0) {
     for (let b = 0; b < NGRAM_BUCKETS; b++) {
+      if ((b & 255) === 0) check();
       let df = 0;
       for (const l of loaded) if (l.ix.hasNgrams) df += l.ix.ngramDf(b);
       globalNgramBucketIdf[b] = ngramBucketIdf(df, ngramTotalN);
@@ -826,6 +853,7 @@ function getOrComputeMultiShardStats(loaded: readonly OpenedCatalog[], totalN: n
       const docMem = l.ix._ngramDocMem;
       const tfMem = l.ix._ngramTfMem;
       for (let b = 0; b < NGRAM_BUCKETS; b++) {
+        if ((b & 63) === 0) check();
         const a = off[b]!;
         const end = off[b + 1]!;
         if (end <= a) continue;
@@ -833,12 +861,14 @@ function getOrComputeMultiShardStats(loaded: readonly OpenedCatalog[], totalN: n
         const gIdfSq = gIdf * gIdf;
         if (docMem !== null && tfMem !== null) {
           for (let k = a; k < end; k++) {
+            if (((k - a) & 4095) === 4095) check();
             const d = docMem[k]!;
             normSq[d] = normSq[d]! + tfMem[k]! * gIdfSq;
           }
         } else {
           const { docs, tfs } = l.ix._ngramPostingsView(b);
           for (let k = 0; k < docs.length; k++) {
+            if ((k & 4095) === 4095) check();
             const d = docs[k]!;
             normSq[d] = normSq[d]! + tfs[k]! * gIdfSq;
           }
@@ -850,13 +880,14 @@ function getOrComputeMultiShardStats(loaded: readonly OpenedCatalog[], totalN: n
     }
   }
 
-  // 4. Exact global phraseIdf per shard (using global df across all loaded shards so evalPhrase matches 1xN identically)
+  // 4. Exact global phraseIdf per shard (using global df across all loaded shards, polling check() in bounded batches).
   const globalPhraseIdfBySha = new Map<string, Float64Array>();
   if (totalN > 0 && loaded.some((l) => l.ix.phraseIdf.length > 0)) {
     const globalDfMap = new Map<string, number>();
     for (const l of loaded) {
       const nt = l.ix.header.n_terms;
       for (let ti = 0; ti < nt; ti++) {
+        if ((ti & 1023) === 0) check();
         const term = l.ix.termAt(ti);
         globalDfMap.set(term, (globalDfMap.get(term) ?? 0) + l.ix.df(ti));
       }
@@ -867,6 +898,7 @@ function getOrComputeMultiShardStats(loaded: readonly OpenedCatalog[], totalN: n
       const gPhrase = new Float64Array(np);
       const nt = l.ix.header.n_terms;
       for (let ti = 0; ti < nt; ti++) {
+        if ((ti & 1023) === 0) check();
         const pIds = l.ix._phrasePostingsView(ti);
         if (pIds.length === 0) continue;
         const gDf = globalDfMap.get(l.ix.termAt(ti)) ?? l.ix.df(ti);
@@ -1793,8 +1825,8 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     }
 
     const ngramTotalN = loaded.reduce((n, l) => n + (l.ix.hasNgrams ? l.ix.n : 0), 0);
-    const multiStats = loaded.length > 1 ? getOrComputeMultiShardStats(loaded, total, ngramTotalN) : null;
-    const shardTopLimit = input.explain_skill
+    const multiStats = loaded.length > 1 ? getOrComputeMultiShardStats(loaded, total, ngramTotalN, check) : null;
+    const shardTopLimit = opts.explainTarget !== undefined
       ? undefined
       : Math.max(64, (kEff + input.exclude.length + 16) * 4);
     const corpus: CorpusStats = {
@@ -1856,6 +1888,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       const thr = (V4_GATE_BASE + V4_GATE_CATALOG_SLOPE * Math.log(Math.max(1, total / V4_GATE_CATALOG_REF)) + lenTerm) * scale;
       return ratio + V4_GATE_NGRAM_WEIGHT * ngramSim >= thr;
     };
+    const uncappedCorpus: CorpusStats = { ...corpus, topLimit: undefined };
     const rankText = (text: string, precomputed?: { terms: QueryTerm[]; intentText: string }): RankResult[] =>
       loaded.map(l => { const r = rankIndex(l.ix, text, check, corpus, precomputed); check(); return r; });
     const hasNgramQualifying = (rs: readonly RankResult[]): boolean => rs.some((r, c) =>
@@ -1866,11 +1899,27 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         return passesLexicalGate(c, x.ratio, x.ngramSim, r.nDirect, gs.directMatches, gs.bodyOnly, gs.nameHit);
       }),
     );
-    let ranks = negatedAll
-      ? rankText('', { terms: [], intentText: '' })
-      : rankText(positiveMessage, positiveQuery);
+    let activeRankText = negatedAll ? '' : positiveMessage;
+    let activeRankQuery: { terms: QueryTerm[]; intentText: string } | undefined = negatedAll
+      ? { terms: [], intentText: '' }
+      : positiveQuery;
+    let ranks = rankText(activeRankText, activeRankQuery);
+    const replenishTruncatedShards = (shardIndices?: readonly number[]): boolean => {
+      let didReplenish = false;
+      const targets = shardIndices ?? ranks.map((r, i) => (r.truncated ? i : -1)).filter((i) => i >= 0);
+      for (const c of targets) {
+        if (!ranks[c]?.truncated) continue;
+        ranks[c] = rankIndex(loaded[c]!.ix, activeRankText, check, uncappedCorpus, activeRankQuery);
+        check();
+        didReplenish = true;
+      }
+      return didReplenish;
+    };
     let fallbackPrevProhibited = '';
     let fallbackPrevPositive = '';
+    if (!negatedAll && !blockPrevMessage && ranks.every(r => r.idfSum === 0) && !hasNgramQualifying(ranks) && input.previous_user_message?.trim()) {
+      if (ranks.some(r => r.truncated)) replenishTruncatedShards();
+    }
     if (!negatedAll && !blockPrevMessage && ranks.every(r => r.idfSum === 0) && !hasNgramQualifying(ranks) && input.previous_user_message?.trim()) {
       const { text: prevPositive, prohibited: prevProhibited } = stripNegatedClausesDetailed(input.previous_user_message);
       const prevQuery = queryTermsWithIntent(prevPositive);
@@ -1878,6 +1927,8 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         && prevQuery.terms.length === 0
         && !/[$@\/][\p{L}\p{N}]/u.test(prevPositive);
       if (!prevNegatedAll) {
+        activeRankText = prevPositive;
+        activeRankQuery = prevQuery;
         ranks = rankText(prevPositive, prevQuery);
         fallbackPrevProhibited = prevProhibited;
         fallbackPrevPositive = prevPositive;
@@ -1992,6 +2043,10 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       else {
         await awaitVectors();
         selectPickerShortlist(loaded, ranks, cos, others, excluded, isShadowed, isSuppressedDoc, offer, () => offered.size, check);
+        if (offered.size < PICKER_SHORTLIST && ranks.some(r => r.truncated)) {
+          replenishTruncatedShards();
+          selectPickerShortlist(loaded, ranks, cos, others, excluded, isShadowed, isSuppressedDoc, offer, () => offered.size, check);
+        }
       }
       const skills: PickerSkill[] = [...offered].map(([id, { c, doc }]) => {
         const m = metaOf(c, doc);
@@ -2381,6 +2436,9 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       );
     };
 
+    if (ranks.some(r => r.truncated) && ranks.every(r => r.idfSum === 0) && !hasNgramQualifying(ranks)) {
+      replenishTruncatedShards();
+    }
     const noLexOrNgram = ranks.every(r => r.idfSum === 0) && !hasNgramQualifying(ranks);
     if (!pick && noLexOrNgram && !nearHit && exactDocs.every(d => d.length === 0) && rescueByDoc.size === 0) {
       return finishNoMatch(Math.max(0, budget - state.spent));
@@ -2531,6 +2589,24 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     if (pick && window.length === 0 && pick.ids.length === 0) return finish({ ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match' }, { tokens: 0, suggested: [], resuggested: [] });
     const hasVectors = cos.some(Boolean);
     if (!pick && window.length < kEff) {
+      if (hasVectors && ranks.some(r => r.truncated)) replenishTruncatedShards();
+      const baseWindowSnapshot = [...window];
+      const baseSeenSnapshot = new Set(seen);
+      const baseVetoesLen = vetoes.length;
+      const baseVetoKeys = new Set(vetoByDoc.keys());
+      const baseFmKeys = new Set(fmByDoc.keys());
+      const baseHadVeto = hadGatePassingVeto;
+      for (let pass = 0; pass < 2; pass++) {
+        if (pass === 1) {
+          window.length = 0;
+          window.push(...baseWindowSnapshot);
+          seen.clear();
+          for (const s of baseSeenSnapshot) seen.add(s);
+          vetoes.length = baseVetoesLen;
+          for (const k of [...vetoByDoc.keys()]) if (!baseVetoKeys.has(k)) vetoByDoc.delete(k);
+          for (const k of [...fmByDoc.keys()]) if (!baseFmKeys.has(k)) fmByDoc.delete(k);
+          hadGatePassingVeto = baseHadVeto;
+        }
       let mergeChecked = 0;
       interface LexEntry { c: number; doc: number; score: number; ratio: number; id: string; name: string; rescued?: boolean }
       const lexEntries: LexEntry[] = [];
@@ -2635,6 +2711,16 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           if (!checkApplicabilityForItem(item)) continue;
           admit({ c: item.c, doc: item.doc, score: item.score, ratio: item.ratio, id: item.id, explicit: false, ...(item.rescued ? { rescued: true } : {}) });
         }
+      }
+      if (pass === 0 && !hasVectors && ranks.some(r => r.truncated)) {
+        const nonExplicit = window.filter(x => !x.explicit);
+        const minNonExplicitRatio = nonExplicit.length > 0 ? Math.min(...nonExplicit.map(x => x.ratio)) : Infinity;
+        const competitive = ranks
+          .map((r, c) => (r.truncated && (window.length < kEff || (r.cutoffRatio ?? 0) >= minNonExplicitRatio - 1e-9) ? c : -1))
+          .filter((c) => c >= 0);
+        if (competitive.length > 0 && replenishTruncatedShards(competitive)) continue;
+      }
+      break;
       }
     }
     const explicitConfirmedSet = opts.confirmedSkills?.length
