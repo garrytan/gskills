@@ -187,7 +187,7 @@ const asksToAcquire = (clause: string): boolean => {
   const before = clause.slice(0, m.index + (/^to\b/i.test(m[0]) ? 3 : 0));
   if (DECIDED_RE.test(before.replace(/to\s$/i, ''))) return false;
   // "which lens to buy" and "the best lens to buy" carry their own object, so look at what comes before them.
-  const question = QUESTION_TAIL_RE.exec(before);
+  const question = /^to\b/i.test(m[0]) ? QUESTION_TAIL_RE.exec(before) : null;
   if (!contentWords(question ? before.slice(0, question.index) : before).length) return true;
   const after = clause.slice(m.index + m[0].length);
   const wants = WANTS_TO_RE.exec(`${before.trimEnd()} `);

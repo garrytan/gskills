@@ -434,6 +434,7 @@ test('red: a purchase counts only when the clause itself asks for it', () => {
     'My launch copy on how to buy a server is vague',
     'Which tier should the photos for the server we decided to buy go in?',
     'The output got cut off so I can decide whether to buy a server',
+    'Which meetings should I cut next week about buying a new server?',
   ]) assert.notEqual(act(work), 'acquire', work);
   for (const purchase of [
     'For my camping trip I want to buy a folding chair', 'Recommend a folding chair to buy', 'Can you help me pick out a folding chair to purchase?', 'What is the best folding chair to buy for camping?', 'I need advice about the best folding chair to buy', "I'm thinking about buying a folding chair",
