@@ -22,23 +22,17 @@ This runs every public check and rebuilds the manifest from the tree you run it 
 
 ## Publish one
 
-A release is two tags in the gskills repository: the release tag (`v1.1.0`) on the release commit, and `manifest/v1.1.0`, which points at the manifest's bytes (a git blob). The manifest names the release commit, so it can't be stored inside that commit.
-
-The release commit is not a commit on `main`. It is one `main` commit's files without the raw benchmark rows (`bench/results/**/rows-*.jsonl`), which stay on `main`. An install downloads every file of a release, and `v1.0.2` and older can't read a release of 512 MiB or more. The commit's first parent is that `main` commit, which its `Release-Source` line also names. The previous release is a second parent when `main` doesn't already contain it. Releases up to `v1.0.2` were tagged on `main` itself.
-
-[`.github/workflows/release-train.yml`](../.github/workflows/release-train.yml) does all of this. Its `release_version` input picks the version; without it, the next patch is cut. To build the same release yourself:
+A release is two tags in the gskills repository: the release tag (`v1.0.0`) on the release commit, and `manifest/v1.0.0`, which points at the manifest's bytes (a git blob). The manifest names the release commit, so it can't be stored inside that commit:
 
 ```bash
-release="$(node tools/release/release-commit.mjs build --source <main commit> --previous stable)"
-node tools/release/release-commit.mjs verify "$release"
-git checkout --detach "$release"
-node tools/release/manifest.mjs build --tag v1.1.0 --out dist/
-node tools/release/upgrade-check.mjs --from v1.0.2 --from stable --tag v1.1.0 --manifest dist/gskills-manifest.json
+git tag -a v1.0.0 -m v1.0.0
+node tools/release/manifest.mjs build --tag v1.0.0 --out dist/
+git tag manifest/v1.0.0 "$(git hash-object -w dist/gskills-manifest.json)"
+git push origin v1.0.0 manifest/v1.0.0
+sha256sum dist/gskills-manifest.json
 ```
 
-`verify` rebuilds the commit from `main` and fails when anything but those rows differs, or when the release is over 400 MiB. `upgrade-check` needs Bun, Claude Code and Codex on your PATH. It installs the older releases in temporary homes, edits their skills, sets opt-outs and updates them to this one. It fails on a refused update, a lost edit or a changed opt-out. It also stops an update part way and finishes it with a second `gskills sync`.
-
-Put the commit and the manifest's sha256 in the release notes. Then `install.mjs --release v1.1.0 --expect-commit <commit> --expect-manifest <sha256>` installs exactly that release (see [Install a named release](install.md#install-a-named-release)). The `stable` tag marks the release `gskills updates` compares an install with.
+Put the commit and that sha256 in the release notes. Then `install.mjs --release v1.0.0 --expect-commit <commit> --expect-manifest <sha256>` installs exactly that release (see [Install a named release](install.md#install-a-named-release)). The `stable` tag marks the release `gskills updates` compares an install with.
 
 ## gskills_check_manifest_stale
 
@@ -54,7 +48,7 @@ The manifest does not describe this tree: a file was added, removed, changed or 
 | `commit`, `tag` | The commit and tag the release was built from, or null when not recorded. |
 | `requires.gbrain` | The optional linked GBrain version floor and tag used when linking GBrain or running `--require-gbrain` frontmatter checks. Standalone installs of the 138 `brain_mode: "none"` and `brain_mode: "optional"` skills do not require GBrain. |
 | `installer_min` | The oldest installer format an installer must support to install this release: `1` (base), `2` (adds `guard.json`), `3` (adds `brain-modes.json` for standalone vs. linked-GBrain selection), or `4` (isolates co-located `skills/<name>/evals/` from installed copies, `distribution_digest`, and `payload_digest` while keeping it in `files` and `evaluated_digest`). Releases without `skills/*/evals/` remain format **3** (or lower) byte for byte. The current installer supports format **4**. An older installer refuses a newer release with `GSKILLS_RELEASE_INCOMPATIBLE` and asks you to update your checkout. |
-| `payload_digest` | One digest over what an install copies from the release: `skills/` (excluding non-distributed `skills/<name>/evals/`), `sets.json`, `levels.json`, `gskills.json`, `guard.json` and `brain-modes.json`. This list never changes: `v1.0.2` and older work the digest out themselves and refuse a release whose value differs. `opt-in-sets.json` is copied too, and the installer checks it against its entry in `files`. |
+| `payload_digest` | One digest over what an install copies from the release: `skills/` (excluding non-distributed `skills/<name>/evals/`), `sets.json`, `levels.json`, `gskills.json`, `guard.json` and `brain-modes.json`. |
 | `runtime_digest` | One digest over the installer and what it runs: `install.mjs`, `bin/`, `hooks/`, `lib/` and `config/`. |
 | `sets` | Each set with its description and its skills. |
 | `skills` | Each skill with its set, its version, a distribution digest and an evaluated-input digest. |

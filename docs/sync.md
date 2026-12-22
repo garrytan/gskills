@@ -97,7 +97,7 @@ When `pending_queue` has unresolved clashes, failed syncs, or stale schedules, `
 
 ## Release train & safety controls
 
-- `.github/workflows/release-train.yml` verifies green `main` daily, cuts a manifest-verified `vX.Y.Z` tag + `manifest/vX.Y.Z` blob on a [release commit](release-manifest.md#publish-one) (the next patch, or its `release_version` input), auto-promotes `refs/tags/stable` when `runtime_digest` is unchanged, and routes runtime-changing releases through the approval-gated `release-train-runtime` GitHub Environment.
+- `.github/workflows/release-train.yml` verifies green `main` daily, cuts a manifest-verified `vX.Y.Z` tag + `manifest/vX.Y.Z` blob (the next patch, or its `release_version` input), auto-promotes `refs/tags/stable` when `runtime_digest` is unchanged, and routes runtime-changing releases through the approval-gated `release-train-runtime` GitHub Environment.
 - Kill switches: create `~/.gskills/sync/disabled` to pause all scheduled background runs immediately (interactive shells also honor `GSKILLS_AUTO_UPDATE=off` and `GSKILLS_UPDATE_CHECK=off`, or run `gskills sync schedule off` to remove the OS trigger).
 - OpenClaw index freeze: `gskills sync config --openclaw-index skip`, `--no-openclaw-index`, or creating `~/.gskills/sync/freeze-openclaw-index`.
 

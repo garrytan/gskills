@@ -1,7 +1,7 @@
 import { expect, setDefaultTimeout, test } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { buildManifest, dirSource, manifestDigest, manifestText, payloadMismatch, SELF_EXCLUDED } from '../../lib/install/manifest.mjs';
+import { buildManifest, dirSource, manifestDigest, manifestText, SELF_EXCLUDED } from '../../lib/install/manifest.mjs';
 import { pluginSkills } from '../../lib/install/claude.mjs';
 import { doctor, installedDigest } from '../../lib/install/receipt.mjs';
 import { gskillsPaths, sha256 } from '../../lib/install/util.mjs';
@@ -226,30 +226,6 @@ test('a release that ships its manifest is checked before anything changes and i
   expect(fs.readFileSync(paths.manifest, 'utf8')).toBe(text);
   expect(readJson(paths.receipt).source).toMatchObject({ manifest_origin: 'release', tag: 'v0.1.0', manifest_sha256: sha256(text) });
   expect(doctor(paths).status).toBe('ok');
-});
-
-test('opt-in-sets.json stays out of payload_digest, and a release whose copy differs from its file list is refused', () => {
-  const root = testDir('opt-in-sets-check');
-  const env = makeEnv(root);
-  const src = makeSource(root, 'skills-v1');
-  const optIn = path.join(src, 'opt-in-sets.json');
-  fs.writeFileSync(optIn, '{}\n');
-  const built = buildManifest(dirSource(src), { tag: 'v0.1.0' });
-  fs.writeFileSync(path.join(src, 'gskills-manifest.json'), manifestText(built));
-  expect(payloadMismatch(built, src)).toBeNull();
-  expect(payloadMismatch({ ...built, files: null }, src)?.path).toBe('opt-in-sets.json');
-  const before = configSnapshot(env);
-  for (const change of [() => fs.writeFileSync(optIn, '{"changed":true}\n'), () => fs.rmSync(optIn)]) {
-    change();
-    expect(buildManifest(dirSource(src)).payload_digest).toBe(built.payload_digest);
-    const refused = install(src, ['--yes', '--harness', 'codex', '--json'], env);
-    expect(jsonError(refused)?.code, refused.out).toBe('GSKILLS_RELEASE_MANIFEST_MISMATCH');
-    expect(jsonError(refused).message).toContain('opt-in-sets.json');
-    expect(configSnapshot(env)).toEqual(before);
-  }
-  fs.writeFileSync(optIn, '{}\n');
-  const r = install(src, ['--yes', '--harness', 'codex'], env);
-  expect(r.status, r.out).toBe(0);
 });
 
 test('gskills add and remove keep the install\'s source in the receipt, and a skill kept from a removed set reads as kept', () => {

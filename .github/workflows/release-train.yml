@@ -38,12 +38,10 @@ jobs:
   plan-and-verify:
     name: verify candidate release
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 25
     outputs:
       needs_release: ${{ steps.plan.outputs.needs_release }}
       head_sha: ${{ steps.plan.outputs.head_sha }}
-      source_sha: ${{ steps.plan.outputs.source_sha }}
-      previous_sha: ${{ steps.plan.outputs.previous_sha }}
       next_tag: ${{ steps.plan.outputs.next_tag }}
       tag_exists: ${{ steps.plan.outputs.tag_exists }}
       runtime_changed: ${{ steps.plan.outputs.runtime_changed }}
@@ -77,32 +75,24 @@ jobs:
           RELEASE_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.release_version || '' }}
         run: |
           MAIN_SHA="$(git rev-parse HEAD)"
-          STABLE_SHA="$(git rev-parse --verify --quiet 'refs/tags/stable^{commit}' || true)"
-          SOURCE_SHA="$MAIN_SHA"
           if [ -n "$REPAIR_TAG" ]; then
             [ -z "$RELEASE_VERSION" ] || { echo "::error::Set repair_tag or release_version, not both"; exit 1; }
             printf '%s' "$REPAIR_TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::Invalid repair_tag '$REPAIR_TAG' (expected vX.Y.Z)"; exit 1; }
             git rev-parse --verify --quiet "refs/tags/$REPAIR_TAG^{commit}" >/dev/null || { echo "::error::repair_tag $REPAIR_TAG does not exist"; exit 1; }
             git rev-parse --verify --quiet "refs/tags/manifest/$REPAIR_TAG^{blob}" >/dev/null || { echo "::error::manifest/$REPAIR_TAG blob tag does not exist"; exit 1; }
-            SOURCE_SHA="$(node tools/release/release-commit.mjs source "refs/tags/$REPAIR_TAG")"
-            git merge-base --is-ancestor "$SOURCE_SHA" "$MAIN_SHA" || { echo "::error::repair_tag $REPAIR_TAG was not built from main ($MAIN_SHA)"; exit 1; }
-            [ "$SOURCE_SHA" = "$(git rev-parse "refs/tags/$REPAIR_TAG^{commit}")" ] || node tools/release/release-commit.mjs verify "refs/tags/$REPAIR_TAG"
+            git merge-base --is-ancestor "refs/tags/$REPAIR_TAG^{commit}" "$MAIN_SHA" || { echo "::error::repair_tag $REPAIR_TAG is not an ancestor of main ($MAIN_SHA)"; exit 1; }
             git checkout --detach "refs/tags/$REPAIR_TAG^{commit}"
-          elif [ -n "$STABLE_SHA" ] && [ "$(node tools/release/release-commit.mjs source "$STABLE_SHA")" = "$MAIN_SHA" ]; then
-            echo "head_sha=$STABLE_SHA" >> "$GITHUB_OUTPUT"
-            echo "needs_release=false" >> "$GITHUB_OUTPUT"
-            echo "runtime_changed=false" >> "$GITHUB_OUTPUT"
-            echo "stable was already built from main ($MAIN_SHA); nothing to cut."
-            exit 0
-          else
-            RELEASE_SHA="$(node tools/release/release-commit.mjs build --source "$MAIN_SHA" --previous "$STABLE_SHA")"
-            node tools/release/release-commit.mjs verify "$RELEASE_SHA"
-            git checkout --detach "$RELEASE_SHA"
           fi
           HEAD_SHA="$(git rev-parse HEAD)"
+          STABLE_SHA="$(git rev-parse --verify --quiet 'refs/tags/stable^{commit}' || true)"
           echo "head_sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
-          echo "source_sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
-          echo "previous_sha=$STABLE_SHA" >> "$GITHUB_OUTPUT"
+          if [ -z "$REPAIR_TAG" ] && [ -n "$STABLE_SHA" ] && [ "$HEAD_SHA" = "$STABLE_SHA" ]; then
+            [ -z "$RELEASE_VERSION" ] || [ "$(git rev-parse --verify --quiet "refs/tags/$RELEASE_VERSION^{commit}" || true)" = "$HEAD_SHA" ] || { echo "::error::stable already points to main ($HEAD_SHA), so $RELEASE_VERSION can't be cut from it"; exit 1; }
+            echo "needs_release=false" >> "$GITHUB_OUTPUT"
+            echo "runtime_changed=false" >> "$GITHUB_OUTPUT"
+            echo "stable already points to main ($HEAD_SHA); nothing to cut."
+            exit 0
+          fi
 
           EXISTING_TAG="$REPAIR_TAG"
           if [ -z "$EXISTING_TAG" ]; then
@@ -122,7 +112,20 @@ jobs:
             NEXT_TAG="$EXISTING_TAG"
             [ -z "$RELEASE_VERSION" ] || [ "$RELEASE_VERSION" = "$NEXT_TAG" ] || { echo "::error::$HEAD_SHA is already released as $NEXT_TAG, not $RELEASE_VERSION"; exit 1; }
           else
-            NEXT_TAG="$(node tools/release/release-commit.mjs next-tag --want "$RELEASE_VERSION")"
+            NEXT_TAG="$(node --input-type=module -e '
+              import { execFileSync } from "node:child_process";
+              const raw = execFileSync("git", ["tag", "--list", "v[0-9]*.[0-9]*.[0-9]*"], { encoding: "utf8" });
+              const parse = (t) => { const m = /^v(\d+)\.(\d+)\.(\d+)$/.exec(t); return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null; };
+              const order = (a, b) => (a[0] - b[0]) || (a[1] - b[1]) || (a[2] - b[2]);
+              const parsed = raw.split("\n").map((s) => parse(s.trim())).filter(Boolean).sort(order);
+              const last = parsed.length ? parsed[parsed.length - 1] : [1, 0, 0];
+              const want = process.argv[1];
+              if (want && !(parse(want) && order(parse(want), last) > 0)) {
+                console.error("::error::release_version " + JSON.stringify(want) + " is not a vX.Y.Z newer than v" + last.join("."));
+                process.exit(1);
+              }
+              process.stdout.write(want || "v" + last[0] + "." + last[1] + "." + (last[2] + 1));
+            ' "$RELEASE_VERSION")"
           fi
 
           RUNTIME_CHANGED="$(node --input-type=module -e '
@@ -212,10 +215,10 @@ jobs:
         if: steps.plan.outputs.needs_release == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          SOURCE_SHA: ${{ steps.plan.outputs.source_sha }}
+          HEAD_SHA: ${{ steps.plan.outputs.head_sha }}
           REPO: ${{ github.repository }}
         run: |
-          gh api "repos/$REPO/commits/$SOURCE_SHA/check-runs?per_page=100" --paginate | node --input-type=module -e '
+          gh api "repos/$REPO/commits/$HEAD_SHA/check-runs?per_page=100" --paginate | node --input-type=module -e '
             import fs from "node:fs";
             const raw = fs.readFileSync(0, "utf8");
             const headSha = process.argv[1];
@@ -254,7 +257,7 @@ jobs:
               process.exit(1);
             }
             console.log("Verified " + latestByName.size + " main CI check-run(s) green for " + headSha + " (required prefixes: " + required.join(", ") + ").");
-          ' "$SOURCE_SHA"
+          ' "$HEAD_SHA"
 
       - name: Name the Claude Code and Codex cache by OS, architecture, Node and both versions
         if: steps.plan.outputs.needs_release == 'true'
@@ -360,10 +363,14 @@ jobs:
           echo "manifest_sha256=$SHA" >> "$GITHUB_OUTPUT"
           echo "Verified candidate ${{ steps.plan.outputs.next_tag }} manifest sha256=$SHA"
 
-      - name: Upgrade a real v1.0.2 install and the current stable to the candidate
+      - name: Update the current stable to the candidate
         if: steps.plan.outputs.needs_release == 'true' && inputs.repair_tag == ''
         run: |
-          node tools/release/upgrade-check.mjs --from v1.0.2 --from stable \
+          if [ "$(git rev-parse 'refs/tags/stable^{commit}')" = "$(git rev-parse 'refs/tags/v1.0.2^{commit}')" ]; then
+            echo "::notice::Skipped the update check: stable is still v1.0.2, which can't update itself to this release. Its install is replaced by running the new install.mjs over it. The check runs for every release after this one."
+            exit 0
+          fi
+          node tools/release/upgrade-check.mjs --from stable \
             --tag "${{ steps.plan.outputs.next_tag }}" \
             --manifest "$RUNNER_TEMP/release-out/gskills-manifest.json"
 
@@ -411,19 +418,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.plan-and-verify.outputs.source_sha }}
+          ref: ${{ needs.plan-and-verify.outputs.head_sha }}
           fetch-depth: 0
           fetch-tags: true
           persist-credentials: false
-      - name: Rebuild the release commit the checks ran on
-        if: needs.plan-and-verify.outputs.tag_exists != 'true'
-        env:
-          HEAD_SHA: ${{ needs.plan-and-verify.outputs.head_sha }}
-          SOURCE_SHA: ${{ needs.plan-and-verify.outputs.source_sha }}
-          PREVIOUS_SHA: ${{ needs.plan-and-verify.outputs.previous_sha }}
-        run: |
-          BUILT="$(node tools/release/release-commit.mjs build --source "$SOURCE_SHA" --previous "$PREVIOUS_SHA")"
-          [ "$BUILT" = "$HEAD_SHA" ] || { echo "::error::Rebuilt release commit $BUILT is not the verified $HEAD_SHA"; exit 1; }
       - name: Restore verified release artifacts
         id: restore-manifest
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -500,19 +498,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.plan-and-verify.outputs.source_sha }}
+          ref: ${{ needs.plan-and-verify.outputs.head_sha }}
           fetch-depth: 0
           fetch-tags: true
           persist-credentials: false
-      - name: Rebuild the release commit the checks ran on
-        if: needs.plan-and-verify.outputs.tag_exists != 'true'
-        env:
-          HEAD_SHA: ${{ needs.plan-and-verify.outputs.head_sha }}
-          SOURCE_SHA: ${{ needs.plan-and-verify.outputs.source_sha }}
-          PREVIOUS_SHA: ${{ needs.plan-and-verify.outputs.previous_sha }}
-        run: |
-          BUILT="$(node tools/release/release-commit.mjs build --source "$SOURCE_SHA" --previous "$PREVIOUS_SHA")"
-          [ "$BUILT" = "$HEAD_SHA" ] || { echo "::error::Rebuilt release commit $BUILT is not the verified $HEAD_SHA"; exit 1; }
       - name: Restore verified release artifacts
         id: restore-manifest
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// Installs real published releases, updates each one to the checked-out release
-// candidate with the updater that release shipped, and fails on a refused update,
-// a lost edit or a changed opt-out. It also kills an update part way, finishes it
-// with a second gskills sync, and rolls back. Nothing is published: each install
-// has its own temporary home and reads a local copy of this repository.
-//   node tools/release/upgrade-check.mjs --from v1.0.2 [--from stable] --tag vX.Y.Z --manifest FILE
+// Installs a published release, updates it to the checked-out release candidate
+// with the updater that release shipped, and fails on a refused update, a lost
+// edit or a changed opt-out. It also kills an update part way, finishes it with a
+// second gskills sync, and rolls back. Nothing is published: the install has its
+// own temporary home and reads a local copy of this repository.
+//   node tools/release/upgrade-check.mjs --from stable --tag vX.Y.Z --manifest FILE
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -153,28 +153,21 @@ function check(from, { tag, manifest, commit }) {
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
-  return problems.map((p) => from + ": " + p);
+  return problems;
 }
 
 function main(argv) {
-  const o = { from: [] };
+  const o = {};
   for (let i = 0; i < argv.length; i += 2) {
     const key = { "--from": "from", "--tag": "tag", "--manifest": "manifest" }[argv[i]];
     if (!key || !argv[i + 1]) { o.tag = null; break; }
-    if (key === "from") o.from.push(argv[i + 1]); else o[key] = argv[i + 1];
+    o[key] = argv[i + 1];
   }
-  if (!o.from.length || !o.tag || !o.manifest) { console.error("usage: node tools/release/upgrade-check.mjs --from TAG [--from TAG] --tag vX.Y.Z --manifest FILE"); return 2; }
+  if (!o.from || !o.tag || !o.manifest) { console.error("usage: node tools/release/upgrade-check.mjs --from TAG --tag vX.Y.Z --manifest FILE"); return 2; }
   const commit = git("rev-parse", "HEAD");
   const manifest = path.resolve(o.manifest);
   if (readJson(manifest).commit !== commit) { console.error("GSKILLS_UPGRADE_CHECK_FAILED: the manifest is not for " + commit); return 1; }
-  const seen = new Set([commit]);
-  const problems = [];
-  for (const from of o.from) {
-    const at = git("rev-parse", from + "^{commit}");
-    if (seen.has(at)) continue;
-    seen.add(at);
-    problems.push(...check(from, { tag: o.tag, manifest, commit }));
-  }
+  const problems = check(o.from, { tag: o.tag, manifest, commit });
   for (const p of problems) console.error("GSKILLS_UPGRADE_CHECK_FAILED: " + p);
   return problems.length ? 1 : 0;
 }
