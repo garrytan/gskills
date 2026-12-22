@@ -41,7 +41,7 @@ const WANTS_TO_RE = new RegExp(`\\b(?:i|we)(?:'d|'m|'re|\\s+would|\\s+am|\\s+are
 const DECIDED_RE = /\b(?:decided|agreed|chose|voted|planned|asked|told|said|forgot|failed)\s+$/i;
 const QUESTION_TAIL_RE = /\b(?:(?:which|what|where|how|whether|when|if)(?!\s+(?:is|are|was|were|does|did)\b)|(?:the\s+)?best)(?:\s+(?!(?:about|on|of|with|listing|saying|which|what|where|how|whether|when|if|best)\b)[\w'.-]+){0,7}\s*$/i;
 const SUBORDINATE_RE = /^([^]*)\b(?:why|that|which|what|where|because|if|whether|when|how|who)\b/i;
-const CHOOSER_LEAD_RE = new RegExp(`^${POLITE}(?:(?:can|could|would|will)\\s+you\\s+(?:please\\s+)?)?(?:help\\s+(?:me|us)\\s+(?:to\\s+)?)?(?:recommend|suggest|(?:find|show|give|tell|list)(?:\\s+(?:me|us))?(?!\\s+(?:the|my|our|this|that|these|those)\\b)|pick|choose|looking\\s+for|(?:i'm|we're)\\s+looking\\s+for|any|good|best|what|which|is\\s+there|are\\s+there|is\\s+it)\\b`, 'i');
+const CHOOSER_LEAD_RE = new RegExp(`^${POLITE}(?:(?:can|could|would|will)\\s+you\\s+(?:please\\s+)?)?(?:help\\s+(?:me|us)\\s+(?:to\\s+)?)?(?:recommend|suggest|(?:find|show|give|tell|list)(?!(?:\\s+(?:me|us))?\\s+(?:the|my|our|this|that|these|those)\\b)|pick|choose|looking\\s+for|(?:i'm|we're)\\s+looking\\s+for|any|good|best|what|which|is\\s+there|are\\s+there|is\\s+it)\\b`, 'i');
 // "a camera to buy", "want to buy it": what is bought came earlier in the clause.
 const NO_OBJECT_RE = /^\s*(?:$|[?.,!)]|(?:it|one|them|for|under|below|around|at|in|if|as|or|from|on|online|now|right|today|next|instead)\b|(?:this|that|these|those|used|new|refurbished|second-?hand)(?=\s*(?:$|[?.,!)]|(?:for|under|below|around|at|in|if|as|or|from|on|online|now|instead)\b)))/i;
 
@@ -69,7 +69,7 @@ const IMPERATIVE_DET_RE = new RegExp(`^${POLITE}([a-z][a-z-]+)(?:\\s+(?:up|out|d
 const PLEASE_VERB_RE = /\bplease\s+(?:just\s+|also\s+)?([a-z][a-z-]+)/i;
 const NON_VERB_LEAD_RE = /^(?:a|an|the|this|that|these|those|my|our|your|his|her|its|their|some|any|another|one|two|three|i|we|you|he|she|it|they|is|are|was|were|do|does|did|has|have|had|can|could|would|should|will|what|which|who|where|when|if|because|while|for|with|without|in|on|at|by|from|of|to|under|over|about|after|before|than|as|best|good|great|cheap|cheapest|top|not|no|only|there|here|both|either|also|maybe|thinking|looking|considering|wondering|and|or|but|so|then|used|new|like|plus|versus|vs|yes|yeah|ok|okay|thanks|got|bought|ordered|since|though|although|except|per|via|all|even|still|between|during|until|around|near|worth)$/i;
 const CHOOSE_RE = new RegExp(`^(?:${CHOOSE})$`, 'i');
-const ACQUIRE_WORD_RE = /^(?:buy|purchase|shop|order)(?:ing|ping)?$/i;
+const ACQUIRE_WORD_RE = /^(?:buy(?:ing)?|purchas(?:e|ing)|shop(?:ping)?|order(?:ing)?)$/i;
 const VERB_AFTER_COORD = `(?:${ACQUIRE_BASE}|help|can\\s+you|could\\s+you|tell|show|should\\s+(?:i|we)|is|are|which|what|how|where|who|then|i|we|i'm|i'd|[a-z]+\\s+(?:${DET}|one|it|them|me|us))`;
 const COORD_SPLIT_RE = new RegExp(`(?:,\\s*|\\s+)(?:and|then|but|or|so)\\s+(?=${VERB_AFTER_COORD}\\b)|,\\s+(?=(?:${ACQUIRE_BASE}|help|can|could|should|is|are|which|what|how|why|where|who|then|also|any|please|[a-z]+\\s+${DET})\\b)`, 'gi');
 
@@ -189,7 +189,7 @@ const asksToAcquire = (clause: string): boolean => {
   const own = ACQUIRE_FRAME_RE.exec(clause);
   if (own) {
     const lead = clause.slice(0, own.index);
-    if (/^(?:i'm|we're|(?:i|we)\b.*)ing\b/i.test(own[0]) ? !contentWords(lead).length : !isEmbedded(lead)) return true;
+    if (/^(?:i|we)\b/i.test(own[0]) ? !contentWords(lead).length : !isEmbedded(lead)) return true;
   }
   const m = EMBEDDED_ACQUIRE_RE.exec(clause);
   if (!m) return false;
@@ -201,7 +201,7 @@ const asksToAcquire = (clause: string): boolean => {
   const after = clause.slice(m.index + m[0].length);
   const wants = WANTS_TO_RE.exec(`${before.trimEnd()} `);
   if (wants) return !isEmbedded(before.slice(0, wants.index)) && (!NO_OBJECT_RE.test(after) || /^\s*(?:it|one|them|this|that)\b/i.test(after));
-  return !question && NO_OBJECT_RE.test(after) && CHOOSER_LEAD_RE.test(clause);
+  return !question && !isEmbedded(before) && NO_OBJECT_RE.test(after) && CHOOSER_LEAD_RE.test(clause);
 };
 const isPriceChoice = (question: string): boolean =>
   question.endsWith('?') && MONEY_RE.test(question) && CHOICE_RE.test(question) && !RATE_RE.test(question);
@@ -261,7 +261,7 @@ export function classifyTurnActWith(raw: string, lex: TurnActLexicon): TurnActRe
       } else if (!HISTORY_RE.test(clause) && (
         (asksToAcquire(clause) && !OTHER_BUYER_RE.test(clause) && (strong = true))
         || (WEAK_FRAME_RE.test(clause) && RETAIL_CUE_RE.test(clause))
-        || (PRICE_JUDGEMENT_RE.test(clause) && !RATE_RE.test(clause))
+        || (PRICE_JUDGEMENT_RE.test(clause) && !RATE_RE.test(clause) && !/\b(?:about|on|explaining|showing)\s+(?:whether|why|if)\b/i.test(clause))
         || isPriceChoice(sentence.endsWith('?') && !clause.endsWith('?') ? clause + '?' : clause)
       )) {
         acquire = true;
