@@ -13,7 +13,7 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
-const SELF = fileURLToPath(import.meta.url);
+const SELF = realpathSync(fileURLToPath(import.meta.url));
 const TOOL = "gskills archive-data test restore";
 const MARK = ".gskills-test-restore";
 // Not SIGHUP: a hangup kills archive.mjs the usual way and the watcher cleans up.
@@ -23,7 +23,7 @@ const linux = process.platform === "linux";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const quiet = (f) => { try { return f(); } catch { return null; } };
 const stat = (p) => quiet(() => lstatSync(p));
-const ask = (cmd, args) => { const r = spawnSync(cmd, args, { encoding: "utf8", env: { ...process.env, LC_ALL: "C", TZ: "UTC" } }); return r.error ? null : r.stdout.trim(); };
+const ask = (cmd, args) => { const r = spawnSync(cmd, args, { encoding: "utf8", env: { ...process.env, LC_ALL: "C", TZ: "UTC" } }); return r.error || r.status !== 0 ? null : r.stdout.trim(); };
 
 function procStat(pid) {
   const s = quiet(() => readFileSync("/proc/" + pid + "/stat", "utf8"));
@@ -49,7 +49,7 @@ function members(group) {
   if (!exists(-group)) return [];
   if (linux) return quiet(() => readdirSync("/proc").filter((n) => /^\d+$/.test(n)).map(Number).filter((pid) => { const s = procStat(pid); return s && s.group === group && !s.dead; }));
   const out = ask("ps", ["-axo", "pid=,pgid=,stat="]);
-  return out && out.split("\n").map((l) => l.trim().split(/\s+/)).filter(([, g, s]) => Number(g) === group && !s.startsWith("Z")).map(([pid]) => Number(pid));
+  return !out ? null : out.split("\n").map((l) => l.trim().split(/\s+/)).filter(([, g, s]) => Number(g) === group && !s.startsWith("Z")).map(([pid]) => Number(pid));
 }
 
 function running({ pid, start }) {
@@ -60,7 +60,8 @@ function running({ pid, start }) {
 
 // A process id can't be given out again while its group has members, so a new process under the watcher's id means the group is gone.
 function groupRunning({ pid, start }) {
-  if (exists(pid) && !running({ pid, start }) && !(linux && procStat(pid)?.dead)) return false;
+  const now = startOf(pid);
+  if (start && now && now !== start) return false;
   const left = members(pid);
   return !left || left.length > 0;
 }
@@ -75,13 +76,13 @@ function writeRecord(file, rec) {
   quiet(() => sync(dirname(file)));
 }
 
-const isProcess = (p) => p && Number.isSafeInteger(p.pid) && p.pid > 1 && (p.start === null || typeof p.start === "string");
+const isProcess = (p) => p && Number.isSafeInteger(p.pid) && p.pid > 0 && (p.start === null || typeof p.start === "string");
 
 function readRecord(file) {
   const s = stat(file);
   if (!s?.isFile() || s.uid !== process.getuid()) return null;
   const r = quiet(() => JSON.parse(readFileSync(file, "utf8")));
-  const ok = r && r.tool === TOOL && /^[0-9a-f]{32}$/.test(r.token) && basename(file) === r.token + ".json" && typeof r.stage === "string" && isAbsolute(r.stage) && /^verify-[A-Za-z0-9]{6}$/.test(basename(r.stage)) && /^\d+$/.test(r.ino) && typeof r.host === "string" && isProcess(r.owner) && (r.watcher === null || isProcess(r.watcher));
+  const ok = r && r.tool === TOOL && /^[0-9a-f]{32}$/.test(r.token) && basename(file) === r.token + ".json" && typeof r.stage === "string" && isAbsolute(r.stage) && /^verify-[A-Za-z0-9]{6}$/.test(basename(r.stage)) && /^\d+$/.test(r.ino) && typeof r.host === "string" && isProcess(r.owner) && (r.watcher === null || (isProcess(r.watcher) && r.watcher.pid > 1));
   return ok ? r : null;
 }
 
@@ -128,7 +129,7 @@ function discard(file) {
       rmdirSync(rec.stage);
     } catch (e) { if (stat(rec.stage)) return "deleting it failed (" + e.code + ")"; }
   }
-  rmSync(file, { force: true });
+  try { rmSync(file, { force: true }); } catch (e) { return "it was deleted, but its record at " + file + " wasn't (" + e.code + ")"; }
   return null;
 }
 
@@ -142,8 +143,8 @@ export function sweep(registry) {
     if (!rec) { if (stat(file)) kept.push({ path: file, why: "this record can't be read, so the folder it names was left alone" }); continue; }
     const sameBoot = Boolean(rec.boot) && rec.boot === here.boot;
     if (!sameBoot && rec.host !== here.host) { kept.push({ path: rec.stage, why: "it was made on another machine" }); continue; }
-    if (sameBoot && rec.pids !== here.pids) { kept.push({ path: rec.stage, why: "it was made in another container, so this one can't tell whether it's still in use" }); continue; }
     const rebooted = Boolean(rec.boot && here.boot) && !sameBoot;
+    if (!rebooted && rec.pids !== here.pids) { kept.push({ path: rec.stage, why: "it was made in another container, so this one can't tell whether it's still in use" }); continue; }
     if (!rebooted && (running(rec.owner) || (rec.watcher && groupRunning(rec.watcher)))) continue;
     const why = discard(file);
     if (why) kept.push({ path: rec.stage, why }); else removed.push(rec.stage);
@@ -153,10 +154,10 @@ export function sweep(registry) {
 
 async function stopGroup(group, except) {
   const left = () => { const m = members(group); return m && m.filter((pid) => pid !== except); };
-  for (const [signal, wait] of [["SIGINT", STOP_GRACE_MS], ["SIGKILL", STOP_GRACE_MS]]) {
-    for (const pid of left() || []) quiet(() => process.kill(pid, signal));
-    for (const end = Date.now() + wait; Date.now() < end; await sleep(20)) if (left()?.length === 0) return true;
-  }
+  const send = (signal) => { for (const pid of left() || []) quiet(() => process.kill(pid, signal)); };
+  send("SIGINT");
+  for (const end = Date.now() + STOP_GRACE_MS; Date.now() < end; await sleep(20)) if (left()?.length === 0) return true;
+  for (const end = Date.now() + STOP_GRACE_MS; Date.now() < end; await sleep(20)) { send("SIGKILL"); if (left()?.length === 0) return true; }
   return false;
 }
 
@@ -195,6 +196,8 @@ export async function withTestRestore({ base, registry, snapshot, restore }, che
       console.error("stopped by " + signal + "; " + (why ? "the test restore at " + made.stage + " was not deleted: " + why : "the test restore was deleted") + "; the local copy is untouched");
       for (const s of SIGNALS) process.removeListener(s, stop);
       process.kill(process.pid, signal);
+      // The first process in a container ignores its own signal.
+      setTimeout(() => process.exit(signal === "SIGINT" ? 130 : 143), 200);
     });
   };
   if (!restore) for (const s of SIGNALS) process.on(s, stop);

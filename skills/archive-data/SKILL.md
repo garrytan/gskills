@@ -160,10 +160,10 @@ node $A --list                                                            # what
    This full test restore downloads the whole archive once and needs that
    much free space for a moment. The staging folder is deleted afterwards,
    also after an error, Ctrl-C or a hard kill of the script. After power
-   loss, or a kill of the whole service or container, the restored files
-   stay there until the next `--run` on this machine deletes them. Tell the
-   user about any folder it lists in `leftovers_kept`: it couldn't prove the
-   folder was safe to delete.
+   loss or a kill of the whole service, the restored files stay there until
+   the next `--run` on this machine. It can't delete those from a killed
+   container: it lists them in `leftovers_kept`, and the user deletes them
+   once that container is gone.
    The record goes into `$GSKILLS_HOME/archive/manifest.jsonl`. `--run` never
    deletes anything, and any failure leaves the local copy untouched and an
    unverified record, which `--list` marks `"unverified": true`; run it

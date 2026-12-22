@@ -203,6 +203,40 @@ describe("the test restore is deleted", () => {
   });
 });
 
+const PID1 = ["--user", "--map-root-user", "--pid", "--fork", "--kill-child", "--mount-proc"];
+const container = process.platform === "linux" && spawnSync("unshare", [...PID1, "true"]).status === 0;
+describe.skipIf(!container)("as the first process in a container", () => {
+  test("a good check passes and leaves nothing", () => {
+    const r = spawnSync("unshare", [...PID1, "node", SCRIPT, ...RUN()], { encoding: "utf8", env: env(), timeout: 30_000 });
+    expect(JSON.parse(r.stdout)).toMatchObject({ ok: true, verified: true });
+    expect([r.status, stageNames(), recordFiles()]).toEqual([0, [], []]);
+  });
+
+  test("a terminate signal still cleans up and exits as a failure", async () => {
+    const child = spawn("unshare", [...PID1, "node", SCRIPT, ...RUN()], { env: env({ SLOW: "1" }), stdio: "ignore" });
+    started.push(child.pid);
+    const ended = new Promise((r) => child.once("close", (code) => r(code)));
+    await until("restic is writing files", () => existsSync(join(state, "restic.pid")));
+    const [inner] = readFileSync("/proc/" + child.pid + "/task/" + child.pid + "/children", "utf8").trim().split(" ").map(Number);
+    process.kill(inner, "SIGTERM");
+    expect(await ended).toBe(143);
+    expect([stageNames(), recordFiles()]).toEqual([[], []]);
+  });
+
+  test("files left by a killed container are listed, not deleted", async () => {
+    const child = spawn("unshare", [...PID1, "node", SCRIPT, ...RUN()], { env: env({ SLOW: "1" }), stdio: "ignore" });
+    started.push(child.pid);
+    const ended = new Promise((r) => child.once("close", r));
+    await until("restic is writing files", () => existsSync(join(state, "restic.pid")));
+    child.kill("SIGKILL");
+    await ended;
+    const [name] = stageNames();
+    const { code, out } = cli(RUN());
+    expect([code, out.leftovers_kept]).toEqual([0, [{ path: join(stages, name), why: expect.stringContaining("another container") }]]);
+    expect(stageNames()).toEqual([name]);
+  });
+});
+
 describe("--remove", () => {
   const REMOVE = () => ["--remove", "shed", "--stage-dir", stages];
 
@@ -271,6 +305,11 @@ describe("the sweep deletes only folders this tool made and nothing uses", () =>
     expect(sweep(records).removed).toHaveLength(1);
   });
 
+  test("a folder made by process 1 of a stopped machine goes", () => {
+    const stage = leftover({ boot: "an earlier start", owner: { pid: 1, start: "1" } });
+    expect(sweep(records).removed).toEqual([stage]);
+  });
+
   test("a folder with no record stays, whatever it's called", () => {
     const stage = leftover();
     rmSync(join(records, token + ".json"));
@@ -279,7 +318,9 @@ describe("the sweep deletes only folders this tool made and nothing uses", () =>
 
   test("a folder another machine or container made stays", () => {
     keeps(leftover({ boot: "elsewhere", host: "another-host" }), "another machine");
-    if (process.platform === "linux") keeps(leftover({ pids: "pid:[1]" }), "another container");
+    if (process.platform !== "linux") return;
+    keeps(leftover({ pids: "pid:[1]" }), "another container");
+    keeps(leftover({ pids: "pid:[1]", boot: null }), "another container");
   });
 
   test("a folder that lost its marker, or holds other files, stays", () => {
