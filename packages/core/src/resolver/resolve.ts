@@ -78,6 +78,8 @@ import {
   isTransientInterruption,
   MANDATORY_CHECK_RESURFACE_CAP,
   manifestLabelForCheck,
+  classifyTurnAct,
+  isPurchaseOnly,
   matchOptInSetDescriptor,
   openAndVerifyApplicabilitySidecar,
   stripContrastiveNonActionClauses,
@@ -88,8 +90,10 @@ import {
   type ApplicabilityVeto,
   type FailureModeMatch,
   type MandatoryCheckRenderItem,
+  type ScoredTurn,
   type SkillApplicabilityEntry,
 } from './applicability.js';
+import type { TurnActResult } from './turn-act.js';
 import { BLOCK_TOKEN_CAP, BLOCK_TOKENIZER, estimateTokens, HARNESSES, OPENCLAW_MANDATORY_TOKEN_TARGET, renderActiveTaskContextBlock, renderBlock, renderBlockGroups, renderMandatoryChecksBlock, renderOptInSetHintBlock, suggestionLine, type BlockGroup, type BlockLine } from './block.js';
 import { catalogRebuildCommand, composeFixFor, expandComposedSkills, hasDiskComposesOnLegacyIndex, promoteComposingParents, type ComposeDiagnostic, type ComposeTurnReport } from './compose.js';
 import { isTrustedHostShadowedSkill } from './host-shadowed.js';
@@ -1640,7 +1644,18 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       ? (baseProhibitedNegations ? `${baseProhibitedNegations} ; ${contrastiveStrip.prohibited}` : contrastiveStrip.prohibited)
       : baseProhibitedNegations;
     const strippedNonAction = Boolean(appActive && prohibitedNegations);
-    const positiveQuery = queryTermsWithIntent(positiveMessage);
+    // The work part of a mixed turn, plus any skill the purchase part names.
+    const workPart = (residual: string, full: string): string => {
+      const norm = full.normalize('NFKC').toLowerCase();
+      const kept = residual.normalize('NFKC').toLowerCase();
+      const named = [...new Set(norm.match(/[\p{L}\p{N}][\p{L}\p{N}_-]*/gu) ?? [])].filter(id =>
+        !mentionsSkillNormalized(kept, id, id) && mentionsSkillNormalized(norm, id, id) && loaded.some(l => l.ix.docOfId(id, check) >= 0));
+      return [residual, ...named.map(id => `$${id}`)].join(' ; ');
+    };
+    const turnAct = appActive ? classifyTurnAct(positiveMessage) : null;
+    // A mixed turn is matched on its work part; named skills still read the whole message.
+    const matchMessage = turnAct?.act === 'mixed' ? workPart(turnAct.residual, positiveMessage) : positiveMessage;
+    const positiveQuery = queryTermsWithIntent(matchMessage);
     const negatedAll = positiveMessage !== input.message
       && positiveQuery.terms.length === 0
       && !/[$@\/][\p{L}\p{N}]/u.test(positiveMessage);
@@ -1660,7 +1675,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       if (!('skip' in t)) {
         vecs = loaded.map(l => (l.receipt.vectors && 'model' in l.receipt.vectors ? readCatalogVectors(catalogFile(home, l.name, 'vectors.bin'), l.receipt.catalog.catalog_hash, t.embedder.model) : null));
         if (!vecs.some(Boolean)) report.fallback = { code: 'stale_vectors' };
-        else query = embedQuery(t.embedder, t.key, positiveMessage, Math.min(pickerOn ? routerTimeoutMs(input.harness, settings.router) / (total > PICKER_FULL_CATALOG_MAX ? 2 : 1) : VECTOR_WAIT_MS, leftNow() - VECTOR_DEADLINE_RESERVE_MS), cancelQuery.signal);
+        else query = embedQuery(t.embedder, t.key, matchMessage, Math.min(pickerOn ? routerTimeoutMs(input.harness, settings.router) / (total > PICKER_FULL_CATALOG_MAX ? 2 : 1) : VECTOR_WAIT_MS, leftNow() - VECTOR_DEADLINE_RESERVE_MS), cancelQuery.signal);
       }
       check();
     }
@@ -1721,21 +1736,36 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         return passesLexicalGate(c, x.ratio, x.ngramSim, r.nDirect, gs.directMatches, gs.bodyOnly, gs.nameHit);
       }),
     );
+    // Rank the work part. "Should I buy a heatsink for this regulator? Calculate the junction temperature":
+    // when that finds nothing, its subject may be named only in the purchase part.
+    let workTerms: ReadonlySet<string> | null = null;
+    const rankTurn = (act: TurnActResult | null, part: string, full: string, partQuery: ReturnType<typeof queryTermsWithIntent>): RankResult[] => {
+      const found = rankText(part, partQuery);
+      if (act?.act !== 'mixed' || !act.taskText || found.some((r, c) => r.ranked.some(x => {
+        const gs = r.gateStats(x.doc);
+        return passesLexicalGate(c, x.ratio, r.ngramSimOf(x.doc), r.nDirect, gs.directMatches, gs.bodyOnly, gs.nameHit);
+      }))) return found;
+      workTerms = new Set(partQuery.terms.map(t => t.term));
+      return rankText(full, queryTermsWithIntent(full));
+    };
     let ranks = negatedAll
       ? rankText('', { terms: [], intentText: '' })
-      : rankText(positiveMessage, positiveQuery);
+      : rankTurn(turnAct, matchMessage, positiveMessage, positiveQuery);
     let fallbackPrevProhibited = '';
-    let fallbackPrevPositive = '';
-    if (!negatedAll && !blockPrevMessage && ranks.every(r => r.idfSum === 0) && !hasNgramQualifying(ranks) && input.previous_user_message?.trim()) {
-      const { text: prevPositive, prohibited: prevProhibited } = stripNegatedClausesDetailed(input.previous_user_message);
-      const prevQuery = queryTermsWithIntent(prevPositive);
-      const prevNegatedAll = prevPositive !== input.previous_user_message
+    let fallbackPrev: { turn: TurnActResult | null; part: string; full: string } | null = null;
+    if (!negatedAll && !blockPrevMessage && turnAct?.act !== 'acquire' && ranks.every(r => r.idfSum === 0) && !hasNgramQualifying(ranks) && input.previous_user_message?.trim()) {
+      const { text: full, prohibited: prevProhibited } = stripNegatedClausesDetailed(input.previous_user_message);
+      const turn = turnAct ? classifyTurnAct(full) : null;
+      const part = turn?.act === 'mixed' ? workPart(turn.residual, full) : full;
+      const prevQuery = queryTermsWithIntent(part);
+      const prevNegatedAll = full !== input.previous_user_message
         && prevQuery.terms.length === 0
-        && !/[$@\/][\p{L}\p{N}]/u.test(prevPositive);
+        && !/[$@\/][\p{L}\p{N}]/u.test(part);
       if (!prevNegatedAll) {
-        ranks = rankText(prevPositive, prevQuery);
+        workTerms = null;
+        ranks = rankTurn(turn, part, full, prevQuery);
         fallbackPrevProhibited = prevProhibited;
-        fallbackPrevPositive = prevPositive;
+        fallbackPrev = { turn, part, full };
       }
     }
     const metaOf = (c: number, doc: number) => loaded[c]!.ix.meta(doc);
@@ -1825,7 +1855,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     };
     const prohibitedIds = extractProhibitedSkillIds(prohibitedNegations, positiveMessage, loaded, check, undefined, isProhibSuppressedDoc);
     if (fallbackPrevProhibited) {
-      for (const id of extractProhibitedSkillIds(fallbackPrevProhibited, `${positiveMessage} ${fallbackPrevPositive}`, loaded, check, undefined, isProhibSuppressedDoc)) {
+      for (const id of extractProhibitedSkillIds(fallbackPrevProhibited, `${positiveMessage} ${fallbackPrev?.part ?? ''}`, loaded, check, undefined, isProhibSuppressedDoc)) {
         prohibitedIds.add(id);
       }
     }
@@ -1856,7 +1886,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       const left = Math.max(0, (opts.deadlineMs ?? Infinity) - (performance.now() - t0) - PICKER_RENDER_RESERVE_MS);
       const wait = routerTimeoutMs(input.harness, settings.router) - (r0 - waitStart);
       const finalizeDeadlineMs = opts.deadlineMs === undefined ? undefined : t0 + opts.deadlineMs - PICKER_POST_SETTLE_RENDER_MS;
-      const outcome: PickOutcome | null = offered.size === 0 && !settings.router.invalid ? null : left < 1 || wait < 1 ? { ok: false, code: 'timeout', model: settings.router.model, usd: 0 } : await pickSkills(home, input.message, skills, settings.router, Math.min(wait, left), env, opts.now, { cacheSystem: fullCatalog, cacheReceipt:state.picker_cache, onCacheReceipt:r => { cacheReceipt=r; }, budgetLedger:opts.adapters?.budgetLedger, pricing: opts.adapters?.pricing, configFile: opts.runtime.paths.configFile, finalizeDeadlineMs });
+      const outcome: PickOutcome | null = offered.size === 0 && !settings.router.invalid ? null : left < 1 || wait < 1 ? { ok: false, code: 'timeout', model: settings.router.model, usd: 0 } : await pickSkills(home, turnAct?.act === 'mixed' ? matchMessage : input.message, skills, settings.router, Math.min(wait, left), env, opts.now, { cacheSystem: fullCatalog, cacheReceipt:state.picker_cache, onCacheReceipt:r => { cacheReceipt=r; }, budgetLedger:opts.adapters?.budgetLedger, pricing: opts.adapters?.pricing, configFile: opts.runtime.paths.configFile, finalizeDeadlineMs });
       base.router = !outcome ? { mode: 'picker', answered_by: 'words', model: settings.router.model, ms: 0, est_usd: 0, fallback: null }
         : { mode: 'picker', answered_by: outcome.ok ? 'picker' : 'words', model: outcome.model, ms: Math.round(performance.now() - r0), est_usd: outcome.usd, fallback: outcome.ok ? null : { code: outcome.code } };
       check();
@@ -1882,8 +1912,16 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       }
       return docs;
     });
-    // Applicability layer: exact text the ranker scored (stripped of passive inline workspace paths)
-    const scoredText = appActive ? stripInlineWorkspacePaths(fallbackPrevPositive || positiveMessage) : '';
+    // Applicability layer: the work part of the text the ranker scored (stripped of passive inline workspace paths)
+    const scoredText = appActive ? stripInlineWorkspacePaths(fallbackPrev?.part ?? matchMessage) : '';
+    const domainAct = fallbackPrev ? fallbackPrev.turn : turnAct;
+    const domainText = domainAct?.act === 'mixed' ? stripInlineWorkspacePaths(fallbackPrev?.full ?? positiveMessage) : scoredText;
+    // The current message decides the act. Only an unsure one defers to the previous message it fell back to.
+    const actTurn = turnAct?.act === 'unknown' && fallbackPrev?.turn ? fallbackPrev.turn : turnAct;
+    const scoredTurn: ScoredTurn | undefined = actTurn
+      ? { ...actTurn, taskText: stripInlineWorkspacePaths(actTurn.taskText), ...(actTurn.subject ? { subject: stripInlineWorkspacePaths(actTurn.subject) } : {}), subjectOnly: Boolean(fallbackPrev) && actTurn === turnAct }
+      : undefined;
+    const purchase = scoredTurn && { only: isPurchaseOnly(scoredTurn, scoredText), weak: scoredTurn.weak };
     const userSkipChecks = appActive ? wantsSkipChecks(input.message) : false;
     const appEntryOf = (c: number, id: string): SkillApplicabilityEntry | undefined => {
       if (!appActive) return undefined;
@@ -1903,6 +1941,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       const hit = matchOptInSetDescriptor(desc, scoredText, {
         installedSets: new Set(opts.runtime.installedSets ?? []),
         alreadyHinted: new Set(state.hinted_sets ?? []),
+        ...(scoredTurn ? { turn: scoredTurn } : {}),
       });
       if (!hit) return null;
       const cmdInfo = opts.runtime.optInSetCommands?.[hit.set];
@@ -1944,6 +1983,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
             explicit: false,
             directNameOrTriggerHit: false,
             userSkipChecks,
+            ...(scoredTurn ? { turn: scoredTurn } : {}),
           });
           if (!ev.vetoed && ev.failureMode?.rescueEligible) {
             rescueByDoc.set(`${c}:${doc}`, { c, doc, id: m.id, name: m.name, fm: ev.failureMode });
@@ -2309,6 +2349,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           directNameOrTriggerHit: directHit,
           weakBodyOnlyHit,
           userSkipChecks,
+          ...(scoredTurn ? { turn: scoredTurn } : {}),
         });
         if (ev.failureMode) fmByDoc.set(dk, ev.failureMode);
         if (ev.mixedIntentPreserved) mixedPreserved = true;
@@ -2322,19 +2363,23 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         const matchedTerms = mf
           ? [...new Set(Object.values(mf.fields).flat())]
           : undefined;
+        const isNear = Boolean(cos[item.c]) && near(item);
         const nameOrTriggerTerms = mf
           ? [...new Set([...(mf.fields.name ?? []), ...(mf.fields.triggers ?? [])])]
           : undefined;
+        if (workTerms && matchedTerms && !isNear && !matchedTerms.some(t => workTerms!.has(t))) return false;
         const dc = evaluateCatalogDomainAndCommerceVeto(
           { id: displayPluginSkillId(m), name: m.name, summary: m.summary },
-          scoredText,
+          domainText,
           {
             explicit: false,
             hasNameOrTriggerHit: isPicker ? true : directHit,
             ...(nameOrTriggerTerms ? { nameOrTriggerTerms } : {}),
+            semanticOnly: isNear && !nameOrTriggerTerms?.length,
             ...(!isPicker ? { matchRatio: item.ratio } : {}),
             hasFailureModeMatch: Boolean(fmByDoc.get(dk)?.strong),
             ...(matchedTerms ? { matchedTerms } : {}),
+            ...(purchase ? { purchase } : {}),
           },
         );
         if (dc.vetoed) {
@@ -2673,7 +2718,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       ? (childMeta: ReturnType<IndexReader['meta']>, c: number) => {
           const entry = appEntryOf(c, childMeta.id);
           if (!entry?.anti_triggers?.length) return true;
-          const ev = evaluateSkillApplicability(entry, scoredText, { explicit: false, directNameOrTriggerHit: false, userSkipChecks });
+          const ev = evaluateSkillApplicability(entry, scoredText, { explicit: false, directNameOrTriggerHit: false, userSkipChecks, ...(scoredTurn ? { turn: scoredTurn } : {}) });
           return !ev.vetoed;
         }
       : undefined;
@@ -3656,6 +3701,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
             directNameOrTriggerHit: fDirectHit,
             weakBodyOnlyHit: !fDirectHit && fGs.bodyOnly && fGs.directMatches <= 1,
             userSkipChecks,
+            ...(scoredTurn ? { turn: scoredTurn } : {}),
           });
           if (ev.failureMode) explainFm = ev.failureMode;
           if (ev.vetoed) {
