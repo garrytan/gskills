@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `gskills doctor` now warns when autosave is off, when the history of your skills exists only on this machine, and when a skill folder of yours isn't in git. Each warning comes with the command that fixes it, and none changes doctor's exit code. The docs now recommend keeping your own skills in a private git repository.
+
 - Skill suggestions now tell more shopping messages from real work. "Buy a used medium format camera" no longer brings up a camera design skill, and a price limit such as "under $5" no longer hides the skill for a circuit design request. When one message asks for both, only the work part picks the skill. Many shopping messages, especially ones that never mention buying or a price, still show a skill.
 
 - Check local HTML and CSS before grading a design with `css-precheck.mjs`. `video-clip` can now check encoder support and preview a transcript cut sheet without opening media. These commands are optional.
