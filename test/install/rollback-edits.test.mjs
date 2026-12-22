@@ -271,4 +271,18 @@ describe('edited before or during a rollback', () => {
     expect(resumed.status, resumed.out).toBe(0);
     keepsMine(m, resumed);
   });
+
+  test('an update and its rollback work where folders cannot be moved, as in a container', () => {
+    const m = setup('claude-code', 'folders-that-stay');
+    const first = install(m.src, m.args, m.env);
+    expect(first.status, first.out).toBe(0);
+    expect(gskills(['mine', 'autosave', 'off'], m.env).status).toBe(0);
+    m.src = source(m.root, 'skills-v2');
+    const fixed = "if (String(to).includes('.gskills-old-')) { real(to, from); throw Object.assign(new Error('cross-device link'), { code: 'EXDEV' }); } ";
+    const done = withPatch(m, fixed + atStep('guard', ADD), m.args);
+    expect(done.status, done.out).toBe(0);
+    expect(fs.existsSync(m.mine)).toBe(true);
+    keepsMine(m, withPatch(m, fixed, ['--rollback']));
+    expect(fs.existsSync(m.mine)).toBe(false);
+  });
 });
