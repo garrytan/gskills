@@ -1,21 +1,29 @@
 ---
 name: brain-restore
 version: 1.0.0
-description: "Restore an entire AI agent on a fresh machine after its original host died, was wiped, or was lost. Rebuilds it from the recovery kit with no original files present, verifies the result, and stops before going live."
+description: "Restore an entire AI agent, assistant, or bot after the machine it ran on died, was wiped, or was lost. Rebuilds the agent on a new machine with no original files, verifies it, and stops before going live."
 triggers:
   - "restore my agent"
-  - "restore my agent's brain on a fresh host"
-  - "my laptop died with my agent on it, bring my agent back"
+  - "restore my agent from backup"
+  - "restore my agent's brain on a new machine"
+  - "get my agent back"
+  - "bring the assistant or bot back on a new machine"
   - "recover my agent on a clean machine from its recovery kit"
-  - "my agent's host is dead, rebuild the agent from its encrypted backup"
+  - "my computer was stolen with my agent on it"
+  - "my VPS was deleted and my agent with it"
+  - "my laptop died with my agent on it"
   - "the server running my agent was wiped"
+  - "the drive with my agent on it failed"
+  - "my agent's host is dead, rebuild the agent from its encrypted backup"
 anti_triggers:
   - "rehearse"
+  - "practice"
+  - "backup restores"
+  - "restore it later"
+  - "create a backup"
   - "take a snapshot of my agent"
-  - "archived folder"
   - "archived * folder"
   - "restore my * folder"
-  - "restore the * folder"
   - "* folder from my archive"
   - "battery died"
 composes:

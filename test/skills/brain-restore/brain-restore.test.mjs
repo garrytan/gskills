@@ -92,7 +92,7 @@ describe('routing on a machine that holds none of the original files', () => {
   const home = path.join(root, 'empty-home');
   const cwd = path.join(root, 'empty-cwd');
   const stateRoot = path.join(root, 'state');
-  const CATALOGS = ['br-self-host', 'br-standalone', 'br-full'];
+  const CATALOGS = ['br-self-host', 'br-plain', 'br-standalone', 'br-full'];
   const runtime = {
     hostId: 'gskills',
     hostVersion: '1.0.0',
@@ -118,6 +118,7 @@ describe('routing on a machine that holds none of the original files', () => {
     const standalone = Object.keys(modes).filter((s) => modes[s].brain_mode !== 'required');
     const members = {
       'br-self-host': standalone.filter((s) => sets.default.skills.includes(s) || sets['self-host'].skills.includes(s)),
+      'br-plain': standalone.filter((s) => Object.values(sets).some((set) => !set.opt_in_only && set.skills.includes(s))),
       'br-standalone': standalone,
       'br-full': Object.keys(modes),
     };
@@ -134,6 +135,20 @@ describe('routing on a machine that holds none of the original files', () => {
     expect(intents('brain-restore')).toContain('Restore my agent');
     for (const catalog of CATALOGS) for (const said of ['Restore my agent', 'restore my agent.', 'RESTORE MY AGENT!']) expect((await suggest(said, catalog))[0], said + ' in ' + catalog).toBe('brain-restore');
     expect([fs.readdirSync(home), fs.readdirSync(cwd)]).toEqual([[], []]);
+  });
+
+  test('restoring from a backup offers recovery only, never a skill that makes one', async () => {
+    for (const said of ['Restore my agent', 'restore my agent from backup', 'can you restore my agent from my backup', 'get my agent back from the backup', 'restore the assistant from backup']) {
+      for (const catalog of CATALOGS) {
+        const { output } = await resolveSkills({ message: said, harness: 'codex' }, { runtime, catalogs: [catalog], router: false });
+        const ids = output.suggestions.map((s) => s.id);
+        expect(ids.slice(0, 2), said + ' in ' + catalog).toEqual(['brain-restore', 'restore-data']);
+        for (const maker of ['brain-backup', 'archive-data']) {
+          expect(ids, said + ' in ' + catalog).not.toContain(maker);
+          expect(output.block).not.toContain('name: "' + maker + '"');
+        }
+      }
+    }
   });
 
   for (const skill of ['brain-restore', 'restore-data', 'brain-backup']) {

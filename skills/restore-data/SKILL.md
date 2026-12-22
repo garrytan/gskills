@@ -15,6 +15,9 @@ triggers:
   - "unarchive that project"
   - "where did my archived files go"
   - "get the old project back from the archive"
+  - "restore my files from the backup"
+  - "restore a folder from my restic backup"
+  - "get my photos back from backup"
 tools:
   - exec
   - read

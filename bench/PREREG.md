@@ -4798,3 +4798,34 @@ The frontmatter (description, triggers, `composes`) and every other counted inpu
 ### Counted runs and decision rule
 
 On the clean commit containing this amendment, keep `brain-restore-v4`, `brain-restore-v4-all-sets`, and all earlier runs, and repeat both Amendment 237 counted runs with the same command options, pinned inputs, and `$0` API spend, still paired against `brain-backup-v4-r2` and `brain-backup-v4-r2-all-sets`. Archive them as `brain-restore-v4-r2` and `brain-restore-v4-r2-all-sets`. The Amendment 237 pass conditions apply unchanged. Update `test/bench/recount.test.ts` (`2,906` -> `2,918`) after archiving. If a cell fails, keep the failed run, and write a new amendment before changing any measured file.
+
+
+## Amendment 239 (2026-12-22): Route natural restore and backup requests, and keep backup skills out of restores
+
+Counted runs `brain-restore-v4-r2` and `brain-restore-v4-r2-all-sets` (Amendment 238) stay unchanged. Installed copies of that release still opened `brain-backup` for "restore my agent from backup", offered nothing for "my computer got stolen, how do I get my agent back", and offered nothing for "back up my agent" on a plain install. This amendment was written before any counted run it describes. No held-out row was opened or scored to write it.
+
+### Causes
+
+1. `brain-backup` was the only skill whose name and triggers held "restore", "backup", and "agent" together, so it won requests to restore from a backup. `restore-data` never said "backup", so photo and folder restores lost to it too.
+2. Its triggers were long. Short requests covered little of any one trigger and stayed under the suggestion threshold.
+3. The skills said only "agent". People also say "assistant" and "bot".
+
+### Scope of changes
+
+Skill text and metadata only, with zero `packages/core/` or `lib/core/` edits:
+
+1. `skills/brain-restore/SKILL.md`: description and triggers name an assistant or bot, restoring from a backup, and a stolen computer, deleted server, or failed drive. `anti_triggers` cover practice runs and requests for a copy to restore later.
+2. `skills/brain-backup/SKILL.md`: shorter triggers for making, scheduling, checking, and rehearsing a backup. `anti_triggers` for "restore * agent", "restore * assistant", "restore * bot", "my agent back from", and "restore everything" keep it out of restores. Some repeated body text is removed to stay within the `6,000`-token compose budget.
+3. `skills/archive-data/SKILL.md`: the first four of those `anti_triggers`, because it is the skill that uploads backups.
+4. `skills/restore-data/SKILL.md`: three triggers for restoring files, folders, and photos from a backup.
+5. `skills/brain-restore/routing-eval.jsonl` gains 20 requests, and its test adds the default standalone catalog and checks that restore requests never list `brain-backup` or `archive-data`. Provenance records and generated docs follow.
+
+A known cost: a request to test or set up a backup that contains the words "restore my agent" now lists `brain-restore` without `brain-backup`.
+
+### Dev-half calibration (`--half dev` only)
+
+Every right-skill count equals `main` (`5a907464b0df`) on the same installation. Default setups: `claude-code` `288/555`, `claude-code+gstack` `277/555`, `codex` `288/555`, `codex+gstack` `281/555`. All sets: `675/993`, `669/993`, `674/993`, and `663/993` in the same order. No hit changed on any row.
+
+### Counted runs and decision rule
+
+On the clean commit containing this amendment, repeat both Amendment 238 counted runs with the same command options, pinned inputs, and `$0` API spend, paired against `--previous bench/results/brain-restore-v4-r2` and `--previous bench/results/brain-restore-v4-r2-all-sets`. Archive them as `brain-restore-v4-r3` and `brain-restore-v4-r3-all-sets`. The Amendment 237 pass conditions apply, including all 16 change-gate cells against the unchanged `v4-gate-bridge-53` baseline. `claude-code+gstack` with every set installed has used `0.93` of its `1.00` point, so one more lost right-skill row there would fail the gate. Update `test/bench/recount.test.ts` (`2,918` -> `2,930`) after archiving. If a cell fails, keep the failed run, and write a new amendment before changing any measured file.

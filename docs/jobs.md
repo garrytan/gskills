@@ -409,7 +409,7 @@ git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install
 
 Say something like: "Back up our self-hosted agent brain into encrypted restic via archive-data and run the cold-restore verification drill onto a fresh host without touching live cutover."
 
-- **Skill:** [brain-backup](../skills/brain-backup/SKILL.md), in the self-host set. Back up an entire self-hosted AI agent brain into encrypted off-host storage, build its recovery kit, and rehearse a cold restore.
+- **Skill:** [brain-backup](../skills/brain-backup/SKILL.md), in the self-host set. Back up an entire AI agent or bot into encrypted off-host storage, build its recovery kit, and rehearse a cold restore.
 - **Works:** standalone (no GBrain needed; included in a default 113-skill standalone install).
 - **It needs:** restic, Node.js 20.11+, Git, and Python 3 (stdlib) for the offline synthetic cold-restore drill, plus your own RESTIC_REPOSITORY and RESTIC_PASSWORD_FILE for live backups. Works standalone with zero GBrain required.
 - **Saves to your brain:** no.
@@ -427,7 +427,7 @@ git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install
 
 Say something like: "Restore my agent"
 
-- **Skill:** [brain-restore](../skills/brain-restore/SKILL.md), in the self-host set. Restore an entire AI agent on a fresh machine after its original host died, was wiped, or was lost.
+- **Skill:** [brain-restore](../skills/brain-restore/SKILL.md), in the self-host set. Restore an entire AI agent, assistant, or bot after the machine it ran on died, was wiped, or was lost.
 - **Works:** standalone (no GBrain needed; included in a default 113-skill standalone install).
 - **It needs:** Your off-host recovery kit (the RESTIC_REPOSITORY locator and manifest.jsonl), the restic password from your vault, and restic, Node.js 20.11+, Git, and Python 3 on the new machine. No files from the lost machine are needed. It checks the recovered copy and stops before anything goes live.
 - **Saves to your brain:** no.

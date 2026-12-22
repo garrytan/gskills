@@ -1,16 +1,25 @@
 ---
 name: brain-backup
 version: 1.0.0
-description: "Back up an entire self-hosted AI agent brain into encrypted off-host storage, build its recovery kit, and rehearse a cold restore."
+description: "Back up an entire AI agent or bot into encrypted off-host storage, build its recovery kit, and rehearse a cold restore."
 triggers:
+  - "back up my agent"
+  - "backup my agent brain"
   - "back up everything my agent knows"
-  - "back up the entire agent brain"
-  - "schedule an encrypted backup of my agent brain"
-  - "check that my agent brain backup is ready"
-  - "prove the agent brain backup actually restores on a fresh host"
-  - "build an off-host recovery kit for the agent brain"
-  - "cold-restore disaster recovery drill for my agent"
+  - "make a full backup of the assistant"
+  - "back up the bot"
+  - "schedule a nightly agent backup"
+  - "when was my agent last backed up"
+  - "check that my agent's recovery kit is complete"
+  - "test or verify that my agent backup actually restores"
+  - "save a snapshot copy of my agent"
+  - "rehearse a disaster recovery drill for my agent"
 anti_triggers:
+  - "restore * agent"
+  - "restore * assistant"
+  - "restore * bot"
+  - "my agent back from"
+  - "restore everything"
   - "export markdown notes from the brain to a zip folder"
   - "archive one old project folder to free disk space"
   - "unarchive a single previously archived project directory"
@@ -80,9 +89,9 @@ credentials:
 
 # Agent brain backup and cold-restore verification
 
-Back up a self-hosted AI agent brain (Git repos plus diffs and untracked drafts, SQLite/PostgreSQL memory DBs, attachments, version pins, schedules, queues, and delivery dedup ledgers) into encrypted `restic` via `archive-data`, then prove it survives a cold restore onto a fresh host via `restore-data` with the original offline.
+Back up a self-hosted AI agent brain (Git repos plus diffs and untracked drafts, SQLite/PostgreSQL memory DBs, attachments, version pins, schedules, queues, and delivery dedup ledgers) into encrypted `restic` via `archive-data`, then prove it survives a cold restore onto a fresh host via `restore-data`.
 
-Deterministic scripts own every integrity boundary. Keep host-specific paths, bucket URLs, schedules, and runbooks private in your operator config, outside this public skill.
+Keep host-specific paths, bucket URLs, schedules, and runbooks private in your operator config.
 
 Already lost the machine? Use `brain-restore`; it runs sections 4 and 5 without making a backup.
 
@@ -110,7 +119,7 @@ Use lowercase `--id` `[a-z0-9-]` (<= 60 chars). Reserve ~3x staged size peak dis
 
 ```bash
 node <archive-data>/scripts/archive.mjs --id brain-snap-YYYYMMDD --path "$STAGE" \
-  --title "Agent brain snapshot" --reason "cold-restore backup" --stage-dir /var/tmp/archive-stage --run
+  --title "Agent brain" --reason "agent backup" --stage-dir /var/tmp/archive-stage --run
 ```
 
 Require JSON `ok === true` and `verified === true`; copy top-level `id`, hex `snapshot`, and `tree_sha256`.
@@ -138,12 +147,10 @@ Cutover requires explicit operator approval: (1) fence/power off old host, (2) r
 
 ## Executable cold-restore drill
 
-Run `python3 skills/brain-backup/scripts/drill.py` to verify the offline synthetic chain (WAL->`DELETE` `(1, 1)` SQLite in `0o500` dir, Git bundle + staged/partially-staged/unstaged binary patches + untracked draft, staging hold + cleanup, 5 Tier A refusal controls incl. missing `restic` pack with fresh `RESTIC_CACHE_DIR`, and 8 Tier B verifier controls incl. missing attachment blob, SQLite B-tree + header corruption, privacy leak, and symlink escape). It certifies the synthetic drill, not host-specific capture scripts; rehearse once with your private operator config. Errors exit `2` (preflight) or `1` (runtime/control) with human + redacted JSON on `stderr`.
+Run `python3 skills/brain-backup/scripts/drill.py` to verify the offline synthetic chain (SQLite, Git, attachments, staging hold, 5 Tier A refusal controls such as a missing `restic` pack, and 8 Tier B verifier controls such as SQLite corruption, privacy leaks, and symlink escape). It certifies the synthetic drill, not host-specific capture scripts; rehearse once with your private operator config. Errors exit `2` (preflight) or `1` (runtime/control) with human + redacted JSON on `stderr`.
 
 ## Where it stops
 
-- `brain-restore`: recovery after the host is lost.
 - `brain-export`: Markdown note exports, not full host DR.
 - `archive-data` / `restore-data`: single ordinary folders.
 - `brain-storage`: note storage backend config.
-- `recall`: past session transcript search.

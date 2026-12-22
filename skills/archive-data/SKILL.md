@@ -16,6 +16,11 @@ triggers:
   - "back up and then delete this folder"
   - "archive old projects to my bucket"
   - "what have I archived"
+anti_triggers:
+  - "restore * agent"
+  - "restore * assistant"
+  - "restore * bot"
+  - "my agent back from"
 tools:
   - exec
   - read

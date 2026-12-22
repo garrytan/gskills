@@ -174,8 +174,8 @@ These set descriptions apply to linked installations. Standalone installs select
 | [repo-dev](../skills/repo-dev/SKILL.md) | coding | Keep coding work out of the checkout you actually use. | no |
 | [ui-craft](../skills/ui-craft/SKILL.md) | coding | Static source audit for web UI stylesheets and components (CSS, HTML, JSX, Vue, Svelte) via scripts/ui-audit.mjs: flags WCAG colour contrast failures, stripped focus outlines,... | no |
 | [archive-data](../skills/archive-data/SKILL.md) | self-host | Free disk space without losing anything: move a folder or file off this machine into the user's own restic repository (an S3-compatible bucket, a B2 bucket, an SFTP server or an... | no |
-| [brain-backup](../skills/brain-backup/SKILL.md) | self-host | Back up an entire self-hosted AI agent brain into encrypted off-host storage, build its recovery kit, and rehearse a cold restore. | no |
-| [brain-restore](../skills/brain-restore/SKILL.md) | self-host | Restore an entire AI agent on a fresh machine after its original host died, was wiped, or was lost. | no |
+| [brain-backup](../skills/brain-backup/SKILL.md) | self-host | Back up an entire AI agent or bot into encrypted off-host storage, build its recovery kit, and rehearse a cold restore. | no |
+| [brain-restore](../skills/brain-restore/SKILL.md) | self-host | Restore an entire AI agent, assistant, or bot after the machine it ran on died, was wiped, or was lost. | no |
 | [codex-gbrain-access](../skills/codex-gbrain-access/SKILL.md) | self-host | Connect Codex to a GBrain that runs on another machine (a home server, a cloud box, a tailnet host) with its own OAuth client: the least scope the user asked for, a short token... | no |
 | [gskills-sync](../skills/gskills-sync/SKILL.md) | self-host | Keep a gskills installation current across Claude Code, Codex, Hermes Agent, Grok Build, Muse Code, OpenClaw, and generic Agent Skills harnesses. | no |
 | [recall](../skills/recall/SKILL.md) | self-host | Find earlier work in past Claude Code and Codex sessions on this machine and in the brain, and answer with receipts: the session file and line, or the brain page, that shows it. | no |

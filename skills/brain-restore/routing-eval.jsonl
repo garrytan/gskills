@@ -24,6 +24,16 @@
 {"intent":"Our agent server was terminated and there is no copy of the files here. Recover it but keep all schedules off.","expected_skill":"brain-restore"}
 {"intent":"my laptop is dead and my agent was on it","expected_skill":"brain-restore"}
 {"intent":"The machine died. Bring my agent back.","expected_skill":"brain-restore"}
+{"intent":"restore my agent from backup","expected_skill":"brain-restore"}
+{"intent":"can you restore my agent from my backup","expected_skill":"brain-restore"}
+{"intent":"get my agent back from the backup","expected_skill":"brain-restore"}
+{"intent":"restore everything my agent knew from backup","expected_skill":"brain-restore"}
+{"intent":"my computer got stolen, how do I get my agent back","expected_skill":"brain-restore"}
+{"intent":"my VPS was deleted and my agent with it","expected_skill":"brain-restore"}
+{"intent":"new machine, old one is dead. bring back my agent","expected_skill":"brain-restore"}
+{"intent":"hard drive failed, agent gone, what do I do to recover it","expected_skill":"brain-restore"}
+{"intent":"restore the assistant from backup","expected_skill":"brain-restore"}
+{"intent":"The old computer went to recycling. How do I get my bot running on this one?","expected_skill":"brain-restore"}
 {"intent":"Bring back the shed prototype folder I archived last spring","expected_skill":"restore-data"}
 {"intent":"Restore the old 2021 photos project from my restic backup","expected_skill":"restore-data"}
 {"intent":"Unarchive my client-assets folder onto this new laptop","expected_skill":"restore-data"}
@@ -38,6 +48,8 @@
 {"intent":"Get the old podcast episodes directory back from the archive","expected_skill":"restore-data"}
 {"intent":"New laptop. Get my archived recipes folder back onto it.","expected_skill":"restore-data"}
 {"intent":"I lost my laptop. Restore my thesis folder from restic.","expected_skill":"restore-data"}
+{"intent":"Restore my photos from the backup repo into ~/Pictures/2019","expected_skill":"restore-data"}
+{"intent":"restore the invoices folder from my backup repo","expected_skill":"restore-data"}
 {"intent":"Back up the entire agent brain with restic to off-host storage","expected_skill":"brain-backup"}
 {"intent":"Schedule a nightly encrypted backup of my self-hosted agent brain","expected_skill":"brain-backup"}
 {"intent":"Check whether my agent brain backup is ready to survive losing the host","expected_skill":"brain-backup"}
@@ -56,6 +68,14 @@
 {"intent":"Can we do a disaster recovery drill for my agent's brain without touching the live one?","expected_skill":"brain-backup"}
 {"intent":"Does the backup of my agent brain actually restore on a fresh host? Prove it.","expected_skill":"brain-backup"}
 {"intent":"Back up the entire agent brain with restic and verify a cold restore.","expected_skill":"brain-backup"}
+{"intent":"back up my agent","expected_skill":"brain-backup"}
+{"intent":"backup my agent","expected_skill":"brain-backup"}
+{"intent":"is my agent backed up","expected_skill":"brain-backup"}
+{"intent":"test that my agent backup restores","expected_skill":"brain-backup"}
+{"intent":"practice restoring my agent from the backup","expected_skill":"brain-backup"}
+{"intent":"back up my agent so I can restore it later","expected_skill":"brain-backup"}
+{"intent":"make a full backup of the assistant","expected_skill":"brain-backup"}
+{"intent":"set up automatic backups for my agent","expected_skill":"brain-backup"}
 {"intent":"Restore the deleted function in src/parser.ts from the previous commit","expected_skill":null}
 {"intent":"My laptop battery died. Which charger should I buy?","expected_skill":null}
 {"intent":"Write a short thank-you note to our travel agent","expected_skill":null}
