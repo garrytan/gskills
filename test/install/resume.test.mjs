@@ -97,9 +97,9 @@ test('finishing a killed install stops on an edit made in the copy Claude Code l
   expect(kept).toContain('Second edit while it was being built.');
 });
 
-// Kills an update in one step, edits one skill and adds another after it, and
-// rolls back, straight away or once --resume has finished the update.
-test.each([['skills', 'touch', 'straight away'], ['skills', 'touch', 'after --resume'], ['claude-hooks', 'start', 'straight away'], ['claude-hooks', 'start', 'after --resume'], ['receipt', 'touch', 'straight away']])('an update killed in %s (at %s) and rolled back %s: a skill edited or added after the kill is kept as a copy', (step, at, when) => {
+// Kills an update in one step, changes skills and settings after it, and rolls
+// back, straight away or once --resume has finished the update.
+test.each([['skills', 'touch', 'straight away'], ['skills', 'touch', 'after --resume'], ['claude-hooks', 'start', 'straight away'], ['codex-hooks', 'start', 'after --resume'], ['receipt', 'touch', 'straight away']])('an update killed in %s (at %s) and rolled back %s: what the user changed after the kill is kept as a copy', (step, at, when) => {
   const resume = when === 'after --resume';
   const dir = testDir('resume-rollback-' + step + (resume ? '-resumed' : ''));
   const env = makeEnv(dir);
@@ -113,25 +113,26 @@ test.each([['skills', 'touch', 'straight away'], ['skills', 'touch', 'after --re
   const src = makeSource(dir, 'skills-v2');
   expect(interrupted(src, ['--yes', '--harness', BOTH], env, step, at).status).toBeNull();
 
-  const edits = [path.join(skills, edited), path.join(skills, 'my-own'), ...(step === 'skills' ? [] : [path.join(loaded, inPlugin)])];
-  fs.mkdirSync(path.join(skills, 'my-own'));
-  for (const d of edits) fs.appendFileSync(path.join(d, 'SKILL.md'), '\nWritten after the kill in ' + path.basename(d) + '.\n');
+  const drafts = path.join(loaded, 'my-draft', 'notes.md');
+  const edits = [path.join(skills, edited, 'SKILL.md'), path.join(skills, 'my-own', 'SKILL.md'), ...(step === 'skills' ? [] : [path.join(loaded, inPlugin, 'SKILL.md'), drafts]), ...(step === 'receipt' ? [] : [path.join(env.HOME, '.codex', 'config.toml'), ...(resume ? [] : [path.join(env.HOME, '.claude', 'settings.json')])])];
+  const line = (f) => (f.endsWith('.json') ? '\n\n\n' : '\n# Written in ' + f + ' after the kill.\n');
+  for (const f of edits) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.appendFileSync(f, line(f)); }
   if (resume) {
     const resumed = install(src, ['--resume'], env);
     expect(resumed.status, resumed.out).toBe(0);
   }
-  fs.writeFileSync(path.join(home, 'kept-edits'), '');
+  const folder = path.join(home, 'kept-edits');
+  fs.symlinkSync(skills, folder);
   const blocked = gskills(['rollback', '--json'], env);
   expect(jsonError(blocked)?.code, blocked.out).toBe('GSKILLS_ROLLBACK_BLOCKED');
-  for (const d of edits) expect(fs.readFileSync(path.join(d, 'SKILL.md'), 'utf8')).toContain('Written after the kill');
-  fs.rmSync(path.join(home, 'kept-edits'));
+  for (const f of edits) expect(fs.readFileSync(f, 'utf8')).toContain(line(f));
+  fs.unlinkSync(folder);
 
-  const back = gskills(['rollback'], env);
+  const back = gskills(['rollback', '--json'], env);
   expect(back.status, back.out).toBe(0);
   expect(fs.existsSync(path.join(skills, 'my-own'))).toBe(false);
-  const kept = fs.readdirSync(path.join(home, 'kept-edits')).map((d) => fs.readFileSync(path.join(home, 'kept-edits', d, 'SKILL.md'), 'utf8')).filter((t) => t.includes('Written after the kill'));
-  for (const d of edits) expect(kept.join('')).toContain('Written after the kill in ' + path.basename(d) + '.');
-  if (step !== 'skills') expect(fs.readdirSync(path.join(home, 'kept-edits')).length, back.out).toBe(kept.length);
+  const kept = JSON.parse(back.stdout.trim().split('\n').at(-1)).kept;
+  for (const f of edits) if (!fs.existsSync(f) || !fs.readFileSync(f, 'utf8').includes(line(f))) expect(fs.readFileSync(path.join(kept, f), 'utf8')).toContain(line(f));
 });
 
 // The -e and -c flags below are util-linux's; macOS's BSD script has neither.

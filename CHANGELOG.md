@@ -4,7 +4,7 @@
 
 - An update that is stopped part way can be finished by running `gskills sync` again. It used to fail until you ran `install.mjs --resume` or `gskills rollback`.
 
-- `gskills rollback` no longer drops a skill you edited or added after an update stopped part way. It saves a copy in `~/.gskills/kept-edits` and prints where. If it can't save the copy, it stops before changing anything.
+- `gskills rollback` no longer drops skills or settings you changed after an update stopped part way, or changes that `--force` goes over. It first saves what it replaces in `~/.gskills/kept-edits` and prints where. If it can't, it stops before changing anything.
 
 - Skill suggestions now tell more shopping messages from real work. "Buy a used medium format camera" no longer brings up a camera design skill, and a price limit such as "under $5" no longer hides the skill for a circuit design request. When one message asks for both, only the work part picks the skill. Many shopping messages, especially ones that never mention buying or a price, still show a skill.
 

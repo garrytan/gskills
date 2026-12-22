@@ -103,7 +103,7 @@ When `pending_queue` has unresolved clashes, failed syncs, or stale schedules, `
 
 ## If an update is interrupted
 
-Run `gskills sync` again. It finishes the update that was stopped and keeps your edits and opt-outs. If a newer release came out in between, or you run it with other options, sync stops with an error instead. Run `gskills rollback`, then `gskills sync --clear-hold`. If you edited or added a skill after the update stopped, rollback puts back the earlier version and prints where it saved yours, in `~/.gskills/kept-edits`.
+Run `gskills sync` again. It finishes the update that was stopped and keeps your edits and opt-outs. If a newer release came out in between, or you run it with other options, sync stops with an error instead. Run `gskills rollback`, then `gskills sync --clear-hold`. Rollback puts back your files as they were before the update. If you changed any after it stopped, your versions are in `~/.gskills/kept-edits`, in the folder rollback prints.
 
 ## Error codes & exit codes
 
