@@ -113,8 +113,8 @@ describe('edited before or during a rollback', () => {
   const setup = (harness, name) => {
     const root = testDir(name);
     const src = source(root, 'skills-v1');
-    const [claude, grok, muse, hermes] = ['claude.mjs', 'grok.mjs', 'muse.mjs', 'hermes.mjs'].map((f) => 'exec ' + JSON.stringify(bun()) + ' ' + JSON.stringify(path.join(REPO, 'test', 'install', 'stand-ins', f)) + ' "$@"');
-    const bin = shimBin(root, { claude, grok: '[ "$1" = "$EDIT_AT" ] && mkdir -p "$(dirname "$MINE")" && printf "my own skill" > "$MINE"\n' + grok, muse, hermes, gemini: '[ "$1" = --version ] && echo 0.68.0; exit 0' });
+    const [claude, codex, grok, muse, hermes] = ['claude.mjs', 'codex.mjs', 'grok.mjs', 'muse.mjs', 'hermes.mjs'].map((f) => 'exec ' + JSON.stringify(bun()) + ' ' + JSON.stringify(path.join(REPO, 'test', 'install', 'stand-ins', f)) + ' "$@"');
+    const bin = shimBin(root, { claude, codex, grok: '[ "$1" = "$EDIT_AT" ] && mkdir -p "$(dirname "$MINE")" && printf "my own skill" > "$MINE"\n' + grok, muse, hermes, gemini: '[ "$1" = --version ] && echo 0.68.0; exit 0' });
     const env = makeBareEnv(root, { PATH: bin + ':' + path.dirname(bun()) + ':/usr/bin:/bin' });
     const settings = path.join(env.HOME, file[harness] ?? 'unused/settings.json');
     fs.mkdirSync(path.dirname(settings), { recursive: true });
@@ -181,6 +181,54 @@ describe('edited before or during a rollback', () => {
     if (back.status !== 0) back = install(m.src, ['--rollback', '--force'], m.env);
     keepsMine(m, back);
     for (const mine of ['my own setting', 'my own instruction', 'my own model']) expect(holding(m.env, mine).some((f) => path.dirname(f) === path.dirname(m.settings) || back.out.includes(f)), mine + ': ' + back.out).toBe(true);
+  });
+
+  const LOADED = ['.gskills', 'claude-marketplace', 'plugins', 'gsk', 'skills'];
+  test('an edited skill that finishing the update sets aside, with an old copies folder that links to the skills', () => {
+    const m = setup('codex', 'set-aside');
+    const first = install(m.src, m.args, m.env);
+    expect(first.status, first.out).toBe(0);
+    expect(gskills(['mine', 'autosave', 'off'], m.env).status).toBe(0);
+    m.src = source(m.root, 'skills-v2');
+    const other = path.join(m.env.HOME, '.agents', 'skills', 'fixture-plain-helper');
+    fs.cpSync(path.join(m.env.HOME, '.gskills', 'skills', 'fixture-plain-helper'), other, { recursive: true });
+    fs.appendFileSync(path.join(other, 'SKILL.md'), 'a skill of the same name');
+    fs.symlinkSync('skills', path.join(m.env.HOME, '.gskills', 'kept-edits'));
+    const killed = withPatch(m, "if (String(to).endsWith('install-journal.json')) { const j = JSON.parse(fs.readFileSync(to, 'utf8')); if (j.current_step === 'skills' && j.touched.some((t) => t.path.endsWith('/.gskills/skills'))) process.kill(process.pid, 'SIGKILL'); }", m.args);
+    expect(killed.status, killed.out).toBeNull();
+    m.mine = path.join(m.env.HOME, '.gskills', 'skills', 'fixture-plain-helper', 'SKILL.md');
+    fs.appendFileSync(m.mine, 'my own skill');
+    const resumed = install(m.src, ['--resume'], m.env);
+    expect(resumed.status, resumed.out).toBe(0);
+    const back = install(m.src, ['--rollback', '--force'], m.env);
+    expect(back.status, back.out).toBe(0);
+    expect(holding(m.env, 'my own skill'), resumed.out + back.out).not.toEqual([]);
+  });
+
+  test('different edits to both copies of a skill: the one gskills offers to replace is copied first', () => {
+    const m = setup('claude-code', 'both-copies');
+    const first = install(m.src, m.args, m.env);
+    expect(first.status, first.out).toBe(0);
+    expect(gskills(['mine', 'autosave', 'off'], m.env).status).toBe(0);
+    m.src = source(m.root, 'skills-v2');
+    const killed = withPatch(m, atStep('claude-plugin', "process.kill(process.pid, 'SIGKILL')"), m.args);
+    expect(killed.status, killed.out).toBeNull();
+    m.mine = path.join(m.env.HOME, '.gskills', 'skills', 'fixture-plain-helper', 'SKILL.md');
+    fs.appendFileSync(m.mine, 'my own skill');
+    fs.appendFileSync(path.join(m.env.HOME, ...LOADED, 'fixture-plain-helper', 'SKILL.md'), 'another edit');
+    const resumed = install(m.src, ['--resume'], m.env);
+    expect(resumed.status, resumed.out).not.toBe(0);
+    expect(holding(m.env, 'my own skill').filter((f) => f !== m.mine), resumed.out).not.toEqual([]);
+  });
+
+  test('a skill added after a kill in the first build of the copy Claude Code loads', () => {
+    const m = setup('claude-code', 'first-build');
+    const killed = withPatch(m, "if (String(to).endsWith('/gsk/.claude-plugin/plugin.json')) process.kill(process.pid, 'SIGKILL')", m.args);
+    expect(killed.status, killed.out).toBeNull();
+    m.mine = path.join(m.env.HOME, ...LOADED, 'my-own', 'SKILL.md');
+    fs.mkdirSync(path.dirname(m.mine), { recursive: true });
+    fs.writeFileSync(m.mine, 'my own skill');
+    keepsMine(m, install(m.src, ['--resume'], m.env));
   });
 
   test('two edits to one skill, each after another kill, both survive a rollback', () => {
