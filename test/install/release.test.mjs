@@ -4,6 +4,7 @@ import path from 'node:path';
 import { dirSource } from '../../lib/install/manifest.mjs';
 import { doctor } from '../../lib/install/receipt.mjs';
 import { batchTreeEntries, checkUpdates, compareAncestry, DEFAULT_ORIGIN, fetchBranch, fetchRelease, fetchVerifiedTree, INSTALLER_PARTS, isLocalOrigin, localOriginPath, releaseOrigin, resolveEffectiveOrigin, writeTree } from '../../lib/install/release.mjs';
+import { buildReleaseCommit } from '../../tools/release/release-commit.mjs';
 import { gskillsPaths, hashTree, notJunk } from '../../lib/install/util.mjs';
 import { bun, commitAll, configSnapshot, git, gskills, install, jsonError, makeLinkedEnv as makeEnv, makeSource, publish, readJson, REPO, run, shimBin, testDir } from './helpers.mjs';
 
@@ -564,6 +565,25 @@ describe('origin precedence, verified tree equality, fetchBranch, and bounded an
     expect(compareAncestry({ origin: v1.origin, fromCommit: v1.commit, toCommit: v1.commit, env: process.env }).relation).toBe('same');
     expect(compareAncestry({ origin: v1.origin, fromCommit: v1.commit, toCommit: v2.commit, env: process.env }).relation).toBe('ancestor');
     expect(compareAncestry({ origin: v1.origin, fromCommit: v2.commit, toCommit: v1.commit, env: process.env }).relation).toBe('descendant');
+  });
+
+  test('compareAncestry places a release commit where the main commit it was built from is', () => {
+    const root = testDir('release-commit-ancestry');
+    const v1 = publish(root, 'v1.0.0', 'skills-v1');
+    const next = publish(root, 'v1.1.0', 'skills-v2', { origin: v1.origin });
+    const r1 = buildReleaseCommit(v1.origin, { source: v1.commit });
+    const r2 = buildReleaseCommit(v1.origin, { source: next.commit, previous: r1 });
+    git(v1.origin, 'tag', 'r1', r1);
+    git(v1.origin, 'tag', 'r2', r2);
+    const relation = (fromCommit, toCommit) => compareAncestry({ origin: v1.origin, fromCommit, toCommit, env: process.env }).relation;
+    expect(relation(v1.commit, r1)).toBe('ancestor');
+    expect(relation(r1, r2)).toBe('ancestor');
+    expect(relation(r2, r1)).toBe('descendant');
+    expect(relation(r1, next.commit)).toBe('ancestor');
+    expect(relation(next.commit, r1)).toBe('descendant');
+    git(v1.origin, 'checkout', '-q', '-b', 'fork', v1.commit);
+    git(v1.origin, 'commit', '-q', '--allow-empty', '-m', 'fork\n\nRelease-Source: ' + next.commit);
+    expect(relation(git(v1.origin, 'rev-parse', 'HEAD'), next.commit)).toBe('diverged_or_unknown');
   });
 
   test('writeTree chunks cat-file --batch across byte-bounded batches so trees above 512 MiB do not overflow spawnSync maxBuffer', () => {

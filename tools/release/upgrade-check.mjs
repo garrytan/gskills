@@ -1,0 +1,199 @@
+#!/usr/bin/env node
+// Installs real published releases, updates each one to the checked-out release
+// candidate with the updater that release shipped, and fails on a refused update,
+// a lost edit or a changed opt-out. It also kills an update part way, finishes it
+// with a second gskills sync, and rolls back. Nothing is published: each install
+// has its own temporary home and reads a local copy of this repository.
+//   node tools/release/upgrade-check.mjs --from v1.0.2 [--from stable] --tag vX.Y.Z --manifest FILE
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const SELF = fileURLToPath(import.meta.url);
+const ROOT = path.resolve(path.dirname(SELF), "../..");
+const ORIGIN = "https://github.com/garrytan/gskills.git";
+const KILL_STEP = "GSKILLS_UPGRADE_CHECK_KILL_STEP";
+const OWN = "upgrade-check-own-skill";
+const NOTE = "upgrade-check-notes.md";
+
+const run = (cmd, args, opts = {}) => {
+  const r = spawnSync(cmd, args, { encoding: "utf8", maxBuffer: 256 * 1024 * 1024, ...opts });
+  return { status: r.status, stdout: r.stdout ?? "", out: (r.stdout ?? "") + (r.stderr ?? "") + (r.error ? r.error.message : "") };
+};
+const must = (cmd, args, opts) => {
+  const r = run(cmd, args, opts);
+  if (r.status !== 0) throw new Error([path.basename(cmd), ...args].join(" ").slice(0, 200) + " exited " + r.status + "\n" + r.out.slice(-3000));
+  return r.stdout.trim();
+};
+const git = (...args) => must("git", ["-C", ROOT, ...args]);
+const readJson = (f) => JSON.parse(fs.readFileSync(f, "utf8"));
+
+function files(dir) {
+  const out = {};
+  for (const e of fs.readdirSync(dir, { recursive: true, withFileTypes: true })) {
+    if (e.isFile()) { const f = path.join(e.parentPath, e.name); out[path.relative(dir, f)] = fs.readFileSync(f, "base64"); }
+  }
+  return out;
+}
+
+// A local copy of the repository. stable names the old release until publish().
+function makeOrigin(tmp, from) {
+  const dir = path.join(tmp, "origin.git");
+  must("git", ["clone", "-q", "--bare", "--shared", ROOT, dir]);
+  const tag = (...args) => must("git", ["-C", dir, "-c", "user.name=upgrade-check", "-c", "user.email=upgrade-check@example.com", "tag", "-f", ...args]);
+  tag("-a", "stable", "-m", "stable", from + "^{commit}");
+  return {
+    dir,
+    publish({ tag: name, commit, manifest }) {
+      tag("-a", name, "-m", name, commit);
+      tag("manifest/" + name, must("git", ["-C", dir, "hash-object", "-w", manifest]));
+      tag("-a", "stable", "-m", "Stable release " + name, commit);
+    },
+  };
+}
+
+function makeHome(tmp, origin) {
+  const home = path.join(tmp, "home");
+  const bin = path.join(tmp, "bin");
+  for (const d of [bin, path.join(home, ".claude"), path.join(home, ".codex")]) fs.mkdirSync(d, { recursive: true });
+  for (const tool of ["node", "bun", "git", "claude", "codex"]) {
+    const found = run("sh", ["-c", "command -v " + tool]).stdout.trim();
+    if (!found) throw new Error(tool + " is not on PATH");
+    fs.symlinkSync(fs.realpathSync(found), path.join(bin, tool));
+  }
+  fs.writeFileSync(path.join(home, ".gitconfig"), '[url "file://' + origin.dir + '"]\n\tinsteadOf = ' + ORIGIN + "\n[user]\n\tname = upgrade-check\n\temail = upgrade-check@example.com\n");
+  const env = { HOME: home, USER: "upgrade-check", LOGNAME: "upgrade-check", SHELL: "/bin/sh", LANG: "C.UTF-8", TERM: "dumb", PATH: [path.join(home, ".bun", "bin"), bin, "/usr/local/bin", "/usr/bin", "/bin"].join(":") };
+  return { home, env, skills: path.join(home, ".gskills", "skills"), gskills: (args, extra = {}) => run("gskills", args, { cwd: home, env: { ...env, ...extra } }) };
+}
+
+const optOuts = (h) => {
+  const s = readJson(path.join(h.home, ".gskills", "state.json"));
+  const sync = readJson(path.join(h.home, ".gskills", "sync", "state.json"));
+  return JSON.stringify({ off: s.disabled_skills, sets: s.sets, level: s.level, allow: s.guard?.allow, lock: s.guard?.lock, autosave: s.mine_autosave, follow: s.follow, sync: sync.config });
+};
+
+function check(from, { tag, manifest, commit }) {
+  const tmp = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "gskills-upgrade-check-"));
+  const problems = [];
+  const expect = (ok, what, detail = "") => { console.log((ok ? "  ok    " : "  FAIL  ") + what); if (!ok) problems.push(what + (detail ? "\n" + String(detail).slice(-3000) : "")); };
+  try {
+    const origin = makeOrigin(tmp, from);
+    const h = makeHome(tmp, origin);
+    const checkout = path.join(h.home, "gskills");
+    must("git", ["clone", "-q", ORIGIN, checkout], { env: h.env });
+    must("git", ["-C", checkout, "checkout", "-q", from], { env: h.env });
+    must(path.join(checkout, "install.mjs"), ["--yes", "--no-schedule"], { cwd: checkout, env: h.env });
+
+    for (const args of [["skills", "off", "tool-loop-breaker"], ["remove", "legal", "--yes"], ["guard", "allow", "send_email"], ["guard", "lock", "my_tool"], ["level", "1"], ["mine", "autosave", "off"], ["follow", "auto", "off"], ["sync", "config", "--mode", "check-only"]]) {
+      const r = h.gskills(args);
+      if (r.status !== 0) throw new Error("gskills " + args.join(" ") + " exited " + r.status + "\n" + r.out.slice(-2000));
+    }
+    // Edit every installed skill the candidate changes, and one it leaves alone.
+    const changed = new Set(git("diff", "--name-only", from + "^{commit}", commit, "--", "skills").split("\n").map((f) => f.split("/")[1]));
+    const installed = fs.readdirSync(h.skills).filter((n) => fs.existsSync(path.join(h.skills, n, "SKILL.md"))).sort();
+    const same = installed.find((n) => !changed.has(n));
+    const edited = installed.filter((n) => changed.has(n) || n === same);
+    for (const n of edited) {
+      const f = path.join(h.skills, n, "SKILL.md");
+      const text = fs.readFileSync(f, "utf8");
+      // The description is the line a release is most likely to change too.
+      fs.writeFileSync(f, text.replace(/^description:(.*)$/m, "# UPGRADE-CHECK-TOP " + n + "\n$&").trimEnd() + "\n\nUPGRADE-CHECK-END " + n + "\n");
+      fs.writeFileSync(path.join(h.skills, n, NOTE), "UPGRADE-CHECK-NOTE " + n + "\n");
+    }
+    fs.mkdirSync(path.join(h.skills, OWN));
+    fs.writeFileSync(path.join(h.skills, OWN, "SKILL.md"), '---\nname: ' + OWN + '\nversion: 1.0.0\ndescription: "A skill the user wrote."\n---\n# Mine\n');
+    const before = files(h.skills);
+    const choices = optOuts(h);
+    console.log(from + " installed: " + installed.length + " skills, " + edited.length + " edited");
+
+    const kept = (when) => {
+      const now = files(h.skills);
+      const lost = edited.filter((n) => {
+        const text = Buffer.from(now[path.join(n, "SKILL.md")] ?? "", "base64").toString();
+        return !text.includes("UPGRADE-CHECK-TOP " + n + "\n") || !text.includes("UPGRADE-CHECK-END " + n + "\n") || now[path.join(n, NOTE)] !== before[path.join(n, NOTE)];
+      });
+      expect(!lost.length, when + ": every edit is still in place", lost.join(", "));
+      expect(now[path.join(OWN, "SKILL.md")] === before[path.join(OWN, "SKILL.md")], when + ": the user's own skill is untouched");
+      const after = optOuts(h);
+      expect(after === choices, when + ": every opt-out is unchanged", choices + "\n" + after);
+    };
+    const updated = (when, r) => {
+      // 4 and 6 mean the update is in and some edits wait for the user.
+      expect([0, 4, 6].includes(r.status), when + ": gskills sync finishes", "exit " + r.status + "\n" + r.out);
+      const receipt = readJson(path.join(h.home, ".gskills", "install-receipt.json"));
+      expect(JSON.stringify(receipt).includes(commit), when + ": the candidate is installed");
+      const doctor = h.gskills(["doctor"]);
+      expect(doctor.status === 0, when + ": gskills doctor passes", doctor.out);
+      kept(when);
+    };
+    const rolledBack = (when) => {
+      const r = h.gskills(["rollback"]);
+      expect(r.status === 0, when + ": gskills rollback finishes", r.out);
+      const now = files(h.skills);
+      const differ = [...new Set([...Object.keys(before), ...Object.keys(now)])].filter((f) => before[f] !== now[f]);
+      expect(!differ.length, when + ": every skill file is what it was before the update", differ.slice(0, 20).join("\n"));
+      expect(optOuts(h) === choices, when + ": every opt-out is unchanged");
+    };
+
+    origin.publish({ tag, commit, manifest });
+    updated("update", h.gskills(["sync"]));
+    rolledBack("rollback");
+    for (const step of ["runtime", "skills", "receipt"]) {
+      const killed = h.gskills(["sync", "--clear-hold"], { BUN_OPTIONS: "--preload=" + SELF, [KILL_STEP]: step });
+      const journal = readJson(path.join(h.home, ".gskills", "install-journal.json"));
+      expect(killed.status === null && journal.status === "running" && journal.current_step === step, "the update was killed in its " + step + " step", killed.out);
+      updated("second sync after a kill in " + step, h.gskills(["sync", "--clear-hold"]));
+      rolledBack("rollback after a kill in " + step);
+    }
+  } catch (e) {
+    expect(false, "the check ran to its end", e.stack);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+  return problems.map((p) => from + ": " + p);
+}
+
+function main(argv) {
+  const o = { from: [] };
+  for (let i = 0; i < argv.length; i += 2) {
+    const key = { "--from": "from", "--tag": "tag", "--manifest": "manifest" }[argv[i]];
+    if (!key || !argv[i + 1]) { o.tag = null; break; }
+    if (key === "from") o.from.push(argv[i + 1]); else o[key] = argv[i + 1];
+  }
+  if (!o.from.length || !o.tag || !o.manifest) { console.error("usage: node tools/release/upgrade-check.mjs --from TAG [--from TAG] --tag vX.Y.Z --manifest FILE"); return 2; }
+  const commit = git("rev-parse", "HEAD");
+  const manifest = path.resolve(o.manifest);
+  if (readJson(manifest).commit !== commit) { console.error("GSKILLS_UPGRADE_CHECK_FAILED: the manifest is not for " + commit); return 1; }
+  const seen = new Set([commit]);
+  const problems = [];
+  for (const from of o.from) {
+    const at = git("rev-parse", from + "^{commit}");
+    if (seen.has(at)) continue;
+    seen.add(at);
+    problems.push(...check(from, { tag: o.tag, manifest, commit }));
+  }
+  for (const p of problems) console.error("GSKILLS_UPGRADE_CHECK_FAILED: " + p);
+  return problems.length ? 1 : 0;
+}
+
+// Preloaded into the updater with BUN_OPTIONS: kills it and the installer it runs,
+// as a crash or a power cut would, once the installer starts the named step.
+function killAt(step) {
+  const rename = fs.renameSync;
+  fs.renameSync = function renameSync(from, to, ...rest) {
+    const result = rename.call(this, from, to, ...rest);
+    if (String(to).endsWith("install-journal.json")) {
+      const j = JSON.parse(fs.readFileSync(to, "utf8"));
+      if (j.current_step === step && !j.steps.includes(step)) {
+        process.kill(process.ppid, "SIGKILL");
+        process.kill(process.pid, "SIGKILL");
+      }
+    }
+    return result;
+  };
+}
+
+if (process.env[KILL_STEP]) killAt(process.env[KILL_STEP]);
+else if (process.argv[1] && path.resolve(process.argv[1]) === SELF) process.exit(main(process.argv.slice(2)));

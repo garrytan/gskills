@@ -392,6 +392,44 @@ describe('Channels, guards, soak window, rollback hold, and frozen runtime insta
     expect(readJson(gskillsPaths(env).receipt).source.commit).toBe(v1.commit);
   });
 
+  test('gskills sync finishes an update that was killed part way, and refuses to finish one that was for another release', () => {
+    const root = testDir('sync-killed');
+    const env = makeSelfContainedEnv(root);
+    const v1 = publishRelease(root, 'v1.0.0', 'skills-v1', { stable: true });
+    const runner = makeSource(root, 'skills-v1', { name: 'runner' });
+    expect(install(runner, ['--release', 'v1.0.0', '--origin', v1.origin, '--yes', '--harness', 'codex'], env).status).toBe(0);
+    const paths = gskillsPaths(env);
+    const mine = path.join(paths.skills, 'fixture-plain-helper', 'SKILL.md');
+    fs.appendFileSync(mine, '\nMy own line.\n');
+    const v2 = publishRelease(root, 'v1.1.0', 'skills-v2', { origin: v1.origin, stable: true });
+
+    for (const [step, at] of [['runtime', 'touch'], ['skills', 'touch'], ['receipt', 'touch']]) {
+      const killed = gskills(['sync', '--clear-hold'], { ...env, BUN_OPTIONS: '--preload=' + path.join(import.meta.dir, 'interrupt.mjs'), GSKILLS_TEST_INTERRUPT_STEP: step, GSKILLS_TEST_INTERRUPT_AT: at });
+      expect(killed.status, killed.out).not.toBe(0);
+      expect(readJson(paths.journal)).toMatchObject({ status: 'running', current_step: step });
+
+      const again = gskillsJson(['sync', '--clear-hold'], env);
+      expect([0, 4, 6], step + ': ' + again.out).toContain(again.status);
+      expect(readJson(paths.journal).status).toBe('complete');
+      expect(readJson(paths.receipt).source.commit).toBe(v2.commit);
+      expect(fs.readFileSync(mine, 'utf8')).toContain('My own line.');
+
+      const back = gskills(['rollback'], env);
+      expect(back.status, back.out).toBe(0);
+      expect(readJson(paths.receipt).source.commit).toBe(v1.commit);
+    }
+
+    gskills(['sync', '--clear-hold'], { ...env, BUN_OPTIONS: '--preload=' + path.join(import.meta.dir, 'interrupt.mjs'), GSKILLS_TEST_INTERRUPT_STEP: 'skills', GSKILLS_TEST_INTERRUPT_AT: 'touch' });
+    const v3 = publishRelease(root, 'v1.2.0', 'skills-v2', { origin: v1.origin, stable: true });
+    const other = gskillsJson(['sync', '--clear-hold'], env);
+    expect(other.status, other.out).not.toBe(0);
+    expect(other.out).toContain('GSKILLS_PARTIAL_INSTALL');
+    expect(gskills(['rollback'], env).status).toBe(0);
+    expect([0, 4, 6]).toContain(gskillsJson(['sync', '--clear-hold'], env).status);
+    expect(readJson(paths.receipt).source.commit).toBe(v3.commit);
+    expect(fs.readFileSync(mine, 'utf8')).toContain('My own line.');
+  });
+
   test('pinned receipts default to check-only on --scheduled, and client-side dwell soak gates scheduled stable upgrades', () => {
     const root = testDir('sync-pin-soak');
     const env = makeSelfContainedEnv(root);
