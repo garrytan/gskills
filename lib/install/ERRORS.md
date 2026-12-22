@@ -78,6 +78,7 @@ Every install writes a journal to `~/.gskills/install-journal.json` before it ch
 | GSKILLS_NOT_INSTALLED | 1 | none | 0 |
 | GSKILLS_ROLLBACK_BLOCKED | 1 | none | 0 |
 | GSKILLS_ROLLBACK_BUSY | 1 | none | 3 |
+| GSKILLS_SETTINGS_COPY_FAILED | 1 | none | 3 |
 | GSKILLS_RESOLVER_CONFIG_INVALID | 2 | none | 0 |
 | GSKILLS_USAGE | 2 | none | 0 |
 | GSKILLS_GUARD_BUSY | 1 | none | 3 |
@@ -387,6 +388,10 @@ For `skill-index/<catalog>` directories, rollback ignores ephemeral regular mark
 ## gskills_rollback_busy
 
 A skill-index catalog's `O_EXCL` build lease (`skill-index/<catalog>/lock`) stayed held by another process (or the catalog directory was concurrently removed/replaced) past rollback's bounded wait. Wait for the active catalog index build to finish and re-run `gskills rollback` (`retries: 3`). If the failure occurs before `P1`, nothing was changed (`side: none`); if it occurs mid-rollback at `P3`, earlier rollback steps stay recorded in the install journal (`side: partial`) and re-running `gskills rollback` (never `--resume`) finishes cleanly.
+
+## gskills_settings_copy_failed
+
+Before `--resume` or a rollback changes anything, it copies the settings files it may change, such as `~/.claude/settings.json`, to a `gskills-kept-` folder in your home folder. A copy could not be written, so the command stopped and changed nothing. Free some disk space or fix the folder's permissions, then run the same command again.
 
 ## gskills_usage
 

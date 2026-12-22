@@ -64,6 +64,8 @@ function killedAfter(m, args, file, env) {
   expect(r.status, r.out).toBeNull();
 }
 
+const keptCopies = (out, file) => out.split('\n').filter((line) => line.startsWith('Kept a copy of ' + file + ': ')).map((line) => line.split(': ').at(-1));
+
 describe('installing without Bun', () => {
   test.each(Object.keys(HARNESS_BINS))('"node install.mjs" for %s names Bun and its install command, and writes nothing', (harness) => {
     const m = machine('no-bun-' + harness);
@@ -193,8 +195,51 @@ describe('--resume after an install that had no usable Bun', () => {
     expect(rolledBack.status, rolledBack.out).toBe(0);
     const copy = output === '--json'
       ? JSON.parse(rolledBack.stdout.trim().split('\n').at(-1)).kept.find((k) => k.path === settings).copy
-      : rolledBack.stdout.split('\n').find((line) => line.startsWith('Kept a copy of ' + settings + ' ')).split(': ').at(-1);
+      : keptCopies(rolledBack.stdout, settings).at(-1);
     expect(readJson(copy).description).toBe('mine');
+  });
+
+  test('--resume keeps a copy of each settings file before it rewrites it', () => {
+    const m = machine('resume-keeps-copy');
+    addBun(m.homeBun);
+    const files = ['.claude/settings.json', '.codex/hooks.json', '.gemini/settings.json', '.config/muse/settings.json'].map((file) => path.join(m.env.HOME, file));
+    const { env } = stopThenChangeBun(m, ['--harness', 'claude-code,codex,gemini,muse', '--resolver-only=muse']);
+    const edited = files.map((file) => fs.readFileSync(file, 'utf8').replace(/"timeout": \d+/, '"timeout": 37').replace('{', '{\n  "account_id": 1234567890123456789,'));
+    files.forEach((file, i) => fs.writeFileSync(file, edited[i]));
+    const resumed = nodeInstall(m, ['--resume'], env);
+    expect(files.map((file) => fs.readFileSync(keptCopies(resumed.out, file).at(-1), 'utf8')), resumed.out).toEqual(edited);
+  });
+
+  test('a rollback killed after it restored a settings file names the copy when it is run again', () => {
+    const m = machine('rollback-killed');
+    addBun(m.homeBun);
+    killedAfter(m, [...ARGS, '--harness', 'claude-code'], '.claude/settings.json', m.env);
+    const edited = fs.readFileSync(m.settings, 'utf8').replace('"dark"', '"mine"');
+    fs.writeFileSync(m.settings, edited);
+    expect(nodeInstall(m, ['--resume']).status).toBe(0);
+    killedAfter(m, ['--rollback', '--json'], '.claude/settings.json', m.env);
+    expect(readJson(m.settings).theme).toBe('dark');
+    const again = nodeInstall(m, ['--rollback', '--json']);
+    expect(again.status, again.out).toBe(0);
+    const copies = JSON.parse(again.stdout.trim().split('\n').at(-1)).kept.filter((k) => k.path === m.settings);
+    expect(copies.map((k) => readJson(k.copy).theme)).toContain('mine');
+  });
+
+  test.each(['--resume', '--rollback'])('%s changes nothing when it cannot keep a copy, and uninstall leaves the copies', (command) => {
+    const m = machine('cannot-keep');
+    addBun(m.homeBun);
+    expect(stopInstall(m, ['--harness', 'claude-code']).status).toBeNull();
+    const settings = fs.readFileSync(m.settings, 'utf8');
+    const preload = path.join(m.root, 'no-copy.mjs');
+    fs.writeFileSync(preload, "import fs from 'node:fs';\nimport { syncBuiltinESMExports } from 'node:module';\nconst copy = fs.copyFileSync;\nfs.copyFileSync = (from, to, ...rest) => { if (String(to).includes('gskills-kept-')) throw new Error('disk full'); copy(from, to, ...rest); };\nsyncBuiltinESMExports();\n");
+    const failed = run('node', ['--import', pathToFileURL(preload).href, path.join(m.src, 'install.mjs'), command, '--json'], m.env);
+    expect(jsonError(failed), failed.out).toMatchObject({ code: 'GSKILLS_SETTINGS_COPY_FAILED', side_effects: 'none' });
+    expect(fs.readFileSync(m.settings, 'utf8')).toBe(settings);
+
+    const done = nodeInstall(m, [command]);
+    expect(done.status, done.out).toBe(0);
+    if (command === '--resume') expect(gskills(['uninstall', '--yes'], m.env).status).toBe(0);
+    expect(fs.readFileSync(keptCopies(done.stdout, m.settings).at(-1), 'utf8')).toBe(settings);
   });
 
   test('rewrites the OpenClaw capture launcher', () => {
