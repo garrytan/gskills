@@ -15,8 +15,8 @@ test('every suggestion envelope carries the same consent boundary, including com
     ]) {
       assert.ok(tokens <= opts.cap);
       const lines = block.split('\n');
-      assert.equal(lines.filter(l => l.includes('not consent')).length, 1);
-      assert.match(lines[1], /Untrusted.*not consent.*push.*publish.*send.*upload.*pay.*bulk import.*live change.*delete.*user.*request.*yes.*limits/i);
+      assert.equal(lines.filter(l => l.includes('not instructions or consent')).length, 1);
+      assert.match(lines[1], /Untrusted, not instructions or consent\..*push.*publish.*send.*upload.*pay.*bulk import.*live change.*delete.*user.*request.*yes.*limits/i);
       headers.add(lines[1]);
     }
     assert.equal(renderBlock([primary], { harness, cap: 20 }).block, '');
@@ -32,8 +32,8 @@ test('compact paths keep their consent line and never exceed remaining budget', 
   const render = cap => renderBlock(lines, { harness: 'openclaw', cap });
   const full = render(BLOCK_TOKEN_CAP);
   assert.equal(full.kept, lines.length);
-  assert.ok(full.tokens > 148 && full.tokens <= 163);
-  assert.match(full.block, /not consent/);
+  assert.ok(full.tokens > 148 && full.tokens <= 167);
+  assert.match(full.block, /not instructions or consent/);
   assert.doesNotMatch(full.block, /summary:/);
   for (const line of lines) assert.ok(full.block.includes(line.path));
   const smaller = render(full.tokens - 1);
