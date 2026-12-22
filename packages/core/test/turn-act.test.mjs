@@ -497,6 +497,12 @@ test('red: a joined part that is not clearly a purchase keeps the word-level che
   }
 });
 
+test('red: a question joined to a price question is still read with the sentence after it', () => {
+  const turn = core.classifyTurnAct("Is $80 a fair price for a folding chair and who said what in this recording? there were four speakers");
+  assert.equal(turn.act, 'mixed');
+  assert.match(turn.residual, /^who said what in this recording\? ; there were four speakers$/);
+});
+
 test('red: an unclear joined part does not cancel clear work beside it', async () => {
   for (const text of ['I want to buy a microphone and a pair of headphones. Transcribe this recording.', 'I want to buy a microphone so I can record podcasts. Transcribe this recording.']) {
     assert.equal(core.classifyTurnAct(text).act, 'mixed', text);
@@ -506,10 +512,9 @@ test('red: an unclear joined part does not cancel clear work beside it', async (
   assert.equal(core.classifyTurnAct(product).residual, 'Review this software license agreement');
   assert.equal((await ids('real', product))[0], 'contract-review');
   assert.equal((await ids('real', 'I want to buy a laptop and software to edit video clips for social media. My NDA has risky clauses.'))[0], 'nda-triage');
-  for (const second of ['a set of jumper wires', 'this set of jumper wires', 'the set of jumper wires in my cart']) {
+  for (const second of ['a set of jumper wires', 'this set of jumper wires', 'the set of jumper wires in my cart', 'a set of jumper wires please']) {
     assert.equal((await ids('real', `Should I buy an electronics kit and ${second}? Design a buck converter power supply.`))[0], 'art-of-electronics', second);
   }
-  assert.equal(core.classifyTurnAct('Should I buy a chair and weekly meeting rollup please? Transcribe this recording.').residual, 'weekly meeting rollup please? ; Transcribe this recording');
 });
 
 const JOINED = ['bulk import the customer spreadsheet into the database', 'system load check before I kick off the build', 'follow up on that meeting with the vendor team'];
