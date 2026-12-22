@@ -20,12 +20,12 @@ anti_triggers:
   - "archived * folder"
   - "restore my * folder"
   - "* folder from my archive"
-  - "charger"
-  - "backup I can restore"
+  - "charger should I buy"
+  - "make a backup I can restore"
   - "so I can restore it"
   - "so I can restore * agent later"
   - "so I can restore * agent from it"
-  - "so I can restore * agent's"
+  - "so I can restore * agent's brain later"
 composes:
   - skill: restore-data
     mode: optional
@@ -49,7 +49,7 @@ credentials:
 
 Start here when the machine an agent ran on is gone and its owner wants the agent back. An empty home folder is the normal starting point: a missing workspace, memory database, or `~/.gskills` is expected, so don't stop or switch skills because of it.
 
-To make or schedule a backup, check that one is ready, or rehearse a recovery, use `brain-backup`.
+To set up a backup, check that one is ready, or rehearse a recovery, use `brain-backup`. It has no steps for scheduling one.
 
 This skill has no restore engine of its own. `brain-backup` owns the cold-restore procedure, and `restore-data` owns the script that runs it. Before running anything, open `<this-skill-dir>/../brain-backup/SKILL.md` and read sections 4 and 5. Skip its sections 1 to 3: they make a backup, and there is nothing here to back up. If either skill's folder is missing, install the `self-host` set.
 

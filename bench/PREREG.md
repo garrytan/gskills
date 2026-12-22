@@ -4880,3 +4880,32 @@ Every right-skill count equals `main` (`5a907464b0df`) on the same installation,
 ### Counted runs and decision rule
 
 On the clean commit containing this amendment, repeat both Amendment 240 counted runs with the same command options, pinned inputs, and `$0` API spend, still paired against `brain-restore-v4-r2` and `brain-restore-v4-r2-all-sets`. Archive them as `brain-restore-v4-r5` and `brain-restore-v4-r5-all-sets`. The Amendment 237 pass conditions apply unchanged, with no baseline reset. Update `test/bench/recount.test.ts` (`2,942` -> `2,954`) after archiving. If a cell fails, keep the failed run, and write a new amendment before changing any measured file.
+
+
+## Amendment 242 (2026-12-22): Reword the exclusions that hid both skills from a real restore
+
+Counted runs `brain-restore-v4-r5` and `brain-restore-v4-r5-all-sets` (measured at commit `b50a131b89446f7339ab283cc9b3ae8f042e0af3`, Amendment 241) passed `16/16` change-gate cells with `40/40` parity, and are kept as superseded. Code review then found that "charger", excluded in `brain-restore` to keep out a shopping request, hid both whole-agent skills from "My laptop died and the charger went with it. Restore my agent from backup." On `main`, a request with those words lists `brain-restore` first.
+
+### Scope of changes
+
+Skill text and metadata in `skills/brain-restore/` only, with zero `packages/core/` or `lib/core/` edits:
+
+1. Three `anti_triggers` are reworded: "charger" to "charger should I buy", "backup I can restore" to "make a backup I can restore", and "so I can restore * agent's" to "so I can restore * agent's brain later". None is added.
+2. The opening line about backups no longer says that `brain-backup` schedules them, because it has no steps for that.
+3. Two charger requests join `skills/brain-restore/routing-eval.jsonl`, for 104 in total. New tests check one restore request and one backup request for every exclusion in `brain-restore` and `brain-backup`.
+
+### Known regression from `main`
+
+Of those 38 requests, 6 list neither whole-agent skill, where `main` lists one first. The text measured under Amendment 241 failed 11. Each of the 6 pairs "restore my agent from backup" with a second phrase that another fixture needs excluded, such as "restore my agent from backup and restore my notes folder". While `brain-backup` is excluded from "restore my agent from backup", any exclusion in `brain-restore` can do this, so metadata can't remove all of them. The 6 are recorded as expected failures.
+
+"My laptop battery died, recommend a charger" now lists `brain-restore`, which `main` doesn't.
+
+No held-out row was opened to write this amendment.
+
+### Dev-half calibration (`--half dev` only)
+
+Every right-skill count equals `main` (`5a907464b0df`) on the same installation, and no hit changed on any row. With every set installed, `claude-code+gstack` no longer shows a block on one request that needs no skill (94 -> 93 of 451), as under Amendment 241.
+
+### Counted runs and decision rule
+
+On the clean commit containing this amendment, repeat both Amendment 241 counted runs with the same command options, pinned inputs, and `$0` API spend, still paired against `brain-restore-v4-r2` and `brain-restore-v4-r2-all-sets`. Archive them as `brain-restore-v4-r6` and `brain-restore-v4-r6-all-sets`. The Amendment 237 pass conditions apply unchanged, with no baseline reset. Update `test/bench/recount.test.ts` (`2,954` -> `2,966`) after archiving. If a cell fails, keep the failed run, and write a new amendment before changing any measured file.

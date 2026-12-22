@@ -37,6 +37,8 @@
 {"intent":"restore my agent from the recovery kit","expected_skill":"brain-restore"}
 {"intent":"the battery died and took the laptop with it, restore my agent from backup","expected_skill":"brain-restore"}
 {"intent":"Rehearse how to restore my agent from backup","expected_skill":"brain-restore"}
+{"intent":"My laptop and charger were stolen, restore my agent from backup","expected_skill":"brain-restore"}
+{"intent":"My laptop died and the charger went with it. Restore my agent from backup.","expected_skill":"brain-restore"}
 {"intent":"The old computer went to recycling. How do I get my bot running on this one?","expected_skill":"brain-restore"}
 {"intent":"Bring back the shed prototype folder I archived last spring","expected_skill":"restore-data"}
 {"intent":"Restore the old 2021 photos project from my restic backup","expected_skill":"restore-data"}

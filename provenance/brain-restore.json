@@ -5,10 +5,11 @@
   "updated_at": "2026-12-22",
   "do_not_use_when": [
     "Bring back an ordinary archived folder, project, or file, as in \"archived * folder\", \"restore my * folder\", or \"* folder from my archive\" (use restore-data instead).",
-    "Make or schedule a backup, as in a \"backup I can restore\", \"so I can restore it\", \"so I can restore * agent later\", \"so I can restore * agent from it\", or \"so I can restore * agent's\" brain (use brain-backup instead).",
+    "Make a backup, as in \"make a backup I can restore\", \"so I can restore it\", or \"so I can restore * agent later\" (use brain-backup instead).",
+    "Set up a backup for later, as in \"so I can restore * agent from it\" or \"so I can restore * agent's brain later\" (use brain-backup instead).",
     "Check that a backup is ready, or \"rehearse losing my agent's\" host while it still works (use brain-backup instead).",
     "Restore missing brain note pages or change note storage settings (use brain-storage instead).",
-    "Ordinary hardware trouble with no agent to recover, such as buying a \"charger\".",
+    "Ordinary hardware trouble with no agent to recover, as in \"charger should I buy\".",
     "Start the recovered agent, load live credentials, or turn schedules and outbound sends back on without the owner's explicit approval."
   ]
 }

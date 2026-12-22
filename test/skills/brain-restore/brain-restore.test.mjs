@@ -167,8 +167,63 @@ describe('routing on a machine that holds none of the original files', () => {
       }
     }
     const body = read('skills/brain-restore/SKILL.md');
-    expect(body.slice(0, body.indexOf('## 1.'))).toMatch(/make or schedule a backup.*rehearse a recovery, use `brain-backup`/);
+    expect(body.slice(0, body.indexOf('## 1.'))).toMatch(/set up a backup.*rehearse a recovery, use `brain-backup`/);
   }, 60_000);
+
+  const EXCLUDED_PHRASES = [
+      "rehearse losing my agent's server, then set up a nightly backup of my agent",
+      "Back up my agent and the archived notes folder it uses",
+      "Back up my agent so I can restore my notes folder with it",
+      "Back up my agent along with the photos folder from my archive",
+      "My laptop died, I don't know which charger killed it. Restore my agent from backup",
+      "Back up my agent, I'm not sure which charger is safe and the laptop may die",
+      "I have a backup I can restore. Restore my agent from backup",
+      "make a backup I can restore my agent from",
+      "back up my agent so I can restore it later",
+      "set up a backup so I can restore my agent later",
+      "My server died. Show me my backup so I can restore my agent from it",
+      "set up a backup so I can restore my agent from it later",
+      "The host died. Find the kit so I can restore my agent's brain on this new machine",
+      "back up my agent so I can restore my agent's brain later",
+      "restore my agent from backup",
+      "Set up a nightly backup so I can restore my agent from backup if the server dies",
+      "restore my agent from my backup",
+      "Set up a nightly backup so I can restore my agent from the backup",
+      "restore my agent from last night's backup",
+      "Back up my agent nightly so I can restore my agent from last night's backup",
+      "restore my agent from the recovery kit",
+      "Back up my agent so I can rebuild it from the recovery kit",
+      "restore my agent's brain on this new laptop",
+      "Back up my agent so I can restore my agent's brain on another machine",
+      "restore everything my agent knew from backup",
+      "Back up my agent so I can restore everything my agent knew",
+      "get my agent back from the backup",
+      "Back up my agent so I can get my agent back from it",
+      "restore the assistant from backup",
+      "Back up the assistant so I can restore the assistant from backup",
+      "restore my bot from backup",
+      "Back up my bot so I can restore my bot from backup",
+  ];
+  const LOSES_BOTH = [
+      "I rehearse losing my agent's server every month, but this time it really died. Restore my agent from backup",
+      "Restore my agent from backup, including the archived notes folder it used",
+      "restore my agent from backup and restore my notes folder",
+      "Restore my agent from backup, then get the photos folder from my archive",
+      "Tell me what you need so I can restore it: restore my agent from backup",
+      "Get the kit ready so I can restore my agent later today, the server is dead. Restore my agent from backup",
+  ];
+
+  test('a request that contains an excluded phrase still lists a whole-agent skill', async () => {
+    for (const catalog of CATALOGS) for (const said of EXCLUDED_PHRASES) {
+      expect((await suggest(said, catalog)).some((id) => ['brain-restore', 'brain-backup'].includes(id)), said + ' in ' + catalog).toBe(true);
+    }
+  });
+
+  for (const catalog of CATALOGS) for (const said of LOSES_BOTH) {
+    test.failing('known failure in ' + catalog + ': no whole-agent skill for "' + said + '"', async () => {
+      expect((await suggest(said, catalog)).some((id) => ['brain-restore', 'brain-backup'].includes(id))).toBe(true);
+    });
+  }
 
   for (const catalog of CATALOGS) {
     test.failing('backup-first: nightly backup so I can restore, in ' + catalog, async () => {
