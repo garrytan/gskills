@@ -471,17 +471,21 @@ export function parseApplicability(
 /** Strip passive inline workspace/file paths so directory or filenames never trigger vetoes or rescues. */
 export function stripInlineWorkspacePaths(text: string): string {
   if (!text) return '';
-  return text
-    // Strip URLs (http/https/file)
-    .replace(/\b(?:https?|file):\/\/[^\s"'<>)`]+/gi, ' ')
-    // Strip Windows drive paths (C:\foo\bar)
-    .replace(/(?:^|[\s(["'`])[A-Za-z]:\\[^\s"'<>)`]+/g, ' ')
-    // Strip home-relative, dot-relative, and Unix absolute paths (/foo/bar, ~/foo, ./foo, ../foo)
-    .replace(/(?:^|[\s(["'`])(?:~\/|\.\.\/|\.\/|\/[A-Za-z0-9._-]+\/)[^\s"'<>)`]+/g, ' ')
-    // Strip multi-segment relative source paths ending in a file extension (e.g. src/app/chair-review.ts)
-    .replace(/(?:^|[\s(["'`])[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)+\.[A-Za-z0-9]{1,8}(?=[\s.,;:!?)\]"'`]|$)/g, ' ')
+  return replaceInlineWorkspacePaths(text, () => ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+function replaceInlineWorkspacePaths(text: string, replace: (path: string) => string): string {
+  return text
+    // Strip URLs (http/https/file)
+    .replace(/\b(?:https?|file):\/\/[^\s"'<>)`]+/gi, replace)
+    // Strip Windows drive paths (C:\foo\bar)
+    .replace(/(?:^|[\s(["'`])[A-Za-z]:\\[^\s"'<>)`]+/g, replace)
+    // Strip home-relative, dot-relative, and Unix absolute paths (/foo/bar, ~/foo, ./foo, ../foo)
+    .replace(/(?:^|[\s(["'`])(?:~\/|\.\.\/|\.\/|\/[A-Za-z0-9._-]+\/)[^\s"'<>)`]+/g, replace)
+    // Strip multi-segment relative source paths ending in a file extension (e.g. src/app/chair-review.ts)
+    .replace(/(?:^|[\s(["'`])[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)+\.[A-Za-z0-9]{1,8}(?=[\s.,;:!?)\]"'`]|$)/g, replace);
 }
 
 const escapeRe = (s: string): string => s.replace(/[.*+?^$()|[\]\\]/g, '\\$&');
@@ -1861,6 +1865,7 @@ export function classifyTurnAct(cleanedText: string): TurnActResult {
     splitMajor: splitMajorClausesLinear,
     leadingTaskVerb: LEADING_TASK_IMPERATIVE_RE,
     thing: new RegExp(BUSINESS_PROCUREMENT_COMPOUND_RE.source, 'gi'),
+    replacePaths: replaceInlineWorkspacePaths,
   });
 }
 

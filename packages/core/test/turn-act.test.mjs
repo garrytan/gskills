@@ -153,6 +153,15 @@ const REAL_KEPT = [
   ['control', 'Should I buy a chair? Find the clauses that violate our NDA playbook.', 'nda-triage'],
   ['control', 'Should I buy a chair? Check the NDA.', 'nda-triage'],
   ['control', 'Should I buy a chair? My launch copy is vague.', 'launch-positioning-coach'],
+  ['control', 'What is the best way to get this 12V to 5V buck converter power supply to stop oscillating?', 'art-of-electronics'],
+  ['control', 'What is the best way to get this YouTube video transcribed?', 'transcribe'],
+  ['control', 'Should I buy an SSD? My NDA needs review.', 'nda-triage'],
+  ['control', 'My NDA needs review. Should I buy an SSD?', 'nda-triage'],
+  ['control', 'Should I buy a camera? My NDA needs a review of the $5000 liability cap.', 'contract-review'],
+  ['control', 'Should I buy a microphone for the `transcribe` skill? Review my NDA.', 'transcribe'],
+  ['control', 'Should I buy a microphone for skill transcribe? Review my NDA.', 'transcribe'],
+  ['control', 'I need a summary of the meeting transcript at C:\\overpriced\\call.txt', 'meeting-ingestion'],
+  ['control', 'I need a summary of the meeting transcript at HTTPS://example.com/overpriced/recording.txt', 'meeting-ingestion'],
   ['control', 'The output got cut off halfway. Should I buy a folding chair?', 'exec-output-discipline'],
   ['control', 'Should we buy a 4-layer PCB or build in-house?', 'kicad-atopile-pcb'],
   ['control', 'Should we buy a motor controller or design custom hardware for v0.1?', 'hardware-supply-chain'],
@@ -194,6 +203,17 @@ test('red: a follow-up to a mixed turn reads only its work part', async () => {
   const previous_user_message = 'Design a 12V to 5V buck converter power supply. Should I buy a camera?';
   const got = await ids('real', { message: 'why?', previous_user_message });
   assert.ok(got.includes('art-of-electronics'), got.join() || 'nothing');
+});
+test('control: a follow-up finds a subject named only in the purchase part of the previous turn', async () => {
+  const previous_user_message = 'Should I buy a heatsink for this 15W regulator? Calculate the junction temperature';
+  const got = await ids('real', { message: 'why?', previous_user_message });
+  assert.ok(got.includes('incropera-thermal-design'), got.join() || 'nothing');
+});
+test('control: shopping stays shopping when it is phrased as a check or adds a requirement', async () => {
+  for (const message of [
+    'Can you check where to buy a full-frame CMOS image sensor?',
+    'I want to buy a camera. My only requirement is a full-frame CMOS image sensor.',
+  ]) assert.deepEqual(await ids('real', message), [], message);
 });
 test('control: an unsure follow-up still reads the previous message', async () => {
   assert.deepEqual(await ids('synthetic', { message: 'and the second one?', previous_user_message: DESIGN }), ['converter-notes']);
@@ -383,12 +403,24 @@ test('red: a statement counts as background only when it is about the thing bein
   assert.equal(act('I am looking at a telescope mirror. Is $300 a fair price?'), 'acquire');
 });
 
+test('red: work joined to a purchase in one sentence is still work', () => {
+  const residual = (text) => { const t = core.classifyTurnAct(text); return [t.act, t.residual]; };
+  assert.deepEqual(residual('Should I buy a chair, and transcribe yesterday\'s call'), ['mixed', 'transcribe yesterday\'s call']);
+  assert.deepEqual(residual('Should I buy a chair and summarize yesterday\'s call'), ['mixed', 'summarize yesterday\'s call']);
+  assert.deepEqual(residual('Should I buy a chair and set up staged extraction'), ['mixed', 'set up staged extraction']);
+  assert.deepEqual(residual('My launch copy is vague, and should I buy a folding chair?'), ['mixed', 'My launch copy is vague']);
+  for (const list of ['Compare folding chairs with hinge clearance, and tell me which one to buy', 'Should I buy a chair, a desk, and a lamp?', 'Should I buy a saw and file set?', 'Should I buy a chair and desk for my office?', 'The chair is $80, and it squeaks a little, so should I buy it?']) {
+    assert.equal(core.classifyTurnAct(list).act, 'acquire', list);
+  }
+});
+
 test('red: links and paths are restored in the work part', () => {
   for (const text of ['Should I buy a chair? Summarize /tmp/overpriced/report.pdf and held7x', 'Summarize held7x and /tmp/overpriced/report.pdf. Should I buy a chair?']) {
     const turn = core.classifyTurnAct(text);
     assert.equal(turn.act, 'mixed', text);
     assert.match(turn.residual, /^Summarize (?:\/tmp\/overpriced\/report\.pdf and held7x|held7x and \/tmp\/overpriced\/report\.pdf)$/);
   }
+  assert.equal(core.classifyTurnAct('Should I buy a chair from https://example.org/chair? Summarize held0x.pdf').residual, 'Summarize held0x.pdf');
 });
 
 test('control: other people buying and procurement terms are not shopping', () => {

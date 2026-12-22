@@ -1105,9 +1105,6 @@ export async function runTurn(rawInput: TurnInput | unknown, opts: ResolveOption
   }
 }
 
-// A skill named by sigil ($name, @name, /name), by its hyphenated id, or as "the X skill".
-const NAMED_SKILL_RE = /(?<![\w/.-])[$@/]([a-z0-9][\w:-]*)|\b([a-z0-9]+(?:-[a-z0-9]+)+)\b|\b(?:the\s+)?([a-z0-9][\w-]*)\s+skill\b/gi;
-
 async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: ResolveOptions, home: string, t0: number, source: TurnSource): Promise<ResolveResult> {
   const now = (opts.now ?? Date.now)();
   const cli = formatCliPrefix(opts.runtime.rebuildCommandPrefix);
@@ -1649,11 +1646,11 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     const strippedNonAction = Boolean(appActive && prohibitedNegations);
     // The work part of a mixed turn, plus any skill the purchase part names.
     const workPart = (residual: string, full: string): string => {
-      const named = [...full.matchAll(NAMED_SKILL_RE)].filter(m => !residual.includes(m[0])).filter(m => {
-        const id = (m[1] ?? m[2] ?? m[3] ?? '').toLowerCase();
-        return loaded.some(l => l.ix.docOfId(id, check) >= 0 || l.ix.docOfId(id.slice(id.lastIndexOf(':') + 1), check) >= 0);
-      });
-      return [residual, ...named.map(m => m[0])].join(' ; ');
+      const norm = full.normalize('NFKC').toLowerCase();
+      const kept = residual.normalize('NFKC').toLowerCase();
+      const named = [...new Set(norm.match(/[\p{L}\p{N}][\p{L}\p{N}_-]*/gu) ?? [])].filter(id =>
+        !mentionsSkillNormalized(kept, id, id) && mentionsSkillNormalized(norm, id, id) && loaded.some(l => l.ix.docOfId(id, check) >= 0));
+      return [residual, ...named.map(id => `$${id}`)].join(' ; ');
     };
     const turnAct = appActive ? classifyTurnAct(positiveMessage) : null;
     // A mixed turn is matched on its work part; named skills still read the whole message.
@@ -1739,36 +1736,36 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         return passesLexicalGate(c, x.ratio, x.ngramSim, r.nDirect, gs.directMatches, gs.bodyOnly, gs.nameHit);
       }),
     );
+    // Rank the work part. "Should I buy a heatsink for this regulator? Calculate the junction temperature":
+    // when that finds nothing, its subject may be named only in the purchase part.
+    let workTerms: ReadonlySet<string> | null = null;
+    const rankTurn = (act: TurnActResult | null, part: string, full: string, partQuery: ReturnType<typeof queryTermsWithIntent>): RankResult[] => {
+      const found = rankText(part, partQuery);
+      if (act?.act !== 'mixed' || !act.taskText || found.some((r, c) => r.ranked.some(x => {
+        const gs = r.gateStats(x.doc);
+        return passesLexicalGate(c, x.ratio, r.ngramSimOf(x.doc), r.nDirect, gs.directMatches, gs.bodyOnly, gs.nameHit);
+      }))) return found;
+      workTerms = new Set(partQuery.terms.map(t => t.term));
+      return rankText(full, queryTermsWithIntent(full));
+    };
     let ranks = negatedAll
       ? rankText('', { terms: [], intentText: '' })
-      : rankText(matchMessage, positiveQuery);
-    // "Should I buy a heatsink for this regulator? Calculate the junction temperature": when the work
-    // part finds nothing, its subject may be named only in the purchase part.
-    let workTerms: ReadonlySet<string> | null = null;
-    if (turnAct?.act === 'mixed' && turnAct.taskText && !negatedAll && !ranks.some((r, c) => r.ranked.some(x => {
-      const gs = r.gateStats(x.doc);
-      return passesLexicalGate(c, x.ratio, r.ngramSimOf(x.doc), r.nDirect, gs.directMatches, gs.bodyOnly, gs.nameHit);
-    }))) {
-      workTerms = new Set(positiveQuery.terms.map(t => t.term));
-      ranks = rankText(positiveMessage, queryTermsWithIntent(positiveMessage));
-    }
+      : rankTurn(turnAct, matchMessage, positiveMessage, positiveQuery);
     let fallbackPrevProhibited = '';
-    let fallbackPrevPositive = '';
-    let prevTurnAct: TurnActResult | null = null;
+    let fallbackPrev: { turn: TurnActResult | null; part: string; full: string } | null = null;
     const statesPurchase = turnAct?.act === 'acquire' || turnAct?.act === 'mixed';
     if (!negatedAll && !blockPrevMessage && !statesPurchase && ranks.every(r => r.idfSum === 0) && !hasNgramQualifying(ranks) && input.previous_user_message?.trim()) {
-      const { text: prevFull, prohibited: prevProhibited } = stripNegatedClausesDetailed(input.previous_user_message);
-      const prevAct = turnAct ? classifyTurnAct(prevFull) : null;
-      const prevPositive = prevAct?.act === 'mixed' ? prevAct.residual : prevFull;
-      const prevQuery = queryTermsWithIntent(prevPositive);
-      const prevNegatedAll = prevFull !== input.previous_user_message
+      const { text: full, prohibited: prevProhibited } = stripNegatedClausesDetailed(input.previous_user_message);
+      const turn = turnAct ? classifyTurnAct(full) : null;
+      const part = turn?.act === 'mixed' ? workPart(turn.residual, full) : full;
+      const prevQuery = queryTermsWithIntent(part);
+      const prevNegatedAll = full !== input.previous_user_message
         && prevQuery.terms.length === 0
-        && !/[$@\/][\p{L}\p{N}]/u.test(prevPositive);
+        && !/[$@\/][\p{L}\p{N}]/u.test(part);
       if (!prevNegatedAll) {
-        ranks = rankText(prevPositive, prevQuery);
+        ranks = rankTurn(turn, part, full, prevQuery);
         fallbackPrevProhibited = prevProhibited;
-        fallbackPrevPositive = prevPositive;
-        prevTurnAct = prevAct;
+        fallbackPrev = { turn, part, full };
       }
     }
     const metaOf = (c: number, doc: number) => loaded[c]!.ix.meta(doc);
@@ -1858,7 +1855,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     };
     const prohibitedIds = extractProhibitedSkillIds(prohibitedNegations, positiveMessage, loaded, check, undefined, isProhibSuppressedDoc);
     if (fallbackPrevProhibited) {
-      for (const id of extractProhibitedSkillIds(fallbackPrevProhibited, `${positiveMessage} ${fallbackPrevPositive}`, loaded, check, undefined, isProhibSuppressedDoc)) {
+      for (const id of extractProhibitedSkillIds(fallbackPrevProhibited, `${positiveMessage} ${fallbackPrev?.part ?? ''}`, loaded, check, undefined, isProhibSuppressedDoc)) {
         prohibitedIds.add(id);
       }
     }
@@ -1916,12 +1913,14 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       return docs;
     });
     // Applicability layer: exact text the ranker scored (stripped of passive inline workspace paths)
-    const scoredText = appActive ? stripInlineWorkspacePaths(fallbackPrevPositive || matchMessage) : '';
-    const domainText = turnAct?.act === 'mixed' ? stripInlineWorkspacePaths(positiveMessage) : scoredText;
+    const scoredText = appActive ? stripInlineWorkspacePaths(fallbackPrev?.part ?? matchMessage) : '';
+    const domainAct = fallbackPrev ? fallbackPrev.turn : turnAct;
+    const domainText = domainAct?.act === 'mixed' ? stripInlineWorkspacePaths(fallbackPrev?.full ?? positiveMessage) : scoredText;
     // The current message decides the act. Only an unsure one defers to the previous message it fell back to.
-    const scoredTurn: ScoredTurn | undefined = !turnAct ? undefined
-      : turnAct.act === 'unknown' && prevTurnAct ? prevTurnAct
-        : { ...turnAct, taskText: stripInlineWorkspacePaths(turnAct.taskText), subjectOnly: Boolean(fallbackPrevPositive) };
+    const actTurn = turnAct?.act === 'unknown' && fallbackPrev?.turn ? fallbackPrev.turn : turnAct;
+    const scoredTurn: ScoredTurn | undefined = actTurn
+      ? { ...actTurn, taskText: stripInlineWorkspacePaths(actTurn.taskText), subjectOnly: Boolean(fallbackPrev) && actTurn === turnAct }
+      : undefined;
     const purchase = scoredTurn && { only: isPurchaseOnly(scoredTurn, scoredText), weak: scoredTurn.weak };
     const userSkipChecks = appActive ? wantsSkipChecks(input.message) : false;
     const appEntryOf = (c: number, id: string): SkillApplicabilityEntry | undefined => {

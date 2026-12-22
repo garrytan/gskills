@@ -30,7 +30,7 @@ const ACQUIRE_FRAME_RE = new RegExp(
   + `^${POLITE}(?:${ACQUIRE_BASE})\\b(?!-)`
   + `|\\b(?:to|should\\s+(?:i|we)|can\\s+(?:i|we)|could\\s+(?:i|we)|do\\s+(?:i|we)|would\\s+you|or|and|just|i'll|we'll)\\s+(?:${ACQUIRE_BASE})\\b(?!-)`
   + `|\\b(?:i'm|we're|am|are|before|worth|about|of|consider(?:ing)?|versus|vs\\.?|than|into)\\s+(?:${ACQUIRE_ING})\\b`
-  + `|\\b(?:good|great|best|decent|nice|cheap|cheapest|better)\\b[^.?!;]{0,60}\\s+to\\s+(?:get|grab|pick\\s+up)(?=\\s*(?:$|[?.,!]|(?:for|under|at|in|if|as|or|this|right|now|around|below)\\b))`
+  + `|\\b(?:good|great|best|decent|nice|cheap|cheapest|better)\\s+(?!(?:way|method|approach|time|place)\\b)[^.?!;]{0,60}\\s+to\\s+(?:get|grab|pick\\s+up)(?=\\s*(?:$|[?.,!]|(?:for|under|at|in|if|as|or|around|below)\\b|(?:right\\s+)?now\\b|this\\s+(?:week|weekend|month|year|season|spring|summer|fall|winter)\\b))`
   + `|\\bin\\s+the\\s+market\\s+for\\b`
   + ')', 'i');
 
@@ -62,6 +62,29 @@ const ACQUIRE_WORD_RE = /^(?:buy|purchase|shop|order)$/i;
 const VERB_AFTER_COORD = `(?:${ACQUIRE_BASE}|help|can\\s+you|could\\s+you|tell|show|should\\s+(?:i|we)|is|are|which|what|how|where|who|then|i|we|i'm|i'd|[a-z]+\\s+(?:${DET}|one|it|them|me|us))`;
 const COORD_SPLIT_RE = new RegExp(`(?:,\\s*|\\s+)(?:and|then|but|or|so)\\s+(?=${VERB_AFTER_COORD}\\b)|,\\s+(?=(?:${ACQUIRE_BASE}|help|can|could|should|is|are|which|what|how|why|where|who|then|also|any|please|[a-z]+\\s+${DET})\\b)`, 'gi');
 
+const JOIN_RE = /(,\s*|\s+)(?:and\s+then|and\s+also|and|then|but|so|also)\s+/gi;
+// Verbs that are as likely to be a product word: "a saw and file set", "a desk and label maker".
+const PRODUCT_WORD_RE = /^(?:audit|call|capture|chart|check|clean|design|draft|draw|diagram|edit|export|extract|file|filter|format|group|import|label|list|look|mark|measure|open|patch|plot|print|pull|read|record|release|review|save|scan|search|send|ship|show|sketch|sort|split|start|tag|test|trace|trim|turn|update|use)\b(?!\s+(?:up|out|down|over|through|together|for|all|every|each|whether|how|what|why|yesterday|today)\b|\s+\S+\s+(?:as|from|for|into|to|in|by|with|against|on)\b)/i;
+const LIST_ITEM_RE = /^(?:an?|some|any|one|two|three|another|maybe|it|its|it's|they|they're|that|that's|this|which|with|for|in|on|under)\b/i;
+
+const PLAIN_VERB_RE = /^(?:set\s+up|put|give|tear\s+down|stop|revoke|renew|connect|fill\s+(?:out|in)|bring\s+back|go\s+through|pick\s+up\s+where|do\s+(?:that|this)|track|backfill|brainstorm|poke|punch\s+up|retrofit|translate|upload|download|schedule|remind|email|reply|notify|rename|move|copy|back\s+up|restart|refactor|help|tell|make\s+sure)\s+\S/i;
+
+/** Split a sentence where a joining word starts a new command, or after a comma a new statement, not another list item. */
+function splitJoined(sentence: string, taskVerbs: RegExp): string[] {
+  const parts: string[] = [];
+  let from = 0;
+  for (const m of sentence.matchAll(JOIN_RE)) {
+    const rest = sentence.slice(m.index + m[0].length, m.index + m[0].length + 80);
+    const comma = m[1]!.startsWith(',');
+    if (!PLAIN_VERB_RE.test(rest) && !(taskVerbs.test(rest) && (comma || !PRODUCT_WORD_RE.test(rest)))
+      && (!comma || LIST_ITEM_RE.test(rest) || !/^(?:\S+\s+){3}\S/.test(rest))) continue;
+    parts.push(sentence.slice(from, m.index));
+    from = m.index + m[0].length;
+  }
+  parts.push(sentence.slice(from));
+  return parts;
+}
+
 // "Buy one or design our own": weighing a purchase against work is itself work.
 const NOT_MAKING = 'buy|purchase|order|get|grab|rent|lease|hire|borrow|keep|skip|save|wait|hold|stick|go|just|is|are|was|do|does|should|would|can|will|not|maybe|the|a|an|this|that|for|with|in|on|of|from|to|pay|spend|return|sell|replace|upgrade';
 const MAKING = 'make|build|design|machine|fabricate|manufacture|engineer|print|assemble|develop|write|code|roll|do\\s+it';
@@ -75,7 +98,11 @@ const SHOULD_WORK_RE = new RegExp(`\\bshould\\s+(?:i|we)\\s+(?!(?:${NOT_MAKING}|
 const DELIVERABLE_RE = new RegExp(`^${POLITE}(?:(?:can|could)\\s+you\\s+)?(?:give|show|send)\\s+(?:me|us)\\s+(?:an?|the|some|my|our)\\s+(?!(?:[a-z-]+\\s+){0,2}(?:recommendations?|suggestions?|opinions?|ideas?|advice|prices?|quotes?|picks?|options?|alternatives?|deals?|models?|brands?)\\b)`, 'i');
 const TELL_HOW_RE = /\b(?:tell|show)\s+(?:me|us)\s+(?:how|where|when)\s+to\s+(?!buy\b|purchase\b|order\b|shop\b|get\b|find\b)/i;
 
+const CHECK_CHOICE_RE = /\bcheck\s+(?:where|whether|if|which|what|how\s+much)\b/i;
+
 function governingTask(clause: string, taskVerbs: RegExp): boolean {
+  // "Check where to buy a lens" is shopping; "check the lens drawing" is work.
+  if (CHECK_CHOICE_RE.test(clause) && ACQUIRE_FRAME_RE.test(clause) && !OTHER_BUYER_RE.test(clause)) return false;
   if (HOW_WHY_RE.test(clause) || SHOULD_WORK_RE.test(clause) || DELIVERABLE_RE.test(clause) || TELL_HOW_RE.test(clause)) return true;
   const req = REQUEST_VERB_RE.exec(clause) ?? WH_SHOULD_RE.exec(clause) ?? PLEASE_VERB_RE.exec(clause);
   if (req) {
@@ -107,23 +134,27 @@ export interface TurnActLexicon {
   leadingTaskVerb: RegExp;
   /** Global pattern for compounds such as "purchase orders" that name a thing. */
   thing: RegExp;
+  /** Replaces each link and file path, which may contain any words. */
+  replacePaths: (text: string, replace: (path: string) => string) => string;
 }
-
-const PASSIVE_RE = /\b(?:https?|file):\/\/[^\s"'<>)`]+(?<![.,;:!?])|(?<=^|[\s(["'`])(?:~\/|\.{1,2}\/|\/[\w.-]+\/|[\w.-]+\/[\w./-]*\.\w)[^\s"'<>)`]*(?<![.,;:!?])/g;
 
 // Openers that would hide the request behind them.
 const OPENER_RE = /^(?:for\s+now|meanwhile|in\s+the\s+meantime|either\s+way|by\s+the\s+way|on\s+a\s+sep[ae]rate\s+note|(?:totally\s+)?sep[ae]rate\s+question)\b[\s,:]*/i;
 // Beside a purchase, only a statement or a qualifier is background. Anything else may be a request.
 const BACKGROUND_LEAD_RE = /^(?!(?:i|we)(?:'d|\s+would)?\s+(?:(?:really|just|also|still)\s+)?(?:need|want|like)\s+(?!(?:something|anything|one|ones|it|them|this|that|to\s+(?:buy|get|spend|pay|know|give|gift|upgrade|replace))\b))(?:(?:i|we|he|she|they|it|you|there|that|this)(?:'\w+)?|my|our|the|these|those|its|their|a|an|mine|one|both|saw|found|got|just\s+(?:saw|found|got)|if|since|because|for|with|when|while|though|although|as|at|in|on|from|than|or|(?:should|would|do|does|is|are|was|will|could)\s+(?:i|we|it|that|this|they|the|these|those|there)|yes|no|thanks|used|new|[a-z]+ing)\b/i;
 // Words that talk about the purchase itself. What is left of a purchase clause is the thing being bought.
-const PURCHASE_TALK_RE = /^(?:should|would|could|which|what|where|when|does|will|this|that|these|those|they|them|there|here|have|been|with|from|into|about|more|most|than|just|really|also|some|same|other|another|worth|price\w*|pric\w+|cost\w*|paid|pay\w*|money|fair|reasonable|good|better|best|great|decent|nice|cheap\w*|expensive|deal\w*|offer\w*|quote\w*|seller\w*|sell\w*|store\w*|shop\w*|buy\w*|bought|purchas\w+|order\w*|used|warranty|budget|overpriced|high|much|dollars|bucks|think\w*|look\w*|consider\w*|going|getting|grab\w*|pick\w*|want\w*|need\w*|instead|today|right|still|actually)$/;
+const PURCHASE_TALK_RE = /^(?:tell|help|show|give|know|decide|choose|recommend\w*|suggest\w*|advice|please|should|would|could|which|what|where|when|does|will|this|that|these|those|they|them|there|here|have|been|with|from|into|about|more|most|than|just|really|also|some|same|other|another|worth|price\w*|pric\w+|cost\w*|paid|pay\w*|money|fair|reasonable|good|better|best|great|decent|nice|cheap\w*|expensive|deal\w*|offer\w*|quote\w*|seller\w*|sell\w*|store\w*|shop\w*|buy\w*|bought|purchas\w+|order\w*|used|warranty|budget|overpriced|high|much|dollars|bucks|think\w*|look\w*|consider\w*|going|getting|grab\w*|pick\w*|want\w*|need\w*|instead|today|right|still|actually)$/;
 const SALE_DETAIL_RE = /\b(?:seller|warranty|listed|listing|used|budget)\b|[$\u00a3\u20ac]\s?\d/i;
+const REQUIREMENT_RE = /^(?:my|our|the)\s+(?:(?:only|main|one|other|biggest)\s+)?(?:requirement|must-have|deal-?breaker|spec|constraint)s?\b/i;
 const PRONOUN_RE = /\b(?:it|its|they|them|their|ones?|mine)\b/i;
+const SHORT_WORD_RE = /^(?:am|be|im|ive|id|ill|re|ve|ll|don|isn|me|us|him|them|get|go|see|say|new|old|low|fit|off|out|up|down|may|might|must|too|very|now|yet|how|why|per|etc|really|way|lot|bit|day|days|week|year|one|ones)$/;
 const contentWords = (text: string): string[] =>
-  (text.toLowerCase().match(/[a-z]{4,}/g) ?? []).filter(w => !PURCHASE_TALK_RE.test(w)).map(w => w.slice(0, 5));
-/** A sale detail, or a pronoun with no noun of its own before it, is about the thing being bought. */
+  (text.toLowerCase().match(/\b[a-z]{2,}\b/g) ?? []).filter(w => !PURCHASE_TALK_RE.test(w) && !NON_VERB_LEAD_RE.test(w) && !SHORT_WORD_RE.test(w)).map(w => w.slice(0, 5));
+/** A bare sale detail, a requirement, or a pronoun with no noun before it is about the thing being bought. */
 const isAboutPurchase = (clause: string, subject: Set<string>): boolean => {
-  if (SALE_DETAIL_RE.test(clause) || contentWords(clause).some(w => subject.has(w))) return true;
+  const words = contentWords(clause);
+  if (words.some(w => subject.has(w)) || REQUIREMENT_RE.test(clause)) return true;
+  if (SALE_DETAIL_RE.test(clause) && new Set(words).size <= 1) return true;
   const pronoun = PRONOUN_RE.exec(clause);
   return !!pronoun && !contentWords(clause.slice(0, pronoun.index)).length;
 };
@@ -135,9 +166,13 @@ export function classifyTurnActWith(raw: string, lex: TurnActLexicon): TurnActRe
   if (!raw || raw.length > TURN_ACT_MAX_CHARS) return unsure;
   // Paths, links and procurement terms are things, not requests: hold them out while reading, then restore them.
   const held: string[] = [];
-  const hold = (m: string) => `held${held.push(m) - 1}x`;
-  const restore = (s: string) => s.replace(/\bheld(\d+)x/g, (m, n: string) => held[Number(n)] ?? m);
-  const text = raw.replace(PASSIVE_RE, hold).replace(lex.thing, hold).normalize('NFKC').replace(/[\u2018\u2019]/g, "'").replace(/[^\S\n]+/g, ' ').replace(/ ?\n[ \n]*/g, '\n').replace(DASH_RE, '\u2014');
+  let tag = 'held';
+  while (raw.includes(tag)) tag += 'q';
+  const hold = (m: string) => `${tag}${held.push(m) - 1}x`;
+  // Sentence punctuation after a path still ends the sentence.
+  const holdPath = (m: string) => m.replace(/^([\s(["'`]*)([^]*?)([.,;:!?]*)$/, (_, pre: string, path: string, post: string) => pre + hold(path) + post);
+  const restore = (s: string) => s.replace(new RegExp(`${tag}(\\d+)x`, 'g'), (_, n: string) => held[Number(n)]!);
+  const text = lex.replacePaths(raw, holdPath).replace(lex.thing, hold).normalize('NFKC').replace(/[\u2018\u2019]/g, "'").replace(/[^\S\n]+/g, ' ').replace(/ ?\n[ \n]*/g, '\n').replace(DASH_RE, '\u2014');
   // Above the cap the request could sit anywhere in pasted text, so keep the word-level check.
   if (text.length > TURN_ACT_MAX_CHARS) return unsure;
   if (MAKE_OR_BUY_RE.test(text)) return { act: 'task', residual: raw, taskText: raw, weak: false };
@@ -151,20 +186,25 @@ export function classifyTurnActWith(raw: string, lex: TurnActLexicon): TurnActRe
   const statements: string[] = [];
   for (const sentence of lex.splitMajor(text)) {
     // A dash separates clauses but not the price from the question about it.
-    const clauses = sentence.split(COORD_SPLIT_RE)
-      .flatMap(c => c.split('\u2014'))
-      .map(c => c.trim().replace(/^(?:and|then|but|or|so)\s+/i, '').replace(OPENER_RE, ''))
-      .filter(Boolean);
+    const parts = splitJoined(sentence, lex.leadingTaskVerb);
+    const clauses: string[] = [];
+    const partOf: number[] = [];
+    parts.forEach((part, p) => {
+      for (const c of part.split(COORD_SPLIT_RE).flatMap(x => x.split('\u2014'))) {
+        const clause = c.trim().replace(/^(?:and|then|but|or|so)\s+/i, '').replace(OPENER_RE, '');
+        if (clause) { clauses.push(clause); partOf.push(p); }
+      }
+    });
     const tasks = clauses.map(c => governingTask(c, lex.leadingTaskVerb));
-    if (!tasks.includes(true) && isPriceChoice(sentence)) {
+    if (!tasks.includes(true) && isPriceChoice(sentence) && !(parts.length > 1 && parts.some(isPriceChoice))) {
       acquire = true;
       bought = sentence;
       purchases.push(sentence);
       continue;
     }
     let choice = false;
-    let buying = false;
-    const beside: string[] = [];
+    const buying = new Set<number>();
+    const beside: number[] = [];
     clauses.forEach((clause, i) => {
       if (tasks[i]) {
         // "buy a kit, then debug it": the purchase names the subject of the work.
@@ -178,18 +218,19 @@ export function classifyTurnActWith(raw: string, lex: TurnActLexicon): TurnActRe
         || isPriceChoice(sentence.endsWith('?') && !clause.endsWith('?') ? clause + '?' : clause)
       )) {
         acquire = true;
-        buying = true;
+        buying.add(partOf[i]!);
         bought = clause;
         purchases.push(clause);
       } else {
-        if (CHOICE_LEAD_RE.test(clause)) choice = true;
-        else if (!BACKGROUND_LEAD_RE.test(clause)) openRequest = true;
-        else beside.push(clause);
+        const choosing = CHOICE_LEAD_RE.test(clause);
+        if (choosing) choice = true;
+        if (choosing || BACKGROUND_LEAD_RE.test(clause)) beside.push(i);
+        else openRequest = true;
         kept.push(clause);
       }
     });
-    if (choice && !buying) openRequest = true;
-    if (!buying) statements.push(...beside);
+    if (choice && !buying.size) openRequest = true;
+    for (const i of beside) if (!buying.has(partOf[i]!)) statements.push(clauses[i]!);
   }
   // "Should I buy a chair? My launch copy is vague." The purchase names its own subject and the other
   // sentence shares nothing with it, so that sentence is a separate matter, not background to the purchase.
