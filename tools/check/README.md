@@ -52,7 +52,7 @@ A finding blocks (exit code 1) when shipping it could do harm that can't be take
 | `gfm-tables` | Every finding. | Nothing. |
 | `catalog` | A page that is out of date. | A missing page, or one that is wrong about which skills act unasked. |
 | `jobs` | A page that is out of date. | A missing page, or one that is wrong about saving, cost, what a job needs, acting unasked or the commands to run. |
-| `issue-form` | An out-of-date list of choices. | A missing form or any other difference, because the forms keep private text out of public issues. |
+| `issue-form` | An out-of-date list of choices. | A missing form, an empty or repeating list of choices, or any other difference, because the forms must work and keep private text out of public issues. |
 | `frontmatter` | A description under 20 or over 1,024 characters, and repeated triggers. | Everything else. |
 | `composes` | `composes/depth`, `composes/children`, `composes/tokens` and `composes/duplication`. | Every other code. |
 | `provenance` | `DESCRIPTION_MULTILINE` and `WHEN_TO_USE_NEGATIVE`. | Every other code marked Error below. |

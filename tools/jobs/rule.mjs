@@ -5,9 +5,10 @@ export const id = "jobs";
 export const description = "docs/jobs.md is what tools/jobs/build.mjs writes from the tree: only jobs whose skill ships, each with its install command (a page that is only out of date is reported without blocking; wrong text about saving, cost, needs, acting unasked or commands blocks)";
 
 const PROMISE = /save|saving|cost|paid|sends|^- \*\*(?:It needs|Runs on its own):|^(?:git|cd|gskills|gbrain) /i;
+const COMMAND = /`(?:gskills|gbrain|git|cd|install\.mjs|--)[^`]*`/g;
 
 function promises(md) {
-  return md.split(/^#{2,3} /m).map((s) => [s.split("\n")[0], s.split("\n").slice(1).filter((l) => PROMISE.test(l)).join("\n")]);
+  return md.split(/^#{2,3} /m).map((s) => [s.split("\n")[0], s.split("\n").slice(1).flatMap((l) => (PROMISE.test(l) ? [l] : l.match(COMMAND) ?? [])).join("\n")]);
 }
 
 function promisesDiffer(have, want) {

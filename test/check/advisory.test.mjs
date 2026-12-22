@@ -74,7 +74,9 @@ describe("a problem that can be undone is printed in full and exits 0; one that 
 
   test("jobs: old wording reports, and wrong text about saving, cost, needs or commands blocks", () => {
     reports(edited("docs/jobs.md", "Say something like: \"Ask me.\"", "Say something like: \"Old words.\""), "jobs", "jobs  docs/jobs.md does not match the tree");
+    reports(edited("docs/jobs.md", "rather than adding on top of", "instead of adding on top of"), "jobs", "jobs  docs/jobs.md does not match the tree");
     for (const [from, to] of [
+      ["- **Already installed:** upgrade, then run `gskills add extra`", "- **Already installed:** upgrade, then run `gskills add extar`"],
       ["yes, after asking you once", "no"],
       ["Saving can cost money: ", ""],
       ["## Before your first save", "## Notes"],
@@ -87,6 +89,9 @@ describe("a problem that can be undone is printed in full and exits 0; one that 
   test("issue forms: an old list of choices reports, and a field that could collect private text blocks", () => {
     reports(edited(FORM, '        - "clock"\n', ""), "issue-form", "issue-form  " + FORM + " does not match the tree");
     blocks(edited(FORM, '  - type: "textarea"\n', '  - type: "textarea"\n    id: "session"\n    attributes:\n      label: "Paste your session"\n  - type: "textarea"\n'), "issue-form", FORM + " does not match the tree");
+    const harness = '        - "Claude Code"\n        - "Codex"\n        - "Both"\n';
+    reports(edited(FORM, harness, '        - "Codex"\n'), "issue-form", FORM + " does not match the tree");
+    for (const broken of ["", '        - "Codex"\n        - "Codex"\n', '    - "Codex"\n']) blocks(edited(FORM, harness, broken), "issue-form", FORM + " does not match the tree");
     blocks(edited(FORM, "required: true", "required: false"), "issue-form", FORM + " does not match the tree");
   });
 

@@ -4,7 +4,10 @@ import { advise, finding, skillDirs } from "../check/lib.mjs";
 export const id = "issue-form";
 export const description = "the public issue forms (wrong-skill.yml and skill-proposal.yml) match what tools/issue-form/build.mjs writes (an out-of-date list of choices is reported without blocking; any other difference blocks, because the forms keep private text out of public issues)";
 
-const withoutChoices = (yaml) => yaml.replace(/^ +- "[^"]*"\n/gm, "");
+const withoutChoices = (yaml) => yaml.replace(/^( +)- "[^"\\]*"\n(?:\1- "[^"\\]*"\n)*/gm, (list, indent) => {
+  const lines = list.trimEnd().split("\n");
+  return new Set(lines).size === lines.length ? indent + "choices\n" : list;
+});
 
 function checkOne(ctx, rel, want) {
   const have = ctx.text(rel);
