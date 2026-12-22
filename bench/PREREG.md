@@ -4937,11 +4937,13 @@ Written before the counted runs. All previous amendments, measurements, 3,008 be
 
 ### Scope of changes
 
-Replace the advisory block header with a shared consent boundary. Shorten loader instructions and preserve compact OpenClaw paths without exceeding the actual block or session budget. Filter conflicting actions using current and stored restrictions without granting execution authority. Keep `code-pr` local unless asked, make extra `last30days-pulse` sources opt-in in the script and clarify `aside-memory`'s consent rules. Rebuild `lib/core` and test the resulting behavior. The optional structural disambiguator stays off by default.
+Replace the advisory block header with one consent boundary across harnesses. Keep the loader conditional. Preserve exact paths on OpenClaw by allowing up to 15 extra tokens for the notice only on compact canonical blocks, never above the actual block or session budget. Keep `code-pr` local unless asked, make extra `last30days-pulse` sources opt-in in the script and clarify `aside-memory`'s consent rules. Rebuild `lib/core` and test the resulting behavior.
+
+The earlier draft's phrase filter is removed. No changes to matching, ranking, session limits, execution authority or opt-in settings are proposed. Skill body text is indexed, so even these instruction changes can affect suggestion order and membership.
 
 ### Dev-half calibration (`--half dev` only)
 
-Compared with `main` (`9cb88632193a`) on the pinned installations below, no correct row was lost and no no-skill result changed. The only change in hits was one additional right skill on `codex+gstack` with all sets (`663` to `664` of `993`). The action filter alone changed no suggestion list on these development rows.
+Compared with `main` (`9cb88632193a`) on the pinned installations below, no correct row was lost and no no-skill result changed. The only change in hits was one additional right skill on `codex+gstack` with all sets (`663` to `664` of `993`).
 
 ### Counted bridge runs and decision rule
 

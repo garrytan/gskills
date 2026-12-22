@@ -1094,17 +1094,7 @@ export const TURN_CONSTRAINT_CHARS_MAX = 40;
 export const TOPIC_HASHES_MAX = 24;
 
 const EXPLICIT_SNAKE_CONSTRAINT_RE = /\b((?:read|status|draft|local|inspect|summary|dry_run)_only|dry_run|(?:no|not|respect|require|only|never|keep|preserve|redact|bound)_[a-z][a-z0-9_]{1,34})\b/gi;
-const limitClause = (action: RegExp) => new RegExp(
-  String.raw`(?:^|[.,;:!?“"'—\n]|\b(?:but|and|please|said|says|must|should|asked|told (?:me|you))\b)\s*(?:${action.source})\b`, 'i',
-);
 const NL_CONSTRAINT_RULES: readonly { re: RegExp; tag: string }[] = [
-  { re: /\b(?:no|(?:do not|don['’]t|never|without)\s+(?:use|using|make|making|run|running))\s+(?:any\s+)?(?:paid|billable)\s+(?:api\s+)?(?:calls?|apis?|search(?:es)?|sources?)\b/i, tag: 'no_paid_api_call' },
-  { re: /\bno\s+(?:cloud|external)\s+uploads?\b/i, tag: 'no_cloud_upload' },
-  { re: /\bno\s+bulk\s+imports?\b/i, tag: 'no_bulk_import' },
-  { re: limitClause(/no\s+(?:(?:real|actual|live)\s+)?(?:restores?|restoration|recovery)(?!\s+(?:points?|options?|keys?|files?)\b)|(?:do not|don['’]t|never|not to|without|cancel(?:led)? the)\s+(?:restore|restoring|recover|recovering)/), tag: 'no_restore' },
-  { re: /\bno\s+calendar(?:\s+(?:or|and)\s+deal)?\s+(?:lookups?|reads?|checks?|searches)\b|\b(?:do not|don['’]t|never|without)\s+(?:read(?:ing)?|check(?:ing)?|search(?:ing)?)\s+(?:my |the )?calendar\b/i, tag: 'no_calendar_lookup' },
-  { re: /\bno\s+(?:calendar\s+(?:or|and)\s+)?deal\s+(?:lookups?|reads?|checks?|searches)\b/i, tag: 'no_deal_lookup' },
-  { re: limitClause(/(?:(?:do not|don['’]t|never|not to|without)\s+(?:open(?:ing)?|creat(?:e|ing)|fil(?:e|ing))\s+(?:(?:a|the|this|any)\s+)?|no\s+)(?:prs?|pull requests?)/), tag: 'no_open_pr' },
   { re: /\bread[-\s]+only\b/i, tag: 'read_only' },
   { re: /\bstatus[-\s]+only\b/i, tag: 'status_only' },
   { re: /\binspect[-\s]+only\b/i, tag: 'inspect_only' },
@@ -1160,63 +1150,6 @@ export function extractTurnConstraints(rawMessage: string): string[] {
     if (rule.re.test(norm)) add(rule.tag);
   }
   return found;
-}
-
-const OPEN_PR = /^(?:yes,?\s+)?(?:please\s+)?(?:open|create|file)\s+(?:this|the|a)\s+(?:pr|pull request)(?:\s+for this (?:change|fix|branch))?(?:,?\s+(?:now|please))?[.!]?$/i;
-const PAID_SEARCH = /^(?:yes,?\s+)?(?:please\s+)?(?:run|perform|start)\s+(?:this|the|a)\s+paid search(?:,?\s+(?:now|please))?[.!]?$/i;
-const PRIMARY_ACTIONS = new Map([
-  ['no_publish', /^(?:publish|release)\b/i],
-  ['no_send', /^(?:send|email)\b/i],
-  ['no_upload', /^upload\b/i],
-  ['no_delete', /^delete\b/i],
-  ['no_push', /^push\b/i],
-  ['no_deploy', /^deploy\b/i],
-  ['no_export', /^export\b/i],
-  ['no_form_submit', /^submit (?:a |the )?form\b/i],
-]);
-
-export function actionExclusions(message: string, current: readonly string[], prior: readonly string[], sameActor: boolean) {
-  const blocked = new Set(prior);
-  for (const c of current) blocked.add(c);
-  if (!blocked.size) return { related: false };
-  const text = message.normalize('NFKC').trim();
-  const asksForPr = OPEN_PR.test(text);
-  const asksForSearch = PAID_SEARCH.test(text);
-  if (!prior.includes('no_export') && /^(?:please )?(?:export |use [$@/]?\S*export\b)/i.test(text)
-    && /\b(?:don['’]t|do not|never) export (?!anything\b|everything\b|it\b|them\b|that\b)\w/i.test(text)) blocked.delete('no_export');
-  if (!prior.includes('no_restore') && /^(?:please )?restore\b/i.test(text)
-    && /\b(?:don['’]t|do not|never) recover (?!anything\b|everything\b|it\b|them\b|that\b)\w/i.test(text)) blocked.delete('no_restore');
-  const primary = [...blocked].map(c => PRIMARY_ACTIONS.get(c)).filter((re): re is RegExp => !!re);
-  const actions: RegExp[] = [];
-  if (blocked.has('no_restore')) primary.push(/^(?:restore|restoration|recover)\b/i);
-  if (blocked.has('no_calendar_lookup')) actions.push(/\b(?:calendar|meeting context|catch[- ]up brief)\b/i);
-  if (blocked.has('no_deal_lookup')) actions.push(/\b(?:active deals|deal (?:lookup|pages|pipeline))\b/i);
-  if (blocked.has('no_bulk_import')) actions.push(/\bbulk (?:ingestion|import)|\bimport (?:chat|ai-assistant chat)\b/i);
-  const localPrWork = /\b(?:draft|write|review|edit|prepare)\b[^.;!?]{0,60}\b(?:pr|pull request)\b|\b(?:pr|pull request) (?:description|review|title)\b/i.test(text);
-  const separatePublication = !prior.includes('no_publish') && /\bpublish (?:the |this |a )?(?:npm |package |software )?(?:package|release|site|post|article|report)\b/i.test(text);
-  if ((blocked.has('no_open_pr') || (blocked.has('no_publish') && !separatePublication)) && !(sameActor && asksForPr) && !localPrWork) {
-    actions.push(/\b(?:open|create|file) (?:a )?(?:pr|pull request)\b/i);
-  }
-  if (blocked.has('no_paid_api_call')) {
-    actions.push(/\bpaid (?:api|provider|call)\b/i);
-    if (!(sameActor && asksForSearch)) actions.push(/\bpaid search\b/i);
-    if (!(sameActor && asksForSearch) && /\b(?:trigger|run|use|start|perform|call) (?:the |a )?paid (?:external |deep[- ]research |api )*(?:calls?|apis?|search|research)\b/i.test(text)) {
-      actions.push(/\b(?:web research|search the web|community discussions)\b/i);
-    }
-  }
-  if ((blocked.has('no_upload') || blocked.has('no_cloud_upload')) && /(?:^|[.;!]\s*|\band\s+)(?:please\s+)?upload\b.{0,60}\b(?:audio|recording|voice)\b/i.test(text)) {
-    actions.push(/\b(?:voice note|audio upload)\b/i);
-  }
-  if (blocked.has('no_form_submit') && /(?:^|[.;!]\s*|\band\s+)(?:please\s+)?submit\b/i.test(text)) actions.push(/\b(?:browser use|form submission)\b/i);
-  return {
-    related: (asksForPr && prior.some(c => ['no_publish', 'no_open_pr', 'no_push', 'no_merge', 'no_commit', 'no_deploy'].includes(c))) ||
-      (asksForSearch && prior.includes('no_paid_api_call')),
-    excludes: primary.length || actions.length ? (skill: { name: string; summary: string }) => {
-      const name = skill.name.replace(/[-_]/g, ' ');
-      return primary.some(re => re.test(skill.summary) || re.test(name)) ||
-        actions.some(re => re.test(name) || re.test(skill.summary));
-    } : undefined,
-  };
 }
 
 const TOPIC_STOPWORDS = new Set([
@@ -1576,10 +1509,7 @@ export function hasNonActionFraming(
   const norm = rawMessage.normalize('NFKC').trim();
   if (!norm || norm.length > 600) return false;
   if (ACTION_TASK_OVERRIDE_RE.test(norm)) return false;
-  const posture = LEADING_TASK_IMPERATIVE_RE.test(norm) && !/^(?:(?:please|just|only)\s+)?send\b/i.test(norm)
-    ? norm.replace(/(?:\bbut|[,;])\s*(?:please\s+)?don['’]?t\s+send\s+anything\b/gi, '')
-    : norm;
-  if (NON_ACTION_POSTURE_RE.test(posture)) return true;
+  if (NON_ACTION_POSTURE_RE.test(norm)) return true;
   if (
     OBSERVATIONAL_POSTURE_RE.test(norm)
     && !norm.includes('?')
