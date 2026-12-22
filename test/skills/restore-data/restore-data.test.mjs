@@ -171,7 +171,7 @@ describe("restore-data", () => {
 
   test("a checksum mismatch moves nothing and keeps the staged copy to inspect", async () => {
     const bad = fakeRestic({ corrupt: "b.bin" });
-    bad.snaps.set("snap1", fake.snaps.get("snap1"));
+    bad.snaps.set("c0ffee01", fake.snaps.get("c0ffee01"));
     const r = await restore({ id: "shed-prototype", run: true }, { run: bad.run, free: plenty });
     expect(r.ok).toBe(false);
     expect(r.error).toContain("sub/b.bin");
@@ -181,7 +181,7 @@ describe("restore-data", () => {
 
   test("a symlink restored with a different target is caught", async () => {
     const bad = fakeRestic({ corrupt: "link" });
-    bad.snaps.set("snap1", fake.snaps.get("snap1"));
+    bad.snaps.set("c0ffee01", fake.snaps.get("c0ffee01"));
     const r = await restore({ id: "shed-prototype", run: true }, { run: bad.run, free: plenty });
     expect(r.ok).toBe(false);
     expect(r.error).toContain("at link");

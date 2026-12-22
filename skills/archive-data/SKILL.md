@@ -153,11 +153,15 @@ node $A --list                                                            # what
    files and folders including the top one, one JSON record per line), backs the item and the listing up as one restic snapshot tagged
    `gskills-archive` and `id=<id>`, and hashes the source again. If
    anything changed during the backup it stops. Then it runs `restic
-   check`, restores the whole snapshot into a fresh staging folder under
-   `$GSKILLS_HOME/archive/` (`~/.gskills` unless `GSKILLS_HOME` is set), and
-   compares every restored entry with the listing.
+   check`, restores the whole new snapshot (never an older one) into a private
+   staging folder under `$GSKILLS_HOME/archive/` (`~/.gskills` unless
+   `GSKILLS_HOME` is set), and compares every restored entry with the listing.
    This full test restore downloads the whole archive once and needs that
-   much free space for a moment; the staging folder is deleted afterwards.
+   much free space for a moment. The staging folder is deleted afterwards,
+   also after an error, Ctrl-C or a hard kill of the script. Power loss, or
+   a kill of the whole service, leaves the user's files in it until the next
+   `--run` on this machine. A killed container's folder is only listed in
+   `leftovers_kept`: the user deletes it once that container is gone.
    The record goes into `$GSKILLS_HOME/archive/manifest.jsonl`. `--run` never
    deletes anything, and any failure leaves the local copy untouched and an
    unverified record, which `--list` marks `"unverified": true`; run it
@@ -212,5 +216,4 @@ Bring it back: restore-data, "<alias>"
 ## Hardening notes
 
 - **Added flags and env:** `--stage-dir <path>` (or `GSKILLS_ARCHIVE_STAGE_DIR`) selects the verification restore staging folder; staging must never overlap the source path, the target repository, or any protected path.
-- **Refusal and safety guards:** `scripts/archive.mjs` rejects symlinks or realpath escapes into protected system or credential folders, checks free disk space before full test restore, verifies every entry (mode bits, symlinks, checksums, and manifest JSONL append) before reporting proof, and never deletes the source without a separate explicit user confirmation after proof succeeds.
 - **Recovery:** If a test restore fails partway, leave the local source untouched, remove only the temporary staging folder, and report the failing entry and restic exit code.
