@@ -160,6 +160,13 @@
       "say": "Back up our self-hosted agent brain into encrypted restic via archive-data and run the cold-restore verification drill onto a fresh host without touching live cutover.",
       "skill": "brain-backup",
       "needs": "restic, Node.js 20.11+, Git, and Python 3 (stdlib) for the offline synthetic cold-restore drill, plus your own RESTIC_REPOSITORY and RESTIC_PASSWORD_FILE for live backups. Works standalone with zero GBrain required."
+    },
+    {
+      "title": "Bring an agent back after losing its machine",
+      "mode": "standalone",
+      "say": "Restore my agent",
+      "skill": "brain-restore",
+      "needs": "Your off-host recovery kit (the RESTIC_REPOSITORY locator and manifest.jsonl), the restic password from your vault, and restic, Node.js 20.11+, Git, and Python 3 on the new machine. No files from the lost machine are needed. It checks the recovered copy and stops before anything goes live."
     }
   ]
 }

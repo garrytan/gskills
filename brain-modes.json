@@ -375,6 +375,9 @@
         "reason": null
       }
     },
+    "brain-restore": {
+      "brain_mode": "none"
+    },
     "brain-storage": {
       "brain_mode": "required",
       "brain_ops": [

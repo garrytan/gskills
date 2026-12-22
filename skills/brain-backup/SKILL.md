@@ -1,14 +1,15 @@
 ---
 name: brain-backup
 version: 1.0.0
-description: "Back up an entire self-hosted AI agent brain into encrypted restic via archive-data and prove cold-restore recovery onto a fresh host via restore-data without touching live cutover."
+description: "Back up an entire self-hosted AI agent brain into encrypted off-host storage, build its recovery kit, and rehearse a cold restore."
 triggers:
+  - "back up everything my agent knows"
   - "back up the entire agent brain"
-  - "agent brain backup and cold restore"
-  - "cold-restore disaster recovery drill for my agent"
-  - "verify agent brain backup on a fresh host"
+  - "schedule an encrypted backup of my agent brain"
+  - "check that my agent brain backup is ready"
+  - "prove the agent brain backup actually restores on a fresh host"
   - "build an off-host recovery kit for the agent brain"
-  - "run the brain-backup cold-restore drill"
+  - "cold-restore disaster recovery drill for my agent"
 anti_triggers:
   - "export markdown notes from the brain to a zip folder"
   - "archive one old project folder to free disk space"
@@ -20,8 +21,8 @@ composes:
     mode: required
     role: "encrypted restic upload, test-restore verification, and manifest"
   - skill: restore-data
-    mode: required
-    role: "verified cold restore by exact id with occupied-target refusal"
+    mode: optional
+    role: "verified cold restore by exact id"
 tools:
   - exec
   - read
@@ -79,9 +80,11 @@ credentials:
 
 # Agent brain backup and cold-restore verification
 
-Back up a self-hosted AI agent brain — Git repos plus diffs and untracked drafts, SQLite/PostgreSQL memory DBs, attachments, version pins, schedules, queues, and delivery dedup ledgers — into encrypted `restic` via `archive-data` verbatim, then prove cold-restore survival onto a fresh host with the original offline via `restore-data` verbatim.
+Back up a self-hosted AI agent brain (Git repos plus diffs and untracked drafts, SQLite/PostgreSQL memory DBs, attachments, version pins, schedules, queues, and delivery dedup ledgers) into encrypted `restic` via `archive-data`, then prove it survives a cold restore onto a fresh host via `restore-data` with the original offline.
 
-No new backend is added; deterministic scripts (`archive-data`, `restore-data`, `sqlite3`, `git`, `sha256sum`, `scripts/drill.py`) own every integrity boundary. Keep host-specific paths, bucket URLs, schedules, and runbooks strictly private in your operator config outside this public skill.
+Deterministic scripts own every integrity boundary. Keep host-specific paths, bucket URLs, schedules, and runbooks private in your operator config, outside this public skill.
+
+Already lost the machine? Use `brain-restore`; it runs sections 4 and 5 without making a backup.
 
 ## Hard invariants
 
@@ -95,7 +98,7 @@ No new backend is added; deterministic scripts (`archive-data`, `restore-data`, 
 
 Stage outside protected paths (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.gskills`, `/`, `$HOME`): `STAGE="$(mktemp -d /var/tmp/brain-stage-XXXXXX)" && chmod 0700 "$STAGE"`.
 
-1. **Git:** `git bundle create "$STAGE/repo.bundle" --all`, `git diff --binary --cached > "$STAGE/workspace.staged.patch"` (HEAD -> index: staged additions/edits/deletions), `git diff --binary > "$STAGE/workspace.unstaged.patch"` (index -> worktree: unstaged and partially-staged edits), untracked non-secret files via `git ls-files --others --exclude-standard -z` (also covering `git rm --cached` files), HEAD SHA, and token-free remotes.
+1. **Git:** `git bundle create "$STAGE/workspace.bundle" --all`, `git diff --binary --cached > "$STAGE/workspace.staged.patch"` (HEAD -> index), `git diff --binary > "$STAGE/workspace.unstaged.patch"` (index -> worktree, including partially-staged files), untracked non-secret files via `git ls-files --others --exclude-standard -z` (also covering `git rm --cached` files), HEAD SHA via `git rev-parse HEAD > "$STAGE/workspace.head"`, and token-free remotes.
 2. **SQLite (WAL-safe `DELETE` mode):** prefer `sqlite3 "$LIVE_DB" "VACUUM INTO '$STAGE/memory.db';"` (header `(1, 1)`, zero sidecars). If using online backup (`.backup` / `src.backup(dst)`), it preserves WAL header `(2, 2)` (fails `?mode=ro` in read-only dirs and creates sidecars), so immediately run `PRAGMA journal_mode=DELETE;` on the staged destination connection before closing and verify `PRAGMA integrity_check;` returns `ok`.
 3. **PostgreSQL:** `pg_dump --format=custom --file="$STAGE/brain.dump"` and verify via `pg_restore --list`.
 4. **Attachments & manifest:** copy blobs to `"$STAGE/attachments/"`, write `bundle-manifest.json` (paths, SHA-256s, version pins); exclude live secrets.
@@ -126,7 +129,7 @@ node <restore-data>/scripts/restore.mjs --id <exact-id> --to <empty-parent-dir> 
 
 Require JSON `ok === true` and `status !== "restored-unrecorded"`. Before reading `restored_to`:
 1. **Symlink scan:** walk `restored_to` via `lstat` and reject any symlink resolving outside canonical root.
-2. **Safe Git:** init bare scratch repo, verify/clone with `GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=file git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.sshCommand=/bin/false -c core.symlinks=false` (never `--recurse-submodules`) at the recorded HEAD SHA, apply non-empty `workspace.staged.patch` with `git apply --index`, apply non-empty `workspace.unstaged.patch` with `git apply`, and restore untracked files.
+2. **Safe Git:** init bare scratch repo, verify/clone with `GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=file git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.sshCommand=/bin/false -c core.symlinks=false` (never `--recurse-submodules`) at the recorded HEAD SHA in `workspace.head`, apply non-empty `workspace.staged.patch` with `git apply --index`, apply non-empty `workspace.unstaged.patch` with `git apply`, and restore untracked files.
 3. **Safe SQLite:** open `file:<db>?mode=ro` in a `0o500` dir (zero sidecars), run `PRAGMA trusted_schema = OFF;` then `PRAGMA integrity_check;`, verify owner recall, guest privacy denial, `sent_ids`, attachment SHA-256s, and `held` queues.
 
 ## 5. Hard stop before cutover
@@ -139,6 +142,7 @@ Run `python3 skills/brain-backup/scripts/drill.py` to verify the offline synthet
 
 ## Where it stops
 
+- `brain-restore`: recovery after the host is lost.
 - `brain-export`: Markdown note exports, not full host DR.
 - `archive-data` / `restore-data`: single ordinary folders.
 - `brain-storage`: note storage backend config.
