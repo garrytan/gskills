@@ -15,6 +15,7 @@ const SELF = fileURLToPath(import.meta.url);
 const ROOT = path.resolve(path.dirname(SELF), "../..");
 const ORIGIN = "https://github.com/garrytan/gskills.git";
 const KILL_STEP = "GSKILLS_UPGRADE_CHECK_KILL_STEP";
+const KILLER = "GSKILLS_UPGRADE_CHECK_PID";
 const OWN = "upgrade-check-own-skill";
 const NOTE = "upgrade-check-notes.md";
 
@@ -71,7 +72,7 @@ function makeHome(tmp, origin) {
 const optOuts = (h) => {
   const s = readJson(path.join(h.home, ".gskills", "state.json"));
   const sync = readJson(path.join(h.home, ".gskills", "sync", "state.json"));
-  return JSON.stringify({ off: s.disabled_skills, sets: s.sets, level: s.level, allow: s.guard?.allow, lock: s.guard?.lock, autosave: s.mine_autosave, follow: s.follow, sync: sync.config });
+  return JSON.stringify({ off: s.disabled_skills, sets: s.sets, level: s.level, allow: s.guard?.allow, lock: s.guard?.lock, sync: sync.config, files: ["mine.off", "follow/auto.off"].filter((f) => fs.existsSync(path.join(h.home, ".gskills", f))) });
 };
 
 function check(from, { tag, manifest, commit }) {
@@ -141,7 +142,7 @@ function check(from, { tag, manifest, commit }) {
     updated("update", h.gskills(["sync"]));
     rolledBack("rollback");
     for (const step of ["runtime", "skills", "receipt"]) {
-      const killed = h.gskills(["sync", "--clear-hold"], { BUN_OPTIONS: "--preload=" + SELF, [KILL_STEP]: step });
+      const killed = h.gskills(["sync", "--clear-hold"], { BUN_OPTIONS: "--preload=" + SELF, [KILL_STEP]: step, [KILLER]: String(process.pid) });
       const journal = readJson(path.join(h.home, ".gskills", "install-journal.json"));
       expect(killed.status === null && journal.status === "running" && journal.current_step === step, "the update was killed in its " + step + " step", killed.out);
       updated("second sync after a kill in " + step, h.gskills(["sync", "--clear-hold"]));
@@ -179,7 +180,8 @@ function main(argv) {
 }
 
 // Preloaded into the updater with BUN_OPTIONS: kills it and the installer it runs,
-// as a crash or a power cut would, once the installer starts the named step.
+// as a crash or a power cut would, once the installer starts the named step. When
+// only skills changed, the updater installs in its own process, under this check.
 function killAt(step) {
   const rename = fs.renameSync;
   fs.renameSync = function renameSync(from, to, ...rest) {
@@ -187,7 +189,7 @@ function killAt(step) {
     if (String(to).endsWith("install-journal.json")) {
       const j = JSON.parse(fs.readFileSync(to, "utf8"));
       if (j.current_step === step && !j.steps.includes(step)) {
-        process.kill(process.ppid, "SIGKILL");
+        if (process.ppid !== Number(process.env[KILLER])) process.kill(process.ppid, "SIGKILL");
         process.kill(process.pid, "SIGKILL");
       }
     }

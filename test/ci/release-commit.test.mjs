@@ -66,6 +66,15 @@ describe("release commit", () => {
     } finally { r.done(); }
   });
 
+  test("is not built when main went back behind the release before it", () => {
+    const r = repo();
+    try {
+      const older = r.put({ "a.txt": "1\n" });
+      const release = buildReleaseCommit(r.dir, { source: r.put({ "a.txt": "2\n" }) });
+      expect(() => buildReleaseCommit(r.dir, { source: older, previous: release })).toThrow("does not contain");
+    } finally { r.done(); }
+  });
+
   test("verify fails when anything but the raw rows differs from main, when a row is left in, and on a main commit", () => {
     const r = repo();
     try {
@@ -126,6 +135,7 @@ describe("release-train.yml", () => {
       expect(rebuild).toBe(1);
       expect(rebuild).toBeLessThan(step(list, "Tag verified"));
       expect(list[rebuild].run).toContain('[ "$BUILT" = "$HEAD_SHA" ] || {');
+      expect(list[step(list, "Tag verified")].run).toContain('[ "$TAG_SHA" = "$HEAD_SHA" ] || {');
     }
   });
 });

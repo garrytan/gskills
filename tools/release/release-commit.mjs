@@ -45,6 +45,8 @@ export function sourceOf(root, ref) {
 export function buildReleaseCommit(root, { source, previous = null }) {
   const from = commitOf(root, source);
   const prev = previous ? commitOf(root, previous) : null;
+  // Listing it as a parent would make an older main look newer than that release.
+  if (prev && !isAncestor(root, sourceOf(root, prev), from)) throw new Error("the previous release " + prev + " was built from a main commit that " + from + " does not contain");
   const omit = must(root, ["ls-tree", "-r", "-z", "--name-only", "--full-tree", from]).split("\0").filter((f) => OMITTED.test(f));
   const tmp = mkdtempSync(join(tmpdir(), "gskills-release-commit-"));
   try {

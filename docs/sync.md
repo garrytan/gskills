@@ -103,7 +103,7 @@ When `pending_queue` has unresolved clashes, failed syncs, or stale schedules, `
 
 ## If an update is interrupted
 
-Run `gskills sync` again. It finishes the update that was stopped and keeps your edits and opt-outs. If a newer release came out in between, sync stops with `GSKILLS_PARTIAL_INSTALL` instead. Run `gskills rollback`, then `gskills sync --clear-hold`.
+Run `gskills sync` again. It finishes the update that was stopped and keeps your edits and opt-outs. If a newer release came out in between, or you run it with other options, sync stops with an error instead. Run `gskills rollback`, then `gskills sync --clear-hold`.
 
 ## Error codes & exit codes
 

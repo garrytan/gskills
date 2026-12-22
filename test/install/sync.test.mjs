@@ -430,6 +430,39 @@ describe('Channels, guards, soak window, rollback hold, and frozen runtime insta
     expect(fs.readFileSync(mine, 'utf8')).toContain('My own line.');
   });
 
+  test('a second gskills sync keeps the pin of the killed one, and does not finish it for another runtime choice or Codex home', () => {
+    const root = testDir('sync-killed-choices');
+    const env = makeSelfContainedEnv(root);
+    const v1 = publishRelease(root, 'v1.0.0', 'skills-v1', { stable: true });
+    const runner = makeSource(root, 'skills-v1', { name: 'runner' });
+    expect(install(runner, ['--release', 'v1.0.0', '--origin', v1.origin, '--yes', '--harness', 'codex'], env).status).toBe(0);
+    const paths = gskillsPaths(env);
+    const v2 = publishRelease(root, 'v1.1.0', 'skills-v2', { origin: v1.origin, stable: true, edit: (dir) => fs.appendFileSync(path.join(dir, 'lib', 'install', 'util.mjs'), '\n') });
+    const kill = (args, step) => {
+      const r = gskills(['sync', '--clear-hold', ...args], { ...env, BUN_OPTIONS: '--preload=' + path.join(import.meta.dir, 'interrupt.mjs'), GSKILLS_TEST_INTERRUPT_STEP: step, GSKILLS_TEST_INTERRUPT_AT: 'start' });
+      expect(r.status, r.out).not.toBe(0);
+      expect(readJson(paths.journal)).toMatchObject({ status: 'running', current_step: step });
+    };
+
+    kill(['--no-runtime-upgrade'], 'skills');
+    const other = gskillsJson(['sync', '--clear-hold'], env);
+    expect(other.status, other.out).not.toBe(0);
+    expect(readJson(paths.journal).status).toBe('running');
+    const held = gskillsJson(['sync', '--clear-hold', '--no-runtime-upgrade'], env);
+    expect([0, 4, 6], held.out).toContain(held.status);
+    expect(readJson(paths.receipt).source.commit).toBe(v2.commit);
+    expect(gskills(['rollback'], env).status).toBe(0);
+
+    kill(['--expect-manifest', v2.sha], 'codex-hooks');
+    const moved = path.join(root, 'other-codex');
+    const elsewhere = gskillsJson(['sync', '--clear-hold'], { ...env, CODEX_HOME: moved });
+    expect(elsewhere.status, elsewhere.out).not.toBe(0);
+    expect(fs.existsSync(path.join(moved, 'hooks.json'))).toBe(false);
+    const again = gskillsJson(['sync', '--clear-hold'], env);
+    expect([0, 4, 6], again.out).toContain(again.status);
+    expect(readJson(paths.receipt).source).toMatchObject({ commit: v2.commit, commit_pinned: true, expect_manifest: v2.sha });
+  });
+
   test('pinned receipts default to check-only on --scheduled, and client-side dwell soak gates scheduled stable upgrades', () => {
     const root = testDir('sync-pin-soak');
     const env = makeSelfContainedEnv(root);

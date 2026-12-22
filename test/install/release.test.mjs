@@ -584,6 +584,10 @@ describe('origin precedence, verified tree equality, fetchBranch, and bounded an
     git(v1.origin, 'checkout', '-q', '-b', 'fork', v1.commit);
     git(v1.origin, 'commit', '-q', '--allow-empty', '-m', 'fork\n\nRelease-Source: ' + next.commit);
     expect(relation(git(v1.origin, 'rev-parse', 'HEAD'), next.commit)).toBe('diverged_or_unknown');
+    git(v1.origin, 'checkout', '-q', '-b', 'sibling', next.commit);
+    git(v1.origin, 'commit', '-q', '--allow-empty', '-m', 'sibling\n\nRelease-Source: ' + next.commit);
+    const sibling = git(v1.origin, 'rev-parse', 'HEAD');
+    expect([relation(sibling, r2), relation(r2, sibling)]).toEqual(['diverged_or_unknown', 'diverged_or_unknown']);
   });
 
   test('writeTree chunks cat-file --batch across byte-bounded batches so trees above 512 MiB do not overflow spawnSync maxBuffer', () => {

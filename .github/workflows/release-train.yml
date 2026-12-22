@@ -86,6 +86,7 @@ jobs:
             git rev-parse --verify --quiet "refs/tags/manifest/$REPAIR_TAG^{blob}" >/dev/null || { echo "::error::manifest/$REPAIR_TAG blob tag does not exist"; exit 1; }
             SOURCE_SHA="$(node tools/release/release-commit.mjs source "refs/tags/$REPAIR_TAG")"
             git merge-base --is-ancestor "$SOURCE_SHA" "$MAIN_SHA" || { echo "::error::repair_tag $REPAIR_TAG was not built from main ($MAIN_SHA)"; exit 1; }
+            [ "$SOURCE_SHA" = "$(git rev-parse "refs/tags/$REPAIR_TAG^{commit}")" ] || node tools/release/release-commit.mjs verify "refs/tags/$REPAIR_TAG"
             git checkout --detach "refs/tags/$REPAIR_TAG^{commit}"
           elif [ -n "$STABLE_SHA" ] && [ "$(node tools/release/release-commit.mjs source "$STABLE_SHA")" = "$MAIN_SHA" ]; then
             echo "head_sha=$STABLE_SHA" >> "$GITHUB_OUTPUT"
@@ -455,6 +456,8 @@ jobs:
             git tag "manifest/$NEXT_TAG" "$BLOB_SHA"
             git push origin "refs/tags/$NEXT_TAG" "refs/tags/manifest/$NEXT_TAG"
           else
+            TAG_SHA="$(git ls-remote origin "refs/tags/$NEXT_TAG^{}" | awk '{print $1}')"
+            [ "$TAG_SHA" = "$HEAD_SHA" ] || { echo "::error::$NEXT_TAG names '$TAG_SHA', not the verified $HEAD_SHA"; exit 1; }
             EXIST_SHA="$(git cat-file blob "refs/tags/manifest/$NEXT_TAG^{blob}" | sha256sum | awk '{print $1}')"
             [ "$EXIST_SHA" = "$EXPECTED_SHA" ] || { echo "::error::Existing manifest/$NEXT_TAG blob ($EXIST_SHA) does not match verified manifest ($EXPECTED_SHA)"; exit 1; }
           fi
@@ -542,6 +545,8 @@ jobs:
             git tag "manifest/$NEXT_TAG" "$BLOB_SHA"
             git push origin "refs/tags/$NEXT_TAG" "refs/tags/manifest/$NEXT_TAG"
           else
+            TAG_SHA="$(git ls-remote origin "refs/tags/$NEXT_TAG^{}" | awk '{print $1}')"
+            [ "$TAG_SHA" = "$HEAD_SHA" ] || { echo "::error::$NEXT_TAG names '$TAG_SHA', not the verified $HEAD_SHA"; exit 1; }
             EXIST_SHA="$(git cat-file blob "refs/tags/manifest/$NEXT_TAG^{blob}" | sha256sum | awk '{print $1}')"
             [ "$EXIST_SHA" = "$EXPECTED_SHA" ] || { echo "::error::Existing manifest/$NEXT_TAG blob ($EXIST_SHA) does not match verified manifest ($EXPECTED_SHA)"; exit 1; }
           fi
@@ -583,7 +588,7 @@ jobs:
           else
             PUB_ERR="$(cat "$PUB_ERR_FILE" 2>/dev/null || true)"
             if printf '%s' "$PUB_ERR" | grep -Eqi 'release not found|HTTP 404'; then
-              gh release create "$NEXT_TAG" "$TGZ" "$SUM" --title "$NEXT_TAG" --generate-notes
+              gh release create "$NEXT_TAG" "$TGZ" "$SUM" --verify-tag --title "$NEXT_TAG" --generate-notes
             else
               echo "::error::Failed to inspect GitHub Release $NEXT_TAG before publish: $PUB_ERR"
               exit 1

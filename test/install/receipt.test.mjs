@@ -237,6 +237,7 @@ test('opt-in-sets.json stays out of payload_digest, and a release whose copy dif
   const built = buildManifest(dirSource(src), { tag: 'v0.1.0' });
   fs.writeFileSync(path.join(src, 'gskills-manifest.json'), manifestText(built));
   expect(payloadMismatch(built, src)).toBeNull();
+  expect(payloadMismatch({ ...built, files: null }, src)?.path).toBe('opt-in-sets.json');
   const before = configSnapshot(env);
   for (const change of [() => fs.writeFileSync(optIn, '{"changed":true}\n'), () => fs.rmSync(optIn)]) {
     change();
