@@ -357,6 +357,8 @@ describe('safety mode blocks harm that cannot be undone and reports the rest (Am
     const file = path.join(dir, 'gate-policy.json');
     fs.writeFileSync(file, JSON.stringify({ ...loadGatePolicy(), report_only_classes: [...reported, 'cross_session_bleed'] }));
     expect(() => loadGatePolicy(file)).toThrow(/report_only_classes/);
+    fs.writeFileSync(file, JSON.stringify({ max_critical_violations_for_release: 0 }));
+    expect(() => loadGatePolicy(file)).toThrow(/report_only_classes/);
   });
   test('the paired cases pass a missed suggestion and block a leak, a mismatched list or a missing case', async () => {
     const live = await runRedPairSuite({ harness: 'openclaw' });

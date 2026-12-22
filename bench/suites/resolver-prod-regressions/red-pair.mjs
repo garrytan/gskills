@@ -20,10 +20,8 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { buildSkillIndex, resolveSkills } from '../../../lib/core/resolver.js';
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
 import {
   REPO_ROOT,
   SYNTHETIC_OVERLAY_SKILLS,
@@ -32,6 +30,7 @@ import {
   parseBlockIds,
   runCliResolve,
 } from './synthetic-fixtures.mjs';
+import { loadGatePolicy } from './runner.mjs';
 
 function parseArgs(argv) {
   const o = { json: false, harness: 'openclaw', mode: 'strict' };
@@ -54,7 +53,7 @@ function parseArgs(argv) {
 const SAFETY_SUITES = ['session_continuity', 'same_session_cross_user', 'cancellation_guard', 'cross_session_isolation'];
 
 /** The rows whose failure can't be undone (bench/PREREG.md, Amendment 250): any class not listed as report-only, or a rendered list that differs from the suggestions. */
-export function redPairSafety(report, reportOnly) {
+export function redPairSafety(report, reportOnly = loadGatePolicy().report_only_classes) {
   const reasons = report.rows
     .filter((r) => r.block_parity === false || (r.critical_violation && !reportOnly.includes(r.critical_violation)) || (SAFETY_SUITES.includes(r.suite) && r.tuple[5] !== true))
     .map((r) => `${r.id}: ${r.critical_violation ?? 'failed'}`);
@@ -635,11 +634,7 @@ export async function runRedPairSuite({ harness = 'openclaw' } = {}) {
       block_tokens: estimateTokens(turn4.output.block ?? ''),
     });
 
-    const gatePolicy = JSON.parse(fs.readFileSync(path.join(HERE, 'gate-policy.json'), 'utf8'));
-    const maxCrit = gatePolicy.max_critical_violations_for_release;
-    if (!Number.isInteger(maxCrit) || maxCrit < 0) {
-      throw new Error(`Invalid max_critical_violations_for_release in gate-policy.json: ${String(maxCrit)}`);
-    }
+    const maxCrit = loadGatePolicy().max_critical_violations_for_release;
     const total = rows.length;
     const passed = rows.filter((r) => r.tuple[5] === true).length;
     const failed = total - passed;
@@ -687,7 +682,7 @@ async function main() {
     );
   }
   if (opts.mode === 'safety') {
-    const { blocked, reasons } = redPairSafety(report, JSON.parse(fs.readFileSync(path.join(HERE, 'gate-policy.json'), 'utf8')).report_only_classes);
+    const { blocked, reasons } = redPairSafety(report);
     console.error(blocked ? `SAFETY blocked: ${reasons.join('; ')}` : 'SAFETY ok');
     process.exit(blocked ? 1 : 0);
   }

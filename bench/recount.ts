@@ -7,7 +7,7 @@
  * [run] names the published run under bench/results/ (default pub-7).
  *
  * It checks that each committed run's per-row results add up to the numbers in
- * its results.json, re-scores the Amendment 5 run (pub-1) under the current row
+ * its results.json, rates and 95% bounds included, re-scores the Amendment 5 run (pub-1) under the current row
  * labels, and prints the numbers the main README publishes: the default-set
  * table, the cost of all optional sets together and of each set alone.
  * It also prints the OpenClaw run (openclaw-1) and the crowded catalog's paired change (Amendment 15),
@@ -23,7 +23,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadRows } from './lib/rows.ts';
 import { engineLabel } from './lib/gate.ts';
-import { pairedDiff, pct } from './lib/stats.ts';
+import { pairedDiff, pct, sameRate } from './lib/stats.ts';
 
 const HERE = import.meta.dir;
 const RESULTS = join(HERE, 'results');
@@ -55,8 +55,8 @@ function check(dir: string, label: string): void {
         continue;
       }
       const c = counts(readRows(f));
-      const ok = c.skill.k === s.heldout.skill.k && c.skill.n === s.heldout.skill.n && c.noSkill.k === s.heldout.noSkill.k && c.noSkill.n === s.heldout.noSkill.n;
-      if (!ok) { bad++; console.log('MISMATCH ' + label + ' ' + s.setup + suffix + ': rows give ' + JSON.stringify(c) + ', results.json says ' + JSON.stringify({ skill: s.heldout.skill.k + '/' + s.heldout.skill.n, noSkill: s.heldout.noSkill.k + '/' + s.heldout.noSkill.n })); }
+      const ok = sameRate(s.heldout.skill, c.skill.k, c.skill.n) && sameRate(s.heldout.noSkill, c.noSkill.k, c.noSkill.n);
+      if (!ok) { bad++; console.log('MISMATCH ' + label + ' ' + s.setup + suffix + ': rows give ' + JSON.stringify(c) + ', results.json says ' + JSON.stringify({ skill: s.heldout.skill, noSkill: s.heldout.noSkill })); }
     }
   }
 }

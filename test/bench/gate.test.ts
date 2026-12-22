@@ -306,6 +306,21 @@ describe('the gate checks what it is given before it counts', () => {
     expect(at(t.head, undefined, now).blocking.join(' ')).toMatch(/records another core engine than/);
     expect(isReportOnly('GATE_SOMETHING_NEW: x')).toBe(false);
   });
+  test('a newer build of the same engine over the same GBrain skills is reported, and any other engine difference blocks', () => {
+    const t = fixtureTree();
+    const at = (edit?: (x: any) => void) => gate(runAt('v4-gate-bridge-55-all-sets', t.head, edit, t.engineSha), undefined, CONFIG, ROOT, t.dir);
+    writeFileSync(join(t.dir, 'packages', 'core', 'src', 'resolver', 'added.ts'), 'export const added = 1;\n');
+    t.git('add', '-A');
+    t.git('commit', '-qm', 'a newer engine');
+    const newer = gate(runAt('v4-gate-bridge-55-all-sets', t.git('rev-parse', 'HEAD').stdout.trim(), undefined, computeCoreEngineSha256(t.dir)!), undefined, CONFIG, ROOT, t.dir);
+    expect(newer.notes).toEqual([expect.stringMatching(/^GATE_BASELINE_STALE: /)]);
+    expect(newer.blocking).toEqual([]);
+    for (const edit of [
+      (x: any) => { x.receipt.gbrain_skills.commit = '0'.repeat(40); },
+      (x: any) => { x.receipt.gbrain_skills.tree = '0'.repeat(40); },
+      (x: any) => { Object.assign(x.receipt, { engine_kind: 'gbrain', gbrain_version: '0.60.999.0', engine_version: 'gbrain@0.60.999.0' }); },
+    ]) expect(at(edit).blocking.join(' ')).toMatch(/GATE_BASELINE_INPUTS: /);
+  });
   test('the command exits 0 on a score over the limit and 4 on evidence it cannot trust', () => {
     const t = fixtureTree();
     mkdirSync(join(t.dir, 'bench'));

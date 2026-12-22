@@ -70,6 +70,14 @@ test('the recount fails when an archived run lost a rows file or a row no longer
     rmSync(copy);
     cpSync(join(ROOT, 'bench', 'results', run), copy, { recursive: true });
     const file = join(copy, 'rows-codex.jsonl'), text = readFileSync(file, 'utf8');
+    const summary = join(copy, 'results.json'), published = readFileSync(summary, 'utf8');
+    for (const [rate, field] of [['skill', 'p'], ['noSkill', 'hi']] as const) {
+      const res = JSON.parse(published);
+      res.setups.find((s: any) => s.setup === 'codex').heldout[rate][field] = 0.1;
+      writeFileSync(summary, JSON.stringify(res));
+      expect(recount()).toEqual({ status: 1, out: expect.stringContaining('MISMATCH ' + run + ' codex') });
+    }
+    writeFileSync(summary, published);
     writeFileSync(file, text.replace('"hit":true', '"hit":false'));
     expect(recount()).toEqual({ status: 1, out: expect.stringContaining('MISMATCH ' + run + ' codex') });
     rmSync(file);
@@ -77,7 +85,7 @@ test('the recount fails when an archived run lost a rows file or a row no longer
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-}, 60_000);
+}, 120_000);
 
 describe('the score report', () => {
   /** The archived run as a full checkout judges it: a shallow one can't read the commit it was measured at. */
@@ -102,6 +110,35 @@ describe('the score report', () => {
     expect(r.markdown).toContain('left out meetings');
     expect(r.markdown).not.toMatch(/\d+ of \d+|\d%/);
   });
+  test('shows no number when results.json claims a score, a bound or a 3-point result that its rows do not give', () => {
+    const results = mkdtempSync(join(tmpdir(), 'report-forged-')), name = 'archive-lock-advice-v4';
+    try {
+      for (const n of [name, name + '-all-sets', 'archive-self-check-v4']) cpSync(join(ROOT, 'bench', 'results', n), join(results, n), { recursive: true });
+      const file = join(results, name, 'results.json'), published = readFileSync(file, 'utf8');
+      const forged = (edit: (x: any) => void) => { const x = JSON.parse(published); edit(x); writeFileSync(file, JSON.stringify(x)); return readScores(name, ROOT, results); };
+      const claims: Array<[RegExp, (x: any) => void]> = [
+        [/default claude-code: results\.json gives other scores/, x => { x.setups[0].heldout.skill.p = 0.95; }],
+        [/default claude-code: results\.json gives other scores/, x => { x.setups[0].heldout.noSkill.hi = 0.1; }],
+        [/default claude-code: results\.json gives other scores/, x => { x.setups.push(x.setups[0]); }],
+        [/default claude-code: results\.json gives another 3-point result/, x => { x.setups[0].wave_gate.pass = !x.setups[0].wave_gate.pass; }],
+        [/its previous run, never-archived, isn't in bench\/results\//, x => { x.receipt.previous = '/elsewhere/never-archived'; }],
+      ];
+      const told = (s: { verdict: { blocking: string[] } }) => s.verdict.blocking.filter(b => /results\.json|previous run/.test(b)).join(' ');
+      expect(told(forged(() => {}))).toBe('');
+      for (const [why, edit] of claims) {
+        const s = forged(edit);
+        expect(told(s)).toMatch(why);
+        expect(renderScores(s)).toMatchObject({ trusted: false, markdown: expect.not.stringMatching(/\d+ of \d+|\d%/) });
+      }
+      writeFileSync(file, published);
+      const rows = join(results, name, 'rows-claude-code.jsonl');
+      writeFileSync(rows, readFileSync(rows, 'utf8').replaceAll('"hit":true', '"hit":false'));
+      const slid = readScores(name, ROOT, results).cells[0]!;
+      expect([slid.skill.k, slid.check!.pass]).toEqual([0, false]);
+    } finally {
+      rmSync(results, { recursive: true, force: true });
+    }
+  }, 60_000);
   test('picks the run measured at the newest commit in this history', () => {
     const r = repo();
     const first = r.commit('first'), second = r.commit('second');
