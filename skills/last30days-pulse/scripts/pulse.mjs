@@ -982,11 +982,6 @@ export async function runPulse({
   } else {
     activeSources = [...DEFAULT_PUBLIC_SOURCES];
     if (rssUrls.length > 0) activeSources.push("rss");
-    if (readEnv("EXA_API_KEY", { env })) activeSources.push("exa");
-    if (readEnv("X_BEARER_TOKEN", { env })) activeSources.push("x");
-    if (readEnv("YOUTUBE_API_KEY", { env })) activeSources.push("youtube");
-    if (readEnv("PERPLEXITY_API_KEY", { env })) activeSources.push("perplexity");
-    if (readEnv("REDDIT_CLIENT_ID", { env }) && readEnv("REDDIT_CLIENT_SECRET", { env })) activeSources.push("reddit");
   }
 
   const bySource = {};

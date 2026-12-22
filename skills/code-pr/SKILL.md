@@ -39,6 +39,13 @@ credentials:
 
 # Pull requests that are easy to say yes to
 
+Work locally by default. For a description, review or plan, return just that.
+Commit, push or open a PR only as far as the user requested or approved.
+A commit isn't a push; a push isn't a PR. Don't ask twice. “Open this PR”
+from the user who said “don't publish” permits that PR once, not a merge,
+deployment or release. Other limits still apply. If a prerequisite is outside
+the approved scope or the target is unclear, ask first.
+
 If your setup already has a shipping workflow (a `/ship` or `/review` command,
 a repository's own contributing guide), follow it; this skill fills the gaps
 and never overrides a repository's own rules.
@@ -49,7 +56,7 @@ Decide before writing anything.
 
 - **Small fix**: about 50 changed lines or fewer, in at most three files, with
   an obvious cause. A missing guard, a wrong filter, a typo, a threshold.
-  Write the code, add a test unless the change is trivial, and open the PR.
+  Write the code, add a test unless the change is trivial, and draft the PR locally.
 - **Larger change**: more than that, or a new feature, a redesign, or a fix
   whose approach isn't obvious. Write the spec below first. Put it in the PR
   (for example `docs/issues/<short-name>.md`) or in the PR body, and either
@@ -80,7 +87,7 @@ asking a question:
   minified files or generated code; change what generates them and rebuild.
 - **Fix every call site.** When you change how something is called, search
   for every caller and update them in the same PR.
-- **Commit only your change.** Stage files by name, not everything in the
+- **When authorized to commit**, stage files by name, not everything in the
   folder, and keep unrelated edits out.
 - **Use the user's own git sign-in.** Never put a token in a remote address
   or a command line; if a push is refused for access, say so and stop.
@@ -173,7 +180,8 @@ problem in general terms ("a service with about 100,000 records") instead.
   results, and anything you could not check. For a larger change, link the
   spec.
 
-Push, open the PR, and give the owner the link with the checks and the safety
+Return the draft unless the user asked to open the PR. If authorized, open it
+after the checks and give the owner the link with the checks and the safety
 line. Don't merge it yourself unless the owner asked you to.
 ## Hardening notes
 

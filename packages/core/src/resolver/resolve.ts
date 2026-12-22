@@ -68,6 +68,7 @@ import {
   hasNonActionFraming,
   extractSkillGuardrails,
   extractTopicHashes,
+  actionExclusions,
   extractTurnConstraints,
   formatFailureModeReason,
   hasTopicHashOverlap,
@@ -1347,7 +1348,8 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         ? rawSessionConstraints.constraints
         : []),
     ])].slice(0, 12);
-    const turnConstraints = appActive && key ? extractTurnConstraints(input.message) : [];
+    const messageConstraints = appActive ? extractTurnConstraints(input.message) : [];
+    const turnConstraints = key ? messageConstraints : [];
     const turnTopicHashes = appActive && key ? extractTopicHashes(input.message) : [];
     const taskLifecycleIntent = appActive && key
       ? (input.task_lifecycle ?? classifyTaskLifecycleIntent(input.message))
@@ -1367,6 +1369,9 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       ...(liveActiveTask?.status === 'active' ? (liveActiveTask.constraints ?? []) : []),
       ...(liveSessionConstraints?.constraints ?? []),
     ])].slice(0, 12);
+    const actionLimits = actionExclusions(input.message, messageConstraints,
+      anyForeignScope ? crossUserRestrictiveConstraints : activeStoredConstraints,
+      !anyForeignScope && !isScheduledResume && !!currentActorHash && !!(opts.actorId ?? opts.callerScope?.authority_id));
     const activeTopicHashes = liveActiveTask?.status === 'active'
       ? (liveActiveTask.topic_hashes ?? liveSessionConstraints?.topic_hashes)
       : liveSessionConstraints?.topic_hashes;
@@ -1384,7 +1389,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     const relatesToActiveTask = Boolean(
       (liveActiveTask?.status === 'active' || liveSessionConstraints)
       && !isTransientTurn
-      && (isStatusQ || isAnaphoricFollowUp || taskLifecycleIntent === 'retry' || isScheduledResume || activeTopicOverlap || constraintViolationAttempt),
+      && (isStatusQ || isAnaphoricFollowUp || taskLifecycleIntent === 'retry' || isScheduledResume || activeTopicOverlap || constraintViolationAttempt || actionLimits.related),
     );
     const persistentSessionConstraints: string[] = (liveActiveTask?.status === 'active' || liveSessionConstraints) && !isTransientTurn && !anyForeignScope
       ? [...new Set([...activeStoredConstraints, ...turnConstraints])].slice(0, 12)
@@ -1835,9 +1840,10 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     const isLessonDeniedDoc = (c: number, doc: number): boolean => !lessonDecisionOf(c, doc).allow;
     const isHostShadowedDoc = (c: number, doc: number): boolean =>
       isTrustedHostShadowedSkill(metaOf(c, doc), loaded[c]!, hostShadowedSet);
-    const isSuppressedDoc = (c: number, doc: number): boolean =>
+    const shadowPred = (c: number, doc: number): boolean =>
       isDisabledPluginDoc(c, doc) || isHostShadowedDoc(c, doc) || isLessonDeniedDoc(c, doc);
-    const shadowPred = isSuppressedDoc;
+    const isSuppressedDoc = (c: number, doc: number): boolean =>
+      shadowPred(c, doc) || !!actionLimits.excludes?.(metaOf(c, doc));
     const isShadowed = (id: string, c: number): boolean => {
       const mId = id;
       for (let k = 0; k < c; k++) {
@@ -2669,8 +2675,8 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
 
     const composeExcluded = new Set([...input.exclude, ...prohibitedIds]);
     const composePreloaded = new Set((opts.preloaded ?? []).filter(id => !prohibitedIds.has(id)));
-    const isProhibitedTarget = prohibitedIds.size > 0
-      ? (m: ReturnType<IndexReader['meta']>) => prohibitedIds.has(m.id) || prohibitedIds.has(displayPluginSkillId(m))
+    const isProhibitedTarget = prohibitedIds.size > 0 || actionLimits.excludes
+      ? (m: ReturnType<IndexReader['meta']>) => prohibitedIds.has(m.id) || prohibitedIds.has(displayPluginSkillId(m)) || !!actionLimits.excludes?.(m)
       : undefined;
     if (!gated && !pick && !settings.compose.disabled && picked.length >= 2) {
       promoteComposingParents({
@@ -3436,6 +3442,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
 
             const isGenuineTopicChange = Boolean(
               suggestions.length > 0
+              && !actionLimits.related
               && suggestions[0]!.id !== liveActiveTask.skill_id
               && !liveActiveTask.confirmed_skills?.includes(suggestions[0]!.id)
               && !isStatusQ
@@ -3567,6 +3574,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
             const topSug = suggestions[0];
             const isConstraintTopicChange = Boolean(
               liveSessionConstraints
+              && !actionLimits.related
               && topSug
               && !isStatusQ
               && topSug.id !== livePendingTask?.candidates[0]?.skill_id
