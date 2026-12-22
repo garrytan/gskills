@@ -9,9 +9,9 @@
  *
  * The candidate folder holds a counted run's rows-<setup>.jsonl files; its rows-<setup>-with-sets.jsonl files (a run with
  * --sets all) are read for the second install, or from --sets-dir when that table came from a separate run.
- * Exit 0: every setup and rate is within the limit. 4: the gate fails, the candidate isn't counted, it wasn't measured on the
- * tree being gated or was counted with --first, its table with every optional set leaves a set out, or its engine build differs
- * from the baseline's (a new build is a reset). 1: an error.
+ * Exit 0: the evidence can be trusted. A score over the limit, or a run older than the tree or the baseline's engine, prints a
+ * warning and still exits 0 (Amendment 250). 4: the evidence can't be trusted: the candidate isn't counted, contradicts its own
+ * receipt, was counted with --first, or lacks rows, a setup or an optional set. 1: an error.
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -21,7 +21,7 @@ import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { previousLabels, readSets } from './run.ts';
 import { computeCoreEngineSha256 } from './lib/engine.ts';
-import { carriedPoints, changeGate, engineIdentity, engineLabel, GATE_INPUTS, INSTALLS, isGateExcluded, sameEngine, SETUPS, staleRun, validateConfig, type GateConfig, type GateRow, type RateGate, type SetupGate } from './lib/gate.ts';
+import { carriedPoints, changeGate, engineIdentity, engineLabel, GATE_INPUTS, INSTALLS, isGateExcluded, isReportOnly, sameEngine, SETUPS, staleRun, validateConfig, type GateConfig, type GateRow, type RateGate, type SetupGate } from './lib/gate.ts';
 
 const REPO = resolve(import.meta.dir, '..');
 
@@ -144,6 +144,15 @@ export function unqualified(results: any, label: string): string[] {
   return why;
 }
 
+const sha256 = (data: Buffer) => createHash('sha256').update(data).digest('hex');
+
+/** sets.json as it was at the commit a run records, or null when that can't be read. */
+function setsAt(head: unknown, tree: string): Buffer | null {
+  if (typeof head !== 'string' || !COMMIT_RE.test(head)) return null;
+  const r = spawnSync('git', ['-C', tree, 'show', head + ':sets.json']);
+  return r.status === 0 ? r.stdout : null;
+}
+
 /** Why a candidate run can't be judged: the baseline's conditions, plus that it measured this repository's skills folder, sets.json and coverage file in the tree being gated. */
 export function candidateProblems(results: any, label: string, repo = REPO, opts?: { allowFirst?: boolean }): string[] {
   const why = unqualified(results, label);
@@ -151,20 +160,24 @@ export function candidateProblems(results: any, label: string, repo = REPO, opts
   const gskills: string[] = r?.gskills ?? [];
   if (gskills.length !== 1 || (gskills[0] !== 'skills' && gskills[0] !== join(repo, 'skills'))) why.push(label + ' measured skills from ' + JSON.stringify(gskills) + ', not this repository\'s skills folder');
   if (r?.sets?.path !== 'sets.json' && r?.sets?.path !== join(repo, 'sets.json')) why.push(label + ' read its sets from ' + r?.sets?.path + ', not sets.json');
-  if (createHash('sha256').update(readFileSync(join(repo, 'sets.json'))).digest('hex') !== r?.sets?.sha256) why.push(label + '\'s sets file differs from the sets.json being gated');
+  if (sha256(readFileSync(join(repo, 'sets.json'))) !== r?.sets?.sha256) {
+    const then = setsAt(r?.prereg?.head, repo);
+    why.push((then && sha256(then) === r?.sets?.sha256 ? 'GATE_SETS_STALE: ' : '') + label + '\'s sets file differs from the sets.json being gated');
+  }
   if (r?.keep?.path !== GATE_INPUTS[2] && r?.keep?.path !== join(repo, GATE_INPUTS[2]!)) why.push(label + ' read its coverage file from ' + r?.keep?.path + ', not ' + GATE_INPUTS[2]);
   if (r?.first && !opts?.allowFirst) why.push('GATE_RUN_FIRST: ' + label + ' was counted with --first, so it skipped the 3-point check against the previous run; a --first run, such as a reset\'s bridge, becomes a baseline only when a dated amendment names it in bench/gate.json (Amendment 14)');
   const eng = engineIdentity(r);
+  const stale = staleRun(r?.prereg?.head, label, repo, eng.kind === 'core' ? { engineKind: 'core', engineSha256: eng.sha256 } : undefined);
   if (eng.kind === 'core' && eng.version) {
+    const older = stale.some(p => p.startsWith('GATE_ENGINE_STALE: ')) ? '' : 'GATE_RECEIPT_MISMATCH: ';
     const expected = expectedCoreEngineVersion(repo);
     if (expected?.exact && eng.version !== expected.exact) {
-      why.push('GATE_ENGINE_STALE: ' + label + ' ran on ' + eng.version + ', but the tree being gated ships ' + expected.exact);
+      why.push(older + 'GATE_ENGINE_STALE: ' + label + ' ran on ' + eng.version + ', but the tree being gated ships ' + expected.exact);
     } else if (expected && !expected.exact && !eng.version.startsWith(`@gskills/core@${expected.pkgVer}+r`)) {
-      why.push('GATE_ENGINE_STALE: ' + label + ' ran on ' + eng.version + ', but packages/core/package.json in the tree being gated is ' + expected.pkgVer);
+      why.push(older + 'GATE_ENGINE_STALE: ' + label + ' ran on ' + eng.version + ', but packages/core/package.json in the tree being gated is ' + expected.pkgVer);
     }
   }
-  const staleOpts = eng.kind === 'core' ? { engineKind: 'core' as const, engineSha256: eng.sha256 } : undefined;
-  return [...why, ...staleRun(r?.prereg?.head, label, repo, staleOpts)];
+  return [...why, ...stale];
 }
 
 const pts = (x: number, up: boolean) => (up ? Math.ceil(x * 100 - 1e-9) : Math.floor(x * 100 + 1e-9)) / 100;
@@ -173,6 +186,18 @@ function line(name: string, g: RateGate, limit: number): string {
   const room = Math.floor(((limit - g.carried) * g.n) / 100 + 1e-9);
   return name + ': ' + g.awayRows + ' of ' + g.n + ' rows away (' + fmt(pts(g.away, true)) + ' points; paired 95% interval ' + fmt(pts(g.interval[0], false)) + ' to ' + fmt(pts(g.interval[1], true)) + ')'
     + ', carried ' + fmt(pts(g.carried, true)) + ', total ' + fmt(pts(g.total, true)) + ' points of ' + limit + ' allowed (' + room + ' rows) -> ' + (g.pass ? 'pass' : 'FAIL');
+}
+
+/** One line for each rate over the limit and each note, for a verdict that reports without blocking. */
+export function gateWarnings(notes: string[], report: Record<string, Record<string, SetupGate>>): string[] {
+  const over: string[] = [];
+  for (const install of INSTALLS) for (const setup of SETUPS) {
+    const g = report[install]![setup]!;
+    for (const [name, r] of [['right skill', g.rightSkill], ['a skill shown when none was needed', g.shownWhenNone]] as const) {
+      if (!r.pass) over.push(install + ' ' + setup + ', ' + name + ': ' + fmt(pts(r.total, true)) + ' points away from the bars, over the limit');
+    }
+  }
+  return [...over, ...notes];
 }
 
 type CarryTable = Record<string, Record<string, { rightSkill: number; shownWhenNone: number }>>;
@@ -282,6 +307,15 @@ function resolveBridgeCarry(
   };
 }
 
+export interface GateVerdict {
+  /** Every rate is within the limit, on complete evidence measured on the tree being gated. */
+  pass: boolean;
+  /** Why the evidence can't be trusted. Only these stop a change; a score over the limit or an older run is reported (PREREG.md, Amendment 250). */
+  blocking: string[];
+  notes: string[];
+  report: Record<string, Record<string, SetupGate>>;
+}
+
 function evaluateGate(
   candidate: string,
   setsDir: string | undefined,
@@ -294,7 +328,7 @@ function evaluateGate(
   repo: string,
   tree: string,
   opts: { allowBridge: boolean; limit?: number; includeSegments?: boolean },
-): { pass: boolean; notes: string[]; report: Record<string, Record<string, SetupGate>>; recordedInConfig: boolean } {
+): GateVerdict & { recordedInConfig: boolean } {
   const baseRes = readJson(join(baseDir, 'results.json')), baseAllRes = readJson(join(baseAllDir, 'results.json'));
   const bad = [...unqualified(baseRes, baseDefaultLabel), ...unqualified(baseAllRes, baseAllLabel)];
   if (!baseAllRes.with_sets?.setups) bad.push(baseAllLabel + ' has no table with every optional set');
@@ -331,10 +365,15 @@ function evaluateGate(
     const optional = Object.keys(readSets(join(tree, 'sets.json')).sets).filter(s => s !== 'default');
     const installed: string[] = allRes.receipt?.sets?.with_sets ?? [];
     const missing = optional.filter(s => !installed.includes(s));
-    if (missing.length) notes.push('GATE_SETS_PARTIAL: the table with every optional set left out ' + missing.join(', ') + ', so it cannot stand for the install with every set and this verdict is information only');
+    const then = missing.length ? setsAt(allRes.receipt?.prereg?.head, tree) : null;
+    const known: Record<string, unknown> = then ? JSON.parse(then.toString('utf8')).sets ?? {} : {};
+    const added = then ? missing.filter(s => !(s in known)) : [];
+    const left = missing.filter(s => !added.includes(s));
+    if (added.length) notes.push('GATE_SETS_STALE: ' + added.join(', ') + ' joined sets.json after the table with every optional set was measured; measure the tree being gated');
+    if (left.length) notes.push('GATE_SETS_PARTIAL: the table with every optional set left out ' + left.join(', ') + ', so it cannot stand for the install with every set and this verdict is information only');
   }
   if (!opts.allowBridge && isCrossEngine) {
-    notes.push('the candidate ran on ' + engineLabel(candRes.receipt) + ' and the baseline on ' + engineLabel(baseRes.receipt) + ': a new build is a reset, so record it in bench/gate.json first (Amendment 13, item 2)');
+    notes.push('GATE_BASELINE_STALE: the candidate ran on ' + engineLabel(candRes.receipt) + ' and the baseline on ' + engineLabel(baseRes.receipt) + ': a new build is a reset, so record it in bench/gate.json first (Amendment 13, item 2)');
   }
   const baseLabels = previousLabels(baseDir, repo), candLabels = previousLabels(candidate, repo);
   const report: Record<string, Record<string, SetupGate>> = { default: {}, 'all-sets': {} };
@@ -342,6 +381,7 @@ function evaluateGate(
   const segments = bridgeResolution.segments;
   const bridgeUsed = bridgeResolution.carryTable;
   let pass = notes.length === 0;
+  const blocking = notes.filter(n => !isReportOnly(n));
   for (const setup of SETUPS) {
     const f = (dir: string, suffix = '') => join(dir, 'rows-' + setup + suffix + '.jsonl');
     const candAllFile = allDir && existsSync(f(allDir, '-with-sets')) ? f(allDir, '-with-sets') : undefined;
@@ -361,16 +401,17 @@ function evaluateGate(
           : { ...changeGate({ rows: [], labels: baseLabels }, { rows: [], labels: candLabels }, o), errors: ['the candidate has no table with every optional set (run it with --sets all, or pass --sets-dir)'], pass: false };
       report[install]![setup] = g;
       if (!g.pass) pass = false;
+      blocking.push(...g.errors.map(e => install + ' ' + setup + ': ' + e));
     }
   }
-  return { pass, notes, report, recordedInConfig };
+  return { pass, blocking, notes, report, recordedInConfig };
 }
 
-export function gate(candidate: string, setsDir: string | undefined, configFile: string, repo = REPO, tree = repo): { pass: boolean; notes: string[]; report: Record<string, Record<string, SetupGate>> } {
+export function gate(candidate: string, setsDir: string | undefined, configFile: string, repo = REPO, tree = repo): GateVerdict {
   const cfg: GateConfig = validateConfig(readJson(configFile));
   const baseDir = join(repo, cfg.baseline.default), baseAllDir = join(repo, cfg.baseline.all_sets);
-  const { pass, notes, report } = evaluateGate(candidate, setsDir, baseDir, baseAllDir, cfg.baseline.default, cfg.baseline.all_sets, cfg, configFile, repo, tree, { allowBridge: false });
-  return { pass, notes, report };
+  const { pass, blocking, notes, report } = evaluateGate(candidate, setsDir, baseDir, baseAllDir, cfg.baseline.default, cfg.baseline.all_sets, cfg, configFile, repo, tree, { allowBridge: false });
+  return { pass, blocking, notes, report };
 }
 
 /**
@@ -390,7 +431,7 @@ export function bridgeGate(
   repo = REPO,
   tree = repo,
   opts: { limit?: number; includeSegments?: boolean } = {},
-): { pass: boolean; notes: string[]; report: Record<string, Record<string, SetupGate>>; recordedInConfig: boolean } {
+): GateVerdict & { recordedInConfig: boolean } {
   const cfg: GateConfig = validateConfig(readJson(configFile));
   return evaluateGate(candidate, setsDir, baseDefaultDir, baseAllSetsDir, baseDefaultDir, baseAllSetsDir, cfg, configFile, repo, tree, {
     allowBridge: true,
@@ -422,7 +463,7 @@ if (import.meta.main) {
     const result = isBridge
       ? bridgeGate(candDir, setsDir, resolve(values['bridge-base']!), resolve(values['bridge-all-sets']!), values.config!)
       : { ...gate(candDir, setsDir, values.config!), recordedInConfig: true };
-    const { pass, notes, report, recordedInConfig } = result;
+    const { pass, blocking, notes, report, recordedInConfig } = result;
     const against = isBridge
       ? values['bridge-base'] + ' and ' + values['bridge-all-sets'] + (recordedInConfig ? ' (recorded cross-engine bridge)' : ' (unrecorded cross-engine bridge, information only)')
       : cfg.baseline.default + ' and ' + cfg.baseline.all_sets + ' (' + cfg.baseline.amendment + ')';
@@ -438,8 +479,12 @@ if (import.meta.main) {
       }
     }
     for (const n of notes) console.log('\nnote: ' + n);
-    console.log('\n' + (isBridge ? 'Bridge gate: ' : 'Change gate: ') + (pass ? 'pass' : 'FAIL'));
-    process.exit(pass ? 0 : 4);
+    console.log('\n' + (isBridge ? 'Bridge gate: ' : 'Change gate: ') + (pass ? 'pass' : blocking.length ? 'FAIL' : 'REPORTED, does not block (PREREG.md, Amendment 250)'));
+    for (const b of blocking) console.log('blocks: ' + b);
+    if (!pass && !blocking.length) {
+      for (const w of gateWarnings(notes, report)) console.log('warning: ' + w);
+    }
+    process.exit(blocking.length ? 4 : 0);
   } catch (e) {
     console.error('gate: ' + (e instanceof Error ? e.message : e));
     process.exit(1);

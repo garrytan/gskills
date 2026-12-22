@@ -1,12 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { computeCoreEngineSha256 } from '../../bench/lib/engine.ts';
-import { carriedPoints, changeGate, isNonRoutingSkillSidecar, staleRun, validateConfig, type GateRow, type GateSide } from '../../bench/lib/gate.ts';
+import { carriedPoints, changeGate, isNonRoutingSkillSidecar, isReportOnly, staleRun, validateConfig, type GateRow, type GateSide } from '../../bench/lib/gate.ts';
 import { materialize } from '../../bench/lib/topology.ts';
-import { candidateProblems, gate, unqualified } from '../../bench/gate.ts';
+import { candidateProblems, gate, gateWarnings, unqualified } from '../../bench/gate.ts';
 
 const ROOT = join(import.meta.dir, '..', '..');
 const CONFIG = join(ROOT, 'bench', 'gate.json');
@@ -165,6 +165,21 @@ describe('bun bench/gate.ts on the committed runs', () => {
     expect(r.report.default!['claude-code']!.rightSkill.awayRows).toBe(1);
     expect(r.pass).toBe(true);
   });
+  test('a run far over the limit is reported with its numbers and does not block, and a row it lacks still does', () => {
+    const dir = runAt('v4-gate-bridge-55-all-sets', tree.head, undefined, tree.engineSha);
+    const file = join(dir, 'rows-claude-code.jsonl');
+    const rows = readFileSync(file, 'utf8').trim().split('\n').map(l => JSON.parse(l));
+    const save = (xs: any[]) => writeFileSync(file, xs.map(x => JSON.stringify(x)).join('\n') + '\n');
+    for (const r of rows.filter(x => x.half === 'heldout' && x.kind === 'skill' && x.hit).slice(0, 60)) r.hit = false;
+    save(rows);
+    const low = gate(dir, undefined, CONFIG, ROOT, tree.dir);
+    expect(low.report.default!['claude-code']!.rightSkill).toMatchObject({ awayRows: 60, pass: false });
+    expect([low.pass, low.blocking]).toEqual([false, []]);
+    expect(gateWarnings(low.notes, low.report).join(' ')).toMatch(/default claude-code, right skill: \+\d+\.\d\d points away from the bars, over the limit/);
+    save(rows.filter(r => r.id !== rows.find(x => x.half === 'heldout' && x.kind === 'skill').id));
+    const short = gate(dir, undefined, CONFIG, ROOT, tree.dir);
+    expect(short.blocking.join(' ')).toMatch(/default claude-code: 1 baseline rows changed label or went missing/);
+  });
   test('a candidate on another engine build fails until the reset is recorded, and an uncounted one is information only', () => {
     const legacyCfg = join(mkdtempSync(join(tmpdir(), 'gate-legacy-')), 'gate.json');
     const baseCfg = JSON.parse(readFileSync(CONFIG, 'utf8'));
@@ -254,6 +269,52 @@ describe('the gate checks what it is given before it counts', () => {
     expect(at(side).notes.join(' ')).toMatch(/GATE_RUN_NOT_ANCESTOR/);
     expect(gate(runAt('v4-gate-bridge-55-all-sets', 'not-a-commit', undefined, t.engineSha), undefined, CONFIG, ROOT, t.dir).notes.join(' ')).toMatch(/GATE_RUN_NO_COMMIT/);
   });
+  test('an older run is reported without blocking, and evidence that contradicts itself still blocks', () => {
+    const t = fixtureTree();
+    const at = (head: string, edit?: (x: any) => void, sha = t.engineSha) => gate(runAt('v4-gate-bridge-55-all-sets', head, edit, sha), undefined, CONFIG, ROOT, t.dir);
+    expect(at(t.head, undefined, '0'.repeat(64)).blocking.join(' ')).toMatch(/GATE_RECEIPT_MISMATCH/);
+    expect(at(t.head, x => { x.receipt.sets.sha256 = '0'.repeat(64); }).blocking.join(' ')).toMatch(/sets file differs/);
+
+    writeFileSync(join(t.dir, 'skills', 'a', 'SKILL.md'), '---\nname: a\n---\nOne more line.\n');
+    writeFileSync(join(t.dir, 'packages', 'core', 'src', 'resolver', 'added.ts'), 'export const added = 1;\n');
+    const sets = JSON.parse(readFileSync(join(t.dir, 'sets.json'), 'utf8'));
+    sets.sets['a-new-set'] = { description: 'x', skills: ['a'] };
+    writeFileSync(join(t.dir, 'sets.json'), JSON.stringify(sets));
+    t.git('add', '-A');
+    t.git('commit', '-qm', 'edit a skill, the engine and the sets');
+    const older = at(t.head);
+    expect([older.pass, older.blocking]).toEqual([false, []]);
+    for (const code of ['GATE_RUN_STALE', 'GATE_ENGINE_STALE', 'GATE_SETS_STALE']) expect(older.notes.join(' ')).toContain(code + ': ');
+    expect(older.notes.every(isReportOnly)).toBe(true);
+
+    expect(at(t.head, undefined, '0'.repeat(64)).blocking.join(' ')).toMatch(/GATE_RECEIPT_MISMATCH/);
+    expect(at(t.head, x => { x.receipt.sets.sha256 = '0'.repeat(64); }).blocking.join(' ')).toMatch(/sets file differs/);
+    expect(at(t.head, x => { x.receipt.sets.with_sets = x.receipt.sets.with_sets.slice(1); }).blocking.join(' ')).toMatch(/GATE_SETS_PARTIAL/);
+    expect(at(t.head, x => { x.receipt.counted = false; }).blocking.join(' ')).toMatch(/not a counted run/);
+    expect(isReportOnly('GATE_SOMETHING_NEW: x')).toBe(false);
+  });
+  test('the command exits 0 on a score over the limit and 4 on evidence it cannot trust', () => {
+    const t = fixtureTree();
+    mkdirSync(join(t.dir, 'bench'));
+    cpSync(join(ROOT, 'lib'), join(t.dir, 'lib'), { recursive: true });
+    for (const name of readdirSync(join(ROOT, 'bench'))) {
+      if (name === 'results') symlinkSync(join(ROOT, 'bench', name), join(t.dir, 'bench', name), 'dir');
+      else if (name === 'lib' || name.endsWith('.ts') || name === 'gate.json' || name === 'rows' || name === 'routing') cpSync(join(ROOT, 'bench', name), join(t.dir, 'bench', name), { recursive: true });
+    }
+    const run = (edit?: (x: any) => void) => {
+      const dir = runAt('v4-gate-bridge-55-all-sets', t.head, edit, t.engineSha);
+      const file = join(dir, 'rows-codex.jsonl');
+      writeFileSync(file, readFileSync(file, 'utf8').replaceAll('"hit":true', '"hit":false'));
+      const r = spawnSync('bun', [join(t.dir, 'bench', 'gate.ts'), dir], { encoding: 'utf8' });
+      return { status: r.status, out: r.stdout + r.stderr };
+    };
+    const low = run();
+    expect(low.out).toContain('Change gate: REPORTED, does not block');
+    expect(low.out).toMatch(/warning: default codex, right skill: \+\d+\.\d\d points away/);
+    expect(low.status).toBe(0);
+    const uncounted = run(x => { x.receipt.counted = false; });
+    expect([uncounted.status, uncounted.out]).toEqual([4, expect.stringContaining('Change gate: FAIL')]);
+  }, 60_000);
   test('a candidate counted with --first is refused, though a --first run can still be the baseline bench/gate.json names', () => {
     const first = (x: any) => { x.receipt.first = true; };
     const own = gate(runAt('v4-gate-bridge-55-all-sets', tree.head, first, tree.engineSha), undefined, CONFIG, ROOT, tree.dir);

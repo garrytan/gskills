@@ -4930,3 +4930,37 @@ Evaluated only on `--half dev`, against the skill text now on `main`, on the sam
 On the clean commit containing this amendment, run both `--counted --engine core` installations on unchanged `@gskills/core@1.2.0+r4` (`engine_sha256` `7bc1bbe30fc29d77e0c1d39dd40eccbf3efe51c3a2e0c1c6f5a72d204f6ee4c5`) paired against `--previous bench/results/archive-self-check-v4` and `--previous bench/results/archive-self-check-v4-all-sets`, with pinned `gbrain@54bee78af91a/skills` (subtree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`) and pinned installed `gstack` `50cc296700977b64c8c37ac0dbcb7e6250d1f302`, `--gskills skills`, unchanged `coverage/gbrain-skills.json`, all 3,008 rows, all four standard setups, `--parity 40`, `--replay`, and no model router (`$0` API spend). Archive `archive-lock-advice-v4` and `archive-lock-advice-v4-all-sets` (`--sets all`) under `bench/results/`.
 
 Require both 3-point wave gates (exit code `0` or `3`; report release bars separately), `40/40` canonical `scoreRow` parity (`0` mismatches, `0` errors) across all 12 setup tables, both receipts qualified, exit `0` from `bun bench/gate.ts bench/results/archive-lock-advice-v4 --sets-dir bench/results/archive-lock-advice-v4-all-sets` with all 16 cells passing against the unchanged `v4-gate-bridge-55` baseline (`<= 1.00`-point cumulative carry limit), and exit `0` from `bun bench/recount.ts`. Preserve the measured commit and update `test/bench/recount.test.ts` (`2,966` -> `2,978`) after archiving. If a cell fails, keep the failed run, and write a new amendment before changing any measured file.
+
+## Amendment 250 (2026-12-22): Scores are reported, and only untrustworthy evidence stops a change
+
+Everything above this heading and every earlier score, baseline, failed run, row and label stay exactly as they are. Nothing earlier is re-scored, relabelled or turned from a fail into a pass. No held-out row was opened or scored to write this amendment. It applies only to changes gated and runs counted after it. Numbers 239 to 242, 248 and 249 stay free for other open changes.
+
+### Why
+
+The project owner decided on 2026-12-22 that a check may stop a change only when the harm could not be undone: lost or corrupted data, private data or secrets exposed, access widened, or a wrong number published. A routing score that drops is real, but the change behind it can be reverted, so it should be seen and weighed, not block by itself.
+
+### What is now reported and does not block
+
+1. The change gate's 1-point cumulative limit (Amendment 13). The 3-point check against the previous run (bar 4, Amendment 1) likewise.
+2. The 70% and 20% release bars, for a public release as well as for a change.
+3. A counted run that is older than the tree being gated: `skills/`, `sets.json`, the coverage file or the core engine changed after it (`GATE_RUN_STALE`, `GATE_ENGINE_STALE`, `GATE_SETS_STALE`), or the baseline ran on another engine build (`GATE_BASELINE_STALE`).
+4. A skill suggested when it wasn't needed, or missed when it was, in the resolver regression suite.
+5. A GBrain skill that this repository doesn't carry and `coverage/gbrain-skills.json` doesn't list yet.
+
+The limits, the baseline, the carried points and how each is computed don't change. A result over a limit is never printed as a pass. `bench/gate.ts` and `bench/run.ts` print a warning with the numbers and exit 0, and a CI job shows the current scores and says which miss their limit. A pull request that lowers a score says so in its description. Carried points still add up, so a slow slide stays visible.
+
+### What still blocks
+
+1. Evidence that can't be trusted: a run that isn't counted, was counted with `--first` where a comparison was needed, leaves out a setup, an optional set or a row, has too few rows, read other inputs, differs between the two ways of running the resolver, records a commit outside this history, or contradicts its own receipt (`GATE_RECEIPT_MISMATCH`). Any problem not listed above as reported blocks too, including kinds added later.
+2. A published number that doesn't match its rows (`bun bench/recount.ts`).
+3. Archived results that were changed or deleted, or a new archived run with a missing rows file (`bun bench/archive.ts`). This check is new. Before it, a changed row went unnoticed when the totals stayed the same.
+4. In the resolver regression suite: acting without authority, dropping a user's limits, leaking between sessions or users, resuming cancelled work, or showing a list that differs from what was suggested. CI recorded these before and passed anyway. It now fails.
+5. A GBrain skill this repository carries without a coverage entry, because the byte-for-byte check would skip it, and an entry that is malformed.
+
+### Exit codes
+
+`bench/gate.ts`: 0 when the evidence can be trusted, whatever the scores; 4 when it can't; 1 on an error. `bench/run.ts`: 0 when every setup was measured in full, whatever the scores; 3 when a setup was left out, nothing was measured or there were too few rows; 4 when the run doesn't count, a paired check couldn't compare its rows, or the parity check failed. An earlier amendment's decision rule keeps the meaning these codes had when it was written.
+
+### How to undo it
+
+Revert the commits that add this amendment's code and write a new dated amendment. No data moves, so nothing else needs restoring.

@@ -4,7 +4,8 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { countedRunGuard, exitCode, leftOutSetups, missingPreviousRows, parityFailure, previousLabels, previousWasCounted, renderSummary, rowsOutsideRepo } from '../../bench/run.ts';
+import { countedRunGuard, exitCode, leftOutSetups, missingPreviousRows, parityFailure, previousLabels, previousWasCounted, renderSummary, rowsOutsideRepo, scoreWarnings } from '../../bench/run.ts';
+import { regression } from '../../bench/lib/bars.ts';
 import { ALL_SETUPS } from '../../bench/lib/topology.ts';
 
 describe('a counted run compares itself with the run before it', () => {
@@ -159,18 +160,40 @@ describe('setups left out are named', () => {
 });
 
 describe('the exit code separates the release bars from the wave gate', () => {
-  const setup = (release: boolean, gate: boolean | null) => ({ verdict: { pass: release }, wave_gate: gate === null ? null : { pass: gate } });
-  test('0 only when every setup passes the release bars and none was left out', () => {
+  const setup = (release: boolean, gate: boolean | null, extra: Record<string, unknown> = {}) => ({
+    setup: 'codex',
+    verdict: { pass: release, powered: true, reasons: release ? [] : ['right skill in block on 60/100 held-out skill rows, under 70%'] },
+    wave_gate: gate === null ? null : { pass: gate, comparable: true, reasons: gate ? [] : ['right-skill rate fell 9.0 points on 100 paired rows'] },
+    ...extra,
+  });
+  test('0 when every setup was measured in full, and 3 when one was left out or nothing was measured', () => {
     expect(exitCode([setup(true, true), setup(true, null)], false)).toBe(0);
     expect(exitCode([setup(true, true)], true)).toBe(3);
     expect(exitCode([], false)).toBe(3);
   });
-  test('3 when the release bars are missed but the wave gate holds', () => {
-    expect(exitCode([setup(false, true), setup(false, true)], false)).toBe(3);
+  test('a missed release bar or a fall of more than 3 points is a warning, not a failure (Amendment 250)', () => {
+    const report = [setup(false, true), setup(true, false)];
+    expect(exitCode(report, false)).toBe(0);
+    expect(scoreWarnings(report)).toEqual([
+      'codex: below the release bars: right skill in block on 60/100 held-out skill rows, under 70%',
+      'codex: 3-point check against the previous run: right-skill rate fell 9.0 points on 100 paired rows',
+    ]);
+    expect(scoreWarnings([setup(true, true), setup(true, null)])).toEqual([]);
   });
-  test('4 when any wave gate fails, whatever the release bars say', () => {
-    expect(exitCode([setup(true, true), setup(true, false)], false)).toBe(4);
+  test('too few rows, an uncounted run, a check that could not compare, or a parity failure still fails', () => {
+    expect(exitCode([setup(false, true, { verdict: { pass: false, powered: false, reasons: [] } })], false)).toBe(3);
     expect(exitCode([setup(true, true)], false, true)).toBe(4);
+    expect(exitCode([setup(true, true, { wave_gate: { pass: false, comparable: false, reasons: [] } })], false)).toBe(4);
+    expect(exitCode([setup(true, true, { wave_gate: { pass: true } })], false)).toBe(4);
+    expect(exitCode([setup(true, null, { parity: { mismatches: ['r1'] } })], false)).toBe(4);
+    expect(exitCode([setup(true, null, { parity: { mismatches: [], errors: 1 } })], false)).toBe(4);
+  });
+  test('a paired check with missing rows is not comparable, and one with a score that fell is', () => {
+    const row = (id: string, hit: boolean) => ({ id, half: 'heldout', kind: 'skill', expected: 's', accepted: ['s'], hit, block: true }) as any;
+    const before = Array.from({ length: 10 }, (_, i) => row('r' + i, true));
+    expect(regression(before.map(r => ({ ...r, hit: false })), before)).toMatchObject({ pass: false, comparable: true });
+    expect(regression([], before)).toMatchObject({ pass: false, comparable: false });
+    expect(regression(before, [])).toMatchObject({ pass: false, comparable: false });
   });
 });
 
