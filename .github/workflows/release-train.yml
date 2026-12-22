@@ -74,6 +74,7 @@ jobs:
           REPAIR_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.repair_tag || '' }}
           RELEASE_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.release_version || '' }}
         run: |
+          [[ -z "$RELEASE_VERSION" || "$RELEASE_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Invalid release_version (expected vX.Y.Z)"; exit 1; }
           MAIN_SHA="$(git rev-parse HEAD)"
           if [ -n "$REPAIR_TAG" ]; then
             [ -z "$RELEASE_VERSION" ] || { echo "::error::Set repair_tag or release_version, not both"; exit 1; }
@@ -118,14 +119,15 @@ jobs:
               const parse = (t) => { const m = /^v(\d+)\.(\d+)\.(\d+)$/.exec(t); return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null; };
               const order = (a, b) => (a[0] - b[0]) || (a[1] - b[1]) || (a[2] - b[2]);
               const parsed = raw.split("\n").map((s) => parse(s.trim())).filter(Boolean).sort(order);
-              const last = parsed.length ? parsed[parsed.length - 1] : [1, 0, 0];
-              const want = process.argv[1];
-              if (want && !(parse(want) && order(parse(want), last) > 0)) {
-                console.error("::error::release_version " + JSON.stringify(want) + " is not a vX.Y.Z newer than v" + last.join("."));
+              const [major, minor, patch] = parsed.length ? parsed[parsed.length - 1] : [1, 0, 0];
+              const next = ["v" + [major, minor, patch + 1].join("."), "v" + [major, minor + 1, 0].join("."), "v" + [major + 1, 0, 0].join(".")];
+              const want = process.argv[1] || next[0];
+              if (!next.includes(want)) {
+                console.error("::error::release_version " + JSON.stringify(want) + " is not one of " + next.join(", "));
                 process.exit(1);
               }
-              process.stdout.write(want || "v" + last[0] + "." + last[1] + "." + (last[2] + 1));
-            ' "$RELEASE_VERSION")"
+              process.stdout.write(want);
+            ' -- "$RELEASE_VERSION")"
           fi
 
           RUNTIME_CHANGED="$(node --input-type=module -e '

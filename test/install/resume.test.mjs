@@ -97,6 +97,43 @@ test('finishing a killed install stops on an edit made in the copy Claude Code l
   expect(kept).toContain('Second edit while it was being built.');
 });
 
+// Kills an update in one step, edits one skill and adds another after it, and
+// rolls back, straight away or once --resume has finished the update.
+test.each([['skills', 'touch', 'straight away'], ['skills', 'touch', 'after --resume'], ['claude-hooks', 'start', 'straight away'], ['claude-hooks', 'start', 'after --resume'], ['receipt', 'touch', 'straight away']])('an update killed in %s (at %s) and rolled back %s: a skill edited or added after the kill is kept as a copy', (step, at, when) => {
+  const resume = when === 'after --resume';
+  const dir = testDir('resume-rollback-' + step + (resume ? '-resumed' : ''));
+  const env = makeEnv(dir);
+  expect(run('gbrain', ['init', '--pglite', '--no-embedding'], env).status).toBe(0);
+  expect(install(makeSource(dir, 'skills-v1'), ['--yes', '--harness', BOTH], env).status).toBe(0);
+  expect(gskills(['mine', 'autosave', 'off'], env).status).toBe(0);
+  const home = path.join(env.HOME, '.gskills');
+  const skills = path.join(home, 'skills');
+  const loaded = path.join(home, 'claude-marketplace', 'plugins', 'gsk', 'skills');
+  const [edited, inPlugin] = V1.filter((n) => fs.existsSync(path.join(loaded, n, 'SKILL.md')));
+  const src = makeSource(dir, 'skills-v2');
+  expect(interrupted(src, ['--yes', '--harness', BOTH], env, step, at).status).toBeNull();
+
+  const edits = [path.join(skills, edited), path.join(skills, 'my-own'), ...(step === 'skills' ? [] : [path.join(loaded, inPlugin)])];
+  fs.mkdirSync(path.join(skills, 'my-own'));
+  for (const d of edits) fs.appendFileSync(path.join(d, 'SKILL.md'), '\nWritten after the kill in ' + path.basename(d) + '.\n');
+  if (resume) {
+    const resumed = install(src, ['--resume'], env);
+    expect(resumed.status, resumed.out).toBe(0);
+  }
+  fs.writeFileSync(path.join(home, 'kept-edits'), '');
+  const blocked = gskills(['rollback', '--json'], env);
+  expect(jsonError(blocked)?.code, blocked.out).toBe('GSKILLS_ROLLBACK_BLOCKED');
+  for (const d of edits) expect(fs.readFileSync(path.join(d, 'SKILL.md'), 'utf8')).toContain('Written after the kill');
+  fs.rmSync(path.join(home, 'kept-edits'));
+
+  const back = gskills(['rollback'], env);
+  expect(back.status, back.out).toBe(0);
+  expect(fs.existsSync(path.join(skills, 'my-own'))).toBe(false);
+  const kept = fs.readdirSync(path.join(home, 'kept-edits')).map((d) => fs.readFileSync(path.join(home, 'kept-edits', d, 'SKILL.md'), 'utf8')).filter((t) => t.includes('Written after the kill'));
+  for (const d of edits) expect(kept.join('')).toContain('Written after the kill in ' + path.basename(d) + '.');
+  if (step !== 'skills') expect(fs.readdirSync(path.join(home, 'kept-edits')).length, back.out).toBe(kept.length);
+});
+
 // The -e and -c flags below are util-linux's; macOS's BSD script has neither.
 const utilLinuxScript = whichReal('script') && /util-linux/.test(spawnSync('script', ['--version'], { encoding: 'utf8' }).stdout ?? '');
 
