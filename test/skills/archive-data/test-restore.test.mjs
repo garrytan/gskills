@@ -25,6 +25,10 @@ case "$1" in
     while read -r p; do mkdir -p "$4$(dirname "$p")"; cp -pR "$p" "$4$p"; done < "$STATE/paths"
     [ -z "$SLOW" ] && exit 0
     [ "$SLOW" = stubborn ] && trap '' INT TERM
+    if [ "$SLOW" = helper ]; then
+      (trap '' INT TERM; echo $BASHPID > "$STATE/restic.pid"; i=0; while :; do echo secret > "$4/partial-$i"; i=$((i+1)); sleep 0.02; done) &
+      trap 'exit 1' INT; while :; do sleep 0.02; done
+    fi
     mkdir "$4/locked"; echo secret > "$4/locked/file"; chmod 500 "$4/locked"
     echo $$ > "$STATE/restic.pid"
     i=0; while :; do echo secret > "$4/partial-$i"; i=$((i+1)); sleep 0.02; done ;;
@@ -161,8 +165,8 @@ describe("the test restore is deleted", () => {
     });
   }
 
-  for (const slow of ["1", "stubborn"]) {
-    test("after a hard kill in the middle of a restore" + (slow === "stubborn" ? ", even if restic ignores being asked to stop" : ""), async () => {
+  for (const [slow, also] of [["1", ""], ["stubborn", ", even if restic ignores being asked to stop"], ["helper", ", even if restic stops but a program it started keeps writing"]]) {
+    test("after a hard kill in the middle of a restore" + also, async () => {
       const safe = bystander();
       const r = await midRestore(RUN(), slow);
       r.child.kill("SIGKILL");
@@ -238,11 +242,11 @@ describe.skipIf(!container)("as the first process in a container", () => {
   });
 });
 
-// Runs the script's macOS branch here: it asks ps and sysctl instead of reading /proc.
+// Runs the script's macOS branch here: it asks sysctl and never reads /proc.
 describe("the process checks used on macOS", () => {
   const mac = { NODE_OPTIONS: "--import=data:text/javascript,Object.defineProperty(process,'platform',{value:'darwin'})" };
   const stub = (name, body) => writeFileSync(join(root, "bin", name), "#!/bin/sh\n" + body + "\n", { mode: 0o755 });
-  beforeEach(() => stub("sysctl", "echo this-start"));
+  beforeEach(() => stub("sysctl", "echo 11111111-2222-3333-4444-555555555555"));
 
   test("a good check passes and leaves nothing", () => {
     const { code, out } = cli(RUN(), mac);
@@ -252,7 +256,7 @@ describe("the process checks used on macOS", () => {
   for (const signal of ["SIGINT", "SIGKILL"]) {
     test("the folder is deleted after " + signal, async () => {
       const r = await midRestore(RUN(), "1", mac);
-      expect(JSON.parse(readFileSync(join(records, recordFiles()[0]), "utf8"))).toMatchObject({ boot: "this-start", pids: null, owner: { start: null } });
+      expect(JSON.parse(readFileSync(join(records, recordFiles()[0]), "utf8"))).toMatchObject({ boot: "11111111-2222-3333-4444-555555555555", pids: null, owner: { start: null } });
       r.child.kill(signal);
       await r.ended;
       await until("the folder is gone", () => !existsSync(r.stage) && !recordFiles().length);
@@ -260,34 +264,21 @@ describe("the process checks used on macOS", () => {
     });
   }
 
-  test("a sweep keeps the folder while restic runs when ps can't be trusted", async () => {
-    const r = await midRestore(RUN(), "1", mac);
-    process.kill(r.child.pid, "SIGSTOP");
-    process.kill(r.watcher, "SIGKILL");
-    process.kill(r.child.pid, "SIGKILL");
-    await r.ended;
-    const SWEEP = "import(process.argv[2]).then((m) => console.log(JSON.stringify(m.sweep(process.argv[1]))))";
-    const swept = () => JSON.parse(spawnSync("node", ["-e", SWEEP, records, join(SCRIPT, "../test-restore.mjs")], { encoding: "utf8", env: env(mac) }).stdout);
-    for (const body of ["exit 1", "exit 0", "echo what is this", "echo 1 1"]) {
-      stub("ps", body);
-      expect(swept()).toEqual({ removed: [], kept: [] });
-      expect(existsSync(join(r.stage, "data", "partial-0"))).toBe(true);
-    }
-    process.kill(r.restic, "SIGKILL");
-    await until("restic is gone", () => !alive(r.restic));
-    await until("the sweep can delete it", () => swept().removed.length);
-    expect(existsSync(r.stage)).toBe(false);
+  test("the folder is deleted only after a program restic started has stopped", async () => {
+    const r = await midRestore(RUN(), "helper", mac);
+    r.child.kill("SIGKILL");
+    await until("the folder is gone", () => !existsSync(r.stage));
+    expect(alive(r.restic)).toBe(false);
   });
 
-  test("a hard kill still stops restic when ps fails, and the next --run deletes the folder", async () => {
-    const realPs = Bun.which("ps");
-    stub("ps", "exit 1");
+  test("a sweep keeps the folder when sysctl fails or prints an error", async () => {
+    stub("sysctl", "echo sysctl: unknown oid; exit 1");
     const r = await midRestore(RUN(), "1", mac);
-    r.child.kill("SIGKILL");
-    await until("the watcher has given up", () => !alive(r.watcher));
-    expect([alive(r.restic), existsSync(r.stage)]).toEqual([false, true]);
-    stub("ps", 'exec "' + realPs + '" "$@"');
-    expect(cli(["--path", shed, "--id", "other", "--stage-dir", stages, "--run"], mac).out.leftovers_removed).toEqual([r.stage]);
+    for (const pid of [r.child.pid, r.watcher, r.restic]) process.kill(pid, "SIGSTOP");
+    for (const pid of [r.restic, r.watcher, r.child.pid]) process.kill(pid, "SIGKILL");
+    await r.ended;
+    expect(cli(RUN(), mac).out.leftovers_kept).toEqual([{ path: r.stage, why: expect.stringContaining("won't say whether it restarted") }]);
+    expect(existsSync(r.stage)).toBe(true);
   });
 
   test("a sweep keeps the folder while restic runs, even if sysctl says the machine restarted", async () => {
@@ -296,7 +287,7 @@ describe("the process checks used on macOS", () => {
     process.kill(r.watcher, "SIGKILL");
     process.kill(r.child.pid, "SIGKILL");
     await r.ended;
-    stub("sysctl", "echo another-start");
+    stub("sysctl", "echo 99999999-2222-3333-4444-555555555555");
     cli(RUN(), mac);
     expect(existsSync(r.stage)).toBe(true);
     process.kill(r.restic, "SIGKILL");
@@ -341,7 +332,7 @@ describe("the sweep deletes only folders this tool made and nothing uses", () =>
     writeFileSync(join(stage, ".gskills-test-restore"), token + "\n");
     mkdirSync(records, { recursive: true });
     const linux = process.platform === "linux";
-    const rec = { tool: "gskills archive-data test restore", token, stage, ino: String(lstatSync(stage, { bigint: true }).ino), host: hostname(), boot: linux ? readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim() : spawnSync("sysctl", ["-n", "kern.bootsessionuuid"], { encoding: "utf8" }).stdout.trim(), pids: linux ? spawnSync("readlink", ["/proc/self/ns/pid"], { encoding: "utf8" }).stdout.trim() : null, owner: gone(), watcher: gone(), ...change };
+    const rec = { tool: "gskills archive-data test restore", token, stage, ino: String(lstatSync(stage, { bigint: true }).ino), host: hostname(), boot: linux ? readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim() : spawnSync("sysctl", ["-n", "kern.bootsessionuuid"], { encoding: "utf8" }).stdout.trim(), pids: linux ? spawnSync("readlink", ["/proc/self/ns/pid"], { encoding: "utf8" }).stdout.trim() : null, owner: gone(), watcher: gone(), restic: gone(), ...change };
     writeFileSync(join(records, token + ".json"), JSON.stringify(rec));
     return stage;
   }
@@ -388,7 +379,7 @@ describe("the sweep deletes only folders this tool made and nothing uses", () =>
     keeps(leftover({ boot: "elsewhere", host: "another-host" }), "another machine");
     if (process.platform !== "linux") return;
     keeps(leftover({ pids: "pid:[1]" }), "another container");
-    keeps(leftover({ pids: "pid:[1]", boot: null }), "another container");
+    keeps(leftover({ pids: "pid:[1]", boot: null }), "won't say whether it restarted");
   });
 
   test("a folder that lost its marker, or holds other files, stays", () => {

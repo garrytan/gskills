@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // The private folder archive.mjs restores a snapshot into to test it, and the only code that deletes that folder.
-// restic runs under a watcher process in its own session. The watcher reads a pipe from archive.mjs, so it notices
-// when archive.mjs finishes, fails or is hard-killed; it then stops restic and deletes the folder. If the watcher dies
-// too (power loss, a killed container), sweep() deletes the folder at the next --run.
+// A watcher process runs restic. It reads a pipe from archive.mjs, so it notices when archive.mjs finishes, fails or is
+// hard-killed; it then stops restic and deletes the folder. If the watcher dies too (power loss, a killed service),
+// sweep() deletes the folder at the next --run.
 // A folder is deleted only when a record names it, its inode number matches the record, it holds the record's random
 // token and every process that used it is gone. A folder's name proves nothing, and no link is followed.
 import { spawn, spawnSync } from "node:child_process";
@@ -18,6 +18,8 @@ const TOOL = "gskills archive-data test restore";
 const MARK = ".gskills-test-restore";
 // Not SIGHUP: a hangup kills archive.mjs the usual way and the watcher cleans up.
 const SIGNALS = ["SIGINT", "SIGTERM"];
+// restic starts only once its process group is on record. If the watcher dies first, the pipe closes and it never starts.
+const RESTIC = 'read -r go && exec restic "$@" </dev/null';
 const STOP_GRACE_MS = 5000;
 const linux = process.platform === "linux";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -34,24 +36,15 @@ function procStat(pid) {
 // Only Linux gives an exact start time. Elsewhere a reused process id keeps the folder until that process ends.
 const startOf = (pid) => (linux && procStat(pid)?.start) || null;
 const self = () => ({ pid: process.pid, start: startOf(process.pid) });
+const macBoot = () => { const r = spawnSync("sysctl", ["-n", "kern.bootsessionuuid"], { encoding: "utf8" }); return r.status === 0 && /^[0-9a-f-]{36}\n$/i.test(r.stdout) ? r.stdout.trim() : null; };
 const machine = () => ({
   host: hostname(),
-  boot: quiet(() => (linux ? readFileSync("/proc/sys/kernel/random/boot_id", "utf8") : spawnSync("sysctl", ["-n", "kern.bootsessionuuid"], { encoding: "utf8" }).stdout).trim()) || null,
+  boot: linux ? quiet(() => readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim()) || null : macBoot(),
   pids: linux ? quiet(() => readlinkSync("/proc/self/ns/pid")) : null,
 });
 
 function exists(pid) {
   try { process.kill(pid, 0); return true; } catch (e) { return e.code !== "ESRCH"; }
-}
-
-// Live processes in a process group, or null when that can't be found out.
-function members(group) {
-  if (!exists(-group)) return [];
-  if (linux) return quiet(() => readdirSync("/proc").filter((n) => /^\d+$/.test(n)).map(Number).filter((pid) => { const s = procStat(pid); return s && s.group === group && !s.dead; }));
-  const r = spawnSync("ps", ["-axo", "pid=,pgid="], { encoding: "utf8" });
-  const found = r.status !== 0 ? [] : r.stdout.split("\n").map((l) => l.trim().split(/\s+/).map(Number)).filter(([pid, g]) => g === group && pid !== r.pid).map(([pid]) => pid);
-  // The system says the group has members, so an empty list means ps can't be trusted.
-  return found.length ? found : null;
 }
 
 function running({ pid, start }) {
@@ -60,12 +53,14 @@ function running({ pid, start }) {
   return !now || !start || now === start;
 }
 
-// A process id can't be given out again while its group has members, so a new process under the watcher's id means the group is gone.
+// The system itself says whether a group has members. On Linux, processes that ended but weren't collected don't count.
 function groupRunning({ pid, start }) {
+  if (!exists(-pid)) return false;
   const now = startOf(pid);
   if (start && now && now !== start) return false;
-  const left = members(pid);
-  return !left || left.length > 0;
+  if (!linux) return true;
+  const found = quiet(() => readdirSync("/proc").filter((n) => /^\d+$/.test(n)).map(procStat).filter((s) => s?.group === pid));
+  return !found?.length || found.some((s) => !s.dead);
 }
 
 const sync = (path) => { const fd = openSync(path, "r"); try { fsyncSync(fd); } finally { closeSync(fd); } };
@@ -84,7 +79,7 @@ function readRecord(file) {
   const s = stat(file);
   if (!s?.isFile() || s.uid !== process.getuid()) return null;
   const r = quiet(() => JSON.parse(readFileSync(file, "utf8")));
-  const ok = r && r.tool === TOOL && /^[0-9a-f]{32}$/.test(r.token) && basename(file) === r.token + ".json" && typeof r.stage === "string" && isAbsolute(r.stage) && /^verify-[A-Za-z0-9]{6}$/.test(basename(r.stage)) && /^\d+$/.test(r.ino) && typeof r.host === "string" && isProcess(r.owner) && (r.watcher === null || (isProcess(r.watcher) && r.watcher.pid > 1));
+  const ok = r && r.tool === TOOL && /^[0-9a-f]{32}$/.test(r.token) && basename(file) === r.token + ".json" && typeof r.stage === "string" && isAbsolute(r.stage) && /^verify-[A-Za-z0-9]{6}$/.test(basename(r.stage)) && /^\d+$/.test(r.ino) && typeof r.host === "string" && isProcess(r.owner) && [r.watcher, r.restic].every((p) => p === null || (isProcess(p) && p.pid > 1));
   return ok ? r : null;
 }
 
@@ -98,7 +93,7 @@ function create(base, registry) {
   mkdirSync(join(stage, "data"), { mode: 0o700 });
   sync(join(stage, MARK));
   quiet(() => sync(stage));
-  writeRecord(file, { tool: TOOL, token, stage, ino: String(lstatSync(stage, { bigint: true }).ino), ...machine(), owner: self(), watcher: null });
+  writeRecord(file, { tool: TOOL, token, stage, ino: String(lstatSync(stage, { bigint: true }).ino), ...machine(), owner: self(), watcher: null, restic: null });
   return { file, stage, data: join(stage, "data") };
 }
 
@@ -143,23 +138,23 @@ export function sweep(registry) {
     const file = join(registry, n);
     const rec = readRecord(file);
     if (!rec) { if (stat(file)) kept.push({ path: file, why: "this record can't be read, so the folder it names was left alone" }); continue; }
-    const sameBoot = Boolean(rec.boot) && rec.boot === here.boot;
-    if (!sameBoot && rec.host !== here.host) { kept.push({ path: rec.stage, why: "it was made on another machine" }); continue; }
-    const rebooted = Boolean(rec.boot && here.boot) && !sameBoot;
-    if (!rebooted && rec.pids !== here.pids) { kept.push({ path: rec.stage, why: "it was made in another container, so this one can't tell whether it's still in use" }); continue; }
-    if (!(linux && rebooted) && (running(rec.owner) || (rec.watcher && groupRunning(rec.watcher)))) continue;
+    const keep = (why) => kept.push({ path: rec.stage, why });
+    if (!rec.boot || !here.boot) { keep("the system won't say whether it restarted since"); continue; }
+    const rebooted = rec.boot !== here.boot;
+    if (rebooted && rec.host !== here.host) { keep("it was made on another machine"); continue; }
+    if (!rebooted && rec.pids !== here.pids) { keep("it was made in another container, so this one can't tell whether it's still in use"); continue; }
+    if (!(linux && rebooted) && (running(rec.owner) || (rec.watcher && running(rec.watcher)) || (rec.restic && groupRunning(rec.restic)))) continue;
     const why = discard(file);
-    if (why) kept.push({ path: rec.stage, why }); else removed.push(rec.stage);
+    if (why) keep(why); else removed.push(rec.stage);
   }
   return { removed, kept };
 }
 
-async function stopGroup(group, except, known = () => []) {
-  const left = () => { const m = members(group); return m && [...new Set([...m, ...known()])].filter((pid) => pid !== except); };
-  const send = (signal) => { for (const pid of left() || known()) quiet(() => process.kill(pid, signal)); };
+async function stopGroup(group) {
+  const send = (signal) => { if (groupRunning(group)) quiet(() => process.kill(-group.pid, signal)); };
   send("SIGINT");
-  for (const end = Date.now() + STOP_GRACE_MS; Date.now() < end; await sleep(20)) if (left()?.length === 0) return true;
-  for (const end = Date.now() + STOP_GRACE_MS; Date.now() < end; await sleep(20)) { send("SIGKILL"); if (left()?.length === 0) return true; }
+  for (const end = Date.now() + STOP_GRACE_MS; Date.now() < end; await sleep(20)) if (!groupRunning(group)) return true;
+  for (const end = Date.now() + STOP_GRACE_MS; Date.now() < end; await sleep(20)) { send("SIGKILL"); if (!groupRunning(group)) return true; }
   return false;
 }
 
@@ -174,8 +169,9 @@ function startWatcher(file) {
   const close = async () => {
     child.stdin.end();
     await exited;
-    if (child.pid && !(await stopGroup(child.pid))) return "restic didn't stop";
-    return stat(file) ? discard(file) : null;
+    if (!stat(file)) return null;
+    const restic = readRecord(file)?.restic;
+    return restic && !(await stopGroup(restic)) ? "restic didn't stop" : discard(file);
   };
   return {
     async restore(snapshot) {
@@ -219,11 +215,12 @@ export async function withTestRestore({ base, registry, snapshot, restore }, che
 async function watch(file) {
   const rec = readRecord(file);
   if (!rec) process.exit(1);
-  let ending = false, restic = null;
+  rec.watcher = self();
+  let ending = false;
   const end = async () => {
     if (ending) return;
     ending = true;
-    process.exit((await stopGroup(process.pid, process.pid, () => (restic?.pid && restic.exitCode === null && restic.signalCode === null ? [restic.pid] : []))) && !discard(file) ? 0 : 1);
+    process.exit((!rec.restic || (await stopGroup(rec.restic))) && !discard(file) ? 0 : 1);
   };
   for (const s of SIGNALS) process.on(s, end);
   process.stdout.on("error", () => {});
@@ -232,13 +229,26 @@ async function watch(file) {
   input.on("close", end);
   input.on("line", (l) => {
     if (ending) return;
-    const child = restic = spawn("restic", ["restore", JSON.parse(l).restore, "--target", join(rec.stage, "data")], { stdio: ["ignore", "ignore", "pipe"] });
+    const child = spawn("sh", ["-c", RESTIC, "sh", "restore", JSON.parse(l).restore, "--target", join(rec.stage, "data")], { detached: true, stdio: ["pipe", "ignore", "pipe"] });
     let stderr = "";
+    child.stdin.on("error", () => {});
     child.stderr.on("data", (d) => { stderr = (stderr + d).slice(-65536); });
     child.once("error", (e) => say({ code: 127, stderr: e.message }));
-    child.once("close", (code) => say({ code: code ?? 1, stderr }));
+    if (!child.pid) return;
+    const closed = new Promise((r) => child.once("close", r));
+    child.once("exit", async (code) => {
+      if (!(await stopGroup(rec.restic))) return end();
+      await closed;
+      if (ending) return;
+      rec.restic = null;
+      writeRecord(file, rec);
+      say({ code: code ?? 1, stderr: code === 127 ? "ENOENT" : stderr });
+    });
+    rec.restic = { pid: child.pid, start: startOf(child.pid) };
+    writeRecord(file, rec);
+    child.stdin.end("go\n");
   });
-  writeRecord(file, { ...rec, watcher: self() });
+  writeRecord(file, rec);
   say({ ready: true });
 }
 
