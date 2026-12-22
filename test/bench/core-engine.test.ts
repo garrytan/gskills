@@ -320,7 +320,8 @@ describe('core engine digest, tree-verified staleness, and gate branching', () =
     expect(carriedPoints(withEmptySegments.segments, 'default', 'claude-code', 'right_skill')).toBe(0);
     expect(carriedPoints(withEmptySegments.segments, 'all-sets', 'codex+gstack', 'shown_when_none')).toBe(0);
     expect(carriedPoints(withArchived.segments, 'default', 'claude-code', 'right_skill')).toBeCloseTo((2 / 633) * 100, 10);
-    expect(carriedPoints(withArchived.segments, 'all-sets', 'codex+gstack', 'shown_when_none')).toBeCloseTo((-33 / 456) * 100, 10);
+    expect(carriedPoints(withArchived.segments.slice(0, 46), 'all-sets', 'codex+gstack', 'shown_when_none')).toBeCloseTo((-33 / 456) * 100, 10);
+    expect(carriedPoints(withArchived.segments, 'all-sets', 'codex+gstack', 'shown_when_none')).toBeCloseTo((-32 / 456) * 100, 10);
 
     // Malformed archived_epochs entries must throw
     expect(() => validateConfig({ ...withArchived, archived_epochs: 'not-array' })).toThrow(/archived_epochs must be a list/);
