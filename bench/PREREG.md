@@ -4798,3 +4798,27 @@ The frontmatter (description, triggers, `composes`) and every other counted inpu
 ### Counted runs and decision rule
 
 On the clean commit containing this amendment, keep `brain-restore-v4`, `brain-restore-v4-all-sets`, and all earlier runs, and repeat both Amendment 237 counted runs with the same command options, pinned inputs, and `$0` API spend, still paired against `brain-backup-v4-r2` and `brain-backup-v4-r2-all-sets`. Archive them as `brain-restore-v4-r2` and `brain-restore-v4-r2-all-sets`. The Amendment 237 pass conditions apply unchanged. Update `test/bench/recount.test.ts` (`2,906` -> `2,918`) after archiving. If a cell fails, keep the failed run, and write a new amendment before changing any measured file.
+
+
+## Amendment 243 (2026-12-22): Keep brain-backup from testing a new setup on an existing backup
+
+Everything above this heading and all prior measurements stay unchanged. This amendment was written before the counted runs it describes and applies to runs after it. No held-out row was opened or scored to write it. Numbers 239 to 242 are left free for another open change.
+
+### Scope of changes
+
+`skills/brain-backup/SKILL.md` told agents to prove a new backup with a cold restore and to "rehearse once with your private operator config". It didn't say which backup to use, and agents setting up a backup sometimes tried to restore one the owner already had, as a test.
+
+1. `skills/brain-backup/SKILL.md`, body text only: a new first invariant, a condition at the start of section 4, and a new section, "Check the setup safely", that names checks using made-up data or restoring nothing. The sentence that invited a rehearsal with the operator's own config is removed. The drill summary, two introductory sentences, and the closing list are shortened so that `brain-backup`, `archive-data`, and `restore-data` together stay within the `6,000`-token compose budget. The frontmatter (description, triggers, `anti_triggers`, `composes`) is unchanged.
+2. `test/skills/brain-backup/brain-backup.test.mjs`: one test that fails if any part of the rule is removed, and one that runs the named checks and confirms that none of them restores from the owner's repository.
+
+The resolver reads the first 4,096 bytes of a skill's body, so body text can change routing and needs a counted run. `archive-data`, `restore-data`, `brain-restore`, `sets.json`, `brain-modes.json`, `coverage/`, `packages/core/`, `lib/core/`, all 3,008 canonical benchmark rows, and `bench/gate.json` stay unchanged from `main` (`5a907464b0df`).
+
+### Dev-half calibration (`--half dev` only)
+
+Evaluated only on `--half dev`, against unchanged `main` on the same pinned GBrain and gstack installations. No row changed in any of the eight tables. Default setups: `claude-code` `288/555` right skill and `90/421` no-skill, `claude-code+gstack` `277/555` and `89/421`, `codex` `288/555` and `90/421`, `codex+gstack` `281/555` and `88/421`. All sets: `claude-code` `675/993` and `80/421`, `claude-code+gstack` `669/993` and `73/421`, `codex` `674/993` and `80/421`, `codex+gstack` `663/993` and `75/421`.
+
+### Counted runs and decision rule
+
+On the clean commit containing this amendment, run both `--counted --engine core` installations on unchanged `@gskills/core@1.2.0+r4` (`engine_sha256` `ee78afd1acd8a0434851731c466be2f9941739cc4f73753d2e4d958c91d953ec`) paired against `--previous bench/results/brain-restore-v4-r2` and `--previous bench/results/brain-restore-v4-r2-all-sets`, with pinned `gbrain@54bee78af91a/skills` (subtree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`) and pinned installed `gstack` `50cc296700977b64c8c37ac0dbcb7e6250d1f302` (65 Claude / 62 Codex skills), `--gskills skills`, unchanged `coverage/gbrain-skills.json`, all 3,008 rows, all four standard setups, `--parity 40`, `--replay`, and no model router (`$0` API spend). Archive `brain-backup-safe-checks-v4` and `brain-backup-safe-checks-v4-all-sets` (`--sets all`) under `bench/results/`.
+
+Require both 3-point wave gates (exit code `0` or `3`; report release bars separately), `40/40` canonical `scoreRow` parity (`0` mismatches, `0` errors) across all 12 setup tables, both receipts qualified, exit `0` from `bun bench/gate.ts bench/results/brain-backup-safe-checks-v4 --sets-dir bench/results/brain-backup-safe-checks-v4-all-sets` with all 16 cells passing against the unchanged `v4-gate-bridge-53` baseline (`<= 1.00`-point cumulative carry limit), and exit `0` from `bun bench/recount.ts`. Preserve the measured commit and update `test/bench/recount.test.ts` (`2,918` -> `2,930`) after archiving. If a cell fails, keep the failed run, and write a new amendment before changing any measured file.
