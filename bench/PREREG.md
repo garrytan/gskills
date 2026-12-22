@@ -5017,3 +5017,45 @@ Evaluated only on `--half dev`, against unchanged `main` (`e45522e6f39c`) on the
 On the clean commit containing this amendment, run both `--counted --engine core` installations on unchanged `@gskills/core@1.2.0+r4` (`engine_sha256` `7bc1bbe30fc29d77e0c1d39dd40eccbf3efe51c3a2e0c1c6f5a72d204f6ee4c5`) paired against `--previous bench/results/v4-gate-bridge-55` and `--previous bench/results/v4-gate-bridge-55-all-sets`, with pinned `gbrain@54bee78af91a/skills` (subtree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`) and pinned installed `gstack` `50cc296700977b64c8c37ac0dbcb7e6250d1f302`, `--gskills skills`, unchanged `coverage/gbrain-skills.json`, all 3,008 rows, all four standard setups, `--parity 40`, `--replay`, and no model router (`$0` API spend). Archive `archive-self-check-v4` and `archive-self-check-v4-all-sets` (`--sets all`) under `bench/results/`.
 
 Require both 3-point wave gates (exit code `0` or `3`; report release bars separately), `40/40` canonical `scoreRow` parity (`0` mismatches, `0` errors) across all 12 setup tables, both receipts qualified, exit `0` from `bun bench/gate.ts bench/results/archive-self-check-v4 --sets-dir bench/results/archive-self-check-v4-all-sets` with all 16 cells passing against the unchanged `v4-gate-bridge-55` baseline (`<= 1.00`-point cumulative carry limit), and exit `0` from `bun bench/recount.ts`. Preserve the measured commit and update `test/bench/recount.test.ts` (`2,954` -> `2,966`) after archiving. If a cell fails, keep the failed run, and write a new amendment before changing any measured file.
+
+## Amendment 247 (2026-12-22): Count an exclusion only in the part of a message that makes the request
+
+Everything above this heading and all prior measurements (including `v4-gate-bridge-55`, `v4-gate-bridge-55-all-sets`, `archive-self-check-v4*` and `brain-restore-v4-r2*` to `brain-restore-v4-r6*`) stay unchanged. This amendment was written before the counted runs it describes and applies to runs after it. No held-out row was opened or scored to write it. The Amendment 242 runs measured an earlier text of this change on an earlier core and are kept as superseded.
+
+### Scope of changes
+
+A skill's `anti_triggers` used to hide it wherever they appeared in a message. "Restore my agent from backup and restore my notes folder" therefore hid `brain-restore` because of the folder, and "set up a nightly backup so I can restore my agent from the backup" hid `brain-backup` because of the reason. Amendment 242 recorded both as known regressions from `main`.
+
+1. `packages/core/src/resolver/turn-act.ts` also returns the clauses it already read, and whether each one asks for something. `act`, `residual`, `taskText`, `subject` and `weak` are unchanged.
+2. `packages/core/src/resolver/{applicability,resolve}.ts` keep an excluded skill only when another part of the message asks for something, holds none of that skill's exclusions, and would put that skill first if sent alone, under the same match and domain checks. A request that says only "it" or "them" is read with the background just before it. An exclusion still counts when it runs across two parts, or when the other part is background, a reason, a contingency or an explanation after a colon. When a purchase is the only request, exclusions are matched on the whole message.
+3. `skills/brain-backup/SKILL.md`: one trigger becomes "back up the assistant or bot", because "back up my assistant" listed `brain-restore` first, and "visual snapshot" is a new exclusion. The body is the one on `main`, except for three recovery steps reworded in fewer words after its first 4,096 bytes, which is all the resolver reads. `skills/brain-restore/SKILL.md`: the exclusion "restore my * folder" becomes "restore * * folder". `skills/restore-data/SKILL.md`: the trigger "get my photos back from backup" becomes "get my pictures back from backup".
+4. `brain-backup`, `archive-data` and `restore-data` write some frontmatter lists on one line or without quotes, with the same parsed values, so the three stay under the `6,000`-token compose budget (`5,999`). The `archive-data` and `restore-data` bodies are unchanged from `main`.
+5. `packages/core/test/exclusion-parts.test.mjs` (new) covers the rule. The six two-part requests and the nightly-backup request, recorded as expected failures by Amendments 240 and 242, are now ordinary tests in `test/skills/brain-restore/brain-restore.test.mjs`. No assertion is loosened.
+6. `lib/core/` is rebuilt (`@gskills/core@1.2.0+r4`, `engine_sha256` `2deaf43c0654f9f4cf53165c45db104b7b4d98520f8f71bf9395c8c81aee33fb`).
+
+`sets.json`, `brain-modes.json`, `coverage/`, all 3,008 canonical benchmark rows, `RANKER_VERSION = 4`, `TOKENIZER_ID = 'gbrain-skill-lex-v2'`, the index format and every lane deadline stay unchanged from `main` (`7942fc42c60a`). This amendment does **not** reset the cumulative precision epoch or relax `limit_points: 1` or the release bars.
+
+### Allowance used before this run
+
+All 46 segments in `bench/gate.json` carry over exactly. Right-skill points already used, of the `1.00` allowed in each cell:
+
+| Install | `claude-code` | `claude-code+gstack` | `codex` | `codex+gstack` |
+|---|---|---|---|---|
+| Default | 0.3160 | 0.7899 | 0.3160 | 0.6319 |
+| All sets | 0.7435 | 0.9294 | 0.8364 | 0.7435 |
+
+No cell has used any of the no-skill allowance: all eight are better than where they started, by `3.51` to `7.24` points. The allowance after this run is recorded in the new `bench/gate.json` segment and in the pull request.
+
+### Local verification before the counted bridge
+
+`node packages/core/scripts/build.mjs --check` exits `0`. Core tests pass `382/382` on Node 24 and on Bun 1.4.4, and `node tools/check/run.mjs` reports `0` findings. `bench/suites/resolver-prod-regressions/red-pair.mjs` passes `19/19`, and its 1,000-case baseline passes `970`, the same as `main`, with no case changing between pass and fail. In interleaved runs a turn's median time moves by at most `0.02` ms against `main`. All 104 routing fixtures of these skills pass in four install types.
+
+### Dev-half calibration (`--half dev` only)
+
+Evaluated only on `--half dev`, against unchanged `main` (`7942fc42c60a`) on the same pinned GBrain and gstack installations. Right-skill counts equal `main` in all eight tables, and no row changed between right and wrong. With every set installed, `claude-code+gstack` no longer shows a block on one request that needs no skill (`94` -> `93` of 451). No other no-skill count changed.
+
+### Counted bridge runs and decision rule
+
+On the clean commit containing this amendment, keep every earlier counted run and run both `--counted --engine core` installations on the rebuilt core, paired against `--previous bench/results/v4-gate-bridge-55` and `--previous bench/results/v4-gate-bridge-55-all-sets`, with pinned `gbrain@54bee78af91a/skills` (subtree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`) and pinned installed `gstack` `50cc296700977b64c8c37ac0dbcb7e6250d1f302`, `--gskills skills`, unchanged `coverage/gbrain-skills.json`, all 3,008 rows, all four standard setups, `--parity 40`, `--replay`, and no model router (`$0` API spend). Code and skill text are measured together. Archive `v4-gate-bridge-56` and `v4-gate-bridge-56-all-sets` (`--sets all`) under `bench/results/`.
+
+Require both 3-point wave gates (exit code `0` or `3`; report release bars separately), `40/40` canonical `scoreRow` parity (`0` mismatches, `0` errors) across all 12 setup tables, both receipts qualified, exit `0` from `bun bench/gate.ts bench/results/v4-gate-bridge-56 --sets-dir bench/results/v4-gate-bridge-56-all-sets --bridge-base bench/results/v4-gate-bridge-55 --bridge-all-sets bench/results/v4-gate-bridge-55-all-sets` with all 16 cells within the `1`-point cumulative limit, and exit `0` from `bun bench/recount.ts`. Upon passing, archive the closing epoch and append the new segment in `bench/gate.json`, advance its baseline to `v4-gate-bridge-56` and `v4-gate-bridge-56-all-sets`, add `reset('v4-gate-bridge-55', 'v4-gate-bridge-56', { heading: 'Amendment 247', filterCurrentRows: false })` to `bench/recount.ts`, update `bench/README.md` and `test/bench/{core-engine,gate,prereg,recount}.test.ts`, and preserve the measured commit. If a cell fails, keep the failed run, leave the baseline where it is, and measure the core and the skill text in separate runs under a new amendment.

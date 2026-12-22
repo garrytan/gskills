@@ -15,7 +15,7 @@ import { appendDailyLog } from './daily-log.js';
 import { formatCliPrefix, ResolverError } from './errors.js';
 import { catalogFile, logsDir } from './paths.js';
 import type { Harness } from './block.js';
-import { classifyTurnActWith, type TurnActResult } from './turn-act.js';
+import { classifyTurnActWith, type TurnActResult, type TurnClause } from './turn-act.js';
 
 export const APPLICABILITY_SIDECAR_FILE = 'skills-applicability.json' as const;
 export const APPLICABILITY_SCHEMA_VERSION = 1 as const;
@@ -634,6 +634,57 @@ export function matchAntiTriggers(antiTriggers: readonly string[] | undefined, c
   return hits;
 }
 
+// Above this many parts a message is pasted text, not a list of requests.
+const REQUEST_PARTS_MAX = 12;
+// "Back up my agent in case I need to restore it": a contingency, not a second request.
+const CONTINGENCY_SPLIT_RE = /\s+(?=(?:just\s+)?in\s+case\s+(?:i|we)\b)/i;
+const POINTS_BACK_RE = /\b(?:it(?!\s+(?:be\s+)?possible)|them)\b/i;
+
+/**
+ * The parts of a message that ask for something and hold none of the matched exclusions.
+ * Empty when an exclusion runs across a join, because it then belongs to more than one part.
+ * "My laptop died with my agent on it. Get it back": a request that points back carries the background just before it.
+ */
+export function requestPartsWithout(message: string, clauses: readonly TurnClause[], hits: readonly string[]): string[] {
+  if (hits.length === 0 || clauses.length > REQUEST_PARTS_MAX) return [];
+  const parts: { text: string; joiner: string; asks: boolean; explains: boolean }[] = [];
+  let colon = false;
+  for (const { text, joiner, asks } of clauses) {
+    text.split(/(?<=\w):\s+/).forEach((said, i) => {
+      said.split(CONTINGENCY_SPLIT_RE).forEach((part, k) => parts.push({
+        text: stripInlineWorkspacePaths(part),
+        joiner: k ? ' ' : i ? ': ' : joiner,
+        asks: k === 0 && (asks || i > 0),
+        explains: k === 0 && (i > 0 || colon || /^\s*:/.test(joiner)),
+      }));
+    });
+    // "… a price quote: specifically, make a card": a one-word preface still leads into the explanation.
+    const last = parts[parts.length - 1]!;
+    colon = /:\s*$/.test(text) || (last.explains && !/\s/.test(last.text));
+  }
+  if (parts.length < 2 || parts.length > REQUEST_PARTS_MAX) return [];
+  const excluded = parts.map(() => false);
+  for (const hit of hits) {
+    const re = new RegExp(compilePhraseMatcher(hit).re, 'gi');
+    const count = (text: string): number => text.match(re)?.length ?? 0;
+    let inside = 0;
+    parts.forEach((p, i) => {
+      const n = count(p.joiner + p.text);
+      inside += n;
+      if (n) excluded[i] = true;
+    });
+    if (!inside || count(message) > inside) return [];
+  }
+  // "I want to rehearse losing it: restore its brain": what follows a colon spells out the request before it.
+  parts.forEach((p, i) => { if (p.explains && i > 0 && parts[i - 1]!.asks && excluded[i - 1]) excluded[i] = true; });
+  return parts.flatMap((p, i) => {
+    if (!p.asks || !p.text || excluded[i]) return [];
+    const before = parts[i - 1];
+    if (!before || before.asks || !POINTS_BACK_RE.test(p.text)) return [p.text];
+    return excluded[i - 1] ? [] : [`${before.text} ; ${p.text}`];
+  });
+}
+
 /**
  * Evaluate Check A (anti_triggers + mixed-intent tie-breaker) and Check B
  * (verified failure-mode fit for trusted mandatory_check skills) for one candidate.
@@ -647,6 +698,8 @@ export function evaluateSkillApplicability(
     weakBodyOnlyHit?: boolean;
     userSkipChecks?: boolean;
     turn?: ScoredTurn;
+    /** True when this request, sent without the rest of the message, would put this skill first. */
+    firstFor?: (request: string) => boolean;
   },
 ): SkillApplicabilityEvaluation {
   if (!entry) return { vetoed: false };
@@ -660,12 +713,14 @@ export function evaluateSkillApplicability(
     return { vetoed: true, vetoReason: 'user_skip_checks', ...(bestFm ? { failureMode: bestFm } : {}) };
   }
 
-  let antiHits = matchAntiTriggers(entry.anti_triggers, cleanedText);
+  let antiHits = matchAntiTriggers(entry.anti_triggers, opts.turn?.exclusionText ?? cleanedText);
   const turn: ScoredTurn | null = antiHits.length > 0 ? opts.turn ?? classifyTurnAct(cleanedText) : null;
   if (turn?.act === 'task' || turn?.act === 'mixed') {
     // Beside real work a price limit is a constraint, and an earlier purchase only names the subject.
     antiHits = antiHits.filter(p => !(turn.subjectOnly ? COMMERCE_CUE_RE : PRICE_LIMIT_TRIGGER_RE).test(p.trim()));
   }
+  // An exclusion in one request does not hide a skill that another request asks for.
+  if (turn && opts.firstFor && requestPartsWithout(opts.turn?.exclusionText ?? cleanedText, turn.clauses, antiHits).some(opts.firstFor)) antiHits = [];
   let mixedIntentPreserved = false;
   if (turn && antiHits.length > 0) {
     const allCommerce = antiHits.every(p => COMMERCE_CUE_RE.test(p));
@@ -1858,6 +1913,8 @@ const COMMERCIAL_TOPIC_RE = /^(?:pric|cost|vendor|sourc|procur|distribut|stock|l
 export type ScoredTurn = Omit<TurnActResult, 'residual'> & {
   /** The scored text is the previous message, read only for what the current work is about. */
   subjectOnly?: boolean;
+  /** The whole message, when its only request is a purchase that the scored text leaves out. */
+  exclusionText?: string;
 };
 
 export function classifyTurnAct(cleanedText: string): TurnActResult {

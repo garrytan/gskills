@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- "Restore my agent from backup" now opens `brain-restore` instead of the skill that makes backups, and "back up my agent" and folder restores open the right skill more often. When one message asks for two things, a phrase that rules a skill out for one of them no longer hides it from the other.
+
 - Skill suggestions now tell more shopping messages from real work. "Buy a used medium format camera" no longer brings up a camera design skill, and a price limit such as "under $5" no longer hides the skill for a circuit design request. When one message asks for both, only the work part picks the skill. Many shopping messages, especially ones that never mention buying or a price, still show a skill.
 
 - Check local HTML and CSS before grading a design with `css-precheck.mjs`. `video-clip` can now check encoder support and preview a transcript cut sheet without opening media. These commands are optional.

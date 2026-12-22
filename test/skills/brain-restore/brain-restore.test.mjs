@@ -204,7 +204,7 @@ describe('routing on a machine that holds none of the original files', () => {
       "restore my bot from backup",
       "Back up my bot so I can restore my bot from backup",
   ];
-  const LOSES_BOTH = [
+  const TWO_PART = [
       "I rehearse losing my agent's server every month, but this time it really died. Restore my agent from backup",
       "Restore my agent from backup, including the archived notes folder it used",
       "restore my agent from backup and restore my notes folder",
@@ -219,17 +219,36 @@ describe('routing on a machine that holds none of the original files', () => {
     }
   });
 
-  for (const catalog of CATALOGS) for (const said of LOSES_BOTH) {
-    test.failing('known failure in ' + catalog + ': no whole-agent skill for "' + said + '"', async () => {
-      expect((await suggest(said, catalog)).some((id) => ['brain-restore', 'brain-backup'].includes(id))).toBe(true);
-    });
-  }
+  test('a request to restore an agent and something else lists a skill for each', async () => {
+    for (const catalog of CATALOGS) for (const said of TWO_PART) {
+      const ids = await suggest(said, catalog);
+      expect(ids, said + ' in ' + catalog).toContain('brain-restore');
+      expect(ids, said + ' in ' + catalog).toContain('restore-data');
+      expect(ids, said + ' in ' + catalog).not.toContain('brain-backup');
+    }
+  });
 
-  for (const catalog of CATALOGS) {
-    test.failing('backup-first: nightly backup so I can restore, in ' + catalog, async () => {
-      expect((await suggest('Set up a nightly backup so I can restore my agent from the backup', catalog))[0]).toBe('brain-backup');
-    });
-  }
+  test('a request that only points back to the lost agent still lists brain-restore', async () => {
+    for (const catalog of CATALOGS) for (const said of [
+      'My laptop died with my agent on it. Get it back, and restore the archived photos folder too',
+      'The server running my agent was wiped. Bring it back on this machine and get the photos folder from my archive',
+      "My agent's machine was stolen. Rebuild it here. Then restore my photos folder",
+    ]) {
+      const ids = await suggest(said, catalog);
+      expect(ids, said + ' in ' + catalog).toContain('brain-restore');
+      expect(ids, said + ' in ' + catalog).toContain('restore-data');
+    }
+  });
+
+  test('backing up an assistant puts brain-backup first', async () => {
+    for (const catalog of CATALOGS) for (const said of ['Back up the assistant', 'Back up the assistant so I can restore the assistant from backup']) {
+      expect((await suggest(said, catalog))[0], said + ' in ' + catalog).toBe('brain-backup');
+    }
+  });
+
+  test('backup-first: nightly backup so I can restore', async () => {
+    for (const catalog of CATALOGS) expect((await suggest('Set up a nightly backup so I can restore my agent from the backup', catalog))[0], catalog).toBe('brain-backup');
+  });
 
   for (const skill of ['brain-restore', 'restore-data', 'brain-backup']) {
     test('every ' + skill + ' request puts ' + skill + ' first', async () => {

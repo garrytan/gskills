@@ -3,38 +3,36 @@ name: brain-backup
 version: 1.0.0
 description: "Back up an entire AI agent or bot into encrypted off-host storage, build its recovery kit, and rehearse a cold restore."
 triggers:
-  - "back up my agent"
-  - "backup my agent brain"
-  - "back up everything my agent knows"
-  - "make a full backup of the assistant"
-  - "back up the assistant or bot"
-  - "schedule a nightly agent backup"
-  - "when was my agent last backed up"
-  - "check that my agent's recovery kit is complete"
-  - "test or verify that my agent backup actually restores"
-  - "take a snapshot of my agent"
-  - "practice or rehearse a recovery drill for my agent"
+  - back up my agent
+  - backup my agent brain
+  - back up everything my agent knows
+  - make a full backup of the assistant
+  - back up the assistant or bot
+  - schedule a nightly agent backup
+  - when was my agent last backed up
+  - check that my agent's recovery kit is complete
+  - test or verify that my agent backup actually restores
+  - take a snapshot of my agent
+  - practice or rehearse a recovery drill for my agent
 anti_triggers:
-  - "restore * agent from backup"
-  - "restore * agent from * backup"
-  - "restore * agent from * * backup"
-  - "from * recovery kit"
-  - "restore * agent's brain on"
-  - "restore everything * agent knew"
-  - "my agent back from"
-  - "restore * assistant from backup"
-  - "restore * bot from backup"
-  - "visual snapshot"
+  - restore * agent from backup
+  - restore * agent from * backup
+  - restore * agent from * * backup
+  - from * recovery kit
+  - restore * agent's brain on
+  - restore everything * agent knew
+  - my agent back from
+  - restore * assistant from backup
+  - restore * bot from backup
+  - visual snapshot
 composes:
   - skill: archive-data
     mode: required
-    role: "encrypted restic upload, test-restore verification, and manifest"
+    role: encrypted upload, test restore, and manifest
   - skill: restore-data
     mode: optional
-    role: "verified cold restore by exact id"
-tools:
-  - exec
-  - read
+    role: verified restore by exact id
+tools: [exec, read]
 mutating: true
 proactive: on-request
 credentials:
@@ -89,9 +87,9 @@ credentials:
 
 # Agent brain backup and cold-restore verification
 
-Back up a self-hosted AI agent brain (Git repos, memory databases, attachments, version pins, schedules, and queues) into encrypted `restic` via `archive-data`. When the owner asks, prove it survives on a fresh host via `restore-data` with the original offline.
+Back up a self-hosted AI agent brain (Git repos plus diffs and untracked drafts, SQLite/PostgreSQL memory DBs, attachments, version pins, schedules, queues, and delivery dedup ledgers) into encrypted `restic` via `archive-data`. When the owner asks, prove it survives on a fresh host via `restore-data` with the original offline.
 
-Keep host paths, bucket URLs, schedules, and runbooks private in operator config.
+Keep host-specific paths, bucket URLs, schedules, and runbooks private in your operator config.
 
 Already lost the machine? Use `brain-restore`; it runs sections 4 and 5 without making a backup.
 
@@ -108,8 +106,8 @@ Already lost the machine? Use `brain-restore`; it runs sections 4 and 5 without 
 
 Stage outside protected paths (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.gskills`, `/`, `$HOME`): `STAGE="$(mktemp -d /var/tmp/brain-stage-XXXXXX)" && chmod 0700 "$STAGE"`.
 
-1. **Git:** `git bundle create "$STAGE/workspace.bundle" --all`, `git diff --binary --cached > "$STAGE/workspace.staged.patch"` (HEAD -> index), `git diff --binary > "$STAGE/workspace.unstaged.patch"` (index -> worktree, including partially-staged files), untracked non-secret files via `git ls-files --others --exclude-standard -z`, HEAD SHA via `git rev-parse HEAD > "$STAGE/workspace.head"`, and token-free remotes.
-2. **SQLite (WAL-safe `DELETE` mode):** prefer `sqlite3 "$LIVE_DB" "VACUUM INTO '$STAGE/memory.db';"` (header `(1, 1)`, zero sidecars). An online backup (`.backup` / `src.backup(dst)`) keeps WAL header `(2, 2)`, which fails `?mode=ro` in read-only dirs, so run `PRAGMA journal_mode=DELETE;` on the staged copy before closing it. Verify `PRAGMA integrity_check;` returns `ok`.
+1. **Git:** `git bundle create "$STAGE/workspace.bundle" --all`, `git diff --binary --cached > "$STAGE/workspace.staged.patch"` (HEAD -> index), `git diff --binary > "$STAGE/workspace.unstaged.patch"` (index -> worktree, including partially-staged files), untracked non-secret files via `git ls-files --others --exclude-standard -z` (also covering `git rm --cached` files), HEAD SHA via `git rev-parse HEAD > "$STAGE/workspace.head"`, and token-free remotes.
+2. **SQLite (WAL-safe `DELETE` mode):** prefer `sqlite3 "$LIVE_DB" "VACUUM INTO '$STAGE/memory.db';"` (header `(1, 1)`, zero sidecars). If using online backup (`.backup` / `src.backup(dst)`), it preserves WAL header `(2, 2)` (fails `?mode=ro` in read-only dirs and creates sidecars), so immediately run `PRAGMA journal_mode=DELETE;` on the staged destination connection before closing and verify `PRAGMA integrity_check;` returns `ok`.
 3. **PostgreSQL:** `pg_dump --format=custom --file="$STAGE/brain.dump"` and verify via `pg_restore --list`.
 4. **Attachments & manifest:** copy blobs to `"$STAGE/attachments/"`, write `bundle-manifest.json` (paths, SHA-256s, version pins); exclude live secrets.
 5. **Staging-only hold transform:** set staged queue config to `status: "held"` and `schedules_enabled: false`, preserving `sent_ids`.
@@ -120,7 +118,7 @@ Use lowercase `--id` `[a-z0-9-]` (<= 60 chars). Reserve ~3x staged size peak dis
 
 ```bash
 node <archive-data>/scripts/archive.mjs --id brain-snap-YYYYMMDD --path "$STAGE" \
-  --title "Agent brain" --reason "agent backup" --stage-dir /var/tmp/archive-stage --run
+  --title "Agent brain snapshot" --reason "cold-restore backup" --stage-dir /var/tmp/archive-stage --run
 ```
 
 Require JSON `ok === true` and `verified === true`; copy top-level `id`, hex `snapshot`, and `tree_sha256`.
@@ -138,9 +136,9 @@ node <restore-data>/scripts/restore.mjs --id <exact-id> --to <empty-parent-dir> 
 ```
 
 Require JSON `ok === true` and `status !== "restored-unrecorded"`. Before reading `restored_to`:
-1. **Symlink scan:** walk `restored_to` via `lstat` and reject any symlink resolving outside canonical root.
-2. **Safe Git:** init bare scratch repo, verify/clone with `GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=file git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.sshCommand=/bin/false -c core.symlinks=false` (never `--recurse-submodules`) at the recorded HEAD SHA in `workspace.head`, apply non-empty `workspace.staged.patch` with `git apply --index`, apply non-empty `workspace.unstaged.patch` with `git apply`, and restore untracked files.
-3. **Safe SQLite:** open `file:<db>?mode=ro` in a `0o500` dir (zero sidecars), run `PRAGMA trusted_schema = OFF;` then `PRAGMA integrity_check;`, verify owner recall, guest privacy denial, `sent_ids`, attachment SHA-256s, and `held` queues.
+1. **Symlink scan:** `lstat` everything; reject any symlink that resolves outside it.
+2. **Safe Git:** init bare scratch repo, verify/clone with `GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=file git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.sshCommand=/bin/false -c core.symlinks=false` (never `--recurse-submodules`) at the recorded HEAD SHA in `workspace.head`, apply non-empty `workspace.staged.patch` with `git apply --index`, then `workspace.unstaged.patch` with `git apply`, then add untracked files.
+3. **Safe SQLite:** open `file:<db>?mode=ro` in a `0o500` dir, run `PRAGMA trusted_schema = OFF;` then `PRAGMA integrity_check;`, verify owner recall, guest privacy denial, `sent_ids`, attachment SHA-256s, and `held` queues.
 
 ## 5. Hard stop before cutover
 

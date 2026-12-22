@@ -79,6 +79,7 @@ import {
   MANDATORY_CHECK_RESURFACE_CAP,
   manifestLabelForCheck,
   classifyTurnAct,
+  matchAntiTriggers,
   isPurchaseOnly,
   matchOptInSetDescriptor,
   openAndVerifyApplicabilitySidecar,
@@ -1919,7 +1920,10 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     // The current message decides the act. Only an unsure one defers to the previous message it fell back to.
     const actTurn = turnAct?.act === 'unknown' && fallbackPrev?.turn ? fallbackPrev.turn : turnAct;
     const scoredTurn: ScoredTurn | undefined = actTurn
-      ? { ...actTurn, taskText: stripInlineWorkspacePaths(actTurn.taskText), ...(actTurn.subject ? { subject: stripInlineWorkspacePaths(actTurn.subject) } : {}), subjectOnly: Boolean(fallbackPrev) && actTurn === turnAct }
+      ? { ...actTurn, taskText: stripInlineWorkspacePaths(actTurn.taskText), ...(actTurn.subject ? { subject: stripInlineWorkspacePaths(actTurn.subject) } : {}), subjectOnly: Boolean(fallbackPrev) && actTurn === turnAct,
+          // Only the clauses of the text being scored can hold its exclusions.
+          clauses: domainAct?.clauses ?? [],
+          ...((!fallbackPrev || actTurn !== turnAct) && domainAct?.act === 'mixed' && !domainAct.taskText ? { exclusionText: domainText } : {}) }
       : undefined;
     const purchase = scoredTurn && { only: isPurchaseOnly(scoredTurn, scoredText), weak: scoredTurn.weak };
     const userSkipChecks = appActive ? wantsSkipChecks(input.message) : false;
@@ -1960,6 +1964,48 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       };
     };
 
+    const cmpMetaTie = (a: { c: number; name: string; id: string }, b: { c: number; name: string; id: string }): number =>
+      (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
+      || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+      || (a.c - b.c);
+    const firstByRequest = new Map<string, string | null>();
+    const firstSkill = (request: string): string | null => {
+      const known = firstByRequest.get(request);
+      if (known !== undefined) return known;
+      const norm = request.normalize('NFKC').toLowerCase();
+      const floor = MATCH_STRENGTHS.indexOf(input.min_match_strength ?? 'body');
+      let first: { key: string; ratio: number; explicit: boolean; c: number; name: string; id: string } | null = null;
+      rankText(request).forEach((r, c) => {
+        for (const x of r.ranked) {
+          if (first && r.nameHits.size === 0 && x.ratio < (first as { ratio: number }).ratio) break;
+          const m = metaOf(c, x.doc);
+          const explicit = r.nameHits.has(x.doc) && mentionsSkillNormalized(norm, m.id, m.name, m.ns);
+          const cand = { key: `${c}:${x.doc}`, ratio: x.ratio, explicit, c, name: m.name, id: m.id };
+          if (first && (Number(cand.explicit) - Number(first.explicit) || cand.ratio - first.ratio || cmpMetaTie(first, cand)) <= 0) continue;
+          const canon = canonicalPluginSkillId(m);
+          if (isSuppressedDoc(c, x.doc) || (others && m.aud) || excluded.has(m.id) || (canon && excluded.has(canon)) || isShadowed(displayPluginSkillId(m), c)) continue;
+          if (!explicit) {
+            const gs = r.gateStats(x.doc);
+            if (m.dep || !passesLexicalGate(c, x.ratio, r.ngramSimOf(x.doc), r.nDirect, gs.directMatches, gs.bodyOnly, gs.nameHit)
+              || matchAntiTriggers(appEntryOf(c, m.id)?.anti_triggers, request).length > 0) continue;
+            const { fields } = r.matchedFields(x.doc);
+            if (MATCH_STRENGTHS.indexOf(STRENGTH_FIELDS.find(f => fields[f]?.length) ?? 'body') > floor) continue;
+            if (evaluateCatalogDomainAndCommerceVeto({ id: displayPluginSkillId(m), name: m.name, summary: m.summary }, request, {
+              explicit: false,
+              hasNameOrTriggerHit: r.nameHits.has(x.doc) || gs.nameOrTrigger,
+              nameOrTriggerTerms: [...new Set([...(fields.name ?? []), ...(fields.triggers ?? [])])],
+              matchRatio: x.ratio,
+              matchedTerms: [...new Set(Object.values(fields).flat())],
+            }).vetoed) continue;
+          }
+          first = cand;
+        }
+      });
+      const key = (first as { key: string } | null)?.key ?? null;
+      firstByRequest.set(request, key);
+      return key;
+    };
+    const firstFor = (c: number, doc: number) => (request: string): boolean => firstSkill(request) === `${c}:${doc}`;
     const fmByDoc = new Map<string, FailureModeMatch>();
     const vetoes: ApplicabilityVeto[] = [];
     const vetoByDoc = new Map<string, ApplicabilityVeto>();
@@ -1984,6 +2030,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
             directNameOrTriggerHit: false,
             userSkipChecks,
             ...(scoredTurn ? { turn: scoredTurn } : {}),
+            firstFor: firstFor(c, doc),
           });
           if (!ev.vetoed && ev.failureMode?.rescueEligible) {
             rescueByDoc.set(`${c}:${doc}`, { c, doc, id: m.id, name: m.name, fm: ev.failureMode });
@@ -2282,10 +2329,6 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     }
 
     interface Cand { c: number; doc: number; score: number; ratio: number; id: string; explicit: boolean; picked?: boolean; rescued?: boolean }
-    const cmpMetaTie = (a: { c: number; name: string; id: string }, b: { c: number; name: string; id: string }): number =>
-      (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
-      || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
-      || (a.c - b.c);
     const near = (x: { c: number; doc: number }) => (cos[x.c] ? cos[x.c]![x.doc]! >= floorFor : false);
     const strengthOf = (x: Cand): MatchStrength => {
       if (x.explicit) return 'named';
@@ -2350,6 +2393,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           weakBodyOnlyHit,
           userSkipChecks,
           ...(scoredTurn ? { turn: scoredTurn } : {}),
+          firstFor: firstFor(item.c, item.doc),
         });
         if (ev.failureMode) fmByDoc.set(dk, ev.failureMode);
         if (ev.mixedIntentPreserved) mixedPreserved = true;
@@ -2715,10 +2759,10 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     }
 
     const allowOptionalChild = appActive && scoredText
-      ? (childMeta: ReturnType<IndexReader['meta']>, c: number) => {
+      ? (childMeta: ReturnType<IndexReader['meta']>, c: number, doc: number) => {
           const entry = appEntryOf(c, childMeta.id);
           if (!entry?.anti_triggers?.length) return true;
-          const ev = evaluateSkillApplicability(entry, scoredText, { explicit: false, directNameOrTriggerHit: false, userSkipChecks, ...(scoredTurn ? { turn: scoredTurn } : {}) });
+          const ev = evaluateSkillApplicability(entry, scoredText, { explicit: false, directNameOrTriggerHit: false, userSkipChecks, ...(scoredTurn ? { turn: scoredTurn } : {}), firstFor: firstFor(c, doc) });
           return !ev.vetoed;
         }
       : undefined;
@@ -3697,11 +3741,12 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           const fGs = ranks[f.c]!.gateStats(f.doc);
           const fDirectHit = ranks[f.c]!.nameHits.has(f.doc) || fGs.nameOrTrigger;
           const ev = evaluateSkillApplicability(entry, scoredText, {
-            explicit: false,
+            explicit: window.some(x => x.explicit && x.c === f.c && x.doc === f.doc),
             directNameOrTriggerHit: fDirectHit,
             weakBodyOnlyHit: !fDirectHit && fGs.bodyOnly && fGs.directMatches <= 1,
             userSkipChecks,
             ...(scoredTurn ? { turn: scoredTurn } : {}),
+            firstFor: firstFor(f.c, f.doc),
           });
           if (ev.failureMode) explainFm = ev.failureMode;
           if (ev.vetoed) {

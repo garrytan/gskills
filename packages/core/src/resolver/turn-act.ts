@@ -6,6 +6,14 @@
  * cannot tell, it returns `unknown` and callers keep their word-level checks.
  */
 export type TurnAct = 'acquire' | 'task' | 'mixed' | 'unknown';
+/** One clause as it was read. */
+export interface TurnClause {
+  text: string;
+  /** The joining words before the clause, such as "so" or ", and". */
+  joiner: string;
+  /** False for a purchase, background or a reason. */
+  asks: boolean;
+}
 export interface TurnActResult {
   act: TurnAct;
   /** The turn without its purchase clauses; the full text unless `act` is `mixed`. */
@@ -16,6 +24,8 @@ export interface TurnActResult {
   subject?: string;
   /** An `acquire` read from a price or seller question alone, with no purchase verb. */
   weak: boolean;
+  /** Every clause in order; empty when the turn was not read clause by clause. */
+  clauses: TurnClause[];
 }
 
 const TURN_ACT_MAX_CHARS = 4000;
@@ -85,6 +95,11 @@ const LIST_ITEM_RE = /^(?:an?|some|any|one|two|three|another|maybe|it|its|it's|t
 
 const PLAIN_VERB_RE = /^(?:set\s+up|put|give|tear\s+down|stop|revoke|renew|connect|fill\s+(?:out|in)|bring\s+back|go\s+through|pick\s+up\s+where|do\s+(?:that|this)|track|backfill|brainstorm|poke|punch\s+up|retrofit|translate|upload|download|schedule|remind|email|reply|notify|rename|move|copy|back\s+up|restart|refactor|help|tell|make\s+sure)\s+\S/i;
 
+// "so later I can restore it" says why, not what else to do.
+const PURPOSE_RE = /^(?:that\s+)?(?:[a-z']+\s+){1,4}can(?:'t|not)?\b/i;
+const PAST_REPORT_RE = /^(?:yesterday|earlier|recently|previously|last\s+[a-z]+|(?:[a-z\d]+\s+){1,4}ago)\b/i;
+// Questions that ask for something although they open like background.
+const ASKED_ANYWAY_RE = /^(?:(?:is|are)\s+there\s+(?:a|any|some)\s+way\b|(?:is|would)\s+it\s+(?:be\s+)?possible\b|(?:should|would|do|could)\s+(?:i|we)\b)/i;
 const REASON_RE = /^(?:that\s+)?(?:i|we)\s+can(?:'t|not)?\b/i;
 
 /** Split a sentence where a joining word starts a new command, or after a comma a new statement, not another list item. */
@@ -243,7 +258,7 @@ const isPriceChoice = (question: string): boolean =>
   question.endsWith('?') && MONEY_RE.test(question) && CHOICE_RE.test(question) && !RATE_RE.test(question) && !PRICE_TOPIC_RE.test(question);
 
 export function classifyTurnActWith(raw: string, lex: TurnActLexicon): TurnActResult {
-  const unsure: TurnActResult = { act: 'unknown', residual: raw, taskText: '', weak: false };
+  const unsure: TurnActResult = { act: 'unknown', residual: raw, taskText: '', weak: false, clauses: [] };
   if (!raw || raw.length > TURN_ACT_MAX_CHARS) return unsure;
   // Paths, links and procurement terms are things, not requests: hold them out while reading, then restore them.
   const held: string[] = [];
@@ -257,7 +272,7 @@ export function classifyTurnActWith(raw: string, lex: TurnActLexicon): TurnActRe
   const text = lex.replacePaths(raw, holdPath).replace(lex.thing, hold).normalize('NFKC').replace(/[\u2018\u2019]/g, "'").replace(/[^\S\n]+/g, ' ').replace(/ ?\n[ \n]*/g, '\n').replace(DASH_RE, '\u2014');
   // Above the cap the request could sit anywhere in pasted text, so keep the word-level check.
   if (text.length > TURN_ACT_MAX_CHARS) return unsure;
-  if (MAKE_OR_BUY_RE.test(text)) return { act: 'task', residual: raw, taskText: raw, weak: false };
+  if (MAKE_OR_BUY_RE.test(text)) return { act: 'task', residual: raw, taskText: raw, weak: false, clauses: [] };
   const kept: string[] = [];
   const work: string[] = [];
   let strong = false;
@@ -269,6 +284,15 @@ export function classifyTurnActWith(raw: string, lex: TurnActLexicon): TurnActRe
   const purchases: string[] = [];
   const statements: string[] = [];
   const joined: string[] = [];
+  const read: TurnClause[] = [];
+  let at = 0;
+  const note = (clause: string, request: boolean): void => {
+    const start = text.indexOf(clause, at);
+    if (start < 0) return;
+    const joiner = text.slice(at, start);
+    at = start + clause.length;
+    read.push({ text: restore(clause), joiner, asks: request && !PAST_REPORT_RE.test(clause) && !(/\bso\s+$/i.test(joiner) && PURPOSE_RE.test(clause)) });
+  };
   for (const sentence of lex.splitMajor(text)) {
     // A dash separates clauses but not the price from the question about it.
     const parts = splitJoined(sentence, lex.leadingTaskVerb);
@@ -287,6 +311,7 @@ export function classifyTurnActWith(raw: string, lex: TurnActLexicon): TurnActRe
       bought = sentence;
       purchases.push(sentence);
       unclear ||= hasUnclearJoin(sentence);
+      for (const c of clauses) note(c, false);
       continue;
     }
     let choice = false;
@@ -301,6 +326,7 @@ export function classifyTurnActWith(raw: string, lex: TurnActLexicon): TurnActRe
         }
         work.push(clause);
         kept.push(clause);
+        note(clause, true);
       } else if (!HISTORY_RE.test(clause) && (
         (asksToAcquire(clause) && !OTHER_BUYER_RE.test(clause) && (strong = true))
         || (WEAK_FRAME_RE.test(clause) && RETAIL_CUE_RE.test(clause))
@@ -312,11 +338,14 @@ export function classifyTurnActWith(raw: string, lex: TurnActLexicon): TurnActRe
         bought = clause;
         purchases.push(clause);
         unclear ||= hasUnclearJoin(clause);
+        note(clause, false);
       } else {
         const choosing = CHOICE_LEAD_RE.test(clause);
         if (choosing) choice = true;
-        if (!DO_IT_RE.test(clause) && (choosing || BACKGROUND_LEAD_RE.test(clause))) beside.push(i);
+        const background = BACKGROUND_LEAD_RE.test(clause);
+        if (!DO_IT_RE.test(clause) && (choosing || background)) beside.push(i);
         else openRequest = true;
+        note(clause, !background || ASKED_ANYWAY_RE.test(clause));
         kept.push(clause);
       }
     });
@@ -330,9 +359,9 @@ export function classifyTurnActWith(raw: string, lex: TurnActLexicon): TurnActRe
     openRequest = (subject.size > 0 || purchases.every(p => REASON_RE.test(p))) && statements.some(c => !isAboutPurchase(c, subject));
   }
   const taskText = restore(work.join(' ; '));
-  if (acquire && (taskText || openRequest)) return { act: 'mixed', residual: restore(kept.join(' ; ')), taskText, ...(workSubject ? { subject: restore(workSubject) } : {}), weak: false };
+  if (acquire && (taskText || openRequest)) return { act: 'mixed', residual: restore(kept.join(' ; ')), taskText, ...(workSubject ? { subject: restore(workSubject) } : {}), weak: false, clauses: read };
   // With no request found, a second part that is not clearly a purchase could be one, so keep the word-level check.
   if (unclear || (acquire && subject.size > 0 && !purchases.some(p => pointsBack(p) || JUDGED_THAT_RE.test(p))
-    && joined.some(c => !isListedThing(c) && !HABIT_RE.test(c) && !isAboutPurchase(c, subject)))) return unsure;
-  return { act: acquire ? 'acquire' : taskText ? 'task' : 'unknown', residual: raw, taskText, weak: acquire && !strong };
+    && joined.some(c => !isListedThing(c) && !HABIT_RE.test(c) && !isAboutPurchase(c, subject)))) return { ...unsure, clauses: read };
+  return { act: acquire ? 'acquire' : taskText ? 'task' : 'unknown', residual: raw, taskText, weak: acquire && !strong, clauses: read };
 }

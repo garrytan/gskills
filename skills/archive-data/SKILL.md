@@ -10,23 +10,21 @@ description: |
   only in a separate step after the proof passed and the user says yes.
   Dry run by default.
 triggers:
-  - "archive this folder off the machine"
-  - "free disk space by archiving"
-  - "move this to cold storage"
-  - "back up and then delete this folder"
-  - "archive old projects to my bucket"
-  - "what have I archived"
+  - archive this folder off the machine
+  - free disk space by archiving
+  - move this to cold storage
+  - back up and then delete this folder
+  - archive old projects to my bucket
+  - what have I archived
 anti_triggers:
-  - "restore * agent from backup"
-  - "restore * agent from * backup"
-  - "agent from * * backup"
-  - "from * recovery kit"
-  - "restore * assistant from backup"
-  - "restore * bot from backup"
-  - "my agent back from"
-tools:
-  - exec
-  - read
+  - restore * agent from backup
+  - restore * agent from * backup
+  - agent from * * backup
+  - from * recovery kit
+  - restore * assistant from backup
+  - restore * bot from backup
+  - my agent back from
+tools: [exec, read]
 mutating: true
 proactive: on-request
 env: [GSKILLS_HOME, GSKILLS_ARCHIVE_MANIFEST, GSKILLS_ARCHIVE_PROTECT, RESTIC_REPOSITORY, RESTIC_REPOSITORY_FILE, RESTIC_PASSWORD_FILE, RESTIC_PASSWORD, RESTIC_PASSWORD_COMMAND, RESTIC_CACHE_DIR, AWS_SHARED_CREDENTIALS_FILE, GOOGLE_APPLICATION_CREDENTIALS, GSKILLS_ARCHIVE_STAGE_DIR]

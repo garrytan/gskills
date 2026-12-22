@@ -18,7 +18,7 @@ triggers:
 anti_triggers:
   - "rehearse losing my agent's"
   - "archived * folder"
-  - "restore my * folder"
+  - "restore * * folder"
   - "* folder from my archive"
   - "charger should I buy"
   - "make a backup I can restore"

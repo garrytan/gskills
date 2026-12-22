@@ -11,6 +11,7 @@
     "Recover an assistant or bot, as in \"restore * assistant from backup\", \"restore * bot from backup\", \"from * recovery kit\", or getting \"my agent back from\" one (use brain-restore instead).",
     "Rebuild an agent whose machine is gone, as in \"restore * agent's brain on\" a new one or \"restore everything * agent knew\" (use brain-restore instead).",
     "Search past Claude Code or Codex session transcripts (use recall instead).",
+    "Compare a screen before and after a change, as in a \"visual snapshot\" (use screenshot-eval instead).",
     "Migrate or sync brain note storage backend settings without taking encrypted cold-restore snapshots (use brain-storage instead).",
     "Perform automated live production cutover, daemon restarts, or credential rotation on an active host."
   ]
