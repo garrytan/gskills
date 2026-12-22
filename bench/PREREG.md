@@ -4852,3 +4852,33 @@ Evaluated only on `--half dev`, against unchanged `main` (`37619d862186`) on the
 On the clean commit containing this amendment, keep every earlier counted run and run both `--counted --engine core` installations on the rebuilt core, paired against `--previous bench/results/brain-backup-safe-checks-v4` and `--previous bench/results/brain-backup-safe-checks-v4-all-sets`, with pinned `gbrain@54bee78af91a/skills` (subtree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`) and pinned installed `gstack` `50cc296700977b64c8c37ac0dbcb7e6250d1f302`, `--gskills skills`, unchanged `coverage/gbrain-skills.json`, all 3,008 rows, all four standard setups, `--parity 40`, `--replay`, and no model router (`$0` API spend). Archive `v4-gate-bridge-54` and `v4-gate-bridge-54-all-sets` (`--sets all`) under `bench/results/`.
 
 Require both 3-point wave gates (exit code `0` or `3`; report release bars separately), `40/40` canonical `scoreRow` parity (`0` mismatches, `0` errors) across all 12 setup tables, both receipts qualified, exit `0` from `bun bench/gate.ts bench/results/v4-gate-bridge-54 --sets-dir bench/results/v4-gate-bridge-54-all-sets --bridge-base bench/results/v4-gate-bridge-53 --bridge-all-sets bench/results/v4-gate-bridge-53-all-sets` with all 16 cells within the `1`-point cumulative limit, and exit `0` from `bun bench/recount.ts`. Upon passing, archive the closing epoch and append the new segment in `bench/gate.json`, advance its baseline to `v4-gate-bridge-54` and `v4-gate-bridge-54-all-sets`, add `reset('v4-gate-bridge-53', 'v4-gate-bridge-54', { heading: 'Amendment 244', filterCurrentRows: false })` to `bench/recount.ts`, update `bench/README.md` and `test/bench/{gate,prereg,recount}.test.ts`, and preserve the measured commit. If a cell fails, keep the failed run and write a new amendment before changing any measured file.
+
+## Amendment 245 (2026-12-22): Keep earlier context for work beside a purchase
+
+Everything above this heading and all prior measurements (including `v4-gate-bridge-54`, `v4-gate-bridge-54-all-sets` and all earlier counted runs) stay unchanged. This amendment was written before the counted runs it describes and applies to runs after it. No held-out row was opened or scored to write it. Numbers 239 to 242 stay free for another open change.
+
+### Scope of changes
+
+Code review after the Amendment 244 runs found three cases where the resolver on that branch lost a skill that `main` shows. Those runs measured that engine, so the fixed one needs its own counted runs.
+
+1. A message that asks for work and a purchase can again use the message before it when its own words match nothing. A message that only asks for a purchase still can't.
+2. A question about who sells something no longer hides a sourcing skill that was found only by its embedding.
+3. The optional-set hint keeps the product when the work points back to it, as in "Should I buy a folding hinge mechanism? Analyze it."
+4. A bare "do it" counts as an open request beside a purchase. By itself after a purchase message, it is still about the purchase.
+5. `packages/core/src/resolver/{turn-act,resolve,applicability}.ts` and `packages/core/test/turn-act.test.mjs` carry the change, and `lib/core/` is rebuilt (`@gskills/core@1.2.0+r4`, `engine_sha256` `7bc1bbe30fc29d77e0c1d39dd40eccbf3efe51c3a2e0c1c6f5a72d204f6ee4c5`). No assertion is loosened.
+
+`skills/`, `sets.json`, `coverage/gbrain-skills.json`, all 3,008 canonical benchmark rows, `RANKER_VERSION = 4`, `TOKENIZER_ID = 'gbrain-skill-lex-v2'`, the index format and every lane deadline stay unchanged. This amendment does **not** reset the cumulative precision epoch or relax `limit_points: 1` or the release bars.
+
+### Local verification before the counted bridge
+
+`node packages/core/scripts/build.mjs --check` exits `0`. Core tests pass `372/372` on Node 24 and `372/372` on Bun 1.4.4, `test/standalone` passes `11/11`, `package-smoke.mjs` passes and `node tools/check/run.mjs` reports `0` findings. `bench/suites/resolver-prod-regressions/red-pair.mjs` passes `19/19`, and its 1,000-case baseline passes `970` with `19` critical violations, against `969` and `20` on `main`. In interleaved runs a turn took `1.071` ms at the median and `1.768` ms at the 95th percentile, against `0.919` and `1.514` ms on `main`.
+
+### Dev-half calibration (`--half dev` only)
+
+Evaluated only on `--half dev`, against unchanged `main` (`37619d862186`) on the same pinned GBrain and gstack installations. No row changed in any of the eight tables, so every score equals the one Amendment 244 records.
+
+### Counted bridge runs and decision rule
+
+On the clean commit containing this amendment, keep every earlier counted run and run both `--counted --engine core` installations on the rebuilt core, paired against `--previous bench/results/v4-gate-bridge-54` and `--previous bench/results/v4-gate-bridge-54-all-sets`, with pinned `gbrain@54bee78af91a/skills` (subtree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`) and pinned installed `gstack` `50cc296700977b64c8c37ac0dbcb7e6250d1f302`, `--gskills skills`, unchanged `coverage/gbrain-skills.json`, all 3,008 rows, all four standard setups, `--parity 40`, `--replay`, and no model router (`$0` API spend). Archive `v4-gate-bridge-55` and `v4-gate-bridge-55-all-sets` (`--sets all`) under `bench/results/`.
+
+Require both 3-point wave gates (exit code `0` or `3`; report release bars separately), `40/40` canonical `scoreRow` parity (`0` mismatches, `0` errors) across all 12 setup tables, both receipts qualified, exit `0` from `bun bench/gate.ts bench/results/v4-gate-bridge-55 --sets-dir bench/results/v4-gate-bridge-55-all-sets --bridge-base bench/results/v4-gate-bridge-54 --bridge-all-sets bench/results/v4-gate-bridge-54-all-sets` with all 16 cells within the `1`-point cumulative limit, and exit `0` from `bun bench/recount.ts`. Upon passing, archive the closing epoch and append the new segment in `bench/gate.json`, advance its baseline to `v4-gate-bridge-55` and `v4-gate-bridge-55-all-sets`, add `reset('v4-gate-bridge-54', 'v4-gate-bridge-55', { heading: 'Amendment 245', filterCurrentRows: false })` to `bench/recount.ts`, update `bench/README.md` and `test/bench/{gate,prereg,recount}.test.ts`, and preserve the measured commit. If a cell fails, keep the failed run and write a new amendment before changing any measured file.
