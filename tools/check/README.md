@@ -48,11 +48,11 @@ A finding blocks (exit code 1) when shipping it could do harm that can't be take
 
 | Check | Only reports | Still blocks |
 |---|---|---|
-| `link-closure` | A broken link in a document outside `skills/`. | A broken link inside `skills/`, and any link that leaves the repository, because it can name a private file. A missing script also fails `helper-closure` or `skill-local-refs`. |
+| `link-closure` | A broken link in a document outside `skills/`. | A broken link inside `skills/`, and any link that leaves the repository or starts with `/` and finds nothing, because it can name a private file. A missing script also fails `helper-closure` or `skill-local-refs`. |
 | `gfm-tables` | Every finding. | Nothing. |
 | `frontmatter` | A description under 20 or over 1,024 characters, and repeated triggers. | Everything else. |
 | `composes` | `composes/duplication`. | Every other code. The resolver can refuse to run a skill whose required dependencies are over the limits, so those block. |
-| `provenance` | `DESCRIPTION_MULTILINE` and `WHEN_TO_USE_NEGATIVE`. | Every other code marked Error below. |
+| `provenance` | `WHEN_TO_USE_NEGATIVE`. | Every code marked Error below. `DESCRIPTION_MULTILINE` is one of them because a key split over two lines gets past the secret check. |
 | `mech-clean-room` | Too many triggers or tokens, extra or reordered headings, and the finite element wording. | A missing heading, a missing source record, a textbook author's name up front, scraped line references and licence problems. |
 
 The generated pages (`catalog`, `jobs`, `issue-form`) still block when they are out of date. They tell people what a skill costs, what it saves and what must stay out of a public issue, and each finding names the command that rebuilds the page.
@@ -180,7 +180,7 @@ Every `provenance` diagnostic starts with a stable code (and invalid JSON or sec
 | `GSKILLS_CHECK_PROVENANCE_EVAL_STALE_INPUTS` | Error | `eval.suite_inputs_sha256` drifted from `manifest.json`, `composed-manifest.json`, `fixtures/**`, `stage-fixtures.mjs`, static repo grader imports, or explicit `inputs[]`. |
 | `GSKILLS_CHECK_PROVENANCE_GRADER_ENV_DRIFT` | Error / Warning | `eval.skill_sha256` or `eval.grader_tree_sha256` matches untracked local files or legacy raw `0o777` mode bits instead of git-tracked portable digests (Error), or untracked local files sit inside hashed skill/evals directories (Warning). |
 | `GSKILLS_CHECK_PROVENANCE_LOCKED_REGISTRY` | Error | `coverage/gbrain-skills.json` is missing, symlinked, or invalid when resolving locked upstream skills. |
-| `GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE` | Warning | An unlocked skill's `description:` uses a YAML block scalar or multi-line value instead of a single-line YAML scalar. |
+| `GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE` | Error | An unlocked skill's `description:` uses a YAML block scalar or multi-line value instead of a single-line YAML scalar. |
 | `GSKILLS_CHECK_PROVENANCE_WHEN_TO_USE_SHAPE` | Error | An unlocked skill's `when_to_use:` is empty, non-scalar, or uses a multi-line YAML value. |
 | `GSKILLS_CHECK_PROVENANCE_WHEN_TO_USE_NEGATIVE` | Warning | An unlocked skill's `when_to_use:` contains a negative exclusion clause (move exclusions into `provenance/<slug>.json` `do_not_use_when[]` and `routing-eval.jsonl`). |
 | `GSKILLS_CHECK_PROVENANCE_MECE_CATCHALL` | Warning | An unlocked skill's `description:` or `when_to_use:` uses a vague catch-all phrase (for example `anything else` or `general purpose`). |

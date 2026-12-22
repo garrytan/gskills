@@ -560,7 +560,8 @@ describe('provenance CI rule, Schema v1 validation, redaction, and inspect.mjs',
       ], null, 2) + '\n',
     });
     const isoRes = check(isoRoot, { only: ['provenance'] });
-    const isoCodes = [...isoRes.findings, ...isoRes.warnings].map((f) => f.code);
+    expect(isoRes.findings.length).toBeGreaterThan(0);
+    const isoCodes = isoRes.findings.map((f) => f.code);
     expect(isoCodes).not.toContain(PROVENANCE_CODES.WHEN_TO_USE_NEGATIVE);
     expect(isoCodes).toContain(PROVENANCE_CODES.DESCRIPTION_MULTILINE);
 

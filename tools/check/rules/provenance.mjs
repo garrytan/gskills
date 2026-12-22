@@ -20,8 +20,6 @@ import { advise, finding, parseFrontmatter, skillDirs } from '../lib.mjs';
 export const id = 'provenance';
 export const description = 'validates provenance/<slug>.json records, enforces single-line SKILL.md descriptions and when_to_use boundaries (skipping locked upstream GBrain skills), and verifies eval digest freshness fail-closed';
 
-const TEXT_STYLE = new Set([PROVENANCE_CODES.DESCRIPTION_MULTILINE, PROVENANCE_CODES.WHEN_TO_USE_NEGATIVE]);
-
 function loadLockedRegistryFailClosed(ctx, out) {
   const rel = 'coverage/gbrain-skills.json';
   const seg = assertNoSymlinkSegments(ctx.root, rel);
@@ -248,7 +246,7 @@ export function run(ctx) {
             fix: bf.fix,
             suppressed_by_default: false,
           });
-        } else if (TEXT_STYLE.has(bf.code)) {
+        } else if (bf.code === PROVENANCE_CODES.WHEN_TO_USE_NEGATIVE) {
           advise(ctx, { ...finding(id, skillRel, bf.line, msg), code: bf.code, fix: bf.fix });
         } else {
           out.push({

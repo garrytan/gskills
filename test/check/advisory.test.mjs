@@ -22,11 +22,12 @@ function blocks(files, only, text) {
 }
 
 describe("a problem that can be undone is printed in full and exits 0; one that can't, or a missing file a skill needs, exits 1", () => {
-  test("links: a broken link in a document reports, a missing script, a broken link in a skill or a link that leaves the repository blocks", () => {
+  test("links: a broken link in a document reports, a missing script, a broken link in a skill or a link to a file outside the repository blocks", () => {
     const files = { "README.md": "# Demo\n\n[guide](docs/missing.md)\n" };
     reports(files, "", "warning: README.md:3  link-closure  link target does not exist: docs/missing.md");
     blocks({ ...files, ...one("", "Run `scripts/missing.mjs`.\n") }, "link-closure,helper-closure", "helper-closure  referenced file is missing from the tree: scripts/missing.mjs");
     blocks({ "README.md": "# Demo\n\n[notes](../private-notes/plan.md)\n" }, "link-closure", "link leaves the repository: ../private-notes/plan.md");
+    blocks({ "README.md": "# Demo\n\n[notes](/srv/private-notes/plan.md)\n" }, "link-closure", "link target does not exist: /srv/private-notes/plan.md");
     blocks(one("", "[run](/tools/missing.mjs)\n"), "link-closure", "link target does not exist: /tools/missing.mjs");
   });
 
@@ -57,13 +58,13 @@ describe("a problem that can be undone is printed in full and exits 0; one that 
     blocks(chain, "composes", "composes/depth: ");
   });
 
-  test("provenance: text style reports, and hidden characters or a secret in the record block", () => {
+  test("provenance: a negative clause reports, and a multi-line description, hidden characters or a secret in the record block", () => {
     const files = (lines, record) => ({
       "coverage/gbrain-skills.json": JSON.stringify({ skills: { locked: { disposition: "move" } } }),
       "skills/demo/SKILL.md": "---\nname: demo\n" + lines + "---\n\n# Demo\n",
       ...(record ? { "provenance/demo.json": JSON.stringify({ schema_version: 1, authored_by: "human", updated_at: "2026-12-17", ...record }) } : {}),
     });
-    reports(files("description: >-\n  Two line\n  description.\n"), "provenance", "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE");
+    blocks(files("description: >-\n  Two line\n  description.\n"), "provenance", "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE");
     reports(files("description: Demo.\nwhen_to_use: Use for demos; do not use for prod.\n"), "provenance", "GSKILLS_CHECK_PROVENANCE_WHEN_TO_USE_NEGATIVE");
     blocks(files("description: Demo.\nwhen_to_use: Use for \u202edemos.\n"), "provenance", "GSKILLS_CHECK_PROVENANCE_WHEN_TO_USE_SHAPE");
     blocks(files("description: >-\n  Two line\n  description.\n", { do_not_use_when: [["sk", "proj", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6"].join("-")] }), "provenance", "GSKILLS_CHECK_PROVENANCE_SECRET");
