@@ -23,7 +23,6 @@ const linux = process.platform === "linux";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const quiet = (f) => { try { return f(); } catch { return null; } };
 const stat = (p) => quiet(() => lstatSync(p));
-const ask = (cmd, args) => { const r = spawnSync(cmd, args, { encoding: "utf8", env: { ...process.env, LC_ALL: "C", TZ: "UTC" } }); return r.error || r.status !== 0 ? null : r.stdout.trim(); };
 
 function procStat(pid) {
   const s = quiet(() => readFileSync("/proc/" + pid + "/stat", "utf8"));
@@ -32,11 +31,12 @@ function procStat(pid) {
   return { dead: f[0] === "Z" || f[0] === "X", group: Number(f[2]), start: f[19] };
 }
 
-const startOf = (pid) => (linux ? procStat(pid)?.start : ask("ps", ["-o", "lstart=", "-p", String(pid)])) || null;
+// Only Linux gives an exact start time. Elsewhere a reused process id keeps the folder until that process ends.
+const startOf = (pid) => (linux && procStat(pid)?.start) || null;
 const self = () => ({ pid: process.pid, start: startOf(process.pid) });
 const machine = () => ({
   host: hostname(),
-  boot: (linux ? quiet(() => readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim()) : ask("sysctl", ["-n", "kern.bootsessionuuid"])) || null,
+  boot: quiet(() => (linux ? readFileSync("/proc/sys/kernel/random/boot_id", "utf8") : spawnSync("sysctl", ["-n", "kern.bootsessionuuid"], { encoding: "utf8" }).stdout).trim()) || null,
   pids: linux ? quiet(() => readlinkSync("/proc/self/ns/pid")) : null,
 });
 
@@ -48,8 +48,10 @@ function exists(pid) {
 function members(group) {
   if (!exists(-group)) return [];
   if (linux) return quiet(() => readdirSync("/proc").filter((n) => /^\d+$/.test(n)).map(Number).filter((pid) => { const s = procStat(pid); return s && s.group === group && !s.dead; }));
-  const out = ask("ps", ["-axo", "pid=,pgid=,stat="]);
-  return !out ? null : out.split("\n").map((l) => l.trim().split(/\s+/)).filter(([, g, s]) => Number(g) === group && !s.startsWith("Z")).map(([pid]) => Number(pid));
+  const r = spawnSync("ps", ["-axo", "pid=,pgid="], { encoding: "utf8" });
+  const found = r.status !== 0 ? [] : r.stdout.split("\n").map((l) => l.trim().split(/\s+/).map(Number)).filter(([pid, g]) => g === group && pid !== r.pid).map(([pid]) => pid);
+  // The system says the group has members, so an empty list means ps can't be trusted.
+  return found.length ? found : null;
 }
 
 function running({ pid, start }) {
@@ -145,16 +147,16 @@ export function sweep(registry) {
     if (!sameBoot && rec.host !== here.host) { kept.push({ path: rec.stage, why: "it was made on another machine" }); continue; }
     const rebooted = Boolean(rec.boot && here.boot) && !sameBoot;
     if (!rebooted && rec.pids !== here.pids) { kept.push({ path: rec.stage, why: "it was made in another container, so this one can't tell whether it's still in use" }); continue; }
-    if (!rebooted && (running(rec.owner) || (rec.watcher && groupRunning(rec.watcher)))) continue;
+    if (!(linux && rebooted) && (running(rec.owner) || (rec.watcher && groupRunning(rec.watcher)))) continue;
     const why = discard(file);
     if (why) kept.push({ path: rec.stage, why }); else removed.push(rec.stage);
   }
   return { removed, kept };
 }
 
-async function stopGroup(group, except) {
-  const left = () => { const m = members(group); return m && m.filter((pid) => pid !== except); };
-  const send = (signal) => { for (const pid of left() || []) quiet(() => process.kill(pid, signal)); };
+async function stopGroup(group, except, known = () => []) {
+  const left = () => { const m = members(group); return m && [...new Set([...m, ...known()])].filter((pid) => pid !== except); };
+  const send = (signal) => { for (const pid of left() || known()) quiet(() => process.kill(pid, signal)); };
   send("SIGINT");
   for (const end = Date.now() + STOP_GRACE_MS; Date.now() < end; await sleep(20)) if (left()?.length === 0) return true;
   for (const end = Date.now() + STOP_GRACE_MS; Date.now() < end; await sleep(20)) { send("SIGKILL"); if (left()?.length === 0) return true; }
@@ -217,11 +219,11 @@ export async function withTestRestore({ base, registry, snapshot, restore }, che
 async function watch(file) {
   const rec = readRecord(file);
   if (!rec) process.exit(1);
-  let ending = false;
+  let ending = false, restic = null;
   const end = async () => {
     if (ending) return;
     ending = true;
-    process.exit((await stopGroup(process.pid, process.pid)) && !discard(file) ? 0 : 1);
+    process.exit((await stopGroup(process.pid, process.pid, () => (restic?.pid && restic.exitCode === null && restic.signalCode === null ? [restic.pid] : []))) && !discard(file) ? 0 : 1);
   };
   for (const s of SIGNALS) process.on(s, end);
   process.stdout.on("error", () => {});
@@ -230,7 +232,7 @@ async function watch(file) {
   input.on("close", end);
   input.on("line", (l) => {
     if (ending) return;
-    const child = spawn("restic", ["restore", JSON.parse(l).restore, "--target", join(rec.stage, "data")], { stdio: ["ignore", "ignore", "pipe"] });
+    const child = restic = spawn("restic", ["restore", JSON.parse(l).restore, "--target", join(rec.stage, "data")], { stdio: ["ignore", "ignore", "pipe"] });
     let stderr = "";
     child.stderr.on("data", (d) => { stderr = (stderr + d).slice(-65536); });
     child.once("error", (e) => say({ code: 127, stderr: e.message }));

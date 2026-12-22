@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
@@ -7,6 +7,7 @@ import { archive } from "../../../skills/archive-data/scripts/archive.mjs";
 import { sweep } from "../../../skills/archive-data/scripts/test-restore.mjs";
 import { fakeRestic } from "./fake-restic.mjs";
 
+setDefaultTimeout(30_000);
 const SCRIPT = join(import.meta.dir, "../../../skills/archive-data/scripts/archive.mjs");
 const OLD_ID = "0dd0".repeat(16), NEW_ID = "beef".repeat(16);
 
@@ -70,8 +71,8 @@ async function until(what, ok, ms = 15_000) {
 }
 
 // Starts archive.mjs and returns once restic is in the middle of writing the test restore.
-async function midRestore(args = RUN(), slow = "1") {
-  const child = spawn("node", [SCRIPT, ...args], { env: env({ SLOW: slow }), stdio: ["ignore", "pipe", "pipe"] });
+async function midRestore(args = RUN(), slow = "1", extra = {}) {
+  const child = spawn("node", [SCRIPT, ...args], { env: env({ ...extra, SLOW: slow }), stdio: ["ignore", "pipe", "pipe"] });
   let out = "", err = "";
   child.stdout.on("data", (d) => (out += d));
   child.stderr.on("data", (d) => (err += d));
@@ -172,7 +173,7 @@ describe("the test restore is deleted", () => {
       expect(stageNames()).toEqual(["verify-Abc123"]);
       expect(readFileSync(join(shed, "a.txt"), "utf8")).toBe("hello");
       safe();
-    }, 30_000);
+    });
   }
 
   test("when only the watcher is hard-killed, and the check fails", async () => {
@@ -234,6 +235,73 @@ describe.skipIf(!container)("as the first process in a container", () => {
     const { code, out } = cli(RUN());
     expect([code, out.leftovers_kept]).toEqual([0, [{ path: join(stages, name), why: expect.stringContaining("another container") }]]);
     expect(stageNames()).toEqual([name]);
+  });
+});
+
+// Runs the script's macOS branch here: it asks ps and sysctl instead of reading /proc.
+describe("the process checks used on macOS", () => {
+  const mac = { NODE_OPTIONS: "--import=data:text/javascript,Object.defineProperty(process,'platform',{value:'darwin'})" };
+  const stub = (name, body) => writeFileSync(join(root, "bin", name), "#!/bin/sh\n" + body + "\n", { mode: 0o755 });
+  beforeEach(() => stub("sysctl", "echo this-start"));
+
+  test("a good check passes and leaves nothing", () => {
+    const { code, out } = cli(RUN(), mac);
+    expect([code, out.verified, stageNames(), recordFiles()]).toEqual([0, true, [], []]);
+  });
+
+  for (const signal of ["SIGINT", "SIGKILL"]) {
+    test("the folder is deleted after " + signal, async () => {
+      const r = await midRestore(RUN(), "1", mac);
+      expect(JSON.parse(readFileSync(join(records, recordFiles()[0]), "utf8"))).toMatchObject({ boot: "this-start", pids: null, owner: { start: null } });
+      r.child.kill(signal);
+      await r.ended;
+      await until("the folder is gone", () => !existsSync(r.stage) && !recordFiles().length);
+      expect(alive(r.restic)).toBe(false);
+    });
+  }
+
+  test("a sweep keeps the folder while restic runs when ps can't be trusted", async () => {
+    const r = await midRestore(RUN(), "1", mac);
+    process.kill(r.child.pid, "SIGSTOP");
+    process.kill(r.watcher, "SIGKILL");
+    process.kill(r.child.pid, "SIGKILL");
+    await r.ended;
+    const SWEEP = "import(process.argv[2]).then((m) => console.log(JSON.stringify(m.sweep(process.argv[1]))))";
+    const swept = () => JSON.parse(spawnSync("node", ["-e", SWEEP, records, join(SCRIPT, "../test-restore.mjs")], { encoding: "utf8", env: env(mac) }).stdout);
+    for (const body of ["exit 1", "exit 0", "echo what is this", "echo 1 1"]) {
+      stub("ps", body);
+      expect(swept()).toEqual({ removed: [], kept: [] });
+      expect(existsSync(join(r.stage, "data", "partial-0"))).toBe(true);
+    }
+    process.kill(r.restic, "SIGKILL");
+    await until("restic is gone", () => !alive(r.restic));
+    await until("the sweep can delete it", () => swept().removed.length);
+    expect(existsSync(r.stage)).toBe(false);
+  });
+
+  test("a hard kill still stops restic when ps fails, and the next --run deletes the folder", async () => {
+    const realPs = Bun.which("ps");
+    stub("ps", "exit 1");
+    const r = await midRestore(RUN(), "1", mac);
+    r.child.kill("SIGKILL");
+    await until("the watcher has given up", () => !alive(r.watcher));
+    expect([alive(r.restic), existsSync(r.stage)]).toEqual([false, true]);
+    stub("ps", 'exec "' + realPs + '" "$@"');
+    expect(cli(["--path", shed, "--id", "other", "--stage-dir", stages, "--run"], mac).out.leftovers_removed).toEqual([r.stage]);
+  });
+
+  test("a sweep keeps the folder while restic runs, even if sysctl says the machine restarted", async () => {
+    const r = await midRestore(RUN(), "1", mac);
+    process.kill(r.child.pid, "SIGSTOP");
+    process.kill(r.watcher, "SIGKILL");
+    process.kill(r.child.pid, "SIGKILL");
+    await r.ended;
+    stub("sysctl", "echo another-start");
+    cli(RUN(), mac);
+    expect(existsSync(r.stage)).toBe(true);
+    process.kill(r.restic, "SIGKILL");
+    await until("restic is gone", () => !alive(r.restic));
+    expect(cli(["--path", shed, "--id", "shed-2", "--stage-dir", stages, "--run"], mac).out.leftovers_removed).toEqual([r.stage]);
   });
 });
 
