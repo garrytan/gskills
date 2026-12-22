@@ -517,6 +517,8 @@ test('config validation, env isolation in inproc-worker (pickApplicabilityEnv), 
     assert.equal(degraded.output.vetoes, undefined, 'fail-open degraded turn must fall back to v4-only');
 
     // inproc-worker forwards allowlisted GSKILLS_APPLICABILITY_LAYER=off across env:{} boundary
+    const ready = await worker.selfTest('buy a folding chair', { deadlineMs: 2000 });
+    assert.equal(ready.ok, true);
     const wRes = await worker.resolve({ message: 'buy a folding chair', harness: 'openclaw', session_id: 'w-off' });
     assert.equal(wRes.failedOpen, false);
     assert.equal(wRes.block.includes('<mandatory_checks>'), false);
