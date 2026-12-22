@@ -563,13 +563,17 @@ test('T9: inproc-worker pre-warm, selfTest zero-commit, late-reply drop, STUCK_A
   });
   closers.push(() => slow.close());
   // Wait for worker ready before testing in-worker timeouts
-  await new Promise((r) => setTimeout(r, 150));
+  const slowReady = await slow.selfTest('/synth-skill-001', { deadlineMs: 2000 });
+  assert.equal(slowReady.ok, true);
   const t1 = await slow.resolve({ message: '/synth-skill-001', session_id: 'late-1' });
   assert.equal(t1.failedOpen, true);
   assert.equal(t1.reason, 'timeout');
   assert.equal(slow.stats().recycles, 0);
   // Wait for late reply from turn 1 to arrive and be dropped
-  await new Promise((r) => setTimeout(r, 120));
+  const lateDeadline = Date.now() + 1000;
+  while (slow.stats().droppedLateReplies < 1 && Date.now() < lateDeadline) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
   assert.ok(slow.stats().droppedLateReplies >= 1);
   assert.equal(slow.stats().committedTurns, 0);
 
@@ -631,6 +635,9 @@ test('Pass 1 regressions: dormancy dual-file migration, worker override isolatio
     deadlineMs: 300,
   });
   closers.push(() => worker.close());
+
+  const workerReady = await worker.selfTest('/alpha-only', { deadlineMs: 2000 });
+  assert.equal(workerReady.ok, true);
 
   const r1 = await worker.resolve({ message: '/alpha-only', session_id: 'iso-1' });
   assert.equal(r1.failedOpen, false);
