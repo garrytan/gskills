@@ -399,7 +399,7 @@ function evaluateGate(
   const segments = bridgeResolution.segments;
   const bridgeUsed = bridgeResolution.carryTable;
   let pass = notes.length === 0;
-  const blocking = notes.filter(n => !isReportOnly(n));
+  const blocking = notes.filter(n => !isReportOnly(n)).map(n => n.replace(/, so this verdict is information only$/, ''));
   for (const setup of SETUPS) {
     const f = (dir: string, suffix = '') => join(dir, 'rows-' + setup + suffix + '.jsonl');
     const candAllFile = allDir && existsSync(f(allDir, '-with-sets')) ? f(allDir, '-with-sets') : undefined;

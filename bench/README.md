@@ -116,7 +116,7 @@ The run writes `results.json` (every number, the GBrain version, each row file a
 bun bench/gate.ts bench-out
 ```
 
-`bun bench/report.ts` prints the newest archived scores against every limit and marks each one met or missed. CI shows it on every pull request as "routing scores (advisory)". `bun bench/archive.ts --base origin/main` fails when a file under `results/` that is already on `main` was changed or deleted, and CI blocks on that.
+`bun bench/report.ts` prints the newest archived scores against every limit and marks each one met or missed. CI shows it on every pull request as "routing scores (advisory)". When the newest run can't be trusted, it says why and leaves the scores out. `bun bench/archive.ts --base origin/main` fails when a file under `results/` that is already on `main` was changed or deleted, and CI blocks on that.
 
 For `--engine core` runs, `bench/gate.ts` verifies `engine_version`, `engine_sha256` (recomputed directly against `packages/core/src/` and `lib/core/` in the working tree being gated), the clean pinned `gbrain_skills.commit` and `gbrain_skills.tree`, `gbrain_version: null`, and 40/40 cold-vs-warm parity with zero errors on every setup in every claimed table. `bench/gate.json` also supports an optional validated `archived_epochs[]` list for preserving closed historical epochs with their own `segments` without adding active carry. For a cross-engine bridge check against a baseline pair recorded in `gate.json` (`baseline` or `archived_epochs[].baseline`), pass `--bridge-base <default-dir> --bridge-all-sets <all-sets-dir>` (unrecorded pairs run as information only, and same-engine candidates are refused with `GATE_BRIDGE_SAME_ENGINE`):
 

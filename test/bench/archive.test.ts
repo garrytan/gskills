@@ -4,7 +4,7 @@ import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, syml
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { changedArchives } from '../../bench/archive.ts';
-import { newestRun, scoreReport } from '../../bench/report.ts';
+import { newestRun, readScores, renderScores } from '../../bench/report.ts';
 
 const ROOT = join(import.meta.dir, '..', '..');
 
@@ -80,8 +80,10 @@ test('the recount fails when an archived run lost a rows file or a row no longer
 }, 60_000);
 
 describe('the score report', () => {
+  /** The archived run as a full checkout judges it: a shallow one can't read the commit it was measured at. */
+  const trusted = (name: string) => { const s = readScores(name); return renderScores({ ...s, verdict: { ...s.verdict, blocking: [] } }); };
   test('says MISSED and warns for a score outside its target, and never calls it met', () => {
-    const { markdown, warnings } = scoreReport('archive-lock-advice-v4');
+    const { markdown, warnings } = trusted('archive-lock-advice-v4');
     const row = markdown.split('\n').find(l => l.startsWith('| default | claude-code |'))!;
     expect(row).toContain('338 of 633 (53.3%) | **MISSED** |');
     expect(row).toContain('114 of 456 (25.0%, up to 29.2%) | **MISSED** |');
@@ -89,9 +91,16 @@ describe('the score report', () => {
     expect(markdown).toMatch(/^## Skill routing scores: \d+ warning\(s\)/);
   });
   test('reads a run that holds both tables in one folder the same way as a separate pair', () => {
-    const cells = (name: string) => scoreReport(name).markdown.split('\n').filter(l => /^\| (default|all-sets) \|/.test(l)).map(l => l.split('|').slice(1, 8).join('|'));
+    const cells = (name: string) => trusted(name).markdown.split('\n').filter(l => /^\| (default|all-sets) \|/.test(l)).map(l => l.split('|').slice(1, 8).join('|'));
     expect(cells('archive-lock-advice-v4-all-sets')).toEqual(cells('archive-lock-advice-v4'));
     expect(cells('archive-lock-advice-v4')).toHaveLength(8);
+  });
+  test('shows no number from a run that cannot be trusted, only why', () => {
+    const s = readScores('archive-lock-advice-v4');
+    const r = renderScores({ ...s, verdict: { ...s.verdict, blocking: ['GATE_SETS_PARTIAL: the table with every optional set left out meetings'] } });
+    expect(r.trusted).toBe(false);
+    expect(r.markdown).toContain('left out meetings');
+    expect(r.markdown).not.toMatch(/\d+ of \d+|\d%/);
   });
   test('picks the run measured at the newest commit in this history', () => {
     const r = repo();
