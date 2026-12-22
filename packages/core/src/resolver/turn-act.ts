@@ -21,7 +21,7 @@ const DET = "(?:an?|the|this|that|these|those|my|our|your|his|her|its|their|some
 const POLITE = "(?:(?:please|just|ok(?:ay)?|so|also|then|and|but|or|oh|btw|anyway|separately|now|first|second|next|finally|hey|hi)[\\s,]+)*";
 const ACQUIRE_BASE = 'buy|purchase|shop\\s+for';
 const ACQUIRE_ING = 'buying|purchasing|shopping(?:\\s+for)?';
-const CHOOSE = 'choose|pick|select|decide|recommend|suggest|compare|find|search|look|browse|show|tell|give|list|know|see|want|need|get|have|spend|go|be|think|consider|hold|wait|say|like';
+const CHOOSE = 'choose|figure|pick|select|decide|recommend|suggest|compare|find|search|look|browse|show|tell|give|list|know|see|want|need|get|have|spend|go|be|think|consider|hold|wait|say|like';
 const WANT = "(?:want|need|have|like|love|hope|hoping|plan|planning|looking|trying|about|going|ready)\\s+to";
 const REQUEST = "(?:(?:can|could|would|will)\\s+(?:you|i|we)(?:\\s+please)?(?:\\s+help(?:\\s+(?:me|us))?(?:\\s+to)?)?|help\\s+(?:me|us)(?:\\s+to)?|let(?:'s|\\s+us|\\s+me)|how\\s+(?:do|can|should|would|could|to)(?:\\s+(?:i|we|you))?|(?:i|we)(?:\\s+(?:really|just|also|still))?(?:'d|'m|'re|\\s+would|\\s+am|\\s+are)?\\s*" + WANT + "|(?:i|we)(?:'ll|\\s+(?:must|should|will)))";
 
@@ -41,6 +41,7 @@ const WANTS_TO_RE = new RegExp(`\\b(?:i|we)(?:'d|'m|'re|\\s+would|\\s+am|\\s+are
 const DECIDED_RE = /\b(?:decided|agreed|chose|voted|planned|asked|told|said|forgot|failed)\s+$/i;
 const QUESTION_TAIL_RE = /\b(?:(?:which|what|where|how|whether|when|if)(?!\s+(?:is|are|was|were|does|did)\b)|(?:the\s+)?best)(?:\s+(?!(?:about|on|of|with|listing|saying|which|what|where|how|whether|when|if|best)\b)[\w'.-]+){0,7}\s*$/i;
 const SUBORDINATE_RE = /^([^]*)\b(?:why|that|which|what|where|because|if|whether|when|how|who)\b/i;
+const SETTING_RE = /^(?:for|after|before|since|now|when|if|with|as|at|on|in|because|although|while|this|next)\b/i;
 const CHOOSER_LEAD_RE = new RegExp(`^${POLITE}(?:(?:can|could|would|will)\\s+you\\s+(?:please\\s+)?)?(?:help\\s+(?:me|us)\\s+(?:to\\s+)?)?(?:recommend|suggest|(?:find|show|give|tell|list)(?!(?:\\s+(?:me|us))?\\s+(?:the|my|our|this|that|these|those)\\b)|pick|choose|looking\\s+for|(?:i'm|we're)\\s+looking\\s+for|any|good|best|what|which|is\\s+there|are\\s+there|is\\s+it)\\b`, 'i');
 // "a camera to buy", "want to buy it": what is bought came earlier in the clause.
 const NO_OBJECT_RE = /^\s*(?:$|[?.,!)]|(?:it|one|them|for|under|below|around|at|in|if|as|or|from|on|online|now|right|today|next|instead)\b|(?:this|that|these|those|used|new|refurbished|second-?hand)(?=\s*(?:$|[?.,!)]|(?:for|under|below|around|at|in|if|as|or|from|on|online|now|instead)\b)))/i;
@@ -57,6 +58,8 @@ const RATE_RE = /[$£€]\s?[\d,.]+k?\s*(?:\/|per\s+|an?\s+)(?:unit|part|piece|b
 
 // A judgement about a price, a seller or a deal: only ever asked by someone deciding whether to buy.
 const PRICE_JUDGEMENT_RE = /\b(?:fair|reasonable|good|better|best|smarter|smartest|decent|great|bad)\s+(?:price|deal|buy|purchase)\b|\boverpriced\b|\brip-?off\b|\bworth\s+(?:the\s+(?:price|money|premium)|(?:about\s+|around\s+)?[$£€]\s?\d[\d,.]*(?![\d,.]*\s?(?:[mb]n?|million|billion)\b))|[$£€]\s?[\d,.]+k?\s+(?:a\s+)?(?:fair|reasonable|good|too\s+(?:much|high|steep))\b|\b(?:who|where)\s+(?:sells|stocks|carries)\b/i;
+// "A sheet about whether $80 is fair": the price question is the topic of the sheet.
+const PRICE_TOPIC_RE = /\b(?:about|on|explaining|showing|comparing)\s+(?:whether|why|if)\b/i;
 const HISTORY_RE = /\b(?:i|we|he|she|they|that|which)\s+(?:have\s+|had\s+|'ve\s+|just\s+|recently\s+|already\s+)*(?:bought|purchased|ordered|got)\b/i;
 // Millions and billions are valuations and contracts, not retail prices.
 const MONEY_RE = /[$£€]\s?\d[\d,.]*(?![\d,.]*\s?(?:[mb]n?|million|billion)\b)|\b\d[\d,.]*k?\s?(?:dollars|bucks|usd|eur|euros|quid|pounds)\b/i;
@@ -80,6 +83,8 @@ const LIST_ITEM_RE = /^(?:an?|some|any|one|two|three|another|maybe|it|its|it's|t
 
 const PLAIN_VERB_RE = /^(?:set\s+up|put|give|tear\s+down|stop|revoke|renew|connect|fill\s+(?:out|in)|bring\s+back|go\s+through|pick\s+up\s+where|do\s+(?:that|this)|track|backfill|brainstorm|poke|punch\s+up|retrofit|translate|upload|download|schedule|remind|email|reply|notify|rename|move|copy|back\s+up|restart|refactor|help|tell|make\s+sure)\s+\S/i;
 
+const REASON_RE = /^(?:that\s+)?(?:i|we)\s+can(?:'t|not)?\b/i;
+
 /** Split a sentence where a joining word starts a new command, or after a comma a new statement, not another list item. */
 function splitJoined(sentence: string, taskVerbs: RegExp): string[] {
   const parts: string[] = [];
@@ -88,7 +93,7 @@ function splitJoined(sentence: string, taskVerbs: RegExp): string[] {
     const rest = sentence.slice(m.index + m[0].length, m.index + m[0].length + 80);
     const comma = m[1]!.startsWith(',');
     // "The digest is useless so I can decide whether to buy one": what follows "so I can" is the reason, not the request.
-    const reason = /\bso\s+$/i.test(m[0]) && /^(?:that\s+)?(?:i|we)\s+can(?:'t|not)?\b/i.test(rest);
+    const reason = /\bso\s+$/i.test(m[0]) && REASON_RE.test(rest);
     if (reason && asksToAcquire(sentence.slice(from, m.index))) continue;
     if (!reason && !PLAIN_VERB_RE.test(rest) && !(taskVerbs.test(rest) && (comma || !PRODUCT_WORD_RE.test(rest)))
       && (!comma || LIST_ITEM_RE.test(rest) || !/^(?:\S+\s+){3}\S/.test(rest))) continue;
@@ -183,13 +188,15 @@ const isEmbedded = (lead: string): boolean => {
   const sub = SUBORDINATE_RE.exec(lead);
   return !!sub && contentWords(sub[1]!).length > 0;
 };
+/** Only a setting such as "for my trip" comes before the buyer, so the purchase is the request. */
+const isSetting = (lead: string): boolean => !contentWords(lead).length || SETTING_RE.test(lead);
 /** True when the clause itself is about buying, not work that mentions buying. */
 const asksToAcquire = (clause: string): boolean => {
   if (CHECK_CHOICE_RE.test(clause)) return true;
   const own = ACQUIRE_FRAME_RE.exec(clause);
   if (own) {
     const lead = clause.slice(0, own.index);
-    if (/^(?:i|we)\b/i.test(own[0]) ? !contentWords(lead).length : !isEmbedded(lead)) return true;
+    if (/^(?:i|we)\b/i.test(own[0]) ? isSetting(lead) : !isEmbedded(lead)) return true;
   }
   const m = EMBEDDED_ACQUIRE_RE.exec(clause);
   if (!m) return false;
@@ -200,11 +207,11 @@ const asksToAcquire = (clause: string): boolean => {
   if (!contentWords(question ? before.slice(0, question.index) : before).length) return true;
   const after = clause.slice(m.index + m[0].length);
   const wants = WANTS_TO_RE.exec(`${before.trimEnd()} `);
-  if (wants) return !isEmbedded(before.slice(0, wants.index)) && (!NO_OBJECT_RE.test(after) || /^\s*(?:it|one|them|this|that)\b/i.test(after));
+  if (wants) return isSetting(before.slice(0, wants.index)) && (!NO_OBJECT_RE.test(after) || /^\s*(?:it|one|them|this|that)\b/i.test(after));
   return !question && !isEmbedded(before) && NO_OBJECT_RE.test(after) && CHOOSER_LEAD_RE.test(clause);
 };
 const isPriceChoice = (question: string): boolean =>
-  question.endsWith('?') && MONEY_RE.test(question) && CHOICE_RE.test(question) && !RATE_RE.test(question);
+  question.endsWith('?') && MONEY_RE.test(question) && CHOICE_RE.test(question) && !RATE_RE.test(question) && !PRICE_TOPIC_RE.test(question);
 
 export function classifyTurnActWith(raw: string, lex: TurnActLexicon): TurnActResult {
   const unsure: TurnActResult = { act: 'unknown', residual: raw, taskText: '', weak: false };
@@ -261,7 +268,7 @@ export function classifyTurnActWith(raw: string, lex: TurnActLexicon): TurnActRe
       } else if (!HISTORY_RE.test(clause) && (
         (asksToAcquire(clause) && !OTHER_BUYER_RE.test(clause) && (strong = true))
         || (WEAK_FRAME_RE.test(clause) && RETAIL_CUE_RE.test(clause))
-        || (PRICE_JUDGEMENT_RE.test(clause) && !RATE_RE.test(clause) && !/\b(?:about|on|explaining|showing)\s+(?:whether|why|if)\b/i.test(clause))
+        || (PRICE_JUDGEMENT_RE.test(clause) && !RATE_RE.test(clause) && !PRICE_TOPIC_RE.test(clause))
         || isPriceChoice(sentence.endsWith('?') && !clause.endsWith('?') ? clause + '?' : clause)
       )) {
         acquire = true;
@@ -283,7 +290,7 @@ export function classifyTurnActWith(raw: string, lex: TurnActLexicon): TurnActRe
   // sentence shares nothing with it, so that sentence is a separate matter, not background to the purchase.
   if (acquire && !openRequest && statements.length) {
     const subject = new Set(contentWords(purchases.join(' ')));
-    openRequest = subject.size > 0 && statements.some(c => !isAboutPurchase(c, subject));
+    openRequest = (subject.size > 0 || purchases.every(p => REASON_RE.test(p))) && statements.some(c => !isAboutPurchase(c, subject));
   }
   const taskText = restore(work.join(' ; '));
   if (acquire && (taskText || openRequest)) return { act: 'mixed', residual: restore(kept.join(' ; ')), taskText, weak: false };
