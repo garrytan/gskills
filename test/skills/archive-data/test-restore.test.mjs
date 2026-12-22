@@ -208,6 +208,63 @@ describe("the test restore is deleted", () => {
   });
 });
 
+const treeOf = (dir) => spawnSync("sh", ["-c", 'cd "$1" && find . -exec ls -ld {} + && find . -type f -exec cksum {} +', "sh", dir], { encoding: "utf8" }).stdout;
+
+describe("what an interrupted check leaves behind", () => {
+  async function interrupted() {
+    const umask = process.umask(0);
+    try {
+      chmodSync(join(shed, "a.txt"), 0o666);
+      const r = await midRestore();
+      process.kill(r.child.pid, "SIGSTOP");
+      for (const pid of [r.watcher, r.child.pid, r.restic]) process.kill(pid, "SIGKILL");
+      await r.ended;
+      await until("restic is gone", () => !alive(r.restic));
+      return r.stage;
+    } finally { process.umask(umask); }
+  }
+
+  test("only the owner can read the leftover files", async () => {
+    const stage = await interrupted();
+    const modes = [stage, join(stage, "data"), join(stage, ".gskills-test-restore"), records, ...recordFiles().map((n) => join(records, n))].map((p) => (lstatSync(p).mode & 0o777).toString(8));
+    expect(modes).toEqual(["700", "700", "600", "700", "600"]);
+    if (process.getuid() !== 0 && spawnSync("sudo", ["-n", "-u", "nobody", "true"]).status === 0) {
+      spawnSync("chmod", ["755", root, stages]);
+      expect(spawnSync("sudo", ["-n", "-u", "nobody", "ls", stages]).status).toBe(0);
+      expect(spawnSync("sudo", ["-n", "-u", "nobody", "ls", join(stage, "data")]).status).not.toBe(0);
+      expect(spawnSync("sudo", ["-n", "-u", "nobody", "cat", join(stage, "data", shed, "a.txt")]).status).not.toBe(0);
+    }
+  });
+
+  test("the next --run names every leftover folder by its path, whether it deletes it or not", async () => {
+    const deleted = await interrupted();
+    const lost = join(stages, "verify-Lost01"), damaged = join(stages, "verify-Harm01");
+    for (const [d, token] of [[lost, "cd"], [damaged, "ef"]]) { mkdirSync(join(d, "data"), { recursive: true }); writeFileSync(join(d, ".gskills-test-restore"), token.repeat(16)); }
+    const badRecord = join(records, "ef".repeat(16) + ".json");
+    writeFileSync(badRecord, "{");
+    const { out } = cli(RUN());
+    expect(out.leftovers_removed).toEqual([deleted]);
+    expect(out.leftovers_kept.map((k) => k.path).sort()).toEqual([badRecord, damaged, lost].sort());
+    expect([existsSync(deleted), existsSync(lost), existsSync(damaged)]).toEqual([false, true, true]);
+  });
+
+  test("cleaning up never touches another backup", async () => {
+    const repo = join(root, "repo"), other = join(root, "other-repo"), copy = join(stages, "verify-Copy01");
+    for (const d of [repo, other, copy]) { mkdirSync(join(d, "snapshots"), { recursive: true }); writeFileSync(join(d, "snapshots", OLD_ID), "an older backup"); }
+    const stage = await interrupted();
+    symlinkSync(other, join(stage, "data", "other-repo"));
+    writeFileSync(join(root, "gs", "archive", "manifest.jsonl"), JSON.stringify({ id: "older", snapshot: OLD_ID, verified: true }) + "\n");
+    const before = [repo, other, copy].map(treeOf), record = manifest()[0];
+    writeFileSync(join(state, "calls"), "");
+    const { out } = cli(RUN());
+    expect([out.ok, out.leftovers_removed]).toEqual([true, [stage]]);
+    expect([repo, other, copy].map(treeOf)).toEqual(before);
+    expect(manifest()[0]).toEqual(record);
+    expect(calls().map((c) => c.split(" ")[0])).toEqual(["backup", "check", "restore"]);
+    expect(restores()).toEqual([NEW_ID]);
+  });
+});
+
 const PID1 = ["--user", "--map-root-user", "--pid", "--fork", "--kill-child", "--mount-proc"];
 const container = process.platform === "linux" && spawnSync("unshare", [...PID1, "true"]).status === 0;
 describe.skipIf(!container)("as the first process in a container", () => {

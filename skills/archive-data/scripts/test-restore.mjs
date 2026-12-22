@@ -130,14 +130,17 @@ function discard(file) {
   return null;
 }
 
-export function sweep(registry) {
-  const removed = [], kept = [];
+// Deletes leftovers it can prove are safe to delete, and lists the rest. `base` is also searched for folders with this
+// tool's marker whose record is lost or damaged.
+export function sweep(registry, base) {
+  const removed = [], kept = [], known = new Set();
   const here = machine();
   for (const n of quiet(() => readdirSync(registry)) || []) {
     if (!n.endsWith(".json")) continue;
     const file = join(registry, n);
     const rec = readRecord(file);
     if (!rec) { if (stat(file)) kept.push({ path: file, why: "this record can't be read, so the folder it names was left alone" }); continue; }
+    known.add(rec.stage);
     const keep = (why) => kept.push({ path: rec.stage, why });
     if (!rec.boot || !here.boot) { keep("the system won't say whether it restarted since"); continue; }
     const rebooted = rec.boot !== here.boot;
@@ -146,6 +149,10 @@ export function sweep(registry) {
     if (!(linux && rebooted) && (running(rec.owner) || (rec.watcher && running(rec.watcher)) || (rec.restic && groupRunning(rec.restic)))) continue;
     const why = discard(file);
     if (why) keep(why); else removed.push(rec.stage);
+  }
+  for (const n of (base && quiet(() => readdirSync(base))) || []) {
+    const stage = quiet(() => join(realpathSync(base), n));
+    if (/^verify-[A-Za-z0-9]{6}$/.test(n) && stage && !known.has(stage) && stat(stage)?.isDirectory() && stat(join(stage, MARK))?.isFile()) kept.push({ path: stage, why: "its record is missing or damaged" });
   }
   return { removed, kept };
 }

@@ -218,7 +218,7 @@ export async function archive(opts, { run = sh, now = () => new Date() } = {}) {
   if (!p.ok) return p;
   if (!p.repository || !p.password_set) return { ...p, ok: false, error: "set RESTIC_REPOSITORY (or RESTIC_REPOSITORY_FILE) and RESTIC_PASSWORD_FILE to the user's own restic repository first" };
   if (!opts.run) return { ...p, dry_run: true };
-  const swept = sweep(testRestoreRecords());
+  const swept = sweep(testRestoreRecords(), p.stage_dir);
   const leftovers = { ...(swept.removed.length && { leftovers_removed: swept.removed }), ...(swept.kept.length && { leftovers_kept: swept.kept }) };
   if (swept.removed.length) p.stage_free_bytes = freeBytesAt(p.stage_dir);
   return { ...(await backUp(p, opts, { run, now })), ...leftovers };
