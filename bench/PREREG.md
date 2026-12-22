@@ -4829,3 +4829,28 @@ Every right-skill count equals `main` (`5a907464b0df`) on the same installation.
 ### Counted runs and decision rule
 
 On the clean commit containing this amendment, repeat both Amendment 238 counted runs with the same command options, pinned inputs, and `$0` API spend, paired against `--previous bench/results/brain-restore-v4-r2` and `--previous bench/results/brain-restore-v4-r2-all-sets`. Archive them as `brain-restore-v4-r3` and `brain-restore-v4-r3-all-sets`. The Amendment 237 pass conditions apply, including all 16 change-gate cells against the unchanged `v4-gate-bridge-53` baseline. `claude-code+gstack` with every set installed has used `0.93` of its `1.00` point, so one more lost right-skill row there would fail the gate. Update `test/bench/recount.test.ts` (`2,918` -> `2,930`) after archiving. If a cell fails, keep the failed run, and write a new amendment before changing any measured file.
+
+
+## Amendment 240 (2026-12-22): Keep brain-backup on backup requests that mention a later restore
+
+Counted runs `brain-restore-v4-r3` and `brain-restore-v4-r3-all-sets` (measured at commit `2ed569f44feba890c82e4b8efd95331cf9ae3e39`, Amendment 239) passed `16/16` change-gate cells with `40/40` parity, and are kept as superseded. That text isn't being released: its `anti_triggers` removed `brain-backup` from every message containing "restore my agent", including backup requests such as "set up a backup so I can restore my agent later".
+
+### Scope of changes
+
+Skill metadata only, with zero `packages/core/` or `lib/core/` edits:
+
+1. `skills/brain-backup/SKILL.md` and `skills/archive-data/SKILL.md`: the three broad `anti_triggers` become "restore * agent from *", "restore * assistant from *", and "restore * bot from *", so they need a source after "from". `brain-backup` also gets "restore * agent's brain", in place of the entry about unarchiving a single project directory, because a skill can list only 10.
+2. `skills/brain-restore/SKILL.md`: `anti_triggers` "so I can restore" and "backup I can restore" replace "restore it later" and "create a backup".
+3. Three backup requests join `skills/brain-restore/routing-eval.jsonl`. The test that restores never list a backup skill now covers requests that restore from a backup, and no longer covers the bare "Restore my agent".
+
+Known limits: the bare "Restore my agent" still lists `brain-backup` third, as on `main`. "Test whether I can restore my agent from backup" doesn't list `brain-backup`. An exclusion phrase matches anywhere in a message, so metadata can't separate these cases.
+
+No held-out row was opened to write this amendment. The change came from trying requests against the resolver, not from the counted results.
+
+### Dev-half calibration (`--half dev` only)
+
+Every right-skill count equals `main` (`5a907464b0df`) on the same installation, at the values listed in Amendment 239. No hit changed on any row.
+
+### Counted runs and decision rule
+
+On the clean commit containing this amendment, repeat both Amendment 239 counted runs with the same command options, pinned inputs, and `$0` API spend, still paired against `brain-restore-v4-r2` and `brain-restore-v4-r2-all-sets`, which measured the text on `main`. Archive them as `brain-restore-v4-r4` and `brain-restore-v4-r4-all-sets`. The Amendment 237 pass conditions apply unchanged, with no baseline reset. Update `test/bench/recount.test.ts` (`2,930` -> `2,942`) after archiving. If a cell fails, keep the failed run, and write a new amendment before changing any measured file.

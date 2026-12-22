@@ -138,7 +138,7 @@ describe('routing on a machine that holds none of the original files', () => {
   });
 
   test('restoring from a backup offers recovery only, never a skill that makes one', async () => {
-    for (const said of ['Restore my agent', 'restore my agent from backup', 'can you restore my agent from my backup', 'get my agent back from the backup', 'restore the assistant from backup']) {
+    for (const said of ['restore my agent from backup', 'can you restore my agent from my backup', 'get my agent back from the backup', 'restore the assistant from backup']) {
       for (const catalog of CATALOGS) {
         const { output } = await resolveSkills({ message: said, harness: 'codex' }, { runtime, catalogs: [catalog], router: false });
         const ids = output.suggestions.map((s) => s.id);

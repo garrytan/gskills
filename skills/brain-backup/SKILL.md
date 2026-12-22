@@ -15,14 +15,14 @@ triggers:
   - "save a snapshot copy of my agent"
   - "rehearse a disaster recovery drill for my agent"
 anti_triggers:
-  - "restore * agent"
-  - "restore * assistant"
-  - "restore * bot"
+  - "restore * agent from *"
+  - "restore * assistant from *"
+  - "restore * bot from *"
   - "my agent back from"
   - "restore everything"
   - "export markdown notes from the brain to a zip folder"
   - "archive one old project folder to free disk space"
-  - "unarchive a single previously archived project directory"
+  - "restore * agent's brain"
   - "search past Claude Code or Codex session transcripts"
   - "migrate or sync brain note storage backend settings"
 composes:

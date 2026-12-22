@@ -76,6 +76,9 @@
 {"intent":"back up my agent so I can restore it later","expected_skill":"brain-backup"}
 {"intent":"make a full backup of the assistant","expected_skill":"brain-backup"}
 {"intent":"set up automatic backups for my agent","expected_skill":"brain-backup"}
+{"intent":"set up a backup so I can restore my agent later","expected_skill":"brain-backup"}
+{"intent":"back up my agent so I can restore it if my laptop dies","expected_skill":"brain-backup"}
+{"intent":"make a backup I can restore my agent from","expected_skill":"brain-backup"}
 {"intent":"Restore the deleted function in src/parser.ts from the previous commit","expected_skill":null}
 {"intent":"My laptop battery died. Which charger should I buy?","expected_skill":null}
 {"intent":"Write a short thank-you note to our travel agent","expected_skill":null}
