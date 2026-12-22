@@ -113,8 +113,8 @@ describe('edited before or during a rollback', () => {
   const setup = (harness, name) => {
     const root = testDir(name);
     const src = source(root, 'skills-v1');
-    const [claude, grok] = ['claude.mjs', 'grok.mjs'].map((f) => 'exec ' + JSON.stringify(bun()) + ' ' + JSON.stringify(path.join(REPO, 'test', 'install', 'stand-ins', f)) + ' "$@"');
-    const bin = shimBin(root, { claude, grok, gemini: '[ "$1" = --version ] && echo 0.68.0; exit 0' });
+    const [claude, grok, muse] = ['claude.mjs', 'grok.mjs', 'muse.mjs'].map((f) => 'exec ' + JSON.stringify(bun()) + ' ' + JSON.stringify(path.join(REPO, 'test', 'install', 'stand-ins', f)) + ' "$@"');
+    const bin = shimBin(root, { claude, grok, muse, gemini: '[ "$1" = --version ] && echo 0.68.0; exit 0' });
     const env = makeBareEnv(root, { PATH: bin + ':' + path.dirname(bun()) + ':/usr/bin:/bin' });
     const settings = path.join(env.HOME, file[harness] ?? 'unused/settings.json');
     fs.mkdirSync(path.dirname(settings), { recursive: true });
@@ -174,13 +174,13 @@ describe('edited before or during a rollback', () => {
       const killed = withPatch(m, atStep('claude-hooks', "process.kill(process.pid, 'SIGKILL')"), m.args);
       expect(killed.status, killed.out).toBeNull();
     }
-    const done = withPatch(m, atStep('verify', ADD + "; const f = process.env.SETTINGS; fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), description: 'my own setting' }))"), which === 'an install' ? m.args : ['--resume']);
+    const done = withPatch(m, atStep('guard', ADD + "; const f = process.env.SETTINGS; fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), description: 'my own setting' })); fs.appendFileSync(f.replace('settings.json', 'CLAUDE.md'), 'my own instruction')"), which === 'an install' ? m.args : ['--resume']);
     expect(done.status, done.out).toBe(0);
     expect(fs.existsSync(m.mine)).toBe(true);
     let back = install(m.src, ['--rollback'], m.env);
     if (back.status !== 0) back = install(m.src, ['--rollback', '--force'], m.env);
     keepsMine(m, back);
-    expect(holding(m.env, 'my own setting').some((f) => f === m.settings || back.out.includes(f)), back.out).toBe(true);
+    for (const mine of ['my own setting', 'my own instruction']) expect(holding(m.env, mine).some((f) => path.dirname(f) === path.dirname(m.settings) || back.out.includes(f)), mine + ': ' + back.out).toBe(true);
   });
 
   const updated = (harness, name) => {
@@ -220,5 +220,23 @@ describe('edited before or during a rollback', () => {
     const m = updated('grok', 'grok-during-rollback');
     m.mine = path.join(readJson(path.join(m.env.HOME, '.gskills', 'state.json')).harnesses.grok.installed_path, 'skills', 'my-own', 'SKILL.md');
     keepsMine(m, withPatch(m, "if (!globalThis.added && String(to).endsWith('install-journal.json') && JSON.parse(fs.readFileSync(to, 'utf8')).rollback_phase) { " + ADD + ' }', ['--rollback']));
+  });
+
+  test('a skill edited while an update replaces the skills', () => {
+    const m = setup('claude-code', 'skill-during-update');
+    const first = install(m.src, m.args, m.env);
+    expect(first.status, first.out).toBe(0);
+    expect(gskills(['mine', 'autosave', 'off'], m.env).status).toBe(0);
+    m.mine = path.join(m.env.HOME, '.gskills', 'skills', 'fixture-plain-helper', 'SKILL.md');
+    const done = withPatch({ ...m, src: source(m.root, 'skills-v2') }, "if (!globalThis.added && String(to).startsWith(process.env.HOME + '/.gskills/lib')) { globalThis.added = true; fs.appendFileSync(process.env.MINE, 'my own skill'); }", m.args, 'cpSync');
+    keepsMine(m, done);
+    keepsMine(m, install(m.src, ['--rollback'], m.env));
+  });
+
+  test('a skill added to the copy Muse loads while the rollback puts back Grok', () => {
+    const m = updated('grok,muse', 'muse-during-rollback');
+    m.mine = path.join(readJson(path.join(m.env.HOME, '.gskills', 'state.json')).harnesses.muse.installed_path, 'skills', 'my-own', 'SKILL.md');
+    const back = withPatch(m, "if (!globalThis.added && String(to).endsWith('install-journal.json') && Object.values(JSON.parse(fs.readFileSync(to, 'utf8')).plugin_hosts).some((h) => h.rollback_stage_path)) { " + ADD + ' }', ['--rollback']);
+    keepsMine(m, back);
   });
 });
