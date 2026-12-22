@@ -257,4 +257,18 @@ describe('edited before or during a rollback', () => {
     m.mine = path.join(m.env.HOME, '.gskills', 'claude-marketplace', 'plugins', 'gsk', 'skills', 'my-own', 'SKILL.md');
     keepsMine(m, withPatch({ ...m, src: source(m.root, 'skills-v2') }, "if (!globalThis.added && " + when + ") { " + (method === 'renameSync' ? ADD : "globalThis.added = true; fs.writeFileSync(from.slice(0, from.lastIndexOf('/')) + '/draft.md', 'my own skill')") + ' }', m.args, method));
   });
+
+  test('an update stops when a program keeps saving to a folder it replaces', () => {
+    const m = setup('claude-code', 'saves-that-go-on');
+    const first = install(m.src, m.args, m.env);
+    expect(first.status, first.out).toBe(0);
+    m.mine = path.join(m.env.HOME, '.gskills', 'claude-marketplace', 'plugins', 'gsk', 'skills', 'my-own', 'SKILL.md');
+    const src = source(m.root, 'skills-v2');
+    const stopped = withPatch({ ...m, src }, "if (String(from).endsWith('/claude-marketplace')) { " + ADD.replace("'my own skill'", "'my own skill ' + (globalThis.n = (globalThis.n ?? 0) + 1)") + ' }', [...m.args, '--json']);
+    expect(jsonError(stopped)?.code, stopped.out).toBe('GSKILLS_PARTIAL_INSTALL');
+    expect(fs.readFileSync(m.mine, 'utf8')).toMatch(/^my own skill \d+$/);
+    const resumed = install(src, ['--resume'], m.env);
+    expect(resumed.status, resumed.out).toBe(0);
+    keepsMine(m, resumed);
+  });
 });
