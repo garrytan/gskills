@@ -276,11 +276,12 @@ export function classifyTurnActWith(raw: string, lex: TurnActLexicon): TurnActRe
       }
     });
     const tasks = clauses.map(c => governingTask(c, lex.leadingTaskVerb));
-    if (!tasks.includes(true) && isPriceChoice(sentence) && !hasUnclearJoin(sentence) && !(parts.length > 1 && parts.some(isPriceChoice))) {
+    if (!tasks.includes(true) && isPriceChoice(sentence) && !(parts.length > 1 && parts.some(isPriceChoice))) {
       acquire = true;
       strong ||= asksToAcquire(sentence);
       bought = sentence;
       purchases.push(sentence);
+      unclear ||= hasUnclearJoin(sentence);
       continue;
     }
     let choice = false;
