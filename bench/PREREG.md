@@ -4933,7 +4933,7 @@ Require both 3-point wave gates (exit code `0` or `3`; report release bars separ
 
 ## Amendment 250 (2026-12-22): Scores are reported, and only untrustworthy evidence stops a change
 
-Everything above this heading and every earlier score, baseline, failed run, row and label stay exactly as they are. Nothing earlier is re-scored, relabelled or turned from a fail into a pass. No held-out row was opened or scored to write this amendment. It applies only to changes gated and runs counted after it. Numbers 239 to 242, 248 and 249 stay free for other open changes.
+Everything above this heading and every earlier score, baseline, failed run, row and label stay exactly as they are. Nothing earlier is re-scored, relabelled or turned from a fail into a pass. No new run was made for this amendment, and no held-out row was used to choose anything in it. It applies only to changes gated and runs counted after it. Numbers 239 to 242, 248 and 249 stay free for other open changes.
 
 ### Why
 
