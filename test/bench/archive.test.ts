@@ -121,6 +121,7 @@ describe('the score report', () => {
         [/default claude-code: results\.json gives other scores/, x => { x.setups[0].heldout.noSkill.hi = 0.1; }],
         [/default claude-code: results\.json gives other scores/, x => { x.setups.push(x.setups[0]); }],
         [/default claude-code: results\.json gives another 3-point result/, x => { x.setups[0].wave_gate.pass = !x.setups[0].wave_gate.pass; }],
+        [/records no previous run and was not counted with --first/, x => { x.receipt.previous = null; }],
         [/its previous run, never-archived, isn't in bench\/results\//, x => { x.receipt.previous = '/elsewhere/never-archived'; }],
       ];
       const told = (s: { verdict: { blocking: string[] } }) => s.verdict.blocking.filter(b => /results\.json|previous run/.test(b)).join(' ');
@@ -135,6 +136,8 @@ describe('the score report', () => {
       writeFileSync(rows, readFileSync(rows, 'utf8').replaceAll('"hit":true', '"hit":false'));
       const slid = readScores(name, ROOT, results).cells[0]!;
       expect([slid.skill.k, slid.check!.pass]).toEqual([0, false]);
+      rmSync(join(results, 'archive-self-check-v4', 'rows-codex.jsonl'));
+      expect(readScores(name, ROOT, results).verdict.blocking.join(' ')).toMatch(/its rows can't be recounted/);
     } finally {
       rmSync(results, { recursive: true, force: true });
     }

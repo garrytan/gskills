@@ -393,7 +393,7 @@ function evaluateGate(
   if (!opts.allowBridge && isCrossEngine) {
     const a = engineIdentity(candRes.receipt), b = engineIdentity(baseRes.receipt);
     const newBuildOnly = a.kind === 'core' && b.kind === 'core' && a.gbrainSkillsCommit === b.gbrainSkillsCommit && a.gbrainSkillsTree === b.gbrainSkillsTree;
-    if (!newBuildOnly) notes.push('GATE_BASELINE_INPUTS: the candidate and the baseline ran on different kinds of engine or different GBrain skills, so their difference says nothing about this change; record a reset in bench/gate.json first (Amendment 13, item 2)');
+    if (!newBuildOnly) notes.push('GATE_BASELINE_INPUTS: the candidate and the baseline ran on different kinds of engine or different GBrain skills, so their difference says nothing about this change: a new build is a reset, so record it in bench/gate.json first (Amendment 13, item 2)');
     else notes.push('GATE_BASELINE_STALE: the candidate ran on ' + engineLabel(candRes.receipt) + ' and the baseline on ' + engineLabel(baseRes.receipt) + ': a new build is a reset, so record it in bench/gate.json first (Amendment 13, item 2)');
   }
   const baseLabels = previousLabels(baseDir, repo), candLabels = previousLabels(candidate, repo);

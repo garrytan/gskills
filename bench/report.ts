@@ -76,6 +76,7 @@ function recounted(dir: string, own: any, allDir: string, all: any, results: str
   const labels = previousLabels(dir, repo);
   const previous = own.receipt.previous ? join(results, basename(own.receipt.previous)) : null;
   const before = previous && existsSync(join(previous, 'results.json')) ? previousLabels(previous, repo) : null;
+  if (!previous && !own.receipt.first) problems.push('it records no previous run and was not counted with --first, so its 3-point check is missing');
   if (previous && !before) problems.push(`its previous run, ${basename(previous)}, isn't in bench/results/, so its 3-point check can't be confirmed`);
   for (const [install, from, table, suffix] of [['default', dir, own.setups, ''], ['all-sets', allDir, all.with_sets.setups, '-with-sets']] as const) {
     for (const setup of SETUPS) {
@@ -100,7 +101,13 @@ export function readScores(name = newestRun(), repo = REPO, results = join(repo,
     const allDir = own.with_sets?.setups ? undefined : dir + '-all-sets';
     const all = allDir ? readJson(join(allDir, 'results.json')) : own;
     const verdict = gate(relocated(dir, repo, tmp[0]), allDir && relocated(allDir, repo, tmp[1]), join(repo, 'bench', 'gate.json'), repo);
-    const { cells, problems } = recounted(dir, own, allDir ?? dir, all, results, repo);
+    let counted: ReturnType<typeof recounted>;
+    try {
+      counted = recounted(dir, own, allDir ?? dir, all, results, repo);
+    } catch (e) {
+      counted = { cells: [], problems: ['its rows can\'t be recounted: ' + (e instanceof Error ? e.message : e)] };
+    }
+    const { cells, problems } = counted;
     return { name, previous: own.receipt.previous ? basename(own.receipt.previous) : null, cells, verdict: { ...verdict, blocking: [...verdict.blocking, ...problems] } };
   } finally {
     for (const d of tmp) rmSync(d, { recursive: true, force: true });
