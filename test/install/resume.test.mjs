@@ -64,8 +64,10 @@ test('finishing a killed install stops on an edit made in the copy Claude Code l
   const loaded = path.join(home, 'claude-marketplace', 'plugins', 'gsk', 'skills');
   const [early, late] = V1.filter((n) => fs.existsSync(path.join(loaded, n, 'SKILL.md')));
   fs.appendFileSync(path.join(loaded, early, 'SKILL.md'), '\nEdited before.\n');
+  const [both] = V1.filter((n) => n !== early && n !== late && fs.existsSync(path.join(loaded, n, 'SKILL.md')));
+  for (const d of [loaded, path.join(home, 'skills')]) fs.appendFileSync(path.join(d, both, 'SKILL.md'), '\nEdited in both.\n');
   const src = makeSource(dir, 'skills-v2');
-  expect(interrupted(src, ['--yes', '--harness', BOTH], env, 'claude-plugin', 'start').status).toBeNull();
+  expect(interrupted(src, ['--yes', '--harness', BOTH, '--take-upstream-skill', both], env, 'claude-plugin', 'start').status).toBeNull();
   fs.appendFileSync(path.join(loaded, late, 'SKILL.md'), '\nEdited after.\n');
 
   const stopped = install(src, ['--resume', '--json'], env);
@@ -74,10 +76,18 @@ test('finishing a killed install stops on an edit made in the copy Claude Code l
   expect(fs.readFileSync(path.join(loaded, late, 'SKILL.md'), 'utf8')).toContain('Edited after.');
 
   fs.cpSync(path.join(loaded, late), path.join(home, 'skills', late), { recursive: true });
+  expect(interrupted(src, ['--resume'], env, 'claude-plugin', 'touch').status).toBeNull();
+  const added = fs.readdirSync(path.join(home, 'skills')).find((n) => !V1.includes(n) && fs.existsSync(path.join(home, 'skills', n, 'SKILL.md')));
+  fs.cpSync(path.join(home, 'skills', added), path.join(loaded, added), { recursive: true });
+  fs.appendFileSync(path.join(loaded, added, 'SKILL.md'), '\nEdited while it was being built.\n');
   const resumed = install(src, ['--resume'], env);
   expect(resumed.status, resumed.out).toBe(0);
   expect(fs.readFileSync(path.join(loaded, late, 'SKILL.md'), 'utf8')).toContain('Edited after.');
   expect(fs.readFileSync(path.join(loaded, early, 'SKILL.md'), 'utf8')).toContain('Edited before.');
+  expect(fs.readFileSync(path.join(loaded, both, 'SKILL.md'), 'utf8')).not.toContain('Edited in both.');
+  const aside = path.join(home, 'set-aside', 'claude-plugin-' + journal(env).id);
+  expect(fs.readdirSync(aside)).toEqual([added]);
+  expect(fs.readFileSync(path.join(aside, added, 'SKILL.md'), 'utf8')).toContain('Edited while it was being built.');
 });
 
 // The -e and -c flags below are util-linux's; macOS's BSD script has neither.
