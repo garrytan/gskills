@@ -4907,3 +4907,26 @@ Evaluated only on `--half dev`, against unchanged `main` (`e45522e6f39c`) on the
 On the clean commit containing this amendment, run both `--counted --engine core` installations on unchanged `@gskills/core@1.2.0+r4` (`engine_sha256` `7bc1bbe30fc29d77e0c1d39dd40eccbf3efe51c3a2e0c1c6f5a72d204f6ee4c5`) paired against `--previous bench/results/v4-gate-bridge-55` and `--previous bench/results/v4-gate-bridge-55-all-sets`, with pinned `gbrain@54bee78af91a/skills` (subtree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`) and pinned installed `gstack` `50cc296700977b64c8c37ac0dbcb7e6250d1f302`, `--gskills skills`, unchanged `coverage/gbrain-skills.json`, all 3,008 rows, all four standard setups, `--parity 40`, `--replay`, and no model router (`$0` API spend). Archive `archive-self-check-v4` and `archive-self-check-v4-all-sets` (`--sets all`) under `bench/results/`.
 
 Require both 3-point wave gates (exit code `0` or `3`; report release bars separately), `40/40` canonical `scoreRow` parity (`0` mismatches, `0` errors) across all 12 setup tables, both receipts qualified, exit `0` from `bun bench/gate.ts bench/results/archive-self-check-v4 --sets-dir bench/results/archive-self-check-v4-all-sets` with all 16 cells passing against the unchanged `v4-gate-bridge-55` baseline (`<= 1.00`-point cumulative carry limit), and exit `0` from `bun bench/recount.ts`. Preserve the measured commit and update `test/bench/recount.test.ts` (`2,954` -> `2,966`) after archiving. If a cell fails, keep the failed run, and write a new amendment before changing any measured file.
+
+## Amendment 247 (2026-12-22): Tell the user how to clear a stale restic lock
+
+Everything above this heading and all prior measurements (including `v4-gate-bridge-55*` and `archive-self-check-v4*`) stay unchanged. This amendment was written before the counted runs it describes and applies to runs after it. No held-out row was opened or scored to write it. Numbers 239 to 242 stay free for another open change.
+
+### Scope of changes
+
+A hard-killed `restic` leaves its lock in the repository, and later backups or checks fail until someone clears it. `archive-data` reported only "repository locked".
+
+1. `skills/archive-data/scripts/archive.mjs`: when a backup, check, test restore or removal fails because the repository is locked, the error also says to run `restic unlock` once no other backup is using the repository. The script never unlocks. Only `restic`'s own "already locked" message counts as a lock, so a network failure while taking a lock is reported as a network failure.
+2. `test/skills/archive-data/archive-data.test.mjs`: two tests, using the messages `restic` 0.18.0 printed for a real stale lock.
+
+No `SKILL.md`, frontmatter, `sets.json`, `brain-modes.json`, `coverage/`, `packages/core/`, `lib/core/`, canonical benchmark row or `bench/gate.json` changes from `main` (`7942fc42c60a`). The resolver doesn't read a skill's scripts, so no row should move. The gate counts every file under `skills/`, so the change is measured again. This amendment does **not** reset the cumulative precision epoch or relax `limit_points: 1` or the release bars.
+
+### Dev-half calibration (`--half dev` only)
+
+Evaluated only on `--half dev`, against the skill text now on `main`, on the same pinned GBrain and gstack installations. No row changed in any of the eight tables, so every score equals the one Amendment 246 records.
+
+### Counted runs and decision rule
+
+On the clean commit containing this amendment, run both `--counted --engine core` installations on unchanged `@gskills/core@1.2.0+r4` (`engine_sha256` `7bc1bbe30fc29d77e0c1d39dd40eccbf3efe51c3a2e0c1c6f5a72d204f6ee4c5`) paired against `--previous bench/results/archive-self-check-v4` and `--previous bench/results/archive-self-check-v4-all-sets`, with pinned `gbrain@54bee78af91a/skills` (subtree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`) and pinned installed `gstack` `50cc296700977b64c8c37ac0dbcb7e6250d1f302`, `--gskills skills`, unchanged `coverage/gbrain-skills.json`, all 3,008 rows, all four standard setups, `--parity 40`, `--replay`, and no model router (`$0` API spend). Archive `archive-lock-advice-v4` and `archive-lock-advice-v4-all-sets` (`--sets all`) under `bench/results/`.
+
+Require both 3-point wave gates (exit code `0` or `3`; report release bars separately), `40/40` canonical `scoreRow` parity (`0` mismatches, `0` errors) across all 12 setup tables, both receipts qualified, exit `0` from `bun bench/gate.ts bench/results/archive-lock-advice-v4 --sets-dir bench/results/archive-lock-advice-v4-all-sets` with all 16 cells passing against the unchanged `v4-gate-bridge-55` baseline (`<= 1.00`-point cumulative carry limit), and exit `0` from `bun bench/recount.ts`. Preserve the measured commit and update `test/bench/recount.test.ts` (`2,966` -> `2,978`) after archiving. If a cell fails, keep the failed run, and write a new amendment before changing any measured file.
