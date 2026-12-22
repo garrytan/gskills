@@ -258,17 +258,62 @@ describe('edited before or during a rollback', () => {
     keepsMine(m, withPatch({ ...m, src: source(m.root, 'skills-v2') }, "if (!globalThis.added && " + when + ") { " + (method === 'renameSync' ? ADD : "globalThis.added = true; fs.writeFileSync(from.slice(0, from.lastIndexOf('/')) + '/draft.md', 'my own skill')") + ' }', m.args, method));
   });
 
+  const hermes = (name) => {
+    const m = setup('hermes', name);
+    const home = path.join(m.env.HOME, 'my-hermes');
+    fs.mkdirSync(home);
+    return { ...m, settings: path.join(home, 'config.yaml'), env: { ...m.env, HERMES_HOME: home, GSKILLS_IGNORE_SYSTEM_HERMES_MANAGED: '1' } };
+  };
+  const keepsText = (m, r, text) => {
+    expect(r.status, r.out).toBe(0);
+    const left = holding(m.env, text);
+    expect(left.some((f) => f === m.settings || r.out.includes(f)), r.out).toBe(true);
+  };
+
   test('a Hermes hook setting changed while the rollback runs', () => {
-    const m = setup('hermes', 'hermes-during-rollback');
-    const config = path.join(m.env.HOME, '.hermes', 'config.yaml');
-    fs.mkdirSync(path.dirname(config));
-    m.env.GSKILLS_IGNORE_SYSTEM_HERMES_MANAGED = '1';
+    const m = hermes('hermes-during-rollback');
     const first = install(m.src, m.args, m.env);
     expect(first.status, first.out).toBe(0);
-    expect(fs.readFileSync(config, 'utf8')).toContain('timeout: 10');
-    const back = withPatch({ ...m, settings: config }, "if (!globalThis.edited && String(to).endsWith('install-journal.json') && JSON.parse(fs.readFileSync(to, 'utf8')).rollback_phase) { globalThis.edited = true; const f = process.env.SETTINGS; fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace('timeout: 10', 'timeout: 77')); }", ['--rollback']);
-    expect(back.status, back.out).toBe(0);
-    expect(holding(m.env, 'timeout: 77').some((f) => back.out.includes(f)), back.out).toBe(true);
+    expect(fs.readFileSync(m.settings, 'utf8')).toContain('timeout: 10');
+    keepsText(m, withPatch(m, "if (!globalThis.edited && String(to).endsWith('install-journal.json') && JSON.parse(fs.readFileSync(to, 'utf8')).rollback_phase) { globalThis.edited = true; const f = process.env.SETTINGS; fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace('timeout: 10', 'timeout: 77')); }", ['--rollback']), 'timeout: 77');
+  });
+
+  test('Hermes settings in a custom home, edited after a kill and then finished with --resume', () => {
+    const m = hermes('hermes-custom-home');
+    const killed = withPatch(m, "if (String(to) === process.env.SETTINGS) process.kill(process.pid, 'SIGKILL')", m.args);
+    expect(killed.status, killed.out).toBeNull();
+    fs.writeFileSync(m.settings, fs.readFileSync(m.settings, 'utf8').replace('timeout: 10', 'timeout: 77') + '\n# my own note\n');
+    const resumed = install(m.src, ['--resume'], m.env);
+    keepsText(m, resumed, 'timeout: 77');
+    keepsText(m, resumed, '# my own note');
+  });
+
+  test('Claude Code settings in a custom folder, rolled back with --force without naming that folder', () => {
+    const m = setup('claude-code', 'custom-claude-folder');
+    m.settings = path.join(m.env.HOME, 'my-claude', 'settings.json');
+    fs.mkdirSync(path.dirname(m.settings));
+    fs.writeFileSync(m.settings, '{ "theme": "dark" }\n');
+    const first = install(m.src, m.args, { ...m.env, CLAUDE_CONFIG_DIR: path.dirname(m.settings) });
+    expect(first.status, first.out).toBe(0);
+    edit(m.settings);
+    keepsText(m, install(m.src, ['--rollback', '--force'], m.env), 'my own setting');
+  });
+
+  test.each([['gemini', []], ['muse', ['--resolver-only']]])('%s: a very large number saved while the rollback runs', (harness, more) => {
+    const m = setup(harness, 'large-number-' + harness);
+    if (harness === 'muse') m.settings = path.join(m.env.XDG_CONFIG_HOME ?? path.join(m.env.HOME, '.config'), 'muse', 'settings.json');
+    fs.mkdirSync(path.dirname(m.settings), { recursive: true });
+    fs.writeFileSync(m.settings, '{ "mine": 1 }\n');
+    const first = install(m.src, [...m.args, ...more], m.env);
+    expect(first.status, first.out).toBe(0);
+    keepsText(m, withPatch(m, "if (!globalThis.edited && String(to).endsWith('install-journal.json') && JSON.parse(fs.readFileSync(to, 'utf8')).rollback_phase) { globalThis.edited = true; const f = process.env.SETTINGS; fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace(/\"mine\": 1/, '\"mine\": 12345678901234567891')); }", ['--rollback']), '12345678901234567891');
+  });
+
+  test('Claude Code settings saved just before the rollback replaces them', () => {
+    const m = setup('claude-code', 'settings-at-replacement');
+    const first = install(m.src, m.args, m.env);
+    expect(first.status, first.out).toBe(0);
+    keepsText(m, withPatch(m, "if (String(to).includes('.gskills-restore-') && String(to).endsWith('/settings.json')) { const f = process.env.SETTINGS; fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), description: 'my own setting' })); }", ['--rollback'], 'cpSync'), 'my own setting');
   });
 
   test('an update stops when a program keeps saving to a folder it replaces', () => {
