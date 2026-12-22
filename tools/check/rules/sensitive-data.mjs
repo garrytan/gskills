@@ -10,7 +10,7 @@ const RULES = [
   ...PRIVATE.map((r) => (r.kind === "home-path"
     ? { ...r, id: r.kind, ok: (m, line, index, g1) => r.ok(m, line, index, g1) || (g1 === "box" && m.startsWith("/home/") && line.slice(index + m.length).startsWith("/agent-data/")) }
     : { ...r, id: r.kind })),
-  { id: "secret", label: "a hard-coded secret value", re: /(?<![A-Za-z0-9])(?:api[_-]?key|secret|token|password|passwd|auth)(?:["']?\s*[:=]\s*["'][A-Za-z0-9+\/_=.-]{20,}["']|=[A-Za-z0-9+\/_=.-]{20,})/gi, ok: (m, line, index) => /(x{6,}|your[_-]|example|placeholder|dummy)/i.test(m) || !/\d/.test(m) || !/[a-z]/i.test(m.replace(/^[^:=]*[:=]/, "")) || /[(\[]/.test(line[index + m.length] ?? "") },
+  { id: "secret", label: "a hard-coded secret value", re: /(?<![A-Za-z0-9])(?:api[_-]?key|secret|token|password|passwd|auth)(?:["']?\s*[:=]\s*["'][A-Za-z0-9+\/_=.-]{20,}["']|=[A-Za-z0-9+\/_=.-]{20,})/gi, ok: (m, line, index) => /(x{6,}|your[_-]|example|placeholder|dummy)/i.test(m) || !/\d/.test(m) || !/[a-z]/i.test(m.replace(/^[^:=]*[:=]/, "")) || (!/["']$/.test(m) && /[(\[]/.test(line[index + m.length] ?? "")) },
   { id: "ip-address", label: "an IP address", re: /(?<![\w.])(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}(?![\w.])/g, ok: (m, line, index) => /^(127\.|0\.0\.0\.0$|255\.255\.255\.255$|192\.0\.2\.|198\.51\.100\.|203\.0\.113\.)/.test(m) || /\bv(?:ersion)?\s*$/i.test(line.slice(Math.max(0, index - 9), index)) },
 ];
 

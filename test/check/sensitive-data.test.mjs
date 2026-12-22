@@ -124,6 +124,8 @@ test("secrets with a prefixed name or no quotes are caught", () => {
     "SECRET=" + value,
     "export WEBHOOK_SECRET=" + value + " # local",
     "{\"db_password\": \"" + value + "\"}",
+    "const first = { WEBHOOK_SECRET:\"" + value + "\"[0] };",
+    "DB_PASSWORD=\"" + value + "\"(note)",
   ]) expect(run({ "docs/a.md": line + "\n" }, "sensitive-data").map((f) => f.rule)).toEqual(["sensitive-data/secret"]);
 });
 
