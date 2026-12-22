@@ -215,21 +215,21 @@ const asksToAcquire = (clause: string): boolean => {
 };
 // "a chair and a desk", "a chair and desk lamp": a listed or short plain name is one more thing to buy.
 const LISTED_RE = /^(?:an?|some|any|one|two|three|four|\d+|another|both|matching|new|used)\s(?!.*\b(?:this|these|those|please|about|of)\b)/i;
-const PLAIN_NAME_RE = /^(?!.*\b(?:my|our|this|that|these|those|it|i|we|you|me|us|please|is|are|was|were|has|have)\b)\S+(?:\s+\S+){0,2}\s*[?.!]*$/i;
+const PLAIN_NAME_RE = /^(?!.*\b(?:my|our|this|that|these|those|it|i|we|you|me|us|please|is|are|was|were|has|have)\b)\S+(?:\s+\S+){0,2}\s*$/i;
 // "desk for my office": one word and where it goes.
-const PLACED_NAME_RE = /^\S+\s+for\s+(?:my|our|the)\s+\S+\s*[?.!]*$/i;
+const PLACED_NAME_RE = /^\S+\s+for\s+(?:my|our|the)\s+\S+\s*$/i;
 const HELD_RE = /\bheldq*\d+x\b/;
 const isListedThing = (part: string): boolean =>
   !HELD_RE.test(part) && (LISTED_RE.test(part) || PLAIN_NAME_RE.test(part) || PLACED_NAME_RE.test(part));
 // "Are those gadgets plus the plan worth it?": the end of the price question itself.
 const VALUE_TAIL_RE = /\b(?:worth\s+(?:it|that|the)|overpriced|(?:fair|reasonable)\s+(?:price|deal))\b/i;
-/** "Should I buy a chair and weekly rollup of my notes": what follows "and" may be a request, not a second purchase. */
-const hasUnclearJoin = (clause: string): boolean => {
+/** "Should I buy a chair and weekly rollup of my notes": returns what follows "and" when it may be a request, not a second purchase. */
+const unclearJoin = (clause: string): string => {
   const own = ACQUIRE_FRAME_RE.exec(clause) ?? EMBEDDED_ACQUIRE_RE.exec(clause);
   const bought = own ? clause.slice(own.index + own[0].length) : clause;
   const join = /\s(?:and|then|but|so|also|plus|&)\s+(\S.*)$/is.exec(bought);
-  if (!join || isListedThing(join[1]!) || MONEY_RE.test(join[1]!) || VALUE_TAIL_RE.test(join[1]!)) return false;
-  return !isAboutPurchase(join[1]!, new Set(contentWords(bought.slice(0, join.index))));
+  if (!join || isListedThing(join[1]!) || MONEY_RE.test(join[1]!) || VALUE_TAIL_RE.test(join[1]!)) return '';
+  return isAboutPurchase(join[1]!, new Set(contentWords(bought.slice(0, join.index)))) ? '' : join[1]!;
 };
 // "Is that a fair price", "is it a good deal": what is bought was named earlier.
 const JUDGED_THAT_RE = /^(?:is|are|was|were)\s+(?:that|this|those|these)\s+(?:still\s+|really\s+|even\s+)?(?:an?|the|too|worth|good|fair|reasonable|overpriced)\b/i;
@@ -261,6 +261,10 @@ export function classifyTurnActWith(raw: string, lex: TurnActLexicon): TurnActRe
   let acquire = false;
   let openRequest = false;
   let unclear = false;
+  const keepUnclear = (purchase: string): void => {
+    const rest = unclearJoin(purchase);
+    if (rest) { unclear = true; kept.push(rest); }
+  };
   const purchases: string[] = [];
   const statements: string[] = [];
   const joined: string[] = [];
@@ -281,7 +285,7 @@ export function classifyTurnActWith(raw: string, lex: TurnActLexicon): TurnActRe
       strong ||= asksToAcquire(sentence);
       bought = sentence;
       purchases.push(sentence);
-      unclear ||= hasUnclearJoin(sentence);
+      keepUnclear(sentence);
       continue;
     }
     let choice = false;
@@ -303,7 +307,7 @@ export function classifyTurnActWith(raw: string, lex: TurnActLexicon): TurnActRe
         buying.add(partOf[i]!);
         bought = clause;
         purchases.push(clause);
-        unclear ||= hasUnclearJoin(clause);
+        keepUnclear(clause);
       } else {
         const choosing = CHOICE_LEAD_RE.test(clause);
         if (choosing) choice = true;
@@ -321,10 +325,10 @@ export function classifyTurnActWith(raw: string, lex: TurnActLexicon): TurnActRe
   if (acquire && !openRequest && statements.length) {
     openRequest = (subject.size > 0 || purchases.every(p => REASON_RE.test(p))) && statements.some(c => !isAboutPurchase(c, subject));
   }
+  const taskText = restore(work.join(' ; '));
+  if (acquire && (taskText || openRequest)) return { act: 'mixed', residual: restore(kept.join(' ; ')), taskText, weak: false };
   // A second part that is not clearly a purchase could be work, so keep the word-level check.
   if (unclear || (acquire && subject.size > 0 && !purchases.some(p => pointsBack(p) || JUDGED_THAT_RE.test(p))
     && joined.some(c => !isListedThing(c) && !HABIT_RE.test(c) && !isAboutPurchase(c, subject)))) return unsure;
-  const taskText = restore(work.join(' ; '));
-  if (acquire && (taskText || openRequest)) return { act: 'mixed', residual: restore(kept.join(' ; ')), taskText, weak: false };
   return { act: acquire ? 'acquire' : taskText ? 'task' : 'unknown', residual: raw, taskText, weak: acquire && !strong };
 }

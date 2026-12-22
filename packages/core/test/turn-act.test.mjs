@@ -481,7 +481,7 @@ test('red: a joined part that is not clearly a purchase keeps the word-level che
   const joined = [
     'weekly meeting rollup please', 'follow up on that meeting with the vendor team', 'is this job running too often?',
     'bulk import the customer spreadsheet into the database', 'you ran the same command twice and got the same error, stop retrying',
-    'the output got cut off halfway', 'eli5 this paper', 'fetch https://example.com/app',
+    'the output got cut off halfway', 'eli5 this paper', 'firecrawl https://example.com/app',
   ];
   for (const rest of joined) {
     for (const text of [`Should I buy a chair and ${rest}`, `Which laptop should I buy and ${rest}`, `Is $80 a fair price for a folding chair and ${rest}`]) {
@@ -495,6 +495,14 @@ test('red: a joined part that is not clearly a purchase keeps the word-level che
   ]) {
     assert.equal(core.classifyTurnAct(text).act, 'acquire', text);
   }
+});
+
+test('red: an unclear joined part does not cancel clear work beside it', async () => {
+  for (const text of ['I want to buy a microphone and a pair of headphones. Transcribe this recording.', 'I want to buy a microphone so I can record podcasts. Transcribe this recording.']) {
+    assert.equal(core.classifyTurnAct(text).act, 'mixed', text);
+    assert.ok((await ids('real', text)).includes('transcribe'), text);
+  }
+  assert.equal(core.classifyTurnAct('Should I buy a chair and weekly meeting rollup please? Transcribe this recording.').residual, 'weekly meeting rollup please? ; Transcribe this recording');
 });
 
 const JOINED = ['bulk import the customer spreadsheet into the database', 'system load check before I kick off the build', 'follow up on that meeting with the vendor team'];
