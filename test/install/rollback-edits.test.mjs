@@ -183,6 +183,25 @@ describe('edited before or during a rollback', () => {
     for (const mine of ['my own setting', 'my own instruction', 'my own model']) expect(holding(m.env, mine).some((f) => path.dirname(f) === path.dirname(m.settings) || back.out.includes(f)), mine + ': ' + back.out).toBe(true);
   });
 
+  test('two edits to one skill, each after another kill, both survive a rollback', () => {
+    const m = setup('claude-code', 'two-kills');
+    const first = install(m.src, m.args, m.env);
+    expect(first.status, first.out).toBe(0);
+    expect(gskills(['mine', 'autosave', 'off'], m.env).status).toBe(0);
+    m.src = source(m.root, 'skills-v2');
+    fs.mkdirSync(path.dirname(m.mine));
+    for (const [step, args, text] of [['claude-hooks', m.args, 'my first edit'], ['verify', ['--resume'], 'my second edit']]) {
+      const killed = withPatch(m, atStep(step, "process.kill(process.pid, 'SIGKILL')"), args);
+      expect(killed.status, killed.out).toBeNull();
+      fs.writeFileSync(m.mine, text);
+    }
+    const done = install(m.src, ['--resume'], m.env);
+    expect(done.status, done.out).toBe(0);
+    const back = install(m.src, ['--rollback', '--force'], m.env);
+    expect(back.status, back.out).toBe(0);
+    for (const text of ['my first edit', 'my second edit']) expect(holding(m.env, text), text + ': ' + back.out).not.toEqual([]);
+  });
+
   const updated = (harness, name) => {
     const m = setup(harness, name);
     for (const src of [m.src, source(m.root, 'skills-v2')]) {
