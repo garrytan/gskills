@@ -3,7 +3,7 @@
 `node tools/check/run.mjs` runs every public check over the repository. It needs Node 20 or newer and nothing else; GBrain is used when it is installed. The checks use only synthetic test data, and they run in CI on every pull request (see [check.yml](../../.github/workflows/check.yml)).
 
 ```sh
-node tools/check/run.mjs                    # every check; exits 1 and prints path:line for each finding
+node tools/check/run.mjs                    # every check; exits 1 on a blocking finding, and prints path:line for each finding
 node tools/check/run.mjs --list-rules       # what each check does
 node tools/check/run.mjs --only frontmatter # one check
 node tools/check/run.mjs --require-gbrain   # fail if GBrain's own validator can't run (CI does this)
@@ -41,6 +41,24 @@ bun test test/check                         # the checks' own unit tests
 | `install-profile` | No raw `install_profile ===` or `!==` comparisons in `lib/install/` or `lib/follow/` outside [lib/install/profile.mjs](../../lib/install/profile.mjs), keeping the three-profile model (`standalone`, `gbrain`, `remote`) centralized. |
 | `page-types` | Every `maintained_in: "gskills"` skill (skipping skills whose `coverage/gbrain-skills.json` entry has `disposition: "move"` and `maintained_in !== "gskills"`; their byte identity with upstream GBrain is checked separately by `coverage/identity.ts`) emits only the 20 canonical `gbrain-base-v2` user-authored `type:` values (never ad-hoc types or the 8 engine-only types), and every meeting-creating skill documents structured `attendees:` YAML wikilinks (`- "[[people/<slug>]]"`) with link-only body attendee lines. |
 | `provenance` | Validates every top-level `provenance/<slug>.json` ledger record against [provenance.v1.schema.json](../../docs/schemas/provenance.v1.schema.json), [runner/policy.json](../../runner/policy.json), and live single-snapshot content/closure/suite digests (fail-closed on stale digests, unavailable suites, missing `safety` task counts, secret shapes, invalid dates, or undeclared dynamic imports), and enforces unified frontmatter boundary hygiene ([lib/boundary-lint.mjs](../../lib/boundary-lint.mjs)) on unlocked skills. |
+
+## What blocks and what only reports
+
+A finding blocks (exit code 1) when shipping it could do harm that can't be taken back, such as a leaked secret, wider access or a false claim, or when it breaks something a skill needs to run. The findings below can be fixed in a later commit, so they print in full as `warning: path:line  check  message` and the run still exits 0:
+
+| Check | Only reports | Still blocks |
+|---|---|---|
+| `link-closure` | A broken link in a document outside `skills/`. | A broken link inside `skills/`. A missing script also fails `helper-closure` or `skill-local-refs`. |
+| `gfm-tables` | Every finding. | Nothing. |
+| `catalog` | A page that is out of date. | A missing page, or one that is wrong about which skills act unasked. |
+| `jobs` | A page that is out of date. | A missing page, or one that is wrong about saving, cost, what a job needs, acting unasked or the commands to run. |
+| `issue-form` | An out-of-date list of choices. | A missing form or any other difference, because the forms keep private text out of public issues. |
+| `frontmatter` | A description under 20 or over 1,024 characters, and repeated triggers. | Everything else. |
+| `composes` | `composes/depth`, `composes/children`, `composes/tokens` and `composes/duplication`. | Every other code. |
+| `provenance` | `DESCRIPTION_MULTILINE` and `WHEN_TO_USE_NEGATIVE`. | Every other code marked Error below. |
+| `mech-clean-room` | Too many triggers or tokens, extra or reordered headings, and the finite element wording. | A missing heading, a missing source record, a textbook author's name up front, scraped line references and licence problems. |
+
+With `--json`, these findings are in `warnings` with `"advisory": true`.
 
 ## What gskills will not ship
 
@@ -163,9 +181,9 @@ Every `provenance` diagnostic starts with a stable code (and invalid JSON or sec
 | `GSKILLS_CHECK_PROVENANCE_EVAL_STALE_INPUTS` | Error | `eval.suite_inputs_sha256` drifted from `manifest.json`, `composed-manifest.json`, `fixtures/**`, `stage-fixtures.mjs`, static repo grader imports, or explicit `inputs[]`. |
 | `GSKILLS_CHECK_PROVENANCE_GRADER_ENV_DRIFT` | Error / Warning | `eval.skill_sha256` or `eval.grader_tree_sha256` matches untracked local files or legacy raw `0o777` mode bits instead of git-tracked portable digests (Error), or untracked local files sit inside hashed skill/evals directories (Warning). |
 | `GSKILLS_CHECK_PROVENANCE_LOCKED_REGISTRY` | Error | `coverage/gbrain-skills.json` is missing, symlinked, or invalid when resolving locked upstream skills. |
-| `GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE` | Error | An unlocked skill's `description:` uses a YAML block scalar or multi-line value instead of a single-line YAML scalar. |
+| `GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE` | Warning | An unlocked skill's `description:` uses a YAML block scalar or multi-line value instead of a single-line YAML scalar. |
 | `GSKILLS_CHECK_PROVENANCE_WHEN_TO_USE_SHAPE` | Error | An unlocked skill's `when_to_use:` is empty, non-scalar, or uses a multi-line YAML value. |
-| `GSKILLS_CHECK_PROVENANCE_WHEN_TO_USE_NEGATIVE` | Error | An unlocked skill's `when_to_use:` contains a negative exclusion clause (move exclusions into `provenance/<slug>.json` `do_not_use_when[]` and `routing-eval.jsonl`). |
+| `GSKILLS_CHECK_PROVENANCE_WHEN_TO_USE_NEGATIVE` | Warning | An unlocked skill's `when_to_use:` contains a negative exclusion clause (move exclusions into `provenance/<slug>.json` `do_not_use_when[]` and `routing-eval.jsonl`). |
 | `GSKILLS_CHECK_PROVENANCE_MECE_CATCHALL` | Warning | An unlocked skill's `description:` or `when_to_use:` uses a vague catch-all phrase (for example `anything else` or `general purpose`). |
 | `GSKILLS_CHECK_PROVENANCE_MISSING` | Warning | A skill has no `provenance/<slug>.json` record yet (suppressed in default stderr summary; visible with `--warnings all` or `--json`). |
 
@@ -173,9 +191,9 @@ Every `provenance` diagnostic starts with a stable code (and invalid JSON or sec
 
 `node tools/check/run.mjs` supports `--warnings summary|all|off` (default `summary`):
 
-- Default `summary` keeps stdout completely empty when checks pass and suppresses noisy backfill warnings (`GSKILLS_CHECK_PROVENANCE_MISSING`) in stderr while still reporting actionable warnings.
+- Default `summary` keeps stdout completely empty when checks pass and suppresses noisy backfill warnings (`GSKILLS_CHECK_PROVENANCE_MISSING`) in stderr while still reporting actionable warnings. Findings that [only report](#what-blocks-and-what-only-reports) print in full.
 - `--warnings all` prints every non-blocking warning to stderr; `--warnings off` hides warnings in text mode while keeping them in `--json`.
-- Exit codes: `0` (no errors), `1` (one or more findings), `2` (CLI usage error `GSKILLS_CHECK_CLI_USAGE` or invalid [allow.json](allow.json) `GSKILLS_CHECK_ALLOW_INVALID`, emitted as structured JSON under `--json`).
+- Exit codes: `0` (nothing blocks), `1` (one or more blocking findings), `2` (CLI usage error `GSKILLS_CHECK_CLI_USAGE` or invalid [allow.json](allow.json) `GSKILLS_CHECK_ALLOW_INVALID`, emitted as structured JSON under `--json`).
 
 ## Confirmed exceptions
 

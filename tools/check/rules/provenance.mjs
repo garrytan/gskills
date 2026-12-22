@@ -15,10 +15,12 @@ import {
   readAndValidateProvenanceFile,
   statRegularNoFollow,
 } from '../../provenance/lib.mjs';
-import { finding, parseFrontmatter, skillDirs } from '../lib.mjs';
+import { advise, finding, parseFrontmatter, skillDirs } from '../lib.mjs';
 
 export const id = 'provenance';
 export const description = 'validates provenance/<slug>.json records, enforces single-line SKILL.md descriptions and when_to_use boundaries (skipping locked upstream GBrain skills), and verifies eval digest freshness fail-closed';
+
+const TEXT_STYLE = new Set([PROVENANCE_CODES.DESCRIPTION_MULTILINE, PROVENANCE_CODES.WHEN_TO_USE_NEGATIVE]);
 
 function loadLockedRegistryFailClosed(ctx, out) {
   const rel = 'coverage/gbrain-skills.json';
@@ -246,6 +248,8 @@ export function run(ctx) {
             fix: bf.fix,
             suppressed_by_default: false,
           });
+        } else if (TEXT_STYLE.has(bf.code)) {
+          advise(ctx, { ...finding(id, skillRel, bf.line, msg), code: bf.code, fix: bf.fix });
         } else {
           out.push({
             ...finding(id, skillRel, bf.line, msg),

@@ -1,8 +1,8 @@
-import { finding } from "../lib.mjs";
+import { advise, finding } from "../lib.mjs";
 import { lockedUpstreamSkills } from "./page-types.mjs";
 
 export const id = "gfm-tables";
-export const description = "GFM tables in maintained skill Markdown files have matching header, delimiter, and body column counts and no unescaped pipe characters inside inline code spans";
+export const description = "GFM tables in maintained skill Markdown files have matching header, delimiter, and body column counts and no unescaped pipe characters inside inline code spans (reported without blocking)";
 
 const HTML_TYPE1_START_RE = /^ {0,3}<(?:pre|script|style|textarea)(?:[\s>]|$)/i;
 const HTML_TYPE1_END_RE = /<\/(?:pre|script|style|textarea)>/i;
@@ -305,7 +305,6 @@ export function checkMarkdownTables(text) {
 
 export function run(ctx) {
   const locked = lockedUpstreamSkills(ctx);
-  const out = [];
   for (const rel of ctx.files) {
     if (!rel.startsWith("skills/") || !/\.mdx?$/i.test(rel)) continue;
     if (/^skills\/[^/]+\/evals\//.test(rel)) continue;
@@ -314,8 +313,8 @@ export function run(ctx) {
     const raw = ctx.text(rel);
     if (raw == null) continue;
     for (const issue of checkMarkdownTables(raw)) {
-      out.push(finding(id, rel, issue.line, issue.message));
+      advise(ctx, finding(id, rel, issue.line, issue.message));
     }
   }
-  return out;
+  return [];
 }

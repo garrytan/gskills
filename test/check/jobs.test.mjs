@@ -1,7 +1,7 @@
 import { test, expect } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { run, skill } from "./_import.mjs";
+import { run, skill, warnings } from "./_import.mjs";
 import { renderCatalog } from "../../tools/catalog/build.mjs";
 import { renderJobs, INSTALL, UPGRADE, EXTRACTION_OFF, CONNECTOR_OFF } from "../../tools/jobs/build.mjs";
 
@@ -161,12 +161,12 @@ test("a skill that writes through a gbrain command needs the job to say when it 
   expect(section(render(cli("# Cu\n\nRun `gbrain search mail` and `gbrain loops done 7`.\n")).markdown, "Catch up")).toContain("**Saves to your brain:** no.");
 });
 
-test("a missing, stale or hand-edited docs/jobs.md fails the check, and the generated one passes", () => {
+test("a missing, stale or hand-edited docs/jobs.md is caught by the check, and the generated one passes", () => {
   expect(run(BASE, "jobs").map((f) => f.message)).toEqual(["docs/jobs.md is missing; run: node tools/jobs/build.mjs"]);
   const good = render(BASE).markdown;
   expect(run({ ...BASE, "docs/jobs.md": good }, "jobs")).toEqual([]);
   const added = good.replace("## The jobs\n", "## The jobs\n\n### Draft a refund\n\nComing soon.\n");
-  const f = run({ ...BASE, "docs/jobs.md": added }, "jobs");
+  const f = warnings({ ...BASE, "docs/jobs.md": added }, "jobs");
   expect(f).toHaveLength(1);
   expect(f[0].message).toContain("does not match the tree");
   const removed = { ...BASE, "docs/jobs.md": good };
@@ -226,12 +226,13 @@ test("standalone opt_in_only jobs document opt-in install instead of claiming de
 test("the repository's docs/jobs.md matches its tree and links only skills that ship", async () => {
   const { check } = await import("../../tools/check/run.mjs");
   const root = new URL("../..", import.meta.url).pathname;
-  expect(check(root, { only: ["jobs"] }).findings).toEqual([]);
+  const result = check(root, { only: ["jobs"] });
+  expect(result.findings).toEqual([]);
   const sets = JSON.parse(readFileSync(root + "sets.json", "utf8")).sets;
   const shipped = new Set(Object.values(sets).flatMap((s) => s.skills));
   const linked = [...readFileSync(root + "docs/jobs.md", "utf8").matchAll(/\]\(\.\.\/skills\/([^/]+)\/SKILL\.md\)/g)].map((m) => m[1]);
   expect(linked.length).toBeGreaterThan(0);
   for (const name of linked) expect(shipped.has(name)).toBe(true);
   const cli = spawnSync(process.execPath, [root + "tools/jobs/build.mjs", "--check"], { encoding: "utf8" });
-  expect(cli.status).toBe(0);
+  expect(cli.status).toBe(result.warnings.length ? 1 : 0);
 });
