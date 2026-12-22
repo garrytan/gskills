@@ -171,6 +171,10 @@ const REAL_KEPT = [
   ['control', 'I need a slide deck about buying used cars.', 'slide-deck'],
   ['control', "I'd like a slide deck about the best camera to buy.", 'slide-deck'],
   ['control', "I'm working on a slide deck so we can decide what to buy.", 'slide-deck'],
+  ['control', 'I need a slide deck to help us decide which software to buy.', 'slide-deck'],
+  ['control', 'I need a summary of the meeting transcript where we discussed which laptops to buy.', 'meeting-ingestion'],
+  ['control', 'I need a spreadsheet listing the parts to buy for the PCB.', 'spreadsheet-author'],
+  ['control', 'Where is the slide deck about why we want to buy a server?', 'slide-deck'],
   ['control', 'Is there a skill for a spreadsheet to decide which laptop to buy?', 'spreadsheet-author'],
   ['control', 'Can you check which parts I need to buy for this PCB design?', 'hardware-supply-chain'],
   ['control', 'Should I buy a PDF editor? My scanned PDF needs to be converted into searchable text.', 'pdf-ingest'],
@@ -227,6 +231,9 @@ test('control: shopping stays shopping when it is phrased as a check or adds a r
     'Can you check if I should buy a folding chair with hinge clearance?',
     'I want to buy a camera. My only requirement is a full-frame CMOS image sensor.',
     'I want to buy a microphone so I can transcribe my meetings.',
+    'I want to buy a microphone, so I can transcribe my meetings.',
+    'I want to buy a camera for about $500 with a full-frame CMOS image sensor.',
+    'I am working on a film and need to buy a camera with a full-frame CMOS image sensor.',
   ]) assert.deepEqual(await ids('real', message), [], message);
 });
 test('control: an unsure follow-up still reads the previous message', async () => {
@@ -429,7 +436,7 @@ test('red: a purchase counts only when the clause itself asks for it', () => {
     'The output got cut off so I can decide whether to buy a server',
   ]) assert.notEqual(act(work), 'acquire', work);
   for (const purchase of [
-    'For my camping trip I want to buy a folding chair', 'Recommend a folding chair to buy', 'I need advice about the best folding chair to buy', "I'm thinking about buying a folding chair",
+    'For my camping trip I want to buy a folding chair', 'Recommend a folding chair to buy', 'Can you help me pick out a folding chair to purchase?', 'What is the best folding chair to buy for camping?', 'I need advice about the best folding chair to buy', "I'm thinking about buying a folding chair",
     'I found a folding chair with a stiff hinge and I want to buy it', 'Which folding chair is worth buying?', 'Is it a good idea to buy a folding chair?',
   ]) assert.equal(act(purchase), 'acquire', purchase);
 });

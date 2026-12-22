@@ -30,15 +30,19 @@ const ACQUIRE_FRAME_RE = new RegExp(
   '(?:'
   + `^${POLITE}(?:${ACQUIRE_BASE})\\b(?!-)`
   + `|\\b(?:should\\s+(?:i|we)|can\\s+(?:i|we)|could\\s+(?:i|we)|do\\s+(?:i|we)|would\\s+you|i'll|we'll)\\s+(?:just\\s+)?(?:${ACQUIRE_BASE})\\b(?!-)`
-  + `|\\b(?:i'm|we're|(?:i|we)\\s+am|we\\s+are|worth|thinking\\s+(?:about|of)|consider(?:ing)?)\\s+(?:${ACQUIRE_ING})\\b`
+  + `|(?:^|\\b(?:i'm|we're|i\\s+am|we\\s+are|i\\s+was|(?:i|we)\\s+have\\s+been|(?:i|we)'ve\\s+been)\\s+)(?:(?:just|really|still|also|seriously)\\s+)*(?:(?:thinking\\s+(?:about|of)|considering)\\s+)?(?:${ACQUIRE_ING})\\b`
+  + `|^${POLITE}(?:is|are|would|do|does|which|what|any)\\b[^.?!;]*\\bworth\\s+(?:${ACQUIRE_ING})\\b`
   + `|\\b(?:good|great|best|decent|nice|cheap|cheapest|better)\\s+(?!(?:way|method|approach|time|place)\\b)[^.?!;]{0,60}\\s+to\\s+(?:get|grab|pick\\s+up)(?=\\s*(?:$|[?.,!]|(?:for|under|at|in|if|as|or|around|below)\\b|(?:right\\s+)?now\\b|this\\s+(?:week|weekend|month|year|season|spring|summer|fall|winter)\\b))`
   + `|\\bin\\s+the\\s+market\\s+for\\b`
   + ')', 'i');
 // These also turn up inside work: "notes from the meeting about buying a server", "a guide on where to buy one".
 const EMBEDDED_ACQUIRE_RE = new RegExp(
-  `\\b(?:to|or|and|just)\\s+(?:${ACQUIRE_BASE})\\b(?!-)|\\b(?:am|are|before|about|of|versus|vs\\.?|than|into)\\s+(?:${ACQUIRE_ING})\\b`, 'i');
+  `\\b(?:to|or|and|just)\\s+(?:${ACQUIRE_BASE})\\b(?!-)|\\b(?:am|are|before|about|of|versus|vs\\.?|than|into|worth|consider(?:ing)?)\\s+(?:${ACQUIRE_ING})\\b`, 'i');
 const WANTS_TO_RE = new RegExp(`\\b(?:i|we)(?:'d|'m|'re|\\s+would|\\s+am|\\s+are|\\s+have|'ve)?\\s+(?:(?:really|just|also|still|been|finally)\\s+)*${WANT}\\s+$`, 'i');
 const DECIDED_RE = /\b(?:decided|agreed|chose|voted|planned|asked|told|said|forgot|failed)\s+$/i;
+const QUESTION_TAIL_RE = /\b(?:(?:which|what|where|how|whether|when|if)(?!\s+(?:is|are|was|were|does|did)\b)|(?:the\s+)?best)(?:\s+(?!(?:about|on|of|with|listing|saying|which|what|where|how|whether|when|if|best)\b)[\w'.-]+){0,7}\s*$/i;
+const SUBORDINATE_RE = /\b(?:why|that|which|what|where|because|if|whether|when|how|who)\s*$/i;
+const CHOOSER_LEAD_RE = new RegExp(`^${POLITE}(?:(?:can|could|would|will)\\s+you\\s+(?:please\\s+)?)?(?:help\\s+(?:me|us)\\s+(?:to\\s+)?)?(?:recommend|suggest|find|show|give|tell|list|pick|choose|looking\\s+for|(?:i'm|we're)\\s+looking\\s+for|any|good|best|what|which|is\\s+there|are\\s+there|is\\s+it)\\b`, 'i');
 // "a camera to buy", "want to buy it": what is bought came earlier in the clause.
 const NO_OBJECT_RE = /^\s*(?:$|[?.,!)]|(?:it|one|them|for|under|below|around|at|in|if|as|or|from|on|online|now|right|today|next|instead)\b|(?:this|that|these|those|used|new|refurbished|second-?hand)(?=\s*(?:$|[?.,!)]|(?:for|under|below|around|at|in|if|as|or|from|on|online|now|instead)\b)))/i;
 
@@ -85,8 +89,8 @@ function splitJoined(sentence: string, taskVerbs: RegExp): string[] {
     const rest = sentence.slice(m.index + m[0].length, m.index + m[0].length + 80);
     const comma = m[1]!.startsWith(',');
     // "The digest is useless so I can decide whether to buy one": what follows "so I can" is the reason, not the request.
-    const reason = /\bso\s+$/i.test(m[0]) && /^(?:that\s+)?(?:i|we)\s+can(?:'t|not)?\b/i.test(rest)
-      && !asksToAcquire(sentence.slice(from, m.index));
+    const reason = /\bso\s+$/i.test(m[0]) && /^(?:that\s+)?(?:i|we)\s+can(?:'t|not)?\b/i.test(rest);
+    if (reason && asksToAcquire(sentence.slice(from, m.index))) continue;
     if (!reason && !PLAIN_VERB_RE.test(rest) && !(taskVerbs.test(rest) && (comma || !PRODUCT_WORD_RE.test(rest)))
       && (!comma || LIST_ITEM_RE.test(rest) || !/^(?:\S+\s+){3}\S/.test(rest))) continue;
     parts.push(sentence.slice(from, m.index));
@@ -108,9 +112,9 @@ const SHOULD_WORK_RE = new RegExp(`\\bshould\\s+(?:i|we)\\s+(?!(?:${NOT_MAKING}|
 // "Give me a checklist" asks for work; "give me a recommendation" asks for help choosing.
 const DELIVERABLE_RE = new RegExp(`^${POLITE}(?:(?:can|could)\\s+you\\s+)?(?:give|show|send)\\s+(?:me|us)\\s+(?:an?|the|some|my|our)\\s+(?!(?:[a-z-]+\\s+){0,2}(?:recommendations?|suggestions?|opinions?|ideas?|advice|prices?|quotes?|picks?|options?|alternatives?|deals?|models?|brands?)\\b)`, 'i');
 // "I'd like a deck about the best camera to buy" wants the deck. "I need advice about ..." is help choosing.
-const WANTED_WORK_RE = /^(?:i|we)(?:'d|\s+would)?\s+(?:(?:really|just|also|still)\s+)?(?:need|want|like)\s+(?!(?:[a-z-]+\s+){0,2}(?:advice|help|opinions?|recommendations?|suggestions?|information|info|ideas?|tips?|guidance)\b)[^.?!;]{1,60}?\s(?:about|comparing|explaining|showing|covering|(?:to|that)\s+(?:decides?|compares?|explains?|tracks?))\b/i;
+const WANTED_WORK_RE = /^(?:i|we)(?:'d|\s+would)?\s+(?:(?:really|just|also|still)\s+)?(?:need|want|like)\s+(?!to\s|(?:[a-z-]+\s+){0,2}(?:advice|help|opinions?|recommendations?|suggestions?|information|info|ideas?|tips?|guidance)\b)[^.?!;]{1,60}?\s(?:about(?!\s+[$\u00a3\u20ac\d])|comparing|explaining|showing|covering|(?:to|that)\s+(?:decides?|compares?|explains?|tracks?))\b/i;
 // "I'm working on a deck about the best camera to buy", "is there a skill for ...".
-const DOING_WORK_RE = /^(?:(?:i'm|i\s+am|we're|we\s+are)\s+)?(?:working\s+on|making|writing|building|preparing|drafting|creating|designing|editing)\s|\bskills?\s+(?:for|to|that|which)\b/i;
+const DOING_WORK_RE = /^(?!.*\band\s+(?:(?:i|we)\s+)?(?:need|want|have)\s+to\s+(?:buy|purchase|order)\b)(?:(?:i'm|i\s+am|we're|we\s+are)\s+)?(?:working\s+on|making|writing|building|preparing|drafting|creating|designing|editing)\s|\bskills?\s+(?:for|to|that|which)\b/i;
 const TELL_HOW_RE = /\b(?:tell|show)\s+(?:me|us)\s+(?:how|where|when)\s+to\s+(?!buy\b|purchase\b|order\b|shop\b|get\b|find\b)/i;
 
 // "Check where to buy a lens" is shopping; "check the lens drawing" is work.
@@ -182,9 +186,13 @@ const asksToAcquire = (clause: string): boolean => {
   if (!m) return false;
   const before = clause.slice(0, m.index + (/^to\b/i.test(m[0]) ? 3 : 0));
   if (DECIDED_RE.test(before.replace(/to\s$/i, ''))) return false;
-  if (!contentWords(before).length) return true;
-  const noObject = NO_OBJECT_RE.test(clause.slice(m.index + m[0].length));
-  return WANTS_TO_RE.test(`${before.trimEnd()} `) ? !noObject || /\b(?:it|one|them|this|that)\b/i.test(clause.slice(m.index)) : noObject;
+  // "which lens to buy" and "the best lens to buy" carry their own object, so look at what comes before them.
+  const question = QUESTION_TAIL_RE.exec(before);
+  if (!contentWords(question ? before.slice(0, question.index) : before).length) return true;
+  const after = clause.slice(m.index + m[0].length);
+  const wants = WANTS_TO_RE.exec(`${before.trimEnd()} `);
+  if (wants) return !SUBORDINATE_RE.test(before.slice(0, wants.index)) && (!NO_OBJECT_RE.test(after) || /^\s*(?:it|one|them|this|that)\b/i.test(after));
+  return !question && NO_OBJECT_RE.test(after) && CHOOSER_LEAD_RE.test(clause);
 };
 const isPriceChoice = (question: string): boolean =>
   question.endsWith('?') && MONEY_RE.test(question) && CHOICE_RE.test(question) && !RATE_RE.test(question);
