@@ -2,7 +2,7 @@ import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { bun, gskills, install, jsonError, makeEnv as makeBareEnv, makeLinkedEnv as makeEnv, makeSource, REPO, run, shimBin, testDir, whichReal } from './helpers.mjs';
+import { bun, gskills, install, jsonError, makeEnv as makeBareEnv, makeLinkedEnv as makeEnv, makeSource, readJson, REPO, run, shimBin, testDir, whichReal } from './helpers.mjs';
 
 setDefaultTimeout(600_000);
 
@@ -17,6 +17,7 @@ function interrupted(src, args, env, step, at) {
 
 // The files in the user's home that still hold this text.
 const holding = (env, text) => run('grep', ['-rlF', text, env.HOME], env).stdout.split('\n').filter((f) => f && !f.endsWith('install-journal.json'));
+const named = (r, copy) => r.out.split('\n').some((l) => l.startsWith('Kept a copy of ') && copy.startsWith(l.split(': ').at(-1) + '/'));
 const keptFolders = (env) => fs.readdirSync(env.HOME).filter((n) => n.startsWith('gskills-kept-'));
 
 function stoppedUpdate(name, step, at, args = []) {
@@ -48,6 +49,7 @@ describe('what the user changed after an update was killed is never lost', () =>
       'Codex settings': path.join(env.HOME, '.codex', 'config.toml'),
       'Claude Code settings': path.join(env.HOME, '.claude', 'settings.json'),
     };
+    if (step === 'skills') fs.symlinkSync('skills/my-own', path.join(home, 'my-own'));
     const mark = (what) => 'my change to ' + what;
     for (const [what, f] of Object.entries(files)) {
       fs.mkdirSync(path.dirname(f), { recursive: true });
@@ -65,7 +67,7 @@ describe('what the user changed after an update was killed is never lost', () =>
     for (const [what, f] of Object.entries(files)) {
       const left = holding(env, mark(what));
       expect(left, what + ' after the rollback').not.toEqual([]);
-      if (!left.includes(f)) expect(left.some((copy) => back.out.includes(copy)), what + ' is named: ' + back.out).toBe(true);
+      if (!left.includes(f)) expect(left.some((copy) => back.out.includes(copy) || named(back, copy)), what + ' is named: ' + back.out).toBe(true);
     }
   });
 
@@ -95,28 +97,32 @@ describe('what the user changed after an update was killed is never lost', () =>
   });
 });
 
-describe('settings edited before a rollback', () => {
+describe('edited before or during a rollback', () => {
   const file = { 'claude-code': '.claude/settings.json', gemini: '.gemini/settings.json' };
-  const patched = "import fs from 'node:fs';\nimport { syncBuiltinESMExports } from 'node:module';\nconst rename = fs.renameSync;\nfs.renameSync = (from, to) => { rename(from, to); AFTER };\nsyncBuiltinESMExports();\n";
-  const withPatch = (m, after, args) => {
+  const patched = "import fs from 'node:fs';\nimport { syncBuiltinESMExports } from 'node:module';\nconst real = fs.METHOD;\nfs.METHOD = (from, to, ...rest) => { real(from, to, ...rest); AFTER };\nsyncBuiltinESMExports();\n";
+  const withPatch = (m, after, args, method = 'renameSync') => {
     const preload = path.join(path.dirname(m.src), 'patch.mjs');
-    fs.writeFileSync(preload, patched.replace('AFTER', after));
-    return run(whichReal('node'), ['--import', pathToFileURL(preload).href, path.join(m.src, 'install.mjs'), ...args], { ...m.env, SETTINGS: m.settings });
+    fs.writeFileSync(preload, patched.replaceAll('METHOD', method).replace('AFTER', after));
+    return run(whichReal('node'), ['--import', pathToFileURL(preload).href, path.join(m.src, 'install.mjs'), ...args], { ...m.env, SETTINGS: m.settings, MINE: m.mine });
+  };
+  const source = (root, fixture) => {
+    const src = makeSource(root, fixture);
+    fs.writeFileSync(path.join(src, 'brain-modes.json'), JSON.stringify({ skills: Object.fromEntries(fs.readdirSync(path.join(src, 'skills')).map((n) => [n, { brain_mode: 'none' }])) }));
+    return src;
   };
   const setup = (harness, name) => {
     const root = testDir(name);
-    const src = makeSource(root, 'skills-v1');
-    fs.writeFileSync(path.join(src, 'brain-modes.json'), JSON.stringify({ skills: Object.fromEntries(V1.map((n) => [n, { brain_mode: 'none' }])) }));
-    const claude = 'exec ' + JSON.stringify(bun()) + ' ' + JSON.stringify(path.join(REPO, 'test', 'install', 'stand-ins', 'claude.mjs')) + ' "$@"';
-    const bin = shimBin(root, { claude, gemini: '[ "$1" = --version ] && echo 0.68.0; exit 0' });
+    const src = source(root, 'skills-v1');
+    const [claude, grok] = ['claude.mjs', 'grok.mjs'].map((f) => 'exec ' + JSON.stringify(bun()) + ' ' + JSON.stringify(path.join(REPO, 'test', 'install', 'stand-ins', f)) + ' "$@"');
+    const bin = shimBin(root, { claude, grok, gemini: '[ "$1" = --version ] && echo 0.68.0; exit 0' });
     const env = makeBareEnv(root, { PATH: bin + ':' + path.dirname(bun()) + ':/usr/bin:/bin' });
-    const settings = path.join(env.HOME, file[harness]);
+    const settings = path.join(env.HOME, file[harness] ?? 'unused/settings.json');
     fs.mkdirSync(path.dirname(settings), { recursive: true });
     fs.writeFileSync(settings, '{ "theme": "dark" }\n');
-    return { src, env, settings, args: ['--yes', '--standalone', '--no-schedule', '--no-auto-update', '--harness', harness] };
+    return { root, src, env, settings, mine: path.join(env.HOME, '.gskills', 'skills', 'my-own', 'SKILL.md'), args: ['--yes', '--standalone', '--no-schedule', '--no-auto-update', '--harness', harness] };
   };
   const edit = (settings) => fs.writeFileSync(settings, JSON.stringify({ ...JSON.parse(fs.readFileSync(settings, 'utf8')), description: 'my own setting' }, null, 2) + '\n');
-  const named = (env, r) => holding(env, 'my own setting').filter((f) => r.out.includes(f));
+  const namedSetting = (env, r) => holding(env, 'my own setting').filter((f) => r.out.includes(f));
 
   test.each(Object.keys(file))('%s: edited after the install was killed at its first settings write, then finished', (harness) => {
     const m = setup(harness, 'settings-crash-' + harness);
@@ -127,7 +133,7 @@ describe('settings edited before a rollback', () => {
     expect(resumed.status, resumed.out).toBe(0);
     const back = install(m.src, ['--rollback', '--json'], m.env);
     expect(back.status, back.out).toBe(0);
-    expect(named(m.env, back), back.out).not.toEqual([]);
+    expect(namedSetting(m.env, back), back.out).not.toEqual([]);
   });
 
   test.each(Object.keys(file))('%s: edited after a finished install, then rolled back with --force', (harness) => {
@@ -137,7 +143,7 @@ describe('settings edited before a rollback', () => {
     edit(m.settings);
     const back = install(m.src, ['--rollback', '--force'], m.env);
     expect(back.status, back.out).toBe(0);
-    expect(named(m.env, back), back.out).not.toEqual([]);
+    expect(namedSetting(m.env, back), back.out).not.toEqual([]);
   });
 
   test.each(Object.keys(file))('%s: edited while the rollback runs', (harness) => {
@@ -146,6 +152,73 @@ describe('settings edited before a rollback', () => {
     expect(done.status, done.out).toBe(0);
     const back = withPatch(m, "if (String(to).endsWith('install-journal.json') && !globalThis.edited && JSON.parse(fs.readFileSync(to, 'utf8')).rollback_phase) { globalThis.edited = true; const f = process.env.SETTINGS; fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), description: 'my own setting' }, null, 2) + '\\n'); }", ['--rollback']);
     expect(back.status, back.out).toBe(0);
-    if (!fs.readFileSync(m.settings, 'utf8').includes('my own setting')) expect(named(m.env, back), back.out).not.toEqual([]);
+    if (!fs.readFileSync(m.settings, 'utf8').includes('my own setting')) expect(namedSetting(m.env, back), back.out).not.toEqual([]);
+  });
+
+  const ADD = "globalThis.added = true; fs.mkdirSync(process.env.MINE.replace('SKILL.md', ''), { recursive: true }); fs.writeFileSync(process.env.MINE, 'my own skill')";
+  const keepsMine = (m, back) => {
+    expect(back.status, back.out).toBe(0);
+    const left = holding(m.env, 'my own skill');
+    expect(left, back.out).not.toEqual([]);
+    expect(left.some((f) => f === m.mine || named(back, f)), back.out).toBe(true);
+  };
+
+  const atStep = (step, act) => "if (!globalThis.added && String(to).endsWith('install-journal.json') && JSON.parse(fs.readFileSync(to, 'utf8')).current_step === '" + step + "') { " + act + ' }';
+  test.each(['an install', 'a killed install that is being finished'])('a skill and a setting added during %s, with autosave off', (which) => {
+    const m = setup('claude-code', 'added-during-install');
+    const first = install(m.src, m.args, m.env);
+    expect(first.status, first.out).toBe(0);
+    expect(gskills(['mine', 'autosave', 'off'], m.env).status).toBe(0);
+    m.src = source(m.root, 'skills-v2');
+    if (which !== 'an install') {
+      const killed = withPatch(m, atStep('claude-hooks', "process.kill(process.pid, 'SIGKILL')"), m.args);
+      expect(killed.status, killed.out).toBeNull();
+    }
+    const done = withPatch(m, atStep('verify', ADD + "; const f = process.env.SETTINGS; fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), description: 'my own setting' }))"), which === 'an install' ? m.args : ['--resume']);
+    expect(done.status, done.out).toBe(0);
+    expect(fs.existsSync(m.mine)).toBe(true);
+    let back = install(m.src, ['--rollback'], m.env);
+    if (back.status !== 0) back = install(m.src, ['--rollback', '--force'], m.env);
+    keepsMine(m, back);
+    expect(holding(m.env, 'my own setting').some((f) => f === m.settings || back.out.includes(f)), back.out).toBe(true);
+  });
+
+  const updated = (harness, name) => {
+    const m = setup(harness, name);
+    for (const src of [m.src, source(m.root, 'skills-v2')]) {
+      const done = install(src, m.args, m.env);
+      expect(done.status, done.out).toBe(0);
+      m.src = src;
+    }
+    return m;
+  };
+
+  test('a finished update without any change leaves no copies when rolled back', () => {
+    const m = updated('claude-code', 'nothing-changed');
+    const back = install(m.src, ['--rollback'], m.env);
+    expect(back.status, back.out).toBe(0);
+    expect(keptFolders(m.env)).toEqual([]);
+  });
+
+  test('a skill of many files is one entry in the list of copies', () => {
+    const m = updated('claude-code', 'many-files');
+    fs.mkdirSync(path.join(path.dirname(m.mine), 'node_modules'), { recursive: true });
+    for (let i = 0; i < 200; i++) fs.writeFileSync(path.join(path.dirname(m.mine), 'node_modules', i + '.js'), 'my file ' + i);
+    const back = install(m.src, ['--rollback', '--force', '--json'], m.env);
+    expect(back.status, back.out).toBe(0);
+    const { kept } = JSON.parse(back.stdout);
+    expect(kept.map((k) => k.path)).toEqual([path.dirname(m.mine)]);
+    expect(fs.readdirSync(path.join(kept[0].copy, 'node_modules')).length).toBe(200);
+  });
+
+  test('a skill added while the rollback reads the backup', () => {
+    const m = updated('claude-code', 'skill-during-restore');
+    keepsMine(m, withPatch(m, "if (String(to).includes('.gskills-restore-') && String(to).endsWith('/skills')) { " + ADD + ' }', ['--rollback'], 'cpSync'));
+  });
+
+  test('a skill added to the copy Grok loads while the rollback runs', () => {
+    const m = updated('grok', 'grok-during-rollback');
+    m.mine = path.join(readJson(path.join(m.env.HOME, '.gskills', 'state.json')).harnesses.grok.installed_path, 'skills', 'my-own', 'SKILL.md');
+    keepsMine(m, withPatch(m, "if (!globalThis.added && String(to).endsWith('install-journal.json') && JSON.parse(fs.readFileSync(to, 'utf8')).rollback_phase) { " + ADD + ' }', ['--rollback']));
   });
 });
