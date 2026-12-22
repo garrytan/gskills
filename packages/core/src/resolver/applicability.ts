@@ -15,6 +15,7 @@ import { appendDailyLog } from './daily-log.js';
 import { formatCliPrefix, ResolverError } from './errors.js';
 import { catalogFile, logsDir } from './paths.js';
 import type { Harness } from './block.js';
+import { classifyTurnActWith, type TurnActResult } from './turn-act.js';
 
 export const APPLICABILITY_SIDECAR_FILE = 'skills-applicability.json' as const;
 export const APPLICABILITY_SCHEMA_VERSION = 1 as const;
@@ -641,6 +642,7 @@ export function evaluateSkillApplicability(
     directNameOrTriggerHit?: boolean;
     weakBodyOnlyHit?: boolean;
     userSkipChecks?: boolean;
+    turn?: ScoredTurn;
   },
 ): SkillApplicabilityEvaluation {
   if (!entry) return { vetoed: false };
@@ -654,11 +656,16 @@ export function evaluateSkillApplicability(
     return { vetoed: true, vetoReason: 'user_skip_checks', ...(bestFm ? { failureMode: bestFm } : {}) };
   }
 
-  const antiHits = matchAntiTriggers(entry.anti_triggers, cleanedText);
+  let antiHits = matchAntiTriggers(entry.anti_triggers, cleanedText);
+  const turn: ScoredTurn | null = antiHits.length > 0 ? opts.turn ?? classifyTurnAct(cleanedText) : null;
+  if (turn?.act === 'task' || turn?.act === 'mixed') {
+    // Beside real work a price limit is a constraint, and an earlier purchase only names the subject.
+    antiHits = antiHits.filter(p => !(turn.subjectOnly ? COMMERCE_CUE_RE : PRICE_LIMIT_TRIGGER_RE).test(p.trim()));
+  }
   let mixedIntentPreserved = false;
-  if (antiHits.length > 0) {
+  if (turn && antiHits.length > 0) {
     const allCommerce = antiHits.every(p => COMMERCE_CUE_RE.test(p));
-    const hasArtifactCue = CREATION_ARTIFACT_RE.test(cleanedText);
+    const hasArtifactCue = asksForWork(turn, cleanedText);
     const verifiedFit = Boolean(bestFm && (bestFm.rescueEligible || (bestFm.strong && opts.directNameOrTriggerHit)));
     if (allCommerce && hasArtifactCue && verifiedFit) {
       mixedIntentPreserved = true;
@@ -870,17 +877,21 @@ export function openAndVerifyApplicabilitySidecar(
 
 /**
  * Evaluate bundled opt-in set descriptors against pre-cleaned prompt text.
+ * A purchase never earns a hint, and beside one only the work clauses are read.
  * Applies each set's own anti_triggers FIRST (so buy/CSS/marketing emit 0 hints),
  * then requires a rescue-eligible (>=2 signals) or strong failure-mode match.
  */
 export function matchOptInSetDescriptor(
   descriptor: OptInSetsDescriptor | null | undefined,
-  cleanedText: string,
-  opts: { installedSets?: ReadonlySet<string>; alreadyHinted?: ReadonlySet<string> } = {},
+  message: string,
+  opts: { installedSets?: ReadonlySet<string>; alreadyHinted?: ReadonlySet<string>; turn?: ScoredTurn } = {},
 ): OptInSetMatch | null {
-  if (!descriptor || descriptor.schema_version !== 1 || !Array.isArray(descriptor.sets) || !cleanedText) {
+  if (!descriptor || descriptor.schema_version !== 1 || !Array.isArray(descriptor.sets) || !message) {
     return null;
   }
+  const turn = opts.turn ?? classifyTurnAct(message);
+  const cleanedText = turn.act === 'mixed' ? turn.taskText : message;
+  if (!cleanedText || isPurchaseOnly(turn, cleanedText)) return null;
   let best: OptInSetMatch | null = null;
   for (const entry of descriptor.sets) {
     if (!entry || typeof entry.set !== 'string' || !entry.set) continue;
@@ -889,7 +900,7 @@ export function matchOptInSetDescriptor(
     const antiHits = matchAntiTriggers(entry.anti_triggers, cleanedText);
     if (antiHits.length > 0) {
       const allCommerce = antiHits.every(p => COMMERCE_CUE_RE.test(p));
-      const hasArtifact = CREATION_ARTIFACT_RE.test(cleanedText);
+      const hasArtifact = asksForWork(turn, cleanedText);
       const fmProbe = matchBestFailureMode(entry.failure_modes, cleanedText);
       if (!(allCommerce && hasArtifact && fmProbe?.rescueEligible)) continue;
     }
@@ -1834,12 +1845,40 @@ const COMMERCE_MARKET_CUE_RE = /\b(?:to\s+buy|buying|purchasing|price|pricing|ch
 // General creation / engineering / file-artifact override preserving legitimate mixed-intent turns.
 const MIXED_CREATION_OVERRIDE_RE = /\b(?:design(?:ing)?|engineer(?:ing)?|build(?:ing)?|prototyping|architect(?:ing)?|calculat(?:e|ing)|comput(?:e|ing)|simulat(?:e|ing)|analy[sz](?:e|ing)|audit(?:ing)?|verif(?:y|ying)|implement(?:ing)?|debug(?:ging)?|refactor(?:ing)?|extract(?:ing)?|scrap(?:e|ing)|web\s+crawl|crawl(?:ing)?\s+(?:a|the|this|my|our|urls?|pages?|sites?|newsletters?|docs?|links?)|export(?:ing)?|render(?:ing)?|generat(?:e|ing)|creat(?:e|ing)|draft(?:ing)?|writ(?:e|ing)|produc(?:e|ing)|format(?:ting)?|chart(?:ing)?|plot(?:ting)?|benchmark(?:ing)?|remind\s+me\s+to|html|pdf|svg|csv|json|docx|pptx|xlsx|markdown|spreadsheet|slide\s+deck|diagram|webpage|web\s+page|mechanism|linkage|load\s+path|stability\s+check|reaction\s+forces?|tipping|tolerance\s+stack|dfmea|thermal\s+resistance)\b/i;
 
-/**
- * True when the turn expresses consumer shopping / retail comparison / deal-hunting /
- * vendor-package shopping intent without overriding technical creation/analysis intent (FM-5a).
- */
+// An anti-trigger that is only a price limit, such as "under $".
+const PRICE_LIMIT_TRIGGER_RE = /^(?:under|below|less\s+than)\s+\$$/i;
+// Words in a skill's own name or triggers that make a price or seller question its subject.
+const COMMERCIAL_TOPIC_RE = /^(?:pric|cost|vendor|sourc|procur|distribut|stock|leadtim|contract|liabil|msa$|negoti|budget|margin|revenu|ltv$|cac$|decis|scor)/i;
+
+/** The turn act for the text being scored. */
+export type ScoredTurn = Omit<TurnActResult, 'residual'> & {
+  /** The scored text is the previous message, read only for what the current work is about. */
+  subjectOnly?: boolean;
+};
+
+export function classifyTurnAct(cleanedText: string): TurnActResult {
+  // Join "purchase orders" into one word so it reads as a thing, not as buying, and stays in the residual.
+  return classifyTurnActWith(cleanedText.replace(BUSINESS_PROCUREMENT_COMPOUND_RE, m => m.replace(/\s+/g, '-')), {
+    splitMajor: splitMajorClausesLinear,
+    leadingTaskVerb: LEADING_TASK_IMPERATIVE_RE,
+  });
+}
+
+const asksForWork = (turn: ScoredTurn, text: string): boolean =>
+  turn.act === 'task' || turn.act === 'mixed' || (turn.act === 'unknown' && CREATION_ARTIFACT_RE.test(text));
+
+/** True when the turn asks only for a purchase. When no clause states work or a purchase, the word-level check decides. */
+export function isPurchaseOnly(turn: ScoredTurn, cleanedText: string): boolean {
+  return turn.act === 'acquire' || (turn.act !== 'task' && !turn.taskText && hasCommerceWords(cleanedText));
+}
+
+/** True when the text asks only for a purchase: buying, choosing between products, or judging a price (FM-5a). */
 export function hasCatalogCommerceIntent(cleanedText: string): boolean {
-  if (!cleanedText) return false;
+  return Boolean(cleanedText) && isPurchaseOnly(classifyTurnAct(cleanedText), cleanedText);
+}
+
+/** Shopping words anywhere without creation words anywhere. */
+export function hasCommerceWords(cleanedText: string): boolean {
   const sanitized = cleanedText.replace(BUSINESS_PROCUREMENT_COMPOUND_RE, ' ');
   const isCommerce = COMMERCE_DIRECT_VERB_RE.test(sanitized)
     || COMMERCE_PRICE_DEAL_REVIEW_RE.test(sanitized)
@@ -1915,6 +1954,8 @@ export function evaluateCatalogDomainAndCommerceVeto(
     matchRatio?: number;
     hasFailureModeMatch?: boolean;
     matchedTerms?: readonly string[];
+    /** Precomputed purchase check for the turn; `weak` when only a price or seller question says so. */
+    purchase?: { only: boolean; weak: boolean };
   },
 ): { vetoed: boolean; reason?: ApplicabilityVetoReason; matched?: string[] } {
   if (opts.explicit || !cleanedText) return { vetoed: false };
@@ -1925,7 +1966,15 @@ export function evaluateCatalogDomainAndCommerceVeto(
   }
 
   // 2. FM-5a: Domain-agnostic consumer commerce-vs-creation veto across all skills.
-  if (hasCatalogCommerceIntent(cleanedText)) {
+  let purchase = opts.purchase;
+  if (!purchase) {
+    const turn = classifyTurnAct(cleanedText);
+    purchase = { only: isPurchaseOnly(turn, cleanedText), weak: turn.weak };
+  }
+  const ownTopic = purchase.only && purchase.weak && (opts.nameOrTriggerTerms
+    ? opts.nameOrTriggerTerms.some(t => COMMERCIAL_TOPIC_RE.test(t))
+    : !hasCommerceWords(cleanedText));
+  if (purchase.only && !ownTopic) {
     return { vetoed: true, reason: 'commerce_intent', matched: ['consumer commerce'] };
   }
 

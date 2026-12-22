@@ -1,0 +1,327 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { after, before, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import * as core from '../dist/resolver/index.js';
+import { __setEmbedTransportForTests, __setPickerTransportForTests, __setVectorFloorForTests } from '@gskills/core/testing';
+
+const { buildSkillIndex, hasCatalogCommerceIntent, matchOptInSetDescriptor, resolveSkills } = core;
+const REPO_SKILLS = fileURLToPath(new URL('../../../skills', import.meta.url));
+
+const skill = (slug, description, triggers, extra = '') =>
+  [slug, `---\nname: ${slug}\ndescription: ${description}\ntriggers:\n${triggers.map((t) => `  - ${t}`).join('\n')}\n${extra}---\n# ${slug}\n${description}\n`];
+const SYNTHETIC = [
+  skill('converter-notes', 'Design buck converters and regulated power supply circuits, inductor sizing and output ripple.', ['buck converter', 'power supply design', 'inductor sizing']),
+  skill('oscillator-notes', 'Design 555 timer oscillator and pulse circuits.', ['555 timer', 'oscillator circuit'], 'anti_triggers:\n  - buy a *\n'),
+  skill('camera-optics-notes', 'Digital camera sensor size, medium format and full frame optics.', ['medium format digital camera', 'full frame sensor']),
+  skill('chair-mechanism-notes', 'Folding chair linkages, hinge clearance and stability.', ['folding chair', 'hinge clearance']),
+  skill('telescope-notes', 'Collimate a telescope mirror and check star tests.', ['telescope collimation', 'telescope mirror']),
+  skill('verse-notes', 'Write a poem in a fixed metre.', ['write a poem', 'poem metre']),
+];
+
+let root;
+const homes = {};
+const runtime = (home, extra = {}) => ({
+  hostVersion: '1.2.0',
+  rebuildCommandPrefix: ['gskills'],
+  paths: { stateRoot: home, configFile: path.join(home, 'config.json') },
+  ...extra,
+});
+
+before(async () => {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), 'gskills-turn-act-'));
+  const dirs = { synthetic: path.join(root, 'synthetic'), chair: path.join(root, 'chair') };
+  const write = (dir, [slug, text]) => {
+    fs.mkdirSync(path.join(dir, slug), { recursive: true });
+    fs.writeFileSync(path.join(dir, slug, 'SKILL.md'), text);
+  };
+  for (const s of SYNTHETIC) write(dirs.synthetic, s);
+  write(dirs.chair, SYNTHETIC.find(([slug]) => slug === 'chair-mechanism-notes'));
+  const catalogs = { synthetic: [dirs.synthetic], real: [REPO_SKILLS], mixed: [REPO_SKILLS, dirs.chair] };
+  for (const [name, skillDirs] of Object.entries(catalogs)) {
+    homes[name] = path.join(root, `${name}-home`);
+    fs.mkdirSync(homes[name], { recursive: true });
+    await buildSkillIndex({ catalog: 'c', dirs: skillDirs }, { runtime: runtime(homes[name]) });
+  }
+});
+after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+const resolve = async (home, input, opts = {}) => (await resolveSkills(
+  { harness: 'openclaw', top_k: 5, ...(typeof input === 'string' ? { message: input } : input) },
+  { runtime: runtime(homes[home]), catalogs: ['c'], offline: true, env: {}, ...opts },
+)).output;
+const ids = async (home, input, opts) => (await resolve(home, input, opts)).suggestions.map((s) => s.id);
+
+// "red" rows fail before the turn-act classifier. "control" rows pass before and after it.
+const NOTHING = [
+  ['control', 'buy a buck converter power supply'],
+  ['control', 'buy a 555 timer oscillator'],
+  ['control', 'buy a folding chair'],
+  ['red', 'buy a used medium format digital camera'],
+  ['red', 'I am looking at a used medium format digital camera. The seller wants $3,200 and it has a short warranty. Is that a fair price?'],
+  ['red', 'Is $3,200 fair for a used medium format digital camera?'],
+  ['red', 'which folding chair should I buy for camping?'],
+  ['red', 'what is a good folding chair to get for camping?'],
+  ['red', 'buy two folding chairs'],
+  ['red', "I'm buying a folding chair with a nice design"],
+  ['red', "I'm in the market for a medium format digital camera"],
+  ['red', 'Is $90 a good price for a folding chair with decent build quality?'],
+  ['red', 'thinking of getting a telescope mirror, used, around $300. worth it?'],
+  ['red', 'Is this $540 telescope mirror overpriced?'],
+  ['control', 'Compare folding chairs with hinge clearance and tell me which one to buy'],
+];
+for (const [tag, message] of NOTHING) {
+  test(`${tag}: a pure purchase shows no skill: ${message}`, async () => {
+    assert.deepEqual(await ids('synthetic', message), []);
+  });
+}
+
+const SHOWN = [
+  ['control', 'design a buck converter power supply', ['converter-notes']],
+  ['control', 'design a 555 timer oscillator', ['oscillator-notes']],
+  ['red', 'size the inductor for a buck converter power supply under $5 in parts', ['converter-notes']],
+  ['control', 'size the inductor for a buck converter power supply', ['converter-notes']],
+  ['control', 'troubleshoot output ripple on my cheap $20 buck converter power supply', ['converter-notes']],
+  ['control', 'derate the buck converter power supply for high altitude', ['converter-notes']],
+  ['control', 'I bought a buck converter power supply last week, help me debug the output ripple', ['converter-notes']],
+  ['control', 'How do I get a 555 timer oscillator to work at 100 Hz?', ['oscillator-notes']],
+  ['control', 'I need a buck converter power supply', ['converter-notes']],
+  ['control', 'best medium format digital camera', ['camera-optics-notes']],
+  ['control', 'use $converter-notes to decide which power supply to buy', ['converter-notes']],
+];
+for (const [tag, message, want] of SHOWN) {
+  test(`${tag}: work and unsure turns keep their skill: ${message}`, async () => {
+    assert.deepEqual(await ids('synthetic', message), want);
+  });
+}
+
+const MIXED = [
+  ['red', 'design a buck converter power supply, and buy a folding chair', 'design a buck converter power supply'],
+  ['red', 'buy a folding chair, and design a buck converter power supply', 'design a buck converter power supply'],
+  ['red', 'Should I buy the folding chair for $80? Also collimate my telescope mirror.', 'collimate my telescope mirror'],
+  ['red', 'Write a poem about rain. Is $80 a fair price for a folding chair?', 'Write a poem about rain.'],
+];
+for (const [tag, message, work] of MIXED) {
+  test(`${tag}: a mixed turn matches its work part: ${message}`, async () => {
+    const got = await ids('synthetic', message);
+    assert.ok(got.length > 0);
+    assert.deepEqual(got, await ids('synthetic', work));
+  });
+}
+
+test('red: a purchase clause does not trip the working skill\'s own exclusions', async () => {
+  const work = 'design a 12V to 5V buck converter power supply with 20 mV ripple';
+  const want = await ids('mixed', work);
+  assert.ok(want.includes('art-of-electronics'), want.join());
+  for (const message of [`${work}, and buy a folding chair`, `buy a folding chair, and ${work}`]) {
+    assert.deepEqual(await ids('mixed', message), want, message);
+  }
+});
+
+const REAL_KEPT = [
+  ['control', 'Who sells the STM32G431 with authorized distributor stock?', 'hardware-supply-chain'],
+  ['control', 'Who stocks this MPN with the shortest factory leadtime?', 'hardware-supply-chain'],
+  ['control', 'Is $49/month a fair price for our Pro tier given LTV:CAC and CAC payback?', 'pricing-model'],
+  ['control', 'Is our $99 SaaS tier overpriced given churn and LTV:CAC?', 'pricing-model'],
+  ['control', 'Weighted scoring of three vendors at $10k, $15k and $22k: which is best?', 'decision-matrix'],
+  ['control', 'Is the $300k liability cap in this MSA fair?', 'contract-review'],
+  ['control', 'Is this contract clause reasonable, or is the $50,000 liability cap too low?', 'contract-review'],
+  ['control', 'Which NDA is better for us, the one with the $1M penalty or the mutual one?', 'nda-triage'],
+  ['control', 'Fact check: is the claim that the merger is worth $4B right?', 'fact-check'],
+  ['control', 'Which is cheaper, a 4-layer or 6-layer PCB stackup for controlled impedance?', 'printed-circuits-coombs'],
+  ['control', 'PCB fab quote is $400 for 10 boards, is that too high or should I change the stackup?', 'kicad-atopile-pcb'],
+  ['control', 'Is $0.12 per unit reasonable for injection molding this part at 10k?', 'injection-molding-malloy'],
+  ['control', 'Which is better for a $20 BOM: a buck converter or an LDO?', 'art-of-electronics'],
+  ['control', 'Should we buy a motor controller or design our own hardware for v0.1?', 'hardware-supply-chain'],
+  ['control', 'Should I buy a heatsink or machine my own for a 40 W MOSFET?', 'incropera-thermal-design'],
+  ['control', 'Should I buy a heatsink for this 15W regulator? Calculate the junction temperature', 'incropera-thermal-design'],
+  ['red', 'Buy a 12V to 5V buck converter power supply and calculate its output ripple', 'art-of-electronics'],
+  ['control', 'I need launch copy that gets founders to buy our product', 'launch-positioning-coach'],
+  ['control', 'Should I get a citation for every claim in this paper?', 'academic-verify'],
+  ['control', 'Should I get the text out of this PDF with OCR or parsing?', 'pdf-ingest'],
+  ['control', 'Should we get rid of the ground plane split on this PCB?', 'printed-circuits-coombs'],
+  ['control', 'Order a table of contents by page for this PDF book', 'book-mirror'],
+  ['control', 'shop drawings for the steel frame with GD&T', 'technical-drawing-giesecke'],
+  ['control', 'Should I go for a t-test or a Mann-Whitney test on this data?', 'statistical-analysis'],
+];
+for (const [tag, message, want] of REAL_KEPT) {
+  test(`${tag}: work that sounds like shopping keeps its skill: ${message}`, async () => {
+    const got = await ids('real', message);
+    assert.ok(got.includes(want), `want ${want}, got ${got.join() || 'nothing'}`);
+  });
+}
+
+test('red: a work request beside a seller question keeps its skill', async () => {
+  for (const message of [
+    'Who sells a good replacement telescope mirror? The old one is hazy too, so give me a checklist for telescope collimation.',
+    'Where can I get a good deal on a folding chair? For now, walk me through telescope collimation on my own mirror.',
+  ]) assert.ok((await ids('synthetic', message)).includes('telescope-notes'), message);
+});
+
+const DESIGN = 'Design a buck converter power supply with low ripple';
+test('red: the current message decides before the previous one', async () => {
+  for (const message of ['Is $3200 fair?', 'should I buy it?']) {
+    assert.deepEqual(await ids('synthetic', { message, previous_user_message: DESIGN }), [], message);
+  }
+});
+test('red: work after a purchase takes its subject from the previous message', async () => {
+  assert.deepEqual(
+    await ids('synthetic', { message: 'ok now debug it', previous_user_message: 'buy a 555 timer oscillator' }),
+    ['oscillator-notes'],
+  );
+});
+test('control: an unsure follow-up still reads the previous message', async () => {
+  assert.deepEqual(await ids('synthetic', { message: 'and the second one?', previous_user_message: DESIGN }), ['converter-notes']);
+});
+
+test('red: a price limit alone does not exclude a skill from work', async () => {
+  const entry = { id: 'x', failure_modes: [], anti_triggers: ['under $'] };
+  const evaluate = (text) => core.evaluateSkillApplicability(entry, text, { explicit: false, directNameOrTriggerHit: true }).vetoed;
+  assert.equal(evaluate('size the inductor for a buck converter under $5'), false);
+  assert.equal(evaluate('Buy a chair. Design a buck converter under $15.'), false);
+});
+test('control: a price limit still excludes a skill from shopping', () => {
+  const entry = { id: 'x', failure_modes: [], anti_triggers: ['under $'] };
+  assert.equal(core.evaluateSkillApplicability(entry, 'folding chair under $50', { explicit: false, directNameOrTriggerHit: true }).vetoed, true);
+});
+
+const HINTS = {
+  schema_version: 1,
+  sets: [{
+    set: 'hardware', description: 'Hardware checks', representative_skill: 'chair-mechanism-notes',
+    failure_modes: [{ id: 'pinch', signals: ['hinge linkage', 'latch stop', 'folding chairs', 'hinge clearance'], invariant: 'Check pinch clearance' }],
+    anti_triggers: ['buy a *'],
+  }],
+};
+test('red: a purchase never offers an optional set', () => {
+  for (const message of [
+    'I am buying a chair with a hinge linkage and a latch stop',
+    'I found a folding chair with a hinge linkage and a latch stop. Should I buy it?',
+    'I found a folding chair with a hinge linkage and a latch stop. Should I buy it? Translate a poem into French.',
+    'Translate a poem into French. I found a folding chair with a hinge linkage and a latch stop. Should I buy it?',
+  ]) assert.equal(matchOptInSetDescriptor(HINTS, message), null, message);
+});
+test('control: work offers an optional set, alone or beside a purchase', () => {
+  for (const message of [
+    'Design a hinge linkage with a latch stop',
+    'Design a hinge linkage with a latch stop. Should I buy a chair too?',
+  ]) assert.equal(matchOptInSetDescriptor(HINTS, message)?.set, 'hardware', message);
+});
+
+test('red: the model picker reads only the work part of a mixed turn', async () => {
+  const home = homes.synthetic;
+  const seen = [];
+  const config = path.join(home, 'picker.json');
+  fs.writeFileSync(config, JSON.stringify({ skills: { resolver: { router: true, router_model: 'anthropic:claude-haiku-5-5' } } }));
+  __setPickerTransportForTests(async (...args) => {
+    seen.push(JSON.stringify(args));
+    return { text: JSON.stringify({ needed: true, skills: ['converter-notes'] }), refused: false, usage: { input: 40, cacheRead: 0, cacheWrite: 0, output: 10 } };
+  });
+  try {
+    await resolveSkills(
+      { message: 'design a buck converter power supply, and buy a folding chair', harness: 'openclaw' },
+      { runtime: { ...runtime(home), paths: { stateRoot: home, configFile: config } }, catalogs: ['c'], offline: false, router: true, env: { ANTHROPIC_API_KEY: 'test-key-not-real' } },
+    );
+  } finally {
+    __setPickerTransportForTests(null);
+  }
+  assert.equal(seen.length > 0, true, 'picker was not called');
+  assert.equal(seen.some((s) => s.includes('buy a folding chair')), false);
+  assert.equal(seen.every((s) => s.includes('design a buck converter power supply')), true);
+});
+
+test('red: the embedding query reads only the work part of a mixed turn', async () => {
+  const home = path.join(root, 'vector-home');
+  fs.mkdirSync(home, { recursive: true });
+  const rt = runtime(home);
+  fs.writeFileSync(rt.paths.configFile, JSON.stringify({ embedding_model: 'openai:text-embedding-3-small' }));
+  const env = { OPENAI_API_KEY: 'test-key-not-real' };
+  const queries = [];
+  __setVectorFloorForTests(0);
+  __setEmbedTransportForTests(async (request) => {
+    if (request.inputType === 'query') queries.push(...request.texts);
+    return request.texts.map(() => [1, 0, 0]);
+  });
+  try {
+    await buildSkillIndex({ catalog: 'c', dirs: [path.join(root, 'synthetic')] }, { runtime: rt, env });
+    await resolveSkills(
+      { message: 'design a buck converter power supply, and buy a folding chair', harness: 'openclaw' },
+      { runtime: rt, catalogs: ['c'], env },
+    );
+  } finally {
+    __setEmbedTransportForTests(null);
+    __setVectorFloorForTests(null);
+  }
+  assert.deepEqual(queries, ['design a buck converter power supply']);
+});
+
+test('red: a purchase does not use up the one optional-set hint of a session', async () => {
+  const home = path.join(root, 'hint-home');
+  fs.mkdirSync(home, { recursive: true });
+  const notes = path.join(root, 'notes');
+  fs.mkdirSync(path.join(notes, 'note-helper'), { recursive: true });
+  fs.writeFileSync(path.join(notes, 'note-helper', 'SKILL.md'), '---\nname: note-helper\ndescription: Organize meeting notes.\n---\n# note-helper\n');
+  const rt = runtime(home, { optInSetsDescriptor: HINTS, optInSetCommands: { hardware: { command: 'gskills add hardware' } } });
+  await buildSkillIndex({ catalog: 'c', dirs: [notes] }, { runtime: rt });
+  const turn = async (message) => {
+    const result = await resolveSkills(
+      { message, harness: 'openclaw', session_id: 'hint-session' },
+      { runtime: rt, catalogs: ['c'], offline: true, env: {}, audience: 'owner', callerScope: { authority_id: 'owner', owner_private: true } },
+    );
+    await result.commit();
+    return result.output.opt_in_hint?.set;
+  };
+  assert.equal(await turn('I am buying a chair with a hinge linkage and a latch stop'), undefined);
+  assert.equal(await turn('Design a hinge linkage with a latch stop'), 'hardware');
+});
+
+test('control: a purchase question keeps the constraints of the active task', async () => {
+  const turn = async (message, extra = {}) => {
+    const result = await resolveSkills(
+      { message, harness: 'openclaw', session_id: 'constraint-session', ...extra },
+      { runtime: runtime(homes.synthetic), catalogs: ['c'], offline: true, env: {}, audience: 'owner', callerScope: { authority_id: 'owner', owner_private: true } },
+    );
+    await result.commit();
+    return result.output;
+  };
+  const first = await turn('Design a buck converter power supply; read_only, no_purchase');
+  assert.deepEqual(first.active_constraints, ['read_only', 'no_purchase']);
+  const key = core.sessionKey('on', 'openclaw', 'constraint-session');
+  assert.equal(await core.confirmSessionTaskRead(homes.synthetic, key, 'converter-notes', { actorId: 'owner', audience: 'owner' }), true);
+  const second = await turn('Should I buy it after the warranty check?', { previous_user_message: 'Design a buck converter power supply; read_only, no_purchase' });
+  assert.deepEqual(second.active_constraints, ['read_only', 'no_purchase']);
+  assert.equal(core.getSessionActiveTask(homes.synthetic, key)?.skill_id, 'converter-notes');
+});
+
+test('control: the applicability rollback ignores the turn act', async () => {
+  const env = { GSKILLS_APPLICABILITY_LAYER: 'off' };
+  assert.deepEqual(await ids('synthetic', 'buy a folding chair', { env }), ['chair-mechanism-notes']);
+});
+
+test('red: hostile text stays fast', () => {
+  for (const text of [
+    `${' '.repeat(3900)}buy it`, `buy${' '.repeat(3900)}a chair`, 'is '.repeat(600) + 'cheaper '.repeat(260), 'buy a or '.repeat(430),
+    'make one '.repeat(430), 'which '.repeat(650), '$1'.repeat(1900), '$1,'.repeat(1300), 'a '.repeat(8000), 'should i get '.repeat(300),
+  ]) {
+    core.classifyTurnAct(text);
+    const t0 = performance.now();
+    core.classifyTurnAct(text);
+    const ms = performance.now() - t0;
+    assert.ok(ms < 25, `${JSON.stringify(text.slice(0, 20))} took ${ms.toFixed(1)} ms`);
+  }
+});
+
+test('red: clause splitting keeps lines apart and keeps procurement terms in the work part', () => {
+  const lines = core.classifyTurnAct('Calculate the hinge load\nWhich chair should I buy?');
+  assert.deepEqual([lines.act, lines.residual], ['mixed', 'Calculate the hinge load']);
+  const orders = core.classifyTurnAct('Audit the purchase orders. Should I buy a chair?');
+  assert.deepEqual([orders.act, orders.residual], ['mixed', 'Audit the purchase-orders']);
+});
+
+test('control: other people buying and procurement terms are not shopping', () => {
+  for (const text of ['write copy that makes visitors want to buy the plan', 'audit the purchase orders and PO numbers', 'the media buy report needs a chart']) {
+    assert.equal(hasCatalogCommerceIntent(text), false, text);
+  }
+});
