@@ -51,11 +51,11 @@ A finding blocks (exit code 1) when shipping it could do harm that can't be take
 | `link-closure` | A broken link in a document outside `skills/`. | A broken link inside `skills/`. A missing script also fails `helper-closure` or `skill-local-refs`. |
 | `gfm-tables` | Every finding. | Nothing. |
 | `frontmatter` | A description under 20 or over 1,024 characters, and repeated triggers. | Everything else. |
-| `composes` | `composes/duplication`. | Every other code. The resolver refuses a skill over the dependency limits, so those block. |
+| `composes` | `composes/duplication`. | Every other code. The resolver can refuse to run a skill whose required dependencies are over the limits, so those block. |
 | `provenance` | `DESCRIPTION_MULTILINE` and `WHEN_TO_USE_NEGATIVE`. | Every other code marked Error below. |
 | `mech-clean-room` | Too many triggers or tokens, extra or reordered headings, and the finite element wording. | A missing heading, a missing source record, a textbook author's name up front, scraped line references and licence problems. |
 
-The generated pages (`catalog`, `jobs`, `issue-form`) still block when they are out of date. They tell people what a skill costs, what it saves and what must stay out of a public issue, and one command rebuilds them.
+The generated pages (`catalog`, `jobs`, `issue-form`) still block when they are out of date. They tell people what a skill costs, what it saves and what must stay out of a public issue, and each finding names the command that rebuilds the page.
 
 With `--json`, these findings are in `warnings` with `"advisory": true`.
 
