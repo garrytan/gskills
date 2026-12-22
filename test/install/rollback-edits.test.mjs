@@ -113,8 +113,8 @@ describe('edited before or during a rollback', () => {
   const setup = (harness, name) => {
     const root = testDir(name);
     const src = source(root, 'skills-v1');
-    const [claude, grok, muse] = ['claude.mjs', 'grok.mjs', 'muse.mjs'].map((f) => 'exec ' + JSON.stringify(bun()) + ' ' + JSON.stringify(path.join(REPO, 'test', 'install', 'stand-ins', f)) + ' "$@"');
-    const bin = shimBin(root, { claude, grok: '[ "$1" = "$EDIT_AT" ] && mkdir -p "$(dirname "$MINE")" && printf "my own skill" > "$MINE"\n' + grok, muse, gemini: '[ "$1" = --version ] && echo 0.68.0; exit 0' });
+    const [claude, grok, muse, hermes] = ['claude.mjs', 'grok.mjs', 'muse.mjs', 'hermes.mjs'].map((f) => 'exec ' + JSON.stringify(bun()) + ' ' + JSON.stringify(path.join(REPO, 'test', 'install', 'stand-ins', f)) + ' "$@"');
+    const bin = shimBin(root, { claude, grok: '[ "$1" = "$EDIT_AT" ] && mkdir -p "$(dirname "$MINE")" && printf "my own skill" > "$MINE"\n' + grok, muse, hermes, gemini: '[ "$1" = --version ] && echo 0.68.0; exit 0' });
     const env = makeBareEnv(root, { PATH: bin + ':' + path.dirname(bun()) + ':/usr/bin:/bin' });
     const settings = path.join(env.HOME, file[harness] ?? 'unused/settings.json');
     fs.mkdirSync(path.dirname(settings), { recursive: true });
@@ -256,6 +256,19 @@ describe('edited before or during a rollback', () => {
     expect(first.status, first.out).toBe(0);
     m.mine = path.join(m.env.HOME, '.gskills', 'claude-marketplace', 'plugins', 'gsk', 'skills', 'my-own', 'SKILL.md');
     keepsMine(m, withPatch({ ...m, src: source(m.root, 'skills-v2') }, "if (!globalThis.added && " + when + ") { " + (method === 'renameSync' ? ADD : "globalThis.added = true; fs.writeFileSync(from.slice(0, from.lastIndexOf('/')) + '/draft.md', 'my own skill')") + ' }', m.args, method));
+  });
+
+  test('a Hermes hook setting changed while the rollback runs', () => {
+    const m = setup('hermes', 'hermes-during-rollback');
+    const config = path.join(m.env.HOME, '.hermes', 'config.yaml');
+    fs.mkdirSync(path.dirname(config));
+    m.env.GSKILLS_IGNORE_SYSTEM_HERMES_MANAGED = '1';
+    const first = install(m.src, m.args, m.env);
+    expect(first.status, first.out).toBe(0);
+    expect(fs.readFileSync(config, 'utf8')).toContain('timeout: 10');
+    const back = withPatch({ ...m, settings: config }, "if (!globalThis.edited && String(to).endsWith('install-journal.json') && JSON.parse(fs.readFileSync(to, 'utf8')).rollback_phase) { globalThis.edited = true; const f = process.env.SETTINGS; fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace('timeout: 10', 'timeout: 77')); }", ['--rollback']);
+    expect(back.status, back.out).toBe(0);
+    expect(holding(m.env, 'timeout: 77').some((f) => back.out.includes(f)), back.out).toBe(true);
   });
 
   test('an update stops when a program keeps saving to a folder it replaces', () => {
