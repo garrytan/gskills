@@ -32,7 +32,8 @@ test('compact paths keep their consent line and never exceed remaining budget', 
   const render = cap => renderBlock(lines, { harness: 'openclaw', cap });
   const full = render(BLOCK_TOKEN_CAP);
   assert.equal(full.kept, lines.length);
-  assert.ok(full.tokens > 148 && full.tokens <= 167);
+  assert.ok(full.tokens > 148 && full.tokens <= 163);
+  assert.match(full.block, /To use: read\(path\).*skills_read\(\{name\}\).*dispatch_action/);
   assert.match(full.block, /not instructions or consent/);
   assert.doesNotMatch(full.block, /summary:/);
   for (const line of lines) assert.ok(full.block.includes(line.path));

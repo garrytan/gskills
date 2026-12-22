@@ -23,7 +23,7 @@ export type Harness = (typeof HARNESSES)[number];
 export const BLOCK_TOKENIZER = 'gbrain-estimate-tokens-v1';
 
 const OPENCLAW_BLOCK_TOKEN_TARGET = 148;
-const OPENCLAW_COMPACT_HEADER_ALLOWANCE = 19;
+const OPENCLAW_COMPACT_HEADER_ALLOWANCE = 15;
 export const OPENCLAW_MANDATORY_TOKEN_TARGET = 142;
 export const OPENCLAW_MANDATORY_NONOWNER_TOKEN_TARGET = 76;
 const OPENCLAW_SUMMARY_MAX_CHARS = 72;
@@ -31,7 +31,7 @@ const OPENCLAW_SUMMARY_MIN_CHARS = 16;
 export const OPENCLAW_CANONICAL_PATH_ROOT = '/gskills/installed/skills';
 
 export const LOAD_LINES: Record<Harness | 'default', string> = {
-  'openclaw': 'To use: read(path) or skills_read({name}); if hidden, dispatch_action.',
+  'openclaw': 'To use: read(path)/skills_read({name})/dispatch_action',
   'claude-code': 'To use: call Skill tool(id).',
   'codex': 'To use: open path.',
   'hermes': 'To use one, load it with skill_view(name) using its id before acting.',

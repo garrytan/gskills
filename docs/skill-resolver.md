@@ -121,7 +121,7 @@ After ranking primary skills (with zero change to BM25F/vector scoring), the res
 |---|---|---|---|
 | **Claude Code (standalone)** | Yes (`UserPromptSubmit`, `<= 400` tok) | Yes (`<composed_skills>` pointer) | Emits qualified `id` and `path`; respects `GROK_HOOK_EVENT` early exit |
 | **Codex (standalone)** | Yes (`UserPromptSubmit`, exact `path`) | No | Namespace-less bare IDs; `gsk:<slug>` bindings map cleanly to bare `<slug>` |
-| **OpenClaw** | Yes (`148`-tok target; up to `167` for compact canonical paths with the consent notice; 1st atomic group up to `400` tok) | Host-adapter owned | Linked/post-soak rollout; defaults to depth `1`, children `2` |
+| **OpenClaw** | Yes (`148`-tok target; up to `163` for compact canonical paths with the consent notice; 1st atomic group up to `400` tok) | Host-adapter owned | Linked/post-soak rollout; defaults to depth `1`, children `2` |
 | **Hermes (standalone)** | Yes (`pre_llm_call`, `skill_view(name)`) | No | Loads by skill `id` |
 | **QM / Pi / Cursor (SDK)** | Yes via `@gskills/core` | Host-owned | Core SDK support |
 | **Grok Build / Muse Code** | No (hookless) | No | Install-time transitive `mode: required` set closure during install and upgrade (optional targets warn without auto-adding); offline `gskills skills resolve` and `gskills skills tree` open a temporary local view when no built catalog exists (Muse stays within its 32 KiB catalog limit) |
