@@ -56,6 +56,14 @@ function stopThenChangeBun(m, args) {
   return { newBun, env: { ...m.env, PATH: path.dirname(newBun) + ':' + m.env.PATH } };
 }
 
+// Kills the installer right after it replaces a file whose path ends with KILL_AFTER.
+function killedAfter(m, args, file, env) {
+  const preload = path.join(m.root, 'kill-after.mjs');
+  fs.writeFileSync(preload, "import fs from 'node:fs';\nimport { syncBuiltinESMExports } from 'node:module';\nconst rename = fs.renameSync;\nfs.renameSync = (from, to) => { rename(from, to); if (String(to).endsWith(process.env.KILL_AFTER)) process.kill(process.pid, 'SIGKILL'); };\nsyncBuiltinESMExports();\n");
+  const r = run('node', ['--import', pathToFileURL(preload).href, path.join(m.src, 'install.mjs'), ...args], { ...env, KILL_AFTER: file });
+  expect(r.status, r.out).toBeNull();
+}
+
 describe('installing without Bun', () => {
   test.each(Object.keys(HARNESS_BINS))('"node install.mjs" for %s names Bun and its install command, and writes nothing', (harness) => {
     const m = machine('no-bun-' + harness);
@@ -149,6 +157,46 @@ describe('--resume after an install that had no usable Bun', () => {
     for (const file of files.filter((f) => fs.existsSync(f))) expect(fs.readFileSync(file, 'utf8'), file).not.toContain('gskills-hook.mjs');
   });
 
+  test.each(['.gemini/settings.json', '.config/muse/settings.json'].flatMap((file) => [[file, 'left alone'], [file, 'edited']]))('a --resume killed after it wrote %s, then %s, can be resumed and rolled back', (file, then) => {
+    const m = machine('resume-killed');
+    addBun(m.homeBun);
+    const settings = path.join(m.env.HOME, file);
+    fs.mkdirSync(path.dirname(settings), { recursive: true });
+    fs.writeFileSync(settings, '{ "theme": "dark" }\n');
+    const { newBun, env } = stopThenChangeBun(m, ['--harness', 'gemini,muse', '--resolver-only=muse']);
+    killedAfter(m, ['--resume'], file, env);
+    expect(fs.readFileSync(settings, 'utf8')).toContain(newBun);
+    if (then === 'edited') fs.writeFileSync(settings, JSON.stringify({ ...readJson(settings), theme: 'mine' }, null, 2) + '\n');
+    const resumed = nodeInstall(m, ['--resume'], env);
+    expect(resumed.status, resumed.out).toBe(0);
+    expect(gskills(['rollback'], env).status).toBe(0);
+    if (then === 'edited') {
+      expect(readJson(settings).theme).toBe('mine');
+      expect(fs.readFileSync(settings, 'utf8')).not.toContain('gskills-hook.mjs');
+    } else expect(readJson(settings)).toEqual({ theme: 'dark' });
+  });
+
+  test.each([
+    ['.claude/settings.json', 'claude-code'],
+    ['.codex/hooks.json', 'codex'],
+    ['.gemini/settings.json', 'gemini'],
+  ].flatMap(([file, harness]) => [[file, harness, 'text'], [file, harness, '--json']]))('rollback keeps a copy of %s if it was edited after the first install crashed (%s, %s)', (file, harness, output) => {
+    const m = machine('crash-first-write');
+    addBun(m.homeBun);
+    const settings = path.join(m.env.HOME, file);
+    fs.mkdirSync(path.dirname(settings), { recursive: true });
+    if (!fs.existsSync(settings)) fs.writeFileSync(settings, '{}\n');
+    killedAfter(m, [...ARGS, '--harness', harness], file, m.env);
+    fs.writeFileSync(settings, JSON.stringify({ ...readJson(settings), description: 'mine' }, null, 2) + '\n');
+    nodeInstall(m, ['--resume']);
+    const rolledBack = nodeInstall(m, ['--rollback', ...(output === '--json' ? ['--json'] : [])]);
+    expect(rolledBack.status, rolledBack.out).toBe(0);
+    const copy = output === '--json'
+      ? JSON.parse(rolledBack.stdout.trim().split('\n').at(-1)).kept.find((k) => k.path === settings).copy
+      : rolledBack.stdout.split('\n').find((line) => line.startsWith('Kept a copy of ' + settings + ' ')).split(': ').at(-1);
+    expect(readJson(copy).description).toBe('mine');
+  });
+
   test('rewrites the OpenClaw capture launcher', () => {
     const m = machine('resume-openclaw');
     addBun(m.homeBun);
@@ -162,25 +210,30 @@ describe('--resume after an install that had no usable Bun', () => {
     expect(launcher).not.toContain(m.homeBun);
   });
 
-  test('rollback of a synced install still goes back to the version before it', () => {
+  test.each(['a new version', 'a repair of an edited copy'])('rollback of a synced install that was %s still goes back to the copy before it', (kind) => {
     const m = machine('resume-generation');
     addBun(m.homeBun);
     const paths = gskillsPaths(m.env);
-    expect(nodeInstall(m, [...ARGS, '--harness', 'claude-code']).status).toBe(0);
-    fs.mkdirSync(path.join(paths.gskills, 'app-generations'));
-    fs.renameSync(paths.app, path.join(paths.gskills, 'app-generations', 'old-gen'));
-    fs.symlinkSync('app-generations/old-gen', paths.app);
+    const generations = path.join(paths.gskills, 'app-generations');
     const syncState = path.join(paths.gskills, 'sync', 'state.json');
+    expect(nodeInstall(m, [...ARGS, '--harness', 'claude-code']).status).toBe(0);
+    fs.mkdirSync(generations);
+    fs.renameSync(paths.app, path.join(generations, 'old-gen'));
+    fs.symlinkSync('app-generations/old-gen', paths.app);
+    if (kind === 'a new version') fs.appendFileSync(path.join(m.src, 'lib', 'install', 'util.mjs'), '\n// next version\n');
+    else expect(nodeInstall(m, [...ARGS, '--harness', 'claude-code']).status).toBe(0);
+    const before = path.basename(fs.readlinkSync(paths.app));
+    fs.writeFileSync(path.join(generations, before, 'lib', 'mine.txt'), 'mine\n');
     fs.mkdirSync(path.dirname(syncState), { recursive: true });
-    fs.writeFileSync(syncState, JSON.stringify({ schema_version: 1, last_verified_generation: 'old-gen' }));
-    fs.appendFileSync(path.join(m.src, 'lib', 'install', 'util.mjs'), '\n// next version\n');
+    fs.writeFileSync(syncState, JSON.stringify({ schema_version: 1, last_verified_generation: before }));
 
     const { env } = stopThenChangeBun(m, ['--harness', 'claude-code']);
     const resumed = nodeInstall(m, ['--resume'], env);
     expect(resumed.status, resumed.out).toBe(0);
-    expect(readJson(journalFile(m))).toMatchObject({ app_generation_before: { generation: 'old-gen' }, app_generation_created: true });
+    expect(path.basename(fs.readlinkSync(paths.app))).not.toBe(before);
     expect(gskills(['rollback'], env).status).toBe(0);
-    expect(fs.readlinkSync(paths.app)).toBe('app-generations/old-gen');
-    expect(readJson(syncState).last_verified_generation).toBe('old-gen');
+    expect(fs.readlinkSync(paths.app)).toBe('app-generations/' + before);
+    expect(fs.readFileSync(path.join(paths.app, 'lib', 'mine.txt'), 'utf8')).toBe('mine\n');
+    expect(readJson(syncState).last_verified_generation).toBe(before);
   });
 });
