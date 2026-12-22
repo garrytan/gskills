@@ -40,7 +40,7 @@ const EMBEDDED_ACQUIRE_RE = new RegExp(
 const WANTS_TO_RE = new RegExp(`\\b(?:i|we)(?:'d|'m|'re|\\s+would|\\s+am|\\s+are|\\s+have|'ve)?\\s+(?:(?:really|just|also|still|been|finally)\\s+)*${WANT}\\s+$`, 'i');
 const DECIDED_RE = /\b(?:decided|agreed|chose|voted|planned|asked|told|said|forgot|failed)\s+$/i;
 // "a camera to buy", "want to buy it": what is bought came earlier in the clause.
-const NO_OBJECT_RE = /^\s*(?:$|[?.,!)]|(?:it|this|that|one|them|these|those|for|under|below|around|at|in|if|as|or|from|on|online|now|right|today|next|instead|second-?hand|used|new)\b)/i;
+const NO_OBJECT_RE = /^\s*(?:$|[?.,!)]|(?:it|one|them|for|under|below|around|at|in|if|as|or|from|on|online|now|right|today|next|instead)\b|(?:this|that|these|those|used|new|refurbished|second-?hand)(?=\s*(?:$|[?.,!)]|(?:for|under|below|around|at|in|if|as|or|from|on|online|now|instead)\b)))/i;
 
 // These verbs also mean obtain, sort or capture, so they need a price, a seller or a choice beside them.
 const WEAK_FRAME_RE = new RegExp(
@@ -85,7 +85,8 @@ function splitJoined(sentence: string, taskVerbs: RegExp): string[] {
     const rest = sentence.slice(m.index + m[0].length, m.index + m[0].length + 80);
     const comma = m[1]!.startsWith(',');
     // "The digest is useless so I can decide whether to buy one": what follows "so I can" is the reason, not the request.
-    const reason = /\bso\s+$/i.test(m[0]) && /^(?:that\s+)?(?:i|we)\s+can(?:'t|not)?\b/i.test(rest);
+    const reason = /\bso\s+$/i.test(m[0]) && /^(?:that\s+)?(?:i|we)\s+can(?:'t|not)?\b/i.test(rest)
+      && !asksToAcquire(sentence.slice(from, m.index));
     if (!reason && !PLAIN_VERB_RE.test(rest) && !(taskVerbs.test(rest) && (comma || !PRODUCT_WORD_RE.test(rest)))
       && (!comma || LIST_ITEM_RE.test(rest) || !/^(?:\S+\s+){3}\S/.test(rest))) continue;
     parts.push(sentence.slice(from, m.index));
@@ -106,10 +107,14 @@ const MAKE_OR_BUY_RE = new RegExp(
 const SHOULD_WORK_RE = new RegExp(`\\bshould\\s+(?:i|we)\\s+(?!(?:${NOT_MAKING}|${CHOOSE})\\b)[a-z-]+\\s+${DET}\\b`, 'i');
 // "Give me a checklist" asks for work; "give me a recommendation" asks for help choosing.
 const DELIVERABLE_RE = new RegExp(`^${POLITE}(?:(?:can|could)\\s+you\\s+)?(?:give|show|send)\\s+(?:me|us)\\s+(?:an?|the|some|my|our)\\s+(?!(?:[a-z-]+\\s+){0,2}(?:recommendations?|suggestions?|opinions?|ideas?|advice|prices?|quotes?|picks?|options?|alternatives?|deals?|models?|brands?)\\b)`, 'i');
+// "I'd like a deck about the best camera to buy" wants the deck. "I need advice about ..." is help choosing.
+const WANTED_WORK_RE = /^(?:i|we)(?:'d|\s+would)?\s+(?:(?:really|just|also|still)\s+)?(?:need|want|like)\s+(?!(?:[a-z-]+\s+){0,2}(?:advice|help|opinions?|recommendations?|suggestions?|information|info|ideas?|tips?|guidance)\b)[^.?!;]{1,60}?\s(?:about|comparing|explaining|showing|covering|(?:to|that)\s+(?:decides?|compares?|explains?|tracks?))\b/i;
+// "I'm working on a deck about the best camera to buy", "is there a skill for ...".
+const DOING_WORK_RE = /^(?:(?:i'm|i\s+am|we're|we\s+are)\s+)?(?:working\s+on|making|writing|building|preparing|drafting|creating|designing|editing)\s|\bskills?\s+(?:for|to|that|which)\b/i;
 const TELL_HOW_RE = /\b(?:tell|show)\s+(?:me|us)\s+(?:how|where|when)\s+to\s+(?!buy\b|purchase\b|order\b|shop\b|get\b|find\b)/i;
 
 // "Check where to buy a lens" is shopping; "check the lens drawing" is work.
-const CHECK_CHOICE_RE = /\bcheck\s+(?:where\s+(?:(?:i|we)\s+can|(?:can|should)\s+(?:i|we)|to)|(?:if|whether)\s+(?:i|we)\s+should)\s+(?:buy|purchase|order)\b/i;
+const CHECK_CHOICE_RE = new RegExp(`^${POLITE}(?:(?:can|could|would|will)\\s+you\\s+(?:please\\s+)?|(?:i|we)\\s+(?:want|need)\\s+(?:you\\s+)?to\\s+|help\\s+(?:me|us)\\s+(?:to\\s+)?)?check\\s+(?:where\\s+(?:(?:i|we)\\s+can|(?:can|should)\\s+(?:i|we)|to)|(?:if|whether)\\s+(?:i|we)\\s+should)\\s+(?:buy|purchase|order)\\b`, 'i');
 // "My NDA needs a review" asks for the review without a command.
 const STATED_WORK_RE = /^(?:my|our|this|the|these)\s+(?:[\w'-]+\s+){1,5}?(?:needs?|could\s+use)\s+(?:an?\s+|some\s+|to\s+be\s+)?(?:[a-z]+\s+)?(?:reviews?|reviewed|reviewing|edits?|edited|editing|rewrit(?:e|ing|ten)|summary|summari[sz](?:ed|ing)|translat\w+|proofread(?:ing)?|redlin\w+|audit(?:ed|ing)?|analysis|analy[sz](?:ed|ing)|debug(?:ged|ging)|transcri\w+|(?!replac|upgrad|return|cheap)[a-z]+ing|(?<=to\s+be\s+)(?!replaced|upgraded|bought|returned|cheap)[a-z]+(?:ed|en|un|ut))\b/i;
 
@@ -118,7 +123,7 @@ function governingTask(clause: string, taskVerbs: RegExp): boolean {
   if (HOW_WHY_RE.test(clause) || SHOULD_WORK_RE.test(clause) || DELIVERABLE_RE.test(clause) || TELL_HOW_RE.test(clause)) return true;
   // A leading work verb governs what follows it: "make a deck on why we should buy a server".
   const lead = taskVerbs.test(clause) ? /^(?:(?:please|just|only|then|and|also|now)\s+)*([a-z][a-z-]+)/i.exec(clause)?.[1] ?? '' : '';
-  if (STATED_WORK_RE.test(clause) || (lead && !ACQUIRE_WORD_RE.test(lead) && !CHOOSE_RE.test(lead))) return true;
+  if (STATED_WORK_RE.test(clause) || WANTED_WORK_RE.test(clause) || DOING_WORK_RE.test(clause) || (lead && !ACQUIRE_WORD_RE.test(lead) && !CHOOSE_RE.test(lead))) return true;
   const req = REQUEST_VERB_RE.exec(clause) ?? WH_SHOULD_RE.exec(clause) ?? PLEASE_VERB_RE.exec(clause);
   if (req) {
     const v = req[1]!.toLowerCase();
