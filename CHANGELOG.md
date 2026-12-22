@@ -4,7 +4,8 @@
 
 - An update that is stopped part way can be finished by running `gskills sync` again. It used to fail until you ran `install.mjs --resume` or `gskills rollback`.
 
-- Skills and settings you changed while an update was running, or after one stopped part way, are no longer lost when you finish that update or roll it back, or when `gskills rollback --force` goes over them. gskills first copies them to a `gskills-kept-` folder in your home folder and prints where. If it can't, it stops before changing anything.
+- If you change skills or settings while an update is running, or after one stopped part way, gskills now copies them before it finishes that update, rolls it back or goes over them with `gskills rollback --force`. The copies go to a `gskills-kept-` folder in your home folder, and it prints where. If it can't make a copy, it stops before it replaces that file.
+- Don't save skills or settings while `gskills rollback` is running. A file saved at the moment gskills replaces it, or while Grok's or Muse's own command replaces its copy, can be lost for good. Changes to gskills' own lines in Hermes' `config.yaml` are also dropped by a rollback.
 
 - Skill suggestions now tell more shopping messages from real work. "Buy a used medium format camera" no longer brings up a camera design skill, and a price limit such as "under $5" no longer hides the skill for a circuit design request. When one message asks for both, only the work part picks the skill. Many shopping messages, especially ones that never mention buying or a price, still show a skill.
 

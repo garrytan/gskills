@@ -105,6 +105,8 @@ When `pending_queue` has unresolved clashes, failed syncs, or stale schedules, `
 
 Run `gskills sync` again. It finishes the update that was stopped and keeps your edits and opt-outs. If a newer release came out in between, or you run it with other options, sync stops with an error instead. Run `gskills rollback`, then `gskills sync --clear-hold`. Rollback puts back your files as they were before the update. If you changed skills or settings while the update ran or after it stopped, both commands first copy your versions to a new `gskills-kept-` folder in your home folder and print where. gskills never deletes those copies.
 
+Don't save skills or settings while a rollback is running: a file saved at the moment gskills, Grok or Muse replaces it can be lost for good.
+
 ## Error codes & exit codes
 
 - Exit `0`: clean / up to date / skipped due to lock or soak
