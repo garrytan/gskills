@@ -782,5 +782,10 @@
     "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE",
     "path": "skills/web-archive/SKILL.md",
     "reason": "legacy unlocked multiline YAML description baselined for incremental single-line migration"
+  },
+  {
+    "rule": "owner-phrasing",
+    "path": "bench/PREREG.md",
+    "reason": "Amendment 247 quotes the test request \"back up my assistant\", which means a software agent; the counted run records this file's hash, so its text can't change"
   }
 ]
