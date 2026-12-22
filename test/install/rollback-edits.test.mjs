@@ -99,7 +99,7 @@ describe('what the user changed after an update was killed is never lost', () =>
 
 describe('edited before or during a rollback', () => {
   const file = { 'claude-code': '.claude/settings.json', gemini: '.gemini/settings.json' };
-  const patched = "import fs from 'node:fs';\nimport { syncBuiltinESMExports } from 'node:module';\nconst real = fs.METHOD;\nfs.METHOD = (from, to, ...rest) => { real(from, to, ...rest); AFTER };\nsyncBuiltinESMExports();\n";
+  const patched = "import fs from 'node:fs';\nimport { syncBuiltinESMExports } from 'node:module';\nconst real = fs.METHOD;\nfs.METHOD = (from, to, ...rest) => { const result = real(from, to, ...rest); AFTER; return result; };\nsyncBuiltinESMExports();\n";
   const withPatch = (m, after, args, method = 'renameSync') => {
     const preload = path.join(path.dirname(m.src), 'patch.mjs');
     fs.writeFileSync(preload, patched.replaceAll('METHOD', method).replace('AFTER', after));
@@ -246,11 +246,15 @@ describe('edited before or during a rollback', () => {
     keepsMine(m, install(m.src, ['--rollback'], { ...m.env, MINE: m.mine, EDIT_AT: '--version' }));
   });
 
-  test('a skill saved to the copy Claude Code loads while an update rebuilds it', () => {
+  test.each([
+    ['a skill saved to the copy Claude Code loads while an update rebuilds it', 'renameSync', "String(from).endsWith('/claude-marketplace')"],
+    ['a skill saved there after the update removed that copy', 'renameSync', "String(to).endsWith('/marketplace.json')"],
+    ['a file saved by a program that has the replaced folder open', 'readFileSync', "String(from).includes('.gskills-old-') && new Error().stack.includes('sameFile')"],
+  ])('%s', (_, method, when) => {
     const m = setup('claude-code', 'skill-during-rebuild');
     const first = install(m.src, m.args, m.env);
     expect(first.status, first.out).toBe(0);
     m.mine = path.join(m.env.HOME, '.gskills', 'claude-marketplace', 'plugins', 'gsk', 'skills', 'my-own', 'SKILL.md');
-    keepsMine(m, withPatch({ ...m, src: source(m.root, 'skills-v2') }, "if (!globalThis.added && String(from).endsWith('/claude-marketplace')) { " + ADD + ' }', m.args));
+    keepsMine(m, withPatch({ ...m, src: source(m.root, 'skills-v2') }, "if (!globalThis.added && " + when + ") { " + (method === 'renameSync' ? ADD : "globalThis.added = true; fs.writeFileSync(from.slice(0, from.lastIndexOf('/')) + '/draft.md', 'my own skill')") + ' }', m.args, method));
   });
 });
