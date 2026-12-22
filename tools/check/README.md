@@ -48,7 +48,7 @@ A finding blocks (exit code 1) when shipping it could do harm that can't be take
 
 | Check | Only reports | Still blocks |
 |---|---|---|
-| `link-closure` | A broken link in a document outside `skills/`. | A broken link inside `skills/`. A missing script also fails `helper-closure` or `skill-local-refs`. |
+| `link-closure` | A broken link in a document outside `skills/`. | A broken link inside `skills/`, and any link that leaves the repository, because it can name a private file. A missing script also fails `helper-closure` or `skill-local-refs`. |
 | `gfm-tables` | Every finding. | Nothing. |
 | `frontmatter` | A description under 20 or over 1,024 characters, and repeated triggers. | Everything else. |
 | `composes` | `composes/duplication`. | Every other code. The resolver can refuse to run a skill whose required dependencies are over the limits, so those block. |

@@ -8,7 +8,8 @@ test("links to files that exist pass, and external links and anchors are ignored
 });
 
 test("broken and escaping links fire", () => {
-  const f = warnings({ "README.md": "[gone](docs/missing.md)\n![img](img/missing.png)\n[up](../../outside.md)\n\n[ref]: docs/also-missing.md\n" }, "link-closure");
+  const files = { "README.md": "[gone](docs/missing.md)\n![img](img/missing.png)\n[up](../../outside.md)\n\n[ref]: docs/also-missing.md\n" };
+  const f = [...run(files, "link-closure"), ...warnings(files, "link-closure")].sort((a, b) => a.line - b.line);
   expect(f.map((x) => x.line + " " + x.message)).toEqual([
     "1 link target does not exist: docs/missing.md",
     "2 link target does not exist: img/missing.png",

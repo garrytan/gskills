@@ -3,7 +3,7 @@ import { join, dirname, normalize, sep } from "node:path";
 import { advise, finding } from "../lib.mjs";
 
 export const id = "link-closure";
-export const description = "every relative link in a Markdown file points at a file or folder that exists in the tree (reported without blocking, except inside skills/)";
+export const description = "every relative link in a Markdown file points at a file or folder that exists in the tree (a missing target outside skills/ is reported without blocking)";
 
 function stripCode(text) {
   return text.replace(/^(\x60{3,}|~{3,})[^\n]*\n[\s\S]*?^\1[^\n]*$/gm, (m) => m.replace(/[^\n]/g, " ")).replace(/\x60[^\x60\n]*\x60/g, (m) => " ".repeat(m.length));
@@ -27,7 +27,7 @@ export function run(ctx) {
         try { p = decodeURI(p); } catch {}
         const target = p.startsWith("/") ? normalize(p.slice(1)) : normalize(join(dirname(rel), p));
         const t2 = target.split(sep).join("/");
-        if (t2.startsWith("..")) { report(finding(id, rel, i + 1, "link leaves the repository: " + t)); continue; }
+        if (t2.startsWith("..")) { out.push(finding(id, rel, i + 1, "link leaves the repository: " + t)); continue; }
         if (!existsSync(join(ctx.root, t2))) report(finding(id, rel, i + 1, "link target does not exist: " + t));
       }
     });

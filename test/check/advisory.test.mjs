@@ -22,10 +22,11 @@ function blocks(files, only, text) {
 }
 
 describe("a problem that can be undone is printed in full and exits 0; one that can't, or a missing file a skill needs, exits 1", () => {
-  test("links: a broken link in a document reports, a missing script or a broken link in a skill blocks", () => {
+  test("links: a broken link in a document reports, a missing script, a broken link in a skill or a link that leaves the repository blocks", () => {
     const files = { "README.md": "# Demo\n\n[guide](docs/missing.md)\n" };
     reports(files, "", "warning: README.md:3  link-closure  link target does not exist: docs/missing.md");
     blocks({ ...files, ...one("", "Run `scripts/missing.mjs`.\n") }, "link-closure,helper-closure", "helper-closure  referenced file is missing from the tree: scripts/missing.mjs");
+    blocks({ "README.md": "# Demo\n\n[notes](../private-notes/plan.md)\n" }, "link-closure", "link leaves the repository: ../private-notes/plan.md");
     blocks(one("", "[run](/tools/missing.mjs)\n"), "link-closure", "link target does not exist: /tools/missing.mjs");
   });
 
