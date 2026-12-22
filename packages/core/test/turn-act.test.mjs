@@ -505,7 +505,10 @@ test('red: an unclear joined part does not cancel clear work beside it', async (
   const product = 'I want to buy a laptop and software to edit video clips for social media. Review this software license agreement.';
   assert.equal(core.classifyTurnAct(product).residual, 'Review this software license agreement');
   assert.equal((await ids('real', product))[0], 'contract-review');
-  assert.equal((await ids('real', 'I want to buy an Arduino and a set of jumper wires. Design a buck converter power supply.'))[0], 'art-of-electronics');
+  assert.equal((await ids('real', 'I want to buy a laptop and software to edit video clips for social media. My NDA has risky clauses.'))[0], 'nda-triage');
+  for (const second of ['a set of jumper wires', 'this set of jumper wires', 'the set of jumper wires in my cart']) {
+    assert.equal((await ids('real', `Should I buy an electronics kit and ${second}? Design a buck converter power supply.`))[0], 'art-of-electronics', second);
+  }
   assert.equal(core.classifyTurnAct('Should I buy a chair and weekly meeting rollup please? Transcribe this recording.').residual, 'weekly meeting rollup please? ; Transcribe this recording');
 });
 
