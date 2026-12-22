@@ -180,8 +180,8 @@ export function candidateProblems(results: any, label: string, repo = REPO, opts
   return [...why, ...stale];
 }
 
-const pts = (x: number, up: boolean) => (up ? Math.ceil(x * 100 - 1e-9) : Math.floor(x * 100 + 1e-9)) / 100;
-const fmt = (x: number) => (x > 0 ? '+' : '') + x.toFixed(2);
+export const pts = (x: number, up: boolean) => (up ? Math.ceil(x * 100 - 1e-9) : Math.floor(x * 100 + 1e-9)) / 100;
+export const fmt = (x: number) => (x > 0 ? '+' : '') + x.toFixed(2);
 function line(name: string, g: RateGate, limit: number): string {
   const room = Math.floor(((limit - g.carried) * g.n) / 100 + 1e-9);
   return name + ': ' + g.awayRows + ' of ' + g.n + ' rows away (' + fmt(pts(g.away, true)) + ' points; paired 95% interval ' + fmt(pts(g.interval[0], false)) + ' to ' + fmt(pts(g.interval[1], true)) + ')'

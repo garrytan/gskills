@@ -13,7 +13,7 @@ const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 const V1 = { bytes: 8613, sha256: '57cb19c12bb16436bfbdd7647d87ff1201f34551a7ca62684afcbdfca48f371f' };
 const A88 = { bytes: 364738, sha256: 'c8f31dd086755e3133dd18a8d6d8306e707fdf398054e01d92a1bc96b5688177' };
 const A247 = { bytes: 1103123, sha256: 'b7c994152514d48a21d75686ff6b618dec605d43681261c5e807e66c8832d7db' };
-const CURRENT = '8ec0636fa89f9ef5416b8c05fe65b60893ad8d3ae715b6350502a32ef6f51e5a';
+const CURRENT = '696c5ce112310cea7590f7203ae7e9385d7706015bde2b34cd1939e968af742f';
 
 describe('the preregistration file', () => {
   test('keeps version 1 intact at the top', () => {

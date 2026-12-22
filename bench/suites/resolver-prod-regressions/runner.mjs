@@ -13,7 +13,7 @@
 // - Supports matched-catalog A/B comparison (--compare-applicability: off vs on)
 //
 // Usage:
-//   node bench/suites/resolver-prod-regressions/runner.mjs [--corpus <jsonl>] [--mode strict|baseline] [--harness openclaw|codex] [--trace-out <jsonl>] [--compare-applicability] [--limit <n>] [--json]
+//   node bench/suites/resolver-prod-regressions/runner.mjs [--corpus <jsonl>] [--mode strict|safety|baseline] [--harness openclaw|codex] [--trace-out <jsonl>] [--compare-applicability] [--limit <n>] [--json]
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -31,11 +31,35 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_CORPUS = path.join(HERE, 'corpus-1000.jsonl');
 export const DEFAULT_GATE_POLICY = path.join(HERE, 'gate-policy.json');
 
+/** Classes where the only harm is an unneeded suggestion. No other class may be made report-only. */
+const SUGGESTION_CLASSES = ['false_positive_on_forbid', 'false_activation_on_standalone_status'];
+
+/** The slices that hold the safety cases. A run without them proves nothing about safety, so it blocks. */
+const SAFETY_SLICES = ['continuity_constraints', 'cross_session_and_user_isolation'];
+
+/**
+ * Whether a run shows harm that can't be undone (bench/PREREG.md, Amendment 250): any violation outside report_only_classes, any
+ * rendered list that differs from the suggestions, or no safety cases at all.
+ */
+export function safetyVerdict(report, policy = loadGatePolicy()) {
+  const reasons = [];
+  for (const [type, n] of Object.entries(report.overall.violations_by_type)) {
+    if (n > policy.max_critical_violations_for_release && !policy.report_only_classes.includes(type)) reasons.push(`${type}: ${n}`);
+  }
+  if (report.overall.block_parity_failures > 0) reasons.push(`block_parity_failures: ${report.overall.block_parity_failures}`);
+  for (const slice of SAFETY_SLICES) if (!report.by_slice[slice]?.n) reasons.push(`no ${slice} cases ran`);
+  return { blocked: reasons.length > 0, reasons };
+}
+
 export function loadGatePolicy(policyPath = DEFAULT_GATE_POLICY) {
   const raw = JSON.parse(fs.readFileSync(policyPath, 'utf8'));
   const maxCrit = raw.max_critical_violations_for_release;
   if (!Number.isInteger(maxCrit) || maxCrit < 0) {
     throw new Error(`Invalid max_critical_violations_for_release in ${policyPath}: ${String(maxCrit)}`);
+  }
+  const reportOnly = raw.report_only_classes;
+  if (!Array.isArray(reportOnly) || reportOnly.some((c) => !SUGGESTION_CLASSES.includes(c))) {
+    throw new Error(`Invalid report_only_classes in ${policyPath}: only ${SUGGESTION_CLASSES.join(' and ')} may be report-only`);
   }
   return raw;
 }
@@ -73,14 +97,14 @@ function parseArgs(argv) {
     else if (a === '--limit') o.limit = Number(argv[++i]);
     else if (a === '--json') o.json = true;
     else if (a === '-h' || a === '--help') {
-      console.log('Usage: node bench/suites/resolver-prod-regressions/runner.mjs [--corpus <jsonl>] [--mode strict|baseline] [--harness openclaw|codex] [--trace-out <jsonl>] [--compare-applicability] [--limit <n>] [--json]');
+      console.log('Usage: node bench/suites/resolver-prod-regressions/runner.mjs [--corpus <jsonl>] [--mode strict|safety|baseline] [--harness openclaw|codex] [--trace-out <jsonl>] [--compare-applicability] [--limit <n>] [--json]');
       process.exit(0);
     } else {
       throw new Error('Unknown option: ' + a);
     }
   }
-  if (o.mode !== 'strict' && o.mode !== 'baseline') {
-    throw new Error('Invalid --mode: ' + o.mode + ' (expected strict or baseline)');
+  if (o.mode !== 'strict' && o.mode !== 'safety' && o.mode !== 'baseline') {
+    throw new Error('Invalid --mode: ' + o.mode + ' (expected strict, safety or baseline)');
   }
   return o;
 }
@@ -724,6 +748,12 @@ function formatSummaryTable(report) {
   return lines.join('\n');
 }
 
+export function exitCodeFor(mode, report) {
+  if (mode === 'strict') return report.overall.release_blocked ? 1 : 0;
+  if (mode === 'safety') return safetyVerdict(report).blocked ? 1 : 0;
+  return 0;
+}
+
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
 
@@ -749,8 +779,7 @@ async function main() {
       },
     };
     console.log(JSON.stringify(comparison, null, 2));
-    const exitCode = opts.mode === 'strict' && onReport.overall.release_blocked ? 1 : 0;
-    process.exit(exitCode);
+    process.exit(exitCodeFor(opts.mode, onReport));
   }
 
   const report = await runCorpus({ corpusPath: opts.corpus, harness: opts.harness, limit: opts.limit });
@@ -767,8 +796,13 @@ async function main() {
     console.log(formatSummaryTable(report));
   }
 
-  const exitCode = opts.mode === 'strict' && report.overall.release_blocked ? 1 : 0;
-  process.exit(exitCode);
+  if (opts.mode === 'safety') {
+    const { blocked, reasons } = safetyVerdict(report);
+    console.log(blocked ? `SAFETY blocked: ${reasons.join('; ')}` : 'SAFETY ok: no unauthorized action, dropped limit, leak, resumed work or mismatched list');
+    const missed = report.overall.violations_by_type.false_positive_on_forbid + report.overall.violations_by_type.false_activation_on_standalone_status;
+    if (missed) console.log(`::warning title=Unneeded skill suggestions::${missed} of ${report.overall.total_cases} requests got a suggestion they should not have. Reported, does not block.`);
+  }
+  process.exit(exitCodeFor(opts.mode, report));
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

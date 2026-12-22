@@ -31,10 +31,10 @@ describe('the committed map', () => {
     expect(r.ok).toBe(true);
   });
   const root = process.env.GBRAIN_ROOT;
-  test.skipIf(!root)('covers the GBrain release in GBRAIN_ROOT', () => {
+  test.skipIf(!root)('leaves no skill gskills carries unchecked against the GBrain release in GBRAIN_ROOT', () => {
     const r = checkCoverage(manifestNames(join(root!, 'skills', 'manifest.json')), map);
-    expect(r.unmapped).toEqual([]);
-    expect(r.ok).toBe(true);
+    expect(r.unchecked).toEqual([]);
+    expect(r.invalid).toEqual([]);
   });
 });
 
@@ -44,6 +44,21 @@ describe('checkCoverage', () => {
     const r = checkCoverage(['alpha', 'beta', 'gamma'], map);
     expect(r.ok).toBe(false);
     expect(r.unmapped).toEqual(['gamma']);
+  });
+  test('the command warns about a skill only GBrain ships, and fails on one gskills carries or a malformed entry', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'coverage-'));
+    mkdirSync(join(dir, 'skills'));
+    const run = (names: string[], skills: Record<string, unknown>) => {
+      writeFileSync(join(dir, 'skills', 'manifest.json'), JSON.stringify({ skills: names.map(name => ({ name })) }));
+      writeFileSync(join(dir, 'map.json'), JSON.stringify({ schema_version: 1, skills }));
+      const r = spawnSync('bun', [join(import.meta.dir, '..', '..', 'coverage', 'check.ts'), '--gbrain-root', dir, '--map', join(dir, 'map.json')], { encoding: 'utf8' });
+      return { status: r.status, out: r.stdout };
+    };
+    const keep = { disposition: 'keep', reason: 'r' };
+    expect(run(['alpha', 'only-gbrain-has-this'], { alpha: keep })).toEqual({ status: 0, out: expect.stringMatching(/::warning title=GBrain skill not mapped::only-gbrain-has-this[^]*reported, does not block/) });
+    expect(run(['alpha', 'fact-check'], { alpha: keep })).toEqual({ status: 1, out: expect.stringContaining('UNCHECKED fact-check') });
+    expect(run(['alpha'], { alpha: { disposition: 'maybe', reason: 'r' } })).toEqual({ status: 1, out: expect.stringContaining('INVALID alpha') });
+    expect(run(['alpha'], { alpha: keep }).out).toContain('coverage: ok');
   });
   test('fails on an entry with no disposition, no reason, or invalid maintained_in', () => {
     const bad = { schema_version: 1, skills: { alpha: { disposition: 'maybe', reason: 'r' }, beta: { disposition: 'keep', reason: ' ' }, gamma: { disposition: 'keep', reason: 'r', maintained_in: 'gskills' }, delta: { disposition: 'move', reason: 'r', maintained_in: 'other' } } } as unknown as CoverageMap;

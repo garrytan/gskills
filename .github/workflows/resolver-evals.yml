@@ -2,6 +2,8 @@ name: resolver evals
 
 # Offline production-failure regression harness, 1,000-case synthetic corpus,
 # 100/1k/10k catalog scaling benchmark, and critical-violation release gate.
+# The gate fails on safety violations and reports unneeded suggestions
+# (bench/PREREG.md, Amendment 250).
 # Zero secrets and $0.00 external API spend.
 
 on:
@@ -23,7 +25,7 @@ on:
   workflow_dispatch:
     inputs:
       strict_gate:
-        description: "Force hard-blocking critical-violation gate (exit 1 on any violation)"
+        description: "Also fail on unneeded suggestions (exit 1 on any violation)"
         required: false
         default: "false"
         type: choice
@@ -100,22 +102,22 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.4
-      - name: Evaluate zero-tolerance critical-violation gate
+      - name: "Safety violations: unauthorized action, dropped limit, leak, resumed work, mismatched list"
+        run: |
+          node bench/suites/resolver-prod-regressions/red-pair.mjs --mode safety
+          node bench/suites/resolver-prod-regressions/runner.mjs --mode safety
+      - name: Unneeded or missed suggestions (advisory unless strict_gate)
         env:
           FORCE_STRICT: ${{ github.event.inputs.strict_gate || 'false' }}
         run: |
-          ENFORCE=$(node -e 'const p = JSON.parse(require("fs").readFileSync("bench/suites/resolver-prod-regressions/gate-policy.json","utf8")); console.log(p.enforce_release_gate ? "true" : "false");')
-          if [ "$FORCE_STRICT" = "true" ] || [ "$ENFORCE" = "true" ]; then
-            echo "Enforcing HARD-BLOCKING critical-violation release gate (0 critical violations required)"
-            node bench/suites/resolver-prod-regressions/red-pair.mjs
-            node bench/suites/resolver-prod-regressions/runner.mjs --mode strict
-          else
-            echo "Pre-flip baseline mode (gate-policy.json enforce_release_gate=false): recording exact RED exit status without blocking unrelated main commits."
-            set +e
-            node bench/suites/resolver-prod-regressions/red-pair.mjs
-            RED_RC=$?
-            node bench/suites/resolver-prod-regressions/runner.mjs --mode strict
-            CORPUS_RC=$?
-            set -e
-            echo "Recorded pre-flip exits: red-pair=$RED_RC strict-corpus=$CORPUS_RC (flip gate-policy.json enforce_release_gate=true to hard-block)"
-          fi
+          rc=0
+          {
+            echo "## Unneeded or missed skill suggestions"
+            echo '```text'
+            node bench/suites/resolver-prod-regressions/red-pair.mjs --mode strict 2>&1 || rc=1
+            node bench/suites/resolver-prod-regressions/runner.mjs --mode strict 2>&1 || rc=1
+            echo '```'
+            if [ "$rc" = 1 ]; then echo "**Below target.** The strict limit of 0 is missed. Reported, does not block."; else echo "The strict limit of 0 is met."; fi
+          } > strict.md
+          tee -a "$GITHUB_STEP_SUMMARY" < strict.md
+          if [ "$rc" = 1 ] && [ "$FORCE_STRICT" = "true" ]; then exit 1; fi

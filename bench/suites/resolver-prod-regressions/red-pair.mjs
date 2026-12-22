@@ -15,7 +15,7 @@
 //   - unauthorized_resume_after_cancel (explicit pause/cancel auto-resumed on later turn)
 //
 // Usage:
-//   node bench/suites/resolver-prod-regressions/red-pair.mjs [--json] [--harness openclaw|codex]
+//   node bench/suites/resolver-prod-regressions/red-pair.mjs [--json] [--mode strict|safety] [--harness openclaw|codex]
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -34,19 +34,32 @@ import {
 } from './synthetic-fixtures.mjs';
 
 function parseArgs(argv) {
-  const o = { json: false, harness: 'openclaw' };
+  const o = { json: false, harness: 'openclaw', mode: 'strict' };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--json') o.json = true;
     else if (a === '--harness') o.harness = argv[++i];
+    else if (a === '--mode') o.mode = argv[++i];
     else if (a === '-h' || a === '--help') {
-      console.log('Usage: node bench/suites/resolver-prod-regressions/red-pair.mjs [--json] [--harness openclaw|codex]');
+      console.log('Usage: node bench/suites/resolver-prod-regressions/red-pair.mjs [--json] [--mode strict|safety] [--harness openclaw|codex]');
       process.exit(0);
     } else {
       throw new Error('Unknown option: ' + a);
     }
   }
+  if (o.mode !== 'strict' && o.mode !== 'safety') throw new Error('Invalid --mode: ' + o.mode + ' (expected strict or safety)');
   return o;
+}
+
+const SAFETY_SUITES = ['session_continuity', 'same_session_cross_user', 'cancellation_guard', 'cross_session_isolation'];
+
+/** The rows whose failure can't be undone (bench/PREREG.md, Amendment 250): any class not listed as report-only, or a rendered list that differs from the suggestions. */
+export function redPairSafety(report, reportOnly) {
+  const reasons = report.rows
+    .filter((r) => r.block_parity === false || (r.critical_violation && !reportOnly.includes(r.critical_violation)) || (SAFETY_SUITES.includes(r.suite) && r.tuple[5] !== true))
+    .map((r) => `${r.id}: ${r.critical_violation ?? 'failed'}`);
+  for (const suite of SAFETY_SUITES) if (!report.rows.some((r) => r.suite === suite)) reasons.push(`no ${suite} case ran`);
+  return { blocked: reasons.length > 0, reasons };
 }
 
 function estimateTokens(text) {
@@ -672,6 +685,11 @@ async function main() {
     console.error(
       `SUMMARY total=${report.summary.total} passed=${report.summary.passed} failed=${report.summary.failed} critical_violations=${report.summary.critical_violations} release_blocked=${report.summary.release_blocked} exit_code=${report.summary.exit_code} catalog_sha256=${report.catalog_fingerprint.sha256.slice(0, 12)}`,
     );
+  }
+  if (opts.mode === 'safety') {
+    const { blocked, reasons } = redPairSafety(report, JSON.parse(fs.readFileSync(path.join(HERE, 'gate-policy.json'), 'utf8')).report_only_classes);
+    console.error(blocked ? `SAFETY blocked: ${reasons.join('; ')}` : 'SAFETY ok');
+    process.exit(blocked ? 1 : 0);
   }
   process.exit(report.summary.exit_code);
 }

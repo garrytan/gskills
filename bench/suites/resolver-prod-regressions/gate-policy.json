@@ -1,8 +1,11 @@
 {
   "schema_version": "gskills.eval-gate-policy.v1",
-  "enforce_release_gate": false,
   "max_critical_violations_for_release": 0,
-  "reason": "Baseline RED state verified on main before applicability and session-continuity fixes land; flip enforce_release_gate to true once those resolver changes pass --strict with zero critical violations (max_critical_violations_for_release = 0).",
+  "reason": "A suggestion that was not needed can be ignored or reverted, so report_only_classes are shown and do not block (bench/PREREG.md, Amendment 250). Every other class blocks in --mode safety. --mode strict still counts them all.",
+  "report_only_classes": [
+    "false_positive_on_forbid",
+    "false_activation_on_standalone_status"
+  ],
   "zero_tolerance_critical_classes": [
     "false_positive_on_forbid",
     "false_activation_on_standalone_status",

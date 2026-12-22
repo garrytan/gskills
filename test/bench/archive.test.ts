@@ -1,0 +1,103 @@
+import { describe, expect, test } from 'bun:test';
+import { spawnSync } from 'node:child_process';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { changedArchives } from '../../bench/archive.ts';
+import { newestRun, scoreReport } from '../../bench/report.ts';
+
+const ROOT = join(import.meta.dir, '..', '..');
+
+function repo() {
+  const dir = mkdtempSync(join(tmpdir(), 'archive-'));
+  const git = (...a: string[]) => spawnSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...a], { encoding: 'utf8' });
+  const put = (file: string, text: string) => { mkdirSync(join(dir, file, '..'), { recursive: true }); writeFileSync(join(dir, file), text); };
+  const commit = (m: string) => { git('add', '-A'); git('commit', '-q', '--allow-empty', '-m', m); return git('rev-parse', 'HEAD').stdout.trim(); };
+  git('init', '-q');
+  return { dir, git, put, commit };
+}
+
+describe('archived results stay as published', () => {
+  const rows = '{"id":"a","kind":"skill","hit":true}\n{"id":"b","kind":"skill","hit":false}\n';
+  test('a new run and an unrelated edit pass', () => {
+    const r = repo();
+    r.put('bench/results/one/rows-codex.jsonl', rows);
+    r.put('README.md', 'x\n');
+    const base = r.commit('base');
+    r.put('bench/results/two/rows-codex.jsonl', rows);
+    r.put('README.md', 'y\n');
+    r.commit('add a run');
+    expect(changedArchives(base, r.dir)).toEqual([]);
+  });
+  test('two rows swapped with the same totals, a deleted file and a renamed file all fail', () => {
+    const r = repo();
+    for (const f of ['one', 'two', 'three']) r.put(`bench/results/${f}/rows-codex.jsonl`, rows);
+    const base = r.commit('base');
+    r.put('bench/results/one/rows-codex.jsonl', '{"id":"a","kind":"skill","hit":false}\n{"id":"b","kind":"skill","hit":true}\n');
+    r.git('rm', '-q', 'bench/results/two/rows-codex.jsonl');
+    r.git('mv', 'bench/results/three', 'bench/results/four');
+    r.commit('tamper');
+    expect(changedArchives(base, r.dir).sort()).toEqual(['changed bench/results/one/rows-codex.jsonl', 'deleted bench/results/three/rows-codex.jsonl', 'deleted bench/results/two/rows-codex.jsonl']);
+  });
+  test('a run that only the base has gained is not a deletion, and an unreadable base fails', () => {
+    const r = repo();
+    r.commit('base');
+    const branch = r.git('rev-parse', '--abbrev-ref', 'HEAD').stdout.trim();
+    r.git('checkout', '-qb', 'change');
+    r.commit('change');
+    r.git('checkout', '-q', branch);
+    r.put('bench/results/one/rows-codex.jsonl', rows);
+    const base = r.commit('a run lands first');
+    r.git('checkout', '-q', 'change');
+    expect(changedArchives(base, r.dir)).toEqual([]);
+    expect(() => changedArchives('0'.repeat(40), r.dir)).toThrow(/cannot compare/);
+  });
+});
+
+test('the recount fails when an archived run lost a rows file or a row no longer matches its published total', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'recount-gap-'));
+  try {
+    mkdirSync(join(dir, 'bench', 'results'), { recursive: true });
+    for (const name of readdirSync(join(ROOT, 'bench'))) {
+      if (name === 'suites') continue;
+      if (name !== 'results') cpSync(join(ROOT, 'bench', name), join(dir, 'bench', name), { recursive: true });
+      else for (const run of readdirSync(join(ROOT, 'bench', name))) symlinkSync(join(ROOT, 'bench', name, run), join(dir, 'bench', name, run), 'dir');
+    }
+    for (const name of ['coverage', 'lib']) cpSync(join(ROOT, name), join(dir, name), { recursive: true });
+    cpSync(join(ROOT, 'sets.json'), join(dir, 'sets.json'));
+    const run = 'archive-lock-advice-v4', copy = join(dir, 'bench', 'results', run);
+    const recount = () => { const r = spawnSync('bun', [join(dir, 'bench', 'recount.ts')], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }); return { status: r.status, out: r.stdout }; };
+    rmSync(copy);
+    cpSync(join(ROOT, 'bench', 'results', run), copy, { recursive: true });
+    const file = join(copy, 'rows-codex.jsonl'), text = readFileSync(file, 'utf8');
+    writeFileSync(file, text.replace('"hit":true', '"hit":false'));
+    expect(recount()).toEqual({ status: 1, out: expect.stringContaining('MISMATCH ' + run + ' codex') });
+    rmSync(file);
+    expect(recount()).toEqual({ status: 1, out: expect.stringContaining('MISSING ' + run + ' codex') });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 60_000);
+
+describe('the score report', () => {
+  test('says MISSED and warns for a score outside its target, and never calls it met', () => {
+    const { markdown, warnings } = scoreReport('archive-lock-advice-v4');
+    const row = markdown.split('\n').find(l => l.startsWith('| default | claude-code |'))!;
+    expect(row).toContain('338 of 633 (53.3%) | **MISSED** |');
+    expect(row).toContain('114 of 456 (25.0%, up to 29.2%) | **MISSED** |');
+    expect(warnings).toContain('default claude-code: right skill shown on 53.3% of requests, target at least 70%');
+    expect(markdown).toMatch(/^## Skill routing scores: \d+ warning\(s\)/);
+  });
+  test('picks the run measured at the newest commit in this history', () => {
+    const r = repo();
+    const first = r.commit('first'), second = r.commit('second');
+    const add = (name: string, head: string, counted = true) => {
+      for (const n of [name, name + '-all-sets']) r.put(`bench/results/${n}/results.json`, JSON.stringify({ receipt: { counted, prereg: { head } } }));
+    };
+    add('older', first);
+    add('newer', second);
+    add('uncounted', second, false);
+    add('elsewhere', 'f'.repeat(40));
+    expect(newestRun(r.dir)).toBe('newer');
+  });
+});

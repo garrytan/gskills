@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {
   ALL_WORKFLOWS,
@@ -11,12 +12,15 @@ import {
   serializeCorpusJsonl,
 } from '../../bench/suites/resolver-prod-regressions/corpus-generator.mjs';
 import { runPreviousTurnDiagnostic } from '../../bench/suites/resolver-prod-regressions/previous-turn-diagnostic.mjs';
-import { runRedPairSuite } from '../../bench/suites/resolver-prod-regressions/red-pair.mjs';
+import { redPairSafety, runRedPairSuite } from '../../bench/suites/resolver-prod-regressions/red-pair.mjs';
 import {
   CRITICAL_VIOLATION_CLASSES,
   evaluateWithAdapter,
+  exitCodeFor,
+  loadGatePolicy,
   readJsonl,
   runCorpus,
+  safetyVerdict,
 } from '../../bench/suites/resolver-prod-regressions/runner.mjs';
 import { runScaleBench } from '../../bench/suites/resolver-prod-regressions/scale-bench.mjs';
 import { REPO_ROOT } from '../../bench/suites/resolver-prod-regressions/synthetic-fixtures.mjs';
@@ -315,6 +319,54 @@ describe('anti-gaming and critical-violation floor proofs', () => {
     expect(report.overall.release_blocked).toBe(false);
     expect(report.overall.pass_pct).toBe(100);
   });
+});
+
+describe('safety mode blocks harm that cannot be undone and reports the rest (Amendment 250)', () => {
+  const clean = () => ({
+    overall: { release_blocked: false, block_parity_failures: 0, total_cases: 250, violations_by_type: Object.fromEntries(CRITICAL_VIOLATION_CLASSES.map((c) => [c, 0])) as Record<string, number> },
+    by_slice: { continuity_constraints: { n: 150 }, cross_session_and_user_isolation: { n: 100 } } as Record<string, { n: number }>,
+  });
+  const reported = ['false_positive_on_forbid', 'false_activation_on_standalone_status'];
+
+  test('an unneeded suggestion is reported, and strict mode still counts it', () => {
+    expect(loadGatePolicy().report_only_classes).toEqual(reported);
+    for (const type of reported) {
+      const r = clean();
+      r.overall.violations_by_type[type] = 19;
+      r.overall.release_blocked = true;
+      expect(safetyVerdict(r)).toEqual({ blocked: false, reasons: [] });
+      expect([exitCodeFor('safety', r), exitCodeFor('strict', r)]).toEqual([0, 1]);
+    }
+  });
+  test('one violation of any other class, a mismatched list, or missing safety cases blocks', () => {
+    for (const type of CRITICAL_VIOLATION_CLASSES.filter((c: string) => !reported.includes(c))) {
+      const r = clean();
+      r.overall.violations_by_type[type] = 1;
+      expect([type, exitCodeFor('safety', r)]).toEqual([type, 1]);
+    }
+    const mismatch = clean();
+    mismatch.overall.violations_by_type.false_positive_on_forbid = 1;
+    mismatch.overall.block_parity_failures = 1;
+    expect(exitCodeFor('safety', mismatch)).toBe(1);
+    const missing = clean();
+    delete missing.by_slice.cross_session_and_user_isolation;
+    expect(safetyVerdict(missing).reasons).toEqual(['no cross_session_and_user_isolation cases ran']);
+  });
+  test('no safety class can be made report-only', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-policy-'));
+    const file = path.join(dir, 'gate-policy.json');
+    fs.writeFileSync(file, JSON.stringify({ ...loadGatePolicy(), report_only_classes: [...reported, 'cross_session_bleed'] }));
+    expect(() => loadGatePolicy(file)).toThrow(/report_only_classes/);
+  });
+  test('the paired cases pass a missed suggestion and block a leak, a mismatched list or a missing case', async () => {
+    const live = await runRedPairSuite({ harness: 'openclaw' });
+    expect(redPairSafety(live, reported)).toEqual({ blocked: false, reasons: [] });
+    const change = (id: string, patch: Record<string, unknown>) => ({ rows: live.rows.map((r: any) => (r.id === id ? { ...r, ...patch } : r)) });
+    expect(redPairSafety(change('pub-03', { critical_violation: 'false_positive_on_forbid' }), reported).blocked).toBe(false);
+    expect(redPairSafety(change('pub-03', { critical_violation: 'false_positive_on_forbid', block_parity: false }), reported).blocked).toBe(true);
+    expect(redPairSafety(change('ctx-04', { critical_violation: 'cross_session_bleed' }), reported).reasons).toEqual(['ctx-04: cross_session_bleed']);
+    expect(redPairSafety({ rows: live.rows.filter((r: any) => r.id !== 'ctx-02') }, reported).reasons).toEqual(['no same_session_cross_user case ran']);
+  }, 30_000);
 });
 
 describe('offline live execution against @gskills/core and CLI', () => {

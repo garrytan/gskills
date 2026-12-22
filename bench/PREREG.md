@@ -4952,8 +4952,8 @@ The limits, the baseline, the carried points and how each is computed don't chan
 ### What still blocks
 
 1. Evidence that can't be trusted: a run that isn't counted, was counted with `--first` where a comparison was needed, leaves out a setup, an optional set or a row, has too few rows, read other inputs, differs between the two ways of running the resolver, records a commit outside this history, or contradicts its own receipt (`GATE_RECEIPT_MISMATCH`). Any problem not listed above as reported blocks too, including kinds added later.
-2. A published number that doesn't match its rows (`bun bench/recount.ts`).
-3. Archived results that were changed or deleted, or a new archived run with a missing rows file (`bun bench/archive.ts`). This check is new. Before it, a changed row went unnoticed when the totals stayed the same.
+2. A published number that doesn't match its rows, or an archived run with a missing rows file (`bun bench/recount.ts`). The missing-file check is new.
+3. Archived results that were changed or deleted (`bun bench/archive.ts`). This check is new. Before it, a changed row went unnoticed when the totals stayed the same.
 4. In the resolver regression suite: acting without authority, dropping a user's limits, leaking between sessions or users, resuming cancelled work, or showing a list that differs from what was suggested. CI recorded these before and passed anyway. It now fails.
 5. A GBrain skill this repository carries without a coverage entry, because the byte-for-byte check would skip it, and an entry that is malformed.
 
