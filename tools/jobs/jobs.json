@@ -153,6 +153,13 @@
       "say": "Search Aside memory for how we export reconciliation CSVs on ledger-portal.example.test, verify the live UI before acting, and confirm the result.",
       "skill": "aside-memory",
       "needs": "Optional local Aside MCP (memory_search, memory_read, exec) or aside CLI; degrades cleanly to direct live-page inspection without auto-installing or changing settings when Aside is unavailable. Works standalone with zero GBrain or extra credentials."
+    },
+    {
+      "title": "Back up an agent brain to encrypted restic and prove cold restore",
+      "mode": "standalone",
+      "say": "Back up our self-hosted agent brain into encrypted restic via archive-data and run the cold-restore verification drill onto a fresh host without touching live cutover.",
+      "skill": "brain-backup",
+      "needs": "restic, Node.js 20.11+, Git, and Python 3 (stdlib) for the offline synthetic cold-restore drill, plus your own RESTIC_REPOSITORY and RESTIC_PASSWORD_FILE for live backups. Works standalone with zero GBrain required."
     }
   ]
 }

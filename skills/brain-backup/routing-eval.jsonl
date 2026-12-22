@@ -1,0 +1,16 @@
+// Routing eval fixtures for skills/brain-backup. Natural-language positives (no literal slug), neighbor decoys, and unrelated null controls.
+{"intent":"back up our entire self-hosted agent brain including its SQLite memory, git worktrees, and attachments into encrypted restic and build an off-host recovery kit","expected_skill":"brain-backup"}
+{"intent":"run a cold-restore disaster recovery drill onto a fresh host with the original agent offline to prove we can recover memory, attachments, and held queues","expected_skill":"brain-backup"}
+{"intent":"how do I snapshot a running AI agent brain safely without breaking WAL SQLite databases or triggering duplicate outbound messages on restore","expected_skill":"brain-backup"}
+{"intent":"verify that our encrypted agent brain backup actually restores cleanly, preserves owner recall, blocks guest privacy leaks, and stops before cutover","expected_skill":"brain-backup"}
+{"intent":"create a portable full agent-brain backup procedure that reuses archive-data and restore-data instead of building a custom backup tool","expected_skill":"brain-backup"}
+{"intent":"export all markdown notes and wikilinks from my brain into a clean zip folder to share","expected_skill":"brain-export"}
+{"intent":"archive this old 40 GB video project folder off my laptop to free disk space","expected_skill":"archive-data"}
+{"intent":"bring back the archived shed project folder from my restic archive","expected_skill":"restore-data"}
+{"intent":"configure where my brain stores its local markdown files and check storage layout","expected_skill":"brain-storage"}
+{"intent":"what did we decide last week in my previous Claude Code sessions","expected_skill":"recall"}
+{"intent":"scrub an accidentally committed API token out of this git repository history","expected_skill":"git-history-scrub"}
+{"intent":"fix the off-by-one bug in src/parser.ts and run the unit tests","expected_skill":null}
+{"intent":"compare three ergonomic standing desks under $600 for a home office","expected_skill":null}
+{"intent":"write a short thank-you note to our guest speaker for joining Tuesday's panel","expected_skill":null}
+{"intent":"explain the difference between TCP and UDP congestion control in plain language","expected_skill":null}

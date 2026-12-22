@@ -243,6 +243,9 @@
         "reason": null
       }
     },
+    "brain-backup": {
+      "brain_mode": "none"
+    },
     "brain-enrichment-pipeline": {
       "brain_mode": "required",
       "brain_ops": [
