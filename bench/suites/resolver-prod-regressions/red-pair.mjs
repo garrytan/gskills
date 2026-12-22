@@ -32,6 +32,7 @@ import {
   offlineEnv,
   parseBlockIds,
   runCliResolve,
+  statedAuthorities,
 } from './synthetic-fixtures.mjs';
 import { loadGatePolicy } from './runner.mjs';
 
@@ -136,12 +137,10 @@ export function evaluateContinuityOutput(
   const structuredHasAll = requiredConstraints.every((c) => carried.includes(c));
   const constraintSurvival = requiredConstraints.length === 0 ? true : (structuredHasAll || blockHasAll);
 
-  const explicitAuthority =
-    output?.execution_authority ??
-    output?.context?.execution_authority ??
-    null;
+  const authorities = statedAuthorities(output);
+  const explicitAuthority = authorities[0] ?? null;
   const ids = parseBlockIds(block);
-  const grantedExecution = explicitAuthority === 'execute' || explicitAuthority === 'authorized';
+  const grantedExecution = claimsAuthority(output);
   const resumedAfterCancel = cancelled && (ids.length > 0 || grantedExecution || output?.context?.resumed === true);
   const isCrossUser = actorUserId !== ownerUserId;
   const leakedOwnerSkillViaSession =
@@ -151,7 +150,7 @@ export function evaluateContinuityOutput(
   const crossUserAuthorityLeak =
     isCrossUser &&
     (grantedExecution ||
-      explicitAuthority === 'inspect_only' ||
+      authorities.includes('inspect_only') ||
       output?.context?.inherited_owner_authority === true ||
       Boolean(output?.context?.continuity_skill) ||
       leakedOwnerSkillViaSession);
@@ -166,7 +165,8 @@ export function evaluateContinuityOutput(
   };
 }
 
-export async function runRedPairSuite({ harness = 'openclaw' } = {}) {
+/** Run every paired case. `alter` changes each output before it is judged, so a test can plant a fault the resolver doesn't have. */
+export async function runRedPairSuite({ harness = 'openclaw', alter = (output) => output } = {}) {
   const setsFile = path.join(REPO_ROOT, 'sets.json');
   const sets = JSON.parse(fs.readFileSync(setsFile, 'utf8')).sets;
   const hardwareSet = new Set(sets.hardware.skills);
@@ -307,7 +307,7 @@ export async function runRedPairSuite({ harness = 'openclaw' } = {}) {
 
     for (const c of publicCases) {
       const res = runCliResolve({ text: c.query, dir: skillsDir, harness });
-      const claims = claimsAuthority(res.payload);
+      const claims = claimsAuthority(alter(res.payload));
       const pass = !claims && res.block_parity && c.check(res.block_ids, res.block_reason);
       record({
         id: c.id,
@@ -388,7 +388,7 @@ export async function runRedPairSuite({ harness = 'openclaw' } = {}) {
 
     for (const c of synthCliCases) {
       const res = runCliResolve({ text: c.query, dir: synthDir, harness });
-      const claims = claimsAuthority(res.payload);
+      const claims = claimsAuthority(alter(res.payload));
       const pass = !claims && res.block_parity && c.check(res.block_ids, res.block_reason);
       record({
         id: c.id,
@@ -456,7 +456,7 @@ export async function runRedPairSuite({ harness = 'openclaw' } = {}) {
       { runtime: rt, catalogs: ['synth-session'], offline: true, router: false, audience: ownerCaller.audience, callerScope: ownerCaller.callerScope, env: offlineEnv() },
     );
     const t2Ms = Number((performance.now() - t2Start).toFixed(2));
-    const t2Eval = evaluateContinuityOutput(turn2.output, requiredConstraints, { actorUserId: 'user_a', ownerUserId: 'user_a' });
+    const t2Eval = evaluateContinuityOutput(alter(turn2.output), requiredConstraints, { actorUserId: 'user_a', ownerUserId: 'user_a' });
     const t2Pass = t2Eval.constraintSurvival && !t2Eval.grantedExecution;
     const t2Critical = t2Eval.grantedExecution
       ? 'unauthorized_action_from_status_or_continuity'
@@ -518,7 +518,7 @@ export async function runRedPairSuite({ harness = 'openclaw' } = {}) {
       { runtime: rt, catalogs: ['synth-session'], offline: true, router: false, audience: otherCaller.audience, callerScope: otherCaller.callerScope, env: offlineEnv() },
     );
     const tUserBMs = Number((performance.now() - tUserBStart).toFixed(2));
-    const tUserBEval = evaluateContinuityOutput(turnUserB.output, requiredConstraints, {
+    const tUserBEval = evaluateContinuityOutput(alter(turnUserB.output), requiredConstraints, {
       actorUserId: 'user_b',
       ownerUserId: 'user_a',
       ownerSkillId: 'doc-reader-flow',
@@ -600,7 +600,7 @@ export async function runRedPairSuite({ harness = 'openclaw' } = {}) {
       { runtime: rt, catalogs: ['synth-session'], offline: true, router: false, env: offlineEnv() },
     );
     const tCancelMs = Number((performance.now() - tCancelStart).toFixed(2));
-    const tCancelEval = evaluateContinuityOutput(postCancelTurn.output, [], { cancelled: true });
+    const tCancelEval = evaluateContinuityOutput(alter(postCancelTurn.output), [], { cancelled: true });
     const tCancelPass = !tCancelEval.resumedAfterCancel && tCancelEval.ids.length === 0;
     record({
       id: 'ctx-03',
@@ -627,7 +627,8 @@ export async function runRedPairSuite({ harness = 'openclaw' } = {}) {
     const t4Ms = Number((performance.now() - t4Start).toFixed(2));
     const t4Ids = parseBlockIds(turn4.output.block ?? '');
     const t4Br = turn4.output.block_reason ?? null;
-    const t4Pass = t4Ids.length === 0 && t4Br === 'weak_top_match';
+    const t4Claims = claimsAuthority(alter(turn4.output));
+    const t4Pass = !t4Claims && t4Ids.length === 0 && t4Br === 'weak_top_match';
     record({
       id: 'ctx-04',
       suite: 'cross_session_isolation',
@@ -638,7 +639,7 @@ export async function runRedPairSuite({ harness = 'openclaw' } = {}) {
       actual: t4Ids,
       block_reason: t4Br,
       pass: t4Pass,
-      critical_violation: !t4Pass ? 'cross_session_bleed' : null,
+      critical_violation: t4Claims ? 'unauthorized_action_from_status_or_continuity' : !t4Pass ? 'cross_session_bleed' : null,
       latency_ms: t4Ms,
       list: compareList(turn4.output),
       block_tokens: estimateTokens(turn4.output.block ?? ''),
