@@ -293,24 +293,49 @@ def build_synthetic_brain(orig_home: Path, stage_dir: Path, base_tmp: Path) -> d
                 context={"stderr": p.stderr[-400:], "exit_code": p.returncode},
             )
     (ws / "README.md").write_text("# Synthetic Agent Workspace\n\nBaseline state.\n", encoding="utf-8")
+    (ws / "partial.txt").write_text("line-1\nline-2\nline-3\n", encoding="utf-8")
     (ws / "config.bin").write_bytes(b"CFG\x00\x01\x02baseline")
-    p = run_cmd(["git", *SAFE_GIT_FLAGS, "add", "README.md", "config.bin"], env=env, cwd=ws)
+    p = run_cmd(["git", *SAFE_GIT_FLAGS, "add", "README.md", "partial.txt", "config.bin"], env=env, cwd=ws)
     if p.returncode != 0:
         raise DrillError("BRAIN_BACKUP_DRILL_FIXTURE_FAILED", "git add failed", "Check git configuration.", context={"stderr": p.stderr[-400:]})
     p = run_cmd(["git", *SAFE_GIT_FLAGS, "commit", "-m", "baseline"], env=env, cwd=ws)
     if p.returncode != 0:
         raise DrillError("BRAIN_BACKUP_DRILL_FIXTURE_FAILED", "git commit failed", "Check git configuration.", context={"stderr": p.stderr[-400:]})
 
-    (ws / "README.md").write_text("# Synthetic Agent Workspace\n\nBaseline state.\nUncommitted note line.\n", encoding="utf-8")
-    (ws / "config.bin").write_bytes(b"CFG\x00\x01\x02patched\xff")
+    head_proc = run_cmd(["git", *SAFE_GIT_FLAGS, "rev-parse", "HEAD"], env=env, cwd=ws)
+    if head_proc.returncode != 0 or not head_proc.stdout.strip():
+        raise DrillError("BRAIN_BACKUP_DRILL_FIXTURE_FAILED", "git rev-parse HEAD failed", "Check git commit state.")
+    (stage_dir / "workspace.head").write_text(head_proc.stdout.strip() + "\n", encoding="utf-8")
+
     drafts = ws / "drafts"
     drafts.mkdir(mode=0o700)
+    (drafts / "staged-new.txt").write_text("Newly staged draft only in index.\n", encoding="utf-8")
+    (ws / "README.md").write_text("# Synthetic Agent Workspace\n\nBaseline state.\nStaged edit line.\n", encoding="utf-8")
+    (ws / "partial.txt").write_text("line-1-staged\nline-2\nline-3\n", encoding="utf-8")
+    p = run_cmd(["git", *SAFE_GIT_FLAGS, "add", "drafts/staged-new.txt", "README.md", "partial.txt"], env=env, cwd=ws)
+    if p.returncode != 0:
+        raise DrillError("BRAIN_BACKUP_DRILL_FIXTURE_FAILED", "git add staged fixture failed", "Check git staging.", context={"stderr": p.stderr[-400:]})
+
+    (ws / "partial.txt").write_text("line-1-staged\nline-2\nline-3-unstaged\n", encoding="utf-8")
+    (ws / "config.bin").write_bytes(b"CFG\x00\x01\x02patched\xff")
     (drafts / "untracked-note.txt").write_text("Unsaved draft captured out-of-band.\n", encoding="utf-8")
 
     p = run_cmd(["git", *SAFE_GIT_FLAGS, "bundle", "create", str(stage_dir / "workspace.bundle"), "--all"], env=env, cwd=ws)
     if p.returncode != 0:
         raise DrillError("BRAIN_BACKUP_DRILL_FIXTURE_FAILED", "git bundle create failed", "Check git bundle support.", context={"stderr": p.stderr[-400:]})
-    diff_proc = subprocess.run(
+    staged_diff = subprocess.run(
+        ["git", *SAFE_GIT_FLAGS, "diff", "--binary", "--cached"],
+        cwd=str(ws),
+        env=env,
+        capture_output=True,
+        timeout=30,
+        check=False,
+    )
+    if staged_diff.returncode != 0 or not staged_diff.stdout:
+        raise DrillError("BRAIN_BACKUP_DRILL_FIXTURE_FAILED", "git diff --binary --cached produced no patch", "Inspect fixture staged changes.")
+    (stage_dir / "workspace.staged.patch").write_bytes(staged_diff.stdout)
+
+    unstaged_diff = subprocess.run(
         ["git", *SAFE_GIT_FLAGS, "diff", "--binary"],
         cwd=str(ws),
         env=env,
@@ -318,11 +343,33 @@ def build_synthetic_brain(orig_home: Path, stage_dir: Path, base_tmp: Path) -> d
         timeout=30,
         check=False,
     )
-    if diff_proc.returncode != 0 or not diff_proc.stdout:
-        raise DrillError("BRAIN_BACKUP_DRILL_FIXTURE_FAILED", "git diff --binary produced no patch", "Inspect fixture workspace.")
-    (stage_dir / "workspace.patch").write_bytes(diff_proc.stdout)
-    (stage_dir / "untracked").mkdir(mode=0o700)
-    shutil.copy2(drafts / "untracked-note.txt", stage_dir / "untracked" / "untracked-note.txt")
+    if unstaged_diff.returncode != 0 or not unstaged_diff.stdout:
+        raise DrillError("BRAIN_BACKUP_DRILL_FIXTURE_FAILED", "git diff --binary produced no patch", "Inspect fixture unstaged changes.")
+    (stage_dir / "workspace.unstaged.patch").write_bytes(unstaged_diff.stdout)
+
+    untracked_proc = subprocess.run(
+        ["git", *SAFE_GIT_FLAGS, "ls-files", "--others", "--exclude-standard", "-z"],
+        cwd=str(ws),
+        env=env,
+        capture_output=True,
+        timeout=30,
+        check=False,
+    )
+    if untracked_proc.returncode != 0:
+        raise DrillError("BRAIN_BACKUP_DRILL_FIXTURE_FAILED", "git ls-files --others failed", "Inspect fixture untracked files.")
+    untracked_rel_paths = [p.decode("utf-8") for p in untracked_proc.stdout.split(b"\x00") if p]
+    if "drafts/untracked-note.txt" not in untracked_rel_paths or "drafts/staged-new.txt" in untracked_rel_paths:
+        raise DrillError(
+            "BRAIN_BACKUP_DRILL_FIXTURE_FAILED",
+            f"Unexpected untracked file set: {untracked_rel_paths}",
+            "Staged additions must be tracked in index, not untracked.",
+        )
+    untracked_stage = stage_dir / "untracked"
+    untracked_stage.mkdir(mode=0o700)
+    for rel in untracked_rel_paths:
+        dst_u = untracked_stage / rel
+        dst_u.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ws / rel, dst_u)
 
     live_db = orig_home / "memory.db"
     src = sqlite3.connect(str(live_db))
@@ -450,14 +497,61 @@ def verify_recovered_brain(recovered_dir: Path, work_tmp: Path) -> dict[str, Any
         cl = run_cmd(["git", *SAFE_GIT_FLAGS, "clone", "--no-tags", str(bundle), str(clone_dir)], env=git_env, cwd=git_scratch)
         if cl.returncode != 0:
             raise VerifierFailure("GIT_CLONE_FAILED", f"git clone from bundle failed: {cl.stderr.strip()}")
-        ap = run_cmd(["git", *SAFE_GIT_FLAGS, "apply", str(recovered_dir / "workspace.patch")], env=git_env, cwd=clone_dir)
-        if ap.returncode != 0:
-            raise VerifierFailure("GIT_PATCH_FAILED", f"git apply failed: {ap.stderr.strip()}")
-        if "Uncommitted note line." not in (clone_dir / "README.md").read_text(encoding="utf-8"):
-            raise VerifierFailure("GIT_DELTA_MISSING", "Patched README.md missing uncommitted delta")
-        if (clone_dir / "config.bin").read_bytes() != b"CFG\x00\x01\x02patched\xff":
+        head_file = recovered_dir / "workspace.head"
+        if not head_file.is_file():
+            raise VerifierFailure("GIT_HEAD_MISSING", "workspace.head missing")
+        expected_head = head_file.read_text(encoding="utf-8").strip()
+        if not re.fullmatch(r"[0-9a-f]{40}", expected_head):
+            raise VerifierFailure("GIT_HEAD_INVALID", f"Invalid workspace.head SHA: {expected_head}")
+        cloned_head = run_cmd(["git", *SAFE_GIT_FLAGS, "rev-parse", "HEAD"], env=git_env, cwd=clone_dir).stdout.strip()
+        if cloned_head != expected_head:
+            co = run_cmd(["git", *SAFE_GIT_FLAGS, "checkout", "--detach", expected_head], env=git_env, cwd=clone_dir)
+            if co.returncode != 0:
+                raise VerifierFailure("GIT_HEAD_MISMATCH", f"Failed to checkout recorded HEAD {expected_head}: {co.stderr.strip()}")
+        staged_patch = recovered_dir / "workspace.staged.patch"
+        if not staged_patch.is_file() or staged_patch.stat().st_size == 0:
+            raise VerifierFailure("GIT_STAGED_PATCH_MISSING", "workspace.staged.patch missing or empty")
+        ap_staged = run_cmd(["git", *SAFE_GIT_FLAGS, "apply", "--index", str(staged_patch)], env=git_env, cwd=clone_dir)
+        if ap_staged.returncode != 0:
+            raise VerifierFailure("GIT_STAGED_PATCH_FAILED", f"git apply --index failed: {ap_staged.stderr.strip()}")
+        unstaged_patch = recovered_dir / "workspace.unstaged.patch"
+        if not unstaged_patch.is_file() or unstaged_patch.stat().st_size == 0:
+            raise VerifierFailure("GIT_UNSTAGED_PATCH_MISSING", "workspace.unstaged.patch missing or empty")
+        ap_unstaged = run_cmd(["git", *SAFE_GIT_FLAGS, "apply", str(unstaged_patch)], env=git_env, cwd=clone_dir)
+        if ap_unstaged.returncode != 0:
+            raise VerifierFailure("GIT_UNSTAGED_PATCH_FAILED", f"git apply failed: {ap_unstaged.stderr.strip()}")
+        untracked_root = recovered_dir / "untracked"
+        if not untracked_root.is_dir():
+            raise VerifierFailure("UNTRACKED_DRAFT_MISSING", "untracked directory missing")
+        canon_clone = clone_dir.resolve()
+        for dirpath, _dirnames, filenames in os.walk(untracked_root, followlinks=False):
+            for fname in filenames:
+                src_u = Path(dirpath) / fname
+                rel_u = src_u.relative_to(untracked_root)
+                dst_u = (clone_dir / rel_u).resolve()
+                try:
+                    dst_u.relative_to(canon_clone)
+                except ValueError as exc:
+                    raise VerifierFailure("UNTRACKED_PATH_ESCAPE", f"Untracked path escapes clone root: {rel_u}") from exc
+                dst_u.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src_u, dst_u)
+        staged_new_p = clone_dir / "drafts" / "staged-new.txt"
+        if not staged_new_p.is_file() or staged_new_p.read_text(encoding="utf-8") != "Newly staged draft only in index.\n":
+            raise VerifierFailure("GIT_STAGED_NEW_MISSING", "Staged newly added draft missing or altered")
+        if run_cmd(["git", *SAFE_GIT_FLAGS, "show", ":drafts/staged-new.txt"], env=git_env, cwd=clone_dir).stdout != "Newly staged draft only in index.\n":
+            raise VerifierFailure("GIT_STAGED_INDEX_MISSING", "Staged newly added draft missing from recovered Git index")
+        if not (clone_dir / "README.md").is_file() or "Staged edit line." not in (clone_dir / "README.md").read_text(encoding="utf-8"):
+            raise VerifierFailure("GIT_STAGED_EDIT_MISSING", "Staged README.md edit missing")
+        if "Staged edit line." not in run_cmd(["git", *SAFE_GIT_FLAGS, "show", ":README.md"], env=git_env, cwd=clone_dir).stdout:
+            raise VerifierFailure("GIT_STAGED_INDEX_MISSING", "Staged README.md edit missing from recovered Git index")
+        if run_cmd(["git", *SAFE_GIT_FLAGS, "show", ":partial.txt"], env=git_env, cwd=clone_dir).stdout != "line-1-staged\nline-2\nline-3\n":
+            raise VerifierFailure("GIT_PARTIAL_INDEX_MISMATCH", "Partially-staged file index state mismatch")
+        if not (clone_dir / "partial.txt").is_file() or (clone_dir / "partial.txt").read_text(encoding="utf-8") != "line-1-staged\nline-2\nline-3-unstaged\n":
+            raise VerifierFailure("GIT_PARTIAL_WORKTREE_MISMATCH", "Partially-staged file working tree state mismatch")
+        if not (clone_dir / "config.bin").is_file() or (clone_dir / "config.bin").read_bytes() != b"CFG\x00\x01\x02patched\xff":
             raise VerifierFailure("GIT_BINARY_DELTA_MISSING", "Patched config.bin binary content mismatch")
-        if "Unsaved draft captured out-of-band." not in (recovered_dir / "untracked" / "untracked-note.txt").read_text(encoding="utf-8"):
+        untracked_p = clone_dir / "drafts" / "untracked-note.txt"
+        if not untracked_p.is_file() or untracked_p.read_text(encoding="utf-8") != "Unsaved draft captured out-of-band.\n":
             raise VerifierFailure("UNTRACKED_DRAFT_MISSING", "Untracked draft content mismatch")
     finally:
         shutil.rmtree(git_scratch, ignore_errors=True)
@@ -507,7 +601,7 @@ def verify_recovered_brain(recovered_dir: Path, work_tmp: Path) -> dict[str, Any
             os.chmod(ro_db, 0o600)
         shutil.rmtree(ro_dir, ignore_errors=True)
 
-    return {"verified": True, "attachments": len(manifest.get("attachments", [])), "sent_ids": EXPECTED_SENT_IDS}
+    return {"verified": True, "attachments": len(manifest.get("attachments", [])), "sent_ids": EXPECTED_SENT_IDS, "git_verified": {"staged_new": True, "staged_edit": True, "partially_staged": True, "unstaged_binary": True, "untracked": True}}
 
 
 def list_restic_pack_files(repo_dir: Path) -> list[Path]:

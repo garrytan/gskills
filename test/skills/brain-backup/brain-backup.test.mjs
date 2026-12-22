@@ -83,6 +83,8 @@ describe('skills/brain-backup: contract, credentials, provenance, drill, CAP6 er
     expect(skillText).toContain('GIT_TERMINAL_PROMPT=0');
     expect(skillText).toContain('core.hooksPath=/dev/null');
     expect(skillText).toContain('core.symlinks=false');
+    expect(skillText).toContain('git diff --binary --cached');
+    expect(skillText).toContain('git apply --index');
     expect(skillText).toMatch(/never pass `--remove`/i);
     expect(skillText).toMatch(/never substitute `latest`/i);
     expect(skillText).toMatch(/hard stop before (live )?cutover/i);
@@ -109,6 +111,7 @@ describe('skills/brain-backup: contract, credentials, provenance, drill, CAP6 er
     expect(out.record_id).toBe('brain-snap-v1');
     expect(out.sqlite_mode_verified).toContain('DELETE');
     expect(out.happy_path.verified).toBe(true);
+    expect(out.happy_path.git_verified).toEqual({ staged_new: true, staged_edit: true, partially_staged: true, unstaged_binary: true, untracked: true });
     expect(out.tier_a_controls.map((c) => c.control)).toEqual([
       'wrong_snapshot',
       'refuse_latest',

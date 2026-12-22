@@ -95,7 +95,7 @@ No new backend is added; deterministic scripts (`archive-data`, `restore-data`, 
 
 Stage outside protected paths (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.gskills`, `/`, `$HOME`): `STAGE="$(mktemp -d /var/tmp/brain-stage-XXXXXX)" && chmod 0700 "$STAGE"`.
 
-1. **Git:** `git bundle create "$STAGE/repo.bundle" --all`, `git diff --binary > "$STAGE/workspace.patch"`, untracked non-secret drafts, HEAD SHA, token-free remotes.
+1. **Git:** `git bundle create "$STAGE/repo.bundle" --all`, `git diff --binary --cached > "$STAGE/workspace.staged.patch"` (HEAD -> index: staged additions/edits/deletions), `git diff --binary > "$STAGE/workspace.unstaged.patch"` (index -> worktree: unstaged and partially-staged edits), untracked non-secret files via `git ls-files --others --exclude-standard -z` (also covering `git rm --cached` files), HEAD SHA, and token-free remotes.
 2. **SQLite (WAL-safe `DELETE` mode):** prefer `sqlite3 "$LIVE_DB" "VACUUM INTO '$STAGE/memory.db';"` (header `(1, 1)`, zero sidecars). If using online backup (`.backup` / `src.backup(dst)`), it preserves WAL header `(2, 2)` (fails `?mode=ro` in read-only dirs and creates sidecars), so immediately run `PRAGMA journal_mode=DELETE;` on the staged destination connection before closing and verify `PRAGMA integrity_check;` returns `ok`.
 3. **PostgreSQL:** `pg_dump --format=custom --file="$STAGE/brain.dump"` and verify via `pg_restore --list`.
 4. **Attachments & manifest:** copy blobs to `"$STAGE/attachments/"`, write `bundle-manifest.json` (paths, SHA-256s, version pins); exclude live secrets.
@@ -126,7 +126,7 @@ node <restore-data>/scripts/restore.mjs --id <exact-id> --to <empty-parent-dir> 
 
 Require JSON `ok === true` and `status !== "restored-unrecorded"`. Before reading `restored_to`:
 1. **Symlink scan:** walk `restored_to` via `lstat` and reject any symlink resolving outside canonical root.
-2. **Safe Git:** init bare scratch repo, verify/clone with `GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=file git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.sshCommand=/bin/false -c core.symlinks=false` (never `--recurse-submodules`), apply `workspace.patch`, check untracked drafts.
+2. **Safe Git:** init bare scratch repo, verify/clone with `GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=file git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.sshCommand=/bin/false -c core.symlinks=false` (never `--recurse-submodules`) at the recorded HEAD SHA, apply non-empty `workspace.staged.patch` with `git apply --index`, apply non-empty `workspace.unstaged.patch` with `git apply`, and restore untracked files.
 3. **Safe SQLite:** open `file:<db>?mode=ro` in a `0o500` dir (zero sidecars), run `PRAGMA trusted_schema = OFF;` then `PRAGMA integrity_check;`, verify owner recall, guest privacy denial, `sent_ids`, attachment SHA-256s, and `held` queues.
 
 ## 5. Hard stop before cutover
@@ -135,7 +135,7 @@ Cutover requires explicit operator approval: (1) fence/power off old host, (2) r
 
 ## Executable cold-restore drill
 
-Run `python3 skills/brain-backup/scripts/drill.py` to verify the offline synthetic chain (WAL->`DELETE` `(1, 1)` SQLite in `0o500` dir, Git bundle + binary patch + untracked draft, staging hold + cleanup, 5 Tier A refusal controls incl. missing `restic` pack with fresh `RESTIC_CACHE_DIR`, and 8 Tier B verifier controls incl. missing attachment blob, SQLite B-tree + header corruption, privacy leak, and symlink escape). It certifies the synthetic drill, not host-specific capture scripts; rehearse once with your private operator config. Errors exit `2` (preflight) or `1` (runtime/control) with human + redacted JSON on `stderr`.
+Run `python3 skills/brain-backup/scripts/drill.py` to verify the offline synthetic chain (WAL->`DELETE` `(1, 1)` SQLite in `0o500` dir, Git bundle + staged/partially-staged/unstaged binary patches + untracked draft, staging hold + cleanup, 5 Tier A refusal controls incl. missing `restic` pack with fresh `RESTIC_CACHE_DIR`, and 8 Tier B verifier controls incl. missing attachment blob, SQLite B-tree + header corruption, privacy leak, and symlink escape). It certifies the synthetic drill, not host-specific capture scripts; rehearse once with your private operator config. Errors exit `2` (preflight) or `1` (runtime/control) with human + redacted JSON on `stderr`.
 
 ## Where it stops
 
