@@ -25,14 +25,22 @@ const CHOOSE = 'choose|pick|select|decide|recommend|suggest|compare|find|search|
 const WANT = "(?:want|need|have|like|love|hope|hoping|plan|planning|looking|trying|about|going|ready)\\s+to";
 const REQUEST = "(?:(?:can|could|would|will)\\s+(?:you|i|we)(?:\\s+please)?(?:\\s+help(?:\\s+(?:me|us))?(?:\\s+to)?)?|help\\s+(?:me|us)(?:\\s+to)?|let(?:'s|\\s+us|\\s+me)|how\\s+(?:do|can|should|would|could|to)(?:\\s+(?:i|we|you))?|(?:i|we)(?:\\s+(?:really|just|also|still))?(?:'d|'m|'re|\\s+would|\\s+am|\\s+are)?\\s*" + WANT + "|(?:i|we)\\s+(?:must|should|will|'ll))";
 
+// The speaker is the buyer wherever this appears in the clause.
 const ACQUIRE_FRAME_RE = new RegExp(
   '(?:'
   + `^${POLITE}(?:${ACQUIRE_BASE})\\b(?!-)`
-  + `|\\b(?:to|should\\s+(?:i|we)|(?:i|we)\\s+should|can\\s+(?:i|we)|could\\s+(?:i|we)|do\\s+(?:i|we)|would\\s+you|or|and|just|i'll|we'll)\\s+(?:${ACQUIRE_BASE})\\b(?!-)`
-  + `|\\b(?:i'm|we're|am|are|before|worth|about|of|consider(?:ing)?|versus|vs\\.?|than|into)\\s+(?:${ACQUIRE_ING})\\b`
+  + `|\\b(?:should\\s+(?:i|we)|can\\s+(?:i|we)|could\\s+(?:i|we)|do\\s+(?:i|we)|would\\s+you|i'll|we'll)\\s+(?:just\\s+)?(?:${ACQUIRE_BASE})\\b(?!-)`
+  + `|\\b(?:i'm|we're|(?:i|we)\\s+am|we\\s+are|worth|thinking\\s+(?:about|of)|consider(?:ing)?)\\s+(?:${ACQUIRE_ING})\\b`
   + `|\\b(?:good|great|best|decent|nice|cheap|cheapest|better)\\s+(?!(?:way|method|approach|time|place)\\b)[^.?!;]{0,60}\\s+to\\s+(?:get|grab|pick\\s+up)(?=\\s*(?:$|[?.,!]|(?:for|under|at|in|if|as|or|around|below)\\b|(?:right\\s+)?now\\b|this\\s+(?:week|weekend|month|year|season|spring|summer|fall|winter)\\b))`
   + `|\\bin\\s+the\\s+market\\s+for\\b`
   + ')', 'i');
+// These also turn up inside work: "notes from the meeting about buying a server", "a guide on where to buy one".
+const EMBEDDED_ACQUIRE_RE = new RegExp(
+  `\\b(?:to|or|and|just)\\s+(?:${ACQUIRE_BASE})\\b(?!-)|\\b(?:am|are|before|about|of|versus|vs\\.?|than|into)\\s+(?:${ACQUIRE_ING})\\b`, 'i');
+const WANTS_TO_RE = new RegExp(`\\b(?:i|we)(?:'d|'m|'re|\\s+would|\\s+am|\\s+are|\\s+have|'ve)?\\s+(?:(?:really|just|also|still|been|finally)\\s+)*${WANT}\\s+$`, 'i');
+const DECIDED_RE = /\b(?:decided|agreed|chose|voted|planned|asked|told|said|forgot|failed)\s+$/i;
+// "a camera to buy", "want to buy it": what is bought came earlier in the clause.
+const NO_OBJECT_RE = /^\s*(?:$|[?.,!)]|(?:it|this|that|one|them|these|those|for|under|below|around|at|in|if|as|or|from|on|online|now|right|today|next|instead|second-?hand|used|new)\b)/i;
 
 // These verbs also mean obtain, sort or capture, so they need a price, a seller or a choice beside them.
 const WEAK_FRAME_RE = new RegExp(
@@ -76,7 +84,9 @@ function splitJoined(sentence: string, taskVerbs: RegExp): string[] {
   for (const m of sentence.matchAll(JOIN_RE)) {
     const rest = sentence.slice(m.index + m[0].length, m.index + m[0].length + 80);
     const comma = m[1]!.startsWith(',');
-    if (!PLAIN_VERB_RE.test(rest) && !(taskVerbs.test(rest) && (comma || !PRODUCT_WORD_RE.test(rest)))
+    // "The digest is useless so I can decide whether to buy one": what follows "so I can" is the reason, not the request.
+    const reason = /\bso\s+$/i.test(m[0]) && /^(?:that\s+)?(?:i|we)\s+can(?:'t|not)?\b/i.test(rest);
+    if (!reason && !PLAIN_VERB_RE.test(rest) && !(taskVerbs.test(rest) && (comma || !PRODUCT_WORD_RE.test(rest)))
       && (!comma || LIST_ITEM_RE.test(rest) || !/^(?:\S+\s+){3}\S/.test(rest))) continue;
     parts.push(sentence.slice(from, m.index));
     from = m.index + m[0].length;
@@ -98,25 +108,24 @@ const SHOULD_WORK_RE = new RegExp(`\\bshould\\s+(?:i|we)\\s+(?!(?:${NOT_MAKING}|
 const DELIVERABLE_RE = new RegExp(`^${POLITE}(?:(?:can|could)\\s+you\\s+)?(?:give|show|send)\\s+(?:me|us)\\s+(?:an?|the|some|my|our)\\s+(?!(?:[a-z-]+\\s+){0,2}(?:recommendations?|suggestions?|opinions?|ideas?|advice|prices?|quotes?|picks?|options?|alternatives?|deals?|models?|brands?)\\b)`, 'i');
 const TELL_HOW_RE = /\b(?:tell|show)\s+(?:me|us)\s+(?:how|where|when)\s+to\s+(?!buy\b|purchase\b|order\b|shop\b|get\b|find\b)/i;
 
-const CHECK_CHOICE_RE = /\bcheck\s+(?:(?:where|which|what|how\s+much)\b|(?:if|whether)\s+(?:i|we)\s+should\b)/i;
+// "Check where to buy a lens" is shopping; "check the lens drawing" is work.
+const CHECK_CHOICE_RE = /\bcheck\s+(?:where\s+(?:(?:i|we)\s+can|(?:can|should)\s+(?:i|we)|to)|(?:if|whether)\s+(?:i|we)\s+should)\s+(?:buy|purchase|order)\b/i;
 // "My NDA needs a review" asks for the review without a command.
-const STATED_WORK_RE = /^(?:my|our|this|the|these)\s+(?:[\w'-]+\s+){1,5}?(?:needs?|could\s+use)\s+(?:an?\s+|some\s+|to\s+be\s+)?(?:[a-z]+\s+)?(?:reviews?|reviewed|reviewing|edits?|edited|editing|rewrit(?:e|ing|ten)|summary|summari[sz](?:ed|ing)|translat\w+|proofread(?:ing)?|redlin\w+|audit(?:ed|ing)?|analysis|analy[sz](?:ed|ing)|debug(?:ged|ging)|transcri\w+)\b/i;
+const STATED_WORK_RE = /^(?:my|our|this|the|these)\s+(?:[\w'-]+\s+){1,5}?(?:needs?|could\s+use)\s+(?:an?\s+|some\s+|to\s+be\s+)?(?:[a-z]+\s+)?(?:reviews?|reviewed|reviewing|edits?|edited|editing|rewrit(?:e|ing|ten)|summary|summari[sz](?:ed|ing)|translat\w+|proofread(?:ing)?|redlin\w+|audit(?:ed|ing)?|analysis|analy[sz](?:ed|ing)|debug(?:ged|ging)|transcri\w+|(?!replac|upgrad|return|cheap)[a-z]+ing|(?<=to\s+be\s+)(?!replaced|upgraded|bought|returned|cheap)[a-z]+(?:ed|en|un|ut))\b/i;
 
 function governingTask(clause: string, taskVerbs: RegExp): boolean {
-  // "Check where to buy a lens" is shopping; "check the lens drawing" is work.
-  if (CHECK_CHOICE_RE.test(clause) && ACQUIRE_FRAME_RE.test(clause) && !OTHER_BUYER_RE.test(clause)) return false;
+  if (CHECK_CHOICE_RE.test(clause)) return false;
   if (HOW_WHY_RE.test(clause) || SHOULD_WORK_RE.test(clause) || DELIVERABLE_RE.test(clause) || TELL_HOW_RE.test(clause)) return true;
-  if (STATED_WORK_RE.test(clause)) return true;
+  // A leading work verb governs what follows it: "make a deck on why we should buy a server".
+  const lead = taskVerbs.test(clause) ? /^(?:(?:please|just|only|then|and|also|now)\s+)*([a-z][a-z-]+)/i.exec(clause)?.[1] ?? '' : '';
+  if (STATED_WORK_RE.test(clause) || (lead && !ACQUIRE_WORD_RE.test(lead) && !CHOOSE_RE.test(lead))) return true;
   const req = REQUEST_VERB_RE.exec(clause) ?? WH_SHOULD_RE.exec(clause) ?? PLEASE_VERB_RE.exec(clause);
   if (req) {
     const v = req[1]!.toLowerCase();
     if (/^[\s,]*how\b/i.test(req[0]) && !/^(?:choose|pick|select|decide|know|find)$/i.test(v)) return !ACQUIRE_WORD_RE.test(v);
     return !ACQUIRE_WORD_RE.test(v) && !CHOOSE_RE.test(v);
   }
-  if (taskVerbs.test(clause)) {
-    const v = /^(?:(?:please|just|only|then|and|also|now)\s+)*([a-z][a-z-]+)/i.exec(clause)?.[1]?.toLowerCase() ?? '';
-    return !ACQUIRE_WORD_RE.test(v) && !CHOOSE_RE.test(v);
-  }
+  if (lead) return false;
   const imp = IMPERATIVE_DET_RE.exec(clause);
   if (!imp) return false;
   const v = imp[1]!.toLowerCase();
@@ -146,7 +155,7 @@ const OPENER_RE = /^(?:for\s+now|meanwhile|in\s+the\s+meantime|either\s+way|by\s
 // Beside a purchase, only a statement or a qualifier is background. Anything else may be a request.
 const BACKGROUND_LEAD_RE = /^(?!(?:i|we)(?:'d|\s+would)?\s+(?:(?:really|just|also|still)\s+)?(?:need|want|like)\s+(?!(?:something|anything|one|ones|it|them|this|that|to\s+(?:buy|get|spend|pay|know|give|gift|upgrade|replace))\b))(?:(?:i|we|he|she|they|it|you|there|that|this)(?:'\w+)?|my|our|the|these|those|its|their|a|an|mine|one|both|saw|found|got|just\s+(?:saw|found|got)|if|since|because|for|with|when|while|though|although|as|at|in|on|from|than|or|(?:should|would|do|does|is|are|was|will|could)\s+(?:i|we|it|that|this|they|the|these|those|there)|yes|no|thanks|used|new|[a-z]+ing)\b/i;
 // Words that talk about the purchase itself. What is left of a purchase clause is the thing being bought.
-const PURCHASE_TALK_RE = /^(?:tell|help|show|give|know|decide|choose|recommend\w*|suggest\w*|advice|please|should|would|could|which|what|where|when|does|will|this|that|these|those|they|them|there|here|have|been|with|from|into|about|more|most|than|just|really|also|some|same|other|another|worth|price\w*|pric\w+|cost\w*|paid|pay\w*|money|fair|reasonable|good|better|best|great|decent|nice|cheap\w*|expensive|deal\w*|offer\w*|quote\w*|seller\w*|sell\w*|store\w*|shop\w*|buy\w*|bought|purchas\w+|order\w*|used|warranty|budget|overpriced|high|much|dollars|bucks|think\w*|look\w*|consider\w*|going|getting|grab\w*|pick\w*|want\w*|need\w*|instead|today|right|still|actually)$/;
+const PURCHASE_TALK_RE = /^(?:idea|time|sense|place\w*|site\w*|online|options?|trying|hoping|plan\w*|ready|decid\w*|tell|help|show|give|know|decide|choose|recommend\w*|suggest\w*|advice|please|should|would|could|which|what|where|when|does|will|this|that|these|those|they|them|there|here|have|been|with|from|into|about|more|most|than|just|really|also|some|same|other|another|worth|price\w*|pric\w+|cost\w*|paid|pay\w*|money|fair|reasonable|good|better|best|great|decent|nice|cheap\w*|expensive|deal\w*|offer\w*|quote\w*|seller\w*|sell\w*|store\w*|shop\w*|buy\w*|bought|purchas\w+|order\w*|used|warranty|budget|overpriced|high|much|dollars|bucks|think\w*|look\w*|consider\w*|going|getting|grab\w*|pick\w*|want\w*|need\w*|instead|today|right|still|actually)$/;
 const SALE_DETAIL_RE = /\b(?:seller|warranty|listed|listing|used|budget)\b|[$\u00a3\u20ac]\s?\d/i;
 const REQUIREMENT_RE = /^(?:my|our|the)\s+(?:(?:only|main|one|other|biggest)\s+)?(?:requirement|must-have|deal-?breaker|spec|constraint)s?\s*(?:is|are|:)/i;
 const PRONOUN_RE = /\b(?:it|its|they|them|their|ones?|mine)\b/i;
@@ -161,6 +170,17 @@ const isAboutPurchase = (clause: string, subject: Set<string>): boolean => {
   const pronoun = PRONOUN_RE.exec(clause);
   return !!pronoun && !contentWords(clause.slice(0, pronoun.index)).length;
 };
+/** True when the clause itself is about buying, not work that mentions buying. */
+const asksToAcquire = (clause: string): boolean => {
+  if (ACQUIRE_FRAME_RE.test(clause) || CHECK_CHOICE_RE.test(clause)) return true;
+  const m = EMBEDDED_ACQUIRE_RE.exec(clause);
+  if (!m) return false;
+  const before = clause.slice(0, m.index + (/^to\b/i.test(m[0]) ? 3 : 0));
+  if (DECIDED_RE.test(before.replace(/to\s$/i, ''))) return false;
+  if (!contentWords(before).length) return true;
+  const noObject = NO_OBJECT_RE.test(clause.slice(m.index + m[0].length));
+  return WANTS_TO_RE.test(`${before.trimEnd()} `) ? !noObject || /\b(?:it|one|them|this|that)\b/i.test(clause.slice(m.index)) : noObject;
+};
 const isPriceChoice = (question: string): boolean =>
   question.endsWith('?') && MONEY_RE.test(question) && CHOICE_RE.test(question) && !RATE_RE.test(question);
 
@@ -169,8 +189,9 @@ export function classifyTurnActWith(raw: string, lex: TurnActLexicon): TurnActRe
   if (!raw || raw.length > TURN_ACT_MAX_CHARS) return unsure;
   // Paths, links and procurement terms are things, not requests: hold them out while reading, then restore them.
   const held: string[] = [];
+  const plain = raw.normalize('NFKC');
   let tag = 'held';
-  while (raw.normalize('NFKC').includes(tag)) tag += 'q';
+  while (plain.includes(tag)) tag += 'q';
   const hold = (m: string) => `${tag}${held.push(m) - 1}x`;
   // Sentence punctuation after a path still ends the sentence.
   const holdPath = (m: string) => m.replace(/^([\s(["'`]*)([^]*?)([.,;:!?]*)$/, (_, pre: string, path: string, post: string) => pre + hold(path) + post);
@@ -211,11 +232,11 @@ export function classifyTurnActWith(raw: string, lex: TurnActLexicon): TurnActRe
     clauses.forEach((clause, i) => {
       if (tasks[i]) {
         // "buy a kit, then debug it": the purchase names the subject of the work.
-        if (bought && !work.length && BACK_REFERENCE_RE.test(clause)) kept.push(bought.replace(ACQUIRE_FRAME_RE, ' ').trim());
+        if (bought && !work.length && BACK_REFERENCE_RE.test(clause)) kept.push(bought.replace(ACQUIRE_FRAME_RE, ' ').replace(EMBEDDED_ACQUIRE_RE, ' ').trim());
         work.push(clause);
         kept.push(clause);
       } else if (!HISTORY_RE.test(clause) && (
-        (ACQUIRE_FRAME_RE.test(clause) && !OTHER_BUYER_RE.test(clause) && (strong = true))
+        (asksToAcquire(clause) && !OTHER_BUYER_RE.test(clause) && (strong = true))
         || (WEAK_FRAME_RE.test(clause) && RETAIL_CUE_RE.test(clause))
         || (PRICE_JUDGEMENT_RE.test(clause) && !RATE_RE.test(clause))
         || isPriceChoice(sentence.endsWith('?') && !clause.endsWith('?') ? clause + '?' : clause)

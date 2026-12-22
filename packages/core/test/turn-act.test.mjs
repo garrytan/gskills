@@ -165,6 +165,10 @@ const REAL_KEPT = [
   ['control', 'Can you check if our contract requires us to buy liability insurance?', 'contract-review'],
   ['control', 'Should I buy an NDA template? My existing NDA needs a review before I sign.', 'nda-triage'],
   ['control', 'Tell me which scanner to buy and extract text and images from this PDF.', 'pdf-ingest'],
+  ['control', 'Make a slide deck explaining why we should buy a new server.', 'slide-deck'],
+  ['control', 'Check my spreadsheet to see if I should buy a house.', 'spreadsheet-author'],
+  ['control', 'Can you check which parts I need to buy for this PCB design?', 'hardware-supply-chain'],
+  ['control', 'Should I buy a PDF editor? My scanned PDF needs to be converted into searchable text.', 'pdf-ingest'],
   ['control', 'The output got cut off halfway. Should I buy a folding chair?', 'exec-output-discipline'],
   ['control', 'Should we buy a 4-layer PCB or build in-house?', 'kicad-atopile-pcb'],
   ['control', 'Should we buy a motor controller or design custom hardware for v0.1?', 'hardware-supply-chain'],
@@ -378,6 +382,7 @@ test('red: hostile text stays fast', () => {
     `${' '.repeat(3900)}buy it`, `buy${' '.repeat(3900)}a chair`, 'is '.repeat(600) + 'cheaper '.repeat(260), 'buy a or '.repeat(430),
     'make one '.repeat(430), 'which '.repeat(650), '$1'.repeat(1900), '$1,'.repeat(1300), 'a '.repeat(8000), 'should i get '.repeat(300),
     `${'x-'.repeat(1000)}x a ${'\ufdfa'.repeat(1996)}`, 'x-'.repeat(1990), '/a/'.repeat(1300), 'we make '.repeat(490),
+    `held${'\uff51'.repeat(3996)}`,
   ]) {
     core.classifyTurnAct(text);
     const t0 = performance.now();
@@ -407,6 +412,20 @@ test('red: a statement counts as background only when it is about the thing bein
     assert.equal(act(`${background} Should I buy a folding chair?`), 'acquire', background);
   }
   assert.equal(act('I am looking at a telescope mirror. Is $300 a fair price?'), 'acquire');
+});
+
+test('red: a purchase counts only when the clause itself asks for it', () => {
+  const act = (text) => core.classifyTurnAct(text).act;
+  for (const work of [
+    'I need a PDF of the meeting notes about buying a new server',
+    'My launch copy on how to buy a server is vague',
+    'Which tier should the photos for the server we decided to buy go in?',
+    'The output got cut off so I can decide whether to buy a server',
+  ]) assert.notEqual(act(work), 'acquire', work);
+  for (const purchase of [
+    'For my camping trip I want to buy a folding chair', 'Recommend a folding chair to buy', "I'm thinking about buying a folding chair",
+    'I found a folding chair with a stiff hinge and I want to buy it', 'Which folding chair is worth buying?', 'Is it a good idea to buy a folding chair?',
+  ]) assert.equal(act(purchase), 'acquire', purchase);
 });
 
 test('red: work joined to a purchase in one sentence is still work', () => {
