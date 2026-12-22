@@ -170,6 +170,12 @@ describe('routing on a machine that holds none of the original files', () => {
     expect(body.slice(0, body.indexOf('## 1.'))).toMatch(/make or schedule a backup.*rehearse a recovery, use `brain-backup`/);
   }, 60_000);
 
+  for (const catalog of CATALOGS) {
+    test.failing('backup-first: nightly backup so I can restore, in ' + catalog, async () => {
+      expect((await suggest('Set up a nightly backup so I can restore my agent from the backup', catalog))[0]).toBe('brain-backup');
+    });
+  }
+
   for (const skill of ['brain-restore', 'restore-data', 'brain-backup']) {
     test('every ' + skill + ' request puts ' + skill + ' first', async () => {
       expect(intents(skill).length).toBeGreaterThanOrEqual(8);
