@@ -4943,7 +4943,7 @@ The earlier draft's phrase filter is removed. No changes to matching, ranking, s
 
 ### Dev-half calibration (`--half dev` only)
 
-Compared with `main` (`9cb88632193a`) on the pinned installations below, no correct row was lost and no no-skill result changed. The only change in hits was one additional right skill on `codex+gstack` with all sets (`663` to `664` of `993`).
+Compared with `main` (`9cb88632193a`) on the pinned installations below, no correct row was lost and no no-skill result changed. With all sets, `claude-code+gstack` gained one right skill (`669` to `670` of `993`) and `codex+gstack` gained one (`663` to `664` of `993`). No other hit changed.
 
 ### Counted bridge runs and decision rule
 
