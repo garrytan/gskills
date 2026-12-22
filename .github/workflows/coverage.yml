@@ -1,12 +1,11 @@
 name: GBrain coverage
 
-# Checks gskills against GBrain without secrets: GBrain-origin skills are
-# byte-identical to the floor release, archived bench results are unchanged and
-# match the published numbers, and the resolver bench's own tests pass. A GBrain
-# skill name that isn't mapped yet (keep or move) and the bench scores are only
-# reported (bench/PREREG.md, Amendment 250). The floor tag and GBrain's stable
-# tag are required; the newest GBrain (master) is advisory. The full resolver
-# bench does not run here.
+# Checks gskills against GBrain without secrets: every GBrain skill name is
+# mapped (keep or move), GBrain-origin skills are byte-identical to the floor
+# release, archived bench results are unchanged and add up, and the resolver
+# bench's own tests pass. The bench scores are only reported (bench/PREREG.md,
+# Amendment 250). The floor tag and GBrain's stable tag are required; the newest
+# GBrain (master) is advisory. The full resolver bench does not run here.
 
 on:
   pull_request:
@@ -80,7 +79,7 @@ jobs:
       - name: Unit tests
         run: bun test test/coverage test/bench
 
-      - name: GBrain skill map is valid (a name not mapped yet is a warning)
+      - name: Every GBrain skill is mapped
         run: bun coverage/check.ts --gbrain-root "$GBRAIN_ROOT"
 
       - name: GBrain-origin skills match the floor release

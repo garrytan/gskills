@@ -88,6 +88,11 @@ describe('the score report', () => {
     expect(warnings).toContain('default claude-code: right skill shown on 53.3% of requests, target at least 70%');
     expect(markdown).toMatch(/^## Skill routing scores: \d+ warning\(s\)/);
   });
+  test('reads a run that holds both tables in one folder the same way as a separate pair', () => {
+    const cells = (name: string) => scoreReport(name).markdown.split('\n').filter(l => /^\| (default|all-sets) \|/.test(l)).map(l => l.split('|').slice(1, 8).join('|'));
+    expect(cells('archive-lock-advice-v4-all-sets')).toEqual(cells('archive-lock-advice-v4'));
+    expect(cells('archive-lock-advice-v4')).toHaveLength(8);
+  });
   test('picks the run measured at the newest commit in this history', () => {
     const r = repo();
     const first = r.commit('first'), second = r.commit('second');
@@ -99,5 +104,8 @@ describe('the score report', () => {
     add('uncounted', second, false);
     add('elsewhere', 'f'.repeat(40));
     expect(newestRun(r.dir)).toBe('newer');
+    const third = r.commit('third');
+    r.put('bench/results/both-tables-in-one/results.json', JSON.stringify({ receipt: { counted: true, prereg: { head: third } }, with_sets: { setups: [] } }));
+    expect(newestRun(r.dir)).toBe('both-tables-in-one');
   });
 });

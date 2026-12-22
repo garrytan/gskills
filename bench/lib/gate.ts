@@ -100,18 +100,18 @@ export const REPORT_ONLY_NOTES = ['GATE_RUN_STALE', 'GATE_ENGINE_STALE', 'GATE_S
 
 export const isReportOnly = (note: string): boolean => REPORT_ONLY_NOTES.some(code => note.startsWith(code + ': '));
 
-/** The core engine's digest at a commit, or null when it can't be read there. */
-function coreEngineSha256At(commit: string, tree: string): string | null {
-  const dir = mkdtempSync(join(tmpdir(), 'gate-engine-'));
-  try {
-    const tar = spawnSync('git', ['-C', tree, 'archive', commit, '--', ...CORE_ENGINE_DIRS], { maxBuffer: 64 * 1024 * 1024 });
-    if (tar.status !== 0 || spawnSync('tar', ['-x', '-C', dir], { input: tar.stdout }).status !== 0) return null;
-    return computeCoreEngineSha256(dir);
-  } catch {
-    return null;
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+/** The files a receipt describes, as they were at the commit it records, in a folder the caller removes. Null when they can't be read. */
+export function recordedTree(head: unknown, tree = REPO): string | null {
+  if (typeof head !== 'string' || !/^[0-9a-f]{40}$/.test(head)) return null;
+  const git = (...a: string[]) => spawnSync('git', ['-C', tree, ...a], { maxBuffer: 256 * 1024 * 1024 });
+  const listed = git('ls-tree', '-z', '--name-only', head, '--', 'package.json', 'sets.json', GATE_INPUTS[2]!, ...CORE_GATE_INPUTS);
+  const paths = listed.status === 0 ? listed.stdout.toString('utf8').split('\0').filter(Boolean) : [];
+  const tar = paths.length ? git('archive', head, '--', ...paths) : null;
+  if (!tar || tar.status !== 0) return null;
+  const dir = mkdtempSync(join(tmpdir(), 'gate-recorded-'));
+  if (spawnSync('tar', ['-x', '-C', dir], { input: tar.stdout }).status === 0) return dir;
+  rmSync(dir, { recursive: true, force: true });
+  return null;
 }
 
 export interface StaleRunOptions {
@@ -124,9 +124,8 @@ export interface StaleRunOptions {
  * the tree's history and skills/ (excluding non-routing sidecars), sets.json
  * and the coverage file are unchanged since, committed or not, counting files
  * git ignores. For engine_kind === 'core', also checks core engine inputs and
- * recomputes engine_sha256 directly over the working tree being gated. An
- * engine digest that isn't the recorded commit's own is a receipt that
- * contradicts itself, not an older run, so it blocks.
+ * recomputes engine_sha256 directly over the working tree being gated. Whether
+ * the receipt matches its own commit is receiptProblems' question, not this one.
  */
 export function staleRun(head: unknown, label: string, tree = REPO, opts?: StaleRunOptions): string[] {
   const git = (...a: string[]) => spawnSync('git', ['-C', tree, ...a], { encoding: 'utf8' });
@@ -164,8 +163,7 @@ export function staleRun(head: unknown, label: string, tree = REPO, opts?: Stale
         const detail = coreChanged.length
           ? ' (' + coreChanged.slice(0, 5).join(', ') + (coreChanged.length > 5 ? ' and ' + (coreChanged.length - 5) + ' more' : '') + ' changed)'
           : '';
-        const own = coreChanged.length > 0 && coreEngineSha256At(head, tree) === opts.engineSha256;
-        problems.push((own ? '' : 'GATE_RECEIPT_MISMATCH: ') + 'GATE_ENGINE_STALE: core engine in the tree being gated has sha256 ' + treeSha.slice(0, 12) + ', expected ' + opts.engineSha256.slice(0, 12) + ' from ' + label + detail + '; measure the tree being gated');
+        problems.push('GATE_ENGINE_STALE: core engine in the tree being gated has sha256 ' + treeSha.slice(0, 12) + ', expected ' + opts.engineSha256.slice(0, 12) + ' from ' + label + detail + '; measure the tree being gated');
       } else if (coreChanged.length) {
         problems.push('GATE_ENGINE_STALE: ' + coreChanged.slice(0, 5).join(', ') + (coreChanged.length > 5 ? ' and ' + (coreChanged.length - 5) + ' more' : '') + ' changed since ' + label + ' was measured at ' + at + '; measure the tree being gated');
       }

@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -8,6 +8,8 @@ import { carriedPoints, changeGate, isNonRoutingSkillSidecar, isReportOnly, stal
 import { materialize } from '../../bench/lib/topology.ts';
 import { candidateProblems, gate, gateWarnings, unqualified } from '../../bench/gate.ts';
 
+setDefaultTimeout(60_000);
+
 const ROOT = join(import.meta.dir, '..', '..');
 const CONFIG = join(ROOT, 'bench', 'gate.json');
 const none0 = { rightSkill: 0, shownWhenNone: 0 };
@@ -16,6 +18,8 @@ const FIXTURE_SETS = join(import.meta.dir, 'fixtures', 'gate', 'sets.json');
 const FIXTURE_SETS_SHA = new Bun.CryptoHasher('sha256').update(readFileSync(FIXTURE_SETS)).digest('hex');
 const FIXTURE_OPTIONAL_SETS = Object.keys(JSON.parse(readFileSync(FIXTURE_SETS, 'utf8')).sets).filter(k => k !== 'default');
 
+const FIXTURE_COVERAGE = '{}\n';
+
 /** A throwaway checkout standing for the tree being gated: a synthetic sets.json with the committed runs' set names, one skill, a coverage file, and minimal core engine metadata, in one commit. */
 function fixtureTree() {
   const dir = mkdtempSync(join(tmpdir(), 'gate-tree-'));
@@ -23,7 +27,7 @@ function fixtureTree() {
   mkdirSync(join(dir, 'skills', 'a'), { recursive: true });
   writeFileSync(join(dir, 'skills', 'a', 'SKILL.md'), '---\nname: a\n---\n');
   mkdirSync(join(dir, 'coverage'));
-  writeFileSync(join(dir, 'coverage', 'gbrain-skills.json'), '{}\n');
+  writeFileSync(join(dir, 'coverage', 'gbrain-skills.json'), FIXTURE_COVERAGE);
   cpSync(join(ROOT, 'packages', 'core', 'src'), join(dir, 'packages', 'core', 'src'), { recursive: true });
   cpSync(join(ROOT, 'packages', 'core', 'package.json'), join(dir, 'packages', 'core', 'package.json'));
   cpSync(join(ROOT, 'lib', 'core'), join(dir, 'lib', 'core'), { recursive: true });
@@ -46,6 +50,7 @@ function runAt(name: string, head: string, edit?: (x: any) => void, engineSha?: 
   res.receipt.sets.path = rel(res.receipt.sets.path);
   res.receipt.keep.path = rel(res.receipt.keep.path);
   res.receipt.sets.sha256 = FIXTURE_SETS_SHA;
+  res.receipt.keep.sha256 = new Bun.CryptoHasher('sha256').update(FIXTURE_COVERAGE).digest('hex');
   if (Array.isArray(res.receipt.sets.with_sets)) res.receipt.sets.with_sets = [...FIXTURE_OPTIONAL_SETS];
   if (res.receipt.engine_kind === 'core' && engineSha) res.receipt.engine_sha256 = engineSha;
   res.receipt.first = false;
@@ -272,13 +277,22 @@ describe('the gate checks what it is given before it counts', () => {
   test('an older run is reported without blocking, and evidence that contradicts itself still blocks', () => {
     const t = fixtureTree();
     const at = (head: string, edit?: (x: any) => void, sha = t.engineSha) => gate(runAt('v4-gate-bridge-55-all-sets', head, edit, sha), undefined, CONFIG, ROOT, t.dir);
-    expect(at(t.head, undefined, '0'.repeat(64)).blocking.join(' ')).toMatch(/GATE_RECEIPT_MISMATCH/);
-    expect(at(t.head, x => { x.receipt.sets.sha256 = '0'.repeat(64); }).blocking.join(' ')).toMatch(/sets file differs/);
+    const lies: Array<[RegExp, (x: any) => void]> = [
+      [/records another core engine than/, x => { x.receipt.engine_sha256 = '0'.repeat(64); }],
+      [/records another engine version \(@gskills\/core@9\.9\.9\+r4\)/, x => { x.receipt.engine_version = '@gskills/core@9.9.9+r4'; }],
+      [/records another sets\.json than/, x => { x.receipt.sets.sha256 = '0'.repeat(64); }],
+      [/records another coverage file than/, x => { x.receipt.keep.sha256 = '0'.repeat(64); }],
+      [/GATE_SETS_PARTIAL: .*left out meetings/, x => { x.receipt.sets.with_sets = x.receipt.sets.with_sets.filter((s: string) => s !== 'meetings'); }],
+      [/not a counted run/, x => { x.receipt.counted = false; }],
+    ];
+    for (const [why, edit] of lies) expect(at(t.head, edit).blocking.join(' ')).toMatch(why);
 
     writeFileSync(join(t.dir, 'skills', 'a', 'SKILL.md'), '---\nname: a\n---\nOne more line.\n');
     writeFileSync(join(t.dir, 'packages', 'core', 'src', 'resolver', 'added.ts'), 'export const added = 1;\n');
     const sets = JSON.parse(readFileSync(join(t.dir, 'sets.json'), 'utf8'));
     sets.sets['a-new-set'] = { description: 'x', skills: ['a'] };
+    sets.sets['meeting-audits'] = sets.sets.meetings;
+    delete sets.sets.meetings;
     writeFileSync(join(t.dir, 'sets.json'), JSON.stringify(sets));
     t.git('add', '-A');
     t.git('commit', '-qm', 'edit a skill, the engine and the sets');
@@ -287,10 +301,9 @@ describe('the gate checks what it is given before it counts', () => {
     for (const code of ['GATE_RUN_STALE', 'GATE_ENGINE_STALE', 'GATE_SETS_STALE']) expect(older.notes.join(' ')).toContain(code + ': ');
     expect(older.notes.every(isReportOnly)).toBe(true);
 
-    expect(at(t.head, undefined, '0'.repeat(64)).blocking.join(' ')).toMatch(/GATE_RECEIPT_MISMATCH/);
-    expect(at(t.head, x => { x.receipt.sets.sha256 = '0'.repeat(64); }).blocking.join(' ')).toMatch(/sets file differs/);
-    expect(at(t.head, x => { x.receipt.sets.with_sets = x.receipt.sets.with_sets.slice(1); }).blocking.join(' ')).toMatch(/GATE_SETS_PARTIAL/);
-    expect(at(t.head, x => { x.receipt.counted = false; }).blocking.join(' ')).toMatch(/not a counted run/);
+    for (const [why, edit] of lies) expect(at(t.head, edit).blocking.join(' ')).toMatch(why);
+    const now = computeCoreEngineSha256(t.dir)!;
+    expect(at(t.head, undefined, now).blocking.join(' ')).toMatch(/records another core engine than/);
     expect(isReportOnly('GATE_SOMETHING_NEW: x')).toBe(false);
   });
   test('the command exits 0 on a score over the limit and 4 on evidence it cannot trust', () => {

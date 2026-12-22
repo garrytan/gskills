@@ -4945,17 +4945,15 @@ The project owner decided on 2026-12-22 that a check may stop a change only when
 2. The 70% and 20% release bars, for a public release as well as for a change.
 3. A counted run that is older than the tree being gated: `skills/`, `sets.json`, the coverage file or the core engine changed after it (`GATE_RUN_STALE`, `GATE_ENGINE_STALE`, `GATE_SETS_STALE`), or the baseline ran on another engine build (`GATE_BASELINE_STALE`).
 4. A skill suggested when it wasn't needed, or missed when it was, in the resolver regression suite.
-5. A GBrain skill that this repository doesn't carry and `coverage/gbrain-skills.json` doesn't list yet.
 
 The limits, the baseline, the carried points and how each is computed don't change. A result over a limit is never printed as a pass. `bench/gate.ts` and `bench/run.ts` print a warning with the numbers and exit 0, and a CI job shows the current scores and says which miss their limit. A pull request that lowers a score says so in its description. Carried points still add up, so a slow slide stays visible.
 
 ### What still blocks
 
-1. Evidence that can't be trusted: a run that isn't counted, was counted with `--first` where a comparison was needed, leaves out a setup, an optional set or a row, has too few rows, read other inputs, differs between the two ways of running the resolver, records a commit outside this history, or contradicts its own receipt (`GATE_RECEIPT_MISMATCH`). Any problem not listed above as reported blocks too, including kinds added later.
+1. Evidence that can't be trusted: a run that isn't counted, was counted with `--first` where a comparison was needed, leaves out a setup, an optional set or a row, has too few rows, read other inputs, differs between the two ways of running the resolver, records a commit outside this history, or carries a receipt that contradicts the commit it names (`GATE_RECEIPT_MISMATCH`). Any problem not listed above as reported blocks too, including kinds added later.
 2. A published number that doesn't match its rows, or an archived run with a missing rows file (`bun bench/recount.ts`). The missing-file check is new.
 3. Archived results that were changed or deleted (`bun bench/archive.ts`). This check is new. Before it, a changed row went unnoticed when the totals stayed the same.
 4. In the resolver regression suite: acting without authority, dropping a user's limits, leaking between sessions or users, resuming cancelled work, or showing a list that differs from what was suggested. CI recorded these before and passed anyway. It now fails.
-5. A GBrain skill this repository carries without a coverage entry, because the byte-for-byte check would skip it, and an entry that is malformed.
 
 ### Exit codes
 

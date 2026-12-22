@@ -19,13 +19,15 @@ import { pct } from './lib/stats.ts';
 const REPO = resolve(import.meta.dir, '..');
 const readJson = (f: string) => JSON.parse(readFileSync(f, 'utf8'));
 
-/** The newest counted run in this history that has a matching <name>-all-sets run, by the commit each was measured at. */
+/** The newest counted run in this history, by the commit each was measured at. Its all-sets table is its own or in <name>-all-sets. */
 export function newestRun(repo = REPO): string {
   const results = join(repo, 'bench', 'results');
   const names = new Map<string, string[]>();
   for (const name of readdirSync(results)) {
-    if (!existsSync(join(results, name, 'results.json')) || !existsSync(join(results, name + '-all-sets', 'results.json'))) continue;
-    const r = readJson(join(results, name, 'results.json')).receipt;
+    if (!existsSync(join(results, name, 'results.json'))) continue;
+    if (name.endsWith('-all-sets') && existsSync(join(results, name.slice(0, -'-all-sets'.length), 'results.json'))) continue;
+    const run = readJson(join(results, name, 'results.json')), r = run.receipt;
+    if (!run.with_sets?.setups && !existsSync(join(results, name + '-all-sets', 'results.json'))) continue;
     if (!r?.counted || !/^[0-9a-f]{40}$/.test(r.prereg?.head ?? '')) continue;
     names.set(r.prereg.head, [...(names.get(r.prereg.head) ?? []), name]);
   }
@@ -56,8 +58,10 @@ export function scoreReport(name = newestRun(), repo = REPO): { markdown: string
   const dir = join(repo, 'bench', 'results', name);
   const tmp = [mkdtempSync(join(tmpdir(), 'bench-report-')), mkdtempSync(join(tmpdir(), 'bench-report-'))] as const;
   try {
-    const verdict = gate(relocated(dir, repo, tmp[0]), relocated(dir + '-all-sets', repo, tmp[1]), join(repo, 'bench', 'gate.json'), repo);
-    const own = readJson(join(dir, 'results.json')), all = readJson(join(dir + '-all-sets', 'results.json'));
+    const own = readJson(join(dir, 'results.json'));
+    const allDir = own.with_sets?.setups ? undefined : dir + '-all-sets';
+    const all = allDir ? readJson(join(allDir, 'results.json')) : own;
+    const verdict = gate(relocated(dir, repo, tmp[0]), allDir && relocated(allDir, repo, tmp[1]), join(repo, 'bench', 'gate.json'), repo);
     const warnings = gateWarnings(verdict.notes, verdict.report);
     const rows: string[] = [];
     for (const install of INSTALLS) {

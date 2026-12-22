@@ -15,13 +15,13 @@
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { previousLabels, readSets } from './run.ts';
 import { computeCoreEngineSha256 } from './lib/engine.ts';
-import { carriedPoints, changeGate, engineIdentity, engineLabel, GATE_INPUTS, INSTALLS, isGateExcluded, isReportOnly, sameEngine, SETUPS, staleRun, validateConfig, type GateConfig, type GateRow, type RateGate, type SetupGate } from './lib/gate.ts';
+import { carriedPoints, changeGate, engineIdentity, engineLabel, GATE_INPUTS, INSTALLS, isGateExcluded, isReportOnly, recordedTree, sameEngine, SETUPS, staleRun, validateConfig, type GateConfig, type GateRow, type RateGate, type SetupGate } from './lib/gate.ts';
 
 const REPO = resolve(import.meta.dir, '..');
 
@@ -144,13 +144,41 @@ export function unqualified(results: any, label: string): string[] {
   return why;
 }
 
-const sha256 = (data: Buffer) => createHash('sha256').update(data).digest('hex');
+const fileSha256 = (f: string) => createHash('sha256').update(readFileSync(f)).digest('hex');
 
-/** sets.json as it was at the commit a run records, or null when that can't be read. */
-function setsAt(head: unknown, tree: string): Buffer | null {
-  if (typeof head !== 'string' || !COMMIT_RE.test(head)) return null;
-  const r = spawnSync('git', ['-C', tree, 'show', head + ':sets.json']);
-  return r.status === 0 ? r.stdout : null;
+/** The optional sets sets.json names, in file order. */
+const optionalSets = (dir: string) => Object.keys(readSets(join(dir, 'sets.json')).sets).filter(s => s !== 'default');
+
+/**
+ * Where a receipt contradicts the commit it records: another sets file, coverage file or core engine than that commit holds, or an
+ * all-sets table without one of that commit's optional sets. An older run is only reported, so this is what stops a false one,
+ * and it reads the recorded commit alone: nothing in the tree being gated can excuse a mismatch.
+ */
+export function receiptProblems(results: any, label: string, tree = REPO): string[] {
+  const r = results?.receipt, dir = recordedTree(r?.prereg?.head, tree);
+  if (!dir) return ['GATE_RECEIPT_UNREADABLE: cannot read the commit ' + label + ' records, so its receipt cannot be checked'];
+  try {
+    const why: string[] = [];
+    const differs = (what: string) => why.push('GATE_RECEIPT_MISMATCH: ' + label + ' records ' + what + ' than the commit it was measured at');
+    if (fileSha256(join(dir, 'sets.json')) !== r.sets?.sha256) differs('another sets.json');
+    if (fileSha256(join(dir, GATE_INPUTS[2]!)) !== r.keep?.sha256) differs('another coverage file');
+    const eng = engineIdentity(r);
+    if (eng.kind === 'core') {
+      if (computeCoreEngineSha256(dir) !== eng.sha256) differs('another core engine');
+      const own = expectedCoreEngineVersion(dir);
+      if (!own || (own.exact ? eng.version !== own.exact : !eng.version?.startsWith(`@gskills/core@${own.pkgVer}+r`))) differs('another engine version (' + eng.version + ')');
+    }
+    if (results.with_sets?.setups) {
+      const installed: string[] = r.sets?.with_sets ?? [];
+      const left = optionalSets(dir).filter(s => !installed.includes(s));
+      if (left.length) why.push('GATE_SETS_PARTIAL: the table with every optional set left out ' + left.join(', ') + ', so it cannot stand for the install with every set');
+    }
+    return why;
+  } catch (e) {
+    return ['GATE_RECEIPT_UNREADABLE: cannot check ' + label + '\'s receipt against its commit: ' + (e instanceof Error ? e.message : e)];
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 /** Why a candidate run can't be judged: the baseline's conditions, plus that it measured this repository's skills folder, sets.json and coverage file in the tree being gated. */
@@ -160,24 +188,20 @@ export function candidateProblems(results: any, label: string, repo = REPO, opts
   const gskills: string[] = r?.gskills ?? [];
   if (gskills.length !== 1 || (gskills[0] !== 'skills' && gskills[0] !== join(repo, 'skills'))) why.push(label + ' measured skills from ' + JSON.stringify(gskills) + ', not this repository\'s skills folder');
   if (r?.sets?.path !== 'sets.json' && r?.sets?.path !== join(repo, 'sets.json')) why.push(label + ' read its sets from ' + r?.sets?.path + ', not sets.json');
-  if (sha256(readFileSync(join(repo, 'sets.json'))) !== r?.sets?.sha256) {
-    const then = setsAt(r?.prereg?.head, repo);
-    why.push((then && sha256(then) === r?.sets?.sha256 ? 'GATE_SETS_STALE: ' : '') + label + '\'s sets file differs from the sets.json being gated');
-  }
+  if (fileSha256(join(repo, 'sets.json')) !== r?.sets?.sha256) why.push('GATE_SETS_STALE: ' + label + '\'s sets file differs from the sets.json being gated');
   if (r?.keep?.path !== GATE_INPUTS[2] && r?.keep?.path !== join(repo, GATE_INPUTS[2]!)) why.push(label + ' read its coverage file from ' + r?.keep?.path + ', not ' + GATE_INPUTS[2]);
   if (r?.first && !opts?.allowFirst) why.push('GATE_RUN_FIRST: ' + label + ' was counted with --first, so it skipped the 3-point check against the previous run; a --first run, such as a reset\'s bridge, becomes a baseline only when a dated amendment names it in bench/gate.json (Amendment 14)');
   const eng = engineIdentity(r);
-  const stale = staleRun(r?.prereg?.head, label, repo, eng.kind === 'core' ? { engineKind: 'core', engineSha256: eng.sha256 } : undefined);
   if (eng.kind === 'core' && eng.version) {
-    const older = stale.some(p => p.startsWith('GATE_ENGINE_STALE: ')) ? '' : 'GATE_RECEIPT_MISMATCH: ';
     const expected = expectedCoreEngineVersion(repo);
     if (expected?.exact && eng.version !== expected.exact) {
-      why.push(older + 'GATE_ENGINE_STALE: ' + label + ' ran on ' + eng.version + ', but the tree being gated ships ' + expected.exact);
+      why.push('GATE_ENGINE_STALE: ' + label + ' ran on ' + eng.version + ', but the tree being gated ships ' + expected.exact);
     } else if (expected && !expected.exact && !eng.version.startsWith(`@gskills/core@${expected.pkgVer}+r`)) {
-      why.push(older + 'GATE_ENGINE_STALE: ' + label + ' ran on ' + eng.version + ', but packages/core/package.json in the tree being gated is ' + expected.pkgVer);
+      why.push('GATE_ENGINE_STALE: ' + label + ' ran on ' + eng.version + ', but packages/core/package.json in the tree being gated is ' + expected.pkgVer);
     }
   }
-  return [...why, ...stale];
+  const stale = staleRun(r?.prereg?.head, label, repo, eng.kind === 'core' ? { engineKind: 'core', engineSha256: eng.sha256 } : undefined);
+  return [...why, ...stale, ...receiptProblems(results, label, repo)];
 }
 
 export const pts = (x: number, up: boolean) => (up ? Math.ceil(x * 100 - 1e-9) : Math.floor(x * 100 + 1e-9)) / 100;
@@ -362,15 +386,9 @@ function evaluateGate(
   }
   const allDir = candRes.with_sets?.setups ? candidate : setsDir, allRes = candRes.with_sets?.setups ? candRes : setsRes;
   if (allRes) {
-    const optional = Object.keys(readSets(join(tree, 'sets.json')).sets).filter(s => s !== 'default');
     const installed: string[] = allRes.receipt?.sets?.with_sets ?? [];
-    const missing = optional.filter(s => !installed.includes(s));
-    const then = missing.length ? setsAt(allRes.receipt?.prereg?.head, tree) : null;
-    const known: Record<string, unknown> = then ? JSON.parse(then.toString('utf8')).sets ?? {} : {};
-    const added = then ? missing.filter(s => !(s in known)) : [];
-    const left = missing.filter(s => !added.includes(s));
-    if (added.length) notes.push('GATE_SETS_STALE: ' + added.join(', ') + ' joined sets.json after the table with every optional set was measured; measure the tree being gated');
-    if (left.length) notes.push('GATE_SETS_PARTIAL: the table with every optional set left out ' + left.join(', ') + ', so it cannot stand for the install with every set and this verdict is information only');
+    const added = optionalSets(tree).filter(s => !installed.includes(s));
+    if (added.length) notes.push('GATE_SETS_STALE: the table with every optional set has no ' + added.join(', ') + '; measure the tree being gated');
   }
   if (!opts.allowBridge && isCrossEngine) {
     notes.push('GATE_BASELINE_STALE: the candidate ran on ' + engineLabel(candRes.receipt) + ' and the baseline on ' + engineLabel(baseRes.receipt) + ': a new build is a reset, so record it in bench/gate.json first (Amendment 13, item 2)');

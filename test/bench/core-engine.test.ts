@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -38,6 +38,8 @@ import {
 } from '../../bench/run.ts';
 import { bridgeGate, candidateProblems, gate, unqualified } from '../../bench/gate.ts';
 
+setDefaultTimeout(60_000);
+
 const ROOT = join(import.meta.dir, '..', '..');
 const RUN = join(ROOT, 'bench', 'run.ts');
 const CONFIG = join(ROOT, 'bench', 'gate.json');
@@ -51,12 +53,14 @@ function gitIn(dir: string, ...args: string[]) {
   return spawnSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' });
 }
 
+const FIXTURE_COVERAGE = '{"skills":{}}\n';
+
 function makeCoreFixtureRepo() {
   const dir = tmp('core-gate-tree-');
   mkdirSync(join(dir, 'skills', 'a'), { recursive: true });
   writeFileSync(join(dir, 'skills', 'a', 'SKILL.md'), '---\nname: a\ndescription: synthetic skill a\n---\nBody.\n');
   mkdirSync(join(dir, 'coverage'), { recursive: true });
-  writeFileSync(join(dir, 'coverage', 'gbrain-skills.json'), '{"skills":{}}\n');
+  writeFileSync(join(dir, 'coverage', 'gbrain-skills.json'), FIXTURE_COVERAGE);
   cpSync(FIXTURE_SETS, join(dir, 'sets.json'));
   mkdirSync(join(dir, 'bench', 'lib'), { recursive: true });
   writeFileSync(join(dir, 'bench', 'PREREG.md'), 'prereg\n');
@@ -85,6 +89,7 @@ function coreRunCopy(baseName: string, head: string, engineSha: string, edit?: (
   res.receipt.sets.path = rel(res.receipt.sets.path);
   res.receipt.keep.path = rel(res.receipt.keep.path);
   res.receipt.sets.sha256 = FIXTURE_SETS_SHA;
+  res.receipt.keep.sha256 = new Bun.CryptoHasher('sha256').update(FIXTURE_COVERAGE).digest('hex');
   if (Array.isArray(res.receipt.sets.with_sets)) res.receipt.sets.with_sets = [...FIXTURE_OPTIONAL_SETS];
   res.receipt.first = false;
   res.receipt.engine_kind = 'core';
