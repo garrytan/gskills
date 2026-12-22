@@ -93,6 +93,7 @@ import {
   type ScoredTurn,
   type SkillApplicabilityEntry,
 } from './applicability.js';
+import type { TurnActResult } from './turn-act.js';
 import { BLOCK_TOKEN_CAP, BLOCK_TOKENIZER, estimateTokens, HARNESSES, OPENCLAW_MANDATORY_TOKEN_TARGET, renderActiveTaskContextBlock, renderBlock, renderBlockGroups, renderMandatoryChecksBlock, renderOptInSetHintBlock, suggestionLine, type BlockGroup, type BlockLine } from './block.js';
 import { catalogRebuildCommand, composeFixFor, expandComposedSkills, hasDiskComposesOnLegacyIndex, promoteComposingParents, type ComposeDiagnostic, type ComposeTurnReport } from './compose.js';
 import { isTrustedHostShadowedSkill } from './host-shadowed.js';
@@ -1104,6 +1105,9 @@ export async function runTurn(rawInput: TurnInput | unknown, opts: ResolveOption
   }
 }
 
+// A skill named by sigil ($name, @name, /name), by its hyphenated id, or as "the X skill".
+const NAMED_SKILL_RE = /(?<![\w/.-])[$@/]([a-z0-9][\w:-]*)|\b([a-z0-9]+(?:-[a-z0-9]+)+)\b|\b(?:the\s+)?([a-z0-9][\w-]*)\s+skill\b/gi;
+
 async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: ResolveOptions, home: string, t0: number, source: TurnSource): Promise<ResolveResult> {
   const now = (opts.now ?? Date.now)();
   const cli = formatCliPrefix(opts.runtime.rebuildCommandPrefix);
@@ -1643,9 +1647,17 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       ? (baseProhibitedNegations ? `${baseProhibitedNegations} ; ${contrastiveStrip.prohibited}` : contrastiveStrip.prohibited)
       : baseProhibitedNegations;
     const strippedNonAction = Boolean(appActive && prohibitedNegations);
+    // The work part of a mixed turn, plus any skill the purchase part names.
+    const workPart = (residual: string, full: string): string => {
+      const named = [...full.matchAll(NAMED_SKILL_RE)].filter(m => !residual.includes(m[0])).filter(m => {
+        const id = (m[1] ?? m[2] ?? m[3] ?? '').toLowerCase();
+        return loaded.some(l => l.ix.docOfId(id, check) >= 0 || l.ix.docOfId(id.slice(id.lastIndexOf(':') + 1), check) >= 0);
+      });
+      return [residual, ...named.map(m => m[0])].join(' ; ');
+    };
     const turnAct = appActive ? classifyTurnAct(positiveMessage) : null;
     // A mixed turn is matched on its work part; named skills still read the whole message.
-    const matchMessage = turnAct?.act === 'mixed' ? turnAct.residual : positiveMessage;
+    const matchMessage = turnAct?.act === 'mixed' ? workPart(turnAct.residual, positiveMessage) : positiveMessage;
     const positiveQuery = queryTermsWithIntent(matchMessage);
     const negatedAll = positiveMessage !== input.message
       && positiveQuery.terms.length === 0
@@ -1742,17 +1754,21 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     }
     let fallbackPrevProhibited = '';
     let fallbackPrevPositive = '';
+    let prevTurnAct: TurnActResult | null = null;
     const statesPurchase = turnAct?.act === 'acquire' || turnAct?.act === 'mixed';
     if (!negatedAll && !blockPrevMessage && !statesPurchase && ranks.every(r => r.idfSum === 0) && !hasNgramQualifying(ranks) && input.previous_user_message?.trim()) {
-      const { text: prevPositive, prohibited: prevProhibited } = stripNegatedClausesDetailed(input.previous_user_message);
+      const { text: prevFull, prohibited: prevProhibited } = stripNegatedClausesDetailed(input.previous_user_message);
+      const prevAct = turnAct ? classifyTurnAct(prevFull) : null;
+      const prevPositive = prevAct?.act === 'mixed' ? prevAct.residual : prevFull;
       const prevQuery = queryTermsWithIntent(prevPositive);
-      const prevNegatedAll = prevPositive !== input.previous_user_message
+      const prevNegatedAll = prevFull !== input.previous_user_message
         && prevQuery.terms.length === 0
         && !/[$@\/][\p{L}\p{N}]/u.test(prevPositive);
       if (!prevNegatedAll) {
         ranks = rankText(prevPositive, prevQuery);
         fallbackPrevProhibited = prevProhibited;
         fallbackPrevPositive = prevPositive;
+        prevTurnAct = prevAct;
       }
     }
     const metaOf = (c: number, doc: number) => loaded[c]!.ix.meta(doc);
@@ -1904,7 +1920,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     const domainText = turnAct?.act === 'mixed' ? stripInlineWorkspacePaths(positiveMessage) : scoredText;
     // The current message decides the act. Only an unsure one defers to the previous message it fell back to.
     const scoredTurn: ScoredTurn | undefined = !turnAct ? undefined
-      : turnAct.act === 'unknown' && fallbackPrevPositive ? classifyTurnAct(scoredText)
+      : turnAct.act === 'unknown' && prevTurnAct ? prevTurnAct
         : { ...turnAct, taskText: stripInlineWorkspacePaths(turnAct.taskText), subjectOnly: Boolean(fallbackPrevPositive) };
     const purchase = scoredTurn && { only: isPurchaseOnly(scoredTurn, scoredText), weak: scoredTurn.weak };
     const userSkipChecks = appActive ? wantsSkipChecks(input.message) : false;
@@ -2351,7 +2367,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         const nameOrTriggerTerms = mf
           ? [...new Set([...(mf.fields.name ?? []), ...(mf.fields.triggers ?? [])])]
           : undefined;
-        if (workTerms && matchedTerms && !matchedTerms.some(t => workTerms!.has(t))) return false;
+        if (workTerms && matchedTerms && !(cos[item.c] && near(item)) && !matchedTerms.some(t => workTerms!.has(t))) return false;
         const dc = evaluateCatalogDomainAndCommerceVeto(
           { id: displayPluginSkillId(m), name: m.name, summary: m.summary },
           domainText,

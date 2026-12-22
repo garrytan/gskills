@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Skill suggestions now tell more shopping messages from real work. "Buy a used medium format camera" no longer brings up a camera design skill, and "size the inductor under $5" keeps its electronics skill. When one message asks for both, only the work part picks the skill. Many shopping messages, especially ones that never mention buying or a price, still show a skill.
+- Skill suggestions now tell more shopping messages from real work. "Buy a used medium format camera" no longer brings up a camera design skill, and a price limit such as "under $5" no longer hides the skill for a circuit design request. When one message asks for both, only the work part picks the skill. Many shopping messages, especially ones that never mention buying or a price, still show a skill.
 
 - Check local HTML and CSS before grading a design with `css-precheck.mjs`. `video-clip` can now check encoder support and preview a transcript cut sheet without opening media. These commands are optional.
 

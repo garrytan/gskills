@@ -1848,7 +1848,7 @@ const MIXED_CREATION_OVERRIDE_RE = /\b(?:design(?:ing)?|engineer(?:ing)?|build(?
 // An anti-trigger that is only a price limit, such as "under $".
 const PRICE_LIMIT_TRIGGER_RE = /^(?:under|below|less\s+than)\s+\$$/i;
 // Words in a skill's own name or triggers that make a price or seller question its subject.
-const COMMERCIAL_TOPIC_RE = /^(?:pric|cost|vendor|sourc|procur|distribut|stock|leadtim|contract|liabil|msa$|negoti|budget|margin|revenu|ltv$|cac$|decis|scor)/i;
+const COMMERCIAL_TOPIC_RE = /^(?:pric|cost|vendor|sourc|procur|distribut|stock|leadtim|contract|liabil|msa$|nda$|agreement|clause|penalt|legal|invoic|tax|insur|negoti|budget|margin|revenu|ltv$|cac$|decis|scor)/i;
 
 /** The turn act for the text being scored. */
 export type ScoredTurn = Omit<TurnActResult, 'residual'> & {
@@ -1857,10 +1857,10 @@ export type ScoredTurn = Omit<TurnActResult, 'residual'> & {
 };
 
 export function classifyTurnAct(cleanedText: string): TurnActResult {
-  // Join "purchase orders" into one word so it reads as a thing, not as buying, and stays in the residual.
-  return classifyTurnActWith(cleanedText.replace(BUSINESS_PROCUREMENT_COMPOUND_RE, m => m.replace(/\s+/g, '-')), {
+  return classifyTurnActWith(cleanedText, {
     splitMajor: splitMajorClausesLinear,
     leadingTaskVerb: LEADING_TASK_IMPERATIVE_RE,
+    thing: new RegExp(BUSINESS_PROCUREMENT_COMPOUND_RE.source, 'gi'),
   });
 }
 

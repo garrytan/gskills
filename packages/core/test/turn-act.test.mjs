@@ -145,6 +145,24 @@ const REAL_KEPT = [
   ['control', 'Order a table of contents by page for this PDF book', 'book-mirror'],
   ['control', 'shop drawings for the steel frame with GD&T', 'technical-drawing-giesecke'],
   ['control', 'Should I go for a t-test or a Mann-Whitney test on this data?', 'statistical-analysis'],
+  ['control', 'What is a good way to get 5V from a 12V buck converter power supply?', 'art-of-electronics'],
+  ['control', 'What is the best way to get a transcript of this YouTube video?', 'transcribe'],
+  ['red', 'How do I get a stable output on a 12V to 5V buck converter power supply under $5?', 'art-of-electronics'],
+  ['control', 'Should I buy a chair? I need you to review my NDA.', 'nda-triage'],
+  ['control', 'I need you to review my NDA. Should I buy a chair?', 'contract-review'],
+  ['control', 'Should I buy a chair? Find the clauses that violate our NDA playbook.', 'nda-triage'],
+  ['control', 'Should I buy a chair? Check the NDA.', 'nda-triage'],
+  ['control', 'Should I buy a chair? My launch copy is vague.', 'launch-positioning-coach'],
+  ['control', 'The output got cut off halfway. Should I buy a folding chair?', 'exec-output-discipline'],
+  ['control', 'Should we buy a 4-layer PCB or build in-house?', 'kicad-atopile-pcb'],
+  ['control', 'Should we buy a motor controller or design custom hardware for v0.1?', 'hardware-supply-chain'],
+  ['control', 'I need launch copy that persuades the reader to buy our product', 'launch-positioning-coach'],
+  ['control', 'Which NDA is better for us, the one with the $5000 penalty or the mutual one?', 'nda-triage'],
+  ['control', 'Should I buy this PDF book? Can you summarize it?', 'book-mirror'],
+  ['control', 'I need a full page screenshot of https://example.com/overpriced/compare-prices', 'web-screenshot'],
+  ['control', 'Summarize the PDF report /tmp/overpriced/report.pdf', 'book-mirror'],
+  ['control', 'Should I buy this kit per $art-of-electronics? Transcribe this YouTube video.', 'art-of-electronics'],
+  ['red', 'Size the inductor for a 12V to 5V buck converter power supply under $5', 'art-of-electronics'],
 ];
 for (const [tag, message, want] of REAL_KEPT) {
   test(`${tag}: work that sounds like shopping keeps its skill: ${message}`, async () => {
@@ -171,6 +189,11 @@ test('red: work after a purchase takes its subject from the previous message', a
     await ids('synthetic', { message: 'ok now debug it', previous_user_message: 'buy a 555 timer oscillator' }),
     ['oscillator-notes'],
   );
+});
+test('red: a follow-up to a mixed turn reads only its work part', async () => {
+  const previous_user_message = 'Design a 12V to 5V buck converter power supply. Should I buy a camera?';
+  const got = await ids('real', { message: 'why?', previous_user_message });
+  assert.ok(got.includes('art-of-electronics'), got.join() || 'nothing');
 });
 test('control: an unsure follow-up still reads the previous message', async () => {
   assert.deepEqual(await ids('synthetic', { message: 'and the second one?', previous_user_message: DESIGN }), ['converter-notes']);
@@ -208,6 +231,10 @@ test('control: work offers an optional set, alone or beside a purchase', () => {
     'Design a hinge linkage with a latch stop',
     'Design a hinge linkage with a latch stop. Should I buy a chair too?',
   ]) assert.equal(matchOptInSetDescriptor(HINTS, message)?.set, 'hardware', message);
+});
+
+test('red: checking something beside a purchase still counts as work for an optional set', () => {
+  assert.equal(matchOptInSetDescriptor(HINTS, 'Check the hinge linkage and the latch stop. Should I buy a chair too?')?.set, 'hardware');
 });
 
 test('red: the model picker reads only the work part of a mixed turn', async () => {
@@ -257,6 +284,28 @@ test('red: the embedding query reads only the work part of a mixed turn', async 
   assert.deepEqual(queries, ['design a buck converter power supply']);
 });
 
+test('control: a mixed turn keeps a work match found only by its embedding', async () => {
+  const home = path.join(root, 'vector-only-home');
+  fs.mkdirSync(home, { recursive: true });
+  const rt = runtime(home);
+  fs.writeFileSync(rt.paths.configFile, JSON.stringify({ embedding_model: 'openai:text-embedding-3-small' }));
+  const env = { OPENAI_API_KEY: 'test-key-not-real' };
+  __setVectorFloorForTests(0.9);
+  __setEmbedTransportForTests(async (request) =>
+    request.texts.map((t) => (request.inputType === 'query' || t.startsWith('nda-triage\n') ? [1, 0, 0] : [0, 1, 0])));
+  try {
+    await buildSkillIndex({ catalog: 'c', dirs: [REPO_SKILLS] }, { runtime: rt, env });
+    for (const message of ['Vet this secrecy pact.', 'Should I buy a camera? Vet this secrecy pact.']) {
+      const { output } = await resolveSkills({ message, harness: 'openclaw' }, { runtime: rt, catalogs: ['c'], env });
+      assert.equal(output.vectors?.used, true, message);
+      assert.ok(output.suggestions.some((x) => x.id === 'nda-triage'), message);
+    }
+  } finally {
+    __setEmbedTransportForTests(null);
+    __setVectorFloorForTests(null);
+  }
+});
+
 test('red: a purchase does not use up the one optional-set hint of a session', async () => {
   const home = path.join(root, 'hint-home');
   fs.mkdirSync(home, { recursive: true });
@@ -304,6 +353,7 @@ test('red: hostile text stays fast', () => {
   for (const text of [
     `${' '.repeat(3900)}buy it`, `buy${' '.repeat(3900)}a chair`, 'is '.repeat(600) + 'cheaper '.repeat(260), 'buy a or '.repeat(430),
     'make one '.repeat(430), 'which '.repeat(650), '$1'.repeat(1900), '$1,'.repeat(1300), 'a '.repeat(8000), 'should i get '.repeat(300),
+    `${'x-'.repeat(1000)}x a ${'\ufdfa'.repeat(1996)}`, 'x-'.repeat(1990), '/a/'.repeat(1300), 'we make '.repeat(490),
   ]) {
     core.classifyTurnAct(text);
     const t0 = performance.now();
@@ -317,7 +367,28 @@ test('red: clause splitting keeps lines apart and keeps procurement terms in the
   const lines = core.classifyTurnAct('Calculate the hinge load\nWhich chair should I buy?');
   assert.deepEqual([lines.act, lines.residual], ['mixed', 'Calculate the hinge load']);
   const orders = core.classifyTurnAct('Audit the purchase orders. Should I buy a chair?');
-  assert.deepEqual([orders.act, orders.residual], ['mixed', 'Audit the purchase-orders']);
+  assert.deepEqual([orders.act, orders.residual], ['mixed', 'Audit the purchase orders']);
+});
+
+test('red: a statement counts as background only when it is about the thing being bought', () => {
+  const act = (text) => core.classifyTurnAct(text).act;
+  for (const separate of ['My launch copy is vague.', 'The weekly digest is useless, it is all newsletters.', 'When is my next call today?']) {
+    assert.equal(act(`Should I buy a folding chair? ${separate}`), 'mixed', separate);
+    assert.equal(act(`${separate} Should I buy a folding chair?`), 'mixed', separate);
+  }
+  for (const background of ['It has a stiff hinge.', 'My old folding chair broke.', 'The seller wants $80.', 'They come in two sizes.']) {
+    assert.equal(act(`Should I buy a folding chair? ${background}`), 'acquire', background);
+    assert.equal(act(`${background} Should I buy a folding chair?`), 'acquire', background);
+  }
+  assert.equal(act('I am looking at a telescope mirror. Is $300 a fair price?'), 'acquire');
+});
+
+test('red: links and paths are restored in the work part', () => {
+  for (const text of ['Should I buy a chair? Summarize /tmp/overpriced/report.pdf and held7x', 'Summarize held7x and /tmp/overpriced/report.pdf. Should I buy a chair?']) {
+    const turn = core.classifyTurnAct(text);
+    assert.equal(turn.act, 'mixed', text);
+    assert.match(turn.residual, /^Summarize (?:\/tmp\/overpriced\/report\.pdf and held7x|held7x and \/tmp\/overpriced\/report\.pdf)$/);
+  }
 });
 
 test('control: other people buying and procurement terms are not shopping', () => {
