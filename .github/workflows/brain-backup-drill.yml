@@ -1,0 +1,62 @@
+name: brain-backup-drill
+
+# Dedicated path-filtered workflow proving skills/brain-backup/scripts/drill.py
+# end-to-end against a SHA-256-pinned official restic binary with network off
+# (sudo unshare --net). Kept separate from .github/workflows/skills.yml so
+# unrelated commits never inherit binary download flakes on release-train.yml.
+
+on:
+  pull_request:
+    paths:
+      - "skills/brain-backup/**"
+      - "skills/archive-data/**"
+      - "skills/restore-data/**"
+      - "test/skills/brain-backup/**"
+      - "test/skills/archive-data/**"
+      - "test/skills/restore-data/**"
+      - ".github/workflows/brain-backup-drill.yml"
+  push:
+    branches: [main]
+    paths:
+      - "skills/brain-backup/**"
+      - "skills/archive-data/**"
+      - "skills/restore-data/**"
+      - "test/skills/brain-backup/**"
+      - "test/skills/archive-data/**"
+      - "test/skills/restore-data/**"
+      - ".github/workflows/brain-backup-drill.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: brain-backup-drill-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  real-restic-drill:
+    name: brain-backup real-restic drill
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      RESTIC_VERSION: v0.20.0
+      RESTIC_ARCHIVE: restic_0.20.0_linux_amd64.bz2
+      RESTIC_SHA256: 0ccd9fa7885074a24603b051e01bf9bd8b5e45d6a1791e9d9887e9e9372107f7
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install restic from its pinned release, checksum checked
+        run: |
+          mkdir -p "$RUNNER_TEMP/restic-bin"
+          curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors -o "$RUNNER_TEMP/$RESTIC_ARCHIVE" \
+            "https://github.com/restic/restic/releases/download/$RESTIC_VERSION/$RESTIC_ARCHIVE"
+          echo "$RESTIC_SHA256  $RUNNER_TEMP/$RESTIC_ARCHIVE" | sha256sum -c -
+          bzip2 -dc "$RUNNER_TEMP/$RESTIC_ARCHIVE" > "$RUNNER_TEMP/restic-bin/restic"
+          chmod 0755 "$RUNNER_TEMP/restic-bin/restic"
+          echo "$RUNNER_TEMP/restic-bin" >> "$GITHUB_PATH"
+      - name: Run skills/brain-backup/scripts/drill.py offline against real restic
+        run: |
+          sudo unshare --net -- sudo -u "$(id -un)" env "PATH=$PATH" "HOME=$HOME" CI=true \
+            python3 skills/brain-backup/scripts/drill.py
