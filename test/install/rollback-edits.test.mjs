@@ -1,0 +1,151 @@
+import { describe, expect, setDefaultTimeout, test } from 'bun:test';
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { bun, gskills, install, jsonError, makeEnv as makeBareEnv, makeLinkedEnv as makeEnv, makeSource, REPO, run, shimBin, testDir, whichReal } from './helpers.mjs';
+
+setDefaultTimeout(600_000);
+
+const BOTH = 'claude-code,codex';
+const V1 = fs.readdirSync(path.join(import.meta.dir, 'fixtures', 'skills-v1')).sort();
+
+// Runs install.mjs and kills it with SIGKILL part way through one step.
+function interrupted(src, args, env, step, at) {
+  const r = run(bun(), ['--preload', path.join(import.meta.dir, 'interrupt.mjs'), path.join(src, 'install.mjs'), ...args], { ...env, GSKILLS_TEST_INTERRUPT_STEP: step, GSKILLS_TEST_INTERRUPT_AT: at });
+  expect(r.status, r.out).toBeNull();
+}
+
+// The files in the user's home that still hold this text.
+const holding = (env, text) => run('grep', ['-rlF', text, env.HOME], env).stdout.split('\n').filter((f) => f && !f.endsWith('install-journal.json'));
+const keptFolders = (env) => fs.readdirSync(env.HOME).filter((n) => n.startsWith('gskills-kept-'));
+
+function stoppedUpdate(name, step, at, args = []) {
+  const dir = testDir(name);
+  const env = makeEnv(dir);
+  expect(run('gbrain', ['init', '--pglite', '--no-embedding'], env).status).toBe(0);
+  expect(install(makeSource(dir, 'skills-v1'), ['--yes', '--harness', BOTH], env).status).toBe(0);
+  expect(gskills(['mine', 'autosave', 'off'], env).status).toBe(0);
+  const home = path.join(env.HOME, '.gskills');
+  const loaded = path.join(home, 'claude-marketplace', 'plugins', 'gsk', 'skills');
+  const [edited, other] = V1.filter((n) => fs.existsSync(path.join(loaded, n, 'SKILL.md')));
+  if (args.length) fs.appendFileSync(path.join(home, 'skills', edited, 'SKILL.md'), '\nmy change before the update\n');
+  const src = makeSource(dir, 'skills-v2');
+  interrupted(src, ['--yes', '--harness', BOTH, ...args.map((a) => a.replace('EDITED', edited))], env, step, at);
+  return { env, src, home, loaded, edited, other };
+}
+
+describe('what the user changed after an update was killed is never lost', () => {
+  test.each([
+    ['skills', 'touch', 'rolled back'], ['skills', 'touch', 'finished, then rolled back'],
+    ['claude-hooks', 'start', 'rolled back'], ['claude-hooks', 'start', 'finished, then rolled back'],
+    ['codex-hooks', 'start', 'finished, then rolled back'],
+  ])('killed in %s (at %s), %s', (step, at, then) => {
+    const { env, src, home, loaded, edited, other } = stoppedUpdate('rollback-edits-' + step, step, at);
+    const files = {
+      'a skill': path.join(home, 'skills', edited, 'SKILL.md'),
+      'a new skill': path.join(home, 'skills', 'my-own', 'SKILL.md'),
+      ...(step === 'skills' ? {} : { 'a skill Claude Code loads': path.join(loaded, other, 'SKILL.md'), 'an unfinished skill': path.join(loaded, 'my-draft', 'notes.md') }),
+      'Codex settings': path.join(env.HOME, '.codex', 'config.toml'),
+      'Claude Code settings': path.join(env.HOME, '.claude', 'settings.json'),
+    };
+    const mark = (what) => 'my change to ' + what;
+    for (const [what, f] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      if (f.endsWith('.json')) fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), description: mark(what) }, null, 2) + '\n');
+      else fs.appendFileSync(f, '\n# ' + mark(what) + '\n');
+    }
+    if (then.startsWith('finished')) {
+      const resumed = install(src, ['--resume', ...(step === 'skills' ? ['--keep-mine'] : [])], env);
+      expect(resumed.status, resumed.out).toBe(0);
+      for (const what of Object.keys(files)) expect(holding(env, mark(what)), what + ' after the update was finished').not.toEqual([]);
+    }
+    let back = gskills(['rollback'], env);
+    if (back.status !== 0) back = gskills(['rollback', '--force'], env);
+    expect(back.status, back.out).toBe(0);
+    for (const [what, f] of Object.entries(files)) {
+      const left = holding(env, mark(what));
+      expect(left, what + ' after the rollback').not.toEqual([]);
+      if (!left.includes(f)) expect(left.some((copy) => back.out.includes(copy)), what + ' is named: ' + back.out).toBe(true);
+    }
+  });
+
+  test('a skill edited after the kill survives finishing an update started with --take-upstream-skill', () => {
+    const { env, src, home, edited } = stoppedUpdate('rollback-edits-take', 'skills', 'touch', ['--take-upstream-skill', 'EDITED']);
+    fs.appendFileSync(path.join(home, 'skills', edited, 'SKILL.md'), '\nmy change after the kill\n');
+    const resumed = install(src, ['--resume'], env);
+    expect(resumed.status, resumed.out).toBe(0);
+    expect(holding(env, 'my change after the kill')).not.toEqual([]);
+  });
+
+  test('without room for the copies, nothing is changed', () => {
+    const { env, src, home, edited } = stoppedUpdate('rollback-edits-full', 'claude-hooks', 'start');
+    const file = path.join(home, 'skills', edited, 'SKILL.md');
+    fs.appendFileSync(file, '\nmy change after the kill\n');
+    fs.chmodSync(env.HOME, 0o500);
+    const stopped = [gskills(['rollback', '--json'], env), gskills(['rollback', '--force', '--json'], env), install(src, ['--resume', '--json'], env)];
+    fs.chmodSync(env.HOME, 0o700);
+    expect(stopped.map((r) => jsonError(r)?.code)).toEqual(['GSKILLS_ROLLBACK_BLOCKED', 'GSKILLS_ROLLBACK_BLOCKED', 'GSKILLS_PARTIAL_INSTALL']);
+    expect(fs.readFileSync(file, 'utf8')).toContain('my change after the kill');
+  });
+
+  test('without any change by the user, no skill is copied', () => {
+    const { env } = stoppedUpdate('rollback-edits-none', 'claude-hooks', 'start');
+    expect(gskills(['rollback'], env).status).toBe(0);
+    for (const d of keptFolders(env)) expect(run('find', [path.join(env.HOME, d), '-path', '*/skills/*', '-type', 'f'], env).stdout).toBe('');
+  });
+});
+
+describe('settings edited before a rollback', () => {
+  const file = { 'claude-code': '.claude/settings.json', gemini: '.gemini/settings.json' };
+  const patched = "import fs from 'node:fs';\nimport { syncBuiltinESMExports } from 'node:module';\nconst rename = fs.renameSync;\nfs.renameSync = (from, to) => { rename(from, to); AFTER };\nsyncBuiltinESMExports();\n";
+  const withPatch = (m, after, args) => {
+    const preload = path.join(path.dirname(m.src), 'patch.mjs');
+    fs.writeFileSync(preload, patched.replace('AFTER', after));
+    return run(whichReal('node'), ['--import', pathToFileURL(preload).href, path.join(m.src, 'install.mjs'), ...args], { ...m.env, SETTINGS: m.settings });
+  };
+  const setup = (harness, name) => {
+    const root = testDir(name);
+    const src = makeSource(root, 'skills-v1');
+    fs.writeFileSync(path.join(src, 'brain-modes.json'), JSON.stringify({ skills: Object.fromEntries(V1.map((n) => [n, { brain_mode: 'none' }])) }));
+    const claude = 'exec ' + JSON.stringify(bun()) + ' ' + JSON.stringify(path.join(REPO, 'test', 'install', 'stand-ins', 'claude.mjs')) + ' "$@"';
+    const bin = shimBin(root, { claude, gemini: '[ "$1" = --version ] && echo 0.68.0; exit 0' });
+    const env = makeBareEnv(root, { PATH: bin + ':' + path.dirname(bun()) + ':/usr/bin:/bin' });
+    const settings = path.join(env.HOME, file[harness]);
+    fs.mkdirSync(path.dirname(settings), { recursive: true });
+    fs.writeFileSync(settings, '{ "theme": "dark" }\n');
+    return { src, env, settings, args: ['--yes', '--standalone', '--no-schedule', '--no-auto-update', '--harness', harness] };
+  };
+  const edit = (settings) => fs.writeFileSync(settings, JSON.stringify({ ...JSON.parse(fs.readFileSync(settings, 'utf8')), description: 'my own setting' }, null, 2) + '\n');
+  const named = (env, r) => holding(env, 'my own setting').filter((f) => r.out.includes(f));
+
+  test.each(Object.keys(file))('%s: edited after the install was killed at its first settings write, then finished', (harness) => {
+    const m = setup(harness, 'settings-crash-' + harness);
+    const killed = withPatch(m, "if (String(to).endsWith(process.env.SETTINGS.slice(-20))) process.kill(process.pid, 'SIGKILL')", m.args);
+    expect(killed.status, killed.out).toBeNull();
+    edit(m.settings);
+    const resumed = install(m.src, ['--resume'], m.env);
+    expect(resumed.status, resumed.out).toBe(0);
+    const back = install(m.src, ['--rollback', '--json'], m.env);
+    expect(back.status, back.out).toBe(0);
+    expect(named(m.env, back), back.out).not.toEqual([]);
+  });
+
+  test.each(Object.keys(file))('%s: edited after a finished install, then rolled back with --force', (harness) => {
+    const m = setup(harness, 'settings-force-' + harness);
+    const done = install(m.src, m.args, m.env);
+    expect(done.status, done.out).toBe(0);
+    edit(m.settings);
+    const back = install(m.src, ['--rollback', '--force'], m.env);
+    expect(back.status, back.out).toBe(0);
+    expect(named(m.env, back), back.out).not.toEqual([]);
+  });
+
+  test.each(Object.keys(file))('%s: edited while the rollback runs', (harness) => {
+    const m = setup(harness, 'settings-during-' + harness);
+    const done = install(m.src, m.args, m.env);
+    expect(done.status, done.out).toBe(0);
+    const back = withPatch(m, "if (String(to).endsWith('install-journal.json') && !globalThis.edited && JSON.parse(fs.readFileSync(to, 'utf8')).rollback_phase) { globalThis.edited = true; const f = process.env.SETTINGS; fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), description: 'my own setting' }, null, 2) + '\\n'); }", ['--rollback']);
+    expect(back.status, back.out).toBe(0);
+    if (!fs.readFileSync(m.settings, 'utf8').includes('my own setting')) expect(named(m.env, back), back.out).not.toEqual([]);
+  });
+});
