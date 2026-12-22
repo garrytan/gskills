@@ -12,19 +12,18 @@ triggers:
   - "when was my agent last backed up"
   - "check that my agent's recovery kit is complete"
   - "test or verify that my agent backup actually restores"
-  - "save a snapshot copy of my agent"
-  - "rehearse a disaster recovery drill for my agent"
+  - "take a snapshot of my agent"
+  - "practice or rehearse a recovery drill for my agent"
 anti_triggers:
-  - "restore * agent from *"
-  - "restore * assistant from *"
-  - "restore * bot from *"
+  - "restore * agent from backup"
+  - "restore * agent from * backup"
+  - "restore * agent from * * backup"
+  - "from * recovery kit"
+  - "restore * agent's brain on"
+  - "restore everything * agent knew"
   - "my agent back from"
-  - "restore everything"
-  - "export markdown notes from the brain to a zip folder"
-  - "archive one old project folder to free disk space"
-  - "restore * agent's brain"
-  - "search past Claude Code or Codex session transcripts"
-  - "migrate or sync brain note storage backend settings"
+  - "restore * assistant from backup"
+  - "restore * bot from backup"
 composes:
   - skill: archive-data
     mode: required
@@ -91,7 +90,7 @@ credentials:
 
 Back up a self-hosted AI agent brain (Git repos plus diffs and untracked drafts, SQLite/PostgreSQL memory DBs, attachments, version pins, schedules, queues, and delivery dedup ledgers) into encrypted `restic` via `archive-data`, then prove it survives a cold restore onto a fresh host via `restore-data`.
 
-Keep host-specific paths, bucket URLs, schedules, and runbooks private in your operator config.
+Keep host paths, bucket URLs, schedules, and runbooks private in operator config.
 
 Already lost the machine? Use `brain-restore`; it runs sections 4 and 5 without making a backup.
 

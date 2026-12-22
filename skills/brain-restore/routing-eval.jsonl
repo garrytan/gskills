@@ -33,6 +33,10 @@
 {"intent":"new machine, old one is dead. bring back my agent","expected_skill":"brain-restore"}
 {"intent":"hard drive failed, agent gone, what do I do to recover it","expected_skill":"brain-restore"}
 {"intent":"restore the assistant from backup","expected_skill":"brain-restore"}
+{"intent":"restore my agent from last night's backup","expected_skill":"brain-restore"}
+{"intent":"restore my agent from the recovery kit","expected_skill":"brain-restore"}
+{"intent":"the battery died and took the laptop with it, restore my agent from backup","expected_skill":"brain-restore"}
+{"intent":"Rehearse how to restore my agent from backup","expected_skill":"brain-restore"}
 {"intent":"The old computer went to recycling. How do I get my bot running on this one?","expected_skill":"brain-restore"}
 {"intent":"Bring back the shed prototype folder I archived last spring","expected_skill":"restore-data"}
 {"intent":"Restore the old 2021 photos project from my restic backup","expected_skill":"restore-data"}
@@ -73,6 +77,11 @@
 {"intent":"is my agent backed up","expected_skill":"brain-backup"}
 {"intent":"test that my agent backup restores","expected_skill":"brain-backup"}
 {"intent":"practice restoring my agent from the backup","expected_skill":"brain-backup"}
+{"intent":"I want to practice a restore of my agent from backup","expected_skill":"brain-backup"}
+{"intent":"rehearse a restore of my agent","expected_skill":"brain-backup"}
+{"intent":"set up a backup so I can restore my agent from it later","expected_skill":"brain-backup"}
+{"intent":"make a backup so I can restore everything my agent knows","expected_skill":"brain-backup"}
+{"intent":"back up my agent so I can restore my agent's brain later","expected_skill":"brain-backup"}
 {"intent":"back up my agent so I can restore it later","expected_skill":"brain-backup"}
 {"intent":"make a full backup of the assistant","expected_skill":"brain-backup"}
 {"intent":"set up automatic backups for my agent","expected_skill":"brain-backup"}

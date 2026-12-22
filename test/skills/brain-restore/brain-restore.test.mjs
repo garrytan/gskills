@@ -151,6 +151,25 @@ describe('routing on a machine that holds none of the original files', () => {
     }
   });
 
+  test('no backup, restore, or rehearsal request loses both whole-agent skills', async () => {
+    const whole = ['brain-restore', 'brain-backup'];
+    const restores = ['restore my agent from backup', "restore my agent from last night's backup", 'restore our agent from the recovery kit', 'get my agent back from the backup'];
+    const asks = ['', 'can you ', 'the battery died, ', 'Rehearse how to ', 'practice how to ', 'run a drill to ', 'test whether I can '].flatMap((lead) => restores.map((r) => lead + r));
+    const makers = ['set up a nightly backup', 'back up my agent', 'take a snapshot of my agent'];
+    const ends = ['it later', 'my agent later', 'my agent from it', 'everything', "my agent's brain later", 'my agent from backup if the server dies'];
+    const backups = makers.flatMap((m) => ['so I can restore', 'so we can restore', 'in case I need to restore'].flatMap((why) => ends.map((end) => m + ' ' + why + ' ' + end)));
+    for (const catalog of CATALOGS) {
+      for (const said of asks) expect(whole, said + ' in ' + catalog).toContain((await suggest(said, catalog))[0]);
+      for (const said of backups) {
+        const ids = await suggest(said, catalog);
+        expect(ids.some((id) => whole.includes(id)), said + ' in ' + catalog).toBe(true);
+        if (!said.includes('from backup')) expect(ids, said + ' in ' + catalog).toContain('brain-backup');
+      }
+    }
+    const body = read('skills/brain-restore/SKILL.md');
+    expect(body.slice(0, body.indexOf('## 1.'))).toMatch(/make or schedule a backup.*rehearse a recovery, use `brain-backup`/);
+  }, 60_000);
+
   for (const skill of ['brain-restore', 'restore-data', 'brain-backup']) {
     test('every ' + skill + ' request puts ' + skill + ' first', async () => {
       expect(intents(skill).length).toBeGreaterThanOrEqual(8);

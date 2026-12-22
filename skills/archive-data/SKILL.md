@@ -17,9 +17,12 @@ triggers:
   - "archive old projects to my bucket"
   - "what have I archived"
 anti_triggers:
-  - "restore * agent from *"
-  - "restore * assistant from *"
-  - "restore * bot from *"
+  - "restore * agent from backup"
+  - "restore * agent from * backup"
+  - "agent from * * backup"
+  - "from * recovery kit"
+  - "restore * assistant from backup"
+  - "restore * bot from backup"
   - "my agent back from"
 tools:
   - exec

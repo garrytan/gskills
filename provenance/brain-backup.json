@@ -7,8 +7,9 @@
     "Export markdown notes from the brain to a zip folder or shareable directory (use brain-export instead).",
     "Archive one old project folder to free disk space without full agent-brain state capture (use archive-data instead).",
     "Unarchive a single previously archived project directory onto disk (use restore-data instead).",
-    "Recover an agent from its backup, as in \"restore * agent from *\", \"restore * assistant from *\", \"restore * bot from *\", or getting \"my agent back from\" one (use brain-restore instead).",
-    "Rebuild an agent whose machine is gone, as in \"restore * agent's brain\" or \"restore everything\" it knew (use brain-restore instead).",
+    "Recover an agent from its backup, as in \"restore * agent from backup\", \"restore * agent from * backup\", or \"restore * agent from * * backup\" (use brain-restore instead).",
+    "Recover an assistant or bot, as in \"restore * assistant from backup\", \"restore * bot from backup\", \"from * recovery kit\", or getting \"my agent back from\" one (use brain-restore instead).",
+    "Rebuild an agent whose machine is gone, as in \"restore * agent's brain on\" a new one or \"restore everything * agent knew\" (use brain-restore instead).",
     "Search past Claude Code or Codex session transcripts (use recall instead).",
     "Migrate or sync brain note storage backend settings without taking encrypted cold-restore snapshots (use brain-storage instead).",
     "Perform automated live production cutover, daemon restarts, or credential rotation on an active host."

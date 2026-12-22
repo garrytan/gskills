@@ -4854,3 +4854,29 @@ Every right-skill count equals `main` (`5a907464b0df`) on the same installation,
 ### Counted runs and decision rule
 
 On the clean commit containing this amendment, repeat both Amendment 239 counted runs with the same command options, pinned inputs, and `$0` API spend, still paired against `brain-restore-v4-r2` and `brain-restore-v4-r2-all-sets`, which measured the text on `main`. Archive them as `brain-restore-v4-r4` and `brain-restore-v4-r4-all-sets`. The Amendment 237 pass conditions apply unchanged, with no baseline reset. Update `test/bench/recount.test.ts` (`2,930` -> `2,942`) after archiving. If a cell fails, keep the failed run, and write a new amendment before changing any measured file.
+
+
+## Amendment 241 (2026-12-22): Never exclude both whole-agent skills
+
+Counted runs `brain-restore-v4-r4` and `brain-restore-v4-r4-all-sets` (measured at commit `f51d589fff252a03c4660d50dbeaaad3ed43a89a`, Amendment 240) passed `16/16` change-gate cells with `40/40` parity, and are kept as superseded. That text isn't being released. Code review found that "Rehearse how to restore my agent from backup" listed neither `brain-backup` nor `brain-restore`. A wider check on 144 generated backup requests, in two catalogs, then found neither skill on 70 of 288 results, and `brain-backup` first on 112, against 212 on `main`. The cause is that broad exclusions in both skills could match the same message.
+
+### Scope of changes
+
+Skill text and metadata only, with zero `packages/core/` or `lib/core/` edits:
+
+1. `skills/brain-backup/SKILL.md` and `skills/archive-data/SKILL.md`: exclusions now name a restore from a backup or recovery kit ("restore * agent from backup", "restore * agent from * backup", and similar) instead of any "restore * agent from *". `brain-backup` drops four exclusions that repeated whole example sentences, to make room.
+2. `skills/brain-restore/SKILL.md`: exclusions that could match a real restore ("rehearse", "practice", "backup restores", "so I can restore", "battery died") are removed or narrowed. The line that sends backup and rehearsal requests to `brain-backup` moves from the end of the skill to the top.
+3. `skills/brain-backup/SKILL.md`: two triggers are reworded ("practice or rehearse a recovery drill for my agent" and "take a snapshot of my agent"), and one body line loses two words to stay within the compose token budget.
+4. Nine requests join `skills/brain-restore/routing-eval.jsonl`, for 102 in total, and none is removed. A new test requires that no generated backup, restore, or rehearsal request loses both skills.
+
+Known limit: a backup or rehearsal request that contains the words "restore my agent from backup" lists `brain-restore` first, without `brain-backup`. An exclusion phrase matches anywhere in a message, so metadata can't separate it from a real restore. `brain-restore` sends that reader to `brain-backup` in its opening lines.
+
+No held-out row was opened to write this amendment.
+
+### Dev-half calibration (`--half dev` only)
+
+Every right-skill count equals `main` (`5a907464b0df`) on the same installation, and no hit changed on any row. With every set installed, `claude-code+gstack` no longer shows a block on one request that needs no skill (94 -> 93 of 451). Two earlier wordings each lost one unrelated row and were dropped before any counted run.
+
+### Counted runs and decision rule
+
+On the clean commit containing this amendment, repeat both Amendment 240 counted runs with the same command options, pinned inputs, and `$0` API spend, still paired against `brain-restore-v4-r2` and `brain-restore-v4-r2-all-sets`. Archive them as `brain-restore-v4-r5` and `brain-restore-v4-r5-all-sets`. The Amendment 237 pass conditions apply unchanged, with no baseline reset. Update `test/bench/recount.test.ts` (`2,942` -> `2,954`) after archiving. If a cell fails, keep the failed run, and write a new amendment before changing any measured file.
