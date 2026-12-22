@@ -267,6 +267,13 @@ test('control: work beside a purchase still takes its subject from the previous 
     ['Explain it. Should I buy a kayak?', 'Review this NDA', 'nda-triage'],
   ]) assert.deepEqual(await ids('small', { message, previous_user_message }), [want], message);
 });
+test('control: a bare "do it" does not hide what a later command points back to', async () => {
+  assert.ok((await ids('real', 'Should I buy this Excel spreadsheet template? Do it, then review it.')).includes('spreadsheet-author'));
+});
+test('red: a bare "do it" after a purchase message is still about the purchase', async () => {
+  assert.equal(core.classifyTurnAct('Do it.').act, 'unknown');
+  assert.deepEqual(await ids('synthetic', { message: 'Do it.', previous_user_message: 'Should I buy a folding chair with good hinge clearance?' }), []);
+});
 test('red: a purchase alone takes nothing from the previous message', async () => {
   assert.deepEqual(await ids('synthetic', { message: 'Should I buy a kayak?', previous_user_message: 'Write a poem in a fixed metre' }), []);
 });

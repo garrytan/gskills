@@ -128,11 +128,11 @@ const CHECK_CHOICE_RE = new RegExp(`^${POLITE}(?:(?:can|could|would|will)\\s+you
 // "My NDA needs a review" asks for the review without a command.
 const STATED_WORK_RE = /^(?:my|our|this|the|these)\s+(?:[\w'-]+\s+){1,5}?(?:needs?|could\s+use)\s+(?:an?\s+|some\s+|to\s+be\s+)?(?:[a-z]+\s+)?(?:reviews?|reviewed|reviewing|edits?|edited|editing|rewrit(?:e|ing|ten)|summary|summari[sz](?:ed|ing)|translat\w+|proofread(?:ing)?|redlin\w+|audit(?:ed|ing)?|analysis|analy[sz](?:ed|ing)|debug(?:ged|ging)|transcri\w+|(?!replac|upgrad|return|cheap)[a-z]+ing|(?<=to\s+be\s+)(?!replaced|upgraded|bought|returned|cheap)[a-z]+(?:ed|en|un|ut))\b/i;
 
-// A bare "do it" carries out something from an earlier message.
+// Beside a purchase, a bare "do it" carries out something from an earlier message.
 const DO_IT_RE = new RegExp(`^${POLITE}do\\s+(?:it|that|this)(?:\\s+(?:now|please|again|first|next))?[\\s.!]*$`, 'i');
 function governingTask(clause: string, taskVerbs: RegExp): boolean {
   if (CHECK_CHOICE_RE.test(clause)) return false;
-  if (DO_IT_RE.test(clause) || HOW_WHY_RE.test(clause) || SHOULD_WORK_RE.test(clause) || DELIVERABLE_RE.test(clause) || TELL_HOW_RE.test(clause)) return true;
+  if (HOW_WHY_RE.test(clause) || SHOULD_WORK_RE.test(clause) || DELIVERABLE_RE.test(clause) || TELL_HOW_RE.test(clause)) return true;
   // A leading work verb governs what follows it: "make a deck on why we should buy a server".
   const lead = taskVerbs.test(clause) ? /^(?:(?:please|just|only|then|and|also|now)\s+)*([a-z][a-z-]+)/i.exec(clause)?.[1] ?? '' : '';
   if (STATED_WORK_RE.test(clause) || WANTED_WORK_RE.test(clause) || DOING_WORK_RE.test(clause) || (lead && !ACQUIRE_WORD_RE.test(lead) && !CHOOSE_RE.test(lead))) return true;
@@ -315,7 +315,7 @@ export function classifyTurnActWith(raw: string, lex: TurnActLexicon): TurnActRe
       } else {
         const choosing = CHOICE_LEAD_RE.test(clause);
         if (choosing) choice = true;
-        if (choosing || BACKGROUND_LEAD_RE.test(clause)) beside.push(i);
+        if (!DO_IT_RE.test(clause) && (choosing || BACKGROUND_LEAD_RE.test(clause))) beside.push(i);
         else openRequest = true;
         kept.push(clause);
       }
