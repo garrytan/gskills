@@ -477,6 +477,37 @@ test('red: work joined to a purchase in one sentence is still work', () => {
   }
 });
 
+test('red: a joined part that is not clearly a purchase keeps the word-level check', () => {
+  const joined = [
+    'weekly meeting rollup please', 'follow up on that meeting with the vendor team', 'is this job running too often?',
+    'bulk import the customer spreadsheet into the database', 'you ran the same command twice and got the same error, stop retrying',
+    'the output got cut off halfway', 'eli5 this paper', 'fetch https://example.com/app',
+  ];
+  for (const rest of joined) {
+    for (const text of [`Should I buy a chair and ${rest}`, `Which laptop should I buy and ${rest}`, `Is $80 a fair price for a folding chair and ${rest}`]) {
+      assert.notEqual(core.classifyTurnAct(text).act, 'acquire', text);
+    }
+  }
+  for (const text of [
+    'Should I buy a chair and desk lamp?', 'Should I buy a chair and a desk under $300?', 'Should I buy a chair and matching folding chair cushions for camping?',
+    "I've been renting chairs for years and I'm thinking about buying a used folding chair.",
+    'Looking at a used folding chair, is that a good deal?', 'Are those $159 chairs plus the cushion plan worth it?',
+  ]) {
+    assert.equal(core.classifyTurnAct(text).act, 'acquire', text);
+  }
+});
+
+const JOINED = ['bulk import the customer spreadsheet into the database', 'system load check before I kick off the build', 'follow up on that meeting with the vendor team'];
+test('control: work joined to a purchase by "and" keeps its skill', async () => {
+  for (const rest of JOINED) {
+    const [want] = await ids('real', rest);
+    assert.ok(want, rest);
+    for (const text of [`Should I buy a chair and ${rest}`, `Should I buy a chair, and ${rest}`, `Is $80 a fair price for a folding chair and ${rest}`]) {
+      assert.ok((await ids('real', text)).includes(want), text);
+    }
+  }
+});
+
 test('red: links and paths are restored in the work part', () => {
   for (const text of ['Should I buy a chair? Summarize /tmp/overpriced/report.pdf and held7x', 'Summarize held7x and /tmp/overpriced/report.pdf. Should I buy a chair?']) {
     const turn = core.classifyTurnAct(text);
