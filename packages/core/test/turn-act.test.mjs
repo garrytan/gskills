@@ -502,6 +502,10 @@ test('red: an unclear joined part does not cancel clear work beside it', async (
     assert.equal(core.classifyTurnAct(text).act, 'mixed', text);
     assert.ok((await ids('real', text)).includes('transcribe'), text);
   }
+  const product = 'I want to buy a laptop and software to edit video clips for social media. Review this software license agreement.';
+  assert.equal(core.classifyTurnAct(product).residual, 'Review this software license agreement');
+  assert.equal((await ids('real', product))[0], 'contract-review');
+  assert.equal((await ids('real', 'I want to buy an Arduino and a set of jumper wires. Design a buck converter power supply.'))[0], 'art-of-electronics');
   assert.equal(core.classifyTurnAct('Should I buy a chair and weekly meeting rollup please? Transcribe this recording.').residual, 'weekly meeting rollup please? ; Transcribe this recording');
 });
 
