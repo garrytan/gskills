@@ -254,6 +254,23 @@ test('control: shopping stays shopping when it is phrased as a check or adds a r
     'I am working on a film and need to buy a camera with a full-frame CMOS image sensor.',
   ]) assert.deepEqual(await ids('real', message), [], message);
 });
+test('control: work beside a purchase still takes its subject from the previous message', async () => {
+  const home = path.join(root, 'small-home');
+  const dir = path.join(root, 'small');
+  for (const slug of ['transcribe', 'nda-triage']) fs.cpSync(path.join(REPO_SKILLS, slug), path.join(dir, slug), { recursive: true });
+  fs.mkdirSync(home, { recursive: true });
+  homes.small = home;
+  await buildSkillIndex({ catalog: 'c', dirs: [dir] }, { runtime: runtime(home) });
+  for (const [message, previous_user_message, want] of [
+    ['Do it. Should I buy a kayak?', 'Transcribe this recording', 'transcribe'],
+    ['Should I buy a kayak? Do it now.', 'Review this NDA', 'nda-triage'],
+    ['Explain it. Should I buy a kayak?', 'Review this NDA', 'nda-triage'],
+  ]) assert.deepEqual(await ids('small', { message, previous_user_message }), [want], message);
+});
+test('red: a purchase alone takes nothing from the previous message', async () => {
+  assert.deepEqual(await ids('synthetic', { message: 'Should I buy a kayak?', previous_user_message: 'Write a poem in a fixed metre' }), []);
+});
+
 test('control: an unsure follow-up still reads the previous message', async () => {
   assert.deepEqual(await ids('synthetic', { message: 'and the second one?', previous_user_message: DESIGN }), ['converter-notes']);
 });
@@ -289,6 +306,13 @@ test('control: work offers an optional set, alone or beside a purchase', () => {
   for (const message of [
     'Design a hinge linkage with a latch stop',
     'Design a hinge linkage with a latch stop. Should I buy a chair too?',
+  ]) assert.equal(matchOptInSetDescriptor(HINTS, message)?.set, 'hardware', message);
+});
+
+test('control: work that points back to the thing being bought still offers an optional set', () => {
+  for (const message of [
+    'Should I buy a chair with a hinge linkage and a latch stop? Analyze it.',
+    'I want to buy a chair with a hinge linkage and a latch stop. Check its design.',
   ]) assert.equal(matchOptInSetDescriptor(HINTS, message)?.set, 'hardware', message);
 });
 
@@ -359,6 +383,26 @@ test('control: a mixed turn keeps a work match found only by its embedding', asy
       assert.equal(output.vectors?.used, true, message);
       assert.ok(output.suggestions.some((x) => x.id === 'nda-triage'), message);
     }
+  } finally {
+    __setEmbedTransportForTests(null);
+    __setVectorFloorForTests(null);
+  }
+});
+
+test('control: a seller question keeps a sourcing skill found only by its embedding', async () => {
+  const home = path.join(root, 'vector-seller-home');
+  fs.mkdirSync(home, { recursive: true });
+  const rt = runtime(home);
+  fs.writeFileSync(rt.paths.configFile, JSON.stringify({ embedding_model: 'openai:text-embedding-3-small' }));
+  const env = { OPENAI_API_KEY: 'test-key-not-real' };
+  __setVectorFloorForTests(0.9);
+  __setEmbedTransportForTests(async (request) =>
+    request.texts.map((t) => (request.inputType === 'query' || t.startsWith('hardware-supply-chain\n') ? [1, 0, 0] : [0, 1, 0])));
+  try {
+    await buildSkillIndex({ catalog: 'c', dirs: [REPO_SKILLS] }, { runtime: rt, env });
+    const shown = async (message) => (await resolveSkills({ message, harness: 'openclaw' }, { runtime: rt, catalogs: ['c'], env })).output.suggestions.map((x) => x.id);
+    assert.ok((await shown('Who carries this microcontroller?')).includes('hardware-supply-chain'));
+    assert.deepEqual(await shown('Who carries this folding chair?'), []);
   } finally {
     __setEmbedTransportForTests(null);
     __setVectorFloorForTests(null);

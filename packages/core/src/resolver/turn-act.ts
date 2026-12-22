@@ -12,6 +12,8 @@ export interface TurnActResult {
   residual: string;
   /** Only the clauses that state work; empty when none does. */
   taskText: string;
+  /** The thing being bought, when the work points back to it: "buy a kit, then debug it". */
+  subject?: string;
   /** An `acquire` read from a price or seller question alone, with no purchase verb. */
   weak: boolean;
 }
@@ -126,9 +128,11 @@ const CHECK_CHOICE_RE = new RegExp(`^${POLITE}(?:(?:can|could|would|will)\\s+you
 // "My NDA needs a review" asks for the review without a command.
 const STATED_WORK_RE = /^(?:my|our|this|the|these)\s+(?:[\w'-]+\s+){1,5}?(?:needs?|could\s+use)\s+(?:an?\s+|some\s+|to\s+be\s+)?(?:[a-z]+\s+)?(?:reviews?|reviewed|reviewing|edits?|edited|editing|rewrit(?:e|ing|ten)|summary|summari[sz](?:ed|ing)|translat\w+|proofread(?:ing)?|redlin\w+|audit(?:ed|ing)?|analysis|analy[sz](?:ed|ing)|debug(?:ged|ging)|transcri\w+|(?!replac|upgrad|return|cheap)[a-z]+ing|(?<=to\s+be\s+)(?!replaced|upgraded|bought|returned|cheap)[a-z]+(?:ed|en|un|ut))\b/i;
 
+// A bare "do it" carries out something from an earlier message.
+const DO_IT_RE = new RegExp(`^${POLITE}do\\s+(?:it|that|this)(?:\\s+(?:now|please|again|first|next))?[\\s.!]*$`, 'i');
 function governingTask(clause: string, taskVerbs: RegExp): boolean {
   if (CHECK_CHOICE_RE.test(clause)) return false;
-  if (HOW_WHY_RE.test(clause) || SHOULD_WORK_RE.test(clause) || DELIVERABLE_RE.test(clause) || TELL_HOW_RE.test(clause)) return true;
+  if (DO_IT_RE.test(clause) || HOW_WHY_RE.test(clause) || SHOULD_WORK_RE.test(clause) || DELIVERABLE_RE.test(clause) || TELL_HOW_RE.test(clause)) return true;
   // A leading work verb governs what follows it: "make a deck on why we should buy a server".
   const lead = taskVerbs.test(clause) ? /^(?:(?:please|just|only|then|and|also|now)\s+)*([a-z][a-z-]+)/i.exec(clause)?.[1] ?? '' : '';
   if (STATED_WORK_RE.test(clause) || WANTED_WORK_RE.test(clause) || DOING_WORK_RE.test(clause) || (lead && !ACQUIRE_WORD_RE.test(lead) && !CHOOSE_RE.test(lead))) return true;
@@ -258,6 +262,7 @@ export function classifyTurnActWith(raw: string, lex: TurnActLexicon): TurnActRe
   const work: string[] = [];
   let strong = false;
   let bought = '';
+  let workSubject = '';
   let acquire = false;
   let openRequest = false;
   let unclear = false;
@@ -290,7 +295,10 @@ export function classifyTurnActWith(raw: string, lex: TurnActLexicon): TurnActRe
     clauses.forEach((clause, i) => {
       if (tasks[i]) {
         // "buy a kit, then debug it": the purchase names the subject of the work.
-        if (bought && !work.length && BACK_REFERENCE_RE.test(clause)) kept.push(bought.replace(ACQUIRE_FRAME_RE, ' ').replace(EMBEDDED_ACQUIRE_RE, ' ').trim());
+        if (bought && !work.length && BACK_REFERENCE_RE.test(clause)) {
+          workSubject = bought.replace(ACQUIRE_FRAME_RE, ' ').replace(EMBEDDED_ACQUIRE_RE, ' ').trim();
+          kept.push(workSubject);
+        }
         work.push(clause);
         kept.push(clause);
       } else if (!HISTORY_RE.test(clause) && (
@@ -322,7 +330,7 @@ export function classifyTurnActWith(raw: string, lex: TurnActLexicon): TurnActRe
     openRequest = (subject.size > 0 || purchases.every(p => REASON_RE.test(p))) && statements.some(c => !isAboutPurchase(c, subject));
   }
   const taskText = restore(work.join(' ; '));
-  if (acquire && (taskText || openRequest)) return { act: 'mixed', residual: restore(kept.join(' ; ')), taskText, weak: false };
+  if (acquire && (taskText || openRequest)) return { act: 'mixed', residual: restore(kept.join(' ; ')), taskText, ...(workSubject ? { subject: restore(workSubject) } : {}), weak: false };
   // With no request found, a second part that is not clearly a purchase could be one, so keep the word-level check.
   if (unclear || (acquire && subject.size > 0 && !purchases.some(p => pointsBack(p) || JUDGED_THAT_RE.test(p))
     && joined.some(c => !isListedThing(c) && !HABIT_RE.test(c) && !isAboutPurchase(c, subject)))) return unsure;

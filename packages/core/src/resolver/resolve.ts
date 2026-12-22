@@ -1753,8 +1753,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       : rankTurn(turnAct, matchMessage, positiveMessage, positiveQuery);
     let fallbackPrevProhibited = '';
     let fallbackPrev: { turn: TurnActResult | null; part: string; full: string } | null = null;
-    const statesPurchase = turnAct?.act === 'acquire' || turnAct?.act === 'mixed';
-    if (!negatedAll && !blockPrevMessage && !statesPurchase && ranks.every(r => r.idfSum === 0) && !hasNgramQualifying(ranks) && input.previous_user_message?.trim()) {
+    if (!negatedAll && !blockPrevMessage && turnAct?.act !== 'acquire' && ranks.every(r => r.idfSum === 0) && !hasNgramQualifying(ranks) && input.previous_user_message?.trim()) {
       const { text: full, prohibited: prevProhibited } = stripNegatedClausesDetailed(input.previous_user_message);
       const turn = turnAct ? classifyTurnAct(full) : null;
       const part = turn?.act === 'mixed' ? workPart(turn.residual, full) : full;
@@ -1763,6 +1762,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         && prevQuery.terms.length === 0
         && !/[$@\/][\p{L}\p{N}]/u.test(part);
       if (!prevNegatedAll) {
+        workTerms = null;
         ranks = rankTurn(turn, part, full, prevQuery);
         fallbackPrevProhibited = prevProhibited;
         fallbackPrev = { turn, part, full };
@@ -1919,7 +1919,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     // The current message decides the act. Only an unsure one defers to the previous message it fell back to.
     const actTurn = turnAct?.act === 'unknown' && fallbackPrev?.turn ? fallbackPrev.turn : turnAct;
     const scoredTurn: ScoredTurn | undefined = actTurn
-      ? { ...actTurn, taskText: stripInlineWorkspacePaths(actTurn.taskText), subjectOnly: Boolean(fallbackPrev) && actTurn === turnAct }
+      ? { ...actTurn, taskText: stripInlineWorkspacePaths(actTurn.taskText), ...(actTurn.subject ? { subject: stripInlineWorkspacePaths(actTurn.subject) } : {}), subjectOnly: Boolean(fallbackPrev) && actTurn === turnAct }
       : undefined;
     const purchase = scoredTurn && { only: isPurchaseOnly(scoredTurn, scoredText), weak: scoredTurn.weak };
     const userSkipChecks = appActive ? wantsSkipChecks(input.message) : false;
@@ -2363,10 +2363,11 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         const matchedTerms = mf
           ? [...new Set(Object.values(mf.fields).flat())]
           : undefined;
+        const isNear = Boolean(cos[item.c]) && near(item);
         const nameOrTriggerTerms = mf
           ? [...new Set([...(mf.fields.name ?? []), ...(mf.fields.triggers ?? [])])]
           : undefined;
-        if (workTerms && matchedTerms && !(cos[item.c] && near(item)) && !matchedTerms.some(t => workTerms!.has(t))) return false;
+        if (workTerms && matchedTerms && !isNear && !matchedTerms.some(t => workTerms!.has(t))) return false;
         const dc = evaluateCatalogDomainAndCommerceVeto(
           { id: displayPluginSkillId(m), name: m.name, summary: m.summary },
           domainText,
@@ -2374,6 +2375,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
             explicit: false,
             hasNameOrTriggerHit: isPicker ? true : directHit,
             ...(nameOrTriggerTerms ? { nameOrTriggerTerms } : {}),
+            semanticOnly: isNear && !nameOrTriggerTerms?.length,
             ...(!isPicker ? { matchRatio: item.ratio } : {}),
             hasFailureModeMatch: Boolean(fmByDoc.get(dk)?.strong),
             ...(matchedTerms ? { matchedTerms } : {}),

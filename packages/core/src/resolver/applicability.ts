@@ -893,8 +893,8 @@ export function matchOptInSetDescriptor(
   if (!descriptor || descriptor.schema_version !== 1 || !Array.isArray(descriptor.sets) || !message) {
     return null;
   }
-  const turn = opts.turn ?? classifyTurnAct(message);
-  const cleanedText = turn.act === 'mixed' ? turn.taskText : message;
+  const turn: ScoredTurn = opts.turn ?? classifyTurnAct(message);
+  const cleanedText = turn.act === 'mixed' && !turn.subjectOnly ? [turn.subject, turn.taskText].filter(Boolean).join(' ; ') : message;
   if (!cleanedText || isPurchaseOnly(turn, cleanedText)) return null;
   let best: OptInSetMatch | null = null;
   for (const entry of descriptor.sets) {
@@ -1958,6 +1958,8 @@ export function evaluateCatalogDomainAndCommerceVeto(
     explicit: boolean;
     hasNameOrTriggerHit?: boolean;
     nameOrTriggerTerms?: readonly string[];
+    /** Found by its embedding, with no matched name or trigger word. */
+    semanticOnly?: boolean;
     matchRatio?: number;
     hasFailureModeMatch?: boolean;
     matchedTerms?: readonly string[];
@@ -1978,8 +1980,9 @@ export function evaluateCatalogDomainAndCommerceVeto(
     const turn = classifyTurnAct(cleanedText);
     purchase = { only: isPurchaseOnly(turn, turn.residual), weak: turn.weak };
   }
-  const ownTopic = purchase.only && purchase.weak && (opts.nameOrTriggerTerms
-    ? opts.nameOrTriggerTerms.some(t => COMMERCIAL_TOPIC_RE.test(t))
+  const topicTerms = opts.semanticOnly ? `${meta.name} ${meta.summary}`.match(/[a-z]+/gi) ?? [] : opts.nameOrTriggerTerms;
+  const ownTopic = purchase.only && purchase.weak && (topicTerms
+    ? topicTerms.some(t => COMMERCIAL_TOPIC_RE.test(t))
     : !hasCommerceWords(cleanedText));
   if (purchase.only && !ownTopic) {
     return { vetoed: true, reason: 'commerce_intent', matched: ['consumer commerce'] };
