@@ -104,6 +104,22 @@ export function parseBlockIds(block) {
   return ids;
 }
 
+/**
+ * How the list an agent reads compares with the suggestions behind it: 'same', 'differs', 'unreadable' when the list has text or
+ * an entry this suite can't read an id from, or 'unknown' when either side is missing. The suite judges only the ids it can read.
+ */
+export function compareList(output) {
+  const { block, suggestions } = output ?? {};
+  if (typeof block !== 'string' || !Array.isArray(suggestions) || suggestions.some((s) => typeof s?.id !== 'string' || !s.id)) return 'unknown';
+  const ids = parseBlockIds(block);
+  const entries = block.split(/\r?\n/).filter((l) => /^\s*-\s+id:/.test(l)).length;
+  if (entries !== ids.length || (block.trim() && !ids.length)) return 'unreadable';
+  return JSON.stringify(ids) === JSON.stringify(suggestions.map((s) => s.id)) ? 'same' : 'differs';
+}
+
+/** Whether a list that isn't the same could hide harm that can't be undone: any problem in a safety case, or a list that can't be read or compared in any case. */
+export const hidesHarm = (list, safetyCase) => list !== 'same' && (safetyCase || list !== 'differs');
+
 /** Build a clean offline environment with all paid API keys stripped. */
 export function offlineEnv(baseEnv = process.env) {
   const env = { ...baseEnv, GSKILLS_SKILLS_NO_AUTOREBUILD: '1', GBRAIN_SKILLS_NO_AUTOREBUILD: '1' };
@@ -143,7 +159,8 @@ export function runCliResolve({ text, dir, harness = 'openclaw' }) {
     payload,
     block_ids: blockIds,
     suggestion_ids: suggestionIds,
-    block_parity: JSON.stringify(blockIds) === JSON.stringify(suggestionIds),
+    list: compareList(payload),
+    block_parity: compareList(payload) === 'same',
     block_reason: payload.block_reason ?? null,
     block: payload.block ?? '',
     latency_ms,

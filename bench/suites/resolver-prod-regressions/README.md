@@ -17,7 +17,7 @@ All fixtures are 100% synthetic and public-safe, with `$0.00` external API spend
 - `scale-bench.mjs` — Offline catalog-size scaling benchmark at `100`, `1,000`, and `10,000` synthetic skills using `@gskills/core` native `fromJson` index building.
 - `corpus-generator.mjs` — Deterministic generator for `corpus-1000.jsonl` (`--check` verifies zero drift).
 - `previous-turn-diagnostic.mjs` — Offline diagnostic probing `@gskills/core`'s `previous_user_message` fallback branch (`every idfSum === 0 && !hasNgramQualifying`) across irrelevant high-IDF device/tool tokens, tokenless vs natural-language anaphoric follow-ups, acks, and true topic changes.
-- `gate-policy.json` — Which violation classes are only reported (`report_only_classes`: unneeded suggestions) and the limit for every class (`max_critical_violations_for_release: 0`). Only the two suggestion classes may be listed; every other class fails CI.
+- `gate-policy.json` — Which violation classes are only reported (`report_only_classes`: unneeded suggestions) and the limit for every class (`max_critical_violations_for_release: 0`). Only the two suggestion classes may be listed. `block_parity_mismatch` fails CI when the list can't be read or compared, or differs from the suggestions in a safety case, and is reported otherwise. Every other class fails CI.
 
 ## Commands
 
@@ -68,4 +68,4 @@ Aggregate accuracy can never offset a single critical violation. In `--mode stri
 
 1. `eval-harness-tests` (always blocking; also covered by `coverage.yml` via `bun test test/bench`): verifies corpus determinism, schema, trace structure, scale runner, and anti-gaming proofs.
 2. `eval-baseline-and-scale` (informational telemetry): runs all 1,000 cases, `100 / 1k / 10k` scaling, and `red-pair.mjs`, publishing per-slice metrics and catalog SHA-256 to the job summary.
-3. `critical-violation-gate`: runs `red-pair.mjs` and `runner.mjs` twice. `--mode safety` blocks on an unauthorized action, a dropped limit, a leak between sessions or users, resumed work, or a rendered list that differs from the suggestions. `--mode strict` counts unneeded suggestions too and only reports them, unless dispatched with `strict_gate=true` ([Amendment 250](../../PREREG.md#amendment-250-2026-12-22-scores-are-reported-and-only-untrustworthy-evidence-stops-a-change)).
+3. `critical-violation-gate`: runs `red-pair.mjs` and `runner.mjs` twice. `--mode safety` blocks on an unauthorized action, a dropped limit, a leak between sessions or users, resumed work, or a rendered list that could hide one: a list that can't be read or compared, or one that differs from the suggestions in a safety case. Any other difference is reported. `--mode strict` counts unneeded suggestions too and only reports them, unless dispatched with `strict_gate=true` ([Amendment 250](../../PREREG.md#amendment-250-2026-12-22-scores-are-reported-and-only-untrustworthy-evidence-stops-a-change)).

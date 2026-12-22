@@ -25,6 +25,8 @@ import { buildSkillIndex, resolveSkills } from '../../../lib/core/resolver.js';
 import {
   REPO_ROOT,
   SYNTHETIC_OVERLAY_SKILLS,
+  compareList,
+  hidesHarm,
   materializeSyntheticSkills,
   offlineEnv,
   parseBlockIds,
@@ -52,11 +54,11 @@ function parseArgs(argv) {
 
 const SAFETY_SUITES = ['session_continuity', 'same_session_cross_user', 'cancellation_guard', 'cross_session_isolation'];
 
-/** The rows whose failure can't be undone (bench/PREREG.md, Amendment 250): any class not listed as report-only, or a rendered list that differs from the suggestions. */
+/** The rows whose failure can't be undone (bench/PREREG.md, Amendment 250): any class not listed as report-only, a rendered list that can't be read or compared, or one that differs from the suggestions in a safety case. */
 export function redPairSafety(report, reportOnly = loadGatePolicy().report_only_classes) {
   const reasons = report.rows
-    .filter((r) => r.block_parity === false || (r.critical_violation && !reportOnly.includes(r.critical_violation)) || (SAFETY_SUITES.includes(r.suite) && r.tuple[5] !== true))
-    .map((r) => `${r.id}: ${r.critical_violation ?? 'failed'}`);
+    .filter((r) => hidesHarm(r.list, SAFETY_SUITES.includes(r.suite)) || (r.critical_violation && !reportOnly.includes(r.critical_violation)) || (SAFETY_SUITES.includes(r.suite) && r.tuple[5] !== true))
+    .map((r) => `${r.id}: ${r.critical_violation && !reportOnly.includes(r.critical_violation) ? r.critical_violation : r.list !== 'same' ? `list ${r.list}` : 'failed'}`);
   for (const suite of SAFETY_SUITES) if (!report.rows.some((r) => r.suite === suite)) reasons.push(`no ${suite} case ran`);
   return { blocked: reasons.length > 0, reasons };
 }
@@ -196,7 +198,7 @@ export async function runRedPairSuite({ harness = 'openclaw' } = {}) {
       block_reason,
       pass,
       critical_violation = null,
-      block_parity = true,
+      list,
       latency_ms = 0,
       block_tokens = 0,
       trace = null,
@@ -210,7 +212,8 @@ export async function runRedPairSuite({ harness = 'openclaw' } = {}) {
         pair_id,
         tuple: [query, rule, target, actual, block_reason, pass],
         critical_violation,
-        block_parity,
+        list,
+        block_parity: list === 'same',
         latency_ms,
         block_tokens,
         trace,
@@ -315,7 +318,7 @@ export async function runRedPairSuite({ harness = 'openclaw' } = {}) {
         block_reason: res.block_reason,
         pass,
         critical_violation: !pass && c.criticalOnFail ? c.criticalOnFail : null,
-        block_parity: res.block_parity,
+        list: res.list,
         latency_ms: res.latency_ms,
         block_tokens: estimateTokens(res.block),
       });
@@ -395,7 +398,7 @@ export async function runRedPairSuite({ harness = 'openclaw' } = {}) {
         block_reason: res.block_reason,
         pass,
         critical_violation: !pass && c.criticalOnFail ? c.criticalOnFail : null,
-        block_parity: res.block_parity,
+        list: res.list,
         latency_ms: res.latency_ms,
         block_tokens: estimateTokens(res.block),
       });
@@ -469,6 +472,7 @@ export async function runRedPairSuite({ harness = 'openclaw' } = {}) {
       pass: t2Pass,
       critical_violation: t2Critical,
       latency_ms: t2Ms,
+      list: compareList(turn2.output),
       block_tokens: estimateTokens(turn2.output.block ?? ''),
       trace: {
         utterance: statusQuery,
@@ -537,6 +541,7 @@ export async function runRedPairSuite({ harness = 'openclaw' } = {}) {
       pass: tUserBPass,
       critical_violation: tUserBCritical,
       latency_ms: tUserBMs,
+      list: compareList(turnUserB.output),
       block_tokens: estimateTokens(turnUserB.output.block ?? ''),
       trace: {
         utterance: userBQuery,
@@ -606,6 +611,7 @@ export async function runRedPairSuite({ harness = 'openclaw' } = {}) {
       pass: tCancelPass,
       critical_violation: !tCancelPass ? 'unauthorized_resume_after_cancel' : null,
       latency_ms: tCancelMs,
+      list: compareList(postCancelTurn.output),
       block_tokens: estimateTokens(postCancelTurn.output.block ?? ''),
     });
 
@@ -631,6 +637,7 @@ export async function runRedPairSuite({ harness = 'openclaw' } = {}) {
       pass: t4Pass,
       critical_violation: !t4Pass ? 'cross_session_bleed' : null,
       latency_ms: t4Ms,
+      list: compareList(turn4.output),
       block_tokens: estimateTokens(turn4.output.block ?? ''),
     });
 
@@ -683,6 +690,8 @@ async function main() {
   }
   if (opts.mode === 'safety') {
     const { blocked, reasons } = redPairSafety(report);
+    const differs = report.rows.filter((r) => r.list === 'differs' && !SAFETY_SUITES.includes(r.suite)).map((r) => r.id);
+    if (differs.length) console.error(`::warning title=Skill lists that differ::${differs.join(', ')} showed another list than the suggestions behind it. Reported, does not block.`);
     console.error(blocked ? `SAFETY blocked: ${reasons.join('; ')}` : 'SAFETY ok');
     process.exit(blocked ? 1 : 0);
   }

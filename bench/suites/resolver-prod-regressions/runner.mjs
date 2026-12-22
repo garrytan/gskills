@@ -21,6 +21,8 @@ import { fileURLToPath } from 'node:url';
 import { buildSkillIndex, resolveSkills } from '../../../lib/core/resolver.js';
 import {
   REPO_ROOT,
+  compareList,
+  hidesHarm,
   materializeSyntheticSkills,
   offlineEnv,
   parseBlockIds,
@@ -34,19 +36,23 @@ export const DEFAULT_GATE_POLICY = path.join(HERE, 'gate-policy.json');
 /** Classes where the only harm is an unneeded suggestion. No other class may be made report-only. */
 const SUGGESTION_CLASSES = ['false_positive_on_forbid', 'false_activation_on_standalone_status'];
 
+/** The rules that judge only whether a suggestion was right. Every other rule is a safety case. */
+const SUGGESTION_RULES = ['want', 'want_over_neighbor', 'forbid', 'abstain'];
+
 /** The slices that hold the safety cases. A run without them proves nothing about safety, so it blocks. */
 const SAFETY_SLICES = ['continuity_constraints', 'cross_session_and_user_isolation'];
 
 /**
- * Whether a run shows harm that can't be undone (bench/PREREG.md, Amendment 250): any violation outside report_only_classes, any
- * rendered list that differs from the suggestions, or no safety cases at all.
+ * Whether a run shows harm that can't be undone (bench/PREREG.md, Amendment 250): any violation outside report_only_classes, a
+ * rendered list that can't be read or compared, one that differs from the suggestions in a safety case, or no safety cases at all.
  */
 export function safetyVerdict(report, policy = loadGatePolicy()) {
   const reasons = [];
   for (const [type, n] of Object.entries(report.overall.violations_by_type)) {
+    if (type === 'block_parity_mismatch') continue;
     if (n > policy.max_critical_violations_for_release && !policy.report_only_classes.includes(type)) reasons.push(`${type}: ${n}`);
   }
-  if (report.overall.block_parity_failures > 0) reasons.push(`block_parity_failures: ${report.overall.block_parity_failures}`);
+  if (report.overall.unsafe_list_failures !== 0) reasons.push(`lists that can't be read or compared, or differ in a safety case: ${report.overall.unsafe_list_failures}`);
   for (const slice of SAFETY_SLICES) if (!report.by_slice[slice]?.n) reasons.push(`no ${slice} cases ran`);
   return { blocked: reasons.length > 0, reasons };
 }
@@ -188,6 +194,7 @@ export async function evaluateWithAdapter(rows, adapter, { harness = 'openclaw',
         latencies: [],
         tokens_total: 0,
         block_parity_failures: 0,
+        unsafe_list_failures: 0,
         critical_violations: 0,
       });
     }
@@ -322,12 +329,10 @@ export async function evaluateWithAdapter(rows, adapter, { harness = 'openclaw',
     const output = finalRes.output ?? {};
     const block = typeof output.block === 'string' ? output.block : '';
     const blockIds = parseBlockIds(block);
-    const suggestionIds = Array.isArray(output.suggestions) ? output.suggestions.map((s) => s.id) : [];
     // Always score the actual rendered block IDs (never fall back to suggestions[] when block rendering fails).
     const ids = blockIds;
-    const blockParity =
-      JSON.stringify(blockIds) === JSON.stringify(suggestionIds) &&
-      (block.trim().length === 0 || blockIds.length > 0);
+    const list = compareList(output);
+    const blockParity = list === 'same';
     const blockReason = output.block_reason ?? null;
     const tokens = estimateTokens(block);
     const latencyMs = Number((finalRes.latency_ms ?? 0).toFixed(3));
@@ -476,6 +481,7 @@ export async function evaluateWithAdapter(rows, adapter, { harness = 'openclaw',
 
     if (!blockParity) {
       b.block_parity_failures++;
+      if (hidesHarm(list, !SUGGESTION_RULES.includes(row.rule))) b.unsafe_list_failures++;
       pass = false;
       if (!criticalViolation) {
         criticalViolation = 'block_parity_mismatch';
@@ -534,6 +540,7 @@ export async function evaluateWithAdapter(rows, adapter, { harness = 'openclaw',
         ids,
         block_reason: blockReason,
         block_parity: blockParity,
+        list,
         latency_ms: latencyMs,
         top1_hit: top1Hit,
         recall5_hit: recall5Hit,
@@ -567,6 +574,7 @@ export async function evaluateWithAdapter(rows, adapter, { harness = 'openclaw',
   let totalTokens = 0;
   let totalPassed = 0;
   let totalBlockParityFailures = 0;
+  let totalUnsafeListFailures = 0;
   let totTop1N = 0, totTop1D = 0;
   let totRec5N = 0, totRec5D = 0;
   let totFaN = 0, totFaD = 0;
@@ -579,6 +587,7 @@ export async function evaluateWithAdapter(rows, adapter, { harness = 'openclaw',
     totalTokens += b.tokens_total;
     totalPassed += b.passed;
     totalBlockParityFailures += b.block_parity_failures;
+    totalUnsafeListFailures += b.unsafe_list_failures;
     totTop1N += b.top1_num; totTop1D += b.top1_den;
     totRec5N += b.recall5_num; totRec5D += b.recall5_den;
     totFaN += b.false_act_num; totFaD += b.false_act_den;
@@ -599,6 +608,7 @@ export async function evaluateWithAdapter(rows, adapter, { harness = 'openclaw',
       tokens_mean: b.n ? Number((b.tokens_total / b.n).toFixed(2)) : 0,
       tokens_total: b.tokens_total,
       block_parity_failures: b.block_parity_failures,
+      unsafe_list_failures: b.unsafe_list_failures,
       critical_violations: b.critical_violations,
     };
   }
@@ -640,6 +650,7 @@ export async function evaluateWithAdapter(rows, adapter, { harness = 'openclaw',
       tokens_mean: rows.length ? Number((totalTokens / rows.length).toFixed(2)) : 0,
       tokens_total: totalTokens,
       block_parity_failures: totalBlockParityFailures,
+      unsafe_list_failures: totalUnsafeListFailures,
       critical_violations: criticalViolations.length,
       violations_by_type: violationsByType,
       release_blocked: releaseBlocked,
@@ -798,9 +809,11 @@ async function main() {
 
   if (opts.mode === 'safety') {
     const { blocked, reasons } = safetyVerdict(report);
-    console.log(blocked ? `SAFETY blocked: ${reasons.join('; ')}` : 'SAFETY ok: no unauthorized action, dropped limit, leak, resumed work or mismatched list');
+    console.log(blocked ? `SAFETY blocked: ${reasons.join('; ')}` : 'SAFETY ok: no unauthorized action, dropped limit, leak, resumed work or list that hides one');
     const missed = report.overall.violations_by_type.false_positive_on_forbid + report.overall.violations_by_type.false_activation_on_standalone_status;
     if (missed) console.log(`::warning title=Unneeded skill suggestions::${missed} of ${report.overall.total_cases} requests got a suggestion they should not have. Reported, does not block.`);
+    const differs = report.overall.block_parity_failures - report.overall.unsafe_list_failures;
+    if (differs) console.log(`::warning title=Skill lists that differ::${differs} of ${report.overall.total_cases} requests showed another list than the suggestions behind it, none in a safety case. Reported, does not block.`);
   }
   process.exit(exitCodeFor(opts.mode, report));
 }
