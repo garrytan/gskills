@@ -4,13 +4,17 @@
 // way to delete, and it re-checks the snapshot, the source and the guards first. Dry run by default.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, chmodSync, createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statfsSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, createReadStream, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statfsSync, writeFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { sweep, withTestRestore } from "./test-restore.mjs";
 
 export const home = () => process.env.GSKILLS_HOME || join(homedir(), ".gskills");
 export const manifestPath = () => process.env.GSKILLS_ARCHIVE_MANIFEST || join(home(), "archive", "manifest.jsonl");
+const testRestoreRecords = () => join(home(), "archive", "test-restores");
+// Only an id restic could have printed for a snapshot: never "latest", a path or an option.
+const SNAPSHOT_ID = /^[0-9a-f]{8,64}$/;
 export const stageBaseDir = (stageDir) => resolve(stageDir || process.env.GSKILLS_ARCHIVE_STAGE_DIR || join(home(), "archive"));
 function freeBytesAt(dir) { try { let p = dir; while (!existsSync(p) && dirname(p) !== p) p = dirname(p); const s = statfsSync(p); return Number(s.bavail) * Number(s.bsize); } catch { return null; } }
 
@@ -214,6 +218,13 @@ export async function archive(opts, { run = sh, now = () => new Date() } = {}) {
   if (!p.ok) return p;
   if (!p.repository || !p.password_set) return { ...p, ok: false, error: "set RESTIC_REPOSITORY (or RESTIC_REPOSITORY_FILE) and RESTIC_PASSWORD_FILE to the user's own restic repository first" };
   if (!opts.run) return { ...p, dry_run: true };
+  const swept = sweep(testRestoreRecords());
+  const leftovers = { ...(swept.removed.length && { leftovers_removed: swept.removed }), ...(swept.kept.length && { leftovers_kept: swept.kept }) };
+  if (swept.removed.length) p.stage_free_bytes = freeBytesAt(p.stage_dir);
+  return { ...(await backUp(p, opts, { run, now })), ...leftovers };
+}
+
+async function backUp(p, opts, { run, now }) {
   if (p.stage_free_bytes !== null && p.bytes > 0 && p.stage_free_bytes < p.bytes) return { ...p, ok: false, error: "not enough free disk space in staging directory " + p.stage_dir + " (" + p.stage_free_bytes + " bytes free, need at least " + p.bytes + "); pass --stage-dir or set GSKILLS_ARCHIVE_STAGE_DIR to a larger volume before uploading" };
   const before = await tree(p.path);
   const listFile = join(home(), "archive", "listings", p.id + ".jsonl");
@@ -224,7 +235,7 @@ export async function archive(opts, { run = sh, now = () => new Date() } = {}) {
   if (backup.code !== 0) return { ok: false, id: p.id, error: "restic backup failed (" + resticError(backup.stderr) + "); nothing was removed" };
   const summary = backup.stdout.split("\n").map((l) => { try { return JSON.parse(l); } catch { return null; } }).find((o) => o && o.message_type === "summary");
   const snapshot = summary?.snapshot_id;
-  if (!snapshot) return { ok: false, id: p.id, error: "restic did not report a snapshot id; nothing was removed" };
+  if (typeof snapshot !== "string" || !SNAPSHOT_ID.test(snapshot)) return { ok: false, id: p.id, error: "restic did not report a usable snapshot id, so the new backup was not tested and no older one was tried; nothing was removed" };
   const after = await tree(p.path);
   const v = after.digest !== before.digest ? { ok: false, error: "the source changed during the backup; archive it again when nothing is writing to it" } : await verify({ snapshot, path: p.path, listFile, want: before, stageDir: opts.stageDir, bytes: p.bytes }, { run });
   const record = { id: p.id, title: opts.title || p.id, aliases: opts.aliases || [], reason: opts.reason || "", path: p.path, host: hostname(), files: p.files, bytes: p.bytes, tree_sha256: before.digest, listing: listFile, protect: (opts.protect || []).map((x) => resolve(x)), snapshot, repository: p.repository, archived_at: now().toISOString(), verified: v.ok, removed: false };
@@ -240,10 +251,8 @@ export async function verify({ snapshot, path, listFile, want, stageDir, bytes =
   if (free !== null && bytes > 0 && free < bytes) return { ok: false, error: "not enough free disk space in staging directory " + base + " (" + free + " bytes free, need at least " + bytes + "); pass --stage-dir or set GSKILLS_ARCHIVE_STAGE_DIR to a larger volume" };
   const check = run("restic", ["check"]);
   if (check.code !== 0) return { ok: false, error: "restic check failed (" + resticError(check.stderr) + ")" };
-  mkdirSync(base, { recursive: true, mode: 0o700 });
-  const stage = mkdtempSync(join(base, "verify-"));
-  try {
-    const r = run("restic", ["restore", snapshot, "--target", stage]);
+  const restore = run === sh ? undefined : (id, target) => run("restic", ["restore", id, "--target", target]);
+  return withTestRestore({ base, registry: testRestoreRecords(), snapshot, restore }, async (r, stage) => {
     if (r.code !== 0) return { ok: false, error: "test restore failed (" + resticError(r.stderr) + ")" };
     const listing = join(stage, listFile);
     if (!existsSync(listing) || readFileSync(listing, "utf8") !== want.text) return { ok: false, error: "the restored listing differs from the one taken at backup" };
@@ -251,11 +260,7 @@ export async function verify({ snapshot, path, listFile, want, stageDir, bytes =
     if (!got) return { ok: false, error: "the item is missing from the test restore" };
     if (got.text !== want.text) return { ok: false, error: "the test restore differs at " + firstDiff(want.text, got.text) };
     return { ok: true };
-  } finally {
-    const makeWritable = (d) => { try { const st = lstatSync(d); if (st.isDirectory()) { chmodSync(d, (st.mode & 0o7777) | 0o700); for (const n of readdirSync(d)) makeWritable(join(d, n)); } } catch {} };
-    makeWritable(stage);
-    rmSync(stage, { recursive: true, force: true });
-  }
+  });
 }
 
 export async function remove({ id, protect = [], stageDir }, { run = sh, now = () => new Date(), hash = fileHash, rm = rmSync } = {}) {
