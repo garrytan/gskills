@@ -41,7 +41,7 @@ const WANTS_TO_RE = new RegExp(`\\b(?:i|we)(?:'d|'m|'re|\\s+would|\\s+am|\\s+are
 const DECIDED_RE = /\b(?:decided|agreed|chose|voted|planned|asked|told|said|forgot|failed)\s+$/i;
 const QUESTION_TAIL_RE = /\b(?:(?:which|what|where|how|whether|when|if)(?!\s+(?:is|are|was|were|does|did)\b)|(?:the\s+)?best)(?:\s+(?!(?:about|on|of|with|listing|saying|which|what|where|how|whether|when|if|best)\b)[\w'.-]+){0,7}\s*$/i;
 const SUBORDINATE_RE = /^([^]*)\b(?:why|that|which|what|where|because|if|whether|when|how|who)\b/i;
-const SETTING_RE = /^(?:for|after|before|since|now|when|if|with|as|at|on|in|because|although|while|this|next)\b/i;
+const SETTING_RE = /^(?:for|before|after)\s+(?:my|our|the|an?|this|next)\s+(?:[\w'-]+\s+){1,3}$/i;
 const CHOOSER_LEAD_RE = new RegExp(`^${POLITE}(?:(?:can|could|would|will)\\s+you\\s+(?:please\\s+)?)?(?:help\\s+(?:me|us)\\s+(?:to\\s+)?)?(?:recommend|suggest|(?:find|show|give|tell|list)(?!(?:\\s+(?:me|us))?\\s+(?:the|my|our|this|that|these|those)\\b)|pick|choose|looking\\s+for|(?:i'm|we're)\\s+looking\\s+for|any|good|best|what|which|is\\s+there|are\\s+there|is\\s+it)\\b`, 'i');
 // "a camera to buy", "want to buy it": what is bought came earlier in the clause.
 const NO_OBJECT_RE = /^\s*(?:$|[?.,!)]|(?:it|one|them|for|under|below|around|at|in|if|as|or|from|on|online|now|right|today|next|instead)\b|(?:this|that|these|those|used|new|refurbished|second-?hand)(?=\s*(?:$|[?.,!)]|(?:for|under|below|around|at|in|if|as|or|from|on|online|now|instead)\b)))/i;
@@ -122,7 +122,7 @@ const DOING_WORK_RE = /^(?!.*\band\s+(?:(?:i|we)\s+)?(?:need|want|have)\s+to\s+(
 const TELL_HOW_RE = /\b(?:tell|show)\s+(?:me|us)\s+(?:how|where|when)\s+to\s+(?!buy\b|purchase\b|order\b|shop\b|get\b|find\b)/i;
 
 // "Check where to buy a lens" is shopping; "check the lens drawing" is work.
-const CHECK_CHOICE_RE = new RegExp(`^${POLITE}(?:(?:can|could|would|will)\\s+you\\s+(?:please\\s+)?|(?:i|we)\\s+(?:want|need)\\s+(?:you\\s+)?to\\s+)?(?:help\\s+(?:me|us)\\s+(?:to\\s+)?)?(?:check|(?:figure|work|find)\\s+out)\\s+(?:where\\s+(?:(?:i|we)\\s+can|(?:can|should)\\s+(?:i|we)|to)|(?:if|whether)\\s+(?:i|we)\\s+should)\\s+(?:buy|purchase|order)\\b`, 'i');
+const CHECK_CHOICE_RE = new RegExp(`^${POLITE}(?:(?:can|could|would|will)\\s+you\\s+(?:please\\s+)?|(?:i|we)\\s+(?:want|need)\\s+(?:you\\s+)?to\\s+)?(?:help\\s+(?:me|us)\\s+(?:to\\s+)?)?(?:check|(?:figure|work|find)\\s+out)\\s+(?:where\\s+(?:(?:i|we)\\s+can|(?:can|should)\\s+(?:i|we)|to)\\s+(?:buy|purchase|order)|(?:if|whether)\\s+(?:i|we)\\s+should\\s+(?:buy|purchase))\\b`, 'i');
 // "My NDA needs a review" asks for the review without a command.
 const STATED_WORK_RE = /^(?:my|our|this|the|these)\s+(?:[\w'-]+\s+){1,5}?(?:needs?|could\s+use)\s+(?:an?\s+|some\s+|to\s+be\s+)?(?:[a-z]+\s+)?(?:reviews?|reviewed|reviewing|edits?|edited|editing|rewrit(?:e|ing|ten)|summary|summari[sz](?:ed|ing)|translat\w+|proofread(?:ing)?|redlin\w+|audit(?:ed|ing)?|analysis|analy[sz](?:ed|ing)|debug(?:ged|ging)|transcri\w+|(?!replac|upgrad|return|cheap)[a-z]+ing|(?<=to\s+be\s+)(?!replaced|upgraded|bought|returned|cheap)[a-z]+(?:ed|en|un|ut))\b/i;
 
@@ -189,8 +189,7 @@ const isEmbedded = (lead: string): boolean => {
   return !!sub && contentWords(sub[1]!).length > 0;
 };
 /** Only a setting such as "for my trip" comes before the buyer, so the purchase is the request. */
-const isSetting = (lead: string): boolean =>
-  !contentWords(lead).length || (SETTING_RE.test(lead) && !/\b(?:i|we|you|me|us)\b/i.test(lead) && !contentWords(lead.split(',').slice(1).join(' ')).length);
+const isSetting = (lead: string): boolean => !contentWords(lead).length || SETTING_RE.test(lead);
 /** True when the clause itself is about buying, not work that mentions buying. */
 const asksToAcquire = (clause: string): boolean => {
   if (CHECK_CHOICE_RE.test(clause)) return true;
