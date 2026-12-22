@@ -80,14 +80,15 @@ credentials:
 
 # Agent brain backup and cold-restore verification
 
-Back up a self-hosted AI agent brain (Git repos plus diffs and untracked drafts, SQLite/PostgreSQL memory DBs, attachments, version pins, schedules, queues, and delivery dedup ledgers) into encrypted `restic` via `archive-data`, then prove it survives a cold restore onto a fresh host via `restore-data` with the original offline.
+Back up a self-hosted AI agent brain (Git repos plus diffs and untracked drafts, SQLite/PostgreSQL memory DBs, attachments, version pins, schedules, queues, and delivery dedup ledgers) into encrypted `restic` via `archive-data`. When the owner asks, prove it survives on a fresh host via `restore-data` with the original offline.
 
-Deterministic scripts own every integrity boundary. Keep host-specific paths, bucket URLs, schedules, and runbooks private in your operator config, outside this public skill.
+Keep host-specific paths, bucket URLs, schedules, and runbooks private in your operator config.
 
 Already lost the machine? Use `brain-restore`; it runs sections 4 and 5 without making a backup.
 
 ## Hard invariants
 
+- **Never test on an existing backup:** restore one only when the owner asks for that. A request to set one up doesn't count.
 - **Never mutate live state to hold queues:** apply the hold transform strictly inside private `0700` staging.
 - **Never pass `--remove` to `archive-data`:** brain snapshots are additive.
 - **Never substitute `latest`:** record and restore by exact normalized `id` and hex `snapshot` from `archive.mjs` JSON stdout.
@@ -121,7 +122,7 @@ Require JSON `ok === true` and `verified === true`; copy top-level `id`, hex `sn
 
 ## 4. Cold-restore verification (original offline)
 
-On a fresh home with the original offline, place `manifest.jsonl` under `$GSKILLS_HOME/archive/manifest.jsonl` (exact hex `snapshot`, never `latest`), set `RESTIC_REPOSITORY` and `RESTIC_PASSWORD_FILE`, and restore into an empty parent dir:
+Do this on real data only when the owner asks. On a fresh home with the original offline, place `manifest.jsonl` under `$GSKILLS_HOME/archive/manifest.jsonl` (exact hex `snapshot`, never `latest`), set `RESTIC_REPOSITORY` and `RESTIC_PASSWORD_FILE`, and restore into an empty parent dir:
 
 ```bash
 node <restore-data>/scripts/restore.mjs --id <exact-id> --to <empty-parent-dir> --run
@@ -136,14 +137,20 @@ Require JSON `ok === true` and `status !== "restored-unrecorded"`. Before readin
 
 Cutover requires explicit operator approval: (1) fence/power off old host, (2) reconcile intervening events, (3) rebind live credentials, (4) re-enable schedules and queues.
 
+## Check the setup safely
+
+Test your setup by default, using only made-up data or a check that restores nothing:
+
+- **Drill:** run the one below. It uses its own temporary data and repository.
+- **Scripts and commands you write:** use made-up files, with `HOME`, `GSKILLS_HOME`, `RESTIC_REPOSITORY`, and `RESTIC_PASSWORD_FILE` set to temporary paths. Restore only the id that test made. Never pass an id or snapshot already in the owner's repository or manifest, not even to see why a check failed.
+- **Owner's repository:** use `restic snapshots`, `restic check`, or `archive.mjs --list`.
+
+`archive.mjs --run` already test-restores the snapshot it just made.
+
 ## Executable cold-restore drill
 
-Run `python3 skills/brain-backup/scripts/drill.py` to verify the offline synthetic chain (WAL->`DELETE` `(1, 1)` SQLite in `0o500` dir, Git bundle + staged/partially-staged/unstaged binary patches + untracked draft, staging hold + cleanup, 5 Tier A refusal controls incl. missing `restic` pack with fresh `RESTIC_CACHE_DIR`, and 8 Tier B verifier controls incl. missing attachment blob, SQLite B-tree + header corruption, privacy leak, and symlink escape). It certifies the synthetic drill, not host-specific capture scripts; rehearse once with your private operator config. Errors exit `2` (preflight) or `1` (runtime/control) with human + redacted JSON on `stderr`.
+Run `python3 skills/brain-backup/scripts/drill.py`. It checks the synthetic chain offline, not host-specific capture scripts.
 
 ## Where it stops
 
-- `brain-restore`: recovery after the host is lost.
-- `brain-export`: Markdown note exports, not full host DR.
-- `archive-data` / `restore-data`: single ordinary folders.
-- `brain-storage`: note storage backend config.
-- `recall`: past session transcript search.
+- `brain-export`: Markdown notes. `archive-data` / `restore-data`: ordinary folders.
