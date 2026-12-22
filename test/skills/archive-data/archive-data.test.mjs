@@ -282,6 +282,46 @@ describe("archive-data", () => {
   });
 });
 
+describe("archive-data: a repository a killed restic left locked", () => {
+  // What restic 0.18.0 prints when it finds a dead process's lock: shared after a killed backup, exclusive after a killed check.
+  const LOCKED = (how) => "unable to create lock in backend: repository is already locked" + how + " by PID 4207 on host.example by user (UID 1001, GID 1001)\nlock was created at 2026-12-22 14:39:27 (8m31.61s ago)\nstorage ID 15e7e1db\nthe `unlock` command can be used to remove stale locks\n";
+  const ADVICE = "(repository locked); once no other backup is using this repository, from this or any other machine, run `restic unlock` and try again; ";
+  const lockable = (fake) => {
+    const repo = { lock: null, run: (cmd, args) => {
+      const blocked = cmd === "restic" && (repo.lock === "exclusive" || (repo.lock === "shared" && args[0] === "check"));
+      if (!blocked) return fake.run(cmd, args);
+      fake.calls.push([cmd, ...args]);
+      return { code: 11, stdout: "", stderr: LOCKED(repo.lock === "exclusive" ? " exclusively" : "") };
+    } };
+    return repo;
+  };
+
+  test("a failed backup, check or removal says how to clear the lock, never clears it, and works once the user has", async () => {
+    const fake = fakeRestic(), repo = lockable(fake);
+    const go = () => archive({ path: shed, id: "shed", run: true }, { run: repo.run });
+    repo.lock = "exclusive";
+    expect(await go()).toMatchObject({ ok: false, error: "restic backup failed " + ADVICE + "nothing was removed" });
+    repo.lock = "shared";
+    expect(await go()).toMatchObject({ ok: false, verified: false, error: "verification failed: restic check failed " + ADVICE + "the local copy is untouched" });
+    repo.lock = null;
+    expect(await go()).toMatchObject({ ok: true, verified: true });
+    for (const lock of ["exclusive", "shared"]) {
+      repo.lock = lock;
+      const r = await remove({ id: "shed" }, { run: repo.run });
+      expect(r.ok).toBe(false);
+      expect(r.error).toContain(ADVICE + "the local copy stays");
+    }
+    expect(existsSync(join(shed, "a.txt"))).toBe(true);
+    expect(fake.calls.filter((c) => c.includes("unlock"))).toEqual([]);
+  });
+
+  test("a network failure while taking a lock doesn't suggest unlocking", async () => {
+    const fake = fakeRestic();
+    const run = (cmd, args) => (args[0] === "check" ? { code: 1, stdout: "", stderr: "unable to create lock in backend: Save(<lock/15e7e1db>) returned error: dial tcp: connection refused" } : fake.run(cmd, args));
+    expect((await archive({ path: shed, id: "shed", run: true }, { run })).error).toBe("verification failed: restic check failed (network); the local copy is untouched");
+  });
+});
+
 describe("archive-data: removing safely", () => {
   test("--remove refuses when the hidden folder it moves the data to already exists", async () => {
     const fake = fakeRestic();
