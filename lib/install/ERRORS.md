@@ -235,7 +235,7 @@ Every install writes a journal to `~/.gskills/install-journal.json` before it ch
 
 ## gskills_bun_missing
 
-Bun is not installed. gskills and GBrain both run on Bun, and `install.mjs` checks for it on its first line, before anything else runs. Fix: `curl -fsSL https://bun.sh/install | bash`, open a new terminal, and run the installer again.
+Bun is not installed, or the copy that was found does not start. gskills and GBrain both run on Bun, and `install.mjs` looks for it on PATH and in `~/.bun/bin` before it changes anything. Fix: `curl -fsSL https://bun.sh/install | bash`, open a new terminal, and run the installer again. If an earlier install stopped part way with `GSKILLS_HOOKS_FAILED` because Bun was missing, install Bun, update your gskills checkout, and run `install.mjs --resume`. Then run `install.mjs` once more to pick up any skills the update changed.
 
 ## gskills_gbrain_missing
 
