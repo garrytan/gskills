@@ -174,6 +174,10 @@ const REAL_KEPT = [
   ['control', 'I need a slide deck to help us decide which software to buy.', 'slide-deck'],
   ['control', 'I need a summary of the meeting transcript where we discussed which laptops to buy.', 'meeting-ingestion'],
   ['control', 'I need a spreadsheet listing the parts to buy for the PCB.', 'spreadsheet-author'],
+  ['control', 'Find the spreadsheet listing the parts to buy for the PCB.', 'spreadsheet-author'],
+  ['control', "I need a slide deck on why we're buying a new server.", 'slide-deck'],
+  ['control', "I need a summary of the meeting transcript where we agreed we're buying new servers.", 'meeting-ingestion'],
+  ['control', 'Ordering rows in my Excel spreadsheet by date breaks all the formulas.', 'spreadsheet-author'],
   ['control', 'Where is the slide deck about why we want to buy a server?', 'slide-deck'],
   ['control', 'Is there a skill for a spreadsheet to decide which laptop to buy?', 'spreadsheet-author'],
   ['control', 'Can you check which parts I need to buy for this PCB design?', 'hardware-supply-chain'],
@@ -231,6 +235,8 @@ test('control: shopping stays shopping when it is phrased as a check or adds a r
     'Can you check if I should buy a folding chair with hinge clearance?',
     'I want to buy a camera. My only requirement is a full-frame CMOS image sensor.',
     'I want to buy a microphone so I can transcribe my meetings.',
+    'Buying a camera with a full-frame CMOS image sensor for under $500.',
+    'Which NDA review tool should I buy for under $500?',
     'I want to buy a microphone, so I can transcribe my meetings.',
     'I want to buy a camera for about $500 with a full-frame CMOS image sensor.',
     'I am working on a film and need to buy a camera with a full-frame CMOS image sensor.',
@@ -440,6 +446,12 @@ test('red: a purchase counts only when the clause itself asks for it', () => {
     'For my camping trip I want to buy a folding chair', 'Recommend a folding chair to buy', 'Can you help me pick out a folding chair to purchase?', 'What is the best folding chair to buy for camping?', 'I need advice about the best folding chair to buy', "I'm thinking about buying a folding chair",
     'I found a folding chair with a stiff hinge and I want to buy it', 'Which folding chair is worth buying?', 'Is it a good idea to buy a folding chair?',
   ]) assert.equal(act(purchase), 'acquire', purchase);
+});
+
+test('red: the exported purchase check agrees with the classifier on mixed requests', () => {
+  const text = 'I want to buy a folding chair. The output got cut off halfway.';
+  assert.equal(core.classifyTurnAct(text).act, 'mixed');
+  assert.equal(hasCatalogCommerceIntent(text), false);
 });
 
 test('red: work joined to a purchase in one sentence is still work', () => {

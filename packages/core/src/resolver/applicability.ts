@@ -882,8 +882,8 @@ export function openAndVerifyApplicabilitySidecar(
 /**
  * Evaluate bundled opt-in set descriptors against pre-cleaned prompt text.
  * A purchase never earns a hint, and beside one only the work clauses are read.
- * Applies each set's own anti_triggers FIRST (so buy/CSS/marketing emit 0 hints),
- * then requires a rescue-eligible (>=2 signals) or strong failure-mode match.
+ * Then each set's own anti_triggers apply (so CSS/marketing emit 0 hints), and a set needs a
+ * rescue-eligible (>=2 signals) failure-mode match.
  */
 export function matchOptInSetDescriptor(
   descriptor: OptInSetsDescriptor | null | undefined,
@@ -1872,14 +1872,16 @@ export function classifyTurnAct(cleanedText: string): TurnActResult {
 const asksForWork = (turn: ScoredTurn, text: string): boolean =>
   turn.act === 'task' || turn.act === 'mixed' || (turn.act === 'unknown' && CREATION_ARTIFACT_RE.test(text));
 
-/** True when the turn asks only for a purchase. When no clause states work or a purchase, the word-level check decides. */
+/** True when the turn asks only for a purchase. When no clause states work, the word-level check decides on what is left after the purchase. */
 export function isPurchaseOnly(turn: ScoredTurn, cleanedText: string): boolean {
   return turn.act === 'acquire' || (turn.act !== 'task' && !turn.taskText && hasCommerceWords(cleanedText));
 }
 
 /** True when the text asks only for a purchase: buying, choosing between products, or judging a price (FM-5a). */
 export function hasCatalogCommerceIntent(cleanedText: string): boolean {
-  return Boolean(cleanedText) && isPurchaseOnly(classifyTurnAct(cleanedText), cleanedText);
+  if (!cleanedText) return false;
+  const turn = classifyTurnAct(cleanedText);
+  return isPurchaseOnly(turn, turn.residual);
 }
 
 /** Shopping words anywhere without creation words anywhere. */
@@ -1974,7 +1976,7 @@ export function evaluateCatalogDomainAndCommerceVeto(
   let purchase = opts.purchase;
   if (!purchase) {
     const turn = classifyTurnAct(cleanedText);
-    purchase = { only: isPurchaseOnly(turn, cleanedText), weak: turn.weak };
+    purchase = { only: isPurchaseOnly(turn, turn.residual), weak: turn.weak };
   }
   const ownTopic = purchase.only && purchase.weak && (opts.nameOrTriggerTerms
     ? opts.nameOrTriggerTerms.some(t => COMMERCIAL_TOPIC_RE.test(t))

@@ -1912,7 +1912,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       }
       return docs;
     });
-    // Applicability layer: exact text the ranker scored (stripped of passive inline workspace paths)
+    // Applicability layer: the work part of the text the ranker scored (stripped of passive inline workspace paths)
     const scoredText = appActive ? stripInlineWorkspacePaths(fallbackPrev?.part ?? matchMessage) : '';
     const domainAct = fallbackPrev ? fallbackPrev.turn : turnAct;
     const domainText = domainAct?.act === 'mixed' ? stripInlineWorkspacePaths(fallbackPrev?.full ?? positiveMessage) : scoredText;
