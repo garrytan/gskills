@@ -28,7 +28,7 @@ const REQUEST = "(?:(?:can|could|would|will)\\s+(?:you|i|we)(?:\\s+please)?(?:\\
 const ACQUIRE_FRAME_RE = new RegExp(
   '(?:'
   + `^${POLITE}(?:${ACQUIRE_BASE})\\b(?!-)`
-  + `|\\b(?:to|should\\s+(?:i|we)|can\\s+(?:i|we)|could\\s+(?:i|we)|do\\s+(?:i|we)|would\\s+you|or|and|just|i'll|we'll)\\s+(?:${ACQUIRE_BASE})\\b(?!-)`
+  + `|\\b(?:to|should\\s+(?:i|we)|(?:i|we)\\s+should|can\\s+(?:i|we)|could\\s+(?:i|we)|do\\s+(?:i|we)|would\\s+you|or|and|just|i'll|we'll)\\s+(?:${ACQUIRE_BASE})\\b(?!-)`
   + `|\\b(?:i'm|we're|am|are|before|worth|about|of|consider(?:ing)?|versus|vs\\.?|than|into)\\s+(?:${ACQUIRE_ING})\\b`
   + `|\\b(?:good|great|best|decent|nice|cheap|cheapest|better)\\s+(?!(?:way|method|approach|time|place)\\b)[^.?!;]{0,60}\\s+to\\s+(?:get|grab|pick\\s+up)(?=\\s*(?:$|[?.,!]|(?:for|under|at|in|if|as|or|around|below)\\b|(?:right\\s+)?now\\b|this\\s+(?:week|weekend|month|year|season|spring|summer|fall|winter)\\b))`
   + `|\\bin\\s+the\\s+market\\s+for\\b`
@@ -64,7 +64,7 @@ const COORD_SPLIT_RE = new RegExp(`(?:,\\s*|\\s+)(?:and|then|but|or|so)\\s+(?=${
 
 const JOIN_RE = /(,\s*|\s+)(?:and\s+then|and\s+also|and|then|but|so|also)\s+/gi;
 // Verbs that are as likely to be a product word: "a saw and file set", "a desk and label maker".
-const PRODUCT_WORD_RE = /^(?:audit|call|capture|chart|check|clean|design|draft|draw|diagram|edit|export|extract|file|filter|format|group|import|label|list|look|mark|measure|open|patch|plot|print|pull|read|record|release|review|save|scan|search|send|ship|show|sketch|sort|split|start|tag|test|trace|trim|turn|update|use)\b(?!\s+(?:up|out|down|over|through|together|for|all|every|each|whether|how|what|why|yesterday|today)\b|\s+\S+\s+(?:as|from|for|into|to|in|by|with|against|on)\b)/i;
+const PRODUCT_WORD_RE = /^(?:audit|call|capture|chart|check|clean|design|draft|draw|diagram|edit|export|extract|file|filter|format|group|import|label|list|look|mark|measure|open|patch|plot|print|pull|read|record|release|review|save|scan|search|send|ship|show|sketch|sort|split|start|tag|test|trace|trim|turn|update|use)\b(?!\s+(?:up|out|down|over|through|together|for|all|every|each|whether|how|what|why|yesterday|today)\b|\s+\S+\s+(?:as|from|for|into|to|in|by|with|against|on)\b|\s+(?:\S+\s+){2,5}(?:from|into|against)\b)/i;
 const LIST_ITEM_RE = /^(?:an?|some|any|one|two|three|another|maybe|it|its|it's|they|they're|that|that's|this|which|with|for|in|on|under)\b/i;
 
 const PLAIN_VERB_RE = /^(?:set\s+up|put|give|tear\s+down|stop|revoke|renew|connect|fill\s+(?:out|in)|bring\s+back|go\s+through|pick\s+up\s+where|do\s+(?:that|this)|track|backfill|brainstorm|poke|punch\s+up|retrofit|translate|upload|download|schedule|remind|email|reply|notify|rename|move|copy|back\s+up|restart|refactor|help|tell|make\s+sure)\s+\S/i;
@@ -98,12 +98,15 @@ const SHOULD_WORK_RE = new RegExp(`\\bshould\\s+(?:i|we)\\s+(?!(?:${NOT_MAKING}|
 const DELIVERABLE_RE = new RegExp(`^${POLITE}(?:(?:can|could)\\s+you\\s+)?(?:give|show|send)\\s+(?:me|us)\\s+(?:an?|the|some|my|our)\\s+(?!(?:[a-z-]+\\s+){0,2}(?:recommendations?|suggestions?|opinions?|ideas?|advice|prices?|quotes?|picks?|options?|alternatives?|deals?|models?|brands?)\\b)`, 'i');
 const TELL_HOW_RE = /\b(?:tell|show)\s+(?:me|us)\s+(?:how|where|when)\s+to\s+(?!buy\b|purchase\b|order\b|shop\b|get\b|find\b)/i;
 
-const CHECK_CHOICE_RE = /\bcheck\s+(?:where|whether|if|which|what|how\s+much)\b/i;
+const CHECK_CHOICE_RE = /\bcheck\s+(?:(?:where|which|what|how\s+much)\b|(?:if|whether)\s+(?:i|we)\s+should\b)/i;
+// "My NDA needs a review" asks for the review without a command.
+const STATED_WORK_RE = /^(?:my|our|this|the|these)\s+(?:[\w'-]+\s+){1,5}?(?:needs?|could\s+use)\s+(?:an?\s+|some\s+|to\s+be\s+)?(?:[a-z]+\s+)?(?:reviews?|reviewed|reviewing|edits?|edited|editing|rewrit(?:e|ing|ten)|summary|summari[sz](?:ed|ing)|translat\w+|proofread(?:ing)?|redlin\w+|audit(?:ed|ing)?|analysis|analy[sz](?:ed|ing)|debug(?:ged|ging)|transcri\w+)\b/i;
 
 function governingTask(clause: string, taskVerbs: RegExp): boolean {
   // "Check where to buy a lens" is shopping; "check the lens drawing" is work.
   if (CHECK_CHOICE_RE.test(clause) && ACQUIRE_FRAME_RE.test(clause) && !OTHER_BUYER_RE.test(clause)) return false;
   if (HOW_WHY_RE.test(clause) || SHOULD_WORK_RE.test(clause) || DELIVERABLE_RE.test(clause) || TELL_HOW_RE.test(clause)) return true;
+  if (STATED_WORK_RE.test(clause)) return true;
   const req = REQUEST_VERB_RE.exec(clause) ?? WH_SHOULD_RE.exec(clause) ?? PLEASE_VERB_RE.exec(clause);
   if (req) {
     const v = req[1]!.toLowerCase();
@@ -123,7 +126,7 @@ function governingTask(clause: string, taskVerbs: RegExp): boolean {
 // In the same sentence as a purchase, comparing or choosing serves that purchase.
 const CHOICE_LEAD_RE = /^(?:(?:please|can\s+you|could\s+you|help\s+me|just|also)\s+)*(?:compare|choose|pick|recommend|suggest|decide)\b/i;
 // Someone else is the buyer: "copy that gets founders to buy".
-const OTHER_BUYER_RE = /\b(?:convinc\w+|persuad\w+|encourag\w+|nudg\w+|motivat\w+|invit\w+|ask\w*|help\w*)\s+(?!(?:me|us)\b)(?:[a-z'-]+\s+){1,5}?(?:to\s+)?(?:buy|purchase|order)\b|\b(?:get|gets|getting|convinc\w+|persuad\w+|encourag\w+|nudg\w+|want|make|makes|ask\w*|invit\w+|motivat\w+)\s+(?!(?:me|us|to|an?|the|some|one|another|this|that|my|our)\b)(?:[a-z'-]+\s+){1,4}?(?:to\s+)?(?:buy|purchase|order)\b|\b(?:customers?|users?|buyers?|people|visitors?|founders?|clients?|shoppers?|they)\s+(?:[a-z'-]+\s+){0,3}?(?:buy|purchase|order)\b/i;
+const OTHER_BUYER_RE = /\b(?:requir\w+|oblig\w+|forc(?:e|es|ed|ing)|allow\w*|permit\w*|commit\w*)\s+(?:[a-z'-]+\s+){1,4}?to\s+(?:buy|purchase|order)\b|\b(?:convinc\w+|persuad\w+|encourag\w+|nudg\w+|motivat\w+|invit\w+|ask\w*|help\w*)\s+(?!(?:me|us)\b)(?:[a-z'-]+\s+){1,5}?(?:to\s+)?(?:buy|purchase|order)\b|\b(?:get|gets|getting|convinc\w+|persuad\w+|encourag\w+|nudg\w+|want|make|makes|ask\w*|invit\w+|motivat\w+)\s+(?!(?:me|us|to|an?|the|some|one|another|this|that|my|our)\b)(?:[a-z'-]+\s+){1,4}?(?:to\s+)?(?:buy|purchase|order)\b|\b(?:customers?|users?|buyers?|people|visitors?|founders?|clients?|shoppers?|they)\s+(?:[a-z'-]+\s+){0,3}?(?:buy|purchase|order)\b/i;
 
 // The work points back with a pronoun ("debug it", "its ripple"), so its subject is the thing being bought.
 const BACK_REFERENCE_RE = /\b(?:its|their)\s+[a-z]|\b(?!(?:is|was|if|when|because|so|that|and|or|does|did|do)\b)[a-z-]{1,30}\s+(?:it|them)(?=$|[\s.,;?!](?!is\b|was\b|will\b|has\b))/i;
@@ -145,7 +148,7 @@ const BACKGROUND_LEAD_RE = /^(?!(?:i|we)(?:'d|\s+would)?\s+(?:(?:really|just|als
 // Words that talk about the purchase itself. What is left of a purchase clause is the thing being bought.
 const PURCHASE_TALK_RE = /^(?:tell|help|show|give|know|decide|choose|recommend\w*|suggest\w*|advice|please|should|would|could|which|what|where|when|does|will|this|that|these|those|they|them|there|here|have|been|with|from|into|about|more|most|than|just|really|also|some|same|other|another|worth|price\w*|pric\w+|cost\w*|paid|pay\w*|money|fair|reasonable|good|better|best|great|decent|nice|cheap\w*|expensive|deal\w*|offer\w*|quote\w*|seller\w*|sell\w*|store\w*|shop\w*|buy\w*|bought|purchas\w+|order\w*|used|warranty|budget|overpriced|high|much|dollars|bucks|think\w*|look\w*|consider\w*|going|getting|grab\w*|pick\w*|want\w*|need\w*|instead|today|right|still|actually)$/;
 const SALE_DETAIL_RE = /\b(?:seller|warranty|listed|listing|used|budget)\b|[$\u00a3\u20ac]\s?\d/i;
-const REQUIREMENT_RE = /^(?:my|our|the)\s+(?:(?:only|main|one|other|biggest)\s+)?(?:requirement|must-have|deal-?breaker|spec|constraint)s?\b/i;
+const REQUIREMENT_RE = /^(?:my|our|the)\s+(?:(?:only|main|one|other|biggest)\s+)?(?:requirement|must-have|deal-?breaker|spec|constraint)s?\s*(?:is|are|:)/i;
 const PRONOUN_RE = /\b(?:it|its|they|them|their|ones?|mine)\b/i;
 const SHORT_WORD_RE = /^(?:am|be|im|ive|id|ill|re|ve|ll|don|isn|me|us|him|them|get|go|see|say|new|old|low|fit|off|out|up|down|may|might|must|too|very|now|yet|how|why|per|etc|really|way|lot|bit|day|days|week|year|one|ones)$/;
 const contentWords = (text: string): string[] =>
@@ -167,7 +170,7 @@ export function classifyTurnActWith(raw: string, lex: TurnActLexicon): TurnActRe
   // Paths, links and procurement terms are things, not requests: hold them out while reading, then restore them.
   const held: string[] = [];
   let tag = 'held';
-  while (raw.includes(tag)) tag += 'q';
+  while (raw.normalize('NFKC').includes(tag)) tag += 'q';
   const hold = (m: string) => `${tag}${held.push(m) - 1}x`;
   // Sentence punctuation after a path still ends the sentence.
   const holdPath = (m: string) => m.replace(/^([\s(["'`]*)([^]*?)([.,;:!?]*)$/, (_, pre: string, path: string, post: string) => pre + hold(path) + post);

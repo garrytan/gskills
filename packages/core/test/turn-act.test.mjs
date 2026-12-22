@@ -162,6 +162,9 @@ const REAL_KEPT = [
   ['control', 'Should I buy a microphone for skill transcribe? Review my NDA.', 'transcribe'],
   ['control', 'I need a summary of the meeting transcript at C:\\overpriced\\call.txt', 'meeting-ingestion'],
   ['control', 'I need a summary of the meeting transcript at HTTPS://example.com/overpriced/recording.txt', 'meeting-ingestion'],
+  ['control', 'Can you check if our contract requires us to buy liability insurance?', 'contract-review'],
+  ['control', 'Should I buy an NDA template? My existing NDA needs a review before I sign.', 'nda-triage'],
+  ['control', 'Tell me which scanner to buy and extract text and images from this PDF.', 'pdf-ingest'],
   ['control', 'The output got cut off halfway. Should I buy a folding chair?', 'exec-output-discipline'],
   ['control', 'Should we buy a 4-layer PCB or build in-house?', 'kicad-atopile-pcb'],
   ['control', 'Should we buy a motor controller or design custom hardware for v0.1?', 'hardware-supply-chain'],
@@ -212,6 +215,7 @@ test('control: a follow-up finds a subject named only in the purchase part of th
 test('control: shopping stays shopping when it is phrased as a check or adds a requirement', async () => {
   for (const message of [
     'Can you check where to buy a full-frame CMOS image sensor?',
+    'Can you check if I should buy a folding chair with hinge clearance?',
     'I want to buy a camera. My only requirement is a full-frame CMOS image sensor.',
   ]) assert.deepEqual(await ids('real', message), [], message);
 });
@@ -396,6 +400,8 @@ test('red: a statement counts as background only when it is about the thing bein
     assert.equal(act(`Should I buy a folding chair? ${separate}`), 'mixed', separate);
     assert.equal(act(`${separate} Should I buy a folding chair?`), 'mixed', separate);
   }
+  assert.equal(act('Should I buy a 3D printer? My spec needs a review.'), 'mixed');
+  assert.equal(act('Should I buy a 3D printer? My only spec is a quiet fan.'), 'acquire');
   for (const background of ['It has a stiff hinge.', 'My old folding chair broke.', 'The seller wants $80.', 'They come in two sizes.']) {
     assert.equal(act(`Should I buy a folding chair? ${background}`), 'acquire', background);
     assert.equal(act(`${background} Should I buy a folding chair?`), 'acquire', background);
@@ -421,6 +427,7 @@ test('red: links and paths are restored in the work part', () => {
     assert.match(turn.residual, /^Summarize (?:\/tmp\/overpriced\/report\.pdf and held7x|held7x and \/tmp\/overpriced\/report\.pdf)$/);
   }
   assert.equal(core.classifyTurnAct('Should I buy a chair from https://example.org/chair? Summarize held0x.pdf').residual, 'Summarize held0x.pdf');
+  assert.equal(core.classifyTurnAct('Should I buy a chair from https://example.org/chair? Summarize \uff48\uff45\uff4c\uff440x.pdf').residual, 'Summarize held0x.pdf');
 });
 
 test('control: other people buying and procurement terms are not shopping', () => {
