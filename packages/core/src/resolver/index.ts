@@ -26,6 +26,7 @@ export {
   detectRawApplicabilitySyntaxIssues,
   evaluateCatalogDomainAndCommerceVeto,
   evaluateSkillApplicability,
+  classifyTurnAct,
   hasCatalogCommerceIntent,
   hasNonActionFraming,
   extractSkillGuardrails,
