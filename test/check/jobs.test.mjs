@@ -174,6 +174,14 @@ test("a missing, stale or hand-edited docs/jobs.md fails the check, and the gene
   removed["sets.json"] = JSON.stringify({ sets: { default: { description: "Every install.", skills: ["prep"] } } });
   removed["docs/catalog.md"] = renderCatalog({ files: Object.keys(removed), text: (rel) => removed[rel] ?? null });
   expect(run(removed, "jobs")).toHaveLength(1);
+  const off = good.split("\n").find((l) => l.includes(EXTRACTION_OFF) && !l.includes("`"));
+  for (const wrong of [
+    good.replace(off, off + "\n  gbrain config set facts.extraction_enabled true"),
+    good.replace("## Before your first save", "<!--\n## Before your first save").replace("## Install", "-->\n## Install"),
+  ]) {
+    expect(wrong).not.toBe(good);
+    expect(run({ ...BASE, "docs/jobs.md": wrong }, "jobs")).toHaveLength(1);
+  }
   const orphan = { "docs/jobs.md": good };
   expect(run(orphan, "jobs").map((f) => f.message)).toEqual(["docs/jobs.md exists without tools/jobs/jobs.json, so nothing checks it; restore the source or remove the page"]);
 });

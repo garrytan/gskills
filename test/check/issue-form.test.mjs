@@ -116,6 +116,15 @@ test("a missing or stale form fails the check, and the generated forms pass", ()
   expect(run({ ...FILES, [FORM]: good, [PROPOSAL_FORM]: goodProposal + "# drift\n" }, "issue-form")).toHaveLength(1);
 });
 
+test("a choice that asks for private text, or a changed label, blocks", () => {
+  const good = renderForm({ text: text(FILES) }), goodProposal = renderProposalForm();
+  const asks = good.replace('"Both"', '"Other: paste your session transcript in the example field"');
+  const relabelled = goodProposal.replace('  - "skill-proposal"', '  - "approved"');
+  expect([asks === good, relabelled === goodProposal]).toEqual([false, false]);
+  expect(run({ ...FILES, [FORM]: asks, [PROPOSAL_FORM]: goodProposal }, "issue-form")).toHaveLength(1);
+  expect(run({ ...FILES, [FORM]: good, [PROPOSAL_FORM]: relabelled }, "issue-form")).toHaveLength(1);
+});
+
 test("the skill-proposal form uses exact 1:1 field IDs, labels skill-proposal, omits render: diff, and parses as valid YAML", () => {
   const proposal = buildProposalForm();
   const parsed = Bun.YAML.parse(renderProposalForm());
