@@ -78,16 +78,23 @@ test('finishing a killed install stops on an edit made in the copy Claude Code l
   fs.cpSync(path.join(loaded, late), path.join(home, 'skills', late), { recursive: true });
   expect(interrupted(src, ['--resume'], env, 'claude-plugin', 'touch').status).toBeNull();
   const added = fs.readdirSync(path.join(home, 'skills')).find((n) => !V1.includes(n) && fs.existsSync(path.join(home, 'skills', n, 'SKILL.md')));
-  fs.cpSync(path.join(home, 'skills', added), path.join(loaded, added), { recursive: true });
-  fs.appendFileSync(path.join(loaded, added, 'SKILL.md'), '\nEdited while it was being built.\n');
+  const editAdded = (line) => {
+    fs.rmSync(path.join(loaded, added), { recursive: true, force: true });
+    fs.cpSync(path.join(home, 'skills', added), path.join(loaded, added), { recursive: true });
+    fs.appendFileSync(path.join(loaded, added, 'SKILL.md'), '\n' + line + '\n');
+  };
+  editAdded('First edit while it was being built.');
+  expect(interrupted(src, ['--resume'], env, 'claude-plugin', 'touch').status).toBeNull();
+  editAdded('Second edit while it was being built.');
   const resumed = install(src, ['--resume'], env);
   expect(resumed.status, resumed.out).toBe(0);
   expect(fs.readFileSync(path.join(loaded, late, 'SKILL.md'), 'utf8')).toContain('Edited after.');
   expect(fs.readFileSync(path.join(loaded, early, 'SKILL.md'), 'utf8')).toContain('Edited before.');
   expect(fs.readFileSync(path.join(loaded, both, 'SKILL.md'), 'utf8')).not.toContain('Edited in both.');
-  const aside = path.join(home, 'set-aside', 'claude-plugin-' + journal(env).id);
-  expect(fs.readdirSync(aside)).toEqual([added]);
-  expect(fs.readFileSync(path.join(aside, added, 'SKILL.md'), 'utf8')).toContain('Edited while it was being built.');
+  expect(gskills(['rollback'], env).status).toBe(0);
+  const kept = fs.readdirSync(path.join(home, 'kept-edits')).map((d) => fs.readFileSync(path.join(home, 'kept-edits', d, 'SKILL.md'), 'utf8')).join('');
+  expect(kept).toContain('First edit while it was being built.');
+  expect(kept).toContain('Second edit while it was being built.');
 });
 
 // The -e and -c flags below are util-linux's; macOS's BSD script has neither.
