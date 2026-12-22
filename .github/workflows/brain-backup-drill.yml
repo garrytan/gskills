@@ -9,9 +9,11 @@ on:
   pull_request:
     paths:
       - "skills/brain-backup/**"
+      - "skills/brain-restore/**"
       - "skills/archive-data/**"
       - "skills/restore-data/**"
       - "test/skills/brain-backup/**"
+      - "test/skills/brain-restore/**"
       - "test/skills/archive-data/**"
       - "test/skills/restore-data/**"
       - ".github/workflows/brain-backup-drill.yml"
@@ -19,9 +21,11 @@ on:
     branches: [main]
     paths:
       - "skills/brain-backup/**"
+      - "skills/brain-restore/**"
       - "skills/archive-data/**"
       - "skills/restore-data/**"
       - "test/skills/brain-backup/**"
+      - "test/skills/brain-restore/**"
       - "test/skills/archive-data/**"
       - "test/skills/restore-data/**"
       - ".github/workflows/brain-backup-drill.yml"
@@ -60,3 +64,7 @@ jobs:
         run: |
           sudo unshare --net -- sudo -u "$(id -un)" env "PATH=$PATH" "HOME=$HOME" CI=true \
             python3 skills/brain-backup/scripts/drill.py
+      - name: Run the skills/brain-restore commands offline on a simulated fresh machine
+        run: |
+          sudo unshare --net -- sudo -u "$(id -un)" env "PATH=$PATH" "HOME=$HOME" CI=true \
+            python3 test/skills/brain-restore/recovery-flow.py

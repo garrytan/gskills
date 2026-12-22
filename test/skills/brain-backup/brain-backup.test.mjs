@@ -212,8 +212,8 @@ describe('skills/brain-backup: contract, credentials, provenance, drill, CAP6 er
     };
     await buildSkillIndex({ catalog: 'bb-standalone', harness: 'codex', dirs: [standaloneDir] }, { runtime });
     await buildSkillIndex({ catalog: 'bb-full', harness: 'codex', dirs: [fullDir] }, { runtime });
-    expect((await catalogStatus('bb-standalone', { runtime })).receipt.skill_count).toBe(137);
-    expect((await catalogStatus('bb-full', { runtime })).receipt.skill_count).toBe(182);
+    expect((await catalogStatus('bb-standalone', { runtime })).receipt.skill_count).toBe(138);
+    expect((await catalogStatus('bb-full', { runtime })).receipt.skill_count).toBe(183);
 
     const rows = fs
       .readFileSync(path.join(SKILL_DIR, 'routing-eval.jsonl'), 'utf8')

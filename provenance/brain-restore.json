@@ -1,0 +1,14 @@
+{
+  "$schema": "../docs/schemas/provenance.v1.schema.json",
+  "schema_version": 1,
+  "authored_by": "human+anthropic/claude-opus-5-6",
+  "updated_at": "2026-12-22",
+  "do_not_use_when": [
+    "Bring back an ordinary archived folder, project, or file, as in \"archived folder\", \"archived * folder\", \"restore my * folder\", \"restore the * folder\", or \"* folder from my archive\" (use restore-data instead).",
+    "Make or schedule a backup, or \"take a snapshot of my agent\" (use brain-backup instead).",
+    "Check backup readiness or \"rehearse\" a recovery while the agent's host still works (use brain-backup instead).",
+    "Restore missing brain note pages or change note storage settings (use brain-storage instead).",
+    "Ordinary hardware trouble with no agent to recover, such as \"battery died\".",
+    "Start the recovered agent, load live credentials, or turn schedules and outbound sends back on without the owner's explicit approval."
+  ]
+}
