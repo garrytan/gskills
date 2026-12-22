@@ -153,9 +153,13 @@ export function repoKind() {
 }
 
 export function resticError(stderr) {
-  const classes = [["restic not installed", /ENOENT/], ["wrong password", /wrong password|no key found/i], ["repository locked", /\block/i], ["repository not found", /does not exist|unable to open config|is there a repository/i], ["network", /connect|timeout|timed out|no such host|network|dial/i], ["access denied", /permission denied|access denied|forbidden|unauthori[sz]ed|\b403\b/i], ["out of space", /no space/i]];
+  const classes = [["restic not installed", /ENOENT/], ["wrong password", /wrong password|no key found/i], ["repository locked", /(already|repository) locked/i], ["repository not found", /does not exist|unable to open config|is there a repository/i], ["network", /connect|timeout|timed out|no such host|network|dial/i], ["access denied", /permission denied|access denied|forbidden|unauthori[sz]ed|\b403\b/i], ["out of space", /no space/i]];
   return (classes.find(([, re]) => re.test(stderr)) || ["other"])[0];
 }
+
+// The error class in brackets, with what to do about a lock. A killed restic leaves its lock behind; only the user can
+// know that no other backup, here or on another machine, still needs it.
+const cause = (stderr) => { const c = resticError(stderr); return "(" + c + ")" + (c === "repository locked" ? "; once no other backup is using this repository, from this or any other machine, run `restic unlock` and try again" : ""); };
 
 export function readManifestStrict(file = manifestPath()) {
   if (!existsSync(file)) return { items: [], invalidLines: [], missing: true, file };
@@ -232,7 +236,7 @@ async function backUp(p, opts, { run, now }) {
   writeFileSync(listFile, before.text, { mode: 0o600 });
   const limit = opts.limitUpload ? ["--limit-upload", String(opts.limitUpload)] : [];
   const backup = run("restic", ["backup", "--json", ...limit, "--tag", "gskills-archive", "--tag", "id=" + p.id, p.path, listFile]);
-  if (backup.code !== 0) return { ok: false, id: p.id, error: "restic backup failed (" + resticError(backup.stderr) + "); nothing was removed" };
+  if (backup.code !== 0) return { ok: false, id: p.id, error: "restic backup failed " + cause(backup.stderr) + "; nothing was removed" };
   const summary = backup.stdout.split("\n").map((l) => { try { return JSON.parse(l); } catch { return null; } }).find((o) => o && o.message_type === "summary");
   const snapshot = summary?.snapshot_id;
   if (typeof snapshot !== "string" || !SNAPSHOT_ID.test(snapshot)) return { ok: false, id: p.id, error: "restic did not report a usable snapshot id, so the new backup was not tested and no older one was tried; nothing was removed" };
@@ -250,10 +254,10 @@ export async function verify({ snapshot, path, listFile, want, stageDir, bytes =
   const free = freeBytesAt(base);
   if (free !== null && bytes > 0 && free < bytes) return { ok: false, error: "not enough free disk space in staging directory " + base + " (" + free + " bytes free, need at least " + bytes + "); pass --stage-dir or set GSKILLS_ARCHIVE_STAGE_DIR to a larger volume" };
   const check = run("restic", ["check"]);
-  if (check.code !== 0) return { ok: false, error: "restic check failed (" + resticError(check.stderr) + ")" };
+  if (check.code !== 0) return { ok: false, error: "restic check failed " + cause(check.stderr) };
   const restore = run === sh ? undefined : (id, target) => run("restic", ["restore", id, "--target", target]);
   return withTestRestore({ base, registry: testRestoreRecords(), snapshot, restore }, async (r, stage) => {
-    if (r.code !== 0) return { ok: false, error: "test restore failed (" + resticError(r.stderr) + ")" };
+    if (r.code !== 0) return { ok: false, error: "test restore failed " + cause(r.stderr) };
     const listing = join(stage, listFile);
     if (!existsSync(listing) || readFileSync(listing, "utf8") !== want.text) return { ok: false, error: "the restored listing differs from the one taken at backup" };
     const got = existsSync(join(stage, path)) ? await tree(join(stage, path)) : null;
@@ -280,7 +284,7 @@ export async function remove({ id, protect = [], stageDir }, { run = sh, now = (
   const snaps = run("restic", ["snapshots", rec.snapshot, "--json"]);
   let kept = false;
   try { kept = JSON.parse(snaps.stdout).some((s) => (s.id === rec.snapshot || s.short_id === rec.snapshot) && (s.paths || []).includes(rec.path)); } catch {}
-  if (snaps.code !== 0 || !kept) return { ok: false, id, error: "can't confirm snapshot " + rec.snapshot + " is still in the repository" + (snaps.code ? " (" + resticError(snaps.stderr) + ")" : "") + "; the local copy stays" };
+  if (snaps.code !== 0 || !kept) return { ok: false, id, error: "can't confirm snapshot " + rec.snapshot + " is still in the repository" + (snaps.code ? " " + cause(snaps.stderr) : "") + "; the local copy stays" };
   const git = gitWork(rec.path, run);
   if (git.length) return { ok: false, id, git_with_unsaved_work: git, error: "a git repository inside has uncommitted, unpushed, or unknown work; push it, resolve it, or make a git bundle stored outside the folder first" };
   if (!existsSync(rec.listing)) return { ok: false, id, error: "the listing taken at archive time is missing; the local copy stays" };
