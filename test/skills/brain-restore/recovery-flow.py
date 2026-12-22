@@ -126,7 +126,7 @@ def scenario(fault: str, blocks: list[str]) -> dict:
         env["PATH"] = f"{bin_dir}{os.pathsep}{env['PATH']}"
 
         def run_block(block: str) -> subprocess.CompletedProcess:
-            script = block.replace("<this-skill-dir>", str(SKILL_DIR)).replace("<exact-id>", RECORD_ID).replace("<empty-parent-dir>", str(parent))
+            script = re.sub(r"(?<![\w/.-])skills/", f"{SKILL_DIR.parent}/", block).replace("<exact-id>", RECORD_ID).replace("<empty-parent-dir>", str(parent))
             need(not re.search(r"<[a-z-]+>", script), "unfilled placeholder in a documented command: " + script)
             return subprocess.run(["bash", "-e", "-c", script], env=env, cwd=cwd, text=True, capture_output=True, timeout=180, check=False)
 

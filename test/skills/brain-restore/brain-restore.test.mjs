@@ -7,6 +7,7 @@ import { extractHeadings } from '../../../lib/compose-check.mjs';
 import { parseCredentialRequirements } from '../../../lib/core/credentials.js';
 import { buildSkillIndex, resolveSkills } from '../../../lib/core/resolver.js';
 import { extractFrontmatter } from '../../../lib/core/yaml.js';
+import { renderSkillTreeForGrokBot } from '../../../lib/install/grok-bot.mjs';
 import { readAndValidateProvenanceFile } from '../../../tools/provenance/lib.mjs';
 import { tempDir, testDir } from '../../install/helpers.mjs';
 
@@ -24,8 +25,8 @@ const intents = (skill) => rows.filter((r) => r.expected_skill === skill).map((r
 describe('skills/brain-restore: one recovery procedure, owned by brain-backup', () => {
   test('is a text-only entry point that ships no second engine', () => {
     expect(fs.readdirSync(SKILL_DIR).sort()).toEqual(['SKILL.md', 'routing-eval.jsonl']);
-    expect(skillText).toContain('<this-skill-dir>/../brain-backup/scripts/drill.py');
-    expect(skillText).toContain('<this-skill-dir>/../restore-data/scripts/restore.mjs');
+    expect(skillText).toContain('python3 skills/brain-backup/scripts/drill.py');
+    expect(skillText).toContain('R=skills/restore-data/scripts/restore.mjs');
     const fences = [...skillText.matchAll(/^```bash\n([\s\S]*?)^```/gm)].map((m) => m[1]).join('\n');
     expect(fences).not.toMatch(/archive\.mjs|restic\s+(backup|init|forget|prune)|crontab|systemctl/);
   });
@@ -58,6 +59,22 @@ describe('skills/brain-restore: one recovery procedure, owned by brain-backup', 
     expect(backupText.slice(capture, restore)).toContain('git rev-parse HEAD > "$STAGE/workspace.head"');
     expect(backupText.slice(restore)).toContain('recorded HEAD SHA in `workspace.head`');
     expect(read('skills/brain-backup/scripts/drill.py')).toContain('recovered_dir / "workspace.head"');
+  });
+
+  test('a Grok Bot workflow, which holds no scripts, gets full paths to both sibling scripts', () => {
+    const app = testDir('br-grok-bot');
+    const installed = path.join(app, 'skills');
+    for (const slug of ['brain-restore', 'brain-backup', 'restore-data']) fs.cpSync(path.join(SKILLS, slug), path.join(installed, slug), { recursive: true });
+    const paths = { app, skills: installed, lib: path.join(app, 'lib'), config: path.join(app, 'config') };
+    const rendered = renderSkillTreeForGrokBot('brain-restore', { paths });
+    expect(rendered.ok, JSON.stringify(rendered)).toBe(true);
+    const text = rendered.files['SKILL.md'].content.toString('utf8');
+    const drill = path.join(installed, 'brain-backup/scripts/drill.py');
+    const restore = path.join(installed, 'restore-data/scripts/restore.mjs');
+    for (const script of [drill, restore]) expect(fs.existsSync(script)).toBe(true);
+    expect(text).toContain('python3 ' + drill);
+    expect(text).toContain('R=' + restore);
+    expect(text).not.toMatch(/<this-skill-dir>\/\S*scripts\//);
   });
 
   test('is registered once, standalone, in self-host', () => {

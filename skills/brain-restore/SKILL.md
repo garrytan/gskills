@@ -64,10 +64,10 @@ If a piece can't be found, say what that means and stop:
 
 ## 2. Check the new machine
 
-Install `restic`, Node.js, Git, and Python 3, then run the drill:
+Install `restic`, Node.js, Git, and Python 3, then run the drill. In the commands below, `skills/` means the folder that holds this skill's own folder; write out its full path unless you are already beside it.
 
 ```bash
-python3 <this-skill-dir>/../brain-backup/scripts/drill.py
+python3 skills/brain-backup/scripts/drill.py
 ```
 
 Require `"ok": true`. The drill makes and deletes its own synthetic data in a temporary folder and ignores your `RESTIC_*` settings, so it never opens the real repository.
@@ -77,7 +77,7 @@ Require `"ok": true`. The drill makes and deletes its own synthetic data in a te
 Follow `brain-backup` section 4 in order. Put the kit's `manifest.jsonl` where section 4 says; if this machine already has one there, leave it alone and point `GSKILLS_ARCHIVE_MANIFEST` at the kit's copy. Preview, then run:
 
 ```bash
-R=<this-skill-dir>/../restore-data/scripts/restore.mjs
+R=skills/restore-data/scripts/restore.mjs
 node "$R" --id <exact-id> --to <empty-parent-dir>          # preview, changes nothing
 node "$R" --id <exact-id> --to <empty-parent-dir> --run
 ```

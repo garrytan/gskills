@@ -4784,3 +4784,17 @@ Evaluated only on `--half dev` with the pinned GBrain and gstack installations b
 On the clean commit containing this amendment, run both `--counted --engine core` installations on unchanged `@gskills/core@1.2.0+r4` (`engine_sha256` `ee78afd1acd8a0434851731c466be2f9941739cc4f73753d2e4d958c91d953ec`) paired against `--previous bench/results/brain-backup-v4-r2` and `--previous bench/results/brain-backup-v4-r2-all-sets`, with pinned `gbrain@54bee78af91a/skills` (subtree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`) and pinned installed `gstack` `50cc296700977b64c8c37ac0dbcb7e6250d1f302` (65 Claude / 62 Codex skills), `--gskills skills`, unchanged `coverage/gbrain-skills.json`, all 3,008 rows, all four standard setups, `--parity 40`, `--replay`, and no model router (`$0` API spend). Archive `brain-restore-v4` and `brain-restore-v4-all-sets` (`--sets all`) under `bench/results/`.
 
 Require both 3-point wave gates (exit code `0` or `3`; report release bars separately), `40/40` canonical `scoreRow` parity (`0` mismatches, `0` errors) across all 12 setup tables, both receipts qualified, exit `0` from `bun bench/gate.ts bench/results/brain-restore-v4 --sets-dir bench/results/brain-restore-v4-all-sets` with all 16 cells passing against the unchanged `v4-gate-bridge-53` baseline (`<= 1.00`-point cumulative carry limit), and exit `0` from `bun bench/recount.ts`. Preserve the measured commit and update `test/bench/recount.test.ts` (`2,894` -> `2,906`) after archiving. If a cell fails, keep the failed run, and write a new amendment before changing any measured file.
+
+
+## Amendment 238 (2026-12-22): Give brain-restore script paths that every harness can resolve
+
+Counted runs `brain-restore-v4` and `brain-restore-v4-all-sets` (measured at commit `f360b115d705fc0ceb5461da0d743ea05a648d27`, Amendment 237) passed `16/16` change-gate cells with `40/40` parity. Code review then found that both commands in `skills/brain-restore/SKILL.md` used `<this-skill-dir>/../<sibling>/scripts/...`. The Grok Bot installer copies a skill's text without its `scripts/` folder and rewrites only the path forms it knows, and that form isn't one of them, so the drill and restore commands pointed at files that don't exist there.
+
+1. `skills/brain-restore/SKILL.md`: the two commands now use `skills/brain-backup/scripts/drill.py` and `skills/restore-data/scripts/restore.mjs`, the form other skills already use and the Grok Bot installer rewrites to full paths. One sentence explains what `skills/` means elsewhere.
+2. `test/skills/brain-restore/`: `recovery-flow.py` resolves the new form, and a new test renders the skill for Grok Bot and checks that both commands name existing files.
+
+The frontmatter (description, triggers, `composes`) and every other counted input are unchanged from Amendment 237. No held-out row was opened to write this amendment.
+
+### Counted runs and decision rule
+
+On the clean commit containing this amendment, keep `brain-restore-v4`, `brain-restore-v4-all-sets`, and all earlier runs, and repeat both Amendment 237 counted runs with the same command options, pinned inputs, and `$0` API spend, still paired against `brain-backup-v4-r2` and `brain-backup-v4-r2-all-sets`. Archive them as `brain-restore-v4-r2` and `brain-restore-v4-r2-all-sets`. The Amendment 237 pass conditions apply unchanged. Update `test/bench/recount.test.ts` (`2,906` -> `2,918`) after archiving. If a cell fails, keep the failed run, and write a new amendment before changing any measured file.
