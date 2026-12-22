@@ -12,8 +12,8 @@ const PREREG = join(import.meta.dir, '..', '..', 'bench', 'PREREG.md');
 const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 const V1 = { bytes: 8613, sha256: '57cb19c12bb16436bfbdd7647d87ff1201f34551a7ca62684afcbdfca48f371f' };
 const A88 = { bytes: 364738, sha256: 'c8f31dd086755e3133dd18a8d6d8306e707fdf398054e01d92a1bc96b5688177' };
-const A247 = { bytes: 1103123, sha256: 'b7c994152514d48a21d75686ff6b618dec605d43681261c5e807e66c8832d7db' };
-const CURRENT = 'c51602e91382fd475a30706c93792658e2cae80fcd33ddf896cf5e1f93893be6';
+const A251 = { bytes: 1110696, sha256: 'adad0a2fd7cb7eb7537763e1df0322f4b0fd923b07c86334a19b92302d946934' };
+const CURRENT = 'db955eda33ae5350d8c0e6b34b1ead97ce122800775eb9c8b835e24acb51a7b9';
 
 describe('the preregistration file', () => {
   test('keeps version 1 intact at the top', () => {
@@ -22,8 +22,8 @@ describe('the preregistration file', () => {
   test('keeps frozen Amendment 88 history intact before Amendment 89', () => {
     expect(sha(readFileSync(PREREG).subarray(0, A88.bytes))).toBe(A88.sha256);
   });
-  test('keeps everything through Amendment 247 intact before Amendment 250', () => {
-    expect(sha(readFileSync(PREREG).subarray(0, A247.bytes))).toBe(A247.sha256);
+  test('keeps everything through Amendment 251 intact before Amendment 250', () => {
+    expect(sha(readFileSync(PREREG).subarray(0, A251.bytes))).toBe(A251.sha256);
   });
   test('is the reviewed version; a change needs a dated amendment and a new hash here', () => {
     expect(sha(readFileSync(PREREG))).toBe(CURRENT);

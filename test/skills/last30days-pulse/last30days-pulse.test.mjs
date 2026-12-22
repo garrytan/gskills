@@ -97,6 +97,24 @@ describe("last30days-pulse", () => {
     expect(r.clusters.some((c) => c.cross_source_count >= 3)).toBe(true);
   });
 
+  test("configured keys alone never opt a topic into additional services", async () => {
+    const requests = [];
+    const record = async (url) => {
+      requests.push(new URL(url).hostname);
+      return Response.json({ hits: [] });
+    };
+    const report = await runPulse({
+      topic: "sample topic",
+      env: {
+        EXA_API_KEY: "fixture", X_BEARER_TOKEN: "fixture", YOUTUBE_API_KEY: "fixture",
+        PERPLEXITY_API_KEY: "fixture", REDDIT_CLIENT_ID: "fixture", REDDIT_CLIENT_SECRET: "fixture",
+      },
+      lookup: publicLookup, fetchImpl: record, postImpl: record, sleep: noopSleep,
+    });
+    expect(Object.keys(report.coverage.by_source).sort()).toEqual(["arxiv", "bluesky", "devto", "github", "hn"]);
+    expect(requests.sort()).toEqual(["api.github.com", "dev.to", "export.arxiv.org", "hn.algolia.com", "public.api.bsky.app"]);
+  });
+
   test("mocks official public & keyed adapters (HN, GitHub, Bluesky, arXiv, Dev.to, Reddit, RSS, Exa, X, YouTube, Perplexity) + 429 retry", async () => {
     let hnCalls = 0;
     const fetchImpl = async (url) => {
@@ -213,6 +231,7 @@ describe("last30days-pulse", () => {
       now: "2026-12-07T00:00:00Z",
       days: 30,
       rssUrls: ["https://feed.example.com/rss.xml"],
+      sources: ["hn", "github", "bluesky", "arxiv", "devto", "reddit", "rss", "exa", "x", "youtube", "perplexity"],
       env,
       lookup: publicLookup,
       fetchImpl,
