@@ -29,57 +29,34 @@ tools:
   - read
 mutating: true
 proactive: on-request
-env:
-  - GSKILLS_HOME
-  - GSKILLS_ARCHIVE_MANIFEST
-  - GSKILLS_ARCHIVE_PROTECT
-  - RESTIC_REPOSITORY
-  - RESTIC_REPOSITORY_FILE
-  - RESTIC_PASSWORD_FILE
-  - RESTIC_PASSWORD
-  - RESTIC_PASSWORD_COMMAND
-  - RESTIC_CACHE_DIR
-  - AWS_SHARED_CREDENTIALS_FILE
-  - GOOGLE_APPLICATION_CREDENTIALS
-  - GSKILLS_ARCHIVE_STAGE_DIR
+env: [GSKILLS_HOME, GSKILLS_ARCHIVE_MANIFEST, GSKILLS_ARCHIVE_PROTECT, RESTIC_REPOSITORY, RESTIC_REPOSITORY_FILE, RESTIC_PASSWORD_FILE, RESTIC_PASSWORD, RESTIC_PASSWORD_COMMAND, RESTIC_CACHE_DIR, AWS_SHARED_CREDENTIALS_FILE, GOOGLE_APPLICATION_CREDENTIALS, GSKILLS_ARCHIVE_STAGE_DIR]
 credentials:
   - provider: restic
     kind: api_key
-    scopes:
-      - backup:rw
+    scopes: [backup:rw]
     mutating: true
     offline_capable: false
     via: direct
-    env_fallback:
-      - RESTIC_PASSWORD_FILE
-      - RESTIC_PASSWORD
-      - RESTIC_PASSWORD_COMMAND
+    env_fallback: [RESTIC_PASSWORD_FILE, RESTIC_PASSWORD, RESTIC_PASSWORD_COMMAND]
   - provider: aws_s3_access_key
     kind: api_key
-    scopes:
-      - storage:rw
+    scopes: [storage:rw]
     mutating: true
     offline_capable: false
     optional: true
     via: direct
-    env_fallback:
-      - AWS_SHARED_CREDENTIALS_FILE
-      - AWS_ACCESS_KEY_ID
+    env_fallback: [AWS_SHARED_CREDENTIALS_FILE, AWS_ACCESS_KEY_ID]
   - provider: aws_s3_secret_key
     kind: api_key
-    scopes:
-      - storage:rw
+    scopes: [storage:rw]
     mutating: true
     offline_capable: false
     optional: true
     via: direct
-    env_fallback:
-      - AWS_SHARED_CREDENTIALS_FILE
-      - AWS_SECRET_ACCESS_KEY
+    env_fallback: [AWS_SHARED_CREDENTIALS_FILE, AWS_SECRET_ACCESS_KEY]
   - provider: gcs
     kind: api_key
-    scopes:
-      - storage:rw
+    scopes: [storage:rw]
     mutating: true
     offline_capable: false
     optional: true
@@ -87,8 +64,7 @@ credentials:
     env_fallback: GOOGLE_APPLICATION_CREDENTIALS
   - provider: backblaze_b2_id
     kind: api_key
-    scopes:
-      - storage:rw
+    scopes: [storage:rw]
     mutating: true
     offline_capable: false
     optional: true
@@ -96,8 +72,7 @@ credentials:
     env_fallback: B2_ACCOUNT_ID
   - provider: backblaze_b2_key
     kind: api_key
-    scopes:
-      - storage:rw
+    scopes: [storage:rw]
     mutating: true
     offline_capable: false
     optional: true
@@ -161,11 +136,15 @@ node $A --list                                                            # what
    files and folders including the top one, one JSON record per line), backs the item and the listing up as one restic snapshot tagged
    `gskills-archive` and `id=<id>`, and hashes the source again. If
    anything changed during the backup it stops. Then it runs `restic
-   check`, restores the whole snapshot into a fresh staging folder under
-   `$GSKILLS_HOME/archive/` (`~/.gskills` unless `GSKILLS_HOME` is set), and
-   compares every restored entry with the listing.
+   check`, restores the whole new snapshot (never an older one) into a private
+   staging folder under `$GSKILLS_HOME/archive/` (`~/.gskills` unless
+   `GSKILLS_HOME` is set), and compares every restored entry with the listing.
    This full test restore downloads the whole archive once and needs that
-   much free space for a moment; the staging folder is deleted afterwards.
+   much free space for a moment. The staging folder is deleted afterwards,
+   also after an error, Ctrl-C or a hard kill of the script. Power loss, or
+   a kill of the whole service, leaves the user's files in it until the next
+   `--run` on this machine. A killed container's folder is only listed in
+   `leftovers_kept`: the user deletes it once that container is gone.
    The record goes into `$GSKILLS_HOME/archive/manifest.jsonl`. `--run` never
    deletes anything, and any failure leaves the local copy untouched and an
    unverified record, which `--list` marks `"unverified": true`; run it
@@ -220,5 +199,4 @@ Bring it back: restore-data, "<alias>"
 ## Hardening notes
 
 - **Added flags and env:** `--stage-dir <path>` (or `GSKILLS_ARCHIVE_STAGE_DIR`) selects the verification restore staging folder; staging must never overlap the source path, the target repository, or any protected path.
-- **Refusal and safety guards:** `scripts/archive.mjs` rejects symlinks or realpath escapes into protected system or credential folders, checks free disk space before full test restore, verifies every entry (mode bits, symlinks, checksums, and manifest JSONL append) before reporting proof, and never deletes the source without a separate explicit user confirmation after proof succeeds.
 - **Recovery:** If a test restore fails partway, leave the local source untouched, remove only the temporary staging folder, and report the failing entry and restic exit code.

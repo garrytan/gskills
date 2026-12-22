@@ -7,7 +7,7 @@ triggers:
   - "backup my agent brain"
   - "back up everything my agent knows"
   - "make a full backup of the assistant"
-  - "back up the bot"
+  - "back up the assistant or bot"
   - "schedule a nightly agent backup"
   - "when was my agent last backed up"
   - "check that my agent's recovery kit is complete"
@@ -24,6 +24,7 @@ anti_triggers:
   - "my agent back from"
   - "restore * assistant from backup"
   - "restore * bot from backup"
+  - "visual snapshot"
 composes:
   - skill: archive-data
     mode: required
@@ -88,7 +89,7 @@ credentials:
 
 # Agent brain backup and cold-restore verification
 
-Back up a self-hosted AI agent brain (Git repos plus diffs and untracked drafts, SQLite/PostgreSQL memory DBs, attachments, version pins, schedules, queues, and delivery dedup ledgers) into encrypted `restic` via `archive-data`, then prove it survives a cold restore onto a fresh host via `restore-data`.
+Back up a self-hosted AI agent brain (Git repos, memory databases, attachments, version pins, schedules, and queues) into encrypted `restic` via `archive-data`. When the owner asks, prove it survives on a fresh host via `restore-data` with the original offline.
 
 Keep host paths, bucket URLs, schedules, and runbooks private in operator config.
 
@@ -96,6 +97,7 @@ Already lost the machine? Use `brain-restore`; it runs sections 4 and 5 without 
 
 ## Hard invariants
 
+- **Never test on an existing backup:** restore one only when the owner asks for that. A request to set one up doesn't count.
 - **Never mutate live state to hold queues:** apply the hold transform strictly inside private `0700` staging.
 - **Never pass `--remove` to `archive-data`:** brain snapshots are additive.
 - **Never substitute `latest`:** record and restore by exact normalized `id` and hex `snapshot` from `archive.mjs` JSON stdout.
@@ -106,8 +108,8 @@ Already lost the machine? Use `brain-restore`; it runs sections 4 and 5 without 
 
 Stage outside protected paths (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.gskills`, `/`, `$HOME`): `STAGE="$(mktemp -d /var/tmp/brain-stage-XXXXXX)" && chmod 0700 "$STAGE"`.
 
-1. **Git:** `git bundle create "$STAGE/workspace.bundle" --all`, `git diff --binary --cached > "$STAGE/workspace.staged.patch"` (HEAD -> index), `git diff --binary > "$STAGE/workspace.unstaged.patch"` (index -> worktree, including partially-staged files), untracked non-secret files via `git ls-files --others --exclude-standard -z` (also covering `git rm --cached` files), HEAD SHA via `git rev-parse HEAD > "$STAGE/workspace.head"`, and token-free remotes.
-2. **SQLite (WAL-safe `DELETE` mode):** prefer `sqlite3 "$LIVE_DB" "VACUUM INTO '$STAGE/memory.db';"` (header `(1, 1)`, zero sidecars). If using online backup (`.backup` / `src.backup(dst)`), it preserves WAL header `(2, 2)` (fails `?mode=ro` in read-only dirs and creates sidecars), so immediately run `PRAGMA journal_mode=DELETE;` on the staged destination connection before closing and verify `PRAGMA integrity_check;` returns `ok`.
+1. **Git:** `git bundle create "$STAGE/workspace.bundle" --all`, `git diff --binary --cached > "$STAGE/workspace.staged.patch"` (HEAD -> index), `git diff --binary > "$STAGE/workspace.unstaged.patch"` (index -> worktree, including partially-staged files), untracked non-secret files via `git ls-files --others --exclude-standard -z`, HEAD SHA via `git rev-parse HEAD > "$STAGE/workspace.head"`, and token-free remotes.
+2. **SQLite (WAL-safe `DELETE` mode):** prefer `sqlite3 "$LIVE_DB" "VACUUM INTO '$STAGE/memory.db';"` (header `(1, 1)`, zero sidecars). An online backup (`.backup` / `src.backup(dst)`) keeps WAL header `(2, 2)`, which fails `?mode=ro` in read-only dirs, so run `PRAGMA journal_mode=DELETE;` on the staged copy before closing it. Verify `PRAGMA integrity_check;` returns `ok`.
 3. **PostgreSQL:** `pg_dump --format=custom --file="$STAGE/brain.dump"` and verify via `pg_restore --list`.
 4. **Attachments & manifest:** copy blobs to `"$STAGE/attachments/"`, write `bundle-manifest.json` (paths, SHA-256s, version pins); exclude live secrets.
 5. **Staging-only hold transform:** set staged queue config to `status: "held"` and `schedules_enabled: false`, preserving `sent_ids`.
@@ -129,7 +131,7 @@ Require JSON `ok === true` and `verified === true`; copy top-level `id`, hex `sn
 
 ## 4. Cold-restore verification (original offline)
 
-On a fresh home with the original offline, place `manifest.jsonl` under `$GSKILLS_HOME/archive/manifest.jsonl` (exact hex `snapshot`, never `latest`), set `RESTIC_REPOSITORY` and `RESTIC_PASSWORD_FILE`, and restore into an empty parent dir:
+Do this on real data only when the owner asks. On a fresh home with the original offline, place `manifest.jsonl` under `$GSKILLS_HOME/archive/manifest.jsonl` (exact hex `snapshot`, never `latest`), set `RESTIC_REPOSITORY` and `RESTIC_PASSWORD_FILE`, and restore into an empty parent dir:
 
 ```bash
 node <restore-data>/scripts/restore.mjs --id <exact-id> --to <empty-parent-dir> --run
@@ -144,12 +146,20 @@ Require JSON `ok === true` and `status !== "restored-unrecorded"`. Before readin
 
 Cutover requires explicit operator approval: (1) fence/power off old host, (2) reconcile intervening events, (3) rebind live credentials, (4) re-enable schedules and queues.
 
+## Check the setup safely
+
+Test your setup by default, using only made-up data or a check that restores nothing:
+
+- **Drill:** run the one below. It uses its own temporary data and repository.
+- **Scripts and commands you write:** use made-up files, with `HOME`, `GSKILLS_HOME`, `RESTIC_REPOSITORY`, and `RESTIC_PASSWORD_FILE` set to temporary paths. Restore only the id that test made. Never pass an id or snapshot already in the owner's repository or manifest, not even to see why a check failed.
+- **Owner's repository:** use `restic snapshots`, `restic check`, or `archive.mjs --list`.
+
+`archive.mjs --run` already test-restores the snapshot it just made.
+
 ## Executable cold-restore drill
 
-Run `python3 skills/brain-backup/scripts/drill.py` to verify the offline synthetic chain (SQLite, Git, attachments, staging hold, 5 Tier A refusal controls such as a missing `restic` pack, and 8 Tier B verifier controls such as SQLite corruption, privacy leaks, and symlink escape). It certifies the synthetic drill, not host-specific capture scripts; rehearse once with your private operator config. Errors exit `2` (preflight) or `1` (runtime/control) with human + redacted JSON on `stderr`.
+Run `python3 skills/brain-backup/scripts/drill.py`. It checks the synthetic chain offline, not host-specific capture scripts.
 
 ## Where it stops
 
-- `brain-export`: Markdown note exports, not full host DR.
-- `archive-data` / `restore-data`: single ordinary folders.
-- `brain-storage`: note storage backend config.
+- `brain-export`: Markdown notes. `archive-data` / `restore-data`: ordinary folders.

@@ -53,7 +53,7 @@ describe("archive-data", () => {
   test("archives and proves it with a full test restore, keeping the local copy", async () => {
     const { run, calls } = fakeRestic();
     const r = await archive({ path: shed, id: "shed", title: "Shed", aliases: ["old shed"], run: true }, { run });
-    expect(r).toMatchObject({ ok: true, verified: true, removed: false, snapshot: "snap1", repository: "local" });
+    expect(r).toMatchObject({ ok: true, verified: true, removed: false, snapshot: "c0ffee01", repository: "local" });
     expect(calls.find((c) => c[1] === "restore")).not.toContain("--include");
     expect(existsSync(join(shed, "a.txt"))).toBe(true);
     expect(readManifest()[0]).toMatchObject({ id: "shed", title: "Shed", aliases: ["old shed"], verified: true });
@@ -73,7 +73,7 @@ describe("archive-data", () => {
     await archive({ path: shed, id: "shed", run: true }, { run: fake.run });
     const r = await remove({ id: "shed" }, { run: fake.run });
     expect(r).toMatchObject({ ok: true, removed: true });
-    expect(fake.calls).toContainEqual(["restic", "snapshots", "snap1", "--json"]);
+    expect(fake.calls).toContainEqual(["restic", "snapshots", "c0ffee01", "--json"]);
     expect(existsSync(shed)).toBe(false);
     expect(readManifest()[0].removed).toBe(true);
   });
@@ -81,7 +81,7 @@ describe("archive-data", () => {
   test("--remove keeps the local copy when the snapshot is gone from the repository", async () => {
     const fake = fakeRestic();
     await archive({ path: shed, id: "shed", run: true }, { run: fake.run });
-    fake.snaps.delete("snap1");
+    fake.snaps.delete("c0ffee01");
     const r = await remove({ id: "shed" }, { run: fake.run });
     expect(r.ok).toBe(false);
     expect(r.error).toContain("snapshot");
@@ -259,7 +259,7 @@ describe("archive-data", () => {
   test("--remove proves the archive again with a full test restore before deleting", async () => {
     const fake = fakeRestic();
     await archive({ path: shed, id: "shed", run: true }, { run: fake.run });
-    fake.snaps.get("snap1").entries.delete(join(realpathSync(shed), "sub", "b.bin"));
+    fake.snaps.get("c0ffee01").entries.delete(join(realpathSync(shed), "sub", "b.bin"));
     const r = await remove({ id: "shed" }, { run: fake.run });
     expect(r.error).toContain("full test restore");
     expect(existsSync(join(shed, "sub", "b.bin"))).toBe(true);

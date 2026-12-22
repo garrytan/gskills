@@ -24,7 +24,7 @@ export function fakeRestic({ corrupt = null, failBackup = false, keepModes = tru
       const paths = rest.filter((a, i) => !a.startsWith("--") && !["--tag", "--limit-upload"].includes(rest[i - 1]));
       const entries = new Map();
       for (const p of paths) collect(p, entries);
-      const id = "snap" + (snaps.size + 1);
+      const id = "c0ffee" + String(snaps.size + 1).padStart(2, "0");
       snaps.set(id, { paths, entries });
       return { code: 0, stdout: JSON.stringify({ message_type: "status" }) + "\n" + JSON.stringify({ message_type: "summary", snapshot_id: id }), stderr: "" };
     }

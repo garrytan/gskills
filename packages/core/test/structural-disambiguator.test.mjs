@@ -509,6 +509,10 @@ test('structural disambiguator: pickApplicabilityEnv allowlist, handle cache iso
     }
 
     // Worker stays default-OFF when unset and propagates GSKILLS_STRUCTURAL_DISAMBIGUATOR=on across env isolation boundary
+    for (const worker of [workerDefault, workerOptIn]) {
+      const ready = await worker.selfTest(q, { deadlineMs: 2000 });
+      assert.equal(ready.ok, true);
+    }
     const wDef = await workerDefault.resolve({ message: q, harness: 'openclaw', session_id: 'w-def' });
     const wOn = await workerOptIn.resolve({ message: q, harness: 'openclaw', session_id: 'w-on' });
     assert.equal(wDef.failedOpen, false);
