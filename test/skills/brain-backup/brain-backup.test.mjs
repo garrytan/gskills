@@ -91,6 +91,53 @@ describe('skills/brain-backup: contract, credentials, provenance, drill, CAP6 er
     expect(skillText).toMatch(/private.*operator/i);
   });
 
+  test('setup checks itself without touching an existing backup, and a real restore needs the owner to ask', () => {
+    const section = (heading) => {
+      const at = skillText.indexOf('\n## ' + heading);
+      expect(at, heading).toBeGreaterThan(-1);
+      const end = skillText.indexOf('\n## ', at + 1);
+      return skillText.slice(at, end === -1 ? undefined : end);
+    };
+    expect(section('Hard invariants')).toContain("- **Never test on an existing backup:** restore one only when the owner asks for that. A request to set one up doesn't count.");
+
+    const checks = section('Check the setup safely');
+    expect(checks).toContain('Test your setup by default, using only made-up data or a check that restores nothing:');
+    expect(checks).toContain('- **Drill:** run the one below.');
+    expect(checks).toContain('- **Scripts and commands you write:** use made-up files, with `HOME`, `GSKILLS_HOME`, `RESTIC_REPOSITORY`, and `RESTIC_PASSWORD_FILE` set to temporary paths. Restore only the id that test made.');
+    expect(checks).toContain("Never pass an id or snapshot already in the owner's repository or manifest, not even to see why a check failed.");
+    expect(checks).toContain("- **Owner's repository:** use `restic snapshots`, `restic check`, or `archive.mjs --list`.");
+    expect(checks).not.toMatch(/restore\.mjs|restic restore/);
+
+    const restore = section('4. Cold-restore verification (original offline)');
+    const gate = restore.indexOf('Do this on real data only when the owner asks.');
+    expect(gate).toBeGreaterThan(-1);
+    expect(gate).toBeLessThan(restore.indexOf('restore.mjs'));
+    expect(section('Executable cold-restore drill')).not.toMatch(/rehearse|operator config/i);
+  });
+
+  test('the checks it names for setup never restore from the owner repository', () => {
+    const dir = testDir('bb-owner-repo');
+    const log = path.join(dir, 'calls.log');
+    const ownerRepo = path.join(dir, 'owner-repo');
+    const gskillsHome = path.join(dir, 'gskills-home');
+    fs.mkdirSync(path.join(gskillsHome, 'archive'), { recursive: true });
+    fs.writeFileSync(path.join(gskillsHome, 'archive', 'manifest.jsonl'), JSON.stringify({ id: 'owner-brain-20260101', title: 'Synthetic brain', path: '/nonexistent/brain', snapshot: 'abcdef12', verified: true, bytes: 1 }) + '\n');
+    fs.writeFileSync(path.join(dir, 'restic'), `#!/bin/sh\nprintf '%s %s\\n' "$RESTIC_REPOSITORY" "$*" >> '${log}'\nexec '${SHIM_MJS}' "$@"\n`, { mode: 0o755 });
+    const env = { ...process.env, PATH: dir + path.delimiter + process.env.PATH, GSKILLS_HOME: gskillsHome, RESTIC_REPOSITORY: ownerRepo, RESTIC_PASSWORD: 'synthetic-only' };
+
+    const list = spawnSync('node', [path.join(REPO, 'skills/archive-data/scripts/archive.mjs'), '--list'], { encoding: 'utf8', env, timeout: 30_000 });
+    expect(list.status, list.stderr).toBe(0);
+    expect(list.stdout).toContain('owner-brain-20260101');
+    expect(fs.existsSync(log)).toBe(false);
+
+    const drill = spawnSync('python3', [DRILL_PY], { cwd: REPO, encoding: 'utf8', env, timeout: 60_000 });
+    expect(drill.status, drill.stderr).toBe(0);
+    const calls = fs.readFileSync(log, 'utf8').trim().split('\n');
+    expect(calls.some((c) => / restore /.test(c))).toBe(true);
+    expect(calls.filter((c) => c.startsWith(ownerRepo) || c.includes('abcdef12'))).toEqual([]);
+    expect(fs.existsSync(ownerRepo)).toBe(false);
+  });
+
   test('4. scripts/drill.py passes end-to-end offline against cli-restic-shim.mjs with all 5 Tier A and 8 Tier B controls', () => {
     const binDir = testDir('bb-shim-bin');
     const resticBin = path.join(binDir, 'restic');
