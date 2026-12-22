@@ -236,7 +236,7 @@ Every install writes a journal to `~/.gskills/install-journal.json` before it ch
 
 ## gskills_bun_missing
 
-Bun is not installed, or the copy that was found does not start. gskills and GBrain both run on Bun, and `install.mjs` looks for it on PATH and in `~/.bun/bin` before it changes anything. Fix: `curl -fsSL https://bun.sh/install | bash`, open a new terminal, and run the installer again. If an earlier install stopped part way with `GSKILLS_HOOKS_FAILED` because Bun was missing, install Bun, update your gskills checkout, and run `install.mjs --resume`. Then run `install.mjs` once more to pick up any skills the update changed.
+Bun is not installed, or the copy that was found does not start. gskills and GBrain both run on Bun, and `install.mjs` looks for it on PATH and in `~/.bun/bin` before it changes anything. Fix: `curl -fsSL https://bun.sh/install | bash`, open a new terminal, and run the installer again. If an earlier install stopped part way with `GSKILLS_HOOKS_FAILED` because Bun was missing, `--resume` cannot finish it. Update your gskills checkout, run `node install.mjs --rollback`, install Bun, and run the installer again.
 
 ## gskills_gbrain_missing
 
@@ -391,7 +391,7 @@ A skill-index catalog's `O_EXCL` build lease (`skill-index/<catalog>/lock`) stay
 
 ## gskills_settings_copy_failed
 
-Before `--resume` or a rollback changes anything, it copies the settings files it may change, such as `~/.claude/settings.json`, to a `gskills-kept-` folder in your home folder. A copy could not be written, so the command stopped and changed nothing. Free some disk space or fix the folder's permissions, then run the same command again.
+Before a rollback changes anything, it copies the settings files it may change, such as `~/.claude/settings.json`, to a `gskills-kept-` folder in your home folder. A copy could not be written, so the rollback stopped and left that file as it was. Free some disk space or fix the folder's permissions, then run the same command again.
 
 ## gskills_usage
 
