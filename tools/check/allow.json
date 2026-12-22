@@ -207,6 +207,7 @@
   {
     "rule": "sensitive-data/ip-address",
     "path": ".gstack/ship-policy.json",
+    "line_sha256": "7157d45501a7d42bb719c72836c4844e9f6b52b3897b30052b70d0e8f3439603",
     "reason": "min_gstack_version is a four-part gstack version number, not a network address"
   },
   {
@@ -337,6 +338,7 @@
   {
     "rule": "sensitive-data/secret",
     "path": "skills/webhook-transforms/hardening.md",
+    "line_sha256": "97772b39250dd162feb394f62c0e3ff60301b7432276cc2edcb7c489d2bddda4",
     "reason": "synthetic local smoke-test placeholder string (test-only-local-secret) in HMAC verification example; a byte-identical copy of GBrain's skill maintained upstream"
   },
   {

@@ -181,6 +181,8 @@ Every `provenance` diagnostic starts with a stable code (and invalid JSON or sec
 
 When a finding is checked by hand and is harmless, add it to [allow.json](allow.json) with the rule, the path (a folder path ending in `/` covers the folder) and a reason of at least ten characters. Real secrets and real contact details are never allowed: remove them. Malformed [allow.json](allow.json) entries fail closed with exit code `2` (`GSKILLS_CHECK_ALLOW_INVALID`).
 
+For the `sensitive-data` rule, an entry allows one exact line, never a whole file or folder: `{ "rule": "sensitive-data/<kind>", "path": "<file>", "line_sha256": "<64 hex characters>", "reason": "..." }`. Any change to that line, or a second match on another line, fails the check. Get the hash of line 12 with `sed -n 12p <file> | tr -d '\r\n' | sha256sum`.
+
 For the `composes` rule, `allow.json` entries are strictly scoped: only `{ "rule": "composes", "code": "composes/duplication", "path": "skills/<parent>/SKILL.md", "child": "<child>", "reason": "..." }` is accepted. Broad path-only entries or exemptions for `composes/cycle`, `composes/dangling`, or any other `composes/*` sub-code are rejected.
 
 For the `provenance` rule, `allow.json` entries must name an exact allowlisted `code` and exact `path` (`{ "rule": "provenance", "code": "GSKILLS_CHECK_PROVENANCE_DESCRIPTION_MULTILINE" | "GSKILLS_CHECK_PROVENANCE_WHEN_TO_USE_NEGATIVE" | "GSKILLS_CHECK_PROVENANCE_MECE_CATCHALL", "path": "skills/<slug>/SKILL.md", "reason": "..." }`). Digest-staleness, schema, secret, model, safety, and dynamic-import findings can never be suppressed via `allow.json`.
