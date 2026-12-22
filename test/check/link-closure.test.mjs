@@ -2,7 +2,9 @@ import { test, expect } from "bun:test";
 import { run, warnings } from "./_import.mjs";
 
 test("links to files that exist pass, and external links and anchors are ignored", () => {
-  expect(run({ "README.md": "[docs](docs/guide.md) [site](https://example.com) [top](#top) [folder](docs/)\n\n[ref]: docs/guide.md\n", "docs/guide.md": "[back](../README.md#intro)\n\n\x60\x60\x60\n[not a link](nowhere.md)\n\x60\x60\x60\n" }, "link-closure")).toEqual([]);
+  const files = { "README.md": "[docs](docs/guide.md) [site](https://example.com) [top](#top) [folder](docs/)\n\n[ref]: docs/guide.md\n", "docs/guide.md": "[back](../README.md#intro)\n\n\x60\x60\x60\n[not a link](nowhere.md)\n\x60\x60\x60\n" };
+  expect(run(files, "link-closure")).toEqual([]);
+  expect(warnings(files, "link-closure")).toEqual([]);
 });
 
 test("broken and escaping links fire", () => {

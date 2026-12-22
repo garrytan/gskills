@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { run, skill, warnings } from "./_import.mjs";
+import { skill, warnings } from "./_import.mjs";
 import { checkMarkdownTables, delimiterColumnCount, findUnescapedCodeSpanPipes, splitGfmRow } from "../../tools/check/rules/gfm-tables.mjs";
 
 const BT = String.fromCharCode(96);
@@ -27,7 +27,7 @@ test("well-formed GFM tables (including escaped pipes in code spans and pipe-les
     BT.repeat(3),
   ].join("\n") + "\n";
 
-  const findings = run({
+  const findings = warnings({
     "skills/demo/SKILL.md": skill("demo", "", "| Key | Value |\n|---|---|\n| Mode | " + BT + "fast \\| safe" + BT + " |\n"),
     "skills/demo/references/tables.md": ref,
   }, "gfm-tables");

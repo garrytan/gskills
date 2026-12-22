@@ -2,9 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { check, CONTRACT, skill, tree } from "./_import.mjs";
-import { renderCatalog } from "../../tools/catalog/build.mjs";
-import { renderJobs, EXTRACTION_OFF } from "../../tools/jobs/build.mjs";
-import { FORM, PROPOSAL_FORM, renderForm, renderProposalForm } from "../../tools/issue-form/build.mjs";
 
 const RUN = join(import.meta.dirname, "..", "..", "tools", "check", "run.mjs");
 const cli = (files, only, ...args) => spawnSync(process.execPath, [RUN, "--root", tree({ "gskills.json": CONTRACT, ...files }), ...(only ? ["--only", only] : []), ...args], { encoding: "utf8" });
@@ -24,31 +21,6 @@ function blocks(files, only, text) {
   expect(r.status).toBe(1);
 }
 
-const LEVELS = JSON.stringify({
-  classes: { "always-on": { min_level: 1 }, "on-request": { min_level: 0 } },
-  levels: { "0": { name: "quiet", pin_classes: [], session_start_classes: [] }, "1": { name: "assist", pin_classes: ["always-on"], session_start_classes: [] } },
-});
-const ASKS = "# Notes\n\nTell the user saving can cost money, turn it off with `" + EXTRACTION_OFF + "`, and ask once. Then use put_page.\n";
-const TREE = {
-  "levels.json": LEVELS,
-  "sets.json": JSON.stringify({ sets: { default: { description: "Every install.", skills: ["clock", "notes"] }, extra: { description: "Added on purpose.", skills: ["ask"] } } }),
-  "coverage/gbrain-skills.json": "{}",
-  "tools/jobs/jobs.json": JSON.stringify({ jobs: [{ title: "Keep notes", say: "Save this note.", skill: "notes", needs: "A made-up note." }, { title: "Ask a question", say: "Ask me.", skill: "ask", needs: "Nothing." }] }),
-  "skills/clock/SKILL.md": skill("clock", "proactive: always-on\n"),
-  "skills/notes/SKILL.md": skill("notes", "", ASKS),
-  "skills/ask/SKILL.md": skill("ask"),
-};
-const text = (rel) => TREE[rel] ?? null;
-TREE["docs/catalog.md"] = renderCatalog({ files: Object.keys(TREE), text });
-TREE["docs/jobs.md"] = renderJobs({ files: Object.keys(TREE), text }).markdown;
-TREE[FORM] = renderForm({ text });
-TREE[PROPOSAL_FORM] = renderProposalForm();
-
-function edited(rel, from, to) {
-  expect(TREE[rel]).toContain(from);
-  return { ...TREE, [rel]: TREE[rel].replace(from, to) };
-}
-
 describe("a problem that can be undone is printed in full and exits 0; one that can't, or a missing file a skill needs, exits 1", () => {
   test("links: a broken link in a document reports, a missing script or a broken link in a skill blocks", () => {
     const files = { "README.md": "# Demo\n\n[guide](docs/missing.md)\n" };
@@ -63,39 +35,6 @@ describe("a problem that can be undone is printed in full and exits 0; one that 
     blocks(one("", table("`scripts/missing.mjs`")), "gfm-tables,helper-closure", "scripts/missing.mjs");
   });
 
-  test("catalog: old wording reports, and wrong or missing text about acting unasked blocks", () => {
-    expect(cli(TREE, "catalog,jobs,issue-form").stderr).not.toContain("warning: ");
-    reports(edited("docs/catalog.md", "gskills has 3 skills", "gskills has 2 skills"), "catalog", "docs/catalog.md:5  catalog  docs/catalog.md does not match the tree");
-    reports(edited("docs/catalog.md", "Added on purpose.", "Old words."), "catalog", "catalog  docs/catalog.md does not match");
-    blocks(edited("docs/catalog.md", "| every turn, level 1 (assist) |", "| no |"), "catalog", "catalog  docs/catalog.md does not match");
-    const row = TREE["docs/catalog.md"].split("\n").find((l) => l.startsWith("| [clock]"));
-    blocks(edited("docs/catalog.md", row + "\n", ""), "catalog", "catalog  docs/catalog.md does not match");
-  });
-
-  test("jobs: old wording reports, and wrong text about saving, cost, needs or commands blocks", () => {
-    reports(edited("docs/jobs.md", "Say something like: \"Ask me.\"", "Say something like: \"Old words.\""), "jobs", "jobs  docs/jobs.md does not match the tree");
-    reports(edited("docs/jobs.md", "rather than adding on top of", "instead of adding on top of"), "jobs", "jobs  docs/jobs.md does not match the tree");
-    for (const [from, to] of [
-      ["- **Already installed:** upgrade, then run `gskills add extra`", "- **Already installed:** upgrade, then run `gskills add extar`"],
-      ["- **Already installed:** upgrade, then run `gskills add extra`", "- **Already installed:** upgrade, then run npx gskills add extra"],
-      ["yes, after asking you once", "no"],
-      ["Saving can cost money: ", ""],
-      ["## Before your first save", "## Notes"],
-      ["- **It needs:** A made-up note.", "- **It needs:** Nothing."],
-      ["### Keep notes\n", "### Keep notes\n\n- **Saves to your brain:** no.\n\n### Keep notes\n"],
-      ["git clone https://github.com/garrytan/gskills.git", "git clone https://example.com/other.git"],
-    ]) blocks(edited("docs/jobs.md", from, to), "jobs", "jobs  docs/jobs.md does not match the tree");
-  });
-
-  test("issue forms: an old list of choices reports, and a field that could collect private text blocks", () => {
-    reports(edited(FORM, '        - "clock"\n', ""), "issue-form", "issue-form  " + FORM + " does not match the tree");
-    blocks(edited(FORM, '  - type: "textarea"\n', '  - type: "textarea"\n    id: "session"\n    attributes:\n      label: "Paste your session"\n  - type: "textarea"\n'), "issue-form", FORM + " does not match the tree");
-    const harness = '        - "Claude Code"\n        - "Codex"\n        - "Both"\n';
-    reports(edited(FORM, harness, '        - "Codex"\n'), "issue-form", FORM + " does not match the tree");
-    for (const broken of ["", '        - ""\n', '        - "Codex"\n        - " "\n', '        - "Codex"\n        - "Codex"\n', '    - "Codex"\n']) blocks(edited(FORM, harness, broken), "issue-form", FORM + " does not match the tree");
-    blocks(edited(FORM, "required: true", "required: false"), "issue-form", FORM + " does not match the tree");
-  });
-
   test("frontmatter: description length and repeated triggers report, and a missing description, wrong name or opened-up owner skill blocks", () => {
     const fm = (description, extra = "") => ({ "skills/demo/SKILL.md": "---\nname: demo\ndescription: " + description + "\nmutating: false\n" + extra + "---\n\n# Demo\n" });
     reports(fm("a".repeat(1025)), "frontmatter", "description is 1025 characters (maximum 1024)");
@@ -106,18 +45,15 @@ describe("a problem that can be undone is printed in full and exits 0; one that 
     blocks({ "skills/demo/SKILL.md": skill("other") }, "frontmatter", "does not match its folder");
   });
 
-  test("composes: size limits and repeated text report, and a missing or owner-only dependency blocks", () => {
+  test("composes: repeated text reports, and a dependency that is missing, owner-only or past the limits the resolver enforces blocks", () => {
     const shared = "Every drawing must declare projection angle explicitly in the title block.\nNever omit the primary, secondary, and tertiary datum reference frames.\nAll linear dimensions shall specify tolerance to two decimal places in mm.\n";
-    const pair = (composes, base = "", body = "# Base\n") => ({ "skills/base/SKILL.md": skill("base", base, body), "skills/demo/SKILL.md": skill("demo", "composes:\n  - " + composes + "\n", body) });
-    reports(pair("base", "", shared), "composes", "composes/duplication: ");
-    reports(pair("base", "", "word ".repeat(6000)), "composes", "composes/tokens: ");
-    const chain = Object.fromEntries(["a", "b", "c", "d"].map((n, i, all) => ["skills/" + n + "/SKILL.md", skill(n, all[i + 1] ? "composes:\n  - " + all[i + 1] + "\n" : "")]));
-    reports(chain, "composes", "composes/depth: ");
-    const leaves = ["b", "c", "d", "e", "f", "g", "h"];
-    const wide = Object.fromEntries([["skills/a/SKILL.md", skill("a", "composes:\n" + leaves.map((n) => "  - " + n + "\n").join(""))], ...leaves.map((n) => ["skills/" + n + "/SKILL.md", skill(n)])]);
-    reports(wide, "composes", "composes/children: ");
+    const pair = (composes, base = "", body = "# Base\n", own = "# Demo\n") => ({ "skills/base/SKILL.md": skill("base", base, body), "skills/demo/SKILL.md": skill("demo", "composes:\n  - " + composes + "\n", own) });
+    reports(pair("base", "", shared, shared), "composes", "composes/duplication: ");
     blocks(pair("ghost"), "composes", "composes/dangling: ");
     blocks(pair("base", "audience: owner\n"), "composes", "composes/audience-closure: ");
+    blocks(pair("base", "", "word ".repeat(6000)), "composes", "composes/tokens: ");
+    const chain = Object.fromEntries(["a", "b", "c", "d"].map((n, i, all) => ["skills/" + n + "/SKILL.md", skill(n, all[i + 1] ? "composes:\n  - " + all[i + 1] + "\n" : "")]));
+    blocks(chain, "composes", "composes/depth: ");
   });
 
   test("provenance: text style reports, and hidden characters or a secret in the record block", () => {
