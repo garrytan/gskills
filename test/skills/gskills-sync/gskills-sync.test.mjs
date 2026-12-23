@@ -98,7 +98,8 @@ describe('gskills-sync skill', () => {
     expect(md).toContain('gskills sync apply <sync_id> --skill <name>');
     expect(md).toContain('gskills sync config --mode deterministic');
     expect(md).toContain('gskills sync schedule install --backend openclaw');
-    expect(md).toContain('gskills rollback --dry-run');
+    expect(md).toContain('--expect-commit <commit>');
+    expect(md).toContain('It may hold an edit of yours');
     expect(md).toContain('commit_pinned: false');
     expect(md).toContain('dispatch_cmd');
     expect(md).toContain('command -v bwrap');
@@ -111,8 +112,6 @@ describe('gskills-sync skill', () => {
     expect(md).toContain('pin_state');
     expect(md).toContain('has_dispatch_cmd:Boolean(c.dispatch_cmd)');
     expect(md).toContain('--no-schedule');
-    expect(md).toContain('GSKILLS_ROLLBACK_BLOCKED');
-    expect(md).not.toContain('gskills rollback [--force]');
     expect(md).toContain('GSKILLS_SYNC_MAX_BUDGET_USD');
     expect(md).toContain("git -C \"$dir\" fetch --quiet && git -C \"$dir\" merge --ff-only --no-overwrite-ignore '@{u}'");
     expect(md).toContain('No immutable sync evidence found');

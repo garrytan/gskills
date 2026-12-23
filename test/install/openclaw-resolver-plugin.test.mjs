@@ -11,15 +11,12 @@ import {
   installOpenclawPlugin,
   migrateLegacyBulkWorkspace,
   renderOpenclawMetaSkill,
-  rollbackOpenclawMetaSkillOp,
-  rollbackOpenclawPluginOp,
   stageOpenclawPlugin,
 } from '../../lib/install/openclaw-plugin.mjs';
 import { folderInventoryDigest } from '../../lib/install/folder-host.mjs';
-import { Journal, rollback } from '../../lib/install/journal.mjs';
 import { ensureResolverBundle, pruneResolverBundles } from '../../lib/install/resolver.mjs';
-import { gskillsPaths, readJson, sha256, shellQuote, writeJson } from '../../lib/install/util.mjs';
-import { bun, install, makeEnv, REPO, run, shimBin, testDir } from './helpers.mjs';
+import { gskillsPaths, readJson, shellQuote, writeJson } from '../../lib/install/util.mjs';
+import { bun, install, makeEnv, makeSource, REPO, run, shimBin, testDir } from './helpers.mjs';
 const CLI = path.join(REPO, 'lib', 'install', 'cli.mjs');
 
 setDefaultTimeout(120_000);
@@ -266,12 +263,12 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     expect(stJson.harnesses.openclaw.pending_restart).toBe(true);
     expect(stJson.harnesses.openclaw.index_fresh).toBe(true);
 
-    // Rollback cleans plugin registration & staged dir
-    const rb = install(REPO, ['--rollback', '--yes'], h.env);
-    expect(rb.status, rb.out).toBe(0);
-    const ocAfterRb = readJson(h.cfgPath);
-    expect(ocAfterRb.plugins?.entries?.[OPENCLAW_PLUGIN_ID]).toBeUndefined();
-    expect(ocAfterRb.plugins?.load?.paths).toBeUndefined();
+    // Uninstall cleans plugin registration & staged dir
+    const un = run(bun(), [CLI, 'uninstall', '--yes'], h.env);
+    expect(un.status, un.out).toBe(0);
+    const ocAfterUn = readJson(h.cfgPath);
+    expect(ocAfterUn.plugins?.entries?.[OPENCLAW_PLUGIN_ID]).toBeUndefined();
+    expect(ocAfterUn.plugins?.load?.paths).toBeUndefined();
     expect(fs.existsSync(pluginDir)).toBe(false);
   });
 
@@ -329,7 +326,7 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     }
   });
 
-  test('T5: --openclaw-workspace <dir> writes ~87-token stdin meta-skill with zero openclaw.json edits, guards unmanaged conflict, and rolls back cleanly', () => {
+  test('T5: --openclaw-workspace <dir> writes ~87-token stdin meta-skill with zero openclaw.json edits, guards unmanaged conflict, and uninstalls cleanly', () => {
     const h = makeFakeOpenclawEnv('oc-t5-meta');
     const ocBefore = fs.readFileSync(h.cfgPath, 'utf8');
 
@@ -355,9 +352,9 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     expect(st.harnesses.openclaw.openclaw_mode).toBe('meta-skill');
     expect(st.harnesses.openclaw.meta_skill_only).toBe(true);
 
-    // Rollback removes meta-skill cleanly
-    const rb = install(REPO, ['--rollback', '--yes'], h.env);
-    expect(rb.status, rb.out).toBe(0);
+    // Uninstall removes meta-skill cleanly
+    const un = run(bun(), [CLI, 'uninstall', '--yes'], h.env);
+    expect(un.status, un.out).toBe(0);
     expect(fs.existsSync(metaPath)).toBe(false);
 
     // Unmanaged pre-existing <ws>/skills/gskills/SKILL.md is refused cleanly
@@ -366,6 +363,117 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     const rConflict = install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', h.ws, '--yes', '--no-schedule'], h.env);
     expect(rConflict.status).not.toBe(0);
     expect(fs.readFileSync(metaPath, 'utf8')).toContain('Keep me.');
+  });
+
+  test('an edited meta-skill and an edited staged plugin file are never replaced without a copy', () => {
+    const h = makeFakeOpenclawEnv('oc-edited-files');
+    const args = ['--harness', 'openclaw', '--yes', '--no-schedule'];
+    expect(install(REPO, [...args, '--openclaw-workspace', h.ws], h.env).status).toBe(0);
+    const meta = path.join(h.ws, 'skills', 'gskills', 'SKILL.md');
+    const mine = fs.readFileSync(meta, 'utf8').replace(/^'[^']+'/m, "'/my/own/gskills'");
+    fs.writeFileSync(meta, mine);
+    const refused = install(REPO, [...args, '--openclaw-workspace', h.ws], h.env);
+    expect(refused.out).toContain('GSKILLS_PLUGIN_CONFLICT');
+    expect(fs.readFileSync(meta, 'utf8')).toBe(mine);
+
+    const p = makeFakeOpenclawEnv('oc-edited-plan');
+    expect(install(REPO, [...args, '--resolver-only', '--config-plan'], p.env).status).toBe(0);
+    const staged = path.join(p.paths.plugins, 'openclaw', 'gskills-skill-resolver', 'index.js');
+    fs.appendFileSync(staged, '\n// my own line\n');
+    const planned = install(REPO, [...args, '--resolver-only', '--config-plan', '--force'], p.env);
+    expect(planned.status, planned.out).toBe(0);
+    expect(fs.readFileSync(path.join(planned.out.match(/Copied what --force replaces to (\S+)\.$/m)[1], 'index.js'), 'utf8')).toContain('// my own line');
+  });
+
+  test.each([false, true])('a meta-skill whose first install was killed is finished, and copied first when it was edited (edited: %s)', (edited) => {
+    const h = makeFakeOpenclawEnv('oc-meta-killed-' + edited);
+    const args = ['--harness', 'openclaw', '--openclaw-workspace', h.ws, '--yes', '--no-schedule'];
+    const meta = path.join(h.ws, 'skills', 'gskills', 'SKILL.md');
+    const killer = path.join(h.root, 'kill.mjs');
+    fs.writeFileSync(killer, "import fs from 'node:fs';\nconst real = fs.renameSync;\nfs.renameSync = (from, to) => { real(from, to); if (String(to).endsWith('/skills/gskills/SKILL.md')) process.kill(process.pid, 'SIGKILL'); };\n");
+    expect(run(bun(), ['--preload', killer, path.join(REPO, 'install.mjs'), ...args], h.env).status).toBeNull();
+    const mine = fs.readFileSync(meta, 'utf8').replace(/^'[^']+'/m, "'/my/own/gskills'");
+    if (edited) fs.writeFileSync(meta, mine);
+    const again = install(REPO, args, h.env);
+    expect(again.status, again.out).toBe(0);
+    const copy = again.out.match(/SKILL\.md differs .* so a copy is in (\S+)\.$/m)?.[1];
+    expect(copy && fs.readFileSync(copy, 'utf8')).toBe(edited ? mine : undefined);
+  });
+
+  test('links inside a skill are followed when it is copied into the workspace', () => {
+    const h = makeFakeOpenclawEnv('oc-linked-files');
+    const src = makeSource(h.root, 'skills-v1');
+    fs.writeFileSync(path.join(src, 'brain-modes.json'), JSON.stringify({ skills: Object.fromEntries(fs.readdirSync(path.join(src, 'skills')).map((name) => [name, { brain_mode: 'none' }])) }));
+    const args = ['--harness', 'openclaw', '--yes', '--no-schedule', '--openclaw-workspace', h.ws, '--no-resolver-only', '--keep-mine'];
+    expect(install(src, args, h.env).status).toBe(0);
+    const [name] = JSON.parse(fs.readFileSync(h.paths.state, 'utf8')).harnesses.openclaw.workspace_skills;
+    const skill = path.join(h.paths.skills, name);
+    fs.mkdirSync(path.join(skill, 'real'));
+    fs.writeFileSync(path.join(skill, 'real', 'run.mjs'), 'my script', { mode: 0o755 });
+    fs.symlinkSync('real', path.join(skill, 'scripts-link'));
+    fs.symlinkSync('real/run.mjs', path.join(skill, 'run-link.mjs'));
+    fs.symlinkSync('..', path.join(skill, 'real', 'back'));
+    fs.symlinkSync('itself', path.join(skill, 'real', 'itself'));
+    fs.symlinkSync('run.mjs/none', path.join(skill, 'real', 'through-a-file'));
+    for (let i = 0; i < 2; i++) {
+      const r = install(src, args, h.env);
+      expect(r.status, r.out).toBe(0);
+      expect(r.out).not.toContain('Kept locally modified');
+      expect(fs.readdirSync(path.join(h.ws, 'skills', name, 'real'))).toEqual(['run.mjs']);
+      for (const f of ['real/run.mjs', 'scripts-link/run.mjs', 'run-link.mjs']) {
+        const at = path.join(h.ws, 'skills', name, f);
+        expect(fs.lstatSync(path.join(h.ws, 'skills', name, f.split('/')[0])).isSymbolicLink()).toBe(false);
+        expect(fs.readFileSync(at, 'utf8')).toBe('my script');
+        expect(fs.statSync(at).mode & 0o777).toBe(0o755);
+      }
+    }
+  });
+
+  test('an edited workspace helper or setting an older gskills recorded no digest of is copied before it is replaced', () => {
+    const h = makeFakeOpenclawEnv('oc-edited-shared');
+    const args = ['--harness', 'openclaw', '--yes', '--no-schedule', '--openclaw-workspace', h.ws, '--no-resolver-only'];
+    expect(install(REPO, args, h.env).status).toBe(0);
+    const state = JSON.parse(fs.readFileSync(h.paths.state, 'utf8'));
+    const oc = state.harnesses.openclaw;
+    const edited = [path.join(h.ws, 'lib', oc.workspace_lib_files[0]), path.join(h.ws, 'config', oc.workspace_config_files[0])];
+    delete oc.workspace_lib_digests;
+    delete oc.workspace_config_digests;
+    fs.writeFileSync(h.paths.state, JSON.stringify(state));
+    for (const f of edited) fs.writeFileSync(f, 'my own ' + path.basename(f));
+    const again = install(REPO, args, h.env);
+    expect(again.status, again.out).toBe(0);
+    for (const f of edited) {
+      const copy = again.out.split('\n').find((l) => l.includes(f) && l.includes('so a copy is in')).split('so a copy is in ')[1].trim().replace(/\.$/, '');
+      expect(fs.readFileSync(copy, 'utf8')).toBe('my own ' + path.basename(f));
+    }
+  });
+
+  test.each([
+    ['openclaw-launcher', 'start'],
+    ['openclaw-standalone-workspace', 'start'],
+    ['openclaw-standalone-workspace', 'touch'],
+    ['standalone-index', 'start'],
+  ])('skills copied into the workspace and edited after an update stopped in %s (%s) are kept and named by the next run', (step, at) => {
+    const h = makeFakeOpenclawEnv('oc-edited-stop-' + step + '-' + at);
+    const src = makeSource(h.root, 'skills-v1');
+    fs.writeFileSync(path.join(src, 'brain-modes.json'), JSON.stringify({ skills: Object.fromEntries(fs.readdirSync(path.join(src, 'skills')).map((name) => [name, { brain_mode: 'none' }])) }));
+    const args = ['--harness', 'openclaw', '--standalone', '--yes', '--no-schedule', '--openclaw-workspace', h.ws, '--no-resolver-only'];
+    const first = install(src, args, h.env);
+    expect(first.status, first.out).toBe(0);
+    const inWs = (name, file = 'SKILL.md') => path.join(h.ws, 'skills', name, file);
+    const [halfDone, same, changed, added] = fs.readdirSync(path.join(h.ws, 'skills')).sort();
+    for (const name of [changed, added]) fs.appendFileSync(path.join(src, 'skills', name, 'SKILL.md'), '\nNew in this release.\n');
+    const stopped = run(process.execPath, ['--preload', path.join(import.meta.dir, 'interrupt.mjs'), path.join(src, 'install.mjs'), ...args], { ...h.env, GSKILLS_TEST_INTERRUPT_STEP: step, GSKILLS_TEST_INTERRUPT_AT: at });
+    expect(stopped.status, stopped.out).not.toBe(0);
+    for (const name of [same, changed]) fs.appendFileSync(inWs(name), '\nMy own line.\n');
+    fs.writeFileSync(inWs(added, 'my-notes.md'), 'My own file.\n');
+
+    const again = install(src, args, h.env);
+    expect(again.status, again.out).toBe(0);
+    for (const name of [same, changed]) expect(fs.readFileSync(inWs(name), 'utf8')).toContain('My own line.');
+    expect(fs.readFileSync(inWs(halfDone), 'utf8')).toBe(fs.readFileSync(path.join(src, 'skills', halfDone, 'SKILL.md'), 'utf8'));
+    expect(fs.readFileSync(inWs(added, 'my-notes.md'), 'utf8')).toBe('My own file.\n');
+    expect(again.out).toContain('Kept locally modified OpenClaw workspace skill(s) instead of overwriting them: ' + [same, changed, added].join(', '));
   });
 
   test('T6 + T7 + T14: runtime plugin index.js yields to live GBrain (skipped_gbrain_active), enforces per-agent readRoot & fail-closed sessionClassOf, serves authorized gskills_read with Guardrail #3 errors, and handles before_reset/session_end', async () => {
@@ -484,20 +592,20 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     expect(stMig.harnesses.openclaw.migrated_kept_skills).toContain('quote-card');
   });
 
-  test('Guardrail #2: OpenClaw CLI timeout reports side=unknown and --resume reconciles cleanly', () => {
+  test('Guardrail #2: OpenClaw CLI timeout reports side=unknown and running it again reconciles cleanly', () => {
     const h = makeFakeOpenclawEnv('oc-g2-timeout', { timeoutOnStep: 'install' });
     const rFail = install(REPO, ['--harness', 'openclaw', '--resolver-only', '--yes', '--json', '--no-schedule'], h.env);
     expect(rFail.status).not.toBe(0);
     expect(rFail.out).toContain('GSKILLS_OPENCLAW_PLUGIN_INSTALL_FAILED');
     expect(rFail.out).toContain('"side_effects":"unknown"');
 
-    // --resume reconciles already-linked plugin cleanly on retry
-    const rResume = install(REPO, ['--resume', '--yes', '--no-schedule'], h.env);
-    expect(rResume.status, rResume.out).toBe(0);
+    // A second run reconciles the already-linked plugin
+    const rAgain = install(REPO, ['--harness', 'openclaw', '--resolver-only', '--yes', '--no-schedule'], h.env);
+    expect(rAgain.status, rAgain.out).toBe(0);
     expect(readJson(h.paths.state).harnesses.openclaw.openclaw_mode).toBe('plugin');
   });
 
-  test('PR-1 handoff regressions #1, #2, #3, #4, #7, #9: verified detach + pending_detach + retryable journal + keepForGuard + Hermes GSKILLS_RESOLVER=off + corrupt bundle swap + sync all_harnesses_detached short-circuit', () => {
+  test('PR-1 handoff regressions #1, #3, #4, #7, #9: verified detach + pending_detach + keepForGuard + Hermes GSKILLS_RESOLVER=off + corrupt bundle swap + sync all_harnesses_detached short-circuit', () => {
     // Handoff #1 & #3: Failed OpenClaw plugin detach records pending_detach.openclaw and preserves lib-bundles + plugins!
     const hFail = makeFakeOpenclawEnv('oc-h1-h3', { failUninstall: true });
     const rIns = install(REPO, ['--harness', 'openclaw', '--resolver-only', '--yes', '--no-schedule'], hFail.env);
@@ -514,22 +622,6 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     expect(rFullUn.status).not.toBe(0);
     expect(fs.existsSync(path.join(hFail.gskillsHome, 'lib-bundles'))).toBe(true);
     expect(fs.existsSync(path.join(hFail.gskillsHome, 'plugins', 'openclaw', OPENCLAW_PLUGIN_ID))).toBe(true);
-
-    // Handoff #2: rollback() keeps journal retryable (rollback_incomplete: true) when an op handler is unhandled
-    const jRoot = testDir('handoff-2-unhandled');
-    const jEnv = makeEnv(jRoot);
-    const jPaths = gskillsPaths(jEnv);
-    fs.mkdirSync(jPaths.gskills, { recursive: true });
-    const j = Journal.open(jPaths, { argv: ['--yes'] });
-    const opId = j.recordOp({ kind: 'openclaw_plugin', harness: 'openclaw', target: path.join(jRoot, 'p') });
-    j.commitOp(opId, { applied: true });
-    j.finish();
-    const rbRes = rollback(jPaths, { force: true, opHandlers: {} });
-    expect(rbRes.incomplete).toBe(true);
-    const jAfter = readJson(jPaths.journal);
-    expect(jAfter.status).not.toBe('rolled_back');
-    expect(jAfter.rollback_incomplete).toBe(true);
-    expect(jAfter.unhandled_ops.map((u) => u.id)).toContain(opId);
 
     // Handoff #7: ensureResolverBundle recovers cleanly from a corrupt/unreadable existing bundle target
     const bRoot = testDir('handoff-7-corrupt-bundle');
@@ -577,7 +669,7 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     expect(syncJson.data?.all_harnesses_detached).toBe(true);
   });
 
-  test('review regressions: multi-agent overlap guard, upgrade rollback restore, --config-plan staging, mode-switch detach failure, and meta-skill scoped uninstall', () => {
+  test('review regressions: multi-agent overlap guard, --config-plan staging, mode-switch detach failure, and meta-skill scoped uninstall', () => {
     // 1. Multi-agent ambiguous workspaces still refuse GSKILLS_HOME overlap
     const o1 = makeFakeOpenclawEnv('oc-reg-multi-agent-overlap');
     const wsA = path.join(o1.root, 'agent-ws-a');
@@ -610,31 +702,6 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     expect(incRes.status).not.toBe(0);
     expect(incRes.out).toContain('GSKILLS_OPENCLAW_NOT_FOUND');
 
-    // 2. Rolling back a plugin upgrade restores prior files & preserves registration instead of deleting
-    const o2 = makeFakeOpenclawEnv('oc-reg-upgrade-rollback');
-    expect(install(REPO, ['--harness', 'openclaw', '--resolver-only', '--yes', '--no-schedule'], o2.env).status).toBe(0);
-    const pDir2 = path.join(o2.paths.plugins, 'openclaw', OPENCLAW_PLUGIN_ID);
-    const beforeIndex = fs.readFileSync(path.join(pDir2, 'index.js'), 'utf8');
-    const beforeState = readJson(o2.paths.state);
-    expect(beforeState.harnesses.openclaw.plugin_id).toBe(OPENCLAW_PLUGIN_ID);
-    // Simulate a prior version by changing a comment marker in index.js + updating state digest so ownership holds,
-    // then run a second install (upgrade) and roll it back.
-    const markerIndex = beforeIndex + '\n// prior-v1-marker\n';
-    fs.writeFileSync(path.join(pDir2, 'index.js'), markerIndex);
-    beforeState.harnesses.openclaw.plugin_file_digests['index.js'] = sha256(markerIndex);
-    writeJson(o2.paths.state, beforeState, 0o600);
-    const upRes = install(REPO, ['--harness', 'openclaw', '--resolver-only', '--yes', '--no-schedule'], o2.env);
-    expect(upRes.status, upRes.out).toBe(0);
-    expect(fs.readFileSync(path.join(pDir2, 'index.js'), 'utf8')).not.toContain('prior-v1-marker');
-    const rb2 = install(REPO, ['--rollback', '--yes'], o2.env);
-    expect(rb2.status, rb2.out).toBe(0);
-    // Prior plugin files AND OpenClaw registration must be restored intact!
-    expect(fs.existsSync(pDir2)).toBe(true);
-    expect(fs.readFileSync(path.join(pDir2, 'index.js'), 'utf8')).toContain('prior-v1-marker');
-    const cfgAfterRb2 = readJson(o2.cfgPath);
-    expect(cfgAfterRb2.plugins?.entries?.[OPENCLAW_PLUGIN_ID]?.enabled).toBe(true);
-    expect(cfgAfterRb2.plugins?.installs?.[OPENCLAW_PLUGIN_ID]).toBeTruthy();
-
     // 3. --config-plan stages the 4 plugin files without mutating openclaw.json
     const o3 = makeFakeOpenclawEnv('oc-reg-config-plan-stage');
     const cfgBefore3 = fs.readFileSync(o3.cfgPath, 'utf8');
@@ -657,8 +724,8 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     const swFail = install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', o4.ws, '--yes', '--no-schedule'], o4.env);
     expect(swFail.status).not.toBe(0);
     expect(swFail.out).toContain('GSKILLS_OPENCLAW_PLUGIN_INSTALL_FAILED');
-    // Resuming with --resume --force detaches the modified plugin and completes the meta-skill switch cleanly
-    const swForce = install(REPO, ['--resume', '--force', '--yes'], o4.env);
+    // Running it again with --force detaches the modified plugin and completes the meta-skill switch cleanly
+    const swForce = install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', o4.ws, '--force', '--yes', '--no-schedule'], o4.env);
     expect(swForce.status, swForce.out).toBe(0);
     expect(fs.existsSync(pDir4)).toBe(false);
     expect(fs.existsSync(path.join(o4.ws, 'skills', 'gskills', 'SKILL.md'))).toBe(true);
@@ -672,7 +739,7 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     expect(stAfterScUn.all_harnesses_detached).toBe(true);
   });
 
-  test('red-team regressions: meta-skill --audience others, airtight allowlist & empty currentUserMessage, JSON5/$include fail-closed, --config-plan non-destructive switch, mode-switch rollback restore, surgical plugins.allow rollback, and edited meta-skill protection', async () => {
+  test('red-team regressions: meta-skill --audience others, airtight allowlist & empty currentUserMessage, JSON5/$include fail-closed, --config-plan non-destructive switch, mode switches, and edited meta-skill protection', async () => {
     // RT#1: meta-skill includes --audience others and skills resolve --audience others filters owner_only skills
     const rt1 = makeFakeOpenclawEnv('oc-rt1-audience');
     const rMeta1 = install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', rt1.ws, '--yes', '--no-schedule'], rt1.env);
@@ -689,16 +756,15 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     expect(rEditRefuse.out).toContain('GSKILLS_PLUGIN_CONFLICT');
     expect(fs.readFileSync(metaFile1, 'utf8')).toContain('# custom team note');
 
-    // RT#6 (meta-skill -> plugin -> rollback restores meta-skill)
-    // First revert edit so mode switch can proceed cleanly, then switch meta-skill -> plugin, then rollback!
+    // RT#6 (meta-skill -> plugin -> meta-skill)
+    // First revert edit so mode switch can proceed cleanly
     fs.writeFileSync(metaFile1, metaText1);
     const rToPlugin = install(REPO, ['--harness', 'openclaw', '--resolver-only', '--yes', '--no-schedule'], rt1.env);
     expect(rToPlugin.status, rToPlugin.out).toBe(0);
     expect(fs.existsSync(metaFile1)).toBe(false);
-    const rRbToMeta = install(REPO, ['--rollback', '--yes'], rt1.env);
-    expect(rRbToMeta.status, rRbToMeta.out).toBe(0);
-    expect(fs.existsSync(metaFile1)).toBe(true);
-    expect(fs.readFileSync(metaFile1, 'utf8')).toBe(metaText1);
+    const rBackToMeta = install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', rt1.ws, '--yes', '--no-schedule'], rt1.env);
+    expect(rBackToMeta.status, rBackToMeta.out).toBe(0);
+    expect(fs.readFileSync(metaFile1, 'utf8')).toContain('--audience others');
 
     // RT#5: switching from installed linked plugin to --openclaw-workspace with --config-plan leaves live plugin intact
     const rt5 = makeFakeOpenclawEnv('oc-rt5-config-plan-switch', {
@@ -715,18 +781,12 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     expect(readJson(rt5.paths.state).harnesses?.openclaw?.plugin_id).toBe(stBeforePlan.harnesses.openclaw.plugin_id);
     expect(fs.existsSync(path.join(rt5.ws, 'skills', 'gskills', 'SKILL.md'))).toBe(false);
 
-    // RT#6 (plugin -> meta-skill -> rollback restores plugin files AND OpenClaw registration!)
+    // RT#6 (plugin -> meta-skill takes the plugin out)
     const rToMeta = install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', rt5.ws, '--yes', '--no-schedule'], rt5.env);
     expect(rToMeta.status, rToMeta.out).toBe(0);
     expect(fs.existsSync(pDir5)).toBe(false);
-    const rRbToPlugin = install(REPO, ['--rollback', '--yes'], rt5.env);
-    expect(rRbToPlugin.status, rRbToPlugin.out).toBe(0);
-    expect(fs.existsSync(path.join(pDir5, 'index.js'))).toBe(true);
-    const cfgAfterPluginRb = readJson(rt5.cfgPath);
-    expect(cfgAfterPluginRb.plugins?.entries?.[OPENCLAW_PLUGIN_ID]?.enabled).toBe(true);
-    expect(cfgAfterPluginRb.plugins?.allow).toContain(OPENCLAW_PLUGIN_ID);
 
-    // RT#8: upgrade rollback surgically removes only gskills-skill-resolver from plugins.allow, preserving admin edits made since install
+    // RT#8: an uninstall takes only gskills-skill-resolver out of plugins.allow, preserving admin edits made since install
     const rt8 = makeFakeOpenclawEnv('oc-rt8-surgical-allow', {
       initialConfig: { plugins: { allow: ['keep-a', 'revoke-b'] } },
     });
@@ -742,10 +802,6 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     // Admin revokes 'revoke-b' and adds 'admin-added-c' after our upgrade
     cfg8Mid.plugins.allow = ['keep-a', 'admin-added-c', OPENCLAW_PLUGIN_ID];
     writeJson(rt8.cfgPath, cfg8Mid);
-    const rRb8 = install(REPO, ['--rollback', '--yes'], rt8.env);
-    expect(rRb8.status, rRb8.out).toBe(0);
-    const cfg8After = readJson(rt8.cfgPath);
-    expect(cfg8After.plugins.allow).toEqual(['keep-a', 'admin-added-c']);
 
     // RT#2, RT#3, RT#4: runtime plugin handlers
     const modUrl = pathToFileURL(path.join(rt8.paths.plugins, 'openclaw', OPENCLAW_PLUGIN_ID, 'index.js')).href + '?rt=' + Date.now();
@@ -825,26 +881,11 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     await hEntriesLocked.close();
     await hJson5.close();
 
-    // P2 RT#1 + #3: detach rollback restores full entry_before.config (excludedAgentIds) and refuses clobbering conflicting files without --force
-    const rtP2 = makeFakeOpenclawEnv('oc-p2-rt-detach-rb');
-    expect(install(REPO, ['--harness', 'openclaw', '--resolver-only', '--yes', '--no-schedule'], rtP2.env).status).toBe(0);
-    const cfgP2 = readJson(rtP2.cfgPath);
-    cfgP2.plugins.entries[OPENCLAW_PLUGIN_ID].config = { excludedAgentIds: ['ops-bot'] };
-    writeJson(rtP2.cfgPath, cfgP2);
-    expect(install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', rtP2.ws, '--yes', '--no-schedule'], rtP2.env).status).toBe(0);
-    // Place an unexpected file at the old plugin dir -> ordinary rollback MUST refuse without --force
-    const pDirP2 = path.join(rtP2.paths.plugins, 'openclaw', OPENCLAW_PLUGIN_ID);
-    fs.mkdirSync(pDirP2, { recursive: true });
-    fs.writeFileSync(path.join(pDirP2, 'custom.txt'), 'keep me');
-    const rbBlock = install(REPO, ['--rollback', '--yes'], rtP2.env);
-    expect(rbBlock.status).not.toBe(0);
-    expect(rbBlock.out).toContain('GSKILLS_ROLLBACK_BLOCKED');
-    fs.rmSync(pDirP2, { recursive: true, force: true });
-    const rbClean = install(REPO, ['--rollback', '--yes'], rtP2.env);
-    expect(rbClean.status, rbClean.out).toBe(0);
-    expect(readJson(rtP2.cfgPath).plugins?.entries?.[OPENCLAW_PLUGIN_ID]?.config?.excludedAgentIds).toEqual(['ops-bot']);
+    const un8 = run(bun(), [CLI, 'uninstall', '--harness', 'openclaw', '--yes'], rt8.env);
+    expect(un8.status, un8.out).toBe(0);
+    expect(readJson(rt8.cfgPath).plugins.allow).toEqual(['keep-a', 'admin-added-c']);
 
-    // P2 RT#2 + #5: --config-plan from meta-skill to plugin preserves active meta_skill_only record, and detach rollback refuses overwriting a newly created SKILL.md
+    // P2 RT#2 + #5: --config-plan from meta-skill to plugin preserves active meta_skill_only record
     const rtP2b = makeFakeOpenclawEnv('oc-p2-rt-meta-plan');
     expect(install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', rtP2b.ws, '--yes', '--no-schedule'], rtP2b.env).status).toBe(0);
     const planToPlug = install(REPO, ['--harness', 'openclaw', '--resolver-only', '--config-plan', '--yes', '--no-schedule'], rtP2b.env);
@@ -853,18 +894,9 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     expect(stAfterMetaPlan.harnesses?.openclaw?.meta_skill_only).toBe(true);
     expect(stAfterMetaPlan.harnesses?.openclaw?.openclaw_delivery).toBe('meta-skill');
     expect(stAfterMetaPlan.harnesses?.openclaw?.staged_plugin_plan?.plugin_id).toBe(OPENCLAW_PLUGIN_ID);
-    // Now actually switch meta-skill -> plugin, place a brand-new SKILL.md at old path, and verify rollback blocks without --force
-    expect(install(REPO, ['--harness', 'openclaw', '--resolver-only', '--yes', '--no-schedule'], rtP2b.env).status).toBe(0);
-    const metaP2b = path.join(rtP2b.ws, 'skills', 'gskills', 'SKILL.md');
-    fs.mkdirSync(path.dirname(metaP2b), { recursive: true });
-    fs.writeFileSync(metaP2b, 'user replacement skill');
-    const rbMetaBlock = install(REPO, ['--rollback', '--yes'], rtP2b.env);
-    expect(rbMetaBlock.status).not.toBe(0);
-    expect(rbMetaBlock.out).toContain('GSKILLS_ROLLBACK_BLOCKED');
-    expect(fs.readFileSync(metaP2b, 'utf8')).toBe('user replacement skill');
   });
 
-  test('ownership and rollback regressions: worker recordActivation, symlinked openclaw.json detach/rollback, bundle retention on rollback, sibling plugin preservation, staging ownership, foreign registration guard, plan-only meta-skill, and fail-closed legacy file prune', async () => {
+  test('ownership regressions: worker recordActivation, symlinked openclaw.json detach, bundle retention across mode switches, sibling plugin preservation, staging ownership, foreign registration guard, plan-only meta-skill, and fail-closed legacy file prune', async () => {
     // 1. Real generated worker.js createResolverClient() exposes recordActivation and after_tool_call succeeds on native read
     const rtAct = makeFakeOpenclawEnv('oc-reg-act');
     expect(install(REPO, ['--harness', 'openclaw', '--resolver-only', '--yes', '--no-schedule'], rtAct.env).status).toBe(0);
@@ -882,7 +914,7 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     );
     await handlersAct.close();
 
-    // 2. Symlinked openclaw.json supports plugin detach and detach rollback cleanly
+    // 2. Symlinked openclaw.json supports plugin detach and a switch back cleanly
     const rtSym = makeFakeOpenclawEnv('oc-reg-symcfg');
     const realCfgTarget = path.join(rtSym.root, 'real-openclaw-config.json');
     fs.renameSync(rtSym.cfgPath, realCfgTarget);
@@ -893,18 +925,18 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     const swSym = install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', rtSym.ws, '--yes', '--no-schedule'], rtSym.env);
     expect(swSym.status, swSym.out).toBe(0);
     expect(readJson(realCfgTarget).plugins?.installs?.[OPENCLAW_PLUGIN_ID]).toBeUndefined();
-    const rbSym = install(REPO, ['--rollback', '--yes'], rtSym.env);
-    expect(rbSym.status, rbSym.out).toBe(0);
+    const backSym = install(REPO, ['--harness', 'openclaw', '--resolver-only', '--yes', '--no-schedule'], rtSym.env);
+    expect(backSym.status, backSym.out).toBe(0);
     expect(readJson(realCfgTarget).plugins?.entries?.[OPENCLAW_PLUGIN_ID]?.enabled).toBe(true);
 
-    // 3. Bundle retention across plugin -> meta-skill -> rollback: restored worker.js actually serves selfTest()!
-    const stAfterRb = readJson(rtSym.paths.state);
-    const restoredBundleDir = path.join(rtSym.paths.libBundles, stAfterRb.harnesses.openclaw.bundle_sha256);
-    expect(fs.existsSync(restoredBundleDir)).toBe(true);
-    const restoredWorkerMod = await import(pathToFileURL(path.join(rtSym.paths.plugins, 'openclaw', OPENCLAW_PLUGIN_ID, 'worker.js')).href + '?rb=' + Date.now());
-    const rbSelfTest = await restoredWorkerMod.selfTest('make a QR code', { deadlineMs: 2500, env: rtSym.env });
-    expect(rbSelfTest.ok).toBe(true);
-    expect(rbSelfTest.shadowOutput).toBeTruthy();
+    // 3. Bundle retention across plugin -> meta-skill -> plugin: the new worker.js actually serves selfTest()!
+    const stAfterBack = readJson(rtSym.paths.state);
+    const backBundleDir = path.join(rtSym.paths.libBundles, stAfterBack.harnesses.openclaw.bundle_sha256);
+    expect(fs.existsSync(backBundleDir)).toBe(true);
+    const backWorkerMod = await import(pathToFileURL(path.join(rtSym.paths.plugins, 'openclaw', OPENCLAW_PLUGIN_ID, 'worker.js')).href + '?back=' + Date.now());
+    const backSelfTest = await backWorkerMod.selfTest('make a QR code', { deadlineMs: 2500, env: rtSym.env });
+    expect(backSelfTest.ok).toBe(true);
+    expect(backSelfTest.shadowOutput).toBeTruthy();
 
     // 4. Full uninstall preserves unrelated sibling files under $GSKILLS_HOME/plugins/ (uninstall.mjs:159)
     const siblingPluginFile = path.join(rtSym.paths.plugins, 'custom-sibling', 'README.txt');
@@ -1019,26 +1051,6 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     expect(stSame2.harnesses.openclaw.live_bundle_sha256).toBe(oldLiveHash);
     expect(fs.existsSync(oldLiveDir)).toBe(true);
 
-    // 11. Upgrade rollback refuses silently succeeding when openclaw CLI is missing and config restoration is required
-    const rtRbCli = makeFakeOpenclawEnv('oc-reg-rb-nocli');
-    expect(install(REPO, ['--harness', 'openclaw', '--resolver-only', '--yes', '--no-schedule'], rtRbCli.env).status).toBe(0);
-    const cfgRbCli = readJson(rtRbCli.cfgPath);
-    cfgRbCli.plugins.entries[OPENCLAW_PLUGIN_ID].hooks = { allowConversationAccess: false };
-    writeJson(rtRbCli.cfgPath, cfgRbCli);
-    expect(install(REPO, ['--harness', 'openclaw', '--resolver-only', '--yes', '--no-schedule'], rtRbCli.env).status).toBe(0);
-    const noOcPathDir = path.join(rtRbCli.root, 'no-oc-bin');
-    fs.mkdirSync(noOcPathDir, { recursive: true });
-    fs.symlinkSync(process.execPath, path.join(noOcPathDir, 'bun'));
-    const nodeBin = whichReal('node');
-    if (nodeBin) fs.symlinkSync(nodeBin, path.join(noOcPathDir, 'node'));
-    const rbNoCli = install(REPO, ['--rollback', '--yes'], { ...rtRbCli.env, PATH: noOcPathDir + ':/usr/bin:/bin' });
-    expect(rbNoCli.status).not.toBe(0);
-    expect(rbNoCli.out).toContain('GSKILLS_ROLLBACK_BLOCKED');
-    // Once openclaw CLI is restored on PATH, rollback completes cleanly and restores allowConversationAccess=false
-    const rbWithCli = install(REPO, ['--rollback', '--yes'], rtRbCli.env);
-    expect(rbWithCli.status, rbWithCli.out).toBe(0);
-    expect(readJson(rtRbCli.cfgPath).plugins?.entries?.[OPENCLAW_PLUGIN_ID]?.hooks?.allowConversationAccess).toBe(false);
-
     // 12. sessionClassOf fails closed to 'others' when session.dmScope is 'main' or binding overrides to 'main',
     // and returns 'owner' for verified owner DM only under per-sender dmScope
     expect(indexMod.sessionClassOf(
@@ -1060,19 +1072,6 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
       {},
     )).toBe('owner');
 
-    // 13. Pending workspace_meta_skill rollback refuses overwriting user-edited file without --force
-    const pendingMetaFile = path.join(rtRbCli.root, 'pending-meta', 'skills', 'gskills', 'SKILL.md');
-    fs.mkdirSync(path.dirname(pendingMetaFile), { recursive: true });
-    fs.writeFileSync(pendingMetaFile, 'user customized skill after interrupted write');
-    expect(() => rollbackOpenclawMetaSkillOp({
-      kind: 'workspace_meta_skill',
-      status: 'pending',
-      target: pendingMetaFile,
-      before: null,
-      meta: { before_digest: null, intended_digest: sha256('original generated meta skill') },
-    }, { force: false })).toThrow(/GSKILLS_ROLLBACK_BLOCKED|modified after an interrupted install/);
-    expect(fs.readFileSync(pendingMetaFile, 'utf8')).toBe('user customized skill after interrupted write');
-
     // 14. pending_restart clears cleanly when gateway is loaded and live hash already equals staged bundle
     const stClear = readJson(rtSame.paths.state);
     stClear.harnesses.openclaw.live_bundle_sha256 = stClear.harnesses.openclaw.bundle_sha256;
@@ -1083,7 +1082,7 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     expect(readJson(rtSame.paths.state).harnesses.openclaw.pending_restart).toBe(false);
   });
 
-  test('post-stack hardening: quoted-heredoc meta-skill, corrupt GBrain fail-closed yield, gateway bundle reconciliation, pending upgrade rollback digests, kept_edited journal skip, GSKILLS_RESOLVER=off preflight, shadow allowlist retry, and linked-plugin config-plan rollback', async () => {
+  test('post-stack hardening: quoted-heredoc meta-skill, corrupt GBrain fail-closed yield, gateway bundle reconciliation, kept_edited skills in a migration, GSKILLS_RESOLVER=off preflight, shadow allowlist retry, and linked-plugin config-plan', async () => {
     // 1. Meta-skill uses per-install random quoted heredoc stdin (no $PROMPT, no fixed EOF) and stays within token cap
     const metaText = renderOpenclawMetaSkill('/home/user/.bun/bin/gskills');
     expect(metaText).not.toContain('$PROMPT');
@@ -1212,7 +1211,7 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     expect(stStillOld.live_bundle_sha256).toBe(oldHash);
     expect(stStillOld.retained_bundle_sha256s).toContain(oldHash);
     expect(fs.existsSync(oldBundleDir)).toBe(true);
-    // 3b. After real restart, gateway reports loaded curHash -> clears pending_restart, retains oldHash only while referenced by rollback journal, and prunes cleanly once journal advances
+    // 3b. After real restart, gateway reports loaded curHash -> clears pending_restart and prunes the old bundle
     const rAfterRestart = install(REPO, ['--harness', 'openclaw', '--resolver-only', '--yes', '--no-schedule'], {
       ...hGb.env,
       FAKE_OC_GATEWAY_STATE: 'loaded',
@@ -1223,71 +1222,10 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     expect(stAfterRestart.pending_restart).toBe(false);
     expect(stAfterRestart.live_bundle_sha256).toBe(curHash);
     expect(stAfterRestart.retained_bundle_sha256s).toBeUndefined();
-    // Rollback journal still references oldHash as prior_bundle_sha256 so --rollback cannot strand it;
-    // once journal no longer references oldHash (next install or includeJournal: false), prune removes oldBundleDir cleanly.
-    expect(fs.existsSync(oldBundleDir)).toBe(true);
-    const rSteady = install(REPO, ['--harness', 'openclaw', '--resolver-only', '--yes', '--no-schedule'], {
-      ...hGb.env,
-      FAKE_OC_GATEWAY_STATE: 'loaded',
-      FAKE_OC_LOADED_BUNDLE_SHA: curHash,
-    });
-    expect(rSteady.status, rSteady.out).toBe(0);
     expect(fs.existsSync(oldBundleDir)).toBe(false);
 
-    // 4. Pending upgrade rollback verifies intended per-file digests and blocks concurrent user edits without --force
-    const pendDir = path.join(hGb.root, 'pending-upgrade-plugin');
-    fs.mkdirSync(pendDir, { recursive: true });
-    const priorIdx = '// prior v1 index\n';
-    const intendedIdx = '// intended v2 index\n';
-    const priorPkg = '{"name":"gskills-skill-resolver","version":"1.0.0"}\n';
-    const priorMan = '{"id":"gskills-skill-resolver"}\n';
-    const priorWkr = '// worker v1\n';
-    fs.writeFileSync(path.join(pendDir, 'package.json'), priorPkg);
-    fs.writeFileSync(path.join(pendDir, 'openclaw.plugin.json'), priorMan);
-    fs.writeFileSync(path.join(pendDir, 'worker.js'), priorWkr);
-    fs.writeFileSync(path.join(pendDir, 'index.js'), '// concurrent user edit after interrupted upgrade\n');
-    const pendingOp = {
-      kind: 'openclaw_plugin',
-      status: 'pending',
-      target: pendDir,
-      before: {
-        existed: true,
-        had_prior_registration: true,
-        had_prior_files: true,
-        prior_files: {
-          'package.json': priorPkg,
-          'openclaw.plugin.json': priorMan,
-          'worker.js': priorWkr,
-          'index.js': priorIdx,
-        },
-        state_dir: hGb.ocState,
-      },
-      meta: {
-        state_dir: hGb.ocState,
-        intended_file_digests: {
-          'package.json': sha256(priorPkg),
-          'openclaw.plugin.json': sha256(priorMan),
-          'worker.js': sha256(priorWkr),
-          'index.js': sha256(intendedIdx),
-        },
-        prior_file_digests: {
-          'package.json': sha256(priorPkg),
-          'openclaw.plugin.json': sha256(priorMan),
-          'worker.js': sha256(priorWkr),
-          'index.js': sha256(priorIdx),
-        },
-      },
-    };
-    expect(() => rollbackOpenclawPluginOp(pendingOp, { paths: hGb.paths, env: hGb.env, force: false })).toThrow(/GSKILLS_ROLLBACK_BLOCKED|interrupted upgrade/);
-    expect(fs.readFileSync(path.join(pendDir, 'index.js'), 'utf8')).toContain('concurrent user edit');
-    // When on-disk file matches intended digest (clean interrupted upgrade), rollback restores prior files cleanly
-    fs.writeFileSync(path.join(pendDir, 'index.js'), intendedIdx);
-    const rbPendingOk = rollbackOpenclawPluginOp(pendingOp, { paths: hGb.paths, env: hGb.env, force: false });
-    expect(rbPendingOk.status).toBe('restored');
-    expect(fs.readFileSync(path.join(pendDir, 'index.js'), 'utf8')).toBe(priorIdx);
-
-    // 5. Legacy bulk migration does NOT journal kept_edited skill directories
-    const hMig = makeFakeOpenclawEnv('oc-hs-kept-edited-journal');
+    // 5. Legacy bulk migration leaves an edited skill folder alone and takes out an unedited one
+    const hMig = makeFakeOpenclawEnv('oc-hs-kept-edited');
     const rLegacy = install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', hMig.ws, '--no-resolver-only', '--yes', '--no-schedule'], hMig.env);
     expect(rLegacy.status, rLegacy.out).toBe(0);
     const stLegacy = readJson(hMig.paths.state).harnesses.openclaw;
@@ -1298,16 +1236,8 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     fs.writeFileSync(keptSkillFile, fs.readFileSync(keptSkillFile, 'utf8') + '\n# user local customization\n');
     const rMig = install(REPO, ['--harness', 'openclaw', '--resolver-only', '--yes', '--no-schedule'], hMig.env);
     expect(rMig.status, rMig.out).toBe(0);
-    const migJournal = readJson(hMig.paths.journal);
-    const touchedPaths = (migJournal.touched ?? []).map((t) => path.resolve(t.path));
-    expect(touchedPaths).not.toContain(path.resolve(path.join(hMig.ws, 'skills', keptSkill)));
-    expect(touchedPaths).toContain(path.resolve(path.join(hMig.ws, 'skills', uneditedSkill)));
-    // User can continue editing the kept skill and still roll back cleanly without GSKILLS_ROLLBACK_BLOCKED
-    fs.writeFileSync(keptSkillFile, fs.readFileSync(keptSkillFile, 'utf8') + '\n# second user edit after migration\n');
-    const rbMig = install(REPO, ['--rollback', '--yes'], hMig.env);
-    expect(rbMig.status, rbMig.out).toBe(0);
-    expect(fs.readFileSync(keptSkillFile, 'utf8')).toContain('# second user edit after migration');
-    expect(fs.existsSync(path.join(hMig.ws, 'skills', uneditedSkill, 'SKILL.md'))).toBe(true);
+    expect(fs.readFileSync(keptSkillFile, 'utf8')).toContain('# user local customization');
+    expect(fs.existsSync(path.join(hMig.ws, 'skills', uneditedSkill))).toBe(false);
 
     // 6. GSKILLS_RESOLVER=off fails cleanly BEFORE mutating plugin files, openclaw.json, or GSKILLS_HOME
     const hOff = makeFakeOpenclawEnv('oc-hs-killswitch');
@@ -1408,118 +1338,14 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     expect(exhaustCalls.length).toBe(3);
     expect(exhaustCalls.every((c) => c.shadow === true)).toBe(true);
 
-    // 8. --config-plan guards plugins.allow with --expect-current-json and handles --rollback --dry-run & --rollback cleanly
-    const hPlan = makeFakeOpenclawEnv('oc-hs-config-plan-rb', {
+    // 8. --config-plan guards plugins.allow with --expect-current-json
+    const hPlan = makeFakeOpenclawEnv('oc-hs-config-plan', {
       initialConfig: { plugins: { allow: ['other-plugin'] } },
     });
     const rPlan = install(REPO, ['--harness', 'openclaw', '--standalone', '--resolver-only', '--config-plan', '--yes', '--no-schedule'], hPlan.env);
     expect(rPlan.status, rPlan.out).toBe(0);
     expect(rPlan.out).toContain('--strict-json --expect-current-json');
     expect(rPlan.out).toContain('other-plugin');
-    const planJournal = readJson(hPlan.paths.journal);
-    expect(planJournal.openclaw_plan).toBeUndefined();
-    expect(planJournal.openclaw_plugin_plan?.mode).toBe('openclaw-plugin');
-    const allowCmd = planJournal.openclaw_plugin_plan.commands.find((c) => c.includes('plugins.allow'));
-    expect(allowCmd).toContain('--strict-json --expect-current-json');
-    expect(allowCmd).toContain(JSON.stringify(['other-plugin']));
-
-    // --rollback --dry-run MUST NOT crash (no change.after.at(-1) TypeError!)
-    const rbPlanDry = install(REPO, ['--rollback', '--dry-run'], hPlan.env);
-    expect(rbPlanDry.status, rbPlanDry.out).toBe(0);
-    expect(rbPlanDry.out).toContain('unapplied --config-plan');
-
-    // If operator applied the printed plan (plugin now registered in openclaw.json), rollback blocks cleanly
-    const stagedPathPlan = planJournal.openclaw_plugin_plan.plugin_path;
-    const cfgApplied = readJson(hPlan.cfgPath);
-    cfgApplied.plugins.load = { paths: [stagedPathPlan] };
-    cfgApplied.plugins.installs = { [OPENCLAW_PLUGIN_ID]: { source: 'path', installPath: stagedPathPlan, sourcePath: stagedPathPlan } };
-    writeJson(hPlan.cfgPath, cfgApplied);
-    const rbAppliedBlocked = install(REPO, ['--rollback', '--yes'], hPlan.env);
-    expect(rbAppliedBlocked.status).not.toBe(0);
-    expect(rbAppliedBlocked.out).toContain('GSKILLS_ROLLBACK_BLOCKED');
-    expect(rbAppliedBlocked.out).toContain('openclaw plugins uninstall ' + OPENCLAW_PLUGIN_ID);
-    expect(fs.existsSync(path.join(stagedPathPlan, 'index.js'))).toBe(true);
-
-    // Unapplied plan rolls back cleanly and removes staged files
-    const cfgUnapplied = readJson(hPlan.cfgPath);
-    delete cfgUnapplied.plugins.load;
-    delete cfgUnapplied.plugins.installs;
-    writeJson(hPlan.cfgPath, cfgUnapplied);
-    const rbPlanOk = install(REPO, ['--rollback', '--yes'], hPlan.env);
-    expect(rbPlanOk.status, rbPlanOk.out).toBe(0);
-    expect(fs.existsSync(path.join(stagedPathPlan, 'index.js'))).toBe(false);
-
-    // Backward compatibility: legacy journal with openclaw_plan (mode: 'openclaw-plugin', no .after) never crashes on --rollback --dry-run
-    const hLegacyPlan = makeFakeOpenclawEnv('oc-hs-legacy-plan-rb');
-    expect(install(REPO, ['--harness', 'openclaw', '--standalone', '--resolver-only', '--config-plan', '--yes', '--no-schedule'], hLegacyPlan.env).status).toBe(0);
-    const jLegacy = readJson(hLegacyPlan.paths.journal);
-    jLegacy.openclaw_plan = jLegacy.openclaw_plugin_plan;
-    delete jLegacy.openclaw_plugin_plan;
-    writeJson(hLegacyPlan.paths.journal, jLegacy, 0o600);
-    const rbLegacyDry = install(REPO, ['--rollback', '--dry-run'], hLegacyPlan.env);
-    expect(rbLegacyDry.status, rbLegacyDry.out).toBe(0);
-    const rbLegacyOk = install(REPO, ['--rollback', '--yes'], hLegacyPlan.env);
-    expect(rbLegacyOk.status, rbLegacyOk.out).toBe(0);
-
-    // 8b. Existing working linked plugin -> unapplied --config-plan -> --rollback restores prior files and preserves existing registration
-    const hUpgradePlan = makeFakeOpenclawEnv('oc-hs-upgrade-plan-rb');
-    const rInitial = install(REPO, ['--harness', 'openclaw', '--standalone', '--resolver-only', '--yes', '--no-schedule'], hUpgradePlan.env);
-    expect(rInitial.status, rInitial.out).toBe(0);
-    const upgPluginDir = readJson(hUpgradePlan.paths.state).harnesses.openclaw.plugin_dir;
-    const beforePkg = fs.readFileSync(path.join(upgPluginDir, 'package.json'), 'utf8');
-    const beforeCfg = readJson(hUpgradePlan.cfgPath);
-    const rUpgPlan = install(REPO, ['--harness', 'openclaw', '--standalone', '--resolver-only', '--config-plan', '--yes', '--no-schedule'], hUpgradePlan.env);
-    expect(rUpgPlan.status, rUpgPlan.out).toBe(0);
-    const upgPlanJournal = readJson(hUpgradePlan.paths.journal);
-    expect(upgPlanJournal.openclaw_plugin_plan?.prior_registered).toBe(true);
-    expect(upgPlanJournal.openclaw_plugin_plan?.prior_files_present).toBe(true);
-    const rbUpgDry = install(REPO, ['--rollback', '--dry-run'], hUpgradePlan.env);
-    expect(rbUpgDry.status, rbUpgDry.out).toBe(0);
-    expect(rbUpgDry.out).toContain('keeping the existing OpenClaw registration');
-    const rbUpgOk = install(REPO, ['--rollback', '--yes'], hUpgradePlan.env);
-    expect(rbUpgOk.status, rbUpgOk.out).toBe(0);
-    expect(fs.readFileSync(path.join(upgPluginDir, 'package.json'), 'utf8')).toBe(beforePkg);
-    expect(readJson(hUpgradePlan.cfgPath)).toEqual(beforeCfg);
-
-    // 8c. Applied upgrade --config-plan that flipped enabled/allowConversationAccess/plugins.allow blocks rollback with surgical undo (no plugins uninstall)
-    const hAppliedUpg = makeFakeOpenclawEnv('oc-hs-applied-upg-plan');
-    expect(install(REPO, ['--harness', 'openclaw', '--standalone', '--resolver-only', '--yes', '--no-schedule'], hAppliedUpg.env).status).toBe(0);
-    const cfgBeforeUpg = readJson(hAppliedUpg.cfgPath);
-    cfgBeforeUpg.plugins.entries[OPENCLAW_PLUGIN_ID].enabled = false;
-    cfgBeforeUpg.plugins.entries[OPENCLAW_PLUGIN_ID].hooks.allowConversationAccess = false;
-    cfgBeforeUpg.plugins.allow = ['other-plugin'];
-    writeJson(hAppliedUpg.cfgPath, cfgBeforeUpg);
-    expect(install(REPO, ['--harness', 'openclaw', '--standalone', '--resolver-only', '--config-plan', '--yes', '--no-schedule'], hAppliedUpg.env).status).toBe(0);
-    // Simulate operator applying the printed upgrade config commands
-    const cfgAfterApply = readJson(hAppliedUpg.cfgPath);
-    cfgAfterApply.plugins.entries[OPENCLAW_PLUGIN_ID].enabled = true;
-    cfgAfterApply.plugins.entries[OPENCLAW_PLUGIN_ID].hooks.allowConversationAccess = true;
-    cfgAfterApply.plugins.allow = ['other-plugin', OPENCLAW_PLUGIN_ID];
-    writeJson(hAppliedUpg.cfgPath, cfgAfterApply);
-    const rbAppliedUpg = install(REPO, ['--rollback', '--yes'], hAppliedUpg.env);
-    expect(rbAppliedUpg.status).not.toBe(0);
-    expect(rbAppliedUpg.out).toContain('GSKILLS_ROLLBACK_BLOCKED');
-    expect(rbAppliedUpg.out).not.toContain('openclaw plugins uninstall');
-    expect(rbAppliedUpg.out).toContain('enabled false');
-    expect(rbAppliedUpg.out).toContain('allowConversationAccess false');
-    expect(rbAppliedUpg.out).toContain('plugins.allow');
-
-    // 8d. Fresh applied --config-plan with pre-existing plugins.allow entry never suggests removing plugins.allow
-    const hPreAllow = makeFakeOpenclawEnv('oc-hs-pre-allow-plan', {
-      initialConfig: { plugins: { allow: ['other-plugin', OPENCLAW_PLUGIN_ID] } },
-    });
-    expect(install(REPO, ['--harness', 'openclaw', '--standalone', '--resolver-only', '--config-plan', '--yes', '--no-schedule'], hPreAllow.env).status).toBe(0);
-    const preAllowJournal = readJson(hPreAllow.paths.journal);
-    expect(preAllowJournal.openclaw_plugin_plan.allow_entry_added).toBe(false);
-    const preAllowCfg = readJson(hPreAllow.cfgPath);
-    preAllowCfg.plugins.load = { paths: [preAllowJournal.openclaw_plugin_plan.plugin_path] };
-    preAllowCfg.plugins.installs = { [OPENCLAW_PLUGIN_ID]: { source: 'path', installPath: preAllowJournal.openclaw_plugin_plan.plugin_path } };
-    writeJson(hPreAllow.cfgPath, preAllowCfg);
-    const rbPreAllow = install(REPO, ['--rollback', '--yes'], hPreAllow.env);
-    expect(rbPreAllow.status).not.toBe(0);
-    expect(rbPreAllow.out).toContain('GSKILLS_ROLLBACK_BLOCKED');
-    expect(rbPreAllow.out).toContain('openclaw plugins uninstall ' + OPENCLAW_PLUGIN_ID);
-    expect(rbPreAllow.out).not.toContain('plugins.allow');
 
     // 9. Non-owner beforePromptBuild strips raw path: and forces Load: gskills_read({id}). while owner keeps path routing
     const audCalls = [];
@@ -1579,7 +1405,7 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     expect(emptyTurnRes).toBeUndefined();
     expect(emptyAllowCalls).toEqual([{ shadow: true }, { shadow: false }]);
 
-    // 11. Cross-workspace legacy bulk migration (workspace A -> meta-skill in workspace B) preserves both roots for --rollback
+    // 11. Cross-workspace legacy bulk migration (workspace A -> meta-skill in workspace B) takes out only what gskills put in A
     const hCrossWs = makeFakeOpenclawEnv('oc-hs-cross-ws');
     const wsA = hCrossWs.ws;
     const wsB = path.join(hCrossWs.root, 'workspace-b');
@@ -1615,13 +1441,5 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     expect(rCrossMig.status, rCrossMig.out).toBe(0);
     expect(fs.existsSync(path.join(wsB, 'skills', 'gskills', 'SKILL.md'))).toBe(true);
     expect(fs.existsSync(legacySkillDir)).toBe(false);
-    const crossJournal = readJson(hCrossWs.paths.journal);
-    expect(crossJournal.openclaw_standalone_workspaces).toContain(path.resolve(wsA));
-    expect(crossJournal.openclaw_standalone_workspaces).toContain(path.resolve(wsB));
-    // Rollback must restore wsA's removed skill AND remove wsB's meta-skill cleanly
-    const rbCross = install(REPO, ['--rollback', '--yes'], hCrossWs.env);
-    expect(rbCross.status, rbCross.out).toBe(0);
-    expect(fs.existsSync(path.join(legacySkillDir, 'SKILL.md'))).toBe(true);
-    expect(fs.existsSync(path.join(wsB, 'skills', 'gskills', 'SKILL.md'))).toBe(false);
   });
 });

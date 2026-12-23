@@ -117,7 +117,7 @@ for (const h of ['claude-code', 'codex']) {
       expect(state.level).toBe(2);
       expect(fs.existsSync(path.resolve(env.HOME, '.gskills', 'skills', 'fixture-plain-helper', '../conventions/brain-first.md'))).toBe(true);
       expect(state.skills.conventions).toBeUndefined();
-      expect(readJson(path.join(env.HOME, '.gskills', 'install-journal.json')).status).toBe('complete');
+      expect(fs.existsSync(path.join(env.HOME, '.gskills', 'install-unfinished.json'))).toBe(false);
       const hooks = ourHooks(h, env);
       expect(hooks.UserPromptSubmit).toHaveLength(1);
       expect(hooks.SessionStart).toHaveLength(1);
@@ -225,6 +225,11 @@ for (const h of ['claude-code', 'codex']) {
       expect(fs.readFileSync(mine, 'utf8')).toContain('My own note.');
       expect(install(v3, ['--harness', h], env).status).toBe(0);
 
+      const unsaved = install(v3, ['--harness', h, '--take-upstream', '--json'], env);
+      expect(unsaved.status).toBe(3);
+      expect(jsonError(unsaved).fix).toContain('mine save');
+      expect(fs.readFileSync(mine, 'utf8')).toContain('My own note.');
+      expect(gskills(['mine', 'save'], env).status).toBe(0);
       const take = install(v3, ['--harness', h, '--take-upstream'], env);
       expect(take.status, take.out).toBe(0);
       const now = fs.readFileSync(mine, 'utf8');
@@ -233,41 +238,7 @@ for (const h of ['claude-code', 'codex']) {
     });
   });
 
-  describe('rollback, resume and duplicates for ' + h, () => {
-    test('rollback puts every file back as it was before the install', () => {
-      const root = testDir(h + '-rb');
-      const env = makeEnv(root);
-      const src = makeSource(root, 'skills-v1');
-      expect(run('gbrain', ['init', '--pglite', '--no-embedding'], env).status).toBe(0);
-      const before = configSnapshot(env);
-      const r = install(src, ['--yes', '--harness', h], env);
-      expect(r.status, r.out).toBe(0);
-      expect(configSnapshot(env)).not.toEqual(before);
-      const rb = gskills(['rollback'], env);
-      expect(rb.status, rb.out).toBe(0);
-      expect(configSnapshot(env)).toEqual(before);
-      expect(readJson(path.join(env.HOME, '.gskills', 'install-journal.json')).status).toBe('rolled_back');
-    });
-
-    test('rollback refuses to overwrite a file changed after the install unless --force', () => {
-      const root = testDir(h + '-rbb');
-      const env = makeEnv(root);
-      const src = makeSource(root, 'skills-v1');
-      expect(run('gbrain', ['init', '--pglite', '--no-embedding'], env).status).toBe(0);
-      const before = configSnapshot(env);
-      expect(install(src, ['--yes', '--harness', h], env).status).toBe(0);
-      const file = h === 'claude-code' ? path.join(env.HOME, '.claude', 'settings.json') : path.join(env.HOME, '.codex', 'hooks.json');
-      const edited = readJson(file);
-      edited.userNote = 'added after the install';
-      fs.writeFileSync(file, JSON.stringify(edited));
-      const blocked = gskills(['rollback', '--json'], env);
-      expect(blocked.status).toBe(1);
-      expect(jsonError(blocked).code).toBe('GSKILLS_ROLLBACK_BLOCKED');
-      expect(readJson(file).userNote).toBe('added after the install');
-      expect(gskills(['rollback', '--force'], env).status).toBe(0);
-      expect(configSnapshot(env)).toEqual(before);
-    });
-
+  describe('failed installs and duplicates for ' + h, () => {
     test('running the installed copy of install.mjs is refused and changes nothing; status notices a hook whose program is gone', () => {
       const root = testDir(h + '-self');
       const env = makeEnv(root);
@@ -309,8 +280,8 @@ for (const h of ['claude-code', 'codex']) {
       expect(readJson(path.join(env.HOME, '.gskills', 'state.json')).skills['fixture-plain-helper']).toBeUndefined();
     });
 
-    test('a failed install says what it left behind, refuses a fresh start, and --resume finishes it', () => {
-      const root = testDir(h + '-resume');
+    test('a failed install says what it left behind, and running the installer again finishes it', () => {
+      const root = testDir(h + '-again');
       const flag = path.join(root, 'fail-now');
       fs.writeFileSync(flag, '');
       const real = whichReal(h === 'claude-code' ? 'claude' : 'gbrain');
@@ -327,14 +298,18 @@ for (const h of ['claude-code', 'codex']) {
       expect(err.retries_safe).toBeGreaterThan(0);
       expect(err.context.cause).toContain('simulated failure');
       expect(err.context.gbrain).toMatch(/^\d+\.\d+/);
-      expect(readJson(path.join(env.HOME, '.gskills', 'install-journal.json')).status).toBe('failed');
-      const again = install(src, ['--yes', '--harness', h, '--json'], env);
-      expect(jsonError(again).code).toBe('GSKILLS_PARTIAL_INSTALL');
+      const note = path.join(env.HOME, '.gskills', 'install-unfinished.json');
+      expect(readJson(note).error).toBe(err.code);
+      expect(gskills(['doctor'], env).out).toContain('stopped before it finished');
+      const old = gskills(['rollback', '--json'], env);
+      expect(old.status).toBe(2);
+      expect(jsonError(old).fix).toContain('--release');
+      expect(jsonError(install(src, ['--resume', '--json'], env)).fix).toContain('without --resume');
       fs.rmSync(flag);
-      const resumed = install(src, ['--resume', '--yes', '--harness', h], env);
-      expect(resumed.status, resumed.out).toBe(0);
-      expect(resumed.stdout).toContain('done already: skills');
-      expect(readJson(path.join(env.HOME, '.gskills', 'install-journal.json')).status).toBe('complete');
+      const again = install(src, ['--yes', '--harness', h], env);
+      expect(again.status, again.out).toBe(0);
+      expect(fs.existsSync(note)).toBe(false);
+      expect(gskills(['doctor'], env).out).not.toContain('stopped before it finished');
     });
 
     test('a session budget the user set is kept; skills are real files; a skill linked in from another folder counts as installed', () => {
@@ -415,8 +390,8 @@ for (const h of ['claude-code', 'codex']) {
   });
 }
 
-test('a resumed install builds the Claude Code plugin from the skills it left out the first time', () => {
-  const root = testDir('both-resume-leftout');
+test('an install run again after a failure builds the Claude Code plugin from the skills it left out the first time', () => {
+  const root = testDir('both-again-leftout');
   const flag = path.join(root, 'fail-now');
   fs.writeFileSync(flag, '');
   const shim = shimBin(root, { claude: 'if [ "$1" = plugin ] && [ "$2" = install ] && [ -f "' + flag + '" ]; then echo "simulated failure" >&2; exit 1; fi\nexec "' + whichReal('claude') + '" "$@"' });
@@ -427,9 +402,8 @@ test('a resumed install builds the Claude Code plugin from the skills it left ou
   const src = makeSource(root, 'skills-v1');
   expect(install(src, ['--yes', '--harness', 'claude-code,codex'], env).status).toBe(1);
   fs.rmSync(flag);
-  fs.rmSync(own, { recursive: true });
-  const resumed = install(src, ['--resume', '--yes', '--harness', 'claude-code,codex'], env);
-  expect(resumed.status, resumed.out).toBe(0);
+  const again = install(src, ['--yes', '--harness', 'claude-code,codex'], env);
+  expect(again.status, again.out).toBe(0);
   const state = readJson(path.join(env.HOME, '.gskills', 'state.json'));
   expect(state.skills['fixture-meeting-prep'].left_out).toEqual(['claude-code']);
   const plugin = path.join(env.HOME, '.gskills', 'claude-marketplace', 'plugins', 'gsk', 'skills');

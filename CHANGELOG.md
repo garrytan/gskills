@@ -2,7 +2,30 @@
 
 ## Unreleased
 
-- Seven skills that stop after two or three rounds of fixing your document now do another round whenever you ask: `spec-sheet-pdf-generator`, `readme-craft`, `engineering-blueprint-pdf`, `comedy-punch-up`, `google-slides-native-build`, `cross-modal-eval` and `report-quality-gate`. When they stop with problems left, they give you the best version and say what's still open. You can also take a Google Slides version that didn't pass its review. `comedy-punch-up` still asks before each extra round's two paid calls.
+- `gskills rollback`, `install.mjs --rollback` and `install.mjs --resume` are gone, and so are the copies of the old version that every install kept for them. Copies an older gskills saved stay on your machine.
+- To go back, run the installer of the release you had, from your home folder. For v1.1.0:
+
+  ```bash
+  git clone --sparse --depth 1 --branch v1.1.0 https://github.com/garrytan/gskills.git ~/gskills-back
+  git -C ~/gskills-back sparse-checkout set --no-cone '/*' '!/bench/results/'
+  ~/gskills-back/install.mjs --release v1.1.0 --expect-commit "$(git -C ~/gskills-back rev-parse HEAD)" --yes
+  ```
+
+  Your edits, your own skills and the skills you turned off stay. Scheduled syncs then only tell you about newer releases. Going back to v1.0.2 or older takes [one step more](docs/uninstall.md#go-back-to-an-earlier-release).
+- An install or update that stops part way is finished by running it again (`gskills sync`, or the same install command). It used to fail until you ran `install.mjs --resume` or `gskills rollback`. This also works when no newer release is out, and on an install pinned with `--expect-commit`. A scheduled sync that only checks for updates now says when an install is unfinished instead of "up to date".
+- gskills checks each skill and settings file again just before it replaces it. If you changed something while an update ran, or after one stopped, it leaves it alone and says so, or copies it to a new folder in `~/.gskills/kept-edits/` and prints where.
+- New versions, and the `stable` version that updates follow, are now published only after a maintainer approves them. The daily release run only checks `main`.
+- Asking "Back up my agent" now suggests the `brain-backup` skill. So do "back my agent up" and "can you back up my agent?".
+
+## 1.1.0 (2026-12-23)
+
+- Includes a security fix. Please update.
+
+- On Codex, approve gskills' two commands again in `/hooks` after you update. Until you do, Codex doesn't run them and gskills suggests no skills there.
+
+- `gskills-eval` no longer reads API keys from a `.env` file in the current folder. Set them in your shell.
+
+- The hint for an optional skill set shows the whole command, also when the path is long.
 
 - `gskills doctor` now warns when autosave is off, when the history of your skills exists only on this machine, and when a skill folder of yours isn't in git. Each warning comes with the command that fixes it, and none changes doctor's exit code. The docs now recommend keeping your own skills in a private git repository.
 

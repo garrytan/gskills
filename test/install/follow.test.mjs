@@ -299,16 +299,16 @@ describe('names and paths', () => {
 });
 
 describe('recovery', () => {
-  test('a failure leaves the installer journal alone, and --resume finishes after a restart between the harnesses', async () => {
+  test('a failure leaves an unfinished install\'s note alone, and --resume finishes after a restart between the harnesses', async () => {
     const m = machine('follow-fail');
-    const journal = JSON.stringify({ id: 'install-1', status: 'failed', steps: [] });
-    fs.writeFileSync(m.paths.journal, journal);
+    const note = JSON.stringify({ step: 'skills' });
+    fs.writeFileSync(m.paths.unfinished, note);
     const src = source(m.root, { 'skills/a/SKILL.md': SKILL('a') });
     const e = await failure(follow({ ...m.env, FAKE_CLAUDE_FAIL: 'src' }, [src]));
     expect(e.code).toBe('GSKILLS_FOLLOW_INCOMPLETE');
     expect(e.exit).toBe(8);
-    expect(e.fix + e.recovery).not.toContain('install.mjs --resume');
-    expect(fs.readFileSync(m.paths.journal, 'utf8')).toBe(journal);
+    expect(e.fix + e.recovery).not.toContain('install.mjs');
+    expect(fs.readFileSync(m.paths.unfinished, 'utf8')).toBe(note);
     const id = e.context.review_id;
     const status = await cliRun(m.env, ['follow', 'status', id, '--json']);
     expect(JSON.parse(status.lines.join('\n'))).toMatchObject({ status: 'failed', steps: { records: 'done', replace: 'done', claude: 'failed', codex: 'pending' } });
@@ -316,7 +316,7 @@ describe('recovery', () => {
     expect(r.exit).toBe(0);
     expect(enabled(m)['src@gskills-follows']).toBe(true);
     expect(catalog(m, 'codex-user')).toEqual(['a']);
-    expect(fs.readFileSync(m.paths.journal, 'utf8')).toBe(journal);
+    expect(fs.readFileSync(m.paths.unfinished, 'utf8')).toBe(note);
   });
 
   test('--undo puts back what was there before a follow that stopped', async () => {
@@ -330,15 +330,15 @@ describe('recovery', () => {
     expect(codexDirs(m.paths)).toEqual([m.paths.skills]);
   });
 
-  test('rollback after unfollow brings the source back', async () => {
-    const m = machine('follow-rollback');
+  test('undoing an unfollow brings the source back', async () => {
+    const m = machine('follow-undo-unfollow');
     const src = source(m.root, { 'skills/a/SKILL.md': SKILL('a') });
     await follow(m.env, [src]);
-    await cliRun(m.env, ['unfollow', src]);
+    const u = await cliRun(m.env, ['unfollow', src]);
     expect(catalog(m, 'codex-user')).toEqual([]);
-    const r = await cliRun(m.env, ['rollback']);
+    const undo = u.lines.join('\n').match(/gskills (follow --undo [0-9a-f]{16})/)[1];
+    const r = await cliRun(m.env, undo.split(' '));
     expect(r.exit).toBe(0);
-    expect(r.lines.join('\n')).toContain('Rolled back the unfollow of ' + src);
     expect(catalog(m, 'codex-user')).toEqual(['a']);
     expect(enabled(m)['src@gskills-follows']).toBe(true);
   });

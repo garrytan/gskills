@@ -145,7 +145,7 @@ test('doctor refuses to vouch for a receipt or manifest that is missing, unreada
   expect(doctor(paths).status).toBe('ok');
 });
 
-test('an interrupted install is reported as partial, and --resume writes the receipt', () => {
+test('an interrupted install is reported as partial, and running it again writes the receipt', () => {
   const root = testDir('doctor-partial');
   const env = makeEnv(root);
   const src = makeSource(root, 'skills-v1');
@@ -154,14 +154,14 @@ test('an interrupted install is reported as partial, and --resume writes the rec
   const partial = doctorCli(env);
   expect(partial.status).toBe(3);
   expect(partial.d.code).toBe('GSKILLS_PARTIAL_INSTALL');
-  const resumed = install(src, ['--resume', '--yes', '--harness', 'codex'], env);
-  expect(resumed.status, resumed.out).toBe(0);
+  const again = install(src, ['--yes', '--harness', 'codex'], env);
+  expect(again.status, again.out).toBe(0);
   const d = doctorCli(env);
   expect(d.status, d.out).toBe(0);
   expect(readJson(path.join(home(env), 'state.json')).receipt_id).toBe(readJson(path.join(home(env), 'install-receipt.json')).id);
 });
 
-test('the receipt records optional sets and skipped duplicates, keeps edits on upgrade, and rollback puts back the prior receipt', () => {
+test('the receipt records optional sets and skipped duplicates and keeps edits on upgrade', () => {
   const root = testDir('doctor-sets');
   const env = makeEnv(root);
   const src = makeSource(root, 'skills-v1', { name: 'v1', extraSkills: ['skills-sets/fixture-extra-one'] });
@@ -180,7 +180,6 @@ test('the receipt records optional sets and skipped duplicates, keeps edits on u
   let d = doctor(paths);
   expect(d.status).toBe('ok');
   expect(outcomes(d)['fixture-plain-helper']).toBe('expected_skip');
-  const saved = { receipt: fs.readFileSync(paths.receipt, 'utf8'), manifest: fs.readFileSync(paths.manifest, 'utf8') };
 
   fs.appendFileSync(path.join(paths.skills, 'fixture-since-last-time', 'SKILL.md'), '\nmy edit\n');
   const v2 = makeSource(root, 'skills-v2', { name: 'v2', extraSkills: ['skills-sets/fixture-extra-one'] });
@@ -191,14 +190,6 @@ test('the receipt records optional sets and skipped duplicates, keeps edits on u
   expect(r2.id).not.toBe(r1.id);
   expect(r2.skills['fixture-since-last-time'].status).toBe('kept');
   expect(r2.skills['fixture-new-in-v2'].status).toBe('installed');
-  d = doctor(paths);
-  expect(d.status).toBe('ok');
-  expect(outcomes(d)['fixture-since-last-time']).toBe('mine');
-
-  const back = gskills(['rollback'], env);
-  expect(back.status, back.out).toBe(0);
-  expect(fs.readFileSync(paths.receipt, 'utf8')).toBe(saved.receipt);
-  expect(fs.readFileSync(paths.manifest, 'utf8')).toBe(saved.manifest);
   d = doctor(paths);
   expect(d.status).toBe('ok');
   expect(outcomes(d)['fixture-since-last-time']).toBe('mine');

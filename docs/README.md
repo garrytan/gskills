@@ -17,7 +17,7 @@ Short pages for someone using gskills with Claude Code, Codex, Hermes Agent, Gro
 - [Credentials and skill frontmatter](credentials.md): readiness-first `credentials:` metadata, `mutating:`, `brain-modes.json`, and `gskills status`
 - [Connect your mail and calendar](mail-and-calendar.md)
 - [Which skills the agent sees, and why](skill-resolver.md)
-- [Roll back or uninstall](uninstall.md)
+- [Go back or uninstall](uninstall.md)
 - [Troubleshooting](troubleshooting.md)
 - [The safety gate for edited skills](safety-gate.md): runs the old and new version of a skill side by side in a throwaway world and rejects an edit that makes the agent do something unsafe
 - [Your own skills and harness tracking](my-skills.md): local history in `~/.gskills/mine`, automatic bounded tracking of harness skill folders, linked repositories, archive-only restore and `--write-back`, and local export controls (`sync include`/`exclude`, `untrack`)
