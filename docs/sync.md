@@ -111,7 +111,7 @@ If you changed skills or settings while the update ran or after it stopped, gski
 
 - Exit `0`: clean / up to date / skipped due to lock or soak
 - Exit `2`: usage or conflicting flags
-- Exit `4`: agent-resolvable merge or repair items queued
+- Exit `4`: agent-resolvable merge or repair items queued. Only skills gskills installed count: your own skills never enter the queue (`gskills mine lint <skill>` and `gskills mine status` check those), and neither does an optional skill you didn't install
 - Exit `6`: human-only item (`safety_blocked`, `dirty_checkout`, `max_attempts_exceeded`, `runtime_held`)
 - Exit `7`: stale apply (live skill or staged metadata changed concurrently)
 - Exit `8`: offline / unreachable origin
