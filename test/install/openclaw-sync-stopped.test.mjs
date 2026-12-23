@@ -90,11 +90,7 @@ for (const [step, at, newCode] of STOPS) test('gskills sync keeps and names Open
   expect(lost, back.out).toEqual([]);
 });
 
-// 'before' stops as a changed skill is about to be written, 'part' with half of it
-// written, 'after' once it is in place, and 'new' with half of a skill the release adds.
-for (const at of ['before', 'part', 'after', 'new']) test('gskills sync replaces its own workspace copies, not the user\'s, after an update stopped while writing them (' + at + ')', () => {
-  const { root, env, paths, copy, release } = installed();
-  const v2 = release('v1.1.0', 'skills-v2', true);
+function stopWhileCopying(root, copy) {
   const preload = path.join(root, 'stop-copy.mjs');
   fs.writeFileSync(preload, [
     "import fs from 'node:fs';",
@@ -111,6 +107,15 @@ for (const at of ['before', 'part', 'after', 'new']) test('gskills sync replaces
     '  return copy.call(this, from, to, ...rest);',
     '};',
   ].join('\n') + '\n');
+  return preload;
+}
+
+// 'before' stops as a changed skill is about to be written, 'part' with half of it
+// written, 'after' once it is in place, and 'new' with half of a skill the release adds.
+for (const at of ['before', 'part', 'after', 'new']) test('gskills sync replaces its own workspace copies, not the user\'s, after an update stopped while writing them (' + at + ')', () => {
+  const { root, env, paths, copy, release } = installed();
+  const v2 = release('v1.1.0', 'skills-v2', true);
+  const preload = stopWhileCopying(root, copy);
   const stopped = gskills(['sync'], { ...env, BUN_OPTIONS: '--preload=' + preload, STOP_AT: at });
   expect(stopped.status, stopped.out).not.toBe(0);
   expect(readJson(paths.journal)).toMatchObject({ status: 'running', current_step: 'openclaw-standalone-workspace' });
@@ -135,6 +140,25 @@ for (const at of ['before', 'part', 'after', 'new']) test('gskills sync replaces
     expect(fs.readFileSync(path.join(kept, 'SKILL.md'), 'utf8')).toContain('EDIT-HALF-SKILL');
   }
   expect(fs.readFileSync(copy('.gskills-copy', 'notes.txt'), 'utf8')).toBe('mine\n');
+});
+
+test('a workspace copy cut short by a stop never replaces gskills\' own copy', () => {
+  const { root, env, paths, copy, release } = installed();
+  release('v1.1.0', 'skills-v2', true);
+  const stopped = gskills(['sync'], { ...env, BUN_OPTIONS: '--preload=' + stopWhileCopying(root, copy), STOP_AT: 'part' });
+  expect(stopped.status, stopped.out).not.toBe(0);
+  expect(fs.readFileSync(copy('fixture-plain-helper', 'SKILL.md'), 'utf8')).toBe('---');
+
+  const own = path.join(paths.skills, 'fixture-plain-helper', 'SKILL.md');
+  const full = fs.readFileSync(own, 'utf8');
+  expect(full.length).toBeGreaterThan(100);
+  for (const tag of ['v1.1.0', 'v1.2.0']) {
+    if (tag === 'v1.2.0') release(tag, 'skills-v2', true);
+    const r = gskills(['sync'], env);
+    expect([0, 4, 6], r.out).toContain(r.status);
+    expect(fs.readFileSync(own, 'utf8'), 'gskills\' own copy after ' + tag).toBe(full);
+  }
+  expect(fs.readFileSync(copy('fixture-plain-helper', 'SKILL.md'), 'utf8')).toBe(full);
 });
 
 test('gskills sync keeps a note saved into a workspace skill while it writes the new copy, and a folder it did not make', () => {
