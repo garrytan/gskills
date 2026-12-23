@@ -1,6 +1,7 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { groupOf, judge } from "../../tools/release/main-checks.mjs";
 
@@ -13,7 +14,7 @@ const green = () => ALWAYS.map((n) => run(n));
 
 test("a commit with every safety job green can be released, and a red information job is only reported", () => {
   expect(judge(green())).toMatchObject({ blocking: [], waiting: [], warnings: [] });
-  const r = judge([...green(), run("routing scores (advisory)", "failure"), run("checks (GBrain newest)", "failure"), run("install tests (GBrain newest, shard 1/8)", "failure"), run("shared helper tests"), run("release needs a stable GBrain floor", "skipped")]);
+  const r = judge([...green(), run("routing scores (advisory)", "failure"), run("checks (GBrain newest)", "failure"), run("install tests (GBrain newest, shard 1/8)", "failure"), run("shared helper tests"), run("release needs a stable GBrain floor", "skipped"), run("Dependabot")]);
   expect(r.blocking).toEqual([]);
   expect(r.warnings).toEqual(["routing scores (advisory): completed/failure", "checks (GBrain newest): completed/failure", "install tests (GBrain newest, shard 1/8): completed/failure"]);
   expect(judge([...green(), run("install tests (GBrain stable, shard 1/8)", "failure")]).blocking).toHaveLength(1);
@@ -24,7 +25,7 @@ test("a red or skipped safety job blocks, and an unfinished or missing one is wa
     const others = green().filter((r) => r.name !== name);
     for (const bad of [run(name, "failure"), run(name, "cancelled"), run(name, "skipped")]) expect(judge([...others, bad]).blocking).toHaveLength(1);
     expect(judge([...others, run(name, null, "in_progress")])).toMatchObject({ blocking: [], waiting: [name + ": in_progress/null"] });
-    if (!name.startsWith("core (")) expect(judge(others)).toMatchObject({ blocking: [], waiting: [expect.stringContaining("not started")] });
+    expect(judge(others)).toMatchObject({ blocking: [], waiting: [expect.stringContaining("not started")] });
   }
   expect(judge([]).waiting.length).toBeGreaterThan(5);
   expect(judge([...green(), run("critical-violation release gate", "failure")]).blocking).toHaveLength(1);
@@ -42,10 +43,11 @@ test("a rerun replaces the older result, in either direction", () => {
 test("every job in .github/workflows is listed", () => {
   const dir = join(ROOT, ".github", "workflows");
   const unlisted = [];
-  for (const file of readdirSync(dir).filter((f) => f.endsWith(".yml"))) {
-    for (const [, raw] of readFileSync(join(dir, file), "utf8").matchAll(/^    name: (.+)$/gm)) {
-      const text = raw.replace(/^"(.*)"$/, "$1");
-      const names = text.startsWith("${{ github.event_name ==") ? [...text.matchAll(/'([^']+)'/g)].map((m) => m[1]).filter((n) => n !== "schedule") : [text.replaceAll(/\$\{\{ matrix\.(\w+) \}\}/g, (_, k) => ({ gbrain: "floor", node: "24", bun: "1.4.4", name: "stable", shard: "1", shards: "8" })[k])];
+  for (const file of readdirSync(dir).filter((f) => /\.ya?ml$/.test(f))) {
+    for (const [id, job] of Object.entries(Bun.YAML.parse(readFileSync(join(dir, file), "utf8")).jobs)) {
+      const text = String(job.name ?? id);
+      const include = job.strategy?.matrix?.include ?? (job.strategy ? [{ gbrain: "floor", shard: 1, shards: 8 }, { gbrain: "newest", shard: 1, shards: 8 }] : [{}]);
+      const names = text.startsWith("${{ github.event_name ==") ? [...text.matchAll(/'([^']+)'/g)].map((m) => m[1]).filter((n) => n !== "schedule") : include.map((row) => text.replaceAll(/\$\{\{ matrix\.(\w+) \}\}/g, (_, k) => row[k] ?? job.strategy.matrix[k]?.[0]));
       for (const n of names) if (groupOf(n) === "unlisted") unlisted.push(file + ": " + n);
     }
   }
@@ -60,6 +62,10 @@ test("the workflow judges the released commit with main's list, so an older tag 
 });
 
 test("the command exits 1 when anything blocks, 75 while it should wait, and 0 otherwise", () => {
-  const cli = (runs) => spawnSync("node", [join(ROOT, "tools", "release", "main-checks.mjs"), "abc"], { input: runs.map((r) => JSON.stringify(r) + "\n").join(""), encoding: "utf8" }).status;
+  const dir = mkdtempSync(join(tmpdir(), "gskills-main-checks-"));
+  symlinkSync(join(ROOT, "tools", "release"), join(dir, "linked"));
+  const cli = (runs, folder = join(ROOT, "tools", "release")) => spawnSync("node", [join(folder, "main-checks.mjs"), "abc"], { input: runs.map((r) => JSON.stringify(r) + "\n").join(""), encoding: "utf8" }).status;
   expect([cli(green()), cli([]), cli([...green(), run("install tests", "failure"), run("skill tests", null, "queued")])]).toEqual([0, 75, 1]);
+  expect(cli([...green(), run("install tests", "failure")], join(dir, "linked"))).toBe(1);
+  rmSync(dir, { recursive: true, force: true });
 });

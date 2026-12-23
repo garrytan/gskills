@@ -5,14 +5,15 @@
 //
 // Every CI job is listed here once, as safety or information. A red or unlisted job blocks unless it is information.
 // Exits 0 when the release may go on, 1 when something blocks, and 75 when a safety job is unfinished or hasn't started.
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
-// Must be present and green. All but "skill tests" run on every push to main; the release workflow has always required that one too.
+// Must be present and green. All of them run on every push to main.
 export const REQUIRED = [
   "checks (GBrain floor)",
   "checks (GBrain stable)",
-  /^core \(Node \d+, Bun [\d.]+\)$/,
+  /^core \(Node 22, Bun [\d.]+\)$/,
+  /^core \(Node 24, Bun [\d.]+\)$/,
   /^GBrain floor \(v[\d.]+\)$/,
   "GBrain stable",
   "archived bench results are unchanged",
@@ -44,6 +45,7 @@ export const INFORMATION = [
   /^install tests \(GBrain newest, shard .+\)$/,
   "baseline telemetry (1k cases + 100/1k/10k scale)",
   "monthly research freshness audit",
+  "Dependabot",
 ];
 
 // This workflow's own jobs, which are still running while they read the list.
@@ -75,7 +77,7 @@ export function judge(runs) {
   return { blocking, waiting, warnings, checked: latest.size };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const sha = process.argv[2];
   const runs = readFileSync(0, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l));
   const { blocking, waiting, warnings, checked } = judge(runs);

@@ -93,7 +93,7 @@ describe("release-train.yml", () => {
 
   describe("waiting for main's own checks", () => {
     const { run } = steps[step(steps, "Verify main commit CI checks")];
-    const NAMES = ["checks (GBrain floor)", "checks (GBrain stable)", "core (Node 24, Bun 1.4.4)", "GBrain floor (v0.60.849.0)", "GBrain stable", "archived bench results are unchanged", "hermes wire proof (pinned v2026.9.24 + GBrain v0.60.849.0)", "plan install tests", "skill tests", "install tests"];
+    const NAMES = ["checks (GBrain floor)", "checks (GBrain stable)", "core (Node 22, Bun 1.4.2)", "core (Node 24, Bun 1.4.4)", "GBrain floor (v0.60.849.0)", "GBrain stable", "archived bench results are unchanged", "hermes wire proof (pinned v2026.9.24 + GBrain v0.60.849.0)", "plan install tests", "skill tests", "install tests"];
     let id = 0;
     const check = (name, conclusion = "success") => ({ id: ++id, name, status: conclusion ? "completed" : "in_progress", conclusion });
     const green = () => NAMES.map((name) => check(name));
