@@ -27,8 +27,6 @@
 
 - The hint for an optional skill set shows the whole command, also when the path is long.
 
-- `gskills sync` no longer queues work about skills you made yourself, or about an optional skill you didn't install, so an update with nothing left to do now exits `0`. Old items of both kinds leave the queue on the next sync. To check your own skills, use `gskills mine lint` and `gskills mine status`.
-
 - `gskills doctor` now warns when autosave is off, when the history of your skills exists only on this machine, and when a skill folder of yours isn't in git. Each warning comes with the command that fixes it, and none changes doctor's exit code. The docs now recommend keeping your own skills in a private git repository.
 
 - An update that is stopped part way can be finished by running `gskills sync` again. It used to fail until you ran `install.mjs --resume` or `gskills rollback`.
