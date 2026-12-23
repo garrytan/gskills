@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- On OpenClaw, installs, updates and `gskills sync` are faster. gskills used to start the `openclaw` command again for each question, a few seconds each time, and often asked the same thing twice. Now it asks once, and asks several things at the same time.
+
 - New versions, and the `stable` version that updates follow, are now published only after a maintainer approves them. The daily release run only checks `main`.
 
 - Includes a security fix. Please update.
@@ -11,8 +13,6 @@
 - `gskills-eval` no longer reads API keys from a `.env` file in the current folder. Set them in your shell.
 
 - The hint for an optional skill set shows the whole command, also when the path is long.
-
-- On OpenClaw, installs, updates and `gskills sync` are faster. gskills used to start the `openclaw` command again for each question, a few seconds each time, and often asked the same thing twice. Now it asks once, and asks several things at the same time.
 
 - `gskills doctor` now warns when autosave is off, when the history of your skills exists only on this machine, and when a skill folder of yours isn't in git. Each warning comes with the command that fixes it, and none changes doctor's exit code. The docs now recommend keeping your own skills in a private git repository.
 
