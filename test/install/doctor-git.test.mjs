@@ -102,3 +102,25 @@ test('on OpenClaw doctor names the host history too, and turns autosave on with 
   sh(warnings[1].fix.replace('<private repository URL>', remote), env);
   expect(gitWarnings(paths, env, state).map((w) => w.kind)).toEqual(['autosave_off']);
 });
+
+test('doctor warns about a skill file that is a link to a file outside git, until that file is in git too', () => {
+  const { root, env } = home('doctor-git-links');
+  const notes = path.join(root, 'my notes');
+  fs.mkdirSync(notes);
+  const target = path.join(notes, '[note].md');
+  fs.writeFileSync(target, '---\nname: noted\ndescription: Use when the user asks to file a note.\n---\n\nFile the note.\n');
+  fs.writeFileSync(path.join(notes, 'n.md'), 'Another file.\n');
+  const noted = path.join(env.HOME, '.claude', 'skills', 'noted');
+  fs.mkdirSync(noted, { recursive: true });
+  fs.symlinkSync(target, path.join(noted, 'SKILL.md'));
+  fs.symlinkSync('SKILL.md', path.join(noted, 'same.md'));
+
+  const first = doctor(env).warnings;
+  expect(first.map((w) => [w.kind, w.path])).toEqual([['folder_not_in_git', noted], ['linked_file_not_in_git', target]]);
+  sh(first[0].fix, env);
+  expect(doctor(env).warnings.map((w) => w.kind)).toEqual(['linked_file_not_in_git']);
+  sh('git init -q "' + notes + '" && git -C "' + notes + '" add n.md && git -C "' + notes + '" commit -qm other', env);
+  expect(doctor(env).warnings.map((w) => w.kind)).toEqual(['linked_file_not_in_git']);
+  sh('git -C "' + notes + '" add . && git -C "' + notes + '" commit -qm notes', env);
+  expect(doctor(env)).toEqual({ status: 0, warnings: [] });
+});

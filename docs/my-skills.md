@@ -21,7 +21,7 @@ Adding a remote this way is safe: gskills leaves it alone and keeps saving to th
 
 If you already keep your skills in a repository of your own, leave them there and link it with `gskills mine link <folder>`.
 
-`gskills doctor` warns when autosave is off, when saved versions exist only on this machine, and when a skill folder of yours is in neither git nor `gskills mine`. It prints the command for each and changes nothing.
+`gskills doctor` warns when autosave is off, when saved versions exist only on this machine, when a skill folder of yours is in neither git nor `gskills mine`, and when a file in one is a link to a file that isn't in git. It says how to fix each and changes nothing.
 
 ## What gskills tracks, and what it leaves alone
 
