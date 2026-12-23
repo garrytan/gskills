@@ -38,14 +38,13 @@ jobs:
   plan-and-verify:
     name: verify candidate release
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     outputs:
       needs_release: ${{ steps.plan.outputs.needs_release }}
       head_sha: ${{ steps.plan.outputs.head_sha }}
       next_tag: ${{ steps.plan.outputs.next_tag }}
       tag_exists: ${{ steps.plan.outputs.tag_exists }}
       runtime_changed: ${{ steps.plan.outputs.runtime_changed }}
-      promote_stable_due: ${{ steps.plan.outputs.promote_stable_due }}
       manifest_sha256: ${{ steps.manifest.outputs.manifest_sha256 }}
       manifest_cache_key: ${{ steps.core-tarball.outputs.release_cache_key }}
       core_tarball_name: ${{ steps.core-tarball.outputs.tarball_name }}
@@ -154,22 +153,7 @@ jobs:
             process.stdout.write(changed ? "true" : "false");
           ' "$HEAD_SHA" "$STABLE_SHA")"
 
-          PROMOTE_DUE="true"
-          if [ -n "$STABLE_SHA" ]; then
-            STABLE_TS="$(git log -1 --format=%ct 'refs/tags/stable^{commit}' 2>/dev/null || echo 0)"
-            TAGGER_TS="$(git for-each-ref --format='%(creatordate:unix)' refs/tags/stable 2>/dev/null | head -n1 || echo 0)"
-            REF_TS="${TAGGER_TS:-$STABLE_TS}"
-            NOW_TS="$(date -u +%s)"
-            AGE_SEC=$((NOW_TS - REF_TS))
-            # Advance stable on schedule only once the current stable tag has dwelled >=36h so 6h-polling clients with 24h soak never starve.
-            if [ "$AGE_SEC" -lt 129600 ]; then
-              PROMOTE_DUE="false"
-            fi
-          fi
-          WANT_PROMOTE="$PROMOTE_DUE"
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            WANT_PROMOTE="${{ inputs.promote_stable }}"
-          fi
+          WANT_PROMOTE="${{ github.event_name != 'workflow_dispatch' || inputs.promote_stable }}"
           if [ -n "$STABLE_SHA" ] && [ "$HEAD_SHA" = "$STABLE_SHA" ]; then
             WANT_PROMOTE="false"
           fi
@@ -202,16 +186,14 @@ jobs:
             echo "needs_release=false" >> "$GITHUB_OUTPUT"
             echo "tag_exists=true" >> "$GITHUB_OUTPUT"
             echo "runtime_changed=$RUNTIME_CHANGED" >> "$GITHUB_OUTPUT"
-            echo "promote_stable_due=$PROMOTE_DUE" >> "$GITHUB_OUTPUT"
-            echo "HEAD $HEAD_SHA already tagged $NEXT_TAG with required release assets and stable promotion is not due; skipping duplicate tag."
+            echo "HEAD $HEAD_SHA already tagged $NEXT_TAG with required release assets and this run doesn't move stable; skipping duplicate tag."
             exit 0
           fi
           echo "needs_release=true" >> "$GITHUB_OUTPUT"
           echo "next_tag=$NEXT_TAG" >> "$GITHUB_OUTPUT"
           echo "tag_exists=$TAG_EXISTS" >> "$GITHUB_OUTPUT"
           echo "runtime_changed=$RUNTIME_CHANGED" >> "$GITHUB_OUTPUT"
-          echo "promote_stable_due=$PROMOTE_DUE" >> "$GITHUB_OUTPUT"
-          echo "Candidate $NEXT_TAG at $HEAD_SHA (tag_exists=$TAG_EXISTS runtime_changed=$RUNTIME_CHANGED promote_stable_due=$PROMOTE_DUE)"
+          echo "Candidate $NEXT_TAG at $HEAD_SHA (tag_exists=$TAG_EXISTS runtime_changed=$RUNTIME_CHANGED)"
 
       - name: Verify main commit CI checks are green
         if: steps.plan.outputs.needs_release == 'true'
@@ -220,46 +202,48 @@ jobs:
           HEAD_SHA: ${{ steps.plan.outputs.head_sha }}
           REPO: ${{ github.repository }}
         run: |
-          gh api "repos/$REPO/commits/$HEAD_SHA/check-runs?per_page=100" --paginate | node --input-type=module -e '
-            import fs from "node:fs";
-            const raw = fs.readFileSync(0, "utf8");
-            const headSha = process.argv[1];
-            const pages = raw.trim().split("\n").filter(Boolean).map((l) => JSON.parse(l));
-            const allRuns = pages.flatMap((p) => Array.isArray(p.check_runs) ? p.check_runs : []);
-            const own = new Set(["verify candidate release", "publish payload-only release", "publish runtime-changing release (approval gated)"]);
-            const isAdvisory = (name) => /\bnewest\b/i.test(name) || /harness-proof-drift/i.test(name) || /\(advisory\)/i.test(name);
-            const latestByName = new Map();
-            for (const r of allRuns) {
-              if (!r?.name || own.has(r.name)) continue;
-              const prev = latestByName.get(r.name);
-              if (!prev || Number(r.id) > Number(prev.id)) latestByName.set(r.name, r);
-            }
-            const bad = [];
-            for (const [name, r] of latestByName.entries()) {
-              if (isAdvisory(name)) continue;
-              if (r.status !== "completed" || !["success", "neutral", "skipped"].includes(r.conclusion)) {
-                bad.push(name + ":" + r.status + ":" + r.conclusion);
+          RUNS="$(mktemp)"
+          for ATTEMPT in $(seq 90); do
+            gh api "repos/$REPO/commits/$HEAD_SHA/check-runs?per_page=100" --paginate > "$RUNS" || : > "$RUNS"
+            RESULT=0
+            node --input-type=module -e '
+              import fs from "node:fs";
+              const raw = fs.readFileSync(0, "utf8");
+              const headSha = process.argv[1];
+              const pages = raw.trim().split("\n").filter(Boolean).map((l) => JSON.parse(l));
+              const allRuns = pages.flatMap((p) => Array.isArray(p.check_runs) ? p.check_runs : []);
+              const own = new Set(["verify candidate release", "publish payload-only release", "publish runtime-changing release (approval gated)"]);
+              const isAdvisory = (name) => /\bnewest\b/i.test(name) || /harness-proof-drift/i.test(name) || /\(advisory\)/i.test(name);
+              const latestByName = new Map();
+              for (const r of allRuns) {
+                if (!r?.name || own.has(r.name) || isAdvisory(r.name)) continue;
+                const prev = latestByName.get(r.name);
+                if (!prev || Number(r.id) > Number(prev.id)) latestByName.set(r.name, r);
               }
-            }
-            if (bad.length) {
-              console.error("::error::Commit " + headSha + " has non-green CI check-runs: " + bad.join(", "));
-              process.exit(1);
-            }
-            const required = ["checks", "core", "skill tests"];
-            const missing = [];
-            for (const req of required) {
-              const matches = [...latestByName.entries()]
-                .filter(([name]) => !isAdvisory(name) && (name === req || name.startsWith(req + " (")));
-              if (!matches.length || !matches.every(([, r]) => r.status === "completed" && r.conclusion === "success")) {
-                missing.push(req);
+              const required = ["checks (", "core (", "skill tests", "install tests"];
+              const isRequired = (name, req) => req.endsWith("(") ? name.startsWith(req) : name === req;
+              const bad = [];
+              const waiting = required.filter((req) => ![...latestByName.keys()].some((name) => isRequired(name, req))).map((req) => req.replace(" (", "") + ":not started");
+              for (const [name, r] of latestByName) {
+                const good = required.some((req) => isRequired(name, req)) ? ["success"] : ["success", "neutral", "skipped"];
+                if (r.status !== "completed") waiting.push(name + ":" + r.status);
+                else if (!good.includes(r.conclusion)) bad.push(name + ":" + r.conclusion);
               }
-            }
-            if (missing.length) {
-              console.error("::error::Commit " + headSha + " is missing green required main CI checks: " + missing.join(", "));
-              process.exit(1);
-            }
-            console.log("Verified " + latestByName.size + " main CI check-run(s) green for " + headSha + " (required prefixes: " + required.join(", ") + ").");
-          ' "$HEAD_SHA"
+              if (bad.length) {
+                console.error("::error::Commit " + headSha + " has failed CI checks: " + bad.join(", "));
+                process.exit(1);
+              }
+              if (waiting.length) {
+                console.log("Waiting for CI checks on " + headSha + ": " + waiting.join(", "));
+                process.exit(75);
+              }
+              console.log("Verified " + latestByName.size + " main CI check-run(s) green for " + headSha + ".");
+            ' "$HEAD_SHA" < "$RUNS" || RESULT=$?
+            [ "$RESULT" -eq 75 ] || exit "$RESULT"
+            sleep 30
+          done
+          echo "::error::CI checks on $HEAD_SHA didn't finish within 45 minutes"
+          exit 1
 
       - name: Name the Claude Code and Codex cache by OS, architecture, Node and both versions
         if: steps.plan.outputs.needs_release == 'true'
@@ -412,7 +396,8 @@ jobs:
     if: >-
       needs.plan-and-verify.outputs.needs_release == 'true' &&
       needs.plan-and-verify.outputs.runtime_changed == 'false' &&
-      (github.event_name == 'schedule' || inputs.dry_run != true)
+      github.event_name == 'workflow_dispatch' && inputs.dry_run == false
+    environment: release-train-runtime
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -437,7 +422,7 @@ jobs:
           NEXT_TAG: ${{ needs.plan-and-verify.outputs.next_tag }}
           TAG_EXISTS: ${{ needs.plan-and-verify.outputs.tag_exists }}
           EXPECTED_SHA: ${{ needs.plan-and-verify.outputs.manifest_sha256 }}
-          PROMOTE_STABLE: ${{ github.event_name == 'schedule' && needs.plan-and-verify.outputs.promote_stable_due || inputs.promote_stable }}
+          PROMOTE_STABLE: ${{ inputs.promote_stable }}
         run: |
           MANIFEST="$RUNNER_TEMP/release-out/gskills-manifest.json"
           [ -f "$MANIFEST" ] || { echo "::error::Verified release manifest missing"; exit 1; }
@@ -491,7 +476,7 @@ jobs:
     if: >-
       needs.plan-and-verify.outputs.needs_release == 'true' &&
       needs.plan-and-verify.outputs.runtime_changed == 'true' &&
-      (github.event_name == 'schedule' || inputs.dry_run != true)
+      github.event_name == 'workflow_dispatch' && inputs.dry_run == false
     environment: release-train-runtime
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -517,7 +502,7 @@ jobs:
           NEXT_TAG: ${{ needs.plan-and-verify.outputs.next_tag }}
           TAG_EXISTS: ${{ needs.plan-and-verify.outputs.tag_exists }}
           EXPECTED_SHA: ${{ needs.plan-and-verify.outputs.manifest_sha256 }}
-          PROMOTE_STABLE: ${{ github.event_name == 'schedule' && needs.plan-and-verify.outputs.promote_stable_due || inputs.promote_stable }}
+          PROMOTE_STABLE: ${{ inputs.promote_stable }}
         run: |
           MANIFEST="$RUNNER_TEMP/release-out/gskills-manifest.json"
           [ -f "$MANIFEST" ] || { echo "::error::Verified release manifest missing"; exit 1; }
@@ -594,7 +579,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HEAD_SHA: ${{ needs.plan-and-verify.outputs.head_sha }}
           NEXT_TAG: ${{ needs.plan-and-verify.outputs.next_tag }}
-          PROMOTE_STABLE: ${{ github.event_name == 'schedule' && needs.plan-and-verify.outputs.promote_stable_due || inputs.promote_stable }}
+          PROMOTE_STABLE: ${{ inputs.promote_stable }}
         run: |
           if [ "$PROMOTE_STABLE" != "true" ]; then
             echo "Skipping stable promotion (PROMOTE_STABLE=$PROMOTE_STABLE)."

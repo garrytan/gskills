@@ -48,6 +48,109 @@ describe("release-train.yml", () => {
     expect(update).toBeLessThan(step(steps, "Save verified release artifacts"));
   });
 
+  const evaluate = (expression, { event = "workflow_dispatch", outputs = {}, ...inputs }) => new Function("github", "outputs", "inputs", "return " + expression.replace(/^\$\{\{|\}\}$/g, "").replaceAll("needs.plan-and-verify.outputs", "outputs"))({ event_name: event }, outputs, inputs);
+  const publishing = ["publish-payload-release", "publish-runtime-release"];
+  const starts = (given) => publishing.filter((name) => evaluate(doc.jobs[name].if, given));
+
+  test("the daily run never publishes, and a run started by hand publishes only with dry_run off", () => {
+    for (const runtime_changed of ["true", "false"]) {
+      const outputs = { needs_release: "true", runtime_changed, promote_stable_due: "true" };
+      expect(starts({ event: "schedule", outputs })).toEqual([]);
+      expect(starts({ outputs, dry_run: true, promote_stable: true })).toEqual([]);
+      expect(starts({ outputs, dry_run: false, promote_stable: true })).toEqual([publishing[runtime_changed === "true" ? 1 : 0]]);
+      expect(starts({ outputs: { ...outputs, needs_release: "false" }, dry_run: false, promote_stable: true })).toEqual([]);
+    }
+  });
+
+  test("every job in any workflow that can write to the repository waits for approval", () => {
+    const dir = path.join(REPO, ".github", "workflows");
+    const writes = (permissions) => permissions === "write-all" || permissions?.contents === "write";
+    const found = [];
+    for (const file of fs.readdirSync(dir).filter((f) => /\.ya?ml$/.test(f))) {
+      const { permissions, jobs } = Bun.YAML.parse(fs.readFileSync(path.join(dir, file), "utf8"));
+      expect(permissions, file + " must set its token's permissions").toBeDefined();
+      for (const [name, job] of Object.entries(jobs)) {
+        if (!writes(job.permissions ?? permissions)) continue;
+        found.push(name);
+        expect(job.environment, file + ": " + name).toBe("release-train-runtime");
+      }
+    }
+    expect(found).toEqual(publishing);
+  });
+
+  test("a release moves stable only when the run asked for it", () => {
+    for (const name of publishing) {
+      const { env } = doc.jobs[name].steps.find((s) => s.env?.PROMOTE_STABLE);
+      for (const promote_stable of [true, false]) expect(evaluate(env.PROMOTE_STABLE, { promote_stable, outputs: { promote_stable_due: "true" } })).toBe(promote_stable);
+    }
+  });
+
+  test("the daily run checks main whenever stable isn't there yet", () => {
+    const want = /WANT_PROMOTE="(\$\{\{.*?\}\})"\n/.exec(plan)[1];
+    expect(evaluate(want, { event: "schedule" })).toBe(true);
+    for (const promote_stable of [true, false]) expect(evaluate(want, { promote_stable })).toBe(promote_stable);
+  });
+
+  describe("waiting for main's own checks", () => {
+    const { run } = steps[step(steps, "Verify main commit CI checks")];
+    const NAMES = ["checks (GBrain floor)", "checks (GBrain stable)", "core (Node 24, Bun 1.4.4)", "skill tests", "install tests"];
+    let id = 0;
+    const check = (name, conclusion = "success") => ({ id: ++id, name, status: conclusion ? "completed" : "in_progress", conclusion });
+    const green = () => NAMES.map((name) => check(name));
+    const without = (name) => green().filter((r) => r.name !== name);
+
+    // Each answer is one reply from GitHub; the last one repeats. An answer of { partial } prints its checks and then fails.
+    const verify = (...answers) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gskills-main-checks-"));
+      try {
+        answers.forEach((a, i) => fs.writeFileSync(path.join(dir, String(i)), JSON.stringify({ check_runs: a.partial ?? a })));
+        const fails = answers.flatMap((a, i) => (a.partial ? [i] : []));
+        fs.writeFileSync(path.join(dir, "gh"), `#!/bin/bash\nn=$(cat "${dir}/calls" 2>/dev/null || echo 0)\necho $((n + 1)) > "${dir}/calls"\n[ "$n" -lt ${answers.length} ] || n=${answers.length - 1}\ncat "${dir}/$n"\ncase " ${fails.join(" ")} " in *" $n "*) exit 1;; esac\n`, { mode: 0o755 });
+        fs.writeFileSync(path.join(dir, "sleep"), `#!/bin/bash\necho "$1" >> "${dir}/slept"\n`, { mode: 0o755 });
+        const r = spawnSync("bash", ["-e", "-c", run], { env: { PATH: dir + path.delimiter + process.env.PATH, HEAD_SHA: "abc", REPO: "o/r" }, encoding: "utf8" });
+        const slept = fs.existsSync(path.join(dir, "slept")) ? fs.readFileSync(path.join(dir, "slept"), "utf8").trim().split("\n").map(Number) : [];
+        return { status: r.status, waits: slept.length, seconds: slept.reduce((a, b) => a + b, 0), output: r.stdout + r.stderr };
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    };
+
+    test("green checks pass at once, and unfinished or unstarted ones are waited for", () => {
+      expect(verify(green())).toMatchObject({ status: 0, waits: 0 });
+      for (const name of NAMES) expect(verify([...without(name), check(name, null)], green())).toMatchObject({ status: 0, waits: 1 });
+      expect(verify([...green(), check("custody tests", null)], green())).toMatchObject({ status: 0, waits: 1 });
+      expect(verify([], without("install tests"), green())).toMatchObject({ status: 0, waits: 2 });
+    });
+
+    test("a failed check stops the run, even while others are still running", () => {
+      for (const conclusion of ["failure", "cancelled", "timed_out"]) {
+        expect(verify([check("skill tests", null), check("custody tests", conclusion)], green())).toMatchObject({ status: 1, waits: 0 });
+        expect(verify([...without("install tests"), check("install tests", null)], [...without("install tests"), check("install tests", conclusion)], green())).toMatchObject({ status: 1, waits: 1 });
+      }
+      expect(verify([...without("skill tests"), check("skill tests", "skipped")])).toMatchObject({ status: 1, waits: 0 });
+    });
+
+    test("a rerun counts instead of the result it replaces", () => {
+      const failed = check("skill tests", "failure");
+      expect(verify([failed, ...without("skill tests"), check("skill tests", null)], [failed, ...green()])).toMatchObject({ status: 0, waits: 1 });
+    });
+
+    test("advisory checks and the release's own jobs are neither waited for nor able to stop it", () => {
+      expect(verify([...green(), check("GBrain newest (advisory)", null), check("checks (GBrain newest)", "failure"), check("verify candidate release", null)])).toMatchObject({ status: 0, waits: 0 });
+    });
+
+    test("an answer GitHub cut short never passes", () => {
+      expect(verify({ partial: green() }, [...green(), check("custody tests", "failure")])).toMatchObject({ status: 1, waits: 1 });
+    });
+
+    test("the wait ends after 45 minutes, inside the job's time limit", () => {
+      const r = verify([...without("install tests"), check("install tests", null)]);
+      expect(r).toMatchObject({ status: 1, seconds: 45 * 60 });
+      expect(r.output).toContain("::error::CI checks on abc didn't finish within 45 minutes");
+      expect(doc.jobs["plan-and-verify"]["timeout-minutes"]).toBeGreaterThanOrEqual(45 + 30);
+    });
+  });
+
   test("both publish jobs stop when an existing tag is not the verified commit", () => {
     for (const name of ["publish-payload-release", "publish-runtime-release"]) {
       const list = doc.jobs[name].steps;
