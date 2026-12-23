@@ -126,9 +126,20 @@ All are in `skills/page-layout/scripts/`, and every one that opens Chrome takes
 | `node chart.mjs spec.json > chart.svg` | A bar, column, line or scatter chart as SVG from numbers, labelled directly with no legend; the spec is described at the top of the file. Every colour, the font and the label sizes can be set. |
 | `node finish.mjs in.png out.png --size 4x3in [--ppi 300] [--focus 0.5,0.4] [--mode keep\|gray\|duotone]` | Crops and sizes a picture to the exact box it fills, never stretching it. |
 | `node grid.mjs --trim WxH --margins top,inside,bottom,outside --body SIZE/LEADING --cols N --rows N [--gap-lines 1] [--gutter 1line] [--font F] [--spread] [--out DIR]` | Builds a grid: the type area in whole lines, columns, and fields in whole lines with whole-line gaps. Writes `grid.json` and `grid.css` and prints the measure in words a line, the other exact divisions of the line count, and the leadings that stay on the grid. |
+| `node letterspacing.mjs file.pdf [more.pdf ...]` | Checks any PDF, whatever made it, for letters snapped to whole pixels: gaps inside words and no space after commas. Exits 1 when it finds them. Needs Poppler's `pdftotext`. |
 | `node selftest.mjs` | Proves the checks on this machine (Setup, step 4). |
 
 Open the PNGs and look at them.
+
+Print with `render.mjs`, not a Chrome script of your own. If a job really needs
+its own script, start Chrome with `--font-render-hinting=none`; without it,
+headless Chrome on Linux can snap every letter to a whole pixel, which breaks
+the spacing. On Linux, run `letterspacing.mjs` on the PDF before you hand it
+over, and look at a page of body text at full size, because a contact sheet is
+too small to show the fault. If a PDF printed with the flag still fails, Chrome
+is following the computer's own font settings, which the flag doesn't change:
+ask the user before you set `hintstyle` to `hintslight` in their fontconfig
+settings (usually `~/.config/fontconfig/fonts.conf`), then render again.
 
 ## What each error means
 
