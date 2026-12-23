@@ -236,7 +236,7 @@ for (const kept of ['its permissions', 'what a program that has it open writes']
   fs.chmodSync(file, 0o600);
   release('v1.1.0', 'skills-v2', true, withConfig('{"n":2}\n'));
   const preload = path.join(root, 'open-file.mjs');
-  fs.writeFileSync(preload, "import fs from 'node:fs';\nconst fd = fs.openSync(" + JSON.stringify(file) + ", 'a');\nprocess.on('exit', () => fs.writeSync(fd, 'STILL-OPEN\\n'));\n");
+  fs.writeFileSync(preload, "import fs from 'node:fs';\nconst file = " + JSON.stringify(file) + ", fd = fs.openSync(file, 'a');\nprocess.on('exit', () => fs.readFileSync(file, 'utf8').startsWith('{\"n\":2}') && fs.writeSync(fd, 'STILL-OPEN\\n'));\n");
   const r = gskills(['sync'], { ...env, BUN_OPTIONS: '--preload=' + preload });
   expect([0, 4, 6], r.out).toContain(r.status);
   expect(fs.readFileSync(file, 'utf8').startsWith('{"n":2}\n')).toBe(true);
