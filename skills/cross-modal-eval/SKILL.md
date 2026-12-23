@@ -156,7 +156,7 @@ already uses.
   otherwise, including when the two runs had a different task, panel,
   dimensions or bar and so cannot be compared.
 - At most three fix rounds. If it still doesn't pass, report what is left; do
-  not call it passed.
+  not call it passed. The user can always ask for another round.
 
 ## 5. When a judge fails or declines
 

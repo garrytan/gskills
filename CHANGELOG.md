@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Seven skills that stop after two or three rounds of fixing your document now do another round whenever you ask: `spec-sheet-pdf-generator`, `readme-craft`, `engineering-blueprint-pdf`, `comedy-punch-up`, `google-slides-native-build`, `cross-modal-eval` and `report-quality-gate`. When they stop with problems left, they give you the best version and say what's still open. You can also take a Google Slides version that didn't pass its review. `comedy-punch-up` still asks before each extra round's two paid calls.
+
 - `gskills doctor` now warns when autosave is off, when the history of your skills exists only on this machine, and when a skill folder of yours isn't in git. Each warning comes with the command that fixes it, and none changes doctor's exit code. The docs now recommend keeping your own skills in a private git repository.
 
 - An update that is stopped part way can be finished by running `gskills sync` again. It used to fail until you ran `install.mjs --resume` or `gskills rollback`.

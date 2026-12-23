@@ -68,7 +68,8 @@ profile counts as indirect.
    For one that goes to other people, ask the user before pushing their notes.
 
 Re-run until nothing blocks. After two fix rounds, deliver with the remaining
-warnings listed at the end of the report.
+warnings listed at the end of the report. The user can always ask for another
+round.
 
 ## Hardening notes
 
