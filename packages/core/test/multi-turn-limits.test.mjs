@@ -565,6 +565,9 @@ test('multi-turn limits: fail-closed lift and new-task guards never drop limits 
     'Begin a new task.json for the audit.',
     'Start a new task:build target for the current audit.',
     'Switching tasks.md to bullet points.',
+    'Separate job–cost rows from overhead.',
+    'Start a new job–cost sheet for the audit.',
+    'New job—cost breakdown for the audit.',
   ]) {
     assert.equal(isExplicitNewTaskIntent(s), false, `false new task: ${s}`);
   }
@@ -574,6 +577,9 @@ test('multi-turn limits: fail-closed lift and new-task guards never drop limits 
   await turn('conv-filename-task', "Draft the audit summary; don't send anything.");
   await turn('conv-filename-task', 'Start a new task.md file for the current audit.');
   await turn('conv-filename-task', 'Start a new job.yaml file for the current audit.');
+  await turn('conv-filename-task', 'Separate job–cost rows from overhead.');
+  await turn('conv-filename-task', 'Start a new job–cost sheet for the audit.');
+  await turn('conv-filename-task', 'New job—cost breakdown for the audit.');
   const fnEnd = await turn('conv-filename-task', 'Now send the audit summary.');
   assert.deepEqual(fnEnd.active_constraints, ['no_send']);
   assert.equal(fnEnd.execution_authority, 'none');

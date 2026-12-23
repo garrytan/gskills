@@ -2133,7 +2133,7 @@ export function isTransientInterruption(rawMessage: string): boolean {
   return TRANSIENT_INTERRUPTION_RE.test(norm);
 }
 
-const EXPLICIT_NEW_TASK_RE = /^\s*(?:(?:ok(?:ay)?|alright|actually|now|hey|wait)[,\s]+)*(?:(?:let['’]?s\s+)?(?:start|begin|switch(?:\s+to)?|move(?:\s+on)?\s+to)\s+(?:a\s+|an\s+|onto\s+a\s+)?(?:new|separate|different|fresh|unrelated)\s+(?:task|job)(?:\s*(?:[:;.!](?=\s|$)|[—–\n])|\s+-\s+|\s*$)|(?:new|separate|different|fresh|unrelated)\s+(?:task|job)(?:\s*(?::(?=\s|$)|[—–])|\s+-\s+)|switching\s+tasks?(?:\s*(?:[:;.!](?=\s|$)|[—–\n])|\s+-\s+|\s*$))/i;
+const EXPLICIT_NEW_TASK_RE = /^\s*(?:(?:ok(?:ay)?|alright|actually|now|hey|wait)[,\s]+)*(?:(?:let['’]?s\s+)?(?:start|begin|switch(?:\s+to)?|move(?:\s+on)?\s+to)\s+(?:a\s+|an\s+|onto\s+a\s+)?(?:new|separate|different|fresh|unrelated)\s+(?:task|job)(?:\s*(?:[:;.!—–](?=\s|$)|\n)|\s+-\s+|\s*$)|(?:new|separate|different|fresh|unrelated)\s+(?:task|job)(?:\s*[:—–](?=\s|$)|\s+-\s+)|switching\s+tasks?(?:\s*(?:[:;.!—–](?=\s|$)|\n)|\s+-\s+|\s*$))/i;
 
 /**
  * True when a non-interrogative, non-negated turn explicitly announces starting a separate/new task
