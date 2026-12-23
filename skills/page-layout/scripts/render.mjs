@@ -133,6 +133,9 @@ function buildInlinedSwissCss() {
 
 const isPlainFileName = f => typeof f === 'string' && f.length > 0 && f === basename(f) && !f.includes('/') && !f.includes('\\') && f !== '.' && f !== '..';
 const manifestPath = join(out, '.page-layout-outputs.json');
+const isLink = f => { try { return lstatSync(f).isSymbolicLink(); } catch { return false; } };
+const linkRefusal = f => 'refusing to write through the link ' + f + ' (move it away or use a fresh --out folder)';
+if (isLink(manifestPath)) { console.error('render.mjs: ' + linkRefusal(manifestPath)); process.exit(2); }
 const ownedOutputs = new Set();
 let outputsWritten = false;
 try {
@@ -140,13 +143,14 @@ try {
   if (m && m.generator === 'page-layout render.mjs' && Array.isArray(m.files)) for (const f of m.files) if (isPlainFileName(f)) ownedOutputs.add(f);
 } catch {}
 const flushManifest = () => {
-  if (!outputsWritten) return;
+  if (!outputsWritten || isLink(manifestPath)) return;
   try {
     writeFileSync(manifestPath, JSON.stringify({ generator: 'page-layout render.mjs', files: [...ownedOutputs].sort() }, null, 2) + '\n');
   } catch {}
 };
 const writeOwned = (filePath, data) => {
   const name = basename(filePath);
+  if (isLink(filePath)) throw new Error(linkRefusal(filePath));
   if (!overwrite && existsSync(filePath) && !ownedOutputs.has(name)) {
     throw new Error('refusing to overwrite unrelated file ' + filePath + ' (pass --overwrite or use a fresh --out folder)');
   }
@@ -458,6 +462,7 @@ try {
   const sheet = '<!doctype html><html><head><style>body{margin:0;padding:24px;width:max-content;background:#888;font:14px sans-serif;color:#fff}.row{display:flex;gap:16px;align-items:flex-end}figure{margin:0}img{height:640px;display:block;box-shadow:0 0 0 1px #0003}</style></head><body><div class="row">' + tiles + '</div></body></html>';
   const sheetFile = join(out, '.' + stem + '-contact.' + process.pid + '.html');
   try {
+    rmSync(sheetFile, { force: true });
     writeFileSync(sheetFile, sheet);
     await b.page('Emulation.setEmulatedMedia', { media: 'screen' });
     await b.page('Emulation.setDeviceMetricsOverride', { width: 3000, height: 1200, deviceScaleFactor: 1, mobile: false });
@@ -548,6 +553,7 @@ try {
             const psheet = '<!doctype html><html><head><style>body{margin:0;padding:24px;width:max-content;background:#666;font:13px sans-serif;color:#fff}.grid{display:grid;grid-template-columns:repeat(2, ' + phoneWidth + 'px);gap:16px;align-items:start}figure{margin:0}img{width:' + phoneWidth + 'px;height:auto;display:block;box-shadow:0 0 0 1px #0004}figcaption{margin-top:6px}</style></head><body><div class="grid">' + ptiles + '</div></body></html>';
             const psheetFile = join(out, '.' + stem + '-phone-contact-' + ci + '.' + process.pid + '.html');
             try {
+              rmSync(psheetFile, { force: true });
               writeFileSync(psheetFile, psheet);
               await b.page('Emulation.setEmulatedMedia', { media: 'screen' });
               await b.page('Emulation.setDeviceMetricsOverride', { width: Math.max(1000, phoneWidth * 2 + 96), height: 1200, deviceScaleFactor: 1, mobile: false });

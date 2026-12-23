@@ -6,7 +6,7 @@ import test from 'node:test';
 import { CANONICAL_PRICING, canonicalLookup, priceAtPromptSize, pricingForRoute } from '@gskills/core/model-pricing';
 import { CANONICAL_PRICING as bundledPricing } from '../../../lib/core/model-pricing.js';
 import { createBudgetLedger } from '../dist/resolver/budget-ledger.js';
-import { __setPickerTransportForTests, pickerReasons } from '../dist/resolver/router-http.js';
+import { __setPickerTransportForTests, pickerChat, pickerReasons } from '../dist/resolver/router-http.js';
 import { pickSkills } from '../dist/resolver/router.js';
 
 const astra = 'openai:gpt-6.3-astra';
@@ -92,6 +92,39 @@ test('the picker reserves reasoning output and settles Astra usage at the actual
     } finally {
       __setPickerTransportForTests(null);
       rmSync(home, { recursive: true, force: true });
+    }
+  }
+});
+
+test('Opus 5.6 and Sonnet 5.6 have Anthropic\'s published rates in core and the generated bundle', () => {
+  for (const [id, rates] of [
+    ['anthropic:claude-opus-5-6', { input: 4, output: 20, cache_read: 0.2, cache_write: 5 }],
+    ['anthropic:claude-sonnet-5-6', { input: 2, output: 10, cache_read: 0.1, cache_write: 2.5 }],
+  ]) {
+    assert.deepEqual(canonicalLookup(id), rates, id);
+    assert.deepEqual(bundledPricing[id], CANONICAL_PRICING[id], id);
+  }
+});
+
+test('the picker sends each Claude model a thinking setting it accepts, and a new one adaptive', async (t) => {
+  const sent = [];
+  const realFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = realFetch; });
+  globalThis.fetch = async (request) => {
+    sent.push(await request.json());
+    return Response.json({ content: [{ type: 'text', text: '{}' }], usage: { input_tokens: 1, output_tokens: 1 } });
+  };
+  const adaptive = ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-opus-5-5', 'claude-opus-5', 'claude-fable-5-2', 'claude-sonnet-5-7', 'claude-haiku-6', 'claude-newfamily-7'];
+  const betweenTools = ['claude-sonnet-5-5'];
+  const disabled = ['claude-haiku-5-5', 'claude-sonnet-5', 'claude-sonnet-4-6', 'claude-opus-4-5-20251101', 'claude-haiku-4-5-20251001', 'claude-3-5-haiku-20241022'];
+  for (const [type, ids] of Object.entries({ adaptive, between_tools: betweenTools, disabled })) {
+    for (const id of ids) {
+      const model = 'anthropic:' + id;
+      await pickerChat({ model, system: 's', message: 'm', maxTokens: 64, signal: AbortSignal.timeout(5000) }, 'test', {});
+      const body = sent.pop();
+      assert.deepEqual(body.thinking, { type }, id);
+      assert.deepEqual(body.output_config, type === 'disabled' ? undefined : { effort: 'low' }, id);
+      assert.equal(pickerReasons(model), type === 'adaptive', id);
     }
   }
 });

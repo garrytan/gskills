@@ -63,19 +63,11 @@ ls -la "${GSKILLS_HOME:-$HOME/.gskills}/app/lib/install/cli.mjs" 2>/dev/null
 
 - When `gskills` is on `PATH` and manages the active home, run `gskills <cmd>`.
 - When targeting a custom `GSKILLS_HOME` whose wrapper is not first on `PATH`,
-  invoke that home's own CLI with Bun's isolation flags (matching the installed
-  wrapper so project `.env` and `bunfig.toml` preloads cannot alter origins or
-  execute code):
-  `GSKILLS_HOME="<dir>" bun --no-env-file --config=/dev/null "<dir>/app/lib/install/cli.mjs" <cmd>`.
+  you must do it through that home's own CLI with Bun's isolation flags (matching the installed wrapper so project `.env` and `bunfig.toml` preloads cannot alter origins or execute code): `cd ~ && GSKILLS_HOME="/<dir>" bun --no-env-file --config=/dev/null "/<dir>/app/lib/install/cli.mjs" <cmd>`.
 - Probe `<cli> sync --help` on the selected home:
   - If it exits `0`, continue to **Stage 1** below.
-  - If it fails because the installed CLI predates `gskills sync` (an
-    unknown-command / `GSKILLS_USAGE` error rather than an unrelated runtime
-    error), stop if the request is read-only; otherwise go to **Step 2C
-    (Idempotent full-installer bootstrap)**.
-  - If neither `gskills` nor `$GSKILLS_HOME/app/lib/install/cli.mjs` exists, go
-    straight to **Step 2 (CLI absent fallback)** below (still honoring the
-    read-only gate above).
+  - If it fails because the installed CLI predates `gskills sync` (an unknown-command / `GSKILLS_USAGE` error rather than an unrelated runtime error), stop if the request is read-only; otherwise go to **Step 2C (Idempotent full-installer bootstrap)**.
+  - If neither `gskills` nor `$GSKILLS_HOME/app/lib/install/cli.mjs` exists, go straight to **Step 2 (CLI absent fallback)** below (still honoring the read-only gate above).
 
 ## Stage 1: Deterministic zero-LLM sync
 
@@ -95,10 +87,10 @@ ls -la "${GSKILLS_HOME:-$HOME/.gskills}/app/lib/install/cli.mjs" 2>/dev/null
 2. **Check pin state before mutating Stage-1 sync:**
    Inspect `pin_state` via `gskills sync status` (the `pin:` field, or
    `data.pin_state` from `gskills sync status --json`) before running mutating
-   `gskills sync`. `data.updates_paused` says why automatic updates
-   are paused and which command ends that; pass both on to the user. Pin protection in `gskills sync` only halts *scheduled* runs;
-   a bare interactive `gskills sync` without `--expect-commit` or
-   `--expect-manifest` records `commit_pinned: false` on the new receipt, which
+   `gskills sync`. `data.updates_paused` says why automatic updates are paused
+   and which command ends that; pass both on to the user. Pin protection in
+   `gskills sync` only halts *scheduled* runs; a bare interactive
+   `gskills sync` without `--expect-commit` or `--expect-manifest` records `commit_pinned: false` on the new receipt, which
    silently converts a pinned home to floating so later scheduled ticks update
    unattended.
    - If `pin_state` is not `unpinned`, **stop before mutating `gskills sync`**

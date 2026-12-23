@@ -166,7 +166,7 @@ function spawnBackgroundFollowRefresh(home) {
       fs.mkdirSync(followRoot, { recursive: true, mode: 0o700 });
       fs.writeFileSync(dailyFile, JSON.stringify({ day: todayUtc, at: new Date().toISOString(), left: 0 }, null, 2) + '\n', { mode: 0o600 });
     } catch {}
-    const flags = process.versions.bun ? ['--no-env-file', '--config=' + (process.platform === 'win32' ? 'NUL' : '/dev/null')] : [];
+    const flags = process.versions.bun ? ['--no-env-file', '--config=' + (process.platform === 'win32' ? 'NUL' : '/dev/null'), ...(process.platform === 'win32' ? [] : ['--tsconfig-override=/dev/null', '--env-file=/dev/null'])] : [];
     const child = spawn(process.execPath, [...flags, cliPath, 'follow', 'fetch'], {
       detached: true,
       stdio: 'ignore',

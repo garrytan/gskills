@@ -26,5 +26,7 @@ export function dispatcherScript(words: readonly string[], sub: string, harness:
   while (/^GSKILLS_(?:HOME|STATE_ROOT)=/.test(words[i] ?? '')) i++;
   if (!/(?:^|[\\/])bun(?:\.exe)?$/.test(words[i++] ?? '')) return;
   if (words[i] === '--no-env-file' && /^--config=(?:\/dev\/null|NUL)$/.test(words[i + 1] ?? '')) i += 2;
+  if (words[i] === '--tsconfig-override=/dev/null') i++;
+  if (words[i] === '--env-file=/dev/null') i++;
   if (words.length - i === 4 && /(?:^|[\\/])hooks[\\/]gskills-hook\.mjs$/.test(words[i] ?? '') && words[i + 1] === sub && words[i + 2] === '--harness' && words[i + 3] === harness) return words[i];
 }
