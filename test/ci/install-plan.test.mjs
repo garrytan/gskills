@@ -858,18 +858,17 @@ describe("the outputs the workflow reads", () => {
     expect(installRun).toContain('codex --version | grep -F "$CODEX_VERSION"');
   });
 
-  test("a release never runs a program another job saved: release-train.yml installs its tools fresh and only passes its own files on", () => {
+  test("a release never runs a program another job saved: release-train.yml installs its tools fresh and passes its files on within one run", () => {
     const { jobs } = Bun.YAML.parse(fs.readFileSync(path.join(REPO_ROOT, ".github", "workflows", "release-train.yml"), "utf8"));
-    const own = { save: "${{ steps.core-tarball.outputs.release_cache_key }}", restore: "${{ needs.plan-and-verify.outputs.manifest_cache_key }}" };
+    const files = "${{ runner.temp }}/release-out";
     for (const [jobId, job] of Object.entries(jobs)) {
       for (const step of job.steps) {
         const uses = String(step.uses ?? "");
         if (uses.startsWith("oven-sh/setup-bun@")) expect(step.with?.["no-cache"], jobId + " setup-bun").toBe(true);
         else if (uses.startsWith("actions/setup-node@")) expect(step.with?.["package-manager-cache"], jobId + " setup-node").toBe(false);
-        else if (uses.startsWith("actions/cache")) {
-          const kind = /^actions\/cache\/(save|restore)@/.exec(uses)?.[1];
-          expect(step.with, jobId + " " + uses).toEqual({ path: "${{ runner.temp }}/release-out", key: own[kind] });
-        } else if (uses) expect(uses, jobId).toMatch(/^actions\/checkout@/);
+        else if (uses.startsWith("actions/upload-artifact@")) expect(step.with, jobId).toMatchObject({ name: "${{ steps.core-tarball.outputs.artifact }}", path: files });
+        else if (uses.startsWith("actions/download-artifact@")) expect(step.with, jobId).toEqual({ name: "${{ needs.plan-and-verify.outputs.artifact }}", path: files });
+        else if (uses) expect(uses, jobId).toMatch(/^actions\/checkout@/);
       }
     }
   });
