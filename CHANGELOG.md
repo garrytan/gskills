@@ -15,6 +15,7 @@
 - An install or update that stops part way is finished by running it again (`gskills sync`, or the same install command). It used to fail until you ran `install.mjs --resume` or `gskills rollback`. This also works when no newer release is out, and on an install pinned with `--expect-commit`. A scheduled sync that only checks for updates now says when an install is unfinished instead of "up to date".
 - gskills checks each skill and settings file again just before it replaces it. If you changed something while an update ran, or after one stopped, it leaves it alone and says so, or copies it to a new folder in `~/.gskills/kept-edits/` and prints where. One case is left: if a program has a file open in one of these folders while gskills updates or removes that file, what the program writes there can be lost.
 - New versions, and the `stable` version that updates follow, are now published only after a maintainer approves them. The daily release run only checks `main`.
+- Asking "Back up my agent" now suggests the `brain-backup` skill. So do "back my agent up" and "can you back up my agent?".
 
 ## 1.1.0 (2026-12-23)
 
