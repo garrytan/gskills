@@ -292,5 +292,23 @@ describe('skills/brain-backup: contract, credentials, provenance, drill, CAP6 er
       const ids = output.suggestions.map((s) => s.id);
       expect(ids, row.intent).not.toContain('brain-backup');
     }
+
+    // A default standalone install leaves out the opt-in sets.
+    const { sets } = JSON.parse(fs.readFileSync(path.join(REPO, 'sets.json'), 'utf8'));
+    const installedDir = path.join(root, 'installed');
+    for (const set of Object.values(sets)) {
+      if (set.opt_in_only) continue;
+      for (const slug of set.skills) if (modes[slug].brain_mode !== 'required') fs.cpSync(path.join(standaloneDir, slug), path.join(installedDir, slug), { recursive: true });
+    }
+    for (const harness of ['openclaw', 'claude-code', 'codex']) {
+      for (const [name, dir] of [['installed', installedDir], ['full', fullDir]]) {
+        const catalog = 'bb-' + name + '-' + harness;
+        await buildSkillIndex({ catalog, harness, dirs: [dir] }, { runtime });
+        const suggest = async (message) => (await resolveSkills({ message, harness }, { runtime, catalogs: [catalog], router: false })).output.suggestions.map((s) => s.id);
+        for (const said of ['Back up my agent', 'make a backup of my agent', 'back my agent up', 'can you back up my agent?']) expect((await suggest(said))[0], said + ' in ' + catalog).toBe('brain-backup');
+        for (const said of ['back up my photos', 'back up this database', 'back me up in this argument', 'send it back to my agent']) expect(await suggest(said), said + ' in ' + catalog).not.toContain('brain-backup');
+        expect((await suggest('Restore my agent'))[0], catalog).toBe('brain-restore');
+      }
+    }
   });
 });
