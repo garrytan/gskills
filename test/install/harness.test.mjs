@@ -83,9 +83,13 @@ describe('what reaches the model after an install', () => {
     expectResolverBlock(env, 'claude-code', text, 'gsk:fixture-meeting-prep');
   });
 
+  // Until the user approves gskills' own hooks, Codex gets its pins only from
+  // GBrain's session-start hook. The GBrain versions tested here allow that hook
+  // 50 ms, which a busy runner sometimes misses, so this test gives it the 500 ms
+  // that @gskills/core now uses. The pins must still arrive.
   test('Codex keeps the new session-start brief out of model input until the user approves it', async () => {
     const reqs = await withMock(root, 'codex', [{ text: 'ok' }], async (port) => {
-      const r = await runAsync('codex', ['exec', '--skip-git-repo-check', '-m', 'test-model', '-c', 'model_provider=mock', '-c', 'model_providers.mock={name="mock",base_url="http://127.0.0.1:' + port + '/v1",wire_api="responses",env_key="MOCK_MODEL_KEY"}', PROMPT], { ...env, MOCK_MODEL_KEY: 'test-only-not-a-key' }, work);
+      const r = await runAsync('codex', ['exec', '--skip-git-repo-check', '-m', 'test-model', '-c', 'model_provider=mock', '-c', 'model_providers.mock={name="mock",base_url="http://127.0.0.1:' + port + '/v1",wire_api="responses",env_key="MOCK_MODEL_KEY"}', PROMPT], { ...env, MOCK_MODEL_KEY: 'test-only-not-a-key', GBRAIN_TEST_SKILL_LANE_DEADLINE_MS: '500' }, work);
       expect(r.status, r.out).toBe(0);
     });
     const text = allText(reqs[0].body.input);
