@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- On a Claude Code older than 2.1.292, the installer now stops before it changes anything and tells you to run `claude update`. It used to stop part way with `GSKILLS_PLUGIN_INSTALL_FAILED`.
+- On a Claude Code older than 2.1.292, the installer now stops before it changes anything and tells you to run `claude update`. It used to stop part way with `GSKILLS_PLUGIN_INSTALL_FAILED`. `gskills follow` does the same.
 
 - The installer now says before it changes anything, and in `--dry-run`, that Claude Code and Codex will ask you before tools that send, spend, delete or publish, and that runs with nobody to answer refuse those calls. It used to say so only after installing.
 

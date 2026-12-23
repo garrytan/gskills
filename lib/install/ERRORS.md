@@ -249,7 +249,7 @@ The installed GBrain is older than `requires.gbrain.version` in `gskills.json`. 
 
 ## gskills_claude_too_old
 
-gskills installs its Claude Code plugin with `claude plugin install --marketplace`, which Claude Code has had since 2.1.292. The installer checks the version before it changes anything. Fix: run `claude update`, then run the installer again. To leave Claude Code as it is, install for your other harnesses with `--skip-harness claude-code`, or use `--resolver-only`, which needs no plugin.
+gskills installs its Claude Code plugin with `claude plugin install --marketplace`, which Claude Code has had since 2.1.292. The installer checks the version before it changes anything, and so does `gskills follow`, which loads each source as a plugin. Fix: run `claude update`, then run the same command again. To leave Claude Code as it is, install for your other harnesses with `--skip-harness claude-code`, or use `--resolver-only`, which needs no plugin. With `gskills follow`, name your other harnesses with `--harness`.
 
 ## gskills_harness_not_found
 

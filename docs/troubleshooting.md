@@ -16,7 +16,7 @@ Every gskills error prints what failed, a command to fix it, what the failure le
 
 **`GSKILLS_GBRAIN_TOO_OLD`.** `--yes` doesn't upgrade GBrain. Upgrade it with `bun install -g github:garrytan/gbrain#stable`, or pass `--standalone` (`--no-brain`) to install without GBrain.
 
-**`GSKILLS_CLAUDE_TOO_OLD`.** gskills' plugin needs Claude Code 2.1.292 or newer. Run `claude update` and run the installer again, or pass `--skip-harness claude-code` to install for your other harnesses only. Nothing was changed.
+**`GSKILLS_CLAUDE_TOO_OLD`.** gskills' plugin, and any source you follow with `gskills follow`, needs Claude Code 2.1.292 or newer. Run `claude update` and run the same command again. To install for your other harnesses only, pass `--skip-harness claude-code`. Nothing was changed.
 
 **`GSKILLS_GBRAIN_RUNTIME_ERROR`.** The `gbrain` binary was found, but `gbrain --version` failed to start or crashed (for example because an older `bun` on `PATH` shadowed `~/.bun/bin/bun` or a native runtime dependency failed). The error names the exact `gbrain` path, every Bun candidate tested, and the underlying exit code and stderr. Fix the GBrain/Bun runtime, put `~/.bun/bin` ahead of older `bun` copies on `PATH`, or run `install.mjs --standalone` (`--no-brain`).
 

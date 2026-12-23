@@ -29,7 +29,8 @@ function writeFiles(dir, files) {
 function machine(label, { harnesses = ['claude-code', 'codex'], release = [], extra = {} } = {}) {
   const root = testDir(label);
   const shim = shimBin(root, Object.fromEntries(['claude', 'gbrain'].map((n) => [n, 'exec ' + shellQuote(process.execPath) + ' ' + shellQuote(path.join(STAND_INS, n + '.mjs')) + ' "$@"'])));
-  const env = makeEnv(root, { PATH: shim + path.delimiter + process.env.PATH, ...extra });
+  // The stand-ins run on Bun, which would otherwise cache them in the home the tests compare.
+  const env = makeEnv(root, { PATH: shim + path.delimiter + process.env.PATH, BUN_RUNTIME_TRANSPILER_CACHE_PATH: '0', ...extra });
   const paths = gskillsPaths(env);
   const skills = {};
   for (const name of release) {
@@ -295,6 +296,31 @@ describe('names and paths', () => {
     expect(fs.existsSync(m.fp.records)).toBe(false);
     writeJson(m.paths.gbrainConfig, { skills: { resolver: { per_harness: { codex: { dirs: [m.paths.skills, ...full.slice(1), m.fp.codexSkills] } } } } });
     expect((await follow(m.env, [src])).exit).toBe(0);
+  });
+});
+
+describe('a Claude Code that cannot install a plugin', () => {
+  test('a follow is refused before the question and changes nothing, and works after an update or without Claude Code', async () => {
+    const m = machine('follow-old-claude', { extra: { FAKE_CLAUDE_VERSION: '2.1.291' } });
+    const src = source(m.root, { 'skills/a/SKILL.md': SKILL('a') });
+    const before = quiet(m);
+    const e = await failure(follow(m.env, [src]));
+    expect(e).toMatchObject({ code: 'GSKILLS_CLAUDE_TOO_OLD', side: 'none' });
+    expect(e.fix).toBe('claude update   (or leave Claude Code out with --harness codex)');
+    expect(quiet(m)).toEqual(before);
+    expect((await follow(m.env, [src, '--harness', 'codex'])).exit).toBe(0);
+    const updated = { ...m.env, FAKE_CLAUDE_VERSION: '2.1.292' };
+    expect((await follow(updated, [src])).exit).toBe(0);
+    expect(enabled(m)['src@' + MARKET]).toBe(true);
+  });
+
+  test('a followed source that is already loaded still updates', async () => {
+    const m = machine('follow-old-claude-update', { harnesses: ['claude-code'] });
+    const src = source(m.root, { 'skills/a/SKILL.md': SKILL('a') });
+    expect((await follow(m.env, [src])).exit).toBe(0);
+    writeFiles(src, { 'skills/a/SKILL.md': SKILL('a', 'Use it twice.') });
+    commitAll(src, 'second');
+    expect((await follow({ ...m.env, FAKE_CLAUDE_VERSION: '2.1.291' }, [src])).exit).toBe(0);
   });
 });
 
