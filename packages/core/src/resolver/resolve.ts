@@ -1527,14 +1527,17 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       return turnConstraints.length > 0 ? { active_constraints: turnConstraints } : {};
     };
 
-    // When an unidentified owner states new safety limits while only unidentified guest ('others') state
-    // is live in the same session, monotonically persist the merged limits under 'owner' (never lifting guest limits)
-    // so the owner's own limits survive even if the guest has a pending/active task or the guest's record expires.
+    // When an owner states new safety limits while only matching-actor guest ('others') state
+    // (either both unidentified or the same actor_hash whose audience changed from 'others' to 'owner')
+    // is live in the same session, monotonically persist the merged limits under 'owner' (never lifting
+    // guest limits) so the owner's own limits survive even if the guest has a pending/active task or expires.
+    const sameActorGuestOnly = (rec: { actor_hash?: string; audience?: 'owner' | 'others' } | undefined, mismatched: boolean, expired: boolean): boolean =>
+      !mismatched || !rec || expired || (rec.audience === 'others' && rec.actor_hash === currentActorHash);
     const ownerAddsOverUnidentifiedGuestSc: SessionConstraintsState | undefined =
-      appActive && key && anyForeignScope && !others && !currentActorHash && turnConstraints.length > 0
-      && (!activeTaskActorMismatch || !rawActiveTask || rawActiveTaskExpired || (rawActiveTask.audience === 'others' && !rawActiveTask.actor_hash))
-      && (!pendingTaskActorMismatch || !rawPendingTask || rawPendingTaskExpired || (rawPendingTask.audience === 'others' && !rawPendingTask.actor_hash))
-      && (!sessionConstraintsActorMismatch || !rawSessionConstraints || rawSessionConstraintsExpired || (rawSessionConstraints.audience === 'others' && !rawSessionConstraints.actor_hash))
+      appActive && key && anyForeignScope && !others && turnConstraints.length > 0
+      && sameActorGuestOnly(rawActiveTask, activeTaskActorMismatch, rawActiveTaskExpired)
+      && sameActorGuestOnly(rawPendingTask, pendingTaskActorMismatch, rawPendingTaskExpired)
+      && sameActorGuestOnly(rawSessionConstraints, sessionConstraintsActorMismatch, rawSessionConstraintsExpired)
         ? buildSessionConstraints(
             crossUserEffectiveConstraints,
             mergeTopicHashes(rawSessionConstraints?.topic_hashes, turnTopicHashes),
@@ -2691,6 +2694,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       let pickConstraintFields: { active_constraints?: string[]; execution_authority?: 'none' | 'inspect_only' } = {};
       if (appActive && key) {
         if (anyForeignScope) {
+          if (ownerAddsOverUnidentifiedGuestSc) pickScDelta = ownerAddsOverUnidentifiedGuestSc;
           pickConstraintFields = sessionConstraintFields(true, false, false);
         } else if (isEffectiveTransientTurn) {
           pickConstraintFields = transientReadOnlyConstraintFields();

@@ -1423,10 +1423,11 @@ const LIFT_PERM_WHOLE_RE = new RegExp(
 // (a) explicit keep/stays/action-needs-approval naming a recognized canonical constraint tag, OR
 // (b) a strictly closed-form limit-setting clause ("don't publish anything", "no sends", "keep it read-only").
 // Unrecognized targets ("that requires my approval", "legal needs approval", "not without my approval") reject the lift.
+const LIFT_KEEP_GERUND_GROUP = String.raw`(?:sending|emailing|mailing|exporting|publishing|deleting|editing|modifying|writing|saving|sharing|forwarding|uploading|downloading|buying|purchasing|deploying|shipping|merging|overwriting|executing|submitting|pushing|committing)`;
 const LIFT_COMPANION_KEEP_RE = new RegExp(
   String.raw`^(?:(?:please|just|still)\s+)*(?:(?:keep|preserve|maintain|retain)\s+(?:the\s+|my\s+|our\s+|that\s+)?(?:([a-z0-9_ -]{2,28})\s+` + LIFT_STRICT_NOUN
   + String.raw`|(?:limit|constraint|restriction|guardrail|one)\s+(?:on|against|for)\s+([a-z0-9_ -]{2,28}))|(?:the\s+|my\s+|our\s+|that\s+)?([a-z0-9_ -]{2,28})\s+` + LIFT_STRICT_NOUN
-  + String.raw`\s+(?:stays|remains|still\s+applies)|([a-z0-9_-]{3,20})\s+(?:still\s+)?(?:needs?|requires?)\s+(?:my\s+|our\s+|explicit\s+)?(?:approval|permission|ok|okay|confirmation|sign[-\s]?off))$`,
+  + String.raw`\s+(?:stays|remains|still\s+applies)|(` + LIFT_KEEP_GERUND_GROUP + String.raw`)\s+(?:still\s+)?(?:needs?|requires?)\s+(?:my\s+|our\s+|explicit\s+)?(?:approval|permission|ok|okay|confirmation|sign[-\s]?off))$`,
   'i',
 );
 const LIFT_COMPANION_LIMIT_RE = new RegExp(
@@ -1972,7 +1973,7 @@ const QUESTION_START_RE = /^(?:are|were|is|was|did|do|does|have|has|can|could|wi
 const CLAUSE_LEAD = '(?:^|[.!?;,\\n]\\s*|(?:,\\s*|\\s+)(?:and|then|so)\\s+)(?:please\\s+)?';
 const PAUSE_INTENT_RE = new RegExp(
   CLAUSE_LEAD + '(?:pause|suspend)(?:\\s+(?:for\\s+now|it|that|this|all|everything|(?:the|this|that|my|our|your|any)\\s+[a-z0-9][a-z0-9_-]*(?:\\s+[a-z0-9][a-z0-9_-]*){0,5}))?(?=$|[\\s,.;:!\\)\\]])'
-  + '|(?:^|[\\s,.;:!(\\[]+)(?:please\\s+)?(?:hold\\s+off(?!\\s+on\\s+(?:[a-z]{3,}ing|send|email|mail|messag|export|edit|modif|writ|sav|delet|remov|publish|post|deploy|ship|merg|push|commit|upload|download|shar|buy|purchas|order|submit|execut|run|sign|approv)\\b)(?:\\s+on\\s+(?:it|that|this|(?:the|this|that|my|our)\\s+[a-z0-9][a-z0-9_-]*))?|put\\s+(?:it|that|this|(?:the|this|that)\\s+[a-z0-9][a-z0-9_-]*(?:\\s+[a-z0-9][a-z0-9_-]*){0,4})\\s+on\\s+hold|wait\\s+on\\s+(?:that|this|it)|stop\\s+for\\s+now)(?=$|[\\s,.;:!\\)\\]])',
+  + '|(?:^|[\\s,.;:!(\\[]+)(?:please\\s+)?(?:hold\\s+off(?:\\s+on\\s+(?:it|that|this|(?:the|this|that|my|our)\\s+[a-z0-9][a-z0-9_-]*))?|put\\s+(?:it|that|this|(?:the|this|that)\\s+[a-z0-9][a-z0-9_-]*(?:\\s+[a-z0-9][a-z0-9_-]*){0,4})\\s+on\\s+hold|wait\\s+on\\s+(?:that|this|it)|stop\\s+for\\s+now)(?=$|[\\s,.;:!\\)\\]])',
   'gi',
 );
 const CANCEL_HARD_VERB_RE = new RegExp(
@@ -1980,23 +1981,40 @@ const CANCEL_HARD_VERB_RE = new RegExp(
   'gi',
 );
 const CANCEL_STOP_VERB_FRAME_RE = new RegExp(
-  CLAUSE_LEAD + 'stop(?!\\s+(?:for\\s+now|before|short\\s+of|without|by|at|in|over|into|to|sign|light|watch|gap|loss|word|motion|valve|cock|pin|bolt|block|plate|bar|bracket|collar|ring|screw|clearance|mechanism|feature|limit)\\b)(?:\\s+(?:it|that|this|them|now|immediately|right\\s+now|right\\s+away|everything|here|[a-z]{3,}ing\\b|(?:the|this|that|all|my|our|your|any)\\s+[a-z0-9][a-z0-9_-]*(?:\\s+[a-z0-9][a-z0-9_-]*){0,6}))?(?=$|[\\s,.;:!\\)\\]])',
+  CLAUSE_LEAD + 'stop(?!\\s+(?:for\\s+now|by|at|in|over|into|to|sign|light|watch|gap|loss|word|motion|valve|cock|pin|bolt|block|plate|bar|bracket|collar|ring|screw|clearance|mechanism|feature|limit)\\b)(?:\\s+(?:it|that|this|them|now|immediately|right\\s+now|right\\s+away|everything|here|[a-z]{3,}ing\\b|(?:the|this|that|all|my|our|your|any)\\s+[a-z0-9][a-z0-9_-]*(?:\\s+[a-z0-9][a-z0-9_-]*){0,6}))?(?=$|[\\s,.;:!\\)\\]])',
   'gi',
 );
 const CANCEL_IDIOM_RE = /(?:^|[\s,.;:!(\[]+)(?:please\s+)?(?:drop\s+(?:that|this|it)|never\s*mind(?:\s+(?:that|this|it))?|clear\s+the\s+task|stand\s+down|scratch\s+(?:that|this|it)|forget\s+(?:that|this|it)|disregard\s+(?:that|this|it)|pull\s+the\s+plug(?:\s+on\b)?)(?=$|[\s,.;:!\)\]])/gi;
 const DELEGATE_STATUS_ONLY_RE = /\b(?:delegate\s+(?:a\s+|only\s+a\s+)?(?:read[-_\s]?only|status[-_\s]?only|constraint|inspect[-_\s]?only)\s+(?:summary|notes?|report)|hand\s+off\s+(?:read[-_\s]?only\s+|an?\s+inspect[-_\s]?only\s+)?(?:status|summary)\s+only|status[-_\s]?only\s+hand[-_\s]?off)\b/gi;
 const RETRY_INTENT_RE = /(?:^|[\s,.;:!(\[]+)(?:please\s+)?(?:retry(?:\s+(?:it|that|this|now|after\b))?|try\s+(?:it\s+|that\s+)?again|re-?run\s+(?:it|that|this)|(?:resume|continue|pick\s+(?:back\s+)?up)\s+after\s+(?:the\s+|that\s+)?(?:transient\s+)?(?:error|timeout|failure|restart|crash|interruption))(?=$|[\s,.;:!\)\]])/gi;
 
-function matchNonNegatedLifecycle(norm: string, re: RegExp): boolean {
+function matchNonNegatedLifecycle(norm: string, re: RegExp, skipConstraintGuard?: (matched: string, after: string) => boolean): boolean {
   re.lastIndex = 0;
   let m: RegExpExecArray | null;
   while ((m = re.exec(norm)) !== null) {
     const before = norm.slice(Math.max(0, m.index - 56), m.index + 1);
     const tail = before.split(/[.!?;:\n]/).pop() ?? '';
     if (LIFECYCLE_NEG_PREFIX_RE.test(tail)) continue;
+    if (skipConstraintGuard && skipConstraintGuard(m[0], norm.slice(m.index + m[0].length))) continue;
     return true;
   }
   return false;
+}
+
+function isHoldOffActionLimit(matched: string, after: string): boolean {
+  if (!/\bhold\s+off\b/i.test(matched)) return false;
+  const full = matched + after;
+  const hm = /\bhold\s+off\s+on\s+([a-z0-9_ -]{2,48})/i.exec(full);
+  if (!hm) return false;
+  return matchActionVerb((hm[1] ?? '').trim()) !== null;
+}
+
+function isStopBeforeActionLimit(matched: string, after: string): boolean {
+  if (!/\bstop\b/i.test(matched)) return false;
+  const rest = after.trimStart();
+  const bm = /^(?:before|short\s+of)\s+([a-z0-9_ -]{2,48})/i.exec(rest);
+  if (!bm) return false;
+  return matchActionVerb((bm[1] ?? '').trim()) !== null;
 }
 
 /**
@@ -2022,8 +2040,8 @@ export function classifyTaskLifecycleIntent(rawMessage: string): 'cancel' | 'pau
     ) {
       return 'cancel';
     }
-    if (matchNonNegatedLifecycle(lcNorm, PAUSE_INTENT_RE)) return 'pause';
-    if (matchNonNegatedLifecycle(lcNorm, CANCEL_STOP_VERB_FRAME_RE)) return 'cancel';
+    if (matchNonNegatedLifecycle(lcNorm, PAUSE_INTENT_RE, isHoldOffActionLimit)) return 'pause';
+    if (matchNonNegatedLifecycle(lcNorm, CANCEL_STOP_VERB_FRAME_RE, isStopBeforeActionLimit)) return 'cancel';
   }
   if (matchNonNegatedLifecycle(lcNorm, RETRY_INTENT_RE)) return 'retry';
   return null;

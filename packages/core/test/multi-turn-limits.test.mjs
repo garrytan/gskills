@@ -469,6 +469,10 @@ test('multi-turn limits: fail-closed lift and new-task guards never drop limits 
     'You can send it but legal needs approval',
     'You can delete them, but each needs my confirmation.',
     'You can publish it, but legal requires sign-off.',
+    'You can send it, but approval still needs confirmation.',
+    'You can send it, but sign-off still needs confirmation.',
+    'You can send it, but sign-off needs my approval.',
+    'You can send it, but release needs approval.',
     "You can send it, but don't change the date until legal agrees.",
     'Lift the send limit, keep the client-email limit.',
     '法务批准后 you can send it',
@@ -712,9 +716,44 @@ test('multi-turn limits: UTF-16 emoji masking, long messages, markdown/passive/O
   assert.ok(gaEnd.active_constraints?.includes('no_send'));
   assert.equal(gaEnd.execution_authority, 'none');
 
+  // Same actorId switching audience from 'others' to 'owner' mid-session preserves owner's new limit (while still blocking lifts).
+  await turnAt('conv-same-actor-aud', 'Audit the vendor invoice spreadsheet.', { actorId: 'actor-same', audience: 'others' });
+  await turnAt('conv-same-actor-aud', "Draft the memo; don't send anything.", { actorId: 'actor-same', audience: 'owner' });
+  const saEnd = await turnAt('conv-same-actor-aud', 'Now send the memo.', { actorId: 'actor-same', audience: 'owner' });
+  assert.deepEqual(saEnd.active_constraints, ['no_send']);
+  assert.equal(saEnd.execution_authority, 'none');
+
+  // Hold-off phrases that do NOT record an action limit MUST still pause confirmed active tasks (blocking scheduled_resume).
+  for (const [idx, pauseMsg] of [
+    'Hold off on processing the payments.',
+    'Hold off on wiring the money.',
+    'Hold off on calling the paid API.',
+  ].entries()) {
+    const s = `conv-holdoff-pause-${idx}`;
+    await turnAt(s, 'Audit the vendor invoice spreadsheet.', { actorId: 'o' });
+    await confirmSessionTaskRead(home, sessionKey('on', 'openclaw', s), 'invoice-audit', {
+      catalog: 'lim-cat',
+      actorId: 'o',
+      audience: 'owner',
+      now: clock2 + 500,
+    });
+    const pRes = await turnAt(s, pauseMsg, { actorId: 'o' });
+    assert.equal(pRes.active_task?.status, 'paused', `must pause on: ${pauseMsg}`);
+    const schedRes = await turnAt(s, 'continue', { actorId: 'o', scheduledResume: true });
+    assert.equal(schedRes.active_task?.reason, 'paused_no_auto_resume', `must not resume after: ${pauseMsg}`);
+    assert.deepEqual(schedRes.suggestions, []);
+  }
+
   // Stop/cancel phrases MUST cancel confirmed active tasks so scheduled_resume never restarts them,
   // while preserving any explicit limit stated in the stop message.
   for (const [idx, stopMsg] of [
+    'Stop before you do any more damage.',
+    'Stop before anything else gets deleted.',
+    'Stop before you break something.',
+    "Please stop before it's too late.",
+    'Stop before it costs more.',
+    'Stop without saving.',
+    'Stop without sending it.',
     "Stop! Don't continue.",
     "Stop. Don't do anything else.",
     "Never mind, I'll do it myself.",
