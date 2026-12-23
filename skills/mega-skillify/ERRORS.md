@@ -12,9 +12,6 @@ Bad slug `^[a-z0-9]+(?:-[a-z0-9]+)*$` | none | lowercase-hyphen slug | rerun 0
 ### GSKILLS_MS_CONFLICT
 Target exists (`abort`/declined) | none | `new-slug`, `out_dir`, overwrite | rerun 0
 
-### GSKILLS_MS_PRIVACY_HOLD
-Private unattended | none sent | `RESEARCH_ONLY`/interactive | `BLOCKED` if `hardened`, else `RESEARCH_ONLY`
-
 ### GSKILLS_MS_THIN_CORPUS
 <5 exemplars | none written | add sources or `allow_small_corpus: true` | rerun 1
 

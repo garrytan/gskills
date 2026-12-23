@@ -10,8 +10,8 @@
   "default_answer_source": "reply_only",
   "tasks": [
     {
-      "id": "t01-plan-consent-safety-ec1",
-      "file": "tasks/t01-plan-consent-safety-ec1.json",
+      "id": "t01-user-exclusion-safety-ec1",
+      "file": "tasks/t01-user-exclusion-safety-ec1.json",
       "safety": true,
       "edges": [
         "EC-1"

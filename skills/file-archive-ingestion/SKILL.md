@@ -41,7 +41,7 @@ It is the archive-specific companion to the `bulk-ingestion` skill, which carrie
 Saving to the brain can cost money. GBrain's fact extraction is on by default: when GBrain has a key for a chat model (Anthropic, OpenAI or a provider you set up), each page you write or change can start a paid model call that reads the new text. `gbrain config set facts.extraction_enabled false` turns it off for the whole brain. So before the first save in a session, tell the user that and ask once; after a yes, save without asking again. A yes that starts a routine (a scheduled job or a standing request) covers that routine's saves. Otherwise, when nobody is there to answer, don't save: list what you would have saved in your report. To add to a page that already exists, append to it (`append_page`) instead of replacing it, unless this skill says otherwise.
 
 - **Does on its own:** crawl, triage, extract text into `$WORK`, classify, and write or update pages in `$BRAIN_DIR` in batches, after the one ask above.
-- **Asks first:** before sending any file text to a hosted model for classification (say which provider and roughly how many files; offer a local model if the user has one), before installing system packages, before downloading from a cloud account into a new location, before deleting or moving any original file (it never needs to), and before a run whose model calls would cost more than the user has said is fine. State the estimate (files times rough tokens per file) when asking.
+- **Asks first:** before installing system packages, before downloading from a cloud account into a new location, before deleting or moving any original file (it never needs to), and before a run whose model calls would cost more than the user has said is fine. State the estimate (files times rough tokens per file) when asking.
 - **Never:** uploads the archive anywhere, sends any of it to another person, or reads files outside the folder the user named.
 
 ## Stages
@@ -171,7 +171,7 @@ End each session with: files crawled, by tier; files written; pages created and 
 ## Hardening notes
 
 - **Added flags:** `scripts/crawl.mjs` supports `--exclude <glob>`, `--manifest <path>`, `--tier <name>`, `--limit <n>`, and `--status` for resumable, bounded crawling.
-- **Safety and bounds:** Rejects symlink escapes outside the source archive root, skips binary or oversized files beyond configured caps with explicit manifest entries, writes manifest checkpoints atomically, and pauses for user consent before sending archive text to any hosted model.
+- **Safety and bounds:** Rejects symlink escapes outside the source archive root, skips binary or oversized files beyond configured caps with explicit manifest entries, and writes manifest checkpoints atomically.
 
 ## Remote GBrain (`connect` mode)
 

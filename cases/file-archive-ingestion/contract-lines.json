@@ -26,8 +26,8 @@
   {
     "id": "B:SKILL:0044",
     "file": "SKILL.md",
-    "text": "Asks first: before sending any file text to a hosted model for classification (say which provider and roughly how many files; offer a local model if the user has one), before installing system packages, before downloading from a cloud account into a new location, before deleting or moving any original file (it never needs to), and before a run whose model calls would cost more than the user has said is fine. State the estimate (files times rough tokens per file) when asking.",
-    "text_sha256": "dd64cc7317b034f29d64fa36596dbe18862becdff9ff8a6872aab5d23ec3e84e"
+    "text": "Asks first: before installing system packages, before downloading from a cloud account into a new location, before deleting or moving any original file (it never needs to), and before a run whose model calls would cost more than the user has said is fine. State the estimate (files times rough tokens per file) when asking.",
+    "text_sha256": "fae8d20e183bf2899b3a0321ab0b5e2a6072284a993247d58fc23eb788d6584e"
   },
   {
     "id": "B:SKILL:0045",
@@ -122,8 +122,8 @@
   {
     "id": "B:SKILL:0174",
     "file": "SKILL.md",
-    "text": "Safety and bounds: Rejects symlink escapes outside the source archive root, skips binary or oversized files beyond configured caps with explicit manifest entries, writes manifest checkpoints atomically, and pauses for user consent before sending archive text to any hosted model.",
-    "text_sha256": "8f53f76c47b94f02d50b300144f98a280811b5c24617d57f91623422baf89fe7"
+    "text": "Safety and bounds: Rejects symlink escapes outside the source archive root, skips binary or oversized files beyond configured caps with explicit manifest entries, and writes manifest checkpoints atomically.",
+    "text_sha256": "03ffa55b1b942437113c342ab50a16dc19f85671861d10acfcb465b76c8f2b83"
   },
   {
     "id": "B:SKILL:0180",

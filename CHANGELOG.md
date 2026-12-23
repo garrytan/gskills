@@ -6,6 +6,8 @@
 
 - Includes a security fix. Please update.
 
+- Skills no longer hold your text back from the models you set up. 19 skills stop asking, warning, blocking or masking only because your own text, images or recordings would reach one of them. They still ask about cost, and still leave out what you told them to leave out. `essay-review` now sends when you run it: `--consent`, `--record-consent`, `--revoke-consent`, `--confirm-digest`, `--recorded-by`, `--ttl`, `--plan-in` and `--plan-out` are gone, and `--plan` is still a free preview.
+
 - On Codex, approve gskills' two commands again in `/hooks` after you update. Until you do, Codex doesn't run them and gskills suggests no skills there.
 
 - `gskills-eval` no longer reads API keys from a `.env` file in the current folder. Set them in your shell.
