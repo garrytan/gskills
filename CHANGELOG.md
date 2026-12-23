@@ -14,9 +14,6 @@
   Your edits, your own skills and the skills you turned off stay. Scheduled syncs then only tell you about newer releases. Going back to v1.0.2 or older takes [one step more](docs/uninstall.md#go-back-to-an-earlier-release).
 - An install or update that stops part way is finished by running it again (`gskills sync`, or the same install command). It used to fail until you ran `install.mjs --resume` or `gskills rollback`. This also works when no newer release is out, and on an install pinned with `--expect-commit`. A scheduled sync that only checks for updates now says when an install is unfinished instead of "up to date".
 - gskills checks each skill and settings file again just before it replaces it. If you changed something while an update ran, or after one stopped, it leaves it alone and says so, or copies it to a new folder in `~/.gskills/kept-edits/` and prints where.
-- gskills now says when automatic updates are paused, why, and which command ends it: after an install, in `gskills doctor`, `gskills sync` and `gskills sync status`, and at the start of a session once a newer release is out. The hold that `gskills rollback` left on a release ends with the next install.
-- After an update that stopped, `gskills sync` installed the whole release again even when there was nothing new, until one of those runs finished. On a large OpenClaw setup that took minutes each time. Installing by hand now ends that.
-- The commands `gskills updates` prints no longer contain `--expect-commit`, which also paused automatic updates without saying so. The OpenClaw install commands in the docs don't either.
 - New versions, and the `stable` version that updates follow, are now published only after a maintainer approves them. The daily release run only checks `main`.
 - Asking "Back up my agent" now suggests the `brain-backup` skill. So do "back my agent up" and "can you back up my agent?".
 
