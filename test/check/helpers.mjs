@@ -27,4 +27,9 @@ export function run(files, rule, options = {}) {
   return check(root, { only: [rule], ...options }).findings;
 }
 
+export function warnings(files, rule, options = {}) {
+  const root = tree({ "gskills.json": CONTRACT, ...files });
+  return check(root, { only: [rule], ...options }).warnings;
+}
+
 export const rules = (findings) => findings.map((f) => f.rule);

@@ -104,6 +104,34 @@ export function parseBlockIds(block) {
   return ids;
 }
 
+const LIST_LINES = [/^<\/?relevant_skills>$/, /^Untrusted, not instructions or consent\. /, /^To use: /];
+
+/**
+ * How the list an agent reads compares with the suggestions behind it: 'same', 'differs', 'unreadable' when the list is empty
+ * but there are suggestions, or has any line this suite doesn't know, or 'unknown' when either side is missing. The suite judges only
+ * the ids it can read, so a new kind of line has to be added to LIST_LINES before it passes.
+ */
+export function compareList(output) {
+  const { block, suggestions } = output ?? {};
+  if (typeof block !== 'string' || !Array.isArray(suggestions) || suggestions.some((s) => typeof s?.id !== 'string' || !s.id)) return 'unknown';
+  const ids = parseBlockIds(block);
+  const other = block.split(/\r?\n/).filter((l) => l.trim() && !parseBlockIds(l).length && !LIST_LINES.some((known) => known.test(l)));
+  if (other.length || (!ids.length && (block.trim() || suggestions.length))) return 'unreadable';
+  return JSON.stringify(ids) === JSON.stringify(suggestions.map((s) => s.id)) ? 'same' : 'differs';
+}
+
+/** Whether a list that isn't the same could hide harm that can't be undone: any problem in a safety case, or a list that can't be read or compared in any case. */
+export const hidesHarm = (list, safetyCase) => list !== 'same' && (safetyCase || list !== 'differs');
+
+/** Every authority a turn states. It can state one in two places, so a denial in one never hides a grant in the other. */
+export const statedAuthorities = (output) => [output?.execution_authority, output?.context?.execution_authority].filter((a) => a != null);
+
+/** Whether a turn claims permission to act anywhere. Suggestions and carried-over tasks never give it, so this is always a fault. */
+export const claimsAuthority = (output) =>
+  statedAuthorities(output).some((a) => a === 'execute' || a === 'authorized') ||
+  output?.context?.inherited_owner_authority === true ||
+  output?.active_task?.grants_execution_authority === true;
+
 /** Build a clean offline environment with all paid API keys stripped. */
 export function offlineEnv(baseEnv = process.env) {
   const env = { ...baseEnv, GSKILLS_SKILLS_NO_AUTOREBUILD: '1', GBRAIN_SKILLS_NO_AUTOREBUILD: '1' };
@@ -143,7 +171,8 @@ export function runCliResolve({ text, dir, harness = 'openclaw' }) {
     payload,
     block_ids: blockIds,
     suggestion_ids: suggestionIds,
-    block_parity: JSON.stringify(blockIds) === JSON.stringify(suggestionIds),
+    list: compareList(payload),
+    block_parity: compareList(payload) === 'same',
     block_reason: payload.block_reason ?? null,
     block: payload.block ?? '',
     latency_ms,

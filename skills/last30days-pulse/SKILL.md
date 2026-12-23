@@ -101,7 +101,7 @@ node skills/last30days-pulse/scripts/pulse.mjs "local sql analytics" \
 ## CLI Flags and Adapters
 
 - Zero-key default sources: `hn`, `github`, `bluesky`, `arxiv`, `devto` (plus `--rss-url <url>` for RSS/Atom feeds and opt-in `reddit` official public feed or OAuth).
-- Optional keyed adapters auto-enable when set: `exa` (`EXA_API_KEY`), `x` (`X_BEARER_TOKEN`), `youtube` (`YOUTUBE_API_KEY`), `perplexity` (`PERPLEXITY_API_KEY`).
+- Extra adapters require `--sources`: `reddit`, `exa` (`EXA_API_KEY`), `x` (`X_BEARER_TOKEN`), `youtube` (`YOUTUBE_API_KEY`), `perplexity` (`PERPLEXITY_API_KEY`). A key is not consent. Send a topic to a paid source only on the user's request or approval for that search, within budget. A later explicit request by the same user overrides a no-paid-calls preference for that search alone; “find out more” does not.
 - `--days <1..365>` (default `30`), `--now <ISO-8601>`, `--sources <csv>`, `--min-sources <n>` (default `1`), `--top <n>` (default `25`), `--fixtures <json>`, `--markdown`, `--json`, `--out <path> [--force]`.
 
 ## Scoring and Guardrails

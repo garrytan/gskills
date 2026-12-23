@@ -37,6 +37,10 @@ export function finding(rule, path, line, message) {
   return { rule, path, line, message };
 }
 
+export function advise(ctx, f) {
+  ctx.warnings.push({ ...f, advisory: true });
+}
+
 export function format(f) {
   return (f.line ? f.path + ":" + f.line : f.path) + "  " + f.rule + "  " + f.message;
 }

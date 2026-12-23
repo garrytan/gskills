@@ -60,7 +60,7 @@ describe('mech-clean-room check rule', () => {
     expect(check(root, { only: ['mech-clean-room'] }).findings).toEqual([]);
   });
 
-  test('rejects extra heading, missing provenance, >14 triggers, >1800 tokens, textbook lead, L#### refs, and CC BY-NC-SA', () => {
+  test('rejects missing headings, missing provenance, textbook lead, L#### refs, and CC BY-NC-SA, and reports >14 triggers and >1800 tokens', () => {
     const tooManyTrigs = Array.from({ length: 15 }, (_, i) => '  - "trigger phrase ' + i + '"').join('\n');
     const badKinematics = [
       '---',
@@ -83,11 +83,13 @@ describe('mech-clean-room check rule', () => {
       'gskills.json': CONTRACT,
       'skills/mech-kinematics-constraints/SKILL.md': badKinematics,
     });
-    const msgs = check(root, { only: ['mech-clean-room'] }).findings.map((f) => f.message);
-    expect(msgs.some((m) => m.includes('maximum 14'))).toBe(true);
+    const res = check(root, { only: ['mech-clean-room'] });
+    const msgs = res.findings.map((f) => f.message);
+    const reported = res.warnings.map((f) => f.message);
+    expect(reported.some((m) => m.includes('maximum 14'))).toBe(true);
     expect(msgs.some((m) => m.includes('first 72 chars'))).toBe(true);
     expect(msgs.some((m) => m.includes('missing required public provenance'))).toBe(true);
-    expect(msgs.some((m) => m.includes('maximum 1800'))).toBe(true);
+    expect(reported.some((m) => m.includes('maximum 1800'))).toBe(true);
     expect(msgs.some((m) => m.includes('5 clean-room ## headings'))).toBe(true);
     expect(msgs.some((m) => m.includes('L####'))).toBe(true);
     expect(msgs.some((m) => m.includes('CC BY-NC-SA'))).toBe(true);

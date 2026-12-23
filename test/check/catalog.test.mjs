@@ -50,6 +50,19 @@ test("a missing or stale catalog fails the check, and the generated one passes",
   expect(f[0].line).toBe(stale.split("\n").findIndex((l) => l.startsWith("| [late]")) + 1);
 });
 
+test("a second row, a hidden row or a changed heading that hides when a skill acts unasked blocks, and so does a wrong count", () => {
+  const good = render(FILES), clock = line(good, "clock"), quiet = clock.replace(/\| [^|]+ \|$/, "| no |");
+  for (const wrong of [
+    good.replace(clock, quiet + "\n" + clock),
+    good.replace(clock, quiet) + "\n<!--\n" + clock + "\n-->\n",
+    good.replace("Acts unasked", "Only runs when asked"),
+    good.replace("gskills has 5 skills", "gskills has 999 skills"),
+  ]) {
+    expect(wrong).not.toBe(good);
+    expect(run({ ...FILES, "docs/catalog.md": wrong }, "catalog")).toHaveLength(1);
+  }
+});
+
 test("a tree with no skills needs no catalog", () => {
   expect(run({ "README.md": "# x\n" }, "catalog")).toEqual([]);
 });

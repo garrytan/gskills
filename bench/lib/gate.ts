@@ -1,5 +1,7 @@
 import { spawnSync } from 'node:child_process';
-import { resolve } from 'node:path';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { computeCoreEngineSha256, CORE_ENGINE_DIRS, type EngineKind } from './engine.ts';
 import { pairedDiff, type PairedDiff } from './stats.ts';
 
@@ -90,6 +92,28 @@ export function isGateExcluded(receipt: any): boolean {
   return (excluded !== undefined && excluded !== false) || (router !== undefined && router !== false);
 }
 
+/**
+ * The only notes that warn without failing the gate (PREREG.md, Amendment 250): the evidence is sound but older than the tree or
+ * the baseline's engine. Every other note, including any added later, blocks.
+ */
+export const REPORT_ONLY_NOTES = ['GATE_RUN_STALE', 'GATE_ENGINE_STALE', 'GATE_SETS_STALE', 'GATE_BASELINE_STALE'] as const;
+
+export const isReportOnly = (note: string): boolean => REPORT_ONLY_NOTES.some(code => note.startsWith(code + ': '));
+
+/** The files a receipt describes, as they were at the commit it records, in a folder the caller removes. Null when they can't be read. */
+export function recordedTree(head: unknown, tree = REPO): string | null {
+  if (typeof head !== 'string' || !/^[0-9a-f]{40}$/.test(head)) return null;
+  const git = (...a: string[]) => spawnSync('git', ['-C', tree, ...a], { maxBuffer: 256 * 1024 * 1024 });
+  const listed = git('ls-tree', '-z', '--name-only', head, '--', 'package.json', 'sets.json', GATE_INPUTS[2]!, ...CORE_GATE_INPUTS);
+  const paths = listed.status === 0 ? listed.stdout.toString('utf8').split('\0').filter(Boolean) : [];
+  const tar = paths.length ? git('archive', head, '--', ...paths) : null;
+  if (!tar || tar.status !== 0) return null;
+  const dir = mkdtempSync(join(tmpdir(), 'gate-recorded-'));
+  if (spawnSync('tar', ['-x', '-C', dir], { input: tar.stdout }).status === 0) return dir;
+  rmSync(dir, { recursive: true, force: true });
+  return null;
+}
+
 export interface StaleRunOptions {
   engineKind?: EngineKind;
   engineSha256?: string | null;
@@ -100,7 +124,8 @@ export interface StaleRunOptions {
  * the tree's history and skills/ (excluding non-routing sidecars), sets.json
  * and the coverage file are unchanged since, committed or not, counting files
  * git ignores. For engine_kind === 'core', also checks core engine inputs and
- * recomputes engine_sha256 directly over the working tree being gated.
+ * recomputes engine_sha256 directly over the working tree being gated. Whether
+ * the receipt matches its own commit is receiptProblems' question, not this one.
  */
 export function staleRun(head: unknown, label: string, tree = REPO, opts?: StaleRunOptions): string[] {
   const git = (...a: string[]) => spawnSync('git', ['-C', tree, ...a], { encoding: 'utf8' });
@@ -131,7 +156,7 @@ export function staleRun(head: unknown, label: string, tree = REPO, opts?: Stale
         hashErr = e instanceof Error ? e.message : String(e);
       }
       if (hashErr) {
-        problems.push('GATE_ENGINE_STALE: ' + hashErr);
+        problems.push('GATE_ENGINE_UNREADABLE: ' + hashErr);
       } else if (!treeSha) {
         problems.push('GATE_ENGINE_MISSING: core engine files (' + CORE_ENGINE_DIRS.join(' and ') + ') are missing in the tree being gated');
       } else if (typeof opts.engineSha256 === 'string' && treeSha !== opts.engineSha256) {

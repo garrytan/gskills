@@ -223,6 +223,8 @@ describe('a run with --sets', () => {
     expect(res.receipt.sets).toEqual({ path: missing, sha256: null, default_size: null, with_sets: null });
     expect(res.setups[0].present.gskills).toBe(3);
     expect(res.setups[0].heldout.absent).toBe(0);
-    expect(r.status).toBe(4);
+    expect(res.setups[0].wave_gate).toMatchObject({ pass: false, comparable: true });
+    expect(r.stderr).toMatch(/warning: codex: 3-point check against the previous run: right-skill rate fell/);
+    expect(r.status).toBe(3);
   }, 60_000);
 });

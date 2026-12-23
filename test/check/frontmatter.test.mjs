@@ -1,7 +1,7 @@
 import { test, expect } from "bun:test";
 import { chmodSync } from "node:fs";
 import { join } from "node:path";
-import { run, skill, tree } from "./_import.mjs";
+import { check, CONTRACT, run, skill, tree } from "./_import.mjs";
 import { findGbrain } from "../../tools/check/rules/frontmatter.mjs";
 
 test("a well-formed skill passes", () => {
@@ -9,7 +9,8 @@ test("a well-formed skill passes", () => {
 });
 
 test("bad frontmatter fires", () => {
-  const f = run({
+  const { findings, warnings } = check(tree({
+    "gskills.json": CONTRACT,
     "skills/no-fence/SKILL.md": "# no frontmatter\n",
     "skills/unclosed/SKILL.md": "---\nname: unclosed\n",
     "skills/wrong-name/SKILL.md": skill("other-name"),
@@ -21,17 +22,19 @@ test("bad frontmatter fires", () => {
     "skills/dup-triggers/SKILL.md": "---\nname: dup-triggers\ndescription: Says hello to the user in a friendly way.\ntriggers:\n  - hello\n  - Hello\n---\n",
     "skills/bad-env/SKILL.md": skill("bad-env", "env:\n  - lower_case\n"),
     "skills/empty-folder/notes.txt": "no skill file here\n",
-  }, "frontmatter");
-  const msg = f.map((x) => x.path + " " + x.message).join("\n");
+  }), { only: ["frontmatter"] });
+  const lines = (list) => list.map((x) => x.path + " " + x.message).join("\n");
+  const msg = lines(findings);
+  const reported = lines(warnings);
   expect(msg).toContain("skills/no-fence/SKILL.md the file does not start with a --- line");
   expect(msg).toContain("skills/unclosed/SKILL.md the frontmatter has no closing --- line");
   expect(msg).toContain("does not match its folder");
   expect(msg).toContain("lower-case words joined by hyphens");
-  expect(msg).toContain("description of at least 20 characters");
-  expect(msg).toContain("maximum 1024");
+  expect(reported).toContain("description of at least 20 characters");
+  expect(reported).toContain("maximum 1024");
   expect(msg).toContain("skills/empty-triggers/SKILL.md triggers must be a non-empty list of non-empty strings");
   expect(msg).toContain("skills/null-triggers/SKILL.md triggers must be a non-empty list of non-empty strings");
-  expect(msg).toContain("triggers has duplicates");
+  expect(reported).toContain("triggers has duplicates");
   expect(msg).toContain("env must be a list");
   expect(msg).toContain("skills/empty-folder skill folder has no SKILL.md");
 });
