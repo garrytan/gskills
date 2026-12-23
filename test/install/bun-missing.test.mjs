@@ -93,6 +93,20 @@ describe('installing without Bun', () => {
     }
   });
 
+  test('an older Bun still installs, and the installer and doctor say to update it', () => {
+    const m = machine('older-bun');
+    fs.mkdirSync(path.dirname(m.homeBun), { recursive: true });
+    fs.writeFileSync(m.homeBun, '#!/bin/sh\nif [ "$*" = --version ]; then echo 1.2.18; else exec ' + JSON.stringify(bun()) + ' "$@"; fi\n', { mode: 0o755 });
+    const notice = 'Update Bun: gskills needs 1.2.19 or newer. Run `bun upgrade`.';
+    const r = nodeInstall(m, [...ARGS, '--harness', 'claude-code']);
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain(notice);
+    expect(gskills(['doctor'], m.env).out).toContain(notice);
+    expect(JSON.parse(gskills(['doctor', '--json'], m.env).stdout).doctor.runtime.bun.notice).toBe(notice);
+    fs.writeFileSync(m.homeBun, fs.readFileSync(m.homeBun, 'utf8').replace('1.2.18', '1.2.19'));
+    expect(gskills(['doctor'], m.env).out).not.toContain('Update Bun');
+  });
+
   test('"./install.mjs" uses the Bun in a BUN_INSTALL that is a full path', () => {
     const m = machine('absolute-bun');
     const at = path.join(m.root, 'tool chain', 'bin', 'bun');
@@ -229,24 +243,21 @@ describe('a relative BUN_INSTALL, in a folder with its own toolchain/bin', () =>
 });
 
 describe('an install stopped because Bun was missing', () => {
-  test('--resume says to roll back, and a rollback and a new install finish it with the user\'s settings kept', () => {
+  test('running the installer again once Bun is there finishes it, with the user\'s settings kept', () => {
     const m = machine('stuck');
-    const original = fs.readFileSync(m.settings, 'utf8');
     addBun(m.homeBun);
     expect(stopInstall(m, ['--harness', 'claude-code']).status).toBeNull();
     fs.writeFileSync(m.settings, fs.readFileSync(m.settings, 'utf8').replaceAll("'" + m.homeBun + "' '--no-env-file' '--config=/dev/null'", "'bun'"));
-    const resumed = nodeInstall(m, ['--resume', '--json']);
-    expect(jsonError(resumed), resumed.out).toMatchObject({ code: 'GSKILLS_HOOKS_FAILED' });
-    expect(jsonError(resumed).fix).toContain('--rollback');
-
     fs.rmSync(m.homeBun);
-    const rolledBack = nodeInstall(m, ['--rollback', '--force']);
-    expect(rolledBack.status, rolledBack.out).toBe(0);
-    expect(fs.readFileSync(m.settings, 'utf8')).toBe(original);
+    const before = fs.readFileSync(m.settings, 'utf8');
+    expect(jsonError(nodeInstall(m, [...ARGS, '--harness', 'claude-code', '--json'])).code).toBe('GSKILLS_BUN_MISSING');
+    expect(fs.readFileSync(m.settings, 'utf8')).toBe(before);
     addBun(m.homeBun);
     const installed = nodeInstall(m, [...ARGS, '--harness', 'claude-code']);
     expect(installed.status, installed.out).toBe(0);
     expect(readJson(m.settings).theme).toBe('dark');
+    expect(fs.readFileSync(m.settings, 'utf8')).toContain('echo mine');
+    expect(fs.readFileSync(m.settings, 'utf8')).not.toContain("'bun'");
     expect(JSON.parse(gskills(['status', '--json'], m.env).stdout).harnesses['claude-code'].hooks).toBe('wired');
   });
 });

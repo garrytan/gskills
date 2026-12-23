@@ -76,6 +76,7 @@ import {
   isContextualAnaphoricFollowUp,
   isStatusFollowUpQuestion,
   isTransientInterruption,
+  requestBesideCancel,
   MANDATORY_CHECK_RESURFACE_CAP,
   manifestLabelForCheck,
   classifyTurnAct,
@@ -114,13 +115,6 @@ import { extractSelectorCandidates, isAcknowledgement, mentionsSkillNormalized, 
 import { actorDigest, commitSession, freshState, loadSession, sessionKey, type ActiveTaskState, type ActiveTaskStatus, type PendingTaskCandidate, type PendingTaskState, type SessionConstraintsState, type SessionState, type TurnDelta } from './session.js';
 import { PICKER_FULL_CATALOG_MAX, PICKER_SHORTLIST, pickSkills, routerTimeoutMs, type PickerSkill, type PickOutcome, type RouterFallbackCode } from './router.js';
 import { readBounded } from './fsutil.js';
-import {
-  extractStructuralQueryGroups,
-  inspectStructuralCandidate,
-  isStructurallyWeakSupport,
-  resolveStructuralDisambiguatorEnabled,
-  STRUCTURAL_DISAMBIGUATOR_CONFIG,
-} from './structural-disambiguator.js';
 import { cosine, embedQuery, readCatalogVectors, RRF_K, turnEmbedder, vectorFloor, vectorsOutdated, VECTOR_DEADLINE_RESERVE_MS, VECTOR_WAIT_MS, type CatalogVectors, type EmbedSkipCode, type QueryOutcome } from './vectors.js';
 
 export const SCHEMA_VERSION = 1;
@@ -665,8 +659,6 @@ export interface ResolveOptions {
   now?: () => number;
   /** Explicit CLI/caller override for applicability_layer ("on" | "off"); highest precedence. */
   applicabilityLayer?: ApplicabilityMode | string;
-  /** Explicit opt-in override for the zero-dependency structural disambiguator (default OFF across all hosts unless enabled here or via GSKILLS_STRUCTURAL_DISAMBIGUATOR=on). */
-  structuralDisambiguator?: boolean | 'on' | 'off';
   /** Host-authenticated gate for owner-only opt-in set discovery hints (defaults to true for owner, false for others). */
   allowOptInHint?: boolean;
   /** Explicit caller confirmation that skill instructions are already read/active for this turn (enables imperative <mandatory_checks> when no prior confirmed active_task exists). */
@@ -1105,7 +1097,7 @@ export async function runTurn(rawInput: TurnInput | unknown, opts: ResolveOption
   }
 }
 
-async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: ResolveOptions, home: string, t0: number, source: TurnSource): Promise<ResolveResult> {
+async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: ResolveOptions, home: string, t0: number, source: TurnSource, cancelledState?: SessionState): Promise<ResolveResult> {
   const now = (opts.now ?? Date.now)();
   const cli = formatCliPrefix(opts.runtime.rebuildCommandPrefix);
   const check = opts.deadlineMs === undefined ? () => {} : () => {
@@ -1208,7 +1200,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     };
     const scope = input.shadow ? 'shadow' : 'on';
     const key = input.session_id ? sessionKey(scope, input.harness, input.session_id) : null;
-    const state: SessionState = key && !input.reset_session ? loadSession(home, key) : freshState();
+    const state: SessionState = cancelledState ?? (key && !input.reset_session ? loadSession(home, key) : freshState());
     const turnNo = state.turn + 1;
     const spentFrac = budget === 0 ? 1 : state.spent / budget;
     const kEff = spentFrac < 0.5 ? input.top_k : spentFrac < 0.8 ? Math.min(input.top_k, 3) : 1;
@@ -1224,6 +1216,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         tokens: number;
         suggested: string[];
         resuggested: string[];
+        forget_suggested?: string[];
         dep_suggested?: string[];
         checks_surfaced?: Array<[string, string]>;
         checks_resurfaced_inc?: number;
@@ -1464,9 +1457,26 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           read_confirmed: Boolean(liveActiveTask?.read_confirmed),
           reason: 'cancelled',
         };
+        const forget_suggested = [...new Set([
+          ...(liveActiveTask ? [liveActiveTask.skill_id, ...(liveActiveTask.confirmed_skills ?? [])] : []),
+          ...(livePendingTask?.candidates.map(c => c.skill_id) ?? []),
+        ])];
+        const newRequest = requestBesideCancel(input.message);
+        if (newRequest) {
+          const { pending_task: _pending, session_constraints: _constraints, ...kept } = state;
+          const forgotten = new Set(forget_suggested);
+          const unseen = <T>(seen: Record<string, T>): Record<string, T> => Object.fromEntries(Object.entries(seen).filter(([id]) => !forgotten.has(id)));
+          // Cancelled on the turn before, so opening a skill of the new request counts as later than the cancel.
+          const cancelledBefore: ActiveTaskState = { ...tombstone, turn: state.turn };
+          const next = await resolveInner({ ...input, message: newRequest }, opts, home, t0, source, { ...kept, last: unseen(kept.last), again: unseen(kept.again), active_task: cancelledBefore });
+          if ((next.shadowOutput ?? next.output).suggestions.length > 0 && next.pending) {
+            next.pending.delta = { active_task: cancelledBefore, pending_task: null, session_constraints: null, expected_active_task_rev: state.active_task_rev ?? 0, ...next.pending.delta, forget_suggested };
+            return next;
+          }
+        }
         return finish(
           { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match', active_task: rep, execution_authority: 'none' },
-          { tokens: 0, suggested: [], resuggested: [], active_task: tombstone, pending_task: null, session_constraints: null },
+          { tokens: 0, suggested: [], resuggested: [], forget_suggested, active_task: tombstone, pending_task: null, session_constraints: null },
         );
       }
       if (taskLifecycleIntent === 'pause' && liveActiveTask) {
@@ -2740,19 +2750,6 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     const keptDocs = new Set<string>();
     let skipCommit = false;
     let composeReport: ComposeTurnReport | undefined;
-    let advRenderedComposed: {
-      groups: BlockGroup[];
-      keptLines: BlockLine[];
-      childMetaById: ReturnType<typeof expandComposedSkills>['childMetaById'];
-      groupReports: ComposeTurnReport['groups'];
-      diagnostics: ComposeDiagnostic[];
-      bodyTokensEstimated: number;
-      error?: ComposeTurnReport['error'];
-      cap: number;
-      pickedById: Map<string, Cand>;
-      pickedByKey: Map<string, Cand>;
-    } | null = null;
-    let advRenderedFlat: { kept: Cand[]; lines: BlockLine[]; cap: number } | null = null;
 
     if (mandatoryPicked.length > 0) {
       const mItems: MandatoryCheckRenderItem[] = mandatoryPicked.map((x) => {
@@ -2863,16 +2860,12 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           });
         }
       }
-      let usedGroups = exp.groups;
-      let usedComposedCap = advisoryCap;
-      let rg = renderBlockGroups(usedGroups, { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, pathRouted, cap: usedComposedCap, canonicalPathBudget: appActive });
+      let rg = renderBlockGroups(exp.groups, { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, pathRouted, cap: advisoryCap, canonicalPathBudget: appActive });
       if (mandatoryTokens === 0) {
         exhausted = budget === 0 || remaining === 0 || (exp.groups.length > 0 && rg.keptGroups === 0 && remaining < BLOCK_TOKEN_CAP);
         const namedGroups = exp.groups.filter(g => g.explicit);
         if (budget > 0 && rg.keptGroups === 0 && namedGroups.length > 0) {
-          usedGroups = namedGroups;
-          usedComposedCap = BLOCK_TOKEN_CAP;
-          rg = renderBlockGroups(usedGroups, { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, pathRouted, cap: usedComposedCap, canonicalPathBudget: appActive });
+          rg = renderBlockGroups(namedGroups, { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, pathRouted, cap: BLOCK_TOKEN_CAP, canonicalPathBudget: appActive });
         }
       }
       block = mandatoryBlock && rg.block ? `${mandatoryBlock}\n\n${rg.block}` : (mandatoryBlock || rg.block);
@@ -2954,18 +2947,6 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         body_tokens_estimated: exp.bodyTokensEstimated,
         ...(exp.error ? { error: exp.error } : {}),
       };
-      advRenderedComposed = {
-        groups: usedGroups.slice(0, rg.keptGroups),
-        keptLines: rg.keptLines,
-        childMetaById: exp.childMetaById,
-        groupReports,
-        diagnostics: [...legacyDiagnostics, ...exp.diagnostics, ...renderDiagnostics],
-        bodyTokensEstimated: exp.bodyTokensEstimated,
-        ...(exp.error ? { error: exp.error } : {}),
-        cap: usedComposedCap,
-        pickedById,
-        pickedByKey,
-      };
     } else {
       const lines: BlockLine[] = advisoryPicked.map(x => {
         const m = metaOf(x.c, x.doc);
@@ -2975,16 +2956,14 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         const vaulted = isLes && lDec.vaulted;
         return { id: displayPluginSkillId(m), name: m.name, summary: m.summary, ...(!vaulted && m.path ? { path: m.path } : {}), ...(isLes ? { rev: lDec.rev, ...(vaulted ? { vaulted: true } : {}) } : {}), namesOnly, ...(!namesOnly && m.hdocs?.length ? { hardeningDocs: m.hdocs } : {}), recordKey: `${x.c}:${x.doc}` };
       });
-      let usedFlatCap = advisoryCap;
-      let r = usedFlatCap > 0 && lines.length > 0
-        ? renderBlock(lines, { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, pathRouted, cap: usedFlatCap, canonicalPathBudget: appActive })
+      let r = advisoryCap > 0 && lines.length > 0
+        ? renderBlock(lines, { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, pathRouted, cap: advisoryCap, canonicalPathBudget: appActive })
         : { block: '', tokens: 0, kept: 0 };
       if (mandatoryTokens === 0) {
         exhausted = budget === 0 || remaining === 0 || (advisoryPicked.length > 0 && r.kept === 0 && remaining < BLOCK_TOKEN_CAP);
         const named = advisoryPicked.filter(x => x.explicit).length;
         if (budget > 0 && r.kept === 0 && named > 0) {
-          usedFlatCap = BLOCK_TOKEN_CAP;
-          r = renderBlock(lines.slice(0, named), { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, pathRouted, cap: usedFlatCap, canonicalPathBudget: appActive });
+          r = renderBlock(lines.slice(0, named), { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, pathRouted, cap: BLOCK_TOKEN_CAP, canonicalPathBudget: appActive });
         }
       }
       const kept = advisoryPicked.slice(0, r.kept);
@@ -2993,9 +2972,6 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       for (const x of kept) keptDocs.add(`${x.c}:${x.doc}`);
       keptPrimaryIds = [...keptPrimaryIds, ...kept.map(x => displayPluginSkillId(metaOf(x.c, x.doc)))];
       suggestions = [...mandatoryKeptSuggestions, ...kept.map((x, idx) => buildPrimarySuggestion(x, lines[idx]!.namesOnly))];
-      if (kept.length > 0) {
-        advRenderedFlat = { kept, lines: lines.slice(0, kept.length), cap: usedFlatCap };
-      }
       if (settings.compose.explicitlyDisabled || settings.compose.invalid !== null) {
         composeReport = {
           disabled: true,
@@ -3026,337 +3002,6 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
             block_tokens: 0,
             evicted_primaries: evictedComposable.map(x => displayPluginSkillId(metaOf(x.c, x.doc))),
           };
-        }
-      }
-    }
-
-    const domainAbstainedBeforeStructural = suggestions.length === 0 && appActive && hadGatePassingVeto && !exhausted;
-    const preStructuralHadStrongNewSkill = Boolean(
-      suggestions.length > 0
-      && liveActiveTask?.skill_id
-      && suggestions[0]!.id !== liveActiveTask.skill_id
-      && (suggestions[0]!.match_strength === 'named' || suggestions[0]!.match_strength === 'name' || suggestions[0]!.match_strength === 'triggers'),
-    );
-    const willApplyContinuity = Boolean(
-      appActive
-      && key
-      && !anyForeignScope
-      && !negatedAll
-      && !mandatoryTokens
-      && liveActiveTask?.status === 'active'
-      && liveActiveTask.read_confirmed === true
-      && !isTransientTurn
-      && liveActiveTask.skill_id
-      && !window.some(x => x.explicit && displayPluginSkillId(metaOf(x.c, x.doc)) !== liveActiveTask.skill_id)
-      && (
-        taskLifecycleIntent === 'retry'
-        || isStatusQ
-        || ((isAnaphoricFollowUp || isScheduledResume)
-          && !domainAbstainedBeforeStructural
-          && !preStructuralHadStrongNewSkill)
-      ),
-    );
-    let structuralPrunedAny = false;
-
-    const structuralEnabled = resolveStructuralDisambiguatorEnabled({
-      appActive,
-      explicitOption: opts.structuralDisambiguator,
-      harness: input.harness,
-      minMatchStrength: input.min_match_strength,
-      env,
-    });
-    if (
-      structuralEnabled
-      && !pick
-      && scoredText
-      && !willApplyContinuity
-      && (advRenderedFlat !== null || advRenderedComposed !== null)
-    ) {
-      const advStart = mandatoryKeptSuggestions.length;
-      const advPairs: Array<{ cand: Cand; sug: Suggestion; dk: string }> = [];
-      if (advRenderedFlat) {
-        for (let i = 0; i < advRenderedFlat.kept.length; i++) {
-          const cand = advRenderedFlat.kept[i]!;
-          const sug = suggestions[advStart + i];
-          if (sug) advPairs.push({ cand, sug, dk: `${cand.c}:${cand.doc}` });
-        }
-      } else if (advRenderedComposed) {
-        for (let i = 0; i < advRenderedComposed.keptLines.length; i++) {
-          const line = advRenderedComposed.keptLines[i]!;
-          const cand = line.recordKey
-            ? advRenderedComposed.pickedByKey.get(line.recordKey)
-            : advRenderedComposed.pickedById.get(line.id);
-          const sug = suggestions[advStart + i];
-          if (cand && sug) advPairs.push({ cand, sug, dk: `${cand.c}:${cand.doc}` });
-        }
-      }
-
-      const maxBandRatio = STRUCTURAL_DISAMBIGUATOR_CONFIG.ambiguityBand.maxScoreRatio;
-      const needInspect = advPairs.some(({ cand, sug }) => (
-        !cand.explicit
-        && !cand.picked
-        && !cand.rescued
-        && sug.match_strength !== 'named'
-        && sug.match_strength !== 'composed'
-        && sug.match_strength !== 'picked'
-        && cand.ratio < maxBandRatio
-      ));
-      if (needInspect) {
-        const structuralQueryGroups = extractStructuralQueryGroups(scoredText);
-        const droppedAdvKeys = new Set<string>();
-        const droppedAdvIds = new Set<string>();
-        for (const { cand, sug, dk } of advPairs) {
-          if (cand.explicit || cand.picked || cand.rescued) continue;
-          if (sug.match_strength === 'named' || sug.match_strength === 'composed' || sug.match_strength === 'picked') continue;
-          if (cand.ratio >= maxBandRatio) continue;
-          const feat = inspectStructuralCandidate(loaded[cand.c]!.ix, cand.doc, structuralQueryGroups, {
-            score: cand.score,
-            ratio: cand.ratio,
-            reason: sug.reason,
-            corpus,
-            ngramSim: ranks[cand.c]!.ngramSimOf(cand.doc),
-          });
-          if (isStructurallyWeakSupport(sug, feat)) {
-            droppedAdvKeys.add(dk);
-            droppedAdvIds.add(sug.id);
-            const veto: ApplicabilityVeto = {
-              id: sug.id,
-              catalog: loaded[cand.c]!.name,
-              reason: 'structural_weak_support',
-              matched: [
-                `ratio=${round4(feat.ratio)}`,
-                `meta=${feat.nMeta}/${feat.nQ}`,
-                `any=${feat.nAny}/${feat.nQ}`,
-                `mCov=${round4(feat.mCov)}`,
-                `aCov=${round4(feat.aCov)}`,
-              ],
-            };
-            if (!vetoByDoc.has(dk)) {
-              vetoByDoc.set(dk, veto);
-              if (vetoes.length < 16) vetoes.push(veto);
-            }
-            hadGatePassingVeto = true;
-          }
-        }
-
-        if (droppedAdvKeys.size > 0) {
-          structuralPrunedAny = true;
-          const mandatoryDocKeys = new Set<string>();
-          if (mandatoryKeptSuggestions.length > 0) {
-            const keptMIdSet = new Set(mandatoryKeptSuggestions.map(s => s.id));
-            for (const x of mandatoryPicked) {
-              if (keptMIdSet.has(displayPluginSkillId(metaOf(x.c, x.doc)))) {
-                mandatoryDocKeys.add(`${x.c}:${x.doc}`);
-              }
-            }
-          }
-
-          if (advRenderedFlat) {
-            const survivingKept: Cand[] = [];
-            const survivingLines: BlockLine[] = [];
-            const survivingAdvSuggestions: Suggestion[] = [];
-            for (let i = 0; i < advRenderedFlat.kept.length; i++) {
-              const x = advRenderedFlat.kept[i]!;
-              if (droppedAdvKeys.has(`${x.c}:${x.doc}`)) continue;
-              survivingKept.push(x);
-              survivingLines.push(advRenderedFlat.lines[i]!);
-              survivingAdvSuggestions.push(suggestions[advStart + i]!);
-            }
-            const r2 = survivingLines.length > 0
-              ? renderBlock(survivingLines, {
-                  harness: input.harness,
-                  loadHint: opts.loadHint,
-                  readRoot: opts.readRoot,
-                  pathRouted,
-                  cap: advRenderedFlat.cap,
-                  canonicalPathBudget: appActive,
-                })
-              : { block: '', tokens: 0, kept: 0 };
-            const kept2 = survivingKept.slice(0, r2.kept);
-            block = mandatoryBlock && r2.block ? `${mandatoryBlock}\n\n${r2.block}` : (mandatoryBlock || r2.block);
-            blockTokens = block ? estimateTokens(block) : 0;
-            keptDocs.clear();
-            for (const mk of mandatoryDocKeys) keptDocs.add(mk);
-            for (const x of kept2) keptDocs.add(`${x.c}:${x.doc}`);
-            keptPrimaryIds = [
-              ...mandatoryKeptSuggestions.map(s => s.id),
-              ...kept2.map(x => displayPluginSkillId(metaOf(x.c, x.doc))),
-            ];
-            suggestions = [...mandatoryKeptSuggestions, ...survivingAdvSuggestions.slice(0, r2.kept)];
-            if (composeReport && !composeReport.disabled) {
-              const keptIdSet = new Set(keptPrimaryIds);
-              composeReport = {
-                ...composeReport,
-                groups: composeReport.groups.filter(g => keptIdSet.has(g.primary)),
-              };
-              if (
-                composeReport.groups.length === 0
-                && composeReport.diagnostics.length === 0
-                && composeReport.evicted_primaries.length === 0
-              ) {
-                composeReport = undefined;
-              }
-            }
-          } else if (advRenderedComposed) {
-            const lineKeyOf = (l: BlockLine) => (l.recordKey ? `${l.id}\0${l.recordKey}` : l.id);
-            const origRenderedLineKeys = new Set<string>();
-            const origKeptChildForParent = new Set<string>();
-            for (const l of advRenderedComposed.keptLines) {
-              const lk = lineKeyOf(l);
-              origRenderedLineKeys.add(lk);
-              if (!l.composedBy?.length) continue;
-              for (const parentId of l.composedBy) {
-                origKeptChildForParent.add(`${parentId}\0${lk}`);
-              }
-            }
-            const pruneGroupChildren = (
-              children: readonly BlockLine[],
-              reachableIds: Set<string>,
-              allowDropOptional: boolean,
-            ): BlockLine[] => {
-              const keptIdx = new Set<number>();
-              const keptParents = new Map<number, string[]>();
-              let changed = true;
-              while (changed) {
-                changed = false;
-                for (let i = 0; i < children.length; i++) {
-                  if (keptIdx.has(i)) continue;
-                  const c = children[i]!;
-                  const lk = lineKeyOf(c);
-                  if (!origRenderedLineKeys.has(lk)) continue;
-                  if (
-                    allowDropOptional
-                    && c.composeMode === 'optional'
-                    && ((c.recordKey && droppedAdvKeys.has(c.recordKey)) || droppedAdvIds.has(c.id))
-                  ) {
-                    continue;
-                  }
-                  const parents = (c.composedBy ?? []).filter(
-                    p => reachableIds.has(p) && origKeptChildForParent.has(`${p}\0${lk}`),
-                  );
-                  if (parents.length === 0) continue;
-                  keptIdx.add(i);
-                  keptParents.set(i, parents);
-                  reachableIds.add(c.id);
-                  changed = true;
-                }
-              }
-              const out: BlockLine[] = [];
-              for (let i = 0; i < children.length; i++) {
-                if (!keptIdx.has(i)) continue;
-                const c = children[i]!;
-                const parents = keptParents.get(i)!;
-                out.push(parents.length === (c.composedBy?.length ?? 0) ? c : { ...c, composedBy: parents });
-              }
-              return out;
-            };
-            const survivingGroups: BlockGroup[] = [];
-            for (const g of advRenderedComposed.groups) {
-              const pk = g.primary.recordKey;
-              if (pk && droppedAdvKeys.has(pk)) continue;
-              if (!pk && droppedAdvIds.has(g.primary.id)) continue;
-              const reachableIds = new Set<string>([g.primary.id]);
-              const requiredChildren = pruneGroupChildren(g.requiredChildren, reachableIds, false);
-              const optionalChildren = pruneGroupChildren(g.optionalChildren, reachableIds, true);
-              survivingGroups.push({
-                ...g,
-                requiredChildren,
-                optionalChildren,
-              });
-            }
-            const rg2 = survivingGroups.length > 0
-              ? renderBlockGroups(survivingGroups, {
-                  harness: input.harness,
-                  loadHint: opts.loadHint,
-                  readRoot: opts.readRoot,
-                  pathRouted,
-                  cap: advRenderedComposed.cap,
-                  canonicalPathBudget: appActive,
-                })
-              : { block: '', tokens: 0, keptGroups: 0, keptLines: [], evictedPrimaries: [], droppedOptionalIds: [], blockCapDeferredPrimaries: [] };
-            block = mandatoryBlock && rg2.block ? `${mandatoryBlock}\n\n${rg2.block}` : (mandatoryBlock || rg2.block);
-            blockTokens = block ? estimateTokens(block) : 0;
-            keptDocs.clear();
-            for (const mk of mandatoryDocKeys) keptDocs.add(mk);
-            keptPrimaryIds = mandatoryKeptSuggestions.map(s => s.id);
-            keptDepOnlyIds = [];
-            const advSuggestions2 = rg2.keptLines.map(line => {
-              const rawPrimary = line.recordKey
-                ? advRenderedComposed!.pickedByKey.get(line.recordKey)
-                : advRenderedComposed!.pickedById.get(line.id);
-              const primary = rawPrimary && !droppedAdvKeys.has(`${rawPrimary.c}:${rawPrimary.doc}`) && !droppedAdvIds.has(line.id)
-                ? rawPrimary
-                : undefined;
-              if (primary) {
-                keptPrimaryIds.push(displayPluginSkillId(metaOf(primary.c, primary.doc)));
-                keptDocs.add(`${primary.c}:${primary.doc}`);
-                return buildPrimarySuggestion(primary, line.namesOnly, line.composedBy);
-              }
-              const cm = advRenderedComposed!.childMetaById.get(line.id)
-                ?? [...advRenderedComposed!.childMetaById.values()].find(v => line.recordKey === `${v.c}:${v.doc}`)!;
-              const dispChildId = displayPluginSkillId(cm.meta);
-              keptDepOnlyIds.push(dispChildId);
-              keptDocs.add(`${cm.c}:${cm.doc}`);
-              const parents = line.composedBy ?? cm.composedFor;
-              const mode = line.composeMode ?? cm.mode;
-              const cDec = lessonDecisionOf(cm.c, cm.doc);
-              const cVaulted = cDec.allow && cDec.isLesson && cDec.vaulted;
-              return {
-                id: dispChildId,
-                name: cm.meta.name,
-                score: 0,
-                summary: line.namesOnly ? '' : cm.meta.summary,
-                reason: `composed (${mode}) by ${parents.join(', ')}`,
-                match_strength: 'composed' as const,
-                ...(!cVaulted && cm.meta.path ? { path: cm.meta.path } : {}),
-                ...(cDec.allow && cDec.isLesson ? { rev: cDec.rev } : {}),
-                catalog: cm.catalog,
-                composed_for: parents,
-                compose_mode: mode,
-                ...(!line.namesOnly && line.sections?.length ? { sections: line.sections } : {}),
-                ...(!line.namesOnly && line.role ? { role: line.role } : {}),
-                ...(!line.namesOnly && cm.meta.hdocs?.length ? { hardening_docs: cm.meta.hdocs } : {}),
-              };
-            });
-            suggestions = [...mandatoryKeptSuggestions, ...advSuggestions2];
-            const survivingGroupByPrimary = new Map(survivingGroups.slice(0, rg2.keptGroups).map(g => [g.primary.id, g]));
-            const depLinesText2 = rg2.keptLines
-              .filter(l => {
-                const rawP = l.recordKey ? advRenderedComposed!.pickedByKey.get(l.recordKey) : advRenderedComposed!.pickedById.get(l.id);
-                const isSurvivingP = Boolean(rawP && !droppedAdvKeys.has(`${rawP.c}:${rawP.doc}`) && !droppedAdvIds.has(l.id));
-                return !isSurvivingP;
-              })
-              .map(l => suggestionLine(l, input.harness, undefined, pathRouted ? { includePath: true } : undefined))
-              .join('\n');
-            const composeBlockTokens2 = depLinesText2 ? Math.min(rg2.tokens, estimateTokens(depLinesText2)) : 0;
-            const keptPrimaryIdSet = new Set(keptPrimaryIds);
-            const droppedOptSet2 = new Set(rg2.droppedOptionalIds);
-            const keptGroupReports = advRenderedComposed.groupReports
-              .filter(gr => keptPrimaryIdSet.has(gr.primary))
-              .map(gr => {
-                const sg = survivingGroupByPrimary.get(gr.primary);
-                if (!sg) return gr;
-                const keepReqIds = new Set(sg.requiredChildren.map(c => c.id));
-                const keepOptIds = new Set(sg.optionalChildren.filter(c => !droppedOptSet2.has(c.id)).map(c => c.id));
-                return {
-                  ...gr,
-                  required_children: gr.required_children.filter(id => keepReqIds.has(id)),
-                  optional_children: gr.optional_children.filter(id => keepOptIds.has(id)),
-                };
-              });
-            if (keptGroupReports.length > 0 || advRenderedComposed.diagnostics.length > 0 || rg2.evictedPrimaries.length > 0) {
-              composeReport = {
-                groups: keptGroupReports,
-                diagnostics: advRenderedComposed.diagnostics,
-                block_tokens: composeBlockTokens2,
-                evicted_primaries: rg2.evictedPrimaries,
-                body_tokens_estimated: advRenderedComposed.bodyTokensEstimated,
-                ...(advRenderedComposed.error ? { error: advRenderedComposed.error } : {}),
-              };
-            } else {
-              composeReport = undefined;
-            }
-          }
         }
       }
     }
@@ -3429,7 +3074,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
                     ? 'retry_continuity'
                     : isStatusQ
                       ? 'status_followup'
-                      : ((isAnaphoricFollowUp || isScheduledResume) && !domainAbstained && !hasStrongNewSkill && !preStructuralHadStrongNewSkill && !structuralPrunedAny)
+                      : ((isAnaphoricFollowUp || isScheduledResume) && !domainAbstained && !hasStrongNewSkill)
                         ? 'contextual_followup'
                         : null)
                 : null;

@@ -3,14 +3,15 @@ name: brain-backup
 version: 1.0.0
 description: "Back up an entire self-hosted AI agent brain into encrypted off-host storage, build its recovery kit, and rehearse a cold restore."
 triggers:
-  - "back up everything my agent knows"
-  - "back up the entire agent brain"
+  - "back up my agent and everything it knows"
+  - "back up my agent, the entire agent brain"
   - "schedule an encrypted backup of my agent brain"
   - "check that my agent brain backup is ready"
   - "prove the agent brain backup actually restores on a fresh host"
   - "build an off-host recovery kit for the agent brain"
   - "cold-restore disaster recovery drill for my agent"
 anti_triggers:
+  - "back to my agent"
   - "export markdown notes from the brain to a zip folder"
   - "archive one old project folder to free disk space"
   - "unarchive a single previously archived project directory"

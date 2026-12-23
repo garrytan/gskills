@@ -52,7 +52,7 @@ In a new Claude Code or Codex session, asking *"Make a QR code SVG at ./proof.sv
 
 ## Levels, guardrails, and limits
 
-Default level is `2`. Change anytime with `gskills level <0-3>` (`gskills level 0` disables pinned habits and automatic guard locks; [Levels](docs/levels.md), [Guard](docs/guard.md)), or run `gskills uninstall --yes` to remove gskills across harnesses while keeping your edits ([Roll back or uninstall](docs/uninstall.md)).
+Default level is `2`. Change anytime with `gskills level <0-3>` (`gskills level 0` disables pinned habits and automatic guard locks; [Levels](docs/levels.md), [Guard](docs/guard.md)), or run `gskills uninstall --yes` to remove gskills across harnesses while keeping your edits ([Go back or uninstall](docs/uninstall.md)).
 
 | Level | Name | Behavior on a linked install (standalone keeps the three always-on pins; session briefs need GBrain) |
 |---|---|---|
@@ -122,7 +122,7 @@ This public repository starts at `v1.0.0` as a single clean export from a privat
 - [Proposing local skill improvements upstream](docs/proposing.md) (`gskills reconcile status`, zero-network privacy-firewalled `gskills propose`)
 - [Core resolver library (`@gskills/core`)](packages/core/README.md) and [Skill resolver](docs/skill-resolver.md)
 - [Levels](docs/levels.md), [Sets](docs/sets.md), [Guard](docs/guard.md), and [Connect your mail and calendar](docs/mail-and-calendar.md)
-- [Roll back or uninstall](docs/uninstall.md), [Troubleshooting](docs/troubleshooting.md), and [All docs](docs/README.md)
+- [Go back or uninstall](docs/uninstall.md), [Troubleshooting](docs/troubleshooting.md), and [All docs](docs/README.md)
 
 ## Project
 

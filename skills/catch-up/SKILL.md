@@ -13,7 +13,7 @@ triggers:
   - "morning catch-up brief"
   - "brain catch-up since my last session"
   - "who is waiting on me this morning"
-  - "session-start catch-up"
+  - "get me caught up on what I missed"
 tools:
   - exec
   - search

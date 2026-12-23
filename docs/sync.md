@@ -7,7 +7,7 @@
 1. **Stage 1 (deterministic, zero LLM calls):**
    - Resolves the active origin using strict 5-level precedence: `--origin` -> `GSKILLS_ORIGIN` -> `sync/state.json` `config.origin` -> `install-receipt.json` (for release/branch installs) -> `https://github.com/garrytan/gskills.git`.
    - Probes the tracking channel (`stable` by default, or `main` when opted in) with a single `git ls-remote`.
-   - Enforces forward-only git ancestry (never downgrades clean checkouts ahead of `stable` unless `--allow-downgrade` is passed), respects pinned installs (`check-only` on scheduled runs), honors rollback holds (`gskills rollback` blocks scheduled reinstall of the rolled-back commit until `--clear-hold`), and enforces a client-side 24h dwell soak on scheduled `stable` updates.
+   - Enforces forward-only git ancestry (never downgrades clean checkouts ahead of `stable` unless `--allow-downgrade` is passed), respects pinned installs (`check-only` on scheduled runs), and enforces a client-side 24h dwell soak on scheduled `stable` updates.
    - Fetches and verifies releases byte-for-byte via `manifest/<tag>`, re-executes the verified child installer when the runtime changes, and publishes `~/.gskills/app` via an atomic symlink generation swap (`~/.gskills/app -> app-generations/<digest>`) while preserving Hermes hook allowlist mtimes.
    - Auto-merges non-overlapping edits to user-customized skills via `merge-core.mjs` + deterministic Layer-1 safety checks, and stages pre-materialized conflict workdirs (`base/`, `yours/`, `theirs/`, `merged/`) under `~/.gskills/sync/work/<sync_id>/` when overlapping edits clash (exit `4`).
    - Auto-heals drifted OpenClaw host roots when safe (never rebinding an unrelated live OpenClaw setup) and discovers local unindexed, flat `.md`, symlinked, or non-single-line-YAML skills.
@@ -97,15 +97,15 @@ When `pending_queue` has unresolved clashes, failed syncs, or stale schedules, `
 
 ## Release train & safety controls
 
-- `.github/workflows/release-train.yml` verifies green `main` daily, cuts a manifest-verified `vX.Y.Z` tag + `manifest/vX.Y.Z` blob (the next patch, or its `release_version` input), auto-promotes `refs/tags/stable` when `runtime_digest` is unchanged, and routes runtime-changing releases through the approval-gated `release-train-runtime` GitHub Environment.
+- `.github/workflows/release-train.yml` checks `main` daily and never publishes from that run. A maintainer starts a release by hand with `dry_run` off. It waits up to an hour for `main`'s own checks and stops if one fails, or if another merge cancels them. Every release, also one that only changes skills, then waits for approval in the `release-train-runtime` GitHub Environment before it creates the manifest-verified `vX.Y.Z` tag and `manifest/vX.Y.Z` blob (the next patch, or its `release_version` input) or moves `refs/tags/stable`.
 - Kill switches: create `~/.gskills/sync/disabled` to pause all scheduled background runs immediately (interactive shells also honor `GSKILLS_AUTO_UPDATE=off` and `GSKILLS_UPDATE_CHECK=off`, or run `gskills sync schedule off` to remove the OS trigger).
 - OpenClaw index freeze: `gskills sync config --openclaw-index skip`, `--no-openclaw-index`, or creating `~/.gskills/sync/freeze-openclaw-index`.
 
 ## If an update is interrupted
 
-Run `gskills sync` again. It finishes the update that was stopped and keeps your edits and opt-outs. If a newer release came out in between, or you run it with other options, sync stops with an error instead. Run `gskills rollback`, then `gskills sync --clear-hold`. Rollback puts back your files as they were before the update. If you changed skills or settings while the update ran or after it stopped, both commands first copy your versions to a new `gskills-kept-` folder in your home folder and print where. gskills never deletes those copies.
+Run `gskills sync` again, or the same install command. It starts over, installs the newest release (or the one you name) and keeps your edits and opt-outs. Running it twice is safe.
 
-Don't save skills or settings while a rollback is running: a file saved at the moment gskills, Grok or Muse replaces it can be lost for good.
+If you changed skills or settings while the update ran or after it stopped, gskills leaves them alone, or first copies them to a new folder in `~/.gskills/kept-edits/` and prints where. It never deletes those copies.
 
 ## Error codes & exit codes
 

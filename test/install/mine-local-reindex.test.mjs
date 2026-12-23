@@ -309,7 +309,7 @@ describe('mine add --local-only, automatic standalone reindex, skills off/on, do
     expect(fs.readFileSync(bookStateFile, 'utf8')).toBe(bookStateBefore);
   });
 
-  test('standalone OpenClaw preserves unmanaged workspace files & skipped skills across upgrades, supports rollback, and guards unsaved copies on skills off', () => {
+  test('standalone OpenClaw preserves unmanaged workspace files & skipped skills across upgrades and guards unsaved copies on skills off', () => {
     const root = testDir('oc-standalone-safety');
     const ws = path.join(root, 'ws');
     fs.mkdirSync(path.join(ws, 'lib'), { recursive: true });
@@ -348,7 +348,6 @@ describe('mine add --local-only, automatic standalone reindex, skills off/on, do
     const blockedOff = gskills(['skills', 'off', ownedSkill, '--json'], env);
     expect(blockedOff.status).not.toBe(0);
     expect(fs.readFileSync(wsOwnedMd, 'utf8')).toContain('Unsaved workspace edit.');
-    // Restore identical content so rollback check sees clean install state
     fs.writeFileSync(wsOwnedMd, origOwnedMd);
 
     // 4. skills off on the skipped quote-card NEVER deletes the user's unmanaged workspace folder
@@ -356,7 +355,7 @@ describe('mine add --local-only, automatic standalone reindex, skills off/on, do
     expect(offSkipped.status, offSkipped.out).toBe(0);
     expect(fs.readFileSync(path.join(ws, 'skills', 'quote-card', 'SKILL.md'), 'utf8')).toContain('Custom user copy.');
 
-    // 4b. Missing workspace_* ownership lists (e.g., interrupted partial install) fail closed: never overwrite modified workspace files or existing user skills on resume/reinstall
+    // 4b. Missing workspace_* ownership lists (e.g., interrupted partial install) fail closed: never overwrite modified workspace files or existing user skills on a reinstall
     const origState = fs.readFileSync(paths.state, 'utf8');
     const origQueue = fs.readFileSync(path.join(ws, 'lib', 'books', 'queue.mjs'), 'utf8');
     const partialState = JSON.parse(origState);
@@ -369,15 +368,11 @@ describe('mine add --local-only, automatic standalone reindex, skills off/on, do
     expect(insPartial.status).not.toBe(0);
     expect(fs.readFileSync(path.join(ws, 'lib', 'books', 'queue.mjs'), 'utf8')).toContain('// local edit');
     expect(fs.readFileSync(path.join(ws, 'skills', 'quote-card', 'SKILL.md'), 'utf8')).toContain('Custom user copy.');
-    // Restore clean state & file before rollback test
     fs.writeFileSync(paths.state, origState);
     fs.writeFileSync(path.join(ws, 'lib', 'books', 'queue.mjs'), origQueue);
 
-    // 5. install.mjs --rollback succeeds on a clean standalone OpenClaw workspace install and preserves user files
     const ins3 = install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', ws, '--yes'], env);
     expect(ins3.status, ins3.out).toBe(0);
-    const rb = install(REPO, ['--rollback'], env);
-    expect(rb.status, rb.out).toBe(0);
     expect(fs.readFileSync(path.join(ws, 'lib', 'user-helper.mjs'), 'utf8')).toBe('export const keepMe = true;\n');
     expect(fs.readFileSync(path.join(ws, 'skills', 'quote-card', 'SKILL.md'), 'utf8')).toContain('Custom user copy.');
   });
