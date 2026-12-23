@@ -67,8 +67,8 @@ profile counts as indirect.
    404 for anyone else. For a report only the user reads, link the local page.
    For one that goes to other people, ask the user before pushing their notes.
 
-Re-run until nothing blocks. After two fix rounds, deliver with the remaining
-warnings listed at the end of the report.
+Re-run until nothing blocks. After two fix rounds (more if the user asks),
+deliver with remaining warnings listed at the end.
 
 ## Hardening notes
 

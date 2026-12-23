@@ -87,11 +87,12 @@ ls -la "${GSKILLS_HOME:-$HOME/.gskills}/app/lib/install/cli.mjs" 2>/dev/null
 2. **Check pin state before mutating Stage-1 sync:**
    Inspect `pin_state` via `gskills sync status` (the `pin:` field, or
    `data.pin_state` from `gskills sync status --json`) before running mutating
-   `gskills sync`. Pin protection in `gskills sync` only halts *scheduled* runs;
-   a bare interactive `gskills sync` without `--expect-commit` or
-   `--expect-manifest` records `commit_pinned: false` on the new receipt, which
-   silently converts a pinned home to floating so later scheduled ticks update
-   unattended.
+   `gskills sync`. `data.updates_paused` says why automatic updates are paused
+   and which command ends that; pass both on to the user. Pin protection in
+   `gskills sync` only halts *scheduled* runs; a bare interactive
+   `gskills sync` without `--expect-commit` or `--expect-manifest` records
+   `commit_pinned: false` on the new receipt, which silently converts a pinned
+   home to floating so later scheduled ticks update unattended.
    - If `pin_state` is not `unpinned`, **stop before mutating `gskills sync`**
      and ask the user whether to pin the specific target commit/manifest
      (`gskills sync --expect-commit <40-hex-sha> [--expect-manifest <sha256>]`)
@@ -442,7 +443,8 @@ origin credentials are never printed) for any custom origin or commit pin
   set -e
   command -v bun >/dev/null 2>&1 || { echo "Install Bun first: curl -fsSL https://bun.sh/install | bash"; exit 1; }
   tmp="$(mktemp -d)" && trap 'rm -rf "$tmp"' EXIT
-  git clone --depth 1 --branch stable https://github.com/garrytan/gskills.git "$tmp/gskills"
+  git clone --sparse --depth 1 --branch stable https://github.com/garrytan/gskills.git "$tmp/gskills"
+  git -C "$tmp/gskills" sparse-checkout set --no-cone '/*' '!/bench/results/'
   GSKILLS_HOME="${GSKILLS_HOME:-$HOME/.gskills}" "$tmp/gskills/install.mjs" --yes --release stable --no-schedule
 )
 ```

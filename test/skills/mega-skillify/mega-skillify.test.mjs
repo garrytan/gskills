@@ -484,12 +484,11 @@ describe('mega-skillify — cross-harness script execution from non-repo temp CW
     expect(compareBaseline(passingWithDimTradeoff, priorFailing).status).toBe('regression');
     expect(TEMPLATES_MD).toContain('promote if `prior.pass===false && current.pass===true` with no drift;');
     // Capy review Round 1 + Pass 5 p5/red-team#2 regression: live_links: off unconditional, and private drafts ask interactively unless live_links: on
-    expect(SKILL_MD).toContain('if `live_links: off`, or (private or post-`GSKILLS_MS_PRIVACY_HOLD` without `live_links: on`; ask if interactive), run offline without `--live`');
+    expect(SKILL_MD).toContain('if `live_links: off`, or (private without `live_links: on`; ask if interactive), run offline without `--live`');
     expect(ERRORS_MD).toContain('Offline links (`live_links: off`/private unconfirmed)');
 
-    // Pass 4 & Pass 5 regressions (hardened privacy hold, mine add exit 3 partial + reindex[].fix/error, candidate restore pre-Phase 4, panel incomplete INCOMPLETE, non-passing status preservation)
-    expect(SKILL_MD).toContain('unattended halts `BLOCKED` if `hardened` else `RESEARCH_ONLY` (`GSKILLS_MS_PRIVACY_HOLD`)');
-    expect(ERRORS_MD).toContain('`BLOCKED` if `hardened`, else `RESEARCH_ONLY`');
+    // Pass 4 & Pass 5 regressions (private input is not held, mine add exit 3 partial + reindex[].fix/error, candidate restore pre-Phase 4, panel incomplete INCOMPLETE, non-passing status preservation)
+    expect(SKILL_MD + ERRORS_MD).not.toContain('PRIVACY_HOLD');
     expect(SKILL_MD).toContain('skip unattended if Layer-2 skipped/exit `3`');
     expect(SKILL_MD).toContain('exit `3` -> saved locally, relay `reindex[].fix/error`, `side_effects: partial`');
     expect(ERRORS_MD).toContain('partial on exit 3 (installed, reindex degraded); else none | relay `reindex[].fix/error` (3) or `fix:`');

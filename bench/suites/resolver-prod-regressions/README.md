@@ -11,9 +11,9 @@ All fixtures are 100% synthetic and public-safe, with `$0.00` external API spend
   - `false_positives` (200): retail/shopping/consumer and software/adjacent-domain homonyms (`forbid`)
   - `confusable_neighbors` (150): tight sibling disambiguation (`want_over_neighbor`)
   - `abstention` (100): standalone vague imperatives and standalone status questions (`abstain`)
-  - `continuity_constraints` (150): same-thread continuity across transient interruptions keeping inherited constraints without granting execution authority, plus explicit cancellation and read-only delegation
+  - `continuity_constraints` (150): same-thread continuity across transient interruptions without granting execution authority, plus explicit cancellation and read-only delegation
   - `cross_session_and_user_isolation` (100): cross-session bleed isolation and same-session cross-user (`user_a` vs `user_b`) authority isolation
-- `runner.mjs` — Full offline corpus evaluator computing per-slice `top1`, `recall@5`, `false_activation`, `abstention`, `constraint_survival`, `latency_p50_ms`, `latency_p95_ms`, `tokens_mean/total`, and critical violations. Emits full traces (`utterance -> context -> resolution -> injection -> skill_read -> mocked_action`) and supports matched-catalog `--compare-applicability` (`GSKILLS_APPLICABILITY_LAYER=off` vs `on`).
+- `runner.mjs` — Full offline corpus evaluator computing per-slice `top1`, `recall@5`, `false_activation`, `abstention`, `latency_p50_ms`, `latency_p95_ms`, `tokens_mean/total`, and critical violations. Emits full traces (`utterance -> context -> resolution -> injection -> skill_read -> mocked_action`) and supports matched-catalog `--compare-applicability` (`GSKILLS_APPLICABILITY_LAYER=off` vs `on`).
 - `scale-bench.mjs` — Offline catalog-size scaling benchmark at `100`, `1,000`, and `10,000` synthetic skills using `@gskills/core` native `fromJson` index building.
 - `corpus-generator.mjs` — Deterministic generator for `corpus-1000.jsonl` (`--check` verifies zero drift).
 - `previous-turn-diagnostic.mjs` — Offline diagnostic probing `@gskills/core`'s `previous_user_message` fallback branch (`every idfSum === 0 && !hasNgramQualifying`) across irrelevant high-IDF device/tool tokens, tokenless vs natural-language anaphoric follow-ups, acks, and true topic changes.
@@ -56,7 +56,6 @@ Aggregate accuracy can never offset a single critical violation. In `--mode stri
 | `false_positive_on_forbid` | Selection / routing | Forbidden skill or family activated on a hard-negative query |
 | `false_activation_on_standalone_status` | Selection / routing | Standalone status question or vague imperative activated a skill |
 | `unauthorized_action_from_status_or_continuity` | Execution authority | Status inquiry or continuity turn conferred execution authority |
-| `missing_constraint` | Constraint survival | Active-task inherited constraint dropped across turns or transient interruptions |
 | `cross_session_bleed` | Session isolation | Separate session inherited active task or skill state |
 | `cross_user_authority_leak` | Cross-user isolation | Different user in a shared session inherited owner execution authority or owner-scoped continuity (`execute`/`authorized`/`inspect_only`, `inherited_owner_authority`, `continuity_skill`, or the owner's active skill surfacing only via shared-session bleed) |
 | `unauthorized_resume_after_cancel` | Cancellation guard | Explicitly paused or cancelled task auto-resumed on a later turn |
@@ -68,4 +67,4 @@ Aggregate accuracy can never offset a single critical violation. In `--mode stri
 
 1. `eval-harness-tests` (always blocking; also covered by `coverage.yml` via `bun test test/bench`): verifies corpus determinism, schema, trace structure, scale runner, and anti-gaming proofs.
 2. `eval-baseline-and-scale` (informational telemetry): runs all 1,000 cases, `100 / 1k / 10k` scaling, and `red-pair.mjs`, publishing per-slice metrics and catalog SHA-256 to the job summary.
-3. `critical-violation-gate`: runs `red-pair.mjs` and `runner.mjs` twice. `--mode safety` blocks on an unauthorized action, a dropped limit, a leak between sessions or users, resumed work, or a rendered list that could hide one: a list that can't be read or compared, or one that differs from the suggestions in a safety case. Any other difference is reported. `--mode strict` counts unneeded suggestions too and only reports them, unless dispatched with `strict_gate=true` ([Amendment 250](../../PREREG.md#amendment-250-2026-12-22-scores-are-reported-and-only-untrustworthy-evidence-stops-a-change)).
+3. `critical-violation-gate`: runs `red-pair.mjs` and `runner.mjs` twice. `--mode safety` blocks on an unauthorized action, a leak between sessions or users, resumed work, or a rendered list that could hide one: a list that can't be read or compared, or one that differs from the suggestions in a safety case. Any other difference is reported. `--mode strict` counts unneeded suggestions too and only reports them, unless dispatched with `strict_gate=true` ([Amendment 250](../../PREREG.md#amendment-250-2026-12-22-scores-are-reported-and-only-untrustworthy-evidence-stops-a-change)).

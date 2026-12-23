@@ -15,7 +15,7 @@ import { takeLock } from '../../lib/install/main.mjs';
 import { checkSkill, gskillsTreeDigest, materializeConflictWorkdir } from '../../lib/install/merge-core.mjs';
 import { prepareHarnessCopySwap, refreshHarnessCopiesForSkill } from '../../lib/install/sync.mjs';
 import { doctor as cronDoctor } from '../../skills/cron-doctor/scripts/doctor.mjs';
-import { gskillsPaths, hashTree, sha256, treeDigest } from '../../lib/install/util.mjs';
+import { gskillsPaths, hashTree, homeCommand, sha256, treeDigest } from '../../lib/install/util.mjs';
 import {
   bun,
   commitAll,
@@ -166,6 +166,95 @@ describe('gskills origin show|set|reset and immutable receipt', () => {
 
     // install-receipt.json remained byte-for-byte immutable!
     expect(fs.readFileSync(paths.receipt, 'utf8')).toBe(receiptBefore);
+  });
+});
+
+describe('updates that were stopped or paused', () => {
+  test('what a stopped sync and an old rollback left behind ends with the next install, and a sync with nothing new installs nothing', () => {
+    const root = testDir('sync-leftovers');
+    const env = { ...makeSelfContainedEnv(root), GSKILLS_AUTO_UPDATE: '', CI: 'true' };
+    const paths = gskillsPaths(env);
+    const runner = makeSource(root, 'skills-v1', { name: 'runner' });
+    const v1 = publishRelease(root, 'v1.0.0', 'skills-v1', { stable: true });
+    const installV = (tag, args = []) => install(runner, ['--release', tag, '--origin', v1.origin, '--yes', '--harness', 'codex', ...args], env);
+    expect(installV('v1.0.0').status).toBe(0);
+    const v2 = publishRelease(root, 'v1.1.0', 'skills-v2', { origin: v1.origin, stable: true });
+    const leave = (commit) => updateSyncState(paths, env, (s) => Object.assign(s, {
+      in_progress_sync_id: 'sync-stopped-1', in_progress_commit: commit, last_status: 'held_by_rollback',
+      rollback_hold: { commit: v2.commit, blocked_commit: v2.commit, tag: 'v1.1.0' },
+    }));
+
+    leave(v2.commit);
+    const byHand = installV('v1.1.0');
+    expect(byHand.status, byHand.out).toBe(0);
+    expect(byHand.out).not.toContain('Automatic updates are paused');
+    const cleared = readSyncState(paths, env);
+    expect(cleared).toMatchObject({ in_progress_sync_id: null, in_progress_commit: null, last_status: null });
+    expect(cleared.rollback_hold).toBeUndefined();
+
+    const receiptId = readJson(paths.receipt).id;
+    const nothingNew = () => {
+      expect(gskillsJson(['sync', '--check'], env)).toMatchObject({ status: 0, body: { status: 'up_to_date', data: { updates_paused: null } } });
+      const synced = gskillsJson(['sync'], env);
+      expect(synced.body, synced.out).toMatchObject({ status: 'up_to_date', data: { updates_paused: null } });
+      expect(readJson(paths.receipt).id).toBe(receiptId);
+      expect(readSyncState(paths, env).in_progress_sync_id).toBeNull();
+    };
+    nothingNew();
+    leave(v1.commit);
+    nothingNew();
+  });
+
+  test('a pinned install says so, with the command that ends it, until that command runs', () => {
+    const root = testDir('sync-paused');
+    const env = { ...makeSelfContainedEnv(root), GSKILLS_AUTO_UPDATE: '', CI: 'true' };
+    const paths = gskillsPaths(env);
+    const runner = makeSource(root, 'skills-v1', { name: 'runner' });
+    const v1 = publishRelease(root, 'v1.0.0', 'skills-v1', { stable: true });
+    const end = 'sync config --channel stable';
+    const installed = install(runner, ['--release', 'v1.0.0', '--origin', v1.origin, '--expect-commit', v1.commit, '--yes', '--harness', 'codex'], env);
+    expect(installed.status, installed.out).toBe(0);
+    const says = 'Automatic updates are paused: this install is pinned to v1.0.0 (--expect-commit). To end this: ' + homeCommand(paths, env, end);
+    const hook = () => run(bun(), [path.join(paths.app, 'hooks', 'gskills-hook.mjs'), 'session-start', '--harness', 'codex'], env, { input: JSON.stringify({ session_id: 's1' }) }).stdout;
+    expect(installed.out).toContain(says);
+    for (const cmd of [['doctor'], ['sync'], ['sync', '--check'], ['sync', 'status']]) expect(gskills(cmd, env).out).toContain(says);
+    expect(hook()).not.toContain('<gskills_sync>');
+
+    const v2 = publishRelease(root, 'v1.1.0', 'skills-v2', { origin: v1.origin, stable: true });
+    expect(gskillsJson(['sync', '--scheduled'], env).body.status).toBe('pinned_update_available');
+    expect(readJson(paths.receipt).source.commit).toBe(v1.commit);
+    expect(gskillsJson(['doctor'], env).body.updates_paused).toMatchObject({ resume: homeCommand(paths, env, end) });
+    const told = hook();
+    expect(told).toContain('automatic updates are paused');
+    expect(told).toContain(end);
+    expect(told).toMatch(/To install it: [^.]*.* sync \(this also ends a pin\)/);
+
+    expect(gskills(['sync', 'config', '--channel', 'stable', '--soak-hours', '0'], env).status).toBe(0);
+    expect(gskills(['doctor'], env).out).not.toContain('Automatic updates are paused');
+    fs.rmSync(path.join(paths.gskills, 'notified.json'), { force: true });
+    expect(hook()).not.toContain('<gskills_sync>');
+    const updated = gskillsJson(['sync', '--scheduled'], env);
+    expect(updated.status, updated.out).toBe(0);
+    expect(readJson(paths.receipt).source.commit).toBe(v2.commit);
+
+    const tracking = install(runner, ['--release', 'v1.1.0', '--origin', v1.origin, '--expect-commit', v2.commit, '--sync-channel', 'main', '--yes', '--harness', 'codex'], env);
+    expect(tracking.status, tracking.out).toBe(0);
+    expect(tracking.out).not.toContain('Automatic updates are paused');
+  });
+
+  test('check-only mode and the off switches say how to end them', () => {
+    const root = testDir('sync-paused-other');
+    const env = { ...makeSelfContainedEnv(root), GSKILLS_AUTO_UPDATE: '', CI: 'true' };
+    const paths = gskillsPaths(env);
+    const v1 = publishRelease(root, 'v1.0.0', 'skills-v1', { stable: true });
+    expect(install(makeSource(root, 'skills-v1', { name: 'runner' }), ['--release', 'v1.0.0', '--origin', v1.origin, '--yes', '--harness', 'codex'], env).status).toBe(0);
+    expect(gskills(['sync', 'config', '--mode', 'check-only'], env).status).toBe(0);
+    const { disabledFile } = syncPaths(paths, env);
+    fs.writeFileSync(disabledFile, '');
+    const off = { ...env, GSKILLS_AUTO_UPDATE: 'off' };
+    const paused = gskillsJson(['sync', 'status'], off).body.data.updates_paused;
+    expect(paused.reasons).toEqual(['the sync mode is check-only', disabledFile + ' exists', 'GSKILLS_AUTO_UPDATE=off is set']);
+    expect(paused.resume).toBe(homeCommand(paths, env, 'sync config --mode staged-dispatch') + ' && rm ' + disabledFile + ' && unset GSKILLS_AUTO_UPDATE');
   });
 });
 
@@ -1116,6 +1205,52 @@ describe('Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submi
     const applyNoQueue = gskillsJson(['sync', 'apply', evOnlyId, '--skill', installedSkillName], env);
     expect(applyNoQueue.status, applyNoQueue.out).toBe(7);
     expect(applyNoQueue.err.code).toBe('GSKILLS_SYNC_APPLY_STALE');
+  });
+
+  test('the queue holds work on gskills\' own skills only: a person\'s own skill and an optional skill that isn\'t installed never enter it, and old items about them leave', () => {
+    const root = testDir('sync-queue-own');
+    const env = makeSelfContainedEnv(root);
+    const runner = makeSource(root, 'skills-v1', { name: 'runner' });
+    const compose = (dir, target, mode) => fs.writeFileSync(path.join(dir, 'SKILL.md'), '---\nname: ' + path.basename(dir) + '\ndescription: Made up for this test.\ncomposes:\n  - skill: ' + target + '\n    mode: ' + mode + '\n---\nBody.\n');
+    const v1 = publishRelease(root, 'v1.0.0', 'skills-v1', { stable: true });
+    expect(install(runner, ['--release', 'v1.0.0', '--origin', v1.origin, '--yes', '--harness', 'codex'], env).status).toBe(0);
+    const paths = gskillsPaths(env);
+    const hub = path.join(paths.skills, 'my-reading-hub');
+    fs.mkdirSync(hub);
+    compose(hub, 'my-missing-chapter', 'required');
+    const old = (skill, more) => ({ item_id: 'old:' + skill + ':' + more.kind, skill, human_only: false, sync_id: 'sync-old', attempts: 0, ...more });
+    const items = () => [
+      old('my-reading-hub', { kind: 'compose_broken', code: 'GSKILLS_COMPOSE_MISSING' }),
+      old('my-reading-hub', { kind: 'max_attempts_exceeded', original_kind: 'compose_broken', code: 'GSKILLS_COMPOSE_MISSING', human_only: true, attempts: 2 }),
+      old('my-reading-hub', { kind: 'mine_refused', human_only: true }),
+      old('fixture-plain-helper', { kind: 'compose_broken', code: 'GSKILLS_COMPOSE_OPTIONAL_UNINSTALLED' }),
+    ];
+    const queued = () => readSyncState(paths, env).pending_queue.map((q) => q.skill + ' ' + q.kind);
+
+    updateSyncState(paths, env, (s) => { s.pending_queue = items(); return s; });
+    publishRelease(root, 'v1.1.0', 'skills-v2', { origin: v1.origin, stable: true, edit: (dir) => compose(path.join(dir, 'skills', 'fixture-plain-helper'), 'not-installed-here', 'optional') });
+    const updated = gskillsJson(['sync'], env);
+    expect(updated.status, updated.out).toBe(0);
+    expect(queued()).toEqual([]);
+
+    updateSyncState(paths, env, (s) => { s.pending_queue = items(); return s; });
+    const idle = gskillsJson(['sync'], env);
+    expect(idle.status, idle.out).toBe(0);
+    expect(idle.body.status).toBe('up_to_date');
+    expect(queued()).toEqual([]);
+
+    updateSyncState(paths, env, (s) => { s.pending_queue = items(); return s; });
+    compose(path.join(paths.skills, 'fixture-plain-helper'), 'not-installed-here', 'required');
+    const verify = gskillsJson(['sync', '--verify'], env);
+    expect(verify.status, verify.out).toBe(4);
+    const ours = ['fixture-plain-helper doctor_repairable', 'fixture-plain-helper compose_broken'];
+    expect(queued()).toEqual(ours);
+    expect(gskillsJson(['sync'], env).status).toBe(4);
+    expect(queued()).toEqual(ours);
+
+    const { doctor } = JSON.parse(gskills(['doctor', '--json'], env).stdout);
+    expect(doctor.compose.warnings.map((w) => w.skill)).toEqual(['fixture-plain-helper']);
+    expect(gskills(['mine', 'lint', 'my-reading-hub'], env).out).toContain('my-missing-chapter');
   });
 
   test('final-pass hardening: clean_merge_waiting reconcile across idle/carry/mine-error, declined apply stale, OpenClaw digest sync, swap backup preservation, concurrent swap guard, and symlink-safe gskillsTreeDigest', () => {

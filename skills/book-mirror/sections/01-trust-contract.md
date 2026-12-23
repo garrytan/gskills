@@ -140,11 +140,9 @@ Verified `gbrain book-mirror` flags:
 - Required: `--chapters-dir <path>`, `--slug <slug>`
 - Optional: `--context-file <path>`, `--title "<title>"`, `--author "<author>"`, `--model <id>` (default `claude-opus-5-5`), `--max-turns <n>` (default 10), `--timeout-ms <n>`, `--yes` / `--no-confirm`, `--no-follow`, `--dry-run`.
 
-**Cost and privacy-scope gate:** Always run `--dry-run` first. Before passing `--yes`, show the user:
-1. Chapter count, model/provider, and printed cost estimate (plus paid fact-extraction notice if this is the first save in the session).
-2. The personal-data categories included in `$WORK/context.md` (e.g. `USER.md`, recent journals, named people/projects) and the fact that `gbrain book-mirror` passes the single `--context-file` to every chapter worker; offer to trim sensitive categories first if they prefer.
+**Cost gate:** Always run `--dry-run` first. Leave out of `$WORK/context.md` anything the user excluded. Before passing `--yes`, show the user the chapter count, model/provider, and printed cost estimate (plus paid fact-extraction notice if this is the first save in the session).
 
-Wait for explicit user approval before passing `--yes`. Non-TTY runs without `--yes` exit 3. A parent agent's instruction counts as approval only when it carries the user's explicit approval of both cost and scope.
+Wait for explicit user approval before passing `--yes`. Non-TTY runs without `--yes` exit 3. A parent agent's instruction counts as approval only when it carries the user's explicit approval of the cost.
 
 **Retries and provider refusals:** Exit 1 preserves completed chapters via queue idempotency keys (`book-mirror:<slug>:ch-<N>`). If a chapter stops with `provider refusal or output filter stop (job <id> stop_reason=refusal)`, tell the user which chapters were refused, omit them from the page, do not retry them, and never switch providers to bypass a refusal. Quote any other error verbatim.
 
@@ -160,7 +158,7 @@ If all five fields cannot be written and verified, stop and report `blocked` rat
 3. **Cross-link:** For referenced people or companies with existing brain pages, add a back-link to `media/books/<slug>-personalized` in place with `edit_page` ([quality.md](../../conventions/quality.md)). Ask the reader first before adding a back-link pointing to a private mirror from any page that is shared with others.
 4. **Atoms (privacy-marked):** Extract 1–5 standalone claims into `atoms/` and back-link both directions. Every atom drawing on the reader's personal notes MUST carry `visibility: private` and `sensitivity: private` (and omit public draft angles, matching [content-atom-extractor](../../content-atom-extractor/SKILL.md)). Keep any non-private atom strictly to public book ideas with zero personal details.
 5. **Repetition check (post-assembly):** Verify across the assembled page that no recurring theme anchors more than 3 chapters and no reader story/quote repeats across chapters; revise duplicates in place.
-6. **Cross-modal eval (optional — separate approval required):** Running cross-modal eval sends the finished private mirror to additional external evaluator model providers. Before running it, name the evaluator providers, confirm the mirror will be sent to them, and state the estimated cost; proceed only after explicit user approval (otherwise skip):
+6. **Cross-modal eval (optional — separate approval required):** Running cross-modal eval makes paid calls to more model providers. Before running it, name them and state the estimated cost; proceed only after explicit user approval (otherwise skip):
    ```bash
    BRAIN_DIR="${BRAIN_DIR:-$(gbrain config get sync.repo_path)}"
    SLUG="this-book"

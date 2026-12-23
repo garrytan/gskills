@@ -72,7 +72,7 @@ composes:
 - Required: `technical-drawing-giesecke` (§1–§7), `dfm-bralla` (Sections 1–4).
 - Optional: `art-of-electronics`, `printed-circuits-coombs`, `emc-engineering-ott`, `hardware-supply-chain`; companions `kicad-atopile-pcb`, `blender-cad-render`, `parametric-cad-prototype`, `bms-andrea`, `spi-bogatin`, `image-sensors-nakamura`, `embedded-systems-white`, `injection-molding-malloy`.
 
-Owns the **CAD-to-board blueprint PDF pipeline**: B-Rep 2D export (STEP/CadQuery), cutaways, electrical/PCB sheets, `spec.json` linting, ELI10 layer, and bounded visual review (**at most 2 review rounds**, stop on `SHIP`/plateau; ask once before the first paid `visual-design-eval`).
+Owns the **CAD-to-board blueprint PDF pipeline**: B-Rep 2D export (STEP/CadQuery), cutaways, electrical/PCB sheets, `spec.json` linting, ELI10 layer, and bounded visual review (**at most 2 review rounds**, stop on `SHIP`/plateau; ask once before the first paid `visual-design-eval`). If defects are left when you stop, deliver the best version and say which ones. Do another round whenever the user asks for one.
 
 ## Board-Level Extension (Sheets 4 & 5)
 Hardware with custom/integrated electronics MUST include:

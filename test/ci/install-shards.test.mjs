@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { DEFAULT_SECONDS, REPO, SECONDS, discover, partition, verify } from "../../tools/ci/install-shards.mjs";
+import { DEFAULT_SECONDS, REPO, SECONDS, WITHOUT_GBRAIN, discover, filesFor, partition, verify } from "../../tools/ci/install-shards.mjs";
 
 setDefaultTimeout(120_000);
 
@@ -28,19 +28,32 @@ describe("install test shards", () => {
     });
   }
 
-  test("the command line prints every file exactly once across the shards it plans", () => {
-    for (const count of [1, 3, 4, 6, 8]) {
+  test("the command line prints every file exactly once for stable, and only the files that use GBrain for the other versions", () => {
+    const print = (count, ...args) => {
       const printed = [];
       for (let k = 1; k <= count; k++) {
-        const r = cli(["--of", String(count), "--shard", String(k)]);
+        const r = cli(["--of", String(count), "--shard", String(k), ...args]);
         expect(r.status).toBe(0);
-        const lines = r.stdout.trim().split("\n");
-        expect(lines.length).toBeGreaterThan(0);
-        printed.push(...lines);
+        const lines = r.stdout.split("\n").filter(Boolean);
+        if (!args.includes("--without-gbrain")) expect(lines.length).toBeGreaterThan(0);
+        printed.push(...lines.map((l) => l.replace(/^\.\//, "")));
       }
-      expect(printed.map((l) => l.replace(/^\.\//, "")).sort()).toEqual(onDisk());
       expect(new Set(printed).size).toBe(printed.length);
+      return printed.sort();
+    };
+    const uses = onDisk().filter((f) => !WITHOUT_GBRAIN.includes(f));
+    for (const count of [1, 3, 4, 6, 8]) {
+      expect([...print(count, "--gbrain", "stable"), ...print(count, "--gbrain", "stable", "--without-gbrain")].sort()).toEqual(onDisk());
+      for (const gbrain of ["floor", "newest"]) {
+        expect(print(count, "--gbrain", gbrain)).toEqual(uses);
+        expect(print(count, "--gbrain", gbrain, "--without-gbrain")).toEqual([]);
+      }
     }
+  });
+
+  test("the list of files that run without GBrain names real files, and a new file isn't on it", () => {
+    expect(WITHOUT_GBRAIN.filter((f) => !onDisk().includes(f))).toEqual([]);
+    expect(filesFor("floor", ["test/install/brand-new.test.mjs"])).toEqual(["test/install/brand-new.test.mjs"]);
   });
 
   test("a new test file with no measured time, in any name bun runs or any subfolder, still lands in a shard", () => {
@@ -92,5 +105,6 @@ describe("install test shards", () => {
     expect(cli(["--of", "4", "--shard", "5"]).status).not.toBe(0);
     expect(cli(["--of", "4", "--shard", "0"]).status).not.toBe(0);
     expect(cli(["--of", "x"]).status).not.toBe(0);
+    expect(cli(["--of", "4", "--shard", "1", "--gbrain", "old"]).status).not.toBe(0);
   });
 });

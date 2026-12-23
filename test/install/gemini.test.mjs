@@ -38,7 +38,7 @@ function makeGeminiBin(root, version = '0.68.0') {
 function makeGeminiAndClaudeBin(root) {
   return shimBin(path.join(root, 'bin-multi'), {
     gemini: 'if [ "$1" = "--version" ]; then echo "0.68.0"; exit 0; fi; exit 0',
-    claude: 'echo "2.1.101 (Claude Code)"',
+    claude: 'echo "2.1.292 (Claude Code)"',
   });
 }
 

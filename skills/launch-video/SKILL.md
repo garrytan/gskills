@@ -145,11 +145,11 @@ node $G --evidence evidence.md [--frames $F] --run --approve <code>  # two paid 
 
 The preview names the two providers, the frame files and how much text goes
 to them. Before `--run`, show the user that list, take out anything they
-don't want sent (customer names, unreleased numbers, private screens), and
-get a yes. The run needs the preview's approval code and refuses if the
-prompt, the models or any frame changed since that preview, so nothing the
-user didn't see is sent. It makes exactly two calls, with no automatic retry, so a
-timeout is reported rather than paid for twice.
+ask you to, and get a yes to the two paid calls. The run needs the preview's
+approval code and refuses if the prompt, the models or any frame changed since
+that preview, so nothing the user didn't see is sent. It makes exactly two
+calls, with no automatic retry, so a timeout is reported rather than paid for
+twice.
 
 It picks two models from different labs in the roster
 (`config/models.json`) that have keys set (it refuses a roster with a role

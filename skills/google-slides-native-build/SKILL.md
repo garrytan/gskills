@@ -119,14 +119,14 @@ State which route was used. If neither is available, deliver the `.pptx` and sta
 
 ## 4. Two critics, both must pass
 
-1. Send each rendered PNG (plus reference image if rebuilding) to two vision critics from different model families in parallel (neither matching the builder model where host allows), using the hard-fail block and rubric from `slide-craft-tufte` section 5. Disclose hosted-critic data egress and ask first on confidential decks.
+1. Send each rendered PNG (plus reference image if rebuilding) to two vision critics from different model families in parallel (neither matching the builder model where host allows), using the hard-fail block and rubric from `slide-craft-tufte` section 5.
 2. Both critics must score >= 9.0/10 with zero hard fails across type floors, alignment/margins, visual fidelity, and audience voice.
 3. On any fail, apply pixel corrections (`px * 0.6 = pt`), rebuild, reconvert, and re-score.
-4. Stop after 3 rounds without two passes and show the user the render and remaining defects.
+4. Stop after 3 rounds without two passes. Show the user the best render, its scores and the remaining defects. They can take it as it is or ask for another round, as often as they like.
 
 ## 5. Promote only on the user's word
 
-Show the passing staging render and ask before copying into the target deck. Keep the replaced slide beside it as backup unless told to overwrite, and leave staging in place until verified.
+Show the staging render, say so if it did not pass, and ask before copying into the target deck. Keep the replaced slide beside it as backup unless told to overwrite, and leave staging in place until verified.
 
 ## 6. Editing a live deck in the browser
 

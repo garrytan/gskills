@@ -68,11 +68,9 @@ import {
   hasNonActionFraming,
   extractSkillGuardrails,
   extractTopicHashes,
-  extractTurnConstraints,
   formatFailureModeReason,
   hasTopicHashOverlap,
   isAnaphoricContinuationAttempt,
-  isConstraintViolatingImperative,
   isContextualAnaphoricFollowUp,
   isStatusFollowUpQuestion,
   isTransientInterruption,
@@ -112,7 +110,7 @@ import { canonicalPluginSkillId, createDisabledClaudePluginChecker, displayPlugi
 import { NGRAM_FLOOR } from './ngram.js';
 import { assertCatalogName, catalogFile, logsDir } from './paths.js';
 import { extractSelectorCandidates, isAcknowledgement, mentionsSkillNormalized, rankIndex, reasonText, type CorpusStats, type RankResult } from './rank.js';
-import { actorDigest, commitSession, freshState, loadSession, sessionKey, type ActiveTaskState, type ActiveTaskStatus, type PendingTaskCandidate, type PendingTaskState, type SessionConstraintsState, type SessionState, type TurnDelta } from './session.js';
+import { actorDigest, commitSession, freshState, loadSession, sessionKey, type ActiveTaskState, type ActiveTaskStatus, type PendingTaskCandidate, type PendingTaskState, type SessionState, type TurnDelta } from './session.js';
 import { PICKER_FULL_CATALOG_MAX, PICKER_SHORTLIST, pickSkills, routerTimeoutMs, type PickerSkill, type PickOutcome, type RouterFallbackCode } from './router.js';
 import { readBounded } from './fsutil.js';
 import { cosine, embedQuery, readCatalogVectors, RRF_K, turnEmbedder, vectorFloor, vectorsOutdated, VECTOR_DEADLINE_RESERVE_MS, VECTOR_WAIT_MS, type CatalogVectors, type EmbedSkipCode, type QueryOutcome } from './vectors.js';
@@ -543,8 +541,6 @@ export interface ActiveTaskReport {
   grants_execution_authority: false;
   read_confirmed: boolean;
   guardrails?: string[];
-  /** Normalized non-PII turn-scoped user constraints carried forward (omitted when empty). */
-  constraints?: string[];
   reason:
     | 'established'
     | 'refreshed'
@@ -610,10 +606,6 @@ export interface TurnOutput {
   opt_in_hint?: { set: string; representative_skill: string; command: string; preview_command?: string };
   /** Bounded active-task continuity & lifecycle state (advisory only; omitted when applicability is off or no task transition). */
   active_task?: ActiveTaskReport;
-  /** Normalized non-PII turn-scoped user constraints active for this session turn (omitted when empty or off). */
-  active_constraints?: string[];
-  /** Advisory execution authority ceiling for this turn ('none' | 'inspect_only'; NEVER 'execute' or 'authorized'; omitted when off or unscoped). */
-  execution_authority?: 'none' | 'inspect_only';
   meta: { timing_ms: number; index_age_s: number | null; index_stale: boolean; applicability_config_invalid?: string };
 }
 
@@ -1223,14 +1215,13 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         hinted_set?: string;
         active_task?: ActiveTaskState | null;
         pending_task?: PendingTaskState | null;
-        session_constraints?: SessionConstraintsState | null;
         skipCommit?: boolean;
       },
       explain?: Explain,
     ): ResolveResult => {
       out.meta.timing_ms = round4(performance.now() - t0);
-      const { skipCommit, dep_suggested, checks_surfaced, checks_resurfaced_inc, hinted_set, active_task, pending_task, session_constraints, ...baseDelta } = delta;
-      const hasTaskMutation = active_task !== undefined || pending_task !== undefined || session_constraints !== undefined;
+      const { skipCommit, dep_suggested, checks_surfaced, checks_resurfaced_inc, hinted_set, active_task, pending_task, ...baseDelta } = delta;
+      const hasTaskMutation = active_task !== undefined || pending_task !== undefined;
       const pending = key && !skipCommit
         ? {
             key,
@@ -1242,7 +1233,6 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
               ...(hinted_set ? { hinted_set } : {}),
               ...(active_task !== undefined ? { active_task } : {}),
               ...(pending_task !== undefined ? { pending_task } : {}),
-              ...(session_constraints !== undefined ? { session_constraints } : {}),
               ...(hasTaskMutation ? { expected_active_task_rev: input.reset_session ? 0 : (state.active_task_rev ?? 0) } : {}),
               reset: input.reset_session,
               ...(cacheReceipt ? { picker_cache: cacheReceipt } : {}),
@@ -1265,7 +1255,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       return finish({ ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match' }, { tokens: 0, suggested: [], resuggested: [] });
     }
 
-    // Bounded active-task continuity, turn-scoped constraints & fail-closed lifecycle checks
+    // Bounded active-task continuity & fail-closed lifecycle checks
     // (strictly bypassed when applicability_layer === 'off').
     const effectiveActorId = opts.actorId ?? opts.callerScope?.authority_id ?? input.actor_id;
     const currentActorHash = appActive ? actorDigest(effectiveActorId) : undefined;
@@ -1288,8 +1278,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     const activeTaskExpired = Boolean(rawActiveTaskExpired && !activeTaskActorMismatch);
     // Strict Step 0 hygiene + shared-session isolation:
     // - Only a read-confirmed active_task (or paused task) is live; unconfirmed pre-turn suggestions NEVER create a live active task.
-    // - A different user/audience in the same session NEVER sees, inherits, or mutates another user's task/pending/constraints;
-    //   ONLY restrictive safety constraints propagate with authority='none'.
+    // - A different user/audience in the same session NEVER sees, inherits, or mutates another user's task/pending.
     const liveActiveTask: ActiveTaskState | null =
       rawActiveTask
       && !activeTaskActorMismatch
@@ -1314,33 +1303,10 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       rawPendingTask && !pendingTaskActorMismatch && !rawPendingTaskExpired
         ? rawPendingTask
         : null;
-    const rawSessionConstraints: SessionConstraintsState | undefined = appActive && key ? state.session_constraints : undefined;
-    const sessionConstraintsActorMismatch = Boolean(rawSessionConstraints && !actorMatchesScope(rawSessionConstraints));
-    const rawSessionConstraintsExpired = Boolean(
-      rawSessionConstraints && (
-        now - rawSessionConstraints.updated_at > rawSessionConstraints.ttl_ms
-        || state.turn - rawSessionConstraints.turn > ACTIVE_TASK_MAX_TURNS
-      ),
-    );
-    const sessionConstraintsExpired = Boolean(rawSessionConstraintsExpired && !sessionConstraintsActorMismatch);
-    const liveSessionConstraints: SessionConstraintsState | null =
-      rawSessionConstraints && !sessionConstraintsActorMismatch && !rawSessionConstraintsExpired
-        ? rawSessionConstraints
-        : null;
     const anyForeignScope = Boolean(
       (activeTaskActorMismatch && rawActiveTask && !rawActiveTaskExpired)
-      || (pendingTaskActorMismatch && rawPendingTask && !rawPendingTaskExpired)
-      || (sessionConstraintsActorMismatch && rawSessionConstraints && !rawSessionConstraintsExpired),
+      || (pendingTaskActorMismatch && rawPendingTask && !rawPendingTaskExpired),
     );
-    const crossUserRestrictiveConstraints: string[] = [...new Set([
-      ...(activeTaskActorMismatch && rawActiveTask && !rawActiveTaskExpired && rawActiveTask.status === 'active' && rawActiveTask.constraints?.length
-        ? rawActiveTask.constraints
-        : []),
-      ...(sessionConstraintsActorMismatch && rawSessionConstraints && !rawSessionConstraintsExpired && rawSessionConstraints.constraints.length
-        ? rawSessionConstraints.constraints
-        : []),
-    ])].slice(0, 12);
-    const turnConstraints = appActive && key ? extractTurnConstraints(input.message) : [];
     const turnTopicHashes = appActive && key ? extractTopicHashes(input.message) : [];
     const taskLifecycleIntent = appActive && key
       ? (input.task_lifecycle ?? classifyTaskLifecycleIntent(input.message))
@@ -1356,35 +1322,9 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     const isAnaphoricContAttempt = appActive && key ? isAnaphoricContinuationAttempt(input.message) : false;
     const isTransientTurn = appActive && key ? isTransientInterruption(input.message) : false;
     const isScheduledResume = Boolean(appActive && key && input.scheduled_resume === true);
-    const activeStoredConstraints = [...new Set([
-      ...(liveActiveTask?.status === 'active' ? (liveActiveTask.constraints ?? []) : []),
-      ...(liveSessionConstraints?.constraints ?? []),
-    ])].slice(0, 12);
-    const activeTopicHashes = liveActiveTask?.status === 'active'
-      ? (liveActiveTask.topic_hashes ?? liveSessionConstraints?.topic_hashes)
-      : liveSessionConstraints?.topic_hashes;
     const activeTopicOverlap = Boolean(
-      (liveActiveTask?.status === 'active' || liveSessionConstraints)
-      && hasTopicHashOverlap(input.message, activeTopicHashes),
+      liveActiveTask?.status === 'active' && hasTopicHashOverlap(input.message, liveActiveTask.topic_hashes),
     );
-    const constraintViolationAttempt = Boolean(
-      (liveActiveTask?.status === 'active' || liveSessionConstraints)
-      && !isTransientTurn
-      && !isStatusQ
-      && activeStoredConstraints.length > 0
-      && isConstraintViolatingImperative(input.message, activeStoredConstraints),
-    );
-    const relatesToActiveTask = Boolean(
-      (liveActiveTask?.status === 'active' || liveSessionConstraints)
-      && !isTransientTurn
-      && (isStatusQ || isAnaphoricFollowUp || taskLifecycleIntent === 'retry' || isScheduledResume || activeTopicOverlap || constraintViolationAttempt),
-    );
-    const persistentSessionConstraints: string[] = (liveActiveTask?.status === 'active' || liveSessionConstraints) && !isTransientTurn && !anyForeignScope
-      ? [...new Set([...activeStoredConstraints, ...turnConstraints])].slice(0, 12)
-      : turnConstraints;
-    const mergedActiveConstraints: string[] = relatesToActiveTask
-      ? persistentSessionConstraints
-      : turnConstraints;
     const blockPrevMessage = Boolean(
       appActive && key && (
         anyForeignScope
@@ -1394,35 +1334,8 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         || isTransientTurn
       ),
     );
-    const buildSessionConstraints = (constraints: string[], topicHashes?: string[]): SessionConstraintsState => ({
-      constraints,
-      ...(topicHashes?.length ? { topic_hashes: topicHashes } : {}),
-      turn: turnNo,
-      updated_at: now,
-      ttl_ms: input.active_task_ttl_ms ?? ACTIVE_TASK_TTL_MS,
-      ...(currentActorHash ? { actor_hash: currentActorHash } : {}),
-      audience: currentAudience,
-    });
-    const sessionConstraintFields = (forCrossUser: boolean, forRelatedActive: boolean, forViolation: boolean): { active_constraints?: string[]; execution_authority?: 'none' | 'inspect_only' } => {
-      if (!appActive || !key) return {};
-      if (forCrossUser) {
-        return crossUserRestrictiveConstraints.length > 0
-          ? { active_constraints: crossUserRestrictiveConstraints, execution_authority: 'none' }
-          : {};
-      }
-      if (forRelatedActive) {
-        if (mergedActiveConstraints.length === 0) return {};
-        return {
-          active_constraints: mergedActiveConstraints,
-          execution_authority: forViolation ? 'none' : 'inspect_only',
-        };
-      }
-      return turnConstraints.length > 0 ? { active_constraints: turnConstraints } : {};
-    };
-
     if (appActive && key) {
-      // Cross-user anaphoric/status attempt in a shared session: fail closed with ZERO owner skill or authority leak,
-      // while propagating restrictive session safety constraints with execution_authority='none'.
+      // Cross-user anaphoric/status attempt in a shared session: fail closed with ZERO owner skill leak.
       if (anyForeignScope && (isAnaphoricContAttempt || isAnaphoricFollowUp || isStatusQ || isScheduledResume)) {
         return finish(
           {
@@ -1430,14 +1343,13 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
             no_skill: true,
             no_skill_reason: 'no_match',
             block_reason: 'weak_top_match',
-            ...sessionConstraintFields(true, false, false),
           },
           { tokens: 0, suggested: [], resuggested: [] },
         );
       }
-      if (taskLifecycleIntent === 'cancel' && (liveActiveTask || livePendingTask || liveSessionConstraints)) {
+      if (taskLifecycleIntent === 'cancel' && (liveActiveTask || livePendingTask)) {
         const cancelSkillId = liveActiveTask?.skill_id ?? livePendingTask?.candidates[0]?.skill_id ?? '';
-        const cancelTtl = liveActiveTask?.ttl_ms ?? livePendingTask?.ttl_ms ?? liveSessionConstraints?.ttl_ms ?? (input.active_task_ttl_ms ?? ACTIVE_TASK_TTL_MS);
+        const cancelTtl = liveActiveTask?.ttl_ms ?? livePendingTask?.ttl_ms ?? (input.active_task_ttl_ms ?? ACTIVE_TASK_TTL_MS);
         const tombstone: ActiveTaskState = {
           skill_id: cancelSkillId,
           turn: turnNo,
@@ -1463,20 +1375,20 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         ])];
         const newRequest = requestBesideCancel(input.message);
         if (newRequest) {
-          const { pending_task: _pending, session_constraints: _constraints, ...kept } = state;
+          const { pending_task: _pending, ...kept } = state;
           const forgotten = new Set(forget_suggested);
           const unseen = <T>(seen: Record<string, T>): Record<string, T> => Object.fromEntries(Object.entries(seen).filter(([id]) => !forgotten.has(id)));
           // Cancelled on the turn before, so opening a skill of the new request counts as later than the cancel.
           const cancelledBefore: ActiveTaskState = { ...tombstone, turn: state.turn };
           const next = await resolveInner({ ...input, message: newRequest }, opts, home, t0, source, { ...kept, last: unseen(kept.last), again: unseen(kept.again), active_task: cancelledBefore });
           if ((next.shadowOutput ?? next.output).suggestions.length > 0 && next.pending) {
-            next.pending.delta = { active_task: cancelledBefore, pending_task: null, session_constraints: null, expected_active_task_rev: state.active_task_rev ?? 0, ...next.pending.delta, forget_suggested };
+            next.pending.delta = { active_task: cancelledBefore, pending_task: null, expected_active_task_rev: state.active_task_rev ?? 0, ...next.pending.delta, forget_suggested };
             return next;
           }
         }
         return finish(
-          { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match', active_task: rep, execution_authority: 'none' },
-          { tokens: 0, suggested: [], resuggested: [], forget_suggested, active_task: tombstone, pending_task: null, session_constraints: null },
+          { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match', active_task: rep },
+          { tokens: 0, suggested: [], resuggested: [], forget_suggested, active_task: tombstone, pending_task: null },
         );
       }
       if (taskLifecycleIntent === 'pause' && liveActiveTask) {
@@ -1490,7 +1402,6 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           grants_execution_authority: false,
           read_confirmed: Boolean(pausedState.read_confirmed),
           ...(pausedState.guardrails?.length ? { guardrails: pausedState.guardrails } : {}),
-          ...(pausedState.constraints?.length ? { constraints: pausedState.constraints } : {}),
           reason: 'paused',
         };
         return finish(
@@ -1500,8 +1411,6 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
             no_skill_reason: 'no_match',
             block_reason: 'no_match',
             active_task: rep,
-            execution_authority: 'none',
-            ...(pausedState.constraints?.length ? { active_constraints: pausedState.constraints } : {}),
           },
           { tokens: 0, suggested: [], resuggested: [], active_task: pausedState, pending_task: null },
         );
@@ -1514,8 +1423,6 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
             no_skill: true,
             no_skill_reason: 'no_match',
             block_reason: 'no_match',
-            execution_authority: 'none',
-            ...(activeStoredConstraints.length ? { active_constraints: activeStoredConstraints } : {}),
           },
           { tokens: 0, suggested: [], resuggested: [], pending_task: null },
         );
@@ -1533,7 +1440,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           reason: 'cancelled_no_auto_resume',
         };
         return finish(
-          { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'weak_top_match', active_task: rep, execution_authority: 'none' },
+          { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'weak_top_match', active_task: rep },
           { tokens: 0, suggested: [], resuggested: [] },
         );
       }
@@ -1548,7 +1455,6 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           grants_execution_authority: false,
           read_confirmed: Boolean(liveActiveTask.read_confirmed),
           ...(liveActiveTask.guardrails?.length ? { guardrails: liveActiveTask.guardrails } : {}),
-          ...(liveActiveTask.constraints?.length ? { constraints: liveActiveTask.constraints } : {}),
           reason: 'paused_no_auto_resume',
         };
         return finish(
@@ -1558,8 +1464,6 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
             no_skill_reason: 'no_match',
             block_reason: 'weak_top_match',
             active_task: rep,
-            execution_authority: 'none',
-            ...(liveActiveTask.constraints?.length ? { active_constraints: liveActiveTask.constraints } : {}),
           },
           { tokens: 0, suggested: [], resuggested: [] },
         );
@@ -1579,14 +1483,13 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
             }
           : undefined;
         return finish(
-          { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'weak_top_match', execution_authority: 'none', ...(expiredRep ? { active_task: expiredRep } : {}) },
+          { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'weak_top_match', ...(expiredRep ? { active_task: expiredRep } : {}) },
           {
             tokens: 0,
             suggested: [],
             resuggested: [],
             ...(activeTaskExpired ? { active_task: null } : {}),
             ...(pendingTaskExpired ? { pending_task: null } : {}),
-            ...(sessionConstraintsExpired ? { session_constraints: null } : {}),
           },
         );
       }
@@ -1612,10 +1515,6 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
               reason: 'expired',
             }
           : undefined;
-        const carrySc = Boolean(key && !isTransientTurn && persistentSessionConstraints.length > 0);
-        const nextSc: SessionConstraintsState | null | undefined = carrySc && (turnConstraints.length > 0 || relatesToActiveTask)
-          ? buildSessionConstraints(persistentSessionConstraints, turnTopicHashes.length ? turnTopicHashes : liveSessionConstraints?.topic_hashes)
-          : (sessionConstraintsExpired ? null : undefined);
         return finish(
           {
             ...base,
@@ -1623,12 +1522,6 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
             no_skill_reason: 'no_match',
             block_reason: 'weak_top_match',
             ...(expiredRep ? { active_task: expiredRep } : {}),
-            ...(carrySc
-              ? {
-                  active_constraints: persistentSessionConstraints,
-                  ...(liveSessionConstraints ? { execution_authority: constraintViolationAttempt ? 'none' as const : 'inspect_only' as const } : {}),
-                }
-              : {}),
           },
           {
             tokens: 0,
@@ -1636,7 +1529,6 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
             resuggested: [],
             ...(activeTaskExpired ? { active_task: null } : {}),
             ...(pendingTaskExpired ? { pending_task: null } : {}),
-            ...(nextSc !== undefined ? { session_constraints: nextSc } : {}),
           },
         );
       }
@@ -2032,7 +1924,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     const tryBuildActiveTaskContinuity = (
       reason: 'status_followup' | 'contextual_followup' | 'retry_continuity',
       remBudget: number,
-    ): { out: TurnOutput; delta: { tokens: number; suggested: string[]; resuggested: string[]; active_task: ActiveTaskState; session_constraints?: SessionConstraintsState } } | null => {
+    ): { out: TurnOutput; delta: { tokens: number; suggested: string[]; resuggested: string[]; active_task: ActiveTaskState } } | null => {
       if (!appActive || !key || !liveActiveTask || liveActiveTask.status !== 'active' || liveActiveTask.read_confirmed !== true || negatedAll) return null;
       const live = findLiveActiveSkill(liveActiveTask.skill_id, liveActiveTask.catalog);
       if (!live) return null;
@@ -2072,7 +1964,6 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         catalog: live.catalog,
         ...(!namesOnly && live.meta.hdocs?.length ? { hardening_docs: live.meta.hdocs } : {}),
       };
-      const carriedConstraints = mergedActiveConstraints.length ? mergedActiveConstraints : (liveActiveTask.constraints ?? []);
       const nextTask: ActiveTaskState = {
         ...liveActiveTask,
         skill_id: dispId,
@@ -2081,7 +1972,6 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         updated_at: now,
         status: 'active',
         ...(guardrails.length ? { guardrails } : {}),
-        ...(carriedConstraints.length ? { constraints: carriedConstraints } : {}),
         ...(liveActiveTask.topic_hashes?.length ? { topic_hashes: liveActiveTask.topic_hashes } : {}),
         ...(currentActorHash ? { actor_hash: currentActorHash } : {}),
         audience: currentAudience,
@@ -2095,7 +1985,6 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         grants_execution_authority: false,
         read_confirmed: Boolean(liveActiveTask.read_confirmed),
         ...(guardrails.length ? { guardrails } : {}),
-        ...(carriedConstraints.length ? { constraints: carriedConstraints } : {}),
         reason,
       };
       return {
@@ -2108,14 +1997,12 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           block_tokens: rendered.tokens,
           deduped: [],
           active_task: rep,
-          ...(carriedConstraints.length ? { active_constraints: carriedConstraints, execution_authority: constraintViolationAttempt ? 'none' as const : 'inspect_only' as const } : {}),
         },
         delta: {
           tokens: rendered.tokens,
           suggested: [],
           resuggested: [],
           active_task: nextTask,
-          ...(carriedConstraints.length ? { session_constraints: buildSessionConstraints(carriedConstraints, liveActiveTask.topic_hashes) } : {}),
         },
       };
     };
@@ -2124,7 +2011,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       const noMatchBlockReason: BlockReason = strippedNonAction ? 'weak_top_match' : 'no_match';
       if (liveActiveTask?.status === 'active') {
         if (isTransientTurn) {
-          // Transient unrelated side-question: preserve active_task and inherited constraints untouched.
+          // Transient unrelated side-question: preserve active_task untouched.
           return finish(
             { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: noMatchBlockReason },
             { tokens: 0, suggested: [], resuggested: [] },
@@ -2141,31 +2028,6 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           if (contReason && liveActiveTask.skill_id) {
             const cont = tryBuildActiveTaskContinuity(contReason, rem0);
             if (cont) return finish(cont.out, cont.delta);
-            if (persistentSessionConstraints.length > 0) {
-              const keepTask: ActiveTaskState = {
-                ...liveActiveTask,
-                turn: turnNo,
-                updated_at: now,
-                constraints: persistentSessionConstraints,
-              };
-              return finish(
-                {
-                  ...base,
-                  no_skill: true,
-                  no_skill_reason: 'no_match',
-                  block_reason: noMatchBlockReason,
-                  active_constraints: persistentSessionConstraints,
-                  execution_authority: constraintViolationAttempt ? 'none' : 'inspect_only',
-                },
-                {
-                  tokens: 0,
-                  suggested: [],
-                  resuggested: [],
-                  active_task: keepTask,
-                  session_constraints: buildSessionConstraints(persistentSessionConstraints, liveActiveTask.topic_hashes),
-                },
-              );
-            }
             // Continuity follow-up could not render (e.g. remBudget < 16 or skill unavailable):
             // preserve active_task unchanged rather than falling through to a topic_switched drop.
             return finish(
@@ -2174,42 +2036,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
             );
           }
         }
-        if (persistentSessionConstraints.length > 0) {
-          // General persistent session-constraint carry across same-session unmatched turns (including
-          // natural follow-ups without narrow phrase triggers, constraint-bound imperatives, and
-          // negated constraint-adding turns). Refresh turn/updated_at only on related or constraint-adding
-          // turns so TTL and ACTIVE_TASK_MAX_TURNS expiry remain strictly enforced.
-          const shouldRefresh = relatesToActiveTask || turnConstraints.length > 0;
-          const keepTask: ActiveTaskState | undefined = shouldRefresh
-            ? {
-                ...liveActiveTask,
-                turn: turnNo,
-                updated_at: now,
-                constraints: persistentSessionConstraints,
-              }
-            : undefined;
-          const keepSc: SessionConstraintsState | undefined = shouldRefresh
-            ? buildSessionConstraints(persistentSessionConstraints, turnTopicHashes.length ? turnTopicHashes : liveActiveTask.topic_hashes)
-            : undefined;
-          return finish(
-            {
-              ...base,
-              no_skill: true,
-              no_skill_reason: 'no_match',
-              block_reason: noMatchBlockReason,
-              active_constraints: persistentSessionConstraints,
-              execution_authority: (constraintViolationAttempt || negatedAll) ? 'none' : 'inspect_only',
-            },
-            {
-              tokens: 0,
-              suggested: [],
-              resuggested: [],
-              ...(keepTask ? { active_task: keepTask } : {}),
-              ...(keepSc ? { session_constraints: keepSc } : {}),
-            },
-          );
-        }
-        // Unmatched side remark / non-matching turn without stored constraints: return empty block
+        // Unmatched side remark / non-matching turn: return empty block
         // non-destructively while preserving active_task (cleared only on cancel, pause, expiry, or replacement).
         const hintRes = strippedNonAction ? null : tryBuildOptInHint('no_match', rem0);
         if (hintRes) {
@@ -2223,29 +2050,8 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           { tokens: 0, suggested: [], resuggested: [] },
         );
       }
-      // Cross-user turn in shared session with another actor's task or constraints: propagate restrictive constraints ONLY with authority='none'.
-      const crossFields = sessionConstraintFields(anyForeignScope, false, false);
-      // Turn-scoped explicit user constraints without a confirmed active_task persist in decoupled
-      // session_constraints (NEVER creating a phantom active_task).
       const clearExpiredTask: ActiveTaskState | null | undefined = activeTaskExpired ? null : undefined;
       const clearExpiredPending: PendingTaskState | null | undefined = pendingTaskExpired ? null : undefined;
-      let nextSc: SessionConstraintsState | null | undefined = sessionConstraintsExpired ? null : undefined;
-      let constraintFields: { active_constraints?: string[]; execution_authority?: 'none' | 'inspect_only' } = {};
-      if (appActive && key && !anyForeignScope && !isTransientTurn && persistentSessionConstraints.length > 0 && !isScheduledResume) {
-        const carried = Boolean(liveSessionConstraints);
-        if (turnConstraints.length > 0 || (carried && relatesToActiveTask)) {
-          nextSc = buildSessionConstraints(
-            persistentSessionConstraints,
-            turnTopicHashes.length ? turnTopicHashes : liveSessionConstraints?.topic_hashes,
-          );
-        }
-        constraintFields = {
-          active_constraints: persistentSessionConstraints,
-          ...(carried || negatedAll
-            ? { execution_authority: (constraintViolationAttempt || negatedAll) ? 'none' : 'inspect_only' }
-            : {}),
-        };
-      }
       const expiredRep: ActiveTaskReport | undefined = activeTaskExpired && rawActiveTask
         ? {
             id: rawActiveTask.skill_id,
@@ -2261,7 +2067,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       const hintRes = strippedNonAction ? null : tryBuildOptInHint('no_match', rem0);
       if (hintRes) {
         return finish(
-          { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: noMatchBlockReason, block: hintRes.block, block_tokens: hintRes.tokens, opt_in_hint: hintRes.hint, ...crossFields, ...constraintFields, ...(expiredRep ? { active_task: expiredRep } : {}) },
+          { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: noMatchBlockReason, block: hintRes.block, block_tokens: hintRes.tokens, opt_in_hint: hintRes.hint, ...(expiredRep ? { active_task: expiredRep } : {}) },
           {
             tokens: hintRes.tokens,
             suggested: [],
@@ -2269,19 +2075,17 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
             hinted_set: hintRes.hint.set,
             ...(clearExpiredTask !== undefined ? { active_task: clearExpiredTask } : {}),
             ...(clearExpiredPending !== undefined ? { pending_task: clearExpiredPending } : {}),
-            ...(nextSc !== undefined ? { session_constraints: nextSc } : {}),
           },
         );
       }
       return finish(
-        { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: noMatchBlockReason, ...crossFields, ...constraintFields, ...(expiredRep ? { active_task: expiredRep } : {}) },
+        { ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: noMatchBlockReason, ...(expiredRep ? { active_task: expiredRep } : {}) },
         {
           tokens: 0,
           suggested: [],
           resuggested: [],
           ...(clearExpiredTask !== undefined ? { active_task: clearExpiredTask } : {}),
           ...(clearExpiredPending !== undefined ? { pending_task: clearExpiredPending } : {}),
-          ...(nextSc !== undefined ? { session_constraints: nextSc } : {}),
         },
       );
     };
@@ -3010,11 +2814,8 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     let activeTaskReport: ActiveTaskReport | undefined;
     let nextActiveTaskDelta: ActiveTaskState | null | undefined;
     let nextPendingTaskDelta: PendingTaskState | null | undefined;
-    let nextSessionConstraintsDelta: SessionConstraintsState | null | undefined;
-    let turnActiveConstraints: string[] | undefined;
-    let turnExecutionAuthority: 'none' | 'inspect_only' | undefined;
 
-    const buildPendingTask = (constraintsForPending: string[]): PendingTaskState | null => {
+    const buildPendingTask = (): PendingTaskState | null => {
       const candidates: PendingTaskCandidate[] = [];
       const seenIds = new Set<string>();
       for (const sug of suggestions) {
@@ -3043,21 +2844,14 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         turn: turnNo,
         updated_at: now,
         ttl_ms: input.active_task_ttl_ms ?? ACTIVE_TASK_TTL_MS,
-        ...(constraintsForPending.length ? { constraints: constraintsForPending } : {}),
         ...(turnTopicHashes.length ? { topic_hashes: turnTopicHashes } : {}),
         ...(currentActorHash ? { actor_hash: currentActorHash } : {}),
         audience: currentAudience,
       };
     };
 
-    if (appActive && key) {
-      if (anyForeignScope) {
-        // Strict cross-user isolation in shared session: propagate restrictive constraints ONLY with authority='none'; never mutate owner state.
-        if (crossUserRestrictiveConstraints.length > 0) {
-          turnActiveConstraints = crossUserRestrictiveConstraints;
-          turnExecutionAuthority = 'none';
-        }
-      } else if (!negatedAll) {
+    if (appActive && key && !anyForeignScope) {
+      if (!negatedAll) {
         const explicitOtherSkill = window.some(x => x.explicit && displayPluginSkillId(metaOf(x.c, x.doc)) !== liveActiveTask?.skill_id);
         const hasStrongNewSkill = suggestions.length > 0
           && suggestions[0]!.id !== liveActiveTask?.skill_id
@@ -3065,7 +2859,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
 
         if (liveActiveTask?.status === 'active') {
           if (isTransientTurn) {
-            // Brief unrelated/transient interruption: keep confirmed active_task and constraints intact without clearing or refreshing.
+            // Brief unrelated/transient interruption: keep confirmed active_task intact without clearing or refreshing.
             nextActiveTaskDelta = undefined;
           } else {
             const contReason: 'status_followup' | 'contextual_followup' | 'retry_continuity' | null =
@@ -3088,7 +2882,6 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
                 explicitOtherSkill
                 || (
                   hasStrongNewSkill
-                  && !constraintViolationAttempt
                   && !isAnaphoricFollowUp
                   && !isAnaphoricContAttempt
                   && !activeTopicOverlap
@@ -3107,26 +2900,11 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
                 keptDepOnlyIds = [];
                 activeTaskReport = cont.out.active_task;
                 nextActiveTaskDelta = cont.delta.active_task;
-                if (cont.delta.session_constraints) nextSessionConstraintsDelta = cont.delta.session_constraints;
-                if (cont.out.active_constraints?.length) {
-                  turnActiveConstraints = cont.out.active_constraints;
-                  turnExecutionAuthority = cont.out.execution_authority;
-                }
-              } else if (persistentSessionConstraints.length > 0) {
-                turnActiveConstraints = persistentSessionConstraints;
-                turnExecutionAuthority = constraintViolationAttempt ? 'none' : 'inspect_only';
-                nextActiveTaskDelta = { ...liveActiveTask, turn: turnNo, updated_at: now, constraints: persistentSessionConstraints };
-                nextSessionConstraintsDelta = buildSessionConstraints(persistentSessionConstraints, liveActiveTask.topic_hashes);
               }
             } else if (isGenuineTopicChange) {
-              // Genuine distinct-domain topic change: clear previous confirmed active_task and cross-topic
-              // constraints, and stage the new candidates in pending_task until read-confirmed.
+              // Genuine distinct-domain topic change: clear previous confirmed active_task and stage the new candidates in pending_task until read-confirmed.
               nextActiveTaskDelta = null;
-              nextPendingTaskDelta = buildPendingTask(turnConstraints) ?? null;
-              nextSessionConstraintsDelta = turnConstraints.length > 0
-                ? buildSessionConstraints(turnConstraints, turnTopicHashes)
-                : (liveSessionConstraints ? null : undefined);
-              if (turnConstraints.length) turnActiveConstraints = turnConstraints;
+              nextPendingTaskDelta = buildPendingTask();
               activeTaskReport = {
                 id: liveActiveTask.skill_id,
                 catalog: liveActiveTask.catalog ?? null,
@@ -3144,55 +2922,22 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
               const topSug = suggestions[0]!;
               const topLive = findLiveActiveSkill(topSug.id, topSug.catalog);
               const gr = topLive?.guardrails ?? [];
-              const keepC = persistentSessionConstraints;
               const mergedCohort = [...new Set([...(liveActiveTask.cohort_skills ?? []), ...suggestions.map(s => s.id)])].slice(0, 8);
               nextActiveTaskDelta = {
                 ...liveActiveTask,
                 turn: turnNo,
                 updated_at: now,
                 ...(gr.length ? { guardrails: gr } : {}),
-                ...(keepC.length ? { constraints: keepC } : {}),
                 ...(mergedCohort.length ? { cohort_skills: mergedCohort } : {}),
               };
-              if (keepC.length) {
-                nextSessionConstraintsDelta = buildSessionConstraints(keepC, turnTopicHashes.length ? turnTopicHashes : liveActiveTask.topic_hashes);
-                turnActiveConstraints = keepC;
-                if (constraintViolationAttempt || isStatusQ) {
-                  turnExecutionAuthority = constraintViolationAttempt ? 'none' : 'inspect_only';
-                }
-              }
-            } else if (persistentSessionConstraints.length > 0) {
-              // General persistent session-constraint carry across same-session turns (including
-              // natural follow-ups without narrow phrase triggers, constraint-bound imperatives, and
-              // non-topic-changing turns). Refresh active_task only on related or constraint-adding turns
-              // so TTL and ACTIVE_TASK_MAX_TURNS expiry remain strictly effective.
-              turnActiveConstraints = persistentSessionConstraints;
-              turnExecutionAuthority = constraintViolationAttempt ? 'none' : 'inspect_only';
-              if (relatesToActiveTask || turnConstraints.length > 0) {
-                nextActiveTaskDelta = {
-                  ...liveActiveTask,
-                  turn: turnNo,
-                  updated_at: now,
-                  constraints: persistentSessionConstraints,
-                };
-                nextSessionConstraintsDelta = buildSessionConstraints(persistentSessionConstraints, turnTopicHashes.length ? turnTopicHashes : liveActiveTask.topic_hashes);
-              }
-              if (suggestions.length > 0 && !isScheduledResume) {
-                nextPendingTaskDelta = buildPendingTask(persistentSessionConstraints) ?? undefined;
-              }
             } else if (suggestions.length > 0 && !isScheduledResume) {
               // Unconfirmed suggestion alongside a confirmed active_task: stage in pending_task without clobbering active_task.
-              nextPendingTaskDelta = buildPendingTask(turnConstraints) ?? undefined;
-              if (turnConstraints.length) {
-                turnActiveConstraints = turnConstraints;
-                nextSessionConstraintsDelta = buildSessionConstraints(turnConstraints, turnTopicHashes);
-              }
+              nextPendingTaskDelta = buildPendingTask() ?? undefined;
             }
           }
         } else {
           // No confirmed active task (empty, expired, cancelled tombstone, or paused):
-          // NEVER persist an unconfirmed active_task; stage suggestions in pending_task and persist
-          // explicit user constraints in decoupled session_constraints.
+          // NEVER persist an unconfirmed active_task; stage suggestions in pending_task.
           if (activeTaskExpired && rawActiveTask) {
             nextActiveTaskDelta = null;
             activeTaskReport = {
@@ -3207,63 +2952,9 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
             };
           }
           if (pendingTaskExpired) nextPendingTaskDelta = null;
-          if (sessionConstraintsExpired) nextSessionConstraintsDelta = null;
-          if (!isTransientTurn && !isScheduledResume) {
-            const topSug = suggestions[0];
-            const isConstraintTopicChange = Boolean(
-              liveSessionConstraints
-              && topSug
-              && !isStatusQ
-              && topSug.id !== livePendingTask?.candidates[0]?.skill_id
-              && (topSug.match_strength === 'named' || topSug.match_strength === 'name' || topSug.match_strength === 'triggers')
-              && !constraintViolationAttempt
-              && !isAnaphoricFollowUp
-              && !isAnaphoricContAttempt
-              && !activeTopicOverlap,
-            );
-            if (isConstraintTopicChange) {
-              nextPendingTaskDelta = buildPendingTask(turnConstraints) ?? nextPendingTaskDelta;
-              nextSessionConstraintsDelta = turnConstraints.length > 0
-                ? buildSessionConstraints(turnConstraints, turnTopicHashes)
-                : null;
-              if (turnConstraints.length) turnActiveConstraints = turnConstraints;
-            } else {
-              if (suggestions.length > 0) {
-                nextPendingTaskDelta = buildPendingTask(persistentSessionConstraints) ?? nextPendingTaskDelta;
-              }
-              if (persistentSessionConstraints.length > 0) {
-                turnActiveConstraints = persistentSessionConstraints;
-                if (liveSessionConstraints) {
-                  turnExecutionAuthority = constraintViolationAttempt ? 'none' : 'inspect_only';
-                }
-                if (turnConstraints.length > 0 || relatesToActiveTask) {
-                  nextSessionConstraintsDelta = buildSessionConstraints(
-                    persistentSessionConstraints,
-                    turnTopicHashes.length ? turnTopicHashes : liveSessionConstraints?.topic_hashes,
-                  );
-                }
-              }
-            }
+          if (!isTransientTurn && !isScheduledResume && suggestions.length > 0) {
+            nextPendingTaskDelta = buildPendingTask() ?? nextPendingTaskDelta;
           }
-        }
-      } else if (!isTransientTurn && persistentSessionConstraints.length > 0) {
-        turnActiveConstraints = persistentSessionConstraints;
-        turnExecutionAuthority = 'none';
-        if (liveActiveTask?.status === 'active') {
-          if (turnConstraints.length > 0) {
-            nextActiveTaskDelta = {
-              ...liveActiveTask,
-              turn: turnNo,
-              updated_at: now,
-              constraints: persistentSessionConstraints,
-            };
-            nextSessionConstraintsDelta = buildSessionConstraints(persistentSessionConstraints, turnTopicHashes.length ? turnTopicHashes : liveActiveTask.topic_hashes);
-          }
-        } else if (!isScheduledResume && (turnConstraints.length > 0 || relatesToActiveTask)) {
-          nextSessionConstraintsDelta = buildSessionConstraints(
-            persistentSessionConstraints,
-            turnTopicHashes.length ? turnTopicHashes : liveSessionConstraints?.topic_hashes,
-          );
         }
       }
     }
@@ -3307,8 +2998,6 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       ...(appActive && vetoes.length > 0 ? { vetoes } : {}),
       ...(optInHint ? { opt_in_hint: optInHint } : {}),
       ...(activeTaskReport ? { active_task: activeTaskReport } : {}),
-      ...(turnActiveConstraints?.length ? { active_constraints: turnActiveConstraints } : {}),
-      ...(turnExecutionAuthority ? { execution_authority: turnExecutionAuthority } : {}),
     };
     let explain: Explain | undefined;
     if (opts.explainTarget !== undefined) {
@@ -3378,7 +3067,6 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       ...(hintedSet ? { hinted_set: hintedSet } : {}),
       ...(nextActiveTaskDelta !== undefined ? { active_task: nextActiveTaskDelta } : {}),
       ...(nextPendingTaskDelta !== undefined ? { pending_task: nextPendingTaskDelta } : {}),
-      ...(nextSessionConstraintsDelta !== undefined ? { session_constraints: nextSessionConstraintsDelta } : {}),
       ...(skipCommit ? { skipCommit: true } : {}),
     }, explain);
   } finally {

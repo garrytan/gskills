@@ -28,7 +28,7 @@ import {
 setDefaultTimeout(240_000);
 
 const FAKE_CODEX = { codex: 'echo "codex-cli 0.40.0"' };
-const FAKE_CLAUDE = { claude: 'echo "2.1.0 (Claude Code)"' };
+const FAKE_CLAUDE = { claude: 'echo "2.1.292 (Claude Code)"' };
 
 function computeCatalogCounts() {
   const setsDoc = readJson(path.join(REPO, 'sets.json')).sets;
