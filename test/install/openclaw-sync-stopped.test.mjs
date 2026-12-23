@@ -135,6 +135,9 @@ for (const at of ['before', 'part', 'after', 'new']) test('gskills sync replaces
     expect(fs.readFileSync(copy(name, 'SKILL.md'), 'utf8')).toBe(fs.readFileSync(path.join(paths.skills, name, 'SKILL.md'), 'utf8'));
   }
   expect(again.out).toContain('instead of overwriting them: fixture-meeting-prep.');
+  const state = readJson(paths.state);
+  expect(state.harnesses.openclaw.workspace_skills).toContain('fixture-new-in-v2');
+  expect(state.skills['fixture-new-in-v2'].left_out ?? []).not.toContain('openclaw');
   if (at === 'part') {
     const kept = again.out.match(/^Kept a copy of your changed files in .*fixture-plain-helper: (.+)$/m)?.[1];
     expect(kept, again.out).toBeTruthy();
