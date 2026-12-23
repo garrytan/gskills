@@ -313,7 +313,8 @@ describe('Slice 1: mine opt-outs, JSON5, partial-scan exit 4, linkedEnvironment,
       parent = git(paths.mine, 'commit-tree', tree, '-p', parent, '-m', 'rev ' + i);
       git(paths.mine, 'update-ref', 'refs/gskills/records', parent);
     }
-    git(paths.mine, 'gc', '--prune=now', '--quiet');
+    // With more than one thread, git can split the revisions between threads and store a shorter chain.
+    git(paths.mine, '-c', 'pack.threads=1', 'gc', '--prune=now', '--quiet');
     const packDir = path.join(paths.mine, '.git', 'objects', 'pack');
     const idxFile = path.join(packDir, fs.readdirSync(packDir).find((f) => f.endsWith('.idx')));
     const vpLine = git(paths.mine, 'verify-pack', '-v', idxFile).split('\n').find((l) => l.startsWith(tipBlob)) ?? '';
