@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- When git goes through a proxy and can't reach the release, the error now names the proxy and where it is set, and says so when the proxy asks for a user name and password (HTTP 407). It never shows the user name or password in the proxy's address.
+
 - New versions, and the `stable` version that updates follow, are now published only after a maintainer approves them. The daily release run only checks `main`.
 
 - Includes a security fix. Please update.
@@ -11,8 +13,6 @@
 - `gskills-eval` no longer reads API keys from a `.env` file in the current folder. Set them in your shell.
 
 - The hint for an optional skill set shows the whole command, also when the path is long.
-
-- When git goes through a proxy and can't reach the release, the error now names the proxy and where it is set, and says so when the proxy asks for a user name and password (HTTP 407). It never shows the user name or password in the proxy's address.
 
 - `gskills doctor` now warns when autosave is off, when the history of your skills exists only on this machine, and when a skill folder of yours isn't in git. Each warning comes with the command that fixes it, and none changes doctor's exit code. The docs now recommend keeping your own skills in a private git repository.
 
