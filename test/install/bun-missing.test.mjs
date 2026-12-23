@@ -4,7 +4,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { buildSyncLauncherScript } from '../../lib/install/schedule.mjs';
 import { gskillsPaths } from '../../lib/install/util.mjs';
-import { ALL_HARNESS_BINS, bun, filteredPath, gskills, jsonError, makeEnv, makeSource, readJson, REPO, run, shimBin, snapshot, testDir, whichReal } from './helpers.mjs';
+import { ALL_HARNESS_BINS, bun, filteredPath, git, gskills, jsonError, makeEnv, makeSource, publish, readJson, REPO, run, shimBin, snapshot, testDir, whichReal } from './helpers.mjs';
 
 setDefaultTimeout(120_000);
 
@@ -70,29 +70,161 @@ describe('installing without Bun', () => {
     expect(JSON.parse(gskills(['status', '--json'], m.env).stdout).harnesses['claude-code'].hooks).toBe('wired');
   });
 
-  test('"./install.mjs" with a relative BUN_INSTALL saves commands that work from another folder', () => {
-    const m = machine('relative-bun');
+  test.each(['node', 'sh'])('"%s install.mjs" ignores a relative BUN_INSTALL, says it must be a full path, and writes nothing', (runner) => {
+    const m = machine('relative-bun-only-' + runner);
     addBun(path.join(m.src, 'toolchain', 'bin', 'bun'));
-    const r = run('./install.mjs', [...ARGS, '--harness', 'claude-code,codex,hermes,grok'], { ...m.env, BUN_INSTALL: 'toolchain' }, { cwd: m.src });
-    expect(r.status, r.out).toBe(0);
-    const elsewhere = path.join(m.root, 'elsewhere');
-    fs.mkdirSync(elsewhere);
-    const status = run(path.join(m.src, 'toolchain', 'bin', 'gskills'), ['status', '--json'], m.env, { cwd: elsewhere });
-    expect(status.status, status.out).toBe(0);
-    const hooks = Object.values(readJson(m.settings).hooks).flat().flatMap((g) => g.hooks).map((h) => h.command).filter((c) => c.includes('.gskills'));
-    expect(hooks.length).toBeGreaterThan(0);
-    for (const command of hooks) {
-      const hook = run('/bin/sh', ['-c', command], m.env, { cwd: elsewhere, input: '{}' });
-      expect(hook.status, command + '\n' + hook.out).toBe(0);
-    }
-    const saved = fs.readdirSync(m.env.HOME, { recursive: true }).map((f) => path.join(m.env.HOME, f)).filter((f) => fs.statSync(f).isFile());
-    const relative = saved.filter((f) => /(?<![/\w])toolchain\/bin/.test(fs.readFileSync(f, 'utf8')));
-    expect(relative).toEqual([]);
+    const before = snapshot(m.env.HOME);
+    const r = run(runner, [path.join(m.src, 'install.mjs'), ...ARGS, '--harness', 'claude-code'], { ...m.env, BUN_INSTALL: 'toolchain' }, { cwd: m.src });
+    expect(r.status, r.out).toBe(1);
+    expect(r.out).toContain('GSKILLS_BUN_MISSING');
+    expect(r.out).toContain('BUN_INSTALL must be a full path');
+    expect(snapshot(m.env.HOME)).toEqual(before);
   });
 
-  test('the scheduled update keeps a relative BUN_INSTALL as an absolute path', () => {
+  test('in a Windows shell, install.mjs takes C:/ and C:\\ as full paths but not C:toolchain', () => {
+    const m = machine('windows-shell-bun');
+    for (const [dir, starts] of [['C:/toolchain', true], ['C:\\toolchain', true], ['C:toolchain', false]]) {
+      const at = path.join(m.root, dir, 'bin', 'bun');
+      fs.mkdirSync(path.dirname(at), { recursive: true });
+      fs.writeFileSync(at, '#!/bin/sh\necho started\n', { mode: 0o755 });
+      const r = run('sh', [path.join(m.src, 'install.mjs')], { ...m.env, OSTYPE: 'msys', BUN_INSTALL: dir }, { cwd: m.root });
+      expect(r.out.includes('started'), dir + '\n' + r.out).toBe(starts);
+      if (!starts) expect(r.out).toContain('BUN_INSTALL must be a full path');
+    }
+  });
+
+  test('"./install.mjs" uses the Bun in a BUN_INSTALL that is a full path', () => {
+    const m = machine('absolute-bun');
+    const at = path.join(m.root, 'tool chain', 'bin', 'bun');
+    addBun(at);
+    const r = run('./install.mjs', [...ARGS, '--harness', 'claude-code'], { ...m.env, BUN_INSTALL: path.join(m.root, 'tool chain') }, { cwd: m.src });
+    expect(r.status, r.out).toBe(0);
+    expect(fs.readFileSync(m.settings, 'utf8')).toContain("'" + at + "'");
+    expect(fs.existsSync(path.join(path.dirname(at), 'gskills'))).toBe(true);
+  });
+});
+
+describe('a relative BUN_INSTALL, in a folder with its own toolchain/bin', () => {
+  const setup = (name) => {
+    const m = machine(name);
+    m.bun = path.join(m.env.PATH.split(':')[0], 'bun');
+    addBun(m.bun);
+    m.env.BUN_INSTALL = 'toolchain';
+    m.elsewhere = path.join(m.root, 'elsewhere');
+    const theirs = path.join(m.elsewhere, 'toolchain', 'bin');
+    fs.mkdirSync(theirs, { recursive: true });
+    for (const n of ['bun', 'gbrain', 'gskills']) fs.writeFileSync(path.join(theirs, n), '#!/bin/sh\necho ' + n + ' >> "' + m.root + '/ran"\necho 9.9.9\n', { mode: 0o755 });
+    const before = snapshot(theirs);
+    m.hooks = () => Object.values(readJson(m.settings).hooks).flat().flatMap((g) => g.hooks).map((h) => h.command).filter((c) => c.includes('.gskills'));
+    m.command = path.join(path.dirname(m.homeBun), 'gskills');
+    m.untouched = () => {
+      expect(fs.existsSync(path.join(m.root, 'ran'))).toBe(false);
+      expect(snapshot(theirs)).toEqual(before);
+      if (fs.existsSync(m.settings)) expect(fs.readFileSync(m.settings, 'utf8')).not.toContain('toolchain/bin');
+    };
+    return m;
+  };
+  const runHooks = (m) => {
+    expect(m.hooks().length).toBeGreaterThan(0);
+    for (const command of m.hooks()) {
+      const r = run('/bin/sh', ['-c', command], m.env, { cwd: m.elsewhere, input: JSON.stringify({ hook_event_name: 'SessionStart', session_id: 's', cwd: m.elsewhere }) });
+      expect(r.status, command + '\n' + r.out).toBe(0);
+    }
+  };
+
+  test('install, status, doctor and hooks run nothing from it and leave its files alone', () => {
+    const m = setup('relative-bun-commands');
+    for (const cwd of [m.src, m.elsewhere]) {
+      const r = run(path.join(m.src, 'install.mjs'), [...ARGS, '--harness', 'claude-code'], m.env, { cwd });
+      expect(r.status, r.out).toBe(0);
+      m.untouched();
+    }
+    for (const args of [['status'], ['doctor']]) {
+      const r = run(m.command, args, m.env, { cwd: m.elsewhere });
+      expect(r.status, r.out).toBe(0);
+      m.untouched();
+    }
+    runHooks(m);
+    m.untouched();
+  });
+
+  test('uninstall leaves its files and the command in ~/.bun/bin alone', () => {
+    const m = setup('relative-bun-uninstall');
+    let r = run(path.join(m.src, 'install.mjs'), [...ARGS, '--harness', 'claude-code'], m.env, { cwd: m.src });
+    expect(r.status, r.out).toBe(0);
+    r = run(m.bun, [path.join(m.env.HOME, '.gskills', 'app', 'lib', 'install', 'cli.mjs'), 'uninstall', '--yes'], m.env, { cwd: m.elsewhere });
+    expect(r.status, r.out).toBe(0);
+    m.untouched();
+    expect(r.out).toContain('Left ' + m.command + ' in place');
+    expect(fs.existsSync(m.command)).toBe(true);
+  });
+
+  test.each(['program', 'launcher', 'edited command'])('install and uninstall keep the user\'s own gskills in ~/.bun/bin: %s', (kind) => {
+    const m = setup('relative-bun-own-' + kind.split(' ')[0]);
+    const cli = path.join(m.env.HOME, '.gskills', 'app', 'lib', 'install', 'cli.mjs');
+    const install = [path.join(m.src, 'install.mjs'), ...ARGS, '--harness', 'claude-code'];
+    fs.mkdirSync(path.dirname(m.command), { recursive: true });
+    if (kind === 'edited command') expect(run(m.bun, install, m.env, { cwd: m.src }).status).toBe(0);
+    const own = {
+      program: () => '#!/bin/sh\necho mine\n',
+      launcher: () => '#!/bin/sh\n# mine\nexec bun ' + cli + ' "$@"\n',
+      'edited command': () => fs.readFileSync(m.command, 'utf8').replace('\n', '\n# mine\n'),
+    }[kind]();
+    fs.writeFileSync(m.command, own, { mode: 0o755 });
+    for (const args of [install, [cli, 'uninstall', '--yes']]) {
+      const r = run(m.bun, args, m.env, { cwd: m.elsewhere });
+      expect(r.status, r.out).toBe(0);
+      expect(fs.readFileSync(m.command, 'utf8')).toBe(own);
+    }
+  });
+
+  test('install and uninstall keep a broken gskills link in ~/.bun/bin', () => {
+    const m = setup('relative-bun-own-link');
+    fs.mkdirSync(path.dirname(m.command), { recursive: true });
+    fs.symlinkSync(path.join(m.root, 'not-mounted', 'gskills'), m.command);
+    for (const args of [[path.join(m.src, 'install.mjs'), ...ARGS, '--harness', 'claude-code'], [path.join(m.env.HOME, '.gskills', 'app', 'lib', 'install', 'cli.mjs'), 'uninstall', '--yes']]) {
+      const r = run(m.bun, args, m.env, { cwd: m.elsewhere });
+      expect(r.status, r.out).toBe(0);
+      expect(fs.readlinkSync(m.command)).toBe(path.join(m.root, 'not-mounted', 'gskills'));
+    }
+  });
+
+  test('the session-start hook of an install with GBrain does not run its gbrain', () => {
+    const m = setup('relative-bun-gbrain-hook');
+    const r = run(path.join(m.src, 'install.mjs'), [...ARGS, '--harness', 'claude-code'], m.env, { cwd: m.src });
+    expect(r.status, r.out).toBe(0);
+    const file = path.join(m.env.HOME, '.gskills', 'state.json');
+    fs.writeFileSync(file, JSON.stringify({ ...readJson(file), standalone: false, standalone_explicit: false, install_profile: 'gbrain' }));
+    runHooks(m);
+    m.untouched();
+  });
+
+  test('gskills sync runs nothing from it, saves nothing from it and leaves its files alone', () => {
+    const m = setup('relative-bun-sync');
+    const edit = (dir) => {
+      const skills = Object.fromEntries(fs.readdirSync(path.join(dir, 'skills')).map((name) => [name, { brain_mode: 'none' }]));
+      fs.writeFileSync(path.join(dir, 'brain-modes.json'), JSON.stringify({ skills }));
+      fs.writeFileSync(path.join(dir, 'sets.json'), JSON.stringify({ schema_version: 1, sets: { default: { description: 'Default skills.', skills: [] } } }));
+    };
+    const first = publish(m.root, 'v1.0.0', 'skills-v1', { edit });
+    git(first.origin, 'tag', '-f', 'stable', 'v1.0.0^{}');
+    let r = run(path.join(m.src, 'install.mjs'), [...ARGS, '--release', 'v1.0.0', '--origin', first.origin, '--expect-commit', first.commit, '--harness', 'claude-code'], m.env, { cwd: m.src });
+    expect(r.status, r.out).toBe(0);
+    const second = publish(m.root, 'v1.1.0', 'skills-v2', { edit });
+    git(second.origin, 'tag', '-f', 'stable', 'v1.1.0^{}');
+    const cli = path.join(m.env.HOME, '.gskills', 'app', 'lib', 'install', 'cli.mjs');
+    r = run(m.bun, [cli, 'sync', '--yes'], m.env, { cwd: m.elsewhere });
+    expect(r.status, r.out).toBe(0);
+    expect(readJson(path.join(m.env.HOME, '.gskills', 'install-receipt.json')).source.commit).toBe(second.commit);
+    m.untouched();
+    runHooks(m);
+    m.untouched();
+  });
+
+  test('the scheduled update does not store it', () => {
     const env = { ...makeEnv(testDir('relative-bun-schedule')), BUN_INSTALL: 'toolchain' };
-    expect(buildSyncLauncherScript(gskillsPaths(env), env)).toContain('\nBUN_INSTALL=' + path.resolve('toolchain') + '\n');
+    expect(buildSyncLauncherScript(gskillsPaths(env), env)).not.toContain('BUN_INSTALL');
+    expect(buildSyncLauncherScript(gskillsPaths(env), { ...env, BUN_INSTALL: '/opt/bun' })).toContain('\nBUN_INSTALL=/opt/bun\n');
   });
 });
 
