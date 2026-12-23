@@ -26,8 +26,8 @@
   {
     "id": "B:SKILL:0044",
     "file": "SKILL.md",
-    "text": "Asks first: before installing system packages, before downloading from a cloud account into a new location, before deleting or moving any original file (it never needs to), and before a run whose model calls would cost more than the user has said is fine. State the estimate (files times rough tokens per file) when asking.",
-    "text_sha256": "fae8d20e183bf2899b3a0321ab0b5e2a6072284a993247d58fc23eb788d6584e"
+    "text": "Asks first: before installing system packages, before downloading from a cloud account into a new location, before deleting or moving any original file (it never needs to), and before a run whose model calls would cost more than the user has said is fine. When asking about cost, say which provider and roughly how many files, give the estimate (files times rough tokens per file), and offer a local model if the user has one.",
+    "text_sha256": "df7e7632026f9bb1a431e9e29a468211c7011b5745d7d33485514b74c24f0fe0"
   },
   {
     "id": "B:SKILL:0045",
