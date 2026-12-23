@@ -265,7 +265,7 @@ jobs:
           export GBRAIN_HOME="$RUNNER_TEMP/gbrain-home"
           gbrain init --pglite --no-embedding
           node tools/check/run.mjs --release
-          bun test test/install/release.test.mjs test/install/sync.test.mjs test/install/schedule.test.mjs test/install/sync-dispatch.test.mjs test/install/sync-discovery.test.mjs test/skills/ test/standalone/ test/ci/
+          bun test test/install/release.test.mjs test/install/sync.test.mjs test/install/schedule.test.mjs test/install/sync-context.test.mjs test/install/sync-discovery.test.mjs test/skills/ test/standalone/ test/ci/
           OUT_DIR="$RUNNER_TEMP/release-out"
           node tools/release/manifest.mjs build \
             --commit "${{ steps.plan.outputs.head_sha }}" \

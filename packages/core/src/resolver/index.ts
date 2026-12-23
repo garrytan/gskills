@@ -50,7 +50,6 @@ export {
   recordMandatoryCheckTelemetry,
   serializeApplicabilitySidecar,
   sortAntiTriggersLongestFirst,
-  stripContrastiveNonActionClauses,
   stripInlineWorkspacePaths,
   validateWildcardPhrase,
   wantsSkipChecks,
