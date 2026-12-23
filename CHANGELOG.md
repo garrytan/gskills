@@ -4,7 +4,7 @@
 
 - `gskills rollback`, `install.mjs --rollback` and `install.mjs --resume` are gone, and so are the copies of the old version that every install kept for them. To go back, install the release you had, with that release's own installer. [Go back or uninstall](docs/uninstall.md) has the commands. Copies an older gskills saved stay on your machine.
 - An install or update that stops part way is finished by running it again (`gskills sync`, or the same install command). It used to fail until you ran `install.mjs --resume` or `gskills rollback`.
-- gskills checks each skill and settings file again just before it replaces it. If you changed something while an update ran, or after one stopped, it leaves it alone and says so, or copies it to a new folder in `~/.gskills/kept-edits/` and prints where.
+- gskills checks each skill and settings file again just before it replaces it. If you changed something while an update ran, or after one stopped, it leaves it alone and says so, or copies it to a new folder in `~/.gskills/kept-edits/` and prints where. One case is left: if a program has a file open in one of these folders while gskills updates or removes that file, what the program writes there can be lost.
 
 - `gskills doctor` now warns when autosave is off, when the history of your skills exists only on this machine, and when a skill folder of yours isn't in git. Each warning comes with the command that fixes it, and none changes doctor's exit code. The docs now recommend keeping your own skills in a private git repository.
 
