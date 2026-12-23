@@ -1359,7 +1359,9 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     ])].slice(0, TURN_CONSTRAINTS_MAX);
 
     if (isAcknowledgement(input.message)) {
-      const ackConstraints = anyForeignScope ? crossUserRestrictiveConstraints : activeStoredConstraints;
+      const ackConstraints = anyForeignScope
+        ? [...new Set([...crossUserRestrictiveConstraints, ...activeStoredConstraints])].slice(0, TURN_CONSTRAINTS_MAX)
+        : activeStoredConstraints;
       return finish(
         {
           ...base,
@@ -1403,6 +1405,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     const isScheduledResume = Boolean(appActive && key && input.scheduled_resume === true);
     const crossUserEffectiveConstraints: string[] = [...new Set([
       ...crossUserRestrictiveConstraints,
+      ...activeStoredConstraints,
       ...turnConstraints,
     ])].slice(0, TURN_CONSTRAINTS_MAX);
     const matchesLiftedTag = (storedTag: string, liftedTag: string): boolean => {
@@ -1524,6 +1527,20 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       return turnConstraints.length > 0 ? { active_constraints: turnConstraints } : {};
     };
 
+    // When an unidentified owner states new safety limits while only unidentified guest ('others') state
+    // is live in the same session, monotonically persist the merged limits under 'owner' (never lifting guest limits)
+    // so the owner's own limits survive even if the guest has a pending/active task or the guest's record expires.
+    const ownerAddsOverUnidentifiedGuestSc: SessionConstraintsState | undefined =
+      appActive && key && anyForeignScope && !others && !currentActorHash && turnConstraints.length > 0
+      && (!activeTaskActorMismatch || !rawActiveTask || rawActiveTaskExpired || (rawActiveTask.audience === 'others' && !rawActiveTask.actor_hash))
+      && (!pendingTaskActorMismatch || !rawPendingTask || rawPendingTaskExpired || (rawPendingTask.audience === 'others' && !rawPendingTask.actor_hash))
+      && (!sessionConstraintsActorMismatch || !rawSessionConstraints || rawSessionConstraintsExpired || (rawSessionConstraints.audience === 'others' && !rawSessionConstraints.actor_hash))
+        ? buildSessionConstraints(
+            crossUserEffectiveConstraints,
+            mergeTopicHashes(rawSessionConstraints?.topic_hashes, turnTopicHashes),
+          )
+        : undefined;
+
     if (appActive && key) {
       // Cross-user anaphoric/status attempt in a shared session: fail closed with ZERO owner skill or authority leak,
       // while propagating restrictive session safety constraints with execution_authority='none'.
@@ -1536,7 +1553,12 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
             block_reason: 'weak_top_match',
             ...sessionConstraintFields(true, false, false),
           },
-          { tokens: 0, suggested: [], resuggested: [] },
+          {
+            tokens: 0,
+            suggested: [],
+            resuggested: [],
+            ...(ownerAddsOverUnidentifiedGuestSc ? { session_constraints: ownerAddsOverUnidentifiedGuestSc } : {}),
+          },
         );
       }
       if (taskLifecycleIntent === 'cancel' && (liveActiveTask || livePendingTask || liveSessionConstraints)) {
@@ -2442,19 +2464,8 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       let nextSc: SessionConstraintsState | null | undefined = sessionConstraintsExpired ? null : undefined;
       let nextPausedTask: ActiveTaskState | undefined;
       let constraintFields: { active_constraints?: string[]; execution_authority?: 'none' | 'inspect_only' } = {};
-      const canMergeUnidentifiedGuestSc = Boolean(
-        appActive && key && anyForeignScope && !others && !currentActorHash
-        && turnConstraints.length > 0
-        && rawSessionConstraints && !rawSessionConstraintsExpired
-        && rawSessionConstraints.audience === 'others' && !rawSessionConstraints.actor_hash
-        && !(activeTaskActorMismatch && rawActiveTask && !rawActiveTaskExpired)
-        && !(pendingTaskActorMismatch && rawPendingTask && !rawPendingTaskExpired),
-      );
-      if (canMergeUnidentifiedGuestSc) {
-        nextSc = buildSessionConstraints(
-          crossUserEffectiveConstraints,
-          mergeTopicHashes(rawSessionConstraints?.topic_hashes, turnTopicHashes),
-        );
+      if (ownerAddsOverUnidentifiedGuestSc) {
+        nextSc = ownerAddsOverUnidentifiedGuestSc;
       } else if (appActive && key && !anyForeignScope && isEffectiveTransientTurn) {
         constraintFields = transientReadOnlyConstraintFields();
       } else if (appActive && key && !anyForeignScope && !isScheduledResume && (persistentSessionConstraints.length > 0 || liftedAnyStored)) {
@@ -3702,19 +3713,8 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     if (appActive && key) {
       if (anyForeignScope) {
         // Strict cross-user isolation in shared session: propagate restrictive constraints ONLY with authority='none'; never mutate owner state.
-        // If an unidentified owner adds new limits while only an unidentified guest session_constraints record is live,
-        // merge and persist both monotonically (never lifting guest limits) so the owner's own limits are not lost on guest TTL expiry.
-        if (
-          !others && !currentActorHash && turnConstraints.length > 0
-          && rawSessionConstraints && !rawSessionConstraintsExpired
-          && rawSessionConstraints.audience === 'others' && !rawSessionConstraints.actor_hash
-          && !(activeTaskActorMismatch && rawActiveTask && !rawActiveTaskExpired)
-          && !(pendingTaskActorMismatch && rawPendingTask && !rawPendingTaskExpired)
-        ) {
-          nextSessionConstraintsDelta = buildSessionConstraints(
-            crossUserEffectiveConstraints,
-            mergeTopicHashes(rawSessionConstraints.topic_hashes, turnTopicHashes),
-          );
+        if (ownerAddsOverUnidentifiedGuestSc) {
+          nextSessionConstraintsDelta = ownerAddsOverUnidentifiedGuestSc;
         }
         if (crossUserEffectiveConstraints.length > 0) {
           turnActiveConstraints = crossUserEffectiveConstraints;

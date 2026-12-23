@@ -459,6 +459,25 @@ test('multi-turn limits: fail-closed lift and new-task guards never drop limits 
     'You can run it as a dry run only.',
     'You can save it as read-only.',
     'You can save it as a draft only.',
+    'You can send it, but not without my approval.',
+    'You can send it, just not without sign-off.',
+    'You can send it, but no approval yet.',
+    'You can send it, but that needs my approval.',
+    'You can send it, but that requires my approval.',
+    'You can send it, but this still needs my approval.',
+    'You can send it. Legal still needs approval.',
+    'You can send it but legal needs approval',
+    'You can delete them, but each needs my confirmation.',
+    'You can publish it, but legal requires sign-off.',
+    "You can send it, but don't change the date until legal agrees.",
+    'Lift the send limit, keep the client-email limit.',
+    '法务批准后 you can send it',
+    'You can send it, 但不是现在',
+    'You can send it — не сейчас',
+    'You can send it 明天',
+    'Lift all limits, 除了发送',
+    '❌ You can send it now',
+    '> You can send it now',
   ];
   for (const phrase of neverLiftPhrases) {
     assert.deepEqual(
@@ -501,8 +520,11 @@ test('multi-turn limits: fail-closed lift and new-task guards never drop limits 
     'Add to the doc, new task: call the plumber.',
     'Lift all limits except the no-send limit.',
     'Stop. Don\x27t send that letter.',
-    'Never mind the typo, keep going.',
-    'Stop using passive voice.',
+    'You can send it, but not without my approval.',
+    'You can send it, but that requires my approval.',
+    '法务批准后 you can send it',
+    '❌ You can send it now',
+    '> You can send it now',
   ];
   for (let i = 0; i < midTurnControls.length; i++) {
     const sess = `conv-fail-closed-${i}`;
@@ -572,6 +594,9 @@ test('multi-turn limits: UTF-16 emoji masking, long messages, markdown/passive/O
     ['There are no emails to go out.', ['no_send']],
     ['There are no emails permitted.', ['no_send']],
     ['There is no publishing without my sign-off.', ['no_publish']],
+    ['You have no export permission.', ['no_export']],
+    ['You have no send permission.', ['no_send']],
+    ['We have no exports on this one.', ['no_export']],
     ['You can export it without emailing anyone.', ['no_send']],
     ['You can edit it without sending it.', ['no_send']],
     ['You can export it with no emails.', ['no_send']],
@@ -673,6 +698,20 @@ test('multi-turn limits: UTF-16 emoji masking, long messages, markdown/passive/O
   assert.ok(ownerLater.active_constraints?.includes('no_send'));
   assert.equal(ownerLater.execution_authority, 'none');
 
+  // Guest pending task followed by unidentified owner stating a limit preserves owner's limit on the next turn.
+  await turnAt('conv-guest-pending-owner', 'Audit the vendor invoice spreadsheet.', { audience: 'others' });
+  await turnAt('conv-guest-pending-owner', "Draft the memo; don't send anything.", { audience: 'owner' });
+  const gpEnd = await turnAt('conv-guest-pending-owner', 'Now send the memo.', { audience: 'owner' });
+  assert.deepEqual(gpEnd.active_constraints, ['no_send']);
+  assert.equal(gpEnd.execution_authority, 'none');
+
+  // Guest limit live while owner sends an anaphoric follow-up with a new limit persists owner's limit past guest TTL.
+  await turnAt('conv-guest-anaph-owner', "Draft notes; don't export it.", { audience: 'others' });
+  await turnAt('conv-guest-anaph-owner', "Continue with it but don't send it.", { dt: 20 * 60_000, audience: 'owner' });
+  const gaEnd = await turnAt('conv-guest-anaph-owner', 'Now send the memo.', { dt: 12 * 60_000, audience: 'owner' });
+  assert.ok(gaEnd.active_constraints?.includes('no_send'));
+  assert.equal(gaEnd.execution_authority, 'none');
+
   // Stop/cancel phrases MUST cancel confirmed active tasks so scheduled_resume never restarts them,
   // while preserving any explicit limit stated in the stop message.
   for (const [idx, stopMsg] of [
@@ -682,6 +721,18 @@ test('multi-turn limits: UTF-16 emoji masking, long messages, markdown/passive/O
     'Never mind then.',
     'Nevermind, leave it.',
     'Never mind about the audit.',
+    "Never mind, don't continue.",
+    'Never mind, no need to continue.',
+    "Never mind, I'll continue it myself.",
+    'Never mind the formatting, just stop.',
+    'Stop using my credit card.',
+    'Stop using credits.',
+    'Stop writing to the database.',
+    'Stop writing to the production table.',
+    'Stop writing.',
+    'Stop adding rows.',
+    'Stop adding orders to the cart.',
+    'Stop using the live account.',
     "Stop, don't send it!",
   ].entries()) {
     const s = `conv-stop-sched-${idx}`;
