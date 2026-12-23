@@ -202,42 +202,13 @@ jobs:
           HEAD_SHA: ${{ steps.plan.outputs.head_sha }}
           REPO: ${{ github.repository }}
         run: |
+          CHECKS="$RUNNER_TEMP/main-checks.mjs"
+          git show origin/main:tools/release/main-checks.mjs > "$CHECKS"
           RUNS="$(mktemp)"
           for ATTEMPT in $(seq 120); do
             gh api "repos/$REPO/commits/$HEAD_SHA/check-runs?per_page=100" --paginate --jq '.check_runs[]' > "$RUNS" || : > "$RUNS"
             RESULT=0
-            node --input-type=module -e '
-              import fs from "node:fs";
-              const raw = fs.readFileSync(0, "utf8");
-              const headSha = process.argv[1];
-              const allRuns = raw.trim().split("\n").filter(Boolean).map((l) => JSON.parse(l));
-              const own = new Set(["verify candidate release", "publish payload-only release", "publish runtime-changing release (approval gated)"]);
-              const isAdvisory = (name) => /\bnewest\b/i.test(name) || /harness-proof-drift/i.test(name) || /\(advisory\)/i.test(name);
-              const latestByName = new Map();
-              for (const r of allRuns) {
-                if (!r?.name || own.has(r.name) || isAdvisory(r.name)) continue;
-                const prev = latestByName.get(r.name);
-                if (!prev || Number(r.id) > Number(prev.id)) latestByName.set(r.name, r);
-              }
-              const required = ["checks (", "core (", "skill tests", "install tests"];
-              const isRequired = (name, req) => req.endsWith("(") ? name.startsWith(req) : name === req;
-              const bad = [];
-              const waiting = required.filter((req) => ![...latestByName.keys()].some((name) => isRequired(name, req))).map((req) => req.replace(" (", "") + ":not started");
-              for (const [name, r] of latestByName) {
-                const good = required.some((req) => isRequired(name, req)) ? ["success"] : ["success", "neutral", "skipped"];
-                if (r.status !== "completed") waiting.push(name + ":" + r.status);
-                else if (!good.includes(r.conclusion)) bad.push(name + ":" + r.conclusion);
-              }
-              if (bad.length) {
-                console.error("::error::Commit " + headSha + " has failed CI checks: " + bad.join(", "));
-                process.exit(1);
-              }
-              if (waiting.length) {
-                console.log("Waiting for CI checks on " + headSha + ": " + waiting.join(", "));
-                process.exit(75);
-              }
-              console.log("Verified " + latestByName.size + " main CI check-run(s) green for " + headSha + ".");
-            ' "$HEAD_SHA" < "$RUNS" || RESULT=$?
+            node "$CHECKS" "$HEAD_SHA" < "$RUNS" || RESULT=$?
             [ "$RESULT" -eq 75 ] || exit "$RESULT"
             sleep 30
           done
