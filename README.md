@@ -6,6 +6,8 @@ gskills gives AI coding and personal agents 183 tested `SKILL.md` workflows (PDF
 
 **Prerequisites:** Git, [Bun](https://bun.sh), [Node.js](https://nodejs.org) 20.11+ (Node.js 22+ or Bun to embed `@gskills/core`), and at least one supported harness on `PATH` (`claude`, `codex`, `hermes`, `gemini`, `grok`, initialized `muse`, or `pi` via `--harness pi`). Optional: [GBrain](https://github.com/garrytan/gbrain) 0.60.849.0+ for the 45 brain-required skills. No API keys are needed for standalone install or offline routing.
 
+**Before you install:** on Claude Code 2.1.332+ and Codex 0.172.0+, the default level makes your agent ask you before it uses any of the [MCP tools that send, spend, delete or publish](docs/guarded-tools.md). In runs with nobody there to answer, such as `claude -p` or `codex exec`, those calls are refused and the run still exits 0. Add `--level 1` to install without this ([The guard](docs/guard.md)).
+
 Clone and install into every supported harness found on `PATH`:
 
 ```bash
