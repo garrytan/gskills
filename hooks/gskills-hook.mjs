@@ -289,6 +289,16 @@ function syncNoticeDetail(home, nowMs = Date.now()) {
       line: 'gskills scheduled sync has not succeeded in ' + ageHours + 'h (expected every ' + intervalHours + 'h); inspect with: ' + syncHomeCommand(home, 'sync status'),
     };
   }
+  // A scheduled sync found a newer release that a pin or check-only mode holds back.
+  const checkOnly = syncState.config?.mode === 'check-only';
+  if (syncState.last_status === 'pinned_update_available' && (checkOnly || !syncState.config?.track_channel_explicit)) {
+    return {
+      status: 'paused',
+      count: 1,
+      fingerprintPayload: ['paused', checkOnly],
+      line: 'A newer gskills release is out, but automatic updates are paused on this install. To install it once: ' + syncHomeCommand(home, 'sync') + '. To let gskills update by itself again: ' + syncHomeCommand(home, 'sync config' + (syncState.config?.track_channel_explicit ? '' : ' --channel ' + (syncState.config?.channel === 'main' ? 'main' : 'stable')) + (checkOnly ? ' --mode staged-dispatch' : '')) + '.',
+    };
+  }
   return { status: 'clean', count: 0, line: null };
 }
 

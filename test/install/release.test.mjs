@@ -225,7 +225,7 @@ test('the drill: install a release, upgrade, restore the older one and keep an e
   expect(d.status).toBe('ok');
   expect(d.counts.mine).toBe(1);
   const u = updates(env).u;
-  expect(u).toMatchObject({ status: 'newer', installed: { tag: 'v1.0.0' }, stable: { tag: 'v2.0.0' }, upgrade: 'install.mjs --release v2.0.0 --origin ' + v1.origin + ' --expect-commit ' + v2.commit });
+  expect(u).toMatchObject({ status: 'newer', installed: { tag: 'v1.0.0' }, stable: { tag: 'v2.0.0' }, upgrade: 'install.mjs --release v2.0.0 --origin ' + v1.origin });
   expect(gskills(['updates'], env).stdout).toContain('The stable release is v2.0.0');
 
   expect(updates({ ...env, GSKILLS_UPDATE_CHECK: 'off' }).u).toMatchObject({ status: 'disabled', stable: null });
@@ -261,7 +261,7 @@ test('gskills updates reports an install from a checkout, an origin with no stab
   expect(updates(withOrigin).u).toMatchObject({ status: 'stale', reason: 'no-stable-release', origin: v1.origin, stable: null });
   git(v1.origin, 'tag', 'stable', 'v1.0.0^{}');
   expect(updates(withOrigin).u).toMatchObject({ status: 'stale', reason: 'not-a-release', installed: { tag: null, commit: head, from: 'checkout' }, stable: { tag: 'v1.0.0', commit: v1.commit } });
-  expect(gskills(['updates'], withOrigin).stdout).toContain('install.mjs --release v1.0.0 --origin ' + v1.origin + ' --expect-commit ' + v1.commit);
+  expect(gskills(['updates'], withOrigin).stdout).toContain('install.mjs --release v1.0.0 --origin ' + v1.origin);
   const dashed = gskills(['updates', '--json'], { ...env, GSKILLS_ORIGIN: '--upload-pack=true:' });
   expect(jsonError(dashed)).toMatchObject({ code: 'GSKILLS_USAGE' });
   fs.rmSync(gskillsPaths(env).receipt);
@@ -453,7 +453,7 @@ describe('origin precedence, verified tree equality, fetchBranch, and bounded an
       target: { branch: 'main', commit: pub.commit },
     });
     expect(onMain.sync_command).toContain('--channel main');
-    expect(onMain.sync_command).toContain(pub.commit);
+    expect(onMain.sync_command).not.toContain('--expect-commit');
   });
 
   test('fetchVerifiedTree resolves stable -> manifest/vX.Y.Z, enforces exact bidirectional manifest file equality, and gates installer_min', () => {

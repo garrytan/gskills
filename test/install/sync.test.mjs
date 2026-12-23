@@ -15,7 +15,7 @@ import { takeLock } from '../../lib/install/main.mjs';
 import { checkSkill, gskillsTreeDigest, materializeConflictWorkdir } from '../../lib/install/merge-core.mjs';
 import { prepareHarnessCopySwap, refreshHarnessCopiesForSkill } from '../../lib/install/sync.mjs';
 import { doctor as cronDoctor } from '../../skills/cron-doctor/scripts/doctor.mjs';
-import { gskillsPaths, hashTree, sha256, treeDigest } from '../../lib/install/util.mjs';
+import { gskillsPaths, hashTree, homeCommand, sha256, treeDigest } from '../../lib/install/util.mjs';
 import {
   bun,
   commitAll,
@@ -166,6 +166,90 @@ describe('gskills origin show|set|reset and immutable receipt', () => {
 
     // install-receipt.json remained byte-for-byte immutable!
     expect(fs.readFileSync(paths.receipt, 'utf8')).toBe(receiptBefore);
+  });
+});
+
+describe('updates that were stopped or paused', () => {
+  test('what a stopped sync and an old rollback left behind ends with the next install, and a sync with nothing new installs nothing', () => {
+    const root = testDir('sync-leftovers');
+    const env = { ...makeSelfContainedEnv(root), GSKILLS_AUTO_UPDATE: '', CI: 'true' };
+    const paths = gskillsPaths(env);
+    const runner = makeSource(root, 'skills-v1', { name: 'runner' });
+    const v1 = publishRelease(root, 'v1.0.0', 'skills-v1', { stable: true });
+    const installV = (tag, args = []) => install(runner, ['--release', tag, '--origin', v1.origin, '--yes', '--harness', 'codex', ...args], env);
+    expect(installV('v1.0.0').status).toBe(0);
+    const v2 = publishRelease(root, 'v1.1.0', 'skills-v2', { origin: v1.origin, stable: true });
+    const leave = (commit) => updateSyncState(paths, env, (s) => Object.assign(s, {
+      in_progress_sync_id: 'sync-stopped-1', in_progress_commit: commit, last_status: 'held_by_rollback',
+      rollback_hold: { commit: v2.commit, blocked_commit: v2.commit, tag: 'v1.1.0' },
+    }));
+
+    leave(v2.commit);
+    const byHand = installV('v1.1.0');
+    expect(byHand.status, byHand.out).toBe(0);
+    expect(byHand.out).not.toContain('Automatic updates are paused');
+    const cleared = readSyncState(paths, env);
+    expect(cleared).toMatchObject({ in_progress_sync_id: null, in_progress_commit: null, last_status: null });
+    expect(cleared.rollback_hold).toBeUndefined();
+
+    const receiptId = readJson(paths.receipt).id;
+    const nothingNew = () => {
+      expect(gskillsJson(['sync', '--check'], env)).toMatchObject({ status: 0, body: { status: 'up_to_date', data: { updates_paused: null } } });
+      const synced = gskillsJson(['sync'], env);
+      expect(synced.body, synced.out).toMatchObject({ status: 'up_to_date', data: { updates_paused: null } });
+      expect(readJson(paths.receipt).id).toBe(receiptId);
+      expect(readSyncState(paths, env).in_progress_sync_id).toBeNull();
+    };
+    nothingNew();
+    leave(v1.commit);
+    nothingNew();
+  });
+
+  test('a pinned install says so, with the command that ends it, until that command runs', () => {
+    const root = testDir('sync-paused');
+    const env = { ...makeSelfContainedEnv(root), GSKILLS_AUTO_UPDATE: '', CI: 'true' };
+    const paths = gskillsPaths(env);
+    const runner = makeSource(root, 'skills-v1', { name: 'runner' });
+    const v1 = publishRelease(root, 'v1.0.0', 'skills-v1', { stable: true });
+    const end = 'sync config --channel stable';
+    const installed = install(runner, ['--release', 'v1.0.0', '--origin', v1.origin, '--expect-commit', v1.commit, '--yes', '--harness', 'codex'], env);
+    expect(installed.status, installed.out).toBe(0);
+    const says = 'Automatic updates are paused: this install is pinned to v1.0.0 (--expect-commit). To end this: ' + homeCommand(paths, env, end);
+    const hook = () => run(bun(), [path.join(paths.app, 'hooks', 'gskills-hook.mjs'), 'session-start', '--harness', 'codex'], env, { input: JSON.stringify({ session_id: 's1' }) }).stdout;
+    expect(installed.out).toContain(says);
+    for (const cmd of [['doctor'], ['sync'], ['sync', '--check'], ['sync', 'status']]) expect(gskills(cmd, env).out).toContain(says);
+    expect(hook()).not.toContain('<gskills_sync>');
+
+    const v2 = publishRelease(root, 'v1.1.0', 'skills-v2', { origin: v1.origin, stable: true });
+    expect(gskillsJson(['sync', '--scheduled'], env).body.status).toBe('pinned_update_available');
+    expect(readJson(paths.receipt).source.commit).toBe(v1.commit);
+    expect(gskillsJson(['doctor'], env).body.updates_paused).toMatchObject({ resume: homeCommand(paths, env, end) });
+    const told = hook();
+    expect(told).toContain('automatic updates are paused');
+    expect(told).toContain(end);
+
+    expect(gskills(['sync', 'config', '--channel', 'stable', '--soak-hours', '0'], env).status).toBe(0);
+    expect(gskills(['doctor'], env).out).not.toContain('Automatic updates are paused');
+    fs.rmSync(path.join(paths.gskills, 'notified.json'), { force: true });
+    expect(hook()).not.toContain('<gskills_sync>');
+    const updated = gskillsJson(['sync', '--scheduled'], env);
+    expect(updated.status, updated.out).toBe(0);
+    expect(readJson(paths.receipt).source.commit).toBe(v2.commit);
+  });
+
+  test('check-only mode and the off switches say how to end them', () => {
+    const root = testDir('sync-paused-other');
+    const env = { ...makeSelfContainedEnv(root), GSKILLS_AUTO_UPDATE: '', CI: 'true' };
+    const paths = gskillsPaths(env);
+    const v1 = publishRelease(root, 'v1.0.0', 'skills-v1', { stable: true });
+    expect(install(makeSource(root, 'skills-v1', { name: 'runner' }), ['--release', 'v1.0.0', '--origin', v1.origin, '--yes', '--harness', 'codex'], env).status).toBe(0);
+    expect(gskills(['sync', 'config', '--mode', 'check-only'], env).status).toBe(0);
+    const { disabledFile } = syncPaths(paths, env);
+    fs.writeFileSync(disabledFile, '');
+    const off = { ...env, GSKILLS_AUTO_UPDATE: 'off' };
+    const paused = gskillsJson(['sync', 'status'], off).body.data.updates_paused;
+    expect(paused.reasons).toEqual(['the sync mode is check-only', disabledFile + ' exists', 'GSKILLS_AUTO_UPDATE=off is set']);
+    expect(paused.resume).toBe(homeCommand(paths, env, 'sync config --mode staged-dispatch') + ' && rm ' + disabledFile + ' && unset GSKILLS_AUTO_UPDATE');
   });
 });
 
