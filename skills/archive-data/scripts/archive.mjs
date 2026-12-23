@@ -107,6 +107,52 @@ export function firstDiff(a, b) {
   for (let i = 0; ; i++) if (x[i] !== y[i]) { try { return JSON.parse(x[i] || y[i]).path; } catch { return "an unreadable listing line"; } }
 }
 
+const GIT_NULL_DEV = process.platform === "win32" ? "NUL" : "/dev/null";
+const GIT_FLAGS = ["--no-pager", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + GIT_NULL_DEV, "-c", "core.sshCommand=false", "-c", "protocol.allow=never"];
+const GIT_STRIP_ENV = new Set(["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE", "GIT_SHALLOW_FILE", "GIT_PREFIX", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"]);
+const GIT_BASE_CFG = [
+  ["core.fsmonitor", "false"], ["core.hooksPath", GIT_NULL_DEV], ["core.sshCommand", "false"],
+  ["core.pager", "cat"], ["core.askPass", ""], ["core.editor", "false"], ["core.alternateRefsCommand", ""],
+  ["credential.helper", ""], ["protocol.allow", "never"], ["maintenance.auto", "false"],
+  ["gc.auto", "0"], ["log.showSignature", "false"], ["gpg.program", "false"], ["diff.external", ""],
+];
+
+function gitEnv(extra = []) {
+  const env = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    if (!GIT_STRIP_ENV.has(k) && !/^GIT_CONFIG_(?:KEY|VALUE)_\d+$/.test(k)) env[k] = v;
+  }
+  const pairs = [...GIT_BASE_CFG, ...extra];
+  Object.assign(env, {
+    GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "none", GIT_TERMINAL_PROMPT: "0",
+    GIT_ASKPASS: "", SSH_ASKPASS: "", GIT_SSH_COMMAND: "false", GIT_PAGER: "cat",
+    GIT_OPTIONAL_LOCKS: "0", GIT_CONFIG_COUNT: String(pairs.length),
+  });
+  pairs.forEach(([k, v], i) => { env["GIT_CONFIG_KEY_" + i] = k; env["GIT_CONFIG_VALUE_" + i] = v; });
+  return env;
+}
+
+function repoConfigOverrides(repo, run) {
+  const r = run("git", [...GIT_FLAGS, "-C", repo, "config", "--includes", "--null", "--show-scope", "--name-only", "--get-regexp", "^(filter|diff)\\."], { env: gitEnv() });
+  if (r.code !== 0) return null;
+  const raw = String(r.stdout || "");
+  if (raw.includes("\uFFFD")) return null;
+  if (raw && !raw.includes("command\0diff.external\0")) return null;
+  const filters = new Set(), diffs = new Set();
+  const parts = raw.split("\0");
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    const scope = parts[i], key = parts[i + 1];
+    if (scope === "command") continue;
+    const dot = key.lastIndexOf(".");
+    if (key.startsWith("filter.") && dot >= 7) filters.add(key.slice(7, dot));
+    else if (key.startsWith("diff.") && dot >= 5) diffs.add(key.slice(5, dot));
+  }
+  const out = [];
+  for (const n of filters) out.push(["filter." + n + ".clean", ""], ["filter." + n + ".smudge", ""], ["filter." + n + ".process", ""], ["filter." + n + ".required", "false"]);
+  for (const n of diffs) out.push(["diff." + n + ".textconv", ""], ["diff." + n + ".command", ""]);
+  return out;
+}
+
 export function gitWork(root, run = sh) {
   const found = [];
   const checked = new Set();
@@ -114,19 +160,30 @@ export function gitWork(root, run = sh) {
     const key = real(repo);
     if (checked.has(key)) return null;
     checked.add(key);
-    const git = (...a) => run("git", ["-C", repo, ...a]);
+    const extra = repoConfigOverrides(repo, run);
+    if (!extra) return { repo, problem: "git could not check it" };
+    const env = gitEnv(extra);
+    const git = (...a) => run("git", [...GIT_FLAGS, "-C", repo, ...a], { env });
     const head = git("symbolic-ref", "-q", "HEAD");
     if (head.code === 1) return { repo, problem: "detached HEAD" };
-    const status = git("status", "--porcelain");
+    const status = git("status", "--porcelain", "--ignore-submodules=dirty");
     const log = git("log", "--branches", "--not", "--remotes", "--oneline");
     if (head.code || status.code || log.code) return { repo, problem: "git could not check it" };
     const dirty = status.stdout.trim(), unpushed = log.stdout.trim();
     return dirty || unpushed ? { repo, uncommitted: dirty ? dirty.split("\n").length : 0, unpushed: unpushed ? unpushed.split("\n").length : 0 } : null;
   };
-  const startDir = lstatSync(root).isDirectory() ? root : dirname(root);
-  const top = run("git", ["-C", startDir, "rev-parse", "--show-toplevel"]);
+  const isDir = lstatSync(root).isDirectory();
+  const startDir = isDir ? root : dirname(root);
+  const top = run("git", [...GIT_FLAGS, "-C", startDir, "rev-parse", "--show-toplevel"], { env: gitEnv() });
   if (top.code === 0 && top.stdout.trim()) found.push(check(top.stdout.trim()));
-  if (!lstatSync(root).isDirectory()) return found.filter(Boolean);
+  else for (let d = startDir; ; d = dirname(d)) {
+    if (existsSync(join(d, ".git"))) {
+      if (!isDir || real(d) !== real(root)) { checked.add(real(d)); found.push({ repo: d, problem: "git could not check it" }); }
+      break;
+    }
+    if (d === dirname(d)) break;
+  }
+  if (!isDir) return found.filter(Boolean);
   const visit = (dir) => {
     const names = readdirSync(dir);
     if (["HEAD", "objects", "refs"].every((n) => names.includes(n))) return found.push({ repo: dir, problem: "bare repository" });

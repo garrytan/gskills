@@ -161,6 +161,33 @@ describe('PR 1 foundation: hooks/render.mjs & hooks/gskills-hook.mjs (T2, Guardr
     const museOff = runHook(['user-prompt', '--harness', 'muse'], { prompt: '/qr-code make a QR code', session_id: 'm-off' }, { ...env, GSKILLS_RESOLVER: 'off' });
     expect(museOff.status).toBe(0);
     expect(museOff.stdout).toBe('');
+
+    // 7. At level 2, GSKILLS_RESOLVER=off suppresses suggestions and pins while keeping the ask-first line
+    const level2State = {
+      ...state,
+      level: 2,
+      harnesses: { ...state.harnesses, codex: { catalog: 'codex-user' } },
+      pins: {
+        'claude-code': [{ name: 'qr-code', line: 'qr-code: Generate QR codes.' }],
+        codex: [{ name: 'qr-code', line: 'qr-code: Generate QR codes.' }],
+        gemini: [{ name: 'qr-code', line: 'qr-code: Generate QR codes.' }],
+        muse: [{ name: 'qr-code', line: 'qr-code: Generate QR codes.' }],
+      },
+    };
+    writeJson(paths.state, level2State);
+    for (const [sub, harness, evName] of [
+      ['user-prompt', 'claude-code', 'UserPromptSubmit'],
+      ['user-prompt', 'codex', 'UserPromptSubmit'],
+      ['user-prompt', 'muse', 'UserPromptSubmit'],
+      ['before-agent', 'gemini', 'BeforeAgent'],
+    ]) {
+      const r = runHook([sub, '--harness', harness], { prompt: '/qr-code make a QR code', session_id: 'l2-off-' + harness }, { ...env, GSKILLS_RESOLVER: 'off' });
+      expect(r.status).toBe(0);
+      const parsed = JSON.parse(r.stdout.trim());
+      expect(parsed.hookSpecificOutput?.hookEventName).toBe(evName);
+      expect(parsed.hookSpecificOutput?.additionalContext).toContain('Ask the user before you send, spend, delete or publish anything.');
+      expect(parsed.hookSpecificOutput?.additionalContext).not.toContain('qr-code');
+    }
   });
 });
 

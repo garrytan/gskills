@@ -39,9 +39,12 @@ export function listFiles(root, { includeUntracked = false } = {}) {
     return Object.assign(CODE.has(extname(dir)) ? [base] : [], { mode: "single-file", singleFile: true });
   }
   const realRoot = realpathSync(dir);
+  const nullDev = process.platform === "win32" ? "NUL" : "/dev/null";
+  const gitSafe = ["--no-pager", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + nullDev, "-c", "core.sshCommand=false", "-c", "protocol.allow=never"];
+  const gitEnv = { ...process.env, GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "none", GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" };
   let inGit = false;
   try {
-    const probe = execFileSync("git", ["rev-parse", "--is-inside-work-tree"], { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    const probe = execFileSync("git", [...gitSafe, "rev-parse", "--is-inside-work-tree"], { cwd: dir, env: gitEnv, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
     inGit = probe === "true";
   } catch {
     inGit = false;
@@ -49,8 +52,8 @@ export function listFiles(root, { includeUntracked = false } = {}) {
   let raw = [];
   let mode = "filesystem-walk";
   if (inGit) {
-    const gitArgs = includeUntracked ? ["ls-files", "-z", "-co", "--exclude-standard"] : ["ls-files", "-z"];
-    raw = execFileSync("git", gitArgs, { cwd: dir, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] })
+    const gitArgs = [...gitSafe, ...(includeUntracked ? ["ls-files", "-z", "-co", "--exclude-standard"] : ["ls-files", "-z"])];
+    raw = execFileSync("git", gitArgs, { cwd: dir, env: gitEnv, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] })
       .split("\0")
       .filter((f) => f && CODE.has(extname(f)) && !f.split("/").some((p) => SKIP.has(p)));
     mode = includeUntracked ? "git-tracked-and-untracked" : "git-tracked";

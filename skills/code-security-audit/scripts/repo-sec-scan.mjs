@@ -349,11 +349,14 @@ async function enumerateRepoFiles(root, { useGit = true, maxFiles = DEFAULT_MAX_
       "-c", "core.pager=cat",
       "-c", "core.sshCommand=false",
       "-c", "core.askPass=",
+      "-c", "protocol.allow=never",
       "-c", "protocol.ext.allow=never",
       "-c", "credential.helper=",
     ];
     const gitSafeEnv = {
       ...process.env,
+      GIT_ALLOW_PROTOCOL: "none",
+      GIT_NO_LAZY_FETCH: "1",
       GIT_OPTIONAL_LOCKS: "0",
       GIT_TERMINAL_PROMPT: "0",
       GIT_PAGER: "cat",

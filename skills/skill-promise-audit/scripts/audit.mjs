@@ -128,11 +128,61 @@ export function listFiles(root, depth = 6) {
   return out;
 }
 
+const GIT_NULL_DEV = process.platform === "win32" ? "NUL" : "/dev/null";
+const GIT_FLAGS = ["--no-pager", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + GIT_NULL_DEV, "-c", "core.sshCommand=false", "-c", "protocol.allow=never"];
+const GIT_STRIP_ENV = new Set(["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE", "GIT_SHALLOW_FILE", "GIT_PREFIX", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"]);
+const GIT_BASE_CFG = [
+  ["core.fsmonitor", "false"], ["core.hooksPath", GIT_NULL_DEV], ["core.sshCommand", "false"],
+  ["core.pager", "cat"], ["core.askPass", ""], ["core.editor", "false"], ["core.alternateRefsCommand", ""],
+  ["credential.helper", ""], ["protocol.allow", "never"], ["maintenance.auto", "false"],
+  ["gc.auto", "0"], ["log.showSignature", "false"], ["gpg.program", "false"], ["diff.external", ""],
+];
+
+function gitEnv(extra = []) {
+  const env = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    if (!GIT_STRIP_ENV.has(k) && !/^GIT_CONFIG_(?:KEY|VALUE)_\d+$/.test(k)) env[k] = v;
+  }
+  const pairs = [...GIT_BASE_CFG, ...extra];
+  Object.assign(env, {
+    GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "none", GIT_TERMINAL_PROMPT: "0",
+    GIT_ASKPASS: "", SSH_ASKPASS: "", GIT_SSH_COMMAND: "false", GIT_PAGER: "cat",
+    GIT_OPTIONAL_LOCKS: "0", GIT_CONFIG_COUNT: String(pairs.length),
+  });
+  pairs.forEach(([k, v], i) => { env["GIT_CONFIG_KEY_" + i] = k; env["GIT_CONFIG_VALUE_" + i] = v; });
+  return env;
+}
+
+function gitForRoot(root) {
+  const cfg = spawnSync("git", [...GIT_FLAGS, "-C", root, "config", "--includes", "--null", "--show-scope", "--name-only", "--get-regexp", "^(filter|diff)\\."], { encoding: "utf8", env: gitEnv() });
+  if (cfg.status !== 0) return null;
+  const raw = String(cfg.stdout || "");
+  if (raw.includes("\uFFFD")) return null;
+  if (raw && !raw.includes("command\0diff.external\0")) return null;
+  const filters = new Set(), diffs = new Set();
+  const parts = raw.split("\0");
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    const scope = parts[i], key = parts[i + 1];
+    if (scope === "command") continue;
+    const dot = key.lastIndexOf(".");
+    if (key.startsWith("filter.") && dot >= 7) filters.add(key.slice(7, dot));
+    else if (key.startsWith("diff.") && dot >= 5) diffs.add(key.slice(5, dot));
+  }
+  const extra = [];
+  for (const n of filters) extra.push(["filter." + n + ".clean", ""], ["filter." + n + ".smudge", ""], ["filter." + n + ".process", ""], ["filter." + n + ".required", "false"]);
+  for (const n of diffs) extra.push(["diff." + n + ".textconv", ""], ["diff." + n + ".command", ""]);
+  const env = gitEnv(extra);
+  return (...args) => spawnSync("git", [...GIT_FLAGS, "-C", root, ...args], { encoding: "utf8", env });
+}
+
 function lastChange(path, root) {
   let gitMs = null;
-  const r = spawnSync("git", ["-C", root, "log", "-1", "--format=%ct", "--", path], { encoding: "utf8" });
-  const t = Number(String(r.stdout || "").trim());
-  if (r.status === 0 && t > 0) gitMs = t * 1000;
+  const git = gitForRoot(root);
+  if (git) {
+    const r = git("log", "-1", "--format=%ct", "--", path);
+    const t = Number(String(r.stdout || "").trim());
+    if (r.status === 0 && t > 0) gitMs = t * 1000;
+  }
   const newest = (p, k) => {
     let st;
     try {
@@ -151,10 +201,10 @@ function lastChange(path, root) {
     return best;
   };
   const fsMs = newest(path, 2);
-  if (gitMs != null) {
+  if (git && gitMs != null) {
     // For a clean tracked path, use Git commit time so a fresh checkout never looks newly written;
     // use filesystem mtime only when local modifications or untracked files exist under the path.
-    const st = spawnSync("git", ["-C", root, "status", "--porcelain", "--", path], { encoding: "utf8" });
+    const st = git("status", "--porcelain", "--ignore-submodules=dirty", "--", path);
     if (st.status === 0 && !String(st.stdout || "").trim()) return gitMs;
     if (fsMs != null) return Math.max(gitMs, fsMs);
     return gitMs;

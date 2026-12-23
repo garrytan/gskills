@@ -856,7 +856,11 @@ async function main() {
   // Kill switch disables per-turn resolver injection while keeping session-start safety checks
   // (Codex destination consent, level rule, mine-save) and Skill activation tracking intact.
   if (resolverKillSwitch && isPromptEvent) {
-    if (harness === 'gemini') writeStdoutSync('{}\n');
+    let rule = null;
+    try { rule = JSON.parse(fs.readFileSync(new URL('../levels.json', import.meta.url), 'utf8')); } catch {}
+    const text = renderPinned({ ...state, pins: {} }, harness, rule);
+    if (text) writeStdoutSync(JSON.stringify({ hookSpecificOutput: { hookEventName: harness === 'gemini' ? 'BeforeAgent' : 'UserPromptSubmit', additionalContext: text } }) + '\n');
+    else if (harness === 'gemini') writeStdoutSync('{}\n');
     return;
   }
   const input = readStdin();

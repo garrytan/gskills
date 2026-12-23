@@ -441,4 +441,34 @@ describe('lib/gbrain-bin.mjs', () => {
     expect(localOverrideRun.code).toBe(0);
     expect(JSON.parse(localOverrideRun.out).hasDb).toBe(true);
   });
+
+  test('a relative PATH entry resolves to an absolute gbrain path so runGbrain still finds it from root', () => {
+    const root = testDir('gbrain-relative-path');
+    const workDir = path.join(root, 'work');
+    fs.mkdirSync(workDir, { recursive: true });
+    const work = fs.realpathSync(workDir);
+    const bin = makeExe(path.join(work, 'toolchain', 'bin', 'gbrain'), '#!/bin/sh\necho "gbrain 0.60.881.0"\n');
+    const gbMod = path.resolve(import.meta.dir, '..', '..', 'lib', 'gbrain-bin.mjs');
+    const utilMod = path.resolve(import.meta.dir, '..', '..', 'lib', 'install', 'util.mjs');
+    const code = [
+      'const { resolveGbrainBin } = await import(' + JSON.stringify(gbMod) + ');',
+      'const { runGbrain } = await import(' + JSON.stringify(utilMod) + ');',
+      'const res = resolveGbrainBin({ state: null });',
+      'const probe = res.ok ? runGbrain(res.bin, ["--version"]) : null;',
+      'console.log(JSON.stringify({ ok: res.ok, source: res.source, bin: res.bin, status: probe?.status, out: probe?.stdout?.trim() }));',
+    ].join(' ');
+    const r = spawnSync(process.execPath, ['-e', code], {
+      cwd: work,
+      encoding: 'utf8',
+      env: { HOME: root, PATH: './toolchain/bin:' + path.dirname(process.execPath) + ':/usr/bin:/bin' },
+    });
+    expect(r.status, r.stderr).toBe(0);
+    const out = JSON.parse(r.stdout.trim());
+    expect(out.ok).toBe(true);
+    expect(out.source).toBe('path');
+    expect(path.isAbsolute(out.bin)).toBe(true);
+    expect(out.bin).toBe(path.resolve(bin));
+    expect(out.status).toBe(0);
+    expect(out.out).toContain('0.60.881.0');
+  });
 });

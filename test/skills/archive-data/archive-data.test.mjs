@@ -375,6 +375,45 @@ describe("archive-data: removing safely", () => {
     expect(dirRes[0]).toMatchObject({ uncommitted: 1 });
   });
 
+  test("gitWork reports unsaved work in a repository and its submodule", async () => {
+    const { spawnSync } = await import("node:child_process");
+    const g = (cwd, args) => {
+      const r = spawnSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { encoding: "utf8" });
+      expect(r.status, r.stderr).toBe(0);
+    };
+    const subOrigin = join(root, "sub-origin.git");
+    const subSeed = join(root, "sub-seed");
+    const mainOrigin = join(root, "main-origin.git");
+    const repo = join(root, "with-sub");
+    for (const d of [subOrigin, subSeed, mainOrigin, repo]) mkdirSync(d, { recursive: true });
+    g(subOrigin, ["init", "--bare", "-q", "-b", "main"]);
+    g(subSeed, ["init", "-q", "-b", "main"]);
+    writeFileSync(join(subSeed, "s.txt"), "s\n");
+    g(subSeed, ["add", "."]);
+    g(subSeed, ["commit", "-q", "-m", "init"]);
+    g(subSeed, ["remote", "add", "origin", subOrigin]);
+    g(subSeed, ["push", "-q", "-u", "origin", "main"]);
+    g(mainOrigin, ["init", "--bare", "-q", "-b", "main"]);
+    g(repo, ["init", "-q", "-b", "main"]);
+    writeFileSync(join(repo, "m.txt"), "m\n");
+    g(repo, ["add", "."]);
+    g(repo, ["commit", "-q", "-m", "init"]);
+    g(repo, ["-c", "protocol.file.allow=always", "submodule", "add", "-q", "-b", "main", subOrigin, "sub"]);
+    g(repo, ["commit", "-q", "-m", "add sub"]);
+    g(repo, ["remote", "add", "origin", mainOrigin]);
+    g(repo, ["push", "-q", "-u", "origin", "main"]);
+    g(join(repo, "sub"), ["checkout", "-q", "main"]);
+    expect(gitWork(repo)).toEqual([]);
+    expect(plan({ path: repo }).can_remove).toBe(true);
+    writeFileSync(join(repo, "sub", "s.txt"), "changed\n");
+    expect(gitWork(repo)).toMatchObject([{ repo: join(repo, "sub"), uncommitted: 1 }]);
+    expect(plan({ path: repo }).can_remove).toBe(false);
+    writeFileSync(join(repo, "sub", "s.txt"), "s\n");
+    writeFileSync(join(repo, "m.txt"), "changed\n");
+    expect(gitWork(repo)).toMatchObject([{ repo, uncommitted: 1 }]);
+    expect(plan({ path: repo }).can_remove).toBe(false);
+  });
+
   test("parseCliArgs rejects missing or flag-shaped values", () => {
     expect(() => parseCliArgs(["--remove"])).toThrow(/requires a value/);
     expect(() => parseCliArgs(["--path", shed, "--protect", "--run"])).toThrow(/requires a value/);

@@ -20,8 +20,8 @@ const TEST = /(^|\/)(tests?|__tests__|spec)\/|[._-](test|spec)\.[a-z]+$|(^|\/)te
 const MANIFESTS = ["package.json", "pyproject.toml", "Cargo.toml", "go.mod", "requirements.txt", "Gemfile"];
 const ENTRIES = [/^src\/(main|index|app)\.[a-z]+$/, /^(main|index|app|server)\.[a-z]+$/, /^cmd\/[^/]+\/main\.go$/];
 const STOP = new Set(["that", "this", "with", "from", "your", "their", "they", "them", "what", "when", "which", "will", "into", "about", "using", "uses", "built", "build", "make", "makes", "helps", "help", "lets", "each", "every", "more", "than", "then", "also", "just", "like", "real", "time", "simple", "easy", "fast", "people", "users", "user", "tool", "app", "application", "project", "hackathon"]);
-const GIT_ENV = { PATH: process.env.PATH, LANG: "C", GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "", SSH_ASKPASS: "", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
-const GIT_SAFE = ["-c", "credential.helper=", "-c", "core.askPass=", "-c", "core.hooksPath=/dev/null", "-c", "http.followRedirects=false", "-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "protocol.file.allow=always"];
+const GIT_ENV = { PATH: process.env.PATH, LANG: "C", GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "", SSH_ASKPASS: "", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_NO_LAZY_FETCH: "1" };
+const GIT_SAFE = ["-c", "core.fsmonitor=false", "-c", "core.sshCommand=false", "-c", "credential.helper=", "-c", "core.askPass=", "-c", "core.hooksPath=/dev/null", "-c", "http.followRedirects=false", "-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "protocol.file.allow=always"];
 
 export const runCommand = (cmd, args, opts = {}) => spawnSync(cmd, args, { encoding: "utf8", maxBuffer: 1 << 28, timeout: 600000, ...opts });
 const CLONE_LIMIT_BLOCKS = 2 * 1024 * 1024;
