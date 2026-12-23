@@ -178,6 +178,17 @@ describe('a relative BUN_INSTALL, in a folder with its own toolchain/bin', () =>
     }
   });
 
+  test('install and uninstall keep a broken gskills link in ~/.bun/bin', () => {
+    const m = setup('relative-bun-own-link');
+    fs.mkdirSync(path.dirname(m.command), { recursive: true });
+    fs.symlinkSync(path.join(m.root, 'not-mounted', 'gskills'), m.command);
+    for (const args of [[path.join(m.src, 'install.mjs'), ...ARGS, '--harness', 'claude-code'], [path.join(m.env.HOME, '.gskills', 'app', 'lib', 'install', 'cli.mjs'), 'uninstall', '--yes']]) {
+      const r = run(m.bun, args, m.env, { cwd: m.elsewhere });
+      expect(r.status, r.out).toBe(0);
+      expect(fs.readlinkSync(m.command)).toBe(path.join(m.root, 'not-mounted', 'gskills'));
+    }
+  });
+
   test('the session-start hook of an install with GBrain does not run its gbrain', () => {
     const m = setup('relative-bun-gbrain-hook');
     const r = run(path.join(m.src, 'install.mjs'), [...ARGS, '--harness', 'claude-code'], m.env, { cwd: m.src });
