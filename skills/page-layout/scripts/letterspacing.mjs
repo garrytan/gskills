@@ -15,13 +15,18 @@ const NEAR = 0.02; // how close to a whole pixel counts as on it: about 4% of wo
 const MIN_WORDS = 20;
 
 // Takes the output of pdftotext -bbox. On each line, measures how far every word starts from the line's first word.
+// Leaves out fixed-pitch text such as code, where the letters of neighboring words are equally wide: at some sizes, like
+// 10 pt Courier, its even spacing lands on whole pixels by itself.
 export function snappedPages(bbox) {
   const pages = [];
   String(bbox).split(/<page\b/).slice(1).forEach((page, i) => {
     let line = null, words = 0, snapped = 0;
-    for (const m of page.matchAll(/<word xMin="([\d.-]+)" yMin="([\d.-]+)" xMax="[\d.-]+" yMax="([\d.-]+)"/g)) {
-      const x = Number(m[1]), key = m[2] + ' ' + m[3];
-      if (!line || line.key !== key || x <= line.x) { line = { key, x }; continue; }
+    for (const m of page.matchAll(/<word xMin="([\d.-]+)" yMin="([\d.-]+)" xMax="([\d.-]+)" yMax="([\d.-]+)">([^<]*)</g)) {
+      const x = Number(m[1]), key = m[2] + ' ' + m[4], letter = (Number(m[3]) - x) / [...m[5].replace(/&[^;]+;/g, '&')].length;
+      if (!line || line.key !== key || x <= line.x) { line = { key, x, letter }; continue; }
+      const fixed = Math.abs(letter - line.letter) < 0.001;
+      line.letter = letter;
+      if (fixed) continue;
       const px = (x - line.x) / PX;
       words++;
       if (Math.abs(px - Math.round(px)) < NEAR) snapped++;
@@ -46,7 +51,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
       if (r.bad.length) {
         code = Math.max(code, 1);
         console.log('FAIL  ' + f + ': letters are snapped to whole pixels on ' + r.bad.length + ' of ' + r.pages + ' pages (first: ' + r.bad.slice(0, 5).join(', ') + '). Print it again with Chrome started with --font-render-hinting=none. If it still fails, set hintstyle to hintslight in the fontconfig settings.');
-      } else if (!r.checked) { code = 2; console.log('SKIP  ' + f + ': too little text to check; look at the letter spacing yourself.'); }
+      } else if (!r.checked) { code = 2; console.log('SKIP  ' + f + ': too little text to check, not counting fixed-pitch text; look at the letter spacing yourself.'); }
       else console.log('PASS  ' + f + ': letter spacing is fine on the ' + r.checked + ' of ' + r.pages + ' pages with enough text to check.');
     } catch (e) {
       code = 2;

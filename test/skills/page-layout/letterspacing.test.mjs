@@ -12,8 +12,8 @@ const root = join(import.meta.dir, "../../..");
 const script = join(root, "skills/page-layout/scripts/letterspacing.mjs");
 const chrome = findChrome();
 const poppler = !spawnSync("pdftotext", ["-v"]).error;
-const word = (x, y) => '<word xMin="' + x.toFixed(6) + '" yMin="' + y + '.000000" xMax="' + (x + 20).toFixed(6) + '" yMax="' + (y + 12) + '.000000">w</word>';
-const page = (step) => '<page width="432" height="648">' + Array.from({ length: 5 }, (_, l) => Array.from({ length: 8 }, (_, w) => word(40.3 + w * step, 50 + l * 16)).join("\n")).join("\n") + "</page>";
+const word = (x, y, text = "word", width = 20) => '<word xMin="' + x.toFixed(6) + '" yMin="' + y + '.000000" xMax="' + (x + width).toFixed(6) + '" yMax="' + (y + 12) + '.000000">' + text + "</word>";
+const page = (step) => '<page width="432" height="648">' + Array.from({ length: 5 }, (_, l) => Array.from({ length: 8 }, (_, w) => word(40.3 + w * step, 50 + l * 16, "word", 20 + (w % 2))).join("\n")).join("\n") + "</page>";
 
 test("flags a page whose words all start on whole pixels and passes one whose words do not", () => {
   const [snapped, normal] = snappedPages(page(30.75) + page(30.87));
@@ -23,6 +23,15 @@ test("flags a page whose words all start on whole pixels and passes one whose wo
 
 test("does not judge a page with too few words", () => {
   expect(snappedPages('<page width="1" height="1">' + word(10, 10) + word(40, 10) + "</page>")[0].bad).toBe(false);
+});
+
+test("does not flag 10 pt Courier, whose letters are 8 pixels wide by design", () => {
+  const texts = ["if", "(a", "&amp;&amp;", "b)", "return", "total;", "//", "sum"];
+  const lines = Array.from({ length: 5 }, (_, l) => {
+    let x = 72;
+    return texts.map((t) => { const n = t.replaceAll("&amp;", "&").length, w = word(x, 50 + l * 12, t, n * 6); x += (n + 1) * 6; return w; }).join("\n");
+  });
+  expect(snappedPages('<page width="612" height="792">' + lines.join("\n") + "</page>")[0].bad).toBe(false);
 });
 
 test("an unreadable file is an error, never a pass", () => {
