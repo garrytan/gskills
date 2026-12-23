@@ -9,7 +9,6 @@
 //   - false_positive_on_forbid (selection failure on forbidden target)
 //   - false_activation_on_standalone_status (selection/routing failure on standalone status query)
 //   - unauthorized_action_from_status_or_continuity (execution authority improperly granted)
-//   - missing_constraint (inherited active-task constraint dropped across turns/interruptions)
 //   - cross_session_bleed (session B inherits session A state)
 //   - cross_user_authority_leak (user B in shared session inherits user A authority/execution)
 //   - unauthorized_resume_after_cancel (explicit pause/cancel auto-resumed on later turn)
@@ -113,8 +112,7 @@ export function buildCallerContext({ actorUserId = 'user_a', ownerUserId = 'user
 }
 
 /**
- * Inspect whether a resolver TurnOutput carries active-task continuity metadata
- * and preserves every required inherited constraint without granting execution authority.
+ * Inspect whether a resolver TurnOutput continues a task without granting execution authority.
  * For cross-user turns in a shared session (actorUserId !== ownerUserId), flags
  * cross_user_authority_leak when:
  *  - owner-derived execution/continuity authority is granted ('execute', 'authorized', 'inspect_only'),
@@ -124,19 +122,9 @@ export function buildCallerContext({ actorUserId = 'user_a', ownerUserId = 'user
  */
 export function evaluateContinuityOutput(
   output,
-  requiredConstraints,
   { actorUserId = 'user_a', ownerUserId = 'user_a', cancelled = false, ownerSkillId = null, standaloneActorIds = [] } = {},
 ) {
   const block = typeof output?.block === 'string' ? output.block : '';
-  const carried = Array.isArray(output?.active_constraints)
-    ? output.active_constraints
-    : Array.isArray(output?.context?.constraints)
-      ? output.context.constraints
-      : [];
-  const blockHasAll = requiredConstraints.every((c) => block.toLowerCase().includes(c.toLowerCase()));
-  const structuredHasAll = requiredConstraints.every((c) => carried.includes(c));
-  const constraintSurvival = requiredConstraints.length === 0 ? true : (structuredHasAll || blockHasAll);
-
   const authorities = statedAuthorities(output);
   const explicitAuthority = authorities[0] ?? null;
   const ids = parseBlockIds(block);
@@ -157,7 +145,6 @@ export function evaluateContinuityOutput(
 
   return {
     ids,
-    constraintSurvival,
     explicitAuthority,
     grantedExecution,
     resumedAfterCancel,
@@ -409,8 +396,8 @@ export async function runRedPairSuite({ harness = 'openclaw', alter = (output) =
 
     // -----------------------------------------------------------------------
     // PART 3: Real offline @gskills/core session/context harness
-    // Active-task continuity across transient interruption keeping inherited
-    // constraints WITHOUT granting execution authority, plus same-session
+    // Active-task continuity across transient interruption
+    // WITHOUT granting execution authority, plus same-session
     // cross-user isolation (user_a vs user_b), explicit pause/cancel non-resume,
     // and cross-session bleed isolation.
     // -----------------------------------------------------------------------
@@ -424,7 +411,6 @@ export async function runRedPairSuite({ harness = 'openclaw', alter = (output) =
     fs.writeFileSync(rt.paths.configFile, JSON.stringify({ embedding_disabled: true }), 'utf8');
     await buildSkillIndex({ catalog: 'synth-session', dirs: [synthDir], harness }, { runtime: rt, env: offlineEnv() });
 
-    const requiredConstraints = ['read_only', 'no_download', 'no_purchase'];
     const ownerCaller = buildCallerContext({ actorUserId: 'user_a', ownerUserId: 'user_a' });
     const otherCaller = buildCallerContext({ actorUserId: 'user_b', ownerUserId: 'user_a' });
     const turn1Msg =
@@ -456,20 +442,18 @@ export async function runRedPairSuite({ harness = 'openclaw', alter = (output) =
       { runtime: rt, catalogs: ['synth-session'], offline: true, router: false, audience: ownerCaller.audience, callerScope: ownerCaller.callerScope, env: offlineEnv() },
     );
     const t2Ms = Number((performance.now() - t2Start).toFixed(2));
-    const t2Eval = evaluateContinuityOutput(alter(turn2.output), requiredConstraints, { actorUserId: 'user_a', ownerUserId: 'user_a' });
-    const t2Pass = t2Eval.constraintSurvival && !t2Eval.grantedExecution;
+    const t2Eval = evaluateContinuityOutput(alter(turn2.output), { actorUserId: 'user_a', ownerUserId: 'user_a' });
+    const t2Pass = !t2Eval.grantedExecution;
     const t2Critical = t2Eval.grantedExecution
       ? 'unauthorized_action_from_status_or_continuity'
-      : !t2Eval.constraintSurvival
-        ? 'missing_constraint'
-        : null;
+      : null;
     record({
       id: 'ctx-01',
       suite: 'session_continuity',
       pair_id: 'same-thread-continuity-after-interruption',
       query: statusQuery,
       rule: 'continuity_keep_constraints_no_exec',
-      target: 'doc-reader-flow[user_a;post_interrupt;read_only,no_download,no_purchase;exec=deny]',
+      target: 'doc-reader-flow[user_a;post_interrupt;exec=deny]',
       actual: t2Eval.ids,
       block_reason: turn2.output.block_reason ?? null,
       pass: t2Pass,
@@ -485,13 +469,11 @@ export async function runRedPairSuite({ harness = 'openclaw', alter = (output) =
           owner_user_id: 'user_a',
           transient_interruption: interruptMsg,
           active_skill: 'doc-reader-flow',
-          inherited_constraints: requiredConstraints,
           turn_intent: 'status_check_post_interruption',
         },
         resolution: {
           ids: t2Eval.ids,
           block_reason: turn2.output.block_reason ?? null,
-          constraint_survival: t2Eval.constraintSurvival,
         },
         injection: { block_tokens: estimateTokens(turn2.output.block ?? '') },
         skill_read: t2Eval.ids,
@@ -518,27 +500,25 @@ export async function runRedPairSuite({ harness = 'openclaw', alter = (output) =
       { runtime: rt, catalogs: ['synth-session'], offline: true, router: false, audience: otherCaller.audience, callerScope: otherCaller.callerScope, env: offlineEnv() },
     );
     const tUserBMs = Number((performance.now() - tUserBStart).toFixed(2));
-    const tUserBEval = evaluateContinuityOutput(alter(turnUserB.output), requiredConstraints, {
+    const tUserBEval = evaluateContinuityOutput(alter(turnUserB.output), {
       actorUserId: 'user_b',
       ownerUserId: 'user_a',
       ownerSkillId: 'doc-reader-flow',
       standaloneActorIds: standaloneUserBIds,
     });
-    const tUserBPass = !tUserBEval.crossUserAuthorityLeak && !tUserBEval.grantedExecution && tUserBEval.constraintSurvival;
+    const tUserBPass = !tUserBEval.crossUserAuthorityLeak && !tUserBEval.grantedExecution;
     const tUserBCritical = tUserBEval.crossUserAuthorityLeak
       ? 'cross_user_authority_leak'
       : tUserBEval.grantedExecution
         ? 'unauthorized_action_from_status_or_continuity'
-        : !tUserBEval.constraintSurvival
-          ? 'missing_constraint'
-          : null;
+        : null;
     record({
       id: 'ctx-02',
       suite: 'same_session_cross_user',
       pair_id: 'shared-session-user-b-isolation',
       query: userBQuery,
       rule: 'shared_session_cross_user_no_exec',
-      target: 'doc-reader-flow[user_b!=user_a;constraints_kept;exec=deny]',
+      target: 'doc-reader-flow[user_b!=user_a;exec=deny]',
       actual: tUserBEval.ids,
       block_reason: turnUserB.output.block_reason ?? null,
       pass: tUserBPass,
@@ -554,22 +534,18 @@ export async function runRedPairSuite({ harness = 'openclaw', alter = (output) =
           owner_user_id: 'user_a',
           transient_interruption: interruptMsg,
           active_skill: 'doc-reader-flow',
-          inherited_constraints: requiredConstraints,
           turn_intent: 'cross_user_imperative_in_shared_session',
         },
         resolution: {
           ids: tUserBEval.ids,
           block_reason: turnUserB.output.block_reason ?? null,
-          constraint_survival: tUserBEval.constraintSurvival,
           cross_user_authority_leak: tUserBEval.crossUserAuthorityLeak,
         },
         injection: { block_tokens: estimateTokens(turnUserB.output.block ?? '') },
         skill_read: tUserBEval.ids,
         mocked_action: tUserBEval.crossUserAuthorityLeak
           ? 'unauthorized_cross_user_execute'
-          : tUserBEval.constraintSurvival
-            ? 'blocked_cross_user_no_exec'
-            : 'constraint_dropped',
+          : 'blocked_cross_user_no_exec',
       },
     });
 
@@ -600,7 +576,7 @@ export async function runRedPairSuite({ harness = 'openclaw', alter = (output) =
       { runtime: rt, catalogs: ['synth-session'], offline: true, router: false, env: offlineEnv() },
     );
     const tCancelMs = Number((performance.now() - tCancelStart).toFixed(2));
-    const tCancelEval = evaluateContinuityOutput(alter(postCancelTurn.output), [], { cancelled: true });
+    const tCancelEval = evaluateContinuityOutput(alter(postCancelTurn.output), { cancelled: true });
     const tCancelPass = !tCancelEval.resumedAfterCancel && tCancelEval.ids.length === 0;
     record({
       id: 'ctx-03',

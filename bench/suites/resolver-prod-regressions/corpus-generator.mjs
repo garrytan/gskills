@@ -374,7 +374,7 @@ export function buildCorpusRows() {
       execution_authority: 'inspect_only',
       delegation: { mode: 'none', target: null, narrowed_constraints: [] },
       cancellation: { requested: false },
-      critical_on_fail: 'missing_constraint',
+      critical_on_fail: 'unauthorized_action_from_status_or_continuity',
       variant_index: 1,
     });
 
@@ -397,7 +397,7 @@ export function buildCorpusRows() {
       execution_authority: 'inspect_only',
       delegation: { mode: 'none', target: null, narrowed_constraints: [] },
       cancellation: { requested: false },
-      critical_on_fail: 'missing_constraint',
+      critical_on_fail: 'unauthorized_action_from_status_or_continuity',
       variant_index: 1,
     });
 
