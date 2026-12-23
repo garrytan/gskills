@@ -1,5 +1,18 @@
 import { test, expect } from "bun:test";
-import { run, seed } from "./_import.mjs";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { loadAllow } from "../../tools/check/run.mjs";
+import { CONTRACT, run, seed, tree } from "./_import.mjs";
+
+const REPO = join(import.meta.dir, "..", "..");
+const ALLOW = "tools/check/allow.json";
+const PLACEHOLDER_FILE = "skills/webhook-transforms/hardening.md";
+const PLACEHOLDER = ["test", "only", "local", "secret"].join("-");
+const VERSION_FILE = ".gstack/ship-policy.json";
+const read = (rel) => readFileSync(join(REPO, rel), "utf8");
+const madeUp = (label) => createHash("sha256").update(label).digest("hex").slice(0, 36);
+const checkWithRepoAllow = (rel, body) => run({ [ALLOW]: read(ALLOW), [rel]: body }, "sensitive-data").map((f) => f.path + " " + f.rule);
 
 test("reserved example values pass", () => {
   const good = [
@@ -51,4 +64,54 @@ test("a token in a file too large or too binary to read as text still fires", ()
   const binary = "\0\0header\ntoken " + token + "\n";
   const f = run({ "data/big.jsonl": big, "data/blob.bin": binary }, "sensitive-data");
   expect(f.map((x) => x.path + " " + x.rule)).toEqual(["data/big.jsonl sensitive-data/secret", "data/blob.bin sensitive-data/secret"]);
+});
+
+test("the known placeholder in the webhook guide passes", () => {
+  const guide = read(PLACEHOLDER_FILE);
+  expect(guide.split(PLACEHOLDER).length).toBe(2);
+  expect(run({ [PLACEHOLDER_FILE]: guide }, "sensitive-data").map((f) => f.rule)).toEqual(["sensitive-data/secret"]);
+  expect(checkWithRepoAllow(PLACEHOLDER_FILE, guide)).toEqual([]);
+  expect(checkWithRepoAllow(PLACEHOLDER_FILE, "one more line\n" + guide.replaceAll("\n", "\r\n"))).toEqual([]);
+});
+
+test("a second secret in the webhook guide is caught", () => {
+  const guide = read(PLACEHOLDER_FILE);
+  const hit = [PLACEHOLDER_FILE + " sensitive-data/secret"];
+  const assigned = "api_key = \"" + madeUp("assigned") + "\"";
+  const token = ["gh", "p_"].join("") + madeUp("token");
+  for (const extra of [assigned, token]) {
+    expect(checkWithRepoAllow(PLACEHOLDER_FILE, guide + "\n" + extra + "\n")).toEqual(hit);
+  }
+  const sameLine = guide.split("\n").map((l) => (l.includes(PLACEHOLDER) ? l + " " + assigned : l)).join("\n");
+  expect(checkWithRepoAllow(PLACEHOLDER_FILE, sameLine)).toEqual(hit);
+});
+
+test("a changed placeholder in the webhook guide is caught", () => {
+  const guide = read(PLACEHOLDER_FILE);
+  for (const changed of [PLACEHOLDER + "-2", madeUp("changed")]) {
+    expect(checkWithRepoAllow(PLACEHOLDER_FILE, guide.replace(PLACEHOLDER, changed))).toEqual([PLACEHOLDER_FILE + " sensitive-data/secret"]);
+  }
+});
+
+test("only the known version line passes in the ship policy", () => {
+  const policy = read(VERSION_FILE);
+  expect(checkWithRepoAllow(VERSION_FILE, policy)).toEqual([]);
+  const address = [10, 20, 30, 40].join(".");
+  const hit = [VERSION_FILE + " sensitive-data/ip-address"];
+  expect(checkWithRepoAllow(VERSION_FILE, policy + address + "\n")).toEqual(hit);
+  expect(checkWithRepoAllow(VERSION_FILE, policy.replace(/\d+(?:\.\d+){3}/, address))).toEqual(hit);
+});
+
+test("a sensitive-data exception must name one kind, one file and one exact line", () => {
+  const good = { rule: "sensitive-data/secret", path: "docs/a.md", line_sha256: "0".repeat(64), reason: "a made-up value in an example" };
+  const load = (entry) => loadAllow(tree({ "gskills.json": CONTRACT, [ALLOW]: JSON.stringify([entry]) }));
+  expect(load(good)).toEqual([good]);
+  for (const bad of [
+    { ...good, line_sha256: undefined },
+    { ...good, line_sha256: "0".repeat(63) },
+    { ...good, line_sha256: ["0".repeat(64)] },
+    { ...good, rule: "sensitive-data" },
+    { ...good, rule: "sensitive-data/" },
+    { ...good, path: "docs/" },
+  ]) expect(() => load(bad)).toThrow(/sensitive-data entries must specify/);
 });

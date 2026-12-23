@@ -17,6 +17,10 @@ on:
         description: "Existing vX.Y.Z tag to verify and repair missing release assets on (empty uses main)"
         type: string
         default: ""
+      release_version:
+        description: "vX.Y.Z to cut, newer than every release so far (empty cuts the next patch)"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -34,7 +38,7 @@ jobs:
   plan-and-verify:
     name: verify candidate release
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     outputs:
       needs_release: ${{ steps.plan.outputs.needs_release }}
       head_sha: ${{ steps.plan.outputs.head_sha }}
@@ -68,9 +72,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           REPAIR_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.repair_tag || '' }}
+          RELEASE_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.release_version || '' }}
         run: |
+          [[ -z "$RELEASE_VERSION" || "$RELEASE_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Invalid release_version (expected vX.Y.Z)"; exit 1; }
           MAIN_SHA="$(git rev-parse HEAD)"
           if [ -n "$REPAIR_TAG" ]; then
+            [ -z "$RELEASE_VERSION" ] || { echo "::error::Set repair_tag or release_version, not both"; exit 1; }
             printf '%s' "$REPAIR_TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::Invalid repair_tag '$REPAIR_TAG' (expected vX.Y.Z)"; exit 1; }
             git rev-parse --verify --quiet "refs/tags/$REPAIR_TAG^{commit}" >/dev/null || { echo "::error::repair_tag $REPAIR_TAG does not exist"; exit 1; }
             git rev-parse --verify --quiet "refs/tags/manifest/$REPAIR_TAG^{blob}" >/dev/null || { echo "::error::manifest/$REPAIR_TAG blob tag does not exist"; exit 1; }
@@ -81,6 +88,7 @@ jobs:
           STABLE_SHA="$(git rev-parse --verify --quiet 'refs/tags/stable^{commit}' || true)"
           echo "head_sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
           if [ -z "$REPAIR_TAG" ] && [ -n "$STABLE_SHA" ] && [ "$HEAD_SHA" = "$STABLE_SHA" ]; then
+            [ -z "$RELEASE_VERSION" ] || [ "$(git rev-parse --verify --quiet "refs/tags/$RELEASE_VERSION^{commit}" || true)" = "$HEAD_SHA" ] || { echo "::error::stable already points to main ($HEAD_SHA), so $RELEASE_VERSION can't be cut from it"; exit 1; }
             echo "needs_release=false" >> "$GITHUB_OUTPUT"
             echo "runtime_changed=false" >> "$GITHUB_OUTPUT"
             echo "stable already points to main ($HEAD_SHA); nothing to cut."
@@ -103,17 +111,23 @@ jobs:
           if [ -n "$EXISTING_TAG" ] && git rev-parse --verify --quiet "refs/tags/manifest/$EXISTING_TAG^{blob}" >/dev/null 2>&1; then
             TAG_EXISTS="true"
             NEXT_TAG="$EXISTING_TAG"
+            [ -z "$RELEASE_VERSION" ] || [ "$RELEASE_VERSION" = "$NEXT_TAG" ] || { echo "::error::$HEAD_SHA is already released as $NEXT_TAG, not $RELEASE_VERSION"; exit 1; }
           else
             NEXT_TAG="$(node --input-type=module -e '
               import { execFileSync } from "node:child_process";
               const raw = execFileSync("git", ["tag", "--list", "v[0-9]*.[0-9]*.[0-9]*"], { encoding: "utf8" });
-              const parsed = raw.split("\n").map((s) => s.trim()).filter(Boolean)
-                .map((t) => { const m = /^v(\d+)\.(\d+)\.(\d+)$/.exec(t); return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null; })
-                .filter(Boolean)
-                .sort((a, b) => (a[0] - b[0]) || (a[1] - b[1]) || (a[2] - b[2]));
-              const last = parsed.length ? parsed[parsed.length - 1] : [1, 0, 0];
-              process.stdout.write("v" + last[0] + "." + last[1] + "." + (last[2] + 1));
-            ')"
+              const parse = (t) => { const m = /^v(\d+)\.(\d+)\.(\d+)$/.exec(t); return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null; };
+              const order = (a, b) => (a[0] - b[0]) || (a[1] - b[1]) || (a[2] - b[2]);
+              const parsed = raw.split("\n").map((s) => parse(s.trim())).filter(Boolean).sort(order);
+              const [major, minor, patch] = parsed.length ? parsed[parsed.length - 1] : [1, 0, 0];
+              const next = ["v" + [major, minor, patch + 1].join("."), "v" + [major, minor + 1, 0].join("."), "v" + [major + 1, 0, 0].join(".")];
+              const want = process.argv[1] || next[0];
+              if (!next.includes(want)) {
+                console.error("::error::release_version " + JSON.stringify(want) + " is not one of " + next.join(", "));
+                process.exit(1);
+              }
+              process.stdout.write(want);
+            ' -- "$RELEASE_VERSION")"
           fi
 
           RUNTIME_CHANGED="$(node --input-type=module -e '
@@ -351,6 +365,17 @@ jobs:
           echo "manifest_sha256=$SHA" >> "$GITHUB_OUTPUT"
           echo "Verified candidate ${{ steps.plan.outputs.next_tag }} manifest sha256=$SHA"
 
+      - name: Update the current stable to the candidate
+        if: steps.plan.outputs.needs_release == 'true' && inputs.repair_tag == ''
+        run: |
+          if [ "$(git rev-parse 'refs/tags/stable^{commit}')" = "$(git rev-parse 'refs/tags/v1.0.2^{commit}')" ]; then
+            echo "::notice::Skipped the update check: stable is still v1.0.2, which can't update itself to this release. Its install is replaced by running the new install.mjs over it. The check runs for every release after this one."
+            exit 0
+          fi
+          node tools/release/upgrade-check.mjs --from stable \
+            --tag "${{ steps.plan.outputs.next_tag }}" \
+            --manifest "$RUNNER_TEMP/release-out/gskills-manifest.json"
+
       - name: Pack and verify @gskills/core release tarball
         if: steps.plan.outputs.needs_release == 'true'
         id: core-tarball
@@ -431,6 +456,8 @@ jobs:
             git tag "manifest/$NEXT_TAG" "$BLOB_SHA"
             git push origin "refs/tags/$NEXT_TAG" "refs/tags/manifest/$NEXT_TAG"
           else
+            TAG_SHA="$(git ls-remote origin "refs/tags/$NEXT_TAG^{}" | awk '{print $1}')"
+            [ "$TAG_SHA" = "$HEAD_SHA" ] || { echo "::error::$NEXT_TAG names '$TAG_SHA', not the verified $HEAD_SHA"; exit 1; }
             EXIST_SHA="$(git cat-file blob "refs/tags/manifest/$NEXT_TAG^{blob}" | sha256sum | awk '{print $1}')"
             [ "$EXIST_SHA" = "$EXPECTED_SHA" ] || { echo "::error::Existing manifest/$NEXT_TAG blob ($EXIST_SHA) does not match verified manifest ($EXPECTED_SHA)"; exit 1; }
           fi
@@ -509,6 +536,8 @@ jobs:
             git tag "manifest/$NEXT_TAG" "$BLOB_SHA"
             git push origin "refs/tags/$NEXT_TAG" "refs/tags/manifest/$NEXT_TAG"
           else
+            TAG_SHA="$(git ls-remote origin "refs/tags/$NEXT_TAG^{}" | awk '{print $1}')"
+            [ "$TAG_SHA" = "$HEAD_SHA" ] || { echo "::error::$NEXT_TAG names '$TAG_SHA', not the verified $HEAD_SHA"; exit 1; }
             EXIST_SHA="$(git cat-file blob "refs/tags/manifest/$NEXT_TAG^{blob}" | sha256sum | awk '{print $1}')"
             [ "$EXIST_SHA" = "$EXPECTED_SHA" ] || { echo "::error::Existing manifest/$NEXT_TAG blob ($EXIST_SHA) does not match verified manifest ($EXPECTED_SHA)"; exit 1; }
           fi
@@ -550,7 +579,7 @@ jobs:
           else
             PUB_ERR="$(cat "$PUB_ERR_FILE" 2>/dev/null || true)"
             if printf '%s' "$PUB_ERR" | grep -Eqi 'release not found|HTTP 404'; then
-              gh release create "$NEXT_TAG" "$TGZ" "$SUM" --title "$NEXT_TAG" --generate-notes
+              gh release create "$NEXT_TAG" "$TGZ" "$SUM" --verify-tag --title "$NEXT_TAG" --generate-notes
             else
               echo "::error::Failed to inspect GitHub Release $NEXT_TAG before publish: $PUB_ERR"
               exit 1

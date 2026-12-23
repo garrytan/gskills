@@ -97,9 +97,15 @@ When `pending_queue` has unresolved clashes, failed syncs, or stale schedules, `
 
 ## Release train & safety controls
 
-- `.github/workflows/release-train.yml` verifies green `main` daily, cuts a manifest-verified `v1.0.x` tag + `manifest/v1.0.x` blob, auto-promotes `refs/tags/stable` when `runtime_digest` is unchanged, and routes runtime-changing releases through the approval-gated `release-train-runtime` GitHub Environment.
+- `.github/workflows/release-train.yml` verifies green `main` daily, cuts a manifest-verified `vX.Y.Z` tag + `manifest/vX.Y.Z` blob (the next patch, or its `release_version` input), auto-promotes `refs/tags/stable` when `runtime_digest` is unchanged, and routes runtime-changing releases through the approval-gated `release-train-runtime` GitHub Environment.
 - Kill switches: create `~/.gskills/sync/disabled` to pause all scheduled background runs immediately (interactive shells also honor `GSKILLS_AUTO_UPDATE=off` and `GSKILLS_UPDATE_CHECK=off`, or run `gskills sync schedule off` to remove the OS trigger).
 - OpenClaw index freeze: `gskills sync config --openclaw-index skip`, `--no-openclaw-index`, or creating `~/.gskills/sync/freeze-openclaw-index`.
+
+## If an update is interrupted
+
+Run `gskills sync` again. It finishes the update that was stopped and keeps your edits and opt-outs. If a newer release came out in between, or you run it with other options, sync stops with an error instead. Run `gskills rollback`, then `gskills sync --clear-hold`. Rollback puts back your files as they were before the update. If you changed skills or settings while the update ran or after it stopped, both commands first copy your versions to a new `gskills-kept-` folder in your home folder and print where. gskills never deletes those copies.
+
+Don't save skills or settings while a rollback is running: a file saved at the moment gskills, Grok or Muse replaces it can be lost for good.
 
 ## Error codes & exit codes
 

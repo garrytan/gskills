@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -93,6 +94,14 @@ export function loadAllow(root) {
         });
       }
     }
+    if (a.rule === "sensitive-data" || a.rule.startsWith("sensitive-data/")) {
+      if (!/^sensitive-data\/[a-z-]+$/.test(a.rule) || a.path.endsWith("/") || typeof a.line_sha256 !== "string" || !/^[0-9a-f]{64}$/.test(a.line_sha256)) {
+        throw makeAllowInvalidError(loc + ': sensitive-data entries must specify { rule: "sensitive-data/<kind>", path (exact file), line_sha256, reason }', {
+          index: i,
+          fix: "Scope " + loc + " to one kind, one exact file path and the SHA-256 of the one checked line.",
+        });
+      }
+    }
     if (a.rule === "provenance" || a.rule.startsWith("provenance/")) {
       if (
         a.rule !== "provenance" ||
@@ -113,7 +122,12 @@ export function loadAllow(root) {
   return list;
 }
 
-function matchesAllowEntry(a, f) {
+function matchesAllowEntry(a, f, ctx) {
+  if (f.rule.startsWith("sensitive-data/")) {
+    if (a.rule !== f.rule || a.path !== f.path) return false;
+    const line = ctx.text(f.path)?.split(/\r?\n/)[f.line - 1];
+    return line !== undefined && createHash("sha256").update(line).digest("hex") === a.line_sha256;
+  }
   if (f.rule === "composes" || f.rule.startsWith("composes/")) {
     return (
       a.rule === "composes" &&
@@ -161,11 +175,11 @@ export function check(root, options = {}) {
   for (const rule of RULES) {
     if (only && !only.has(rule.id)) continue;
     for (const f of rule.run(ctx)) {
-      if (!allow.some((a) => matchesAllowEntry(a, f))) findings.push(f);
+      if (!allow.some((a) => matchesAllowEntry(a, f, ctx))) findings.push(f);
     }
   }
 
-  const warnings = ctx.warnings.filter((w) => !allow.some((a) => matchesAllowEntry(a, w)));
+  const warnings = ctx.warnings.filter((w) => !allow.some((a) => matchesAllowEntry(a, w, ctx)));
   const warning_counts = Object.create(null);
   const suppressed = Object.create(null);
   for (const w of warnings) {
