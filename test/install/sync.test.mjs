@@ -227,6 +227,7 @@ describe('updates that were stopped or paused', () => {
     const told = hook();
     expect(told).toContain('automatic updates are paused');
     expect(told).toContain(end);
+    expect(told).toMatch(/To install it: [^.]*.* sync \(this also ends a pin\)/);
 
     expect(gskills(['sync', 'config', '--channel', 'stable', '--soak-hours', '0'], env).status).toBe(0);
     expect(gskills(['doctor'], env).out).not.toContain('Automatic updates are paused');
@@ -235,6 +236,10 @@ describe('updates that were stopped or paused', () => {
     const updated = gskillsJson(['sync', '--scheduled'], env);
     expect(updated.status, updated.out).toBe(0);
     expect(readJson(paths.receipt).source.commit).toBe(v2.commit);
+
+    const tracking = install(runner, ['--release', 'v1.1.0', '--origin', v1.origin, '--expect-commit', v2.commit, '--sync-channel', 'main', '--yes', '--harness', 'codex'], env);
+    expect(tracking.status, tracking.out).toBe(0);
+    expect(tracking.out).not.toContain('Automatic updates are paused');
   });
 
   test('check-only mode and the off switches say how to end them', () => {

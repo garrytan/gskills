@@ -296,7 +296,7 @@ function syncNoticeDetail(home, nowMs = Date.now()) {
       status: 'paused',
       count: 1,
       fingerprintPayload: ['paused', checkOnly],
-      line: 'A newer gskills release is out, but automatic updates are paused on this install. To install it once: ' + syncHomeCommand(home, 'sync') + '. To let gskills update by itself again: ' + syncHomeCommand(home, 'sync config' + (syncState.config?.track_channel_explicit ? '' : ' --channel ' + (syncState.config?.channel === 'main' ? 'main' : 'stable')) + (checkOnly ? ' --mode staged-dispatch' : '')) + '.',
+      line: 'A newer gskills release is out, but automatic updates are paused on this install. To install it: ' + syncHomeCommand(home, 'sync') + ' (this also ends a pin). To let gskills update by itself again: ' + syncHomeCommand(home, 'sync config' + (syncState.config?.track_channel_explicit ? '' : ' --channel ' + (syncState.config?.channel === 'main' ? 'main' : 'stable')) + (checkOnly ? ' --mode staged-dispatch' : '')) + '.',
     };
   }
   return { status: 'clean', count: 0, line: null };
