@@ -38,7 +38,7 @@ jobs:
   plan-and-verify:
     name: verify candidate release
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     outputs:
       needs_release: ${{ steps.plan.outputs.needs_release }}
       head_sha: ${{ steps.plan.outputs.head_sha }}
@@ -46,7 +46,7 @@ jobs:
       tag_exists: ${{ steps.plan.outputs.tag_exists }}
       runtime_changed: ${{ steps.plan.outputs.runtime_changed }}
       manifest_sha256: ${{ steps.manifest.outputs.manifest_sha256 }}
-      manifest_cache_key: ${{ steps.core-tarball.outputs.release_cache_key }}
+      artifact: ${{ steps.core-tarball.outputs.artifact }}
       core_tarball_name: ${{ steps.core-tarball.outputs.tarball_name }}
       core_tarball_sha256: ${{ steps.core-tarball.outputs.tarball_sha256 }}
     steps:
@@ -57,13 +57,13 @@ jobs:
           fetch-tags: true
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        id: node
         with:
           node-version: 24
+          package-manager-cache: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        id: bun
         with:
           bun-version: 1.4.4
+          no-cache: true
 
       - name: Determine candidate tag and runtime delta
         id: plan
@@ -244,41 +244,19 @@ jobs:
           echo "::error::CI checks on $HEAD_SHA didn't finish within 60 minutes"
           exit 1
 
-      - name: Name the Claude Code and Codex cache by OS, architecture, Node and both versions
-        if: steps.plan.outputs.needs_release == 'true'
-        id: clis
-        run: echo "cache=agent-clis-$RUNNER_OS-$RUNNER_ARCH-node-${{ steps.node.outputs.node-version }}-claude-code-$CLAUDE_CODE_VERSION-codex-$CODEX_VERSION" >> "$GITHUB_OUTPUT"
-
-      - name: Restore Claude Code and Codex
-        if: steps.plan.outputs.needs_release == 'true'
-        id: clis-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/gskills-agent-clis
-          key: ${{ steps.clis.outputs.cache }}
-
       - name: Install Claude Code and Codex (no sign-in; the tests use a local stand-in for the model API)
         if: steps.plan.outputs.needs_release == 'true'
         run: |
           AGENT_CLIS="$HOME/.cache/gskills-agent-clis"
-          if [ "${{ steps.clis-cache.outputs.cache-hit }}" != true ]; then
-            for attempt in 1 2 3; do
-              npm install -g --prefix "$AGENT_CLIS" "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION" "@openai/codex@$CODEX_VERSION" && break
-              [ "$attempt" -lt 3 ] || exit 1
-              sleep $((attempt * 5))
-            done
-          fi
+          for attempt in 1 2 3; do
+            npm install -g --prefix "$AGENT_CLIS" "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION" "@openai/codex@$CODEX_VERSION" && break
+            [ "$attempt" -lt 3 ] || exit 1
+            sleep $((attempt * 5))
+          done
           export PATH="$AGENT_CLIS/bin:$PATH"
           echo "$AGENT_CLIS/bin" >> "$GITHUB_PATH"
           claude --version | grep -F "$CLAUDE_CODE_VERSION"
           codex --version | grep -F "$CODEX_VERSION"
-
-      - name: Save Claude Code and Codex cache
-        if: steps.plan.outputs.needs_release == 'true' && steps.clis-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/gskills-agent-clis
-          key: ${{ steps.clis-cache.outputs.cache-primary-key }}
 
       - name: Choose GBrain stable commit
         if: steps.plan.outputs.needs_release == 'true'
@@ -298,38 +276,16 @@ jobs:
             process.stdout.write(commit);
           ')"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
-          echo "cache=gbrain-$RUNNER_OS-$RUNNER_ARCH-bun-${{ steps.bun.outputs.bun-version }}-$commit-$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
-
-      - name: Restore GBrain
-        if: steps.plan.outputs.needs_release == 'true'
-        id: gbrain-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.bun/install/global
-            ~/.bun/bin/gbrain
-          key: ${{ steps.gbrain.outputs.cache }}
 
       - name: Install GBrain
         if: steps.plan.outputs.needs_release == 'true'
         run: |
-          if [ "${{ steps.gbrain-cache.outputs.cache-hit }}" != true ]; then
-            for attempt in 1 2 3; do
-              bun install -g "github:garrytan/gbrain#${{ steps.gbrain.outputs.commit }}" && break
-              [ "$attempt" -lt 3 ] || exit 1
-              sleep $((attempt * 5))
-            done
-          fi
+          for attempt in 1 2 3; do
+            bun install -g "github:garrytan/gbrain#${{ steps.gbrain.outputs.commit }}" && break
+            [ "$attempt" -lt 3 ] || exit 1
+            sleep $((attempt * 5))
+          done
           echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
-
-      - name: Save GBrain cache
-        if: steps.plan.outputs.needs_release == 'true' && steps.gbrain-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.bun/install/global
-            ~/.bun/bin/gbrain
-          key: ${{ steps.gbrain-cache.outputs.cache-primary-key }}
 
       - name: Run full release checks and build manifest
         if: steps.plan.outputs.needs_release == 'true'
@@ -376,15 +332,17 @@ jobs:
           printf '%s  %s\n' "$TGZ_SHA" "$TGZ_NAME" > "$OUT_DIR/${TGZ_NAME}.sha256"
           echo "tarball_name=$TGZ_NAME" >> "$GITHUB_OUTPUT"
           echo "tarball_sha256=$TGZ_SHA" >> "$GITHUB_OUTPUT"
-          echo "release_cache_key=release-train-out-${{ github.run_id }}-${{ github.run_attempt }}-${{ steps.manifest.outputs.manifest_sha256 }}-$TGZ_SHA" >> "$GITHUB_OUTPUT"
+          echo "artifact=verified-release-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
           echo "Verified $TGZ_NAME sha256=$TGZ_SHA"
 
       - name: Save verified release artifacts for publish jobs
         if: steps.plan.outputs.needs_release == 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
+          name: ${{ steps.core-tarball.outputs.artifact }}
           path: ${{ runner.temp }}/release-out
-          key: ${{ steps.core-tarball.outputs.release_cache_key }}
+          if-no-files-found: error
+          retention-days: 30
 
   publish-payload-release:
     name: publish payload-only release
@@ -409,11 +367,10 @@ jobs:
           fetch-tags: true
           persist-credentials: false
       - name: Restore verified release artifacts
-        id: restore-manifest
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          name: ${{ needs.plan-and-verify.outputs.artifact }}
           path: ${{ runner.temp }}/release-out
-          key: ${{ needs.plan-and-verify.outputs.manifest_cache_key }}
       - name: Tag verified payload release and manifest blob
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -489,11 +446,10 @@ jobs:
           fetch-tags: true
           persist-credentials: false
       - name: Restore verified release artifacts
-        id: restore-manifest
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          name: ${{ needs.plan-and-verify.outputs.artifact }}
           path: ${{ runner.temp }}/release-out
-          key: ${{ needs.plan-and-verify.outputs.manifest_cache_key }}
       - name: Tag verified runtime release and manifest blob
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

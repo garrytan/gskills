@@ -673,16 +673,54 @@ describe("the outputs the workflow reads", () => {
     }
   });
 
-  test("every workflow uses ubuntu-latest, guards PR jobs against forks, and disables checkout credential persistence", () => {
+  // Every job is on exactly one of these lists. Ubicloud's machines are paid for
+  // by the minute, so only jobs that pull requests need go there. GitHub keeps
+  // the release workflow, the jobs a pull request never runs, and install.yml's
+  // result, which starts even for a fork.
+  const GITHUB_JOBS = [
+    "check.yml:release-floor", "harness-proof-drift.yml:offline-drift", "hermes-wire-proof.yml:hermes-main-drift",
+    "install.yml:install-advisory", "install.yml:result",
+    "release-train.yml:plan-and-verify", "release-train.yml:publish-payload-release", "release-train.yml:publish-runtime-release",
+    "research-freshness.yml:freshness-audit",
+  ];
+  const UBICLOUD_JOBS = [
+    "brain-backup-drill.yml:real-restic-drill",
+    "cases.yml:test",
+    "check.yml:checks",
+    "core.yml:core",
+    "coverage.yml:coverage", "coverage.yml:archive", "coverage.yml:scores",
+    "custody-docker.yml:test",
+    "custody.yml:test",
+    "gate.yml:test",
+    "hermes-wire-proof.yml:hermes-wire-proof",
+    "install.yml:plan", "install.yml:install",
+    "lib.yml:test",
+    "research-freshness.yml:test",
+    "resolver-evals.yml:harness", "resolver-evals.yml:baseline-and-scale", "resolver-evals.yml:critical-violation-gate",
+    "runner.yml:test",
+    "skills.yml:test",
+  ];
+  const UBICLOUD = "ubicloud-standard-2-ubuntu-2604";
+
+  test("every job uses its expected machine, guards PR jobs against forks, and disables checkout credential persistence", () => {
     const dir = path.join(REPO_ROOT, ".github", "workflows");
-    const files = fs.readdirSync(dir).filter((f) => f.endsWith(".yml")).sort();
+    const files = fs.readdirSync(dir).filter((f) => /\.ya?ml$/.test(f)).sort();
     expect(files.length).toBeGreaterThanOrEqual(11);
     const guard = "github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository";
+    const seen = [];
     for (const f of files) {
       const doc = Bun.YAML.parse(fs.readFileSync(path.join(dir, f), "utf8"));
       const hasPr = Boolean(doc.on && Object.prototype.hasOwnProperty.call(doc.on, "pull_request"));
       for (const [jobId, job] of Object.entries(doc.jobs ?? {})) {
-        expect(job["runs-on"], f + ":" + jobId + " runs-on").toBe("ubuntu-latest");
+        const key = f + ":" + jobId;
+        const paid = UBICLOUD_JOBS.includes(key);
+        seen.push(key);
+        expect(job["runs-on"], key + " runs-on").toBe(paid ? UBICLOUD : "ubuntu-latest");
+        if (paid) {
+          expect(hasPr, key + " runs on pull requests").toBe(true);
+          expect([guard, "(" + guard + ") && needs.plan.outputs.run == 'true'", "(github.event_name == 'pull_request' || github.event_name == 'push') && (" + guard + ")"], key + " fork guard").toContain(job.if);
+          expect(job["timeout-minutes"], key + " time limit").toBeGreaterThan(0);
+        }
         const hasCheckout = (job.steps ?? []).some((s) => String(s.uses ?? "").startsWith("actions/checkout@"));
         if (hasPr && hasCheckout && !String(job.if ?? "").includes("startsWith(github.ref, 'refs/tags/")) {
           expect(String(job.if ?? ""), f + ":" + jobId + " fork guard").toContain(guard);
@@ -694,9 +732,10 @@ describe("the outputs the workflow reads", () => {
         }
       }
     }
+    expect(seen.sort()).toEqual([...GITHUB_JOBS, ...UBICLOUD_JOBS].sort());
   });
 
-  test("install.yml isolates install-advisory outside result, uses PR fail-fast and ubuntu-latest runners, guards forks, and preserves the required install tests check", () => {
+  test("install.yml isolates install-advisory outside result, uses PR fail-fast and the expected machines, guards forks, and preserves the required install tests check", () => {
     const doc = Bun.YAML.parse(fs.readFileSync(path.join(REPO_ROOT, WORKFLOW), "utf8"));
     const guard = "github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository";
     expect(doc.jobs.plan.if).toBe(guard);
@@ -713,7 +752,8 @@ describe("the outputs the workflow reads", () => {
       advisory_matrix: "${{ steps.plan.outputs.advisory_matrix }}",
     });
     expect(doc.jobs.install.if).toBe("(" + guard + ") && needs.plan.outputs.run == 'true'");
-    expect(doc.jobs.install["runs-on"]).toBe("ubuntu-latest");
+    expect(doc.jobs.install["runs-on"]).toBe(UBICLOUD);
+    expect(doc.jobs.result["runs-on"]).toBe("ubuntu-latest");
     expect(doc.jobs.install["continue-on-error"]).toBeUndefined();
     expect(doc.jobs.install["timeout-minutes"]).toBe(30);
     expect(doc.jobs.install.strategy["fail-fast"]).toBe("${{ github.event_name == 'pull_request' }}");
@@ -803,28 +843,34 @@ describe("the outputs the workflow reads", () => {
     const steps = releaseDoc.jobs["plan-and-verify"].steps;
     const nodeIdx = steps.findIndex((s) => String(s.uses ?? "").startsWith("actions/setup-node@"));
     expect(nodeIdx).toBeGreaterThanOrEqual(0);
-    expect(steps[nodeIdx].id).toBe("node");
     expect(steps[nodeIdx].with?.["node-version"]).toBe(24);
 
-    const cacheKeyIdx = steps.findIndex((s) => s.id === "clis");
-    const restoreIdx = steps.findIndex((s) => s.id === "clis-cache" && String(s.uses ?? "").startsWith("actions/cache/restore@"));
     const installIdx = steps.findIndex((s) => String(s.run ?? "").includes("@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION") && String(s.run ?? "").includes("@openai/codex@$CODEX_VERSION"));
     const testIdx = steps.findIndex((s) => String(s.run ?? "").includes("test/install/release.test.mjs"));
 
-    expect(cacheKeyIdx).toBeGreaterThan(nodeIdx);
-    expect(restoreIdx).toBeGreaterThan(cacheKeyIdx);
-    expect(installIdx).toBeGreaterThan(restoreIdx);
+    expect(installIdx).toBeGreaterThan(nodeIdx);
     expect(testIdx).toBeGreaterThan(installIdx);
-
-    const installCacheKeyRun = installDoc.jobs.install.steps.find((s) => s.id === "clis")?.run;
-    expect(steps[cacheKeyIdx].run).toBe(installCacheKeyRun);
-    expect(steps[restoreIdx].with?.path).toBe("~/.cache/gskills-agent-clis");
 
     const installRun = String(steps[installIdx].run ?? "");
     expect(installRun).toContain('"$HOME/.cache/gskills-agent-clis"');
     expect(installRun).toContain('>> "$GITHUB_PATH"');
     expect(installRun).toContain('claude --version | grep -F "$CLAUDE_CODE_VERSION"');
     expect(installRun).toContain('codex --version | grep -F "$CODEX_VERSION"');
+  });
+
+  test("a release never runs a program another job saved: release-train.yml installs its tools fresh and passes its files on within one run", () => {
+    const { jobs } = Bun.YAML.parse(fs.readFileSync(path.join(REPO_ROOT, ".github", "workflows", "release-train.yml"), "utf8"));
+    const files = "${{ runner.temp }}/release-out";
+    for (const [jobId, job] of Object.entries(jobs)) {
+      for (const step of job.steps) {
+        const uses = String(step.uses ?? "");
+        if (uses.startsWith("oven-sh/setup-bun@")) expect(step.with?.["no-cache"], jobId + " setup-bun").toBe(true);
+        else if (uses.startsWith("actions/setup-node@")) expect(step.with?.["package-manager-cache"], jobId + " setup-node").toBe(false);
+        else if (uses.startsWith("actions/upload-artifact@")) expect(step.with, jobId).toMatchObject({ name: "${{ steps.core-tarball.outputs.artifact }}", path: files });
+        else if (uses.startsWith("actions/download-artifact@")) expect(step.with, jobId).toEqual({ name: "${{ needs.plan-and-verify.outputs.artifact }}", path: files });
+        else if (uses) expect(uses, jobId).toMatch(/^actions\/checkout@/);
+      }
+    }
   });
 
   test("release-train.yml gates packages/core changes behind approval and publishes verified @gskills/core release assets before promoting stable", () => {

@@ -18,6 +18,7 @@
 - After an update that stopped, `gskills sync` installed the whole release again even when there was nothing new, until one of those runs finished. On a large OpenClaw setup that took minutes each time. Installing by hand now ends that.
 - The commands `gskills updates` prints no longer contain `--expect-commit`, which also paused automatic updates without saying so. The OpenClaw install commands in the docs don't either.
 - New versions, and the `stable` version that updates follow, are now published only after a maintainer approves them. The daily release run only checks `main`.
+- Asking "Back up my agent" now suggests the `brain-backup` skill. So do "back my agent up" and "can you back up my agent?".
 
 ## 1.1.0 (2026-12-23)
 
