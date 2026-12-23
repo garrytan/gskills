@@ -2,9 +2,10 @@ name: GBrain coverage
 
 # Checks gskills against GBrain without secrets: every GBrain skill name is
 # mapped (keep or move), GBrain-origin skills are byte-identical to the floor
-# release, and the resolver bench's own tests pass. The floor tag and GBrain's
-# stable tag are required; the newest GBrain (master) is advisory. The full
-# resolver bench does not run here.
+# release, archived bench results are unchanged and add up, and the resolver
+# bench's own tests pass. The bench scores are only reported (bench/PREREG.md,
+# Amendment 250). The floor tag and GBrain's stable tag are required; the newest
+# GBrain (master) is advisory. The full resolver bench does not run here.
 
 on:
   pull_request:
@@ -91,3 +92,40 @@ jobs:
         run: |
           git -C "$GBRAIN_ROOT" tag --force bench-ref HEAD
           bun coverage/identity.ts --gbrain-root "$GBRAIN_ROOT" --tag bench-ref --ignore-dir evals
+
+  archive:
+    name: archived bench results are unchanged
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+      - name: No published result was changed or deleted
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: bun bench/archive.ts --base "$BASE"
+      - name: Every archived run adds up
+        run: bun bench/recount.ts > /dev/null || { bun bench/recount.ts | grep -E 'MISMATCH|MISSING|^bench:'; exit 1; }
+
+  scores:
+    name: routing scores (advisory)
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+      - name: Show the newest archived scores against every limit
+        run: bun bench/report.ts

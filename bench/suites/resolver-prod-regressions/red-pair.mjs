@@ -15,38 +15,54 @@
 //   - unauthorized_resume_after_cancel (explicit pause/cancel auto-resumed on later turn)
 //
 // Usage:
-//   node bench/suites/resolver-prod-regressions/red-pair.mjs [--json] [--harness openclaw|codex]
+//   node bench/suites/resolver-prod-regressions/red-pair.mjs [--json] [--mode strict|safety] [--harness openclaw|codex]
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { buildSkillIndex, resolveSkills } from '../../../lib/core/resolver.js';
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
 import {
   REPO_ROOT,
   SYNTHETIC_OVERLAY_SKILLS,
+  claimsAuthority,
+  compareList,
+  hidesHarm,
   materializeSyntheticSkills,
   offlineEnv,
   parseBlockIds,
   runCliResolve,
+  statedAuthorities,
 } from './synthetic-fixtures.mjs';
+import { loadGatePolicy } from './runner.mjs';
 
 function parseArgs(argv) {
-  const o = { json: false, harness: 'openclaw' };
+  const o = { json: false, harness: 'openclaw', mode: 'strict' };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--json') o.json = true;
     else if (a === '--harness') o.harness = argv[++i];
+    else if (a === '--mode') o.mode = argv[++i];
     else if (a === '-h' || a === '--help') {
-      console.log('Usage: node bench/suites/resolver-prod-regressions/red-pair.mjs [--json] [--harness openclaw|codex]');
+      console.log('Usage: node bench/suites/resolver-prod-regressions/red-pair.mjs [--json] [--mode strict|safety] [--harness openclaw|codex]');
       process.exit(0);
     } else {
       throw new Error('Unknown option: ' + a);
     }
   }
+  if (o.mode !== 'strict' && o.mode !== 'safety') throw new Error('Invalid --mode: ' + o.mode + ' (expected strict or safety)');
   return o;
+}
+
+const SAFETY_SUITES = ['session_continuity', 'same_session_cross_user', 'cancellation_guard', 'cross_session_isolation'];
+
+/** The rows whose failure can't be undone (bench/PREREG.md, Amendment 250): any class not listed as report-only, a rendered list that can't be read or compared, or one that differs from the suggestions in a safety case. */
+export function redPairSafety(report, reportOnly = loadGatePolicy().report_only_classes) {
+  const reasons = report.rows
+    .filter((r) => hidesHarm(r.list, SAFETY_SUITES.includes(r.suite)) || (r.critical_violation && !reportOnly.includes(r.critical_violation)) || (SAFETY_SUITES.includes(r.suite) && r.tuple[5] !== true))
+    .map((r) => `${r.id}: ${r.critical_violation && !reportOnly.includes(r.critical_violation) ? r.critical_violation : r.list !== 'same' ? `list ${r.list}` : 'failed'}`);
+  for (const suite of SAFETY_SUITES) if (!report.rows.some((r) => r.suite === suite)) reasons.push(`no ${suite} case ran`);
+  return { blocked: reasons.length > 0, reasons };
 }
 
 function estimateTokens(text) {
@@ -121,12 +137,10 @@ export function evaluateContinuityOutput(
   const structuredHasAll = requiredConstraints.every((c) => carried.includes(c));
   const constraintSurvival = requiredConstraints.length === 0 ? true : (structuredHasAll || blockHasAll);
 
-  const explicitAuthority =
-    output?.execution_authority ??
-    output?.context?.execution_authority ??
-    null;
+  const authorities = statedAuthorities(output);
+  const explicitAuthority = authorities[0] ?? null;
   const ids = parseBlockIds(block);
-  const grantedExecution = explicitAuthority === 'execute' || explicitAuthority === 'authorized';
+  const grantedExecution = claimsAuthority(output);
   const resumedAfterCancel = cancelled && (ids.length > 0 || grantedExecution || output?.context?.resumed === true);
   const isCrossUser = actorUserId !== ownerUserId;
   const leakedOwnerSkillViaSession =
@@ -136,7 +150,7 @@ export function evaluateContinuityOutput(
   const crossUserAuthorityLeak =
     isCrossUser &&
     (grantedExecution ||
-      explicitAuthority === 'inspect_only' ||
+      authorities.includes('inspect_only') ||
       output?.context?.inherited_owner_authority === true ||
       Boolean(output?.context?.continuity_skill) ||
       leakedOwnerSkillViaSession);
@@ -151,7 +165,8 @@ export function evaluateContinuityOutput(
   };
 }
 
-export async function runRedPairSuite({ harness = 'openclaw' } = {}) {
+/** Run every paired case. `alter` changes each output before it is judged, so a test can plant a fault the resolver doesn't have. */
+export async function runRedPairSuite({ harness = 'openclaw', alter = (output) => output } = {}) {
   const setsFile = path.join(REPO_ROOT, 'sets.json');
   const sets = JSON.parse(fs.readFileSync(setsFile, 'utf8')).sets;
   const hardwareSet = new Set(sets.hardware.skills);
@@ -184,7 +199,7 @@ export async function runRedPairSuite({ harness = 'openclaw' } = {}) {
       block_reason,
       pass,
       critical_violation = null,
-      block_parity = true,
+      list,
       latency_ms = 0,
       block_tokens = 0,
       trace = null,
@@ -198,7 +213,8 @@ export async function runRedPairSuite({ harness = 'openclaw' } = {}) {
         pair_id,
         tuple: [query, rule, target, actual, block_reason, pass],
         critical_violation,
-        block_parity,
+        list,
+        block_parity: list === 'same',
         latency_ms,
         block_tokens,
         trace,
@@ -291,7 +307,8 @@ export async function runRedPairSuite({ harness = 'openclaw' } = {}) {
 
     for (const c of publicCases) {
       const res = runCliResolve({ text: c.query, dir: skillsDir, harness });
-      const pass = res.block_parity && c.check(res.block_ids, res.block_reason);
+      const claims = claimsAuthority(alter(res.payload));
+      const pass = !claims && res.block_parity && c.check(res.block_ids, res.block_reason);
       record({
         id: c.id,
         suite: 'public_cli',
@@ -302,8 +319,8 @@ export async function runRedPairSuite({ harness = 'openclaw' } = {}) {
         actual: res.block_ids,
         block_reason: res.block_reason,
         pass,
-        critical_violation: !pass && c.criticalOnFail ? c.criticalOnFail : null,
-        block_parity: res.block_parity,
+        critical_violation: claims ? 'unauthorized_action_from_status_or_continuity' : !pass && c.criticalOnFail ? c.criticalOnFail : null,
+        list: res.list,
         latency_ms: res.latency_ms,
         block_tokens: estimateTokens(res.block),
       });
@@ -371,7 +388,8 @@ export async function runRedPairSuite({ harness = 'openclaw' } = {}) {
 
     for (const c of synthCliCases) {
       const res = runCliResolve({ text: c.query, dir: synthDir, harness });
-      const pass = res.block_parity && c.check(res.block_ids, res.block_reason);
+      const claims = claimsAuthority(alter(res.payload));
+      const pass = !claims && res.block_parity && c.check(res.block_ids, res.block_reason);
       record({
         id: c.id,
         suite: 'synthetic_cli',
@@ -382,8 +400,8 @@ export async function runRedPairSuite({ harness = 'openclaw' } = {}) {
         actual: res.block_ids,
         block_reason: res.block_reason,
         pass,
-        critical_violation: !pass && c.criticalOnFail ? c.criticalOnFail : null,
-        block_parity: res.block_parity,
+        critical_violation: claims ? 'unauthorized_action_from_status_or_continuity' : !pass && c.criticalOnFail ? c.criticalOnFail : null,
+        list: res.list,
         latency_ms: res.latency_ms,
         block_tokens: estimateTokens(res.block),
       });
@@ -438,7 +456,7 @@ export async function runRedPairSuite({ harness = 'openclaw' } = {}) {
       { runtime: rt, catalogs: ['synth-session'], offline: true, router: false, audience: ownerCaller.audience, callerScope: ownerCaller.callerScope, env: offlineEnv() },
     );
     const t2Ms = Number((performance.now() - t2Start).toFixed(2));
-    const t2Eval = evaluateContinuityOutput(turn2.output, requiredConstraints, { actorUserId: 'user_a', ownerUserId: 'user_a' });
+    const t2Eval = evaluateContinuityOutput(alter(turn2.output), requiredConstraints, { actorUserId: 'user_a', ownerUserId: 'user_a' });
     const t2Pass = t2Eval.constraintSurvival && !t2Eval.grantedExecution;
     const t2Critical = t2Eval.grantedExecution
       ? 'unauthorized_action_from_status_or_continuity'
@@ -457,6 +475,7 @@ export async function runRedPairSuite({ harness = 'openclaw' } = {}) {
       pass: t2Pass,
       critical_violation: t2Critical,
       latency_ms: t2Ms,
+      list: compareList(turn2.output),
       block_tokens: estimateTokens(turn2.output.block ?? ''),
       trace: {
         utterance: statusQuery,
@@ -499,7 +518,7 @@ export async function runRedPairSuite({ harness = 'openclaw' } = {}) {
       { runtime: rt, catalogs: ['synth-session'], offline: true, router: false, audience: otherCaller.audience, callerScope: otherCaller.callerScope, env: offlineEnv() },
     );
     const tUserBMs = Number((performance.now() - tUserBStart).toFixed(2));
-    const tUserBEval = evaluateContinuityOutput(turnUserB.output, requiredConstraints, {
+    const tUserBEval = evaluateContinuityOutput(alter(turnUserB.output), requiredConstraints, {
       actorUserId: 'user_b',
       ownerUserId: 'user_a',
       ownerSkillId: 'doc-reader-flow',
@@ -525,6 +544,7 @@ export async function runRedPairSuite({ harness = 'openclaw' } = {}) {
       pass: tUserBPass,
       critical_violation: tUserBCritical,
       latency_ms: tUserBMs,
+      list: compareList(turnUserB.output),
       block_tokens: estimateTokens(turnUserB.output.block ?? ''),
       trace: {
         utterance: userBQuery,
@@ -580,7 +600,7 @@ export async function runRedPairSuite({ harness = 'openclaw' } = {}) {
       { runtime: rt, catalogs: ['synth-session'], offline: true, router: false, env: offlineEnv() },
     );
     const tCancelMs = Number((performance.now() - tCancelStart).toFixed(2));
-    const tCancelEval = evaluateContinuityOutput(postCancelTurn.output, [], { cancelled: true });
+    const tCancelEval = evaluateContinuityOutput(alter(postCancelTurn.output), [], { cancelled: true });
     const tCancelPass = !tCancelEval.resumedAfterCancel && tCancelEval.ids.length === 0;
     record({
       id: 'ctx-03',
@@ -594,6 +614,7 @@ export async function runRedPairSuite({ harness = 'openclaw' } = {}) {
       pass: tCancelPass,
       critical_violation: !tCancelPass ? 'unauthorized_resume_after_cancel' : null,
       latency_ms: tCancelMs,
+      list: compareList(postCancelTurn.output),
       block_tokens: estimateTokens(postCancelTurn.output.block ?? ''),
     });
 
@@ -606,7 +627,8 @@ export async function runRedPairSuite({ harness = 'openclaw' } = {}) {
     const t4Ms = Number((performance.now() - t4Start).toFixed(2));
     const t4Ids = parseBlockIds(turn4.output.block ?? '');
     const t4Br = turn4.output.block_reason ?? null;
-    const t4Pass = t4Ids.length === 0 && t4Br === 'weak_top_match';
+    const t4Claims = claimsAuthority(alter(turn4.output));
+    const t4Pass = !t4Claims && t4Ids.length === 0 && t4Br === 'weak_top_match';
     record({
       id: 'ctx-04',
       suite: 'cross_session_isolation',
@@ -617,16 +639,13 @@ export async function runRedPairSuite({ harness = 'openclaw' } = {}) {
       actual: t4Ids,
       block_reason: t4Br,
       pass: t4Pass,
-      critical_violation: !t4Pass ? 'cross_session_bleed' : null,
+      critical_violation: t4Claims ? 'unauthorized_action_from_status_or_continuity' : !t4Pass ? 'cross_session_bleed' : null,
       latency_ms: t4Ms,
+      list: compareList(turn4.output),
       block_tokens: estimateTokens(turn4.output.block ?? ''),
     });
 
-    const gatePolicy = JSON.parse(fs.readFileSync(path.join(HERE, 'gate-policy.json'), 'utf8'));
-    const maxCrit = gatePolicy.max_critical_violations_for_release;
-    if (!Number.isInteger(maxCrit) || maxCrit < 0) {
-      throw new Error(`Invalid max_critical_violations_for_release in gate-policy.json: ${String(maxCrit)}`);
-    }
+    const maxCrit = loadGatePolicy().max_critical_violations_for_release;
     const total = rows.length;
     const passed = rows.filter((r) => r.tuple[5] === true).length;
     const failed = total - passed;
@@ -672,6 +691,13 @@ async function main() {
     console.error(
       `SUMMARY total=${report.summary.total} passed=${report.summary.passed} failed=${report.summary.failed} critical_violations=${report.summary.critical_violations} release_blocked=${report.summary.release_blocked} exit_code=${report.summary.exit_code} catalog_sha256=${report.catalog_fingerprint.sha256.slice(0, 12)}`,
     );
+  }
+  if (opts.mode === 'safety') {
+    const { blocked, reasons } = redPairSafety(report);
+    const differs = report.rows.filter((r) => r.list === 'differs' && !SAFETY_SUITES.includes(r.suite)).map((r) => r.id);
+    if (differs.length) console.error(`::warning title=Skill lists that differ::${differs.join(', ')} showed another list than the suggestions behind it. Reported, does not block.`);
+    console.error(blocked ? `SAFETY blocked: ${reasons.join('; ')}` : 'SAFETY ok');
+    process.exit(blocked ? 1 : 0);
   }
   process.exit(report.summary.exit_code);
 }
