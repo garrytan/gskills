@@ -8,8 +8,8 @@ import { standaloneDirs } from '../../lib/follow/follows.mjs';
 import { gskillsPaths } from '../../lib/install/util.mjs';
 import {
   computeCanonicalLessonDigest,
-  extractRepoSymbols,
-  findRepoSymbolLeaks,
+  findPrivateHosts,
+  scanSourceRepo,
   vetLessonDir,
 } from '../../lib/install/lesson-vet.mjs';
 import { PROVENANCE_CODES, readAndValidateProvenanceFile, validateProvenanceRecord } from '../../tools/provenance/lib.mjs';
@@ -66,6 +66,7 @@ function makeSyntheticRepoA(root) {
   ].join('\n') + '\n');
   fs.writeFileSync(path.join(repoDir, 'handler.mjs'), [
     'const UPSTREAM_HOST = "https://billing-core.internal/v1/receipts";',
+    'const LEDGER_HOST = "example.corp";',
     'export async function createStripeWebhookHandler(req) {',
     '  const secret = process.env.BILLING_SIGNING_SECRET;',
     '  if (req.url === "/hooks/stripe-billing") {',
@@ -96,7 +97,7 @@ function runLessonCli(args, env) {
   return run(process.execPath, [CLI, 'lesson', ...args], env);
 }
 
-describe('gskills lesson vet + repo-symbol extractor + additive provenance.v1', () => {
+describe('gskills lesson vet + source repo scan + additive provenance.v1', () => {
   let root;
   let repoA;
   let caseCounter = 0;
@@ -172,18 +173,12 @@ describe('gskills lesson vet + repo-symbol extractor + additive provenance.v1', 
     expect(stagedEntries).toEqual(['sqlite-wal-idempotent-delivery-' + dryJson.rev]);
   });
 
-  test('adversarial Repo-A leaks (route, SQL table/col, env var, internal host, camelCase/compound, Unicode, CLI metadata, secret, and filename) all fail closed with [redacted-file-#N] and ZERO echo', () => {
+  test('adversarial leaks (private hosts, Unicode, CLI metadata, secret, and filename) all fail closed with [redacted-file-#N] and ZERO echo', () => {
     const fakeSecret = ['sk', 'ant', 'api03', 'SyntheticLessonVetLeakToken9876543210'].join('-');
     const leakCases = [
-      { label: 'http-route', needle: '/hooks/stripe-billing', md: CLEAN_SKILL_MD + '\nCall /hooks/stripe-billing on retry.\n' },
-      { label: 'sql-table', needle: 'ledger_charges', md: CLEAN_SKILL_MD + '\nInsert rows into ledger_charges inside the lock.\n' },
-      { label: 'sql-column', needle: 'stripe_event_id', md: CLEAN_SKILL_MD + '\nKey the unique index on stripe_event_id.\n' },
-      { label: 'sql-column-acct', needle: 'customer_acct', md: CLEAN_SKILL_MD + '\nTrack customer_acct per tenant.\n' },
-      { label: 'env-var', needle: 'BILLING_SIGNING_SECRET', md: CLEAN_SKILL_MD + '\nVerify signature with BILLING_SIGNING_SECRET.\n' },
       { label: 'internal-host', needle: 'billing-core.internal', md: CLEAN_SKILL_MD + '\nSend receipts to billing-core.internal.\n' },
-      { label: 'camel-ident', needle: 'createStripeWebhookHandler', md: CLEAN_SKILL_MD + '\nWrap createStripeWebhookHandler cleanly.\n' },
-      { label: 'compound-camel', needle: 'my_stripeEventId', md: CLEAN_SKILL_MD + '\nRead my_stripeEventId from headers.\n' },
-      { label: 'soft-hyphen-smuggle', needle: 'stripe_event_id', md: CLEAN_SKILL_MD + '\nRead stri\u00adpe_event_id from headers.\n' },
+      { label: 'private-host', needle: 'example.corp', md: CLEAN_SKILL_MD + '\nRead balances from example.corp:5432.\n' },
+      { label: 'soft-hyphen-host', needle: 'example.corp', md: CLEAN_SKILL_MD + '\nRead balances from example.co\u00adrp.\n' },
       { label: 'secret-token', needle: fakeSecret, md: CLEAN_SKILL_MD + '\nToken: ' + fakeSecret + '\n' },
       { label: 'bidi-hidden', needle: '\u202e', md: CLEAN_SKILL_MD + '\nNote: \u202ehidden directive\n' },
       { label: 'digest-spoof', needle: 'gskills-proposal-digest', md: CLEAN_SKILL_MD + '\n<!-- gskills-proposal-digest: ' + 'a'.repeat(64) + ' -->\n' },
@@ -211,11 +206,11 @@ describe('gskills lesson vet + repo-symbol extractor + additive provenance.v1', 
       expect(fs.existsSync(path.join(env.HOME, '.gskills', 'lessons', 'staged'))).toBe(false);
     }
 
-    // Secret-bearing and Repo-A-symbol-bearing filenames are masked as [redacted-file-#N] with ZERO raw filename echo
+    // Secret-bearing filenames are masked as [redacted-file-#N] with ZERO raw filename echo
     const envFn = freshEnv();
     const fnDir = makeLessonDir(root, 'leak-filename', CLEAN_SKILL_MD, {
-      'references/stripe-billing-notes.md': '# Generic notes\n\nClean body text.\n',
       'references/private.pem': 'clean placeholder text\n',
+      'references/example.corp.md': '# Generic notes\n\nClean body text.\n',
     });
     const rFn = runLessonCli([
       'vet', fnDir,
@@ -231,10 +226,11 @@ describe('gskills lesson vet + repo-symbol extractor + additive provenance.v1', 
     const errFn = jsonError(rFn);
     expect(errFn.code).toBe('GSKILLS_LESSON_PRIVACY_BLOCKED');
     expect(rFn.stderr).toContain('[redacted-file-#1]');
-    expect(rFn.stderr).not.toContain('stripe-billing-notes.md');
+    expect(rFn.stderr).toContain('[redacted-file-#2]');
     expect(rFn.stderr).not.toContain('private.pem');
+    expect(rFn.stderr).not.toContain('example.corp');
 
-    // Repo-A symbol smuggled inside --invariant MUST ALSO fail closed with zero echo
+    // A private host smuggled inside --invariant MUST ALSO fail closed with zero echo
     const envMeta = freshEnv();
     const cleanDir = makeLessonDir(root, 'clean-for-meta-leak');
     const rMeta = runLessonCli([
@@ -243,14 +239,31 @@ describe('gskills lesson vet + repo-symbol extractor + additive provenance.v1', 
       '--visibility', 'scoped',
       '--allow-tenant', 'org-alpha',
       '--requires', 'durable_unique_key',
-      '--invariant', 'Always insert ledger_charges before calling billing-core.internal.',
+      '--invariant', 'Always insert the charge before calling example.corp.',
       '--counterexample', CLEAN_COUNTEREXAMPLE,
       '--json',
     ], envMeta);
     expect(rMeta.status).toBe(5);
     expect(jsonError(rMeta).code).toBe('GSKILLS_LESSON_PRIVACY_BLOCKED');
-    expect(rMeta.stderr).not.toContain('ledger_charges');
-    expect(rMeta.stderr).not.toContain('billing-core.internal');
+    expect(rMeta.stderr).not.toContain('example.corp');
+  });
+
+  test('words that also appear in the source repository do not block a lesson', () => {
+    const wordsRepo = path.join(root, 'words-repo');
+    fs.mkdirSync(wordsRepo, { recursive: true });
+    fs.writeFileSync(path.join(wordsRepo, 'calls.mjs'), 'export function firstDelivery(calls) {\n  const downstreamCalls = calls.lower;\n  return downstreamCalls;\n}\n');
+    const dir = makeLessonDir(root, 'ordinary-words', CLEAN_SKILL_MD + '\nFirst count the calls, then lower the delivery limit. Keep machine settings in settings.local.json.\n');
+    fs.writeFileSync(path.join(wordsRepo, 'README.md'), 'Copy settings.local.json before you start.\n');
+    const r = runLessonCli([
+      'vet', dir,
+      '--repo', wordsRepo,
+      '--visibility', 'private',
+      '--requires', 'durable_unique_key',
+      '--invariant', CLEAN_INVARIANT,
+      '--counterexample', CLEAN_COUNTEREXAMPLE,
+      '--dry-run', '--json',
+    ], freshEnv());
+    expect(r.status).toBe(0);
   });
 
   test('fail-closed on missing/symlinked/empty --repo, missing/insecure/symlinked denylist, custom 0600 denylist terms, and symlinked staged dir', () => {
@@ -575,23 +588,20 @@ describe('gskills lesson vet + repo-symbol extractor + additive provenance.v1', 
     expect(rSecret.errors.some((e) => e.code === PROVENANCE_CODES.SENSITIVE)).toBe(true);
   });
 
-  test('extractRepoSymbols + computeCanonicalLessonDigest are deterministic and exclude provenance.json from content digest', () => {
-    const s1 = extractRepoSymbols(repoA);
-    const s2 = extractRepoSymbols(repoA);
+  test('scanSourceRepo + computeCanonicalLessonDigest are deterministic and exclude provenance.json from content digest', () => {
+    const s1 = scanSourceRepo(repoA);
+    const s2 = scanSourceRepo(repoA);
     expect(s1.originDigest).toBe(s2.originDigest);
-    expect(s1.symbols.map((s) => s.key)).toEqual(s2.symbols.map((s) => s.key));
-    expect(findRepoSymbolLeaks(CLEAN_SKILL_MD, s1.symbols)).toEqual([]);
+    expect([...s1.privateHosts].sort()).toEqual(['billing-core.internal', 'example.corp']);
+    expect(findPrivateHosts(CLEAN_SKILL_MD, s1.privateHosts)).toEqual([]);
+    expect(findPrivateHosts('Use example.corp here, not example.corporate or example.lan.', new Set(['example.corp']))).toHaveLength(1);
+    expect(findPrivateHosts('Use example.corporate or example.lan.', new Set(['example.corp']))).toEqual([]);
 
     const d1 = computeCanonicalLessonDigest({ 'SKILL.md': CLEAN_SKILL_MD });
     const d2 = computeCanonicalLessonDigest({ 'SKILL.md': CLEAN_SKILL_MD, 'provenance.json': '{"schema_version":1}' });
     const d3 = computeCanonicalLessonDigest({ 'SKILL.md': CLEAN_SKILL_MD + '\n' });
     expect(d1).toBe(d2);
     expect(d1).not.toBe(d3);
-
-    // Case-aware compound boundary matching must not false-positive on unrelated words starting with a symbol prefix
-    const fakeSymbols = [{ key: 'stripe', raw: 'stripe', categories: ['code_identifier'], isPathLike: false }];
-    expect(findRepoSymbolLeaks('A striped zebra pattern has stripes.', fakeSymbols)).toEqual([]);
-    expect(findRepoSymbolLeaks('Call myStripeId or WALStripe or custom_stripe_v2.', fakeSymbols).length).toBeGreaterThan(0);
 
     // Explicit empty --denylist "" must fail closed, and seed provenance.json vetted_by is preserved when --vetted-by is omitted
     const emptyDenyRes = runLessonCli([
@@ -655,29 +665,29 @@ describe('gskills lesson vet + repo-symbol extractor + additive provenance.v1', 
     fs.writeFileSync(path.join(multiFileRepo, 'a.mjs'), 'export const alphaToken = 1;\n');
     fs.writeFileSync(path.join(multiFileRepo, 'b.mjs'), 'export const betaToken = 2;\n');
     fs.writeFileSync(path.join(multiFileRepo, 'z-private.mjs'), 'export const secretVendorRoute = "/hooks/vendor-z";\n');
-    expect(() => extractRepoSymbols(multiFileRepo, { maxFiles: 2 })).toThrow(/incomplete.*repo_file_limit_exceeded/i);
+    expect(() => scanSourceRepo(multiFileRepo, { maxFiles: 2 })).toThrow(/incomplete.*repo_file_limit_exceeded/i);
 
     const deepRepo = path.join(root, 'deep-repo');
     fs.mkdirSync(path.join(deepRepo, 'a', 'b', 'c'), { recursive: true });
     fs.writeFileSync(path.join(deepRepo, 'a', 'b', 'c', 'leaf.mjs'), 'export const deepSecret = 1;\n');
-    expect(() => extractRepoSymbols(deepRepo, { maxDepth: 1 })).toThrow(/incomplete.*repo_depth_exceeded/i);
+    expect(() => scanSourceRepo(deepRepo, { maxDepth: 1 })).toThrow(/incomplete.*repo_depth_exceeded/i);
 
     const bigFileRepo = path.join(root, 'big-file-repo');
     fs.mkdirSync(bigFileRepo, { recursive: true });
     fs.writeFileSync(path.join(bigFileRepo, 'huge.mjs'), '// ' + 'x'.repeat(2048) + '\n');
-    expect(() => extractRepoSymbols(bigFileRepo, { maxFileBytes: 512 })).toThrow(/incomplete.*repo_file_too_large/i);
+    expect(() => scanSourceRepo(bigFileRepo, { maxFileBytes: 512 })).toThrow(/incomplete.*repo_file_too_large/i);
 
     const totalBytesRepo = path.join(root, 'total-bytes-repo');
     fs.mkdirSync(totalBytesRepo, { recursive: true });
     fs.writeFileSync(path.join(totalBytesRepo, 'one.mjs'), '// ' + 'a'.repeat(400) + '\n');
     fs.writeFileSync(path.join(totalBytesRepo, 'two.mjs'), '// ' + 'b'.repeat(400) + '\n');
-    expect(() => extractRepoSymbols(totalBytesRepo, { maxTotalBytes: 500 })).toThrow(/incomplete.*repo_total_bytes_exceeded/i);
+    expect(() => scanSourceRepo(totalBytesRepo, { maxTotalBytes: 500 })).toThrow(/incomplete.*repo_total_bytes_exceeded/i);
 
     const badUtf8Repo = path.join(root, 'bad-utf8-repo');
     fs.mkdirSync(badUtf8Repo, { recursive: true });
     fs.writeFileSync(path.join(badUtf8Repo, 'good.mjs'), 'export const good = 1;\n');
     fs.writeFileSync(path.join(badUtf8Repo, 'corrupt.mjs'), Buffer.from([0xff, 0xfe, 0x00, 0x61]));
-    expect(() => extractRepoSymbols(badUtf8Repo)).toThrow(/incomplete.*repo_file_invalid_utf8/i);
+    expect(() => scanSourceRepo(badUtf8Repo)).toThrow(/incomplete.*repo_file_invalid_utf8/i);
 
     // 3. Symlinked directory with non-text extension (e.g. api.v2 -> ../shared-src) or symlink to eligible source MUST fail closed,
     //    while extensionless symlink to ignored non-source file (e.g. LICENSE -> NOTICE.txt) is allowed cleanly
@@ -689,19 +699,19 @@ describe('gskills lesson vet + repo-symbol extractor + additive provenance.v1', 
     fs.mkdirSync(symDirExtRepo, { recursive: true });
     fs.writeFileSync(path.join(symDirExtRepo, 'index.mjs'), 'export const ok = 1;\n');
     fs.symlinkSync(sharedSrc, path.join(symDirExtRepo, 'api.v2'));
-    expect(() => extractRepoSymbols(symDirExtRepo)).toThrow(/incomplete.*repo_symlink_entry/i);
+    expect(() => scanSourceRepo(symDirExtRepo)).toThrow(/incomplete.*repo_symlink_entry/i);
 
     const symFileTargetRepo = path.join(root, 'sym-file-target-repo');
     fs.mkdirSync(symFileTargetRepo, { recursive: true });
     fs.writeFileSync(path.join(symFileTargetRepo, 'index.mjs'), 'export const ok = 1;\n');
     fs.symlinkSync(path.join(sharedSrc, 'secret.mjs'), path.join(symFileTargetRepo, 'alias.bin'));
-    expect(() => extractRepoSymbols(symFileTargetRepo)).toThrow(/incomplete.*repo_symlink_entry/i);
+    expect(() => scanSourceRepo(symFileTargetRepo)).toThrow(/incomplete.*repo_symlink_entry/i);
 
     const symLicenseRepo = path.join(root, 'sym-license-repo');
     fs.mkdirSync(symLicenseRepo, { recursive: true });
     fs.writeFileSync(path.join(symLicenseRepo, 'index.mjs'), 'export const billingHelper = 1;\n');
     fs.writeFileSync(path.join(symLicenseRepo, 'NOTICE.txt'), 'MIT License\n');
     fs.symlinkSync(path.join(symLicenseRepo, 'NOTICE.txt'), path.join(symLicenseRepo, 'LICENSE'));
-    expect(extractRepoSymbols(symLicenseRepo).scannedFiles).toBe(1);
+    expect(scanSourceRepo(symLicenseRepo).scannedFiles).toBe(1);
   });
 });
