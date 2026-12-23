@@ -1399,6 +1399,76 @@ test('FM-1..FM-5 architectural regressions with legitimate-continuation and clea
   assert.equal(offCheck.output.vetoes, undefined);
 });
 
+test('cancelling lets go of the task: a new request in the same message and a repeated request both get their skill', async (t) => {
+  const dir = tmpDir('gskills-cancel-request-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const skillsDir = path.join(dir, 'skills');
+  const stateRoot = path.join(dir, 'state');
+  fs.mkdirSync(stateRoot, { recursive: true });
+  writeSkill(skillsDir, 'deploy-audit', '---\nname: deploy-audit\ndescription: Audit production deployment logs and rollback checkpoints.\ntriggers:\n  - audit deployment logs\n---\n# Deploy Audit\n');
+  writeSkill(skillsDir, 'invoice-export', '---\nname: invoice-export\ndescription: Export customer invoices to a CSV spreadsheet.\ntriggers:\n  - export customer invoices\n---\n# Invoice Export\n');
+  const rt = makeRuntime(stateRoot);
+  await buildSkillIndex({ catalog: 'c', dirs: [skillsDir] }, { runtime: rt });
+  const say = async (session, message) => {
+    const r = await resolveSkills({ message, harness: 'openclaw', session_id: session }, { runtime: rt, catalogs: ['c'], offline: true, env: {} });
+    await r.commit();
+    return r.output;
+  };
+  const ids = out => out.suggestions.map(s => s.id);
+  const audit = 'audit deployment logs';
+
+  for (const confirmed of [false, true]) {
+    const start = async (session) => {
+      assert.deepEqual(ids(await say(session, audit)), ['deploy-audit']);
+      if (confirmed) assert.equal(await confirmSessionTaskRead(stateRoot, sessionKey('on', 'openclaw', session), 'deploy-audit'), true);
+    };
+    for (const [i, message] of [
+      'Cancel that. Instead, export customer invoices to a spreadsheet.',
+      'Cancel that and instead export customer invoices to a spreadsheet.',
+      'Never mind that, export customer invoices to a spreadsheet instead.',
+      'Scrap that. Export customer invoices to a spreadsheet.',
+    ].entries()) {
+      const session = `new-${confirmed}-${i}`;
+      await start(session);
+      assert.deepEqual(ids(await say(session, message)), ['invoice-export'], message);
+      assert.equal(getSessionActiveTask(stateRoot, sessionKey('on', 'openclaw', session)), null, 'the cancelled task stays cancelled');
+      assert.deepEqual(ids(await say(session, audit)), ['deploy-audit'], 'the cancelled skill comes back when asked for');
+    }
+
+    const again = `again-${confirmed}`;
+    await start(again);
+    const cancelled = await say(again, 'Cancel that.');
+    assert.deepEqual(ids(cancelled), []);
+    assert.equal(cancelled.active_task?.status, 'cancelled');
+    assert.deepEqual(ids(await say(again, 'I changed my mind, please audit deployment logs')), ['deploy-audit']);
+
+    const list = `list-${confirmed}`;
+    await start(list);
+    assert.deepEqual(ids(await say(list, 'Cancel the log audit, the customer invoices export and the backup.')), [], 'a list of cancelled things is not a request');
+    for (const [i, message] of [
+      'Cancel these tasks: invoice-export.',
+      'Cancel these tasks:\n- invoice-export\n- deploy-audit',
+      'Cancel these tasks:\ninvoice-export\ndeploy-audit',
+      'Cancel that and these:\n\n1. invoice-export\n2. deploy-audit',
+    ].entries()) {
+      await start(`${list}-${i}`);
+      assert.deepEqual(ids(await say(`${list}-${i}`, message)), [], message);
+    }
+
+    const lines = `lines-${confirmed}`;
+    await start(lines);
+    assert.deepEqual(ids(await say(lines, 'Cancel that.\nExport customer invoices to a spreadsheet.')), ['invoice-export']);
+    const newKey = sessionKey('on', 'openclaw', lines);
+    assert.equal(await confirmSessionTaskRead(stateRoot, newKey, 'deploy-audit'), false, 'a late read does not bring the cancelled task back');
+    assert.equal(await confirmSessionTaskRead(stateRoot, newKey, 'invoice-export'), true);
+    assert.equal(getSessionActiveTask(stateRoot, newKey)?.skill_id, 'invoice-export', 'opening the new skill makes it the active task');
+
+    const same = `same-${confirmed}`;
+    await start(same);
+    assert.deepEqual(ids(await say(same, 'Cancel that. Instead, audit deployment logs for staging.')), ['deploy-audit'], 'the new request may need the skill that was just cancelled');
+  }
+});
+
 test('Round-2 review regressions: budget-blocked status follow-up preserves active_task and cancel tombstone survives concurrent read_confirmed rev bump', async (t) => {
   const dir = tmpDir('gskills-r2-reg-');
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
