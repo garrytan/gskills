@@ -1,6 +1,6 @@
 ---
 name: essay-review
-version: 2.0.0
+version: 3.0.0
 description: |
   Review an essay, article or long post before it is published, with two
   models from different labs reading it independently for factual errors,
@@ -95,19 +95,17 @@ of whether text was written by a model.
 
 ## 1. Run the two reviewers
 
-Each provider gets the review copy in a paid call. Only HTTP 429, 503 and
-529 get one retry. For confidential drafts offer only the parts the writer
-chooses. Save a Markdown or plain-text review copy. Run `--plan` first.
-Show the writer the redacted text, venue, providers, models and destinations.
-Wait for explicit approval of this exact plan and the first eight hex digits
-after `sha256:`. Never supply your own confirmation. Run the last two
-commands only after the writer agrees, replacing the placeholders:
+Each run makes two paid calls, and only HTTP 429, 503 and 529 get one retry.
+If the user asked for the review, run it. If you thought of it yourself, ask
+once before the paid calls. Save the draft as a Markdown or plain-text file.
+Leave out what the writer said to leave out by marking it `[PRIVATE]…[/PRIVATE]`.
 
 ```bash
-node skills/essay-review/scripts/review.mjs draft.md --plan --plan-out plan.json --print-redacted
-node skills/essay-review/scripts/review.mjs draft.md --record-consent consent.json --plan-in plan.json --confirm-digest <8-hex> --recorded-by <recorder>
-node skills/essay-review/scripts/review.mjs draft.md --consent consent.json --out review/
+node skills/essay-review/scripts/review.mjs draft.md --out review/
 ```
+
+Add `--plan` to see the two models, the length and the text to be sent
+without any call; add `--print-redacted` for the whole text.
 
 The script picks the first two models in the panel of `config/models.json`
 (or your `GSKILLS_MODELS_FILE`) that come from different providers and have an
@@ -115,7 +113,7 @@ API key set, sends both the same review prompt in parallel, and writes each
 reply to a numbered file in `review/` plus `review/summary.json`, which names
 each file's model. It refuses an output folder that already has files, so
 earlier reviews are never overwritten. Add `--venue
-"a general tech audience"` to the plan to tell reviewers who will read it. Each
+"a general tech audience"` to tell reviewers who will read it. Each
 reviewer is asked for:
 
 1. Factual errors: what the draft says, what is true, a source if known.
@@ -129,8 +127,7 @@ If only one reviewer answers, the summary says so: tell the user it is a
 single-model review and read more carefully yourself. If a provider refuses,
 the summary records it as a refusal, not an error. Tell the user which model
 refused and carry on with the review you have. Run another model only if the
-writer names one. Use `--models <id>` on a new `--plan`, get fresh author
-confirmation, and use a new consent file and `--out` folder.
+writer names one, with `--models <id>` and a new `--out` folder.
 
 ## 2. Merge into one numbered list
 
@@ -177,7 +174,8 @@ Open every link in the revised draft, confirm each factual claim has a source
 or reads as opinion, and confirm the fixes did not introduce new errors. Hand
 back the revised draft. Publishing is the writer's decision; never post it.
 
-The review copy goes only to the providers named in the approved plan.
+The draft goes only to the providers `--plan` names, never to one without an
+API key set.
 
 ## Hardening notes
 
@@ -186,10 +184,8 @@ or `<!-- PRIVATE -->…<!-- /PRIVATE -->` in the draft or venue. An opening
 marker can have a label up to 120 characters, e.g. `[PRIVATE editor note]`.
 Markers ignore case and apply inside code fences too. Escape a literal marker
 with a backslash, e.g. `\[PRIVATE]`. Do not nest or mix styles. Marked text
-becomes `[REDACTED PRIVATE EXCERPT]` before the prompt is built. Plain
-headings and words like “confidential” only trigger line warnings. Inspect
-the whole preview; unmarked text is not automatically private. Credential
-URLs outside spans block review. Use `--max-chars n` to adjust the default
+becomes `[REDACTED PRIVATE EXCERPT]` before the prompt is built. Everything
+else in the draft is sent. Use `--max-chars n` to adjust the default
 200,000-character limit after agreement (maximum 1,000,000).
 
 `[Private equity](report.md)` is a public link. Use a clear path, file,
@@ -207,30 +203,8 @@ review with ambiguous markers or no usable writing reports `E_PROVIDER`
 and an `unresolved` reason. Report that missing review. Recover only
 completed reviews; do not treat a missing file as an empty critique.
 
-The author or host can issue a receipt directly. The local recorder is a
-clerk, not an authority. `authority_mode: local_consent_file` checks consistency,
-not identity: someone with the same file access and API keys can write a receipt
-or send outside this script. `recorded_by` is an unverified claim. The recorder
-reports `cli_tty` or `cli_non_tty`; external receipts use `external_file`.
-Do not infer permission from possession of keys, a plan or a previous review.
-
-The version 1 receipt contains `consent_id`, `status` (`approved` or `revoked`),
-`recorded_via`, `recorded_by`, UTC `approved_at`, `expires_at`, `revoked_at`
-(null until revoked), and the plan's `approval_digest`, `inputs` and `components`.
-The digest binds ordered providers, IDs, endpoints and exact request bodies,
-not keys or removed passages. `--plan-in` and `--consent` inherit the plan's
-options; automatic selection still checks the current panel and available keys.
-Use a fresh receipt for a new approval. `--ttl 30m` is the default (maximum
-`24h`). An unchanged approval can be reused with a fresh output folder within
-its lifetime, even after failure. Check billing before repeating a call.
-
-Withdraw with `node skills/essay-review/scripts/review.mjs --revoke-consent consent.json`
-or delete the receipt. The script checks the live file before each send and
-retry and checks for withdrawal again before saving. Time expiry alone does
-not discard completed replies. Withdrawal stops later sends and prevents
-publication when observed; it cannot recall bytes already sent. Parallel
-sends are not atomic. Output directories are owner-only (`0700`), files
-`0600`. A failed or truncated reviewer gets no Markdown file.
+Check billing before repeating a call. Output directories are owner-only
+(`0700`), files `0600`. A failed or truncated reviewer gets no Markdown file.
 
 ## Errors
 
@@ -238,22 +212,23 @@ sends are not atomic. Output directories are owner-only (`0700`), files
 | --- | --- |
 | `E_CLI_USAGE`, `E_MAX_CHARS`, `E_DRAFT_UNREADABLE` | Check `--help` and use a regular UTF-8 draft. |
 | `E_PRIVATE_MARKER_MALFORMED`, `E_DRAFT_EMPTY_AFTER_REDACTION` | Close the matching span or omit the whole passage; include public prose. |
-| `E_DRAFT_TOO_LONG`, `E_VENUE_TOO_LONG`, `E_CREDENTIAL_URL` | Shorten the copy or venue (500 characters), or remove the indicated URLs. |
-| `E_ROSTER_INVALID`, `E_MODELS_INVALID`, `E_MISSING_API_KEY` | Check the roster, model IDs and required key names. Re-plan. |
-| `E_CONSENT_REQUIRED`, `E_CONSENT_INVALID`, `E_CONSENT_RECORD_ARGS` | Obtain a valid receipt from the author or host. No interactive prompt is implied. |
-| `E_CONSENT_MISMATCH`, `E_CONSENT_DIGEST_MISMATCH`, `E_CONSENT_EXPIRED` | Show a new plan and obtain new confirmation. Never copy the changed digest yourself. |
-| `E_CONSENT_REVOKED`, `E_REVOKE_TARGET_READONLY`, `E_ARTIFACT` | Stop, check earlier sends, verify withdrawal with the issuer, and use fresh writable paths. |
+| `E_DRAFT_TOO_LONG`, `E_VENUE_TOO_LONG` | Shorten the copy or venue (500 characters). |
+| `E_ROSTER_INVALID`, `E_MODELS_INVALID`, `E_MISSING_API_KEY` | Check the roster, model IDs and required key names. |
 | `E_REDIRECT`, `E_DELIVERY_UNKNOWN`, `E_PROVIDER`, `E_RETRY_EXHAUSTED` | Inspect per-reviewer attempts and billing; do not automatically repeat a possibly paid call. |
 | `E_REFUSED`, `E_TRUNCATED` | Use only complete replies. Report the missing reviewer. |
 | `E_OUT_SYMLINK_OR_LOCKED`, `E_OUT_WRITE_FAILED`, `E_INTERNAL` | Preserve prior files. Recover available reviews from stdout. Reconcile calls before retrying. |
 
 ## Behavior changes
 
-Version 2 replaces unchecked CLI and `runReview` sends with live approval
-(`--consent` or `consentPath`). `--out` still defaults to `review`. Plan JSON
-now includes redacted preview and request hashes; validation failures including
-plan refusals exit 2 instead of 1. Network failures and ambiguous HTTP errors
-no longer trigger another paid call. Diagnostics are scrubbed and capped at
-300 characters, invalid or absent served IDs read `unknown`, and truncated
-responses are flagged rather than saved as reviews. These transport options
-do not change defaults for other skills.
+Version 3 sends when it is run: the approval file, its options (`--consent`,
+`--record-consent`, `--revoke-consent`, `--plan-in`, `--plan-out`), the warnings
+about words like "confidential" and the block on links with logins are gone.
+`--out` still defaults to `review`.
+
+Version 2 changed the results. Plan JSON includes a redacted preview, and
+validation failures including plan refusals exit 2 instead of 1. Network
+failures and ambiguous HTTP errors no longer trigger another paid call.
+Diagnostics are scrubbed and capped at 300 characters, invalid or absent
+served IDs read `unknown`, and truncated responses are flagged rather than
+saved as reviews. These transport options do not change defaults for other
+skills.

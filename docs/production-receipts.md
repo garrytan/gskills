@@ -79,6 +79,7 @@ node tools/check/run.mjs --only page-types
 
 # 4. Full repository static check suite and archived routing baseline recount
 node tools/check/run.mjs
+git sparse-checkout disable   # brings back bench/results/ if your copy leaves it out
 bun bench/recount.ts
 ```
 

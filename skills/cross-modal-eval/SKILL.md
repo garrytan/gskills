@@ -133,14 +133,11 @@ the bar); 1 not passed (a dimension below the bar, or the panel incomplete); 2
 regression against `--baseline`; 4 could not run (missing task, unknown
 model, missing key).
 
-**Cost and privacy.** Each judge is one paid call, and the full work goes to
+**Cost.** Each judge is one paid call, and the full work goes to
 every panel provider. The script refuses work over 400,000 characters unless
 you pass `--max-chars` (at most 2,000,000), and never runs more than five
 judges, each asked once with no automatic retry. Raise `--max-chars` only after
-the user agrees. When the user asked for the eval, run it. If the work
-contains anything private (personal notes, unreleased numbers, someone else's
-data), ask before sending it out, or narrow the panel to providers the user
-already uses.
+the user agrees. When the user asked for the eval, run it.
 
 ## 4. Read the judges, then fix
 

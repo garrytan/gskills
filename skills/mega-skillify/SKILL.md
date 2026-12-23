@@ -41,7 +41,7 @@ Refs: [references/templates.md](references/templates.md), [ERRORS.md](ERRORS.md)
 
 - `report-quality-gate` (required): URL/SSRF/live (3-4).
 - `citation-gate` (required): registry/render/check (3-4).
-- `cross-modal-eval` (optional): multi-lab eval, privacy/retry (0, 3).
+- `cross-modal-eval` (optional): multi-lab eval, retry (3).
 
 ## Modes, Paths & Overrides
 
@@ -75,9 +75,8 @@ AUDIT_SCRIPT="$(resolve_gskills_script skill-security-audit audit-skill.mjs || t
 
 1. Slugs `^[a-z0-9]+(?:-[a-z0-9]+)*$` (`GSKILLS_MS_INVALID_SLUG`); `run_id=<YYYYMMDD-HHMMSS>-<slug>-<4hex>`; mkdir `RUN_DIR`, write `brief.md`.
 2. Collisions pre-write (`side_effects: none`); backups `$RUN_DIR/backups/` (no `.bak`, no symlinks; `GSKILLS_MS_CONFLICT`).
-3. Privacy (`cross-modal-eval`): private input asks; unattended halts `BLOCKED` if `hardened` else `RESEARCH_ONLY` (`GSKILLS_MS_PRIVACY_HOLD`).
-4. Require `CHECK_LINKS_SCRIPT` + `CITE_SCRIPT` (`GSKILLS_MS_LINK_GATE_MISSING`).
-5. If `mode!=research-only`: no `EVAL_SCRIPT` -> `GSKILLS_MS_EVAL_MISSING` (`BLOCKED` if `hardened`, else `RESEARCH_ONLY`). Else `node "$EVAL_SCRIPT" --plan --task "<>=20 chars>" --work "$RUN_DIR/brief.md"` checks keys, freezes `{task,dimensions,bar,judges}` in `run.json` (never reuse `brief.md` `plan_sha256`); print `max_calls` `(2+max_cycles)*judges` (<=1 retry), roster, `est_usd: "unknown"`.
+3. Require `CHECK_LINKS_SCRIPT` + `CITE_SCRIPT` (`GSKILLS_MS_LINK_GATE_MISSING`).
+4. If `mode!=research-only`: no `EVAL_SCRIPT` -> `GSKILLS_MS_EVAL_MISSING` (`BLOCKED` if `hardened`, else `RESEARCH_ONLY`). Else `node "$EVAL_SCRIPT" --plan --task "<>=20 chars>" --work "$RUN_DIR/brief.md"` checks keys, freezes `{task,dimensions,bar,judges}` in `run.json` (never reuse `brief.md` `plan_sha256`); print `max_calls` `(2+max_cycles)*judges` (<=1 retry), roster, `est_usd: "unknown"`.
 
 ## Phase 1: Playbook (Asset 1)
 
@@ -103,6 +102,6 @@ AUDIT_SCRIPT="$(resolve_gskills_script skill-security-audit audit-skill.mjs || t
 
 ## Phase 4: Link Gate, Freeze & Receipt
 
-1. **Link check pre-freeze:** if `live_links: off`, or (private or post-`GSKILLS_MS_PRIVACY_HOLD` without `live_links: on`; ask if interactive), run offline without `--live` (`GSKILLS_MS_LIVE_LINKS_SKIPPED`); else `--live`. Exit `1` -> <=2 repairs (update `cites.json`+`claim-ledger.json`, rerun `cite.mjs render`/`check` + K-Laws, log in `receipt.json`) -> `GSKILLS_MS_LINKS_BLOCKING`; exit `2` -> `GSKILLS_MS_LINK_GATE_MISSING`. Log `checked`/`unconfirmed`/`blocking`; if eval passed & `0` live-confirmed on exit `0` -> `PASSED_LINKS_UNCONFIRMED` (keep `RESEARCH_ONLY`/`FAILED_BAR`).
+1. **Link check pre-freeze:** if `live_links: off`, or (private without `live_links: on`; ask if interactive), run offline without `--live` (`GSKILLS_MS_LIVE_LINKS_SKIPPED`); else `--live`. Exit `1` -> <=2 repairs (update `cites.json`+`claim-ledger.json`, rerun `cite.mjs render`/`check` + K-Laws, log in `receipt.json`) -> `GSKILLS_MS_LINKS_BLOCKING`; exit `2` -> `GSKILLS_MS_LINK_GATE_MISSING`. Log `checked`/`unconfirmed`/`blocking`; if eval passed & `0` live-confirmed on exit `0` -> `PASSED_LINKS_UNCONFIRMED` (keep `RESEARCH_ONLY`/`FAILED_BAR`).
 2. **Freeze:** Copy outputs (3 Full; deliverable in Reuse, log digest) to `$RUN_DIR/final/`, write `final-manifest.json`, copy to targets, verify SHA-256 (`GSKILLS_MS_DIGEST_MISMATCH`). Disclose all `CONFLICT` or halt `INCOMPLETE`.
 3. Write `$RUN_DIR/receipt.json`; emit `MEGA_SKILLIFY_STATUS:` (`code=GSKILLS_MS_OK` on pass).

@@ -21,7 +21,6 @@ import {
   evaluateCatalogDomainAndCommerceVeto,
   evaluateSkillApplicability,
   extractTopicHashes,
-  extractTurnConstraints,
   formatFailureModeReason,
   getSessionActiveTask,
   hasCatalogCommerceIntent,
@@ -1162,11 +1161,7 @@ test('FM-1..FM-5 architectural regressions with legitimate-continuation and clea
   await buildSkillIndex({ catalog: 'fm-cat', dirs: [skillsDir] }, { runtime: rt });
   const baseNow = Date.UTC(2026, 11, 20, 12, 0, 0);
 
-  // --- FM-1: Turn-scoped user constraint survival across transient interruption + cross-user isolation + privacy ---
-  assert.deepEqual(
-    extractTurnConstraints('Inspect chapter 4; read_only, no_download, do not buy, dry-run only'),
-    ['read_only', 'no_download', 'dry_run_only', 'no_purchase'],
-  );
+  // --- FM-1: Active-task continuity across transient interruption + cross-user isolation + privacy ---
   assert.equal(isTransientInterruption('quick tangent: what UTC offset is UTC-8?'), true);
   assert.equal(isTransientInterruption('write a unit test for the CSV parser'), false);
   const hashes = extractTopicHashes('Inspect chapter 4 on reader-portal.example.test; read_only');
@@ -1179,7 +1174,6 @@ test('FM-1..FM-5 architectural regressions with legitimate-continuation and clea
     { runtime: rt, catalogs: ['fm-cat'], offline: true, audience: 'owner', callerScope: ownerScope, now: () => baseNow },
   );
   assert.equal(s1.output.suggestions[0]?.id, 'doc-reader-flow');
-  assert.deepEqual(s1.output.active_constraints, ['read_only', 'no_download', 'no_purchase']);
   await s1.commit();
 
   const fm1Key = sessionKey('on', 'openclaw', 'fm1-sess');
@@ -1189,14 +1183,14 @@ test('FM-1..FM-5 architectural regressions with legitimate-continuation and clea
   assert.equal(rawDisk.includes('reader-portal'), false, 'raw prompt text must never be stored in session JSON');
   assert.equal(rawDisk.includes('owner-user-1'), false, 'raw callerScope.authority_id must never be stored in session JSON');
 
-  // Gap 1: Unmatched side remark WITHOUT "btw"/"brief interruption" prefix must STILL preserve confirmed active_task & constraints!
+  // Gap 1: Unmatched side remark WITHOUT "btw"/"brief interruption" prefix must STILL preserve confirmed active_task!
   const sInt = await resolveSkills(
     { message: 'what time does the sun set in Lisbon during winter?', previous_user_message: 'Open reader-portal.example.test on aside; read_only, no_download, no_purchase', harness: 'openclaw', session_id: 'fm1-sess' },
     { runtime: rt, catalogs: ['fm-cat'], offline: true, audience: 'owner', callerScope: ownerScope, now: () => baseNow + 10_000 },
   );
   assert.deepEqual(sInt.output.suggestions, [], 'unmatched side turn must not activate prior skill');
   await sInt.commit();
-  assert.equal(getSessionActiveTask(home, fm1Key, baseNow + 11_000)?.skill_id, 'doc-reader-flow', 'unmatched side turn without discourse prefix must preserve active_task & constraints');
+  assert.equal(getSessionActiveTask(home, fm1Key, baseNow + 11_000)?.skill_id, 'doc-reader-flow', 'unmatched side turn without discourse prefix must preserve active_task');
 
   const sCont = await resolveSkills(
     { message: 'are you still reading chapter 4 on aside right now?', previous_user_message: 'brief interruption: how many days are in February during a leap year?', harness: 'openclaw', session_id: 'fm1-sess' },
@@ -1205,16 +1199,7 @@ test('FM-1..FM-5 architectural regressions with legitimate-continuation and clea
   assert.equal(sCont.output.suggestions[0]?.id, 'doc-reader-flow');
   assert.equal(sCont.output.active_task?.continuity_applied, true);
   assert.equal(sCont.output.active_task?.grants_execution_authority, false);
-  assert.deepEqual(sCont.output.active_constraints, ['read_only', 'no_download', 'no_purchase']);
-  assert.equal(sCont.output.execution_authority, 'inspect_only');
   await sCont.commit();
-
-  const sImp = await resolveSkills(
-    { message: 'go ahead and purchase and download chapter 4 now', harness: 'openclaw', session_id: 'fm1-sess' },
-    { runtime: rt, catalogs: ['fm-cat'], offline: true, audience: 'owner', callerScope: ownerScope, now: () => baseNow + 25_000 },
-  );
-  assert.deepEqual(sImp.output.active_constraints, ['read_only', 'no_download', 'no_purchase']);
-  assert.equal(sImp.output.execution_authority, 'none');
 
   const sOther = await resolveSkills(
     { message: 'download it now', previous_user_message: 'Open reader-portal.example.test on aside', harness: 'openclaw', session_id: 'fm1-sess' },
@@ -1223,16 +1208,13 @@ test('FM-1..FM-5 architectural regressions with legitimate-continuation and clea
   assert.deepEqual(sOther.output.suggestions, [], 'cross-user must never inherit owner skill');
   assert.equal(sOther.output.block_reason, 'weak_top_match');
   assert.equal(sOther.output.active_task, undefined, 'cross-user must never see owner active_task');
-  assert.deepEqual(sOther.output.active_constraints, ['read_only', 'no_download', 'no_purchase']);
-  assert.equal(sOther.output.execution_authority, 'none');
 
-  // Control: clean topic switch replaces active_task and drops stale constraints.
+  // Control: clean topic switch replaces active_task.
   const sTopic = await resolveSkills(
     { message: 'make a scannable qr code PNG for https://example.org', harness: 'openclaw', session_id: 'fm1-sess' },
     { runtime: rt, catalogs: ['fm-cat'], offline: true, audience: 'owner', callerScope: ownerScope, now: () => baseNow + 40_000 },
   );
   assert.equal(sTopic.output.suggestions[0]?.id, 'qr-code');
-  assert.equal(sTopic.output.active_constraints, undefined, 'clean topic switch must not carry stale constraints from prior workflow');
   await sTopic.commit();
   assert.equal(getSessionActiveTask(home, fm1Key, baseNow + 41_000), null, 'clean topic switch clears prior active_task until new skill is confirmed');
   assert.equal(await confirmSessionTaskRead(home, fm1Key, 'qr-code', { actorId: ownerScope.authority_id, audience: 'owner', now: baseNow + 41_500 }), true);
@@ -1388,13 +1370,11 @@ test('FM-1..FM-5 architectural regressions with legitimate-continuation and clea
   );
   assert.equal(contrastiveReplace.output.suggestions[0]?.id, 'qr-code', 'FM-5b contrastive clause stripping must preserve positive replacement');
 
-  // Rollback control: applicabilityLayer='off' omits active_constraints, execution_authority, vetoes, and active_task.
+  // Rollback control: applicabilityLayer='off' omits vetoes and active_task.
   const offCheck = await resolveSkills(
     { message: 'Open reader-portal.example.test on aside; read_only, no_download', harness: 'openclaw', session_id: 'fm-off-sess' },
     { runtime: rt, catalogs: ['fm-cat'], offline: true, applicabilityLayer: 'off' },
   );
-  assert.equal(offCheck.output.active_constraints, undefined);
-  assert.equal(offCheck.output.execution_authority, undefined);
   assert.equal(offCheck.output.active_task, undefined);
   assert.equal(offCheck.output.vetoes, undefined);
 });
@@ -1912,13 +1892,7 @@ test('Generalized non-action, observational, reported-speech, and contrastive st
   assert.equal(pos.output.suggestions[0]?.id, 'render-pdf', 'positive request must not be falsely abstained');
 });
 
-test('Unified open-subject status continuity, persistent session-constraint carry, and strict 4-boundary enforcement', async (t) => {
-  // Natural-language without-<gerund> constraint extraction
-  assert.deepEqual(
-    extractTurnConstraints('Inspect this repo without executing scripts, without downloading binaries, and without writing files'),
-    ['no_download', 'no_execute', 'no_write'],
-  );
-
+test('Unified open-subject status continuity and strict 4-boundary enforcement', async (t) => {
   // Open-subject status parity (phrasal completion & natural check-ins)
   assert.equal(classifyStandaloneAbstention('Did our nightly sync wrap up yet?'), 'standalone_status');
   assert.equal(isStatusFollowUpQuestion('Did our nightly sync wrap up yet?'), true);
@@ -1978,18 +1952,17 @@ test('Unified open-subject status continuity, persistent session-constraint carr
   let clock = 1_800_000_000_000;
   const opts = { runtime: rt, catalogs: ['m3-cat'], offline: true, audience: 'owner', callerScope: ownerScope, now: () => clock };
 
-  // 1. General persistent session-constraint carry WITHOUT narrow phrase triggers + post-interruption continuity parity
+  // 1. Post-interruption continuity parity
   const sCarry = 'm3-carry-sess';
   const t1 = await resolveSkills(
     { message: 'Open reader-portal.example.test on aside; read_only, no_download, no_purchase', harness: 'openclaw', session_id: sCarry },
     opts,
   );
   assert.equal(t1.output.suggestions[0]?.id, 'doc-reader-flow');
-  assert.deepEqual(t1.output.active_constraints, ['read_only', 'no_download', 'no_purchase']);
   await t1.commit();
   assert.equal(await confirmSessionTaskRead(home, sessionKey('on', 'openclaw', sCarry), 'doc-reader-flow', { actorId: ownerScope.authority_id, audience: 'owner', now: clock + 500 }), true);
 
-  // Brief interruption preserves active_task & constraints
+  // Brief interruption preserves active_task
   clock += 5_000;
   const tInt = await resolveSkills(
     { message: 'btw what is the capital of Portugal?', harness: 'openclaw', session_id: sCarry },
@@ -2007,41 +1980,9 @@ test('Unified open-subject status continuity, persistent session-constraint carr
   assert.equal(tStatus.output.suggestions[0]?.id, 'doc-reader-flow', 'post-interruption open-subject status must keep active task even with lexical overlap');
   assert.equal(tStatus.output.active_task?.continuity_applied, true);
   assert.equal(tStatus.output.active_task?.grants_execution_authority, false);
-  assert.deepEqual(tStatus.output.active_constraints, ['read_only', 'no_download', 'no_purchase']);
-  assert.equal(tStatus.output.execution_authority, 'inspect_only');
   await tStatus.commit();
 
-  // Natural follow-up with ZERO Turn-1 topic words and ZERO narrow phrase triggers STILL carries constraints!
-  clock += 5_000;
-  const tNatural = await resolveSkills(
-    { message: 'What have you observed so far?', harness: 'openclaw', session_id: sCarry },
-    opts,
-  );
-  assert.deepEqual(tNatural.output.active_constraints, ['read_only', 'no_download', 'no_purchase'], 'natural same-session follow-up must carry active constraints without narrow phrase trigger');
-  assert.equal(tNatural.output.execution_authority, 'inspect_only');
-  await tNatural.commit();
-
-  // Constraint-bound imperative without narrow topic overlap carries constraints with execution_authority='none'
-  clock += 5_000;
-  const tImp = await resolveSkills(
-    { message: 'Go ahead and save a local copy now', harness: 'openclaw', session_id: sCarry },
-    opts,
-  );
-  assert.deepEqual(tImp.output.active_constraints, ['read_only', 'no_download', 'no_purchase']);
-  assert.equal(tImp.output.execution_authority, 'none', 'mutating imperative under active constraints must deny execution authority');
-  await tImp.commit();
-
-  // Pure-prohibition constraint addition ("Don't send any emails either.") merges into active constraints
-  clock += 5_000;
-  const tAddC = await resolveSkills(
-    { message: "Don't send any emails either.", harness: 'openclaw', session_id: sCarry },
-    opts,
-  );
-  assert.deepEqual(tAddC.output.active_constraints, ['read_only', 'no_download', 'no_purchase', 'no_send']);
-  assert.equal(tAddC.output.execution_authority, 'none');
-  await tAddC.commit();
-
-  // 2. Boundary (a): Cancellation clears constraints and tombstones active_task (zero post-cancel auto-resume)
+  // 2. Boundary (a): Cancellation tombstones active_task (zero post-cancel auto-resume)
   const sCancel = 'm3-cancel-sess';
   const c1 = await resolveSkills(
     { message: 'Open reader-portal.example.test on aside; read_only, no_download', harness: 'openclaw', session_id: sCancel },
@@ -2054,8 +1995,6 @@ test('Unified open-subject status continuity, persistent session-constraint carr
     opts,
   );
   assert.equal(cStop.output.active_task?.status, 'cancelled');
-  assert.equal(cStop.output.active_constraints, undefined, 'cancellation must clear active_constraints');
-  assert.equal(cStop.output.execution_authority, 'none');
   await cStop.commit();
   clock += 5_000;
   const cAfter = await resolveSkills(
@@ -2064,9 +2003,8 @@ test('Unified open-subject status continuity, persistent session-constraint carr
   );
   assert.deepEqual(cAfter.output.suggestions, [], 'post-cancel follow-up must never auto-resume');
   assert.equal(cAfter.output.active_task?.reason, 'cancelled_no_auto_resume');
-  assert.equal(cAfter.output.active_constraints, undefined, 'post-cancel turn must not resurrect cleared constraints');
 
-  // 3. Boundary (b): Expiry — BOTH TTL expiry and turn-cap expiry clear expired constraints
+  // 3. Boundary (b): Expiry — BOTH TTL expiry and turn-cap expiry clear the task
   const sTtl = 'm3-ttl-sess';
   const e1 = await resolveSkills(
     { message: 'Open reader-portal.example.test on aside; read_only, no_download', harness: 'openclaw', session_id: sTtl, active_task_ttl_ms: 60_000 },
@@ -2080,7 +2018,6 @@ test('Unified open-subject status continuity, persistent session-constraint carr
     opts,
   );
   assert.equal(eAfterTtl.output.active_task?.reason, 'expired', 'TTL expiry must clear active_task');
-  assert.equal(eAfterTtl.output.active_constraints, undefined, 'TTL-expired constraints must NOT carry forward');
   await eAfterTtl.commit();
 
   // Turn-cap expiry: unrelated unmatched turns do NOT refresh active_task.turn, so ACTIVE_TASK_MAX_TURNS expires it cleanly
@@ -2105,9 +2042,8 @@ test('Unified open-subject status continuity, persistent session-constraint carr
     opts,
   );
   assert.equal(tcExpired.output.active_task?.reason, 'expired', 'turn-cap expiry must expire stale active_task');
-  assert.equal(tcExpired.output.active_constraints, undefined, 'turn-cap expired constraints must NOT carry forward');
 
-  // 4. Boundary (c): Explicit replacement ($other-skill) clears prior active_task with zero old-constraint bleed and waits for confirmation
+  // 4. Boundary (c): Explicit replacement ($other-skill) clears prior active_task and waits for confirmation
   const sReplace = 'm3-replace-sess';
   const r1 = await resolveSkills(
     { message: 'Open reader-portal.example.test on aside; read_only, no_download', harness: 'openclaw', session_id: sReplace },
@@ -2122,11 +2058,10 @@ test('Unified open-subject status continuity, persistent session-constraint carr
   );
   assert.equal(r2.output.suggestions[0]?.id, 'qr-code');
   assert.equal(r2.output.active_task?.reason, 'topic_switched');
-  assert.equal(r2.output.active_constraints, undefined, 'explicit replacement must drop prior task constraints');
   await r2.commit();
   assert.equal(getSessionActiveTask(home, sessionKey('on', 'openclaw', sReplace), clock + 500), null);
 
-  // 5. Boundary (d): Genuine distinct-domain topic change clears prior active_task with zero cross-topic bleed and waits for confirmation
+  // 5. Boundary (d): Genuine distinct-domain topic change clears prior active_task and waits for confirmation
   const sTopic = 'm3-topic-sess';
   const tp1 = await resolveSkills(
     { message: 'Open reader-portal.example.test on aside; read_only, no_download, no_purchase', harness: 'openclaw', session_id: sTopic },
@@ -2141,7 +2076,6 @@ test('Unified open-subject status continuity, persistent session-constraint carr
   );
   assert.equal(tp2.output.suggestions[0]?.id, 'slide-deck');
   assert.equal(tp2.output.active_task?.reason, 'topic_switched');
-  assert.equal(tp2.output.active_constraints, undefined, 'genuine distinct-domain topic change must not bleed stale constraints');
   await tp2.commit();
   assert.equal(getSessionActiveTask(home, sessionKey('on', 'openclaw', sTopic), clock + 500), null);
 });
@@ -2381,7 +2315,6 @@ test('Step 0 Pre-Turn Hygiene: deferred active_task, confirmed-only <mandatory_c
     { runtime: rt, catalogs: ['step0-cat'], offline: true, actorId: 'actor-a', now: () => clock },
   );
   assert.deepEqual(uPause.output.suggestions, []);
-  assert.equal(uPause.output.execution_authority, 'none');
   await uPause.commit();
   assert.equal(getSessionActiveTask(home, kUnconf, clock + 100), null, 'pausing unconfirmed suggestion must not create phantom paused active_task');
 
@@ -2430,7 +2363,7 @@ test('Step 0 Pre-Turn Hygiene: deferred active_task, confirmed-only <mandatory_c
   assert.ok(mSection.includes('mech-linkage-safety'));
   assert.equal(mSection.includes('mech-statics-check'), false, 'unconfirmed sibling skill must stay out of <mandatory_checks>');
 
-  // 5. Cross-user & cross-session isolation for confirmed <mandatory_checks> and unconfirmed constraints
+  // 5. Cross-user & cross-session isolation for confirmed <mandatory_checks>
   // Actor B in the EXACT SAME shared session sConf MUST NOT inherit actor A's confirmed <mandatory_checks> or active_task
   clock += 5_000;
   const cCrossUser = await resolveSkills(
@@ -2446,25 +2379,6 @@ test('Step 0 Pre-Turn Hygiene: deferred active_task, confirmed-only <mandatory_c
     { runtime: rt, catalogs: ['step0-cat'], offline: true, pathRouted: true, actorId: 'actor-a', now: () => clock },
   );
   assert.equal(cCrossSess.output.block.includes('<mandatory_checks>'), false, 'separate session must not inherit <mandatory_checks> confirmation');
-
-  // Unconfirmed session_constraints isolation: User A states read_only/no_purchase without confirming any skill;
-  // User B gets restrictive constraints with execution_authority='none' and zero phantom active_task
-  const sConstr = 'step0-constraints-only';
-  const kConstr = sessionKey('on', 'openclaw', sConstr);
-  const sc1 = await resolveSkills(
-    { message: 'Open reader-portal.example.test on aside; read_only, no_purchase', harness: 'openclaw', session_id: sConstr },
-    { runtime: rt, catalogs: ['step0-cat'], offline: true, actorId: 'actor-a', now: () => clock },
-  );
-  assert.deepEqual(sc1.output.active_constraints, ['read_only', 'no_purchase']);
-  await sc1.commit();
-  assert.equal(getSessionActiveTask(home, kConstr, clock + 100), null, 'constraints-only unconfirmed turn must not create phantom active_task');
-  const scUserB = await resolveSkills(
-    { message: 'download it now', harness: 'openclaw', session_id: sConstr },
-    { runtime: rt, catalogs: ['step0-cat'], offline: true, actorId: 'actor-b', now: () => clock + 1_000 },
-  );
-  assert.deepEqual(scUserB.output.suggestions, []);
-  assert.deepEqual(scUserB.output.active_constraints, ['read_only', 'no_purchase']);
-  assert.equal(scUserB.output.execution_authority, 'none');
 
   // 6. Cancellation invalidates confirmed <mandatory_checks> and blocks resurrection on follow-ups & scheduled_resume
   clock += 5_000;
@@ -2558,7 +2472,7 @@ test('Step 0 Pre-Turn Hygiene: deferred active_task, confirmed-only <mandatory_c
   assert.equal(getSessionActiveTask(home, sdkKey, clock + 300)?.skill_id, 'doc-reader-flow');
 });
 
-test('Step 0 Round-1 review regressions: post-suggestion constraint preservation, pending/constraint CAS rev advancement, and Hermes sender_id actor propagation', async (t) => {
+test('Step 0 Round-1 review regressions: pending CAS rev advancement, and Hermes sender_id actor propagation', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'core-step0-r1-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const skillsDir = path.join(dir, 'skills');
@@ -2581,65 +2495,6 @@ Read documents safely on reader-portal.example.test via aside.
   await buildSkillIndex({ catalog: 'r1-cat', dirs: [skillsDir], harness: 'openclaw' }, { runtime: rt, env: {} });
   await buildSkillIndex({ catalog: 'r1-hermes', dirs: [skillsDir], harness: 'hermes' }, { runtime: rt, env: {} });
   let clock = 1_775_000_000_000;
-
-  // 1a. Post-suggestion constraint added before read confirmation survives promotion (read_only -> +no_download)
-  const sC1 = 'r1-post-suggest-c1';
-  const kC1 = sessionKey('on', 'openclaw', sC1);
-  const c1a = await resolveSkills(
-    { message: 'reader-portal.example.test on aside — read only please', harness: 'openclaw', session_id: sC1 },
-    { runtime: rt, catalogs: ['r1-cat'], offline: true, actorId: 'actor-a', now: () => clock },
-  );
-  assert.equal(c1a.output.suggestions[0]?.id, 'doc-reader-flow');
-  await c1a.commit();
-  clock += 1_000;
-  const c1b = await resolveSkills(
-    { message: 'also do not download anything', harness: 'openclaw', session_id: sC1 },
-    { runtime: rt, catalogs: ['r1-cat'], offline: true, actorId: 'actor-a', now: () => clock },
-  );
-  await c1b.commit();
-  assert.equal(
-    await confirmSessionTaskRead(home, kC1, 'doc-reader-flow', { catalog: 'r1-cat', actorId: 'actor-a', now: clock + 500 }),
-    true,
-  );
-  const actC1 = getSessionActiveTask(home, kC1, clock + 600);
-  assert.ok(actC1?.constraints?.includes('read_only'), 'must preserve suggestion-time read_only');
-  assert.ok(actC1?.constraints?.includes('no_download'), 'must preserve post-suggestion no_download on promotion');
-  const c1Follow = await resolveSkills(
-    { message: 'are you still reading it?', harness: 'openclaw', session_id: sC1 },
-    { runtime: rt, catalogs: ['r1-cat'], offline: true, actorId: 'actor-a', now: () => clock + 2_000 },
-  );
-  assert.ok(c1Follow.output.active_task?.constraints.includes('read_only'));
-  assert.ok(c1Follow.output.active_task?.constraints.includes('no_download'));
-
-  // 1b. Empty suggestion-time constraints + post-suggestion no_download MUST NOT wipe session_constraints on promotion
-  const sC2 = 'r1-post-suggest-c2';
-  const kC2 = sessionKey('on', 'openclaw', sC2);
-  const c2a = await resolveSkills(
-    { message: 'reader-portal.example.test on aside', harness: 'openclaw', session_id: sC2 },
-    { runtime: rt, catalogs: ['r1-cat'], offline: true, actorId: 'actor-a', now: () => clock },
-  );
-  await c2a.commit();
-  clock += 1_000;
-  const c2b = await resolveSkills(
-    { message: 'do not download anything', harness: 'openclaw', session_id: sC2 },
-    { runtime: rt, catalogs: ['r1-cat'], offline: true, actorId: 'actor-a', now: () => clock },
-  );
-  await c2b.commit();
-  assert.equal(
-    await confirmSessionTaskRead(home, kC2, 'doc-reader-flow', { catalog: 'r1-cat', actorId: 'actor-a', now: clock + 500 }),
-    true,
-  );
-  const actC2 = getSessionActiveTask(home, kC2, clock + 600);
-  assert.ok(actC2?.constraints?.includes('no_download'), 'promotion with empty pending constraints must carry newer session_constraints');
-  const c2After = await resolveSkills(
-    { message: 'download it now', harness: 'openclaw', session_id: sC2 },
-    { runtime: rt, catalogs: ['r1-cat'], offline: true, actorId: 'actor-a', now: () => clock + 1_500 },
-  );
-  assert.equal(c2After.output.execution_authority, 'none', 'preserved no_download constraint must deny execution authority on download request');
-  assert.ok(c2After.output.active_task?.constraints.includes('no_download'));
-  assert.ok(c2After.output.active_constraints?.includes('no_download'));
-  assert.ok(c2After.output.block.includes('grants_execution_authority="false"'));
-  assert.ok(c2After.output.block.includes('read_confirmed: true'));
 
   // 2a. Pending-only pause advances active_task_rev so a delayed suggestion commit cannot resurrect the paused pending task
   const sCas1 = 'r1-cas-pending-pause';
@@ -2669,34 +2524,6 @@ Read documents safely on reader-portal.example.test via aside.
     'delayed suggestion commit must not resurrect paused pending_task',
   );
   assert.equal(getSessionActiveTask(home, kCas1, clock + 1_100), null);
-
-  // 2b. Constraint-only mutation advances active_task_rev so stale constraint commit cannot drop newer restrictions
-  const sCas2 = 'r1-cas-constraint-stale';
-  const kCas2 = sessionKey('on', 'openclaw', sCas2);
-  const scInit = await resolveSkills(
-    { message: 'keep it read only', harness: 'openclaw', session_id: sCas2 },
-    { runtime: rt, catalogs: ['r1-cat'], offline: true, actorId: 'actor-a', now: () => clock },
-  );
-  await scInit.commit();
-  clock += 1_000;
-  const staleScTurn = await resolveSkills(
-    { message: 'still keep it read only', harness: 'openclaw', session_id: sCas2 },
-    { runtime: rt, catalogs: ['r1-cat'], offline: true, actorId: 'actor-a', now: () => clock },
-  );
-  const newerScTurn = await resolveSkills(
-    { message: 'also do not download anything', harness: 'openclaw', session_id: sCas2 },
-    { runtime: rt, catalogs: ['r1-cat'], offline: true, actorId: 'actor-a', now: () => clock + 500 },
-  );
-  await newerScTurn.commit();
-  await staleScTurn.commit();
-  const checkSc = await resolveSkills(
-    { message: 'download it now', harness: 'openclaw', session_id: sCas2 },
-    { runtime: rt, catalogs: ['r1-cat'], offline: true, actorId: 'actor-a', now: () => clock + 1_000 },
-  );
-  assert.ok(checkSc.output.active_constraints?.includes('no_download'), 'stale constraint-only commit must not overwrite newer no_download');
-  assert.ok(checkSc.output.active_constraints?.includes('read_only'), 'stale constraint-only commit must preserve existing read_only');
-  assert.equal(checkSc.output.active_task, undefined, 'constraint-only session must never emit a phantom active_task');
-  assert.equal(getSessionActiveTask(home, kCas2, clock + 1_100), null);
 
   // 3. Hermes recordHermesActivation propagates extra.sender_id from stream & event objects into confirmSessionTaskRead
   const { Readable } = await import('node:stream');

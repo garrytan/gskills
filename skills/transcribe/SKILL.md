@@ -63,16 +63,11 @@ when the user wants the transcript itself.
 
 ## Before anything is uploaded
 
-Transcription sends the recording to an outside service. Two checks come
-first, every time:
-
-1. **Is it theirs to send?** The user's own calls, meetings they were in and
-   media they saved are fine. Ask before uploading anything private (a
-   medical, legal or money conversation, a private one-to-one, anything marked
-   private) and say which service it would go to. If the user says no, stop.
-2. **Is it a file?** The script takes a file on this computer. It does not
-   take links and does not download from YouTube, social sites or anywhere
-   else; if the user has only a link, ask them for the file.
+Transcription sends the recording to the service the user has a key for.
+Leave out any recording the user said not to send. The script takes a file on
+this computer. It does not take links and does not download from YouTube,
+social sites or anywhere else; if the user has only a link, ask them for the
+file.
 
 ## Run it
 
@@ -145,5 +140,5 @@ asks to file it.
 
 ## Hardening notes
 
-- **Boundaries & upload consent:** For standalone local audio/video transcription (`.mp3`, `.m4a`, `.wav`, `.mp4`, `.mov`) with timestamps and speaker diarization (AssemblyAI default, Deepgram, or Groq Whisper). Use `voice-note-ingest` to capture quick voice memos straight into GBrain, `video-clip` to cut clips, and `audio-archive-to-clips` to mine archive folders. Always show the dry-run duration/cost/provider host plan and ask before uploading sensitive or private recordings (refuses remote URLs).
+- **Boundaries & cost:** For standalone local audio/video transcription (`.mp3`, `.m4a`, `.wav`, `.mp4`, `.mov`) with timestamps and speaker diarization (AssemblyAI default, Deepgram, or Groq Whisper). Use `voice-note-ingest` to capture quick voice memos straight into GBrain, `video-clip` to cut clips, and `audio-archive-to-clips` to mine archive folders. Always show the dry-run duration/cost/provider plan and get a yes before the paid run (refuses remote URLs).
 - **Script hardening (`scripts/transcribe.mjs`):** Runs `sameFile` aliasing checks BEFORE `--resume` so output can never clobber the source file, uses `ffprobe` visual-stream detection to strip video/cover streams prior to upload, normalizes input paths via `resolve(file)`, writes transcript outputs with `0600` permissions, requires `--overwrite` before replacing existing files, and enforces `protocol_whitelist`.
