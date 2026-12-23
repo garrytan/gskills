@@ -119,8 +119,7 @@ export type ApplicabilityVetoReason =
   | 'user_skip_checks'
   | 'commerce_intent'
   | 'domain_incoherent'
-  | 'non_action_framing'
-  | 'structural_weak_support';
+  | 'non_action_framing';
 
 export interface ApplicabilityVeto {
   id: string;
@@ -964,7 +963,6 @@ export interface ApplicabilityEnvSlice {
   [key: string]: string | undefined;
   GSKILLS_APPLICABILITY_LAYER?: string;
   GBRAIN_APPLICABILITY_LAYER?: string;
-  GSKILLS_STRUCTURAL_DISAMBIGUATOR?: string;
 }
 
 /**
@@ -980,14 +978,10 @@ export function pickApplicabilityEnv(env?: NodeJS.ProcessEnv): ApplicabilityEnvS
   const gbrain = typeof env.GBRAIN_APPLICABILITY_LAYER === 'string' && env.GBRAIN_APPLICABILITY_LAYER.trim() !== ''
     ? env.GBRAIN_APPLICABILITY_LAYER.trim().slice(0, 32)
     : undefined;
-  const structDisamb = typeof env.GSKILLS_STRUCTURAL_DISAMBIGUATOR === 'string' && env.GSKILLS_STRUCTURAL_DISAMBIGUATOR.trim() !== ''
-    ? env.GSKILLS_STRUCTURAL_DISAMBIGUATOR.trim().slice(0, 32)
-    : undefined;
-  if (gskills === undefined && gbrain === undefined && structDisamb === undefined) return undefined;
+  if (gskills === undefined && gbrain === undefined) return undefined;
   return {
     ...(gskills !== undefined ? { GSKILLS_APPLICABILITY_LAYER: gskills } : {}),
     ...(gbrain !== undefined ? { GBRAIN_APPLICABILITY_LAYER: gbrain } : {}),
-    ...(structDisamb !== undefined ? { GSKILLS_STRUCTURAL_DISAMBIGUATOR: structDisamb } : {}),
   };
 }
 
