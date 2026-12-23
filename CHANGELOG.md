@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- On a Claude Code older than 2.1.292, the installer now stops before it changes anything and tells you to run `claude update`. It used to stop part way with `GSKILLS_PLUGIN_INSTALL_FAILED`.
+
+- The installer now says before it changes anything, and in `--dry-run`, that Claude Code and Codex will ask you before tools that send, spend, delete or publish, and that runs with nobody to answer refuse those calls. It used to say so only after installing.
+
 - An update that is stopped part way can be finished by running `gskills sync` again. It used to fail until you ran `install.mjs --resume` or `gskills rollback`.
 
 - If you change skills or settings while an update is running, or after one stopped part way, gskills now copies them before it finishes that update, rolls it back or goes over them with `gskills rollback --force`. The copies go to a `gskills-kept-` folder in your home folder, and it prints where. If it can't make a copy, it stops before it replaces that file.

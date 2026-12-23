@@ -57,6 +57,7 @@ Every install writes a journal to `~/.gskills/install-journal.json` before it ch
 | GSKILLS_BUN_MISSING | 1 | none | 3 |
 | GSKILLS_GBRAIN_MISSING | 1 | none | 3 |
 | GSKILLS_GBRAIN_TOO_OLD | 1 | none | 3 |
+| GSKILLS_CLAUDE_TOO_OLD | 1 | none | 3 |
 | GSKILLS_GBRAIN_RUNTIME_ERROR | 1 | none | 3 |
 | GSKILLS_HARNESS_NOT_FOUND | 1 | none | 3 |
 | GSKILLS_OPENCLAW_NOT_FOUND | 1 | none | 3 |
@@ -245,6 +246,10 @@ Standalone installs do not need GBrain. Linking, using an older release without 
 ## gskills_gbrain_too_old
 
 The installed GBrain is older than `requires.gbrain.version` in `gskills.json`. Upgrade with `bun install -g github:garrytan/gbrain#stable`.
+
+## gskills_claude_too_old
+
+gskills installs its Claude Code plugin with `claude plugin install --marketplace`, which Claude Code has had since 2.1.292. The installer checks the version before it changes anything. Fix: run `claude update`, then run the installer again. To leave Claude Code as it is, install for your other harnesses with `--skip-harness claude-code`, or use `--resolver-only`, which needs no plugin.
 
 ## gskills_harness_not_found
 
