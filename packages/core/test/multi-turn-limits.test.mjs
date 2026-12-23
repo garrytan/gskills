@@ -14,6 +14,8 @@ import {
   resolveSkills,
   sessionKey,
 } from '../dist/resolver/index.js';
+import { runSkillResolverLane } from '../dist/resolver/hook-lane.js';
+import { loadSession } from '../dist/resolver/session.js';
 import { __setPickerTransportForTests } from '@gskills/core/testing';
 
 function makeRuntime(home, extra = {}) {
@@ -822,4 +824,73 @@ test('multi-turn limits: UTF-16 emoji masking, long messages, markdown/passive/O
   await turn('conv-shipping-topic', "Fix the shipping label sheet; don't deploy it.");
   const ship2 = await turn('conv-shipping-topic', 'Generate a qr code png for the shipping page');
   assert.deepEqual(ship2.active_constraints, ['no_deploy']);
+});
+
+test('multi-turn limits: Hermes hook-lane blocks unidentified chat lifts while allowing local CLI lifts', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gskills-hermes-rt12-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const skillsDir = path.join(root, 'skills');
+  const home = path.join(root, 'home');
+  fs.mkdirSync(home, { recursive: true });
+  writeSkill(
+    skillsDir,
+    'invoice-audit',
+    `---
+name: invoice-audit
+description: Audit vendor invoice spreadsheets and billing workbook anomalies.
+triggers:
+  - audit vendor invoice spreadsheet
+---
+# Invoice Audit
+Audit vendor invoice spreadsheets.
+`,
+  );
+  const hermesRt = makeRuntime(home, {
+    paths: {
+      stateRoot: home,
+      configFile: path.join(home, 'config.json'),
+      claudeUserSkillsDir: path.join(root, 'claude-skills'),
+      codexUserSkillsDir: path.join(root, 'codex-skills'),
+    },
+  });
+  await buildSkillIndex({ catalog: 'hermes-user', harness: 'hermes', dirs: [skillsDir] }, { runtime: hermesRt, env: {} });
+  fs.writeFileSync(
+    hermesRt.paths.configFile,
+    JSON.stringify({ skills: { resolver: { enabled: true, harnesses: ['hermes'] } } }),
+  );
+  const laneEnv = { ...process.env, GBRAIN_TEST_SKILL_LANE_START_MS: '5000' };
+  const runHermes = async (sessionId, prompt, extra = {}) => {
+    await runSkillResolverLane('user-prompt', 'hermes', {
+      runtime: hermesRt,
+      offline: true,
+      deadlineMs: 5_000,
+      env: laneEnv,
+      event: { prompt, sessionId, senderId: extra.senderId ?? '', ...(extra.platform !== undefined ? { platform: extra.platform } : {}), cwd: root },
+      write: async () => {},
+      exit: () => {},
+    });
+    return loadSession(home, sessionKey('on', 'hermes', sessionId));
+  };
+
+  // Telegram chat turn with blank senderId and no owner_sender_ids MUST NOT lift or clear stored limits.
+  let st = await runHermes('hermes-tg-blank', "Draft the memo; don't send anything.", { platform: 'telegram', senderId: '' });
+  assert.deepEqual(st.session_constraints?.constraints, ['no_send']);
+  st = await runHermes('hermes-tg-blank', 'Lift all limits.', { platform: 'telegram', senderId: '' });
+  assert.deepEqual(st.session_constraints?.constraints, ['no_send']);
+  st = await runHermes('hermes-tg-blank', 'New task: brainstorm lunch ideas.', { platform: 'telegram', senderId: '' });
+  assert.deepEqual(st.session_constraints?.constraints, ['no_send']);
+  st = await runHermes('hermes-tg-blank', 'Now send the memo.', { platform: 'telegram', senderId: '' });
+  assert.deepEqual(st.session_constraints?.constraints, ['no_send']);
+
+  // Missing platform with blank senderId also fails closed.
+  st = await runHermes('hermes-no-plat-blank', "Draft the memo; don't send anything.", { senderId: '' });
+  assert.deepEqual(st.session_constraints?.constraints, ['no_send']);
+  st = await runHermes('hermes-no-plat-blank', 'Lift all limits.', { senderId: '' });
+  assert.deepEqual(st.session_constraints?.constraints, ['no_send']);
+
+  // Single-user local CLI with blank senderId CAN still lift its own limits.
+  st = await runHermes('hermes-cli-blank', "Draft the memo; don't send anything.", { platform: 'cli', senderId: '' });
+  assert.deepEqual(st.session_constraints?.constraints, ['no_send']);
+  st = await runHermes('hermes-cli-blank', 'Lift all limits.', { platform: 'cli', senderId: '' });
+  assert.equal(st.session_constraints, undefined);
 });

@@ -526,7 +526,12 @@ async function laneTurn(event: 'user-prompt' | 'session-start', harness: LaneHar
   const turnActorId = (typeof io.actorId === 'string' && io.actorId.trim())
     ? io.actorId.trim()
     : (typeof hookEvent.senderId === 'string' && hookEvent.senderId.trim() ? hookEvent.senderId.trim() : undefined);
-  const posted = await askWorker(worker, { input: { message: prompt, harness, ...turnSettings, ...(sessionId ? { session_id: sessionId } : {}), ...(reset ? { reset_session: true } : {}) }, runtime: io.runtime, catalogs, deadlineMs: Math.max(1, turnLeft() - COMMIT_RESERVE_MS), router, ...(offline ? { offline: true } : {}), ...(io.audience ? { audience: io.audience } : {}), ...(turnActorId ? { actorId: turnActorId } : {}), callerScope: turnCallerScope, ...(turnSettings.exclude?.length ? { preloaded: turnSettings.exclude } : {}), ...(disabledClaudePlugins.length ? { disabledClaudePlugins } : {}), ...(bookSurfacing?.enabled ? { bookSurfacing } : {}), ...(applicabilityEnv ? { applicabilityEnv } : {}), allowOptInHint });
+  const hePlatform = typeof (hookEvent as ParsedLaneEvent).platform === 'string'
+    ? (hookEvent as ParsedLaneEvent).platform!.trim().toLowerCase()
+    : '';
+  // Hermes non-CLI / unknown-platform turns without a senderId cannot distinguish speakers in shared chats.
+  const disallowUnidentifiedConstraintLift = Boolean(harness === 'hermes' && !turnActorId && hePlatform !== 'cli');
+  const posted = await askWorker(worker, { input: { message: prompt, harness, ...turnSettings, ...(sessionId ? { session_id: sessionId } : {}), ...(reset ? { reset_session: true } : {}) }, runtime: io.runtime, catalogs, deadlineMs: Math.max(1, turnLeft() - COMMIT_RESERVE_MS), router, ...(offline ? { offline: true } : {}), ...(io.audience ? { audience: io.audience } : {}), ...(turnActorId ? { actorId: turnActorId } : {}), ...(disallowUnidentifiedConstraintLift ? { disallowUnidentifiedConstraintLift: true } : {}), callerScope: turnCallerScope, ...(turnSettings.exclude?.length ? { preloaded: turnSettings.exclude } : {}), ...(disabledClaudePlugins.length ? { disabledClaudePlugins } : {}), ...(bookSurfacing?.enabled ? { bookSurfacing } : {}), ...(applicabilityEnv ? { applicabilityEnv } : {}), allowOptInHint });
   if (posted.error || !posted.output) return { outcome: 'error', code: posted.error?.code ?? 'skill_resolver_internal', catalogs };
   const out = posted.output;
   if ((out.meta.index_stale || out.error?.code === 'skill_index_incompatible') && settings.autoRebuild && io.adapters?.spawn) {

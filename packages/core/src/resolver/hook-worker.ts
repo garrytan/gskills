@@ -26,6 +26,7 @@ export interface LaneWorkerTurn {
   applicabilityEnv?: ApplicabilityEnvSlice;
   allowOptInHint?: boolean;
   actorId?: string;
+  disallowUnidentifiedConstraintLift?: boolean;
 }
 export interface LaneWorkerPins { pins: unknown; harness: LaneHarness; runtime: HostRuntimeData; disabledClaudePlugins?: readonly string[]; callerScope?: CallerScope }
 export interface HookWorkerOptions { bookIndexSurfacing?: boolean }
@@ -76,6 +77,7 @@ export async function startHookWorker(adapters: HostAdapters = {}, opts: HookWor
         ...(message.applicabilityEnv ? { env: { ...process.env, ...message.applicabilityEnv } } : {}),
         ...(message.allowOptInHint !== undefined ? { allowOptInHint: message.allowOptInHint } : {}),
         ...(message.actorId ? { actorId: message.actorId } : {}),
+        ...(message.disallowUnidentifiedConstraintLift ? { disallowUnidentifiedConstraintLift: true } : {}),
       });
       let output = r.output;
       let pending = r.pending ?? null;

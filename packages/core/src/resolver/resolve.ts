@@ -643,6 +643,8 @@ export interface ResolveOptions {
   audience?: 'owner' | 'others';
   /** Trusted host-derived actor/sender id for shared-session user isolation (hashed before persisting; never leaks raw PII). */
   actorId?: string;
+  /** When true, an unidentified caller (missing actorId) cannot lift or clear stored session constraints. */
+  disallowUnidentifiedConstraintLift?: boolean;
   /** Trusted host-derived caller scope (from 0600 scope-bindings.json + auto-detected runtime_tags). Never accepted from TurnInput. */
   callerScope?: CallerScope;
   /** Optional pre-loaded or stat-cached revocation snapshot (supplied by warm CatalogHandle). */
@@ -1382,11 +1384,11 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       return finish({ ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match' }, { tokens: 0, suggested: [], resuggested: [] });
     }
 
-    // In a shared non-owner ('others') session without a per-sender actorId, the resolver cannot tell
-    // whether the caller who says "lift all limits" or "new task" is the same person who set the limit.
-    // Fail closed: keep stored limits intact unless the caller is the owner or carries an actorId.
-    const unidentifiedOthers = Boolean(others && !currentActorHash);
-    const turnLift = appActive && key && !unidentifiedOthers
+    // In a shared/non-owner session (audience === 'others' or host-flagged multi-user transport such as
+    // Hermes non-CLI chat) without a per-sender actorId, the resolver cannot tell whether the caller who
+    // says "lift all limits" or "new task" is the same person who set the limit. Fail closed.
+    const blockUnidentifiedLift = Boolean((others || opts.disallowUnidentifiedConstraintLift) && !currentActorHash);
+    const turnLift = appActive && key && !blockUnidentifiedLift
       ? extractTurnConstraintLifts(input.message)
       : { liftAll: false, liftedTags: [] };
     const hasTurnLift = turnLift.liftAll || turnLift.liftedTags.length > 0;
@@ -1405,7 +1407,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     const isAnaphoricFollowUp = appActive && key ? isContextualAnaphoricFollowUp(input.message) : false;
     const isAnaphoricContAttempt = appActive && key ? isAnaphoricContinuationAttempt(input.message) : false;
     const isTransientTurn = appActive && key ? isTransientInterruption(input.message) : false;
-    const isExplicitNewTask = Boolean(appActive && key && !anyForeignScope && !unidentifiedOthers && isExplicitNewTaskIntent(input.message));
+    const isExplicitNewTask = Boolean(appActive && key && !anyForeignScope && !blockUnidentifiedLift && isExplicitNewTaskIntent(input.message));
     // A message that adds/lifts a limit or explicitly starts a separate task is NOT a pure transient aside.
     const isEffectiveTransientTurn = isTransientTurn && turnConstraints.length === 0 && !hasTurnLift && !isExplicitNewTask;
     const isScheduledResume = Boolean(appActive && key && input.scheduled_resume === true);
