@@ -244,6 +244,18 @@ for (const kept of ['its permissions', 'what a program that has it open writes']
   else expect(fs.readFileSync(file, 'utf8')).toContain('STILL-OPEN');
 });
 
+test('a workspace skill still gets updates after the system puts a .DS_Store in the installed skill', () => {
+  const { env, paths, copy, release } = installed();
+  fs.writeFileSync(path.join(paths.skills, 'fixture-plain-helper', '.DS_Store'), 'x');
+  for (const [tag, fixture, version] of [['v1.0.1', 'skills-v1', 'Version 1.'], ['v1.1.0', 'skills-v2', 'Version 2.']]) {
+    release(tag, fixture, true);
+    const r = gskills(['sync'], env);
+    expect([0, 4, 6], r.out).toContain(r.status);
+    expect(r.out).not.toContain('Kept locally modified');
+    expect(fs.readFileSync(copy('fixture-plain-helper', 'SKILL.md'), 'utf8')).toContain(version);
+  }
+});
+
 // v1.1.0 copies in place, and its journal has the digest of each copy it finished, or null.
 for (const own of [false, true]) test('an update v1.1.0 left with half-written workspace copies is finished' + (own ? ', and what the user added to one is kept' : ''), () => {
   const { env, paths, copy, release } = installed();
