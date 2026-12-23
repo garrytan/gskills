@@ -155,8 +155,8 @@ already uses.
   mean did not fall and no dimension dropped more than 0.5, and `regression`
   otherwise, including when the two runs had a different task, panel,
   dimensions or bar and so cannot be compared.
-- At most three fix rounds. If it still doesn't pass, report what is left; do
-  not call it passed. The user can always ask for another round.
+- At most three fix rounds (more if the user asks). If it still fails, report
+  what is left; do not call it passed.
 
 ## 5. When a judge fails or declines
 
