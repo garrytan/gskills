@@ -10,6 +10,8 @@
 
 - The hint for an optional skill set shows the whole command, also when the path is long.
 
+- When git goes through a proxy and can't reach the release, the error now names the proxy and where it is set, and says so when the proxy asks for a user name and password (HTTP 407). It never shows the user name or password in the proxy's address.
+
 - `gskills doctor` now warns when autosave is off, when the history of your skills exists only on this machine, and when a skill folder of yours isn't in git. Each warning comes with the command that fixes it, and none changes doctor's exit code. The docs now recommend keeping your own skills in a private git repository.
 
 - An update that is stopped part way can be finished by running `gskills sync` again. It used to fail until you ran `install.mjs --resume` or `gskills rollback`.
