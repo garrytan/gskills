@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, cpSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync, mkdirSync, cpSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -14,6 +14,9 @@ describe('bench against a real GBrain', () => {
     const gsk = join(work, 'gskills');
     mkdirSync(gsk);
     for (const [n, v] of Object.entries(map)) if (v.disposition === 'move') cpSync(join(root!, 'skills', n), join(gsk, n), { recursive: true });
+    // A newer GBrain can keep skills an older one doesn't have yet.
+    const kept = Object.entries(map).filter(([n, v]) => v.disposition === 'keep' && existsSync(join(root!, 'skills', n, 'SKILL.md')));
+    expect(kept.length).toBeGreaterThanOrEqual(50);
     const lines = (f: string) => readFileSync(join(REPO, 'bench', 'rows', f), 'utf8').trim().split('\n');
     const rows = [...lines('gbrain.jsonl').slice(0, 30), ...lines('no-skill.jsonl').slice(0, 20)];
     writeFileSync(join(work, 'rows.jsonl'), rows.join('\n') + '\n');
@@ -26,7 +29,7 @@ describe('bench against a real GBrain', () => {
       expect(s.parity.checked).toBe(10);
       expect(s.parity.mismatches).toEqual([]);
       expect(s.present.gskills).toBe(26);
-      expect(s.present.gbrain).toBe(50);
+      expect(s.present.gbrain).toBe(kept.length);
       expect(s.heldout.skill.n + s.dev.skill.n).toBe(30);
     }
   }, 120_000);
