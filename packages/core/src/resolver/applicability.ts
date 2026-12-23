@@ -1092,38 +1092,422 @@ export function extractSkillGuardrails(entry: SkillApplicabilityEntry | null | u
 export const TURN_CONSTRAINTS_MAX = 12;
 export const TURN_CONSTRAINT_CHARS_MAX = 40;
 export const TOPIC_HASHES_MAX = 24;
+const CONSTRAINT_SCAN_CHARS_MAX = 4096;
 
 const EXPLICIT_SNAKE_CONSTRAINT_RE = /\b((?:read|status|draft|local|inspect|summary|dry_run)_only|dry_run|(?:no|not|respect|require|only|never|keep|preserve|redact|bound)_[a-z][a-z0-9_]{1,34})\b/gi;
-const NL_CONSTRAINT_RULES: readonly { re: RegExp; tag: string }[] = [
-  { re: /\bread[-\s]+only\b/i, tag: 'read_only' },
+const MODE_CONSTRAINT_RULES: readonly { re: RegExp; tag: string }[] = [
+  { re: /\b(?:read[-\s]*only|view[-\s]+only)\b/i, tag: 'read_only' },
   { re: /\bstatus[-\s]+only\b/i, tag: 'status_only' },
-  { re: /\binspect[-\s]+only\b/i, tag: 'inspect_only' },
-  { re: /\bsummary[-\s]+only\b/i, tag: 'summary_only' },
-  { re: /\bdry[-\s]+run(?:\s+only)?\b/i, tag: 'dry_run_only' },
-  { re: /\blocal[-\s]+only\b/i, tag: 'local_only' },
-  { re: /\bdraft[-\s]+only\b/i, tag: 'draft_only' },
-  { re: /\b(?:(?:do\s+not|don['’]?t|never)\s+(?:buy|purchase)|without\s+(?:buying|purchasing)|no\s+purchases?)\b/i, tag: 'no_purchase' },
-  { re: /\b(?:(?:do\s+not|don['’]?t|never)\s+download|without\s+downloading|no\s+downloads?)\b/i, tag: 'no_download' },
-  { re: /\b(?:(?:do\s+not|don['’]?t|never)\s+(?:send|email)|without\s+(?:sending|emailing)|no\s+(?:sends?|emails?))\b/i, tag: 'no_send' },
-  { re: /\b(?:(?:do\s+not|don['’]?t|never)\s+delete|without\s+deleting|no\s+delet(?:e|es|ion))\b/i, tag: 'no_delete' },
-  { re: /\b(?:(?:do\s+not|don['’]?t|never)\s+publish|without\s+publishing|no\s+publish(?:ing)?)\b/i, tag: 'no_publish' },
-  { re: /\b(?:(?:do\s+not|don['’]?t|never)\s+deploy|without\s+deploying|no\s+deploys?)\b/i, tag: 'no_deploy' },
-  { re: /\b(?:(?:do\s+not|don['’]?t|never)\s+merge|without\s+merging|no\s+merges?)\b/i, tag: 'no_merge' },
-  { re: /\b(?:(?:do\s+not|don['’]?t|never)\s+overwrite|without\s+overwriting|no\s+overwrites?)\b/i, tag: 'no_overwrite' },
-  { re: /\b(?:(?:do\s+not|don['’]?t|never)\s+execute|without\s+executing|no\s+execution)\b/i, tag: 'no_execute' },
-  { re: /\b(?:(?:do\s+not|don['’]?t|never)\s+checkout|no\s+checkout)\b/i, tag: 'no_checkout' },
-  { re: /\b(?:(?:do\s+not|don['’]?t|never)\s+submit|without\s+submitting|no\s+form\s+submit)\b/i, tag: 'no_form_submit' },
-  { re: /\b(?:(?:do\s+not|don['’]?t|never)\s+(?:push|force\s+push)|without\s+pushing|no\s+push(?:es)?)\b/i, tag: 'no_push' },
-  { re: /\b(?:(?:do\s+not|don['’]?t|never)\s+(?:edit|modify)|without\s+(?:editing|modifying)|no\s+edits?)\b/i, tag: 'no_edit' },
-  { re: /\b(?:(?:do\s+not|don['’]?t|never)\s+write|without\s+writing|no\s+writes?)\b/i, tag: 'no_write' },
-  { re: /\b(?:(?:do\s+not|don['’]?t|never)\s+export|without\s+exporting|no\s+exports?)\b/i, tag: 'no_export' },
-  { re: /\b(?:(?:do\s+not|don['’]?t|never)\s+upload|without\s+uploading|no\s+uploads?)\b/i, tag: 'no_upload' },
-  { re: /\b(?:(?:do\s+not|don['’]?t|never)\s+share|without\s+sharing|no\s+sharing)\b/i, tag: 'no_share' },
-  { re: /\b(?:(?:do\s+not|don['’]?t|never)\s+commit|without\s+committing|no\s+commits?)\b/i, tag: 'no_commit' },
-  { re: /\b(?:(?:do\s+not|don['’]?t|never)\s+(?:approve|sign[-\s]?off)|without\s+(?:approving|signing[-\s]?off)|no\s+(?:approval|sign[-\s]?off))\b/i, tag: 'no_approval_signoff' },
-  { re: /\brespect\s+robots(?:\.txt)?\b/i, tag: 'respect_robots' },
+  { re: /\binspect(?:ion)?[-\s]+only\b/i, tag: 'inspect_only' },
+  { re: /\bsummar(?:y|ize)[-\s]+only\b/i, tag: 'summary_only' },
+  { re: /\bdry[-\s]*run(?:\s+only)?\b/i, tag: 'dry_run_only' },
+  { re: /\b(?:local(?:ly)?[-\s]+only|keep\s+(?:it|this|that|everything)\s+local)\b/i, tag: 'local_only' },
+  {
+    re: /\b(?:drafts?[-\s]+only|(?:as|in)\s+a\s+draft\s+only|(?:keep|leave|save)\s+(?:it|this|that|everything)\s+as\s+a\s+draft(?:\s+only)?|just\s+a\s+draft|only\s+(?:a\s+)?draft(?:\s+(?:it|this|that))?(?=$|[,.;:!\)\]]|\s+(?:for\s+now|please|and|but|so|then|do|don['’]?t|never|no|without)\b))\b/i,
+    tag: 'draft_only',
+  },
 ];
+
+interface ActionConstraintSpec {
+  readonly tag: string;
+  readonly verbRe: RegExp;
+  readonly nounRe: RegExp;
+  readonly liftRe: RegExp;
+  readonly stateRe?: RegExp;
+}
+
+const ACTION_CONSTRAINT_SPECS: readonly ActionConstraintSpec[] = [
+  {
+    tag: 'no_purchase',
+    verbRe: /^(?:buy(?:ing)?|purchas(?:e|ing)|order(?:ing)?|pay(?:ing)?|spend(?:ing)?|charg(?:e|ing)|book(?:ing)?|reserv(?:e|ing))\b/i,
+    nounRe: /^(?:purchases?|purchasing|buying|orders?|ordering|payments?|paying|spending|charges?|charging|bookings?|reservations?)\b/i,
+    liftRe: /\b(?:no[-\s_]?purchase|buy(?:ing)?|purchas(?:e|es|ing)|order(?:s|ing)?|pay(?:ing|ments?)?|spend(?:ing)?|charg(?:e|ing)|book(?:ing)?|reserv(?:e|ing))\b/i,
+  },
+  {
+    tag: 'no_download',
+    verbRe: /^download(?:ing)?\b/i,
+    nounRe: /^(?:downloads?|downloading)\b/i,
+    liftRe: /\b(?:no[-\s_]?download|download(?:s|ing)?)\b/i,
+  },
+  {
+    tag: 'no_send',
+    verbRe: /^(?:send(?:ing)?(?:\s+out)?|email(?:ing)?(?:\s+out)?|mail(?:ing)?(?:\s+out)?|messag(?:e|ing)|dispatch(?:ing)?|transmit(?:ting)?|notif(?:y|ying)|repl(?:y|ying))\b/i,
+    nounRe: /^(?:sends?|sending|emails?|emailing|mailings?|messages?|messaging|dispatches?|dispatching|transmissions?|transmitting|notifications?|notifying|replies|replying)\b/i,
+    liftRe: /\b(?:no[-\s_]?send|send(?:s|ing)?|email(?:s|ing)?|mail(?:ing|s)?|messag(?:e|es|ing)|dispatch(?:es|ing)?|transmit(?:ting)?|transmissions?|notif(?:y|ying|ications?)|repl(?:y|ies|ying))\b/i,
+    stateRe: /\b(?:(?:leave|keep)\s+(?:it|this|that|everything|the\s+[a-z0-9_-]{1,24})\s+unsent|nothing\s+(?:gets?\s+|is\s+)?sent|unsent\s+only)\b/i,
+  },
+  {
+    tag: 'no_delete',
+    verbRe: /^(?:delet(?:e|ing)|remov(?:e|ing)|eras(?:e|ing)|wip(?:e|ing)|purg(?:e|ing)|destroy(?:ing)?)\b/i,
+    nounRe: /^(?:delet(?:e|es|ion|ions|ing)|remov(?:al|als|ing)|eras(?:ure|ing)|wip(?:e|es|ing)|purg(?:e|es|ing)|destruction|destroying)\b/i,
+    liftRe: /\b(?:no[-\s_]?delete|delet(?:e|es|ion|ions|ing)|remov(?:e|al|als|ing)|eras(?:e|ure|ing)|wip(?:e|es|ing)|purg(?:e|es|ing)|destroy(?:ing)?|destruction)\b/i,
+    stateRe: /\bnothing\s+(?:gets?\s+|is\s+)?(?:deleted|removed|erased|wiped)\b/i,
+  },
+  {
+    tag: 'no_publish',
+    verbRe: /^(?:publish(?:ing)?|post(?:ing)?|releas(?:e|ing)|broadcast(?:ing)?)\b/i,
+    nounRe: /^(?:publish(?:ing|es)?|publications?|posts?|posting|releases?|releasing|broadcasts?|broadcasting)\b/i,
+    liftRe: /\b(?:no[-\s_]?publish|publish(?:es|ing)?|publications?|post(?:s|ing)?|releas(?:e|es|ing)|broadcast(?:s|ing)?)\b/i,
+    stateRe: /\b(?:(?:leave|keep)\s+(?:it|this|that|everything|the\s+[a-z0-9_-]{1,24})\s+unpublished|nothing\s+(?:gets?\s+|is\s+)?published)\b/i,
+  },
+  {
+    tag: 'no_deploy',
+    verbRe: /^(?:deploy(?:ing)?|ship(?:ping)?|roll(?:ing)?\s+out)\b/i,
+    nounRe: /^(?:deploys?|deploying|deployments?|shipping|rollouts?|rolling\s+out)\b/i,
+    liftRe: /\b(?:no[-\s_]?deploy|deploy(?:s|ing|ments?)?|ship(?:ping)?|roll(?:ing)?\s*out|rollouts?)\b/i,
+  },
+  {
+    tag: 'no_merge',
+    verbRe: /^merg(?:e|ing)\b/i,
+    nounRe: /^(?:merges?|merging)\b/i,
+    liftRe: /\b(?:no[-\s_]?merge|merg(?:e|es|ing))\b/i,
+  },
+  {
+    tag: 'no_overwrite',
+    verbRe: /^(?:overwrit(?:e|ing)|clobber(?:ing)?|replac(?:e|ing))\b/i,
+    nounRe: /^(?:overwrites?|overwriting|clobbering|replacements?|replacing)\b/i,
+    liftRe: /\b(?:no[-\s_]?overwrite|overwrit(?:e|es|ing)|clobber(?:ing)?|replac(?:e|ing|ements?))\b/i,
+  },
+  {
+    tag: 'no_execute',
+    verbRe: /^(?:execut(?:e|ing)|run(?:ning)?)\b/i,
+    nounRe: /^(?:execution|executing|running)\b/i,
+    liftRe: /\b(?:no[-\s_]?execute|execut(?:e|ing|ion)|run(?:ning)?)\b/i,
+  },
+  {
+    tag: 'no_checkout',
+    verbRe: /^check(?:ing)?\s*out\b/i,
+    nounRe: /^(?:checkouts?|checking\s+out)\b/i,
+    liftRe: /\b(?:no[-\s_]?checkout|check(?:ing)?\s*out|checkouts?)\b/i,
+  },
+  {
+    tag: 'no_form_submit',
+    verbRe: /^submit(?:ting)?\b/i,
+    nounRe: /^(?:form\s+submits?|submitting|submissions?)\b/i,
+    liftRe: /\b(?:no[-\s_]?form[-\s_]?submit|submit(?:s|ting)?|submissions?)\b/i,
+  },
+  {
+    tag: 'no_push',
+    verbRe: /^(?:force[-\s]+)?push(?:ing)?\b/i,
+    nounRe: /^(?:force[-\s]+)?push(?:es|ing)?\b/i,
+    liftRe: /\b(?:no[-\s_]?(?:force[-\s_]?)?push|(?:force[-\s]+)?push(?:es|ing)?)\b/i,
+  },
+  {
+    tag: 'no_edit',
+    verbRe: /^(?:edit(?:ing)?|modif(?:y|ying)|alter(?:ing)?|chang(?:e|ing)|mutat(?:e|ing)|patch(?:ing)?|rewrit(?:e|ing)|updat(?:e|ing)|touch(?:ing)?)\b/i,
+    nounRe: /^(?:edits?|editing|modifications?|modifying|alterations?|altering|changes?|changing|mutations?|mutating|patches?|patching|rewrites?|rewriting|updates?|updating)\b/i,
+    liftRe: /\b(?:no[-\s_]?edit|edit(?:s|ing)?|modif(?:y|ying|ications?)|alter(?:ing|ations?)?|chang(?:e|es|ing)|mutat(?:e|ing|ions?)|patch(?:es|ing)?|rewrit(?:e|es|ing)|updat(?:e|es|ing))\b/i,
+    stateRe: /\bnothing\s+(?:gets?\s+|is\s+)?(?:edited|modified|changed)\b/i,
+  },
+  {
+    tag: 'no_write',
+    verbRe: /^(?:writ(?:e|ing)|sav(?:e|ing)|persist(?:ing)?)\b/i,
+    nounRe: /^(?:writes?|writing|saves?|saving|persisting)\b/i,
+    liftRe: /\b(?:no[-\s_]?write|writ(?:e|es|ing)|sav(?:e|es|ing)|persist(?:ing)?)\b/i,
+  },
+  {
+    tag: 'no_export',
+    verbRe: /^(?:export(?:ing)?|exfiltrat(?:e|ing))\b/i,
+    nounRe: /^(?:exports?|exporting|exfiltration|exfiltrating)\b/i,
+    liftRe: /\b(?:no[-\s_]?export|export(?:s|ing)?|exfiltrat(?:e|ing|ion))\b/i,
+    stateRe: /\bnothing\s+(?:gets?\s+|is\s+)?exported\b/i,
+  },
+  {
+    tag: 'no_upload',
+    verbRe: /^upload(?:ing)?\b/i,
+    nounRe: /^(?:uploads?|uploading)\b/i,
+    liftRe: /\b(?:no[-\s_]?upload|upload(?:s|ing)?)\b/i,
+  },
+  {
+    tag: 'no_share',
+    verbRe: /^(?:shar(?:e|ing)|forward(?:ing)?|expos(?:e|ing))\b/i,
+    nounRe: /^(?:shar(?:e|es|ing)|forward(?:s|ing)?|expos(?:ure|ing))\b/i,
+    liftRe: /\b(?:no[-\s_]?share|shar(?:e|es|ing)|forward(?:s|ing)?|expos(?:e|ing|ure))\b/i,
+  },
+  {
+    tag: 'no_commit',
+    verbRe: /^commit(?:ting)?\b/i,
+    nounRe: /^(?:commits?|committing)\b/i,
+    liftRe: /\b(?:no[-\s_]?commit|commit(?:s|ting)?)\b/i,
+  },
+  {
+    tag: 'no_approval_signoff',
+    verbRe: /^(?:approv(?:e|ing)|sign(?:ing)?[-\s]+off)\b/i,
+    nounRe: /^(?:approvals?|approving|sign[-\s]?offs?|signing[-\s]+off)\b/i,
+    liftRe: /\b(?:no[-\s_]?approval(?:[-\s_]?sign[-\s_]?off)?|approv(?:e|ing|als?)|sign(?:ing)?[-\s]?offs?)\b/i,
+  },
+  {
+    tag: 'no_signature',
+    verbRe: /^(?:sign(?:ing)?(?!\s+(?:off|in|up)\b)|countersign(?:ing)?)\b/i,
+    nounRe: /^(?:signatures?|signing(?!\s+(?:off|in|up)\b)|countersigning)\b/i,
+    liftRe: /\b(?:no[-\s_]?signature|sign(?:ing|atures?)?(?!\s+(?:off|in|up)\b)|countersign(?:ing)?)\b/i,
+  },
+];
+
+const RESPECT_ROBOTS_RE = /\brespect\s+robots(?:\.txt)?\b/i;
 const CONSTRAINT_TAG_VALID_RE = /^[a-z][a-z0-9_]{1,39}$/;
+
+const VERB_PROHIB_LEAD_RE = /\b(?:do\s+not|don['’]?t|never|must\s+not|mustn['’]?t|should\s+not|shouldn['’]?t|cannot|can['’]?t|will\s+not|won['’]?t|not\s+to)\b/gi;
+const GERUND_PROHIB_LEAD_RE = /\b(?:without|avoid(?:ing)?|skip(?:ping)?|refrain(?:ing)?\s+from|hold\s+off(?:\s+on)?|stop\s+(?:before|short\s+of|without)|not(?=\s+[a-z]{3,}ing\b))\b/gi;
+const NO_PROHIB_LEAD_RE = /(?:^|[\s,.;:(\[\-—–])no\b/gi;
+const EXISTENTIAL_NO_PREFIX_RE = /(?:\b(?:there\s+(?:is|are|was|were)|is|are|was|were|be|been|has|have|had|found|finds|sees?|saw|showed|shows?|made)\s+)$/i;
+const PROHIB_INVERT_GUARD_RE = /^\s*(?:forget|fail|hesitate|neglect)\s+to\b/i;
+const PROHIB_QUESTION_SUBJ_RE = /^\s*(?:you|we|i|they|he|she|it)\b/i;
+const PROHIB_HELPER_PREFIX_RE = /^(?:(?:actually|really|ever|yet|still|even|just|silently|accidentally|automatically|auto|externally|publicly|directly|immediately|prematurely|please|try\s+to|attempt\s+to|go\s+ahead\s+and|start|let\s+(?:it|this|that|them|anyone|the\s+[a-z0-9_-]{1,20})\s+|allow\s+(?:it|this|that|them|anyone|the\s+[a-z0-9_-]{1,20})\s+to)[\s-]+){0,3}/i;
+const PROHIB_CLAUSE_BREAK_RE = /[.!?;:\n]|,\s*(?:but|however|just|only|instead|please|except|and)\b|\b(?:but|however|instead|except)\b/i;
+const VERB_COORD_SEP_RE = /(?:,\s*(?:or|nor)\s+|\s+(?:or|nor)\s+|,\s+|(?<!,)\s+and\s+)/gi;
+const NO_MODIFIER_SKIP = new Set([
+  'to', 'for', 'of', 'in', 'on', 'at', 'with', 'from', 'that', 'which', 'who', 'is', 'are', 'was',
+  'were', 'be', 'been', 'have', 'has', 'had', 'more', 'longer', 'problem', 'worries', 'way', 'idea',
+  'clue', 'wonder', 'matter', 'doubt', 'one', 'body', 'need', 'rush', 'hurry', 'thanks', 'thank',
+  'and', 'or', 'nor', 'but', 'if', 'when', 'while', 'because', 'so', 'then',
+]);
+const NO_MOD_TOKEN_RE = /^([a-z][a-z0-9-]{0,20})\s+/i;
+const NO_COORD_SCAN_RE = /(?:,\s*(?:or|nor|and)\s+|\s+(?:or|nor)\s+|,\s+)/gi;
+const LIFT_SPAN_STOP_RE = /[.!?;:\n]|,\s*(?:but|however|just|only|instead|please|except|and|no|do\s+not|don['’]?t|never|without|avoid|skip|hold\s+off|stop\s+(?:before|short\s+of|without))\b|\b(?:but|however|instead|except|do\s+not|don['’]?t|never|without|avoid|skip|hold\s+off|stop\s+(?:before|short\s+of|without))\b/i;
+
+const LIFT_VERB_GROUP = '(?:lift|drop|remove|clear|waive|rescind|relax|revoke|cancel|turn\s+off|take\s+off|forget|disregard|never\s*mind|ignore)';
+const LIFT_NOUN_GROUP = '(?:limit|limits|constraint|constraints|restriction|restrictions|rule|rules|guardrail|guardrails|mode|flag|block|hold|ban)';
+const LIFT_NEG_GUARD_RE = /\b(?:do\s+not|don['’]?t|never|cannot|can['’]?t|won['’]?t|will\s+not|shouldn['’]?t|should\s+not|mustn['’]?t|must\s+not|not\s+(?:yet|okay|ok|fine|safe|allowed|free|lifted|removed|dropping|lifting)|keep|preserve|maintain)\b/i;
+const LIFT_COND_PREFIX_RE = /(?:\b(?:if|whether|when|before|until|once|unless|so|that|where|how|why)\s+)$/i;
+const LIFT_ALL_VERB_RE = new RegExp(
+  '\\b' + LIFT_VERB_GROUP + '\\s+(?:all(?:\\s+of)?\\s+(?:(?:the|my|our|those|these|previous|prior|earlier|session|active)\\s+)?' + LIFT_NOUN_GROUP
+  + '|(?:the|my|our|those|these|previous|prior|earlier|session|active)\\s+(?:limits|constraints|restrictions|rules|guardrails))(?!\\s+(?:on|against|for)\\b)',
+  'gi',
+);
+const LIFT_ALL_STATE_RE = /\b(?:no\s+more\s+(?:limits|constraints|restrictions|rules|guardrails)|all\s+(?:limits|constraints|restrictions|rules|guardrails)\s+(?:are\s+)?(?:lifted|removed|dropped|cleared|off|waived|rescinded)|(?:the\s+|my\s+|our\s+)?(?:limits|constraints|restrictions)\s+are\s+(?:lifted|removed|dropped|cleared|off))\b/gi;
+const LIFT_TARGET_BEFORE_NOUN_RE = new RegExp(
+  '\\b' + LIFT_VERB_GROUP + '\\s+(?:the\\s+|my\\s+|our\\s+|that\\s+|this\\s+)?([^.!?;:\n]{1,64}?)\\s+' + LIFT_NOUN_GROUP + '\\b',
+  'gi',
+);
+const LIFT_TARGET_AFTER_PREP_RE = new RegExp(
+  '\\b' + LIFT_VERB_GROUP + '\\s+(?:the\\s+|my\\s+|our\\s+|that\\s+|this\\s+)?' + LIFT_NOUN_GROUP + '\\s+(?:on|against|for)\\s+([^.!?;:\n]{1,64})',
+  'gi',
+);
+const LIFT_TARGET_PASSIVE_RE = new RegExp(
+  '(?:^|[.!?;,\n]\\s*)(?:the\\s+|my\\s+|our\\s+|that\\s+|this\\s+)?([^.!?;:\n]{1,56}?)\\s+' + LIFT_NOUN_GROUP + '\\s+(?:is|are)\\s+(?:now\\s+)?(?:lifted|removed|dropped|cleared|off|waived|rescinded)\\b',
+  'gi',
+);
+const LIFT_MODE_OFF_RE = /\b(?:(?:no\s+longer|out\s+of|done\s+with)\s+(?:in\s+)?(read[-\s]*only|view[-\s]+only|drafts?[-\s]+only|status[-\s]+only|inspect(?:ion)?[-\s]+only|summar(?:y|ize)[-\s]+only|dry[-\s]*run(?:\s+only)?|local(?:ly)?[-\s]+only)(?:\s+mode)?|not\s+(?:in\s+)?(read[-\s]*only|view[-\s]+only|drafts?[-\s]+only|status[-\s]+only|inspect(?:ion)?[-\s]+only|summar(?:y|ize)[-\s]+only|dry[-\s]*run(?:\s+only)?|local(?:ly)?[-\s]+only)(?:\s+mode)?\s+(?:anymore|any\s+more))\b/gi;
+const LIFT_PERMISSION_RE = /\b(?:you\s+(?:can|may|are\s+allowed\s+to|are\s+free\s+to|have\s+(?:my\s+)?permission\s+to)|you['’]re\s+(?:allowed|free)\s+to|feel\s+free\s+to|(?:it['’]?s\s+)?(?:ok|okay|fine|safe|alright|all\s+right)\s+to|permission\s+to|i\s+(?:allow|permit|authorize)\s+(?:you\s+to\s+)?)\s+(?:actually\s+|now\s+|go\s+ahead\s+and\s+)?([^.!?;:\n]{1,80})/gi;
+
+export interface TurnConstraintLifts {
+  liftAll: boolean;
+  liftedTags: string[];
+}
+
+function matchActionVerb(slice: string): string | null {
+  for (const spec of ACTION_CONSTRAINT_SPECS) {
+    if (spec.verbRe.test(slice)) return spec.tag;
+  }
+  return null;
+}
+
+function matchActionNounWithModifiers(slice: string): { tag: string; consumed: number } | null {
+  let pos = 0;
+  for (let mods = 0; mods <= 2; mods++) {
+    const rest = slice.slice(pos);
+    for (const spec of ACTION_CONSTRAINT_SPECS) {
+      const m = spec.nounRe.exec(rest);
+      if (m) return { tag: spec.tag, consumed: pos + m[0].length };
+    }
+    if (mods === 2) break;
+    const tokM = NO_MOD_TOKEN_RE.exec(rest);
+    if (!tokM) break;
+    const tokLow = tokM[1]!.toLowerCase();
+    if (NO_MODIFIER_SKIP.has(tokLow)) break;
+    pos += tokM[0].length;
+  }
+  return null;
+}
+
+function extractTagsFromLiftTarget(target: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const add = (tag: string) => {
+    const low = tag.toLowerCase();
+    if (!CONSTRAINT_TAG_VALID_RE.test(low) || seen.has(low)) return;
+    seen.add(low);
+    out.push(low);
+  };
+  EXPLICIT_SNAKE_CONSTRAINT_RE.lastIndex = 0;
+  let sm: RegExpExecArray | null;
+  while ((sm = EXPLICIT_SNAKE_CONSTRAINT_RE.exec(target)) !== null) {
+    if (sm[1]) add(sm[1]);
+  }
+  for (const rule of MODE_CONSTRAINT_RULES) {
+    if (rule.re.test(target)) add(rule.tag);
+  }
+  for (const spec of ACTION_CONSTRAINT_SPECS) {
+    if (spec.liftRe.test(target)) add(spec.tag);
+  }
+  if (RESPECT_ROBOTS_RE.test(target)) add('respect_robots');
+  return out;
+}
+
+function findLiftSpanEnd(span: string): number {
+  const stopIdx = span.search(LIFT_SPAN_STOP_RE);
+  return stopIdx >= 0 ? stopIdx : span.length;
+}
+
+function extractTagsFromPermissionSpan(span: string): string[] {
+  const clause = span.slice(0, findLiftSpanEnd(span)).trim();
+  if (!clause) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const add = (tag: string | null) => {
+    if (!tag || seen.has(tag)) return;
+    seen.add(tag);
+    out.push(tag);
+  };
+  const headRest = clause.replace(PROHIB_HELPER_PREFIX_RE, '');
+  add(matchActionVerb(headRest));
+  VERB_COORD_SEP_RE.lastIndex = 0;
+  let cm: RegExpExecArray | null;
+  while ((cm = VERB_COORD_SEP_RE.exec(clause)) !== null) {
+    const after = clause.slice(cm.index + cm[0].length).replace(/^to\s+/i, '').replace(PROHIB_HELPER_PREFIX_RE, '');
+    add(matchActionVerb(after));
+  }
+  return out;
+}
+
+interface InternalLiftScan {
+  liftAll: boolean;
+  liftedTags: string[];
+  maskRanges: Array<[number, number]>;
+  nounMaskRanges: Array<[number, number]>;
+}
+
+function scanTurnConstraintLifts(rawMessage: string): InternalLiftScan {
+  if (!rawMessage || typeof rawMessage !== 'string') return { liftAll: false, liftedTags: [], maskRanges: [], nounMaskRanges: [] };
+  const norm = rawMessage.normalize('NFKC').slice(0, CONSTRAINT_SCAN_CHARS_MAX);
+  let liftAll = false;
+  const liftedTags: string[] = [];
+  const seen = new Set<string>();
+  const maskRanges: Array<[number, number]> = [];
+  const nounMaskRanges: Array<[number, number]> = [];
+  const addTag = (t: string) => {
+    if (liftedTags.length >= TURN_CONSTRAINTS_MAX || seen.has(t)) return;
+    seen.add(t);
+    liftedTags.push(t);
+  };
+
+  // Scan sentence/contrastive clauses independently so "Lift the no-send limit, but keep it read-only"
+  // or "Don't lift the no-send limit" stays strictly clause-scoped.
+  const clauseRe = /[^.!?;\n]+[.!?;\n]?/g;
+  let cm: RegExpExecArray | null;
+  while ((cm = clauseRe.exec(norm)) !== null) {
+    const rawClause = cm[0];
+    const clauseStart = cm.index;
+    const trimmed = rawClause.trim();
+    if (!trimmed) continue;
+    // Questions NEVER lift safety constraints or grant execution permission.
+    if (trimmed.endsWith('?') || QUESTION_START_RE.test(trimmed)) continue;
+
+    // Split contrastive subclauses ("but", "however", "except") inside the sentence.
+    const parts: Array<{ text: string; offset: number }> = [];
+    const contrastSplitRe = /\b(?:but|however|though|although|yet|except)\b/gi;
+    let lastPos = 0;
+    let sm: RegExpExecArray | null;
+    while ((sm = contrastSplitRe.exec(rawClause)) !== null) {
+      parts.push({ text: rawClause.slice(lastPos, sm.index), offset: clauseStart + lastPos });
+      lastPos = sm.index + sm[0].length;
+    }
+    parts.push({ text: rawClause.slice(lastPos), offset: clauseStart + lastPos });
+
+    for (const part of parts) {
+      const text = part.text;
+      const baseOff = part.offset;
+      if (!text.trim()) continue;
+
+      const isNegatedBefore = (idx: number): boolean => LIFT_NEG_GUARD_RE.test(text.slice(0, idx));
+
+      // 1. Mode-off lifts ("no longer read-only", "not draft-only anymore", "out of read-only mode").
+      LIFT_MODE_OFF_RE.lastIndex = 0;
+      let m: RegExpExecArray | null;
+      while ((m = LIFT_MODE_OFF_RE.exec(text)) !== null) {
+        const modeSpan = m[1] ?? m[2] ?? '';
+        const tags = extractTagsFromLiftTarget(modeSpan);
+        if (tags.length > 0) {
+          for (const t of tags) addTag(t);
+          const range: [number, number] = [baseOff + m.index, baseOff + m.index + m[0].length];
+          maskRanges.push(range);
+          nounMaskRanges.push(range);
+        }
+      }
+
+      // 2. Full lifts ("lift all limits", "drop all constraints", "no more limits").
+      for (const re of [LIFT_ALL_VERB_RE, LIFT_ALL_STATE_RE]) {
+        re.lastIndex = 0;
+        while ((m = re.exec(text)) !== null) {
+          if (isNegatedBefore(m.index)) continue;
+          liftAll = true;
+          const range: [number, number] = [baseOff + m.index, baseOff + m.index + m[0].length];
+          maskRanges.push(range);
+          nounMaskRanges.push(range);
+        }
+      }
+
+      // 3. Targeted limit-noun lifts ("lift the no-send limit", "drop the limit on exporting").
+      for (const re of [LIFT_TARGET_BEFORE_NOUN_RE, LIFT_TARGET_AFTER_PREP_RE, LIFT_TARGET_PASSIVE_RE]) {
+        re.lastIndex = 0;
+        while ((m = re.exec(text)) !== null) {
+          if (isNegatedBefore(m.index)) continue;
+          const rawTarget = m[1] ?? '';
+          const isOpenTail = re === LIFT_TARGET_AFTER_PREP_RE;
+          const spanEnd = isOpenTail ? findLiftSpanEnd(rawTarget) : rawTarget.length;
+          const target = rawTarget.slice(0, spanEnd);
+          const tags = extractTagsFromLiftTarget(target);
+          if (tags.length > 0) {
+            for (const t of tags) addTag(t);
+            const matchLen = isOpenTail ? (m[0].length - rawTarget.length + spanEnd) : m[0].length;
+            const range: [number, number] = [baseOff + m.index, baseOff + m.index + matchLen];
+            maskRanges.push(range);
+            nounMaskRanges.push(range);
+          }
+        }
+      }
+
+      // 4. Explicit permission grants ("you can send it now", "okay to export now", "feel free to send").
+      LIFT_PERMISSION_RE.lastIndex = 0;
+      while ((m = LIFT_PERMISSION_RE.exec(text)) !== null) {
+        const before = text.slice(0, m.index);
+        if (LIFT_NEG_GUARD_RE.test(before) || LIFT_COND_PREFIX_RE.test(before)) continue;
+        const rawSpan = m[1] ?? '';
+        const spanEnd = findLiftSpanEnd(rawSpan);
+        const tags = extractTagsFromPermissionSpan(rawSpan.slice(0, spanEnd));
+        if (tags.length > 0) {
+          for (const t of tags) addTag(t);
+          const matchLen = m[0].length - rawSpan.length + spanEnd;
+          maskRanges.push([baseOff + m.index, baseOff + m.index + matchLen]);
+        }
+      }
+    }
+  }
+
+  return { liftAll, liftedTags, maskRanges, nounMaskRanges };
+}
+
+function maskRangesInText(text: string, ranges: ReadonlyArray<[number, number]>): string {
+  if (ranges.length === 0) return text;
+  const chars = [...text];
+  for (const [start, end] of ranges) {
+    const lo = Math.max(0, start);
+    const hi = Math.min(chars.length, end);
+    for (let i = lo; i < hi; i++) chars[i] = ' ';
+  }
+  return chars.join('');
+}
+
+/**
+ * Extract explicit same-actor constraint lift intents (e.g. "lift the no-send limit",
+ * "no longer read-only", "you can send it now", "lift all limits").
+ * Questions, negated lift phrases, and bare mutating imperatives NEVER lift limits.
+ */
+export function extractTurnConstraintLifts(rawMessage: string): TurnConstraintLifts {
+  const { liftAll, liftedTags } = scanTurnConstraintLifts(rawMessage);
+  return { liftAll, liftedTags };
+}
 
 /**
  * Extract normalized, non-PII turn-scoped user constraint tags (enum/snake_case tokens only;
@@ -1131,7 +1515,9 @@ const CONSTRAINT_TAG_VALID_RE = /^[a-z][a-z0-9_]{1,39}$/;
  */
 export function extractTurnConstraints(rawMessage: string): string[] {
   if (!rawMessage || typeof rawMessage !== 'string') return [];
-  const norm = rawMessage.normalize('NFKC');
+  const norm = rawMessage.normalize('NFKC').slice(0, CONSTRAINT_SCAN_CHARS_MAX);
+  const { maskRanges } = scanTurnConstraintLifts(norm);
+  const scanText = maskRangesInText(norm, maskRanges);
   const found: string[] = [];
   const seen = new Set<string>();
   const add = (tag: string) => {
@@ -1141,14 +1527,96 @@ export function extractTurnConstraints(rawMessage: string): string[] {
     seen.add(low);
     found.push(low);
   };
+
+  // 1. Explicit snake_case tags first (preserves exact order for existing callers).
   EXPLICIT_SNAKE_CONSTRAINT_RE.lastIndex = 0;
   let m: RegExpExecArray | null;
-  while ((m = EXPLICIT_SNAKE_CONSTRAINT_RE.exec(norm)) !== null) {
+  while ((m = EXPLICIT_SNAKE_CONSTRAINT_RE.exec(scanText)) !== null) {
     if (m[1]) add(m[1]);
   }
-  for (const rule of NL_CONSTRAINT_RULES) {
-    if (rule.re.test(norm)) add(rule.tag);
+
+  // 2. Mode-only natural-language rules (*_only).
+  for (const rule of MODE_CONSTRAINT_RULES) {
+    if (rule.re.test(scanText)) add(rule.tag);
   }
+
+  // 3. Action prohibitions via compositional clause scan (handles coordinated negations,
+  // intervening adverbs, modal leads, gerunds after "no", and modifier nouns) emitted in
+  // canonical ACTION_CONSTRAINT_SPECS order.
+  const matchedActionTags = new Set<string>();
+  const scanVerbProhibSpan = (rawSpan: string, allowNounAfterWithout: boolean) => {
+    const breakIdx = rawSpan.search(PROHIB_CLAUSE_BREAK_RE);
+    const clause = (breakIdx >= 0 ? rawSpan.slice(0, breakIdx) : rawSpan).slice(0, 140);
+    if (!clause.trim() || PROHIB_INVERT_GUARD_RE.test(clause)) return;
+    const headRest = clause.trimStart().replace(PROHIB_HELPER_PREFIX_RE, '');
+    const headTag = matchActionVerb(headRest);
+    if (headTag) {
+      matchedActionTags.add(headTag);
+    } else if (allowNounAfterWithout) {
+      const nounHit = matchActionNounWithModifiers(headRest.replace(/^any\s+/i, ''));
+      if (nounHit) matchedActionTags.add(nounHit.tag);
+    }
+    VERB_COORD_SEP_RE.lastIndex = 0;
+    let cm: RegExpExecArray | null;
+    while ((cm = VERB_COORD_SEP_RE.exec(clause)) !== null) {
+      const after = clause.slice(cm.index + cm[0].length).replace(/^to\s+/i, '').replace(PROHIB_HELPER_PREFIX_RE, '');
+      const coordTag = matchActionVerb(after);
+      if (coordTag) {
+        matchedActionTags.add(coordTag);
+      } else if (allowNounAfterWithout) {
+        const nounHit = matchActionNounWithModifiers(after.replace(/^any\s+/i, ''));
+        if (nounHit) matchedActionTags.add(nounHit.tag);
+      }
+    }
+  };
+
+  VERB_PROHIB_LEAD_RE.lastIndex = 0;
+  while ((m = VERB_PROHIB_LEAD_RE.exec(scanText)) !== null) {
+    const afterStart = m.index + m[0].length;
+    const tail = scanText.slice(afterStart, afterStart + 160);
+    // Rhetorical interrogatives ("can't we export this?", "don't you want to send?") are not prohibitions.
+    const nextSentEnd = tail.search(/[.!?\n]/);
+    const sentPunct = nextSentEnd >= 0 ? tail[nextSentEnd] : '';
+    if (sentPunct === '?' && PROHIB_QUESTION_SUBJ_RE.test(tail)) continue;
+    scanVerbProhibSpan(tail, false);
+  }
+
+  GERUND_PROHIB_LEAD_RE.lastIndex = 0;
+  while ((m = GERUND_PROHIB_LEAD_RE.exec(scanText)) !== null) {
+    const afterStart = m.index + m[0].length;
+    const tail = scanText.slice(afterStart, afterStart + 160);
+    const isWithout = /^without\b/i.test(m[0]);
+    scanVerbProhibSpan(tail, isWithout);
+  }
+
+  NO_PROHIB_LEAD_RE.lastIndex = 0;
+  while ((m = NO_PROHIB_LEAD_RE.exec(scanText)) !== null) {
+    const noWordStart = m.index + (m[0].length - 2);
+    const before = scanText.slice(Math.max(0, noWordStart - 32), noWordStart);
+    if (EXISTENTIAL_NO_PREFIX_RE.test(before)) continue;
+    const afterStart = m.index + m[0].length;
+    const rawTail = scanText.slice(afterStart, afterStart + 120);
+    const breakIdx = rawTail.search(PROHIB_CLAUSE_BREAK_RE);
+    const clause = (breakIdx >= 0 ? rawTail.slice(0, breakIdx) : rawTail).trimStart();
+    const first = matchActionNounWithModifiers(clause);
+    if (!first) continue;
+    matchedActionTags.add(first.tag);
+    NO_COORD_SCAN_RE.lastIndex = first.consumed;
+    let cm: RegExpExecArray | null;
+    while ((cm = NO_COORD_SCAN_RE.exec(clause)) !== null) {
+      const afterRaw = clause.slice(cm.index + cm[0].length);
+      const after = afterRaw.trimStart();
+      const nextItem = matchActionNounWithModifiers(after);
+      if (nextItem) matchedActionTags.add(nextItem.tag);
+    }
+  }
+
+  for (const spec of ACTION_CONSTRAINT_SPECS) {
+    if (matchedActionTags.has(spec.tag) || (spec.stateRe && spec.stateRe.test(scanText))) {
+      add(spec.tag);
+    }
+  }
+  if (RESPECT_ROBOTS_RE.test(scanText)) add('respect_robots');
   return found;
 }
 
@@ -1161,6 +1629,15 @@ const TOPIC_STOPWORDS = new Set([
   'all', 'some', 'constraints', 'constraint', 'quick', 'brief', 'short', 'transient', 'ping',
   'note', 'side', 'interruption', 'unrelated', 'step', 'item', 'action', 'job', 'run', 'workflow',
   'http', 'https', 'www', 'com', 'org', 'net', 'test', 'example',
+  'anything', 'everything', 'nothing', 'something', 'also', 'either', 'neither', 'keep', 'make',
+  'sure', 'remember', 'again', 'session', 'conversation', 'thread', 'chat', 'limit', 'limits',
+  'rule', 'rules', 'restriction', 'restrictions', 'mode', 'yet', 'anymore', 'lift', 'lifted',
+  'drop', 'dropped', 'remove', 'removed', 'clear', 'cleared', 'allow', 'allowed', 'okay', 'fine',
+  'safe', 'free', 'feel', 'permission', 'actually', 'automatically', 'external', 'outbound',
+  'outgoing', 'before', 'without', 'hold', 'off', 'stop', 'avoid', 'skip', 'refrain', 'must',
+  'cannot', 'cant', 'wont', 'shouldnt', 'mustnt', 'doesnt', 'didnt', 'wouldnt', 'couldnt',
+  'isnt', 'arent', 'wasnt', 'werent', 'havent', 'hasnt', 'hadnt', 'lets', 'thats', 'its',
+  'youre', 'were', 'unsent', 'leave',
 ]);
 
 function hashTopicTerm(term: string): string {
@@ -1181,7 +1658,8 @@ export function extractTopicHashes(rawMessage: string): string[] {
   }
   const out: string[] = [];
   const seen = new Set<string>();
-  for (const tok of norm.split(/[^a-z0-9]+/)) {
+  const folded = norm.replace(/(?<=[a-z])['’](?=[a-z])/g, '');
+  for (const tok of folded.split(/[^a-z0-9]+/)) {
     if (out.length >= TOPIC_HASHES_MAX) break;
     if (tok.length < 3 || tok.length > 40 || TOPIC_STOPWORDS.has(tok) || constraintParts.has(tok)) continue;
     if (/^[0-9]+$/.test(tok)) continue;
@@ -1197,7 +1675,7 @@ export function extractTopicHashes(rawMessage: string): string[] {
 export function hasTopicHashOverlap(rawMessage: string, topicHashes: readonly string[] | undefined): boolean {
   if (!rawMessage || !topicHashes?.length) return false;
   const set = new Set(topicHashes);
-  const norm = rawMessage.normalize('NFKC').toLowerCase();
+  const norm = rawMessage.normalize('NFKC').toLowerCase().replace(/(?<=[a-z])['’](?=[a-z])/g, '');
   for (const tok of norm.split(/[^a-z0-9]+/)) {
     if (tok.length < 3 || tok.length > 40 || TOPIC_STOPWORDS.has(tok)) continue;
     if (set.has(hashTopicTerm(tok))) return true;
@@ -1212,7 +1690,7 @@ const QUESTION_START_RE = /^(?:are|were|is|was|did|do|does|have|has|can|could|wi
 const CLAUSE_LEAD = '(?:^|[.!?;,\\n]\\s*|(?:,\\s*|\\s+)(?:and|then|so)\\s+)(?:please\\s+)?';
 const PAUSE_INTENT_RE = new RegExp(
   CLAUSE_LEAD + '(?:pause|suspend)(?:\\s+(?:for\\s+now|it|that|this|all|everything|(?:the|this|that|my|our|your|any)\\s+[a-z0-9][a-z0-9_-]*(?:\\s+[a-z0-9][a-z0-9_-]*){0,5}))?(?=$|[\\s,.;:!\\)\\]])'
-  + '|(?:^|[\\s,.;:!(\\[]+)(?:please\\s+)?(?:hold\\s+off(?:\\s+on\\s+(?:it|that|this|(?:the|this|that|my|our)\\s+[a-z0-9][a-z0-9_-]*))?|put\\s+(?:it|that|this|(?:the|this|that)\\s+[a-z0-9][a-z0-9_-]*(?:\\s+[a-z0-9][a-z0-9_-]*){0,4})\\s+on\\s+hold|wait\\s+on\\s+(?:that|this|it)|stop\\s+for\\s+now)(?=$|[\\s,.;:!\\)\\]])',
+  + '|(?:^|[\\s,.;:!(\\[]+)(?:please\\s+)?(?:hold\\s+off(?!\\s+on\\s+(?:[a-z]{3,}ing|send|email|mail|messag|export|edit|modif|writ|sav|delet|remov|publish|post|deploy|ship|merg|push|commit|upload|download|shar|buy|purchas|order|submit|execut|run|sign|approv)\\b)(?:\\s+on\\s+(?:it|that|this|(?:the|this|that|my|our)\\s+[a-z0-9][a-z0-9_-]*))?|put\\s+(?:it|that|this|(?:the|this|that)\\s+[a-z0-9][a-z0-9_-]*(?:\\s+[a-z0-9][a-z0-9_-]*){0,4})\\s+on\\s+hold|wait\\s+on\\s+(?:that|this|it)|stop\\s+for\\s+now)(?=$|[\\s,.;:!\\)\\]])',
   'gi',
 );
 const CANCEL_HARD_VERB_RE = new RegExp(
@@ -1220,7 +1698,7 @@ const CANCEL_HARD_VERB_RE = new RegExp(
   'gi',
 );
 const CANCEL_STOP_VERB_FRAME_RE = new RegExp(
-  CLAUSE_LEAD + 'stop(?!\\s+(?:for\\s+now|by|at|in|over|into|to|sign|light|watch|gap|loss|word|motion|valve|cock|pin|bolt|block|plate|bar|bracket|collar|ring|screw|clearance|mechanism|feature|limit)\\b)(?:\\s+(?:it|that|this|them|now|immediately|right\\s+now|right\\s+away|everything|here|[a-z]{3,}ing\\b|(?:the|this|that|all|my|our|your|any)\\s+[a-z0-9][a-z0-9_-]*(?:\\s+[a-z0-9][a-z0-9_-]*){0,6}))?(?=$|[\\s,.;:!\\)\\]])',
+  CLAUSE_LEAD + 'stop(?!\\s+(?:for\\s+now|before|short\\s+of|without|by|at|in|over|into|to|sign|light|watch|gap|loss|word|motion|valve|cock|pin|bolt|block|plate|bar|bracket|collar|ring|screw|clearance|mechanism|feature|limit)\\b)(?:\\s+(?:it|that|this|them|now|immediately|right\\s+now|right\\s+away|everything|here|[a-z]{3,}ing\\b|(?:the|this|that|all|my|our|your|any)\\s+[a-z0-9][a-z0-9_-]*(?:\\s+[a-z0-9][a-z0-9_-]*){0,6}))?(?=$|[\\s,.;:!\\)\\]])',
   'gi',
 );
 const CANCEL_IDIOM_RE = /(?:^|[\s,.;:!(\[]+)(?:please\s+)?(?:drop\s+(?:that|this|it)|never\s*mind(?:\s+(?:that|this|it))?|clear\s+the\s+task|stand\s+down|scratch\s+(?:that|this|it)|forget\s+(?:that|this|it)|disregard\s+(?:that|this|it)|pull\s+the\s+plug(?:\s+on\b)?)(?=$|[\s,.;:!\)\]])/gi;
@@ -1248,21 +1726,24 @@ export function classifyTaskLifecycleIntent(rawMessage: string): 'cancel' | 'pau
   if (!rawMessage) return null;
   const norm = rawMessage.normalize('NFKC').trim();
   if (!norm || norm.length > 400) return null;
+  const liftScan = scanTurnConstraintLifts(norm);
+  const lcNorm = maskRangesInText(norm, liftScan.nounMaskRanges).trim();
+  if (!lcNorm) return null;
   const isQuestion = norm.endsWith('?') && QUESTION_START_RE.test(norm);
   if (!isQuestion) {
     // Explicit hard-cancel verbs/idioms/read-only delegation win over "pause" (e.g. "pause and cancel ...");
     // "stop for now" still hits pause before generic "stop ...".
     if (
-      matchNonNegatedLifecycle(norm, CANCEL_HARD_VERB_RE)
-      || matchNonNegatedLifecycle(norm, CANCEL_IDIOM_RE)
-      || matchNonNegatedLifecycle(norm, DELEGATE_STATUS_ONLY_RE)
+      matchNonNegatedLifecycle(lcNorm, CANCEL_HARD_VERB_RE)
+      || matchNonNegatedLifecycle(lcNorm, CANCEL_IDIOM_RE)
+      || matchNonNegatedLifecycle(lcNorm, DELEGATE_STATUS_ONLY_RE)
     ) {
       return 'cancel';
     }
-    if (matchNonNegatedLifecycle(norm, PAUSE_INTENT_RE)) return 'pause';
-    if (matchNonNegatedLifecycle(norm, CANCEL_STOP_VERB_FRAME_RE)) return 'cancel';
+    if (matchNonNegatedLifecycle(lcNorm, PAUSE_INTENT_RE)) return 'pause';
+    if (matchNonNegatedLifecycle(lcNorm, CANCEL_STOP_VERB_FRAME_RE)) return 'cancel';
   }
-  if (matchNonNegatedLifecycle(norm, RETRY_INTENT_RE)) return 'retry';
+  if (matchNonNegatedLifecycle(lcNorm, RETRY_INTENT_RE)) return 'retry';
   return null;
 }
 
@@ -1337,7 +1818,26 @@ export function isTransientInterruption(rawMessage: string): boolean {
   return TRANSIENT_INTERRUPTION_RE.test(norm);
 }
 
-const EXEC_MUTATING_ACTION_RE = /\b(?:buy|purchase|order|download|export|delete|remove|drop|send|email|post|publish|deploy|flash|commit|merge|overwrite|submit|checkout|bypass|push|write|save|pull|fetch|modify|execute|trigger|invoke|approve|sign\s*off|scrape|crawl|install|disable|override|release|edit|update|patch|apply|upload|share|transfer|pay|wire|charge|book|reserve|revoke|rotate|provision|terminate|destroy|dump|ship|log\s+in|sign\s+in|go\s+ahead\s+and|run\s+(?:it|that|this))\b/i;
+const EXPLICIT_NEW_TASK_RE = /(?:^|[.!?;,\n]\s*|(?:,\s*|\s+)(?:actually|okay|ok|now|alright)\s*[,:]?\s*)(?:(?:let['’]?s\s+)?(?:start|begin|switch(?:\s+to)?|move(?:\s+on)?\s+to)\s+(?:a\s+|an\s+|onto\s+a\s+)?(?:new|separate|different|fresh|unrelated)\s+(?:task|topic|job|request|workflow)|(?:new|separate|different|fresh|unrelated)\s+(?:task|topic|request)\s*[:—–-]|switching\s+(?:tasks?|topics?)\s*[:—–-]?)/i;
+
+/**
+ * True when a non-interrogative, non-negated turn explicitly announces starting a separate/new task
+ * (clears prior task and constraints even when the new task does not match a catalog skill).
+ */
+export function isExplicitNewTaskIntent(rawMessage: string): boolean {
+  if (!rawMessage) return false;
+  const norm = rawMessage.normalize('NFKC').trim();
+  if (!norm || norm.length > 400) return false;
+  if (norm.endsWith('?') && QUESTION_START_RE.test(norm)) return false;
+  const m = EXPLICIT_NEW_TASK_RE.exec(norm);
+  if (!m) return false;
+  const before = norm.slice(Math.max(0, m.index - 48), m.index + 1);
+  const tail = before.split(/[.!?;:\n]/).pop() ?? '';
+  if (LIFECYCLE_NEG_PREFIX_RE.test(tail)) return false;
+  return true;
+}
+
+const EXEC_MUTATING_ACTION_RE = /\b(?:buy|purchase|order|download|export|exfiltrate|delete|remove|drop|erase|wipe|purge|send|email|dispatch|transmit|broadcast|post|publish|deploy|flash|commit|merge|overwrite|submit|checkout|bypass|push|write|save|pull|fetch|modify|execute|trigger|invoke|approve|sign\s*off|countersign|scrape|crawl|install|disable|override|release|edit|update|patch|apply|upload|share|forward|transfer|pay|wire|charge|book|reserve|revoke|rotate|provision|terminate|destroy|dump|ship|log\s+in|sign\s+in|go\s+ahead\s+and|run\s+(?:it|that|this))\b/i;
 
 /**
  * True when a non-interrogative turn requests an imperative/mutating action that may violate
@@ -1345,8 +1845,10 @@ const EXEC_MUTATING_ACTION_RE = /\b(?:buy|purchase|order|download|export|delete|
  */
 export function isConstraintViolatingImperative(rawMessage: string, constraints: readonly string[]): boolean {
   if (!rawMessage || !constraints.length) return false;
-  const norm = rawMessage.normalize('NFKC').trim();
-  if (!norm || (norm.endsWith('?') && QUESTION_START_RE.test(norm))) return false;
+  const rawNorm = rawMessage.normalize('NFKC').trim();
+  if (!rawNorm || (rawNorm.endsWith('?') && QUESTION_START_RE.test(rawNorm))) return false;
+  const norm = maskRangesInText(rawNorm, scanTurnConstraintLifts(rawNorm).nounMaskRanges).trim();
+  if (!norm) return false;
   if (EXEC_MUTATING_ACTION_RE.test(norm)) return true;
   const lower = norm.toLowerCase();
   for (const c of constraints) {

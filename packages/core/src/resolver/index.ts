@@ -31,11 +31,13 @@ export {
   hasNonActionFraming,
   extractSkillGuardrails,
   extractTopicHashes,
+  extractTurnConstraintLifts,
   extractTurnConstraints,
   hasTopicHashOverlap,
   isAnaphoricContinuationAttempt,
   isConstraintViolatingImperative,
   isContextualAnaphoricFollowUp,
+  isExplicitNewTaskIntent,
   isStatusFollowUpQuestion,
   isTransientInterruption,
   formatFailureModeReason,
@@ -73,6 +75,7 @@ export {
   type ParseApplicabilityResult,
   type SkillApplicabilityEntry,
   type SkillApplicabilityEvaluation,
+  type TurnConstraintLifts,
 } from './applicability.js';
 export { commitSessionAsync, type TurnDelta } from './session.js';
 export { openCatalog, type CatalogHandle, type CatalogHandleOptions, type CatalogTurnOptions } from './handle.js';
