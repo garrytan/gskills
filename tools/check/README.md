@@ -59,6 +59,10 @@ The generated pages (`catalog`, `jobs`, `issue-form`) still block when they are 
 
 With `--json`, these findings are in `warnings` with `"advisory": true`.
 
+### Adding a check
+
+A new check only warns unless it names the permanent harm it prevents. To make it block, export one of the harms listed in `HARMS` in [run.mjs](run.mjs), such as `export const prevents = "data loss or corruption";`. A harm that isn't in that list stops the run, so a typo can't turn a safety check into a warning. The checks that were here before this rule are listed in `EARLIER_CHECKS` and block as they did.
+
 ## What gskills will not ship
 
 gskills is a set of skills for a personal agent. It leaves out skills built for any of these:
