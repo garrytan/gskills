@@ -24,7 +24,7 @@ jobs:
   plan:
     name: ${{ github.event_name == 'schedule' && 'plan install tests (advisory)' || 'plan install tests' }}
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
+    runs-on: ubicloud-standard-2-ubuntu-2604
     timeout-minutes: 5
     permissions:
       contents: read
@@ -63,7 +63,7 @@ jobs:
     name: install tests (GBrain ${{ matrix.gbrain }}, shard ${{ matrix.shard }}/${{ matrix.shards }})
     needs: plan
     if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.plan.outputs.run == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubicloud-standard-2-ubuntu-2604
     timeout-minutes: 30
     strategy:
       fail-fast: ${{ github.event_name == 'pull_request' }}
@@ -329,9 +329,11 @@ jobs:
 
       - name: Record that this tree passed floor and stable
         if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.plan.outputs.run == 'true' && needs.plan.outputs.scope == 'full'
+        env:
+          TREE: ${{ needs.plan.outputs.tree }}
         run: |
           mkdir -p "$RUNNER_TEMP/marker"
-          echo "${{ needs.plan.outputs.tree }}" > "$RUNNER_TEMP/marker/tree"
+          echo "$TREE" > "$RUNNER_TEMP/marker/tree"
 
       - name: Upload the marker that lets main reuse this pass
         if: needs.plan.outputs.run == 'true' && needs.plan.outputs.scope == 'full'
