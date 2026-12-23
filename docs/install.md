@@ -11,9 +11,12 @@
 ## Install
 
 ```bash
-git clone https://github.com/garrytan/gskills.git ~/gskills
+git clone --sparse https://github.com/garrytan/gskills.git ~/gskills
+git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/'
 ~/gskills/install.mjs --yes
 ```
+
+The second line leaves out the published benchmark results, about 660 MB that no install uses. To get them, run `git -C ~/gskills sparse-checkout disable`. To take them out of a copy you already have, run the second line there; later pulls keep skipping them.
 
 On a fresh install, the installer uses every auto-detected harness it finds on PATH (`claude`, `codex`, `hermes`, `grok`, initialized `muse`, and `gemini`); pass `--skip-harness <name>` to leave one out, or `--harness claude-code,codex,hermes,grok,muse,gemini,pi` to pick specific harnesses (`pi` requires explicit `--harness pi`). Use `--resolver-only` / `--no-resolver-only` (or comma-scoped `--resolver-only=<ids>` / `--no-resolver-only=<ids>`) to control resolver-only mode per harness. For Hermes profile targeting, low-idle `--resolver-only` / `--no-resolver-only`, `--no-hooks`, `--config-plan`, and GBrain split coexistence, see [Hermes Agent](hermes.md). For OpenClaw see [OpenClaw](#openclaw) below; for [QM](#qm) Skill Pack import or [any other Agent Skills-compatible harness](#any-other-agent) (including [`@gskills/core`](../packages/core/README.md)), see the sections below. On reruns and upgrades without `--harness`, it keeps the harnesses you already installed and prints the union command if another harness is now on PATH. Without a configured GBrain, it installs the 113 default standalone-eligible skills (93 with no GBrain dependency and 19 brain-optional; 138 standalone-eligible across all sets, including 25 opt-in-only). To start smaller, pass `--set <name>` for the standalone skills in the default and requested sets. With a configured brain it starts with the normal 56-skill default set. `--yes` keeps your edits when upgrading; it does not install a database.
 
@@ -282,7 +285,7 @@ gskills origin show         # inspect effective update origin and precedence
 If an older install predates `gskills sync`, bootstrap it in place without losing your sets, pins, or skill edits:
 
 ```bash
-if [ -d ~/gskills/.git ]; then git -C ~/gskills pull --ff-only; else git clone https://github.com/garrytan/gskills.git ~/gskills; fi && ~/gskills/install.mjs --yes
+if [ -d ~/gskills/.git ]; then git -C ~/gskills pull --ff-only; else git clone --sparse https://github.com/garrytan/gskills.git ~/gskills; fi && git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/' && ~/gskills/install.mjs --yes
 ```
 
 See [Automatic sync and OS scheduling](sync.md) for full details on channels (`stable` vs `main`), Stage-2 `--context`/`--dispatch`, OpenClaw index controls, and local skill discovery.

@@ -5,7 +5,8 @@ gskills installs natively into [Hermes Agent](https://github.com/NousResearch/he
 ## Quick start
 
 ```bash
-git clone https://github.com/garrytan/gskills.git ~/gskills
+git clone --sparse https://github.com/garrytan/gskills.git ~/gskills
+git -C ~/gskills sparse-checkout set --no-cone '/*' '!/bench/results/'
 ~/gskills/install.mjs --harness hermes --yes
 ```
 

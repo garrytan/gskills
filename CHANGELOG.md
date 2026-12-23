@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The install commands now leave the published benchmark results out of your copy of the repository, so it takes about 70 MB instead of 730 MB. The results stay in git, and [Install](docs/install.md#install) says how to get them or how to shrink a copy you already have.
+
 - `gskills doctor` now warns when autosave is off, when the history of your skills exists only on this machine, and when a skill folder of yours isn't in git. Each warning comes with the command that fixes it, and none changes doctor's exit code. The docs now recommend keeping your own skills in a private git repository.
 
 - An update that is stopped part way can be finished by running `gskills sync` again. It used to fail until you ran `install.mjs --resume` or `gskills rollback`.

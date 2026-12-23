@@ -455,7 +455,8 @@ origin credentials are never printed) for any custom origin or commit pin
   set -e
   command -v bun >/dev/null 2>&1 || { echo "Install Bun first: curl -fsSL https://bun.sh/install | bash"; exit 1; }
   tmp="$(mktemp -d)" && trap 'rm -rf "$tmp"' EXIT
-  git clone --depth 1 --branch stable https://github.com/garrytan/gskills.git "$tmp/gskills"
+  git clone --sparse --depth 1 --branch stable https://github.com/garrytan/gskills.git "$tmp/gskills"
+  git -C "$tmp/gskills" sparse-checkout set --no-cone '/*' '!/bench/results/'
   GSKILLS_HOME="${GSKILLS_HOME:-$HOME/.gskills}" "$tmp/gskills/install.mjs" --yes --release stable --no-schedule
 )
 ```
