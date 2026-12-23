@@ -68,6 +68,7 @@ import {
   hasNonActionFraming,
   extractSkillGuardrails,
   extractTopicHashes,
+  ANAPHORIC_CUE_RE,
   extractTurnConstraints,
   formatFailureModeReason,
   hasTopicHashOverlap,
@@ -105,7 +106,7 @@ import { assertValidApplicabilitySettings, readResolverSettings, type ResolverSe
 import { formatCliPrefix, ResolverError, shellQuote } from './errors.js';
 import { appendDailyLogSync, RESOLVER_LOG } from './daily-log.js';
 import { ensureDir, writeFileAtomic } from './fsutil.js';
-import { EXCLUDE_MAX, MATCH_STRENGTHS, type MatchStrength, STRENGTH_FIELDS, TOP_GATE_DEFAULT, TOP_GATE_MAX, TOP_K_DEFAULT, TOP_K_MAX, V4_GATE_BASE, V4_GATE_BODY_ONLY_FLOOR, V4_GATE_CATALOG_REF, V4_GATE_CATALOG_SLOPE, V4_GATE_LEN_REF, V4_GATE_LEN_SLOPE, V4_GATE_NGRAM_WEIGHT, V4_GATE_SINGLE_TERM_FLOOR, V4_GATE_SINGLE_TERM_LONG_FLOOR, V4_GATE_SINGLE_TERM_LONG_LEN } from './limits.js';
+import { EXCLUDE_MAX, MATCH_STRENGTHS, type MatchStrength, STRENGTH_FIELDS, TOP_GATE_DEFAULT, TOP_GATE_MAX, TOP_K_DEFAULT, TOP_K_MAX, V4_GATE_BASE, V4_GATE_BODY_ONLY_FLOOR, V4_GATE_CATALOG_REF, V4_GATE_CATALOG_SLOPE, V4_GATE_LEN_REF, V4_GATE_LEN_SLOPE, V4_GATE_NGRAM_WEIGHT, V4_GATE_SHORT_PHRASE_LEN, V4_GATE_SINGLE_TERM_FLOOR, V4_GATE_SINGLE_TERM_LONG_FLOOR, V4_GATE_SINGLE_TERM_LONG_LEN } from './limits.js';
 import { lexTerms, queryTermsWithIntent, stripNegatedClausesDetailed, TOKENIZER_ID, type QueryTerm } from './tokenize.js';
 import { corruptIndexError, EXACT_NAME_PREFIX, incompatibleIndexError, IndexReader, RANKER_ID, RANKER_VERSION, SUPPORTED_READ_RANKER_VERSIONS } from './index-format.js';
 import { canonicalPluginSkillId, createDisabledClaudePluginChecker, displayPluginSkillId, expandStockSkillIds, findLiveDocInCatalog, isShadowedByLivePluginSibling } from './sources.js';
@@ -1131,6 +1132,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     }
   }
   const appActive = settings.applicability.mode === 'on' && settings.applicability.invalid === null;
+  const canonicalPathBudget = appActive && opts.runtime.hostId !== 'gbrain';
   const budget = opts.sessionTokenBudget === undefined ? settings.sessionTokenBudget : validateSessionTokenBudget(opts.sessionTokenBudget, 'sessionTokenBudget');
   const baseNames = opts.catalogs?.length ? [...new Set(opts.catalogs.map(assertCatalogName))] : defaultCatalogs(home, opts.runtime.rebuildCommandPrefix);
   const names = input.expected_catalog_hash !== undefined ? baseNames : resolveEffectiveCatalogsWithVault(home, baseNames, opts.callerScope);
@@ -1717,6 +1719,8 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         return df;
       },
     };
+    // "crawl it now" is about the work at hand, so its verb alone does not open the gate.
+    const pointsBack = ANAPHORIC_CUE_RE.test(input.message);
     const passesLexicalGate = (
       c: number,
       ratio: number,
@@ -1725,6 +1729,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       directMatches: number,
       bodyOnly: boolean,
       nameHit: boolean,
+      phraseHit: boolean,
     ): boolean => {
       const gate = input.top_gate;
       if (gate === undefined || gate <= 0) return true;
@@ -1735,7 +1740,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       if (directMatches === 1) {
         if (nDirect >= V4_GATE_SINGLE_TERM_LONG_LEN) {
           if (ratio < V4_GATE_SINGLE_TERM_LONG_FLOOR * scale) return false;
-        } else if (!(nameHit && nDirect <= 3) && ratio < V4_GATE_SINGLE_TERM_FLOOR * scale) {
+        } else if (!(nameHit && nDirect <= 3) && !(phraseHit && !pointsBack && nDirect <= V4_GATE_SHORT_PHRASE_LEN) && ratio < V4_GATE_SINGLE_TERM_FLOOR * scale) {
           return false;
         }
       }
@@ -1752,7 +1757,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         if (!(x.ngramSim > NGRAM_FLOOR)) return false;
         if (input.top_gate === undefined) return x.ratio > 0;
         const gs = r.gateStats(x.doc);
-        return passesLexicalGate(c, x.ratio, x.ngramSim, r.nDirect, gs.directMatches, gs.bodyOnly, gs.nameHit);
+        return passesLexicalGate(c, x.ratio, x.ngramSim, r.nDirect, gs.directMatches, gs.bodyOnly, gs.nameHit, gs.phraseHit);
       }),
     );
     // Rank the work part. "Should I buy a heatsink for this regulator? Calculate the junction temperature":
@@ -1762,7 +1767,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       const found = rankText(part, partQuery);
       if (act?.act !== 'mixed' || !act.taskText || found.some((r, c) => r.ranked.some(x => {
         const gs = r.gateStats(x.doc);
-        return passesLexicalGate(c, x.ratio, r.ngramSimOf(x.doc), r.nDirect, gs.directMatches, gs.bodyOnly, gs.nameHit);
+        return passesLexicalGate(c, x.ratio, r.ngramSimOf(x.doc), r.nDirect, gs.directMatches, gs.bodyOnly, gs.nameHit, gs.phraseHit);
       }))) return found;
       workTerms = new Set(partQuery.terms.map(t => t.term));
       return rankText(full, queryTermsWithIntent(full));
@@ -2411,7 +2416,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       const wouldPassGate = Boolean(
         isPicker
         || item.rescued
-        || (cos[item.c] ? near(item) : passesLexicalGate(item.c, item.ratio, r.ngramSimOf(item.doc), r.nDirect, gs.directMatches, gs.bodyOnly, gs.nameHit)),
+        || (cos[item.c] ? near(item) : passesLexicalGate(item.c, item.ratio, r.ngramSimOf(item.doc), r.nDirect, gs.directMatches, gs.bodyOnly, gs.nameHit, gs.phraseHit)),
       );
       if (wouldPassGate) hadGatePassingVeto = true;
       const veto: ApplicabilityVeto = {
@@ -2493,7 +2498,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
             if (e.rescued) continue;
             const r = ranks[e.c]!;
             const gs = r.gateStats(e.doc);
-            if (cos[e.c] ? near(e) : passesLexicalGate(e.c, e.ratio, r.ngramSimOf(e.doc), r.nDirect, gs.directMatches, gs.bodyOnly, gs.nameHit)) {
+            if (cos[e.c] ? near(e) : passesLexicalGate(e.c, e.ratio, r.ngramSimOf(e.doc), r.nDirect, gs.directMatches, gs.bodyOnly, gs.nameHit, gs.phraseHit)) {
               if (e.ratio > maxNativeGateRatio) maxNativeGateRatio = e.ratio;
             }
           }
@@ -2622,7 +2627,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       if (cos[x.c]) return near(x);
       const r = ranks[x.c]!;
       const gs = r.gateStats(x.doc);
-      return passesLexicalGate(x.c, x.ratio, r.ngramSimOf(x.doc), r.nDirect, gs.directMatches, gs.bodyOnly, gs.nameHit);
+      return passesLexicalGate(x.c, x.ratio, r.ngramSimOf(x.doc), r.nDirect, gs.directMatches, gs.bodyOnly, gs.nameHit, gs.phraseHit);
     };
     let gated = false;
     if (!pick && input.top_gate !== undefined && input.top_gate > 0 && picked.length > 0) {
@@ -2884,14 +2889,14 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       }
       let usedGroups = exp.groups;
       let usedComposedCap = advisoryCap;
-      let rg = renderBlockGroups(usedGroups, { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, pathRouted, cap: usedComposedCap, canonicalPathBudget: appActive });
+      let rg = renderBlockGroups(usedGroups, { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, pathRouted, cap: usedComposedCap, canonicalPathBudget });
       if (mandatoryTokens === 0) {
         exhausted = budget === 0 || remaining === 0 || (exp.groups.length > 0 && rg.keptGroups === 0 && remaining < BLOCK_TOKEN_CAP);
         const namedGroups = exp.groups.filter(g => g.explicit);
         if (budget > 0 && rg.keptGroups === 0 && namedGroups.length > 0) {
           usedGroups = namedGroups;
           usedComposedCap = BLOCK_TOKEN_CAP;
-          rg = renderBlockGroups(usedGroups, { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, pathRouted, cap: usedComposedCap, canonicalPathBudget: appActive });
+          rg = renderBlockGroups(usedGroups, { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, pathRouted, cap: usedComposedCap, canonicalPathBudget });
         }
       }
       block = mandatoryBlock && rg.block ? `${mandatoryBlock}\n\n${rg.block}` : (mandatoryBlock || rg.block);
@@ -2996,14 +3001,14 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       });
       let usedFlatCap = advisoryCap;
       let r = usedFlatCap > 0 && lines.length > 0
-        ? renderBlock(lines, { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, pathRouted, cap: usedFlatCap, canonicalPathBudget: appActive })
+        ? renderBlock(lines, { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, pathRouted, cap: usedFlatCap, canonicalPathBudget })
         : { block: '', tokens: 0, kept: 0 };
       if (mandatoryTokens === 0) {
         exhausted = budget === 0 || remaining === 0 || (advisoryPicked.length > 0 && r.kept === 0 && remaining < BLOCK_TOKEN_CAP);
         const named = advisoryPicked.filter(x => x.explicit).length;
         if (budget > 0 && r.kept === 0 && named > 0) {
           usedFlatCap = BLOCK_TOKEN_CAP;
-          r = renderBlock(lines.slice(0, named), { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, pathRouted, cap: usedFlatCap, canonicalPathBudget: appActive });
+          r = renderBlock(lines.slice(0, named), { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, pathRouted, cap: usedFlatCap, canonicalPathBudget });
         }
       }
       const kept = advisoryPicked.slice(0, r.kept);
@@ -3188,7 +3193,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
                   readRoot: opts.readRoot,
                   pathRouted,
                   cap: advRenderedFlat.cap,
-                  canonicalPathBudget: appActive,
+                  canonicalPathBudget,
                 })
               : { block: '', tokens: 0, kept: 0 };
             const kept2 = survivingKept.slice(0, r2.kept);
@@ -3290,7 +3295,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
                   readRoot: opts.readRoot,
                   pathRouted,
                   cap: advRenderedComposed.cap,
-                  canonicalPathBudget: appActive,
+                  canonicalPathBudget,
                 })
               : { block: '', tokens: 0, keptGroups: 0, keptLines: [], evictedPrimaries: [], droppedOptionalIds: [], blockCapDeferredPrimaries: [] };
             block = mandatoryBlock && rg2.block ? `${mandatoryBlock}\n\n${rg2.block}` : (mandatoryBlock || rg2.block);
