@@ -19,7 +19,8 @@ function release(root, tag, fixture) {
 }
 
 // An install of v1.0.0 with an edited skill. held is what an older gskills could
-// leave behind: a pinned receipt, and a hold on the release that is stable now.
+// leave behind: a pinned receipt, a hold on the release that is stable now, and
+// the mark of an update that stopped before that.
 function installed(name, { held = false, fixture = 'skills-v2' } = {}) {
   const root = testDir(name);
   const env = makeLinkedEnv(root, { GSKILLS_AUTO_UPDATE: 'off' });
@@ -32,7 +33,7 @@ function installed(name, { held = false, fixture = 'skills-v2' } = {}) {
   const edited = path.join(paths.skills, 'fixture-plain-helper', 'my-notes.md');
   fs.writeFileSync(edited, 'EDITED-BEFORE\n');
   const target = fixture ? release(root, 'v1.1.0', fixture) : v1;
-  if (held) updateSyncState(paths, env, (s) => { s.rollback_hold = { blocked_commit: target.commit, commit: target.commit }; return s; });
+  if (held) updateSyncState(paths, env, (s) => ({ ...s, rollback_hold: { blocked_commit: target.commit, commit: target.commit }, in_progress_sync_id: 'sync-2026-01-01T00-00-00-000Z-abcdef', in_progress_commit: '1'.repeat(40) }));
   return { env, paths, edited, target, repeat: (e) => install(src, args, e) };
 }
 
